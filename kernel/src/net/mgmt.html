@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>leatos</title>
 <style>
-  :root { --bg:#f4f5f7; --card:#fff; --fg:#1d2330; --muted:#6b7280; --line:#e3e6eb; --ok:#15803d; --bad:#b91c1c; --warn:#b45309; --accent:#2563eb;
+  :root { --toph:56px; --bg:#f4f5f7; --card:#fff; --fg:#1d2330; --muted:#6b7280; --line:#e3e6eb; --ok:#15803d; --bad:#b91c1c; --warn:#b45309; --accent:#2563eb;
           --nav:#fff; --navsel:#e8effd; --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#8a5cd6; --shadow:0 1px 2px rgba(0,0,0,.05); }
   @media (prefers-color-scheme: dark) {
     :root { --bg:#111418; --card:#1a1f26; --fg:#e6e9ee; --muted:#9aa3af; --line:#2a313b; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24; --accent:#60a5fa;
@@ -20,8 +20,9 @@
   .top .meta { color:var(--muted); display:flex; gap:12px; flex-wrap:wrap; min-width:0; flex:1; font-size:13px; }
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--muted); margin-right:5px; vertical-align:1px; }
   .dot.up { background:var(--ok); } .dot.down { background:var(--bad); }
-  .shell { display:grid; grid-template-columns:200px minmax(0, 1fr); min-height:calc(100vh - 49px); }
-  nav { background:var(--nav); border-right:1px solid var(--line); padding:10px 8px; }
+  .shell { display:grid; grid-template-columns:200px minmax(0, 1fr); min-height:calc(100vh - var(--toph)); }
+  nav { background:var(--nav); border-right:1px solid var(--line); padding:10px 8px 90px; box-sizing:border-box;
+        position:sticky; top:var(--toph); align-self:start; height:calc(100vh - var(--toph)); overflow-y:auto; }
   nav .grp { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.06em; padding:12px 10px 4px; }
   nav a { display:block; padding:7px 10px; border-radius:6px; color:var(--fg); text-decoration:none; }
   nav a:hover { background:var(--bg); }
@@ -30,7 +31,7 @@
   main { padding:16px; max-width:1180px; width:100%; padding-bottom:90px; }
   @media (max-width: 760px) {
     .shell { display:block; }
-    nav { position:sticky; top:49px; z-index:4; display:flex; overflow-x:auto; gap:2px; padding:6px 8px; border-right:none; border-bottom:1px solid var(--line); }
+    nav { position:sticky; top:var(--toph); z-index:4; display:flex; overflow-x:auto; gap:2px; padding:6px 8px; border-right:none; height:auto; overflow-y:visible; border-bottom:1px solid var(--line); }
     nav .grp { display:none; }
     nav a { white-space:nowrap; }
     .top .meta .opt { display:none; }
@@ -521,6 +522,10 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
+// The menu sticks below the top bar, whose height depends on fonts and on
+// how its status line wraps: --toph follows the bar's real height.
+new ResizeObserver(([e]) => document.documentElement.style.setProperty("--toph",
+  e.target.getBoundingClientRect().height + "px")).observe(document.querySelector(".top"));
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const n = (x) => Number(x).toLocaleString();
 const rows = (pairs) => pairs.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join("");
