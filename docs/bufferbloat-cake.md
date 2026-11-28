@@ -802,13 +802,13 @@ before vs. after 1+2 (both with 3+4):
 | Shaped down / up | 9554 / 9275 kbit/s | 9554 / 9275 kbit/s |
 | Download packets' queue wait | 8.9 ms | 9.0 ms |
 
-QEMU's 82576 is not the i211: the apu4 numbers (90/18, `dev_irqs` per core
-and CPU in `/api/status`, `scripts/bufferbloat.sh`) are still to be taken,
-after the soak run that ends 2026-11-25.
+QEMU's 82576 is not the i211: the apu4 numbers are under step 5's
+results below (2026-11-28).
 
-**Step 5, RX interrupt moderation (`EITR`): implemented, apu4 measurement
-open.** Boot argument `igb_itr_us=N` sets `EITR0` (`config::igb_itr_us`,
-default `config::IGB_ITR_US` = 0 = none, i.e. the 1 µs minimum, until the apu4 measurement below picks a value); `EITR1`
+**Step 5, RX interrupt moderation (`EITR`): implemented, measured on the
+apu4 (2026-11-28, results below), default kept at 0.** Boot argument
+`igb_itr_us=N` sets `EITR0` (`config::igb_itr_us`, default
+`config::IGB_ITR_US` = 0 = none, i.e. the 1 µs minimum); `EITR1`
 (TX) stays at the minimum. With it: `RX_RING` 64 → 256, and the NIC's own
 RX drops (`MPC` = receive FIFO full + `RQDPC0` = ring full) are counted
 once a second in the link poll and shown as `rx_missed` per interface in
@@ -881,9 +881,9 @@ part because its intervals are large (the sparse-traffic level keeps
   latency and CPU numbers come from the apu4.
 
 *apu4 test plan* (after the soak run, 2026-11-25 ~12:24):
-1. Prerequisite: per-core device interrupts (`irq::dev_irqs`) are only in
-   the 10 s `cpu` log line today (RAM log, `GET /api/log`); add them to
-   `/api/status` `cpu` so a recorder can sample them with the rest.
+1. Prerequisite ✅ (2026-11-28): per-core device interrupts
+   (`irq::dev_irqs`) in `/api/status` `cpu.dev_irqs` (before: only the
+   10 s `cpu` log line), so a recorder samples them with the rest.
 2. Same line, same shaping (90/18, `shape_overhead=20`), same Waveform /
    `scripts/bufferbloat.sh` run per setting, a router-side recorder
    polling `/api/status` every 2 s as in the CPU run above. Settings via
@@ -907,3 +907,53 @@ part because its intervals are large (the sparse-traffic level keeps
    packets back in its backend instead of dropping them; not verified).
 6. Then set `config::IGB_ITR_US` from the data (or keep 0 if nothing is
    saved) and record the numbers here.
+
+*apu4 results (2026-11-28, 4bc7445 + `cpu.dev_irqs` in `/api/status`, in
+RAM per setting, 4 cores; a write-up for readers outside the project:
+docs/igb-interrupt-moderation.md).* Recorder: `/api/status` every 2 s, deltas over
+each run.
+
+WAN, 90/18 (stored config 98/18, `overhead = 20`, CAKE, ingress stage),
+`scripts/bufferbloat.sh` from the wired Mac mini (4 streams, ~50 s per run,
+idle phase included):
+
+| `igb_itr_us` | irqs/s | irqs / pkt | `dp_down` / `dp_up` CPU | Mbit/s down / up | added p90 down / up |
+|---|---|---|---|---|---|
+| 0 | 5174 | 1.00 | 6.0 / 4.1 % | 89.0 / 16.9 | 0.2 / 0.4 ms A+ |
+| 25 | 5362 | 0.98 | 6.2 / 4.4 % | 88.9 / 15.6 | 0.3 / 0.5 ms A+ |
+| 50 | 5056 | 0.95 | 5.9 / 4.2 % | 89.8 / 15.8 | 0.3 / 0.5 ms A+ |
+| 100 | 4957 | 0.92 | 6.0 / 4.3 % | 89.0 / 16.1 | 0.2 / 0.4 ms A+ |
+| 200 | INVALID | | | 79.3 / 8.2 | |
+
+The 200 run is INVALID: throughput far below the shaped rates while the
+router forwarded 28 % more packets (another host loaded the line). At this
+rate one packet arrives about every 130 µs, so up to 100 µs nearly every
+packet still finds the counter at zero and interrupts at once ("Case B"):
+moderation saves nothing measurable on the WAN at 90/18.
+
+LAN to LAN at line rate: a temporary network `bench` on `lan1` (removed
+after the run), iperf3 20 s Mac mini (lan0) → Windows PC (lan1), then
+20 s back (`-R`), ping from the mini to the router meanwhile. Both
+directions are received by `dp_up` (core 1):
+
+| `igb_itr_us` | Mbit/s → / ← | irqs/s | irqs / pkt | `dp_up` / `dp_down` CPU | ping avg / max | `rx_missed` lan0 / lan1 |
+|---|---|---|---|---|---|---|
+| 0 | 940 / 885 | 55755 | 0.65 | 75.2 / 34.2 % | 0.93 / 2.0 ms | 0 / 0 |
+| 50 | 938 / 884 | 28502 | 0.33 | 55.1 / 24.2 % | 0.95 / 3.8 ms | 0 / 0 |
+| 100 | 940 / 890 | 19325 | 0.22 | 46.8 / 23.2 % | 0.97 / 1.9 ms | 0 / 0 |
+| 200 | 931 / 883 | 16197 | 0.19 | 40.8 / 30.5 % | 1.04 / 1.7 ms | 0 / 0 |
+| 8000 (control) | 318 / 239 | 13970 | 0.58 | 12.3 / 19.5 % | 4.5 / 8.8 ms | 358 / 242 |
+
+The negative control passed: an 8 ms interval overflows the 256-entry RX
+ring at gigabit, `rx_missed` rises on both ports and throughput collapses;
+every other setting kept `rx_missed` at 0, so the counter works and the
+rings did not overflow. Moderation pays off only at high packet rates:
+100 µs cuts the LAN-to-LAN interrupts by 2.9× and `dp_up` from 75 to 47 %
+of core 1, with the same throughput and ping.
+
+*Decision (2026-11-28):* `config::IGB_ITR_US` stays **0**. The home router
+forwards 90/18, where moderation saves nothing measurable, and LAN-to-LAN
+traffic at line rate is rare there. Revisit with a faster line, routed
+LAN-to-LAN use or CPU-heavy features (M12); 50–100 µs is then the range
+(no latency cost seen, 100 µs is 2 % of CAKE's 5 ms target). `igb_itr_us=`
+stays as the boot argument for that.

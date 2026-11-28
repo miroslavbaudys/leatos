@@ -83,6 +83,7 @@ scripts/lab-test.sh     # client VM + router + ISP VM: DHCP, DNS, NAT, firewall,
 - `fuzz/`: cargo-fuzz targets
 - `docs/`: design notes ([architecture](docs/architecture.md),
   [bufferbloat and CAKE](docs/bufferbloat-cake.md),
+  [NIC interrupt moderation measured on the apu4](docs/igb-interrupt-moderation.md),
   [safety and portability](docs/safety-and-portability.md), …)
 
 ## License
