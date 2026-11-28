@@ -55,10 +55,29 @@ pub const ZONE_LAN: &str = "lan";
 /// The default LAN port and WAN port names.
 pub const PORT_LAN: &str = "lan0";
 pub const PORT_WAN: &str = "wan0";
-/// The ports the kernel knows, in NIC (PCI) order: the WAN, then up to
-/// three LAN ports (the apu4's four i211s). A port missing on a machine
-/// is not an error: its networks are left out there.
-pub const PORTS: [&str; 4] = [PORT_WAN, PORT_LAN, "lan1", "lan2"];
+/// Most physical ports (NICs) the kernel uses: the WAN and three LAN
+/// ports (the apu4's four i211s). Everything sized by the port count
+/// derives from this; raising it: docs/dynamic-ports.md §5.
+pub const MAX_PORTS: usize = 4;
+/// The port names by index, in NIC (PCI) order: `wan0`, then `lan0`,
+/// `lan1`, .. (`lan{i-1}`). A port missing on a machine is not an error:
+/// its networks and settings are left out there.
+pub const PORT_NAMES: [&str; MAX_PORTS] = [PORT_WAN, PORT_LAN, "lan1", "lan2"];
+
+/// A port's index in [`PORT_NAMES`] (0 = the WAN).
+pub fn port_index(name: &str) -> Option<usize> {
+    PORT_NAMES.iter().position(|p| *p == name)
+}
+
+/// One of [`PORT_NAMES`].
+pub fn is_port_name(name: &str) -> bool {
+    port_index(name).is_some()
+}
+
+/// A LAN port's name (one of [`PORT_NAMES`] but the WAN).
+pub fn is_lan_port(name: &str) -> bool {
+    port_index(name).is_some_and(|i| i > 0)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -808,7 +827,7 @@ impl Default for Shaping {
 
 // ---- ports -----------------------------------------------------------------
 
-/// Settings of one physical port (`[port.<name>]`, a name in [`PORTS`]); a
+/// Settings of one physical port (`[port.<name>]`, a name in [`PORT_NAMES`]); a
 /// port without a table gets the defaults. Applied live.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -1182,8 +1201,9 @@ impl Config {
         for n in &self.networks {
             if n.ports.len() > 1 {
                 add(alloc::format!("network.{}.ports", n.name), "a network on several ports (bridge)");
-            } else if n.ports.iter().any(|p| p == PORT_WAN || !PORTS.contains(&p.as_str())) {
-                add(alloc::format!("network.{}.ports", n.name), "ports other than lan0, lan1, lan2");
+            } else if n.ports.iter().any(|p| !is_lan_port(p)) {
+                let what = alloc::format!("ports other than {}", PORT_NAMES[1..].join(", "));
+                add(alloc::format!("network.{}.ports", n.name), &what);
             }
         }
         if self.wan.port != PORT_WAN {

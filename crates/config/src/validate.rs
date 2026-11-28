@@ -34,8 +34,9 @@ pub const MAX_DNS_UPSTREAMS: usize = 4;
 pub const MAX_TLS_CA_LEN: usize = 16 * 1024;
 pub const MAX_TLS_CAS: usize = 8;
 pub const MAX_MDNS_RULES: usize = 32;
-/// Most ports a network may be on.
-pub const MAX_PORTS: usize = 8;
+/// Most ports a network may be on (a bridge, later; not
+/// [`crate::MAX_PORTS`], the ports the kernel uses).
+pub const MAX_NETWORK_PORTS: usize = 8;
 const MIN_LEASE_SECS: u32 = 60;
 const MAX_LEASE_SECS: u32 = 30 * 86400;
 /// Addresses one network's DHCP pool may have: the server's per-request
@@ -178,10 +179,10 @@ pub(crate) fn check(c: &Config) -> Result<(), Vec<Issue>> {
         );
     }
     for (name, p) in &c.ports {
-        if !crate::PORTS.contains(&name.as_str()) {
+        if !crate::is_port_name(name) {
             x.add(
                 format!("port.{name}"),
-                format!("no such port (one of {})", crate::PORTS.join(", ")),
+                format!("no such port (one of {})", crate::PORT_NAMES.join(", ")),
             );
         } else {
             for (field, us) in [("rx_moderation_us", p.rx_moderation_us), ("tx_moderation_us", p.tx_moderation_us)] {
@@ -355,8 +356,8 @@ fn networks(c: &Config, x: &mut Issues) {
         if n.vlan > MAX_VLAN_ID {
             x.add(format!("{p}.vlan"), format!("must be 0–{MAX_VLAN_ID} (0 = untagged)"));
         }
-        if n.ports.is_empty() || n.ports.len() > MAX_PORTS {
-            x.add(format!("{p}.ports"), format!("1–{MAX_PORTS} ports"));
+        if n.ports.is_empty() || n.ports.len() > MAX_NETWORK_PORTS {
+            x.add(format!("{p}.ports"), format!("1–{MAX_NETWORK_PORTS} ports"));
         }
         let mut mine = BTreeSet::new();
         for (j, port) in n.ports.iter().enumerate() {

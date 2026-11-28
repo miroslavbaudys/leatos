@@ -316,7 +316,9 @@ direction moved under 1 Mbit/s.
   controls. Also with `QEMU_STORE_BUS=sd` (and `STORE_MIB=4096` for SDHC) and `=ahci`. With
   `QEMU_NIC=igb`: `port.lan0.rx_moderation_us` 0 → 50 → 0 and `tx_moderation_us` 0 → 20 → 0
   applied live, wan0 left at 0 (each state and port the others' control; TX only on x86_64 with
-  MSI-X, `null` on aarch64 INTx and virtio-net).
+  MSI-X, `null` on aarch64 INTx and virtio-net). `port_names` = the ports present (`wan0`,
+  `lan0`), plus `lan2` while a save holds `[port.lan2]` (no such NIC), with an "unused" log line;
+  control: the next save drops `[port.*]` and the list shrinks back.
 - `scripts/lease-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_STORE_BUS=sd`): router + lab client:
   leases listed and resolvable after a power cut (router killed after its periodic save) and after
   `POST /api/reboot`; each one `"restored":true` in `/api/status` (expiry an upper bound) until the

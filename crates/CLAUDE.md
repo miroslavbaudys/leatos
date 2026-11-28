@@ -179,12 +179,15 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     `config::wan_link`, `net/svc.rs` `configure_static`, applied live); written only when set. The
     PPPoE password is a secret (`without_secrets`/`keep_secrets`: never shown by API/CLI, kept when
     a save leaves it out).
-  - `[port.<name>]` (`Config::ports`, `Config::port`): per physical port in `PORTS`,
+  - Ports: `MAX_PORTS` (4, the cap everything sized by the port count derives from,
+    docs/dynamic-ports.md), `PORT_NAMES` (`wan0`, `lan{i-1}`), `port_index`, `is_port_name`,
+    `is_lan_port`; `validate::MAX_NETWORK_PORTS` = ports listed per network (a bridge, later).
+  - `[port.<name>]` (`Config::ports`, `Config::port`): per physical port in `PORT_NAMES`,
     `rx_moderation_us`, `tx_moderation_us` (0–`MAX_RX_MODERATION_US`); a port without a table
     gets the defaults; tables holding only defaults are dropped on read and not written (the
     `config` fuzz target's round trip found the asymmetry).
   - Version 1 (`[lan]`) is refused with a hint (`Error::OldVersion`); record header version =
     `VERSION`.
   - `unsupported()` lists what the kernel does not implement yet (today: a network on several ports
-    (bridge), port names other than lan0–lan2).
+    (bridge), port names past the cap: other than lan0–lan2).
   - CLI paths by name: `network.guest.vlan`; `lan.` = the first network.

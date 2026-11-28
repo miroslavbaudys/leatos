@@ -1463,9 +1463,9 @@ fn status_json(
         THROTTLED.load(Ordering::Relaxed),
         HASH_BUSY.load(Ordering::Relaxed),
         EVICTED.load(Ordering::Relaxed),
-        // Every port name the config may set, present or not (the web
-        // page's per-port settings).
-        config::PORTS.iter().map(|p| json_str(p)).collect::<Vec<_>>().join(","),
+        // The ports this machine has and those the stored config has
+        // settings for (the web page's per-port settings).
+        config::port_names().iter().map(|p| json_str(p)).collect::<Vec<_>>().join(","),
     );
     for (n, nif) in sh.ports.iter().enumerate() {
         let snap = *nif.snap.lock();
@@ -1613,7 +1613,7 @@ fn status_json(
             "{}{{\"name\":{},\"port\":{},\"vlan\":{},\"ipv4\":{},\"ipv6\":{ipv6},\"ipv6_global\":{gua},\"ra\":{ra},\"zone\":{},\"dhcp\":{},\"dhcp_stats\":{dhcp_stats},\"mgmt\":{},\"leases\":{leases}}}",
             if n > 0 { "," } else { "" },
             json_str(&net.name),
-            json_str(config::PORTS[net.port]),
+            json_str(config::PORT_NAMES[net.port]),
             net.vid,
             json_str(&format!("{}/{}", net.addr, net.prefix)),
             json_str(&net.zone_name),

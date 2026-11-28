@@ -428,7 +428,11 @@ fn apply_saved(
     let old_tag = crate::config::wan_tci();
     let old_link = crate::config::wan_link();
     let old_nets = crate::config::networks();
+    let old_missing = crate::config::missing_ports();
     crate::config::apply(cfg, source);
+    if crate::config::missing_ports() != old_missing {
+        stack::log_missing_ports();
+    }
     let tag = crate::config::wan_tci();
     let new_link = crate::config::wan_link();
     let mut change = None;

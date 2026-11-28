@@ -39,8 +39,10 @@ const MASKED: u32 = 1 << 16;
 const SVR_ENABLE: u32 = 1 << 8;
 
 static LAPIC: Mutex<Option<Region>> = Mutex::new(None);
+/// Device vectors [`msi_vector`] hands out (`MSI_VECTORS`).
+pub const MSI_VECTOR_COUNT: usize = (*MSI_VECTORS.end() - *MSI_VECTORS.start() + 1) as usize;
 /// MSI-X table entries per device vector (index = vector - 48).
-static MSIX: Mutex<[Option<Region>; 16]> = Mutex::new([const { None }; 16]);
+static MSIX: Mutex<[Option<Region>; MSI_VECTOR_COUNT]> = Mutex::new([const { None }; MSI_VECTOR_COUNT]);
 /// Local APIC ID of this CPU (MSI destination).
 static APIC_ID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
@@ -146,7 +148,7 @@ pub fn attach_msix(vector: u32, entry: Region) {
     with_msix(|t| t[i] = Some(entry));
 }
 
-fn with_msix<R>(f: impl FnOnce(&mut [Option<Region>; 16]) -> R) -> R {
+fn with_msix<R>(f: impl FnOnce(&mut [Option<Region>; MSI_VECTOR_COUNT]) -> R) -> R {
     let was = super::cpu::irqs_enabled();
     super::cpu::irq_disable();
     let r = f(&mut MSIX.lock());

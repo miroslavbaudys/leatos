@@ -162,7 +162,8 @@ pub fn layout(ports: usize, cores: usize) -> Layout {
 
 /// Bring up the supported NICs in PCI order, at most
 /// [`shared::MAX_PORTS`]: first = WAN (`wan0`), then the LAN ports
-/// (`lan0`, `lan1`, ..: `config::PORTS`).
+/// (`lan0`, `lan1`, ..: `config::PORT_NAMES`); a NIC past the cap is
+/// logged, not used.
 /// WAN egress is shaped at the upload rate; the download in the WAN
 /// ingress stage (`Shared::ingress`), so LAN egress is unshaped and
 /// traffic between networks runs at the line rate (`shape_ingress=0`:
@@ -184,6 +185,9 @@ pub fn bring_up(
     let mut shared_ports = Vec::new();
     let mut links = Vec::new();
     let mut hosts = Vec::new();
+    for d in devs.iter().skip(shared::MAX_PORTS) {
+        println!("  net             : NIC {} ({}) not used (at most {} ports)", d.df, d.name(), shared::MAX_PORTS);
+    }
     let lay = layout(devs.len().min(shared::MAX_PORTS), crate::smp::online());
     for d in devs.iter().take(shared::MAX_PORTS) {
         // Ports are numbered by the NICs that came up.
@@ -191,7 +195,7 @@ pub fn bring_up(
         // Interrupts go to the core of the task that receives on this port.
         let rx_core = if i == 0 { lay.down } else { lay.up };
         let tx_core = if i == 0 { lay.up } else { lay.down };
-        let name = crate::config::PORTS[i];
+        let name = crate::config::PORT_NAMES[i];
         let mut dev = match Nic::new(pci, d) {
             Ok(dev) => dev,
             Err(e) => {
@@ -425,6 +429,20 @@ impl Future for WaitAny<'_> {
 /// A set of ports (bit `i` = port `i`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PortSet(pub u8);
+
+// The limits the port cap does not size itself (docs/dynamic-ports.md
+// §5): a port per bit of `PortSet`, and an RX and a TX MSI-X vector per
+// port (`bring_up`: `i`, `i + MAX_PORTS`) where the platform has MSI-X.
+const _: () = assert!(shared::MAX_PORTS <= u8::BITS as usize, "PortSet is a u8");
+const _: () = assert!(
+    msi_fits(arch::irqchip::MSI_VECTOR_COUNT, 2 * shared::MAX_PORTS),
+    "an RX and a TX MSI-X vector per port"
+);
+
+/// `need` MSI-X vectors fit in `have` (0 = no MSI-X: INTx, no limit here).
+const fn msi_fits(have: usize, need: usize) -> bool {
+    have == 0 || need <= have
+}
 
 impl PortSet {
     pub fn one(i: usize) -> Self {
@@ -684,15 +702,24 @@ pub fn set_host_routes(link: &mut fwd::local::LocalLink, routes: &[(Ipv4Addr, u8
     link.routes4.extend(routes.iter().copied().filter(|r| r.1 != 0));
 }
 
+/// One line per `[port.<name>]` this machine lacks (boot, and after a
+/// save that changes them).
+pub fn log_missing_ports() {
+    for port in crate::config::missing_ports() {
+        println!("  net             : [port.{port}] unused: no port {port} on this machine");
+    }
+}
+
 /// One line per network (boot, and after a change).
 pub fn log_networks(nets: &[crate::config::Lan]) {
     for (name, port) in crate::config::missing_networks() {
         println!("  net             : network {name} left out: no port {port} on this machine");
     }
+    log_missing_ports();
     for n in nets {
         println!(
             "  net {}       : {} {} ({}, zone {})",
-            crate::config::PORTS[n.port],
+            crate::config::PORT_NAMES[n.port],
             n.name,
             cidr(n),
             if n.vid == 0 {

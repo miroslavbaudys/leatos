@@ -73,13 +73,15 @@ per-port moderation values (`PortShared`). `config::set_ports` already records h
 
 ## 3. Steps
 
-1. **Config crate** (small): `MAX_PORTS = 4`, `PORT_NAMES`, `port_index`, `is_port_name`;
+1. ✅ (2026-11-28) **Config crate** (small): `MAX_PORTS = 4`, `PORT_NAMES`, `port_index`,
+   `is_port_name`;
    `PORTS` goes (its users move to these); validation of `[[network]] ports` and
    `[port.<name>]` against `is_port_name`; `unsupported()` keeps refusing several ports per
    network (bridge) and takes its message from `PORT_NAMES`. The existing `validate::MAX_PORTS`
    (ports listed per network, 8) is renamed so the two do not mix. Host tests: every name up to
    the cap accepted, `lan3` refused, round trip; `config` fuzz target.
-2. **Kernel** (small): `shared::MAX_PORTS` from the config crate; the compile-time asserts
+2. ✅ in QEMU (2026-11-28) **Kernel** (small): `shared::MAX_PORTS` from the config crate; the
+   compile-time asserts
    (§2); bring-up up to the cap with the log line beyond it; missing-port lines for `[port.*]`;
    `port_names` = detected ∪ configured; every `PORTS[i]` user bounded by `present`
    (`igb_itr_us=` over the detected ports only: done, §2). `kcheck-x86`, `kclippy` on both
@@ -100,6 +102,13 @@ per-port moderation values (`PortShared`). `config::set_ports` already records h
 
 Steps 1–2 change nothing for the apu4 (four NICs, same names, same order); step 3's lab run with
 the default layout is the check for that.
+
+Done so far (2026-11-28): steps 1–2. The asserts fire (cap 9: both; cap 8 builds on x86_64).
+`store-test.sh` now checks `port_names` (present ports; `[port.lan2]` with no such NIC listed and
+logged unused; control: the next save drops it). Passed: host tests, `config` fuzz 5 min
+(1.8 M runs), kclippy for every feature on both arches, store-test (aarch64, x86_64, igb),
+cli-test x86_64, smoke both arches, lab aarch64 / x86_64, `LAB_PORTS=1` aarch64 and x86_64 igb
+(the latter once failed its ECN download check on a cut-off console read, passed on rerun).
 
 ## 4. Open questions
 

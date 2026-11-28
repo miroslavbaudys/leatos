@@ -27,8 +27,9 @@ Keep them current when you change what they describe; keep this file to the map 
   task `svc` (`svc.rs`: WAN, LAN services, mgmt; the router's own UDP / ICMP in `local.rs`, its
   TCP = `crates/proto-tcp` per link), `shared.rs` = the only coupling between them, `mgmt.rs` +
   `mgmt.html` = web interface and API on :80. No host stack (smoltcp is gone, docs/own-tcp.md).
-- Ports: `wan0` + routed LAN ports `lan0`–`lan2` (NICs in PCI order), no bridge; networks (VLANs)
-  are link slots on a port.
+- Ports: `wan0` + routed LAN ports `lan0`–`lan2` (NICs in PCI order, at most
+  `config::MAX_PORTS` = 4, docs/dynamic-ports.md), no bridge; networks (VLANs) are link slots on a
+  port.
 - `crates/`: sans-IO protocol and policy crates: `fwd` (forwarder, conntrack/NAT, firewall, routes,
   fragments), `qdisc` (CoDel, fq_codel, CAKE), `proto-{dhcp,dns,dot,pppoe,sntp,mdns,http,tcp}`,
   `auth`, `cli`, `text-screen` (the console on a screen), `ps2-kbd` (its keyboard), `config`

@@ -10,8 +10,9 @@ redirects, WAN anti-spoofing, mDNS reflect rules (docs/mdns.md), and the
 web interface's Networks and Firewall pages (§9), DNS hosts and
 split-horizon DNS views (docs/dns-views.md; in QEMU, 2026-11-18). All of
 it but the DNS views runs on the apu4 as the developer's home router.
-A network on several ports (a bridge) and port names other than
-`lan0`–`lan2` are refused as unsupported (`Config::unsupported`). Schema v1 is
+A network on several ports (a bridge) and port names past the cap (other
+than `lan0`–`lan2`, `MAX_PORTS` = 4, docs/dynamic-ports.md) are refused as
+unsupported (`Config::unsupported`). Schema v1 is
 in `docs/config-and-storage.md` §5. v2 is the data model the multipage
 web interface is built against (Networks and Firewall pages). It also covers
 the kernel work listed for M10 in `docs/roadmap.md`: one router interface
@@ -110,7 +111,8 @@ ip = "10.10.0.10"
 networks = ["lan"]          # optional: who gets this answer (docs/dns-views.md)
 
 [shaping]                   # unchanged from v1
-[port.lan0]                 # per physical port (wan0, lan0-lan2); none = defaults
+[port.lan0]                 # per physical port (wan0, lan0-lan2); none = defaults; one the
+                            # machine lacks is kept, listed, logged unused
 rx_moderation_us = 0        # igb RX interrupt moderation, µs, 0-8191; applied live
 tx_moderation_us = 0        # igb TX-completion interrupt moderation (MSI-X), same
 [mgmt]                      # on_wan, password_hash (PBKDF2-SHA256, crates/auth)

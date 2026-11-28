@@ -23,7 +23,9 @@
 #   rebuild, DHCP/DNS reconfigured; a rate-only change keeps the queue;
 #   port.lan0.rx_moderation_us 0 -> 50 -> 0 and tx_moderation_us
 #   0 -> 20 -> 0 live, wan0 untouched (QEMU_NIC=igb; TX only on x86_64,
-#   MSI-X; null elsewhere and on virtio-net).
+#   MSI-X; null elsewhere and on virtio-net); port_names = the ports
+#   present, plus [port.lan2] (no such NIC) while a save has it, with an
+#   "unused" line (control: the next save drops it, the list shrinks).
 # Trials (LAN address changes; trial_secs=20):
 #   saved as a trial -> boots as one; saving again -> 409; confirm without
 #   password -> 401; confirm -> kept across a reboot. Controls: no confirm
@@ -206,7 +208,7 @@ python3 -I -c 'import json,sys
 c=json.load(open(sys.argv[1])); c["dns"]["cache_entries"]=1000
 c["network"][0]["dhcp"]["static"]=[{"mac":"52:54:00:00:00:08","ip":"10.20.0.8","hostname":"tv"}]
 c["shaping"]["down_kbit"]=50000; c["shaping"]["qdisc"]="fq_codel"
-c["port"]={"lan0":{"rx_moderation_us":50,"tx_moderation_us":20}}
+c["port"]={"lan0":{"rx_moderation_us":50,"tx_moderation_us":20},"lan2":{"rx_moderation_us":30}}
 open(sys.argv[2],"w").write(json.dumps(c))' "$WORK/cfg.json" "$WORK/new.json"
 status uptime_s >/dev/null; up0="$(json "$WORK/status" uptime_s)"
 # port.<name>.rx_moderation_us (docs/igb-interrupt-moderation.md): igb
@@ -219,7 +221,9 @@ if [[ "${QEMU_NIC:-virtio}" == igb ]]; then ITR=("0 0" "0 50" "0 0"); else ITR=(
 if [[ "${QEMU_NIC:-virtio}" == igb && "$ARCH" == x86_64 ]]; then TXI=("0 0" "0 20" "0 0"); else TXI=("null null" "null null" "null null"); fi
 check "igb rx moderation before the save (wan0, lan0)" "${ITR[0]}" "$(json "$WORK/status" interfaces.0.rx_moderation_us) $(json "$WORK/status" interfaces.1.rx_moderation_us)"
 check "igb tx moderation before the save (wan0, lan0)" "${TXI[0]}" "$(json "$WORK/status" interfaces.0.tx_moderation_us) $(json "$WORK/status" interfaces.1.tx_moderation_us)"
-check "status lists every port name" '["wan0", "lan0", "lan1", "lan2"]' "$(json "$WORK/status" port_names)"
+# port_names = the ports this machine has (QEMU_NET=user: wan0, lan0) and
+# those the stored config has settings for (docs/dynamic-ports.md).
+check "status lists the ports present" '["wan0", "lan0"]' "$(json "$WORK/status" port_names)"
 check "JSON save -> 200" 200 "$(code -u admin:test -X POST -H 'Content-Type: application/json' --data-binary @"$WORK/new.json" "$URL/api/config")"
 check "JSON save: no trial, applied live" "false true" "$(json "$WORK/resp" trial) $(json "$WORK/resp" applied)"
 sleep 3
@@ -232,6 +236,9 @@ check "qdisc rebuilt as FQ-CoDel" "1 1" "$(count 'qos ingress    : now shaped 50
 check "DHCP and DNS reconfigured (1 reservation, cache 1000)" 1 "$(count 'lan services    : reconfigured: .*(1 static, 0 lease(s) dropped).*cache 1000')"
 check "port.lan0.rx_moderation_us applied live, to lan0 only (wan0, lan0)" "${ITR[1]}" "$(status interfaces.0.rx_moderation_us) $(json "$WORK/status" interfaces.1.rx_moderation_us)"
 check "port.lan0.tx_moderation_us applied live, to lan0 only (wan0, lan0)" "${TXI[1]}" "$(json "$WORK/status" interfaces.0.tx_moderation_us) $(json "$WORK/status" interfaces.1.tx_moderation_us)"
+# [port.lan2], a port this machine lacks: kept, listed, reported.
+check "[port.lan2] (no such NIC): listed in port_names" '["wan0", "lan0", "lan2"]' "$(status port_names)"
+check "  ... reported unused" 1 "$(count 'net             : \[port.lan2\] unused: no port lan2 on this machine')"
 if [[ "${QEMU_NIC:-virtio}" == igb ]]; then
   check "  ... logged for lan0 only" "0 1" "$(count 'net wan0       : rx moderation now') $(count 'net lan0       : rx moderation now 50 us')"
 fi
@@ -252,6 +259,7 @@ check "rate-only change -> 200, applied" "200 true" "$(code -u admin:test -X POS
 check "  ... queue kept, new rate" "1 60000" "$(count 'qos ingress    : now shaped 60000 kbit/s (download), overhead 0 B, queue [0-9]* KiB ([0-9]* ms), queue kept') $(status ingress.shaped_kbit)"
 sleep 2
 check "  ... [port.*] left out: igb rx moderation off again" "${ITR[2]}" "$(status interfaces.0.rx_moderation_us) $(json "$WORK/status" interfaces.1.rx_moderation_us)"
+check "  ... [port.*] left out: lan2 no longer listed" '["wan0", "lan0"]' "$(status port_names)"
 check "  ... and tx moderation" "${TXI[2]}" "$(json "$WORK/status" interfaces.0.tx_moderation_us) $(json "$WORK/status" interfaces.1.tx_moderation_us)"
 
 echo "== trials"

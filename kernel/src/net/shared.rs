@@ -12,7 +12,7 @@
 //! ```
 //!
 //! A **port** is a NIC with its egress qdisc (`wan0`, then the LAN ports
-//! `lan0`.., `config::PORTS`); a **link** is a router interface on a
+//! `lan0`.., `config::PORT_NAMES`); a **link** is a router interface on a
 //! port: the WAN on `wan0`, and one per network on its LAN port
 //! (untagged, or a VLAN; routed ports, no bridge: a network is on one
 //! port). The forwarder, ARP, the router stack and the services work per
@@ -196,8 +196,9 @@ impl PortShared {
 
 /// Router interfaces: the WAN, and one slot per possible network.
 pub const MAX_LINKS: usize = 1 + crate::config::schema::MAX_NETWORKS;
-/// NICs used: the WAN and up to three LAN ports (the apu4's four).
-pub const MAX_PORTS: usize = crate::config::PORTS.len();
+/// NICs used: the WAN and up to three LAN ports (the apu4's four); the
+/// cap lives in the config crate (docs/dynamic-ports.md).
+pub const MAX_PORTS: usize = crate::config::MAX_PORTS;
 /// The LAN port network slots start on (`lan0`).
 pub const FIRST_LAN_PORT: usize = 1;
 
@@ -380,7 +381,7 @@ pub struct Control {
 }
 
 pub struct Shared {
-    /// `ports[0]` = WAN, then the LAN ports (`config::PORTS`).
+    /// `ports[0]` = WAN, then the LAN ports (`config::PORT_NAMES`).
     pub ports: Vec<PortShared>,
     /// `links[0]` = the WAN (port 0), then [`MAX_LINKS`]` - 1` network
     /// slots, each on its network's LAN port (none without a LAN port).

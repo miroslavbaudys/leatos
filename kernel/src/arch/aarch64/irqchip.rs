@@ -263,6 +263,9 @@ pub fn msi_vector(_n: usize) -> Option<u32> {
     None
 }
 
+/// Device vectors [`msi_vector`] hands out: none.
+pub const MSI_VECTOR_COUNT: usize = 0;
+
 pub fn msi_message(_vector: u32, _core: usize) -> Option<(u64, u32)> {
     None
 }

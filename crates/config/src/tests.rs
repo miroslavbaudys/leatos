@@ -1839,6 +1839,48 @@ fn queue_ms_written_only_when_set() {
     assert_eq!(parse(&c.to_toml()).unwrap().shaping.queue_ms, 50);
 }
 
+/// The port names: `wan0`, then `lan{i-1}` up to the cap; every name
+/// below the cap is accepted in `[[network]] ports` and `[port.<name>]`,
+/// the first name past it (and the WAN as a network's port) is not.
+#[test]
+fn port_names_up_to_the_cap() {
+    assert_eq!(PORT_NAMES.len(), MAX_PORTS);
+    assert_eq!(PORT_NAMES[0], PORT_WAN);
+    for (i, name) in PORT_NAMES.iter().enumerate() {
+        assert_eq!(port_index(name), Some(i));
+        assert!(is_port_name(name));
+        if i > 0 {
+            assert_eq!(*name, alloc::format!("lan{}", i - 1));
+            assert!(is_lan_port(name));
+        }
+    }
+    assert!(!is_lan_port(PORT_WAN));
+    let past = alloc::format!("lan{}", MAX_PORTS - 1);
+    assert!(!is_port_name(&past) && port_index(&past).is_none());
+
+    let base = parse(FULL_V2).unwrap();
+    for name in &PORT_NAMES[1..] {
+        let mut c = base.clone();
+        c.networks[1].ports = vec![String::from(*name)];
+        c.ports.insert(String::from(*name), Port { rx_moderation_us: 10, ..Port::default() });
+        assert_eq!(c.unsupported(), vec![], "{name}");
+        assert_eq!(c.validate(), Ok(()), "{name}");
+        assert_eq!(parse(&c.to_toml()).unwrap(), c, "{name}: round trip");
+    }
+    let mut c = base.clone();
+    c.networks[1].ports = vec![past.clone()];
+    assert_eq!(c.unsupported()[0].path, "network.guest.ports");
+    assert!(c.unsupported()[0].msg.contains("lan0, lan1, lan2"), "{:?}", c.unsupported());
+    c.networks[1].ports = vec![String::from(PORT_WAN)];
+    assert_eq!(c.unsupported()[0].path, "network.guest.ports");
+    assert_eq!(
+        invalid(|c| {
+            c.ports.insert(past.clone(), Port { rx_moderation_us: 10, ..Port::default() });
+        }),
+        [alloc::format!("port.{past}")]
+    );
+}
+
 /// `[port.<name>]`: defaults for ports without a table, written only
 /// when there is one, round trip, port names and range checked, the CLI's
 /// `config set` on a table that is not written yet.

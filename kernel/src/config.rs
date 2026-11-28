@@ -29,15 +29,42 @@ static BOOTARGS: spin::Once<&'static str> = spin::Once::new();
 static PORTS_PRESENT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(usize::MAX);
 
 /// Port names by index, in PCI order: the first NIC is the WAN, the
-/// others the LAN ports (docs/config-v2.md, `network.ports`).
-pub use schema::PORTS;
+/// others the LAN ports (docs/config-v2.md, `network.ports`), at most
+/// [`MAX_PORTS`] (docs/dynamic-ports.md).
+pub use schema::{MAX_PORTS, PORT_NAMES};
 
-/// A port's index in [`PORTS`] (= `net::shared::Shared::ports`).
+/// A port's index in [`PORT_NAMES`] (= `net::shared::Shared::ports`).
 pub fn port_index(name: &str) -> Option<usize> {
-    PORTS.iter().position(|p| *p == name)
+    schema::port_index(name)
 }
 
-/// Bring-up found `n` NICs (ports `PORTS[..n]`); `wan_mac` seeds the
+/// The ports the web page lists (`/api/status` `port_names`), in index
+/// order: those this machine has, and those the stored config has
+/// settings for (`[port.<name>]`), so a stored setting stays editable.
+pub fn port_names() -> Vec<&'static str> {
+    let stored = base();
+    PORT_NAMES
+        .iter()
+        .enumerate()
+        .filter(|&(i, name)| port_present(i) || stored.ports.contains_key(*name))
+        .map(|(_, &name)| name)
+        .collect()
+}
+
+/// Ports the stored config has settings for (`[port.<name>]`) that this
+/// machine lacks: not an error (the same file boots on QEMU and on the
+/// apu4), reported like [`missing_networks`].
+pub fn missing_ports() -> Vec<&'static str> {
+    let stored = base();
+    PORT_NAMES
+        .iter()
+        .enumerate()
+        .filter(|&(i, name)| !port_present(i) && stored.ports.contains_key(*name))
+        .map(|(_, &name)| name)
+        .collect()
+}
+
+/// Bring-up found `n` NICs (ports `PORT_NAMES[..n]`); `wan_mac` seeds the
 /// derived ULA prefix ([`ula_prefix`]). The running config is rebuilt
 /// from the stored one and the boot arguments, so that those which set
 /// every port (`igb_itr_us=`) now set only the ports this machine has.
@@ -329,10 +356,6 @@ pub fn overrides() -> Vec<(String, &'static str)> {
         ("dns_prefetch", "dns.prefetch"),
         ("dns_stale", "dns.stale_secs"),
         ("ipv6", "ipv6.enabled"),
-        ("igb_itr_us", "port.wan0.rx_moderation_us"),
-        ("igb_itr_us", "port.lan0.rx_moderation_us"),
-        ("igb_itr_us", "port.lan1.rx_moderation_us"),
-        ("igb_itr_us", "port.lan2.rx_moderation_us"),
     ];
     let args = bootargs();
     let mut v = Vec::new();
@@ -346,18 +369,20 @@ pub fn overrides() -> Vec<(String, &'static str)> {
                 Some(n) => path.replace('*', &n.name),
                 None => String::from(path),
             };
-            // A port this machine lacks has no field to override.
-            let absent = path
-                .strip_prefix("port.")
-                .and_then(|r| r.split('.').next())
-                .is_some_and(|p| !port_index(p).is_some_and(port_present));
-            if k == key && !shadowed && !absent && !v.iter().any(|(p, _)| *p == path) {
+            if k == key && !shadowed && !v.iter().any(|(p, _)| *p == path) {
                 v.push((path, if k == "pppoe_pass" { "pppoe_pass=***" } else { kv }));
             }
         }
     }
     if arg(args, "mgmt") == Some("wan") {
         v.push((String::from("mgmt.on_wan"), "mgmt=wan"));
+    }
+    // `igb_itr_us=` sets every port this machine has (a port it lacks has
+    // no field to override).
+    if let Some(kv) = args.split_whitespace().find(|kv| kv.split('=').next() == Some("igb_itr_us")) {
+        for (_, name) in PORT_NAMES.iter().enumerate().filter(|(i, _)| port_present(*i)) {
+            v.push((alloc::format!("port.{name}.rx_moderation_us"), kv));
+        }
     }
     v
 }
@@ -467,7 +492,7 @@ fn apply_bootargs(c: &mut schema::Config, args: &str) {
         // Every port this machine has (all of them before bring-up,
         // [`set_ports`]), so no entry for a port it lacks.
         let us = us.min(schema::MAX_RX_MODERATION_US as u64) as u32;
-        for (_, &name) in PORTS.iter().enumerate().filter(|(i, _)| port_present(*i)) {
+        for (_, &name) in PORT_NAMES.iter().enumerate().filter(|(i, _)| port_present(*i)) {
             c.ports.entry(String::from(name)).or_default().rx_moderation_us = us;
         }
     }
@@ -568,7 +593,7 @@ impl core::fmt::Display for Redacted<'_> {
 #[derive(Clone)]
 pub struct Lan {
     pub name: String,
-    /// Its port: the index in [`PORTS`] (1 = `lan0`).
+    /// Its port: the index in [`PORT_NAMES`] (1 = `lan0`).
     pub port: usize,
     /// 802.1Q VLAN ID on its port, 0 = untagged.
     pub vid: u16,
