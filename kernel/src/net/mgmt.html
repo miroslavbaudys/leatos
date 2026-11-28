@@ -233,8 +233,12 @@
   <!-- ================= Interfaces ================= -->
   <section class="page" data-page="interfaces" data-title="Interfaces" hidden>
     <h2>Interfaces</h2>
-    <p class="lead">Physical ports and the router's addresses on them.</p>
+    <p class="lead">Physical ports, their network cards' settings, and the router's addresses on them.</p>
     <div class="card"><h3>Ports</h3><div class="tw"><table id="ifs"></table></div></div>
+    <form class="card cfg" autocomplete="off"><h3>Network cards</h3>
+      <div class="tw"><table id="nicports"><tr><td class="muted">Waiting for the router's ports…</td></tr></table></div>
+      <p class="hint">RX interrupt moderation: at most one receive interrupt per this many µs under load (0 = off, at most 8191); a packet after a quiet moment is never delayed. A port's value applies to what it receives: wan0 the download, the LAN ports uploads and traffic between networks. TX-completion moderation applies only while the port's transmit ring is full (its interrupt is off otherwise): a longer interval delays refilling it; not measured yet. Intel i210/i211 only, applied within a second. On an apu4 at gigabit, 50–100 µs cut interrupts 2–3× with no latency cost; on a 90/18 Mbit/s line it saved nothing (docs/igb-interrupt-moderation.md). Pinned to MAC: the port keeps its name on the NIC with that MAC whatever the PCI order (a Proxmox VM with more than four NICs, a NIC added or replaced); ports without a pin take the other NICs in PCI order. Applied at boot, as a trial: a wrong pin can move the WAN or your network to another socket.</p>
+    </form>
     <div class="card"><h3>Queues</h3><div class="tw"><table id="qdiscs"></table></div>
       <p class="hint">Each port's transmit side has its own queue (CAKE by default); settings under <a href="#/shaping">Traffic shaping</a>.</p></div>
     <div class="card"><h3>Networks on the LAN ports</h3><div class="tw"><table id="ifnets"></table></div>
@@ -443,11 +447,7 @@
           <label class="check"><input data-path="shaping.ack_filter" type="checkbox">ACK filter on upload (drops TCP ACKs a newer one makes redundant; for asymmetric lines)</label>
         </div>
       </div>
-      <p class="hint">Another queue discipline, fairness or ECN setting rebuilds the queue (packets in it are dropped once).</p>
-    </form>
-    <form class="card cfg" autocomplete="off"><h3>Network cards</h3>
-      <div class="tw"><table id="nicports"><tr><td class="muted">Waiting for the router's ports…</td></tr></table></div>
-      <p class="hint">RX interrupt moderation: at most one receive interrupt per this many µs under load (0 = off, at most 8191); a packet after a quiet moment is never delayed. A port's value applies to what it receives: wan0 the download, the LAN ports uploads and traffic between networks. TX-completion moderation applies only while the port's transmit ring is full (its interrupt is off otherwise): a longer interval delays refilling it; not measured yet. Intel i210/i211 only, applied within a second. On an apu4 at gigabit, 50–100 µs cut interrupts 2–3× with no latency cost; on a 90/18 Mbit/s line it saved nothing (docs/igb-interrupt-moderation.md). Pinned to MAC: the port keeps its name on the NIC with that MAC whatever the PCI order (a Proxmox VM with more than four NICs, a NIC added or replaced); ports without a pin take the other NICs in PCI order. Applied at boot, as a trial: a wrong pin can move the WAN or your network to another socket.</p>
+      <p class="hint">Another queue discipline, fairness or ECN setting rebuilds the queue (packets in it are dropped once). NIC interrupt moderation and ports pinned to MACs: under <a href="#/interfaces">Interfaces</a>.</p>
     </form>
     <div class="card"><h3>Queues now</h3><div class="tw"><table id="qdiscs2"></table></div></div>
   </section>

@@ -106,8 +106,9 @@ port's value affects only what that port receives: `wan0` the download, the LAN 
 traffic between networks. So the measurements above suggest the LAN ports first. It only affects
 Intel igb NICs (i210, i211, QEMU's 82576); other NICs ignore it.
 
-- Web interface: Shaping page, card "Network cards": every port, with or without a NIC right
-  now, so a stored value can always be changed; beside each field what is in effect.
+- Web interface: Interfaces page (Traffic shaping until 2026-11-28), card "Network cards":
+  every port, with or without a NIC right now, so a stored value can always be changed; beside
+  each field what is in effect.
 - Serial console: `config set port.lan0.rx_moderation_us = 100`, then `config save`.
 - `config.toml` (a port without a table stays at 0):
 
