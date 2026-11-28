@@ -26,7 +26,7 @@ Gaps found (2026-11-24, by reading the code):
 | Spin window 4 ms on any hypervisor | `kernel/src/config.rs:1595` | tuned for HVF; under KVM a host core spins near 100 % while shaping |
 | TSC calibrated against the PIT (10 ms) | `kernel/src/arch/x86_64/timer.rs:22` | a descheduled vCPU skews it, and with it the shaper rates (min of 3 runs mitigates) |
 | ACPI power button ignored | `kernel/src/arch/x86_64/power.rs` | "Shutdown" times out, Proxmox kills the VM (store survives, but slow and no PPPoE PADT) |
-| Ports named in PCI order, at most 4 | docs/config-v2.md (`ports`), docs/dynamic-ports.md | adding a NIC can swap WAN and LAN; a 5th NIC is logged unused; a 5th passthrough NIC (`hostpci4`, scanned first) becomes `wan0` |
+| Ports named in PCI order, at most 4 | docs/config-v2.md (`ports`), docs/dynamic-ports.md | without `[port.<name>] mac` pins (step 6, done) adding a NIC can swap WAN and LAN, and a 5th passthrough NIC (`hostpci4`, scanned first) becomes `wan0`; a 5th NIC is logged unused |
 | Console on the screen: US layout only | `kernel/src/drivers/screen.rs`, `arch/x86_64/kbd.rs` | noVNC (`vga: std`) shows the console (182x50) and types into the CLI through the PS/2 keyboard (2026-11-28); other layouts type US keys |
 
 ### 1.1 Proxmox's device layout in QEMU (`QEMU_PROXMOX=1`, 2026-11-28)
