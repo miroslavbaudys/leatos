@@ -433,7 +433,8 @@ with step 3.
   crate accepts the whole schema): by a save (web, CLI), by `leatstore
   put`, and a stored config with them is not used (defaults, as for any
   rejected record). Today that is a network on several ports (a bridge),
-  port names other than `lan0`–`lan2`, and a WAN port other than `wan0`.
+  port names past the cap (other than `lan0`–`lan2`; `MAX_PORTS` = 4,
+  docs/dynamic-ports.md), and a WAN port other than `wan0`.
 
 ## 5. Migration and rollback
 - **Version 1 is no longer read** (dropped 2026-11-18). It had one

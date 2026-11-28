@@ -1,4 +1,4 @@
-# Ports from what is detected (plan, M17)
+# Ports from what is detected (M17, done in QEMU 2026-11-28)
 
 2026-11-28. Today leatos has exactly four port names, `wan0` and `lan0`–`lan2` (the apu4's four
 i211). NICs are detected (PCI scan, supported models, PCI order), but at most four are used, a
@@ -105,8 +105,8 @@ per-port moderation values (`PortShared`). `config::set_ports` already records h
    (seen in Chrome; reproduced in the page: config first → `lan0,lan1`; now refilled on the
    next status, `refreshPortMenus`, keeping each choice); three texts still said "the LAN
    port" / "lan0".
-5. **Docs** (small): CLAUDE.md "Ports" line, kernel/CLAUDE.md, docs/config-v2.md (port names),
-   docs/boot-arguments.md (`igb_itr_us=`: detected ports only), docs/lab-tests.md,
+5. ✅ (2026-11-28) **Docs** (small): CLAUDE.md "Ports" line, kernel/CLAUDE.md, docs/config-v2.md
+   (port names), docs/boot-arguments.md (`igb_itr_us=`: detected ports only), docs/lab-tests.md,
    docs/proxmox.md (at most 4 NICs, step 6 builds on this), roadmap M17 status.
 
 Steps 1–2 change nothing for the apu4 (four NICs, same names, same order); step 3's lab run with

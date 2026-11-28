@@ -26,7 +26,7 @@ Gaps found (2026-11-24, by reading the code):
 | Spin window 4 ms on any hypervisor | `kernel/src/config.rs:1595` | tuned for HVF; under KVM a host core spins near 100 % while shaping |
 | TSC calibrated against the PIT (10 ms) | `kernel/src/arch/x86_64/timer.rs:22` | a descheduled vCPU skews it, and with it the shaper rates (min of 3 runs mitigates) |
 | ACPI power button ignored | `kernel/src/arch/x86_64/power.rs` | "Shutdown" times out, Proxmox kills the VM (store survives, but slow and no PPPoE PADT) |
-| Ports named in PCI order | docs/config-v2.md (`ports`) | adding a NIC can swap WAN and LAN |
+| Ports named in PCI order, at most 4 | docs/config-v2.md (`ports`), docs/dynamic-ports.md | adding a NIC can swap WAN and LAN; a 5th NIC is logged unused; a 5th passthrough NIC (`hostpci4`, scanned first) becomes `wan0` |
 | Console on the screen: US layout only | `kernel/src/drivers/screen.rs`, `arch/x86_64/kbd.rs` | noVNC (`vga: std`) shows the console (182x50) and types into the CLI through the PS/2 keyboard (2026-11-28); other layouts type US keys |
 
 ### 1.1 Proxmox's device layout in QEMU (`QEMU_PROXMOX=1`, 2026-11-28)
@@ -43,8 +43,9 @@ HEAD (2026-11-28): the `get_pci_addr_map` in `src/PVE/QemuServer/PCI.pm`,
   (1e.0). Behind `pcidmi` sit four `pci-bridge`s `pci.0`–`pci.3`, so **every VM device is two
   bridges down** (bus 06 in QEMU's numbering).
 - On `pci.0`: balloon 0x3 (on by default in Proxmox), watchdog i6300esb 0x4, `ahci0` 0x7,
-  `virtio0` 0xa, `net0`–`net2` 0x12–0x14. `QEMU_NIC=igb` puts the NICs on the root ports, as
-  passthrough with `pcie=1` does.
+  `virtio0` 0xa, `net0`–`net2` 0x12–0x14 (`net3`, `net4` 0x15, 0x16 with `LAB_LAN_PORTS`).
+  `QEMU_NIC=igb` puts the NICs on the root ports, as passthrough with `pcie=1` does (a 5th on
+  `ich9-pcie-port-5` at `pcie.0` 10.0, which qemu-server adds for `hostpci4`).
 - The CD is `ide2`, which on q35 is `ide-cd,bus=ide.1,unit=0` on the built-in controller. Disks
   are `virtio0` (`virtio-blk-pci,...,id=virtio0,bus=pci.0,addr=0xa`) or `sata0`
   (`ide-hd,bus=ahci0.0`). Boot is by `bootindex` (CD 100, disk 101) with `-boot strict=on`.
