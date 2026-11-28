@@ -441,6 +441,12 @@
       </div>
       <p class="hint">Another queue discipline, fairness or ECN setting rebuilds the queue (packets in it are dropped once).</p>
     </form>
+    <form class="card cfg" autocomplete="off"><h3>Network cards</h3>
+      <div class="form">
+        <label>igb RX interrupt moderation, µs (empty or 0 = off, at most 8191)<input data-path="nic.igb_itr_us" data-opt type="number" min="0" max="8191" placeholder="0"></label>
+      </div>
+      <p class="hint">Intel i210/i211 only, applied within a second. Fewer interrupts and less CPU at high packet rates; a packet after a quiet moment is never delayed. On an apu4 at gigabit, 50–100 µs cut interrupts 2–3× with no latency cost; on a 90/18 Mbit/s line it saved nothing (docs/igb-interrupt-moderation.md).</p>
+    </form>
     <div class="card"><h3>Queues now</h3><div class="tw"><table id="qdiscs2"></table></div></div>
   </section>
 

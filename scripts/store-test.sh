@@ -20,7 +20,8 @@
 #   /api/config.json; POST without password -> 401; invalid TOML -> 422, inconsistent config -> 422 naming the field,
 #   both leave the store unchanged; a change without a trial (JSON, as the
 #   page sends it) -> saved and applied live, no reboot: shaper rate, qdisc
-#   rebuild, DHCP/DNS reconfigured; a rate-only change keeps the queue.
+#   rebuild, DHCP/DNS reconfigured; a rate-only change keeps the queue;
+#   nic.igb_itr_us 0 -> 50 -> 0 live (QEMU_NIC=igb; null on virtio-net).
 # Trials (LAN address changes; trial_secs=20):
 #   saved as a trial -> boots as one; saving again -> 409; confirm without
 #   password -> 401; confirm -> kept across a reboot. Controls: no confirm
@@ -203,8 +204,14 @@ python3 -I -c 'import json,sys
 c=json.load(open(sys.argv[1])); c["dns"]["cache_entries"]=1000
 c["network"][0]["dhcp"]["static"]=[{"mac":"52:54:00:00:00:08","ip":"10.20.0.8","hostname":"tv"}]
 c["shaping"]["down_kbit"]=50000; c["shaping"]["qdisc"]="fq_codel"
+c["nic"]={"igb_itr_us":50}
 open(sys.argv[2],"w").write(json.dumps(c))' "$WORK/cfg.json" "$WORK/new.json"
 status uptime_s >/dev/null; up0="$(json "$WORK/status" uptime_s)"
+# nic.igb_itr_us (docs/igb-interrupt-moderation.md): igb only, null on
+# virtio-net. Off before this save, 50 after it, off again after the next
+# save leaves [nic] out (each state the control of the others).
+if [[ "${QEMU_NIC:-virtio}" == igb ]]; then ITR=(0 50 0); else ITR=(null null null); fi
+check "igb rx moderation before the save" "${ITR[0]} ${ITR[0]}" "$(json "$WORK/status" interfaces.0.rx_moderation_us) $(json "$WORK/status" interfaces.1.rx_moderation_us)"
 check "JSON save -> 200" 200 "$(code -u admin:test -X POST -H 'Content-Type: application/json' --data-binary @"$WORK/new.json" "$URL/api/config")"
 check "JSON save: no trial, applied live" "false true" "$(json "$WORK/resp" trial) $(json "$WORK/resp" applied)"
 sleep 3
@@ -215,6 +222,10 @@ check "  ... upload shaper untouched, lan0 unshaped" "null null" "$(json "$WORK/
 # (The queue's byte limit sits in between since shaping.queue_ms.)
 check "qdisc rebuilt as FQ-CoDel" "1 1" "$(count 'qos ingress    : now shaped 50000 kbit/s (download), overhead 0 B, queue [0-9]* KiB ([0-9]* ms), FQ-CoDel') $(count 'qos lan0       : now unshaped, queue [0-9]* KiB, FQ-CoDel')"
 check "DHCP and DNS reconfigured (1 reservation, cache 1000)" 1 "$(count 'lan services    : reconfigured: .*(1 static, 0 lease(s) dropped).*cache 1000')"
+check "nic.igb_itr_us applied live (wan0, lan0)" "${ITR[1]} ${ITR[1]}" "$(status interfaces.0.rx_moderation_us) $(json "$WORK/status" interfaces.1.rx_moderation_us)"
+if [[ "${QEMU_NIC:-virtio}" == igb ]]; then
+  check "  ... logged per port" 1 "$([[ "$(count 'net wan0       : rx moderation now 50 us')" -ge 1 && "$(count 'net lan0       : rx moderation now 50 us')" -ge 1 ]] && echo 1 || echo 0)"
+fi
 curl -s -m 10 -u "$AUTH" -o "$WORK/cfg.json" "$URL/api/config.json" || true
 check "saved values read back" "1000 tv" "$(json "$WORK/cfg.json" dns.cache_entries) $(json "$WORK/cfg.json" network.0.dhcp.static.0.hostname)"
 check "no trial after a harmless save" "0 null" "$(count 'config          : trial (') $(status trial)"
@@ -223,10 +234,12 @@ check "kernel stored canonical TOML (defaults written out)" 1 "$("$LEATSTORE" ge
 check "  ... as version 2 (header and text)" "1 1 1" "$("$LEATSTORE" show "$IMG" 2>/dev/null | grep -c 'seq 2 version 2 ' || true) $("$LEATSTORE" get "$IMG" config 2>/dev/null | grep -c -e '^version = 2$' || true) $("$LEATSTORE" get "$IMG" config 2>/dev/null | grep -c '^\[\[network\]\]$' || true)"
 # Rate only: the queue is kept.
 python3 -I -c 'import json,sys
-c=json.load(open(sys.argv[1])); c["shaping"]["down_kbit"]=60000
+c=json.load(open(sys.argv[1])); c["shaping"]["down_kbit"]=60000; c.pop("nic",None)
 open(sys.argv[1],"w").write(json.dumps(c))' "$WORK/cfg.json"
 check "rate-only change -> 200, applied" "200 true" "$(code -u admin:test -X POST -H 'Content-Type: application/json' --data-binary @"$WORK/cfg.json" "$URL/api/config") $(json "$WORK/resp" applied)"
 check "  ... queue kept, new rate" "1 60000" "$(count 'qos ingress    : now shaped 60000 kbit/s (download), overhead 0 B, queue [0-9]* KiB ([0-9]* ms), queue kept') $(status ingress.shaped_kbit)"
+sleep 2
+check "  ... [nic] left out: igb rx moderation off again" "${ITR[2]} ${ITR[2]}" "$(status interfaces.0.rx_moderation_us) $(json "$WORK/status" interfaces.1.rx_moderation_us)"
 
 echo "== trials"
 check "LAN change -> 200" 200 "$(save_toml "$WORK/lan.toml")"

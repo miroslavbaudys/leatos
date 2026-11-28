@@ -955,5 +955,7 @@ of core 1, with the same throughput and ping.
 forwards 90/18, where moderation saves nothing measurable, and LAN-to-LAN
 traffic at line rate is rare there. Revisit with a faster line, routed
 LAN-to-LAN use or CPU-heavy features (M12); 50–100 µs is then the range
-(no latency cost seen, 100 µs is 2 % of CAKE's 5 ms target). `igb_itr_us=`
-stays as the boot argument for that.
+(no latency cost seen, 100 µs is 2 % of CAKE's 5 ms target). Since
+2026-11-28 it is also the config field `nic.igb_itr_us`, applied live by
+the link poll (boot argument `igb_itr_us=` overrides it), so users can
+experiment without a reboot.

@@ -83,7 +83,9 @@ live with the VID; networks on a port the machine lacks are left out (`config::m
 - `igb.rs`: i210/i211 + QEMU's 82576, same TX contract.
   - Own descriptor rings in `mm::dma::DmaRegion`, 256-entry RX ring.
   - INTx or MSI-X (self-masking via `EIAM`, no `ICR` read). TX completions on vector 1 to the
-    transmitting core, armed only while TX is blocked (`arm_tx_irq`). RX moderation `igb_itr_us=`.
+    transmitting core, armed only while TX is blocked (`arm_tx_irq`). RX moderation
+    `nic.igb_itr_us` / `igb_itr_us=` (`set_itr_us`; a save → `Shared::igb_itr_us` → the link
+    poll writes it within a second; `/api/status` `interfaces[].rx_moderation_us`).
   - NIC drops `MPC` + `RQDPC0` → `/api/status` `rx_missed`.
 - `virtio_blk.rs`: the store disk in QEMU: polled, one driver-owned request in flight, yields while
   waiting.

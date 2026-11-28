@@ -1839,6 +1839,26 @@ fn queue_ms_written_only_when_set() {
     assert_eq!(parse(&c.to_toml()).unwrap().shaping.queue_ms, 50);
 }
 
+/// `[nic]` likewise: left out at 0, written and read back when set,
+/// validated against the `EITR` field's range.
+#[test]
+fn nic_written_only_when_set() {
+    assert!(!Config::default().to_toml().contains("nic"), "{}", Config::default().to_toml());
+    let c = parse("[nic]\nigb_itr_us = 100\n").unwrap();
+    assert_eq!(c.nic.igb_itr_us, 100);
+    assert!(c.to_toml().contains("[nic]\nigb_itr_us = 100"), "{}", c.to_toml());
+    assert_eq!(parse(&c.to_toml()).unwrap().nic.igb_itr_us, 100);
+    assert!(parse("[nic]\nigb_itr = 1\n").is_err(), "unknown field");
+    assert_eq!(invalid(|c| c.nic.igb_itr_us = MAX_IGB_ITR_US + 1), ["nic.igb_itr_us"]);
+    let mut ok = Config::default();
+    ok.nic.igb_itr_us = MAX_IGB_ITR_US;
+    assert_eq!(ok.validate(), Ok(()));
+    // The CLI's `config set` on a section that is not written yet.
+    let d = Config::default().with_assignment("nic.igb_itr_us = 50").unwrap();
+    assert_eq!(d.nic.igb_itr_us, 50);
+    assert_eq!(d.with_assignment("nic.igb_itr_us = 0").unwrap(), Config::default());
+}
+
 /// `shaping.ack_filter` likewise: left out while off.
 #[test]
 fn ack_filter_written_only_when_on() {

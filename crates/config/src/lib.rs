@@ -85,6 +85,9 @@ pub struct Config {
     /// other slot).
     pub ipv6: Ipv6,
     pub shaping: Shaping,
+    /// Left out at its defaults, so older kernels still read the config.
+    #[serde(skip_serializing_if = "Nic::is_default")]
+    pub nic: Nic,
     pub mgmt: Mgmt,
     pub time: Time,
 }
@@ -102,6 +105,7 @@ impl Default for Config {
             mdns: Mdns::default(),
             ipv6: Ipv6::default(),
             shaping: Shaping::default(),
+            nic: Nic::default(),
             mgmt: Mgmt::default(),
             time: Time::default(),
         }
@@ -791,6 +795,29 @@ impl Default for Shaping {
             queue_ms: DEFAULT_QUEUE_MS,
             ack_filter: false,
         }
+    }
+}
+
+// ---- NICs ------------------------------------------------------------------
+
+/// Network card tuning; the same setting as the boot argument
+/// `igb_itr_us=` (which overrides it). Applied live.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Nic {
+    /// igb (i210 / i211 / 82576) RX interrupt moderation: at least this
+    /// many µs between two RX interrupts of a NIC under load; a packet
+    /// after a quiet interval still interrupts at once. 0 = none, at most
+    /// [`MAX_IGB_ITR_US`]. Other NICs ignore it (docs/igb-interrupt-moderation.md).
+    pub igb_itr_us: u32,
+}
+
+/// The largest [`Nic::igb_itr_us`]: the `EITR` interval field's maximum.
+pub const MAX_IGB_ITR_US: u32 = 8191;
+
+impl Nic {
+    pub fn is_default(&self) -> bool {
+        *self == Nic::default()
     }
 }
 

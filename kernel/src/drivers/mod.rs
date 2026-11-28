@@ -108,6 +108,13 @@ impl Nic {
         }
     }
 
+    /// Change the RX interrupt moderation (igb; others ignore it).
+    pub fn set_rx_moderation_us(&mut self, us: u32) {
+        if let Self::Igb(n) = self {
+            n.set_itr_us(us);
+        }
+    }
+
     /// Read the device's own counters into [`Self::stats`] (rarely: they
     /// cost register reads).
     pub fn update_stats(&mut self) {

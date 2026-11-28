@@ -321,6 +321,7 @@ pub fn overrides() -> Vec<(String, &'static str)> {
         ("dns_prefetch", "dns.prefetch"),
         ("dns_stale", "dns.stale_secs"),
         ("ipv6", "ipv6.enabled"),
+        ("igb_itr_us", "nic.igb_itr_us"),
     ];
     let args = bootargs();
     let mut v = Vec::new();
@@ -445,6 +446,9 @@ fn apply_bootargs(c: &mut schema::Config, args: &str) {
     }
     if let Some(v) = arg_u64(args, "ipv6") {
         c.ipv6.enabled = v != 0;
+    }
+    if let Some(us) = arg_u64(args, "igb_itr_us") {
+        c.nic.igb_itr_us = us.min(schema::MAX_IGB_ITR_US as u64) as u32;
     }
     if let Some(v) = arg_u64(args, "ecn_up").or(arg_u64(args, "ecn")) {
         s.ecn_up = v != 0;
@@ -1384,15 +1388,14 @@ pub fn neigh_pending() -> usize {
 }
 
 /// igb RX interrupt moderation: the minimum time between two RX interrupts
-/// of a NIC, in µs (`EITR0`; boot argument `igb_itr_us=`, `0` = none, at
-/// most 8191). The NIC still interrupts at once for a packet that arrives
-/// after a quiet interval, so sparse traffic is not delayed; under load the
-/// interrupt rate is capped at 1/interval (docs/bufferbloat-cake.md §7,
-/// "igb (i211) interrupts").
-pub const IGB_ITR_US: u32 = 0;
-
+/// of a NIC, in µs (`EITR0`; config `nic.igb_itr_us`, boot argument
+/// `igb_itr_us=`, `0` = none, at most 8191; default 0). The NIC still
+/// interrupts at once for a packet that arrives after a quiet interval, so
+/// sparse traffic is not delayed; under load the interrupt rate is capped
+/// at 1/interval (docs/igb-interrupt-moderation.md). Applied live: svc
+/// stores it in `Shared::igb_itr_us` after a save, the link poll writes it.
 pub fn igb_itr_us() -> u32 {
-    arg_u64(bootargs(), "igb_itr_us").map_or(IGB_ITR_US, |us| us.min(8191) as u32)
+    get().nic.igb_itr_us.min(schema::MAX_IGB_ITR_US)
 }
 
 /// The WAN's link layer is the datapath's (ARP / ND for the WAN address,

@@ -177,6 +177,12 @@ pub(crate) fn check(c: &Config) -> Result<(), Vec<Issue>> {
             format!("must be at most {MAX_OVERHEAD} bytes"),
         );
     }
+    if c.nic.igb_itr_us > crate::MAX_IGB_ITR_US {
+        x.add(
+            "nic.igb_itr_us",
+            format!("must be at most {} µs (0 = no moderation)", crate::MAX_IGB_ITR_US),
+        );
+    }
     let ntp = &c.time.ntp_servers;
     if ntp.len() > MAX_NTP_SERVERS {
         x.add(

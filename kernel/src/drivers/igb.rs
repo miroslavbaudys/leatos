@@ -426,9 +426,7 @@ impl Igb {
         let tx_vector = msix && tx_vector;
         // Interval = bits 14:2 in µs; 0 "is not a valid setting" (datasheet
         // §8.8.14), so "none" is the 1 µs minimum. TX: always the minimum.
-        self.itr_us = itr_us.min(0x1fff);
-        let itr = if self.itr_us == 0 { EITR_MIN } else { self.itr_us << 2 };
-        self.regs.write32(EITR0, itr | EITR_CNT_INGR);
+        self.set_itr_us(itr_us);
         self.regs.write32(EITR1, EITR_MIN | EITR_CNT_INGR);
         // IVAR0: byte 0 = RX queue 0 → vector 0, byte 1 = TX queue 0 →
         // vector 0, or 1 with a TX vector.
@@ -457,6 +455,16 @@ impl Igb {
     /// RX interrupt moderation in µs (0 = none).
     pub fn itr_us(&self) -> u32 {
         self.itr_us
+    }
+
+    /// Set the RX interrupt moderation (`EITR0`, µs, at most 8191; 0 =
+    /// none, written as the 1 µs minimum). Safe while running: a write
+    /// with `CNT_INGR` leaves the running counter alone, so the new
+    /// interval takes over from the next interrupt.
+    pub fn set_itr_us(&mut self, us: u32) {
+        self.itr_us = us.min(0x1fff);
+        let itr = if self.itr_us == 0 { EITR_MIN } else { self.itr_us << 2 };
+        self.regs.write32(EITR0, itr | EITR_CNT_INGR);
     }
 
     /// Fold the NIC's RX drop counters into [`Stats::rx_missed`]: `MPC`

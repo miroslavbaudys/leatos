@@ -705,14 +705,22 @@ async fn park() -> ! {
     }
 }
 
-/// Primary only: link state and counters of every port, once a second.
+/// Primary only: link state and counters of every port, once a second;
+/// a changed `nic.igb_itr_us` goes to the NICs here.
 fn poll_links(ports: &[Port], sh: &Shared) {
+    let itr = sh.igb_itr_us.load(core::sync::atomic::Ordering::Relaxed);
     for (port, sp) in ports.iter().zip(&sh.ports) {
         let mut g = port.dev.lock();
         let Some(dev) = g.as_mut() else { continue };
         let changed = dev.link_changed();
         dev.update_stats();
         let stats = dev.stats();
+        let mut moderation = dev.rx_moderation_us();
+        if moderation.is_some_and(|us| us != itr) {
+            dev.set_rx_moderation_us(itr);
+            moderation = dev.rx_moderation_us();
+            println!("  net {}       : rx moderation now {} us", port.name, moderation.unwrap_or(0));
+        }
         drop(g);
         let mut link = port.link.lock();
         if changed.is_some() {
@@ -727,7 +735,11 @@ fn poll_links(ports: &[Port], sh: &Shared) {
             Some((false, ..)) => println!("  net {}       : link down", port.name),
             None => {}
         }
-        *sp.snap.lock() = PortSnap { stats, link: *link };
+        *sp.snap.lock() = PortSnap {
+            stats,
+            link: *link,
+            rx_moderation_us: moderation,
+        };
         sp.rates.record(stats.rx_bytes, stats.tx_bytes, timer::ticks());
     }
 }

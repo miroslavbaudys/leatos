@@ -1505,10 +1505,13 @@ fn status_json(
             });
             rates.push(']');
         }
+        let moderation = snap
+            .rx_moderation_us
+            .map_or_else(|| String::from("null"), |us| format!("{us}"));
         let _ = write!(
             s,
             "{}{{\"name\":{},\"model\":{},\"mac\":{},\"vlan\":{vlan},\"link\":{link},\"addrs\":[{}]{rates},\
-             \"rx_packets\":{},\"rx_bytes\":{},\"rx_no_buf\":{},\"rx_missed\":{},\"tx_packets\":{},\"tx_bytes\":{},\
+             \"rx_moderation_us\":{moderation},\"rx_packets\":{},\"rx_bytes\":{},\"rx_no_buf\":{},\"rx_missed\":{},\"tx_packets\":{},\"tx_bytes\":{},\
              \"qdisc\":{{\"shaped_kbit\":{rate},\"limit_bytes\":{limit},\"ack_drops\":{ack_drops},\"sent\":{},\"dropped\":{},\"aqm_drops\":{aqm_drops},\"blue_drops\":{blue_drops},\"overflow_drops\":{overflow_drops},\"ecn_marked\":{},\"backlog_packets\":{},\"delay\":{delay}}}}}",
             if n > 0 { "," } else { "" },
             json_str(nif.name),

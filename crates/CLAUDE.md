@@ -179,6 +179,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     `config::wan_link`, `net/svc.rs` `configure_static`, applied live); written only when set. The
     PPPoE password is a secret (`without_secrets`/`keep_secrets`: never shown by API/CLI, kept when
     a save leaves it out).
+  - `[nic]`: `igb_itr_us` (0–`MAX_IGB_ITR_US`), left out at the default like `queue_ms` /
+    `ack_filter`, so older kernels still read the config.
   - Version 1 (`[lan]`) is refused with a hint (`Error::OldVersion`); record header version =
     `VERSION`.
   - `unsupported()` lists what the kernel does not implement yet (today: a network on several ports

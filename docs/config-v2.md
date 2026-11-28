@@ -110,6 +110,8 @@ ip = "10.10.0.10"
 networks = ["lan"]          # optional: who gets this answer (docs/dns-views.md)
 
 [shaping]                   # unchanged from v1
+[nic]                       # written only when set (older kernels refuse it)
+igb_itr_us = 0              # igb RX interrupt moderation, µs, 0-8191; applied live
 [mgmt]                      # on_wan, password_hash (PBKDF2-SHA256, crates/auth)
 [time]                      # unchanged
 ```

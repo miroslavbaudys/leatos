@@ -97,5 +97,28 @@ ports is rare.
 
 Revisit it with a faster internet line, heavy routing between LAN networks, or CPU-heavy features
 such as a VPN (M12). Then 50–100 µs is the range: it cuts interrupts 2–3× at gigabit with no
-latency cost seen, and 100 µs is only 2 % of CAKE's 5 ms target delay. It can be tried on a
-running router with the boot argument `igb_itr_us=` (docs/boot-arguments.md), no rebuild needed.
+latency cost seen, and 100 µs is only 2 % of CAKE's 5 ms target delay.
+
+## Try it on your router
+
+The interval is a config setting, applied within a second of a save, without a reboot. It only
+affects Intel igb NICs (i210, i211, QEMU's 82576); other NICs ignore it.
+
+- Web interface: Shaping page, card "Network cards", field "igb RX interrupt moderation, µs".
+- Serial console: `config set nic.igb_itr_us = 100`, then `config save`.
+- `config.toml`:
+
+  ```toml
+  [nic]
+  igb_itr_us = 100   # µs, 0 = off (the default), at most 8191
+  ```
+
+- Boot argument `igb_itr_us=100`: overrides the config, for a test that a reboot undoes.
+
+`/api/status` shows the value in effect per port (`interfaces[].rx_moderation_us`), and the log
+says `net lan0 : rx moderation now 100 us` when it changes. To judge it, compare CPU per core
+(Overview page) and the NIC's own drops (`rx_missed` on the Interfaces page) under the same load,
+as in the tables above; `rx_missed` must stay 0.
+
+Before rolling back to a kernel older than this setting, set it back to 0: an older kernel refuses
+a config with an unknown `[nic]` section and boots with defaults. At 0 the section is not written.

@@ -51,6 +51,8 @@ pub struct PortSnap {
     pub stats: drivers::Stats,
     /// (up, Mbit/s, full duplex), if the NIC reports it.
     pub link: Option<(bool, u32, bool)>,
+    /// RX interrupt moderation in effect, µs, if the NIC has it (igb).
+    pub rx_moderation_us: Option<u32>,
 }
 
 /// A port's throughput over the last [`HISTORY`] samples (one per
@@ -400,6 +402,10 @@ pub struct Shared {
     /// task receiving on the WAN (`dp_down`); svc only reconfigures and
     /// reads it. A shaper without a rate = no ingress stage.
     pub ingress: Mutex<PortQdisc>,
+    /// igb RX interrupt moderation wanted, µs (`nic.igb_itr_us`, boot
+    /// argument `igb_itr_us=`): set by svc after a save, written to the
+    /// NICs by the link poll within a second.
+    pub igb_itr_us: AtomicU32,
 }
 
 /// One line of the routing table as shown (`/api/status` `routes`, CLI
@@ -439,6 +445,7 @@ pub fn init(ports: Vec<PortShared>, links: Vec<LinkShared>, ingress: PortQdisc) 
             routes: Mutex::new(Vec::new()),
             routes6: Mutex::new(Vec::new()),
             ingress: Mutex::new(ingress),
+            igb_itr_us: AtomicU32::new(crate::config::igb_itr_us()),
         }))
     })
 }
