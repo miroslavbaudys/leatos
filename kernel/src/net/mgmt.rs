@@ -1323,6 +1323,17 @@ fn status_json(
         );
         first = false;
     });
+    // Device interrupts handled per core since boot, as in the log's "cpu"
+    // line (igb moderation, docs/bufferbloat-cake.md §7).
+    cpu.push_str("],\"dev_irqs\":[");
+    for core in 0..crate::smp::online() {
+        let _ = write!(
+            cpu,
+            "{}{}",
+            if core > 0 { "," } else { "" },
+            crate::irq::dev_irqs(core)
+        );
+    }
     cpu.push_str("]}");
     // CPU temperature (milli-°C; null without a sensor, e.g. in QEMU),
     // with a history at the CPU load's interval.
