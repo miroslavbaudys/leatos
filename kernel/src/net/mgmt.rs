@@ -125,6 +125,20 @@ const FLUSH_TIMEOUT: Duration = Duration::from_millis(1000);
 /// upload early can leave the connection half-open).
 const LINGER: Duration = Duration::from_secs(2);
 const PAGE: &str = include_str!("mgmt.html");
+/// FNV-1a of the page, `/api/status` `page`: an open page reloads itself when
+/// the router serves a different one (an upgrade). The build id cannot tell:
+/// every uncommitted build is `<commit>-dirty`.
+const PAGE_ID: u32 = {
+    let b = PAGE.as_bytes();
+    let mut h: u32 = 0x811c_9dc5;
+    let mut i = 0;
+    while i < b.len() {
+        h ^= b[i] as u32;
+        h = h.wrapping_mul(0x0100_0193);
+        i += 1;
+    }
+    h
+};
 /// `GET /api/log`: at most this much of the RAM log's tail (all of it).
 const LOG_MAX: usize = 64 * 1024;
 
@@ -1368,7 +1382,7 @@ fn status_json(
     let microcode = crate::smp::microcode_json();
     let _ = write!(
         s,
-        "{{\"version\":{},\"build\":{},\"image\":{image},\"arch\":{},\"cmdline\":{},\"config\":{},\"overrides\":{{{}}},\"store\":{},\"disks\":[{}],\"trial\":{},\"uptime_s\":{},\"forwarded\":{},\"dropped\":{},\"tx_failed\":{},\"nic_lock_waits\":{{\"rx\":{},\"tx\":{},\"rx_us\":{},\"tx_us\":{}}},\"vlan_drops\":{},\"conntrack\":{},\"early_drops\":{},\"conntrack_pass_us\":{{\"last\":{},\"max\":{}}},\"housekeeping_us\":{{\"last\":{},\"max\":{}}},\"revoked\":{},\"rejected\":{},\"icmp_errors\":{},\"unreachable6\":{},\"neigh_probes\":{},\"lan_nd\":{{\"arp_replies\":{},\"na_sent\":{},\"conflicts\":{},\"local_no_route\":{},\"local_queued\":{},\"local_dropped\":{}}},\"wan_nd\":{{\"medium\":\"{}\",\"arp_replies\":{},\"na_sent\":{}}},\"wan_dhcp\":{},\"local\":{{\"udp_dropped\":{},\"udp_unbound\":{},\"echo_replies\":{},\"other_dropped\":{},\"tcp\":{}}},\
+        "{{\"version\":{},\"build\":{},\"page\":\"{PAGE_ID:08x}\",\"image\":{image},\"arch\":{},\"cmdline\":{},\"config\":{},\"overrides\":{{{}}},\"store\":{},\"disks\":[{}],\"trial\":{},\"uptime_s\":{},\"forwarded\":{},\"dropped\":{},\"tx_failed\":{},\"nic_lock_waits\":{{\"rx\":{},\"tx\":{},\"rx_us\":{},\"tx_us\":{}}},\"vlan_drops\":{},\"conntrack\":{},\"early_drops\":{},\"conntrack_pass_us\":{{\"last\":{},\"max\":{}}},\"housekeeping_us\":{{\"last\":{},\"max\":{}}},\"revoked\":{},\"rejected\":{},\"icmp_errors\":{},\"unreachable6\":{},\"neigh_probes\":{},\"lan_nd\":{{\"arp_replies\":{},\"na_sent\":{},\"conflicts\":{},\"local_no_route\":{},\"local_queued\":{},\"local_dropped\":{}}},\"wan_nd\":{{\"medium\":\"{}\",\"arp_replies\":{},\"na_sent\":{}}},\"wan_dhcp\":{},\"local\":{{\"udp_dropped\":{},\"udp_unbound\":{},\"echo_replies\":{},\"other_dropped\":{},\"tcp\":{}}},\
          \"pool\":{{\"free\":{pool_free},\"capacity\":{pool_cap},\"alloc_failures\":{pool_fail}}},\
          \"heap\":{{\"used\":{heap_used},\"free\":{heap_free},{heap_ops}}},\"cpu\":{cpu},\"temp\":{temp},\"memory\":{memory},\"microcode\":{microcode},\"wan_lease\":{wan_lease},\"pppoe\":{},\"pppoe_drops\":{},\
          \"fragments\":{{\"forwarded\":{},\"parked\":{},\"park_drops\":{},\"split\":{},\"split_drops\":{}}},\"drop_reasons\":{{{}}},\"entropy\":{},\"mgmt\":{{\"on_wan\":{},\"auth\":{},\"password\":{},\"upgrade\":{},\"persist\":{},\"origin_check\":{},\"refused\":{{\"host\":{},\"cross_site\":{}}},\"throttle\":{{\"sources\":{},\"throttled\":{},\"hash_busy\":{},\"evicted\":{}}}}},\"port_names\":[{}],\"interfaces\":[",

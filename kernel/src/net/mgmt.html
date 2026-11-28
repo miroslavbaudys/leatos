@@ -197,6 +197,8 @@
     <div id="trialmsg" class="msg"></div>
   </div>
   <div id="offline" class="banner" hidden>The router does not answer. This page keeps trying.</div>
+  <div id="newpage" class="banner" hidden>The router now runs a different build (<span id="newbuild"></span>) with a
+    different version of this page. Save or discard your changes, then <button id="newreload" class="plain">reload</button>.</div>
 
   <!-- ================= Overview ================= -->
   <section class="page" data-page="" data-title="Overview">
@@ -889,6 +891,9 @@ const DROP_TEXT = {
 };
 let savedReboot = false;
 let st = null, lastUptime = null, failures = 0;
+// The page this tab runs (`/api/status` `page`, a hash the kernel computes):
+// a different one after an upgrade means this tab's code is stale.
+let pageId = null;
 async function refresh() {
   if (locked()) return;
   try {
@@ -904,6 +909,15 @@ async function refresh() {
   }
   failures = 0;
   $("offline").hidden = true;
+  if (st.page) {
+    pageId ??= st.page;
+    if (st.page !== pageId) {
+      // Stale code against a new API: reload, unless that would lose edits.
+      if (!changes().length) { location.reload(); return; }
+      $("newbuild").textContent = st.build ?? "?";
+      $("newpage").hidden = false;
+    }
+  }
   trackRates(st);
   if (st.cpu) showCpu(st.cpu);
   showTemp(st.temp);
@@ -2117,6 +2131,7 @@ function showReview(issues = []) {
 }
 $("reviewdlg").onclick = (ev) => { if (ev.target.hasAttribute?.("data-close")) $("reviewdlg").close(); };
 $("review").onclick = () => showReview();
+$("newreload").onclick = () => location.reload();
 $("rclose").onclick = () => $("reviewdlg").close();
 $("discard").onclick = async () => {
   if (changes().length && !(await ask("Discard changes?", "All unsaved changes on every page are lost.", "Discard", true))) return;

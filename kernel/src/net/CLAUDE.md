@@ -149,8 +149,9 @@ The web interface on :80.
 - **Passwords:** a saved clear `mgmt.password` is hashed first (`Config::hash_new_password`, salt
   from `kernel/src/entropy.rs`) and ends all sessions.
 - **API:**
-  - `GET /api/status` (incl. `drop_reasons`, `mgmt.auth`, `routes`, per queue `delay`),
-    `GET /api/log` (RAM log, auth).
+  - `GET /api/status` (incl. `drop_reasons`, `mgmt.auth`, `routes`, per queue `delay`, `page` =
+    FNV-1a of `mgmt.html`: an open tab reloads when it changes, or with unsaved edits shows a
+    banner), `GET /api/log` (RAM log, auth).
   - `POST /api/upgrade` streamed into the staging area; `POST /api/upgrade/persist` (stored as a
     trial, reboot) + `/api/upgrade/confirm|revert`; `POST /api/reboot`.
   - `GET /api/config[.json]`, `GET /api/config/effective[.json]` (boot arguments applied: for moving
