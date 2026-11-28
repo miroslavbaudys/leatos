@@ -178,7 +178,15 @@ pub(crate) fn check(c: &Config) -> Result<(), Vec<Issue>> {
             format!("must be at most {MAX_OVERHEAD} bytes"),
         );
     }
+    let mut pinned: BTreeMap<crate::Mac, &str> = BTreeMap::new();
     for (name, p) in &c.ports {
+        if let Some(mac) = p.mac {
+            if mac.is_multicast() || mac.is_zero() {
+                x.add(format!("port.{name}.mac"), "must be a unicast MAC address (a NIC's)");
+            } else if let Some(other) = pinned.insert(mac, name) {
+                x.add(format!("port.{name}.mac"), format!("{mac} is already port.{other}.mac"));
+            }
+        }
         if !crate::is_port_name(name) {
             x.add(
                 format!("port.{name}"),

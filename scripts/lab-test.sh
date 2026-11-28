@@ -456,6 +456,14 @@
 #                        fail); LAB_PORTS_EXTRA=0 (no 5th NIC: its check
 #                        fails). With LAB_GUEST_LIVE=1 the networks are
 #                        added live.
+#   LAB_PORT_PINS=1      (implies LAB_GUEST=1) ports by MAC: the router's
+#                        config pins wan0 to mac 52:54:00:00:00:01 and lan0
+#                        to :02 ([port.<name>] mac). Check: wan0 comes up on
+#                        :01. With LAB_NIC_SWAP=1 (the LAN NIC first in PCI
+#                        order, QEMU_NIC_SWAP) the pins put them back and the
+#                        whole lab passes; negative control: LAB_NIC_SWAP=1
+#                        alone (no pins: wan0 is the LAN NIC, the lab fails).
+#   LAB_NIC_SWAP=1       the router's LAN NIC before its WAN NIC in PCI order
 #   LAB_PORTS_EXTRA=1    with LAB_PORTS: the 5th NIC (0 = the control);
 #                        default 0 with QEMU_PROXMOX=1 QEMU_NIC=igb (its root
 #                        port is scanned first: it would become wan0)
@@ -578,6 +586,9 @@ ROUTES="${LAB_ROUTES:-}"
 PORTS="${LAB_PORTS:-}"
 PORTS_NET="${LAB_PORTS_NET:-lan1}"
 PORTS_EXTRA="${LAB_PORTS_EXTRA:-1}"
+PINS="${LAB_PORT_PINS:-}"
+NIC_SWAP="${LAB_NIC_SWAP:-}"
+[[ -n "$PINS" ]] && GUEST=1
 # Proxmox with igb passthrough: a 5th NIC is hostpci4 on a root port at
 # pcie.0 10.0, which a PCI scan reaches before hostpci0-3 at 1c.x, so it
 # would become wan0 (as it would on a real Proxmox VM; docs/dynamic-ports.md
@@ -714,6 +725,7 @@ input = "drop"
 allow = ["dhcp", "dns", "ping"$([[ -n "$MDNS" ]] && echo ', "mdns"')]
 forward_to = ["wan"]
 
+$([[ -n "$PINS" ]] && printf '\n# Ports by MAC (LAB_PORT_PINS).\n[port.wan0]\nmac = "52:54:00:00:00:01"\n\n[port.lan0]\nmac = "52:54:00:00:00:02"\n')
 $([[ -n "$PORTS" ]] && printf '\n# The LAN ports (LAB_PORTS): untagged on lan1 and lan2, or the negative\n# control on lan0 as VLANs 40 and 41.\n[[network]]\nname = "wired"\nports = ["%s"]\n%s\nipv4 = "10.40.0.1/24"\n\n[[network]]\nname = "wired2"\nports = ["%s"]\n%s\nipv4 = "10.41.0.1/24"\n' "$PORTS_NET" "$([[ "$PORTS_NET" == lan0 ]] && echo 'vlan = 40')" "$([[ "$PORTS_NET" == lan0 ]] && echo lan0 || echo lan2)" "$([[ "$PORTS_NET" == lan0 ]] && echo 'vlan = 41')")
 
 # The client's "lan to guest" throughput check (WAN ingress shaping).
@@ -889,7 +901,7 @@ fi
 PAGE_SHA=$(shasum -a 256 kernel/src/net/mgmt.html | cut -d' ' -f1)
 
 echo "== start leatos${ROUTER_ARGS:+ ($(echo "$ROUTER_ARGS" | sed 's/pppoe_pass=[^ ]*/pppoe_pass=***/'))}"
-QEMU_STORE="$ROUTER_STORE" QEMU_NET=lab LAB_LAN_PORT="$LAN_PORT" LAB_LAN_PEER="$ROUTER_PEER" LAB_WAN_PORT="$WAN_PORT" LAB_LAN_PORTS="${PORTS:+$LAN1_PORT $LAN2_PORT$([[ "$PORTS_EXTRA" == 1 ]] && echo " $EXTRA_PORT")}" QEMU_PCAP_DIR="$PCAP_DIR" QEMU_ACCEL="$QEMU_ACCEL" QEMU_APPEND="$ROUTER_ARGS" \
+QEMU_NIC_SWAP="${NIC_SWAP:+1}" QEMU_STORE="$ROUTER_STORE" QEMU_NET=lab LAB_LAN_PORT="$LAN_PORT" LAB_LAN_PEER="$ROUTER_PEER" LAB_WAN_PORT="$WAN_PORT" LAB_LAN_PORTS="${PORTS:+$LAN1_PORT $LAN2_PORT$([[ "$PORTS_EXTRA" == 1 ]] && echo " $EXTRA_PORT")}" QEMU_PCAP_DIR="$PCAP_DIR" QEMU_ACCEL="$QEMU_ACCEL" QEMU_APPEND="$ROUTER_ARGS" \
   scripts/qemu-run.sh "target/$ARCH-unknown-none/debug/leatos" >"$WORK/router.log" 2>&1 &
 PIDS+=($!)
 wait_for "$WORK/router.log" "leatos: boot ok" 40 || { echo "router did not boot:"; cat "$WORK/router.log"; exit 1; }
@@ -965,7 +977,7 @@ if [[ "$SHAPE_KBIT" != 0 && -z "$SWARM$UPLOAD$BIDIR$TCP_LOSS$TCP_RST" ]]; then
   [[ -n "$ACK" ]] && pairs=("$downq download $down")
   for pair in "${pairs[@]}"; do
     set -- $pair
-    line=$(cat "$RLOG" | grep "qdisc $1 " | tail -1)
+    line=$(cat "$RLOG" | grep "qdisc $1 " | tail -1 || true) # none: reported below, not set -e
     drops=$(echo "$line" | sed -n 's/.*aqm drops \([0-9]*\).*/\1/p')
     marks=$(echo "$line" | sed -n 's/.*ecn marks \([0-9]*\).*/\1/p')
     what="$2 ($1): aqm drops ${drops:-?}, ecn marks ${marks:-?}"
@@ -990,7 +1002,7 @@ if [[ "$SHAPE_KBIT" != 0 && -z "$SWARM$UPLOAD$BIDIR$TCP_LOSS$TCP_RST" ]]; then
   # the client's download check shows TCP still delivered the file whole.
   # Negative control LAB_ACK_FILTER=0: no ACK drops, the check fails.
   if [[ -n "$ACK" ]]; then
-    wl=$(cat "$RLOG" | grep "qdisc wan0 " | tail -1)
+    wl=$(cat "$RLOG" | grep "qdisc wan0 " | tail -1 || true)
     ackd=$(echo "$wl" | sed -n 's/.*ack drops \([0-9]*\).*/\1/p')
     sent=$(echo "$wl" | sed -n 's/.*, sent \([0-9]*\),.*/\1/p')
     if [[ -n "$ackd" && "$ackd" -gt 0 ]]; then
@@ -1000,7 +1012,7 @@ if [[ "$SHAPE_KBIT" != 0 && -z "$SWARM$UPLOAD$BIDIR$TCP_LOSS$TCP_RST" ]]; then
     fi
   fi
   qms=${LAB_EXPECT_QUEUE_MS:-100}
-  wq=$(cat "$RLOG" | grep "qdisc wan0 ")
+  wq=$(cat "$RLOG" | grep "qdisc wan0 " || true)
   ovf=$(echo "$wq" | tail -1 | sed -n 's/.*overflow drops \([0-9]*\).*/\1/p')
   worst=$(echo "$wq" | sed -n 's/.*max sojourn \([0-9]*\)\.[0-9]* ms.*/\1/p' | sort -n | tail -1)
   what="wan0 worst sojourn ${worst:-?} ms, overflow drops ${ovf:-?} (expected <= $((qms + 20)) ms)"
@@ -1071,6 +1083,18 @@ if [[ -z "$ISP_STATIC" && -z "${ISP_PPPOE:-}" ]]; then
       echo "  LAB FAIL: dhcp wan renewal: ${rcv:-?} replies taken, lease lost $lost time(s) (${wd:-no wan_dhcp})"
       router_fails=$((router_fails + 1))
     fi
+  fi
+fi
+
+# Ports by MAC (LAB_PORT_PINS / LAB_NIC_SWAP): wan0 is the NIC with mac
+# :01 on the ISP's wire, whatever the PCI order (control: LAB_NIC_SWAP=1
+# alone puts :02 there).
+if [[ -n "$PINS$NIC_SWAP" ]]; then
+  w=$(grep -E "net wan0 +: .* mac 52:54:00:00:00:0[0-9]" "$RLOG" | head -1 || true)
+  if echo "$w" | grep -q "mac 52:54:00:00:00:01"; then
+    echo "  LAB PASS: ports by mac: wan0 on mac :01 (${w##*: })$([[ -n "$NIC_SWAP" ]] && echo ', NICs swapped in PCI order')"
+  else
+    echo "  LAB FAIL: ports by mac: wan0 is ${w##*: } (expected mac 52:54:00:00:00:01)"; router_fails=$((router_fails + 1))
   fi
 fi
 

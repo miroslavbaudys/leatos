@@ -182,6 +182,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   - Ports: `MAX_PORTS` (4, the cap everything sized by the port count derives from,
     docs/dynamic-ports.md), `PORT_NAMES` (`wan0`, `lan{i-1}`), `port_index`, `is_port_name`,
     `is_lan_port`; `validate::MAX_NETWORK_PORTS` = ports listed per network (a bridge, later).
+    Ports by MAC: `[port.<name>] mac` (unicast, each once; a change `needs_trial`),
+    `Config::port_pins`, `assign_ports` (pinned NICs to their names, the rest in PCI order,
+    `PinNote`s for missing MACs or names past the count).
   - `[port.<name>]` (`Config::ports`, `Config::port`): per physical port in `PORT_NAMES`,
     `rx_moderation_us`, `tx_moderation_us` (0–`MAX_RX_MODERATION_US`); a port without a table
     gets the defaults; tables holding only defaults are dropped on read and not written (the

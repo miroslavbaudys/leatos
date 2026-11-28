@@ -202,6 +202,11 @@ Modes that imply `LAB_GUEST=1`:
   `LAB_PORTS_EXTRA=0` (no 5th NIC: its check fails). On `QEMU_PROXMOX=1 QEMU_NIC=igb` the 5th NIC
   is left out (its root port is scanned first, it would be wan0; an INFO line says so). With
   `LAB_GUEST_LIVE=1` the networks are added live.
+- `LAB_PORT_PINS=1` (ports by MAC, docs/proxmox.md step 6): the router's config pins wan0 to mac
+  :01 and lan0 to :02; router log: wan0 on :01. `LAB_NIC_SWAP=1` puts the LAN NIC first in PCI
+  order (`QEMU_NIC_SWAP`: swapped slots for igb and the Proxmox layout, swapped command-line
+  order otherwise); with the pins the whole lab passes. Negative control: `LAB_NIC_SWAP=1` alone
+  (wan0 is the LAN NIC: the lab and the check fail).
 
 ### `LAB_IPV6=1`: IPv6 (docs/ipv6.md)
 

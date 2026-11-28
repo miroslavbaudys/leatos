@@ -1917,7 +1917,7 @@ fn port_settings() {
         ["port.lan2.rx_moderation_us"]
     );
     let mut ok = Config::default();
-    ok.ports.insert("wan0".into(), Port { rx_moderation_us: MAX_RX_MODERATION_US, tx_moderation_us: MAX_RX_MODERATION_US });
+    ok.ports.insert("wan0".into(), Port { rx_moderation_us: MAX_RX_MODERATION_US, tx_moderation_us: MAX_RX_MODERATION_US, mac: None });
     assert_eq!(ok.validate(), Ok(()));
     assert_eq!(
         invalid(|c| {
@@ -2073,4 +2073,80 @@ fn ipv6_upstreams_ntp_and_routes() {
     assert_eq!(c.route_via(&c.routes[0]), RouteVia::Network(&c.networks[0]));
     assert!(c.network_routes("lan").is_empty(), "no option 121 for IPv6");
     assert_eq!(parse(&c.to_toml()).unwrap(), c);
+}
+
+/// Ports by MAC (`[port.<name>] mac`, `assign_ports`): pins win, the rest
+/// keep PCI order, a missing MAC falls back to PCI order, extra NICs are
+/// unused; validation and the trial.
+#[test]
+fn ports_by_mac() {
+    let m = |b: u8| Mac([0x52, 0x54, 0, 0, 0, b]);
+    // No pins: PCI order, as before; past the cap unused.
+    let a = assign_ports(&[m(1), m(2), m(3)], &[]);
+    assert_eq!((a.nics, a.unused, a.notes), (vec![0, 1, 2], vec![], vec![]));
+    let five = [m(1), m(2), m(3), m(4), m(5)];
+    let a = assign_ports(&five, &[]);
+    assert_eq!((a.nics, a.unused), (vec![0, 1, 2, 3], vec![4]));
+    // The Proxmox case: the 5th NIC is scanned first; pinning wan0 and
+    // lan0 puts them back, the unpinned rest keeps PCI order.
+    let scanned = [m(5), m(1), m(2), m(3), m(4)];
+    let a = assign_ports(&scanned, &[(0, m(1)), (1, m(2))]);
+    assert_eq!((a.nics, a.unused, a.notes), (vec![1, 2, 0, 3], vec![4], vec![]));
+    // Swapped WAN and LAN: the pins swap them back (negative control: the
+    // same NICs without pins keep the swapped order).
+    let a = assign_ports(&[m(2), m(1)], &[(0, m(1)), (1, m(2))]);
+    assert_eq!(a.nics, vec![1, 0]);
+    assert_eq!(assign_ports(&[m(2), m(1)], &[]).nics, vec![0, 1]);
+    // A pinned NIC beyond the cap is preferred over an unpinned one.
+    let a = assign_ports(&five, &[(3, m(5))]);
+    assert_eq!((a.nics, a.unused), (vec![0, 1, 2, 4], vec![3]));
+    // A pinned MAC no NIC has: noted, the name goes by PCI order.
+    let a = assign_ports(&[m(7), m(2)], &[(0, m(1))]);
+    assert_eq!((a.nics, a.notes), (vec![0, 1], vec![PinNote::Missing { port: 0, mac: m(1) }]));
+    // Pinned to a port past the count (2 NICs, lan2): the NIC takes a free
+    // name first.
+    let a = assign_ports(&[m(1), m(2)], &[(3, m(1))]);
+    assert_eq!((a.nics, a.notes), (vec![0, 1], vec![PinNote::PastPorts { port: 3, nic: 0 }]));
+    let a = assign_ports(&[m(1), m(2)], &[(0, m(2)), (3, m(1))]);
+    assert_eq!(a.nics, vec![1, 0]);
+    // Every assignment is a permutation of a subset (fuzz-like sweep).
+    for pins in [vec![], vec![(0, m(3))], vec![(2, m(1)), (0, m(5))], vec![(1, m(9))]] {
+        for k in 0..=5 {
+            let a = assign_ports(&five[..k], &pins);
+            let mut all: Vec<usize> = a.nics.iter().chain(&a.unused).copied().collect();
+            all.sort();
+            assert_eq!(all, (0..k).collect::<Vec<_>>(), "{pins:?} {k}");
+            assert_eq!(a.nics.len(), k.min(MAX_PORTS));
+        }
+    }
+
+    // Config: written, round trip, pins in index order.
+    let c = parse("[port.lan0]\nmac = \"52:54:00:00:00:02\"\n[port.wan0]\nmac = \"52:54:00:00:00:01\"\n").unwrap();
+    assert_eq!(c.port_pins(), vec![(0, m(1)), (1, m(2))]);
+    assert!(c.to_toml().contains("[port.wan0]\nrx_moderation_us = 0\ntx_moderation_us = 0\nmac = \"52:54:00:00:00:01\""), "{}", c.to_toml());
+    assert_eq!(parse(&c.to_toml()).unwrap(), c);
+    // Validation: unicast, not zero, each MAC once.
+    for bad in ["01:00:5e:00:00:01", "00:00:00:00:00:00"] {
+        assert_eq!(
+            invalid(|c| {
+                c.ports.insert("wan0".into(), Port { mac: Some(bad.parse().unwrap()), ..Port::default() });
+            }),
+            ["port.wan0.mac"]
+        );
+    }
+    assert_eq!(
+        invalid(|c| {
+            c.ports.insert("wan0".into(), Port { mac: Some(m(1)), ..Port::default() });
+            c.ports.insert("lan0".into(), Port { mac: Some(m(1)), ..Port::default() });
+        }),
+        ["port.wan0.mac"]
+    );
+    // A pin change boots as a trial; another port setting does not.
+    let base = parse(FULL_V2).unwrap();
+    let mut p = base.clone();
+    p.ports.insert("wan0".into(), Port { mac: Some(m(1)), ..Port::default() });
+    assert!(p.needs_trial(&base));
+    let mut q = base.clone();
+    q.ports.insert("wan0".into(), Port { rx_moderation_us: 50, ..Port::default() });
+    assert!(!q.needs_trial(&base));
 }

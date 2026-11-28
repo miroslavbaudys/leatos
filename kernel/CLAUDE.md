@@ -29,7 +29,10 @@ Boot arguments: docs/boot-arguments.md.
 `wan0` + LAN ports `lan0`–`lan2` (NICs in PCI order, `config::PORT_NAMES`), at most
 `config::MAX_PORTS` = 4 (the cap in `crates/config`; `shared::MAX_PORTS` and `Touched` follow it,
 compile-time asserts in `stack.rs` for `PortSet` and `arch::irqchip::MSI_VECTOR_COUNT`;
-raising it: docs/dynamic-ports.md §5). A NIC past the cap is logged, not used. Routed ports, no
+raising it: docs/dynamic-ports.md §5). Ports by MAC: `bring_up` initialises every NIC first,
+then `schema::assign_ports` gives pinned NICs (`[port.<name>] mac`) their names and the rest
+the remaining ones in PCI order; a missing pinned MAC is logged. A NIC past the cap is logged
+and dropped (igb resets, virtio unsets its queues). Routed ports, no
 bridge: each network is on one port (`network.ports`), `LinkShared::port` is set live with the
 VID; networks on a port the machine lacks are left out (`config::missing_networks`), and
 `[port.<name>]` settings for one are logged unused (`config::missing_ports`, at boot and after a

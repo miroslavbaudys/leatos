@@ -20,6 +20,8 @@
 #                        LAB_LAN_PORT + 1; LAB_TCP_LOSS: the relay)
 #   LAB_LAN1_PORT=10007  lab mode: a third NIC, the LAN port lan1 (client's
 #                        second NIC uses +1); unset = no lan1
+#   QEMU_NIC_SWAP=1      user or lab mode: the LAN NIC (mac :02) before the WAN NIC
+#                        (:01) in PCI order, for ports by MAC (the lab's LAB_NIC_SWAP)
 #   LAB_LAN_PORTS="10007 10009 10011"
 #                        lab or user mode, instead of LAB_LAN1_PORT: more NICs after
 #                        lan0, one per UDP link port (peer +1): lan1, lan2, ..
@@ -191,6 +193,9 @@ if [[ "$PVE" == 1 ]]; then
   esac
 fi
 
+# QEMU_NIC_SWAP: the LAN NIC takes the WAN NIC's slot and vice versa.
+if [[ "${QEMU_NIC_SWAP:-0}" == 1 ]]; then t="$WAN_ADDR"; WAN_ADDR="$LAN_ADDR"; LAN_ADDR="$t"; fi
+
 NET=(-nic none)
 if [[ "${QEMU_NET:-none}" == "user" ]]; then
   NET=(
@@ -207,6 +212,10 @@ if [[ "${QEMU_NET:-none}" == "lab" ]]; then
     -netdev "dgram,id=lan,local.type=inet,local.host=127.0.0.1,local.port=$lp,remote.type=inet,remote.host=127.0.0.1,remote.port=${LAB_LAN_PEER:-$((lp + 1))}"
     -device "$NIC,netdev=lan,mac=52:54:00:00:00:02$LAN_ADDR"
   )
+fi
+# QEMU_NIC_SWAP: the LAN pair first on the command line (automatic slots).
+if [[ "${QEMU_NIC_SWAP:-0}" == 1 && "${QEMU_NET:-none}" =~ ^(user|lab)$ ]]; then
+  NET=("${NET[@]:4:4}" "${NET[@]:0:4}") # -netdev X -device Y per NIC
 fi
 # lan1, lan2, ..: MACs 52:54:00:00:00:03, :04, .. (user mode too: dangling links, so the
 # web page shows more ports; lab mode: links to the client).

@@ -115,6 +115,9 @@ networks = ["lan"]          # optional: who gets this answer (docs/dns-views.md)
                             # machine lacks is kept, listed, logged unused
 rx_moderation_us = 0        # igb RX interrupt moderation, µs, 0-8191; applied live
 tx_moderation_us = 0        # igb TX-completion interrupt moderation (MSI-X), same
+mac = "bc:24:11:00:00:02"   # optional: pin this name to the NIC with this MAC (ports by
+                            # MAC, docs/proxmox.md step 6); the others go in PCI order;
+                            # applied at boot, a change boots as a trial
 [mgmt]                      # on_wan, password_hash (PBKDF2-SHA256, crates/auth)
 [time]                      # unchanged
 ```

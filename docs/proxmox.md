@@ -150,7 +150,12 @@ startup: order=1,down=10
 5. **PCI without MCFG** (small–medium): config access over ports 0xCF8/0xCFC behind
    `virtio-drivers`' `ConfigurationAccess`, in `arch/x86_64` (port I/O); neutral code unchanged.
    Makes `i440fx` work. Lab: `QEMU_MACHINE=pc` for smoke + lab.
-6. **Ports by MAC** (medium): optional mapping in `config.toml` (e.g. `wan0 = "bc:24:11:…"`),
+6. ✅ in QEMU (2026-11-28) **Ports by MAC** (medium): `[port.<name>] mac = "bc:24:11:…"`
+   (config-v2), validated (unicast, each once), applied at boot as a trial; pinned NICs get
+   their names, the rest PCI order (`config::assign_ports`); a pinned MAC no NIC has is logged
+   and its name goes by PCI order. Done: `LAB_PORT_PINS=1` with `LAB_NIC_SWAP=1` passes the whole
+   lab on aarch64 virtio and x86_64 igb; control `LAB_NIC_SWAP=1` alone fails (wan0 = the LAN
+   NIC). Web: a "Pinned to MAC" column on the Network cards card. Planned as: optional mapping,
    validated; PCI order stays the default. Helps bare metal too. Lab: NIC order swapped in
    QEMU, mapping holds; negative control: without it the ports swap. Seen in the lab
    (2026-11-28, docs/dynamic-ports.md): with igb passthrough, `hostpci4` and up sit on root

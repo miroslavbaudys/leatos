@@ -158,14 +158,15 @@ point at the rest:
   `irq::MAX_SHARERS = 4` each. 8 NICs + the store disk + the watchdog is at most 3 per line if
   spread evenly: `qemu-run.sh` places the NICs in explicit slots rather than relying on the
   default order.
-- **Name shift:** a NIC that fails bring-up renames every port after it (PCI order); with more
-  ports, more networks move without a word. Ports by MAC (M13 step 6) is the fix; a cheaper
-  safeguard: bring-up logs the PCI address next to each port name, and (with the address
-  stored) a line when a configured port lands on a different address than last boot.
+- **Name shift:** a NIC that fails bring-up renames every unpinned port after it (PCI order);
+  with more ports, more networks move without a word. Ports by MAC (`[port.<name>] mac`, M13
+  step 6, done 2026-11-28) pins the ones that matter; bring-up logs each port's PCI address and
+  MAC.
 - **PCI order on Proxmox with passthrough** (seen in the lab, 2026-11-28): `hostpci4` and up sit
   on root ports at `pcie.0` 10.x, scanned before `hostpci0`–`3` at 1c.x, so a 5th passthrough
-  NIC becomes `wan0` and the rest shift. Past 4 passthrough NICs, ports by MAC (M13 step 6) is
-  needed, not optional. virtio `net0`–`net4` (0x12–0x16) keep their order.
+  NIC becomes `wan0` and the rest shift. Past 4 passthrough NICs, ports by MAC (M13 step 6,
+  `[port.<name>] mac`, done 2026-11-28) is needed, not optional. virtio `net0`–`net4`
+  (0x12–0x16) keep their order.
 - **Cores:** `dp_up` serves every LAN port; with many busy ones it is the bottleneck (the
   small-packet test: one core about 235k pkt/s); spreading LAN ports over more cores is separate
   work (docs/smp.md).

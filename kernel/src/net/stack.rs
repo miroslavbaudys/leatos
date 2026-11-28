@@ -22,7 +22,8 @@ use crate::net::mgmt::Action;
 use crate::net::shared::{self, CTRL_RX_MAX, LinkShared, PortShared, PortSnap, Shared};
 use core::net::{Ipv4Addr, Ipv6Addr};
 use crate::net::svc::HostIf;
-use crate::pci::Pci;
+use crate::config::{PORT_NAMES, schema};
+use crate::pci::{Pci, PciDevice};
 use crate::{arch, println, timer};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -185,24 +186,48 @@ pub fn bring_up(
     let mut shared_ports = Vec::new();
     let mut links = Vec::new();
     let mut hosts = Vec::new();
-    for d in devs.iter().skip(shared::MAX_PORTS) {
-        println!("  net             : NIC {} ({}) not used (at most {} ports)", d.df, d.name(), shared::MAX_PORTS);
+    // Every supported NIC first: its MAC decides its port (ports by MAC,
+    // `[port.<name>] mac`, `schema::assign_ports`; without pins PCI order).
+    let mut found: Vec<(PciDevice, Option<Nic>)> = Vec::new();
+    for d in &devs {
+        match Nic::new(pci, d) {
+            Ok(dev) => found.push((d.clone(), Some(dev))),
+            Err(e) => println!("  net             : NIC {} ({}) init failed: {e:?}", d.df, d.name()),
+        }
     }
-    let lay = layout(devs.len().min(shared::MAX_PORTS), crate::smp::online());
-    for d in devs.iter().take(shared::MAX_PORTS) {
-        // Ports are numbered by the NICs that came up.
-        let i = shared_ports.len();
+    let macs: Vec<schema::Mac> =
+        found.iter().map(|(_, n)| schema::Mac(n.as_ref().map_or([0; 6], |n| n.mac()))).collect();
+    let plan = schema::assign_ports(&macs, &crate::config::get().port_pins());
+    for note in &plan.notes {
+        match *note {
+            schema::PinNote::Missing { port, mac } => println!(
+                "  net {}       : no NIC with mac {mac} (port.{}.mac): the next NIC in PCI order",
+                PORT_NAMES[port], PORT_NAMES[port]
+            ),
+            schema::PinNote::PastPorts { port, nic } => println!(
+                "  net             : NIC {} pinned to {}, but there are only {} ports: placed in PCI order",
+                found[nic].0.df,
+                PORT_NAMES[port],
+                plan.nics.len()
+            ),
+        }
+    }
+    for &k in &plan.unused {
+        let (d, nic) = &mut found[k];
+        println!("  net             : NIC {} ({}) not used (at most {} ports)", d.df, d.name(), shared::MAX_PORTS);
+        // Stops its DMA (igb resets it; virtio unsets its queues).
+        drop(nic.take());
+    }
+    let lay = layout(plan.nics.len(), crate::smp::online());
+    for (i, &k) in plan.nics.iter().enumerate() {
+        let (d, nic) = &mut found[k];
+        let d = d.clone();
+        let d = &d;
+        let Some(mut dev) = nic.take() else { continue };
         // Interrupts go to the core of the task that receives on this port.
         let rx_core = if i == 0 { lay.down } else { lay.up };
         let tx_core = if i == 0 { lay.up } else { lay.down };
-        let name = crate::config::PORT_NAMES[i];
-        let mut dev = match Nic::new(pci, d) {
-            Ok(dev) => dev,
-            Err(e) => {
-                println!("  net {name}: init failed: {e:?}");
-                continue;
-            }
-        };
+        let name = PORT_NAMES[i];
         let mac = dev.mac();
         crate::entropy::mix(&mac);
         let rate = qos.port_rate(i == 0);

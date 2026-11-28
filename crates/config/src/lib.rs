@@ -845,6 +845,89 @@ pub struct Port {
     /// vector is armed only while transmitting is blocked (ring full), so a
     /// longer interval delays the refill of a full ring.
     pub tx_moderation_us: u32,
+    /// Pin this port name to the NIC with this MAC address (ports by MAC,
+    /// docs/proxmox.md step 6): bring-up gives the pinned NICs their
+    /// names and the rest the remaining names in PCI order
+    /// ([`assign_ports`]). A pinned MAC no NIC has is logged and its name
+    /// goes to the next NIC in PCI order. Applied at boot, so a change
+    /// boots as a trial ([`Config::needs_trial`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mac: Option<Mac>,
+}
+
+impl Config {
+    /// The ports pinned to a MAC (`[port.<name>] mac`), as (port index,
+    /// MAC), in index order.
+    pub fn port_pins(&self) -> Vec<(usize, Mac)> {
+        let mut v: Vec<(usize, Mac)> = self
+            .ports
+            .iter()
+            .filter_map(|(name, p)| Some((port_index(name)?, p.mac?)))
+            .collect();
+        v.sort();
+        v
+    }
+}
+
+/// Which NIC each port gets ([`assign_ports`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PortAssignment {
+    /// Per port (index into [`PORT_NAMES`]), the NIC (index into the
+    /// detected NICs, PCI order) it is on; as many ports as NICs, at most
+    /// [`MAX_PORTS`], contiguous from `wan0`.
+    pub nics: Vec<usize>,
+    /// NICs without a port (past the cap), in PCI order.
+    pub unused: Vec<usize>,
+    /// What the pins could not do, for the boot log.
+    pub notes: Vec<PinNote>,
+}
+
+/// A pin [`assign_ports`] could not follow.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PinNote {
+    /// No NIC has the port's MAC: the name went to a NIC in PCI order.
+    Missing { port: usize, mac: Mac },
+    /// The NIC is there, but the machine has fewer ports than the pinned
+    /// name's index: the NIC took a free name in PCI order instead.
+    PastPorts { port: usize, nic: usize },
+}
+
+/// Ports by MAC: `macs` are the detected NICs' MACs in PCI order, `pins`
+/// the configured (port index, MAC) pairs ([`Config::port_pins`]). The
+/// machine has `min(macs.len(), MAX_PORTS)` ports, named contiguously
+/// from `wan0`. A pinned NIC gets its port; every other port gets the
+/// next free NIC in PCI order (pinned NICs first if their port is past
+/// the count, then unpinned ones). Without pins this is PCI order, as
+/// before. NICs left over are `unused`.
+pub fn assign_ports(macs: &[Mac], pins: &[(usize, Mac)]) -> PortAssignment {
+    let n = macs.len().min(MAX_PORTS);
+    let mut slots: Vec<Option<usize>> = vec![None; n];
+    let mut taken = vec![false; macs.len()];
+    let mut notes = Vec::new();
+    let mut displaced = Vec::new();
+    for &(port, mac) in pins {
+        match (0..macs.len()).find(|&i| !taken[i] && macs[i] == mac) {
+            None => notes.push(PinNote::Missing { port, mac }),
+            Some(nic) if port < n && slots[port].is_none() => {
+                slots[port] = Some(nic);
+                taken[nic] = true;
+            }
+            Some(nic) => {
+                notes.push(PinNote::PastPorts { port, nic });
+                displaced.push(nic);
+                taken[nic] = true;
+            }
+        }
+    }
+    // Free ports: displaced pinned NICs first (a pin says "use this NIC"),
+    // then the rest in PCI order.
+    let mut rest = displaced.into_iter().chain((0..macs.len()).filter(|&i| !taken[i]).collect::<Vec<_>>());
+    for slot in slots.iter_mut().filter(|s| s.is_none()) {
+        *slot = rest.next();
+    }
+    let mut unused: Vec<usize> = rest.collect();
+    unused.sort();
+    PortAssignment { nics: slots.into_iter().flatten().collect(), unused, notes }
 }
 
 /// The largest [`Port::rx_moderation_us`] / [`Port::tx_moderation_us`]:
@@ -1308,7 +1391,10 @@ impl Config {
                 .cloned()
                 .collect()
         };
+        // Ports by MAC apply at boot and may move the WAN or the network in
+        // use to another NIC: a trial.
         nets || zones
+            || self.port_pins() != old.port_pins()
             || to_router(self) != to_router(old)
             || self.mgmt.on_wan != old.mgmt.on_wan
             || (self.wan != old.wan && (self.mgmt.on_wan || old.mgmt.on_wan))
