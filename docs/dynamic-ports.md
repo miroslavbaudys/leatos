@@ -93,8 +93,18 @@ per-port moderation values (`PortShared`). `config::set_ports` already records h
    routes; the 5th NIC is reported unused (controls: `LAB_PORTS_NET=lan0`, `LAB_PORTS_EXTRA=0`).
    `igb_itr_us=` on the default layout was checked by hand in QEMU (§2), not as a lab check. Smoke +
    lab on aarch64 (INTx) and x86_64 (MSI-X), `QEMU_NIC=igb` and virtio, `QEMU_PROXMOX=1`.
-4. **Web interface** (small): check the Network cards card and the Networks page with 3 LAN
-   ports and with 1 (QEMU default), in Chrome.
+4. ✅ in QEMU (2026-11-28) **Web interface** (small): checked in Chrome with 3 LAN ports and
+   with 1 (`QEMU_NET=user`, which now also takes `LAB_LAN_PORTS`; igb, a store with networks on
+   lan0–lan2 and `[port.lan2]`). 3 ports: Interfaces lists wan0, lan0–lan2 with their queues and
+   networks; Network cards has four rows, lan2 at its stored 30 µs in effect; Networks shows
+   wired on lan1, wired2 on lan2. 1 port: the log says wired / wired2 left out and `[port.lan2]`
+   unused; Network cards shows wan0, lan0 and lan2 ("none on this port now", 30 kept, "applies
+   when a NIC appears"); the two networks stay editable on their ports (clients "–"; no hint on
+   the page that the port is missing, as before M17). Fixed: the networks' port menus were
+   built before the first `/api/status` arrived and then held only lan0 and their own port
+   (seen in Chrome; reproduced in the page: config first → `lan0,lan1`; now refilled on the
+   next status, `refreshPortMenus`, keeping each choice); three texts still said "the LAN
+   port" / "lan0".
 5. **Docs** (small): CLAUDE.md "Ports" line, kernel/CLAUDE.md, docs/config-v2.md (port names),
    docs/boot-arguments.md (`igb_itr_us=`: detected ports only), docs/lab-tests.md,
    docs/proxmox.md (at most 4 NICs, step 6 builds on this), roadmap M17 status.

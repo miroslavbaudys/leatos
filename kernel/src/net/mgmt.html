@@ -233,8 +233,8 @@
     <div class="card"><h3>Ports</h3><div class="tw"><table id="ifs"></table></div></div>
     <div class="card"><h3>Queues</h3><div class="tw"><table id="qdiscs"></table></div>
       <p class="hint">Each port's transmit side has its own queue (CAKE by default); settings under <a href="#/shaping">Traffic shaping</a>.</p></div>
-    <div class="card"><h3>Networks on the LAN port</h3><div class="tw"><table id="ifnets"></table></div>
-      <p class="hint">Router interfaces on lan0, untagged or on a VLAN: configured under <a href="#/networks">Networks</a>.</p></div>
+    <div class="card"><h3>Networks on the LAN ports</h3><div class="tw"><table id="ifnets"></table></div>
+      <p class="hint">Router interfaces on the LAN ports, untagged or on a VLAN: configured under <a href="#/networks">Networks</a>.</p></div>
   </section>
 
   <!-- ================= Clients ================= -->
@@ -251,7 +251,7 @@
   <!-- ================= Networks ================= -->
   <section class="page" data-page="networks" data-title="Networks" hidden>
     <h2>Networks</h2>
-    <p class="lead">Each network is a subnet on the LAN port, untagged or on its own VLAN, with its own DHCP pool and a firewall zone (for example a guest or IoT network).</p>
+    <p class="lead">Each network is a subnet on one LAN port, untagged or on its own VLAN, with its own DHCP pool and a firewall zone (for example a guest or IoT network).</p>
     <form class="card cfg" autocomplete="off" id="netsform"><h3>Networks</h3>
       <div class="tw"><table id="nets"></table></div>
       <div class="row"><button type="button" id="addnet" class="plain">Add network</button>
@@ -1007,6 +1007,7 @@ async function refresh() {
   if (!st.mgmt.persist) $("persist").checked = false;
 
   renderNicPorts(st);
+  refreshPortMenus();
   showOverrides(st.overrides ?? {});
   $("trialbar").hidden = !st.trial;
   if (st.trial) $("trialleft").textContent = st.trial.remaining_s;
@@ -1365,6 +1366,21 @@ function lanPorts(extra) {
   if (extra && !v.includes(extra)) v.push(extra);
   return v;
 }
+// The networks' port menus are built with the config, which may arrive
+// before the first /api/status: then they hold only lan0 and their own
+// port. Refill them in place when the LAN ports change, keeping each
+// choice (also an unsaved one).
+let portMenuKey = "";
+function refreshPortMenus() {
+  const key = lanPorts().join(",");
+  if (key === portMenuKey) return;
+  portMenuKey = key;
+  for (const sel of document.querySelectorAll('#nets select[data-key="ports"]')) {
+    const cur = sel.value;
+    sel.replaceChildren(...lanPorts(cur).map((p) => el("option", { value: p, textContent: p })));
+    sel.value = cur;
+  }
+}
 function renderNets(list) {
   const t = $("nets");
   t.replaceChildren(el("tr", {}, ["Name", "Port", "VLAN", "Router address / prefix", "Zone", "DHCP", "IPv6", "Clients", ""].map((h) => el("th", { textContent: h }))));
@@ -1391,6 +1407,7 @@ function netRow(n = {}, i = netOrig.length) {
   const port = el("select", { dataset: { key: "ports" }, title: "The LAN port this network is on (tagged with its VLAN, or untagged)" });
   for (const p of lanPorts(cur)) port.append(el("option", { value: p, textContent: p }));
   port.value = cur;
+  portMenuKey = "";
   const dhcp = el("input", { type: "checkbox", checked: n.dhcp?.enabled !== false, dataset: { key: "dhcp" } });
   const ipv6 = el("input", { type: "checkbox", checked: n.ipv6 !== false, dataset: { key: "ipv6" },
     title: "IPv6 on this network (its unique local and global /64s, router advertisements) while IPv6 is on under System; off = IPv4 only" });

@@ -21,7 +21,7 @@
 #   LAB_LAN1_PORT=10007  lab mode: a third NIC, the LAN port lan1 (client's
 #                        second NIC uses +1); unset = no lan1
 #   LAB_LAN_PORTS="10007 10009 10011"
-#                        lab mode, instead of LAB_LAN1_PORT: more NICs after
+#                        lab or user mode, instead of LAB_LAN1_PORT: more NICs after
 #                        lan0, one per UDP link port (peer +1): lan1, lan2, ..
 #                        and past the 4-port cap one the kernel reports
 #                        unused (docs/dynamic-ports.md); at most 3
@@ -207,7 +207,10 @@ if [[ "${QEMU_NET:-none}" == "lab" ]]; then
     -netdev "dgram,id=lan,local.type=inet,local.host=127.0.0.1,local.port=$lp,remote.type=inet,remote.host=127.0.0.1,remote.port=${LAB_LAN_PEER:-$((lp + 1))}"
     -device "$NIC,netdev=lan,mac=52:54:00:00:00:02$LAN_ADDR"
   )
-  # lan1, lan2, ..: MACs 52:54:00:00:00:03, :04, ..
+fi
+# lan1, lan2, ..: MACs 52:54:00:00:00:03, :04, .. (user mode too: dangling links, so the
+# web page shows more ports; lab mode: links to the client).
+if [[ "${QEMU_NET:-none}" =~ ^(user|lab)$ ]]; then
   n=0
   for lx in ${LAB_LAN_PORTS:-${LAB_LAN1_PORT:-}}; do
     [[ $n -lt ${#LANX_ADDR[@]} ]] || { echo "LAB_LAN_PORTS: at most ${#LANX_ADDR[@]} ports" >&2; exit 2; }
