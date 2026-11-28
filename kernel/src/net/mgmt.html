@@ -97,6 +97,10 @@
   label { display:grid; gap:2px; margin:6px 0; color:var(--muted); }
   label.check { display:flex; gap:8px; align-items:center; color:var(--fg); }
   label input:not([type=checkbox]), label select { width:100%; }
+  /* In a form row a label stretches to the row's tallest (a two-line
+     text): the text takes the extra height, so every control keeps its
+     own and the row's controls line up at the bottom. */
+  .form > label:not(.check) { grid-template-rows:1fr auto; }
   .hint { color:var(--muted); font-size:13px; margin:4px 0; }
   .ovr { color:var(--bad); font-size:12px; }
   .bad { outline:2px solid var(--bad); outline-offset:1px; }
@@ -431,9 +435,9 @@
     <form class="card cfg" autocomplete="off"><h3>Queue</h3>
       <div class="form">
         <label>Queue discipline<select data-path="shaping.qdisc"><option value="cake">CAKE</option><option value="fq_codel">FQ-CoDel</option><option value="codel">CoDel (one queue)</option></select></label>
-        <label>Fairness<select data-path="shaping.isolation"><option value="triple-isolate">triple-isolate (per host, then per flow)</option><option value="dual-srchost">dual-srchost</option><option value="dual-dsthost">dual-dsthost</option><option value="flows">flows only</option></select></label>
+        <label>Fairness<select data-path="shaping.isolation"><option value="triple-isolate" title="per host, then per flow">triple-isolate (host, then flow)</option><option value="dual-srchost">dual-srchost</option><option value="dual-dsthost">dual-dsthost</option><option value="flows">flows only</option></select></label>
         <label>Queue limit, ms at the shaped rate (empty = 100, 0 = fixed 384 packets)<input data-path="shaping.queue_ms" data-opt type="number" min="0" max="1000" placeholder="100"></label>
-        <div>
+        <div style="grid-column:1 / -1; display:flex; flex-wrap:wrap; column-gap:24px">
           <label class="check"><input data-path="shaping.ecn_up" type="checkbox">ECN marking on upload</label>
           <label class="check"><input data-path="shaping.ecn_down" type="checkbox">ECN marking on download</label>
           <label class="check"><input data-path="shaping.ack_filter" type="checkbox">ACK filter on upload (drops TCP ACKs a newer one makes redundant; for asymmetric lines)</label>
@@ -443,7 +447,7 @@
     </form>
     <form class="card cfg" autocomplete="off"><h3>Network cards</h3>
       <div class="tw"><table id="nicports"><tr><td class="muted">Waiting for the router's ports…</td></tr></table></div>
-      <p class="hint">RX interrupt moderation: at most one receive interrupt per this many µs under load (0 = off, at most 8191); a packet after a quiet moment is never delayed. A port's value applies to what it receives: wan0 the download, the LAN ports uploads and traffic between networks. TX-completion moderation applies only while the port's transmit ring is full (its interrupt is off otherwise): a longer interval delays refilling it; not measured yet. Intel i210/i211 only, applied within a second. On an apu4 at gigabit, 50–100 µs cut interrupts 2–3× with no latency cost; on a 90/18 Mbit/s line it saved nothing (docs/igb-interrupt-moderation.md).</p>
+      <p class="hint">RX interrupt moderation: at most one receive interrupt per this many µs under load (0 = off, at most 8191); a packet after a quiet moment is never delayed. A port's value applies to what it receives: wan0 the download, the LAN ports uploads and traffic between networks. TX-completion moderation applies only while the port's transmit ring is full (its interrupt is off otherwise): a longer interval delays refilling it; not measured yet. Intel i210/i211 only, applied within a second. On an apu4 at gigabit, 50–100 µs cut interrupts 2–3× with no latency cost; on a 90/18 Mbit/s line it saved nothing (docs/igb-interrupt-moderation.md). Pinned to MAC: the port keeps its name on the NIC with that MAC whatever the PCI order (a Proxmox VM with more than four NICs, a NIC added or replaced); ports without a pin take the other NICs in PCI order. Applied at boot, as a trial: a wrong pin can move the WAN or your network to another socket.</p>
     </form>
     <div class="card"><h3>Queues now</h3><div class="tw"><table id="qdiscs2"></table></div></div>
   </section>
@@ -1217,7 +1221,7 @@ function renderNicPorts(st) {
   const ifs = st.interfaces ?? [];
   const names = [...new Set([...(st.port_names ?? []), ...ifs.map((i) => i.name)])];
   const byName = Object.fromEntries(ifs.map((i) => [i.name, i]));
-  const key = names.map((n) => { const i = byName[n]; return i ? `${n}/${i.model}/${i.rx_moderation_us == null}/${i.tx_moderation_us == null}` : n; }).join(",");
+  const key = names.map((n) => { const i = byName[n]; return i ? `${n}/${i.model}/${i.mac}/${i.rx_moderation_us == null}/${i.tx_moderation_us == null}` : n; }).join(",");
   if (key !== nicKey) {
     nicKey = key;
     const field = (name, dir) => {
@@ -1230,17 +1234,35 @@ function renderNicPorts(st) {
       inp.setAttribute("aria-label", `${name} ${dir.toUpperCase()} interrupt moderation, µs`);
       return el("td", {}, [inp, el("div", { className: "muted", dataset: { nicEffect: `${name}/${dir}` } })]);
     };
+    // Ports by MAC: pin the port's name to a NIC (empty = PCI order).
+    const pin = (name) => {
+      const path = `port.${name}.mac`;
+      const inp = el("input", { type: "text", placeholder: byName[name]?.mac ?? "aa:bb:cc:dd:ee:ff", style: "width:11em", spellcheck: false });
+      inp.dataset.path = path;
+      inp.setAttribute("data-opt", "");
+      inp.value = (cfgOrig ? getp(cfgOrig, path) : undefined) ?? "";
+      inp.setAttribute("aria-label", `${name}: pin to the NIC with this MAC`);
+      const btn = el("button", { type: "button", textContent: "Pin", title: "Pin this port to the NIC it is on now", disabled: !byName[name] });
+      btn.addEventListener("click", () => { inp.value = byName[name]?.mac ?? ""; inp.dispatchEvent(new Event("change", { bubbles: true })); });
+      return el("td", { style: "white-space:nowrap" }, [inp, " ", btn, el("div", { className: "muted", style: "white-space:normal;max-width:17em", dataset: { nicPin: name } })]);
+    };
     $("nicports").replaceChildren(
-      el("tr", {}, ["Port", "NIC", "RX interrupt moderation, µs", "TX-completion interrupt moderation, µs"].map((h) => el("th", { textContent: h }))),
+      el("tr", {}, ["Port", "NIC", "Pinned to MAC", "RX interrupt moderation, µs", "TX-completion interrupt moderation, µs"].map((h) => el("th", { textContent: h }))),
       ...names.map((n) => el("tr", {}, [
-        el("td", {}, [el("b", { textContent: n })]),
-        el("td", { textContent: byName[n] ? byName[n].model : "none on this port now", className: byName[n] ? "" : "muted" }),
+        el("td", { style: "white-space:nowrap" }, [el("b", { textContent: n })]),
+        el("td", { className: byName[n] ? "" : "muted" }, byName[n] ? [byName[n].model, el("div", { className: "muted", style: "white-space:nowrap", textContent: byName[n].mac })] : ["none on this port now"]),
+        pin(n),
         field(n, "rx"),
         field(n, "tx"),
       ])));
   }
   for (const n of names) {
     const i = byName[n];
+    const pinned = cfgOrig ? getp(cfgOrig, `port.${n}.mac`) : undefined;
+    const ps = document.querySelector(`[data-nic-pin="${n}"]`);
+    if (ps) ps.textContent = !pinned ? "PCI order"
+      : i?.mac === pinned ? "on its NIC"
+      : `no NIC has this MAC: ${n} took the next NIC in PCI order (pins apply at boot)`;
     for (const dir of ["rx", "tx"]) {
       const s = document.querySelector(`[data-nic-effect="${n}/${dir}"]`);
       if (!s) continue;
@@ -1277,6 +1299,7 @@ function fillForm(c) {
   pppoeVisibility();
   renderZones(c.zone ?? []);
   renderNets(c.network ?? []);
+  refreshPortMenus();
   renderRules(c.firewall?.rule ?? []);
   renderFwds(c.firewall?.forward ?? []);
   renderRedirs(c.firewall?.redirect ?? []);
@@ -1373,12 +1396,20 @@ function lanPorts(extra) {
 let portMenuKey = "";
 function refreshPortMenus() {
   const key = lanPorts().join(",");
-  if (key === portMenuKey) return;
-  portMenuKey = key;
+  if (key !== portMenuKey) {
+    portMenuKey = key;
+    for (const sel of document.querySelectorAll('#nets select[data-key="ports"]')) {
+      const cur = sel.value;
+      sel.replaceChildren(...lanPorts(cur).map((p) => el("option", { value: p, textContent: p })));
+      sel.value = cur;
+    }
+  }
+  // A network on a port this router lacks (the same config on another
+  // machine, a NIC gone): kept, but not in use; the boot log says so too.
+  const present = new Set((st?.interfaces ?? []).map((i) => i.name));
   for (const sel of document.querySelectorAll('#nets select[data-key="ports"]')) {
-    const cur = sel.value;
-    sel.replaceChildren(...lanPorts(cur).map((p) => el("option", { value: p, textContent: p })));
-    sel.value = cur;
+    const note = sel.parentElement?.querySelector("[data-port-note]");
+    if (note) note.textContent = st && !present.has(sel.value) ? `no ${sel.value} on this router: not in use` : "";
   }
 }
 function renderNets(list) {
@@ -1415,7 +1446,7 @@ function netRow(n = {}, i = netOrig.length) {
   const more = el("button", { type: "button", className: "plain", textContent: "DHCP…", title: "Pool, lease time, reservations, DNS domain",
     onclick: () => { detail.hidden = !detail.hidden; } });
   const rm = el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => { tr.remove(); detail.remove(); netPaths(); updatePending(); showLeases(); } });
-  tr.append(inp("name", { placeholder: "guest", size: 10 }), el("td", {}, [port]), inp("vlan", { type: "number", min: 1, max: 4094, placeholder: "20", size: 5 }),
+  tr.append(inp("name", { placeholder: "guest", size: 10 }), el("td", {}, [port, el("div", { className: "warn", dataset: { portNote: "" } })]), inp("vlan", { type: "number", min: 1, max: 4094, placeholder: "20", size: 5 }),
     inp("ipv4", { placeholder: "10.20.0.1/24", size: 15 }), el("td", {}, [zone]), el("td", {}, [dhcp]), el("td", {}, [ipv6]),
     el("td", { className: "num", dataset: { leases: n.name ?? "" } }), el("td", {}, [more, rm]));
   $("nets").append(tr, detail);
@@ -1511,7 +1542,10 @@ $("addnet").onclick = () => {
   updatePending();
 };
 $("nets").addEventListener("input", netPaths);
-$("nets").addEventListener("change", (ev) => { if (ev.target.dataset.key === "name") renderMdns(readMdns()); });
+$("nets").addEventListener("change", (ev) => {
+  if (ev.target.dataset.key === "name") renderMdns(readMdns());
+  if (ev.target.dataset.key === "ports") refreshPortMenus();
+});
 
 // ---- Zones: the defined ones, editable; lan and wan are built in.
 let zoneOrig = [];
@@ -1553,7 +1587,7 @@ function readZones() {
 function rezone() {
   const zs = readZones(), ns = readNets();
   renderZones(zs);
-  if (ns) renderNets([cfgOrig.network[0], ...ns]);
+  if (ns) { renderNets([cfgOrig.network[0], ...ns]); refreshPortMenus(); }
   renderRules(readRules());
   renderRedirs(readRedirs());
   renderMdns(readMdns());
