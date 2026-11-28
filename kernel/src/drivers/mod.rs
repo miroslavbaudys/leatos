@@ -280,6 +280,10 @@ impl Disk {
     /// (yielding; at boot under `block_on`).
     pub async fn open(pci: &mut Pci, dev: &PciDevice) -> Vec<(String, Result<Self, String>)> {
         let df = format!("{}", dev.df);
+        // Every disk driver polls: no interrupts from it (`disable_intx`).
+        if dev.is_virtio_blk() || sdhci::supports(dev) || ahci::supports(dev) {
+            pci.disable_intx(dev);
+        }
         if dev.is_virtio_blk() {
             let d = virtio_blk::VirtioBlk::new(pci, dev)
                 .map(|d| Self::Virtio(Box::new(d)))

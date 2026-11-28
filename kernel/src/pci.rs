@@ -101,6 +101,18 @@ const MSIX_ENABLE: u32 = 1 << 15;
 const MSIX_FUNCTION_MASK: u32 = 1 << 14;
 
 impl Pci {
+    /// A device we poll: INTx off at the device (command register bit
+    /// 10, Interrupt Disable), so it never asserts a line it may share
+    /// with a NIC (aarch64 `virt`: four lines for every slot). Needed
+    /// because virtio-blk interrupts anyway: with `RING_EVENT_IDX`
+    /// negotiated, virtio-drivers' `disable_interrupts` does nothing,
+    /// and an interrupt nobody acknowledges keeps a shared level line
+    /// asserted, so the NIC's datapath task never stops running.
+    pub fn disable_intx(&mut self, dev: &PciDevice) {
+        let (_, cmd) = self.root.get_status_command(dev.df);
+        self.root.set_command(dev.df, cmd | Command::INTERRUPT_DISABLE);
+    }
+
     pub fn config_read(&self, df: DeviceFunction, offset: u8) -> u32 {
         self.cfg.read_word(df, offset)
     }

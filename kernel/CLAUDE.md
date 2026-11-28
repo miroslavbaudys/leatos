@@ -97,6 +97,10 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   - NIC drops `MPC` + `RQDPC0` → `/api/status` `rx_missed`.
 - `virtio_blk.rs`: the store disk in QEMU: polled, one driver-owned request in flight, yields while
   waiting.
+- Every disk driver polls, so `Disk::open` turns INTx off at the device (`Pci::disable_intx`, PCI
+  command bit 10): virtio-blk interrupts despite `disable_interrupts` (with `RING_EVENT_IDX`
+  virtio-drivers ignores it), and on a line shared with a NIC (aarch64 `virt`) the unacknowledged
+  level interrupt kept the NIC's datapath task running, so `svc` never ran (found with 5 NICs).
 - `sdhci.rs`: SD card behind a standard SDHCI (the apu4's slot at 00:14.7): PIO, polled, yields.
 - `ahci.rs`: SATA disks on AHCI ports (apu4 mSATA, Proxmox `sata0`, QEMU `-device ahci`): BIOS
   hand-off, one `Ahci` per port with an ATA disk (ATAPI reported, not used), IDENTIFY, READ /
