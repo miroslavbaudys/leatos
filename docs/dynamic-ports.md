@@ -86,14 +86,13 @@ per-port moderation values (`PortShared`). `config::set_ports` already records h
    `port_names` = detected ∪ configured; every `PORTS[i]` user bounded by `present`
    (`igb_itr_us=` over the detected ports only: done, §2). `kcheck-x86`, `kclippy` on both
    arches.
-3. **QEMU and lab** (medium): `qemu-run.sh` `QEMU_LAN_PORTS=N` (default 1, today's layout) adds
-   LAN NICs `lan1`…`lanN-1` on dgram sockets (the lab ones keep their ports), up to the cap + 1
-   for the control. Lab check `LAB_PORTS=1` extended: with 3 LAN NICs every port comes up and
-   named, a network on `lan2` (not covered in QEMU today) gets a lease and routes; negative
-   control: a 5th NIC is reported unused and nothing else changes. With the default layout and
-   `igb_itr_us=100`, `port_names` stays the detected ports (control: the old loop over every
-   name shows `lan1`, `lan2`). Smoke + lab on aarch64 (INTx) and x86_64 (MSI-X),
-   `QEMU_NIC=igb` and virtio, `QEMU_PROXMOX=1`.
+3. ✅ in QEMU (2026-11-28) **QEMU and lab** (medium): `qemu-run.sh` `LAB_LAN_PORTS="p1 p2 p3"`
+   (instead of `LAB_LAN1_PORT`; unset = today's layout) adds LAN NICs `lan1`, `lan2` and one past
+   the cap on dgram sockets, in fixed slots. Lab check `LAB_PORTS=1` extended: with 3 LAN NICs every
+   port comes up and named, a network on `lan2` (not covered in QEMU before) gets a lease and
+   routes; the 5th NIC is reported unused (controls: `LAB_PORTS_NET=lan0`, `LAB_PORTS_EXTRA=0`).
+   `igb_itr_us=` on the default layout was checked by hand in QEMU (§2), not as a lab check. Smoke +
+   lab on aarch64 (INTx) and x86_64 (MSI-X), `QEMU_NIC=igb` and virtio, `QEMU_PROXMOX=1`.
 4. **Web interface** (small): check the Network cards card and the Networks page with 3 LAN
    ports and with 1 (QEMU default), in Chrome.
 5. **Docs** (small): CLAUDE.md "Ports" line, kernel/CLAUDE.md, docs/config-v2.md (port names),
@@ -109,6 +108,21 @@ logged unused; control: the next save drops it). Passed: host tests, `config` fu
 (1.8 M runs), kclippy for every feature on both arches, store-test (aarch64, x86_64, igb),
 cli-test x86_64, smoke both arches, lab aarch64 / x86_64, `LAB_PORTS=1` aarch64 and x86_64 igb
 (the latter once failed its ECN download check on a cut-off console read, passed on rerun).
+
+Step 3 (2026-11-28). It found a kernel bug: with the store disk on an INTx line shared with a
+NIC (aarch64 `virt`, here once the extra NICs moved the disk to slot 5 or 6) the router hung
+after the watchdog line. virtio-drivers negotiates `RING_EVENT_IDX` for virtio-blk and then
+ignores `disable_interrupts`, so the polled disk interrupted, nobody acknowledged it, and the
+NIC's datapath task never stopped running. Fix: `Disk::open` sets Interrupt Disable in the PCI
+command register for every polled disk (`Pci::disable_intx`); before and after on the same
+layout is the control (hang / boots). Also found: on Proxmox with igb passthrough a 5th NIC
+(`hostpci4`, root port at 10.0) is scanned first and becomes `wan0` (§5), so the lab leaves it
+out there. Passed: `LAB_PORTS=1` on aarch64 virtio and igb, x86_64 virtio and igb,
+`QEMU_PROXMOX=1` virtio and igb; controls `LAB_PORTS_NET=lan0` (no lease on either wire) and
+`LAB_PORTS_EXTRA=0` (only the 5th-NIC check fails) fail as they should; lab default, smoke both
+arches, store-test (virtio, sd, ahci, x86_64), install-test (virtio, ahci), lease-test ahci,
+kclippy for every feature on both arches. One aarch64 virtio run failed the queue-limit check
+(wan0 sojourn 121 ms, limit 120; 96–99 ms in 14 other runs), two reruns passed at 97 ms.
 
 ## 4. Open questions
 
@@ -138,6 +152,10 @@ point at the rest:
   ports, more networks move without a word. Ports by MAC (M13 step 6) is the fix; a cheaper
   safeguard: bring-up logs the PCI address next to each port name, and (with the address
   stored) a line when a configured port lands on a different address than last boot.
+- **PCI order on Proxmox with passthrough** (seen in the lab, 2026-11-28): `hostpci4` and up sit
+  on root ports at `pcie.0` 10.x, scanned before `hostpci0`–`3` at 1c.x, so a 5th passthrough
+  NIC becomes `wan0` and the rest shift. Past 4 passthrough NICs, ports by MAC (M13 step 6) is
+  needed, not optional. virtio `net0`–`net4` (0x12–0x16) keep their order.
 - **Cores:** `dp_up` serves every LAN port; with many busy ones it is the bottleneck (the
   small-packet test: one core about 235k pkt/s); spreading LAN ports over more cores is separate
   work (docs/smp.md).

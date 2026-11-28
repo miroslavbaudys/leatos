@@ -192,11 +192,16 @@ Modes that imply `LAB_GUEST=1`:
   `routes`, the ISP forging 10.30.0.5 dropped as `spoofed` (`cgi-bin/spoof?8080&src=`); the
   router's own answers to 10.30.0.5 over UDP (DNS `router.home.arpa`) and TCP (`GET /api/info`) with
   `lan_nd.local_no_route` unchanged. Negative control `LAB_ROUTES=0` (route disabled).
-- `LAB_PORTS=1`: the router gets a third NIC (`lan1`, `LAB_LAN1_PORT`), network wired 10.40.0.1/24
-  untagged on it; the client's second NIC (`VM_NIC2` in `scripts/lab/common.sh`) moves into a
-  network namespace: lease, ping router and ISP, `/api/status` wired on lan1, lan0 → lan1 above
-  twice the download rate. Negative control `LAB_PORTS_NET=lan0` (VLAN 40 on lan0: no lease on the
-  lan1 wire). With `LAB_GUEST_LIVE=1` the network is added live.
+- `LAB_PORTS=1`: every port up to the 4-port cap (docs/dynamic-ports.md): the router gets `lan1`
+  and `lan2` and a 5th NIC (`LAB_LAN_PORTS` in `scripts/qemu-run.sh`), networks wired
+  10.40.0.1/24 on lan1 and wired2 10.41.0.1/24 on lan2, untagged; the client's second and third
+  NICs (`VM_NIC2`, `VM_NIC3` in `scripts/lab/common.sh`) each move into a network namespace:
+  lease, ping router and ISP, `/api/status` the network on its port; lan0 → lan1 above twice the
+  download rate; router log: lan2 up, the 5th NIC `not used (at most 4 ports)`. Negative controls
+  `LAB_PORTS_NET=lan0` (both networks on lan0, VLANs 40 and 41: no lease on either wire) and
+  `LAB_PORTS_EXTRA=0` (no 5th NIC: its check fails). On `QEMU_PROXMOX=1 QEMU_NIC=igb` the 5th NIC
+  is left out (its root port is scanned first, it would be wan0; an INFO line says so). With
+  `LAB_GUEST_LIVE=1` the networks are added live.
 
 ### `LAB_IPV6=1`: IPv6 (docs/ipv6.md)
 

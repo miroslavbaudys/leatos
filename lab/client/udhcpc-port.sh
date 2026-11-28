@@ -1,5 +1,5 @@
 #!/usr/bin/busybox sh
-# udhcpc event script for the second NIC (eth1, in its own network
+# udhcpc event script for the LAN-port NICs (eth1, eth2, each in its own network
 # namespace: scripts/lab-test.sh LAB_PORTS): address and default route.
 bb=/usr/bin/busybox
 case "$1" in

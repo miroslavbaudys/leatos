@@ -151,7 +151,11 @@ startup: order=1,down=10
    Makes `i440fx` work. Lab: `QEMU_MACHINE=pc` for smoke + lab.
 6. **Ports by MAC** (medium): optional mapping in `config.toml` (e.g. `wan0 = "bc:24:11:…"`),
    validated; PCI order stays the default. Helps bare metal too. Lab: NIC order swapped in
-   QEMU, mapping holds; negative control: without it the ports swap.
+   QEMU, mapping holds; negative control: without it the ports swap. Seen in the lab
+   (2026-11-28, docs/dynamic-ports.md): with igb passthrough, `hostpci4` and up sit on root
+   ports qemu-server adds at `pcie.0` 10.x, which a PCI scan reaches before `hostpci0`–`3` at
+   1c.x, so a 5th passthrough NIC becomes `wan0` and the others shift. `net0`–`net4` (virtio,
+   0x12–0x16 on `pci.0`) keep their order.
 7. **VM image and docs** (small): install from the ISO (docs/install.md, M16 step 2, done in
    QEMU: `apu-image.sh --iso`, CD + `virtio0`, no host shell), or `apu-image.sh --target vm`,
    raw or qcow2 with a VM command line; optional `scripts/proxmox-create.sh` that only prints

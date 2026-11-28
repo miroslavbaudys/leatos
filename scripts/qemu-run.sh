@@ -20,6 +20,11 @@
 #                        LAB_LAN_PORT + 1; LAB_TCP_LOSS: the relay)
 #   LAB_LAN1_PORT=10007  lab mode: a third NIC, the LAN port lan1 (client's
 #                        second NIC uses +1); unset = no lan1
+#   LAB_LAN_PORTS="10007 10009 10011"
+#                        lab mode, instead of LAB_LAN1_PORT: more NICs after
+#                        lan0, one per UDP link port (peer +1): lan1, lan2, ..
+#                        and past the 4-port cap one the kernel reports
+#                        unused (docs/dynamic-ports.md); at most 3
 #   LAB_WAN_PORT=10005   lab mode: router's WAN link port (ISP uses +1)
 #                        mac = WAN to the ISP VM like lab, LAN on macOS
 #                        vmnet-host (the Mac itself joins the LAN; needs root,
@@ -161,19 +166,28 @@ fi
 
 # Fixed slots for igb: each one reserves its SR-IOV VF functions at
 # devfn + 0x80, which collide when QEMU places two igbs next to each other.
+# The NICs after lan0 (LAB_LAN_PORTS) take LANX_ADDR[0], [1], ..
+# (aarch64 virt INTx: line = slot + pin mod 4, so 0x4, 0x8, 0xc share one
+# line and 0x6, 0xa another: at most 3 NICs per line, irq::MAX_SHARERS 4.)
 WAN_ADDR=
 LAN_ADDR=
-LAN1_ADDR=
+LANX_ADDR=("" "" "")
 case "${QEMU_NIC:-virtio}" in
   virtio) NIC=virtio-net-pci ;;
-  igb) NIC=igb WAN_ADDR=,addr=0x4 LAN_ADDR=,addr=0x6 LAN1_ADDR=,addr=0x8 ;;
+  igb) NIC=igb WAN_ADDR=,addr=0x4 LAN_ADDR=,addr=0x6 LANX_ADDR=(,addr=0x8 ,addr=0xa ,addr=0xc) ;;
   *) echo "QEMU_NIC must be virtio or igb" >&2; exit 2 ;;
 esac
 if [[ "$PVE" == 1 ]]; then
   case "$NIC" in
-    # net0..net2 (PCI.pm); igb as passthrough (hostpci0..2 on the root ports).
-    virtio-net-pci) WAN_ADDR=,bus=pci.0,addr=0x12,id=net0 LAN_ADDR=,bus=pci.0,addr=0x13,id=net1 LAN1_ADDR=,bus=pci.0,addr=0x14,id=net2 ;;
-    igb) WAN_ADDR=,bus=ich9-pcie-port-1,addr=0x0 LAN_ADDR=,bus=ich9-pcie-port-2,addr=0x0 LAN1_ADDR=,bus=ich9-pcie-port-3,addr=0x0 ;;
+    # net0..net4 (PCI.pm get_pci_addr_map: 0x12..0x16); igb as passthrough
+    # (hostpci0..4: ich9-pcie-port-1..5; qemu-server adds port 5 at
+    # pcie.0 10.0 itself, print_pcie_root_port, when hostpci4 is used).
+    virtio-net-pci)
+      WAN_ADDR=,bus=pci.0,addr=0x12,id=net0 LAN_ADDR=,bus=pci.0,addr=0x13,id=net1
+      LANX_ADDR=(,bus=pci.0,addr=0x14,id=net2 ,bus=pci.0,addr=0x15,id=net3 ,bus=pci.0,addr=0x16,id=net4) ;;
+    igb)
+      WAN_ADDR=,bus=ich9-pcie-port-1,addr=0x0 LAN_ADDR=,bus=ich9-pcie-port-2,addr=0x0
+      LANX_ADDR=(,bus=ich9-pcie-port-3,addr=0x0 ,bus=ich9-pcie-port-4,addr=0x0 ,bus=ich9-pcie-port-5,addr=0x0) ;;
   esac
 fi
 
@@ -193,13 +207,19 @@ if [[ "${QEMU_NET:-none}" == "lab" ]]; then
     -netdev "dgram,id=lan,local.type=inet,local.host=127.0.0.1,local.port=$lp,remote.type=inet,remote.host=127.0.0.1,remote.port=${LAB_LAN_PEER:-$((lp + 1))}"
     -device "$NIC,netdev=lan,mac=52:54:00:00:00:02$LAN_ADDR"
   )
-  if [[ -n "${LAB_LAN1_PORT:-}" ]]; then
-    l1="$LAB_LAN1_PORT"
+  # lan1, lan2, ..: MACs 52:54:00:00:00:03, :04, ..
+  n=0
+  for lx in ${LAB_LAN_PORTS:-${LAB_LAN1_PORT:-}}; do
+    [[ $n -lt ${#LANX_ADDR[@]} ]] || { echo "LAB_LAN_PORTS: at most ${#LANX_ADDR[@]} ports" >&2; exit 2; }
+    if [[ "$PVE" == 1 && "$NIC" == igb && $n == 2 ]]; then
+      MACHINE+=(-device "pcie-root-port,id=ich9-pcie-port-5,addr=10.0,x-speed=16,x-width=32,multifunction=on,bus=pcie.0,port=5,chassis=5")
+    fi
     NET+=(
-      -netdev "dgram,id=lan1,local.type=inet,local.host=127.0.0.1,local.port=$l1,remote.type=inet,remote.host=127.0.0.1,remote.port=$((l1 + 1))"
-      -device "$NIC,netdev=lan1,mac=52:54:00:00:00:03$LAN1_ADDR"
+      -netdev "dgram,id=lanx$n,local.type=inet,local.host=127.0.0.1,local.port=$lx,remote.type=inet,remote.host=127.0.0.1,remote.port=$((lx + 1))"
+      -device "$NIC,netdev=lanx$n,mac=52:54:00:00:00:0$((3 + n))${LANX_ADDR[$n]}"
     )
-  fi
+    n=$((n + 1))
+  done
 fi
 if [[ "${QEMU_NET:-none}" == "mac" || "${QEMU_NET:-none}" == "mac-internet" ]]; then
   wp="${LAB_WAN_PORT:-10005}"

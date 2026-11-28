@@ -1829,41 +1829,52 @@ if [ -n "$guest" ]; then
   fi
 fi
 
-# --- a second LAN port (scripts/lab-test.sh LAB_PORTS): routed ports, M10 -----------
-# The router's third NIC is lan1, with network "wired" (10.40.0.1/24,
-# untagged, zone lan); this VM's eth1 is on that wire and moves into its
-# own network namespace, a separate host there. lab_ports=lan0 is the
-# negative control: the network is on lan0 (VLAN 40), so nothing answers
-# on the lan1 wire: no lease (the other checks need one).
+# --- more LAN ports (scripts/lab-test.sh LAB_PORTS): routed ports, M10, M17 ----------
+# The router's lan1 and lan2 carry networks "wired" (10.40.0.1/24) and
+# "wired2" (10.41.0.1/24), untagged, zone lan; this VM's eth1 and eth2
+# are on those wires, each moved into its own network namespace, a
+# separate host there. lab_ports=lan0 is the negative control: both
+# networks are on lan0 (VLANs 40, 41), so nothing answers on the wires:
+# no lease (the other checks need one).
 pnet=$($bb sed -n 's/.*lab_ports=\([a-z0-9]*\).*/\1/p' /proc/cmdline)
-if [ -n "$pnet" ]; then
+# port_wire eth port network subnet hostname: lease, pings, /api/status
+# on that wire; on success $pns (the namespace's process) and $pip stay
+# set for more checks, the caller kills $pns.
+port_wire() {
+  pw_eth=$1; pw_port=$2; pw_net=$3; pw_sub=$4; pw_host=$5
   $bb unshare -n $bb sleep 600 &
   pns=$!
   $bb sleep 0.3
-  pn() { $bb nsenter -n -t "$pns" "$@"; }
   $bb rm -f /tmp/plese
-  if ! { $bb ip link set eth1 netns "$pns" && pn $bb ip link set lo up && pn $bb ip link set eth1 up; }; then
-    fail "ports: cannot move eth1 into a network namespace"
-  elif ! pn $bb udhcpc -i eth1 -n -q -t 6 -T 1 -x hostname:labwired -s /udhcpc-port.sh >/dev/null 2>&1; then
-    fail "ports: no DHCP lease on the lan1 wire (network on $pnet)"
+  pip=""
+  if ! { $bb ip link set "$pw_eth" netns "$pns" && pn $bb ip link set lo up && pn $bb ip link set "$pw_eth" up; }; then
+    fail "ports: cannot move $pw_eth into a network namespace"; return 1
+  fi
+  if ! pn $bb udhcpc -i "$pw_eth" -n -q -t 6 -T 1 -x hostname:"$pw_host" -s /udhcpc-port.sh >/dev/null 2>&1; then
+    fail "ports: no DHCP lease on the $pw_port wire (network $pw_net on $pnet)"; return 1
+  fi
+  . /tmp/plese
+  case "$pip" in
+    $pw_sub.*) pass "ports: dhcp lease $pip on the $pw_port wire (router $prouter)" ;;
+    *) fail "ports: lease '$pip' on $pw_port not in $pw_sub.0/24"; return 1 ;;
+  esac
+  if pn $bb ping -c 2 -W 2 "$pw_sub.1" >/dev/null 2>&1; then pass "ports: ping router $pw_sub.1 from $pw_port"; else fail "ports: ping $pw_sub.1 from $pw_port"; fi
+  if pn $bb ping -c 2 -W 2 "$ISP" >/tmp/pping 2>&1; then
+    pass "ports: $pw_port reaches the ISP through NAT ($($bb grep -o 'min/avg/max = [^ ]*' /tmp/pping))"
   else
-    . /tmp/plese
-    case "$pip" in
-      10.40.0.*) pass "ports: dhcp lease $pip on the lan1 wire (router $prouter)" ;;
-      *) fail "ports: lease '$pip' not in 10.40.0.0/24" ;;
-    esac
-    if pn $bb ping -c 2 -W 2 10.40.0.1 >/dev/null 2>&1; then pass "ports: ping router 10.40.0.1 from lan1"; else fail "ports: ping 10.40.0.1 from lan1"; fi
-    if pn $bb ping -c 2 -W 2 "$ISP" >/tmp/pping 2>&1; then
-      pass "ports: lan1 reaches the ISP through NAT ($($bb grep -o 'min/avg/max = [^ ]*' /tmp/pping))"
-    else
-      fail "ports: ping $ISP from lan1"; $bb tail -2 /tmp/pping | $bb sed 's/^/    | /'
-    fi
-    st=$($bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null)
-    if echo "$st" | $bb grep -q '"name":"wired","port":"lan1"'; then
-      pass "ports: /api/status lists network wired on lan1"
-    else
-      fail "ports: /api/status: $(echo "$st" | $bb grep -o '"name":"wired","port":"[a-z0-9]*"' || echo 'no network wired')"
-    fi
+    fail "ports: ping $ISP from $pw_port"; $bb tail -2 /tmp/pping | $bb sed 's/^/    | /'
+  fi
+  st=$($bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null)
+  if echo "$st" | $bb grep -q "\"name\":\"$pw_net\",\"port\":\"$pw_port\""; then
+    pass "ports: /api/status lists network $pw_net on $pw_port"
+  else
+    fail "ports: /api/status: $(echo "$st" | $bb grep -o "\"name\":\"$pw_net\",\"port\":\"[a-z0-9]*\"" || echo "no network $pw_net")"
+  fi
+  return 0
+}
+if [ -n "$pnet" ]; then
+  pn() { $bb nsenter -n -t "$pns" "$@"; }
+  if port_wire eth1 lan1 wired 10.40.0 labwired; then
     # Routed between ports: main LAN (lan0, received by dp_up) -> wired
     # (lan1, sent by dp_down), not held to the download rate.
     if [ -n "$want" ] && [ "$want" != 0 ]; then
@@ -1886,6 +1897,9 @@ if [ -n "$pnet" ]; then
       $bb rm -rf /tmp/www-p
     fi
   fi
+  kill "$pns" 2>/dev/null
+  # lan2, the 4th port (the cap, docs/dynamic-ports.md).
+  port_wire eth2 lan2 wired2 10.41.0 labwired2
   kill "$pns" 2>/dev/null
 fi
 

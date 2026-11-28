@@ -19,8 +19,8 @@
 #                        QEMU_SMP >= 3, else 0)
 #   LAB_SWARM_UP_KBIT=20000 the upload rate during a LAB_SWARM run
 #   Set by the script itself (internal): LAB_LAN_PORT, LAB_LAN_PEER,
-#                        LAB_WAN_PORT and LAB_LAN1_PORT (UDP link ports handed to
-#                        scripts/qemu-run.sh), LAB_INITRD_KEA (the ISP initrd
+#                        LAB_WAN_PORT and LAB_LAN_PORTS (UDP link ports handed to
+#                        scripts/qemu-run.sh; LAB_LAN1_PORT = the first), LAB_INITRD_KEA (the ISP initrd
 #                        gets Kea, for LAB_IPV6)
 #   QEMU_ACCEL=tcg       run without hardware acceleration
 #   LEATOS_ARCH=x86_64  run the x86_64 router kernel (QEMU q35, TCG); the
@@ -439,17 +439,26 @@
 #                        resolution fails, the default route stays (Router
 #                        flag in the NAs). Negative controls
 #                        LAB_ROUTER_ARGS=nd_unicast=0 / na_router=0.
-#   LAB_PORTS=1          (implies LAB_GUEST=1) a second LAN port: the router
-#                        gets a third NIC (lan1), network "wired"
-#                        10.40.0.1/24 untagged on it (zone lan); the client
-#                        gets a second NIC on that wire and moves it into a
-#                        network namespace. Checks: a lease from 10.40.0.0/24
-#                        on it, ping router and ISP from there, /api/status
-#                        shows wired on lan1, main LAN -> wired runs above
-#                        twice the download rate. Negative control:
-#                        LAB_PORTS_NET=lan0 (the network on lan0, VLAN 40:
-#                        the lan1 wire gets no lease, so the checks fail).
-#                        With LAB_GUEST_LIVE=1 the network is added live.
+#   LAB_PORTS=1          (implies LAB_GUEST=1) more LAN ports, up to the cap
+#                        (docs/dynamic-ports.md): the router gets lan1 and
+#                        lan2 and a 5th NIC past the 4-port cap; networks
+#                        "wired" 10.40.0.1/24 on lan1 and "wired2"
+#                        10.41.0.1/24 on lan2, untagged (zone lan); the
+#                        client gets a NIC on each wire (eth1, eth2), each
+#                        in its own network namespace. Checks: a lease from
+#                        the network on each, ping router and ISP from
+#                        there, /api/status shows each network on its port,
+#                        main LAN -> wired runs above twice the download
+#                        rate; router log: lan2 brought up, the 5th NIC
+#                        reported unused. Negative controls:
+#                        LAB_PORTS_NET=lan0 (both networks on lan0, VLANs
+#                        40 and 41: the wires get no lease, so the checks
+#                        fail); LAB_PORTS_EXTRA=0 (no 5th NIC: its check
+#                        fails). With LAB_GUEST_LIVE=1 the networks are
+#                        added live.
+#   LAB_PORTS_EXTRA=1    with LAB_PORTS: the 5th NIC (0 = the control);
+#                        default 0 with QEMU_PROXMOX=1 QEMU_NIC=igb (its root
+#                        port is scanned first: it would become wan0)
 #   LAB_GUEST_LIVE=1     the same, but added live: the router boots with the
 #                        main LAN only (and mgmt_pass=lab-pass); the client
 #                        POSTs the guest config (in its initrd) to
@@ -568,6 +577,15 @@ ROUTES="${LAB_ROUTES:-}"
 [[ -n "$ROUTES" ]] && GUEST=1
 PORTS="${LAB_PORTS:-}"
 PORTS_NET="${LAB_PORTS_NET:-lan1}"
+PORTS_EXTRA="${LAB_PORTS_EXTRA:-1}"
+# Proxmox with igb passthrough: a 5th NIC is hostpci4 on a root port at
+# pcie.0 10.0, which a PCI scan reaches before hostpci0-3 at 1c.x, so it
+# would become wan0 (as it would on a real Proxmox VM; docs/dynamic-ports.md
+# §5). Left out there unless asked for.
+PORTS_EXTRA_SKIP=""
+if [[ -z "${LAB_PORTS_EXTRA:-}" && "${QEMU_PROXMOX:-0}" == 1 && "${QEMU_NIC:-virtio}" == igb ]]; then
+  PORTS_EXTRA=0 PORTS_EXTRA_SKIP=1
+fi
 [[ -n "$PORTS" ]] && GUEST=1
 DNS_HOSTS="${LAB_DNS_HOSTS:-1}"
 [[ -n "$DNS_VIEWS" ]] && GUEST=1
@@ -595,6 +613,9 @@ DOT_CA="${LAB_DOT_CA:-1}"
 LAN_PORT="${LAB_LAN_PORT:-10003}"
 WAN_PORT="${LAB_WAN_PORT:-10005}"
 LAN1_PORT="${LAB_LAN1_PORT:-10007}"
+# LAB_PORTS: lan2 and the NIC past the cap (peers +1, as for lan1).
+LAN2_PORT=$((LAN1_PORT + 2))
+EXTRA_PORT=$((LAN1_PORT + 4))
 WORK=$(mktemp -d -t leatos-lab)
 PCAP_DIR="${LAB_PCAP_DIR:-}"
 [[ -n "$MDNS" && -z "$PCAP_DIR" ]] && PCAP_DIR="$WORK/pcap"
@@ -693,7 +714,7 @@ input = "drop"
 allow = ["dhcp", "dns", "ping"$([[ -n "$MDNS" ]] && echo ', "mdns"')]
 forward_to = ["wan"]
 
-$([[ -n "$PORTS" ]] && printf '\n# The second LAN port (LAB_PORTS): untagged on lan1, or the negative\n# control on lan0 as VLAN 40.\n[[network]]\nname = "wired"\nports = ["%s"]\n%s\nipv4 = "10.40.0.1/24"\n' "$PORTS_NET" "$([[ "$PORTS_NET" == lan0 ]] && echo 'vlan = 40')")
+$([[ -n "$PORTS" ]] && printf '\n# The LAN ports (LAB_PORTS): untagged on lan1 and lan2, or the negative\n# control on lan0 as VLANs 40 and 41.\n[[network]]\nname = "wired"\nports = ["%s"]\n%s\nipv4 = "10.40.0.1/24"\n\n[[network]]\nname = "wired2"\nports = ["%s"]\n%s\nipv4 = "10.41.0.1/24"\n' "$PORTS_NET" "$([[ "$PORTS_NET" == lan0 ]] && echo 'vlan = 40')" "$([[ "$PORTS_NET" == lan0 ]] && echo lan0 || echo lan2)" "$([[ "$PORTS_NET" == lan0 ]] && echo 'vlan = 41')")
 
 # The client's "lan to guest" throughput check (WAN ingress shaping).
 [[firewall.rule]]
@@ -868,7 +889,7 @@ fi
 PAGE_SHA=$(shasum -a 256 kernel/src/net/mgmt.html | cut -d' ' -f1)
 
 echo "== start leatos${ROUTER_ARGS:+ ($(echo "$ROUTER_ARGS" | sed 's/pppoe_pass=[^ ]*/pppoe_pass=***/'))}"
-QEMU_STORE="$ROUTER_STORE" QEMU_NET=lab LAB_LAN_PORT="$LAN_PORT" LAB_LAN_PEER="$ROUTER_PEER" LAB_WAN_PORT="$WAN_PORT" LAB_LAN1_PORT="${PORTS:+$LAN1_PORT}" QEMU_PCAP_DIR="$PCAP_DIR" QEMU_ACCEL="$QEMU_ACCEL" QEMU_APPEND="$ROUTER_ARGS" \
+QEMU_STORE="$ROUTER_STORE" QEMU_NET=lab LAB_LAN_PORT="$LAN_PORT" LAB_LAN_PEER="$ROUTER_PEER" LAB_WAN_PORT="$WAN_PORT" LAB_LAN_PORTS="${PORTS:+$LAN1_PORT $LAN2_PORT$([[ "$PORTS_EXTRA" == 1 ]] && echo " $EXTRA_PORT")}" QEMU_PCAP_DIR="$PCAP_DIR" QEMU_ACCEL="$QEMU_ACCEL" QEMU_APPEND="$ROUTER_ARGS" \
   scripts/qemu-run.sh "target/$ARCH-unknown-none/debug/leatos" >"$WORK/router.log" 2>&1 &
 PIDS+=($!)
 wait_for "$WORK/router.log" "leatos: boot ok" 40 || { echo "router did not boot:"; cat "$WORK/router.log"; exit 1; }
@@ -880,6 +901,7 @@ PIDS+=($!)
 echo "== start client"
 VM_DISK="${GUEST:+$ALPINE_DIR/modloop-virt}" \
   VM_NIC2="${PORTS:+52:54:00:00:00:11 $((LAN1_PORT + 1)) $LAN1_PORT}" \
+  VM_NIC3="${PORTS:+52:54:00:00:00:12 $((LAN2_PORT + 1)) $LAN2_PORT}" \
   linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
 # The other-protocol check: the client says when (its counter read first).
 ( wait_for "$WORK/client.log" "LAB other-proto: inject" "$TIMEOUT" \
@@ -1049,6 +1071,26 @@ if [[ -z "$ISP_STATIC" && -z "${ISP_PPPOE:-}" ]]; then
       echo "  LAB FAIL: dhcp wan renewal: ${rcv:-?} replies taken, lease lost $lost time(s) (${wd:-no wan_dhcp})"
       router_fails=$((router_fails + 1))
     fi
+  fi
+fi
+
+# LAN ports up to the cap (LAB_PORTS, docs/dynamic-ports.md): lan2 came
+# up as the 4th port, and the 5th NIC was reported unused, not used and
+# not silently dropped (control LAB_PORTS_EXTRA=0: no such line).
+if [[ -n "$PORTS" ]]; then
+  l2=$(grep -E "net lan2 +: .* mac 52:54:00:00:00:04" "$RLOG" | head -1 || true)
+  if [[ -n "$l2" ]]; then
+    echo "  LAB PASS: ports: lan2 up (${l2##*: })"
+  else
+    echo "  LAB FAIL: ports: no 'net lan2' line with mac 52:54:00:00:00:04"; router_fails=$((router_fails + 1))
+  fi
+  x=$(grep -E "net +: NIC .* not used \(at most 4 ports\)" "$RLOG" | head -1 || true)
+  if [[ -n "$x" ]]; then
+    echo "  LAB PASS: ports: 5th NIC reported (${x##*: })"
+  elif [[ -n "$PORTS_EXTRA_SKIP" ]]; then
+    echo "  LAB INFO: ports: no 5th NIC on the Proxmox igb layout (its root port at 10.0 is scanned before 1c.x, so it would be wan0)"
+  else
+    echo "  LAB FAIL: ports: no 'NIC .. not used (at most 4 ports)' line for the 5th NIC"; router_fails=$((router_fails + 1))
   fi
 fi
 
