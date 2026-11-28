@@ -38,10 +38,18 @@ pub fn port_index(name: &str) -> Option<usize> {
 }
 
 /// Bring-up found `n` NICs (ports `PORTS[..n]`); `wan_mac` seeds the
-/// derived ULA prefix ([`ula_prefix`]).
+/// derived ULA prefix ([`ula_prefix`]). The running config is rebuilt
+/// from the stored one and the boot arguments, so that those which set
+/// every port (`igb_itr_us=`) now set only the ports this machine has.
 pub fn set_ports(n: usize, wan_mac: [u8; 6]) {
     PORTS_PRESENT.store(n, core::sync::atomic::Ordering::Relaxed);
     WAN_MAC.call_once(|| wan_mac);
+    let base = BASE.lock().clone();
+    if let Some(base) = base {
+        let mut c = base.as_ref().clone();
+        apply_bootargs(&mut c, bootargs());
+        *CONFIG.lock() = Some(Arc::new(c));
+    }
 }
 
 /// The WAN port's MAC (from bring-up): the seed of the derived ULA.
@@ -338,7 +346,12 @@ pub fn overrides() -> Vec<(String, &'static str)> {
                 Some(n) => path.replace('*', &n.name),
                 None => String::from(path),
             };
-            if k == key && !shadowed && !v.iter().any(|(p, _)| *p == path) {
+            // A port this machine lacks has no field to override.
+            let absent = path
+                .strip_prefix("port.")
+                .and_then(|r| r.split('.').next())
+                .is_some_and(|p| !port_index(p).is_some_and(port_present));
+            if k == key && !shadowed && !absent && !v.iter().any(|(p, _)| *p == path) {
                 v.push((path, if k == "pppoe_pass" { "pppoe_pass=***" } else { kv }));
             }
         }
@@ -451,9 +464,10 @@ fn apply_bootargs(c: &mut schema::Config, args: &str) {
         c.ipv6.enabled = v != 0;
     }
     if let Some(us) = arg_u64(args, "igb_itr_us") {
-        // Every port.
+        // Every port this machine has (all of them before bring-up,
+        // [`set_ports`]), so no entry for a port it lacks.
         let us = us.min(schema::MAX_RX_MODERATION_US as u64) as u32;
-        for name in PORTS {
+        for (_, &name) in PORTS.iter().enumerate().filter(|(i, _)| port_present(*i)) {
             c.ports.entry(String::from(name)).or_default().rx_moderation_us = us;
         }
     }
