@@ -442,10 +442,8 @@
       <p class="hint">Another queue discipline, fairness or ECN setting rebuilds the queue (packets in it are dropped once).</p>
     </form>
     <form class="card cfg" autocomplete="off"><h3>Network cards</h3>
-      <div class="form">
-        <label>igb RX interrupt moderation, µs (empty or 0 = off, at most 8191)<input data-path="nic.igb_itr_us" data-opt type="number" min="0" max="8191" placeholder="0"></label>
-      </div>
-      <p class="hint">Intel i210/i211 only, applied within a second. Fewer interrupts and less CPU at high packet rates; a packet after a quiet moment is never delayed. On an apu4 at gigabit, 50–100 µs cut interrupts 2–3× with no latency cost; on a 90/18 Mbit/s line it saved nothing (docs/igb-interrupt-moderation.md).</p>
+      <div class="tw"><table id="nicports"><tr><td class="muted">Waiting for the router's ports…</td></tr></table></div>
+      <p class="hint">RX interrupt moderation: at most one receive interrupt per this many µs under load (0 = off, at most 8191); a packet after a quiet moment is never delayed. A port's value applies to what it receives: wan0 the download, the LAN ports uploads and traffic between networks. TX-completion moderation applies only while the port's transmit ring is full (its interrupt is off otherwise): a longer interval delays refilling it; not measured yet. Intel i210/i211 only, applied within a second. On an apu4 at gigabit, 50–100 µs cut interrupts 2–3× with no latency cost; on a 90/18 Mbit/s line it saved nothing (docs/igb-interrupt-moderation.md).</p>
     </form>
     <div class="card"><h3>Queues now</h3><div class="tw"><table id="qdiscs2"></table></div></div>
   </section>
@@ -1008,6 +1006,7 @@ async function refresh() {
   $("persist").disabled = !st.mgmt.persist;
   if (!st.mgmt.persist) $("persist").checked = false;
 
+  renderNicPorts(st);
   showOverrides(st.overrides ?? {});
   $("trialbar").hidden = !st.trial;
   if (st.trial) $("trialleft").textContent = st.trial.remaining_s;
@@ -1208,6 +1207,48 @@ function readStatics() {
     tr.querySelectorAll("input").forEach((i) => { if (i.value.trim()) o[i.dataset.key] = i.value.trim(); });
     return o;
   }).filter((o) => Object.keys(o).length);
+}
+// ---- Network cards: a row per port name the router knows (/api/status
+// port_names), present or not, so a stored value can always be changed;
+// each says what the port's NIC does with it and what is in effect.
+let nicKey = "";
+function renderNicPorts(st) {
+  const ifs = st.interfaces ?? [];
+  const names = [...new Set([...(st.port_names ?? []), ...ifs.map((i) => i.name)])];
+  const byName = Object.fromEntries(ifs.map((i) => [i.name, i]));
+  const key = names.map((n) => { const i = byName[n]; return i ? `${n}/${i.model}/${i.rx_moderation_us == null}/${i.tx_moderation_us == null}` : n; }).join(",");
+  if (key !== nicKey) {
+    nicKey = key;
+    const field = (name, dir) => {
+      const path = `port.${name}.${dir}_moderation_us`;
+      const inp = el("input", { type: "number", min: "0", max: "8191", placeholder: "0", style: "width:7em" });
+      inp.dataset.path = path;
+      inp.setAttribute("data-opt", "");
+      const v = cfgOrig ? getp(cfgOrig, path) : undefined;
+      inp.value = v ?? "";
+      inp.setAttribute("aria-label", `${name} ${dir.toUpperCase()} interrupt moderation, µs`);
+      return el("td", {}, [inp, el("div", { className: "muted", dataset: { nicEffect: `${name}/${dir}` } })]);
+    };
+    $("nicports").replaceChildren(
+      el("tr", {}, ["Port", "NIC", "RX interrupt moderation, µs", "TX-completion interrupt moderation, µs"].map((h) => el("th", { textContent: h }))),
+      ...names.map((n) => el("tr", {}, [
+        el("td", {}, [el("b", { textContent: n })]),
+        el("td", { textContent: byName[n] ? byName[n].model : "none on this port now", className: byName[n] ? "" : "muted" }),
+        field(n, "rx"),
+        field(n, "tx"),
+      ])));
+  }
+  for (const n of names) {
+    const i = byName[n];
+    for (const dir of ["rx", "tx"]) {
+      const s = document.querySelector(`[data-nic-effect="${n}/${dir}"]`);
+      if (!s) continue;
+      const us = i?.[`${dir}_moderation_us`];
+      s.textContent = !i ? "applies when a NIC appears"
+        : us == null ? (dir === "rx" ? "not on this NIC: ignored" : "no own TX interrupt here: ignored")
+        : `in effect: ${us ? us + " µs" : "off"}`;
+    }
+  }
 }
 function fillForm(c) {
   lanName = c.network?.[0]?.name ?? "lan";

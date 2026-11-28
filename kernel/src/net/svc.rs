@@ -446,9 +446,12 @@ fn apply_saved(
     }
     // Also picks up the WAN tag's 4 bytes and PPPoE's 8 of shaper overhead.
     stack::apply_qos(sh, &old, &crate::config::qos());
-    // igb RX moderation: the datapath's link poll writes it to the NICs.
-    sh.igb_itr_us
-        .store(crate::config::igb_itr_us(), core::sync::atomic::Ordering::Relaxed);
+    // RX moderation per port: the datapath's link poll writes it.
+    for p in &sh.ports {
+        use core::sync::atomic::Ordering::Relaxed;
+        p.rx_moderation_us.store(crate::config::rx_moderation_us(p.name), Relaxed);
+        p.tx_moderation_us.store(crate::config::tx_moderation_us(p.name), Relaxed);
+    }
     reapply_networks(sh, hosts, services, mgmt, slots, Some(&old_nets));
     change
 }

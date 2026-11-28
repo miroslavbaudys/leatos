@@ -101,24 +101,37 @@ latency cost seen, and 100 µs is only 2 % of CAKE's 5 ms target delay.
 
 ## Try it on your router
 
-The interval is a config setting, applied within a second of a save, without a reboot. It only
-affects Intel igb NICs (i210, i211, QEMU's 82576); other NICs ignore it.
+The interval is a setting per port, applied within a second of a save, without a reboot. A
+port's value affects only what that port receives: `wan0` the download, the LAN ports uploads and
+traffic between networks. So the measurements above suggest the LAN ports first. It only affects
+Intel igb NICs (i210, i211, QEMU's 82576); other NICs ignore it.
 
-- Web interface: Shaping page, card "Network cards", field "igb RX interrupt moderation, µs".
-- Serial console: `config set nic.igb_itr_us = 100`, then `config save`.
-- `config.toml`:
+- Web interface: Shaping page, card "Network cards": every port, with or without a NIC right
+  now, so a stored value can always be changed; beside each field what is in effect.
+- Serial console: `config set port.lan0.rx_moderation_us = 100`, then `config save`.
+- `config.toml` (a port without a table stays at 0):
 
   ```toml
-  [nic]
-  igb_itr_us = 100   # µs, 0 = off (the default), at most 8191
+  [port.lan0]
+  rx_moderation_us = 100   # µs, 0 = off (the default), at most 8191
+  tx_moderation_us = 0     # TX-completion interrupt (EITR1), same range
   ```
 
-- Boot argument `igb_itr_us=100`: overrides the config, for a test that a reboot undoes.
+- Boot argument `igb_itr_us=100`: the same value on every port, overriding the config, for a test
+  that a reboot undoes.
 
-`/api/status` shows the value in effect per port (`interfaces[].rx_moderation_us`), and the log
-says `net lan0 : rx moderation now 100 us` when it changes. To judge it, compare CPU per core
-(Overview page) and the NIC's own drops (`rx_missed` on the Interfaces page) under the same load,
-as in the tables above; `rx_missed` must stay 0.
+`/api/status` shows the values in effect per port (`interfaces[].rx_moderation_us`,
+`tx_moderation_us`; `null` where the NIC has no such interrupt), and the log says
+`net lan0 : rx moderation now 100 us` when it changes.
 
-Before rolling back to a kernel older than this setting, set it back to 0: an older kernel refuses
-a config with an unknown `[nic]` section and boots with defaults. At 0 the section is not written.
+`tx_moderation_us` sets the other `EITR`, of the interrupt for finished transmissions. It exists
+only where that interrupt has its own MSI-X vector (igb on x86_64, as on the apu4), and leatos
+turns it on only while a port's transmit ring is full; otherwise finished packets are collected on
+the next send. A longer interval there delays refilling a full ring, so it may cost throughput
+rather than save CPU. It has not been measured; the measurements above are all RX.
+
+To judge a setting, compare CPU per core (Overview page) and the NIC's own drops (`rx_missed` on
+the Interfaces page) under the same load, as in the tables above; `rx_missed` must stay 0.
+
+A kernel older than this setting refuses a config with `[port.*]` tables and boots with defaults:
+remove them before rolling back to one.

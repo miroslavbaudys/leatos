@@ -237,6 +237,8 @@ pub fn bring_up(
             pppoe_session: AtomicU64::new(0),
             mtu: AtomicU32::new(u32::from(fwd::forwarder::DEFAULT_MTU)),
             ctrl_rx: Mutex::new(VecDeque::with_capacity(CTRL_RX_MAX)),
+            rx_moderation_us: AtomicU32::new(crate::config::rx_moderation_us(name)),
+            tx_moderation_us: AtomicU32::new(crate::config::tx_moderation_us(name)),
         };
         // The port's links, each with its router-stack interface.
         let port_ix = i;
@@ -280,7 +282,12 @@ pub fn bring_up(
             let ev = irq::new_event();
             // The device first (the line / MSI-X entry is still masked), so
             // the action can depend on how it masks.
-            dev.enable_irq(trigger == Trigger::Edge, tx_irq.is_some());
+            dev.enable_irq(
+                trigger == Trigger::Edge,
+                tx_irq.is_some(),
+                crate::config::rx_moderation_us(name),
+                crate::config::tx_moderation_us(name),
+            );
             let self_mask = dev.self_masking();
             irq::register(intid, if self_mask { device_masked } else { mask_intx }, ev);
             arch::irqchip::enable(intid, trigger);
@@ -706,10 +713,11 @@ async fn park() -> ! {
 }
 
 /// Primary only: link state and counters of every port, once a second;
-/// a changed `nic.igb_itr_us` goes to the NICs here.
+/// a port's changed `port.<name>.rx_moderation_us` goes to its NIC here.
 fn poll_links(ports: &[Port], sh: &Shared) {
-    let itr = sh.igb_itr_us.load(core::sync::atomic::Ordering::Relaxed);
     for (port, sp) in ports.iter().zip(&sh.ports) {
+        let itr = sp.rx_moderation_us.load(core::sync::atomic::Ordering::Relaxed);
+        let tx_itr = sp.tx_moderation_us.load(core::sync::atomic::Ordering::Relaxed);
         let mut g = port.dev.lock();
         let Some(dev) = g.as_mut() else { continue };
         let changed = dev.link_changed();
@@ -720,6 +728,12 @@ fn poll_links(ports: &[Port], sh: &Shared) {
             dev.set_rx_moderation_us(itr);
             moderation = dev.rx_moderation_us();
             println!("  net {}       : rx moderation now {} us", port.name, moderation.unwrap_or(0));
+        }
+        let mut tx_moderation = dev.tx_moderation_us();
+        if tx_moderation.is_some_and(|us| us != tx_itr) {
+            dev.set_tx_moderation_us(tx_itr);
+            tx_moderation = dev.tx_moderation_us();
+            println!("  net {}       : tx moderation now {} us", port.name, tx_moderation.unwrap_or(0));
         }
         drop(g);
         let mut link = port.link.lock();
@@ -739,6 +753,7 @@ fn poll_links(ports: &[Port], sh: &Shared) {
             stats,
             link: *link,
             rx_moderation_us: moderation,
+            tx_moderation_us: tx_moderation,
         };
         sp.rates.record(stats.rx_bytes, stats.tx_bytes, timer::ticks());
     }

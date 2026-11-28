@@ -139,6 +139,13 @@ const GPIE_PBA: u32 = 1 << 31;
 const IVAR_VALID: u32 = 0x80;
 /// `EITR` interval of 1 µs (the field is bits 14:2, in µs).
 const EITR_MIN: u32 = 1 << 2;
+
+/// The `EITR` value for an interval of `us` µs (0 = none, written as the
+/// 1 µs minimum: 0 "is not a valid setting", datasheet §8.8.14); the write
+/// leaves the running counter alone.
+fn eitr(us: u32) -> u32 {
+    (if us == 0 { EITR_MIN } else { us << 2 }) | EITR_CNT_INGR
+}
 /// `EITR` write leaves the counters alone (82576 and newer).
 const EITR_CNT_INGR: u32 = 1 << 31;
 /// Extended interrupt bits: vector 0 = RX (and TX without a TX vector), 1 = TX.
@@ -225,6 +232,8 @@ pub struct Igb {
     tx_vector: bool,
     /// RX interrupt moderation in µs (`EITR0`), 0 = none.
     itr_us: u32,
+    /// TX-completion interrupt moderation in µs (`EITR1`), 0 = none.
+    tx_itr_us: u32,
     /// Last `RQDPC0` reading (the register wraps instead of clearing).
     rqdpc_last: u32,
     pub model: &'static str,
@@ -269,6 +278,7 @@ impl Igb {
             msix: false,
             tx_vector: false,
             itr_us: 0,
+            tx_itr_us: 0,
             rqdpc_last: 0,
             model,
             stats: Stats::default(),
@@ -420,14 +430,14 @@ impl Igb {
     /// Route queue 0 to interrupt vector 0 and unmask it: MSI-X mode when
     /// `msix` (the PCI MSI-X capability is already enabled), else INTx.
     /// `tx_vector` (MSI-X only, table entry 1 routed): TX queue 0 on vector
-    /// 1, left masked until [`Self::arm_tx_irq`]. `itr_us`: RX interrupt
-    /// moderation (`EITR0`), 0 = none.
-    pub fn enable_irq(&mut self, msix: bool, tx_vector: bool, itr_us: u32) {
+    /// 1, left masked until [`Self::arm_tx_irq`]. `itr_us` / `tx_itr_us`:
+    /// RX / TX-completion interrupt moderation (`EITR0` / `EITR1`), 0 = none.
+    pub fn enable_irq(&mut self, msix: bool, tx_vector: bool, itr_us: u32, tx_itr_us: u32) {
         let tx_vector = msix && tx_vector;
         // Interval = bits 14:2 in µs; 0 "is not a valid setting" (datasheet
-        // §8.8.14), so "none" is the 1 µs minimum. TX: always the minimum.
+        // §8.8.14), so "none" is the 1 µs minimum.
         self.set_itr_us(itr_us);
-        self.regs.write32(EITR1, EITR_MIN | EITR_CNT_INGR);
+        self.set_tx_itr_us(tx_itr_us);
         // IVAR0: byte 0 = RX queue 0 → vector 0, byte 1 = TX queue 0 →
         // vector 0, or 1 with a TX vector.
         self.regs
@@ -463,8 +473,26 @@ impl Igb {
     /// interval takes over from the next interrupt.
     pub fn set_itr_us(&mut self, us: u32) {
         self.itr_us = us.min(0x1fff);
-        let itr = if self.itr_us == 0 { EITR_MIN } else { self.itr_us << 2 };
-        self.regs.write32(EITR0, itr | EITR_CNT_INGR);
+        self.regs.write32(EITR0, eitr(self.itr_us));
+    }
+
+    /// TX-completion interrupt moderation in µs (0 = none); in effect only
+    /// with a TX vector ([`Self::uses_tx_vector`]).
+    pub fn tx_itr_us(&self) -> u32 {
+        self.tx_itr_us
+    }
+
+    /// Set the TX-completion interrupt moderation (`EITR1`, µs, at most
+    /// 8191; 0 = none), like [`Self::set_itr_us`].
+    pub fn set_tx_itr_us(&mut self, us: u32) {
+        self.tx_itr_us = us.min(0x1fff);
+        self.regs.write32(EITR1, eitr(self.tx_itr_us));
+    }
+
+    /// TX completions interrupt on their own vector (MSI-X, after
+    /// [`Self::enable_irq`]).
+    pub fn uses_tx_vector(&self) -> bool {
+        self.tx_vector
     }
 
     /// Fold the NIC's RX drop counters into [`Stats::rx_missed`]: `MPC`

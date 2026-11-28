@@ -177,11 +177,22 @@ pub(crate) fn check(c: &Config) -> Result<(), Vec<Issue>> {
             format!("must be at most {MAX_OVERHEAD} bytes"),
         );
     }
-    if c.nic.igb_itr_us > crate::MAX_IGB_ITR_US {
-        x.add(
-            "nic.igb_itr_us",
-            format!("must be at most {} µs (0 = no moderation)", crate::MAX_IGB_ITR_US),
-        );
+    for (name, p) in &c.ports {
+        if !crate::PORTS.contains(&name.as_str()) {
+            x.add(
+                format!("port.{name}"),
+                format!("no such port (one of {})", crate::PORTS.join(", ")),
+            );
+        } else {
+            for (field, us) in [("rx_moderation_us", p.rx_moderation_us), ("tx_moderation_us", p.tx_moderation_us)] {
+                if us > crate::MAX_RX_MODERATION_US {
+                    x.add(
+                        format!("port.{name}.{field}"),
+                        format!("must be at most {} µs (0 = no moderation)", crate::MAX_RX_MODERATION_US),
+                    );
+                }
+            }
+        }
     }
     let ntp = &c.time.ntp_servers;
     if ntp.len() > MAX_NTP_SERVERS {

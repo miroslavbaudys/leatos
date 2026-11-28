@@ -37,6 +37,7 @@ pub use types::{AnyNet, Cidr, Cidr6, Mac, Net, PortRange, Target};
 pub use validate::Issue;
 pub use validate::{MAX_NETWORKS, MAX_VLAN_ID};
 
+use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -85,9 +86,16 @@ pub struct Config {
     /// other slot).
     pub ipv6: Ipv6,
     pub shaping: Shaping,
-    /// Left out at its defaults, so older kernels still read the config.
-    #[serde(skip_serializing_if = "Nic::is_default")]
-    pub nic: Nic,
+    /// Per physical port, by name (`[port.lan0]`). Tables that hold only
+    /// defaults are dropped when read and not written, so text and value
+    /// round-trip (a port without one gets the defaults anyway).
+    #[serde(
+        rename = "port",
+        skip_serializing_if = "ports_all_default",
+        serialize_with = "serialize_ports",
+        deserialize_with = "deserialize_ports"
+    )]
+    pub ports: BTreeMap<String, Port>,
     pub mgmt: Mgmt,
     pub time: Time,
 }
@@ -105,7 +113,7 @@ impl Default for Config {
             mdns: Mdns::default(),
             ipv6: Ipv6::default(),
             shaping: Shaping::default(),
-            nic: Nic::default(),
+            ports: BTreeMap::new(),
             mgmt: Mgmt::default(),
             time: Time::default(),
         }
@@ -798,26 +806,50 @@ impl Default for Shaping {
     }
 }
 
-// ---- NICs ------------------------------------------------------------------
+// ---- ports -----------------------------------------------------------------
 
-/// Network card tuning; the same setting as the boot argument
-/// `igb_itr_us=` (which overrides it). Applied live.
+/// Settings of one physical port (`[port.<name>]`, a name in [`PORTS`]); a
+/// port without a table gets the defaults. Applied live.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct Nic {
-    /// igb (i210 / i211 / 82576) RX interrupt moderation: at least this
-    /// many µs between two RX interrupts of a NIC under load; a packet
-    /// after a quiet interval still interrupts at once. 0 = none, at most
-    /// [`MAX_IGB_ITR_US`]. Other NICs ignore it (docs/igb-interrupt-moderation.md).
-    pub igb_itr_us: u32,
+pub struct Port {
+    /// RX interrupt moderation of the port's NIC: at least this many µs
+    /// between two RX interrupts under load; a packet after a quiet
+    /// interval still interrupts at once. 0 = none (the default), at most
+    /// [`MAX_RX_MODERATION_US`]. Affects only what the port receives;
+    /// igb (i210 / i211 / 82576) only, other NICs ignore it
+    /// (docs/igb-interrupt-moderation.md). The boot argument `igb_itr_us=`
+    /// sets it for every port.
+    pub rx_moderation_us: u32,
+    /// TX-completion interrupt moderation, µs, same range: igb `EITR1`,
+    /// only where TX completions have their own MSI-X vector (x86_64). That
+    /// vector is armed only while transmitting is blocked (ring full), so a
+    /// longer interval delays the refill of a full ring.
+    pub tx_moderation_us: u32,
 }
 
-/// The largest [`Nic::igb_itr_us`]: the `EITR` interval field's maximum.
-pub const MAX_IGB_ITR_US: u32 = 8191;
+/// The largest [`Port::rx_moderation_us`] / [`Port::tx_moderation_us`]:
+/// the igb `EITR` interval field's maximum.
+pub const MAX_RX_MODERATION_US: u32 = 8191;
 
-impl Nic {
-    pub fn is_default(&self) -> bool {
-        *self == Nic::default()
+fn ports_all_default(m: &BTreeMap<String, Port>) -> bool {
+    m.values().all(|p| *p == Port::default())
+}
+
+fn serialize_ports<S: serde::Serializer>(m: &BTreeMap<String, Port>, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_map(m.iter().filter(|(_, p)| **p != Port::default()))
+}
+
+fn deserialize_ports<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Port>, D::Error> {
+    let mut m = BTreeMap::<String, Port>::deserialize(d)?;
+    m.retain(|_, p| *p != Port::default());
+    Ok(m)
+}
+
+impl Config {
+    /// The settings of port `name` (defaults without a `[port.<name>]`).
+    pub fn port(&self, name: &str) -> Port {
+        self.ports.get(name).cloned().unwrap_or_default()
     }
 }
 

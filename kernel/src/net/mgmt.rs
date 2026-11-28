@@ -1371,7 +1371,7 @@ fn status_json(
         "{{\"version\":{},\"build\":{},\"image\":{image},\"arch\":{},\"cmdline\":{},\"config\":{},\"overrides\":{{{}}},\"store\":{},\"disks\":[{}],\"trial\":{},\"uptime_s\":{},\"forwarded\":{},\"dropped\":{},\"tx_failed\":{},\"nic_lock_waits\":{{\"rx\":{},\"tx\":{},\"rx_us\":{},\"tx_us\":{}}},\"vlan_drops\":{},\"conntrack\":{},\"early_drops\":{},\"conntrack_pass_us\":{{\"last\":{},\"max\":{}}},\"housekeeping_us\":{{\"last\":{},\"max\":{}}},\"revoked\":{},\"rejected\":{},\"icmp_errors\":{},\"unreachable6\":{},\"neigh_probes\":{},\"lan_nd\":{{\"arp_replies\":{},\"na_sent\":{},\"conflicts\":{},\"local_no_route\":{},\"local_queued\":{},\"local_dropped\":{}}},\"wan_nd\":{{\"medium\":\"{}\",\"arp_replies\":{},\"na_sent\":{}}},\"wan_dhcp\":{},\"local\":{{\"udp_dropped\":{},\"udp_unbound\":{},\"echo_replies\":{},\"other_dropped\":{},\"tcp\":{}}},\
          \"pool\":{{\"free\":{pool_free},\"capacity\":{pool_cap},\"alloc_failures\":{pool_fail}}},\
          \"heap\":{{\"used\":{heap_used},\"free\":{heap_free},{heap_ops}}},\"cpu\":{cpu},\"temp\":{temp},\"memory\":{memory},\"microcode\":{microcode},\"wan_lease\":{wan_lease},\"pppoe\":{},\"pppoe_drops\":{},\
-         \"fragments\":{{\"forwarded\":{},\"parked\":{},\"park_drops\":{},\"split\":{},\"split_drops\":{}}},\"drop_reasons\":{{{}}},\"entropy\":{},\"mgmt\":{{\"on_wan\":{},\"auth\":{},\"password\":{},\"upgrade\":{},\"persist\":{},\"origin_check\":{},\"refused\":{{\"host\":{},\"cross_site\":{}}},\"throttle\":{{\"sources\":{},\"throttled\":{},\"hash_busy\":{},\"evicted\":{}}}}},\"interfaces\":[",
+         \"fragments\":{{\"forwarded\":{},\"parked\":{},\"park_drops\":{},\"split\":{},\"split_drops\":{}}},\"drop_reasons\":{{{}}},\"entropy\":{},\"mgmt\":{{\"on_wan\":{},\"auth\":{},\"password\":{},\"upgrade\":{},\"persist\":{},\"origin_check\":{},\"refused\":{{\"host\":{},\"cross_site\":{}}},\"throttle\":{{\"sources\":{},\"throttled\":{},\"hash_busy\":{},\"evicted\":{}}}}},\"port_names\":[{}],\"interfaces\":[",
         json_str(env!("CARGO_PKG_VERSION")),
         json_str(env!("LEATOS_BUILD")),
         json_str(if cfg!(target_arch = "x86_64") {
@@ -1463,6 +1463,9 @@ fn status_json(
         THROTTLED.load(Ordering::Relaxed),
         HASH_BUSY.load(Ordering::Relaxed),
         EVICTED.load(Ordering::Relaxed),
+        // Every port name the config may set, present or not (the web
+        // page's per-port settings).
+        config::PORTS.iter().map(|p| json_str(p)).collect::<Vec<_>>().join(","),
     );
     for (n, nif) in sh.ports.iter().enumerate() {
         let snap = *nif.snap.lock();
@@ -1505,13 +1508,12 @@ fn status_json(
             });
             rates.push(']');
         }
-        let moderation = snap
-            .rx_moderation_us
-            .map_or_else(|| String::from("null"), |us| format!("{us}"));
+        let us = |v: Option<u32>| v.map_or_else(|| String::from("null"), |us| format!("{us}"));
+        let (moderation, tx_moderation) = (us(snap.rx_moderation_us), us(snap.tx_moderation_us));
         let _ = write!(
             s,
             "{}{{\"name\":{},\"model\":{},\"mac\":{},\"vlan\":{vlan},\"link\":{link},\"addrs\":[{}]{rates},\
-             \"rx_moderation_us\":{moderation},\"rx_packets\":{},\"rx_bytes\":{},\"rx_no_buf\":{},\"rx_missed\":{},\"tx_packets\":{},\"tx_bytes\":{},\
+             \"rx_moderation_us\":{moderation},\"tx_moderation_us\":{tx_moderation},\"rx_packets\":{},\"rx_bytes\":{},\"rx_no_buf\":{},\"rx_missed\":{},\"tx_packets\":{},\"tx_bytes\":{},\
              \"qdisc\":{{\"shaped_kbit\":{rate},\"limit_bytes\":{limit},\"ack_drops\":{ack_drops},\"sent\":{},\"dropped\":{},\"aqm_drops\":{aqm_drops},\"blue_drops\":{blue_drops},\"overflow_drops\":{overflow_drops},\"ecn_marked\":{},\"backlog_packets\":{},\"delay\":{delay}}}}}",
             if n > 0 { "," } else { "" },
             json_str(nif.name),

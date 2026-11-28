@@ -1839,24 +1839,55 @@ fn queue_ms_written_only_when_set() {
     assert_eq!(parse(&c.to_toml()).unwrap().shaping.queue_ms, 50);
 }
 
-/// `[nic]` likewise: left out at 0, written and read back when set,
-/// validated against the `EITR` field's range.
+/// `[port.<name>]`: defaults for ports without a table, written only
+/// when there is one, round trip, port names and range checked, the CLI's
+/// `config set` on a table that is not written yet.
 #[test]
-fn nic_written_only_when_set() {
-    assert!(!Config::default().to_toml().contains("nic"), "{}", Config::default().to_toml());
-    let c = parse("[nic]\nigb_itr_us = 100\n").unwrap();
-    assert_eq!(c.nic.igb_itr_us, 100);
-    assert!(c.to_toml().contains("[nic]\nigb_itr_us = 100"), "{}", c.to_toml());
-    assert_eq!(parse(&c.to_toml()).unwrap().nic.igb_itr_us, 100);
-    assert!(parse("[nic]\nigb_itr = 1\n").is_err(), "unknown field");
-    assert_eq!(invalid(|c| c.nic.igb_itr_us = MAX_IGB_ITR_US + 1), ["nic.igb_itr_us"]);
+fn port_settings() {
+    assert!(!Config::default().to_toml().contains("[port."), "{}", Config::default().to_toml());
+    let c = parse("[port.lan0]\nrx_moderation_us = 100\n[port.lan1]\nrx_moderation_us = 50\n").unwrap();
+    assert_eq!(
+        ["wan0", "lan0", "lan1", "lan2"].map(|p| c.port(p).rx_moderation_us),
+        [0, 100, 50, 0]
+    );
+    assert!(c.to_toml().contains("[port.lan0]\nrx_moderation_us = 100"), "{}", c.to_toml());
+    assert_eq!(parse(&c.to_toml()).unwrap(), c);
+    // A table with only defaults (an empty field on the web form) is not
+    // written; the port gets the same values without it.
+    let e = parse("[port.wan0]\n[port.lan0]\nrx_moderation_us = 100\n").unwrap();
+    assert!(!e.to_toml().contains("wan0"), "{}", e.to_toml());
+    // ... and dropped when read, so text and value round-trip (found by the
+    // `config` fuzz target).
+    assert_eq!(e.ports.keys().collect::<Vec<_>>(), ["lan0"]);
+    assert_eq!(parse(&e.to_toml()).unwrap(), e);
+    assert!(!parse("[port.wan0]\nrx_moderation_us = 0\n").unwrap().to_toml().contains("[port."));
+    assert!(parse("[port.lan0]\nrx_moderation = 1\n").is_err(), "unknown field");
+    assert_eq!(
+        invalid(|c| {
+            c.ports.insert("eth0".into(), Port { rx_moderation_us: 10, ..Port::default() });
+        }),
+        ["port.eth0"]
+    );
+    assert_eq!(
+        invalid(|c| {
+            c.ports.insert("lan2".into(), Port { rx_moderation_us: MAX_RX_MODERATION_US + 1, ..Port::default() });
+        }),
+        ["port.lan2.rx_moderation_us"]
+    );
     let mut ok = Config::default();
-    ok.nic.igb_itr_us = MAX_IGB_ITR_US;
+    ok.ports.insert("wan0".into(), Port { rx_moderation_us: MAX_RX_MODERATION_US, tx_moderation_us: MAX_RX_MODERATION_US });
     assert_eq!(ok.validate(), Ok(()));
-    // The CLI's `config set` on a section that is not written yet.
-    let d = Config::default().with_assignment("nic.igb_itr_us = 50").unwrap();
-    assert_eq!(d.nic.igb_itr_us, 50);
-    assert_eq!(d.with_assignment("nic.igb_itr_us = 0").unwrap(), Config::default());
+    assert_eq!(
+        invalid(|c| {
+            c.ports.insert("lan1".into(), Port { tx_moderation_us: MAX_RX_MODERATION_US + 1, ..Port::default() });
+        }),
+        ["port.lan1.tx_moderation_us"]
+    );
+    let t = parse("[port.lan0]\ntx_moderation_us = 20\n").unwrap();
+    assert_eq!((t.port("lan0").tx_moderation_us, t.port("lan0").rx_moderation_us), (20, 0));
+    assert_eq!(parse(&t.to_toml()).unwrap(), t);
+    let d = Config::default().with_assignment("port.lan1.rx_moderation_us = 25").unwrap();
+    assert_eq!((d.port("lan1").rx_moderation_us, d.port("lan0").rx_moderation_us), (25, 0));
 }
 
 /// `shaping.ack_filter` likewise: left out while off.

@@ -1,0 +1,5 @@
+[port.lan0]
+rx_moderation_us = 100
+
+[port.wan0]
+rx_moderation_us = 0

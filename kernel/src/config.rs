@@ -321,7 +321,10 @@ pub fn overrides() -> Vec<(String, &'static str)> {
         ("dns_prefetch", "dns.prefetch"),
         ("dns_stale", "dns.stale_secs"),
         ("ipv6", "ipv6.enabled"),
-        ("igb_itr_us", "nic.igb_itr_us"),
+        ("igb_itr_us", "port.wan0.rx_moderation_us"),
+        ("igb_itr_us", "port.lan0.rx_moderation_us"),
+        ("igb_itr_us", "port.lan1.rx_moderation_us"),
+        ("igb_itr_us", "port.lan2.rx_moderation_us"),
     ];
     let args = bootargs();
     let mut v = Vec::new();
@@ -448,7 +451,11 @@ fn apply_bootargs(c: &mut schema::Config, args: &str) {
         c.ipv6.enabled = v != 0;
     }
     if let Some(us) = arg_u64(args, "igb_itr_us") {
-        c.nic.igb_itr_us = us.min(schema::MAX_IGB_ITR_US as u64) as u32;
+        // Every port.
+        let us = us.min(schema::MAX_RX_MODERATION_US as u64) as u32;
+        for name in PORTS {
+            c.ports.entry(String::from(name)).or_default().rx_moderation_us = us;
+        }
     }
     if let Some(v) = arg_u64(args, "ecn_up").or(arg_u64(args, "ecn")) {
         s.ecn_up = v != 0;
@@ -1387,15 +1394,23 @@ pub fn neigh_pending() -> usize {
     arg_u64(bootargs(), "neigh_pending").map_or(fwd::neigh::MAX_PENDING, |n| n as usize)
 }
 
-/// igb RX interrupt moderation: the minimum time between two RX interrupts
-/// of a NIC, in µs (`EITR0`; config `nic.igb_itr_us`, boot argument
-/// `igb_itr_us=`, `0` = none, at most 8191; default 0). The NIC still
-/// interrupts at once for a packet that arrives after a quiet interval, so
-/// sparse traffic is not delayed; under load the interrupt rate is capped
-/// at 1/interval (docs/igb-interrupt-moderation.md). Applied live: svc
-/// stores it in `Shared::igb_itr_us` after a save, the link poll writes it.
-pub fn igb_itr_us() -> u32 {
-    get().nic.igb_itr_us.min(schema::MAX_IGB_ITR_US)
+/// RX interrupt moderation of port `port`: the minimum time between two
+/// RX interrupts of its NIC, in µs (igb `EITR0`; config
+/// `port.<name>.rx_moderation_us`, boot argument `igb_itr_us=` for every
+/// port, `0` = none, at most 8191; default 0). The NIC still interrupts at
+/// once for a packet that arrives after a quiet interval, so sparse traffic
+/// is not delayed; under load the interrupt rate is capped at 1/interval
+/// (docs/igb-interrupt-moderation.md). Applied live: svc stores it in
+/// `PortShared::rx_moderation_us` after a save, the link poll writes it.
+pub fn rx_moderation_us(port: &str) -> u32 {
+    get().port(port).rx_moderation_us.min(schema::MAX_RX_MODERATION_US)
+}
+
+/// TX-completion interrupt moderation of port `port`, µs (igb `EITR1`,
+/// only with a TX vector; config `port.<name>.tx_moderation_us`, default
+/// 0 = none). Applied live like [`rx_moderation_us`].
+pub fn tx_moderation_us(port: &str) -> u32 {
+    get().port(port).tx_moderation_us.min(schema::MAX_RX_MODERATION_US)
 }
 
 /// The WAN's link layer is the datapath's (ARP / ND for the WAN address,

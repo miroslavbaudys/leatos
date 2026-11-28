@@ -92,11 +92,12 @@ impl Nic {
 
     /// Unmask the device's interrupts once the line or vector is set up;
     /// `tx_vector`: MSI-X table entry 1 is routed too ([`Self::has_tx_vector`]).
-    /// igb: RX interrupt moderation from `config::igb_itr_us`.
-    pub fn enable_irq(&mut self, msix: bool, tx_vector: bool) {
+    /// igb: RX / TX-completion interrupt moderation `itr_us` / `tx_itr_us`
+    /// (`config::rx_moderation_us` / `tx_moderation_us`).
+    pub fn enable_irq(&mut self, msix: bool, tx_vector: bool, itr_us: u32, tx_itr_us: u32) {
         match self {
             Self::Virtio(_) => {} // virtio-drivers enables queue interrupts at init
-            Self::Igb(n) => n.enable_irq(msix, tx_vector, crate::config::igb_itr_us()),
+            Self::Igb(n) => n.enable_irq(msix, tx_vector, itr_us, tx_itr_us),
         }
     }
 
@@ -112,6 +113,22 @@ impl Nic {
     pub fn set_rx_moderation_us(&mut self, us: u32) {
         if let Self::Igb(n) = self {
             n.set_itr_us(us);
+        }
+    }
+
+    /// TX-completion interrupt moderation in µs, if TX completions have
+    /// their own vector (igb with MSI-X; 0 = none).
+    pub fn tx_moderation_us(&self) -> Option<u32> {
+        match self {
+            Self::Igb(n) if n.uses_tx_vector() => Some(n.tx_itr_us()),
+            _ => None,
+        }
+    }
+
+    /// Change the TX-completion interrupt moderation (igb; others ignore it).
+    pub fn set_tx_moderation_us(&mut self, us: u32) {
+        if let Self::Igb(n) = self {
+            n.set_tx_itr_us(us);
         }
     }
 

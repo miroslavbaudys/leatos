@@ -55,7 +55,7 @@ PVH / Multiboot2 command line on x86_64, QEMU `-append` via `QEMU_APPEND`. They 
 | `queue_ms=N` | `shaping.queue_ms` | a shaped queue's byte limit as time at its rate, default 100; `0` = the fixed 384 × 1514 B (`config::Qos::queue_limit`) |
 | `ack_filter=0\|1` | `shaping.ack_filter` | CAKE's ACK filter on WAN egress, default off (`crates/qdisc/src/ack_filter.rs`) |
 | `queue_pkts=N` | – | every queue's packet limit, default `config::QUEUE_PACKETS` = 2048, byte ceiling N × 1514; `384` is the swarm check's negative control |
-| `igb_itr_us=N` | `nic.igb_itr_us` | igb RX interrupt moderation (`EITR0`): at most one RX interrupt per N µs under load, immediate after a quiet interval; default 0 = none (apu4 measurement and decision: docs/igb-interrupt-moderation.md); max 8191; TX always unmoderated; the config field applies live |
+| `igb_itr_us=N` | `port.*.rx_moderation_us` | igb RX interrupt moderation (`EITR0`) on every port: at most one RX interrupt per N µs under load, immediate after a quiet interval; default 0 = none (apu4 measurement and decision: docs/igb-interrupt-moderation.md); max 8191; TX always unmoderated; the config sets it per port, live |
 
 ## DNS and time
 

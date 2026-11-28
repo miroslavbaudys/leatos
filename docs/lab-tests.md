@@ -314,8 +314,9 @@ direction moved under 1 Mbit/s.
 - `scripts/store-test.sh` (also `LEATOS_ARCH=x86_64`): store read at boot, config save via the web
   interface + reboot, trials (confirm, timeout, revert, kill during the trial), corruption negative
   controls. Also with `QEMU_STORE_BUS=sd` (and `STORE_MIB=4096` for SDHC) and `=ahci`. With
-  `QEMU_NIC=igb`: `nic.igb_itr_us` 0 → 50 → 0 applied live (each state the others' control;
-  `null` on virtio-net).
+  `QEMU_NIC=igb`: `port.lan0.rx_moderation_us` 0 → 50 → 0 and `tx_moderation_us` 0 → 20 → 0
+  applied live, wan0 left at 0 (each state and port the others' control; TX only on x86_64 with
+  MSI-X, `null` on aarch64 INTx and virtio-net).
 - `scripts/lease-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_STORE_BUS=sd`): router + lab client:
   leases listed and resolvable after a power cut (router killed after its periodic save) and after
   `POST /api/reboot`; each one `"restored":true` in `/api/status` (expiry an upper bound) until the

@@ -53,6 +53,9 @@ pub struct PortSnap {
     pub link: Option<(bool, u32, bool)>,
     /// RX interrupt moderation in effect, µs, if the NIC has it (igb).
     pub rx_moderation_us: Option<u32>,
+    /// TX-completion interrupt moderation in effect, µs, if the NIC has a
+    /// TX vector (igb with MSI-X).
+    pub tx_moderation_us: Option<u32>,
 }
 
 /// A port's throughput over the last [`HISTORY`] samples (one per
@@ -146,6 +149,13 @@ pub struct PortShared {
     /// PPPoE control frames (discovery and PPP other than IPv4) for the
     /// client in svc, filled by the datapath.
     pub ctrl_rx: Mutex<VecDeque<PacketBuf>>,
+    /// RX interrupt moderation wanted on this port, µs
+    /// (`config::rx_moderation_us`): set by svc after a save, written to
+    /// the NIC by the link poll within a second.
+    pub rx_moderation_us: AtomicU32,
+    /// TX-completion interrupt moderation wanted, µs
+    /// (`config::tx_moderation_us`), the same way.
+    pub tx_moderation_us: AtomicU32,
 }
 
 const VLAN_SET: u32 = 1 << 16;
@@ -402,10 +412,6 @@ pub struct Shared {
     /// task receiving on the WAN (`dp_down`); svc only reconfigures and
     /// reads it. A shaper without a rate = no ingress stage.
     pub ingress: Mutex<PortQdisc>,
-    /// igb RX interrupt moderation wanted, µs (`nic.igb_itr_us`, boot
-    /// argument `igb_itr_us=`): set by svc after a save, written to the
-    /// NICs by the link poll within a second.
-    pub igb_itr_us: AtomicU32,
 }
 
 /// One line of the routing table as shown (`/api/status` `routes`, CLI
@@ -445,7 +451,6 @@ pub fn init(ports: Vec<PortShared>, links: Vec<LinkShared>, ingress: PortQdisc) 
             routes: Mutex::new(Vec::new()),
             routes6: Mutex::new(Vec::new()),
             ingress: Mutex::new(ingress),
-            igb_itr_us: AtomicU32::new(crate::config::igb_itr_us()),
         }))
     })
 }
