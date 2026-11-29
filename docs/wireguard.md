@@ -1,8 +1,8 @@
 # WireGuard server (design)
 
-Status (2026-11-29): step 1 in progress. `crates/proto-wg` done on the host (tests against
-boringtun, fuzz target `wg`); `wg_bench=N` boots in QEMU; its apu4 run (the go/no-go of §8) is
-open. Roadmap row M12.
+Status (2026-11-29): step 1 done. `crates/proto-wg` (tests against boringtun, fuzz target
+`wg`); `wg_bench` on the apu4: 32.5 µs per 1420 B packet, 2.3 ms per responder handshake, go for
+the 90/18 line (§8). Next: step 2 (config). Roadmap row M12.
 Written 2026-11-18; §1–§4, §8–§10 refreshed 2026-11-29 for M7 (IPv6), M11
 (cores, shards), M15 (own TCP), M17 (ports) and the WAN ingress stage.
 
@@ -295,22 +295,40 @@ allowed_ips = ["10.99.0.2/32"]
   with `views = "firewall"` peers see the names of the networks the `vpn`
   zone may reach.
 
-## 8. Performance on the apu4 (to be measured first)
-No SSE in the kernel: soft ChaCha20 and 64-bit Poly1305. Guess: 10–15
-cycles/byte on Jaguar at its fixed 1.0 GHz, i.e. 530–800 Mbit/s of pure
-crypto per core, about **14–21 µs per 1420 B packet**, 5–8× the 2.7 µs a
-forwarded packet costs today (`fwd_bench`). On the 90/18 Mbit/s line
-through the tunnel: ~7.9k packets/s down = 11–17 % of core 0, ~1.6k up =
-2–3 % of core 1, on top of forwarding. Encrypt-on-dequeue adds that time
-to the WAN TX pull of each packet (~17 µs against ~660 µs of
-serialisation at 18 Mbit/s: no latency concern).
+## 8. Performance on the apu4 (measured 2026-11-29: go)
+No SSE in the kernel: soft ChaCha20 and 64-bit Poly1305. The guess was 10–15 cycles/byte at
+the fixed 1.0 GHz (14–21 µs per 1420 B packet). `wg_bench=10` on the apu4 (build 120fadd,
+core 3, best / median of 10 rounds, 0 failures):
 
-A `selftest` microbenchmark next to `fwd_bench` (`wg_bench=N`: MB/s for
-1420 B and 64 B packets, µs per responder handshake) on the apu4 is the
-go/no-go step; if it is far off, the alternative is saving SSE state for
-the datapath cores (arch work, out of scope here). Also measure the
-added per-packet cost of the WAN port check (§2) with `fwd_bench`, before
-and after.
+| | 1420 B | 64 B |
+|---|---|---|
+| seal | 32.5 / 32.6 µs (349 Mbit/s) | 2.72 / 2.74 µs |
+| open | 32.4 / 32.5 µs (350 Mbit/s) | 2.71 / 2.73 µs |
+
+| handshake | best / median |
+|---|---|
+| initiate (2 X25519) | 1.14 / 1.15 ms |
+| respond (mac1, both decryptions, response: 4 X25519) | 2.28 / 2.29 ms |
+| complete (initiator consumes the response: 2 X25519) | 1.13 / 1.14 ms |
+
+- Per packet ≈ 1.3 µs + 22 ns/byte: about 22 cycles/byte, 1.5–2× the guess. For scale, the
+  same build on an M-series Mac (QEMU HVF) does 1420 B in 2.6 µs (≈ 6 cycles/byte).
+- **Go for the 90/18 Mbit/s line.** The worst case for core 0 is a peer uploading at the full
+  90 Mbit/s into the home: ~7.9k packets/s × 32.4 µs ≈ 26 % of the core on top of forwarding
+  (21 % measured at 90/18, docs/bufferbloat-cake.md). Anything leaving through the tunnel is held
+  to the 18 Mbit/s uplink: ~1.6k packets/s × 32.5 µs ≈ 5 % of core 1. Encrypt-on-dequeue adds
+  32 µs to the WAN TX pull of a full packet against ~660 µs of serialisation at 18 Mbit/s: no
+  latency concern.
+- **Not for gigabit:** ~350 Mbit/s per core of pure crypto. A faster line or site-to-site at
+  line rate needs SIMD (SSE state saved for the datapath cores: arch work, out of scope).
+- **Handshakes are expensive:** 2.3 ms per responder handshake in `svc`, so ~430 per second
+  would fill that core. Normal rekeying (one per peer per 2 minutes) costs nothing, but the
+  cookie mechanism's "under load" threshold must be low: a handful of queued initiations, not
+  hundreds.
+- A 64 B packet (a TCP ACK) costs 2.7 µs, about the whole forwarding path (2.7 µs).
+
+Still to measure (step 4): the per-packet cost the WAN port check (§2) adds to every WAN packet,
+with `fwd_bench` before and after.
 
 ## 9. Tests
 - Host: `cargo test -p proto-wg` (§5).
