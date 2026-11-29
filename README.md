@@ -25,6 +25,10 @@ author's home router (PC Engines apu4, PPPoE over VLAN). Expect breaking changes
   stateful firewall with pinholes by interface identifier, anti-spoofing,
   ICMPv6 errors incl. Packet Too Big, fragments, CAKE for both families,
   DNS/NTP/DoT over IPv6, AAAA names for DHCP clients, mDNS over `ff02::fb`
+- **WireGuard server** (road-warrior peers, own zone): CAKE sees the flows
+  inside the tunnel (encryption on dequeue from the WAN qdisc), names in DNS
+  for the peers, the web interface over the tunnel
+  ([docs/wireguard.md](docs/wireguard.md))
 - **Queueing:** CAKE (default), FQ-CoDel or CoDel; shaped upload and a shaped
   download stage, ECN
 - **DNS:** caching forwarder with prefetch and serve-stale, DNS over TCP,
@@ -42,14 +46,13 @@ author's home router (PC Engines apu4, PPPoE over VLAN). Expect breaking changes
 - **Hardening:** silent to scans from the WAN (no RST, no port unreachable),
   DNS-rebinding and cross-site request refusals and per-source login backoff
   on the web interface, a security audit
-  ([docs/security-audit.md](docs/security-audit.md)), 22 fuzz targets
+  ([docs/security-audit.md](docs/security-audit.md)), 23 fuzz targets
 
-IPv6 (M7) runs on the author's apu4 with its ISP (PPPoE, a delegated /60); it
-goes on by default after a long soak test. In progress
-([docs/roadmap.md](docs/roadmap.md)): an installer ISO (M16). Planned: leatos
-as a KVM / Proxmox VE guest (M13; Proxmox's device layout, disks and screen
-console already work in QEMU, no real Proxmox host yet) and a WireGuard server
-(M12).
+IPv6 (M7) and WireGuard (M12) run on the author's apu4. In progress
+([docs/roadmap.md](docs/roadmap.md)): an installer ISO (M16; done in QEMU,
+the apu4 mSATA step is left). Planned: leatos as a KVM / Proxmox VE guest
+(M13; Proxmox's device layout, disks, ports by MAC and the screen console
+already work in QEMU, no real Proxmox host yet).
 
 ## Platforms
 
