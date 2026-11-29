@@ -1,6 +1,8 @@
 # WireGuard server (design)
 
-Status (2026-11-18): design only, nothing implemented. Roadmap row M12.
+Status (2026-11-29): design only, nothing implemented. Roadmap row M12.
+Written 2026-11-18; §1–§4, §8–§10 refreshed 2026-11-29 for M7 (IPv6), M11
+(cores, shards), M15 (own TCP), M17 (ports) and the WAN ingress stage.
 
 A WireGuard endpoint on the router itself: phones and laptops (road
 warriors) reach the home networks and the internet through it, and later
@@ -19,54 +21,99 @@ would remove the VPS. The native server is worth it for: no extra box,
 CAKE seeing the flows inside the tunnel (§3), zones for VPN clients, and
 the router's own web page and DNS over the tunnel.
 
-## 1. Today (verified in the code, 2026-11-18)
-- `crates/fwd` is IPv4 only (M7 pending), so outer and inner IPv4 first.
+## 1. Today (verified in the code, 2026-11-29)
+- `crates/fwd` forwards IPv4 and IPv6 (M7 done, on by default): inner
+  IPv4 and IPv6 from the start; the outer header IPv4 first, IPv6 (the
+  WAN's global address, also over PPPoE) as a later step.
 - Datapath (`kernel/src/net/datapath.rs`): NIC RX → VLAN untag → PPPoE
-  decap → `Forwarder::process` → `Verdict::{Local, Forward, Drop}` →
-  neighbor (or the PPPoE AC) → qdisc → PPPoE encap → VLAN tag → NIC TX.
-  `Local` packets go to `svc` through `LinkShared::local_rx`; forwarded
-  packets never leave `dp_down`/`dp_up`.
-- Links: `links[0]` = WAN, then `MAX_LINKS - 1` network slots on `lan0`
-  (`net/shared.rs`); each link is a forwarder `IfIndex` with a `Role` and
-  a zone.
+  decap → `shard_of` (one of 16 forwarder shards by flow, M11) →
+  `Forwarder::process` → `Verdict::{Local, Forward, Drop}`. Forwarded
+  from a LAN port: neighbor → egress port qdisc. Forwarded from the WAN:
+  the **WAN ingress stage** (`Shared::ingress`, CAKE behind a shaper at the
+  download rate, docs/bufferbloat-cake.md §3.4), released by
+  `drain_ingress` to the neighbor table and the egress port's qdisc; every
+  other WAN frame (for the router, dropped, PPPoE control) is charged to
+  that shaper (`Batch::charge`). LAN egress is unshaped CAKE. Then PPPoE
+  encap → VLAN tag → NIC TX. `Local` packets go to `svc` through
+  `LinkShared::local_rx`; forwarded packets never leave `dp_down`/`dp_up`.
+- Ports and links (M17, docs/dynamic-ports.md): `wan0` + `lan0`–`lan2`
+  (`config::MAX_PORTS` = 4). Links: `links[0]` = WAN, then
+  `MAX_NETWORKS` network slots, **each on a port** (`LinkShared::port`,
+  `NetSlot::port`, a VID on it); each link is a forwarder `IfIndex` and a
+  `HostIf` with a `Role` and a zone. Qdiscs are per port, not per link.
+  A link without a link layer already exists: the PPPoE WAN (no ARP / ND;
+  `LinkShared::ip_only` applies to Ethernet links only).
 - Packet buffers (`net/packet.rs`): 128 B headroom, 2048 B RX area: room
-  for 44 B of WireGuard + UDP + IPv4 header in front of an inner packet
-  (plus Ethernet, VLAN, PPPoE) and the 16 B tag behind a 1500 B one.
+  for 60 B of WireGuard + UDP + IPv4 header (80 B with IPv6) in front of
+  an inner packet (plus Ethernet, VLAN, PPPoE) and the 16 B tag behind a
+  1500 B one.
 - Crypto already in the tree (through `crates/proto-dot`):
   `chacha20poly1305` 0.11 (also XChaCha20-Poly1305, for cookies),
-  `x25519-dalek` 3. Missing: `blake2`. On x86_64 the soft backends are
-  pinned (`.cargo/config.toml`: no SSE in the kernel, serial
-  curve25519 backend).
-- Shaper overhead is one constant per port (`shape_overhead`, + 8 B
-  PPPoE, + 4 B VLAN); there is no per-packet overhead yet.
+  `x25519-dalek` 3, `zeroize`. Missing: `blake2`. The soft backends are
+  pinned (`.cargo/config.toml`: no SSE in the kernel, serial curve25519
+  backend).
+- Shaper accounting is per packet: `PacketMeta::wire_len` (the qdisc
+  charges it) plus the port's constant `overhead` (`shape_overhead`,
+  + 8 B PPPoE, + 4 B VLAN).
 - Input firewall: `Policy::input` per zone with a service mask
   (`fwd::forwarder::svc`); the WAN zone admits nothing but replies to the
-  router's own clients (ports ≥ 60000).
+  router's own clients (ports ≥ `ROUTER_CLIENT_PORTS` = 60000, UDP only to
+  bound ones, `net::shared::CLIENT_PORTS`). The router answers no UDP or
+  protocol scan (`net::local`, `local.other_dropped`); TCP to a closed
+  port gets a RST.
+- Router-local TCP is `crates/proto-tcp` per link (M15, smoltcp gone).
+- Cost of forwarding (`fwd_bench=N`, docs/bufferbloat-cake.md): 2.7 µs
+  per packet on the apu4 (fat LTO), whose cores run at a fixed 1.0 GHz
+  (no boost, by choice).
 - `arch::rtc` on aarch64 is a stub (no clock before SNTP); x86_64 reads
   the CMOS clock as a hint.
 - `boringtun` needs std: usable only as a host-side test peer.
 
 ## 2. Packet path
-WireGuard is a layer-3 link, `wg0`: a new link (`IfIndex`) after the
-network slots, `Role::Lan`, its own zone (e.g. `vpn`), MTU = WAN MTU − 60
-(1440 on Ethernet, 1432 under PPPoE; − 80 with an IPv6 outer header
-later). No ARP: the next hop is a peer, chosen by cryptokey routing
-(longest match on the peers' `allowed_ips`).
+WireGuard is a layer-3 link, `wg0`: a new link (`IfIndex`, `HostIf`)
+after the network slots, `Role::Lan`, its own zone (e.g. `vpn`), MTU =
+WAN MTU − 60 (1440 on Ethernet, 1432 under PPPoE; − 80 with an IPv6 outer
+header later). No ARP / ND: the next hop is a peer, chosen by cryptokey
+routing (longest match on the peers' `allowed_ips`, IPv4 and IPv6).
+
+**A link without a port.** Since M17 every link sits on a port
+(`LinkShared::port`, `NetSlot`) and the datapath goes link → port → VID →
+NIC. `wg0` has no NIC of its own: its egress is the WAN port's qdisc (§3)
+and its RX comes out of the WAN port's RX. Every place that maps a link to
+a port needs a case for it: VLAN tagging on queueing, the neighbor lookup
+(none: the peer is the next hop), the router stack's TX (`local_rx` replies
+go the forwarder's way, not to a port), config apply moving slots between
+ports, and the per-port status. One option: `LinkShared` gets a kind
+(`Port(ix)` / `Tunnel`), and a `Tunnel` link's egress resolves to the WAN
+port plus "encrypt for peer p" in `PacketMeta`. This is the main
+structural change of step 4 and is decided before kernel work.
 
 **Receive (download direction, `dp_down`).** Before the forwarder, like
 the PPPoE decap: a WAN packet that is IPv4/UDP to the WAN address and the
 listen port is taken out of the normal path. The check must be a few
 compares (ethertype, protocol, destination address and port), since every
-WAN packet pays for it.
+WAN packet pays for it. Since this bypasses `Policy::input`, the intercept
+itself checks the WAN zone's `wg` input bit (§6); without it the packet
+continues to the forwarder and is dropped silently like any UDP to an
+unbound port.
 - Type 4 (transport): look up the receiver index → keypair, check the
   counter against the replay window, decrypt in place, check that the
   inner source is in that peer's `allowed_ips` (else drop reason
-  `wg-src`), then process the inner packet as RX on `wg0`
-  (`Forwarder::process` with `ingress = wg0`). An authenticated packet
-  from a new outer source updates the peer's endpoint (roaming).
+  `wg-src`), then process the inner packet as RX on `wg0`. `shard_of`
+  runs on the **inner** packet, after decryption, so a peer's flows
+  spread over the 16 shards instead of all landing in the shard of its
+  outer UDP flow. An authenticated packet from a new outer source updates
+  the peer's endpoint (roaming).
+- The decrypted packet is a WAN arrival: forwarded, it goes into the WAN
+  ingress stage like any download (§3) with `wire_len` set to the
+  **outer** frame's length, since that is what used the downlink.
 - Types 1–3 (handshake initiation, response, cookie reply): to `svc`
-  through a bounded queue on `wg0` (drop when full), like `local_rx`.
-- Anything else to the port: drop (`wg-bad`).
+  through a bounded queue on `wg0` (drop when full), like `local_rx`;
+  charged to the ingress shaper (`Batch::charge`) like other frames for
+  the router.
+- Anything else to the port: drop (`wg-bad`), also charged. No reply of
+  any kind: WireGuard is silent to packets without a valid mac1, which
+  keeps "the router answers no UDP scan".
 - WAN anti-spoofing applies to the outer header as today.
 
 **Send (upload direction, `dp_up`).** The forwarder routes to `wg0`
@@ -79,6 +126,18 @@ usual. No session key: drop (`wg-nokey`) and kick `svc` to start a
 handshake (the first packets of a session are lost; the reference
 implementations queue a few, which would be a second queue outside the
 qdisc and is not done here).
+
+Packets to `wg0` arrive from three places: LAN RX (`dp_up`, same task as
+the WAN TX), WAN RX forwarded to a peer, i.e. a peer browsing the
+internet through the tunnel, or peer to peer (`dp_down`, through the
+ingress stage), and `svc` (the router's replies). All of them enqueue into
+the WAN port's qdisc as forwarded and router traffic do today; only the
+dequeue side (`dp_up`) encrypts.
+
+**Peer to peer** (`wg0` → `wg0`): decrypted on `dp_down`, shaped in the
+ingress stage, re-encrypted on dequeue by `dp_up`. Allowed only when the
+`vpn` zone's `forward_to` permits it (to check: how the forwarder treats a
+zone forwarding to itself); covered by a lab check (§9).
 
 **Traffic from and to the router itself** (DNS, the web page over the
 tunnel): `Verdict::Local` on `wg0` to `svc`'s router stack for that link
@@ -100,14 +159,28 @@ inner packet is queued and encryption happens on dequeue:
 - Nonce counters are assigned in send order: monotonic without
   coordination.
 - The shaper must charge what goes on the wire: inner length + 60 B
-  (IPv4 20 + UDP 8 + WireGuard header 16 + tag 16), plus the port's
-  PPPoE/VLAN overhead. This needs a per-packet overhead in `PacketMeta`
-  (`crates/qdisc` shaper), set by the forwarder for `wg0` egress.
-- Downloads through the tunnel arrive encrypted on the WAN and leave
-  decrypted into the LAN qdisc, so the LAN CAKE sees the inner flows
-  without any change.
+  (IPv4 20 + UDP 8 + WireGuard header 16 + tag 16; + 80 B with an IPv6
+  outer header), plus the port's PPPoE/VLAN overhead, which the port's
+  `overhead` already adds. `PacketMeta::wire_len` exists and the qdisc
+  charges it: queueing for `wg0` sets `wire_len = inner + 60`, no qdisc
+  change.
+- Downloads through the tunnel arrive encrypted on the WAN and are
+  decrypted before the forwarder (§2), so the WAN ingress stage's CAKE
+  hashes the inner 5-tuple and the inner hosts, like any download. It
+  charges `wire_len` = the outer frame, so the download shaper stays exact.
+  LAN egress is unshaped as today.
+- Decryption happens before the ingress CAKE, so packets the ingress
+  stage drops were decrypted for nothing. That is accepted: they are few
+  (CAKE drops early, by design), and authenticating before queueing is
+  what keeps forged packets out of the queue.
 - The rule "the qdisc is the only place packets wait" holds: no
   per-peer staging queue.
+- A peer using the tunnel for the internet (full tunnel) crosses the
+  line twice: its upload arrives on the downlink and leaves on the
+  uplink, and the same goes for its download. Both shapers apply, so its
+  throughput is at most min(upload, download), i.e. 18 Mbit/s on the
+  home 90/18 line. The bufferbloat runs through the tunnel (§10 step 6)
+  are read against that.
 
 ## 4. Cores and ownership
 Per peer, each direction owns its half of the session:
@@ -121,8 +194,11 @@ Per peer, each direction owns its half of the session:
 swapped per peer, taken once per batch, not per packet); counters and
 "bytes sent/received", "last handshake" are atomics read by `/api/status`.
 The endpoint is an atomic (address + port in one `u64`) written by
-`dp_down`, read by `dp_up`. With 2 cores both directions share core 0;
-with 1 core everything runs there, as today.
+`dp_down`, read by `dp_up`. This matches `stack::layout`: with 3+ cores
+`dp_down` on 0, `dp_up` on 1, `svc` on 2; with 2 cores both directions
+share core 0 and `svc` runs on 1; with 1 core everything runs on 0.
+Conntrack for the inner flows lives in the forwarder shards like any other
+flow (§2); the per-peer state is outside them.
 
 **Handshakes stay out of the datapath.** A responder handshake costs
 about three X25519 operations plus BLAKE2s: estimated a few hundred µs
@@ -150,7 +226,8 @@ counted.
 - Tests: the protocol's known vectors, handshake + transport against
   `boringtun` (dev-dependency, host only), replay and reorder cases,
   timers on simulated time, mutation fuzzing of the four message parsers
-  (roadmap M9: all parsers).
+  (roadmap M9: all parsers) as a `wg` target in `fuzz/` (builders in
+  `fuzz/src/lib.rs`, listed in CLAUDE.md).
 
 ## 6. Config (`crates/config`)
 ```toml
@@ -200,15 +277,27 @@ allowed_ips = ["10.99.0.2/32"]
 - CLI: `status` shows peers; `config set wireguard.peer.phone.…`.
 - DNS: peers' first address resolves as `<name>.<domain>`, and `wg0`'s
   network serves DNS to the peers (the address the peer config names).
+  Split-horizon views (docs/dns-views.md) are per network: `wg0` takes
+  part like a network (named `wireguard` in `[[dns.host]] networks`), and
+  with `views = "firewall"` peers see the names of the networks the `vpn`
+  zone may reach.
 
 ## 8. Performance on the apu4 (to be measured first)
 No SSE in the kernel: soft ChaCha20 and 64-bit Poly1305. Guess: 10–15
-cycles/byte on Jaguar, roughly 500–800 Mbit/s of pure crypto per core
-before per-packet costs. The 90/18 Mbit/s line through the tunnel would
-take about 10–20 % of the download core. A `selftest` microbenchmark
-(MB/s for 1420 B packets, µs per handshake) on the apu4 is the go/no-go
-step; if it is far off, the alternative is saving SSE state for the
-datapath cores (arch work, out of scope here).
+cycles/byte on Jaguar at its fixed 1.0 GHz, i.e. 530–800 Mbit/s of pure
+crypto per core, about **14–21 µs per 1420 B packet**, 5–8× the 2.7 µs a
+forwarded packet costs today (`fwd_bench`). On the 90/18 Mbit/s line
+through the tunnel: ~7.9k packets/s down = 11–17 % of core 0, ~1.6k up =
+2–3 % of core 1, on top of forwarding. Encrypt-on-dequeue adds that time
+to the WAN TX pull of each packet (~17 µs against ~660 µs of
+serialisation at 18 Mbit/s: no latency concern).
+
+A `selftest` microbenchmark next to `fwd_bench` (`wg_bench=N`: MB/s for
+1420 B and 64 B packets, µs per responder handshake) on the apu4 is the
+go/no-go step; if it is far off, the alternative is saving SSE state for
+the datapath cores (arch work, out of scope here). Also measure the
+added per-packet cost of the WAN port check (§2) with `fwd_bench`, before
+and after.
 
 ## 9. Tests
 - Host: `cargo test -p proto-wg` (§5).
@@ -217,12 +306,19 @@ datapath cores (arch work, out of scope here).
   phone on mobile data): handshake, ping the router's `wg0` address,
   reach the client VM on the LAN, resolve `labclient.home.arpa` through the
   tunnel, reach the ISP's web server back through the tunnel (NAT),
-  `/api/status` counters. First check whether Alpine's virt kernel ships
+  IPv6 inside the tunnel (`LAB_IPV6=1` combination), `/api/status`
+  counters. A second peer (a second interface or namespace on the ISP
+  VM) for peer to peer. First check whether Alpine's virt kernel ships
   `wireguard.ko` in the modloop (it lacks `pppoe.ko`); otherwise
   `wireguard-go` (user mode) on the ISP VM.
 - CAKE check: a bulk transfer and a ping through the same tunnel; the
   ping's latency stays low (negative control: a build/boot argument that
-  encrypts before the qdisc, `wg_flows=0`, makes it one flow).
+  encrypts before the qdisc, `wg_flows=0`, makes it one flow). Both
+  directions: the upload through the WAN qdisc, the download through the
+  ingress stage (with a download rate set).
+- Shaper accounting: with a download rate, a bulk download through the
+  tunnel reaches the shaped rate in outer bytes, not inner (negative
+  control: charging the inner length shows up as ~4 % over the rate).
 - Negative controls: wrong peer public key (no handshake), `allowed_ips`
   excluding the source (`wg-src` counter rises, no reply), a replayed
   captured packet (`wg-replay`), the `vpn` zone without `forward_to`
@@ -237,16 +333,20 @@ datapath cores (arch work, out of scope here).
    (§8) decides whether to continue.
 2. Config schema, validation, secrets, key generation (`leatstore` and the
    CLI see it; `unsupported()` until step 4).
-3. Per-packet shaper overhead in `crates/qdisc` + `PacketMeta`.
-4. Kernel: `wg0` link, receive path in `dp_down`, encrypt-on-dequeue in
-   `dp_up`, drop reasons; `svc` handshakes, timers, key publication,
-   roaming; `LAB_WG=1` with the negative controls.
+3. A link without a port (§2): decide the `LinkShared` model and adapt
+   the link → port mappings, with no behaviour change (lab-test,
+   `LAB_PORTS=1`, `LAB_VLAN`). (The per-packet shaper length this step
+   used to be is already there: `PacketMeta::wire_len`.)
+4. Kernel: `wg0` link, receive path in `dp_down` (inner `shard_of`, outer
+   `wire_len` into the ingress stage), encrypt-on-dequeue in `dp_up`, drop
+   reasons; `svc` handshakes, timers, key publication, roaming;
+   `LAB_WG=1` with the negative controls.
 5. Web page, CLI, DNS names.
 6. On the apu4: a phone on mobile data reaches the router page and the
    LAN; bufferbloat through the tunnel.
 7. Later: site-to-site (initiating needs an increasing TAI64N across
    reboots: wallclock from the RTC/SNTP, so not before SNTP on aarch64),
-   IPv6 outer and inner (with M7).
+   an IPv6 outer header (inner IPv6 is in step 4).
 
 ## 11. Risks
 - A new internet-facing crypto protocol: fuzzing, the cookie mechanism
