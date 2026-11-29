@@ -77,6 +77,9 @@
   #leases th > button.sort::after { content:"↕"; margin-left:4px; opacity:.35; font-size:11px; }
   #leases th[aria-sort=ascending] > button.sort::after { content:"▲"; opacity:1; color:var(--accent); }
   #leases th[aria-sort=descending] > button.sort::after { content:"▼"; opacity:1; color:var(--accent); }
+  #wgconf { font:12px/1.4 ui-monospace, monospace; white-space:pre; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; overflow-x:auto; margin:0; }
+  #wgqr svg { display:block; max-width:100%; height:auto; background:#fff; }
+  #wgpeers code { font-size:11px; }
   #leases .addr { display:inline-flex; align-items:center; gap:2px; white-space:nowrap; }
   #leases button.copy { background:none; border:1px solid transparent; color:var(--muted); padding:0 4px; line-height:18px; font-size:12px; border-radius:4px; opacity:.55; }
   #leases tr:hover button.copy, #leases button.copy:focus-visible { opacity:1; border-color:var(--line); }
@@ -180,6 +183,7 @@
   <a href="#/lan">LAN &amp; DHCP</a>
   <a href="#/dns">DNS</a>
   <a href="#/firewall">Firewall</a>
+  <a href="#/wireguard">WireGuard</a>
   <a href="#/shaping">Traffic shaping</a>
   <div class="grp">System</div>
   <a href="#/system">System</a>
@@ -427,6 +431,32 @@
       <p class="hint" id="fragst"></p></div>
   </section>
 
+  <!-- ================= WireGuard ================= -->
+  <section class="page" data-page="wireguard" data-title="WireGuard" hidden>
+    <h2>WireGuard</h2>
+    <p class="lead">A VPN into your networks: phones and laptops reach home (and the internet through it) from anywhere, encrypted.</p>
+    <div class="grid">
+      <div class="card"><h3>Status</h3><table class="kv" id="wgst"></table></div>
+      <form class="card cfg" autocomplete="off" id="wgform"><h3>Server</h3>
+        <label class="check"><input id="wgon" data-x data-path="wireguard" type="checkbox">WireGuard on</label>
+        <div id="wgfields">
+          <label>UDP port on the WAN<input id="wgport" data-x data-path="wireguard.listen_port" type="number" min="1" max="59999" placeholder="51820"></label>
+          <label>Router address / prefix in the tunnel<input id="wgaddr" data-x data-path="wireguard.address" placeholder="10.99.0.1/24"></label>
+          <label>IPv6 address / prefix in the tunnel (optional)<input id="wgaddr6" data-x data-path="wireguard.address6" placeholder="fd00:99::1/64"></label>
+          <label>Zone of the peers<select id="wgzone" data-x data-path="wireguard.zone"></select></label>
+          <label>MTU (empty = 1420)<input id="wgmtu" data-x data-path="wireguard.mtu" type="number" min="1280" max="1440"></label>
+          <label class="check"><input id="wgnewkey" data-x type="checkbox">New router key at the next save (every peer then needs a new config)</label>
+          <p class="hint">The router makes its key when the section is first saved; it never leaves the router. Peers in zone <b>lan</b> are treated like devices at home; a zone of their own limits them (Firewall page).</p>
+        </div>
+      </form>
+    </div>
+    <form class="card cfg" autocomplete="off" id="wgpeerform"><h3>Peers</h3>
+      <div class="tw"><table id="wgpeers"></table></div>
+      <div class="row"><button type="button" id="addwgpeer" class="plain">Add peer…</button>
+        <span class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel.</span></div>
+    </form>
+  </section>
+
   <!-- ================= Shaping ================= -->
   <section class="page" data-page="shaping" data-title="Traffic shaping" hidden>
     <h2>Traffic shaping</h2>
@@ -516,6 +546,24 @@
   <div class="tw"><table class="diff" id="difftab"></table></div>
   <div class="row"><button id="rsave">Save</button><button type="button" class="plain" id="rclose">Close</button></div>
 </dialog>
+<dialog id="wgdlg">
+  <h3>New WireGuard peer</h3>
+  <form id="wgnew" autocomplete="off">
+    <label>Name<input id="wgnname" required pattern="[a-z][a-z0-9\-]{0,31}" placeholder="phone"></label>
+    <label>Address in the tunnel<input id="wgnaddr" placeholder="10.99.0.2"></label>
+    <label>Router as seen from outside (address or name, for the config)<input id="wgnhost" placeholder="vpn.example.com"></label>
+    <label>Through the tunnel<select id="wgnroute"><option value="all">All traffic (the internet too)</option><option value="home">Home networks only</option></select></label>
+    <label class="check"><input id="wgnka" type="checkbox" checked>Keepalive every 25 s (behind a NAT, mobile data)</label>
+    <div id="wgnmsg" class="msg err"></div>
+    <div class="row"><button id="wgnok">Create</button><button type="button" class="plain" id="wgncancel">Cancel</button></div>
+  </form>
+  <div id="wgout" hidden>
+    <p class="msg"><b>Save this config now</b>: its private key is shown only here. Then save the router's configuration to let the peer in.</p>
+    <div id="wgqr"></div>
+    <pre id="wgconf"></pre>
+    <div class="row"><button type="button" id="wgdl" class="plain">Download .conf</button><button type="button" id="wgdone">Done</button></div>
+  </div>
+</dialog>
 <dialog id="askdlg">
   <h3 id="asktitle"></h3>
   <p id="asktext" class="msg"></p>
@@ -556,7 +604,7 @@ function route() {
 window.addEventListener("hashchange", route);
 // Config path → the page that edits it (validation issues link there).
 const pageOf = (path) => path === "dns.domain" || path.startsWith(`network.${lanName}.`) ? "lan"
-  : ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", time: "system", mgmt: "system" })[path.split(/[.[]/)[0]] ?? "";
+  : ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", time: "system", mgmt: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";
 
 // ================= Dialogs =================
 function ask(title, text, ok = "OK", danger = false) {
@@ -1053,6 +1101,7 @@ async function refresh() {
   renderNetStatus();
   renderRuleHits();
   renderRouteTable();
+  renderWgStatus();
   renderHostHits();
   renderMdnsStats();
 }
@@ -1325,6 +1374,7 @@ function fillForm(c) {
   renderRoutes(c.route ?? []);
   renderMdns(c.mdns?.reflect ?? []);
   renderHosts(c.dns?.host ?? []);
+  renderWg(c.wireguard);
   $("dnsdom").textContent = c.dns?.domain ?? "home.arpa";
 }
 function readForm() {
@@ -1347,6 +1397,8 @@ function readForm() {
   if (routes.length) c.route = routes; else delete c.route;
   const md = readMdns();
   if (md.length) c.mdns = { ...(c.mdns ?? {}), reflect: md }; else delete c.mdns;
+  const wg = readWg();
+  if (wg) c.wireguard = wg; else delete c.wireguard;
   const hs = readHosts();
   c.dns = { ...(c.dns ?? {}) };
   if (hs.length) c.dns.host = hs; else delete c.dns.host;
@@ -2307,6 +2359,359 @@ $("logfollow").onchange = loadLog;
   refresh();
   setInterval(refresh, 2000);
 })();
+
+// ---- WireGuard keys in the browser (docs/wireguard.md §7): X25519 (RFC
+// 7748) over BigInt, since WebCrypto's X25519 needs a secure context and
+// this page is plain HTTP on the LAN. Not constant time: it runs once per
+// new peer, in the admin's own browser.
+const X_P = 2n ** 255n - 19n;
+const xmod = (a) => { const r = a % X_P; return r >= 0n ? r : r + X_P; };
+function xpow(b, e) { let r = 1n; b = xmod(b); while (e > 0n) { if (e & 1n) r = r * b % X_P; b = b * b % X_P; e >>= 1n; } return r; }
+function x25519(k, u) {
+  const kc = Uint8Array.from(k); kc[0] &= 248; kc[31] &= 127; kc[31] |= 64;
+  let s = 0n; for (let i = 31; i >= 0; i--) s = (s << 8n) | BigInt(kc[i]);
+  let x1 = 0n; for (let i = 31; i >= 0; i--) x1 = (x1 << 8n) | BigInt(i === 31 ? u[i] & 127 : u[i]);
+  let x2 = 1n, z2 = 0n, x3 = x1, z3 = 1n, swap = 0n;
+  for (let t = 254; t >= 0; t--) {
+    const kt = (s >> BigInt(t)) & 1n;
+    swap ^= kt;
+    if (swap) { [x2, x3] = [x3, x2]; [z2, z3] = [z3, z2]; }
+    swap = kt;
+    const A = xmod(x2 + z2), AA = A * A % X_P, B = xmod(x2 - z2), BB = B * B % X_P, E = xmod(AA - BB);
+    const C = xmod(x3 + z3), D = xmod(x3 - z3), DA = D * A % X_P, CB = C * B % X_P;
+    x3 = xmod((DA + CB) ** 2n); z3 = xmod(x1 * xmod((DA - CB) ** 2n)); x2 = AA * BB % X_P; z2 = xmod(E * xmod(AA + 121665n * E));
+  }
+  if (swap) { [x2, x3] = [x3, x2]; [z2, z3] = [z3, z2]; }
+  let r = x2 * xpow(z2, X_P - 2n) % X_P;
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) { out[i] = Number(r & 255n); r >>= 8n; }
+  return out;
+}
+const b64bytes = (bytes) => btoa(String.fromCharCode(...bytes));
+// A key pair as `wg genkey | wg pubkey` would make it (clamped private key).
+function wgKeyPair() {
+  const k = crypto.getRandomValues(new Uint8Array(32));
+  k[0] &= 248; k[31] = (k[31] & 127) | 64;
+  const nine = new Uint8Array(32); nine[0] = 9;
+  return { priv: b64bytes(k), pub: b64bytes(x25519(k, nine)) };
+}
+
+// ---- QR code (ISO/IEC 18004; after Nayuki's reference design): byte
+// mode, error correction M, the smallest version that fits, the mask with
+// the lowest penalty. For the peer's config, so a phone's WireGuard app can
+// scan it.
+const QR_ECC_M = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28];
+const QR_BLOCKS_M = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49];
+function qrRawModules(v) {
+  let r = (16 * v + 128) * v + 64;
+  if (v >= 2) { const n = Math.floor(v / 7) + 2; r -= (25 * n - 10) * n - 55; if (v >= 7) r -= 36; }
+  return r;
+}
+const qrDataCodewords = (v) => Math.floor(qrRawModules(v) / 8) - QR_ECC_M[v] * QR_BLOCKS_M[v];
+function qrMul(x, y) { let z = 0; for (let i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11d); z ^= ((y >>> i) & 1) * x; } return z & 255; }
+function qrRsDivisor(n) {
+  const r = new Array(n).fill(0); r[n - 1] = 1; let root = 1;
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) { r[j] = qrMul(r[j], root); if (j + 1 < n) r[j] ^= r[j + 1]; }
+    root = qrMul(root, 2);
+  }
+  return r;
+}
+function qrRsRemainder(data, div) {
+  const r = div.map(() => 0);
+  for (const b of data) {
+    const f = b ^ r.shift(); r.push(0);
+    div.forEach((c, i) => { r[i] ^= qrMul(c, f); });
+  }
+  return r;
+}
+function qrAlignment(v) {
+  if (v === 1) return [];
+  const n = Math.floor(v / 7) + 2, step = v === 32 ? 26 : Math.ceil((v * 4 + 4) / (n * 2 - 2)) * 2;
+  const r = [6];
+  for (let pos = v * 4 + 10; r.length < n; pos -= step) r.splice(1, 0, pos);
+  return r;
+}
+function qrEncode(text) {
+  const bytes = [...new TextEncoder().encode(text)];
+  let v = 1;
+  for (; v <= 40; v++) if (4 + (v < 10 ? 8 : 16) + bytes.length * 8 <= qrDataCodewords(v) * 8) break;
+  if (v > 40) throw new Error("too long for a QR code");
+  const bits = [];
+  const put = (val, n) => { for (let i = n - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+  put(4, 4); put(bytes.length, v < 10 ? 8 : 16); bytes.forEach((b) => put(b, 8));
+  const cap = qrDataCodewords(v) * 8;
+  put(0, Math.min(4, cap - bits.length));
+  put(0, (8 - bits.length % 8) % 8);
+  for (let pad = 0xec; bits.length < cap; pad ^= 0xec ^ 0x11) put(pad, 8);
+  const data = [];
+  for (let i = 0; i < bits.length; i += 8) data.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0));
+  // Blocks, their error correction, interleaved.
+  const nb = QR_BLOCKS_M[v], ecl = QR_ECC_M[v], raw = Math.floor(qrRawModules(v) / 8);
+  const nShort = nb - raw % nb, shortLen = Math.floor(raw / nb), div = qrRsDivisor(ecl);
+  const blocks = [];
+  for (let i = 0, k = 0; i < nb; i++) {
+    const d = data.slice(k, k + shortLen - ecl + (i < nShort ? 0 : 1)); k += d.length;
+    const e = qrRsRemainder(d, div);
+    if (i < nShort) d.push(0);
+    blocks.push(d.concat(e));
+  }
+  const cw = [];
+  for (let i = 0; i < blocks[0].length; i++) blocks.forEach((b, j) => { if (i !== shortLen - ecl || j >= nShort) cw.push(b[i]); });
+  // The matrix: function patterns, then the codewords, then the mask.
+  const size = v * 4 + 17;
+  const m = Array.from({ length: size }, () => new Array(size).fill(false));
+  const fn = Array.from({ length: size }, () => new Array(size).fill(false));
+  const set = (x, y, dark) => { m[y][x] = dark; fn[y][x] = true; };
+  for (let i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  const finder = (cx, cy) => {
+    for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+      const d = Math.max(Math.abs(dx), Math.abs(dy)), x = cx + dx, y = cy + dy;
+      if (x >= 0 && x < size && y >= 0 && y < size) set(x, y, d !== 2 && d !== 4);
+    }
+  };
+  finder(3, 3); finder(size - 4, 3); finder(3, size - 4);
+  const al = qrAlignment(v);
+  al.forEach((a, i) => al.forEach((b, j) => {
+    if ((i === 0 && j === 0) || (i === 0 && j === al.length - 1) || (i === al.length - 1 && j === 0)) return;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(a + dx, b + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+  }));
+  const format = (mask) => {
+    const d = mask; // M = 0b00
+    let r = d; for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537);
+    const b = ((d << 10) | r) ^ 0x5412;
+    const bit = (i) => ((b >>> i) & 1) !== 0;
+    for (let i = 0; i <= 5; i++) set(8, i, bit(i));
+    set(8, 7, bit(6)); set(8, 8, bit(7)); set(7, 8, bit(8));
+    for (let i = 9; i < 15; i++) set(14 - i, 8, bit(i));
+    for (let i = 0; i < 8; i++) set(size - 1 - i, 8, bit(i));
+    for (let i = 8; i < 15; i++) set(8, size - 15 + i, bit(i));
+    set(8, size - 8, true);
+  };
+  format(0);
+  if (v >= 7) {
+    let r = v; for (let i = 0; i < 12; i++) r = (r << 1) ^ ((r >>> 11) * 0x1f25);
+    const b = (v << 12) | r;
+    for (let i = 0; i < 18; i++) {
+      const dark = ((b >>> i) & 1) !== 0, a = size - 11 + (i % 3), c = Math.floor(i / 3);
+      set(a, c, dark); set(c, a, dark);
+    }
+  }
+  let i = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let vert = 0; vert < size; vert++) for (let j = 0; j < 2; j++) {
+      const x = right - j, up = ((right + 1) & 2) === 0, y = up ? size - 1 - vert : vert;
+      if (!fn[y][x] && i < cw.length * 8) { m[y][x] = ((cw[i >>> 3] >>> (7 - (i & 7))) & 1) !== 0; i++; }
+    }
+  }
+  const masks = [(x, y) => (x + y) % 2 === 0, (x, y) => y % 2 === 0, (x) => x % 3 === 0, (x, y) => (x + y) % 3 === 0,
+    (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0, (x, y) => x * y % 2 + x * y % 3 === 0,
+    (x, y) => (x * y % 2 + x * y % 3) % 2 === 0, (x, y) => ((x + y) % 2 + x * y % 3) % 2 === 0];
+  const apply = (k) => { for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (!fn[y][x] && masks[k](x, y)) m[y][x] = !m[y][x]; };
+  const penalty = () => {
+    let p = 0, dark = 0;
+    const runs = (get) => {
+      for (let a = 0; a < size; a++) {
+        let run = 0, prev = null;
+        const line = [];
+        for (let b = 0; b < size; b++) {
+          const c = get(a, b); line.push(c);
+          if (c === prev) { run++; if (run === 5) p += 3; else if (run > 5) p++; } else { prev = c; run = 1; }
+        }
+        // 1:1:3:1:1 finder-like patterns with 4 light modules on a side.
+        const s = line.map((c) => (c ? "1" : "0")).join("");
+        for (const pat of ["10111010000", "00001011101"]) for (let k = s.indexOf(pat); k >= 0; k = s.indexOf(pat, k + 1)) p += 40;
+      }
+    };
+    runs((a, b) => m[a][b]); runs((a, b) => m[b][a]);
+    for (let y = 0; y < size - 1; y++) for (let x = 0; x < size - 1; x++) {
+      const c = m[y][x]; if (c === m[y][x + 1] && c === m[y + 1][x] && c === m[y + 1][x + 1]) p += 3;
+    }
+    for (const row of m) for (const c of row) if (c) dark++;
+    const total = size * size;
+    p += (Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1) * 10;
+    return p;
+  };
+  let best = 0, bestP = Infinity;
+  for (let k = 0; k < 8; k++) {
+    apply(k); format(k);
+    const p = penalty();
+    if (p < bestP) { bestP = p; best = k; }
+    apply(k);
+  }
+  apply(best); format(best);
+  return m;
+}
+// As SVG, `px` per module and a 4-module quiet zone.
+function qrSvg(text, px = 4) {
+  const m = qrEncode(text), n = m.length + 8;
+  let d = "";
+  m.forEach((row, y) => row.forEach((c, x) => { if (c) d += `M${x + 4},${y + 4}h1v1h-1z`; }));
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}" width="${n * px}" height="${n * px}" shape-rendering="crispEdges"><rect width="${n}" height="${n}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+
+// ================= WireGuard (docs/wireguard.md §7) =================
+let wgOrig = null;   // [wireguard] as loaded (secrets left out by the router)
+let wgPeerOrig = []; // per row: the peer as loaded
+function wgZoneMenu(cur) {
+  const zs = zoneNames();
+  if (cur && !zs.includes(cur)) zs.push(cur);
+  $("wgzone").replaceChildren(...zs.map((z) => el("option", { value: z, textContent: z })));
+  $("wgzone").value = cur ?? "lan";
+}
+$("wgzone").addEventListener("focus", () => wgZoneMenu($("wgzone").value));
+function wgVisibility() { $("wgfields").hidden = $("wgpeerform").hidden = !$("wgon").checked; }
+function renderWg(w) {
+  wgOrig = w ? structuredClone(w) : null;
+  $("wgon").checked = !!w;
+  $("wgport").value = w?.listen_port ?? "";
+  $("wgaddr").value = w?.address ?? "";
+  $("wgaddr6").value = w?.address6 ?? "";
+  $("wgmtu").value = w?.mtu ?? "";
+  $("wgnewkey").checked = false;
+  wgZoneMenu(w?.zone ?? "lan");
+  wgVisibility();
+  renderWgPeers(w?.peer ?? []);
+}
+$("wgon").addEventListener("change", () => {
+  if ($("wgon").checked && !$("wgaddr").value) { $("wgport").value = 51820; $("wgaddr").value = "10.99.0.1/24"; }
+  wgVisibility(); updatePending();
+});
+function wgPeerRow(p, i) {
+  const tr = el("tr", { dataset: { orig: String(i) } });
+  const inp = (key, v, ph, size, extra = {}) => el("td", {}, [el("input", { value: v ?? "", placeholder: ph, size, dataset: { key }, ...extra })]);
+  tr.append(inp("name", p.name, "phone", 9), inp("public_key", p.public_key, "base64, 44 characters", 24),
+    inp("allowed_ips", (p.allowed_ips ?? []).join(", "), "10.99.0.2", 14),
+    inp("keepalive", p.keepalive || "", "0", 3, { type: "number", min: 0, max: 65535 }),
+    inp("endpoint", p.endpoint ?? "", "only to initiate", 14),
+    inp("preshared_key", "", wgPeerOrig[i] ? "empty = keep" : "optional", 10, { type: "password", autocomplete: "new-password" }),
+    el("td", { dataset: { wgstate: p.name ?? "" } }),
+    el("td", {}, [el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => { tr.remove(); updatePending(); } })]));
+  return tr;
+}
+function renderWgPeers(list) {
+  wgPeerOrig = list.map((p) => structuredClone(p));
+  $("wgpeers").replaceChildren(el("tr", {}, ["Name", "Public key", "Allowed IPs", "Keepalive (s)", "Endpoint", "Pre-shared key", "State", ""].map((h) => el("th", { textContent: h }))),
+    ...list.map((p, i) => wgPeerRow(p, i)));
+  wgPeerPaths();
+  renderWgStatus();
+}
+function wgPeerPaths() {
+  for (const tr of [...$("wgpeers").rows].slice(1)) {
+    const name = tr.querySelector('[data-key="name"]').value.trim();
+    for (const e of tr.querySelectorAll("[data-key]")) e.dataset.path = `wireguard.peer.${name}.${e.dataset.key}`;
+  }
+}
+$("wgpeers").addEventListener("input", wgPeerPaths);
+function readWgPeers() {
+  return [...$("wgpeers").rows].slice(1).map((tr) => {
+    const o = structuredClone(wgPeerOrig[Number(tr.dataset.orig)] ?? {});
+    const v = (k) => tr.querySelector(`[data-key="${k}"]`).value.trim();
+    o.name = v("name");
+    o.public_key = v("public_key");
+    o.allowed_ips = v("allowed_ips").split(",").map((x) => x.trim()).filter((x) => x);
+    if (Number(v("keepalive"))) o.keepalive = Number(v("keepalive")); else delete o.keepalive;
+    if (v("endpoint")) o.endpoint = v("endpoint"); else delete o.endpoint;
+    const psk = tr.querySelector('[data-key="preshared_key"]').value;
+    if (psk) o.preshared_key = psk; else delete o.preshared_key; // left out: the router keeps it
+    return o;
+  });
+}
+function readWg() {
+  if (!$("wgon").checked) return undefined;
+  const w = structuredClone(wgOrig ?? {});
+  const port = $("wgport").value.trim();
+  w.listen_port = port === "" ? 51820 : Number(port);
+  w.address = $("wgaddr").value.trim();
+  if ($("wgaddr6").value.trim()) w.address6 = $("wgaddr6").value.trim(); else delete w.address6;
+  w.zone = $("wgzone").value || "lan";
+  if ($("wgmtu").value.trim()) w.mtu = Number($("wgmtu").value); else delete w.mtu;
+  // Left out, the router keeps its key; empty, it makes a new one.
+  if ($("wgnewkey").checked) w.private_key = ""; else delete w.private_key;
+  const ps = readWgPeers();
+  if (ps.length) w.peer = ps; else delete w.peer;
+  return w;
+}
+const wgWan = () => (st?.wan_lease?.addr ?? "").split("/")[0];
+function renderWgStatus() {
+  const w = st?.wg;
+  const ago = (s) => s == null ? "never" : `${dur(s)} ago`;
+  $("wgst").innerHTML = !w ? rows([["WireGuard", st ? "off" : "–"]]) : rows([
+    ["Listening", `UDP ${w.port} on the WAN${wgWan() ? ` (${esc(wgWan())}:${w.port})` : ""}`],
+    ["Router public key", w.public_key ? `<code>${esc(w.public_key)}</code>` : "–"],
+    ["Tunnel", `${esc(w.address ?? "–")}, MTU ${w.mtu}`],
+    ["Peers", `${w.peers.length}, ${w.peers.filter((p) => p.session).length} with a session`],
+    ["Handshake messages", `${n(w.handshakes)}, ${n(w.cookies)} cookie replies (under load)`],
+    ["Dropped", `${n(w.bad)} malformed, ${n(w.decrypt)} undecryptable, ${n(w.replay)} replayed, ${n(w.src)} from outside allowed IPs, ${n(w.unknown)} unknown session; to peers: ${n(w.no_peer + w.no_key + w.no_endpoint)}`],
+  ]);
+  const by = Object.fromEntries((w?.peers ?? []).map((p) => [p.name, p]));
+  for (const td of document.querySelectorAll("#wgpeers [data-wgstate]")) {
+    const p = by[td.dataset.wgstate];
+    td.textContent = !p ? "–" : !p.session ? `no session (handshake ${ago(p.handshake_s)})`
+      : `handshake ${ago(p.handshake_s)}, at ${p.endpoint ?? "?"}, ↓ ${bytes(p.rx_bytes)} ↑ ${bytes(p.tx_bytes)}`;
+  }
+}
+// ---- A new peer: keys made here, the config shown once.
+const ip4n = (s) => s.split(".").reduce((a, b) => a * 256 + Number(b), 0);
+const n4ip = (x) => [24, 16, 8, 0].map((s) => Math.floor(x / 2 ** s) % 256).join(".");
+function wgFreeAddr() {
+  const [a, l] = ($("wgaddr").value.trim() || "10.99.0.1/24").split("/");
+  const size = 2 ** (32 - Number(l)), net = ip4n(a) - ip4n(a) % size;
+  const used = new Set([ip4n(a), ...readWgPeers().flatMap((p) => p.allowed_ips).map((x) => x.split("/")[0]).filter((x) => !x.includes(":")).map(ip4n)]);
+  for (let h = net + 1; h < net + size - 1; h++) if (!used.has(h)) return n4ip(h);
+  return "";
+}
+$("addwgpeer").onclick = async () => {
+  if (!st?.wg?.public_key || !wgOrig) {
+    await ask("Save WireGuard first", "The router makes its key when WireGuard is first saved; a peer's config needs it. Turn WireGuard on, save, then add peers.");
+    return;
+  }
+  const names = new Set(readWgPeers().map((p) => p.name));
+  let k = 1; while (names.has(k === 1 ? "phone" : `phone${k}`)) k++;
+  $("wgnname").value = k === 1 ? "phone" : `phone${k}`;
+  $("wgnaddr").value = wgFreeAddr();
+  $("wgnhost").value = $("wgnhost").value || wgWan();
+  $("wgnmsg").textContent = "";
+  $("wgnew").hidden = false; $("wgout").hidden = true;
+  $("wgdlg").showModal();
+};
+$("wgncancel").onclick = () => $("wgdlg").close();
+$("wgdone").onclick = () => $("wgdlg").close();
+$("wgnew").onsubmit = (ev) => {
+  ev.preventDefault();
+  const name = $("wgnname").value.trim(), addr = $("wgnaddr").value.trim(), host = $("wgnhost").value.trim();
+  const say = (t) => { $("wgnmsg").textContent = t; };
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) return say("Name: 1–32 of a-z, 0-9, '-', starting with a letter.");
+  if (readWgPeers().some((p) => p.name === name)) return say(`"${name}" is already a peer.`);
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(addr)) return say("Address: an IPv4 address in the tunnel subnet.");
+  if (!host) return say("The router's address or name as the device will reach it.");
+  const kp = wgKeyPair();
+  const w = st.wg;
+  // Home networks only: the tunnel subnet and every network's subnet.
+  const sub = (cidr) => { const [a, l] = cidr.split("/"); const size = 2 ** (32 - Number(l)); return `${n4ip(ip4n(a) - ip4n(a) % size)}/${l}`; };
+  const home = [sub($("wgaddr").value.trim()), ...(cfgOrig?.network ?? []).map((x) => sub(x.ipv4))];
+  const allowed = $("wgnroute").value === "all" ? "0.0.0.0/0, ::/0" : home.join(", ");
+  const conf = `[Interface]\nPrivateKey = ${kp.priv}\nAddress = ${addr}/32\nDNS = ${$("wgaddr").value.trim().split("/")[0]}\n${w.mtu ? `MTU = ${w.mtu}\n` : ""}` +
+    `\n[Peer]\nPublicKey = ${w.public_key}\nEndpoint = ${host.includes(":") && !host.startsWith("[") ? `[${host}]` : host}:${w.port}\nAllowedIPs = ${allowed}\n` +
+    ($("wgnka").checked ? "PersistentKeepalive = 25\n" : "");
+  // The peer's row: its public key and address (the router needs no more).
+  const rs = readWgPeers();
+  rs.push({ name, public_key: kp.pub, allowed_ips: [addr] });
+  const keep = wgPeerOrig;
+  renderWgPeers(rs);
+  wgPeerOrig = keep;
+  // Not stored yet: nothing to keep.
+  [...$("wgpeers").rows].at(-1).querySelector('[data-key="preshared_key"]').placeholder = "optional";
+  $("wgconf").textContent = conf;
+  try { $("wgqr").innerHTML = qrSvg(conf, 3); } catch (e) { $("wgqr").textContent = e.message; }
+  $("wgdl").onclick = () => {
+    const a = el("a", { href: URL.createObjectURL(new Blob([conf], { type: "text/plain" })), download: `${name}.conf` });
+    a.click(); URL.revokeObjectURL(a.href);
+  };
+  $("wgnew").hidden = true; $("wgout").hidden = false;
+  updatePending();
+};
 </script>
 </body>
 </html>

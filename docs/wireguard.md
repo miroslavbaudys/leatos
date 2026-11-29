@@ -1,11 +1,12 @@
 # WireGuard server (design)
 
-Status (2026-11-29): steps 1–4 done in QEMU. Step 1: `crates/proto-wg` (tests against
-boringtun, fuzz target `wg`); `wg_bench` on the apu4: 32.5 µs per 1420 B packet, 2.3 ms per
-responder handshake, go for the 90/18 line (§8). Step 2: `[wireguard]` in `crates/config`
-(docs/config-v2.md). Step 3: a link without a port (§2). Step 4: the kernel (`net/wg.rs`,
-"As built" in §10), `LAB_WG=1` with its negative controls (docs/lab-tests.md). Next: step 5 (web
-page, CLI, DNS), then the apu4 (step 6). Roadmap row M12.
+Status (2026-11-29): steps 1–5 done in QEMU (5: CLI, DNS, web page). Step 1: `crates/proto-wg`
+(tests against boringtun, fuzz target `wg`); `wg_bench` on the apu4: 32.5 µs per 1420 B packet,
+2.3 ms per responder handshake, go for the 90/18 line (§8). Step 2: `[wireguard]` in
+`crates/config` (docs/config-v2.md). Step 3: a link without a port (§2). Step 4: the kernel
+(`net/wg.rs`, "As built" in §10), `LAB_WG=1` with its negative controls (docs/lab-tests.md).
+Step 5: §7 "As built". Next: the apu4 (step 6: a phone on mobile data, bufferbloat through the
+tunnel). Roadmap row M12.
 Written 2026-11-18; §1–§4, §8–§10 refreshed 2026-11-29 for M7 (IPv6), M11
 (cores, shards), M15 (own TCP), M17 (ports) and the WAN ingress stage.
 
@@ -325,6 +326,22 @@ tunnel subnet (A and reverse; no AAAA yet: the clients' AAAA refresh clears the 
 hosts). No DNS over TCP on the tunnel yet. Lab: `LAB_WG=1` resolves `labclient.home.arpa`
 through the tunnel and `isp.home.arpa` from the LAN; `cli-test.sh` adds a peer, saves (key made,
 the private key never shown, masked in `config diff`) and reads `status`.
+
+As built (step 5b, 2026-11-29): the web page's WireGuard section (`mgmt.html`): server settings
+(on/off, port, tunnel address and IPv6, zone, MTU, "new router key at the next save" = an empty
+`private_key`), status (`/api/status` `wg` now also has `public_key`, `address`, `mtu`), the
+peer table (pre-shared keys write-only: empty keeps the stored one) with each peer's session.
+"Add peer…" needs the router's key (WireGuard saved once), suggests the first free tunnel address
+and the WAN address as the endpoint (editable: a name for a dynamic address), makes the key pair
+in the browser and shows the device's config (all traffic or the home networks only, DNS = the
+router's tunnel address, keepalive 25 s) as text, a QR code and a `.conf` download; only the
+public key goes into the peer's row. The page is plain HTTP, where WebCrypto's X25519 is
+unavailable (secure contexts only), so X25519 is a BigInt Montgomery ladder in the page (checked
+against RFC 7748 and 200 random keys from Node's X25519) and the QR code an encoder of its own
+(byte mode, level M; 49 codes of versions 1–39 decoded by macOS's Core Image; a corrupted table
+entry fails the version it belongs to). Checked in Chrome against a QEMU router: on, save (key
+made, shown), add peer (config, QR = the config, public key matches its private key, which is in
+neither the table nor the saved config), save (peer stored without secrets), no console errors.
 
 ## 8. Performance on the apu4 (measured 2026-11-29: go)
 No SSE in the kernel: soft ChaCha20 and 64-bit Poly1305. The guess was 10–15 cycles/byte at

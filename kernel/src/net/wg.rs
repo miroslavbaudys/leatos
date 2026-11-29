@@ -650,10 +650,18 @@ impl Wg {
             })
             .collect();
         let n = |a: &core::sync::atomic::AtomicU64| a.load(Relaxed);
+        let (key, addr) = match (&self.id, &self.cfg) {
+            (Some(id), Some(c)) => (
+                alloc::format!("\"{}\"", config::schema::WgKey(id.public_key())),
+                alloc::format!("\"{}/{}\"", c.addr, c.prefix),
+            ),
+            _ => (String::from("null"), String::from("null")),
+        };
         alloc::format!(
-            "{{\"on\":{},\"port\":{},\"peers\":[{}],\"handshakes\":{},\"cookies\":{},\"bad\":{},\"src\":{},\"replay\":{},\"decrypt\":{},\"unknown\":{},\"hs_dropped\":{},\"no_peer\":{},\"no_key\":{},\"no_endpoint\":{},\"tunnel_drops\":{}}}",
+            "{{\"on\":{},\"port\":{},\"public_key\":{key},\"address\":{addr},\"mtu\":{},\"peers\":[{}],\"handshakes\":{},\"cookies\":{},\"bad\":{},\"src\":{},\"replay\":{},\"decrypt\":{},\"unknown\":{},\"hs_dropped\":{},\"no_peer\":{},\"no_key\":{},\"no_endpoint\":{},\"tunnel_drops\":{}}}",
             wg.on(),
             wg.listen_port.load(Relaxed),
+            wg.mtu.load(Relaxed),
             peers.join(","),
             self.handshakes,
             self.cookies,

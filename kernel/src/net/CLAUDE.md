@@ -141,7 +141,9 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
 
 The web interface on :80.
 
-- **Page:** one hash-routed page: overview, interfaces, clients, WAN, networks (VLANs, zone, DHCP
+- **Page:** one hash-routed page: overview, interfaces, clients, WAN, WireGuard (server, peers,
+  "Add peer…": keys made in the browser by a BigInt X25519, the device's config as text and QR
+  code from the page's own encoder; docs/wireguard.md §7), networks (VLANs, zone, DHCP
   per network), routes (table in use + `[[route]]` list), LAN & DHCP, DNS (upstreams, local names:
   `dns.views` + `[[dns.host]]` table), firewall (zones, rules, port forwards, redirects, mDNS
   reflect rules with warnings and counters), shaping, system, logs. Pending changes with a diff; a
