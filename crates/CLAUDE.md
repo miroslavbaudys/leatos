@@ -129,6 +129,20 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   bounded out-of-order ranges, zero-window probes, RFC 5961 (exact-sequence RST / SYN, challenge
   ACKs ≤ 10/s), RFC 6528 ISNs (SipHash). No window scaling, SACK, Nagle, congestion control.
   Tests on a lossy simulated link and against smoltcp's TCP (dev-dependency); fuzz target `tcp`.
+- `proto-wg`: WireGuard (docs/wireguard.md §5, M12 step 1; the kernel uses it only for
+  `wg_bench` so far): `noise` (Noise_IKpsk2; `Identity` = our static key, `Remote` = a peer's
+  with the precomputed static-static secret; responder in two halves, `open_initiation` → find
+  the peer by its public key → `respond`), `cookie` (`Checker`: mac1, mac2 under load, cookie
+  replies, secret rotated every 2 min; `CookieState`: the sender's mac1 / mac2), `session`
+  (`SendKey` / `RecvKey` split for two tasks; 2048-bit replay window, checked before and recorded
+  after decryption; `Keyring` = current / previous / next with Linux's rotation and the
+  responder's key confirmation; returns freed local indices), `timers` (Linux's timers on `now`:
+  retransmit with jitter, give up after 90 s, keepalive, new handshake, zero keys after 540 s,
+  persistent keepalive), `peer` (timestamp replay and 50/s flood checks, rate limit, rekey once
+  per session on receive), `allowed_ips` (sorted lists, longest prefix first), `wire`. Crypto
+  only through RustCrypto / dalek (`blake2`, `chacha20poly1305`, `x25519-dalek`, `subtle`).
+  Tests: RFC 7693 / 7748 vectors, negative cases, timers on simulated time, interop with
+  boringtun (dev-dependency) both ways, with PSK and cookies; fuzz target `wg`.
 - `proto-http`: incremental HTTP/1.1 parser with streaming bodies, Basic auth, JSON escaping,
   `check_browser_origin`.
 

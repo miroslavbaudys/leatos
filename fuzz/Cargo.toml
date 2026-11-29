@@ -34,6 +34,7 @@ proto-tcp = { path = "../crates/proto-tcp" }
 text-screen = { path = "../crates/text-screen" }
 ps2-kbd = { path = "../crates/ps2-kbd" }
 auth = { path = "../crates/auth" }
+proto-wg = { path = "../crates/proto-wg" }
 
 [lib]
 path = "src/lib.rs"
@@ -191,6 +192,13 @@ bench = false
 [[bin]]
 name = "ps2_kbd"
 path = "fuzz_targets/ps2_kbd.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wg"
+path = "fuzz_targets/wg.rs"
 test = false
 doc = false
 bench = false

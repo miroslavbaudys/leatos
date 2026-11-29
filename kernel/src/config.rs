@@ -1362,6 +1362,12 @@ pub fn fwd_bench() -> Option<usize> {
     arg_u64(bootargs(), "fwd_bench").map(|n| n.clamp(1, 50) as usize)
 }
 
+/// `wg_bench=N`: time WireGuard's crypto at boot, N rounds (1–50;
+/// `selftest::wg_bench`): the go/no-go measurement of docs/wireguard.md §8.
+pub fn wg_bench() -> Option<usize> {
+    arg_u64(bootargs(), "wg_bench").map(|n| n.clamp(1, 50) as usize)
+}
+
 /// `heap=list`: the first-fit linked-list allocator instead of talc
 /// (`mm::heap`): `heap_bench`'s control and a fallback. Read before the
 /// heap exists: no allocation.

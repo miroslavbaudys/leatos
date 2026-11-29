@@ -31,6 +31,7 @@ proto-tcp = { path = "crates/proto-tcp" }
 install-image = { path = "crates/install-image" }
 text-screen = { path = "crates/text-screen" }
 ps2-kbd = { path = "crates/ps2-kbd" }
+proto-wg = { path = "crates/proto-wg" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -47,10 +48,10 @@ debug = true      # keep symbols for gdb; they are not loaded into guest memory
 lto = "fat"
 codegen-units = 1
 
-# DNS over TLS (crates/proto-dot): public-key math unoptimised makes a
-# TLS handshake take seconds in a debug kernel (the services task, and on
-# one core the datapath, would stall); optimise the crypto crates even in
-# debug builds. The rest stays debuggable.
+# DNS over TLS (crates/proto-dot) and WireGuard (crates/proto-wg): public-key
+# math unoptimised makes a TLS handshake take seconds in a debug kernel (the
+# services task, and on one core the datapath, would stall); optimise the
+# crypto crates even in debug builds. The rest stays debuggable.
 [profile.dev.package]
 rustls = { opt-level = 3 }
 rustls-webpki = { opt-level = 3 }
@@ -73,4 +74,5 @@ ghash = { opt-level = 3 }
 polyval = { opt-level = 3 }
 chacha20 = { opt-level = 3 }
 chacha20poly1305 = { opt-level = 3 }
+blake2 = { opt-level = 3 }
 poly1305 = { opt-level = 3 }

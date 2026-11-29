@@ -1,0 +1,21 @@
+[package]
+name = "proto-wg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "WireGuard (Noise_IKpsk2): handshake, cookies, transport keys, replay window, timers and cryptokey routing, sans-IO."
+
+[dependencies]
+blake2 = { version = "0.11", default-features = false, features = ["zeroize"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
+subtle = { version = "2.6", default-features = false }
+zeroize = { version = "1.8", default-features = false }
+
+[dev-dependencies]
+# Interop tests only (src/tests/interop.rs): Cloudflare's userspace WireGuard
+# as the peer. Needs std; the kernel never links it.
+boringtun = { version = "0.7.1", default-features = false }
+
+[lints]
+workspace = true

@@ -660,11 +660,161 @@ pub async fn forward_bench(rounds: usize) {
     );
 }
 
+/// `wg_bench=N` (docs/wireguard.md §8, the go/no-go step of M12): what
+/// WireGuard costs on this CPU, without NICs, on the last core. Best /
+/// median over `rounds`, a sleep between rounds:
+/// - `seal` / `open` of 1420 B (a full tunnel MTU) and 64 B packets, in
+///   batches of 64 sealed into buffers then opened in order (the transport
+///   path: padding, ChaCha20-Poly1305, header, replay window), ns per
+///   packet, and Mbit/s of plaintext for 1420 B;
+/// - the handshake, µs: `initiate` (an initiation: 2 X25519 incl. the
+///   ephemeral key), `respond` (mac1 check, both decryptions and the
+///   response: 4 X25519), `complete` (the initiator consumes the response:
+///   2 X25519).
+///
+/// Not included: the outer IP / UDP header, the endpoint and routing
+/// lookups, queueing.
+pub async fn wg_bench(rounds: usize) {
+    use proto_wg::cookie::Checker;
+    use proto_wg::session::{self, Keyring};
+    use proto_wg::wire::{INITIATION_LEN, RESPONSE_LEN};
+    use proto_wg::{Identity, Peer, Tai64n, noise};
+
+    const MTU: usize = 1420;
+    const BATCH: usize = 64;
+    const BATCHES: usize = 32;
+    const HANDSHAKES: usize = 16;
+    const SEC: u64 = 1_000_000_000;
+    let mut x = 0x2545_f491_4f6c_dd1d_u64;
+    let mut rng = move |out: &mut [u8]| {
+        for b in out {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *b = (x >> 32) as u8;
+        }
+    };
+    let (ka, kb) = ([0x11u8; 32], [0x22u8; 32]);
+    let (a, b) = (Identity::new(ka), Identity::new(kb));
+    let checker_b = Checker::new(&b);
+    let mut peer_ab = Peer::new(&a, noise::public_key(&kb), None, 0, 1);
+    let mut peer_ba = Peer::new(&b, noise::public_key(&ka), None, 0, 2);
+    let stat = |mut v: Vec<u64>| {
+        v.sort_unstable();
+        (v[0], v[v.len() / 2])
+    };
+    // Simulated time for the protocol (initiation rate and timestamps);
+    // the measurement uses the real clock.
+    let mut sim = 0u64;
+    let mut index = 0u32;
+    let mut ring_a = Keyring::default();
+    let mut ring_b = Keyring::default();
+    let (mut ti, mut tr, mut tc) = (Vec::new(), Vec::new(), Vec::new());
+    let mut fails = 0usize;
+    for _ in 0..rounds {
+        let (mut si, mut sr, mut sc) = (0u64, 0u64, 0u64);
+        for _ in 0..HANDSHAKES {
+            sim += SEC;
+            index += 2;
+            let ts = Tai64n::from_unix(1_800_000_000 + sim / SEC, 0);
+            let mut init = [0u8; INITIATION_LEN];
+            let t0 = timer::Instant::now();
+            let r = peer_ab.initiate(&a, index, &ts, true, sim, &mut rng, &mut init);
+            si += t0.elapsed().as_nanos() as u64;
+            let mut resp = [0u8; RESPONSE_LEN];
+            let t0 = timer::Instant::now();
+            let kb_pair = r.ok().and_then(|_| checker_b.check(&init, &[0; 6], sim, false).ok()).and_then(|_| {
+                let s = noise::open_initiation(&b, &init).ok()?;
+                peer_ba.respond(s, index + 1, sim, &mut rng, &mut resp).ok()
+            });
+            sr += t0.elapsed().as_nanos() as u64;
+            let t0 = timer::Instant::now();
+            let ka_pair = kb_pair.as_ref().and_then(|_| peer_ab.consume_response(&a, &resp, sim).ok());
+            sc += t0.elapsed().as_nanos() as u64;
+            match (ka_pair, kb_pair) {
+                (Some(x), Some((y, _))) => {
+                    ring_a.install(x);
+                    ring_b.install(y);
+                }
+                _ => fails += 1,
+            }
+        }
+        ti.push(si / HANDSHAKES as u64);
+        tr.push(sr / HANDSHAKES as u64);
+        tc.push(sc / HANDSHAKES as u64);
+        timer::sleep(Duration::from_millis(10)).await;
+    }
+    if ring_a.current().is_none() {
+        println!("  wg bench        : FAILED (no handshake completed)");
+        return;
+    }
+    // Confirm B's session (its first packet from A), so both can send.
+    let mut ka = alloc::vec![0u8; session::sealed_len(0, MTU)];
+    let sealed = ring_a.seal(&mut ka, 0, MTU, sim).map(|s| s.len);
+    if sealed.is_err() || ring_b.open(&mut ka, sim).is_err() {
+        println!("  wg bench        : FAILED (keepalive)");
+        return;
+    }
+    let mut report = String::new();
+    for len in [MTU, 64] {
+        let cap = session::sealed_len(len, MTU);
+        let mut bufs: Vec<Vec<u8>> = (0..BATCH).map(|_| alloc::vec![0u8; cap]).collect();
+        let (mut ts, mut to) = (Vec::new(), Vec::new());
+        for _ in 0..rounds {
+            let (mut s, mut o) = (0u64, 0u64);
+            for _ in 0..BATCHES {
+                for (i, b) in bufs.iter_mut().enumerate() {
+                    b[16..16 + len].fill(i as u8);
+                }
+                let t0 = timer::Instant::now();
+                for b in bufs.iter_mut() {
+                    if ring_a.seal(b, len, MTU, sim).is_err() {
+                        fails += 1;
+                    }
+                }
+                s += t0.elapsed().as_nanos() as u64;
+                let t0 = timer::Instant::now();
+                for b in bufs.iter_mut() {
+                    if ring_b.open(b, sim).is_err() {
+                        fails += 1;
+                    }
+                }
+                o += t0.elapsed().as_nanos() as u64;
+            }
+            let n = (BATCH * BATCHES) as u64;
+            ts.push(s / n);
+            to.push(o / n);
+            timer::sleep(Duration::from_millis(10)).await;
+        }
+        let ((sb, sm), (ob, om)) = (stat(ts), stat(to));
+        let mbit = |ns: u64| (len as u64 * 8 * 1000).checked_div(ns).unwrap_or(0);
+        let _ = write!(
+            report,
+            "seal {len} B {sb} / {sm} ns ({} Mbit/s), open {ob} / {om} ns ({} Mbit/s); ",
+            mbit(sb),
+            mbit(ob)
+        );
+    }
+    let us = |(b, m): (u64, u64)| alloc::format!("{} / {} us", b / 1000, m / 1000);
+    println!(
+        "  wg bench        : {rounds} rounds on core {}, best / median: {report}handshake initiate {}, respond {}, \
+         complete {}; {fails} failed",
+        crate::smp::current(),
+        us(stat(ti)),
+        us(stat(tr)),
+        us(stat(tc))
+    );
+}
+
 pub fn spawn(has_net: bool) {
     if let Some(rounds) = crate::config::fwd_bench() {
         // The last core: on the apu4 the one no task is pinned to.
         let core = crate::smp::online() - 1;
         executor::spawn_on(core, Priority::Service, "fwd-bench", forward_bench(rounds));
+    }
+    if let Some(rounds) = crate::config::wg_bench() {
+        let core = crate::smp::online() - 1;
+        executor::spawn_on(core, Priority::Service, "wg-bench", wg_bench(rounds));
     }
     if crate::config::ct_bench() {
         executor::spawn(Priority::Service, "ct-bench", async { conntrack_bench() });

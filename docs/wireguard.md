@@ -1,6 +1,8 @@
 # WireGuard server (design)
 
-Status (2026-11-29): design only, nothing implemented. Roadmap row M12.
+Status (2026-11-29): step 1 in progress. `crates/proto-wg` done on the host (tests against
+boringtun, fuzz target `wg`); `wg_bench=N` boots in QEMU; its apu4 run (the go/no-go of §8) is
+open. Roadmap row M12.
 Written 2026-11-18; §1–§4, §8–§10 refreshed 2026-11-29 for M7 (IPv6), M11
 (cores, shards), M15 (own TCP), M17 (ports) and the WAN ingress stage.
 
@@ -228,6 +230,17 @@ counted.
   timers on simulated time, mutation fuzzing of the four message parsers
   (roadmap M9: all parsers) as a `wg` target in `fuzz/` (builders in
   `fuzz/src/lib.rs`, listed in CLAUDE.md).
+
+As built (2026-11-29), where it differs from or adds to the list above:
+- Randomness comes in through `proto_wg::Rng` (ephemeral keys, cookie secret and nonce); timer
+  jitter from a per-peer xorshift seeded once. Local indices are the caller's (unique, random).
+- `Keyring` holds current / previous / next as Linux does and hands back the local indices of
+  dropped sessions; the kernel's split of `SendKey` (dp_up) and `RecvKey` (dp_down) is step 4.
+- The responder consumes an initiation in two halves (`noise::open_initiation`, then
+  `Peer::respond`), so the peer lookup by static key sits between them.
+- HMAC-BLAKE2s is written out (RFC 2104 over `blake2`, 32-byte keys); no `hmac` crate.
+- The handshake rate per peer: one initiation per REKEY_TIMEOUT unless retrying; responses to
+  at most 50 initiations/s from one peer (`Error::Flood`).
 
 ## 6. Config (`crates/config`)
 ```toml
