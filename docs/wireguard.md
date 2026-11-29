@@ -1,8 +1,8 @@
 # WireGuard server (design)
 
-Status (2026-11-29): steps 1–5 done in QEMU, step 6 on the apu4: works (§10 "On the apu4"); left:
-the WAN overflow drops seen there under full-tunnel load. (The lab's replay and CAKE-in-the-tunnel
-checks with their controls: docs/lab-tests.md `LAB_WG=1`.)
+Status (2026-11-29): done (M12), in QEMU and on the apu4 (§10 "On the apu4"). The lab's replay and
+CAKE-in-the-tunnel checks with their controls: docs/lab-tests.md `LAB_WG=1`. Later: AAAA names and
+DNS over TCP for peers, site-to-site routes, an IPv6 outer header, 192.168.1.1 for peers.
 Step 1: `crates/proto-wg` (tests against boringtun, fuzz target `wg`); `wg_bench` on the apu4:
 32.5 µs per 1420 B packet, 2.3 ms per responder handshake, go for the 90/18 line (§8). Step 2:
 `[wireguard]` in `crates/config` (docs/config-v2.md). Step 3: a link without a port (§2). Step 4:
@@ -478,8 +478,11 @@ WireGuard app, config from the page), not a phone.
   18 Mbit/s uplink (§3). Responsiveness "Low" (1.9 s), but only on the loaded connections
   themselves ("HTTP loaded" 3.7 s); new connections under load kept 32 ms (idle 34 ms), and the
   WAN queue's average wait during the test was 40 ms (7380 AQM drops): the 3.7 s sits in the
-  ends' send buffers (the macOS WireGuard app, the test servers), not in the router. Open: 1259
-  overflow drops in the WAN queue during the test (its byte limit with tunnel traffic?).
+  ends' send buffers (the macOS WireGuard app, the test servers), not in the router. The 1259
+  overflow drops in the WAN queue during the test are not the tunnel's: in the lab, 16 uploads at
+  18 Mbit/s overflow the same plain (43) and through the tunnel (46; `LAB_UPLOAD=16
+  LAB_UPLOAD_WG=1`); it is the known many-macOS-flows case on the real line (577 without a
+  tunnel, docs/bufferbloat-cake.md).
 - The remote network itself was slow (28 up / 39 down direct, "Medium" 126 ms).
 
 ## 11. Risks

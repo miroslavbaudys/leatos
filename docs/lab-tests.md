@@ -343,6 +343,9 @@ N parallel TCP uploads from the client to the ISP's byte sink (port 5001) for `L
 phase is skipped. No check: prints the router's `qdisc wan0` lines (max sojourn, overflow drops,
 backlog, flows) and the client's `/api/status` deltas, to compare with the apu4
 (docs/bufferbloat-cake.md, 2026-11-23: 16 macOS uploads ~500 ms there, Linux ~45 ms here).
+`LAB_UPLOAD_WG=1` (with `LAB_WG=1`): the same uploads through the WireGuard tunnel to the peer's
+sink (the peer starts the handshake); 2026-11-29, 16 flows: plain 43 overflow drops / 106 ms peak,
+tunnel 46 / 101 ms. Without a WAN capture in this mode, `LAB_WG`'s replay check is skipped.
 
 ### `LAB_BIDIR=N`: both directions at once (info only)
 

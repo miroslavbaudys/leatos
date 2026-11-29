@@ -1049,17 +1049,27 @@ if [ -n "$upl" ] && [ "$upl" != 0 ]; then
   # wan0 is the first interface: its queue is the first "qdisc" object.
   wq() { echo "$1" | $bb grep -o '"qdisc":{[^}]*' | $bb head -1 | $bb grep -o "\"$2\":[0-9]*" | $bb cut -d: -f2; }
   st() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null; }
+  # lab_upload_wg=1 (LAB_UPLOAD_WG=1 with LAB_WG=1): through the WireGuard
+  # tunnel to the peer's sink instead (the ISP brings it up first).
+  to=$ISP
+  if $bb grep -q 'lab_upload_wg=1' /proc/cmdline; then
+    # The peer starts the handshake (the router initiates only once it
+    # knows the wall-clock time).
+    $bb wget -q -T 20 -O - "http://$ISP/cgi-bin/wg?up" >/dev/null 2>&1
+    $bb wget -q -T 20 -O - "http://$ISP/cgi-bin/wg?ping=10.99.0.1" >/dev/null 2>&1
+    to=10.99.0.2
+  fi
   u0=$(st)
-  echo "LAB INFO: upload: $upl flows for $usecs s start"
+  echo "LAB INFO: upload: $upl flows to $to for $usecs s start"
   i=0; ups=""
   while [ $i -lt "$upl" ]; do
-    ( $bb head -c 1000000000 /dev/zero | $bb nc -w 2 "$ISP" 5001 >/dev/null 2>&1 ) &
+    ( $bb head -c 1000000000 /dev/zero | $bb nc -w 2 "$to" 5001 >/dev/null 2>&1 ) &
     ups="$ups $!"
     i=$((i + 1))
   done
   $bb sleep "$usecs"
   for p in $ups; do $bb kill "$p" 2>/dev/null; done
-  $bb pkill -f "nc -w 2 $ISP 5001" 2>/dev/null
+  $bb pkill -f "nc -w 2 $to 5001" 2>/dev/null
   $bb sleep 2
   for i in 1 2 3 4 5 6; do u1=$(st); [ -n "$u1" ] && break; done
   for k in sent aqm_drops blue_drops overflow_drops ack_drops; do
@@ -1963,6 +1973,8 @@ if [ -n "$wgm" ]; then
   # router must count them as replays and decrypt none of them (decrypt
   # unchanged: the copies were intact). Control: LAB_WG_REPLAY_OFF=1.
   cnt() { echo "$1" | $bb sed -n "s/.*\"$2\":\([0-9]*\).*/\1/p" | $bb head -1; }
+  # Only with a WAN capture to replay from (lab_wg_replay=1).
+  if $bb grep -q 'lab_wg_replay=1' /proc/cmdline; then
   st0=$(wgst)
   echo "LAB wg-replay: inject"
   $bb sleep 4
@@ -1973,6 +1985,7 @@ if [ -n "$wgm" ]; then
     pass "wg: replayed data messages refused (replay +$rep, decrypt +$dec)"
   else
     fail "wg: replayed data messages not refused as replays (replay +$rep, decrypt +$dec)"
+  fi
   fi
   # CAKE inside the tunnel (docs/wireguard.md §3): a 6 MB upload to the
   # peer's sink (10.99.0.2:5001) fills the shaped WAN queue while pings to
