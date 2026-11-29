@@ -12,6 +12,12 @@ x25519-dalek = { version = "3", default-features = false, features = ["static_se
 subtle = { version = "2.6", default-features = false }
 zeroize = { version = "1.8", default-features = false }
 
+[features]
+# The lab's negative control only (scripts/lab-test.sh LAB_WG_REPLAY_OFF=1,
+# through the kernel's `wg-replay-off`): the replay window accepts every
+# counter, so a replayed message is decrypted again. Never in a router.
+replay-off = []
+
 [dev-dependencies]
 # Interop tests only (src/tests/interop.rs): Cloudflare's userspace WireGuard
 # as the peer. Needs std; the kernel never links it.

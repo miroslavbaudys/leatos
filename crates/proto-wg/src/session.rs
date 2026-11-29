@@ -225,6 +225,9 @@ impl Default for ReplayWindow {
 impl ReplayWindow {
     /// Would `counter` be accepted? (No change.)
     pub fn check(&self, counter: u64) -> bool {
+        if cfg!(feature = "replay-off") {
+            return counter < REJECT_AFTER_MESSAGES;
+        }
         if counter >= REJECT_AFTER_MESSAGES {
             return false;
         }
@@ -241,6 +244,9 @@ impl ReplayWindow {
 
     /// Record `counter`; `false` if it was seen or is too old.
     pub fn accept(&mut self, counter: u64) -> bool {
+        if cfg!(feature = "replay-off") {
+            return counter < REJECT_AFTER_MESSAGES;
+        }
         if counter >= REJECT_AFTER_MESSAGES {
             return false;
         }

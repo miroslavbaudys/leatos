@@ -155,8 +155,13 @@ number: the connection ends, the check fails). No shaping phase, ECN or queue ch
   stays silent).
 - Passes also with `LAB_PPPOE=pap`, `LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb` and TCG
   (2026-11-29).
-- Not yet in the lab: a replayed capture (`wg.replay`: covered by `proto-wg`'s tests and the `wg`
-  fuzz target), CAKE through the tunnel (a bulk transfer and a ping in it), IPv6 inside it.
+- Replay: when the client says, `scripts/lab/wg-replay.py` sends three of the ISP's data messages
+  from the WAN capture again into the router's WAN link; the client wants `wg.replay` +3 or more
+  and `wg.decrypt` unchanged (the copies were intact). INVALID if nothing was sent (none in the
+  capture, e.g. over PPPoE, whose frames the helper does not unwrap). Negative control
+  `LAB_WG_REPLAY_OFF=1`: the router built with `wg-replay-off` (`proto-wg` `replay-off`, no replay
+  window) decrypts them again (replay +0).
+- Not yet in the lab: CAKE through the tunnel (a bulk transfer and a ping in it), IPv6 inside it.
 
 ### `LAB_GUEST=1`: networks, zones, rules, forwards
 

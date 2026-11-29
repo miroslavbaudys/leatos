@@ -1958,6 +1958,22 @@ if [ -n "$wgm" ]; then
   else
     fail "wg: /api/status has no session with traffic (${st:-no wg status})"
   fi
+  # Replay (docs/wireguard.md §9): the host sends three of the ISP's data
+  # messages again (scripts/lab/wg-replay.py, from the WAN capture). The
+  # router must count them as replays and decrypt none of them (decrypt
+  # unchanged: the copies were intact). Control: LAB_WG_REPLAY_OFF=1.
+  cnt() { echo "$1" | $bb sed -n "s/.*\"$2\":\([0-9]*\).*/\1/p" | $bb head -1; }
+  st0=$(wgst)
+  echo "LAB wg-replay: inject"
+  $bb sleep 4
+  st1=$(wgst)
+  rep=$(( $(cnt "$st1" replay) - $(cnt "$st0" replay) ))
+  dec=$(( $(cnt "$st1" decrypt) - $(cnt "$st0" decrypt) ))
+  if [ "$rep" -ge 3 ] && [ "$dec" = 0 ]; then
+    pass "wg: replayed data messages refused (replay +$rep, decrypt +$dec)"
+  else
+    fail "wg: replayed data messages not refused as replays (replay +$rep, decrypt +$dec)"
+  fi
   echo "LAB INFO: wg status $st"
 fi
 

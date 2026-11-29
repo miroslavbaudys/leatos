@@ -311,6 +311,12 @@
 #   LAB_WG_ZONE=closed   wg0 in a zone without forward_to (the router
 #                        answers, the client does not)
 #   LAB_WG_SECTION=0     no [wireguard] section (the WAN stays silent)
+#                        Replay: when the client says, three of the ISP's
+#                        data messages from the WAN capture are sent again
+#                        (scripts/lab/wg-replay.py); the router must count
+#                        them in wg.replay and decrypt none. Control:
+#   LAB_WG_REPLAY_OFF=1  a router built with wg-replay-off (no replay window:
+#                        the copies are decrypted again)
 #                        Control: LEATOS_ARCH=x86_64
 #                        QEMU_EXTRA="-rtc base=2040-01-01" with
 #                        LAB_EXPECT_DATES=expired: an RTC far ahead must not
@@ -634,6 +640,8 @@ WG_KEY="${LAB_WG_KEY:-right}"
 WG_ALLOWED="${LAB_WG_ALLOWED:-1}"
 WG_ZONE="${LAB_WG_ZONE:-lan}"
 WG_SECTION="${LAB_WG_SECTION:-1}"
+WG_REPLAY_OFF="${LAB_WG_REPLAY_OFF:-}"
+[[ "$WG_REPLAY_OFF" == 1 ]] && KERNEL_FEATURES="$KERNEL_FEATURES --features wg-replay-off"
 [[ -n "$WG" ]] && export ISP_WG=1
 TCP_LOSS="${LAB_TCP_LOSS:-}"
 TCP_RST="${LAB_TCP_RST:-}"
@@ -976,6 +984,12 @@ VM_DISK="${GUEST:+$ALPINE_DIR/modloop-virt}" \
 ( wait_for "$WORK/client.log" "LAB other-proto: inject" "$TIMEOUT" \
   && python3 -I scripts/lab/inject.py "$INJECT_PORT" "$OTHER_PROTO" 4 ) &
 PIDS+=($!)
+# The WireGuard replay check: the client says when (its counters read first).
+if [[ -n "$WG" ]]; then
+  ( wait_for "$WORK/client.log" "LAB wg-replay: inject" "$TIMEOUT" \
+    && python3 -I scripts/lab/wg-replay.py "$PCAP_DIR/wan.pcap" "$WAN_PORT" 3 >"$WORK/wg-replay.out" 2>&1 ) &
+  PIDS+=($!)
+fi
 # The blind-RST check: the relay injects when the client says.
 if [[ -n "$TCP_RST" ]]; then
   ( wait_for "$WORK/client.log" "LAB tcp-rst: inject" "$TIMEOUT" \
@@ -1467,6 +1481,15 @@ if [[ -n "$TCP_RST" ]]; then
   fi
 fi
 
+# The WireGuard replay check is valid only if the copies were sent.
+if [[ -n "$WG" ]]; then
+  sent=$(sed -n 's/^wg-replay: sent \([0-9]*\) .*/\1/p' "$WORK/wg-replay.out" 2>/dev/null || true)
+  if [[ "${sent:-0}" -ge 3 ]]; then
+    echo "  LAB INFO: $(cat "$WORK/wg-replay.out")"
+  else
+    echo "  LAB FAIL: wg replay: INVALID, nothing replayed ($(cat "$WORK/wg-replay.out" 2>/dev/null || echo 'no helper output'))"; router_fails=$((router_fails + 1))
+  fi
+fi
 if [[ "$router_fails" == 0 ]] && tr -d '\r' <"$WORK/client.log" | grep -q "LAB DONE fails=0" && ! tr -d '\r' <"$WORK/client.log" | grep -q "LAB FAIL"; then
   echo "LAB TEST: PASS"
 else

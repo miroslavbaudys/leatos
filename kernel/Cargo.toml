@@ -26,6 +26,9 @@ fault-stack = ["smoke-test"]
 # or with cores=1 the hardware timer), or panic (panic -> reboot).
 fault-hang = ["smoke-test"]
 fault-panic = ["smoke-test"]
+# The lab's WireGuard replay control (LAB_WG_REPLAY_OFF=1): no replay window.
+# Never in a router.
+wg-replay-off = ["proto-wg/replay-off"]
 
 [dependencies]
 proto-dhcp.workspace = true

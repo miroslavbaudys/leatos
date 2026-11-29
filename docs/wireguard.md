@@ -1,7 +1,8 @@
 # WireGuard server (design)
 
 Status (2026-11-29): steps 1–5 done in QEMU, step 6 on the apu4: works (§10 "On the apu4"); left:
-a replay control and a CAKE-through-the-tunnel check in the lab, the overflow drops seen there.
+a CAKE-through-the-tunnel check in the lab, the overflow drops seen there. (The lab's replay
+check and its control: docs/lab-tests.md `LAB_WG=1`.)
 Step 1: `crates/proto-wg` (tests against boringtun, fuzz target `wg`); `wg_bench` on the apu4:
 32.5 µs per 1420 B packet, 2.3 ms per responder handshake, go for the 90/18 line (§8). Step 2:
 `[wireguard]` in `crates/config` (docs/config-v2.md). Step 3: a link without a port (§2). Step 4:

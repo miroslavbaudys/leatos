@@ -134,7 +134,8 @@ Keep them current when you change what they describe; keep this file to the map 
   `QEMU_NET=user` adds 2 NICs). x86_64: `cargo kbuild-x86` / `krun-x86`.
 - `cargo kcheck-x86`: type-check neutral code for x86_64 (**must stay green**).
 - `cargo kclippy [--features <f>]` and `cargo kclippy-x86 [--features <f>]`: run for each of
-  `smoke-test`, `idle-poll`, `fault-wx`, `fault-stack`, `fault-hang`, `fault-panic`.
+  `smoke-test`, `idle-poll`, `fault-wx`, `fault-stack`, `fault-hang`, `fault-panic`,
+  `wg-replay-off` (the lab's WireGuard replay control; never in a router).
 - `cargo test` (host tests for `crates/*` and `tools/*`), `cargo clippy --all-targets`.
 - `scripts/doc-check.sh`: boot arguments and `LAB_*` variables documented.
 - `scripts/unsafe-report.sh`: the unsafe audit surface.
