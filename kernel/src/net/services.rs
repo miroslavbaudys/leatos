@@ -138,7 +138,8 @@ fn ra_config(cfg: &config::Lan, host: &HostIf) -> Option<RaConfig> {
 /// qdisc of `link`'s port (with its VLAN tag).
 pub fn send_frame(sh: &Shared, link: usize, frame: &[u8]) {
     let l = &sh.links[link];
-    let port = l.port();
+    // RAs and solicitations go to networks, which are on ports.
+    let Some(port) = l.port() else { return };
     let Some(mut pkt) = crate::net::packet::PacketBuf::alloc() else {
         return; // pool empty: the next RA is a few minutes away at most
     };
@@ -816,7 +817,9 @@ impl LanServices {
             if targets.is_empty() {
                 continue;
             }
-            let mac = sh.ports[sh.links[net.host].port()].mac;
+            // Networks are on ports.
+            let Some(port) = sh.links[net.host].port() else { continue };
+            let mac = sh.ports[port].mac;
             // From the network's ULA, not the link-local address: a
             // client's entry for its default router (the RA's link-local
             // source) stays as its own neighbor discovery keeps it (a

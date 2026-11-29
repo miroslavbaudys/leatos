@@ -501,7 +501,7 @@ fn reapply_networks(
     slots: &mut Vec<Option<String>>,
     old: Option<&[crate::config::Lan]>,
 ) {
-    if sh.links.len() > 1 {
+    if sh.has_networks() {
         let (placed, links, msg) = stack::place_networks(slots);
         *slots = placed;
         let nets = crate::config::networks();
@@ -767,7 +767,7 @@ pub async fn run(
     let mut pinger = Pinger::new();
     // Network slots as bring_up placed them (`stack::place_networks`).
     let (mut slots, links, _) = stack::place_networks(&[]);
-    let links = if sh.links.len() > 1 { links } else { Vec::new() };
+    let links = if sh.has_networks() { links } else { Vec::new() };
     let mut services = LanServices::new(&mut hosts, &links);
     let mut leases = LeaseStore::load(store.as_mut(), services.as_mut()).await;
     let mut mgmt = Mgmt::new(&mut hosts, &links, store.is_some());

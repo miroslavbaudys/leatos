@@ -58,7 +58,8 @@ pub struct Groups {
 pub fn wanted(sh: &Shared, ifx: usize, mdns: &[(usize, bool)]) -> Want {
     let mut w = Want::default();
     let Some(dp) = crate::net::stack::datapath() else { return w };
-    if sh.links.get(ifx).is_none_or(|l| sh.ports[l.port()].is_pppoe()) {
+    // No groups where there is no link layer: PPPoE, the tunnel.
+    if sh.links.get(ifx).is_none_or(|l| l.port().is_none_or(|p| sh.ports[p].is_pppoe())) {
         return w;
     }
     let (v4, v6) = dp.local_addrs(ifx as IfIndex);

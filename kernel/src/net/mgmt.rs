@@ -1505,7 +1505,7 @@ fn status_json(
         let addrs: Vec<String> = ifs
             .iter()
             .zip(&sh.links)
-            .filter(|(_, l)| l.port() == n)
+            .filter(|(_, l)| l.port() == Some(n))
             .flat_map(|(h, _)| h.addrs_text().into_iter().map(|a| json_str(&a)).collect::<Vec<_>>())
             .collect();
         let vlan = nif

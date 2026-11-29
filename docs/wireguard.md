@@ -3,7 +3,7 @@
 Status (2026-11-29): step 1 done. `crates/proto-wg` (tests against boringtun, fuzz target
 `wg`); `wg_bench` on the apu4: 32.5 µs per 1420 B packet, 2.3 ms per responder handshake, go for
 the 90/18 line (§8). Step 2 (config) done in `crates/config` (docs/config-v2.md
-`[wireguard]`). Roadmap row M12.
+`[wireguard]`). Step 3 (a link without a port) done (§2). Roadmap row M12.
 Written 2026-11-18; §1–§4, §8–§10 refreshed 2026-11-29 for M7 (IPv6), M11
 (cores, shards), M15 (own TCP), M17 (ports) and the WAN ingress stage.
 
@@ -86,10 +86,18 @@ and its RX comes out of the WAN port's RX. Every place that maps a link to
 a port needs a case for it: VLAN tagging on queueing, the neighbor lookup
 (none: the peer is the next hop), the router stack's TX (`local_rx` replies
 go the forwarder's way, not to a port), config apply moving slots between
-ports, and the per-port status. One option: `LinkShared` gets a kind
-(`Port(ix)` / `Tunnel`), and a `Tunnel` link's egress resolves to the WAN
-port plus "encrypt for peer p" in `PacketMeta`. This is the main
-structural change of step 4 and is decided before kernel work.
+ports, and the per-port status.
+
+Decided and built (step 3, 2026-11-29): `LinkShared` has a fixed kind (`LinkKind::Port` /
+`Tunnel`) and `port()` returns `Option<usize>`, `None` for the tunnel, so the compiler made every
+link → port site choose (storing the WAN port in the tunnel's link would have let a forgotten
+site treat `wg0` as a WAN link, e.g. ARP for a peer's address). The tunnel's link always exists,
+inactive, as the last link (`Shared::tunnel`; without a LAN port it follows the WAN directly, so
+"is there a LAN" is `Shared::has_networks`, no longer the link count), with a router-stack
+`HostIf` without addresses and the forwarder MAC `TUNNEL_MAC`. Until step 4 every path to it
+drops and counts (`TUNNEL_DROPS`): egress (`enqueue`, `to_next_hop`/`6`, `send_resolved`), the
+router stack's TX (`net::local::send_frame`); RX demux, ARP / ND, RAs, IGMP / MLD and the
+per-port status skip it. Step 4 replaces the drops with "WAN port qdisc + encrypt for peer p".
 
 **Receive (download direction, `dp_down`).** Before the forwarder, like
 the PPPoE decap: a WAN packet that is IPv4/UDP to the WAN address and the

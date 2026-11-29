@@ -194,21 +194,42 @@ impl PortShared {
     }
 }
 
-/// Router interfaces: the WAN, and one slot per possible network.
-pub const MAX_LINKS: usize = 1 + crate::config::schema::MAX_NETWORKS;
+/// Network slots (one per possible network).
+pub const MAX_NET_LINKS: usize = crate::config::schema::MAX_NETWORKS;
+/// Router interfaces: the WAN, a slot per possible network, the tunnel.
+pub const MAX_LINKS: usize = 1 + MAX_NET_LINKS + 1;
 /// NICs used: the WAN and up to three LAN ports (the apu4's four); the
 /// cap lives in the config crate (docs/dynamic-ports.md).
 pub const MAX_PORTS: usize = crate::config::MAX_PORTS;
 /// The LAN port network slots start on (`lan0`).
 pub const FIRST_LAN_PORT: usize = 1;
+/// The tunnel interface's MAC in the forwarder: locally administered,
+/// never on a wire (the tunnel has no link layer).
+pub const TUNNEL_MAC: [u8; 6] = [0x02, 0, 0, 0, 0x77, 0x67];
 
-/// A router interface: the WAN (link 0), or a slot for a network on a
-/// LAN port (docs/config-v2.md). Its index is the forwarder's `IfIndex`
-/// and the services' `HostIf` index. Network slots exist from boot and
-/// are switched on, moved to another port, retagged and readdressed when
-/// the config changes (live), so nothing indexed by link ever moves.
+/// What a link sits on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkKind {
+    /// A port (NIC), untagged or on a VLAN: the WAN and the networks.
+    Port,
+    /// No port of its own: WireGuard's `wg0` (docs/wireguard.md §2). Its
+    /// packets leave and arrive inside UDP on the WAN; no link layer, no
+    /// VLAN, no neighbors (the next hop is a peer). Until the tunnel is
+    /// implemented (M12 step 4) it is never active and drops what is sent
+    /// to it.
+    Tunnel,
+}
+
+/// A router interface: the WAN (link 0), a slot for a network on a LAN
+/// port (docs/config-v2.md), or the tunnel (last). Its index is the
+/// forwarder's `IfIndex` and the services' `HostIf` index. Slots exist
+/// from boot and are switched on, moved to another port, retagged and
+/// readdressed when the config changes (live), so nothing indexed by link
+/// ever moves.
 pub struct LinkShared {
-    /// Index into [`Shared::ports`] (set by the datapath with the VID).
+    kind: LinkKind,
+    /// Index into [`Shared::ports`] (set by the datapath with the VID);
+    /// unused for a tunnel.
     port: AtomicUsize,
     /// 802.1Q VLAN ID on the port (networks), 0 = untagged. The WAN's tag
     /// is the port's own ([`PortShared::vlan`]).
@@ -243,8 +264,19 @@ pub fn mac_text(m: &[u8; 6]) -> alloc::string::String {
 pub const NEIGH6_MAX: usize = 128;
 
 impl LinkShared {
+    /// A link on `port`.
     pub fn new(port: usize, active: bool) -> Self {
+        Self::make(LinkKind::Port, port, active)
+    }
+
+    /// The tunnel's link (inactive).
+    pub fn tunnel() -> Self {
+        Self::make(LinkKind::Tunnel, 0, false)
+    }
+
+    fn make(kind: LinkKind, port: usize, active: bool) -> Self {
         LinkShared {
+            kind,
             port: AtomicUsize::new(port),
             vid: AtomicU16::new(0),
             active: AtomicBool::new(active),
@@ -285,8 +317,17 @@ impl LinkShared {
         self.ip_only.store(on, Ordering::Relaxed);
     }
 
-    pub fn port(&self) -> usize {
-        self.port.load(Ordering::Relaxed)
+    pub fn kind(&self) -> LinkKind {
+        self.kind
+    }
+
+    /// The port the link is on; `None` for the tunnel, which has none
+    /// (every caller decides what a tunnel does instead).
+    pub fn port(&self) -> Option<usize> {
+        match self.kind {
+            LinkKind::Port => Some(self.port.load(Ordering::Relaxed)),
+            LinkKind::Tunnel => None,
+        }
     }
 
     pub fn vid(&self) -> u16 {
@@ -299,6 +340,7 @@ impl LinkShared {
 
     /// The datapath (re)configures a network slot.
     pub fn set(&self, active: bool, port: usize, vid: u16) {
+        debug_assert_eq!(self.kind, LinkKind::Port, "a network slot");
         self.port.store(port, Ordering::Relaxed);
         self.vid.store(vid, Ordering::Relaxed);
         self.active.store(active, Ordering::Relaxed);
@@ -344,7 +386,7 @@ pub struct Networks {
 /// assignment, `names` the networks now. Returns the new assignment and,
 /// per network in `names`' order, its link.
 pub fn assign_slots(prev: &[Option<alloc::string::String>], names: &[&str]) -> (Vec<Option<alloc::string::String>>, Vec<usize>) {
-    let n = MAX_LINKS - 1;
+    let n = MAX_NET_LINKS;
     let mut slots: Vec<Option<alloc::string::String>> = (0..n)
         .map(|i| prev.get(i).cloned().flatten().filter(|p| names.contains(&p.as_str())))
         .collect();
@@ -383,9 +425,12 @@ pub struct Control {
 pub struct Shared {
     /// `ports[0]` = WAN, then the LAN ports (`config::PORT_NAMES`).
     pub ports: Vec<PortShared>,
-    /// `links[0]` = the WAN (port 0), then [`MAX_LINKS`]` - 1` network
-    /// slots, each on its network's LAN port (none without a LAN port).
+    /// `links[0]` = the WAN (port 0), then [`MAX_NET_LINKS`] network
+    /// slots, each on its network's LAN port (none without a LAN port),
+    /// then the tunnel ([`Self::tunnel`]).
     pub links: Vec<LinkShared>,
+    /// Index of the tunnel's link in [`Self::links`] (the last).
+    pub tunnel: usize,
     /// Services → the primary datapath task: a control message.
     pub dp_kick: &'static IrqEvent,
     /// Per port: frames were queued for TX (wakes the task that transmits
@@ -438,9 +483,12 @@ static SHARED: Once<&'static Shared> = Once::new();
 pub fn init(ports: Vec<PortShared>, links: Vec<LinkShared>, ingress: PortQdisc) -> &'static Shared {
     SHARED.call_once(|| {
         let tx_kick = ports.iter().map(|_| irq::new_event()).collect();
+        let tunnel = links.len() - 1;
+        assert_eq!(links[tunnel].kind(), LinkKind::Tunnel, "the tunnel is the last link");
         Box::leak(Box::new(Shared {
             ports,
             links,
+            tunnel,
             tx_kick,
             dp_kick: irq::new_event(),
             svc_kick: irq::new_event(),
@@ -457,6 +505,16 @@ pub fn init(ports: Vec<PortShared>, links: Vec<LinkShared>, ingress: PortQdisc) 
 }
 
 impl Shared {
+    /// The network slots' links: `1..tunnel` (empty without a LAN port).
+    pub fn net_links(&self) -> core::ops::Range<usize> {
+        1..self.tunnel
+    }
+
+    /// There are network slots (the machine has a LAN port).
+    pub fn has_networks(&self) -> bool {
+        !self.net_links().is_empty()
+    }
+
     /// Services → datapath.
     pub fn post_wan(&self, change: WanChange) {
         self.control.lock().wan = Some(change);

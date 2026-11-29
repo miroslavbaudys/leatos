@@ -56,7 +56,7 @@
 
 use crate::drivers::Nic;
 use crate::net::packet::{PacketBuf, PacketMeta};
-use crate::net::shared::{Networks, PortShared};
+use crate::net::shared::{self, Networks, PortShared};
 use crate::net::device::PortQdisc;
 use crate::net::shared::{CTRL_RX_MAX, LOCAL_RX_MAX, MAX_PORTS, Shared};
 use crate::timer;
@@ -174,6 +174,9 @@ pub static SPLIT_DROPS: AtomicU64 = AtomicU64::new(0);
 /// A frame (≤ 2048 B) splits into at most this many pieces at MTU ≥ 576.
 const MAX_PIECES: usize = 4;
 pub static PPPOE_DROPS: AtomicU64 = AtomicU64::new(0);
+/// Packets for the tunnel's link (`LinkKind::Tunnel`), dropped until
+/// WireGuard is implemented (M12 step 4; nothing routes there before).
+pub static TUNNEL_DROPS: AtomicU64 = AtomicU64::new(0);
 
 /// What a PPPoE port does with a received frame.
 enum PppoeRx {
@@ -396,6 +399,12 @@ fn now_ms() -> u64 {
     timer::uptime().as_millis() as u64
 }
 
+/// A packet for the tunnel's link: dropped and counted (until M12 step 4).
+fn tunnel_drop() {
+    TUNNEL_DROPS.fetch_add(1, Ordering::Relaxed);
+    DROPPED.fetch_add(1, Ordering::Relaxed);
+}
+
 pub fn now_ns() -> u64 {
     timer::uptime().as_nanos() as u64
 }
@@ -457,7 +466,7 @@ impl Datapath {
             .iter()
             .enumerate()
             .map(|(i, link)| Interface {
-                mac: sh.ports[link.port()].mac,
+                mac: link.port().map_or(shared::TUNNEL_MAC, |p| sh.ports[p].mac),
                 addr: None,
                 role: if i == WAN as usize { Role::Wan } else { Role::Lan },
                 zone: if i == WAN as usize { 0 } else { 1 },
@@ -563,14 +572,17 @@ impl Datapath {
     /// (`Forwarder::recheck`); ones through a slot that went away find no
     /// route and expire.
     pub fn apply(&self, n: Networks) {
-        for (i, link) in self.sh.links.iter().enumerate().skip(1) {
+        for i in self.sh.net_links() {
+            let link = &self.sh.links[i];
             let want = n.nets.iter().find(|x| x.link == i);
             let addr = want.map(|x| x.addr);
             let vid = want.map_or(0, |x| x.vid);
-            let port = want.map_or(link.port(), |x| x.port);
+            // A network slot is always on a port.
+            let cur = link.port().unwrap_or(shared::FIRST_LAN_PORT);
+            let port = want.map_or(cur, |x| x.port);
             let changed = *self.addrs[i].lock() != addr
                 || link.vid() != vid
-                || link.port() != port
+                || cur != port
                 || link.is_active() != want.is_some();
             for s in &self.shards {
                 let mut f = s.lock();
@@ -613,8 +625,11 @@ impl Datapath {
         }
         let mut port_links = alloc::vec![Vec::new(); self.sh.ports.len()];
         for (i, link) in self.sh.links.iter().enumerate() {
-            if link.is_active() {
-                port_links[link.port()].push((link.vid(), i as IfIndex));
+            // The tunnel receives nothing from a port (WireGuard's UDP).
+            if link.is_active()
+                && let Some(p) = link.port()
+            {
+                port_links[p].push((link.vid(), i as IfIndex));
             }
         }
         *self.topo.lock() = alloc::sync::Arc::new(Topo {
@@ -635,11 +650,14 @@ impl Datapath {
     fn enqueue(&self, egress: IfIndex, mut pkt: PacketBuf, touched: &mut Touched) {
         let now = now_ns();
         let link = &self.sh.links[egress as usize];
+        let Some(port) = link.port() else {
+            tunnel_drop();
+            return;
+        };
         if let Some(tci) = link.tci() {
             pkt.push_vlan(tci);
             pkt.meta.wire_len += wire::VLAN_HDR as u32;
         }
-        let port = link.port();
         if let Some(t) = touched.get_mut(port) {
             *t = true;
         }
@@ -760,7 +778,10 @@ impl Datapath {
             }
             _ => return false,
         };
-        let mac = self.sh.ports[self.sh.links[ifx as usize].port()].mac;
+        let Some(port) = self.sh.links[ifx as usize].port() else {
+            return false; // no link layer
+        };
+        let mac = self.sh.ports[port].mac;
         let mut v6 = [Ipv6Addr::UNSPECIFIED; 4];
         let mut n6 = 0;
         let v4 = {
@@ -804,13 +825,18 @@ impl Datapath {
         mut pkt: PacketBuf,
         touched: &mut Touched,
     ) {
-        let src = self.sh.ports[self.sh.links[egress as usize].port()].mac;
+        let Some(port) = self.sh.links[egress as usize].port() else {
+            tunnel_drop();
+            return;
+        };
+        let src = self.sh.ports[port].mac;
         wire::set_macs(pkt.data_mut(), mac, src);
         self.enqueue(egress, pkt, touched);
     }
 
     fn send_arp_request(&self, ifx: IfIndex, target: Ipv4Addr, touched: &mut Touched) {
         let addr = *self.addrs[ifx as usize].lock();
+        let Some(port) = self.sh.links[ifx as usize].port() else { return };
         let (Some((my_ip, _)), Some(mut pkt)) = (addr, PacketBuf::alloc()) else {
             return;
         };
@@ -819,7 +845,7 @@ impl Datapath {
         pkt.meta.wire_len = 60;
         wire::build_arp_request(
             pkt.data_mut(),
-            self.sh.ports[self.sh.links[ifx as usize].port()].mac,
+            self.sh.ports[port].mac,
             my_ip,
             target,
         );
@@ -1195,7 +1221,11 @@ impl Datapath {
     /// [`Self::to_next_hop`] for IPv6: neighbor discovery. Not over PPPoE
     /// yet (IPv6CP: docs/ipv6.md step 4).
     fn to_next_hop6(&self, egress: IfIndex, next_hop: Ipv6Addr, pkt: PacketBuf, now: u64, touched: &mut Touched) -> Hop {
-        let out = &self.sh.ports[self.sh.links[egress as usize].port()];
+        let Some(port) = self.sh.links[egress as usize].port() else {
+            tunnel_drop();
+            return Hop::default();
+        };
+        let out = &self.sh.ports[port];
         if out.is_pppoe() {
             // Point to point, as for IPv4: no neighbor discovery.
             match out.pppoe_session() {
@@ -1228,10 +1258,11 @@ impl Datapath {
 
     /// A neighbor solicitation for `target` from our link-local address.
     fn send_ns(&self, ifx: IfIndex, target: Ipv6Addr, touched: &mut Touched) {
+        let Some(port) = self.sh.links[ifx as usize].port() else { return };
         let Some(mut pkt) = PacketBuf::alloc() else {
             return;
         };
-        let mac = self.sh.ports[self.sh.links[ifx as usize].port()].mac;
+        let mac = self.sh.ports[port].mac;
         let mut ns = [0u8; wire::NS_LEN];
         wire::build_ns(&mut ns, mac, wire::link_local(mac), target);
         pkt.set_len(ns.len());
@@ -1267,7 +1298,11 @@ impl Datapath {
     /// To the next hop: the PPPoE AC, or through the neighbor table, into
     /// the egress qdisc.
     fn to_next_hop(&self, egress: IfIndex, next_hop: Ipv4Addr, pkt: PacketBuf, now: u64, touched: &mut Touched) -> Hop {
-        let out = &self.sh.ports[self.sh.links[egress as usize].port()];
+        let Some(port) = self.sh.links[egress as usize].port() else {
+            tunnel_drop();
+            return Hop::default();
+        };
+        let out = &self.sh.ports[port];
         if out.is_pppoe() {
             // Point to point: the access concentrator is the only neighbor.
             match out.pppoe_session() {

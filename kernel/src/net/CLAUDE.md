@@ -30,10 +30,14 @@ The only coupling between the datapath and the services:
 - Per port: locked qdisc + PPPoE `ctrl_rx`/`pppoe_session`, stats snapshot, `RateRing` (lock-free
   throughput history, 1 s × 5 min, written by `poll_links`; the WAN's is `/api/status`
   `interfaces[0].rate_history_kbit`, the overview chart).
-- Per **link** `local_rx` (`LinkShared`): link 0 = WAN on port 0, links 1..`MAX_LINKS` = network
-  slots on `lan0`, created at boot, switched on/retagged/readdressed live (`assign_slots`,
-  `Networks` → `Datapath::apply`). Forwarder interfaces, ARP tables and the router stack's
-  `HostIf`s are per link; a VLAN network's tag is pushed when a frame is queued on the port.
+- Per **link** `local_rx` (`LinkShared`): link 0 = WAN on port 0, then `MAX_NET_LINKS` network
+  slots (only with a LAN port; `Shared::net_links`, `has_networks`) created on `lan0` at boot and
+  switched on/retagged/readdressed live (`assign_slots`, `Networks` → `Datapath::apply`), then
+  the **tunnel** (`Shared::tunnel`, last; `LinkKind::Tunnel`, WireGuard's `wg0`,
+  docs/wireguard.md §2): no port (`LinkShared::port()` is `None`: every caller decides), no link
+  layer, inactive until M12 step 4; what is sent to it is dropped (`TUNNEL_DROPS`). Forwarder
+  interfaces, ARP tables and the router stack's `HostIf`s are per link; a VLAN network's tag is
+  pushed when a frame is queued on the port.
 - `Control` messages (WAN lease, zone `Policy`, reboot/exec), `dp_kick`/`svc_kick` events.
 
 ## The router's own stack (no host stack; docs/own-tcp.md, docs/local-stack.md)

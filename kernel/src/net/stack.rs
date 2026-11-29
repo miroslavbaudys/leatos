@@ -281,7 +281,7 @@ pub fn bring_up(
             // Every network slot, with an interface without addresses (on
             // lan0 until a network places it); `set_host_addrs` gives the
             // config's networks their addresses and port MACs.
-            for _ in 1..shared::MAX_LINKS {
+            for _ in 0..shared::MAX_NET_LINKS {
                 let link = LinkShared::new(port_ix, false);
                 let ip_only = true;
                 link.set_ip_only(ip_only);
@@ -362,6 +362,10 @@ pub fn bring_up(
     if ports.is_empty() {
         return None;
     }
+    // The tunnel's link, last (docs/wireguard.md §2): no port, no link
+    // layer, inactive until WireGuard is implemented (M12 step 4).
+    links.push(LinkShared::tunnel());
+    hosts.push(HostIf::new([0; 6], false, TUNNEL_MTU));
     // Networks on ports this machine lacks are left out from here on.
     crate::config::set_ports(shared_ports.len(), shared_ports.first().map_or([0; 6], |p| p.mac));
     let nets = crate::config::networks();
@@ -376,6 +380,9 @@ pub fn bring_up(
         shared::init(shared_ports, links, ingress),
     ))
 }
+
+/// The tunnel interface's MTU until WireGuard sets it (WAN MTU − 60).
+const TUNNEL_MTU: u16 = 1440;
 
 /// The WAN ingress stage: the download's CAKE (ECN as on the download),
 /// shaped in ingress mode (drops and bypassing traffic count against the
