@@ -41,7 +41,11 @@ multiple_unsafe_ops_per_block = "warn"
 
 [profile.release]
 debug = true      # keep symbols for gdb; they are not loaded into guest memory
-lto = "thin"
+# Whole-program optimisation: on the apu4 the per-packet path is 13 % faster
+# than with thin LTO and 16 codegen units (`fwd_bench`, docs/bufferbloat-cake.md
+# §7 "Per-packet CPU cost"); a release kernel build takes ~50 s instead of ~7 s.
+lto = "fat"
+codegen-units = 1
 
 # DNS over TLS (crates/proto-dot): public-key math unoptimised makes a
 # TLS handshake take seconds in a debug kernel (the services task, and on
