@@ -2150,3 +2150,298 @@ fn ports_by_mac() {
     q.ports.insert("wan0".into(), Port { rx_moderation_us: 50, ..Port::default() });
     assert!(!q.needs_trial(&base));
 }
+
+// ---- WireGuard ---------------------------------------------------------------
+
+/// RFC 7748 §6.1's Alice: private key and its public key, as `wg` writes them.
+const WG_PRIVATE: &str = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=";
+const WG_PUBLIC: &str = "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=";
+const PHONE_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+const LAPTOP_KEY: &str = "//////////////////////////////////////////8=";
+
+const WG_DOC: &str = r#"
+version = 2
+
+[[network]]
+name = "lan"
+ipv4 = "10.10.0.1/24"
+
+[wireguard]
+listen_port = 51820
+private_key = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo="
+address = "10.99.0.1/24"
+address6 = "fd00:99::1/64"
+
+[[wireguard.peer]]
+name = "phone"
+public_key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+preshared_key = "//////////////////////////////////////////8="
+allowed_ips = ["10.99.0.2", "fd00:99::2"]
+keepalive = 25
+
+[[wireguard.peer]]
+name = "office"
+public_key = "//////////////////////////////////////////8="
+allowed_ips = ["10.99.0.3", "172.16.5.0/24"]
+endpoint = "198.51.100.7:51820"
+"#;
+
+fn wg(c: &mut Config) -> &mut Wireguard {
+    c.wireguard.get_or_insert_with(|| Wireguard {
+        private_key: Some(WG_PRIVATE.into()),
+        peers: vec![WgPeer {
+            name: "phone".into(),
+            public_key: PHONE_KEY.parse().unwrap(),
+            preshared_key: None,
+            allowed_ips: vec!["10.99.0.2".parse().unwrap()],
+            endpoint: None,
+            keepalive: 0,
+        }],
+        ..Wireguard::default()
+    })
+}
+
+#[test]
+fn wg_keys_in_base64() {
+    for (text, bytes) in [
+        (PHONE_KEY, core::array::from_fn::<u8, 32, _>(|i| i as u8)),
+        (LAPTOP_KEY, [0xff; 32]),
+    ] {
+        let k: WgKey = text.parse().unwrap();
+        assert_eq!(k.0, bytes);
+        assert_eq!(k.to_string(), text);
+    }
+    for bad in [
+        "",
+        "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",   // no padding
+        "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8==", // 45
+        "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9=",  // low bits set
+        "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh-=",  // URL alphabet
+        "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGx=dHh8=",
+    ] {
+        assert!(bad.parse::<WgKey>().is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn wg_document_parses_and_round_trips() {
+    let c = parse(WG_DOC).unwrap();
+    let w = c.wireguard.as_ref().unwrap();
+    assert_eq!(w.listen_port, 51820);
+    assert_eq!(w.zone, "lan");
+    assert_eq!(w.peers.len(), 2);
+    assert_eq!(w.peers[0].keepalive, 25);
+    assert_eq!(w.peers[1].endpoint, Some("198.51.100.7:51820".parse().unwrap()));
+    assert_eq!(parse(&c.to_toml()).unwrap(), c);
+    assert_eq!(parse_json(&c.to_json()).unwrap(), c);
+    assert_eq!(c.wireguard_public_key().unwrap().to_string(), WG_PUBLIC);
+    // Until the kernel side lands (M12 step 4).
+    assert_eq!(c.unsupported().iter().map(|i| i.path.as_str()).collect::<Vec<_>>(), ["wireguard"]);
+    // No section: off, not written.
+    assert!(Config::default().wireguard.is_none());
+    assert!(!Config::default().to_toml().contains("wireguard"));
+    // A sparse section fills in the defaults.
+    let c = parse(&lan_doc("10.10.0.1/24", "[wireguard]\n")).unwrap();
+    assert_eq!(c.wireguard, Some(Wireguard::default()));
+}
+
+#[test]
+fn wg_secrets() {
+    let c = parse(WG_DOC).unwrap();
+    let shown = c.without_secrets();
+    let text = shown.to_toml();
+    assert!(!text.contains(WG_PRIVATE) && !text.contains("preshared_key"), "{text}");
+    assert!(text.contains(PHONE_KEY), "public keys are shown");
+    // A save of what was shown keeps the stored secrets.
+    let mut back = parse(&text).unwrap();
+    back.keep_secrets(&c);
+    assert_eq!(back, c);
+    // Matched by public key: a peer renamed keeps its pre-shared key, a new
+    // key under the old name does not inherit it.
+    let mut renamed = shown.clone();
+    renamed.wireguard.as_mut().unwrap().peers[0].name = "phone2".into();
+    renamed.keep_secrets(&c);
+    assert!(renamed.wireguard.as_ref().unwrap().peers[0].preshared_key.is_some());
+    let mut rekeyed = shown.clone();
+    rekeyed.wireguard.as_mut().unwrap().peers[0].public_key = "AQECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".parse().unwrap();
+    rekeyed.keep_secrets(&c);
+    assert!(rekeyed.wireguard.as_ref().unwrap().peers[0].preshared_key.is_none());
+    // An empty string clears the pre-shared key.
+    let mut cleared = shown;
+    cleared.wireguard.as_mut().unwrap().peers[0].preshared_key = Some(String::new());
+    cleared.keep_secrets(&c);
+    assert_eq!(cleared.wireguard.as_ref().unwrap().peers[0].preshared_key.as_deref(), Some(""));
+    assert!(cleared.validate().is_ok());
+}
+
+#[test]
+fn wg_key_generation() {
+    let mut pool = auth::Pool::new(&[7; 32]);
+    // No section: nothing.
+    let mut c = Config::default();
+    assert!(!c.generate_wireguard_key(&mut pool));
+    // A new section without a key: one is made, clamped, valid.
+    let mut c = parse(&lan_doc("10.10.0.1/24", "[wireguard]\n")).unwrap();
+    assert!(c.wireguard_public_key().is_none());
+    assert!(c.generate_wireguard_key(&mut pool));
+    let k: WgKey = c.wireguard.as_ref().unwrap().private_key.as_deref().unwrap().parse().unwrap();
+    assert_eq!(k.0[0] & 7, 0);
+    assert_eq!(k.0[31] & 0xc0, 0x40);
+    assert!(c.wireguard_public_key().is_some());
+    assert!(c.validate().is_ok());
+    // A key is kept; an empty one is replaced.
+    let first = c.clone();
+    assert!(!c.generate_wireguard_key(&mut pool));
+    assert_eq!(c, first);
+    c.wireguard.as_mut().unwrap().private_key = Some(String::new());
+    assert!(c.generate_wireguard_key(&mut pool));
+    assert_ne!(c.wireguard_public_key(), first.wireguard_public_key());
+    // The order on save: keep_secrets first, so a shown config keeps its key.
+    let mut saved = first.without_secrets();
+    saved.keep_secrets(&first);
+    assert!(!saved.generate_wireguard_key(&mut pool));
+    assert_eq!(saved, first);
+}
+
+#[test]
+fn wg_checks() {
+    assert!(issues(|c| {
+        wg(c);
+    })
+    .is_empty());
+    let one = |f: fn(&mut Wireguard)| issues(|c| f(wg(c)));
+    assert_eq!(one(|w| w.listen_port = 0), ["wireguard.listen_port"]);
+    assert_eq!(one(|w| w.listen_port = 60_000), ["wireguard.listen_port"]);
+    assert_eq!(one(|w| w.private_key = Some("nope".into())), ["wireguard.private_key"]);
+    assert!(one(|w| w.private_key = None).is_empty(), "made at save");
+    assert_eq!(one(|w| w.address = "10.99.0.0/24".parse().unwrap()), ["wireguard.address"]);
+    assert_eq!(one(|w| w.address = "10.99.0.1/31".parse().unwrap()), ["wireguard.address"]);
+    assert_eq!(one(|w| w.address = "127.0.0.1/8".parse().unwrap()), ["wireguard.address"]);
+    assert_eq!(one(|w| w.address6 = Some("fd00:99::/64".parse().unwrap())), ["wireguard.address6"]);
+    assert_eq!(one(|w| w.address6 = Some("fe80::1/64".parse().unwrap())), ["wireguard.address6"]);
+    assert!(one(|w| w.address6 = Some("fd00:99::1/64".parse().unwrap())).is_empty());
+    assert_eq!(one(|w| w.zone = "vpn".into()), ["wireguard.zone"]);
+    assert_eq!(one(|w| w.zone = "wan".into()), ["wireguard.zone"]);
+    assert_eq!(one(|w| w.mtu = Some(1500)), ["wireguard.mtu"]);
+    assert!(one(|w| w.mtu = Some(1420)).is_empty());
+    // The tunnel subnet apart from the networks.
+    let lan = Config::default().networks[0].ipv4;
+    let c = issues(|c| wg(c).address = lan);
+    assert!(c.contains(&String::from("wireguard.address")), "{c:?}");
+    // Peers.
+    let peer = |f: fn(&mut WgPeer)| issues(|c| f(&mut wg(c).peers[0]));
+    assert_eq!(peer(|p| p.name = "Phone".into()), ["wireguard.peer[0].name"]);
+    assert_eq!(peer(|p| p.preshared_key = Some("x".into())), ["wireguard.peer.phone.preshared_key"]);
+    assert!(peer(|p| p.preshared_key = Some(LAPTOP_KEY.into())).is_empty());
+    assert_eq!(peer(|p| p.public_key = WG_PUBLIC.parse().unwrap()), ["wireguard.peer.phone.public_key"]);
+    assert_eq!(peer(|p| p.public_key = WgKey([0; 32])), ["wireguard.peer.phone.public_key"]);
+    // Weak keys are refused also before the router has a key of its own.
+    let weak = issues(|c| {
+        let w = wg(c);
+        w.private_key = None;
+        w.peers[0].public_key = WgKey([0; 32]);
+    });
+    assert_eq!(weak, ["wireguard.peer.phone.public_key"]);
+    assert_eq!(peer(|p| p.allowed_ips.clear()), ["wireguard.peer.phone.allowed_ips"]);
+    assert_eq!(peer(|p| p.allowed_ips = vec!["10.99.0.1".parse().unwrap()]), ["wireguard.peer.phone.allowed_ips[0]"]);
+    assert_eq!(
+        peer(|p| p.allowed_ips = vec!["10.99.0.0/24".parse().unwrap()]),
+        ["wireguard.peer.phone.allowed_ips[0]"],
+        "holds the router's address"
+    );
+    assert_eq!(peer(|p| p.allowed_ips = vec!["10.99.0.5/24".parse().unwrap()]), ["wireguard.peer.phone.allowed_ips[0]"]);
+    assert_eq!(peer(|p| p.allowed_ips = vec!["0.0.0.0/0".parse().unwrap()]), ["wireguard.peer.phone.allowed_ips[0]"]);
+    let on_lan = issues(|c| {
+        let a = c.networks[0].ipv4.addr;
+        wg(c).peers[0].allowed_ips.push(a.to_string().parse().unwrap());
+    });
+    assert_eq!(on_lan, ["wireguard.peer.phone.allowed_ips[1]"]);
+    assert!(peer(|p| p.allowed_ips.push("172.16.5.0/24".parse().unwrap())).is_empty(), "another site's network");
+    assert_eq!(peer(|p| p.endpoint = Some("0.0.0.0:51820".parse().unwrap())), ["wireguard.peer.phone.endpoint"]);
+    assert_eq!(peer(|p| p.endpoint = Some("198.51.100.7:0".parse().unwrap())), ["wireguard.peer.phone.endpoint"]);
+    // Two peers: names, keys and prefixes apart.
+    let two = |f: fn(&mut WgPeer)| {
+        issues(|c| {
+            let w = wg(c);
+            let mut p = w.peers[0].clone();
+            p.name = "laptop".into();
+            p.public_key = LAPTOP_KEY.parse().unwrap();
+            p.allowed_ips = vec!["10.99.0.3".parse().unwrap()];
+            f(&mut p);
+            w.peers.push(p);
+        })
+    };
+    assert!(two(|_| {}).is_empty());
+    assert_eq!(two(|p| p.name = "phone".into()), ["wireguard.peer[1].name"]);
+    assert_eq!(two(|p| p.public_key = PHONE_KEY.parse().unwrap()), ["wireguard.peer.laptop.public_key"]);
+    assert_eq!(two(|p| p.allowed_ips = vec!["10.99.0.2/31".parse().unwrap()]), ["wireguard.peer.laptop.allowed_ips[0]"]);
+    // The port: not forwarded.
+    let c = issues(|c| {
+        wg(c);
+        c.firewall.forwards.push(Forward {
+            name: "game".into(),
+            enabled: true,
+            proto: Proto::Udp,
+            wan_port: PortRange { lo: 51000, hi: 52000 },
+            to: "192.168.1.20".parse().unwrap(),
+            src: None,
+            hairpin: false,
+        });
+    });
+    assert!(c.contains(&String::from("wireguard.listen_port")), "{c:?}");
+    // Limits.
+    assert_eq!(
+        issues(|c| {
+            let w = wg(c);
+            let p = w.peers[0].clone();
+            for i in 1..=crate::validate::MAX_WG_PEERS {
+                let mut q = p.clone();
+                q.name = alloc::format!("p{i}");
+                let mut k = [9u8; 32];
+                k[0] = i as u8;
+                q.public_key = WgKey(k);
+                q.allowed_ips = vec![alloc::format!("10.99.0.{}", 10 + i).parse().unwrap()];
+                w.peers.push(q);
+            }
+        }),
+        ["wireguard.peer"]
+    );
+}
+
+#[test]
+fn wg_cli_paths_and_secrets() {
+    let c = parse(WG_DOC).unwrap();
+    // Peers by name.
+    let c2 = c.with_assignment("wireguard.peer.phone.keepalive = 15").unwrap();
+    assert_eq!(c2.wireguard.as_ref().unwrap().peers[0].keepalive, 15);
+    let c3 = c
+        .with_assignment(&alloc::format!(
+            "wireguard.peer.laptop = {{ public_key = \"{}\", allowed_ips = [\"10.99.0.9\"] }}",
+            "AQECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+        ))
+        .unwrap();
+    let names: Vec<&str> = c3.wireguard.as_ref().unwrap().peers.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["phone", "office", "laptop"], "order kept, new last");
+    assert!(c3.validate().is_ok());
+    let c4 = c3.without("wireguard.peer.office").unwrap();
+    assert_eq!(c4.wireguard.as_ref().unwrap().peers.len(), 2);
+    let c5 = c.without("wireguard.peer.phone.preshared_key").unwrap();
+    assert!(c5.wireguard.as_ref().unwrap().peers[0].preshared_key.is_none());
+    assert_eq!(c.without("wireguard.mtu").unwrap(), c);
+    let c6 = c.without("wireguard.listen_port").unwrap();
+    assert_eq!(c6.wireguard.as_ref().unwrap().listen_port, 51820);
+    assert!(c.without("wireguard").unwrap().wireguard.is_none());
+    // A section from nothing.
+    let c7 = Config::default().with_assignment("wireguard.listen_port = 51821").unwrap();
+    assert_eq!(c7.wireguard.as_ref().unwrap().listen_port, 51821);
+    // Secrets are recognised in flat paths (the CLI's diff masks them).
+    for l in flat_lines(&c) {
+        let path = l.split(" = ").next().unwrap();
+        let secret = l.contains(WG_PRIVATE) || l.contains("preshared_key");
+        assert_eq!(is_secret_path(path), secret, "{l}");
+    }
+    for p in ["wan.pppoe.password", "mgmt.password_hash", "mgmt.password", "wireguard.private_key"] {
+        assert!(is_secret_path(p));
+    }
+    assert!(!is_secret_path("wireguard.peer.phone.public_key"));
+}

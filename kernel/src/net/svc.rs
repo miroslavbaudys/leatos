@@ -920,6 +920,12 @@ pub async fn run(
                     let mut cfg = cfg;
                     // A new password in clear is stored as a hash only.
                     crate::entropy::with(|p| cfg.hash_new_password(p));
+                    // A WireGuard section without a private key gets one.
+                    if crate::entropy::with(|p| cfg.generate_wireguard_key(p))
+                        && let Some(k) = cfg.wireguard_public_key()
+                    {
+                        println!("  cli             : new WireGuard key, public key {k}");
+                    }
                     let base = crate::config::base();
                     let reboot = cfg.needs_trial(&base) || cfg.needs_reboot(&base);
                     let op = StoreOp::Save {

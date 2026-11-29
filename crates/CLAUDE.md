@@ -205,6 +205,10 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     `config` fuzz target's round trip found the asymmetry).
   - Version 1 (`[lan]`) is refused with a hint (`Error::OldVersion`); record header version =
     `VERSION`.
+  - `[wireguard]` + `[[wireguard.peer]]` (M12, docs/config-v2.md): `WgKey` (canonical base64),
+    `private_key` / `preshared_key` secrets (`without_secrets`, `keep_secrets` by public key),
+    `generate_wireguard_key` (after `keep_secrets`, like `hash_new_password`),
+    `wireguard_public_key`; `is_secret_path` = what the CLI's diff masks.
   - `unsupported()` lists what the kernel does not implement yet (today: a network on several ports
-    (bridge), port names past the cap: other than lan0–lan2).
+    (bridge), port names past the cap: other than lan0–lan2, `[wireguard]`).
   - CLI paths by name: `network.guest.vlan`; `lan.` = the first network.

@@ -178,6 +178,64 @@ string_serde!(Cidr);
 string_serde!(Cidr6);
 string_serde!(Mac);
 
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// A 32-byte WireGuard key as `wg` writes it: 44 characters of standard
+/// base64 ending in one `=` (`yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=`).
+/// Public keys use this type; private and pre-shared keys are secrets kept
+/// as strings (an empty one means "generate" / "none") and decoded with
+/// [`WgKey::from_str`] by validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WgKey(pub [u8; 32]);
+
+impl fmt::Display for WgKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut out = [b'='; 44];
+        // 10 groups of 3 bytes, then 2 bytes + one `=`.
+        for (i, chunk) in self.0.chunks(3).enumerate() {
+            let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+            let n = u32::from(b[0]) << 16 | u32::from(b[1]) << 8 | u32::from(b[2]);
+            let chars = if chunk.len() == 3 { 4 } else { 3 };
+            for j in 0..chars {
+                out[4 * i + j] = B64[(n >> (18 - 6 * j) & 63) as usize];
+            }
+        }
+        f.write_str(core::str::from_utf8(&out).unwrap_or_default())
+    }
+}
+
+impl FromStr for WgKey {
+    type Err = &'static str;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        const BAD: &str = "expected a WireGuard key: 44 characters of base64 ending in '='";
+        let b = s.as_bytes();
+        if b.len() != 44 || b[43] != b'=' {
+            return Err(BAD);
+        }
+        let val = |c: u8| B64.iter().position(|&x| x == c).map(|v| v as u32).ok_or(BAD);
+        let mut out = [0u8; 32];
+        for i in 0..11 {
+            let q = &b[4 * i..4 * i + 4];
+            let last = i == 10;
+            let n = val(q[0])? << 18 | val(q[1])? << 12 | val(q[2])? << 6 | if last { 0 } else { val(q[3])? };
+            let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+            if last {
+                // Two bytes; the third character's low 2 bits must be zero
+                // (canonical encoding: one key, one spelling).
+                if n & 0xff != 0 {
+                    return Err(BAD);
+                }
+                out[30..].copy_from_slice(&bytes[..2]);
+            } else {
+                out[3 * i..3 * i + 3].copy_from_slice(&bytes);
+            }
+        }
+        Ok(WgKey(out))
+    }
+}
+
+string_serde!(WgKey);
+
 /// An address or subnet in a firewall rule: `10.10.0.20` (= /32) or
 /// `10.10.0.0/24`. Host bits must be zero (checked by validation).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

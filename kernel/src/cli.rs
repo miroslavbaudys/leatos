@@ -307,11 +307,10 @@ impl Cli {
                         println!("no changes");
                     }
                     for l in d {
-                        if let Some(k) = ["wan.pppoe.password", "mgmt.password_hash", "mgmt.password"]
-                            .iter()
-                            .find(|k| l[2..].starts_with(*k))
-                        {
-                            println!("{} {k} = (secret)", &l[..1]);
+                        // `+ path = value`: secrets' values stay off the console.
+                        let path = l[2..].split(" = ").next().unwrap_or("");
+                        if schema::is_secret_path(path) {
+                            println!("{} {path} = (secret)", &l[..1]);
                         } else {
                             println!("{l}");
                         }

@@ -31,9 +31,9 @@ mod names;
 mod types;
 mod validate;
 
-pub use edit::{diff_lines, flat_lines};
+pub use edit::{diff_lines, flat_lines, is_secret_path};
 pub use names::{HostName, LocalHost, NameVisibility};
-pub use types::{AnyNet, Cidr, Cidr6, Mac, Net, PortRange, Target};
+pub use types::{AnyNet, Cidr, Cidr6, Mac, Net, PortRange, Target, WgKey};
 pub use validate::Issue;
 pub use validate::{MAX_NETWORKS, MAX_VLAN_ID};
 
@@ -100,6 +100,9 @@ pub struct Config {
     pub dns: Dns,
     #[serde(skip_serializing_if = "Mdns::is_empty")]
     pub mdns: Mdns,
+    /// The router's WireGuard server (docs/wireguard.md §6); none = off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wireguard: Option<Wireguard>,
     /// Always written, `enabled` included: a kernel from before IPv6 was
     /// on by default reads a missing section as off (a rollback, the
     /// other slot).
@@ -130,6 +133,7 @@ impl Default for Config {
             routes: Vec::new(),
             dns: Dns::default(),
             mdns: Mdns::default(),
+            wireguard: None,
             ipv6: Ipv6::default(),
             shaping: Shaping::default(),
             ports: BTreeMap::new(),
@@ -1081,6 +1085,79 @@ impl Pppoe {
     }
 }
 
+// ---- WireGuard -------------------------------------------------------------
+
+/// `[wireguard]`: a WireGuard server on the router, link `wg0` with its own
+/// address and zone (docs/wireguard.md §2, §6). The WAN zone admits UDP
+/// `listen_port` while the section exists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Wireguard {
+    /// UDP port on the WAN (below the router's client ports, 60000).
+    pub listen_port: u16,
+    /// The router's private key (base64, a [`WgKey`]). A secret: never
+    /// shown, kept when a save leaves it out; missing or empty, a new one
+    /// is generated at save ([`Config::generate_wireguard_key`]), which
+    /// ends every session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub private_key: Option<String>,
+    /// The router's address on `wg0`, with the tunnel subnet.
+    pub address: Cidr,
+    /// The router's IPv6 address on `wg0`, with its prefix.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address6: Option<Cidr6>,
+    /// Firewall zone of the peers (`lan` by default: like a device at home).
+    pub zone: String,
+    /// Tunnel MTU (1280–1440); default: the WAN's MTU − 60.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mtu: Option<u16>,
+    #[serde(rename = "peer", skip_serializing_if = "Vec::is_empty")]
+    pub peers: Vec<WgPeer>,
+}
+
+impl Default for Wireguard {
+    fn default() -> Self {
+        Wireguard {
+            listen_port: 51820,
+            private_key: None,
+            address: Cidr::new(Ipv4Addr::new(10, 99, 0, 1), 24),
+            address6: None,
+            zone: ZONE_LAN.into(),
+            mtu: None,
+            peers: Vec::new(),
+        }
+    }
+}
+
+/// `[[wireguard.peer]]`: a phone, laptop or other site.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WgPeer {
+    pub name: String,
+    pub public_key: WgKey,
+    /// Optional extra symmetric key (base64). A secret like the private
+    /// key; an empty string removes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preshared_key: Option<String>,
+    /// What the peer may send from and is routed to: its address in the
+    /// tunnel subnet (`10.99.0.2`), and for another site its networks.
+    #[serde(default)]
+    pub allowed_ips: Vec<AnyNet>,
+    /// Where to reach it first (an IP address and port); only needed for the
+    /// router to start a handshake (site-to-site). Otherwise learned from
+    /// its packets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<core::net::SocketAddr>,
+    /// Persistent keepalive in seconds (0 = off): keeps a NAT in front of
+    /// the peer open.
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub keepalive: u16,
+}
+
+fn is_zero_u16(v: &u16) -> bool {
+    *v == 0
+}
+
 // ---- system ----------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1292,6 +1369,9 @@ impl Config {
         if self.wan.port != PORT_WAN {
             add("wan.port".into(), "a WAN port other than wan0");
         }
+        if self.wireguard.is_some() {
+            add("wireguard".into(), "WireGuard (docs/wireguard.md, M12)");
+        }
         out
     }
 
@@ -1407,7 +1487,39 @@ impl Config {
         c.wan.pppoe.password = None;
         c.mgmt.password_hash = None;
         c.mgmt.password = None;
+        if let Some(w) = c.wireguard.as_mut() {
+            w.private_key = None;
+            for p in &mut w.peers {
+                p.preshared_key = None;
+            }
+        }
         c
+    }
+
+    /// A missing or empty `wireguard.private_key` (a new section, or `""` to
+    /// replace the key) becomes a fresh key from `pool`, clamped as `wg
+    /// genkey` does. Call after [`Self::keep_secrets`]. Returns whether a
+    /// key was made (every session ends; peers need the new public key).
+    pub fn generate_wireguard_key(&mut self, pool: &mut auth::Pool) -> bool {
+        let Some(w) = self.wireguard.as_mut() else {
+            return false;
+        };
+        if w.private_key.as_deref().is_some_and(|k| !k.is_empty()) {
+            return false;
+        }
+        let mut k = [0u8; 32];
+        pool.fill(&mut k);
+        k[0] &= 248;
+        k[31] = (k[31] & 127) | 64;
+        w.private_key = Some(WgKey(k).to_string());
+        k.fill(0);
+        true
+    }
+
+    /// The router's WireGuard public key (from a valid private key).
+    pub fn wireguard_public_key(&self) -> Option<WgKey> {
+        let k: WgKey = self.wireguard.as_ref()?.private_key.as_deref()?.parse().ok()?;
+        Some(WgKey(proto_wg::noise::public_key(&k.0)))
     }
 
     /// A new password in clear (`mgmt.password`) becomes `password_hash`
@@ -1436,6 +1548,22 @@ impl Config {
         }
         if self.mgmt.password_hash.is_none() {
             self.mgmt.password_hash = current.mgmt.password_hash.clone();
+        }
+        if let (Some(w), Some(cur)) = (self.wireguard.as_mut(), current.wireguard.as_ref()) {
+            if w.private_key.is_none() {
+                w.private_key = cur.private_key.clone();
+            }
+            // By public key: a peer renamed keeps its pre-shared key, a new
+            // peer under an old name does not inherit it.
+            for p in &mut w.peers {
+                if p.preshared_key.is_none() {
+                    p.preshared_key = cur
+                        .peers
+                        .iter()
+                        .find(|c| c.public_key == p.public_key)
+                        .and_then(|c| c.preshared_key.clone());
+                }
+            }
         }
     }
 

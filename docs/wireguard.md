@@ -2,7 +2,8 @@
 
 Status (2026-11-29): step 1 done. `crates/proto-wg` (tests against boringtun, fuzz target
 `wg`); `wg_bench` on the apu4: 32.5 µs per 1420 B packet, 2.3 ms per responder handshake, go for
-the 90/18 line (§8). Next: step 2 (config). Roadmap row M12.
+the 90/18 line (§8). Step 2 (config) done in `crates/config` (docs/config-v2.md
+`[wireguard]`). Roadmap row M12.
 Written 2026-11-18; §1–§4, §8–§10 refreshed 2026-11-29 for M7 (IPv6), M11
 (cores, shards), M15 (own TCP), M17 (ports) and the WAN ingress stage.
 
@@ -277,6 +278,15 @@ allowed_ips = ["10.99.0.2/32"]
   or listen port drops all sessions.
 - `needs_trial`: no (the management path does not depend on it), unless
   `mgmt` is reached only over the tunnel; keep it simple: no trial.
+
+As built (2026-11-29, step 2; the reference is docs/config-v2.md `[wireguard]`):
+- `zone` defaults to `lan` (peers count as devices at home); a `vpn` zone is the user's choice.
+- `address6` (optional) for IPv6 inside the tunnel; `allowed_ips` take both families.
+- Pre-shared keys kept across a save by the peer's public key, not its name.
+- Also refused: weak (low-order) peer keys, the router's own key as a peer's, `/0` in
+  `allowed_ips`, a prefix holding the router's tunnel address.
+- `leatstore wg-key` makes a key pair for config files; `leatstore put` refuses a section
+  without a private key.
 
 ## 7. Web page, CLI, DNS
 - Page section "WireGuard": the router's public key and endpoint, the

@@ -414,6 +414,42 @@ input policy. Nothing is forwarded over IPv6 yet. `ula_prefix` must be a
 /48 in `fc00::/7`. Applied live. `[wan.ipv6]` (prefix delegation) comes
 with step 3.
 
+### `[wireguard]` (M12, docs/wireguard.md; schema only so far)
+```toml
+[wireguard]
+listen_port = 51820            # UDP on the WAN, 1–59999, not a forwarded port
+private_key = "…"              # secret; left out: generated at save
+address = "10.99.0.1/24"       # the router on wg0 and the tunnel subnet
+address6 = "fd00:99::1/64"     # optional
+zone = "lan"                   # default lan: peers count as devices at home
+# mtu = 1420                   # 1280–1440, default the WAN's MTU − 60
+
+[[wireguard.peer]]
+name = "phone"
+public_key = "…"               # base64, as `wg pubkey` writes it
+preshared_key = "…"            # secret, optional (`wg genpsk`)
+allowed_ips = ["10.99.0.2", "fd00:99::2"]
+# endpoint = "198.51.100.7:51820"  # only for the router to start (site-to-site)
+# keepalive = 25               # persistent keepalive, seconds
+```
+- **Secrets** like the PPPoE password: `private_key` and `preshared_key` are never shown by
+  the API or the CLI (`config diff` prints `(secret)`), and a save that leaves them out keeps the
+  stored ones (pre-shared keys by the peer's public key, so a renamed peer keeps its own and a
+  new key under an old name gets none). A missing or empty `private_key` gets a fresh key at save
+  (web and CLI; the log prints the public key), which ends every session; an empty
+  `preshared_key` removes it. `leatstore wg-key` prints a key pair for a config file, and
+  `leatstore put` refuses a section without `private_key`.
+- **Checks:** keys are 32 bytes of canonical base64; `address` is a host address (/8–/30)
+  apart from every network and the static WAN subnet; the zone exists and is not `wan`; at most
+  32 peers with unique names and public keys, not the router's own and not a weak (low-order)
+  key; each peer 1–16 `allowed_ips` without host bits, not `/0`, not holding the router's
+  addresses, apart from the networks unless inside the tunnel subnet, and apart from every other
+  peer's.
+- **CLI:** peers by name (`wireguard.peer.phone.keepalive = 25`, `config unset
+  wireguard.peer.phone`).
+- Until the kernel side lands (docs/wireguard.md §10 step 4) `unsupported()` refuses the section:
+  a save, a stored config and `leatstore put` with it are refused.
+
 ## 4. Validation (`crates/config`, one pass, paths for the UI)
 - Every key (`network.name`, `zone.name`, `rule.name`, `forward.name`) is
   unique. References (`network.zone`, `forward_to`, rule `from`/`to`)

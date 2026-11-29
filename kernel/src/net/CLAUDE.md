@@ -147,7 +147,9 @@ The web interface on :80.
   listening by cutting the oldest head-less connection of the source holding most
   (`mgmt_evict=0` off); request head within 5 s. `/api/status` `mgmt.throttle`.
 - **Passwords:** a saved clear `mgmt.password` is hashed first (`Config::hash_new_password`, salt
-  from `kernel/src/entropy.rs`) and ends all sessions.
+  from `kernel/src/entropy.rs`) and ends all sessions. A `[wireguard]` section without a private
+  key gets one the same way (`Config::generate_wireguard_key`, web and CLI saves; the log prints
+  the public key).
 - **API:**
   - `GET /api/status` (incl. `drop_reasons`, `mgmt.auth`, `routes`, per queue `delay`, `page` =
     FNV-1a of `mgmt.html`: an open tab reloads when it changes, or with unsaved edits shows a

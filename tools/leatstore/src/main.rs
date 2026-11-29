@@ -14,6 +14,7 @@
 //! leatstore corrupt <img> <area> [--slot A|B]
 //!                                       flip a payload byte (default: of the current record)
 //! leatstore hash <password>               a mgmt.password_hash value
+//! leatstore wg-key                        a new WireGuard private key and its public key
 //! leatstore install-image <raw> <out>     installer image of a raw disk image (docs/install.md)
 //! ```
 //!
@@ -245,6 +246,13 @@ fn put(path: &str, area: &str, file: &str, raw: bool, version: Option<u32>, tria
                 "{file}: mgmt.password is clear text: set it on the router (CLI or web), or give mgmt.password_hash"
             ));
         }
+        // The router would make one at its next save; a stored config must
+        // be complete.
+        if c.wireguard.as_ref().is_some_and(|w| w.private_key.as_deref().unwrap_or("").is_empty()) {
+            return Err(format!(
+                "{file}: wireguard.private_key is missing: give one (`leatstore wg-key`), or set up WireGuard on the router"
+            ));
+        }
         // The kernel refuses a stored config with settings it does not
         // implement yet: refuse it here already.
         let unsupported = c.unsupported();
@@ -331,19 +339,40 @@ fn corrupt(path: &str, area: &str, slot: Option<Slot>) -> Result<()> {
     Ok(())
 }
 
-/// `mgmt.password_hash` for a config file (salt from the OS).
-fn hash(password: &str) -> Result<()> {
-    if !(8..=128).contains(&password.chars().count()) {
-        return Err("the password must be 8–128 characters".into());
-    }
+/// A randomness pool seeded from the OS.
+fn os_pool() -> Result<auth::Pool> {
     let mut seed = [0u8; 32];
     std::io::Read::read_exact(
         &mut std::fs::File::open("/dev/urandom").map_err(|e| format!("/dev/urandom: {e}"))?,
         &mut seed,
     )
     .map_err(|e| format!("/dev/urandom: {e}"))?;
-    let mut pool = auth::Pool::new(&seed);
+    Ok(auth::Pool::new(&seed))
+}
+
+/// `mgmt.password_hash` for a config file (salt from the OS).
+fn hash(password: &str) -> Result<()> {
+    if !(8..=128).contains(&password.chars().count()) {
+        return Err("the password must be 8–128 characters".into());
+    }
+    let mut pool = os_pool()?;
     println!("{}", auth::hash_password(password, &mut pool, auth::ITERATIONS));
+    Ok(())
+}
+
+/// A WireGuard key pair for a config file, made the way the router makes
+/// one (`Config::generate_wireguard_key`): the private key for
+/// `wireguard.private_key` (keep it secret), the public key for the peers.
+fn wg_key() -> Result<()> {
+    let mut c = config::Config {
+        wireguard: Some(config::Wireguard::default()),
+        ..config::Config::default()
+    };
+    c.generate_wireguard_key(&mut os_pool()?);
+    let private = c.wireguard.as_ref().and_then(|w| w.private_key.clone()).unwrap_or_default();
+    let public = c.wireguard_public_key().ok_or("no key")?;
+    println!("private_key = \"{private}\"");
+    println!("# public key: {public}");
     Ok(())
 }
 
@@ -380,7 +409,7 @@ fn install_image(raw: &str, out: &str) -> Result<()> {
 fn usage() -> String {
     "usage: leatstore create <img> [--mib N] | format <img> [--force] | show <img> | id <img> | \
      put <img> <area> <file> [--raw] [--version N] [--trial] | get <img> <area> | \
-     corrupt <img> <area> [--slot A|B] | hash <password> | install-image <raw img> <out>"
+     corrupt <img> <area> [--slot A|B] | hash <password> | wg-key | install-image <raw img> <out>"
         .into()
 }
 
@@ -427,6 +456,7 @@ fn run(args: &[String]) -> Result<()> {
         ),
         ["get", img, area] => get(img, area),
         ["hash", password] => hash(password),
+        ["wg-key"] => wg_key(),
         ["install-image", raw, out] => install_image(raw, out),
         ["corrupt", img, area] => {
             let slot = match opt("--slot") {

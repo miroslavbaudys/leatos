@@ -34,6 +34,9 @@ pub const MAX_DNS_UPSTREAMS: usize = 4;
 pub const MAX_TLS_CA_LEN: usize = 16 * 1024;
 pub const MAX_TLS_CAS: usize = 8;
 pub const MAX_MDNS_RULES: usize = 32;
+/// `[[wireguard.peer]]` entries, and `allowed_ips` per peer.
+pub const MAX_WG_PEERS: usize = 32;
+pub const MAX_WG_ALLOWED_IPS: usize = 16;
 /// Most ports a network may be on (a bridge, later; not
 /// [`crate::MAX_PORTS`], the ports the kernel uses).
 pub const MAX_NETWORK_PORTS: usize = 8;
@@ -151,6 +154,7 @@ pub(crate) fn check(c: &Config) -> Result<(), Vec<Issue>> {
     routes(c, &mut x);
     dns(c, &mut x);
     mdns(c, &mut x);
+    wireguard(c, &mut x);
     ipv6(c, &mut x);
     let s = &c.shaping;
     for (name, rate) in [
@@ -822,6 +826,180 @@ fn special(c: &Cidr) -> Option<&'static str> {
 /// `a` is `b` or a part of it.
 fn inside(a: &Cidr, b: &Cidr) -> bool {
     a.prefix >= b.prefix && b.contains(a.network())
+}
+
+// ---- WireGuard -------------------------------------------------------------
+
+/// docs/wireguard.md §6: keys, the tunnel subnet apart from the networks
+/// and the WAN, peers' `allowed_ips` apart from each other, the networks
+/// and the router's own address, the port free on the WAN.
+fn wireguard(c: &Config, x: &mut Issues) {
+    use crate::{AnyNet, WgKey};
+    let Some(w) = &c.wireguard else { return };
+    const KEY: &str = "must be a WireGuard key: 44 characters of base64 ending in '='";
+    if w.listen_port == 0 || w.listen_port >= ROUTER_PORTS {
+        x.add("wireguard.listen_port", format!("must be 1–{}", ROUTER_PORTS - 1));
+    }
+    for (i, f) in c.firewall.forwards.iter().enumerate() {
+        if f.proto.overlaps(&Proto::Udp) && f.wan_port.contains(w.listen_port) {
+            let name = if f.name.is_empty() { format!("[{i}]") } else { format!(".{}", f.name) };
+            x.add("wireguard.listen_port", format!("is forwarded by firewall.forward{name}"));
+        }
+    }
+    let own: Option<WgKey> = match w.private_key.as_deref() {
+        None | Some("") => None,
+        Some(k) => match k.parse::<WgKey>() {
+            Ok(k) => Some(k),
+            Err(_) => {
+                x.add("wireguard.private_key", format!("{KEY} (leave it out to generate one)"));
+                None
+            }
+        },
+    };
+    let own_public = own.map(|k| WgKey(proto_wg::noise::public_key(&k.0)));
+    let a = w.address;
+    if !(8..=30).contains(&a.prefix) {
+        x.add("wireguard.address", "prefix length must be 8–30");
+    } else if !a.is_host(a.addr) {
+        x.add(
+            "wireguard.address",
+            format!("{} is the network or broadcast address of {}", a.addr, subnet(&a)),
+        );
+    }
+    if let Some(what) = special(&a) {
+        x.add("wireguard.address", format!("{} is {what}", subnet(&a)));
+    }
+    let mut taken: Vec<(String, Cidr)> = c.networks.iter().map(|n| (format!("network.{}", n.name), n.ipv4)).collect();
+    if let Some(st) = &c.wan.static_ip {
+        taken.push(("wan.static.ipv4".into(), st.ipv4));
+    }
+    let overlaps = |p: &Cidr, q: &Cidr| inside(p, q) || inside(q, p);
+    for (name, net) in &taken {
+        if overlaps(&a, net) {
+            x.add("wireguard.address", format!("{} overlaps {name} ({})", subnet(&a), subnet(net)));
+        }
+    }
+    if let Some(a6) = w.address6 {
+        let seg0 = a6.addr.segments()[0];
+        if !(48..=126).contains(&a6.prefix) {
+            x.add("wireguard.address6", "prefix length must be 48–126");
+        } else if a6.addr == a6.network() {
+            x.add("wireguard.address6", "must be the router's address, not the prefix (host bits set)");
+        }
+        if seg0 & 0xff00 == 0xff00 || seg0 & 0xffc0 == 0xfe80 || a6.addr.is_unspecified() || a6.addr.is_loopback() {
+            x.add("wireguard.address6", "must be a unicast address (a ULA such as fd…, or global)");
+        }
+    }
+    match c.zone(&w.zone) {
+        None => x.add("wireguard.zone", format!("there is no zone \"{}\"", w.zone)),
+        Some(_) if w.zone == ZONE_WAN => x.add("wireguard.zone", "the tunnel cannot be in the wan zone"),
+        Some(_) => {}
+    }
+    if let Some(m) = w.mtu
+        && !(1280..=1440).contains(&m)
+    {
+        x.add("wireguard.mtu", "must be 1280–1440 (leave it out for the WAN's MTU − 60)");
+    }
+    if w.peers.len() > MAX_WG_PEERS {
+        x.add("wireguard.peer", format!("at most {MAX_WG_PEERS} peers"));
+    }
+    let paths = entry_paths("wireguard.peer", w.peers.iter().map(|p| p.name.as_str()), 32);
+    check_names(x, &paths, w.peers.iter().map(|p| p.name.as_str()), 32, &[]);
+    let weak_probe = proto_wg::Identity::new([1; 32]);
+    // Every peer's prefixes so far: (peer path, prefix).
+    let mut claimed: Vec<(&str, AnyNet)> = Vec::new();
+    for (i, (peer, p)) in w.peers.iter().zip(&paths).enumerate() {
+        if let Some(j) = w.peers[..i].iter().position(|o| o.public_key == peer.public_key) {
+            x.add(format!("{p}.public_key"), format!("is also {}.public_key", paths[j]));
+        }
+        if Some(peer.public_key) == own_public {
+            x.add(format!("{p}.public_key"), "is the router's own public key");
+        }
+        // A low-order point gives an all-zero result with every clamped
+        // scalar, so any fixed key tells, with or without the router's.
+        if !proto_wg::Remote::new(&weak_probe, peer.public_key.0, None).usable() {
+            x.add(format!("{p}.public_key"), "is a weak key (a low-order point): no handshake possible");
+        }
+        if let Some(k) = peer.preshared_key.as_deref()
+            && !k.is_empty()
+            && k.parse::<WgKey>().is_err()
+        {
+            x.add(format!("{p}.preshared_key"), format!("{KEY} (`wg genpsk` makes one)"));
+        }
+        if peer.allowed_ips.is_empty() {
+            x.add(format!("{p}.allowed_ips"), "at least one address (its address in the tunnel subnet)");
+        }
+        if peer.allowed_ips.len() > MAX_WG_ALLOWED_IPS {
+            x.add(format!("{p}.allowed_ips"), format!("at most {MAX_WG_ALLOWED_IPS} entries"));
+        }
+        for (k, net) in peer.allowed_ips.iter().enumerate() {
+            let q = format!("{p}.allowed_ips[{k}]");
+            if !net.is_network() {
+                x.add(&q, format!("host bits set: did you mean {}?", net.network_text()));
+                continue;
+            }
+            match net {
+                AnyNet::V4(n) => {
+                    let n = n.0;
+                    if n.prefix == 0 {
+                        x.add(&q, "0.0.0.0/0 would route the whole internet to this peer");
+                        continue;
+                    }
+                    if let Some(what) = special(&n) {
+                        x.add(&q, format!("{} is {what}", subnet(&n)));
+                    }
+                    if n.contains(a.addr) {
+                        x.add(&q, format!("holds the router's own address {}", a.addr));
+                    } else if !inside(&n, &a) {
+                        for (name, t) in &taken {
+                            if overlaps(&n, t) {
+                                x.add(&q, format!("overlaps {name} ({})", subnet(t)));
+                            }
+                        }
+                    }
+                }
+                AnyNet::V6(n) => {
+                    if n.prefix == 0 {
+                        x.add(&q, "::/0 would route the whole internet to this peer");
+                        continue;
+                    }
+                    if let Some(a6) = w.address6 {
+                        let mask = |l: u8| if l == 0 { 0 } else { u128::MAX << (128 - u32::from(l.min(128))) };
+                        if u128::from(a6.addr) & mask(n.prefix) == u128::from(n.network()) {
+                            x.add(&q, format!("holds the router's own address {}", a6.addr));
+                        }
+                    }
+                }
+            }
+            for (other, prev) in &claimed {
+                if any_overlaps(net, prev) {
+                    x.add(&q, format!("overlaps {other} ({prev})"));
+                }
+            }
+        }
+        for net in &peer.allowed_ips {
+            claimed.push((p.as_str(), *net));
+        }
+        if let Some(e) = peer.endpoint
+            && (e.port() == 0 || e.ip().is_unspecified() || e.ip().is_multicast() || e.ip().is_loopback())
+        {
+            x.add(format!("{p}.endpoint"), "must be a unicast address with a port (198.51.100.7:51820)");
+        }
+    }
+}
+
+/// Two prefixes of the same family share addresses.
+fn any_overlaps(a: &crate::AnyNet, b: &crate::AnyNet) -> bool {
+    use crate::AnyNet;
+    match (a, b) {
+        (AnyNet::V4(p), AnyNet::V4(q)) => inside(&p.0, &q.0) || inside(&q.0, &p.0),
+        (AnyNet::V6(p), AnyNet::V6(q)) => {
+            let l = p.prefix.min(q.prefix);
+            let mask = if l == 0 { 0 } else { u128::MAX << (128 - u32::from(l)) };
+            u128::from(p.network()) & mask == u128::from(q.network()) & mask
+        }
+        _ => false,
+    }
 }
 
 // ---- DNS -------------------------------------------------------------------

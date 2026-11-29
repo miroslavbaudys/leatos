@@ -924,6 +924,12 @@ impl Mgmt {
                 cfg.keep_secrets(&config::base());
                 // A new password in clear is stored as a hash only.
                 self.password_changing = crate::entropy::with(|p| cfg.hash_new_password(p));
+                // A WireGuard section without a private key gets one.
+                if crate::entropy::with(|p| cfg.generate_wireguard_key(p))
+                    && let Some(k) = cfg.wireguard_public_key()
+                {
+                    println!("  wireguard       : new private key, public key {k}");
+                }
                 let flags = if cfg.needs_trial(&config::base()) {
                     config_store::FLAG_TRIAL
                 } else {

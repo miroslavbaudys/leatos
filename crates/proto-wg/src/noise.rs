@@ -88,6 +88,11 @@ impl Remote {
     pub fn public_key(&self) -> [u8; 32] {
         self.public
     }
+
+    /// A handshake is possible: the key is not a low-order point.
+    pub fn usable(&self) -> bool {
+        self.ss.is_some()
+    }
 }
 
 impl Drop for Remote {

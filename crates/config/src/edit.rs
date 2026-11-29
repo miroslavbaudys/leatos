@@ -3,7 +3,8 @@
 //!
 //! List entries with a name are addressed by it: the config is edited as
 //! a table in which `[[network]]`, `[[zone]]`, `[[firewall.rule]]` and
-//! `[[firewall.forward]]`, `[[firewall.redirect]]`, `[[route]]`, `[[mdns.reflect]]` are keyed by `name` (`network.guest.vlan = 20`,
+//! `[[firewall.forward]]`, `[[firewall.redirect]]`, `[[route]]`, `[[mdns.reflect]]`,
+//! `[[wireguard.peer]]` are keyed by `name` (`network.guest.vlan = 20`,
 //! `firewall.rule.ssh = { from = "wan", to = "router", … }`). The order
 //! of existing entries is kept; new ones go last. `lan.…` means the first
 //! network, `lan.domain` is `dns.domain`.
@@ -15,7 +16,7 @@ use alloc::vec::Vec;
 use toml::{Table, Value};
 
 /// Lists keyed by `name`, as paths.
-const KEYED: [&[&str]; 7] = [
+const KEYED: [&[&str]; 8] = [
     &["network"],
     &["route"],
     &["zone"],
@@ -23,6 +24,7 @@ const KEYED: [&[&str]; 7] = [
     &["firewall", "forward"],
     &["firewall", "redirect"],
     &["mdns", "reflect"],
+    &["wireguard", "peer"],
 ];
 
 fn syntax(e: impl ToString) -> Error {
@@ -72,6 +74,11 @@ fn from_table(mut t: Table, order: &Config) -> Result<Config, Error> {
             ["firewall", "rule"] => order.firewall.rules.iter().map(|r| r.name.clone()).collect(),
             ["mdns", "reflect"] => order.mdns.reflect.iter().map(|r| r.name.clone()).collect(),
             ["firewall", "redirect"] => order.firewall.redirects.iter().map(|r| r.name.clone()).collect(),
+            ["wireguard", "peer"] => order
+                .wireguard
+                .iter()
+                .flat_map(|w| w.peers.iter().map(|p| p.name.clone()))
+                .collect(),
             _ => order.firewall.forwards.iter().map(|f| f.name.clone()).collect(),
         }
     };
@@ -299,7 +306,30 @@ fn optional_known(path: &str) -> bool {
             | "wan.pppoe.mtu"
             | "wan.pppoe.lcp_echo_interval"
             | "wan.pppoe.lcp_echo_failure"
+            | "wireguard"
+            | "wireguard.listen_port"
+            | "wireguard.private_key"
+            | "wireguard.address"
+            | "wireguard.address6"
+            | "wireguard.zone"
+            | "wireguard.mtu"
+            | "wireguard.peer"
+            | "wireguard.peer.*.preshared_key"
+            | "wireguard.peer.*.allowed_ips"
+            | "wireguard.peer.*.endpoint"
+            | "wireguard.peer.*.keepalive"
     )
+}
+
+/// A setting that holds a secret (`wan.pppoe.password`,
+/// `wireguard.peer.phone.preshared_key`): its value stays off the console.
+pub fn is_secret_path(path: &str) -> bool {
+    matches!(
+        path,
+        "wan.pppoe.password" | "mgmt.password_hash" | "mgmt.password" | "wireguard.private_key"
+    ) || path
+        .strip_prefix("wireguard.peer.")
+        .is_some_and(|rest| rest.ends_with(".preshared_key"))
 }
 
 /// One `path = value` line per setting, list entries by name:
