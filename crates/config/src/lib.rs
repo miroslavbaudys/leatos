@@ -1369,9 +1369,6 @@ impl Config {
         if self.wan.port != PORT_WAN {
             add("wan.port".into(), "a WAN port other than wan0");
         }
-        if self.wireguard.is_some() {
-            add("wireguard".into(), "WireGuard (docs/wireguard.md, M12)");
-        }
         out
     }
 

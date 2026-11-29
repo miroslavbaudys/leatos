@@ -2,8 +2,10 @@
 # Download the Alpine Linux aarch64 netboot kernel + initramfs and the
 # busybox-extras package (udhcpd, httpd, dnsd) used by the lab VMs, plus
 # the ISP VM's PPPoE server (rp-pppoe's pppoe-server, pppd and their
-# libraries: scripts/lab-test.sh LAB_PPPOE=1) and DNS-over-TLS server
-# (stunnel in front of dnsmasq: LAB_DOT=1), into lab/cache/
+# libraries: scripts/lab-test.sh LAB_PPPOE=1), DNS-over-TLS server
+# (stunnel in front of dnsmasq: LAB_DOT=1) and WireGuard's `wg` tool
+# (the ISP as a peer, with the kernel's wireguard module from the modloop:
+# LAB_WG=1), into lab/cache/
 # (gitignored), and verify pinned SHA-256s.
 #   Usage: fetch-alpine.sh [modloop] [kea]   (prints the directory)
 # `modloop` also fetches modloop-virt, the squashfs with all of the
@@ -30,6 +32,9 @@ PPPOE_APKS="rp-pppoe-3.15-r0.apk ppp-daemon-2.5.3-r0.apk libpcap-1.10.7-r0.apk l
 # stunnel (community; needs musl, libssl3, libcrypto3) terminates TLS in
 # front of dnsmasq (main; needs musl), which answers DNS over TCP.
 DOT_APKS="stunnel-5.82-r0.apk dnsmasq-2.92_p2-r0.apk"
+# WireGuard's configuration tool (needs musl only); the tunnel itself is the
+# virt kernel's wireguard module (modloop).
+WG_APKS="wireguard-tools-wg-1.0.20260223-r0.apk"
 KEA_APKS="kea-common-3.0.3-r0.apk kea-dhcp6-3.0.3-r0.apk log4cplus-2.1.2-r0.apk libstdc++-15.2.0-r5.apk libgcc-15.2.0-r5.apk"
 COMMUNITY_PKGS="https://dl-cdn.alpinelinux.org/alpine/$ALPINE_BRANCH/community/aarch64"
 DIR="lab/cache/alpine-${ALPINE_BRANCH#v}"
@@ -52,10 +57,11 @@ sha_for() {
     log4cplus-2.1.2-r0.apk) echo 392a7e85c2eae4aaa3f3e4f37521016f52bcc802b29ca009f0e45370a06beddd ;;
     libstdc++-15.2.0-r5.apk) echo 2302e766d4e4926038ec166ecb85837ee884576115236ddb565e3a5fca4a11d7 ;;
     libgcc-15.2.0-r5.apk) echo 369aaa6e9d099a737bad6dd3e6c2fe7bb1547ca26d22b94ee0411228f709b403 ;;
+    wireguard-tools-wg-1.0.20260223-r0.apk) echo 86c64a73399155847f410eecc1834e3b06ba9f8e01ecbf44e895409dfb773959 ;;
   esac
 }
 
-FILES="vmlinuz-virt initramfs-virt $EXTRAS_APK $PPPOE_APKS $DOT_APKS"
+FILES="vmlinuz-virt initramfs-virt $EXTRAS_APK $PPPOE_APKS $DOT_APKS $WG_APKS"
 for a in "$@"; do
   case "$a" in
     modloop) FILES="$FILES modloop-virt" ;;

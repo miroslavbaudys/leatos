@@ -423,6 +423,7 @@ fn meta_from(class: &Classification, ingress: IfIndex, len: usize, now: u64) -> 
         wire_len: len as u32,
         is_pure_ack: class.is_pure_ack,
         ingress_if: ingress,
+        wg_peer: 0,
     }
 }
 
@@ -442,6 +443,9 @@ struct Batch<'a> {
     /// WAN frames that used the downlink without entering the ingress
     /// queue: (bytes, frames).
     charge: (usize, usize),
+    /// The current frame came decrypted out of the tunnel: what its outer
+    /// frame was longer (charged to the download, `net::wg`).
+    extra: u32,
 }
 
 impl Batch<'_> {
@@ -550,6 +554,11 @@ impl Datapath {
             f.set_default_route(gateway.filter(|_| addr.is_some()).map(|gw| (WAN, gw)));
         }
         *self.addrs[WAN as usize].lock() = addr;
+        // For WireGuard's outer headers and their next hop.
+        let w = &self.sh.wg;
+        w.wan_addr.store(addr.map_or(0, |(a, _)| u32::from(a)), Ordering::Relaxed);
+        w.wan_prefix.store(addr.map_or(0, |(_, l)| u32::from(l)), Ordering::Relaxed);
+        w.wan_gw.store(gateway.map_or(0, u32::from), Ordering::Relaxed);
         self.publish_routes();
     }
 
@@ -599,6 +608,20 @@ impl Datapath {
                 *self.neigh6[i].lock() = neigh6_table();
             }
         }
+        // The tunnel's link (`[wireguard]`): address, zone, MTU.
+        let t = self.sh.tunnel;
+        let ta = n.tunnel.map(|x| x.addr);
+        for s in &self.shards {
+            let mut f = s.lock();
+            f.set_addr(t as IfIndex, ta);
+            f.set_zone(t as IfIndex, n.tunnel.map_or(1, |x| x.zone));
+            f.set_gua6(t as IfIndex, n.tunnel.and_then(|x| x.addr6));
+            if let Some(x) = n.tunnel {
+                f.set_mtu(t as IfIndex, x.mtu);
+            }
+        }
+        *self.addrs[t].lock() = ta;
+        self.sh.links[t].set_tunnel_active(n.tunnel.is_some());
         let mut revoked = 0;
         let ipv6 = crate::config::ipv6();
         // The WAN's IPv6 (development: `wan6_ip=`, `wan6_gw=`).
@@ -634,7 +657,9 @@ impl Datapath {
         }
         *self.topo.lock() = alloc::sync::Arc::new(Topo {
             port_links,
-            internal: n.nets.iter().map(|x| x.addr).collect(),
+            // The tunnel's subnet is inside too: a flow between it and a
+            // network keys the same shard both ways (`fwd::shard_of`).
+            internal: n.nets.iter().map(|x| x.addr).chain(n.tunnel.map(|t| t.addr)).collect(),
             routed: n
                 .routes
                 .iter()
@@ -934,6 +959,7 @@ impl Datapath {
             local: false,
             ingress: port_ix == WAN_PORT && self.sh.ingress.lock().rate().is_some(),
             charge: (0, 0),
+            extra: 0,
         };
         let topo = self.topo.lock().clone();
         let hints = ShardHints {
@@ -948,12 +974,13 @@ impl Datapath {
         let mut released: Vec<PacketBuf> = Vec::new();
         let mut released_key = None;
         for mut pkt in batch.drain(..) {
-            let Some((ifx, want_vid)) = self.link_of(&topo, port_ix, pkt.data()) else {
+            let Some((mut ifx, want_vid)) = self.link_of(&topo, port_ix, pkt.data()) else {
                 VLAN_DROPS.fetch_add(1, Ordering::Relaxed);
                 b.bypass(pkt.len());
                 continue;
             };
-            let role = if ifx == WAN { Role::Wan } else { Role::Lan };
+            let mut role = if ifx == WAN { Role::Wan } else { Role::Lan };
+            b.extra = 0;
             match wire::vlan_rx(pkt.data(), want_vid) {
                 wire::VlanRx::Accept { strip: false } => {}
                 wire::VlanRx::Accept { strip: true } => pkt.pop_vlan(),
@@ -997,6 +1024,24 @@ impl Datapath {
             }
             if self.sh.links[ifx as usize].ip_only() && self.link_layer(ifx, pkt.data(), b.touched) {
                 continue;
+            }
+            // WireGuard to the listen port: out of the normal path; what it
+            // decrypts continues as RX on the tunnel's link (`net::wg`).
+            if ifx == WAN && self.sh.wg.on() {
+                let outer = pkt.len();
+                match crate::net::wg::rx(&self.sh.wg, pkt, now_ns()) {
+                    crate::net::wg::Rx::Pass(p) => pkt = p,
+                    crate::net::wg::Rx::Done => {
+                        b.bypass(outer);
+                        continue;
+                    }
+                    crate::net::wg::Rx::Inner { pkt: p, extra } => {
+                        pkt = p;
+                        ifx = self.sh.tunnel as IfIndex;
+                        role = Role::Lan;
+                        b.extra = extra;
+                    }
+                }
             }
             let len = pkt.len();
             let kind = if self.fragments && port_ix < self.frags.len() {
@@ -1091,7 +1136,7 @@ impl Datapath {
     /// stack, out through the neighbor table into the qdisc, or dropped.
     fn deliver(&self, verdict: Verdict, mut pkt: PacketBuf, ifx: IfIndex, port_ix: usize, now: u64, b: &mut Batch) {
         if !matches!(verdict, Verdict::Forward { .. } | Verdict::Forward6 { .. }) {
-            b.bypass(pkt.len());
+            b.bypass(pkt.len() + b.extra as usize);
         }
         match verdict {
             Verdict::Local => {
@@ -1182,6 +1227,8 @@ impl Datapath {
         let t = now_ns();
         pkt.meta = meta_from(class, ifx, pkt.len(), t);
         if b.ingress {
+            // Out of the tunnel: the download carried the outer frame.
+            pkt.meta.wire_len += b.extra;
             pkt.meta.egress_if = egress;
             pkt.meta.next_hop = u128::from(u32::from(next_hop));
             // An overflow drop is charged by the shaper itself.
@@ -1208,6 +1255,8 @@ impl Datapath {
         let t = now_ns();
         pkt.meta = meta_from(class, ifx, pkt.len(), t);
         if b.ingress {
+            // Out of the tunnel: the download carried the outer frame.
+            pkt.meta.wire_len += b.extra;
             pkt.meta.egress_if = egress;
             pkt.meta.next_hop = u128::from(next_hop);
             if self.sh.ingress.lock().enqueue(pkt, t).is_err() {
@@ -1218,12 +1267,54 @@ impl Datapath {
         self.to_next_hop6(egress, next_hop, pkt, now, b.touched);
     }
 
+    /// A packet for the tunnel (Ethernet header + IP): its peer (`slot`, or
+    /// by cryptokey routing on the inner destination), then into the WAN
+    /// qdisc in plaintext through the WAN's next hop, marked for
+    /// [`crate::net::wg::seal`] (docs/wireguard.md §2, §3). The shaper
+    /// charges the outer length.
+    fn to_tunnel(&self, slot: Option<u8>, mut pkt: PacketBuf, now: u64, touched: &mut Touched) -> Hop {
+        use crate::net::wg;
+        let w = &self.sh.wg;
+        let peer = match slot {
+            Some(s) => w
+                .peers
+                .get(usize::from(s))
+                .filter(|p| p.active.load(Ordering::Relaxed))
+                .and_then(|p| p.endpoint())
+                .map(|e| (s, e)),
+            None => wg::tx_peer(w, pkt.data()),
+        };
+        let Some(hop) = peer.and_then(|(_, (ep, _))| wg::outer_hop(w, ep)) else {
+            tunnel_drop();
+            return Hop::default();
+        };
+        let slot = peer.map_or(0, |p| p.0);
+        pkt.meta.wg_peer = slot + 1;
+        pkt.meta.wire_len = (pkt.len() as u32).saturating_sub(wire::ETH_HDR as u32) + wg::OVERHEAD + wire::ETH_HDR as u32;
+        self.to_next_hop(WAN, hop, pkt, now, touched)
+    }
+
+    /// A packet of the router's own for the tunnel (`net::local`, keepalives
+    /// from `net::wg` with their peer's `slot`): [`Self::to_tunnel`] from the
+    /// services task, waking the WAN's TX.
+    pub fn send_tunnel(&self, slot: Option<u8>, mut pkt: PacketBuf) -> bool {
+        let mut touched: Touched = [false; MAX_PORTS];
+        pkt.meta.enqueue_ts = now_ns();
+        let before = TUNNEL_DROPS.load(Ordering::Relaxed);
+        self.to_tunnel(slot, pkt, now_ms(), &mut touched);
+        for (i, t) in touched.iter().enumerate() {
+            if *t && let Some(k) = self.sh.tx_kick.get(i) {
+                k.signal();
+            }
+        }
+        TUNNEL_DROPS.load(Ordering::Relaxed) == before
+    }
+
     /// [`Self::to_next_hop`] for IPv6: neighbor discovery. Not over PPPoE
     /// yet (IPv6CP: docs/ipv6.md step 4).
     fn to_next_hop6(&self, egress: IfIndex, next_hop: Ipv6Addr, pkt: PacketBuf, now: u64, touched: &mut Touched) -> Hop {
         let Some(port) = self.sh.links[egress as usize].port() else {
-            tunnel_drop();
-            return Hop::default();
+            return self.to_tunnel(None, pkt, now, touched);
         };
         let out = &self.sh.ports[port];
         if out.is_pppoe() {
@@ -1299,8 +1390,7 @@ impl Datapath {
     /// the egress qdisc.
     fn to_next_hop(&self, egress: IfIndex, next_hop: Ipv4Addr, pkt: PacketBuf, now: u64, touched: &mut Touched) -> Hop {
         let Some(port) = self.sh.links[egress as usize].port() else {
-            tunnel_drop();
-            return Hop::default();
+            return self.to_tunnel(None, pkt, now, touched);
         };
         let out = &self.sh.ports[port];
         if out.is_pppoe() {
@@ -1563,14 +1653,16 @@ impl Datapath {
 
 /// Move packets from a port's qdisc to its NIC while the NIC has room and
 /// the shaper allows (the port's TX task, with the NIC locked).
-pub fn flush_port(port: &PortShared, dev: &mut Nic) -> FlushResult {
-    let r = flush_port_batch(port, dev);
+/// `wg`: on the WAN port, WireGuard's state: tunnel packets are encrypted
+/// as they leave the qdisc (`net::wg::seal`).
+pub fn flush_port(port: &PortShared, dev: &mut Nic, wg: Option<&shared::WgShared>) -> FlushResult {
+    let r = flush_port_batch(port, dev, wg);
     dev.kick_tx();
     r
 }
 
 /// [`flush_port`] without the final doorbell.
-fn flush_port_batch(port: &PortShared, dev: &mut Nic) -> FlushResult {
+fn flush_port_batch(port: &PortShared, dev: &mut Nic, wg: Option<&shared::WgShared>) -> FlushResult {
     let now = now_ns();
     let mut r = FlushResult::default();
     dev.reap_tx();
@@ -1582,6 +1674,10 @@ fn flush_port_batch(port: &PortShared, dev: &mut Nic) -> FlushResult {
         while dev.can_transmit() {
             match qdisc.dequeue(now) {
                 Dequeue::Packet(mut p) => {
+                    if p.meta.wg_peer != 0 && !wg.is_some_and(|w| crate::net::wg::seal(w, &mut p, now)) {
+                        tunnel_drop();
+                        continue;
+                    }
                     if pppoe && !pppoe_tx(&mut p, session, port.mac) {
                         PPPOE_DROPS.fetch_add(1, Ordering::Relaxed);
                         continue;

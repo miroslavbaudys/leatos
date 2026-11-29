@@ -35,7 +35,8 @@ The only coupling between the datapath and the services:
   switched on/retagged/readdressed live (`assign_slots`, `Networks` → `Datapath::apply`), then
   the **tunnel** (`Shared::tunnel`, last; `LinkKind::Tunnel`, WireGuard's `wg0`,
   docs/wireguard.md §2): no port (`LinkShared::port()` is `None`: every caller decides), no link
-  layer, inactive until M12 step 4; what is sent to it is dropped (`TUNNEL_DROPS`). Forwarder
+  layer, active with `[wireguard]` (`Networks::tunnel`); without a peer or key what is sent to it
+  is dropped (`TUNNEL_DROPS`, `WgShared` counters). Forwarder
   interfaces, ARP tables and the router stack's `HostIf`s are per link; a VLAN network's tag is
   pushed when a frame is queued on the port.
 - `Control` messages (WAN lease, zone `Policy`, reboot/exec), `dp_kick`/`svc_kick` events.
@@ -85,6 +86,15 @@ counters `/api/status` `local.tcp`. `svc` sleeps until the earliest `Tcp::next_d
   `net::wan6`) and RS seen (`LinkShared::rs_seen`, the network's advertiser answers).
 - Per-queue `Delay`: time waited summed, pings apart (`/api/status` per queue `delay`, the lab's
   latency-under-load check).
+
+## WireGuard: `wg.rs` (docs/wireguard.md §10 "As built")
+
+- Datapath: `rx` (the WAN RX intercept before the forwarder: transport decrypted into RX on the
+  tunnel's link, handshakes to `WgShared::hs_rx`), `tx_peer` / `outer_hop` (`Datapath::to_tunnel`
+  marks `PacketMeta::wg_peer` and resolves the WAN's next hop), `seal` (in `flush_port`, before
+  PPPoE encap). State in `shared::WgShared` (peer slots: keyring, endpoint, event flags).
+- `Wg` in `svc`: config (`config::wireguard`; any change restarts the sessions), mac1 / cookies,
+  handshakes, timers, keepalives (`Datapath::send_tunnel`), `/api/status` `wg` (`wg::status`).
 
 ## Services task: `svc.rs`
 

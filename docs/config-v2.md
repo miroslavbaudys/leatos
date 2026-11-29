@@ -414,7 +414,7 @@ input policy. Nothing is forwarded over IPv6 yet. `ula_prefix` must be a
 /48 in `fc00::/7`. Applied live. `[wan.ipv6]` (prefix delegation) comes
 with step 3.
 
-### `[wireguard]` (M12, docs/wireguard.md; schema only so far)
+### `[wireguard]` (M12, docs/wireguard.md)
 ```toml
 [wireguard]
 listen_port = 51820            # UDP on the WAN, 1–59999, not a forwarded port
@@ -447,8 +447,7 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
   peer's.
 - **CLI:** peers by name (`wireguard.peer.phone.keepalive = 25`, `config unset
   wireguard.peer.phone`).
-- Until the kernel side lands (docs/wireguard.md §10 step 4) `unsupported()` refuses the section:
-  a save, a stored config and `leatstore put` with it are refused.
+- The kernel runs it (docs/wireguard.md §10 step 4): a changed section restarts every session.
 
 ## 4. Validation (`crates/config`, one pass, paths for the UI)
 - Every key (`network.name`, `zone.name`, `rule.name`, `forward.name`) is

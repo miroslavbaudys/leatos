@@ -410,9 +410,8 @@ pub fn send_frame(sh: &Shared, ifx: IfIndex, mut pkt: PacketBuf) -> bool {
     let Some(dp) = crate::net::stack::datapath() else { return false };
     let Some(link) = sh.links.get(ifx as usize) else { return false };
     let Some(port) = link.port() else {
-        // The tunnel (M12 step 4).
-        crate::net::datapath::TUNNEL_DROPS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        return false;
+        // The tunnel: encrypted for its peer on the way out (`net::wg`).
+        return dp.send_tunnel(None, pkt);
     };
     if sh.ports[port].is_pppoe() {
         // No link layer: into the qdisc as the router stack's own

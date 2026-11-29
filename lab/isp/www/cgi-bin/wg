@@ -1,0 +1,35 @@
+#!/usr/bin/busybox sh
+# WireGuard peer (scripts/lab-test.sh LAB_WG=1; the ISP's wg0 from /init):
+#   ?up        the router (the caller: its WAN address after NAT) becomes
+#              the peer at port 51820, allowed IPs its tunnel subnet and LAN
+#   ?ping=A    ping A through the tunnel: REPLY or SILENT
+#   ?fetch=U   http://U through the tunnel (the body, or the error)
+#   ?show      `wg show wg0 dump` (handshake time, bytes)
+bb=/usr/bin/busybox
+addr=${REMOTE_ADDR#\[}; addr=${addr%\]}; addr=${addr#::ffff:}
+echo "Content-Type: text/plain"
+echo
+# The LAN through the tunnel (cgi-bin/probe routes it via the router's WAN
+# address for the firewall check, which runs before).
+$bb ip route replace 192.168.1.0/24 dev wg0
+case "$QUERY_STRING" in
+  up)
+    if /usr/bin/wg set wg0 peer "$($bb cat /etc/wg/router.pub)" endpoint "$addr:51820" \
+         allowed-ips 10.99.0.0/24,192.168.1.0/24; then
+      echo "up=$addr"
+    else
+      echo "up=FAILED"
+    fi
+    ;;
+  ping=*)
+    t=${QUERY_STRING#ping=}
+    if $bb ping -c 3 -W 2 "$t" >/tmp/wg-ping 2>&1; then echo "ping=REPLY"; else echo "ping=SILENT"; fi
+    $bb tr '\n' ' ' </tmp/wg-ping; echo
+    ;;
+  fetch=*)
+    out=$($bb wget -q -T 5 -O - "http://${QUERY_STRING#fetch=}" 2>&1)
+    echo "fetch=$out"
+    ;;
+  show) /usr/bin/wg show wg0 dump; $bb ip route; $bb ip addr show wg0 ;;
+  *) echo "usage: up | ping=ADDR | fetch=HOST:PORT/PATH | show" ;;
+esac

@@ -2235,8 +2235,8 @@ fn wg_document_parses_and_round_trips() {
     assert_eq!(parse(&c.to_toml()).unwrap(), c);
     assert_eq!(parse_json(&c.to_json()).unwrap(), c);
     assert_eq!(c.wireguard_public_key().unwrap().to_string(), WG_PUBLIC);
-    // Until the kernel side lands (M12 step 4).
-    assert_eq!(c.unsupported().iter().map(|i| i.path.as_str()).collect::<Vec<_>>(), ["wireguard"]);
+    // The kernel implements it (M12 step 4).
+    assert!(c.unsupported().is_empty());
     // No section: off, not written.
     assert!(Config::default().wireguard.is_none());
     assert!(!Config::default().to_toml().contains("wireguard"));

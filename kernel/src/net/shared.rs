@@ -338,6 +338,12 @@ impl LinkShared {
         self.active.load(Ordering::Relaxed)
     }
 
+    /// The datapath switches the tunnel's link on or off.
+    pub fn set_tunnel_active(&self, on: bool) {
+        debug_assert_eq!(self.kind, LinkKind::Tunnel);
+        self.active.store(on, Ordering::Relaxed);
+    }
+
     /// The datapath (re)configures a network slot.
     pub fn set(&self, active: bool, port: usize, vid: u16) {
         debug_assert_eq!(self.kind, LinkKind::Port, "a network slot");
@@ -379,6 +385,17 @@ pub struct Networks {
     pub routes: Vec<(Ipv4Addr, u8, Ipv4Addr)>,
     /// IPv6 `[[route]]`s (`config::static_routes6`).
     pub routes6: Vec<(Ipv6Addr, u8, Ipv6Addr)>,
+    /// The tunnel's link (`[wireguard]`), `None` = off.
+    pub tunnel: Option<TunnelSlot>,
+}
+
+/// The tunnel's link as the datapath applies it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TunnelSlot {
+    pub addr: (Ipv4Addr, u8),
+    pub addr6: Option<(Ipv6Addr, u8)>,
+    pub zone: u8,
+    pub mtu: u16,
 }
 
 /// Which network each slot holds (`slots[i]` = link `1 + i`), keeping a
@@ -458,6 +475,139 @@ pub struct Shared {
     /// task receiving on the WAN (`dp_down`); svc only reconfigures and
     /// reads it. A shaper without a rate = no ingress stage.
     pub ingress: Mutex<PortQdisc>,
+    /// WireGuard (docs/wireguard.md): the tunnel's peers and keys.
+    pub wg: WgShared,
+}
+
+/// Peer slots: `[[wireguard.peer]]` at most (config `MAX_WG_PEERS`).
+pub const WG_PEERS: usize = 32;
+/// Handshake messages waiting for the services task (more are dropped:
+/// a flood must not grow memory, and under load the cookie mechanism
+/// answers the rest).
+pub const WG_HS_MAX: usize = 32;
+
+/// WireGuard's state between the tasks (docs/wireguard.md §4): the
+/// services task (handshakes, timers) installs keys and peers; the WAN RX
+/// task decrypts, the WAN TX side encrypts. A peer's keyring has its own
+/// lock, taken once per packet; everything else is atomics.
+pub struct WgShared {
+    /// UDP port on the WAN; 0 = no `[wireguard]` (nothing is taken out of
+    /// the normal path).
+    pub listen_port: AtomicU16,
+    /// The tunnel's MTU (largest inner packet).
+    pub mtu: AtomicU16,
+    /// The WAN's IPv4 address, prefix and gateway (0 = none), for the
+    /// outer headers and their next hop (`Datapath::set_wan`).
+    pub wan_addr: AtomicU32,
+    pub wan_prefix: AtomicU32,
+    pub wan_gw: AtomicU32,
+    pub peers: Vec<WgPeerSlot>,
+    /// Cryptokey routing: inner address → peer slot.
+    pub allowed: Mutex<proto_wg::allowed_ips::AllowedIps<u8>>,
+    /// Handshake messages (whole frames from the WAN) for the services.
+    pub hs_rx: Mutex<VecDeque<PacketBuf>>,
+    /// Counters (`/api/status` `wg`).
+    pub rx_bad: AtomicU64,
+    pub rx_src: AtomicU64,
+    pub rx_replay: AtomicU64,
+    pub rx_decrypt: AtomicU64,
+    pub rx_unknown: AtomicU64,
+    pub hs_dropped: AtomicU64,
+    pub tx_no_peer: AtomicU64,
+    pub tx_no_key: AtomicU64,
+    pub tx_no_endpoint: AtomicU64,
+    /// Wakes the services task (`Shared::svc_kick`).
+    pub kick: &'static IrqEvent,
+}
+
+/// One peer's datapath half.
+pub struct WgPeerSlot {
+    pub active: AtomicBool,
+    pub ring: Mutex<proto_wg::Keyring>,
+    /// Outer address and port, `ip << 16 | port` (0 = unknown): set by
+    /// the handshake and by authenticated packets from a new source
+    /// (roaming).
+    pub endpoint: AtomicU64,
+    /// Events for the peer's timers (the services task takes them).
+    pub rx_data: AtomicBool,
+    pub rx_any: AtomicBool,
+    pub tx_data: AtomicBool,
+    pub tx_any: AtomicBool,
+    /// The responder's new session got its first packet.
+    pub confirmed: AtomicBool,
+    /// A key is old or missing: start a handshake.
+    pub want_handshake: AtomicBool,
+    pub rx_bytes: AtomicU64,
+    pub tx_bytes: AtomicU64,
+}
+
+impl WgPeerSlot {
+    fn new() -> Self {
+        WgPeerSlot {
+            active: AtomicBool::new(false),
+            ring: Mutex::new(proto_wg::Keyring::default()),
+            endpoint: AtomicU64::new(0),
+            rx_data: AtomicBool::new(false),
+            rx_any: AtomicBool::new(false),
+            tx_data: AtomicBool::new(false),
+            tx_any: AtomicBool::new(false),
+            confirmed: AtomicBool::new(false),
+            want_handshake: AtomicBool::new(false),
+            rx_bytes: AtomicU64::new(0),
+            tx_bytes: AtomicU64::new(0),
+        }
+    }
+
+    pub fn endpoint(&self) -> Option<(Ipv4Addr, u16)> {
+        let e = self.endpoint.load(Ordering::Relaxed);
+        (e != 0).then(|| (Ipv4Addr::from((e >> 16) as u32), e as u16))
+    }
+
+    pub fn set_endpoint(&self, ip: Ipv4Addr, port: u16) {
+        self.endpoint.store(u64::from(u32::from(ip)) << 16 | u64::from(port), Ordering::Relaxed);
+    }
+
+    /// Set a flag; wake the services when it was clear (once per round).
+    pub fn flag(&self, f: &AtomicBool, kick: &IrqEvent) {
+        if !f.swap(true, Ordering::Relaxed) {
+            kick.signal();
+        }
+    }
+}
+
+impl WgShared {
+    fn new(kick: &'static IrqEvent) -> Self {
+        WgShared {
+            listen_port: AtomicU16::new(0),
+            mtu: AtomicU16::new(1420),
+            wan_addr: AtomicU32::new(0),
+            wan_prefix: AtomicU32::new(0),
+            wan_gw: AtomicU32::new(0),
+            peers: (0..WG_PEERS).map(|_| WgPeerSlot::new()).collect(),
+            allowed: Mutex::new(proto_wg::allowed_ips::AllowedIps::default()),
+            hs_rx: Mutex::new(VecDeque::with_capacity(WG_HS_MAX)),
+            rx_bad: AtomicU64::new(0),
+            rx_src: AtomicU64::new(0),
+            rx_replay: AtomicU64::new(0),
+            rx_decrypt: AtomicU64::new(0),
+            rx_unknown: AtomicU64::new(0),
+            hs_dropped: AtomicU64::new(0),
+            tx_no_peer: AtomicU64::new(0),
+            tx_no_key: AtomicU64::new(0),
+            tx_no_endpoint: AtomicU64::new(0),
+            kick,
+        }
+    }
+
+    pub fn on(&self) -> bool {
+        self.listen_port.load(Ordering::Relaxed) != 0
+    }
+
+    /// The WAN's address for the outer headers (0 = none).
+    pub fn wan(&self) -> Option<Ipv4Addr> {
+        let a = self.wan_addr.load(Ordering::Relaxed);
+        (a != 0).then(|| Ipv4Addr::from(a))
+    }
 }
 
 /// One line of the routing table as shown (`/api/status` `routes`, CLI
@@ -485,13 +635,15 @@ pub fn init(ports: Vec<PortShared>, links: Vec<LinkShared>, ingress: PortQdisc) 
         let tx_kick = ports.iter().map(|_| irq::new_event()).collect();
         let tunnel = links.len() - 1;
         assert_eq!(links[tunnel].kind(), LinkKind::Tunnel, "the tunnel is the last link");
+        let svc_kick = irq::new_event();
         Box::leak(Box::new(Shared {
             ports,
             links,
             tunnel,
             tx_kick,
             dp_kick: irq::new_event(),
-            svc_kick: irq::new_event(),
+            svc_kick,
+            wg: WgShared::new(svc_kick),
             control: Mutex::new(Control::default()),
             conntrack: AtomicUsize::new(0),
             rule_hits: Mutex::new(Vec::new()),

@@ -773,6 +773,9 @@ pub async fn run(
     let mut mgmt = Mgmt::new(&mut hosts, &links, store.is_some());
     let mut cli = Cli::new(store.is_some());
     let mut pppoe = crate::config::pppoe().map(|c| Pppoe::new(c, &sh.ports[0]));
+    // WireGuard's control plane (docs/wireguard.md, `net::wg`).
+    let mut wg = crate::net::wg::Wg::new();
+    wg.configure(sh);
     // The router's multicast memberships per link (IGMP / MLD reports,
     // docs/local-stack.md step 4): recomputed when the links' addresses
     // or mDNS's memberships change.
@@ -846,6 +849,7 @@ pub async fn run(
             reapply_networks(sh, &mut hosts, services.as_mut(), &mut mgmt, &mut slots, None);
         }
         pinger.step(sh);
+        let wg_next = wg.step(sh);
         if let Some(w) = wan6.as_mut()
             && w.step(&mut hosts[0], sh, now_ms())
         {
@@ -889,7 +893,9 @@ pub async fn run(
                 let cfg = (**cfg).clone();
                 let svc = services.as_mut();
                 let wan6_before = wan6_key();
-                if let Some(c) = apply_saved((cfg, source.clone()), sh, &mut hosts, (&mut pppoe, &mut pinger, &mut wan4), svc, &mut mgmt, &mut slots) {
+                let saved = apply_saved((cfg, source.clone()), sh, &mut hosts, (&mut pppoe, &mut pinger, &mut wan4), svc, &mut mgmt, &mut slots);
+                wg.configure(sh);
+                if let Some(c) = saved {
                     publish_wan(&c, &mut hosts[0], sh, &mut mgmt, &mut cli, services.as_mut());
                 }
                 if wan6_follow(&mut wan6, &wan6_before, &mut hosts[0], sh) {
@@ -943,7 +949,9 @@ pub async fn run(
                             } else if let Some(source) = source {
                                 let svc = services.as_mut();
                                 let wan6_before = wan6_key();
-                                if let Some(c) = apply_saved((*cfg, source), sh, &mut hosts, (&mut pppoe, &mut pinger, &mut wan4), svc, &mut mgmt, &mut slots) {
+                                let saved = apply_saved((*cfg, source), sh, &mut hosts, (&mut pppoe, &mut pinger, &mut wan4), svc, &mut mgmt, &mut slots);
+                                wg.configure(sh);
+                                if let Some(c) = saved {
                                     publish_wan(&c, &mut hosts[0], sh, &mut mgmt, &mut cli, services.as_mut());
                                 }
                                 if wan6_follow(&mut wan6, &wan6_before, &mut hosts[0], sh) {
@@ -1007,6 +1015,14 @@ pub async fn run(
             delay = delay.min(at.saturating_duration_since(timer::Instant::now()));
         }
         delay = delay.min(cli.wake_at().saturating_duration_since(timer::Instant::now()));
+        if let Some(at) = wg_next {
+            let now = crate::net::datapath::now_ns();
+            delay = delay.min(Duration::from_nanos(at.saturating_sub(now)));
+        }
+        // Handshakes waiting (they arrived while we worked).
+        if !sh.wg.hs_rx.lock().is_empty() {
+            delay = Duration::ZERO;
+        }
         if let Some(at) = mgmt.wake_at() {
             delay = delay.min(at.saturating_duration_since(timer::Instant::now()));
         }

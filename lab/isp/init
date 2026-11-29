@@ -18,6 +18,12 @@
 #   speaking PPPoE gets no address.
 # lab_static=1 (scripts/lab-test.sh LAB_WAN_STATIC=1): no DHCP server; the
 #   router must use its static WAN address (203.0.113.60).
+# lab_wg=1 (scripts/lab-test.sh LAB_WG=1, docs/wireguard.md §9): a WireGuard
+#   peer of the router, like a phone on mobile data: wg0 10.99.0.2/24 (the
+#   kernel's wireguard module from modloop-virt, Alpine's wg), private key
+#   /etc/wg/isp.key and the router's public key /etc/wg/router.pub (made per
+#   run). cgi-bin/wg sets the router (the caller's WAN address) as its peer
+#   and routes the router's LAN 192.168.1.0/24 through the tunnel.
 # /etc/dot/server.pem + server.key (scripts/lab-test.sh LAB_DOT=1 adds them,
 #   made per run under a lab CA): DNS over TLS on 203.0.113.1:853, stunnel
 #   in front of dnsmasq (TCP on 127.0.0.1:5300) with dnsd's names plus
@@ -41,7 +47,8 @@ vlan=$($bb sed -n 's/.*lab_vlan=\([0-9]*\).*/\1/p' /proc/cmdline)
 pppoe=$($bb sed -n 's/.*lab_pppoe=\([a-z]*\).*/\1/p' /proc/cmdline)
 pppoe_ipv6=$($bb sed -n 's/.*lab_pppoe_ipv6=\([0-9]*\).*/\1/p' /proc/cmdline)
 static=$($bb sed -n 's/.*lab_static=\([0-9]*\).*/\1/p' /proc/cmdline)
-if [ -n "$vlan" ] || [ -n "$pppoe" ]; then
+wg=$($bb sed -n 's/.*lab_wg=\([0-9a-z]*\).*/\1/p' /proc/cmdline)
+if [ -n "$vlan" ] || [ -n "$pppoe" ] || [ -n "$wg" ]; then
   for m in virtio_blk squashfs; do modprobe "$m" 2>/dev/null || $bb modprobe "$m" 2>/dev/null; done
   $bb mkdir -p /.modloop
   $bb mount -t squashfs -o ro /dev/vda /.modloop || { echo "LAB FAIL: isp: no modloop disk"; $bb poweroff -f; }
@@ -150,6 +157,17 @@ if [ "$v6" = pd ]; then
   /usr/sbin/dnsmasq --conf-file=/dev/null --no-resolv --no-hosts --listen-address=2001:db8:ffff::53 --bind-dynamic \
     --port=53 --user=root --address=/v6dns.isp.example/203.0.113.66 --pid-file=/tmp/dns6.pid \
     || echo "LAB FAIL: isp: IPv6 resolver did not start"
+fi
+if [ -n "$wg" ]; then
+  $bb modprobe wireguard || { echo "LAB FAIL: isp: no wireguard module"; $bb poweroff -f; }
+  $bb chmod 600 /etc/wg/isp.key
+  if $bb ip link add wg0 type wireguard \
+     && /usr/bin/wg set wg0 private-key /etc/wg/isp.key listen-port 51820 \
+     && $bb ip addr add 10.99.0.2/24 dev wg0 && $bb ip link set wg0 up; then
+    echo "LAB isp: WireGuard peer wg0 10.99.0.2/24, public key $(/usr/bin/wg pubkey </etc/wg/isp.key)"
+  else
+    echo "LAB FAIL: isp: WireGuard setup"
+  fi
 fi
 $bx httpd -p 80 -h /www
 # Long single-connection upload sink (ECN/AQM check): replies with the byte count.

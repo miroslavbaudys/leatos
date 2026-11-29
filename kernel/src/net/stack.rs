@@ -625,6 +625,10 @@ pub fn local_links(nets: &[crate::config::Lan], links: &[usize], macs: &[[u8; 6]
     let routes6_all = crate::config::static_routes6();
     (0..n)
         .map(|i| {
+            // The tunnel (last): `[wireguard]`'s addresses.
+            if i + 1 == n && n > 1 {
+                return tunnel_local_link();
+            }
             let Some(k) = (i > 0).then(|| links.iter().position(|&l| l == i)).flatten() else {
                 return fwd::local::LocalLink::default();
             };
@@ -649,6 +653,16 @@ pub fn local_links(nets: &[crate::config::Lan], links: &[usize], macs: &[[u8; 6]
             l
         })
         .collect()
+}
+
+/// The router on the tunnel's link: `wireguard.address` (and `address6`).
+fn tunnel_local_link() -> fwd::local::LocalLink {
+    let Some(w) = crate::config::wireguard() else { return fwd::local::LocalLink::default() };
+    fwd::local::LocalLink {
+        v4: Some((w.addr, w.prefix)),
+        v6: w.addr6.into_iter().collect(),
+        ..Default::default()
+    }
 }
 
 /// The config's networks in link slots: a network keeps its slot while
@@ -678,6 +692,12 @@ pub fn place_networks(
         policy: crate::config::firewall(),
         routes: crate::config::static_routes(),
         routes6: crate::config::static_routes6(),
+        tunnel: crate::config::wireguard().map(|w| shared::TunnelSlot {
+            addr: (w.addr, w.prefix),
+            addr6: w.addr6,
+            zone: w.zone,
+            mtu: crate::net::wg::Wg::mtu(&w),
+        }),
     };
     (slots, links, msg)
 }
@@ -960,7 +980,7 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
                     drop(g);
                     park().await
                 };
-                datapath::flush_port(&sh.ports[p], dev)
+                datapath::flush_port(&sh.ports[p], dev, (p == 0).then_some(&sh.wg))
             };
             shaper_wake = match (shaper_wake, tx.shaper_wake_ns) {
                 (Some(a), Some(b)) => Some(a.min(b)),

@@ -1903,6 +1903,45 @@ if [ -n "$pnet" ]; then
   kill "$pns" 2>/dev/null
 fi
 
+# --- WireGuard (scripts/lab-test.sh LAB_WG=1, docs/wireguard.md §9) ---------------------
+# The ISP is a peer outside (a phone on mobile data): its cgi-bin/wg sets
+# the router as its peer, then pings and fetches through the tunnel. The
+# router must answer on its tunnel address 10.99.0.1 (handshake, own
+# stack), forward to this client (zone lan), and count the session. The
+# negative controls (LAB_WG_KEY=wrong, LAB_WG_ALLOWED=0, LAB_WG_ZONE=closed,
+# LAB_WG_SECTION=0) fail the checks they break.
+wgm=$($bb sed -n 's/.*lab_wg=\([0-9a-z]*\).*/\1/p' /proc/cmdline)
+if [ -n "$wgm" ]; then
+  wgw() { $bb wget -q -T 30 -O - "http://$ISP/cgi-bin/wg?$1" 2>&1; }
+  wgst() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb grep -o '"wg":{.*"tunnel_drops":[0-9]*}'; }
+  up=$(wgw up)
+  r=$(wgw ping=10.99.0.1)
+  case "$r" in
+    *ping=REPLY*) pass "wg: the router answers through the tunnel (handshake; ping 10.99.0.1: ${r##*--- })" ;;
+    *) fail "wg: no answer from the router through the tunnel ($up; $r)"; wgst | $bb sed 's/^/    | /' ;;
+  esac
+  r=$(wgw ping=192.168.1.100)
+  case "$r" in
+    *ping=REPLY*) pass "wg: the ISP reaches this client through the tunnel (ping)" ;;
+    *) fail "wg: this client unreachable through the tunnel ($r)"; { wgst; wgw show; } | $bb sed 's/^/    | /' ;;
+  esac
+  r=$(wgw "fetch=192.168.1.100:8080/")
+  case "$r" in
+    *leatos-lab-client*) pass "wg: TCP through the tunnel (http from the ISP to this client)" ;;
+    *) fail "wg: no TCP through the tunnel ($r)" ;;
+  esac
+  st=$(wgst)
+  rx=$(echo "$st" | $bb sed -n 's/.*"rx_bytes":\([0-9]*\).*/\1/p' | $bb head -1)
+  tx=$(echo "$st" | $bb sed -n 's/.*"tx_bytes":\([0-9]*\).*/\1/p' | $bb head -1)
+  hs=$(echo "$st" | $bb grep -o '"handshake_s":[0-9]*' | $bb head -1)
+  if echo "$st" | $bb grep -q '"session":true' && [ -n "$hs" ] && [ "${rx:-0}" -gt 0 ] && [ "${tx:-0}" -gt 0 ]; then
+    pass "wg: /api/status has the session (${hs#*:} s since the handshake, rx $rx, tx $tx bytes)"
+  else
+    fail "wg: /api/status has no session with traffic (${st:-no wg status})"
+  fi
+  echo "LAB INFO: wg status $st"
+fi
+
 # --- PPPoE (M5): the session ends on the ISP side, the router reconnects --------------
 kick=$($bb sed -n 's/.*lab_pppoe_kick=\([a-z]*\).*/\1/p' /proc/cmdline)
 if [ -n "$kick" ]; then

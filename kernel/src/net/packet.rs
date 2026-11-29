@@ -59,6 +59,9 @@ pub struct PacketMeta {
     /// which), for the neighbor lookup once the shaper releases it.
     pub egress_if: u8,
     pub next_hop: u128,
+    /// For the tunnel: the peer's slot + 1, encrypted when the WAN qdisc
+    /// releases it (`net::wg::seal`); 0 = not a tunnel packet.
+    pub wg_peer: u8,
 }
 
 /// Preallocate `count` buffers. Call once at boot.

@@ -294,6 +294,23 @@
 #                        certificate's issue time on aarch64 (no RTC); the
 #                        check reads which from the router's log
 #                        (LAB_EXPECT_DATES=rtc|issue|expired overrides).
+#   LAB_WG=1             WireGuard (docs/wireguard.md §9): the router boots
+#                        from a store with [wireguard] (wg0 10.99.0.1/24,
+#                        keys made per run) and the ISP as its one peer
+#                        (10.99.0.2, the kernel's wireguard on the ISP VM, a
+#                        phone outside). Checks (client, through the ISP's
+#                        cgi-bin/wg): the router answers ping on 10.99.0.1
+#                        through the tunnel (handshake, its own stack), the
+#                        ISP reaches the client through it (ping, TCP), and
+#                        /api/status wg has the session with traffic.
+#                        Negative controls, each failing those checks:
+#   LAB_WG_KEY=wrong     the router expects another public key for the peer
+#                        (no handshake)
+#   LAB_WG_ALLOWED=0     the peer's allowed_ips exclude its address (the
+#                        router drops it: wg.src counts)
+#   LAB_WG_ZONE=closed   wg0 in a zone without forward_to (the router
+#                        answers, the client does not)
+#   LAB_WG_SECTION=0     no [wireguard] section (the WAN stays silent)
 #                        Control: LEATOS_ARCH=x86_64
 #                        QEMU_EXTRA="-rtc base=2040-01-01" with
 #                        LAB_EXPECT_DATES=expired: an RTC far ahead must not
@@ -612,6 +629,12 @@ REDIRECT="${LAB_REDIRECT:-1}"
 GUEST_DOMAIN="${LAB_GUEST_DOMAIN:-1}"
 GUEST_IPV6="${LAB_GUEST_IPV6:-1}"
 DOT="${LAB_DOT:-}"
+WG="${LAB_WG:-}"
+WG_KEY="${LAB_WG_KEY:-right}"
+WG_ALLOWED="${LAB_WG_ALLOWED:-1}"
+WG_ZONE="${LAB_WG_ZONE:-lan}"
+WG_SECTION="${LAB_WG_SECTION:-1}"
+[[ -n "$WG" ]] && export ISP_WG=1
 TCP_LOSS="${LAB_TCP_LOSS:-}"
 TCP_RST="${LAB_TCP_RST:-}"
 case "$TCP_RST" in ""|blind|exact) ;; *) echo "LAB_TCP_RST must be blind or exact"; exit 2 ;; esac
@@ -647,7 +670,7 @@ echo "== build"
 ARCH="${LEATOS_ARCH:-aarch64}"
 cargo build -q -p leatos-kernel --target "$ARCH-unknown-none" $KERNEL_FEATURES
 MODLOOP=""
-[[ -n "$ISP_VLAN$ISP_PPPOE$GUEST" ]] && MODLOOP=modloop
+[[ -n "$ISP_VLAN$ISP_PPPOE$GUEST$WG" ]] && MODLOOP=modloop
 ALPINE_DIR=$(scripts/lab/fetch-alpine.sh $MODLOOP ${LAB_INITRD_KEA:+kea} | tail -1)
 ISP_INITRD=$(scripts/lab/build-initrd.sh isp | tail -1)
 CLIENT_INITRD=$(scripts/lab/build-initrd.sh client | tail -1)
@@ -665,6 +688,32 @@ if [[ -n "$DOT" ]]; then
   cat "$ISP_INITRD" "$WORK/isp-dot.cpio.gz" >"$WORK/isp-initrd.img"
   ISP_INITRD="$WORK/isp-initrd.img"
 fi
+if [[ -n "$WG" ]]; then
+  # Key pairs for the router and the ISP (LAB_WG_KEY=wrong: the router is
+  # told a third one for the ISP); the ISP's private key and the router's
+  # public key go into the ISP's initrd.
+  cargo build -q -p leatstore --release
+  wgkey() { target/release/leatstore wg-key; }
+  k=$(wgkey); WG_ROUTER_PRIV=$(echo "$k" | sed -n 's/^private_key = "\(.*\)"/\1/p'); WG_ROUTER_PUB=$(echo "$k" | sed -n 's/^# public key: //p')
+  k=$(wgkey); WG_ISP_PRIV=$(echo "$k" | sed -n 's/^private_key = "\(.*\)"/\1/p'); WG_ISP_PUB=$(echo "$k" | sed -n 's/^# public key: //p')
+  [[ "$WG_KEY" == wrong ]] && WG_ISP_PUB=$(wgkey | sed -n 's/^# public key: //p')
+  mkdir -p "$WORK/wg/etc/wg"
+  echo "$WG_ISP_PRIV" >"$WORK/wg/etc/wg/isp.key"
+  echo "$WG_ROUTER_PUB" >"$WORK/wg/etc/wg/router.pub"
+  ( cd "$WORK/wg" && find etc | cpio -o -H newc 2>/dev/null | gzip -9 ) >"$WORK/isp-wg.cpio.gz"
+  cat "$ISP_INITRD" "$WORK/isp-wg.cpio.gz" >"$WORK/isp-initrd-wg.img"
+  ISP_INITRD="$WORK/isp-initrd-wg.img"
+fi
+# The router's [wireguard] section (LAB_WG=1).
+wg_toml() {
+  [[ -n "$WG" && "$WG_SECTION" == 1 ]] || return 0
+  printf '\n[wireguard]\nprivate_key = "%s"\naddress = "10.99.0.1/24"\n' "$WG_ROUTER_PRIV"
+  [[ "$WG_ZONE" == closed ]] && printf 'zone = "vpn"\n'
+  printf '\n[[wireguard.peer]]\nname = "isp"\npublic_key = "%s"\nallowed_ips = ["%s"]\n' \
+    "$WG_ISP_PUB" "$([[ "$WG_ALLOWED" == 1 ]] && echo 10.99.0.2 || echo 10.99.0.9)"
+  [[ "$WG_ZONE" == closed ]] && printf '\n[[zone]]\nname = "vpn"\ninput = "accept"\nforward_to = []\n'
+  return 0
+}
 # The router's [dns] section: DNS over TLS (LAB_DOT=1), views and local
 # records (LAB_DNS_VIEWS); nothing without either.
 dns_toml() {
@@ -846,6 +895,7 @@ dst = "fd00:30::/64"
 via = "fd13:34ac:fcc9::5054:ff:fe00:10"
 CFG
   dns_toml >>"$WORK/config.toml"
+  wg_toml >>"$WORK/config.toml"
   cargo build -q -p leatstore --release
   target/release/leatstore create "$WORK/store.img" --mib 32 >/dev/null
   target/release/leatstore put "$WORK/store.img" config "$WORK/config.toml" >/dev/null
@@ -865,8 +915,9 @@ CFG
   echo "== router config${GUEST_LIVE:+ (added live by the client)}: networks lan + guest (VLAN 20, zone $GUEST_ZONE)$([[ "$GUEST_RULES" == 1 ]] && echo ", 2 rules")$([[ "$FORWARD" == 1 ]] && echo ", port forward")$([[ "$REDIRECT" == 1 ]] && echo ", NTP redirect")$([[ "$GUEST_DOMAIN" == 1 ]] && echo ", domain guest.home.arpa")$([[ -n "$MDNS" ]] && echo ", mdns reflect (enabled: $MDNS_RULES)")$([[ -n "$ROUTES" ]] && echo ", route lab-behind (enabled: $([[ "$ROUTES" == 1 ]] && echo yes || echo no))")$([[ -n "$DNS_VIEWS" ]] && echo ", dns views $([[ "$DNS_VIEWS" == 1 ]] && echo firewall || echo all), dns hosts $DNS_HOSTS")"
 fi
 
-if [[ -n "$DOT" && -z "$GUEST" ]]; then
-  # The main LAN as the VM defaults have it (the nas reservation), plus DNS over TLS.
+if [[ -n "$DOT$WG" && -z "$GUEST" ]]; then
+  # The main LAN as the VM defaults have it (the nas reservation; the client
+  # at .100), plus DNS over TLS (LAB_DOT) or WireGuard (LAB_WG).
   cat >"$WORK/config.toml" <<'CFG'
 version = 2
 
@@ -877,13 +928,19 @@ ipv4 = "192.168.1.1/24"
 mac = "52:54:00:00:00:05"
 ip = "192.168.1.10"
 hostname = "nas"
+[[network.dhcp.static]]
+mac = "52:54:00:00:00:10"
+ip = "192.168.1.100"
+hostname = "labclient"
 CFG
   dns_toml >>"$WORK/config.toml"
+  wg_toml >>"$WORK/config.toml"
   cargo build -q -p leatstore --release
   target/release/leatstore create "$WORK/store.img" --mib 32 >/dev/null
   target/release/leatstore put "$WORK/store.img" config "$WORK/config.toml" >/dev/null
   ROUTER_STORE="$WORK/store.img"
 fi
+[[ -n "$WG" ]] && echo "== router config: WireGuard wg0 10.99.0.1/24, peer isp (key $WG_KEY, allowed_ips $([[ "$WG_ALLOWED" == 1 ]] && echo 10.99.0.2 || echo 10.99.0.9), zone $WG_ZONE$([[ "$WG_SECTION" == 1 ]] || echo ', NO SECTION'))"
 [[ -n "$DOT" ]] && echo "== router config: DNS over TLS to 203.0.113.1#$DOT_NAME$([[ "$DOT_CA" == 1 ]] && echo ", lab CA trusted" || echo ", Mozilla's roots only")"
 
 # LAB_TCP_LOSS: the relay between the router's LAN NIC and the client.
@@ -914,7 +971,7 @@ echo "== start client"
 VM_DISK="${GUEST:+$ALPINE_DIR/modloop-virt}" \
   VM_NIC2="${PORTS:+52:54:00:00:00:11 $((LAN1_PORT + 1)) $LAN1_PORT}" \
   VM_NIC3="${PORTS:+52:54:00:00:00:12 $((LAN2_PORT + 1)) $LAN2_PORT}" \
-  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
+  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${WG:+ lab_wg=1}${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
 # The other-protocol check: the client says when (its counter read first).
 ( wait_for "$WORK/client.log" "LAB other-proto: inject" "$TIMEOUT" \
   && python3 -I scripts/lab/inject.py "$INJECT_PORT" "$OTHER_PROTO" 4 ) &
@@ -977,7 +1034,8 @@ if [[ "$SHAPE_KBIT" != 0 && -z "$SWARM$UPLOAD$BIDIR$TCP_LOSS$TCP_RST" ]]; then
   [[ -n "$ACK" ]] && pairs=("$downq download $down")
   for pair in "${pairs[@]}"; do
     set -- $pair
-    line=$(cat "$RLOG" | grep "qdisc $1 " | tail -1 || true) # none: reported below, not set -e
+    # The last whole line (the router may be writing one right now).
+    line=$(cat "$RLOG" | grep "qdisc $1 " | grep 'max sojourn' | tail -1 || true) # none: reported below, not set -e
     drops=$(echo "$line" | sed -n 's/.*aqm drops \([0-9]*\).*/\1/p')
     marks=$(echo "$line" | sed -n 's/.*ecn marks \([0-9]*\).*/\1/p')
     what="$2 ($1): aqm drops ${drops:-?}, ecn marks ${marks:-?}"
@@ -1336,8 +1394,10 @@ if [[ -z "$SWARM$UPLOAD$BIDIR" ]]; then
     # port unreachable, net::local::other).
     if [[ -f "$PCAP_DIR/lan.pcap" ]]; then
       tl() { tcpdump -nr "$PCAP_DIR/lan.pcap" "$1" 2>/dev/null || true; }
-      lprobes=$(tl "udp and src portrange 40130-40133" | grep -c . || true)
-      lunreach=$(tl "icmp[icmptype] == 3 and icmp[28:2] >= 40130 and icmp[28:2] <= 40133" | grep -c . || true)
+      # To and from the router only: the client's other UDP (to the ISP's
+      # port 9) may use these source ports, and the ISP answers it.
+      lprobes=$(tl "udp and src portrange 40130-40133 and dst host 192.168.1.1" | grep -c . || true)
+      lunreach=$(tl "src host 192.168.1.1 and icmp[icmptype] == 3 and icmp[28:2] >= 40130 and icmp[28:2] <= 40133" | grep -c . || true)
       if [[ "$lprobes" -lt 4 ]]; then
         echo "  LAB FAIL: unbound udp: INVALID, $lprobes of 4 LAN UDP probes in the LAN capture"; router_fails=$((router_fails + 1))
       elif [[ "$lunreach" == 0 ]]; then

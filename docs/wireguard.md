@@ -1,9 +1,11 @@
 # WireGuard server (design)
 
-Status (2026-11-29): step 1 done. `crates/proto-wg` (tests against boringtun, fuzz target
-`wg`); `wg_bench` on the apu4: 32.5 µs per 1420 B packet, 2.3 ms per responder handshake, go for
-the 90/18 line (§8). Step 2 (config) done in `crates/config` (docs/config-v2.md
-`[wireguard]`). Step 3 (a link without a port) done (§2). Roadmap row M12.
+Status (2026-11-29): steps 1–4 done in QEMU. Step 1: `crates/proto-wg` (tests against
+boringtun, fuzz target `wg`); `wg_bench` on the apu4: 32.5 µs per 1420 B packet, 2.3 ms per
+responder handshake, go for the 90/18 line (§8). Step 2: `[wireguard]` in `crates/config`
+(docs/config-v2.md). Step 3: a link without a port (§2). Step 4: the kernel (`net/wg.rs`,
+"As built" in §10), `LAB_WG=1` with its negative controls (docs/lab-tests.md). Next: step 5 (web
+page, CLI, DNS), then the apu4 (step 6). Roadmap row M12.
 Written 2026-11-18; §1–§4, §8–§10 refreshed 2026-11-29 for M7 (IPv6), M11
 (cores, shards), M15 (own TCP), M17 (ports) and the WAN ingress stage.
 
@@ -378,6 +380,39 @@ with `fwd_bench` before and after.
   `QEMU_NIC=igb`, `LAB_PPPOE=pap` (MTU 1432).
 
 ## 10. Order of work
+
+As built (step 4, 2026-11-29; `kernel/src/net/wg.rs`):
+- **State** (`net::shared::WgShared`): 32 peer slots, each a `proto_wg::Keyring` behind its own
+  lock (one lock per packet; both directions take it: the split of §4 into `SendKey` on `dp_up`
+  and `RecvKey` on `dp_down` is left for when contention shows), the endpoint as an atomic,
+  event flags for the services' timers (set by the datapath, a flag that was clear wakes `svc`),
+  the allowed-IPs table, a bounded handshake queue (32). A local index carries the peer's slot in
+  its low byte: the datapath needs no index table.
+- **Receive** as §2: the intercept after VLAN / PPPoE, inner packets RX on the tunnel's link with
+  an Ethernet header to `TUNNEL_MAC`; `Batch::extra` charges the outer length to the ingress
+  stage; RFC 6040 decapsulation (outer CE onto an ECN-capable inner packet).
+- **Send** as §2–§3: `Datapath::to_tunnel` (from `to_next_hop` / `to_next_hop6` when the link
+  has no port) picks the peer, marks `PacketMeta::wg_peer`, `wire_len` = inner + 60, and
+  resolves the WAN's next hop (the endpoint on the WAN's subnet, else the gateway; PPPoE: the
+  AC) through the normal neighbor / PPPoE path into the WAN qdisc; `flush_port` seals before
+  PPPoE encap (outer DSCP / ECN copied, CE as ECT(0), UDP checksum 0). Router-local traffic to
+  `wg0` and keepalives take the same path (`send_tunnel`), so counters stay in send order.
+- **Control** (`Wg` in `svc`): mac1 always, mac2 when more than 8 handshake messages wait;
+  initiations answered (rate and replay checks in `proto_wg::Peer`), responses consumed,
+  cookie replies taken; timers from the datapath's flags; initiating needs the wall clock (TAI64N
+  across reboots), else the router waits for the peer. Handshake messages leave from the listen
+  port via `net::local::send`. `/api/status` `wg`: per peer endpoint, handshake age, bytes,
+  session; counters `bad`, `src`, `replay`, `decrypt`, `unknown`, `hs_dropped`, `no_peer`,
+  `no_key`, `no_endpoint`, `tunnel_drops`; refreshed once a second.
+- **Config**: any change to `[wireguard]` restarts every session (§6 hoped for live peer
+  changes). The tunnel's MTU is `wireguard.mtu` or 1420, not WAN MTU − 60: the WAN's MTU is known
+  only once DHCP or PPPoE is up, and 1420 fits both (1440, 1432). The tunnel's subnet counts as
+  inside for the shard hints (found by the lab: replies landed in another shard). The WAN
+  needs no input bit: without `[wireguard]` nothing is taken out of the path and the forwarder
+  drops UDP to the port silently, as before.
+- Not yet: an IPv6 outer header; routes to a peer's other subnets (site-to-site: `allowed_ips`
+  outside the tunnel subnet are checked on receive only); DNS for the peers (§7, step 5).
+
 1. `crates/proto-wg` with host tests and fuzzing; the apu4 benchmark
    (§8) decides whether to continue.
 2. Config schema, validation, secrets, key generation (`leatstore` and the

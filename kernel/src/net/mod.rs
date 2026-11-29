@@ -18,3 +18,4 @@ pub mod stack;
 pub mod svc;
 pub mod wan4;
 pub mod wan6;
+pub mod wg;

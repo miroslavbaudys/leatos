@@ -1821,6 +1821,7 @@ fn status_json(
             .unwrap_or_else(|| String::from("null")),
         ntp.as_ref().map_or(0, |n| n.interval_s),
     );
+    let _ = write!(s, ",\"wg\":{}", crate::net::wg::status());
     match crate::watchdog::status() {
         Some(w) => {
             let _ = write!(

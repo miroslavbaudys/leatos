@@ -186,6 +186,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | routes, DHCP, datapath | `LAB_ROUTES=1` |
 | IPv6, DNS, services, device, datapath, zones | `LAB_IPV6=1` (also `QEMU_NIC=igb`, x86_64, `QEMU_SMP=4`, TCG) |
 | DNS, DoT, TCP, firewall, `svc` | `LAB_DOT=1` (also x86_64, TCG) |
+| WireGuard (`net/wg.rs`, `crates/proto-wg`), datapath, `svc` | `LAB_WG=1` (also `LAB_PPPOE=pap`, x86_64 + `QEMU_SMP=4` + igb, TCG) and its controls |
 | DNS, zones, services | `LAB_DNS_VIEWS=1` |
 | mDNS, services, multicast | `LAB_MDNS=1` |
 | qdisc, classification | `LAB_ACK=1` |

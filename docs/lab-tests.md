@@ -137,6 +137,25 @@ number: the connection ends, the check fails). No shaping phase, ECN or queue ch
   RTC control: `LEATOS_ARCH=x86_64 QEMU_EXTRA="-rtc base=2040-01-01" LAB_EXPECT_DATES=expired`
   (DNS keeps working, the RTC is corrected after SNTP).
 
+### `LAB_WG=1`: WireGuard (docs/wireguard.md)
+
+- The router boots from a store with `[wireguard]` (wg0 10.99.0.1/24, key pairs made per run with
+  `leatstore wg-key`) and one peer: the ISP VM (10.99.0.2, Linux's wireguard module from the
+  modloop and Alpine's `wg`, pinned), like a phone outside. The client drives the ISP's
+  `cgi-bin/wg` (peer up toward the router's WAN address, ping, fetch through the tunnel).
+- Checks: the router answers ping on 10.99.0.1 through the tunnel (handshake, its own stack),
+  the ISP reaches the client through it (ping and TCP: forwarding both ways, the shard hints, MSS
+  clamped to the tunnel MTU), `/api/status` `wg` has the session with traffic both ways.
+- Negative controls, each failing the checks it breaks: `LAB_WG_KEY=wrong` (the router expects
+  another key: no session), `LAB_WG_ALLOWED=0` (the peer's address outside its `allowed_ips`: the
+  router drops the inner packets, `wg.src` counts), `LAB_WG_ZONE=closed` (zone without
+  `forward_to`: the router answers, the client does not), `LAB_WG_SECTION=0` (no section: the WAN
+  stays silent).
+- Passes also with `LAB_PPPOE=pap`, `LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb` and TCG
+  (2026-11-29).
+- Not yet in the lab: a replayed capture (`wg.replay`: covered by `proto-wg`'s tests and the `wg`
+  fuzz target), CAKE through the tunnel (a bulk transfer and a ping in it), IPv6 inside it.
+
 ### `LAB_GUEST=1`: networks, zones, rules, forwards
 
 The router boots from a store with a second network (VLAN 20, zone guest) and two rules; the client

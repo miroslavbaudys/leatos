@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build a lab VM initramfs: Alpine's initramfs-virt (kernel modules,
 # busybox) plus an overlay archive with lab/<role>/ and busybox-extras
-# (the ISP also gets pppoe-server, pppd and their libraries, stunnel and
-# dnsmasq).
+# (the ISP also gets pppoe-server, pppd and their libraries, stunnel,
+# dnsmasq and WireGuard's wg).
 # Linux unpacks concatenated cpio archives in order, so the overlay's
 # /init replaces Alpine's.   Usage: build-initrd.sh client|isp  (prints path)
 set -euo pipefail
@@ -17,7 +17,7 @@ trap 'rm -rf "$STAGE"' EXIT
 
 # Packages first, so lab/<role>/ (e.g. /etc/ppp) overrides their files.
 if [[ "$ROLE" == isp ]]; then
-  for apk in rp-pppoe ppp-daemon libpcap libssl3 libcrypto3 stunnel dnsmasq; do
+  for apk in rp-pppoe ppp-daemon libpcap libssl3 libcrypto3 stunnel dnsmasq wireguard-tools-wg; do
     tar -xzf "$ALPINE_DIR/$apk"-[0-9]*.apk -C "$STAGE" --exclude '.*' 2>/dev/null
   done
   # Kea's DHCPv6 server for prefix delegation (LAB_IPV6: fetch-alpine.sh kea).

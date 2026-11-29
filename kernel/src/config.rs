@@ -661,6 +661,61 @@ fn zone_index(names: &[String], name: &str) -> u8 {
     names.iter().position(|n| n == name).unwrap_or(1) as u8
 }
 
+/// `[wireguard]` as the kernel uses it (docs/wireguard.md).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wireguard {
+    pub listen_port: u16,
+    pub private_key: [u8; 32],
+    pub addr: Ipv4Addr,
+    pub prefix: u8,
+    pub addr6: Option<(core::net::Ipv6Addr, u8)>,
+    /// Zone index (as `Lan::zone`).
+    pub zone: u8,
+    /// The configured MTU; `None` = the WAN's − 60.
+    pub mtu: Option<u16>,
+    pub peers: Vec<WgPeer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WgPeer {
+    pub name: String,
+    pub public_key: [u8; 32],
+    pub psk: Option<[u8; 32]>,
+    pub allowed: Vec<schema::AnyNet>,
+    pub endpoint: Option<core::net::SocketAddr>,
+    pub keepalive: u16,
+}
+
+/// The WireGuard server, if configured with a private key (a stored
+/// config always has one: it is made at save).
+pub fn wireguard() -> Option<Wireguard> {
+    let c = get();
+    let w = c.wireguard.as_ref()?;
+    let key = |s: Option<&str>| s.filter(|k| !k.is_empty()).and_then(|k| k.parse::<schema::WgKey>().ok()).map(|k| k.0);
+    let names = zone_names(&c);
+    Some(Wireguard {
+        listen_port: w.listen_port,
+        private_key: key(w.private_key.as_deref())?,
+        addr: w.address.addr,
+        prefix: w.address.prefix,
+        addr6: w.address6.map(|a| (a.addr, a.prefix)),
+        zone: zone_index(&names, &w.zone),
+        mtu: w.mtu,
+        peers: w
+            .peers
+            .iter()
+            .map(|p| WgPeer {
+                name: p.name.clone(),
+                public_key: p.public_key.0,
+                psk: key(p.preshared_key.as_deref()),
+                allowed: p.allowed_ips.clone(),
+                endpoint: p.endpoint,
+                keepalive: p.keepalive,
+            })
+            .collect(),
+    })
+}
+
 /// A network's port index: its (only) port, if this machine has it.
 fn network_port(n: &schema::Network) -> Option<usize> {
     n.ports.first().and_then(|p| port_index(p)).filter(|&i| i > 0 && port_present(i))
