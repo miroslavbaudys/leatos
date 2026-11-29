@@ -1,12 +1,12 @@
 # WireGuard server (design)
 
-Status (2026-11-29): steps 1–5 done in QEMU (5: CLI, DNS, web page). Step 1: `crates/proto-wg`
-(tests against boringtun, fuzz target `wg`); `wg_bench` on the apu4: 32.5 µs per 1420 B packet,
-2.3 ms per responder handshake, go for the 90/18 line (§8). Step 2: `[wireguard]` in
-`crates/config` (docs/config-v2.md). Step 3: a link without a port (§2). Step 4: the kernel
-(`net/wg.rs`, "As built" in §10), `LAB_WG=1` with its negative controls (docs/lab-tests.md).
-Step 5: §7 "As built". Next: the apu4 (step 6: a phone on mobile data, bufferbloat through the
-tunnel). Roadmap row M12.
+Status (2026-11-29): steps 1–5 done in QEMU, step 6 on the apu4: works (§10 "On the apu4"); left:
+a replay control and a CAKE-through-the-tunnel check in the lab, the overflow drops seen there.
+Step 1: `crates/proto-wg` (tests against boringtun, fuzz target `wg`); `wg_bench` on the apu4:
+32.5 µs per 1420 B packet, 2.3 ms per responder handshake, go for the 90/18 line (§8). Step 2:
+`[wireguard]` in `crates/config` (docs/config-v2.md). Step 3: a link without a port (§2). Step 4:
+the kernel (`net/wg.rs`, "As built" in §10), `LAB_WG=1` with its negative controls
+(docs/lab-tests.md). Step 5: §7 "As built". Roadmap row M12.
 Written 2026-11-18; §1–§4, §8–§10 refreshed 2026-11-29 for M7 (IPv6), M11
 (cores, shards), M15 (own TCP), M17 (ports) and the WAN ingress stage.
 
@@ -459,6 +459,27 @@ As built (step 4, 2026-11-29; `kernel/src/net/wg.rs`):
 7. Later: site-to-site (initiating needs an increasing TAI64N across
    reboots: wallclock from the RTC/SNTP, so not before SNTP on aarch64),
    an IPv6 outer header (inner IPv6 is in step 4).
+
+### On the apu4 (step 6, 2026-11-29)
+Deployed over the SSH tunnel (89e0d90, then f097ac2: slot A seq 33, confirmed); `[wireguard]`
+turned on through the API (10.99.0.1/24, zone lan, UDP 51820 on the PPPoE address; the rest of
+the stored config unchanged). Peer: the developer's MacBook on a remote network (the macOS
+WireGuard app, config from the page), not a phone.
+- Session at once, no error counter moved (`bad`, `decrypt`, `replay`, `src`, `unknown`, …), and
+  re-established by itself after the router's reboot.
+- Through the tunnel: ping 10.99.0.1 16 ms, DNS from 10.99.0.1, a LAN host (ping 15 ms, TCP).
+- Found: the web interface did not listen on the tunnel's link (the SYN got a RST); fixed in
+  f097ac2 (+ a `LAB_WG` check whose control fails the same way). The page works on 10.99.0.1;
+  192.168.1.1 and `router.home.arpa` do not answer peers (the tunnel's stack answers only its own
+  address; the name points at the LAN address).
+- Full tunnel (AllowedIPs 0.0.0.0/0, `networkQuality` on `utun10`, the tunnel counters +22 MB /
+  +24 MB during it, so valid): down 6.2, up 15.8 Mbit/s: both directions leave home on its
+  18 Mbit/s uplink (§3). Responsiveness "Low" (1.9 s), but only on the loaded connections
+  themselves ("HTTP loaded" 3.7 s); new connections under load kept 32 ms (idle 34 ms), and the
+  WAN queue's average wait during the test was 40 ms (7380 AQM drops): the 3.7 s sits in the
+  ends' send buffers (the macOS WireGuard app, the test servers), not in the router. Open: 1259
+  overflow drops in the WAN queue during the test (its byte limit with tunnel traffic?).
+- The remote network itself was slow (28 up / 39 down direct, "Medium" 126 ms).
 
 ## 11. Risks
 - A new internet-facing crypto protocol: fuzzing, the cookie mechanism
