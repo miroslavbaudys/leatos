@@ -156,6 +156,20 @@ fn add_lan_sockets(conns: &mut Vec<Conn>, ifs: &mut [HostIf], links: &[usize]) -
         }
         on.push(net.name.clone());
     }
+    // WireGuard's peers on the tunnel's link (the last), when their zone
+    // reaches the web interface (docs/wireguard.md §7: on 10.99.0.1).
+    let c = config::get();
+    let tunnel = ifs.len() - 1;
+    if let Some(w) = &c.wireguard
+        && tunnel > 0
+        && c.zone(&w.zone).is_some_and(|z| z.reaches_mgmt())
+        && !conns.iter().any(|x| x.ifx == tunnel)
+    {
+        for _ in 0..LAN_SOCKETS {
+            conns.push(Conn::new(tunnel, ifs[tunnel].tcp.add(tcp_socket())));
+        }
+        on.push(String::from("wireguard"));
+    }
     on
 }
 

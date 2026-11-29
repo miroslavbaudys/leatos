@@ -1930,6 +1930,13 @@ if [ -n "$wgm" ]; then
     *leatos-lab-client*) pass "wg: TCP through the tunnel (http from the ISP to this client)" ;;
     *) fail "wg: no TCP through the tunnel ($r)" ;;
   esac
+  # The web interface on the router's tunnel address (zone lan reaches it;
+  # found on the apu4: no listener on the tunnel's link, the SYN got a RST).
+  r=$(wgw "fetch=10.99.0.1/api/info")
+  case "$r" in
+    *'"auth":'*) pass "wg: the router's web interface through the tunnel (10.99.0.1)" ;;
+    *) fail "wg: no web interface through the tunnel ($r)" ;;
+  esac
   # DNS for the peers (step 5): the router answers on its tunnel address
   # (as the tunnel's view), and the LAN resolves the peer's name.
   r=$(wgw dns=labclient.home.arpa)
