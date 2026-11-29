@@ -161,7 +161,15 @@ number: the connection ends, the check fails). No shaping phase, ECN or queue ch
   capture, e.g. over PPPoE, whose frames the helper does not unwrap). Negative control
   `LAB_WG_REPLAY_OFF=1`: the router built with `wg-replay-off` (`proto-wg` `replay-off`, no replay
   window) decrypts them again (replay +0).
-- Not yet in the lab: CAKE through the tunnel (a bulk transfer and a ping in it), IPv6 inside it.
+- CAKE inside the tunnel (docs/wireguard.md §3): a 6 MB upload from the client to the peer's
+  sink (10.99.0.2:5001) fills the shaped WAN queue while 20 pings to the peer go through the same
+  tunnel; the router's own count of the pings' wait in `wan0` (`delay.echo_us`, taken as they
+  leave the queue, before encryption) must average ≤ 2 ms. Valid only if the sink got all 6 MB and
+  ≥ 15 pings passed the queue. 2026-11-29: pings 0.54 ms, all packets 8.4 ms (x86_64 SMP igb:
+  0.04 / 10.3 ms). Negative control `LAB_ROUTER_ARGS=wg_flows=0` (one flow and host hash per peer,
+  as Linux's qdisc sees the encrypted packets): pings 7.97 ms, all packets 8.37 ms, client RTT
+  8.7 ms instead of 1.3: fails.
+- Not yet in the lab: IPv6 inside the tunnel.
 
 ### `LAB_GUEST=1`: networks, zones, rules, forwards
 

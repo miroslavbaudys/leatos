@@ -1974,6 +1974,34 @@ if [ -n "$wgm" ]; then
   else
     fail "wg: replayed data messages not refused as replays (replay +$rep, decrypt +$dec)"
   fi
+  # CAKE inside the tunnel (docs/wireguard.md §3): a 6 MB upload to the
+  # peer's sink (10.99.0.2:5001) fills the shaped WAN queue while pings to
+  # the peer go through the same tunnel. The router's own count of the
+  # pings' wait in wan0 (`delay.echo_us`, measured as they leave the queue,
+  # before encryption) must stay small: CAKE sees them as a flow of their
+  # own. Valid only if the sink got all 6 MB and at least 15 pings went
+  # through the queue. Control: LAB_ROUTER_ARGS=wg_flows=0 (one flow per
+  # peer, as Linux sees the encrypted packets: the pings wait behind it).
+  wan0d() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb grep -o '"name":"wan0".*' | $bb grep -o '"delay":{[^}]*}' | $bb head -1; }
+  dnum() { echo "$1" | $bb sed -n "s/.*\"$2\":\([0-9]*\).*/\1/p"; }
+  d0=$(wan0d)
+  ( $bb head -c 6000000 /dev/zero | $bb nc -w 5 10.99.0.2 5001 2>&1 | $bb tr -d ' ' >/tmp/wg-bulk ) &
+  $bb sleep 1
+  $bb ping -c 20 -i 0.2 10.99.0.2 >/tmp/wg-ping 2>&1
+  wait
+  d1=$(wan0d)
+  got=$($bb cat /tmp/wg-bulk)
+  pk=$(( $(dnum "$d1" pkts) - $(dnum "$d0" pkts) )); us=$(( $(dnum "$d1" us) - $(dnum "$d0" us) ))
+  ep=$(( $(dnum "$d1" echo_pkts) - $(dnum "$d0" echo_pkts) )); eu=$(( $(dnum "$d1" echo_us) - $(dnum "$d0" echo_us) ))
+  avg=$(( us / (pk > 0 ? pk : 1) )); eavg=$(( eu / (ep > 0 ? ep : 1) ))
+  info="pings waited ${eavg} us on average in wan0 ($ep pings), all packets ${avg} us ($pk); sink got $got bytes; client RTT $($bb grep -o 'min/avg/max = [^ ]*' /tmp/wg-ping)"
+  if [ "$got" != 6000000 ] || [ "$ep" -lt 15 ]; then
+    fail "wg cake: INVALID ($info)"
+  elif [ "$eavg" -le 2000 ]; then
+    pass "wg cake: flows inside the tunnel isolated: $info"
+  else
+    fail "wg cake: the pings waited behind the upload in the tunnel: $info"
+  fi
   echo "LAB INFO: wg status $st"
 fi
 

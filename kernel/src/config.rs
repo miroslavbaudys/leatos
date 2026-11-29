@@ -1546,6 +1546,14 @@ pub fn client6_probe_ms() -> u64 {
     arg_u64(bootargs(), "client6_probe").unwrap_or(300).saturating_mul(1000)
 }
 
+/// `wg_flows=0`: every packet into the WireGuard tunnel gets its peer's
+/// one flow and host hash, so CAKE sees one flow per peer (as Linux's
+/// qdisc does with the encrypted packets): the lab's negative control of
+/// the CAKE-through-the-tunnel check (docs/wireguard.md §3).
+pub fn wg_flows() -> bool {
+    arg_u64(bootargs(), "wg_flows") != Some(0)
+}
+
 /// Addresses learned from duplicate address detection probes (the
 /// datapath's ND snoop); boot argument `client6_dad=0` ignores them, the
 /// lab's negative control.

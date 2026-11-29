@@ -325,6 +325,9 @@ pub struct Datapath {
     /// Note the targets of duplicate address detection probes as the
     /// clients' addresses (`client6_dad=0`: not; [`Self::snoop_nd`]).
     client6_dad: bool,
+    /// CAKE sees the flows inside the tunnel (`wg_flows=0`: one per peer,
+    /// the lab's control; [`Self::to_tunnel`]).
+    wg_flows: bool,
     /// Which link a frame belongs to and what `shard_of` needs: replaced
     /// whole by [`Self::apply`], read once per batch.
     topo: Mutex<alloc::sync::Arc<Topo>>,
@@ -520,6 +523,7 @@ impl Datapath {
             local_gen: AtomicU64::new(0),
             nd_cfg: crate::config::nd_config(),
             client6_dad: crate::config::client6_dad(),
+            wg_flows: crate::config::wg_flows(),
             topo: Mutex::new(alloc::sync::Arc::new(Topo::default())),
             hk: Mutex::new(Hk {
                 next_housekeeping: 0,
@@ -1290,6 +1294,13 @@ impl Datapath {
         };
         let slot = peer.map_or(0, |p| p.0);
         pkt.meta.wg_peer = slot + 1;
+        if !self.wg_flows {
+            // The control: what the qdisc would see of the encrypted
+            // packets, one flow and one host pair per peer.
+            pkt.meta.flow_hash = 0x5767_0000 | u32::from(slot);
+            pkt.meta.src_host_hash = 0x5767;
+            pkt.meta.dst_host_hash = 0x5700 | u16::from(slot);
+        }
         pkt.meta.wire_len = (pkt.len() as u32).saturating_sub(wire::ETH_HDR as u32) + wg::OVERHEAD + wire::ETH_HDR as u32;
         self.to_next_hop(WAN, hop, pkt, now, touched)
     }
