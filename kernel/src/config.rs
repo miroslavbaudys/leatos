@@ -1355,6 +1355,13 @@ pub fn ct_bench() -> bool {
     arg_u64(bootargs(), "ct_bench") == Some(1)
 }
 
+/// `fwd_bench=N`: time the per-packet forwarding path (forwarder, VLAN
+/// tag, each queue kind) on synthetic flows at boot, N rounds (1–50;
+/// `selftest::forward_bench`), for build-flag, offload and queue A/B tests.
+pub fn fwd_bench() -> Option<usize> {
+    arg_u64(bootargs(), "fwd_bench").map(|n| n.clamp(1, 50) as usize)
+}
+
 /// `heap=list`: the first-fit linked-list allocator instead of talc
 /// (`mm::heap`): `heap_bench`'s control and a fallback. Read before the
 /// heap exists: no allocation.

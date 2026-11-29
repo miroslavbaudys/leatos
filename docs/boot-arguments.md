@@ -133,5 +133,6 @@ PVH / Multiboot2 command line on x86_64, QEMU `-append` via `QEMU_APPEND`. They 
 | `install_keep=0` | – | with `install=1`: do not carry the target's stored config over |
 | `module_carve=0` | – | lab only: the heap does not leave the boot module (install image) out, so it overwrites it and the image's hash fails (docs/install.md §3.2: the negative control) |
 | `heap=list` | – | the old first-fit linked-list allocator: the heap bench's control, fallback |
+| `fwd_bench=N` | – | time the per-packet forwarding path at boot on the last core, no NICs: 256 NATed TCP flows through the forwarder, the VLAN tag and each queue kind (sparse and bulk, in context and alone), N rounds (1–50), best / median ns per packet (`selftest::forward_bench`); for build-flag, offload and queue A/B tests |
 | `ct_bench=1` | – | time conntrack operations on a full synthetic table at boot (`selftest::conntrack_bench`) |
 | `heap_bench=N` | – | time alloc/free and a conntrack fill + expiry pass on the fresh heap, then with N 64-byte holes in front of the free space (`selftest::heap_bench`); `heap_bench=1` and `heap=list` are its controls |

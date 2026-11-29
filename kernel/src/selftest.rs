@@ -311,7 +311,361 @@ pub fn heap_bench(holes: usize) {
     );
 }
 
+/// `fwd_bench=N` (build-flag, offload and queue A/B tests,
+/// docs/boot-arguments.md): the CPU cost per forwarded packet on this
+/// machine, without NICs. 256 NATed TCP flows, full-size frames,
+/// alternately LAN → WAN and the replies WAN → LAN, in batches of 32 as the
+/// datapath receives them. Printed per item: best / median ns per packet
+/// over `rounds`, with a yield between rounds:
+/// - `clock`: one `timer::uptime()` (ticks → ns, a u128 division) and one
+///   raw `timer::ticks()`, per call;
+/// - `move`: a by-value round trip of 64 / 80 bytes (ps; a `PacketBuf` is
+///   80, which LLVM copies with `rep movsq` without SSE);
+/// - `fwd`: a pool buffer, the 54-byte header written into it (the NIC's
+///   DMA; the payload is never read), `Forwarder::process` with the time
+///   read once per batch, the buffer freed at once (always the same, hot);
+/// - `fwd32`: the same, the batch's 32 buffers held until its end;
+/// - `meta`: + the qdisc metadata, its timestamp (a clock read per
+///   packet, as `Datapath::enqueue`) and the egress VLAN tag;
+/// - per queue kind (`codel`, `fq_codel`, `cake-flows` = CAKE without host
+///   isolation, `cake` = Triple), unshaped `PortQdisc`, the batch
+///   enqueued then dequeued: `sparse` (consecutive packets of different
+///   flows: each one activates and retires a flow) and `bulk` (16 in a row
+///   per flow and direction: a flow keeps its queue);
+/// - `alone <queue>`: the same queues without the forwarder (32 prebuilt
+///   packets with the forwarder's classification, cycled): if it matches
+///   the in-context difference, there is no cache interaction;
+/// - `vlan push+pop`: what a hardware VLAN tag could save.
+///
+/// Not included: NIC rings, interrupts, neighbor lookup, locks. apu4
+/// results: docs/bufferbloat-cake.md §7 "Per-packet CPU cost".
+pub async fn forward_bench(rounds: usize) {
+    use core::net::Ipv4Addr;
+    use fwd::forwarder::{Forwarder, Interface, Role, Verdict};
+    use fwd::wire::{self, ETH_HDR, ETHERTYPE_IPV4, PROTO_TCP, TCP_ACK, TCP_SYN};
+    use net::device::{Aqm, PortQdisc};
+    use net::packet::{PacketBuf, PacketMeta};
+    use qdisc::{Dequeue, Qdisc as _};
+
+    const FLOWS: usize = 256;
+    const PKTS: usize = 32_768;
+    const BATCH: usize = 32;
+    const HDR: usize = ETH_HDR + 40;
+    const FRAME: usize = 1514;
+    let macs = [[2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]];
+    let host_mac = [2, 0xaa, 0, 0, 0, 9];
+    let wan_ip = Ipv4Addr::new(203, 0, 113, 10);
+    let mut fw = Forwarder::new(4096, 0x5eed);
+    fw.add_interface(Interface { mac: macs[0], addr: Some((wan_ip, 24)), role: Role::Wan, zone: 0 });
+    fw.add_interface(Interface {
+        mac: macs[1],
+        addr: Some((Ipv4Addr::new(192, 168, 1, 1), 24)),
+        role: Role::Lan,
+        zone: 1,
+    });
+    fw.set_default_route(Some((0, Ipv4Addr::new(203, 0, 113, 1))));
+    // A TCP frame's first HDR bytes (IP header checksum valid; the TCP
+    // checksum is only ever updated incrementally, never verified).
+    let header = |to_mac: [u8; 6], src: Ipv4Addr, sport: u16, dst: Ipv4Addr, dport: u16, flags: u8| {
+        let mut h = [0u8; HDR];
+        h[..6].copy_from_slice(&to_mac);
+        h[6..12].copy_from_slice(&host_mac);
+        wire::put16(&mut h, 12, ETHERTYPE_IPV4);
+        let ip = &mut h[ETH_HDR..];
+        ip[0] = 0x45;
+        wire::put16(ip, 2, (FRAME - ETH_HDR) as u16);
+        ip[8] = 64;
+        ip[9] = PROTO_TCP;
+        ip[12..16].copy_from_slice(&src.octets());
+        ip[16..20].copy_from_slice(&dst.octets());
+        let c = wire::checksum(&ip[..20]);
+        wire::put16(ip, 10, c);
+        let tcp = &mut ip[20..];
+        wire::put16(tcp, 0, sport);
+        wire::put16(tcp, 2, dport);
+        tcp[12] = 5 << 4;
+        tcp[13] = flags;
+        wire::put16(tcp, 14, 65535);
+        h
+    };
+    let now_ms = || timer::uptime().as_millis() as u64;
+    // Run one frame through the forwarder; its verdict.
+    let process = |fw: &mut Forwarder, now: u64, ifx: u8, h: &[u8; HDR], buf: &mut PacketBuf| {
+        buf.set_len(FRAME);
+        buf.data_mut()[..HDR].copy_from_slice(h);
+        let len = buf.len();
+        fw.process(now, ifx, buf.data_with_tailroom_mut(), len)
+    };
+    // Set up the flows (SYN out, SYN-ACK back, ACK out) and learn each
+    // one's NAT port for the reply templates.
+    let mut out = Vec::with_capacity(FLOWS);
+    let mut back = Vec::with_capacity(FLOWS);
+    let mut buf = PacketBuf::alloc().expect("fwd bench: pool");
+    for i in 0..FLOWS {
+        let host = Ipv4Addr::new(192, 168, 1, 10 + (i % 64) as u8);
+        let remote = Ipv4Addr::new(198, 51, 100, 1 + (i / 64) as u8);
+        let sport = 40_000 + i as u16;
+        let syn = header(macs[1], host, sport, remote, 443, TCP_SYN);
+        let Verdict::Forward { .. } = process(&mut fw, now_ms(), 1, &syn, &mut buf) else {
+            println!("  fwd bench       : FAILED (SYN of flow {i} not forwarded)");
+            return;
+        };
+        let nat_port = u16::from_be_bytes([buf.data()[ETH_HDR + 20], buf.data()[ETH_HDR + 21]]);
+        let syn_ack = header(macs[0], remote, 443, wan_ip, nat_port, TCP_SYN | TCP_ACK);
+        let ack = header(macs[1], host, sport, remote, 443, TCP_ACK);
+        let rep = header(macs[0], remote, 443, wan_ip, nat_port, TCP_ACK);
+        for (ifx, h) in [(0, &syn_ack), (1, &ack)] {
+            if !matches!(process(&mut fw, now_ms(), ifx, h, &mut buf), Verdict::Forward { .. }) {
+                println!("  fwd bench       : FAILED (handshake of flow {i} not forwarded)");
+                return;
+            }
+        }
+        out.push(ack);
+        back.push(rep);
+    }
+    drop(buf);
+    let qos = crate::config::qos();
+    let queue = |aqm: crate::config::AqmKind, isolation: qdisc::cake::Isolation| {
+        let qs = crate::config::Qos { aqm, isolation, ..qos };
+        PortQdisc::new(Aqm::new(&qs, false, false, qs.queue_pkts, qs.queue_pkts * FRAME, 0x5eed), None)
+    };
+    // Packet n: its direction and header; `run` consecutive packets per
+    // flow and direction.
+    let frame = |n: usize, run: usize| {
+        let (f, dir) = (n / run / 2 % FLOWS, n / run % 2);
+        if dir == 0 { (1u8, &out[f]) } else { (0u8, &back[f]) }
+    };
+    #[derive(Clone, Copy, PartialEq)]
+    enum Stage {
+        Fwd,
+        Fwd32,
+        Meta,
+        Queue,
+    }
+    let mut fails = 0usize;
+    let mut stage = |s: Stage, run: usize, q: &mut PortQdisc| {
+        let t0 = timer::Instant::now();
+        let mut held: Vec<PacketBuf> = Vec::with_capacity(BATCH);
+        let mut now = now_ms();
+        for n in 0..PKTS {
+            if n % BATCH == 0 {
+                now = now_ms();
+            }
+            let (ifx, h) = frame(n, run);
+            let mut b = PacketBuf::alloc().expect("fwd bench: pool");
+            match process(&mut fw, now, ifx, h, &mut b) {
+                Verdict::Forward { len, class, .. } => {
+                    if s != Stage::Fwd {
+                        if s != Stage::Fwd32 {
+                            b.set_len(len);
+                            b.meta = PacketMeta {
+                                enqueue_ts: timer::uptime().as_nanos() as u64,
+                                flow_hash: class.flow_hash,
+                                src_host_hash: class.src_host_hash,
+                                dst_host_hash: class.dst_host_hash,
+                                dscp: class.dscp,
+                                ecn_capable: class.ecn_capable,
+                                wire_len: len as u32,
+                                is_pure_ack: class.is_pure_ack,
+                                ingress_if: ifx,
+                                ..Default::default()
+                            };
+                            b.push_vlan(10);
+                            b.meta.wire_len += wire::VLAN_HDR as u32;
+                        }
+                        held.push(b);
+                    }
+                }
+                _ => fails += 1,
+            }
+            if n % BATCH == BATCH - 1 || n == PKTS - 1 {
+                if s == Stage::Queue {
+                    let t = timer::uptime().as_nanos() as u64;
+                    for b in held.drain(..) {
+                        if q.enqueue(b, t).is_err() {
+                            fails += 1;
+                        }
+                    }
+                    while let Dequeue::Packet(b) = q.dequeue(t) {
+                        drop(b);
+                    }
+                } else {
+                    held.clear();
+                }
+            }
+        }
+        t0.elapsed().as_nanos() as u64 / PKTS as u64
+    };
+    let stat = |mut v: Vec<u64>| {
+        v.sort_unstable();
+        alloc::format!("{} / {}", v[0], v[v.len() / 2])
+    };
+    let mut report = String::new();
+    // The clock, per call.
+    let mut r = (Vec::new(), Vec::new());
+    for _ in 0..rounds {
+        let t0 = timer::Instant::now();
+        let mut acc = 0u64;
+        for _ in 0..PKTS {
+            acc = acc.wrapping_add(timer::uptime().as_nanos() as u64);
+        }
+        r.0.push(t0.elapsed().as_nanos() as u64 / PKTS as u64);
+        let t0 = timer::Instant::now();
+        for _ in 0..PKTS {
+            acc = acc.wrapping_add(timer::ticks());
+        }
+        r.1.push(t0.elapsed().as_nanos() as u64 / PKTS as u64);
+        core::hint::black_box(acc);
+        timer::sleep(Duration::from_millis(10)).await;
+    }
+    let _ = write!(report, "clock uptime {}, ticks {}", stat(r.0), stat(r.1));
+    // A by-value move of 64 / 80 bytes (a `PacketBuf` is 80): without SSE
+    // LLVM copies the larger with `rep movsq`, the smaller with `mov`s.
+    #[derive(Clone, Copy)]
+    struct B64([u64; 8]);
+    #[derive(Clone, Copy)]
+    struct B80([u64; 10]);
+    let mut r = (Vec::new(), Vec::new());
+    for _ in 0..rounds {
+        let mut a = B64([1; 8]);
+        let t0 = timer::Instant::now();
+        for _ in 0..PKTS {
+            a = core::hint::black_box(a);
+        }
+        r.0.push(t0.elapsed().as_nanos() as u64 * 1000 / PKTS as u64);
+        let mut b = B80([1; 10]);
+        let t0 = timer::Instant::now();
+        for _ in 0..PKTS {
+            b = core::hint::black_box(b);
+        }
+        r.1.push(t0.elapsed().as_nanos() as u64 * 1000 / PKTS as u64);
+        core::hint::black_box((a.0[0], b.0[0]));
+        timer::sleep(Duration::from_millis(10)).await;
+    }
+    let _ = write!(report, "; move (ps) 64 B {}, 80 B {}", stat(r.0), stat(r.1));
+    use crate::config::AqmKind;
+    use qdisc::cake::Isolation;
+    let variants = [
+        ("codel", AqmKind::Codel, Isolation::Flows),
+        ("fq_codel", AqmKind::FqCodel, Isolation::Flows),
+        ("cake-flows", AqmKind::Cake, Isolation::Flows),
+        ("cake", AqmKind::Cake, Isolation::Triple),
+    ];
+    let mut q = queue(qos.aqm, qos.isolation);
+    for (name, s, run) in [("fwd", Stage::Fwd, 1), ("fwd32", Stage::Fwd32, 1), ("meta", Stage::Meta, 1)] {
+        let mut r = Vec::new();
+        for _ in 0..rounds {
+            r.push(stage(s, run, &mut q));
+            timer::sleep(Duration::from_millis(10)).await;
+        }
+        let _ = write!(report, "; {name} {}", stat(r));
+    }
+    // In context: the whole path through each queue, sparse and bulk.
+    for (name, aqm, iso) in variants {
+        let mut q = queue(aqm, iso);
+        for (pattern, run) in [("sparse", 1), ("bulk", 16)] {
+            let mut r = Vec::new();
+            for _ in 0..rounds {
+                r.push(stage(Stage::Queue, run, &mut q));
+                timer::sleep(Duration::from_millis(10)).await;
+            }
+            let _ = write!(report, "; {name} {pattern} {}", stat(r));
+        }
+    }
+    // Alone: the queue without the forwarder, 32 prebuilt packets (metadata
+    // as the forwarder classified them) enqueued and dequeued in turn.
+    let mut metas = [Vec::new(), Vec::new()];
+    let mut b = PacketBuf::alloc().expect("fwd bench: pool");
+    for f in 0..FLOWS {
+        for (dir, ifx, h) in [(0, 1u8, &out[f]), (1, 0u8, &back[f])] {
+            if let Verdict::Forward { len, class, .. } = process(&mut fw, now_ms(), ifx, h, &mut b) {
+                metas[dir].push(PacketMeta {
+                    flow_hash: class.flow_hash,
+                    src_host_hash: class.src_host_hash,
+                    dst_host_hash: class.dst_host_hash,
+                    dscp: class.dscp,
+                    ecn_capable: class.ecn_capable,
+                    wire_len: (len + wire::VLAN_HDR) as u32,
+                    is_pure_ack: class.is_pure_ack,
+                    ingress_if: ifx,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    drop(b);
+    if metas[0].len() == FLOWS && metas[1].len() == FLOWS {
+        let mut stash: Vec<PacketBuf> =
+            (0..BATCH).map(|_| PacketBuf::alloc().expect("fwd bench: pool")).collect();
+        for p in &mut stash {
+            p.set_len(FRAME);
+        }
+        for (name, aqm, iso) in variants {
+            let mut q = queue(aqm, iso);
+            for (pattern, run) in [("sparse", 1), ("bulk", 16)] {
+                let mut r = Vec::new();
+                for _ in 0..rounds {
+                    let t0 = timer::Instant::now();
+                    let mut n = 0;
+                    while n < PKTS {
+                        let t = timer::uptime().as_nanos() as u64;
+                        for mut p in stash.drain(..) {
+                            let (f, dir) = (n / run / 2 % FLOWS, n / run % 2);
+                            p.meta = metas[dir][f];
+                            p.meta.enqueue_ts = t;
+                            n += 1;
+                            if let Err(p) = q.enqueue(p, t) {
+                                fails += 1;
+                                drop(p);
+                            }
+                        }
+                        while let Dequeue::Packet(p) = q.dequeue(t) {
+                            stash.push(p);
+                        }
+                        while stash.len() < BATCH {
+                            let mut p = PacketBuf::alloc().expect("fwd bench: pool");
+                            p.set_len(FRAME);
+                            stash.push(p);
+                        }
+                    }
+                    r.push(t0.elapsed().as_nanos() as u64 / PKTS as u64);
+                    timer::sleep(Duration::from_millis(10)).await;
+                }
+                let _ = write!(report, "; alone {name} {pattern} {}", stat(r));
+            }
+        }
+    } else {
+        let _ = write!(report, "; alone: FAILED (classification)");
+    }
+    // What a hardware VLAN tag would save: a tag pushed and popped in
+    // software (the TX and the RX side), per pair.
+    let mut b = PacketBuf::alloc().expect("fwd bench: pool");
+    b.set_len(FRAME);
+    let mut r = Vec::new();
+    for _ in 0..rounds {
+        let t0 = timer::Instant::now();
+        for _ in 0..PKTS {
+            b.push_vlan(10);
+            b.pop_vlan();
+        }
+        r.push(t0.elapsed().as_nanos() as u64 / PKTS as u64);
+        core::hint::black_box(b.data());
+        timer::sleep(Duration::from_millis(10)).await;
+    }
+    let _ = write!(report, "; vlan push+pop {}", stat(r));
+    println!(
+        "  fwd bench       : {FLOWS} NATed TCP flows, {PKTS} pkts x {rounds} rounds on core {}, ns per packet \
+         (best / median): {report}; {fails} not forwarded",
+        crate::smp::current()
+    );
+}
+
 pub fn spawn(has_net: bool) {
+    if let Some(rounds) = crate::config::fwd_bench() {
+        // The last core: on the apu4 the one no task is pinned to.
+        let core = crate::smp::online() - 1;
+        executor::spawn_on(core, Priority::Service, "fwd-bench", forward_bench(rounds));
+    }
     if crate::config::ct_bench() {
         executor::spawn(Priority::Service, "ct-bench", async { conntrack_bench() });
     }

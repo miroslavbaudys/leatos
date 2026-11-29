@@ -960,3 +960,36 @@ LAN-to-LAN use or CPU-heavy features (M12); 50–100 µs is then the range
 `port.<name>.rx_moderation_us`, applied live by the link poll (boot
 argument `igb_itr_us=` sets every port), so users can experiment without a
 reboot.
+
+### Per-packet CPU cost (2026-11-29)
+
+Boot argument `fwd_bench=N` (`selftest::forward_bench`) times the CPU part of forwarding on the
+last core, without NICs: 256 NATed TCP flows, full-size frames, both directions, batches of 32.
+apu4 (GX-412TC, 1 GHz), release build, ns per packet, best of 10 rounds:
+
+| Part | Sparse | Bulk |
+|---|---|---|
+| forwarder (`Forwarder::process`, buffer, header write) | ~1150–1200 | same |
+| buffers in rotation, metadata, clock read, VLAN tag | ~180 | same |
+| any queue (even CoDel, a single queue): in and out | ~540 | ~540 |
+| + CAKE flow queueing (set-associative hashing, DRR) | +170 | +60 |
+| + CAKE host isolation (Triple) | +400 | +20 |
+
+Sparse = consecutive packets of different flows (each activates and retires a flow), bulk =
+16 in a row per flow (the usual case for a download or upload). Each queue timed alone costs
+what it adds in context, so the forwarder and the queue do not evict each other's cache lines.
+Ruled out as causes: the divisions in CAKE's set lookup (a shift/mask version measured no
+change), the `rep movsq` copies of the 80-byte `PacketBuf` (~2.5 ns each), BLUE, the number
+of ways, the table size. Open: the same CoDel queue takes 15 ns in a native host build and
+56 ns in the kernel on one Mac, so the ~540 ns floor is in the kernel's queue wrapper or packet
+handling, not CoDel itself; finding it needs an instruction-level profile.
+
+In proportion: at 90/18 Mbit/s (~8k packets/s) the whole path is ~2 % of a core; at gigabit
+between LAN ports (~86k packets/s) its ~1.9 µs is ~16 % of the core that measured 75 % busy
+with RX moderation off ("igb (i211) interrupts" above), so interrupts and wake-ups, not
+CAKE, are the per-packet cost to cut first.
+
+Build flags on the same bench (two boots each, ±1 %): `lto = "fat"` + `codegen-units = 1`
+cut the full path by 13 % (2694 → 2344); adding `+popcnt,+lzcnt,+bmi1,+movbe` saved another
+1.5 % but would fault on CPUs without them (Proxmox's default x86-64-v2). Software VLAN tag
+push + pop is 25–28 ns (~1 %), so hardware VLAN offload is not worth doing.
