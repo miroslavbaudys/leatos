@@ -4,6 +4,7 @@
 #              the peer at port 51820, allowed IPs its tunnel subnet and LAN
 #   ?ping=A    ping A through the tunnel: REPLY or SILENT
 #   ?fetch=U   http://U through the tunnel (the body, or the error)
+#   ?dns=NAME  NAME's address from the router's DNS through the tunnel
 #   ?show      `wg show wg0 dump` (handshake time, bytes)
 bb=/usr/bin/busybox
 addr=${REMOTE_ADDR#\[}; addr=${addr%\]}; addr=${addr#::ffff:}
@@ -29,6 +30,10 @@ case "$QUERY_STRING" in
   fetch=*)
     out=$($bb wget -q -T 5 -O - "http://${QUERY_STRING#fetch=}" 2>&1)
     echo "fetch=$out"
+    ;;
+  dns=*)
+    out=$($bb nslookup "${QUERY_STRING#dns=}" 10.99.0.1 2>&1 | $bb tr '\n' ' ')
+    echo "dns=$out"
     ;;
   show) /usr/bin/wg show wg0 dump; $bb ip route; $bb ip addr show wg0 ;;
   *) echo "usage: up | ping=ADDR | fetch=HOST:PORT/PATH | show" ;;

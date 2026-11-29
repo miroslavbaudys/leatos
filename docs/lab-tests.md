@@ -145,7 +145,9 @@ number: the connection ends, the check fails). No shaping phase, ECN or queue ch
   `cgi-bin/wg` (peer up toward the router's WAN address, ping, fetch through the tunnel).
 - Checks: the router answers ping on 10.99.0.1 through the tunnel (handshake, its own stack),
   the ISP reaches the client through it (ping and TCP: forwarding both ways, the shard hints, MSS
-  clamped to the tunnel MTU), `/api/status` `wg` has the session with traffic both ways.
+  clamped to the tunnel MTU), the peer resolves `labclient.home.arpa` through the tunnel (DNS on
+  the router's tunnel address, the tunnel's view) and the LAN resolves the peer's name
+  `isp.home.arpa`, `/api/status` `wg` has the session with traffic both ways.
 - Negative controls, each failing the checks it breaks: `LAB_WG_KEY=wrong` (the router expects
   another key: no session), `LAB_WG_ALLOWED=0` (the peer's address outside its `allowed_ips`: the
   router drops the inner packets, `wg.src` counts), `LAB_WG_ZONE=closed` (zone without

@@ -462,6 +462,9 @@ fn status(ctx: &Ctx, wan: &str) {
             q.backlog_packets
         );
     }
+    for l in crate::net::wg::status_lines() {
+        println!("{l}");
+    }
     if let Some(w) = crate::net::wan6::state() {
         println!(
             "wan ipv6 : prefix {} (DHCPv6-PD {}), address {}, router {}",

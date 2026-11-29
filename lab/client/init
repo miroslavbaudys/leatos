@@ -1930,6 +1930,18 @@ if [ -n "$wgm" ]; then
     *leatos-lab-client*) pass "wg: TCP through the tunnel (http from the ISP to this client)" ;;
     *) fail "wg: no TCP through the tunnel ($r)" ;;
   esac
+  # DNS for the peers (step 5): the router answers on its tunnel address
+  # (as the tunnel's view), and the LAN resolves the peer's name.
+  r=$(wgw dns=labclient.home.arpa)
+  case "$r" in
+    *192.168.1.100*) pass "wg: a peer resolves labclient.home.arpa through the tunnel" ;;
+    *) fail "wg: no DNS through the tunnel ($r)" ;;
+  esac
+  r=$($bb nslookup isp.home.arpa 192.168.1.1 2>&1 | $bb tr '\n' ' ')
+  case "$r" in
+    *10.99.0.2*) pass "wg: the peer's name isp.home.arpa resolves to 10.99.0.2" ;;
+    *) fail "wg: the peer's name does not resolve ($r)" ;;
+  esac
   st=$(wgst)
   rx=$(echo "$st" | $bb sed -n 's/.*"rx_bytes":\([0-9]*\).*/\1/p' | $bb head -1)
   tx=$(echo "$st" | $bb sed -n 's/.*"tx_bytes":\([0-9]*\).*/\1/p' | $bb head -1)

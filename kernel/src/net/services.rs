@@ -62,8 +62,50 @@ struct Net {
     ra: Option<Advertiser>,
 }
 
+/// DNS for WireGuard's peers (docs/wireguard.md §7): UDP :53 on the
+/// tunnel's link, answered with the tunnel's view (`config::WG_VIEW`); the
+/// peers' names (`<peer>.<dns.domain>`: its /32 in the tunnel subnet).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TunnelDns {
+    host: usize,
+    addr: Ipv4Addr,
+    prefix: u8,
+    domain: alloc::string::String,
+    names: Vec<(alloc::string::String, Ipv4Addr)>,
+}
+
+/// From `[wireguard]`; the tunnel's link is the last (`Shared::tunnel`).
+fn tunnel_dns(hosts: usize) -> Option<TunnelDns> {
+    let w = config::wireguard()?;
+    let mask = if w.prefix == 0 { 0 } else { u32::MAX << (32 - u32::from(w.prefix)) };
+    let inside = |ip: Ipv4Addr| u32::from(ip) & mask == u32::from(w.addr) & mask;
+    let names = w
+        .peers
+        .iter()
+        .filter_map(|p| {
+            let ip = p.allowed.iter().find_map(|n| match n {
+                config::schema::AnyNet::V4(n) if n.0.prefix == 32 && inside(n.0.addr) => Some(n.0.addr),
+                _ => None,
+            })?;
+            Some((p.name.clone(), ip))
+        })
+        .collect();
+    Some(TunnelDns {
+        host: hosts.checked_sub(1)?,
+        addr: w.addr,
+        prefix: w.prefix,
+        domain: config::get().dns.domain.clone(),
+        names,
+    })
+}
+
+/// The tunnel's view of the zone.
+const TUNNEL_VIEW: View = View::network(config::schema::WG_VIEW);
+
 pub struct LanServices {
     nets: Vec<Net>,
+    /// DNS for the WireGuard peers (`[wireguard]`).
+    tunnel: Option<TunnelDns>,
     /// One forwarder and cache for all networks; one local zone, answered
     /// per network (docs/dns-views.md).
     dns: Resolver,
@@ -339,6 +381,7 @@ fn seen_by(names: &NameVisibility, ip: Ipv4Addr) -> View {
 /// `networks`.
 fn build_zone<'a>(
     nets: &[config::Lan],
+    tunnel: Option<&TunnelDns>,
     names: &NameVisibility,
     hosts: &[LocalHost],
     leases: impl Iterator<Item = (&'a str, &'a dhcp::Lease)>,
@@ -355,6 +398,14 @@ fn build_zone<'a>(
         }
         if let Some(gua) = n.gua {
             zone.add_subnet6(gua);
+        }
+    }
+    // WireGuard's peers by name, their subnet for reverse lookups.
+    if let Some(t) = tunnel {
+        zone.add_domain(&t.domain, t.addr);
+        zone.add_subnet((t.addr, t.prefix));
+        for (name, ip) in &t.names {
+            zone.add_in(&t.domain, name, *ip, Source::Static, seen_by(names, *ip));
         }
     }
     for n in nets {
@@ -468,7 +519,12 @@ impl LanServices {
         }
         let dns_cfg = config::dns();
         let (names, local_hosts) = config::dns_names();
-        let zone = build_zone(&cfgs, &names, &local_hosts, core::iter::empty());
+        let tunnel = tunnel_dns(hosts.len());
+        if let Some(t) = &tunnel {
+            local::bind(t.host as fwd::IfIndex, DNS_PORT);
+            println!("  lan services    : wireguard: dns {}:53, {} peer name(s) in .{}", t.addr, t.names.len(), t.domain);
+        }
+        let zone = build_zone(&cfgs, tunnel.as_ref(), &names, &local_hosts, core::iter::empty());
         let dns = Resolver::new(resolver_config(&dns_cfg), zone, crate::entropy::u64() as u32);
         let nets = cfgs
             .into_iter()
@@ -483,6 +539,7 @@ impl LanServices {
         let mdns = Mdns::new(hosts, links);
         let mut me = Self {
             nets,
+            tunnel,
             dns,
             names,
             local_hosts,
@@ -642,7 +699,17 @@ impl LanServices {
             println!("  lan services    : {}: removed", net.cfg.name);
         }
         let (names, local_hosts) = config::dns_names();
-        *self.dns.zone_mut() = build_zone(&cfgs, &names, &local_hosts, self.leases_by_network());
+        let tunnel = tunnel_dns(hosts.len());
+        if tunnel.as_ref().map(|t| t.host) != self.tunnel.as_ref().map(|t| t.host) {
+            if let Some(t) = &self.tunnel {
+                local::unbind(t.host as fwd::IfIndex, DNS_PORT);
+            }
+            if let Some(t) = &tunnel {
+                local::bind(t.host as fwd::IfIndex, DNS_PORT);
+            }
+        }
+        self.tunnel = tunnel;
+        *self.dns.zone_mut() = build_zone(&cfgs, self.tunnel.as_ref(), &names, &local_hosts, self.leases_by_network());
         // The clients' IPv6 names again (refreshed at the next step).
         for (d, h, a, v) in &self.aaaa {
             self.dns.zone_mut().add_host6_in(d, h, *a, *v);
@@ -965,6 +1032,15 @@ impl LanServices {
                         self.nets.iter().find(|n| ula64(n, via.2))
                     });
                     let Some(net) = net else {
+                        // A WireGuard peer: from the router's tunnel address.
+                        if let (Some(t), IpAddr::V4(ip)) = (&self.tunnel, to.ip()) {
+                            let m = if t.prefix == 0 { 0 } else { u32::MAX << (32 - u32::from(t.prefix)) };
+                            if u32::from(ip) & m == u32::from(t.addr) & m
+                                && let Some(e) = ends(IpAddr::V4(t.addr), DNS_PORT, to)
+                            {
+                                local::send(sh, t.host as fwd::IfIndex, &e, fwd::udp::TTL, &data);
+                            }
+                        }
                         continue;
                     };
                     let link = net.host as fwd::IfIndex;
@@ -1075,6 +1151,14 @@ impl LanServices {
             };
             for (client, q) in queries {
                 let actions = self.dns.handle_query_tcp(now_ms(), client, View::network(i), &q);
+                self.send_dns(hosts, sh, actions);
+            }
+        }
+        // DNS from WireGuard's peers, answered as the tunnel.
+        if let Some(t) = &self.tunnel {
+            let host = t.host as fwd::IfIndex;
+            while let Some(d) = local::recv(host, DNS_PORT) {
+                let actions = self.dns.handle_query_in(now_ms(), from_of(&d.ends), TUNNEL_VIEW, &d.payload);
                 self.send_dns(hosts, sh, actions);
             }
         }

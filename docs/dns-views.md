@@ -65,7 +65,9 @@ has its own DNS socket on its own link (`net::local`'s port table per link), so
 a guest client cannot claim to be on the LAN by forging a LAN source. A
 client asking another network's router address is still answered as its
 own network. The router's own lookups (`ntp::SELF_CLIENT`) use a `ROUTER`
-view that sees everything.
+view that sees everything. WireGuard's peers (docs/wireguard.md §7) ask on the tunnel's link and
+are one more viewer, bit `config::WG_VIEW` (16), in `wireguard.zone` and owning its subnet; in
+`[[dns.host]] networks` they are `wireguard`.
 
 ## 4. Visibility from the firewall (`dns.views = "firewall"`)
 Network V **sees** a name whose address lies in network N if

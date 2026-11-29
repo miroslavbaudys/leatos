@@ -315,6 +315,17 @@ As built (2026-11-29, step 2; the reference is docs/config-v2.md `[wireguard]`):
   with `views = "firewall"` peers see the names of the networks the `vpn`
   zone may reach.
 
+As built (step 5a, 2026-11-29): CLI `status` has a `wg0` line and one per peer (endpoint,
+handshake age, bytes; `wg::status_lines`). DNS: the tunnel is a viewer and owner in
+`Config::name_visibility` (bit `WG_VIEW` = 16, after the 16 networks' bits; zone
+`wireguard.zone`, subnet `wireguard.address`), `[[dns.host]] networks = ["wireguard"]` names it (a
+network called that wins); the services bind UDP :53 on the tunnel's link and answer as that
+view, from the router's tunnel address; a peer's name is `<peer>.<dns.domain>` = its /32 in the
+tunnel subnet (A and reverse; no AAAA yet: the clients' AAAA refresh clears the zone's IPv6
+hosts). No DNS over TCP on the tunnel yet. Lab: `LAB_WG=1` resolves `labclient.home.arpa`
+through the tunnel and `isp.home.arpa` from the LAN; `cli-test.sh` adds a peer, saves (key made,
+the private key never shown, masked in `config diff`) and reads `status`.
+
 ## 8. Performance on the apu4 (measured 2026-11-29: go)
 No SSE in the kernel: soft ChaCha20 and 64-bit Poly1305. The guess was 10–15 cycles/byte at
 the fixed 1.0 GHz (14–21 µs per 1420 B packet). `wg_bench=10` on the apu4 (build 120fadd,

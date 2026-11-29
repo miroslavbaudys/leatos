@@ -2445,3 +2445,46 @@ fn wg_cli_paths_and_secrets() {
     }
     assert!(!is_secret_path("wireguard.peer.phone.public_key"));
 }
+
+#[test]
+fn wg_dns_views() {
+    const LAN: u32 = 1;
+    const WG: u32 = 1 << WG_VIEW;
+    let mut c = parse(WG_DOC).unwrap();
+    c.dns.views = DnsViews::Firewall;
+    let v = c.name_visibility();
+    assert_eq!(v.all_networks(), LAN | WG, "the tunnel is a viewer");
+    // Zone lan (default): the peers see the LAN's names, the LAN theirs.
+    assert_eq!(v.seen_by(ip(10, 10, 0, 20)), LAN | WG);
+    assert_eq!(v.seen_by(ip(10, 99, 0, 2)), LAN | WG);
+    // A zone of its own that forwards nowhere: the peers see only their
+    // own names, the LAN (which does not forward to it) none of them.
+    let mut closed = c.clone();
+    closed.wireguard.as_mut().unwrap().zone = "vpn".into();
+    closed.zones.push(Zone { name: "vpn".into(), input: Policy::Accept, allow: vec![], forward_to: vec![] });
+    assert!(closed.validate().is_ok());
+    let v = closed.name_visibility();
+    assert_eq!(v.seen_by(ip(10, 10, 0, 20)), LAN);
+    assert_eq!(v.seen_by(ip(10, 99, 0, 2)), WG);
+    // Without the section: no tunnel bit.
+    let mut none = c.clone();
+    none.wireguard = None;
+    assert_eq!(none.name_visibility().all_networks(), LAN);
+    // `[[dns.host]] networks = ["wireguard"]`: with the section only.
+    let host = |c: &Config| {
+        let mut c = c.clone();
+        c.dns.hosts.push(DnsHost {
+            name: "nas".into(),
+            ip: ip(10, 10, 0, 5),
+            networks: vec![WG_VIEW_NAME.into()],
+        });
+        c
+    };
+    let with = host(&c);
+    assert!(with.validate().is_ok(), "{:?}", with.validate());
+    assert_eq!(with.local_hosts()[0].networks, Some(WG));
+    assert_eq!(
+        host(&none).validate().unwrap_err().iter().map(|i| i.path.as_str()).collect::<Vec<_>>(),
+        ["dns.host[0].networks[0]"]
+    );
+}

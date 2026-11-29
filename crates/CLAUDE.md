@@ -182,7 +182,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   - `[dns]`: `domain` (default) + per-network `domain`/`[[dns.host]]`; `upstreams`
     (`ip[:port][#name]`, else the WAN lease's) + `tls` (strict DoT) + `tls_ca`. `views` +
     `[[dns.host]] networks` = split horizon (docs/dns-views.md): `names.rs`
-    `Config::name_visibility` = who resolves which address's names from zones, `forward_to` and
+    `Config::name_visibility` = who resolves which address's names from zones (WireGuard's peers
+    are viewer bit `WG_VIEW`, name `wireguard` in `[[dns.host]] networks`), `forward_to` and
     accept rules; `local_hosts` = records as domain + label or overrides of public names; refused on
     save, `leatstore put` and load.
   - `[ipv6]`: `enabled` (default on; the section is always written, so an older kernel after a

@@ -405,6 +405,7 @@ impl Wg {
         self.status_at = 0;
         let Some(c) = cfg else {
             *STATUS.lock() = String::from("null");
+            LINES.lock().clear();
             return;
         };
         let id = proto_wg::Identity::new(c.private_key);
@@ -453,6 +454,7 @@ impl Wg {
         if self.cfg.is_some() && now.saturating_sub(self.status_at) >= 1_000_000_000 {
             self.status_at = now;
             *STATUS.lock() = self.status_json(sh);
+            *LINES.lock() = self.status_text(sh);
         }
         next
     }
@@ -592,6 +594,38 @@ impl Wg {
         }
     }
 
+    /// For the CLI's `status`: the tunnel, then one line per peer.
+    fn status_text(&self, sh: &Shared) -> Vec<String> {
+        let (Some(cfg), Some(id)) = (&self.cfg, &self.id) else { return Vec::new() };
+        let wg = &sh.wg;
+        let now = now_ns();
+        let mut out = alloc::vec![alloc::format!(
+            "wg0      : udp {}, {}/{}, public key {}, {} peer(s), {} handshake message(s), {} cookie(s)",
+            cfg.listen_port,
+            cfg.addr,
+            cfg.prefix,
+            config::schema::WgKey(id.public_key()),
+            cfg.peers.len(),
+            self.handshakes,
+            self.cookies
+        )];
+        for (i, c) in self.peers.iter().enumerate() {
+            let Some(c) = c else { continue };
+            let p = &wg.peers[i];
+            out.push(alloc::format!(
+                "  peer {:<10}: {}, {}, rx {} / tx {} bytes",
+                c.name,
+                p.endpoint().map_or(String::from("no endpoint"), |(a, port)| alloc::format!("at {a}:{port}")),
+                c.peer
+                    .last_handshake()
+                    .map_or(String::from("no handshake"), |t| alloc::format!("handshake {} s ago", now.saturating_sub(t) / 1_000_000_000)),
+                p.rx_bytes.load(Relaxed),
+                p.tx_bytes.load(Relaxed)
+            ));
+        }
+        out
+    }
+
     /// For `/api/status`: per peer (name, endpoint, last handshake age in
     /// s, rx, tx bytes), and the counters.
     pub fn status_json(&self, sh: &Shared) -> String {
@@ -646,6 +680,13 @@ impl Default for Wg {
 /// `/api/status` `wg` (null without `[wireguard]`), refreshed by the
 /// services task.
 static STATUS: spin::Mutex<String> = spin::Mutex::new(String::new());
+
+/// The CLI's lines (empty without `[wireguard]`).
+static LINES: spin::Mutex<Vec<String>> = spin::Mutex::new(Vec::new());
+
+pub fn status_lines() -> Vec<String> {
+    LINES.lock().clone()
+}
 
 pub fn status() -> String {
     let s = STATUS.lock();

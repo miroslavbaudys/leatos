@@ -109,7 +109,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   3): DNS :53 per network's link (answers from the network's address), `services::Upstream` a fresh
   random upstream port per query on the WAN (bound in `local` and `CLIENT_PORTS`), DHCP :67 (replies
   broadcast from the network's address). With IPv6 an RA `Advertiser` per network, frames straight
-  into the port qdisc; retired ones send a last RA.
+  into the port qdisc; retired ones send a last RA. With `[wireguard]` also DNS :53 on the
+  tunnel's link (`TunnelDns`: view `WG_VIEW`, replies from the tunnel address, the peers' names).
 - `dns_tcp.rs`: DNS over TCP from clients (RFC 7766): 4 TCP :53 sockets per network, framing in
   `proto_dns::tcp`, length-prefixed queries → `Resolver::handle_query_tcp`, answers by client
   endpoint, pipelining, bounded buffers, 10 s idle close; `/api/status` `dns.tcp`.

@@ -448,6 +448,8 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
 - **CLI:** peers by name (`wireguard.peer.phone.keepalive = 25`, `config unset
   wireguard.peer.phone`).
 - The kernel runs it (docs/wireguard.md §10 step 4): a changed section restarts every session.
+- DNS: each peer with a /32 in the tunnel subnet is `<peer>.<dns.domain>`; the peers ask the
+  router's tunnel address. `[[dns.host]] networks` may list `wireguard` (the peers).
 
 ## 4. Validation (`crates/config`, one pass, paths for the UI)
 - Every key (`network.name`, `zone.name`, `rule.name`, `forward.name`) is

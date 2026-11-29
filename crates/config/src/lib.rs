@@ -32,7 +32,7 @@ mod types;
 mod validate;
 
 pub use edit::{diff_lines, flat_lines, is_secret_path};
-pub use names::{HostName, LocalHost, NameVisibility};
+pub use names::{HostName, LocalHost, NameVisibility, WG_VIEW, WG_VIEW_NAME};
 pub use types::{AnyNet, Cidr, Cidr6, Mac, Net, PortRange, Target, WgKey};
 pub use validate::Issue;
 pub use validate::{MAX_NETWORKS, MAX_VLAN_ID};

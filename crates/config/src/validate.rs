@@ -1033,7 +1033,7 @@ fn dns_hosts(c: &Config, x: &mut Issues) {
         let path = format!("dns.host[{i}]");
         let mut seen = BTreeSet::new();
         for (j, n) in h.networks.iter().enumerate() {
-            if c.network(n).is_none() {
+            if c.view_index(n).is_none() {
                 x.add(format!("{path}.networks[{j}]"), format!("no network \"{n}\""));
             } else if !seen.insert(n) {
                 x.add(format!("{path}.networks[{j}]"), format!("\"{n}\" is listed twice"));

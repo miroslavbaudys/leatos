@@ -139,6 +139,25 @@ send "log 10"; expect "the save is in the RAM log" "cli             : config sav
 send "config show running"; expect "running config has the new value" "cache_entries = 1234"
 send "config diff"; expect "nothing pending after the save" "no pending edit"
 
+echo "== WireGuard from the CLI (docs/wireguard.md §7)"
+PEER_KEY=$(target/release/leatstore wg-key | sed -n 's/^# public key: //p')
+send "config set wireguard.peer.phone = { public_key = \"$PEER_KEY\", allowed_ips = [\"10.99.0.2\"] }"
+expect "a peer by name" "pending: "
+if [[ "${CLI_TEST_SKIP_SAVE:-0}" != 1 ]]; then
+  send "config save"
+  expect "a new section applies live" "saved and applied"
+  send "log 20"; expect "  ... with a private key made at save" "cli             : new WireGuard key, public key"
+  send "config show stored"
+  expect "  ... the peer is stored" 'name = "phone"'
+  if has "private_key"; then fail "the private key stays off the console"; else pass "the private key stays off the console"; fi
+  send 'config set wireguard.private_key = ""'
+  send "config diff"; expect "diff masks the private key" "wireguard.private_key = (secret)"
+  send "config discard"
+  send "status"
+  expect "status shows the tunnel" "^wg0      : udp 51820, 10.99.0.1/24, public key "
+  expect "  ... and its peer" "^  peer phone     : no endpoint, no handshake"
+fi
+
 echo "== LAN change: saved for good, reboots"
 send 'config set lan.ipv4 = "10.20.0.1/24"'
 # The lab's nas reservation (192.168.1.10) does not fit the new subnet.
