@@ -28,7 +28,9 @@ Boot arguments: docs/boot-arguments.md.
   read-only range. No absolute addresses in assembly (except `ABSOLUTE` linker-script symbols);
   the offset is `arch::load_offset()` (boot log `kernel :`).
   - x86_64: load address by call/pop; the AP trampoline's kernel addresses filled in by `smp.rs`.
-    `kexec_base=` makes `kexec` load the next kernel elsewhere (`upgrade::choose_base`).
+    `kexec` loads the next kernel where this one runs (else the link address, else the lowest
+    free step, all checked against the memory map; `kexec_base=` elsewhere,
+    `upgrade::choose_base`). Entered by `leatos-efi` (efi/) under UEFI like a Multiboot2 loader.
   - aarch64: `adr_l`; relocation with the MMU off, then stale cache lines invalidated; `-z
     notext` (precompiled `core`), relocations into `.text` park; early map = the kernel's and
     the DTB's GiB, the RAM bank after discovery (`arch::mmu::boot_map_ram`). An arm64 Image

@@ -1,0 +1,19 @@
+[package]
+name = "leatos-efi"
+description = "UEFI loader for the leatos kernel (docs/uefi-and-pie.md §3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "leatos-efi"
+test = false
+bench = false
+
+[dependencies]
+boot-image = { workspace = true }
+uefi = { version = "0.41", features = ["alloc", "global_allocator", "panic_handler"] }
+
+[lints]
+workspace = true

@@ -17,13 +17,15 @@ fail=0
 doc=docs/boot-arguments.md
 
 # Boot arguments the kernel parses: arg(..., "x"), arg_u64(..., "x"),
-# arg_of("x") and literal "x=value" matches (heap=list, panic=halt, ...).
+# arg_of("x") and literal "x=value" matches (heap=list, panic=halt, ...);
+# also the UEFI loader's options on the same command line (efi/src,
+# literal "x=" prefixes: efi_base=).
 parsed=$(
   {
     grep -rhoE '(^|[^a-z_])(arg|arg_u64)\([^,()]*(\([^)]*\))?[^,()]*, *"[a-z0-9_]+"' kernel/src \
       | grep -oE '"[a-z0-9_]+"$'
     grep -rhoE 'arg_of\("[a-z0-9_]+"' kernel/src | grep -oE '"[a-z0-9_]+"$'
-    grep -rhoE '"[a-z][a-z0-9_]*=[a-z0-9_]*"' kernel/src --include='*.rs' | sed 's/=.*/"/'
+    grep -rhoE '"[a-z][a-z0-9_]*=[a-z0-9_]*"' kernel/src efi/src --include='*.rs' | sed 's/=.*/"/'
   } | tr -d '"' | sort -u
 )
 if [[ -z "$parsed" ]]; then

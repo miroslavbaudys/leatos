@@ -127,10 +127,15 @@ pub fn prepare(staging: &mut [u8], len: usize) -> Result<Prepared, String> {
     })
 }
 
-/// Where the next kernel goes: `plan` as linked, or with `kexec_base=` a
-/// position-independent kernel moved below `max` (the staging area, which
-/// holds the copy source and the trampoline). The target must be RAM the
-/// firmware calls available. Refusals keep the upgrade from happening.
+/// Where the next kernel goes, below `max` (the staging area, which holds
+/// the copy source and the trampoline), always in RAM the firmware calls
+/// available. Default: a position-independent kernel where this one runs
+/// (the loader chose that place, with room for the heap after it: under
+/// UEFI the free RAM at the link address can be a few MiB), else at the
+/// link address, else the lowest free 2 MiB step; a kernel that is not
+/// position independent only at its link address. `kexec_base=` moves a
+/// position-independent kernel to an address or a random free step.
+/// Refusals keep the upgrade from happening.
 fn choose_base(
     plan: LoadPlan,
     max: u64,
@@ -138,8 +143,21 @@ fn choose_base(
 ) -> Result<LoadPlan, String> {
     let free = |p: &LoadPlan| arch::kexec::is_free_ram(p.lo, p.hi - p.lo);
     let refused = |e| format!("kexec_base: {e:?}");
+    // 2 MiB steps above the link address that fit below `max`.
+    let (lo, hi) = (plan.lo, plan.hi);
+    let steps = move || (1..=max.saturating_sub(hi) / RANDOM_STEP).map(move |i| lo + i * RANDOM_STEP);
     match want {
-        None => Ok(plan),
+        None if plan.relocatable => {
+            let here = crate::mm::sym::kernel_start() as u64;
+            core::iter::once(here)
+                .chain([plan.lo])
+                .chain(steps())
+                .filter_map(|lo| plan.rebase(lo, MIN_LOAD, max).ok())
+                .find(free)
+                .ok_or_else(|| "no free RAM for the next kernel".into())
+        }
+        None if free(&plan) => Ok(plan),
+        None => Err(format!("load address {:#x} is not free RAM (kernel not position independent)", plan.lo)),
         Some(_) if !plan.relocatable => {
             println!("  upgrade         : kexec_base= ignored: the kernel is not position independent");
             Ok(plan)
@@ -152,15 +170,15 @@ fn choose_base(
             Ok(moved)
         }
         Some(config::KexecBase::Random) => {
-            // Steps of RANDOM_STEP above the link address that fit; start
-            // at a random one and take the first in free RAM.
-            let slots = max.saturating_sub(plan.hi) / RANDOM_STEP;
+            // Start at a random step and take the first in free RAM.
+            let slots = steps().count() as u64;
             if slots == 0 {
                 return Err("kexec_base=random: no room above the link address".into());
             }
-            let first = crate::entropy::u64() % slots;
-            (0..slots)
-                .map(|i| plan.lo + ((first + i) % slots + 1) * RANDOM_STEP)
+            let first = (crate::entropy::u64() % slots) as usize;
+            steps()
+                .skip(first)
+                .chain(steps().take(first))
                 .filter_map(|lo| plan.rebase(lo, MIN_LOAD, max).ok())
                 .find(free)
                 .ok_or_else(|| "kexec_base=random: no free place".into())

@@ -9,6 +9,14 @@
 #   LEATOS_ARCH=x86_64 scripts/smoke-test.sh   # x86_64 kernel on QEMU q35 (TCG)
 #   LEATOS_BOOT=limine scripts/smoke-test.sh   # x86_64 via the apu4 disk image:
 #                                               # SeaBIOS -> Limine -> Multiboot2
+#   LEATOS_BOOT=uefi scripts/smoke-test.sh     # x86_64 via the same image built with --uefi:
+#                                               # OVMF -> leatos-efi -> Multiboot2, the kernel
+#                                               # at efi_base=$SMOKE_EFI_BASE (default random;
+#                                               # empty: the stub's choice). The boot case also
+#                                               # checks that leatos-efi placed the kernel where
+#                                               # it runs (docs/uefi-and-pie.md); negative
+#                                               # control: SMOKE_UEFI_FIRMWARE=bios (Limine boots
+#                                               # the image) must fail it
 #   SMOKE_VERBOSE=1 ...                   # print full console output
 #
 # Cases:
@@ -35,13 +43,16 @@ cd "$(dirname "$0")/.."
 
 CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw image}"
 BOOT_MODE="${LEATOS_BOOT:-kernel}"
-case "$BOOT_MODE" in kernel) ;; limine) LEATOS_ARCH=x86_64 ;; *) echo "LEATOS_BOOT must be kernel or limine" >&2; exit 2 ;; esac
+case "$BOOT_MODE" in kernel) ;; limine | uefi) LEATOS_ARCH=x86_64 ;; *) echo "LEATOS_BOOT must be kernel, limine or uefi" >&2; exit 2 ;; esac
 ARCH="${LEATOS_ARCH:-aarch64}"
 case "$ARCH" in aarch64 | x86_64) ;; *) echo "LEATOS_ARCH must be aarch64 or x86_64" >&2; exit 2 ;; esac
 TARGET="$ARCH-unknown-none"
 KERNEL="target/$TARGET/debug/leatos"
 # x86_64 runs under TCG on Apple Silicon: allow more time.
 [[ "$ARCH" == x86_64 ]] && SMOKE_TIMEOUT="${SMOKE_TIMEOUT:-40}"
+# OVMF under TCG takes its time before leatos-efi runs.
+[[ "$BOOT_MODE" == uefi ]] && SMOKE_TIMEOUT="${SMOKE_TIMEOUT_UEFI:-70}"
+EFI_BASE="${SMOKE_EFI_BASE-random}"
 LOG="$(mktemp -t leatos-smoke.XXXXXX)"
 IMG="$LOG.img"
 trap 'rm -f "$LOG" "$IMG" "$LOG.arm64"' EXIT
@@ -52,12 +63,18 @@ boot() { # features [extra kernel arguments] [boots to wait for]
   args="${args# }"
   if [[ "$BOOT_MODE" == limine ]]; then
     scripts/apu-image.sh --debug --features "$1" --cmdline "log=console${args:+ $args}" --out "$IMG" >/dev/null
+  elif [[ "$BOOT_MODE" == uefi ]]; then
+    scripts/apu-image.sh --debug --uefi --features "$1" \
+      --cmdline "log=console${args:+ $args}${EFI_BASE:+ efi_base=$EFI_BASE}" --out "$IMG" >/dev/null
   else
     cargo build -p leatos-kernel --target "$TARGET" --features "$1" --quiet
   fi
   # macOS has no `timeout`: a background watchdog kills QEMU if the kernel hangs.
   if [[ "$BOOT_MODE" == limine ]]; then
     QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh >"$LOG" 2>&1 &
+  elif [[ "$BOOT_MODE" == uefi ]]; then
+    QEMU_FIRMWARE="${SMOKE_UEFI_FIRMWARE:-uefi}" QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" \
+      scripts/qemu-run.sh </dev/null >"$LOG" 2>&1 &
   else
     QEMU_APPEND="$args" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh "${BOOT_FILE:-$KERNEL}" >"$LOG" 2>&1 &
   fi
@@ -103,6 +120,13 @@ for c in $CASES; do
       # QEMU_SMP=4 must fail this case.
       smp="${QEMU_SMP:-1}"; [[ "$smp" -gt 4 ]] && smp=4
       if [[ "$smp" -gt 1 ]] && ! { has "smp             : $smp of" && has "smp self-test   : ok"; }; then ok=0; fi
+      # UEFI: leatos-efi loaded the kernel, at the address it then runs at.
+      if [[ "$BOOT_MODE" == uefi ]]; then
+        efi_at="$(tr -d '\r' <"$LOG" | sed -n 's/^leatos-efi: kernel \(0x[0-9a-f]*\)\.\..*/\1/p' | head -1 || true)"
+        runs_at="$(tr -d '\r' <"$LOG" | sed -n 's/^  kernel          : \(0x[0-9a-f]*\)\.\..*/\1/p' | head -1 || true)"
+        if [[ -z "$efi_at" || "$efi_at" != "$runs_at" ]]; then ok=0; fi
+        echo "        leatos-efi placed the kernel at ${efi_at:-?}, it runs at ${runs_at:-?}"
+      fi
       result "boot" "$ok"
       grep -E "sleep overshoot|executor  |net ping|net self-test|smp  " "$LOG" | sed 's/^/        /' || true
       ;;

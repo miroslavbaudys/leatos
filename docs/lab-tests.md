@@ -31,6 +31,10 @@ Variables that work with any QEMU-based script:
 - Negative controls: `QEMU_APPEND=panic=halt`, `QEMU_APPEND=watchdog=0`, `QEMU_WDT=0`. QEMU gets
   `-device i6300esb` unless `QEMU_WDT=0`.
 - `LEATOS_BOOT=limine scripts/smoke-test.sh` boots the apu4 image through SeaBIOS + Limine.
+- `LEATOS_BOOT=uefi scripts/smoke-test.sh` boots the same image built with `--uefi` through OVMF
+  and `leatos-efi` (`QEMU_FIRMWARE=uefi`), the kernel at `efi_base=$SMOKE_EFI_BASE` (default
+  `random`); the boot case also checks that it runs where `leatos-efi` placed it. Negative control
+  `SMOKE_UEFI_FIRMWARE=bios` (Limine boots the image: the check fails).
 
 ## Lab: `scripts/lab-test.sh`
 
@@ -394,7 +398,9 @@ direction moved under 1 Mbit/s.
 - `scripts/upgrade-test.sh`: the in-RAM upgrade end to end in QEMU (401/422/404 negative controls,
   two chained upgrades, reboot). The first upgrade loads the kernel at its link address, the
   second with `kexec_base=random` elsewhere (docs/uefi-and-pie.md): it must run there, get DHCP
-  and serve the API. Negative control `UPGRADE_KEXEC_BASE=` (empty): "runs elsewhere" fails.
+  and serve the API. Negative control `UPGRADE_KEXEC_BASE=` (empty): "runs elsewhere" fails. The
+  first upgrade loads the kernel where the old one ran. `LEATOS_BOOT=uefi`: the first kernel boots
+  from a `--uefi` image under OVMF, so both upgrades run from a UEFI-booted kernel.
 - `scripts/install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`; x86_64, TCG): the installer ISO as a
   CD, prompt answered on the console: fresh install (gaps zero, past the image untouched, GPT
   backup zero, the disk boots with its config), config kept, `install_target=` +

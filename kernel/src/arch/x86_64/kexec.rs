@@ -93,21 +93,10 @@ pub fn exec(flat: &[u8], dst: u64, entry: u64, cmdline: &str, scratch: &mut [u8]
     scratch[SCRATCH_INFO..SCRATCH_INFO + info.len()].copy_from_slice(&info);
 
     // Identity map 0..4 GiB, 2 MiB pages, present | writable | PS, no NX.
-    let tables = &mut scratch[SCRATCH_TABLES..SCRATCH_TRAMPOLINE];
-    tables.fill(0);
-    let put =
-        |t: &mut [u8], i: usize, v: u64| t[i * 8..i * 8 + 8].copy_from_slice(&v.to_le_bytes());
-    put(tables, 0, (base + 0x1000) | 3); // PML4[0] -> PDPT
-    for i in 0..4 {
-        put(
-            &mut tables[0x1000..],
-            i,
-            (base + 0x2000 + i as u64 * 0x1000) | 3,
-        );
-    }
-    for i in 0..2048 {
-        put(&mut tables[0x2000..], i, (i as u64) << 21 | 0x83);
-    }
+    boot_image::x86::identity_map_4g(
+        &mut scratch[SCRATCH_TABLES..SCRATCH_TRAMPOLINE],
+        base + SCRATCH_TABLES as u64,
+    );
 
     let (start, end) = (
         &raw const kexec_blob_start as usize,

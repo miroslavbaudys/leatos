@@ -1,9 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["kernel", "crates/*", "tools/*"]
+members = ["kernel", "efi", "crates/*", "tools/*"]
 # `cargo build` / `cargo test` at the root only touch host-testable crates.
 # `tools/*` are host tools (std). The kernel is built through the `cargo kbuild` / `cargo krun` aliases
-# (see .cargo/config.toml) because it needs --target aarch64-unknown-none.
+# (see .cargo/config.toml) because it needs --target aarch64-unknown-none; the UEFI loader `efi`
+# through `cargo kbuild-efi` (--target x86_64-unknown-uefi).
 default-members = ["crates/*", "tools/*"]
 
 [workspace.package]

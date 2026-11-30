@@ -115,6 +115,14 @@ PVH / Multiboot2 command line on x86_64, QEMU `-append` via `QEMU_APPEND`. They 
 | `trial_secs=N` | – | confirm window of a trial config or kernel, default 120 (tests) |
 | `image=golden` | – | ignore stored kernels (recovery); `image=` is otherwise set by the loader / an in-RAM upgrade (docs/upgrades.md) |
 
+## Loader (`leatos-efi`, docs/uefi-and-pie.md §3)
+
+Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel ignores them.
+
+| Argument | Config field | Meaning |
+|---|---|---|
+| `efi_base=0x<hex>\|random` | – | where `leatos-efi` loads the kernel: this address, or a random 2 MiB step in the lower half of the largest free region (never the link address; `LEATOS_BOOT=uefi` smoke test). Default: the start of the largest free region below 4 GiB, or the link address when it lies in it |
+
 ## System
 
 | Argument | Config field | Meaning |

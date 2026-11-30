@@ -39,6 +39,9 @@ Keep them current when you change what they describe; keep this file to the map 
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
   `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `dns_tcp`, `auth`,
   `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`; shared builders in `fuzz/src/lib.rs`.
+- `efi/`: `leatos-efi`, the UEFI loader (x86_64 so far, docs/uefi-and-pie.md §3): reads
+  `\boot\leatos` + `\boot\cmdline`, places the kernel (`boot_image::efi`), exits boot services,
+  enters it through `kexec.S`. Not a default member: `cargo kbuild-efi`, `cargo kclippy-efi`.
 - `tools/leatstore`: host tool for store images: `create`, `format` (random store ID), `show`, `id`,
   `put` (refuses a clear
   `mgmt.password`), `get`, `corrupt`, `hash <password>`, `install-image <raw> <out>`.
@@ -134,6 +137,7 @@ Keep them current when you change what they describe; keep this file to the map 
 - `cargo kbuild [--release]` builds the kernel; `cargo krun` boots it (`Ctrl-A X` quits;
   `QEMU_NET=user` adds 2 NICs). x86_64: `cargo kbuild-x86` / `krun-x86`.
 - `cargo kcheck-x86`: type-check neutral code for x86_64 (**must stay green**).
+- `cargo kbuild-efi [--release]`, `cargo kclippy-efi`: the UEFI loader (`BOOTX64.EFI`).
 - `cargo kclippy [--features <f>]` and `cargo kclippy-x86 [--features <f>]`: run for each of
   `smoke-test`, `idle-poll`, `fault-wx`, `fault-stack`, `fault-hang`, `fault-panic`,
   `wg-replay-off` (the lab's WireGuard replay control; never in a router).
@@ -203,5 +207,6 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | screen, framebuffer, Multiboot2 header | `LEATOS_BOOT=limine` smoke; `QEMU_PROXMOX=1` + `-device VGA` and a disk image: screendump (docs/proxmox.md §8) |
 | mgmt, upgrade, kexec, store, watchdog, boot, x86 NIC path | `upgrade-test.sh`, `persist-test.sh` (also `QEMU_STORE_BUS=sd`) |
 | installer, boot module, heap layout, store probe, `apu-image.sh` | `install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`) |
+| `efi/`, `boot-image` (efi, multiboot2, x86), `kexec`, x86 boot | `LEATOS_BOOT=uefi` smoke- and upgrade-test, `LEATOS_BOOT=limine` smoke, `kclippy-efi` |
 | PCI, bridges, Proxmox / VM layout | `QEMU_PROXMOX=1` install-test (virtio, ahci), lab with `LEATOS_ARCH=x86_64` |
 | boot arguments, `LAB_*` variables, their docs | `scripts/doc-check.sh` |

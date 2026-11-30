@@ -24,6 +24,10 @@
 #   scripts/apu-image.sh --config FILE         # seed the store with FILE (config.toml, validated):
 #                                              # the router boots with it, no boot arguments needed
 #   scripts/apu-image.sh --features smoke-test --out FILE   # used by smoke-test.sh
+#   scripts/apu-image.sh --uefi                # also bootable by UEFI firmware: leatos-efi as
+#                                              # \EFI\BOOT\BOOTX64.EFI next to Limine, the kernel
+#                                              # command line in \boot\cmdline (docs/uefi-and-pie.md
+#                                              # §3); BIOS still boots it through Limine
 #   scripts/apu-image.sh --iso [--install-args "..."]  # installer ISO -> target/apu4/leatos-install.iso
 #                                              # (docs/install.md): a CD for a VM, or dd it to a
 #                                              # USB stick; boots leatos with install=1 and this
@@ -34,6 +38,7 @@
 #
 # Test the image in QEMU exactly as SeaBIOS boots it on the apu4:
 #   QEMU_DISK=target/apu4/leatos-apu4.img QEMU_NET=user QEMU_NIC=igb scripts/qemu-run.sh
+# and through UEFI (an image built with --uefi): add QEMU_FIRMWARE=uefi.
 #
 # Needs: limine and mtools (brew install limine mtools); --iso also xorriso.
 # Serial console: 115200 8N1 (SeaBIOS, Limine and leatos).
@@ -50,6 +55,7 @@ CONFIG=
 ISO=0
 INSTALL_ARGS=
 OUT_SET=0
+UEFI=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --debug) PROFILE=debug ;;
@@ -58,11 +64,12 @@ while [[ $# -gt 0 ]]; do
     --cmdline) CMDLINE="$2"; shift ;;
     --out) OUT="$2"; OUT_SET=1; shift ;;
     --iso) ISO=1 ;;
+    --uefi) UEFI=1 ;;
     --install-args) INSTALL_ARGS="$2"; shift ;;
     --mgmt-wan) MGMT_WAN=1 MGMT_PASS=1 ;;
     --mgmt-pass) MGMT_PASS=1 ;;
     --config) CONFIG="$2"; shift ;;
-    -h | --help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -95,6 +102,13 @@ args=(build -p leatos-kernel --target x86_64-unknown-none --quiet)
 [[ -n "$FEATURES" ]] && args+=(--features "$FEATURES")
 cargo "${args[@]}"
 KERNEL="target/x86_64-unknown-none/$PROFILE/leatos"
+if [[ "$UEFI" == 1 ]]; then
+  [[ "$ISO" == 1 ]] && { echo "--uefi with --iso: not yet (docs/uefi-and-pie.md step 6)" >&2; exit 2; }
+  efi_args=(build -p leatos-efi --target x86_64-unknown-uefi --quiet)
+  [[ "$PROFILE" == release ]] && efi_args+=(--release)
+  cargo "${efi_args[@]}"
+  EFI="target/x86_64-unknown-uefi/$PROFILE/leatos-efi.efi"
+fi
 
 IMG_MIB=80
 PART_LBA=2048 # boot partition at 1 MiB, up to 64 MiB
@@ -151,6 +165,14 @@ mcopy -i "$P" "$LIMINE_SHARE/limine-bios.sys" "$WORK/limine.conf" ::/boot/limine
 OBJCOPY="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-objcopy"
 if [[ -x "$OBJCOPY" ]]; then "$OBJCOPY" --strip-debug "$KERNEL" "$WORK/leatos"; else cp "$KERNEL" "$WORK/leatos"; fi
 mcopy -i "$P" "$WORK/leatos" ::/boot/leatos
+if [[ "$UEFI" == 1 ]]; then
+  # UEFI firmware starts \EFI\BOOT\BOOTX64.EFI from a FAT partition (MBR
+  # type 0x0c is enough); it reads the same kernel and this command line.
+  printf '%s\n' "$KARGS" >"$WORK/cmdline"
+  mmd -i "$P" ::/EFI ::/EFI/BOOT
+  mcopy -i "$P" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
+  mcopy -i "$P" "$WORK/cmdline" ::/boot/cmdline
+fi
 # Validated by leatstore (the same checks as the kernel's): a config the
 # router would reject never reaches the card.
 [[ -n "$CONFIG" ]] && target/release/leatstore put "$IMG" config "$CONFIG" >/dev/null
@@ -186,4 +208,4 @@ EOF
   exit 0
 fi
 mv "$IMG" "$OUT"
-echo "image: $OUT ($IMG_MIB MiB: boot + 16 MiB store $STORE_ID${CONFIG:+ with $CONFIG}, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"})"
+echo "image: $OUT ($IMG_MIB MiB: boot + 16 MiB store $STORE_ID${CONFIG:+ with $CONFIG}, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}$([[ "$UEFI" == 1 ]] && printf '; BIOS + UEFI'))"

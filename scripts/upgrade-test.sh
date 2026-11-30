@@ -12,10 +12,15 @@
 #   line, gets DHCP and serves the API again; a second upgrade from the
 #   upgraded kernel; reboot -> the firmware boots the original kernel.
 #   Position-independent kernel (docs/uefi-and-pie.md): upgrade 1 loads the
-#   kernel at its link address (offset +0x0); its command line gives the
+#   kernel where the old one ran (BIOS: its link address); its command line gives the
 #   next kernel kexec_base=$UPGRADE_KEXEC_BASE (default random), so upgrade
 #   2 loads it elsewhere, where it must run, get DHCP and serve the API.
 #   Negative control: UPGRADE_KEXEC_BASE= (empty) fails "runs elsewhere".
+#   LEATOS_BOOT=uefi: the first kernel boots from an apu-image.sh --uefi image
+#   under OVMF (leatos-efi, its default placement: the lowest free place;
+#   efi_base=random can leave too little RAM above the kernel for the
+#   staging area in this 256 MiB VM), so both upgrades run from a
+#   UEFI-booted kernel: its memory map and boot facts come from leatos-efi.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -53,10 +58,21 @@ CRC="$(python3 -I -c 'import sys,zlib; print("%08x" % zlib.crc32(open(sys.argv[1
 # the checks read their log messages from the console.
 ARGS="log=console mgmt=wan mgmt_pass=test lan=10.10.0.1/24"
 
-QEMU_NET=user QEMU_NIC=igb QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" QEMU_APPEND="$ARGS" \
-  scripts/qemu-run.sh "$WORK/boot.elf" >"$LOG" 2>&1 &
+BOOT_WAIT=90
+if [[ "${LEATOS_BOOT:-kernel}" == uefi ]]; then
+  BOOT_WAIT=180 # OVMF under TCG
+  scripts/apu-image.sh --uefi --cmdline "$ARGS" --out "$WORK/boot.img" >/dev/null
+  QEMU_FIRMWARE=uefi QEMU_DISK="$WORK/boot.img" QEMU_NET=user QEMU_NIC=igb \
+    QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" scripts/qemu-run.sh </dev/null >"$LOG" 2>&1 &
+else
+  QEMU_NET=user QEMU_NIC=igb QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" QEMU_APPEND="$ARGS" \
+    scripts/qemu-run.sh "$WORK/boot.elf" >"$LOG" 2>&1 &
+fi
 QPID=$!
-wait_for 1 "dhcp lease" 90 || { echo "  [FAIL] router did not boot"; exit 1; }
+wait_for 1 "dhcp lease" "$BOOT_WAIT" || { echo "  [FAIL] router did not boot"; exit 1; }
+if [[ "${LEATOS_BOOT:-kernel}" == uefi ]]; then
+  check "booted through leatos-efi" 1 "$(grep -ac '^leatos-efi: kernel' "$LOG" || true)"
+fi
 
 code() { curl -s -m 20 -o /dev/null -w '%{http_code}' "$@" || true; }
 check "status without password -> 401, /api/info public" '401 {"auth":true}' "$(code "$URL/api/status") $(curl -s -m 5 "$URL/api/info" || true)"
@@ -73,6 +89,8 @@ check "wrong CRC -> 422" 422 "$(code -m 120 -u admin:test -H 'X-Image-CRC32: dea
 check "refused uploads did not restart the kernel" 1 "$(grep -ac 'leatos 0.1.0' "$LOG")"
 
 KEXEC_BASE="${UPGRADE_KEXEC_BASE-random}"
+# Where the n-th booted kernel ran ("kernel : 0x...").
+start_of() { grep -a "kernel          :" "$LOG" | sed -n "$1p" | sed -n 's/.*kernel          : \(0x[0-9a-f]*\)\.\..*/\1/p' || true; }
 # The load offset the last booted kernel printed ("kernel : ... offset +0x...").
 offset() { grep -a "kernel          :" "$LOG" | tail -1 | sed -n 's/.*offset \([-+]0x[0-9a-f]*\)).*/\1/p' || true; }
 for gen in 2 3; do
@@ -83,7 +101,7 @@ for gen in 2 3; do
   check "upgrade $((gen - 1)): new kernel booted with gen=$gen and got DHCP" 1 "$ok"
   check "upgrade $((gen - 1)): API answers again" x86_64 "$(curl -s -m 5 -u admin:test "$URL/api/status" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["arch"])' 2>/dev/null || true)"
   if [[ "$gen" == 2 ]]; then
-    check "upgrade 1: kernel at its link address" "+0x0" "$(offset)"
+    check "upgrade 1: kernel where the old one ran ($(start_of 1))" "$(start_of 1)" "$(start_of 2)"
   else
     o="$(offset)"
     ok=0; [[ -n "$o" && "$o" != "+0x0" ]] && ok=1
@@ -94,7 +112,7 @@ check "password masked in the log" 0 "$(grep -ac 'mgmt_pass=test' "$LOG" || true
 
 check "reboot accepted" 200 "$(code -u admin:test -X POST "$URL/api/reboot")"
 ok=0
-wait_for 4 "leatos 0.1.0" 60 && [[ "$(grep -a 'bootargs' "$LOG" | tail -1)" != *gen=* ]] && ok=1
+wait_for 4 "leatos 0.1.0" "$BOOT_WAIT" && [[ "$(grep -a 'bootargs' "$LOG" | tail -1)" != *gen=* ]] && ok=1
 check "reboot: firmware boots the original kernel" 1 "$ok"
 
 if [[ "$FAILED" == 0 ]]; then echo "UPGRADE TEST: PASS"; else echo "UPGRADE TEST: FAIL"; exit 1; fi

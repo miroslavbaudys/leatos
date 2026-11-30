@@ -1,8 +1,8 @@
 # UEFI boot and a position-independent kernel (plan)
 
 Status (2026-11-30): steps 1 (x86_64 kernel position independent), 2 (`kexec` loads it
-elsewhere: `kexec_base=`) and 3 (aarch64 position independent, arm64 Image header) done in QEMU;
-the rest planned. Roadmap M18.
+elsewhere: `kexec_base=`), 3 (aarch64 position independent, arm64 Image header) and 4
+(`leatos-efi` on x86_64, OVMF) done in QEMU; the rest planned. Roadmap M18.
 
 leatos is linked and loaded at one fixed physical address: x86_64 at 1 MiB
 (`kernel/linker-x86_64.ld`, `relocation-model=static` in `.cargo/config.toml`), aarch64 at
@@ -186,40 +186,65 @@ Done (step 2):
   elsewhere"; a `boot.S` that patches with offset 0 while running elsewhere dies with a #GP
   before its first console line (its vtables would point into the old kernel's copy).
 - Known cost: RAM below a moved kernel is unused (the heap starts at `__kernel_end`; the range
-  from the RAM region's start to the kernel is mapped read-only). Irrelevant for the test option;
-  `leatos-efi` should load low (step 4), or the heap learns to take both sides.
+  from the RAM region's start to the kernel is mapped read-only). `leatos-efi` therefore loads
+  at the start of the largest region (§3); a random place can leave too little for the
+  upgrade staging area (seen: `efi_base=random` in a 256 MiB VM). Later: the heap takes both
+  sides of the kernel.
 
 ## 3. `leatos-efi`
 
-New workspace member `efi/` (binary `leatos-efi`), same unsafe policy as the kernel (denied,
-modules opt in with a reason, `// SAFETY:` per block). Its logic (choose a base, convert the
-memory map, build the boot information) lives in `boot-image` (sans-IO, tested, fuzzed); the
-stub itself only talks to the firmware and jumps. Cargo aliases `kbuild-efi`,
-`kbuild-efi-a64`.
+Workspace member `efi/` (binary `leatos-efi`, target `x86_64-unknown-uefi`, the `uefi` crate
+0.41 with `alloc`, `global_allocator`, `panic_handler`; `cargo kbuild-efi`, `kclippy-efi`).
+`#![deny(unsafe_code)]`; the unsafe operations (fresh pages as slices, the RSDP copy, the TSC,
+`ExitBootServices`, the jump) are in `efi/src/raw.rs`, one per block. Its decisions live in
+`boot-image` (sans-IO, host tests, fuzzed): `efi::place`, `efi::mb2_type`, `efi::merge`,
+`multiboot2::build_info_into` (no allocation, with the module tag), `x86::identity_map_4g`
+(shared with `kexec.rs`). The aarch64 build (`kbuild-efi-a64`) is step 5.
 
-Flow:
+Done for x86_64 (step 4):
 
-1. Leave the firmware's 5-minute watchdog armed: it resets the machine if the stub hangs, and
-   `ExitBootServices` disarms it. leatos arms its own hardware watchdog later, as today.
-2. Read `\leatos\leatos` (the kernel ELF), `\leatos\cmdline` (one line, like `limine.conf`'s
-   `cmdline`, including `store_id=`), optionally `\leatos\module` (the installer's image) from
-   the ESP the stub was loaded from (`LoadedImage` → `SimpleFileSystem`). Load options, if
-   given, are appended to the command line.
-3. Collect: RSDP (config table, ACPI 2.0 GUID), DTB (config table, DTB GUID; aarch64), GOP
-   framebuffer (linear, 32 bpp, like Multiboot2 tag 8).
-4. Choose a base: `AllocatePages(MaxAddress)` below 4 GiB on x86_64 (the Multiboot2 entry is
-   32-bit), 2 MiB aligned, size = the image's memory size. `efi_base=<addr>|random` (stub
-   option, from the same command line) for tests.
-5. `GetMemoryMap` + `ExitBootServices` (retried once on a stale map key, as the spec requires).
-   Conventional, loader and boot-services memory become available RAM; runtime services,
-   ACPI NVS, reserved, MMIO and unusable stay out. Runtime services are not used:
-   `SetVirtualAddressMap` is not called and leatos keeps its own RTC and reset paths.
-6. Copy the image, build the Multiboot2 info in loader memory below 4 GiB, enter (§1.4). On
-   aarch64 clean the image, DTB and info to the point of coherency and turn the MMU and caches
-   off first (EL2 or EL1, as the firmware left it: `boot.S` already drops from EL2).
+1. The firmware's 5-minute watchdog stays armed: it resets the machine if the stub hangs, and
+   `ExitBootServices` disarms it. leatos arms its own hardware watchdog later, as before.
+2. Reads `\boot\leatos` (the same kernel ELF Limine starts: one copy on the partition),
+   `\boot\cmdline` (one line, written by `apu-image.sh --uefi`, including `store_id=`), and
+   `\boot\module` if present, from the partition it was loaded from. Load options are not used.
+3. Collects the RSDP (configuration table, ACPI 2.0, else 1.0) and the GOP framebuffer (RGB,
+   BGR or bitmask; Multiboot2 tag 8, 32 bpp).
+4. **Placement** (`efi::place`): the start of the largest conventional region below 4 GiB, or
+   the link address when it lies in that region (BIOS-like maps). Found under OVMF: 1 MiB is
+   free, but only up to 8 MiB (OVMF keeps memory there), and the kernel's heap is the free RAM
+   after it in its region: a kernel at its link address got 1 MiB of heap and panicked. The
+   largest region gives it all (OVMF, 256 MiB VM: kernel at 24 MiB, 176 MiB heap + staging).
+   `efi_base=0x<hex>|random` (stub option on the same command line, the kernel ignores it):
+   `random` = a 2 MiB step in the lower half of the largest region, never the link address.
+   The kernel is loaded (`flatten`) into pages allocated at that address before exiting.
+5. `ExitBootServices` (the `uefi` crate retries once on a stale map key). Then no allocation
+   and no firmware call: the final map's entries (at most 512) become Multiboot2 types
+   (loader, boot services and conventional memory available; ACPI reclaim, NVS, unusable;
+   everything else reserved), sorted and merged (`efi::merge`), at most 64 (the kernel keeps
+   64). Runtime services are not used; `SetVirtualAddressMap` is not called.
+6. The boot information is built into pages allocated before exiting, the identity tables and
+   a copy of `kexec.S` (the kernel's trampoline, the same source file) next to it; then
+   `cli`, CR3 = those tables, jump to the trampoline with length 0 (the kernel is in place):
+   32-bit protected mode, paging off, `eax` = magic, `ebx` = info.
+7. The stub prints the command line with `mgmt_pass=` / `pppoe_pass=` masked, as the kernel
+   does (found by `upgrade-test.sh`'s "password masked" check).
 
-The persistent upgrade keeps working unchanged: `leatos-efi` starts the ESP's kernel (the
-golden one), which enters the stored kernel through `kexec` with the boot facts it was given.
+**`kexec` after a UEFI boot** (`upgrade::choose_base`): the next kernel goes where the running
+one runs (position independent), else the link address, else the lowest free 2 MiB step, always
+checked against the memory map. Before, it went to the link address unchecked: after `leatos-efi`
+that is the 7 MiB region (heap too small) and may even be firmware memory.
+
+Tested (QEMU q35 + OVMF from Homebrew's QEMU, `QEMU_FIRMWARE=uefi`, TCG): `LEATOS_BOOT=uefi
+scripts/smoke-test.sh` (every case; `efi_base=random`, the boot case checks that the kernel runs
+where `leatos-efi` put it; control `SMOKE_UEFI_FIRMWARE=bios`: Limine boots the same image and
+the check fails); `LEATOS_BOOT=uefi scripts/upgrade-test.sh` (both upgrades from a UEFI-booted
+kernel, reboot → OVMF → `leatos-efi` again); the store on the boot disk (AHCI after OVMF's own
+driver) opens by `store_id=`. Not run under OVMF yet: the lab, persist- and store-test (they
+boot the ELF directly), Proxmox `QEMU_PROXMOX=1` with OVMF, a GOP framebuffer (`-vga none`).
+
+The persistent upgrade keeps working unchanged: `leatos-efi` starts the boot partition's kernel
+(the golden one), which enters the stored kernel through `kexec` with the boot facts it was given.
 
 ### 3.1 Disk images and the installer
 
@@ -227,8 +252,9 @@ golden one), which enters the stored kernel through `kexec` with the boot facts 
   `BOOTAA64.EFI`), so the image layout stays MBR + FAT + store partition (type 0xda):
   `config-store` needs no GPT lookup. The FAT partition gets type 0xef where it is the ESP;
   BIOS images keep their layout.
-- `scripts/apu-image.sh --uefi`: Limine BIOS and `leatos-efi` on the same partition, so one
-  image boots either way.
+- `scripts/apu-image.sh --uefi` (done): Limine BIOS and `leatos-efi` (`\EFI\BOOT\BOOTX64.EFI`,
+  `\boot\cmdline`) on the same partition, MBR type 0x0c kept (OVMF boots it), so one image
+  boots either way.
 - The installer ISO gets an El Torito EFI boot image (xorriso `-e`) next to Limine's BIOS one.
 
 ## 4. Real aarch64 hardware: what else it needs

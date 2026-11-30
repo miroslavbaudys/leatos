@@ -10,6 +10,8 @@
 //! - [`LoadPlan::flatten`]: the memory image `[lo, hi)` (file bytes +
 //!   zeroed `.bss`), ready for one `memmove`
 //! - [`multiboot2`]: find the header in an image; build boot information
+//! - [`efi`]: the UEFI loader's decisions (memory map, where the kernel goes)
+//! - [`x86`]: identity page tables for entering a kernel from long mode
 //! - [`crc32`]: integrity check of an upload
 //!
 //! `#![no_std]` + `alloc`, sans-IO, no unsafe: bytes in, plans and bytes out.
@@ -19,7 +21,9 @@
 
 extern crate alloc;
 
+pub mod efi;
 pub mod multiboot2;
+pub mod x86;
 
 use alloc::vec::Vec;
 

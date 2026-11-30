@@ -47,6 +47,11 @@
 #                        Proxmox boots virtio0 / sata0): a disk the installer wrote
 #   QEMU_CDROM=iso       boot an ISO as a CD via SeaBIOS + Limine (x86_64; the
 #                        installer, scripts/apu-image.sh --iso), as Proxmox attaches it
+#   QEMU_FIRMWARE=uefi   x86_64 with QEMU_DISK / QEMU_CDROM: OVMF instead of SeaBIOS
+#                        (Homebrew QEMU's edk2-x86_64-code.fd, its variable store
+#                        edk2-i386-vars.fd in snapshot mode: never written), so the
+#                        disk boots through leatos-efi (apu-image.sh --uefi,
+#                        docs/uefi-and-pie.md); QEMU_OVMF_CODE / QEMU_OVMF_VARS override
 #   QEMU_STORE=img       attach img as a virtio-blk disk (the router's store; create
 #                        one with `cargo run -q -p leatstore -- create img`). Written
 #                        in place: pass a copy to keep the original
@@ -154,6 +159,14 @@ if [[ "$ARCH" == x86_64 ]]; then
       MACHINE+=(-device "pci-bridge,id=pci.$i,bus=pcidmi,addr=$((i + 1)).0,chassis_nr=$((i + 1))")
     done
     MACHINE+=(-device virtio-balloon-pci,id=balloon0,bus=pci.0,addr=0x3)
+  fi
+  if [[ "${QEMU_FIRMWARE:-bios}" == uefi ]]; then
+    share="$(cd "$(dirname "$(command -v qemu-system-x86_64)")/../share/qemu" 2>/dev/null && pwd || true)"
+    code="${QEMU_OVMF_CODE:-$share/edk2-x86_64-code.fd}"
+    vars="${QEMU_OVMF_VARS:-$share/edk2-i386-vars.fd}"
+    [[ -f "$code" && -f "$vars" ]] || { echo "QEMU_FIRMWARE=uefi: no OVMF at $code / $vars" >&2; exit 2; }
+    MACHINE+=(-drive "if=pflash,format=raw,unit=0,readonly=on,file=$code"
+      -drive "if=pflash,format=raw,unit=1,snapshot=on,file=$vars")
   fi
   # `max` gives TCG every feature it emulates (NX, x2APIC, invariant TSC).
   if [[ "$QEMU_ACCEL" == tcg ]]; then CPU=(-accel tcg -cpu max); else CPU=(-accel "$QEMU_ACCEL" -cpu host); fi

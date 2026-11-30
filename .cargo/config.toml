@@ -10,6 +10,9 @@ kbuild-x86 = "build -p leatos-kernel --target x86_64-unknown-none"
 krun-x86 = "run -p leatos-kernel --target x86_64-unknown-none"
 kclippy-x86 = "clippy -p leatos-kernel --target x86_64-unknown-none"
 ksmoke = "run -p leatos-kernel --target aarch64-unknown-none --features smoke-test"
+# The UEFI loader (efi/, docs/uefi-and-pie.md §3): BOOTX64.EFI.
+kbuild-efi = "build -p leatos-efi --target x86_64-unknown-uefi"
+kclippy-efi = "clippy -p leatos-efi --target x86_64-unknown-uefi"
 
 [target.aarch64-unknown-none]
 # `cargo krun` hands the built ELF to this script, which boots it in QEMU.

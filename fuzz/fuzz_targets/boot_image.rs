@@ -3,9 +3,13 @@
 //! never crash the router). Checks: an accepted plan lies inside the
 //! allowed range, its entry inside the image; flattening fits its length;
 //! a rebased plan (position-independent kernels) is the same image moved:
-//! inside the range, offsets and alignment kept, the same flat bytes.
+//! inside the range, offsets and alignment kept, the same flat bytes; the
+//! UEFI loader's placement lies inside a free region and the range (a
+//! fixed kernel never moves) and its merged memory map is sorted, without
+//! empty or touching entries of one type.
 #![no_main]
 
+use boot_image::efi::{self, Place};
 use boot_image::{multiboot2, parse};
 use libfuzzer_sys::fuzz_target;
 
@@ -21,6 +25,23 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(multiboot2::Framebuffer::parse(tag), Some(fb));
     }
     let crc = boot_image::crc32(0, data);
+    // A memory map from the input's last bytes: (base, length, type).
+    let mut map: Vec<multiboot2::MmapEntry> = data
+        .rchunks_exact(9)
+        .take(64)
+        .map(|c| {
+            let base = u64::from(u32::from_le_bytes([c[0], c[1], c[2], c[3]])) << 12;
+            let len = u64::from(u32::from_le_bytes([c[4], c[5], c[6], c[7]])) << 12;
+            (base, len, efi::mb2_type(u32::from(c[8] & 0x1f)))
+        })
+        .collect();
+    let free: Vec<(u64, u64)> = map.iter().filter(|e| e.2 == efi::MB2_AVAILABLE).map(|e| (e.0, e.1)).collect();
+    let n = efi::merge(&mut map);
+    for w in map[..n].windows(2) {
+        assert!(w[0].0 <= w[1].0, "sorted: {w:?}");
+        assert!(!(w[0].2 == w[1].2 && w[0].0 + w[0].1 == w[1].0), "touching, same type: {w:?}");
+    }
+    assert!(map[..n].iter().all(|e| e.1 > 0));
     for machine in [62u16, 183] {
         if let Ok(plan) = parse(data, machine, MIN, MAX) {
             assert!(MIN <= plan.lo && plan.lo <= plan.hi && plan.hi <= MAX, "{plan:?}");
@@ -33,6 +54,14 @@ fuzz_target!(|data: &[u8]| {
             let mut out = vec![0u8; if small { plan.len() } else { 0 }];
             if small {
                 plan.flatten(data, &mut out);
+            }
+            for want in [Place::Default, Place::Random(u64::from(crc)), Place::At(MIN + (u64::from(crc % 64) << 21))] {
+                if let Some(p) = efi::place(&plan, &free, MIN, MAX, want) {
+                    assert!(MIN <= p.lo && p.hi <= MAX, "{p:?}");
+                    assert!(free.iter().any(|&(b, l)| b <= p.lo && p.hi <= b.saturating_add(l)), "{p:?} not in {free:?}");
+                    assert_eq!(p.len(), plan.len());
+                    assert!(plan.relocatable || p.lo == plan.lo, "a fixed kernel moved: {p:?}");
+                }
             }
             // Targets from the input: aligned, misaligned, out of range.
             let step = u64::from(crc % 512) << 12;
