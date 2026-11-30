@@ -3,7 +3,8 @@
 Status (2026-11-30): steps 1 (x86_64 kernel position independent), 2 (`kexec` loads it
 elsewhere: `kexec_base=`), 3 (aarch64 position independent, arm64 Image header), 4
 (`leatos-efi` on x86_64, OVMF), 5 (`leatos-efi` on aarch64, AAVMF; aarch64 `kexec`) and 6
-(installer ISO with EFI boot) done in QEMU; step 7 (a board) planned. Roadmap M18.
+(installer ISO with EFI boot) done in QEMU; step 7 (a board) deferred: no board chosen yet
+(2026-11-30). Roadmap M18.
 
 leatos is linked and loaded at one fixed physical address: x86_64 at 1 MiB
 (`kernel/linker-x86_64.ld`, `relocation-model=static` in `.cargo/config.toml`), aarch64 at
