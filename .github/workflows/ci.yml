@@ -34,10 +34,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: host
+      # The kernel and the UEFI loader are no_std binaries for their own
+      # targets; the kernel job checks them.
       - name: cargo test
-        run: cargo test --workspace --exclude leatos-kernel
+        run: cargo test --workspace --exclude leatos-kernel --exclude leatos-efi
       - name: cargo clippy
-        run: cargo clippy --workspace --exclude leatos-kernel --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude leatos-kernel --exclude leatos-efi --all-targets -- -D warnings
 
   kernel:
     name: Kernel ${{ matrix.arch }} (clippy per feature + build)
@@ -49,9 +51,11 @@ jobs:
           - arch: aarch64
             clippy: kclippy
             build: kbuild
+            efi: efi-a64
           - arch: x86_64
             clippy: kclippy-x86
             build: kbuild-x86
+            efi: efi
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install # installs what rust-toolchain.toml names
@@ -60,10 +64,14 @@ jobs:
           key: kernel-${{ matrix.arch }}
       - name: clippy (default and every test feature, as CLAUDE.md asks)
         run: |
-          for f in "" smoke-test idle-poll fault-wx fault-stack fault-hang fault-panic; do
+          for f in "" smoke-test idle-poll fault-wx fault-stack fault-hang fault-panic wg-replay-off; do
             echo "::group::cargo ${{ matrix.clippy }} ${f:+--features $f}"
             cargo ${{ matrix.clippy }} ${f:+--features $f} -- -D warnings
             echo "::endgroup::"
           done
       - name: build (links with the kernel's linker script)
         run: cargo ${{ matrix.build }} --release
+      - name: UEFI loader (clippy + build)
+        run: |
+          cargo kclippy-${{ matrix.efi }} -- -D warnings
+          cargo kbuild-${{ matrix.efi }} --release
