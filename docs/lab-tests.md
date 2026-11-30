@@ -31,6 +31,9 @@ Variables that work with any QEMU-based script:
 - Negative controls: `QEMU_APPEND=panic=halt`, `QEMU_APPEND=watchdog=0`, `QEMU_WDT=0`. QEMU gets
   `-device i6300esb` unless `QEMU_WDT=0`.
 - `LEATOS_BOOT=limine scripts/smoke-test.sh` boots the apu4 image through SeaBIOS + Limine.
+- `LEATOS_BOOT=uefi scripts/lab-test.sh`: the router boots from a `--uefi` image under OVMF (its
+  command line in `\boot\cmdline`, `log=console` added); fails unless it came up through
+  `leatos-efi`. Modes that seed a store are refused.
 - `LEATOS_BOOT=uefi scripts/smoke-test.sh` boots the same image built with `--uefi` through OVMF
   and `leatos-efi` (`QEMU_FIRMWARE=uefi`), the kernel at `efi_base=$SMOKE_EFI_BASE` (default
   `random`); the boot case also checks that it runs where `leatos-efi` placed it. Negative control

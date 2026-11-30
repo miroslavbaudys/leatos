@@ -25,6 +25,11 @@
 #   QEMU_ACCEL=tcg       run without hardware acceleration
 #   LEATOS_ARCH=x86_64  run the x86_64 router kernel (QEMU q35, TCG); the
 #                        client and ISP VMs stay aarch64
+#   LEATOS_BOOT=uefi    x86_64 router booted from an apu-image.sh --uefi image under
+#                        OVMF (leatos-efi, docs/uefi-and-pie.md), ROUTER_ARGS in its
+#                        \boot\cmdline; the modes that seed a store (LAB_GUEST,
+#                        LAB_DOT, LAB_WG, ...) are refused: the image's own store
+#                        would be used instead
 #   LAB_SHAPE_KBIT=10000 router shapes both directions at this rate and the
 #                        client checks throughput + latency under load
 #                        (0 = unshaped router, shaping checks skipped)
@@ -678,6 +683,8 @@ source scripts/lab/common.sh
 lab_cpu_flags
 
 echo "== build"
+BOOT_MODE="${LEATOS_BOOT:-kernel}"
+case "$BOOT_MODE" in kernel) ;; uefi) LEATOS_ARCH=x86_64 ;; *) echo "LEATOS_BOOT must be kernel or uefi" >&2; exit 2 ;; esac
 ARCH="${LEATOS_ARCH:-aarch64}"
 cargo build -q -p leatos-kernel --target "$ARCH-unknown-none" $KERNEL_FEATURES
 MODLOOP=""
@@ -969,10 +976,25 @@ fi
 PAGE_SHA=$(shasum -a 256 kernel/src/net/mgmt.html | cut -d' ' -f1)
 
 echo "== start leatos${ROUTER_ARGS:+ ($(echo "$ROUTER_ARGS" | sed 's/pppoe_pass=[^ ]*/pppoe_pass=***/'))}"
+BOOT_WAIT=40
+if [[ "$BOOT_MODE" == uefi ]]; then
+  [[ -z "$ROUTER_STORE" ]] || { echo "LEATOS_BOOT=uefi: this mode seeds a store, which the image's own would replace" >&2; exit 2; }
+  # qemu-run.sh adds log=console only to -kernel boots: here the image's command line needs it.
+  uefi_args="$ROUTER_ARGS"; [[ " $uefi_args" == *" log="* ]] || uefi_args="log=console $uefi_args"
+  scripts/apu-image.sh --debug --uefi $KERNEL_FEATURES --cmdline "$uefi_args" --out "$WORK/router.img" >/dev/null
+  BOOT_WAIT=150 # OVMF under TCG
+  QEMU_FIRMWARE=uefi QEMU_DISK="$WORK/router.img" QEMU_NIC_SWAP="${NIC_SWAP:+1}" QEMU_NET=lab LAB_LAN_PORT="$LAN_PORT" LAB_LAN_PEER="$ROUTER_PEER" LAB_WAN_PORT="$WAN_PORT" LAB_LAN_PORTS="${PORTS:+$LAN1_PORT $LAN2_PORT$([[ "$PORTS_EXTRA" == 1 ]] && echo " $EXTRA_PORT")}" QEMU_PCAP_DIR="$PCAP_DIR" QEMU_ACCEL="$QEMU_ACCEL" \
+    scripts/qemu-run.sh >"$WORK/router.log" 2>&1 &
+else
 QEMU_NIC_SWAP="${NIC_SWAP:+1}" QEMU_STORE="$ROUTER_STORE" QEMU_NET=lab LAB_LAN_PORT="$LAN_PORT" LAB_LAN_PEER="$ROUTER_PEER" LAB_WAN_PORT="$WAN_PORT" LAB_LAN_PORTS="${PORTS:+$LAN1_PORT $LAN2_PORT$([[ "$PORTS_EXTRA" == 1 ]] && echo " $EXTRA_PORT")}" QEMU_PCAP_DIR="$PCAP_DIR" QEMU_ACCEL="$QEMU_ACCEL" QEMU_APPEND="$ROUTER_ARGS" \
   scripts/qemu-run.sh "target/$ARCH-unknown-none/debug/leatos" >"$WORK/router.log" 2>&1 &
+fi
 PIDS+=($!)
-wait_for "$WORK/router.log" "leatos: boot ok" 40 || { echo "router did not boot:"; cat "$WORK/router.log"; exit 1; }
+wait_for "$WORK/router.log" "leatos: boot ok" "$BOOT_WAIT" || { echo "router did not boot:"; cat "$WORK/router.log"; exit 1; }
+if [[ "$BOOT_MODE" == uefi ]]; then
+  tr -d '\r' <"$WORK/router.log" | grep -q '^leatos-efi: kernel' || { echo "  LAB FAIL: LEATOS_BOOT=uefi: the router did not come up through leatos-efi"; exit 1; }
+  tr -d '\r' <"$WORK/router.log" | grep -E '^leatos-efi: kernel|^  kernel          :' | sed 's/^/  /'
+fi
 # When the host sees the router's first SNTP sync (compared with the time
 # the router then reports).
 ( wait_for "$WORK/router.log" "ntp  .*synced to" 90 && date -u +%s >"$WORK/ntp-seen" ) &

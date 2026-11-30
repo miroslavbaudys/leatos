@@ -240,8 +240,14 @@ scripts/smoke-test.sh` (every case; `efi_base=random`, the boot case checks that
 where `leatos-efi` put it; control `SMOKE_UEFI_FIRMWARE=bios`: Limine boots the same image and
 the check fails); `LEATOS_BOOT=uefi scripts/upgrade-test.sh` (both upgrades from a UEFI-booted
 kernel, reboot → OVMF → `leatos-efi` again); the store on the boot disk (AHCI after OVMF's own
-driver) opens by `store_id=`. Not run under OVMF yet: the lab, persist- and store-test (they
-boot the ELF directly), Proxmox `QEMU_PROXMOX=1` with OVMF, a GOP framebuffer (`-vga none`).
+driver) opens by `store_id=`; `LEATOS_BOOT=uefi scripts/lab-test.sh` (the default lab, 55
+checks; the modes that seed a store are refused: the image's own store would win);
+`QEMU_PROXMOX=1` + `LEATOS_BOOT=uefi` smoke (Proxmox's q35 layout with `bios: ovmf`: the NIC
+behind its bridges, the store on `sata0`); the GOP framebuffer with `-device VGA` (1280x800,
+handed over as tag 8, the kernel's screen console 182x50 on it; the pixels were not looked at:
+QEMU's monitor is not reachable from the test sandbox, docs/proxmox.md §8 does it by hand). Not
+run under OVMF: persist- and store-test (they boot the ELF directly; the persistent-upgrade
+loader and `kexec` are covered by the UEFI upgrade test and the store by the boot disk).
 
 The persistent upgrade keeps working unchanged: `leatos-efi` starts the boot partition's kernel
 (the golden one), which enters the stored kernel through `kexec` with the boot facts it was given.
