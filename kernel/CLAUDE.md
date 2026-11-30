@@ -8,7 +8,9 @@ Boot arguments: docs/boot-arguments.md.
 - `src/main.rs`: the arch-neutral boot order (`kmain`). `#![deny(unsafe_code)]` applies crate-wide.
 - `src/arch/`: **all** CPU-specific code. `arch/mod.rs` documents the API every backend provides.
   - `aarch64/`: boot.S, cpu, exceptions + IRQ entry, irqchip = GICv3, timer, mmu descriptors,
-    power = PSCI, console = PL011, smp = PSCI `CPU_ON`; kexec, rtc and watchdog are stubs.
+    power = PSCI, console = PL011, smp = PSCI `CPU_ON` (and `CPU_OFF` from `park` before a
+    kexec), kexec (+ kexec.S: MMU off, copy, enter with the DTB + Multiboot2 info); rtc and
+    watchdog are stubs. Whichever core enters `boot.S` boots (after a kexec: the services core).
   - `x86_64/`: boot.S = PVH + Multiboot2 entry → long mode, AP trampoline; isr.S; exceptions =
     IDT/TSS/IST; irqchip = local APIC + MSI-X (+ IOAPIC entries for ISA IRQs from the MADT only:
     COM1's IRQ 4, the keyboard's IRQ 1);
@@ -35,7 +37,10 @@ Boot arguments: docs/boot-arguments.md.
     notext` (precompiled `core`), relocations into `.text` park; early map = the kernel's and
     the DTB's GiB, the RAM bank after discovery (`arch::mmu::boot_map_ram`). An arm64 Image
     header at `_start` (flat binary: QEMU, U-Boot `booti`, UEFI). `BootInfo::keep` (the DTB) is
-    kept out of the heap and mapped read-only.
+    kept out of the heap and mapped read-only. Multiboot2 info in x1 / magic in x2 (leatos-efi,
+    kexec): command line, RAM region and module from it, devices from the DTB.
+- `src/pci.rs`: BARs firmware placed beyond the kernel's address space (`arch::mmu::VA_BITS`;
+  AAVMF's 64-bit window at 512 GiB) move to the top of the 32-bit window.
 
 ## Ports
 
@@ -159,7 +164,7 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   config kept (`store::probe` + `Store::into_disk`; an unconfirmed trial aborts,
   `install_keep=0`), `install_image::Image::plan` written and read back, reset. The only code
   that writes a whole disk. `check_module` logs the module's state on every boot.
-- `src/upgrade.rs`: kernel upgrades (docs/upgrades.md; x86_64 only).
+- `src/upgrade.rs`: kernel upgrades (docs/upgrades.md; x86_64 and aarch64).
   - In RAM: validate + flatten an uploaded kernel in the staging area at the top of RAM
     (`mm::heap::take_staging`); `arch::kexec` copies it into place and enters it like a Multiboot2
     loader.

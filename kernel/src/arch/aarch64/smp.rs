@@ -73,9 +73,29 @@ pub fn start(
     }
 }
 
-/// Nothing to do on aarch64 (no in-RAM kernel replacement).
-#[allow(dead_code)]
-pub fn park_others() {}
+/// Before an in-RAM upgrade, after `smp::stop_others`: the parked cores
+/// power themselves off (PSCI CPU_OFF), so the next kernel can start them
+/// with CPU_ON. Waits up to 100 ms per core for PSCI to report it off.
+pub fn park_others() {
+    super::cpu::PARK_OFF.store(true, Ordering::Release);
+    // SAFETY: `sev` wakes the cores waiting in `park`'s `wfe`; no memory effect.
+    unsafe { asm!("dsb sy", "sev", options(nostack, preserves_flags)) };
+    let me = super::cpu::hw_core_id();
+    for core in 0..crate::smp::online() {
+        let id = mpidr(core);
+        if id == me {
+            continue;
+        }
+        let end = crate::timer::Instant::now().checked_add(core::time::Duration::from_millis(100));
+        while super::power::psci(super::power::AFFINITY_INFO, id, 0, 0) != 1 {
+            if end.is_some_and(|e| crate::timer::Instant::now() >= e) {
+                crate::println!("  upgrade         : core {core} (mpidr {id:#x}) did not turn off");
+                break;
+            }
+            core::hint::spin_loop();
+        }
+    }
+}
 
 /// Called by `boot.S` on a secondary core.
 #[unsafe(no_mangle)]

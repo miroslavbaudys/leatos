@@ -49,4 +49,6 @@ fn main() {
     println!("cargo:rerun-if-changed=src/arch/aarch64/boot.S");
     println!("cargo:rerun-if-changed=src/arch/x86_64/boot.S");
     println!("cargo:rerun-if-changed=src/arch/x86_64/isr.S");
+    println!("cargo:rerun-if-changed=src/arch/x86_64/kexec.S");
+    println!("cargo:rerun-if-changed=src/arch/aarch64/kexec.S");
 }

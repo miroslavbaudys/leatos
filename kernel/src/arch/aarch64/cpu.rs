@@ -2,6 +2,7 @@
 
 use aarch64_cpu::registers::{CurrentEL, Read};
 use core::arch::asm;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Current exception level (0–3).
 pub fn privilege_level() -> u8 {
@@ -75,14 +76,27 @@ pub fn wait_for_interrupt() {
     aarch64_cpu::asm::wfi();
 }
 
-/// Stop this core forever, never powering off: a core stopped by another
-/// (`smp::stop_others`) while that one still reports and resets.
+/// Set by `smp::park_others` before an in-RAM upgrade: parked cores turn
+/// themselves off, so the next kernel can start them again (PSCI CPU_ON
+/// refuses a core that is still on).
+pub(super) static PARK_OFF: AtomicBool = AtomicBool::new(false);
+
+/// Stop this core: a core stopped by another (`smp::stop_others`) while
+/// that one still reports and resets. It waits (`wfe`) until the machine
+/// resets, or until [`PARK_OFF`] asks it to power off (PSCI CPU_OFF).
 pub fn park() -> ! {
     irq_disable();
     loop {
+        if PARK_OFF.load(Ordering::Acquire) {
+            // Does not return on success (QEMU's HVF backend returns, and
+            // then never restarts the core at the new kernel's entry:
+            // docs/uefi-and-pie.md §4).
+            super::power::psci(super::power::CPU_OFF, 0, 0, 0);
+        }
         aarch64_cpu::asm::wfe();
     }
 }
+
 
 /// Stop forever. With the `smoke-test` feature, power off instead so an
 /// automated QEMU run terminates.

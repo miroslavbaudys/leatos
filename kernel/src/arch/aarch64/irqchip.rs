@@ -25,6 +25,7 @@ const GICD_IGROUPR: usize = 0x0080;
 const GICD_ISENABLER: usize = 0x0100;
 const GICD_ICENABLER: usize = 0x0180;
 const GICD_ICPENDR: usize = 0x0280;
+const GICD_ICACTIVER: usize = 0x0380;
 const GICD_IPRIORITYR: usize = 0x0400;
 const GICD_ICFGR: usize = 0x0c00;
 const GICD_IROUTER: usize = 0x6000;
@@ -47,6 +48,7 @@ const GICR_IGROUPR0: usize = SGI_BASE + 0x0080;
 const GICR_ISENABLER0: usize = SGI_BASE + 0x0100;
 const GICR_ICENABLER0: usize = SGI_BASE + 0x0180;
 const GICR_ICPENDR0: usize = SGI_BASE + 0x0280;
+const GICR_ICACTIVER0: usize = SGI_BASE + 0x0380;
 const GICR_IPRIORITYR: usize = SGI_BASE + 0x0400;
 
 /// Default priority for every interrupt (lower = more urgent; PMR is 0xff).
@@ -121,11 +123,15 @@ impl Gic {
     fn init_distributor(&mut self) {
         self.gicd.write32(GICD_CTLR, 0);
         self.wait_rwp_d();
-        // SPIs (32..): group 1, disabled, not pending, default priority, level.
+        // SPIs (32..): group 1, disabled, not pending, not active, default
+        // priority, level. Not active: after an in-RAM upgrade the old
+        // kernel may have left one active (never EOI'd), which would then
+        // never be delivered again.
         for i in (32..self.lines).step_by(32) {
             self.gicd.write32(GICD_IGROUPR + i / 8, 0xffff_ffff);
             self.gicd.write32(GICD_ICENABLER + i / 8, 0xffff_ffff);
             self.gicd.write32(GICD_ICPENDR + i / 8, 0xffff_ffff);
+            self.gicd.write32(GICD_ICACTIVER + i / 8, 0xffff_ffff);
         }
         for i in (32..self.lines).step_by(4) {
             self.gicd.write32(GICD_IPRIORITYR + i, DEFAULT_PRIO);
@@ -148,6 +154,12 @@ impl Gic {
         self.gicr.write32(rd + GICR_IGROUPR0, 0xffff_ffff);
         self.gicr.write32(rd + GICR_ICENABLER0, 0xffff_ffff);
         self.gicr.write32(rd + GICR_ICPENDR0, 0xffff_ffff);
+        // Not active: a core the old kernel stopped from its stop IPI's
+        // handler (smp::on_ipi -> park -> CPU_OFF) left that SGI active, and
+        // CPU_ON resets the CPU interface but not the redistributor; every
+        // wake IPI then stayed pending and the core slept forever (found
+        // with an in-RAM upgrade on 4 cores under TCG).
+        self.gicr.write32(rd + GICR_ICACTIVER0, 0xffff_ffff);
         for i in (0..32).step_by(4) {
             self.gicr.write32(rd + GICR_IPRIORITYR + i, DEFAULT_PRIO);
         }

@@ -9,7 +9,8 @@
 #   LEATOS_ARCH=x86_64 scripts/smoke-test.sh   # x86_64 kernel on QEMU q35 (TCG)
 #   LEATOS_BOOT=limine scripts/smoke-test.sh   # x86_64 via the apu4 disk image:
 #                                               # SeaBIOS -> Limine -> Multiboot2
-#   LEATOS_BOOT=uefi scripts/smoke-test.sh     # x86_64 via the same image built with --uefi:
+#   LEATOS_BOOT=uefi scripts/smoke-test.sh     # x86_64 (or LEATOS_ARCH=aarch64: QEMU virt +
+#                                               # AAVMF) via the same image built with --uefi:
 #                                               # OVMF -> leatos-efi -> Multiboot2, the kernel
 #                                               # at efi_base=$SMOKE_EFI_BASE (default random;
 #                                               # empty: the stub's choice). The boot case also
@@ -43,7 +44,12 @@ cd "$(dirname "$0")/.."
 
 CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw image}"
 BOOT_MODE="${LEATOS_BOOT:-kernel}"
-case "$BOOT_MODE" in kernel) ;; limine | uefi) LEATOS_ARCH=x86_64 ;; *) echo "LEATOS_BOOT must be kernel, limine or uefi" >&2; exit 2 ;; esac
+case "$BOOT_MODE" in
+  kernel) ;;
+  limine) LEATOS_ARCH=x86_64 ;;
+  uefi) LEATOS_ARCH="${LEATOS_ARCH:-x86_64}" ;; # aarch64: QEMU virt + AAVMF
+  *) echo "LEATOS_BOOT must be kernel, limine or uefi" >&2; exit 2 ;;
+esac
 ARCH="${LEATOS_ARCH:-aarch64}"
 case "$ARCH" in aarch64 | x86_64) ;; *) echo "LEATOS_ARCH must be aarch64 or x86_64" >&2; exit 2 ;; esac
 TARGET="$ARCH-unknown-none"
@@ -64,7 +70,7 @@ boot() { # features [extra kernel arguments] [boots to wait for]
   if [[ "$BOOT_MODE" == limine ]]; then
     scripts/apu-image.sh --debug --features "$1" --cmdline "log=console${args:+ $args}" --out "$IMG" >/dev/null
   elif [[ "$BOOT_MODE" == uefi ]]; then
-    scripts/apu-image.sh --debug --uefi --features "$1" \
+    scripts/apu-image.sh --debug --uefi --arch "$ARCH" --features "$1" \
       --cmdline "log=console${args:+ $args}${EFI_BASE:+ efi_base=$EFI_BASE}" --out "$IMG" >/dev/null
   else
     cargo build -p leatos-kernel --target "$TARGET" --features "$1" --quiet
@@ -73,7 +79,7 @@ boot() { # features [extra kernel arguments] [boots to wait for]
   if [[ "$BOOT_MODE" == limine ]]; then
     QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh >"$LOG" 2>&1 &
   elif [[ "$BOOT_MODE" == uefi ]]; then
-    QEMU_FIRMWARE="${SMOKE_UEFI_FIRMWARE:-uefi}" QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" \
+    LEATOS_ARCH="$ARCH" QEMU_FIRMWARE="${SMOKE_UEFI_FIRMWARE:-uefi}" QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" \
       scripts/qemu-run.sh </dev/null >"$LOG" 2>&1 &
   else
     QEMU_APPEND="$args" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh "${BOOT_FILE:-$KERNEL}" >"$LOG" 2>&1 &
@@ -163,7 +169,7 @@ for c in $CASES; do
       grep -E "WATCHDOG" "$LOG" | head -1 | sed 's/^/        /' || true
       ;;
     image)
-      if [[ "$ARCH" != aarch64 || "$BOOT_MODE" != kernel ]]; then echo "  [SKIP] image (aarch64 only)"; continue; fi
+      if [[ "$ARCH" != aarch64 || "$BOOT_MODE" != kernel ]]; then echo "  [SKIP] image (aarch64 -kernel boots only)"; continue; fi
       cargo build -p leatos-kernel --target "$TARGET" --features smoke-test --quiet
       objcopy="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-objcopy"
       "$objcopy" -O binary "$KERNEL" "$LOG.arm64"

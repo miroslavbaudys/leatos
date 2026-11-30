@@ -1,7 +1,7 @@
 # Kernel upgrades
 
-Two ways to replace the running kernel over the network (x86_64 only:
-both rely on `arch::kexec`):
+Two ways to replace the running kernel over the network (both rely on `arch::kexec`: x86_64
+and, since M18 step 5, aarch64 — docs/uefi-and-pie.md §3.2):
 
 | | In RAM | Persistent |
 |---|---|---|

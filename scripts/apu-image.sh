@@ -28,6 +28,10 @@
 #                                              # \EFI\BOOT\BOOTX64.EFI next to Limine, the kernel
 #                                              # command line in \boot\cmdline (docs/uefi-and-pie.md
 #                                              # §3); BIOS still boots it through Limine
+#   scripts/apu-image.sh --arch aarch64        # the aarch64 kernel, UEFI only (implies --uefi):
+#                                              # leatos-efi as \EFI\BOOT\BOOTAA64.EFI, no Limine
+#                                              # (QEMU virt + AAVMF: QEMU_FIRMWARE=uefi
+#                                              # LEATOS_ARCH=aarch64 QEMU_DISK=...)
 #   scripts/apu-image.sh --iso [--install-args "..."]  # installer ISO -> target/apu4/leatos-install.iso
 #                                              # (docs/install.md): a CD for a VM, or dd it to a
 #                                              # USB stick; boots leatos with install=1 and this
@@ -56,6 +60,7 @@ ISO=0
 INSTALL_ARGS=
 OUT_SET=0
 UEFI=0
+ARCH=x86_64
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --debug) PROFILE=debug ;;
@@ -65,11 +70,12 @@ while [[ $# -gt 0 ]]; do
     --out) OUT="$2"; OUT_SET=1; shift ;;
     --iso) ISO=1 ;;
     --uefi) UEFI=1 ;;
+    --arch) ARCH="$2"; shift ;;
     --install-args) INSTALL_ARGS="$2"; shift ;;
     --mgmt-wan) MGMT_WAN=1 MGMT_PASS=1 ;;
     --mgmt-pass) MGMT_PASS=1 ;;
     --config) CONFIG="$2"; shift ;;
-    -h | --help) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -89,25 +95,34 @@ fi
 [[ -z "$CONFIG" || -f "$CONFIG" ]] || { echo "--config: no such file: $CONFIG" >&2; exit 2; }
 
 [[ "$ISO" == 1 && "$OUT_SET" == 0 ]] && OUT=target/apu4/leatos-install.iso
-TOOLS="limine mformat mcopy mmd"
+case "$ARCH" in
+  x86_64) EFI_TARGET=x86_64-unknown-uefi EFI_NAME=BOOTX64.EFI ;;
+  aarch64) UEFI=1 EFI_TARGET=aarch64-unknown-uefi EFI_NAME=BOOTAA64.EFI
+    [[ "$ISO" == 1 ]] && { echo "--arch aarch64 with --iso: not yet" >&2; exit 2; } ;;
+  *) echo "--arch must be x86_64 or aarch64" >&2; exit 2 ;;
+esac
+TOOLS="mformat mcopy mmd"
+[[ "$ARCH" == x86_64 ]] && TOOLS="limine $TOOLS"
 [[ "$ISO" == 1 ]] && TOOLS="$TOOLS xorriso"
 for tool in $TOOLS; do
   command -v "$tool" >/dev/null || { echo "missing $tool: brew install limine mtools xorriso" >&2; exit 1; }
 done
-LIMINE_SHARE="$(cd "$(dirname "$(command -v limine)")/../share/limine" && pwd)"
-[[ -f "$LIMINE_SHARE/limine-bios.sys" ]] || { echo "no limine-bios.sys in $LIMINE_SHARE" >&2; exit 1; }
+if [[ "$ARCH" == x86_64 ]]; then
+  LIMINE_SHARE="$(cd "$(dirname "$(command -v limine)")/../share/limine" && pwd)"
+  [[ -f "$LIMINE_SHARE/limine-bios.sys" ]] || { echo "no limine-bios.sys in $LIMINE_SHARE" >&2; exit 1; }
+fi
 
-args=(build -p leatos-kernel --target x86_64-unknown-none --quiet)
+args=(build -p leatos-kernel --target "$ARCH-unknown-none" --quiet)
 [[ "$PROFILE" == release ]] && args+=(--release)
 [[ -n "$FEATURES" ]] && args+=(--features "$FEATURES")
 cargo "${args[@]}"
-KERNEL="target/x86_64-unknown-none/$PROFILE/leatos"
+KERNEL="target/$ARCH-unknown-none/$PROFILE/leatos"
 if [[ "$UEFI" == 1 ]]; then
   [[ "$ISO" == 1 ]] && { echo "--uefi with --iso: not yet (docs/uefi-and-pie.md step 6)" >&2; exit 2; }
-  efi_args=(build -p leatos-efi --target x86_64-unknown-uefi --quiet)
+  efi_args=(build -p leatos-efi --target "$EFI_TARGET" --quiet)
   [[ "$PROFILE" == release ]] && efi_args+=(--release)
   cargo "${efi_args[@]}"
-  EFI="target/x86_64-unknown-uefi/$PROFILE/leatos-efi.efi"
+  EFI="target/$EFI_TARGET/$PROFILE/leatos-efi.efi"
 fi
 
 IMG_MIB=80
@@ -158,8 +173,11 @@ EOF
 
 P="$IMG@@$((PART_LBA * 512))"
 mformat -i "$P" -F -v LEATOS -T "$PART_SECTORS" -h 64 -s 32 -H "$PART_LBA" ::
-mmd -i "$P" ::/boot ::/boot/limine
-mcopy -i "$P" "$LIMINE_SHARE/limine-bios.sys" "$WORK/limine.conf" ::/boot/limine/
+mmd -i "$P" ::/boot
+if [[ "$ARCH" == x86_64 ]]; then
+  mmd -i "$P" ::/boot/limine
+  mcopy -i "$P" "$LIMINE_SHARE/limine-bios.sys" "$WORK/limine.conf" ::/boot/limine/
+fi
 # Without debug info (gdb uses the ELF in target/): the boot partition
 # holds at most 63 MiB, and a debug kernel with DNS over TLS is ~80 MB.
 OBJCOPY="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-objcopy"
@@ -170,13 +188,15 @@ if [[ "$UEFI" == 1 ]]; then
   # type 0x0c is enough); it reads the same kernel and this command line.
   printf '%s\n' "$KARGS" >"$WORK/cmdline"
   mmd -i "$P" ::/EFI ::/EFI/BOOT
-  mcopy -i "$P" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
+  mcopy -i "$P" "$EFI" "::/EFI/BOOT/$EFI_NAME"
   mcopy -i "$P" "$WORK/cmdline" ::/boot/cmdline
 fi
 # Validated by leatstore (the same checks as the kernel's): a config the
 # router would reject never reaches the card.
 [[ -n "$CONFIG" ]] && target/release/leatstore put "$IMG" config "$CONFIG" >/dev/null
-out="$(limine bios-install "$IMG" 2>&1)" || { echo "$out" >&2; exit 1; }
+if [[ "$ARCH" == x86_64 ]]; then
+  out="$(limine bios-install "$IMG" 2>&1)" || { echo "$out" >&2; exit 1; }
+fi
 
 SHOWN="$(printf '%s' "$CMDLINE" | sed 's/mgmt_pass=[^ ]*/mgmt_pass=***/')"
 if [[ "$ISO" == 1 ]]; then
@@ -208,4 +228,4 @@ EOF
   exit 0
 fi
 mv "$IMG" "$OUT"
-echo "image: $OUT ($IMG_MIB MiB: boot + 16 MiB store $STORE_ID${CONFIG:+ with $CONFIG}, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}$([[ "$UEFI" == 1 ]] && printf '; BIOS + UEFI'))"
+echo "image: $OUT ($IMG_MIB MiB: boot + 16 MiB store $STORE_ID${CONFIG:+ with $CONFIG}, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}$([[ "$UEFI" == 1 ]] && { [[ "$ARCH" == x86_64 ]] && printf '; BIOS + UEFI' || printf '; UEFI, aarch64'; }))"

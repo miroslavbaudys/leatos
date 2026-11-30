@@ -1,4 +1,4 @@
 [toolchain]
 channel = "stable"
-targets = ["aarch64-unknown-none", "x86_64-unknown-none", "x86_64-unknown-uefi"]
+targets = ["aarch64-unknown-none", "x86_64-unknown-none", "x86_64-unknown-uefi", "aarch64-unknown-uefi"]
 components = ["rustfmt", "clippy"]

@@ -1,13 +1,167 @@
-//! In-RAM upgrade: not implemented on aarch64 (QEMU `virt` is the test
-//! platform there, rebooted by the scripts instead).
+//! In-RAM upgrade (aarch64): enter a new kernel without firmware.
+//! `crate::upgrade` validates and flattens the image into the staging
+//! area; [`exec`] then
+//!
+//! 1. builds Multiboot2 boot information (the command line, the memory
+//!    map saved by [`save`] during discovery) in the scratch area and copies
+//!    the trampoline (`kexec.S`) next to it,
+//! 2. cleans the source and the scratch area to the point of coherency,
+//!    turns the MMU and the caches off (this code is identity-mapped, so it
+//!    runs on) and jumps to the trampoline, which cleans and invalidates the
+//!    destination (by address, which needs the MMU off for the old kernel's
+//!    unmapped guard pages), copies the image over the old kernel and enters it
+//!    with x0 = the DTB (the one this kernel kept, `BootInfo::keep`),
+//!    x1 = the boot information, x2 = the Multiboot2 magic.
+//!
+//! The other cores are powered off before (`smp::park_others`, PSCI
+//! CPU_OFF): the new kernel starts them with CPU_ON. Devices must be quiet
+//! (the caller drops the network interfaces first).
 
-pub const SUPPORTED: bool = false;
-pub const SCRATCH_SIZE: usize = 0;
+use boot_image::multiboot2::{self, MmapEntry};
+use core::arch::asm;
+use spin::Once;
 
-pub fn is_free_ram(_start: u64, _len: u64) -> bool {
-    false
+pub const SUPPORTED: bool = true;
+
+const MAX_MMAP: usize = 64;
+
+struct BootFacts {
+    mmap: [MmapEntry; MAX_MMAP],
+    mmap_len: usize,
+    /// The DTB (start, length), passed on in x0 and never a load target.
+    dtb: (u64, u64),
 }
 
-pub fn exec(_flat: &[u8], _dst: u64, _entry: u64, _cmdline: &str, _scratch: &mut [u8]) -> ! {
-    panic!("kexec: not supported on aarch64")
+static FACTS: Once<BootFacts> = Once::new();
+
+core::arch::global_asm!(include_str!("kexec.S"));
+
+unsafe extern "C" {
+    static kexec_blob_start: u8;
+    static kexec_blob_end: u8;
+}
+
+/// During discovery: the memory map (from Multiboot2 info, or the DTB's
+/// RAM region as one available entry) and the DTB this kernel keeps.
+pub(super) fn save(mmap: &[MmapEntry], dtb: Option<(usize, usize)>) {
+    FACTS.call_once(|| {
+        let n = mmap.len().min(MAX_MMAP);
+        let mut f = BootFacts {
+            mmap: [(0, 0, 0); MAX_MMAP],
+            mmap_len: n,
+            dtb: dtb.map_or((0, 0), |(a, l)| (a as u64, l as u64)),
+        };
+        f.mmap[..n].copy_from_slice(&mmap[..n]);
+        f
+    });
+}
+
+/// Is `[start, start + len)` inside one available region and clear of the
+/// DTB?
+pub fn is_free_ram(start: u64, len: u64) -> bool {
+    FACTS.get().is_some_and(|f| {
+        let (d, dl) = f.dtb;
+        let clear = dl == 0 || start + len <= d || d + dl <= start;
+        clear
+            && f.mmap[..f.mmap_len]
+                .iter()
+                .any(|&(b, l, t)| t == 1 && b <= start && start + len <= b + l)
+    })
+}
+
+const SCRATCH_TRAMPOLINE: usize = 0;
+const SCRATCH_INFO: usize = 4096;
+/// Scratch space [`exec`] needs (trampoline, boot information).
+pub const SCRATCH_SIZE: usize = SCRATCH_INFO + 64 * 1024;
+
+/// Copy `flat` to physical `dst`, enter it at `entry` with `cmdline`.
+/// `scratch`: [`SCRATCH_SIZE`] bytes, page aligned, outside
+/// `[dst, dst + flat.len())` and outside `flat`.
+pub fn exec(flat: &[u8], dst: u64, entry: u64, cmdline: &str, scratch: &mut [u8]) -> ! {
+    let base = scratch.as_ptr() as u64;
+    assert!(scratch.len() >= SCRATCH_SIZE && base.is_multiple_of(4096));
+    assert!(
+        flat.as_ptr() as u64 > dst,
+        "kexec: source must lie above the destination"
+    );
+    let facts = FACTS.get().expect("kexec: boot facts not saved");
+    let info = multiboot2::build_info(cmdline, &facts.mmap[..facts.mmap_len], &[], None);
+    assert!(
+        info.len() <= SCRATCH_SIZE - SCRATCH_INFO,
+        "kexec: boot info too large"
+    );
+    scratch[SCRATCH_INFO..SCRATCH_INFO + info.len()].copy_from_slice(&info);
+    let (start, end) = (
+        &raw const kexec_blob_start as usize,
+        &raw const kexec_blob_end as usize,
+    );
+    assert!(end - start <= SCRATCH_INFO - SCRATCH_TRAMPOLINE);
+    // SAFETY: the trampoline bytes between two labels in .rodata (kexec.S).
+    let blob = unsafe { core::slice::from_raw_parts(start as *const u8, end - start) };
+    scratch[SCRATCH_TRAMPOLINE..SCRATCH_TRAMPOLINE + blob.len()].copy_from_slice(blob);
+
+    super::cpu::irq_disable();
+    super::timer::stop();
+    // kexec.S copies 16-byte pairs, then the tail by bytes, with the MMU
+    // off (Device memory: a misaligned pair would fault). Both ends are page
+    // aligned in practice (staging layout, load addresses); checked here.
+    let len = flat.len() as u64;
+    assert!(
+        dst.is_multiple_of(16) && (flat.as_ptr() as u64).is_multiple_of(16),
+        "kexec: source and destination must be 16-byte aligned"
+    );
+    crate::println!("  upgrade         : jumping to {entry:#x} ({} bytes at {dst:#x})", flat.len());
+    let ranges: [(u64, u64); 2] = [(flat.as_ptr() as u64, len), (base, SCRATCH_SIZE as u64)];
+    // SAFETY: never returns. Both ranges (mapped) are cleaned and
+    // invalidated to the point of coherency, so memory holds everything the
+    // trampoline reads; it handles the destination itself (kexec.S). Then
+    // the MMU and the caches go off: this code, the trampoline in
+    // scratch, the source and the destination are identity-mapped (VA ==
+    // PA), so execution continues at the same address. No stack is used
+    // from the cache maintenance on. The other cores are off, interrupts
+    // masked, devices quiet (module docs).
+    unsafe {
+        asm!(
+            "mrs x9, ctr_el0",
+            "ubfx x9, x9, #16, #4",
+            "mov x10, #4",
+            "lsl x10, x10, x9",          // D-cache line size
+            "sub x11, x10, #1",
+            "mov x12, #0",
+            "10:",
+            "add x15, x6, x12",
+            "ldp x13, x14, [x15]",       // (start, length)
+            "add x14, x13, x14",
+            "bic x13, x13, x11",
+            "11:",
+            "dc civac, x13",
+            "add x13, x13, x10",
+            "cmp x13, x14",
+            "b.lo 11b",
+            "add x12, x12, #16",
+            "cmp x12, #32",
+            "b.lo 10b",
+            "dsb sy",
+            "mrs x9, sctlr_el1",
+            "bic x9, x9, #1",            // M
+            "bic x9, x9, #(1 << 2)",     // C
+            "bic x9, x9, #(1 << 12)",    // I
+            "msr sctlr_el1, x9",
+            "isb",
+            "ic ialluis",                // all cores (kexec.S does it again after the copy)
+            "dsb ish",
+            "isb",
+            "br x7",
+            in("x6") ranges.as_ptr(),
+            in("x7") base + SCRATCH_TRAMPOLINE as u64,
+            in("x0") flat.as_ptr() as u64,
+            in("x1") dst,
+            in("x2") len,
+            in("x3") entry,
+            in("x4") facts.dtb.0,
+            in("x5") base + SCRATCH_INFO as u64,
+            // x9..x15: scratch; never returns, so nothing to declare.
+            options(noreturn)
+        )
+    }
 }

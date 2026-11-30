@@ -1,8 +1,9 @@
 # UEFI boot and a position-independent kernel (plan)
 
 Status (2026-11-30): steps 1 (x86_64 kernel position independent), 2 (`kexec` loads it
-elsewhere: `kexec_base=`), 3 (aarch64 position independent, arm64 Image header) and 4
-(`leatos-efi` on x86_64, OVMF) done in QEMU; the rest planned. Roadmap M18.
+elsewhere: `kexec_base=`), 3 (aarch64 position independent, arm64 Image header), 4
+(`leatos-efi` on x86_64, OVMF) and 5 (`leatos-efi` on aarch64, AAVMF; aarch64 `kexec`) done in
+QEMU; step 6 (installer ISO with EFI boot) and 7 (a board) planned. Roadmap M18.
 
 leatos is linked and loaded at one fixed physical address: x86_64 at 1 MiB
 (`kernel/linker-x86_64.ld`, `relocation-model=static` in `.cargo/config.toml`), aarch64 at
@@ -144,8 +145,11 @@ Done (step 3):
   by line (`dc ivac`, line size from `CTR_EL0`) and the instruction cache with `ic iallu`: a
   loader that ran with caches on may have left stale lines there (QEMU never does).
 - The early map: every 1 GiB block device memory, except the GiB holding the kernel and the one
-  holding the DTB (`x0`). After discovery `arch::mmu::boot_map_ram` makes the RAM bank's other
-  GiBs normal (break-before-make), before the heap is set up on them. The old "RAM = 1–4 GiB"
+  holding the DTB (`x0`, only when non-zero: QEMU's ELF boot enters with `x0` = 0, checked with
+  the gdb stub, and mapping "the DTB's GiB" then made GiB 0, all of virt's MMIO, normal
+  cacheable until `mm::mmu`; found by re-reading the assembly, no test could see it). After
+  discovery `arch::mmu::boot_map_ram` makes the RAM bank's other GiBs normal
+  (break-before-make), before the heap is set up on them. The old "RAM = 1–4 GiB"
   assumption is gone; `QEMU_MEM=4G` boots (it was documented as the limit).
 - **arm64 Image header** at `_start` (`b primary`, `text_offset` 0, `image_size` =
   `__kernel_end - __kernel_start`, flags = little endian, 4 KiB pages, anywhere in RAM, magic
@@ -263,20 +267,76 @@ The persistent upgrade keeps working unchanged: `leatos-efi` starts the boot par
   boots either way.
 - The installer ISO gets an El Torito EFI boot image (xorriso `-e`) next to Limine's BIOS one.
 
+### 3.2 aarch64 (step 5)
+
+Done:
+
+- `leatos-efi` builds for `aarch64-unknown-uefi` too (`cargo kbuild-efi-a64`, `kclippy-efi-a64`;
+  `BOOTAA64.EFI`); `apu-image.sh --arch aarch64` writes a UEFI-only image (no Limine);
+  `qemu-run.sh` boots it with `LEATOS_ARCH=aarch64 QEMU_FIRMWARE=uefi` (QEMU virt, AAVMF =
+  `edk2-aarch64-code.fd` + `edk2-arm-vars.fd`, `acpi=off`: with ACPI the firmware installs no
+  device tree). The stub reads the DTB from the configuration table (its GUID), places the
+  kernel like on x86_64, exits boot services, cleans the kernel, the DTB and the boot
+  information to the point of coherency, turns the MMU and the caches off at the current EL and
+  enters with x0 = DTB, x1 = Multiboot2 info, x2 = magic (§1.4).
+- The kernel takes Multiboot2 info on aarch64 (`platform::multiboot2` is shared now): command
+  line, RAM region (the available one holding the kernel, from the firmware's map, not the DTB's
+  `/memory`) and module; the DTB still describes the devices and stays `BootInfo::keep`.
+  `boot.S` maps the info's GiB as normal memory.
+- **PCI**: AAVMF puts 64-bit BARs in QEMU virt's high window at 512 GiB, beyond the kernel's
+  39-bit address space; such BARs move to the top of the 32-bit window (`pci::assign_bars`,
+  logged; firmware fills the window from the bottom).
+- **`kexec` on aarch64** (`arch/aarch64/kexec.rs` + `kexec.S`): the boot information (the new
+  command line, the saved map) and the trampoline in scratch; the source and scratch cleaned to
+  the point of coherency; MMU and caches off; the trampoline cleans and invalidates the
+  destination (by address, which needs the MMU off for the old kernel's unmapped guard pages),
+  copies (16-byte pairs, then the tail by bytes: exactly the image; with the MMU off every
+  access is Device memory, so source and destination must be aligned, which `exec` asserts),
+  invalidates it again and enters the kernel with the kept DTB. The I-cache is
+  invalidated for every core (`ic ialluis`, Inner Shareable; also in `boot.S` and `leatos-efi`):
+  the new text may sit where the old one was, and a core whose CPU_OFF kept its caches (HVF's
+  does not even stop) must not run stale lines; each secondary also invalidates its own I-cache
+  (`ic iallu`) before its MMU goes on. The other cores power
+  off first (`park` calls PSCI CPU_OFF once `smp::park_others` asks, which waits for
+  AFFINITY_INFO to report each off). `upgrade.rs` asks for no Multiboot2 header on aarch64.
+- Found on the way, each with its check:
+  - `boot.S` assumed SPSel=1 at entry; a kernel entered by `kexec` comes from EL1t (SPSel=0),
+    so SP_EL1 stayed at the old kernel's exception stack: harmless at the same address, the
+    first interrupt faulted after a `kexec` elsewhere. Now `msr spsel, #1` explicitly.
+  - `boot.S` let only MPIDR affinity 0 boot; `kexec` runs in the services task, on core 2 with
+    4 cores. Whichever core enters boots now (its MPIDR is read at run time); spin-table
+    firmware that releases every core at the entry is not supported.
+  - A core stopped from its stop IPI's handler left that SGI active in its redistributor (CPU_ON
+    resets the CPU interface, not the redistributor), so the new kernel's wake IPIs never
+    reached it: GIC init now clears the active state (`ICACTIVER`) of SGIs / PPIs and SPIs.
+  - QEMU's HVF backend (11.1.3): PSCI CPU_OFF returns, and CPU_ON then never restarts the core
+    at the new kernel's entry: after a `kexec` under HVF only the boot core runs. TCG is
+    right; real PSCI firmware never returns from CPU_OFF. Not worked around.
+- Tests: `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64` smoke (every case, `efi_base=random`) and
+  upgrade-test (512 MiB: AAVMF leaves the DTB mid-RAM, the region after it must hold the
+  staging area); `LEATOS_ARCH=aarch64 scripts/upgrade-test.sh` (HVF, TCG, `QEMU_SMP=4`): two
+  in-RAM upgrades, the second to a random address; with more than one core every upgraded kernel
+  must bring up as many cores as the first (TCG; skipped under HVF), control: no CPU_OFF fails
+  it. The "booted with gen=N and got DHCP" check looks at the last boot only (a watchdog reset
+  into a fresh boot used to satisfy it).
+
 ## 4. Real aarch64 hardware: what else it needs
 
-Position independence and UEFI are necessary, not sufficient. Per board, still open (no board
+Position independence, UEFI and `kexec` are done (steps 1–5); still open per board (no board
 chosen yet):
 
-- **Cache maintenance** at every MMU-off boundary (entry, `kexec`, secondary cores):
-  `secondary_ttbr` is already cleaned for that; the image itself is new.
 - **Interrupt controller**: GICv2 as well as GICv3 (`arch/aarch64/irqchip.rs` is v3 only).
-- **PSCI conduit**: SMC as well as HVC, from the DTB's `/psci` `method`.
+- **PSCI conduit**: SMC as well as HVC, from the DTB's `/psci` `method` (read already; SMC
+  untested).
 - **Console**: the UART from `/chosen/stdout-path` (PL011, or 8250 / ns16550 on many SoCs).
+- **Early map granularity**: 1 GiB blocks (`boot.S`, `boot_map_ram`) are too coarse where a SoC
+  puts MMIO in a GiB with RAM: 2 MiB blocks there.
+- **Address space**: 39-bit VA; RAM, the DTB or the boot information above 4 GiB (the loader
+  keeps them below) or devices above 512 GiB need more.
 - **Timer**: the generic timer stays; the hybrid-idle spin window is 0 on hardware already.
 - **NIC drivers** for the board's Ethernet: the biggest item, per board.
-- **`kexec` on aarch64** (today a stub): MMU and caches off, clean, jump with `x0` = DTB. The
-  in-RAM and persistent upgrades need it.
+- **Reserved memory** in the DTB (`/reserved-memory`, TF-A's region) is not honoured without
+  UEFI (with `leatos-efi` the firmware's map leaves it out).
 - Not planned: ACPI-only aarch64 machines (servers); DTB is the description we parse.
 
 ## 5. Steps

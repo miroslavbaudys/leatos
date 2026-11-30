@@ -51,7 +51,10 @@
 #                        (Homebrew QEMU's edk2-x86_64-code.fd, its variable store
 #                        edk2-i386-vars.fd in snapshot mode: never written), so the
 #                        disk boots through leatos-efi (apu-image.sh --uefi,
-#                        docs/uefi-and-pie.md); QEMU_OVMF_CODE / QEMU_OVMF_VARS override
+#                        docs/uefi-and-pie.md); QEMU_OVMF_CODE / QEMU_OVMF_VARS override.
+#                        With LEATOS_ARCH=aarch64 and QEMU_DISK: QEMU virt with AAVMF
+#                        (edk2-aarch64-code.fd + edk2-arm-vars.fd) and acpi=off, so the
+#                        firmware hands over the device tree (apu-image.sh --arch aarch64)
 #   QEMU_STORE=img       attach img as a virtio-blk disk (the router's store; create
 #                        one with `cargo run -q -p leatstore -- create img`). Written
 #                        in place: pass a copy to keep the original
@@ -105,6 +108,10 @@ elif [[ "${QEMU_DISK:-}" == store ]]; then
 elif [[ -n "${QEMU_DISK:-}" ]]; then
   KERNEL=
   ARCH=x86_64
+  if [[ "${LEATOS_ARCH:-}" == aarch64 ]]; then
+    [[ "${QEMU_FIRMWARE:-}" == uefi ]] || { echo "QEMU_DISK on aarch64 needs QEMU_FIRMWARE=uefi" >&2; exit 2; }
+    ARCH=aarch64
+  fi
   BOOT=(-drive "file=$QEMU_DISK,format=raw,snapshot=on")
   if [[ "$PVE" == 1 ]]; then
     BOOT=(-drive "file=$QEMU_DISK,format=raw,snapshot=on,if=none,id=drive-ide0"
@@ -179,6 +186,16 @@ else
   MACHINE=(-machine virt,gic-version=3)
   CPU=(-accel tcg -cpu cortex-a76)
   DEFAULT_BIN=qemu-system-aarch64
+fi
+if [[ "$ARCH" == aarch64 && "${QEMU_FIRMWARE:-}" == uefi ]]; then
+  share="$(cd "$(dirname "$(command -v qemu-system-aarch64)")/../share/qemu" 2>/dev/null && pwd || true)"
+  code="${QEMU_OVMF_CODE:-$share/edk2-aarch64-code.fd}"
+  vars="${QEMU_OVMF_VARS:-$share/edk2-arm-vars.fd}"
+  [[ -f "$code" && -f "$vars" ]] || { echo "QEMU_FIRMWARE=uefi: no AAVMF at $code / $vars" >&2; exit 2; }
+  # acpi=off: the firmware then installs the device tree for the loader.
+  MACHINE=(-machine virt,gic-version=3,acpi=off
+    -drive "if=pflash,format=raw,unit=0,readonly=on,file=$code"
+    -drive "if=pflash,format=raw,unit=1,snapshot=on,file=$vars")
 fi
 
 # Fixed slots for igb: each one reserves its SR-IOV VF functions at

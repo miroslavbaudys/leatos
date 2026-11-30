@@ -11,12 +11,12 @@ pub mod dtb;
 
 #[cfg(target_arch = "x86_64")]
 pub mod acpi;
-#[cfg(target_arch = "x86_64")]
 #[allow(unsafe_code)] // the one constructor that views firmware memory as bytes
 pub mod phys;
-#[cfg(target_arch = "x86_64")]
+// Multiboot2 info: x86_64 from Limine / leatos-efi / kexec; aarch64 from
+// leatos-efi and kexec in x1 (docs/uefi-and-pie.md §1.4).
 pub mod multiboot2;
-#[cfg(target_arch = "x86_64")]
+#[cfg_attr(target_arch = "aarch64", allow(dead_code))] // PVH itself is x86_64; its helpers are shared
 pub mod pvh;
 
 use crate::println;

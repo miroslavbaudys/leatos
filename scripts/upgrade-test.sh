@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # End-to-end test of the management interface and the in-RAM upgrade on
 # the x86_64 kernel in QEMU (q35, igb NICs, WAN on user networking with a
-# host port forwarded to the router's port 80, booted with mgmt=wan).
+# host port forwarded to the router's port 80, booted with mgmt=wan);
+# LEATOS_ARCH=aarch64: the aarch64 kernel on QEMU virt (kexec.S of its
+# own, the other cores off through PSCI; QEMU_SMP=4 runs the upgrade from
+# core 2, where the services task lives).
 #
 #   scripts/upgrade-test.sh        # LAB_VERBOSE=1 prints the router console
 #
@@ -16,6 +19,10 @@
 #   next kernel kexec_base=$UPGRADE_KEXEC_BASE (default random), so upgrade
 #   2 loads it elsewhere, where it must run, get DHCP and serve the API.
 #   Negative control: UPGRADE_KEXEC_BASE= (empty) fails "runs elsewhere".
+#   With QEMU_SMP > 1 every upgraded kernel must bring up as many cores as
+#   the first (the old one powers its others off, PSCI CPU_OFF on aarch64);
+#   not checked under HVF, whose CPU_OFF returns and never lets CPU_ON
+#   restart the core (a QEMU bug, docs/uefi-and-pie.md §4).
 #   LEATOS_BOOT=uefi: the first kernel boots from an apu-image.sh --uefi image
 #   under OVMF (leatos-efi, its default placement: the lowest free place;
 #   efi_base=random can leave too little RAM above the kernel for the
@@ -48,8 +55,9 @@ wait_for() { # count pattern seconds
   return 1
 }
 
-cargo build -p leatos-kernel --target x86_64-unknown-none --release --quiet
-ELF=target/x86_64-unknown-none/release/leatos
+ARCH="${LEATOS_ARCH:-x86_64}"
+cargo build -p leatos-kernel --target "$ARCH-unknown-none" --release --quiet
+ELF="target/$ARCH-unknown-none/release/leatos"
 OBJCOPY="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-objcopy"
 if [[ -x "$OBJCOPY" ]]; then "$OBJCOPY" --strip-debug "$ELF" "$WORK/new.elf"; else cp "$ELF" "$WORK/new.elf"; fi
 cp "$ELF" "$WORK/boot.elf" # boot a copy: the build may change under us
@@ -61,8 +69,12 @@ ARGS="log=console mgmt=wan mgmt_pass=test lan=10.10.0.1/24"
 BOOT_WAIT=90
 if [[ "${LEATOS_BOOT:-kernel}" == uefi ]]; then
   BOOT_WAIT=180 # OVMF under TCG
-  scripts/apu-image.sh --uefi --cmdline "$ARGS" --out "$WORK/boot.img" >/dev/null
-  QEMU_FIRMWARE=uefi QEMU_DISK="$WORK/boot.img" QEMU_NET=user QEMU_NIC=igb \
+  scripts/apu-image.sh --uefi --arch "$ARCH" --cmdline "$ARGS" --out "$WORK/boot.img" >/dev/null
+  # aarch64: AAVMF leaves the DTB mid-RAM; with 256 MiB the region after it
+  # is too small for the upgrade staging area (the heap does not use RAM
+  # below the kernel, docs/uefi-and-pie.md §2.4).
+  mem=; [[ "$ARCH" == aarch64 ]] && mem=512M
+  QEMU_MEM="${mem:-${QEMU_MEM:-256M}}" LEATOS_ARCH="$ARCH" QEMU_FIRMWARE=uefi QEMU_DISK="$WORK/boot.img" QEMU_NET=user QEMU_NIC=igb \
     QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" scripts/qemu-run.sh </dev/null >"$LOG" 2>&1 &
 else
   QEMU_NET=user QEMU_NIC=igb QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" QEMU_APPEND="$ARGS" \
@@ -74,9 +86,22 @@ if [[ "${LEATOS_BOOT:-kernel}" == uefi ]]; then
   check "booted through leatos-efi" 1 "$(grep -ac '^leatos-efi: kernel' "$LOG" || true)"
 fi
 
+# The console of the last boot only (from its banner on).
+last_boot() { awk '/bare metal \(build/ { buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }' "$LOG"; }
+# Wait until the n-th boot is the last one and has a DHCP lease of its own (a
+# watchdog reset into a fresh boot must not count: it would also get one).
+wait_boot() { # n seconds
+  local i
+  for i in $(seq 1 "$2"); do
+    if [[ "$(grep -ac 'bare metal (build' "$LOG" || true)" == "$1" ]] && last_boot | grep -aq "dhcp lease"; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
 code() { curl -s -m 20 -o /dev/null -w '%{http_code}' "$@" || true; }
 check "status without password -> 401, /api/info public" '401 {"auth":true}' "$(code "$URL/api/status") $(curl -s -m 5 "$URL/api/info" || true)"
-check "status JSON" "x86_64" "$(curl -s -m 5 -u admin:test "$URL/api/status" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["arch"])' 2>/dev/null || true)"
+check "status JSON" "$ARCH" "$(curl -s -m 5 -u admin:test "$URL/api/status" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["arch"])' 2>/dev/null || true)"
 check "status page" "1" "$(curl -s -m 5 "$URL/" | grep -c '<title>leatos</title>' || true)"
 check "unknown path -> 404" 404 "$(code "$URL/nope")"
 check "upload without password -> 401" 401 "$(code -X POST --data-binary @"$WORK/new.elf" "$URL/api/upgrade")"
@@ -97,9 +122,17 @@ for gen in 2 3; do
   extra=; [[ "$gen" == 2 && -n "$KEXEC_BASE" ]] && extra=" kexec_base=$KEXEC_BASE"
   check "upgrade $((gen - 1)) accepted" 200 "$(code -m 120 -u admin:test -H "X-Image-CRC32: $CRC" -H "X-Cmdline: $ARGS gen=$gen$extra" -X POST --data-binary @"$WORK/new.elf" "$URL/api/upgrade")"
   ok=0
-  wait_for "$gen" "dhcp lease" 90 && grep -aq "bootargs .*gen=$gen" "$LOG" && ok=1
+  wait_boot "$gen" "$BOOT_WAIT" && last_boot | grep -aq "bootargs .*gen=$gen" && ok=1
   check "upgrade $((gen - 1)): new kernel booted with gen=$gen and got DHCP" 1 "$ok"
-  check "upgrade $((gen - 1)): API answers again" x86_64 "$(curl -s -m 5 -u admin:test "$URL/api/status" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["arch"])' 2>/dev/null || true)"
+  check "upgrade $((gen - 1)): API answers again" "$ARCH" "$(curl -s -m 5 -u admin:test "$URL/api/status" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["arch"])' 2>/dev/null || true)"
+  cores_of() { grep -a "smp             : .* of .* core" "$LOG" | sed -n "$1p" | sed -n 's/.*: \([0-9]*\) of.*/\1/p' || true; }
+  if [[ "${QEMU_SMP:-1}" -gt 1 ]]; then
+    if [[ "$ARCH" == aarch64 && "${QEMU_ACCEL:-hvf}" == hvf ]]; then
+      echo "  [SKIP] upgrade $((gen - 1)): cores online (HVF restarts no core after CPU_OFF)"
+    else
+      check "upgrade $((gen - 1)): cores online as before ($(cores_of 1))" "$(cores_of 1)" "$(cores_of "$gen")"
+    fi
+  fi
   if [[ "$gen" == 2 ]]; then
     check "upgrade 1: kernel where the old one ran ($(start_of 1))" "$(start_of 1)" "$(start_of 2)"
   else

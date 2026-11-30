@@ -16,8 +16,12 @@
 //!
 //! With `-kernel` on QEMU aarch64 no firmware assigns BARs, so we size every
 //! memory BAR and place it in the host bridge's 32-bit MMIO window. BARs that
-//! firmware already assigned (x86 with SeaBIOS/OVMF) are kept. I/O BARs are
-//! skipped: virtio "modern" devices and real NICs use memory BARs.
+//! firmware already assigned (x86 with SeaBIOS/OVMF) are kept, unless they
+//! lie beyond what this kernel can map (`arch::mmu::VA_BITS`: AAVMF puts
+//! 64-bit BARs in QEMU virt's window at 512 GiB, past aarch64's 39 bits):
+//! those move to the top of the 32-bit window (firmware fills it from the
+//! bottom). I/O BARs are skipped: virtio "modern" devices and real NICs use
+//! memory BARs.
 
 use crate::mm::{dma, mmu};
 use crate::mmio::Region;
@@ -177,6 +181,8 @@ impl Pci {
 struct MmioAlloc {
     window: PciWindow,
     next: u64,
+    /// Lowest address handed out from the top (`alloc_top`).
+    top: u64,
 }
 
 impl MmioAlloc {
@@ -188,6 +194,18 @@ impl MmioAlloc {
             return None;
         }
         self.next = end;
+        Some(pci)
+    }
+
+    /// Like `alloc`, from the top of the window down (for BARs firmware
+    /// placed where we cannot map them: its own fill the bottom).
+    fn alloc_top(&mut self, size: u64) -> Option<u64> {
+        let align = size.max(4096);
+        let pci = self.top.checked_sub(size)? / align * align;
+        if pci < self.next.max(self.window.pci_addr) {
+            return None;
+        }
+        self.top = pci;
         Some(pci)
     }
 }
@@ -215,13 +233,24 @@ fn assign_bars(
             continue;
         }
         let is_64bit = address_type == MemoryBarType::Width64;
-        let addr = if address != 0 {
+        let mappable = address.checked_add(size).is_some_and(|e| e <= 1 << arch::mmu::VA_BITS);
+        let addr = if address != 0 && mappable {
             address // already assigned by firmware
         } else {
-            let Some(pci) = mmio.as_mut().and_then(|m| m.alloc(size)) else {
+            let pci = if address == 0 {
+                mmio.as_mut().and_then(|m| m.alloc(size))
+            } else {
+                mmio.as_mut().and_then(|m| m.alloc_top(size))
+            };
+            let Some(pci) = pci else {
                 println!("  pci: no MMIO space for {df} BAR{i} ({size} bytes)");
                 continue;
             };
+            if address != 0 {
+                println!("  pci: {df} BAR{i} moved from {address:#x} (beyond the kernel's address space) to {pci:#x}");
+                // No decoding while the BAR moves; set again below.
+                root.set_command(df, Command::empty());
+            }
             if is_64bit {
                 root.set_bar_64(df, i as u8, pci);
             } else {
@@ -269,6 +298,7 @@ pub fn init(info: &PcieInfo) -> Pci {
         MmioAlloc {
             window: w,
             next: w.pci_addr,
+            top: w.pci_addr + w.size,
         }
     });
 

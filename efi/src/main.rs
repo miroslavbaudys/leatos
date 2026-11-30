@@ -1,6 +1,6 @@
-//! leatos-efi: the UEFI loader for the x86_64 kernel (docs/uefi-and-pie.md
-//! §3). Started by the firmware as `\EFI\BOOT\BOOTX64.EFI` from the boot
-//! partition, it
+//! leatos-efi: the UEFI loader for the leatos kernel (docs/uefi-and-pie.md
+//! §3), x86_64 and aarch64. Started by the firmware as
+//! `\EFI\BOOT\BOOTX64.EFI` / `BOOTAA64.EFI` from the boot partition, it
 //!
 //! 1. reads `\boot\leatos` (the same kernel ELF Limine starts on BIOS),
 //!    `\boot\cmdline` (one line) and, if present, `\boot\module` (the
@@ -10,12 +10,15 @@
 //!    its link address when that lies in it (`boot_image::efi::place`: the
 //!    heap is the RAM after the kernel; `efi_base=0x...|random` on the
 //!    command line for tests), and loads it there,
-//! 3. collects the ACPI RSDP and the GOP framebuffer,
+//! 3. collects the ACPI RSDP, the GOP framebuffer and (aarch64) the DTB,
 //! 4. exits boot services, turns the firmware's memory map into at most 64
 //!    Multiboot2 entries and builds the boot information without allocating,
-//! 5. enters the kernel like a Multiboot2 loader through `kexec.S`, the
-//!    kernel's own in-RAM upgrade trampoline (32-bit protected mode, paging
-//!    off, `eax` = magic, `ebx` = boot information).
+//! 5. enters the kernel. x86_64: like a Multiboot2 loader, through
+//!    `kexec.S`, the kernel's own in-RAM upgrade trampoline (32-bit
+//!    protected mode, paging off, `eax` = magic, `ebx` = boot information).
+//!    aarch64: by the arm64 boot protocol plus leatos's extension (MMU and
+//!    caches off after cleaning the kernel, the DTB and the information to
+//!    the point of coherency; x0 = DTB, x1 = boot information, x2 = magic).
 //!
 //! The kernel relocates itself when it is not at its link address. Runtime
 //! services are not used. Everything before the jump is safe code; the
@@ -44,6 +47,13 @@ use uefi::{cstr16, entry, println, Status};
 /// is entered in 32-bit mode and maps only the low 4 GiB at first.
 const MIN_LOAD: u64 = 1 << 20;
 const MAX_LOAD: u64 = 1 << 32;
+#[cfg(target_arch = "x86_64")]
+const MACHINE: u16 = boot_image::EM_X86_64;
+#[cfg(target_arch = "aarch64")]
+const MACHINE: u16 = boot_image::EM_AARCH64;
+/// The device tree's configuration table entry (UEFI 2.10 §4.6.1.3).
+#[cfg(target_arch = "aarch64")]
+const DTB_GUID: uefi::Guid = uefi::guid!("b1b621d5-f19c-41a5-830b-d9152c69aae0");
 const PAGE: usize = 4096;
 /// Room for the boot information (64 map entries, the command line, ...).
 const INFO_SIZE: usize = 64 * 1024;
@@ -118,6 +128,20 @@ fn rsdp() -> ([u8; 36], usize) {
     }
 }
 
+/// The DTB the firmware installed: (address, size from its header).
+#[cfg(target_arch = "aarch64")]
+fn dtb() -> Result<(u64, u64), String> {
+    let addr = uefi::system::with_config_table(|t| t.iter().find(|e| e.guid == DTB_GUID).map(|e| e.address as u64))
+        .filter(|&a| a != 0)
+        .ok_or("no device tree from the firmware (AAVMF: the machine without ACPI)")?;
+    let mut head = [0u8; 8];
+    raw::copy_from_phys(addr, &mut head);
+    if head[..4] != [0xd0, 0x0d, 0xfe, 0xed] {
+        return Err(format!("device tree at {addr:#x}: no FDT magic"));
+    }
+    Ok((addr, u64::from(u32::from_be_bytes([head[4], head[5], head[6], head[7]]))))
+}
+
 /// (position, size) of the lowest set bit run of `mask`.
 fn field(mask: u32) -> (u8, u8) {
     if mask == 0 {
@@ -180,8 +204,9 @@ fn run() -> Result<core::convert::Infallible, String> {
         .unwrap_or_default();
     let module = fs.read(cstr16!("\\boot\\module")).ok();
 
-    let plan = boot_image::parse(&elf, boot_image::EM_X86_64, MIN_LOAD, MAX_LOAD)
+    let plan = boot_image::parse(&elf, MACHINE, MIN_LOAD, MAX_LOAD)
         .map_err(|e| format!("not a loadable kernel: {e:?}"))?;
+    #[cfg(target_arch = "x86_64")]
     if multiboot2::find_header(&elf).is_none() {
         return Err("no Multiboot2 header in the kernel".into());
     }
@@ -211,15 +236,24 @@ fn run() -> Result<core::convert::Infallible, String> {
     };
     let (rsdp, rsdp_len) = rsdp();
     let fb = framebuffer();
+    #[cfg(target_arch = "aarch64")]
+    let dtb = dtb()?;
 
-    // Page tables, the trampoline and the boot information, below 4 GiB.
-    let tramp = raw::trampoline();
-    let scratch = alloc_low(boot_image::x86::IDENTITY_TABLES + 2 * PAGE + INFO_SIZE, None)?;
-    let base = scratch.as_ptr() as u64;
-    let (tables, rest) = scratch.split_at_mut(boot_image::x86::IDENTITY_TABLES);
-    let (code, info) = rest.split_at_mut(2 * PAGE);
-    boot_image::x86::identity_map_4g(tables, base);
-    code[..tramp.len()].copy_from_slice(tramp);
+    // x86_64: page tables, the trampoline and the boot information, below
+    // 4 GiB; aarch64: the boot information.
+    #[cfg(target_arch = "x86_64")]
+    let (base, code, info) = {
+        let tramp = raw::trampoline();
+        let scratch = alloc_low(boot_image::x86::IDENTITY_TABLES + 2 * PAGE + INFO_SIZE, None)?;
+        let base = scratch.as_ptr() as u64;
+        let (tables, rest) = scratch.split_at_mut(boot_image::x86::IDENTITY_TABLES);
+        let (code, info) = rest.split_at_mut(2 * PAGE);
+        boot_image::x86::identity_map_4g(tables, base);
+        code[..tramp.len()].copy_from_slice(tramp);
+        (base, code.as_ptr() as u64, info)
+    };
+    #[cfg(target_arch = "aarch64")]
+    let info = alloc_low(INFO_SIZE, None)?;
 
     println!(
         "leatos-efi: kernel {:#x}..{:#x} (linked at {linked:#x}), entry {:#x}; {}{}{}",
@@ -244,5 +278,13 @@ fn run() -> Result<core::convert::Infallible, String> {
     let Some(_) = multiboot2::build_info_into(info, &cmdline, &entries[..n], &rsdp[..rsdp_len], fb.as_ref(), module) else {
         raw::halt();
     };
-    raw::enter(base, code.as_ptr() as u64, plan.lo, plan.entry, info.as_ptr() as u64)
+    #[cfg(target_arch = "x86_64")]
+    raw::enter(base, code, plan.lo, plan.entry, info.as_ptr() as u64);
+    #[cfg(target_arch = "aarch64")]
+    raw::enter(
+        [(plan.lo, plan.len() as u64), dtb, (info.as_ptr() as u64, INFO_SIZE as u64)],
+        plan.entry,
+        dtb.0,
+        info.as_ptr() as u64,
+    );
 }

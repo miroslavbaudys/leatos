@@ -4,7 +4,7 @@
 // MMU off. Under HVF the core starts at EL1; under TCG with
 // `virtualization=on` it may start at EL2, so we drop to EL1 if needed.
 //
-// Steps: park secondaries -> (EL2 -> EL1) -> enable FP/SIMD -> sane SCTLR ->
+// Steps: (EL2 -> EL1) -> enable FP/SIMD -> sane SCTLR ->
 //        stacks -> zero .bss -> relocate -> identity-map page tables ->
 //        invalidate stale cache lines -> MMU + caches on -> exception
 //        vectors -> kernel_main(dtb)
@@ -42,12 +42,14 @@ _start:
     .byte   0x41, 0x52, 0x4d, 0x64  // magic "ARM\x64"
     .long   0                       // res5: no PE/COFF header
 primary:
-    // Only core 0 boots. (QEMU keeps secondaries off until PSCI CPU_ON.)
-    mrs     x1, mpidr_el1
-    and     x1, x1, #0xff
-    cbnz    x1, park
-
-    mov     x19, x0                 // x0 may hold the DTB address; keep it
+    // Whichever core enters boots: PSCI firmware (QEMU, UEFI, TF-A) starts
+    // only one, and after an in-RAM upgrade that is the core that ran
+    // kexec, not necessarily affinity 0 (the boot core's MPIDR is read at
+    // run time: cpu::hw_core_id). Spin-table firmware that releases every
+    // core here is not supported.
+    mov     x19, x0                // x0 may hold the DTB address; keep it
+    mov     x20, x1                 // x1, x2: Multiboot2 info + magic from leatos-efi
+    mov     x21, x2                 // or kexec (docs/uefi-and-pie.md §1.4), else 0
 
     // ---- Drop from EL2 to EL1 if necessary --------------------------------
     mrs     x1, CurrentEL
@@ -78,8 +80,13 @@ at_el1:
     // SP_EL1 = exception stack, SP_EL0 = kernel (thread) stack. The kernel
     // runs with SPSel=0 ("EL1t"), so every exception switches to SP_EL1 and
     // a kernel stack overflow (guard page hit) can still be reported.
+    // SPSel=1 explicitly: firmware enters with it set, but a kernel entered
+    // by kexec comes from one running in EL1t (SPSel=0), and `mov sp` would
+    // then leave SP_EL1 at the old kernel's exception stack (found with a
+    // kexec to another address: the first interrupt faulted there).
+    msr     spsel, #1
     adr_l   x1, __exc_stack_top
-    mov     sp, x1                  // SPSel=1 here: writes SP_EL1
+    mov     sp, x1                  // SPSel=1: writes SP_EL1
     msr     spsel, #0
     adr_l   x1, __stack_top
     mov     sp, x1                  // SPSel=0 now: writes SP_EL0
@@ -149,13 +156,25 @@ fill_l1:
     lsl     x3, x2, #30
     orr     x6, x3, x5
     str     x6, [x1, x2, lsl #3]
-    lsr     x2, x19, #30            // the DTB's GiB (x19 = x0, may be 0: harmless)
-    cmp     x2, #512
+    cbz     x19, 1f                 // no DTB in x0 (QEMU's ELF boot): GiB 0 is MMIO
+    lsr     x2, x19, #30            // on virt and must stay device memory, so only a
+    cmp     x2, #512                // DTB's own GiB is mapped normal
     b.hs    1f
     lsl     x3, x2, #30
     orr     x6, x3, x5
     str     x6, [x1, x2, lsl #3]
 1:
+    movz    w3, #0x6289             // Multiboot2 magic 0x36d76289 in x2: the info's GiB too
+    movk    w3, #0x36d7, lsl #16
+    cmp     w21, w3
+    b.ne    2f
+    lsr     x2, x20, #30
+    cmp     x2, #512
+    b.hs    2f
+    lsl     x3, x2, #30
+    orr     x6, x3, x5
+    str     x6, [x1, x2, lsl #3]
+2:
 
     // ---- Stale cache lines: invalidate what was written with the MMU off ---
     // [__rodata_start, __data_end) = patched data, .data, .bss, boot table.
@@ -173,9 +192,9 @@ inval:
     cmp     x2, x3
     b.lo    inval
     dsb     sy
-    ic      iallu                   // nor stale instructions
-    dsb     ish
-    isb
+    ic      ialluis                 // nor stale instructions, on any core (Inner
+    dsb     ish                     // Shareable: cores the loader or an old kernel
+    isb                             // left with lines for this address range)
 
     // MAIR: attr0 = Device-nGnRnE (0x00), attr1 = Normal WB RW-alloc (0xff)
     mov     x2, #0xff00
@@ -204,6 +223,8 @@ inval:
 
     msr     tpidr_el1, xzr          // smp::current() = 0 on the boot core
     mov     x0, x19
+    mov     x1, x20
+    mov     x2, x21
     bl      kernel_main             // never returns
 
 // ---- Secondary cores ---------------------------------------------------------
@@ -242,7 +263,8 @@ _secondary_start:
     adr_l   x1, secondary_ttbr
     ldr     x1, [x1]
     msr     ttbr0_el1, x1
-    dsb     ish
+    ic      iallu                   // this core's own I-cache: whatever CPU_ON left
+    dsb     ish                     // (after a kexec it may have run the old kernel)
     isb
     tlbi    vmalle1
     dsb     ish
@@ -257,6 +279,7 @@ _secondary_start:
     adr_l   x1, secondary_stacks    // [exception stack top, kernel stack top] per core
     add     x1, x1, x19, lsl #4
     ldp     x2, x3, [x1]
+    msr     spsel, #1               // as on the boot core
     mov     sp, x2                  // SPSel=1: SP_EL1 = exception stack
     msr     spsel, #0
     mov     sp, x3                  // SP_EL0 = kernel stack
@@ -266,10 +289,6 @@ _secondary_start:
     msr     tpidr_el1, x19
     mov     x0, x19
     bl      secondary_rust          // never returns
-
-park:
-    wfe
-    b       park
 
 // ---- Exception vector table -------------------------------------------------
 // 16 entries x 0x80 bytes. Order: [cur EL SP0 | cur EL SPx | lower EL A64 |

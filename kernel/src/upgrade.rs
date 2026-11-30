@@ -105,7 +105,9 @@ pub fn prepare(staging: &mut [u8], len: usize) -> Result<Prepared, String> {
     let elf = &staging[..len];
     let plan = boot_image::parse(elf, MACHINE, MIN_LOAD, base)
         .map_err(|e| format!("not a loadable kernel: {e:?}"))?;
-    if boot_image::multiboot2::find_header(elf).is_none() {
+    // x86_64 kernels are entered like a Multiboot2 loader would; aarch64
+    // ones by the arm64 boot protocol (kexec.S), no header needed.
+    if cfg!(target_arch = "x86_64") && boot_image::multiboot2::find_header(elf).is_none() {
         return Err("no Multiboot2 header in the first 32 KiB".into());
     }
     let plan = choose_base(plan, base.min(MAX_LOAD), config::kexec_base())?;

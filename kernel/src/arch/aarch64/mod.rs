@@ -14,12 +14,21 @@ pub mod timer;
 pub mod watchdog;
 
 use crate::platform::BootInfo;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 core::arch::global_asm!(include_str!("boot.S"));
 
-/// Entry point called from `boot.S` with the MMU on and a valid stack.
+/// Multiboot2 boot information passed in x1 (with the magic in x2) by
+/// leatos-efi or kexec; 0 = none (QEMU, U-Boot: the DTB only).
+static MB2_INFO: AtomicUsize = AtomicUsize::new(0);
+
+/// Entry point called from `boot.S` with the MMU on and a valid stack:
+/// x0 = DTB, x1 / x2 = Multiboot2 info and magic (or not).
 #[unsafe(no_mangle)]
-extern "C" fn kernel_main(x0: usize) -> ! {
+extern "C" fn kernel_main(x0: usize, x1: usize, x2: usize) -> ! {
+    if x2 as u32 == crate::platform::multiboot2::MAGIC && x2 >> 32 == 0 {
+        MB2_INFO.store(x1, Ordering::Relaxed);
+    }
     crate::kmain(x0)
 }
 
@@ -40,10 +49,28 @@ pub fn load_offset() -> isize {
 /// The boot map then covers the whole RAM bank as normal memory (boot.S
 /// mapped only the kernel's and the DTB's GiB): the heap is set up on it
 /// before `mm::mmu` builds the final map.
+///
+/// With Multiboot2 info (leatos-efi, kexec) the command line, the RAM
+/// region (the available one holding the kernel, from the firmware's map
+/// rather than the DTB's `/memory`) and the module come from it; the DTB
+/// still describes the devices.
 pub fn discover(boot_arg: usize) -> Result<BootInfo, &'static str> {
+    use crate::mm::sym;
+    use crate::platform::multiboot2;
     // SAFETY: called once at boot; the DTB lies in RAM that stays mapped
-    // (read-only) for the kernel's lifetime (QEMU puts it below the kernel).
-    let info = unsafe { crate::platform::dtb::discover(boot_arg, crate::mm::sym::kernel_start()) }?;
+    // (read-only) for the kernel's lifetime (BootInfo::keep).
+    let mut info = unsafe { crate::platform::dtb::discover(boot_arg, sym::kernel_start()) }?;
+    let mb2 = MB2_INFO.load(Ordering::Relaxed);
+    if mb2 != 0 {
+        let si = multiboot2::parse(mb2, sym::kernel_start(), sym::kernel_end())?;
+        info.bootargs = si.cmdline;
+        info.ram = si.ram;
+        info.module = si.module;
+        info.firmware = ("dtb + multiboot2 info", info.firmware.1, info.firmware.2);
+        kexec::save(&si.mmap[..si.mmap_len], info.keep);
+    } else {
+        kexec::save(&[(info.ram.0 as u64, info.ram.1 as u64, 1)], info.keep);
+    }
     mmu::boot_map_ram(info.ram.0, info.ram.1);
     Ok(info)
 }

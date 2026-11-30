@@ -34,6 +34,8 @@ Variables that work with any QEMU-based script:
 - `LEATOS_BOOT=uefi scripts/lab-test.sh`: the router boots from a `--uefi` image under OVMF (its
   command line in `\boot\cmdline`, `log=console` added); fails unless it came up through
   `leatos-efi`. Modes that seed a store are refused.
+- `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64 scripts/smoke-test.sh`: the aarch64 image (`apu-image.sh
+  --arch aarch64`) through AAVMF and `leatos-efi`.
 - `LEATOS_BOOT=uefi scripts/smoke-test.sh` boots the same image built with `--uefi` through OVMF
   and `leatos-efi` (`QEMU_FIRMWARE=uefi`), the kernel at `efi_base=$SMOKE_EFI_BASE` (default
   `random`); the boot case also checks that it runs where `leatos-efi` placed it. Negative control
@@ -404,6 +406,10 @@ direction moved under 1 Mbit/s.
   and serve the API. Negative control `UPGRADE_KEXEC_BASE=` (empty): "runs elsewhere" fails. The
   first upgrade loads the kernel where the old one ran. `LEATOS_BOOT=uefi`: the first kernel boots
   from a `--uefi` image under OVMF, so both upgrades run from a UEFI-booted kernel.
+  `LEATOS_ARCH=aarch64`: on QEMU virt (with `LEATOS_BOOT=uefi`: AAVMF, 512 MiB). With more than
+  one core (`QEMU_SMP`) every upgraded kernel must bring up as many cores as the first (not under
+  HVF, whose PSCI CPU_OFF returns); control: a kernel that does not power its cores off fails it.
+  "Booted with gen=N and got DHCP" looks at the last boot only.
 - `scripts/install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`; x86_64, TCG): the installer ISO as a
   CD, prompt answered on the console: fresh install (gaps zero, past the image untouched, GPT
   backup zero, the disk boots with its config), config kept, `install_target=` +
