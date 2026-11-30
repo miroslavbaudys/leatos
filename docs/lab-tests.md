@@ -27,7 +27,10 @@ Variables that work with any QEMU-based script:
   docs/uefi-and-pie.md), fault-stack, panic (reboots), wdt-task (cross-core watchdog, 2+ cores),
   wdt-hw (i6300esb with `cores=1`), image (aarch64: the arm64 Image at `text_offset`
   0x2000000 through QEMU's Linux loader boots away from its link address; control
-  `SMOKE_IMAGE_OFFSET=0`).
+  `SMOKE_IMAGE_OFFSET=0`), rng (`QEMU_RNG=1`: virtio-rng found, its first fill checked, and the
+  entropy self-test sees fills arrive at use time with no use waiting, also under Proxmox's
+  1 KiB/s limit with `QEMU_PROXMOX=1`; x86_64 also RDSEED or RDRAND; controls `SMOKE_RNG=0`,
+  x86_64 `QEMU_EXTRA="-cpu max,-rdrand,-rdseed"`).
 - Negative controls: `QEMU_APPEND=panic=halt`, `QEMU_APPEND=watchdog=0`, `QEMU_WDT=0`. QEMU gets
   `-device i6300esb` unless `QEMU_WDT=0`.
 - `LEATOS_BOOT=limine scripts/smoke-test.sh` boots the apu4 image through SeaBIOS + Limine.

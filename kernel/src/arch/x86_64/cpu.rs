@@ -1,7 +1,7 @@
 //! CPU state: interrupt flag, idle, halt, CPUID, MSRs, control registers.
 
 use core::arch::asm;
-use core::arch::x86_64::{__cpuid, CpuidResult};
+use core::arch::x86_64::{__cpuid, __cpuid_count, CpuidResult};
 
 /// Always ring 0 for this kernel.
 pub fn privilege_level() -> u8 {
@@ -181,6 +181,49 @@ fn rdmsr(msr: u32) -> u64 {
         asm!("rdmsr", in("ecx") msr, out("eax") lo, out("edx") hi, options(nomem, nostack, preserves_flags))
     };
     (u64::from(hi) << 32) | u64::from(lo)
+}
+
+/// The CPU's random-number instruction, if it has one we trust: RDSEED
+/// (CPUID.7.0:EBX[18], conditioned entropy) or else RDRAND (CPUID.1:ECX[30]).
+/// Never on AMD family 15h/16h (the apu4's Jaguar): their RNGs have
+/// returned constants after suspend or with old microcode, which is why
+/// Linux turns RDRAND off there. `crate::entropy` health-checks the values
+/// anyway and uses them as one input among several.
+pub fn hw_random_source() -> Option<&'static str> {
+    let sig = cpu_signature()?;
+    if matches!(sig.vendor, Vendor::Amd | Vendor::Hygon) && matches!(sig.family(), 0x15 | 0x16) {
+        return None;
+    }
+    if cpuid(0).eax >= 7 && __cpuid_count(7, 0).ebx & (1 << 18) != 0 {
+        Some("RDSEED")
+    } else if cpuid(1).ecx & (1 << 30) != 0 {
+        Some("RDRAND")
+    } else {
+        None
+    }
+}
+
+/// One value from the instruction [`hw_random_source`] named, retried up
+/// to 10 times (Intel's advice: a failure means it is momentarily empty);
+/// `None` if it kept failing. Callers check `hw_random_source` first.
+pub fn hw_random(source: &'static str) -> Option<u64> {
+    for _ in 0..10 {
+        let (v, ok): (u64, u8);
+        if source == "RDSEED" {
+            // SAFETY: only called when CPUID reports RDSEED; writes a
+            // register and CF, no memory access.
+            unsafe { asm!("rdseed {}", "setc {}", out(reg) v, out(reg_byte) ok, options(nomem, nostack)) };
+        } else {
+            // SAFETY: only called when CPUID reports RDRAND; writes a
+            // register and CF, no memory access.
+            unsafe { asm!("rdrand {}", "setc {}", out(reg) v, out(reg_byte) ok, options(nomem, nostack)) };
+        }
+        if ok != 0 {
+            return Some(v);
+        }
+        core::hint::spin_loop();
+    }
+    None
 }
 
 /// CPUID.1:ECX[31]: running under a hypervisor.

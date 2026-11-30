@@ -19,8 +19,9 @@ Keep them current when you change what they describe; keep this file to the map 
   `src/arch/{aarch64,x86_64}/` = **all** CPU-specific code (API in `arch/mod.rs`); `src/platform/` =
   DTB / PVH / Multiboot2 / ACPI discovery into `BootInfo`; `src/mm/` (stacks, heap = `talc`, page
   tables, DMA); `src/smp.rs`, `irq.rs`, `timer.rs` (tickless), `executor.rs` (priority async, pinned
-  tasks); `src/drivers/` (virtio-net, igb, virtio-blk, sdhci, ahci, watchdogs, CCP TRNG, CPU
-  temperature, the console on the screen); `src/config.rs` (boot-time `Config`), `store.rs`,
+  tasks); `src/drivers/` (virtio-net, igb, virtio-blk, sdhci, ahci, watchdogs, CCP TRNG,
+  virtio-rng, CPU temperature, the console on the screen); `src/config.rs` (boot-time `Config`),
+  `store.rs`,
   `upgrade.rs`, `install.rs`, `cli.rs`, `console.rs`, `fatal.rs`, `watchdog.rs`, `entropy.rs`,
   `wallclock.rs`.
 - `kernel/src/net/`: the datapath tasks `dp_down`/`dp_up` (`stack.rs`, `datapath.rs`), the services

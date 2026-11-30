@@ -83,6 +83,14 @@ impl PciDevice {
         )
     }
 
+    /// virtio entropy source (transitional 0x1005, modern 0x1044).
+    pub fn is_virtio_rng(&self) -> bool {
+        matches!(
+            (self.info.vendor_id, self.info.device_id),
+            (0x1af4, 0x1005 | 0x1044)
+        )
+    }
+
     pub fn is_virtio_net(&self) -> bool {
         matches!(
             (self.info.vendor_id, self.info.device_id),

@@ -38,6 +38,16 @@ pub fn microcode_revision() -> Option<u32> {
     None
 }
 
+/// No CPU random instruction used yet (FEAT_RNG's RNDR would be the one;
+/// Apple's cores under HVF lack it).
+pub fn hw_random_source() -> Option<&'static str> {
+    None
+}
+
+pub fn hw_random(_source: &'static str) -> Option<u64> {
+    None
+}
+
 /// Unmask IRQs on this core.
 #[inline]
 pub fn irq_enable() {

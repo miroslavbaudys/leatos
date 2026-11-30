@@ -67,6 +67,9 @@
 #                        Intel 82576, driven by the same igb driver as the apu4's i211
 #   QEMU_WDT=1|0         attach QEMU's i6300esb PCI watchdog (default 1; the
 #                        router's hardware watchdog in the lab, both arches)
+#   QEMU_RNG=1|0         attach a virtio entropy device (default 0; Proxmox rng0,
+#                        docs/proxmox.md step 1); with QEMU_PROXMOX=1 at its address
+#                        (pci.1 0x1d) and with its default limit, 1 KiB/s
 #   QEMU_APPEND="..."    kernel command line (DTB /chosen/bootargs), e.g.
 #                        "shape_up=42000 shape_down=50000 idle_spin_us=0"
 #                        log=console is added unless it sets log= (the
@@ -317,6 +320,12 @@ fi
 WDT=()
 if [[ "${QEMU_WDT:-1}" == "1" ]]; then WDT=(-device i6300esb); fi
 if [[ "${QEMU_WDT:-1}" == "1" && "$PVE" == 1 ]]; then WDT=(-device i6300esb,bus=pci.0,addr=0x4); fi
+# After the watchdog, for the same reason. qemu-server's rng0 line: RNG.pm, PCI.pm.
+RNG=()
+if [[ "${QEMU_RNG:-0}" == "1" ]]; then
+  RNG=(-object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-pci,rng=rng0)
+  if [[ "$PVE" == 1 ]]; then RNG[3]="virtio-rng-pci,rng=rng0,max-bytes=1024,period=1000,bus=pci.1,addr=0x1d"; fi
+fi
 
 GDB=()
 if [[ "${QEMU_GDB:-0}" == "1" ]]; then
@@ -344,6 +353,7 @@ exec "$BIN" \
   "${NET[@]}" \
   ${STORE[@]+"${STORE[@]}"} \
   ${WDT[@]+"${WDT[@]}"} \
+  ${RNG[@]+"${RNG[@]}"} \
   ${GDB[@]+"${GDB[@]}"} \
   ${EXTRA[@]+"${EXTRA[@]}"} \
   "$@"

@@ -34,6 +34,12 @@
 #   wdt-hw       the same with cores=1: nothing in software can notice, the
 #                i6300esb hardware watchdog must reset (and report it on the next boot)
 #                negative control: QEMU_WDT=0 must fail it
+#   rng          a virtio entropy device (QEMU_RNG=1, Proxmox rng0, docs/proxmox.md step 1):
+#                found, its first fill checked, and fills keep arriving at use time
+#                without a use waiting (entropy self-test; with QEMU_PROXMOX=1 under
+#                Proxmox's 1 KiB/s limit); x86_64 also RDSEED or RDRAND (TCG -cpu max)
+#                negative controls: SMOKE_RNG=0 (no device) must fail it; x86_64:
+#                QEMU_EXTRA="-cpu max,-rdrand,-rdseed" must fail it
 #   image        aarch64 only: the flat arm64 Image (llvm-objcopy -O binary) with
 #                text_offset = SMOKE_IMAGE_OFFSET (default 0x2000000) through QEMU's
 #                Linux loader: the position-independent kernel must boot away from
@@ -42,7 +48,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw image}"
+CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng image}"
 BOOT_MODE="${LEATOS_BOOT:-kernel}"
 case "$BOOT_MODE" in
   kernel) ;;
@@ -167,6 +173,16 @@ for c in $CASES; do
       if has "WATCHDOG: core $((smp - 1)) stalled" && has 'in task "hang"' && has "rebooting in" && [[ "$(boots)" -ge 2 ]]; then ok=1; fi
       result "wdt-task (cross-core check catches a stuck task, $smp cores; $(boots) boot(s))" "$ok"
       grep -E "WATCHDOG" "$LOG" | head -1 | sed 's/^/        /' || true
+      ;;
+    rng)
+      QEMU_RNG="${SMOKE_RNG:-1}" boot smoke-test
+      ent="$(tr -d '\r' <"$LOG" | grep -a "^  entropy         :" | head -1 || true)"
+      ok=0
+      if has "leatos: boot ok" && has "entropy self-test: ok" && [[ "$ent" == *"virtio-rng ("* && "$ent" != *"switched off"* ]]; then ok=1; fi
+      if [[ "$ARCH" == x86_64 && "$ent" != *"RDSEED ("* && "$ent" != *"RDRAND ("* ]]; then ok=0; fi
+      result "rng (virtio entropy device$([[ "$ARCH" == x86_64 ]] && echo ", RDSEED / RDRAND"))" "$ok"
+      echo "      $ent"
+      grep -a "entropy self-test" "$LOG" | sed 's/^.*\(entropy self-test\)/        \1/' || true
       ;;
     image)
       if [[ "$ARCH" != aarch64 || "$BOOT_MODE" != kernel ]]; then echo "  [SKIP] image (aarch64 -kernel boots only)"; continue; fi

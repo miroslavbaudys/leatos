@@ -90,9 +90,11 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
 - `src/watchdog.rs`: cross-core check: a `watchdog` task per core; a core unseen for 5 s is reported
   and reset. Pets the hardware watchdog `drivers::watchdog` = i6300esb in QEMU, AMD FCH on the apu4
   in `arch/x86_64/watchdog.rs`.
-- `src/entropy.rs`: SHA-256 pool from timing jitter, boot data, MACs, request arrival times, and the
-  apu4's AMD CCP TRNG via `drivers/ccp.rs` (registers at BAR2 + 0x20000, health-checked, extra
-  input only). RDRAND is not used.
+- `src/entropy.rs`: SHA-256 pool from timing jitter, boot data, MACs, request arrival times, and
+  every hardware source, each health-checked and an extra input only: the apu4's AMD CCP TRNG
+  via `drivers/ccp.rs` (registers at BAR2 + 0x20000), virtio-rng (`drivers/virtio_rng.rs`), and
+  RDSEED / RDRAND (`arch::cpu::hw_random`, never on AMD family 15h/16h; aarch64: none yet).
+  The selftest task's entropy check (with virtio-rng) proves fills arrive at use time unwaited.
 - `src/wallclock.rs`: UTC from SNTP; the RTC is read at boot as a hint only and set after each sync
   (`arch::rtc`).
 - `src/console.rs`: `println!`, `fatal_println!` (also drawn by `drivers::screen`). The CLI's input
@@ -132,6 +134,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   busy). A disk still busy at set-up gets Linux's steps, each logged with the port's registers:
   COMRESET (SERR cleared after it), at 3 Gb/s, engine on, then an HBA reset (GHC.HR). `Disk::open` returns one disk per port, named `<PCI address>/<port>`.
 - `ccp.rs`: AMD CCP TRNG, PCI 1022:1537.
+- `virtio_rng.rs`: virtio entropy device (QEMU `QEMU_RNG=1`, Proxmox `rng0`, rate-limited to
+  1 KiB/s by default): one driver-owned 32-byte request in flight, `take` collects a finished
+  fill and resubmits, never waits (only `probe`, ≤ 200 ms at boot); INTx off, polled.
 - `screen.rs`: the console mirrored on the screen through `crates/text-screen`: the loader's
   framebuffer (Multiboot2 tag 8, requested in `boot.S`, 32 bpp, 7x16 glyphs: 182x50 at
   1280x800; `BootInfo.framebuffer`, passed on by kexec) or VGA text 80x25

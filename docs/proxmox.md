@@ -1,10 +1,10 @@
 # leatos as a KVM / Proxmox VE guest (plan)
 
-Status (2026-11-30): planned 2026-11-24; done in QEMU since: Proxmox's device layout (§1.1),
-ports by MAC (step 6), the screen console (step 8), install from the ISO, and UEFI boot (M18,
-docs/uefi-and-pie.md). x86_64 has run only under TCG (on the Mac); KVM and Proxmox are
-untested. The apu4 stays the home router; a VM is a second instance or a test bed until the
-steps below are done.
+Status (2026-11-30): planned 2026-11-24; done in QEMU since: Proxmox's device layout (§1.1), ports
+by MAC (step 6), the screen console (step 8), install from the ISO, and UEFI boot (M18,
+docs/uefi-and-pie.md), entropy in a VM (step 1). x86_64 has run only under TCG (on the Mac); KVM and
+Proxmox are untested. The apu4 stays the home router; a VM is a second instance or a test bed until
+the steps below are done.
 
 ## 1. Where things stand
 
@@ -25,7 +25,7 @@ Gaps found (2026-11-24, by reading the code):
 |---|---|---|
 | PCI only over ECAM (ACPI MCFG) | `kernel/src/pci.rs:1` | default machine `i440fx` has no MCFG: no devices at all |
 | Disk: virtio-blk and SATA (AHCI, since 2026-11-28) | `kernel/src/drivers/mod.rs` `Disk` | default bus VirtIO SCSI boots (SeaBIOS) but the store is not found |
-| Entropy: CCP TRNG or timing only | `kernel/src/entropy.rs` | VM pool is timing only (DNS ports, DoT, mgmt secrets) |
+| Entropy: CCP TRNG or timing only (fixed: step 1) | `kernel/src/entropy.rs` | VM pool was timing only (DNS ports, DoT, mgmt secrets); now virtio-rng (`rng0`) and RDSEED / RDRAND |
 | Spin window 4 ms on any hypervisor | `kernel/src/config.rs:1595` | tuned for HVF; under KVM a host core spins near 100 % while shaping |
 | TSC calibrated against the PIT (10 ms) | `kernel/src/arch/x86_64/timer.rs:22` | a descheduled vCPU skews it, and with it the shaper rates (min of 3 runs mitigates) |
 | ACPI power button ignored | `kernel/src/arch/x86_64/power.rs` | "Shutdown" times out, Proxmox kills the VM (store survives, but slow and no PPPoE PADT) |
@@ -106,6 +106,7 @@ net1: virtio=<mac>,bridge=vmbr0,firewall=0
 serial0: socket
 vga: serial0
 watchdog: model=i6300esb,action=reset
+rng0: source=/dev/urandom
 agent: 0
 tablet: 0
 onboot: 1
@@ -134,11 +135,17 @@ startup: order=1,down=10
 
 ### Tier 1: needed for production use
 
-1. **Entropy** (small). virtio-rng via `virtio_drivers::device::rng::VirtIORng`, mixed in like
-   the CCP (`entropy::add_hardware`; one input among several); Proxmox `rng0:
-   source=/dev/urandom`. Also RDRAND/RDSEED when the CPU is not AMD family 15h/16h (CPUID in
-   `arch/x86_64`). Lab: `/api/status` names the source; negative control: no device → "timing
-   only".
+1. ✅ in QEMU (2026-11-30) **Entropy** (small). `drivers/virtio_rng.rs` on virtio-drivers'
+   `VirtQueue` (its `VirtIORng` only offers a read that spins until the host answers, and
+   Proxmox limits `rng0` to 1 KiB/s by default: `max-bytes=1024,period=1000`): one
+   driver-owned request in flight, collected at use time, never waited for; health-checked,
+   one input among several. RDSEED, else RDRAND (`arch::cpu::hw_random`) when the CPU is not
+   AMD family 15h/16h: 8 words at boot, 2 per use, 0 / all ones / repeats switch it off.
+   `QEMU_RNG=1` attaches the device (with `QEMU_PROXMOX=1` at qemu-server's `pci.1` 0x1d, with
+   its limit). Smoke case `rng`: found behind the bridges (07:1d.0), the entropy self-test sees
+   fills arrive at use time with no use slower than 10 ms (2 ms under TCG with the limit, after
+   the boot had used up the second's 1 KiB); controls `SMOKE_RNG=0`, `QEMU_EXTRA="-cpu
+   max,-rdrand,-rdseed"`. In a VM set `rng0: source=/dev/urandom` (§3).
 2. **KVM timer defaults** (small + a measurement). Detect KVM (CPUID 0x40000000 `KVMKVMKVM`),
    measure its idle wake-up (the timer table in docs/qemu.md) and default the spin window to it
    (likely 0–300 µs; `idle_spin_us=` still overrides). TSC frequency from CPUID 0x40000010 or
@@ -207,10 +214,9 @@ startup: order=1,down=10
 
 ### Order
 
-1, 2 → 3 → 7 and a first real Proxmox run (`bufferbloat.sh`, boot log checks) → 4 → 5, 6 →
-tier 3 as needed. Each step runs what CLAUDE.md's table asks for, plus smoke and lab with
-`QEMU_ACCEL=kvm` (also `LEATOS_BOOT=limine`, `QEMU_SMP=4`, `QEMU_NIC=igb`) on an x86_64 Linux
-host.
+1 (done in QEMU), 2 → 3 → 7 and a first real Proxmox run (`bufferbloat.sh`, boot log checks) → 4 →
+5, 6 → tier 3 as needed. Each step runs what CLAUDE.md's table asks for, plus smoke and lab with
+`QEMU_ACCEL=kvm` (also `LEATOS_BOOT=limine`, `QEMU_SMP=4`, `QEMU_NIC=igb`) on an x86_64 Linux host.
 
 ## 5. Open questions
 

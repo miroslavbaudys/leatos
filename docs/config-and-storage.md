@@ -274,7 +274,11 @@ rollbacks.
   per use; 0, 0xffffffff, repeats or no value switch it off for the
   boot, and it is only ever mixed in with the timing sources. Jaguar's
   RDRAND is not used (AMD family 15h/16h hardware RNGs have returned
-  constants). `/api/status` `entropy` names the sources.
+  constants); on other x86_64 CPUs RDSEED / RDRAND are (8 words at boot,
+  2 per use, same checks), and in a VM a virtio entropy device
+  (`drivers/virtio_rng.rs`, Proxmox `rng0`): one fill in flight, collected
+  at use time, never waited for. `/api/status` `entropy` names the
+  sources.
 - Secrets that must be usable in clear (PPPoE password) are stored as
   is, like on other SOHO routers.
 - `GET /api/config` and the TOML export omit secret fields; an upload

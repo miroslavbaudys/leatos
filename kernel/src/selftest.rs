@@ -34,6 +34,51 @@ fn heap_self_test() {
     println!("  heap self-test  : ok");
 }
 
+/// With a virtio entropy device: the pool keeps getting its fills at use
+/// time, and a use never waits for the host. 40 uses 5 ms apart ask for
+/// more than Proxmox's default limit gives (1 KiB/s, 32 bytes per use), so
+/// under that limit some uses find no fill ready, and none of them waits;
+/// the boot may have used up the second's allowance already, so uses go on
+/// (every 50 ms, up to 1.5 s: past the limit's 1 s period) until a fill
+/// arrives.
+async fn entropy_self_test() {
+    let Some(before) = crate::entropy::virtio_bytes() else {
+        return;
+    };
+    let mut worst = Duration::ZERO;
+    for _ in 0..40 {
+        let t0 = timer::Instant::now();
+        let _ = crate::entropy::u64();
+        worst = worst.max(t0.elapsed());
+        timer::sleep(Duration::from_millis(5)).await;
+    }
+    let mut uses = 40;
+    let mut after = crate::entropy::virtio_bytes().unwrap_or(before);
+    while after == before && uses < 70 {
+        timer::sleep(Duration::from_millis(50)).await;
+        let t0 = timer::Instant::now();
+        let _ = crate::entropy::u64();
+        worst = worst.max(t0.elapsed());
+        uses += 1;
+        after = crate::entropy::virtio_bytes().unwrap_or(before);
+    }
+    // A use that waited for the host would take up to the limit's period
+    // (1 s); 10 ms leaves room for TCG's slow SHA-256 and interrupts.
+    let ok = after > before && worst < Duration::from_millis(10);
+    let line = alloc::format!(
+        "virtio-rng {before} -> {after} bytes in {uses} uses, slowest use {} us",
+        worst.as_micros()
+    );
+    if ok {
+        println!("  entropy self-test: ok ({line})");
+    } else {
+        #[cfg(feature = "smoke-test")]
+        panic!("entropy: {line}; {}", crate::entropy::status());
+        #[cfg(not(feature = "smoke-test"))]
+        println!("  entropy self-test: WARN {line}");
+    }
+}
+
 /// The temperature registers' decoding (the sensor itself exists only on
 /// AMD hardware, so this is what QEMU can check).
 fn cputemp_self_test() {
@@ -895,6 +940,7 @@ pub fn spawn(has_net: bool) {
             let _ = write!(report, " {}us:+{}", us, over.as_micros());
         }
         println!("  sleep overshoot :{report} (us)");
+        entropy_self_test().await;
 
         // Wait (bounded) for the concurrent sleepers, then check them.
         let deadline = timer::Instant::now()

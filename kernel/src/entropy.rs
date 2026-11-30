@@ -1,27 +1,84 @@
-//! The kernel's entropy pool (`auth::Pool`) for password salts and
-//! session tokens. Everything mixed in goes through SHA-256: the timer at
-//! boot and at every call, the boot arguments, the NICs' MAC addresses,
-//! the arrival times of management requests, and, where there is one, a
-//! hardware RNG: the AMD CCP's TRNG on the apu4 (`drivers::ccp`), 64
-//! health-checked words at boot and 4 more at every use. It is only ever
-//! one input: a failing hardware source makes the pool no weaker than the
-//! timing sources alone. Jaguar's RDRAND is not used (family 15h/16h RNGs
-//! have returned constants). Without a hardware source (QEMU), this is
-//! best effort (timing jitter at nanosecond resolution).
+//! The kernel's entropy pool (`auth::Pool`) for password salts, session
+//! tokens, DNS ports and seeds. Everything mixed in goes through SHA-256:
+//! the timer at boot and at every call, the boot arguments, the NICs' MAC
+//! addresses, the arrival times of management requests, and every hardware
+//! source there is:
+//!
+//! - the AMD CCP's TRNG on the apu4 (`drivers::ccp`): 64 checked words at
+//!   boot, 4 more at every use;
+//! - a virtio entropy device in a VM (`drivers::virtio_rng`, Proxmox
+//!   `rng0`): its first fill at boot, then whatever fill the host has
+//!   finished by each use (never waited for: Proxmox rate-limits it);
+//! - the CPU's RDSEED / RDRAND (`arch::cpu::hw_random`), except on AMD
+//!   family 15h/16h (Jaguar, whose RNGs have returned constants): 8 checked
+//!   words at boot, 2 more at every use.
+//!
+//! Each is only ever one input and health-checked: a failing source is
+//! switched off and makes the pool no weaker than the others. With none of
+//! them (QEMU without `virtio-rng`), this is best effort (timing jitter at
+//! nanosecond resolution).
 
 use crate::drivers::ccp::CcpTrng;
+use crate::drivers::virtio_rng::{self, Fill, VirtioRng};
+use alloc::string::String;
+use alloc::vec::Vec;
+use alloc::format;
 use spin::Mutex;
 
 static POOL: Mutex<Option<auth::Pool>> = Mutex::new(None);
-static HW: Mutex<Option<CcpTrng>> = Mutex::new(None);
+static HW: Mutex<Sources> = Mutex::new(Sources {
+    ccp: None,
+    virtio: None,
+    cpu: None,
+});
 
-/// Words of hardware randomness mixed in per use.
-const WORDS_PER_USE: usize = 4;
+/// CCP words mixed in per use.
+const CCP_WORDS_PER_USE: usize = 4;
+/// CPU words at boot and per use.
+const CPU_WORDS_AT_BOOT: usize = 8;
+const CPU_WORDS_PER_USE: usize = 2;
 
-/// A hardware source (after its startup test): mix in what it gave and
-/// keep it for later uses.
-pub fn add_hardware(mut t: CcpTrng) {
-    let mut buf = alloc::vec::Vec::new();
+struct Sources {
+    ccp: Option<CcpTrng>,
+    virtio: Option<VirtioRng>,
+    cpu: Option<CpuRng>,
+}
+
+/// RDSEED / RDRAND with the CCP's checks: never 0 or all ones, never the
+/// same value twice in a row.
+struct CpuRng {
+    name: &'static str,
+    last: u64,
+    words: u64,
+    failed: Option<String>,
+}
+
+impl CpuRng {
+    fn read(&mut self) -> Option<u64> {
+        if self.failed.is_some() {
+            return None;
+        }
+        let Some(v) = crate::arch::cpu::hw_random(self.name) else {
+            self.failed = Some(format!("no value in 10 tries after {} good ones", self.words));
+            return None;
+        };
+        if v == 0 || v == u64::MAX {
+            self.failed = Some(format!("returned {v:#x}"));
+            return None;
+        }
+        if self.words > 0 && v == self.last {
+            self.failed = Some("the same value twice".into());
+            return None;
+        }
+        self.last = v;
+        self.words += 1;
+        Some(v)
+    }
+}
+
+/// The CCP (after its startup test): mix in what it gives and keep it.
+pub fn add_ccp(mut t: CcpTrng) {
+    let mut buf = Vec::new();
     for _ in 0..64 {
         match t.read() {
             Some(v) => buf.extend_from_slice(&v.to_le_bytes()),
@@ -29,27 +86,89 @@ pub fn add_hardware(mut t: CcpTrng) {
         }
     }
     mix(&buf);
-    crate::println!("  entropy         : {}", describe(Some(&t)));
-    *HW.lock() = Some(t);
+    HW.lock().ccp = Some(t);
 }
 
-fn describe(t: Option<&CcpTrng>) -> alloc::string::String {
-    match t {
-        None => "timing and boot data only (no hardware RNG)".into(),
-        Some(t) => match t.failure() {
-            None => alloc::format!(
-                "AMD CCP TRNG, {} checked words, plus timing (queue mask {:#x})",
+/// The virtio entropy device and its first fill.
+pub fn add_virtio((r, first): (VirtioRng, Option<Fill>)) {
+    if let Some(f) = first {
+        mix(f.bytes());
+    }
+    HW.lock().virtio = Some(r);
+}
+
+/// The CPU's instruction, if [`crate::arch::cpu::hw_random_source`] names one.
+pub fn add_cpu() {
+    let Some(name) = crate::arch::cpu::hw_random_source() else {
+        return;
+    };
+    let mut c = CpuRng {
+        name,
+        last: 0,
+        words: 0,
+        failed: None,
+    };
+    let mut buf = Vec::new();
+    for _ in 0..CPU_WORDS_AT_BOOT {
+        match c.read() {
+            Some(v) => buf.extend_from_slice(&v.to_le_bytes()),
+            None => break,
+        }
+    }
+    mix(&buf);
+    HW.lock().cpu = Some(c);
+}
+
+fn describe(s: &Sources) -> String {
+    let mut good = Vec::new();
+    let mut off = Vec::new();
+    if let Some(t) = &s.ccp {
+        match t.failure() {
+            None => good.push(format!(
+                "AMD CCP TRNG ({} checked words, queue mask {:#x})",
                 t.words(),
                 t.queue_mask()
-            ),
-            Some(why) => alloc::format!("AMD CCP TRNG switched off ({why}); timing only"),
-        },
+            )),
+            Some(why) => off.push(format!("AMD CCP TRNG switched off ({why})")),
+        }
     }
+    if let Some(r) = &s.virtio {
+        match r.failure() {
+            None => good.push(format!("virtio-rng ({} checked bytes)", r.bytes())),
+            Some(why) => off.push(format!("virtio-rng switched off ({why})")),
+        }
+    }
+    if let Some(c) = &s.cpu {
+        match &c.failed {
+            None => good.push(format!("{} ({} checked words)", c.name, c.words)),
+            Some(why) => off.push(format!("{} switched off ({why})", c.name)),
+        }
+    }
+    let mut out = if good.is_empty() {
+        if off.is_empty() {
+            "timing and boot data only (no hardware RNG)".into()
+        } else {
+            String::from("timing and boot data only")
+        }
+    } else {
+        format!("{}, plus timing", good.join(", "))
+    };
+    for o in off {
+        out.push_str("; ");
+        out.push_str(&o);
+    }
+    out
 }
 
-/// The sources (status page).
-pub fn status() -> alloc::string::String {
-    describe(HW.lock().as_ref())
+/// Bytes the virtio device has given while healthy (`None` without one,
+/// or once it failed): the self-test's check that fills keep coming.
+pub fn virtio_bytes() -> Option<u64> {
+    HW.lock().virtio.as_ref().filter(|r| r.failure().is_none()).map(VirtioRng::bytes)
+}
+
+/// The sources (boot log, status page).
+pub fn status() -> String {
+    describe(&HW.lock())
 }
 
 fn stir(pool: &mut auth::Pool, data: &[u8]) {
@@ -73,25 +192,48 @@ pub fn u64() -> u64 {
     })
 }
 
-/// Use the pool (salts, tokens); the time, and fresh hardware words if
-/// there is a healthy source, are mixed in first.
-pub fn with<R>(f: impl FnOnce(&mut auth::Pool) -> R) -> R {
-    let mut fresh = [0u8; 4 * WORDS_PER_USE];
+/// Room for one use's fresh bytes from every source.
+const FRESH_MAX: usize = 4 * CCP_WORDS_PER_USE + virtio_rng::CHUNK + 8 * CPU_WORDS_PER_USE;
+
+/// Fresh bytes from the healthy hardware sources into `out` (no
+/// allocation: this runs per DNS query), none of them waited for longer
+/// than a register read (the virtio device only if a fill is done).
+fn fresh(s: &mut Sources, out: &mut [u8; FRESH_MAX]) -> usize {
     let mut n = 0;
-    if let Some(t) = HW.lock().as_mut() {
-        for chunk in fresh.chunks_mut(4) {
+    let mut put = |b: &[u8]| {
+        out[n..n + b.len()].copy_from_slice(b);
+        n += b.len();
+    };
+    if let Some(t) = s.ccp.as_mut() {
+        for _ in 0..CCP_WORDS_PER_USE {
             match t.read() {
-                Some(v) => {
-                    chunk.copy_from_slice(&v.to_le_bytes());
-                    n += 4;
-                }
+                Some(v) => put(&v.to_le_bytes()),
                 None => break,
             }
         }
     }
+    if let Some(f) = s.virtio.as_mut().and_then(VirtioRng::take) {
+        put(f.bytes());
+    }
+    if let Some(c) = s.cpu.as_mut() {
+        for _ in 0..CPU_WORDS_PER_USE {
+            match c.read() {
+                Some(v) => put(&v.to_le_bytes()),
+                None => break,
+            }
+        }
+    }
+    n
+}
+
+/// Use the pool (salts, tokens); the time, and fresh hardware bytes from
+/// the healthy sources, are mixed in first.
+pub fn with<R>(f: impl FnOnce(&mut auth::Pool) -> R) -> R {
+    let mut buf = [0u8; FRESH_MAX];
+    let n = fresh(&mut HW.lock(), &mut buf);
     let mut g = POOL.lock();
     let p = g.get_or_insert_with(|| auth::Pool::new(b"leatos entropy"));
     stir(p, b"use");
-    p.mix(&fresh[..n]);
+    p.mix(&buf[..n]);
     f(p)
 }
