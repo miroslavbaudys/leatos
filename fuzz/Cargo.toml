@@ -35,6 +35,8 @@ text-screen = { path = "../crates/text-screen" }
 ps2-kbd = { path = "../crates/ps2-kbd" }
 auth = { path = "../crates/auth" }
 proto-wg = { path = "../crates/proto-wg" }
+proto-qga = { path = "../crates/proto-qga" }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [lib]
 path = "src/lib.rs"
@@ -199,6 +201,13 @@ bench = false
 [[bin]]
 name = "wg"
 path = "fuzz_targets/wg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "qga"
+path = "fuzz_targets/qga.rs"
 test = false
 doc = false
 bench = false

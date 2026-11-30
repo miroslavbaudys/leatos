@@ -902,6 +902,7 @@ dependencies = [
  "proto-http",
  "proto-mdns",
  "proto-pppoe",
+ "proto-qga",
  "proto-sntp",
  "proto-tcp",
  "proto-wg",
@@ -1296,6 +1297,13 @@ name = "proto-pppoe"
 version = "0.1.0"
 dependencies = [
  "md-5",
+]
+
+[[package]]
+name = "proto-qga"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

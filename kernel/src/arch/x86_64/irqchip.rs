@@ -13,7 +13,7 @@
 //! with IRQs masked (`with_lapic`). On a single core that is deadlock-free.
 
 use super::exceptions::{
-    COM1_VECTOR, KBD_VECTOR, MSI_VECTORS, PIC_VECTORS, SPURIOUS_VECTOR, TIMER_VECTOR,
+    COM1_VECTOR, COM2_VECTOR, KBD_VECTOR, MSI_VECTORS, PIC_VECTORS, SPURIOUS_VECTOR, TIMER_VECTOR,
 };
 use super::port::{inb, outb};
 use crate::irq::Trigger;
@@ -169,13 +169,14 @@ fn set_msix_mask(vector: u32, masked: bool) {
 
 /// The first IOAPIC, and the redirection entry of each routed ISA IRQ
 /// ([`IsaIrq`]).
-static IOAPIC: Mutex<Option<(Region, [Option<u32>; 2])>> = Mutex::new(None);
+static IOAPIC: Mutex<Option<(Region, [Option<u32>; 3])>> = Mutex::new(None);
 
 /// The ISA IRQs routed through the IOAPIC.
 #[derive(Clone, Copy)]
 enum IsaIrq {
     Com1 = 0,
     Kbd = 1,
+    Com2 = 2,
 }
 const IOREGSEL: usize = 0x00;
 const IOWIN: usize = 0x10;
@@ -213,6 +214,14 @@ pub(super) fn route_kbd(info: &BootInfo) -> Option<(u32, Trigger)> {
     route_isa(info, IsaIrq::Kbd, kbd, KBD_VECTOR)
 }
 
+/// The same for COM2's IRQ 3 ([`COM2_VECTOR`]).
+pub(super) fn route_com2(info: &BootInfo) -> Option<(u32, Trigger)> {
+    let Some(IrqChipInfo::Apic { com2, .. }) = info.irqchip else {
+        return None;
+    };
+    route_isa(info, IsaIrq::Com2, com2, COM2_VECTOR)
+}
+
 fn route_isa(
     info: &BootInfo,
     irq: IsaIrq,
@@ -233,7 +242,7 @@ fn route_isa(
         crate::mm::mmu::map_device(base, base + 0x1000);
         // SAFETY: the MADT's IOAPIC page, mapped as device memory just
         // above (or by PLATFORM_MMIO), owned exclusively by this module.
-        (unsafe { Region::new(base, 0x1000) }, [None; 2])
+        (unsafe { Region::new(base, 0x1000) }, [None; 3])
     });
     r.write32(IOREGSEL, 1);
     let entries = (r.read32(IOWIN) >> 16 & 0xff) + 1;
@@ -274,6 +283,8 @@ pub fn enable(intid: u32, _trigger: Trigger) {
         set_isa_mask(IsaIrq::Com1, false);
     } else if intid == KBD_VECTOR {
         set_isa_mask(IsaIrq::Kbd, false);
+    } else if intid == COM2_VECTOR {
+        set_isa_mask(IsaIrq::Com2, false);
     } else if MSI_VECTORS.contains(&intid) {
         set_msix_mask(intid, false);
     }
@@ -287,6 +298,8 @@ pub fn disable(intid: u32) {
         set_isa_mask(IsaIrq::Com1, true);
     } else if intid == KBD_VECTOR {
         set_isa_mask(IsaIrq::Kbd, true);
+    } else if intid == COM2_VECTOR {
+        set_isa_mask(IsaIrq::Com2, true);
     } else if MSI_VECTORS.contains(&intid) {
         set_msix_mask(intid, true);
     }

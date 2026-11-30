@@ -21,6 +21,8 @@ pub struct Acpi {
     pub com1: (u32, u16),
     /// The PS/2 keyboard's interrupt (ISA IRQ 1), the same way.
     pub kbd: (u32, u16),
+    /// COM2's interrupt (ISA IRQ 3), the same way.
+    pub com2: (u32, u16),
     pub cpus: usize,
     /// Local APIC IDs of the enabled cores, in MADT order (first `cpus.min(MAX_CORES)`).
     pub apic_ids: [u64; crate::smp::MAX_CORES],
@@ -130,6 +132,7 @@ fn madt(t: &[u8], acpi: &mut Acpi) {
     acpi.lapic = u32_at(t, 36).unwrap_or(0) as usize;
     acpi.com1 = (4, 0);
     acpi.kbd = (1, 0);
+    acpi.com2 = (3, 0);
     let mut off = 44;
     while let (Some(&kind), Some(&len)) = (t.get(off), t.get(off + 1)) {
         let len = len as usize;
@@ -150,14 +153,14 @@ fn madt(t: &[u8], acpi: &mut Acpi) {
                     acpi.ioapic = Some((addr as usize, gsi));
                 }
             }
-            // Interrupt source override: bus 0 (ISA), source IRQ 4 (COM1)
-            // or 1 (keyboard).
-            2 if matches!(e.get(2..4), Some(&[0, 4] | &[0, 1])) => {
+            // Interrupt source override: bus 0 (ISA), source IRQ 4 (COM1),
+            // 1 (keyboard) or 3 (COM2).
+            2 if matches!(e.get(2..4), Some(&[0, 4] | &[0, 1] | &[0, 3])) => {
                 if let (Some(gsi), Some(flags)) = (u32_at(e, 4), u16_at(e, 8)) {
-                    if e[3] == 4 {
-                        acpi.com1 = (gsi, flags);
-                    } else {
-                        acpi.kbd = (gsi, flags);
+                    match e[3] {
+                        4 => acpi.com1 = (gsi, flags),
+                        1 => acpi.kbd = (gsi, flags),
+                        _ => acpi.com2 = (gsi, flags),
                     }
                 }
             }

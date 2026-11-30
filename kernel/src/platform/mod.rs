@@ -38,6 +38,8 @@ pub enum IrqChipInfo {
         com1: (u32, u16),
         /// The PS/2 keyboard's IRQ, the same way (`acpi::Acpi::kbd`).
         kbd: (u32, u16),
+        /// COM2's IRQ (`acpi::Acpi::com2`).
+        com2: (u32, u16),
     },
 }
 

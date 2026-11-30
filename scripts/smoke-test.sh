@@ -45,6 +45,12 @@
 #                ACPI power button: the router must log the press, save its leases, enter
 #                S5, and QEMU must exit by itself (docs/proxmox.md step 3)
 #                negative control: QEMU_APPEND=power_button=0 must fail it
+#   qga          x86_64 only: a normal build with the QEMU guest agent's channel (QEMU_QGA:
+#                an isa-serial on COM2, as Proxmox's agent: 1,type=isa); once booted,
+#                scripts/qga-client.py syncs as Proxmox does, pings, reads the interfaces
+#                (wan0 with its DHCP address), has guest-exec refused, then sends
+#                guest-shutdown: the router shuts down cleanly and QEMU exits by itself
+#                (docs/proxmox.md step 4); negative control: QEMU_APPEND=qga=0 must fail it
 #   image        aarch64 only: the flat arm64 Image (llvm-objcopy -O binary) with
 #                text_offset = SMOKE_IMAGE_OFFSET (default 0x2000000) through QEMU's
 #                Linux loader: the position-independent kernel must boot away from
@@ -53,7 +59,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button image}"
+CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button qga image}"
 BOOT_MODE="${LEATOS_BOOT:-kernel}"
 case "$BOOT_MODE" in
   kernel) ;;
@@ -74,7 +80,8 @@ LOG="$(mktemp -t leatos-smoke.XXXXXX)"
 IMG="$LOG.img"
 # The QEMU monitor socket (power-button): macOS limits socket paths to 104 bytes.
 MON="$(mktemp -u /tmp/leatos-mon.XXXXXX)"
-trap 'rm -f "$LOG" "$IMG" "$LOG.arm64" "$LOG.killed" "$MON"' EXIT
+QGA="$(mktemp -u /tmp/leatos-qga.XXXXXX)"
+trap 'rm -f "$LOG" "$IMG" "$LOG.arm64" "$LOG.killed" "$LOG.qga" "$MON" "$QGA"' EXIT
 FAILED=0
 
 boot() { # features [extra kernel arguments] [boots to wait for]
@@ -91,12 +98,12 @@ boot() { # features [extra kernel arguments] [boots to wait for]
   fi
   # macOS has no `timeout`: a background watchdog kills QEMU if the kernel hangs.
   if [[ "$BOOT_MODE" == limine ]]; then
-    QEMU_MONITOR="${PRESS_POWER:+$MON}" QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh >"$LOG" 2>&1 &
+    QEMU_MONITOR="${PRESS_POWER:+$MON}" QEMU_QGA="${TALK_QGA:+$QGA}" QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh >"$LOG" 2>&1 &
   elif [[ "$BOOT_MODE" == uefi ]]; then
-    QEMU_MONITOR="${PRESS_POWER:+$MON}" LEATOS_ARCH="$ARCH" QEMU_FIRMWARE="${SMOKE_UEFI_FIRMWARE:-uefi}" QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" \
+    QEMU_MONITOR="${PRESS_POWER:+$MON}" QEMU_QGA="${TALK_QGA:+$QGA}" LEATOS_ARCH="$ARCH" QEMU_FIRMWARE="${SMOKE_UEFI_FIRMWARE:-uefi}" QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" \
       scripts/qemu-run.sh </dev/null >"$LOG" 2>&1 &
   else
-    QEMU_MONITOR="${PRESS_POWER:+$MON}" QEMU_APPEND="$args" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh "${BOOT_FILE:-$KERNEL}" >"$LOG" 2>&1 &
+    QEMU_MONITOR="${PRESS_POWER:+$MON}" QEMU_QGA="${TALK_QGA:+$QGA}" QEMU_APPEND="$args" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh "${BOOT_FILE:-$KERNEL}" >"$LOG" 2>&1 &
   fi
   local qpid=$!
   ( sleep "${CASE_TIMEOUT:-${SMOKE_TIMEOUT:-20}}"; kill -0 "$qpid" 2>/dev/null && touch "$LOG.killed"; kill "$qpid" 2>/dev/null ) &
@@ -106,6 +113,13 @@ boot() { # features [extra kernel arguments] [boots to wait for]
   if [[ -n "${PRESS_POWER:-}" ]]; then
     ( while ! grep -q -- "leatos: boot ok" "$LOG" 2>/dev/null; do sleep 1; done; sleep 1
       echo system_powerdown | nc -U "$MON" >/dev/null 2>&1 ) &
+    ppid=$!
+  fi
+  # TALK_QGA=1: once booted, the guest agent client (its output in $LOG.qga).
+  if [[ -n "${TALK_QGA:-}" ]]; then
+    ( while ! grep -q -- "leatos: boot ok" "$LOG" 2>/dev/null; do sleep 1; done; sleep 1
+      python3 -I scripts/qga-client.py "$QGA" guest-ping guest-network-get-interfaces \
+        '{"execute":"guest-exec","arguments":{"path":"/bin/sh"}}' guest-shutdown >"$LOG.qga" 2>&1 ) &
     ppid=$!
   fi
   # Reboot cases: the machine never powers off; stop once enough boots are seen.
@@ -207,6 +221,21 @@ for c in $CASES; do
         && has "power           : off (ACPI S5)" && [[ ! -e "$LOG.killed" ]] && ! has "PANIC"; then ok=1; fi
       result "power-button (ACPI power button: clean shutdown, QEMU exits)" "$ok"
       tr -d '\r' <"$LOG" | grep -a "power button\|power           : off\|PADT" | sed 's/.*\(power\)/        \1/' || true
+      ;;
+    qga)
+      if [[ "$ARCH" != x86_64 ]]; then echo "  [SKIP] qga (x86_64 only)"; continue; fi
+      rm -f "$LOG.qga"
+      CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} + 20 )) TALK_QGA=1 boot ""
+      q="$LOG.qga"; touch "$q"
+      ok=0
+      if grep -q '^guest-sync-delimited {"return": 4242}' "$q" && grep -q '^guest-ping {"return": {}}' "$q" \
+        && grep -q '^guest-network-get-interfaces .*"name": "wan0"' "$q" \
+        && grep -q '^guest-network-get-interfaces .*"ip-address": "10\.0\.2\.15", "ip-address-type": "ipv4"' "$q" \
+        && grep -q '^guest-exec .*"class": "GenericError".*disabled' "$q" \
+        && has "guest agent     : guest-shutdown: shutting down" && has "power           : off (ACPI S5)" \
+        && [[ ! -e "$LOG.killed" ]] && ! has "PANIC"; then ok=1; fi
+      result "qga (guest agent on COM2: sync, ping, interfaces, exec refused, guest-shutdown)" "$ok"
+      sed 's/^/        /' "$q" | cut -c1-140
       ;;
     image)
       if [[ "$ARCH" != aarch64 || "$BOOT_MODE" != kernel ]]; then echo "  [SKIP] image (aarch64 -kernel boots only)"; continue; fi

@@ -144,6 +144,12 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   only through RustCrypto / dalek (`blake2`, `chacha20poly1305`, `x25519-dalek`, `subtle`).
   Tests: RFC 7693 / 7748 vectors, negative cases, timers on simulated time, interop with
   boringtun (dev-dependency) both ways, with PSK and cookies; fuzz target `wg`.
+- `proto-qga`: the QEMU guest agent protocol, the subset Proxmox uses (docs/proxmox.md step 4):
+  JSON objects back to back (`serde_json`), 0xFF resets the parser, `guest-sync-delimited`
+  answered with a leading 0xFF; ping, info, osinfo, host name, time, timezone,
+  network-get-interfaces (from a `Guest` trait), fsfreeze (thawed, 0), `guest-shutdown` as an
+  `Event` (no answer); exec / file / ssh / password / set-time refused; requests ≤
+  `MAX_REQUEST`; fuzz target `qga`.
 - `proto-http`: incremental HTTP/1.1 parser with streaming bodies, Basic auth, JSON escaping,
   `check_browser_origin`.
 

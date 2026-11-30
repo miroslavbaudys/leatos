@@ -2,9 +2,10 @@
 
 Status (2026-11-30): planned 2026-11-24; done in QEMU since: Proxmox's device layout (§1.1), ports
 by MAC (step 6), the screen console (step 8), install from the ISO, and UEFI boot (M18,
-docs/uefi-and-pie.md), entropy in a VM (step 1), the power button (step 3), PCI on i440fx (step 5).
-x86_64 has run only under TCG (on the Mac); KVM and Proxmox are untested. The apu4 stays the home
-router; a VM is a second instance or a test bed until the steps below are done.
+docs/uefi-and-pie.md), entropy in a VM (step 1), the power button (step 3), the guest agent (step
+4), PCI on i440fx (step 5). x86_64 has run only under TCG (on the Mac); KVM and Proxmox are
+untested. The apu4 stays the home router; a VM is a second instance or a test bed until the steps
+below are done.
 
 ## 1. Where things stand
 
@@ -108,7 +109,7 @@ serial0: socket
 vga: serial0
 watchdog: model=i6300esb,action=reset
 rng0: source=/dev/urandom
-agent: 0
+agent: 1,type=isa
 tablet: 0
 onboot: 1
 startup: order=1,down=10
@@ -176,15 +177,24 @@ startup: order=1,down=10
 
 ### Tier 2: Proxmox defaults and GUI integration
 
-4. **QEMU guest agent** (medium). Proxmox `agent: 1,type=isa` gives the channel as an ISA serial
-   port (COM2, 0x2f8, IRQ 3): the 16550 code suffices, no virtio-serial multiport (to confirm
-   that Proxmox offers `type=isa`). Sans-IO JSON in a new `crates/proto-qga` with a fuzz target.
-   Commands: `guest-sync-delimited`, `guest-ping`, `guest-info`, `guest-get-osinfo`,
-   `guest-get-host-name`, `guest-get-time`, `guest-network-get-interfaces` (IPs in the Proxmox
-   Summary), `guest-shutdown` (step 3's path), `guest-fsfreeze-*` (thawed, 0 filesystems: the
-   store is power-cut-safe). Always refused: `guest-exec`, `guest-file-*`,
-   `guest-set-user-password`. Lab: QEMU `-chardev socket … -device isa-serial`; negative
-   control: `guest-exec` refused.
+4. ✅ in QEMU (2026-11-30) **QEMU guest agent** (medium). Proxmox `agent: 1,type=isa` (schema:
+   `virtio` (default) or `isa`) adds `-chardev socket,…,id=qga0 -device isa-serial,chardev=qga0`
+   after the serial ports (qemu-server, read 2026-11-30; the socket path not read), so with
+   `serial0` the agent is COM2 (0x2f8, ISA IRQ 3 via the MADT, `arch::serial2`), as QEMU showed
+   with that order. `crates/proto-qga` (sans-IO, `serde_json`, fuzz target `qga`): JSON objects
+   back to back, 0xFF resets the parser, `guest-sync-delimited` answers with a leading 0xFF.
+   Commands: `guest-sync(-delimited)`, `guest-ping` (Proxmox's "agent running" check, 3 s
+   timeout), `guest-info`, `guest-get-osinfo`, `guest-get-host-name` (`router.<domain>`),
+   `guest-get-time`, `guest-get-timezone` (UTC), `guest-network-get-interfaces` (per port: name,
+   MAC, counters, the addresses of its links; `wg0` while active), `guest-shutdown` (no answer;
+   step 3's clean path, `reboot` mode reboots), `guest-fsfreeze-status` / `-freeze` / `-thaw`
+   (Proxmox calls them around every backup: "thawed", 0 filesystems). Refused ("disabled"):
+   `guest-exec*`, `guest-file-*`, `guest-ssh-*`, `guest-set-user-password`, `guest-set-time`
+   (SNTP owns the clock); anything else `CommandNotFound`. `net::qga` in `svc` (VMs only,
+   `qga=0` off). Lab: `QEMU_QGA=<socket>`, smoke case `qga` with `scripts/qga-client.py`
+   (q35, the Proxmox layout, `pc`, OVMF); control `qga=0`. Not done: the default
+   `type=virtio` (virtio-serial with a named port: a driver of its own), commands Proxmox's
+   GUI may call beyond these (`guest-get-fsinfo`, `-users`, ...: `CommandNotFound`).
 5. ✅ in QEMU (2026-11-30) **PCI without MCFG** (small–medium): config mechanism #1 (ports
    0xCF8/0xCFC) as `arch::pci::PortCam` behind `virtio-drivers`' `ConfigurationAccess`, one lock
    per address/data pair; `pci::Cfg` (ECAM or ports) and `pci::ConfigDword` (drivers' narrow
@@ -237,8 +247,8 @@ startup: order=1,down=10
 
 ### Order
 
-1, 3, 5 (done in QEMU), 2 → 7 and a first real Proxmox run (`bufferbloat.sh`, boot log checks) → 4 →
-5, 6 → tier 3 as needed. Each step runs what CLAUDE.md's table asks for, plus smoke and lab with
+1, 3, 4, 5 (done in QEMU), 2 → 7 and a first real Proxmox run (`bufferbloat.sh`, boot log checks) →
+4 → 5, 6 → tier 3 as needed. Each step runs what CLAUDE.md's table asks for, plus smoke and lab with
 `QEMU_ACCEL=kvm` (also `LEATOS_BOOT=limine`, `QEMU_SMP=4`, `QEMU_NIC=igb`) on an x86_64 Linux host.
 
 ## 5. Open questions

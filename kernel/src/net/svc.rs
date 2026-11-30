@@ -822,10 +822,12 @@ pub async fn run(
     // at least once a second.
     let power_button = arm_power_button();
     let mut button_seen = timer::Instant::now();
-    // Serial input wakes the task too (the CLI).
+    // The QEMU guest agent on COM2 (docs/proxmox.md step 4).
+    let mut qga = crate::net::qga::Qga::open();
+    // Serial input wakes the task too (the CLI), and the agent's channel.
     let rx = crate::console::rx_event();
     let events: Vec<&'static crate::irq::IrqEvent> =
-        [Some(sh.svc_kick), rx].into_iter().flatten().collect();
+        [Some(sh.svc_kick), rx, qga.as_ref().and_then(|q| q.event())].into_iter().flatten().collect();
 
     loop {
         sh.svc_kick.take();
@@ -990,6 +992,12 @@ pub async fn run(
                 None => cli.save_done(Err(String::from("no store")), false),
             },
             None => {}
+        }
+        if let Some(q) = qga.as_mut()
+            && let Some(a) = q.step(&hosts, sh)
+            && action.is_none()
+        {
+            action = Some(a);
         }
         if power_button
             && action.is_none()

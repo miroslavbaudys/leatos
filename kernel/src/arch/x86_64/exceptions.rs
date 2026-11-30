@@ -24,11 +24,14 @@ pub const TIMER_VECTOR: u32 = 32;
 pub const COM1_VECTOR: u32 = 34;
 /// The PS/2 keyboard through the IOAPIC (`irqchip::route_kbd`).
 pub const KBD_VECTOR: u32 = 35;
+/// COM2 through the IOAPIC (`irqchip::route_com2`): the guest agent's
+/// channel (`serial2`, docs/proxmox.md step 4).
+pub const COM2_VECTOR: u32 = 36;
 pub const MSI_VECTORS: core::ops::RangeInclusive<u32> = 48..=63;
 pub const SPURIOUS_VECTOR: u32 = 255;
 pub const PIC_VECTORS: core::ops::RangeInclusive<u32> = 224..=239;
 /// Number of (vector, stub) pairs in isr.S.
-const STUBS: usize = 32 + 4 + 16 + 16 + 1;
+const STUBS: usize = 32 + 5 + 16 + 16 + 1;
 
 unsafe extern "C" {
     static isr_vectors: [[u64; 2]; STUBS];

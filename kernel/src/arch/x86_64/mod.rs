@@ -14,6 +14,7 @@ pub mod pci;
 mod port;
 pub mod power;
 pub mod rtc;
+pub mod serial2;
 pub mod smp;
 pub mod timer;
 pub mod watchdog;
@@ -126,6 +127,7 @@ pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
             lapic: a.lapic,
             ioapic: a.ioapic,
             com1: a.com1,
+            com2: a.com2,
             kbd: a.kbd,
         }),
         timer_intid: exceptions::TIMER_VECTOR,

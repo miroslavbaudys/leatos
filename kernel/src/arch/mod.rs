@@ -33,6 +33,10 @@
 //!   `block_allowed`, `is_valid`, `is_table`, `desc_addr`, `table_desc`,
 //!   `leaf_desc`), `PLATFORM_MMIO`, `unsafe fn activate(root)`,
 //!   `sync_tables` (after adding entries to the live tables)
+//! - `serial2`: the guest agent's UART (x86_64: COM2 0x2f8, ISA IRQ 3;
+//!   aarch64: none): `init() -> bool` (found), `irq_setup(&BootInfo)`,
+//!   `mask_from_irq` / `unmask` (the receive interrupt at the device,
+//!   NAPI-style), `read() -> Option<u8>`, `write(&[u8])`
 //! - `pci`: legacy config ports (x86_64 mechanism #1, 0xCF8/0xCFC; aarch64:
 //!   uninhabited stand-ins): `probe()`, `PortCam` (`ConfigurationAccess`),
 //!   `PortDword::new(df, offset)` with `read32()` / `write8(i, v)`

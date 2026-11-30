@@ -1208,6 +1208,11 @@ pub fn panic_halts() -> bool {
     arg(bootargs(), "panic") == Some("halt")
 }
 
+/// `qga=0`: no QEMU guest agent on COM2 (docs/proxmox.md step 4).
+pub fn qga_off() -> bool {
+    arg(bootargs(), "qga") == Some("0")
+}
+
 /// `pci_ports=0`: without ECAM, no PCI at all, instead of the legacy
 /// config ports (docs/proxmox.md step 5's negative control).
 pub fn pci_ports_off() -> bool {

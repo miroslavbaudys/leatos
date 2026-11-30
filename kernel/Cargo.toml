@@ -49,6 +49,7 @@ proto-dot.workspace = true
 proto-tcp.workspace = true
 # WireGuard (docs/wireguard.md, M12): only `wg_bench` so far.
 proto-wg.workspace = true
+proto-qga.workspace = true
 cli.workspace = true
 config-store.workspace = true
 linked_list_allocator = "0.10"

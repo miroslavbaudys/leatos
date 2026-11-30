@@ -33,6 +33,7 @@ install-image = { path = "crates/install-image" }
 text-screen = { path = "crates/text-screen" }
 ps2-kbd = { path = "crates/ps2-kbd" }
 proto-wg = { path = "crates/proto-wg" }
+proto-qga = { path = "crates/proto-qga" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

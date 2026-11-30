@@ -32,14 +32,15 @@ Keep them current when you change what they describe; keep this file to the map 
   `config::MAX_PORTS` = 4, docs/dynamic-ports.md), no bridge; networks (VLANs) are link slots on a
   port.
 - `crates/`: sans-IO protocol and policy crates: `fwd` (forwarder, conntrack/NAT, firewall, routes,
-  fragments), `qdisc` (CoDel, fq_codel, CAKE), `proto-{dhcp,dns,dot,pppoe,sntp,mdns,http,tcp,wg}`,
-  `auth`, `cli`, `text-screen` (the console on a screen), `ps2-kbd` (its keyboard), `config`
-  (`config.toml` schema v2, docs/config-v2.md), `config-store` (power-fail-safe store),
-  `boot-image`, `install-image` (installer image format, docs/install.md).
+  fragments), `qdisc` (CoDel, fq_codel, CAKE),
+  `proto-{dhcp,dns,dot,pppoe,sntp,mdns,http,tcp,wg,qga}`, `auth`, `cli`, `text-screen` (the console
+  on a screen), `ps2-kbd` (its keyboard), `config` (`config.toml` schema v2, docs/config-v2.md),
+  `config-store` (power-fail-safe store), `boot-image`, `install-image` (installer image format,
+  docs/install.md).
 - `fuzz/`: cargo-fuzz targets (own workspace, nightly; fuzz/README.md): `fwd`, `pppoe`, `dns`,
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
   `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `dns_tcp`, `auth`,
-  `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`; shared builders in `fuzz/src/lib.rs`.
+  `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`; shared builders in `fuzz/src/lib.rs`.
 - `efi/`: `leatos-efi`, the UEFI loader for x86_64 and aarch64 (docs/uefi-and-pie.md §3): reads
   `\boot\leatos` + `\boot\cmdline`, places the kernel (`boot_image::efi`), exits boot services,
   enters it (x86_64 through `kexec.S`, aarch64 MMU off with x0 = DTB). Not a default member:
@@ -214,5 +215,6 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | aarch64 kexec, smp, GIC | `LEATOS_ARCH=aarch64 scripts/upgrade-test.sh` (also `QEMU_ACCEL=tcg QEMU_SMP=4`: cores after upgrade) |
 | PCI, bridges, Proxmox / VM layout | `QEMU_PROXMOX=1` install-test (virtio, ahci), lab with `LEATOS_ARCH=x86_64` |
 | PCI config access, ACPI MCFG | smoke + lab + store-test with `LEATOS_ARCH=x86_64 QEMU_MACHINE=pc` (control `QEMU_APPEND=pci_ports=0`) |
+| guest agent (`net/qga.rs`, `crates/proto-qga`, COM2) | smoke `qga` (`LEATOS_ARCH=x86_64`, also `QEMU_PROXMOX=1`, `QEMU_MACHINE=pc`, `LEATOS_BOOT=uefi`; control `QEMU_APPEND=qga=0`), fuzz `qga` |
 | power button, ACPI, shutdown path | smoke `power-button` (`LEATOS_ARCH=x86_64`, also `LEATOS_BOOT=uefi`, `QEMU_PROXMOX=1`), `LEATOS_ARCH=x86_64 scripts/pppoe-test.sh` |
 | boot arguments, `LAB_*` variables, their docs | `scripts/doc-check.sh` |

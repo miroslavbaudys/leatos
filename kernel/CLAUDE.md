@@ -20,8 +20,9 @@ Boot arguments: docs/boot-arguments.md.
     registers only); smp = INIT-SIPI-SIPI; kexec (+ kexec.S); watchdog = AMD FCH; kbd = PS/2 on
     the i8042 (ISA IRQ 1 → vector 35, decoded by `crates/ps2-kbd` into the console's receive
     ring: the screen's keyboard types into the CLI; none where port 0x64 reads 0xff; `kbd=0`);
-    pci = config mechanism #1 (0xCF8/0xCFC, `PortCam`, one lock per address/data pair) when
-    ACPI has no MCFG (QEMU `pc` / i440fx; `pci_ports=0` off).
+    serial2 = COM2 (0x2f8, ISA IRQ 3 → vector 36, NAPI at the device: the IRQ clears IER) for
+    the guest agent (`net::qga`); pci = config mechanism #1 (0xCF8/0xCFC, `PortCam`, one lock
+    per address/data pair) when ACPI has no MCFG (QEMU `pc` / i440fx; `pci_ports=0` off).
 - `src/platform/`: the neutral `BootInfo` (no allocation); `dtb.rs` (aarch64); `pvh.rs` /
   `multiboot2.rs` + `acpi.rs` over `phys.rs` (x86_64: one unsafe byte-view constructor, safe
   parsers). `BootInfo.framebuffer`: Multiboot2 tag 8 (`drivers::screen`). `BootInfo.module`:
@@ -89,8 +90,6 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
 - `src/pci.rs`: via `virtio-drivers` `PciRoot` over `pci::Cfg` (ECAM, or the legacy ports:
   `PcieInfo::ports`); drivers' narrow config registers through `pci::ConfigDword`.
   `src/selftest.rs`.
-
-## Robustness, entropy, time, console
 
 ## Robustness, entropy, time, console
 

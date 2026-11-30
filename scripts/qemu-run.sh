@@ -73,6 +73,9 @@
 #   QEMU_RNG=1|0         attach a virtio entropy device (default 0; Proxmox rng0,
 #                        docs/proxmox.md step 1); with QEMU_PROXMOX=1 at its address
 #                        (pci.1 0x1d) and with its default limit, 1 KiB/s
+#   QEMU_QGA=path        the QEMU guest agent's channel on that Unix socket, as Proxmox's
+#                        `agent: 1,type=isa` adds it (an isa-serial: COM2 after the console's
+#                        COM1; docs/proxmox.md step 4). x86_64 only
 #   QEMU_MONITOR=path    a QEMU monitor on that Unix socket (e.g. `echo system_powerdown |
 #                        nc -U path`: the ACPI power button, as Proxmox's "Shutdown")
 #   QEMU_APPEND="..."    kernel command line (DTB /chosen/bootargs), e.g.
@@ -150,7 +153,6 @@ fi
 # An x86_64 guest can only use hardware acceleration on an x86_64 host.
 if [[ "$ARCH" == x86_64 && "$(uname -m)" != x86_64 && "$QEMU_ACCEL" != tcg ]]; then QEMU_ACCEL=tcg; fi
 if [[ "$PVE" == 1 && "$ARCH" != x86_64 ]]; then echo "QEMU_PROXMOX=1 is x86_64 only" >&2; exit 2; fi
-
 XMACHINE="${QEMU_MACHINE:-q35}"
 case "$XMACHINE" in q35 | pc) ;; *) echo "QEMU_MACHINE must be q35 or pc" >&2; exit 2 ;; esac
 if [[ "$XMACHINE" == pc && ( "$PVE" == 1 || "$ARCH" != x86_64 ) ]]; then
@@ -340,6 +342,15 @@ fi
 
 MON=()
 if [[ -n "${QEMU_MONITOR:-}" ]]; then MON=(-monitor "unix:$QEMU_MONITOR,server,nowait"); fi
+# qemu-server's agent block for type=isa (after the serial ports, so COM2).
+if [[ -n "${QEMU_QGA:-}" ]]; then
+  [[ "$ARCH" == x86_64 ]] || { echo "QEMU_QGA is x86_64 only" >&2; exit 2; }
+  # An -device isa-serial turns off QEMU's default serial port: name the
+  # console explicitly (COM1, realized with the machine), as the Proxmox
+  # layout does, so the agent's port is COM2.
+  [[ "$PVE" == 1 ]] || MON+=(-serial mon:stdio)
+  MON+=(-chardev "socket,path=$QEMU_QGA,server=on,wait=off,id=qga0" -device isa-serial,chardev=qga0)
+fi
 
 GDB=()
 if [[ "${QEMU_GDB:-0}" == "1" ]]; then

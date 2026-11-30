@@ -10,6 +10,7 @@ pub mod mmu;
 pub mod pci;
 pub mod power;
 pub mod rtc;
+pub mod serial2;
 pub mod smp;
 pub mod timer;
 pub mod watchdog;
