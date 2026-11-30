@@ -1,6 +1,7 @@
 # UEFI boot and a position-independent kernel (plan)
 
-Status (2026-11-30): planned, nothing implemented. Roadmap M18.
+Status (2026-11-30): step 1 (x86_64 kernel position independent, still loaded at 1 MiB) done in
+QEMU; the rest planned. Roadmap M18.
 
 leatos is linked and loaded at one fixed physical address: x86_64 at 1 MiB
 (`kernel/linker-x86_64.ld`, `relocation-model=static` in `.cargo/config.toml`), aarch64 at
@@ -88,29 +89,41 @@ code needs about 2.6k `R_*_RELATIVE` entries applied at boot: microseconds.
   `.dynamic`, `.dynsym`, `.hash` / `.gnu.hash` kept small and read-only; `.interp` discarded.
 - **W^X must not regress.** In a PIE build vtables, jump tables the compiler leaves absolute and
   `&'static` pointers in constants move from `.rodata` to `.data.rel.ro` and `.got`. Those are
-  written once by the relocation pass, then must be read-only: a new `__relro_start` /
-  `__relro_end` region between `.rodata` and `.data`, mapped read-only, execute-never by
-  `mm::mmu::init` (the boot page tables keep it writable until then). A selftest checks that a
-  vtable address lies inside it and the region is not writable (`fault-wx` style negative
-  control: a feature that writes there must fault).
-- The kernel ELF becomes `ET_DYN` (§6: does every loader accept that?).
+  written once by the relocation pass, then must be read-only. Done (step 1) by placing them,
+  with the dynamic sections and `.rela.dyn`, **inside** `__rodata_start..__rodata_end`: the boot
+  page tables are writable, `mm::mmu::init` maps the range read-only as before, so `mm` needed
+  no change (`-z norelro`: no separate `PT_GNU_RELRO`). `isr.S`'s stub table moved from
+  `.rodata` to `.data.rel.ro` for the same reason. `selftest::relro_self_test` checks at every
+  boot that a constant holding a pointer lies in the range and points right; the smoke case
+  `fault-relro` (`fault_wx=relro`) writes to it and must fault. Controls run: `.data.rel.ro`
+  moved into `.data` fails both; the relocation pass skipped kills the boot before the first
+  console line (the linker leaves the patched words zero: the pass runs at the link address
+  too).
+- The kernel ELF becomes `ET_DYN`. QEMU's PVH loader and Limine's Multiboot2 loader accept it
+  (smoke test, both boot paths); `boot_image::parse` accepts it since step 1.
 
 ### 2.2 x86_64 `boot.S`
 
-- `_start32` (32-bit, paging off) finds its own base: `call 1f; 1: pop %ebx` minus the
-  link-time offset of `1b` from `__kernel_start` (an assembler difference, no relocation).
-- BSS clear, the boot page tables (`__boot_pml4`, `__boot_pdpt`, `__boot_pd`), `lgdt` and the
-  far jump to `_start64` take their addresses from that base. The far jump becomes `lret` with
-  the computed target; `gdt_ptr`'s base is written at run time before `lgdt` (its `.quad gdt`
-  is a data relocation, applied only later in 64-bit mode).
-- In `_start64`: `lea __stack_top(%rip), %rsp`, then the relocation pass (`R_X86_64_RELATIVE`
-  only: anything else stops the boot with a message on COM1), then `kernel_main`.
-- The PVH note's `.long _start32` stays an absolute physical address: PVH (QEMU `-kernel`)
-  loads at the link address anyway. It becomes an assembler constant (link base + offset), not
-  a relocation.
-- AP trampoline at 0x8000 (`arch/x86_64/smp.rs` copies it): `__boot_pml4`, `gdt_ptr` and
-  `ap_start64` become fields of the trampoline that `smp.rs` fills in after the copy, like it
-  already does with `ap_boot`.
+Done (step 1):
+
+- `_start32` (32-bit, paging off, no stack from the loader) finds its own address with
+  `call .Lhere; .Lhere: pop %ebx`, borrowing bytes 4..8 of the boot information as the stack
+  (Multiboot2: reserved; PVH: version) and restoring them, as Linux does with its boot params.
+  Every other address is `(sym - .Lhere)(%ebx)`: a PC-relative link-time constant.
+- BSS clear, the boot page tables, CR3, `lgdt` (`gdt_ptr`'s base written first: its `.quad gdt`
+  is a relocation applied only later) and the jump to `_start64` (`lret` to the computed
+  address) all use that.
+- `_start64`: `lea __stack_top(%rip), %rsp`, then the relocation pass over `__rela_start ..
+  __rela_end` (only `R_X86_64_RELATIVE`; anything else prints `R?` on COM1 and halts), delta =
+  `__kernel_start` (RIP-relative) − `__link_base` (linker-script `ABSOLUTE`), then
+  `kernel_main`.
+- The PVH note holds `__pvh_entry` = `ABSOLUTE(_start32)`: PVH (QEMU `-kernel`) loads at the
+  link address, and references to absolute symbols need no relocation in a PIE.
+- AP trampoline at 0x8000: `ap_tramp_cr3` (boot PML4), `ap_tramp_gdt` (the GDT's base) and
+  `ap_tramp_entry` (far pointer to `ap_start64`) are filled in by `arch/x86_64/smp.rs` after the
+  copy.
+- Measured: 2624 relocations, all `R_X86_64_RELATIVE` (2571 into `.data.rel.ro`, 50 `.got`,
+  3 `.data`); `.rela.dyn` 62 KB (RELR would shrink it, not needed yet).
 - `kexec.S` is already position-independent (copied to scratch, RIP-relative).
 
 ### 2.3 aarch64 `boot.S`
@@ -221,12 +234,16 @@ must fail the off-base boots, and the RELRO check must fault when the region is 
 
 ## 6. Risks and open questions
 
-- **`ET_DYN` acceptance.** QEMU's PVH and aarch64 ELF loaders, Limine's Multiboot2 loader and
-  older leatos kernels' `boot_image::parse` (the persist path on a router that was not
-  upgraded yet: it refuses `ET_DYN`) must be checked. Fallback: patch `e_type` to `ET_EXEC`
-  after linking (loaders read program headers only); `boot_image` then recognises a PIE by its
-  `PT_DYNAMIC`. The first PIE upload to the apu4 must go through a kernel that accepts it, so
-  step 2's parser change ships before or with step 1.
+- **`ET_DYN` acceptance.** QEMU's PVH loader and Limine's Multiboot2 loader take it (checked,
+  step 1); QEMU's aarch64 ELF loader is step 3's. Older leatos kernels' `boot_image::parse`
+  refuses `ET_DYN`, and **the apu4's loader is the kernel on its boot partition** (replaced only
+  by reflashing, which also wipes the store): it would erase a stored PIE trial as rejected and
+  roll back (safe, but the PIE kernel never stays). Two ways onto the apu4: reflash with
+  `apu-image.sh --config` (store and leases are lost), or patch `e_type` to `ET_EXEC` after
+  linking (loaders read program headers only; the kernel relocates itself regardless), then
+  `boot_image` tells a PIE by its `PT_DYNAMIC` instead. Decided (2026-11-30): the apu4 gets
+  the PIE kernel by reflashing / the mSATA install (M16 step 5, after the soak run), which puts
+  a PIE loader on its boot partition; no `e_type` patch.
 - **Limine's relocatable Multiboot2 tag** is not needed (it loads at the link address), so it is
   not checked.
 - **Firmware RAM at the link address under OVMF**: irrelevant once `leatos-efi` chooses the

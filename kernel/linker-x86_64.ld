@@ -13,6 +13,8 @@
  */
 ENTRY(_start32)
 
+/* The link address. The kernel is position independent (static PIE,
+ * docs/uefi-and-pie.md): boot.S relocates it when loaded elsewhere. */
 KERNEL_BASE    = 0x100000;
 STACK_SIZE     = 0x40000; /* 256 KiB kernel stack */
 EXC_STACK_SIZE = 0x4000;  /* 16 KiB exception stack (TSS IST1) */
@@ -36,6 +38,22 @@ SECTIONS
     /* PVH entry note: must stay an allocated SHT_NOTE (own PT_NOTE segment). */
     .note.Xen : { KEEP(*(.note.Xen)) }
     .rodata : { *(.rodata .rodata.*) }
+    /* Position-independent kernel (docs/uefi-and-pie.md §2.1): what boot.S
+     * patches once (vtables, pointers in constants, the GOT) and the table
+     * it patches from. Inside the read-only range, so mm::mmu maps it
+     * read-only after the patching, like .rodata. */
+    .data.rel.ro : { *(.data.rel.ro .data.rel.ro.*) }
+    .got : { *(.got) }
+    .got.plt : { *(.got.plt) }
+    .dynamic : { *(.dynamic) }
+    .dynsym : { *(.dynsym) }
+    .dynstr : { *(.dynstr) }
+    .gnu.hash : { *(.gnu.hash) }
+    .hash : { *(.hash) }
+    . = ALIGN(8);
+    __rela_start = .;
+    .rela.dyn : { *(.rela.dyn) }
+    __rela_end = .;
     . = ALIGN(PAGE);
     __rodata_end = .;
 
@@ -86,5 +104,11 @@ SECTIONS
     . = ALIGN(PAGE);
     __kernel_end = .;
 
-    /DISCARD/ : { *(.comment) *(.note .note.*) *(.eh_frame*) }
+    /* Link-time constants for boot.S (absolute: no relocation in a PIE).
+     * The PVH note needs the entry's physical address: PVH loads at the
+     * link address. */
+    __link_base = ABSOLUTE(__kernel_start);
+    __pvh_entry = ABSOLUTE(_start32);
+
+    /DISCARD/ : { *(.comment) *(.note .note.*) *(.eh_frame*) *(.interp) }
 }

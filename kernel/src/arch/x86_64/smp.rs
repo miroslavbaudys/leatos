@@ -19,6 +19,28 @@ static ap_boot: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 unsafe extern "C" {
     static ap_trampoline_start: u8;
     static ap_trampoline_end: u8;
+    // Fields of the trampoline (boot.S), filled in after the copy: the
+    // kernel is position independent, so the trampoline holds none of its
+    // addresses itself.
+    static ap_tramp_cr3: u8;
+    static ap_tramp_gdt: u8;
+    static ap_tramp_entry: u8;
+    static __boot_pml4: u8;
+    static gdt: u8;
+    fn ap_start64();
+}
+
+/// Write `value` into the copied trampoline at the place of `field`.
+fn set_field(field: *const u8, value: usize) -> Result<(), &'static str> {
+    let value = u32::try_from(value).map_err(|_| "kernel above 4 GiB")?;
+    let off = field as usize - &raw const ap_trampoline_start as usize;
+    let at = (TRAMPOLINE as usize + off) as *mut u32;
+    // SAFETY: `off` is a field inside the trampoline (between its start
+    // and end labels, ≤ 4096 bytes, checked by the caller), so `at` lies
+    // in the mapped RW page at TRAMPOLINE that only the boot core writes
+    // before any SIPI. The fields are not 4-byte aligned in general.
+    unsafe { at.write_unaligned(value) };
+    Ok(())
 }
 
 fn spin(d: Duration) {
@@ -42,6 +64,10 @@ fn install_trampoline() -> Result<(), &'static str> {
     unsafe {
         core::ptr::copy_nonoverlapping(start as *const u8, TRAMPOLINE as *mut u8, len);
     }
+    set_field(&raw const ap_tramp_cr3, &raw const __boot_pml4 as usize)?;
+    // The GDT pointer's base follows its 16-bit limit.
+    set_field((&raw const ap_tramp_gdt).wrapping_add(2), &raw const gdt as usize)?;
+    set_field(&raw const ap_tramp_entry, ap_start64 as *const () as usize)?;
     Ok(())
 }
 

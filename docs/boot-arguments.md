@@ -124,6 +124,7 @@ PVH / Multiboot2 command line on x86_64, QEMU `-append` via `QEMU_APPEND`. They 
 | `watchdog=0` | – | no watchdog (gdb) |
 | `watchdog_secs=N` | – | hardware watchdog timeout, default 30 |
 | `panic=halt` | – | halt instead of rebooting on panics and exceptions |
+| `fault_wx=relro` | – | `fault-wx` builds only: write to the relocated constants (vtables, pointers patched by boot.S, docs/uefi-and-pie.md) instead of `.text`; must fault (smoke case `fault-relro`) |
 | `kbd=0` | – | no PS/2 keyboard (`arch::kbd`): the i8042 is left alone, the console reads the UART only (the negative control of `cli-test.sh`'s keyboard check) |
 | `screen=0` | – | no console on the screen (`drivers::screen`: otherwise drawn whenever a PCI display controller exists, e.g. Proxmox `vga: std`: the loader's framebuffer, or VGA text mode) |
 | `log=console` | – | log messages stay on the serial console after boot instead of the RAM log |

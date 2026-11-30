@@ -17,10 +17,12 @@ runner = "scripts/qemu-run.sh"
 
 [target.x86_64-unknown-none]
 runner = "scripts/qemu-run.sh"
-# The target defaults to a static PIE; the kernel is linked at a fixed
-# physical address (identity map), and boot.S uses absolute addresses.
+# The kernel is a static PIE (the target's default, docs/uefi-and-pie.md):
+# linked at 1 MiB, boot.S relocates it wherever a loader puts it. `-z text`:
+# no relocation may land in code. `-z norelro`: the patched data sits in the
+# read-only range of the linker script instead (mm::mmu maps it read-only).
 rustflags = [
-    "-C", "relocation-model=static",
+    "-C", "link-arg=-ztext", "-C", "link-arg=-znorelro",
     # No SSE on this target (soft-float kernel): RustCrypto's SIMD
     # backends (auth, DNS over TLS in crates/proto-dot) must not be used.
     # Their current versions already leave them out on this target (checked

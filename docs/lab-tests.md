@@ -23,8 +23,9 @@ Variables that work with any QEMU-based script:
 
 ## Smoke test: `scripts/smoke-test.sh`
 
-- Cases: boot (DHCP + ping), fault-wx, fault-stack, panic (reboots), wdt-task (cross-core watchdog,
-  2+ cores), wdt-hw (i6300esb with `cores=1`).
+- Cases: boot (DHCP + ping), fault-wx, fault-relro (the relocated constants are read-only,
+  docs/uefi-and-pie.md), fault-stack, panic (reboots), wdt-task (cross-core watchdog, 2+ cores),
+  wdt-hw (i6300esb with `cores=1`).
 - Negative controls: `QEMU_APPEND=panic=halt`, `QEMU_APPEND=watchdog=0`, `QEMU_WDT=0`. QEMU gets
   `-device i6300esb` unless `QEMU_WDT=0`.
 - `LEATOS_BOOT=limine scripts/smoke-test.sh` boots the apu4 image through SeaBIOS + Limine.

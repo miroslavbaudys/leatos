@@ -107,19 +107,43 @@ fn ecn_self_test() {
     println!("  ecn self-test   : ok (IPv4 ECT(0) and IPv6 ECT(1) -> CE, checksum and flow label kept; Not-ECT refused)");
 }
 
+/// A constant holding a pointer: in a position-independent kernel it lives
+/// in `.data.rel.ro` (patched by boot.S's relocation pass), in a static one
+/// in `.rodata`. Either way it must end up read-only (docs/uefi-and-pie.md).
+static RELRO_PROBE: &u32 = &RELRO_TARGET;
+static RELRO_TARGET: u32 = 0x5eed;
+
+/// Patched constants lie in the read-only range and hold the right
+/// pointer (the relocation pass ran with the right offset).
+fn relro_self_test() {
+    let at = &raw const RELRO_PROBE as usize;
+    let ro = crate::mm::sym::rodata_start()..crate::mm::sym::rodata_end();
+    assert!(ro.contains(&at), "relro probe {at:#x} outside the read-only range {ro:x?}");
+    let p = core::hint::black_box(RELRO_PROBE);
+    assert_eq!(p as *const u32, &raw const RELRO_TARGET, "relocated pointer wrong");
+    assert_eq!(*p, 0x5eed);
+    println!("  relro self-test : ok (patched constants read-only at {at:#x}, pointers right)");
+}
+
 /// Deliberate faults, compiled in only with the matching feature.
 pub fn fault_tests() {
     heap_self_test();
     ecn_self_test();
     cputemp_self_test();
+    relro_self_test();
 
     #[cfg(feature = "fault-wx")]
     {
-        println!("fault-test: writing to .text (must be a permission fault)");
-        let p = crate::mm::sym::text_start() as *mut u32;
+        // `fault_wx=relro`: the patched constants instead of .text.
+        let (what, p) = if crate::config::arg_of("fault_wx") == Some("relro") {
+            ("the patched constants", &raw const RELRO_PROBE as *mut u64)
+        } else {
+            (".text", crate::mm::sym::text_start() as *mut u64)
+        };
+        println!("fault-test: writing to {what} (must be a permission fault)");
         // SAFETY: deliberately invalid; this must fault.
         unsafe { core::ptr::write_volatile(p, 0) };
-        println!("fault-test: FAILED, .text is writable");
+        println!("fault-test: FAILED, {what} writable");
     }
 
     #[cfg(feature = "fault-stack")]

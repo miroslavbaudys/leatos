@@ -14,6 +14,8 @@
 # Cases:
 #   boot         normal boot with 2 NICs: self-tests pass, WAN gets a DHCP lease, gateway answers ping
 #   fault-wx     writing to .text must raise a permission fault (W^X)
+#   fault-relro  writing to the relocated constants (vtables, pointers;
+#                docs/uefi-and-pie.md) must raise a permission fault
 #   fault-stack  unbounded recursion must hit the kernel stack guard page
 #   panic        a panic after boot must reboot the machine (second boot seen)
 #                negative control: QEMU_APPEND=panic=halt must fail it
@@ -26,7 +28,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-CASES="${SMOKE_CASES:-boot fault-wx fault-stack panic wdt-task wdt-hw}"
+CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw}"
 BOOT_MODE="${LEATOS_BOOT:-kernel}"
 case "$BOOT_MODE" in kernel) ;; limine) LEATOS_ARCH=x86_64 ;; *) echo "LEATOS_BOOT must be kernel or limine" >&2; exit 2 ;; esac
 ARCH="${LEATOS_ARCH:-aarch64}"
@@ -104,6 +106,12 @@ for c in $CASES; do
       ok=0
       if has "UNHANDLED EXCEPTION" && has "permission fault" && ! has "FAILED"; then ok=1; fi
       result "fault-wx (W^X: .text not writable)" "$ok"
+      ;;
+    fault-relro)
+      boot fault-wx "panic=halt fault_wx=relro"
+      ok=0
+      if has "writing to the patched constants" && has "UNHANDLED EXCEPTION" && has "permission fault" && ! has "FAILED"; then ok=1; fi
+      result "fault-relro (relocated constants not writable)" "$ok"
       ;;
     fault-stack)
       boot fault-stack panic=halt

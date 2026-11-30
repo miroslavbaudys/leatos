@@ -71,7 +71,9 @@ isr_common:
     add     $16, %rsp       /* vector + error code */
     iretq
 
-    .section .rodata
+    /* Code addresses: patched by boot.S's relocation pass (the kernel is
+     * position independent), so .data.rel.ro, read-only after that. */
+    .section .data.rel.ro, "aw"
     .balign 8
     .global isr_vectors
 isr_vectors:

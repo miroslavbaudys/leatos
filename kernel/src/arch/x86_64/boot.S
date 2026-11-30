@@ -9,14 +9,21 @@
  * the boot information (PVH hvm_start_info / Multiboot2 info); Multiboot2
  * also sets %eax = 0x36d76289, which kernel_main gets as its second argument.
  *
+ * The kernel is position independent (docs/uefi-and-pie.md): linked at
+ * 1 MiB, it runs wherever the loader put it (2 MiB aligned, below 4 GiB).
+ * Nothing here uses an absolute address; the 64-bit part applies the
+ * kernel's R_X86_64_RELATIVE relocations before any Rust code runs (also
+ * at the link address: the linker leaves the patched words zero).
+ *
  * This stub:
+ *   0. finds its load address (call/pop),
  *   1. zeroes .bss and the boot page tables,
  *   2. identity-maps the low 4 GiB with 2 MiB pages (RAM, ACPI tables,
  *      PCIe ECAM, LAPIC/IOAPIC; replaced by mm::mmu with W^X 4 KiB pages),
  *   3. enables PAE, long mode, NX (EFER.NXE) and CR0.WP (supervisor writes
  *      honour read-only pages: the W^X guarantee),
- *   4. loads a 64-bit GDT, jumps to 64-bit code, sets up the kernel stack
- *      and calls kernel_main(start_info) in Rust.
+ *   4. loads a 64-bit GDT, jumps to 64-bit code, sets up the kernel stack,
+ *   5. relocates the kernel and calls kernel_main(start_info) in Rust.
  */
 
     .pushsection .note.Xen, "a", @note
@@ -26,7 +33,7 @@
     .long 18                /* XEN_ELFNOTE_PHYS32_ENTRY */
     .asciz "Xen"
     .balign 4
-    .long _start32
+    .long __pvh_entry       /* linker script: absolute, PVH loads at the link address */
     .balign 4
     .popsection
 
@@ -61,28 +68,39 @@ _start32:
     mov     %ebx, %ebp                  /* keep the boot-info pointer */
     mov     %eax, %esi                  /* and the Multiboot2 magic */
 
+    /* Where are we? call/pop needs a stack and the loader gives none:
+     * borrow bytes 4..8 of the boot information (Multiboot2: reserved;
+     * PVH: version) and put them back. */
+    mov     4(%ebp), %edx
+    lea     8(%ebp), %esp
+    call    .Lhere
+.Lhere:
+    pop     %ebx                        /* %ebx = run-time address of .Lhere */
+    mov     %edx, 4(%ebp)
+    lea     (__stack_top - .Lhere)(%ebx), %esp
+
     /* zero .bss */
-    mov     $__bss_start, %edi
-    mov     $__bss_end, %ecx
+    lea     (__bss_start - .Lhere)(%ebx), %edi
+    lea     (__bss_end - .Lhere)(%ebx), %ecx
     sub     %edi, %ecx
     shr     $2, %ecx
     xor     %eax, %eax
     rep stosl
 
     /* zero the boot page tables (PML4, PDPT, 4 x PD = 6 pages) */
-    mov     $__boot_pml4, %edi
+    lea     (__boot_pml4 - .Lhere)(%ebx), %edi
     mov     $(6 * 1024), %ecx
     rep stosl
 
     /* PML4[0] -> PDPT */
-    mov     $__boot_pdpt, %eax
+    lea     (__boot_pdpt - .Lhere)(%ebx), %eax
     or      $0x3, %eax                  /* present | writable */
-    mov     %eax, __boot_pml4
+    mov     %eax, (__boot_pml4 - .Lhere)(%ebx)
 
     /* PDPT[0..4] -> PD0..PD3 */
-    mov     $__boot_pd, %eax
+    lea     (__boot_pd - .Lhere)(%ebx), %eax
     or      $0x3, %eax
-    mov     $__boot_pdpt, %edi
+    lea     (__boot_pdpt - .Lhere)(%ebx), %edi
     mov     $4, %ecx
 1:  mov     %eax, (%edi)
     add     $4096, %eax
@@ -90,7 +108,7 @@ _start32:
     loop    1b
 
     /* PD0..PD3: 2048 x 2 MiB pages = 0..4 GiB, present | writable | PS */
-    mov     $__boot_pd, %edi
+    lea     (__boot_pd - .Lhere)(%ebx), %edi
     mov     $0x83, %eax
     mov     $2048, %ecx
 2:  mov     %eax, (%edi)
@@ -102,7 +120,7 @@ _start32:
     mov     %cr4, %eax
     or      $(1 << 5), %eax
     mov     %eax, %cr4
-    mov     $__boot_pml4, %eax
+    lea     (__boot_pml4 - .Lhere)(%ebx), %eax
     mov     %eax, %cr3
 
     /* EFER.LME | EFER.NXE */
@@ -116,8 +134,16 @@ _start32:
     or      $0x80010001, %eax
     mov     %eax, %cr0
 
-    lgdt    gdt_ptr
-    ljmp    $0x08, $_start64
+    /* gdt_ptr's base is a 64-bit relocation, applied only in _start64:
+     * write it here (the GDT is below 4 GiB). */
+    lea     (gdt - .Lhere)(%ebx), %eax
+    mov     %eax, (gdt_ptr + 2 - .Lhere)(%ebx)
+    movl    $0, (gdt_ptr + 6 - .Lhere)(%ebx)
+    lgdt    (gdt_ptr - .Lhere)(%ebx)
+    lea     (_start64 - .Lhere)(%ebx), %eax
+    pushl   $0x08                       /* far return into the 64-bit code segment */
+    pushl   %eax
+    lret
 
     .code64
 _start64:
@@ -128,7 +154,40 @@ _start64:
     xor     %eax, %eax
     mov     %ax, %fs
     mov     %ax, %gs
-    mov     $__stack_top, %rsp
+    lea     __stack_top(%rip), %rsp
+
+    /* Relocate: every entry of .rela.dyn must be R_X86_64_RELATIVE (a
+     * static PIE has no others): *(offset + delta) = addend + delta, with
+     * delta = where we run - where we were linked. */
+    lea     __kernel_start(%rip), %rdx
+    movabs  $__link_base, %rax
+    sub     %rax, %rdx
+    lea     __rela_start(%rip), %rcx
+    lea     __rela_end(%rip), %r8
+.Lreloc:
+    cmp     %r8, %rcx
+    jae     .Lreloc_done
+    cmpl    $8, 8(%rcx)                 /* ELF64_R_TYPE(r_info) == R_X86_64_RELATIVE */
+    jne     .Lreloc_bad
+    mov     (%rcx), %rax
+    add     %rdx, %rax
+    mov     16(%rcx), %r9
+    add     %rdx, %r9
+    mov     %r9, (%rax)
+    add     $24, %rcx
+    jmp     .Lreloc
+.Lreloc_bad:
+    /* No console yet: "R?" on COM1 (QEMU prints it unconfigured), halt. */
+    mov     $0x3f8, %dx
+    mov     $'R', %al
+    out     %al, %dx
+    mov     $'?', %al
+    out     %al, %dx
+5:  cli
+    hlt
+    jmp     5b
+.Lreloc_done:
+
     mov     %ebp, %edi                  /* arg 0: boot info (zero-extended) */
     mov     %esi, %esi                  /* arg 1: magic (clear the upper half) */
     xor     %ebp, %ebp
@@ -143,7 +202,9 @@ _start64:
  * mode on the boot page tables (identity 0..4 GiB, executable), then jumps
  * here: switch to the kernel's final tables, take this core's stack and
  * call ap_rust(core). ap_boot = [cr3, stack top, core], written by the boot
- * core before each start.
+ * core before each start. The trampoline holds no kernel addresses of its
+ * own (the kernel may run anywhere): smp.rs fills in ap_tramp_cr3,
+ * ap_tramp_gdt and ap_tramp_entry after copying it.
  */
     .section .text
     .code64
@@ -189,7 +250,7 @@ ap_pm32:
     mov     %cr4, %eax
     or      $(1 << 5), %eax             /* PAE */
     mov     %eax, %cr4
-    mov     $__boot_pml4, %eax
+    mov     AP_TRAMPOLINE + (ap_tramp_cr3 - ap_trampoline_start), %eax
     mov     %eax, %cr3
     mov     $0xc0000080, %ecx           /* EFER.LME | EFER.NXE */
     rdmsr
@@ -198,8 +259,8 @@ ap_pm32:
     mov     %cr0, %eax
     or      $0x80010001, %eax           /* PG | WP | PE */
     mov     %eax, %cr0
-    lgdt    gdt_ptr
-    ljmp    $0x08, $ap_start64
+    lgdt    AP_TRAMPOLINE + (ap_tramp_gdt - ap_trampoline_start)
+    ljmpl   *(AP_TRAMPOLINE + (ap_tramp_entry - ap_trampoline_start))
     .balign 8
 ap_gdt:
     .quad 0
@@ -208,6 +269,17 @@ ap_gdt:
 ap_gdt_ptr:
     .word 23
     .long AP_TRAMPOLINE + (ap_gdt - ap_trampoline_start)
+    .balign 4
+    .global ap_tramp_cr3, ap_tramp_gdt, ap_tramp_entry
+ap_tramp_cr3:                           /* the boot PML4 */
+    .long 0
+ap_tramp_gdt:                           /* the kernel's GDT: limit, base */
+    .word gdt_end - gdt - 1
+    .long 0
+    .balign 4
+ap_tramp_entry:                         /* far pointer: ap_start64, code segment 0x08 */
+    .long 0
+    .word 0x08
 ap_trampoline_end:
     .code64
 

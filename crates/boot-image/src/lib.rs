@@ -25,6 +25,9 @@ pub const EM_X86_64: u16 = 0x3e;
 pub const EM_AARCH64: u16 = 0xb7;
 const PT_LOAD: u32 = 1;
 const ET_EXEC: u16 = 2;
+/// A position-independent kernel (docs/uefi-and-pie.md): loaded at its
+/// link address like `ET_EXEC` for now; it relocates itself.
+const ET_DYN: u16 = 3;
 const MAX_SEGMENTS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +72,8 @@ fn u64_at(b: &[u8], o: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(o..o + 8)?.try_into().ok()?))
 }
 
-/// Validate a little-endian ELF64 executable for `machine` whose loadable
+/// Validate a little-endian ELF64 executable (`ET_EXEC`, or `ET_DYN`: a
+/// position-independent kernel) for `machine` whose loadable
 /// segments must all lie inside `[min_addr, max_addr)` (physical).
 pub fn parse(elf: &[u8], machine: u16, min_addr: u64, max_addr: u64) -> Result<LoadPlan, Error> {
     // e_ident: magic, ELFCLASS64 (2), ELFDATA2LSB (1).
@@ -80,7 +84,7 @@ pub fn parse(elf: &[u8], machine: u16, min_addr: u64, max_addr: u64) -> Result<L
     if m != machine {
         return Err(Error::WrongMachine(m));
     }
-    if u16_at(elf, 16) != Some(ET_EXEC) {
+    if !matches!(u16_at(elf, 16), Some(ET_EXEC | ET_DYN)) {
         return Err(Error::NotExecutable);
     }
     let entry = u64_at(elf, 24).ok_or(Error::NotElf64)?;
@@ -241,9 +245,15 @@ mod tests {
         let mut truncated = good.clone();
         truncated.truncate(good.len() - 2);
         assert_eq!(parse(&truncated, EM_X86_64, 0, u64::MAX), Err(Error::SegmentOutsideFile));
-        let mut no_exec = good.clone();
-        no_exec[16] = 3; // ET_DYN
-        assert_eq!(parse(&no_exec, EM_X86_64, 0, u64::MAX), Err(Error::NotExecutable));
+        let mut pie = good.clone();
+        pie[16] = 3; // ET_DYN: a position-independent kernel, same plan
+        assert_eq!(parse(&pie, EM_X86_64, 0, u64::MAX), parse(&good, EM_X86_64, 0, u64::MAX));
+        for t in [1u8, 4] {
+            // ET_REL, ET_CORE
+            let mut no_exec = good.clone();
+            no_exec[16] = t;
+            assert_eq!(parse(&no_exec, EM_X86_64, 0, u64::MAX), Err(Error::NotExecutable));
+        }
     }
 
     #[test]

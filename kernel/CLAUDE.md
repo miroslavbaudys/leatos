@@ -23,6 +23,11 @@ Boot arguments: docs/boot-arguments.md.
   (docs/install.md; `src/install.rs` checks it at boot).
 - `linker.ld` (aarch64, kernel at `0x4020_0000`) / `linker-x86_64.ld` (at 1 MiB, keeps the PVH
   note): page-aligned sections, guard pages, 16 KiB exception stack + 256 KiB kernel stack.
+- x86_64 is a static PIE (docs/uefi-and-pie.md): `boot.S` finds its load address (call/pop) and
+  applies `.rela.dyn` (`R_X86_64_RELATIVE` only) before `kernel_main`; the patched data
+  (`.data.rel.ro`, `.got`) lies inside the read-only range; the AP trampoline's kernel addresses
+  are filled in by `smp.rs`. No absolute addresses in assembly (except `ABSOLUTE` linker-script
+  symbols). aarch64 is still static (M18 step 3).
 
 ## Ports
 
