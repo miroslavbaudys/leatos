@@ -7,6 +7,7 @@ pub mod irqchip;
 pub mod kbd;
 pub mod kexec;
 pub mod mmu;
+pub mod pci;
 pub mod power;
 pub mod rtc;
 pub mod smp;

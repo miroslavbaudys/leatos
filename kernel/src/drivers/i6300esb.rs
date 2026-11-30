@@ -32,7 +32,7 @@ const LOCK_ENABLE: u8 = 1 << 1;
 pub struct I6300esb {
     regs: Region,
     /// The config dword holding the lock register.
-    lock: Region,
+    lock: crate::pci::ConfigDword,
     fired: bool,
 }
 

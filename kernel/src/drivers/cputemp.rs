@@ -15,7 +15,6 @@
 //! history like the CPU load's.
 
 use crate::cpuload::Ring;
-use crate::mmio::Region;
 use crate::pci::Pci;
 use crate::println;
 use spin::{Mutex, Once};
@@ -27,7 +26,7 @@ const REG_HTC: u8 = 0x64;
 const REG_TEMP: u8 = 0xa4;
 
 struct Sensor {
-    reg: Region,
+    reg: crate::pci::ConfigDword,
     hist: Ring<i32>,
 }
 

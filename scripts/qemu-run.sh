@@ -67,6 +67,9 @@
 #                        Intel 82576, driven by the same igb driver as the apu4's i211
 #   QEMU_WDT=1|0         attach QEMU's i6300esb PCI watchdog (default 1; the
 #                        router's hardware watchdog in the lab, both arches)
+#   QEMU_MACHINE=q35|pc  x86_64 machine (default q35); pc = i440fx, Proxmox's default type: no
+#                        ECAM (no ACPI MCFG), PCI through the legacy config ports
+#                        (docs/proxmox.md step 5). Not with QEMU_PROXMOX=1 (its q35 layout)
 #   QEMU_RNG=1|0         attach a virtio entropy device (default 0; Proxmox rng0,
 #                        docs/proxmox.md step 1); with QEMU_PROXMOX=1 at its address
 #                        (pci.1 0x1d) and with its default limit, 1 KiB/s
@@ -148,8 +151,14 @@ fi
 if [[ "$ARCH" == x86_64 && "$(uname -m)" != x86_64 && "$QEMU_ACCEL" != tcg ]]; then QEMU_ACCEL=tcg; fi
 if [[ "$PVE" == 1 && "$ARCH" != x86_64 ]]; then echo "QEMU_PROXMOX=1 is x86_64 only" >&2; exit 2; fi
 
+XMACHINE="${QEMU_MACHINE:-q35}"
+case "$XMACHINE" in q35 | pc) ;; *) echo "QEMU_MACHINE must be q35 or pc" >&2; exit 2 ;; esac
+if [[ "$XMACHINE" == pc && ( "$PVE" == 1 || "$ARCH" != x86_64 ) ]]; then
+  echo "QEMU_MACHINE=pc: x86_64 only, not with QEMU_PROXMOX=1" >&2; exit 2
+fi
+
 if [[ "$ARCH" == x86_64 ]]; then
-  MACHINE=(-machine q35 -vga none)
+  MACHINE=(-machine "$XMACHINE" -vga none)
   if [[ "$PVE" == 1 ]]; then
     # pve-q35-4.0.cfg as -device lines; the S3/S4 globals of machines >= 9.2.
     MACHINE=(-machine q35 -nodefaults -serial mon:stdio -boot menu=on,strict=on

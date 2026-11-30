@@ -33,6 +33,9 @@
 //!   `block_allowed`, `is_valid`, `is_table`, `desc_addr`, `table_desc`,
 //!   `leaf_desc`), `PLATFORM_MMIO`, `unsafe fn activate(root)`,
 //!   `sync_tables` (after adding entries to the live tables)
+//! - `pci`: legacy config ports (x86_64 mechanism #1, 0xCF8/0xCFC; aarch64:
+//!   uninhabited stand-ins): `probe()`, `PortCam` (`ConfigurationAccess`),
+//!   `PortDword::new(df, offset)` with `read32()` / `write8(i, v)`
 //! - `power`: `init(PowerMethod)`, `off() -> !`, `reset() -> !`; the power
 //!   button: `button_init() -> Result<&str, &str>` (armed: how; or why
 //!   not), `button_pressed() -> bool` (polled, clears the press; x86_64:

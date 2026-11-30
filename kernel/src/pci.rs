@@ -1,4 +1,6 @@
-//! PCIe enumeration and BAR assignment over ECAM (arch-neutral).
+//! PCIe enumeration and BAR assignment (arch-neutral), over ECAM or, on PCs
+//! without it (QEMU `pc` / i440fx: no ACPI MCFG), the legacy config ports
+//! (`arch::pci::PortCam`, [`Cfg`]).
 //!
 //! Config-space access goes through `virtio-drivers`' `PciRoot`. The
 //! `unsafe` here: creating the ECAM handle; two clones of it, one read-only
@@ -34,6 +36,63 @@ use virtio_drivers::transport::pci::bus::{
 };
 
 const INTERRUPT_LINE_PIN: u8 = 0x3c;
+
+/// How config space is reached: the ECAM window, or the legacy ports.
+pub enum Cfg {
+    Ecam(MmioCam<'static>),
+    Ports(arch::pci::PortCam),
+}
+
+impl ConfigurationAccess for Cfg {
+    fn read_word(&self, df: DeviceFunction, offset: u8) -> u32 {
+        match self {
+            Self::Ecam(c) => c.read_word(df, offset),
+            Self::Ports(c) => c.read_word(df, offset),
+        }
+    }
+
+    fn write_word(&mut self, df: DeviceFunction, offset: u8, data: u32) {
+        match self {
+            Self::Ecam(c) => c.write_word(df, offset, data),
+            Self::Ports(c) => c.write_word(df, offset, data),
+        }
+    }
+
+    unsafe fn unsafe_clone(&self) -> Self {
+        match self {
+            // SAFETY: passed on to the caller, who has the same obligation.
+            Self::Ecam(c) => Self::Ecam(unsafe { c.unsafe_clone() }),
+            // SAFETY: as above.
+            Self::Ports(c) => Self::Ports(unsafe { c.unsafe_clone() }),
+        }
+    }
+}
+
+/// One dword of a function's device-specific config space, handed to a
+/// driver ([`Pci::config_dword`]): in the ECAM window, or through the ports.
+pub enum ConfigDword {
+    Ecam(Region),
+    Ports(arch::pci::PortDword),
+}
+
+impl ConfigDword {
+    /// The dword (`offset` must be 0: it is one register).
+    pub fn read32(&mut self, offset: usize) -> u32 {
+        debug_assert_eq!(offset, 0);
+        match self {
+            Self::Ecam(r) => r.read32(0),
+            Self::Ports(p) => p.read32(),
+        }
+    }
+
+    /// Byte `i` (0..4) of the dword.
+    pub fn write8(&mut self, i: usize, v: u8) {
+        match self {
+            Self::Ecam(r) => r.write8(i & 3, v),
+            Self::Ports(p) => p.write8(i, v),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Bar {
@@ -100,11 +159,11 @@ impl PciDevice {
 }
 
 pub struct Pci {
-    pub root: PciRoot<MmioCam<'static>>,
+    pub root: PciRoot<Cfg>,
     /// Config access for registers `PciRoot` doesn't handle (capabilities).
-    cfg: MmioCam<'static>,
-    /// ECAM base (bus 0), for byte-wide config writes.
-    ecam: usize,
+    cfg: Cfg,
+    /// ECAM base (bus 0), for byte-wide config writes; `None`: the ports.
+    ecam: Option<usize>,
     pub devices: Vec<PciDevice>,
 }
 
@@ -134,15 +193,18 @@ impl Pci {
     /// need narrow accesses (the i6300esb's lock register only reacts to
     /// byte writes; `PciRoot` does 32-bit ones). The caller must take each
     /// dword once and is then its only user.
-    pub fn config_dword(&mut self, df: DeviceFunction, offset: u8) -> Region {
+    pub fn config_dword(&mut self, df: DeviceFunction, offset: u8) -> ConfigDword {
         assert!(offset >= 0x40, "pci: config header is PciRoot's");
+        let Some(ecam) = self.ecam else {
+            return ConfigDword::Ports(arch::pci::PortDword::new(df, offset & !3));
+        };
         let func = (df.bus as usize) << 20 | (df.device as usize) << 15 | (df.function as usize) << 12;
-        let dword = self.ecam + func + (offset as usize & !3);
+        let dword = ecam + func + (offset as usize & !3);
         // SAFETY: one dword of this function's device-specific config
         // space inside the ECAM window (mapped as device memory, see
         // `init`). PciRoot and `cfg` only access the header and
         // capabilities, never this register; callers take it once.
-        unsafe { Region::new(dword, 4) }
+        ConfigDword::Ecam(unsafe { Region::new(dword, 4) })
     }
 
     /// Offset of the first capability with `id`.
@@ -219,7 +281,7 @@ impl MmioAlloc {
 }
 
 fn assign_bars(
-    root: &mut PciRoot<MmioCam<'static>>,
+    root: &mut PciRoot<Cfg>,
     df: DeviceFunction,
     mmio: &mut Option<MmioAlloc>,
 ) -> [Option<Bar>; 6] {
@@ -278,18 +340,31 @@ fn assign_bars(
     bars
 }
 
-/// Enumerate every function on every bus in the ECAM window.
-pub fn init(info: &PcieInfo) -> Pci {
+/// The config access `info` describes.
+fn config_access(info: &PcieInfo) -> Cfg {
+    if info.ports {
+        return Cfg::Ports(arch::pci::PortCam::new());
+    }
     // Firmware may describe fewer than 256 buses (coreboot: often 64).
-    // Only buses inside the window are ever accessed (the loop below).
+    // Only buses inside the window are ever accessed (the loop in `init`).
     assert!(
         info.ecam_size >= ((info.bus_end as usize) + 1) << 20,
         "pci: ECAM window smaller than its bus range"
     );
     // SAFETY: the ECAM window comes from firmware, is mapped as device
-    // memory by mm::mmu, and is accessed only through this PciRoot, for
-    // buses bus_start..=bus_end, which lie inside the window.
-    let cam = unsafe { MmioCam::new(info.ecam as *mut u8, Cam::Ecam) };
+    // memory by mm::mmu, and is accessed only through this PciRoot (and
+    // the clones `init` documents), for buses bus_start..=bus_end, which
+    // lie inside the window.
+    Cfg::Ecam(unsafe { MmioCam::new(info.ecam as *mut u8, Cam::Ecam) })
+}
+
+/// Enumerate every function on every bus in the ECAM window (with the
+/// ports: buses 0..=255).
+pub fn init(info: &PcieInfo) -> Pci {
+    let cam = config_access(info);
+    if info.ports {
+        println!("  pci             : no ECAM (no ACPI MCFG): config space through ports 0xcf8/0xcfc");
+    }
     // SAFETY: `ro` is used only to read the read-only Interrupt Pin register.
     let ro = unsafe { cam.unsafe_clone() };
     // SAFETY: `cfg` only accesses capability registers (MSI-X), which
@@ -334,7 +409,7 @@ pub fn init(info: &PcieInfo) -> Pci {
     Pci {
         root,
         cfg,
-        ecam: info.ecam,
+        ecam: (!info.ports).then_some(info.ecam),
         devices,
     }
 }

@@ -10,6 +10,7 @@ pub mod irqchip;
 pub mod kbd;
 pub mod kexec;
 pub mod mmu;
+pub mod pci;
 mod port;
 pub mod power;
 pub mod rtc;
@@ -72,10 +73,24 @@ pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
     let pcie = a.mcfg.map(|(base, first, last)| PcieInfo {
         ecam: base as usize,
         ecam_size: (last as usize + 1) << 20,
+        ports: false,
         bus_start: first,
         bus_end: last,
         mem32: None, // firmware (SeaBIOS/coreboot) assigned the BARs
         intx: IntxMap::EMPTY,
+    });
+    // No MCFG (QEMU `pc` / i440fx, Proxmox's default machine): the legacy
+    // config ports, every bus (docs/proxmox.md step 5).
+    let pcie = pcie.or_else(|| {
+        pci::probe().then_some(PcieInfo {
+            ecam: 0,
+            ecam_size: 0,
+            ports: true,
+            bus_start: 0,
+            bus_end: 255,
+            mem32: None,
+            intx: IntxMap::EMPTY,
+        })
     });
     Ok(BootInfo {
         firmware: if mb2 {

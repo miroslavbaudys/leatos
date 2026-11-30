@@ -34,6 +34,9 @@ Variables that work with any QEMU-based script:
   booted `system_powerdown` over the QEMU monitor; the router logs the press, enters ACPI S5, and
   QEMU exits by itself; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`, `=limine`; control
   `QEMU_APPEND=power_button=0`).
+- `QEMU_MACHINE=pc` (x86_64, i440fx: no ECAM, PCI through the legacy config ports; Proxmox's
+  default machine): the smoke suite, lab and store-test pass; control `QEMU_APPEND=pci_ports=0`
+  (no PCI: the boot case fails).
 - Negative controls: `QEMU_APPEND=panic=halt`, `QEMU_APPEND=watchdog=0`, `QEMU_WDT=0`. QEMU gets
   `-device i6300esb` unless `QEMU_WDT=0`.
 - `LEATOS_BOOT=limine scripts/smoke-test.sh` boots the apu4 image through SeaBIOS + Limine.

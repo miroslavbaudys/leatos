@@ -1208,6 +1208,12 @@ pub fn panic_halts() -> bool {
     arg(bootargs(), "panic") == Some("halt")
 }
 
+/// `pci_ports=0`: without ECAM, no PCI at all, instead of the legacy
+/// config ports (docs/proxmox.md step 5's negative control).
+pub fn pci_ports_off() -> bool {
+    arg(bootargs(), "pci_ports") == Some("0")
+}
+
 /// `power_button=0`: the power button is left alone (docs/proxmox.md
 /// step 3): not armed, never polled.
 pub fn power_button_off() -> bool {

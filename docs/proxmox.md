@@ -2,9 +2,9 @@
 
 Status (2026-11-30): planned 2026-11-24; done in QEMU since: Proxmox's device layout (§1.1), ports
 by MAC (step 6), the screen console (step 8), install from the ISO, and UEFI boot (M18,
-docs/uefi-and-pie.md), entropy in a VM (step 1), the power button (step 3). x86_64 has run only
-under TCG (on the Mac); KVM and Proxmox are untested. The apu4 stays the home router; a VM is a
-second instance or a test bed until the steps below are done.
+docs/uefi-and-pie.md), entropy in a VM (step 1), the power button (step 3), PCI on i440fx (step 5).
+x86_64 has run only under TCG (on the Mac); KVM and Proxmox are untested. The apu4 stays the home
+router; a VM is a second instance or a test bed until the steps below are done.
 
 ## 1. Where things stand
 
@@ -23,7 +23,7 @@ Gaps found (2026-11-24, by reading the code):
 
 | Gap | Where | Effect on Proxmox |
 |---|---|---|
-| PCI only over ECAM (ACPI MCFG) | `kernel/src/pci.rs:1` | default machine `i440fx` has no MCFG: no devices at all |
+| PCI only over ECAM (ACPI MCFG) (fixed: step 5) | `kernel/src/pci.rs:1` | default machine `i440fx` has no MCFG: found no devices; now the legacy config ports |
 | Disk: virtio-blk and SATA (AHCI, since 2026-11-28) | `kernel/src/drivers/mod.rs` `Disk` | default bus VirtIO SCSI boots (SeaBIOS) but the store is not found |
 | Entropy: CCP TRNG or timing only (fixed: step 1) | `kernel/src/entropy.rs` | VM pool was timing only (DNS ports, DoT, mgmt secrets); now virtio-rng (`rng0`) and RDSEED / RDRAND |
 | Spin window 4 ms on any hypervisor | `kernel/src/config.rs:1595` | tuned for HVF; under KVM a host core spins near 100 % while shaping |
@@ -114,7 +114,8 @@ onboot: 1
 startup: order=1,down=10
 ```
 
-- `q35` (ECAM), SeaBIOS or OVMF, VirtIO Block (the store), virtio NICs with
+- `q35` (ECAM) or the default `i440fx` (no ECAM: the legacy config ports, step 5), SeaBIOS or
+  OVMF, VirtIO Block (the store), virtio NICs with
   the Proxmox firewall off (it adds a bridge + veth pair per NIC: more queues, host conntrack).
 - UEFI instead: `bios: ovmf` with `efidisk0: local-lvm:1,efitype=4m,pre-enrolled-keys=0`
   ("Pre-Enroll keys" unticked: `leatos-efi` is unsigned, Secure Boot would refuse it), and an
@@ -184,9 +185,14 @@ startup: order=1,down=10
    store is power-cut-safe). Always refused: `guest-exec`, `guest-file-*`,
    `guest-set-user-password`. Lab: QEMU `-chardev socket … -device isa-serial`; negative
    control: `guest-exec` refused.
-5. **PCI without MCFG** (small–medium): config access over ports 0xCF8/0xCFC behind
-   `virtio-drivers`' `ConfigurationAccess`, in `arch/x86_64` (port I/O); neutral code unchanged.
-   Makes `i440fx` work. Lab: `QEMU_MACHINE=pc` for smoke + lab.
+5. ✅ in QEMU (2026-11-30) **PCI without MCFG** (small–medium): config mechanism #1 (ports
+   0xCF8/0xCFC) as `arch::pci::PortCam` behind `virtio-drivers`' `ConfigurationAccess`, one lock
+   per address/data pair; `pci::Cfg` (ECAM or ports) and `pci::ConfigDword` (drivers' narrow
+   config registers: the i6300esb lock, the temperature sensor). Used when ACPI has no MCFG
+   and the address register reads back (`PcieInfo::ports`, buses 0–255). `QEMU_MACHINE=pc`:
+   the smoke suite (also 4 cores), lab and store-test (virtio, AHCI) pass; control
+   `pci_ports=0` (no devices: boot fails). The Proxmox i440fx device layout itself is not
+   reproduced (`QEMU_PROXMOX=1` is q35).
 6. ✅ in QEMU (2026-11-28) **Ports by MAC** (medium): `[port.<name>] mac = "bc:24:11:…"`
    (config-v2), validated (unicast, each once), applied at boot as a trial; pinned NICs get
    their names, the rest PCI order (`config::assign_ports`); a pinned MAC no NIC has is logged
@@ -231,7 +237,7 @@ startup: order=1,down=10
 
 ### Order
 
-1 and 3 (done in QEMU), 2 → 7 and a first real Proxmox run (`bufferbloat.sh`, boot log checks) → 4 →
+1, 3, 5 (done in QEMU), 2 → 7 and a first real Proxmox run (`bufferbloat.sh`, boot log checks) → 4 →
 5, 6 → tier 3 as needed. Each step runs what CLAUDE.md's table asks for, plus smoke and lab with
 `QEMU_ACCEL=kvm` (also `LEATOS_BOOT=limine`, `QEMU_SMP=4`, `QEMU_NIC=igb`) on an x86_64 Linux host.
 

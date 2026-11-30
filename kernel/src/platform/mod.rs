@@ -118,8 +118,12 @@ impl IntxMap {
 
 #[derive(Clone, Copy, Debug)]
 pub struct PcieInfo {
+    /// ECAM window (bus 0's address, size); 0, 0 with `ports`.
     pub ecam: usize,
     pub ecam_size: usize,
+    /// No ECAM: config space through the legacy ports (x86 mechanism #1,
+    /// `arch::pci::PortCam`; QEMU `pc` / i440fx, no ACPI MCFG).
+    pub ports: bool,
     pub bus_start: u8,
     pub bus_end: u8,
     /// 32-bit non-prefetchable MMIO window, used for BAR assignment.

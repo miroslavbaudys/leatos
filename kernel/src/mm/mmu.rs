@@ -177,7 +177,7 @@ pub fn init(info: &BootInfo) {
     for &(start, end) in hw::PLATFORM_MMIO {
         space.map(start, end, Perm::Device);
     }
-    if let Some(p) = info.pcie {
+    if let Some(p) = info.pcie.filter(|p| !p.ports) {
         space.map(
             align_down(p.ecam),
             align_up(p.ecam + p.ecam_size),

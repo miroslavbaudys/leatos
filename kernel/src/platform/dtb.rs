@@ -176,6 +176,7 @@ fn pcie_info(node: FdtNode, gic_addr_cells: usize) -> Option<PcieInfo> {
     }
 
     Some(PcieInfo {
+        ports: false,
         ecam: ecam.starting_address as usize,
         ecam_size: ecam.size.unwrap_or(0),
         bus_start,
