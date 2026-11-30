@@ -158,7 +158,7 @@ Done (step 3):
 - **The DTB is kept out of the heap.** With an Image QEMU puts the DTB after the kernel (at
   `0x4800_0000`); U-Boot usually high in RAM. `BootInfo.bootargs` points into it, so the heap
   must not cover it: `BootInfo::keep` (aarch64: the DTB; x86_64: none) is left out like the boot
-  module (`mm::heap::region` takes the largest gap around both) and mapped read-only.
+  module (`mm::heap::regions`: the heap takes the gaps around both) and mapped read-only.
 - Smoke case `image`: the Image with `text_offset` 0x2000000 through QEMU's Linux loader boots
   at `0x4200_0000` (offset +0x1e00000), DTB at `0x4800_0000` outside the heap. Controls:
   `SMOKE_IMAGE_OFFSET=0` (link address) fails it; a `boot.S` that patches with offset 0 never
@@ -189,11 +189,11 @@ Done (step 2):
   MiB) runs, gets DHCP and serves the API. Controls: `UPGRADE_KEXEC_BASE=` fails "runs
   elsewhere"; a `boot.S` that patches with offset 0 while running elsewhere dies with a #GP
   before its first console line (its vtables would point into the old kernel's copy).
-- Known cost: RAM below a moved kernel is unused (the heap starts at `__kernel_end`; the range
-  from the RAM region's start to the kernel is mapped read-only). `leatos-efi` therefore loads
-  at the start of the largest region (§3); a random place can leave too little for the
-  upgrade staging area (seen: `efi_base=random` in a 256 MiB VM). Later: the heap takes both
-  sides of the kernel.
+- RAM below a moved kernel: unused at first (the heap started at `__kernel_end`); since
+  2026-11-30 the heap takes every gap of the RAM bank, both sides of the kernel
+  (`mm::heap::regions`; AAVMF, 256 MiB: 187 MiB of heap instead of 114). The staging area still
+  needs one gap of 128 MiB above the kernel (the copy runs downwards from it), so a random or
+  high place can still leave a small VM without in-RAM upgrades.
 
 ## 3. `leatos-efi`
 

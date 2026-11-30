@@ -93,7 +93,8 @@ Done in QEMU (2026-11-28), as above, plus:
   Proof in the test: the hash check of §3.3 runs after the heap is in use.
 - PVH (`-kernel` in QEMU) has modules too (`modlist_paddr`): the same `BootInfo` field, so
   `-initrd` can feed the installer in quick tests.
-- Done (2026-11-28): `BootInfo.module`, `mm::heap::region` (the larger side of RAM around the
+- Done (2026-11-28): `BootInfo.module`, `mm::heap::region` (since 2026-11-30 `regions`: every
+  gap around the kernel and the module; at first: the larger side of RAM around the
   module, whole pages), `mmu` maps it read-only, `mm::heap::module`; `install::check_module`
   logs `install image : ok …` or `invalid (…)` after the heap and the packet pool are in use.
   Seen in QEMU: **Limine puts the module right after the kernel** (the heap went above it),

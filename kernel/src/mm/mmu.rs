@@ -173,7 +173,6 @@ fn align_up(x: usize) -> usize {
 /// Build the kernel address space and switch to it. Requires the heap.
 pub fn init(info: &BootInfo) {
     let mut space = AddressSpace::new();
-    let ram_start = info.ram.0;
 
     for &(start, end) in hw::PLATFORM_MMIO {
         space.map(start, end, Perm::Device);
@@ -186,8 +185,6 @@ pub fn init(info: &BootInfo) {
         );
     }
 
-    // RAM before the kernel (DTB / firmware data): read-only.
-    space.map(ram_start, sym::kernel_start(), Perm::Ro);
     // Kernel image, section by section.
     space.map(sym::text_start(), sym::text_end(), Perm::Rx);
     space.map(sym::rodata_start(), sym::rodata_end(), Perm::Ro);
@@ -200,12 +197,16 @@ pub fn init(info: &BootInfo) {
         space.map(s.exc.0, s.exc.1, Perm::Rw);
         space.map(s.stack.0, s.stack.1, Perm::Rw);
     }
-    // Heap: rest of RAM, or the side of the boot module it got.
-    let (heap_start, heap_end) = crate::mm::heap::region(info);
-    space.map(align_up(heap_start), align_down(heap_end), Perm::Rw);
+    // Heap and staging: every free gap of the RAM bank, both sides of the
+    // kernel (`heap::regions`, whole pages). The rest of the bank stays
+    // unmapped, apart from what follows.
+    let (gaps, n) = crate::mm::heap::regions(info);
+    for &(lo, hi) in &gaps[..n] {
+        space.map(lo, hi, Perm::Rw);
+    }
     // The boot module and the firmware data kept (`BootInfo::keep`, the
     // aarch64 DTB), read-only (never executable): their pages that are not
-    // mapped yet (below the kernel they are, read-only already).
+    // mapped yet.
     for (m, len) in [info.module, info.keep].into_iter().flatten() {
         for page in (align_down(m)..align_up(m + len)).step_by(PAGE) {
             if !space.is_mapped(page) {

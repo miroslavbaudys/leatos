@@ -70,9 +70,9 @@ BOOT_WAIT=90
 if [[ "${LEATOS_BOOT:-kernel}" == uefi ]]; then
   BOOT_WAIT=180 # OVMF under TCG
   scripts/apu-image.sh --uefi --arch "$ARCH" --cmdline "$ARGS" --out "$WORK/boot.img" >/dev/null
-  # aarch64: AAVMF leaves the DTB mid-RAM; with 256 MiB the region after it
-  # is too small for the upgrade staging area (the heap does not use RAM
-  # below the kernel, docs/uefi-and-pie.md §2.4).
+  # aarch64: AAVMF leaves the DTB mid-RAM; with 256 MiB the gap after it is
+  # too small for the upgrade staging area, which needs 128 MiB in the
+  # highest gap above the kernel (docs/uefi-and-pie.md §2.4).
   mem=; [[ "$ARCH" == aarch64 ]] && mem=512M
   QEMU_MEM="${mem:-${QEMU_MEM:-256M}}" LEATOS_ARCH="$ARCH" QEMU_FIRMWARE=uefi QEMU_DISK="$WORK/boot.img" QEMU_NET=user QEMU_NIC=igb \
     QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" scripts/qemu-run.sh </dev/null >"$LOG" 2>&1 &

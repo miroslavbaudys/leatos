@@ -1,13 +1,16 @@
-//! Kernel heap: everything from the end of the kernel image to the end of
-//! the RAM bank, minus the **staging area** at the very top (where an
-//! uploaded kernel waits for the in-RAM upgrade, `crate::upgrade`: the
-//! copy into place must never overwrite it). Packet buffers come from
-//! `net::packet`'s pool, not ad-hoc allocations.
+//! Kernel heap: the RAM bank that holds the kernel, minus the kernel image,
+//! the boot module and the firmware data the kernel keeps
+//! (`BootInfo::keep`, the aarch64 DTB): every gap between them, on both
+//! sides of the kernel ([`regions`]; a kernel a loader put high in RAM
+//! leaves the RAM below it to the heap too). The **staging area** comes off
+//! the top of the highest gap above the kernel (where an uploaded kernel
+//! waits for the in-RAM upgrade, `crate::upgrade`: the copy into place must
+//! never overwrite it, and runs from above the destination). Packet buffers
+//! come from `net::packet`'s pool, not ad-hoc allocations.
 //!
 //! A **boot module** (the install image, docs/install.md §3.2) lies in RAM
-//! the loader calls available, often inside that range: [`region`] gives
-//! the heap the larger side of the range around it, and [`module`] hands
-//! out the module's bytes (mapped read-only by `mm::mmu`).
+//! the loader calls available: it is never part of a gap, and [`module`]
+//! hands out its bytes (mapped read-only by `mm::mmu`).
 //!
 //! The allocator is `talc` (free blocks binned by size, boundary tags:
 //! allocation and free cost do not grow with fragmentation). Boot argument
@@ -201,79 +204,101 @@ fn align_up(x: usize) -> usize {
     (x + 0xfff) & !0xfff
 }
 
-/// The heap's range before the staging area is taken off its top: from
-/// the kernel's end to the end of its RAM bank, or, when the boot module
-/// or the firmware data the kernel keeps (`BootInfo::keep`, the aarch64
-/// DTB) lie inside that, the largest gap around them (whole pages, so they
-/// share no page with the heap; the lower gap wins a tie). Also used by
-/// `mm::mmu::init`.
-pub fn region(info: &BootInfo) -> (usize, usize) {
-    let (start, end) = (sym::kernel_end(), info.ram.0 + info.ram.1);
-    let module = info.module.filter(|_| crate::config::module_carve());
-    let mut holes = [module, info.keep].map(|r| r.map(|(m, len)| (align_down(m), align_up(m + len))));
+/// Gaps smaller than this are left out (not worth a heap span).
+const MIN_GAP: usize = 64 << 10;
+/// Gaps the kernel, the module and the kept firmware data can leave.
+pub const MAX_GAPS: usize = 4;
+
+/// Free RAM of the kernel's RAM bank, whole pages: the bank minus the
+/// kernel image, the boot module (unless `module_carve=0`) and
+/// `BootInfo::keep`, ascending, gaps under [`MIN_GAP`] left out. The heap
+/// and the staging area live in them; `mm::mmu::init` maps them RW.
+pub fn regions(info: &BootInfo) -> ([(usize, usize); MAX_GAPS], usize) {
+    let (start, end) = (align_up(info.ram.0), align_down(info.ram.0 + info.ram.1));
+    // As (start, end): the module and the kept data come as (start, length).
+    let span = |r: Option<(usize, usize)>| r.map(|(a, l)| (a, a + l));
+    let module = span(info.module.filter(|_| crate::config::module_carve()));
+    let kernel = Some((sym::kernel_start(), sym::kernel_end()));
+    let mut holes = [kernel, module, span(info.keep)]
+        .map(|r| r.map(|(lo, hi)| (align_down(lo), align_up(hi))));
+    let m = holes.len();
     holes.sort_unstable_by_key(|h| h.map_or(usize::MAX, |(lo, _)| lo));
-    let mut best = (start, start);
+    let mut out = [(0, 0); MAX_GAPS];
+    let mut n = 0;
+    let mut push = |lo: usize, hi: usize| {
+        if hi > lo && hi - lo >= MIN_GAP && n < MAX_GAPS {
+            out[n] = (lo, hi);
+            n += 1;
+        }
+    };
     let mut from = start;
-    for (lo, hi) in holes.into_iter().flatten() {
-        if hi <= from || lo >= end {
-            continue;
-        }
-        let gap = (from, lo.max(from));
-        if gap.1 - gap.0 > best.1 - best.0 {
-            best = gap;
-        }
-        from = hi;
+    for (lo, hi) in holes.into_iter().take(m).flatten() {
+        let (lo, hi) = (lo.clamp(start, end), hi.clamp(start, end));
+        push(from, lo.max(from));
+        from = from.max(hi);
     }
-    if from < end && end - from > best.1 - best.0 {
-        best = (from, end);
-    }
-    best
+    push(from, end);
+    (out, n)
 }
 
 pub fn init(info: &BootInfo) {
-    let (start, end) = region(info);
-    assert!(end > start, "no RAM left for the heap");
-    let mut end = end;
+    let (mut gaps, n) = regions(info);
+    assert!(n > 0, "no RAM left for the heap");
+    let gaps = &mut gaps[..n];
     if let Some(m) = info.module {
         MODULE.call_once(|| m);
     }
-    if crate::arch::kexec::SUPPORTED && end - start >= 4 * STAGING_SIZE {
-        let s = (end - STAGING_SIZE) & !0xfff;
-        STAGING.call_once(|| (s, end - s));
-        end = s;
+    // Staging: the top of the highest gap, if it lies above the kernel (the
+    // next kernel is copied downwards from it) and is large enough.
+    if let Some(top) = gaps.last_mut().filter(|g| g.0 >= sym::kernel_end())
+        && crate::arch::kexec::SUPPORTED
+        && top.1 - top.0 >= 4 * STAGING_SIZE
+    {
+        let s = (top.1 - STAGING_SIZE) & !0xfff;
+        STAGING.call_once(|| (s, top.1 - s));
+        top.1 = s;
     }
-    let size = end - start;
+    let size: usize = gaps.iter().map(|g| g.1 - g.0).sum();
+    let staging = STAGING.get().map_or(0, |&(_, l)| l);
     LAYOUT.call_once(|| Layout {
         ram: info.ram.1,
-        kernel: start - info.ram.0,
-        staging: STAGING.get().map_or(0, |&(_, l)| l),
+        kernel: info.ram.1 - size - staging,
+        staging,
         heap: size,
     });
     let list = crate::config::heap_list();
+    // The linked list takes one region: the largest gap.
+    let largest = gaps.iter().copied().max_by_key(|g| g.1 - g.0).unwrap();
     {
         let mut g = HEAP.0.lock();
         g.use_list = list;
         if list {
-            // SAFETY: [start, end) is RAM after the kernel image, mapped
-            // Normal RW (boot map, later mm::mmu), used by nothing else;
-            // called exactly once.
-            unsafe { g.list.init(start as *mut u8, size) };
+            // SAFETY: the gap is RAM outside the kernel image, the module,
+            // the kept firmware data and the staging area, mapped Normal RW
+            // (boot map, later mm::mmu), used by nothing else; called once.
+            unsafe { g.list.init(largest.0 as *mut u8, largest.1 - largest.0) };
         } else {
-            let span = Span::from_base_size(start as *mut u8, size);
-            // SAFETY: as above: talc gets sole use of [start, end).
-            let claimed = unsafe { g.talc.claim(span) };
-            claimed.expect("heap: talc could not claim the heap");
+            for &(lo, hi) in gaps.iter() {
+                let span = Span::from_base_size(lo as *mut u8, hi - lo);
+                // SAFETY: as above, for every gap: talc gets sole use of it.
+                let claimed = unsafe { g.talc.claim(span) };
+                claimed.expect("heap: talc could not claim a gap");
+            }
         }
     }
-    println!(
-        "  heap            : {start:#x}..{end:#x} ({} MiB, {}){}",
-        size >> 20,
-        if list { "linked list" } else { "talc" },
-        STAGING
-            .get()
-            .map(|&(s, l)| alloc::format!(", upgrade staging {s:#x}..{:#x}", s + l))
-            .unwrap_or_default()
-    );
+    let shown = if list { core::slice::from_ref(&largest) } else { &*gaps };
+    for (i, &(lo, hi)) in shown.iter().enumerate() {
+        println!(
+            "  heap            : {lo:#x}..{hi:#x} ({} MiB{}){}",
+            (hi - lo) >> 20,
+            if i == 0 { if list { ", linked list" } else { ", talc" } } else { "" },
+            STAGING
+                .get()
+                .filter(|&&(s, _)| s == hi)
+                .map(|&(s, l)| alloc::format!(", upgrade staging {s:#x}..{:#x}", s + l))
+                .unwrap_or_default()
+        );
+    }
 }
 
 /// The boot module's bytes (docs/install.md §3.2): `None` without one, or
@@ -284,7 +309,7 @@ pub fn module() -> Option<&'static [u8]> {
         return None;
     }
     // SAFETY: [start, start + len) is the loader's module: kept out of the
-    // heap and the staging area by `region` (whole pages), mapped
+    // heap and the staging area by `regions` (whole pages), mapped
     // read-only by mm::mmu::init (checked above), never written or freed
     // by the kernel, so shared references to it stay valid for ever.
     Some(unsafe { core::slice::from_raw_parts(start as *const u8, len) })
@@ -298,7 +323,7 @@ pub fn take_staging() -> Option<&'static mut [u8]> {
         return None;
     }
     // SAFETY: [start, start + len) is RAM excluded from the heap above,
-    // mapped RW by mm::mmu (its heap mapping runs to the end of RAM),
+    // mapped RW by mm::mmu (it maps every gap whole, staging included),
     // and this is the only reference ever created (STAGING_TAKEN).
     Some(unsafe { core::slice::from_raw_parts_mut(start as *mut u8, len) })
 }

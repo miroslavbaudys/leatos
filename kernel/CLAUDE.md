@@ -70,9 +70,11 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   - `stacks`: secondary cores' stacks from `__ap_stacks`, guard pages.
   - `heap`: `talc`; boot argument `heap=list` = the old first-fit linked list, whose alloc/free walk
     every hole. Every alloc/free is timed: `/api/status` `heap.allocator`/`fragments`/`live`/
-    `alloc`/`dealloc`/`lock_wait`, soak CSV columns. `heap::region`: the heap takes the larger
-    side of RAM around a boot module (Limine puts it right after the kernel; `module_carve=0` is
-    the negative control), `mmu` maps the module read-only, `heap::module` hands it out.
+    `alloc`/`dealloc`/`lock_wait`, soak CSV columns. `heap::regions`: every gap of the kernel's
+    RAM bank around the kernel image, the boot module (Limine puts it right after the kernel;
+    `module_carve=0` is the negative control) and `BootInfo::keep`, both sides of the kernel;
+    talc claims them all (`heap=list`: the largest), staging comes off the top of the highest gap
+    above the kernel; `mmu` maps the gaps RW, the module read-only, `heap::module` hands it out.
   - `mmu`: neutral page-table builder; arch supplies the encoding.
   - `dma`: virtio `Hal`. `sym`: linker symbols.
 - `src/mmio.rs`: `Region` = safe, bounds-checked MMIO over `safe-mmio`.

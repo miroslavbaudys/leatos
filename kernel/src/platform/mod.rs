@@ -147,7 +147,7 @@ pub struct BootInfo {
     pub bootargs: &'static str,
     /// The first boot module (start, length): the install image Limine or
     /// QEMU `-initrd` loaded (docs/install.md §3.2). Kept out of the heap
-    /// (`mm::heap::region`), mapped read-only, read via `mm::heap::module`.
+    /// (`mm::heap::regions`), mapped read-only, read via `mm::heap::module`.
     pub module: Option<(usize, usize)>,
     /// Firmware data the kernel still reads after discovery (start,
     /// length): aarch64 the DTB (`bootargs` points into it), which a loader

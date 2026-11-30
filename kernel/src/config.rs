@@ -1468,7 +1468,7 @@ pub fn kexec_base() -> Option<KexecBase> {
 }
 
 /// `module_carve=0`: the heap does not leave the boot module out
-/// (`mm::heap::region`), the negative control of docs/install.md §3.2:
+/// (`mm::heap::regions`), the negative control of docs/install.md §3.2:
 /// Limine puts the module right after the kernel, so the heap overwrites
 /// it and its hash fails. Lab only. Read before the heap exists.
 pub fn module_carve() -> bool {

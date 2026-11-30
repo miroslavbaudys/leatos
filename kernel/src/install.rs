@@ -2,7 +2,7 @@
 //! ISO writes the install image Limine (or QEMU `-initrd`) loaded as a boot
 //! module to a disk it has a driver for.
 //!
-//! - The module is kept out of the heap (`mm::heap::region`) and checked as
+//! - The module is kept out of the heap (`mm::heap::regions`) and checked as
 //!   an install image (`crates/install-image`: header, extents, SHA-256).
 //! - `install=1` runs [`run`] instead of the router: no datapath, no
 //!   services, no store of its own. It lists the disks, the user types the
