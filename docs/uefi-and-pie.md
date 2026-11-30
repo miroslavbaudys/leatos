@@ -320,9 +320,19 @@ Done:
   - A core stopped from its stop IPI's handler left that SGI active in its redistributor (CPU_ON
     resets the CPU interface, not the redistributor), so the new kernel's wake IPIs never
     reached it: GIC init now clears the active state (`ICACTIVER`) of SGIs / PPIs and SPIs.
-  - QEMU's HVF backend (11.1.3): PSCI CPU_OFF returns, and CPU_ON then never restarts the core
-    at the new kernel's entry: after a `kexec` under HVF only the boot core runs. TCG is
-    right; real PSCI firmware never returns from CPU_OFF. Not worked around.
+  - QEMU's HVF backend (11.1.3, unchanged on master 2026-11-29): after a `kexec` under HVF only
+    the boot core runs. TCG is right; real PSCI firmware never returns from CPU_OFF. Not
+    worked around. Cause, from the source:
+    - CPU_ON: `arm_set_cpu_on_async_work` (target/arm/arm-powerctl.c) resets the CPU and sets
+      PC / x0 in `env` but never marks the vCPU's state dirty, so `hvf_arch_vcpu_exec`'s
+      `flush_cpu_state` does not write it to Hypervisor.framework: the vCPU resumes with its
+      old registers (PC, MMU) instead of at the entry. A first boot works only because
+      `hvf_init_vcpu` leaves a new vCPU dirty. Fix: `cpu_synchronize_state()` at the start of
+      the async work (any accelerator: the changes are then flushed).
+    - CPU_OFF: `hvf_handle_psci_call` only queues `arm_set_cpu_off`'s work and leaves the exit
+      code 0, so the run loop re-enters the guest after the `hvc` (x0 = 0) until a kick runs the
+      work; CPU_SUSPEND sets `EXCP_HLT` instead, which CPU_OFF (and SYSTEM_OFF / RESET) should
+      too.
 - Tests: `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64` smoke (every case, `efi_base=random`) and
   upgrade-test (512 MiB: AAVMF leaves the DTB mid-RAM, the region after it must hold the
   staging area); `LEATOS_ARCH=aarch64 scripts/upgrade-test.sh` (HVF, TCG, `QEMU_SMP=4`): two
