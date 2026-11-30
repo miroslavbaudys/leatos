@@ -25,10 +25,15 @@
 #   wdt-hw       the same with cores=1: nothing in software can notice, the
 #                i6300esb hardware watchdog must reset (and report it on the next boot)
 #                negative control: QEMU_WDT=0 must fail it
+#   image        aarch64 only: the flat arm64 Image (llvm-objcopy -O binary) with
+#                text_offset = SMOKE_IMAGE_OFFSET (default 0x2000000) through QEMU's
+#                Linux loader: the position-independent kernel must boot away from
+#                its link address (docs/uefi-and-pie.md), the DTB kept out of the heap
+#                negative control: SMOKE_IMAGE_OFFSET=0 (link address) must fail it
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw}"
+CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw image}"
 BOOT_MODE="${LEATOS_BOOT:-kernel}"
 case "$BOOT_MODE" in kernel) ;; limine) LEATOS_ARCH=x86_64 ;; *) echo "LEATOS_BOOT must be kernel or limine" >&2; exit 2 ;; esac
 ARCH="${LEATOS_ARCH:-aarch64}"
@@ -39,7 +44,7 @@ KERNEL="target/$TARGET/debug/leatos"
 [[ "$ARCH" == x86_64 ]] && SMOKE_TIMEOUT="${SMOKE_TIMEOUT:-40}"
 LOG="$(mktemp -t leatos-smoke.XXXXXX)"
 IMG="$LOG.img"
-trap 'rm -f "$LOG" "$IMG"' EXIT
+trap 'rm -f "$LOG" "$IMG" "$LOG.arm64"' EXIT
 FAILED=0
 
 boot() { # features [extra kernel arguments] [boots to wait for]
@@ -54,7 +59,7 @@ boot() { # features [extra kernel arguments] [boots to wait for]
   if [[ "$BOOT_MODE" == limine ]]; then
     QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh >"$LOG" 2>&1 &
   else
-    QEMU_APPEND="$args" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh "$KERNEL" >"$LOG" 2>&1 &
+    QEMU_APPEND="$args" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh "${BOOT_FILE:-$KERNEL}" >"$LOG" 2>&1 &
   fi
   local qpid=$!
   ( sleep "${CASE_TIMEOUT:-${SMOKE_TIMEOUT:-20}}"; kill "$qpid" 2>/dev/null ) &
@@ -132,6 +137,19 @@ for c in $CASES; do
       if has "WATCHDOG: core $((smp - 1)) stalled" && has 'in task "hang"' && has "rebooting in" && [[ "$(boots)" -ge 2 ]]; then ok=1; fi
       result "wdt-task (cross-core check catches a stuck task, $smp cores; $(boots) boot(s))" "$ok"
       grep -E "WATCHDOG" "$LOG" | head -1 | sed 's/^/        /' || true
+      ;;
+    image)
+      if [[ "$ARCH" != aarch64 || "$BOOT_MODE" != kernel ]]; then echo "  [SKIP] image (aarch64 only)"; continue; fi
+      cargo build -p leatos-kernel --target "$TARGET" --features smoke-test --quiet
+      objcopy="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-objcopy"
+      "$objcopy" -O binary "$KERNEL" "$LOG.arm64"
+      python3 -I -c 'import sys,struct; p=sys.argv[1]; b=bytearray(open(p,"rb").read()); assert b[56:60]==b"ARM\x64"; struct.pack_into("<Q",b,8,int(sys.argv[2],0)); open(p,"wb").write(b)' "$LOG.arm64" "${SMOKE_IMAGE_OFFSET:-0x2000000}"
+      BOOT_FILE="$LOG.arm64" boot smoke-test
+      off="$(grep -a "kernel          :" "$LOG" | head -1 | sed -n 's/.*offset \([-+]0x[0-9a-f]*\)).*/\1/p' || true)"
+      ok=0
+      if has "leatos: boot ok" && has "net self-test   : ok" && ! has "PANIC" && [[ -n "$off" && "$off" != "+0x0" ]]; then ok=1; fi
+      result "image (arm64 Image via QEMU's Linux loader, kernel offset ${off:-?})" "$ok"
+      grep -E "firmware        :|kernel          :|  heap            :" "$LOG" | head -3 | sed 's/^/        /' || true
       ;;
     wdt-hw)
       # 10 s hardware timeout; one core, so no software check can run.

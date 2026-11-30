@@ -16,6 +16,10 @@
  */
 ENTRY(_start)
 
+/* The link address. The kernel is position independent (static PIE,
+ * docs/uefi-and-pie.md): boot.S relocates it when loaded elsewhere; the
+ * arm64 Image header at _start lets QEMU, U-Boot (booti) and UEFI loaders
+ * take the flat binary (llvm-objcopy -O binary). */
 KERNEL_BASE    = 0x40200000;
 STACK_SIZE     = 0x40000; /* 256 KiB kernel (thread) stack, SP_EL0 */
 EXC_STACK_SIZE = 0x4000;  /* 16 KiB exception stack, SP_EL1     */
@@ -36,6 +40,21 @@ SECTIONS
 
     __rodata_start = .;
     .rodata : { *(.rodata .rodata.*) }
+    /* What boot.S patches once and the table it patches from, inside the
+     * read-only range: mm::mmu maps it read-only afterwards (see
+     * linker-x86_64.ld). */
+    .data.rel.ro : { *(.data.rel.ro .data.rel.ro.*) }
+    .got : { *(.got) }
+    .got.plt : { *(.got.plt) }
+    .dynamic : { *(.dynamic) }
+    .dynsym : { *(.dynsym) }
+    .dynstr : { *(.dynstr) }
+    .gnu.hash : { *(.gnu.hash) }
+    .hash : { *(.hash) }
+    . = ALIGN(8);
+    __rela_start = .;
+    .rela.dyn : { *(.rela.dyn) }
+    __rela_end = .;
     . = ALIGN(PAGE);
     __rodata_end = .;
 
@@ -82,5 +101,9 @@ SECTIONS
     . = ALIGN(PAGE);
     __kernel_end = .;
 
-    /DISCARD/ : { *(.comment) *(.note .note.*) *(.eh_frame*) }
+    /* Link-time constants for boot.S (absolute: no relocation in a PIE). */
+    __link_base = ABSOLUTE(__kernel_start);
+    __image_size = ABSOLUTE(__kernel_end - __kernel_start);
+
+    /DISCARD/ : { *(.comment) *(.note .note.*) *(.eh_frame*) *(.interp) }
 }

@@ -6,7 +6,7 @@
 # Environment:
 #   QEMU_ACCEL=hvf|tcg   default: hvf on Apple Silicon macOS, tcg elsewhere
 #                        (x86_64 guests on Apple Silicon: always tcg)
-#   QEMU_MEM=256M        guest RAM (max 3G: boot.S maps RAM in 1..4 GiB only)
+#   QEMU_MEM=256M        guest RAM (aarch64: 4G checked; the boot map follows the DTB's RAM)
 #   QEMU_SMP=1
 #   QEMU_GDB=1           start paused with a gdb stub on :1234
 #   QEMU_BIN=path        QEMU binary (default: qemu-system-aarch64 from PATH;
@@ -107,12 +107,14 @@ elif [[ -n "${QEMU_DISK:-}" ]]; then
     STORE_BOOT=101
   fi
 else
-  KERNEL="${1:?usage: qemu-run.sh <kernel-elf> (or QEMU_DISK=image)}"
+  KERNEL="${1:?usage: qemu-run.sh <kernel-elf or arm64 Image> (or QEMU_DISK=image)}"
   shift || true
   BOOT=(-kernel "$KERNEL")
-  # ELF e_machine (bytes 18-19): 0xb7 = aarch64, 0x3e = x86-64.
+  # ELF e_machine (bytes 18-19): 0xb7 = aarch64, 0x3e = x86-64. Anything
+  # that is not an ELF (an arm64 Image, docs/uefi-and-pie.md) is aarch64.
   ARCH=aarch64
-  if [[ "$(od -An -tx1 -j18 -N1 "$KERNEL" | tr -d ' ')" == "3e" ]]; then ARCH=x86_64; fi
+  if [[ "$(od -An -tx1 -N4 "$KERNEL" | tr -d ' ')" == "7f454c46" &&
+    "$(od -An -tx1 -j18 -N1 "$KERNEL" | tr -d ' ')" == "3e" ]]; then ARCH=x86_64; fi
 fi
 
 if [[ -z "${QEMU_ACCEL:-}" ]]; then

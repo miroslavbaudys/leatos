@@ -149,6 +149,12 @@ pub struct BootInfo {
     /// QEMU `-initrd` loaded (docs/install.md §3.2). Kept out of the heap
     /// (`mm::heap::region`), mapped read-only, read via `mm::heap::module`.
     pub module: Option<(usize, usize)>,
+    /// Firmware data the kernel still reads after discovery (start,
+    /// length): aarch64 the DTB (`bootargs` points into it), which a loader
+    /// may put after the kernel (QEMU with an arm64 Image, U-Boot). Kept out
+    /// of the heap like the module and mapped read-only. x86_64: none (its
+    /// firmware data is copied during discovery).
+    pub keep: Option<(usize, usize)>,
     /// The screen the boot loader set up (x86_64 Multiboot2 tag 8: a
     /// linear framebuffer, or EGA text): `drivers::screen` draws the
     /// console there.

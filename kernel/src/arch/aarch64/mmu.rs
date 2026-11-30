@@ -62,6 +62,45 @@ pub fn sync_tables() {
     unsafe { asm!("dsb ishst", "isb", options(nostack, preserves_flags)) };
 }
 
+unsafe extern "C" {
+    /// boot.S's level-1 table: 512 x 1 GiB blocks, identity.
+    static __l1_table: u8;
+}
+
+/// boot.S's block encodings (normal: AF | inner-shareable | attr1).
+const BOOT_NORMAL: u64 = 0x705;
+
+/// Make every 1 GiB block of boot.S's map that overlaps the RAM bank
+/// `[start, start + len)` normal memory (boot.S mapped only the GiB of the
+/// kernel and the DTB; everything else is device). Changed blocks go
+/// through break-before-make: invalid, TLB flushed, then the new entry.
+/// Nothing touches those blocks before this returns.
+pub fn boot_map_ram(start: usize, len: usize) {
+    let table = &raw const __l1_table as *mut u64;
+    let normal = |i: usize| ((i as u64) << 30) | BOOT_NORMAL;
+    let blocks = (start >> 30)..=((start + len - 1) >> 30).min(511);
+    let mut change = [false; 512];
+    for i in blocks.clone() {
+        // SAFETY: i ≤ 511 indexes the 512-entry boot table; only this core
+        // runs and nothing else writes the table during discovery.
+        change[i] = unsafe { table.wrapping_add(i).read_volatile() } != normal(i);
+    }
+    if !change.contains(&true) {
+        return;
+    }
+    for i in blocks.clone().filter(|&i| change[i]) {
+        // SAFETY: as above; an invalid entry for a block nothing uses yet.
+        unsafe { table.wrapping_add(i).write_volatile(0) };
+    }
+    // SAFETY: barriers and a TLB flush of this core's EL1 translations.
+    unsafe { asm!("dsb ishst", "tlbi vmalle1", "dsb ish", "isb", options(nostack)) };
+    for i in blocks.filter(|&i| change[i]) {
+        // SAFETY: as above.
+        unsafe { table.wrapping_add(i).write_volatile(normal(i)) };
+    }
+    sync_tables();
+}
+
 /// Switch TTBR0 to `root` and enable WXN.
 ///
 /// # Safety

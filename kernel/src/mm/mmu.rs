@@ -203,9 +203,10 @@ pub fn init(info: &BootInfo) {
     // Heap: rest of RAM, or the side of the boot module it got.
     let (heap_start, heap_end) = crate::mm::heap::region(info);
     space.map(align_up(heap_start), align_down(heap_end), Perm::Rw);
-    // The boot module, read-only (never executable): its pages that are
-    // not mapped yet (below the kernel they are, read-only already).
-    if let Some((m, len)) = info.module {
+    // The boot module and the firmware data kept (`BootInfo::keep`, the
+    // aarch64 DTB), read-only (never executable): their pages that are not
+    // mapped yet (below the kernel they are, read-only already).
+    for (m, len) in [info.module, info.keep].into_iter().flatten() {
         for page in (align_down(m)..align_up(m + len)).step_by(PAGE) {
             if !space.is_mapped(page) {
                 space.map(page, page + PAGE, Perm::Ro);
@@ -213,8 +214,8 @@ pub fn init(info: &BootInfo) {
         }
     }
 
-    // SAFETY: code, data, stacks, heap, the boot module and all MMIO in use
-    // are mapped above.
+    // SAFETY: code, data, stacks, heap, the boot module, the kept firmware
+    // data and all MMIO in use are mapped above.
     let tables = unsafe { space.activate() };
     MODULE_MAPPED.store(info.module.is_some(), Ordering::Release);
     println!("  mmu             : 4 KiB pages, W^X, guard pages ({tables} tables)");

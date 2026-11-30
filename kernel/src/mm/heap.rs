@@ -203,21 +203,31 @@ fn align_up(x: usize) -> usize {
 
 /// The heap's range before the staging area is taken off its top: from
 /// the kernel's end to the end of its RAM bank, or, when the boot module
-/// lies inside that, the larger side of the module (whole pages, so the
-/// module shares no page with the heap). Also used by `mm::mmu::init`.
+/// or the firmware data the kernel keeps (`BootInfo::keep`, the aarch64
+/// DTB) lie inside that, the largest gap around them (whole pages, so they
+/// share no page with the heap; the lower gap wins a tie). Also used by
+/// `mm::mmu::init`.
 pub fn region(info: &BootInfo) -> (usize, usize) {
     let (start, end) = (sym::kernel_end(), info.ram.0 + info.ram.1);
-    let Some((m, len)) = info.module.filter(|_| crate::config::module_carve()) else {
-        return (start, end);
-    };
-    let (lo, hi) = (align_down(m), align_up(m + len));
-    if hi <= start || lo >= end {
-        return (start, end);
+    let module = info.module.filter(|_| crate::config::module_carve());
+    let mut holes = [module, info.keep].map(|r| r.map(|(m, len)| (align_down(m), align_up(m + len))));
+    holes.sort_unstable_by_key(|h| h.map_or(usize::MAX, |(lo, _)| lo));
+    let mut best = (start, start);
+    let mut from = start;
+    for (lo, hi) in holes.into_iter().flatten() {
+        if hi <= from || lo >= end {
+            continue;
+        }
+        let gap = (from, lo.max(from));
+        if gap.1 - gap.0 > best.1 - best.0 {
+            best = gap;
+        }
+        from = hi;
     }
-    let below = (start, lo.max(start));
-    let above = (hi.min(end), end);
-    let size = |(s, e): (usize, usize)| e - s;
-    if size(above) > size(below) { (align_up(above.0), above.1) } else { below }
+    if from < end && end - from > best.1 - best.0 {
+        best = (from, end);
+    }
+    best
 }
 
 pub fn init(info: &BootInfo) {

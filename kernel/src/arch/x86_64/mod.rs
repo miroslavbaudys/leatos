@@ -114,6 +114,7 @@ pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
         virtual_machine: cpu::hypervisor(),
         bootargs: si.cmdline,
         module: si.module,
+        keep: None,
         framebuffer: si.framebuffer,
     })
 }

@@ -40,8 +40,8 @@
 //! - `kexec`: `SUPPORTED`, `SCRATCH_SIZE`, `exec(flat, dst, entry, cmdline, scratch) -> !`
 //!   (enter a new kernel in RAM; x86_64 only), `is_free_ram(start, len)` (inside one region
 //!   the firmware's memory map calls available RAM)
-//! - `load_offset() -> isize`: where the kernel runs minus where it was linked (x86_64:
-//!   computed by `boot.S`'s relocation pass, docs/uefi-and-pie.md; aarch64: 0, static)
+//! - `load_offset() -> isize`: where the kernel runs minus where it was linked (computed by
+//!   `boot.S`'s relocation pass, docs/uefi-and-pie.md)
 //!
 //! `cargo kcheck-x86` type-checks neutral code against the x86_64 stubs.
 

@@ -5,14 +5,43 @@
 // `virtualization=on` it may start at EL2, so we drop to EL1 if needed.
 //
 // Steps: park secondaries -> (EL2 -> EL1) -> enable FP/SIMD -> sane SCTLR ->
-//        stacks -> zero .bss -> identity-map page tables -> MMU + caches on ->
-//        exception vectors -> kernel_main(dtb)
+//        stacks -> zero .bss -> relocate -> identity-map page tables ->
+//        invalidate stale cache lines -> MMU + caches on -> exception
+//        vectors -> kernel_main(dtb)
+//
+// Position independent (docs/uefi-and-pie.md): linked at 0x4020_0000, it
+// runs wherever it was loaded. No absolute address is used here (adr_l,
+// below); the relocation pass applies the kernel's R_AARCH64_RELATIVE
+// entries before any Rust code runs (also at the link address: the linker
+// leaves the patched words zero). Everything written with the MMU off
+// (.bss, the patched data, the boot page table) is invalidated in the data
+// cache before the caches go on: a loader that ran with caches on (UEFI,
+// U-Boot) may have left stale lines there, which would win afterwards.
 //
 // NOTE: this file goes through `global_asm!`, so it must not contain braces.
+
+// The run-time address of `sym` (PC-relative, +-4 GiB).
+.macro adr_l reg, sym
+    adrp    \reg, \sym
+    add     \reg, \reg, :lo12:\sym
+.endm
 
 .section .text.boot, "ax"
 .global _start
 _start:
+    // ---- arm64 Image header (Linux Documentation/arch/arm64/booting.rst) --
+    // QEMU -kernel, U-Boot booti and UEFI loaders take the flat binary;
+    // QEMU loads it at RAM + text_offset (raised to 2 MiB when lower), x0 =
+    // DTB. As an ELF the entry is here too: the branch skips the header.
+    b       primary                 // code0
+    .long   0                       // code1
+    .quad   0                       // text_offset (from a 2 MiB boundary)
+    .quad   __image_size            // image_size: up to __kernel_end (.bss, stacks)
+    .quad   0xa                     // flags: little endian, 4 KiB pages, anywhere in RAM
+    .quad   0, 0, 0                 // res2..res4
+    .byte   0x41, 0x52, 0x4d, 0x64  // magic "ARM\x64"
+    .long   0                       // res5: no PE/COFF header
+primary:
     // Only core 0 boots. (QEMU keeps secondaries off until PSCI CPU_ON.)
     mrs     x1, mpidr_el1
     and     x1, x1, #0xff
@@ -49,15 +78,15 @@ at_el1:
     // SP_EL1 = exception stack, SP_EL0 = kernel (thread) stack. The kernel
     // runs with SPSel=0 ("EL1t"), so every exception switches to SP_EL1 and
     // a kernel stack overflow (guard page hit) can still be reported.
-    ldr     x1, =__exc_stack_top
+    adr_l   x1, __exc_stack_top
     mov     sp, x1                  // SPSel=1 here: writes SP_EL1
     msr     spsel, #0
-    ldr     x1, =__stack_top
+    adr_l   x1, __stack_top
     mov     sp, x1                  // SPSel=0 now: writes SP_EL0
 
     // ---- Zero .bss (16-byte aligned by the linker script) --------------------
-    ldr     x1, =__bss_start
-    ldr     x2, =__bss_end
+    adr_l   x1, __bss_start
+    adr_l   x2, __bss_end
 zero_bss:
     cmp     x1, x2
     b.hs    bss_done
@@ -65,28 +94,88 @@ zero_bss:
     b       zero_bss
 bss_done:
 
+    // ---- Relocate: *(offset + delta) = addend + delta ------------------------
+    // delta = where we run - where we were linked (also arch::load_offset()).
+    // A static PIE has only R_AARCH64_RELATIVE (1027); anything else, or
+    // one that would write into .text (-z notext allows them at link time,
+    // .cargo/config.toml), parks: W^X holds for code from the first boot.
+    adr_l   x1, __kernel_start
+    ldr     x2, =__link_base        // absolute symbol: a link-time constant
+    sub     x9, x1, x2
+    adr_l   x1, kernel_load_offset
+    str     x9, [x1]
+    adr_l   x1, __rela_start
+    adr_l   x2, __rela_end
+    adr_l   x6, __text_start
+    adr_l   x7, __text_end
+reloc:
+    cmp     x1, x2
+    b.hs    reloc_done
+    ldp     x3, x4, [x1], #16       // r_offset, r_info
+    ldr     x5, [x1], #8            // r_addend
+    cmp     w4, #0x403
+    b.ne    reloc_bad
+    add     x3, x3, x9              // where it writes, at run time
+    cmp     x3, x6
+    b.lo    1f
+    cmp     x3, x7
+    b.lo    reloc_bad               // inside .text
+1:  add     x5, x5, x9
+    str     x5, [x3]
+    b       reloc
+reloc_bad:
+    wfe                             // no console yet; never boots
+    b       reloc_bad
+reloc_done:
+
     // ---- Identity map, level-1 table, 4 KiB granule, 512 x 1 GiB blocks -----
-    // Entries 1..3 (0x4000_0000 - 0xFFFF_FFFF) = Normal WB cacheable (RAM).
-    // Everything else = Device-nGnRnE, execute-never (MMIO, PCIe ECAM, ...).
-    ldr     x1, =__l1_table
+    // Device-nGnRnE, execute-never (MMIO, PCIe ECAM, ...) except the GiB
+    // that holds the kernel and the one that holds the DTB (x0): Normal WB
+    // cacheable. The RAM bank's other GiBs follow after discovery
+    // (mmu::boot_map_ram), the final 4 KiB map in mm::mmu.
+    adr_l   x1, __l1_table
     ldr     x4, =0x0060000000000401 // device: UXN|PXN|AF|attr0|block
     ldr     x5, =0x0000000000000705 // normal: AF|inner-shareable|attr1|block
     mov     x2, #0
 fill_l1:
     lsl     x3, x2, #30             // output address = index * 1 GiB
-    cmp     x2, #1
-    b.lo    l1_device
-    cmp     x2, #4
-    b.hs    l1_device
-    orr     x6, x3, x5
-    b       l1_store
-l1_device:
     orr     x6, x3, x4
-l1_store:
     str     x6, [x1, x2, lsl #3]
     add     x2, x2, #1
     cmp     x2, #512
     b.lo    fill_l1
+    adr_l   x3, __kernel_start
+    lsr     x2, x3, #30
+    lsl     x3, x2, #30
+    orr     x6, x3, x5
+    str     x6, [x1, x2, lsl #3]
+    lsr     x2, x19, #30            // the DTB's GiB (x19 = x0, may be 0: harmless)
+    cmp     x2, #512
+    b.hs    1f
+    lsl     x3, x2, #30
+    orr     x6, x3, x5
+    str     x6, [x1, x2, lsl #3]
+1:
+
+    // ---- Stale cache lines: invalidate what was written with the MMU off ---
+    // [__rodata_start, __data_end) = patched data, .data, .bss, boot table.
+    mrs     x3, ctr_el0
+    ubfx    x3, x3, #16, #4         // DminLine: log2(words) of the smallest D-line
+    mov     x4, #4
+    lsl     x4, x4, x3              // line size in bytes
+    adr_l   x2, __rodata_start
+    adr_l   x3, __data_end
+    sub     x5, x4, #1
+    bic     x2, x2, x5
+inval:
+    dc      ivac, x2
+    add     x2, x2, x4
+    cmp     x2, x3
+    b.lo    inval
+    dsb     sy
+    ic      iallu                   // nor stale instructions
+    dsb     ish
+    isb
 
     // MAIR: attr0 = Device-nGnRnE (0x00), attr1 = Normal WB RW-alloc (0xff)
     mov     x2, #0xff00
@@ -109,7 +198,7 @@ l1_store:
     isb
 
     // ---- Exception vectors ---------------------------------------------------
-    ldr     x1, =exception_vectors
+    adr_l   x1, exception_vectors
     msr     vbar_el1, x1
     isb
 
@@ -150,7 +239,7 @@ _secondary_start:
     msr     mair_el1, x2
     ldr     x2, =0x200803519
     msr     tcr_el1, x2
-    ldr     x1, =secondary_ttbr
+    adr_l   x1, secondary_ttbr
     ldr     x1, [x1]
     msr     ttbr0_el1, x1
     dsb     ish
@@ -165,13 +254,13 @@ _secondary_start:
     orr     x2, x2, #(1 << 19)      // WXN, as mmu::activate sets it
     msr     sctlr_el1, x2
     isb
-    ldr     x1, =secondary_stacks   // [exception stack top, kernel stack top] per core
+    adr_l   x1, secondary_stacks    // [exception stack top, kernel stack top] per core
     add     x1, x1, x19, lsl #4
     ldp     x2, x3, [x1]
     mov     sp, x2                  // SPSel=1: SP_EL1 = exception stack
     msr     spsel, #0
     mov     sp, x3                  // SP_EL0 = kernel stack
-    ldr     x1, =exception_vectors
+    adr_l   x1, exception_vectors
     msr     vbar_el1, x1
     isb
     msr     tpidr_el1, x19
@@ -297,3 +386,10 @@ irq_entry:
     ldp     x0, x1, [sp, #0]
     add     sp, sp, #720
     eret
+
+// Written once by the relocation pass (arch::load_offset()).
+.section .data
+.balign 8
+.global kernel_load_offset
+kernel_load_offset:
+    .quad 0

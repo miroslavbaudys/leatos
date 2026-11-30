@@ -14,6 +14,17 @@ ksmoke = "run -p leatos-kernel --target aarch64-unknown-none --features smoke-te
 [target.aarch64-unknown-none]
 # `cargo krun` hands the built ELF to this script, which boots it in QEMU.
 runner = "scripts/qemu-run.sh"
+# A static PIE like x86_64 (docs/uefi-and-pie.md): linked at 0x4020_0000,
+# boot.S relocates it wherever a loader puts it (this target defaults to
+# a static executable, so both the model and the link are asked for).
+# `-z notext`: the precompiled `core` of this target is not PIC and keeps
+# absolute pointers in .rodata (debug builds; release LTO recompiles it);
+# they become R_AARCH64_RELATIVE too. boot.S refuses (parks on) any
+# relocation that would land in .text.
+rustflags = [
+    "-C", "relocation-model=pie", "-C", "link-arg=-pie",
+    "-C", "link-arg=-znotext", "-C", "link-arg=-znorelro",
+]
 
 [target.x86_64-unknown-none]
 runner = "scripts/qemu-run.sh"

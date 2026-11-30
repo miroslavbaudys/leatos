@@ -74,7 +74,7 @@ check "refused uploads did not restart the kernel" 1 "$(grep -ac 'leatos 0.1.0' 
 
 KEXEC_BASE="${UPGRADE_KEXEC_BASE-random}"
 # The load offset the last booted kernel printed ("kernel : ... offset +0x...").
-offset() { grep -a "kernel          :" "$LOG" | tail -1 | sed -n 's/.*offset \([-+]0x[0-9a-f]*\)).*/\1/p'; }
+offset() { grep -a "kernel          :" "$LOG" | tail -1 | sed -n 's/.*offset \([-+]0x[0-9a-f]*\)).*/\1/p' || true; }
 for gen in 2 3; do
   extra=; [[ "$gen" == 2 && -n "$KEXEC_BASE" ]] && extra=" kexec_base=$KEXEC_BASE"
   check "upgrade $((gen - 1)) accepted" 200 "$(code -m 120 -u admin:test -H "X-Image-CRC32: $CRC" -H "X-Cmdline: $ARGS gen=$gen$extra" -X POST --data-binary @"$WORK/new.elf" "$URL/api/upgrade")"

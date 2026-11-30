@@ -1,7 +1,8 @@
 # UEFI boot and a position-independent kernel (plan)
 
-Status (2026-11-30): steps 1 (x86_64 kernel position independent) and 2 (`kexec` loads it
-elsewhere: `kexec_base=`) done in QEMU; the rest planned. Roadmap M18.
+Status (2026-11-30): steps 1 (x86_64 kernel position independent), 2 (`kexec` loads it
+elsewhere: `kexec_base=`) and 3 (aarch64 position independent, arm64 Image header) done in QEMU;
+the rest planned. Roadmap M18.
 
 leatos is linked and loaded at one fixed physical address: x86_64 at 1 MiB
 (`kernel/linker-x86_64.ld`, `relocation-model=static` in `.cargo/config.toml`), aarch64 at
@@ -128,21 +129,38 @@ Done (step 1):
 
 ### 2.3 aarch64 `boot.S`
 
-- `ldr xN, =sym` (literal pool, absolute) → `adrp` + `add :lo12:` for stacks, BSS,
-  `__l1_table`, `exception_vectors`, `secondary_ttbr`, `secondary_stacks`.
-- The relocation pass (`R_AARCH64_RELATIVE`) runs before the MMU is turned on, then the image
-  is cleaned to the point of coherency for the data side, with the instruction cache
-  invalidated: real cores (unlike QEMU) can see stale lines otherwise.
-- The early identity map stops assuming RAM = 1–4 GiB: the 1 GiB block containing the kernel
-  is mapped normal memory, everything else device; `mm::mmu::init` builds the real map from
-  the DTB's RAM as today.
-- An **arm64 Image header** at the start of `.text.boot` (`code0`/`code1` branch,
-  `text_offset`, `image_size`, flags = 4 KiB pages, anywhere in RAM, magic `ARM\x64`): QEMU
-  `-kernel`, U-Boot `booti` and UEFI loaders all understand it, so one flat binary covers QEMU
-  and boards. `scripts/qemu-run.sh` keeps booting the ELF; the flat Image is an extra
-  `objcopy` output.
-- `BootInfo.ram`, the DTB placement assumption in `linker.ld` (DTB at the start of RAM) and the
-  `0x4000_0000` constants in comments and checks become what the DTB says.
+Done (step 3):
+
+- Build: `relocation-model=pie` + `-pie` (this target defaults to static). `-z notext` instead of
+  x86_64's `-z text`: the target's precompiled `core` is not PIC and keeps absolute pointers in
+  `.rodata` (debug builds; release LTO recompiles it), which become `R_AARCH64_RELATIVE` like the
+  rest (debug: 11107 relocations, 107 into `.rodata`; release: 2518). The relocation pass parks
+  on any entry that would write into `.text`, so code stays W^X from the first boot.
+- `ldr xN, =sym` → `adr_l` (`adrp` + `add :lo12:`) for every symbol; `ldr =` remains only for
+  constants and `__link_base` (a linker-script `ABSOLUTE`). The offset is stored in
+  `kernel_load_offset` (`arch::load_offset()`).
+- The relocation pass runs with the MMU off, after the BSS clear. Before the MMU goes on,
+  `[__rodata_start, __data_end)` (patched data, `.data`, `.bss`, the boot table) is invalidated
+  by line (`dc ivac`, line size from `CTR_EL0`) and the instruction cache with `ic iallu`: a
+  loader that ran with caches on may have left stale lines there (QEMU never does).
+- The early map: every 1 GiB block device memory, except the GiB holding the kernel and the one
+  holding the DTB (`x0`). After discovery `arch::mmu::boot_map_ram` makes the RAM bank's other
+  GiBs normal (break-before-make), before the heap is set up on them. The old "RAM = 1–4 GiB"
+  assumption is gone; `QEMU_MEM=4G` boots (it was documented as the limit).
+- **arm64 Image header** at `_start` (`b primary`, `text_offset` 0, `image_size` =
+  `__kernel_end - __kernel_start`, flags = little endian, 4 KiB pages, anywhere in RAM, magic
+  `ARM\x64`, no PE header): `llvm-objcopy -O binary` gives an Image that QEMU `-kernel`, U-Boot
+  `booti` and UEFI loaders take. As an ELF the entry is the same branch.
+- **The DTB is kept out of the heap.** With an Image QEMU puts the DTB after the kernel (at
+  `0x4800_0000`); U-Boot usually high in RAM. `BootInfo.bootargs` points into it, so the heap
+  must not cover it: `BootInfo::keep` (aarch64: the DTB; x86_64: none) is left out like the boot
+  module (`mm::heap::region` takes the largest gap around both) and mapped read-only.
+- Smoke case `image`: the Image with `text_offset` 0x2000000 through QEMU's Linux loader boots
+  at `0x4200_0000` (offset +0x1e00000), DTB at `0x4800_0000` outside the heap. Controls:
+  `SMOKE_IMAGE_OFFSET=0` (link address) fails it; a `boot.S` that patches with offset 0 never
+  prints a line.
+- Not done here: 1 GiB blocks are too coarse for SoCs that put MMIO in the same GiB as RAM (§4):
+  the early map needs 2 MiB blocks there.
 
 ### 2.4 `boot-image` and `kexec`
 
@@ -249,8 +267,8 @@ must fail the off-base boots, and the RELRO check must fault when the region is 
 
 ## 6. Risks and open questions
 
-- **`ET_DYN` acceptance.** QEMU's PVH loader and Limine's Multiboot2 loader take it (checked,
-  step 1); QEMU's aarch64 ELF loader is step 3's. Older leatos kernels' `boot_image::parse`
+- **`ET_DYN` acceptance.** QEMU's PVH loader, Limine's Multiboot2 loader (step 1) and QEMU's
+  aarch64 ELF loader (step 3) take it. Older leatos kernels' `boot_image::parse`
   refuses `ET_DYN`, and **the apu4's loader is the kernel on its boot partition** (replaced only
   by reflashing, which also wipes the store): it would erase a stored PIE trial as rejected and
   roll back (safe, but the PIE kernel never stays). Two ways onto the apu4: reflash with

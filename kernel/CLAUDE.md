@@ -23,12 +23,17 @@ Boot arguments: docs/boot-arguments.md.
   (docs/install.md; `src/install.rs` checks it at boot).
 - `linker.ld` (aarch64, kernel at `0x4020_0000`) / `linker-x86_64.ld` (at 1 MiB, keeps the PVH
   note): page-aligned sections, guard pages, 16 KiB exception stack + 256 KiB kernel stack.
-- x86_64 is a static PIE (docs/uefi-and-pie.md): `boot.S` finds its load address (call/pop) and
-  applies `.rela.dyn` (`R_X86_64_RELATIVE` only) before `kernel_main`; the patched data
-  (`.data.rel.ro`, `.got`) lies inside the read-only range; the AP trampoline's kernel addresses
-  are filled in by `smp.rs`. No absolute addresses in assembly (except `ABSOLUTE` linker-script
-  symbols); the offset is `arch::load_offset()` (boot log `kernel :`). `kexec_base=` makes `kexec`
-  load the next kernel elsewhere (`upgrade::choose_base`). aarch64 is still static (M18 step 3).
+- Both kernels are static PIEs (docs/uefi-and-pie.md): `boot.S` applies `.rela.dyn` (`*_RELATIVE`
+  only) before `kernel_main`; the patched data (`.data.rel.ro`, `.got`) lies inside the
+  read-only range. No absolute addresses in assembly (except `ABSOLUTE` linker-script symbols);
+  the offset is `arch::load_offset()` (boot log `kernel :`).
+  - x86_64: load address by call/pop; the AP trampoline's kernel addresses filled in by `smp.rs`.
+    `kexec_base=` makes `kexec` load the next kernel elsewhere (`upgrade::choose_base`).
+  - aarch64: `adr_l`; relocation with the MMU off, then stale cache lines invalidated; `-z
+    notext` (precompiled `core`), relocations into `.text` park; early map = the kernel's and
+    the DTB's GiB, the RAM bank after discovery (`arch::mmu::boot_map_ram`). An arm64 Image
+    header at `_start` (flat binary: QEMU, U-Boot `booti`, UEFI). `BootInfo::keep` (the DTB) is
+    kept out of the heap and mapped read-only.
 
 ## Ports
 
