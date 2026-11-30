@@ -157,11 +157,13 @@ number: the connection ends, the check fails). No shaping phase, ECN or queue ch
   `forward_to`: the router answers, the client does not), `LAB_WG_SECTION=0` (no section: the WAN
   stays silent).
 - Passes also with `LAB_PPPOE=pap`, `LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb` and TCG
-  (2026-11-29).
+  (2026-11-29; again 2026-11-30 with the `router.home.arpa` checks, the replay one too over
+  PPPoE).
 - Replay: when the client says, `scripts/lab/wg-replay.py` sends three of the ISP's data messages
   from the WAN capture again into the router's WAN link; the client wants `wg.replay` +3 or more
   and `wg.decrypt` unchanged (the copies were intact). INVALID if nothing was sent (none in the
-  capture, e.g. over PPPoE, whose frames the helper does not unwrap). Negative control
+  capture). Over PPPoE the helper finds them inside the session frames and sends them as captured
+  (session header included). Negative control
   `LAB_WG_REPLAY_OFF=1`: the router built with `wg-replay-off` (`proto-wg` `replay-off`, no replay
   window) decrypts them again (replay +0).
 - CAKE inside the tunnel (docs/wireguard.md §3): a 6 MB upload from the client to the peer's
