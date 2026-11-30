@@ -70,6 +70,8 @@
 #   QEMU_RNG=1|0         attach a virtio entropy device (default 0; Proxmox rng0,
 #                        docs/proxmox.md step 1); with QEMU_PROXMOX=1 at its address
 #                        (pci.1 0x1d) and with its default limit, 1 KiB/s
+#   QEMU_MONITOR=path    a QEMU monitor on that Unix socket (e.g. `echo system_powerdown |
+#                        nc -U path`: the ACPI power button, as Proxmox's "Shutdown")
 #   QEMU_APPEND="..."    kernel command line (DTB /chosen/bootargs), e.g.
 #                        "shape_up=42000 shape_down=50000 idle_spin_us=0"
 #                        log=console is added unless it sets log= (the
@@ -327,6 +329,9 @@ if [[ "${QEMU_RNG:-0}" == "1" ]]; then
   if [[ "$PVE" == 1 ]]; then RNG[3]="virtio-rng-pci,rng=rng0,max-bytes=1024,period=1000,bus=pci.1,addr=0x1d"; fi
 fi
 
+MON=()
+if [[ -n "${QEMU_MONITOR:-}" ]]; then MON=(-monitor "unix:$QEMU_MONITOR,server,nowait"); fi
+
 GDB=()
 if [[ "${QEMU_GDB:-0}" == "1" ]]; then
   GDB=(-s -S)
@@ -354,6 +359,7 @@ exec "$BIN" \
   ${STORE[@]+"${STORE[@]}"} \
   ${WDT[@]+"${WDT[@]}"} \
   ${RNG[@]+"${RNG[@]}"} \
+  ${MON[@]+"${MON[@]}"} \
   ${GDB[@]+"${GDB[@]}"} \
   ${EXTRA[@]+"${EXTRA[@]}"} \
   "$@"

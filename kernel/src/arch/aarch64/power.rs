@@ -4,7 +4,6 @@ use crate::platform::PowerMethod;
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-#[cfg_attr(not(feature = "smoke-test"), allow(dead_code))]
 const SYSTEM_OFF: u64 = 0x8400_0008;
 const SYSTEM_RESET: u64 = 0x8400_0009;
 pub(super) const CPU_OFF: u64 = 0x8400_0002;
@@ -54,8 +53,17 @@ pub fn reset() -> ! {
     }
 }
 
+/// No power button handled yet (QEMU `virt` signals it on PL061 GPIO
+/// line 3, boards differ).
+pub fn button_init() -> Result<&'static str, &'static str> {
+    Err("not handled on aarch64")
+}
+
+pub fn button_pressed() -> bool {
+    false
+}
+
 /// Power the machine off. In QEMU this exits the emulator.
-#[cfg_attr(not(feature = "smoke-test"), allow(dead_code))] // used by smoke tests; later by the CLI
 pub fn off() -> ! {
     if USE_SMC.load(Ordering::Relaxed) {
         // SAFETY: PSCI SYSTEM_OFF via the secure monitor; does not return on success.

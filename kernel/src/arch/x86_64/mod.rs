@@ -102,6 +102,10 @@ pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
             pm1b_cnt: a.pm1b_cnt,
             slp_typ_a: slp.0,
             slp_typ_b: slp.1,
+            pm1a_evt: a.pm1a_evt,
+            pm1b_evt: a.pm1b_evt,
+            pm1_evt_len: a.pm1_evt_len,
+            fixed_power_button: a.fixed_power_button,
         },
         irqchip: Some(IrqChipInfo::Apic {
             lapic: a.lapic,

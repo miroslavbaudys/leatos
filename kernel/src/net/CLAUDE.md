@@ -104,7 +104,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
 
 - `pppoe.rs`: svc side of `proto_pppoe::Client`: `ctrl_rx` in, frames into the WAN qdisc, `Session`
   → `PortShared::pppoe_session`, up/down → router-stack address + `LeaseChange`. PADT at
-  reboot/upgrade from the datapath.
+  reboot/upgrade/power-off from the datapath (`mgmt::Action`; `PowerOff` = the ACPI power
+  button, polled by `svc` at most every 250 ms, then leases saved like a reboot).
 - `services.rs`: per network a DHCP server + DNS, one resolver/zone, all UDP on `net::local` (step
   3): DNS :53 per network's link (answers from the network's address), `services::Upstream` a fresh
   random upstream port per query on the WAN (bound in `local` and `CLIENT_PORTS`), DHCP :67 (replies

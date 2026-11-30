@@ -33,7 +33,10 @@
 //!   `block_allowed`, `is_valid`, `is_table`, `desc_addr`, `table_desc`,
 //!   `leaf_desc`), `PLATFORM_MMIO`, `unsafe fn activate(root)`,
 //!   `sync_tables` (after adding entries to the live tables)
-//! - `power`: `init(PowerMethod)`, `off() -> !`, `reset() -> !`
+//! - `power`: `init(PowerMethod)`, `off() -> !`, `reset() -> !`; the power
+//!   button: `button_init() -> Result<&str, &str>` (armed: how; or why
+//!   not), `button_pressed() -> bool` (polled, clears the press; x86_64:
+//!   the ACPI fixed event; aarch64: none yet)
 //! - `rtc`: `read() -> Option<wallclock::DateTime>`, `write(&DateTime)`: the
 //!   battery-backed clock in UTC (x86_64: CMOS; aarch64: none)
 //! - `watchdog`: `probe(smbus_rev) -> Option<Box<dyn HwWatchdog>>`: a

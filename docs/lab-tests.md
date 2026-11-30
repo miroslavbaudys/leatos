@@ -30,7 +30,10 @@ Variables that work with any QEMU-based script:
   `SMOKE_IMAGE_OFFSET=0`), rng (`QEMU_RNG=1`: virtio-rng found, its first fill checked, and the
   entropy self-test sees fills arrive at use time with no use waiting, also under Proxmox's
   1 KiB/s limit with `QEMU_PROXMOX=1`; x86_64 also RDSEED or RDRAND; controls `SMOKE_RNG=0`,
-  x86_64 `QEMU_EXTRA="-cpu max,-rdrand,-rdseed"`).
+  x86_64 `QEMU_EXTRA="-cpu max,-rdrand,-rdseed"`), power-button (x86_64: a normal build, once
+  booted `system_powerdown` over the QEMU monitor; the router logs the press, enters ACPI S5, and
+  QEMU exits by itself; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`, `=limine`; control
+  `QEMU_APPEND=power_button=0`).
 - Negative controls: `QEMU_APPEND=panic=halt`, `QEMU_APPEND=watchdog=0`, `QEMU_WDT=0`. QEMU gets
   `-device i6300esb` unless `QEMU_WDT=0`.
 - `LEATOS_BOOT=limine scripts/smoke-test.sh` boots the apu4 image through SeaBIOS + Limine.
@@ -398,7 +401,9 @@ direction moved under 1 Mbit/s.
   `CLI_TEST_LOG=console`, `CLI_TEST_KBD=0` (`kbd=0`: the keyboard checks fail).
 - `scripts/pppoe-test.sh` (also `LEATOS_ARCH=x86_64`): the ISP VM as a PPPoE-only AC, the router
   driven over the CLI: DHCP → PPPoE live (password never printed), PADT at reboot + PPPoE from the
-  store, back to DHCP. Negative control `PPPOE_TEST_SKIP_SAVE=1`.
+  store, back to DHCP; x86_64 also step 5: PPPoE again, then the ACPI power button over the QEMU
+  monitor (`system_powerdown`): PADT, the ISP ends the session, ACPI S5, QEMU exits. Negative
+  controls `PPPOE_TEST_SKIP_SAVE=1`, `PPPOE_TEST_POWER_ARGS=power_button=0` (step 5 fails).
 - `scripts/vlan-test.sh` (also `LEATOS_ARCH=x86_64`): WAN VLAN changed live through the CLI (lease
   lost when tagged against slirp, regained when untagged; shaper overhead +4 B and back), then a
   static WAN live (10.0.2.50 on slirp, the gateway pings answer) and back to DHCP. Negative control

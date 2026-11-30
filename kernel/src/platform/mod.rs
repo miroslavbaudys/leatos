@@ -54,6 +54,12 @@ pub enum PowerMethod {
         pm1b_cnt: u16,
         slp_typ_a: u16,
         slp_typ_b: u16,
+        /// PM1 event blocks and their length (the power button's status
+        /// and enable bits), and whether the button is the fixed event.
+        pm1a_evt: u16,
+        pm1b_evt: u16,
+        pm1_evt_len: u8,
+        fixed_power_button: bool,
     },
 }
 

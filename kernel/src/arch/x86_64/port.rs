@@ -19,6 +19,15 @@ pub fn inb(port: u16) -> u8 {
     v
 }
 
+pub fn inw(port: u16) -> u16 {
+    let v: u16;
+    // SAFETY: a single port read; callers own the device behind `port`.
+    unsafe {
+        asm!("in ax, dx", in("dx") port, out("ax") v, options(nomem, nostack, preserves_flags))
+    };
+    v
+}
+
 pub fn outw(port: u16, v: u16) {
     // SAFETY: a single port write; callers own the device behind `port`.
     unsafe {

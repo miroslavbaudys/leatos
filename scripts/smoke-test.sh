@@ -40,6 +40,11 @@
 #                Proxmox's 1 KiB/s limit); x86_64 also RDSEED or RDRAND (TCG -cpu max)
 #                negative controls: SMOKE_RNG=0 (no device) must fail it; x86_64:
 #                QEMU_EXTRA="-cpu max,-rdrand,-rdseed" must fail it
+#   power-button x86_64 only: a normal build (no smoke-test feature, so it keeps running);
+#                once booted, QEMU's system_powerdown (Proxmox's "Shutdown") presses the
+#                ACPI power button: the router must log the press, save its leases, enter
+#                S5, and QEMU must exit by itself (docs/proxmox.md step 3)
+#                negative control: QEMU_APPEND=power_button=0 must fail it
 #   image        aarch64 only: the flat arm64 Image (llvm-objcopy -O binary) with
 #                text_offset = SMOKE_IMAGE_OFFSET (default 0x2000000) through QEMU's
 #                Linux loader: the position-independent kernel must boot away from
@@ -48,7 +53,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng image}"
+CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button image}"
 BOOT_MODE="${LEATOS_BOOT:-kernel}"
 case "$BOOT_MODE" in
   kernel) ;;
@@ -67,10 +72,13 @@ KERNEL="target/$TARGET/debug/leatos"
 EFI_BASE="${SMOKE_EFI_BASE-random}"
 LOG="$(mktemp -t leatos-smoke.XXXXXX)"
 IMG="$LOG.img"
-trap 'rm -f "$LOG" "$IMG" "$LOG.arm64"' EXIT
+# The QEMU monitor socket (power-button): macOS limits socket paths to 104 bytes.
+MON="$(mktemp -u /tmp/leatos-mon.XXXXXX)"
+trap 'rm -f "$LOG" "$IMG" "$LOG.arm64" "$LOG.killed" "$MON"' EXIT
 FAILED=0
 
 boot() { # features [extra kernel arguments] [boots to wait for]
+  rm -f "$LOG.killed"
   local args="${QEMU_APPEND:-}${2:+ $2}"
   args="${args# }"
   if [[ "$BOOT_MODE" == limine ]]; then
@@ -83,16 +91,23 @@ boot() { # features [extra kernel arguments] [boots to wait for]
   fi
   # macOS has no `timeout`: a background watchdog kills QEMU if the kernel hangs.
   if [[ "$BOOT_MODE" == limine ]]; then
-    QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh >"$LOG" 2>&1 &
+    QEMU_MONITOR="${PRESS_POWER:+$MON}" QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh >"$LOG" 2>&1 &
   elif [[ "$BOOT_MODE" == uefi ]]; then
-    LEATOS_ARCH="$ARCH" QEMU_FIRMWARE="${SMOKE_UEFI_FIRMWARE:-uefi}" QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" \
+    QEMU_MONITOR="${PRESS_POWER:+$MON}" LEATOS_ARCH="$ARCH" QEMU_FIRMWARE="${SMOKE_UEFI_FIRMWARE:-uefi}" QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" \
       scripts/qemu-run.sh </dev/null >"$LOG" 2>&1 &
   else
-    QEMU_APPEND="$args" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh "${BOOT_FILE:-$KERNEL}" >"$LOG" 2>&1 &
+    QEMU_MONITOR="${PRESS_POWER:+$MON}" QEMU_APPEND="$args" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh "${BOOT_FILE:-$KERNEL}" >"$LOG" 2>&1 &
   fi
   local qpid=$!
-  ( sleep "${CASE_TIMEOUT:-${SMOKE_TIMEOUT:-20}}"; kill "$qpid" 2>/dev/null ) &
+  ( sleep "${CASE_TIMEOUT:-${SMOKE_TIMEOUT:-20}}"; kill -0 "$qpid" 2>/dev/null && touch "$LOG.killed"; kill "$qpid" 2>/dev/null ) &
   local wpid=$!
+  # PRESS_POWER=1: once booted, the ACPI power button over the monitor.
+  local ppid=
+  if [[ -n "${PRESS_POWER:-}" ]]; then
+    ( while ! grep -q -- "leatos: boot ok" "$LOG" 2>/dev/null; do sleep 1; done; sleep 1
+      echo system_powerdown | nc -U "$MON" >/dev/null 2>&1 ) &
+    ppid=$!
+  fi
   # Reboot cases: the machine never powers off; stop once enough boots are seen.
   local upid=
   if [[ -n "${3:-}" ]]; then
@@ -100,7 +115,7 @@ boot() { # features [extra kernel arguments] [boots to wait for]
     upid=$!
   fi
   wait "$qpid" || true
-  kill "$wpid" ${upid:+"$upid"} 2>/dev/null || true
+  kill "$wpid" ${upid:+"$upid"} ${ppid:+"$ppid"} 2>/dev/null || true
   wait "$wpid" 2>/dev/null || true
   [[ -n "$upid" ]] && { wait "$upid" 2>/dev/null || true; }
   if [[ "${SMOKE_VERBOSE:-0}" == "1" ]]; then cat "$LOG"; fi
@@ -183,6 +198,15 @@ for c in $CASES; do
       result "rng (virtio entropy device$([[ "$ARCH" == x86_64 ]] && echo ", RDSEED / RDRAND"))" "$ok"
       echo "      $ent"
       grep -a "entropy self-test" "$LOG" | sed 's/^.*\(entropy self-test\)/        \1/' || true
+      ;;
+    power-button)
+      if [[ "$ARCH" != x86_64 ]]; then echo "  [SKIP] power-button (x86_64 only)"; continue; fi
+      CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} + 20 )) PRESS_POWER=1 boot ""
+      ok=0
+      if has "power button    : ACPI fixed event" && has "power button    : pressed: shutting down" \
+        && has "power           : off (ACPI S5)" && [[ ! -e "$LOG.killed" ]] && ! has "PANIC"; then ok=1; fi
+      result "power-button (ACPI power button: clean shutdown, QEMU exits)" "$ok"
+      tr -d '\r' <"$LOG" | grep -a "power button\|power           : off\|PADT" | sed 's/.*\(power\)/        \1/' || true
       ;;
     image)
       if [[ "$ARCH" != aarch64 || "$BOOT_MODE" != kernel ]]; then echo "  [SKIP] image (aarch64 -kernel boots only)"; continue; fi

@@ -2,9 +2,9 @@
 
 Status (2026-11-30): planned 2026-11-24; done in QEMU since: Proxmox's device layout (§1.1), ports
 by MAC (step 6), the screen console (step 8), install from the ISO, and UEFI boot (M18,
-docs/uefi-and-pie.md), entropy in a VM (step 1). x86_64 has run only under TCG (on the Mac); KVM and
-Proxmox are untested. The apu4 stays the home router; a VM is a second instance or a test bed until
-the steps below are done.
+docs/uefi-and-pie.md), entropy in a VM (step 1), the power button (step 3). x86_64 has run only
+under TCG (on the Mac); KVM and Proxmox are untested. The apu4 stays the home router; a VM is a
+second instance or a test bed until the steps below are done.
 
 ## 1. Where things stand
 
@@ -28,7 +28,8 @@ Gaps found (2026-11-24, by reading the code):
 | Entropy: CCP TRNG or timing only (fixed: step 1) | `kernel/src/entropy.rs` | VM pool was timing only (DNS ports, DoT, mgmt secrets); now virtio-rng (`rng0`) and RDSEED / RDRAND |
 | Spin window 4 ms on any hypervisor | `kernel/src/config.rs:1595` | tuned for HVF; under KVM a host core spins near 100 % while shaping |
 | TSC calibrated against the PIT (10 ms) | `kernel/src/arch/x86_64/timer.rs:22` | a descheduled vCPU skews it, and with it the shaper rates (min of 3 runs mitigates) |
-| ACPI power button ignored | `kernel/src/arch/x86_64/power.rs` | "Shutdown" times out, Proxmox kills the VM (store survives, but slow and no PPPoE PADT) |
+| Raw TSC on every core, never checked for agreement | `kernel/src/arch/x86_64/timer.rs` (`ticks`) | on a KVM host whose vCPUs' TSCs differ (seen on a cloud VPS, 2026-11-30) cores disagree on the time: cross-core deadlines, the watchdog's 5 s check |
+| ACPI power button ignored (fixed: step 3) | `kernel/src/arch/x86_64/power.rs` | "Shutdown" timed out, Proxmox killed the VM (no PPPoE PADT); now a clean shutdown |
 | Ports named in PCI order, at most 4 | docs/config-v2.md (`ports`), docs/dynamic-ports.md | without `[port.<name>] mac` pins (step 6, done) adding a NIC can swap WAN and LAN, and a 5th passthrough NIC (`hostpci4`, scanned first) becomes `wan0`; a 5th NIC is logged unused |
 | Secure Boot: `leatos-efi` is unsigned | `efi/`, docs/uefi-and-pie.md §6 | with pre-enrolled keys (`efidisk0 … pre-enrolled-keys=1`, which the GUI ticks by default) OVMF refuses the loader; untick "Pre-Enroll keys" (untested: our OVMF has no Secure Boot) |
 | Console on the screen: US layout only | `kernel/src/drivers/screen.rs`, `arch/x86_64/kbd.rs` | noVNC (`vga: std`) shows the console (182x50) and types into the CLI through the PS/2 keyboard (2026-11-28); other layouts type US keys |
@@ -149,12 +150,28 @@ startup: order=1,down=10
 2. **KVM timer defaults** (small + a measurement). Detect KVM (CPUID 0x40000000 `KVMKVMKVM`),
    measure its idle wake-up (the timer table in docs/qemu.md) and default the spin window to it
    (likely 0–300 µs; `idle_spin_us=` still overrides). TSC frequency from CPUID 0x40000010 or
-   0x15 when present, the PIT only as a fallback.
-3. **Orderly shutdown on the ACPI power button** (small–medium). A fixed ACPI event (FADT PM1
-   event block, `PWRBTN_STS`), no AML: poll it from the services task. To verify on ICH9: does
-   the bit latch with `SCI_EN` clear, or must `ACPI_ENABLE` go to `SMI_CMD` first. Shutdown
-   path: PPPoE PADT, leases saved, datapath stopped, ACPI S5. Useful on the apu4 as well
-   (clean PPPoE exit on every reboot).
+   0x15 when present, the PIT only as a fallback. **TSC agreement across cores:** leatos reads
+   the raw TSC on every core and never checks that the cores agree. A KVM guest is not
+   guaranteed synchronized TSCs: an x86_64 cloud VPS (AMD EPYC, KVM, Ubuntu 22.04, 2026-11-30)
+   logs `tsc: Marking TSC unstable due to TSCs unsynchronized` and runs on kvm-clock (its
+   frequency, `tsc: Detected 2794.748 MHz`, comes from the hypervisor before any calibration).
+   Needed: at least a boot-time cross-core TSC check (each secondary core compares its TSC
+   with core 0's, logged, warned on skew); if real hosts show skew, a fix: kvmclock (pvclock,
+   MSR 0x4b564d01) as the clock, or a per-core offset. Invariant TSC (CPUID 0x80000007 EDX
+   bit 8) reaches the guest only when the VM's CPU model exposes it (QEMU `-cpu host,+invtsc`;
+   which Proxmox setting does is to check), so it is a hint, not a guarantee. Check on the
+   Proxmox host too.
+3. ✅ in QEMU (2026-11-30) **Orderly shutdown on the ACPI power button** (small–medium). The
+   fixed ACPI event (FADT PM1 event block, flag `PWR_BUTTON` clear), no AML: `PWRBTN_EN` set at
+   `svc` start, `PWRBTN_STS` polled by `svc` at most every 250 ms (no SCI routed). Answered: QEMU
+   (`acpi_pm1_evt_power_down`, PIIX4 and ICH9) latches the bit whenever the enable bit is set,
+   with `SCI_EN` clear (SeaBIOS leaves it clear, OVMF sets it), so `ACPI_ENABLE` is never written
+   to `SMI_CMD`. A press → `mgmt::Action::PowerOff`: leases saved, PPPoE PADT, NICs reset,
+   watchdog stopped, ACPI S5. `power_button=0` leaves it alone. Tests: smoke `power-button`
+   (`system_powerdown` over `QEMU_MONITOR`; SeaBIOS, OVMF, Limine, the Proxmox layout),
+   `pppoe-test.sh` step 5 on x86_64 (PADT, the ISP's hangup, S5, QEMU exits); controls
+   `power_button=0`. Not on the apu4 (it has no ACPI power button; the arming is harmless there
+   but unchecked). aarch64 (QEMU `virt`: PL061 GPIO line 3) not handled.
 
 ### Tier 2: Proxmox defaults and GUI integration
 
@@ -214,7 +231,7 @@ startup: order=1,down=10
 
 ### Order
 
-1 (done in QEMU), 2 → 3 → 7 and a first real Proxmox run (`bufferbloat.sh`, boot log checks) → 4 →
+1 and 3 (done in QEMU), 2 → 7 and a first real Proxmox run (`bufferbloat.sh`, boot log checks) → 4 →
 5, 6 → tier 3 as needed. Each step runs what CLAUDE.md's table asks for, plus smoke and lab with
 `QEMU_ACCEL=kvm` (also `LEATOS_BOOT=limine`, `QEMU_SMP=4`, `QEMU_NIC=igb`) on an x86_64 Linux host.
 

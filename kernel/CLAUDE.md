@@ -14,7 +14,9 @@ Boot arguments: docs/boot-arguments.md.
   - `x86_64/`: boot.S = PVH + Multiboot2 entry → long mode, AP trampoline; isr.S; exceptions =
     IDT/TSS/IST; irqchip = local APIC + MSI-X (+ IOAPIC entries for ISA IRQs from the MADT only:
     COM1's IRQ 4, the keyboard's IRQ 1);
-    timer = TSC + LAPIC one-shot; power = ACPI S5; console = 16550; port I/O; rtc = CMOS clock (time
+    timer = TSC + LAPIC one-shot; power = ACPI S5 + the power button (fixed event: FADT PM1
+    event block, `PWRBTN_EN` set, `PWRBTN_STS` polled by `svc`, no SCI, `SMI_CMD` never
+    written; `power_button=0`); console = 16550; port I/O; rtc = CMOS clock (time
     registers only); smp = INIT-SIPI-SIPI; kexec (+ kexec.S); watchdog = AMD FCH; kbd = PS/2 on
     the i8042 (ISA IRQ 1 → vector 35, decoded by `crates/ps2-kbd` into the console's receive
     ring: the screen's keyboard types into the CLI; none where port 0x64 reads 0xff; `kbd=0`).

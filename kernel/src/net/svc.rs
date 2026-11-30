@@ -759,6 +759,24 @@ impl LeaseStore {
 }
 
 /// The services task: never returns.
+/// Arm the power button unless `power_button=0`; whether to poll it.
+fn arm_power_button() -> bool {
+    if crate::config::power_button_off() {
+        println!("  power button    : off (power_button=0)");
+        return false;
+    }
+    match crate::arch::power::button_init() {
+        Ok(how) => {
+            println!("  power button    : {how}: shuts down cleanly");
+            true
+        }
+        Err(why) => {
+            println!("  power button    : none ({why})");
+            false
+        }
+    }
+}
+
 pub async fn run(
     mut hosts: Vec<HostIf>,
     sh: &'static Shared,
@@ -799,6 +817,11 @@ pub async fn run(
         let c = configure_static(sh.ports[0].name, &mut hosts[0], &mut pinger, &s);
         publish_wan(&c, &mut hosts[0], sh, &mut mgmt, &mut cli, services.as_mut());
     }
+    // The power button (ACPI, docs/proxmox.md step 3): polled here, at
+    // most every 250 ms (a port read, a VM exit under KVM); `svc` wakes
+    // at least once a second.
+    let power_button = arm_power_button();
+    let mut button_seen = timer::Instant::now();
     // Serial input wakes the task too (the CLI).
     let rx = crate::console::rx_event();
     let events: Vec<&'static crate::irq::IrqEvent> =
@@ -967,6 +990,16 @@ pub async fn run(
                 None => cli.save_done(Err(String::from("no store")), false),
             },
             None => {}
+        }
+        if power_button
+            && action.is_none()
+            && button_seen.elapsed() >= Duration::from_millis(250)
+        {
+            button_seen = timer::Instant::now();
+            if crate::arch::power::button_pressed() {
+                println!("  power button    : pressed: shutting down");
+                action = Some(crate::net::mgmt::Action::PowerOff);
+            }
         }
         if let Some(action) = action {
             // Leases first, so the next boot (or kernel) gets them back.

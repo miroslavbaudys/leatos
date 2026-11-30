@@ -10,6 +10,10 @@
 #   3. reboot: PADT sent at shutdown (the ISP closes the session), and the
 #      stored PPPoE config (with its password) brings the session up again
 #   4. back to DHCP: the session is ended (PADT), overhead back to 0 B
+#   5. x86_64: PPPoE again, then the ACPI power button (QEMU system_powerdown,
+#      Proxmox's "Shutdown"; docs/proxmox.md step 3): PADT sent, the ISP ends
+#      the session, ACPI S5, QEMU exits by itself. Negative control:
+#      PPPOE_TEST_POWER_ARGS=power_button=0 (the button is ignored: step 5 fails)
 #
 #   scripts/pppoe-test.sh
 #   LEATOS_ARCH=x86_64 scripts/pppoe-test.sh
@@ -28,6 +32,7 @@ T=20; [[ "$ARCH" == x86_64 ]] && T=60
 LAN_PORT="${LAB_LAN_PORT:-12003}"
 WAN_PORT="${LAB_WAN_PORT:-12005}"
 WORK="$(mktemp -d -t leatos-pppoe.XXXXXX)"
+MON="$(mktemp -u /tmp/leatos-mon.XXXXXX)" # macOS: socket paths < 104 bytes
 IMG="$WORK/store.img"; LOG="$WORK/console.log"; ISPLOG="$WORK/isp.log"; FIFO="$WORK/stdin"; QPID=
 PIDS=()
 cleanup() {
@@ -39,7 +44,7 @@ cleanup() {
     tr -d '\r' <"$LOG" | grep -aE "net wan0|pppoe|qos wan0|net ping|cli  " | sed 's/^/  r| /'
     tr -d '\r' <"$ISPLOG" | grep -aE "pppoe-server|Modem hangup|Terminating" | sed 's/^/  i| /'
   fi
-  rm -rf "$WORK"
+  rm -rf "$WORK" "$MON"
 }
 trap cleanup EXIT
 FAILED=0
@@ -68,7 +73,7 @@ ISP_INITRD=$(scripts/lab/build-initrd.sh isp | tail -1)
 ISP_PPPOE=pap start_isp "$WAN_PORT" "$ISPLOG" || exit 1
 
 mkfifo "$FIFO"
-QEMU_APPEND="shape_up=10000 ntp=" QEMU_STORE="$IMG" QEMU_NET=lab QEMU_PCAP_DIR="${PPPOE_TEST_PCAP_DIR:-}" LAB_LAN_PORT="$LAN_PORT" LAB_WAN_PORT="$WAN_PORT" \
+QEMU_MONITOR="$MON" QEMU_APPEND="shape_up=10000 ntp=${PPPOE_TEST_POWER_ARGS:+ $PPPOE_TEST_POWER_ARGS}" QEMU_STORE="$IMG" QEMU_NET=lab QEMU_PCAP_DIR="${PPPOE_TEST_PCAP_DIR:-}" LAB_LAN_PORT="$LAN_PORT" LAB_WAN_PORT="$WAN_PORT" \
   QEMU_ACCEL="$QEMU_ACCEL" scripts/qemu-run.sh "$WORK/leatos.elf" <"$FIFO" >"$LOG" 2>&1 &
 QPID=$!
 exec 3>"$FIFO"
@@ -113,5 +118,22 @@ check "switch back applied live" 1 "now untagged, restarting DHCP" "$T"
 check "DHCP again" 1 "net wan0 .*: DHCP" "$T"
 check_isp "the session was ended (PADT)" 2 "notice pppd.*Modem hangup" "$T"
 check "shaper overhead back to 0 B" 1 "qos wan0 .*now shaped.*overhead 0 B" "$T"
+
+if [[ "$ARCH" == x86_64 ]]; then
+  echo "== 5. PPPoE again, then the power button: PADT, S5"
+  send 'config set wan.mode = "pppoe"'
+  save
+  check "session up again" 3 "pppoe wan0 .*: up, " "$T"
+  echo system_powerdown | nc -U "$MON" >/dev/null 2>&1 || true
+  check "power button pressed" 1 "power button    : pressed: shutting down" "$T"
+  check "PADT sent at power-off" 2 "PPPoE session ended (PADT)" "$T"
+  check_isp "the ISP ended the session" 3 "notice pppd.*Modem hangup" "$T"
+  check "ACPI S5" 1 "power           : off (ACPI S5)" "$T"
+  exited=0
+  for _ in $(seq 1 $((T * 5))); do kill -0 "$QPID" 2>/dev/null || { exited=1; break; }; sleep 0.2; done
+  if [[ "$exited" == 1 ]]; then pass "QEMU exited by itself"; QPID=; else fail "QEMU still running after the power button"; fi
+else
+  echo "  [SKIP] 5. power button (x86_64 only)"
+fi
 
 if [[ "$FAILED" == 0 ]]; then echo "PPPOE TEST ($ARCH): PASS"; else echo "PPPOE TEST ($ARCH): FAIL"; exit 1; fi

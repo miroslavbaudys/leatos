@@ -948,6 +948,11 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
                         crate::watchdog::stop();
                         arch::power::reset()
                     }
+                    Action::PowerOff => {
+                        crate::watchdog::stop();
+                        println!("  power           : off (ACPI S5)");
+                        arch::power::off()
+                    }
                     Action::Exec(staging, prepared, cmdline) => {
                         crate::upgrade::exec(staging, prepared, &cmdline)
                     }

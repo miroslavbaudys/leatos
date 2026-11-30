@@ -178,6 +178,8 @@ pub enum Action {
     /// Stop the devices and enter the prepared kernel.
     Exec(&'static mut [u8], Prepared, String),
     Reboot,
+    /// The power button (ACPI): as a reboot, then ACPI S5.
+    PowerOff,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

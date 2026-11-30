@@ -1,6 +1,6 @@
 //! Minimal ACPI table parser (x86_64): RSDP → XSDT/RSDT → MADT (local
-//! APIC, IOAPIC, CPU count), MCFG (PCIe ECAM), FADT (PM1 control ports,
-//! DSDT) and the DSDT's `\_S5` package (sleep type for power-off).
+//! APIC, IOAPIC, CPU count), MCFG (PCIe ECAM), FADT (PM1 control and
+//! event ports, the power button's kind, DSDT) and the DSDT's `\_S5` package (sleep type for power-off).
 //!
 //! Safe code over byte slices from [`super::phys`]; every table is checked
 //! for its signature, length and checksum before use. No AML interpreter:
@@ -28,6 +28,13 @@ pub struct Acpi {
     pub mcfg: Option<(u64, u8, u8)>,
     pub pm1a_cnt: u16,
     pub pm1b_cnt: u16,
+    /// PM1 event blocks (status, then enable: `pm1_evt_len / 2` bytes each).
+    pub pm1a_evt: u16,
+    pub pm1b_evt: u16,
+    pub pm1_evt_len: u8,
+    /// FADT flag `PWR_BUTTON` clear: the power button is the fixed event
+    /// (PM1 `PWRBTN_STS`), no AML device.
+    pub fixed_power_button: bool,
     /// `\_S5` SLP_TYPa / SLP_TYPb.
     pub s5: Option<(u16, u16)>,
 }
@@ -175,6 +182,11 @@ fn mcfg(t: &[u8]) -> Option<(u64, u8, u8)> {
 fn fadt(t: &[u8], acpi: &mut Acpi) {
     acpi.pm1a_cnt = u32_at(t, 64).unwrap_or(0) as u16;
     acpi.pm1b_cnt = u32_at(t, 68).unwrap_or(0) as u16;
+    acpi.pm1a_evt = u32_at(t, 56).unwrap_or(0) as u16;
+    acpi.pm1b_evt = u32_at(t, 60).unwrap_or(0) as u16;
+    acpi.pm1_evt_len = t.get(88).copied().unwrap_or(0);
+    // Flags at 112 (ACPI 1.0 FADTs are 116 bytes): bit 4 = PWR_BUTTON.
+    acpi.fixed_power_button = u32_at(t, 112).is_some_and(|f| f & (1 << 4) == 0);
     let x_dsdt = if t.len() >= 148 {
         u64_at(t, 140).unwrap_or(0)
     } else {

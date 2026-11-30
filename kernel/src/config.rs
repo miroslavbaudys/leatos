@@ -1208,6 +1208,12 @@ pub fn panic_halts() -> bool {
     arg(bootargs(), "panic") == Some("halt")
 }
 
+/// `power_button=0`: the power button is left alone (docs/proxmox.md
+/// step 3): not armed, never polled.
+pub fn power_button_off() -> bool {
+    arg(bootargs(), "power_button") == Some("0")
+}
+
 /// `kbd=0`: no PS/2 keyboard (`arch::kbd`): the controller is left alone.
 pub fn kbd_off() -> bool {
     arg(bootargs(), "kbd") == Some("0")
