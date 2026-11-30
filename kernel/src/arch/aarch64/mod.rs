@@ -23,6 +23,12 @@ extern "C" fn kernel_main(x0: usize) -> ! {
     crate::kmain(x0)
 }
 
+/// Where the kernel runs minus where it was linked: always 0 (aarch64 is
+/// linked static until M18 step 3, docs/uefi-and-pie.md).
+pub fn load_offset() -> isize {
+    0
+}
+
 /// Discover the machine from the device tree. `boot_arg` is `x0` at entry.
 pub fn discover(boot_arg: usize) -> Result<BootInfo, &'static str> {
     // SAFETY: called once at boot; QEMU keeps the DTB at the start of RAM,

@@ -390,7 +390,9 @@ direction moved under 1 Mbit/s.
   static WAN live (10.0.2.50 on slirp, the gateway pings answer) and back to DHCP. Negative control
   `VLAN_TEST_SKIP_SAVE=1`.
 - `scripts/upgrade-test.sh`: the in-RAM upgrade end to end in QEMU (401/422/404 negative controls,
-  two chained upgrades, reboot).
+  two chained upgrades, reboot). The first upgrade loads the kernel at its link address, the
+  second with `kexec_base=random` elsewhere (docs/uefi-and-pie.md): it must run there, get DHCP
+  and serve the API. Negative control `UPGRADE_KEXEC_BASE=` (empty): "runs elsewhere" fails.
 - `scripts/install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`; x86_64, TCG): the installer ISO as a
   CD, prompt answered on the console: fresh install (gaps zero, past the image untouched, GPT
   backup zero, the disk boots with its config), config kept, `install_target=` +

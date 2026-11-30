@@ -31,7 +31,7 @@ struct BootFacts {
 static FACTS: Once<BootFacts> = Once::new();
 
 /// Is `[start, start + len)` inside one firmware "available RAM" region?
-pub(super) fn is_free_ram(start: u64, len: u64) -> bool {
+pub fn is_free_ram(start: u64, len: u64) -> bool {
     FACTS.get().is_some_and(|f| {
         f.mmap[..f.mmap_len]
             .iter()

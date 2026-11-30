@@ -166,6 +166,14 @@ impl BootInfo {
             self.ram.0 + self.ram.1,
             self.ram.1 >> 20
         );
+        let (start, end) = (crate::mm::sym::kernel_start(), crate::mm::sym::kernel_end());
+        let offset = crate::arch::load_offset();
+        println!(
+            "  kernel          : {start:#x}..{end:#x} (linked at {:#x}, offset {}{:#x})",
+            start.wrapping_sub(offset as usize),
+            if offset < 0 { "-" } else { "+" },
+            offset.unsigned_abs()
+        );
         match self.console_base {
             Some(b) => println!("  console         : {b:#x}"),
             None => println!("  console         : default address"),

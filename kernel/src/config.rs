@@ -1448,6 +1448,25 @@ pub fn install_keep() -> bool {
     arg(bootargs(), "install_keep") != Some("0")
 }
 
+/// Where `kexec` (in-RAM and persistent upgrades) loads the next kernel,
+/// if it is position independent (docs/uefi-and-pie.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KexecBase {
+    /// This physical address (`kexec_base=0x...`, hex).
+    At(u64),
+    /// A random free place other than the link address (`kexec_base=random`):
+    /// the upgrade test's proof that the kernel runs anywhere.
+    Random,
+}
+
+/// `kexec_base=`: none (or unparsable) = the link address, as before.
+pub fn kexec_base() -> Option<KexecBase> {
+    match arg(bootargs(), "kexec_base")? {
+        "random" => Some(KexecBase::Random),
+        v => u64::from_str_radix(v.strip_prefix("0x")?, 16).ok().map(KexecBase::At),
+    }
+}
+
 /// `module_carve=0`: the heap does not leave the boot module out
 /// (`mm::heap::region`), the negative control of docs/install.md §3.2:
 /// Limine puts the module right after the kernel, so the heap overwrites

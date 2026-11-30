@@ -36,6 +36,19 @@ extern "C" fn kernel_main(start_info: usize, magic: u32) -> ! {
     crate::kmain(start_info)
 }
 
+unsafe extern "C" {
+    /// Written once by `boot.S` before `kernel_main`, never again.
+    static kernel_load_offset: i64;
+}
+
+/// Where the kernel runs minus where it was linked (`boot.S`'s relocation
+/// offset, docs/uefi-and-pie.md).
+pub fn load_offset() -> isize {
+    // SAFETY: `boot.S` writes it before any Rust code runs and nothing
+    // writes it afterwards, so this read never races a write.
+    (unsafe { core::ptr::read(&raw const kernel_load_offset) }) as isize
+}
+
 /// Discover the machine from the PVH start info and the ACPI tables.
 pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
     use crate::mm::sym;

@@ -34,9 +34,11 @@
 //!
 //! [`prepare`] checks the ELF (`boot_image::parse`: this arch, loadable
 //! segments between 1 MiB and the staging area, entry inside the image)
-//! and its Multiboot2 header, then lays it out flat; [`exec`] hands over
-//! to `arch::kexec`, which copies the flat image down to `lo` and enters
-//! it like a Multiboot2 loader.
+//! and its Multiboot2 header, picks the load address (the link address,
+//! or for a position-independent kernel `kexec_base=`, [`choose_base`]),
+//! then lays it out flat; [`exec`] hands over to `arch::kexec`, which
+//! copies the flat image down to `lo` and enters it like a Multiboot2
+//! loader.
 
 use crate::arch;
 use crate::drivers::watchdog::HwWatchdog;
@@ -61,6 +63,12 @@ const MACHINE: u16 = boot_image::EM_X86_64;
 const MACHINE: u16 = boot_image::EM_AARCH64;
 /// Lowest load address accepted (below is firmware and BIOS data).
 const MIN_LOAD: u64 = 1 << 20;
+/// The next kernel ends below this: it is entered in 32-bit mode, and
+/// `boot.S` identity-maps only 0..4 GiB.
+const MAX_LOAD: u64 = 1 << 32;
+/// `kexec_base=random` moves the kernel in steps of this (keeps any
+/// alignment up to a 2 MiB page).
+const RANDOM_STEP: u64 = 2 << 20;
 const PAGE: usize = 4096;
 
 /// A validated image, laid out and ready to enter.
@@ -100,6 +108,7 @@ pub fn prepare(staging: &mut [u8], len: usize) -> Result<Prepared, String> {
     if boot_image::multiboot2::find_header(elf).is_none() {
         return Err("no Multiboot2 header in the first 32 KiB".into());
     }
+    let plan = choose_base(plan, base.min(MAX_LOAD), config::kexec_base())?;
     let flat_at = len.next_multiple_of(PAGE);
     let scratch_at = (flat_at + plan.len()).next_multiple_of(PAGE);
     if scratch_at + arch::kexec::SCRATCH_SIZE > staging.len() {
@@ -116,6 +125,47 @@ pub fn prepare(staging: &mut [u8], len: usize) -> Result<Prepared, String> {
         flat_at,
         scratch_at,
     })
+}
+
+/// Where the next kernel goes: `plan` as linked, or with `kexec_base=` a
+/// position-independent kernel moved below `max` (the staging area, which
+/// holds the copy source and the trampoline). The target must be RAM the
+/// firmware calls available. Refusals keep the upgrade from happening.
+fn choose_base(
+    plan: LoadPlan,
+    max: u64,
+    want: Option<config::KexecBase>,
+) -> Result<LoadPlan, String> {
+    let free = |p: &LoadPlan| arch::kexec::is_free_ram(p.lo, p.hi - p.lo);
+    let refused = |e| format!("kexec_base: {e:?}");
+    match want {
+        None => Ok(plan),
+        Some(_) if !plan.relocatable => {
+            println!("  upgrade         : kexec_base= ignored: the kernel is not position independent");
+            Ok(plan)
+        }
+        Some(config::KexecBase::At(lo)) => {
+            let moved = plan.rebase(lo, MIN_LOAD, max).map_err(refused)?;
+            if !free(&moved) {
+                return Err(format!("kexec_base={lo:#x}: not available RAM"));
+            }
+            Ok(moved)
+        }
+        Some(config::KexecBase::Random) => {
+            // Steps of RANDOM_STEP above the link address that fit; start
+            // at a random one and take the first in free RAM.
+            let slots = max.saturating_sub(plan.hi) / RANDOM_STEP;
+            if slots == 0 {
+                return Err("kexec_base=random: no room above the link address".into());
+            }
+            let first = crate::entropy::u64() % slots;
+            (0..slots)
+                .map(|i| plan.lo + ((first + i) % slots + 1) * RANDOM_STEP)
+                .filter_map(|lo| plan.rebase(lo, MIN_LOAD, max).ok())
+                .find(free)
+                .ok_or_else(|| "kexec_base=random: no free place".into())
+        }
+    }
 }
 
 /// Enter the prepared image. Devices must already be quiet.

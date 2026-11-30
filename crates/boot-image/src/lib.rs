@@ -5,6 +5,8 @@
 //!
 //! - [`parse`]: validate an ELF64 executable (machine, loadable segments,
 //!   entry point) into a [`LoadPlan`]
+//! - [`LoadPlan::rebase`]: move a position-independent kernel (`ET_DYN`,
+//!   docs/uefi-and-pie.md) to another load address; it relocates itself
 //! - [`LoadPlan::flatten`]: the memory image `[lo, hi)` (file bytes +
 //!   zeroed `.bss`), ready for one `memmove`
 //! - [`multiboot2`]: find the header in an image; build boot information
@@ -25,9 +27,13 @@ pub const EM_X86_64: u16 = 0x3e;
 pub const EM_AARCH64: u16 = 0xb7;
 const PT_LOAD: u32 = 1;
 const ET_EXEC: u16 = 2;
-/// A position-independent kernel (docs/uefi-and-pie.md): loaded at its
-/// link address like `ET_EXEC` for now; it relocates itself.
+/// A position-independent kernel (docs/uefi-and-pie.md): loadable at its
+/// link address or, with [`LoadPlan::rebase`], elsewhere; it relocates
+/// itself.
 const ET_DYN: u16 = 3;
+/// Smallest alignment a rebased image keeps (one page), whatever its
+/// program headers say.
+pub const MIN_ALIGN: u64 = 4096;
 const MAX_SEGMENTS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +48,10 @@ pub enum Error {
     SegmentOutsideFile,
     EntryOutsideImage(u64),
     TooManySegments,
+    /// [`LoadPlan::rebase`] of an image that is not position independent.
+    NotRelocatable,
+    /// [`LoadPlan::rebase`] by an offset that breaks the image's alignment.
+    Misaligned { lo: u64, align: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +70,11 @@ pub struct LoadPlan {
     pub hi: u64,
     pub entry: u64,
     pub segments: Vec<Segment>,
+    /// `ET_DYN`: may be moved with [`LoadPlan::rebase`].
+    pub relocatable: bool,
+    /// The largest `p_align` of the loadable segments, at least
+    /// [`MIN_ALIGN`]: a move must be a multiple of it.
+    pub align: u64,
 }
 
 fn u16_at(b: &[u8], o: usize) -> Option<u16> {
@@ -84,9 +99,11 @@ pub fn parse(elf: &[u8], machine: u16, min_addr: u64, max_addr: u64) -> Result<L
     if m != machine {
         return Err(Error::WrongMachine(m));
     }
-    if !matches!(u16_at(elf, 16), Some(ET_EXEC | ET_DYN)) {
-        return Err(Error::NotExecutable);
-    }
+    let relocatable = match u16_at(elf, 16) {
+        Some(ET_EXEC) => false,
+        Some(ET_DYN) => true,
+        _ => return Err(Error::NotExecutable),
+    };
     let entry = u64_at(elf, 24).ok_or(Error::NotElf64)?;
     let phoff = u64_at(elf, 32).ok_or(Error::BadProgramHeaders)? as usize;
     let phentsize = u16_at(elf, 54).ok_or(Error::BadProgramHeaders)? as usize;
@@ -102,6 +119,7 @@ pub fn parse(elf: &[u8], machine: u16, min_addr: u64, max_addr: u64) -> Result<L
         return Err(Error::BadProgramHeaders);
     }
     let mut segments = Vec::new();
+    let mut align = MIN_ALIGN;
     for i in 0..phnum {
         let ph = &elf[phoff + i * phentsize..phoff + (i + 1) * phentsize];
         if u32_at(ph, 0) != Some(PT_LOAD) {
@@ -124,6 +142,13 @@ pub fn parse(elf: &[u8], machine: u16, min_addr: u64, max_addr: u64) -> Result<L
         if segments.len() == MAX_SEGMENTS {
             return Err(Error::TooManySegments);
         }
+        // p_align: 0 or 1 = none, else a power of two (ELF); anything else
+        // or absurdly large is refused rather than trusted.
+        let a = u64_at(ph, 48).ok_or(Error::BadProgramHeaders)?;
+        if a > 1 && (!a.is_power_of_two() || a > 1 << 30) {
+            return Err(Error::BadProgramHeaders);
+        }
+        align = align.max(a);
         segments.push(Segment {
             paddr,
             offset: offset as usize,
@@ -140,7 +165,14 @@ pub fn parse(elf: &[u8], machine: u16, min_addr: u64, max_addr: u64) -> Result<L
     {
         return Err(Error::EntryOutsideImage(entry));
     }
-    Ok(LoadPlan { lo, hi, entry, segments })
+    Ok(LoadPlan {
+        lo,
+        hi,
+        entry,
+        segments,
+        relocatable,
+        align,
+    })
 }
 
 impl LoadPlan {
@@ -150,6 +182,38 @@ impl LoadPlan {
 
     pub fn is_empty(&self) -> bool {
         self.hi == self.lo
+    }
+
+    /// The same image loaded at `lo` instead: every segment and the entry
+    /// moved by the same offset. Only for a position-independent image
+    /// (it applies its own relocations when it starts), only by a multiple
+    /// of its alignment, and the moved image must lie in
+    /// `[min_addr, max_addr)` like [`parse`] requires.
+    pub fn rebase(&self, lo: u64, min_addr: u64, max_addr: u64) -> Result<LoadPlan, Error> {
+        if !self.relocatable {
+            return Err(Error::NotRelocatable);
+        }
+        if lo % self.align != self.lo % self.align {
+            return Err(Error::Misaligned { lo, align: self.align });
+        }
+        let len = self.hi - self.lo;
+        let hi = lo.checked_add(len);
+        if lo < min_addr || hi.is_none_or(|h| h > max_addr) {
+            return Err(Error::SegmentOutOfRange { paddr: lo, memsz: len });
+        }
+        let at = |a: u64| a - self.lo + lo;
+        Ok(LoadPlan {
+            lo,
+            hi: lo + len,
+            entry: at(self.entry),
+            segments: self
+                .segments
+                .iter()
+                .map(|s| Segment { paddr: at(s.paddr), ..*s })
+                .collect(),
+            relocatable: true,
+            align: self.align,
+        })
     }
 
     /// Write the memory image of `elf` into `out` (exactly [`Self::len`]
@@ -246,14 +310,59 @@ mod tests {
         truncated.truncate(good.len() - 2);
         assert_eq!(parse(&truncated, EM_X86_64, 0, u64::MAX), Err(Error::SegmentOutsideFile));
         let mut pie = good.clone();
-        pie[16] = 3; // ET_DYN: a position-independent kernel, same plan
-        assert_eq!(parse(&pie, EM_X86_64, 0, u64::MAX), parse(&good, EM_X86_64, 0, u64::MAX));
+        pie[16] = 3; // ET_DYN: a position-independent kernel, same layout
+        let (p, g) = (parse(&pie, EM_X86_64, 0, u64::MAX).unwrap(), parse(&good, EM_X86_64, 0, u64::MAX).unwrap());
+        assert!(p.relocatable && !g.relocatable);
+        assert_eq!((p.lo, p.hi, p.entry, &p.segments), (g.lo, g.hi, g.entry, &g.segments));
         for t in [1u8, 4] {
             // ET_REL, ET_CORE
             let mut no_exec = good.clone();
             no_exec[16] = t;
             assert_eq!(parse(&no_exec, EM_X86_64, 0, u64::MAX), Err(Error::NotExecutable));
         }
+    }
+
+    #[test]
+    fn rebase_moves_only_relocatable_images() {
+        const MIB: u64 = 1 << 20;
+        let mut f = elf(EM_X86_64, MIB + 2, &[(MIB, b"code", 4), (MIB + 0x3000, b"da", 0x2000)]);
+        let fixed = parse(&f, EM_X86_64, MIB, 64 * MIB).unwrap();
+        assert_eq!(fixed.rebase(16 * MIB, MIB, 64 * MIB), Err(Error::NotRelocatable));
+
+        f[16] = 3; // ET_DYN
+        let pie = parse(&f, EM_X86_64, MIB, 64 * MIB).unwrap();
+        assert_eq!(pie.align, MIN_ALIGN);
+        let moved = pie.rebase(17 * MIB, MIB, 64 * MIB).unwrap();
+        assert_eq!((moved.lo, moved.hi, moved.entry), (17 * MIB, 17 * MIB + 0x5000, 17 * MIB + 2));
+        assert_eq!(moved.segments[1].paddr, 17 * MIB + 0x3000);
+        assert_eq!(moved.segments[1].memsz, pie.segments[1].memsz);
+        // Same bytes, just elsewhere.
+        let (mut a, mut b) = (vec![0u8; pie.len()], vec![0u8; moved.len()]);
+        pie.flatten(&f, &mut a);
+        moved.flatten(&f, &mut b);
+        assert_eq!(a, b);
+        // Back to where it was linked: identical.
+        assert_eq!(moved.rebase(MIB, MIB, 64 * MIB).unwrap(), pie);
+
+        assert_eq!(pie.rebase(17 * MIB + 0x800, MIB, 64 * MIB), Err(Error::Misaligned { lo: 17 * MIB + 0x800, align: MIN_ALIGN }));
+        assert!(matches!(pie.rebase(64 * MIB - 0x4000, MIB, 64 * MIB), Err(Error::SegmentOutOfRange { .. })));
+        assert!(matches!(pie.rebase(0, MIB, 64 * MIB), Err(Error::SegmentOutOfRange { .. })));
+        assert!(matches!(pie.rebase(!0xfff, 0, u64::MAX), Err(Error::SegmentOutOfRange { .. })));
+    }
+
+    #[test]
+    fn segment_alignment_is_kept() {
+        const MIB: u64 = 1 << 20;
+        let mut f = elf(EM_X86_64, MIB, &[(MIB, b"code", 4)]);
+        f[16] = 3;
+        let p_align = 64 + 48;
+        f[p_align..p_align + 8].copy_from_slice(&(2 * MIB).to_le_bytes());
+        let pie = parse(&f, EM_X86_64, MIB, 64 * MIB).unwrap();
+        assert_eq!(pie.align, 2 * MIB);
+        assert!(pie.rebase(5 * MIB, MIB, 64 * MIB).is_ok()); // offset 4 MiB
+        assert!(matches!(pie.rebase(4 * MIB, MIB, 64 * MIB), Err(Error::Misaligned { .. })));
+        f[p_align..p_align + 8].copy_from_slice(&3u64.to_le_bytes());
+        assert_eq!(parse(&f, EM_X86_64, MIB, 64 * MIB), Err(Error::BadProgramHeaders));
     }
 
     #[test]

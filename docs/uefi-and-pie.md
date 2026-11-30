@@ -1,7 +1,7 @@
 # UEFI boot and a position-independent kernel (plan)
 
-Status (2026-11-30): step 1 (x86_64 kernel position independent, still loaded at 1 MiB) done in
-QEMU; the rest planned. Roadmap M18.
+Status (2026-11-30): steps 1 (x86_64 kernel position independent) and 2 (`kexec` loads it
+elsewhere: `kexec_base=`) done in QEMU; the rest planned. Roadmap M18.
 
 leatos is linked and loaded at one fixed physical address: x86_64 at 1 MiB
 (`kernel/linker-x86_64.ld`, `relocation-model=static` in `.cargo/config.toml`), aarch64 at
@@ -146,15 +146,30 @@ Done (step 1):
 
 ### 2.4 `boot-image` and `kexec`
 
-- `boot_image::parse` accepts `ET_DYN` with a chosen base: segments are placed at
-  `base + (paddr - link base)`, the entry likewise; base aligned to 2 MiB; the whole image
-  checked against the allowed range as today. Host tests and the `boot_image` fuzz target
-  cover both types.
-- `upgrade::prepare` picks the base. Default: the link address (no behaviour change). With the
-  new kernel elsewhere than the old one, `kexec.S`'s "source above destination" rule turns into
-  "the ranges do not overlap, or source above destination".
-- A boot argument `kexec_base=<addr>|random` (docs/boot-arguments.md) loads the next kernel at
-  another 2 MiB-aligned free address: the lab's proof that relocation works (§5).
+Done (step 2):
+
+- `boot_image::parse` records `relocatable` (`ET_DYN`) and `align` (the largest `p_align`, at
+  least 4 KiB; a `p_align` that is not a power of two or above 1 GiB is refused).
+  `LoadPlan::rebase(lo, min, max)` moves every segment and the entry by the same offset: only a
+  relocatable image, only keeping `lo % align`, only inside `[min, max)`. Host tests; the
+  `boot_image` fuzz target rebases every accepted plan (inside the range, offsets and alignment
+  kept, the same flat bytes).
+- `upgrade::prepare` → `choose_base`: default the link address (no behaviour change);
+  `kexec_base=0x<hex>|random` (docs/boot-arguments.md) moves a relocatable kernel. The target
+  ends below the staging area (which holds the copy source and the trampoline, so `kexec.S`'s
+  "source above destination" holds unchanged) and below 4 GiB, and must be available RAM in the
+  firmware's map (`arch::kexec::is_free_ram`). `random`: a random free 2 MiB step above the link
+  address, never the link address itself. For a kernel that is not relocatable the argument is
+  logged and ignored.
+- `boot.S` stores its offset in `kernel_load_offset` (`arch::load_offset()`); the boot log prints
+  `kernel : <start>..<end> (linked at …, offset +…)`.
+- `upgrade-test.sh`: upgrade 1 at offset 0, upgrade 2 with `kexec_base=random` (first run: +82
+  MiB) runs, gets DHCP and serves the API. Controls: `UPGRADE_KEXEC_BASE=` fails "runs
+  elsewhere"; a `boot.S` that patches with offset 0 while running elsewhere dies with a #GP
+  before its first console line (its vtables would point into the old kernel's copy).
+- Known cost: RAM below a moved kernel is unused (the heap starts at `__kernel_end`; the range
+  from the RAM region's start to the kernel is mapped read-only). Irrelevant for the test option;
+  `leatos-efi` should load low (step 4), or the heap learns to take both sides.
 
 ## 3. `leatos-efi`
 

@@ -11,6 +11,11 @@
 #   -> 200, the old kernel jumps, the new one boots with the new command
 #   line, gets DHCP and serves the API again; a second upgrade from the
 #   upgraded kernel; reboot -> the firmware boots the original kernel.
+#   Position-independent kernel (docs/uefi-and-pie.md): upgrade 1 loads the
+#   kernel at its link address (offset +0x0); its command line gives the
+#   next kernel kexec_base=$UPGRADE_KEXEC_BASE (default random), so upgrade
+#   2 loads it elsewhere, where it must run, get DHCP and serve the API.
+#   Negative control: UPGRADE_KEXEC_BASE= (empty) fails "runs elsewhere".
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -67,12 +72,23 @@ check "garbage upload -> 422" 422 "$(code -u admin:test -X POST --data-binary @"
 check "wrong CRC -> 422" 422 "$(code -m 120 -u admin:test -H 'X-Image-CRC32: deadbeef' -X POST --data-binary @"$WORK/new.elf" "$URL/api/upgrade")"
 check "refused uploads did not restart the kernel" 1 "$(grep -ac 'leatos 0.1.0' "$LOG")"
 
+KEXEC_BASE="${UPGRADE_KEXEC_BASE-random}"
+# The load offset the last booted kernel printed ("kernel : ... offset +0x...").
+offset() { grep -a "kernel          :" "$LOG" | tail -1 | sed -n 's/.*offset \([-+]0x[0-9a-f]*\)).*/\1/p'; }
 for gen in 2 3; do
-  check "upgrade $((gen - 1)) accepted" 200 "$(code -m 120 -u admin:test -H "X-Image-CRC32: $CRC" -H "X-Cmdline: $ARGS gen=$gen" -X POST --data-binary @"$WORK/new.elf" "$URL/api/upgrade")"
+  extra=; [[ "$gen" == 2 && -n "$KEXEC_BASE" ]] && extra=" kexec_base=$KEXEC_BASE"
+  check "upgrade $((gen - 1)) accepted" 200 "$(code -m 120 -u admin:test -H "X-Image-CRC32: $CRC" -H "X-Cmdline: $ARGS gen=$gen$extra" -X POST --data-binary @"$WORK/new.elf" "$URL/api/upgrade")"
   ok=0
   wait_for "$gen" "dhcp lease" 90 && grep -aq "bootargs .*gen=$gen" "$LOG" && ok=1
   check "upgrade $((gen - 1)): new kernel booted with gen=$gen and got DHCP" 1 "$ok"
   check "upgrade $((gen - 1)): API answers again" x86_64 "$(curl -s -m 5 -u admin:test "$URL/api/status" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["arch"])' 2>/dev/null || true)"
+  if [[ "$gen" == 2 ]]; then
+    check "upgrade 1: kernel at its link address" "+0x0" "$(offset)"
+  else
+    o="$(offset)"
+    ok=0; [[ -n "$o" && "$o" != "+0x0" ]] && ok=1
+    check "upgrade 2: kexec_base=$KEXEC_BASE: kernel runs elsewhere (offset ${o:-?})" 1 "$ok"
+  fi
 done
 check "password masked in the log" 0 "$(grep -ac 'mgmt_pass=test' "$LOG" || true)"
 

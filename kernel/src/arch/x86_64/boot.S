@@ -162,6 +162,7 @@ _start64:
     lea     __kernel_start(%rip), %rdx
     movabs  $__link_base, %rax
     sub     %rax, %rdx
+    mov     %rdx, kernel_load_offset(%rip) /* arch::load_offset() */
     lea     __rela_start(%rip), %rcx
     lea     __rela_end(%rip), %r8
 .Lreloc:
@@ -305,6 +306,9 @@ gdt_tss:
 gdt_end:
 
     .balign 8
+    .global kernel_load_offset
+kernel_load_offset:                     /* written by _start64 */
+    .quad 0
 gdt_ptr:
     .word gdt_end - gdt - 1
     .quad gdt

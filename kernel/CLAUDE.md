@@ -27,7 +27,8 @@ Boot arguments: docs/boot-arguments.md.
   applies `.rela.dyn` (`R_X86_64_RELATIVE` only) before `kernel_main`; the patched data
   (`.data.rel.ro`, `.got`) lies inside the read-only range; the AP trampoline's kernel addresses
   are filled in by `smp.rs`. No absolute addresses in assembly (except `ABSOLUTE` linker-script
-  symbols). aarch64 is still static (M18 step 3).
+  symbols); the offset is `arch::load_offset()` (boot log `kernel :`). `kexec_base=` makes `kexec`
+  load the next kernel elsewhere (`upgrade::choose_base`). aarch64 is still static (M18 step 3).
 
 ## Ports
 
