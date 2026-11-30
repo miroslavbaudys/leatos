@@ -1,16 +1,19 @@
 # leatos as a KVM / Proxmox VE guest (plan)
 
-Status (2026-11-24): plan only, nothing implemented. x86_64 has run only under TCG (on the Mac);
-KVM and Proxmox are untested. The apu4 stays the home router; a VM is a second instance or a
-test bed until the steps below are done.
+Status (2026-11-30): planned 2026-11-24; done in QEMU since: Proxmox's device layout (§1.1),
+ports by MAC (step 6), the screen console (step 8), install from the ISO, and UEFI boot (M18,
+docs/uefi-and-pie.md). x86_64 has run only under TCG (on the Mac); KVM and Proxmox are
+untested. The apu4 stays the home router; a VM is a second instance or a test bed until the
+steps below are done.
 
 ## 1. Where things stand
 
 What already works for a q35 guest (QEMU supplies it all, leatos has the drivers):
 
 - `scripts/qemu-run.sh` picks `-accel kvm -cpu host` on an x86_64 Linux host with `/dev/kvm`.
-- Boot: SeaBIOS → Limine BIOS → Multiboot2, the apu4 image path (`LEATOS_BOOT=limine`); PVH
-  direct boot with `-kernel`.
+- Boot: SeaBIOS → Limine BIOS → Multiboot2, the apu4 image path (`LEATOS_BOOT=limine`); OVMF
+  (`bios: ovmf`) → `leatos-efi` (`apu-image.sh --uefi`, `LEATOS_BOOT=uefi`, M18): smoke, lab,
+  upgrade and install tests pass under OVMF; PVH direct boot with `-kernel`.
 - Console: COM1 16550. Store: virtio-blk. NICs: virtio-net (MSI-X), igb for passthrough of
   i210/i211/82576. Watchdog: `i6300esb`. Persistent and in-RAM upgrades over HTTP.
 - PCI: every bus in the ECAM window is scanned and firmware-assigned BARs are kept, so devices
@@ -27,6 +30,7 @@ Gaps found (2026-11-24, by reading the code):
 | TSC calibrated against the PIT (10 ms) | `kernel/src/arch/x86_64/timer.rs:22` | a descheduled vCPU skews it, and with it the shaper rates (min of 3 runs mitigates) |
 | ACPI power button ignored | `kernel/src/arch/x86_64/power.rs` | "Shutdown" times out, Proxmox kills the VM (store survives, but slow and no PPPoE PADT) |
 | Ports named in PCI order, at most 4 | docs/config-v2.md (`ports`), docs/dynamic-ports.md | without `[port.<name>] mac` pins (step 6, done) adding a NIC can swap WAN and LAN, and a 5th passthrough NIC (`hostpci4`, scanned first) becomes `wan0`; a 5th NIC is logged unused |
+| Secure Boot: `leatos-efi` is unsigned | `efi/`, docs/uefi-and-pie.md §6 | with pre-enrolled keys (`efidisk0 … pre-enrolled-keys=1`, which the GUI ticks by default) OVMF refuses the loader; untick "Pre-Enroll keys" (untested: our OVMF has no Secure Boot) |
 | Console on the screen: US layout only | `kernel/src/drivers/screen.rs`, `arch/x86_64/kbd.rs` | noVNC (`vga: std`) shows the console (182x50) and types into the CLI through the PS/2 keyboard (2026-11-28); other layouts type US keys |
 
 ### 1.1 Proxmox's device layout in QEMU (`QEMU_PROXMOX=1`, 2026-11-28)
@@ -52,7 +56,8 @@ HEAD (2026-11-28): the `get_pci_addr_map` in `src/PVE/QemuServer/PCI.pm`,
 - `ICH9-LPC.disable_s3=1` / `disable_s4=1`, as Proxmox sets for machines ≥ 9.2.
 - **Not reproduced:** Proxmox's own QEMU build (the `q35+pveN` machine types, its patches),
   KVM, the `-global` lines from `Cfg2Cmd.pm` and the exact boot-order code (both unread),
-  OVMF.
+  Proxmox's OVMF build and its `efidisk0` (enrolled keys, Secure Boot). OVMF itself is covered
+  since M18 (Homebrew QEMU's `edk2-x86_64-code.fd`, no Secure Boot).
 
 Results with it (2026-11-28, TCG):
 
@@ -62,6 +67,9 @@ Results with it (2026-11-28, TCG):
 - `QEMU_PROXMOX=1 scripts/install-test.sh` passes for `virtio0` and `sata0` (06:07.0/0): the
   ISO on `ide2`, installed, the disk boots by `bootindex`.
 - `QEMU_PROXMOX=1 LEATOS_ARCH=x86_64 scripts/lab-test.sh` passes.
+- With OVMF (2026-11-30, M18): `QEMU_PROXMOX=1 LEATOS_BOOT=uefi scripts/smoke-test.sh` passes
+  (the NIC behind the bridges, the store on `sata0`), and the GOP framebuffer carries the
+  screen console.
 
 ## 2. Performance and latency rules for any VM
 
@@ -104,9 +112,13 @@ onboot: 1
 startup: order=1,down=10
 ```
 
-- `q35` (ECAM), SeaBIOS (image is Limine BIOS only), VirtIO Block (the store), virtio NICs with
+- `q35` (ECAM), SeaBIOS or OVMF, VirtIO Block (the store), virtio NICs with
   the Proxmox firewall off (it adds a bridge + veth pair per NIC: more queues, host conntrack).
-- `net0` is `wan0` if PCI order follows the config: check the MACs in the boot log.
+- UEFI instead: `bios: ovmf` with `efidisk0: local-lvm:1,efitype=4m,pre-enrolled-keys=0`
+  ("Pre-Enroll keys" unticked: `leatos-efi` is unsigned, Secure Boot would refuse it), and an
+  image or ISO built with `--uefi` (it boots on both firmwares).
+- `net0` is `wan0` if PCI order follows the config: check the MACs in the boot log, or pin
+  the ports by MAC (`[port.<name>] mac`, step 6).
 - Image: `scripts/apu-image.sh --config … --cmdline "mgmt_pass=… idle_spin_us=…"`, then
   `qm importdisk <vmid> leatos-apu4.img local-lvm` and `qm set <vmid> --virtio0 …`.
 - Console: `qm terminal <vmid>` (or xterm.js in the GUI). With `vga: std` instead of
@@ -115,7 +127,8 @@ startup: order=1,down=10
 - PPPoE on VLAN 848: tagged in leatos through a non-VLAN-aware bridge, or `tag=848` on `net0`.
 - Passthrough instead of `net0`: `hostpci0: 0000:xx:00.0,pcie=1` (IOMMU on, i210/i211 only).
 - Live migration (virtio only): use a common CPU type instead of `host`.
-- To check on first boot: where SeaBIOS placed 64-bit BARs (above 4 GiB?), port order.
+- To check on first boot: where SeaBIOS / OVMF placed 64-bit BARs (above 4 GiB?), port
+  order, and whether Proxmox's OVMF default turns Secure Boot on.
 
 ## 4. Steps
 
@@ -163,9 +176,11 @@ startup: order=1,down=10
    1c.x, so a 5th passthrough NIC becomes `wan0` and the others shift. `net0`–`net4` (virtio,
    0x12–0x16 on `pci.0`) keep their order.
 7. **VM image and docs** (small): install from the ISO (docs/install.md, M16 step 2, done in
-   QEMU: `apu-image.sh --iso`, CD + `virtio0`, no host shell), or `apu-image.sh --target vm`,
-   raw or qcow2 with a VM command line; optional `scripts/proxmox-create.sh` that only prints
-   the `qm` commands. This file becomes the setup guide.
+   QEMU: `apu-image.sh --iso`, CD + `virtio0` or `sata0`, no host shell; `--iso --uefi` boots
+   on OVMF too, M18), or `apu-image.sh --target vm`, raw or qcow2 with a VM command line;
+   optional `scripts/proxmox-create.sh` that only prints the `qm` commands. This file becomes
+   the setup guide, including the Secure Boot setting (`pre-enrolled-keys=0`). Signing
+   `leatos-efi` (shim or own keys) only if a real need shows up.
 
 ### Tier 3: comfort and performance
 
@@ -173,8 +188,9 @@ startup: order=1,down=10
    output-only log mirror, small) ✅ in QEMU (2026-11-28): `drivers::screen` +
    `crates/text-screen`. The Multiboot2 header asks for a framebuffer (optional, 32 bpp, the
    display's preferred mode: 1280x800 in QEMU), drawn with 7x16 Noto Sans Mono glyphs =
-   182x50 characters; VGA text 80x25 when the loader left text mode (PVH). On only with a PCI
-   display controller (class 03), `screen=0` off; kexec passes the framebuffer on.
+   182x50 characters (under OVMF: the GOP framebuffer, M18); VGA text 80x25 when the loader
+   left text mode (PVH). On only with a PCI display controller (class 03), `screen=0` off;
+   kexec passes the framebuffer on.
    `QEMU_EXTRA="-device VGA,bus=pcie.0,addr=0x1 -display cocoa"` with `QEMU_PROXMOX=1` and a
    disk image shows it. Cost under TCG: ~120 ms of boot, ~11 ms per scrolled line (a redraw of
    the changed cells); KVM writes video memory at memory speed. Input: the PS/2 keyboard
@@ -200,5 +216,7 @@ host.
 
 - An x86_64 Linux host for the KVM measurements (needed by step 2).
 - The Proxmox host's NICs (virtio or passthrough) and IOMMU.
+- Does Proxmox's default OVMF VM (pre-enrolled keys) boot with Secure Boot on? To check on a
+  real host; until then the guide says `pre-enrolled-keys=0`.
 - Is leatos on Proxmox ever the main router? The router's uptime becomes the host's (Proxmox
   updates, reboots); until then the apu4 stays it.
