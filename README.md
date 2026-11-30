@@ -43,6 +43,10 @@ author's home router (PC Engines apu4, PPPoE over VLAN). Expect breaking changes
   the serial console or on the screen and keyboard (framebuffer console, PS/2
   keyboard: a Proxmox noVNC console works), config in TOML with trial changes
   that revert unless confirmed, kernel upgrades over HTTP with rollback
+- **Boot:** BIOS (Limine, Multiboot2) and UEFI (leatos's own loader, `leatos-efi`) on x86_64
+  and aarch64; the kernel is position independent and relocates itself wherever a loader puts
+  it ([docs/uefi-and-pie.md](docs/uefi-and-pie.md)); in-RAM kernel upgrades on both
+  architectures; an installer ISO that boots on BIOS and UEFI, as a CD or a USB stick
 - **Hardening:** silent to scans from the WAN (no RST, no port unreachable),
   DNS-rebinding and cross-site request refusals and per-source login backoff
   on the web interface, a security audit
@@ -50,9 +54,10 @@ author's home router (PC Engines apu4, PPPoE over VLAN). Expect breaking changes
 
 IPv6 (M7) and WireGuard (M12) run on the author's apu4. In progress
 ([docs/roadmap.md](docs/roadmap.md)): an installer ISO (M16; done in QEMU,
-the apu4 mSATA step is left). Planned: leatos as a KVM / Proxmox VE guest
-(M13; Proxmox's device layout, disks, ports by MAC and the screen console
-already work in QEMU, no real Proxmox host yet).
+the apu4 mSATA step is left); UEFI boot and a position-independent kernel (M18; steps 1–6
+done in QEMU under OVMF and AAVMF, the first real aarch64 board is not chosen yet). Planned:
+leatos as a KVM / Proxmox VE guest (M13; Proxmox's device layout, disks, ports by MAC, the
+screen console and `bios: ovmf` already work in QEMU, no real Proxmox host yet).
 
 ## Platforms
 
@@ -62,6 +67,8 @@ already work in QEMU, no real Proxmox host yet).
 | QEMU x86_64 q35 | `cargo krun-x86` |
 | PC Engines apu4 (4× Intel i211) | `scripts/apu-image.sh` → SD card image (Limine + Multiboot2) |
 | A Proxmox VE q35 VM's layout (emulated) | `QEMU_PROXMOX=1` with `QEMU_DISK=` an image, or `QEMU_CDROM=` the installer ISO (`scripts/apu-image.sh --iso`) |
+| QEMU x86_64 q35 with UEFI (OVMF) | `scripts/apu-image.sh --uefi` (boots on BIOS and UEFI), then `QEMU_FIRMWARE=uefi QEMU_DISK=` the image; installer ISO: `--iso --uefi` |
+| QEMU aarch64 `virt` with UEFI (AAVMF) | `scripts/apu-image.sh --arch aarch64`, then `LEATOS_ARCH=aarch64 QEMU_FIRMWARE=uefi QEMU_DISK=` the image |
 
 ## Building
 
@@ -71,6 +78,7 @@ Needs Rust (edition 2024) and QEMU. Use the cargo aliases, never `build.target`:
 cargo kbuild            # aarch64 kernel → target/aarch64-unknown-none/debug/leatos
 cargo krun              # boot it in QEMU (Ctrl-A X quits)
 cargo kbuild-x86        # x86_64 kernel
+cargo kbuild-efi        # the UEFI loader, BOOTX64.EFI (kbuild-efi-a64: BOOTAA64.EFI)
 cargo test              # host tests for the sans-IO protocol crates
 scripts/smoke-test.sh   # boot, faults, panic, watchdogs in QEMU
 scripts/lab-test.sh     # client VM + router + ISP VM: DHCP, DNS, NAT, firewall, …
@@ -80,6 +88,7 @@ scripts/lab-test.sh     # client VM + router + ISP VM: DHCP, DNS, NAT, firewall,
 
 - `kernel/`: the unikernel (`arch/` holds all CPU-specific code; `unsafe` is
   denied except in modules that opt in with a reason)
+- `efi/`: `leatos-efi`, the UEFI loader (x86_64 and aarch64)
 - `crates/`: `no_std`, sans-IO protocol and logic crates (DHCP, DNS, PPPoE,
   forwarding, CAKE and other qdiscs, config, store, …), `forbid(unsafe_code)`
 - `tools/leatstore`: host tool for store images
