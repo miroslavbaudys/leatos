@@ -249,8 +249,9 @@ driver) opens by `store_id=`; `LEATOS_BOOT=uefi scripts/lab-test.sh` (the defaul
 checks; the modes that seed a store are refused: the image's own store would win);
 `QEMU_PROXMOX=1` + `LEATOS_BOOT=uefi` smoke (Proxmox's q35 layout with `bios: ovmf`: the NIC
 behind its bridges, the store on `sata0`); the GOP framebuffer with `-device VGA` (1280x800,
-handed over as tag 8, the kernel's screen console 182x50 on it; the pixels were not looked at:
-QEMU's monitor is not reachable from the test sandbox, docs/proxmox.md §8 does it by hand). Not
+handed over as tag 8, the kernel's screen console 182x50 on it; checked by eye on 2026-11-30 in a
+QEMU window, `-device VGA -display cocoa`: the boot log and the CLI, typed into from the PS/2
+keyboard, render correctly, colours included). Not
 run under OVMF: persist- and store-test (they boot the ELF directly; the persistent-upgrade
 loader and `kexec` are covered by the UEFI upgrade test and the store by the boot disk).
 
