@@ -109,9 +109,10 @@ pub struct Zone {
     subnets: Vec<(Ipv4Addr, u8)>,
     /// Exact names outside the local domains, answered to some networks.
     overrides: BTreeMap<String, Vec<Record>>,
-    /// The router's IPv6 addresses: (domain, address) for `router.<domain>`
-    /// AAAA and its `ip6.arpa` PTR.
-    routers6: Vec<(String, Ipv6Addr)>,
+    /// The router's IPv6 addresses: (domain, address, the networks its
+    /// AAAA is answered to) for `router.<domain>` AAAA and its `ip6.arpa`
+    /// PTR.
+    routers6: Vec<(String, Ipv6Addr, View)>,
     /// The networks' IPv6 /64s: their `ip6.arpa` names are local.
     subnets6: Vec<Ipv6Addr>,
 }
@@ -215,11 +216,33 @@ impl Zone {
     /// `ip6.arpa` names local.
     pub fn add_router6(&mut self, domain: &str, addr: Ipv6Addr) {
         let name = normalize(domain);
-        if !self.routers6.iter().any(|(d, a)| *d == name && *a == addr) {
-            self.routers6.push((name, addr));
+        if !self.routers6.iter().any(|(d, a, _)| *d == name && *a == addr) {
+            self.routers6.push((name, addr, View::ALL));
         }
         if !self.subnets6.iter().any(|&s| prefix64(s) == prefix64(addr)) {
             self.subnets6.push(addr);
+        }
+    }
+
+    /// For `view` (one that asks from a link of its own: the WireGuard
+    /// tunnel), `router.<domain>` in every local domain is `ip`, and its
+    /// AAAA `ip6` (none without): the router's address on that link. Its
+    /// addresses on other links do not answer there (each link's stack
+    /// answers only its own, docs/wireguard.md §7). Call after the domains
+    /// and [`Self::add_router6`].
+    pub fn set_router_for(&mut self, view: View, ip: Ipv4Addr, ip6: Option<Ipv6Addr>) {
+        let names: Vec<String> = self.domains.iter().map(|d| d.name.clone()).collect();
+        for d in &names {
+            self.add_in(d, "router", ip, Source::Static, view);
+        }
+        for r in &mut self.routers6 {
+            r.2 = View(r.2.0 & !view.0);
+        }
+        if let Some(a) = ip6 {
+            for d in names {
+                self.routers6.push((d, a, view));
+            }
+            self.add_subnet6(a);
         }
     }
 
@@ -387,8 +410,8 @@ impl Zone {
             let mut names: Vec<String> = self
                 .routers6
                 .iter()
-                .filter(|(_, a)| *a == ip6)
-                .map(|(d, _)| format!("router.{d}"))
+                .filter(|(_, a, _)| *a == ip6)
+                .map(|(d, _, _)| format!("router.{d}"))
                 .collect();
             let mut anywhere = false;
             for d in &self.domains {
@@ -442,7 +465,12 @@ impl Zone {
         }
         let host = &name[..name.len() - d.name.len() - 1];
         if host == "router" && qtype == TYPE_AAAA {
-            let v6: Vec<Ipv6Addr> = self.routers6.iter().filter(|(dn, _)| *dn == d.name).map(|&(_, a)| a).collect();
+            let v6: Vec<Ipv6Addr> = self
+                .routers6
+                .iter()
+                .filter(|(dn, _, seen)| *dn == d.name && seen.overlaps(view))
+                .map(|&(_, a, _)| a)
+                .collect();
             if !v6.is_empty() {
                 return (Lookup::Aaaa(v6), None);
             }
@@ -758,5 +786,40 @@ mod tests {
         // A host without IPv6 addresses: no data, as before.
         z.add_in("lan", "printer", Ipv4Addr::new(192, 168, 1, 60), Source::Static, View::ALL);
         assert!(matches!(z.lookup("printer.lan", TYPE_AAAA, lan), Lookup::NoData));
+    }
+    #[test]
+    fn router_of_the_tunnel_view() {
+        // Two domains with the router's LAN addresses, then the tunnel's
+        // view gets its own address for `router.<domain>` in each.
+        let mut z = zone();
+        z.add_domain("iot.lan", Ipv4Addr::new(192, 168, 2, 1));
+        let ula: Ipv6Addr = "fd00:1::1".parse().unwrap();
+        z.add_router6("lan", ula);
+        let (lan, wg) = (View::network(0), View::network(View::MAX_NETWORKS - 1));
+        let tun = Ipv4Addr::new(10, 99, 0, 1);
+        let tun6: Ipv6Addr = "fd99::1".parse().unwrap();
+        let lan_ip = Ipv4Addr::new(192, 168, 1, 1);
+        // Without an IPv6 tunnel address: no AAAA (the LAN's ULA would not
+        // answer through the tunnel).
+        let mut v4 = zone();
+        v4.add_router6("lan", ula);
+        v4.set_router_for(wg, tun, None);
+        assert_eq!(a_of(&v4, "router.lan", wg), Some(tun));
+        assert!(matches!(v4.lookup("router.lan", TYPE_AAAA, wg), Lookup::NoData));
+        assert!(matches!(v4.lookup("router.lan", TYPE_AAAA, lan), Lookup::Aaaa(v) if v == [ula]));
+        z.set_router_for(wg, tun, Some(tun6));
+        assert_eq!(a_of(&z, "router.lan", wg), Some(tun));
+        assert_eq!(a_of(&z, "router.iot.lan", wg), Some(tun));
+        assert!(matches!(z.lookup("router.lan", TYPE_AAAA, wg), Lookup::Aaaa(v) if v == [tun6]));
+        // The networks keep theirs; everything (ALL) sees the LAN's.
+        assert_eq!(a_of(&z, "router.lan", lan), Some(lan_ip));
+        assert_eq!(a_of(&z, "router.iot.lan", lan), Some(Ipv4Addr::new(192, 168, 2, 1)));
+        assert_eq!(a_of(&z, "router.lan", ALL), Some(lan_ip));
+        assert!(matches!(z.lookup("router.lan", TYPE_AAAA, lan), Lookup::Aaaa(v) if v == [ula]));
+        // Reverse: the tunnel address is the router's for the tunnel.
+        z.add_subnet((tun, 24));
+        assert!(matches!(z.lookup("1.0.99.10.in-addr.arpa", TYPE_PTR, wg), Lookup::Ptr(v) if v.contains(&String::from("router.lan"))));
+        // Other hosts are untouched.
+        assert_eq!(a_of(&z, "nas.lan", wg), Some(Ipv4Addr::new(192, 168, 1, 10)));
     }
 }

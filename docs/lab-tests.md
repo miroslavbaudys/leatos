@@ -147,7 +147,10 @@ number: the connection ends, the check fails). No shaping phase, ECN or queue ch
   the ISP reaches the client through it (ping and TCP: forwarding both ways, the shard hints, MSS
   clamped to the tunnel MTU), the peer resolves `labclient.home.arpa` through the tunnel (DNS on
   the router's tunnel address, the tunnel's view) and the LAN resolves the peer's name
-  `isp.home.arpa`, `/api/status` `wg` has the session with traffic both ways.
+  `isp.home.arpa`, the peer resolves `router.home.arpa` to 10.99.0.1 and loads the page there
+  while the LAN keeps 192.168.1.1 (control: the build before `Zone::set_router_for`, the peer
+  gets 192.168.1.1 and the check fails), `/api/status` `wg` has the session with traffic both
+  ways.
 - Negative controls, each failing the checks it breaks: `LAB_WG_KEY=wrong` (the router expects
   another key: no session), `LAB_WG_ALLOWED=0` (the peer's address outside its `allowed_ips`: the
   router drops the inner packets, `wg.src` counts), `LAB_WG_ZONE=closed` (zone without

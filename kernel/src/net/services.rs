@@ -64,11 +64,14 @@ struct Net {
 
 /// DNS for WireGuard's peers (docs/wireguard.md §7): UDP :53 on the
 /// tunnel's link, answered with the tunnel's view (`config::WG_VIEW`); the
-/// peers' names (`<peer>.<dns.domain>`: its /32 in the tunnel subnet).
+/// peers' names (`<peer>.<dns.domain>`: its /32 in the tunnel subnet), and
+/// `router.<domain>` = the tunnel addresses (`addr`, `addr6`): the only
+/// ones the tunnel's link answers on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TunnelDns {
     host: usize,
     addr: Ipv4Addr,
+    addr6: Option<Ipv6Addr>,
     prefix: u8,
     domain: alloc::string::String,
     names: Vec<(alloc::string::String, Ipv4Addr)>,
@@ -93,6 +96,7 @@ fn tunnel_dns(hosts: usize) -> Option<TunnelDns> {
     Some(TunnelDns {
         host: hosts.checked_sub(1)?,
         addr: w.addr,
+        addr6: w.addr6.map(|(a, _)| a),
         prefix: w.prefix,
         domain: config::get().dns.domain.clone(),
         names,
@@ -407,6 +411,9 @@ fn build_zone<'a>(
         for (name, ip) in &t.names {
             zone.add_in(&t.domain, name, *ip, Source::Static, seen_by(names, *ip));
         }
+        // The peers' `router.<domain>`: the tunnel address, not the LAN's
+        // (the tunnel's link does not answer on that).
+        zone.set_router_for(TUNNEL_VIEW, t.addr, t.addr6);
     }
     for n in nets {
         for s in &n.statics {

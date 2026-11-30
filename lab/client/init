@@ -1959,6 +1959,26 @@ if [ -n "$wgm" ]; then
     *10.99.0.2*) pass "wg: the peer's name isp.home.arpa resolves to 10.99.0.2" ;;
     *) fail "wg: the peer's name does not resolve ($r)" ;;
   esac
+  # The router's name for a peer is its tunnel address: the tunnel's link
+  # answers only on 10.99.0.1, not on 192.168.1.1 (found on the apu4). The
+  # first IPv4 after "Name:" (the server's own address comes first, the
+  # AAAA answers after). Then the
+  # page on that address. The LAN keeps 192.168.1.1. Control: the build
+  # before set_router_for (the peer gets 192.168.1.1, its fetch fails).
+  ans() { echo "$1" | $bb awk '{ for (i = 1; i <= NF; i++) { if ($i == "Name:") n = 1;
+    else if (n && $i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) { print $i; exit } } }'; }
+  r=$(wgw dns=router.home.arpa); ra=$(ans "$r")
+  pg=$([ -n "$ra" ] && wgw "fetch=$ra/api/info")
+  case "$ra:$pg" in
+    10.99.0.1:*'"auth":'*) pass "wg: a peer resolves router.home.arpa to 10.99.0.1 and loads the page there" ;;
+    *) fail "wg: router.home.arpa for a peer is '${ra:-none}' (want 10.99.0.1 with the page; $r; $pg)" ;;
+  esac
+  ra=$(ans "$($bb nslookup router.home.arpa 192.168.1.1 2>&1 | $bb tr '\n' ' ')")
+  if [ "$ra" = 192.168.1.1 ]; then
+    pass "wg: the LAN still resolves router.home.arpa to 192.168.1.1"
+  else
+    fail "wg: router.home.arpa on the LAN is '${ra:-none}' (want 192.168.1.1)"
+  fi
   st=$(wgst)
   rx=$(echo "$st" | $bb sed -n 's/.*"rx_bytes":\([0-9]*\).*/\1/p' | $bb head -1)
   tx=$(echo "$st" | $bb sed -n 's/.*"tx_bytes":\([0-9]*\).*/\1/p' | $bb head -1)

@@ -2,7 +2,9 @@
 
 Status (2026-11-29): done (M12), in QEMU and on the apu4 (§10 "On the apu4"). The lab's replay and
 CAKE-in-the-tunnel checks with their controls: docs/lab-tests.md `LAB_WG=1`. Later: AAAA names and
-DNS over TCP for peers, site-to-site routes, an IPv6 outer header, 192.168.1.1 for peers.
+DNS over TCP for peers, site-to-site routes, an IPv6 outer header. 192.168.1.1 stays silent for
+peers by design (each link answers only its own address); `router.<domain>` gives them 10.99.0.1
+(2026-11-30, §7).
 Step 1: `crates/proto-wg` (tests against boringtun, fuzz target `wg`); `wg_bench` on the apu4:
 32.5 µs per 1420 B packet, 2.3 ms per responder handshake, go for the 90/18 line (§8). Step 2:
 `[wireguard]` in `crates/config` (docs/config-v2.md). Step 3: a link without a port (§2). Step 4:
@@ -317,16 +319,19 @@ As built (2026-11-29, step 2; the reference is docs/config-v2.md `[wireguard]`):
   with `views = "firewall"` peers see the names of the networks the `vpn`
   zone may reach.
 
-As built (step 5a, 2026-11-29): CLI `status` has a `wg0` line and one per peer (endpoint,
-handshake age, bytes; `wg::status_lines`). DNS: the tunnel is a viewer and owner in
-`Config::name_visibility` (bit `WG_VIEW` = 16, after the 16 networks' bits; zone
-`wireguard.zone`, subnet `wireguard.address`), `[[dns.host]] networks = ["wireguard"]` names it (a
-network called that wins); the services bind UDP :53 on the tunnel's link and answer as that
-view, from the router's tunnel address; a peer's name is `<peer>.<dns.domain>` = its /32 in the
-tunnel subnet (A and reverse; no AAAA yet: the clients' AAAA refresh clears the zone's IPv6
-hosts). No DNS over TCP on the tunnel yet. Lab: `LAB_WG=1` resolves `labclient.home.arpa`
-through the tunnel and `isp.home.arpa` from the LAN; `cli-test.sh` adds a peer, saves (key made,
-the private key never shown, masked in `config diff`) and reads `status`.
+As built (step 5a, 2026-11-29): CLI `status` has a `wg0` line and one per peer (endpoint, handshake
+age, bytes; `wg::status_lines`). DNS: the tunnel is a viewer and owner in `Config::name_visibility`
+(bit `WG_VIEW` = 16, after the 16 networks' bits; zone `wireguard.zone`, subnet
+`wireguard.address`), `[[dns.host]] networks = ["wireguard"]` names it (a network called that wins);
+the services bind UDP :53 on the tunnel's link and answer as that view, from the router's tunnel
+address; a peer's name is `<peer>.<dns.domain>` = its /32 in the tunnel subnet (A and reverse; no
+AAAA yet: the clients' AAAA refresh clears the zone's IPv6 hosts). For the tunnel's view
+`router.<domain>` (every local domain) is the tunnel address, AAAA `wireguard.address6` or none
+(`Zone::set_router_for`, 2026-11-30): the tunnel's link answers only on its own addresses, not the
+LAN's. No DNS over TCP on the tunnel yet. Lab: `LAB_WG=1` resolves `labclient.home.arpa` through the
+tunnel and `isp.home.arpa` from the LAN, `router.home.arpa` to 10.99.0.1 for the peer (its page
+loads there) and 192.168.1.1 for the LAN; `cli-test.sh` adds a peer, saves (key made, the private
+key never shown, masked in `config diff`) and reads `status`.
 
 As built (step 5b, 2026-11-29): the web page's WireGuard section (`mgmt.html`): server settings
 (on/off, port, tunnel address and IPv6, zone, MTU, "new router key at the next save" = an empty
@@ -472,7 +477,8 @@ WireGuard app, config from the page), not a phone.
 - Found: the web interface did not listen on the tunnel's link (the SYN got a RST); fixed in
   f097ac2 (+ a `LAB_WG` check whose control fails the same way). The page works on 10.99.0.1;
   192.168.1.1 and `router.home.arpa` do not answer peers (the tunnel's stack answers only its own
-  address; the name points at the LAN address).
+  address; the name pointed at the LAN address). The name gives peers 10.99.0.1 since 2026-11-30
+  (§7); 192.168.1.1 stays silent by design.
 - Full tunnel (AllowedIPs 0.0.0.0/0, `networkQuality` on `utun10`, the tunnel counters +22 MB /
   +24 MB during it, so valid): down 6.2, up 15.8 Mbit/s: both directions leave home on its
   18 Mbit/s uplink (§3). Responsiveness "Low" (1.9 s), but only on the loaded connections
