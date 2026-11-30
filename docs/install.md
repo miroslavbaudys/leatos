@@ -222,9 +222,11 @@ gets an mSATA install.
 
 ## 6. Open questions
 
-- UEFI: Proxmox `bios: ovmf` and newer boards. Limine can put a UEFI loader on the same ISO,
-  but leatos has no UEFI entry (Multiboot2 from Limine UEFI hands over in 64-bit mode with a
-  UEFI memory map): separate step.
+- UEFI: Proxmox `bios: ovmf` and newer boards. **Done** (2026-11-30, docs/uefi-and-pie.md §3.1):
+  `apu-image.sh --iso --uefi` adds a FAT image (`boot/efi.img`: `leatos-efi`, the kernel,
+  `install=1`, the install image as `\boot\module`) as the ISO's El Torito EFI entry and as a
+  partition (USB sticks); the image it installs carries `leatos-efi` too, so the target boots
+  on BIOS and UEFI. `LEATOS_BOOT=uefi scripts/install-test.sh` runs every case under OVMF.
 - Does SeaBIOS on the apu4 boot a hybrid ISO from USB as well as a plain MBR image? **Yes**
   (2026-11-28): with the stick in, SeaBIOS boots it first, Limine shows "leatos installer".
 

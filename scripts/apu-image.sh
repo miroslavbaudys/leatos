@@ -39,6 +39,10 @@
 #                                              # module it writes to the chosen disk.
 #                                              # --install-args: more installer boot arguments
 #                                              # (install_target=00:04.0, install_keep=0)
+#                                              # With --uefi the ISO boots on UEFI too (a FAT
+#                                              # image boot/efi.img: El Torito EFI for a CD,
+#                                              # a partition for a USB stick) and the image it
+#                                              # installs carries leatos-efi
 #
 # Test the image in QEMU exactly as SeaBIOS boots it on the apu4:
 #   QEMU_DISK=target/apu4/leatos-apu4.img QEMU_NET=user QEMU_NIC=igb scripts/qemu-run.sh
@@ -118,7 +122,6 @@ args=(build -p leatos-kernel --target "$ARCH-unknown-none" --quiet)
 cargo "${args[@]}"
 KERNEL="target/$ARCH-unknown-none/$PROFILE/leatos"
 if [[ "$UEFI" == 1 ]]; then
-  [[ "$ISO" == 1 ]] && { echo "--uefi with --iso: not yet (docs/uefi-and-pie.md step 6)" >&2; exit 2; }
   efi_args=(build -p leatos-efi --target "$EFI_TARGET" --quiet)
   [[ "$PROFILE" == release ]] && efi_args+=(--release)
   cargo "${efi_args[@]}"
@@ -219,12 +222,30 @@ serial_baudrate: 115200
     module_path: boot():/boot/install.lin
     cmdline: install=1${INSTALL_ARGS:+ $INSTALL_ARGS}
 EOF
+  efi_boot=()
+  if [[ "$UEFI" == 1 ]]; then
+    # UEFI firmware reads FAT, not ISO 9660: leatos-efi, the kernel, its
+    # command line and the install image (\boot\module) in a FAT image,
+    # which xorriso makes the El Torito EFI entry (CD) and a partition
+    # (USB stick), as Limine's own hybrid ISOs do.
+    printf '%s\n' "install=1${INSTALL_ARGS:+ $INSTALL_ARGS}" >"$WORK/install-cmdline"
+    need=$(( ( $(wc -c <"$WORK/leatos") + $(wc -c <"$ROOT/boot/install.lin") + $(wc -c <"$EFI") ) / 1048576 + 8 ))
+    dd if=/dev/zero of="$ROOT/boot/efi.img" bs=1048576 count="$need" 2>/dev/null
+    mformat -i "$ROOT/boot/efi.img" -v LEATOS_EFI ::
+    mmd -i "$ROOT/boot/efi.img" ::/EFI ::/EFI/BOOT ::/boot
+    mcopy -i "$ROOT/boot/efi.img" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
+    mcopy -i "$ROOT/boot/efi.img" "$WORK/leatos" ::/boot/leatos
+    mcopy -i "$ROOT/boot/efi.img" "$ROOT/boot/install.lin" ::/boot/module
+    mcopy -i "$ROOT/boot/efi.img" "$WORK/install-cmdline" ::/boot/cmdline
+    efi_boot=(--efi-boot boot/efi.img -efi-boot-part --efi-boot-image)
+  fi
   xorriso -as mkisofs -quiet -R -J -V LEATOS_INSTALL \
     -b boot/limine/limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table \
+    ${efi_boot[@]+"${efi_boot[@]}"} \
     --protective-msdos-label -partition_offset 16 "$ROOT" -o "$WORK/install.iso" >&2 || { echo "xorriso failed" >&2; exit 1; }
   out="$(limine bios-install "$WORK/install.iso" 2>&1)" || { echo "$out" >&2; exit 1; }
   mv "$WORK/install.iso" "$OUT"
-  echo "installer: $OUT ($(($(wc -c <"$OUT") >> 20)) MiB; installs a $IMG_MIB MiB image, store $STORE_ID${CONFIG:+ with $CONFIG}, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}${INSTALL_ARGS:+; installer args \"$INSTALL_ARGS\"})"
+  echo "installer: $OUT ($(($(wc -c <"$OUT") >> 20)) MiB; installs a $IMG_MIB MiB image, store $STORE_ID${CONFIG:+ with $CONFIG}, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}${INSTALL_ARGS:+; installer args \"$INSTALL_ARGS\"}$([[ "$UEFI" == 1 ]] && printf '; BIOS + UEFI'))"
   exit 0
 fi
 mv "$IMG" "$OUT"

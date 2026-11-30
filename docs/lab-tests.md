@@ -416,6 +416,9 @@ direction moved under 1 Mbit/s.
   `install_keep=0`, the ISO as a disk offers no disk. Negative controls: an unlisted address,
   an unconfirmed trial, a flipped module byte: nothing written, target hash unchanged
   (docs/install.md §4).
+  `LEATOS_BOOT=uefi`: every case under OVMF (ISO built with `--uefi`; the installer and the
+  installed disk must come up through `leatos-efi`; `stick` boots the ISO through its EFI
+  partition). The `corrupt` control flips every copy of the install image.
 - `scripts/persist-test.sh` (also `QEMU_STORE_BUS=sd`): persistent upgrades, confirm, rollbacks
   (panic, hang, no confirm, revert, kill), `image=golden`, corrupt record. Negative control
   `PERSIST_TEST_CONTROL=no-confirm`.

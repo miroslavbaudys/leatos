@@ -2,8 +2,8 @@
 
 Status (2026-11-30): steps 1 (x86_64 kernel position independent), 2 (`kexec` loads it
 elsewhere: `kexec_base=`), 3 (aarch64 position independent, arm64 Image header), 4
-(`leatos-efi` on x86_64, OVMF) and 5 (`leatos-efi` on aarch64, AAVMF; aarch64 `kexec`) done in
-QEMU; step 6 (installer ISO with EFI boot) and 7 (a board) planned. Roadmap M18.
+(`leatos-efi` on x86_64, OVMF), 5 (`leatos-efi` on aarch64, AAVMF; aarch64 `kexec`) and 6
+(installer ISO with EFI boot) done in QEMU; step 7 (a board) planned. Roadmap M18.
 
 leatos is linked and loaded at one fixed physical address: x86_64 at 1 MiB
 (`kernel/linker-x86_64.ld`, `relocation-model=static` in `.cargo/config.toml`), aarch64 at
@@ -265,7 +265,16 @@ The persistent upgrade keeps working unchanged: `leatos-efi` starts the boot par
 - `scripts/apu-image.sh --uefi` (done): Limine BIOS and `leatos-efi` (`\EFI\BOOT\BOOTX64.EFI`,
   `\boot\cmdline`) on the same partition, MBR type 0x0c kept (OVMF boots it), so one image
   boots either way.
-- The installer ISO gets an El Torito EFI boot image (xorriso `-e`) next to Limine's BIOS one.
+- The installer ISO (done, step 6): `apu-image.sh --iso --uefi` builds a FAT image
+  `boot/efi.img` (OVMF reads FAT, not ISO 9660) with `\EFI\BOOT\BOOTX64.EFI`, the kernel,
+  `\boot\cmdline` = `install=1 …` and the install image as `\boot\module`, registered by
+  xorriso as the El Torito EFI entry and as a partition (`--efi-boot boot/efi.img
+  -efi-boot-part --efi-boot-image`, Limine's recipe), next to Limine's BIOS entry; the kernel and
+  the install image are on the ISO twice (92 MiB). The image it installs is built with
+  `--uefi`. `LEATOS_BOOT=uefi scripts/install-test.sh`: every case under OVMF (the CD, the
+  installed disk through its own `leatos-efi`, the ISO as a USB stick through the EFI
+  partition); its `corrupt` control now flips every copy of the install image (headers on a
+  512-byte boundary; the kernels hold the magic as a constant).
 
 ### 3.2 aarch64 (step 5)
 

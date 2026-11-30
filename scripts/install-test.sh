@@ -4,6 +4,10 @@
 # as a CD (as Proxmox attaches it) with a target disk, answer its prompt
 # on the serial console, and check the target. x86_64 only (SeaBIOS +
 # Limine), TCG on Apple Silicon.
+#   LEATOS_BOOT=uefi: every machine boots through OVMF instead: the ISO built
+#   with --uefi (El Torito EFI, leatos-efi with the install image as its
+#   module), the installed disk through its own leatos-efi; the fresh case
+#   and the installed disk must come up through leatos-efi.
 #
 #   scripts/install-test.sh
 #   QEMU_STORE_BUS=sd scripts/install-test.sh    # the target is an SD card
@@ -31,6 +35,12 @@ cd "$(dirname "$0")/.."
 export LC_ALL=C
 
 T=180 # seconds for one installer run (TCG, debug kernel)
+ISO_ARGS=()
+if [[ "${LEATOS_BOOT:-kernel}" == uefi ]]; then
+  export QEMU_FIRMWARE=uefi
+  ISO_ARGS=(--uefi)
+  T=240 # OVMF first
+fi
 WORK="$(mktemp -d -t leatos-install.XXXXXX)"
 TGT="$WORK/target.img"
 LOG="$WORK/console.log"
@@ -89,7 +99,7 @@ printf 'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "%s"\n' 10.31.0.1/24 >"
 printf 'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "%s"\n' 10.32.0.1/24 >"$WORK/b.toml"
 printf 'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "%s"\n' 10.33.0.1/24 >"$WORK/c.toml"
 cargo build -p leatstore --release --quiet
-scripts/apu-image.sh --debug --iso --config "$WORK/a.toml" --out "$WORK/install.iso" 2>/dev/null
+scripts/apu-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --config "$WORK/a.toml" --out "$WORK/install.iso" 2>/dev/null
 IMG_SECTORS=$((80 << 11))
 TGT_SECTORS=$((128 << 11))
 
@@ -99,6 +109,9 @@ dd if=/dev/zero bs=1048576 count=128 2>/dev/null | tr '\000' '\377' >"$TGT"
 check "target prepared" "$((TGT_SECTORS * 512))" "$(wc -c <"$TGT" | tr -d ' ')"
 boot "$WORK/install.iso"
 wait_for "type the PCI address" "$T" || fail "installer prompt"
+if [[ "${LEATOS_BOOT:-kernel}" == uefi ]]; then
+  if has "leatos-efi: kernel"; then pass "installer came up through leatos-efi"; else fail "installer came up through leatos-efi"; fi
+fi
 # The target's PCI address, as the installer lists it.
 # (An ATAPI CD on the same controller is listed as "not used": skipped.)
 DF="$(tr -d '\r' <"$LOG" | grep -a ' MiB' | grep -av 'not offered' \
@@ -123,6 +136,9 @@ if [[ "${QEMU_STORE_BUS:-virtio}" != sd ]]; then
   QEMU_DISK=store QEMU_STORE="$WORK/boot.img" QEMU_ACCEL=tcg scripts/qemu-run.sh </dev/null >"$LOG" 2>&1 &
   QPID=$!
   if wait_for "store config" "$T"; then pass "installed disk boots"; else fail "installed disk boots"; fi
+  if [[ "${LEATOS_BOOT:-kernel}" == uefi ]]; then
+    if has "leatos-efi: kernel"; then pass "  ... through its own leatos-efi"; else fail "  ... through its own leatos-efi"; fi
+  fi
   sleep 2
   if has "10.31.0.1"; then pass "installed disk uses the image's config"; else fail "installed disk uses the image's config"; fi
   if has "(store_id=$("$LEATSTORE" id "$TGT"))"; then pass "  ... chosen by its store_id="; else fail "  ... chosen by its store_id="; fi
@@ -174,7 +190,7 @@ if has "unconfirmed trial.*nothing written"; then pass "refused"; else fail "ref
 check "target unchanged" "$before" "$(sum "$TGT")"
 
 echo "== unattended"
-scripts/apu-image.sh --debug --iso --config "$WORK/a.toml" \
+scripts/apu-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --config "$WORK/a.toml" \
   --install-args "install_target=$DF install_keep=0" --out "$WORK/unattended.iso" 2>/dev/null
 run "$WORK/unattended.iso" ""
 if has "install: target $DF (install_target=)"; then pass "no prompt"; else fail "no prompt"; fi
@@ -184,10 +200,16 @@ check "the image's config wins" "10.31.0.1/24" "$(cfg_ip)"
 
 echo "== corrupt (negative control)"
 cp "$WORK/install.iso" "$WORK/corrupt.iso"
-off="$(grep -obUa LEATINST "$WORK/corrupt.iso" | head -1 | cut -d: -f1)"
-at=$((off + 100000))
-byte="$(dd if="$WORK/corrupt.iso" bs=1 skip="$at" count=1 2>/dev/null | od -An -tu1 | tr -d ' ')"
-printf "$(printf '\\%03o' $(((byte ^ 1) & 255)))" | dd of="$WORK/corrupt.iso" bs=1 seek="$at" conv=notrunc 2>/dev/null
+# Every copy of the install image (a --uefi ISO has two: the ISO 9660 file
+# Limine loads and the one in the EFI FAT image leatos-efi loads). Only
+# headers that start a file (512-byte aligned): the kernels hold the magic
+# as a constant too.
+for off in $(grep -obUa LEATINST "$WORK/corrupt.iso" | cut -d: -f1); do
+  [[ $((off % 512)) == 0 ]] || continue
+  at=$((off + 100000))
+  byte="$(dd if="$WORK/corrupt.iso" bs=1 skip="$at" count=1 2>/dev/null | od -An -tu1 | tr -d ' ')"
+  printf "$(printf '\\%03o' $(((byte ^ 1) & 255)))" | dd of="$WORK/corrupt.iso" bs=1 seek="$at" conv=notrunc 2>/dev/null
+done
 before="$(sum "$TGT")"
 run "$WORK/corrupt.iso" ""
 if has "install image invalid (SHA-256 mismatch): nothing written"; then pass "refused"; else fail "refused"; fi
