@@ -294,6 +294,15 @@ pub fn seal(wg: &WgShared, p: &mut PacketBuf, now_ns: u64) -> bool {
     h[0] = 0x45;
     h[1] = tos;
     h[2..4].copy_from_slice(&total.to_be_bytes());
+    // DF clear, as Linux's WireGuard: a smaller MTU on the way fragments
+    // the outer datagram, so it needs its own identification (RFC 6864;
+    // with 0 for all, fragments of different packets would be joined).
+    let id = if crate::net::local::IP_IDS_ON.load(Relaxed) {
+        crate::net::local::IP_IDS.next(wan, ep, fwd::wire::PROTO_UDP)
+    } else {
+        0
+    };
+    h[4..6].copy_from_slice(&id.to_be_bytes());
     h[8] = 64;
     h[9] = fwd::wire::PROTO_UDP;
     h[12..16].copy_from_slice(&wan.octets());

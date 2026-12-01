@@ -1465,6 +1465,13 @@ pub fn v6_unreachable() -> bool {
     arg_u64(bootargs(), "v6_unreachable") != Some(0)
 }
 
+/// `ip_ids=0`: the router's own IPv4 datagrams that may be fragmented
+/// (UDP, TCP, echo, the WireGuard outer header) keep identification 0, as
+/// before 2026-12-01: the negative control of the lab check.
+pub fn ip_ids() -> bool {
+    arg_u64(bootargs(), "ip_ids") != Some(0)
+}
+
 /// `wan_antispoof=0`: WAN packets with a source in our own networks (or
 /// loopback) are not dropped: the negative control of the lab check.
 pub fn wan_antispoof() -> bool {

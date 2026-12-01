@@ -375,6 +375,12 @@ pub fn send(sh: &Shared, ifx: IfIndex, e: &Ends, ttl: u8, payload: &[u8]) -> boo
     send_frame(sh, ifx, pkt)
 }
 
+/// IPv4 identifications of the router's own datagrams (UDP, TCP, echo,
+/// the WireGuard outer header), keyed by `Datapath::new`.
+pub static IP_IDS: fwd::wire::IpIds = fwd::wire::IpIds::new();
+/// Off with boot argument `ip_ids=0` (the lab's negative control).
+pub static IP_IDS_ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
+
 /// Frames for the router nobody took (`other`).
 static OTHER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
@@ -407,6 +413,11 @@ pub fn other(sh: &Shared, ifx: IfIndex, frame: &[u8]) {
 /// datapath adds the session), else through `Datapath::send_local`.
 /// False when it was not queued (no next hop, queue full).
 pub fn send_frame(sh: &Shared, ifx: IfIndex, mut pkt: PacketBuf) -> bool {
+    // A datagram a smaller MTU further on may fragment needs an
+    // identification of its own (RFC 6864): UDP, TCP, echo replies.
+    if IP_IDS_ON.load(core::sync::atomic::Ordering::Relaxed) {
+        fwd::wire::stamp_ip_id(pkt.data_mut(), &IP_IDS);
+    }
     let Some(dp) = crate::net::stack::datapath() else { return false };
     let Some(link) = sh.links.get(ifx as usize) else { return false };
     let Some(port) = link.port() else {

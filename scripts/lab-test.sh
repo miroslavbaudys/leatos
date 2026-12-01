@@ -1490,6 +1490,21 @@ if [[ -z "$SWARM$UPLOAD$BIDIR" ]]; then
       else
         echo "  LAB FAIL: dns upstream ports: $distinct ports for $total queries"; router_fails=$((router_fails + 1))
       fi
+      # The router's own IPv4 identifications (RFC 6864): its upstream
+      # DNS queries (DF clear) carry distinct ones. Negative control
+      # LAB_ROUTER_ARGS=ip_ids=0 (all 0).
+      ids=$(tcpdump -nv -r "$PCAP_DIR/wan.pcap" "${pre}ip and udp dst port 53 and src portrange 60000-65535" 2>/dev/null \
+        | sed -n 's/.* id \([0-9]*\), offset 0, flags \[none\].*/\1/p' || true)
+      itotal=$(echo "$ids" | grep -c . || true)
+      idistinct=$(echo "$ids" | sort -u | grep -c . || true)
+      izero=$(echo "$ids" | grep -cx 0 || true)
+      if [[ "$itotal" -lt 10 ]]; then
+        echo "  LAB FAIL: ip identification: INVALID, $itotal IPv4 upstream queries without DF in the WAN capture"; router_fails=$((router_fails + 1))
+      elif [[ $((idistinct * 10)) -ge $((itotal * 9)) && "$izero" -le 1 ]]; then
+        echo "  LAB PASS: ip identification: $idistinct distinct for $itotal of the router's own datagrams ($izero zero)"
+      else
+        echo "  LAB FAIL: ip identification: $idistinct distinct for $itotal of the router's own datagrams ($izero zero)"; router_fails=$((router_fails + 1))
+      fi
       # Special-use names (proto_dns::special): the client's queries for
       # leakcheck.onion, the single label leakcheck and 172.31.250.1's
       # reverse name never reach the WAN. Valid only if the capture shows

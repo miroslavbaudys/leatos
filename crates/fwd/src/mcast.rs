@@ -55,6 +55,7 @@ fn igmp2(out: &mut [u8], src: Ipv4Addr, group: Ipv4Addr, kind: u8) -> Option<usi
     let dst = if kind == IGMP2_LEAVE { ALL_ROUTERS4 } else { group };
     f[ip] = 0x46;
     put16(f, ip + 2, (ihl + 8) as u16);
+    put16(f, ip + 6, 0x4000); // DF, as Linux: atomic (RFC 6864 §4.1)
     f[ip + 8] = 1; // TTL 1: link-local
     f[ip + 9] = PROTO_IGMP;
     put_ip(f, ip + 12, src);

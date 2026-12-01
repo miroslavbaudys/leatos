@@ -172,6 +172,68 @@ pub fn checksum(data: &[u8]) -> u16 {
     !fold(sum(data, 0))
 }
 
+/// Buckets of [`IpIds`] (4 KiB of counters).
+pub const IP_ID_BUCKETS: usize = 1024;
+
+/// IPv4 identification for the router's own datagrams that may be
+/// fragmented on the way (DF clear: its UDP, TCP, echo replies, the
+/// WireGuard outer header). RFC 6864 §4: unique per (source, destination,
+/// protocol) within the datagram's lifetime; RFC 7739 §5.1: not
+/// predictable from outside, so one counter per keyed hash bucket plus a
+/// keyed offset (as Linux's `ip_idents`). Shared by all cores (atomics);
+/// `const`, so it can be a static keyed later ([`IpIds::set_key`]).
+pub struct IpIds {
+    key: core::sync::atomic::AtomicU64,
+    counters: [core::sync::atomic::AtomicU16; IP_ID_BUCKETS],
+}
+
+impl IpIds {
+    pub const fn new() -> Self {
+        Self {
+            key: core::sync::atomic::AtomicU64::new(0),
+            counters: [const { core::sync::atomic::AtomicU16::new(0) }; IP_ID_BUCKETS],
+        }
+    }
+
+    /// The secret (random per boot) before the first datagram.
+    pub fn set_key(&self, key: u64) {
+        self.key.store(key, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The identification of the next datagram from `src` to `dst`.
+    pub fn next(&self, src: Ipv4Addr, dst: Ipv4Addr, proto: u8) -> u16 {
+        let k = self.key.load(core::sync::atomic::Ordering::Relaxed);
+        let v = (u32::from(src) as u64) << 32 | u32::from(dst) as u64;
+        let h = crate::conntrack::mix(k ^ proto as u64, v);
+        let n = self.counters[h as usize % IP_ID_BUCKETS].fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        ((h >> 48) as u16).wrapping_add(n)
+    }
+}
+
+impl Default for IpIds {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Give the router's own IPv4 datagram in `frame` (Ethernet, no VLAN tag)
+/// an identification from `ids` if it may be fragmented on the way: DF
+/// clear, not a fragment, identification still 0. Others (IPv6, DF set:
+/// atomic, RFC 6864 §4.1) stay as they are.
+pub fn stamp_ip_id(frame: &mut [u8], ids: &IpIds) {
+    let ip = ETH_HDR;
+    if frame.len() < ip + 20 || get16(frame, 12) != ETHERTYPE_IPV4 || frame[ip] >> 4 != 4 {
+        return;
+    }
+    if get16(frame, ip + 6) != 0 || get16(frame, ip + 4) != 0 {
+        return;
+    }
+    let id = ids.next(get_ip(frame, ip + 12), get_ip(frame, ip + 16), frame[ip + 9]);
+    put16(frame, ip + 4, id);
+    let c = csum_update16(get16(frame, ip + 10), 0, id);
+    put16(frame, ip + 10, c);
+}
+
 /// RFC 1624: new checksum after a 16-bit field changed from `old` to `new`.
 pub fn csum_update16(csum: u16, old: u16, new: u16) -> u16 {
     !fold((!csum) as u32 + (!old) as u32 + new as u32)
@@ -999,6 +1061,58 @@ mod tests {
     const A: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 100);
     const B: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 1);
     const W: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 10);
+
+    #[test]
+    fn ip_ids_are_unique_per_destination_and_keyed() {
+        let ids = IpIds::new();
+        ids.set_key(0x1234_5678_9abc_def0);
+        // 65536 datagrams to one destination: every identification once
+        // (RFC 6864 §4: unique within the datagram's lifetime).
+        let mut seen = alloc::vec![false; 65536];
+        for _ in 0..65536 {
+            let id = ids.next(W, B, PROTO_UDP);
+            assert!(!core::mem::replace(&mut seen[id as usize], true), "{id} twice");
+        }
+        // Another key starts elsewhere (RFC 7739: not predictable).
+        let (a, b) = (IpIds::new(), IpIds::new());
+        a.set_key(1);
+        b.set_key(2);
+        assert_ne!(a.next(W, B, PROTO_UDP), b.next(W, B, PROTO_UDP));
+    }
+
+    #[test]
+    fn stamp_ip_id_only_where_fragmentation_may_happen() {
+        let ids = IpIds::new();
+        ids.set_key(7);
+        let mut f = ipv4_frame(W, B, PROTO_UDP, 64, &[0u8; 8]);
+        put16(&mut f, ETH_HDR + 6, 0); // DF clear
+        put16(&mut f, ETH_HDR + 10, 0);
+        let c = checksum(&f[ETH_HDR..ETH_HDR + 20]);
+        put16(&mut f, ETH_HDR + 10, c);
+        let mut seen = alloc::collections::BTreeSet::new();
+        for _ in 0..3 {
+            let mut g = f.clone();
+            stamp_ip_id(&mut g, &ids);
+            assert_eq!(checksum(&g[ETH_HDR..ETH_HDR + 20]), 0, "header checksum");
+            assert!(seen.insert(get16(&g, ETH_HDR + 4)), "a new identification each time");
+        }
+        // DF set (atomic), already stamped, a fragment, IPv6: untouched.
+        let df = ipv4_frame(W, B, PROTO_UDP, 64, &[0u8; 8]);
+        let mut stamped = f.clone();
+        stamp_ip_id(&mut stamped, &ids);
+        let mut frag = f.clone();
+        put16(&mut frag, ETH_HDR + 6, 0x2000);
+        for g in [df, stamped, frag] {
+            let mut h = g.clone();
+            stamp_ip_id(&mut h, &ids);
+            assert_eq!(h, g);
+        }
+        let mut v6 = alloc::vec![0u8; 80];
+        put16(&mut v6, 12, ETHERTYPE_IPV6);
+        let before = v6.clone();
+        stamp_ip_id(&mut v6, &ids);
+        assert_eq!(v6, before);
+    }
 
     #[test]
     fn incremental_checksums_match_full_recompute() {

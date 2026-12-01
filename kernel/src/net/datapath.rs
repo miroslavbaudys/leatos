@@ -466,6 +466,10 @@ impl Datapath {
     /// puts the config's networks into them ([`Self::apply`]).
     pub fn new(sh: &'static Shared, initial: Networks) -> Self {
         let hash_key = timer::ticks() ^ 0x9e37_79b9_7f4a_7c15;
+        // The router's own IPv4 identifications: keyed before its first
+        // datagram (`net::local::IP_IDS`).
+        crate::net::local::IP_IDS.set_key(crate::entropy::u64());
+        crate::net::local::IP_IDS_ON.store(crate::config::ip_ids(), Ordering::Relaxed);
         // Every slot is an interface from the start; inactive ones have
         // no address (no route) and no VID (nothing arrives on them).
         let ifaces: Vec<Interface> = sh

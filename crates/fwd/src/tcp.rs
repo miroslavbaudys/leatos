@@ -25,7 +25,8 @@ pub fn offset(v6: bool) -> usize {
 /// segment already at [`offset`] in `out`, from `src` to `dst`; the
 /// frame's length, or `None` if the families differ or it does not fit.
 /// IPv4 without options, DF clear (a path with a smaller MTU fragments:
-/// the router ignores Packet Too Big, docs/own-tcp.md §7); IPv6 without
+/// the router ignores Packet Too Big, docs/own-tcp.md §7), identification
+/// 0 for the kernel to stamp ([`crate::wire::stamp_ip_id`]); IPv6 without
 /// extension headers.
 pub fn frame(out: &mut [u8], src: IpAddr, dst: IpAddr, ttl: u8, seg_len: usize) -> Option<usize> {
     let total = offset(src.is_ipv6()) + seg_len;

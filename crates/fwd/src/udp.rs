@@ -46,8 +46,10 @@ pub struct Datagram {
 /// Write `payload` from `e.src:e.sport` to `e.dst:e.dport` into `out`,
 /// with time to live `ttl` ([`TTL`]; 255 for mDNS, RFC 6762 §11);
 /// the frame's length, or `None` if `out` is too small or the payload does
-/// not fit in one datagram. No fragmentation (DF clear, never needed:
-/// the router's payloads fit the link MTU, docs/local-stack.md §3.2).
+/// not fit in one datagram. Not fragmented here (the router's payloads fit
+/// the link MTU, docs/local-stack.md §3.2), but DF clear: a smaller MTU
+/// further on may; the kernel gives it an identification
+/// ([`crate::wire::stamp_ip_id`]).
 pub fn build4(out: &mut [u8], e: &Ends, ttl: u8, payload: &[u8]) -> Option<usize> {
     let total = OVERHEAD + payload.len();
     if out.len() < total || IP_HDR + UDP_HDR + payload.len() > usize::from(u16::MAX) {
@@ -60,7 +62,10 @@ pub fn build4(out: &mut [u8], e: &Ends, ttl: u8, payload: &[u8]) -> Option<usize
     f[ip] = 0x45;
     f[ip + 1] = 0;
     put16(f, ip + 2, (total - ETH_HDR) as u16);
-    put16(f, ip + 4, 0); // identification: no fragments
+    // Identification 0, DF clear: the kernel stamps a unique one on the
+    // way out (`wire::stamp_ip_id`, RFC 6864: a path with a smaller MTU
+    // may fragment it).
+    put16(f, ip + 4, 0);
     put16(f, ip + 6, 0);
     f[ip + 8] = ttl;
     f[ip + 9] = PROTO_UDP;
@@ -215,7 +220,7 @@ pub fn port_unreachable(frame: &[u8], out: &mut [u8]) -> Option<usize> {
             f[ip + 1] = 0;
             put16(f, ip + 2, (total - ETH_HDR) as u16);
             put16(f, ip + 4, 0);
-            put16(f, ip + 6, 0);
+            put16(f, ip + 6, 0x4000); // DF: small, atomic (RFC 6864 §4.1)
             f[ip + 8] = TTL;
             f[ip + 9] = crate::wire::PROTO_ICMP;
             put16(f, ip + 10, 0);

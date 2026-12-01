@@ -92,6 +92,8 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
   `local.udp_unbound` before and after); upstream DNS queries use many ports. Negative controls
   `LAB_ROUTER_ARGS=fw_client_ports=0` (the client's check), `"fw_client_ports=0
   udp_unbound_drop=0"` (the capture check), `dns_port_random=0`.
+- IP identification (RFC 6864), from the router's WAN capture: its IPv4 upstream DNS queries (DF
+  clear) carry distinct identifications, not 0. Negative control `LAB_ROUTER_ARGS=ip_ids=0`.
 - Unbound UDP from the LAN: the client's UDP to router ports nobody bound is dropped by the
   router's own UDP (`local.udp_unbound` rises) and draws no ICMP unreachable (LAN capture).
   Negative control `LAB_ROUTER_ARGS=udp_unbound_drop=0`.

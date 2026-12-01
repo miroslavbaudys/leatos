@@ -2441,8 +2441,10 @@ impl Forwarder {
         ip[0] = 0x45;
         ip[1] = 0xc0; // DSCP CS6 (network control)
         wire::put16(ip, 2, (20 + 8 + quote_len) as u16);
+        // DF: at most 96 bytes, never fragmented, so atomic and its
+        // identification needs no uniqueness (RFC 6864 §4.1).
         wire::put16(ip, 4, 0);
-        wire::put16(ip, 6, 0);
+        wire::put16(ip, 6, 0x4000);
         ip[8] = 64;
         ip[9] = PROTO_ICMP;
         wire::put16(ip, 10, 0);
@@ -2770,6 +2772,7 @@ mod tests {
             (ROUTER_LAN, HOST, PROTO_ICMP, wire::ICMP_TIME_EXCEEDED)
         );
         assert!(checksums_ok(f));
+        assert_eq!(wire::get16(f, v.ip + 6), 0x4000, "DF: atomic (RFC 6864)");
         assert_eq!(
             wire::get_ip(f, v.l4 + 8 + 16),
             SERVER,
