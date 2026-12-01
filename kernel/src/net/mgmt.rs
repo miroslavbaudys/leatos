@@ -1744,7 +1744,7 @@ fn status_json(
     for (n, (name, m)) in services.map(LanServices::mdns_status).unwrap_or_default().iter().enumerate() {
         let _ = write!(
             s,
-            "{}{{\"network\":{},\"received\":{},\"sent\":{},\"filtered\":{},\"duplicate\":{},\"rate_limited\":{},\"malformed\":{},\"foreign\":{},\"oversize\":{}}}",
+            "{}{{\"network\":{},\"received\":{},\"sent\":{},\"filtered\":{},\"duplicate\":{},\"rate_limited\":{},\"malformed\":{},\"foreign\":{},\"oversize\":{},\"foreign_addresses\":{}}}",
             if n > 0 { "," } else { "" },
             json_str(name),
             m.received,
@@ -1754,7 +1754,8 @@ fn status_json(
             m.rate_limited,
             m.malformed,
             m.foreign,
-            m.oversize
+            m.oversize,
+            m.foreign_addresses
         );
     }
     s.push(']');
@@ -1762,8 +1763,8 @@ fn status_json(
     if let Some(p) = services.and_then(LanServices::mdns_proxy_status) {
         let _ = write!(
             s,
-            ",\"mdns_proxy\":{{\"queries\":{},\"answered\":{},\"no_data\":{},\"held\":{},\"mdns_queries\":{},\"purged\":{},\"truncated\":{},\"records\":{}}}",
-            p.queries, p.answered, p.no_data, p.held, p.mdns_queries, p.purged, p.truncated, p.records
+            ",\"mdns_proxy\":{{\"queries\":{},\"answered\":{},\"no_data\":{},\"held\":{},\"mdns_queries\":{},\"purged\":{},\"truncated\":{},\"foreign_addresses\":{},\"records\":{}}}",
+            p.queries, p.answered, p.no_data, p.held, p.mdns_queries, p.purged, p.truncated, p.foreign_addresses, p.records
         );
     }
     // DNS upstreams: where from, and the DNS-over-TLS connections.

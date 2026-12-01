@@ -5,7 +5,8 @@ format + the filtered reflector, host tests incl. mutation fuzzing), the
 config (`[[mdns.reflect]]`, zone service `mdns`, validation) and the
 kernel (`net/mdns.rs`, counters on `/api/status` and the CLI), with a
 first lab check (`LAB_MDNS=1`, §7), and the web page section (§5).
-Open: a browse test with real mDNS software, the apu4 (§8).
+Open: a browse test with real mDNS software (§7). Runs on the apu4 (IoT
+VLAN → lan, `_hap._tcp`; counters in §2).
 Since 2026-11-26 (docs/local-stack.md steps 3–4) the transport is the
 router's own: port 5353 on `net::local`, the IGMP / MLD reports from
 `net::groups`; smoltcp has no part in mDNS any more (§4).
@@ -89,7 +90,11 @@ multicast from the network at all (WireGuard's peers).
   subtypes, the browse name), and names of hosts learned from allowed SRV
   records (per source network and type, for the SRV's TTL, at most 75 min,
   128 entries; a goodbye (TTL 0) teaches nothing). A/AAAA records with
-  link-local addresses (169.254/16, fe80::/10) are always removed. A
+  link-local addresses (169.254/16, fe80::/10) are always removed, and so
+  are those with an address outside the network the record is about (the
+  source network's subnet and /64s; known answers in a query: the target
+  network's), so a device cannot point another network's clients at a
+  host elsewhere (2026-12-01, `foreign_addresses`). A
   response with no allowed answer, or a query with no allowed question,
   is not sent. `_services._dns-sd._udp` (list everything) never passes.
 - **QU bit cleared** on reflected questions: otherwise the responder
@@ -145,7 +150,8 @@ multicast from the network at all (WireGuard's peers).
   queries from every network, the guest zone's included (not from the
   WAN), for snooping switches (`groups=0`: none sent, the lab's control).
 - Status: `GET /api/status` `"mdns":[{network, received, sent, filtered,
-  duplicate, rate_limited, malformed, foreign, oversize}]` (networks taking
+  duplicate, rate_limited, malformed, foreign, oversize,
+  foreign_addresses}]` (networks taking
   part), the CLI `status` an `mdns :` line per network.
 - Ports: 5353 is a server socket like 53; the ≥ 60000 rule for router
   client sockets does not apply.
@@ -194,7 +200,8 @@ services = ["_airplay._tcp", "_raop._tcp", "_googlecast._tcp", "_ipp._tcp"]
    (`net::local` drops fragments), so fragmented messages are lost.
    Accepted (≤ MTU), counted as malformed.
 4. **Link-local addresses** in answers are useless on another link; the
-   rebuild removes them (IPv6 transport: `ff02::fb`, docs/ipv6.md step 5b).
+   rebuild removes them (IPv6 transport: `ff02::fb`, docs/ipv6.md step 5b),
+   and addresses outside the record's network too (since 2026-12-01).
 5. **Name conflicts**: probes reflected across networks make names unique
    across them, so a host may rename itself (`Name (2)`) once. Known
    reflector behaviour.
@@ -226,7 +233,7 @@ services = ["_airplay._tcp", "_raop._tcp", "_googlecast._tcp", "_ipp._tcp"]
    `/api/status` and the CLI; first lab check (§7).
 4. ✅ Web page section (reflect entries, warnings, counters). Open: a
    browse test with avahi (§7).
-5. On the apu4 with a real IoT VLAN.
+5. ✅ On the apu4 with a real IoT VLAN (`_hap._tcp` iot → lan, counters in §2).
 6. Later: legacy unicast (IPv6 `ff02::fb` done with M7 step 5b). A caching proxy on
    the multicast side: not built (§2, the apu4's counters).
 7. ✅ Discovery proxy over unicast DNS (§9), in QEMU. Open: the apu4, a real client
@@ -266,7 +273,10 @@ services = ["_hap._tcp", "_ipp._tcp"]
   (announcements, answers to anyone) is kept per record for its TTL, with
   the cache-flush bit (other records of the set older than 1 s go in 1 s)
   and goodbyes (TTL 0: gone in 1 s); at most 512 records, 128 hosts;
-  link-local addresses never.
+  link-local addresses never, nor A / AAAA records whose address lies
+  outside `from` (its IPv4 subnet, its /64s; counter `foreign_addresses`):
+  a device there cannot point the clients in `to` at a host elsewhere,
+  such as one on their own network (2026-12-01, docs/security-audit.md).
 - **Asking**: nothing cached → the question goes out on `from` (from the
   router's address there, no known answers) and the client waits until the
   answers settle (150 ms after the first) or 1 s, then gets what came, or
@@ -289,7 +299,8 @@ services = ["_hap._tcp", "_ipp._tcp"]
   `LanServices::dns_query` offers every DNS query to the proxy before the
   resolver; held answers go out from `step` (its deadline in
   `next_deadline`). Counters: `/api/status` `mdns_proxy` (queries,
-  answered, no_data, held, mdns_queries, purged, truncated, records), the
+  answered, no_data, held, mdns_queries, purged, truncated,
+  foreign_addresses, records), the
   CLI `status` line `mdns dns`.
 - **Web page** (Firewall, "Browse over DNS", below the reflect rules): a
   row per entry (on, name, "Services on" = `from`, "Browsable from" =
@@ -301,8 +312,8 @@ services = ["_hap._tcp", "_ipp._tcp"]
   per client network and source, about clients that could not open
   connections to the devices found.
 - **Not done**: DNS Push (RFC 8765, clients poll every 10 s instead),
-  registration (`r._dns-sd._udp`), rewriting addresses (global and unique
-  local ones pass as they are, link-local ones are dropped).
+  registration (`r._dns-sd._udp`), rewriting addresses (those in `from`
+  pass as they are, link-local and foreign ones are dropped).
 - **Reachability** (§6.1) applies as for the reflector: a peer that finds
   the printer still needs a path to it (the tunnel's zone `forward_to`, or
   a rule).

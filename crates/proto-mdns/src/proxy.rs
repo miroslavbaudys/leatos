@@ -16,7 +16,9 @@
 //!   anyone) are kept per record for their TTL (RFC 6762 §10), with the
 //!   cache-flush bit (§10.2: other records of the name and type older than
 //!   1 s expire in 1 s) and goodbyes (TTL 0: gone in 1 s). Bounded
-//!   ([`MAX_RECORDS`]); link-local addresses are never kept.
+//!   ([`MAX_RECORDS`]); link-local addresses are never kept, nor addresses
+//!   outside `from` ([`ProxyStats::foreign_addresses`]): a device there
+//!   must not point the clients in `to` at a host somewhere else.
 //! - **Asking**: a question with nothing cached is asked on `from` (no
 //!   known answers, so every responder answers) and the client is held
 //!   until the answers settle ([`GATHER_MS`] after the first) or for
@@ -35,8 +37,7 @@
 //!   have instances.
 //!
 //! Not done: DNS Push (RFC 8765), registration domains, legacy unicast on
-//! the mDNS side, AAAA rewriting (link-local addresses are dropped, global
-//! and unique local ones pass as they are).
+//! the mDNS side, AAAA rewriting (addresses in `from` pass as they are).
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -123,6 +124,9 @@ pub struct ProxyStats {
     pub purged: u64,
     /// Answers too large for the client's datagram (sent with TC).
     pub truncated: u64,
+    /// A / AAAA records heard with an address outside the network they
+    /// came from (or none), not kept.
+    pub foreign_addresses: u64,
     /// Records kept now.
     pub records: u64,
 }
@@ -310,6 +314,13 @@ impl Proxy {
         }
         for r in m.answers.iter().chain(&m.additional) {
             if matches!(r.rtype, TYPE_NSEC | TYPE_OPT) || r.is_link_local_address() || !self.allowed(&r.name, from, mask) {
+                continue;
+            }
+            // An address outside `from` would send the clients in `to`
+            // somewhere else (a host on their own network): dropped, and
+            // so is an A / AAAA record that does not hold an address.
+            if matches!(r.rtype, TYPE_A | TYPE_AAAA) && !r.address().is_some_and(|ip| net.contains(ip)) {
+                self.stats.foreign_addresses += 1;
                 continue;
             }
             self.store(now_ms, from, r);

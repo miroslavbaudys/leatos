@@ -1,7 +1,7 @@
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::net::{Ipv4Addr, SocketAddrV4};
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4};
 
 use crate::wire::*;
 use crate::*;
@@ -23,8 +23,11 @@ pub(crate) fn svc(s: &str) -> ServiceType {
 
 pub(crate) fn config() -> Config {
     let net = |a: [u8; 4]| Some(Net::v4(Ipv4Addr::from(a), 24));
+    // The IoT network also has 2001:db8::/64 (the speaker's global address).
+    let mut iot = Net::v4(Ipv4Addr::new(10, 30, 0, 1), 24);
+    iot.addrs6 = [None, None, Some(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x100))];
     Config {
-        nets: vec![net([10, 10, 0, 1]), net([10, 30, 0, 1]), net([10, 20, 0, 1])],
+        nets: vec![net([10, 10, 0, 1]), Some(iot), net([10, 20, 0, 1])],
         rules: vec![Rule { from: IOT, to: vec![LAN], services: vec![svc("_airplay._tcp"), svc("_ipp._tcp")] }],
     }
 }
@@ -259,6 +262,36 @@ fn queries_filtered_by_rule_and_direction() {
     // Mixed: only the allowed question goes.
     let out = r.handle(4, LAN, from(PHONE), &bytes(&query(vec![q("_ssh._tcp.local", TYPE_PTR), q("Office._ipp._tcp.local", TYPE_SRV)])));
     assert_eq!(one(&out).1.questions, [q("Office._ipp._tcp.local", TYPE_SRV)]);
+}
+
+#[test]
+fn addresses_outside_the_source_network_are_not_reflected() {
+    // A device on the IoT network names a host on the LAN (10.10.0.5), one
+    // in another IPv6 /64, and sends a malformed A record: the copy for the
+    // LAN carries only its own addresses, and the three are counted.
+    let mut r = Reflector::new(config());
+    let inst = "Printer._ipp._tcp.local";
+    let msg = response(
+        vec![
+            ptr("_ipp._tcp.local", inst),
+            srv(inst, 120, "printer.local"),
+            a("printer.local", Ipv4Addr::new(10, 10, 0, 5)),
+            a("printer.local", Ipv4Addr::new(10, 30, 0, 30)),
+            aaaa("printer.local", [0x20, 0x01, 0x0d, 0xb8, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
+            aaaa("printer.local", [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x30]),
+            rr("printer.local", TYPE_A, 120, Rdata::raw(&[10, 30, 0])),
+        ],
+        vec![],
+    );
+    let out = r.handle(0, IOT, from(SPEAKER), &bytes(&msg));
+    let (net, m) = one(&out);
+    assert_eq!(net, LAN);
+    let addrs: Vec<IpAddr> = m.answers.iter().filter_map(Record::address).collect();
+    assert_eq!(
+        addrs,
+        vec![IpAddr::V4(Ipv4Addr::new(10, 30, 0, 30)), IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x30))]
+    );
+    assert_eq!(r.stats(IOT).foreign_addresses, 3);
 }
 
 #[test]
@@ -523,7 +556,9 @@ fn ipv6_messages_are_reflected_over_ipv6() {
 fn ipv4_only_networks_take_link_local_ipv6_only() {
     // Without IPv6 addresses a network still accepts link-local sources
     // (the device is on the link) but no global ones.
-    let mut r = Reflector::new(config());
+    let mut c = config();
+    c.nets[IOT].as_mut().unwrap().addrs6 = [None; 3];
+    let mut r = Reflector::new(c);
     assert!(!r.handle(0, IOT, from6("fe80::1234"), &bytes(&announcement())).is_empty());
     assert!(r.handle(2000, IOT, from6("2001:db8::5"), &bytes(&announcement())).is_empty());
 }

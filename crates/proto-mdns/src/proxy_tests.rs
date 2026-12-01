@@ -2,9 +2,9 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
-use core::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use core::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
 
-use crate::tests::{IOT, LAN, PHONE, SPEAKER, a, announcement, bytes, from, n, ptr, response, rr, srv, svc, txt};
+use crate::tests::{IOT, LAN, PHONE, SPEAKER, a, aaaa, announcement, bytes, from, n, ptr, response, rr, srv, svc, txt};
 use crate::wire::*;
 use crate::*;
 
@@ -17,8 +17,11 @@ const PEER: Ipv4Addr = Ipv4Addr::new(10, 99, 0, 2);
 
 fn config() -> ProxyConfig {
     let net = |a: [u8; 4]| Some(Net::v4(Ipv4Addr::from(a), 24));
+    // The IoT network also has 2001:db8::/64 (the speaker's global address).
+    let mut iot = Net::v4(Ipv4Addr::new(10, 30, 0, 1), 24);
+    iot.addrs6 = [None, None, Some(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x100))];
     ProxyConfig {
-        nets: vec![net([10, 10, 0, 1]), net([10, 30, 0, 1]), net([10, 20, 0, 1])],
+        nets: vec![net([10, 10, 0, 1]), Some(iot), net([10, 20, 0, 1])],
         rules: vec![ProxyRule {
             from: IOT,
             to: V_LAN | V_WG,
@@ -298,6 +301,41 @@ fn ignores_foreign_sources_and_queries() {
     // routable addresses (not _ssh, other.local, link-local ones).
     p.observe(0, IOT, from(SPEAKER), &msg);
     assert_eq!(p.stats().records, 7);
+}
+
+#[test]
+fn addresses_outside_the_source_network_are_dropped() {
+    // A device on the IoT network names a host on the LAN (10.10.0.5), one
+    // in another IPv6 /64, and sends a malformed A record: none is kept or
+    // answered, while its own addresses are.
+    let mut p = Proxy::new(config());
+    let inst = "Printer._ipp._tcp.local";
+    let mut bad = rr("printer.local", TYPE_A, 120, Rdata::raw(&[10, 30, 0]));
+    bad.rclass |= 0x8000;
+    let msg = response(
+        vec![
+            ptr("_ipp._tcp.local", inst),
+            srv(inst, 120, "printer.local"),
+            a("printer.local", Ipv4Addr::new(10, 10, 0, 5)),
+            a("printer.local", Ipv4Addr::new(10, 30, 0, 30)),
+            aaaa("printer.local", [0x20, 0x01, 0x0d, 0xb8, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
+            aaaa("printer.local", [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x30]),
+            bad,
+        ],
+        vec![],
+    );
+    p.observe(0, IOT, from(SPEAKER), &bytes(&msg));
+    assert_eq!(p.stats().foreign_addresses, 3);
+    let out = p.dns_query(1, client(), false, V_LAN, &dns_query("printer.iot.home.arpa", TYPE_ANY, 9)).unwrap();
+    let m = reply(&out);
+    let addrs: Vec<_> = m.answers.iter().filter_map(Record::address).collect();
+    assert_eq!(
+        addrs,
+        vec![
+            core::net::IpAddr::V4(Ipv4Addr::new(10, 30, 0, 30)),
+            core::net::IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x30)),
+        ]
+    );
 }
 
 #[test]

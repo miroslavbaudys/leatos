@@ -9,7 +9,7 @@
 //! point strictly backwards, so decompression always ends.
 
 use alloc::vec::Vec;
-use core::net::Ipv4Addr;
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 pub const PORT: u16 = 5353;
 pub const GROUP_V4: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
@@ -136,6 +136,17 @@ impl Record {
     pub fn ipv4(&self) -> Option<Ipv4Addr> {
         let d: [u8; 4] = (self.rtype == TYPE_A).then(|| self.rdata.pre.as_slice().try_into().ok()).flatten()?;
         Some(Ipv4Addr::from(d))
+    }
+
+    /// The address of an A/AAAA record (`None` for other types or a
+    /// malformed length).
+    pub fn address(&self) -> Option<IpAddr> {
+        let d = self.rdata.pre.as_slice();
+        match self.rtype {
+            TYPE_A => self.ipv4().map(IpAddr::V4),
+            TYPE_AAAA => <[u8; 16]>::try_from(d).ok().map(|b| IpAddr::V6(Ipv6Addr::from(b))),
+            _ => None,
+        }
     }
 
     /// Whether an A/AAAA record holds a link-local address (169.254/16,

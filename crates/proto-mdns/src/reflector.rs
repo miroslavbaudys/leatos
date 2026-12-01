@@ -25,7 +25,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use crate::wire::{CLASS_TOP_BIT, Message, PORT, Record, TYPE_SRV};
+use crate::wire::{CLASS_TOP_BIT, Message, PORT, Record, TYPE_A, TYPE_AAAA, TYPE_SRV};
 
 /// Index of a network in [`Config::nets`].
 pub type NetId = usize;
@@ -158,6 +158,9 @@ pub struct Stats {
     pub foreign: u64,
     /// A rebuilt copy for another network larger than [`MAX_OUTPUT`].
     pub oversize: u64,
+    /// A / AAAA records with an address outside this network (or none),
+    /// left out of every copy.
+    pub foreign_addresses: u64,
 }
 
 /// A message to send to `224.0.0.251:5353` on `net` (`v6`: to
@@ -329,8 +332,21 @@ impl Reflector {
             || self.hosts.iter().any(|h| h.net == net && svc(h.service) && h.name.eq_ignore_case(name))
     }
 
+    /// A record about `net`'s services may go into a copy: its name is
+    /// allowed, and an address is one in `net` (not link-local).
     fn record_allowed(&self, r: &Record, net: NetId, mask: u128) -> bool {
-        !r.is_link_local_address() && self.name_allowed(&r.name, net, mask)
+        !r.is_link_local_address() && self.address_in(r, net) && self.name_allowed(&r.name, net, mask)
+    }
+
+    /// Whether an A / AAAA record's address lies in `net` (true for other
+    /// types): a device on one network must not point the clients on
+    /// another at a host somewhere else, such as one on their own network.
+    fn address_in(&self, r: &Record, net: NetId) -> bool {
+        if !matches!(r.rtype, TYPE_A | TYPE_AAAA) {
+            return true;
+        }
+        let Some(Some(n)) = self.cfg.nets.get(net) else { return false };
+        r.address().is_some_and(|ip| n.contains(ip))
     }
 
     /// Answers and announcements from `from` to the networks its rules
@@ -347,6 +363,15 @@ impl Reflector {
                 }
             }
         }
+        // Addresses outside `from` that a rule would otherwise reflect.
+        let reach = self.others(from).fold(0, |m, to| m | self.allowed(from, to));
+        let foreign = m
+            .answers
+            .iter()
+            .chain(&m.additional)
+            .filter(|r| !r.is_link_local_address() && !self.address_in(r, from) && self.name_allowed(&r.name, from, reach))
+            .count();
+        self.stats[from].foreign_addresses += foreign as u64;
         let mut out = Vec::new();
         for to in self.others(from) {
             let mask = self.allowed(from, to);

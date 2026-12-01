@@ -2027,9 +2027,9 @@ function renderMdnsWarn(c) {
 function renderMdnsStats() {
   const ms = st?.mdns ?? [];
   $("mdnsstats").replaceChildren(...(!ms.length ? [] : [
-    el("tr", {}, ["Network", "Received", "Sent", "Filtered", "Duplicate", "Rate-limited", "Malformed", "Foreign"].map((h, i) => el("th", { textContent: h, className: i ? "num" : "" }))),
+    el("tr", {}, ["Network", "Received", "Sent", "Filtered", "Duplicate", "Rate-limited", "Malformed", "Foreign", "Foreign address"].map((h, i) => el("th", { textContent: h, className: i ? "num" : "" }))),
     ...ms.map((m) => el("tr", {}, [el("td", { textContent: m.network }),
-      ...["received", "sent", "filtered", "duplicate", "rate_limited", "malformed", "foreign"].map((k) => el("td", { className: "num", textContent: n(m[k] ?? 0) }))])),
+      ...["received", "sent", "filtered", "duplicate", "rate_limited", "malformed", "foreign", "foreign_addresses"].map((k) => el("td", { className: "num", textContent: n(m[k] ?? 0) }))])),
   ]));
 }
 $("addmdns").onclick = () => {
@@ -2136,8 +2136,8 @@ function renderMdnsProxyWarn(c) {
 function renderMdnsProxyStats() {
   const p = st?.mdns_proxy;
   $("mdnsproxystats").replaceChildren(...(!p ? [] : [
-    el("tr", {}, ["Questions", "Answered", "No data", "Waited", "Asked on the network", "Records", "Dropped (gone)"].map((h) => el("th", { textContent: h, className: "num" }))),
-    el("tr", {}, ["queries", "answered", "no_data", "held", "mdns_queries", "records", "purged"].map((k) => el("td", { className: "num", textContent: n(p[k] ?? 0) }))),
+    el("tr", {}, ["Questions", "Answered", "No data", "Waited", "Asked on the network", "Records", "Dropped (gone)", "Dropped (foreign address)"].map((h) => el("th", { textContent: h, className: "num" }))),
+    el("tr", {}, ["queries", "answered", "no_data", "held", "mdns_queries", "records", "purged", "foreign_addresses"].map((k) => el("td", { className: "num", textContent: n(p[k] ?? 0) }))),
   ]));
 }
 $("addmdnsproxy").onclick = () => {

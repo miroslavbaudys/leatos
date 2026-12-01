@@ -11,6 +11,8 @@ this document names smoltcp for those, it describes the code at the time. Found 
 an unbound router port from a zone without an input policy drew ICMP protocol unreachable from
 smoltcp (no UDP sockets any more); `net::local` now drops it silently (`local.udp_unbound`, lab
 checks `unbound udp` and `client ports`, negative control `udp_unbound_drop=0`).
+Since M15 (docs/own-tcp.md, 2026-11-27) the router's TCP is `crates/proto-tcp`; the kernel has
+no smoltcp any more (it remains only in host tests of `fwd`, `proto-dhcp` and `proto-tcp`).
 
 ## 1. What we protect (assets)
 
@@ -43,7 +45,7 @@ the developer's Mac and the lab scripts.
 ## 3. Security properties (to be checked, each as a test or lab check)
 
 - **P1** No input from A1–A5 panics the kernel, hangs a task past the watchdog, or overflows a fixed table into misbehaviour (only drops/eviction).
-- **P2** Bounded resources: every per-input allocation has a cap (packet pool, conntrack, frag, neighbor, DNS cache, DHCP leases, mDNS hosts, HTTP and DNS-TCP buffers, sessions).
+- **P2** Bounded resources: every per-input allocation has a cap (packet pool, conntrack, frag, neighbor, DNS cache, DHCP leases, mDNS hosts, the mDNS proxy's cache, HTTP and DNS-TCP buffers, sessions).
 - **P3** WAN input: nothing reaches a router service unless a zone rule allows it (`mgmt=wan` is development only); only port forwards and replies to tracked flows pass inward.
 - **P4** Zone isolation: a packet from zone Z reaches zone Y or the router only as `Policy` allows, also for IPv6, fragments, hairpin, redirects and mDNS reflection.
 - **P5** Anti-spoofing: WAN packets claiming internal or loopback sources, and LAN packets with sources outside their network, are dropped (v4 and v6).
@@ -73,7 +75,7 @@ Columns: **Parser** = where untrusted bytes are first interpreted.
 | DHCPv4 client | smoltcp `dhcpv4` socket | smoltcp's own | — (smoltcp) | A2 sets our address, gateway, DNS, routes: sanity checks on lease values (0.0.0.0, our LAN subnet as WAN subnet, lease 0 / huge) |
 | IPv6 RA from the ISP | `proto_dhcp::v6::ra::parse_frame`, `wan6.rs` | — | `dhcp6` (`ra::parse_frame`) | RA flood (many prefixes/routers), hop limit 255 check, MTU option |
 | DHCPv6-PD client | `proto_dhcp::v6::pd` | — | `dhcp6` | delegated prefix length (/48 … /64, weird /0 or /128), T1/T2 0 or huge, prefix overlapping ULA/ours |
-| DNS answers (plain UDP upstream, ports 65000–65535) | `proto-dns` `wire` (pointer limit 16, name ≤ 255), `resolver`, `cache` | cache `max_entries`, TTL ≤ 86400 | `dns` | poisoning: ID + port randomness (source of entropy at boot), question match, bailiwick of extra records, EDNS size handling |
+| DNS answers (plain UDP upstream, ports 61000–65535; 65000–65535 at the audit) | `proto-dns` `wire` (pointer limit 16, name ≤ 255), `resolver`, `cache` | cache `max_entries`, TTL ≤ 86400 | `dns` | poisoning: ID + port randomness (source of entropy at boot), question match, bailiwick of extra records, EDNS size handling |
 | DoT (TCP 853, local ports 61000–64999) | `proto-dot`: rustls 0.23 unbuffered + own RustCrypto provider (`provider.rs` 816 lines) | 30 s idle, backoff | — | **own crypto provider**: verify signature-scheme mapping, curve checks, RSA PKCS#1/PSS selection; certificate date floor before SNTP |
 | SNTP answers | `proto-sntp` | burst + backoff | `sntp` | A2 can move the clock: effects on DoT certificate checks, lease expiry, trial timers (should be monotonic) |
 | ARP / ND on WAN | `fwd::neigh`, `fwd::nd` (the datapath answers; smoltcp IP-only since 2026-11-26) | `MAX_PENDING` 3, `NEIGH6_MAX` 128, 64 IPv6 incomplete | `fwd` | neighbor table poisoning by A2 (expected), table exhaustion via ND from A1 for unused /64s (`unreachable6` path) |
@@ -89,7 +91,8 @@ Columns: **Parser** = where untrusted bytes are first interpreted.
 | Lease host names → DNS | `proto-dns` zone (`add_host_in`) | — | `dns` | a client naming itself `router`, `nas` or a public name: override precedence, label validation |
 | DNS UDP :53 | `proto-dns` resolver/zone | reply ≤ 1472 B, cache bound | `dns` | amplification toward a spoofed LAN source (anti-spoofing helps), query rate per client, views (`handle_query_in`): leaks of hidden names via PTR, cache shared across views? |
 | DNS TCP :53 | `net/dns_tcp.rs` | 4 conns per network, query ≤ 1024 B, 16 outstanding, 128 KiB out, 10 s idle / 30 s hard | — | 4 sockets per network: trivially taken by one client (DoS of DNS-TCP only) |
-| mDNS 5353 (reflector) | `proto-mdns` parse/rebuild, `Reflector` | 128 hosts, 128 services, 64 recent, output ≤ 1472 B | `mdns` | compression loops in parse, rule bypass (service type spoofing), amplification between networks, rate limits |
+| mDNS 5353 (reflector) | `proto-mdns` parse/rebuild, `Reflector` | 128 hosts, 128 services, 64 recent, output ≤ 1472 B | `mdns` | compression loops in parse, rule bypass (service type spoofing), amplification between networks, rate limits; addresses outside the source network (dropped since 2026-12-01, `foreign_addresses`) |
+| mDNS discovery proxy (`[[mdns.proxy]]`, added 2026-12-01, partly reviewed) | `proto-mdns` `Proxy`: `observe` (mDNS responses on a rule's `from` network: source port 5353, inside the network's subnet, not the router), `dns_query` (unicast DNS from the views in `to`: UDP, TCP, the WireGuard tunnel; before the resolver) | 512 records, 128 hosts, 64 held clients (≤ 1 s), 64 remembered questions, one mDNS question per name and type per 10 s, answer TTL ≤ 10 s, UDP ≤ 1472 B | `mdns` | a device on `from` (often the less trusted IoT network) feeding the cache what `to` gets over DNS: only names under the rule's service types and hosts from their SRV records; A / AAAA records outside `from`'s subnet or /64s are dropped since 2026-12-01 (`foreign_addresses`: an instance pointing at a host on the trusted LAN; the reflector drops them too, same date and counter); cache churn evicting real devices (512, soonest expiry first); a `to` client driving mDNS questions on `from` (dedup and `MAX_QUESTIONS`) or holding many clients; answers bypass the resolver (no rebind check: local domain only) |
 | RS → RA | `proto_dhcp::v6::ra` | solicited ≥ 3 s apart | — (RS side) | RS flood |
 | Web interface :80 | `proto-http` (head ≤ 8 KiB, small body ≤ 64 KiB), `mgmt.rs` (1560 lines) | 4 LAN sockets, 20 s request / 120 s upload timeout, 8 sessions, 12 h idle | `http` | see 4.3 |
 | Other router ports | `net::local`, `proto_tcp` | — | `tcp` | what does the router answer on closed ports per zone (RST/ICMP), and is `input` mask applied before the router stack sees the packet? (2026-11-27: the zone input applies first; then UDP is dropped silently by `net::local`, TCP gets a RST (`proto_tcp`, since docs/own-tcp.md; smoltcp's before), other protocols are dropped silently (`local.other_dropped`; smoltcp answered protocol unreachable)) |
@@ -171,7 +174,7 @@ docs/lan-neighbors.md replaces the hints on the LANs (smoltcp on `Medium::Ip`, t
 Each becomes a finding (with a test or negative control) or is struck out with
 the reason. 1 and 2 were checked on 2026-11-22 (65005d4, aarch64, HVF, QEMU
 user networking with `mgmt=wan` and a host port forward; same mgmt code as on
-the LAN side), the rest are open.
+the LAN side), the rest later that day; every item below has its verdict.
 
 1. **FIXED (2026-11-22): CSRF via cached Basic credentials** (A5, §4.3).
    A request without `X-Leatos-UI` gets `401` + `WWW-Authenticate: Basic`, so a
@@ -540,5 +543,5 @@ the LAN side), the rest are open.
 
 ## 6. Next steps
 
-- Phase 2 starts with hypotheses 1–2 (small, high impact, testable in the lab with `curl` from the client VM), then 4 (WAN parser panic review: `grep -n 'unwrap\|expect\|\[.*\]'` per crate, then reading the paths).
+- Done 2026-11-22 (§5). Phase 2 started with hypotheses 1–2 (small, high impact, testable in the lab with `curl` from the client VM), then 4 (WAN parser panic review: `grep -n 'unwrap\|expect\|\[.*\]'` per crate, then reading the paths).
 - Each confirmed item gets a host test or lab check with a negative control, per the repo rules.

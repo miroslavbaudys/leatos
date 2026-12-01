@@ -479,14 +479,14 @@ fn status(ctx: &Ctx, wan: &str) {
     }
     for (name, m) in ctx.services.map(LanServices::mdns_status).unwrap_or_default() {
         println!(
-            "mdns     : {name}: {} in, {} out, {} filtered, {} dup, {} rate-limited, {} bad, {} foreign",
-            m.received, m.sent, m.filtered, m.duplicate, m.rate_limited, m.malformed, m.foreign
+            "mdns     : {name}: {} in, {} out, {} filtered, {} dup, {} rate-limited, {} bad, {} foreign, {} foreign addresses",
+            m.received, m.sent, m.filtered, m.duplicate, m.rate_limited, m.malformed, m.foreign, m.foreign_addresses
         );
     }
     if let Some(p) = ctx.services.and_then(LanServices::mdns_proxy_status) {
         println!(
-            "mdns dns : {} queries ({} answered, {} empty, {} waited), {} asked, {} records, {} purged",
-            p.queries, p.answered, p.no_data, p.held, p.mdns_queries, p.records, p.purged
+            "mdns dns : {} queries ({} answered, {} empty, {} waited), {} asked, {} records, {} purged, {} foreign",
+            p.queries, p.answered, p.no_data, p.held, p.mdns_queries, p.records, p.purged, p.foreign_addresses
         );
     }
     if let Some(svc) = ctx.services {
