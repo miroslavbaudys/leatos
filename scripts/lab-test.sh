@@ -113,6 +113,11 @@
 #                        the LAN capture: the client's probes to unbound
 #                        router ports get no ICMP unreachable. Negative
 #                        control LAB_ROUTER_ARGS=udp_unbound_drop=0
+#                        Special-use names (proto_dns::special): the
+#                        client's localhost, .onion, single-label and
+#                        private reverse queries are answered by the router
+#                        and none is in the WAN capture. Negative control
+#                        LAB_ROUTER_ARGS=dns_special=0 (both checks fail)
 #   LAB_ROUTER_ARGS="…"  extra router boot arguments, e.g. qdisc=codel (single
 #                        CoDel queue: the negative control for the flow-
 #                        isolation latency check), or dns_prefetch=0 (the
@@ -1464,7 +1469,7 @@ if [[ -z "$SWARM$UPLOAD$BIDIR" ]]; then
       fi
     fi
     if [[ -n "$DOT" ]]; then
-      echo "  LAB INFO: dns upstream ports: not checked (DNS over TLS)"
+      echo "  LAB INFO: dns upstream ports, dns special-use wire: not checked (DNS over TLS)"
     else
       qports=$(td "${pre}udp dst port 53 and src portrange 60000-65535" | sed -n 's/.* IP6\{0,1\} [^ ]*\.\([0-9]*\) > .*/\1/p')
       total=$(echo "$qports" | grep -c . || true)
@@ -1475,6 +1480,22 @@ if [[ -z "$SWARM$UPLOAD$BIDIR" ]]; then
         echo "  LAB PASS: dns upstream ports: $distinct ports for $total queries"
       else
         echo "  LAB FAIL: dns upstream ports: $distinct ports for $total queries"; router_fails=$((router_fails + 1))
+      fi
+      # Special-use names (proto_dns::special): the client's queries for
+      # leakcheck.onion, the single label leakcheck and 172.31.250.1's
+      # reverse name never reach the WAN. Valid only if the capture shows
+      # forwarded queries (isp.example). Negative control
+      # LAB_ROUTER_ARGS=dns_special=0 (they are forwarded: this and the
+      # client's "dns special-use" check fail).
+      dnsq=$(td "${pre}udp dst port 53")
+      seen=$(echo "$dnsq" | grep -c 'isp\.example' || true)
+      leaked=$(echo "$dnsq" | grep -c 'leakcheck\|250\.31\.172\.in-addr' || true)
+      if [[ "$seen" -lt 1 ]]; then
+        echo "  LAB FAIL: dns special-use wire: INVALID, no forwarded isp.example query in the WAN capture"; router_fails=$((router_fails + 1))
+      elif [[ "$leaked" == 0 ]]; then
+        echo "  LAB PASS: dns special-use wire: no query for the client's special-use names upstream ($seen isp.example queries seen)"
+      else
+        echo "  LAB FAIL: dns special-use wire: $leaked queries for special-use names went upstream"; router_fails=$((router_fails + 1))
       fi
     fi
   fi

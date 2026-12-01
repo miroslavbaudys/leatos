@@ -549,6 +549,7 @@ fn publish_wan(
     cli.set_wan(lease_text(change));
     if let Some(svc) = services {
         svc.set_upstreams(&change.dns);
+        svc.set_wan_subnet(change.addr);
         svc.set_wan_up(change.addr.is_some());
     }
 }

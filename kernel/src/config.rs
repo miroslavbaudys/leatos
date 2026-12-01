@@ -1130,6 +1130,10 @@ pub struct Dns {
     pub tls: bool,
     /// Extra trust anchors, PEM (`dns.tls_ca`).
     pub tls_ca: Option<String>,
+    /// Special-use names answered locally (`proto_dns::special`); boot
+    /// argument `dns_special=0` forwards them like any name (the lab's
+    /// negative control).
+    pub special_use: bool,
 }
 
 pub fn dns() -> Dns {
@@ -1143,6 +1147,7 @@ pub fn dns() -> Dns {
         upstreams: d.upstream_list(),
         tls: d.tls,
         tls_ca: d.tls_ca.clone(),
+        special_use: arg_u64(bootargs(), "dns_special") != Some(0),
     }
 }
 

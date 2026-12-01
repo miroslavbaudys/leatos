@@ -289,6 +289,14 @@ fn lan_checks() {
         );
     }
     assert!(parse("[dns]\ndomain = \"home.example-1.lan\"\n").is_ok());
+    // Special-use names (proto_dns::special), and arpa but home.arpa.
+    for bad in ["localhost", "local", "Home.Local", "onion", "x.invalid", "ip6.arpa", "10.in-addr.arpa", "arpa"] {
+        assert_eq!(invalid(|c| c.dns.domain = bad.into()), ["dns.domain"], "{bad:?}");
+        assert_eq!(invalid(|c| c.networks[0].domain = Some(bad.into())), ["network.lan.domain"], "{bad:?}");
+    }
+    for good in ["home.arpa", "iot.home.arpa", "home.test", "notlocal", "localhost-lab.lan"] {
+        assert!(issues(|c| c.dns.domain = good.into()).is_empty(), "{good:?}");
+    }
 }
 
 #[test]
@@ -1685,6 +1693,12 @@ fn dns_host_checks() {
     assert_eq!(check(&[("nas", &[])]), ["dns.host[0].name"], "a reservation's hostname for everyone");
     assert_eq!(check(&[("nas", &["iot"])]), Vec::<String>::new(), "for some networks: takes it over");
     assert_eq!(check(&[("router", &[])]), Vec::<String>::new());
+    // Special-use names are the resolver's (proto_dns::special).
+    // (A dotless name is a host in dns.domain: `localhost.home.arpa`.)
+    for n in ["app.localhost", "x.onion", "printer.local", "a.invalid"] {
+        assert_eq!(check(&[(n, &["lan"])]), ["dns.host[0].name"], "{n}");
+    }
+    assert_eq!(check(&[("printer.test", &["lan"]), ("localhost", &[])]), Vec::<String>::new());
 }
 
 #[test]

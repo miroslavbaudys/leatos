@@ -242,6 +242,38 @@ else
   fail "dns over tcp: no whole answer to big.isp.example ($n bytes):$(echo "$tcp" | $bb cut -c1-60)"
 fi
 
+# Special-use names (proto_dns::special, RFC 6761 / 6303 / 7686): the
+# router answers them itself and never forwards them. localhost ->
+# 127.0.0.1; leakcheck.onion, the reverse name of 172.31.250.1 (private,
+# not a router subnet) and the single label leakcheck (A, crafted: ID
+# 0x5151, RD) -> NXDOMAIN. Its "forwarded" counter stays, "special" grows
+# by the 4 queries. The router's WAN capture shows none of them
+# (scripts/lab-test.sh "dns special-use wire"). Negative control:
+# LAB_ROUTER_ARGS=dns_special=0 (all forwarded: the counters fail, and
+# localhost too: the ISP's 127.0.0.1 is refused by rebind protection).
+nxd() { echo "$1" | $bb grep -q "NXDOMAIN\|can't find\|server can't"; }
+dnsstat; sf0=$(dnsc forwarded); ss0=$(dnsc special)
+lo=$($bb nslookup -type=a localhost 192.168.1.1 2>&1)
+on=$($bb nslookup -type=a leakcheck.onion 192.168.1.1 2>&1)
+pr=$($bb nslookup 172.31.250.1 192.168.1.1 2>&1)
+sl=$($bb printf '\121\121\001\000\000\001\000\000\000\000\000\000\011leakcheck\000\000\001\000\001' \
+  | $bb nc -u -w 3 192.168.1.1 53 2>/dev/null | $bb od -An -tx1 | $bb tr -s ' \n' ' ')
+dnsstat; sf1=$(dnsc forwarded); ss1=$(dnsc special)
+set -- $sl
+why=""
+echo "$lo" | $bb grep -q "127\.0\.0\.1" || why="$why localhost not 127.0.0.1;"
+nxd "$on" || why="$why leakcheck.onion not NXDOMAIN;"
+nxd "$pr" || why="$why 172.31.250.1 reverse not NXDOMAIN;"
+{ [ "$1 $2" = "51 51" ] && [ $((0x$4 & 15)) -eq 3 ]; } || why="$why leakcheck (single label) not NXDOMAIN:${sl:- no answer};"
+if [ -z "$sf0" ] || [ -z "$sf1" ] || [ -z "$ss0" ] || [ -z "$ss1" ]; then
+  fail "dns special-use: no counters in /api/status"
+elif [ -z "$why" ] && [ $((sf1 - sf0)) -eq 0 ] && [ $((ss1 - ss0)) -ge 4 ]; then
+  pass "dns special-use: localhost, .onion, a single label, a private reverse name answered by the router ($((ss1 - ss0)) special, 0 forwarded)"
+else
+  fail "dns special-use:$why $((sf1 - sf0)) forwarded (want 0), $((ss1 - ss0)) special (want >= 4)"
+  echo "$lo$on$pr" | $bb sed 's/^/    | /'
+fi
+
 # DNS over TLS (scripts/lab-test.sh LAB_DOT=1): dot.isp.example is known
 # only to the ISP's DoT server, plain.isp.example only to its plain dnsd.
 # Strict: the first must resolve, the second never (no plain DNS, also

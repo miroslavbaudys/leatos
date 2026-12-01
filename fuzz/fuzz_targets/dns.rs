@@ -3,7 +3,7 @@
 //! internet controls. Upstream answers are built for the resolver's own
 //! last upstream query (so they match its pending state: cache, prefetch,
 //! serve-stale, rebind protection, truncation), damaged copies of them, or
-//! raw bytes. Also every `wire` helper on raw input. Checks: replies go to
+//! raw bytes. Also every `wire` helper and `special::lookup` on raw input. Checks: replies go to
 //! the client that asked; a reply to a UDP query fits 65535 bytes.
 #![no_main]
 
@@ -11,6 +11,7 @@ use arbitrary::Arbitrary;
 use core::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
 use libfuzzer_sys::fuzz_target;
 use proto_dns::resolver::{Action, Config, Resolver};
+use proto_dns::special;
 use proto_dns::wire::{self, Rdata};
 use proto_dns::zone::{Source, View, Zone};
 use leatos_fuzz::{Addr, damage};
@@ -27,6 +28,14 @@ const NAMES: &[&str] = &[
     "lan",
     "",
     "a.b.c.d.e.f.g.h.example",
+    "localhost",
+    "x.onion",
+    "5.0.31.172.in-addr.arpa",
+    "7.0.168.192.in-addr.arpa",
+    "168.192.in-addr.arpa",
+    "b._dns-sd._udp.0.1.168.192.in-addr.arpa",
+    "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+    "_dns.resolver.arpa",
 ];
 
 /// An AAAA address: one rebind protection must refuse or let through, or any.
@@ -77,7 +86,11 @@ fn wire_helpers(b: &[u8]) {
     if wire::strip_opt(&mut s) {
         assert!(!wire::has_edns(&s), "OPT left after strip_opt");
     }
-    let _ = wire::read_name(b, 12);
+    if let Ok((name, _)) = wire::read_name(b, 12) {
+        let qtype = b.first().map_or(1, |&t| u16::from(t));
+        let _ = special::lookup(&name, qtype, &[(Ipv4Addr::new(192, 168, 0, 7), b.len() as u8)]);
+    }
+    let _ = special::lookup(&String::from_utf8_lossy(b), 12, &[]);
 }
 
 fuzz_target!(|ops: Vec<Op>| {
@@ -88,6 +101,8 @@ fuzz_target!(|ops: Vec<Op>| {
     let cfg = Config { cache_entries: 32, max_pending: 8, max_stale_secs: 600, ..Config::default() };
     let mut r = Resolver::new(cfg, z, 0x5eed);
     r.set_upstreams(&UP);
+    // The WAN's subnet: its private reverse names are forwarded.
+    r.set_forwarded_reverse(&[(Ipv4Addr::new(192, 168, 0, 2), 24)]);
     let mut now = 1_000u64;
     let mut last_up: Option<(core::net::IpAddr, Vec<u8>)> = None;
     let mut asked: Vec<SocketAddr> = Vec::new();

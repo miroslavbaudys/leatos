@@ -1,4 +1,5 @@
-//! The DNS forwarder: local zone → cache → upstream, sans-IO.
+//! The DNS forwarder: local zone → special-use names → cache → upstream,
+//! sans-IO.
 //!
 //! - **Queries** from LAN clients: [`Resolver::handle_query`] (datagrams),
 //!   [`Resolver::handle_query_tcp`] (one message from a TCP connection).
@@ -35,6 +36,10 @@
 //! without asking for 30 s (failure recheck timer). Answers we refuse
 //! ourselves (rebind protection) are never replaced by stale data.
 //!
+//! Special-use names ([`crate::special`], [`Config::special_use`]):
+//! `localhost`, `onion`, `invalid`, `test`, `local`, private reverse names
+//! and the like are answered here and never forwarded.
+//!
 //! Extended DNS Errors (RFC 8914), to clients that sent EDNS: Stale Answer
 //! (3) / Stale NXDOMAIN Answer (19) on stale answers, No Reachable
 //! Authority (22) on our SERVFAIL when no upstream answered or there is
@@ -59,6 +64,7 @@
 //! are planned.
 
 use crate::cache::{Cache, Key};
+use crate::special;
 use crate::wire::{self, Rdata};
 use crate::zone::{Lookup, View, Zone};
 use alloc::collections::BTreeMap;
@@ -107,6 +113,9 @@ pub struct Config {
     /// Keep expired entries this long to answer stale when the upstream
     /// fails or is slow (RFC 8767); 0 = off.
     pub max_stale_secs: u32,
+    /// Answer special-use names ourselves ([`crate::special`]) instead of
+    /// forwarding them.
+    pub special_use: bool,
 }
 
 impl Default for Config {
@@ -119,6 +128,7 @@ impl Default for Config {
             max_pending: 256,
             prefetch: true,
             max_stale_secs: 86_400,
+            special_use: true,
         }
     }
 }
@@ -145,6 +155,9 @@ pub struct Stats {
     pub hidden: u64,
     /// Queries that came over TCP (also counted in `queries`).
     pub tcp_queries: u64,
+    /// Special-use names answered without asking upstream
+    /// ([`crate::special`]; also counted in `local_answers`).
+    pub special: u64,
 }
 
 /// An Extended DNS Error (RFC 8914): INFO-CODE and EXTRA-TEXT.
@@ -215,6 +228,8 @@ pub struct Resolver {
     /// Queries answered per `[[dns.host]]` entry (index; A or other types,
     /// not PTR), like a firewall rule's hits.
     pub host_hits: Vec<u64>,
+    /// [`Resolver::set_forwarded_reverse`].
+    forwarded_reverse: Vec<(Ipv4Addr, u8)>,
 }
 
 /// RFC 1918, loopback, link-local, "this network".
@@ -250,6 +265,7 @@ impl Resolver {
             rng: seed | 1,
             stats: Stats::default(),
             host_hits: Vec::new(),
+            forwarded_reverse: Vec::new(),
         }
     }
 
@@ -267,6 +283,13 @@ impl Resolver {
 
     pub fn set_upstreams<A: Copy + Into<IpAddr>>(&mut self, servers: &[A]) {
         self.upstreams = servers.iter().map(|&a| a.into()).collect();
+    }
+
+    /// Subnets whose reverse names go upstream although they are private
+    /// ([`crate::special`]): the WAN's own subnet, whose names the router
+    /// upstream knows.
+    pub fn set_forwarded_reverse(&mut self, subnets: &[(Ipv4Addr, u8)]) {
+        self.forwarded_reverse = subnets.to_vec();
     }
 
     pub fn upstreams(&self) -> &[IpAddr] {
@@ -361,6 +384,17 @@ impl Resolver {
             }
             self.host_hits[i] += 1;
         }
+        // 2. Special-use names (never forwarded either).
+        let found = match found {
+            Lookup::NotLocal if self.cfg.special_use => {
+                let s = special::lookup(&q.name, q.qtype, &self.forwarded_reverse);
+                if !matches!(s, Lookup::NotLocal) {
+                    self.stats.special += 1;
+                }
+                s
+            }
+            f => f,
+        };
         let local = match found {
             Lookup::A(ips) => Some((
                 wire::RCODE_NOERROR,
@@ -393,7 +427,7 @@ impl Resolver {
             return alloc::vec![Action::Reply { to: client, data, tcp }];
         }
 
-        // 2. Cache, per question and DNSSEC flags.
+        // 3. Cache, per question and DNSSEC flags.
         let key = Key::of(query, q);
         let edns = wire::has_edns(query);
         let waiter = Waiter {
@@ -414,7 +448,7 @@ impl Resolver {
             return out;
         }
 
-        // 3. Stale, at once: the last refresh failed moments ago, or there
+        // 4. Stale, at once: the last refresh failed moments ago, or there
         // is nobody to ask.
         let stale = self.cache.stale(now_ms, &key, h.id);
         if let Some(data) = &stale
@@ -428,7 +462,7 @@ impl Resolver {
             ..waiter
         };
 
-        // 4. Upstream (merge identical in-flight questions with the same
+        // 5. Upstream (merge identical in-flight questions with the same
         // DNSSEC flags).
         if let Some(id) = self.by_question.get(&key)
             && let Some(p) = self.pending.get_mut(id)
@@ -845,6 +879,42 @@ mod tests {
         );
         assert_eq!(r.stats.ignored_responses, 2);
         assert_eq!(r.handle_upstream(2, UP1, &good).len(), 1);
+    }
+
+    #[test]
+    fn special_use_names_are_answered_and_never_forwarded() {
+        use crate::wire::TYPE_AAAA;
+        let mut r = resolver();
+        let a = r.handle_query(0, client(1), &build_query(1, "LocalHost", TYPE_A));
+        let (_, d) = reply(&a);
+        let recs = wire::records(d).unwrap();
+        assert_eq!(wire::answer_ipv4s(d, &recs), vec![Ipv4Addr::LOCALHOST]);
+        let a = r.handle_query(0, client(1), &build_query(2, "app.localhost", TYPE_AAAA));
+        let (_, d) = reply(&a);
+        let recs = wire::records(d).unwrap();
+        assert_eq!(wire::answer_ipv6s(d, &recs), vec![Ipv6Addr::LOCALHOST]);
+        for (id, name, qtype) in [
+            (3, "facebookcorewwwi.onion", TYPE_A),
+            (4, "wpad", TYPE_A),
+            (5, "1.0.31.172.in-addr.arpa", TYPE_PTR),
+            (6, "x.invalid", TYPE_AAAA),
+        ] {
+            let a = r.handle_query(0, client(1), &build_query(id, name, qtype));
+            let (_, d) = reply(&a);
+            assert_eq!((rcode(d), wire::Header::parse(d).unwrap().id), (RCODE_NXDOMAIN, id), "{name}");
+        }
+        assert_eq!((r.stats.special, r.stats.local_answers, r.stats.forwarded), (6, 6, 0));
+        // The local zone comes first: the router's own subnet keeps its PTR.
+        let a = r.handle_query(0, client(1), &build_query(7, "10.1.168.192.in-addr.arpa", TYPE_PTR));
+        assert_eq!(rcode(reply(&a).1), RCODE_NOERROR);
+        assert_eq!(r.stats.special, 6);
+        // The WAN's subnet goes upstream.
+        r.set_forwarded_reverse(&[(Ipv4Addr::new(10, 0, 2, 15), 24)]);
+        upstream(&r.handle_query(0, client(1), &build_query(8, "3.2.0.10.in-addr.arpa", TYPE_PTR)));
+        // Switched off: forwarded as before.
+        r.reconfigure(Config { special_use: false, ..Config::default() });
+        upstream(&r.handle_query(0, client(1), &build_query(9, "facebookcorewwwi.onion", TYPE_A)));
+        assert_eq!((r.stats.special, r.stats.forwarded), (6, 2));
     }
 
     #[test]

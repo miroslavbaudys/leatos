@@ -106,7 +106,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   → `PortShared::pppoe_session`, up/down → router-stack address + `LeaseChange`. PADT at
   reboot/upgrade/power-off from the datapath (`mgmt::Action`; `PowerOff` = the ACPI power
   button, polled by `svc` at most every 250 ms, then leases saved like a reboot).
-- `services.rs`: per network a DHCP server + DNS, one resolver/zone, all UDP on `net::local` (step
+- `services.rs`: per network a DHCP server + DNS, one resolver/zone (the WAN's subnet passed on as
+  `set_wan_subnet`: its private reverse names still go upstream), all UDP on `net::local` (step
   3): DNS :53 per network's link (answers from the network's address), `services::Upstream` a fresh
   random upstream port per query on the WAN (bound in `local` and `CLIENT_PORTS`), DHCP :67 (replies
   broadcast from the network's address). With IPv6 an RA `Advertiser` per network, frames straight

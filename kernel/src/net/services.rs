@@ -363,6 +363,7 @@ fn resolver_config(d: &config::Dns) -> resolver::Config {
         rebind_protection: d.rebind_protection,
         prefetch: d.prefetch,
         max_stale_secs: d.stale_secs,
+        special_use: d.special_use,
         // Over TLS the first query after a while also waits for TCP and
         // the TLS handshake (two more round trips).
         timeout_ms: if d.tls { 3000 } else { 1500 },
@@ -914,6 +915,13 @@ impl LanServices {
     pub fn set_upstreams(&mut self, servers: &[Ipv4Addr]) {
         self.lease_dns = servers.to_vec();
         self.refresh_lease_upstreams();
+    }
+
+    /// The WAN's address and prefix: private reverse names in its subnet
+    /// still go upstream (the router in front of us knows them; the rest
+    /// of the private ranges are answered locally, `proto_dns::special`).
+    pub fn set_wan_subnet(&mut self, addr: Option<(Ipv4Addr, u8)>) {
+        self.dns.set_forwarded_reverse(addr.as_slice());
     }
 
     /// The ISP's IPv6 DNS servers (`net::wan6`), or the WAN's IPv6 address

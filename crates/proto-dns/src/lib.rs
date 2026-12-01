@@ -3,6 +3,7 @@
 //!
 //! - [`wire`]: message parsing/building (bounds-checked, fuzz-tested)
 //! - [`zone`]: local authoritative names + reverse records
+//! - [`special`]: special-use names answered locally (RFC 6761, 6303, 7686)
 //! - [`cache`]: bounded TTL cache with in-place TTL aging
 //! - [`resolver`]: zone → cache → upstream, with retries and merging
 //! - [`tcp`]: DNS over TCP framing for one client connection (bounded)
@@ -18,6 +19,7 @@ extern crate alloc;
 
 pub mod cache;
 pub mod resolver;
+pub mod special;
 pub mod tcp;
 pub mod wire;
 pub mod zone;

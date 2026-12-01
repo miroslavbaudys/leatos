@@ -188,6 +188,33 @@ EDNS query carries EDE 3.
 Each upstream query leaves from a fresh random port (Kaminsky hardening;
 `dns_port_random=0` keeps one port per boot), and static local records
 (`[[dns.host]]`, with views) are served (docs/dns-views.md).
+**Special-use names** (2026-12-01, `proto_dns::special`; boot argument
+`dns_special=0` forwards them): answered by the router after the local
+zone, never forwarded. `localhost` and below: 127.0.0.1 / ::1 (forwarded,
+rebind protection refused the upstream's 127.0.0.1). NXDOMAIN for `onion`
+(RFC 7686, a MUST), `invalid`, `test`, `local` (RFC 6762 §22.1),
+`home.arpa` when it is not a local domain, `use-application-dns.net`
+(Firefox keeps its DNS on the router) and A / AAAA for single labels
+(dnsmasq's `domain-needed`; other types such as `com` DS still go up).
+`resolver.arpa` (RFC 9462) is never forwarded. Reverse names in private
+and special ranges (RFC 6303 / 7793: RFC 1918, 100.64/10, 0/8, 127/8,
+169.254/16, the documentation ranges, `::1`, fc00::/7, fe80::/10,
+2001:db8::/32) are local: an address NXDOMAIN (127.0.0.1 and ::1 are
+`localhost`), a shorter name (a zone apex) no data, DNS-SD's
+`b._dns-sd._udp.<net>.in-addr.arpa` NXDOMAIN. The WAN's own subnet is
+the exception: behind another router (double NAT) its reverse names still
+go upstream, to the router that knows them. `example` is forwarded (the
+lab uses it). `.local` is mDNS (the reflector is unaffected): only clients
+that ask the router over unicast (containers, apps with their own
+resolver) see the change, an NXDOMAIN at once instead of the root's, and
+the ISP no longer sees the names. It breaks only an upstream that serves a
+`.local` zone (an Active Directory `corp.local` behind `dns.upstreams`);
+the workaround is `dns_special=0`, which turns all of this off. The config refuses these names as `dns.domain`, a network's
+`domain` or a `[[dns.host]]` override (`local`, `localhost`, `onion`,
+`invalid`, `arpa` but `home.arpa`). Counter `special` in `/api/status`
+`dns`, the CLI `status` and the DNS page; lab check (answers, counters,
+nothing in the WAN capture; negative control
+`LAB_ROUTER_ARGS=dns_special=0`).
 **Open:** retrying truncated upstream answers over TCP, DoH,
 blocklists, DNSSEC validation.
 

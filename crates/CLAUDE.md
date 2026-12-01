@@ -94,7 +94,12 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     (`net::wan4`, docs/local-stack.md step 2b).
   - `v6::pd` DHCPv6 prefix delegation client (RFC 8415: Solicit/Advertise/Request/Reply,
     Renew/Rebind, DUID-LL, retransmission with jitter); fuzz target `dhcp6`.
-- `proto-dns`: the forwarder: zone → cache (TTL aging, prefetch, serve-stale) → upstream.
+- `proto-dns`: the forwarder: zone → special-use names → cache (TTL aging, prefetch, serve-stale)
+  → upstream.
+  - `special`: RFC 6761 / 6303 / 7686 names answered locally (`localhost` loopback; `onion`,
+    `invalid`, `test`, `local`, single-label A/AAAA, private reverse names NXDOMAIN), after the
+    zone; `Resolver::set_forwarded_reverse` = the WAN's subnet, whose reverse names still go up;
+    `Config::special_use` (boot argument `dns_special=0`), counter `special`.
   - The zone also answers `router.<domain>` AAAA (`add_router6`) and `ip6.arpa` of the networks'
     /64s. `set_router_for(view, …)`: a view on a link of its own (WireGuard) gets that link's
     router address for `router.<domain>`.

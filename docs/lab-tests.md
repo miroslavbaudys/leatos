@@ -67,6 +67,11 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
   EDNS query; negative control `LAB_ROUTER_ARGS=dns_stale=0`.
 - DNS over TCP: big.isp.example (850 B TXT from the ISP's cacheless dnsmasq in front of dnsd)
   truncated over UDP, whole over TCP; negative control `LAB_ROUTER_ARGS=dns_tcp=0`.
+- DNS special-use names (`proto_dns::special`): `localhost` → 127.0.0.1; `leakcheck.onion`, the
+  single label `leakcheck` (crafted A query) and 172.31.250.1's reverse name → NXDOMAIN; the
+  resolver's `forwarded` stays, `special` grows by 4, and none of them is in the router's WAN
+  capture (valid only with forwarded `isp.example` queries in it; not with DoT). Negative control
+  `LAB_ROUTER_ARGS=dns_special=0` (both checks fail).
 - Full-size ICMP: `LAB_BIG_PING=1473 LAB_ROUTER_ARGS=fw_frag=0` is its negative control.
   Fragmented `ping -s 3000` both ways; negative control `LAB_ROUTER_ARGS=fw_frag=0`.
 - Web interface origin checks, raw requests from the client: a rebound `Host` gets 421, a cross-site

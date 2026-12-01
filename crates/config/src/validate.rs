@@ -406,6 +406,8 @@ fn networks(c: &Config, x: &mut Issues) {
                 format!("{p}.domain"),
                 "must be a DNS name (letters, digits, '-', labels separated by '.')",
             );
+        } else if let Some(why) = n.domain.as_deref().and_then(special_use) {
+            x.add(format!("{p}.domain"), why);
         }
         address(n, p, x);
     }
@@ -1017,6 +1019,8 @@ fn dns(c: &Config, x: &mut Issues) {
             "dns.domain",
             "must be a DNS name (letters, digits, '-', labels separated by '.')",
         );
+    } else if let Some(why) = special_use(&d.domain) {
+        x.add("dns.domain", why);
     }
     if d.hosts.len() > MAX_DNS_HOSTS {
         x.add("dns.host", format!("at most {MAX_DNS_HOSTS} records"));
@@ -1050,6 +1054,10 @@ fn dns_hosts(c: &Config, x: &mut Issues) {
             }
             HostName::Override(n) if n.ends_with(".arpa") => {
                 x.add(format!("{path}.name"), "reverse names are made from the records");
+                continue;
+            }
+            HostName::Override(n) if let Some(why) = special_use(n) => {
+                x.add(format!("{path}.name"), why);
                 continue;
             }
             HostName::Override(_) if h.networks.is_empty() => x.add(
@@ -1198,6 +1206,24 @@ fn is_label(s: &str) -> bool {
         && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-')
         && b[0] != b'-'
         && b[b.len() - 1] != b'-'
+}
+
+/// Why `name` cannot be a local domain or an override: it is or lies under
+/// a special-use name the resolver answers itself (`proto_dns::special`,
+/// RFC 6761, 6762, 7686) or under `arpa` other than `home.arpa` (RFC 8375).
+fn special_use(name: &str) -> Option<&'static str> {
+    let under = |d: &str| {
+        name.len() >= d.len()
+            && name[name.len() - d.len()..].eq_ignore_ascii_case(d)
+            && (name.len() == d.len() || name.as_bytes()[name.len() - d.len() - 1] == b'.')
+    };
+    if ["localhost", "local", "onion", "invalid"].iter().any(|d| under(d)) {
+        Some("a special-use name (localhost, local, onion, invalid) the router answers itself")
+    } else if under("arpa") && !under("home.arpa") {
+        Some("under arpa only home.arpa is for local names")
+    } else {
+        None
+    }
 }
 
 pub(crate) fn is_domain(s: &str) -> bool {
