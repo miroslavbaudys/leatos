@@ -82,7 +82,7 @@ PVH / Multiboot2 command line on x86_64, QEMU `-append` via `QEMU_APPEND`. They 
 | `wan6_ip=addr/len` | – | development IPv6 WAN (step 2b; DHCPv6-PD replaces it): the WAN's address |
 | `wan6_gw=addr` | – | development IPv6 WAN: its gateway |
 | `lan6_prefix=prefix` | – | development IPv6 WAN: network `i` gets `<prefix>:<i>::/64` |
-| `lan_antispoof=0` | – | IPv6 from a network with a source outside its /64s not dropped: the lab's negative control |
+| `lan_antispoof=0` | – | Forwarded packets from a network with a source not its own (IPv4: outside its subnet and routes, IPv6: its /64s) not dropped: the lab's negative control |
 | `v6_unreachable=0` | – | the delegated prefix's unused /64s go out the default route instead of ICMPv6 no-route (RFC 7084 WPD-5): the lab's negative control |
 | `pd_keep=0` | – | don't ask for the last delegated prefix again after a restart: the lab's negative control |
 

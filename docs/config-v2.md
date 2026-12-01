@@ -265,6 +265,14 @@ ports:
   the WAN's own subnet stay allowed (an ISP's private gateway, such as
   10.x over PPPoE, is not affected). Boot argument `wan_antispoof=0` turns
   it off (the lab's negative control).
+- **Forged sources from a network** (BCP 38): a forwarded packet whose
+  source is outside its network's subnet and the `[[route]]`s through
+  that network is dropped (`spoofed`), before conntrack, so a host cannot
+  reach another network under someone else's address, get a fresh
+  per-host budget per forged source, or make the router send replies on
+  with that source. Packets to the router itself are not checked (DHCP
+  from 0.0.0.0). Boot argument `lan_antispoof=0` turns it off (the lab's
+  negative control; IPv6 the same, docs/ipv6.md).
 
 ### `[[firewall.redirect]]`
 Redirects (DNAT inside, the UniFi/OpenWrt "NTP/DNS redirect"): new
@@ -321,6 +329,35 @@ they are about. A zone-limited redirect thus also puts the other zones'
 connections to those ports in that shard (their NAT ports come from it,
 so the WAN side finds them); keep redirects to small services.
 
+### `[firewall.timeouts]`
+How long a tracked connection may stay idle, in seconds (5 s to 7 days), like OpenWrt's
+`nf_conntrack_*_timeout` and UniFi's "Firewall State Timeouts". A field left out keeps the
+default, the minimum the NAT RFCs ask for; values below are allowed. Applied live: each tracked
+connection takes a new value with its next packet (`fwd::conntrack::Timeouts`, both families).
+
+```toml
+[firewall.timeouts]
+tcp_established = 7440       # RFC 5382: ≥ 2 h 4 min (endpoints idle 2 h, then a keepalive)
+tcp_syn_sent = 240           # only the SYN seen          ┐
+tcp_syn_recv = 240           # the SYN+ACK seen           │ RFC 5382 "transitory":
+tcp_fin_wait = 240           # a FIN from one side        │ ≥ 4 min
+tcp_time_wait = 240          # FINs from both sides       │
+tcp_close = 240              # after a RST (RFC 7857)     ┘
+udp = 120                    # RFC 4787: ≥ 2 min; no reply yet
+udp_stream = 300             # replied (5 min recommended)
+udp_well_known = 30          # to ports below 1024 (DNS, NTP, QUIC): RFC 4787 REQ-5a
+udp_well_known_stream = 180
+icmp = 60                    # echo, RFC 5508: ≥ 60 s
+```
+
+- UniFi's other TCP states map onto these: Close Wait = `tcp_fin_wait` (the FIN came from the
+  responder), Last ACK = `tcp_time_wait`. RSTs are not checked against sequence numbers: a
+  connection the endpoints kept after one (a blind RST, RFC 5961) reopens with its next packet.
+- Not assured connections (TCP before the handshake's last ACK, UDP without a reply) are
+  early-dropped when the table is full, whatever their timeout.
+- Web interface: Firewall → Connection timeouts (empty = default); CLI `config set
+  firewall.timeouts.udp = 600`.
+
 ### `[[route]]`
 Static routes to subnets behind other routers (a lab router, a VPN box):
 
@@ -350,7 +387,7 @@ At most 16. The route leaves through the network whose subnet holds `via`
 - **Forwarding** (`fwd::Forwarder::set_static_routes`): in the table
   (`RouteKind::Static`) while a connected subnet holds `via`; a connected
   route or the default with the same destination wins. Hosts behind a
-  network's router count as inside for WAN anti-spoofing, redirects,
+  network's router count as inside for anti-spoofing (both ways), redirects,
   `recheck` (their connections came in on that network, in its zone) and
   shard selection (`ShardHints::routed`); they are NATed to the internet
   like the network's own.

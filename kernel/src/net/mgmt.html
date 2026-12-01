@@ -426,6 +426,22 @@
       <p class="hint">A network takes part only through a rule here, and its zone must accept everything or allow <b>mdns</b> (Zones above). Finding a device is not reaching it: clients still need the zones or a rule to open connections to it.</p>
       <div class="tw"><table id="mdnsstats"></table></div>
     </form>
+    <form class="card cfg" autocomplete="off"><h3>Connection timeouts</h3>
+      <div class="form">
+        <label>TCP SYN sent, s<input data-path="firewall.timeouts.tcp_syn_sent" data-opt type="number" min="5" max="604800" placeholder="240"></label>
+        <label>TCP SYN received, s<input data-path="firewall.timeouts.tcp_syn_recv" data-opt type="number" min="5" max="604800" placeholder="240"></label>
+        <label>TCP established, s<input data-path="firewall.timeouts.tcp_established" data-opt type="number" min="5" max="604800" placeholder="7440"></label>
+        <label>TCP FIN wait (half-closed), s<input data-path="firewall.timeouts.tcp_fin_wait" data-opt type="number" min="5" max="604800" placeholder="240"></label>
+        <label>TCP time wait (both FINs), s<input data-path="firewall.timeouts.tcp_time_wait" data-opt type="number" min="5" max="604800" placeholder="240"></label>
+        <label>TCP close (after a RST), s<input data-path="firewall.timeouts.tcp_close" data-opt type="number" min="5" max="604800" placeholder="240"></label>
+        <label>UDP, no reply yet, s<input data-path="firewall.timeouts.udp" data-opt type="number" min="5" max="604800" placeholder="120"></label>
+        <label>UDP stream (replied), s<input data-path="firewall.timeouts.udp_stream" data-opt type="number" min="5" max="604800" placeholder="300"></label>
+        <label>UDP to ports below 1024, no reply, s<input data-path="firewall.timeouts.udp_well_known" data-opt type="number" min="5" max="604800" placeholder="30"></label>
+        <label>UDP to ports below 1024, replied, s<input data-path="firewall.timeouts.udp_well_known_stream" data-opt type="number" min="5" max="604800" placeholder="180"></label>
+        <label>ICMP echo, s<input data-path="firewall.timeouts.icmp" data-opt type="number" min="5" max="604800" placeholder="60"></label>
+      </div>
+      <p class="hint">How long a tracked connection may stay idle, in seconds (5 s to 7 days); empty = the default shown, the minimum the NAT RFCs ask for (RFC 5382 TCP, RFC 4787 UDP, RFC 5508 ICMP). Shorter values free the table sooner but cut idle connections: SSH or database sessions that send a keepalive only every 2 h need TCP established above 7200. Applied at once, to each connection with its next packet.</p>
+    </form>
     <div class="card"><h3>Dropped packets by reason</h3><div class="tw"><table id="drops"></table></div>
       <p class="hint">Counted since boot by the forwarding plane (packets the router forwards, not its own).</p>
       <p class="hint" id="fragst"></p></div>

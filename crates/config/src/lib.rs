@@ -482,11 +482,103 @@ pub struct Firewall {
     pub forwards: Vec<Forward>,
     #[serde(rename = "redirect", skip_serializing_if = "Vec::is_empty")]
     pub redirects: Vec<Redirect>,
+    /// Connection tracking timeouts (`[firewall.timeouts]`).
+    #[serde(skip_serializing_if = "Timeouts::is_default")]
+    pub timeouts: Timeouts,
 }
 
 impl Firewall {
     pub fn is_empty(&self) -> bool {
-        self.rules.is_empty() && self.forwards.is_empty() && self.redirects.is_empty()
+        self.rules.is_empty() && self.forwards.is_empty() && self.redirects.is_empty() && self.timeouts.is_default()
+    }
+}
+
+/// Idle timeouts of tracked connections in seconds (`[firewall.timeouts]`,
+/// docs/config-v2.md); a field left out keeps the router's default (the
+/// RFC minimums: `DEFAULT`). Like OpenWrt's and UniFi's settings, values
+/// below them are allowed.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Timeouts {
+    /// TCP: only the SYN seen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tcp_syn_sent: Option<u32>,
+    /// TCP: the SYN+ACK seen, the initiator's last ACK not yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tcp_syn_recv: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tcp_established: Option<u32>,
+    /// TCP: a FIN from one side (half-closed).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tcp_fin_wait: Option<u32>,
+    /// TCP: FINs from both sides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tcp_time_wait: Option<u32>,
+    /// TCP: after a RST.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tcp_close: Option<u32>,
+    /// UDP without a reply yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub udp: Option<u32>,
+    /// UDP with a reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub udp_stream: Option<u32>,
+    /// UDP to ports below 1024 (DNS, NTP, QUIC), without a reply yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub udp_well_known: Option<u32>,
+    /// UDP to ports below 1024, with a reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub udp_well_known_stream: Option<u32>,
+    /// ICMP echo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icmp: Option<u32>,
+}
+
+impl Timeouts {
+    /// The defaults in seconds, in field order (`fwd::conntrack::timeout`).
+    pub const DEFAULT: [(&'static str, u32); 11] = [
+        ("tcp_syn_sent", 240),
+        ("tcp_syn_recv", 240),
+        ("tcp_established", 7440),
+        ("tcp_fin_wait", 240),
+        ("tcp_time_wait", 240),
+        ("tcp_close", 240),
+        ("udp", 120),
+        ("udp_stream", 300),
+        ("udp_well_known", 30),
+        ("udp_well_known_stream", 180),
+        ("icmp", 60),
+    ];
+    /// Accepted values, seconds.
+    pub const RANGE: core::ops::RangeInclusive<u32> = 5..=604_800;
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The fields in [`Self::DEFAULT`]'s order: (name, set value).
+    pub fn fields(&self) -> [(&'static str, Option<u32>); 11] {
+        let v = [
+            self.tcp_syn_sent,
+            self.tcp_syn_recv,
+            self.tcp_established,
+            self.tcp_fin_wait,
+            self.tcp_time_wait,
+            self.tcp_close,
+            self.udp,
+            self.udp_stream,
+            self.udp_well_known,
+            self.udp_well_known_stream,
+            self.icmp,
+        ];
+        core::array::from_fn(|i| (Self::DEFAULT[i].0, v[i]))
+    }
+
+    /// Every timeout in seconds, defaults filled in, in [`Self::DEFAULT`]'s
+    /// order.
+    pub fn seconds(&self) -> [u32; 11] {
+        let f = self.fields();
+        core::array::from_fn(|i| f[i].1.unwrap_or(Self::DEFAULT[i].1))
     }
 }
 

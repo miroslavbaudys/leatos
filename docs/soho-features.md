@@ -253,9 +253,17 @@ lease changes, unless `dns.upstreams` is set).
 `kernel/src/net/datapath.rs`, verified end to end in the lab:
 - NAPT/masquerade on the WAN with **endpoint-independent mapping**
   (RFC 4787) and endpoint-dependent filtering. NAT ports 10000–39999
-  (router-local sockets use ≥ 60000; forwarded ports are skipped). Port preservation when free.
+  (router-local sockets use ≥ 60000; forwarded ports are skipped). The source port is kept
+  only when it is in that range, free and one of its shard's (every 16th port); else the
+  shard's next free port from there (from a keyed hash of a port outside the range).
 - Conntrack: TCP state (SYN → established → closing/closed) with
-  timeouts, UDP unreplied/assured, ICMP echo; 16 shards sharing one
+  timeouts at the RFC minimums (since 2026-12-01, configurable: `[firewall.timeouts]`,
+  docs/config-v2.md): TCP established 2 h 4 min; SYN sent, SYN received, FIN wait, time
+  wait and after a RST 4 min (RFC 5382, RFC 7857; a RST is not checked against sequence
+  numbers, so the next packet of a connection the endpoints kept reopens it); UDP 2 min
+  unreplied, 5 min replied (RFC 4787; to ports below 1024 30 s / 3 min); ICMP echo 60 s
+  (RFC 5508). Connections not yet assured are early-dropped when the table is full. 16
+  shards sharing one
   budget of 16384 entries (`conntrack::Budget`); all NAT state flushed when
   the WAN address changes.
 - ICMP errors: TTL-exceeded generated (rate-limited, 50/s), and errors

@@ -51,7 +51,9 @@ enum Op {
     SetIpv6(bool),
     Tick(u16),
     Expire(u8),
-    SetPolicy(bool),
+    /// The policy on or off; with `Some(ms)`, every connection timeout
+    /// that short (config `[firewall.timeouts]`: expiry under `Tick`).
+    SetPolicy(bool, Option<u16>),
     SetMtu(u16),
     SetWanAddr(Option<Addr>),
 }
@@ -104,6 +106,7 @@ fn policy() -> Policy {
         redirects: vec![Redirect { from: None, protos: proto::UDP, lo: 123, hi: 123, to: Ipv4Addr::new(192, 168, 1, 101), to_port: None }],
         router_tcp_peers: vec![(Ipv4Addr::new(8, 8, 8, 8), 853)],
         router_tcp_peers6: vec![],
+        timeouts: Default::default(),
     }
 }
 
@@ -697,8 +700,27 @@ fuzz_target!(|ops: Vec<Op>| {
                 fw.expire_some(now, max as usize);
                 continue;
             }
-            Op::SetPolicy(on) => {
-                fw.set_policy(on.then(policy));
+            Op::SetPolicy(on, short) => {
+                fw.set_policy(on.then(|| {
+                    let mut p = policy();
+                    if let Some(ms) = short {
+                        let ms = ms as u64;
+                        p.timeouts = fwd::conntrack::Timeouts {
+                            tcp_syn_sent: ms,
+                            tcp_syn_recv: ms,
+                            tcp_established: ms,
+                            tcp_fin_wait: ms,
+                            tcp_time_wait: ms,
+                            tcp_close: ms,
+                            udp: ms,
+                            udp_stream: ms,
+                            udp_well_known: ms,
+                            udp_well_known_stream: ms,
+                            icmp: ms,
+                        };
+                    }
+                    p
+                }));
                 fw.recheck();
                 continue;
             }

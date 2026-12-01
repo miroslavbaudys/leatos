@@ -151,6 +151,7 @@ pub(crate) fn check(c: &Config) -> Result<(), Vec<Issue>> {
     rules(c, &mut x);
     forwards(c, &mut x);
     redirects(c, &mut x);
+    timeouts(c, &mut x);
     routes(c, &mut x);
     dns(c, &mut x);
     mdns(c, &mut x);
@@ -533,6 +534,18 @@ fn address(n: &Network, p: &str, x: &mut Issues) {
 }
 
 // ---- firewall --------------------------------------------------------------
+
+fn timeouts(c: &Config, x: &mut Issues) {
+    let r = crate::Timeouts::RANGE;
+    for (name, v) in c.firewall.timeouts.fields() {
+        if let Some(v) = v.filter(|v| !r.contains(v)) {
+            x.add(
+                format!("firewall.timeouts.{name}"),
+                format!("{v} s: must be {}–{} s (7 days)", r.start(), r.end()),
+            );
+        }
+    }
+}
 
 fn zones(c: &Config, x: &mut Issues) {
     if c.zones.len() > MAX_ZONES {

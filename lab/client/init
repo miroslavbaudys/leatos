@@ -740,6 +740,73 @@ if [ -n "$fw" ]; then
   fi
 fi
 
+# IPv4 anti-spoofing on the LAN side (BCP 38): the client pings the ISP
+# from 198.18.0.77, outside its network. The router must drop it as
+# "spoofed" before conntrack and NAT. Negative control
+# LAB_ROUTER_ARGS=lan_antispoof=0 (forwarded: spoofed unchanged).
+lsp() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb grep -o '"spoofed":[0-9]*' | $bb cut -d: -f2; }
+ls0=$(lsp)
+if $bb ip addr add 198.18.0.77/32 dev eth0; then
+  $bb ping -c 2 -W 1 -I 198.18.0.77 "$ISP" >/dev/null 2>&1
+  $bb ip addr del 198.18.0.77/32 dev eth0 2>/dev/null
+  $bb sleep 1
+  ls1=$(lsp)
+  if [ -n "$ls0" ] && [ -n "$ls1" ] && [ "$ls1" -gt "$ls0" ]; then
+    pass "lan anti-spoofing: forged 198.18.0.77 from the LAN dropped ($((ls1 - ls0)) packet(s))"
+  else
+    fail "lan anti-spoofing: forged 198.18.0.77 from the LAN: spoofed ${ls0:-?} -> ${ls1:-?} (want more)"
+  fi
+else
+  fail "lan anti-spoofing: cannot add the forged address"
+fi
+
+# Connection timeouts (config [firewall.timeouts], applied live): with
+# udp = udp_stream = 5 s, 40 UDP datagrams from distinct ports to the ISP
+# (port 40000, never answered but by an ICMP unreachable, which counts as
+# a reply) add about 40 tracked connections that are gone 12 s later. The
+# config is restored afterwards. Negative control LAB_CT_TIMEOUT=0
+# (lab_ct_timeout=0: the config is left as it is, 2 / 5 min: they stay).
+if $bb grep -q 'lab_guest=' /proc/cmdline; then
+  ctpost() { $bb wget -q -T 20 -O - --header "Content-Type: application/toml" --post-data="$($bb cat "$1")" \
+    "http://admin:lab-pass@192.168.1.1/api/config" 2>&1; }
+  ctn() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb grep -o '"conntrack":[0-9]*' | $bb cut -d: -f2; }
+  $bb wget -q -T 5 -O /tmp/ct-orig.toml "http://admin:lab-pass@192.168.1.1/api/config" 2>/dev/null
+  ctset=yes
+  if $bb grep -q 'lab_ct_timeout=0' /proc/cmdline; then
+    ctset=no
+  else
+    { $bb cat /tmp/ct-orig.toml; printf '\n[firewall.timeouts]\nudp = 5\nudp_stream = 5\n'; } >/tmp/ct-short.toml
+    r=$(ctpost /tmp/ct-short.toml)
+    case "$r" in *'"applied":true'*) ;; *) fail "connection timeouts: config not applied: $r"; ctset=failed ;; esac
+  fi
+  if [ "$ctset" != failed ]; then
+    c0=$(ctn)
+    n=0
+    while [ $n -lt 40 ]; do
+      (echo ct | $bb nc -u -w 1 -p $((50100 + n)) "$ISP" 40000 >/dev/null 2>&1) &
+      n=$((n + 1))
+    done
+    $bb sleep 2
+    c1=$(ctn)
+    $bb sleep 12
+    c2=$(ctn)
+    wait
+    if [ -z "$c0" ] || [ -z "$c1" ] || [ -z "$c2" ]; then
+      fail "connection timeouts: no conntrack count in /api/status"
+    elif [ $((c1 - c0)) -lt 30 ]; then
+      fail "connection timeouts: the 40 UDP flows were not tracked (conntrack $c0 -> $c1)"
+    elif [ $((c2 - c0)) -le 10 ]; then
+      pass "connection timeouts: udp = 5 s applied live, 40 idle UDP flows expired (conntrack $c0 -> $c1 -> $c2 after 12 s)"
+    else
+      fail "connection timeouts: idle UDP flows still tracked after 12 s (conntrack $c0 -> $c1 -> $c2, udp = 5 s set: $ctset)"
+    fi
+    if [ "$ctset" = yes ]; then
+      r=$(ctpost /tmp/ct-orig.toml)
+      case "$r" in *'"applied":true'*) ;; *) fail "connection timeouts: original config not restored: $r" ;; esac
+    fi
+  fi
+fi
+
 # --- static routes (scripts/lab-test.sh LAB_ROUTES) ----------------------------------
 # The router has [[route]] lab-behind: 10.30.0.0/24 via us (192.168.1.100);
 # 10.30.0.5 lives on our loopback, a host "behind" a LAN router. Option 121

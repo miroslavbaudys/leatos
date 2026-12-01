@@ -105,6 +105,8 @@ pub struct Policy {
     pub router_tcp_peers: Vec<(Ipv4Addr, u16)>,
     /// The same for IPv6 servers (DNS over TLS over IPv6).
     pub router_tcp_peers6: Vec<(Ipv6Addr, u16)>,
+    /// Connection timeouts (config `[firewall.timeouts]`), both families.
+    pub timeouts: crate::conntrack::Timeouts,
 }
 
 /// A port forward (`[[firewall.forward]]`), compiled: new connections to
@@ -640,8 +642,10 @@ pub struct Forwarder {
     /// sent to the default route (RFC 7084 WPD-5: the ISP would route them
     /// back until the hop limit runs out). [`Self::set_delegated6`].
     delegated6: Option<(Ipv6Addr, u8)>,
-    /// Drop IPv6 from a network whose source is not in one of its /64s
-    /// (BCP 38; no NAT hides it); off only for the lab's negative control.
+    /// Drop forwarded packets from a network whose source is not its own
+    /// (BCP 38): IPv4 outside its subnet, IPv6 outside its /64s (and the
+    /// static routes through it, both); off only for the lab's negative
+    /// control.
     pub lan_antispoof: bool,
 }
 
@@ -683,16 +687,34 @@ fn key6(f: &[u8], v: &V6) -> Key6 {
     }
 }
 
-/// The flow of the IPv6 packet an ICMPv6 error quotes at `at` (its header
-/// and at least 8 bytes behind it; extension headers are not walked).
+/// The flow of the IPv6 packet an ICMPv6 error quotes at `at`: its header,
+/// the extension headers (a Packet Too Big about a fragmented datagram
+/// quotes its Fragment header, RFC 8201 / RFC 4890 §4.3.1), and at least
+/// 8 bytes of the upper-layer header. The quote is cut, so its payload
+/// length is not checked. A later fragment carries no ports: none.
 fn quoted6(f: &[u8], at: usize) -> Option<crate::conntrack::Tuple<Ipv6Addr>> {
-    let h = f.get(at..at + 48)?;
+    let h = f.get(at..at + 40)?;
     if h[0] >> 4 != 6 {
         return None;
     }
     let (src, dst) = (wire::get_ip6(h, 8), wire::get_ip6(h, 24));
-    let l4 = &h[40..];
-    let (proto, sport, dport) = match h[6] {
+    let (mut nh, mut off) = (h[6], at + 40);
+    for count in 0..=wire::Ipv6View::MAX_EXT_HEADERS {
+        let len = match nh {
+            0 if count == 0 => (*f.get(off + 1)? as usize + 1) * 8,
+            43 | 60 => (*f.get(off + 1)? as usize + 1) * 8,
+            44 if wire::get16(f.get(off..off + 4)?, 2) >> 3 != 0 => return None,
+            44 => 8,
+            _ => break,
+        };
+        nh = *f.get(off)?;
+        off += len;
+        if off - (at + 40) > wire::Ipv6View::MAX_EXT_BYTES {
+            return None;
+        }
+    }
+    let l4 = f.get(off..off + 8)?;
+    let (proto, sport, dport) = match nh {
         p @ (PROTO_TCP | PROTO_UDP) => (p, wire::get16(l4, 0), wire::get16(l4, 2)),
         PROTO_ICMPV6 if matches!(l4[0], wire::ICMPV6_ECHO_REQUEST | wire::ICMPV6_ECHO_REPLY) => {
             let id = wire::get16(l4, 4);
@@ -761,7 +783,9 @@ fn extract_key(f: &[u8], v: &Ipv4View) -> Key {
                     0,
                 )
             }
-            wire::ICMP_DEST_UNREACH | wire::ICMP_TIME_EXCEEDED => {
+            // Errors quoting the packet after 8 bytes (RFC 792): its
+            // flow's, translated back (RFC 5508 REQ-3).
+            wire::ICMP_DEST_UNREACH | wire::ICMP_TIME_EXCEEDED | wire::ICMP_PARAM_PROBLEM => {
                 let ip = v.l4 + 8;
                 let Some(h) = f.get(ip..ip + 20).filter(|h| h[0] >> 4 == 4) else {
                     return Key::Other;
@@ -1261,6 +1285,9 @@ impl Forwarder {
             }
         }
         self.ct.set_reserved(reserved);
+        let timeouts = policy.as_ref().map(|p| p.timeouts).unwrap_or_default();
+        self.ct.set_timeouts(timeouts);
+        self.ct6.set_timeouts(timeouts);
         self.policy = policy;
     }
 
@@ -1388,6 +1415,21 @@ impl Forwarder {
     fn spoofed_from_wan(&self, wan: &Interface, src: Ipv4Addr) -> bool {
         let inside = |(a, l): (Ipv4Addr, u8)| broadcast_of(a, l) == broadcast_of(src, l);
         src.is_loopback() || (self.inside_networks(src) && !wan.addr.is_some_and(inside))
+    }
+
+    /// A source no forwarded packet from the network `ingress` may carry
+    /// (BCP 38 / RFC 3704): outside its subnet and the static routes
+    /// through it. NAT would hide it from the internet, but it would still
+    /// reach the other networks (no NAT between them), get a connection
+    /// and host budget of its own, and its replies would be sent on with
+    /// that source.
+    fn spoofed_from_lan(&self, ingress: IfIndex, src: Ipv4Addr) -> bool {
+        let iface = &self.ifs[ingress as usize];
+        let inside = |(a, l): (Ipv4Addr, u8)| broadcast_of(a, l) == broadcast_of(src, l);
+        self.lan_antispoof
+            && iface.role == Role::Lan
+            && !iface.addr.is_some_and(inside)
+            && !self.routes.iter().any(|r| r.kind == RouteKind::Static && r.egress == ingress && r.contains(src))
     }
 
     /// `ip` is on one of the networks or routed through a router on one.
@@ -2040,6 +2082,9 @@ impl Forwarder {
         if to_us && !nat_conn && dnat.is_none() {
             return self.input(now, ingress, buf, len, &v);
         }
+        if self.spoofed_from_lan(ingress, v.src(f)) {
+            return self.drop(DropReason::Spoofed);
+        }
 
         // Route on the destination after translation.
         let conn: Option<Conn> = hit.and_then(|(id, _)| self.ct.get(id).cloned());
@@ -2330,7 +2375,9 @@ impl Forwarder {
         let Some(v) = Ipv4View::parse(f, ETH_HDR) else {
             return self.drop(DropReason::Malformed);
         };
-        if iface.role == Role::Wan && self.wan_antispoof && self.spoofed_from_wan(&iface, v.src(f)) {
+        if (iface.role == Role::Wan && self.wan_antispoof && self.spoofed_from_wan(&iface, v.src(f)))
+            || self.spoofed_from_lan(ingress, v.src(f))
+        {
             return self.drop(DropReason::Spoofed);
         }
         if !self.fragments || v.frag_offset == 0 || (v.proto == PROTO_TCP && v.frag_offset == 1) {
@@ -2675,6 +2722,30 @@ mod tests {
             0,
             "inner header checksum"
         );
+    }
+
+    #[test]
+    fn inbound_parameter_problem_for_nat_flow_is_translated() {
+        // RFC 5508 REQ-3: every error that quotes the packet, not only
+        // unreachable and time exceeded.
+        let mut fw = router();
+        let port = syn_out(&mut fw);
+        let quote_seg = tcp_segment(ROUTER_WAN, SERVER, port, 80, TCP_SYN, b"");
+        let quoted = ipv4_frame(ROUTER_WAN, SERVER, PROTO_TCP, 60, &quote_seg);
+        let mut icmp = vec![wire::ICMP_PARAM_PROBLEM, 0, 0, 0, 20, 0, 0, 0];
+        icmp.extend_from_slice(&quoted[ETH_HDR..ETH_HDR + 28]);
+        let c = wire::checksum(&icmp);
+        wire::put16(&mut icmp, 2, c);
+        let mut f = to(WAN_MAC, ipv4_frame(SERVER, ROUTER_WAN, PROTO_ICMP, 60, &icmp));
+        let Verdict::Forward { egress, len, .. } = run(&mut fw, 1, WAN, &mut f) else {
+            panic!("parameter problem not forwarded")
+        };
+        assert_eq!(egress, LAN);
+        let f = &f[..len];
+        let v = view(f);
+        assert_eq!((v.dst(f), f[v.l4]), (HOST, wire::ICMP_PARAM_PROBLEM));
+        assert_eq!(wire::get_ip(f, v.l4 + 8 + 12), HOST, "inner source restored");
+        assert!(checksums_ok(f));
     }
 
     #[test]
@@ -3576,6 +3647,53 @@ mod tests {
         // Switched off (the lab's negative control): forwarded.
         fw.wan_antispoof = false;
         assert!(matches!(run(&mut fw, 3, WAN, &mut syn(HOST)), Verdict::Forward { .. }));
+    }
+
+    #[test]
+    fn policy_timeouts_reach_both_tables() {
+        let mut fw = router();
+        zoned(&mut fw);
+        let t = crate::conntrack::Timeouts { udp: 5_000, ..Default::default() };
+        fw.set_policy(Some(Policy { forward: vec![0, 0b111, 0b011], timeouts: t, ..Policy::default() }));
+        assert_eq!((fw.ct.timeouts(), fw.ct6.timeouts()), (&t, &t));
+        let mut f = udp_frame(LAN_MAC, HOST, SERVER, 40000, 3478);
+        assert!(matches!(run(&mut fw, 100, LAN, &mut f), Verdict::Forward { .. }));
+        assert!(fw.ct.iter().all(|c| c.expires == 100 + 5_000));
+        // No policy: the defaults again.
+        fw.set_policy(None);
+        assert_eq!(fw.ct.timeouts(), &crate::conntrack::Timeouts::default());
+    }
+
+    #[test]
+    fn lan_sources_outside_the_network_are_spoofed() {
+        let mut fw = router();
+        zoned(&mut fw);
+        fw.set_policy(Some(Policy { forward: vec![0, 0b111, 0b011], ..Policy::default() }));
+        // Another network's address, an outside one, and martians: never
+        // forwarded, neither out of the WAN nor to another network.
+        for src in [GUEST_HOST, SERVER, LAB_HOST, Ipv4Addr::new(0, 0, 0, 0), Ipv4Addr::new(240, 0, 0, 1)] {
+            for dst in [SERVER, GUEST_HOST] {
+                let mut f = tcp_frame(LAN_MAC, src, dst, 5000, 80, TCP_SYN);
+                assert_eq!(run(&mut fw, 0, LAN, &mut f), Verdict::Drop(DropReason::Spoofed), "{src} → {dst}");
+            }
+        }
+        assert!(fw.ct.is_empty(), "no connection for a spoofed source");
+        // To the router itself: its stack decides (DHCP from 0.0.0.0).
+        let mut f = udp_frame(LAN_MAC, Ipv4Addr::new(0, 0, 0, 0), Ipv4Addr::BROADCAST, 68, 67);
+        assert_eq!(run(&mut fw, 0, LAN, &mut f), Verdict::Local);
+        // Its own subnet passes; a routed subnet through it too, once routed.
+        let mut f = tcp_frame(LAN_MAC, HOST, SERVER, 5000, 80, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { .. }));
+        fw.set_static_routes(&[LAB]);
+        let mut f = tcp_frame(LAN_MAC, LAB_HOST, SERVER, 5000, 80, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { .. }));
+        // The routed subnet from another network: not through that one.
+        let mut f = tcp_frame(GUEST_MAC, LAB_HOST, SERVER, 5001, 80, TCP_SYN);
+        assert_eq!(run(&mut fw, 0, GUEST, &mut f), Verdict::Drop(DropReason::Spoofed));
+        // Switched off (the lab's negative control): forwarded.
+        fw.lan_antispoof = false;
+        let mut f = tcp_frame(LAN_MAC, Ipv4Addr::new(203, 0, 113, 77), SERVER, 5002, 80, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { .. }));
     }
 
     const LAB_GW: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 2);
@@ -5097,6 +5215,36 @@ mod tests {
         wire::put16(&mut ptb, 2, c);
         let mut e = frame6(WAN_MAC, hop, H6, 60, PROTO_ICMPV6, &ptb);
         assert_eq!(run(&mut fw, 1, WAN, &mut e), dropped(DropReason::Invalid));
+    }
+
+    #[test]
+    fn ipv6_errors_quoting_extension_headers_reach_the_host() {
+        let mut fw = router6f();
+        let dgram = udp6(H6, S6, 5000, 4433, b"");
+        let mut f = frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &dgram);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward6 { .. }));
+        let hop = "2001:db8:7::1";
+        let ptb_about = |fw: &mut Forwarder, quoted: &[u8]| {
+            let mut ptb = vec![2u8, 0, 0, 0, 0, 0, 0x05, 0x00];
+            ptb.extend_from_slice(quoted);
+            let c = wire::icmpv6_checksum(a6(hop), a6(H6), &ptb);
+            wire::put16(&mut ptb, 2, c);
+            let mut e = frame6(WAN_MAC, hop, H6, 60, PROTO_ICMPV6, &ptb);
+            run(fw, 1, WAN, &mut e)
+        };
+        // The first fragment of a large datagram of that flow (RFC 8201):
+        // Fragment header, then the UDP header.
+        let first = [(44u8, vec![0, 0, 0, 1, 0, 0, 0, 9]), (60u8, vec![0, 0, 1, 4, 0, 0, 0, 0])];
+        let q = ipv6_frame(LAN_MAC, a6(H6), a6(S6), 63, &first, PROTO_UDP, &dgram);
+        assert!(matches!(ptb_about(&mut fw, &q[ETH_HDR..q.len() - 64]), Verdict::Forward6 { egress: LAN, .. }));
+        // A later fragment carries no ports: not related to anything.
+        let later = [(44u8, vec![0, 0, 0x05, 0x01, 0, 0, 0, 9])];
+        let q = ipv6_frame(LAN_MAC, a6(H6), a6(S6), 63, &later, PROTO_UDP, &dgram);
+        assert!(matches!(ptb_about(&mut fw, &q[ETH_HDR..q.len() - 64]), Verdict::Drop(_)));
+        // Another flow behind the same headers: invalid.
+        let other = udp6(H6, S6, 5001, 4433, b"");
+        let q = ipv6_frame(LAN_MAC, a6(H6), a6(S6), 63, &first, PROTO_UDP, &other);
+        assert_eq!(ptb_about(&mut fw, &q[ETH_HDR..q.len() - 64]), dropped(DropReason::Invalid));
     }
 
     #[test]

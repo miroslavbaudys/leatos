@@ -979,8 +979,54 @@ pub fn firewall() -> fwd::forwarder::Policy {
         redirects,
         router_tcp_peers,
         router_tcp_peers6,
+        timeouts: conntrack_timeouts(&c.firewall.timeouts),
     }
 }
+
+/// `[firewall.timeouts]` (seconds; left out: the defaults) for the
+/// forwarder (milliseconds).
+fn conntrack_timeouts(t: &schema::Timeouts) -> fwd::conntrack::Timeouts {
+    let [syn_sent, syn_recv, established, fin_wait, time_wait, close, udp, udp_stream, wk, wk_stream, icmp] =
+        t.seconds().map(|s| s as u64 * 1000);
+    fwd::conntrack::Timeouts {
+        tcp_syn_sent: syn_sent,
+        tcp_syn_recv: syn_recv,
+        tcp_established: established,
+        tcp_fin_wait: fin_wait,
+        tcp_time_wait: time_wait,
+        tcp_close: close,
+        udp,
+        udp_stream,
+        udp_well_known: wk,
+        udp_well_known_stream: wk_stream,
+        icmp,
+    }
+}
+
+// The config's defaults (shown on the web page, docs/config-v2.md) are the
+// forwarder's.
+const _: () = {
+    use fwd::conntrack::timeout as t;
+    let d = schema::Timeouts::DEFAULT;
+    let ms = [
+        t::TCP_SYN_SENT,
+        t::TCP_SYN_RECV,
+        t::TCP_ESTABLISHED,
+        t::TCP_FIN_WAIT,
+        t::TCP_TIME_WAIT,
+        t::TCP_CLOSE,
+        t::UDP,
+        t::UDP_STREAM,
+        t::UDP_WELL_KNOWN,
+        t::UDP_WELL_KNOWN_STREAM,
+        t::ICMP,
+    ];
+    let mut i = 0;
+    while i < ms.len() {
+        assert!(d[i].1 as u64 * 1000 == ms[i], "config and fwd timeout defaults differ");
+        i += 1;
+    }
+};
 
 /// The enabled `[[mdns.reflect]]` entries for `proto_mdns::Reflector`,
 /// networks as indices into [`networks`] (validated: names exist, types
@@ -1405,8 +1451,9 @@ pub fn wan_mtu() -> Option<u16> {
     arg_u64(bootargs(), "wan_mtu").filter(|m| (1280..=9000).contains(m)).map(|m| m as u16)
 }
 
-/// `lan_antispoof=0`: IPv6 from a network with a source outside its /64s
-/// is not dropped: the negative control of the lab check.
+/// `lan_antispoof=0`: forwarded packets from a network with a source that
+/// is not its own (IPv4 outside its subnet, IPv6 outside its /64s) are not
+/// dropped: the negative control of the lab checks.
 pub fn lan_antispoof() -> bool {
     arg_u64(bootargs(), "lan_antispoof") != Some(0)
 }

@@ -85,6 +85,8 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
   `mgmt.throttle.evicted` rises. Negative controls `LAB_MGMT_SAME_SOURCE=1`,
   `LAB_ROUTER_ARGS=mgmt_evict=0`.
 - Firewall end to end.
+- LAN anti-spoofing (BCP 38): the client pings the ISP from 198.18.0.77, outside its network;
+  the router drops it (`spoofed` rises). Negative control `LAB_ROUTER_ARGS=lan_antispoof=0`.
 - Client ports, from the router's WAN capture: the ISP's UDP probes to unbound client ports and 68
   draw no ICMP unreachable (any code), and they never reach the router's own UDP (the client's
   `local.udp_unbound` before and after); upstream DNS queries use many ports. Negative controls
@@ -227,6 +229,8 @@ adds eth0.20.
   (`cgi-bin/slow`; negative control `LAB_FWD_CUT=1`).
 - Anti-spoofing: the ISP connects to the forward from the forged source 192.168.1.77
   (`cgi-bin/spoof`): dropped as `spoofed`, forward hits unchanged.
+- Connection timeouts: `[firewall.timeouts]` `udp = udp_stream = 5` set live; 40 idle UDP flows
+  to the ISP leave the `conntrack` count within 12 s; the config is restored.
 - Reject: the refused guest HTTP fails at once with a RST (`rejected` counter).
 - Recheck: a running guest ping stops when a live config takes the guest zone's internet away
   (`revoked`).
@@ -239,6 +243,7 @@ adds eth0.20.
   - `LAB_GUEST_REJECT=drop`: the reject check fails.
   - `LAB_ROUTER_ARGS=fw_recheck=0`: the recheck check fails.
   - `LAB_ROUTER_ARGS=wan_antispoof=0`: the anti-spoofing check fails.
+  - `LAB_CT_TIMEOUT=0`: the timeouts are not set; the connection timeouts check fails.
   - `LAB_FORWARD=0`: forward, hairpin and forward-target-out fail.
   - `LAB_REDIRECT=0`: both redirect checks fail.
   - `LAB_GUEST_DOMAIN=0`: lease domain, labguest and router checks fail.

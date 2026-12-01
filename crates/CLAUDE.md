@@ -45,7 +45,12 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
     reason `host-limit`), by /64 for IPv6.
   - A full table or a shard's NAT ports taken early-drops a sampled not-assured connection
     (`EVICT_SCAN`, `early_drops`).
-  - TCP established only after the handshake's last ACK.
+  - TCP states SynSent → SynRecv → Established → FinWait (one FIN) / TimeWait (both) / Close
+    (RST; reopened by the next non-SYN/FIN packet if it was established); established only after
+    the handshake's last ACK.
+  - `Timeouts` (defaults = RFC minimums, `conntrack::timeout`) per table, set through
+    `Policy::timeouts` (config `[firewall.timeouts]`, `config::Timeouts::DEFAULT` must match:
+    a const check in the kernel's `config.rs`).
   - `expire_some` bounded per call (the kernel: ≤ 32 per shard, ≤ 256 per pass); expired entries
     invisible via `lookup_live`.
 - `frag`: IP fragments without reassembly, IPv4 and IPv6 (`Key`/`Decision` enums): the first
@@ -190,7 +195,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   `serde_json` for the web form; defaults, `deny_unknown_fields`, cross-field validation with paths,
   `needs_trial`.
   - Sections: `[[network]]`, `[[zone]]`, `[[firewall.rule]]`, `[[firewall.forward]]`,
-    `[[firewall.redirect]]`, `[[mdns.reflect]]` (from/to networks, service types; zone service
+    `[[firewall.redirect]]`, `[firewall.timeouts]` (seconds, `Timeouts::seconds`),
+    `[[mdns.reflect]]` (from/to networks, service types; zone service
     `mdns`).
   - `dhcp.range` at most 4096 addresses (`MAX_DHCP_POOL`).
   - `[[route]]`: static routes via a router on a network or the WAN subnet (DHCP option 121); IPv6

@@ -2502,3 +2502,35 @@ fn wg_dns_views() {
         ["dns.host[0].networks[0]"]
     );
 }
+
+#[test]
+fn firewall_timeouts_parse_default_and_validate() {
+    // Left out: defaults, and nothing written back.
+    let c = parse(&lan_doc("192.168.1.1/24", "")).unwrap();
+    assert!(c.firewall.timeouts.is_default());
+    assert!(!c.to_toml().contains("timeouts"));
+    assert_eq!(c.firewall.timeouts.seconds()[2], 7440);
+    // Some set: those change, the rest keep the defaults; round trip.
+    let doc = lan_doc("192.168.1.1/24", "[firewall.timeouts]\ntcp_established = 86400\nudp = 30\n");
+    let c = parse(&doc).unwrap();
+    let s = c.firewall.timeouts.seconds();
+    assert_eq!((s[2], s[6], s[7], s[10]), (86400, 30, 300, 60));
+    assert_eq!(parse(&c.to_toml()).unwrap(), c);
+    // Out of range, and unknown names, refused.
+    assert_eq!(
+        invalid(|c| {
+            c.firewall.timeouts.icmp = Some(4);
+            c.firewall.timeouts.tcp_established = Some(604_801);
+        }),
+        ["firewall.timeouts.tcp_established", "firewall.timeouts.icmp"]
+    );
+    assert!(issues(|c| c.firewall.timeouts.udp = Some(5)).is_empty());
+    assert!(parse(&lan_doc("192.168.1.1/24", "[firewall.timeouts]\ntcp_close_wait = 60\n")).is_err());
+    // The CLI's `config set` / `config unset` by path.
+    let c = parse(&lan_doc("192.168.1.1/24", "")).unwrap();
+    let c = c.with_assignment("firewall.timeouts.udp = 600").unwrap();
+    assert_eq!(c.firewall.timeouts.udp, Some(600));
+    // Checked on save, as every value.
+    assert!(parse(&c.with_assignment("firewall.timeouts.udp = 1").unwrap().to_toml()).is_err());
+    assert!(c.without("firewall.timeouts.udp").unwrap().firewall.timeouts.is_default());
+}

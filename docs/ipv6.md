@@ -157,8 +157,10 @@ New or changed (2026-11-20):
   prefix, our ULA, `::1`, `::`, `ff00::/8` or `fe80::/10` (in forwarded
   packets) are dropped as `spoofed`, the IPv4 rule extended. **LAN ingress
   (new, BCP 38):** a forwarded packet whose source is not in its network's
-  /64s is dropped as `spoofed`. IPv4 NAT hides a forged source; IPv6
-  routes it to the ISP.
+  /64s is dropped as `spoofed`. IPv4 does the same since 2026-12-01
+  (outside the network's subnet and routes): NAT hid a forged source from
+  the internet, but not from the other networks, the per-host limit or
+  CAKE's host isolation.
 - **Forward IPv6 fragments, don't reassemble.** IPv6 fragments are
   common (large EDNS answers, some VPNs). The first fragment must carry
   the whole header chain through the L4 header (RFC 7112), otherwise drop.

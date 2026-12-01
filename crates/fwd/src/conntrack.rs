@@ -142,15 +142,109 @@ pub const NAT_PORTS: (u16, u16) = (10_000, 39_999);
 /// stopped), so a full table costs a bounded scan per new connection.
 pub const EVICT_SCAN: usize = 64;
 
-/// Timeouts in milliseconds.
+/// Default timeouts in milliseconds: the minimums of RFC 4787 (UDP), RFC
+/// 5382 (TCP), RFC 5508 (ICMP) and RFC 7857 (RST); config
+/// `[firewall.timeouts]` changes them ([`Timeouts`]). Connections that are
+/// not assured are early-dropped when the table is full, so the longer
+/// transitory timers cost no room under a flood.
 pub mod timeout {
-    pub const TCP_SYN: u64 = 120_000;
-    pub const TCP_ESTABLISHED: u64 = 7_200_000;
-    pub const TCP_CLOSING: u64 = 120_000;
-    pub const TCP_CLOSED: u64 = 10_000;
-    pub const UDP_UNREPLIED: u64 = 30_000;
-    pub const UDP_ASSURED: u64 = 180_000;
-    pub const ICMP: u64 = 30_000;
+    /// Transitory (RFC 5382 REQ-5: ≥ 4 min): only the SYN seen.
+    pub const TCP_SYN_SENT: u64 = 240_000;
+    /// Transitory: the SYN+ACK seen, the initiator's ACK not yet.
+    pub const TCP_SYN_RECV: u64 = 240_000;
+    /// RFC 5382 REQ-5: ≥ 2 h 4 min, so the first keepalive of an endpoint
+    /// idle for 2 h (the usual default) still finds its connection.
+    pub const TCP_ESTABLISHED: u64 = 7_440_000;
+    /// Transitory: a FIN from one side (half-closed: the other side may
+    /// still send for long).
+    pub const TCP_FIN_WAIT: u64 = 240_000;
+    /// Transitory: FINs from both sides.
+    pub const TCP_TIME_WAIT: u64 = 240_000;
+    /// After a RST (RFC 7857 §2.2: 4 min). Not checked against sequence
+    /// numbers, so a blind RST that the endpoints ignore (RFC 5961) does
+    /// not end the connection: its next packet reopens it.
+    pub const TCP_CLOSE: u64 = 240_000;
+    /// RFC 4787 REQ-5: ≥ 2 min, 5 min recommended.
+    pub const UDP: u64 = 120_000;
+    pub const UDP_STREAM: u64 = 300_000;
+    /// UDP to a well-known port (below 1024: DNS, NTP, QUIC on 443): RFC
+    /// 4787 REQ-5a allows shorter timers, so the many one-shot queries
+    /// free their slot sooner.
+    pub const UDP_WELL_KNOWN: u64 = 30_000;
+    pub const UDP_WELL_KNOWN_STREAM: u64 = 180_000;
+    /// RFC 5508 REQ-1: ≥ 60 s.
+    pub const ICMP: u64 = 60_000;
+}
+
+/// Idle timeouts per state, in milliseconds (config `[firewall.timeouts]`,
+/// [`Conntrack::set_timeouts`]). A connection takes a new value with its
+/// next packet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timeouts {
+    pub tcp_syn_sent: u64,
+    pub tcp_syn_recv: u64,
+    pub tcp_established: u64,
+    pub tcp_fin_wait: u64,
+    pub tcp_time_wait: u64,
+    pub tcp_close: u64,
+    /// UDP without a reply yet.
+    pub udp: u64,
+    /// UDP with a reply.
+    pub udp_stream: u64,
+    /// The two UDP timers for destination ports below 1024.
+    pub udp_well_known: u64,
+    pub udp_well_known_stream: u64,
+    pub icmp: u64,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        use timeout::*;
+        Self {
+            tcp_syn_sent: TCP_SYN_SENT,
+            tcp_syn_recv: TCP_SYN_RECV,
+            tcp_established: TCP_ESTABLISHED,
+            tcp_fin_wait: TCP_FIN_WAIT,
+            tcp_time_wait: TCP_TIME_WAIT,
+            tcp_close: TCP_CLOSE,
+            udp: UDP,
+            udp_stream: UDP_STREAM,
+            udp_well_known: UDP_WELL_KNOWN,
+            udp_well_known_stream: UDP_WELL_KNOWN_STREAM,
+            icmp: ICMP,
+        }
+    }
+}
+
+impl Timeouts {
+    /// UDP timeouts of a connection to `dport`: (unreplied, replied).
+    fn udp(&self, dport: u16) -> (u64, u64) {
+        if dport < 1024 {
+            (self.udp_well_known, self.udp_well_known_stream)
+        } else {
+            (self.udp, self.udp_stream)
+        }
+    }
+
+    fn tcp(&self, st: TcpState) -> u64 {
+        match st {
+            TcpState::SynSent => self.tcp_syn_sent,
+            TcpState::SynRecv => self.tcp_syn_recv,
+            TcpState::Established => self.tcp_established,
+            TcpState::FinWait => self.tcp_fin_wait,
+            TcpState::TimeWait => self.tcp_time_wait,
+            TcpState::Close => self.tcp_close,
+        }
+    }
+
+    /// The timeout of a connection's first packet `orig`.
+    fn initial<A>(&self, orig: &Tuple<A>) -> u64 {
+        match orig.proto {
+            PROTO_TCP => self.tcp_syn_sent,
+            PROTO_UDP => self.udp(orig.dport).0,
+            _ => self.icmp,
+        }
+    }
 }
 
 /// An address family conntrack tracks: what it hashes and counts by.
@@ -228,10 +322,17 @@ pub enum Dir {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TcpState {
+    /// The SYN seen.
     SynSent,
+    /// The SYN+ACK seen (`Conn::synack_from`), the last ACK not yet.
+    SynRecv,
     Established,
-    Closing,
-    Closed,
+    /// A FIN from one side.
+    FinWait,
+    /// FINs from both sides.
+    TimeWait,
+    /// A RST.
+    Close,
 }
 
 #[derive(Clone, Debug)]
@@ -247,6 +348,11 @@ pub struct Conn<A = Ipv4Addr> {
     /// TCP: the side that answered the SYN with SYN+ACK in this handshake;
     /// a plain ACK from the other side then establishes the connection.
     pub synack_from: Option<Dir>,
+    /// TCP: closed by a RST while established; any packet but a RST, SYN
+    /// or FIN reopens it (the RST was blind or refused by the endpoint).
+    pub rst_while_established: bool,
+    /// TCP: the directions a FIN came from (bit = [`Dir`]).
+    pub fins: u8,
     /// A reply has been seen.
     pub replied: bool,
     pub expires: u64,
@@ -324,6 +430,7 @@ pub struct Conntrack<A = Ipv4Addr> {
     /// to an external port finds its shard without a lookup.
     shards: u16,
     shard: u16,
+    timeouts: Timeouts,
     pub stats: Stats,
 }
 
@@ -361,8 +468,19 @@ impl<A: Addr> Conntrack<A> {
             hash_key,
             shards,
             shard,
+            timeouts: Timeouts::default(),
             stats: Stats::default(),
         }
+    }
+
+    /// Idle timeouts from now on (a connection takes them with its next
+    /// packet).
+    pub fn set_timeouts(&mut self, t: Timeouts) {
+        self.timeouts = t;
+    }
+
+    pub fn timeouts(&self) -> &Timeouts {
+        &self.timeouts
     }
 
     /// Also count against `budget` (shared with the other shards). Call
@@ -464,7 +582,7 @@ impl<A: Addr> Conntrack<A> {
         self.conns.iter().enumerate().filter_map(|(i, c)| c.as_ref().map(|c| (i, c)))
     }
 
-    fn insert(&mut self, now: u64, orig: Tuple<A>, reply: Tuple<A>, nat: bool, mapped: bool, tcp_flags: u8) -> Option<ConnId> {
+    fn insert(&mut self, now: u64, orig: Tuple<A>, reply: Tuple<A>, nat: bool, mapped: bool, _tcp_flags: u8) -> Option<ConnId> {
         if self.index.contains_key(&orig) || self.index.contains_key(&reply) {
             self.stats.clashes += 1;
             return None; // clash (e.g. two internal hosts, same remote, same EIM port race)
@@ -485,8 +603,10 @@ impl<A: Addr> Conntrack<A> {
             mapped,
             tcp: (orig.proto == PROTO_TCP).then_some(TcpState::SynSent),
             synack_from: None,
+            rst_while_established: false,
+            fins: 0,
             replied: false,
-            expires: now + initial_timeout(orig.proto, tcp_flags),
+            expires: now + self.timeouts.initial(&orig),
             packets: [0; 2],
             bytes: [0; 2],
             flow_hash: A::tuple_hash(self.hash_key, &orig),
@@ -536,7 +656,7 @@ impl<A: Addr> Conntrack<A> {
             PROTO_TCP => {
                 let st = c.tcp.get_or_insert(TcpState::SynSent);
                 if tcp_flags & (TCP_SYN | TCP_ACK | TCP_RST) == TCP_SYN
-                    && matches!(*st, TcpState::Closing | TcpState::Closed)
+                    && matches!(*st, TcpState::FinWait | TcpState::TimeWait | TcpState::Close)
                 {
                     // The tuple reused by a new connection (a peer
                     // reconnecting from the same port): start over, else
@@ -545,15 +665,29 @@ impl<A: Addr> Conntrack<A> {
                     *st = TcpState::SynSent;
                     c.replied = dir == Dir::Reply;
                     c.synack_from = None;
+                    c.rst_while_established = false;
+                    c.fins = 0;
                 }
                 if tcp_flags & TCP_RST != 0 {
-                    *st = TcpState::Closed;
+                    c.rst_while_established = *st == TcpState::Established;
+                    *st = TcpState::Close;
+                } else if *st == TcpState::Close
+                    && c.rst_while_established
+                    && tcp_flags & (TCP_SYN | TCP_FIN) == 0
+                {
+                    // Data or an ACK after a RST: the endpoints did not
+                    // take it (out of window, RFC 5961), the connection
+                    // lives on.
+                    *st = TcpState::Established;
+                    c.rst_while_established = false;
                 } else if tcp_flags & TCP_FIN != 0 {
-                    *st = TcpState::Closing;
-                } else if *st == TcpState::SynSent {
+                    c.fins |= 1 << d;
+                    *st = if c.fins == 3 { TcpState::TimeWait } else { TcpState::FinWait };
+                } else if matches!(*st, TcpState::SynSent | TcpState::SynRecv) {
                     let syn_ack = tcp_flags & (TCP_SYN | TCP_ACK);
                     if syn_ack == (TCP_SYN | TCP_ACK) {
                         c.synack_from = Some(dir);
+                        *st = TcpState::SynRecv;
                     } else if syn_ack == TCP_ACK && c.synack_from.is_some_and(|d| d != dir) {
                         // The initiator's ACK after the SYN+ACK: the
                         // handshake is complete. Not the SYN+ACK alone, else
@@ -562,16 +696,13 @@ impl<A: Addr> Conntrack<A> {
                         *st = TcpState::Established;
                     }
                 }
-                match *st {
-                    TcpState::SynSent => timeout::TCP_SYN,
-                    TcpState::Established => timeout::TCP_ESTABLISHED,
-                    TcpState::Closing => timeout::TCP_CLOSING,
-                    TcpState::Closed => timeout::TCP_CLOSED,
-                }
+                self.timeouts.tcp(*st)
             }
-            PROTO_UDP if c.replied => timeout::UDP_ASSURED,
-            PROTO_UDP => timeout::UDP_UNREPLIED,
-            _ => timeout::ICMP,
+            PROTO_UDP => {
+                let (unreplied, replied) = self.timeouts.udp(c.orig.dport);
+                if c.replied { replied } else { unreplied }
+            }
+            _ => self.timeouts.icmp,
         };
         c.expires = now + t;
     }
@@ -793,14 +924,6 @@ impl Conntrack<Ipv4Addr> {
     }
 }
 
-fn initial_timeout(proto: u8, _tcp_flags: u8) -> u64 {
-    match proto {
-        PROTO_TCP => timeout::TCP_SYN,
-        PROTO_UDP => timeout::UDP_UNREPLIED,
-        _ => timeout::ICMP,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -870,36 +993,75 @@ mod tests {
             .unwrap();
         ct.create(0, t(PROTO_UDP, LAN_A, 20000, REMOTE2, 1), Some(WAN), 0)
             .unwrap();
-        assert_eq!(ct.expire(timeout::UDP_UNREPLIED), 2);
+        assert_eq!(ct.expire(timeout::UDP), 2);
         assert!(ct.is_empty() && ct.mappings.is_empty() && ct.used_ports.is_empty());
     }
 
     #[test]
     fn tcp_state_drives_timeouts() {
         let mut ct = Conntrack::new(100, 1);
-        let id = ct
-            .create(
-                0,
-                t(PROTO_TCP, LAN_A, 40000, REMOTE, 80),
-                Some(WAN),
-                TCP_SYN,
-            )
-            .unwrap();
-        assert_eq!(ct.get(id).unwrap().expires, timeout::TCP_SYN);
-        // The SYN+ACK alone is half-open (SYN timeout, early-droppable).
+        // Distinct timers (config `[firewall.timeouts]`), so each state
+        // shows which one it took.
+        let to = Timeouts {
+            tcp_syn_sent: 1_000,
+            tcp_syn_recv: 2_000,
+            tcp_established: 3_000,
+            tcp_fin_wait: 4_000,
+            tcp_time_wait: 5_000,
+            tcp_close: 6_000,
+            ..Timeouts::default()
+        };
+        ct.set_timeouts(to);
+        let id = ct.create(0, t(PROTO_TCP, LAN_A, 40000, REMOTE, 80), Some(WAN), TCP_SYN).unwrap();
+        let st = |ct: &Conntrack, now: u64| {
+            let c = ct.get(id).unwrap();
+            (c.tcp.unwrap(), c.expires - now)
+        };
+        assert_eq!(st(&ct, 0), (TcpState::SynSent, 1_000));
+        // The SYN+ACK alone is half-open (early-droppable).
         ct.update(10, id, Dir::Reply, TCP_SYN | TCP_ACK, 60);
-        assert_eq!(ct.get(id).unwrap().tcp, Some(TcpState::SynSent));
-        assert_eq!(ct.get(id).unwrap().expires, 10 + timeout::TCP_SYN);
+        assert_eq!(st(&ct, 10), (TcpState::SynRecv, 2_000));
         assert!(!ct.get(id).unwrap().assured());
         ct.update(15, id, Dir::Original, TCP_ACK, 60);
-        assert_eq!(ct.get(id).unwrap().tcp, Some(TcpState::Established));
-        assert_eq!(ct.get(id).unwrap().expires, 15 + timeout::TCP_ESTABLISHED);
+        assert_eq!(st(&ct, 15), (TcpState::Established, 3_000));
         assert!(ct.get(id).unwrap().assured());
+        // One FIN: half-closed; data the other way keeps it there.
         ct.update(20, id, Dir::Original, TCP_FIN | TCP_ACK, 60);
-        assert_eq!(ct.get(id).unwrap().tcp, Some(TcpState::Closing));
+        assert_eq!(st(&ct, 20), (TcpState::FinWait, 4_000));
+        ct.update(25, id, Dir::Reply, TCP_ACK, 1400);
+        assert_eq!(st(&ct, 25), (TcpState::FinWait, 4_000));
+        // A second FIN from the same side changes nothing; the other's
+        // ends it.
+        ct.update(26, id, Dir::Original, TCP_FIN | TCP_ACK, 60);
+        assert_eq!(st(&ct, 26), (TcpState::FinWait, 4_000));
+        ct.update(27, id, Dir::Reply, TCP_FIN | TCP_ACK, 60);
+        assert_eq!(st(&ct, 27), (TcpState::TimeWait, 5_000));
+        ct.update(28, id, Dir::Original, TCP_ACK, 60);
+        assert_eq!(st(&ct, 28), (TcpState::TimeWait, 5_000));
         ct.update(30, id, Dir::Reply, TCP_RST, 60);
-        assert_eq!(ct.get(id).unwrap().expires, 30 + timeout::TCP_CLOSED);
-        assert_eq!(ct.get(id).unwrap().packets, [2, 2]);
+        assert_eq!(st(&ct, 30), (TcpState::Close, 6_000));
+        // The defaults are the RFC values.
+        assert_eq!(Timeouts::default().tcp_established, timeout::TCP_ESTABLISHED);
+    }
+
+    #[test]
+    fn udp_and_icmp_take_their_configured_timeouts() {
+        let mut ct = Conntrack::new(100, 1);
+        ct.set_timeouts(Timeouts { udp: 7_000, udp_stream: 8_000, udp_well_known: 9_000, udp_well_known_stream: 10_000, icmp: 11_000, ..Timeouts::default() });
+        let id = ct.create(0, t(PROTO_UDP, LAN_A, 40000, REMOTE, 3478), Some(WAN), 0).unwrap();
+        assert_eq!(ct.get(id).unwrap().expires, 7_000);
+        ct.update(1, id, Dir::Reply, 0, 10);
+        assert_eq!(ct.get(id).unwrap().expires, 1 + 8_000);
+        let id = ct.create(0, t(PROTO_UDP, LAN_A, 40001, REMOTE, 123), Some(WAN), 0).unwrap();
+        assert_eq!(ct.get(id).unwrap().expires, 9_000);
+        ct.update(1, id, Dir::Reply, 0, 10);
+        assert_eq!(ct.get(id).unwrap().expires, 1 + 10_000);
+        let id = ct.create(0, t(PROTO_ICMP, LAN_A, 7, REMOTE, 7), Some(WAN), 0).unwrap();
+        assert_eq!(ct.get(id).unwrap().expires, 11_000);
+        // A change reaches a tracked connection with its next packet.
+        ct.set_timeouts(Timeouts { icmp: 500, ..Timeouts::default() });
+        ct.update(2, id, Dir::Original, 0, 10);
+        assert_eq!(ct.get(id).unwrap().expires, 2 + 500);
     }
 
     #[test]
@@ -941,7 +1103,53 @@ mod tests {
             .create(0, t(PROTO_UDP, LAN_A, 1, REMOTE, 2), Some(WAN), 0)
             .unwrap();
         ct.update(5, id, Dir::Reply, 0, 10);
-        assert_eq!(ct.get(id).unwrap().expires, 5 + timeout::UDP_ASSURED);
+        assert_eq!(ct.get(id).unwrap().expires, 5 + timeout::UDP_WELL_KNOWN_STREAM);
+    }
+
+    #[test]
+    fn timeouts_meet_the_nat_rfcs() {
+        // RFC 5382 REQ-5: established ≥ 2 h 4 min, transitory ≥ 4 min;
+        // RFC 4787 REQ-5: UDP ≥ 2 min (but well-known ports); RFC 5508: ICMP ≥ 60 s.
+        const {
+            assert!(timeout::TCP_ESTABLISHED >= 124 * 60_000);
+            assert!(timeout::TCP_SYN_SENT >= 240_000 && timeout::TCP_SYN_RECV >= 240_000);
+            assert!(timeout::TCP_FIN_WAIT >= 240_000 && timeout::TCP_TIME_WAIT >= 240_000 && timeout::TCP_CLOSE >= 240_000);
+            assert!(timeout::UDP >= 120_000 && timeout::UDP_STREAM >= 300_000);
+            assert!(timeout::ICMP >= 60_000);
+        }
+        let mut ct = Conntrack::new(100, 1);
+        // UDP to a high port (a game, VoIP, hole punching): 2 min, then 5.
+        let id = ct.create(0, t(PROTO_UDP, LAN_A, 40000, REMOTE, 3478), Some(WAN), 0).unwrap();
+        assert_eq!(ct.get(id).unwrap().expires, timeout::UDP);
+        ct.update(5, id, Dir::Reply, 0, 10);
+        assert_eq!(ct.get(id).unwrap().expires, 5 + timeout::UDP_STREAM);
+        // To DNS: the short timers.
+        let id = ct.create(0, t(PROTO_UDP, LAN_A, 40001, REMOTE, 53), Some(WAN), 0).unwrap();
+        assert_eq!(ct.get(id).unwrap().expires, timeout::UDP_WELL_KNOWN);
+    }
+
+    #[test]
+    fn a_blind_rst_does_not_end_an_established_connection() {
+        let mut ct = Conntrack::new(100, 1);
+        let id = ct.create(0, t(PROTO_TCP, LAN_A, 40000, REMOTE, 22), Some(WAN), TCP_SYN).unwrap();
+        ct.update(0, id, Dir::Original, TCP_SYN, 60);
+        ct.update(1, id, Dir::Reply, TCP_SYN | TCP_ACK, 60);
+        ct.update(2, id, Dir::Original, TCP_ACK, 60);
+        // A RST the endpoint ignores (RFC 5961): held 4 min (RFC 7857 §2.2) …
+        ct.update(10, id, Dir::Reply, TCP_RST, 40);
+        assert_eq!(ct.get(id).unwrap().tcp, Some(TcpState::Close));
+        assert_eq!(ct.get(id).unwrap().expires, 10 + timeout::TCP_CLOSE);
+        // … and the next segment, a keepalive from either side, reopens it.
+        ct.update(200_000, id, Dir::Original, TCP_ACK, 40);
+        let c = ct.get(id).unwrap();
+        assert_eq!(c.tcp, Some(TcpState::Established));
+        assert_eq!(c.expires, 200_000 + timeout::TCP_ESTABLISHED);
+        // A RST during the handshake, or after a FIN, stays closed.
+        let id = ct.create(0, t(PROTO_TCP, LAN_A, 40001, REMOTE, 22), Some(WAN), TCP_SYN).unwrap();
+        ct.update(0, id, Dir::Original, TCP_SYN, 60);
+        ct.update(1, id, Dir::Reply, TCP_RST | TCP_ACK, 40);
+        ct.update(2, id, Dir::Original, TCP_ACK, 40);
+        assert_eq!(ct.get(id).unwrap().tcp, Some(TcpState::Close));
     }
 
     #[test]
@@ -1124,7 +1332,7 @@ mod tests {
             ct.update(0, id, Dir::Reply, 0, 10);
             ids.push(id);
         }
-        let later = timeout::UDP_ASSURED + 1;
+        let later = timeout::UDP_STREAM + 1;
         // A packet of an expired connection does not find it (and removes it).
         let reply = ct.get(ids[0]).unwrap().reply;
         assert_eq!(ct.lookup_live(later, &reply), None);
@@ -1147,7 +1355,7 @@ mod tests {
         for id in ids {
             ct.update(0, id, Dir::Reply, 0, 10);
         }
-        let now = timeout::UDP_UNREPLIED;
+        let now = timeout::UDP;
         let mut passes = 0;
         while ct.expire_some(now, 64) > 0 {
             passes += 1;
@@ -1319,6 +1527,7 @@ mod tests {
             s.expire(u64::MAX);
         }
         let host = Ipv4Addr::new(10, 9, 8, 7);
+        let limited_before: u64 = shards.iter().map(|s| s.stats.host_limit).sum();
         let mut ok = 0;
         for i in 0..100u16 {
             let ct = &mut shards[(i & 1) as usize];
@@ -1328,7 +1537,7 @@ mod tests {
             }
         }
         assert_eq!(ok, 60);
-        assert_eq!(shards.iter().map(|s| s.stats.host_limit).sum::<u64>(), 40);
+        assert_eq!(shards.iter().map(|s| s.stats.host_limit).sum::<u64>() - limited_before, 40);
         check_host_counts(&[&shards[0], &shards[1]], &budget);
         check_invariants(&shards[0], None);
         check_invariants(&shards[1], None);
@@ -1357,7 +1566,7 @@ mod tests {
         assert_eq!((b.stats.table_full, budget.used()), (1, 3));
         a.remove(ids[0]);
         assert!(b.create(0, t(PROTO_UDP, LAN_B, 1, REMOTE, 1), Some(WAN), 0).is_some());
-        assert_eq!(a.expire(timeout::UDP_UNREPLIED) + b.expire(timeout::UDP_UNREPLIED), 3);
+        assert_eq!(a.expire(timeout::UDP) + b.expire(timeout::UDP), 3);
         assert_eq!(budget.used(), 0);
     }
 
