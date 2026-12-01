@@ -760,6 +760,24 @@ else
   fail "lan anti-spoofing: cannot add the forged address"
 fi
 
+# Martians (RFC 1812 5.3.7, RFC 3927 7): the client pings 169.254.7.7
+# and 240.0.0.7 (link-local, reserved) through its default route; the
+# router must not NAT them out to the ISP (drop reason "martian").
+# Negative control LAB_ROUTER_ARGS=fw_martians=0 (forwarded: unchanged).
+mart() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb grep -o '"martian":[0-9]*' | $bb head -1 | $bb cut -d: -f2; }
+m0=$(mart)
+$bb ping -c 1 -W 1 169.254.7.7 >/dev/null 2>&1
+$bb ping -c 1 -W 1 240.0.0.7 >/dev/null 2>&1
+$bb sleep 1   # drop reasons are summed once a second
+m1=$(mart)
+if [ -z "$m0" ] || [ -z "$m1" ]; then
+  fail "martians: no martian counter in /api/status"
+elif [ $((m1 - m0)) -ge 2 ]; then
+  pass "martians: pings to 169.254.7.7 and 240.0.0.7 dropped at the router (martian $m0 -> $m1)"
+else
+  fail "martians: pings to 169.254.7.7 and 240.0.0.7 not dropped (martian $m0 -> $m1, want +2)"
+fi
+
 # Port preservation (RFC 4787): connections from source ports in the NAT
 # range (10000-59999: Linux's and Windows / macOS's ephemeral ports) keep
 # them; the ISP's cgi-bin/srcport reports the port it sees. Negative

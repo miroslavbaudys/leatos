@@ -504,6 +504,7 @@ impl Datapath {
                 f.wan_antispoof = crate::config::wan_antispoof();
                 f.lan_antispoof = crate::config::lan_antispoof();
                 f.icmp6_ext = crate::config::icmp6_ext();
+                f.martians = crate::config::fw_martians();
                 f.fragments = crate::config::fw_fragments();
                 f.split = crate::config::fw_split();
                 if crate::config::fw_client_ports() {

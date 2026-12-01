@@ -85,6 +85,8 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
   `mgmt.throttle.evicted` rises. Negative controls `LAB_MGMT_SAME_SOURCE=1`,
   `LAB_ROUTER_ARGS=mgmt_evict=0`.
 - Firewall end to end.
+- Martians: the client pings 169.254.7.7 and 240.0.0.7; the router drops them (`martian` +2).
+  Negative control `LAB_ROUTER_ARGS=fw_martians=0`.
 - NAT port preservation: TCP from source ports 33333, 49999, 51234, 58001 reaches the ISP
   (`cgi-bin/srcport`) from the same ports. Negative control `LAB_ROUTER_ARGS=nat_keep_ports=0`.
 - LAN anti-spoofing (BCP 38): the client pings the ISP from 198.18.0.77, outside its network;

@@ -1473,6 +1473,13 @@ pub fn icmp6_ext() -> bool {
     arg_u64(bootargs(), "icmp6_ext") != Some(0)
 }
 
+/// `fw_martians=0`: forwarded IPv4 martians (0/8, 127/8, 169.254/16,
+/// 240/4, multicast sources, unicast in broadcast frames) are not dropped:
+/// the negative control of the lab check.
+pub fn fw_martians() -> bool {
+    arg_u64(bootargs(), "fw_martians") != Some(0)
+}
+
 /// `nat_keep_ports=0`: a LAN endpoint's shard by keyed hash only, so NAT
 /// keeps its source port 1 time in 16, as before 2026-12-01 (`fwd`
 /// `ShardHints::hashed_ports`): the negative control of the lab check.

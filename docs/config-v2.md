@@ -266,6 +266,13 @@ ports:
   the WAN's own subnet stay allowed (an ISP's private gateway, such as
   10.x over PPPoE, is not affected). Boot argument `wan_antispoof=0` turns
   it off (the lab's negative control).
+- **Martians** (RFC 1812 §5.3.7, RFC 3927 §7): forwarded IPv4 with a
+  source or destination in 0/8, 127/8, 169.254/16 or 240/4, a multicast
+  source, or a unicast packet that came in a link-layer broadcast frame
+  is dropped (`martian`), both ways; RFC 1918 and 100.64/10 are not
+  martians (ISPs' routers send ICMP errors from them). No ICMP error goes
+  to such a source or a directed broadcast. Boot argument `fw_martians=0`
+  turns it off (the lab's negative control).
 - **Forged sources from a network** (BCP 38): a forwarded packet whose
   source is outside its network's subnet and the `[[route]]`s through
   that network is dropped (`spoofed`), before conntrack, so a host cannot

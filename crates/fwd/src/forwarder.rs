@@ -409,8 +409,9 @@ pub enum DropReason {
     TooBig,
     /// To the router itself, from a zone whose input policy refuses it.
     Input,
-    /// From the WAN with a source that cannot come from there: loopback or
-    /// one of our own networks (ingress filtering, RFC 2827 / RFC 3704).
+    /// A source that cannot come from where it came (ingress filtering, RFC
+    /// 2827 / RFC 3704): from the WAN loopback or one of our own networks,
+    /// from a network (forwarded) one outside it.
     Spoofed,
     /// A new connection whose tuple a tracked one already has (e.g. two
     /// internal hosts racing for one external port); not a full table.
@@ -422,9 +423,14 @@ pub enum DropReason {
     /// pushed out of its small queue, or never answered (`neigh`; counted
     /// by the datapath, not the forwarder).
     Neighbor,
+    /// A forwarded IPv4 packet with an address no network uses (RFC 1812
+    /// §5.3.7, RFC 3927 §7): source or destination in 0/8, 127/8,
+    /// 169.254/16 or 240/4, a multicast source; or a unicast packet that
+    /// came in a link-layer broadcast / multicast frame (§5.3.4).
+    Martian,
 }
 
-pub const DROP_REASONS: usize = 16;
+pub const DROP_REASONS: usize = 17;
 
 impl DropReason {
     pub fn index(self) -> usize {
@@ -448,6 +454,7 @@ impl DropReason {
             Self::Clash => "clash",
             Self::HostLimit => "host-limit",
             Self::Neighbor => "neighbor",
+            Self::Martian => "martian",
         }
     }
     pub fn all() -> [DropReason; DROP_REASONS] {
@@ -469,6 +476,7 @@ impl DropReason {
             Clash,
             HostLimit,
             Neighbor,
+            Martian,
         ]
     }
 }
@@ -659,6 +667,19 @@ pub struct Forwarder {
     /// fragment) are matched to their flow (`quoted6`); off only for the
     /// lab's negative control.
     pub icmp6_ext: bool,
+    /// Drop forwarded IPv4 martians ([`DropReason::Martian`]); off only for
+    /// the lab's negative control.
+    pub martians: bool,
+}
+
+/// An address no forwarded IPv4 packet may carry (RFC 1812 §5.3.7, RFC
+/// 3927 §7): "this network" 0/8, loopback 127/8, link-local 169.254/16,
+/// reserved 240/4 (and the limited broadcast in it). Private (RFC 1918)
+/// and shared (100.64/10) addresses are not martians: ISPs' routers send
+/// ICMP errors from them, and they may be the WAN's.
+pub fn martian4(a: Ipv4Addr) -> bool {
+    let o = a.octets();
+    o[0] == 0 || o[0] == 127 || (o[0] == 169 && o[1] == 254) || o[0] >= 240
 }
 
 fn broadcast_of(addr: Ipv4Addr, len: u8) -> Ipv4Addr {
@@ -1060,6 +1081,7 @@ impl Forwarder {
             delegated6: None,
             lan_antispoof: true,
             icmp6_ext: true,
+            martians: true,
         }
     }
 
@@ -2131,6 +2153,15 @@ impl Forwarder {
         if self.spoofed_from_lan(ingress, v.src(f)) {
             return self.drop(DropReason::Spoofed);
         }
+        // Martians (RFC 1812 §5.3.7): never forwarded, from either side;
+        // nor a unicast packet that came in a broadcast / multicast frame
+        // (§5.3.4: the sender meant everyone on the link, not a route).
+        if self.martians {
+            let src = v.src(f);
+            if martian4(src) || src.is_multicast() || martian4(dst) || dmac != iface.mac {
+                return self.drop(DropReason::Martian);
+            }
+        }
 
         // Route on the destination after translation.
         let conn: Option<Conn> = hit.and_then(|(id, _)| self.ct.get(id).cloned());
@@ -2473,6 +2504,12 @@ impl Forwarder {
         next_hop_mtu: u16,
     ) -> Verdict {
         let orig_src = v.src(&buf[..len]);
+        // Never to an address that does not name one host (RFC 1812
+        // §4.3.2.7): unspecified, martian, multicast, broadcast.
+        let broadcast = self.ifs.iter().any(|i| i.addr.is_some_and(|(a, l)| l < 31 && broadcast_of(a, l) == orig_src));
+        if martian4(orig_src) || orig_src.is_multicast() || broadcast {
+            return self.drop(DropReason::Martian);
+        }
         let quote_len = (v.ihl + 8).min(v.total_len);
         let mut quote = [0u8; 60 + 8];
         quote[..quote_len].copy_from_slice(&buf[v.ip..v.ip + quote_len]);
@@ -3728,6 +3765,55 @@ mod tests {
         let spread: alloc::collections::BTreeSet<_> =
             (1..=40u8).map(|h| endpoint_shard(PROTO_UDP, Ipv4Addr::new(192, 168, 1, h), 123, shards, 42)).collect();
         assert!(spread.len() >= 6 && spread.iter().all(|k| k % 2 == 1), "{spread:?}");
+    }
+
+    #[test]
+    fn martians_are_never_forwarded() {
+        let mut fw = router();
+        with_forwards(&mut fw, vec![fwd(8443, 8443, Some(443), None, true)]);
+        let n = |fw: &Forwarder| fw.stats.drops[DropReason::Martian.index()];
+        // From the LAN to bogus destinations: not NATed out to the ISP.
+        for dst in [Ipv4Addr::new(0, 1, 2, 3), Ipv4Addr::new(127, 0, 0, 9), Ipv4Addr::new(169, 254, 7, 7), Ipv4Addr::new(240, 0, 0, 7)] {
+            let mut f = tcp_frame(LAN_MAC, HOST, dst, 5000, 80, TCP_SYN);
+            assert_eq!(run(&mut fw, 0, LAN, &mut f), Verdict::Drop(DropReason::Martian), "{dst}");
+        }
+        // From the WAN to a port forward with bogus sources.
+        let syn = |src| tcp_frame(WAN_MAC, src, ROUTER_WAN, 5555, 8443, TCP_SYN);
+        for src in [Ipv4Addr::new(0, 0, 0, 9), Ipv4Addr::new(169, 254, 1, 1), Ipv4Addr::new(224, 0, 0, 5), Ipv4Addr::new(250, 1, 1, 1)] {
+            assert_eq!(run(&mut fw, 0, WAN, &mut syn(src)), Verdict::Drop(DropReason::Martian), "{src}");
+        }
+        assert_eq!(n(&fw), 8);
+        assert_eq!(fw.forward_hits, [0]);
+        // Private and shared sources from the WAN are not martians (an
+        // ISP's routers, a CGNAT gateway).
+        for src in [Ipv4Addr::new(10, 11, 5, 146), Ipv4Addr::new(100, 64, 0, 1), Ipv4Addr::new(172, 16, 0, 1)] {
+            assert!(matches!(run(&mut fw, 1, WAN, &mut syn(src)), Verdict::Forward { .. }), "{src}");
+        }
+        // A unicast packet in a broadcast frame (RFC 1812 §5.3.4).
+        let mut f = tcp_frame([0xff; 6], HOST, SERVER, 5001, 80, TCP_SYN);
+        assert_eq!(run(&mut fw, 0, LAN, &mut f), Verdict::Drop(DropReason::Martian));
+        // To the router itself: its stack decides (DHCP from 0.0.0.0).
+        let mut f = udp_frame([0xff; 6], Ipv4Addr::new(0, 0, 0, 0), Ipv4Addr::BROADCAST, 68, 67);
+        assert_eq!(run(&mut fw, 0, LAN, &mut f), Verdict::Local);
+        // Switched off (the lab's negative control): forwarded.
+        fw.martians = false;
+        let mut f = tcp_frame(LAN_MAC, HOST, Ipv4Addr::new(240, 0, 0, 7), 5002, 80, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { .. }));
+    }
+
+    #[test]
+    fn no_icmp_error_to_a_broadcast_source() {
+        // RFC 1812 §4.3.2.7: an expiring packet from the LAN's directed
+        // broadcast address (forged; anti-spoofing off to reach here)
+        // draws no time exceeded.
+        let mut fw = router();
+        fw.lan_antispoof = false;
+        fw.martians = false;
+        let bcast = Ipv4Addr::new(192, 168, 1, 255);
+        let seg = udp_datagram(bcast, SERVER, 5000, 33434, b"x");
+        let mut f = to(LAN_MAC, ipv4_frame(bcast, SERVER, PROTO_UDP, 1, &seg));
+        assert_eq!(run(&mut fw, 0, LAN, &mut f), Verdict::Drop(DropReason::Martian));
+        assert_eq!(fw.stats.icmp_errors_sent, 0);
     }
 
     #[test]

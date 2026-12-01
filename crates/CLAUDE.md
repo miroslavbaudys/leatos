@@ -69,7 +69,11 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
     rate-limited).
   - `Forwarder::recheck` after a new policy: tracked connections it refuses are removed
     (`revoked`).
-  - WAN ingress anti-spoofing: sources in our networks or loopback are `DropReason::Spoofed`.
+  - Anti-spoofing: from the WAN sources in our networks or loopback, from a network (forwarded)
+    sources outside it are `DropReason::Spoofed`. Forwarded IPv4 martians (`martian4`: 0/8,
+    127/8, 169.254/16, 240/4; multicast sources; unicast in a broadcast frame) are
+    `DropReason::Martian`, and no ICMP error goes to such a source (`Forwarder::martians`,
+    boot argument `fw_martians=0`).
   - Replies to the router's own clients (ports ≥ 60000, UDP 68, ICMP non-echo) always pass
     (`ROUTER_CLIENT_PORTS`, `ClientPorts`).
   - Port forwards (`PortForward`, DNAT via `Conntrack::create_dnat`, hairpin, `forward_hits`,

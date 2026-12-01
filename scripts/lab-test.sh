@@ -10,13 +10,14 @@
 # source, traceroute = TTL + ICMP-error NAT, 20 connections, firewall probe
 # from the ISP side, a forged LAN source dropped as "spoofed": negative
 # control LAB_ROUTER_ARGS=lan_antispoof=0; NAT source ports kept: negative
-# control LAB_ROUTER_ARGS=nat_keep_ports=0), printing "LAB PASS/FAIL" lines.
+# control LAB_ROUTER_ARGS=nat_keep_ports=0; martians dropped: negative
+# control LAB_ROUTER_ARGS=fw_martians=0), printing "LAB PASS/FAIL" lines.
 # Exit code 0 = all checks passed.
 #
 #   LAB_VERBOSE=1        print all three consoles
 #   LAB_PCAP_DIR=dir     capture router WAN/LAN traffic to pcap
 #   LAB_KEEP_LOGS=1      keep console logs (path printed)
-#   LAB_TIMEOUT=150      seconds before giving up
+#   LAB_TIMEOUT=210      seconds before giving up
 #   LAB_EXPECT_UP_CORE=N the core dp_up must run on (default 1 with
 #                        QEMU_SMP >= 3, else 0)
 #   LAB_SWARM_UP_KBIT=20000 the upload rate during a LAB_SWARM run
@@ -528,7 +529,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-TIMEOUT="${LAB_TIMEOUT:-150}"
+TIMEOUT="${LAB_TIMEOUT:-210}"
 NEIGH="${LAB_NEIGH:-}"
 NEIGH_HOSTS="${LAB_NEIGH_HOSTS:-40}"
 NEIGH_SECS="${LAB_NEIGH_SECS:-35}"
@@ -633,7 +634,7 @@ ROUTES="${LAB_ROUTES:-}"
 [[ -n "$ROUTES" ]] && GUEST=1
 PORTS="${LAB_PORTS:-}"
 # Its checks on every port run after the default ones (iperf lan0 -> lan1,
-# DHCP and pings per port): past the default 150 s since 2026-12-01.
+# DHCP and pings per port).
 [[ -n "$PORTS" && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 60))
 PORTS_NET="${LAB_PORTS_NET:-lan1}"
 PORTS_EXTRA="${LAB_PORTS_EXTRA:-1}"
