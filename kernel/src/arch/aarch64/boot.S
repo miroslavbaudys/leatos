@@ -1,8 +1,10 @@
 // leatos early boot — aarch64, QEMU `virt`.
 //
-// Entered by QEMU at _start (ELF entry) on every powered-on core, with the
-// MMU off. Under HVF the core starts at EL1; under TCG with
-// `virtualization=on` it may start at EL2, so we drop to EL1 if needed.
+// Entered at _start on the boot core with the MMU off, by QEMU (ELF entry),
+// the UEFI loader (`leatos-efi`) or kexec; the other cores come up later
+// through PSCI CPU_ON at `_secondary_start` (below). Under HVF the core
+// starts at EL1; under TCG with `virtualization=on` it may start at EL2, so
+// we drop to EL1 if needed.
 //
 // Steps: (EL2 -> EL1) -> enable FP/SIMD -> sane SCTLR ->
 //        stacks -> zero .bss -> relocate -> identity-map page tables ->

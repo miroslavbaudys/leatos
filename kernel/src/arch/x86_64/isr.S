@@ -5,9 +5,10 @@
  * exceptions.rs. The kernel uses no SSE (soft-float target), so no FPU
  * state needs saving.
  *
- * Vectors: 0-31 CPU exceptions, 32 local APIC timer, 33 wake/stop IPI, 34 COM1, 35 PS/2
- * keyboard, 36 COM2 (the guest agent), 48-63 device MSI-X,
- * 224-239 the remapped (masked) 8259 PICs, 255 spurious. `isr_vectors` lists (vector, stub address) pairs for the IDT.
+ * Vectors: 0-31 CPU exceptions, 32 local APIC timer, 33 wake/stop IPI,
+ * 34 COM1, 35 PS/2 keyboard, 36 COM2 (the guest agent), 48-63 device MSI-X,
+ * 224-239 the remapped (masked) 8259 PICs, 255 spurious. `isr_vectors`
+ * lists (vector, stub address) pairs for the IDT.
  */
     .section .text
 

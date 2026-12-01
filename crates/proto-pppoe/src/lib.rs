@@ -28,7 +28,8 @@
 //! ended and every later one uses 1492 ([`Reason::JumboFailed`]).
 //! [`Client::rfc4638_trace`] says what each step answered.
 //!
-//! Not supported (rejected in negotiation): IPv6CP, compression, multilink.
+//! Not supported (rejected in negotiation): compression, multilink; IPv6CP
+//! without [`Config::ipv6`] ([`Event::PeerOffersIpv6`]).
 //!
 //! `#![no_std]` + `alloc`, sans-IO, no unsafe; time is milliseconds.
 

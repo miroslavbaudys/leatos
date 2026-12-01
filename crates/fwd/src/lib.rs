@@ -1,10 +1,10 @@
-//! IPv4 forwarding plane: routing, neighbor resolution, connection
-//! tracking with NAT (masquerade), a stateful firewall and per-packet
-//! classification for the qdisc (CAKE).
+//! IPv4 and IPv6 forwarding plane: routing, neighbor resolution,
+//! connection tracking with NAT (masquerade, IPv4 only), a stateful zone
+//! firewall and per-packet classification for the qdisc (CAKE).
 //!
 //! - [`wire`]: header access and incremental checksums
 //! - [`route`]: longest-prefix-match table
-//! - [`neigh`]: ARP cache with a tiny bounded pending queue
+//! - [`neigh`]: ARP / ND cache with a tiny bounded pending queue
 //! - [`nd`]: ARP / ND answers for the router's own addresses
 //! - [`local`]: the next hop of the router's own packets on a link
 //! - [`udp`]: the router's own UDP datagrams, built and parsed

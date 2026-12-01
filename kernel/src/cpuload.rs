@@ -2,7 +2,8 @@
 //! much of the last second the core was busy, split into datapath polls, service
 //! polls and the rest (IRQ handling, timers, the executor itself).
 //!
-//! "Datapath" is the `net` task (forwarding, CAKE); "service" is the
+//! "Datapath" is the datapath-priority tasks, the direction tasks
+//! `dp_down` / `dp_up` (forwarding, CAKE); "service" is the
 //! service-priority tasks, mainly `svc` (router stack, DHCP, DNS, web).
 //!
 //! The CPU temperature's history (`drivers::cputemp`) and the heap use

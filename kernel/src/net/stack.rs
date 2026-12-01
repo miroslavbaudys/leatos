@@ -1,10 +1,13 @@
 //! Ports and the datapath task.
 //!
-//! - WAN (first NIC: virtio-net or igb, in PCI order), LAN (second NIC).
+//! - Ports: `wan0`, then the LAN ports `lan0`.. (virtio-net or igb NICs in
+//!   PCI order, or pinned by MAC; at most `shared::MAX_PORTS`).
 //! - [`bring_up`] creates per port: the NIC ([`Port`], datapath-owned), the
 //!   qdisc and `local_rx` queue (`net::shared::PortShared`), and the router
 //!   stack's view of each link (`net::svc::HostIf`, services-owned).
-//! - [`run`], the datapath task (`Priority::Datapath`): NIC RX →
+//! - [`run_dir`], the datapath direction tasks (`Priority::Datapath`):
+//!   `dp_down` receives on the WAN and sends on the LAN ports, `dp_up` the
+//!   reverse ([`PortSet`]; on cores as [`layout`] says). NIC RX →
 //!   `net::datapath` (forward / local / drop) → qdiscs → NIC TX. The
 //!   router's own stack and services run in `net::svc::run`
 //!   (`Priority::Service`), so they never delay forwarding by more than

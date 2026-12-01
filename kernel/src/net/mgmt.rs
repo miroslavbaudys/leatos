@@ -61,8 +61,9 @@
 //! connection slots, one always kept listening: when the last is taken, a
 //! connection whose request head has not arrived goes (the source holding
 //! the most slots, oldest first), and a head must arrive within 5 s
-//! (docs/security-audit.md §5 item 6; `/api/status` `mgmt.throttle`). A saved `mgmt.password` (clear text, from the form or the
-//! CLI) is hashed before it is stored, and ends all sessions.
+//! (docs/security-audit.md §5 item 6; `/api/status` `mgmt.throttle`). A
+//! saved `mgmt.password` (clear text, from the form or the CLI) is hashed
+//! before it is stored, and ends all sessions.
 //! Before routing or auth, [`check_origin`] refuses what only a browser
 //! made to by another site sends (docs/security-audit.md §5): a `Host`
 //! that is neither an address nor a name in the router's DNS domains

@@ -7,8 +7,9 @@
 //! - [`Pool`]: an entropy pool (SHA-256 over everything mixed in) for
 //!   salts and session tokens. The kernel mixes in what it has: boot
 //!   time, MAC addresses, the arrival times of requests and packets in
-//!   nanoseconds. There is no hardware RNG on the apu4's CPU, so this is
-//!   best effort, not a CSPRNG seeded from a trusted source.
+//!   nanoseconds, and every hardware source it found (the apu4's CCP TRNG,
+//!   virtio-rng, RDSEED / RDRAND), each health-checked and never the only
+//!   input. Without any of them this is best effort (timing jitter).
 //! - [`Sessions`]: login tokens with an idle timeout, so the web page
 //!   sends a token instead of the password, and PBKDF2 runs once per
 //!   login instead of once per request.

@@ -5,8 +5,9 @@
 //! the same config (a saved config always loads again); the derived views
 //! (secrets removed, unsupported settings, trials, names, diffs) never
 //! panic; secrets removed and kept again give the stored config back, and a
-//! generated WireGuard key keeps a valid config valid; CLI assignments and unsets on the default config never panic and
-//! give a config whose TOML is readable.
+//! generated WireGuard key keeps a valid config valid; CLI assignments and
+//! unsets on the default config never panic and give a config whose TOML
+//! is readable.
 #![no_main]
 
 use config::{Config, diff_lines, flat_lines, parse, parse_json};

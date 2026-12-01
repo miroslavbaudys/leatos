@@ -6,8 +6,9 @@
 //! ```
 //!
 //! [`init`] keeps the command line (before the heap exists); [`load`]
-//! builds the config once the store is found (after PCI). [`lan`], [`dns`],
-//! [`qos`] and [`mgmt`] are views of it in the types the services use.
+//! builds the config once the store is found (after PCI). [`networks`],
+//! [`dns`], [`qos`], [`mgmt`], [`wan_link`] and [`wireguard`] are views of it
+//! in the types the services use.
 //! [`base`] is the config without boot arguments: what `GET /api/config`
 //! shows and a save starts from. Boot argument `config=defaults` ignores
 //! the store (recovery).

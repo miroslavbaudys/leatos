@@ -17,7 +17,8 @@
 //! (`net::mdns`). With IPv6 on, a Router Advertisement sender per network
 //! (`proto_dhcp::v6::ra`): its ULA /64 for SLAAC and the router's ULA as
 //! the DNS server; frames go straight into the port's qdisc, the way the
-//! router stack's own do (docs/ipv6.md step 1).
+//! router stack's own do (docs/ipv6.md step 1). With `[wireguard]` also
+//! DNS on the tunnel's link for the peers (`TunnelDns`, view `WG_VIEW`).
 
 use crate::config;
 use crate::config::schema::{HostName, LocalHost, NameVisibility};

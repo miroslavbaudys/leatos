@@ -1,7 +1,7 @@
 //! Queue management for bufferbloat mitigation: the [`Qdisc`] interface,
 //! [`fifo::BFifo`] (bounded tail-drop FIFO), [`codel::Codel`] (RFC 8289
-//! AQM), [`fq_codel::FqCodel`] (RFC 8290 flow queueing), [`shaper::Shaper`],
-//! and later CAKE (docs/bufferbloat-cake.md).
+//! AQM), [`fq_codel::FqCodel`] (RFC 8290 flow queueing), [`cake::Cake`]
+//! (with [`ack_filter`]) and [`shaper::Shaper`] (docs/bufferbloat-cake.md).
 //!
 //! The qdisc is the **only** place packets wait in leatos. Egress is
 //! pull-based: the datapath dequeues only when the driver has room, so a

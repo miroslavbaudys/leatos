@@ -1,6 +1,7 @@
 //! SNTP client (RFC 4330; RFC 5905 client mode): sets a wall clock from
 //! NTP servers. No clock discipline: the router has no use for slewing,
-//! it only needs to know the time (status page, logs, later TLS/DNSSEC).
+//! it only needs to know the time (status page, logs, the certificate dates
+//! of DNS over TLS, the battery-backed RTC).
 //!
 //! - [`packet`]: the 48-byte request and the checks on a reply
 //! - [`Client`]: when to ask whom, and which answer to believe

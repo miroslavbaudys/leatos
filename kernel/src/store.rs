@@ -3,7 +3,8 @@
 //!
 //! The format, slot choice and write plan are in `crates/config-store`;
 //! this module only moves sectors between it and the disk
-//! (`drivers::Disk`: virtio-blk in QEMU, an SD card on the apu4). Reads at boot run through
+//! (`drivers::Disk`: virtio-blk in QEMU, an SD card or an AHCI (m)SATA disk
+//! on the apu4 and in VMs). Reads at boot run through
 //! `executor::block_on`; writes run in the services task and yield while
 //! the disk works, so they never block the datapath.
 //!

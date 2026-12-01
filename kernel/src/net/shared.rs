@@ -1,5 +1,6 @@
-//! State shared between the datapath task (`net::stack::run`) and the
-//! services task (`net::svc::run`), docs/architecture.md "Tasks".
+//! State shared between the datapath direction tasks `dp_down` / `dp_up`
+//! (`net::stack::run_dir`) and the services task (`net::svc::run`),
+//! docs/architecture.md "Tasks".
 //!
 //! ```text
 //!  datapath ── Verdict::Local ──► LinkShared::local_rx ──► svc             + svc_kick
@@ -8,19 +9,20 @@
 //!  datapath ── PPPoE discovery/LCP/auth/IPCP ► PortShared::ctrl_rx ► svc + svc_kick
 //!  svc ── PPPoE session (id, peer MAC) ► PortShared::pppoe_session ► datapath
 //!  datapath ── PortSnap, conntrack count ────────────────────► svc (status page)
-//!  dp_down: WAN RX ► forwarder ► Shared::ingress (download shaper) ► neighbor ► lan0 qdisc
+//!  dp_down: WAN RX ► forwarder ► Shared::ingress (download shaper) ► neighbor ► LAN qdiscs
 //! ```
 //!
 //! A **port** is a NIC with its egress qdisc (`wan0`, then the LAN ports
 //! `lan0`.., `config::PORT_NAMES`); a **link** is a router interface on a
 //! port: the WAN on `wan0`, and one per network on its LAN port
 //! (untagged, or a VLAN; routed ports, no bridge: a network is on one
-//! port). The forwarder, ARP, the router stack and the services work per
-//! link; tags exist only between the link and its port.
+//! port), then WireGuard's tunnel `wg0` (no port). The forwarder, ARP, the
+//! router stack and the services work per link; tags exist only between the
+//! link and its port.
 //!
 //! Forwarded packets never leave the datapath; the qdisc stays the only
-//! place they wait. Everything here is `spin::Mutex` or atomics, so the two
-//! tasks can later run on different cores unchanged (M11).
+//! place they wait. Everything here is `spin::Mutex` or atomics, so the
+//! tasks run on different cores (`net::stack::layout`, docs/smp.md).
 
 use crate::cpuload::HISTORY;
 use crate::drivers;

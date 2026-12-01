@@ -1,6 +1,7 @@
 //! Bounded tail-drop FIFO with byte and packet limits ("bfifo").
 //!
-//! The placeholder until CAKE (M6): it bounds the queue but does no AQM.
+//! It bounds the queue but does no AQM: the baseline the AQMs are compared
+//! against in tests (the kernel uses CAKE or FQ-CoDel).
 //! Storage is preallocated, so enqueue never allocates.
 
 use crate::{Dequeue, Packet, Qdisc, Stats};

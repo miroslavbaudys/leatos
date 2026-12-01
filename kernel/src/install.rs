@@ -1,6 +1,6 @@
 //! The installer (docs/install.md): leatos booted from a USB stick or an
-//! ISO writes the install image Limine (or QEMU `-initrd`) loaded as a boot
-//! module to a disk it has a driver for.
+//! ISO writes the install image Limine, the UEFI loader (`\boot\module`)
+//! or QEMU `-initrd` loaded as a boot module to a disk it has a driver for.
 //!
 //! - The module is kept out of the heap (`mm::heap::regions`) and checked as
 //!   an install image (`crates/install-image`: header, extents, SHA-256).
@@ -12,8 +12,8 @@
 //!   is stored in the new store, and the machine reboots.
 //! - **The one place the kernel formats a disk** (docs/config-and-storage.md,
 //!   Safety): only with `install=1`, a module whose hash checks, and the
-//!   confirmation. The install medium itself is never seen: SeaBIOS read
-//!   it, leatos has no USB, CD or ISO driver.
+//!   confirmation. The install medium itself is never seen: the firmware
+//!   (SeaBIOS, UEFI) read it, leatos has no USB, CD or ISO driver.
 
 use crate::drivers::{DISK_MAX_SECTORS, Disk};
 use crate::executor::block_on;

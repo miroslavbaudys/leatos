@@ -22,7 +22,9 @@
 //! - `irqchip`: `init(&BootInfo)`, `enable(intid, Trigger)`, `disable(intid)`;
 //!   the backend's IRQ entry calls `crate::irq::dispatch(intid)`. MSI-X:
 //!   `msi_vector(n)` (the n-th device vector, if the platform delivers
-//!   MSI-X; `MSI_VECTOR_COUNT` of them, 0 without MSI-X), `msi_message(vector, core)` (address/data to program, delivered to `core`), and
+//!   MSI-X; `MSI_VECTOR_COUNT` of them, 0 without MSI-X),
+//!   `msi_message(vector, core)` (address/data to program, delivered to
+//!   `core`), and
 //!   `attach_msix(vector, entry)` (the table entry that enable/disable
 //!   unmask/mask). SMP: `IPI_INTID`, `init_secondary()` (this core's
 //!   interface), `send_ipi(core)` (wake/stop IPI)
@@ -49,11 +51,12 @@
 //! - `watchdog`: `probe(smbus_rev) -> Option<Box<dyn HwWatchdog>>`: a
 //!   chipset watchdog (x86_64: the AMD FCH's, given the revision of its
 //!   SMBus function; aarch64: none)
-//! - `kexec`: `SUPPORTED`, `SCRATCH_SIZE`, `exec(flat, dst, entry, cmdline, scratch) -> !`
-//!   (enter a new kernel in RAM), `is_free_ram(start, len)` (inside one region
-//!   the firmware's memory map calls available RAM)
-//! - `load_offset() -> isize`: where the kernel runs minus where it was linked (computed by
-//!   `boot.S`'s relocation pass, docs/uefi-and-pie.md)
+//! - `kexec`: `SUPPORTED`, `SCRATCH_SIZE`,
+//!   `exec(flat, dst, entry, cmdline, scratch) -> !` (enter a new kernel in
+//!   RAM), `is_free_ram(start, len)` (inside one region the firmware's
+//!   memory map calls available RAM)
+//! - `load_offset() -> isize`: where the kernel runs minus where it was
+//!   linked (computed by `boot.S`'s relocation pass, docs/uefi-and-pie.md)
 //!
 //! `cargo kcheck-x86` type-checks neutral code against the x86_64 stubs.
 

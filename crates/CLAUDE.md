@@ -161,8 +161,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   bounded out-of-order ranges, zero-window probes, RFC 5961 (exact-sequence RST / SYN, challenge
   ACKs ≤ 10/s), RFC 6528 ISNs (SipHash). No window scaling, SACK, Nagle, congestion control.
   Tests on a lossy simulated link and against smoltcp's TCP (dev-dependency); fuzz target `tcp`.
-- `proto-wg`: WireGuard (docs/wireguard.md §5, M12 step 1; the kernel uses it only for
-  `wg_bench` so far): `noise` (Noise_IKpsk2; `Identity` = our static key, `Remote` = a peer's
+- `proto-wg`: WireGuard (docs/wireguard.md §5, M12; the kernel's `net/wg.rs`, and
+  `wg_bench`): `noise` (Noise_IKpsk2; `Identity` = our static key, `Remote` = a peer's
   with the precomputed static-static secret; responder in two halves, `open_initiation` → find
   the peer by its public key → `respond`), `cookie` (`Checker`: mac1, mac2 under load, cookie
   replies, secret rotated every 2 min; `CookieState`: the sender's mac1 / mac2), `session`

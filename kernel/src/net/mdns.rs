@@ -3,12 +3,14 @@
 //!
 //! On each network a `[[mdns.reflect]]` entry involves, the router joins
 //! 224.0.0.251 on that link (`net::groups` sends the IGMP / MLD reports,
-//! docs/local-stack.md step 4) and listens on UDP 5353. A join waits until the datapath has put the
-//! network's link into effect (active, with the network's VLAN ID): after
+//! docs/local-stack.md step 4) and listens on UDP 5353. A join waits until
+//! the datapath has put the network's link into effect (active, with the
+//! network's VLAN ID): after
 //! a live change the services task runs ahead of the datapath, and a
 //! report queued earlier would carry the link's old tag (none, for a
 //! network just added) and never reach the network. A network whose VLAN
-//! changed leaves (on the old tag) and joins again (on the new one). Each datagram goes to the reflector with the
+//! changed leaves (on the old tag) and joins again (on the new one). Each
+//! datagram goes to the reflector with the
 //! network's index (`config::networks` order); its copies are sent to
 //! `224.0.0.251:5353` on their networks, from the router's address there,
 //! with TTL 255 (RFC 6762 §11). With IPv6 on, the same over ff02::fb

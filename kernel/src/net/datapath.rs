@@ -22,8 +22,9 @@
 //! skipped.
 //!
 //! Links (`net::shared::LinkShared`) are the forwarder's interfaces: link
-//! 0 is the WAN on port 0, links 1.. the networks on port 1 (`lan0`),
-//! untagged or on a VLAN. On RX a `lan0` frame's VID picks its link (no
+//! 0 is the WAN on port 0, links 1.. the networks, each on its LAN port
+//! (`lan0`.., untagged or on a VLAN), and last WireGuard's tunnel. On RX a
+//! LAN frame's VID picks its link among the networks on that port (no
 //! link for it: dropped, [`VLAN_DROPS`]); a frame for a network on a VLAN
 //! gets its tag when it is queued on the port (forwarded, ARP, or from
 //! the router stack), so the qdisc holds tagged frames and counts the 4
@@ -90,7 +91,7 @@ pub const EXPIRE_PER_PASS: usize = 256;
 /// pass; the rotating first shard keeps the 256 per second.
 pub const EXPIRE_PER_SHARD: usize = 32;
 
-/// The WAN link (on port 0); the networks are links 1.. on port 1.
+/// The WAN link (on port 0); the networks are links 1.., on the LAN ports.
 pub const WAN: IfIndex = 0;
 /// The WAN's port.
 pub const WAN_PORT: usize = 0;

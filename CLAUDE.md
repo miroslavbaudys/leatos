@@ -46,8 +46,8 @@ Keep them current when you change what they describe; keep this file to the map 
   enters it (x86_64 through `kexec.S`, aarch64 MMU off with x0 = DTB). Not a default member:
   `cargo kbuild-efi[-a64]`, `cargo kclippy-efi[-a64]`.
 - `tools/leatstore`: host tool for store images: `create`, `format` (random store ID), `show`, `id`,
-  `put` (refuses a clear
-  `mgmt.password`), `get`, `corrupt`, `hash <password>`, `install-image <raw> <out>`.
+  `put` (refuses a clear `mgmt.password`), `get`, `corrupt`, `hash <password>`, `wg-key`,
+  `install-image <raw> <out>`.
 - `lab/client/`, `lab/isp/`: overlays for the Alpine lab VMs (`/init`, configs, web/CGI);
   `lab/cache/` (gitignored) holds downloads and results.
 - `scripts/`: `qemu-run.sh` (cargo runner), tests (docs/lab-tests.md), apu4 image + upload, Mac

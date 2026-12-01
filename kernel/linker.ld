@@ -11,7 +11,7 @@
  *   __kernel_end -> heap starts here (rest of RAM, size from the DTB)
  *
  * Every section boundary is page-aligned so the MMU can apply W^X
- * permissions per section (kernel/src/mmu.rs). Guard pages are left
+ * permissions per section (kernel/src/mm/mmu.rs). Guard pages are left
  * unmapped so stack overflows fault instead of corrupting memory.
  */
 ENTRY(_start)

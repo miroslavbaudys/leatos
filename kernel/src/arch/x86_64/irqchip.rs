@@ -1,16 +1,18 @@
 //! Local APIC (xAPIC, MMIO) with the legacy 8259 PICs masked.
 //!
-//! Interrupt IDs are **vectors**: 32 = local APIC timer, 34 = COM1 (the
-//! serial console's RX), 35 = the PS/2 keyboard, 48-63 = device MSI-X
-//! (`crate::pci`), 255 = spurious. PCI INTx via the IOAPIC is not used: on
-//! PCs its routing needs the ACPI `_PRT` (AML), while MSI-X works on every
-//! device leatos targets (virtio-net, Intel i211). The IOAPIC entries in
-//! use are ISA IRQs the MADT alone describes (interrupt source overrides):
-//! COM1's IRQ 4 and the keyboard's IRQ 1.
+//! Interrupt IDs are **vectors**: 32 = local APIC timer, 33 = wake/stop IPI,
+//! 34 = COM1 (the serial console's RX), 35 = the PS/2 keyboard, 36 = COM2
+//! (the guest agent), 48-63 = device MSI-X (`crate::pci`), 255 = spurious.
+//! PCI INTx via the IOAPIC is not used: on PCs its routing needs the ACPI
+//! `_PRT` (AML), while MSI-X works on every device leatos targets
+//! (virtio-net, virtio-blk, igb). The IOAPIC entries in use are ISA IRQs the
+//! MADT alone describes (interrupt source overrides): COM1's IRQ 4, COM2's
+//! IRQ 3 and the keyboard's IRQ 1.
 //!
 //! Locking: the APIC is used from thread context (timer programming,
 //! enable) and IRQ context (EOI, NAPI-style disable), so every access runs
-//! with IRQs masked (`with_lapic`). On a single core that is deadlock-free.
+//! with IRQs masked (`with_lapic`), so an interrupt never finds the lock
+//! held by the code it interrupted.
 
 use super::exceptions::{
     COM1_VECTOR, COM2_VECTOR, KBD_VECTOR, MSI_VECTORS, PIC_VECTORS, SPURIOUS_VECTOR, TIMER_VECTOR,

@@ -2,11 +2,16 @@
 //! (per link: its addresses and routes, `net::local` for UDP and ICMP, a
 //! `proto_tcp::Tcp` for TCP; docs/own-tcp.md) and everything on top of it:
 //!
-//! - WAN: DHCPv4 client (`net::wan4`), or the PPPoE client
-//!   (`net::pppoe`, `wan.mode = "pppoe"`); once up, ICMP echo to the
-//!   gateway (boot self-test).
-//! - LAN: DHCP server and DNS forwarder (`net::services`).
-//! - Management web interface (`net::mgmt`).
+//! - WAN: DHCPv4 client (`net::wan4`), the PPPoE client (`net::pppoe`,
+//!   `wan.mode = "pppoe"`) or a static address; IPv6 (`net::wan6`: RAs,
+//!   DHCPv6-PD); once up, ICMP echo to the gateway (boot self-test).
+//! - LAN: DHCP server, DNS forwarder (UDP, TCP, DoT upstreams), RAs, mDNS
+//!   (`net::services`, `net::dns_tcp`, `net::dot`, `net::mdns`), the
+//!   multicast reports (`net::groups`), SNTP (`net::ntp`), the leases in
+//!   the store.
+//! - WireGuard's control plane (`net::wg`).
+//! - Management web interface (`net::mgmt`), the console CLI
+//!   (`crate::cli`), the guest agent (`net::qga`), the power button.
 //!
 //! Frames reach the router stack from the datapath through each link's
 //! `local_rx` (`net::shared`, `svc_kick` wakes this task); its frames go

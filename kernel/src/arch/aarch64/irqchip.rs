@@ -7,7 +7,8 @@
 //!
 //! Locking: the GIC state is used from thread context (enable) and IRQ
 //! context (disable, for NAPI-style masking), so every access runs with IRQs
-//! masked (`with_gic`). On a single core that makes the lock deadlock-free.
+//! masked (`with_gic`), so an interrupt never finds it held by the code it
+//! interrupted; another core holding it only makes this one wait.
 
 use crate::irq::Trigger;
 use crate::mmio::Region;

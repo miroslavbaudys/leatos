@@ -10,8 +10,8 @@
 //! - **Pull-based TX:** callers check [`VirtioNet::can_transmit`] and only
 //!   then hand over a packet; nothing queues inside the driver.
 //! - **Byte-limited TX ring (BQL-style):** at most `tx_byte_limit` bytes
-//!   are in flight, regardless of free descriptors. Fixed limit for now;
-//!   adaptive BQL is planned with CAKE (M6).
+//!   are in flight, regardless of free descriptors. A fixed limit, not
+//!   adaptive like Linux's BQL.
 //! - Interrupts work NAPI-style: IRQ → line masked → task polls RX/TX until
 //!   empty → line unmasked (see `net::stack`).
 //!

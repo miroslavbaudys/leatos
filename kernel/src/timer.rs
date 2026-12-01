@@ -1,8 +1,9 @@
 //! Tickless high-resolution timers (arch-neutral).
 //!
 //! There is no periodic tick (CAKE requirement, docs/bufferbloat-cake.md
-//! §3.2). The hardware comparator (`CNTV_CVAL_EL0` on aarch64, TSC-deadline on
-//! x86_64) is always programmed to the earliest pending deadline, or the timer is switched off when nothing is
+//! §3.2). The hardware comparator (`CNTV_CVAL_EL0` on aarch64, the local
+//! APIC timer in one-shot mode on x86_64) is always programmed to the
+//! earliest pending deadline, or the timer is switched off when nothing is
 //! waiting. Resolution is one counter tick (about 42 ns at 24 MHz under HVF).
 //!
 //! **Hybrid idle** (docs/bufferbloat-cake.md §3.2): some hypervisors wake

@@ -1,9 +1,10 @@
-//! leatos — bare-metal unikernel for SOHO routing (aarch64 today, x86_64 later).
+//! leatos — bare-metal unikernel for SOHO routing: aarch64 (QEMU `virt`) and
+//! x86_64 (QEMU q35 / `pc`, Proxmox, the PC Engines apu4).
 //!
-//! Single address space; everything runs in kernel mode. Boot order is
-//! arch-neutral (this file); the arch backend supplies entry, CPU, irqchip,
-//! timer and MMU hardware (`arch/`). See docs/architecture.md and
-//! docs/safety-and-portability.md.
+//! Single address space; everything runs in kernel mode, on every core
+//! (`smp`). Boot order is arch-neutral (this file); the arch backend supplies
+//! entry, CPU, irqchip, timer and MMU hardware (`arch/`). See
+//! docs/architecture.md and docs/safety-and-portability.md.
 //!
 //! `unsafe` is denied crate-wide. Only modules declared with
 //! `#[allow(unsafe_code)]` may use it: `grep -rn "allow(unsafe_code)"`
@@ -12,7 +13,8 @@
 #![no_std]
 #![no_main]
 #![deny(unsafe_code)]
-// The x86_64 backend is a compile-only skeleton (no IRQ entry yet).
+// Neutral code keeps a few items only the aarch64 backend uses (GICv3 and
+// PSCI boot info, 64-bit MMIO accesses), unused on x86_64.
 #![cfg_attr(target_arch = "x86_64", allow(dead_code))]
 
 extern crate alloc;

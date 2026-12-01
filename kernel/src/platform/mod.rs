@@ -1,6 +1,7 @@
 //! Arch-neutral description of the machine, filled in by a firmware
-//! backend: DTB (aarch64 QEMU virt) or PVH start info / Multiboot2 info +
-//! ACPI (x86_64).
+//! backend: DTB (aarch64 QEMU virt; with Multiboot2 info beside it from
+//! `leatos-efi` or kexec) or PVH start info / Multiboot2 info + ACPI
+//! (x86_64).
 //!
 //! Discovery runs **before the heap exists**, so these types are plain
 //! `Copy` data with fixed-size arrays and no allocation.

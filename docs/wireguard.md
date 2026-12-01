@@ -445,7 +445,8 @@ As built (step 4, 2026-11-29; `kernel/src/net/wg.rs`):
   needs no input bit: without `[wireguard]` nothing is taken out of the path and the forwarder
   drops UDP to the port silently, as before.
 - Not yet: an IPv6 outer header; routes to a peer's other subnets (site-to-site: `allowed_ips`
-  outside the tunnel subnet are checked on receive only); DNS for the peers (§7, step 5).
+  outside the tunnel subnet are checked on receive only); AAAA names and DNS over TCP for the
+  peers (§7).
 
 1. `crates/proto-wg` with host tests and fuzzing; the apu4 benchmark
    (§8) decides whether to continue.

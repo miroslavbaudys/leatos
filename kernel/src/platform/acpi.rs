@@ -1,6 +1,7 @@
 //! Minimal ACPI table parser (x86_64): RSDP → XSDT/RSDT → MADT (local
 //! APIC, IOAPIC, CPU count), MCFG (PCIe ECAM), FADT (PM1 control and
-//! event ports, the power button's kind, DSDT) and the DSDT's `\_S5` package (sleep type for power-off).
+//! event ports, the power button's kind, DSDT) and the DSDT's `\_S5`
+//! package (sleep type for power-off).
 //!
 //! Safe code over byte slices from [`super::phys`]; every table is checked
 //! for its signature, length and checksum before use. No AML interpreter:

@@ -1,13 +1,15 @@
 /*
- * leatos kernel linker script — x86_64 (QEMU q35 via PVH; later the apu4).
+ * leatos kernel linker script — x86_64 (QEMU q35 / pc via PVH, Limine or the UEFI loader
+ * via Multiboot2: Proxmox, the apu4).
  *
- * Loaded at 1 MiB (physical = virtual, identity map). Low memory below
+ * Linked at 1 MiB (physical = virtual, identity map; a loader may put the
+ * position-independent kernel elsewhere, see below). Low memory below
  * 1 MiB holds firmware data (BIOS, ACPI pointers, the PVH start info) and is
  * left unmapped by mm::mmu, so null-pointer accesses fault.
  *
  *   0x0010_0000  .text (RX) | .note.Xen + .rodata (R) | .data .bss .page_tables (RW)
  *                [guard] exception stack (IST1)  [guard] kernel stack
- *   __kernel_end -> heap (rest of the RAM region, from the PVH memory map)
+ *   __kernel_end -> heap (rest of the RAM region, from the PVH / Multiboot2 memory map)
  *
  * Same symbol names as linker.ld (aarch64); see kernel/src/mm/sym.rs.
  */

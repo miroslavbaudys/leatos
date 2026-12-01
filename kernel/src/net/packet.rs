@@ -3,8 +3,8 @@
 //! - **No allocation in the datapath:** all buffers are allocated at boot,
 //!   and alloc/free only pop/push a preallocated free list.
 //! - **Bounded memory:** when the pool is empty, allocation fails and the
-//!   caller drops the packet. Queues (later: CAKE) cannot grow without
-//!   limit; this is also the backstop for CAKE's memory limit.
+//!   caller drops the packet. Queues (CAKE) cannot grow without limit;
+//!   this is also the backstop for CAKE's memory limit.
 //! - **Headroom:** every buffer reserves space in front of the data, so
 //!   encapsulation (virtio-net header, VLAN, PPPoE) is a pointer move, not a copy.
 //! - **[`PacketMeta`]** travels with every packet (docs/bufferbloat-cake.md §3.3).

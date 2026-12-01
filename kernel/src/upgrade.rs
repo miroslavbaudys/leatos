@@ -6,8 +6,8 @@
 //!
 //! **Persistent** (`POST /api/upgrade/persist`): the uploaded kernel is
 //! written to the store's `images` area as a trial record, and the router
-//! reboots. The kernel on the boot partition (Limine starts it; it is only
-//! ever replaced by reflashing) is the loader: at every boot, [`boot`]
+//! reboots. The kernel on the boot partition (Limine or `leatos-efi` starts
+//! it; it is only ever replaced by reflashing) is the loader: at every boot, [`boot`]
 //! looks at the `images` area and enters the current stored kernel with
 //! `arch::kexec`, adding `image=<slot>:<seq>` to the command line:
 //!
@@ -25,8 +25,8 @@
 //! interface); without it, it reboots after `trial_secs` and the loader
 //! rolls back. The hardware watchdog is armed before the jump.
 //!
-//! Staging area (`mm::heap::take_staging`, top of RAM, never part of the
-//! heap), split in three:
+//! Staging area (`mm::heap::take_staging`, the top of the highest free gap
+//! above the kernel, never part of the heap), split in three:
 //!
 //! ```text
 //! [ uploaded ELF | flattened image (lo..hi) | scratch (arch::kexec) ]

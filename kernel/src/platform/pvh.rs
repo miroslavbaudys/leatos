@@ -1,7 +1,8 @@
 //! PVH boot protocol (x86_64): the loader (QEMU `-kernel`, Xen, or a
 //! bootloader) enters the kernel in 32-bit protected mode with `ebx`
 //! pointing at an `hvm_start_info` structure: memory map, command line,
-//! the ACPI RSDP and modules (QEMU `-initrd`). See xen/include/public/arch-x86/hvm/start_info.h.
+//! the ACPI RSDP and modules (QEMU `-initrd`). See
+//! xen/include/public/arch-x86/hvm/start_info.h.
 
 use super::phys::{self, u32_at, u64_at};
 use spin::Once;

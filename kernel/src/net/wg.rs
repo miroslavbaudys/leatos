@@ -19,9 +19,11 @@
 //!   (both roles), timers, keepalives, key installation, roaming, the
 //!   handshake messages sent from the listen port (`net::local::send`).
 //!
-//! Not yet (docs/wireguard.md §10): an IPv6 outer header, routes to a
-//! peer's other subnets (site-to-site; `allowed_ips` outside the tunnel
-//! subnet are only checked on receive), DNS for the peers, the web page.
+//! DNS for the peers: UDP :53 on the tunnel's link (`net::services`,
+//! view `WG_VIEW`). Not yet (docs/wireguard.md §10): an IPv6 outer header,
+//! routes to a peer's other subnets (site-to-site; `allowed_ips` outside
+//! the tunnel subnet are only checked on receive), AAAA names and DNS over
+//! TCP for the peers.
 
 use crate::net::packet::PacketBuf;
 use crate::net::shared::{Shared, WG_HS_MAX, WgShared};

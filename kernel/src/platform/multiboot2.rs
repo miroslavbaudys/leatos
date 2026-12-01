@@ -1,10 +1,12 @@
-//! Multiboot2 boot information (x86_64 on hardware): Limine, loaded by
-//! SeaBIOS/coreboot on the apu4, enters `_start32` like PVH does (32-bit
-//! protected mode, paging off) with `eax` = [`MAGIC`] and `ebx` = the
-//! boot information. Used tags: command line (1), the first module (3: the
-//! install image, docs/install.md), memory map (6), framebuffer (8: the
-//! console screen, `drivers::screen`), and the ACPI RSDP copies (14 = v1,
-//! 15 = v2). See the Multiboot2 specification §3.6.
+//! Multiboot2 boot information: on x86_64 Limine (SeaBIOS / coreboot on the
+//! apu4, BIOS VMs), the UEFI loader `leatos-efi` and the in-RAM upgrade's
+//! kexec enter `_start32` like PVH does (32-bit protected mode, paging off)
+//! with `eax` = [`MAGIC`] and `ebx` = the boot information; on aarch64
+//! `leatos-efi` and kexec pass it in `x1` (magic in `x2`) beside the DTB.
+//! Used tags: command line (1), the first module (3: the install image,
+//! docs/install.md), memory map (6), framebuffer (8: the console screen,
+//! `drivers::screen`), and the ACPI RSDP copies (14 = v1, 15 = v2). See the
+//! Multiboot2 specification §3.6.
 
 use super::phys::{self, u32_at, u64_at};
 use super::pvh::{StartInfo, collect_mmap, copy_cmdline, module_range};

@@ -1,7 +1,9 @@
-//! x86_64 backend: PVH (QEMU `-kernel`) or Multiboot2 (Limine) entry, 16550 console, ACPI discovery, local APIC
-//! (timer + MSI-X vectors), TSC clock, ACPI S5 power-off
-//! (docs/safety-and-portability.md §3). Target: QEMU q35 now, the PC
-//! Engines apu4 (M10) next.
+//! x86_64 backend: PVH (QEMU `-kernel`) or Multiboot2 (Limine, `leatos-efi`)
+//! entry, 16550 console (COM1; COM2 for the guest agent), PS/2 keyboard,
+//! ACPI discovery, local APIC (timer, IPIs, MSI-X vectors), TSC clock,
+//! INIT-SIPI-SIPI, ACPI S5 power-off and power button, CMOS RTC, AMD FCH
+//! watchdog, kexec (docs/safety-and-portability.md §3). Runs on QEMU q35 and
+//! `pc`, Proxmox and the PC Engines apu4.
 
 pub mod console;
 pub mod cpu;
