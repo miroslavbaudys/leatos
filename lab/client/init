@@ -1655,6 +1655,19 @@ if [ -n "$v6on" ]; then
       $bb ip -6 addr del 2001:db8:999::5/128 dev eth0 2>/dev/null
       s1=$(spoofed6)
       if [ "${s1:-0}" -gt "${s0:-0}" ]; then pass "ipv6 wan: forged source 2001:db8:999::5 dropped (spoofed $s0 -> $s1)"; else fail "ipv6 wan: forged source not dropped (spoofed $s0 -> $s1)"; fi
+      # A unique local address never crosses the WAN (RFC 4193 4.3): a
+      # ping6 to the ISP from the client's ULA is dropped as "martian".
+      # Negative control LAB_ROUTER_ARGS=fw_martians=0 (forwarded).
+      if ula=$(v6slaac eth0 "${r6%::1}"); then
+        um() { v6st | $bb grep -o '"martian":[0-9]*' | $bb head -1 | $bb cut -d: -f2; }
+        u0=$(um)
+        $bb ping6 -c 2 -W 1 -I "$ula" "$ISP6" >/dev/null 2>&1
+        $bb sleep 2
+        u1=$(um)
+        if [ "${u1:-0}" -ge $((${u0:-0} + 2)) ]; then pass "ipv6 wan: ULA source $ula stopped at the WAN (martian $u0 -> $u1)"; else fail "ipv6 wan: ULA source $ula not stopped at the WAN (martian ${u0:-?} -> ${u1:-?})"; fi
+      else
+        fail "ipv6 wan: ULA check: INVALID, no ULA address under ${r6%::1}::/64"
+      fi
       # The router's own DNS over IPv6 (step 5): with the ISP's IPv4 DNS
       # stopped, v6dns.isp.example (known only to the ISP's IPv6-only
       # resolver, which DHCPv6 handed out) resolves through the WAN's
@@ -1772,6 +1785,27 @@ if [ -n "$guest" ]; then
         if [ -n "$gg" ]; then
           if agg=$(v6slaac eth0.20 "${gg%::1}"); then
             if $bb ping6 -c 2 -W 2 -I eth0.20 "$ISP6" >/dev/null 2>&1; then pass "guest ipv6: $agg reaches the ISP"; else fail "guest ipv6: ping6 $ISP6 from $agg"; fi
+            # IPv6 reject (rule guest-no-isp-web has no addresses, so it
+            # applies to IPv6 too): HTTP to the ISP from the guest is refused
+            # at once with a RST, the router's rejected counter rises. A
+            # host route sends it through the guest VLAN for this check.
+            # Negative control LAB_GUEST_REJECT=drop (it times out).
+            ggw=$($bb ip -6 route show default dev eth0.20 2>/dev/null | $bb sed -n 's/.*via \([^ ]*\).*/\1/p' | $bb head -1)
+            if [ -n "$ggw" ] && $bb ip -6 route add "$ISP6/128" via "$ggw" dev eth0.20; then
+              rj() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb grep -o '"rejected":[0-9]*' | $bb cut -d: -f2; }
+              r0=$(rj)
+              if w6=$($bb wget -q -T 4 -O /dev/null "http://[$ISP6]/" 2>&1); then w6="reached"; fi
+              $bb sleep 1
+              r1=$(rj)
+              $bb ip -6 route del "$ISP6/128" via "$ggw" dev eth0.20
+              if echo "$w6" | $bb grep -q refused && [ "${r1:-0}" -gt "${r0:-0}" ]; then
+                pass "guest ipv6: reject answered with a TCP reset (wget: connection refused; rejected $r0 -> $r1)"
+              else
+                fail "guest ipv6: reject not answered (wget: ${w6:-timeout}; rejected ${r0:-?} -> ${r1:-?})"
+              fi
+            else
+              fail "guest ipv6: reject: INVALID, no route via the guest router ('$ggw')"
+            fi
           else
             fail "guest ipv6: no global address under ${gg%::1}::/64"
           fi

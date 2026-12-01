@@ -195,6 +195,13 @@ fn check_forward6(v: &Verdict, inp: &[u8], buf: &[u8]) -> Option<(u8, usize)> {
     if own_error && l4_ok6(out) == Some(true) {
         return Some((egress, len));
     }
+    // A RST of the router's own (a reject rule, `refuse6`): 20 bytes of
+    // TCP, valid.
+    let own_rst = ov.proto == wire::PROTO_TCP && ov.hop_limit(out) == 64 && len == ETH_HDR + 60 && out[ov.l4 + 13] & wire::TCP_RST != 0;
+    if own_rst {
+        assert_eq!(l4_ok6(out), Some(true), "own RST checksum");
+        return Some((egress, len));
+    }
     let iv = wire::Ipv6View::parse(inp, ETH_HDR).expect("input was IPv6");
     assert_eq!(ov.hop_limit(out) + 1, iv.hop_limit(inp), "one hop less");
     if l4_ok6(inp) == Some(true) {

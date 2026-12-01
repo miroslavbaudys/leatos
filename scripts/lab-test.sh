@@ -483,6 +483,10 @@
 #                        fragment (the ISP routes 2001:db8:dead::/64 with
 #                        MTU 1280, cgi-bin/ptb): the client learns 1280;
 #                        negative control LAB_ROUTER_ARGS=icmp6_ext=0.
+#                        A ping6 from the client's ULA to the ISP stops at
+#                        the router (martian; control fw_martians=0); with
+#                        LAB_GUEST=1 the guest's IPv6 HTTP to the ISP is
+#                        rejected with a RST (control LAB_GUEST_REJECT=drop).
 #                        Also (pd): the client probes the router with
 #                        unicast NS (2 s reachable time) for 15 s: no
 #                        resolution fails, the default route stays (Router

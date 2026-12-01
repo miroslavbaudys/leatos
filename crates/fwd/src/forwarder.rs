@@ -720,6 +720,20 @@ fn key6(f: &[u8], v: &V6) -> Key6 {
     }
 }
 
+/// Whether a refused IPv6 packet may be answered (as IPv4's
+/// `rejectable`): not a fragment, a unicast destination, TCP without RST,
+/// ICMPv6 only an echo request (never an error).
+fn rejectable6(f: &[u8], v: &V6) -> bool {
+    if v.is_fragment || v.dst(f).is_multicast() || !v.has_l4() {
+        return false;
+    }
+    match v.proto {
+        PROTO_TCP => v.l4_len >= 20 && f[v.l4 + 13] & wire::TCP_RST == 0,
+        PROTO_ICMPV6 => v.l4_len >= 8 && f[v.l4] == wire::ICMPV6_ECHO_REQUEST,
+        _ => true,
+    }
+}
+
 /// The flow of the IPv6 packet an ICMPv6 error quotes at `at`: its header,
 /// the extension headers (a Packet Too Big about a fragmented datagram
 /// quotes its Fragment header, RFC 8201 / RFC 4890 §4.3.1), and at least
@@ -1175,6 +1189,14 @@ impl Forwarder {
         a == self.ll6(ifx) || self.addrs6[ifx as usize].iter().flatten().any(|&(m, _)| m == a)
     }
 
+    /// `a` is one of the router's addresses for a packet arriving on `ifx`:
+    /// its link-local there, or a unique local / global one on any
+    /// interface (delivered, under `ifx`'s zone input policy, as IPv4 does;
+    /// before, one on another network was forwarded there and lost).
+    fn is_mine6_from(&self, ifx: IfIndex, a: Ipv6Addr) -> bool {
+        a == self.ll6(ifx) || self.addrs6.iter().flatten().flatten().any(|&(m, _)| m == a)
+    }
+
     fn in_delegated6(&self, a: Ipv6Addr) -> bool {
         use crate::route::RouteAddr;
         self.delegated6.is_some_and(|(p, l)| a.masked(l) == p)
@@ -1397,19 +1419,20 @@ impl Forwarder {
             return false;
         }
         let (from, to) = (self.ifs[a.egress as usize], self.ifs[b.egress as usize]);
-        self.allowed6(&from, &to, t.proto, (t.src, t.dst), matches!(t.proto, PROTO_TCP | PROTO_UDP).then_some(t.dport)).0
+        self.allowed6(&from, &to, t.proto, (t.src, t.dst), matches!(t.proto, PROTO_TCP | PROTO_UDP).then_some(t.dport)).0 == Action::Accept
     }
 
     /// May a new IPv6 flow go from `from` to `to`: (allowed, the rule that
     /// decided). Rules without addresses, then the zone policy; without a
     /// policy only LAN → WAN.
-    fn allowed6(&self, from: &Interface, to: &Interface, proto: u8, (src, dst): (Ipv6Addr, Ipv6Addr), dport: Option<u16>) -> (bool, Option<usize>) {
+    fn allowed6(&self, from: &Interface, to: &Interface, proto: u8, (src, dst): (Ipv6Addr, Ipv6Addr), dport: Option<u16>) -> (Action, Option<usize>) {
+        let yes = |ok: bool| if ok { Action::Accept } else { Action::Drop };
         match self.policy.as_ref() {
             Some(p) => match p.rule6(from.zone, RuleTo::Zone(to.zone), proto, src, dst, dport) {
-                Some((i, a)) => (a == Action::Accept, Some(i)),
-                None => (p.may_forward(from.zone, to.zone), None),
+                Some((i, a)) => (a, Some(i)),
+                None => (yes(p.may_forward(from.zone, to.zone)), None),
             },
-            None => (from.role == Role::Lan && to.role == Role::Wan, None),
+            None => (yes(from.role == Role::Lan && to.role == Role::Wan), None),
         }
     }
 
@@ -1582,10 +1605,10 @@ impl Forwarder {
             if !(dst == ALL_NODES || dst == ALL_ROUTERS || dst == MDNS || wire::is_solicited_node(dst)) {
                 return self.drop(DropReason::NotForUs);
             }
-        } else if !self.is_mine6(ingress, dst) {
+        } else if !self.is_mine6_from(ingress, dst) {
             return self.forward6(now, ingress, buf, len, &v);
         }
-        self.input6(ingress, f, &v)
+        self.input6(now, ingress, buf, len, &v)
     }
 
     /// A forwarded IPv6 packet (docs/ipv6.md step 2b): not translated,
@@ -1601,6 +1624,12 @@ impl Forwarder {
         let link_local = |a: Ipv6Addr| a.segments()[0] & 0xffc0 == 0xfe80;
         if link_local(src) || link_local(dst) || src.is_unspecified() || src.is_loopback() || src.is_multicast() || dst.is_loopback() {
             return self.drop(DropReason::Invalid);
+        }
+        // Never on the wire (RFC 4291 §2.5.2, §2.5.5.2, RFC 5156): the
+        // unspecified destination, IPv4-mapped addresses.
+        let mapped = |a: Ipv6Addr| a.to_ipv4_mapped().is_some();
+        if self.martians && (dst.is_unspecified() || mapped(src) || mapped(dst)) {
+            return self.drop(DropReason::Martian);
         }
         if self.spoofed6(ingress, src) {
             return self.drop(DropReason::Spoofed);
@@ -1631,6 +1660,17 @@ impl Forwarder {
         let Some(route) = self.routes6.lookup(dst).copied() else {
             return self.drop(DropReason::NoRoute);
         };
+        // Unique local addresses stay inside (RFC 4193 §4.3, RFC 6092
+        // REC-3): none crosses the WAN either way, but the WAN link's own
+        // prefix (an upstream router handing out ULAs) and ours on the WAN
+        // side.
+        if self.martians && (iface.role == Role::Wan || self.ifs[route.egress as usize].role == Role::Wan) {
+            let wan = if iface.role == Role::Wan { ingress } else { route.egress };
+            let ula = |a: Ipv6Addr| a.segments()[0] & 0xfe00 == 0xfc00 && !self.on6(wan, a);
+            if ula(src) || ula(dst) {
+                return self.drop(DropReason::Martian);
+            }
+        }
         // Our own prefix, but no network there: unreachable (RFC 7084
         // WPD-5), answered with destination unreachable, no route (RFC 4443
         // §3.1 code 0).
@@ -1664,12 +1704,12 @@ impl Forwarder {
                     });
                 };
                 let ports = matches!(t.proto, PROTO_TCP | PROTO_UDP).then_some(t.dport);
-                let (ok, rule) = self.allowed6(&iface, &egress_if, t.proto, (t.src, t.dst), ports);
+                let (action, rule) = self.allowed6(&iface, &egress_if, t.proto, (t.src, t.dst), ports);
                 if let Some(h) = rule.and_then(|i| self.rule_hits.get_mut(i)) {
                     *h += 1;
                 }
-                if !ok {
-                    return self.drop(DropReason::Firewall);
+                if action != Action::Accept {
+                    return self.refuse6(now, ingress, buf, len, v, DropReason::Firewall, action);
                 }
                 let new_ok = match t.proto {
                     PROTO_TCP => flags & (wire::TCP_SYN | wire::TCP_ACK | wire::TCP_RST) == wire::TCP_SYN,
@@ -1748,7 +1788,13 @@ impl Forwarder {
     /// our networks', from a network one outside its /64s.
     fn spoofed6(&self, ingress: IfIndex, src: Ipv6Addr) -> bool {
         match self.ifs[ingress as usize].role {
-            Role::Wan => self.wan_antispoof && (0..self.ifs.len()).any(|i| self.ifs[i].role == Role::Lan && self.on6(i as IfIndex, src)),
+            // Our networks' prefixes, and the rest of the delegated prefix
+            // (the WAN's own prefix aside: it may lie in it).
+            Role::Wan => {
+                self.wan_antispoof
+                    && ((0..self.ifs.len()).any(|i| self.ifs[i].role == Role::Lan && self.on6(i as IfIndex, src))
+                        || (self.in_delegated6(src) && !self.on6(ingress, src)))
+            }
             Role::Lan => self.lan_antispoof && !self.on6(ingress, src),
         }
     }
@@ -1763,9 +1809,18 @@ impl Forwarder {
         let to = v.src(f);
         let [ula, gua] = self.addrs6[ingress as usize];
         let ula_src = to.segments()[0] & 0xfe00 == 0xfc00;
+        let link_local = to.segments()[0] & 0xffc0 == 0xfe80;
         let from = match (ula_src, ula, gua) {
             (true, Some((u, _)), _) => u,
             (false, _, Some((g, _))) => g,
+            // No address of that scope on `ingress` (a WAN with only a
+            // link-local address, prefix delegation): another interface's
+            // (RFC 4443 §2.2), else a link-local source the ISP drops.
+            _ if !link_local => self
+                .addrs6
+                .iter()
+                .find_map(|a| a[if ula_src { 0 } else { 1 }])
+                .map_or_else(|| self.ll6(ingress), |(a, _)| a),
             _ => self.ll6(ingress),
         };
         let quote_len = v.total_len().min(1280 - 48);
@@ -1801,13 +1856,77 @@ impl Forwarder {
         }
     }
 
+    /// [`Self::refuse`] for IPv6: dropped (counted as `reason`), or for
+    /// [`Action::Reject`] answered: a RST to TCP, else ICMPv6 port
+    /// unreachable (RFC 4443 §3.1 code 4, as IPv4 and OpenWrt), from the
+    /// router's address on `ingress`; rate-limited.
+    #[allow(clippy::too_many_arguments)]
+    fn refuse6(&mut self, now: u64, ingress: IfIndex, buf: &mut [u8], len: usize, v: &V6, reason: DropReason, action: Action) -> Verdict {
+        if action != Action::Reject || !rejectable6(&buf[..len], v) || !self.take_icmp_token(now) {
+            return self.drop(reason);
+        }
+        let r = if v.proto == PROTO_TCP {
+            self.tcp_reset6(ingress, buf, len, v)
+        } else {
+            self.icmp6_error(ingress, buf, len, v, 1, 4, 0)
+        };
+        if matches!(r, Verdict::Forward6 { .. }) {
+            self.stats.rejected += 1;
+        }
+        r
+    }
+
+    /// A RST for the refused IPv6 TCP segment in `buf` (as
+    /// [`Self::tcp_reset`]), back out of `ingress`.
+    fn tcp_reset6(&mut self, ingress: IfIndex, buf: &mut [u8], len: usize, v: &V6) -> Verdict {
+        let f = &buf[..len];
+        let (src, dst) = (v.src(f), v.dst(f));
+        let (sport, dport) = (wire::get16(f, v.l4), wire::get16(f, v.l4 + 2));
+        let get32 = |o: usize| u32::from_be_bytes([f[o], f[o + 1], f[o + 2], f[o + 3]]);
+        let (seq, ack, flags) = (get32(v.l4 + 4), get32(v.l4 + 8), f[v.l4 + 13]);
+        let data_off = ((f[v.l4 + 12] >> 4) as usize * 4).clamp(20, v.l4_len);
+        let occupies = (v.l4_len - data_off) as u32 + (flags & wire::TCP_SYN != 0) as u32 + (flags & wire::TCP_FIN != 0) as u32;
+        let (rseq, rack, rflags) = if flags & wire::TCP_ACK != 0 {
+            (ack, 0, wire::TCP_RST)
+        } else {
+            (0, seq.wrapping_add(occupies), wire::TCP_RST | wire::TCP_ACK)
+        };
+        let next_hop = match self.routes6.lookup(src) {
+            Some(r) if r.egress == ingress => r.gateway.unwrap_or(src),
+            _ => src,
+        };
+        let new_len = ETH_HDR + 60;
+        if buf.len() < new_len {
+            return self.drop(DropReason::Malformed);
+        }
+        let ip = &mut buf[ETH_HDR..new_len];
+        ip[..4].copy_from_slice(&[0x60, 0, 0, 0]);
+        wire::put16(ip, 4, 20);
+        ip[6] = PROTO_TCP;
+        ip[7] = 64;
+        ip[8..24].copy_from_slice(&dst.octets());
+        ip[24..40].copy_from_slice(&src.octets());
+        let tcp = &mut ip[40..];
+        wire::put16(tcp, 0, dport);
+        wire::put16(tcp, 2, sport);
+        tcp[4..8].copy_from_slice(&rseq.to_be_bytes());
+        tcp[8..12].copy_from_slice(&rack.to_be_bytes());
+        tcp[12] = 5 << 4;
+        tcp[13] = rflags;
+        tcp[14..20].fill(0);
+        let c = wire::l4_checksum6(dst, src, PROTO_TCP, tcp);
+        wire::put16(tcp, 16, c);
+        Verdict::Forward6 { egress: ingress, next_hop, len: new_len, class: Classification::default() }
+    }
+
     /// IPv6 for the router, like [`Self::input`]: neighbor discovery (hop
     /// limit 255 only), MLD queries, ICMPv6 errors, echo replies and replies
     /// to the router's UDP clients always pass; then rules without
-    /// addresses, then the zone's services. Refused input is dropped (no
-    /// `reject` answers for IPv6 yet). MLD reports from other hosts are not
+    /// addresses, then the zone's services. Refused input is dropped, or
+    /// answered for `reject` ([`Self::refuse6`]). MLD reports from other hosts are not
     /// needed (no multicast routing) and dropped.
-    fn input6(&mut self, ingress: IfIndex, f: &[u8], v: &Ipv6View) -> Verdict {
+    fn input6(&mut self, now: u64, ingress: IfIndex, buf: &mut [u8], len: usize, v: &Ipv6View) -> Verdict {
+        let f = &buf[..len];
         let zone = self.ifs[ingress as usize].zone;
         let l4 = |n: usize| v.has_l4() && v.l4_len >= n;
         if v.proto == PROTO_ICMPV6 && l4(1) {
@@ -1853,7 +1972,7 @@ impl Forwarder {
             return if action == Action::Accept {
                 self.local()
             } else {
-                self.drop(DropReason::Input)
+                self.refuse6(now, ingress, buf, len, v, DropReason::Input, action)
             };
         }
         let Some(allowed) = self.policy.as_ref().and_then(|p| p.input(zone)) else {
@@ -1870,7 +1989,8 @@ impl Forwarder {
         if service & allowed != 0 {
             self.local()
         } else {
-            self.drop(DropReason::Input)
+            let action = self.policy.as_ref().map_or(Action::Drop, |p| p.input_refusal(zone));
+            self.refuse6(now, ingress, buf, len, v, DropReason::Input, action)
         }
     }
 
@@ -5003,14 +5123,14 @@ mod tests {
             let f = ipv6_frame(GUEST_MAC, V6_HOST, dst, 64, &[], PROTO_ICMPV6, &icmp6(wire::ICMPV6_ECHO_REQUEST));
             assert_eq!(v6(&mut fw, GUEST, f), dropped(DropReason::Input));
         }
-        // The LAN's ULA from the guest network is forwarding, not input:
-        // with a main-LAN source spoofed, with a guest one refused by the
-        // zones (guest → WAN only).
-        let f = ipv6_frame(GUEST_MAC, V6_HOST, ULA_LAN, 64, &[], PROTO_UDP, &l4(40000, 53));
-        assert_eq!(v6(&mut fw, GUEST, f), dropped(DropReason::Spoofed));
+        // The router's LAN address from the guest network is input too,
+        // under the guest zone's policy (as IPv4), not forwarded onto the
+        // LAN (where it was lost): DNS passes, the web interface not.
         let guest_host = Ipv6Addr::new(0xfd00, 0x1, 0x2, 1, 0, 0, 0, 0x100);
         let f = ipv6_frame(GUEST_MAC, guest_host, ULA_LAN, 64, &[], PROTO_UDP, &l4(40000, 53));
-        assert_eq!(v6(&mut fw, GUEST, f), dropped(DropReason::Firewall));
+        assert_eq!(v6(&mut fw, GUEST, f), LOCAL);
+        let f = ipv6_frame(GUEST_MAC, guest_host, ULA_LAN, 64, &[], PROTO_TCP, &l4(40000, 80));
+        assert_eq!(v6(&mut fw, GUEST, f), dropped(DropReason::Input));
         // The WAN: silent, but neighbor discovery and replies to the
         // router's clients pass.
         let wan_ll = wire::link_local(WAN_MAC);
@@ -5304,9 +5424,11 @@ mod tests {
         let mut f = frame6(LAN_MAC, H6, behind, 64, PROTO_UDP, &udp6(H6, behind, 5000, 53, b"q"));
         let v = run(&mut fw, 0, LAN, &mut f); let Verdict::Forward6 { egress, next_hop, .. } = v else { panic!("not forwarded: {v:?}") };
         assert_eq!((egress, next_hop), (LAN, via));
-        // A source behind it is no spoof on the LAN.
+        // A source behind it is no spoof on the LAN (a ULA: it never goes
+        // out of the WAN, RFC 4193).
+        assert!(!fw.spoofed6(LAN, a6(behind)));
         let mut f = frame6(LAN_MAC, behind, S6, 64, PROTO_UDP, &udp6(behind, S6, 5000, 53, b"q"));
-        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward6 { egress: WAN, .. }));
+        assert_eq!(run(&mut fw, 0, LAN, &mut f), dropped(DropReason::Martian));
         // ...but from the WAN it is ours: spoofed.
         let mut f = frame6(WAN_MAC, behind, H6, 60, PROTO_UDP, &udp6(behind, H6, 5000, 53, b"q"));
         assert_eq!(run(&mut fw, 0, WAN, &mut f), dropped(DropReason::Spoofed));
@@ -5457,6 +5579,75 @@ mod tests {
     }
 
     #[test]
+    fn ipv6_reject_rules_answer() {
+        let mut fw = router6f();
+        rejecting(&mut fw, Action::Reject, true);
+        let g = "2001:db8:100:1::5"; // a guest host
+        let parse = |f: &[u8]| Ipv6View::parse(f, ETH_HDR).unwrap();
+        // TCP 80 to the WAN, refused by a reject rule: a RST back.
+        let mut f = frame6(GUEST_MAC, g, S6, 64, PROTO_TCP, &tcp6(g, S6, 40000, 80, TCP_SYN, None));
+        let Verdict::Forward6 { egress, len, .. } = run(&mut fw, 0, GUEST, &mut f) else { panic!("no RST") };
+        let r = &f[..len];
+        let v = parse(r);
+        assert_eq!((egress, v.proto, v.src(r), v.dst(r)), (GUEST, PROTO_TCP, a6(S6), a6(g)));
+        assert_eq!(r[v.l4 + 13], wire::TCP_RST | TCP_ACK);
+        assert_eq!(wire::get16(r, v.l4 + 2), 40000);
+        assert_eq!(wire::l4_checksum6(v.src(r), v.dst(r), PROTO_TCP, &r[v.l4..]), 0, "checksum");
+        // UDP 161: ICMPv6 port unreachable (1/4).
+        let mut f = frame6(GUEST_MAC, g, S6, 64, PROTO_UDP, &udp6(g, S6, 40000, 161, b"x"));
+        let Verdict::Forward6 { len, .. } = run(&mut fw, 0, GUEST, &mut f) else { panic!("no unreachable") };
+        let v = parse(&f[..len]);
+        assert_eq!((v.proto, f[v.l4], f[v.l4 + 1]), (PROTO_ICMPV6, 1, 4));
+        // Refused input of a rejecting zone (guest: DHCP + DNS): answered.
+        let mut f = frame6(GUEST_MAC, g, "2001:db8:100:1::1", 64, PROTO_TCP, &tcp6(g, "2001:db8:100:1::1", 40001, 80, TCP_SYN, None));
+        let Verdict::Forward6 { len, .. } = run(&mut fw, 0, GUEST, &mut f) else { panic!("input not answered") };
+        assert_eq!(f[parse(&f[..len]).l4 + 13], wire::TCP_RST | TCP_ACK);
+        assert_eq!(fw.stats.rejected, 3);
+        // A RST is never answered; drop rules stay silent.
+        let mut f = frame6(GUEST_MAC, g, S6, 64, PROTO_TCP, &tcp6(g, S6, 40002, 80, wire::TCP_RST, None));
+        assert!(matches!(run(&mut fw, 0, GUEST, &mut f), Verdict::Drop(_)));
+        rejecting(&mut fw, Action::Drop, false);
+        let mut f = frame6(GUEST_MAC, g, S6, 64, PROTO_TCP, &tcp6(g, S6, 40003, 80, TCP_SYN, None));
+        assert_eq!(run(&mut fw, 0, GUEST, &mut f), dropped(DropReason::Firewall));
+    }
+
+    #[test]
+    fn ipv6_wan_boundary() {
+        let mut fw = router6f();
+        fw.set_delegated6(Some((a6("2001:db8:100::"), 56)));
+        // ULAs never cross the WAN, either way (RFC 4193 §4.3).
+        let mut f = frame6(WAN_MAC, "fd99::5", H6, 60, PROTO_UDP, &udp6("fd99::5", H6, 1, 2, b""));
+        assert_eq!(run(&mut fw, 0, WAN, &mut f), dropped(DropReason::Martian));
+        let mut f = frame6(LAN_MAC, H6, "fd99::5", 64, PROTO_UDP, &udp6(H6, "fd99::5", 1, 2, b""));
+        assert_eq!(run(&mut fw, 0, LAN, &mut f), dropped(DropReason::Martian));
+        // ...but the WAN link's own ULA prefix (an upstream router's) is fine.
+        fw.set_ula6(WAN, Some(a6("fdaa::2")));
+        let mut f = frame6(LAN_MAC, H6, "fdaa::5", 64, PROTO_UDP, &udp6(H6, "fdaa::5", 1, 2, b""));
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward6 { egress: WAN, .. }));
+        // The unused rest of the delegated prefix is ours: spoofed from the WAN.
+        let mut f = frame6(WAN_MAC, "2001:db8:100:80::5", H6, 60, PROTO_UDP, &udp6("2001:db8:100:80::5", H6, 1, 2, b""));
+        assert_eq!(run(&mut fw, 0, WAN, &mut f), dropped(DropReason::Spoofed));
+        // Never on the wire: the unspecified destination, IPv4-mapped ones.
+        for dst in ["::", "::ffff:198.51.100.7"] {
+            let mut f = frame6(LAN_MAC, H6, dst, 64, PROTO_UDP, &udp6(H6, dst, 1, 2, b""));
+            assert_eq!(run(&mut fw, 0, LAN, &mut f), dropped(DropReason::Martian), "{dst}");
+        }
+    }
+
+    #[test]
+    fn icmp6_errors_from_a_global_address_without_one_on_the_wan() {
+        // Prefix delegation, no address on the WAN link but its link-local:
+        // time exceeded for an inbound traceroute comes from a global one
+        // (RFC 4443 §2.2), not fe80 (which the ISP would not route).
+        let mut fw = router6f();
+        fw.set_gua6(WAN, None);
+        let mut f = frame6(WAN_MAC, S6, H6, 1, PROTO_UDP, &udp6(S6, H6, 40000, 33434, b"t"));
+        let Verdict::Forward6 { egress: WAN, len, .. } = run(&mut fw, 0, WAN, &mut f) else { panic!("no time exceeded") };
+        let v = Ipv6View::parse(&f[..len], ETH_HDR).unwrap();
+        assert_eq!((f[v.l4], v.src(&f[..len])), (3, a6("2001:db8:100::1")));
+    }
+
+    #[test]
     fn ipv6_spoofing_and_never_forwarded() {
         let mut fw = router6f();
         // From the WAN with one of our networks' sources.
@@ -5467,10 +5658,12 @@ mod tests {
             let mut f = frame6(LAN_MAC, src, S6, 64, PROTO_UDP, &udp6(src, S6, 1, 2, b""));
             assert_eq!(run(&mut fw, 0, LAN, &mut f), dropped(DropReason::Spoofed), "{src}");
         }
-        // The ULA /64 is the network's too.
+        // The ULA /64 is the network's too (not spoofed), but a unique
+        // local address never leaves through the WAN (RFC 4193 §4.3).
         let ula_host = "fd00:1:2::77";
+        assert!(!fw.spoofed6(LAN, a6(ula_host)));
         let mut f = frame6(LAN_MAC, ula_host, S6, 64, PROTO_UDP, &udp6(ula_host, S6, 1, 2, b""));
-        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward6 { .. }));
+        assert_eq!(run(&mut fw, 0, LAN, &mut f), dropped(DropReason::Martian));
         // Off (the lab's negative control): passes.
         fw.lan_antispoof = false;
         let mut f = frame6(LAN_MAC, "2001:db8:999::5", S6, 64, PROTO_UDP, &udp6("2001:db8:999::5", S6, 1, 2, b""));
@@ -5591,8 +5784,9 @@ mod tests {
         // A connection in the LAN's global /64, then a new prefix there: gone.
         let mut f = frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp6(H6, S6, 5000, 53, b"q"));
         run(&mut fw, 0, LAN, &mut f);
-        let mut u = frame6(LAN_MAC, "fd00:1:2::77", S6, 64, PROTO_UDP, &udp6("fd00:1:2::77", S6, 5000, 53, b"q"));
-        run(&mut fw, 0, LAN, &mut u);
+        // (to the guest network: a ULA never goes out of the WAN)
+        let mut u = frame6(LAN_MAC, "fd00:1:2::77", "fd00:1:2:1::100", 64, PROTO_UDP, &udp6("fd00:1:2::77", "fd00:1:2:1::100", 5000, 53, b"q"));
+        assert!(matches!(run(&mut fw, 0, LAN, &mut u), Verdict::Forward6 { egress: GUEST, .. }));
         assert_eq!(fw.ct6.len(), 2);
         fw.set_gua6(LAN, Some((a6("2001:db8:200::1"), 64)));
         assert_eq!(fw.ct6.len(), 1, "only the ULA one stays");

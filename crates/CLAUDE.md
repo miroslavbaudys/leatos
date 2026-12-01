@@ -10,7 +10,9 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
   datapath). `IpIds` / `stamp_ip_id`: IPv4 identifications of the router's own datagrams without
   DF (RFC 6864 / 7739: keyed per-destination counters); its small ones (ICMP errors, IGMP, RSTs)
   set DF instead.
-- IPv6: `process6`/`input6` (the zone input policy, ND hop limit 255, rules without addresses);
+- IPv6: `process6`/`input6` (the zone input policy, ND hop limit 255, rules without addresses;
+  `reject` answered by `refuse6`: RST / port unreachable; a router address on any network is
+  input, `is_mine6_from`; at the WAN no ULA crosses and `::` / IPv4-mapped never pass: `martian`);
   `forward6`: untranslated, `ct6`, zones and rules without addresses for new flows, anti-spoofing
   both ways, ICMPv6 Time Exceeded / Packet Too Big, MSS clamp, `Verdict::Forward6`; fragments via
   `frag` like IPv4 (`Decision6`, no rewrite); `ipv6` off = dropped.

@@ -153,9 +153,15 @@ New or changed (2026-11-20):
 - **Per-host connection limit keys on the /64**, unlike CAKE's /128. With
   privacy addresses a /128 limit can be multiplied by rotating addresses.
   The limit is for protection; fairness is CAKE's job.
-- **Anti-spoofing both ways.** WAN ingress: sources in our delegated
-  prefix, our ULA, `::1`, `::`, `ff00::/8` or `fe80::/10` (in forwarded
-  packets) are dropped as `spoofed`, the IPv4 rule extended. **LAN ingress
+- **Anti-spoofing both ways.** WAN ingress: sources in our networks'
+  /64s or anywhere else in the delegated prefix (since 2026-12-01; before,
+  only the networks' /64s, the WAN link's own prefix aside) are dropped as
+  `spoofed`, `::1`, `::`, `ff00::/8` or `fe80::/10` as `invalid`, the
+  IPv4 rule extended. **The WAN boundary** (2026-12-01, drop reason
+  `martian`, boot argument `fw_martians=0`): no unique local address
+  crosses it either way (RFC 4193 §4.3, RFC 6092), but the WAN link's own
+  prefix (an upstream router handing out ULAs); no IPv4-mapped address
+  or `::` destination is forwarded at all (RFC 4291, RFC 5156). **LAN ingress
   (new, BCP 38):** a forwarded packet whose source is not in its network's
   /64s is dropped as `spoofed`. IPv4 does the same since 2026-12-01
   (outside the network's subnet and routes): NAT hid a forged source from
@@ -186,8 +192,14 @@ New or changed (2026-11-20):
   no IPv6 address. `Forwarder::process6`/`input6` apply it to IPv6: ND
   (hop limit 255), MLD queries, ICMPv6 errors, echo replies and replies
   to the router's UDP clients pass; then rules without addresses, then
-  the zone's services; refused input is dropped (`reject` answers for
-  IPv6 come with step 2). With `ipv6` off every IPv6 frame is dropped
+  the zone's services; refused input is dropped, or for `reject` (a rule,
+  or the zone's `reject_input`) answered like IPv4 since 2026-12-01: a RST
+  to TCP, else ICMPv6 port unreachable (`Forwarder::refuse6`; forwarded
+  traffic too). A router address on another network (a guest host to the
+  LAN's ULA) is input under the arriving zone's policy, as IPv4, not
+  forwarded there. ICMPv6 errors to a global source go out from a global
+  address even when the WAN has none of its own (prefix delegation: from
+  a network's, RFC 4443 §2.2). With `ipv6` off every IPv6 frame is dropped
   (`unsupported`), which also keeps clients' ND/MLD out of `local_rx`.
 - **Router ND outside smoltcp.** The datapath snoops NA/NS for its
   neighbor table (like `snoop_arp`) and sends its own NS for forwarded

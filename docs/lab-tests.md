@@ -322,6 +322,10 @@ Modes that imply `LAB_GUEST=1`:
     1280 (`cgi-bin/ptb`); the client's `ping6 -s 2000` there draws Packet Too Big quoting the
     first fragment, and a later `ping6 -s 1300` draws none (the client learned 1280; valid only if
     the ISP sent some). Negative control `LAB_ROUTER_ARGS=icmp6_ext=0`.
+  - A ping6 to the ISP from the client's ULA stops at the router (`martian`, RFC 4193). Negative
+    control `LAB_ROUTER_ARGS=fw_martians=0`.
+  - With `LAB_GUEST=1`: the guest's HTTP to the ISP over IPv6 is refused at once with a RST (rule
+    guest-no-isp-web, `rejected` rises). Negative control `LAB_GUEST_REJECT=drop`.
   - Negative controls `LAB_IPV6_OPEN=1` (a wan → lan accept rule: inbound reaches the client),
     `LAB_ROUTER_ARGS=wan_mtu=1500` (no PTB), `LAB_ROUTER_ARGS=lan_antispoof=0`.
   - An unused /64 of the prefix is unreachable at the router (`/api/status` `unreachable6`);
