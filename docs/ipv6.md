@@ -203,11 +203,12 @@ New or changed (2026-11-20):
   (`unsupported`), which also keeps clients' ND/MLD out of `local_rx`.
 - **Router ND outside smoltcp.** The datapath snoops NA/NS for its
   neighbor table (like `snoop_arp`) and sends its own NS for forwarded
-  packets (step 2). smoltcp keeps answering NS for its own addresses.
+  packets (step 2). smoltcp keeps answering NS for its own addresses
+  (until 2026-11-26; since then the datapath answers them, `fwd::nd`).
   RAs come from the sans-IO `proto_dhcp::v6::ra` and go as whole frames
   into the link's qdisc. An RS is noticed as the router stack reads it
   (`net::device` sets `LinkShared::rs_seen`; smoltcp ignores it, being a
-  host). smoltcp's `proto-ipv6-slaac` stays off: we need M/O, RDNSS and
+  host). smoltcp's `proto-ipv6-slaac` stayed off: we need M/O, RDNSS and
   MTU from the ISP's RA, and that RA also sets the forwarder's default
   route.
 - **smoltcp 0.14's neighbor discovery needs help** (found in the step 1
@@ -458,7 +459,7 @@ fragments too. The `fwd` fuzz target sends later IPv6 fragments through
   `prefix`, lifetimes) and a WAN page row.
 - **Not yet:** a WAN global address (IA_NA or SLAAC), keeping the last
   prefix across reboots, using the reply's DNS servers (the resolver's
-  upstreams are IPv4; step 5).
+  upstreams are IPv4; step 5). (All three done in step 5a.)
 - **Lab:** the ISP VM runs dnsmasq (RAs only) and Kea (prefix delegation,
   `lab-kea`, renew 10 s). `LAB_IPV6=1` checks the delegation, every
   step 2 WAN check through it, and a prefix change (`cgi-bin/pd?change`):
@@ -655,7 +656,7 @@ SNTP/DNS/DoT/routes, AAAA names) was built in 5a and 5b. Still open:
   no multicast routing).
 - smoltcp IPv6 maturity (ND for its own addresses, MLD with several
   groups): step 1 shakes it out. Fixes go upstream or in a small wrapper,
-  never in a fork.
+  never in a fork. (Moot since M15: smoltcp is gone, docs/own-tcp.md.)
 - Lab PD server availability on Alpine aarch64 (step 0).
 - Privacy addresses and pinholes: a pinhole by interface identifier hits
   the stable (EUI-64 or RFC 7217) address only. Documented.

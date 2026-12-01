@@ -17,8 +17,8 @@ reflashing the SD card for every new kernel.
 
 ## 1. Pieces
 - **Boot partition kernel** (`/boot/leatos` on the FAT partition, started
-  by Limine): the **loader** and the last fallback. The kernel never
-  writes the FAT partition, so this kernel changes only when the card is
+  by Limine, or by `leatos-efi` under UEFI): the **loader** and the last
+  fallback. The kernel never writes the FAT partition, so this kernel changes only when the card is
   reflashed (`scripts/apu-image.sh`). It must already contain the loader
   (any kernel from this change on does).
 - **`images` area** of the store (docs/config-and-storage.md §2): two

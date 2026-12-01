@@ -15,8 +15,8 @@ What already works for a q35 guest (QEMU supplies it all, leatos has the drivers
 - Boot: SeaBIOS → Limine BIOS → Multiboot2, the apu4 image path (`LEATOS_BOOT=limine`); OVMF
   (`bios: ovmf`) → `leatos-efi` (`apu-image.sh --uefi`, `LEATOS_BOOT=uefi`, M18): smoke, lab,
   upgrade and install tests pass under OVMF; PVH direct boot with `-kernel`.
-- Console: COM1 16550. Store: virtio-blk. NICs: virtio-net (MSI-X), igb for passthrough of
-  i210/i211/82576. Watchdog: `i6300esb`. Persistent and in-RAM upgrades over HTTP.
+- Console: COM1 16550. Store: virtio-blk or SATA (AHCI). NICs: virtio-net (MSI-X), igb for
+  passthrough of i210/i211/82576. Watchdog: `i6300esb`. Persistent and in-RAM upgrades over HTTP.
 - PCI: every bus in the ECAM window is scanned and firmware-assigned BARs are kept, so devices
   behind Proxmox's q35 PCI bridges should be found.
 
@@ -27,7 +27,7 @@ Gaps found (2026-11-24, by reading the code):
 | PCI only over ECAM (ACPI MCFG) (fixed: step 5) | `kernel/src/pci.rs:1` | default machine `i440fx` has no MCFG: found no devices; now the legacy config ports |
 | Disk: virtio-blk and SATA (AHCI, since 2026-11-28) | `kernel/src/drivers/mod.rs` `Disk` | default bus VirtIO SCSI boots (SeaBIOS) but the store is not found |
 | Entropy: CCP TRNG or timing only (fixed: step 1) | `kernel/src/entropy.rs` | VM pool was timing only (DNS ports, DoT, mgmt secrets); now virtio-rng (`rng0`) and RDSEED / RDRAND |
-| Spin window 4 ms on any hypervisor | `kernel/src/config.rs:1595` | tuned for HVF; under KVM a host core spins near 100 % while shaping |
+| Spin window 4 ms on any hypervisor | `kernel/src/config.rs` `idle_spin_window` | tuned for HVF; under KVM a host core spins near 100 % while shaping |
 | TSC calibrated against the PIT (10 ms) | `kernel/src/arch/x86_64/timer.rs:22` | a descheduled vCPU skews it, and with it the shaper rates (min of 3 runs mitigates) |
 | Raw TSC on every core, never checked for agreement | `kernel/src/arch/x86_64/timer.rs` (`ticks`) | on a KVM host whose vCPUs' TSCs differ (seen on a cloud VPS, 2026-11-30) cores disagree on the time: cross-core deadlines, the watchdog's 5 s check |
 | ACPI power button ignored (fixed: step 3) | `kernel/src/arch/x86_64/power.rs` | "Shutdown" timed out, Proxmox killed the VM (no PPPoE PADT); now a clean shutdown |
@@ -247,9 +247,10 @@ startup: order=1,down=10
 
 ### Order
 
-1, 3, 4, 5 (done in QEMU), 2 → 7 and a first real Proxmox run (`bufferbloat.sh`, boot log checks) →
-4 → 5, 6 → tier 3 as needed. Each step runs what CLAUDE.md's table asks for, plus smoke and lab with
-`QEMU_ACCEL=kvm` (also `LEATOS_BOOT=limine`, `QEMU_SMP=4`, `QEMU_NIC=igb`) on an x86_64 Linux host.
+1, 3, 4, 5, 6 (done in QEMU), 2 → 7 and a first real Proxmox run (`bufferbloat.sh`, boot log
+checks) → tier 3 as needed. Each step runs what CLAUDE.md's table asks for, plus smoke and lab
+with `QEMU_ACCEL=kvm` (also `LEATOS_BOOT=limine`, `QEMU_SMP=4`, `QEMU_NIC=igb`) on an x86_64
+Linux host.
 
 ## 5. Open questions
 

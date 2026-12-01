@@ -27,6 +27,7 @@ reveals a bug gets a host regression test in its crate before the fix.
 | `fwd` | `crates/fwd` forwarder, conntrack, NAT, firewall, fragments, split; `nd` (ARP / ND answers); `udp` (the router's own datagrams), `echo`, `mcast` | every packet, WAN and LAN | forwarded frames inside the buffer; valid checksums in → valid out (NAT); ARP / NA replies only to requests for our addresses, never to our own MAC, well formed; `udp::parse4` payload inside the frame, `build4` of it parses back; an echo reply goes back to the sender with the request's data |
 | `pppoe` | `crates/proto-pppoe` client + `wire` | WAN (the ISP's AC, anyone on the segment) | client frames are PPPoE from its MAC; TX queue bounded |
 | `dns` | `crates/proto-dns` resolver, cache, zone, `wire` | upstream answers (internet), LAN queries | replies only to clients that asked; queries only to upstreams |
+| `dhcp6` | `crates/proto-dhcp` `v6::pd` client (DHCPv6-PD), `v6::ra::parse_frame` | WAN (the ISP's server and routers) | a held delegation is a /1–/64 with preferred ≤ valid; nothing held after `Lost`; deadline never past; RA parse bounded |
 | `sntp` | `crates/proto-sntp` | WAN replies | requests only to configured servers |
 | `http` | `crates/proto-http` parser | LAN, before authentication | body ≤ limits and Content-Length; whole and split feeds agree |
 | `dhcp` | `crates/proto-dhcp` server, packet, persist | LAN | no shared addresses; pool bounds; persist round trip; emit/parse |

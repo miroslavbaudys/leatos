@@ -30,8 +30,9 @@ Two layers:
   whole machine was paused (a VM on a sleeping host).
 - The hardware timer is stopped before a deliberate reboot, and petted
   right before an in-RAM upgrade (`upgrade::exec`). The new kernel's
-  probe stops it and `watchdog::start` re-arms it, so a new kernel that
-  hangs on the way is still reset.
+  probe reloads it (never stops it), `watchdog::arm_early` arms it and
+  `watchdog::start` arms it for good, so a new kernel that hangs on the
+  way is still reset (docs/upgrades.md §6).
 - `watchdog=0` turns both layers off (gdb).
 
 Hardware drivers (`HwWatchdog`: `start`, `pet`, `stop`, `fired_last_boot`):

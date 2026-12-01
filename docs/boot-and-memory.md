@@ -16,8 +16,8 @@ cores in `docs/smp.md`.
 | `0x1000_0000` | PCIe 32-bit MMIO window (751 MiB), where we assign BARs | Device |
 | `0x3eff_0000` | PCIe PIO window (unused) | Device |
 | `0x4000_0000` | **RAM start**: QEMU puts the DTB here (reserves up to 1 MiB) | Normal RO |
-| `0x4020_0000` | **kernel image** (`KERNEL_BASE` in `kernel/linker.ld`) | per section |
-| `__kernel_end` → end of RAM | kernel heap | Normal RW |
+| `0x4020_0000` | **kernel image** (`KERNEL_BASE` in `kernel/linker.ld`; link address, runs wherever loaded) | per section |
+| RAM around the kernel, DTB and boot module | kernel heap | Normal RW |
 | `0x40_1000_0000` | PCIe ECAM (256 MiB) | Device |
 | `0x80_0000_0000` | PCIe 64-bit MMIO window: **not reachable** with a 39-bit VA; not used | — |
 
@@ -35,23 +35,25 @@ __kernel_end → heap
 
 ## Boot sequence
 `kernel/src/arch/aarch64/boot.S`:
-1. QEMU jumps to `_start` on core 0 with the MMU off. Secondary cores stay
-   off until PSCI `CPU_ON`.
+1. QEMU (or `leatos-efi`, or kexec) jumps to `_start` on the boot core with the
+   MMU off. Secondary cores stay off until PSCI `CPU_ON`.
 2. If running at EL2 (TCG with `virtualization=on`), drop to EL1. Under HVF
    the core already starts at EL1.
 3. Enable FP/SIMD (rustc emits NEON instructions) and set SCTLR_EL1 to a known value.
 4. **Two stacks:** SP_EL1 is the exception stack. Then `msr spsel, #0`, and SP_EL0
    becomes the kernel stack. The kernel runs in "EL1t" mode, so every
    exception switches to SP_EL1. That's why a kernel stack overflow can still be reported.
-5. Zero `.bss`, then build a **coarse identity map** (one L1 table, 1 GiB blocks: RAM
-   Normal, everything else Device), and turn on the MMU and caches. **This is
+5. Zero `.bss`, apply the relocations (`R_AARCH64_RELATIVE`, docs/uefi-and-pie.md), then
+   build a **coarse identity map** (one L1 table, 1 GiB blocks: the kernel's and the DTB's
+   GiB Normal, everything else Device; the rest of the RAM bank after discovery),
+   invalidate stale cache lines and turn on the MMU and caches. **This is
    required before running Rust code**: with the MMU off, all memory is Device,
    so unaligned accesses and atomic exclusives can fault on real cores (HVF).
 6. Install `VBAR_EL1` and call `kernel_main(x0)`.
 
 `kernel/src/main.rs` (`kmain`, called by `arch::aarch64::kernel_main`):
 7. Start the clock, discover hardware from the DTB (**no heap use before `heap::init`**), print the report.
-8. `heap::init`: the rest of RAM after the kernel.
+8. `heap::init`: the RAM bank's gaps around the kernel, the DTB and the boot module.
 9. `mmu::init`: build **4 KiB-granular** tables from the heap and switch TTBR0
    (MMU off → swap → TLB flush → MMU on, which avoids break-before-make
    conflicts). It also sets **SCTLR.WXN**. Permissions: `.text` RX, `.rodata` and
@@ -62,7 +64,7 @@ __kernel_end → heap
 12. Packet pool, `pci::init`: scan ECAM and assign memory BARs from the
     32-bit window.
 13. Store (`store::open`), hardware watchdog probe + early arm,
-    `upgrade::boot` (x86_64 loader, docs/upgrades.md), `config::load`.
+    `upgrade::boot` (the stored-kernel loader, docs/upgrades.md), `config::load`.
 14. `net::stack::bring_up` (NICs, datapath and `svc` tasks), self-tests,
     `watchdog::start`, then `executor::run()`.
 
@@ -98,8 +100,9 @@ conduit named in the DTB (`hvc` on QEMU virt). The `smoke-test` feature uses
 it so automated runs exit.
 
 ## Known limits
-- RAM above 4 GiB and the 64-bit PCIe window are outside the 39-bit VA. Keep
-  `-m` ≤ 3G. Moving to a 48-bit VA (start at L0) is a small change once it's needed.
+- The 64-bit PCIe window (512 GiB) is outside the 39-bit VA: BARs firmware put there move to
+  the 32-bit window (`pci.rs`). RAM up to `-m 4G` is checked. Moving to a 48-bit VA (start at
+  L0) is a small change once it's needed.
 - PCI: bus 0 only in practice (bridges are listed but not configured), no
   I/O BARs. Device interrupts use legacy INTx routed through the DTB
   `interrupt-map` (virtio-net: INTID 36/37). MSI-X is used on x86_64 only;

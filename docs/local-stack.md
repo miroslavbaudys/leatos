@@ -7,7 +7,8 @@ over the router's own UDP: `net::local` + `fwd::udp`, IPv4 and IPv6); the fallba
 per-step day there). Step 0 (docs/lan-neighbors.md) done with it. Step 3 done the same day
 (every UDP service on `net::local`, `socket-udp` gone), steps 4 and 5 too (ICMP echo, the
 pinger, IGMP / MLD ours; smoltcp for TCP only). Unbound UDP dropped silently (2026-11-27, step 3
-below). Left: the apu4 (§6). Roadmap M14.
+below). On the apu4 since 2026-11-27, together with M15 (docs/own-tcp.md, which then removed
+smoltcp altogether); left: the 72 h soak (roadmap). Roadmap M14.
 
 ## 1. Goal
 

@@ -56,13 +56,15 @@ CAKE.
   (The router's own frames go into the same qdisc; smoltcp, which carried
   them until 2026-11-27, got a TX token only when there was room.) Adaptive (BQL) limits
   are still open (fixed limits so far, also on the apu4). The bounded packet pool
-  (`net/packet.rs`, 1024 × 2 KiB) carries `PacketMeta` and has 128 B of
-  headroom on every received packet, for re-encapsulation without a copy.
+  (`net/packet.rs`, 8192 × 2 KiB + headroom, `main.rs` `net_pool_size`) carries
+  `PacketMeta` and has 128 B of headroom on every received packet, for
+  re-encapsulation without a copy.
 
 ### 3.2 Timers and scheduling (M1, kernel core)
 - A 1500-byte packet at 50 Mbit/s takes 240 µs, and at 500 Mbit/s 24 µs. The shaper
   needs **µs-precision wakeups**, so timers are **tickless**: program
-  `CNTV_CVAL` to the next deadline. No periodic jiffies tick.
+  `CNTV_CVAL` (x86_64: the LAPIC one-shot timer) to the next deadline. No
+  periodic jiffies tick.
 - The generic timer runs at 24 MHz under HVF (about 42 ns resolution), which is good enough.
 - **Measured in M1:** tickless sleeps land within 0–6 µs while the CPU is
   busy, but when idle in `wfi` the *host* (macOS HVF) adds 0.3–3 ms of wake-up
@@ -155,7 +157,7 @@ internet download. Now (`net::datapath`, `Shared::ingress`):
   once per RX batch). The shaper sees frames with the WAN's VLAN tag and
   PPPoE header removed, so their 4 + 8 bytes are added to the overhead as
   on the upload.
-- `lan0` egress is CAKE **without a rate**: the NIC's pull-based TX is the
+- LAN egress (`lan0`–`lan2`) is CAKE **without a rate**: the NIC's pull-based TX is the
   limit, so between-network traffic runs at what the router can forward
   (lab, HVF: ~230 Mbit/s main → guest with a 10 Mbit/s download shaper;
   9.3 Mbit/s with the old placement).
@@ -167,9 +169,10 @@ internet download. Now (`net::datapath`, `Shared::ingress`):
   (negative control `qdisc=codel`: ~7 ms).
 - `/api/status` `ingress` (`null` with `shape_ingress=0`), CLI `status`
   line `ingress`, a row in the web page's queue table.
-- Packet pool 1536 buffers (three qdiscs of 384 + RX rings).
-- Not yet: the second LAN port (the software bridge) puts more than one
-  port behind this stage, which needs no change here.
+- Packet pool 1536 buffers then (three qdiscs of 384 + RX rings); 8192 since
+  2026-11-21 ("Queue packet limit for swarms").
+- Routed LAN ports `lan1`, `lan2` (M10 step A, no bridge) put more than one
+  port behind this stage, which needed no change here.
 
 ### 3.5 Sans-IO implementation (crates/qdisc)
 CAKE is pure logic, so it lives in `crates/qdisc` (`no_std`, no I/O). Time is
@@ -223,7 +226,8 @@ bottleneck on purpose, so that CoDel/CAKE control the queue.
 `crates/qdisc/src/shaper.rs`: a rate shaper around any qdisc (CAKE-style:
 rate-based `next_tx` instead of a token bucket; 1 ms release window so the
 datapath wakes ~1×/ms; no credit after idle). In the kernel, each port is
-`Shaper<Codel>` (now `Shaper<FqCodel>`, see below): the **WAN egress** is shaped at the upload rate and the
+`Shaper<Codel>` (later `Shaper<FqCodel>`, now CAKE by default, see below): the **WAN egress** is
+shaped at the upload rate and the
 **LAN egress** at the download rate. With one LAN port, shaping LAN egress
 is equivalent to an ingress hook for download traffic, except that it also
 caps traffic between networks on that port; the WAN ingress stage (§3.4,
@@ -348,7 +352,7 @@ COBALT's own CoDel variant (RFC 8289 CoDel is used). Ingress mode came
 later (§3.4), and so did a queue limit that follows the rate and the ACK
 filter (below).
 
-**Kernel:** CAKE is the default egress AQM on both ports.
+**Kernel:** CAKE is the default egress AQM on every port (and in the WAN ingress stage).
 - Boot args `qdisc=cake|fq_codel|codel` for A/B tests, and
   `isolation=triple-isolate|dual-srchost|dual-dsthost|flows`.
 - The `qdisc` stats line adds collisions, active hosts and BLUE drops.
@@ -634,8 +638,8 @@ isolation = "triple-isolate" # dual-srchost | dual-dsthost | flows
 queue_ms = 100               # shaped queue limit as time at its rate (§4); 0 = fixed
 ack_filter = false           # CAKE's ACK filter on the upload (§4)
 ```
-**Target** (not implemented: framing/MPU, DiffServ, ACK filter, a true
-ingress stage):
+**Target** (not implemented: framing/MPU, DiffServ; the ACK filter and the
+ingress stage are in `[shaping]` above):
 ```toml
 [qos]
 enabled = true
@@ -756,7 +760,7 @@ allocation failures. Window rates above the shaped 90/18 are timing error
 
 ### igb (i211) interrupts (2026-11-22)
 An analysis of the i211's interrupt use on the apu4 (MSI-X, x86_64) found
-five costs. Four are fixed; interrupt moderation (step 5) is open.
+five costs. Four are fixed; interrupt moderation (step 5) followed on 2026-11-28 (below).
 
 **Done** (`drivers/igb.rs`, `net/stack.rs`, `net/datapath.rs::flush_port`):
 1. *TX completions on their own vector* (`12a65e8`). Before, RX and TX of
@@ -811,9 +815,9 @@ results below (2026-11-28).
 
 **Step 5, RX interrupt moderation (`EITR`): implemented, measured on the
 apu4 (2026-11-28, results below), default kept at 0.** Boot argument
-`igb_itr_us=N` sets `EITR0` (`config::igb_itr_us`, default
-`config::IGB_ITR_US` = 0 = none, i.e. the 1 µs minimum); `EITR1`
-(TX) stays at the minimum. With it: `RX_RING` 64 → 256, and the NIC's own
+`igb_itr_us=N` sets `EITR0` (now per port: `config::rx_moderation_us`, default 0 =
+none, i.e. the 1 µs minimum); `EITR1` (TX) stays at the minimum (since 2026-11-28
+settable: `tx_moderation_us`). With it: `RX_RING` 64 → 256, and the NIC's own
 RX drops (`MPC` = receive FIFO full + `RQDPC0` = ring full) are counted
 once a second in the link poll and shown as `rx_missed` per interface in
 `/api/status` and on the interfaces page. The boot log shows
@@ -955,7 +959,7 @@ rings did not overflow. Moderation pays off only at high packet rates:
 100 µs cuts the LAN-to-LAN interrupts by 2.9× and `dp_up` from 75 to 47 %
 of core 1, with the same throughput and ping.
 
-*Decision (2026-11-28):* `config::IGB_ITR_US` stays **0**. The home router
+*Decision (2026-11-28):* the default stays **0**. The home router
 forwards 90/18, where moderation saves nothing measurable, and LAN-to-LAN
 traffic at line rate is rare there. Revisit with a faster line, routed
 LAN-to-LAN use or CPU-heavy features (M12); 50–100 µs is then the range

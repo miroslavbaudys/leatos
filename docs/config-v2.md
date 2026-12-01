@@ -9,7 +9,7 @@ them, input policy), rules (incl. `reject`), port forwards with hairpin,
 redirects, WAN anti-spoofing, mDNS reflect rules (docs/mdns.md), and the
 web interface's Networks and Firewall pages (§9), DNS hosts and
 split-horizon DNS views (docs/dns-views.md; in QEMU, 2026-11-18). All of
-it but the DNS views runs on the apu4 as the developer's home router.
+it runs on the apu4 as the developer's home router (DNS views since 2026-11-23).
 A network on several ports (a bridge) and port names past the cap (other
 than `lan0`–`lan2`, `MAX_PORTS` = 4, docs/dynamic-ports.md) are refused as
 unsupported (`Config::unsupported`). Schema v1 is
@@ -165,16 +165,17 @@ negative controls `LAB_ROUTER_ARGS=mgmt=wan`, `LAB_WAN_OPEN=1`).
 Port membership comes from the networks, as with UniFi port profiles. On
 each port, at most one network is untagged (the port's native VLAN), and
 the others are tagged (a trunk). A frame with a VID that no network claims
-on that port is dropped (`vlan_drops`, as on the WAN today). A per-port
-`[[port]]` section (disable, speed, a default for unknown VIDs) can come
-later without changing networks.
+on that port is dropped (`vlan_drops`, as on the WAN today). Per-port
+settings live in `[port.<name>]` (interrupt moderation, a MAC pin, §2); more
+(disable, speed, a default for unknown VIDs) can come later without changing
+networks.
 
 ### `[[zone]]`
 | Field | Default | Notes |
 |---|---|---|
 | `name` | required | key; `wan` is built in and can't be redefined |
 | `input` | `"accept"` | traffic to the router: `accept`, `drop`, `reject` (TCP RST / ICMP port unreachable, rate-limited) |
-| `allow` | `[]` | with `input = "drop"/"reject"`: router services still reachable: `dhcp`, `dns`, `ntp`, `ping`, `mgmt` |
+| `allow` | `[]` | with `input = "drop"/"reject"`: router services still reachable: `dhcp`, `dns`, `ntp`, `ping`, `mgmt`, `mdns` |
 | `forward_to` | `["wan"]` | zones this zone may open new flows to. Replies are always allowed (conntrack) |
 
 Networks in the same zone may always forward to each other: the same zone
@@ -440,7 +441,7 @@ longest local domain it ends in (`crates/proto-dns` `Zone`). Lab check:
 `LAB_GUEST=1 scripts/lab-test.sh` (guest network `guest.home.arpa`; negative
 control `LAB_GUEST_DOMAIN=0`).
 
-### `[ipv6]` (M7 step 1, docs/ipv6.md)
+### `[ipv6]` (M7, docs/ipv6.md)
 ```toml
 [ipv6]
 enabled = true                       # default true; boot argument ipv6=0|1
@@ -455,9 +456,9 @@ With `enabled`, network `i` (config order) gets `<ula_prefix>:<i>::/64`:
 the router `::1` and its link-local address on the network, Router
 Advertisements (SLAAC, RDNSS = the router, DNSSL = the network's domain,
 router lifetime 0), DNS and the web interface over IPv6 under the zone's
-input policy. Nothing is forwarded over IPv6 yet. `ula_prefix` must be a
-/48 in `fc00::/7`. Applied live. `[wan.ipv6]` (prefix delegation) comes
-with step 3.
+input policy; forwarding through the zone firewall (docs/ipv6.md). `ula_prefix`
+must be a /48 in `fc00::/7`. Applied live. Prefix delegation is `dhcpv6_pd` /
+`prefix_hint` here (no `[wan.ipv6]`).
 
 ### `[wireguard]` (M12, docs/wireguard.md)
 ```toml
@@ -561,12 +562,12 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
   traffic between networks is not NATed. `shard_of` hashes a flow
   between two networks by the endpoint pair, so both directions meet in
   one conntrack shard.
-  - The two-port, two-direction core layout stays: all LAN networks share
-    `lan0`, so they share one LAN qdisc. The download shaper is the WAN
+  - The two-direction core layout stays: the networks on one LAN port
+    share that port's qdisc. The download shaper is the WAN
     ingress stage (2026-11-19, docs/bufferbloat-cake.md §3.4): one CAKE
     for everything from the WAN, so its host isolation spans every
-    network, while traffic between the networks only passes `lan0`'s
-    unshaped CAKE and is not held to the download rate.
+    network, while traffic between the networks only passes the LAN
+    ports' unshaped CAKE and is not held to the download rate.
 - **Firewall** (zones ✅, rules ✅).
   - `fwd::forwarder::Policy`: per zone a bitmask of zones it may forward
     to, and its input (`None` = all, or a mask of `svc::*` services),
@@ -606,14 +607,13 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
   - Input policy: packets for the router from a zone with `input = drop`
     are dropped in the forwarder (`drop_reasons.input`) unless they are
     an `allow`ed service (DHCP UDP 67, DNS 53, NTP UDP 123, ping, web TCP
-    80). The router stack never sees them. With `input = reject` they are answered
+    80, mDNS UDP 5353). The router stack never sees them. With `input = reject` they are answered
     (above). Replies to the router's own clients always pass,
     before rules and zones: TCP/UDP to ports ≥ 60000 (router-local
     sockets), UDP 68 (the DHCP client), ICMP other than echo requests. So
     a rule "from any to router: drop" cannot break its DHCP, DNS
-    upstream or SNTP. The WAN zone's input stays open otherwise (the
-    router answers only on ports it listens on, TCP elsewhere with a RST);
-    rules can close it.
+    upstream or SNTP. The WAN zone's input is closed, silently (§3
+    `[wan]`); rules, forwards and WireGuard's listen port open it.
 - **DNAT** ✅. `Policy::forwards` (`fwd::forwarder::PortForward`). On a
   conntrack miss for a TCP/UDP packet to the WAN address, a matching
   forward (from the WAN if `src` allows; from inside only with hairpin)
@@ -681,10 +681,12 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
 |---|---|
 | Networks | `[[network]]` list + editor (VLAN, subnet, zone, domain), a DHCP panel per network (pool, lease time, reservations) |
 | Routes | the routing table in use; `[[route]]` list (enable toggle, destination, router, state) |
-| WAN | `[wan]` (mode, VLAN, PPPoE) |
+| WAN | `[wan]` (mode, VLAN, PPPoE, static) |
 | LAN & DHCP | the first network's address and DHCP |
 | Clients | leases of all networks, "Reserve" |
 | DNS | `[dns]` (upstreams, DoT, cache, prefetch, stale), DoT state per server |
+| WireGuard | `[wireguard]`, `[[wireguard.peer]]` |
+| Interfaces | `[port.<name>]` (interrupt moderation, MAC pins) |
 | Firewall | zone matrix (rows from, columns to), zone input/allow, rules (ordered, enable toggle, hit counters), port forwards, redirects, mDNS reflect rules, mDNS browse-over-DNS rules |
 | Traffic shaping | `[shaping]` |
 | System | `[time]`, `[mgmt]` (password), backup/restore, upgrade, reboot |
@@ -792,11 +794,12 @@ In rough order of value:
    traffic can stay between LAN ports, is done ✅ (2026-11-19,
    docs/bufferbloat-cake.md §3.4): it already lifted the download cap off
    traffic between the networks on `lan0`.
-12. **IPv6 (M7).** DHCPv6-PD over DHCP and PPPoE (IPv6CP), a /64 per
+12. ✅ (2026-11-27, docs/ipv6.md) **IPv6 (M7).** DHCPv6-PD over DHCP and PPPoE (IPv6CP), a /64 per
    network with RA/RDNSS, the zone firewall for IPv6 (inbound blocked by
-   default), `[wan.ipv6]`. Step 1 ✅ (QEMU, 2026-11-20): `[ipv6]` with a
-   ULA /64 per network, RAs, DNS and the web interface over IPv6, the zone
-   input policy for IPv6.
+   default), `[wan.ipv6]` (became `[ipv6] dhcpv6_pd`). Step 1 ✅ (QEMU,
+   2026-11-20): `[ipv6]` with a ULA /64 per network, RAs, DNS and the web
+   interface over IPv6, the zone input policy for IPv6. All steps done, on by
+   default since 2026-11-27.
 13. **mDNS across networks** (`docs/mdns.md`; reflector, config and
    kernel and web page done in QEMU, `LAB_MDNS=1 scripts/lab-test.sh`;
    open: avahi browse test, apu4). A filtered reflector: `[[mdns.reflect]]` rules (from, to,
@@ -805,7 +808,6 @@ In rough order of value:
    optional domain): DNS-SD over the router's unicast DNS from an mDNS
    cache (docs/mdns.md §9, in QEMU); web page "Browse over DNS".
 
-Outside this document (`docs/roadmap.md`): PPPoE long-run stability and a
-bufferbloat run on the PPPoE line with the right shaper overhead (M5),
-CAKE tuning on hardware (M6: DiffServ tins, ACK filter, rate-aware target),
-per-packet cost on the apu4 and a 72 h soak (M10).
+Outside this document (`docs/roadmap.md` "Later"): PPPoE long-run stability
+(from M5), CAKE tuning (from M6: DiffServ tins, rate-aware target; the ACK
+filter is done). M10's per-packet cost and 72 h soak are done.

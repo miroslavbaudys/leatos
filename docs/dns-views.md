@@ -146,7 +146,8 @@ networks = ["lan"]          # required for overrides; other networks: forwarded 
   `status`).
 
 ## 8. Kernel
-- `config.rs`: `dns_views() -> Vec<u32>` (`"all"` = every bit). Each
+- `config.rs`: `dns_views() -> Vec<u32>` (`"all"` = every bit; built as
+  `Config::name_visibility`, `crates/config/src/names.rs`). Each
   record's `seen_by` (DHCP names, reservation names, `[[dns.host]]`) = the
   networks that see its address's network, or its own `networks`.
 - `net/services.rs`:

@@ -395,7 +395,7 @@ must fail the off-base boots, and the RELRO check must fault when the region is 
 - **Firmware RAM at the link address under OVMF**: irrelevant once `leatos-efi` chooses the
   base, but the old kernel's `kexec` target (link address) may then be firmware-reserved:
   `upgrade::prepare` must check the target against the memory map it was given
-  (`kexec::is_free_ram` exists) and pick a free base otherwise.
+  (`kexec::is_free_ram` exists) and pick a free base otherwise (done: `upgrade::choose_base`, §3).
 - **Secure Boot**: out of scope; `leatos-efi` is unsigned (Proxmox OVMF without the
   pre-enrolled keys, boards with Secure Boot off).
 - **Which aarch64 board first** decides GIC version, UART, NIC driver and whether it has UEFI

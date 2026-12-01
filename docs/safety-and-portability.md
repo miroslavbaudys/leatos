@@ -10,7 +10,7 @@ Only a few kinds of operation fundamentally need it:
 | Creating an MMIO handle | UART, GIC, PCIe ECAM, BARs | an address becomes "a device we own" |
 | DMA ownership hand-off | virtio queue buffers, igb descriptor addresses | the device writes memory behind Rust's back |
 | Global allocator init | heap region | memory becomes "ours" |
-| Firmware data | DTB (later ACPI tables) | raw pointer to a blob |
+| Firmware data | DTB, ACPI tables, PVH / Multiboot2 info | raw pointer to a blob |
 
 Everything else (protocols, forwarding, NAT, CAKE, the executor, timers,
 page-table *construction*, PCI enumeration logic, driver state machines) can be safe.
@@ -34,7 +34,8 @@ page-table *construction*, PCI enumeration logic, driver state machines) can be 
     constructor that views firmware memory as bytes
   - `drivers::virtio_net`: the DMA buffer hand-off (begin/complete pairs)
   - `drivers::virtio_blk`: the DMA buffer hand-off (submit/complete pairs,
-    driver-owned buffers)
+    driver-owned buffers); `drivers::virtio_rng`: the same for its one
+    driver-owned request buffer
   - `drivers::igb`: the register window (`Region::new` over BAR0) and the
     two hand-offs (RX refill, TX post)
   - `drivers::sdhci`, `drivers::i6300esb`: the register window's
@@ -46,6 +47,7 @@ page-table *construction*, PCI enumeration logic, driver state machines) can be 
     framebuffer or the VGA text buffer; no DMA)
   - `selftest`: deliberate faults, feature-gated
   - `arch::x86_64::kexec` (inside the arch backend): the in-RAM upgrade's CR3 switch + jump into the trampoline (`kexec.S`), and the view of the trampoline bytes
+  - `arch::aarch64::kexec` (inside the arch backend): the same for aarch64 (MMU off, copy, enter)
 - `crates/*`: `#![forbid(unsafe_code)]` (cannot be overridden).
 - Lints: `unsafe_op_in_unsafe_fn = deny`, `clippy::undocumented_unsafe_blocks`
   (every block needs `// SAFETY:`), `clippy::multiple_unsafe_ops_per_block`.
@@ -57,7 +59,7 @@ page-table *construction*, PCI enumeration logic, driver state machines) can be 
 |---|---|
 | `mmio::Region::new(base, len)` built on `safe-mmio` | bounds-checked `read32` / `write32` / `modify32`. **safe-mmio uses inline asm for MMIO on aarch64**, which fixes a real HVF/KVM hazard: compiler-generated `ldp` or post-index loads to MMIO can't be emulated by the hypervisor |
 | `aarch64-cpu` crate (tock-registers) | typed, safe access to CNTV_*, DAIF, MPIDR, CurrentEL, …; replaces hand-written `asm!` |
-| `PciRoot<MmioCam>` from `virtio-drivers` | safe config-space access, BAR info and assignment |
+| `PciRoot<pci::Cfg>` from `virtio-drivers` (ECAM `MmioCam` or x86 port I/O) | safe config-space access, BAR info and assignment |
 | `mm::dma::Hal` (identity-mapped DMA) | `virtio-drivers` queues |
 | `mm::dma::DmaRegion` (leaked, zeroed, device-shared memory) | descriptor rings with bounds-checked volatile `read32` / `write32` / `write64`; only putting a *buffer address* into a ring is `unsafe` |
 | `drivers::virtio_net` / `drivers::igb` slot ownership | **owned `PacketBuf`s**: a buffer lent to the device lives in a slot until completion, so the type system prevents touching it while the device owns it |
@@ -86,20 +88,20 @@ Multiboot2), the developer's home router since 2026-11-15.
 ### 3.1 What's the same, and what differs
 | Area | aarch64 | x86_64 | Portable? |
 |---|---|---|---|
-| Boot | QEMU `-kernel` ELF, DTB at RAM start | **PVH** (`XEN_ELFNOTE_PHYS32_ENTRY`): QEMU `-kernel`, 32-bit entry stub in `boot.S` → long mode; **Multiboot2** for Limine on the apu4 (`platform::multiboot2`) | arch + platform backend |
-| HW discovery | DTB | PVH start info (memory map, command line) + ACPI: MADT (LAPIC/IOAPIC), MCFG (ECAM), FADT + DSDT `\_S5` | neutral `BootInfo`, two backends |
+| Boot | QEMU `-kernel` (arm64 Image header), DTB; UEFI via `leatos-efi` (Multiboot2 info + DTB) | **PVH** (`XEN_ELFNOTE_PHYS32_ENTRY`): QEMU `-kernel`, 32-bit entry stub in `boot.S` → long mode; **Multiboot2** for Limine on the apu4 and for `leatos-efi` under UEFI (`platform::multiboot2`) | arch + platform backend |
+| HW discovery | DTB | PVH start info or Multiboot2 info (memory map, command line) + ACPI: MADT (LAPIC/IOAPIC), MCFG (ECAM), FADT + DSDT `\_S5` | neutral `BootInfo`, two backends |
 | Console | PL011 MMIO | 16550 UART (port I/O `0x3f8`); the screen (framebuffer or VGA text, `drivers::screen`) and the PS/2 keyboard (i8042) | `arch::console`, `arch::kbd` |
-| Interrupt controller | GICv3, INTx from the DTB `interrupt-map` | local APIC, 8259 PICs remapped (224–239) and masked; devices via **MSI-X**; IOAPIC entries for COM1's ISA IRQ 4 and the keyboard's IRQ 1 (from the MADT, no AML) | `arch::irqchip` API |
+| Interrupt controller | GICv3, INTx from the DTB `interrupt-map` | local APIC, 8259 PICs remapped (224–239) and masked; devices via **MSI-X**; IOAPIC entries for COM1's ISA IRQ 4, COM2's IRQ 3 and the keyboard's IRQ 1 (from the MADT, no AML) | `arch::irqchip` API |
 | Timer (tickless) | generic timer, CNTV_CVAL | TSC clock (calibrated on the 8254 PIT), **LAPIC one-shot** deadlines. TSC-deadline mode isn't used: the apu4's AMD GX-412TC lacks it | `arch::timer` API |
 | Page tables | 4 KiB granule, 512-entry levels | 4-level, 4 KiB × 512; NX via EFER.NXE, W^X enforced for ring 0 by CR0.WP | **neutral builder** + per-arch descriptor bits |
 | Exceptions | vector table, ESR decode | IDT, TSS with IST1 (exception stack) for #PF/#DF/NMI/#MC, error codes, CR2 | arch |
-| Power off | PSCI | ACPI S5 (PM1 control ports, `\_S5` SLP_TYP) | `arch::power` |
+| Power off | PSCI | ACPI S5 (PM1 control ports, `\_S5` SLP_TYP); the ACPI power button (polled) | `arch::power` |
 | Memory ordering for DMA | weak (`dmb`/`dsb`) | strong (TSO) | handled inside virtio-drivers / fences |
-| PCIe | ECAM, we assign BARs | ECAM via MCFG; firmware assigned the BARs; every BAR is mapped at runtime (`mm::mmu::map_device`) | **neutral** |
+| PCIe | ECAM, we assign BARs | ECAM via MCFG, else config mechanism #1 ports (QEMU `pc`); firmware assigned the BARs; every BAR is mapped at runtime (`mm::mmu::map_device`) | **neutral** |
 | virtio-net (PCI) | ✔ | ✔ | **neutral**. This is why we use virtio-**pci**, not virtio-mmio |
 | Real NICs | (igb on QEMU's 82576, INTx) | Intel i211 (igb) on the apu4 | neutral driver over `mmio` + `dma` |
 | SMP | PSCI `CPU_ON` | INIT-SIPI-SIPI, trampoline at 0x8000 | `arch::smp` (docs/smp.md) |
-| Watchdog, RTC, kexec | none (stubs; i6300esb over PCI in QEMU) | AMD FCH watchdog, CMOS RTC, in-RAM kernel replacement | `arch::watchdog`, `arch::rtc`, `arch::kexec` |
+| Watchdog, RTC, kexec | watchdog, RTC: stubs (i6300esb over PCI in QEMU); kexec: in-RAM kernel replacement (MMU off) | AMD FCH watchdog, CMOS RTC, in-RAM kernel replacement | `arch::watchdog`, `arch::rtc`, `arch::kexec` |
 
 ### 3.2 Code layout that keeps the port cheap
 ```
@@ -107,16 +109,17 @@ kernel/src/
   main.rs            arch-neutral boot order
   arch/mod.rs        selects the backend; documents the arch API contract
   arch/aarch64/      boot.S, cpu, exceptions, irqchip (GICv3), timer, mmu bits, power (PSCI),
-                     console (PL011), smp; stubs: kexec, rtc, watchdog
+                     console (PL011), smp, kexec (+ kexec.S); stubs: rtc, watchdog, kbd, serial2
   arch/x86_64/       boot.S (PVH + Multiboot2 entry, AP trampoline), isr.S, cpu, exceptions
                      (IDT/TSS), irqchip (LAPIC, MSI-X, IOAPIC entries for COM1 and the
                      keyboard), timer (TSC + LAPIC), mmu bits, power (ACPI S5), console (16550),
-                     kbd (PS/2), port, smp, kexec (+ kexec.S), rtc (CMOS), watchdog (AMD FCH)
+                     kbd (PS/2), serial2 (COM2), pci (ports), port, smp, kexec (+ kexec.S), rtc
+                     (CMOS), watchdog (AMD FCH)
   platform/          neutral BootInfo; dtb (aarch64); pvh + multiboot2 + acpi + phys (x86_64)
   mm/                heap, page-table builder, dma, stacks, sym
   irq.rs timer.rs executor.rs smp.rs console.rs pci.rs mmio.rs ...   (neutral)
   drivers/           Nic and Disk (one interface each), virtio_net, igb, virtio_blk, sdhci,
-                     i6300esb, watchdog (neutral)
+                     ahci, ccp, virtio_rng, screen, cputemp, i6300esb, watchdog (neutral)
   net/               packet buffers, datapath, router stack glue, services (neutral)
 ```
 **Rule:** nothing outside `arch/` may use `core::arch`, `asm!` or arch-specific
@@ -143,11 +146,11 @@ crates. Neutral code calls only the `arch::` API.
 - **Decision (implemented):** drivers see an interrupt ID plus an
   `IrqEvent` either way.
   - **INTx where the platform routes it:** aarch64.
-  - **Otherwise MSI-X:** `pci::Pci::enable_msix` programs table entry 0 with
-    `arch::irqchip::msi_message`. `arch::irqchip::enable` and `disable`
-    unmask and mask that entry. Device vectors are 48–63; a message raised
-    while masked stays pending in the device, so NAPI-style masking loses
-    nothing.
+  - **Otherwise MSI-X:** `pci::Pci::enable_msix` programs a table entry (igb:
+    0 = RX, 1 = TX completions) with `arch::irqchip::msi_message`.
+    `arch::irqchip::enable` and `disable` unmask and mask that entry.
+    Device vectors are 48–63; a message raised while masked stays pending
+    in the device, so NAPI-style masking loses nothing.
 - **virtio caveat:** `virtio-drivers` 0.13 doesn't assign MSI-X vectors to
   the queues. `VirtioNet::route_msix` writes `msix_config` and
   `queue_msix_vector` once, after init. This is documented in

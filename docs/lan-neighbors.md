@@ -5,7 +5,8 @@ Status (2026-11-26): done. Steps 0–3 as below (step 3 ran a day on the apu4, p
 decision: the whole local-stack migration, docs/local-stack.md, goes to the apu4 at once after the
 soak): `lan_medium=eth`, the neighbor hints, `arp_hints=`, `wan_hints6=`, `neigh-cache-256`
 removed, smoltcp built without `medium-ethernet`; the lab's first-contact control is now
-`neigh_pending=0` (docs/lab-tests.md).
+`neigh_pending=0` (docs/lab-tests.md). smoltcp itself is gone since 2026-11-27
+(docs/own-tcp.md).
 
 ## 1. The problem
 

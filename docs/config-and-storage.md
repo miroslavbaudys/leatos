@@ -148,14 +148,14 @@ version = 2
 [wan]                    # optional; written only when set
 vlan = 848               # 802.1Q VLAN ID 1–4094; unset = untagged
 vlan_pcp = 0             # priority in the tag, 0–7
-mode = "pppoe"           # "dhcp" (default, not written) | "pppoe"
+mode = "pppoe"           # "dhcp" (default, not written) | "pppoe" | "static"
 
 [wan.pppoe]              # written only when not all defaults
 username = "user@isp.cz"   # optional: empty = no authentication (O2 CZ)
 password = "secret"      # a secret: never shown by the API or CLI
 service = ""             # Service-Name; empty = any
 ac_name = ""             # only this access concentrator; empty = first
-mtu = 1492               # 1280–1492
+mtu = 1492               # 1280–1500 (above 1492: RFC 4638)
 lcp_echo_interval = 10   # seconds, 0 = no keepalive
 lcp_echo_failure = 5     # unanswered echoes before reconnecting
 
@@ -205,7 +205,8 @@ not `dhcp` and `[wan.pppoe]` only when it differs from the defaults, so a
 config with just a VLAN stays readable by the kernel that introduced
 `[wan]`. Version 2 (`docs/config-v2.md`) adds networks and VLANs, zones,
 `[[firewall.rule]]`, `[[firewall.forward]]`, `[[firewall.redirect]]`,
-`[[mdns.reflect]]`, per-network DNS domains, `dns.upstreams`/`tls`, and
+`[[mdns.reflect]]`, `[[mdns.proxy]]`, `[[route]]`, `[ipv6]`, `[wireguard]`,
+`[port.<name>]`, per-network DNS domains, `dns.upstreams`/`tls`, and
 `[mgmt] password_hash`.
 List entries
 (reservations, rules, forwards) carry a stable key (`name`, `mac`) so the
@@ -240,7 +241,8 @@ so they never end up in a hardware config.
 DHCP pool and reservations lie inside the LAN subnet, no two reservations
 share an address or MAC, forward targets are on a LAN, names are unique.
 Settings the kernel does not implement yet are rejected as unsupported
-(`Config::unsupported`: today ports other than `wan0`/`lan0`).
+(`Config::unsupported`: today a network on several ports (a bridge),
+ports other than `lan0`–`lan2` for networks, a WAN port other than `wan0`).
 
 ### Schema versions
 `version` in the document. A newer kernel migrates older documents on
@@ -298,10 +300,10 @@ The web interface (`kernel/src/net/mgmt.html`, one compiled-in file) is
 hash-routed into pages: Overview (WAN state, throughput from the byte
 counters, CPU per core), Interfaces, Clients (leases; "Reserve" adds a
 reservation), WAN, Networks (networks, VLANs, zone, DHCP per network),
-LAN & DHCP, DNS (upstreams, DoT state), Firewall (zones, rules, port
-forwards, redirects, mDNS reflect rules, hit counters, drops by reason),
-Traffic shaping, System (time, management password, backup and restore,
-firmware, reboot) and Logs (`GET /api/log`). All pages' forms
+Routes, LAN & DHCP, DNS (upstreams, DoT state), Firewall (zones, rules,
+port forwards, redirects, mDNS reflect and browse rules, hit counters,
+drops by reason), WireGuard, Traffic shaping, System (time, management
+password, backup and restore, firmware, reboot) and Logs (`GET /api/log`). All pages' forms
 edit one working copy of the config. A bar at the bottom counts the
 changes; Review shows the diff (setting, saved, new) and, after a refused
 save, the validation issues with links to their pages; Save posts the

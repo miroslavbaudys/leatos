@@ -116,7 +116,7 @@ does one 64-bit access. TCG answered either way.
     keeps one external port per endpoint), WAN ingress by the NAT port,
     which the shard allocated from its residue class (`port % 16`).
     ICMP errors go by their embedded header.
-  - per port: the neighbor table (ARP replies arrive on the other
+  - per link: the neighbor table (ARP replies arrive on the other
     direction's RX) and the interface address, each with its own lock;
     counters are atomics
   - per port `Mutex<Option<Nic>>`: RX by one direction, TX by the other.
@@ -154,7 +154,8 @@ does one 64-bit access. TCG answered either way.
   - Per port `tx_kick` wakes whoever transmits on that port: the other
     direction (ARP-released packets), `svc` (router-local frames), or the
     RX task after its NIC's interrupt (TX completions share the NIC's
-    vector).
+    vector, unless igb has its MSI-X TX vector: then vector 1 goes to the
+    transmitting core, armed only while it waits for room, `arm_tx_irq`).
   - Each NIC's interrupt goes to its RX task's core (`net::stack::layout`):
     x86_64 programs the MSI-X destination APIC at bring-up; aarch64 routes
     the SPI to the core that unmasks it (`GICD_IROUTER`, written with one
@@ -166,4 +167,5 @@ does one 64-bit access. TCG answered either way.
     client's download and upload phases load them).
   - `cpu placement`: `dp_up` on core 1 with `QEMU_SMP` ≥ 3, else core 0.
     Negative control: `QEMU_SMP=4 LAB_ROUTER_ARGS=cores=2` fails it.
-- **Later, if needed:** separate RX/TX MSI-X vectors for igb.
+- **Later, if needed:** separate RX/TX MSI-X vectors for igb (done: TX
+  completions on vector 1, `Igb::arm_tx_irq`).

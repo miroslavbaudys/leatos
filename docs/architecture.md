@@ -27,7 +27,8 @@ watchdog backed by a hardware timer resets a stuck one (M8,
 │ Services (`svc` task, no_std + alloc)                          │
 │  pppoe · dhcpv4 client + server · dhcpv6-pd · RA · dns + DoT   │
 │  sntp · mdns · web UI (own HTTP, proto-http) · config + store  │
-│  serial CLI · echo replies · IGMP / MLD (net::groups)          │
+│  console CLI · echo replies · IGMP / MLD (net::groups)         │
+│  WireGuard (net::wg) · guest agent (net::qga)                  │
 ├───────────────────────────────────────────────────────────────┤
 │ Local stack ← packets addressed TO the router: own UDP / ICMP  │
 │  (net::local) · own TCP, proto-tcp (docs/own-tcp.md)           │
@@ -36,12 +37,13 @@ watchdog backed by a hardware timer resets a stuck one (M8,
 │  L2: eth / VLAN / PPPoE encap (kernel datapath)                │
 │  L3: LPM route table · ARP neighbor cache · TTL · ICMP errors  │
 │  conntrack · NAPT · DNAT · zone firewall + rules · MSS clamp   │
-│ Queue management (crates/qdisc): CAKE egress on both ports     │
+│ Queue management (crates/qdisc): CAKE egress on every port     │
 │  shaper · FQ · COBALT · host isolation · ACK filter · ingress  │
 │  stage (later: DiffServ tins)                                  │
 ├───────────────────────────────────────────────────────────────┤
 │ Drivers: virtio-net · igb (i211/82576) · virtio-blk · SDHCI ·  │
-│ i6300esb / AMD FCH watchdog · PL011 / 16550                    │
+│ AHCI · i6300esb / AMD FCH watchdog · CCP TRNG · virtio-rng ·   │
+│ PL011 / 16550 · screen (framebuffer / VGA text) · PS/2         │
 ├───────────────────────────────────────────────────────────────┤
 │ Kernel core (kernel/): boot · MMU · heap · exceptions ·        │
 │ GICv3 / LAPIC + MSI-X · tickless timer · PCIe · SMP ·          │
@@ -98,18 +100,18 @@ holds tagged frames and shapes the 4 bytes too (docs/config-v2.md §6).
 
 **PPPoE (implemented for the WAN, `wan.mode = "pppoe"`):** the same two
 hooks, inside the VLAN tag. On a PPPoE port (`PortShared::pppoe_mode`)
-`rx_batch` decapsulates the current session's IPv4 in place
-(`proto_pppoe::wire::decap_ipv4`: an 8-byte move, the PPP protocol field
-becomes EtherType 0x0800) and hands discovery and PPP control frames
+`rx_batch` decapsulates the current session's IPv4 and IPv6 in place
+(`proto_pppoe::wire::decap_ipv4` / `decap_ipv6`: an 8-byte move, the PPP
+protocol field becomes EtherType 0x0800 / 0x86DD) and hands discovery and PPP control frames
 (LCP, PAP/CHAP, IPCP, IPv6CP, …) to the client through
 `PortShared::ctrl_rx`; anything else is dropped (`PPPOE_DROPS`).
-`flush_port` encapsulates IPv4 for the session (`encap_ipv4`, from the
-headroom) and passes the client's own PPPoE frames unchanged. The session
+`flush_port` encapsulates IPv4 / IPv6 for the session (`encap_ipv4` /
+`encap_ipv6`, from the headroom) and passes the client's own PPPoE frames unchanged. The session
 (ID + access concentrator MAC) is one atomic (`pppoe_session`), written
-by svc on PADS. In between, everything sees Ethernet/IPv4: forwarded
+by svc on PADS. In between, everything sees Ethernet/IP: forwarded
 packets to the WAN skip ARP (the AC is the only neighbor), the router
-stack's WAN interface is IP-only (`Medium::Ip`, rebuilt when the mode
-changes), and the WAN shaper adds 8 bytes of overhead. The forwarder
+stack's WAN frames go straight into the WAN qdisc (no link layer,
+`LinkShared::ip_only` off), and the WAN shaper adds 8 bytes of overhead. The forwarder
 knows the WAN's MTU (1492): larger packets get ICMP "fragmentation needed"
 (DF) or are split into fragments (no DF, see below), and TCP SYNs in both
 directions have their MSS clamped to the smaller MTU (`wire::clamp_mss`).
@@ -171,8 +173,9 @@ netfilter), and it must be fuzzed.
 | `svc` (`net::svc::run`) | Service | 2 | the router's own UDP / ICMP (`net::local`), per link its addresses and TCP (`HostIf`: `LocalLink`, `proto_tcp::Tcp`), WAN DHCP client or PPPoE, LAN DHCP servers, DNS + DoT, SNTP, mDNS, mgmt, CLI, store writes | the router's own traffic |
 | `watchdog` (one per core) | Datapath | each | `LAST_SEEN` stamps | cross-core check, hardware watchdog (docs/watchdog-and-time.md) |
 
-With one core everything runs on core 0 (a single `dp` task); with two the
-datapath is on core 0 and `svc` on core 1. They share only `net::shared`:
+With one core everything runs on core 0 (a single `dp` task when there is
+only one port); with two the datapath is on core 0 and `svc` on core 1.
+They share only `net::shared`:
 per port a locked qdisc (plus the PPPoE `ctrl_rx` queue and session), per
 link a `local_rx` queue, a stats snapshot for the status page, `Control`
 messages (WAN lease, zone policy and networks → forwarder, reboot/upgrade →
@@ -212,7 +215,9 @@ crates/proto-dhcp    DHCPv4 server + lease snapshots, DHCPv4 client, DHCPv6-PD, 
 crates/proto-dns     forwarder, cache, local zones
 crates/proto-dot     DNS over TLS client (rustls, unbuffered)
 crates/proto-sntp    SNTP client
-crates/proto-mdns    mDNS reflector across networks
+crates/proto-mdns    mDNS reflector across networks, DNS-SD discovery proxy
+crates/proto-wg      WireGuard (Noise IK handshakes, transport, cookies)
+crates/proto-qga     QEMU guest agent protocol (Proxmox)
 crates/proto-http    incremental HTTP/1.1 parser
 crates/proto-tcp     the router's own TCP (sockets per link, RFC 9293 states, RTO)
 crates/fwd           LPM, neighbor cache, conntrack, NAT, zone firewall;

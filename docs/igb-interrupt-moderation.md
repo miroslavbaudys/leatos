@@ -91,13 +91,14 @@ ring overflows.
 
 ## Decision: off for now, 50–100 µs when it is needed
 
-The default (`config::IGB_ITR_US`) stays at 0 (no moderation). This router forwards a
+The default (`port.<name>.rx_moderation_us`) stays at 0 (no moderation). This router forwards a
 90/18 Mbit/s line, where moderation saves nothing measurable, and gigabit traffic between its LAN
 ports is rare.
 
 Revisit it with a faster internet line, heavy routing between LAN networks, or CPU-heavy features
-such as a VPN (M12). Then 50–100 µs is the range: it cuts interrupts 2–3× at gigabit with no
-latency cost seen, and 100 µs is only 2 % of CAKE's 5 ms target delay.
+such as a VPN (WireGuard, M12, done 2026-11-29). Then 50–100 µs is the range: it cuts
+interrupts 2–3× at gigabit with no latency cost seen, and 100 µs is only 2 % of CAKE's 5 ms
+target delay.
 
 ## Try it on your router
 

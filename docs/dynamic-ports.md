@@ -68,7 +68,7 @@ per-port moderation values (`PortShared`). `config::set_ports` already records h
   order; each interface keeps its entry in `interfaces`. The web card (already built from
   `port_names`) then shows exactly the box's ports and the ones with stored settings.
 - **Order stays PCI order.** Choosing which NIC is `wan0` by MAC is M13 step 6 ("ports by MAC",
-  docs/proxmox.md); it builds on this and is not part of it.
+  docs/proxmox.md); it builds on this and is not part of it (done 2026-11-28: `[port.<name>] mac`).
 - **Cores:** unchanged. `dp_down` receives on wan0, `dp_up` on every LAN port.
 
 ## 3. Steps
@@ -170,5 +170,5 @@ point at the rest:
 - **Cores:** `dp_up` serves every LAN port; with many busy ones it is the bottleneck (the
   small-packet test: one core about 235k pkt/s); spreading LAN ports over more cores is separate
   work (docs/smp.md).
-- **Lab:** `QEMU_LAN_PORTS` up to the new cap + 1, the web card and Interfaces page with every
+- **Lab:** `LAB_LAN_PORTS` up to the new cap + 1, the web card and Interfaces page with every
   row, `QEMU_PROXMOX=1`.

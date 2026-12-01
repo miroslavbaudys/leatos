@@ -24,9 +24,9 @@ clamping and ICMP "fragmentation needed" in `crates/fwd`. Lab:
 `LAB_PPPOE=pap|chap scripts/lab-test.sh` (rp-pppoe's `pppoe-server` in the
 ISP VM, also with `LAB_VLAN=848`), `scripts/pppoe-test.sh` (live switch
 between DHCP and PPPoE). PPPoE runs on the apu4 against the developer's ISP (VLAN 848, no
-authentication, since 2026-11-15). Open: IPv6 on the real line (done in
-QEMU), RFC 4638 on hardware (implemented, see below; not usable on
-the developer's line), long-run stability (forced daily disconnects).
+authentication, since 2026-11-15), IPv6 too (since 2026-11-20). Open: RFC 4638
+on hardware (implemented, see below; not usable on the developer's line), long-run stability
+(forced daily disconnects).
 Non-DF packets above the session's MTU are split (2026-11-18).
 
 | Stage | Details |
@@ -80,8 +80,8 @@ Pitfalls:
 
 ## DHCP
 Crate: `crates/proto-dhcp`. Status: v4 server done (M3), lease
-persistence done (M8); the WAN DHCPv4 client is our own (`v4::client`); v6 pending (M7,
-docs/ipv6.md).
+persistence done (M8); the WAN DHCPv4 client is our own (`v4::client`); v6 done (M7,
+docs/ipv6.md: the PD client `v6::pd`, RAs `v6::ra`; no stateful DHCPv6 server).
 
 ### DHCPv4 server (LAN), required
 **Status (M3): implemented** in `crates/proto-dhcp/src/v4/` (17 tests,
@@ -302,13 +302,14 @@ lease changes, unless `dns.upstreams` is set).
   from `time.ntp_servers` (default `pool.ntp.org`) resolved through the
   router's DNS forwarder; the RTC (x86_64) is set after each sync but never
   trusted as the time (only a hint for DoT certificate dates). Open: serving NTP to the LAN.
-- Persistent config storage: raw store partition with A/B record slots (`docs/config-and-storage.md`); virtio-blk in QEMU, SD on the apu4.
+- Persistent config storage: raw store partition with A/B record slots
+  (`docs/config-and-storage.md`); virtio-blk in QEMU, SD on the apu4, SATA (AHCI).
 
 ## Target configuration UX (early sketch)
 The implemented schema differs: see `docs/config-and-storage.md` §5
 (version 1) and `docs/config-v2.md` (version 2: `[[network]]` instead of
 `[lan]`, `lease_secs`, `[[network.dhcp.static]]`, `[dns] upstreams`,
-`cache_entries`). `[wan.ipv6]` is still to come (M7).
+`cache_entries`). `[wan.ipv6]` became `[ipv6]` (`dhcpv6_pd`, `prefix_hint`; M7).
 ```toml
 [wan]
 interface = "wan0"

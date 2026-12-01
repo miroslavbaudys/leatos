@@ -33,7 +33,8 @@ author's home router (PC Engines apu4, PPPoE over VLAN). Expect breaking changes
   download stage, ECN
 - **DNS:** caching forwarder with prefetch and serve-stale, DNS over TCP,
   DNS over TLS upstream, a fresh random upstream port per query, local names
-  under `home.arpa` with split-horizon views; mDNS reflector
+  under `home.arpa` with split-horizon views; mDNS reflector and DNS-SD
+  discovery proxy (browsing other networks' services over unicast DNS)
 - **Own network stack:** ARP / ND, UDP, TCP (web interface, DNS over TCP,
   DNS over TLS), ICMP echo, IGMP / MLD and the DHCP client are leatos's own
   sans-IO code; no host stack
@@ -50,7 +51,7 @@ author's home router (PC Engines apu4, PPPoE over VLAN). Expect breaking changes
 - **Hardening:** silent to scans from the WAN (no RST, no port unreachable),
   DNS-rebinding and cross-site request refusals and per-source login backoff
   on the web interface, a security audit
-  ([docs/security-audit.md](docs/security-audit.md)), 23 fuzz targets
+  ([docs/security-audit.md](docs/security-audit.md)), 24 fuzz targets
 
 IPv6 (M7) and WireGuard (M12) run on the author's apu4. In progress
 ([docs/roadmap.md](docs/roadmap.md)): an installer ISO (M16; done in QEMU,

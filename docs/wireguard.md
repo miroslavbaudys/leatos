@@ -58,7 +58,7 @@ the router's own web page and DNS over the tunnel.
   1500 B one.
 - Crypto already in the tree (through `crates/proto-dot`):
   `chacha20poly1305` 0.11 (also XChaCha20-Poly1305, for cookies),
-  `x25519-dalek` 3, `zeroize`. Missing: `blake2`. The soft backends are
+  `x25519-dalek` 3, `zeroize`. Missing: `blake2` (added in step 1). The soft backends are
   pinned (`.cargo/config.toml`: no SSE in the kernel, serial curve25519
   backend).
 - Shaper accounting is per packet: `PacketMeta::wire_len` (the qdisc
@@ -219,7 +219,7 @@ flow (§2); the per-peer state is outside them.
 
 **Handshakes stay out of the datapath.** A responder handshake costs
 about three X25519 operations plus BLAKE2s: estimated a few hundred µs
-on the apu4's 1 GHz Jaguar with the serial backend (to be measured, §8).
+on the apu4's 1 GHz Jaguar with the serial backend (measured: 2.3 ms, §8).
 They run in `svc` (`Priority::Service`). Under load (handshake queue
 above a threshold) the cookie mechanism (mac2, XChaCha20-Poly1305 cookie
 reply) is mandatory, plus a per-source handshake rate limit; drops are
@@ -287,7 +287,7 @@ allowed_ips = ["10.99.0.2/32"]
   The WAN zone gets a new input service bit `wg` (accept UDP
   `listen_port` from the WAN), set automatically when `[wireguard]`
   exists.
-- `unsupported()` lists `wireguard` until the kernel side lands.
+- `unsupported()` lists `wireguard` until the kernel side lands (no longer since step 4).
 - Live apply: peers added or removed without a restart; a new private key
   or listen port drops all sessions.
 - `needs_trial`: no (the management path does not depend on it), unless
