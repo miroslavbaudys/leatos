@@ -685,7 +685,7 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
 | LAN & DHCP | the first network's address and DHCP |
 | Clients | leases of all networks, "Reserve" |
 | DNS | `[dns]` (upstreams, DoT, cache, prefetch, stale), DoT state per server |
-| Firewall | zone matrix (rows from, columns to), zone input/allow, rules (ordered, enable toggle, hit counters), port forwards, redirects, mDNS reflect rules |
+| Firewall | zone matrix (rows from, columns to), zone input/allow, rules (ordered, enable toggle, hit counters), port forwards, redirects, mDNS reflect rules, mDNS browse-over-DNS rules |
 | Traffic shaping | `[shaping]` |
 | System | `[time]`, `[mgmt]` (password), backup/restore, upgrade, reboot |
 
@@ -800,8 +800,10 @@ In rough order of value:
 13. **mDNS across networks** (`docs/mdns.md`; reflector, config and
    kernel and web page done in QEMU, `LAB_MDNS=1 scripts/lab-test.sh`;
    open: avahi browse test, apu4). A filtered reflector: `[[mdns.reflect]]` rules (from, to,
-   service types), `allow = ["mdns"]` for zones; caching proxy and
-   `ff02::fb` later.
+   service types), `allow = ["mdns"]` for zones; `ff02::fb` done (M7).
+   `[[mdns.proxy]]` (from, to = networks or `wireguard`, services,
+   optional domain): DNS-SD over the router's unicast DNS from an mDNS
+   cache (docs/mdns.md §9, in QEMU); web page "Browse over DNS".
 
 Outside this document (`docs/roadmap.md`): PPPoE long-run stability and a
 bufferbloat run on the PPPoE line with the right shaper overhead (M5),

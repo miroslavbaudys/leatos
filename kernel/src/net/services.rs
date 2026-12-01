@@ -469,6 +469,12 @@ fn now_ms() -> u64 {
     timer::uptime().as_millis() as u64
 }
 
+/// The discovery proxy's answers as resolver output (`send_dns` routes
+/// them like any other answer).
+fn proxy_actions(replies: Vec<crate::net::mdns::DnsReply>) -> Vec<Action> {
+    replies.into_iter().map(|(to, data, tcp)| Action::Reply { to, data, tcp }).collect()
+}
+
 fn now_secs() -> u64 {
     timer::uptime().as_secs()
 }
@@ -1157,7 +1163,7 @@ impl LanServices {
             let host = self.nets[i].host;
             while let Some(d) = local::recv(host as fwd::IfIndex, DNS_PORT) {
                 let client = from_of(&d.ends);
-                let actions = self.dns.handle_query_in(now_ms(), client, View::network(i), &d.payload);
+                let actions = self.dns_query(sh, client, false, View::network(i), &d.payload);
                 self.send_dns(hosts, sh, actions);
             }
             let host = &mut hosts[host];
@@ -1166,7 +1172,7 @@ impl LanServices {
                 None => Vec::new(),
             };
             for (client, q) in queries {
-                let actions = self.dns.handle_query_tcp(now_ms(), client, View::network(i), &q);
+                let actions = self.dns_query(sh, client, true, View::network(i), &q);
                 self.send_dns(hosts, sh, actions);
             }
         }
@@ -1174,7 +1180,7 @@ impl LanServices {
         if let Some(t) = &self.tunnel {
             let host = t.host as fwd::IfIndex;
             while let Some(d) = local::recv(host, DNS_PORT) {
-                let actions = self.dns.handle_query_in(now_ms(), from_of(&d.ends), TUNNEL_VIEW, &d.payload);
+                let actions = self.dns_query(sh, from_of(&d.ends), false, TUNNEL_VIEW, &d.payload);
                 self.send_dns(hosts, sh, actions);
             }
         }
@@ -1224,7 +1230,26 @@ impl LanServices {
             }
         }
 
-        self.mdns.step(sh);
+        let replies = self.mdns.step(sh);
+        self.send_dns(hosts, sh, proxy_actions(replies));
+    }
+
+    /// A DNS query from a client of `view`: the discovery proxy's if it
+    /// takes it (docs/mdns.md §9), else the resolver's.
+    fn dns_query(&mut self, sh: &Shared, client: SocketAddr, tcp: bool, view: View, query: &[u8]) -> Vec<Action> {
+        if let Some(replies) = self.mdns.dns_query(sh, client, tcp, view.0, query) {
+            return proxy_actions(replies);
+        }
+        if tcp {
+            self.dns.handle_query_tcp(now_ms(), client, view, query)
+        } else {
+            self.dns.handle_query_in(now_ms(), client, view, query)
+        }
+    }
+
+    /// The discovery proxy's counters (`None` without `[[mdns.proxy]]`).
+    pub fn mdns_proxy_status(&self) -> Option<proto_mdns::ProxyStats> {
+        self.mdns.proxy_status()
     }
 
     /// IPv6 per network: (name, router ULA, RAs sent, solicitations seen).
@@ -1258,6 +1283,9 @@ impl LanServices {
         }
         if self.mdns.wants_soon() {
             wait_ms = wait_ms.min(MDNS_RECHECK_MS);
+        }
+        if let Some(at) = self.mdns.next_deadline_ms() {
+            wait_ms = wait_ms.min(at.saturating_sub(ms_now));
         }
         if let Some(at) = self.dot.as_ref().and_then(Dot::next_deadline) {
             wait_ms = wait_ms.min(at.saturating_duration_since(timer::Instant::now()).as_millis() as u64);

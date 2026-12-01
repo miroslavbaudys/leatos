@@ -4,12 +4,18 @@
 //! between three networks. Checks: the reflector only sends to networks a
 //! rule allows from the source network, never back to the source, in the
 //! family the message came in on.
+//!
+//! The same messages feed the discovery proxy (heard on a network, or
+//! asked as unicast DNS from a view). Checks: its answers parse, are
+//! responses with the query's ID, fit the client's transport, come only
+//! for views a rule names; its questions go only to the rule's network.
 #![no_main]
 
 use arbitrary::Arbitrary;
 use core::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
 use libfuzzer_sys::fuzz_target;
-use proto_mdns::{Config, Net, Reflector, Rule, ServiceType};
+use proto_mdns::{Config, Net, Proxy, ProxyAction, ProxyConfig, ProxyRule, Reflector, Rule, ServiceType};
+use proto_mdns::wire::Name;
 use proto_mdns::wire::Message;
 
 #[derive(Arbitrary, Debug)]
@@ -20,7 +26,45 @@ struct Pkt {
     /// Over IPv6: link-local (0), a network's ULA /64, or elsewhere.
     v6: Option<u8>,
     tick: u16,
+    /// Asked as unicast DNS from view `view % 4` (over TCP if `tcp`).
+    dns: bool,
+    view: u8,
+    tcp: bool,
     msg: Vec<u8>,
+}
+
+/// Network 1's IPP and AirPlay, browsable from views 0 and 2.
+fn proxy_config() -> ProxyConfig {
+    ProxyConfig {
+        nets: config().nets,
+        rules: vec![ProxyRule {
+            from: 1,
+            to: 0b101,
+            services: vec![ServiceType::parse("_ipp._tcp").unwrap(), ServiceType::parse("_airplay._tcp").unwrap()],
+            domain: Name::from_dotted("iot.home.arpa").unwrap(),
+        }],
+        browse: vec![Name::from_dotted("home.arpa").unwrap()],
+    }
+}
+
+fn check_proxy(out: &[ProxyAction], query: Option<(&[u8], bool)>) {
+    for a in out {
+        match a {
+            ProxyAction::Query { net, msg } => {
+                assert_eq!(*net, 1, "asked on another network");
+                Message::parse(msg).expect("our question parses");
+            }
+            ProxyAction::Reply { tcp, data, .. } => {
+                let m = Message::parse(data).expect("our answer parses");
+                assert!(m.is_response());
+                assert!(data.len() <= if *tcp { 65_535 } else { 1472 });
+                if let Some((q, qtcp)) = query {
+                    assert_eq!(*tcp, qtcp);
+                    assert_eq!(m.id, u16::from_be_bytes([q[0], q[1]]));
+                }
+            }
+        }
+    }
 }
 
 fn config() -> Config {
@@ -40,6 +84,8 @@ fn config() -> Config {
 
 fuzz_target!(|pkts: Vec<Pkt>| {
     let mut r = Reflector::new(config());
+    let mut proxy = Proxy::new(proxy_config());
+    let client: SocketAddr = SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 50), 40000).into();
     let rules = config().rules;
     let mut now = 0u64;
     for p in pkts.into_iter().take(50) {
@@ -64,6 +110,18 @@ fuzz_target!(|pkts: Vec<Pkt>| {
                 SocketAddr::new(a.into(), port)
             }
         };
+        if p.dns {
+            let view = 1u32 << (p.view % 4);
+            let out = proxy.dns_query(now, client, p.tcp, view, &p.msg);
+            if view & 0b101 == 0 {
+                assert!(out.is_none(), "answered a view no rule names");
+            }
+            check_proxy(&out.unwrap_or_default(), Some((&p.msg, p.tcp)));
+        } else {
+            proxy.observe(now, from, src, &p.msg);
+        }
+        check_proxy(&proxy.poll(now), None);
+        assert!(proxy.stats().records <= proto_mdns::MAX_RECORDS as u64);
         for out in r.handle(now, from, src, &p.msg) {
             assert_eq!(out.v6, src.is_ipv6(), "another family");
             assert_ne!(out.net, from, "reflected back to its own network");

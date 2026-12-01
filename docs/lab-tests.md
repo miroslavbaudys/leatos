@@ -267,8 +267,12 @@ Modes that imply `LAB_GUEST=1`:
   announces on VLAN 20 (crafted, `nc -u`), checked by the router's counters and on the LAN capture
   (copy from 192.168.1.1, TTL 255, `_ipp` only; IGMP joins on both networks, with `LAB_IPV6=1`
   also the MLDv2 report with ff02::fb from the router's link-local address: `net::groups`).
-  Negative controls `LAB_MDNS_RULES=0`, `LAB_ROUTER_ARGS=groups=0` (no reports: both join checks
-  fail).
+  The discovery proxy (rule guest-printers-dns, docs/mdns.md §9): from the LAN over unicast DNS,
+  `lb._dns-sd._udp.home.arpa` → guest.home.arpa, `_ipp._tcp.guest.home.arpa` → the printer (from
+  the cache), nothing for `_ssh`, and a SRV not heard is asked on VLAN 20 (`mdns_proxy`
+  `mdns_queries`, the question from 10.20.0.1 on the capture).
+  Negative controls `LAB_MDNS_RULES=0` (both rules off: all fail but the `_ssh` check),
+  `LAB_ROUTER_ARGS=groups=0` (no reports: both join checks fail).
 - `LAB_ROUTES=1`: `[[route]]` lab-behind 10.30.0.0/24 via the client, 10.30.0.5 on its loopback:
   option 121 (route + default), NAT to the ISP and ping to the router from 10.30.0.5, `/api/status`
   `routes`, the ISP forging 10.30.0.5 dropped as `spoofed` (`cgi-bin/spoof?8080&src=`); the

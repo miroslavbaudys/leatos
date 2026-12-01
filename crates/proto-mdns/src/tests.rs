@@ -6,22 +6,22 @@ use core::net::{Ipv4Addr, SocketAddrV4};
 use crate::wire::*;
 use crate::*;
 
-const LAN: NetId = 0;
-const IOT: NetId = 1;
-const GUEST: NetId = 2;
-const PHONE: Ipv4Addr = Ipv4Addr::new(10, 10, 0, 50);
-const SPEAKER: Ipv4Addr = Ipv4Addr::new(10, 30, 0, 20);
-const GUEST_HOST: Ipv4Addr = Ipv4Addr::new(10, 20, 0, 77);
+pub(crate) const LAN: NetId = 0;
+pub(crate) const IOT: NetId = 1;
+pub(crate) const GUEST: NetId = 2;
+pub(crate) const PHONE: Ipv4Addr = Ipv4Addr::new(10, 10, 0, 50);
+pub(crate) const SPEAKER: Ipv4Addr = Ipv4Addr::new(10, 30, 0, 20);
+pub(crate) const GUEST_HOST: Ipv4Addr = Ipv4Addr::new(10, 20, 0, 77);
 
-fn n(s: &str) -> Name {
+pub(crate) fn n(s: &str) -> Name {
     Name::from_dotted(s).unwrap()
 }
 
-fn svc(s: &str) -> ServiceType {
+pub(crate) fn svc(s: &str) -> ServiceType {
     ServiceType::parse(s).unwrap()
 }
 
-fn config() -> Config {
+pub(crate) fn config() -> Config {
     let net = |a: [u8; 4]| Some(Net::v4(Ipv4Addr::from(a), 24));
     Config {
         nets: vec![net([10, 10, 0, 1]), net([10, 30, 0, 1]), net([10, 20, 0, 1])],
@@ -29,62 +29,62 @@ fn config() -> Config {
     }
 }
 
-fn from(ip: Ipv4Addr) -> SocketAddrV4 {
+pub(crate) fn from(ip: Ipv4Addr) -> SocketAddrV4 {
     SocketAddrV4::new(ip, PORT)
 }
 
-fn q(name: &str, qtype: u16) -> Question {
+pub(crate) fn q(name: &str, qtype: u16) -> Question {
     Question { name: n(name), qtype, qclass: CLASS_IN }
 }
 
-fn qu(name: &str, qtype: u16) -> Question {
+pub(crate) fn qu(name: &str, qtype: u16) -> Question {
     Question { name: n(name), qtype, qclass: CLASS_IN | CLASS_TOP_BIT }
 }
 
-fn rr(name: &str, rtype: u16, ttl: u32, rdata: Rdata) -> Record {
+pub(crate) fn rr(name: &str, rtype: u16, ttl: u32, rdata: Rdata) -> Record {
     Record { name: n(name), rtype, rclass: CLASS_IN | CLASS_TOP_BIT, ttl, rdata }
 }
 
-fn ptr(name: &str, target: &str) -> Record {
+pub(crate) fn ptr(name: &str, target: &str) -> Record {
     Record { rclass: CLASS_IN, ..rr(name, TYPE_PTR, 4500, Rdata { pre: vec![], name: Some(n(target)), post: vec![] }) }
 }
 
-fn srv(name: &str, ttl: u32, target: &str) -> Record {
+pub(crate) fn srv(name: &str, ttl: u32, target: &str) -> Record {
     rr(name, TYPE_SRV, ttl, Rdata { pre: vec![0, 0, 0, 0, 0x1b, 0x58], name: Some(n(target)), post: vec![] })
 }
 
-fn txt(name: &str) -> Record {
+pub(crate) fn txt(name: &str) -> Record {
     rr(name, TYPE_TXT, 4500, Rdata::raw(b"\x05ver=1"))
 }
 
-fn a(name: &str, ip: Ipv4Addr) -> Record {
+pub(crate) fn a(name: &str, ip: Ipv4Addr) -> Record {
     rr(name, TYPE_A, 120, Rdata::raw(&ip.octets()))
 }
 
-fn aaaa(name: &str, b: [u8; 16]) -> Record {
+pub(crate) fn aaaa(name: &str, b: [u8; 16]) -> Record {
     rr(name, TYPE_AAAA, 120, Rdata::raw(&b))
 }
 
-fn query(questions: Vec<Question>) -> Message {
+pub(crate) fn query(questions: Vec<Question>) -> Message {
     Message { questions, ..Default::default() }
 }
 
-fn response(answers: Vec<Record>, additional: Vec<Record>) -> Message {
+pub(crate) fn response(answers: Vec<Record>, additional: Vec<Record>) -> Message {
     Message { flags: FLAG_QR | FLAG_AA, answers, additional, ..Default::default() }
 }
 
-fn bytes(m: &Message) -> Vec<u8> {
+pub(crate) fn bytes(m: &Message) -> Vec<u8> {
     m.to_bytes().unwrap()
 }
 
-fn one(out: &[Output]) -> (NetId, Message) {
+pub(crate) fn one(out: &[Output]) -> (NetId, Message) {
     assert_eq!(out.len(), 1, "{out:?}");
     (out[0].net, Message::parse(&out[0].msg).unwrap())
 }
 
 /// The speaker's full announcement: two allowed services, one not, its
 /// host's addresses (one link-local each).
-fn announcement() -> Message {
+pub(crate) fn announcement() -> Message {
     let inst = "Living Room._airplay._tcp.local";
     response(
         vec![

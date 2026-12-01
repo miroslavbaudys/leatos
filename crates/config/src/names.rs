@@ -128,7 +128,7 @@ impl Config {
     }
 
     /// A name in `[[dns.host]] networks`: its bit.
-    pub(crate) fn view_index(&self, name: &str) -> Option<usize> {
+    pub fn view_index(&self, name: &str) -> Option<usize> {
         self.networks
             .iter()
             .position(|m| m.name == name)

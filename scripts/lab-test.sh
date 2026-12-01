@@ -276,8 +276,13 @@
 #                        _ssh, plus the router's IGMP joins on both
 #                        networks. With LAB_IPV6=1 the same over ff02::fb
 #                        (the copy from the router's link-local address,
-#                        hop limit 255). Negative control: LAB_MDNS_RULES=0 (the
-#                        rule disabled: every mDNS check fails).
+#                        hop limit 255). The discovery proxy (rule
+#                        guest-printers-dns): from the LAN, the browse
+#                        domain, the printer over unicast DNS in
+#                        guest.home.arpa, nothing for _ssh, and a SRV it
+#                        asks on the guest VLAN (the question on the wire).
+#                        Negative control: LAB_MDNS_RULES=0 (both rules
+#                        disabled: every mDNS check fails but the _ssh one).
 #   LAB_DNS_VIEWS=1      (implies LAB_GUEST=1) split-horizon local DNS
 #                        (docs/dns-views.md): dns.views = "firewall", a
 #                        name with one address per network (split.home.arpa:
@@ -838,6 +843,14 @@ enabled = $([[ "$MDNS_RULES" == 1 ]] && echo true || echo false)
 from = "guest"
 to = ["lan"]
 services = ["_ipp._tcp"]
+
+[[mdns.proxy]]
+name = "guest-printers-dns"
+enabled = $([[ "$MDNS_RULES" == 1 ]] && echo true || echo false)
+from = "guest"
+to = ["lan"]
+services = ["_ipp._tcp"]
+domain = "guest.home.arpa"
 CFG
   [[ "$GUEST_RULES" == 1 ]] && cat >>"$WORK/config.toml" <<CFG
 
@@ -1415,6 +1428,18 @@ if [[ -n "$MDNS" ]]; then
       echo "  LAB PASS: mdns mld: router reported ff02::fb from fe80::5054:ff:fe00:2 (MLDv2)"
     else
       echo "  LAB FAIL: mdns mld: no MLDv2 report with ff02::fb from the router"; router_fails=$((router_fails + 1))
+    fi
+  fi
+  # The proxy's question on the guest VLAN, from the router's address there.
+  if ! tr -d '\r' <"$WORK/client.log" | grep -q "LAB MDNS PROXY ASKED"; then
+    echo "  LAB FAIL: mdns proxy wire: the client's proxy check did not pass"; router_fails=$((router_fails + 1))
+  else
+    ask=$(grep "vlan 20" "$WORK/mdns.txt" | grep "10.20.0.1.5353 > 224.0.0.251.5353" | grep "SRV (QM)? labprn._ipp._tcp.local" | head -1 || true)
+    if [[ -n "$ask" ]]; then
+      echo "  LAB PASS: mdns proxy wire: question SRV labprn._ipp._tcp.local from 10.20.0.1 on the guest VLAN"
+    else
+      echo "  LAB FAIL: mdns proxy wire: no question from 10.20.0.1 on the guest VLAN"; router_fails=$((router_fails + 1))
+      grep "vlan 20" "$WORK/mdns.txt" | grep "5353" | head -3 | cut -c1-200 | sed 's/^/    | /'
     fi
   fi
   igmp_lan=$(grep -v "vlan 20" "$WORK/mdns.txt" | grep -c "192.168.1.1 > 224.0.0.251: igmp v2 report 224.0.0.251" || true)

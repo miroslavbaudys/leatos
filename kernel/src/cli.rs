@@ -483,6 +483,12 @@ fn status(ctx: &Ctx, wan: &str) {
             m.received, m.sent, m.filtered, m.duplicate, m.rate_limited, m.malformed, m.foreign
         );
     }
+    if let Some(p) = ctx.services.and_then(LanServices::mdns_proxy_status) {
+        println!(
+            "mdns dns : {} queries ({} answered, {} empty, {} waited), {} asked, {} records, {} purged",
+            p.queries, p.answered, p.no_data, p.held, p.mdns_queries, p.records, p.purged
+        );
+    }
     if let Some(svc) = ctx.services {
         let ups: Vec<String> = svc.upstreams().iter().map(|a| alloc::format!("{a}")).collect();
         println!(

@@ -4,6 +4,9 @@
 //!   (names as raw labels: instance names are UTF-8 and may contain dots)
 //! - [`Reflector`]: receives a message from one network and returns the
 //!   copies to send on others, rebuilt with only what the rules allow
+//! - [`Proxy`]: a discovery proxy (a subset of RFC 8766) answering DNS-SD
+//!   questions over unicast DNS (`_ipp._tcp.iot.home.arpa`) from what mDNS
+//!   says on another network
 //!
 //! Sans-IO: the caller receives on UDP 5353 per network, passes the bytes,
 //! the source and `now` (ms) to [`Reflector::handle`], and sends each
@@ -17,14 +20,21 @@
 
 extern crate alloc;
 
+mod proxy;
 mod reflector;
 pub mod wire;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod proxy_tests;
 
 pub use reflector::{
     BURST, MAX_HOSTS, MAX_OUTPUT, MAX_SERVICES, Config, DUP_WINDOW_MS, Net, NetId, Output, RATE_PER_SEC, Reflector, Rule,
     ServiceType, Stats,
+};
+pub use proxy::{
+    GATHER_MS, HOLD_MS, MAX_HELD, MAX_PROXY_HOSTS, MAX_QUESTIONS, MAX_RECORDS, MAX_TTL, POOF_MS, Proxy, ProxyAction,
+    ProxyConfig, ProxyRule, ProxyStats, REQUERY_MS,
 };
 pub use wire::{GROUP_V4, GROUP_V6, PORT};

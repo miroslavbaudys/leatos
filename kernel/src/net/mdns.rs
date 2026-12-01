@@ -16,6 +16,12 @@
 //! the MLD report), each copy sent in the family its message came in on, from
 //! the router's link-local address. Everything happens in the services
 //! task; the datapath only passes 5353 up when the zone allows `mdns`.
+//!
+//! The discovery proxy (`[[mdns.proxy]]`, docs/mdns.md §9) listens the
+//! same way on its source networks: what it hears fills its cache, its
+//! questions go out like the reflector's copies (IPv4, from the router's
+//! address there), and the services task hands it DNS queries
+//! ([`Mdns::dns_query`]) before the resolver.
 
 use crate::config;
 use crate::net::svc::HostIf;
@@ -23,7 +29,7 @@ use crate::{println, timer};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::net::{IpAddr, SocketAddr};
-use proto_mdns::{GROUP_V4, GROUP_V6, PORT, Reflector, Stats};
+use proto_mdns::{GROUP_V4, GROUP_V6, PORT, Proxy, ProxyAction, ProxyStats, Reflector, Stats};
 use crate::net::local::{self, Ends};
 use crate::net::shared::Shared;
 
@@ -48,8 +54,13 @@ struct Member {
     v6: bool,
 }
 
+/// A DNS answer for a client: (client, message, over TCP).
+pub type DnsReply = (SocketAddr, Vec<u8>, bool);
+
 pub struct Mdns {
     refl: Reflector,
+    /// The discovery proxy (`[[mdns.proxy]]`).
+    proxy: Proxy,
     /// Joined on these interfaces.
     joined: Vec<Member>,
     /// To join once the datapath shows the link with this VID.
@@ -89,11 +100,21 @@ fn reflector_config(nets: &[config::Lan], hosts: &[HostIf], links: &[usize]) -> 
     }
 }
 
+/// The proxy's networks (as the reflector's), rules and browse names.
+fn proxy_config(refl: &proto_mdns::Config) -> proto_mdns::ProxyConfig {
+    proto_mdns::ProxyConfig {
+        nets: refl.nets.clone(),
+        rules: config::mdns_proxy_rules(),
+        browse: config::mdns_browse_parents(),
+    }
+}
+
 impl Mdns {
     /// Network `k` of `config::networks` is on `hosts[links[k]]`.
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Self {
         let mut m = Self {
             refl: Reflector::new(proto_mdns::Config::default()),
+            proxy: Proxy::new(proto_mdns::ProxyConfig::default()),
             joined: Vec::new(),
             pending: Vec::new(),
             just_joined: false,
@@ -110,10 +131,14 @@ impl Mdns {
     pub fn reconfigure(&mut self, hosts: &mut [HostIf], links: &[usize]) {
         let nets = config::networks();
         let names: Vec<String> = nets.iter().map(|n| n.name.clone()).collect();
+        let rc = reflector_config(&nets, hosts, links);
+        let pc = proxy_config(&rc);
         if names == self.names {
-            self.refl.reconfigure(reflector_config(&nets, hosts, links));
+            self.refl.reconfigure(rc);
+            self.proxy.reconfigure(pc);
         } else {
-            self.refl = Reflector::new(reflector_config(&nets, hosts, links));
+            self.refl = Reflector::new(rc);
+            self.proxy = Proxy::new(pc);
         }
         // Memberships: keep those unchanged, leave the others now (sent on
         // the tag still in effect), join new or retagged ones later
@@ -122,7 +147,7 @@ impl Mdns {
             .iter()
             .enumerate()
             .take(nets.len())
-            .filter(|&(k, &link)| self.refl.takes_part(k) && link < hosts.len())
+            .filter(|&(k, &link)| (self.refl.takes_part(k) || self.proxy.takes_part(k)) && link < hosts.len())
             .map(|(k, &link)| Member { host: link, vid: nets[k].vid, v6: config::ipv6() && nets[k].ula.is_some() })
             .collect();
         for m in core::mem::take(&mut self.joined) {
@@ -152,13 +177,14 @@ impl Mdns {
             .map(|k| self.names[k].as_str())
             .collect();
         if !on.is_empty() {
-            println!("  mdns            : reflecting on {}", on.join(", "));
+            println!("  mdns            : listening on {}", on.join(", "));
         }
     }
 
     /// Join where the datapath has caught up, then reflect what arrived
-    /// since the last call. `links[i]` belongs to `hosts[i]`.
-    pub fn step(&mut self, sh: &Shared) {
+    /// since the last call and feed it to the proxy. Returns the proxy's
+    /// DNS answers that are due (the caller sends them).
+    pub fn step(&mut self, sh: &Shared) -> Vec<DnsReply> {
         let links = &sh.links;
         self.just_joined = false;
         let mut i = 0;
@@ -181,25 +207,63 @@ impl Mdns {
                     Ends::V4(e) => SocketAddr::new(IpAddr::V4(e.src), e.sport),
                     Ends::V6(e) => SocketAddr::new(IpAddr::V6(e.src), e.sport),
                 };
-                for out in self.refl.handle(now_ms(), k, src, &d.payload) {
-                    let Some(Some(t)) = self.socks.get(out.net).copied() else {
-                        continue;
-                    };
-                    let link = t.host as fwd::IfIndex;
-                    // To the group, from the router's address there (IPv6:
-                    // link-local, the source for a link-scoped group).
-                    let e = if out.v6 {
-                        let Some(IpAddr::V6(src)) = local::source(link, IpAddr::V6(GROUP_V6)) else { continue };
-                        Ends::V6(fwd::udp::Ends6 { src, dst: GROUP_V6, sport: PORT, dport: PORT })
-                    } else {
-                        Ends::V4(fwd::udp::Ends { src: t.v4, dst: GROUP_V4, sport: PORT, dport: PORT })
-                    };
-                    // No buffer drops the copy (bounded, like any other
-                    // router-local UDP).
-                    local::send(sh, link, &e, HOP_LIMIT, &out.msg);
+                let now = now_ms();
+                self.proxy.observe(now, k, src, &d.payload);
+                for out in self.refl.handle(now, k, src, &d.payload) {
+                    self.send(sh, out.net, out.v6, &out.msg);
                 }
             }
         }
+        let actions = self.proxy.poll(now_ms());
+        self.run(sh, actions)
+    }
+
+    /// Send `msg` to the mDNS group on network `net`, from the router's
+    /// address there (IPv6: link-local, the source for a link-scoped
+    /// group). No buffer drops it (bounded, like any other router-local
+    /// UDP).
+    fn send(&self, sh: &Shared, net: usize, v6: bool, msg: &[u8]) {
+        let Some(Some(t)) = self.socks.get(net).copied() else {
+            return;
+        };
+        let link = t.host as fwd::IfIndex;
+        let e = if v6 {
+            let Some(IpAddr::V6(src)) = local::source(link, IpAddr::V6(GROUP_V6)) else { return };
+            Ends::V6(fwd::udp::Ends6 { src, dst: GROUP_V6, sport: PORT, dport: PORT })
+        } else {
+            Ends::V4(fwd::udp::Ends { src: t.v4, dst: GROUP_V4, sport: PORT, dport: PORT })
+        };
+        local::send(sh, link, &e, HOP_LIMIT, msg);
+    }
+
+    /// The proxy's questions go out; its answers come back to the caller.
+    fn run(&self, sh: &Shared, actions: Vec<ProxyAction>) -> Vec<DnsReply> {
+        let mut replies = Vec::new();
+        for a in actions {
+            match a {
+                ProxyAction::Query { net, msg } => self.send(sh, net, false, &msg),
+                ProxyAction::Reply { to, tcp, data } => replies.push((to, data, tcp)),
+            }
+        }
+        replies
+    }
+
+    /// A DNS query from `client` asked as `view` (a `proto_dns` view
+    /// bit): `None` if it is not the proxy's (the resolver answers it),
+    /// else the answers to send now (none while it waits for mDNS).
+    pub fn dns_query(&mut self, sh: &Shared, client: SocketAddr, tcp: bool, view: u32, query: &[u8]) -> Option<Vec<DnsReply>> {
+        let actions = self.proxy.dns_query(now_ms(), client, tcp, view, query)?;
+        Some(self.run(sh, actions))
+    }
+
+    /// When the proxy must be polled ([`Self::step`]), in uptime ms.
+    pub fn next_deadline_ms(&self) -> Option<u64> {
+        self.proxy.next_deadline()
+    }
+
+    /// The proxy's counters, if any `[[mdns.proxy]]` entry is on.
+    pub fn proxy_status(&self) -> Option<ProxyStats> {
+        (0..self.socks.len()).any(|k| self.proxy.takes_part(k)).then(|| self.proxy.stats())
     }
 
     /// The services task should run again soon: a join waits for the

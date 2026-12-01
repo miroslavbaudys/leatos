@@ -2534,3 +2534,96 @@ fn firewall_timeouts_parse_default_and_validate() {
     assert!(parse(&c.with_assignment("firewall.timeouts.udp = 1").unwrap().to_toml()).is_err());
     assert!(c.without("firewall.timeouts.udp").unwrap().firewall.timeouts.is_default());
 }
+
+const MDNS_PROXY: &str = r#"
+[[mdns.proxy]]
+name = "iot-dns"
+from = "iot"
+to = ["lan", "guest"]
+services = ["_ipp._tcp", "_hap._tcp"]
+"#;
+
+fn with_proxy() -> Config {
+    let text = FULL_V2.replace(r#"allow = ["dhcp", "dns"]"#, r#"allow = ["dhcp", "dns", "mdns"]"#);
+    parse(&(text + MDNS_PROXY)).unwrap()
+}
+
+fn proxy_issues(f: impl FnOnce(&mut Config)) -> Vec<String> {
+    let mut c = with_proxy();
+    f(&mut c);
+    match c.validate() {
+        Ok(()) => Vec::new(),
+        Err(v) => v.into_iter().map(|i| i.path).collect(),
+    }
+}
+
+#[test]
+fn mdns_proxy_parses_and_round_trips() {
+    let c = with_proxy();
+    let p = &c.mdns.proxy[0];
+    assert_eq!((p.name.as_str(), p.from.as_str(), p.enabled, p.domain.as_deref()), ("iot-dns", "iot", true, None));
+    assert_eq!(p.domain_in(&c).as_deref(), Some("home"), "the network's domain (dns.domain here)");
+    assert_eq!(parse(&c.to_toml()).unwrap(), c);
+    assert_eq!(parse_json(&c.to_json()).unwrap(), c);
+    assert!(!c.to_toml().contains("domain = \"home\"\nfrom"), "no domain written when unset");
+    let mut d = c.clone();
+    d.mdns.proxy[0].domain = Some("IoT.Home.".into());
+    assert_eq!(d.mdns.proxy[0].domain_in(&d).as_deref(), Some("iot.home"));
+    assert!(parse("version = 2\n[[mdns.proxy]]\nname = \"x\"\nfrom = \"iot\"\nto = []\nservices = []\nzone = \"x\"\n").is_err());
+    // CLI paths by name; the domain can be unset.
+    let e = c.with_assignment("mdns.proxy.iot-dns.domain = \"printers.home\"").unwrap();
+    assert_eq!(e.mdns.proxy[0].domain.as_deref(), Some("printers.home"));
+    assert_eq!(e.without("mdns.proxy.iot-dns.domain").unwrap().mdns.proxy[0].domain, None);
+    assert!(c.without("mdns.proxy.iot-dns.domain").is_ok(), "unsetting an unset domain is fine");
+}
+
+#[test]
+fn mdns_proxy_checks() {
+    assert!(proxy_issues(|_| {}).is_empty());
+    assert_eq!(proxy_issues(|c| c.mdns.proxy[0].from = "dmz".into()), ["mdns.proxy.iot-dns.from"]);
+    assert_eq!(proxy_issues(|c| c.mdns.proxy[0].to.push("iot".into())), ["mdns.proxy.iot-dns.to[2]"], "itself");
+    assert_eq!(proxy_issues(|c| c.mdns.proxy[0].to.push("lan".into())), ["mdns.proxy.iot-dns.to[2]"], "twice");
+    assert_eq!(proxy_issues(|c| c.mdns.proxy[0].to.push("nope".into())), ["mdns.proxy.iot-dns.to[2]"]);
+    // No [wireguard]: no tunnel to name.
+    assert_eq!(proxy_issues(|c| c.mdns.proxy[0].to.push("wireguard".into())), ["mdns.proxy.iot-dns.to[2]"]);
+    assert_eq!(proxy_issues(|c| c.mdns.proxy[0].to.clear()), ["mdns.proxy.iot-dns.to"]);
+    assert_eq!(proxy_issues(|c| c.mdns.proxy[0].services[1] = "_ipp".into()), ["mdns.proxy.iot-dns.services[1]"]);
+    assert_eq!(proxy_issues(|c| c.mdns.proxy[0].services.clear()), ["mdns.proxy.iot-dns.services"]);
+    // The source zone must let mDNS reach the router.
+    let issues = proxy_issues(|c| c.zones.iter_mut().find(|z| z.name == "iot").unwrap().allow.retain(|s| *s != Service::Mdns));
+    assert_eq!(issues, ["mdns.proxy.iot-dns.from"]);
+    // Domains: local (or under one), not special-use, valid.
+    assert!(proxy_issues(|c| c.mdns.proxy[0].domain = Some("iot.home".into())).is_empty());
+    for bad in ["example.com", "local", "printers.local", "bad_name.home", "home.arpa"] {
+        assert_eq!(proxy_issues(|c| c.mdns.proxy[0].domain = Some(bad.into())), ["mdns.proxy.iot-dns.domain"], "{bad}");
+    }
+    // One domain per source network: a second entry from guest needs its own.
+    let second = |c: &mut Config| {
+        let mut e = c.mdns.proxy[0].clone();
+        e.name = "guest-dns".into();
+        e.from = "guest".into();
+        e.to = vec!["lan".into()];
+        c.mdns.proxy.push(e);
+        c.zones.iter_mut().find(|z| z.name == "guest").unwrap().allow.push(Service::Mdns);
+    };
+    assert_eq!(proxy_issues(second), ["mdns.proxy.guest-dns.from"]);
+    assert!(proxy_issues(|c| {
+        second(c);
+        c.mdns.proxy[1].domain = Some("guest.home".into());
+    })
+    .is_empty());
+    assert!(proxy_issues(|c| {
+        second(c);
+        c.mdns.proxy[1].enabled = false;
+    })
+    .is_empty(), "disabled entries hold nothing");
+    // Two entries from the same network may share it (other views).
+    assert!(proxy_issues(|c| {
+        let mut e = c.mdns.proxy[0].clone();
+        e.name = "iot-dns-2".into();
+        e.to = vec!["lan".into()];
+        c.mdns.proxy.push(e);
+    })
+    .is_empty());
+    assert_eq!(proxy_issues(|c| c.mdns.proxy.push(c.mdns.proxy[0].clone())), ["mdns.proxy[1].name"]);
+}

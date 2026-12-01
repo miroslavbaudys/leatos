@@ -23,11 +23,13 @@ const MAX_LABEL: usize = 63;
 pub const TYPE_A: u16 = 1;
 pub const TYPE_NS: u16 = 2;
 pub const TYPE_CNAME: u16 = 5;
+pub const TYPE_SOA: u16 = 6;
 pub const TYPE_PTR: u16 = 12;
 pub const TYPE_MX: u16 = 15;
 pub const TYPE_TXT: u16 = 16;
 pub const TYPE_AAAA: u16 = 28;
 pub const TYPE_SRV: u16 = 33;
+pub const TYPE_OPT: u16 = 41;
 pub const TYPE_NSEC: u16 = 47;
 pub const TYPE_ANY: u16 = 255;
 pub const CLASS_IN: u16 = 1;
@@ -36,6 +38,9 @@ pub const CLASS_TOP_BIT: u16 = 0x8000;
 
 pub const FLAG_QR: u16 = 0x8000;
 pub const FLAG_AA: u16 = 0x0400;
+pub const FLAG_TC: u16 = 0x0200;
+pub const FLAG_RD: u16 = 0x0100;
+pub const FLAG_RA: u16 = 0x0080;
 const OPCODE_MASK: u16 = 0x7800;
 const RCODE_MASK: u16 = 0x000f;
 
@@ -207,8 +212,18 @@ impl Message {
 
     /// Write the message, compressing names where RFC 6762 §18.14 allows.
     pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
+        self.write(Writer::default())
+    }
+
+    /// Write the message for unicast DNS: names inside rdata are
+    /// compressed only for the types RFC 3597 §4 allows (NS, CNAME, SOA,
+    /// PTR, MX); never an SRV target (RFC 2782).
+    pub fn to_bytes_unicast(&self) -> Result<Vec<u8>, Error> {
+        self.write(Writer { unicast: true, ..Writer::default() })
+    }
+
+    fn write(&self, mut w: Writer) -> Result<Vec<u8>, Error> {
         let count = |n: usize| u16::try_from(n).map_err(|_| Error::TooLarge);
-        let mut w = Writer::default();
         for v in [
             self.id,
             self.flags,
@@ -299,6 +314,8 @@ fn read_record(msg: &[u8], pos: usize) -> Result<(Record, usize), Error> {
 struct Writer {
     out: Vec<u8>,
     suffixes: Vec<(Vec<Vec<u8>>, u16)>,
+    /// Unicast DNS rules for names in rdata ([`Message::to_bytes_unicast`]).
+    unicast: bool,
 }
 
 impl Writer {
@@ -333,8 +350,14 @@ impl Writer {
         self.u16(0);
         self.out.extend_from_slice(&r.rdata.pre);
         if let Some(n) = &r.rdata.name {
-            // NSEC's next domain name is never compressed (RFC 4034 §4.1.1).
-            self.name(n, r.rtype != TYPE_NSEC);
+            // NSEC's next domain name is never compressed (RFC 4034 §4.1.1);
+            // in unicast DNS only the well-known types' names are.
+            let compress = if self.unicast {
+                matches!(r.rtype, TYPE_NS | TYPE_CNAME | TYPE_SOA | TYPE_PTR | TYPE_MX)
+            } else {
+                r.rtype != TYPE_NSEC
+            };
+            self.name(n, compress);
         }
         self.out.extend_from_slice(&r.rdata.post);
         let len = u16::try_from(self.out.len() - len_at - 2).map_err(|_| Error::TooLarge)?;

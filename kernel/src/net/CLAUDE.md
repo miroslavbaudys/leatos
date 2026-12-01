@@ -143,7 +143,11 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
 - `mdns.rs`: mDNS reflector glue inside `LanServices`: joins 224.0.0.251 / ff02::fb (the reports
   from `groups.rs`) and port 5353 on `net::local` per network a `[[mdns.reflect]]` entry involves
   (copies to the group with TTL 255, from the network's address / link-local),
-  `proto_mdns::Reflector`, counters in `/api/status` `mdns` and CLI `status`.
+  `proto_mdns::Reflector`, counters in `/api/status` `mdns` and CLI `status`. Also the
+  discovery proxy (`[[mdns.proxy]]`, `proto_mdns::Proxy`, docs/mdns.md §9): listens on its
+  `from` networks, sends its questions there; `LanServices::dns_query` offers every DNS query
+  (UDP, TCP, tunnel) to it before the resolver, held answers go out from `Mdns::step`;
+  `/api/status` `mdns_proxy`, CLI `mdns dns`.
 
 ## Management: `mgmt.rs` + `mgmt.html`
 
@@ -154,8 +158,8 @@ The web interface on :80.
   code from the page's own encoder; docs/wireguard.md §7), networks (VLANs, zone, DHCP
   per network), routes (table in use + `[[route]]` list), LAN & DHCP, DNS (upstreams, local names:
   `dns.views` + `[[dns.host]]` table), firewall (zones, rules, port forwards, redirects, mDNS
-  reflect rules with warnings and counters), shaping, system, logs. Pending changes with a diff; a
-  config form with import/export.
+  reflect rules and browse-over-DNS rules, each with warnings and counters), shaping, system,
+  logs. Pending changes with a diff; a config form with import/export.
 - **Login:** a screen covering the page (LuCI-style) via `POST /api/login` (Basic `admin` +
   `mgmt_pass=` boot argument, else the config's `mgmt.password_hash` via `crates/auth` PBKDF2,
   cached) returns a session token used as `Authorization: Bearer`, kept in `localStorage`;

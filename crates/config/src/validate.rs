@@ -1186,28 +1186,98 @@ fn mdns(c: &Config, x: &mut Issues) {
                 zone_ok(x, path, t);
             }
         }
-        if e.services.is_empty() {
-            x.add(format!("{p}.services"), "at least one service type, e.g. \"_ipp._tcp\"");
-        }
-        let mut seen = BTreeSet::new();
-        for (i, s) in e.services.iter().enumerate() {
-            let path = format!("{p}.services[{i}]");
-            match proto_mdns::ServiceType::parse(s) {
-                None => x.add(path, "must be a service type like \"_ipp._tcp\" or \"_sleep-proxy._udp\""),
-                Some(t) => {
-                    let t = t.to_string();
-                    if !seen.insert(t.clone()) {
-                        x.add(path, format!("\"{s}\" is listed twice"));
-                    }
-                    if e.enabled {
-                        types.insert(t);
-                    }
+        services(x, p, &e.services, e.enabled, &mut types);
+    }
+    if types.len() > proto_mdns::MAX_SERVICES {
+        x.add("mdns.reflect", format!("at most {} service types in all", proto_mdns::MAX_SERVICES));
+    }
+    mdns_proxy(c, x, &zone_ok);
+}
+
+/// An entry's service types: at least one, each valid and listed once;
+/// those of enabled entries go into `types`.
+fn services(x: &mut Issues, p: &str, list: &[String], enabled: bool, types: &mut BTreeSet<String>) {
+    if list.is_empty() {
+        x.add(format!("{p}.services"), "at least one service type, e.g. \"_ipp._tcp\"");
+    }
+    let mut seen = BTreeSet::new();
+    for (i, s) in list.iter().enumerate() {
+        let path = format!("{p}.services[{i}]");
+        match proto_mdns::ServiceType::parse(s) {
+            None => x.add(path, "must be a service type like \"_ipp._tcp\" or \"_sleep-proxy._udp\""),
+            Some(t) => {
+                let t = t.to_string();
+                if !seen.insert(t.clone()) {
+                    x.add(path, format!("\"{s}\" is listed twice"));
+                }
+                if enabled {
+                    types.insert(t);
                 }
             }
         }
     }
+}
+
+/// `[[mdns.proxy]]` (docs/mdns.md §9): `from` like a reflector's source;
+/// `to` networks or `wireguard`; the domain under a local domain (never
+/// forwarded upstream) and one network's alone.
+fn mdns_proxy(c: &Config, x: &mut Issues, zone_ok: &dyn Fn(&mut Issues, String, &str)) {
+    let r = &c.mdns.proxy;
+    if r.len() > MAX_MDNS_RULES {
+        x.add("mdns.proxy", format!("at most {MAX_MDNS_RULES} entries"));
+    }
+    let paths = entry_paths("mdns.proxy", r.iter().map(|r| r.name.as_str()), 32);
+    check_names(x, &paths, r.iter().map(|r| r.name.as_str()), 32, &[]);
+    let locals = c.local_domains();
+    let mut types = BTreeSet::new();
+    // Domain → the network whose services it holds (enabled entries).
+    let mut owners: Vec<(String, &str)> = Vec::new();
+    for (e, p) in r.iter().zip(&paths) {
+        zone_ok(x, format!("{p}.from"), &e.from);
+        if e.to.is_empty() {
+            x.add(format!("{p}.to"), "at least one network or \"wireguard\"");
+        }
+        let mut seen = BTreeSet::new();
+        for (i, t) in e.to.iter().enumerate() {
+            let path = format!("{p}.to[{i}]");
+            if *t == e.from {
+                x.add(path, "the services are already on that network");
+            } else if !seen.insert(t) {
+                x.add(path, format!("\"{t}\" is listed twice"));
+            } else if c.view_index(t).is_none() {
+                let wg = if c.wireguard.is_some() { " or \"wireguard\"" } else { "" };
+                x.add(path, format!("no network \"{t}\" (a network name{wg})"));
+            }
+        }
+        services(x, p, &e.services, e.enabled, &mut types);
+        let dpath = if e.domain.is_some() { format!("{p}.domain") } else { format!("{p}.from") };
+        let Some(d) = e.domain_in(c) else { continue };
+        if !is_domain(&d) {
+            x.add(dpath, "must be a domain name like \"iot.home.arpa\"");
+            continue;
+        }
+        if let Some(why) = special_use(&d).filter(|_| d != "home.arpa") {
+            x.add(dpath, why);
+            continue;
+        }
+        let local = locals.iter().any(|l| d == *l || d.strip_suffix(l.as_str()).is_some_and(|r| r.ends_with('.')));
+        if !local {
+            x.add(dpath, format!("\"{d}\" must be a local domain or under one ({})", locals.join(", ")));
+            continue;
+        }
+        if e.enabled {
+            match owners.iter().find(|(o, _)| *o == d) {
+                Some((_, net)) if *net != e.from => x.add(
+                    dpath,
+                    format!("\"{d}\" already holds the services of network \"{net}\": set a domain of its own"),
+                ),
+                Some(_) => {}
+                None => owners.push((d, e.from.as_str())),
+            }
+        }
+    }
     if types.len() > proto_mdns::MAX_SERVICES {
-        x.add("mdns.reflect", format!("at most {} service types in all", proto_mdns::MAX_SERVICES));
+        x.add("mdns.proxy", format!("at most {} service types in all", proto_mdns::MAX_SERVICES));
     }
 }
 

@@ -1988,6 +1988,39 @@ if [ -n "$guest" ]; then
           fail "mdns ipv6: not reflected (guest received ${r0:-none} -> ${r1:-none}, lan sent ${s0:-none} -> ${s1:-none}) $($bb cat /tmp/mdns-nc6 /tmp/mdns6-route)"
         fi
       fi
+      # The discovery proxy (docs/mdns.md §9): the rule guest-printers-dns
+      # makes the guest's _ipp._tcp browsable over the router's DNS in
+      # guest.home.arpa from the main LAN. The printer announced above is
+      # in its cache: the browse domain, the instance from the cache, no
+      # answer for _ssh (no rule), and a SRV it has not heard (asked on the
+      # guest VLAN: the host checks that question on the wire). lab_mdns=0
+      # (the rule disabled) fails all but the _ssh check.
+      out=$($bb nslookup -type=ptr lb._dns-sd._udp.home.arpa 192.168.1.1 2>&1)
+      if echo "$out" | $bb grep -q "name = guest.home.arpa"; then
+        pass "mdns proxy: browse domain lb._dns-sd._udp.home.arpa -> guest.home.arpa"
+      else
+        fail "mdns proxy: no browse domain: $(echo "$out" | $bb tr '\n' ' ' | $bb cut -c1-200)"
+      fi
+      out=$($bb nslookup -type=ptr _ipp._tcp.guest.home.arpa 192.168.1.1 2>&1)
+      if echo "$out" | $bb grep -q "name = labprn._ipp._tcp.guest.home.arpa"; then
+        pass "mdns proxy: _ipp._tcp.guest.home.arpa -> labprn._ipp._tcp.guest.home.arpa (from the cache)"
+      else
+        fail "mdns proxy: printer not browsable: $(echo "$out" | $bb tr '\n' ' ' | $bb cut -c1-200)"
+      fi
+      out=$($bb nslookup -type=ptr _ssh._tcp.guest.home.arpa 192.168.1.1 2>&1)
+      if echo "$out" | $bb grep -q "labprn"; then
+        fail "mdns proxy: _ssh (no rule) answered: $(echo "$out" | $bb tr '\n' ' ' | $bb cut -c1-200)"
+      else
+        pass "mdns proxy: _ssh._tcp.guest.home.arpa (no rule) not answered"
+      fi
+      $bb nslookup -type=srv labprn._ipp._tcp.guest.home.arpa 192.168.1.1 >/tmp/mdns-srv 2>&1
+      pq=$($bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb grep -o '"mdns_proxy":{[^}]*}')
+      if echo "$pq" | $bb grep -q '"mdns_queries":[1-9]'; then
+        pass "mdns proxy: SRV not cached, asked on the network ($pq)"
+        echo "LAB MDNS PROXY ASKED"
+      else
+        fail "mdns proxy: SRV not asked (${pq:-no mdns_proxy in /api/status}) $($bb tr '\n' ' ' </tmp/mdns-srv | $bb cut -c1-200)"
+      fi
     fi
     # A new policy also ends tracked connections (Forwarder::recheck): a
     # ping from the guest to the ISP runs (one ICMP id, one tracked

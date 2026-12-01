@@ -1049,6 +1049,51 @@ pub fn mdns_rules() -> Vec<proto_mdns::Rule> {
         .collect()
 }
 
+/// The enabled `[[mdns.proxy]]` entries for `proto_mdns::Proxy`
+/// (docs/mdns.md §9): `from` as an index into [`networks`], `to` as DNS
+/// view bits (network `k` = bit `k`, the tunnel = bit
+/// [`schema::WG_VIEW`], as `proto_dns::zone::View`).
+pub fn mdns_proxy_rules() -> Vec<proto_mdns::ProxyRule> {
+    let c = get();
+    let idx = |name: &str| c.networks.iter().position(|n| n.name == name);
+    c.mdns
+        .proxy
+        .iter()
+        .filter(|r| r.enabled)
+        .filter_map(|r| {
+            let to = r.to.iter().filter_map(|t| c.view_index(t)).fold(0u32, |m, k| m | 1 << k);
+            Some(proto_mdns::ProxyRule {
+                from: idx(&r.from)?,
+                to,
+                services: r.services.iter().filter_map(|s| proto_mdns::ServiceType::parse(s)).collect(),
+                domain: proto_mdns::wire::Name::from_dotted(&r.domain_in(&c)?).ok()?,
+            })
+        })
+        .collect()
+}
+
+/// Where clients look for browse domains (RFC 6763 §11): the local
+/// domains, and the `in-addr.arpa` name of each network's (and the
+/// tunnel's) subnet address.
+pub fn mdns_browse_parents() -> Vec<proto_mdns::wire::Name> {
+    let c = get();
+    let subnet = |a: Ipv4Addr, prefix: u8| {
+        let mask = if prefix == 0 { 0 } else { u32::MAX << (32 - u32::from(prefix.min(32))) };
+        let o = Ipv4Addr::from(u32::from(a) & mask).octets();
+        alloc::format!("{}.{}.{}.{}.in-addr.arpa", o[3], o[2], o[1], o[0])
+    };
+    let reverse = c
+        .networks
+        .iter()
+        .map(|n| subnet(n.ipv4.addr, n.ipv4.prefix))
+        .chain(c.wireguard.iter().map(|w| subnet(w.address.addr, w.address.prefix)));
+    c.local_domains()
+        .into_iter()
+        .chain(reverse)
+        .filter_map(|d| proto_mdns::wire::Name::from_dotted(&d).ok())
+        .collect()
+}
+
 /// Names of the enabled port forwards, in the order of the forwarder's
 /// `forward_hits` (status page).
 pub fn forward_names() -> Vec<String> {

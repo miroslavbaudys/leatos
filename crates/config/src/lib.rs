@@ -637,11 +637,44 @@ pub enum RouteVia<'a> {
 pub struct Mdns {
     #[serde(rename = "reflect", skip_serializing_if = "Vec::is_empty")]
     pub reflect: Vec<MdnsReflect>,
+    #[serde(rename = "proxy", skip_serializing_if = "Vec::is_empty")]
+    pub proxy: Vec<MdnsProxy>,
 }
 
 impl Mdns {
     pub fn is_empty(&self) -> bool {
-        self.reflect.is_empty()
+        self.reflect.is_empty() && self.proxy.is_empty()
+    }
+}
+
+/// Makes the services of one network browsable over the router's unicast
+/// DNS (DNS-SD in `domain`, docs/mdns.md §9) by the networks in `to` and
+/// WireGuard's peers (`"wireguard"`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MdnsProxy {
+    pub name: String,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub enabled: bool,
+    /// The network the services are on.
+    pub from: String,
+    /// Who may browse them: network names, `"wireguard"`.
+    pub to: Vec<String>,
+    /// DNS-SD service types: `_ipp._tcp`, `_airplay._tcp`, …
+    pub services: Vec<String>,
+    /// The domain `.local` becomes; default the `from` network's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+}
+
+impl MdnsProxy {
+    /// The domain its services are browsed in (lowercase, no final dot).
+    pub fn domain_in(&self, c: &Config) -> Option<String> {
+        let d = match &self.domain {
+            Some(d) => d.as_str(),
+            None => c.network(&self.from)?.domain(&c.dns),
+        };
+        Some(d.trim_end_matches('.').to_ascii_lowercase())
     }
 }
 

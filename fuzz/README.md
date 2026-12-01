@@ -31,7 +31,7 @@ reveals a bug gets a host regression test in its crate before the fix.
 | `http` | `crates/proto-http` parser | LAN, before authentication | body ≤ limits and Content-Length; whole and split feeds agree |
 | `dhcp` | `crates/proto-dhcp` server, packet, persist | LAN | no shared addresses; pool bounds; persist round trip; emit/parse |
 | `dhcp_client` | `crates/proto-dhcp` `v4::client` (the WAN's client, `net::wan4`) | WAN (the ISP's server, anyone on the segment) | requests from our MAC, from 0.0.0.0 to broadcast unless renewing; a held lease is a host address with a contiguous mask; `Lost` only after `Bound`; deadline never past |
-| `mdns` | `crates/proto-mdns` wire + reflector | LAN multicast | rebuild = parse; reflects only along rules, never back |
+| `mdns` | `crates/proto-mdns` wire + reflector + discovery proxy | LAN multicast, DNS queries | rebuild = parse; reflects only along rules, never back; proxy answers parse, fit, only for its views |
 | `qdisc` | `crates/qdisc` CAKE / FQ-CoDel / CoDel + shaper, ACK filter on and off | every forwarded packet | backlog limits; packet conservation; no duplicates; drains |
 | `ack_filter` | `crates/qdisc` ACK filter decision on arbitrary bytes | pure TCP ACKs from the LAN | no panic; never supersedes itself; never mutual |
 | `boot_image` | `crates/boot-image` ELF / Multiboot2, the framebuffer tag | uploaded kernels (authenticated) | plan inside the allowed range; flatten fits; a parsed framebuffer tag rebuilt by `build_info` parses back the same |

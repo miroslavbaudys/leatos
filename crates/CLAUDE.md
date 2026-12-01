@@ -149,7 +149,11 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
 - `proto-sntp`: SNTP client: packet checks, burst + backoff state machine.
 - `proto-mdns`: mDNS across networks: whole-message parse/rebuild with raw labels and compression,
   filtered `Reflector` with rules from → to per service type, hosts learned from SRV, link-local
-  addresses removed, QU cleared, echo/rate/source checks; docs/mdns.md.
+  addresses removed, QU cleared, echo/rate/source checks; docs/mdns.md. `Proxy`: discovery proxy
+  (RFC 8766 subset, docs/mdns.md §9): DNS-SD over unicast DNS in a rule's domain for DNS view
+  bits, from an mDNS cache (TTL, cache flush, goodbyes, bounded), questions on a miss with the
+  client held ≤ 1 s, background re-asks ≤ every 10 s with POOF, answers TTL ≤ 10 s, browse
+  domains `b`/`db`/`lb._dns-sd._udp`; `Message::to_bytes_unicast` (no SRV target compression).
 - `proto-tcp`: the router's own TCP (docs/own-tcp.md; the kernel has no host stack): `Socket`
   with smoltcp's API shape (listen / connect, one socket per connection, no backlog), `Tcp` = the
   sockets of one link (demultiplexing, RST for segments nobody takes, `next_deadline`), `wire`
@@ -209,7 +213,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   - Sections: `[[network]]`, `[[zone]]`, `[[firewall.rule]]`, `[[firewall.forward]]`,
     `[[firewall.redirect]]`, `[firewall.timeouts]` (seconds, `Timeouts::seconds`),
     `[[mdns.reflect]]` (from/to networks, service types; zone service
-    `mdns`).
+    `mdns`), `[[mdns.proxy]]` (from, to = networks or `wireguard`, services, optional
+    `domain`: local, one network's; `MdnsProxy::domain_in`).
   - `dhcp.range` at most 4096 addresses (`MAX_DHCP_POOL`).
   - `[[route]]`: static routes via a router on a network or the WAN subnet (DHCP option 121); IPv6
     routes via a host in a network's ULA /64. `Route::v4/v6`, `Config::route_via`,

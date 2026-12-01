@@ -426,6 +426,14 @@
       <p class="hint">A network takes part only through a rule here, and its zone must accept everything or allow <b>mdns</b> (Zones above). Finding a device is not reaching it: clients still need the zones or a rule to open connections to it.</p>
       <div class="tw"><table id="mdnsstats"></table></div>
     </form>
+    <form class="card cfg" autocomplete="off" id="mdnsproxyform"><h3>Browse over DNS</h3>
+      <div class="tw"><table id="mdnsproxy"></table></div>
+      <div class="row"><button type="button" id="addmdnsproxy" class="plain">Add browse rule</button>
+        <span class="hint">Makes services on one network browsable through the router's DNS, for clients that never see that network's mDNS: WireGuard's peers, or networks you would rather keep quiet. The router listens on the "from" network and answers DNS-SD questions in the domain (<i>_ipp._tcp.iot.home.arpa</i>) with what the devices say there; Macs, iPhones and iPads find the domain by themselves. Applied at once.</span></div>
+      <div id="mdnsproxywarn"></div>
+      <p class="hint">Domain empty = the "from" network's. It must be a local domain (or under one) and hold one network's services; host names from DHCP in it keep working. Answers last 10 seconds, so a device that goes away disappears soon. As above, finding a device is not reaching it.</p>
+      <div class="tw"><table id="mdnsproxystats"></table></div>
+    </form>
     <form class="card cfg" autocomplete="off"><h3>Connection timeouts</h3>
       <div class="form">
         <label>TCP SYN sent, s<input data-path="firewall.timeouts.tcp_syn_sent" data-opt type="number" min="5" max="604800" placeholder="240"></label>
@@ -1121,6 +1129,7 @@ async function refresh() {
   renderWgStatus();
   renderHostHits();
   renderMdnsStats();
+  renderMdnsProxyStats();
 }
 
 // ================= Clients =================
@@ -1392,6 +1401,7 @@ function fillForm(c) {
   renderMdns(c.mdns?.reflect ?? []);
   renderHosts(c.dns?.host ?? []);
   renderWg(c.wireguard);
+  renderMdnsProxy(c.mdns?.proxy ?? []); // after renderWg: offers "wireguard" when it is on
   $("dnsdom").textContent = c.dns?.domain ?? "home.arpa";
 }
 function readForm() {
@@ -1412,8 +1422,11 @@ function readForm() {
   if (!Object.keys(c.firewall).length) delete c.firewall;
   const routes = readRoutes();
   if (routes.length) c.route = routes; else delete c.route;
-  const md = readMdns();
-  if (md.length) c.mdns = { ...(c.mdns ?? {}), reflect: md }; else delete c.mdns;
+  const md = readMdns(), mp = readMdnsProxy();
+  c.mdns = { ...(c.mdns ?? {}) };
+  if (md.length) c.mdns.reflect = md; else delete c.mdns.reflect;
+  if (mp.length) c.mdns.proxy = mp; else delete c.mdns.proxy;
+  if (!Object.keys(c.mdns).length) delete c.mdns;
   const wg = readWg();
   if (wg) c.wireguard = wg; else delete c.wireguard;
   const hs = readHosts();
@@ -1631,7 +1644,7 @@ $("addnet").onclick = () => {
 };
 $("nets").addEventListener("input", netPaths);
 $("nets").addEventListener("change", (ev) => {
-  if (ev.target.dataset.key === "name") renderMdns(readMdns());
+  if (ev.target.dataset.key === "name") { renderMdns(readMdns()); renderMdnsProxy(readMdnsProxy()); }
   if (ev.target.dataset.key === "ports") refreshPortMenus();
 });
 
@@ -1679,6 +1692,7 @@ function rezone() {
   renderRules(readRules());
   renderRedirs(readRedirs());
   renderMdns(readMdns());
+  renderMdnsProxy(readMdnsProxy());
   updatePending();
 }
 $("addzone").onclick = () => {
@@ -1923,6 +1937,21 @@ const MDNS_PRESETS = [
   ["File shares", ["_smb._tcp", "_afpovertcp._tcp"]],
 ];
 let mdnsOrig = [];
+// A rule's service types: the text field and a menu of common devices.
+function serviceInput(services) {
+  const svc = el("input", { value: (services ?? []).join(", "), placeholder: "_ipp._tcp, _airplay._tcp", size: 30, dataset: { key: "services" } });
+  const preset = el("select", { title: "Add the service types of a common device" },
+    [el("option", { value: "", textContent: "Add…" }), ...MDNS_PRESETS.map(([n]) => el("option", { value: n, textContent: n }))]);
+  preset.onchange = () => {
+    const p = MDNS_PRESETS.find(([n]) => n === preset.value);
+    preset.value = "";
+    if (!p) return;
+    const have = svc.value.split(",").map((x) => x.trim()).filter((x) => x);
+    svc.value = [...have, ...p[1].filter((x) => !have.includes(x))].join(", ");
+    updatePending();
+  };
+  return [svc, preset];
+}
 // The networks of the working copy (the LAN page's first, then the others).
 function netNames() {
   const rest = readNets() ?? (cfgOrig?.network ?? []).slice(1);
@@ -1943,17 +1972,7 @@ function renderMdns(list) {
     for (const g of (r.to ?? []).filter((n) => !nets.includes(n))) {
       to.append(el("label", { className: "check", style: "display:inline-flex;margin:0 8px 0 0" }, [el("input", { type: "checkbox", value: g, checked: true }), g + " (gone)"]));
     }
-    const svc = el("input", { value: (r.services ?? []).join(", "), placeholder: "_ipp._tcp, _airplay._tcp", size: 30, dataset: { key: "services" } });
-    const preset = el("select", { title: "Add the service types of a common device" },
-      [el("option", { value: "", textContent: "Add…" }), ...MDNS_PRESETS.map(([n]) => el("option", { value: n, textContent: n }))]);
-    preset.onchange = () => {
-      const p = MDNS_PRESETS.find(([n]) => n === preset.value);
-      preset.value = "";
-      if (!p) return;
-      const have = svc.value.split(",").map((x) => x.trim()).filter((x) => x);
-      svc.value = [...have, ...p[1].filter((x) => !have.includes(x))].join(", ");
-      updatePending();
-    };
+    const [svc, preset] = serviceInput(r.services);
     tr.append(el("td", {}, [el("input", { type: "checkbox", checked: r.enabled !== false, dataset: { key: "enabled" } })]),
       el("td", {}, [el("input", { value: r.name ?? "", placeholder: "iot-to-lan", size: 12, dataset: { key: "name" } })]),
       el("td", {}, [from]), to, el("td", {}, [svc, " ", preset]),
@@ -2022,6 +2041,115 @@ $("addmdns").onclick = () => {
   updatePending();
 };
 $("mdns").addEventListener("input", mdnsPaths);
+
+// ---- Browse over DNS (docs/mdns.md §9): [[mdns.proxy]], by name. "to"
+// lists networks and, with WireGuard on, "wireguard" (its peers).
+let mdnsProxyOrig = [];
+const checkbox = (v, on, label) => el("label", { className: "check", style: "display:inline-flex;margin:0 8px 0 0" }, [el("input", { type: "checkbox", value: v, checked: on }), label]);
+// The domain a rule's services are browsed in, if its domain is empty.
+function netDomain(c, net) {
+  return ((c.network ?? []).find((x) => x.name === net)?.domain || c.dns?.domain || "home.arpa").toLowerCase();
+}
+function renderMdnsProxy(list) {
+  mdnsProxyOrig = list.map((r) => structuredClone(r));
+  const nets = netNames();
+  const views = [...nets, ...($("wgon").checked ? ["wireguard"] : [])];
+  const c = cfgOrig ? { ...cfgOrig, network: [cfgOrig.network[0], ...(readNets() ?? cfgOrig.network.slice(1))] } : {};
+  const t = $("mdnsproxy");
+  t.replaceChildren(el("tr", {}, ["On", "Name", "Services on", "Browsable from", "Service types", "Domain", ""].map((h) => el("th", { textContent: h, style: "white-space:nowrap" }))));
+  list.forEach((r, i) => {
+    const tr = el("tr", { dataset: { orig: String(i) } });
+    const from = el("select", { dataset: { key: "from" } }, nets.map((x) => el("option", { value: x, textContent: x })));
+    if (r.from && !nets.includes(r.from)) from.append(el("option", { value: r.from, textContent: r.from + " (gone)" }));
+    from.value = r.from ?? nets[0];
+    const to = el("td", { dataset: { key: "to" } }, views.map((x) => checkbox(x, (r.to ?? []).includes(x), x === "wireguard" ? "WireGuard peers" : x)));
+    for (const g of (r.to ?? []).filter((x) => !views.includes(x))) to.append(checkbox(g, true, g + (g === "wireguard" ? " (WireGuard off)" : " (gone)")));
+    const [svc, preset] = serviceInput(r.services);
+    const dom = el("input", { value: r.domain ?? "", size: 16, dataset: { key: "domain" } });
+    const ph = () => { dom.placeholder = netDomain(c, from.value); };
+    from.addEventListener("change", ph);
+    ph();
+    tr.append(el("td", {}, [el("input", { type: "checkbox", checked: r.enabled !== false, dataset: { key: "enabled" } })]),
+      el("td", {}, [el("input", { value: r.name ?? "", placeholder: "iot-dns", size: 12, dataset: { key: "name" } })]),
+      el("td", {}, [from]), to, el("td", {}, [svc, " ", preset]), el("td", {}, [dom]),
+      el("td", {}, [el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => { tr.remove(); updatePending(); } })]));
+    t.append(tr);
+  });
+  mdnsProxyPaths();
+  renderMdnsProxyStats();
+}
+function mdnsProxyPaths() {
+  for (const tr of [...$("mdnsproxy").rows].slice(1)) {
+    const name = tr.querySelector('[data-key="name"]').value.trim();
+    for (const e of tr.querySelectorAll("[data-key]")) e.dataset.path = `mdns.proxy.${name}.${e.dataset.key}`;
+  }
+}
+function readMdnsProxy() {
+  if (!$("mdnsproxy").rows.length) return cfgOrig?.mdns?.proxy ?? [];
+  return [...$("mdnsproxy").rows].slice(1).map((tr) => {
+    const o = structuredClone(mdnsProxyOrig[Number(tr.dataset.orig)] ?? {});
+    const v = (k) => tr.querySelector(`[data-key="${k}"]`);
+    o.name = v("name").value.trim();
+    if (v("enabled").checked) delete o.enabled; else o.enabled = false;
+    o.from = v("from").value;
+    o.to = [...v("to").querySelectorAll("input:checked")].map((b) => b.value);
+    o.services = v("services").value.split(",").map((x) => x.trim()).filter((x) => x);
+    const d = v("domain").value.trim();
+    if (d) o.domain = d; else delete o.domain;
+    return o;
+  });
+}
+// Before saving: what the router refuses (the "from" zone without mdns,
+// one domain for two networks) and what would not work (clients that
+// cannot open connections to the devices found).
+function renderMdnsProxyWarn(c) {
+  const defs = c.zone ?? [];
+  const zone = (zn) => defs.find((z) => z.name === zn) ?? (zn === "lan" ? { name: "lan", input: "accept", forward_to: ["wan"] } : null);
+  const zoneOf = (net) => net === "wireguard" ? (c.wireguard?.zone ?? "lan") : (c.network ?? []).find((x) => x.name === net)?.zone ?? "lan";
+  const takesMdns = (zn) => { const z = zone(zn); return !z || (z.input ?? "accept") === "accept" || (z.allow ?? []).includes("mdns"); };
+  const opens = (a, b) => a === b || (zone(a)?.forward_to ?? ["wan"]).includes(b)
+    || (c.firewall?.rule ?? []).some((r) => r.enabled !== false && r.action === "accept" && (r.from === a || r.from === "any") && (r.to === b || r.to === "any"));
+  const out = [], owners = {}, blocked = new Map(); // "who\0from" -> [rule names, zone a, zone b]
+  for (const r of c.mdns?.proxy ?? []) {
+    if (r.enabled === false || !r.name) continue;
+    if (r.from && !takesMdns(zoneOf(r.from))) out.push(`${r.name}: network ${r.from} is in zone ${zoneOf(r.from)}, which must allow mdns (the router refuses the save).`);
+    const d = (r.domain || netDomain(c, r.from)).toLowerCase().replace(/\.$/, "");
+    if (owners[d] && owners[d] !== r.from) out.push(`${r.name}: domain ${d} already holds the services of ${owners[d]}: give this rule a domain of its own (the router refuses the save).`);
+    owners[d] ??= r.from;
+    if ((r.to ?? []).includes("wireguard") && !c.wireguard) out.push(`${r.name}: WireGuard is off, so its peers cannot browse (the router refuses the save).`);
+    for (const t of r.to ?? []) {
+      const a = zoneOf(t), b = zoneOf(r.from);
+      if (opens(a, b)) continue;
+      const k = `${t}\0${r.from}`;
+      if (!blocked.has(k)) blocked.set(k, [[], a, b]);
+      blocked.get(k)[0].push(r.name);
+    }
+  }
+  // One line per client network and source, naming every rule involved.
+  for (const [k, [names, a, b]] of blocked) {
+    const [t, from] = k.split("\0");
+    const who = t === "wireguard" ? "WireGuard peers" : t;
+    out.push(`${names.join(", ")}: ${who} can browse ${from}, but zone ${a} may not open connections to zone ${b}: add it to "May open connections to" or add an accept rule.`);
+  }
+  $("mdnsproxywarn").replaceChildren(...out.map((m) => el("p", { className: "hint warn", textContent: m })));
+}
+function renderMdnsProxyStats() {
+  const p = st?.mdns_proxy;
+  $("mdnsproxystats").replaceChildren(...(!p ? [] : [
+    el("tr", {}, ["Questions", "Answered", "No data", "Waited", "Asked on the network", "Records", "Dropped (gone)"].map((h) => el("th", { textContent: h, className: "num" }))),
+    el("tr", {}, ["queries", "answered", "no_data", "held", "mdns_queries", "records", "purged"].map((k) => el("td", { className: "num", textContent: n(p[k] ?? 0) }))),
+  ]));
+}
+$("addmdnsproxy").onclick = () => {
+  const ms = readMdnsProxy(), nets = netNames();
+  const from = nets.find((x) => x !== nets[0]) ?? nets[0];
+  const to = [nets[0], ...($("wgon").checked ? ["wireguard"] : [])].filter((x) => x !== from);
+  ms.push({ name: ms.some((m) => m.name === "printers-dns") ? "" : "printers-dns", from, to, services: ["_ipp._tcp", "_ipps._tcp"] });
+  renderMdnsProxy(ms);
+  [...$("mdnsproxy").rows].at(-1).querySelector('[data-key="name"]').focus();
+  updatePending();
+};
+$("mdnsproxy").addEventListener("input", mdnsProxyPaths);
 
 // ---- Local DNS names (docs/dns-views.md): [[dns.host]], by index (as the
 // router's validation names them: dns.host[2].name).
@@ -2115,7 +2243,7 @@ function renderMatrix(c) {
 
 // path → shown value; arrays of plain values stay one entry, entries with
 // a name are named by it (as in the router's validation messages).
-const KEYED = ["network", "zone", "route", "firewall.rule", "firewall.forward", "firewall.redirect", "mdns.reflect"];
+const KEYED = ["network", "zone", "route", "firewall.rule", "firewall.forward", "firewall.redirect", "mdns.reflect", "mdns.proxy"];
 // Keyed lists whose order matters (first match wins): the order is one more entry.
 const ORDERED = ["firewall.rule"];
 function flatten(o, pre = "", out = {}, named = false) {
@@ -2140,7 +2268,7 @@ function changes() {
 }
 function updatePending() {
   const ch = changes();
-  if (cfgOrig) { const c = readForm(); renderMatrix(c); renderMdnsWarn(c); renderHostWarn(c); }
+  if (cfgOrig) { const c = readForm(); renderMatrix(c); renderMdnsWarn(c); renderMdnsProxyWarn(c); renderHostWarn(c); }
   $("pending").hidden = !ch.length && !$("pmsg").textContent;
   $("pcount").textContent = ch.length ? `${ch.length} unsaved change${ch.length > 1 ? "s" : ""}` : "";
   const blocked = !st?.store ? "no store: changes cannot be saved" : st?.trial ? "confirm or revert the trial first"
@@ -2593,7 +2721,7 @@ function renderWg(w) {
 }
 $("wgon").addEventListener("change", () => {
   if ($("wgon").checked && !$("wgaddr").value) { $("wgport").value = 51820; $("wgaddr").value = "10.99.0.1/24"; }
-  wgVisibility(); updatePending();
+  wgVisibility(); renderMdnsProxy(readMdnsProxy()); updatePending();
 });
 function wgPeerRow(p, i) {
   const tr = el("tr", { dataset: { orig: String(i) } });

@@ -1757,6 +1757,14 @@ fn status_json(
         );
     }
     s.push(']');
+    // The discovery proxy (docs/mdns.md §9), while an entry is on.
+    if let Some(p) = services.and_then(LanServices::mdns_proxy_status) {
+        let _ = write!(
+            s,
+            ",\"mdns_proxy\":{{\"queries\":{},\"answered\":{},\"no_data\":{},\"held\":{},\"mdns_queries\":{},\"purged\":{},\"truncated\":{},\"records\":{}}}",
+            p.queries, p.answered, p.no_data, p.held, p.mdns_queries, p.purged, p.truncated, p.records
+        );
+    }
     // DNS upstreams: where from, and the DNS-over-TLS connections.
     if let Some(svc) = services {
         let ups: Vec<String> = svc.upstreams().iter().map(|a| json_str(&format!("{a}"))).collect();

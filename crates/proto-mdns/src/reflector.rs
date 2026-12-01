@@ -73,7 +73,7 @@ impl ServiceType {
     }
 
     /// Whether `name` is this type or below it, in `.local`.
-    fn covers(&self, name: &crate::wire::Name) -> bool {
+    pub(crate) fn covers(&self, name: &crate::wire::Name) -> bool {
         name.ends_with_ignore_case(&[&self.service, &self.proto, b"local"])
     }
 }
@@ -103,7 +103,7 @@ impl Net {
         Net { addr, prefix_len, addrs6: [None; 3] }
     }
 
-    fn contains(&self, a: IpAddr) -> bool {
+    pub(crate) fn contains(&self, a: IpAddr) -> bool {
         match a {
             IpAddr::V4(a) => {
                 let mask = u32::MAX.checked_shl(32 - u32::from(self.prefix_len.min(32))).unwrap_or(0);
@@ -117,7 +117,7 @@ impl Net {
         }
     }
 
-    fn is_mine(&self, a: IpAddr) -> bool {
+    pub(crate) fn is_mine(&self, a: IpAddr) -> bool {
         match a {
             IpAddr::V4(a) => a == self.addr,
             IpAddr::V6(a) => self.addrs6.contains(&Some(a)),

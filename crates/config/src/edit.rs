@@ -4,7 +4,7 @@
 //! List entries with a name are addressed by it: the config is edited as
 //! a table in which `[[network]]`, `[[zone]]`, `[[firewall.rule]]` and
 //! `[[firewall.forward]]`, `[[firewall.redirect]]`, `[[route]]`, `[[mdns.reflect]]`,
-//! `[[wireguard.peer]]` are keyed by `name` (`network.guest.vlan = 20`,
+//! `[[mdns.proxy]]`, `[[wireguard.peer]]` are keyed by `name` (`network.guest.vlan = 20`,
 //! `firewall.rule.ssh = { from = "wan", to = "router", … }`). The order
 //! of existing entries is kept; new ones go last. `lan.…` means the first
 //! network, `lan.domain` is `dns.domain`.
@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use toml::{Table, Value};
 
 /// Lists keyed by `name`, as paths.
-const KEYED: [&[&str]; 8] = [
+const KEYED: [&[&str]; 9] = [
     &["network"],
     &["route"],
     &["zone"],
@@ -24,6 +24,7 @@ const KEYED: [&[&str]; 8] = [
     &["firewall", "forward"],
     &["firewall", "redirect"],
     &["mdns", "reflect"],
+    &["mdns", "proxy"],
     &["wireguard", "peer"],
 ];
 
@@ -73,6 +74,7 @@ fn from_table(mut t: Table, order: &Config) -> Result<Config, Error> {
             ["route"] => order.routes.iter().map(|r| r.name.clone()).collect(),
             ["firewall", "rule"] => order.firewall.rules.iter().map(|r| r.name.clone()).collect(),
             ["mdns", "reflect"] => order.mdns.reflect.iter().map(|r| r.name.clone()).collect(),
+            ["mdns", "proxy"] => order.mdns.proxy.iter().map(|r| r.name.clone()).collect(),
             ["firewall", "redirect"] => order.firewall.redirects.iter().map(|r| r.name.clone()).collect(),
             ["wireguard", "peer"] => order
                 .wireguard
@@ -318,6 +320,7 @@ fn optional_known(path: &str) -> bool {
             | "wireguard.peer.*.allowed_ips"
             | "wireguard.peer.*.endpoint"
             | "wireguard.peer.*.keepalive"
+            | "mdns.proxy.*.domain"
     )
 }
 

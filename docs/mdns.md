@@ -9,6 +9,9 @@ Open: a browse test with real mDNS software, the apu4 (§8).
 Since 2026-11-26 (docs/local-stack.md steps 3–4) the transport is the
 router's own: port 5353 on `net::local`, the IGMP / MLD reports from
 `net::groups`; smoltcp has no part in mDNS any more (§4).
+Since 2026-12-01 a discovery proxy (§9, `[[mdns.proxy]]`) answers DNS-SD
+over the router's unicast DNS from an mDNS cache, done in QEMU
+(`LAB_MDNS=1`); open: the apu4 and a real Apple client.
 
 mDNS (RFC 6762) and DNS-SD (RFC 6763) are link-local: queries and
 announcements go to `224.0.0.251:5353` (IPv6 `ff02::fb`) with TTL 255, and
@@ -56,6 +59,15 @@ The starting point; §3–§5 describe what changed (smoltcp `multicast`,
 
 Build the reflector; keep the crate's interface so a cache can be added
 behind it without changing the kernel side.
+
+Decided 2026-12-01 from the apu4's counters (one rule, `_hap._tcp` iot →
+lan, 48.9 h): the reflector put 420 queries on IoT (8.6 an hour, under a
+tenth of IoT's own 104 mDNS messages an hour) and 610 copies on the LAN
+(12.5 an hour beside its own 2,660); no legacy unicast (`foreign` 0). A
+caching proxy on the multicast side would save almost nothing there, so it
+is not built. What is built instead is a cache behind unicast DNS (§9):
+the one thing the reflector cannot do, discovery for clients that see no
+multicast from the network at all (WireGuard's peers).
 
 ## 3. `crates/proto-mdns` (sans-IO, `no_std`, `forbid(unsafe_code)`)
 - `wire::Message`: a whole message parsed into owned parts (names as raw
@@ -200,7 +212,8 @@ services = ["_airplay._tcp", "_raop._tcp", "_googlecast._tcp", "_ipp._tcp"]
   and the router's IGMP reports for 224.0.0.251 on both networks.
   Negative control `LAB_MDNS_RULES=0` (the rule disabled: all three
   fail). Combines with `LAB_GUEST_LIVE=1` (added live) and
-  `LEATOS_ARCH=x86_64`.
+  `LEATOS_ARCH=x86_64`. The discovery proxy's checks (§9) run in the same
+  mode.
 - Open: a browse test with real mDNS software (`avahi-publish` on one
   network, `avahi-browse` on the other, in **separate network
   namespaces**: a host on both links finds the service directly and
@@ -214,4 +227,89 @@ services = ["_airplay._tcp", "_raop._tcp", "_googlecast._tcp", "_ipp._tcp"]
 4. ✅ Web page section (reflect entries, warnings, counters). Open: a
    browse test with avahi (§7).
 5. On the apu4 with a real IoT VLAN.
-6. Later: caching proxy, legacy unicast (IPv6 `ff02::fb` done with M7 step 5b).
+6. Later: legacy unicast (IPv6 `ff02::fb` done with M7 step 5b). A caching proxy on
+   the multicast side: not built (§2, the apu4's counters).
+7. ✅ Discovery proxy over unicast DNS (§9), in QEMU. Open: the apu4, a real client
+   (`dns-sd -B _hap._tcp iot.home.arpa` on a Mac through WireGuard). Web page done
+   (Firewall, "Browse over DNS"), checked in Safari against QEMU.
+
+## 9. Discovery proxy: DNS-SD over unicast DNS (RFC 8766 subset)
+For clients that see no multicast from the services' network: WireGuard's
+peers above all, but also any network a reflect rule would make noisy.
+The router answers DNS-SD questions on its DNS port (UDP and TCP, every
+network's socket and the tunnel's) from what mDNS says on another network.
+
+```toml
+[[mdns.proxy]]
+name = "homekit-dns"
+from = "iot"
+to = ["lan", "wireguard"]      # networks, and "wireguard" for the peers
+services = ["_hap._tcp", "_ipp._tcp"]
+# domain = "iot.home.arpa"     # default: the from network's domain
+```
+
+- **Names**: `.local` becomes the domain: `_hap._tcp.iot.home.arpa` PTR is
+  `_hap._tcp.local` PTR on `iot`, the answer's `Lamp._hap._tcp.local` is
+  `Lamp._hap._tcp.iot.home.arpa`, its SRV target `lamp.iot.home.arpa`. Only
+  names under the entry's service types and hosts learned from their SRV
+  records are the proxy's; every other name goes to the resolver as before
+  (the zone's DHCP names in the same domain keep working). The domain must
+  be local (a network's or `dns.domain`, or under one: never forwarded
+  upstream) and hold one network's services.
+- **Browse domains** (RFC 6763 §11): `b`, `db` and `lb._dns-sd._udp.` under
+  every local domain and under the `in-addr.arpa` name of each subnet
+  (`lb._dns-sd._udp.0.1.168.192.in-addr.arpa`) list the domains the asking
+  network may browse; macOS and iOS ask these by themselves and add the
+  domain to what apps browse. `_services._dns-sd._udp.<domain>` lists the
+  entry's types that have instances.
+- **Cache** (`crates/proto-mdns` `Proxy`): every response heard on `from`
+  (announcements, answers to anyone) is kept per record for its TTL, with
+  the cache-flush bit (other records of the set older than 1 s go in 1 s)
+  and goodbyes (TTL 0: gone in 1 s); at most 512 records, 128 hosts;
+  link-local addresses never.
+- **Asking**: nothing cached → the question goes out on `from` (from the
+  router's address there, no known answers) and the client waits until the
+  answers settle (150 ms after the first) or 1 s, then gets what came, or
+  no data with a SOA. Cached → answered at once, and asked again in the
+  background at most every 10 s per question while clients ask.
+- **Freshness**: every answer has TTL ≤ 10 s (RFC 8766 §5.5.1), so clients
+  ask again; a record that two background questions in a row got no answer
+  for is dropped (RFC 6762 §10.5): a device unplugged without a goodbye
+  disappears within about 20 s of browsing instead of its 75-minute TTL.
+- **Answers**: PTR answers carry the instances' SRV and TXT and the
+  targets' addresses; SRV targets are written uncompressed (RFC 2782); EDNS
+  sizes as the resolver (512 without, ≤ 1472 over UDP, TC when larger, whole
+  over TCP).
+- **Views**: `to` names DNS views (docs/dns-views.md), not zones: a query
+  from a network or the tunnel not named is the resolver's (NXDOMAIN for
+  these names, as before).
+- **Kernel**: `net/mdns.rs` owns the proxy beside the reflector: it listens
+  on `from` like on a reflector's network (the zone must allow `mdns`),
+  feeds what it hears to both, sends the proxy's questions, and
+  `LanServices::dns_query` offers every DNS query to the proxy before the
+  resolver; held answers go out from `step` (its deadline in
+  `next_deadline`). Counters: `/api/status` `mdns_proxy` (queries,
+  answered, no_data, held, mdns_queries, purged, truncated, records), the
+  CLI `status` line `mdns dns`.
+- **Web page** (Firewall, "Browse over DNS", below the reflect rules): a
+  row per entry (on, name, "Services on" = `from`, "Browsable from" =
+  networks and "WireGuard peers" while WireGuard is on, service types with
+  the reflector's presets, domain with the `from` network's as its
+  placeholder), the counters from `/api/status` `mdns_proxy`. Before saving
+  it warns about what the router refuses (the source zone without `mdns`,
+  one domain for two networks, `wireguard` with WireGuard off) and, once
+  per client network and source, about clients that could not open
+  connections to the devices found.
+- **Not done**: DNS Push (RFC 8765, clients poll every 10 s instead),
+  registration (`r._dns-sd._udp`), rewriting addresses (global and unique
+  local ones pass as they are, link-local ones are dropped).
+- **Reachability** (§6.1) applies as for the reflector: a peer that finds
+  the printer still needs a path to it (the tunnel's zone `forward_to`, or
+  a rule).
+- Tests: host tests (`proxy_tests.rs`: browse domains, views, cache hits
+  and misses, holding, goodbyes, cache flush, failure detection, bounds,
+  EDNS / TC, uncompressed SRV targets), the `mdns` fuzz target (answers
+  parse, fit, only for named views, questions only on the rule's network),
+  config validation, `LAB_MDNS=1` (§7: browse domain, the printer from the
+  cache, nothing for `_ssh`, the SRV question on the guest VLAN's wire;
+  control `LAB_MDNS_RULES=0`).
