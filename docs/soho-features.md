@@ -185,10 +185,11 @@ Blocked (15) with a reason on rebind-protection refusals; errors from the
 upstream pass through unchanged (with its EDE). Added only where nothing
 moves (OPT last, or a new OPT); lab check: the stale answer to a crafted
 EDNS query carries EDE 3.
-**Open:** retrying truncated upstream answers over TCP, randomised upstream source port
-per query (Kaminsky hardening; one fixed random port today), DoH,
-blocklists, DNSSEC validation, static local records (`[[dns.host]]`:
-in the schema, refused by the kernel so far).
+Each upstream query leaves from a fresh random port (Kaminsky hardening;
+`dns_port_random=0` keeps one port per boot), and static local records
+(`[[dns.host]]`, with views) are served (docs/dns-views.md).
+**Open:** retrying truncated upstream answers over TCP, DoH,
+blocklists, DNSSEC validation.
 
 | Function | Priority |
 |---|---|
