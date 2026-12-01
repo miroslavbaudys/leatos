@@ -99,7 +99,12 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   - `special`: RFC 6761 / 6303 / 7686 names answered locally (`localhost` loopback; `onion`,
     `invalid`, `test`, `local`, single-label A/AAAA, private reverse names NXDOMAIN), after the
     zone; `Resolver::set_forwarded_reverse` = the WAN's subnet, whose reverse names still go up;
-    `Config::special_use` (boot argument `dns_special=0`), counter `special`.
+    `Config::special_use` (boot argument `dns_special=0`), counter `special`; `special::apex` =
+    the zone of a negative answer.
+  - Negative local answers carry a SOA (`wire::add_soa`, RFC 2308). Failure cache (RFC 9520):
+    SERVFAIL + EDE 13 without asking, 5 s doubling to 5 min, cleared by an answer,
+    `Config::fail_cache` (boot argument `dns_fail_cache=0`), counter `cached_failures`.
+    `wire::pad` (RFC 8467, 128-byte blocks) for queries over TLS (`net::dot`).
   - The zone also answers `router.<domain>` AAAA (`add_router6`) and `ip6.arpa` of the networks'
     /64s. `set_router_for(view, …)`: a view on a link of its own (WireGuard) gets that link's
     router address for `router.<domain>`.

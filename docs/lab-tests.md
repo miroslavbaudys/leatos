@@ -65,6 +65,9 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
 - DNS cache prefetch: ISP TTL 12 s; negative control `LAB_ROUTER_ARGS=dns_prefetch=0`.
 - Serve-stale with the ISP's DNS stopped (via `cgi-bin/dns` / `lab-dns`), plus EDE 3 on a crafted
   EDNS query; negative control `LAB_ROUTER_ARGS=dns_stale=0`.
+- DNS failure cache (RFC 9520), the ISP's DNS still stopped: down.isp.example times out (SERVFAIL;
+  else INVALID), asked again at once it is SERVFAIL from the cache (`cached_failures` +1, nothing
+  forwarded); negative control `LAB_ROUTER_ARGS=dns_fail_cache=0`.
 - DNS over TCP: big.isp.example (850 B TXT from the ISP's cacheless dnsmasq in front of dnsd)
   truncated over UDP, whole over TCP; negative control `LAB_ROUTER_ARGS=dns_tcp=0`.
 - DNS special-use names (`proto_dns::special`): `localhost` → 127.0.0.1; `leakcheck.onion`, the

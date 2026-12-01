@@ -1134,6 +1134,10 @@ pub struct Dns {
     /// argument `dns_special=0` forwards them like any name (the lab's
     /// negative control).
     pub special_use: bool,
+    /// Resolution failures cached (RFC 9520); boot argument
+    /// `dns_fail_cache=0` asks again every time (the lab's negative
+    /// control).
+    pub fail_cache: bool,
 }
 
 pub fn dns() -> Dns {
@@ -1148,6 +1152,7 @@ pub fn dns() -> Dns {
         tls: d.tls,
         tls_ca: d.tls_ca.clone(),
         special_use: arg_u64(bootargs(), "dns_special") != Some(0),
+        fail_cache: arg_u64(bootargs(), "dns_fail_cache") != Some(0),
     }
 }
 

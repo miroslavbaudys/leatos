@@ -492,7 +492,7 @@ fn status(ctx: &Ctx, wan: &str) {
         );
         let (st, cached) = svc.dns_stats();
         println!(
-            "dns      : {} queries: {} local ({} hidden, {} special-use), {} cache hits, {} forwarded, {} merged, {} timeouts; {} cached; prefetch {} sent, {} failed; {} stale",
+            "dns      : {} queries: {} local ({} hidden, {} special-use), {} cache hits, {} forwarded, {} merged, {} timeouts ({} failures from the cache); {} cached; prefetch {} sent, {} failed; {} stale",
             st.queries,
             st.local_answers,
             st.hidden,
@@ -501,6 +501,7 @@ fn status(ctx: &Ctx, wan: &str) {
             st.forwarded,
             st.merged,
             st.timeouts,
+            st.cached_failures,
             cached,
             st.prefetches,
             st.prefetch_failed,

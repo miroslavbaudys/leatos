@@ -40,10 +40,22 @@
 //! `localhost`, `onion`, `invalid`, `test`, `local`, private reverse names
 //! and the like are answered here and never forwarded.
 //!
+//! Negative local answers (NXDOMAIN, no data; local zone and special-use
+//! names) carry a SOA for their zone (RFC 2308 §3), so clients may cache
+//! them for [`LOCAL_TTL`].
+//!
+//! Failure cache (RFC 9520, [`Config::fail_cache`]): a question whose
+//! resolution failed (every try timed out, or SERVFAIL / REFUSED from
+//! upstream) and has no stale answer gets SERVFAIL at once, without asking,
+//! for [`FAIL_FIRST_MS`], doubling with each failure in a row up to
+//! [`FAIL_MAX_MS`]; an answer clears it. At most [`MAX_FAILURES`]
+//! questions (the soonest to expire make room).
+//!
 //! Extended DNS Errors (RFC 8914), to clients that sent EDNS: Stale Answer
 //! (3) / Stale NXDOMAIN Answer (19) on stale answers, No Reachable
 //! Authority (22) on our SERVFAIL when no upstream answered or there is
-//! none, Blocked (15) on rebind-protection refusals. Errors from the
+//! none, Cached Error (13) from the failure cache, Blocked (15) on
+//! rebind-protection refusals. Errors from the
 //! upstream go to the client as they came (with its own EDE, if any).
 //!
 //! Sizes: an answer to a UDP client is cut to what it takes (512 bytes
@@ -89,6 +101,15 @@ pub const MAX_TCP_REPLY: usize = 65_535;
 /// 1.8 s).
 pub const STALE_CLIENT_TIMEOUT_MS: u64 = 1800;
 
+/// A failed question is answered SERVFAIL without asking for this long
+/// (RFC 9520 §3.2: at least 1 s), …
+pub const FAIL_FIRST_MS: u64 = 5_000;
+/// … doubling with each failure in a row up to this (RFC 9520: at most
+/// 5 minutes).
+pub const FAIL_MAX_MS: u64 = 300_000;
+/// Failed questions remembered at most.
+pub const MAX_FAILURES: usize = 512;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Send `data` to the LAN client `to`: over its TCP connection (`tcp`,
@@ -116,6 +137,8 @@ pub struct Config {
     /// Answer special-use names ourselves ([`crate::special`]) instead of
     /// forwarding them.
     pub special_use: bool,
+    /// Cache resolution failures (RFC 9520).
+    pub fail_cache: bool,
 }
 
 impl Default for Config {
@@ -129,6 +152,7 @@ impl Default for Config {
             prefetch: true,
             max_stale_secs: 86_400,
             special_use: true,
+            fail_cache: true,
         }
     }
 }
@@ -158,6 +182,9 @@ pub struct Stats {
     /// Special-use names answered without asking upstream
     /// ([`crate::special`]; also counted in `local_answers`).
     pub special: u64,
+    /// SERVFAILs from the failure cache (RFC 9520; also counted in
+    /// `servfails`).
+    pub cached_failures: u64,
 }
 
 /// An Extended DNS Error (RFC 8914): INFO-CODE and EXTRA-TEXT.
@@ -165,6 +192,7 @@ type Ede = (u16, &'static str);
 
 const EDE_NO_UPSTREAM_ANSWERED: Ede = (wire::EDE_NO_REACHABLE_AUTHORITY, "no upstream server answered");
 const EDE_NO_UPSTREAM: Ede = (wire::EDE_NO_REACHABLE_AUTHORITY, "no upstream server");
+const EDE_CACHED_FAILURE: Ede = (wire::EDE_CACHED_ERROR, "resolution failed moments ago");
 const EDE_REBIND: Ede = (wire::EDE_BLOCKED, "rebind protection: a private address for a public name");
 
 /// The EDE of a stale answer `data`.
@@ -202,6 +230,14 @@ struct Waiter {
     stale_at: Option<u64>,
 }
 
+/// A question whose resolution failed (RFC 9520).
+struct Failure {
+    /// SERVFAIL without asking until then.
+    until_ms: u64,
+    /// The last hold time: the next failure in a row doubles it.
+    hold_ms: u64,
+}
+
 struct Pending {
     /// The question and the client's DNSSEC flags: queries are merged and
     /// answers cached per key.
@@ -230,6 +266,26 @@ pub struct Resolver {
     pub host_hits: Vec<u64>,
     /// [`Resolver::set_forwarded_reverse`].
     forwarded_reverse: Vec<(Ipv4Addr, u8)>,
+    /// The failure cache (RFC 9520).
+    failures: BTreeMap<Key, Failure>,
+}
+
+/// The owner of the SOA in a negative local answer for `name`: its local
+/// domain, the special-use zone or private reverse zone it is in, else
+/// (an override, a reverse name of a public subnet) its parent for
+/// NXDOMAIN, itself for no data.
+fn soa_owner<'a>(zone: &'a Zone, name: &'a str, nxdomain: bool) -> &'a str {
+    if let Some(d) = zone.domain_of(name) {
+        return d;
+    }
+    if let Some(a) = special::apex(name) {
+        return a;
+    }
+    match name.split_once('.') {
+        Some((_, parent)) if nxdomain => parent,
+        None if nxdomain => "",
+        _ => name,
+    }
 }
 
 /// RFC 1918, loopback, link-local, "this network".
@@ -266,6 +322,7 @@ impl Resolver {
             stats: Stats::default(),
             host_hits: Vec::new(),
             forwarded_reverse: Vec::new(),
+            failures: BTreeMap::new(),
         }
     }
 
@@ -422,7 +479,11 @@ impl Resolver {
         let limit = if tcp { MAX_TCP_REPLY } else { wire::udp_limit(query, MAX_UDP_REPLY) };
         if let Some((rcode, answers)) = local {
             self.stats.local_answers += 1;
-            let data = wire::build_response(query, q_end, rcode, &answers, true);
+            let mut data = wire::build_response(query, q_end, rcode, &answers, true);
+            if answers.is_empty() {
+                let owner = soa_owner(&self.zone, &q.name, rcode == wire::RCODE_NXDOMAIN);
+                wire::add_soa(&mut data, owner, LOCAL_TTL);
+            }
             let data = wire::fit(&data, limit);
             return alloc::vec![Action::Reply { to: client, data, tcp }];
         }
@@ -470,6 +531,16 @@ impl Resolver {
             p.waiters.push(waiter);
             self.stats.merged += 1;
             return Vec::new();
+        }
+        if self.cfg.fail_cache
+            && stale.is_none()
+            && self.failures.get(&key).is_some_and(|f| now_ms < f.until_ms)
+            && let Some(data) = wire::error_response(query, wire::RCODE_SERVFAIL)
+        {
+            self.stats.cached_failures += 1;
+            self.stats.servfails += 1;
+            let data = for_client(data, edns, key.dnssec_ok, Some(EDE_CACHED_FAILURE), limit);
+            return alloc::vec![Action::Reply { to: client, data, tcp }];
         }
         if self.upstreams.is_empty() || self.pending.len() >= self.cfg.max_pending {
             let dnssec_ok = key.dnssec_ok;
@@ -561,6 +632,9 @@ impl Resolver {
         }
         let p = self.pending.remove(&h.id).expect("checked above");
         self.by_question.remove(&p.key);
+        if matches!(h.rcode(), wire::RCODE_NOERROR | wire::RCODE_NXDOMAIN) {
+            self.failures.remove(&p.key);
+        }
 
         if !matches!(h.rcode(), wire::RCODE_NOERROR | wire::RCODE_NXDOMAIN) {
             // The upstream failed (SERVFAIL, REFUSED, …): not cached; stale
@@ -613,6 +687,10 @@ impl Resolver {
     /// the stale entry is then answered without asking for a while.
     fn failed(&mut self, now_ms: u64, p: Pending, error: impl Fn(&[u8]) -> (Vec<u8>, Option<Ede>)) -> Vec<Action> {
         self.cache.mark_failed(now_ms, &p.key);
+        // A renewal nobody waited for leaves its (valid) entry alone.
+        if self.cfg.fail_cache && (!p.prefetch || !p.waiters.is_empty()) {
+            self.note_failure(now_ms, &p.key);
+        }
         let dnssec_ok = p.key.dnssec_ok;
         let mut out = Vec::new();
         for w in p.waiters {
@@ -635,6 +713,23 @@ impl Resolver {
             }
         }
         out
+    }
+
+    /// Remember that `key` failed (RFC 9520): hold it [`FAIL_FIRST_MS`], or
+    /// twice as long as last time if it failed in a row (the last hold
+    /// ended less than [`FAIL_MAX_MS`] ago).
+    fn note_failure(&mut self, now_ms: u64, key: &Key) {
+        let hold_ms = match self.failures.get(key) {
+            Some(f) if now_ms < f.until_ms + FAIL_MAX_MS => (f.hold_ms * 2).min(FAIL_MAX_MS),
+            _ => FAIL_FIRST_MS,
+        };
+        if !self.failures.contains_key(key) && self.failures.len() >= MAX_FAILURES {
+            let soonest = self.failures.iter().min_by_key(|(_, f)| f.until_ms).map(|(k, _)| k.clone());
+            if let Some(k) = soonest {
+                self.failures.remove(&k);
+            }
+        }
+        self.failures.insert(key.clone(), Failure { until_ms: now_ms + hold_ms, hold_ms });
     }
 
     /// Stale answers to clients that waited long enough, then retry or fail
@@ -1130,6 +1225,81 @@ mod tests {
         q[11] = 1; // ARCOUNT
         q.extend_from_slice(&[0, 0, 41, 0x04, 0xd0, 0, 0, 0, 0, 0, 0]); // OPT, 1232
         q
+    }
+
+    /// Let every try of `name` time out (3 x 1.5 s from `t`): SERVFAIL.
+    fn time_out(r: &mut Resolver, t: u64, id: u16, name: &str) {
+        upstream(&r.handle_query(t, client(1), &build_query(id, name, TYPE_A)));
+        upstream(&r.poll(t + 1500));
+        upstream(&r.poll(t + 3000));
+        assert_eq!(rcode(reply(&r.poll(t + 4500)).1), RCODE_SERVFAIL);
+    }
+
+    #[test]
+    fn failures_are_cached_with_backoff() {
+        let mut r = resolver();
+        time_out(&mut r, 0, 1, "broken.com");
+        // At once: SERVFAIL without asking, EDE 13 for an EDNS client.
+        let a = r.handle_query(4600, client(1), &build_query(2, "broken.com", TYPE_A));
+        assert_eq!((rcode(reply(&a).1), wire::Header::parse(reply(&a).1).unwrap().id), (RCODE_SERVFAIL, 2));
+        let a = r.handle_query(4700, client(1), &with_edns("broken.com"));
+        assert_eq!(wire::ede_codes(reply(&a).1), vec![wire::EDE_CACHED_ERROR]);
+        assert_eq!((r.stats.cached_failures, r.stats.forwarded), (2, 1));
+        // Other names are not affected.
+        let (_, up) = upstream(&r.handle_query(4700, client(1), &build_query(3, "fine.com", TYPE_A)));
+        r.handle_upstream(4710, UP1, &answer(&up, Ipv4Addr::new(93, 0, 0, 3), 300));
+        // 5 s later it is asked again; failing again holds it 10 s.
+        time_out(&mut r, 9500, 4, "broken.com");
+        let a = r.handle_query(9500 + 4500 + 9_999, client(1), &build_query(5, "broken.com", TYPE_A));
+        assert_eq!(rcode(reply(&a).1), RCODE_SERVFAIL);
+        assert_eq!(r.stats.cached_failures, 3);
+        // An answer clears it.
+        let (_, up) = upstream(&r.handle_query(9500 + 4500 + 10_000, client(1), &build_query(6, "broken.com", TYPE_A)));
+        r.handle_upstream(24_100, UP1, &answer(&up, Ipv4Addr::new(93, 0, 0, 7), 1));
+        let t = 24_100 + 1001; // the answer's TTL ran out
+        upstream(&r.handle_query(t, client(1), &build_query(7, "broken.com", TYPE_A)));
+    }
+
+    #[test]
+    fn upstream_servfail_is_cached_and_the_cache_can_be_switched_off() {
+        let mut r = resolver();
+        let (_, up) = upstream(&r.handle_query(0, client(1), &build_query(1, "bad.com", TYPE_A)));
+        let fail = wire::error_response(&up, RCODE_SERVFAIL).unwrap();
+        assert_eq!(rcode(reply(&r.handle_upstream(10, UP1, &fail)).1), RCODE_SERVFAIL);
+        let a = r.handle_query(20, client(1), &build_query(2, "bad.com", TYPE_A));
+        assert_eq!(rcode(reply(&a).1), RCODE_SERVFAIL);
+        assert_eq!(r.stats.cached_failures, 1);
+        r.reconfigure(Config { fail_cache: false, ..Config::default() });
+        upstream(&r.handle_query(30, client(1), &build_query(3, "bad.com", TYPE_A)));
+        assert_eq!(r.stats.cached_failures, 1);
+    }
+
+    #[test]
+    fn local_negative_answers_carry_their_zones_soa() {
+        use crate::wire::TYPE_SOA;
+        let mut r = resolver();
+        r.zone_mut().add_override("pub.example.com", Ipv4Addr::new(192, 168, 1, 9), View::ALL);
+        for (name, qtype, rc, owner) in [
+            ("ghost.lan", TYPE_A, RCODE_NXDOMAIN, "lan"),
+            ("nas.lan", wire::TYPE_AAAA, RCODE_NOERROR, "lan"),
+            ("x.onion", TYPE_A, RCODE_NXDOMAIN, "onion"),
+            ("wpad", TYPE_A, RCODE_NXDOMAIN, ""),
+            ("1.0.31.172.in-addr.arpa", TYPE_PTR, RCODE_NXDOMAIN, "31.172.in-addr.arpa"),
+            ("99.1.168.192.in-addr.arpa", TYPE_PTR, RCODE_NXDOMAIN, "168.192.in-addr.arpa"),
+            ("pub.example.com", wire::TYPE_AAAA, RCODE_NOERROR, "pub.example.com"),
+        ] {
+            let q = build_query(1, name, qtype);
+            let a = r.handle_query(0, client(1), &q);
+            let (_, d) = reply(&a);
+            let recs = wire::records(d).unwrap();
+            assert_eq!(rcode(d), rc, "{name}");
+            assert_eq!(recs.len(), 1, "{name}");
+            assert_eq!((recs[0].section, recs[0].rtype, recs[0].ttl), (1, TYPE_SOA, LOCAL_TTL), "{name}");
+            assert_eq!(wire::read_name(d, q.len()).unwrap().0, owner, "{name}");
+        }
+        // Answers with data have none.
+        let a = r.handle_query(0, client(1), &build_query(2, "nas.lan", TYPE_A));
+        assert_eq!(wire::Header::parse(reply(&a).1).unwrap().nscount, 0);
     }
 
     #[test]

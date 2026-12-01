@@ -200,6 +200,28 @@ out=$($bb nslookup -type=a stale.isp.example 192.168.1.1 2>&1)
 ede=$($bb printf '\022\064\001\000\000\001\000\000\000\000\000\001\005stale\003isp\007example\000\000\001\000\001\000\000\051\004\320\000\000\000\000\000\000' \
   | $bb nc -u -w 4 192.168.1.1 53 2>/dev/null | $bb od -An -tx1 | $bb tr -s ' \n' ' ')
 dnsstat; s1=$(dnsc stale_answers)
+# Failure cache (RFC 9520), the ISP's DNS still down: down.isp.example
+# (never cached, so no stale answer) fails upstream: SERVFAIL, or REFUSED
+# as the ISP's IPv6 server answers it with LAB_IPV6 (crafted A queries, ID
+# 0x6161 then 0x6262). Asked again at once, the router
+# answers SERVFAIL from its failure cache: "cached_failures" +1, nothing
+# forwarded. Negative control: LAB_ROUTER_ARGS=dns_fail_cache=0 (asked
+# upstream again: forwarded +1, no cached failure).
+# nc waits its -w after an answer too (longer than the 5 s hold): it runs
+# in the background and the answer is read as soon as it is there (every
+# try may time out first: 3 x 1.5 s, 3 x 3 s over TLS).
+downq() {
+  $bb rm -f /tmp/down.raw
+  $bb printf "\\$1\\$1\\001\\000\\000\\001\\000\\000\\000\\000\\000\\000\\004down\\003isp\\007example\\000\\000\\001\\000\\001" \
+    | $bb nc -u -w 11 192.168.1.1 53 >/tmp/down.raw 2>/dev/null &
+  n=0
+  while [ ! -s /tmp/down.raw ] && [ $n -lt 110 ]; do $bb sleep 0.1; n=$((n + 1)); done
+  $bb od -An -tx1 </tmp/down.raw | $bb tr -s ' \n' ' '
+}
+fc1=$(downq 141)
+dnsstat; ff0=$(dnsc forwarded); fcc0=$(dnsc cached_failures)
+fc2=$(downq 142)
+dnsstat; ff1=$(dnsc forwarded); fcc1=$(dnsc cached_failures)
 started=$(isp_dns start)
 if [ "$stopped" != "stop=OK" ] || [ "$started" != "start=OK" ]; then
   fail "dns serve-stale: the ISP's DNS did not stop/start ('$stopped', '$started')"
@@ -209,6 +231,17 @@ elif echo "$out" | $bb grep -q "203.0.113.82" && [ $((s1 - s0)) -ge 1 ]; then
   pass "dns serve-stale: stale.isp.example answered from the expired entry with the ISP's DNS down ($((s1 - s0)) stale answer(s))"
 else
   fail "dns serve-stale: $((s1 - s0)) stale answer(s), answer:"; echo "$out" | $bb sed 's/^/    | /'
+fi
+# The rcode of an answer (od bytes) whose two ID bytes match.
+rc() { set -- $1; [ $# -ge 4 ] && [ "$1" = "$2" ] && echo $((0x$4 & 15)); }
+if [ -z "$ff0" ] || [ -z "$ff1" ] || [ -z "$fcc0" ] || [ -z "$fcc1" ]; then
+  fail "dns failure cache: no counters in /api/status"
+elif [ "$(rc "$fc1")" != 2 ] && [ "$(rc "$fc1")" != 5 ]; then
+  fail "dns failure cache: INVALID, down.isp.example did not fail first (the ISP's DNS down):${fc1:- no answer}"
+elif [ "$(rc "$fc2")" = 2 ] && [ $((ff1 - ff0)) -eq 0 ] && [ $((fcc1 - fcc0)) -eq 1 ]; then
+  pass "dns failure cache: down.isp.example failed, asked again: SERVFAIL from the cache, not forwarded"
+else
+  fail "dns failure cache: second answer rcode $(rc "$fc2"), $((ff1 - ff0)) forwarded (want 0), $((fcc1 - fcc0)) cached failures (want 1)"
 fi
 case "$ede" in
   " 12 34 "*" cb 00 71 52 "*" 00 0f 00 02 00 03"*) pass "dns extended error: the stale answer to an EDNS query carries EDE 3 (Stale Answer)" ;;

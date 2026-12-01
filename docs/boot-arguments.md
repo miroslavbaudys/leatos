@@ -70,6 +70,7 @@ PVH / Multiboot2 command line on x86_64, QEMU `-append` via `QEMU_APPEND`. They 
 | `client6_probe=N` | – | every N s (default 300) the router solicits each lease's EUI-64 address and the clients' known IPv6 addresses not seen since the last round (`net::services`); `0` = never: the lab's negative control (the lab uses 2) |
 | `client6_dad=0` | – | the targets of DAD probes not noted as the clients' addresses: the lab's negative control |
 | `dns_port_random=0` | – | one upstream DNS port per boot: the lab's negative control for its port check |
+| `dns_fail_cache=0` | – | resolution failures not cached (RFC 9520): every query for a failing name is asked again; the lab's negative control |
 | `dns_special=0` | – | special-use names (`localhost`, `onion`, private reverse names, …, `proto_dns::special`) forwarded like any name: the lab's negative control |
 | `ntp=a,b` | `time.ntp_servers` | SNTP servers; `ntp=` = off |
 

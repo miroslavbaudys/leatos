@@ -79,6 +79,64 @@ pub fn lookup(name: &str, qtype: u16, forwarded: &[(Ipv4Addr, u8)]) -> Lookup {
     Lookup::NotLocal
 }
 
+/// The zone a negative answer of [`lookup`] for `name` comes from, the
+/// owner of its SOA (RFC 2308): the special-use name it lies under, the
+/// root for a single label, or the private reverse zone it is in (the
+/// shortest, as RFC 6303 names them: `168.192.in-addr.arpa`,
+/// `16.172.in-addr.arpa`, `d.f.ip6.arpa`). `None` for other names.
+pub fn apex(name: &str) -> Option<&str> {
+    if let Some(rest) = strip_zone(name, "in-addr.arpa") {
+        let mut net = 0u32;
+        for (k, label) in rest.rsplit('.').take(4).enumerate() {
+            let o = label.parse::<u8>().ok().filter(|_| label.bytes().all(|b| b.is_ascii_digit()))?;
+            net |= u32::from(o) << (24 - 8 * k as u32);
+            let block = Block { net: u128::from(net), len: 8 * (k as u8 + 1) };
+            if PRIVATE4.iter().any(|&(n, l)| block.within(Block { net: u128::from(n), len: l }, 32)) {
+                return Some(last_labels(name, k + 3));
+            }
+        }
+        return None;
+    }
+    if let Some(rest) = strip_zone(name, "ip6.arpa") {
+        let mut net = 0u128;
+        for (k, label) in rest.rsplit('.').take(32).enumerate() {
+            let v = match label.as_bytes() {
+                [c] => (*c as char).to_digit(16)?,
+                _ => return None,
+            };
+            net |= u128::from(v) << (124 - 4 * k as u32);
+            let block = Block { net, len: 4 * (k as u8 + 1) };
+            if PRIVATE6.iter().any(|&(n, l)| block.within(Block { net: n, len: l }, 128)) {
+                return Some(last_labels(name, k + 3));
+            }
+        }
+        return None;
+    }
+    let special = [
+        "localhost",
+        "onion",
+        "invalid",
+        "test",
+        "local",
+        "home.arpa",
+        "resolver.arpa",
+        "use-application-dns.net",
+    ];
+    if let Some(d) = special.iter().find(|d| under(name, d)) {
+        return Some(last_labels(name, d.split('.').count()));
+    }
+    (!name.is_empty() && !name.contains('.')).then_some("")
+}
+
+/// The last `n` labels of `name`.
+fn last_labels(name: &str, n: usize) -> &str {
+    match name.rmatch_indices('.').nth(n.wrapping_sub(1)) {
+        Some((i, _)) if n > 0 => &name[i + 1..],
+        _ if n == 0 => "",
+        _ => name,
+    }
+}
+
 /// `name` is `domain` or ends in `.domain`.
 fn under(name: &str, domain: &str) -> bool {
     name.strip_suffix(domain)
@@ -247,6 +305,34 @@ mod tests {
             s += &format!("{:x}.", (v >> (4 * i)) & 0xf);
         }
         s + "ip6.arpa"
+    }
+
+    #[test]
+    fn apexes_of_negative_answers() {
+        for (name, want) in [
+            ("x.onion", Some("onion")),
+            ("a.b.localhost", Some("localhost")),
+            ("nas.home.arpa", Some("home.arpa")),
+            ("_dns.resolver.arpa", Some("resolver.arpa")),
+            ("use-application-dns.net", Some("use-application-dns.net")),
+            ("wpad", Some("")),
+            ("1.0.0.10.in-addr.arpa", Some("10.in-addr.arpa")),
+            ("5.250.31.172.in-addr.arpa", Some("31.172.in-addr.arpa")),
+            ("9.1.168.192.in-addr.arpa", Some("168.192.in-addr.arpa")),
+            ("b._dns-sd._udp.0.1.168.192.in-addr.arpa", Some("168.192.in-addr.arpa")),
+            ("1.0.64.100.in-addr.arpa", Some("64.100.in-addr.arpa")),
+            ("1.0.0.127.in-addr.arpa", Some("127.in-addr.arpa")),
+            ("8.8.8.8.in-addr.arpa", None),
+            ("example.com", None),
+            ("", None),
+        ] {
+            assert_eq!(apex(name), want, "{name}");
+        }
+        assert_eq!(apex(&rev6("fd12::1")), Some("d.f.ip6.arpa"));
+        assert_eq!(apex(&rev6("fe80::1")), Some("8.e.f.ip6.arpa"));
+        assert_eq!(apex(&rev6("2001:db8::1")), Some("8.b.d.0.1.0.0.2.ip6.arpa"));
+        assert_eq!(apex(&rev6("::1")), Some(&rev6("::1")[..]));
+        assert_eq!(apex(&rev6("2a00::1")), None);
     }
 
     #[test]

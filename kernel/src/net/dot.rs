@@ -261,7 +261,9 @@ impl Dot {
         }
         let l = &mut self.links[i];
         if let Some(c) = l.conn.as_mut() {
-            c.send(query);
+            // RFC 8467: padded to a multiple of 128 bytes, so the record
+            // sizes on the wire do not tell the name.
+            c.send(&proto_dns::wire::pad(query, proto_dns::wire::QUERY_PAD_BLOCK));
             l.n.queries += 1;
             l.last_used = now;
         }

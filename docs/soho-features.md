@@ -215,6 +215,20 @@ the workaround is `dns_special=0`, which turns all of this off. The config refus
 `dns`, the CLI `status` and the DNS page; lab check (answers, counters,
 nothing in the WAN capture; negative control
 `LAB_ROUTER_ARGS=dns_special=0`).
+Negative local answers (NXDOMAIN and no data, from the local zone and
+special-use names) carry a SOA for their zone (RFC 2308 §3; owner the
+local domain, the special-use or RFC 6303 reverse zone, the root for a
+single label; `localhost. nobody.invalid.`, TTL and MINIMUM 60 s), so
+stub resolvers may cache them.
+**Failure cache** (RFC 9520, 2026-12-01; boot argument `dns_fail_cache=0`
+turns it off): a question whose resolution failed (every try timed out, or
+SERVFAIL / REFUSED from upstream) and has no stale answer gets SERVFAIL
+without asking, with EDE 13 (Cached Error), for 5 s, doubling with each
+failure in a row up to 5 min; an answer clears it; at most 512 questions.
+Counter `cached_failures` (also in `servfails`); lab check with the ISP's
+DNS stopped (negative control `LAB_ROUTER_ARGS=dns_fail_cache=0`).
+Queries over TLS are padded to 128-byte blocks (RFC 8467,
+docs/dns-over-tls.md).
 **Open:** retrying truncated upstream answers over TCP, DoH,
 blocklists, DNSSEC validation.
 

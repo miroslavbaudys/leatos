@@ -124,7 +124,9 @@
 #                        negative control for the DNS prefetch check: a
 #                        second forwarded query, no renewal), or dns_stale=0
 #                        (the negative control for the serve-stale check:
-#                        SERVFAIL with the ISP's DNS stopped)
+#                        SERVFAIL with the ISP's DNS stopped), or
+#                        dns_fail_cache=0 (the failure-cache check: the
+#                        failed name is asked upstream again)
 #   LAB_EXPECT_QUEUE_MS=N the WAN queue's worst delay the check allows, minus
 #                        20 ms slack (default 100 = shaping.queue_ms's default;
 #                        negative control LAB_ROUTER_ARGS=queue_ms=0)

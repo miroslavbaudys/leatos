@@ -42,7 +42,14 @@ const EDNS_UDP_SIZE: u16 = 1232;
 /// Extended DNS Errors (RFC 8914): EDNS option code and the INFO-CODEs we
 /// send.
 pub const EDNS_OPTION_EDE: u16 = 15;
+/// EDNS Padding (RFC 7830).
+pub const EDNS_OPTION_PADDING: u16 = 12;
+/// Queries over an encrypted transport are padded to a multiple of this
+/// (RFC 8467 §4.1, block-length padding).
+pub const QUERY_PAD_BLOCK: usize = 128;
 pub const EDE_STALE_ANSWER: u16 = 3;
+/// A resolution failure answered from the failure cache (RFC 9520).
+pub const EDE_CACHED_ERROR: u16 = 13;
 pub const EDE_BLOCKED: u16 = 15;
 pub const EDE_STALE_NXDOMAIN: u16 = 19;
 pub const EDE_NO_REACHABLE_AUTHORITY: u16 = 22;
@@ -147,6 +154,80 @@ pub fn add_ede(msg: &mut Vec<u8>, code: u16, text: &str, dnssec_ok: bool) -> boo
         }
         _ => return false,
     }
+    true
+}
+
+/// `query` padded to a multiple of `block` bytes with an EDNS Padding
+/// option (RFC 7830; RFC 8467: 128 for queries), for an encrypted
+/// transport only: plain DNS gains nothing from it. A Padding option the
+/// query already has is replaced. Unchanged if its OPT record is not the
+/// last record (an upstream query always has one: [`with_edns_size`]).
+pub fn pad(query: &[u8], block: usize) -> Vec<u8> {
+    let mut out = query.to_vec();
+    let Some((start, _)) = last_opt(query) else {
+        return out;
+    };
+    let rdata = start + 11; // root, type, class, ttl, rdlength
+    // The options but Padding.
+    let mut opts = Vec::new();
+    let mut pos = rdata;
+    while pos + 4 <= query.len() {
+        let code = u16::from_be_bytes([query[pos], query[pos + 1]]);
+        let len = u16::from_be_bytes([query[pos + 2], query[pos + 3]]) as usize;
+        let Some(end) = pos.checked_add(4 + len).filter(|&e| e <= query.len()) else {
+            return out; // a broken option list: left as it is
+        };
+        if code != EDNS_OPTION_PADDING {
+            opts.extend_from_slice(&query[pos..end]);
+        }
+        pos = end;
+    }
+    let unpadded = rdata + opts.len() + 4;
+    let fill = (block - unpadded % block.max(1)) % block.max(1);
+    let Ok(rdlen) = u16::try_from(opts.len() + 4 + fill) else {
+        return out;
+    };
+    out.truncate(rdata);
+    out[rdata - 2..rdata].copy_from_slice(&rdlen.to_be_bytes());
+    out.extend_from_slice(&opts);
+    out.extend_from_slice(&EDNS_OPTION_PADDING.to_be_bytes());
+    out.extend_from_slice(&(fill as u16).to_be_bytes());
+    out.resize(out.len() + fill, 0);
+    out
+}
+
+/// Add a SOA record for `owner` to the authority section of a negative
+/// answer (NXDOMAIN or no data) built by [`build_response`], so clients
+/// may cache it for `ttl` seconds (RFC 2308 §3: the lower of the SOA's TTL
+/// and its MINIMUM). The SOA names no real server, as for the zones
+/// RFC 6303 serves locally: `localhost. nobody.invalid.`. False (and
+/// unchanged) if `msg` already has authority or additional records or a
+/// name does not fit.
+pub fn add_soa(msg: &mut Vec<u8>, owner: &str, ttl: u32) -> bool {
+    let Ok(h) = Header::parse(msg) else {
+        return false;
+    };
+    let counts = [msg[8], msg[9], msg[10], msg[11]];
+    if counts != [0; 4] || !h.is_response() {
+        return false;
+    }
+    let mut rec = Vec::with_capacity(64);
+    if write_name(&mut rec, owner).is_err() {
+        return false;
+    }
+    rec.extend_from_slice(&TYPE_SOA.to_be_bytes());
+    rec.extend_from_slice(&CLASS_IN.to_be_bytes());
+    rec.extend_from_slice(&ttl.to_be_bytes());
+    let mut rdata = Vec::with_capacity(48);
+    let _ = write_name(&mut rdata, "localhost");
+    let _ = write_name(&mut rdata, "nobody.invalid");
+    for v in [1u32, 3600, 1200, 604_800, ttl] {
+        rdata.extend_from_slice(&v.to_be_bytes()); // serial, refresh, retry, expire, minimum
+    }
+    rec.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+    rec.extend_from_slice(&rdata);
+    msg.extend_from_slice(&rec);
+    msg[8..10].copy_from_slice(&1u16.to_be_bytes());
     true
 }
 
@@ -521,6 +602,65 @@ mod tests {
             }
         );
         assert_eq!(end, q.len());
+    }
+
+    #[test]
+    fn negative_answers_carry_a_soa() {
+        let q = build_query(9, "ghost.lan", TYPE_A);
+        let (_, _, end) = parse_query(&q).unwrap();
+        let mut r = build_response(&q, end, RCODE_NXDOMAIN, &[], true);
+        assert!(add_soa(&mut r, "lan", 60));
+        let recs = records(&r).unwrap();
+        assert_eq!(recs.len(), 1);
+        let soa = &recs[0];
+        assert_eq!((soa.section, soa.rtype, soa.ttl), (1, TYPE_SOA, 60));
+        // MNAME, RNAME, then five numbers; MINIMUM last.
+        let rd = &r[soa.rdata_offset..soa.rdata_offset + soa.rdata_len];
+        let (mname, p) = read_name(&r, soa.rdata_offset).unwrap();
+        let (rname, p) = read_name(&r, p).unwrap();
+        assert_eq!((mname.as_str(), rname.as_str()), ("localhost", "nobody.invalid"));
+        assert_eq!(p + 20, soa.rdata_offset + soa.rdata_len);
+        assert_eq!(&rd[rd.len() - 4..], &60u32.to_be_bytes());
+        assert_eq!(read_name(&r, end).unwrap().0, "lan"); // right after the question
+        // The root as owner (a single-label name), and only once.
+        let mut r = build_response(&q, end, RCODE_NXDOMAIN, &[], true);
+        assert!(add_soa(&mut r, "", 60));
+        assert!(!add_soa(&mut r, "", 60));
+        assert_eq!(records(&r).unwrap().len(), 1);
+    }
+
+    /// The option codes in `msg`'s last (OPT) record.
+    fn option_codes(msg: &[u8]) -> Vec<u16> {
+        let r = records(msg).unwrap().pop().unwrap();
+        let (mut pos, end, mut out) = (r.rdata_offset, r.rdata_offset + r.rdata_len, Vec::new());
+        while pos + 4 <= end {
+            out.push(u16::from_be_bytes([msg[pos], msg[pos + 1]]));
+            pos += 4 + u16::from_be_bytes([msg[pos + 2], msg[pos + 3]]) as usize;
+        }
+        out
+    }
+
+    #[test]
+    fn queries_are_padded_to_the_block() {
+        for name in ["a.example", "a-much-longer-name-0123456789.example", &"x.".repeat(60)] {
+            let q = with_edns_size(&build_query(3, name, TYPE_A));
+            let p = pad(&q, QUERY_PAD_BLOCK);
+            assert_eq!(p.len() % QUERY_PAD_BLOCK, 0, "{name}");
+            assert!(p.len() >= q.len() + 4 && p.len() < q.len() + 4 + QUERY_PAD_BLOCK);
+            assert_eq!(parse_query(&p).unwrap().1, parse_query(&q).unwrap().1);
+            let recs = records(&p).unwrap();
+            assert_eq!((recs.len(), recs[0].rtype), (1, TYPE_OPT));
+            // Padding again replaces it, keeps other options (EDE here).
+            let mut e = p.clone();
+            assert!(add_ede(&mut e, 3, "x", false));
+            let pp = pad(&e, QUERY_PAD_BLOCK);
+            assert_eq!(pp.len() % QUERY_PAD_BLOCK, 0);
+            assert_eq!(ede_codes(&pp), vec![3]);
+            assert_eq!(option_codes(&pp).iter().filter(|&&c| c == EDNS_OPTION_PADDING).count(), 1);
+        }
+        // Without an OPT record last: unchanged.
+        let plain = build_query(4, "a.example", TYPE_A);
+        assert_eq!(pad(&plain, QUERY_PAD_BLOCK), plain);
     }
 
     #[test]

@@ -76,6 +76,14 @@ LAN client ──UDP 53──> Resolver (zone → cache → upstream)
   the server off 2 s doubling to 60 s, its queries are dropped meanwhile
   (the resolver's retry goes to the next server; clients get SERVFAIL
   when all fail). The resolver waits 3 s per try with TLS (1.5 s without).
+- **Padding** (RFC 7830, RFC 8467 block-length padding): every query is
+  padded to a multiple of 128 bytes with an EDNS Padding option
+  (`proto_dns::wire::pad`, in `net::dot` before it goes into TLS), so the
+  record sizes on the wire do not tell which name was asked. Plain UDP
+  queries are not padded. Checked once from a lab WAN capture (2026-12-01,
+  TLS 1.3 AES-128-GCM): every application-data segment to port 853 was a
+  multiple of 152 bytes (5 record header + 2 length + 128 query + 17), or
+  24 (an alert).
 - **Answers** are matched by ID and question like UDP ones. With TLS on,
   UDP datagrams on the upstream socket are ignored: no query went out by
   UDP, so a datagram with a pending ID would be spoofed.

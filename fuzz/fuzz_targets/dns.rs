@@ -82,6 +82,15 @@ fn wire_helpers(b: &[u8]) {
     let _ = (wire::dnssec_ok(b), wire::has_edns(b), wire::ede_codes(b), wire::is_truncated(b));
     let _ = wire::add_ede(&mut b.to_vec(), 22, "fuzz", false);
     let _ = wire::with_edns_size(b);
+    let p = wire::pad(b, wire::QUERY_PAD_BLOCK);
+    if p != b {
+        assert_eq!(p.len() % wire::QUERY_PAD_BLOCK, 0, "padded to a block");
+        assert_eq!(wire::parse_query(&p).ok().map(|q| q.1), wire::parse_query(b).ok().map(|q| q.1), "padding kept the question");
+    }
+    let mut n = b.to_vec();
+    if wire::records(b).is_ok() && wire::add_soa(&mut n, "fuzz.example", 60) {
+        assert!(wire::records(&n).is_ok(), "SOA added to a message records() cannot walk");
+    }
     let mut s = b.to_vec();
     if wire::strip_opt(&mut s) {
         assert!(!wire::has_edns(&s), "OPT left after strip_opt");

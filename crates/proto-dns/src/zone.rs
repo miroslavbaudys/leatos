@@ -287,6 +287,15 @@ impl Zone {
 
     /// `name` (lowercase, no trailing dot) is in a local domain. Overrides
     /// are not: upstream answers for them keep rebind protection.
+    /// The longest local domain `name` is in.
+    pub fn domain_of(&self, name: &str) -> Option<&str> {
+        self.domains
+            .iter()
+            .filter(|d| under(name, &d.name))
+            .max_by_key(|d| d.name.len())
+            .map(|d| d.name.as_str())
+    }
+
     pub fn is_local_name(&self, name: &str) -> bool {
         self.domains.iter().any(|d| under(name, &d.name))
     }
