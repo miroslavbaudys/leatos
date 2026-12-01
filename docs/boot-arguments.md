@@ -82,6 +82,7 @@ PVH / Multiboot2 command line on x86_64, QEMU `-append` via `QEMU_APPEND`. They 
 | `wan6_ip=addr/len` | – | development IPv6 WAN (step 2b; DHCPv6-PD replaces it): the WAN's address |
 | `wan6_gw=addr` | – | development IPv6 WAN: its gateway |
 | `lan6_prefix=prefix` | – | development IPv6 WAN: network `i` gets `<prefix>:<i>::/64` |
+| `icmp6_ext=0` | – | Forwarded ICMPv6 errors quoting extension headers (a Packet Too Big about a fragment) dropped, as before the fix: the lab's negative control |
 | `ip_ids=0` | – | The router's own IPv4 datagrams without DF (UDP, TCP, echo replies, the WireGuard outer header) keep identification 0 instead of a unique keyed one (RFC 6864): the lab's negative control |
 | `lan_antispoof=0` | – | Forwarded packets from a network with a source not its own (IPv4: outside its subnet and routes, IPv6: its /64s) not dropped: the lab's negative control |
 | `v6_unreachable=0` | – | the delegated prefix's unused /64s go out the default route instead of ICMPv6 no-route (RFC 7084 WPD-5): the lab's negative control |

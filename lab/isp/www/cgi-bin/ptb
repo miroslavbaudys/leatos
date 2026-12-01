@@ -1,0 +1,9 @@
+#!/usr/bin/busybox sh
+# The client's "Packet Too Big about a fragment" check (LAB_IPV6, not over
+# PPPoE): whether the ISP routes 2001:db8:dead::/64 with MTU 1280 (init),
+# and how many Packet Too Big messages it has sent.
+bb=/usr/bin/busybox
+echo "Content-Type: text/plain"
+echo
+if [ -e /tmp/ptb-route ]; then echo route=yes; else echo route=no; fi
+echo "toobig=$($bb awk '$1 == "Icmp6OutPktTooBigs" { print $2 }' /proc/net/snmp6)"

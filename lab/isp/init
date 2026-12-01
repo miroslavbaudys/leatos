@@ -136,6 +136,17 @@ elif [ -n "$v6" ]; then
   else
     echo "LAB FAIL: isp: IPv6 setup"
   fi
+  # A network beyond the ISP with MTU 1280 (the client's "Packet Too Big
+  # about a fragment" check, cgi-bin/ptb): forwarding on, a route with
+  # MTU 1280 to a next hop that never answers. A larger packet (a
+  # fragment of 1400) draws a Packet Too Big quoting it, Fragment header
+  # and all, before any neighbor lookup.
+  echo 1 >/proc/sys/net/ipv6/conf/all/forwarding
+  if $bb ip -6 route add 2001:db8:dead::/64 via 2001:db8:ffff::99 dev "$IF" mtu 1280; then
+    $bb touch /tmp/ptb-route
+  else
+    echo "LAB FAIL: isp: no route 2001:db8:dead::/64 mtu 1280"
+  fi
   if [ "$v6" = pd ]; then
     $bb sleep 2 # the link-local address past DAD
     $bb touch /tmp/ra.log /tmp/kea.log /tmp/kea.out

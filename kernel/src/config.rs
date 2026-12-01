@@ -1465,6 +1465,13 @@ pub fn v6_unreachable() -> bool {
     arg_u64(bootargs(), "v6_unreachable") != Some(0)
 }
 
+/// `icmp6_ext=0`: forwarded ICMPv6 errors quoting extension headers (a
+/// Packet Too Big about a fragment) are dropped as not understood, as
+/// before 2026-12-01: the negative control of the lab check.
+pub fn icmp6_ext() -> bool {
+    arg_u64(bootargs(), "icmp6_ext") != Some(0)
+}
+
 /// `ip_ids=0`: the router's own IPv4 datagrams that may be fragmented
 /// (UDP, TCP, echo, the WireGuard outer header) keep identification 0, as
 /// before 2026-12-01: the negative control of the lab check.

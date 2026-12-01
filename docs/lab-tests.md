@@ -314,6 +314,10 @@ Modes that imply `LAB_GUEST=1`:
   - Inbound refused (`cgi-bin/fetch` back to `[::]:8086`), Packet Too Big (`icmp_errors` rises), a
     forged source `spoofed`, the guest's global address out, fragmented `ping6 -s 3000` both ways
     (negative control `LAB_ROUTER_ARGS=fw_frag=0`).
+  - Packet Too Big about a fragment (not over PPPoE): the ISP routes 2001:db8:dead::/64 with MTU
+    1280 (`cgi-bin/ptb`); the client's `ping6 -s 2000` there draws Packet Too Big quoting the
+    first fragment, and a later `ping6 -s 1300` draws none (the client learned 1280; valid only if
+    the ISP sent some). Negative control `LAB_ROUTER_ARGS=icmp6_ext=0`.
   - Negative controls `LAB_IPV6_OPEN=1` (a wan → lan accept rule: inbound reaches the client),
     `LAB_ROUTER_ARGS=wan_mtu=1500` (no PTB), `LAB_ROUTER_ARGS=lan_antispoof=0`.
   - An unused /64 of the prefix is unreachable at the router (`/api/status` `unreachable6`);

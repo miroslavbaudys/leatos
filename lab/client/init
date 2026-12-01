@@ -1577,6 +1577,37 @@ if [ -n "$v6on" ]; then
       # fragments of the learned 1400, the ISP's answer comes back in
       # fragments. Negative control: LAB_ROUTER_ARGS=fw_frag=0.
       if $bb ping6 -c 2 -W 3 -s 3000 "$ISP6" >/tmp/p6f 2>&1; then pass "ipv6 wan: fragmented ping6 -s 3000 (both ways)"; else fail "ipv6 wan: fragmented ping6 -s 3000"; $bb tail -2 /tmp/p6f | $bb sed 's/^/    | /'; fi
+      # Packet Too Big about a fragment (RFC 8201, RFC 4890): past the
+      # ISP, 2001:db8:dead::/64 has MTU 1280 (cgi-bin/ptb; not over PPPoE).
+      # ping6 -s 2000 leaves in fragments of 1400; the ISP's Packet Too Big
+      # quotes the first one, Fragment header and all, and the router must
+      # pass it back. Proof the client learned 1280: a ping6 -s 1300 (1348
+      # B) then leaves in fragments that fit, and the ISP sends no more
+      # Packet Too Big. Valid only if it sent some at all. Negative control
+      # LAB_ROUTER_ARGS=icmp6_ext=0 (dropped: the client keeps sending
+      # 1348 B and the ISP keeps answering).
+      ptbst() { $bb wget -q -T 5 -O - "http://[$ISP6]/cgi-bin/ptb" 2>/dev/null; }
+      ptbn() { echo "$1" | $bb sed -n 's/^toobig=\([0-9]*\).*/\1/p'; }
+      pt=$(ptbst)
+      case "$pt" in
+        *route=yes*)
+          t0=$(ptbn "$pt")
+          $bb ping6 -c 3 -W 1 -s 2000 2001:db8:dead::2 >/dev/null 2>&1
+          t1=$(ptbn "$(ptbst)")
+          $bb ping6 -c 2 -W 1 -s 1300 2001:db8:dead::2 >/dev/null 2>&1
+          t2=$(ptbn "$(ptbst)")
+          if [ -z "$t0" ] || [ -z "$t1" ] || [ -z "$t2" ]; then
+            fail "ipv6 wan: ptb about a fragment: INVALID, no counter from the ISP ($pt)"
+          elif [ "$t1" -le "$t0" ]; then
+            fail "ipv6 wan: ptb about a fragment: INVALID, the ISP sent no Packet Too Big ($t0 -> $t1)"
+          elif [ "$t2" = "$t1" ]; then
+            pass "ipv6 wan: Packet Too Big about a fragment reached the client: it learned 1280 (ISP sent $((t1 - t0)), none for the smaller ping)"
+          else
+            fail "ipv6 wan: Packet Too Big about a fragment lost: the client still sends too big (ISP Packet Too Big $t0 -> $t1 -> $t2)"
+          fi ;;
+        *route=no*) echo "LAB INFO: ipv6 wan: ptb about a fragment: not checked (no 2001:db8:dead::/64 at the ISP: PPPoE)" ;;
+        *) fail "ipv6 wan: ptb about a fragment: INVALID, cgi-bin/ptb did not answer ($pt)" ;;
+      esac
       # A forged source (outside the network's /64s) is dropped.
       s0=$(spoofed6)
       $bb ip -6 addr add 2001:db8:999::5/128 dev eth0 || fail "ipv6 wan: cannot add the forged address"

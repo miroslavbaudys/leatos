@@ -477,7 +477,10 @@
 #                        LAB_GUEST=1; a rule wan -> lan accept: inbound
 #                        reaches the client), LAB_ROUTER_ARGS=wan_mtu=1500
 #                        (no PTB), LAB_ROUTER_ARGS=lan_antispoof=0 (the
-#                        forged source passes).
+#                        forged source passes). Packet Too Big about a
+#                        fragment (the ISP routes 2001:db8:dead::/64 with
+#                        MTU 1280, cgi-bin/ptb): the client learns 1280;
+#                        negative control LAB_ROUTER_ARGS=icmp6_ext=0.
 #                        Also (pd): the client probes the router with
 #                        unicast NS (2 s reachable time) for 15 s: no
 #                        resolution fails, the default route stays (Router

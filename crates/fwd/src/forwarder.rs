@@ -647,6 +647,10 @@ pub struct Forwarder {
     /// static routes through it, both); off only for the lab's negative
     /// control.
     pub lan_antispoof: bool,
+    /// ICMPv6 errors quoting extension headers (a Packet Too Big about a
+    /// fragment) are matched to their flow (`quoted6`); off only for the
+    /// lab's negative control.
+    pub icmp6_ext: bool,
 }
 
 fn broadcast_of(addr: Ipv4Addr, len: u8) -> Ipv4Addr {
@@ -1022,6 +1026,7 @@ impl Forwarder {
             routes6: RouteTable::new(),
             delegated6: None,
             lan_antispoof: true,
+            icmp6_ext: true,
         }
     }
 
@@ -1547,7 +1552,12 @@ impl Forwarder {
         if !v.has_l4() || (v.is_fragment && !self.fragments) {
             return self.drop(DropReason::Fragment);
         }
-        let key = key6(f, v);
+        let mut key = key6(f, v);
+        // The lab's negative control: an error quoting extension headers is
+        // not understood, as before 2026-12-01.
+        if !self.icmp6_ext && matches!(key, Key6::Related(_)) && matches!(f.get(v.l4 + 8 + 6), Some(0 | 43 | 44 | 60)) {
+            key = Key6::Other;
+        }
         // Never an ICMPv6 error about an ICMPv6 error (RFC 4443 §2.4 e),
         // whether or not its quote is understood.
         let is_error = v.proto == PROTO_ICMPV6 && v.l4_len >= 1 && f[v.l4] < 128;
@@ -5240,6 +5250,10 @@ mod tests {
         let first = [(44u8, vec![0, 0, 0, 1, 0, 0, 0, 9]), (60u8, vec![0, 0, 1, 4, 0, 0, 0, 0])];
         let q = ipv6_frame(LAN_MAC, a6(H6), a6(S6), 63, &first, PROTO_UDP, &dgram);
         assert!(matches!(ptb_about(&mut fw, &q[ETH_HDR..q.len() - 64]), Verdict::Forward6 { egress: LAN, .. }));
+        // The lab's negative control (icmp6_ext=0): dropped, as before.
+        fw.icmp6_ext = false;
+        assert!(matches!(ptb_about(&mut fw, &q[ETH_HDR..q.len() - 64]), Verdict::Drop(_)));
+        fw.icmp6_ext = true;
         // A later fragment carries no ports: not related to anything.
         let later = [(44u8, vec![0, 0, 0x05, 0x01, 0, 0, 0, 9])];
         let q = ipv6_frame(LAN_MAC, a6(H6), a6(S6), 63, &later, PROTO_UDP, &dgram);
