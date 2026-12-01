@@ -72,6 +72,7 @@ PVH / Multiboot2 command line on x86_64, QEMU `-append` via `QEMU_APPEND`. They 
 | `dns_port_random=0` | – | one upstream DNS port per boot: the lab's negative control for its port check |
 | `dns_fail_cache=0` | – | resolution failures not cached (RFC 9520): every query for a failing name is asked again; the lab's negative control |
 | `dns_special=0` | – | special-use names (`localhost`, `onion`, private reverse names, …, `proto_dns::special`) forwarded like any name: the lab's negative control |
+| `nat_keep_ports=0` | – | NAT keeps a LAN source port only 1 time in 16 (shard by keyed hash, as before 2026-12-01): the lab's negative control |
 | `ntp=a,b` | `time.ntp_servers` | SNTP servers; `ntp=` = off |
 
 ## IPv6 (docs/ipv6.md)

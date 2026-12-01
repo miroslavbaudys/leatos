@@ -979,6 +979,7 @@ pub fn firewall() -> fwd::forwarder::Policy {
         redirects,
         router_tcp_peers,
         router_tcp_peers6,
+        router_udp: c.wireguard.as_ref().map(|w| w.listen_port).into_iter().collect(),
         timeouts: conntrack_timeouts(&c.firewall.timeouts),
     }
 }
@@ -1470,6 +1471,13 @@ pub fn v6_unreachable() -> bool {
 /// before 2026-12-01: the negative control of the lab check.
 pub fn icmp6_ext() -> bool {
     arg_u64(bootargs(), "icmp6_ext") != Some(0)
+}
+
+/// `nat_keep_ports=0`: a LAN endpoint's shard by keyed hash only, so NAT
+/// keeps its source port 1 time in 16, as before 2026-12-01 (`fwd`
+/// `ShardHints::hashed_ports`): the negative control of the lab check.
+pub fn nat_keep_ports() -> bool {
+    arg_u64(bootargs(), "nat_keep_ports") != Some(0)
 }
 
 /// `ip_ids=0`: the router's own IPv4 datagrams that may be fragmented

@@ -9,7 +9,8 @@
 # upstream DNS via the ISP, cache prefetch, serve-stale) and forwarding (TCP/ICMP through NAT, NATed
 # source, traceroute = TTL + ICMP-error NAT, 20 connections, firewall probe
 # from the ISP side, a forged LAN source dropped as "spoofed": negative
-# control LAB_ROUTER_ARGS=lan_antispoof=0), printing "LAB PASS/FAIL" lines.
+# control LAB_ROUTER_ARGS=lan_antispoof=0; NAT source ports kept: negative
+# control LAB_ROUTER_ARGS=nat_keep_ports=0), printing "LAB PASS/FAIL" lines.
 # Exit code 0 = all checks passed.
 #
 #   LAB_VERBOSE=1        print all three consoles
@@ -631,6 +632,9 @@ DNS_VIEWS="${LAB_DNS_VIEWS:-}"
 ROUTES="${LAB_ROUTES:-}"
 [[ -n "$ROUTES" ]] && GUEST=1
 PORTS="${LAB_PORTS:-}"
+# Its checks on every port run after the default ones (iperf lan0 -> lan1,
+# DHCP and pings per port): past the default 150 s since 2026-12-01.
+[[ -n "$PORTS" && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 60))
 PORTS_NET="${LAB_PORTS_NET:-lan1}"
 PORTS_EXTRA="${LAB_PORTS_EXTRA:-1}"
 PINS="${LAB_PORT_PINS:-}"

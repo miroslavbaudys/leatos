@@ -252,10 +252,13 @@ lease changes, unless `dns.upstreams` is set).
 **Status (M4): implemented** in `crates/fwd` (27 tests, including fuzzing) and
 `kernel/src/net/datapath.rs`, verified end to end in the lab:
 - NAPT/masquerade on the WAN with **endpoint-independent mapping**
-  (RFC 4787) and endpoint-dependent filtering. NAT ports 10000–39999
-  (router-local sockets use ≥ 60000; forwarded ports are skipped). The source port is kept
-  only when it is in that range, free and one of its shard's (every 16th port); else the
-  shard's next free port from there (from a keyed hash of a port outside the range).
+  (RFC 4787) and endpoint-dependent filtering. NAT ports 10000–59999 (since 2026-12-01,
+  was 10000–39999; router-local sockets use ≥ 60000; forwarded ports and WireGuard's
+  listen port are skipped). Port preservation: a connection's shard is its source port
+  % 16 when that port is in the range, so the port is kept when free (Windows / macOS
+  49152–59999, Linux 32768–59999), else the shard's next free one; parity always (RFC
+  4787 REQ-4: every port of a shard has it). Ports outside the range take a keyed-hash
+  shard of their parity. Ports below 1024 are not kept below 1024 (REQ-3, a SHOULD).
 - Conntrack: TCP state (SYN → established → closing/closed) with
   timeouts at the RFC minimums (since 2026-12-01, configurable: `[firewall.timeouts]`,
   docs/config-v2.md): TCP established 2 h 4 min; SYN sent, SYN received, FIN wait, time

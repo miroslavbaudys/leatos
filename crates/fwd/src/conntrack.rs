@@ -136,7 +136,7 @@ impl Budget {
 
 /// Inclusive NAT port range. Router-local sockets use ports >= 60000
 /// (`forwarder::ROUTER_CLIENT_PORTS`); port forwards may use the rest.
-pub const NAT_PORTS: (u16, u16) = (10_000, 39_999);
+pub const NAT_PORTS: (u16, u16) = (10_000, 59_999);
 
 /// Connection slots an early drop looks at (from where the last one
 /// stopped), so a full table costs a bounded scan per new connection.
@@ -1382,26 +1382,26 @@ mod tests {
 
     #[test]
     fn early_drop_frees_nat_ports_of_a_shard() {
-        // One of 16 shards owns ~1875 NAT ports per protocol. A host using
+        // One of 16 shards owns 3125 NAT ports per protocol. A host using
         // a new source port per packet takes them all; another host's
         // connection then early-drops one instead of failing.
         let mut ct = Conntrack::new_shard(100_000, 5, 16, 3);
         let mut n = 0;
-        for p in 1..=5000u16 {
+        for p in 1..=8000u16 {
             if ct.create(0, t(PROTO_UDP, LAN_A, p, REMOTE, 53), Some(WAN), 0).is_some() {
                 n += 1;
             }
         }
-        assert_eq!(n, 5000, "ports freed by early drops");
+        assert_eq!(n, 8000, "ports freed by early drops");
         assert_eq!(ct.stats.nat_exhausted, 0);
-        assert!(ct.stats.early_drops >= 5000 - 1875);
+        assert!(ct.stats.early_drops >= 8000 - 3125);
         let id = ct.create(0, t(PROTO_UDP, LAN_B, 7, REMOTE, 53), Some(WAN), 0).unwrap();
         assert_eq!(ct.get(id).unwrap().reply.dport % 16, 3);
         check_invariants(&ct, None);
 
         // All ports held by answered connections: refused, counted.
         let mut ct = Conntrack::new_shard(100_000, 5, 16, 3);
-        for p in 1..=1875u16 {
+        for p in 1..=3125u16 {
             let id = ct.create(0, t(PROTO_UDP, LAN_A, p, REMOTE, 53), Some(WAN), 0).unwrap();
             ct.update(0, id, Dir::Reply, 0, 10);
         }

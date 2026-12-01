@@ -105,6 +105,10 @@ pub struct Policy {
     pub router_tcp_peers: Vec<(Ipv4Addr, u16)>,
     /// The same for IPv6 servers (DNS over TLS over IPv6).
     pub router_tcp_peers6: Vec<(Ipv6Addr, u16)>,
+    /// UDP ports the router itself listens on at the WAN address below
+    /// [`ROUTER_CLIENT_PORTS`] (WireGuard's): NAPT never allocates them,
+    /// else a mapping's replies would go to that listener.
+    pub router_udp: Vec<u16>,
     /// Connection timeouts (config `[firewall.timeouts]`), both families.
     pub timeouts: crate::conntrack::Timeouts,
 }
@@ -230,6 +234,10 @@ pub struct ShardHints<'a> {
     /// The redirects: their connections, and everything to and from their
     /// targets' ports, live in the target endpoint's shard.
     pub redirects: &'a [Redirect],
+    /// Endpoint shards by keyed hash only, as before 2026-12-01 (a source
+    /// port kept 1 time in 16): the lab's negative control
+    /// (`nat_keep_ports=0`).
+    pub hashed_ports: bool,
 }
 
 /// Where a [`Rule`] applies.
@@ -523,7 +531,7 @@ enum Key {
 }
 
 /// The router's own client sockets use ports from here up (DNS upstream,
-/// SNTP); traffic to them is replies. NAPT uses 10000–39999 (conntrack
+/// SNTP); traffic to them is replies. NAPT uses 10000–59999 (conntrack
 /// `NAT_PORTS`), port forwards anything below this.
 pub const ROUTER_CLIENT_PORTS: u16 = 60_000;
 
@@ -848,12 +856,37 @@ fn pair_shard(t: &Tuple, shards: usize, hash_key: u64) -> usize {
 
 /// Shard of the internal endpoint `(proto, ip, port)`: every connection
 /// of one endpoint (EIM shares its NAT port) lives in the same shard.
+/// - A port in the NAT range: `port % shards`, the residue class that
+///   shard allocates from ([`crate::conntrack::NAT_PORTS`]), so the
+///   endpoint keeps its port when it is free (port preservation), and its
+///   parity always (RFC 4787 REQ-4; `shards` even).
+/// - Other ports (cannot be kept): a keyed hash of the endpoint, so many
+///   hosts using one fixed port (123, 500) spread over the shards, among
+///   the shards of the port's parity.
 pub fn endpoint_shard(proto: u8, ip: Ipv4Addr, port: u16, shards: usize, hash_key: u64) -> usize {
+    endpoint_shard_h(proto, ip, port, shards, hash_key, false)
+}
+
+/// [`endpoint_shard`]; `hashed`: the keyed hash for every port
+/// ([`ShardHints::hashed_ports`]).
+fn endpoint_shard_h(proto: u8, ip: Ipv4Addr, port: u16, shards: usize, hash_key: u64, hashed: bool) -> usize {
     if shards <= 1 {
         return 0;
     }
     let v = (u32::from(ip) as u64) << 24 | (port as u64) << 8 | proto as u64;
-    (crate::conntrack::mix(hash_key ^ 0x0073_6861_7264, v) % shards as u64) as usize
+    let h = crate::conntrack::mix(hash_key ^ 0x0073_6861_7264, v) as usize;
+    if hashed {
+        return h % shards;
+    }
+    let (lo, hi) = crate::conntrack::NAT_PORTS;
+    if (lo..=hi).contains(&port) {
+        return port as usize % shards;
+    }
+    if shards.is_multiple_of(2) {
+        (h % (shards / 2)) * 2 + port as usize % 2
+    } else {
+        h % shards
+    }
 }
 
 /// Which of `shards` forwarder shards (`Forwarder::new_shard`, same
@@ -915,14 +948,14 @@ pub fn shard_of(role: Role, frame: &[u8], shards: usize, hash_key: u64, hints: &
         if hints.wan == Some(t.dst)
             && let Some(to) = hints.forwards.iter().find_map(|f| f.target(t.proto, t.dport))
         {
-            return endpoint_shard(t.proto, to.0, to.1, shards, hash_key);
+            return endpoint_shard_h(t.proto, to.0, to.1, shards, hash_key, hints.hashed_ports);
         }
         // A target answering a hairpin client (to the router's address).
         if role == Role::Lan
             && internal.iter().any(|&(a, _)| a == t.dst)
             && hints.forwards.iter().any(|f| f.is_target(t.proto, t.src, t.sport))
         {
-            return endpoint_shard(t.proto, t.src, t.sport, shards, hash_key);
+            return endpoint_shard_h(t.proto, t.src, t.sport, shards, hash_key, hints.hashed_ports);
         }
     }
     if let Key::Related { inner, .. } = &key {
@@ -932,14 +965,14 @@ pub fn shard_of(role: Role, frame: &[u8], shards: usize, hash_key: u64, hints: &
         if hints.wan == Some(inner.src)
             && let Some(to) = hints.forwards.iter().find_map(|f| f.target(inner.proto, inner.sport))
         {
-            return endpoint_shard(inner.proto, to.0, to.1, shards, hash_key);
+            return endpoint_shard_h(inner.proto, to.0, to.1, shards, hash_key, hints.hashed_ports);
         }
         // The target about a hairpin packet from a router address.
         if role == Role::Lan
             && internal.iter().any(|&(a, _)| a == inner.src)
             && hints.forwards.iter().any(|f| f.is_target(inner.proto, inner.dst, inner.dport))
         {
-            return endpoint_shard(inner.proto, inner.dst, inner.dport, shards, hash_key);
+            return endpoint_shard_h(inner.proto, inner.dst, inner.dport, shards, hash_key, hints.hashed_ports);
         }
     }
     // Port forwards first: they win over redirects in the forwarder too.
@@ -953,7 +986,7 @@ pub fn shard_of(role: Role, frame: &[u8], shards: usize, hash_key: u64, hints: &
         if let Some(t) = flow
             && let Some(to) = redirect_endpoint(hints.redirects, &t, &router, &inside)
         {
-            return endpoint_shard(t.proto, to.0, to.1, shards, hash_key);
+            return endpoint_shard_h(t.proto, to.0, to.1, shards, hash_key, hints.hashed_ports);
         }
     }
     match (role, key) {
@@ -961,9 +994,9 @@ pub fn shard_of(role: Role, frame: &[u8], shards: usize, hash_key: u64, hints: &
         (Role::Lan, Key::Related { inner, .. }) if inside(inner.src) => {
             pair_shard(&inner, shards, hash_key)
         }
-        (Role::Lan, Key::Flow(t, _)) => endpoint_shard(t.proto, t.src, t.sport, shards, hash_key),
+        (Role::Lan, Key::Flow(t, _)) => endpoint_shard_h(t.proto, t.src, t.sport, shards, hash_key, hints.hashed_ports),
         (Role::Lan, Key::Related { inner, .. }) => {
-            endpoint_shard(inner.proto, inner.dst, inner.dport, shards, hash_key)
+            endpoint_shard_h(inner.proto, inner.dst, inner.dport, shards, hash_key, hints.hashed_ports)
         }
         (Role::Wan, Key::Flow(t, _)) => t.dport as usize % shards,
         (Role::Wan, Key::Related { inner, .. }) => inner.sport as usize % shards,
@@ -1288,6 +1321,9 @@ impl Forwarder {
                     reserved.push((p, f.lo, f.hi));
                 }
             }
+        }
+        for &p in policy.as_ref().map_or(&[][..], |p| &p.router_udp[..]) {
+            reserved.push((PROTO_UDP, p, p));
         }
         self.ct.set_reserved(reserved);
         let timeouts = policy.as_ref().map(|p| p.timeouts).unwrap_or_default();
@@ -3663,6 +3699,74 @@ mod tests {
     }
 
     #[test]
+    fn source_ports_are_kept_and_parity_always() {
+        use crate::conntrack::Conntrack;
+        let shards = 16;
+        let tables: Vec<_> = (0..shards).map(|k| Conntrack::new_shard(1000, 42, shards as u16, k as u16)).collect();
+        let mut tables = tables;
+        let mut out = |host: Ipv4Addr, sport: u16| {
+            let k = endpoint_shard(PROTO_UDP, host, sport, shards, 42);
+            let id = tables[k].create(0, crate::conntrack::Tuple { proto: PROTO_UDP, src: host, sport, dst: SERVER, dport: 3478 }, Some(ROUTER_WAN), 0).unwrap();
+            let port = tables[k].get(id).unwrap().reply.dport;
+            // A reply from the WAN finds the shard by the port.
+            assert_eq!(port as usize % shards, k);
+            port
+        };
+        // In the NAT range (Windows / macOS 49152-, Linux 32768-): kept.
+        for sport in [10_000, 33_333, 49_152, 51_234, 59_999] {
+            assert_eq!(out(HOST, sport), sport, "kept");
+        }
+        // Taken by another host: another port, of the same parity (RFC 4787 REQ-4).
+        let p = out(Ipv4Addr::new(192, 168, 1, 101), 51_234);
+        assert_ne!(p, 51_234);
+        assert_eq!(p % 2, 0);
+        // Outside the range (cannot be kept): parity still, and hosts
+        // on one fixed port spread over the shards.
+        for sport in [123u16, 500, 60_001, 65_534] {
+            assert_eq!(out(HOST, sport) % 2, sport % 2, "{sport}");
+        }
+        let spread: alloc::collections::BTreeSet<_> =
+            (1..=40u8).map(|h| endpoint_shard(PROTO_UDP, Ipv4Addr::new(192, 168, 1, h), 123, shards, 42)).collect();
+        assert!(spread.len() >= 6 && spread.iter().all(|k| k % 2 == 1), "{spread:?}");
+    }
+
+    #[test]
+    fn hashed_ports_control_brings_back_the_old_shards() {
+        // nat_keep_ports=0: a LAN endpoint's shard by hash, so its port is
+        // in its shard (keepable) about 1 time in 16, not always.
+        let keep = ShardHints::default();
+        let hashed = ShardHints { hashed_ports: true, ..keep };
+        let (mut kept, mut by_hash) = (0, 0);
+        for sport in 50_000..50_064u16 {
+            let f = udp_frame(LAN_MAC, HOST, SERVER, sport, 3478);
+            let f = &f[..f.len() - 64];
+            kept += (shard_of(Role::Lan, f, 16, 42, &keep) == sport as usize % 16) as usize;
+            by_hash += (shard_of(Role::Lan, f, 16, 42, &hashed) == sport as usize % 16) as usize;
+        }
+        assert_eq!(kept, 64);
+        assert!(by_hash < 16, "{by_hash}");
+    }
+
+    #[test]
+    fn napt_never_takes_the_routers_own_udp_ports() {
+        // WireGuard listens on 51820 at the WAN address (net::wg takes those
+        // datagrams before the forwarder): a LAN host's mapping must not
+        // get it, else its replies go to WireGuard.
+        let mut fw = router();
+        zoned(&mut fw);
+        fw.set_policy(Some(Policy { forward: vec![0, 0b111, 0b011], router_udp: vec![51_820], ..Policy::default() }));
+        let mut f = udp_frame(LAN_MAC, HOST, SERVER, 51_820, 3478);
+        let Verdict::Forward { egress: WAN, len, .. } = run(&mut fw, 0, LAN, &mut f) else { panic!() };
+        let nat = ports(&f[..len]).1;
+        assert_ne!(nat, 51_820);
+        // Without the reservation the port is kept (control).
+        fw.set_policy(Some(Policy { forward: vec![0, 0b111, 0b011], ..Policy::default() }));
+        let mut f = udp_frame(LAN_MAC, Ipv4Addr::new(192, 168, 1, 102), SERVER, 51_820, 3478);
+        let Verdict::Forward { egress: WAN, len, .. } = run(&mut fw, 0, LAN, &mut f) else { panic!() };
+        assert_eq!(ports(&f[..len]).1, 51_820);
+    }
+
+    #[test]
     fn policy_timeouts_reach_both_tables() {
         let mut fw = router();
         zoned(&mut fw);
@@ -3842,7 +3946,7 @@ mod tests {
     fn forwarded_and_hairpin_connections_keep_one_shard() {
         let forwards = [fwd(8443, 8443, Some(443), None, true)];
         let internal = [(ROUTER_LAN, 24)];
-        let hints = ShardHints { internal: &internal, routed: &[], wan: Some(ROUTER_WAN), forwards: &forwards, redirects: &[] };
+        let hints = ShardHints { internal: &internal, routed: &[], wan: Some(ROUTER_WAN), forwards: &forwards, redirects: &[], hashed_ports: false };
         let mut fws = shards();
         for fw in &mut fws {
             with_forwards(fw, forwards.to_vec());
@@ -3936,7 +4040,7 @@ mod tests {
     fn forward_target_going_out_keeps_one_shard() {
         let forwards = [PortForward { protos: proto::TCP | proto::UDP, ..fwd(8443, 8443, Some(443), None, true) }];
         let internal = [(ROUTER_LAN, 24)];
-        let hints = ShardHints { internal: &internal, routed: &[], wan: Some(ROUTER_WAN), forwards: &forwards, redirects: &[] };
+        let hints = ShardHints { internal: &internal, routed: &[], wan: Some(ROUTER_WAN), forwards: &forwards, redirects: &[], hashed_ports: false };
         let mut fws = shards();
         for fw in &mut fws {
             with_forwards(fw, forwards.to_vec());
@@ -3973,9 +4077,11 @@ mod tests {
 
     #[test]
     fn icmp_errors_about_forwarded_and_hairpin_connections_find_their_shard() {
-        let forwards = [fwd(8443, 8443, Some(443), None, true)];
+        // Target port 444: even, the forwarded 8443 odd, so the blind control's
+        // WAN shard (8443 % 16) never meets the target's (parity kept).
+        let forwards = [fwd(8443, 8443, Some(444), None, true)];
         let internal = [(ROUTER_LAN, 24)];
-        let hints = ShardHints { internal: &internal, routed: &[], wan: Some(ROUTER_WAN), forwards: &forwards, redirects: &[] };
+        let hints = ShardHints { internal: &internal, routed: &[], wan: Some(ROUTER_WAN), forwards: &forwards, redirects: &[], hashed_ports: false };
         // Negative control: the hints without the forwards (the old
         // mapping) put some of them elsewhere.
         let blind = ShardHints { forwards: &[], ..hints };
@@ -3992,7 +4098,7 @@ mod tests {
             let len = f.len() - 64;
             let k = shard_of(Role::Wan, &f[..len], SHARDS, 42, &hints);
             assert!(matches!(fws[k].process(0, WAN, &mut f, len), Verdict::Forward { egress: LAN, .. }));
-            let mut r = tcp_frame(LAN_MAC, NAS, client, 443, 30_000 + i, TCP_SYN | TCP_ACK);
+            let mut r = tcp_frame(LAN_MAC, NAS, client, 444, 30_000 + i, TCP_SYN | TCP_ACK);
             let len = r.len() - 64;
             let Verdict::Forward { egress: WAN, len, .. } = fws[k].process(1, LAN, &mut r, len) else {
                 panic!("DNAT reply {i} not forwarded")
@@ -4016,7 +4122,7 @@ mod tests {
             let Verdict::Forward { len, .. } = fws[k].process(0, LAN, &mut f, len) else { panic!("hairpin {i}") };
             let syn = f[..len].to_vec();
             let natport = ports(&syn).1;
-            let mut r = tcp_frame(LAN_MAC, NAS, ROUTER_LAN, 443, natport, TCP_SYN | TCP_ACK);
+            let mut r = tcp_frame(LAN_MAC, NAS, ROUTER_LAN, 444, natport, TCP_SYN | TCP_ACK);
             let len = r.len() - 64;
             let Verdict::Forward { len, .. } = fws[k].process(1, LAN, &mut r, len) else { panic!("hairpin reply {i}") };
             let mut e = icmp_about(LAN_MAC, host, ROUTER_LAN, ICMP_DEST_UNREACH, 3, &r[..len]);
@@ -4466,7 +4572,7 @@ mod tests {
         let internal = [(ROUTER_LAN, 24), (ROUTER_GUEST, 24)];
         for from in [None, Some(2)] {
             let redirects = [ntp_to(target, from)];
-            let hints = ShardHints { internal: &internal, routed: &[], wan: Some(ROUTER_WAN), forwards: &[], redirects: &redirects };
+            let hints = ShardHints { internal: &internal, routed: &[], wan: Some(ROUTER_WAN), forwards: &[], redirects: &redirects, hashed_ports: false };
             let mut fws = shards();
             for fw in &mut fws {
                 with_redirects(fw, redirects.to_vec());

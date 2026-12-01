@@ -96,17 +96,16 @@ Keep them current when you change what they describe; keep this file to the map 
   future services) runs in `Priority::Service` tasks and reaches the datapath only through
   `net::shared` (`spin::Mutex` + atomics, no `RefCell`, so tasks can move to other cores).
   Forwarded packets never leave the datapath task.
-- **Ports:** NAT uses 10000–39999 (skipping forwarded ports). Router-local client sockets (SNTP
-  60000–60999, DNS upstream 61000–65535 with a fresh random port per query, DoT TCP 61000–64999,
-  future ones) must bind ≥ 60000 (`fwd::forwarder::ROUTER_CLIENT_PORTS`; TCP replies pass only from
-  `Policy::router_tcp_peers`) so replies are never mistaken for NAT or port-forward traffic. UDP
-  from outside reaches only bound client ports (`net::shared::CLIENT_PORTS` →
-  `fwd::forwarder::ClientPorts`; 68 only from 67, 546 only from 547), the rest is dropped
-  silently; UDP to any router port nobody bound is dropped silently by `net::local` too, and so
-  is any other protocol but TCP, ICMP echo and IGMP / MLD queries (`local.other_dropped`), so the
-  router answers no UDP or protocol scan; TCP to a closed port gets a RST (`proto_tcp`). Port
-  forwards may use anything below 60000
-  (validated).
+- **Ports:** NAT uses 10000–59999 (skipping forwarded ports and WireGuard's listen port).
+  Router-local client sockets (SNTP 60000–60999, DNS upstream 61000–65535 with a fresh random port
+  per query, DoT TCP 61000–64999, future ones) must bind ≥ 60000
+  (`fwd::forwarder::ROUTER_CLIENT_PORTS`; TCP replies pass only from `Policy::router_tcp_peers`) so
+  replies are never mistaken for NAT or port-forward traffic. UDP from outside reaches only bound
+  client ports (`net::shared::CLIENT_PORTS` → `fwd::forwarder::ClientPorts`; 68 only from 67, 546
+  only from 547), the rest is dropped silently; UDP to any router port nobody bound is dropped
+  silently by `net::local` too, and so is any other protocol but TCP, ICMP echo and IGMP / MLD
+  queries (`local.other_dropped`), so the router answers no UDP or protocol scan; TCP to a closed
+  port gets a RST (`proto_tcp`). Port forwards may use anything below 60000 (validated).
 - **Packet buffers** come only from `net::packet` (bounded pool, no allocation per packet). On
   pool exhaustion, drop; never grow.
 - **IRQ handlers** (`irq::register` actions) only acknowledge or mask hardware and touch atomics.

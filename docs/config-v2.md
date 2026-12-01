@@ -232,8 +232,9 @@ Port forwarding (DNAT) from the WAN address.
 A forward also lets the flow through the firewall: no separate rule is
 needed (like OpenWrt redirects). Port interactions with the router's own
 ports:
-- **NAPT ports (10000–39999):** forwarded ports in this range are skipped
-  when NAPT allocates a source port, so a mapping never shadows a forward
+- **NAPT ports (10000–59999):** forwarded ports in this range, and
+  WireGuard's listen port (`Policy::router_udp`), are skipped when NAPT
+  allocates a source port, so a mapping never shadows them
   (`Conntrack::set_reserved`).
 - **The target going out:** connections from a forward's target endpoint
   (`to`, e.g. a torrent client's listen port) leave from the forward's

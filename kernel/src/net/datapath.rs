@@ -305,6 +305,8 @@ const NEIGH6_INCOMPLETE: usize = 64;
 pub struct Datapath {
     sh: &'static Shared,
     hash_key: u64,
+    /// Boot argument `nat_keep_ports=0` (`fwd::ShardHints::hashed_ports`).
+    hashed_ports: bool,
     shards: Vec<Mutex<Forwarder>>,
     /// Per link: neighbors on that link.
     neigh: Vec<Mutex<NeighTable<PacketBuf>>>,
@@ -514,6 +516,7 @@ impl Datapath {
         let dp = Self {
             sh,
             hash_key,
+            hashed_ports: !crate::config::nat_keep_ports(),
             shards,
             neigh: ifaces
                 .iter()
@@ -977,6 +980,7 @@ impl Datapath {
             wan: self.addrs[WAN as usize].lock().map(|(a, _)| a),
             forwards: &topo.forwards,
             redirects: &topo.redirects,
+            hashed_ports: self.hashed_ports,
         };
         // Fragments held for a first fragment that just came (rare: the
         // Vec stays empty and unallocated otherwise).

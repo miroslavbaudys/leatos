@@ -760,6 +760,22 @@ else
   fail "lan anti-spoofing: cannot add the forged address"
 fi
 
+# Port preservation (RFC 4787): connections from source ports in the NAT
+# range (10000-59999: Linux's and Windows / macOS's ephemeral ports) keep
+# them; the ISP's cgi-bin/srcport reports the port it sees. Negative
+# control LAB_ROUTER_ARGS=nat_keep_ports=0 (shards by hash: a port is kept
+# 1 time in 16).
+pkept=0; pseen=""
+for sp in 33333 49999 51234 58001; do
+  got=$(printf 'GET /cgi-bin/srcport HTTP/1.0\r\n\r\n' | $bb nc -p "$sp" -w 3 "$ISP" 80 2>/dev/null | $bb sed -n 's/^port=\([0-9]*\).*/\1/p')
+  pseen="$pseen $sp->${got:-none}"
+  [ "$got" = "$sp" ] && pkept=$((pkept + 1))
+done
+case "$pseen" in
+  *none*) fail "nat port preservation: INVALID, no answer from cgi-bin/srcport ($pseen)" ;;
+  *) if [ "$pkept" = 4 ]; then pass "nat port preservation: 4 of 4 source ports kept ($pseen)"; else fail "nat port preservation: $pkept of 4 source ports kept ($pseen)"; fi ;;
+esac
+
 # Connection timeouts (config [firewall.timeouts], applied live): with
 # udp = udp_stream = 5 s, 40 UDP datagrams from distinct ports to the ISP
 # (port 40000, never answered but by an ICMP unreachable, which counts as

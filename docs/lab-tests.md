@@ -85,6 +85,8 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
   `mgmt.throttle.evicted` rises. Negative controls `LAB_MGMT_SAME_SOURCE=1`,
   `LAB_ROUTER_ARGS=mgmt_evict=0`.
 - Firewall end to end.
+- NAT port preservation: TCP from source ports 33333, 49999, 51234, 58001 reaches the ISP
+  (`cgi-bin/srcport`) from the same ports. Negative control `LAB_ROUTER_ARGS=nat_keep_ports=0`.
 - LAN anti-spoofing (BCP 38): the client pings the ISP from 198.18.0.77, outside its network;
   the router drops it (`spoofed` rises). Negative control `LAB_ROUTER_ARGS=lan_antispoof=0`.
 - Client ports, from the router's WAN capture: the ISP's UDP probes to unbound client ports and 68

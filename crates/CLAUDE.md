@@ -60,6 +60,10 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
   `Forwarder::forward_fragment`, early ones held ≤ 16 / 250 ms; tiny and offset-1 TCP fragments
   refused.
 - `forwarder` pipeline, shardable (`shard_of`, `Forwarder::new_shard`):
+  - A LAN endpoint's shard (`endpoint_shard`): its port % shards when in `NAT_PORTS`
+    (10000–59999; the port is then kept when free, parity always), else a keyed hash of the
+    port's parity; `ShardHints::hashed_ports` = hash only (lab control `nat_keep_ports=0`).
+    `Policy::router_udp` (WireGuard's listen port) is never allocated.
   - Zone firewall `Policy`: forward bitmask + input service mask per zone + ordered `Rule`s (first
     match, `rule_hits`; `Action::Reject` answers with a RST / ICMP port unreachable,
     rate-limited).
