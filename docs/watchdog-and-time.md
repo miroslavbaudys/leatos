@@ -162,4 +162,28 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   option 42. Negative controls `LAB_ROUTER_ARGS=ntp_serve=0` and
   `ntp=203.0.113.99` (never synced).
 
+## The RTC's time before SNTP (`wallclock::RtcSync`)
+- Each RTC measurement that finds it within 100 ms of the SNTP-synced
+  clock is a mark (Unix seconds, upstream stratum), stored with the
+  leases (`leases` record version 3, docs/config-and-storage.md) once it
+  is 6 h newer than the stored one: at most 4 writes a day.
+- At boot, before any SNTP sync, the RTC is measured (about 10 s). If it
+  reads at or after the stored mark and at most 7 days past it, the wall
+  clock is taken from it (`rtc : holding its time until SNTP: …`); else
+  `rtc : not taken as the time (never checked / reads before its last
+  check / last checked N days ago)`. A reset RTC reads before the mark,
+  one set far off beyond the window.
+- While holding, the RTC is measured every 64 s and the measurements go
+  through `proto_sntp::discipline` like SNTP samples: the counter's rate
+  is learned against the RTC, slewed, never stepped back.
+- The NTP server answers from it (`Source::from_rtc`): stratum = the
+  mark's + 2, reference ID `LOCL`, reference time = the mark, root
+  dispersion = 101 ms (tolerance + measurement) + 50 ppm × the time since
+  the mark; not served past 1 s (about 5 h; clients drop servers past
+  1.5 s of root distance anyway). `/api/status` `time.rtc_hold`.
+- DNS over TLS takes the held time as known (certificate dates checked
+  against it); within 7 days a 50 ppm RTC is at most 30 s off.
+- The first SNTP sync ends it (a step if needed, logged).
+- Test: `scripts/holdover-test.sh` (x86_64) with negative controls.
+
 Open: DHCP-provided NTP servers on the WAN.

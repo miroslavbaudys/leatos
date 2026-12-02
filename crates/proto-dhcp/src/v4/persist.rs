@@ -11,6 +11,14 @@
 //! restart) or `u8 0`. A kernel that reads only version 1 takes the other
 //! slot's older record.
 //!
+//! Version [`FORMAT_V3`]: version 2, then `u8 1, i64 unix seconds, u8
+//! stratum` (the last time the battery-backed RTC was found within
+//! tolerance of the SNTP-synced clock, and the upstream's stratum then:
+//! [`RtcMark`], so the next boot may take the time from the RTC before
+//! SNTP, `wallclock::RtcSync`) or `u8 0`. Not lease data, but this is the
+//! only record written now and then (the store's layout is fixed); a
+//! kernel that reads up to version 2 takes the other slot's older record.
+//!
 //! No expiry is stored: [`super::server::Server::restore`] gives every
 //! restored lease a full lease time again. A client's lease never outlives
 //! its last renewal plus the lease time, so the router may hold an address
@@ -26,6 +34,16 @@ use core::net::{Ipv4Addr, Ipv6Addr};
 pub const FORMAT: u32 = 1;
 /// With the WAN's last delegated prefix ([`encode_v2`]).
 pub const FORMAT_V2: u32 = 2;
+/// And the RTC's last check against SNTP ([`encode_v3`]).
+pub const FORMAT_V3: u32 = 3;
+
+/// When the RTC was last found right (Unix seconds), and the stratum of
+/// the SNTP source it was checked against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RtcMark {
+    pub verified: i64,
+    pub stratum: u8,
+}
 
 /// Upper bounds, so a damaged record cannot ask for much memory.
 pub const MAX_NETWORKS: usize = 64;
@@ -131,14 +149,55 @@ pub fn encode_v2(nets: &[Network], prefix: Option<(Ipv6Addr, u8)>) -> Vec<u8> {
 /// A record's leases and the WAN's last delegated prefix ([`decode_version`]).
 pub type Decoded = (Vec<Network>, Option<(Ipv6Addr, u8)>);
 
-/// Decode a record of schema `version` (1 or 2): the leases and, from
-/// version 2, the last delegated prefix.
-pub fn decode_version(version: u32, data: &[u8]) -> Result<Decoded, Error> {
+/// [`encode_v2`] plus the RTC's last check (version [`FORMAT_V3`]).
+pub fn encode_v3(nets: &[Network], prefix: Option<(Ipv6Addr, u8)>, rtc: Option<RtcMark>) -> Vec<u8> {
+    let mut out = encode_v2(nets, prefix);
+    match rtc {
+        Some(m) => {
+            out.push(1);
+            out.extend_from_slice(&m.verified.to_be_bytes());
+            out.push(m.stratum);
+        }
+        None => out.push(0),
+    }
+    out
+}
+
+/// Decode a record of schema `version` (1, 2 or 3): the leases, from
+/// version 2 the last delegated prefix, from version 3 the RTC's mark.
+pub fn decode_v3(version: u32, data: &[u8]) -> Result<(Decoded, Option<RtcMark>), Error> {
     if version < FORMAT_V2 {
-        return decode(data).map(|n| (n, None));
+        return decode(data).map(|n| ((n, None), None));
     }
     let mut r = Reader(data);
-    let nets = networks(&mut r)?;
+    let decoded = v2_body(&mut r)?;
+    let mark = if version >= FORMAT_V3 {
+        match r.u8()? {
+            0 => None,
+            _ => {
+                let mut b = [0u8; 8];
+                b.copy_from_slice(r.take(8)?);
+                Some(RtcMark { verified: i64::from_be_bytes(b), stratum: r.u8()? })
+            }
+        }
+    } else {
+        None
+    };
+    if !r.0.is_empty() {
+        return Err(Error::TrailingBytes);
+    }
+    Ok((decoded, mark))
+}
+
+/// Decode a record of schema `version` (1, 2 or 3): the leases and, from
+/// version 2, the last delegated prefix.
+pub fn decode_version(version: u32, data: &[u8]) -> Result<Decoded, Error> {
+    decode_v3(version, data).map(|(d, _)| d)
+}
+
+/// The leases and the prefix of a version 2 (or later) record.
+fn v2_body(r: &mut Reader<'_>) -> Result<Decoded, Error> {
+    let nets = networks(r)?;
     let prefix = match r.u8()? {
         0 => None,
         _ => {
@@ -148,9 +207,6 @@ pub fn decode_version(version: u32, data: &[u8]) -> Result<Decoded, Error> {
             (l <= 128).then_some((Ipv6Addr::from(a), l))
         }
     };
-    if !r.0.is_empty() {
-        return Err(Error::TrailingBytes);
-    }
     Ok((nets, prefix))
 }
 
@@ -266,6 +322,24 @@ mod tests {
         assert_eq!(decode_version(FORMAT, &encode(&nets)), Ok((nets.clone(), None)));
         for n in 0..b.len() {
             assert!(decode_version(FORMAT_V2, &b[..n]).is_err(), "cut at {n}");
+        }
+    }
+
+    #[test]
+    fn v3_carries_the_rtc_mark() {
+        let nets = vec![Network { name: "lan".into(), leases: vec![] }];
+        let p = Some(("2001:db8:5::".parse().unwrap(), 60));
+        let m = RtcMark { verified: 1_794_916_800, stratum: 2 };
+        let b = encode_v3(&nets, p, Some(m));
+        assert_eq!(decode_v3(FORMAT_V3, &b), Ok(((nets.clone(), p), Some(m))));
+        assert_eq!(decode_version(FORMAT_V3, &b), Ok((nets.clone(), p)));
+        assert_eq!(decode_version(FORMAT_V2, &b), Err(Error::TrailingBytes), "not a version 2 record");
+        let none = encode_v3(&nets, None, None);
+        assert_eq!(decode_v3(FORMAT_V3, &none), Ok(((nets.clone(), None), None)));
+        // Older records: no mark.
+        assert_eq!(decode_v3(FORMAT_V2, &encode_v2(&nets, p)), Ok(((nets.clone(), p), None)));
+        for n in 0..b.len() {
+            assert!(decode_v3(FORMAT_V3, &b[..n]).is_err(), "cut at {n}");
         }
     }
 }

@@ -149,8 +149,8 @@ Keep them current when you change what they describe; keep this file to the map 
 - `scripts/unsafe-report.sh`: the unsafe audit surface.
 - Tests, their options and negative controls: **docs/lab-tests.md**. `scripts/smoke-test.sh`,
   `scripts/lab-test.sh` (+ `LAB_*` modes), feature tests `store-`, `lease-`, `cli-`, `pppoe-`,
-  `vlan-`, `upgrade-`, `persist-`, `install-test.sh`; `bufferbloat.sh`, `soak-test.sh`; fuzzing
-  `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.
+  `vlan-`, `upgrade-`, `persist-`, `install-`, `holdover-test.sh`; `bufferbloat.sh`,
+  `soak-test.sh`; fuzzing `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.
 - apu4:
   - `scripts/apu-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE] [--cmdline "..."]`:
     bootable SD image (`target/apu4/leatos-apu4.img`: MBR + FAT32 + Limine BIOS → Multiboot2, plus
@@ -206,6 +206,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | SD driver | `QEMU_STORE_BUS=sd scripts/store-test.sh` (and `STORE_MIB=4096`) |
 | AHCI driver | `QEMU_STORE_BUS=ahci` store-, lease-, cli- (also x86_64), persist-, install-test |
 | DHCP, store, `svc` | `lease-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
+| RTC, `wallclock`, NTP, lease record | `holdover-test.sh` and its controls, `lab-test.sh` (x86_64) |
 | console, CLI, config, `svc`, keyboard | `cli-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
 | screen, framebuffer, Multiboot2 header | `LEATOS_BOOT=limine` smoke; `QEMU_PROXMOX=1` + `-device VGA` and a disk image: screendump (docs/proxmox.md §8) |
 | mgmt, upgrade, kexec, store, watchdog, boot, x86 NIC path | `upgrade-test.sh`, `persist-test.sh` (also `QEMU_STORE_BUS=sd`) |

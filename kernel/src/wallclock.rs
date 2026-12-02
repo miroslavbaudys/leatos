@@ -18,6 +18,18 @@
 //! and when it is more than [`RTC_TOLERANCE_NS`] off the wall clock it
 //! writes it at a wall-clock half second (`arch::rtc::write` releases the
 //! divider; the next second follows 500 ms later), then measures again.
+//!
+//! Holding the time from the RTC: each measurement that finds the RTC
+//! within tolerance of the SNTP-synced clock is a *mark* (Unix seconds,
+//! upstream stratum), stored with the leases (`net::svc::LeaseStore`,
+//! `proto_dhcp::v4::persist` version 3). At the next boot, before any
+//! SNTP sync, the wall clock is taken from the RTC if it reads at or after
+//! the stored mark and at most [`MAX_HOLD_SECS`] past it (a reset RTC
+//! reads earlier, one set far off reads beyond): measured every
+//! [`HOLD_MEASURE_EVERY_NS`] and fed to a `proto_sntp::discipline` like SNTP
+//! samples, so the counter's rate error is learned against the RTC.
+//! [`holding`] tells `net::ntp` to serve it with the dispersion of an RTC
+//! (`proto_sntp::server::Source::from_rtc`); the first SNTP sync ends it.
 
 use crate::{println, timer};
 use alloc::format;
@@ -29,6 +41,12 @@ use core::sync::atomic::{AtomicI64, Ordering};
 static CLOCK: spin::Mutex<Option<proto_sntp::Clock>> = spin::Mutex::new(None);
 /// The RTC's time as Unix ns at monotonic 0; `i64::MIN` = none.
 static RTC_OFFSET: AtomicI64 = AtomicI64::new(i64::MIN);
+/// The RTC's last check against SNTP as (Unix seconds, stratum): from the
+/// store at boot, and the newest one this boot (to be stored).
+static STORED_MARK: spin::Mutex<Option<(i64, u8)>> = spin::Mutex::new(None);
+static MARK: spin::Mutex<Option<(i64, u8)>> = spin::Mutex::new(None);
+/// Holding the time from the RTC: the stored mark it relies on.
+static HOLDING: spin::Mutex<Option<(i64, u8)>> = spin::Mutex::new(None);
 
 const SEC: i64 = 1_000_000_000;
 
@@ -52,6 +70,27 @@ fn uptime_ns() -> i64 {
 /// The time, if known.
 pub fn now() -> Option<UnixTime> {
     offset().map(|off| UnixTime(off.saturating_add(uptime_ns())))
+}
+
+/// The wall clock (SNTP's, or the RTC's while holding).
+pub fn clock() -> Option<proto_sntp::Clock> {
+    *CLOCK.lock()
+}
+
+/// The stored mark, read with the leases at boot.
+pub fn restore_mark(mark: Option<(i64, u8)>) {
+    *STORED_MARK.lock() = mark;
+}
+
+/// The newest mark (this boot's, else the stored one): what to store.
+pub fn mark() -> Option<(i64, u8)> {
+    MARK.lock().or(*STORED_MARK.lock())
+}
+
+/// Holding the time from the RTC: the mark (Unix seconds, stratum) it
+/// relies on.
+pub fn holding() -> Option<(i64, u8)> {
+    *HOLDING.lock()
 }
 
 /// One read of the RTC: the interval of RTC offsets (Unix ns at monotonic
@@ -104,6 +143,10 @@ const WRITE_LEAD_NS: i64 = 50_000_000;
 const VERIFY_AFTER_NS: i64 = SEC;
 /// The RTC is measured again this often while the wall clock is known.
 const MEASURE_EVERY_NS: i64 = 3600 * SEC;
+/// The RTC is taken as the time at most this long after its last check.
+pub const MAX_HOLD_SECS: i64 = 7 * 86_400;
+/// While holding, the RTC is measured this often (the rate fit's samples).
+const HOLD_MEASURE_EVERY_NS: i64 = 64 * SEC;
 
 enum RtcState {
     /// Nothing to do until `next` (uptime ns), or until SNTP syncs.
@@ -127,6 +170,13 @@ pub struct RtcSync {
     verify: bool,
     /// A measurement was compared with the wall clock.
     compared: bool,
+    /// SNTP synced this boot, and its stratum.
+    sntp: bool,
+    stratum: u8,
+    /// Holding the time from the RTC: the rate fit over its measurements.
+    hold: Option<proto_sntp::discipline::Discipline>,
+    /// Told the log why the RTC is not taken as the time.
+    refused: bool,
 }
 
 impl Default for RtcSync {
@@ -138,11 +188,28 @@ impl Default for RtcSync {
 impl RtcSync {
     pub fn new() -> Self {
         let next = crate::arch::rtc::present().then_some(0);
-        RtcSync { state: RtcState::Idle { next }, err: None, since: None, verify: false, compared: false }
+        RtcSync {
+            state: RtcState::Idle { next },
+            err: None,
+            since: None,
+            verify: false,
+            compared: false,
+            sntp: false,
+            stratum: 0,
+            hold: None,
+            refused: false,
+        }
     }
 
-    /// SNTP set the wall clock: compare soon if never compared yet.
-    pub fn synced(&mut self) {
+    /// SNTP set the wall clock (its source at `stratum`): holding the
+    /// RTC's time ends; compare soon if never compared yet.
+    pub fn synced(&mut self, stratum: u8) {
+        self.sntp = true;
+        self.stratum = stratum;
+        if self.hold.take().is_some() {
+            *HOLDING.lock() = None;
+            println!("  rtc             : SNTP synced, no longer holding the RTC's time");
+        }
         if !self.compared
             && crate::arch::rtc::present()
             && let RtcState::Idle { next } = &mut self.state
@@ -181,7 +248,7 @@ impl RtcSync {
             // Unreadable (dead battery, garbage date): write it if we can.
             self.err = None;
             self.verify = false;
-            self.state = match offset() {
+            self.state = match offset().filter(|_| self.sntp) {
                 Some(off) => RtcState::Write { at: next_half(off), tries: 0 },
                 None => RtcState::Idle { next: None },
             };
@@ -210,6 +277,10 @@ impl RtcSync {
     fn measured(&mut self, rtc_off: i64) {
         RTC_OFFSET.store(rtc_off, Ordering::Release);
         let now = uptime_ns();
+        if !self.sntp {
+            self.hold_step(rtc_off, now);
+            return;
+        }
         let Some(off) = offset() else {
             // Nothing to compare with until SNTP (`synced`).
             self.state = RtcState::Idle { next: None };
@@ -226,8 +297,50 @@ impl RtcSync {
         self.state = if err.abs() > RTC_TOLERANCE_NS {
             RtcState::Write { at: next_half(off), tries: 0 }
         } else {
+            // Right: a mark for the next boot.
+            *MARK.lock() = Some(((off + now).div_euclid(SEC), self.stratum));
             RtcState::Idle { next: Some(now + MEASURE_EVERY_NS) }
         };
+    }
+
+    /// A measurement before any SNTP sync: hold the RTC's time if the
+    /// stored mark vouches for it.
+    fn hold_step(&mut self, rtc_off: i64, now: i64) {
+        if self.hold.is_none() {
+            let rtc_secs = (rtc_off + now).div_euclid(SEC);
+            let stored = *STORED_MARK.lock();
+            let ok = stored.filter(|&(v, _)| rtc_secs >= v && rtc_secs - v <= MAX_HOLD_SECS);
+            let Some((v, st)) = ok else {
+                if !self.refused {
+                    self.refused = true;
+                    println!(
+                        "  rtc             : not taken as the time ({})",
+                        match stored {
+                            None => String::from("never checked against SNTP"),
+                            Some((v, _)) if rtc_secs < v => format!("reads before its last check, {}", DateTime::from_unix_secs(v)),
+                            Some((v, _)) => format!("last checked {} days ago", (rtc_secs - v) / 86_400),
+                        }
+                    );
+                }
+                self.state = RtcState::Idle { next: None };
+                return;
+            };
+            self.hold = Some(proto_sntp::discipline::Discipline::new());
+            *HOLDING.lock() = Some((v, st));
+            println!(
+                "  rtc             : holding its time until SNTP: {}, checked against SNTP (stratum {st}) {} min before",
+                DateTime::from_unix_secs(rtc_secs),
+                (rtc_secs - v) / 60
+            );
+        }
+        let Some(d) = self.hold.as_mut() else { return };
+        let at = now.max(0) as u64;
+        let s = proto_sntp::Sample { offset: rtc_off, delay: 0, stratum: 0, at, leap: 0, root_delay: 0, root_dispersion: 0 };
+        d.add(&s, at);
+        if let Some(c) = d.clock() {
+            *CLOCK.lock() = Some(c);
+        }
+        self.state = RtcState::Idle { next: Some(now + HOLD_MEASURE_EVERY_NS) };
     }
 
     fn write(&mut self, tries: u32) {

@@ -116,6 +116,11 @@ fuzz_target!(|ops: Vec<Op>| {
                 let enc = persist::encode(&nets);
                 let dec = persist::decode(&enc).expect("persist decodes what it encoded");
                 assert_eq!(dec, nets);
+                // Version 3 (with the RTC's mark), and every cut of it refused.
+                let mark = persist::RtcMark { verified: now as i64, stratum: (now % 16) as u8 };
+                let v3 = persist::encode_v3(&nets, None, Some(mark));
+                assert_eq!(persist::decode_v3(persist::FORMAT_V3, &v3), Ok(((nets.clone(), None), Some(mark))));
+                assert!(persist::decode_v3(persist::FORMAT_V3, &v3[..v3.len() - 1]).is_err());
                 let mut t = Server::new(s.config().clone());
                 let _ = t.restore(now, &saved);
                 check(&t);

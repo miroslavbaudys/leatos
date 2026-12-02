@@ -686,8 +686,14 @@ struct LeaseStore {
     saved: Vec<persist::Network>,
     /// The WAN's last delegated IPv6 prefix as stored (`net::wan6::last`).
     saved_prefix: Option<(core::net::Ipv6Addr, u8)>,
+    /// The RTC's last check against SNTP as stored (`wallclock::mark`).
+    saved_mark: Option<(i64, u8)>,
     next_check: timer::Instant,
 }
+
+/// A newer RTC mark is stored once it is this much newer (≤ 4 writes a
+/// day; the age only widens the served dispersion).
+const MARK_EVERY_SECS: i64 = 6 * 3600;
 
 impl LeaseStore {
     async fn load(st: Option<&mut crate::store::Store>, svc: Option<&mut LanServices>) -> Self {
@@ -695,19 +701,23 @@ impl LeaseStore {
             enabled: false,
             saved: Vec::new(),
             saved_prefix: None,
+            saved_mark: None,
             next_check: timer::Instant::now().checked_add(LEASE_CHECK).unwrap_or(timer::Instant::now()),
         };
         let (Some(st), Some(svc)) = (st, svc) else {
             return me;
         };
-        match st.read_current(LEASE_AREA, persist::FORMAT_V2).await {
+        match st.read_current(LEASE_AREA, persist::FORMAT_V3).await {
             Err(e) => {
                 println!("  leases          : not kept ({e})");
                 return me;
             }
             Ok((None, _)) => println!("  leases          : none stored"),
-            Ok((Some(rec), _)) => match persist::decode_version(rec.header.version, &rec.payload) {
-                Ok((nets, prefix)) => {
+            Ok((Some(rec), _)) => match persist::decode_v3(rec.header.version, &rec.payload) {
+                Ok(((nets, prefix), mark)) => {
+                    let mark = mark.map(|m| (m.verified, m.stratum));
+                    crate::wallclock::restore_mark(mark);
+                    me.saved_mark = mark;
                     let (kept, saved) = svc.restore_leases(&nets);
                     println!(
                         "  leases          : restored {kept} of {saved} (slot {}, seq {}){}",
@@ -742,21 +752,29 @@ impl LeaseStore {
         };
         let snap = svc.lease_snapshot();
         let prefix = crate::net::wan6::last();
-        if snap == self.saved && prefix == self.saved_prefix {
+        let mark = match (crate::wallclock::mark(), self.saved_mark) {
+            (Some(m), Some(s)) if m.0 - s.0 < MARK_EVERY_SECS => Some(s),
+            (m, s) => m.or(s),
+        };
+        if snap == self.saved && prefix == self.saved_prefix && mark == self.saved_mark {
             return;
         }
-        let data = persist::encode_v2(&snap, prefix);
-        match st.write_record(LEASE_AREA, persist::FORMAT_V2, persist::FORMAT_V2, &data, 0).await {
+        let rtc = mark.map(|(verified, stratum)| persist::RtcMark { verified, stratum });
+        let data = persist::encode_v3(&snap, prefix, rtc);
+        match st.write_record(LEASE_AREA, persist::FORMAT_V3, persist::FORMAT_V3, &data, 0).await {
             Ok((slot, h)) => {
                 println!(
-                    "  leases          : saved {} (slot {}, seq {}, {} bytes)",
+                    "  leases          : saved {} (slot {}, seq {}, {} bytes{})",
                     snap.iter().map(|n| n.leases.len()).sum::<usize>(),
                     crate::store::slot_name(slot),
                     h.seq,
-                    h.len
+                    h.len,
+                    mark.map(|(v, st)| alloc::format!(", RTC checked {} at stratum {st}", crate::wallclock::DateTime::from_unix_secs(v)))
+                        .unwrap_or_default()
                 );
                 self.saved = snap;
                 self.saved_prefix = prefix;
+                self.saved_mark = mark;
             }
             // Tried again at the next check.
             Err(e) => println!("  leases          : save failed: {e}"),

@@ -10,7 +10,8 @@
 //!   delay / 2 + dispersion as the bound on the error.
 //! - [`MAX_AGE`] after the last sample: leap 3, stratum 16
 //!   (unsynchronised), so clients go elsewhere. Before the first sync the
-//!   caller does not answer at all.
+//!   caller does not answer at all, unless it holds the time from the
+//!   battery-backed RTC ([`Source::from_rtc`]).
 
 use crate::packet::{LEN, ns_to_short, unix_ns_to_ntp};
 use crate::{Clock, Sample};
@@ -24,6 +25,15 @@ const PRECISION_NS: u64 = 954;
 pub const PHI_PPB: u64 = 15_000;
 /// Without a sample for this long the server says it is unsynchronised.
 pub const MAX_AGE: u64 = 24 * 3600 * 1_000_000_000;
+
+/// Serving from the RTC: its error when last checked against SNTP (at
+/// most the kernel's rewrite tolerance, plus the measurement), and the
+/// drift assumed since (a watch crystal: ±20 ppm typical, 50 to be safe).
+pub const RTC_CHECKED_NS: u64 = 101_000_000;
+pub const RTC_DRIFT_PPB: u64 = 50_000;
+/// Beyond this root dispersion the RTC is not served (clients drop
+/// servers past 1.5 s of root distance anyway): about 5 h at 50 ppm.
+pub const RTC_MAX_DISPERSION: u64 = 1_000_000_000;
 
 const MODE_CLIENT: u8 = 3;
 const MODE_SERVER: u8 = 4;
@@ -66,6 +76,28 @@ impl Source {
             ref_id,
             reference: clock.unix_at(s.at),
         }
+    }
+}
+
+impl Source {
+    /// Holding the time from the RTC (no SNTP since boot): last found
+    /// right at Unix ns `checked` against a stratum `stratum` source; Unix
+    /// ns `now` by the RTC. Stratum + 2 (the RTC is one more hop),
+    /// reference ID `LOCL`. `None` once the dispersion passes
+    /// [`RTC_MAX_DISPERSION`], or if `now` is before `checked` (the RTC
+    /// was reset).
+    pub fn from_rtc(checked: i64, stratum: u8, now: i64) -> Option<Self> {
+        let age = u64::try_from(now.checked_sub(checked)?).ok()?;
+        let disp = RTC_CHECKED_NS + (u128::from(age) * u128::from(RTC_DRIFT_PPB) / 1_000_000_000) as u64;
+        let stratum = stratum.saturating_add(2);
+        (disp <= RTC_MAX_DISPERSION && stratum < 16).then_some(Source {
+            leap: 0,
+            stratum,
+            root_delay: 0,
+            root_dispersion: disp,
+            ref_id: *b"LOCL",
+            reference: checked,
+        })
     }
 }
 

@@ -124,6 +124,41 @@ if $bb grep -q 'lab_leases=1' /proc/cmdline; then
   echo "LAB DONE fails=$fails"; $bb poweroff -f
 fi
 
+# --- the RTC's time before SNTP (scripts/holdover-test.sh: lab_holdover=1) ---
+# The router booted without NTP servers, on a store whose lease record says
+# its RTC was checked against a stratum 2 SNTP source an hour ago: it must
+# hold the RTC's time and serve it (stratum 4, root dispersion >= 100 ms,
+# transmit time within 5 s of ours: both clocks come from the host through
+# QEMU) and say so in /api/status (time.rtc_hold). Only these checks.
+if $bb grep -q 'lab_holdover=1' /proc/cmdline; then
+  hreq() { $bb printf '\043\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' \
+    | $bb nc -u -w 2 192.168.1.1 123 2>/dev/null | $bb od -An -v -tu1 | $bb tr -s ' \n' '  '; }
+  hrep=""
+  # The router measures its RTC in the first ~10 s after boot.
+  for _ in $($bb seq 1 15); do hrep=$(hreq); [ -n "$hrep" ] && break; $bb sleep 1; done
+  set -- $hrep
+  if [ $# -eq 48 ]; then
+    hb0=$1; hstrat=$2; hdisp=$(( ($9 << 24) + (${10} << 16) + (${11} << 8) + ${12} )); href="${13} ${14} ${15} ${16}"
+    shift 40
+    htx=$(( ($1 << 24) + ($2 << 16) + ($3 << 8) + $4 - 2208988800 ))
+    hd=$((htx - $($bb date +%s))); [ $hd -lt 0 ] && hd=$((-hd))
+    # 100 ms in NTP short format (16.16 s) = 6553.6.
+    if [ $((hb0 & 7)) -eq 4 ] && [ "$hstrat" -eq 4 ] && [ "$hdisp" -ge 6554 ] && [ $hd -le 5 ] && [ "$href" = "76 79 67 76" ]; then
+      pass "rtc holdover: 192.168.1.1 served the RTC's time (stratum $hstrat, ref LOCL, dispersion $((hdisp * 1000 / 65536)) ms, $hd s from our clock)"
+    else
+      fail "rtc holdover: byte0 $hb0 stratum $hstrat ref '$href' dispersion $hdisp/65536 s, $hd s from our clock"
+    fi
+  else
+    fail "rtc holdover: no NTP answer from 192.168.1.1 ($# bytes)"
+  fi
+  if $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb grep -q '"rtc_hold":true'; then
+    pass "rtc holdover: /api/status time.rtc_hold"
+  else
+    fail "rtc holdover: /api/status says not holding"
+  fi
+  echo "LAB DONE fails=$fails"; $bb poweroff -f
+fi
+
 # --- live config (scripts/lab-test.sh LAB_GUEST_LIVE=1) -----------------------
 # The router booted with the main LAN only; add the guest network, zone,
 # rules and forward from /guest.toml without a reboot, before every check.

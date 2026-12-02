@@ -438,6 +438,12 @@ direction moved under 1 Mbit/s.
   `POST /api/reboot`; each one `"restored":true` in `/api/status` (expiry an upper bound) until the
   client asks for it again, then `false`. Negative control `LEASE_TEST_NO_STORE=1`; a restore that
   leaves the flag clear fails the "marked restored" checks.
+- `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
+  servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its
+  RTC was checked against a stratum 2 source an hour ago; it logs that it holds the RTC's time and
+  the client gets NTP answers (stratum 4, reference `LOCL`, dispersion ≥ 100 ms, within 5 s of its
+  clock) and `time.rtc_hold`. Negative controls `HOLDOVER_TEST_MARK=old` (8 days), `=future` (a
+  reset RTC reads before the mark), `=none` (no record).
 - `scripts/cli-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_STORE_BUS=sd`): types into the UART via a
   FIFO on QEMU's stdin. Runs with the RAM log (the other scripts get `log=console` from
   `qemu-run.sh`). x86_64 also types on the PS/2 keyboard through QMP `send-key`

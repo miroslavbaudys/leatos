@@ -123,7 +123,11 @@ MAC, address and hostname per lease (`proto_dhcp::v4::persist`). Since
 2026-11-20 record version 2: the same plus the WAN's last delegated IPv6
 prefix, asked for again after a restart (docs/ipv6.md step 5a). A kernel
 that reads only version 1 takes the other slot's older record, or starts
-without leases once both slots hold version 2. No expiry is stored: at boot every saved lease gets a full
+without leases once both slots hold version 2. Since 2026-12-02 version 3:
+also the RTC's last check against SNTP (Unix seconds, upstream stratum),
+so the next boot may hold the RTC's time before SNTP
+(docs/watchdog-and-time.md); stored once it is 6 h newer than the stored
+one. A kernel reading up to version 2 likewise falls back. No expiry is stored: at boot every saved lease gets a full
 lease time again (`Server::restore`). A client's lease never outlives its
 last renewal plus the lease time, so the router may hold an address too
 long but never hands out one still in use, and renewals need not be

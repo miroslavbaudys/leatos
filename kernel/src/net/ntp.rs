@@ -17,7 +17,8 @@
 //!   `LanServices` receives on UDP 123): from the disciplined clock, once
 //!   synced (`proto_sntp::server`). The receive timestamp is taken when
 //!   `svc` reads the request, so time spent queued toward `svc` counts
-//!   as network delay (half of it as offset error).
+//!   as network delay (half of it as offset error). Before the first
+//!   sync it serves the RTC's time while `wallclock` holds it.
 
 use crate::{config, println, timer, wallclock};
 use alloc::string::String;
@@ -223,7 +224,7 @@ impl Ntp {
         if let Some(s) = self.client.take_update() {
             let Some(clock) = self.client.clock() else { return };
             wallclock::set(clock);
-            self.rtc.synced();
+            self.rtc.synced(s.stratum);
             let st = self.client.status();
             let stepped = match st.correction {
                 Some(Correction::Step(d)) if self.synced_once => Some(d),
@@ -286,8 +287,14 @@ impl Ntp {
             return None;
         }
         let st = self.client.status();
-        let (sample, upstream, clock) = (st.synced?, st.server?, self.client.clock()?);
-        let src = server::Source::new(&sample, &clock, server::ref_id(upstream), rx);
+        let (src, clock) = match (st.synced, st.server, self.client.clock()) {
+            (Some(sample), Some(upstream), Some(clock)) => (server::Source::new(&sample, &clock, server::ref_id(upstream), rx), clock),
+            // Not synced yet: the RTC's time, if held (`wallclock::RtcSync`).
+            _ => {
+                let ((checked, stratum), clock) = (wallclock::holding()?, wallclock::clock()?);
+                (server::Source::from_rtc(checked * 1_000_000_000, stratum, clock.unix_at(rx))?, clock)
+            }
+        };
         let rx_unix = clock.unix_at(rx);
         server::answer(req, &src, rx_unix, clock.unix_at(now_ns()).max(rx_unix))
     }

@@ -102,9 +102,11 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   via `drivers/ccp.rs` (registers at BAR2 + 0x20000), virtio-rng (`drivers/virtio_rng.rs`), and
   RDSEED / RDRAND (`arch::cpu::hw_random`, never on AMD family 15h/16h; aarch64: none yet).
   The selftest task's entropy check (with virtio-rng) proves fills arrive at use time unwaited.
-- `src/wallclock.rs`: UTC from SNTP (a `proto_sntp::Clock`: rate-corrected, slewed); the RTC is read at boot as a hint only; `RtcSync` (driven by
-  `net::ntp`) measures its phase by timed reads and rewrites it at a half second when > 100 ms off
-  (`arch::rtc::write` releases the divider last: next second 500 ms later).
+- `src/wallclock.rs`: UTC from SNTP (a `proto_sntp::Clock`: rate-corrected, slewed); the RTC is
+  read at boot as a hint only; `RtcSync` (driven by `net::ntp`) measures its phase by timed reads and rewrites it at a half second when > 100 ms off
+  (`arch::rtc::write` releases the divider last: next second 500 ms later). Marks (the RTC found
+  right against SNTP) are stored with the leases; before SNTP it holds the RTC's time if the
+  stored mark vouches for it (`holding`, served by `net::ntp`, `scripts/holdover-test.sh`).
 - `src/console.rs`: `println!`, `fatal_println!` (also drawn by `drivers::screen`). The CLI's input
   line is redrawn after other output; UART RX interrupt and the PS/2 keyboard (`arch::kbd`) → one
   lock-free ring. Once the CLI is up, log messages go to a 64 KiB RAM log (`log=console` keeps them
@@ -173,7 +175,7 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   without it the first, with a warning when there are several.
   - DHCP leases live in the `leases` area (`net/svc.rs` `LeaseStore`): restored at boot, written
     when the bound set changes (checked every 60 s) and before reboot/upgrade; format
-    `proto_dhcp::v4::persist`.
+    `proto_dhcp::v4::persist` (version 3 also carries the RTC's mark, `wallclock`).
 - `src/install.rs`: the installer (docs/install.md): `install=1` → `install::run` right after
   PCI, instead of the router: disks listed, target by PCI address (typed or `install_target=`),
   config kept (`store::probe` + `Store::into_disk`; an unconfirmed trial aborts,

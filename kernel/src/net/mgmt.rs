@@ -1821,7 +1821,7 @@ fn status_json(
     let ntp = services.and_then(LanServices::ntp_status);
     let _ = write!(
         s,
-        ",\"time\":{{\"utc\":{},\"unix_s\":{},\"servers\":[{}],\"server\":{},\"offset_from_boot_ms\":{},\"delay_ms\":{},\"stratum\":{},\"poll_s\":{},\"rate_ppm\":{},\"skipped\":{},\"serve\":{},\"served\":{},\"ignored\":{}}}",
+        ",\"time\":{{\"utc\":{},\"unix_s\":{},\"servers\":[{}],\"server\":{},\"offset_from_boot_ms\":{},\"delay_ms\":{},\"stratum\":{},\"poll_s\":{},\"rate_ppm\":{},\"skipped\":{},\"serve\":{},\"served\":{},\"ignored\":{},\"rtc_hold\":{}}}",
         crate::wallclock::now()
             .map(|t| json_str(&format!("{t}")))
             .unwrap_or_else(|| String::from("null")),
@@ -1856,6 +1856,7 @@ fn status_json(
         crate::config::ntp_serve(),
         ntp.as_ref().map_or(0, |n| n.served),
         ntp.as_ref().map_or(0, |n| n.ignored),
+        crate::wallclock::holding().is_some(),
     );
     let _ = write!(s, ",\"wg\":{}", crate::net::wg::status());
     match crate::watchdog::status() {

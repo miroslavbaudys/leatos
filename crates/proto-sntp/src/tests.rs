@@ -408,3 +408,20 @@ fn server_says_unsynchronised_after_max_age() {
     let v6 = server::ref_id("2001:db8::1".parse().unwrap());
     assert_ne!(v6, [0x20, 0x01, 0x0d, 0xb8]);
 }
+
+#[test]
+fn rtc_source_until_its_dispersion_is_too_large() {
+    use crate::server::{RTC_CHECKED_NS, Source};
+    let checked = UNIX_NOW;
+    let s = Source::from_rtc(checked, 2, checked + 3600 * S as i64).unwrap();
+    assert_eq!((s.stratum, s.ref_id, s.leap, s.reference), (4, *b"LOCL", 0, checked));
+    // 101 ms + 50 ppm × 1 h = 281 ms.
+    assert_eq!(s.root_dispersion, RTC_CHECKED_NS + 180 * MS);
+    assert!(Source::from_rtc(checked, 2, checked + 17_900 * S as i64).is_some(), "101 ms + 50 ppm × 17 980 s = 1 s");
+    assert!(Source::from_rtc(checked, 2, checked + 18_000 * S as i64).is_none(), "past 1 s");
+    assert!(Source::from_rtc(checked, 2, checked - S as i64).is_none(), "the RTC went back");
+    assert!(Source::from_rtc(checked, 14, checked).is_none(), "stratum 16");
+    // Our client takes the reply.
+    let rep = crate::server::answer(&packet::request(3), &s, UNIX_NOW, UNIX_NOW).unwrap();
+    assert_eq!(packet::parse_reply(&rep, 3).unwrap().stratum, 4);
+}
