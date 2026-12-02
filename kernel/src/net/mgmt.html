@@ -69,6 +69,8 @@
   /* Clients: one baseline per row (IPv6 lines continue below), compact
      buttons, sortable headings, copy buttons, "Reserved | ×". */
   #leases td { vertical-align:baseline; }
+  /* Editable rows: checkboxes, counters and text centred on the inputs. */
+  form.cfg td { vertical-align:middle; }
   #leases button.plain { padding:2px 8px; }
   #leases th > button.sort { all:unset; cursor:pointer; white-space:nowrap; border-radius:4px; }
   #leases th > button.sort:hover, #leases th[aria-sort] > button.sort { color:var(--fg); }
