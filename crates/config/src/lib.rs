@@ -33,7 +33,7 @@ mod validate;
 
 pub use edit::{diff_lines, flat_lines, is_secret_path};
 pub use names::{HostName, LocalHost, NameVisibility, WG_VIEW, WG_VIEW_NAME};
-pub use types::{AnyNet, Cidr, Cidr6, Mac, Net, PortRange, Target, WgKey};
+pub use types::{AnyNet, Cidr, Cidr6, Mac, Net, PortRange, RedirectTo, Target, WgKey};
 pub use validate::Issue;
 pub use validate::{MAX_NETWORKS, MAX_VLAN_ID};
 
@@ -458,6 +458,8 @@ fn is_udp(p: &Proto) -> bool {
 /// router itself) go to `to` instead; clients keep thinking they talk to
 /// the server they chose. For devices with hard-coded servers (NTP, DNS).
 /// The target's own connections and connections to it are left alone.
+/// `to = "router"`: NTP only (UDP 123, `time.serve`), answered by the
+/// router's NTP server from the address the client asked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Redirect {
@@ -469,8 +471,9 @@ pub struct Redirect {
     #[serde(default = "proto_udp", skip_serializing_if = "is_udp")]
     pub proto: Proto,
     pub dst_port: PortRange,
-    /// `ip` (same ports) or `ip:port` (a range maps onto port..).
-    pub to: Target,
+    /// `ip` (same ports), `ip:port` (a range maps onto port..) or
+    /// `"router"`.
+    pub to: RedirectTo,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]

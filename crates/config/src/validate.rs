@@ -711,7 +711,18 @@ fn redirects(c: &Config, x: &mut Issues) {
         if !rd.proto.has_ports() {
             x.add(format!("{p}.proto"), "must be \"tcp\", \"udp\" or \"tcp+udp\"");
         }
-        target_ok(c, x, format!("{p}.to"), &rd.to, rd.dst_port.span());
+        match rd.to {
+            crate::RedirectTo::Host(to) => target_ok(c, x, format!("{p}.to"), &to, rd.dst_port.span()),
+            // The router answers only NTP as the server asked (its other
+            // services answer from their own address).
+            crate::RedirectTo::Router => {
+                if rd.proto != crate::Proto::Udp || rd.dst_port != crate::PortRange::one(123) {
+                    x.add(format!("{p}.to"), "\"router\" is for NTP only: proto \"udp\", dst_port 123");
+                } else if !c.time.serve {
+                    x.add(format!("{p}.to"), "\"router\" needs time.serve (the router's NTP server)");
+                }
+            }
+        }
         for (j, other) in r.iter().enumerate().take(i) {
             let zones = rd.from == "any" || other.from == "any" || rd.from == other.from;
             if zones && rd.proto.overlaps(&other.proto) && rd.dst_port.overlaps(&other.dst_port) {

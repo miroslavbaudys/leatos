@@ -955,8 +955,10 @@ pub fn firewall() -> fwd::forwarder::Policy {
             },
             lo: r.dst_port.lo,
             hi: r.dst_port.hi,
-            to: r.to.ip,
-            to_port: r.to.port,
+            to: match r.to {
+                schema::RedirectTo::Host(t) => fwd::forwarder::RedirectTo::Host { ip: t.ip, port: t.port },
+                schema::RedirectTo::Router => fwd::forwarder::RedirectTo::Router,
+            },
         })
         .collect();
     // Replies from the DNS-over-TLS servers to the router's connections.

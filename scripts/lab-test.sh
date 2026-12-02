@@ -251,6 +251,12 @@
 #                        from the guest, both must be answered, and the
 #                        redirect's hit counter must rise. Negative control:
 #                        LAB_REDIRECT=0 (no redirect: both fail).
+#                        LAB_REDIRECT=router: lab-ntp goes to the router
+#                        itself (to = "router"): both queries answered from
+#                        203.0.113.99 (nc's connected socket takes nothing
+#                        else) with the router's stratum 2, hits and
+#                        time.served rising. Negative control:
+#                        LAB_ROUTER_ARGS=ntp_serve=0 (hits rise, no answer).
 #                        DNS domain: the guest network has its own,
 #                        guest.home.arpa (nested in the LAN's home.arpa); checks: the
 #                        guest lease's domain, labguest.guest.home.arpa and
@@ -932,6 +938,14 @@ from = "any"
 dst_port = 123
 to = "192.168.1.101"
 CFG
+  [[ "$REDIRECT" == router ]] && cat >>"$WORK/config.toml" <<'CFG'
+
+[[firewall.redirect]]
+name = "lab-ntp"
+from = "any"
+dst_port = 123
+to = "router"
+CFG
   [[ -n "$ROUTES" ]] && cat >>"$WORK/config.toml" <<CFG
 
 [[route]]
@@ -969,7 +983,7 @@ CFG
     CLIENT_INITRD="$WORK/client-initrd.img"
   fi
   ROUTER_STORE="$WORK/store.img"
-  echo "== router config${GUEST_LIVE:+ (added live by the client)}: networks lan + guest (VLAN 20, zone $GUEST_ZONE)$([[ "$GUEST_RULES" == 1 ]] && echo ", 2 rules")$([[ "$FORWARD" == 1 ]] && echo ", port forward")$([[ "$REDIRECT" == 1 ]] && echo ", NTP redirect")$([[ "$GUEST_DOMAIN" == 1 ]] && echo ", domain guest.home.arpa")$([[ -n "$MDNS" ]] && echo ", mdns reflect (enabled: $MDNS_RULES)")$([[ -n "$ROUTES" ]] && echo ", route lab-behind (enabled: $([[ "$ROUTES" == 1 ]] && echo yes || echo no))")$([[ -n "$DNS_VIEWS" ]] && echo ", dns views $([[ "$DNS_VIEWS" == 1 ]] && echo firewall || echo all), dns hosts $DNS_HOSTS")"
+  echo "== router config${GUEST_LIVE:+ (added live by the client)}: networks lan + guest (VLAN 20, zone $GUEST_ZONE)$([[ "$GUEST_RULES" == 1 ]] && echo ", 2 rules")$([[ "$FORWARD" == 1 ]] && echo ", port forward")$([[ "$REDIRECT" == 1 ]] && echo ", NTP redirect")$([[ "$REDIRECT" == router ]] && echo ", NTP redirect to the router")$([[ "$GUEST_DOMAIN" == 1 ]] && echo ", domain guest.home.arpa")$([[ -n "$MDNS" ]] && echo ", mdns reflect (enabled: $MDNS_RULES)")$([[ -n "$ROUTES" ]] && echo ", route lab-behind (enabled: $([[ "$ROUTES" == 1 ]] && echo yes || echo no))")$([[ -n "$DNS_VIEWS" ]] && echo ", dns views $([[ "$DNS_VIEWS" == 1 ]] && echo firewall || echo all), dns hosts $DNS_HOSTS")"
 fi
 
 if [[ -n "$DOT$WG" && -z "$GUEST" ]]; then

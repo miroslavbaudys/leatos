@@ -1005,7 +1005,7 @@ fn v2_document_parses_and_round_trips() {
     assert_eq!((f[0].proto, f[0].wan_port, f[0].to), (Proto::Tcp, PortRange::one(8443), Target { ip: ip(10, 10, 0, 10), port: Some(443) }));
     assert_eq!((f[1].proto, f[1].wan_port.span(), f[1].hairpin), (Proto::TcpUdp, 10, false));
     let rd = &c.firewall.redirects[0];
-    assert_eq!((rd.from.as_str(), rd.proto, rd.dst_port, rd.to), ("any", Proto::Udp, PortRange::one(123), Target { ip: ip(10, 10, 0, 10), port: None }), "UDP by default");
+    assert_eq!((rd.from.as_str(), rd.proto, rd.dst_port, rd.to), ("any", Proto::Udp, PortRange::one(123), RedirectTo::Host(Target { ip: ip(10, 10, 0, 10), port: None })), "UDP by default");
     assert_eq!(c.dns.domain, "home");
 
     let text = c.to_toml();
@@ -1142,10 +1142,20 @@ fn redirect_checks() {
     assert!(rd(|c| ntp(c).from = "guest".into()).is_empty());
     assert!(rd(|c| ntp(c).from = "lan".into()).is_empty(), "the built-in lan zone");
     assert_eq!(rd(|c| ntp(c).proto = Proto::Icmp), ["firewall.redirect.ntp.proto"]);
-    assert_eq!(rd(|c| ntp(c).to.ip = ip(192, 0, 2, 1)), ["firewall.redirect.ntp.to"], "outside the networks");
-    assert_eq!(rd(|c| ntp(c).to.ip = ip(10, 10, 0, 1)), ["firewall.redirect.ntp.to"], "the router");
-    assert_eq!(rd(|c| { ntp(c).dst_port = PortRange { lo: 100, hi: 200 }; ntp(c).to.port = Some(65500) }), ["firewall.redirect.ntp.to"]);
-    assert!(rd(|c| ntp(c).to.port = Some(1123)).is_empty());
+    fn to(c: &mut Config, ip: core::net::Ipv4Addr, port: Option<u16>) {
+        ntp(c).to = RedirectTo::Host(Target { ip, port });
+    }
+    assert_eq!(rd(|c| to(c, ip(192, 0, 2, 1), None)), ["firewall.redirect.ntp.to"], "outside the networks");
+    assert_eq!(rd(|c| to(c, ip(10, 10, 0, 1), None)), ["firewall.redirect.ntp.to"], "the router's address");
+    assert_eq!(rd(|c| { ntp(c).dst_port = PortRange { lo: 100, hi: 200 }; to(c, ip(10, 10, 0, 10), Some(65500)) }), ["firewall.redirect.ntp.to"]);
+    assert!(rd(|c| to(c, ip(10, 10, 0, 10), Some(1123))).is_empty());
+    // The router itself: NTP only, while it serves NTP.
+    assert!(rd(|c| ntp(c).to = RedirectTo::Router).is_empty());
+    assert_eq!(rd(|c| { ntp(c).to = RedirectTo::Router; ntp(c).proto = Proto::TcpUdp }), ["firewall.redirect.ntp.to"]);
+    assert_eq!(rd(|c| { ntp(c).to = RedirectTo::Router; ntp(c).dst_port = PortRange::one(53) }), ["firewall.redirect.ntp.to"]);
+    assert_eq!(rd(|c| { ntp(c).to = RedirectTo::Router; ntp(c).dst_port = PortRange { lo: 123, hi: 124 } }), ["firewall.redirect.ntp.to"]);
+    assert_eq!(rd(|c| { ntp(c).to = RedirectTo::Router; c.time.serve = false }), ["firewall.redirect.ntp.to"]);
+    assert!(rd(|c| c.time.serve = false).is_empty(), "control: a host target needs no NTP server");
     // Overlaps: same port from zones that meet.
     let second = |from: &str, proto: Proto| {
         let from = String::from(from);
@@ -1170,6 +1180,7 @@ fn firewall_entries_with_builtin_zones() {
     for entry in [
         "[[firewall.forward]]\nname = \"web\"\nwan_port = 8080\nto = \"192.168.1.10:80\"\n",
         "[[firewall.redirect]]\nname = \"ntp\"\nfrom = \"any\"\ndst_port = 123\nto = \"192.168.1.10\"\n",
+        "[[firewall.redirect]]\nname = \"ntp\"\nfrom = \"any\"\ndst_port = 123\nto = \"router\"\n",
         "[[firewall.rule]]\nname = \"ssh\"\nfrom = \"lan\"\nto = \"router\"\naction = \"drop\"\n",
     ] {
         let c = parse(&alloc::format!("version = 2\n{entry}")).unwrap();

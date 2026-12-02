@@ -298,7 +298,7 @@ they chose (the answers carry its address).
 | `from` | required | zone name or `any` (every network; not `wan`) |
 | `proto` | `"udp"` | `tcp`, `udp`, `tcp+udp` |
 | `dst_port` | required | port or range |
-| `to` | required | `ip` or `ip:port`; `ip` must be inside a network's subnet (not the router itself) |
+| `to` | required | `ip` or `ip:port` inside a network's subnet (not the router's address), or `"router"` (below) |
 
 ```toml
 [[firewall.redirect]]
@@ -320,6 +320,17 @@ What is redirected (`fwd::forwarder::Redirect`):
   the networks (a client that picked a local server keeps it),
   broadcast and multicast.
 - A port forward wins over a redirect for the same connection.
+
+`to = "router"`: the router's own NTP server answers instead (only `proto
+= "udp"`, `dst_port = 123`, and only with `time.serve`). The forwarder
+hands such a request to the router's stack as it is, still addressed to
+the server the client chose (`fwd::forwarder::RedirectTo::Router`), and
+the NTP server answers from the address asked, so the reply looks like
+the server's. Untracked: every request is matched (and counted) again; a
+connection tracked before the redirect existed ends when it is saved
+(`recheck`). The same exclusions apply (NTP to the router's own address
+is its input, as the zones allow). Until the router has synced, requests
+get no answer, as from an unbound port.
 
 How: the forwarder translates the destination (`Conntrack::create_dnat`)
 and lets the connection through the firewall, like a port forward (no

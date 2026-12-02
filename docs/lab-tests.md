@@ -260,6 +260,10 @@ adds eth0.20.
   - `LAB_CT_TIMEOUT=0`: the timeouts are not set; the connection timeouts check fails.
   - `LAB_FORWARD=0`: forward, hairpin and forward-target-out fail.
   - `LAB_REDIRECT=0`: both redirect checks fail.
+- `LAB_REDIRECT=router`: the redirect goes to the router itself (`to = "router"`): NTP to
+  203.0.113.99 from both networks answered from that address with the router's stratum 2,
+  hits and `time.served` rising. Control: `LAB_ROUTER_ARGS=ntp_serve=0` (hits still rise, no
+  answer: the router's NTP server is what answers; the forwarder's side has unit tests).
   - `LAB_GUEST_DOMAIN=0`: lease domain, labguest and router checks fail.
 - `LAB_GUEST_LIVE=1`: the router boots with the main LAN only and the client adds the rest live
   through `/api/config` (combines with the controls).

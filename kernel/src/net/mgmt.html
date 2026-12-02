@@ -416,7 +416,7 @@
       <div class="tw"><table id="redirs"></table></div>
       <div class="row"><button type="button" id="addredir" class="plain">Add redirect</button>
         <span class="hint">New connections from the networks of a zone to these ports of an outside server (or of the router, for ports it does not serve) go to a device inside instead, for devices with hard-coded servers (NTP, DNS). They still think they talk to the server they chose. No extra rule needed. Applied at once.</span></div>
-      <p class="hint">The target's own connections, and connections addressed to it or to other devices inside, are left alone. Clients on the target's network reach it through the router's address there. Target: <code>address</code> (same ports) or <code>address:port</code>. Redirects are IPv4 only: a dual-stack device can reach the server over IPv6 instead (a reject rule for that port with destination <code>::/0</code>, IPv6 only, closes that path).</p>
+      <p class="hint">The target's own connections, and connections addressed to it or to other devices inside, are left alone. Clients on the target's network reach it through the router's address there. Target: <code>address</code> (same ports) or <code>address:port</code>, or <code>router</code> for NTP (UDP 123): the router's own time server answers, as the server asked (needs "Serve NTP" under System). Redirects are IPv4 only: a dual-stack device can reach the server over IPv6 instead (a reject rule for that port with destination <code>::/0</code>, IPv6 only, closes that path).</p>
     </form>
     <form class="card cfg" autocomplete="off" id="mdnsform"><h3>mDNS across networks</h3>
       <div class="tw"><table id="mdns"></table></div>

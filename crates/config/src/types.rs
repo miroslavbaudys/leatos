@@ -431,8 +431,48 @@ impl FromStr for Target {
     }
 }
 
+/// A redirect's target: a host (a [`Target`]) or `"router"`, the router
+/// itself (its NTP server answers as the server asked).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RedirectTo {
+    Host(Target),
+    Router,
+}
+
+impl RedirectTo {
+    /// The host target, if it is one.
+    pub fn host(&self) -> Option<Target> {
+        match self {
+            RedirectTo::Host(t) => Some(*t),
+            RedirectTo::Router => None,
+        }
+    }
+}
+
+impl fmt::Display for RedirectTo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RedirectTo::Host(t) => t.fmt(f),
+            RedirectTo::Router => f.write_str("router"),
+        }
+    }
+}
+
+impl FromStr for RedirectTo {
+    type Err = &'static str;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s == "router" {
+            return Ok(RedirectTo::Router);
+        }
+        s.parse()
+            .map(RedirectTo::Host)
+            .map_err(|_| "expected a.b.c.d, a.b.c.d:port or \"router\"")
+    }
+}
+
 string_serde!(Net);
 string_serde!(Target);
+string_serde!(RedirectTo);
 
 impl Serialize for PortRange {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {

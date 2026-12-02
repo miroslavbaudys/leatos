@@ -155,7 +155,9 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   router's address directly.
 - A `[[firewall.redirect]]` for UDP 123 still takes NTP addressed to the
   router too (`router_serves` leaves 123 out): whoever configured it wants
-  that device as the time source.
+  that device as the time source. With `to = "router"` the router itself
+  answers devices with hard-coded servers, from the server's address
+  (docs/config-v2.md, redirects).
 - Lab (`scripts/lab-test.sh`, every run): the client's request is
   answered with stratum 2 and a time between the ISP server's answers to
   two requests sent at the same moment (± 20 ms), and its lease carries

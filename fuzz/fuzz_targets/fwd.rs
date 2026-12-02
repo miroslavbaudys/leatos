@@ -15,7 +15,7 @@ use arbitrary::Arbitrary;
 use core::net::{Ipv4Addr, Ipv6Addr};
 use fwd::conntrack::Budget;
 use fwd::forwarder::{
-    Action, Forwarder, Interface, Policy, PortForward, Redirect, Role, Rule, Rule6, RuleTo, Verdict, proto, svc,
+    Action, Forwarder, Interface, Policy, PortForward, Redirect, RedirectTo, Role, Rule, Rule6, RuleTo, Verdict, proto, svc,
 };
 use fwd::wire::{self, ETH_HDR, PROTO_ICMP, PROTO_TCP, PROTO_UDP, SplitPlan};
 use libfuzzer_sys::fuzz_target;
@@ -103,7 +103,10 @@ fn policy() -> Policy {
             PortForward { protos: proto::TCP | proto::UDP, lo: 8080, hi: 8081, to: nas, to_port: Some(80), src: None, hairpin: true },
             PortForward { protos: proto::TCP, lo: 8443, hi: 8443, to: nas, to_port: None, src: Some((Ipv4Addr::new(198, 51, 100, 0), 24)), hairpin: false },
         ],
-        redirects: vec![Redirect { from: None, protos: proto::UDP, lo: 123, hi: 123, to: Ipv4Addr::new(192, 168, 1, 101), to_port: None }],
+        redirects: vec![
+            Redirect { from: None, protos: proto::UDP, lo: 123, hi: 123, to: RedirectTo::Host { ip: Ipv4Addr::new(192, 168, 1, 101), port: None } },
+            Redirect { from: None, protos: proto::UDP, lo: 124, hi: 124, to: RedirectTo::Router },
+        ],
         router_tcp_peers: vec![(Ipv4Addr::new(8, 8, 8, 8), 853)],
         router_tcp_peers6: vec![],
         router_udp: vec![51820],

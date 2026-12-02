@@ -178,12 +178,12 @@ impl PortForward {
 /// A redirect (`[[firewall.redirect]]`), compiled: new connections from
 /// zone `from` (`None` = any network) to ports `lo..=hi` of an address
 /// outside the networks (the internet), or of the router itself for a
-/// port it does not serve ([`router_serves`]), go to `to` instead (port
-/// `to_port + (p - lo)`, or the same port). Clients on the target's own
-/// network are also translated to the router's address there, so the
-/// answer comes back through it. The target's own connections and the
-/// ones addressed to it are left alone. A redirect lets its connections
-/// through the firewall.
+/// port it does not serve ([`router_serves`]), go to `to` instead. A host
+/// target: port `to_port + (p - lo)`, or the same port; clients on the
+/// target's own network are also translated to the router's address
+/// there, so the answer comes back through it; the target's own
+/// connections and the ones addressed to it are left alone. A redirect
+/// lets its connections through the firewall.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Redirect {
     pub from: Option<u8>,
@@ -191,19 +191,52 @@ pub struct Redirect {
     pub protos: u8,
     pub lo: u16,
     pub hi: u16,
-    pub to: Ipv4Addr,
-    pub to_port: Option<u16>,
+    pub to: RedirectTo,
+}
+
+/// Where a [`Redirect`] sends its connections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RedirectTo {
+    /// A host inside (DNAT, tracked).
+    Host { ip: Ipv4Addr, port: Option<u16> },
+    /// The router itself: the packet goes to the router's own stack as
+    /// it is, still addressed to the outside server, which a service
+    /// answering from the address asked (the NTP server) impersonates.
+    /// Untracked: every packet is matched again ([`Verdict::Local`]).
+    Router,
 }
 
 impl Redirect {
-    /// The target of a connection to `dport`, if this redirect covers it.
+    /// The host target of a connection to `dport`, if this redirect covers
+    /// it and sends it to a host.
     pub fn target(&self, p: u8, dport: u16) -> Option<(Ipv4Addr, u16)> {
-        dnat_target(self.protos, (self.lo, self.hi), self.to, self.to_port, p, dport)
+        match self.to {
+            RedirectTo::Host { ip, port } => dnat_target(self.protos, (self.lo, self.hi), ip, port, p, dport),
+            RedirectTo::Router => None,
+        }
     }
 
-    /// `ip:port` is one of this redirect's targets.
+    /// `ip:port` is one of this redirect's host targets.
     fn is_target(&self, p: u8, ip: Ipv4Addr, port: u16) -> bool {
-        dnat_is_target(self.protos, (self.lo, self.hi), self.to, self.to_port, p, ip, port)
+        match self.to {
+            RedirectTo::Host { ip: to, port: to_port } => {
+                dnat_is_target(self.protos, (self.lo, self.hi), to, to_port, p, ip, port)
+            }
+            RedirectTo::Router => false,
+        }
+    }
+
+    /// The host target's address.
+    fn host(&self) -> Option<Ipv4Addr> {
+        match self.to {
+            RedirectTo::Host { ip, .. } => Some(ip),
+            RedirectTo::Router => None,
+        }
+    }
+
+    /// Covers `p` / `dport` and sends it to the router itself.
+    fn goes_to_router(&self, p: u8, dport: u16) -> bool {
+        self.to == RedirectTo::Router && self.protos & proto_bit(p) != 0 && (self.lo..=self.hi).contains(&dport)
     }
 }
 
@@ -1054,7 +1087,7 @@ fn redirect_endpoint(
         if r.is_target(t.proto, t.src, t.sport) && inside(t.dst) {
             return Some((t.src, t.sport));
         }
-        let candidate = t.src != r.to && !not_unicast(t.dst) && (router(t.dst) || !inside(t.dst));
+        let candidate = r.host() != Some(t.src) && !not_unicast(t.dst) && (router(t.dst) || !inside(t.dst));
         candidate.then(|| r.target(t.proto, t.dport)).flatten()
     })
 }
@@ -1459,7 +1492,7 @@ impl Forwarder {
             // Port forward or redirect: only while one still takes it there.
             return dnat_now == Some((c.reply.src, c.reply.sport));
         }
-        if dnat_now.is_some() {
+        if dnat_now.is_some() || (ported && self.redirect_to_router(&iface, t).is_some()) {
             return false; // a redirect takes it now
         }
         // Its NAT port is a port forward now: only the forward's own target
@@ -1566,9 +1599,28 @@ impl Forwarder {
             return None; // inside a network (the target itself included)
         }
         rds.iter().enumerate().find_map(|(i, r)| {
-            let ok = r.from.is_none_or(|z| z == iface.zone) && t.src != r.to;
+            let ok = r.from.is_none_or(|z| z == iface.zone) && r.host() != Some(t.src);
             ok.then(|| r.target(t.proto, t.dport)).flatten().map(|to| (i, to))
         })
+    }
+
+    /// A redirect to the router itself for a packet `t` from a network on
+    /// `iface` to an address outside every network (the internet): its
+    /// index. Packets to the router's own addresses are its input as
+    /// always; broadcast and multicast are never redirected.
+    fn redirect_to_router(&self, iface: &Interface, t: &Tuple) -> Option<usize> {
+        if iface.role != Role::Lan || !matches!(t.proto, PROTO_TCP | PROTO_UDP) || not_unicast(t.dst) {
+            return None;
+        }
+        let rds = &self.policy.as_ref()?.redirects;
+        if !rds.iter().any(|r| r.to == RedirectTo::Router) || self.inside_networks(t.dst) {
+            return None;
+        }
+        if self.ifs.iter().any(|i| i.addr.is_some_and(|(a, _)| a == t.dst)) {
+            return None;
+        }
+        rds.iter()
+            .position(|r| r.from.is_none_or(|z| z == iface.zone) && r.goes_to_router(t.proto, t.dport))
     }
 
     /// The rule that decides a new flow or packet for the router, counted.
@@ -2281,6 +2333,17 @@ impl Forwarder {
             if martian4(src) || src.is_multicast() || martian4(dst) || dmac != iface.mac {
                 return self.drop(DropReason::Martian);
             }
+        }
+
+        // A redirect to the router itself: its own stack takes the packet
+        // as it is (the service answers as the server asked), untracked.
+        if let (Key::Flow(t, _), None, None) = (&key, hit, dnat)
+            && let Some(i) = self.redirect_to_router(&iface, t)
+        {
+            if let Some(h) = self.redirect_hits.get_mut(i) {
+                *h += 1;
+            }
+            return self.local();
         }
 
         // Route on the destination after translation.
@@ -4626,7 +4689,7 @@ mod tests {
     // ---- redirects (docs/config-v2.md, [[firewall.redirect]]) ---------
 
     fn ntp_to(to: Ipv4Addr, from: Option<u8>) -> Redirect {
-        Redirect { from, protos: proto::UDP, lo: 123, hi: 123, to, to_port: None }
+        Redirect { from, protos: proto::UDP, lo: 123, hi: 123, to: RedirectTo::Host { ip: to, port: None } }
     }
 
     /// The zoned router (guest: WAN only, input DHCP + DNS) with redirects.
@@ -4755,6 +4818,75 @@ mod tests {
         let mut f = udp_frame(LAN_MAC, HOST, SERVER, 40_129, 53);
         assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { egress: LAN, next_hop: NAS, .. }));
         assert_eq!(fw.redirect_hits, [1]);
+    }
+
+    fn ntp_to_router(from: Option<u8>) -> Redirect {
+        Redirect { from, protos: proto::UDP, lo: 123, hi: 123, to: RedirectTo::Router }
+    }
+
+    #[test]
+    fn redirect_to_the_router_hands_the_packet_over_as_addressed() {
+        let mut fw = router();
+        // Control: without the redirect, NTP to the internet goes out.
+        with_redirects(&mut fw, vec![]);
+        let mut f = udp_frame(LAN_MAC, HOST, SERVER, 40_120, 123);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { egress: WAN, .. }));
+        let tracked = fw.ct.len();
+        with_redirects(&mut fw, vec![ntp_to_router(None)]);
+        // From the LAN and from the guest (whose zone may not send NTP to
+        // the router: the redirect lets it in), each packet, unchanged.
+        for (n, (iface, mac, host)) in [(LAN, LAN_MAC, HOST), (GUEST, GUEST_MAC, GUEST_HOST)].into_iter().enumerate() {
+            for sport in [40_121, 40_122] {
+                let mut f = udp_frame(mac, host, SERVER, sport, 123);
+                let before = f.clone();
+                assert_eq!(run(&mut fw, n as u64, iface, &mut f), Verdict::Local, "from {host}");
+                assert_eq!(f, before, "still addressed to the server");
+            }
+        }
+        assert_eq!(fw.redirect_hits, [4], "every packet counts");
+        assert_eq!(fw.ct.len(), tracked, "untracked: no new connection");
+    }
+
+    #[test]
+    fn redirect_to_the_router_leaves_other_traffic_alone() {
+        let mut fw = router();
+        with_redirects(&mut fw, vec![ntp_to_router(None)]);
+        // To the router's own address: its input, as the zones say (the
+        // guest may only use DHCP and DNS there).
+        let mut f = udp_frame(LAN_MAC, HOST, ROUTER_LAN, 40_123, 123);
+        assert_eq!(run(&mut fw, 0, LAN, &mut f), Verdict::Local);
+        let mut f = udp_frame(GUEST_MAC, GUEST_HOST, ROUTER_GUEST, 40_123, 123);
+        assert!(matches!(run(&mut fw, 0, GUEST, &mut f), Verdict::Drop(_)), "the guest zone's input");
+        // Inside another network, other ports, TCP: as addressed.
+        let mut f = udp_frame(LAN_MAC, HOST, GUEST_HOST, 40_124, 123);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { egress: GUEST, .. }));
+        let mut f = udp_frame(LAN_MAC, HOST, SERVER, 40_125, 124);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { egress: WAN, .. }));
+        let mut f = tcp_frame(LAN_MAC, HOST, SERVER, 40_126, 123, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { egress: WAN, .. }));
+        // From the WAN: never.
+        let mut f = udp_frame(WAN_MAC, SERVER, Ipv4Addr::new(203, 0, 113, 9), 40_127, 123);
+        assert_ne!(run(&mut fw, 0, WAN, &mut f), Verdict::Local);
+        assert_eq!(fw.redirect_hits, [0]);
+        // Only from its zone.
+        with_redirects(&mut fw, vec![ntp_to_router(Some(2))]);
+        let mut f = udp_frame(LAN_MAC, HOST, SERVER, 40_128, 123);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { egress: WAN, .. }), "LAN zone: out");
+        let mut f = udp_frame(GUEST_MAC, GUEST_HOST, SERVER, 40_128, 123);
+        assert_eq!(run(&mut fw, 0, GUEST, &mut f), Verdict::Local, "guest zone: the router");
+    }
+
+    #[test]
+    fn redirect_to_the_router_ends_tracked_connections() {
+        let mut fw = router();
+        with_redirects(&mut fw, vec![]);
+        let mut f = udp_frame(LAN_MAC, HOST, SERVER, 40_130, 123);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { egress: WAN, .. }));
+        assert_eq!(fw.recheck(), 0, "control: nothing changed");
+        with_redirects(&mut fw, vec![ntp_to_router(None)]);
+        assert_eq!(fw.recheck(), 1, "the redirect takes it now");
+        let mut f = udp_frame(LAN_MAC, HOST, SERVER, 40_130, 123);
+        assert_eq!(run(&mut fw, 1, LAN, &mut f), Verdict::Local, "its next packet goes to the router");
     }
 
     #[test]
