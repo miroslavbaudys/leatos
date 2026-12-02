@@ -10,6 +10,11 @@ pub fn frequency() -> u64 {
     CNTFRQ_EL0.get().max(1)
 }
 
+/// Where [`frequency`] came from (firmware sets CNTFRQ); no cross-check.
+pub fn frequency_source() -> (&'static str, Option<u64>) {
+    ("CNTFRQ", None)
+}
+
 /// Current counter value.
 #[inline]
 pub fn ticks() -> u64 {

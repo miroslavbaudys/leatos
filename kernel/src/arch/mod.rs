@@ -30,8 +30,10 @@
 //!   interface), `send_ipi(core)` (wake/stop IPI)
 //! - `smp`: `start(core, hw_id, exc_stack_top, stack_top)` (start a
 //!   secondary core, which then calls `crate::smp::secondary_main`)
-//! - `timer`: `frequency`, `ticks`, `ticks_ordered` (after every earlier
-//!   instruction: cross-core comparisons), `set_deadline`, `stop`, `mask_from_irq`
+//! - `timer`: `frequency`, `frequency_source` (where it came from, and an
+//!   independent measurement if there is one), `ticks`, `ticks_ordered` (after
+//!   every earlier instruction: cross-core comparisons), `set_deadline`, `stop`,
+//!   `mask_from_irq`
 //! - `mmu`: descriptor encoding (`LEVELS`, `TOP_LEVEL_SHIFT`, `VA_BITS`,
 //!   `block_allowed`, `is_valid`, `is_table`, `desc_addr`, `table_desc`,
 //!   `leaf_desc`), `PLATFORM_MMIO`, `unsafe fn activate(root)`,

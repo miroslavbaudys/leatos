@@ -81,8 +81,9 @@ pub fn kmain(boot_arg: usize) -> ! {
     console::init_kbd(&info);
     net::qga::prepare(&info);
     println!(
-        "  timer           : {} Hz, tickless, hybrid-idle spin window {} us",
+        "  timer           : {} Hz ({}), tickless, hybrid-idle spin window {} us",
         timer::frequency(),
+        timer_source(),
         timer::spin_window().as_micros()
     );
     smp::start(&info);
@@ -184,6 +185,22 @@ fn spawn_net(
 /// the queues (`config::QUEUE_PACKETS` each: wan0, the LAN ports, the WAN
 /// ingress stage), so a swarm filling the download queue still leaves
 /// buffers for the other direction. 8192 × 2.125 KiB ≈ 17 MiB.
+/// The boot line's `(source; PIT … MHz, ±x %)`: where the counter frequency
+/// came from, and the independent measurement next to it when the arch has
+/// one (x86_64: the PIT), flagged beyond 2 %.
+fn timer_source() -> alloc::string::String {
+    let (source, check) = arch::timer::frequency_source();
+    let hz = timer::frequency();
+    match check {
+        Some(pit) if !source.starts_with("PIT") => {
+            let diff = (pit as f64 - hz as f64) * 100.0 / hz as f64;
+            let flag = if diff.abs() > 2.0 { " DIFFERS" } else { "" };
+            alloc::format!("{source}; PIT {:.2} MHz, {diff:+.2} %{flag}", pit as f64 / 1e6)
+        }
+        _ => source.into(),
+    }
+}
+
 fn net_pool_size() -> usize {
     8192
 }

@@ -29,8 +29,8 @@ Gaps found (2026-11-24, by reading the code):
 | Disk: virtio-blk and SATA (AHCI, since 2026-11-28) | `kernel/src/drivers/mod.rs` `Disk` | default bus VirtIO SCSI boots (SeaBIOS) but the store is not found |
 | Entropy: CCP TRNG or timing only (fixed: step 1) | `kernel/src/entropy.rs` | VM pool was timing only (DNS ports, DoT, mgmt secrets); now virtio-rng (`rng0`) and RDSEED / RDRAND |
 | Spin window 4 ms on any hypervisor (fixed: step 2) | `kernel/src/config.rs` `idle_spin_window` | tuned for HVF; under KVM it cost 9 % of a host core idle for no gain (§1.2); now 0 under KVM |
-| TSC calibrated against the PIT (10 ms) | `kernel/src/arch/x86_64/timer.rs:22` | a descheduled vCPU skews it, and with it the shaper rates (min of 3 runs mitigates) |
-| Raw TSC on every core, never checked for agreement | `kernel/src/arch/x86_64/timer.rs` (`ticks`) | on a KVM host whose vCPUs' TSCs differ (seen on a cloud VPS, 2026-11-30) cores disagree on the time: cross-core deadlines, the watchdog's 5 s check |
+| TSC calibrated against the PIT (10 ms) (fixed where CPUID states it: step 2) | `kernel/src/arch/x86_64/timer.rs` | a descheduled vCPU skews it, and with it the shaper rates (min of 3 runs mitigates); Proxmox's default CPU states no frequency: PIT, +0.01–0.05 % (§1.2) |
+| Raw TSC on every core, never checked for agreement (fixed: step 2) | `kernel/src/arch/x86_64/timer.rs` (`ticks`) | on a KVM host whose vCPUs' TSCs differ (seen on a cloud VPS, 2026-11-30) cores disagree on the time: cross-core deadlines, the watchdog's 5 s check |
 | ACPI power button ignored (fixed: step 3) | `kernel/src/arch/x86_64/power.rs` | "Shutdown" timed out, Proxmox killed the VM (no PPPoE PADT); now a clean shutdown |
 | Ports named in PCI order, at most 4 | docs/config-v2.md (`ports`), docs/dynamic-ports.md | without `[port.<name>] mac` pins (step 6, done) adding a NIC can swap WAN and LAN, and a 5th passthrough NIC (`hostpci4`, scanned first) becomes `wan0`; a 5th NIC is logged unused |
 | Secure Boot: `leatos-efi` is unsigned | `efi/`, docs/uefi-and-pie.md §6 | with pre-enrolled keys (`efidisk0 … pre-enrolled-keys=1`, which the GUI ticks by default) OVMF refuses the loader; untick "Pre-Enroll keys" (confirmed on Proxmox VE 9.3, 2026-12-02: "Access Denied") |
@@ -117,6 +117,10 @@ bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
   with 3 pinned vCPUs and one with 4 unpinned vCPUs, 3 boots each, bounds about −99..+95 ns;
   the smoke boot case with `QEMU_SMP=4` under KVM likewise; the control
   (`counter_skew_ns=1000000`) is reported as +999.9 µs AHEAD.
+- **TSC frequency** (step 2): Proxmox's `-cpu host,+kvm_pv_eoi,+kvm_pv_unhalt` states it in no
+  CPUID leaf, so the PIT measures it: 806.58–806.81 MHz over 4 boots against the host's 806.400
+  (+0.02–0.05 %). With `args: -cpu host,+invtsc,…` the guest reads 806400000 Hz from CPUID
+  0x40000010 (PIT beside it +0.04 %). The host's own Linux reads 806.400 MHz (`tsc_known_freq`).
 
 ## 2. Performance and latency rules for any VM
 
@@ -210,7 +214,15 @@ startup: order=1,down=10
    (pvclock, MSR 0x4b564d01) as the clock, or a per-core offset. Invariant TSC (CPUID 0x80000007
    EDX bit 8) reaches the guest only when the VM's CPU model exposes it (QEMU `-cpu
    host,+invtsc`; which Proxmox setting does is to check), so it is a hint, not a guarantee.
-   Open: TSC frequency from CPUID 0x40000010 or 0x15 when present, the PIT only as a fallback.
+   **TSC frequency from CPUID** ✅ (2026-12-02): the hypervisor timing leaf 0x40000010 (EAX =
+   kHz), else leaf 0x15 (crystal × ratio), 100 MHz–10 GHz believed; else the PIT, which is
+   measured anyway: boot line `timer : 806400000 Hz (CPUID 0x40000010; PIT 806.72 MHz, +0.04
+   %)`, flagged `DIFFERS` beyond 2 %. No boot argument can choose: the clock starts before the
+   command line is known. QEMU states the leaf only with invariant TSC, which Proxmox's `cpu:`
+   flags refuse; `args: -cpu host,+invtsc,+kvm_pv_eoi,+kvm_pv_unhalt` gives it (QEMU takes the
+   last `-cpu`; invtsc blocks live migration). Without it the PIT stays, +0.01–0.05 % off on
+   the N100 (4 boots), varying per boot. Not done: kvmclock's frequency (pvclock
+   `tsc_to_system_mul`, MSR 0x4b564d01), which KVM offers without invtsc.
 3. ✅ in QEMU (2026-11-30) **Orderly shutdown on the ACPI power button** (small–medium). The
    fixed ACPI event (FADT PM1 event block, flag `PWR_BUTTON` clear), no AML: `PWRBTN_EN` set at
    `svc` start, `PWRBTN_STS` polled by `svc` at most every 250 ms (no SCI routed). Answered: QEMU

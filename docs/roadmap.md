@@ -49,8 +49,10 @@ across LAN ports was optional ("if wanted"): Later.
 2026-12-02 ~19:31. A pass closes both and M9's "72 h soak of the current build".
 
 **M13 Proxmox** (docs/proxmox.md §4):
-- Step 2, KVM timer defaults: spin window 0 under KVM and the boot-time cross-core counter
-  check done (2026-12-02; cores agree on the Proxmox host); left: TSC frequency from CPUID.
+- Step 2, KVM timer defaults: done 2026-12-02: spin window 0 under KVM, a boot-time
+  cross-core counter check (cores agree on the Proxmox host), TSC frequency from CPUID when
+  stated (Proxmox: only with `+invtsc`, else the PIT, ≤ 0.05 % off). Optional: kvmclock's
+  frequency.
 - Step 7, VM image and setup guide (Secure Boot: `pre-enrolled-keys=0`, confirmed needed).
 - First real Proxmox run done 2026-12-02 (smoke + lab under KVM, VM boots on SeaBIOS and
   OVMF; proxmox.md §1.2). Left: real-line `bufferbloat.sh` (moves the WAN cable to the host).

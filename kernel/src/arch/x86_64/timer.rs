@@ -1,7 +1,10 @@
 //! Clock = TSC; deadlines = local APIC timer in one-shot mode.
 //!
-//! The TSC frequency is calibrated once against the 8254 PIT (channel 2,
-//! 10 ms), the local APIC timer frequency against the TSC. TSC-deadline
+//! The TSC frequency comes from CPUID when the CPU or hypervisor states it
+//! (the hypervisor's timing leaf 0x4000_0010, then leaf 0x15), else from
+//! the 8254 PIT (channel 2, 10 ms, best of 3), which is measured anyway as
+//! a cross-check shown on the boot line (before the command line is known:
+//! `timer::init_clock` runs first); the local APIC timer frequency is calibrated against the TSC. TSC-deadline
 //! mode is not used: the apu4's AMD GX-412TC doesn't have it, and one-shot
 //! counts work everywhere. A deadline further away than the 32-bit counter
 //! reaches fires early; `crate::timer` then simply re-arms.
@@ -12,7 +15,8 @@ use core::arch::x86_64::_rdtsc;
 use core::sync::atomic::{AtomicU64, Ordering};
 use spin::Once;
 
-static TSC_HZ: Once<u64> = Once::new();
+/// The TSC frequency, where it came from, and the PIT's measurement.
+static TSC_HZ: Once<(u64, &'static str, u64)> = Once::new();
 static LAPIC_HZ: AtomicU64 = AtomicU64::new(0);
 
 const PIT_HZ: u64 = 1_193_182;
@@ -32,13 +36,64 @@ fn pit_10ms_in_tsc() -> u64 {
     ticks() - t0
 }
 
-/// TSC frequency in Hz (calibrated on first use).
+/// The TSC frequency against the PIT: best of three 10 ms windows, to dodge
+/// a host preemption during one (a preempted window only reads longer).
+fn pit_hz() -> u64 {
+    let t = (0..3).map(|_| pit_10ms_in_tsc()).min().unwrap_or(1);
+    t * PIT_HZ / PIT_COUNT
+}
+
+/// A stated TSC frequency is believed only within this range.
+fn plausible(hz: u64) -> bool {
+    (100_000_000..=10_000_000_000).contains(&hz)
+}
+
+/// The TSC frequency as CPUID states it, and from which leaf. A VM's
+/// PIT-based calibration is at the mercy of vCPU scheduling; a stated
+/// frequency is exact.
+fn cpuid_hz() -> Option<(u64, &'static str)> {
+    use super::cpu::{cpuid, hypervisor};
+    // The hypervisor timing leaf (VMware's convention, followed by KVM /
+    // QEMU, `vmware-cpuid-freq`): EAX = TSC kHz. Present only when the
+    // hypervisor leaf range reaches it.
+    if hypervisor() && cpuid(0x4000_0000).eax >= 0x4000_0010 {
+        let hz = u64::from(cpuid(0x4000_0010).eax) * 1000;
+        if plausible(hz) {
+            return Some((hz, "CPUID 0x40000010"));
+        }
+    }
+    // Time Stamp Counter and core crystal clock (Intel): TSC = crystal Hz
+    // (ECX) x EBX / EAX; ECX 0 means the crystal is not stated.
+    if cpuid(0).eax >= 0x15 {
+        let r = cpuid(0x15);
+        if r.eax != 0 && r.ebx != 0 && r.ecx != 0 {
+            let hz = u64::from(r.ecx) * u64::from(r.ebx) / u64::from(r.eax);
+            if plausible(hz) {
+                return Some((hz, "CPUID 0x15"));
+            }
+        }
+    }
+    None
+}
+
+fn calibrate() -> (u64, &'static str, u64) {
+    let pit = pit_hz();
+    match cpuid_hz() {
+        Some((hz, source)) => (hz, source, pit),
+        None => (pit, "PIT", pit),
+    }
+}
+
+/// TSC frequency in Hz (determined on first use).
 pub fn frequency() -> u64 {
-    *TSC_HZ.call_once(|| {
-        // Best of three, to dodge a host preemption during one window.
-        let t = (0..3).map(|_| pit_10ms_in_tsc()).min().unwrap_or(1);
-        t * PIT_HZ / PIT_COUNT
-    })
+    TSC_HZ.call_once(calibrate).0
+}
+
+/// Where [`frequency`] came from, and the PIT's own measurement (Hz) as a
+/// cross-check (the boot line `timer`).
+pub fn frequency_source() -> (&'static str, Option<u64>) {
+    let &(_, source, pit) = TSC_HZ.call_once(calibrate);
+    (source, Some(pit))
 }
 
 #[inline]
