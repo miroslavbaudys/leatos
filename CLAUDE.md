@@ -115,8 +115,8 @@ Keep them current when you change what they describe; keep this file to the map 
   three igbs): `irq::register` takes up to 4 sharers with one action, signals every sharer's
   event, and the line is unmasked only when `irq::line_done` says every sharer drained its device.
 - Timer precision under QEMU/HVF comes from **hybrid idle** (`timer::set_spin_window`, 4 ms on
-  virtual machines, 0 on hardware). Don't add other workarounds for `wfi` latency; `idle-poll` is
-  only for experiments.
+  virtual machines, 0 under KVM and on hardware). Don't add other workarounds for `wfi` latency;
+  `idle-poll` is only for experiments.
 - Measurements must prove the load or condition actually happened (validity checks), or be
   reported as invalid.
 - New lab checks need a **negative control** (show that the check fails when the feature is

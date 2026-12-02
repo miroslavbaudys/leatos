@@ -1966,13 +1966,16 @@ impl Qos {
 /// macOS/HVF an idle vCPU wakes from `wfi` up to ~3 ms late (measured,
 /// roughly 25 % of the sleep, capped at ~3 ms), so deadlines closer than
 /// 4 ms are spun out and longer sleeps wake 4 ms early. Real hardware wakes
-/// in microseconds: no spinning. Override: boot argument `idle_spin_us=N`.
+/// in microseconds: no spinning, and so does KVM (Proxmox, N100, 2026-12-02:
+/// ping RTTs through the router no worse at 0 than at 4 ms, while 4 ms cost
+/// 9 % of a host core idle; docs/proxmox.md step 2). Other hypervisors keep
+/// 4 ms (unmeasured). Override: boot argument `idle_spin_us=N`.
 /// A platform tuning knob, so a boot argument only (not in `config.toml`).
-pub fn idle_spin_window(virtual_machine: bool, bootargs: &str) -> core::time::Duration {
+pub fn idle_spin_window(virtual_machine: bool, kvm: bool, bootargs: &str) -> core::time::Duration {
     if let Some(us) = arg_u64(bootargs, "idle_spin_us") {
         return core::time::Duration::from_micros(us);
     }
-    if virtual_machine {
+    if virtual_machine && !kvm {
         core::time::Duration::from_micros(4_000)
     } else {
         core::time::Duration::ZERO

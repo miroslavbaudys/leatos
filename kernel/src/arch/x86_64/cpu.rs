@@ -231,6 +231,19 @@ pub fn hypervisor() -> bool {
     cpuid(1).ecx & (1 << 31) != 0
 }
 
+/// Running under KVM: the hypervisor leaf's signature is "KVMKVMKVM\0\0\0",
+/// at 0x4000_0000 or, when KVM also presents Hyper-V (Windows guest types),
+/// at 0x4000_0100. QEMU's TCG reports "TCGTCGTCGTCG", macOS's
+/// Hypervisor.framework its own: not KVM.
+pub fn kvm() -> bool {
+    const KVM: (u32, u32, u32) = (0x4b4d_564b, 0x564b_4d56, 0x0000_004d); // "KVMK" "VMKV" "M\0\0\0"
+    hypervisor()
+        && [0x4000_0000, 0x4000_0100].into_iter().any(|leaf| {
+            let r = cpuid(leaf);
+            (r.ebx, r.ecx, r.edx) == KVM
+        })
+}
+
 pub fn cr2() -> u64 {
     let v: u64;
     // SAFETY: reading CR2 (last page-fault address) has no side effects.

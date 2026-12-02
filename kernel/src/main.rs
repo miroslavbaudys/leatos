@@ -73,6 +73,7 @@ pub fn kmain(boot_arg: usize) -> ! {
     timer::init_irq(info.timer_intid);
     timer::set_spin_window(config::idle_spin_window(
         info.virtual_machine,
+        info.kvm,
         info.bootargs,
     ));
     irq::enable();

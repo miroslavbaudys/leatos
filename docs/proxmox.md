@@ -1,11 +1,12 @@
 # leatos as a KVM / Proxmox VE guest (plan)
 
-Status (2026-11-30): planned 2026-11-24; done in QEMU since: Proxmox's device layout (§1.1), ports
+Status (2026-12-02): planned 2026-11-24; done in QEMU since: Proxmox's device layout (§1.1), ports
 by MAC (step 6), the screen console (step 8), install from the ISO, and UEFI boot (M18,
 docs/uefi-and-pie.md), entropy in a VM (step 1), the power button (step 3), the guest agent (step
-4), PCI on i440fx (step 5). x86_64 has run only under TCG (on the Mac); KVM and Proxmox are
-untested. The apu4 stays the home router; a VM is a second instance or a test bed until the steps
-below are done.
+4), PCI on i440fx (step 5). First real Proxmox VE host 2026-12-02 (§1.2): leatos boots as a VM
+(SeaBIOS and OVMF), agent and shutdown work, smoke and lab pass under KVM; the spin window is 0
+under KVM (step 2, first part). The apu4 stays the home router; a VM is a second instance or a
+test bed until the steps below are done.
 
 ## 1. Where things stand
 
@@ -27,12 +28,12 @@ Gaps found (2026-11-24, by reading the code):
 | PCI only over ECAM (ACPI MCFG) (fixed: step 5) | `kernel/src/pci.rs:1` | default machine `i440fx` has no MCFG: found no devices; now the legacy config ports |
 | Disk: virtio-blk and SATA (AHCI, since 2026-11-28) | `kernel/src/drivers/mod.rs` `Disk` | default bus VirtIO SCSI boots (SeaBIOS) but the store is not found |
 | Entropy: CCP TRNG or timing only (fixed: step 1) | `kernel/src/entropy.rs` | VM pool was timing only (DNS ports, DoT, mgmt secrets); now virtio-rng (`rng0`) and RDSEED / RDRAND |
-| Spin window 4 ms on any hypervisor | `kernel/src/config.rs` `idle_spin_window` | tuned for HVF; under KVM a host core spins near 100 % while shaping |
+| Spin window 4 ms on any hypervisor (fixed: step 2) | `kernel/src/config.rs` `idle_spin_window` | tuned for HVF; under KVM it cost 9 % of a host core idle for no gain (§1.2); now 0 under KVM |
 | TSC calibrated against the PIT (10 ms) | `kernel/src/arch/x86_64/timer.rs:22` | a descheduled vCPU skews it, and with it the shaper rates (min of 3 runs mitigates) |
 | Raw TSC on every core, never checked for agreement | `kernel/src/arch/x86_64/timer.rs` (`ticks`) | on a KVM host whose vCPUs' TSCs differ (seen on a cloud VPS, 2026-11-30) cores disagree on the time: cross-core deadlines, the watchdog's 5 s check |
 | ACPI power button ignored (fixed: step 3) | `kernel/src/arch/x86_64/power.rs` | "Shutdown" timed out, Proxmox killed the VM (no PPPoE PADT); now a clean shutdown |
 | Ports named in PCI order, at most 4 | docs/config-v2.md (`ports`), docs/dynamic-ports.md | without `[port.<name>] mac` pins (step 6, done) adding a NIC can swap WAN and LAN, and a 5th passthrough NIC (`hostpci4`, scanned first) becomes `wan0`; a 5th NIC is logged unused |
-| Secure Boot: `leatos-efi` is unsigned | `efi/`, docs/uefi-and-pie.md §6 | with pre-enrolled keys (`efidisk0 … pre-enrolled-keys=1`, which the GUI ticks by default) OVMF refuses the loader; untick "Pre-Enroll keys" (untested: our OVMF has no Secure Boot) |
+| Secure Boot: `leatos-efi` is unsigned | `efi/`, docs/uefi-and-pie.md §6 | with pre-enrolled keys (`efidisk0 … pre-enrolled-keys=1`, which the GUI ticks by default) OVMF refuses the loader; untick "Pre-Enroll keys" (confirmed on Proxmox VE 9.3, 2026-12-02: "Access Denied") |
 | Console on the screen: US layout only | `kernel/src/drivers/screen.rs`, `arch/x86_64/kbd.rs` | noVNC (`vga: std`) shows the console (182x50) and types into the CLI through the PS/2 keyboard (2026-11-28); other layouts type US keys |
 
 ### 1.1 Proxmox's device layout in QEMU (`QEMU_PROXMOX=1`, 2026-11-28)
@@ -72,6 +73,44 @@ Results with it (2026-11-28, TCG):
 - With OVMF (2026-11-30, M18): `QEMU_PROXMOX=1 LEATOS_BOOT=uefi scripts/smoke-test.sh` passes
   (the NIC behind the bridges, the store on `sata0`), and the GOP framebuffer carries the
   screen console.
+
+### 1.2 First real Proxmox run (2026-12-02)
+
+Host: Proxmox VE 9.3.1 (kernel 7.0.14-30-pve, QEMU 11.1), Intel N100 (4 cores, no SMT, VT-x,
+VT-d), 16 GB, two Realtek RTL8111 (no leatos driver: virtio only, no passthrough). Test
+bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
+
+- **VM per §3** (q35, SeaBIOS, `virtio0` from an `apu-image.sh --uefi` image via `qm
+  importdisk`, 3 cores pinned, `net0` on `vmbr8`, `net1` on `vmbr9`): boots on the first try.
+  Devices two bridges down as §1.1 predicted (virtio-net 06:12.0 / 06:13.0 on MSI-X, the store
+  on 06:0a.0, i6300esb 06:04.0, `rng0` 07:1d.0); `net0` = `wan0`, `net1` = `lan0`; 3 cores,
+  datapath split download 0 / upload 1 / services 2; heap, ECN, relro self-tests ok.
+- **Agent** (`agent: 1,type=isa`): `qm agent <vmid> ping` answers, `get-osinfo` gives the
+  build. **Shutdown:** `qm shutdown` stops it cleanly in 1.2 s (SeaBIOS and OVMF).
+- **OVMF:** Proxmox's default `efidisk0` (`pre-enrolled-keys=1`, `ms-cert=2023k`) has Secure
+  Boot on: OVMF refuses `leatos-efi` ("Access Denied -- rejected probably by Secure Boot").
+  With `pre-enrolled-keys=0` it boots (PIE offset +0x1700000); OVMF puts the 64-bit BARs at
+  ~448 GiB (0x70_xxxx_xxxx), which leatos maps and uses.
+- **Tests on the host** (repo copy, Rust installed; `LEATOS_ARCH=x86_64 QEMU_ACCEL=kvm`; the
+  Alpine lab VMs are aarch64, so they run under TCG): `smoke-test.sh` passes every case;
+  `lab-test.sh` passes with `QEMU_SMP=1` and `=3` (63 checks; 3 cores: download on core 0,
+  upload on core 1, device interrupts [11367, 11858, 0]). Three script assumptions held only
+  on macOS and were fixed (2253f7d): GNU `mktemp`, GNU `date`, the agent client closing its
+  socket before QEMU had read `guest-shutdown`. Needs `netcat-openbsd` (`nc -U`).
+- **Spin window** (step 2): a VM per `idle_spin_us=` value; test ISP and client as network
+  namespaces on `vmbr8` / `vmbr9`, iperf3 pinned to host core 0; host CPU of the VM's QEMU
+  process in % of one core (total; vCPUs 0 / 1 / 2), ping RTT through the router (avg):
+
+  | Window | Idle | 100 Mbit/s UDP down | TCP down, max | TCP up, max | Ping avg loaded down / up |
+  |---|---|---|---|---|---|
+  | 4000 µs | 9 % (0 / 0 / 8) | 119 % | 142 % | 147 % | 0.96 / 1.06 ms |
+  | 1000 µs | 2 % (0 / 0 / 1) | 114 % | 136 % | 137 % | 0.85 / 0.83 ms |
+  | 0 | 0 % | 113 % | 136 % | 140 % | 0.72 / 0.84 ms |
+
+  Every loaded phase carried its load (100 Mbit/s UDP; 194–241 Mbit/s TCP). KVM wakes a
+  halted vCPU fast enough: 0 costs no latency and saves the idle spin, so 0 is now the default
+  under KVM. The TCP ceiling is the load generator (both iperf3 ends on host core 0, the
+  router's vCPUs at ~50 %), not a forwarding capacity.
 
 ## 2. Performance and latency rules for any VM
 
@@ -123,7 +162,7 @@ startup: order=1,down=10
   image or ISO built with `--uefi` (it boots on both firmwares).
 - `net0` is `wan0` if PCI order follows the config: check the MACs in the boot log, or pin
   the ports by MAC (`[port.<name>] mac`, step 6).
-- Image: `scripts/apu-image.sh --config … --cmdline "mgmt_pass=… idle_spin_us=…"`, then
+- Image: `scripts/apu-image.sh --config … --cmdline "mgmt_pass=…"`, then
   `qm importdisk <vmid> leatos-apu4.img local-lvm` and `qm set <vmid> --virtio0 …`.
 - Console: `qm terminal <vmid>` (or xterm.js in the GUI). With `vga: std` instead of
   `vga: serial0`, noVNC shows the same console (boot log, CLI) and its keyboard types into the
@@ -131,8 +170,9 @@ startup: order=1,down=10
 - PPPoE on VLAN 848: tagged in leatos through a non-VLAN-aware bridge, or `tag=848` on `net0`.
 - Passthrough instead of `net0`: `hostpci0: 0000:xx:00.0,pcie=1` (IOMMU on, i210/i211 only).
 - Live migration (virtio only): use a common CPU type instead of `host`.
-- To check on first boot: where SeaBIOS / OVMF placed 64-bit BARs (above 4 GiB?), port
-  order, and whether Proxmox's OVMF default turns Secure Boot on.
+- Checked on the first real host (§1.2): OVMF places 64-bit BARs above 4 GiB (~448 GiB) and
+  leatos uses them; port order follows `net0`, `net1`; Proxmox's OVMF default turns Secure Boot
+  on (untick "Pre-Enroll keys").
 
 ## 4. Steps
 
@@ -149,9 +189,12 @@ startup: order=1,down=10
    fills arrive at use time with no use slower than 10 ms (2 ms under TCG with the limit, after
    the boot had used up the second's 1 KiB); controls `SMOKE_RNG=0`, `QEMU_EXTRA="-cpu
    max,-rdrand,-rdseed"`. In a VM set `rng0: source=/dev/urandom` (§3).
-2. **KVM timer defaults** (small + a measurement). Detect KVM (CPUID 0x40000000 `KVMKVMKVM`),
-   measure its idle wake-up (the timer table in docs/qemu.md) and default the spin window to it
-   (likely 0–300 µs; `idle_spin_us=` still overrides). TSC frequency from CPUID 0x40000010 or
+2. **KVM timer defaults** (small + a measurement). Spin window ✅ (2026-12-02): KVM detected
+   by the CPUID hypervisor leaf `KVMKVMKVM` at 0x40000000 or 0x40000100 (with Hyper-V
+   enlightenments) (`arch::x86_64::cpu::kvm`, `BootInfo::kvm`, boot line `virtual machine
+   (KVM)`), window 0 under KVM: measured on Proxmox (§1.2), no latency cost, 9 % of a host core
+   saved idle; `idle_spin_us=` still overrides. aarch64 cannot tell KVM from HVF through
+   `virt`'s DTB and keeps 4 ms. Open: TSC frequency from CPUID 0x40000010 or
    0x15 when present, the PIT only as a fallback. **TSC agreement across cores:** leatos reads
    the raw TSC on every core and never checks that the cores agree. A KVM guest is not
    guaranteed synchronized TSCs: an x86_64 cloud VPS (AMD EPYC, KVM, Ubuntu 22.04, 2026-11-30)
@@ -254,9 +297,10 @@ Linux host.
 
 ## 5. Open questions
 
-- An x86_64 Linux host for the KVM measurements (needed by step 2).
-- The Proxmox host's NICs (virtio or passthrough) and IOMMU.
-- Does Proxmox's default OVMF VM (pre-enrolled keys) boot with Secure Boot on? To check on a
-  real host; until then the guide says `pre-enrolled-keys=0`.
+- Answered 2026-12-02 (§1.2): a Proxmox host exists (N100, KVM); Proxmox's default OVMF VM
+  has Secure Boot on, so the guide says `pre-enrolled-keys=0`.
+- NIC passthrough: this host's NICs are Realtek RTL8111 (no driver); VT-d is present but
+  passthrough is untested until a host with an i210/i211/82576 (or step 11's drivers).
+- TSC agreement across cores on this host (step 2's second part): not checked yet.
 - Is leatos on Proxmox ever the main router? The router's uptime becomes the host's (Proxmox
   updates, reboots); until then the apu4 stays it.

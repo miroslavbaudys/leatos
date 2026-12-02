@@ -74,7 +74,9 @@ CAKE.
   executor spins with IRQs enabled instead of `wfi`, and the exact-deadline
   interrupt arrives in microseconds. `w` = 4 ms on virtual machines
   (aarch64: the DTB root `linux,dummy-virt`; x86_64: the CPUID hypervisor
-  bit) and 0 on physical machines (`config::idle_spin_window`; boot
+  bit) and 0 on physical machines and under KVM (x86_64: CPUID's
+  `KVMKVMKVM` leaf; KVM wakes a halted vCPU fast, docs/proxmox.md §1.2)
+  (`config::idle_spin_window`; boot
   argument `idle_spin_us=`). `timer::pending()` also checks the deadline
   directly, so a late or lost interrupt cannot stall timers. Measured (HVF):
 

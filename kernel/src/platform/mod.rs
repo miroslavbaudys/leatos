@@ -156,6 +156,9 @@ pub struct BootInfo {
     pub pcie: Option<PcieInfo>,
     /// Running under a hypervisor (QEMU `virt`): enables hybrid idle.
     pub virtual_machine: bool,
+    /// The hypervisor is KVM (x86_64: CPUID's hypervisor leaf; aarch64: not
+    /// known, false). KVM wakes an idle vCPU in microseconds: no hybrid idle.
+    pub kvm: bool,
     /// Kernel command line (DTB `/chosen/bootargs`; QEMU `-append`).
     pub bootargs: &'static str,
     /// The first boot module (start, length): the install image Limine or
@@ -200,7 +203,9 @@ impl BootInfo {
         println!("  power           : {:?}", self.power);
         println!(
             "  machine         : {}",
-            if self.virtual_machine {
+            if self.kvm {
+                "virtual machine (KVM)"
+            } else if self.virtual_machine {
                 "virtual machine"
             } else {
                 "physical"

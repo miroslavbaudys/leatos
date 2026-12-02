@@ -110,6 +110,8 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         timer_intid,
         pcie,
         virtual_machine,
+        // `virt`'s DTB is the same under HVF, KVM and TCG.
+        kvm: false,
         bootargs,
         module: None,
         keep: Some((addr, fdt.total_size())),

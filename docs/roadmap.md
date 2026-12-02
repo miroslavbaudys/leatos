@@ -28,7 +28,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M11 | Multicore: a datapath core per direction, services core | ✅ 2026-11-14 | smp.md |
 | — | Mac integration (`mac-lab.sh`, `mac-internet.sh`) | ✅ | README.md |
 | M12 | WireGuard server, CAKE inside the tunnel 🎂 | ✅ 2026-11-29 (QEMU + apu4) | wireguard.md |
-| M13 | KVM / Proxmox VE guest | ⏳ steps 1, 3–6, 8 in QEMU | proxmox.md |
+| M13 | KVM / Proxmox VE guest | ⏳ steps 1, 3–6, 8; first Proxmox host run 2026-12-02 | proxmox.md |
 | M14 | Router-local stack: smoltcp for TCP only | ⏳ code done; 72 h soak | local-stack.md |
 | M15 | Own router-local TCP, smoltcp removed | ⏳ code done; 72 h soak | own-tcp.md |
 | M16 | Installer ISO / USB, AHCI | ⏳ steps 1–4 in QEMU; apu4 left | install.md |
@@ -49,11 +49,11 @@ across LAN ports was optional ("if wanted"): Later.
 2026-12-02 ~19:31. A pass closes both and M9's "72 h soak of the current build".
 
 **M13 Proxmox** (docs/proxmox.md §4):
-- Step 2, KVM timer defaults: detect KVM, measure its idle wake-up, TSC frequency from CPUID; a
-  boot-time cross-core TSC check (doable in QEMU now); the measurement needs an x86_64 Linux host.
-- Step 7, VM image and setup guide (Secure Boot: `pre-enrolled-keys=0`).
-- A first real Proxmox run: smoke + lab with `QEMU_ACCEL=kvm`, real-line `bufferbloat.sh`.
-- **Blocked on:** a Proxmox / KVM host.
+- Step 2, KVM timer defaults: spin window 0 under KVM done (2026-12-02); left: TSC frequency
+  from CPUID, a boot-time cross-core TSC check (check on the Proxmox host).
+- Step 7, VM image and setup guide (Secure Boot: `pre-enrolled-keys=0`, confirmed needed).
+- First real Proxmox run done 2026-12-02 (smoke + lab under KVM, VM boots on SeaBIOS and
+  OVMF; proxmox.md §1.2). Left: real-line `bufferbloat.sh` (moves the WAN cable to the host).
 
 **M16 installer**: step 5, install the apu4 to mSATA from a USB stick and set the boot order.
 **Blocked on:** a new mSATA SSD (the Transcend one is faulty, also under Linux).

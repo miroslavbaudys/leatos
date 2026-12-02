@@ -135,7 +135,7 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | Argument | Config field | Meaning |
 |---|---|---|
 | `cores=N` | – | use at most N cores (docs/smp.md) |
-| `idle_spin_us=N` | – | hybrid idle spin window, default 4000 on virtual machines, 0 on hardware (`timer::set_spin_window`) |
+| `idle_spin_us=N` | – | hybrid idle spin window, default 4000 on virtual machines, 0 under KVM and on hardware (`timer::set_spin_window`) |
 | `watchdog=0` | – | no watchdog (gdb) |
 | `watchdog_secs=N` | – | hardware watchdog timeout, default 30 |
 | `panic=halt` | – | halt instead of rebooting on panics and exceptions |
