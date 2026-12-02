@@ -42,7 +42,7 @@ done
 
 documented=$(grep -oE '^\| `[a-z0-9_]+=' "$doc" | sed 's/^| `//; s/=$//' | sort -u)
 for a in $documented; do
-  if ! printf '%s\n' "$parsed" | grep -qx "$a"; then
+  if ! grep -qx "$a" <<<"$parsed"; then
     echo "doc-check: $doc documents '$a=', which the kernel no longer parses"
     fail=1
   fi
@@ -54,7 +54,7 @@ lab=scripts/lab-test.sh
 header=$(awk '!/^#/ { exit } { print }' "$lab")
 vars=$(cat "$lab" scripts/lab/*.sh scripts/qemu-run.sh | grep -oE 'LAB_[A-Z0-9_]+' | sort -u)
 for v in $vars; do
-  if ! printf '%s\n' "$header" | grep -qE "(^|[^A-Z0-9_])$v([^A-Z0-9_]|$)"; then
+  if ! grep -qE "(^|[^A-Z0-9_])$v([^A-Z0-9_]|$)" <<<"$header"; then
     echo "doc-check: $v is read by the lab scripts but not described in the header of $lab"
     fail=1
   fi
