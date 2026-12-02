@@ -517,7 +517,7 @@
       <div>
         <form class="card cfg" autocomplete="off"><h3>Time</h3>
           <label>NTP servers (comma-separated; empty = off)<input id="ntp" data-x data-path="time.ntp_servers" placeholder="pool.ntp.org"></label>
-          <label class="check"><input data-path="time.serve" data-default="true" type="checkbox">Serve NTP to the networks (UDP 123 where the zone allows <code>ntp</code>, once synced; DHCP option 42)</label>
+          <label class="check"><input data-path="time.serve" data-default="true" type="checkbox"><span>Serve NTP to the networks (UDP 123 where the zone allows <code>ntp</code>, once synced; DHCP option 42)</span></label>
         </form>
         <form class="card cfg" autocomplete="off"><h3>Management</h3>
           <label class="check"><input data-path="mgmt.on_wan" type="checkbox">Also on the WAN (development only)</label>
