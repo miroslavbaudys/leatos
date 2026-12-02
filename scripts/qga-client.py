@@ -4,7 +4,8 @@
 
 Sends 0xFF + guest-sync-delimited and skips to the 0xFF-prefixed answer,
 then each CMD (a command name or a JSON request) and prints one line per
-answer: `<command> <JSON>`. guest-shutdown expects no answer. Exit 1 on a
+answer: `<command> <JSON>`. guest-shutdown expects no answer: the client
+then waits (up to 15 s) for QEMU to close the socket. Exit 1 on a
 timeout or a closed socket (used by scripts/smoke-test.sh's qga case).
 """
 import json
@@ -40,6 +41,15 @@ def main(path, cmds):
         s.sendall(json.dumps(req).encode())
         if req["execute"] == "guest-shutdown":
             print("guest-shutdown sent")
+            # Keep the socket open until QEMU closes it (the guest powered off):
+            # QEMU feeds the UART only as fast as its FIFO drains and drops what
+            # it has not read yet when the client hangs up (seen under KVM).
+            try:
+                s.settimeout(15)
+                while s.recv(4096):
+                    pass
+            except OSError:
+                pass
             continue
         print(req["execute"], json.dumps(json.loads(read_line()), sort_keys=True))
     sys.stdout.flush()

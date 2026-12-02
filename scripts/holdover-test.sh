@@ -19,7 +19,7 @@ MODE="${HOLDOVER_TEST_MARK:-recent}"
 LAN_PORT="${LAB_LAN_PORT:-10033}"
 WAN_PORT="${LAB_WAN_PORT:-10035}"
 ARCH=x86_64
-WORK=$(mktemp -d -t leatos-holdover)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/leatos-holdover.XXXXXX")
 PIDS=()
 ROUTER_PID=""
 cleanup() {

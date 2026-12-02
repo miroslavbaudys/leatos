@@ -697,7 +697,7 @@ LAN1_PORT="${LAB_LAN1_PORT:-10007}"
 # LAB_PORTS: lan2 and the NIC past the cap (peers +1, as for lan1).
 LAN2_PORT=$((LAN1_PORT + 2))
 EXTRA_PORT=$((LAN1_PORT + 4))
-WORK=$(mktemp -d -t leatos-lab)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/leatos-lab.XXXXXX")
 PCAP_DIR="${LAB_PCAP_DIR:-}"
 [[ -n "$MDNS" && -z "$PCAP_DIR" ]] && PCAP_DIR="$WORK/pcap"
 # The client-port checks read the WAN capture (not in swarm mode: its rate).
@@ -1316,14 +1316,14 @@ fi
 # ISP VM's clock comes from the host's RTC).
 sync=$(cat "$RLOG" | grep "ntp  .*synced to" | head -1 || true)
 utc=$(echo "$sync" | sed -n 's/.*: \([0-9-]*T[0-9:]*Z\)$/\1/p')
-router_s=$( [[ -n "$utc" ]] && date -j -u -f "%Y-%m-%dT%H:%M:%SZ" "$utc" +%s 2>/dev/null || true)
+router_s=$( [[ -n "$utc" ]] && { date -j -u -f "%Y-%m-%dT%H:%M:%SZ" "$utc" +%s 2>/dev/null || date -u -d "$utc" +%s 2>/dev/null; } || true)
 seen_s=$(cat "$WORK/ntp-seen" 2>/dev/null || true)
 if [[ -n "$router_s" && -n "$seen_s" ]]; then
   skew=$((router_s - seen_s)); abs=${skew#-}
   if [[ "$abs" -le 5 ]]; then
     echo "  LAB PASS: ntp: ${sync##*ntp             : } (host clock difference ${skew} s)"
   else
-    echo "  LAB FAIL: ntp: router says $utc, host $(date -u -r "$seen_s" +%Y-%m-%dT%H:%M:%SZ) (${skew} s)"; router_fails=$((router_fails + 1))
+    echo "  LAB FAIL: ntp: router says $utc, host $(date -u -r "$seen_s" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$seen_s" +%Y-%m-%dT%H:%M:%SZ) (${skew} s)"; router_fails=$((router_fails + 1))
   fi
 else
   echo "  LAB FAIL: ntp: no sync (${sync:-no 'synced' line in the router log})"; router_fails=$((router_fails + 1))

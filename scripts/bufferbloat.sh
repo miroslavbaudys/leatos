@@ -58,7 +58,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-WORK=$(mktemp -d -t leatos-bloat)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/leatos-bloat.XXXXXX")
 trap 'rm -rf "$WORK"; jobs -p | xargs kill 2>/dev/null || true' EXIT
 
 # ---- which path are we measuring? ---------------------------------------------------------

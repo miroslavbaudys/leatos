@@ -17,7 +17,7 @@ NO_STORE="${LEASE_TEST_NO_STORE:-0}"
 LAN_PORT="${LAB_LAN_PORT:-10023}"
 WAN_PORT="${LAB_WAN_PORT:-10025}"
 ARCH="${LEATOS_ARCH:-aarch64}"
-WORK=$(mktemp -d -t leatos-leases)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/leatos-leases.XXXXXX")
 PIDS=()
 ROUTER_PID=""
 cleanup() {
