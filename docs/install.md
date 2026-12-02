@@ -205,8 +205,9 @@ with step 4 (done): two stores with and without `store_id=` (store-test), the sa
 into one machine (install-test `twice`).
 
 On the hardware: apu4 boots the stick, installs to the mSATA, boots from it without the stick;
-SeaBIOS boot order (USB before mSATA?) noted here. Proxmox: VM from the GUI with the ISO as CD
-and `virtio0`, installed, ISO ejected, boots.
+SeaBIOS boot order (USB before mSATA?) noted here. Proxmox ✅ (2026-12-02, docs/proxmox.md
+§3): the ISO as CD behind an empty `virtio0`, installed, the disk boots (q35 + OVMF, i440fx +
+SeaBIOS).
 
 ## 5. Steps
 

@@ -5,8 +5,9 @@ by MAC (step 6), the screen console (step 8), install from the ISO, and UEFI boo
 docs/uefi-and-pie.md), entropy in a VM (step 1), the power button (step 3), the guest agent (step
 4), PCI on i440fx (step 5). First real Proxmox VE host 2026-12-02 (§1.2): leatos boots as a VM
 (SeaBIOS and OVMF), agent and shutdown work, smoke and lab pass under KVM; the spin window is 0
-under KVM (step 2, first part). The apu4 stays the home router; a VM is a second instance or a
-test bed until the steps below are done.
+under KVM, the cores' counters agree, the TSC frequency comes from CPUID when stated (step 2);
+the setup guide (§3, step 7) was followed there end to end. The apu4 stays the home router; a
+VM is a second instance or a test bed.
 
 ## 1. Where things stand
 
@@ -136,53 +137,129 @@ bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
 - Proof is `scripts/bufferbloat.sh` on the real line in the VM, compared with the apu4 (A+ at
   90/18), with its validity checks.
 
-## 3. Proxmox VM configuration (until the steps below land)
+## 3. Setup guide
 
-`/etc/pve/qemu-server/<vmid>.conf`:
+Checked end to end on Proxmox VE 9.3 (2026-12-02, step 7): the ISO on q35 + OVMF and on
+i440fx + SeaBIOS, the disk image on q35 + SeaBIOS; each VM booted from its disk, took a DHCP
+lease on its WAN, routed a LAN client to the WAN through NAT, answered the guest agent and
+stopped on `qm shutdown` in 1.2 s.
+
+### 3.1 Before: bridges
+
+- **WAN:** a bridge on the NIC that goes to the modem / ONT, **without a host address** (the
+  host must not answer on the internet side), e.g. `vmbr1` in `/etc/network/interfaces`:
+
+  ```
+  auto vmbr1
+  iface vmbr1 inet manual
+          bridge-ports nic1
+          bridge-stp off
+          bridge-fd 0
+  ```
+
+  PPPoE on a VLAN: `--wan-tag 848` (`tag=848` on `net0`), or tag inside leatos
+  (`wan.vlan`) on an untagged bridge.
+- **LAN:** a bridge to the LAN switch, usually the host's own `vmbr0`. Give the host a static
+  address there (outside leatos's DHCP pool), so it does not depend on the router it runs.
+- Up to three LAN bridges (`lan0`–`lan2`); leatos uses at most 4 ports.
+
+### 3.2 Get leatos
+
+- **Installer ISO** (from the GUI, no host shell needed):
+  `scripts/apu-image.sh --iso --uefi --out leatos-install.iso`, uploaded to the host's ISO
+  storage (GUI: *local → ISO Images → Upload*, or copy it to `/var/lib/vz/template/iso/`).
+  `--config FILE` seeds a config; `--uefi` makes it boot on SeaBIOS and OVMF.
+- **Or a disk image** for `qm`: `scripts/apu-image.sh --uefi --out leatos.img`, copied to the
+  host.
+
+### 3.3 Create the VM
+
+`scripts/proxmox-create.sh` prints the `qm` commands (it runs nothing; review, then run them on
+the host, or pipe them: `… | ssh root@pve bash`):
 
 ```
-machine: q35
-bios: seabios
-cpu: host
-sockets: 1
-cores: 4
-numa: 0
-memory: 1024
-balloon: 0
-affinity: 2-5
-virtio0: local-lvm:vm-<vmid>-disk-0
-boot: order=virtio0
-net0: virtio=<mac>,bridge=vmbr1,firewall=0
-net1: virtio=<mac>,bridge=vmbr0,firewall=0
-serial0: socket
-vga: serial0
-watchdog: model=i6300esb,action=reset
-rng0: source=/dev/urandom
+scripts/proxmox-create.sh --vmid 120 --iso local:iso/leatos-install.iso --wan vmbr1 \
+  --lan vmbr0 [--uefi] [--machine pc] [--affinity 1-3] [--invtsc] [--screen]
+scripts/proxmox-create.sh --vmid 120 --image /root/leatos.img --wan vmbr1 --lan vmbr0
+```
+
+What it sets, and the same in the GUI:
+
+| Setting | Value | Why |
+|---|---|---|
+| OS | Other | |
+| Machine | `q35`; `--machine pc` = i440fx (Proxmox's default) | q35 only needed for NIC passthrough (`pcie=1`); both tested |
+| BIOS | SeaBIOS, or OVMF with an EFI disk, **"Pre-Enroll keys" unticked** | `leatos-efi` is unsigned: with the default keys Secure Boot refuses it ("Access Denied") |
+| Disk | VirtIO Block, 1 GiB for the ISO path | the store lives on it (virtio-blk; SATA also works, VirtIO SCSI does not) |
+| CPU | type `host`, 3 cores (1 socket) | download, upload, services each on a core |
+| Memory | 1024 MiB, ballooning off | |
+| Network | VirtIO, WAN bridge first (`net0` = `wan0`), then the LAN bridges; **Firewall unticked** | the Proxmox firewall adds a bridge + veth pair per NIC: more queues, host conntrack |
+| Serial port | `serial0: socket`; Display: *Serial terminal 0* (`vga: serial0`), or default VGA for noVNC (`--screen`, the console on screen, US keyboard) | the console and its CLI |
+| QEMU Guest Agent | on, **Type: ISA** (`agent: 1,type=isa`) | leatos speaks it on COM2; the default VirtIO type is not supported |
+| VirtIO RNG | `rng0: source=/dev/urandom` | entropy |
+| Watchdog | `watchdog: model=i6300esb,action=reset` (CLI only) | a hung VM resets |
+| Boot order | the disk, then the CD (set **after** the disk exists: given in the same `qm set`, Proxmox replaced it with `net0;ide2`) | an empty disk is skipped, so the installer starts; afterwards the disk boots |
+| Start at boot | on, order 1, shutdown timeout 30 s | leatos stops in ~1 s (ACPI button or agent) |
+| Optional | `affinity: 1-3` (pin the vCPUs, §2); `args: -cpu host,+invtsc,+kvm_pv_eoi,+kvm_pv_unhalt` (exact TSC frequency, blocks live migration; Proxmox's `cpu: flags=` refuses `invtsc`) | |
+
+### 3.4 Install and first steps
+
+1. Start the VM and open its console (*Console* → xterm.js, or `qm terminal <vmid>`). The
+   installer lists the disks (`00:0a.0  virtio-blk 1024 MiB` on i440fx, `06:0a.0` on q35):
+   type that PCI address. It writes, verifies, resets; the disk boots. Eject the CD
+   (`qm set <vmid> --ide2 none,media=cdrom`).
+2. The first password, on the console (the serial port is physical access, no login):
+   `config set mgmt.password = "…"` (≥ 8 characters), then `config save`. Without one the
+   web interface shows everything but changes nothing.
+3. Pin the ports to their MACs (*Hardware* lists them), so a NIC added later cannot swap
+   WAN and LAN: `config set port.wan0.mac = "bc:24:11:…"`, the same for `lan0`, `config save`
+   (it reboots). The boot log's `net wan0 : virtio-net … mac …` lines show the result.
+4. The web interface: `http://192.168.1.1` (the default LAN) from the LAN bridge; the rest
+   of the configuration there (docs/config-v2.md), shaping included (§2: always shape below
+   the line rate in a VM).
+5. Checks: *Summary* shows the agent's IP addresses; *Shutdown* stops it cleanly (PPPoE
+   PADT, leases saved).
+
+Upgrades as on the apu4: `scripts/apu-upload.sh --host <LAN address> [--persist]` (the
+upgrade tests pass on the Proxmox layout in QEMU; not yet run against a VM on the host).
+
+### 3.5 Reference: the VM's config
+
+`/etc/pve/qemu-server/<vmid>.conf` as `proxmox-create.sh --uefi --affinity 1-3` makes it (MACs
+and disk names vary):
+
+```
+affinity: 1-3
 agent: 1,type=isa
-tablet: 0
+balloon: 0
+bios: ovmf
+boot: order=virtio0;ide2
+cores: 3
+cpu: host
+efidisk0: local-lvm:vm-120-disk-0,efitype=4m,pre-enrolled-keys=0,size=4M
+ide2: none,media=cdrom
+machine: q35
+memory: 1024
+net0: virtio=BC:24:11:…,bridge=vmbr1,firewall=0
+net1: virtio=BC:24:11:…,bridge=vmbr0,firewall=0
+numa: 0
 onboot: 1
-startup: order=1,down=10
+ostype: other
+rng0: source=/dev/urandom
+serial0: socket
+sockets: 1
+startup: order=1,down=30
+tablet: 0
+vga: serial0
+virtio0: local-lvm:vm-120-disk-1,size=1G
+watchdog: model=i6300esb,action=reset
 ```
 
-- `q35` (ECAM) or the default `i440fx` (no ECAM: the legacy config ports, step 5), SeaBIOS or
-  OVMF, VirtIO Block (the store), virtio NICs with
-  the Proxmox firewall off (it adds a bridge + veth pair per NIC: more queues, host conntrack).
-- UEFI instead: `bios: ovmf` with `efidisk0: local-lvm:1,efitype=4m,pre-enrolled-keys=0`
-  ("Pre-Enroll keys" unticked: `leatos-efi` is unsigned, Secure Boot would refuse it), and an
-  image or ISO built with `--uefi` (it boots on both firmwares).
-- `net0` is `wan0` if PCI order follows the config: check the MACs in the boot log, or pin
-  the ports by MAC (`[port.<name>] mac`, step 6).
-- Image: `scripts/apu-image.sh --config … --cmdline "mgmt_pass=…"`, then
-  `qm importdisk <vmid> leatos-apu4.img local-lvm` and `qm set <vmid> --virtio0 …`.
-- Console: `qm terminal <vmid>` (or xterm.js in the GUI). With `vga: std` instead of
-  `vga: serial0`, noVNC shows the same console (boot log, CLI) and its keyboard types into the
-  CLI (US layout); both work at once with `serial0` kept.
-- PPPoE on VLAN 848: tagged in leatos through a non-VLAN-aware bridge, or `tag=848` on `net0`.
-- Passthrough instead of `net0`: `hostpci0: 0000:xx:00.0,pcie=1` (IOMMU on, i210/i211 only).
-- Live migration (virtio only): use a common CPU type instead of `host`.
+- Passthrough instead of `net0`: `hostpci0: 0000:xx:00.0,pcie=1` (q35, IOMMU on, i210/i211
+  only: leatos's NIC drivers are virtio-net and igb).
+- Live migration (virtio only): a common CPU type instead of `host`, no `invtsc`.
 - Checked on the first real host (§1.2): OVMF places 64-bit BARs above 4 GiB (~448 GiB) and
-  leatos uses them; port order follows `net0`, `net1`; Proxmox's OVMF default turns Secure Boot
-  on (untick "Pre-Enroll keys").
+  leatos uses them; port order follows `net0`, `net1`.
 
 ## 4. Steps
 
@@ -275,11 +352,15 @@ startup: order=1,down=10
    ports qemu-server adds at `pcie.0` 10.x, which a PCI scan reaches before `hostpci0`–`3` at
    1c.x, so a 5th passthrough NIC becomes `wan0` and the others shift. `net0`–`net4` (virtio,
    0x12–0x16 on `pci.0`) keep their order.
-7. **VM image and docs** (small): install from the ISO (docs/install.md, M16 step 2, done in
-   QEMU: `apu-image.sh --iso`, CD + `virtio0` or `sata0`, no host shell; `--iso --uefi` boots
-   on OVMF too, M18), or `apu-image.sh --target vm`, raw or qcow2 with a VM command line;
-   optional `scripts/proxmox-create.sh` that only prints the `qm` commands. This file becomes
-   the setup guide, including the Secure Boot setting (`pre-enrolled-keys=0`). Signing
+7. ✅ (2026-12-02) **VM image and docs** (small): §3 is the setup guide (bridges, ISO or
+   image, every VM setting with its reason, install, first password, port pins, checks).
+   `scripts/proxmox-create.sh` prints the `qm` commands (ISO or image, `--uefi`, `--machine
+   pc`, `--affinity`, `--invtsc`, `--screen`, `--wan-tag`). The existing `apu-image.sh` image
+   and ISO serve VMs as they are (`--uefi` boots both firmwares), so no `--target vm`. Followed
+   on the real host: ISO on q35 + OVMF and i440fx + SeaBIOS, image on q35 + SeaBIOS: lease,
+   NAT, agent, shutdown; password and port pins set on the console, login checked (200, wrong
+   password 401). Found: given with the disk in one `qm set`, Proxmox replaced the boot order
+   (`net0;ide2`), so the installer ran again: the script sets it separately. Signing
    `leatos-efi` (shim or own keys) only if a real need shows up.
 
 ### Tier 3: comfort and performance

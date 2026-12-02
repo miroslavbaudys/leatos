@@ -28,7 +28,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M11 | Multicore: a datapath core per direction, services core | ✅ 2026-11-14 | smp.md |
 | — | Mac integration (`mac-lab.sh`, `mac-internet.sh`) | ✅ | README.md |
 | M12 | WireGuard server, CAKE inside the tunnel 🎂 | ✅ 2026-11-29 (QEMU + apu4) | wireguard.md |
-| M13 | KVM / Proxmox VE guest | ⏳ steps 1, 3–6, 8; first Proxmox host run 2026-12-02 | proxmox.md |
+| M13 | KVM / Proxmox VE guest | ⏳ steps 1–8 (2, 7 on a real host 2026-12-02); real line open | proxmox.md |
 | M14 | Router-local stack: smoltcp for TCP only | ⏳ code done; 72 h soak | local-stack.md |
 | M15 | Own router-local TCP, smoltcp removed | ⏳ code done; 72 h soak | own-tcp.md |
 | M16 | Installer ISO / USB, AHCI | ⏳ steps 1–4 in QEMU; apu4 left | install.md |
@@ -53,7 +53,8 @@ across LAN ports was optional ("if wanted"): Later.
   cross-core counter check (cores agree on the Proxmox host), TSC frequency from CPUID when
   stated (Proxmox: only with `+invtsc`, else the PIT, ≤ 0.05 % off). Optional: kvmclock's
   frequency.
-- Step 7, VM image and setup guide (Secure Boot: `pre-enrolled-keys=0`, confirmed needed).
+- Step 7, VM image and setup guide: done 2026-12-02 (proxmox.md §3,
+  `scripts/proxmox-create.sh`; followed on the real host).
 - First real Proxmox run done 2026-12-02 (smoke + lab under KVM, VM boots on SeaBIOS and
   OVMF; proxmox.md §1.2). Left: real-line `bufferbloat.sh` (moves the WAN cable to the host).
 
