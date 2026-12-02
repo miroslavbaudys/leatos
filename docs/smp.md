@@ -95,6 +95,17 @@ does one 64-bit access. TCG answered either way.
   sleep on core 1 (+2 µs).
   - Negative control: `QEMU_SMP=4 QEMU_APPEND=cores=1` fails the boot
     case.
+- **Counter check** (2026-12-02, docs/proxmox.md step 2): as each core
+  comes up, core 0 plays 1000 ping-pong rounds with it over one cache
+  line, reading its own counter before and after each round
+  (`arch::timer::ticks_ordered`: LFENCE + RDTSC on x86_64); the new
+  core's counter minus core 0's lies within the tightest bounds found.
+  Boot line `counter sync : all cores agree with core 0 (core 1
+  -41..+41 ns, …)` or `cores DIFFER` (AHEAD / BEHIND / INCONSISTENT);
+  logged only. The smoke boot case with `QEMU_SMP` > 1 requires
+  agreement; negative control `QEMU_APPEND=counter_skew_ns=1000000` (the
+  other cores answer 1 ms ahead) fails it. Seen: HVF ±41 ns (one tick of
+  the 24 MHz counter), TCG 0, KVM on Proxmox about ±90 ns.
 - `QEMU_SMP=4 scripts/lab-test.sh`: the full lab, with `svc` on core 2
   after step 3 (the per-task CPU line shows `svc@2`; `svc@1` with 2 cores).
 

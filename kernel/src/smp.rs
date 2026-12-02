@@ -86,6 +86,113 @@ fn print_microcode(virtual_machine: bool) {
     }
 }
 
+// ---- Cross-core counter check (docs/proxmox.md step 2) ----------------
+//
+// Every core reads its own counter (x86_64: the TSC; aarch64: CNTVCT),
+// and deadlines, the watchdog's 5 s check and the shaper compare values
+// read on different cores. Real hardware and a well-behaved hypervisor
+// keep the cores' counters in step; a KVM host whose vCPUs' TSCs differ
+// does not (seen on a cloud VPS, 2026-11-30). So when a core comes up,
+// core 0 plays ping-pong with it: core 0 reads `a`, posts an odd round
+// number; the new core reads `b` on seeing it and answers; core 0 reads
+// `c` on the answer. With the new core's counter = core 0's + d,
+// a <= b - d <= c, so d lies in [b - c, b - a]; the tightest bounds over
+// all rounds are kept. 0 inside them: the counters agree (to within the
+// round trip). Logged at boot, never acted on.
+
+/// Ping-pong rounds per core (each a cache line there and back).
+const SYNC_ROUNDS: u64 = 1000;
+/// Round number meaning "no check running": the new core stops answering.
+const SYNC_DONE: u64 = u64::MAX;
+static SYNC_SEQ: AtomicU64 = AtomicU64::new(SYNC_DONE);
+static SYNC_TICKS: AtomicU64 = AtomicU64::new(0);
+
+/// Core 0's side, once the new core is online: bounds of the new core's
+/// counter minus core 0's, in ticks, or `None` if it stopped answering.
+fn counter_offset() -> Option<(i64, i64)> {
+    let (mut lo, mut hi) = (i64::MIN, i64::MAX);
+    let patience = arch::timer::frequency() / 100; // 10 ms per round
+    for round in 0..SYNC_ROUNDS {
+        let a = arch::timer::ticks_ordered();
+        SYNC_SEQ.store(2 * round + 1, Ordering::Release);
+        while SYNC_SEQ.load(Ordering::Acquire) != 2 * round + 2 {
+            if arch::timer::ticks().wrapping_sub(a) > patience {
+                SYNC_SEQ.store(SYNC_DONE, Ordering::Release);
+                return None;
+            }
+            core::hint::spin_loop();
+        }
+        let c = arch::timer::ticks_ordered();
+        let b = SYNC_TICKS.load(Ordering::Acquire);
+        lo = lo.max(b.wrapping_sub(c) as i64);
+        hi = hi.min(b.wrapping_sub(a) as i64);
+    }
+    SYNC_SEQ.store(SYNC_DONE, Ordering::Release);
+    Some((lo, hi))
+}
+
+/// The new core's side (after it counts as online): answer every round
+/// until core 0 is done. `counter_skew_ns=` shifts the answers (control).
+fn answer_counter_check() {
+    let skew = (u128::from(crate::config::counter_skew_ns()) * u128::from(arch::timer::frequency())
+        / 1_000_000_000) as u64;
+    loop {
+        let s = SYNC_SEQ.load(Ordering::Acquire);
+        if s == SYNC_DONE {
+            return;
+        }
+        if s % 2 == 1 {
+            SYNC_TICKS.store(
+                arch::timer::ticks_ordered().wrapping_add(skew),
+                Ordering::Release,
+            );
+            // Not a plain store: core 0 may have given up (SYNC_DONE) meanwhile.
+            let _ = SYNC_SEQ.compare_exchange(s, s + 1, Ordering::AcqRel, Ordering::Acquire);
+        }
+        core::hint::spin_loop();
+    }
+}
+
+/// Ticks (signed) as nanoseconds.
+fn ticks_ns(t: i64) -> i64 {
+    (i128::from(t) * 1_000_000_000 / i128::from(arch::timer::frequency().max(1))) as i64
+}
+
+/// `counter sync    : …`: whether every started core's counter agrees
+/// with core 0's, and the bounds found.
+fn print_counter_check(bounds: &[Option<(i64, i64)>]) {
+    let mut agree = true;
+    let mut parts = alloc::vec::Vec::new();
+    for (core, b) in bounds.iter().enumerate().skip(1) {
+        match *b {
+            Some((lo, hi)) => {
+                let ok = lo <= 0 && 0 <= hi;
+                agree &= ok;
+                let (lo, hi) = (ticks_ns(lo), ticks_ns(hi));
+                let verdict = match (ok, lo > hi) {
+                    (true, _) => "",
+                    (false, true) => " INCONSISTENT (the counter moved during the check)",
+                    (false, false) if lo > 0 => " AHEAD",
+                    (false, false) => " BEHIND",
+                };
+                parts.push(alloc::format!("core {core} {lo:+}..{hi:+} ns{verdict}"));
+            }
+            None => {
+                agree = false;
+                parts.push(alloc::format!("core {core} did not answer"));
+            }
+        }
+    }
+    if parts.is_empty() {
+        return;
+    }
+    println!(
+        "  counter sync    : {} with core 0 ({}; {SYNC_ROUNDS} rounds each)",
+        if agree { "all cores agree" } else { "cores DIFFER" },
+        parts.join(", ")
+    );
+}
+
 /// This core's index (0 = the boot core).
 #[inline]
 pub fn current() -> usize {
@@ -130,9 +237,13 @@ pub fn start(info: &BootInfo) {
         .min(MAX_CORES)
         .min(crate::config::cores().unwrap_or(MAX_CORES))
         .max(1);
+    let mut counters = [None; MAX_CORES];
     for (core, &hw_id) in info.cpu_ids.iter().enumerate().take(wanted).skip(1) {
         let (exc_top, stack_top) = mm::stacks::secondary(core);
+        // Armed before the core starts: it answers until core 0 is done.
+        SYNC_SEQ.store(0, Ordering::Release);
         if let Err(e) = arch::smp::start(core, hw_id, exc_top, stack_top) {
+            SYNC_SEQ.store(SYNC_DONE, Ordering::Release);
             println!("  smp             : core {core} did not start: {e}");
             break;
         }
@@ -147,8 +258,10 @@ pub fn start(info: &BootInfo) {
             core::hint::spin_loop();
         }
         if online() <= core {
+            SYNC_SEQ.store(SYNC_DONE, Ordering::Release);
             break;
         }
+        counters[core] = counter_offset();
     }
     println!(
         "  smp             : {} of {} core(s) online{}",
@@ -161,6 +274,7 @@ pub fn start(info: &BootInfo) {
         }
     );
     print_microcode(info.virtual_machine);
+    print_counter_check(&counters[..online().min(MAX_CORES)]);
 }
 
 /// Entry of every secondary core (called by the arch backend with the MMU
@@ -171,6 +285,7 @@ pub fn secondary_main(core: usize) -> ! {
     timer::init_secondary();
     record_microcode(core);
     ONLINE.fetch_add(1, Ordering::AcqRel);
+    answer_counter_check();
     debug_assert_eq!(current(), core);
     irq::enable();
     executor::run()

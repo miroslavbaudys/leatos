@@ -66,7 +66,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
 
 - `src/smp.rs`: multicore (docs/smp.md): `start` (secondary cores via `arch::smp::start`: aarch64
   PSCI `CPU_ON`, x86_64 INIT-SIPI-SIPI into the `boot.S` trampoline at 0x8000), `secondary_main`,
-  `current()`, `wake(core)` (IPI), `stop_others`; boot argument `cores=N`.
+  `current()`, `wake(core)` (IPI), `stop_others`; boot argument `cores=N`. At bring-up each
+  core's counter is checked against core 0's (ping-pong, `arch::timer::ticks_ordered`; boot line
+  `counter sync`, logged only; `counter_skew_ns=` is the control).
   - Tasks are pinned (`executor::spawn_on`; `net::stack::layout`): with ≥ 3 cores `dp_down` on 0,
     `dp_up` on 1, `svc` on 2; with 2 both directions on 0 and `svc` on 1.
   - `dp_down` receives on wan0 and sends on every LAN port, `dp_up` the reverse

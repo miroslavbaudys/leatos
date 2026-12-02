@@ -17,6 +17,12 @@ pub fn ticks() -> u64 {
     CNTVCT_EL0.get()
 }
 
+/// `ticks` after every earlier instruction: the ISB in `ticks` already
+/// orders the read.
+pub fn ticks_ordered() -> u64 {
+    ticks()
+}
+
 /// Fire the timer interrupt at counter value `deadline` (immediately if past).
 pub fn set_deadline(deadline: u64) {
     CNTV_CVAL_EL0.set(deadline);

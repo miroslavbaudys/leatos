@@ -9,8 +9,9 @@ Which test to run after which change: the table in CLAUDE.md.
 Variables that work with any QEMU-based script:
 
 - `QEMU_ACCEL=tcg`: run without hardware acceleration.
-- `QEMU_SMP=4`: four cores. The smoke boot case then requires all cores online and the SMP self-test
-  (negative control: `QEMU_APPEND=cores=1`).
+- `QEMU_SMP=4`: four cores. The smoke boot case then requires all cores online, the SMP self-test
+  and the cores' counters in agreement (`counter sync : all cores agree`; negative controls:
+  `QEMU_APPEND=cores=1`, `QEMU_APPEND=counter_skew_ns=1000000`).
 - `QEMU_NIC=igb`: router NICs are QEMU's 82576 instead of virtio-net.
 - `LEATOS_ARCH=x86_64`: the x86_64 kernel (TCG; the client and ISP VMs stay aarch64).
 - `QEMU_STORE=img`: attach a store image as virtio-blk, as an SD card with `QEMU_STORE_BUS=sd`,

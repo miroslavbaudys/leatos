@@ -135,6 +135,7 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | Argument | Config field | Meaning |
 |---|---|---|
 | `cores=N` | – | use at most N cores (docs/smp.md) |
+| `counter_skew_ns=N` | – | lab control: every secondary core answers the boot-time counter check N ns ahead, so `counter sync` reports `cores DIFFER` (docs/smp.md; never in a router) |
 | `idle_spin_us=N` | – | hybrid idle spin window, default 4000 on virtual machines, 0 under KVM and on hardware (`timer::set_spin_window`) |
 | `watchdog=0` | – | no watchdog (gdb) |
 | `watchdog_secs=N` | – | hardware watchdog timeout, default 30 |

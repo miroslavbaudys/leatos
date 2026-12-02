@@ -156,11 +156,13 @@ for c in $CASES; do
       boot smoke-test
       ok=0
       if has "leatos: boot ok" && has "net self-test   : ok" && has "temp self-test  : ok" && ! has "PANIC" && ! has "UNHANDLED"; then ok=1; fi
-      # With QEMU_SMP=N (N > 1, up to 4): every core online and the
-      # cross-core wake works. Negative control: QEMU_APPEND=cores=1 with
-      # QEMU_SMP=4 must fail this case.
+      # With QEMU_SMP=N (N > 1, up to 4): every core online, the
+      # cross-core wake works and every core's counter agrees with core 0's.
+      # Negative controls (QEMU_SMP=4): QEMU_APPEND=cores=1 and
+      # QEMU_APPEND=counter_skew_ns=1000000 must fail this case.
       smp="${QEMU_SMP:-1}"; [[ "$smp" -gt 4 ]] && smp=4
-      if [[ "$smp" -gt 1 ]] && ! { has "smp             : $smp of" && has "smp self-test   : ok"; }; then ok=0; fi
+      if [[ "$smp" -gt 1 ]] && ! { has "smp             : $smp of" && has "smp self-test   : ok" \
+        && has "counter sync    : all cores agree"; }; then ok=0; fi
       # UEFI: leatos-efi loaded the kernel, at the address it then runs at.
       if [[ "$BOOT_MODE" == uefi ]]; then
         efi_at="$(tr -d '\r' <"$LOG" | sed -n 's/^leatos-efi: kernel \(0x[0-9a-f]*\)\.\..*/\1/p' | head -1 || true)"
@@ -169,7 +171,7 @@ for c in $CASES; do
         echo "        leatos-efi placed the kernel at ${efi_at:-?}, it runs at ${runs_at:-?}"
       fi
       result "boot" "$ok"
-      grep -E "sleep overshoot|executor  |net ping|net self-test|smp  " "$LOG" | sed 's/^/        /' || true
+      grep -E "sleep overshoot|executor  |net ping|net self-test|smp  |counter sync" "$LOG" | sed 's/^/        /' || true
       ;;
     fault-wx)
       boot fault-wx panic=halt

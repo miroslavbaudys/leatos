@@ -1353,6 +1353,13 @@ pub fn log_to_console() -> bool {
     arg(bootargs(), "log") == Some("console")
 }
 
+/// `counter_skew_ns=N`: every secondary core answers `smp`'s counter check
+/// N ns ahead of its counter, so the check must report the cores as
+/// differing (the smoke `boot` case's negative control; never in a router).
+pub fn counter_skew_ns() -> u64 {
+    arg_u64(bootargs(), "counter_skew_ns").unwrap_or(0)
+}
+
 /// Boot argument `cores=N`: use at most N cores (default: all, up to
 /// `smp::MAX_CORES`). `cores=1` runs everything on the boot core (A/B tests).
 pub fn cores() -> Option<usize> {

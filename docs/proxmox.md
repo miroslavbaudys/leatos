@@ -111,6 +111,12 @@ bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
   halted vCPU fast enough: 0 costs no latency and saves the idle spin, so 0 is now the default
   under KVM. The TCP ceiling is the load generator (both iperf3 ends on host core 0, the
   router's vCPUs at ~50 %), not a forwarding capacity.
+- **TSC across cores** (the boot-time counter check, docs/smp.md): the host itself has an
+  invariant TSC (`constant_tsc`, `nonstop_tsc`, `tsc_known_freq`, 806.4 MHz; Linux's
+  clocksource `tsc`). In the guest every core agrees with core 0 within the round trip: a VM
+  with 3 pinned vCPUs and one with 4 unpinned vCPUs, 3 boots each, bounds about −99..+95 ns;
+  the smoke boot case with `QEMU_SMP=4` under KVM likewise; the control
+  (`counter_skew_ns=1000000`) is reported as +999.9 µs AHEAD.
 
 ## 2. Performance and latency rules for any VM
 
@@ -194,18 +200,17 @@ startup: order=1,down=10
    enlightenments) (`arch::x86_64::cpu::kvm`, `BootInfo::kvm`, boot line `virtual machine
    (KVM)`), window 0 under KVM: measured on Proxmox (§1.2), no latency cost, 9 % of a host core
    saved idle; `idle_spin_us=` still overrides. aarch64 cannot tell KVM from HVF through
-   `virt`'s DTB and keeps 4 ms. Open: TSC frequency from CPUID 0x40000010 or
-   0x15 when present, the PIT only as a fallback. **TSC agreement across cores:** leatos reads
-   the raw TSC on every core and never checks that the cores agree. A KVM guest is not
-   guaranteed synchronized TSCs: an x86_64 cloud VPS (AMD EPYC, KVM, Ubuntu 22.04, 2026-11-30)
-   logs `tsc: Marking TSC unstable due to TSCs unsynchronized` and runs on kvm-clock (its
-   frequency, `tsc: Detected 2794.748 MHz`, comes from the hypervisor before any calibration).
-   Needed: at least a boot-time cross-core TSC check (each secondary core compares its TSC
-   with core 0's, logged, warned on skew); if real hosts show skew, a fix: kvmclock (pvclock,
-   MSR 0x4b564d01) as the clock, or a per-core offset. Invariant TSC (CPUID 0x80000007 EDX
-   bit 8) reaches the guest only when the VM's CPU model exposes it (QEMU `-cpu host,+invtsc`;
-   which Proxmox setting does is to check), so it is a hint, not a guarantee. Check on the
-   Proxmox host too.
+   `virt`'s DTB and keeps 4 ms.
+   **TSC agreement across cores** ✅ (2026-12-02): leatos reads the raw TSC on every core, and a
+   KVM guest is not guaranteed synchronized TSCs: an x86_64 cloud VPS (AMD EPYC, KVM, Ubuntu
+   22.04, 2026-11-30) logs `tsc: Marking TSC unstable due to TSCs unsynchronized` and runs on
+   kvm-clock. So at bring-up core 0 now bounds each core's counter offset by ping-pong
+   (docs/smp.md, boot line `counter sync`, logged and warned, not acted on); on the Proxmox host
+   all cores agree within about ±90 ns (§1.2). If a real host shows skew, the fix is kvmclock
+   (pvclock, MSR 0x4b564d01) as the clock, or a per-core offset. Invariant TSC (CPUID 0x80000007
+   EDX bit 8) reaches the guest only when the VM's CPU model exposes it (QEMU `-cpu
+   host,+invtsc`; which Proxmox setting does is to check), so it is a hint, not a guarantee.
+   Open: TSC frequency from CPUID 0x40000010 or 0x15 when present, the PIT only as a fallback.
 3. ✅ in QEMU (2026-11-30) **Orderly shutdown on the ACPI power button** (small–medium). The
    fixed ACPI event (FADT PM1 event block, flag `PWR_BUTTON` clear), no AML: `PWRBTN_EN` set at
    `svc` start, `PWRBTN_STS` polled by `svc` at most every 250 ms (no SCI routed). Answered: QEMU
@@ -301,6 +306,7 @@ Linux host.
   has Secure Boot on, so the guide says `pre-enrolled-keys=0`.
 - NIC passthrough: this host's NICs are Realtek RTL8111 (no driver); VT-d is present but
   passthrough is untested until a host with an i210/i211/82576 (or step 11's drivers).
-- TSC agreement across cores on this host (step 2's second part): not checked yet.
+- TSC agreement on this host: checked at boot only (§1.2); whether it holds over days (vCPUs
+  moving between host cores, host suspend) is unchecked: the boot check could become periodic.
 - Is leatos on Proxmox ever the main router? The router's uptime becomes the host's (Proxmox
   updates, reboots); until then the apu4 stays it.
