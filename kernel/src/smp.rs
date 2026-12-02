@@ -22,6 +22,8 @@ pub const MAX_CORES: usize = 4;
 /// The wake/stop IPI: SGI 0 on aarch64, a fixed vector on x86_64.
 static ONLINE: AtomicUsize = AtomicUsize::new(1);
 static STOP: AtomicBool = AtomicBool::new(false);
+/// Cores that stopped for good ([`park`]): `fatal::enter` waits for them.
+static PARKED: AtomicUsize = AtomicUsize::new(0);
 /// Each core's microcode revision as it came up (bit 32 set = read), for
 /// the boot line: Linux warns when cores differ, so this shows it too.
 static MICROCODE: [AtomicU64; MAX_CORES] = [const { AtomicU64::new(0) }; MAX_CORES];
@@ -100,8 +102,19 @@ fn on_ipi(_intid: u32) {
     if STOP.load(Ordering::Acquire) {
         // Not `halt`: in smoke builds that powers off, and the core that
         // stopped us may still be reporting or about to reset.
-        arch::cpu::park();
+        park();
     }
+}
+
+/// Stop this core for good, counted in [`parked`].
+pub fn park() -> ! {
+    PARKED.fetch_add(1, Ordering::AcqRel);
+    arch::cpu::park()
+}
+
+/// Cores stopped by [`park`] (a stop IPI or a second fatal report).
+pub fn parked() -> usize {
+    PARKED.load(Ordering::Acquire)
 }
 
 /// Start the other cores. Call once on core 0 after `irqchip::init` and

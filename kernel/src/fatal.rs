@@ -18,13 +18,31 @@ const REBOOT_DELAY_SECS: u64 = 3;
 
 static DYING: AtomicBool = AtomicBool::new(false);
 
+/// How long [`enter`] waits for the other cores to stop.
+const STOP_WAIT_MS: u64 = 10;
+
 /// Start a fatal report: call before printing it. Only the first core to
 /// get here reports (two watchdog checkers may notice the same stall at
 /// once); any other, and a second fault while dying, parks.
+///
+/// The other cores are stopped *before* the report: the report takes no
+/// lock, so a core printing meanwhile (it holds the console lock) wove its
+/// line into the report's characters (seen: the smoke `wdt-task` case with
+/// 4 cores under KVM lost its `WATCHDOG:` line to a qdisc statistics line).
+/// A core with interrupts masked cannot take the stop IPI: after
+/// `STOP_WAIT_MS` the report goes ahead anyway.
 pub fn enter() {
     arch::cpu::irq_disable();
     if DYING.swap(true, Ordering::AcqRel) {
-        arch::cpu::park();
+        smp::park();
+    }
+    smp::stop_others();
+    let freq = timer::frequency();
+    if freq > 1 {
+        let until = timer::ticks().saturating_add(freq * STOP_WAIT_MS / 1000);
+        while smp::parked() + 1 < smp::online() && timer::ticks() < until {
+            core::hint::spin_loop();
+        }
     }
 }
 

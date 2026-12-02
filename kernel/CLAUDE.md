@@ -93,7 +93,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
 
 ## Robustness, entropy, time, console
 
-- `src/fatal.rs`: every fatal path: stop the other cores, 3 s, reset; `panic=halt` halts.
+- `src/fatal.rs`: every fatal path: stop the other cores (in `enter`, before the report, so no
+  core's output interleaves with it; waits ≤ 10 ms for `smp::parked`), 3 s, reset; `panic=halt`
+  halts.
 - `src/watchdog.rs`: cross-core check: a `watchdog` task per core; a core unseen for 5 s is reported
   and reset. Pets the hardware watchdog `drivers::watchdog` = i6300esb in QEMU, AMD FCH on the apu4
   in `arch/x86_64/watchdog.rs`.
