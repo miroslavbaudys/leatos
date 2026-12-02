@@ -9,70 +9,287 @@
 //! battery or a clock set wrong must not pass for the time, and in the lab
 //! it would hide a broken SNTP. It is only a hint ([`rtc_hint`]) for
 //! checking DNS-over-TLS certificate dates before SNTP
-//! (`proto_dot::verify`), used only where it cannot lock DNS out. After
-//! each SNTP sync the RTC is set from the wall clock if it is off by more
-//! than [`RTC_TOLERANCE_S`], so it stays right across power cuts.
+//! (`proto_dot::verify`), used only where it cannot lock DNS out.
+//!
+//! [`RtcSync`] (driven by `net::ntp`) keeps the RTC right to about a
+//! millisecond, though it counts whole seconds: it measures where the
+//! RTC's seconds begin by reading it at planned instants (no busy wait),
+//! and when it is more than [`RTC_TOLERANCE_NS`] off the wall clock it
+//! writes it at a wall-clock half second (`arch::rtc::write` releases the
+//! divider; the next second follows 500 ms later), then measures again.
 
 use crate::{println, timer};
+use alloc::format;
+use alloc::string::String;
 use core::fmt;
 use core::sync::atomic::{AtomicI64, Ordering};
 
 /// Unix ns at monotonic 0; `i64::MIN` = not set.
 static OFFSET: AtomicI64 = AtomicI64::new(i64::MIN);
-/// The RTC's reading as Unix ns at monotonic 0; `i64::MIN` = none.
+/// The RTC's time as Unix ns at monotonic 0; `i64::MIN` = none.
 static RTC_OFFSET: AtomicI64 = AtomicI64::new(i64::MIN);
 
-/// RTC error tolerated before it is rewritten (it counts whole seconds).
-pub const RTC_TOLERANCE_S: i64 = 2;
+const SEC: i64 = 1_000_000_000;
 
 /// Set from an SNTP sample (`proto_sntp::Sample::offset`). The monotonic
 /// base must be the one `net::ntp` measures with: `timer::uptime`.
 pub fn set(unix_ns_at_boot: i64) {
     OFFSET.store(unix_ns_at_boot, Ordering::Release);
-    sync_rtc();
+}
+
+fn offset() -> Option<i64> {
+    let off = OFFSET.load(Ordering::Acquire);
+    (off != i64::MIN).then_some(off)
+}
+
+fn uptime_ns() -> i64 {
+    timer::uptime().as_nanos() as i64
 }
 
 /// The time, if known.
 pub fn now() -> Option<UnixTime> {
-    let off = OFFSET.load(Ordering::Acquire);
-    (off != i64::MIN).then(|| UnixTime(off.saturating_add(timer::uptime().as_nanos() as i64)))
+    offset().map(|off| UnixTime(off.saturating_add(uptime_ns())))
+}
+
+/// One read of the RTC: the interval of RTC offsets (Unix ns at monotonic
+/// 0) it allows. It showed second `r` at some instant `u` between the
+/// uptimes before and after the read, so `r ≤ offset + u < r + 1 s`.
+fn rtc_probe() -> Option<(i64, i64)> {
+    let ua = uptime_ns();
+    let d = crate::arch::rtc::read().filter(DateTime::is_valid)?;
+    let ub = uptime_ns();
+    let r = d.unix_secs() * SEC;
+    Some((r - ub, r + SEC - ua))
 }
 
 /// Read the RTC once at boot (after `timer::init_clock`).
 pub fn init_rtc() {
-    match crate::arch::rtc::read().filter(DateTime::is_valid) {
-        Some(d) => {
-            let unix_ns = d.unix_secs() * 1_000_000_000;
-            RTC_OFFSET.store(unix_ns - timer::uptime().as_nanos() as i64, Ordering::Release);
+    match rtc_probe() {
+        Some((lo, hi)) => {
+            let mid = lo + (hi - lo) / 2;
+            RTC_OFFSET.store(mid, Ordering::Release);
+            let d = DateTime::from_unix_secs((mid + uptime_ns()).div_euclid(SEC));
             println!("  rtc             : {d} (a hint until SNTP, not the clock)");
         }
         None => println!("  rtc             : none"),
     }
 }
 
-/// What the RTC says now (its boot reading plus the uptime), if it read
-/// as a date. Unverified: see the module comment.
+/// What the RTC says now (its last measured offset plus the uptime), if
+/// it read as a date. Unverified: see the module comment.
 pub fn rtc_hint() -> Option<UnixTime> {
     let off = RTC_OFFSET.load(Ordering::Acquire);
-    (off != i64::MIN).then(|| UnixTime(off.saturating_add(timer::uptime().as_nanos() as i64)))
+    (off != i64::MIN).then(|| UnixTime(off.saturating_add(uptime_ns())))
 }
 
-/// After a sync: set the RTC if it is off (or was unreadable).
-fn sync_rtc() {
-    let Some(t) = now() else { return };
-    let off_s = rtc_hint().map(|r| (r.0 - t.0) / 1_000_000_000);
-    if off_s.is_some_and(|d| d.abs() <= RTC_TOLERANCE_S) {
-        return;
+/// RTC error tolerated before it is rewritten.
+pub const RTC_TOLERANCE_NS: i64 = 100_000_000;
+/// A measurement ends once the RTC's offset is known this well…
+const PROBE_PRECISION_NS: i64 = 1_000_000;
+/// … or after this many reads (late wake-ups split less than half).
+const MAX_PROBES: u32 = 24;
+/// Least time from one read to the next.
+const PROBE_GAP_NS: i64 = 20_000_000;
+/// Further off than this, the first read is enough to decide on a write.
+const COARSE_NS: i64 = 2 * SEC;
+/// The divider is released this close to a half second, or the write
+/// waits for the next one ([`MAX_WRITE_TRIES`] times, then writes anyway).
+const WRITE_SLACK_NS: i64 = 2_000_000;
+const MAX_WRITE_TRIES: u32 = 30;
+/// How early a write is planned, and how long after it the check starts.
+const WRITE_LEAD_NS: i64 = 50_000_000;
+const VERIFY_AFTER_NS: i64 = SEC;
+/// The RTC is measured again this often while the wall clock is known.
+const MEASURE_EVERY_NS: i64 = 3600 * SEC;
+
+enum RtcState {
+    /// Nothing to do until `next` (uptime ns), or until SNTP syncs.
+    Idle { next: Option<i64> },
+    /// Narrowing the RTC's offset to `[lo, hi)`; next read at `next`.
+    Measure { lo: i64, hi: i64, probes: u32, next: i64 },
+    /// Write at the half second at `at`.
+    Write { at: i64, tries: u32 },
+}
+
+/// Keeps the RTC aligned with the wall clock (see the module comment).
+/// Inert where there is no RTC (aarch64).
+pub struct RtcSync {
+    state: RtcState,
+    /// The RTC's error (RTC − wall clock, ns) from the last measurement,
+    /// for the log line of the write that follows.
+    err: Option<i64>,
+    /// Uptime and error of the check after our last write: the drift rate.
+    since: Option<(i64, i64)>,
+    /// The measurement in progress checks a write.
+    verify: bool,
+    /// A measurement was compared with the wall clock.
+    compared: bool,
+}
+
+impl Default for RtcSync {
+    fn default() -> Self {
+        Self::new()
     }
-    let d = DateTime::from_unix_secs(t.secs());
-    crate::arch::rtc::write(&d);
-    if crate::arch::rtc::read().is_some() {
-        RTC_OFFSET.store(OFFSET.load(Ordering::Acquire), Ordering::Release);
-        match off_s {
-            Some(s) => println!("  rtc             : was {s} s off, set to {d}"),
-            None => println!("  rtc             : set to {d}"),
+}
+
+impl RtcSync {
+    pub fn new() -> Self {
+        let next = crate::arch::rtc::present().then_some(0);
+        RtcSync { state: RtcState::Idle { next }, err: None, since: None, verify: false, compared: false }
+    }
+
+    /// SNTP set the wall clock: compare soon if never compared yet.
+    pub fn synced(&mut self) {
+        if !self.compared
+            && crate::arch::rtc::present()
+            && let RtcState::Idle { next } = &mut self.state
+        {
+            *next = Some(0);
         }
     }
+
+    /// When [`Self::poll`] must run next (uptime ns), if ever.
+    pub fn next_deadline_ns(&self) -> Option<u64> {
+        let at = match self.state {
+            RtcState::Idle { next } => next?,
+            RtcState::Measure { next, .. } => next,
+            RtcState::Write { at, .. } => at,
+        };
+        Some(at.max(0) as u64)
+    }
+
+    /// Do what is due.
+    pub fn poll(&mut self) {
+        let now = uptime_ns();
+        match self.state {
+            RtcState::Idle { next: Some(t) } if now >= t => {
+                self.state = RtcState::Measure { lo: i64::MIN, hi: i64::MAX, probes: 0, next: now };
+                self.probe();
+            }
+            RtcState::Measure { next, .. } if now >= next => self.probe(),
+            RtcState::Write { at, tries } if now >= at => self.write(tries),
+            _ => {}
+        }
+    }
+
+    fn probe(&mut self) {
+        let RtcState::Measure { lo, hi, probes, .. } = self.state else { return };
+        let Some((plo, phi)) = rtc_probe() else {
+            // Unreadable (dead battery, garbage date): write it if we can.
+            self.err = None;
+            self.verify = false;
+            self.state = match offset() {
+                Some(off) => RtcState::Write { at: next_half(off), tries: 0 },
+                None => RtcState::Idle { next: None },
+            };
+            return;
+        };
+        let (mut lo, mut hi) = (lo.max(plo), hi.min(phi));
+        if lo >= hi {
+            // Inconsistent with the earlier reads (the RTC was set or
+            // jumped): start over from this one.
+            (lo, hi) = (plo, phi);
+        }
+        let probes = probes + 1;
+        let mid = lo + (hi - lo) / 2;
+        let coarse = offset().is_some_and(|off| (mid - off).abs() > COARSE_NS);
+        if hi - lo <= PROBE_PRECISION_NS || probes >= MAX_PROBES || coarse {
+            self.measured(mid);
+            return;
+        }
+        // Read next where an RTC with offset `mid` changes its second:
+        // whichever side it falls on halves the interval.
+        let u0 = uptime_ns() + PROBE_GAP_NS;
+        let next = u0 + (-(u0 + mid)).rem_euclid(SEC);
+        self.state = RtcState::Measure { lo, hi, probes, next };
+    }
+
+    fn measured(&mut self, rtc_off: i64) {
+        RTC_OFFSET.store(rtc_off, Ordering::Release);
+        let now = uptime_ns();
+        let Some(off) = offset() else {
+            // Nothing to compare with until SNTP (`synced`).
+            self.state = RtcState::Idle { next: None };
+            return;
+        };
+        self.compared = true;
+        let err = rtc_off - off;
+        if self.verify {
+            self.verify = false;
+            self.since = Some((now, err));
+            println!("  rtc             : set, {} from the wall clock", fmt_ns(err));
+        }
+        self.err = Some(err);
+        self.state = if err.abs() > RTC_TOLERANCE_NS {
+            RtcState::Write { at: next_half(off), tries: 0 }
+        } else {
+            RtcState::Idle { next: Some(now + MEASURE_EVERY_NS) }
+        };
+    }
+
+    fn write(&mut self, tries: u32) {
+        let Some(off) = offset() else {
+            self.state = RtcState::Idle { next: None };
+            return;
+        };
+        let wall = off + uptime_ns();
+        let late = wall.rem_euclid(SEC) - SEC / 2;
+        if late.abs() > WRITE_SLACK_NS && tries < MAX_WRITE_TRIES {
+            self.state = RtcState::Write { at: next_half(off), tries: tries + 1 };
+            return;
+        }
+        let secs = wall.div_euclid(SEC);
+        let d = DateTime::from_unix_secs(secs);
+        crate::arch::rtc::write(&d);
+        let released = uptime_ns();
+        // Its next second begins 500 ms after the release.
+        RTC_OFFSET.store(secs * SEC + SEC / 2 - released, Ordering::Release);
+        let was = match self.err {
+            Some(e) => {
+                let drift = self
+                    .since
+                    .filter(|&(t, _)| released > t)
+                    .map(|(t, e0)| {
+                        let ppb = i128::from(e - e0) * 1_000_000_000 / i128::from(released - t);
+                        format!(" after {} h ({} ppm)", (released - t) / (3600 * SEC), fmt_ppb(ppb as i64))
+                    })
+                    .unwrap_or_default();
+                format!("was {} off{drift}, ", fmt_ns(e))
+            }
+            None => String::new(),
+        };
+        let rel = (off + released).rem_euclid(SEC) - SEC / 2;
+        println!("  rtc             : {was}set to {d} (divider released at {} past the half second)", fmt_ns(rel));
+        self.err = None;
+        self.verify = true;
+        self.state = RtcState::Idle { next: Some(released + VERIFY_AFTER_NS) };
+    }
+}
+
+/// The uptime of the next wall-clock half second, at least
+/// [`WRITE_LEAD_NS`] from now.
+fn next_half(off: i64) -> i64 {
+    let w = off + uptime_ns() + WRITE_LEAD_NS;
+    let half = (w - SEC / 2).div_euclid(SEC) * SEC + SEC + SEC / 2;
+    half - off
+}
+
+/// `-3 s` from a second on, `12.3 ms` below it, `456 µs` below 1 ms.
+fn fmt_ns(ns: i64) -> String {
+    let (sign, a) = (if ns < 0 { "-" } else { "" }, ns.unsigned_abs());
+    if a >= SEC as u64 {
+        format!("{sign}{} s", a / SEC as u64)
+    } else if a >= 1_000_000 {
+        format!("{sign}{}.{} ms", a / 1_000_000, a % 1_000_000 / 100_000)
+    } else {
+        format!("{sign}{} µs", a / 1000)
+    }
+}
+
+/// Parts per billion as ppm with one decimal and a sign.
+fn fmt_ppb(ppb: i64) -> String {
+    let (sign, a) = (if ppb < 0 { "-" } else { "+" }, ppb.unsigned_abs());
+    format!("{sign}{}.{}", a / 1000, a % 1000 / 100)
 }
 
 /// Nanoseconds since 1970-01-01T00:00:00Z.

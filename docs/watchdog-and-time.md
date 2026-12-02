@@ -84,10 +84,29 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
 - RTC (`arch::rtc`: x86_64 CMOS, ports 0x70/0x71; none on aarch64): read
   once at boot (`rtc : …` in the log) but never taken as the time; only
   DNS over TLS uses it, as a hint for certificate dates before SNTP
-  (docs/dns-over-tls.md). After each sync it is set from the wall clock if
-  more than 2 s off (`rtc : was N s off, set to …`). Only the time
-  registers are written, never the rest of CMOS (coreboot's options); the
-  century is taken as 20. Lab: `LEATOS_ARCH=x86_64 LAB_DOT=1
+  (docs/dns-over-tls.md). Only the time registers and the divider bits
+  of status A are written, never the rest of CMOS (coreboot's options);
+  the century is taken as 20.
+- Keeping the RTC right (`wallclock::RtcSync`, polled by `net::ntp` from
+  boot on): it counts whole seconds, so its error is measured by reads at
+  planned instants, no busy wait. A read that shows second `r` between
+  uptimes `ua` and `ub` bounds the RTC's offset (Unix time at uptime 0)
+  to `[r − ub, r + 1 s − ua)`; the next read is planned where the middle of
+  that interval would change the second, so each read halves it, down to
+  1 ms (about 10 reads, one per second; at most 24). Done at boot (the
+  hint), when SNTP first syncs, then hourly.
+- If the RTC is more than 100 ms off the wall clock (or unreadable), it is
+  written at a wall-clock half second (within 2 ms, else at the next one):
+  `arch::rtc::write` holds the divider chain in reset while it sets the
+  time and releases it last, and the first update follows 500 ms later
+  (MC146818; QEMU models it), so the RTC's seconds start on true seconds.
+  Log: `rtc : was N ms off after H h (±P ppm), set to … (divider released
+  at N ms past the half second)` (the drift since the last write, against
+  SNTP), then the check one second later: `rtc : set, N ms from the wall
+  clock`. The wall clock itself still steps at each sync, so that is the
+  limit of the RTC's accuracy. In QEMU (TCG) the check shows a few ms: the
+  guest's TSC rate (calibrated against the emulated PIT) and the RTC (the
+  host's clock) disagree; the apu4 gives the real figure. Lab: `LEATOS_ARCH=x86_64 LAB_DOT=1
   QEMU_EXTRA="-rtc base=2040-01-01" LAB_EXPECT_DATES=expired`.
 - Lab: the ISP VM runs `busybox ntpd -l`, a stratum 1 server from the
   host's clock, and `dnsd` serves `ntp.isp.example`. `scripts/lab-test.sh`

@@ -3,6 +3,10 @@
 
 use crate::wallclock::DateTime;
 
+pub fn present() -> bool {
+    false
+}
+
 pub fn read() -> Option<DateTime> {
     None
 }

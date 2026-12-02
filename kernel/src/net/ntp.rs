@@ -11,6 +11,8 @@
 //!   forward; the forwarder lets replies in only to bound client ports,
 //!   `shared::CLIENT_PORTS`; DNS upstream queries use 61000–65535).
 //! - Starts once the WAN has a lease (DNS upstreams known).
+//! - Drives `wallclock::RtcSync` (keeps the battery-backed RTC aligned
+//!   with the wall clock), from boot on, WAN or not.
 
 use crate::{config, println, timer, wallclock};
 use alloc::string::String;
@@ -45,6 +47,7 @@ pub struct Ntp {
     wan_up: bool,
     next_id: u16,
     synced_once: bool,
+    rtc: wallclock::RtcSync,
 }
 
 /// What the status page shows.
@@ -89,6 +92,7 @@ impl Ntp {
             wan_up: false,
             next_id: (timer::ticks() as u16) | 1,
             synced_once: false,
+            rtc: wallclock::RtcSync::new(),
         }
     }
 
@@ -170,6 +174,7 @@ impl Ntp {
     pub fn step(&mut self, sh: &crate::net::shared::Shared) {
         use crate::net::datapath::WAN;
         use crate::net::local::{self, Ends};
+        self.rtc.poll();
         if !self.wan_up {
             return;
         }
@@ -196,6 +201,7 @@ impl Ntp {
         if let Some(s) = self.client.take_update() {
             let step = wallclock::now().map(|t| t.0 - s.offset - now_ns() as i64);
             wallclock::set(s.offset);
+            self.rtc.synced();
             let shown = !self.synced_once || step.is_some_and(|d| d.unsigned_abs() > LOG_STEP_NS);
             if shown {
                 println!(
@@ -228,6 +234,12 @@ impl Ntp {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
+    }
+
+    /// When the RTC's next read or write is due (uptime ns): to the
+    /// microsecond, unlike [`Self::next_deadline_ms`].
+    pub fn rtc_deadline_ns(&self) -> Option<u64> {
+        self.rtc.next_deadline_ns()
     }
 
     pub fn status(&self) -> Status {

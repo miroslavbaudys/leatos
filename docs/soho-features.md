@@ -300,8 +300,8 @@ lease changes, unless `dns.upstreams` is set).
   that blocks inbound by default, and port forwarding.
 - SNTP client ✅ (`crates/proto-sntp`, `docs/watchdog-and-time.md`): servers
   from `time.ntp_servers` (default `pool.ntp.org`) resolved through the
-  router's DNS forwarder; the RTC (x86_64) is set after each sync but never
-  trusted as the time (only a hint for DoT certificate dates). Open: serving NTP to the LAN.
+  router's DNS forwarder; the RTC (x86_64) is kept within 100 ms of it, its
+  seconds aligned to the millisecond, but never trusted as the time (only a hint for DoT certificate dates). Open: serving NTP to the LAN.
 - Persistent config storage: raw store partition with A/B record slots
   (`docs/config-and-storage.md`); virtio-blk in QEMU, SD on the apu4, SATA (AHCI).
 

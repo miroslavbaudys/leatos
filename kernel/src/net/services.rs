@@ -1295,8 +1295,12 @@ impl LanServices {
         if let Some(at) = ras.filter_map(Advertiser::next_deadline).min() {
             wait_ms = wait_ms.min(at.saturating_sub(ms_now));
         }
-        timer::Instant::now()
-            .checked_add(core::time::Duration::from_millis(wait_ms))
-            .expect("deadline overflow")
+        let mut wait = core::time::Duration::from_millis(wait_ms);
+        // The RTC's reads and writes are timed to the microsecond.
+        if let Some(at) = self.ntp.as_ref().and_then(Ntp::rtc_deadline_ns) {
+            let now = timer::uptime().as_nanos() as u64;
+            wait = wait.min(core::time::Duration::from_nanos(at.saturating_sub(now)));
+        }
+        timer::Instant::now().checked_add(wait).expect("deadline overflow")
     }
 }

@@ -46,7 +46,8 @@
 //!   button: `button_init() -> Result<&str, &str>` (armed: how; or why
 //!   not), `button_pressed() -> bool` (polled, clears the press; x86_64:
 //!   the ACPI fixed event; aarch64: none yet)
-//! - `rtc`: `read() -> Option<wallclock::DateTime>`, `write(&DateTime)`: the
+//! - `rtc`: `present() -> bool`, `read() -> Option<wallclock::DateTime>`,
+//!   `write(&DateTime)` (its first second ends 500 ms after it returns): the
 //!   battery-backed clock in UTC (x86_64: CMOS; aarch64: none)
 //! - `watchdog`: `probe(smbus_rev) -> Option<Box<dyn HwWatchdog>>`: a
 //!   chipset watchdog (x86_64: the AMD FCH's, given the revision of its

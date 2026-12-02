@@ -6,6 +6,12 @@
 //! century byte's location is firmware-specific (ACPI FADT), so the
 //! century is taken as 20 and never written. The rest of CMOS belongs to
 //! the firmware (coreboot's options) and is left alone.
+//!
+//! [`write`] holds the divider chain in reset while it sets the time and
+//! releases it as its last step: the first update (the next second) then
+//! comes 500 ms later (MC146818 datasheet; QEMU models it too), so a
+//! caller that writes at a wall-clock half second gets the RTC's seconds
+//! on true second boundaries (`wallclock::RtcSync`).
 
 use super::port::{inb, outb};
 use crate::wallclock::DateTime;
@@ -22,6 +28,11 @@ const STATUS_A: u8 = 0x0a;
 const STATUS_B: u8 = 0x0b;
 /// Status A: an update is in progress (registers unstable for ≤ 2 ms).
 const UIP: u8 = 0x80;
+/// Status A: the divider bits (6–4), the rate bits (3–0) are kept.
+const DIVIDER: u8 = 0x70;
+/// Divider held in reset / running from a 32.768 kHz crystal.
+const DIV_RESET: u8 = 0x60;
+const DIV_RUN: u8 = 0x20;
 /// Status B: halt updates while setting; binary (not BCD); 24-hour.
 const SET: u8 = 0x80;
 const BINARY: u8 = 0x04;
@@ -99,7 +110,14 @@ pub fn read() -> Option<DateTime> {
     d.is_valid().then_some(d)
 }
 
-/// Set the RTC (UTC), in the register format it already uses.
+/// There is an RTC to read and write.
+pub fn present() -> bool {
+    true
+}
+
+/// Set the RTC (UTC), in the register format it already uses. The new
+/// time's first second ends 500 ms after this returns (divider released
+/// last), so write `d` = the current second at a half second.
 pub fn write(d: &DateTime) {
     if !d.is_valid() || !(2000..2100).contains(&d.year) {
         return;
@@ -116,6 +134,8 @@ pub fn write(d: &DateTime) {
         };
         enc(h12) | if d.hour >= 12 { 0x80 } else { 0 }
     };
+    let a = reg(STATUS_A) & !(UIP | DIVIDER);
+    set_reg(STATUS_A, a | DIV_RESET);
     set_reg(STATUS_B, b | SET);
     set_reg(SEC, enc(d.sec));
     set_reg(MIN, enc(d.min));
@@ -124,4 +144,5 @@ pub fn write(d: &DateTime) {
     set_reg(MONTH, enc(d.month));
     set_reg(YEAR, enc((d.year - 2000) as u8));
     set_reg(STATUS_B, b & !SET);
+    set_reg(STATUS_A, a | DIV_RUN);
 }

@@ -129,8 +129,8 @@ otherwise refuse every certificate, and DNS (so SNTP, which needs it, so
 the fix for the RTC) would stay dead. So an expired leaf is not refused on
 the RTC's word alone before SNTP; what the RTC adds is a real time for the
 intermediates (one that expired by then fails) and the log line. SNTP then
-checks every date (reconnect) and sets the RTC if it is more than 2 s off
-(`rtc : was N s off, set to …`). Trust anchors' own dates are never
+checks every date (reconnect) and sets the RTC if it is more than 100 ms
+off (`rtc : was N s off, set to …`, docs/watchdog-and-time.md). Trust anchors' own dates are never
 checked (webpki). aarch64 has no RTC driver (QEMU's PL031 is not mapped).
 
 ## Randomness
