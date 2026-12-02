@@ -220,8 +220,12 @@ What it sets, and the same in the GUI:
 5. Checks: *Summary* shows the agent's IP addresses; *Shutdown* stops it cleanly (PPPoE
    PADT, leases saved).
 
-Upgrades as on the apu4: `scripts/apu-upload.sh --host <LAN address> [--persist]` (the
-upgrade tests pass on the Proxmox layout in QEMU; not yet run against a VM on the host).
+Upgrades as on the apu4: `scripts/apu-upload.sh --host <LAN address> [--persist]`, from a
+machine on the LAN. Checked on the host (2026-12-02, the VM from the image, its store on
+`virtio0`): in RAM (`in-RAM upgrade`); `--persist` (trial slot A seq 1, confirmed after 30 s
+stable), then still the stored kernel after `qm stop` / `qm start` and after `qm reboot`; an
+unconfirmed trial (`--no-confirm`) rolled back by itself 127 s after it booted (window 120 s);
+`--revert` went back at once.
 
 ### 3.5 Reference: the VM's config
 

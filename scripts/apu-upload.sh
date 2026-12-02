@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Build the x86_64 kernel and upgrade a running leatos over HTTP
 # (kernel/src/net/mgmt.rs, docs/upgrades.md). By default in RAM (POST
-# /api/upgrade): nothing is written to the SD card, a power cycle boots its
-# kernel again. With --persist the kernel is stored on the SD card (POST
-# /api/upgrade/persist) and the router reboots into it as a trial; once it
-# answers with the new build and has stayed up for --stable-secs (default
-# 30, without a reboot in between), this script confirms it. A kernel that
+# /api/upgrade): nothing is written to the store (SD card, mSATA, VM disk), a
+# power cycle boots its kernel again. With --persist the kernel is stored in the
+# router's store (POST /api/upgrade/persist) and the router reboots into it as
+# a trial; once it answers with the new build and has stayed up for
+# --stable-secs (default 30, without a reboot in between), this script
+# confirms it. A kernel that
 # panics, hangs or is not confirmed within the trial window is rolled back.
 #
 #   scripts/apu-upload.sh                      # release kernel -> $LEATOS_HOST, in RAM
-#   scripts/apu-upload.sh --persist            # store it on the SD card, reboot, confirm
+#   scripts/apu-upload.sh --persist            # store it in the router's store, reboot, confirm
 #   scripts/apu-upload.sh --persist --no-confirm   # leave the trial unconfirmed (rolls back)
 #   scripts/apu-upload.sh --persist --stable-secs 60   # longer stability window before confirming
 #   scripts/apu-upload.sh --confirm | --revert # confirm / roll back the running trial kernel
@@ -65,7 +66,7 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
-[[ "$PERSIST" == 1 && -n "$CMDLINE" ]] && { echo "--persist: a stored kernel boots with the SD card's command line (no --cmdline)" >&2; exit 2; }
+[[ "$PERSIST" == 1 && -n "$CMDLINE" ]] && { echo "--persist: a stored kernel boots with the boot disk's command line (no --cmdline)" >&2; exit 2; }
 [[ -n "$HOST" ]] || { echo "no router: --host ADDR or LEATOS_HOST" >&2; exit 2; }
 if [[ -z "$PASS" && -f target/apu4/mgmt-pass ]]; then PASS="$(cat target/apu4/mgmt-pass)"; fi
 [[ -n "$PASS" ]] || { echo "no password: --pass, LEATOS_PASS or target/apu4/mgmt-pass" >&2; exit 2; }
@@ -151,7 +152,7 @@ hdr=(-H "X-Image-CRC32: $CRC")
 SHOWN="$(echo "$CMDLINE" | sed 's/mgmt_pass=[^ ]*/mgmt_pass=***/')"
 ENDPOINT=/api/upgrade
 [[ "$PERSIST" == 1 ]] && ENDPOINT=/api/upgrade/persist
-echo "upload: $PROFILE kernel${FEATURES:+ ($FEATURES)} build $BUILD, $SIZE bytes, crc32 $CRC${CMDLINE:+, cmdline \"$SHOWN\"}$([[ "$PERSIST" == 1 ]] && echo ', stored on the SD card')"
+echo "upload: $PROFILE kernel${FEATURES:+ ($FEATURES)} build $BUILD, $SIZE bytes, crc32 $CRC${CMDLINE:+, cmdline \"$SHOWN\"}$([[ "$PERSIST" == 1 ]] && echo ', stored in the store')"
 rc=0
 out="$(curl -s -m 180 -u "admin:$PASS" "${hdr[@]}" -X POST --data-binary @"$UPLOAD" "$URL$ENDPOINT" -w '\n%{http_code}')" || rc=$?
 STORED_SEQ=
@@ -202,7 +203,7 @@ for _ in $(seq 1 "$WAIT"); do
   fi
 done
 if [[ -z "$back" ]]; then
-  echo "router did not come back within $WAIT s (check the serial console; a power cycle boots the SD card)" >&2
+  echo "router did not come back within $WAIT s (check the serial console; a power cycle boots the stored kernel)" >&2
   exit 1
 fi
 echo "router is back: version, uptime s: $back"
