@@ -159,6 +159,10 @@ Keep them current when you change what they describe; keep this file to the map 
     only `mgmt_pass=`. `--iso [--install-args "..."]`: the installer ISO
     (`target/apu4/leatos-install.iso`, docs/install.md; CD in a VM or `dd` to a USB stick, needs
     `brew install xorriso`): boots with `install=1` and writes this image to a chosen disk.
+  - `scripts/apu-reflash.sh backup diskN | carry BACKUP | flash IMG diskN`: reflash the SD card
+    and keep its config (with secrets) and leases: copy the old card (also the rollback), put its
+    records into a new `apu-image.sh` image, write it (removable leatos cards only); needed when
+    the boot partition's kernel must change (first PIE kernel).
   - `scripts/apu-upload.sh [--host H] [--tunnel CMD] [--cmdline "..."] [--debug] [--reboot]
     [--persist [--no-confirm]] [--confirm | --revert]`: build + strip the x86_64 kernel and upgrade
     a running leatos over HTTP, in RAM, or with `--persist` stored on the SD card as a trial,
