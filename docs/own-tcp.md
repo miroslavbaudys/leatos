@@ -2,9 +2,9 @@
 
 Status (2026-11-27): steps 1–5 done in QEMU (the kernel has no smoltcp; `crates/proto-tcp`,
 `fwd::tcp`, `HostIf` = `LocalLink` + `proto_tcp::Tcp`). On the apu4 since 2026-11-27 (§6):
-7896fbb persisted (slot B seq 26, with the TIME-WAIT fix); the 72 h soak is left (now of
-f097ac2, 2026-11-29 → 12-02, docs/roadmap.md). Roadmap
-M15. This reverses docs/local-stack.md §1 ("Not a goal: our own TCP"), by decision of the user on
+7896fbb persisted (slot B seq 26, with the TIME-WAIT fix); the 72 h soak of f097ac2 passed
+(2026-11-29 → 12-02, no reboot, no leak; docs/roadmap.md ³). Roadmap M15, done 2026-12-02.
+This reverses docs/local-stack.md §1 ("Not a goal: our own TCP"), by decision of the user on
 2026-11-27. What the implementation does differently from the plan is marked "Done:" below.
 
 ## 1. Goal

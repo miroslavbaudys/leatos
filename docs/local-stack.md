@@ -8,7 +8,7 @@ per-step day there). Step 0 (docs/lan-neighbors.md) done with it. Step 3 done th
 (every UDP service on `net::local`, `socket-udp` gone), steps 4 and 5 too (ICMP echo, the
 pinger, IGMP / MLD ours; smoltcp for TCP only). Unbound UDP dropped silently (2026-11-27, step 3
 below). On the apu4 since 2026-11-27, together with M15 (docs/own-tcp.md, which then removed
-smoltcp altogether); left: the 72 h soak (roadmap). Roadmap M14.
+smoltcp altogether); the 72 h soak passed 2026-12-02 (roadmap ³). Roadmap M14, done.
 
 ## 1. Goal
 

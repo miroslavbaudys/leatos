@@ -29,8 +29,8 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | — | Mac integration (`mac-lab.sh`, `mac-internet.sh`) | ✅ | README.md |
 | M12 | WireGuard server, CAKE inside the tunnel 🎂 | ✅ 2026-11-29 (QEMU + apu4) | wireguard.md |
 | M13 | KVM / Proxmox VE guest | ⏳ steps 1–8 (2, 7 on a real host 2026-12-02); real line open | proxmox.md |
-| M14 | Router-local stack: smoltcp for TCP only | ⏳ code done; 72 h soak | local-stack.md |
-| M15 | Own router-local TCP, smoltcp removed | ⏳ code done; 72 h soak | own-tcp.md |
+| M14 | Router-local stack: smoltcp for TCP only | ✅ 2026-12-02 ³ | local-stack.md |
+| M15 | Own router-local TCP, smoltcp removed | ✅ 2026-12-02 ³ | own-tcp.md |
 | M16 | Installer ISO / USB, AHCI | ⏳ steps 1–4 in QEMU; apu4 left | install.md |
 | M17 | Ports from what is detected (cap 4) | ✅ 2026-11-28 (QEMU) | dynamic-ports.md |
 | M18 | UEFI boot, position-independent kernel | ⏳ steps 1–6 in QEMU | uefi-and-pie.md |
@@ -42,11 +42,14 @@ queue limit that follows the rate; A+ on the real line, IPv4 and IPv6. Tuning le
 the line rate, VLAN separation with a negative control, bounded rings, 72 h soak 2026-11-25),
 and the per-packet cost is measured (`fwd_bench`: 2.7 µs, 2026-11-29). The software bridge
 across LAN ports was optional ("if wanted"): Later.
+³ Closed together by one 72 h soak on the apu4 (f097ac2 with WireGuard on, home traffic,
+2026-11-29 19:31 → 12-02 19:30), also M9's "72 h soak of the current build": no reboot, 4310
+samples (none missed), 64 M packets forwarded, no pool allocation failure or early drop, free pool
+7168 → 7168, conntrack pass max 74 µs, CPU max 46 °C. The heap less the DNS cache (~940 B per
+entry; 727 → 2911 entries, never full) moved +12 KiB (allowed +1348 KiB): no leak. The script
+first said INVALID, as it waited for the cache to fill; it now subtracts the cache instead.
 
 ## Open milestones
-
-**M14 + M15** (one soak for both): the soak of f097ac2 on the apu4 runs 2026-11-29 19:31 →
-2026-12-02 ~19:31. A pass closes both and M9's "72 h soak of the current build".
 
 **M13 Proxmox** (docs/proxmox.md §4):
 - Step 2, KVM timer defaults: done 2026-12-02: spin window 0 under KVM, a boot-time

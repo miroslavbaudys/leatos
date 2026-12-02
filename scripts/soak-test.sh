@@ -13,22 +13,26 @@
 #   heap     the *lowest* heap use in the last window is not above the lowest
 #            in the first window (after warm-up) by more than 5 % + 256 KiB.
 #            Heap use follows the connection count, so the quiet-time minimum
-#            is what a leak raises. The first window starts only once the
-#            DNS cache has filled (reached 99 % of its largest size in the
-#            run): with serve-stale it grows to its cap (dns.cache_entries,
-#            ~400 B per entry) and stays there, so a busy evening raises the
-#            heap by MBs once (the 457cb97 apu4 soak: +1.6 MB at 31 h).
+#            is what a leak raises. The DNS cache is taken out first: with
+#            serve-stale it only grows (up to dns.cache_entries, 4096), by
+#            MBs over days (457cb97 apu4 soak: +1.6 MB at 31 h), and may never
+#            fill (f097ac2: 727 -> 2911 entries in 72 h). So the check uses
+#            heap_used - dns_cached x --dns-entry-bytes (default 900; the apu4
+#            measured ~940 B per entry, and too low a value errs toward FAIL).
+#            The report prints the per-entry cost fitted to the run as a
+#            cross-check. CSVs without dns_cached: raw heap after warm-up.
 #   pool     the *highest* free packet count in the last window is not below
 #            the first window's by more than 1 %: buffers that never come
 #            back lower the idle maximum.
 # and reports the run INVALID (not passed) unless it covered at least 90 %
 # of the planned time with samples, forwarded at least --min-forwarded
 # packets (the load actually happened) and left room for both windows after
-# the warm-up and the cache fill (no leak check, no pass).
+# the warm-up (no leak check, no pass).
 #
 # Usage:
 #   scripts/soak-test.sh [--host H] [--hours 72] [--interval 60] [--label NAME]
 #                        [--warmup-hours 1] [--window-hours 6] [--min-forwarded N]
+#                        [--dns-entry-bytes 900]
 #   scripts/soak-test.sh --report lab/cache/soak-NAME.csv [--hours H] ...
 # Defaults: host from $LEATOS_HOST, password from $LEATOS_PASS or
 # target/apu4/mgmt-pass (none: the router has no password, reads are public).
@@ -45,6 +49,7 @@ LABEL=""
 WARMUP_H=1
 WINDOW_H=6
 MIN_FWD=1000000
+DNS_B=900
 REPORT=""
 
 while [[ $# -gt 0 ]]; do
@@ -57,17 +62,19 @@ while [[ $# -gt 0 ]]; do
     --warmup-hours) WARMUP_H="$2"; shift ;;
     --window-hours) WINDOW_H="$2"; shift ;;
     --min-forwarded) MIN_FWD="$2"; shift ;;
+    --dns-entry-bytes) DNS_B="$2"; shift ;;
     --report) REPORT="$2"; shift ;;
-    -h | --help) sed -n '2,35p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,39p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
 done
 
 report() { # csv
-  python3 -I - "$1" "$HOURS" "$WARMUP_H" "$WINDOW_H" "$MIN_FWD" <<'PY'
+  python3 -I - "$1" "$HOURS" "$WARMUP_H" "$WINDOW_H" "$MIN_FWD" "$DNS_B" <<'PY'
 import csv, sys
 path, hours, warm_h, win_h, min_fwd = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4]), int(sys.argv[5])
+dns_b = int(sys.argv[6])
 rows = [r for r in csv.DictReader(open(path)) if r["uptime_s"] != ""]
 missed = sum(1 for r in csv.DictReader(open(path)) if r["uptime_s"] == "")
 if len(rows) < 2:
@@ -97,25 +104,35 @@ for a, r in zip(rows, rows[1:]):
 seg.append(cur)
 run = max(seg, key=len)
 s0 = int(run[0]["ts"]) + warm_h * 3600
-# The DNS cache fills once to its cap: start the baseline after that (older
-# CSVs have no dns_cached column: warm-up only).
-dns = [(int(r["ts"]), num(r, "dns_cached")) for r in run if r.get("dns_cached") not in (None, "", "null")]
-if dns:
-    peak = max(c for _, c in dns)
-    full = next(t for t, c in dns if c >= peak * 0.99)
-    notes.append(f"DNS cache: {peak} entries, full after {(full - int(run[0]['ts'])) / 3600:.1f} h")
-    s0 = max(s0, full)
+# The DNS cache only grows: take its share out of the heap (older CSVs have
+# no dns_cached column: raw heap).
+has_dns = all(r.get("dns_cached") not in (None, "", "null") for r in run)
+def heap(r):
+    return num(r, "heap_used") - (num(r, "dns_cached") * dns_b if has_dns else 0)
+if has_dns:
+    pts = [(num(r, "dns_cached"), num(r, "heap_used")) for r in run if int(r["ts"]) >= s0]
+    fit = ""
+    if len(pts) > 1:
+        mx = sum(c for c, _ in pts) / len(pts)
+        my = sum(h for _, h in pts) / len(pts)
+        var = sum((c - mx) ** 2 for c, _ in pts)
+        if var > 0:
+            k = sum((c - mx) * (h - my) for c, h in pts) / var
+            fit = f", fitted {k:.0f} B per entry"
+    notes.append(f"DNS cache: {num(run[0], 'dns_cached')} -> {num(run[-1], 'dns_cached')} entries; "
+                 f"heap check subtracts {dns_b} B per entry{fit}")
 first = [r for r in run if s0 <= int(r["ts"]) < s0 + win_h * 3600]
 last = [r for r in run if int(r["ts"]) >= int(run[-1]["ts"]) - win_h * 3600]
 leak_checked = bool(first and last and int(last[0]["ts"]) >= s0 + win_h * 3600)
 if not leak_checked:
-    notes.append(f"leak checks skipped: need warm-up {warm_h} h (and a full DNS cache) + two {win_h} h windows without a reboot")
+    notes.append(f"leak checks skipped: need warm-up {warm_h} h + two {win_h} h windows without a reboot")
 else:
-    h0 = min(num(r, "heap_used") for r in first)
-    h1 = min(num(r, "heap_used") for r in last)
+    h0 = min(heap(r) for r in first)
+    h1 = min(heap(r) for r in last)
     allow = h0 * 0.05 + 256 * 1024
     ok = h1 - h0 <= allow
-    (notes if ok else fails).append(f"heap: lowest use {h0 >> 10} KiB -> {h1 >> 10} KiB (allowed +{int(allow) >> 10} KiB)")
+    what = "lowest use without the DNS cache" if has_dns else "lowest use"
+    (notes if ok else fails).append(f"heap: {what} {h0 >> 10} KiB -> {h1 >> 10} KiB (allowed +{int(allow) >> 10} KiB)")
     p0 = max(num(r, "pool_free") for r in first)
     p1 = max(num(r, "pool_free") for r in last)
     ok = p0 - p1 <= max(1, p0 // 100)

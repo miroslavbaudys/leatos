@@ -488,12 +488,13 @@ direction moved under 1 Mbit/s.
   grade. Runs are INVALID if the load failed; results go to `lab/cache/bufferbloat.csv`.
 - `scripts/soak-test.sh [--host H] [--hours 72] [--interval 60] [--label X]` (M9): polls
   `/api/status` into `lab/cache/soak-LABEL.csv`. FAIL on a reboot, a rising heap minimum or a
-  falling free-pool maximum (first vs. last window after warm-up and once the DNS cache is full:
-  it grows once to `dns.cache_entries`), INVALID without enough forwarded packets, coverage or room
-  for both windows; `--report CSV` judges a run so far. It only observes: the load comes from real
-  use (the apu4) or another driver. Negative controls (on the 457cb97 apu4 CSV with a synthetic
-  `dns_cached`): a 50 KiB/h heap leak and a cache full from the start FAIL, a cache filling until
-  the last window is INVALID.
+  falling free-pool maximum (first vs. last window after warm-up; the heap less `dns_cached` ×
+  `--dns-entry-bytes`, default 900, as the DNS cache only grows and may never fill; the report
+  prints the per-entry cost fitted to the run, ~940 B on the apu4), INVALID without enough
+  forwarded packets, coverage or room for both windows; `--report CSV` judges a run so far. It
+  only observes: the load comes from real use (the apu4) or another driver. Negative controls (apu4
+  CSVs): a synthetic 50 KiB/h leak on f097ac2 FAILs (fitted cost 3327 B per entry); on 7896fbb,
+  whose cache filled 123 → 4096 entries, `--dns-entry-bytes 0` FAILs (+2.1 MB) where 900 PASSes.
 
 ## Fuzzing
 
