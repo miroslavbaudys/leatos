@@ -26,6 +26,8 @@ const OPT_ROUTER: u8 = 3;
 const OPT_DNS: u8 = 6;
 const OPT_HOSTNAME: u8 = 12;
 const OPT_DOMAIN: u8 = 15;
+/// RFC 2132 §8.3: NTP servers.
+const OPT_NTP: u8 = 42;
 const OPT_MTU: u8 = 26;
 const OPT_BROADCAST: u8 = 28;
 const OPT_REQUESTED_IP: u8 = 50;
@@ -99,6 +101,8 @@ pub struct Options {
     pub subnet_mask: Option<Ipv4Addr>,
     pub routers: Vec<Ipv4Addr>,
     pub dns: Vec<Ipv4Addr>,
+    /// Option 42: NTP servers.
+    pub ntp: Vec<Ipv4Addr>,
     pub domain: Option<String>,
     pub broadcast: Option<Ipv4Addr>,
     /// Option 26, interface MTU (RFC 2132 §5.1).
@@ -250,6 +254,7 @@ impl Message {
                 OPT_MTU if len == 2 => o.mtu = Some(u16::from_be_bytes([data[0], data[1]])),
                 OPT_ROUTER => o.routers = ips(data),
                 OPT_DNS => o.dns = ips(data),
+                OPT_NTP => o.ntp = ips(data),
                 OPT_HOSTNAME if len > 0 => o.hostname = Some(text(data)),
                 OPT_DOMAIN if len > 0 => o.domain = Some(text(data)),
                 OPT_MESSAGE if len > 0 => o.message = Some(text(data)),
@@ -318,7 +323,7 @@ impl Message {
         if let Some(m) = o.mtu {
             opt(OPT_MTU, &m.to_be_bytes());
         }
-        for (code, list) in [(OPT_ROUTER, &o.routers), (OPT_DNS, &o.dns)] {
+        for (code, list) in [(OPT_ROUTER, &o.routers), (OPT_DNS, &o.dns), (OPT_NTP, &o.ntp)] {
             if !list.is_empty() {
                 let bytes: Vec<u8> = list.iter().flat_map(|a| a.octets()).collect();
                 opt(code, &bytes);

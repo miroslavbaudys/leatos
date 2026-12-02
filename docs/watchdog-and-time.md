@@ -87,7 +87,7 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   A least-squares line through the last 8 accepted offsets (once 30 s
   apart) gives its rate error (the slope, clamped to ±2000 ppm) and a
   smoothed offset; open loop, the fit sees raw offsets only. The `Clock`
-  follows the line: a difference is slewed out at 500 ppm (time never goes
+  follows the line: a difference is slewed out at 5000 ppm (time never goes
   back), beyond 128 ms it steps (the first sync too) and the history
   starts over. Log: `ntp : counter rate +N ppm, slewing N µs` when the rate
   first moves 5 ppm from the last logged; `/api/status` `time.rate_ppm`,
@@ -130,9 +130,36 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   passes `ntp=ntp.isp.example` and checks the router's time against the
   host's (±5 s). Negative control: `LAB_ROUTER_ARGS=ntp=203.0.113.99`.
 
-Clients' NTP can be sent to a time server on the LAN with a redirect
-(`[[firewall.redirect]]`, docs/config-v2.md), also NTP addressed to the
-router, which serves none.
+## NTP server for the networks (`proto_sntp::server`, `net::ntp`)
+- `time.serve` (default on; boot argument `ntp_serve=0|1`): UDP 123 is
+  bound with DNS on every network's link (`LanServices`); the zone's input
+  policy decides who reaches it (`allow` service `ntp`), never the WAN.
+- Answered only once synced, and only client requests (mode 3, version
+  1–4, ≥ 48 bytes); the reply is always 48 bytes, never larger than the
+  request, and modes 6 / 7 get nothing, so no amplification. Requests
+  from or to broadcast / multicast are ignored. Not synced, serving off,
+  or not a client request: dropped silently, like an unbound port
+  (`/api/status` `time.served` / `ignored`).
+- The reply: the request's version and poll, stratum = the upstream's +
+  1, precision 2⁻²⁰ s, root delay = the upstream's + our round trip to it,
+  root dispersion = the upstream's + precision + 15 ppm × the time since
+  the last sample, reference ID = the upstream's IPv4 address (IPv6: the
+  first 4 bytes of its MD5), reference time = the last sample. 24 h
+  without a sample: leap 3, stratum 16 (unsynchronised), so clients go
+  elsewhere.
+- Timestamps come from the disciplined clock. The receive time is taken
+  when `svc` reads the request, so time spent queued toward `svc` counts
+  as network delay, half of it as offset error (microseconds when idle).
+- DHCP option 42 = the router's address on that network, while serving.
+  No DHCPv6 option (no stateful DHCPv6); IPv6 clients can use the
+  router's address directly.
+- A `[[firewall.redirect]]` for UDP 123 still takes NTP addressed to the
+  router too (`router_serves` leaves 123 out): whoever configured it wants
+  that device as the time source.
+- Lab (`scripts/lab-test.sh`, every run): the client's request is
+  answered with stratum 2 and a time between the ISP server's answers to
+  two requests sent at the same moment (± 20 ms), and its lease carries
+  option 42. Negative controls `LAB_ROUTER_ARGS=ntp_serve=0` and
+  `ntp=203.0.113.99` (never synced).
 
-Open: an NTP server for the LAN (DHCP option 42) and DHCP-provided NTP
-servers on the WAN.
+Open: DHCP-provided NTP servers on the WAN.

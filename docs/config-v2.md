@@ -119,7 +119,8 @@ mac = "bc:24:11:00:00:02"   # optional: pin this name to the NIC with this MAC (
                             # MAC, docs/proxmox.md step 6); the others go in PCI order;
                             # applied at boot, a change boots as a trial
 [mgmt]                      # on_wan, password_hash (PBKDF2-SHA256, crates/auth)
-[time]                      # unchanged
+[time]                      # ntp_servers; serve = false turns the router's NTP server
+                            # for the networks (and DHCP option 42) off
 ```
 
 ## 3. Sections
@@ -312,7 +313,8 @@ What is redirected (`fwd::forwarder::Redirect`):
   `dst_port` of an address outside every network (the internet), or of a
   router address for a port the router does not serve itself: DHCP (67),
   DNS (53), mDNS (5353) and the web interface (TCP 80) stay the router's
-  (`router_serves`), so NTP to the router (it serves none) is redirected.
+  (`router_serves`). NTP to the router is redirected too, even while
+  it serves NTP itself (`time.serve`).
 - Never: the target's own connections (its upstream queries go out as
   addressed), connections to the target or to any other address inside
   the networks (a client that picked a local server keeps it),

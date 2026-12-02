@@ -123,7 +123,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   `svc`; `Guest` = host name `router.<domain>`, ports with their links' addresses and counters
   (`wg0` while active); `guest-shutdown` → `mgmt::Action::PowerOff` / `Reboot`.
 - `ntp.rs`: SNTP client on the WAN (a port in 60000–60999 on `net::local`, from the WAN's source
-  address); names resolved through the forwarder as client `127.0.0.1:1`.
+  address); names resolved through the forwarder as client `127.0.0.1:1`. The NTP server for the
+  networks (`Ntp::answer`, `time.serve`): UDP 123 bound with DNS by `services.rs`, DHCP option 42.
 - `dot.rs`: DNS over TLS (docs/dns-over-tls.md): one `proto_dot::Conn` per `dns.upstreams` server
   over a `proto_tcp` socket on the WAN (local ports 61000–64999, source address from the WAN's
   `LocalLink`), opened on demand, 30 s idle close, backoff on failure, reconnect once SNTP sets the

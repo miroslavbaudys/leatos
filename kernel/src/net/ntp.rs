@@ -13,6 +13,11 @@
 //! - Starts once the WAN has a lease (DNS upstreams known).
 //! - Drives `wallclock::RtcSync` (keeps the battery-backed RTC aligned
 //!   with the wall clock), from boot on, WAN or not.
+//! - [`Ntp::answer`]: the NTP server for the networks (`time.serve`;
+//!   `LanServices` receives on UDP 123): from the disciplined clock, once
+//!   synced (`proto_sntp::server`). The receive timestamp is taken when
+//!   `svc` reads the request, so time spent queued toward `svc` counts
+//!   as network delay (half of it as offset error).
 
 use crate::{config, println, timer, wallclock};
 use alloc::string::String;
@@ -20,7 +25,7 @@ use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr, SocketAddr};
 use proto_dns::wire;
 use proto_sntp::packet::{LEN, PORT};
-use proto_sntp::{Client, Correction, Sample};
+use proto_sntp::{Client, Correction, Sample, server};
 
 /// The "client" address our own DNS lookups carry inside the resolver.
 pub const SELF_CLIENT: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 1);
@@ -50,6 +55,10 @@ pub struct Ntp {
     synced_once: bool,
     /// The rate last logged (ppb).
     freq_logged: i64,
+    /// NTP requests answered, and ignored (not synced, serving off, not a
+    /// client request).
+    served: u64,
+    ignored: u64,
     rtc: wallclock::RtcSync,
 }
 
@@ -63,6 +72,9 @@ pub struct Status {
     pub freq_ppb: i64,
     /// Steady samples skipped for their delay.
     pub skipped: u64,
+    /// LAN NTP requests answered and ignored.
+    pub served: u64,
+    pub ignored: u64,
 }
 
 fn now_ns() -> u64 {
@@ -100,6 +112,8 @@ impl Ntp {
             next_id: (timer::ticks() as u16) | 1,
             synced_once: false,
             freq_logged: 0,
+            served: 0,
+            ignored: 0,
             rtc: wallclock::RtcSync::new(),
         }
     }
@@ -256,6 +270,28 @@ impl Ntp {
         }
     }
 
+    /// The reply to a LAN client's NTP request read at monotonic `rx`, if
+    /// we serve and are synced.
+    pub fn answer(&mut self, req: &[u8], rx: u64) -> Option<[u8; LEN]> {
+        let reply = self.reply(req, rx);
+        match reply {
+            Some(_) => self.served += 1,
+            None => self.ignored += 1,
+        }
+        reply
+    }
+
+    fn reply(&self, req: &[u8], rx: u64) -> Option<[u8; LEN]> {
+        if !config::ntp_serve() {
+            return None;
+        }
+        let st = self.client.status();
+        let (sample, upstream, clock) = (st.synced?, st.server?, self.client.clock()?);
+        let src = server::Source::new(&sample, &clock, server::ref_id(upstream), rx);
+        let rx_unix = clock.unix_at(rx);
+        server::answer(req, &src, rx_unix, clock.unix_at(now_ns()).max(rx_unix))
+    }
+
     /// When the RTC's next read or write is due (uptime ns): to the
     /// microsecond, unlike [`Self::next_deadline_ms`].
     pub fn rtc_deadline_ns(&self) -> Option<u64> {
@@ -271,6 +307,8 @@ impl Ntp {
             interval_s: st.interval / 1_000_000_000,
             freq_ppb: st.freq_ppb,
             skipped: st.skipped,
+            served: self.served,
+            ignored: self.ignored,
         }
     }
 }

@@ -352,6 +352,7 @@ pub fn overrides() -> Vec<(String, &'static str)> {
         ("queue_ms", "shaping.queue_ms"),
         ("ack_filter", "shaping.ack_filter"),
         ("ntp", "time.ntp_servers"),
+        ("ntp_serve", "time.serve"),
         ("dns", "dns.upstreams"),
         ("dns_tls", "dns.tls"),
         ("dns_prefetch", "dns.prefetch"),
@@ -526,6 +527,9 @@ fn apply_bootargs(c: &mut schema::Config, args: &str) {
             .filter(|n| !n.is_empty() && *n != "off")
             .map(String::from)
             .collect();
+    }
+    if let Some(v) = arg_u64(args, "ntp_serve") {
+        c.time.serve = v != 0;
     }
     // `dns=1.1.1.1#cloudflare-dns.com,1.0.0.1#cloudflare-dns.com`; `dns=`
     // alone: the WAN lease's servers again. Entries that do not parse are
@@ -1283,6 +1287,11 @@ pub fn password_hash() -> Option<String> {
 /// SNTP servers (`time.ntp_servers`, boot argument `ntp=a,b`).
 pub fn ntp_servers() -> Vec<String> {
     get().time.ntp_servers.clone()
+}
+
+/// Serve NTP to the networks (`time.serve`, boot argument `ntp_serve=0|1`).
+pub fn ntp_serve() -> bool {
+    get().time.serve
 }
 
 /// Watchdog settings (boot arguments only: platform and debugging knobs).

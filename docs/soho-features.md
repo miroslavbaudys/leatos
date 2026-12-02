@@ -301,7 +301,9 @@ lease changes, unless `dns.upstreams` is set).
 - SNTP client ✅ (`crates/proto-sntp`, `docs/watchdog-and-time.md`): servers
   from `time.ntp_servers` (default `pool.ntp.org`) resolved through the
   router's DNS forwarder; the RTC (x86_64) is kept within 100 ms of it, its
-  seconds aligned to the millisecond, but never trusted as the time (only a hint for DoT certificate dates). Open: serving NTP to the LAN.
+  seconds aligned to the millisecond, but never trusted as the time (only a hint for DoT
+  certificate dates); the clock is rate-corrected and slewed. NTP server for the networks ✅
+  (`time.serve`, DHCP option 42).
 - Persistent config storage: raw store partition with A/B record slots
   (`docs/config-and-storage.md`); virtio-blk in QEMU, SD on the apu4, SATA (AHCI).
 

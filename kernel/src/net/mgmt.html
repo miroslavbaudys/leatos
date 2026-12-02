@@ -517,6 +517,7 @@
       <div>
         <form class="card cfg" autocomplete="off"><h3>Time</h3>
           <label>NTP servers (comma-separated; empty = off)<input id="ntp" data-x data-path="time.ntp_servers" placeholder="pool.ntp.org"></label>
+          <label class="check"><input data-path="time.serve" data-default="true" type="checkbox">Serve NTP to the networks (UDP 123 where the zone allows <code>ntp</code>, once synced; DHCP option 42)</label>
         </form>
         <form class="card cfg" autocomplete="off"><h3>Management</h3>
           <label class="check"><input data-path="mgmt.on_wan" type="checkbox">Also on the WAN (development only)</label>
@@ -1089,7 +1090,7 @@ async function refresh() {
     ["Kernel", esc(st.image?.source ?? "–")],
     ["Config", esc(st.config) + (st.store ? "" : ' · <span class="warn">no store: changes cannot be saved</span>')],
     ["Command line", esc(st.cmdline || "–")],
-    ["Time (UTC)", st.time?.utc ? `${esc(st.time.utc.replace("T", " ").replace("Z", ""))}<br><span class="muted">NTP ${esc(st.time.server ?? "?")}, stratum ${st.time.stratum}, delay ${st.time.delay_ms} ms, every ${dur(st.time.poll_s)}${st.time.rate_ppm != null ? `, counter ${st.time.rate_ppm > 0 ? "+" : ""}${st.time.rate_ppm} ppm` : ""}</span>`
+    ["Time (UTC)", st.time?.utc ? `${esc(st.time.utc.replace("T", " ").replace("Z", ""))}<br><span class="muted">NTP ${esc(st.time.server ?? "?")}, stratum ${st.time.stratum}, delay ${st.time.delay_ms} ms, every ${dur(st.time.poll_s)}${st.time.rate_ppm != null ? `, counter ${st.time.rate_ppm > 0 ? "+" : ""}${st.time.rate_ppm} ppm` : ""}${st.time.serve ? `<br>serving the networks: ${st.time.served} answered` : ""}</span>`
       : `not synced${st.time?.servers?.length ? " (NTP: " + st.time.servers.map(esc).join(", ") + ")" : " (no NTP servers)"}`],
     ["Watchdog", !st.watchdog ? "–" : !st.watchdog.enabled ? "off (watchdog=0)"
       : (st.watchdog.hardware ? `${esc(st.watchdog.hardware)} ${st.watchdog.hw_secs} s` : "software only") + " + cross-core check" +

@@ -40,6 +40,7 @@ fn config(small: bool) -> Config {
         netmask: Ipv4Addr::new(255, 255, 255, 0),
         router: Some(Ipv4Addr::new(192, 168, 1, 1)),
         dns: vec![Ipv4Addr::new(192, 168, 1, 1)],
+        ntp: vec![Ipv4Addr::new(192, 168, 1, 1)],
         domain: Some("lan".into()),
         range: (Ipv4Addr::new(192, 168, 1, 100), Ipv4Addr::new(192, 168, 1, last)),
         lease_secs: 3600,

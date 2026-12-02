@@ -300,7 +300,7 @@ fn rate_error_is_learned_without_steps() {
 #[test]
 fn small_differences_slew_large_ones_step() {
     use crate::discipline::{Discipline, MAX_SLEW_PPB};
-    let sample = |at: u64, offset: i64| Sample { offset, delay: 10 * MS, stratum: 1, at };
+    let sample = |at: u64, offset: i64| Sample { offset, delay: 10 * MS, stratum: 1, at, leap: 0, root_delay: 0, root_dispersion: 0 };
     let mut d = Discipline::new();
     assert_eq!(d.add(&sample(S, UNIX_NOW), S), Correction::Step(0));
     // 40 ms later than expected at 64 s: slewed, continuous at `now`.
@@ -309,8 +309,8 @@ fn small_differences_slew_large_ones_step() {
     let k = d.clock().unwrap();
     assert_eq!(k.unix_at(65 * S), before);
     assert!(by > 0 && by.unsigned_abs() < 50 * MS);
-    // Done at 500 ppm: by / 0.0005 later, then on the fitted line.
-    let end = 65 * S + by.unsigned_abs() * 2000;
+    // Done at MAX_SLEW_PPB, then on the fitted line.
+    let end = 65 * S + by.unsigned_abs() * 1_000_000_000 / MAX_SLEW_PPB as u64;
     assert!(k.slew_until.abs_diff(end) < MS && k.rate_ppb > MAX_SLEW_PPB);
     let line = |mono: u64| d.predict(mono).unwrap() + mono as i64;
     assert!((k.unix_at(end + 100 * S) - line(end + 100 * S)).abs() < 1000);
@@ -337,4 +337,74 @@ fn slow_samples_are_skipped_a_few_times() {
     // its delay is the new floor, so the rest are accepted.
     assert_eq!(st.skipped, u64::from(MAX_SKIPPED));
     assert!(st.received > u64::from(BURST + MAX_SKIPPED));
+}
+
+#[test]
+fn server_answers_clients_and_our_client_accepts_it() {
+    use crate::server::{self, Source};
+    // Our upstream: stratum 2, 3 ms root delay, 1 ms root dispersion,
+    // reached in 10 ms; our clock = UNIX_NOW + mono.
+    let s = Sample { offset: UNIX_NOW, delay: 10 * MS, stratum: 2, at: 100 * S, leap: 0, root_delay: 3 * MS, root_dispersion: MS };
+    let clock = Clock { at: 0, unix: UNIX_NOW, rate_ppb: 0, slew_until: 0, freq_ppb: 0 };
+    let src = Source::new(&s, &clock, server::ref_id(core::net::IpAddr::V4(core::net::Ipv4Addr::new(192, 0, 2, 1))), 1100 * S);
+    assert_eq!((src.stratum, src.ref_id), (3, [192, 0, 2, 1]));
+    assert_eq!(src.root_delay, 13 * MS);
+    // 1 ms + precision + 15 ppm × 1000 s = 1 + 0.001 + 15 ms.
+    assert!(src.root_dispersion.abs_diff(16 * MS) < 10_000, "{}", src.root_dispersion);
+
+    // A LAN client whose clock is 2 s behind asks us; 1 ms each way.
+    let req = packet::request(0x1234);
+    let (rx, tx) = (UNIX_NOW + 2000 * S as i64, UNIX_NOW + 2000 * S as i64 + 50_000);
+    let rep = server::answer(&req, &src, rx, tx).unwrap();
+    let r = packet::parse_reply(&rep, 0x1234).expect("our client takes our reply");
+    assert_eq!((r.stratum, r.leap), (3, 0));
+    assert!(r.root_delay.abs_diff(13 * MS) < 20_000 && r.root_dispersion.abs_diff(16 * MS) < 20_000, "16.16 fixed point");
+    let client_sent = 2000 * S - 2 * S - MS;
+    let smp = Sample::from_times(client_sent, r.receive, r.transmit, client_sent + 2 * MS + 50_000, r.stratum);
+    assert!((smp.offset - (UNIX_NOW + 2 * S as i64)).abs() < 1000, "{}", smp.offset - UNIX_NOW);
+    assert_eq!(rep[2], req[2]);
+    assert_eq!(rep[0] >> 3 & 7, 4);
+    // NTPv3 clients get v3.
+    let mut v3 = req;
+    v3[0] = (3 << 3) | 3;
+    assert_eq!(server::answer(&v3, &src, rx, tx).unwrap()[0], (3 << 3) | 4);
+}
+
+#[test]
+fn server_ignores_what_is_not_a_client_request() {
+    use crate::server::{self, Source};
+    let s = Sample { offset: UNIX_NOW, delay: MS, stratum: 1, at: 0, leap: 0, root_delay: 0, root_dispersion: 0 };
+    let clock = Clock { at: 0, unix: UNIX_NOW, rate_ppb: 0, slew_until: 0, freq_ppb: 0 };
+    let src = Source::new(&s, &clock, [1, 2, 3, 4], S);
+    let req = packet::request(9);
+    let ask = |b: &[u8]| server::answer(b, &src, UNIX_NOW, UNIX_NOW);
+    assert!(ask(&req).is_some());
+    assert!(ask(&req[..47]).is_none(), "short");
+    for (mode, vn) in [(4, 4), (6, 2), (7, 2), (1, 4), (3, 0), (3, 5)] {
+        let mut b = req;
+        b[0] = (vn << 3) | mode;
+        assert!(ask(&b).is_none(), "mode {mode} version {vn}");
+    }
+    // Extension fields or a MAC: answered with 48 bytes (never larger).
+    let mut long = req.to_vec();
+    long.extend_from_slice(&[0; 72]);
+    assert_eq!(ask(&long).unwrap().len(), packet::LEN);
+}
+
+#[test]
+fn server_says_unsynchronised_after_max_age() {
+    use crate::server::{self, MAX_AGE, Source};
+    let s = Sample { offset: UNIX_NOW, delay: MS, stratum: 1, at: 0, leap: 0, root_delay: 0, root_dispersion: 0 };
+    let clock = Clock { at: 0, unix: UNIX_NOW, rate_ppb: 0, slew_until: 0, freq_ppb: 0 };
+    assert_eq!(Source::new(&s, &clock, [1; 4], MAX_AGE).stratum, 2);
+    let old = Source::new(&s, &clock, [1; 4], MAX_AGE + 1);
+    assert_eq!((old.leap, old.stratum, old.ref_id), (3, 16, *b"INIT"));
+    let rep = server::answer(&packet::request(5), &old, UNIX_NOW, UNIX_NOW).unwrap();
+    assert_eq!(packet::parse_reply(&rep, 5), Err(Reject::Stratum));
+    // A stratum 15 upstream would make us 16: unsynchronised too.
+    let deep = Sample { stratum: 15, ..s };
+    assert_eq!(Source::new(&deep, &clock, [1; 4], S).stratum, 16);
+    // IPv6 upstreams: MD5's first 4 bytes, not the address.
+    let v6 = server::ref_id("2001:db8::1".parse().unwrap());
+    assert_ne!(v6, [0x20, 0x01, 0x0d, 0xb8]);
 }

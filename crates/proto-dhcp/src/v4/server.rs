@@ -51,6 +51,8 @@ pub struct Config {
     pub netmask: Ipv4Addr,
     pub router: Option<Ipv4Addr>,
     pub dns: Vec<Ipv4Addr>,
+    /// Option 42 (the router, while it serves NTP); empty = not sent.
+    pub ntp: Vec<Ipv4Addr>,
     pub domain: Option<String>,
     /// Inclusive dynamic range.
     pub range: (Ipv4Addr, Ipv4Addr),
@@ -293,6 +295,7 @@ impl Server {
             o.broadcast = Some(Ipv4Addr::from(u32_of(c.server_ip) | !u32_of(c.netmask)));
             o.routers = c.router.into_iter().collect();
             o.dns = c.dns.clone();
+            o.ntp = c.ntp.clone();
             o.domain = c.domain.clone();
             if !c.routes.is_empty() {
                 let mut routes = c.routes.clone();
@@ -627,6 +630,7 @@ mod tests {
             netmask: Ipv4Addr::new(255, 255, 255, 0),
             router: Some(SERVER),
             dns: vec![SERVER],
+            ntp: vec![SERVER],
             domain: Some("lan".to_string()),
             range: (
                 Ipv4Addr::new(192, 168, 1, 100),
@@ -774,6 +778,7 @@ mod tests {
         assert_eq!(offer.yiaddr, Ipv4Addr::new(192, 168, 1, 100));
         assert_eq!(offer.options.routers, vec![SERVER]);
         assert_eq!(offer.options.dns, vec![SERVER]);
+        assert_eq!(offer.options.ntp, vec![SERVER]);
         assert_eq!(offer.options.lease_time, Some(3600));
         assert_eq!(offer.options.domain.as_deref(), Some("lan"));
         assert_eq!(offer.flags & FLAG_BROADCAST, FLAG_BROADCAST);
@@ -1117,6 +1122,7 @@ mod reconfigure_tests {
             netmask: Ipv4Addr::new(255, 255, 255, 0),
             router: Some(SERVER),
             dns: vec![SERVER],
+            ntp: vec![SERVER],
             domain: Some("lan".to_string()),
             range: (
                 Ipv4Addr::new(192, 168, 1, lo),

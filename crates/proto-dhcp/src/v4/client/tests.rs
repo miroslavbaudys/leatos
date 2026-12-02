@@ -18,6 +18,7 @@ fn server_cfg(ip: Ipv4Addr, lease_secs: u32) -> server::Config {
         netmask: Ipv4Addr::new(255, 255, 255, 0),
         router: Some(ISP),
         dns: vec![ISP, Ipv4Addr::new(198, 51, 100, 53)],
+        ntp: Vec::new(),
         domain: Some("isp.example".to_string()),
         range: (ONE, Ipv4Addr::new(203, 0, 113, 150)),
         lease_secs,

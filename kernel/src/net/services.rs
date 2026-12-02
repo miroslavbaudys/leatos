@@ -44,6 +44,8 @@ use proto_dns::resolver::{self, Action, Resolver};
 use proto_dns::zone::{Source, View, Zone};
 
 const DNS_PORT: u16 = 53;
+/// The NTP server (`net::ntp`), bound with DNS on every network's link.
+const NTP_PORT: u16 = proto_sntp::packet::PORT;
 /// How often leases are checked for expiry.
 const EXPIRE_EVERY_SECS: u64 = 10;
 /// How soon to look again while an mDNS group join waits for the datapath.
@@ -350,6 +352,7 @@ fn dhcp_config(cfg: &config::Lan) -> dhcp::Config {
         netmask: cfg.netmask(),
         router: Some(cfg.addr),
         dns: vec![cfg.addr],
+        ntp: if config::ntp_serve() { vec![cfg.addr] } else { Vec::new() },
         domain: Some(cfg.domain.clone()),
         range: cfg.dhcp_range,
         lease_secs: cfg.lease_secs,
@@ -485,6 +488,7 @@ fn open_net(cfg: config::Lan, host: usize, hosts: &mut [HostIf]) -> Net {
     let sockets = &mut hosts[host].tcp;
     let dhcp = cfg.dhcp.then(|| open_dhcp(&cfg, host));
     local::bind(host as fwd::IfIndex, DNS_PORT);
+    local::bind(host as fwd::IfIndex, NTP_PORT);
     let dns_tcp = config::dns_tcp().then(|| dns_tcp::Listener::open(sockets));
     log_net(&cfg);
     let ra = ra_config(&cfg, &hosts[host]).map(|c| {
@@ -704,6 +708,7 @@ impl LanServices {
             // :53 stays bound if another network took the link over.
             if !self.nets.iter().any(|n| n.host == net.host) {
                 local::unbind(net.host as fwd::IfIndex, DNS_PORT);
+                local::unbind(net.host as fwd::IfIndex, NTP_PORT);
             }
             if let Some(l) = net.dns_tcp {
                 l.close(sockets);
@@ -1175,6 +1180,24 @@ impl LanServices {
             for (client, q) in queries {
                 let actions = self.dns_query(sh, client, true, View::network(i), &q);
                 self.send_dns(hosts, sh, actions);
+            }
+        }
+        // NTP from the networks: answered from the address asked, once
+        // synced (ignored otherwise, like an unbound port).
+        for i in 0..self.nets.len() {
+            let host = self.nets[i].host as fwd::IfIndex;
+            while let Some(d) = local::recv(host, NTP_PORT) {
+                let rx = timer::uptime().as_nanos() as u64;
+                let to = from_of(&d.ends);
+                let me = match d.ends {
+                    local::Ends::V4(e) if !e.dst.is_broadcast() && !e.dst.is_multicast() => IpAddr::V4(e.dst),
+                    local::Ends::V6(e) if !e.dst.is_multicast() => IpAddr::V6(e.dst),
+                    _ => continue,
+                };
+                let reply = self.ntp.as_mut().and_then(|n| n.answer(&d.payload, rx));
+                if let (Some(r), Some(e)) = (reply, ends(me, NTP_PORT, to)) {
+                    local::send(sh, host, &e, fwd::udp::TTL, &r);
+                }
             }
         }
         // DNS from WireGuard's peers, answered as the tunnel.

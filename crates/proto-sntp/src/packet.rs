@@ -1,4 +1,5 @@
-//! The NTP packet (RFC 5905 §7.3), as far as a client needs it.
+//! The NTP packet (RFC 5905 §7.3), as far as a client and an SNTP server
+//! need it.
 //!
 //! ```text
 //!  0: LI(2) VN(3) Mode(3) | Stratum | Poll | Precision
@@ -58,6 +59,9 @@ pub struct Reply {
     pub receive: i64,
     /// When the server sent the reply.
     pub transmit: i64,
+    /// The server's round trip to its reference, and its dispersion (ns).
+    pub root_delay: u64,
+    pub root_dispersion: u64,
 }
 
 /// A client request whose transmit timestamp is `cookie`.
@@ -127,15 +131,29 @@ pub fn parse_reply(b: &[u8], cookie: u64) -> Result<Reply, Reject> {
     if rx == 0 || tx == 0 {
         return Err(Reject::NoTime);
     }
+    let short = |at: usize| u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
     Ok(Reply {
         leap,
         stratum,
         receive: ntp_to_unix_ns(rx),
         transmit: ntp_to_unix_ns(tx),
+        root_delay: short_to_ns(short(4)),
+        root_dispersion: short_to_ns(short(8)),
     })
 }
 
-/// A server reply to `request` (tests and a future LAN NTP server):
+/// NTP short format (16.16 seconds) to ns.
+pub fn short_to_ns(v: u32) -> u64 {
+    (u64::from(v) * 1_000_000_000) >> 16
+}
+
+/// ns to NTP short format, saturating.
+pub fn ns_to_short(ns: u64) -> u32 {
+    ((u128::from(ns) << 16) / 1_000_000_000).min(u128::from(u32::MAX)) as u32
+}
+
+/// A bare server reply to `request` (the client's tests; the LAN server
+/// builds full ones, `server::answer`):
 /// stratum `stratum`, received at `rx_ns`, sent at `tx_ns` (Unix ns).
 pub fn reply(request: &[u8; LEN], stratum: u8, rx_ns: i64, tx_ns: i64) -> [u8; LEN] {
     let mut p = [0u8; LEN];

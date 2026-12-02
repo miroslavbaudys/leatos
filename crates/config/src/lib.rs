@@ -1335,7 +1335,8 @@ fn is_56(v: &u8) -> bool {
 }
 
 
-/// The wall clock: SNTP servers, asked over the WAN.
+/// The wall clock: SNTP servers, asked over the WAN, and the NTP server
+/// for the networks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Time {
@@ -1343,12 +1344,19 @@ pub struct Time {
     /// addresses, in order of preference; empty = no SNTP. Same as the
     /// boot argument `ntp=a,b`.
     pub ntp_servers: Vec<String>,
+    /// Answer NTP on UDP 123 on every network (where the zone's input
+    /// allows `ntp`) once synced, and hand out the router's address in
+    /// DHCP option 42. Boot argument `ntp_serve=0|1`. Written only when
+    /// off, so an older kernel still reads the default.
+    #[serde(skip_serializing_if = "is_true")]
+    pub serve: bool,
 }
 
 impl Default for Time {
     fn default() -> Self {
         Time {
             ntp_servers: alloc::vec!["pool.ntp.org".into()],
+            serve: true,
         }
     }
 }

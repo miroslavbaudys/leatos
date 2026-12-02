@@ -2,12 +2,13 @@
 //! replies to the client's own last request (any stratum, leap and times),
 //! damaged ones, replies from other servers, raw bytes. Checks: requests
 //! go to configured servers only; the disciplined clock never runs
-//! backwards.
+//! backwards. And LAN clients' datagrams to the server: an answer is
+//! never larger than the request.
 #![no_main]
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use proto_sntp::{Client, packet};
+use proto_sntp::{Client, packet, server};
 use leatos_fuzz::damage;
 
 #[derive(Arbitrary, Debug)]
@@ -17,6 +18,8 @@ enum Op {
     Tick(u32),
     Restart,
     Servers(u8),
+    /// A LAN client's datagram to the router's NTP server.
+    Request(Vec<u8>),
 }
 
 fuzz_target!(|input: (u64, Vec<Op>)| {
@@ -46,6 +49,18 @@ fuzz_target!(|input: (u64, Vec<Op>)| {
             Op::Raw { from, data } => c.handle(from, &data, now),
             Op::Tick(ms) => now += u64::from(ms) * 1_000_000,
             Op::Restart => c.restart(now),
+            Op::Request(data) => {
+                let st = c.status();
+                if let (Some(s), Some(k)) = (st.synced, c.clock()) {
+                    let src = server::Source::new(&s, &k, server::ref_id(core::net::Ipv4Addr::new(192, 0, 2, 1).into()), now);
+                    let rx = k.unix_at(now);
+                    if let Some(r) = server::answer(&data, &src, rx, rx) {
+                        // Never larger than the request; our client could parse it.
+                        assert!(r.len() <= data.len());
+                        assert_eq!(r[0] & 7, 4);
+                    }
+                }
+            }
             Op::Servers(n) => {
                 servers = n % 4;
                 let list: Vec<u8> = (0..servers).collect();

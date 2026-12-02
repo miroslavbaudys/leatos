@@ -74,6 +74,7 @@ QEMU `-append` via `QEMU_APPEND`. They are parsed in `kernel/src/config.rs` (`ar
 | `dns_special=0` | – | special-use names (`localhost`, `onion`, private reverse names, …, `proto_dns::special`) forwarded like any name: the lab's negative control |
 | `nat_keep_ports=0` | – | NAT keeps a LAN source port only 1 time in 16 (shard by keyed hash, as before 2026-12-01): the lab's negative control |
 | `ntp=a,b` | `time.ntp_servers` | SNTP servers; `ntp=` = off |
+| `ntp_serve=0\|1` | `time.serve` | NTP server for the networks (UDP 123, DHCP option 42); default 1 |
 
 ## IPv6 (docs/ipv6.md)
 

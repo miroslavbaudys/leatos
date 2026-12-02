@@ -148,7 +148,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   - `wire` encap/decap (IPv4 and IPv6) for the datapath. Tested against a simulated AC.
 - `proto-sntp`: SNTP client: packet checks, burst + backoff state machine, steady samples with a
   slow delay skipped; `discipline`: the counter's rate error by least squares over 8 offsets,
-  `Clock` = Unix ns from monotonic ns, slewed at 500 ppm (steps only beyond 128 ms).
+  `Clock` = Unix ns from monotonic ns, slewed at 5000 ppm (steps only beyond 128 ms); `server`:
+  replies to LAN clients (mode 3 only, 48 bytes, stratum + 1, root delay / dispersion passed on,
+  unsynchronised after 24 h without a sample).
 - `proto-mdns`: mDNS across networks: whole-message parse/rebuild with raw labels and compression,
   filtered `Reflector` with rules from → to per service type, hosts learned from SRV, link-local
   addresses and addresses outside the record's network removed (`foreign_addresses`), QU cleared, echo/rate/source checks; docs/mdns.md. `Proxy`: discovery proxy

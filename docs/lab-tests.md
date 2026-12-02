@@ -96,6 +96,13 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
   `local.udp_unbound` before and after); upstream DNS queries use many ports. Negative controls
   `LAB_ROUTER_ARGS=fw_client_ports=0` (the client's check), `"fw_client_ports=0
   udp_unbound_drop=0"` (the capture check), `dns_port_random=0`.
+- NTP server: once synced to the ISP (stratum 1) the router answers the client's request on UDP
+  123: mode 4, leap 0, stratum 2, `time.served` rising, and its transmit time lies between those of
+  two requests to the ISP's stratum 1 server sent at the same moment (± 20 ms; INVALID if those
+  are over 1 s apart; the client's own clock is seconds off under TCG); the lease carries DHCP
+  option 42 = the router. Negative controls
+  `LAB_ROUTER_ARGS=ntp_serve=0` (no answer, no option 42), `LAB_ROUTER_ARGS=ntp=203.0.113.99`
+  (never synced: no answer, option 42 still given).
 - IP identification (RFC 6864), from the router's WAN capture: its IPv4 upstream DNS queries (DF
   clear) carry distinct identifications, not 0. Negative control `LAB_ROUTER_ARGS=ip_ids=0`.
 - Unbound UDP from the LAN: the client's UDP to router ports nobody bound is dropped by the

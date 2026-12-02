@@ -759,6 +759,9 @@ dependencies = [
 [[package]]
 name = "proto-sntp"
 version = "0.1.0"
+dependencies = [
+ "md-5",
+]
 
 [[package]]
 name = "proto-tcp"

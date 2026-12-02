@@ -2627,3 +2627,16 @@ fn mdns_proxy_checks() {
     .is_empty());
     assert_eq!(proxy_issues(|c| c.mdns.proxy.push(c.mdns.proxy[0].clone())), ["mdns.proxy[1].name"]);
 }
+
+#[test]
+fn ntp_serve_defaults_on_and_is_written_only_when_off() {
+    let c = Config::default();
+    assert!(c.time.serve);
+    assert!(!c.to_toml().contains("serve ="), "the default is not written (older kernels)");
+    let off = c.with_assignment("time.serve = false").unwrap();
+    assert!(!off.time.serve);
+    let text = off.to_toml();
+    assert!(text.contains("serve = false"), "{text}");
+    assert_eq!(parse(&text).unwrap(), off);
+    assert!(parse("[time]\nserve = true\n").unwrap().time.serve);
+}

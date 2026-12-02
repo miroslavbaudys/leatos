@@ -9,7 +9,7 @@
 //!   raw offsets, never the clock's own corrections, so there is no loop
 //!   to keep stable.
 //! - The clock follows the fit: where a new fit differs from where the
-//!   clock is now, the difference is slewed out at [`MAX_SLEW_PPB`] (time
+//!   clock is now, the difference is slewed out at up to [`MAX_SLEW_PPB`] (time
 //!   never goes back, no step), unless it is beyond
 //!   [`STEP_THRESHOLD`](crate::STEP_THRESHOLD): then it steps (the first
 //!   sync too). A sample that far from the fit's prediction also starts
@@ -25,8 +25,11 @@ pub const HISTORY: usize = 8;
 /// The fit needs samples at least this far apart; before, the frequency
 /// stays as it was.
 pub const MIN_FIT_SPAN: u64 = 30_000_000_000;
-/// The fastest slew (RFC 5905's limit: 500 ppm).
-pub const MAX_SLEW_PPB: i64 = 500_000;
+/// The fastest slew: 5000 ppm, so the error built up before the rate is
+/// known (64 s at a TCG guest's -700 ppm: 45 ms) is gone in 9 s instead
+/// of ntpd's 90 s at 500 ppm; LAN clients polling every 64 s or more see
+/// an offset that is gone, not the slew (chrony allows 83333 ppm).
+pub const MAX_SLEW_PPB: i64 = 5_000_000;
 /// Frequency errors beyond this are not believed (clamped).
 pub const MAX_FREQ_PPB: i64 = 2_000_000;
 

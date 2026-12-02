@@ -81,7 +81,7 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
 - **PPPoE** (from M5): long-run stability with forced daily disconnects (not yet recorded).
 - **DNS**: retry upstream answers truncated above 1232 bytes over TCP, blocklists, DoH, DNSSEC
   validation.
-- **DHCP**: conflict probe, option 42 (NTP), relay; stateful DHCPv6; WAN client options 60/61
+- **DHCP**: conflict probe, relay; stateful DHCPv6; WAN client options 60/61
   and MAC cloning.
 - **WireGuard** (from M12): AAAA names and DNS over TCP for peers, site-to-site routes, an IPv6
   outer header.

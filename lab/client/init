@@ -32,7 +32,7 @@ fail() { echo "LAB FAIL: $*"; fails=$((fails + 1)); }
 # Static routes (lab_routes=): ask for option 121 too.
 ropt=""
 $bb grep -q 'lab_routes=' /proc/cmdline && ropt="-O staticroutes"
-if $bb udhcpc -i eth0 -n -q -t 10 -T 1 -x hostname:labclient $ropt -s /udhcpc.sh; then
+if $bb udhcpc -i eth0 -n -q -t 10 -T 1 -x hostname:labclient -O ntpsrv $ropt -s /udhcpc.sh; then
   . /tmp/lease
   pass "dhcp lease ip=$ip router=$router dns=$dns domain=$domain"
 else
@@ -636,6 +636,59 @@ elif [ $((ul1 - ul0)) -ge "$n" ]; then
   pass "unbound udp: $n probes to unbound router ports dropped by the router (udp_unbound $ul0 -> $ul1)"
 else
   fail "unbound udp: $n probes, udp_unbound $ul0 -> $ul1 (not dropped by the router's UDP)"
+fi
+
+# NTP server (docs/watchdog-and-time.md, net::ntp): once synced to the ISP
+# (busybox ntpd -l, stratum 1) the router answers a client request on UDP
+# 123 from its disciplined clock: mode 4, leap 0, stratum 2, /api/status
+# time.served rising, and its transmit time (to the ms) lies between those
+# of two requests to the ISP's server sent at the same moment, within 20
+# ms (not our own clock: unsynced, seconds off under TCG; INVALID if the
+# ISP's two answers are over 1 s apart); and its address is DHCP
+# option 42 in our lease. Negative controls: LAB_ROUTER_ARGS=ntp_serve=0
+# (no answer, no option 42) and LAB_ROUTER_ARGS=ntp=203.0.113.99 (never
+# synced: no answer). Three tries (the router synced long before; waiting
+# longer would shift the later checks' timing in the controls).
+ntpreq() { $bb printf '\043\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' \
+  | $bb nc -u -w 2 "$1" 123 2>/dev/null | $bb od -An -v -tu1 | $bb tr -s ' \n' '  '; }
+# The transmit time of a reply (48 numbers) in ms since 1900.
+ntpms() {
+  [ $# -eq 48 ] || { echo 0; return; }
+  shift 40
+  echo $(( (($1 << 24) + ($2 << 16) + ($3 << 8) + $4) * 1000 + (((($5 << 24) + ($6 << 16) + ($7 << 8) + $8) * 1000) >> 32) ))
+}
+served() { $bb wget -q -T 5 -O - "http://admin:lab-pass@$router/api/status" 2>/dev/null | $bb sed -n 's/.*"served":\([0-9]*\).*/\1/p'; }
+sv0=$(served)
+nrep=""
+for _ in 1 2 3; do
+  # In parallel: nc lingers after the answer, one after another would
+  # leave seconds between them.
+  ntpreq "$ISP" >/tmp/ntp1 & ntpreq "$router" >/tmp/ntp2 & ntpreq "$ISP" >/tmp/ntp3 &
+  wait
+  i1=$(ntpms $($bb cat /tmp/ntp1)); i3=$(ntpms $($bb cat /tmp/ntp3)); nrep=$($bb cat /tmp/ntp2)
+  if [ "$i1" -le "$i3" ]; then ib=$i1; ia=$i3; else ib=$i3; ia=$i1; fi
+  [ -n "$nrep" ] && break
+done
+sv1=$(served)
+rt=$(ntpms $nrep)
+set -- $nrep
+if [ $# -eq 48 ]; then
+  nb0=$1; nstrat=$2
+  if [ "$ib" -eq 0 ] || [ "$ia" -eq 0 ] || [ $((ia - ib)) -gt 1000 ]; then
+    fail "ntp server: INVALID, the ISP's server did not answer in time ($ib, $ia)"
+  elif [ $((nb0 & 7)) -eq 4 ] && [ $((nb0 >> 6)) -eq 0 ] && [ "$nstrat" -eq 2 ] \
+     && [ "$rt" -ge $((ib - 20)) ] && [ "$rt" -le $((ia + 20)) ] && [ "${sv1:-0}" -gt "${sv0:-0}" ]; then
+    pass "ntp server: $router answered (stratum $nstrat, $((rt - ib)) ms after the ISP's earlier answer, $((ia - ib)) ms between the ISP's two; served ${sv0:-none} -> $sv1)"
+  else
+    fail "ntp server: reply byte0 $nb0 stratum $nstrat, router $((rt - ib)) ms vs the ISP's 0..$((ia - ib)) ms, served ${sv0:-none} -> ${sv1:-none}"
+  fi
+else
+  fail "ntp server: no answer from $router:123 in 3 tries ($# bytes; served ${sv0:-none} -> ${sv1:-none})"
+fi
+if [ "$ntpsrv" = "$router" ]; then
+  pass "ntp server: DHCP option 42 = $ntpsrv"
+else
+  fail "ntp server: DHCP option 42 is '${ntpsrv}', not $router"
 fi
 
 # WAN ARP (docs/local-stack.md step 2): the ISP forgets the router's WAN

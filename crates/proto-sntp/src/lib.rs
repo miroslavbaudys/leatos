@@ -5,6 +5,7 @@
 //! - [`Client`]: when to ask whom, and which answer to believe
 //! - [`discipline`]: the counter's rate error from the samples, and the
 //!   [`Clock`] that slews instead of stepping
+//! - [`server`]: replies to the LAN's clients from that clock
 //!
 //! Sans-IO: the caller passes in monotonic time (`now`, ns since boot),
 //! sends the [`Request`]s that [`Client::poll`] returns, feeds replies to
@@ -20,6 +21,7 @@ extern crate alloc;
 
 pub mod discipline;
 pub mod packet;
+pub mod server;
 
 pub use discipline::{Clock, Correction};
 
@@ -72,6 +74,11 @@ pub struct Sample {
     pub stratum: u8,
     /// Monotonic time of the reply.
     pub at: u64,
+    /// The server's leap indicator, root delay and root dispersion (ns):
+    /// what the LAN server passes on (`server::Source`).
+    pub leap: u8,
+    pub root_delay: u64,
+    pub root_dispersion: u64,
 }
 
 impl Sample {
@@ -87,6 +94,9 @@ impl Sample {
             delay: delay as u64,
             stratum,
             at: t4 as u64,
+            leap: 0,
+            root_delay: 0,
+            root_dispersion: 0,
         }
     }
 }
@@ -327,7 +337,12 @@ impl<A: Copy + PartialEq> Client<A> {
         self.pending = None;
         self.received += 1;
         self.fails = 0;
-        let s = Sample::from_times(p.sent, reply.receive, reply.transmit, now, reply.stratum);
+        let s = Sample {
+            leap: reply.leap,
+            root_delay: reply.root_delay,
+            root_dispersion: reply.root_dispersion,
+            ..Sample::from_times(p.sent, reply.receive, reply.transmit, now, reply.stratum)
+        };
         match self.phase {
             Phase::Burst { .. } => {
                 if self.best.is_none_or(|(b, _)| s.delay < b.delay) {
