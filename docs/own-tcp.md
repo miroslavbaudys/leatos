@@ -212,7 +212,9 @@ Done (2026-11-27, at the user's request without the day in RAM; the M14 soak was
 22 h, no FAIL but its two deploy reboots): dcf83e3-dirty in RAM (upload still over smoltcp),
 checked PPPoE + IPv6CP, DoT (TLS 1.3, resumed), SNTP, DNS UDP / TCP over IPv4 and IPv6, local
 names, ping and internet v4 / v6, DHCP leases, the web page; then `--persist`, the kernel upload
-over `proto_tcp` (slot B seq 24, confirmed), and a new soak (`apu4-owntcp-dcf83e3`).
+over `proto_tcp` (slot B seq 24, confirmed), and a new soak (`apu4-owntcp-dcf83e3`). That
+and the next ones were stopped for deploys; the 72 h soak passed on f097ac2 (WireGuard on,
+2026-11-29 → 12-02: no reboot, no leak; docs/roadmap.md ³).
 
 ## 7. Risks and open questions
 
