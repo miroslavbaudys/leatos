@@ -1089,7 +1089,7 @@ async function refresh() {
     ["Kernel", esc(st.image?.source ?? "–")],
     ["Config", esc(st.config) + (st.store ? "" : ' · <span class="warn">no store: changes cannot be saved</span>')],
     ["Command line", esc(st.cmdline || "–")],
-    ["Time (UTC)", st.time?.utc ? `${esc(st.time.utc.replace("T", " ").replace("Z", ""))}<br><span class="muted">NTP ${esc(st.time.server ?? "?")}, stratum ${st.time.stratum}, delay ${st.time.delay_ms} ms, every ${dur(st.time.poll_s)}</span>`
+    ["Time (UTC)", st.time?.utc ? `${esc(st.time.utc.replace("T", " ").replace("Z", ""))}<br><span class="muted">NTP ${esc(st.time.server ?? "?")}, stratum ${st.time.stratum}, delay ${st.time.delay_ms} ms, every ${dur(st.time.poll_s)}${st.time.rate_ppm != null ? `, counter ${st.time.rate_ppm > 0 ? "+" : ""}${st.time.rate_ppm} ppm` : ""}</span>`
       : `not synced${st.time?.servers?.length ? " (NTP: " + st.time.servers.map(esc).join(", ") + ")" : " (no NTP servers)"}`],
     ["Watchdog", !st.watchdog ? "–" : !st.watchdog.enabled ? "off (watchdog=0)"
       : (st.watchdog.hardware ? `${esc(st.watchdog.hardware)} ${st.watchdog.hw_secs} s` : "software only") + " + cross-core check" +

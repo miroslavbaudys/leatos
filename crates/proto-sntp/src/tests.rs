@@ -235,3 +235,106 @@ fn server_list_changes() {
     assert_eq!(c.status().received, 0);
     assert_eq!(c.poll(2 * S).unwrap().server, 2);
 }
+
+/// A server whose clock is `unix = UNIX_NOW + mono · (1 + ppb / 10⁹)`
+/// seen from our counter (our counter runs `ppb` slow), with one-way
+/// delays `out` and `back`.
+fn drift_reply(req: &Request<u8>, sent: u64, ppb: i64, out: u64) -> [u8; 48] {
+    let t = sent + out;
+    let t2 = true_unix(t, ppb);
+    packet::reply(&req.data, 1, t2, t2 + 1000)
+}
+
+fn true_unix(mono: u64, ppb: i64) -> i64 {
+    UNIX_NOW + mono as i64 + (i128::from(mono) * i128::from(ppb) / 1_000_000_000) as i64
+}
+
+/// Drive the client against a drifting server; check at every tick that
+/// the served time never goes back. Returns the client.
+fn drift_run(ppb: i64, hours: u64, mut delay: impl FnMut(u32) -> (u64, u64)) -> (Client<u8>, i64) {
+    let mut c = Client::new(7);
+    c.set_servers(&[1]);
+    let (mut now, mut n, mut last, mut worst_late) = (0u64, 0u32, i64::MIN, 0i64);
+    let mut inflight: Option<(u64, [u8; 48])> = None;
+    while now < hours * 3600 * S {
+        if let Some((at, data)) = inflight
+            && at <= now
+        {
+            c.handle(1, &data, now);
+            inflight = None;
+        }
+        while let Some(req) = c.poll(now) {
+            let (out, back) = delay(n);
+            n += 1;
+            inflight = Some((now + out + back, drift_reply(&req, now, ppb, out)));
+        }
+        let _ = c.take_update();
+        if let Some(k) = c.clock() {
+            let t = k.unix_at(now);
+            assert!(t >= last, "time went back at {now}: {last} -> {t}");
+            last = t;
+            if now > (hours - 1) * 3600 * S {
+                worst_late = worst_late.max((t - true_unix(now, ppb)).abs());
+            }
+        }
+        // Replies arrive at their exact time, not on the next tick.
+        now = inflight.map_or(now + 100 * MS, |(at, _)| at.clamp(now + 1, now + 100 * MS));
+    }
+    (c, worst_late)
+}
+
+#[test]
+fn rate_error_is_learned_without_steps() {
+    for ppb in [200_000, -300_000, 30_000, 0] {
+        // 5 ms each way, a little jitter on the way out.
+        let (c, worst) = drift_run(ppb, 6, |n| (5 * MS + u64::from(n % 5) * 100_000, 5 * MS));
+        let st = c.status();
+        assert!((st.freq_ppb - ppb).abs() < 2_000, "{ppb}: freq {}", st.freq_ppb);
+        assert_eq!(st.steps, 1, "{ppb}: only the first sync steps");
+        // Without the fit 200 ppm × 1024 s = 205 ms looked like a jump.
+        assert_eq!(st.interval, MAX_INTERVAL, "{ppb}");
+        assert!(worst < 2 * MS as i64, "{ppb}: last hour {worst} ns off");
+    }
+}
+
+#[test]
+fn small_differences_slew_large_ones_step() {
+    use crate::discipline::{Discipline, MAX_SLEW_PPB};
+    let sample = |at: u64, offset: i64| Sample { offset, delay: 10 * MS, stratum: 1, at };
+    let mut d = Discipline::new();
+    assert_eq!(d.add(&sample(S, UNIX_NOW), S), Correction::Step(0));
+    // 40 ms later than expected at 64 s: slewed, continuous at `now`.
+    let before = d.clock().unwrap().unix_at(65 * S);
+    let Correction::Slew(by) = d.add(&sample(64 * S, UNIX_NOW + 40 * MS as i64), 65 * S) else { panic!() };
+    let k = d.clock().unwrap();
+    assert_eq!(k.unix_at(65 * S), before);
+    assert!(by > 0 && by.unsigned_abs() < 50 * MS);
+    // Done at 500 ppm: by / 0.0005 later, then on the fitted line.
+    let end = 65 * S + by.unsigned_abs() * 2000;
+    assert!(k.slew_until.abs_diff(end) < MS && k.rate_ppb > MAX_SLEW_PPB);
+    let line = |mono: u64| d.predict(mono).unwrap() + mono as i64;
+    assert!((k.unix_at(end + 100 * S) - line(end + 100 * S)).abs() < 1000);
+    // 1 s off: a step, and the history starts over.
+    assert!(matches!(d.add(&sample(200 * S, UNIX_NOW + S as i64), 200 * S), Correction::Step(_)));
+    assert_eq!(d.steps(), 2);
+    assert!((d.clock().unwrap().unix_at(200 * S) - (UNIX_NOW + S as i64 + 200 * S as i64)).abs() < 1000);
+}
+
+#[test]
+fn slow_samples_are_skipped_a_few_times() {
+    let mut c = Client::new(8);
+    c.set_servers(&[1]);
+    // Burst at 10 ms; then every steady reply takes 100 ms, 40 ms of it
+    // more on the way out than back (a loaded line).
+    let mut n = 0;
+    run(&mut c, 0, 3000 * S, |req, now| {
+        n += 1;
+        let (out, back) = if n <= BURST as usize { (5 * MS, 5 * MS) } else { (70 * MS, 30 * MS) };
+        Some((out + back, answer(req, UNIX_NOW, now, out, 1)))
+    });
+    let st = c.status();
+    // MAX_SKIPPED in a row skipped, then accepted (the path got slower):
+    // its delay is the new floor, so the rest are accepted.
+    assert_eq!(st.skipped, u64::from(MAX_SKIPPED));
+    assert!(st.received > u64::from(BURST + MAX_SKIPPED));
+}

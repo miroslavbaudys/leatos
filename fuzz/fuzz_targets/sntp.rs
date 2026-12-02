@@ -1,7 +1,8 @@
 //! The SNTP client (`crates/proto-sntp`): replies from the WAN. Valid
 //! replies to the client's own last request (any stratum, leap and times),
 //! damaged ones, replies from other servers, raw bytes. Checks: requests
-//! go to configured servers only.
+//! go to configured servers only; the disciplined clock never runs
+//! backwards.
 #![no_main]
 
 use arbitrary::Arbitrary;
@@ -52,6 +53,11 @@ fuzz_target!(|input: (u64, Vec<Op>)| {
             }
         }
         let _ = c.take_update();
+        // The disciplined clock never runs backwards.
+        if let Some(k) = c.clock() {
+            assert!(k.unix_at(now) <= k.unix_at(now + 1_000_000_000), "{k:?} at {now}");
+            assert!(k.unix_at(k.slew_until) <= k.unix_at(k.slew_until + 1), "{k:?}");
+        }
         let _ = (c.next_deadline(), c.status());
         let _ = packet::parse_reply(&[], 0);
     }

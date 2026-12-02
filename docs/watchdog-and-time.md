@@ -67,7 +67,11 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   - LI ≠ 3, non-zero timestamps
 - Polling: a burst of 4 requests 2 s apart, of which the lowest-delay
   sample wins. Then one request every 64 s, doubling to 1024 s while the
-  samples agree within 128 ms; a jump starts a new burst. A request is
+  samples agree within 128 ms with the fit's prediction (below); a jump
+  starts a new burst. A steady sample whose delay is above twice the
+  floor (the lowest since the burst) + 5 ms is skipped, as queueing on a
+  loaded line skews its offset; after 3 skipped in a row the next is taken
+  and its delay is the new floor (`skipped` in `/api/status` `time`). A request is
   lost after 3 s, and 2 failures in a row move on to the next server.
   When nobody answers, retries back off from 8 s to 64 s.
 - NTP era 1 (after 2036) is handled with a pivot at 2026.
@@ -78,8 +82,21 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   and routes the answers back, so they share its cache and upstreams.
   smoltcp's DNS socket would use source ports in the NAT range.
 - The UDP socket sits on the WAN, at a random port in 60000–60999 (the forwarder lets UDP in only to bound client ports, docs/security-audit.md §5 item 7).
-- `wallclock` keeps the Unix time at monotonic 0. No clock discipline: the
-  time is unknown until the first sync. It is shown on the status page and
+- Clock discipline (`proto_sntp::discipline`): the counter's rate is
+  slightly wrong (x86_64: the TSC, calibrated in 10 ms against the PIT).
+  A least-squares line through the last 8 accepted offsets (once 30 s
+  apart) gives its rate error (the slope, clamped to ±2000 ppm) and a
+  smoothed offset; open loop, the fit sees raw offsets only. The `Clock`
+  follows the line: a difference is slewed out at 500 ppm (time never goes
+  back), beyond 128 ms it steps (the first sync too) and the history
+  starts over. Log: `ntp : counter rate +N ppm, slewing N µs` when the rate
+  first moves 5 ppm from the last logged; `/api/status` `time.rate_ppm`,
+  the status page and the CLI's `status` show it. Host tests: 200, −300,
+  30 and 0 ppm learned to 2 ppm, no step after the first, the poll interval
+  reaches 1024 s, within 2 ms of the true time; the fuzz target checks the
+  clock never runs backwards.
+- `wallclock` keeps that `Clock` (Unix ns as a function of the uptime).
+  The time is unknown until the first sync. It is shown on the status page and
   in `/api/status` (`time`).
 - RTC (`arch::rtc`: x86_64 CMOS, ports 0x70/0x71; none on aarch64): read
   once at boot (`rtc : …` in the log) but never taken as the time; only
@@ -117,6 +134,5 @@ Clients' NTP can be sent to a time server on the LAN with a redirect
 (`[[firewall.redirect]]`, docs/config-v2.md), also NTP addressed to the
 router, which serves none.
 
-Open: an NTP server for the LAN (DHCP option 42), DHCP-provided NTP servers
-on the WAN, and slewing instead of stepping (not needed while nothing
-measures intervals in wall-clock time).
+Open: an NTP server for the LAN (DHCP option 42) and DHCP-provided NTP
+servers on the WAN.

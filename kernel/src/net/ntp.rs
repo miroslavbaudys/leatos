@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr, SocketAddr};
 use proto_dns::wire;
 use proto_sntp::packet::{LEN, PORT};
-use proto_sntp::{Client, Sample};
+use proto_sntp::{Client, Correction, Sample};
 
 /// The "client" address our own DNS lookups carry inside the resolver.
 pub const SELF_CLIENT: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 1);
@@ -28,8 +28,9 @@ pub const SELF_CLIENT: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHO
 /// after [`RESOLVE_EVERY_MS`] (pool names rotate).
 const RETRY_RESOLVE_MS: u64 = 30_000;
 const RESOLVE_EVERY_MS: u64 = 3_600_000;
-/// Steps the log reports after the first sync.
-const LOG_STEP_NS: u64 = 100_000_000;
+/// Rate changes the log reports (ppb).
+const LOG_FREQ_PPB: u64 = 5_000;
+
 
 struct Server {
     name: String,
@@ -47,6 +48,8 @@ pub struct Ntp {
     wan_up: bool,
     next_id: u16,
     synced_once: bool,
+    /// The rate last logged (ppb).
+    freq_logged: i64,
     rtc: wallclock::RtcSync,
 }
 
@@ -56,6 +59,10 @@ pub struct Status {
     pub server: Option<IpAddr>,
     pub synced: Option<Sample>,
     pub interval_s: u64,
+    /// The counter's rate error (ppb).
+    pub freq_ppb: i64,
+    /// Steady samples skipped for their delay.
+    pub skipped: u64,
 }
 
 fn now_ns() -> u64 {
@@ -92,6 +99,7 @@ impl Ntp {
             wan_up: false,
             next_id: (timer::ticks() as u16) | 1,
             synced_once: false,
+            freq_logged: 0,
             rtc: wallclock::RtcSync::new(),
         }
     }
@@ -199,20 +207,32 @@ impl Ntp {
             local::send(sh, WAN, &e, fwd::udp::TTL, &req.data[..LEN]);
         }
         if let Some(s) = self.client.take_update() {
-            let step = wallclock::now().map(|t| t.0 - s.offset - now_ns() as i64);
-            wallclock::set(s.offset);
+            let Some(clock) = self.client.clock() else { return };
+            wallclock::set(clock);
             self.rtc.synced();
-            let shown = !self.synced_once || step.is_some_and(|d| d.unsigned_abs() > LOG_STEP_NS);
-            if shown {
+            let st = self.client.status();
+            let stepped = match st.correction {
+                Some(Correction::Step(d)) if self.synced_once => Some(d),
+                _ => None,
+            };
+            if !self.synced_once || stepped.is_some() {
                 println!(
                     "  ntp             : synced to {} stratum {}, delay {} ms{}: {}",
-                    self.client.status().server.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
+                    st.server.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
                     s.stratum,
                     s.delay / 1_000_000,
-                    step.map(|d| alloc::format!(", stepped {} ms", -d / 1_000_000))
-                        .unwrap_or_default(),
+                    stepped.map(|d| alloc::format!(", stepped {} ms", d / 1_000_000)).unwrap_or_default(),
                     wallclock::now().map(|t| alloc::format!("{t}")).unwrap_or_default()
                 );
+            }
+            // The rate: when first known, then when it moved.
+            if st.freq_ppb.abs_diff(self.freq_logged) >= LOG_FREQ_PPB {
+                self.freq_logged = st.freq_ppb;
+                let slew = match st.correction {
+                    Some(Correction::Slew(d)) => alloc::format!(", slewing {} µs", d / 1000),
+                    _ => alloc::string::String::new(),
+                };
+                println!("  ntp             : counter rate {} ppm{slew}", wallclock::fmt_ppb(st.freq_ppb));
             }
             self.synced_once = true;
         }
@@ -249,6 +269,8 @@ impl Ntp {
             server: st.server,
             synced: st.synced,
             interval_s: st.interval / 1_000_000_000,
+            freq_ppb: st.freq_ppb,
+            skipped: st.skipped,
         }
     }
 }

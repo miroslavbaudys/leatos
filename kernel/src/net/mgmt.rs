@@ -1821,7 +1821,7 @@ fn status_json(
     let ntp = services.and_then(LanServices::ntp_status);
     let _ = write!(
         s,
-        ",\"time\":{{\"utc\":{},\"unix_s\":{},\"servers\":[{}],\"server\":{},\"offset_from_boot_ms\":{},\"delay_ms\":{},\"stratum\":{},\"poll_s\":{}}}",
+        ",\"time\":{{\"utc\":{},\"unix_s\":{},\"servers\":[{}],\"server\":{},\"offset_from_boot_ms\":{},\"delay_ms\":{},\"stratum\":{},\"poll_s\":{},\"rate_ppm\":{},\"skipped\":{}}}",
         crate::wallclock::now()
             .map(|t| json_str(&format!("{t}")))
             .unwrap_or_else(|| String::from("null")),
@@ -1848,6 +1848,11 @@ fn status_json(
             .map(|x| format!("{}", x.stratum))
             .unwrap_or_else(|| String::from("null")),
         ntp.as_ref().map_or(0, |n| n.interval_s),
+        ntp.as_ref()
+            .filter(|n| n.synced.is_some())
+            .map(|n| format!("{:.1}", n.freq_ppb as f64 / 1e3))
+            .unwrap_or_else(|| String::from("null")),
+        ntp.as_ref().map_or(0, |n| n.skipped),
     );
     let _ = write!(s, ",\"wg\":{}", crate::net::wg::status());
     match crate::watchdog::status() {

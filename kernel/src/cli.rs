@@ -524,10 +524,11 @@ fn status(ctx: &Ctx, wan: &str) {
         (Some(t), Some(n)) if n.synced.is_some() => {
             let s = n.synced.unwrap();
             println!(
-                "time     : {t} (ntp {}, stratum {}, delay {} ms)",
+                "time     : {t} (ntp {}, stratum {}, delay {} ms, counter {} ppm)",
                 n.server.map(|a| alloc::format!("{a}")).unwrap_or_default(),
                 s.stratum,
-                s.delay / 1_000_000
+                s.delay / 1_000_000,
+                wallclock::fmt_ppb(n.freq_ppb)
             );
         }
         (Some(t), _) => println!("time     : {t}"),

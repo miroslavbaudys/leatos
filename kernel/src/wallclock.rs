@@ -1,8 +1,9 @@
 //! Wall-clock time (UTC), once SNTP has set it (`net::ntp`).
 //!
-//! The kernel's clock is monotonic (`timer`, from power-on). SNTP finds
-//! the Unix time at monotonic 0 and stores it here; the wall clock is
-//! that plus the uptime. Unknown until the first sync.
+//! The kernel's clock is monotonic (`timer`, from power-on). SNTP gives a
+//! [`proto_sntp::Clock`]: Unix ns as a function of the uptime, corrected
+//! for the counter's rate error and slewed instead of stepped
+//! (`proto_sntp::discipline`). Unknown until the first sync.
 //!
 //! The battery-backed RTC (`arch::rtc`: the apu4's CMOS clock) is read
 //! once at boot ([`init_rtc`]) but is **not** the wall clock: a dead
@@ -24,22 +25,24 @@ use alloc::string::String;
 use core::fmt;
 use core::sync::atomic::{AtomicI64, Ordering};
 
-/// Unix ns at monotonic 0; `i64::MIN` = not set.
-static OFFSET: AtomicI64 = AtomicI64::new(i64::MIN);
+/// The disciplined clock, once SNTP synced.
+static CLOCK: spin::Mutex<Option<proto_sntp::Clock>> = spin::Mutex::new(None);
 /// The RTC's time as Unix ns at monotonic 0; `i64::MIN` = none.
 static RTC_OFFSET: AtomicI64 = AtomicI64::new(i64::MIN);
 
 const SEC: i64 = 1_000_000_000;
 
-/// Set from an SNTP sample (`proto_sntp::Sample::offset`). The monotonic
-/// base must be the one `net::ntp` measures with: `timer::uptime`.
-pub fn set(unix_ns_at_boot: i64) {
-    OFFSET.store(unix_ns_at_boot, Ordering::Release);
+/// Set from SNTP (`proto_sntp::Client::clock`). Its monotonic base must
+/// be the one `net::ntp` measures with: `timer::uptime`.
+pub fn set(clock: proto_sntp::Clock) {
+    *CLOCK.lock() = Some(clock);
 }
 
+/// Unix ns minus uptime ns, now (it changes slowly: rate and slew).
 fn offset() -> Option<i64> {
-    let off = OFFSET.load(Ordering::Acquire);
-    (off != i64::MIN).then_some(off)
+    let c = (*CLOCK.lock())?;
+    let u = uptime_ns();
+    Some(c.unix_at(u.max(0) as u64) - u)
 }
 
 fn uptime_ns() -> i64 {
@@ -287,7 +290,7 @@ fn fmt_ns(ns: i64) -> String {
 }
 
 /// Parts per billion as ppm with one decimal and a sign.
-fn fmt_ppb(ppb: i64) -> String {
+pub fn fmt_ppb(ppb: i64) -> String {
     let (sign, a) = (if ppb < 0 { "-" } else { "+" }, ppb.unsigned_abs());
     format!("{sign}{}.{}", a / 1000, a % 1000 / 100)
 }

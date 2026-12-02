@@ -1,15 +1,15 @@
-//! SNTP client (RFC 4330; RFC 5905 client mode): sets a wall clock from
-//! NTP servers. No clock discipline: the router has no use for slewing,
-//! it only needs to know the time (status page, logs, the certificate dates
-//! of DNS over TLS, the battery-backed RTC).
+//! SNTP client (RFC 4330; RFC 5905 client mode): a wall clock from NTP
+//! servers, at the right rate and without steps once synced.
 //!
 //! - [`packet`]: the 48-byte request and the checks on a reply
 //! - [`Client`]: when to ask whom, and which answer to believe
+//! - [`discipline`]: the counter's rate error from the samples, and the
+//!   [`Clock`] that slews instead of stepping
 //!
 //! Sans-IO: the caller passes in monotonic time (`now`, ns since boot),
 //! sends the [`Request`]s that [`Client::poll`] returns, feeds replies to
-//! [`Client::handle`], and applies what [`Client::take_update`] returns:
-//! the Unix time (ns) at monotonic 0, so `unix = offset + now`.
+//! [`Client::handle`], and after each [`Client::take_update`] uses
+//! [`Client::clock`]: Unix ns as a function of monotonic ns.
 //!
 //! `#![no_std]` + `alloc`, no unsafe.
 
@@ -18,7 +18,10 @@
 
 extern crate alloc;
 
+pub mod discipline;
 pub mod packet;
+
+pub use discipline::{Clock, Correction};
 
 #[cfg(test)]
 mod tests;
@@ -44,6 +47,13 @@ pub const STEP_THRESHOLD: u64 = 128_000_000;
 pub const RETRY_MIN: u64 = 8 * SEC;
 /// Lost or rejected replies in a row before moving to the next server.
 pub const FAILS_PER_SERVER: u32 = 2;
+/// In steady state a sample whose delay exceeds twice the floor (the
+/// lowest delay since the last burst) plus this is skipped (queueing on a
+/// loaded line skews the offset by up to half the extra delay)…
+pub const DELAY_SLACK: u64 = 5_000_000;
+/// … unless this many in a row were skipped: the path got slower, and the
+/// next one is taken with its delay as the new floor.
+pub const MAX_SKIPPED: u32 = 3;
 
 /// One datagram to send to `server` (UDP port [`packet::PORT`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +104,14 @@ pub struct Status<A> {
     pub received: u64,
     pub rejected: u64,
     pub lost: u64,
+    /// Steady samples skipped for their delay.
+    pub skipped: u64,
+    /// The counter's rate error (ppb), see [`discipline`].
+    pub freq_ppb: i64,
+    /// The last correction applied.
+    pub correction: Option<Correction>,
+    /// Steps of the clock (the first sync counts).
+    pub steps: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -128,6 +146,11 @@ pub struct Client<A> {
     received: u64,
     rejected: u64,
     lost: u64,
+    skipped: u64,
+    skipped_run: u32,
+    delay_floor: Option<u64>,
+    disc: discipline::Discipline,
+    correction: Option<Correction>,
 }
 
 impl<A: Copy + PartialEq> Client<A> {
@@ -150,6 +173,11 @@ impl<A: Copy + PartialEq> Client<A> {
             received: 0,
             rejected: 0,
             lost: 0,
+            skipped: 0,
+            skipped_run: 0,
+            delay_floor: None,
+            disc: discipline::Discipline::new(),
+            correction: None,
         }
     }
 
@@ -177,12 +205,27 @@ impl<A: Copy + PartialEq> Client<A> {
         &self.servers
     }
 
-    /// Forget the sync and start over with a burst (new config).
+    /// Forget the sync and start over with a burst (new config). The
+    /// clock and its frequency stay (no step for a small difference).
     pub fn restart(&mut self, now: u64) {
         let (servers, rng) = (core::mem::take(&mut self.servers), self.rng);
+        let mut disc = core::mem::take(&mut self.disc);
+        disc.forget_samples();
         *self = Self::new(rng);
         self.servers = servers;
+        self.disc = disc;
         self.next_at = now;
+    }
+
+    /// The disciplined clock, once synced.
+    pub fn clock(&self) -> Option<Clock> {
+        self.disc.clock()
+    }
+
+    fn apply(&mut self, s: Sample, from: A, now: u64) {
+        self.correction = Some(self.disc.add(&s, now));
+        self.synced = Some((s, from));
+        self.update = Some(s);
     }
 
     fn cookie(&mut self) -> u64 {
@@ -214,8 +257,8 @@ impl<A: Copy + PartialEq> Client<A> {
     fn finish_burst(&mut self, now: u64) {
         match self.best.take() {
             Some((s, a)) => {
-                self.synced = Some((s, a));
-                self.update = Some(s);
+                self.delay_floor = Some(s.delay);
+                self.apply(s, a, now);
                 self.phase = Phase::Steady;
                 self.interval = MIN_INTERVAL;
                 self.retry = RETRY_MIN;
@@ -292,10 +335,18 @@ impl<A: Copy + PartialEq> Client<A> {
                 }
             }
             Phase::Steady => {
-                let cur = self.synced.map_or(s.offset, |(c, _)| c.offset);
-                if s.offset.abs_diff(cur) <= STEP_THRESHOLD {
-                    self.synced = Some((s, from));
-                    self.update = Some(s);
+                // Against the fit's prediction: with a rate error the
+                // offsets drift, and that is no jump.
+                let expect = self.disc.predict(s.at).or(self.synced.map(|(c, _)| c.offset)).unwrap_or(s.offset);
+                let slow = self.delay_floor.is_some_and(|m| s.delay > 2 * m + DELAY_SLACK);
+                if slow && s.offset.abs_diff(expect) <= STEP_THRESHOLD && self.skipped_run < MAX_SKIPPED {
+                    self.skipped += 1;
+                    self.skipped_run += 1;
+                } else if s.offset.abs_diff(expect) <= STEP_THRESHOLD {
+                    let floor = if slow { s.delay } else { self.delay_floor.map_or(s.delay, |m| m.min(s.delay)) };
+                    self.delay_floor = Some(floor);
+                    self.skipped_run = 0;
+                    self.apply(s, from, now);
                     self.interval = (self.interval * 2).min(MAX_INTERVAL);
                 } else {
                     // A jump: measure again carefully before believing it.
@@ -331,6 +382,10 @@ impl<A: Copy + PartialEq> Client<A> {
             received: self.received,
             rejected: self.rejected,
             lost: self.lost,
+            skipped: self.skipped,
+            freq_ppb: self.disc.freq_ppb(),
+            correction: self.correction,
+            steps: self.disc.steps(),
         }
     }
 }

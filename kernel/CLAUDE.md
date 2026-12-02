@@ -102,7 +102,7 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   via `drivers/ccp.rs` (registers at BAR2 + 0x20000), virtio-rng (`drivers/virtio_rng.rs`), and
   RDSEED / RDRAND (`arch::cpu::hw_random`, never on AMD family 15h/16h; aarch64: none yet).
   The selftest task's entropy check (with virtio-rng) proves fills arrive at use time unwaited.
-- `src/wallclock.rs`: UTC from SNTP; the RTC is read at boot as a hint only; `RtcSync` (driven by
+- `src/wallclock.rs`: UTC from SNTP (a `proto_sntp::Clock`: rate-corrected, slewed); the RTC is read at boot as a hint only; `RtcSync` (driven by
   `net::ntp`) measures its phase by timed reads and rewrites it at a half second when > 100 ms off
   (`arch::rtc::write` releases the divider last: next second 500 ms later).
 - `src/console.rs`: `println!`, `fatal_println!` (also drawn by `drivers::screen`). The CLI's input
