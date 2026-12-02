@@ -414,9 +414,10 @@
     </form>
     <form class="card cfg" autocomplete="off" id="redirsform"><h3>Redirects</h3>
       <div class="tw"><table id="redirs"></table></div>
+      <datalist id="redirto"><option value="router">the router's own time server (NTP, UDP 123)</option></datalist>
       <div class="row"><button type="button" id="addredir" class="plain">Add redirect</button>
         <span class="hint">New connections from the networks of a zone to these ports of an outside server (or of the router, for ports it does not serve) go to a device inside instead, for devices with hard-coded servers (NTP, DNS). They still think they talk to the server they chose. No extra rule needed. Applied at once.</span></div>
-      <p class="hint">The target's own connections, and connections addressed to it or to other devices inside, are left alone. Clients on the target's network reach it through the router's address there. Target: <code>address</code> (same ports) or <code>address:port</code>, or <code>router</code> for NTP (UDP 123): the router's own time server answers, as the server asked (needs "Serve NTP" under System). Redirects are IPv4 only: a dual-stack device can reach the server over IPv6 instead (a reject rule for that port with destination <code>::/0</code>, IPv6 only, closes that path).</p>
+      <p class="hint">The target's own connections, and connections addressed to it or to other devices inside, are left alone. Clients on the target's network reach it through the router's address there. To: <code>router</code> for NTP (UDP 123): the router's own time server answers, as the server asked (needs "Serve NTP" under System); or a device, <code>address</code> (same ports) or <code>address:port</code>. Redirects are IPv4 only: a dual-stack device can reach the server over IPv6 instead (a reject rule for that port with destination <code>::/0</code>, IPv6 only, closes that path).</p>
     </form>
     <form class="card cfg" autocomplete="off" id="mdnsform"><h3>mDNS across networks</h3>
       <div class="tw"><table id="mdns"></table></div>
@@ -1891,12 +1892,17 @@ function renderRedirs(list) {
     tr.append(el("td", {}, [el("input", { type: "checkbox", checked: r.enabled !== false, dataset: { key: "enabled" } })]),
       inp("name", r.name, "ntp", 12), sel("from", ["any", ...zoneNames()], r.from ?? "any"),
       sel("proto", ["udp", "tcp", "tcp+udp"], r.proto ?? "udp"), inp("dst_port", r.dst_port, "123", 9),
-      inp("to", r.to, "192.168.1.200", 18), el("td", { className: "num", dataset: { rhits: r.name ?? "" } }),
+      redirTo(inp("to", r.to, "router or 192.168.1.200", 18)), el("td", { className: "num", dataset: { rhits: r.name ?? "" } }),
       el("td", {}, [el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => { tr.remove(); updatePending(); } })]));
     t.append(tr);
   });
   redirPaths();
   renderRuleHits();
+}
+// "To": suggests router (the router's NTP server), else an address.
+function redirTo(td) {
+  td.firstChild.setAttribute("list", "redirto");
+  return td;
 }
 function redirPaths() {
   for (const tr of [...$("redirs").rows].slice(1)) {
@@ -1920,7 +1926,7 @@ function readRedirs() {
 }
 $("addredir").onclick = () => {
   const rs = readRedirs();
-  rs.push({ name: rs.length ? "" : "ntp", from: "any", dst_port: "123", to: "" });
+  rs.push({ name: rs.length ? "" : "ntp", from: "any", dst_port: "123", to: rs.length ? "" : "router" });
   renderRedirs(rs);
   [...$("redirs").rows].at(-1).querySelector('[data-key="to"]').focus();
   updatePending();
