@@ -1942,6 +1942,8 @@ const MDNS_PRESETS = [
   ["Printers", ["_ipp._tcp", "_ipps._tcp", "_pdl-datastream._tcp", "_printer._tcp"]],
   ["Scanners", ["_uscan._tcp", "_uscans._tcp"]],
   ["HomeKit", ["_hap._tcp"]],
+  // _http._tcp: devices without the native API announce only their web server.
+  ["ESPHome", ["_esphomelib._tcp", "_http._tcp"]],
   ["Spotify Connect", ["_spotify-connect._tcp"]],
   ["File shares", ["_smb._tcp", "_afpovertcp._tcp"]],
 ];

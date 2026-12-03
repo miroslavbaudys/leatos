@@ -182,8 +182,8 @@ services = ["_airplay._tcp", "_raop._tcp", "_googlecast._tcp", "_ipp._tcp"]
 - Web page (Firewall, "mDNS across networks"): a row per entry (on, name,
   "Services on" = `from`, "Discoverable on" = `to` as checkboxes of the
   networks, service types with presets: AirPlay, Chromecast, printers,
-  scanners, HomeKit, Spotify Connect, file shares), the counters per
-  network from `/api/status`. Before saving it warns about a zone that
+  scanners, HomeKit, ESPHome, Spotify Connect, file shares), the counters
+  per network from `/api/status`. Before saving it warns about a zone that
   does not allow `mdns` (the router would refuse) and about clients that
   could not open connections to the devices found (no `forward_to`, no
   accept rule); network renames update the menus.
