@@ -480,9 +480,10 @@ direction moved under 1 Mbit/s.
 - `scripts/install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`, `=scsi`; x86_64, TCG): the
   installer ISO as a CD, prompt answered on the console: fresh install (gaps zero, past the
   image untouched, GPT backup zero, the disk boots with its config), config kept,
-  `install_target=` +
-  `install_keep=0`, the ISO as a disk offers no disk. Negative controls: an unlisted address,
-  an unconfirmed trial, a flipped module byte: nothing written, target hash unchanged
+  `install_target=` + `install_keep=0`, an ISO built with `--carry` puts the old disk's config
+  and leases on a blank one (control: the fresh install has no leases), the ISO as a disk
+  offers no disk. Negative controls: an unlisted address, an unconfirmed trial, a flipped
+  module byte: nothing written, target hash unchanged
   (docs/install.md §4).
   `LEATOS_BOOT=uefi`: every case under OVMF (ISO built with `--uefi`; the installer and the
   installed disk must come up through `leatos-efi`; `stick` boots the ISO through its EFI

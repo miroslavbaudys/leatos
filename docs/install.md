@@ -1,8 +1,8 @@
 # Installer: leatos installs itself from a USB stick or ISO (plan)
 
-Status (2026-11-28): steps 1–4 done in QEMU (module, heap carve-out, image format; install mode,
-the installer ISO, `scripts/install-test.sh`; the AHCI driver; the store ID); the hardware checks
-(step 5) are left. Roadmap M16.
+Status (2026-12-03): done. Steps 1–4 in QEMU (module, heap carve-out, image format; install
+mode, the installer ISO, `scripts/install-test.sh`; the AHCI driver; the store ID); step 5 on
+the apu4: moved from its SD card to an mSATA with config and leases (§3.6, below). Roadmap M16.
 
 Today leatos is installed by flashing `target/apu4/leatos-apu4.img` (`scripts/apu-image.sh`) to
 an SD card on the Mac; a Proxmox VM gets the same image with `qm importdisk`
@@ -139,7 +139,8 @@ The raw image is 80 MiB of mostly zeros; the module is a list of extents instead
   of the two the user wants is not the installer's to guess; confirm or revert it, or
   `install_keep=0`. Leases, trials and stored kernels are not kept: the new boot partition
   kernel is the installed version. `install_keep=0` installs with the image's config (or
-  defaults).
+  defaults). A blank target keeps nothing: moving a router to a new disk carries its records
+  in the ISO instead (§3.6).
 - **Exception to "the kernel never formats"** (docs/config-and-storage.md, Safety): only with
   `install` on the command line, a module whose hash checks, and the confirmation. That
   section names this exception.
@@ -180,6 +181,26 @@ Done in QEMU (2026-11-28), with two changes to the plan:
   `install-test.sh` "twice" (refused, both disks unchanged) and the installed disk boots
   choosing its store by `store_id=`.
 
+### 3.6 Moving a router to another disk (SD card → mSATA)
+
+The installer reads only the target. To move the apu4 from its SD card to a blank mSATA with
+its config (secrets included, which `GET /api/config` leaves out) and DHCP leases, the ISO's
+image carries them (2026-12-03):
+
+1. Power the apu4 off, take the SD card out: `scripts/apu-reflash.sh backup diskN` (also the
+   rollback: the card itself is not changed).
+2. `scripts/apu-image.sh --mgmt-pass --iso --carry target/apu4/card-<time>.img`: the image's
+   store gets the backup's current config (validated by this kernel's schema) and leases (raw,
+   with their version), as `apu-reflash.sh carry` does for a card. The ISO then holds secrets
+   (mode 600; wipe the stick afterwards).
+3. `dd` the ISO to a USB stick, boot the apu4 from it **without the SD card**, type the
+   mSATA's address (`00:11.0/0`); "config: none to keep" is right: the carried one is in the
+   image. Remove the stick; the apu4 boots the mSATA.
+
+Stored kernels are not carried (the installed kernel is the boot partition's). The SD card
+with its old store stays the rollback; with both in, SeaBIOS boot order decides, and each disk
+uses its own store (`store_id=`, §3.5). Test: `install-test.sh` case `carry`.
+
 ## 4. Tests (`scripts/install-test.sh`)
 
 QEMU q35 under TCG, SeaBIOS, the ISO as a CD (`QEMU_CDROM`, as Proxmox attaches it) and as a
@@ -194,6 +215,7 @@ buses pass:
 | keep | another config carried over; a planted leases record gone | – |
 | trial | – | unconfirmed config trial on the target → nothing written, hash unchanged |
 | unattended | `install_target=` + `install_keep=0`: no prompt, the image's config wins | (the keep case) |
+| carry | `--carry BACKUP` ISO, blank disk: BACKUP's config + leases (bytes, version) | fresh: no leases |
 | corrupt | – | one byte of the ISO's module flipped → SHA-256 mismatch, nothing written |
 | stick | the ISO boots as a disk; the installer offers no disk (never its own medium) | – |
 
@@ -217,7 +239,7 @@ SeaBIOS).
 | 2. Install mode on virtio-blk / SD, `--iso`, `install-test.sh` ✅ (QEMU, 2026-11-28) | ~1 wk | **Proxmox install from ISO** |
 | 3. AHCI driver + `QEMU_STORE_BUS=ahci` tests ✅ (QEMU, 2026-11-28) | 1–1.5 wk | mSATA / `sata0` as boot + store |
 | 4. Store ID + `store_id=` ✅ (QEMU, 2026-11-28) | 2–3 days | safe with two leatos disks |
-| 5. apu4: AHCI at 00:11, USB stick install to mSATA, boot order (⏳ 2026-11-28, below) | — | hardware check |
+| 5. apu4: AHCI at 00:11, USB stick install to mSATA, boot order ✅ (2026-12-03, below) | — | hardware check |
 
 Step 2 serves Proxmox (M13 step 7) without AHCI; steps 3 and 4 go together before the apu4
 gets an mSATA install.
@@ -238,5 +260,13 @@ slot links at 6 Gb/s but never sends its signature (TFD 0x80, SIG 0xffffffff) to
 ("No bootable device") or Linux (OpenWrt: `ata1: COMRESET failed ... reset failed, giving up`),
 also after reseating: a faulty SSD. An ADATA SU800 on port 1 works under Linux. The driver now
 logs each recovery step with the port's registers (`ahci port N ...: TFD .. SSTS .. SERR ..`).
+
+On the apu4 (2026-12-03), with a new mSATA (`G5RM3G032-M`, 30533 MiB) and the §3.6 procedure:
+the installer listed it as `00:11.0/0 ... no MBR` (SD slot empty: `NoCard`), wrote and verified
+80 MiB, and reset. With the stick still in, SeaBIOS then booted the mSATA ("Booting from Hard
+Disk", the installed Limine menu), not the stick; on 2026-11-28 the stick came first because the
+faulty SSD was not bootable. Remove the stick anyway. The installed disk: store found by
+`store_id=`, the SD card's config, 42 of 42 leases and the WireGuard key carried, PPPoE, the
+IPv6 /60 and DoT up within a minute of plugging in.
 - Install over the network instead (upload the image to a running leatos and pick the target
   disk) reuses §3.3 / §3.4 without a stick: later, if wanted.

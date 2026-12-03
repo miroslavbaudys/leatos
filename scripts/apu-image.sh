@@ -23,6 +23,11 @@
 #                                              # via its WAN). Prefer [mgmt] on_wan in --config
 #   scripts/apu-image.sh --config FILE         # seed the store with FILE (config.toml, validated):
 #                                              # the router boots with it, no boot arguments needed
+#   scripts/apu-image.sh --carry BACKUP        # the store gets BACKUP's config and DHCP leases (an
+#                                              # old card read by `apu-reflash.sh backup`; --config
+#                                              # FILE overrides its config). With --iso: move a
+#                                              # router to another disk (SD card -> mSATA) and keep
+#                                              # them. The output then holds secrets (mode 600)
 #   scripts/apu-image.sh --features smoke-test --out FILE   # used by smoke-test.sh
 #   scripts/apu-image.sh --uefi                # also bootable by UEFI firmware: leatos-efi as
 #                                              # \EFI\BOOT\BOOTX64.EFI next to Limine, the kernel
@@ -60,6 +65,7 @@ OUT=target/apu4/leatos-apu4.img
 MGMT_WAN=0
 MGMT_PASS=0
 CONFIG=
+CARRY=
 ISO=0
 INSTALL_ARGS=
 OUT_SET=0
@@ -79,7 +85,8 @@ while [[ $# -gt 0 ]]; do
     --mgmt-wan) MGMT_WAN=1 MGMT_PASS=1 ;;
     --mgmt-pass) MGMT_PASS=1 ;;
     --config) CONFIG="$2"; shift ;;
-    -h | --help) sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --carry) CARRY="$2"; shift ;;
+    -h | --help) sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -97,6 +104,7 @@ if [[ "$MGMT_PASS" == 1 ]]; then
 fi
 [[ "$MGMT_WAN" == 1 ]] && CMDLINE="mgmt=wan $CMDLINE"
 [[ -z "$CONFIG" || -f "$CONFIG" ]] || { echo "--config: no such file: $CONFIG" >&2; exit 2; }
+[[ -z "$CARRY" || -f "$CARRY" ]] || { echo "--carry: no such file: $CARRY" >&2; exit 2; }
 
 [[ "$ISO" == 1 && "$OUT_SET" == 0 ]] && OUT=target/apu4/leatos-install.iso
 case "$ARCH" in
@@ -196,7 +204,37 @@ if [[ "$UEFI" == 1 ]]; then
 fi
 # Validated by leatstore (the same checks as the kernel's): a config the
 # router would reject never reaches the card.
-[[ -n "$CONFIG" ]] && target/release/leatstore put "$IMG" config "$CONFIG" >/dev/null
+STORE_DESC="${CONFIG:+ with $CONFIG}"
+if [[ -n "$CARRY" ]]; then
+  # The backup's current records (the newest of its two slots), as
+  # apu-reflash.sh carry takes them: config validated, leases as they are.
+  carry_get() {
+    target/release/leatstore get "$CARRY" "$1" >"$2" 2>"$WORK/meta" || { cat "$WORK/meta" >&2; return 1; }
+    case "$(cat "$WORK/meta")" in
+      *"flags "[13579]*) echo "warning: $CARRY: the $1 record is an unconfirmed trial" >&2 ;;
+    esac
+    sed -n 's/.*version \([0-9]*\).*/\1/p' "$WORK/meta"
+  }
+  (umask 077; : >"$WORK/carry.toml"; : >"$WORK/carry.leases")
+  carry_get config "$WORK/carry.toml" >/dev/null || { echo "$CARRY: no config record" >&2; exit 1; }
+  if [[ -z "$CONFIG" ]]; then
+    CONFIG="$WORK/carry.toml"
+    STORE_DESC=" with the config"
+  else
+    STORE_DESC=" with $CONFIG"
+  fi
+  if v="$(carry_get leases "$WORK/carry.leases")"; then
+    target/release/leatstore put "$IMG" leases "$WORK/carry.leases" --raw --version "$v" >/dev/null
+    STORE_DESC="$STORE_DESC + the leases"
+  else
+    echo "warning: $CARRY: no leases record: the new disk starts without leases" >&2
+  fi
+  STORE_DESC="$STORE_DESC of $CARRY"
+fi
+if [[ -n "$CONFIG" ]]; then
+  target/release/leatstore put "$IMG" config "$CONFIG" >/dev/null \
+    || { echo "$CONFIG: refused by this kernel's config schema" >&2; exit 1; }
+fi
 if [[ "$ARCH" == x86_64 ]]; then
   out="$(limine bios-install "$IMG" 2>&1)" || { echo "$out" >&2; exit 1; }
 fi
@@ -244,9 +282,11 @@ EOF
     ${efi_boot[@]+"${efi_boot[@]}"} \
     --protective-msdos-label -partition_offset 16 "$ROOT" -o "$WORK/install.iso" >&2 || { echo "xorriso failed" >&2; exit 1; }
   out="$(limine bios-install "$WORK/install.iso" 2>&1)" || { echo "$out" >&2; exit 1; }
+  [[ -n "$CARRY" ]] && chmod 600 "$WORK/install.iso"
   mv "$WORK/install.iso" "$OUT"
-  echo "installer: $OUT ($(($(wc -c <"$OUT") >> 20)) MiB; installs a $IMG_MIB MiB image, store $STORE_ID${CONFIG:+ with $CONFIG}, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}${INSTALL_ARGS:+; installer args \"$INSTALL_ARGS\"}$([[ "$UEFI" == 1 ]] && printf '; BIOS + UEFI'))"
+  echo "installer: $OUT ($(($(wc -c <"$OUT") >> 20)) MiB; installs a $IMG_MIB MiB image, store $STORE_ID$STORE_DESC, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}${INSTALL_ARGS:+; installer args \"$INSTALL_ARGS\"}$([[ "$UEFI" == 1 ]] && printf '; BIOS + UEFI'))"
   exit 0
 fi
+[[ -n "$CARRY" ]] && chmod 600 "$IMG"
 mv "$IMG" "$OUT"
-echo "image: $OUT ($IMG_MIB MiB: boot + 16 MiB store $STORE_ID${CONFIG:+ with $CONFIG}, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}$([[ "$UEFI" == 1 ]] && { [[ "$ARCH" == x86_64 ]] && printf '; BIOS + UEFI' || printf '; UEFI, aarch64'; }))"
+echo "image: $OUT ($IMG_MIB MiB: boot + 16 MiB store $STORE_ID$STORE_DESC, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}$([[ "$UEFI" == 1 ]] && { [[ "$ARCH" == x86_64 ]] && printf '; BIOS + UEFI' || printf '; UEFI, aarch64'; }))"

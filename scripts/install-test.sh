@@ -26,6 +26,9 @@
 #   trial       the target's config is an unconfirmed trial: nothing written
 #   unattended  install_target= + install_keep=0: no prompt, the image's
 #               config wins over the target's
+#   carry       an ISO built with --carry BACKUP (a disk moving to another
+#               one, SD card -> mSATA) onto a blank disk: BACKUP's config
+#               and leases installed (control: the fresh case has no leases)
 #   corrupt     one byte of the ISO's install image flipped: nothing written
 #   stick       the ISO booted as a disk (a USB stick dd'ed from it; on q35
 #               that disk is on the built-in AHCI controller, so leatos sees
@@ -124,6 +127,7 @@ if has "install: done"; then pass "installer done"; else fail "installer done"; 
 if has "config: none to keep"; then pass "blank target: no config to keep"; else fail "blank target: no config to keep"; fi
 stop_qemu
 check "image's config stored" "10.31.0.1/24" "$(cfg_ip)"
+check "no leases record (control for carry)" "0" "$("$LEATSTORE" show "$TGT" | grep -c '^  leases .*seq')"
 sector_bytes() { dd if="$TGT" bs=512 skip="$1" count="$2" 2>/dev/null | od -An -tx1 -v | tr -s ' \n' '\n\n' | sort -u | tr -d '\n'; }
 check "a gap in the image is zero (store slot area)" "00" "$(sector_bytes $(((64 << 11) + 2048 + 600)) 8)"
 check "sectors past the image untouched" "ff" "$(sector_bytes "$IMG_SECTORS" 8)"
@@ -197,6 +201,23 @@ if has "install: target $DF (install_target=)"; then pass "no prompt"; else fail
 if has "not kept (install_keep=0)"; then pass "config not kept"; else fail "config not kept"; fi
 if has "install: done"; then pass "installer done"; else fail "installer done"; fi
 check "the image's config wins" "10.31.0.1/24" "$(cfg_ip)"
+
+echo "== carry"
+# The old disk: another config and a leases record (raw, as the kernel
+# wrote it), each in a newer slot than the first.
+cp "$TGT" "$WORK/backup.img"
+"$LEATSTORE" put "$WORK/backup.img" config "$WORK/b.toml" >/dev/null
+head -c 900 /dev/urandom >"$WORK/leases"
+"$LEATSTORE" put "$WORK/backup.img" leases "$WORK/leases" --raw --version 2 >/dev/null
+scripts/apu-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --carry "$WORK/backup.img" \
+  --out "$WORK/carry.iso" 2>/dev/null
+dd if=/dev/zero of="$TGT" bs=1048576 count=128 2>/dev/null
+run "$WORK/carry.iso" "$DF"
+if has "config: none to keep" && has "install: done"; then pass "blank target installed"; else fail "blank target installed"; fi
+check "the backup's config installed" "10.32.0.1/24" "$(cfg_ip)"
+"$LEATSTORE" get "$TGT" leases >"$WORK/leases.got" 2>"$WORK/leases.meta" || true
+check "the backup's leases installed" "$(sum "$WORK/leases")" "$(sum "$WORK/leases.got")"
+if grep -q 'version 2' "$WORK/leases.meta"; then pass "  ... with their version"; else fail "  ... with their version ($(cat "$WORK/leases.meta"))"; fi
 
 echo "== corrupt (negative control)"
 cp "$WORK/install.iso" "$WORK/corrupt.iso"

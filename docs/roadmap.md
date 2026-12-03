@@ -31,7 +31,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M13 | KVM / Proxmox VE guest | ⏳ steps 1–10; real host + ISP checked 2026-12-02/03 | proxmox.md |
 | M14 | Router-local stack: smoltcp for TCP only | ✅ 2026-12-02 ³ | local-stack.md |
 | M15 | Own router-local TCP, smoltcp removed | ✅ 2026-12-02 ³ | own-tcp.md |
-| M16 | Installer ISO / USB, AHCI | ⏳ steps 1–4 in QEMU; apu4 left | install.md |
+| M16 | Installer ISO / USB, AHCI | ✅ 2026-12-03 (apu4 on mSATA) | install.md |
 | M17 | Ports from what is detected (cap 4) | ✅ 2026-11-28 (QEMU) | dynamic-ports.md |
 | M18 | UEFI boot, position-independent kernel | ⏳ steps 1–6 in QEMU | uefi-and-pie.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
@@ -63,9 +63,6 @@ first said INVALID, as it waited for the cache to fill; it now subtracts the cac
   line at 100/20 and 900/900 Mbit/s and the real ISP behind the apu4, A+ shaped, negative
   controls fail. Step 10: virtio-net under KVM from ~0.2 to ~2.3 Gbit/s.
 
-**M16 installer**: step 5, install the apu4 to mSATA from a USB stick and set the boot order.
-**Blocked on:** a new mSATA SSD (the Transcend one is faulty, also under Linux).
-
 **M18 UEFI + PIE**: step 7, a first aarch64 board. **Deferred:** no board chosen (2026-11-30).
 
 **M9 hardening**, open: `ct_bench` and the PBKDF2 cost on the apu4; CAKE autorate (Later).
@@ -76,7 +73,8 @@ Every kernel since M18 step 1 (2026-11-30) is a position-independent `ET_DYN`. T
 is the kernel on its boot partition, which refuses `ET_DYN`: a `--persist` trial is rejected and
 rolled back (safe, but the new kernel never stays; docs/uefi-and-pie.md §6). Decided
 (2026-11-30): the apu4 gets it by reflashing (`apu-image.sh --config`, the store is lost) or the
-mSATA install (M16 step 5).
+mSATA install (M16 step 5). Done 2026-12-03: the apu4 runs from its mSATA, whose boot partition
+kernel (85d7344) is position independent, so `apu-upload.sh --persist` works again.
 
 ## Later (not scheduled)
 
