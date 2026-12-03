@@ -1,7 +1,8 @@
 //! Clock = TSC; deadlines = local APIC timer in one-shot mode.
 //!
 //! The TSC frequency comes from CPUID when the CPU or hypervisor states it
-//! (the hypervisor's timing leaf 0x4000_0010, then leaf 0x15), else from
+//! (the hypervisor's timing leaf 0x4000_0010, then leaf 0x15, then KVM's
+//! paravirtual clock, see [`kvmclock_hz`]), else from
 //! the 8254 PIT (channel 2, 10 ms windows, each bracketed; the tightest
 //! of 5, see [`pit_window`]), which is measured anyway as
 //! a cross-check shown on the boot line (before the command line is known:
@@ -12,8 +13,9 @@
 
 use super::irqchip::{TIMER_CURRENT, TIMER_INITIAL, with_lapic};
 use super::port::{inb, outb};
+use core::arch::asm;
 use core::arch::x86_64::_rdtsc;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use spin::Once;
 
 /// The TSC frequency, where it came from, and the PIT's measurement.
@@ -99,9 +101,108 @@ fn cpuid_hz() -> Option<(u64, &'static str)> {
     None
 }
 
+/// KVM's per-vCPU time information (`pvclock_vcpu_time_info`, 32 bytes),
+/// which KVM writes into guest memory at the address given to
+/// `MSR_KVM_SYSTEM_TIME_NEW`. Atomics, as the hypervisor writes it behind
+/// the compiler's back (like a device doing DMA); only `version`, the
+/// multiplier and the shift are read.
+#[repr(C, align(64))]
+struct PvClock {
+    /// Odd while KVM updates the record.
+    version: AtomicU32,
+    _pad0: AtomicU32,
+    _tsc_timestamp: AtomicU64,
+    _system_time: AtomicU64,
+    /// ns = ((tsc delta) shifted by `tsc_shift`) × mul / 2^32.
+    tsc_to_system_mul: AtomicU32,
+    /// Byte 0: `tsc_shift` (i8); byte 1: flags; 2 bytes padding.
+    shift_flags: AtomicU32,
+}
+
+static PVCLOCK: PvClock = PvClock {
+    version: AtomicU32::new(0),
+    _pad0: AtomicU32::new(0),
+    _tsc_timestamp: AtomicU64::new(0),
+    _system_time: AtomicU64::new(0),
+    tsc_to_system_mul: AtomicU32::new(0),
+    shift_flags: AtomicU32::new(0),
+};
+
+const MSR_KVM_SYSTEM_TIME_NEW: u32 = 0x4b56_4d01;
+
+/// Point KVM's clock record at [`PVCLOCK`] (`on`) or stop KVM from writing
+/// it. Taking nothing but this static keeps the hypervisor's writes inside
+/// memory that exists for them.
+fn kvmclock_msr(on: bool) {
+    // RAM is identity-mapped (VA == PA, `mm::dma`), so the static's address
+    // is its guest-physical address. Bit 0 enables.
+    let value = if on { (&raw const PVCLOCK) as u64 | 1 } else { 0 };
+    // SAFETY: the caller checked KVM_FEATURE_CLOCKSOURCE2, so the MSR
+    // exists; its only effect is that KVM writes 32 bytes to `PVCLOCK`
+    // (a static of atomics, 64-byte aligned so it never crosses a page),
+    // or stops doing so.
+    unsafe {
+        asm!("wrmsr", in("ecx") MSR_KVM_SYSTEM_TIME_NEW, in("eax") value as u32,
+             in("edx") (value >> 32) as u32, options(nostack, preserves_flags))
+    };
+}
+
+/// The TSC frequency as KVM's paravirtual clock (kvmclock) states it:
+/// KVM derives `tsc_to_system_mul` from the vCPU's TSC rate in kHz, the
+/// same number QEMU puts in CPUID 0x4000_0010, but kvmclock is offered
+/// without invariant TSC (Proxmox's default CPU), so the PIT is not needed
+/// there. Read once on the boot core and switched off at once: left on,
+/// KVM would keep writing the record into memory that belongs to whatever
+/// kernel a kexec upgrade starts next (Linux disables it for that reason).
+fn kvmclock_hz() -> Option<u64> {
+    use super::cpu::{cpuid, kvm};
+    const CLOCKSOURCE2: u32 = 1 << 3; // KVM_FEATURE_CLOCKSOURCE2
+    if !kvm() {
+        return None;
+    }
+    // The KVM leaves sit at 0x4000_0000, or at 0x4000_0100 when Hyper-V's
+    // are presented first.
+    let base = [0x4000_0000, 0x4000_0100].into_iter().find(|&b| {
+        let r = cpuid(b);
+        (r.ebx, r.ecx, r.edx) == (0x4b4d_564b, 0x564b_4d56, 0x0000_004d)
+    })?;
+    if cpuid(base + 1).eax & CLOCKSOURCE2 == 0 {
+        return None;
+    }
+    kvmclock_msr(true);
+    // KVM fills the record before the vCPU resumes after the MSR write;
+    // wait boundedly for an even, non-zero version anyway, then read it
+    // consistently (same even version before and after).
+    let mut read = None;
+    for _ in 0..1_000_000 {
+        let v = PVCLOCK.version.load(Ordering::Acquire);
+        if v != 0 && v & 1 == 0 {
+            let mul = PVCLOCK.tsc_to_system_mul.load(Ordering::Acquire);
+            let shift = PVCLOCK.shift_flags.load(Ordering::Acquire) as u8 as i8;
+            if PVCLOCK.version.load(Ordering::Acquire) == v {
+                read = Some((mul, shift));
+                break;
+            }
+        }
+        core::hint::spin_loop();
+    }
+    kvmclock_msr(false);
+    let (mul, shift) = read?;
+    if mul == 0 || !(-31..=31).contains(&shift) {
+        return None;
+    }
+    // Linux's `pvclock_tsc_khz`: Hz = 10^9 × 2^32 / mul, shifted back.
+    let hz = (1_000_000_000u64 << 32) / u64::from(mul);
+    let hz = if shift < 0 { hz << -shift } else { hz >> shift };
+    // KVM's source is kHz; the multiplier's rounding is below 1 Hz.
+    let hz = (hz + 500) / 1000 * 1000;
+    plausible(hz).then_some(hz)
+}
+
 fn calibrate() -> (u64, &'static str, u64) {
     let pit = pit_hz();
-    match cpuid_hz() {
+    let stated = cpuid_hz().or_else(|| kvmclock_hz().map(|hz| (hz, "kvmclock")));
+    match stated {
         Some((hz, source)) => (hz, source, pit),
         None => (pit, "PIT", pit),
     }

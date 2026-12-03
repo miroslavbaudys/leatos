@@ -14,8 +14,9 @@ Boot arguments: docs/boot-arguments.md.
   - `x86_64/`: boot.S = PVH + Multiboot2 entry → long mode, AP trampoline; isr.S; exceptions =
     IDT/TSS/IST; irqchip = local APIC + MSI-X (+ IOAPIC entries for ISA IRQs from the MADT only:
     COM1's IRQ 4, the keyboard's IRQ 1);
-    timer = TSC (frequency from CPUID 0x40000010 / 0x15 when stated, else the PIT, which the boot
-    line shows beside it) + LAPIC one-shot; power = ACPI S5 + the power button (fixed event: FADT
+    timer = TSC (frequency from CPUID 0x40000010 / 0x15 when stated, else kvmclock (read
+    once, then switched off: kexec), else the PIT, which the boot line shows beside it) + LAPIC
+    one-shot; power = ACPI S5 + the power button (fixed event: FADT
     PM1 event block, `PWRBTN_EN` set, `PWRBTN_STS` polled by `svc`, no SCI, `SMI_CMD` never
     written; `power_button=0`); console = 16550; port I/O; rtc = CMOS clock (time
     registers only); smp = INIT-SIPI-SIPI; kexec (+ kexec.S); watchdog = AMD FCH; kbd = PS/2 on

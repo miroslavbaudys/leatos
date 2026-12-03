@@ -25,8 +25,8 @@
 #   --cores N             [3]: download, upload, services on their own core
 #   --memory MIB          [1024]
 #   --affinity LIST       pin the vCPUs to host cores (e.g. 1-3; docs/proxmox.md §2)
-#   --invtsc              invariant TSC: the exact TSC frequency from CPUID (via `args`;
-#                         blocks live migration)
+#   --invtsc              invariant TSC (via `args`; blocks live migration); the exact
+#                         TSC frequency comes from kvmclock without it
 #   --screen              also a VGA screen (noVNC shows the console, its keyboard types
 #                         into the CLI); the serial console stays
 set -euo pipefail
