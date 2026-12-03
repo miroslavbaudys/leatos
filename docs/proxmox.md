@@ -32,7 +32,7 @@ Gaps found (2026-11-24, by reading the code):
 | Disk: virtio-blk and SATA (AHCI, since 2026-11-28) | `kernel/src/drivers/mod.rs` `Disk` | default bus VirtIO SCSI boots (SeaBIOS) but the store is not found |
 | Entropy: CCP TRNG or timing only (fixed: step 1) | `kernel/src/entropy.rs` | VM pool was timing only (DNS ports, DoT, mgmt secrets); now virtio-rng (`rng0`) and RDSEED / RDRAND |
 | Spin window 4 ms on any hypervisor (fixed: step 2) | `kernel/src/config.rs` `idle_spin_window` | tuned for HVF; under KVM it cost 9 % of a host core idle for no gain (§1.2); now 0 under KVM |
-| TSC calibrated against the PIT (10 ms) (fixed where CPUID states it: step 2) | `kernel/src/arch/x86_64/timer.rs` | a descheduled vCPU skews it, and with it the shaper rates (min of 3 runs mitigates); Proxmox's default CPU states no frequency: PIT, +0.01–0.05 % (§1.2) |
+| TSC calibrated against the PIT (10 ms) (fixed where CPUID states it: step 2) | `kernel/src/arch/x86_64/timer.rs` | a descheduled vCPU skews it, and with it the shaper rates (since 2026-12-03 each window is bracketed at both edges, the tightest of 5 is used); Proxmox's default CPU states no frequency: PIT, +0.014–0.017 % (§1.2) |
 | Raw TSC on every core, never checked for agreement (fixed: step 2) | `kernel/src/arch/x86_64/timer.rs` (`ticks`) | on a KVM host whose vCPUs' TSCs differ (seen on a cloud VPS, 2026-11-30) cores disagree on the time: cross-core deadlines, the watchdog's 5 s check |
 | ACPI power button ignored (fixed: step 3) | `kernel/src/arch/x86_64/power.rs` | "Shutdown" timed out, Proxmox killed the VM (no PPPoE PADT); now a clean shutdown |
 | Ports named in PCI order, at most 4 | docs/config-v2.md (`ports`), docs/dynamic-ports.md | without `[port.<name>] mac` pins (step 6, done) adding a NIC can swap WAN and LAN, and a 5th passthrough NIC (`hostpci4`, scanned first) becomes `wan0`; a 5th NIC is logged unused |
@@ -124,6 +124,10 @@ bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
   CPUID leaf, so the PIT measures it: 806.58–806.81 MHz over 4 boots against the host's 806.400
   (+0.02–0.05 %). With `args: -cpu host,+invtsc,…` the guest reads 806400000 Hz from CPUID
   0x40000010 (PIT beside it +0.04 %). The host's own Linux reads 806.400 MHz (`tsc_known_freq`).
+  2026-12-03: the PIT windows are now bracketed at both edges (the old "shortest of 3" picked
+  windows whose start was read late; under TCG with 4 cores that made the clock run up to
+  0.17 % fast and failed the lab's NTP-server check): PIT 806.51–806.54 MHz over 3 boots
+  (+0.014–0.017 %).
 
 ### 1.3 Throughput and bufferbloat on the host (2026-12-03)
 
@@ -349,8 +353,9 @@ watchdog: model=i6300esb,action=reset
    command line is known. QEMU states the leaf only with invariant TSC, which Proxmox's `cpu:`
    flags refuse; `args: -cpu host,+invtsc,+kvm_pv_eoi,+kvm_pv_unhalt` gives it (QEMU takes the
    last `-cpu`; invtsc blocks live migration). Without it the PIT stays, +0.01–0.05 % off on
-   the N100 (4 boots), varying per boot. Not done: kvmclock's frequency (pvclock
-   `tsc_to_system_mul`, MSR 0x4b564d01), which KVM offers without invtsc.
+   the N100 (4 boots), varying per boot; +0.014–0.017 % with bracketed PIT windows (§1.2).
+   Not done: kvmclock's frequency (pvclock `tsc_to_system_mul`, MSR 0x4b564d01), which KVM
+   offers without invtsc.
 3. ✅ in QEMU (2026-11-30) **Orderly shutdown on the ACPI power button** (small–medium). The
    fixed ACPI event (FADT PM1 event block, flag `PWR_BUTTON` clear), no AML: `PWRBTN_EN` set at
    `svc` start, `PWRBTN_STS` polled by `svc` at most every 250 ms (no SCI routed). Answered: QEMU

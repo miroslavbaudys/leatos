@@ -2,7 +2,8 @@
 //!
 //! The TSC frequency comes from CPUID when the CPU or hypervisor states it
 //! (the hypervisor's timing leaf 0x4000_0010, then leaf 0x15), else from
-//! the 8254 PIT (channel 2, 10 ms, best of 3), which is measured anyway as
+//! the 8254 PIT (channel 2, 10 ms windows, each bracketed; the tightest
+//! of 5, see [`pit_window`]), which is measured anyway as
 //! a cross-check shown on the boot line (before the command line is known:
 //! `timer::init_clock` runs first); the local APIC timer frequency is calibrated against the TSC. TSC-deadline
 //! mode is not used: the apu4's AMD GX-412TC doesn't have it, and one-shot
@@ -22,25 +23,47 @@ static LAPIC_HZ: AtomicU64 = AtomicU64::new(0);
 const PIT_HZ: u64 = 1_193_182;
 const PIT_COUNT: u64 = PIT_HZ / 100; // 10 ms
 
-/// Busy-wait 10 ms on PIT channel 2; returns elapsed TSC ticks.
-fn pit_10ms_in_tsc() -> u64 {
+/// PIT windows measured; the one known most tightly is used.
+const PIT_WINDOWS: usize = 5;
+
+/// Busy-wait 10 ms on PIT channel 2 and bracket it in TSC ticks: the
+/// window's length lies in `(min, max)`. Both edges are bracketed, the
+/// start by reads around the write that starts the count, the end by the
+/// read before the last poll that saw the output low and the read after
+/// the poll that saw it high. A vCPU held up at either edge (TCG, a busy
+/// host) widens the bracket instead of biasing the length: taking the
+/// shortest window, as before 2026-12-03, picked exactly the ones whose
+/// start was read late (the router's clock then ran up to 0.17 % fast,
+/// x86_64 TCG with 4 cores).
+fn pit_window() -> (u64, u64) {
     // Gate channel 2 on, speaker off; mode 0 (interrupt on terminal count).
     outb(0x61, (inb(0x61) & !0x02) | 0x01);
     outb(0x43, 0xb0);
     outb(0x42, PIT_COUNT as u8);
-    outb(0x42, (PIT_COUNT >> 8) as u8);
-    let t0 = ticks();
-    while inb(0x61) & 0x20 == 0 {
+    let start_lo = ticks_ordered();
+    outb(0x42, (PIT_COUNT >> 8) as u8); // the count starts here
+    let start_hi = ticks_ordered();
+    let mut low_at = start_hi;
+    loop {
+        let t = ticks_ordered();
+        if inb(0x61) & 0x20 != 0 {
+            let end_hi = ticks_ordered();
+            // Went high after the last poll that saw it low began (`low_at`).
+            return (low_at.saturating_sub(start_hi), end_hi - start_lo);
+        }
+        low_at = t;
         core::hint::spin_loop();
     }
-    ticks() - t0
 }
 
-/// The TSC frequency against the PIT: best of three 10 ms windows, to dodge
-/// a host preemption during one (a preempted window only reads longer).
+/// The TSC frequency against the PIT: the window with the narrowest
+/// bracket of [`PIT_WINDOWS`], at its midpoint.
 fn pit_hz() -> u64 {
-    let t = (0..3).map(|_| pit_10ms_in_tsc()).min().unwrap_or(1);
-    t * PIT_HZ / PIT_COUNT
+    let (lo, hi) = (0..PIT_WINDOWS)
+        .map(|_| pit_window())
+        .min_by_key(|&(lo, hi)| hi - lo)
+        .unwrap_or((1, 1));
+    (lo + hi) / 2 * PIT_HZ / PIT_COUNT
 }
 
 /// A stated TSC frequency is believed only within this range.

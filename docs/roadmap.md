@@ -54,7 +54,7 @@ first said INVALID, as it waited for the cache to fill; it now subtracts the cac
 **M13 Proxmox** (docs/proxmox.md §4):
 - Step 2, KVM timer defaults: done 2026-12-02: spin window 0 under KVM, a boot-time
   cross-core counter check (cores agree on the Proxmox host), TSC frequency from CPUID when
-  stated (Proxmox: only with `+invtsc`, else the PIT, ≤ 0.05 % off). Optional: kvmclock's
+  stated (Proxmox: only with `+invtsc`, else the PIT, ≤ 0.02 % off). Optional: kvmclock's
   frequency.
 - Step 7, VM image and setup guide: done 2026-12-02 (proxmox.md §3,
   `scripts/proxmox-create.sh`; followed on the real host).
