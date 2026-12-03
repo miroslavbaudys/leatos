@@ -1,8 +1,7 @@
 # Disk health (SMART) and NVMe storage (plan)
 
-Status (2026-12-03): step 1 done in QEMU (AHCI reads the raw health data at boot,
-`GET /api/disk/raw`); the rest planned. Roadmap M19 (disk health: ATA now, NVMe once M20 has a
-driver) and M20 (NVMe storage).
+Status (2026-12-03): ATA disk health done (steps 1–5; on the apu4 since 2026-12-03, 50906fe
+persisted). NVMe health waits for M20 (NVMe storage, planned). Roadmap M19 and M20.
 
 The apu4 runs from an mSATA SSD since 2026-12-03 (docs/install.md §3.6), and nothing in leatos
 tells us how that disk is doing: `drivers::ahci` sends IDENTIFY, READ / WRITE DMA (EXT) and
@@ -203,7 +202,8 @@ the rest show as ID + raw.
 4. Kernel: poller, snapshot, back-off, log lines; API, CLI, web page; lab check and controls.
    **Done in QEMU 2026-12-03** (§7).
 5. On the apu4: persisted, the values against what the disk's vendor tool or smartctl shows
-   (once, with the disk in another machine, or skipped).
+   (once, with the disk in another machine, or skipped). **Done 2026-12-03** against the raw
+   dump of step 2 (§7); smartctl skipped.
 6. M20: `crates/nvme`, the driver, `QEMU_STORE_BUS=nvme`, installer target.
 7. NVMe health: one conversion into `Health`; the QMP check and its control.
 
@@ -281,3 +281,12 @@ refused (else such a disk would read "passed"). `/api/status` `disk_health`, `GE
 on the System page (attributes on demand). The lab's control is the boot argument `smart_sig=0`
 instead of a `fault-smart` feature (as the other lab controls). store-test (aarch64 and x86_64,
 ahci and virtio), cli-test (ahci both, virtio), lease-, persist- and install-test (ahci) pass.
+
+**Step 5 (2026-12-03, apu4).** 50906fe persisted (`apu-upload.sh --persist`: slot A, seq 1,
+confirmed after 30 s). The card and `/api/status` show the mSATA as passed, 22 attributes, no
+temperature (limit 65 °C), 0 % used, 0 media and link errors, 18 unsafe shutdowns, 22 power
+cycles, 8 h; finding "write counters disagree (attribute 241)". **The write counters settled:**
+Device Statistics' sectors written rose by 5 618 176 bytes since the step 2 dump, the stored
+kernel (5 616 696 bytes) plus a few KiB, so it counts exactly; attribute 241 stayed at 59 (a
+coarse vendor unit). The standard counter is the one shown; the finding stays informational.
+A kexec reboot is no power cycle: 12 and 174 unchanged.

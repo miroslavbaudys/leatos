@@ -34,7 +34,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M16 | Installer ISO / USB, AHCI | ✅ 2026-12-03 (apu4 on mSATA) | install.md |
 | M17 | Ports from what is detected (cap 4) | ✅ 2026-11-28 (QEMU) | dynamic-ports.md |
 | M18 | UEFI boot, position-independent kernel | ⏳ steps 1–6 in QEMU | uefi-and-pie.md |
-| M19 | Disk health: SMART (ATA) now, NVMe health with M20 | planned 2026-12-03 | disk-health.md |
+| M19 | Disk health: SMART (ATA) now, NVMe health with M20 | ✅ ATA 2026-12-03 (QEMU + apu4); NVMe with M20 | disk-health.md |
 | M20 | NVMe storage: driver, store, installer target | planned 2026-12-03 | disk-health.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 
@@ -67,9 +67,9 @@ first said INVALID, as it waited for the cache to fill; it now subtracts the cac
 
 **M18 UEFI + PIE**: step 7, a first aarch64 board. **Deferred:** no board chosen (2026-11-30).
 
-**M19 disk health + M20 NVMe** (docs/disk-health.md §5): planned 2026-12-03. First the AHCI
-SMART commands and a raw dump from the apu4's mSATA; one health model (`crates/disk-health`)
-for ATA and NVMe; NVMe storage because newer boxes have only M.2 NVMe.
+**M19 disk health + M20 NVMe** (docs/disk-health.md): ATA health done 2026-12-03 (QEMU + the
+apu4's mSATA, persisted); open questions in §6 (shutdown STANDBY IMMEDIATE among them). M20
+(NVMe storage, then NVMe health into `crates/disk-health`) planned: newer boxes have only NVMe.
 
 **M9 hardening**, open: `ct_bench` and the PBKDF2 cost on the apu4; CAKE autorate (Later).
 
