@@ -37,7 +37,9 @@ Variables that work with any QEMU-based script:
   `QEMU_APPEND=power_button=0`), qga (x86_64: a normal build with `QEMU_QGA`, the guest agent's
   isa-serial on COM2; `scripts/qga-client.py` syncs as Proxmox does, pings, reads the interfaces
   (wan0 with its lease), has `guest-exec` refused and sends `guest-shutdown`: clean S5, QEMU exits;
-  also `QEMU_PROXMOX=1`, `QEMU_MACHINE=pc`, `LEATOS_BOOT=uefi`; control `QEMU_APPEND=qga=0`).
+  also `QEMU_PROXMOX=1`, `QEMU_MACHINE=pc`, `LEATOS_BOOT=uefi`; control `QEMU_APPEND=qga=0`),
+  qga-virtio (the same over Proxmox's default `agent: 1`, `QEMU_QGA_TYPE=virtio`: a
+  virtio-serial port; the boot log names it; same variants and control).
 - `QEMU_MACHINE=pc` (x86_64, i440fx: no ECAM, PCI through the legacy config ports; Proxmox's
   default machine): the smoke suite, lab and store-test pass; control `QEMU_APPEND=pci_ports=0`
   (no PCI: the boot case fails).

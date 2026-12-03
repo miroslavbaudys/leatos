@@ -118,10 +118,13 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
 - `dns_tcp.rs`: DNS over TCP from clients (RFC 7766): 4 TCP :53 sockets per network, framing in
   `proto_dns::tcp`, length-prefixed queries → `Resolver::handle_query_tcp`, answers by client
   endpoint, pipelining, bounded buffers, 10 s idle close; `/api/status` `dns.tcp`.
-- `qga.rs`: the QEMU guest agent (docs/proxmox.md step 4): `crates/proto-qga` on COM2
-  (`arch::serial2`, Proxmox `agent: 1,type=isa`), VMs only, `qga=0` off; its IRQ event wakes
-  `svc`; `Guest` = host name `router.<domain>`, ports with their links' addresses and counters
-  (`wg0` while active); `guest-shutdown` → `mgmt::Action::PowerOff` / `Reboot`.
+- `qga.rs`: the QEMU guest agent (docs/proxmox.md step 4): `crates/proto-qga` on a
+  virtio-serial port (`drivers::virtio_serial`, Proxmox's default `agent: 1`; found by `probe`
+  after the NICs, MSI-X vector `MSI_INDEX` to `svc`'s core; reset by `stop` before a kexec,
+  reboot or power-off) or else COM2 (`arch::serial2`, `agent: 1,type=isa`), VMs only, `qga=0`
+  off; its IRQ event wakes `svc`; `Guest` = host name `router.<domain>`, ports with their
+  links' addresses and counters (`wg0` while active); `guest-shutdown` →
+  `mgmt::Action::PowerOff` / `Reboot`.
 - `ntp.rs`: SNTP client on the WAN (a port in 60000–60999 on `net::local`, from the WAN's source
   address); names resolved through the forwarder as client `127.0.0.1:1`. The NTP server for the
   networks (`Ntp::answer`, `time.serve`): UDP 123 bound with DNS by `services.rs`, DHCP option 42.

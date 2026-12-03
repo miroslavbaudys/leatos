@@ -470,8 +470,8 @@ pub struct PortSet(pub u8);
 // port (`bring_up`: `i`, `i + MAX_PORTS`) where the platform has MSI-X.
 const _: () = assert!(shared::MAX_PORTS <= u8::BITS as usize, "PortSet is a u8");
 const _: () = assert!(
-    msi_fits(arch::irqchip::MSI_VECTOR_COUNT, 2 * shared::MAX_PORTS),
-    "an RX and a TX MSI-X vector per port"
+    msi_fits(arch::irqchip::MSI_VECTOR_COUNT, 2 * shared::MAX_PORTS + 1),
+    "an RX and a TX MSI-X vector per port, and the guest agent's (`net::qga::MSI_INDEX`)"
 );
 
 /// `need` MSI-X vectors fit in `have` (0 = no MSI-X: INTx, no limit here).
@@ -949,10 +949,14 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
                     println!("  net {}       : PPPoE session ended (PADT)", ports[0].name);
                 }
                 // Quiesce: dropping the NICs resets them (no more DMA); the
-                // other direction then parks.
+                // other direction then parks. The other virtio devices too:
+                // buffers a host still owns must not land in the next
+                // kernel after a kexec.
                 for port in ports {
                     drop(port.dev.lock().take());
                 }
+                crate::net::qga::stop();
+                crate::entropy::stop_virtio();
                 match action {
                     Action::Reboot => {
                         crate::watchdog::stop();

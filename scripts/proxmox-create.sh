@@ -74,10 +74,10 @@ num --vmid "$VMID"; num --disk-gib "$DISK_GIB"; num --cores "$CORES"; num --memo
 # The VM: Proxmox's firewall off on the NICs (it adds a bridge and veth pair
 # per NIC: more queues, host conntrack), no balloon, the store on VirtIO
 # Block, the serial console, the i6300esb watchdog, the entropy device and
-# the guest agent on COM2 (type=isa: leatos has no virtio-serial driver).
+# the guest agent (Proxmox's default virtio type; type=isa, COM2, works too).
 args=(--name "$NAME" --ostype other --cpu host --sockets 1 --cores "$CORES" --numa 0
   --memory "$MEMORY" --balloon 0 --serial0 socket --watchdog model=i6300esb,action=reset
-  --rng0 source=/dev/urandom --agent 1,type=isa --tablet 0 --onboot 1
+  --rng0 source=/dev/urandom --agent 1 --tablet 0 --onboot 1
   --startup order=1,down=30)
 [[ "$MACHINE" == q35 ]] && args+=(--machine q35)
 if [[ "$UEFI" == 1 ]]; then

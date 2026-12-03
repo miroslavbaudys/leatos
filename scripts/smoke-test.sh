@@ -51,6 +51,9 @@
 #                (wan0 with its DHCP address), has guest-exec refused, then sends
 #                guest-shutdown: the router shuts down cleanly and QEMU exits by itself
 #                (docs/proxmox.md step 4); negative control: QEMU_APPEND=qga=0 must fail it
+#   qga-virtio   the same over Proxmox's default agent: 1 (QEMU_QGA_TYPE=virtio: a
+#                virtio-serial port org.qemu.guest_agent.0, drivers/virtio_serial.rs); the
+#                boot log must name the port; negative control: QEMU_APPEND=qga=0
 #   image        aarch64 only: the flat arm64 Image (llvm-objcopy -O binary) with
 #                text_offset = SMOKE_IMAGE_OFFSET (default 0x2000000) through QEMU's
 #                Linux loader: the position-independent kernel must boot away from
@@ -59,7 +62,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button qga image}"
+CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button qga qga-virtio image}"
 BOOT_MODE="${LEATOS_BOOT:-kernel}"
 case "$BOOT_MODE" in
   kernel) ;;
@@ -224,19 +227,24 @@ for c in $CASES; do
       result "power-button (ACPI power button: clean shutdown, QEMU exits)" "$ok"
       tr -d '\r' <"$LOG" | grep -a "power button\|power           : off\|PADT" | sed 's/.*\(power\)/        \1/' || true
       ;;
-    qga)
-      if [[ "$ARCH" != x86_64 ]]; then echo "  [SKIP] qga (x86_64 only)"; continue; fi
+    qga|qga-virtio)
+      if [[ "$ARCH" != x86_64 ]]; then echo "  [SKIP] $c (x86_64 only)"; continue; fi
       rm -f "$LOG.qga"
+      if [[ "$c" == qga-virtio ]]; then export QEMU_QGA_TYPE=virtio; chan="virtio-serial"
+      else export QEMU_QGA_TYPE=isa; chan="COM2"; fi
       CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} + 20 )) TALK_QGA=1 boot ""
+      unset QEMU_QGA_TYPE
       q="$LOG.qga"; touch "$q"
       ok=0
-      if grep -q '^guest-sync-delimited {"return": 4242}' "$q" && grep -q '^guest-ping {"return": {}}' "$q" \
+      if [[ "$c" == qga-virtio ]] && ! has "guest agent     : virtio-serial .*org.qemu.guest_agent.0 on port 1"; then
+        :
+      elif grep -q '^guest-sync-delimited {"return": 4242}' "$q" && grep -q '^guest-ping {"return": {}}' "$q" \
         && grep -q '^guest-network-get-interfaces .*"name": "wan0"' "$q" \
         && grep -q '^guest-network-get-interfaces .*"ip-address": "10\.0\.2\.15", "ip-address-type": "ipv4"' "$q" \
         && grep -q '^guest-exec .*"class": "GenericError".*disabled' "$q" \
         && has "guest agent     : guest-shutdown: shutting down" && has "power           : off (ACPI S5)" \
         && [[ ! -e "$LOG.killed" ]] && ! has "PANIC"; then ok=1; fi
-      result "qga (guest agent on COM2: sync, ping, interfaces, exec refused, guest-shutdown)" "$ok"
+      result "$c (guest agent on $chan: sync, ping, interfaces, exec refused, guest-shutdown)" "$ok"
       sed 's/^/        /' "$q" | cut -c1-140
       ;;
     image)

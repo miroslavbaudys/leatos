@@ -19,6 +19,8 @@ pub mod virtio_blk;
 pub mod virtio_net;
 #[allow(unsafe_code)] // DMA buffer hand-off (submit/complete pairs, driver-owned buffer)
 pub mod virtio_rng;
+#[allow(unsafe_code)] // DMA buffer hand-off (add/pop pairs, driver-owned buffers)
+pub mod virtio_serial;
 #[allow(unsafe_code)] // the video memory windows' constructor (no DMA)
 pub mod screen;
 pub mod watchdog;

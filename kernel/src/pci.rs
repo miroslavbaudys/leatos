@@ -150,6 +150,14 @@ impl PciDevice {
         )
     }
 
+    /// virtio console / virtio-serial (transitional 0x1003, modern 0x1043).
+    pub fn is_virtio_console(&self) -> bool {
+        matches!(
+            (self.info.vendor_id, self.info.device_id),
+            (0x1af4, 0x1003 | 0x1043)
+        )
+    }
+
     pub fn is_virtio_net(&self) -> bool {
         matches!(
             (self.info.vendor_id, self.info.device_id),

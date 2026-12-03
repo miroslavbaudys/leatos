@@ -46,6 +46,7 @@ environment variables:
 | `QEMU_WDT` | `1` | `0` = no i6300esb watchdog device |
 | `QEMU_RNG` | `0` | `1` = a virtio entropy device (Proxmox `rng0`, docs/proxmox.md step 1); with `QEMU_PROXMOX=1` at its address and rate limit (1 KiB/s) |
 | `QEMU_QGA` | unset | x86_64: the guest agent's channel on this Unix socket (an isa-serial on COM2, as Proxmox's `agent: 1,type=isa`; docs/proxmox.md step 4) |
+| `QEMU_QGA_TYPE` | `isa` | `virtio` = the channel as Proxmox's default `agent: 1` adds it: a virtio-serial device with a `virtserialport` `org.qemu.guest_agent.0` (with `QEMU_PROXMOX=1` at `pci.0` 0x8) |
 | `QEMU_MONITOR` | unset | a QEMU monitor on this Unix socket (`echo system_powerdown \| nc -U path`: the ACPI power button, Proxmox's "Shutdown") |
 | `QEMU_APPEND` | unset | kernel command line (boot arguments); `log=console` is added unless it sets `log=` |
 | `QEMU_NIC` | `virtio` | NIC model for WAN and LAN: `igb` = QEMU's Intel 82576, driven by the igb driver written for the apu4's i211 (pinned to slots 4 and 6, more LAN ports 8, a, c: each igb reserves SR-IOV VF functions at devfn + 0x80) |

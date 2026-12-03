@@ -139,6 +139,11 @@ pub fn kmain(boot_arg: usize) -> ! {
     let qos = config::qos();
     let net = pci.as_mut().and_then(|p| net::stack::bring_up(p, &qos));
     let has_net = net.is_some();
+    // The guest agent's virtio-serial port (docs/proxmox.md step 4), its
+    // interrupt on the services core.
+    if let (Some(p), Some((ports, ..))) = (pci.as_mut(), net.as_ref()) {
+        net::qga::probe(p, net::stack::layout(ports.len(), smp::online()).svc);
+    }
 
     selftest::fault_tests();
     selftest::spawn(has_net);

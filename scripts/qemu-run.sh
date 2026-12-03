@@ -76,6 +76,9 @@
 #   QEMU_QGA=path        the QEMU guest agent's channel on that Unix socket, as Proxmox's
 #                        `agent: 1,type=isa` adds it (an isa-serial: COM2 after the console's
 #                        COM1; docs/proxmox.md step 4). x86_64 only
+#   QEMU_QGA_TYPE=isa|virtio  the channel QEMU_QGA uses (default isa); virtio = Proxmox's
+#                        default `agent: 1`: a virtio-serial device with a virtserialport
+#                        org.qemu.guest_agent.0 (with QEMU_PROXMOX=1 at pci.0 0x8)
 #   QEMU_MONITOR=path    a QEMU monitor on that Unix socket (e.g. `echo system_powerdown |
 #                        nc -U path`: the ACPI power button, as Proxmox's "Shutdown")
 #   QEMU_APPEND="..."    kernel command line (DTB /chosen/bootargs), e.g.
@@ -345,11 +348,21 @@ if [[ -n "${QEMU_MONITOR:-}" ]]; then MON=(-monitor "unix:$QEMU_MONITOR,server,n
 # qemu-server's agent block for type=isa (after the serial ports, so COM2).
 if [[ -n "${QEMU_QGA:-}" ]]; then
   [[ "$ARCH" == x86_64 ]] || { echo "QEMU_QGA is x86_64 only" >&2; exit 2; }
-  # An -device isa-serial turns off QEMU's default serial port: name the
-  # console explicitly (COM1, realized with the machine), as the Proxmox
-  # layout does, so the agent's port is COM2.
-  [[ "$PVE" == 1 ]] || MON+=(-serial mon:stdio)
-  MON+=(-chardev "socket,path=$QEMU_QGA,server=on,wait=off,id=qga0" -device isa-serial,chardev=qga0)
+  MON+=(-chardev "socket,path=$QEMU_QGA,server=on,wait=off,id=qga0")
+  case "${QEMU_QGA_TYPE:-isa}" in
+    isa)
+      # An -device isa-serial turns off QEMU's default serial port: name the
+      # console explicitly (COM1, realized with the machine), as the Proxmox
+      # layout does, so the agent's port is COM2.
+      [[ "$PVE" == 1 ]] || MON+=(-serial mon:stdio)
+      MON+=(-device isa-serial,chardev=qga0) ;;
+    virtio)
+      # qemu-server's block for agent: 1 (read with `qm showcmd`, 2026-12-03).
+      if [[ "$PVE" == 1 ]]; then MON+=(-device virtio-serial,id=qga0,bus=pci.0,addr=0x8)
+      else MON+=(-device virtio-serial-pci,id=qga0); fi
+      MON+=(-device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0) ;;
+    *) echo "QEMU_QGA_TYPE must be isa or virtio" >&2; exit 2 ;;
+  esac
 fi
 
 GDB=()

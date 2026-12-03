@@ -247,6 +247,35 @@ fn virtio_cap(pci: &Pci, dev: &PciDevice, cfg_type: u8) -> Result<(u8, usize, us
     Ok((cap.offset, (bar.addr + offset) as usize, len as usize))
 }
 
+/// Point `queues` at MSI-X table entry `entry` and switch configuration
+/// change interrupts off, through the virtio common configuration (module
+/// docs: `virtio-drivers` 0.13 assigns no vectors). Only after the driver's
+/// init has finished, from the device's single owner. Also used by
+/// `virtio_serial`.
+pub(crate) fn route_queues_msix(pci: &Pci, dev: &PciDevice, queues: &[u16], entry: u16) -> Result<(), Error> {
+    const MSIX_CONFIG: usize = 0x10;
+    const QUEUE_MSIX_VECTOR: usize = 0x1a;
+    const NO_VECTOR: u16 = 0xffff;
+    let (_, addr, len) = virtio_cap(pci, dev, CAP_COMMON_CFG)?;
+    if len < 0x38 {
+        return Err(Error::Transport);
+    }
+    // SAFETY: the virtio common configuration inside a memory BAR that
+    // pci::init mapped as device memory. `virtio-drivers` accesses it only
+    // during init and queue set-up, which have finished, and the caller
+    // owns the device alone: no interleaving accesses (module docs).
+    let mut common = unsafe { Region16::new(addr, 0x38) };
+    common.write16(MSIX_CONFIG, NO_VECTOR);
+    for &queue in queues {
+        common.write16(QUEUE_SELECT, queue);
+        common.write16(QUEUE_MSIX_VECTOR, entry);
+        if common.read16(QUEUE_MSIX_VECTOR) != entry {
+            return Err(Error::Device); // the device couldn't allocate the vector
+        }
+    }
+    Ok(())
+}
+
 pub struct VirtioNet {
     // Declared first: dropped first, which resets the device before the
     // buffers it may still reference are freed.
@@ -305,26 +334,7 @@ impl VirtioNet {
     /// Point the RX and TX queues at MSI-X table entry `entry` and disable
     /// configuration-change interrupts (see the module docs).
     pub fn route_msix(&mut self, pci: &Pci, dev: &PciDevice, entry: u16) -> Result<(), Error> {
-        const MSIX_CONFIG: usize = 0x10;
-        const QUEUE_MSIX_VECTOR: usize = 0x1a;
-        const NO_VECTOR: u16 = 0xffff;
-        let (_, addr, len) = virtio_cap(pci, dev, CAP_COMMON_CFG)?;
-        if len < 0x38 {
-            return Err(Error::Transport);
-        }
-        // SAFETY: the virtio common configuration inside a memory BAR that
-        // pci::init mapped as device memory. `virtio-drivers` accesses it
-        // only during init, which has finished (`self.raw` exists), and the
-        // driver is single-threaded: no interleaving accesses (module docs).
-        let mut common = unsafe { Region16::new(addr, 0x38) };
-        common.write16(MSIX_CONFIG, NO_VECTOR);
-        for queue in [QUEUE_RX, QUEUE_TX] {
-            common.write16(QUEUE_SELECT, queue);
-            common.write16(QUEUE_MSIX_VECTOR, entry);
-            if common.read16(QUEUE_MSIX_VECTOR) != entry {
-                return Err(Error::Device); // the device couldn't allocate the vector
-            }
-        }
+        route_queues_msix(pci, dev, &[QUEUE_RX, QUEUE_TX], entry)?;
         self.msix = true;
         Ok(())
     }

@@ -97,6 +97,13 @@ pub fn add_virtio((r, first): (VirtioRng, Option<Fill>)) {
     HW.lock().virtio = Some(r);
 }
 
+/// Reset the virtio entropy device (before a kexec, reboot or power-off):
+/// its request in flight would otherwise be filled into memory that
+/// belongs to the next kernel.
+pub fn stop_virtio() {
+    drop(HW.lock().virtio.take());
+}
+
 /// The CPU's instruction, if [`crate::arch::cpu::hw_random_source`] names one.
 pub fn add_cpu() {
     let Some(name) = crate::arch::cpu::hw_random_source() else {

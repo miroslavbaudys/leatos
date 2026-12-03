@@ -158,6 +158,12 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   busy). A disk still busy at set-up gets Linux's steps, each logged with the port's registers:
   COMRESET (SERR cleared after it), at 3 Gb/s, engine on, then an HBA reset (GHC.HR). `Disk::open` returns one disk per port, named `<PCI address>/<port>`.
 - `ccp.rs`: AMD CCP TRNG, PCI 1022:1537.
+- `virtio_serial.rs`: virtio-serial (multiport console) as the guest agent's channel
+  (Proxmox `agent: 1`): the control protocol (`DEVICE_READY`, `PORT_READY`, `PORT_NAME`,
+  `PORT_OPEN`), queues for ports 1–3, the port named `org.qemu.guest_agent.0` opened; buffers
+  driver-owned per token; MSI-X on every queue (`virtio_net::route_queues_msix`), else polled;
+  dropped (reset) by `net::qga::stop` in the datapath's quiesce, as `entropy::stop_virtio`
+  resets virtio-rng (a request in flight must not land in the next kernel).
 - `virtio_rng.rs`: virtio entropy device (QEMU `QEMU_RNG=1`, Proxmox `rng0`, rate-limited to
   1 KiB/s by default): one driver-owned 32-byte request in flight, `take` collects a finished
   fill and resubmits, never waits (only `probe`, ≤ 200 ms at boot); INTx off, polled.

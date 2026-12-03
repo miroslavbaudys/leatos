@@ -95,7 +95,7 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
   outer header.
 - **Security** (docs/security-audit.md): signed kernel upgrades (deferred).
 - **Proxmox tier 3** (docs/proxmox.md): virtio-scsi, i350 / igc drivers for
-  passthrough, the virtio-serial guest agent.
+  passthrough.
 - **Ports**: raising the cap of 4 (docs/dynamic-ports.md §5).
 - **Screen console on the apu4**: its log lines for no framebuffer / no i8042 not read yet.
 

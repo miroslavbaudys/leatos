@@ -88,8 +88,8 @@ bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
   Devices two bridges down as §1.1 predicted (virtio-net 06:12.0 / 06:13.0 on MSI-X, the store
   on 06:0a.0, i6300esb 06:04.0, `rng0` 07:1d.0); `net0` = `wan0`, `net1` = `lan0`; 3 cores,
   datapath split download 0 / upload 1 / services 2; heap, ECN, relro self-tests ok.
-- **Agent** (`agent: 1,type=isa`): `qm agent <vmid> ping` answers, `get-osinfo` gives the
-  build. **Shutdown:** `qm shutdown` stops it cleanly in 1.2 s (SeaBIOS and OVMF).
+- **Agent** (`agent: 1,type=isa`; the default virtio type since 2026-12-03, step 4): `qm agent
+  <vmid> ping` answers, `get-osinfo` gives the build. **Shutdown:** `qm shutdown` stops it cleanly in 1.2 s (SeaBIOS and OVMF).
 - **OVMF:** Proxmox's default `efidisk0` (`pre-enrolled-keys=1`, `ms-cert=2023k`) has Secure
   Boot on: OVMF refuses `leatos-efi` ("Access Denied -- rejected probably by Secure Boot").
   With `pre-enrolled-keys=0` it boots (PIE offset +0x1700000); OVMF puts the 64-bit BARs at
@@ -251,7 +251,7 @@ What it sets, and the same in the GUI:
 | Memory | 1024 MiB, ballooning off | |
 | Network | VirtIO, WAN bridge first (`net0` = `wan0`), then the LAN bridges; **Firewall unticked** | the Proxmox firewall adds a bridge + veth pair per NIC: more queues, host conntrack |
 | Serial port | `serial0: socket`; Display: *Serial terminal 0* (`vga: serial0`), or default VGA for noVNC (`--screen`, the console on screen, US keyboard) | the console and its CLI |
-| QEMU Guest Agent | on, **Type: ISA** (`agent: 1,type=isa`) | leatos speaks it on COM2; the default VirtIO type is not supported |
+| QEMU Guest Agent | on (`agent: 1`, the default VirtIO type; ISA works too) | IP addresses in the GUI, clean shutdown, fs-freeze around backups |
 | VirtIO RNG | `rng0: source=/dev/urandom` | entropy |
 | Watchdog | `watchdog: model=i6300esb,action=reset` (CLI only) | a hung VM resets |
 | Boot order | the disk, then the CD (set **after** the disk exists: given in the same `qm set`, Proxmox replaced it with `net0;ide2`) | an empty disk is skipped, so the installer starts; afterwards the disk boots |
@@ -290,7 +290,7 @@ and disk names vary):
 
 ```
 affinity: 1-3
-agent: 1,type=isa
+agent: 1
 balloon: 0
 bios: ovmf
 boot: order=virtio0;ide2
@@ -398,9 +398,24 @@ watchdog: model=i6300esb,action=reset
    `guest-exec*`, `guest-file-*`, `guest-ssh-*`, `guest-set-user-password`, `guest-set-time`
    (SNTP owns the clock); anything else `CommandNotFound`. `net::qga` in `svc` (VMs only,
    `qga=0` off). Lab: `QEMU_QGA=<socket>`, smoke case `qga` with `scripts/qga-client.py`
-   (q35, the Proxmox layout, `pc`, OVMF); control `qga=0`. Not done: the default
-   `type=virtio` (virtio-serial with a named port: a driver of its own), commands Proxmox's
-   GUI may call beyond these (`guest-get-fsinfo`, `-users`, ...: `CommandNotFound`).
+   (q35, the Proxmox layout, `pc`, OVMF); control `qga=0`. Not done: commands Proxmox's GUI
+   may call beyond these (`guest-get-fsinfo`, `-users`, ...: `CommandNotFound`).
+   **The default `type=virtio`** ✅ (2026-12-03): qemu-server adds `-device
+   virtio-serial,id=qga0,bus=pci.0,addr=0x8 -device
+   virtserialport,chardev=qga0,name=org.qemu.guest_agent.0` (`qm showcmd`). virtio-drivers
+   0.13's console offers port 0 only, so `drivers/virtio_serial.rs` speaks the multiport
+   control protocol (virtio 1.x §5.3.6): `DEVICE_READY`, `PORT_READY` for each announced port,
+   `PORT_OPEN` for the one named `org.qemu.guest_agent.0` (QEMU passes the host's bytes only to
+   a port the guest opened; it is port 1, the lowest free id). Queues for ports 1–3; MSI-X on
+   every queue (`net::qga::MSI_INDEX`, after the NICs' vectors) to `svc`'s core, else polled.
+   `net::qga::probe` runs after the NICs; the virtio channel wins over COM2. Reset before a
+   kexec, reboot or power-off (`net::qga::stop`, with `entropy::stop_virtio`: the virtio-rng
+   request in flight had the same gap): buffers the host still owns must not land in the next
+   kernel. Smoke case `qga-virtio` (`QEMU_QGA_TYPE=virtio`; q35, the Proxmox layout, `pc`,
+   OVMF; control `qga=0`). On the Proxmox host (VM 941, `agent: 1`): `qm guest cmd` ping,
+   get-osinfo, get-host-name, network-get-interfaces, fsfreeze-status answer; `vzdump
+   --mode snapshot` issues fs-freeze / fs-thaw and finishes; `qm shutdown` stops it in 1.2 s;
+   `upgrade-test.sh` under KVM with the virtio agent: each kexec'd kernel finds it again.
 5. ✅ in QEMU (2026-11-30) **PCI without MCFG** (small–medium): config mechanism #1 (ports
    0xCF8/0xCFC) as `arch::pci::PortCam` behind `virtio-drivers`' `ConfigurationAccess`, one lock
    per address/data pair; `pci::Cfg` (ECAM or ports) and `pci::ConfigDword` (drivers' narrow
