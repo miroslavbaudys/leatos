@@ -1,0 +1,211 @@
+# Disk health (SMART) and NVMe storage (plan)
+
+Status (2026-12-03): plan, nothing built. Roadmap M19 (disk health: ATA now, NVMe once M20
+has a driver) and M20 (NVMe storage).
+
+The apu4 runs from an mSATA SSD since 2026-12-03 (docs/install.md §3.6), and nothing in leatos
+tells us how that disk is doing: `drivers::ahci` sends IDENTIFY, READ / WRITE DMA (EXT) and
+FLUSH CACHE (EXT) only, and keeps the model, serial and size. Newer boxes (x86 and aarch64)
+mostly have only M.2 NVMe, for which leatos has no driver at all: no store, so no config,
+leases, persistent upgrades or install target. This doc plans both: one health model for
+every disk that can report one, and the NVMe driver that newer boxes need first.
+
+## 1. What the disks can tell
+
+### 1.1 ATA (SATA, mSATA): mostly vendor-specific
+
+- **SMART RETURN STATUS** (B0h, feature DAh): the disk's own verdict, returned in registers,
+  not data: LBA mid/high 4Fh/C2h = passed, F4h/2Ch = a threshold is exceeded.
+- **SMART READ DATA** (D0h) and **READ THRESHOLDS** (D1h), one sector each: up to 30
+  attributes of 12 bytes from byte 2 (ID, flags, value, worst, 6 raw bytes); offline and
+  self-test status (bytes 362, 363), capabilities and poll times (367–374), checksum (byte 511:
+  all 512 bytes sum to 0). Thresholds use the same slots (ID, threshold). The attribute **IDs,
+  raw formats and units are vendor-specific**; only a few are de facto common (5, 9, 12, 187,
+  194, 197, 198, 199).
+- **SMART READ LOG** (D5h): summary error log 01h (error count, bytes 452–453) and the
+  self-test log 06h (21 entries of 24 bytes from byte 2, index in byte 508).
+- **SMART EXECUTE OFF-LINE IMMEDIATE** (D4h): short (01h) and extended (02h) self-tests in the
+  background. Never the captive forms (81h, 82h): they block the disk, so store writes would
+  time out.
+- **General Purpose Logging** (IDENTIFY word 84 / 87 bit 5) with READ LOG EXT (2Fh): the
+  **Device Statistics** log 04h is the standard part: page 1 (power-on resets, power-on hours,
+  logical sectors written and read), page 5 (temperatures: current, highest), page 7 (SSD:
+  percentage used). Each entry is a qword with "supported" and "valid" flags. Also the SATA
+  **Phy Event Counters** log 11h (CRC and link errors). Cheap disks may lack all of it.
+
+Every SMART command carries LBA mid/high = 4Fh/C2h and selects its subcommand with the
+features register. It is polled like every other command (`Ahci::run`): IDENTIFY is already a
+PIO data-in command that works on the apu4's FCH controller.
+
+### 1.2 NVMe: one standard log
+
+**SMART / Health Information** (Get Log Page 02h, 512 bytes, NVMe base spec), the same on every
+drive:
+
+| Bytes | Field |
+|---|---|
+| 0 | critical warning: 0 spare low, 1 temperature, 2 reliability degraded, 3 read-only, 4 volatile backup failed, 5 PMR unreliable |
+| 1–2 | composite temperature (kelvin) |
+| 3, 4 | available spare %, its threshold % |
+| 5 | percentage used (may pass 100) |
+| 32, 48 | data units read, written (16 bytes each; 1 unit = 1000 × 512 bytes) |
+| 64, 80, 96 | host read and write commands, controller busy time |
+| 112, 128, 144 | power cycles, power-on hours, unsafe shutdowns |
+| 160, 176 | media and data integrity errors, error log entries |
+| 192, 196 | minutes above the warning and the critical temperature |
+| 200–215 | temperature sensors 1–8 |
+
+Identify Controller gives the thresholds `WCTEMP` / `CCTEMP`. Optional: the self-test log 06h
+and Device Self-test (admin 14h, `OACS` bit 4, NVMe 1.3+).
+
+### 1.3 What QEMU emulates (read 2026-12-03, QEMU master)
+
+- **ATA** (`hw/ide/core.c`, `cmd_smart`; our `QEMU_STORE_BUS=ahci`, Proxmox `sata0`): RETURN
+  STATUS, READ DATA, READ THRESHOLDS, ENABLE / DISABLE, logs 01h and 06h, tests 0 / 1 / 2. Seven
+  fixed attributes (1, 3, 4, 5, 9, 12, 190): power-on hours raw 1, temperature 31 °C, the
+  checksum right. A command without 4Fh/C2h is aborted. `smart_errors` is never incremented, so
+  the status is always "passed". A started test adds a self-test log entry (status 0) and
+  updates byte 363. No General Purpose Logging (IDENTIFY 84 / 87 bit 5 clear), no READ LOG EXT:
+  Device Statistics and Phy counters can only be tested with fixtures and on hardware.
+- **NVMe** (`hw/nvme/ctrl.c`, `nvme_smart_info`): data units, host command counts (block
+  accounting) and power-on hours (VM clock) are real; temperature fixed at 323 K (50 °C),
+  warning threshold 343 K. The critical warning can be set at run time over QMP
+  (`qom-set <id> smart_critical_warning <bits>`, also raises an asynchronous event), and the
+  guest can lower the temperature threshold with Set Features below the current temperature,
+  which sets bit 1. Available spare and its threshold are both 0, so "spare low" must need a
+  non-zero threshold. No Device Self-test.
+
+## 2. Design
+
+### 2.1 Crates
+
+```
+crates/disk-health   the shared model: Health, Verdict, Finding, Delta, the policy
+crates/ata           IDENTIFY, SMART data / thresholds / logs, Device Statistics → Health
+crates/nvme          (M20) commands, completions, Identify, the health log → Health
+```
+
+All `no_std` + `alloc`, `forbid(unsafe_code)`, sans-IO: sectors in, structures out. `ata` and
+`nvme` depend on `disk-health`, never the reverse. The NVMe driver needs `nvme`'s Identify
+parsing (LBA format, capacity, maximum transfer size) anyway. The IDENTIFY parsing in
+`drivers/ahci.rs` moves to `ata` (host tests, fuzzing).
+
+**`disk_health::Health`**: each field an `Option`, set when the disk states it:
+
+| Field | NVMe | ATA |
+|---|---|---|
+| `fails_now` (the disk's verdict) | critical warning ≠ 0 | RETURN STATUS failed, or a value ≤ its non-zero threshold |
+| temperature now / highest / warning / critical | log, `WCTEMP` / `CCTEMP` | Device Statistics p. 5, else attribute 194 / 190 |
+| percentage used | log | Device Statistics p. 7, else vendor 231 / 233 / 169 (marked estimated) |
+| spare % and threshold | log | vendor 232 / 180, if present |
+| media errors | log | 5, 187, 197, 198 (kept apart in the details) |
+| link errors | — (PCIe AER out of scope) | 199, Phy Event Counters |
+| unsafe shutdowns, power cycles, power-on hours | log | 192 / 174, 12, 9 or Device Statistics p. 1 |
+| bytes written / read | data units × 512 000 | Device Statistics p. 1, else 241 / 242 (vendor units) |
+| last self-test | log 06h, if supported | SMART log 06h |
+
+**`Verdict`**: passed, warning or failing, with a list of **`Finding`s** (a reason code and
+the values behind it), so the page can say why:
+
+- failing: `fails_now`; percentage used ≥ 100; NVMe read-only or reliability degraded.
+- warning: an ATA attribute's worst value was ≤ its threshold; media errors > 0; spare below
+  a non-zero threshold; percentage used ≥ 90; temperature ≥ the warning threshold; the last
+  self-test failed; the SMART data checksum is wrong (a warning, as in smartctl).
+- link errors (199, Phy CRC counters) are a separate finding, "slot or cable", not wear: the
+  first mSATA in the apu4 failed at the link (docs/install.md, step 5).
+
+**`Delta`**: two snapshots → what rose (media errors, link errors, unsafe shutdowns, highest
+temperature) and the write rate (bytes written per day), so we see how much leatos's lease,
+config and upgrade writes wear the SSD.
+
+The details stay per format: `ata` keeps its attribute table (ID, name where known, value,
+worst, threshold, raw), `nvme` the raw log fields. Names only for standard and common IDs;
+the rest show as ID + raw.
+
+### 2.2 Drivers
+
+- **AHCI**: `run()` gets a `features` argument; SMART commands use device byte 0 and
+  `lba = 0xC24F00 | log address`; a helper reads LBA mid/high from the D2H register FIS in
+  the received-FIS area (offset 40h, bytes 5–6) for RETURN STATUS. `Ahci::health_raw()`
+  returns the raw sectors (§1.1), each step optional: a disk that aborts one command still
+  reports the rest. CHECK POWER MODE (E5h) first: a spinning disk in standby is not woken.
+- **`Disk::health_raw()`** → `Option<RawHealth>` (`Ata(..)`, later `Nvme(..)`); `None` for
+  virtio-blk, virtio-scsi and SD (no standard health data; correct for virtual disks).
+- No new `unsafe`: the buffers are the drivers' existing `DmaRegion`s.
+
+### 2.3 Kernel
+
+- **`disk_health.rs`**: the `svc` task owns the store and its `Disk` (`main.rs` →
+  `spawn_net`), so it reads health at boot and then every 30 min, serialised with store I/O on
+  the one command slot; a read is a few ms of polling with yields, the datapath is never
+  involved. The result goes into a static snapshot (`spin::Mutex`, like `store::probes()`):
+  mgmt and the CLI never touch the disk.
+- **Back-off**: after 3 failed reads polling stops and the page shows why. A failing command
+  costs a port recovery (`recover()`, maybe a COMRESET) on the disk that holds the store.
+- **Other disks** (e.g. a second SATA disk): read once in `store::open`, before it is dropped.
+- **Log lines** when the verdict changes, a counter in `Delta` rises, or the highest
+  temperature goes up.
+- Disks in QEMU and Proxmox show QEMU's fixed values, labelled with their model
+  ("QEMU HARDDISK"), so they are never read as real health.
+
+### 2.4 Interfaces
+
+- `/api/status`: a `disk` object (verdict, findings, temperature, percentage used, power-on
+  hours, bytes written per day).
+- `GET /api/disk`: the shared fields plus an `ata` or `nvme` details object; `?raw=1` adds hex
+  dumps of the raw sectors (fixtures for the crates).
+- `POST /api/disk/selftest` (`short` | `extended`; logged in only): background tests only.
+- CLI `show disk`; a "Disk" section on the web status page.
+
+## 3. NVMe storage (M20)
+
+- **Driver** `drivers/nvme.rs`, polled like the other disk drivers (no interrupts, yields
+  while waiting): admin queue plus one I/O queue pair in owned `DmaRegion`s, doorbells through
+  `mmio::Region`, controller enable / reset with `CAP.TO` timeouts, PRP lists, requests capped at
+  64 KiB like every `Disk` (`DISK_MAX_SECTORS`), FLUSH for `Disk::flush`. One namespace (the
+  first active one).
+- **Sector size**: the store and the installer assume 512-byte sectors. A namespace formatted
+  with 4 KiB LBAs is refused at first, as AHCI refuses them now (§5).
+- `Disk::Nvme`, store probe, installer target, `apu-image.sh` / installer docs; booting from
+  NVMe is the firmware's job (UEFI: `leatos-efi`, docs/uefi-and-pie.md).
+- **Tests**: QEMU `-device nvme` as `QEMU_STORE_BUS=nvme` in store-, lease-, cli-, persist- and
+  install-test (x86_64 and aarch64, also `LEATOS_BOOT=uefi`); fuzz the `nvme` crate's parsing.
+  Proxmox offers no NVMe in its GUI (only `args:`), so hardware checks wait for the next box.
+
+## 4. Tests
+
+- **Host**: `cargo test` in the three crates with fixtures: QEMU's ATA table, raw dumps from the
+  apu4's mSATA (`?raw=1`), NVMe logs; property tests of the policy in `disk-health`. Fuzz
+  targets `ata` and `nvme` (M20).
+- **Lab, ATA** (`QEMU_STORE_BUS=ahci scripts/store-test.sh`, case `health`): the page shows 7
+  attributes, 31 °C, power-on hours 1, passed; after `POST /api/disk/selftest` the self-test log
+  has one entry with status 0. Negative controls: a `fault-smart` feature that omits 4Fh/C2h
+  (QEMU aborts: the check must fail), and `QEMU_STORE_BUS=virtio` (not available, no
+  attributes).
+- **Lab, NVMe** (M20): passed at boot; `qom-set ... smart_critical_warning 4` over QMP (as
+  `cli-test.sh` uses QMP) turns it to failing with a log line; the control without the
+  `qom-set` stays passed. Data units written must rise after a store write (proves the log is
+  live, not a constant).
+- After the AHCI change also, per CLAUDE.md: `QEMU_STORE_BUS=ahci` store-, lease-, cli-
+  (also x86_64), persist- and install-test; `cargo kcheck-x86`.
+
+## 5. Steps
+
+1. AHCI: `features`, D2H registers, `health_raw()`, `?raw=1`; in QEMU.
+2. A raw dump from the apu4's mSATA (G5RM3G032-M) with an in-RAM upload (a reboot undoes it;
+   the user's OK first: it is the home router).
+3. `crates/disk-health` + `crates/ata` with QEMU's and the apu4's dumps as fixtures; fuzz `ata`.
+4. Kernel: poller, snapshot, back-off, log lines; API, CLI, web page; lab check and controls.
+5. On the apu4: persisted, the values against what the disk's vendor tool or smartctl shows
+   (once, with the disk in another machine, or skipped).
+6. M20: `crates/nvme`, the driver, `QEMU_STORE_BUS=nvme`, installer target.
+7. NVMe health: one conversion into `Health`; the QMP check and its control.
+
+## 6. Open questions
+
+- Poll interval: 30 min, or shorter for the temperature (the CPU temperature keeps a history,
+  `drivers::cputemp`)?
+- Self-tests on a schedule (e.g. a weekly short test), or only on request?
+- A disk-health alarm beyond the log (status page banner only, for now)?
+- 4 KiB-sector NVMe namespaces: refuse, or translate in `Disk` (the store's sector math
+  assumes 512)?

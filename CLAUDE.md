@@ -60,6 +60,7 @@ Keep them current when you change what they describe; keep this file to the map 
   local-stack (done in QEMU: smoltcp for TCP only), own-tcp (done in QEMU: smoltcp removed),
   proxmox (plan: leatos as a KVM / Proxmox guest), install (plan: ISO / USB installer, AHCI),
   uefi-and-pie (plan: position-independent kernel, own UEFI stub, groundwork for aarch64 boards),
+  disk-health (plan: SMART for ATA, NVMe health and NVMe storage),
   …
 
 ## Rules
