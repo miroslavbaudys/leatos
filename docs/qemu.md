@@ -42,7 +42,7 @@ environment variables:
 | `QEMU_CDROM` | unset | x86_64: boot this ISO as a CD (the installer, `scripts/apu-image.sh --iso`), as Proxmox attaches it |
 | `QEMU_FIRMWARE` | SeaBIOS | `uefi` with `QEMU_DISK` / `QEMU_CDROM`: OVMF (aarch64: AAVMF, `acpi=off`), so the disk boots through `leatos-efi` (docs/uefi-and-pie.md); `QEMU_OVMF_CODE` / `QEMU_OVMF_VARS` override Homebrew's edk2 files (the variable store in snapshot mode) |
 | `QEMU_STORE` | unset | attach a store image (`cargo run -p leatstore -- create img`), written in place |
-| `QEMU_STORE_BUS` | `virtio` | `sd` = attach `QEMU_STORE` as an SD card behind `sdhci-pci` (the apu4's driver; size a power of two); `ahci` = a SATA disk on an AHCI controller |
+| `QEMU_STORE_BUS` | `virtio` | `sd` = attach `QEMU_STORE` as an SD card behind `sdhci-pci` (the apu4's driver; size a power of two); `ahci` = a SATA disk on an AHCI controller; `scsi` = a scsi-hd on virtio-scsi (Proxmox `scsi0`; at LUN `QEMU_SCSI_LUN`, default 0) |
 | `QEMU_WDT` | `1` | `0` = no i6300esb watchdog device |
 | `QEMU_RNG` | `0` | `1` = a virtio entropy device (Proxmox `rng0`, docs/proxmox.md step 1); with `QEMU_PROXMOX=1` at its address and rate limit (1 KiB/s) |
 | `QEMU_QGA` | unset | x86_64: the guest agent's channel on this Unix socket (an isa-serial on COM2, as Proxmox's `agent: 1,type=isa`; docs/proxmox.md step 4) |

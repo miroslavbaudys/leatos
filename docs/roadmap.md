@@ -28,7 +28,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M11 | Multicore: a datapath core per direction, services core | ✅ 2026-11-14 | smp.md |
 | — | Mac integration (`mac-lab.sh`, `mac-internet.sh`) | ✅ | README.md |
 | M12 | WireGuard server, CAKE inside the tunnel 🎂 | ✅ 2026-11-29 (QEMU + apu4) | wireguard.md |
-| M13 | KVM / Proxmox VE guest | ⏳ steps 1–8, 10; real host + ISP checked 2026-12-02/03 | proxmox.md |
+| M13 | KVM / Proxmox VE guest | ⏳ steps 1–10; real host + ISP checked 2026-12-02/03 | proxmox.md |
 | M14 | Router-local stack: smoltcp for TCP only | ✅ 2026-12-02 ³ | local-stack.md |
 | M15 | Own router-local TCP, smoltcp removed | ✅ 2026-12-02 ³ | own-tcp.md |
 | M16 | Installer ISO / USB, AHCI | ⏳ steps 1–4 in QEMU; apu4 left | install.md |
@@ -94,8 +94,7 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
 - **WireGuard** (from M12): AAAA names and DNS over TCP for peers, site-to-site routes, an IPv6
   outer header.
 - **Security** (docs/security-audit.md): signed kernel upgrades (deferred).
-- **Proxmox tier 3** (docs/proxmox.md): virtio-scsi, i350 / igc drivers for
-  passthrough.
+- **Proxmox tier 3** (docs/proxmox.md): i350 / igc drivers for passthrough.
 - **Ports**: raising the cap of 4 (docs/dynamic-ports.md §5).
 - **Screen console on the apu4**: its log lines for no framebuffer / no i8042 not read yet.
 

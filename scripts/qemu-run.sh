@@ -58,10 +58,13 @@
 #   QEMU_STORE=img       attach img as a virtio-blk disk (the router's store; create
 #                        one with `cargo run -q -p leatstore -- create img`). Written
 #                        in place: pass a copy to keep the original
-#   QEMU_STORE_BUS=virtio|sd|ahci   how QEMU_STORE is attached: virtio-blk (default), an
-#                        SD card behind QEMU's sdhci-pci (the apu4's SD driver), or a
+#   QEMU_STORE_BUS=virtio|sd|ahci|scsi   how QEMU_STORE is attached: virtio-blk (default),
+#                        an SD card behind QEMU's sdhci-pci (the apu4's SD driver), a
 #                        SATA disk on port 0 of an AHCI controller of its own (-device ahci,
-#                        as Proxmox attaches sata0; the apu4's mSATA driver).
+#                        as Proxmox attaches sata0; the apu4's mSATA driver), or a scsi-hd
+#                        on a virtio-scsi controller (Proxmox scsi0 with its web interface's
+#                        default virtio-scsi-single; QEMU_SCSI_LUN=N puts it at LUN N, as
+#                        qemu-server numbers scsiN, default 0)
 #                        SD images must be a power of two in size (leatstore create --mib 32)
 #   QEMU_NIC=virtio|igb  NIC model for WAN and LAN (default virtio): igb = QEMU's
 #                        Intel 82576, driven by the same igb driver as the apu4's i211
@@ -118,7 +121,7 @@ elif [[ "${QEMU_DISK:-}" == store ]]; then
   ARCH=x86_64
   BOOT=(-boot c) # not empty: bash 3.2 calls an empty array unbound under set -u
   [[ -n "${QEMU_STORE:-}" && "${QEMU_STORE_BUS:-virtio}" != sd ]] \
-    || { echo "QEMU_DISK=store needs QEMU_STORE on virtio or ahci" >&2; exit 2; }
+    || { echo "QEMU_DISK=store needs QEMU_STORE on virtio, ahci or scsi" >&2; exit 2; }
 elif [[ -n "${QEMU_DISK:-}" ]]; then
   KERNEL=
   ARCH=x86_64
@@ -319,7 +322,11 @@ if [[ -n "${QEMU_STORE:-}" && "$PVE" == 1 ]]; then
     ahci) STORE=(-drive "file=$QEMU_STORE,format=raw,if=none,id=drive-sata0,cache=writethrough"
       -device ahci,id=ahci0,multifunction=on,bus=pci.0,addr=0x7
       -device "ide-hd,bus=ahci0.0,drive=drive-sata0,id=sata0,bootindex=$STORE_BOOT") ;;
-    *) echo "QEMU_PROXMOX=1: QEMU_STORE_BUS must be virtio or ahci" >&2; exit 2 ;;
+    # scsihw: virtio-scsi-single (read with `qm showcmd`, 2026-12-03).
+    scsi) STORE=(-drive "file=$QEMU_STORE,format=raw,if=none,id=drive-scsi0,cache=writethrough"
+      -device virtio-scsi-pci,id=virtioscsi0,bus=pci.3,addr=0x1
+      -device "scsi-hd,bus=virtioscsi0.0,channel=0,scsi-id=0,lun=${QEMU_SCSI_LUN:-0},drive=drive-scsi0,id=scsi0,bootindex=$STORE_BOOT,write-cache=on") ;;
+    *) echo "QEMU_PROXMOX=1: QEMU_STORE_BUS must be virtio, ahci or scsi" >&2; exit 2 ;;
   esac
 elif [[ -n "${QEMU_STORE:-}" ]]; then
   [[ "${QEMU_DISK:-}" == store ]] && BOOTIDX=",bootindex=0"
@@ -327,7 +334,9 @@ elif [[ -n "${QEMU_STORE:-}" ]]; then
     virtio) STORE=(-drive "file=$QEMU_STORE,format=raw,if=none,id=store,cache=writethrough" -device "virtio-blk-pci,drive=store${BOOTIDX:-}") ;;
     sd) STORE=(-drive "file=$QEMU_STORE,format=raw,if=none,id=store,cache=writethrough" -device sdhci-pci,id=sdhci -device sd-card,drive=store,bus=sd-bus) ;;
     ahci) STORE=(-drive "file=$QEMU_STORE,format=raw,if=none,id=store,cache=writethrough" -device ahci,id=ahci0 -device "ide-hd,drive=store,bus=ahci0.0${BOOTIDX:-}") ;;
-    *) echo "QEMU_STORE_BUS must be virtio, sd or ahci" >&2; exit 2 ;;
+    scsi) STORE=(-drive "file=$QEMU_STORE,format=raw,if=none,id=store,cache=writethrough" -device virtio-scsi-pci,id=scsihw0
+      -device "scsi-hd,bus=scsihw0.0,channel=0,scsi-id=0,lun=${QEMU_SCSI_LUN:-0},drive=store${BOOTIDX:-}") ;;
+    *) echo "QEMU_STORE_BUS must be virtio, sd, ahci or scsi" >&2; exit 2 ;;
   esac
 fi
 

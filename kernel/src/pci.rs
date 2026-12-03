@@ -142,6 +142,14 @@ impl PciDevice {
         )
     }
 
+    /// virtio-scsi host adapter (transitional 0x1004, modern 0x1048).
+    pub fn is_virtio_scsi(&self) -> bool {
+        matches!(
+            (self.info.vendor_id, self.info.device_id),
+            (0x1af4, 0x1004 | 0x1048)
+        )
+    }
+
     /// virtio entropy source (transitional 0x1005, modern 0x1044).
     pub fn is_virtio_rng(&self) -> bool {
         matches!(

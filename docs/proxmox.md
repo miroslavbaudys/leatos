@@ -29,7 +29,7 @@ Gaps found (2026-11-24, by reading the code):
 | Gap | Where | Effect on Proxmox |
 |---|---|---|
 | PCI only over ECAM (ACPI MCFG) (fixed: step 5) | `kernel/src/pci.rs:1` | default machine `i440fx` has no MCFG: found no devices; now the legacy config ports |
-| Disk: virtio-blk and SATA (AHCI, since 2026-11-28) | `kernel/src/drivers/mod.rs` `Disk` | default bus VirtIO SCSI boots (SeaBIOS) but the store is not found |
+| Disk: virtio-blk and SATA (AHCI, since 2026-11-28) (fixed: step 9) | `kernel/src/drivers/mod.rs` `Disk` | default bus VirtIO SCSI booted (SeaBIOS) but the store was not found; now `drivers/virtio_scsi.rs` (the LSI controller `qm create` picks without `--scsihw` is not supported) |
 | Entropy: CCP TRNG or timing only (fixed: step 1) | `kernel/src/entropy.rs` | VM pool was timing only (DNS ports, DoT, mgmt secrets); now virtio-rng (`rng0`) and RDSEED / RDRAND |
 | Spin window 4 ms on any hypervisor (fixed: step 2) | `kernel/src/config.rs` `idle_spin_window` | tuned for HVF; under KVM it cost 9 % of a host core idle for no gain (§1.2); now 0 under KVM |
 | TSC calibrated against the PIT (10 ms) (fixed under KVM: step 2) | `kernel/src/arch/x86_64/timer.rs` | a descheduled vCPU skews it, and with it the shaper rates (since 2026-12-03 each window is bracketed at both edges, the tightest of 5 is used); Proxmox's default CPU states it in no CPUID leaf, but kvmclock does (since 2026-12-03, §1.2) |
@@ -89,7 +89,8 @@ bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
   on 06:0a.0, i6300esb 06:04.0, `rng0` 07:1d.0); `net0` = `wan0`, `net1` = `lan0`; 3 cores,
   datapath split download 0 / upload 1 / services 2; heap, ECN, relro self-tests ok.
 - **Agent** (`agent: 1,type=isa`; the default virtio type since 2026-12-03, step 4): `qm agent
-  <vmid> ping` answers, `get-osinfo` gives the build. **Shutdown:** `qm shutdown` stops it cleanly in 1.2 s (SeaBIOS and OVMF).
+  <vmid> ping` answers, `get-osinfo` gives the build. **Shutdown:** `qm shutdown` stops it
+  cleanly in 1.2 s (SeaBIOS and OVMF).
 - **OVMF:** Proxmox's default `efidisk0` (`pre-enrolled-keys=1`, `ms-cert=2023k`) has Secure
   Boot on: OVMF refuses `leatos-efi` ("Access Denied -- rejected probably by Secure Boot").
   With `pre-enrolled-keys=0` it boots (PIE offset +0x1700000); OVMF puts the 64-bit BARs at
@@ -246,7 +247,7 @@ What it sets, and the same in the GUI:
 | OS | Other | |
 | Machine | `q35`; `--machine pc` = i440fx (Proxmox's default) | q35 only needed for NIC passthrough (`pcie=1`); both tested |
 | BIOS | SeaBIOS, or OVMF with an EFI disk, **"Pre-Enroll keys" unticked** | `leatos-efi` is unsigned: with the default keys Secure Boot refuses it ("Access Denied") |
-| Disk | VirtIO Block, 1 GiB for the ISO path | the store lives on it (virtio-blk; SATA also works, VirtIO SCSI does not) |
+| Disk | VirtIO Block, 1 GiB for the ISO path | the store lives on it (virtio-blk; SATA and VirtIO SCSI (single) also work, not the LSI controllers) |
 | CPU | type `host`, 3 cores (1 socket) | download, upload, services each on a core |
 | Memory | 1024 MiB, ballooning off | |
 | Network | VirtIO, WAN bridge first (`net0` = `wan0`), then the LAN bridges; **Firewall unticked** | the Proxmox firewall adds a bridge + veth pair per NIC: more queues, host conntrack |
@@ -462,8 +463,22 @@ watchdog: model=i6300esb,action=reset
    (i8042, ISA IRQ 1 via the MADT, `arch::kbd` + `crates/ps2-kbd`, scan code set 1, US layout)
    types into the CLI like the serial port; `kbd=0` off. No USB keyboard or `VirtIOInput`
    (Proxmox's keyboard is PS/2).
-9. **virtio-scsi** (medium, own driver: INQUIRY, READ CAPACITY(16), READ/WRITE(16), SYNCHRONIZE
-   CACHE): only if "use VirtIO Block" proves not enough.
+9. ✅ (2026-12-03) **virtio-scsi** (medium, own driver, `drivers/virtio_scsi.rs`): Proxmox's web
+   interface makes new VMs with `scsihw: virtio-scsi-single` and the disk on `scsi0`, so a
+   default VM's store was not found. qemu-server (read with `qm showcmd`): every disk at
+   `scsi-id=0`, `scsiN` at `lun=N`, either all on one `virtio-scsi-pci` (`scsihw0`, `pci.0`
+   0x5) or each on its own controller (`virtioscsiN`, `pci.3`); without `--scsihw`, `qm create`
+   picks `lsi` (LSI 53C895A, not supported). The driver asks targets 0–7 for their LUNs
+   (REPORT LUNS), keeps direct-access LUNs with 512-byte blocks (INQUIRY, TEST UNIT READY, READ
+   CAPACITY(16), MODE SENSE(6) for write protection) as disks `<address>/<lun>`, and reads /
+   writes with READ/WRITE(16), flushes with SYNCHRONIZE CACHE(10); UNIT ATTENTION is retried.
+   One request in flight per controller, its disks share it. Tests: `QEMU_STORE_BUS=scsi`
+   (`QEMU_SCSI_LUN=N`) store- (aarch64 + x86_64, also LUN 3 without a LUN 0), lease-, cli-,
+   persist-, install-test (also `QEMU_PROXMOX=1`: virtio-scsi-single at `pci.3`, and
+   `LEATOS_BOOT=uefi`). On the Proxmox host: VM 991 (virtio-scsi-single, the image on `scsi0`)
+   boots from it and uses its store (`01:01.0/0`); VM 992 (`virtio-scsi-pci`, an empty
+   `scsi0`, the image on `scsi1`): LUN 0 listed without a store, the store used on LUN 1, a
+   `config save` there still read back after `qm stop` / `qm start`.
 10. ✅ (2026-12-03) **virtio-net under KVM** (§1.3): doorbells at addresses looked up once and
     rung once per batch (a `Transport` wrapper whose `notify` only records the queue), ring
     interrupts switched off with the ring's flag instead of masking the MSI-X vector (the

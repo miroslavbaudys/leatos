@@ -20,6 +20,8 @@ pub mod virtio_net;
 #[allow(unsafe_code)] // DMA buffer hand-off (submit/complete pairs, driver-owned buffer)
 pub mod virtio_rng;
 #[allow(unsafe_code)] // DMA buffer hand-off (add/pop pairs, driver-owned buffers)
+pub mod virtio_scsi;
+#[allow(unsafe_code)] // DMA buffer hand-off (add/pop pairs, driver-owned buffers)
 pub mod virtio_serial;
 #[allow(unsafe_code)] // the video memory windows' constructor (no DMA)
 pub mod screen;
@@ -249,11 +251,13 @@ impl Nic {
 }
 
 /// A block device the store can live on: QEMU's virtio-blk, an SD card
-/// behind an SD host controller (the apu4's slot), or a SATA disk on an
-/// AHCI port (the apu4's mSATA, Proxmox `sata0`). All are polled and
-/// yield while the device works; requests are at most 64 KiB.
+/// behind an SD host controller (the apu4's slot), a SATA disk on an
+/// AHCI port (the apu4's mSATA, Proxmox `sata0`), or a LUN behind
+/// virtio-scsi (Proxmox `scsi0`). All are polled and yield while the
+/// device works; requests are at most 64 KiB.
 pub enum Disk {
     Virtio(alloc::boxed::Box<virtio_blk::VirtioBlk>),
+    Scsi(alloc::boxed::Box<virtio_scsi::VirtioScsi>),
     Sd(alloc::boxed::Box<sdhci::Sdhci>),
     Ahci(alloc::boxed::Box<ahci::Ahci>),
 }
@@ -261,6 +265,7 @@ pub enum Disk {
 #[derive(Clone, Copy, Debug)]
 pub enum DiskError {
     Virtio(virtio_blk::Error),
+    Scsi(virtio_scsi::Error),
     Sd(sdhci::Error),
     Ahci(ahci::Error),
 }
@@ -269,6 +274,7 @@ impl core::fmt::Display for DiskError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Virtio(e) => write!(f, "virtio-blk: {e:?}"),
+            Self::Scsi(e) => write!(f, "virtio-scsi: {e}"),
             Self::Sd(e) => write!(f, "sd: {e:?}"),
             Self::Ahci(e) => write!(f, "ahci: {e}"),
         }
@@ -281,18 +287,20 @@ const _: () = assert!(
     virtio_blk::MAX_REQUEST_SECTORS == DISK_MAX_SECTORS
         && sdhci::MAX_REQUEST_SECTORS == DISK_MAX_SECTORS
         && ahci::MAX_REQUEST_SECTORS == DISK_MAX_SECTORS
+        && virtio_scsi::MAX_REQUEST_SECTORS == DISK_MAX_SECTORS
 );
 
 impl Disk {
     /// The disks on `dev`, if it is a block device we drive (empty when
     /// not): each with its name (the PCI address; `<address>/<port>` on an
-    /// AHCI controller, one per port with a device) and the initialised
+    /// AHCI controller, one per port with a device; `<address>/<lun>` on
+    /// virtio-scsi, one per disk LUN) and the initialised
     /// disk or why it failed. SD cards and AHCI ports are initialised here
     /// (yielding; at boot under `block_on`).
     pub async fn open(pci: &mut Pci, dev: &PciDevice) -> Vec<(String, Result<Self, String>)> {
         let df = format!("{}", dev.df);
         // Every disk driver polls: no interrupts from it (`disable_intx`).
-        if dev.is_virtio_blk() || sdhci::supports(dev) || ahci::supports(dev) {
+        if dev.is_virtio_blk() || dev.is_virtio_scsi() || sdhci::supports(dev) || ahci::supports(dev) {
             pci.disable_intx(dev);
         }
         if dev.is_virtio_blk() {
@@ -300,6 +308,12 @@ impl Disk {
                 .map(|d| Self::Virtio(Box::new(d)))
                 .map_err(|e| format!("virtio-blk init failed: {e:?}"));
             vec![(df, d)]
+        } else if dev.is_virtio_scsi() {
+            virtio_scsi::open(pci, dev)
+                .await
+                .into_iter()
+                .map(|(name, d)| (name, d.map(|d| Self::Scsi(Box::new(d)))))
+                .collect()
         } else if sdhci::supports(dev) {
             let d = sdhci::Sdhci::new(dev)
                 .await
@@ -329,6 +343,7 @@ impl Disk {
     pub fn describe(&self) -> alloc::string::String {
         match self {
             Self::Virtio(d) => alloc::format!("virtio-blk {} MiB", d.capacity() >> 11),
+            Self::Scsi(d) => d.desc.clone(),
             Self::Sd(d) => alloc::format!("SD card: {}", d.desc),
             Self::Ahci(d) => d.desc.clone(),
         }
@@ -338,6 +353,7 @@ impl Disk {
     pub fn capacity(&self) -> u64 {
         match self {
             Self::Virtio(d) => d.capacity(),
+            Self::Scsi(d) => d.capacity(),
             Self::Sd(d) => d.capacity(),
             Self::Ahci(d) => d.capacity(),
         }
@@ -346,6 +362,7 @@ impl Disk {
     pub fn readonly(&self) -> bool {
         match self {
             Self::Virtio(d) => d.readonly(),
+            Self::Scsi(d) => d.readonly(),
             Self::Sd(d) => d.readonly(),
             Self::Ahci(d) => d.readonly(),
         }
@@ -354,6 +371,7 @@ impl Disk {
     pub async fn read(&mut self, lba: u64, sectors: usize) -> Result<alloc::vec::Vec<u8>, DiskError> {
         match self {
             Self::Virtio(d) => d.read(lba, sectors).await.map_err(DiskError::Virtio),
+            Self::Scsi(d) => d.read(lba, sectors).await.map_err(DiskError::Scsi),
             Self::Sd(d) => d.read(lba, sectors).await.map_err(DiskError::Sd),
             Self::Ahci(d) => d.read(lba, sectors).await.map_err(DiskError::Ahci),
         }
@@ -362,6 +380,7 @@ impl Disk {
     pub async fn write(&mut self, lba: u64, data: alloc::vec::Vec<u8>) -> Result<(), DiskError> {
         match self {
             Self::Virtio(d) => d.write(lba, data).await.map_err(DiskError::Virtio),
+            Self::Scsi(d) => d.write(lba, &data).await.map_err(DiskError::Scsi),
             Self::Sd(d) => d.write(lba, &data).await.map_err(DiskError::Sd),
             Self::Ahci(d) => d.write(lba, &data).await.map_err(DiskError::Ahci),
         }
@@ -370,9 +389,11 @@ impl Disk {
     /// Make completed writes durable. SD: a write completes only once the
     /// card has programmed it, so there is nothing to flush. virtio-blk:
     /// a blocking flush (`virtio-drivers` has no other). AHCI: FLUSH CACHE.
+    /// virtio-scsi: SYNCHRONIZE CACHE.
     pub async fn flush(&mut self) -> Result<(), DiskError> {
         match self {
             Self::Virtio(d) => d.flush().map_err(DiskError::Virtio),
+            Self::Scsi(d) => d.flush().await.map_err(DiskError::Scsi),
             Self::Sd(_) => Ok(()),
             Self::Ahci(d) => d.flush().await.map_err(DiskError::Ahci),
         }

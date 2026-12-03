@@ -151,6 +151,12 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   virtio-drivers ignores it), and on a line shared with a NIC (aarch64 `virt`) the unacknowledged
   level interrupt kept the NIC's datapath task running, so `svc` never ran (found with 5 NICs).
 - `sdhci.rs`: SD card behind a standard SDHCI (the apu4's slot at 00:14.7): PIO, polled, yields.
+- `virtio_scsi.rs`: disks behind virtio-scsi (Proxmox `scsi0`; own driver, `virtio-drivers` has
+  none): SCSI commands on request queue 2 (REPORT LUNS per target 0–7, INQUIRY, TEST UNIT READY,
+  READ CAPACITY(16), MODE SENSE(6) for write protection; READ/WRITE(16), SYNCHRONIZE CACHE(10)),
+  UNIT ATTENTION retried; one disk per direct-access LUN with 512-byte blocks, named
+  `<address>/<lun>` (qemu-server numbers `scsiN` by LUN at target 0); a controller's disks share
+  it behind an `Arc<spin::Mutex>`, one request in flight, driver-owned buffers; polled, yields.
 - `ahci.rs`: SATA disks on AHCI ports (apu4 mSATA, Proxmox `sata0`, QEMU `-device ahci`): BIOS
   hand-off, one `Ahci` per port with an ATA disk (ATAPI reported, not used), IDENTIFY, READ /
   WRITE DMA (EXT), FLUSH CACHE (EXT); polled, slot 0, yields; DMA only through driver-owned

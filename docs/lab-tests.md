@@ -15,7 +15,8 @@ Variables that work with any QEMU-based script:
 - `QEMU_NIC=igb`: router NICs are QEMU's 82576 instead of virtio-net.
 - `LEATOS_ARCH=x86_64`: the x86_64 kernel (TCG; the client and ISP VMs stay aarch64).
 - `QEMU_STORE=img`: attach a store image as virtio-blk, as an SD card with `QEMU_STORE_BUS=sd`,
-  or as a SATA disk with `QEMU_STORE_BUS=ahci`
+  as a SATA disk with `QEMU_STORE_BUS=ahci`, or on virtio-scsi with `QEMU_STORE_BUS=scsi`
+  (`QEMU_SCSI_LUN=N`: at LUN N)
   (written in place).
 - `QEMU_DISK=img scripts/qemu-run.sh`: boot any disk image.
 - `QEMU_PROXMOX=1` (x86_64): the device layout of a Proxmox VE q35 VM (bridges, fixed addresses,
@@ -434,7 +435,8 @@ direction moved under 1 Mbit/s.
 
 - `scripts/store-test.sh` (also `LEATOS_ARCH=x86_64`): store read at boot, config save via the web
   interface + reboot, trials (confirm, timeout, revert, kill during the trial), corruption negative
-  controls. Also with `QEMU_STORE_BUS=sd` (and `STORE_MIB=4096` for SDHC) and `=ahci`. With
+  controls. Also with `QEMU_STORE_BUS=sd` (and `STORE_MIB=4096` for SDHC), `=ahci` and `=scsi`
+  (also `QEMU_SCSI_LUN=3`: no LUN 0). With
   `QEMU_NIC=igb`: `port.lan0.rx_moderation_us` 0 → 50 → 0 and `tx_moderation_us` 0 → 20 → 0
   applied live, wan0 left at 0 (each state and port the others' control; TX only on x86_64 with
   MSI-X, `null` on aarch64 INTx and virtio-net). `port_names` = the ports present (`wan0`,
@@ -475,9 +477,10 @@ direction moved under 1 Mbit/s.
   one core (`QEMU_SMP`) every upgraded kernel must bring up as many cores as the first (not under
   HVF, whose PSCI CPU_OFF returns); control: a kernel that does not power its cores off fails it.
   "Booted with gen=N and got DHCP" looks at the last boot only.
-- `scripts/install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`; x86_64, TCG): the installer ISO as a
-  CD, prompt answered on the console: fresh install (gaps zero, past the image untouched, GPT
-  backup zero, the disk boots with its config), config kept, `install_target=` +
+- `scripts/install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`, `=scsi`; x86_64, TCG): the
+  installer ISO as a CD, prompt answered on the console: fresh install (gaps zero, past the
+  image untouched, GPT backup zero, the disk boots with its config), config kept,
+  `install_target=` +
   `install_keep=0`, the ISO as a disk offers no disk. Negative controls: an unlisted address,
   an unconfirmed trial, a flipped module byte: nothing written, target hash unchanged
   (docs/install.md §4).
