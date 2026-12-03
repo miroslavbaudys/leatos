@@ -132,6 +132,7 @@ pub fn open(pci: &mut Pci) -> Option<Store> {
                 return None;
             };
             let (name, s) = found.swap_remove(i);
+            crate::disk_health::mark_store(&name);
             let also = if n > 1 { format!(" (WARNING: {} disks have this ID)", n) } else { String::new() };
             note(format!("using {name} (store_id={want}){also}"));
             Some(s)
@@ -144,6 +145,9 @@ pub fn open(pci: &mut Pci) -> Option<Store> {
                     found.len(),
                     found[0].0
                 ));
+            }
+            if let Some((name, _)) = found.first() {
+                crate::disk_health::mark_store(name);
             }
             (!found.is_empty()).then(|| found.swap_remove(0).1)
         }
@@ -222,6 +226,16 @@ impl Store {
     }
 
     /// The disk back (the installer writes the disk after reading its store).
+    /// The store disk's health data (`disk_health::poll`).
+    pub async fn health_raw(&mut self) -> Option<crate::drivers::RawHealth> {
+        self.disk.health_raw().await
+    }
+
+    /// Start a background self-test on the store disk.
+    pub async fn self_test(&mut self, extended: bool) -> Result<(), String> {
+        self.disk.self_test(extended).await
+    }
+
     pub fn into_disk(self) -> Disk {
         self.disk
     }

@@ -410,6 +410,16 @@ impl Disk {
     }
 }
 
+impl Disk {
+    /// Start a background self-test (ATA only; docs/disk-health.md §2.4).
+    pub async fn self_test(&mut self, extended: bool) -> Result<(), String> {
+        match self {
+            Self::Ahci(d) => d.self_test(extended).await.map_err(|e| format!("{e}")),
+            Self::Virtio(_) | Self::Scsi(_) | Self::Sd(_) => Err(String::from("this disk has no self-test")),
+        }
+    }
+}
+
 /// [`Disk::health_raw`]'s result, per format (NVMe later, M20).
 pub enum RawHealth {
     Ata(alloc::boxed::Box<ahci::HealthRaw>),

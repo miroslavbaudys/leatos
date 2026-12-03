@@ -442,6 +442,11 @@ direction moved under 1 Mbit/s.
   MSI-X, `null` on aarch64 INTx and virtio-net). `port_names` = the ports present (`wan0`,
   `lan0`), plus `lan2` while a save holds `[port.lan2]` (no such NIC), with an "unused" log line;
   control: the next save drops `[port.*]` and the list shrinks back.
+  Disk health (docs/disk-health.md): with `=ahci` the store disk reads passed, 31 °C, 1 h, QEMU's
+  7 attributes, a boot line, `/api/disk` needs the password, a short self-test lands in the
+  self-test log as passed; control `smart_sig=0` (QEMU aborts the SMART commands): no verdict,
+  "SMART commands refused", self-test 409, the store still works. On the other buses (the control
+  for "no health data"): `disk_health` empty, `/api/disk` `available` false, self-test 409.
 - `scripts/lease-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_STORE_BUS=sd`): router + lab client:
   leases listed and resolvable after a power cut (router killed after its periodic save) and after
   `POST /api/reboot`; each one `"restored":true` in `/api/status` (expiry an upper bound) until the
@@ -457,7 +462,8 @@ direction moved under 1 Mbit/s.
   FIFO on QEMU's stdin. Runs with the RAM log (the other scripts get `log=console` from
   `qemu-run.sh`). x86_64 also types on the PS/2 keyboard through QMP `send-key`
   (`scripts/lab/qmp-type.py`: Shift, a command runs). Negative controls `CLI_TEST_SKIP_SAVE=1`,
-  `CLI_TEST_LOG=console`, `CLI_TEST_KBD=0` (`kbd=0`: the keyboard checks fail).
+  `CLI_TEST_LOG=console`, `CLI_TEST_KBD=0` (`kbd=0`: the keyboard checks fail). `disk`: the
+  verdict line with `QEMU_STORE_BUS=ahci`, else "no health data".
 - `scripts/pppoe-test.sh` (also `LEATOS_ARCH=x86_64`): the ISP VM as a PPPoE-only AC, the router
   driven over the CLI: DHCP → PPPoE live (password never printed), PADT at reboot + PPPoE from the
   store, back to DHCP; x86_64 also step 5: PPPoE again, then the ACPI power button over the QEMU

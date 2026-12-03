@@ -113,14 +113,19 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   (`arch::rtc::write` releases the divider last: next second 500 ms later). Marks (the RTC found
   right against SNTP) are stored with the leases; before SNTP it holds the RTC's time if the
   stored mark vouches for it (`holding`, served by `net::ntp`, `scripts/holdover-test.sh`).
-- `src/disk_health.rs`: every disk's raw health data, read once in `store::open`; a boot line
-  `disk health`, `GET /api/disk/raw` (docs/disk-health.md).
+- `src/disk_health.rs` (docs/disk-health.md): every disk's health read once in `store::open`
+  (`read_at_boot`, `mark_store`), the store disk's again every 30 min by `svc` (`due` / `poll`;
+  every minute while a self-test runs, 3 s after one starts); parsed by `crates/ata` into
+  `crates/disk-health`; a snapshot for `/api/status` `disk_health`, `GET /api/disk`,
+  `/api/disk/raw` and the CLI's `disk`. Log lines at boot, then on a verdict change or a counter
+  rise. A read fails on a timeout, a failed IDENTIFY, or SMART on but status and data refused
+  (`smart_sig=0`); after 3 in a row it stops.
 - `src/console.rs`: `println!`, `fatal_println!` (also drawn by `drivers::screen`). The CLI's input
   line is redrawn after other output; UART RX interrupt and the PS/2 keyboard (`arch::kbd`) → one
   lock-free ring. Once the CLI is up, log messages go to a 64 KiB RAM log (`log=console` keeps them
   on the UART; fatal paths dump its tail).
 - `src/cli.rs`: the console CLI inside `svc` (serial, or the screen's keyboard): reads `console`'s
-  RX ring line by line. `status`, `leases`, `routes`, `log [N|all|clear]`, `config show
+  RX ring line by line. `status`, `leases`, `routes`, `disk`, `log [N|all|clear]`, `config show
   [running|stored|pending]`, `config set/unset/diff/save/discard` as TOML assignments on a pending
   copy, `reboot`.
 
@@ -167,7 +172,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   COMRESET (SERR cleared after it), at 3 Gb/s, engine on, then an HBA reset (GHC.HR). `Disk::open` returns one disk per port, named `<PCI address>/<port>`.
   Health, read only (`health_raw`, docs/disk-health.md): CHECK POWER MODE, SMART RETURN STATUS
   (from the D2H register FIS) / READ DATA / THRESHOLDS / logs 01h, 06h, READ LOG EXT (directory,
-  Device Statistics, Phy Event Counters); `Disk::health_raw` is `None` for the other disks.
+  Device Statistics, Phy Event Counters), `self_test` (D4h, background short / extended only);
+  `Disk::health_raw` is `None` for the other disks. `smart_sig=0` drops the 4Fh/C2h signature
+  (lab control).
 - `ccp.rs`: AMD CCP TRNG, PCI 1022:1537.
 - `virtio_serial.rs`: virtio-serial (multiport console) as the guest agent's channel
   (Proxmox `agent: 1`): the control protocol (`DEVICE_READY`, `PORT_READY`, `PORT_NAME`,

@@ -531,6 +531,13 @@
         </form>
       </div>
     </div>
+    <div class="card" id="diskcard" hidden><h3>Disk health</h3>
+      <table class="kv" id="disks"></table>
+      <div class="row"><button id="selftest" class="plain" title="SMART short self-test in the background (about 2 minutes); the disk keeps working">Start a short self-test</button></div>
+      <div id="diskmsg" class="msg"></div>
+      <details id="diskattrs"><summary>SMART attributes</summary><table id="dattrs"></table></details>
+      <p class="hint">Read at boot and every 30 minutes. Only SATA disks report health; a virtual disk's values are its hypervisor's.</p>
+    </div>
     <div class="card"><h3>Backup and restore</h3>
       <div class="row"><a id="export" href="/api/config" download="config.toml">Export config.toml</a>
         <label class="check" style="margin:0">Import:<input id="import" type="file" accept=".toml,text/plain"></label>
@@ -855,6 +862,46 @@ function showTemp(t) {
   $("t-temp2").textContent = "one sensor for the whole chip" + (t.htc_mc != null ? ` · throttles at ${degC(t.htc_mc)}` : "");
   drawLine("temp");
 }
+// disk_health = [{name, desc, store, verdict, findings, temperature_c, ...}]
+// (docs/disk-health.md §2.4): the disks that report health.
+function showDisk(list) {
+  $("diskcard").hidden = !list?.length;
+  if (!list?.length) return;
+  const dash = (v, f = (x) => x) => v === null || v === undefined ? "–" : f(v);
+  $("disks").innerHTML = list.map((d) => {
+    const cls = d.verdict === "passed" ? "up" : d.verdict === "warning" ? "warn" : "down";
+    const v = d.verdict ? `<span class="${cls}">${esc(d.verdict)}</span>` : "not read";
+    const f = (d.findings || []).map(esc).join("<br>");
+    return rows([[d.name + (d.store ? " (store)" : ""), esc(d.desc)], ["Verdict", v + (f ? `<br><span class="muted">${f}</span>` : "")],
+      ...(d.problem ? [["Problem", `<span class="warn">${esc(d.problem)}</span>`]] : []),
+      ...(d.verdict ? [["Temperature", dash(d.temperature_c, (t) => t + " °C") + (d.temperature_warn_c != null ? ` <span class="muted">(limit ${d.temperature_warn_c} °C)</span>` : "")],
+        ["Wear", dash(d.percentage_used, (u) => u + " % used" + (d.used_estimated ? " (estimated)" : ""))],
+        ["Errors", `media ${dash(d.media_errors)}, link ${dash(d.link_errors)}`],
+        ["Power", `${dash(d.power_on_hours, (h) => n(h) + " h")}, ${dash(d.power_cycles, n)} cycles, ${dash(d.unsafe_shutdowns, n)} unsafe shutdowns`],
+        ["Written", dash(d.bytes_written, bytes) + (d.written_per_day != null ? ` · ${bytes(d.written_per_day)} per day` : "")],
+        ["Last self-test", d.last_self_test ? esc(d.last_self_test.result) + (d.last_self_test.at_hours != null ? ` at ${n(d.last_self_test.at_hours)} h` : "") : "none"],
+        ["Read", `${dur(d.read_s_ago)} ago`]] : [])]);
+  }).join("");
+  if ($("diskattrs").open) showAttrs();
+}
+async function showAttrs() {
+  try {
+    const { r, j } = await api("GET", "/api/disk");
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    $("dattrs").innerHTML = "<tr><th>Disk</th><th class=num>ID</th><th>Attribute</th><th class=num>Value</th><th class=num>Worst</th><th class=num>Threshold</th><th class=num>Raw (low 32 bits)</th></tr>" +
+      j.disks.filter((d) => d.ata?.attributes).flatMap((d) => d.ata.attributes.map((a) =>
+        `<tr><td>${esc(d.name)}</td><td class=num>${a.id}</td><td>${esc(a.name ?? "vendor-specific")}${a.prefail ? ' <span class="muted">pre-fail</span>' : ""}</td>` +
+        `<td class=num>${a.value}</td><td class=num>${a.worst}</td><td class=num>${a.threshold ?? "–"}</td><td class=num>${n(a.raw32)}</td></tr>`)).join("");
+  } catch (e) { $("dattrs").innerHTML = `<tr><td>${esc(String(e))}</td></tr>`; }
+}
+$("diskattrs").addEventListener("toggle", () => { if ($("diskattrs").open) showAttrs(); });
+$("selftest").onclick = async () => {
+  if (!(await ensureLogin())) return;
+  try {
+    const { r, j } = await api("POST", "/api/disk/selftest/short");
+    $("diskmsg").textContent = j.ok ? "Self-test started: the result shows here in a few minutes." : `Refused (${r.status}): ${j.error}`;
+  } catch (e) { $("diskmsg").textContent = "Request failed: " + e; }
+};
 // memory = {ram, kernel, staging, heap (bytes), history_used_kib} or null;
 // heap.used = now.
 function showMem(m, heap, pool) {
@@ -998,6 +1045,7 @@ async function refresh() {
   trackRates(st);
   if (st.cpu) showCpu(st.cpu);
   showTemp(st.temp);
+  showDisk(st.disk_health);
   showMem(st.memory, st.heap, st.pool);
   if (page === "") drawRate();
   authAvailable = !!st.mgmt.auth; showLogin();

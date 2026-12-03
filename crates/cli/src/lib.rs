@@ -50,6 +50,8 @@ pub enum Command {
     Status,
     Leases,
     Routes,
+    /// `disk`: each disk's health (docs/disk-health.md).
+    Disk,
     /// `log [N|all|clear]`: the last N lines of the RAM log (`None` = all).
     Log(LogArg),
     Show(Which),
@@ -67,6 +69,7 @@ commands:
   status                         system, ports, WAN, time, watchdog, CPU
   leases                         DHCP leases
   routes                         routing table
+  disk                           disk health (SMART)
   log [N|all|clear]              messages since boot (default: last 40 lines)
   config show [running|stored|pending]
   config set <setting> = <value> edit (TOML), e.g. config set shaping.up_kbit = 18000
@@ -91,6 +94,7 @@ pub fn parse(line: &str) -> Result<Option<Command>, String> {
         ("status", []) => Command::Status,
         ("leases", []) => Command::Leases,
         ("routes", []) => Command::Routes,
+        ("disk", []) => Command::Disk,
         ("log", []) => Command::Log(LogArg::Last(LOG_DEFAULT_LINES)),
         ("log", ["all"]) => Command::Log(LogArg::All),
         ("log", ["clear"]) => Command::Log(LogArg::Clear),
@@ -123,7 +127,7 @@ pub fn parse(line: &str) -> Result<Option<Command>, String> {
         ("config", ["discard"]) => Command::Discard,
         ("config", _) => return bad("usage: config show|set|unset|diff|save|discard"),
         (
-            "help" | "?" | "status" | "leases" | "routes" | "reboot",
+            "help" | "?" | "status" | "leases" | "routes" | "disk" | "reboot",
             _,
         ) => return Err(alloc::format!("{first} takes no arguments")),
         _ => return Err(alloc::format!("unknown command: {first} (try help)")),

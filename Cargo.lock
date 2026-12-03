@@ -898,12 +898,14 @@ name = "leatos-kernel"
 version = "0.1.0"
 dependencies = [
  "aarch64-cpu",
+ "ata",
  "auth",
  "bitflags 2.13.2",
  "boot-image",
  "cli",
  "config",
  "config-store",
+ "disk-health",
  "fdt",
  "fwd",
  "install-image",

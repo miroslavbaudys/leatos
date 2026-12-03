@@ -31,6 +31,8 @@ fault-panic = ["smoke-test"]
 wg-replay-off = ["proto-wg/replay-off"]
 
 [dependencies]
+ata.workspace = true
+disk-health.workspace = true
 proto-dhcp.workspace = true
 proto-dns.workspace = true
 proto-sntp.workspace = true

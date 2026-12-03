@@ -26,8 +26,9 @@
 //! - Health, read only ([`Ahci::health_raw`], docs/disk-health.md §1.1):
 //!   CHECK POWER MODE, SMART RETURN STATUS / READ DATA / READ THRESHOLDS /
 //!   READ LOG, READ LOG EXT (log directory, Device Statistics, Phy Event
-//!   Counters). Nothing that changes the disk's state (no SMART ENABLE, no
-//!   self-test yet).
+//!   Counters). Nothing that changes the disk's state (no SMART ENABLE);
+//!   [`Ahci::self_test`] starts a short or extended self-test in the
+//!   background (never captive: it would block the store's writes).
 
 use crate::mm::dma::DmaRegion;
 use crate::mmio::Region;
@@ -110,7 +111,15 @@ const SMART_READ_DATA: u8 = 0xd0;
 const SMART_READ_THRESHOLDS: u8 = 0xd1;
 const SMART_READ_LOG: u8 = 0xd5;
 const SMART_RETURN_STATUS: u8 = 0xda;
+const SMART_EXECUTE_OFFLINE: u8 = 0xd4;
 const SMART_LBA: u64 = 0xc2_4f00;
+
+/// LBA mid / high of every SMART command: 4Fh / C2h. `smart_sig=0` (the
+/// lab's negative control, docs/lab-tests.md) leaves them out, so the
+/// disk aborts every SMART command.
+fn smart_lba() -> u64 {
+    if crate::config::arg_of("smart_sig") == Some("0") { 0 } else { SMART_LBA }
+}
 /// FIS type of a D2H register FIS (SATA 10.5.6).
 const FIS_D2H: u8 = 0x34;
 const FIS_H2D: u32 = 0x27;
@@ -699,7 +708,7 @@ impl Ahci {
         }
         let fatal = |e: &Error| matches!(e, Error::Timeout(_) | Error::NotReady { .. });
         if smart_on {
-            let r = self.run_regs(ATA_SMART, SMART_RETURN_STATUS, SMART_LBA, "SMART RETURN STATUS").await;
+            let r = self.run_regs(ATA_SMART, SMART_RETURN_STATUS, smart_lba(), "SMART RETURN STATUS").await;
             let stop = r.as_ref().is_err_and(fatal);
             h.status = Some(r.map(|r| SmartStatus::from_regs(r[5], r[6])));
             if stop {
@@ -717,7 +726,7 @@ impl Ahci {
                     Part::Thresholds => "SMART READ THRESHOLDS",
                     _ => "SMART READ LOG",
                 };
-                let r = self.read_sector(ATA_SMART, feature, SMART_LBA | log as u64, what).await;
+                let r = self.read_sector(ATA_SMART, feature, smart_lba() | log as u64, what).await;
                 if r.as_ref().is_err_and(fatal) {
                     h.parts.push((part, r));
                     return h;
@@ -783,6 +792,16 @@ impl Ahci {
             h.parts.push((Part::PhyEvents, r));
         }
         h
+    }
+}
+
+impl Ahci {
+    /// Start a self-test in the background (SMART EXECUTE OFF-LINE
+    /// IMMEDIATE, 01h short / 02h extended): the disk keeps serving
+    /// commands; the result lands in the self-test log.
+    pub async fn self_test(&mut self, extended: bool) -> Result<(), Error> {
+        let kind = if extended { 2 } else { 1 };
+        self.run_regs(ATA_SMART, SMART_EXECUTE_OFFLINE, smart_lba() | kind, "SMART self-test").await.map(|_| ())
     }
 }
 

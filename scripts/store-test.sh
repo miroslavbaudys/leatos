@@ -37,6 +37,13 @@
 #   §3.5): without store_id= the first, with a warning; store_id= of the
 #   second -> the second (the control: order alone would pick the first);
 #   an ID no disk has, or no ID at all -> no store.
+# Disk health (docs/disk-health.md): with QEMU_STORE_BUS=ahci the store disk
+#   reads passed, 31 °C, 1 h, QEMU's 7 attributes, a boot line; a short
+#   self-test lands in the self-test log as passed; /api/disk needs the
+#   password. Control: smart_sig=0 (SMART commands without 4Fh/C2h, which
+#   QEMU aborts) -> no verdict, "SMART commands refused", self-test 409. On
+#   the other buses (the control for "no health data"): disk_health is
+#   empty, /api/disk says not available.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -388,6 +395,46 @@ up 1 || true
 check "control, no password anywhere: login refused" "403 false none" "$(code -u admin:anything -X POST "$URL/api/login") $(status mgmt.auth) $(status mgmt.password)"
 check "  ... reads are public then (info, status, config.json)" '{"auth":false} 200 200' "$(curl -s -m 10 "$URL/api/info" || true) $(code "$URL/api/status") $(code "$URL/api/config.json")"
 stop
+
+echo "== disk health"
+"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" >/dev/null
+AUTH=admin:test
+disk() { curl -s -m 10 -u "$AUTH" -o "$WORK/disk" "$URL/api/disk" || true; json "$WORK/disk" "$1"; }
+attr_ids() { python3 -I -c 'import json,sys
+d=json.load(open(sys.argv[1]))["disks"][0]
+print(",".join(str(a["id"]) for a in (d.get("ata") or {}).get("attributes", [])))' "$WORK/disk" 2>/dev/null || true; }
+if [[ "${QEMU_STORE_BUS:-virtio}" == ahci ]]; then
+  boot health "mgmt=wan mgmt_pass=test" QEMU_NET=user QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80"
+  up 1 || true
+  check "SATA store disk: passed, 31 °C, 1 h" "passed 31 1 true" \
+    "$(status disk_health.0.verdict) $(status disk_health.0.temperature_c) $(status disk_health.0.power_on_hours) $(status disk_health.0.store)"
+  disk available >/dev/null
+  check "  ... QEMU's 7 attributes" "1,3,4,5,9,12,190" "$(attr_ids)"
+  check "  ... a boot line" 1 "$(count 'disk health     : [0-9a-f:.]*/0: passed (31 °C, 1 h, 7 attributes)')"
+  check "  ... /api/disk needs the password" 401 "$(code "$URL/api/disk")"
+  check "short self-test -> 200" 200 "$(code -u "$AUTH" -X POST "$URL/api/disk/selftest/short")"
+  r=""
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    r="$(status disk_health.0.last_self_test.result)"
+    [[ "$r" == passed ]] && break
+    sleep 1
+  done
+  check "  ... in the self-test log, passed" passed "$r"
+  stop
+  boot health-sig "mgmt=wan mgmt_pass=test smart_sig=0" QEMU_NET=user QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80"
+  up 1 || true
+  check "control smart_sig=0: the check above fails (no verdict)" null "$(status disk_health.0.verdict)"
+  check "  ... SMART commands refused" 1 "$(status disk_health.0.problem | grep -c 'SMART commands refused' || true)"
+  check "  ... self-test refused" 409 "$(code -u "$AUTH" -X POST "$URL/api/disk/selftest/short")"
+  check "  ... the store still works" 1 "$(count 'store at LBA')"
+  stop
+else
+  boot health "mgmt=wan mgmt_pass=test" QEMU_NET=user QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80"
+  up 1 || true
+  check "no SATA disk: no health data (control for the ahci check)" "[] false" "$(status disk_health) $(disk disks.0.available)"
+  check "  ... self-test refused" 409 "$(code -u "$AUTH" -X POST "$URL/api/disk/selftest/short")"
+  stop
+fi
 
 WHAT="$ARCH, ${QEMU_STORE_BUS:-virtio}, $STORE_MIB MiB"
 if [[ "$FAILED" == 0 ]]; then echo "STORE TEST ($WHAT): PASS"; else echo "STORE TEST ($WHAT): FAIL"; exit 1; fi

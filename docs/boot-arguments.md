@@ -153,6 +153,7 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | `install_target=<PCI address>` | – | with `install=1`: write this disk without asking (e.g. `00:04.0`, as the installer lists it) |
 | `install_keep=0` | – | with `install=1`: do not carry the target's stored config over |
 | `module_carve=0` | – | lab only: the heap does not leave the boot module (install image) out, so it overwrites it and the image's hash fails (docs/install.md §3.2: the negative control) |
+| `smart_sig=0` | – | lab only: SMART commands go out without their 4Fh/C2h signature, so a disk (QEMU's) aborts them: no health verdict, self-tests refused (the negative control of store-test's disk health check, docs/disk-health.md) |
 | `heap=list` | – | the old first-fit linked-list allocator: the heap bench's control, fallback |
 | `fwd_bench=N` | – | time the per-packet forwarding path at boot on the last core, no NICs: 256 NATed TCP flows through the forwarder, the VLAN tag and each queue kind (sparse and bulk, in context and alone), N rounds (1–50), best / median ns per packet (`selftest::forward_bench`); for build-flag, offload and queue A/B tests |
 | `wg_bench=N` | – | time WireGuard's crypto at boot on the last core, no NICs: seal / open of 1420 B and 64 B transport packets (ns per packet, Mbit/s), the handshake's initiate / respond / complete (µs), N rounds (1–50), best / median (`selftest::wg_bench`); the go/no-go measurement of docs/wireguard.md §8 |

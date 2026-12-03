@@ -157,8 +157,8 @@ the rest show as ID + raw.
 - `GET /api/disk/raw` (logged in only; step 1, done): every disk's raw health data as hex, a
   refused part as `{"error": ...}` (fixtures for the crates). A path of its own: mgmt drops query
   strings.
-- `POST /api/disk/selftest` (`short` | `extended`; logged in only): background tests only.
-- CLI `show disk`; a "Disk" section on the web status page.
+- `POST /api/disk/selftest/short` | `/extended` (logged in only): background tests only.
+- CLI `disk`; a "Disk health" card on the web page's System page.
 
 ## 3. NVMe storage (M20)
 
@@ -181,10 +181,10 @@ the rest show as ID + raw.
   apu4's mSATA (`/api/disk/raw`), NVMe logs; property tests of the policy in `disk-health`. Fuzz
   targets `ata` and `nvme` (M20).
 - **Lab, ATA** (`QEMU_STORE_BUS=ahci scripts/store-test.sh`, case `health`): the page shows 7
-  attributes, 31 °C, power-on hours 1, passed; after `POST /api/disk/selftest` the self-test log
-  has one entry with status 0. Negative controls: a `fault-smart` feature that omits 4Fh/C2h
-  (QEMU aborts: the check must fail), and `QEMU_STORE_BUS=virtio` (not available, no
-  attributes).
+  attributes, 31 °C, power-on hours 1, passed; after `POST /api/disk/selftest/short` the
+  self-test log has one entry with status 0. Negative controls: the boot argument `smart_sig=0`
+  that omits 4Fh/C2h (QEMU aborts: the check fails), and `QEMU_STORE_BUS=virtio` (not
+  available, no attributes).
 - **Lab, NVMe** (M20): passed at boot; `qom-set ... smart_critical_warning 4` over QMP (as
   `cli-test.sh` uses QMP) turns it to failing with a log line; the control without the
   `qom-set` stays passed. Data units written must rise after a store write (proves the log is
@@ -201,6 +201,7 @@ the rest show as ID + raw.
 3. `crates/disk-health` + `crates/ata` with QEMU's and the apu4's dumps as fixtures; fuzz `ata`.
    **Done 2026-12-03** (§7).
 4. Kernel: poller, snapshot, back-off, log lines; API, CLI, web page; lab check and controls.
+   **Done in QEMU 2026-12-03** (§7).
 5. On the apu4: persisted, the values against what the disk's vendor tool or smartctl shows
    (once, with the disk in another machine, or skipped).
 6. M20: `crates/nvme`, the driver, `QEMU_STORE_BUS=nvme`, installer target.
@@ -270,3 +271,13 @@ IDENTIFY checksum redone). The apu4's disk reads as passed with one informationa
 media and link errors, 18 unsafe shutdowns, 22 power cycles, 7 h. Changes against §2.1: 233 is
 never read as wear (this disk counts GiB in it), a raw 194 / 190 is only its low byte, signed.
 Fuzz target `ata` (600 s clean).
+
+**Step 4 (2026-12-03, QEMU).** `disk_health.rs` parses with `crates/ata`, polls the store disk
+every 30 min from `svc` (every minute while a self-test runs, 3 s after one starts), logs at boot
+(`disk health : 00:03.0/0: passed (31 °C, 1 h, 7 attributes)`) and on a verdict change or a rise,
+and stops after 3 failed reads. A read also fails when SMART is on but status and data are both
+refused (else such a disk would read "passed"). `/api/status` `disk_health`, `GET /api/disk`,
+`POST /api/disk/selftest/short|extended` (a store op in `svc`), CLI `disk`, a "Disk health" card
+on the System page (attributes on demand). The lab's control is the boot argument `smart_sig=0`
+instead of a `fault-smart` feature (as the other lab controls). store-test (aarch64 and x86_64,
+ahci and virtio), cli-test (ahci both, virtio), lease-, persist- and install-test (ahci) pass.

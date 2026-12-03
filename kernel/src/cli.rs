@@ -276,6 +276,7 @@ impl Cli {
             Command::Status => status(ctx, &self.wan),
             Command::Leases => leases(ctx),
             Command::Routes => routes(ctx),
+            Command::Disk => crate::println!("{}", crate::disk_health::cli_text().trim_end()),
             Command::Log(arg) => self.log(arg),
             Command::Show(w) => {
                 let c = match w {

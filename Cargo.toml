@@ -33,6 +33,7 @@ install-image = { path = "crates/install-image" }
 text-screen = { path = "crates/text-screen" }
 ps2-kbd = { path = "crates/ps2-kbd" }
 disk-health = { path = "crates/disk-health" }
+ata = { path = "crates/ata" }
 proto-wg = { path = "crates/proto-wg" }
 proto-qga = { path = "crates/proto-qga" }
 

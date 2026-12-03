@@ -208,6 +208,10 @@ enum Route {
     Log,
     /// Every disk's raw health data (docs/disk-health.md); logged in only.
     DiskRaw,
+    /// Every disk's health, parsed.
+    Disk,
+    /// Start a self-test on the store disk: extended or short.
+    DiskSelfTest(bool),
 }
 
 /// Work for the store, done by the services task (it may take a while and
@@ -231,6 +235,9 @@ pub enum StoreOp {
     Confirm(&'static str, Slot, RecordHeader),
     /// Erase this boot's trial record in an area.
     Revert(&'static str, Slot),
+    /// Start a background self-test on the store disk (extended or short;
+    /// docs/disk-health.md §2.4).
+    SelfTest(bool),
 }
 
 /// A trial this boot runs (a config or a kernel).
@@ -555,6 +562,20 @@ impl Mgmt {
                 }
                 (200, String::from("{\"ok\":true,\"detail\":\"confirmed\"}"), false)
             }
+            (StoreOp::SelfTest(extended), Ok(_)) => {
+                let what = if *extended { "extended" } else { "short" };
+                println!("  mgmt            : {what} disk self-test started");
+                crate::disk_health::poll_soon();
+                (
+                    200,
+                    format!("{{\"ok\":true,\"detail\":\"{what} self-test started\"}}"),
+                    false,
+                )
+            }
+            (StoreOp::SelfTest(_), Err(e)) => {
+                println!("  mgmt            : disk self-test refused: {e}");
+                (409, format!("{{\"ok\":false,\"error\":{}}}", json_str(&e)), false)
+            }
             (StoreOp::Revert(area, _), r) => {
                 // Reboot even if erasing failed: the record is marked
                 // booted, so the next boot reverts it.
@@ -708,6 +729,9 @@ impl Mgmt {
             (Method::Post, "/api/logout") => Ok(Route::Logout),
             (Method::Get, "/api/log") => Ok(Route::Log),
             (Method::Get, "/api/disk/raw") => Ok(Route::DiskRaw),
+            (Method::Get, "/api/disk") => Ok(Route::Disk),
+            (Method::Post, "/api/disk/selftest/short") => Ok(Route::DiskSelfTest(false)),
+            (Method::Post, "/api/disk/selftest/extended") => Ok(Route::DiskSelfTest(true)),
             (
                 _,
                 "/" | "/index.html" | "/api/info" | "/api/status" | "/api/upgrade" | "/api/upgrade/persist"
@@ -715,7 +739,8 @@ impl Mgmt {
                 | "/api/config" | "/api/config.json" | "/api/config/effective"
                 | "/api/config/effective.json" | "/api/config/confirm"
                 | "/api/config/revert" | "/api/login" | "/api/logout" | "/api/log"
-                | "/api/disk/raw",
+                | "/api/disk/raw" | "/api/disk" | "/api/disk/selftest/short"
+                | "/api/disk/selftest/extended",
             ) => {
                 Err((405, "method not allowed"))
             }
@@ -740,7 +765,16 @@ impl Mgmt {
             }
             if changes_config
                 || changes_image
-                || matches!(r, Route::Upgrade | Route::Reboot | Route::Login | Route::Log | Route::DiskRaw)
+                || matches!(
+                    r,
+                    Route::Upgrade
+                        | Route::Reboot
+                        | Route::Login
+                        | Route::Log
+                        | Route::DiskRaw
+                        | Route::Disk
+                        | Route::DiskSelfTest(_)
+                )
             {
                 self.authorized(&head, peer)?;
             }
@@ -750,7 +784,11 @@ impl Mgmt {
             if changes_image && !self.has_store {
                 return Err((501, "no store: the kernel cannot be stored"));
             }
-            if (changes_config || changes_image) && self.op_busy {
+            let self_test = matches!(r, Route::DiskSelfTest(_));
+            if self_test && !self.has_store {
+                return Err((501, "no store: the self-test runs on the store's disk"));
+            }
+            if (changes_config || changes_image || self_test) && self.op_busy {
                 return Err((409, "another store operation is in progress"));
             }
             match r {
@@ -883,6 +921,14 @@ impl Mgmt {
             Route::DiskRaw => {
                 let body = crate::disk_health::raw_json();
                 self.conns[i].respond_json(200, &body);
+            }
+            Route::Disk => {
+                let body = crate::disk_health::disk_json();
+                self.conns[i].respond_json(200, &body);
+            }
+            Route::DiskSelfTest(extended) => {
+                self.op = Some((Some(i), StoreOp::SelfTest(extended)));
+                self.op_busy = true;
             }
             Route::ConfigConfirm
             | Route::ConfigRevert
@@ -1411,11 +1457,12 @@ fn status_json(
         }
     };
     let microcode = crate::smp::microcode_json();
+    let disk_health = crate::disk_health::status_json();
     let _ = write!(
         s,
         "{{\"version\":{},\"build\":{},\"page\":\"{PAGE_ID:08x}\",\"image\":{image},\"arch\":{},\"cmdline\":{},\"config\":{},\"overrides\":{{{}}},\"store\":{},\"disks\":[{}],\"trial\":{},\"uptime_s\":{},\"forwarded\":{},\"dropped\":{},\"tx_failed\":{},\"nic_lock_waits\":{{\"rx\":{},\"tx\":{},\"rx_us\":{},\"tx_us\":{}}},\"vlan_drops\":{},\"conntrack\":{},\"early_drops\":{},\"conntrack_pass_us\":{{\"last\":{},\"max\":{}}},\"housekeeping_us\":{{\"last\":{},\"max\":{}}},\"revoked\":{},\"rejected\":{},\"icmp_errors\":{},\"unreachable6\":{},\"neigh_probes\":{},\"lan_nd\":{{\"arp_replies\":{},\"na_sent\":{},\"conflicts\":{},\"local_no_route\":{},\"local_queued\":{},\"local_dropped\":{}}},\"wan_nd\":{{\"medium\":\"{}\",\"arp_replies\":{},\"na_sent\":{}}},\"wan_dhcp\":{},\"local\":{{\"udp_dropped\":{},\"udp_unbound\":{},\"echo_replies\":{},\"other_dropped\":{},\"tcp\":{}}},\
          \"pool\":{{\"free\":{pool_free},\"capacity\":{pool_cap},\"alloc_failures\":{pool_fail}}},\
-         \"heap\":{{\"used\":{heap_used},\"free\":{heap_free},{heap_ops}}},\"cpu\":{cpu},\"temp\":{temp},\"memory\":{memory},\"microcode\":{microcode},\"wan_lease\":{wan_lease},\"pppoe\":{},\"pppoe_drops\":{},\
+         \"heap\":{{\"used\":{heap_used},\"free\":{heap_free},{heap_ops}}},\"cpu\":{cpu},\"temp\":{temp},\"disk_health\":{disk_health},\"memory\":{memory},\"microcode\":{microcode},\"wan_lease\":{wan_lease},\"pppoe\":{},\"pppoe_drops\":{},\
          \"fragments\":{{\"forwarded\":{},\"parked\":{},\"park_drops\":{},\"split\":{},\"split_drops\":{}}},\"drop_reasons\":{{{}}},\"entropy\":{},\"mgmt\":{{\"on_wan\":{},\"auth\":{},\"password\":{},\"upgrade\":{},\"persist\":{},\"origin_check\":{},\"refused\":{{\"host\":{},\"cross_site\":{}}},\"throttle\":{{\"sources\":{},\"throttled\":{},\"hash_busy\":{},\"evicted\":{}}}}},\"port_names\":[{}],\"interfaces\":[",
         json_str(env!("CARGO_PKG_VERSION")),
         json_str(env!("LEATOS_BUILD")),

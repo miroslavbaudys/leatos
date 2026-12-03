@@ -667,6 +667,7 @@ async fn store_op(
             .await
             .map(|()| (String::from("erased"), None))
             .map_err(e),
+        StoreOp::SelfTest(extended) => st.self_test(*extended).await.map(|()| (String::from("started"), None)),
     }
 }
 
@@ -955,6 +956,9 @@ pub async fn run(
         }
         if leases.due() {
             leases.save(store.as_mut(), services.as_ref()).await;
+        }
+        if crate::disk_health::due() {
+            crate::disk_health::poll(store.as_mut()).await;
         }
         let cli_action = cli.step(&Ctx {
             hosts: &hosts,
