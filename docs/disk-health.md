@@ -197,7 +197,7 @@ the rest show as ID + raw.
 1. AHCI: `features`, D2H registers, `health_raw()`, `/api/disk/raw`. **Done in QEMU
    2026-12-03** (§7).
 2. A raw dump from the apu4's mSATA (G5RM3G032-M) with an in-RAM upload (a reboot undoes it;
-   the user's OK first: it is the home router).
+   the user's OK first: it is the home router). **Done 2026-12-03** (§7).
 3. `crates/disk-health` + `crates/ata` with QEMU's and the apu4's dumps as fixtures; fuzz `ata`.
 4. Kernel: poller, snapshot, back-off, log lines; API, CLI, web page; lab check and controls.
 5. On the apu4: persisted, the values against what the disk's vendor tool or smartctl shows
@@ -227,3 +227,35 @@ logs `disk health : <name>: SMART passed, 7 attributes; read ...` and serves
 of QEMU's table (190 = 69, raw 1Fh = 31 °C, threshold 50), both checksums right, logs 01h and
 06h read, no GP logs (QEMU has none); 401 without the password. `QEMU_STORE_BUS=virtio`:
 `"health": null`, no log line.
+
+**Step 2 (2026-12-03, apu4).** 8caab20 uploaded in RAM; the raw dump is kept in
+`target/apu4/disk-health-raw-2026-12-03.json` (gitignored: IDENTIFY holds the serial; blank it
+in the fixture). The G5RM3G032-M (firmware 2.71, SSD, TRIM, link at 6 Gb/s) gave every part but
+the SMART error log: RETURN STATUS passed, both checksums right, 22 attributes, the self-test log
+(no test run yet), GP log directory, Device Statistics pages 0, 1, 5, 7, Phy Event Counters. The
+first real run of the GP-log path; the boot carried on normally after the abort.
+
+What the parser (step 3) must handle, from this disk:
+
+- **Claims a log it refuses:** SMART data byte 370 says error logging, but log 01h is aborted
+  (error 04h ABRT); GP log 03h is not in the directory either. A refused part is not a finding.
+- **No real temperature:** attribute 194 raw 80h / 81h / 7Fh (current / highest / lowest) and
+  Device Statistics page 5 current = highest = 80h (128): a constant, i.e. no sensor, though
+  page 5 marks the entries valid. 80h as a signed byte is −128; treat it and anything above
+  the specified maximum (page 5 offset 58h: 65 °C here) as "no temperature".
+- **Power-on hours packed:** attribute 9 raw `07 00 00 00 20 63`: only the low 32 bits are hours
+  (7; Device Statistics page 1 agrees). Read the vendor fields' widths per attribute.
+- **Write counters disagree:** attribute 241 = 59 and 242 = 30 (GiB written / read, the Phison
+  style) fit a factory test of a 30 GB disk (two full writes, one full read); Device Statistics
+  page 1 says 481 746 308 sectors written (246.7 GB), about 3.9 × more. Prefer the standard
+  field only when it is plausible against capacity × hours, else mark both; settle on this disk
+  by measuring a known write (a stored kernel: ~5.6 MB) between two reads.
+- **Wear:** Device Statistics page 7 percentage used 0; attribute 231 (life left) 100,
+  threshold 10; 230 raw 100. 5, 196, 187, 171, 172, 181, 182, 195, 201, 204 all 0.
+- **Unsafe shutdowns:** attribute 174 = 18 of 22 power cycles. Some are the factory's; the rest
+  are the apu4's resets and power-offs: leatos never tells the disk it goes down. Linux sends
+  STANDBY IMMEDIATE only before a power-off, not a reboot; an SSD without power-loss protection
+  may lose its mapping cache in an unsafe power cut. Open: FLUSH CACHE + STANDBY IMMEDIATE in
+  the shutdown path (power button, `reboot`, upgrade, panic), checked by 174 not rising.
+- **Phy counters (since power-on):** 009h (PhyRdy → PhyNRdy) 1, 00Ah (COMRESET signatures) 2,
+  every CRC and R_ERR counter 0: the link is clean (the earlier Transcend failed at the link).
