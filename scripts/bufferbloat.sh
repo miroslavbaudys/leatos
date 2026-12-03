@@ -62,10 +62,14 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/leatos-bloat.XXXXXX")
 trap 'rm -rf "$WORK"; jobs -p | xargs kill 2>/dev/null || true' EXIT
 
 # ---- which path are we measuring? ---------------------------------------------------------
-if [[ "$FAMILY" == 6 ]]; then
-  gw=$(route -n get -inet6 "$PING_TARGET" 2>/dev/null | awk '/gateway:/{print $2}')
+# macOS: route -n get; Linux: ip route get ("... via GW dev ...").
+if [[ "$(uname)" == Linux ]]; then
+  gw=$(ip -"$FAMILY" route get "$PING_TARGET" 2>/dev/null |
+    awk '{for (i = 1; i < NF; i++) if ($i == "via") print $(i + 1)}' || true)
+elif [[ "$FAMILY" == 6 ]]; then
+  gw=$(route -n get -inet6 "$PING_TARGET" 2>/dev/null | awk '/gateway:/{print $2}' || true)
 else
-  gw=$(route -n get "$PING_TARGET" 2>/dev/null | awk '/gateway:/{print $2}')
+  gw=$(route -n get "$PING_TARGET" 2>/dev/null | awk '/gateway:/{print $2}' || true)
 fi
 if [[ -z "$LABEL" ]]; then
   if [[ "$gw" == 192.168.1.1 ]]; then
@@ -86,7 +90,9 @@ pinger() { # seconds outfile
     # ping6 has no -t: the count ends it (lost replies only add the last wait).
     ping6 -i 0.2 -c $(($1 * 5)) "$PING_TARGET" >"$2" 2>&1 || true
   else
-    ping -i 0.2 -c $(($1 * 5)) -t $(($1 + 3)) "$PING_TARGET" >"$2" 2>&1 || true
+    # The deadline: -t on macOS, -w on Linux (where -t is the TTL).
+    local dl=-t; [[ "$(uname)" == Linux ]] && dl=-w
+    ping -i 0.2 -c $(($1 * 5)) $dl $(($1 + 3)) "$PING_TARGET" >"$2" 2>&1 || true
   fi
 }
 
