@@ -128,8 +128,9 @@ bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
 ### 1.3 Throughput and bufferbloat on the host (2026-12-03)
 
 Moving the WAN cable to the host was not an option, so: test VMs and network namespaces on the
-isolated bridges, plus one leatos VM behind the apu4. The host-side scripts (`vmbloat.sh`,
-`vnbench.sh`, in `/root` on the host) are not in the repo.
+isolated bridges, plus one leatos VM behind the apu4. `scripts/proxmox-bench.sh` (run on the
+host) repeats the first two: `forward` (throughput) and `bloat` (the emulated line and its
+negative control).
 
 - **virtio-net throughput.** Router VM with 3 pinned vCPUs; `net0` on `vmbr8` to a test ISP
   namespace (iperf3 server), `net1` on `vmbr9` to a client namespace; 4 TCP streams, UDP with
