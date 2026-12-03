@@ -236,6 +236,11 @@ impl Store {
         self.disk.self_test(extended).await
     }
 
+    /// The store disk before a reboot, power-off or kexec ([`Disk::shutdown`]).
+    pub async fn shutdown(&mut self, power_off: bool) -> Result<&'static str, String> {
+        self.disk.shutdown(power_off).await
+    }
+
     pub fn into_disk(self) -> Disk {
         self.disk
     }

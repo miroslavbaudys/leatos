@@ -174,7 +174,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   (from the D2H register FIS) / READ DATA / THRESHOLDS / logs 01h, 06h, READ LOG EXT (directory,
   Device Statistics, Phy Event Counters), `self_test` (D4h, background short / extended only);
   `Disk::health_raw` is `None` for the other disks. `smart_sig=0` drops the 4Fh/C2h signature
-  (lab control).
+  (lab control). `standby` (E0h): `Disk::shutdown` = flush, plus STANDBY IMMEDIATE on ATA before
+  a power-off, run by `svc` before every reboot / power-off / kexec (docs/disk-health.md §6.1;
+  `disk_shutdown=0` skips it).
 - `ccp.rs`: AMD CCP TRNG, PCI 1022:1537.
 - `virtio_serial.rs`: virtio-serial (multiport console) as the guest agent's channel
   (Proxmox `agent: 1`): the control protocol (`DEVICE_READY`, `PORT_READY`, `PORT_NAME`,

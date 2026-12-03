@@ -216,6 +216,55 @@ the rest show as ID + raw.
 - 4 KiB-sector NVMe namespaces: refuse, or translate in `Disk` (the store's sector math
   assumes 512)?
 
+### 6.0 TRIM: not used (decided 2026-12-03)
+
+The apu4's mSATA supports TRIM (IDENTIFY word 169) but promises nothing about reads after it
+(word 69: neither deterministic nor zeros), so a trimmed sector may return an old record with a
+valid CRC: never inside leatos's partitions, which the installer zeroes for that reason
+(docs/install.md §3.3). Elsewhere it would gain little: leatos writes a few MB a day (leases,
+config, 5.6 MB per stored kernel), rewriting the same store slots, which frees the old flash
+pages anyway; 0 % used. The only gain would be a one-off TRIM of the space past the 80 MiB
+image by the installer (spare area for the controller if a factory test left it mapped: 229 GiB
+written in 8 h). Not worth a command and a lab check now; revisit with NVMe (Deallocate) if a
+disk's wear ever shows it.
+
+### 6.1 Before the machine stops (decided 2026-12-03)
+
+Data never depends on it: the store flushes the disk's cache after every record's payload and
+header (`store.rs`), the installer before its reset. What is left is the disk's own state: a
+power cut without warning counts as an unsafe shutdown (ATA 174 / Device Statistics, NVMe
+"Unsafe Shutdowns") and, on an SSD without power-loss protection, can cost it its mapping cache.
+
+How each way of stopping treats the disk's power:
+
+- **Power pulled:** cut without warning on every board: unsafe, and nothing can change that.
+- **kexec** (in-RAM upgrade): the power stays.
+- **Reboot, panic, watchdog** (CF9 `0x06` / PSCI `SYSTEM_RESET`): the board decides. On the
+  apu4 it stays (174 and 12 unchanged over a persisted upgrade's reboot); other x86 boards
+  usually keep it, a few power-cycle; on aarch64 boards a PMIC reset often cuts it.
+- **Power-off** (ACPI S5 / PSCI `SYSTEM_OFF`): always cut. Not used on the apu4 (no button).
+
+So the apu4 gains nothing (its 18 unsafe shutdowns are power pulls), but a box with a power
+button or the guest agent's shutdown on real disks does. What leatos does, in `svc` before it
+hands a reboot, power-off or kexec to the datapath (after the leases are saved):
+
+- **Every disk: the cache flushed** (`Disk::shutdown`). Cheap; covers boards whose reset cuts
+  power.
+- **ATA, power-off only: STANDBY IMMEDIATE** (E0h, `Ahci::standby`): the disk saves its state
+  and parks, so the cut that follows is a safe shutdown. Not on a reboot: the power normally
+  stays, and a spinning disk would only spin down and up again.
+- **NVMe (M20): the shutdown notification** (CC.SHN = normal, wait for CSTS.SHST = complete,
+  bounded by RTD3 entry latency) on every path, as Linux does: the driver must stop the
+  controller before a kexec anyway (no DMA into the next kernel), so it costs nothing extra.
+- **eMMC** (aarch64 boards, no driver yet): its power-off notification (EXT_CSD 34) likewise.
+  SD cards: leatos never turns their cache on, nothing to do.
+- **Panic and watchdog resets** stay immediate: a hung system cannot wait for a disk.
+- **Not covered:** a pulled cord. Nothing can be.
+
+Checked by the smoke case `power-disk` (x86_64: the power button with an AHCI store, QEMU's
+`ide_bus_exec_cmd` trace shows FLUSH CACHE EXT then STANDBY IMMEDIATE after the press; control
+`disk_shutdown=0`: none).
+
 ## 7. Progress
 
 **Step 1 (2026-12-03, QEMU).** `Ahci::health_raw` (`drivers/ahci.rs`): IDENTIFY, CHECK POWER

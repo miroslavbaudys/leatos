@@ -1040,6 +1040,17 @@ pub async fn run(
         if let Some(action) = action {
             // Leases first, so the next boot (or kernel) gets them back.
             leases.save(store.as_mut(), services.as_ref()).await;
+            // Then the store disk: flushed, and in standby before a power-off
+            // (docs/disk-health.md §6); `disk_shutdown=0` skips it (lab control).
+            if crate::config::arg_of("disk_shutdown") != Some("0")
+                && let Some(st) = store.as_mut()
+            {
+                let off = matches!(action, crate::net::mgmt::Action::PowerOff);
+                match st.shutdown(off).await {
+                    Ok(done) => println!("  store disk      : {done}"),
+                    Err(e) => println!("  store disk      : before stopping: {e}"),
+                }
+            }
             // The datapath stops the NICs and acts; nothing left to do here.
             sh.post_action(action);
             loop {

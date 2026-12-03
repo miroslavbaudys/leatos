@@ -418,6 +418,21 @@ impl Disk {
             Self::Virtio(_) | Self::Scsi(_) | Self::Sd(_) => Err(String::from("this disk has no self-test")),
         }
     }
+
+    /// Before the machine stops or enters the next kernel
+    /// (docs/disk-health.md §6): the cache flushed, and before a power-off
+    /// an ATA disk also put in standby, so the power cut is no unsafe
+    /// shutdown for it. Says what it did.
+    pub async fn shutdown(&mut self, power_off: bool) -> Result<&'static str, String> {
+        self.flush().await.map_err(|e| format!("{e}"))?;
+        match self {
+            Self::Ahci(d) if power_off => {
+                d.standby().await.map_err(|e| format!("{e}"))?;
+                Ok("cache flushed, standby")
+            }
+            _ => Ok("cache flushed"),
+        }
+    }
 }
 
 /// [`Disk::health_raw`]'s result, per format (NVMe later, M20).

@@ -227,4 +227,5 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | guest agent (`net/qga.rs`, `crates/proto-qga`, COM2) | smoke `qga` (`LEATOS_ARCH=x86_64`, also `QEMU_PROXMOX=1`, `QEMU_MACHINE=pc`, `LEATOS_BOOT=uefi`; control `QEMU_APPEND=qga=0`), fuzz `qga` |
 | power button, ACPI, shutdown path | smoke `power-button` (`LEATOS_ARCH=x86_64`, also `LEATOS_BOOT=uefi`, `QEMU_PROXMOX=1`), `LEATOS_ARCH=x86_64 scripts/pppoe-test.sh` |
 | disk health (`disk_health.rs`, AHCI SMART, `crates/ata`, `crates/disk-health`) | `QEMU_STORE_BUS=ahci` store-test (its control `smart_sig=0` runs inside) and cli-test (also x86_64), store-test on virtio (the "no health data" control), fuzz `ata` |
+| disk shutdown (`Disk::shutdown`, AHCI standby, the action path in `svc`) | `LEATOS_ARCH=x86_64 SMOKE_CASES=power-disk` smoke (control `QEMU_APPEND=disk_shutdown=0`), `QEMU_STORE_BUS=ahci` persist-test |
 | boot arguments, `LAB_*` variables, their docs | `scripts/doc-check.sh` |

@@ -102,6 +102,7 @@ const ATA_READ_DMA: u8 = 0xc8;
 const ATA_WRITE_DMA: u8 = 0xca;
 const ATA_FLUSH_EXT: u8 = 0xea;
 const ATA_FLUSH: u8 = 0xe7;
+const ATA_STANDBY_IMMEDIATE: u8 = 0xe0;
 const ATA_SMART: u8 = 0xb0;
 const ATA_READ_LOG_EXT: u8 = 0x2f;
 const ATA_CHECK_POWER: u8 = 0xe5;
@@ -564,7 +565,8 @@ impl Ahci {
         let lba28 =
             !matches!(cmd, ATA_READ_DMA_EXT | ATA_WRITE_DMA_EXT | ATA_FLUSH_EXT | ATA_READ_LOG_EXT);
         let device = match cmd {
-            ATA_IDENTIFY | ATA_FLUSH | ATA_FLUSH_EXT | ATA_SMART | ATA_CHECK_POWER => 0,
+            ATA_IDENTIFY | ATA_FLUSH | ATA_FLUSH_EXT | ATA_SMART | ATA_CHECK_POWER
+            | ATA_STANDBY_IMMEDIATE => 0,
             _ if lba28 => DEV_LBA | ((lba >> 24) as u32 & 0xf),
             _ => DEV_LBA,
         };
@@ -649,6 +651,14 @@ impl Ahci {
     pub async fn flush(&mut self) -> Result<(), Error> {
         let cmd = if self.lba48 { ATA_FLUSH_EXT } else { ATA_FLUSH };
         self.run(cmd, 0, 0, 0, false, 0, FLUSH_TIMEOUT, "flush").await
+    }
+
+    /// STANDBY IMMEDIATE (E0h): the disk writes its cache and its own state
+    /// and parks (a spinning disk spins down), so losing power next is a
+    /// safe shutdown for it. Only before a power-off (docs/disk-health.md
+    /// §6): a reboot keeps the power on, and the disk would only spin up again.
+    pub async fn standby(&mut self) -> Result<(), Error> {
+        self.run(ATA_STANDBY_IMMEDIATE, 0, 0, 0, false, 0, FLUSH_TIMEOUT, "standby").await
     }
 
     /// A non-data command whose result is in the registers: the D2H

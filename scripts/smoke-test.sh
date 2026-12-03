@@ -45,6 +45,11 @@
 #                ACPI power button: the router must log the press, save its leases, enter
 #                S5, and QEMU must exit by itself (docs/proxmox.md step 3)
 #                negative control: QEMU_APPEND=power_button=0 must fail it
+#   power-disk   x86_64 only: the power button with the store on an AHCI SATA disk and
+#                QEMU's IDE commands traced (ide_bus_exec_cmd): after the press the router
+#                must flush the disk (FLUSH CACHE EXT) and then put it in standby
+#                (STANDBY IMMEDIATE, E0h) before S5 (docs/disk-health.md §6)
+#                negative control: QEMU_APPEND=disk_shutdown=0 must fail it
 #   qga          x86_64 only: a normal build with the QEMU guest agent's channel (QEMU_QGA:
 #                an isa-serial on COM2, as Proxmox's agent: 1,type=isa); once booted,
 #                scripts/qga-client.py syncs as Proxmox does, pings, reads the interfaces
@@ -62,7 +67,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button qga qga-virtio image}"
+CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button power-disk qga qga-virtio image}"
 BOOT_MODE="${LEATOS_BOOT:-kernel}"
 case "$BOOT_MODE" in
   kernel) ;;
@@ -84,7 +89,7 @@ IMG="$LOG.img"
 # The QEMU monitor socket (power-button): macOS limits socket paths to 104 bytes.
 MON="$(mktemp -u /tmp/leatos-mon.XXXXXX)"
 QGA="$(mktemp -u /tmp/leatos-qga.XXXXXX)"
-trap 'rm -f "$LOG" "$IMG" "$LOG.arm64" "$LOG.killed" "$LOG.qga" "$MON" "$QGA"' EXIT
+trap 'rm -f "$LOG" "$IMG" "$LOG.arm64" "$LOG.killed" "$LOG.qga" "$LOG.store" "$MON" "$QGA"' EXIT
 FAILED=0
 
 boot() { # features [extra kernel arguments] [boots to wait for]
@@ -226,6 +231,25 @@ for c in $CASES; do
         && has "power           : off (ACPI S5)" && [[ ! -e "$LOG.killed" ]] && ! has "PANIC"; then ok=1; fi
       result "power-button (ACPI power button: clean shutdown, QEMU exits)" "$ok"
       tr -d '\r' <"$LOG" | grep -a "power button\|power           : off\|PADT" | sed 's/.*\(power\)/        \1/' || true
+      ;;
+    power-disk)
+      if [[ "$ARCH" != x86_64 || "$BOOT_MODE" != kernel ]]; then echo "  [SKIP] power-disk (x86_64, kernel boot only)"; continue; fi
+      cargo build -q --release -p leatstore
+      target/release/leatstore create "$LOG.store" --mib 32 >/dev/null
+      extra_before="${QEMU_EXTRA:-}"
+      export QEMU_STORE="$LOG.store" QEMU_STORE_BUS=ahci QEMU_EXTRA="$extra_before -trace ide_bus_exec_cmd"
+      CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} + 20 )) PRESS_POWER=1 boot ""
+      unset QEMU_STORE QEMU_STORE_BUS
+      export QEMU_EXTRA="$extra_before"
+      # The ATA commands after the press, in order (QEMU's trace on stderr).
+      after="$(tr -d '\r' <"$LOG" | sed -n '/power button    : pressed/,$p' | grep -ao 'cmd 0x[0-9a-f]*' | sed 's/cmd 0x//' | tr '\n' ' ' || true)"
+      ok=0
+      re=' (ea|e7) (.* )?e0 '
+      if has "store disk      : cache flushed, standby" && [[ " $after" =~ $re ]] \
+        && has "power           : off (ACPI S5)" && [[ ! -e "$LOG.killed" ]] && ! has "PANIC"; then ok=1; fi
+      result "power-disk (power button: store disk flushed, then STANDBY IMMEDIATE)" "$ok"
+      echo "        ATA commands after the press: ${after:-none}"
+      tr -d '\r' <"$LOG" | grep -a "store disk      :" | sed 's/.*\(store disk\)/        \1/' || true
       ;;
     qga|qga-virtio)
       if [[ "$ARCH" != x86_64 ]]; then echo "  [SKIP] $c (x86_64 only)"; continue; fi
