@@ -36,6 +36,8 @@ ps2-kbd = { path = "../crates/ps2-kbd" }
 auth = { path = "../crates/auth" }
 proto-wg = { path = "../crates/proto-wg" }
 proto-qga = { path = "../crates/proto-qga" }
+ata = { path = "../crates/ata" }
+disk-health = { path = "../crates/disk-health" }
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [lib]
@@ -208,6 +210,13 @@ bench = false
 [[bin]]
 name = "qga"
 path = "fuzz_targets/qga.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ata"
+path = "fuzz_targets/ata.rs"
 test = false
 doc = false
 bench = false

@@ -36,11 +36,11 @@ Keep them current when you change what they describe; keep this file to the map 
   `proto-{dhcp,dns,dot,pppoe,sntp,mdns,http,tcp,wg,qga}`, `auth`, `cli`, `text-screen` (the console
   on a screen), `ps2-kbd` (its keyboard), `config` (`config.toml` schema v2, docs/config-v2.md),
   `config-store` (power-fail-safe store), `boot-image`, `install-image` (installer image format,
-  docs/install.md).
+  docs/install.md), `disk-health` + `ata` (disk health, docs/disk-health.md).
 - `fuzz/`: cargo-fuzz targets (own workspace, nightly; fuzz/README.md): `fwd`, `pppoe`, `dns`,
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
   `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `dns_tcp`, `auth`,
-  `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`; shared builders in `fuzz/src/lib.rs`.
+  `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`, `ata`; shared builders in `fuzz/src/lib.rs`.
 - `efi/`: `leatos-efi`, the UEFI loader for x86_64 and aarch64 (docs/uefi-and-pie.md §3): reads
   `\boot\leatos` + `\boot\cmdline`, places the kernel (`boot_image::efi`), exits boot services,
   enters it (x86_64 through `kexec.S`, aarch64 MMU off with x0 = DTB). Not a default member:

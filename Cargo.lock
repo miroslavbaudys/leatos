@@ -103,6 +103,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ata"
+version = "0.1.0"
+dependencies = [
+ "disk-health",
+]
+
+[[package]]
 name = "auth"
 version = "0.1.0"
 dependencies = [
@@ -592,6 +599,10 @@ dependencies = [
  "ctutils",
  "zeroize",
 ]
+
+[[package]]
+name = "disk-health"
+version = "0.1.0"
 
 [[package]]
 name = "displaydoc"

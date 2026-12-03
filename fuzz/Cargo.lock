@@ -47,6 +47,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ata"
+version = "0.1.0"
+dependencies = [
+ "disk-health",
+]
+
+[[package]]
 name = "auth"
 version = "0.1.0"
 dependencies = [
@@ -319,6 +326,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "disk-health"
+version = "0.1.0"
+
+[[package]]
 name = "ecdsa"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -507,11 +518,13 @@ name = "leatos-fuzz"
 version = "0.0.0"
 dependencies = [
  "arbitrary",
+ "ata",
  "auth",
  "boot-image",
  "cli",
  "config",
  "config-store",
+ "disk-health",
  "fwd",
  "install-image",
  "libfuzzer-sys",

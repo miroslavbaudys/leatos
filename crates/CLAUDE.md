@@ -200,6 +200,16 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   the hash field) / `Image::plan` (every sector of the image once, gaps as zeros, then the
   target's last 33 sectors); fuzz target `install_image`.
 - `cli`: line editor + command parser.
+- `disk-health`: one health model for every disk (docs/disk-health.md §2.1): `Health` (fields
+  `Option`, stated by the disk), `assess` → `Verdict` + `Finding`s (severities here only),
+  `rises` (media / link errors, unsafe shutdowns, highest temperature) and `write_rate`.
+- `ata`: ATA health into `disk-health`: `identify`, `smart` (attributes, thresholds by ID,
+  checksums, names of the common IDs), `log` (self-test log newest first, Device Statistics,
+  Phy Event Counters and `phy_errors`), `report`. Standard sources first, vendor attributes as
+  marked fallbacks; temperatures outside −40..=125 °C (80h: no sensor) dropped; raw counters'
+  low 32 bits; 233 never used as wear; 241 checked against Device Statistics
+  (`CountersDisagree`). Fixtures in `tests/fixtures` (QEMU, the apu4's mSATA, serial blanked);
+  fuzz target `ata`.
 - `ps2-kbd`: PS/2 scan codes (set 1) to the bytes a serial terminal sends (US layout, Shift,
   Caps Lock, Ctrl-letter, arrows / Home / End / Delete as VT100 sequences, keypad with Num Lock);
   the kernel's `arch::kbd`; fuzz target `ps2_kbd`.

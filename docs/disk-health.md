@@ -199,6 +199,7 @@ the rest show as ID + raw.
 2. A raw dump from the apu4's mSATA (G5RM3G032-M) with an in-RAM upload (a reboot undoes it;
    the user's OK first: it is the home router). **Done 2026-12-03** (§7).
 3. `crates/disk-health` + `crates/ata` with QEMU's and the apu4's dumps as fixtures; fuzz `ata`.
+   **Done 2026-12-03** (§7).
 4. Kernel: poller, snapshot, back-off, log lines; API, CLI, web page; lab check and controls.
 5. On the apu4: persisted, the values against what the disk's vendor tool or smartctl shows
    (once, with the disk in another machine, or skipped).
@@ -259,3 +260,13 @@ What the parser (step 3) must handle, from this disk:
   the shutdown path (power button, `reboot`, upgrade, panic), checked by 174 not rising.
 - **Phy counters (since power-on):** 009h (PhyRdy → PhyNRdy) 1, 00Ah (COMRESET signatures) 2,
   every CRC and R_ERR counter 0: the link is clean (the earlier Transcend failed at the link).
+
+**Step 3 (2026-12-03, host).** `crates/disk-health` (the model, `assess`, `rises`,
+`write_rate`; 10 tests) and `crates/ata` (IDENTIFY, SMART data / thresholds, self-test log,
+Device Statistics, Phy counters, `report` → `Health`; 11 tests). Fixtures in
+`crates/ata/tests/fixtures`: QEMU's AHCI disk and the apu4's mSATA (serial and WWN blanked,
+IDENTIFY checksum redone). The apu4's disk reads as passed with one informational finding
+(`CountersDisagree` on 241); temperature none (80h dropped), warning limit 65 °C, 0 % used, 0
+media and link errors, 18 unsafe shutdowns, 22 power cycles, 7 h. Changes against §2.1: 233 is
+never read as wear (this disk counts GiB in it), a raw 194 / 190 is only its low byte, signed.
+Fuzz target `ata` (600 s clean).

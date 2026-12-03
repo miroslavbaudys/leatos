@@ -110,7 +110,7 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
    priority.
 3. **No isolation:** one panic stops routing. Mitigated by the watchdog, reboot on panic and
    upgrade rollback; keep `unsafe` confined to drivers and arch code.
-4. **Security:** a new network stack facing the internet. Fuzzing is mandatory (24 targets);
+4. **Security:** a new network stack facing the internet. Fuzzing is mandatory (25 targets);
    kernel upgrades are not signed yet.
 5. **The apu4's boot loader** refuses position-independent kernels until it is reflashed or
    installed to mSATA (above).
