@@ -167,21 +167,27 @@ impl Nic {
         }
     }
 
-    /// The device masks its own interrupt when it fires (igb with MSI-X):
-    /// the IRQ action then only signals, and the poll re-arms it with
+    /// The device masks its own interrupt (igb with MSI-X: when it fires;
+    /// virtio with MSI-X: in its rings at [`Self::ack_interrupt`]): the IRQ
+    /// action then only signals, and the poll re-arms it with
     /// [`Self::unmask_irq`] instead of at the interrupt controller.
     pub fn self_masking(&self) -> bool {
         match self {
-            Self::Virtio(_) => false,
+            Self::Virtio(n) => n.self_masking(),
             Self::Igb(n) => n.self_masking(),
         }
     }
 
-    /// Re-arm a [`Self::self_masking`] device's interrupt.
-    pub fn unmask_irq(&mut self) {
+    /// Re-arm a [`Self::self_masking`] device's interrupt. Returns whether
+    /// received packets / TX completions are already waiting that raised no
+    /// interrupt (virtio; igb's masked causes fire on the unmask itself).
+    pub fn unmask_irq(&mut self) -> (bool, bool) {
         match self {
-            Self::Virtio(_) => {}
-            Self::Igb(n) => n.unmask_irq(),
+            Self::Virtio(n) => n.unmask_irq(),
+            Self::Igb(n) => {
+                n.unmask_irq();
+                (false, false)
+            }
         }
     }
 
@@ -221,11 +227,12 @@ impl Nic {
         }
     }
 
-    /// Send what [`Self::transmit`] queued (igb: one `TDT` write per batch).
+    /// Send what [`Self::transmit`] queued (one doorbell per batch: igb's
+    /// `TDT` write, virtio's queue notification).
     /// Every batch of transmits ends with it.
     pub fn kick_tx(&mut self) {
         match self {
-            Self::Virtio(_) => {} // virtio-drivers notifies per frame
+            Self::Virtio(n) => n.kick_tx(),
             Self::Igb(n) => n.kick_tx(),
         }
     }

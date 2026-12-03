@@ -899,10 +899,17 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
                 }
                 let full = batch.len() == datapath::RX_BUDGET;
                 // Step 5 for a self-masking device, while its lock is held:
-                // drained, so re-arm (a cause that came in meanwhile fires).
-                if masked[k] && !full && rx.irq.is_some_and(|i| i.self_mask) {
-                    dev.unmask_irq();
+                // drained, so re-arm. A cause that came in meanwhile fires
+                // (igb), or is reported here (virtio): poll again / wake TX.
+                if masked[k] && !full && let Some(i) = rx.irq && i.self_mask {
+                    let (rx_more, tx_more) = dev.unmask_irq();
                     masked[k] = false;
+                    if rx_more {
+                        i.ev.signal();
+                    }
+                    if tx_more && !d.tx.has(p) && rx.tx_irq.is_none() {
+                        sh.tx_kick[p].signal();
+                    }
                 }
                 full
             };

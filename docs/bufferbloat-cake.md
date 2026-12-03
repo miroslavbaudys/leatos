@@ -52,7 +52,9 @@ CAKE.
 - **Drain RX promptly** so the RX ring doesn't become the hidden queue for ingress shaping.
 - **Status (M2):** implemented in `drivers/virtio_net.rs` + `net/device.rs`:
   `can_transmit()` = free descriptor **and** in-flight bytes below
-  `tx_byte_limit` (fixed, 8 × 1514 B; the igb driver uses the same limit).
+  `tx_byte_limit` (fixed: igb 8 × 1514 B; virtio-net 32 × 1514 B since 2026-12-03, as its
+  ring empties into the host's memory, where these bytes are microseconds, and 8 capped KVM
+  at ~1.1 Gbit/s: docs/proxmox.md §1.3).
   (The router's own frames go into the same qdisc; smoltcp, which carried
   them until 2026-11-27, got a TX token only when there was room.) Adaptive (BQL) limits
   are still open (fixed limits so far, also on the apu4). The bounded packet pool

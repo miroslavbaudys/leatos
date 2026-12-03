@@ -28,7 +28,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M11 | Multicore: a datapath core per direction, services core | ✅ 2026-11-14 | smp.md |
 | — | Mac integration (`mac-lab.sh`, `mac-internet.sh`) | ✅ | README.md |
 | M12 | WireGuard server, CAKE inside the tunnel 🎂 | ✅ 2026-11-29 (QEMU + apu4) | wireguard.md |
-| M13 | KVM / Proxmox VE guest | ⏳ steps 1–8 (2, 7 on a real host 2026-12-02); real line open | proxmox.md |
+| M13 | KVM / Proxmox VE guest | ⏳ steps 1–8, 10; real host + ISP checked 2026-12-02/03 | proxmox.md |
 | M14 | Router-local stack: smoltcp for TCP only | ✅ 2026-12-02 ³ | local-stack.md |
 | M15 | Own router-local TCP, smoltcp removed | ✅ 2026-12-02 ³ | own-tcp.md |
 | M16 | Installer ISO / USB, AHCI | ⏳ steps 1–4 in QEMU; apu4 left | install.md |
@@ -59,7 +59,10 @@ first said INVALID, as it waited for the cache to fill; it now subtracts the cac
 - Step 7, VM image and setup guide: done 2026-12-02 (proxmox.md §3,
   `scripts/proxmox-create.sh`; followed on the real host).
 - First real Proxmox run done 2026-12-02 (smoke + lab under KVM, VM boots on SeaBIOS and
-  OVMF; proxmox.md §1.2). Left: real-line `bufferbloat.sh` (moves the WAN cable to the host).
+  OVMF; proxmox.md §1.2).
+- Bufferbloat 2026-12-03 without moving the WAN cable (proxmox.md §1.3): an emulated bloated
+  line at 100/20 and 900/900 Mbit/s and the real ISP behind the apu4, A+ shaped, negative
+  controls fail. Step 10: virtio-net under KVM from ~0.2 to ~2.3 Gbit/s.
 
 **M16 installer**: step 5, install the apu4 to mSATA from a USB stick and set the boot order.
 **Blocked on:** a new mSATA SSD (the Transcend one is faulty, also under Linux).
@@ -92,7 +95,7 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
 - **WireGuard** (from M12): AAAA names and DNS over TCP for peers, site-to-site routes, an IPv6
   outer header.
 - **Security** (docs/security-audit.md): signed kernel upgrades (deferred).
-- **Proxmox tier 3** (docs/proxmox.md): virtio-scsi, `EVENT_IDX`, i350 / igc drivers for
+- **Proxmox tier 3** (docs/proxmox.md): virtio-scsi, i350 / igc drivers for
   passthrough, the virtio-serial guest agent.
 - **Ports**: raising the cap of 4 (docs/dynamic-ports.md §5).
 - **Screen console on the apu4**: its log lines for no framebuffer / no i8042 not read yet.

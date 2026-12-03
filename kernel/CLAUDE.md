@@ -125,7 +125,15 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
 
 - `Nic`: the one NIC interface the stack uses. `Disk`: the one block interface the store uses
   (`open` gives every disk of a PCI function: one, or one per AHCI port; `flush` is async).
-- `virtio_net.rs`: slot-owned DMA buffers, pull-based TX with a byte limit.
+- `virtio_net.rs`: slot-owned DMA buffers, pull-based TX with a byte limit (32 frames).
+  - A `Transport` wrapper: `notify` only records the queue; the driver rings the doorbell
+    itself, once per batch (`kick_tx`, RX refills when the ring is empty or every 16), at
+    addresses looked up once. virtio-drivers' own `notify` costs two exits to QEMU's
+    userspace per kick (docs/proxmox.md §1.3).
+  - MSI-X: self-masking in the rings (`ack_interrupt` = ring interrupts off, `unmask_irq` =
+    on, then reports completions that raced it), never at the MSI-X table; no ISR read.
+    `RING_EVENT_IDX` is hidden from negotiation, as virtio-drivers 0.13 ignores
+    `disable_interrupts` with it.
 - `igb.rs`: i210/i211 + QEMU's 82576, same TX contract.
   - Own descriptor rings in `mm::dma::DmaRegion`, 256-entry RX ring.
   - INTx or MSI-X (self-masking via `EIAM`, no `ICR` read). TX completions on vector 1 to the

@@ -6,8 +6,10 @@ docs/uefi-and-pie.md), entropy in a VM (step 1), the power button (step 3), the 
 4), PCI on i440fx (step 5). First real Proxmox VE host 2026-12-02 (§1.2): leatos boots as a VM
 (SeaBIOS and OVMF), agent and shutdown work, smoke and lab pass under KVM; the spin window is 0
 under KVM, the cores' counters agree, the TSC frequency comes from CPUID when stated (step 2);
-the setup guide (§3, step 7) was followed there end to end. The apu4 stays the home router; a
-VM is a second instance or a test bed.
+the setup guide (§3, step 7) was followed there end to end. 2026-12-03 (§1.3): virtio-net
+forwards ~2.3 Gbit/s under KVM (was ~0.2, step 10), and bufferbloat was checked without moving
+the WAN cable, on an emulated bloated line and on the real ISP behind the apu4. The apu4 stays
+the home router; a VM is a second instance or a test bed.
 
 ## 1. Where things stand
 
@@ -110,8 +112,8 @@ bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
 
   Every loaded phase carried its load (100 Mbit/s UDP; 194–241 Mbit/s TCP). KVM wakes a
   halted vCPU fast enough: 0 costs no latency and saves the idle spin, so 0 is now the default
-  under KVM. The TCP ceiling is the load generator (both iperf3 ends on host core 0, the
-  router's vCPUs at ~50 %), not a forwarding capacity.
+  under KVM. The TCP ceiling of ~220 Mbit/s was not the load generator, as first written here,
+  but leatos's virtio-net driver (§1.3).
 - **TSC across cores** (the boot-time counter check, docs/smp.md): the host itself has an
   invariant TSC (`constant_tsc`, `nonstop_tsc`, `tsc_known_freq`, 806.4 MHz; Linux's
   clocksource `tsc`). In the guest every core agrees with core 0 within the round trip: a VM
@@ -122,6 +124,50 @@ bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
   CPUID leaf, so the PIT measures it: 806.58–806.81 MHz over 4 boots against the host's 806.400
   (+0.02–0.05 %). With `args: -cpu host,+invtsc,…` the guest reads 806400000 Hz from CPUID
   0x40000010 (PIT beside it +0.04 %). The host's own Linux reads 806.400 MHz (`tsc_known_freq`).
+
+### 1.3 Throughput and bufferbloat on the host (2026-12-03)
+
+Moving the WAN cable to the host was not an option, so: test VMs and network namespaces on the
+isolated bridges, plus one leatos VM behind the apu4. The host-side scripts (`vmbloat.sh`,
+`vnbench.sh`, in `/root` on the host) are not in the repo.
+
+- **virtio-net throughput.** Router VM with 3 pinned vCPUs; `net0` on `vmbr8` to a test ISP
+  namespace (iperf3 server), `net1` on `vmbr9` to a client namespace; 4 TCP streams, UDP with
+  1400 B datagrams; the router answered after every run:
+
+  | Kernel | TCP down / up | UDP delivered of 2 Gbit/s offered |
+  |---|---|---|
+  | 59ee440 | 197 / 197 | 69 / 56 |
+  | doorbells per batch | 637 / 637 | 808 / 784 |
+  | + ring interrupts off instead of MSI-X masking | 1083 / 1090 | 1514 / 1492 |
+  | + TX limit 32 frames (now) | 2362 / 2347 | 1994 / 2000 |
+
+  Debian 13 forwarding in the same VM layout delivered all of 900 Mbit/s UDP while leatos
+  delivered 63, so the host was never the limit. `perf kvm stat` showed why: every kick ran
+  virtio-drivers' `notify`, which writes `queue_select` and reads `queue_notify_off` (two
+  exits to QEMU's userspace, 7–10 µs each, ~60k/s per NIC), and every poll masked and unmasked
+  the MSI-X vector (MSI-X table writes, ~20 µs each, also in QEMU's userspace). Fixed in
+  `drivers/virtio_net.rs` (step 10). With 8 frames in flight, KVM's completion latency still
+  capped ~1.1 Gbit/s; the ring empties into host memory, so 32 frames add no queue there.
+- **Bufferbloat on an emulated line** (`vmbloat.sh`): the test ISP behind `tbf` with a 200 ms
+  FIFO (a bloated modem), the VM shaped at 90 % of the line or unshaped (the negative
+  control), 3 runs each, ping every 0.1 s, the line's queue sampled every 0.2 s:
+
+  | Line | Shaped: added p90 down / up | Shaped: throughput | Unshaped: added p50 down / up |
+  |---|---|---|---|
+  | 100/20 Mbit/s | ≤ 0.3 / ≤ 0.3 ms | 85.6 / 17.1 Mbit/s | +42 / +172–177 ms |
+  | 900/900 Mbit/s | ≤ 0.3 / ≤ 0.1 ms | 812 / 812 Mbit/s | +4.3 / +64–100 ms |
+
+  Shaped, the line's queue averaged ≤ 3 kB (the VM's CAKE held it); unshaped it filled
+  (download bounded by TCP's window at ~0.6 MB, upload 12 MB). The 900/900 line was out of
+  reach before step 10.
+- **The real ISP** (double NAT): the leatos VM's WAN on `vmbr0` behind the apu4, its LAN on
+  `vmbr9` (10.77.0.1/24), shaped 80/15 below the apu4's 98/18; a Debian 13 VM on `vmbr9` ran
+  `scripts/bufferbloat.sh` (made Linux-ready for this). 3 runs: A+ / A+, added ≤ 0.3 ms, 72 /
+  14.5 Mbit/s. The apu4's and the VM's shaper counters per run proved where the queue was:
+  in the VM's CAKE (average 13 ms down, 2.6 ms up) while the apu4's stayed idle. Unshaped,
+  the queue moved to the apu4's CAKE (still A+, as the apu4 shapes too). Kernel 59ee440.
+- With step 10, `LEATOS_ARCH=x86_64 QEMU_ACCEL=kvm QEMU_SMP=4` smoke and lab pass on the host.
 
 ## 2. Performance and latency rules for any VM
 
@@ -384,7 +430,13 @@ watchdog: model=i6300esb,action=reset
    (Proxmox's keyboard is PS/2).
 9. **virtio-scsi** (medium, own driver: INQUIRY, READ CAPACITY(16), READ/WRITE(16), SYNCHRONIZE
    CACHE): only if "use VirtIO Block" proves not enough.
-10. **`VIRTIO_F_EVENT_IDX`** on virtio-net (small): fewer kicks and interrupts; measure CPU per
+10. ✅ (2026-12-03) **virtio-net under KVM** (§1.3): doorbells at addresses looked up once and
+    rung once per batch (a `Transport` wrapper whose `notify` only records the queue), ring
+    interrupts switched off with the ring's flag instead of masking the MSI-X vector (the
+    driver is self-masking with MSI-X), no ISR read with MSI-X, TX limit 32 frames.
+    `VIRTIO_F_EVENT_IDX` is deliberately not negotiated: with it virtio-drivers 0.13 cannot
+    switch a ring's interrupts off. Planned as **`VIRTIO_F_EVENT_IDX`** (small): fewer kicks
+    and interrupts; measure CPU per
     Mbit/s under KVM before and after. No multiqueue (one queue pair per NIC, docs/smp.md).
 11. **NIC drivers for passthrough** (large): i350 (igb family: check how far IDs and small
     register differences go), i225/i226 (igc, common in Proxmox mini PCs). Useful on bare

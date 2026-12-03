@@ -888,6 +888,7 @@ version = "0.1.0"
 dependencies = [
  "aarch64-cpu",
  "auth",
+ "bitflags 2.13.2",
  "boot-image",
  "cli",
  "config",
@@ -913,6 +914,7 @@ dependencies = [
  "talc",
  "text-screen",
  "virtio-drivers",
+ "zerocopy",
 ]
 
 [[package]]

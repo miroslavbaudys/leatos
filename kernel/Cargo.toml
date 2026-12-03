@@ -56,6 +56,10 @@ linked_list_allocator = "0.10"
 talc = { version = "=4.4.3", default-features = false, features = ["counters"] }
 spin = { version = "0.12", default-features = false, features = ["spin_mutex", "once"] }
 virtio-drivers = { version = "0.13", default-features = false }
+# Named only to implement virtio-drivers' `Transport` (drivers/virtio_net.rs);
+# the versions virtio-drivers already uses.
+zerocopy = { version = "0.8", default-features = false }
+bitflags = { version = "2", default-features = false }
 safe-mmio = "0.4"
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
