@@ -113,6 +113,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   (`arch::rtc::write` releases the divider last: next second 500 ms later). Marks (the RTC found
   right against SNTP) are stored with the leases; before SNTP it holds the RTC's time if the
   stored mark vouches for it (`holding`, served by `net::ntp`, `scripts/holdover-test.sh`).
+- `src/disk_health.rs`: every disk's raw health data, read once in `store::open`; a boot line
+  `disk health`, `GET /api/disk/raw` (docs/disk-health.md).
 - `src/console.rs`: `println!`, `fatal_println!` (also drawn by `drivers::screen`). The CLI's input
   line is redrawn after other output; UART RX interrupt and the PS/2 keyboard (`arch::kbd`) → one
   lock-free ring. Once the CLI is up, log messages go to a 64 KiB RAM log (`log=console` keeps them
@@ -163,6 +165,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   `DmaRegion`s (`copy_in` / `copy_out`); an abandoned command → port stop / restart (COMRESET if
   busy). A disk still busy at set-up gets Linux's steps, each logged with the port's registers:
   COMRESET (SERR cleared after it), at 3 Gb/s, engine on, then an HBA reset (GHC.HR). `Disk::open` returns one disk per port, named `<PCI address>/<port>`.
+  Health, read only (`health_raw`, docs/disk-health.md): CHECK POWER MODE, SMART RETURN STATUS
+  (from the D2H register FIS) / READ DATA / THRESHOLDS / logs 01h, 06h, READ LOG EXT (directory,
+  Device Statistics, Phy Event Counters); `Disk::health_raw` is `None` for the other disks.
 - `ccp.rs`: AMD CCP TRNG, PCI 1022:1537.
 - `virtio_serial.rs`: virtio-serial (multiport console) as the guest agent's channel
   (Proxmox `agent: 1`): the control protocol (`DEVICE_READY`, `PORT_READY`, `PORT_NAME`,

@@ -206,6 +206,8 @@ enum Route {
     Login,
     Logout,
     Log,
+    /// Every disk's raw health data (docs/disk-health.md); logged in only.
+    DiskRaw,
 }
 
 /// Work for the store, done by the services task (it may take a while and
@@ -705,13 +707,15 @@ impl Mgmt {
             (Method::Post, "/api/login") => Ok(Route::Login),
             (Method::Post, "/api/logout") => Ok(Route::Logout),
             (Method::Get, "/api/log") => Ok(Route::Log),
+            (Method::Get, "/api/disk/raw") => Ok(Route::DiskRaw),
             (
                 _,
                 "/" | "/index.html" | "/api/info" | "/api/status" | "/api/upgrade" | "/api/upgrade/persist"
                 | "/api/upgrade/confirm" | "/api/upgrade/revert" | "/api/reboot"
                 | "/api/config" | "/api/config.json" | "/api/config/effective"
                 | "/api/config/effective.json" | "/api/config/confirm"
-                | "/api/config/revert" | "/api/login" | "/api/logout" | "/api/log",
+                | "/api/config/revert" | "/api/login" | "/api/logout" | "/api/log"
+                | "/api/disk/raw",
             ) => {
                 Err((405, "method not allowed"))
             }
@@ -736,7 +740,7 @@ impl Mgmt {
             }
             if changes_config
                 || changes_image
-                || matches!(r, Route::Upgrade | Route::Reboot | Route::Login | Route::Log)
+                || matches!(r, Route::Upgrade | Route::Reboot | Route::Login | Route::Log | Route::DiskRaw)
             {
                 self.authorized(&head, peer)?;
             }
@@ -874,6 +878,10 @@ impl Mgmt {
                     "{{\"ram\":{ram},\"dropped\":{dropped},\"text\":{}}}",
                     json_str(&text)
                 );
+                self.conns[i].respond_json(200, &body);
+            }
+            Route::DiskRaw => {
+                let body = crate::disk_health::raw_json();
                 self.conns[i].respond_json(200, &body);
             }
             Route::ConfigConfirm

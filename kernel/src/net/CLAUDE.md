@@ -186,7 +186,8 @@ The web interface on :80.
 - **API:**
   - `GET /api/status` (incl. `drop_reasons`, `mgmt.auth`, `routes`, per queue `delay`, `page` =
     FNV-1a of `mgmt.html`: an open tab reloads when it changes, or with unsaved edits shows a
-    banner), `GET /api/log` (RAM log, auth).
+    banner), `GET /api/log` (RAM log, auth), `GET /api/disk/raw` (disks' raw health data, auth;
+    `disk_health.rs`).
   - `POST /api/upgrade` streamed into the staging area; `POST /api/upgrade/persist` (stored as a
     trial, reboot) + `/api/upgrade/confirm|revert`; `POST /api/reboot`.
   - `GET /api/config[.json]`, `GET /api/config/effective[.json]` (boot arguments applied: for moving

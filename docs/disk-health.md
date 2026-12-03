@@ -1,7 +1,8 @@
 # Disk health (SMART) and NVMe storage (plan)
 
-Status (2026-12-03): plan, nothing built. Roadmap M19 (disk health: ATA now, NVMe once M20
-has a driver) and M20 (NVMe storage).
+Status (2026-12-03): step 1 done in QEMU (AHCI reads the raw health data at boot,
+`GET /api/disk/raw`); the rest planned. Roadmap M19 (disk health: ATA now, NVMe once M20 has a
+driver) and M20 (NVMe storage).
 
 The apu4 runs from an mSATA SSD since 2026-12-03 (docs/install.md §3.6), and nothing in leatos
 tells us how that disk is doing: `drivers::ahci` sends IDENTIFY, READ / WRITE DMA (EXT) and
@@ -152,8 +153,10 @@ the rest show as ID + raw.
 
 - `/api/status`: a `disk` object (verdict, findings, temperature, percentage used, power-on
   hours, bytes written per day).
-- `GET /api/disk`: the shared fields plus an `ata` or `nvme` details object; `?raw=1` adds hex
-  dumps of the raw sectors (fixtures for the crates).
+- `GET /api/disk`: the shared fields plus an `ata` or `nvme` details object.
+- `GET /api/disk/raw` (logged in only; step 1, done): every disk's raw health data as hex, a
+  refused part as `{"error": ...}` (fixtures for the crates). A path of its own: mgmt drops query
+  strings.
 - `POST /api/disk/selftest` (`short` | `extended`; logged in only): background tests only.
 - CLI `show disk`; a "Disk" section on the web status page.
 
@@ -175,7 +178,7 @@ the rest show as ID + raw.
 ## 4. Tests
 
 - **Host**: `cargo test` in the three crates with fixtures: QEMU's ATA table, raw dumps from the
-  apu4's mSATA (`?raw=1`), NVMe logs; property tests of the policy in `disk-health`. Fuzz
+  apu4's mSATA (`/api/disk/raw`), NVMe logs; property tests of the policy in `disk-health`. Fuzz
   targets `ata` and `nvme` (M20).
 - **Lab, ATA** (`QEMU_STORE_BUS=ahci scripts/store-test.sh`, case `health`): the page shows 7
   attributes, 31 °C, power-on hours 1, passed; after `POST /api/disk/selftest` the self-test log
@@ -191,7 +194,8 @@ the rest show as ID + raw.
 
 ## 5. Steps
 
-1. AHCI: `features`, D2H registers, `health_raw()`, `?raw=1`; in QEMU.
+1. AHCI: `features`, D2H registers, `health_raw()`, `/api/disk/raw`. **Done in QEMU
+   2026-12-03** (§7).
 2. A raw dump from the apu4's mSATA (G5RM3G032-M) with an in-RAM upload (a reboot undoes it;
    the user's OK first: it is the home router).
 3. `crates/disk-health` + `crates/ata` with QEMU's and the apu4's dumps as fixtures; fuzz `ata`.
@@ -209,3 +213,17 @@ the rest show as ID + raw.
 - A disk-health alarm beyond the log (status page banner only, for now)?
 - 4 KiB-sector NVMe namespaces: refuse, or translate in `Disk` (the store's sector math
   assumes 512)?
+
+## 7. Progress
+
+**Step 1 (2026-12-03, QEMU).** `Ahci::health_raw` (`drivers/ahci.rs`): IDENTIFY, CHECK POWER
+MODE (standby: stop), SMART RETURN STATUS from the D2H register FIS (cleared before, type 34h
+required after), READ DATA, READ THRESHOLDS, logs 01h / 06h when the SMART data says they
+exist, and with General Purpose Logging the log directory, Device Statistics (page 0, then 1, 5,
+7 if listed) and the Phy Event Counters. A timeout or a port that stays busy ends the read.
+`disk_health.rs` reads every AHCI disk once in `store::open` (before the store probe takes it),
+logs `disk health : <name>: SMART passed, 7 attributes; read ...` and serves
+`GET /api/disk/raw`. On aarch64 and x86_64 with `QEMU_STORE_BUS=ahci`: passed, the 7 attributes
+of QEMU's table (190 = 69, raw 1Fh = 31 °C, threshold 50), both checksums right, logs 01h and
+06h read, no GP logs (QEMU has none); 401 without the password. `QEMU_STORE_BUS=virtio`:
+`"health": null`, no log line.

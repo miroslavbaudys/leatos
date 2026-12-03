@@ -23,6 +23,11 @@
 //! - Commands: IDENTIFY DEVICE, READ / WRITE DMA EXT (LBA48; READ / WRITE
 //!   DMA for LBA28-only disks), FLUSH CACHE (EXT). 512-byte logical
 //!   sectors only.
+//! - Health, read only ([`Ahci::health_raw`], docs/disk-health.md §1.1):
+//!   CHECK POWER MODE, SMART RETURN STATUS / READ DATA / READ THRESHOLDS /
+//!   READ LOG, READ LOG EXT (log directory, Device Statistics, Phy Event
+//!   Counters). Nothing that changes the disk's state (no SMART ENABLE, no
+//!   self-test yet).
 
 use crate::mm::dma::DmaRegion;
 use crate::mmio::Region;
@@ -96,6 +101,18 @@ const ATA_READ_DMA: u8 = 0xc8;
 const ATA_WRITE_DMA: u8 = 0xca;
 const ATA_FLUSH_EXT: u8 = 0xea;
 const ATA_FLUSH: u8 = 0xe7;
+const ATA_SMART: u8 = 0xb0;
+const ATA_READ_LOG_EXT: u8 = 0x2f;
+const ATA_CHECK_POWER: u8 = 0xe5;
+// SMART subcommands (features register); every SMART command carries
+// LBA mid/high = 4Fh/C2h, here with the log address in LBA low.
+const SMART_READ_DATA: u8 = 0xd0;
+const SMART_READ_THRESHOLDS: u8 = 0xd1;
+const SMART_READ_LOG: u8 = 0xd5;
+const SMART_RETURN_STATUS: u8 = 0xda;
+const SMART_LBA: u64 = 0xc2_4f00;
+/// FIS type of a D2H register FIS (SATA 10.5.6).
+const FIS_D2H: u8 = 0x34;
 const FIS_H2D: u32 = 0x27;
 const FIS_C: u32 = 0x80; // the FIS carries a command
 const DEV_LBA: u32 = 0x40;
@@ -127,6 +144,9 @@ pub enum Error {
     /// byte of the D2H register FIS in the received-FIS area (0x40 + 2).
     NotReady { tfd: u32, ssts: u32, sig: u32, cmd: u32, is: u32, serr: u32, d2h: u8 },
     BadRequest,
+    /// A non-data command completed without a D2H register FIS to read
+    /// its result from.
+    NoResult,
 }
 
 impl core::fmt::Display for Error {
@@ -144,6 +164,7 @@ impl core::fmt::Display for Error {
                  CMD {cmd:#010x}, IS {is:#010x}, SERR {serr:#010x}, D2H status {d2h:#04x})"
             ),
             Error::BadRequest => f.write_str("bad request"),
+            Error::NoResult => f.write_str("no D2H register FIS with the result"),
         }
     }
 }
@@ -446,7 +467,7 @@ impl Ahci {
     }
 
     async fn identify(&mut self) -> Result<(), Error> {
-        self.run(ATA_IDENTIFY, 0, 0, false, SECTOR, IO_TIMEOUT, "IDENTIFY").await?;
+        self.run(ATA_IDENTIFY, 0, 0, 0, false, SECTOR, IO_TIMEOUT, "IDENTIFY").await?;
         let mut id = vec![0u8; SECTOR];
         self.buf.copy_out(0, &mut id);
         let w = |i: usize| u16::from_le_bytes([id[2 * i], id[2 * i + 1]]);
@@ -510,6 +531,7 @@ impl Ahci {
     async fn run(
         &mut self,
         cmd: u8,
+        features: u8,
         lba: u64,
         count: u16,
         write: bool,
@@ -530,16 +552,17 @@ impl Ahci {
             self.clb.write64(off, 0);
         }
         // Register H2D FIS (§4.2.3, SATA 10.5.5).
-        let lba28 = !matches!(cmd, ATA_READ_DMA_EXT | ATA_WRITE_DMA_EXT | ATA_FLUSH_EXT);
+        let lba28 =
+            !matches!(cmd, ATA_READ_DMA_EXT | ATA_WRITE_DMA_EXT | ATA_FLUSH_EXT | ATA_READ_LOG_EXT);
         let device = match cmd {
-            ATA_IDENTIFY | ATA_FLUSH | ATA_FLUSH_EXT => 0,
+            ATA_IDENTIFY | ATA_FLUSH | ATA_FLUSH_EXT | ATA_SMART | ATA_CHECK_POWER => 0,
             _ if lba28 => DEV_LBA | ((lba >> 24) as u32 & 0xf),
             _ => DEV_LBA,
         };
         for off in (0..0x80).step_by(8) {
             self.table.write64(off, 0);
         }
-        self.table.write32(0, FIS_H2D | FIS_C << 8 | (cmd as u32) << 16);
+        self.table.write32(0, FIS_H2D | FIS_C << 8 | (cmd as u32) << 16 | (features as u32) << 24);
         self.table.write32(4, (lba as u32 & 0xff_ffff) | device << 24);
         self.table.write32(8, (lba >> 24) as u32 & 0xff_ffff);
         self.table.write32(12, count as u32);
@@ -596,7 +619,7 @@ impl Ahci {
         self.check(lba, sectors)?;
         let cmd = if self.lba48 { ATA_READ_DMA_EXT } else { ATA_READ_DMA };
         let bytes = sectors * SECTOR;
-        self.run(cmd, lba, sectors as u16, false, bytes, IO_TIMEOUT, "read").await?;
+        self.run(cmd, 0, lba, sectors as u16, false, bytes, IO_TIMEOUT, "read").await?;
         let mut out = vec![0u8; bytes];
         self.buf.copy_out(0, &mut out);
         Ok(out)
@@ -610,12 +633,217 @@ impl Ahci {
         self.check(lba, sectors)?;
         self.buf.copy_in(0, data);
         let cmd = if self.lba48 { ATA_WRITE_DMA_EXT } else { ATA_WRITE_DMA };
-        self.run(cmd, lba, sectors as u16, true, data.len(), IO_TIMEOUT, "write").await
+        self.run(cmd, 0, lba, sectors as u16, true, data.len(), IO_TIMEOUT, "write").await
     }
 
     /// Make completed writes durable: the disk's write cache to the medium.
     pub async fn flush(&mut self) -> Result<(), Error> {
         let cmd = if self.lba48 { ATA_FLUSH_EXT } else { ATA_FLUSH };
-        self.run(cmd, 0, 0, false, 0, FLUSH_TIMEOUT, "flush").await
+        self.run(cmd, 0, 0, 0, false, 0, FLUSH_TIMEOUT, "flush").await
     }
+
+    /// A non-data command whose result is in the registers: the D2H
+    /// register FIS it ends with (cleared first, so a stale one never
+    /// passes for it). 24 bytes: the 20-byte FIS and its reserved tail
+    /// (0x40–0x57), as `DmaRegion` copies whole 8-byte words.
+    async fn run_regs(&mut self, cmd: u8, features: u8, lba: u64, what: &'static str) -> Result<[u8; 24], Error> {
+        self.fis.copy_in(0x40, &[0u8; 24]);
+        self.run(cmd, features, lba, 0, false, 0, IO_TIMEOUT, what).await?;
+        let mut d2h = [0u8; 24];
+        self.fis.copy_out(0x40, &mut d2h);
+        if d2h[0] != FIS_D2H {
+            return Err(Error::NoResult);
+        }
+        Ok(d2h)
+    }
+
+    /// One sector of data-in (PIO; the HBA moves it like DMA).
+    async fn read_sector(&mut self, cmd: u8, features: u8, lba: u64, what: &'static str) -> Result<Vec<u8>, Error> {
+        self.run(cmd, features, lba, 1, false, SECTOR, IO_TIMEOUT, what).await?;
+        let mut out = vec![0u8; SECTOR];
+        self.buf.copy_out(0, &mut out);
+        Ok(out)
+    }
+
+    /// What the disk reports about its health, raw (docs/disk-health.md
+    /// §1.1): each part read on its own, one the disk refuses kept as its
+    /// error. Only reads: SMART is not enabled if it is off, and a disk in
+    /// standby is not woken (nothing after CHECK POWER MODE is read). A
+    /// timeout ends it (a disk that hangs costs one timeout, not one per
+    /// part).
+    pub async fn health_raw(&mut self) -> HealthRaw {
+        let mut h = HealthRaw { identify: None, power_mode: None, status: None, parts: Vec::new() };
+        let id = match self.read_sector(ATA_IDENTIFY, 0, 0, "IDENTIFY").await {
+            Ok(id) => id,
+            Err(e) => {
+                h.identify = Some(Err(e));
+                return h;
+            }
+        };
+        let w = |i: usize| u16::from_le_bytes([id[2 * i], id[2 * i + 1]]);
+        // Words 82–87: valid when not 0 / ffff (82, 85) or bits 15:14 = 01
+        // (83, 84, 86, 87).
+        let valid = |x: u16| x != 0 && x != 0xffff;
+        let smart_on = valid(w(82)) && w(82) & 1 != 0 && valid(w(85)) && w(85) & 1 != 0;
+        let w84 = if w(84) & 0xc000 == 0x4000 { w(84) } else { 0 };
+        let gpl = w84 & (1 << 5) != 0;
+        h.identify = Some(Ok(id));
+        match self.run_regs(ATA_CHECK_POWER, 0, 0, "CHECK POWER MODE").await {
+            Ok(r) => {
+                h.power_mode = Some(Ok(r[12]));
+                if r[12] == 0 {
+                    return h; // standby: reading SMART would spin it up
+                }
+            }
+            Err(e) => h.power_mode = Some(Err(e)),
+        }
+        let fatal = |e: &Error| matches!(e, Error::Timeout(_) | Error::NotReady { .. });
+        if smart_on {
+            let r = self.run_regs(ATA_SMART, SMART_RETURN_STATUS, SMART_LBA, "SMART RETURN STATUS").await;
+            let stop = r.as_ref().is_err_and(fatal);
+            h.status = Some(r.map(|r| SmartStatus::from_regs(r[5], r[6])));
+            if stop {
+                return h;
+            }
+            let mut wanted = vec![
+                (Part::SmartData, SMART_READ_DATA, 0u8),
+                (Part::Thresholds, SMART_READ_THRESHOLDS, 0),
+            ];
+            let mut i = 0;
+            while i < wanted.len() {
+                let (part, feature, log) = wanted[i];
+                let what = match part {
+                    Part::SmartData => "SMART READ DATA",
+                    Part::Thresholds => "SMART READ THRESHOLDS",
+                    _ => "SMART READ LOG",
+                };
+                let r = self.read_sector(ATA_SMART, feature, SMART_LBA | log as u64, what).await;
+                if r.as_ref().is_err_and(fatal) {
+                    h.parts.push((part, r));
+                    return h;
+                }
+                if let (Part::SmartData, Ok(d)) = (part, &r) {
+                    // Byte 370 bit 0: error logging; 367 bit 4 or IDENTIFY
+                    // word 84 bit 1: self-tests (and their log).
+                    if d[370] & 1 != 0 {
+                        wanted.push((Part::ErrorLog, SMART_READ_LOG, 0x01));
+                    }
+                    if d[367] & (1 << 4) != 0 || w84 & 2 != 0 {
+                        wanted.push((Part::SelfTestLog, SMART_READ_LOG, 0x06));
+                    }
+                }
+                h.parts.push((part, r));
+                i += 1;
+            }
+        }
+        if !gpl {
+            return h;
+        }
+        // General Purpose Logging: the log directory says which logs exist
+        // (pages per log address, a word each).
+        let lex = |log: u8, page: u8| log as u64 | (page as u64) << 8;
+        let dir = self.read_sector(ATA_READ_LOG_EXT, 0, lex(0, 0), "READ LOG EXT directory").await;
+        let pages = |d: &[u8], log: usize| u16::from_le_bytes([d[2 * log], d[2 * log + 1]]);
+        let (stats, phy) = match &dir {
+            Ok(d) => (pages(d, 0x04) > 0, pages(d, 0x11) > 0),
+            Err(_) => (false, false),
+        };
+        let stop = dir.as_ref().is_err_and(fatal);
+        h.parts.push((Part::GpDirectory, dir));
+        if stop {
+            return h;
+        }
+        if stats {
+            // Page 0 lists the supported pages: count at byte 8, then one
+            // page number per byte. Wanted: 1 general, 5 temperature, 7 SSD.
+            let list = self.read_sector(ATA_READ_LOG_EXT, 0, lex(0x04, 0), "Device Statistics").await;
+            let supported: Vec<u8> = match &list {
+                Ok(d) => d[9..9 + (d[8] as usize).min(SECTOR - 9)].to_vec(),
+                Err(_) => Vec::new(),
+            };
+            let stop = list.as_ref().is_err_and(fatal);
+            h.parts.push((Part::DevStats(0), list));
+            if stop {
+                return h;
+            }
+            for page in [1u8, 5, 7] {
+                if !supported.contains(&page) {
+                    continue;
+                }
+                let r = self.read_sector(ATA_READ_LOG_EXT, 0, lex(0x04, page), "Device Statistics").await;
+                let stop = r.as_ref().is_err_and(fatal);
+                h.parts.push((Part::DevStats(page), r));
+                if stop {
+                    return h;
+                }
+            }
+        }
+        if phy {
+            let r = self.read_sector(ATA_READ_LOG_EXT, 0, lex(0x11, 0), "Phy Event Counters").await;
+            h.parts.push((Part::PhyEvents, r));
+        }
+        h
+    }
+}
+
+/// The disk's own verdict, from RETURN STATUS's LBA mid / high.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SmartStatus {
+    /// 4Fh / C2h.
+    Passed,
+    /// F4h / 2Ch: a threshold is exceeded.
+    Failed,
+    /// Anything else (LBA mid, LBA high).
+    Unknown(u8, u8),
+}
+
+impl SmartStatus {
+    fn from_regs(mid: u8, high: u8) -> Self {
+        match (mid, high) {
+            (0x4f, 0xc2) => Self::Passed,
+            (0xf4, 0x2c) => Self::Failed,
+            (m, h) => Self::Unknown(m, h),
+        }
+    }
+}
+
+/// A sector [`Ahci::health_raw`] read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    SmartData,
+    Thresholds,
+    /// SMART log 01h, the summary error log.
+    ErrorLog,
+    /// SMART log 06h.
+    SelfTestLog,
+    /// GP log 00h.
+    GpDirectory,
+    /// GP log 04h, this page (0 = the list of pages).
+    DevStats(u8),
+    /// GP log 11h, page 0.
+    PhyEvents,
+}
+
+impl core::fmt::Display for Part {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Part::SmartData => f.write_str("smart_data"),
+            Part::Thresholds => f.write_str("smart_thresholds"),
+            Part::ErrorLog => f.write_str("smart_error_log"),
+            Part::SelfTestLog => f.write_str("smart_self_test_log"),
+            Part::GpDirectory => f.write_str("gp_log_directory"),
+            Part::DevStats(p) => write!(f, "device_statistics_{p}"),
+            Part::PhyEvents => f.write_str("phy_event_counters"),
+        }
+    }
+}
+
+/// [`Ahci::health_raw`]'s result: `None` = not asked (not supported, or
+/// an earlier step ended the read).
+pub struct HealthRaw {
+    pub identify: Option<Result<Vec<u8>, Error>>,
+    /// CHECK POWER MODE's count: 00h standby, 80h idle, FFh active or idle.
+    pub power_mode: Option<Result<u8, Error>>,
+    pub status: Option<Result<SmartStatus, Error>>,
+    pub parts: Vec<(Part, Result<Vec<u8>, Error>)>,
 }

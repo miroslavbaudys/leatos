@@ -89,7 +89,8 @@ pub fn open(pci: &mut Pci) -> Option<Store> {
         for (name, disk) in block_on(Disk::open(pci, &dev)) {
             let line = match disk {
                 Err(e) => format!("{name}: {e}"),
-                Ok(disk) => {
+                Ok(mut disk) => {
+                    crate::disk_health::read_at_boot(&name, &mut disk);
                     let what = disk.describe();
                     match probe(disk) {
                         Ok((s, parts)) => {

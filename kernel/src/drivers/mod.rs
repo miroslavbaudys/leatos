@@ -398,4 +398,19 @@ impl Disk {
             Self::Ahci(d) => d.flush().await.map_err(DiskError::Ahci),
         }
     }
+
+    /// What the disk reports about its health, raw (docs/disk-health.md):
+    /// ATA disks only; virtio-blk, virtio-scsi and SD cards have no
+    /// standard health data (`None`).
+    pub async fn health_raw(&mut self) -> Option<RawHealth> {
+        match self {
+            Self::Ahci(d) => Some(RawHealth::Ata(Box::new(d.health_raw().await))),
+            Self::Virtio(_) | Self::Scsi(_) | Self::Sd(_) => None,
+        }
+    }
+}
+
+/// [`Disk::health_raw`]'s result, per format (NVMe later, M20).
+pub enum RawHealth {
+    Ata(alloc::boxed::Box<ahci::HealthRaw>),
 }

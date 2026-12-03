@@ -23,7 +23,7 @@ Keep them current when you change what they describe; keep this file to the map 
   TRNG, virtio-rng, virtio-serial, CPU temperature, the console on the screen); `src/config.rs`
   (boot-time `Config`), `store.rs`,
   `upgrade.rs`, `install.rs`, `cli.rs`, `console.rs`, `fatal.rs`, `watchdog.rs`, `entropy.rs`,
-  `wallclock.rs`.
+  `wallclock.rs`, `disk_health.rs` (SMART, docs/disk-health.md).
 - `kernel/src/net/`: the datapath tasks `dp_down`/`dp_up` (`stack.rs`, `datapath.rs`), the services
   task `svc` (`svc.rs`: WAN, LAN services, mgmt; the router's own UDP / ICMP in `local.rs`, its
   TCP = `crates/proto-tcp` per link), `shared.rs` = the only coupling between them, `mgmt.rs` +
