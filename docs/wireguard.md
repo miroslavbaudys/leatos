@@ -351,6 +351,12 @@ the device's config (`Address`, the router's IPv6 as a second `DNS`, and for "ho
 the tunnel's IPv6 prefix and the networks' ULA /64s) and in the peer's `allowed_ips`. Lab
 `LAB_WG=1`: AAAA `fd00:99::2` and the PTR for `isp.home.arpa` from the LAN, AAAA through the
 tunnel; control: the build before (no AAAA, no PTR).
+Checked in Chrome against a QEMU router (2fe88dc, `address6 = "fd00:99::1/64"`, one peer):
+"Add peer…" suggests `fd00:99::3` beside 10.99.0.3 and refuses one outside the prefix, the
+router's own and a non-address; the config has both addresses, both DNS servers and (home
+networks only) the tunnel's and the network's ULA /64; the row's public key matches the config's
+private key, which is in no row; saved (stored as `fd00:99::3`), no console errors; without
+`address6` the field is hidden.
 
 As built (step 5b, 2026-11-29): the web page's WireGuard section (`mgmt.html`): server settings
 (on/off, port, tunnel address and IPv6, zone, MTU, "new router key at the next save" = an empty
