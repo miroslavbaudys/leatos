@@ -149,7 +149,15 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
   server stopped first: lease lost).
 - `LAB_PPPOE=pap|chap|none`: the ISP is rp-pppoe `pppoe-server` only (user mode). `none` = no
   authentication and no router user name (negative control `LAB_PPPOE=pap LAB_PPPOE_ANON=1`).
-  - All checks run through the session, plus a reconnect after the ISP ends it.
+  - All checks run through the session, plus a reconnect after the ISP ends it (pppd sends an
+    LCP Terminate and a PADT).
+  - `LAB_PPPOE_KICK=silent`: the ISP's access concentrator crashes and restarts instead
+    (`cgi-bin/pppoe?silent`: `pppoe-server` stopped, the session and then the server killed with
+    SIGKILL, so no PADT, started again), the session lost without a word. The router must notice
+    by its LCP echoes (10 s × 5 unanswered) and reconnect (about 57 s in the lab). Valid only if
+    pings failed for at least 10 s and the router's `pppoe.last_error` says "no answer to LCP
+    echo" (no PADT or Terminate reached it), else INVALID. Negative control
+    `LAB_ROUTER_ARGS=pppoe_echo=0` (no echoes: never noticed, no reconnect).
   - IPv6CP comes up (IPv6 is on by default); with `LAB_ROUTER_ARGS=ipv6=0` the ISP's offer is
     logged and rejected instead (negative control for both `LAB_PPPOE_IPV6=0`).
   - With `LAB_IPV6=1`, IPv6 over the session instead (docs/ipv6.md step 4: pppd `ipv6-up` routes

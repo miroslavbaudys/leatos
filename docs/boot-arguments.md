@@ -31,6 +31,7 @@ QEMU `-append` via `QEMU_APPEND`. They are parsed in `kernel/src/config.rs` (`ar
 | `pppoe_pass=` | `wan.pppoe.password` | masked like `mgmt_pass=` |
 | `pppoe_service=` | `wan.pppoe.service` | service name in discovery |
 | `pppoe_ac=` | `wan.pppoe.ac_name` | access concentrator to pick |
+| `pppoe_echo=N` | `wan.pppoe.lcp_echo_interval` | LCP echo every N s (0–3600), a session is down after `lcp_echo_failure` (5) unanswered; `0` = no keepalive: a session the ISP lost silently is never noticed (the negative control of `LAB_PPPOE_KICK=silent`) |
 | `pppoe_mtu=N` | `wan.pppoe.mtu` | 1280–1500; above 1492 = RFC 4638: PPP-Max-Payload in discovery, MRU 1500 only if the AC echoes it, a full-size LCP echo must pass, else back to 1492 |
 
 ## LAN

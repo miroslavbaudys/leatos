@@ -337,6 +337,7 @@ pub fn overrides() -> Vec<(String, &'static str)> {
         ("pppoe_service", "wan.pppoe.service"),
         ("pppoe_ac", "wan.pppoe.ac_name"),
         ("pppoe_mtu", "wan.pppoe.mtu"),
+        ("pppoe_echo", "wan.pppoe.lcp_echo_interval"),
         ("wan_ip", "wan.static.ipv4"),
         ("wan_gw", "wan.static.gateway"),
         ("wan_dns", "wan.static.dns"),
@@ -470,6 +471,9 @@ fn apply_bootargs(c: &mut schema::Config, args: &str) {
     }
     if let Some(m) = arg_u64(args, "pppoe_mtu").filter(|m| (1280..=1500).contains(m)) {
         p.mtu = m as u16;
+    }
+    if let Some(e) = arg_u64(args, "pppoe_echo").filter(|e| *e <= 3600) {
+        p.lcp_echo_interval = e as u32;
     }
     let s = &mut c.shaping;
     if let Some(r) = arg_u64(args, "shape_up") {

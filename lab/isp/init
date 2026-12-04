@@ -97,9 +97,9 @@ if [ -n "$pppoe" ]; then
   [ "$pppoe_ipv6" = 0 ] && echo "LAB isp: PPPoE without IPv6CP (noipv6)"
   # The session's ISP end shares eth0's address (point to point: the
   # peer gets a /32 route over ppp0).
-  /usr/sbin/pppoe-server -I "$IF" -q /usr/sbin/lab-pppd -L 203.0.113.1 -R 203.0.113.50 -N 4 \
-    -C isp-ac -S internet -O /tmp/pppoe-server-options \
-    || { echo "LAB FAIL: isp: pppoe-server did not start"; $bb poweroff -f; }
+  # Kept as a script: cgi-bin/pppoe?silent starts it again after a crash.
+  echo "exec /usr/sbin/pppoe-server -I $IF -q /usr/sbin/lab-pppd -L 203.0.113.1 -R 203.0.113.50 -N 4 -C isp-ac -S internet -O /tmp/pppoe-server-options" >/tmp/ac-start
+  $bb sh /tmp/ac-start || { echo "LAB FAIL: isp: pppoe-server did not start"; $bb poweroff -f; }
   echo "LAB isp: PPPoE access concentrator ($pppoe) on $IF"
 elif [ -n "$static" ]; then
   echo "LAB isp: no DHCP server (static WAN)"

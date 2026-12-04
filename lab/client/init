@@ -2449,21 +2449,33 @@ if [ -n "$wgm" ]; then
 fi
 
 # --- PPPoE (M5): the session ends on the ISP side, the router reconnects --------------
+# kick: pppd ends it (LCP Terminate, PADT). silent: the access concentrator
+# crashes and restarts, the session lost without a word (cgi-bin/pppoe):
+# the router notices only by its LCP echoes (10 s x 5 unanswered), so the
+# wait is longer, and the check is valid only if the session really was
+# dead for a while (pings failed) and the router says why it went down
+# ("no answer to LCP echo": no PADT reached it). Negative control
+# LAB_ROUTER_ARGS=pppoe_echo=0 (no echoes: never noticed, no reconnect).
 kick=$($bb sed -n 's/.*lab_pppoe_kick=\([a-z]*\).*/\1/p' /proc/cmdline)
 if [ -n "$kick" ]; then
+  tries=25; [ "$kick" = silent ] && tries=120
   before=$($bb wget -q -T 5 -O - "http://$ISP/cgi-bin/pppoe?sessions" 2>&1)
   r=$($bb wget -q -T 5 -O - "http://$ISP/cgi-bin/pppoe?$kick" 2>&1)
   $bb sleep 3   # killed after 1 s; the router waits 1 s before discovery
-  back=""
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+  back=""; lost=0
+  for i in $($bb seq 1 $tries); do
     if $bb ping -c 1 -W 1 "$ISP" >/dev/null 2>&1; then back=$i; break; fi
+    lost=$((lost + 1))
   done
   after=$($bb wget -q -T 5 -O - "http://$ISP/cgi-bin/pppoe?sessions" 2>&1)
-  if [ -n "$back" ] && [ "${before#sessions=}" -ge 1 ] 2>/dev/null \
+  why=$($bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb sed -n 's/.*"pppoe":{[^}]*"last_error":"\([^"]*\)".*/\1/p')
+  if [ "$kick" = silent ] && { [ "$lost" -lt 10 ] || [ "$why" != "no answer to LCP echo" ]; } && [ -n "$back" ]; then
+    fail "pppoe: silent loss INVALID: the session was not lost silently (pings lost $lost, router's last reason '${why:-none}')"
+  elif [ -n "$back" ] && [ "${before#sessions=}" -ge 1 ] 2>/dev/null \
      && [ "${after#sessions=}" -gt "${before#sessions=}" ] 2>/dev/null; then
-    pass "pppoe: reconnected after the ISP ended the session ($r; $before -> $after, ISP reachable after ~$((3 + back)) s)"
+    pass "pppoe: reconnected after the ISP ended the session ($kick: $r; $before -> $after, ISP reachable after ~$((3 + back)) s, last reason '${why:-?}')"
   else
-    fail "pppoe: no reconnect after the ISP ended the session ($r; $before -> ${after:-?}, ping ${back:-never})"
+    fail "pppoe: no reconnect after the ISP ended the session ($kick: $r; $before -> ${after:-?}, ping ${back:-never}, last reason '${why:-none}')"
   fi
   # IPv6 over the new session (step 4): IPv6CP and the delegation again.
   if [ "$v6mode" = pd ]; then

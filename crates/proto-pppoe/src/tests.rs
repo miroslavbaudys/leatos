@@ -73,6 +73,10 @@ struct Ac {
     proto_rejects: Vec<u16>,
     echo_requests: u32,
     padts: u32,
+    /// Session frames for another session (a restarted AC that never knew
+    /// the client's old one) are dropped and counted, not a test failure.
+    drop_foreign: bool,
+    foreign: u32,
 }
 
 impl Ac {
@@ -113,6 +117,8 @@ impl Ac {
             proto_rejects: Vec::new(),
             echo_requests: 0,
             padts: 0,
+            drop_foreign: false,
+            foreign: 0,
         }
     }
 
@@ -235,6 +241,10 @@ impl Ac {
                 PADT => self.padts += 1,
                 _ => {}
             }
+            return out;
+        }
+        if self.drop_foreign && p.session != self.session {
+            self.foreign += 1;
             return out;
         }
         assert_eq!((p.session, p.dst), (self.session, self.mac));
@@ -604,6 +614,24 @@ fn echo_keepalive_detects_a_dead_link() {
         was_up: true
     }));
     assert_eq!(ac.padts, 1);
+}
+
+#[test]
+fn a_session_lost_silently_is_followed_by_a_new_one() {
+    // The access concentrator crashes and restarts: the old session is
+    // gone without a PADT, the new AC knows nothing about it.
+    let mut ac = Ac::new(SimAuth::Pap);
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 1000);
+    assert!(r.up().is_some());
+    let mut fresh = Ac::new(SimAuth::Pap);
+    fresh.session = 0x2222;
+    fresh.drop_foreign = true; // the old session's echoes reach nobody
+    r.run(&mut [&mut fresh], 60_000);
+    assert_eq!(r.downs(), vec![&Reason::EchoTimeout]);
+    assert_eq!(fresh.foreign, 5, "the 5 unanswered echoes");
+    r.run(&mut [&mut fresh], 5_000);
+    assert_eq!(r.up().map(|l| l.session.id), Some(0x2222), "{:?}", r.events.last());
 }
 
 #[test]

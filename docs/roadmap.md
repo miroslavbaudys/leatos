@@ -87,7 +87,8 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
   second lab host; autorate for variable-rate links (M9).
 - **LAN** (from M10): a software bridge across the LAN ports with per-port VLAN membership; i211
   VLAN tag offload.
-- **PPPoE** (from M5): long-run stability with forced daily disconnects (not yet recorded).
+- **PPPoE** (from M5): long-run stability with forced daily disconnects (not yet recorded on the
+  real line; in the lab both a PADT and a silent loss reconnect, `LAB_PPPOE_KICK=silent`).
 - **DNS**: blocklists, DoH, DNSSEC
   validation.
 - **DHCP**: conflict probe, relay; stateful DHCPv6; WAN client options 60/61

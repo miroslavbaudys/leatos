@@ -22,8 +22,11 @@ least 10 s after an authentication failure, reset once a session is up).
 Kernel: `net::pppoe` (svc) + the datapath hooks (architecture.md). MSS
 clamping and ICMP "fragmentation needed" in `crates/fwd`. Lab:
 `LAB_PPPOE=pap|chap scripts/lab-test.sh` (rp-pppoe's `pppoe-server` in the
-ISP VM, also with `LAB_VLAN=848`), `scripts/pppoe-test.sh` (live switch
-between DHCP and PPPoE). PPPoE runs on the apu4 against the developer's ISP (VLAN 848, no
+ISP VM, also with `LAB_VLAN=848`; the ISP ends the session with a PADT, or
+with `LAB_PPPOE_KICK=silent` its access concentrator crashes and forgets the
+session without a word: noticed by the LCP echoes, back in about a minute),
+`scripts/pppoe-test.sh` (live switch between DHCP and PPPoE). PPPoE runs
+on the apu4 against the developer's ISP (VLAN 848, no
 authentication, since 2026-11-15), IPv6 too (since 2026-11-20). Open: RFC 4638
 on hardware (implemented, see below; not usable on the developer's line), long-run stability
 (forced daily disconnects).

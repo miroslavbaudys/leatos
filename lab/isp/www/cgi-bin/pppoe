@@ -6,12 +6,26 @@
 #              must reconnect
 #   ?stop      the same, and stop pppoe-server first (negative control:
 #              no reconnect possible)
+#   ?silent    the access concentrator crashes and restarts a second from
+#              now, forgetting the session without a word: pppoe-server is
+#              stopped (its child handler would send a PADT), the session's
+#              pppd and pppoe relay and then pppoe-server itself are killed
+#              with SIGKILL (no LCP Terminate, no PADT), and pppoe-server
+#              starts again (/tmp/ac-start). Only the router's LCP echoes
+#              can tell the session is gone.
 bb=/usr/bin/busybox
 echo "Content-Type: text/plain"
 echo
 case "$QUERY_STRING" in
   sessions) echo "sessions=$($bb grep -c 'local  IP address' /tmp/pppd.log 2>/dev/null)" ;;
   kick) ( $bb sleep 1; $bb killall pppd ) >/dev/null 2>&1 </dev/null & echo "kick=OK" ;;
+  # (Not "killall pppoe": this script is called pppoe too.)
+  silent) ( $bb sleep 1; $bb killall -STOP pppoe-server; $bb killall -9 pppd
+            for p in $($bb ps -o pid,args | $bb awk '$2 == "/usr/sbin/pppoe" { print $1 }'); do $bb kill -9 "$p"; done
+            $bb killall -9 pppoe-server; $bb sleep 1; $bb sh /tmp/ac-start 2>>/tmp/pppd.log
+            echo "lab: access concentrator restarted: $($bb ps -o pid,comm | $bb grep -c 'pppoe-server') pppoe-server, $($bb ps -o comm | $bb grep -c '^pppd') pppd" >>/tmp/pppd.log
+          ) >/dev/null 2>&1 </dev/null &
+          echo "silent=OK" ;;
   stop) ( $bb sleep 1; $bb killall pppoe-server; $bb killall pppd ) >/dev/null 2>&1 </dev/null & echo "stop=OK" ;;
   *) echo "unknown" ;;
 esac

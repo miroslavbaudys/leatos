@@ -165,6 +165,11 @@
 #                        LAB_ROUTER_ARGS=pppoe_pass=wrong or wan_mode=dhcp
 #                        (no session, everything fails), LAB_PPPOE_KICK=stop
 #                        (the ISP's server is stopped too: no reconnect).
+#                        LAB_PPPOE_KICK=silent: the ISP's access concentrator
+#                        crashes and restarts instead, losing the session
+#                        without PADT or LCP Terminate: the router must
+#                        notice by its LCP echoes (10 s x 5) and reconnect.
+#                        Negative control: LAB_ROUTER_ARGS=pppoe_echo=0.
 #                        Combines with LAB_VLAN=N (PPPoE on the VLAN).
 #                        none: the ISP asks for no authentication and the
 #                        router has no user name (wan_mode=pppoe only);
@@ -660,6 +665,8 @@ PORTS="${LAB_PORTS:-}"
 # Its checks on every port run after the default ones (iperf lan0 -> lan1,
 # DHCP and pings per port).
 [[ -n "$PORTS" && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 60))
+# The silent loss is noticed only after 5 unanswered LCP echoes (50 s).
+[[ "${LAB_PPPOE_KICK:-}" == silent && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 120))
 PORTS_NET="${LAB_PORTS_NET:-lan1}"
 PORTS_EXTRA="${LAB_PORTS_EXTRA:-1}"
 PINS="${LAB_PORT_PINS:-}"
