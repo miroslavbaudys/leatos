@@ -124,8 +124,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     `Config::fail_cache` (boot argument `dns_fail_cache=0`), counter `cached_failures`.
     `wire::pad` (RFC 8467, 128-byte blocks) for queries over TLS (`net::dot`).
   - The zone also answers `router.<domain>` AAAA (`add_router6`) and `ip6.arpa` of the networks'
-    /64s. `set_router_for(view, …)`: a view on a link of its own (WireGuard) gets that link's
-    router address for `router.<domain>`.
+    /64s. A name with IPv6 addresses but no A record (a WireGuard peer with only an IPv6
+    address) answers AAAA, and no data for A. `set_router_for(view, …)`: a view on a link of its
+    own (WireGuard) gets that link's router address for `router.<domain>`.
   - Per-network answers (`View`): records carry the networks that see them; `handle_query_in` takes
     the asking network (the DNS socket a query came in on). Hidden names NXDOMAIN (counter
     `hidden`); overrides of public names.

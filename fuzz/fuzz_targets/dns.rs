@@ -24,6 +24,8 @@ const NAMES: &[&str] = &[
     "nas.lan",
     "router.lan",
     "x.guest.lan",
+    "peer6.lan",
+    "7.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.9.9.0.0.0.0.d.f.ip6.arpa",
     "10.1.168.192.in-addr.arpa",
     "1.0.0.10.in-addr.arpa",
     "lan",
@@ -119,6 +121,10 @@ fuzz_target!(|ops: Vec<Op>| {
     z.add("nas", Ipv4Addr::new(192, 168, 1, 10), Source::Static);
     z.add_in("guest.lan", "x", Ipv4Addr::new(192, 168, 20, 5), Source::Dhcp, View(0b10));
     z.add_override("files.example.com", Ipv4Addr::new(192, 168, 1, 10), View(0b01));
+    // A name with an IPv6 address only (a WireGuard peer), seen by one view.
+    let peer6 = core::net::Ipv6Addr::new(0xfd00, 0x99, 0, 0, 0, 0, 0, 7);
+    z.add_subnet6(peer6);
+    z.add_host6_in("lan", "peer6", peer6, View(0b01));
     let cfg = Config { cache_entries: 32, max_pending: 8, max_stale_secs: 600, ..Config::default() };
     let mut r = Resolver::new(cfg, z, 0x5eed);
     r.set_upstreams(&UP);

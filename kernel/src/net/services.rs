@@ -69,7 +69,8 @@ struct Net {
 /// DNS for WireGuard's peers (docs/wireguard.md §7): UDP and TCP :53 on
 /// the tunnel's link (TCP: [`LanServices::tunnel_tcp`]), IPv4 and IPv6,
 /// answered with the tunnel's view (`config::WG_VIEW`); the
-/// peers' names (`<peer>.<dns.domain>`: its /32 in the tunnel subnet), and
+/// peers' names (`<peer>.<dns.domain>`: A = its /32 in the tunnel subnet,
+/// AAAA = its /128 in `wireguard.address6`'s prefix), and
 /// `router.<domain>` = the tunnel addresses (`addr`, `addr6`): the only
 /// ones the tunnel's link answers on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +83,9 @@ struct TunnelDns {
     prefix6: u8,
     domain: alloc::string::String,
     names: Vec<(alloc::string::String, Ipv4Addr)>,
+    /// The peers' IPv6 addresses (AAAA, kept through the clients' AAAA
+    /// refresh: [`LanServices::refresh_aaaa`]).
+    names6: Vec<(alloc::string::String, Ipv6Addr)>,
 }
 
 /// From `[wireguard]`; the tunnel's link is the last (`Shared::tunnel`).
@@ -100,6 +104,22 @@ fn tunnel_dns(hosts: usize) -> Option<TunnelDns> {
             Some((p.name.clone(), ip))
         })
         .collect();
+    let names6 = match w.addr6 {
+        Some((a6, l)) => {
+            let m = if l == 0 { 0 } else { u128::MAX << (128 - u32::from(l.min(128))) };
+            w.peers
+                .iter()
+                .filter_map(|p| {
+                    let ip = p.allowed.iter().find_map(|n| match n {
+                        config::schema::AnyNet::V6(n) if n.prefix == 128 && u128::from(n.addr) & m == u128::from(a6) & m => Some(n.addr),
+                        _ => None,
+                    })?;
+                    Some((p.name.clone(), ip))
+                })
+                .collect()
+        }
+        None => Vec::new(),
+    };
     Some(TunnelDns {
         host: hosts.checked_sub(1)?,
         addr: w.addr,
@@ -108,10 +128,24 @@ fn tunnel_dns(hosts: usize) -> Option<TunnelDns> {
         prefix6: w.addr6.map_or(128, |(_, l)| l),
         domain: config::get().dns.domain.clone(),
         names,
+        names6,
     })
 }
 
 impl TunnelDns {
+    /// The peers' AAAA records: (domain, name, address, who sees it: as
+    /// the peer's A record, or as the tunnel subnet for a peer with an
+    /// IPv6 address only).
+    fn aaaa(&self, names: &NameVisibility) -> Vec<(String, String, Ipv6Addr, View)> {
+        self.names6
+            .iter()
+            .map(|(n, ip)| {
+                let v4 = self.names.iter().find(|(m, _)| m == n).map_or(self.addr, |&(_, a)| a);
+                (self.domain.clone(), n.clone(), *ip, seen_by(names, v4))
+            })
+            .collect()
+    }
+
     /// `ip` is a peer's address in the tunnel subnet (IPv4 or IPv6): the
     /// router's tunnel address of that family to answer it from.
     fn source_for(&self, ip: IpAddr) -> Option<IpAddr> {
@@ -444,6 +478,10 @@ fn build_zone<'a>(
     if let Some(t) = tunnel {
         zone.add_domain(&t.domain, t.addr);
         zone.add_subnet((t.addr, t.prefix));
+        // Reverse names of the peers' IPv6 addresses (their /64s).
+        for a in t.addr6.into_iter().chain(t.names6.iter().map(|&(_, a)| a)) {
+            zone.add_subnet6(a);
+        }
         for (name, ip) in &t.names {
             zone.add_in(&t.domain, name, *ip, Source::Static, seen_by(names, *ip));
         }
@@ -538,11 +576,12 @@ fn open_net(cfg: config::Lan, host: usize, hosts: &mut [HostIf]) -> Net {
 fn open_tunnel_dns(t: &TunnelDns, hosts: &mut [HostIf]) -> Option<dns_tcp::Listener> {
     local::bind(t.host as fwd::IfIndex, DNS_PORT);
     println!(
-        "  lan services    : wireguard: dns {}:53 {}, {} peer name(s) in .{}",
+        "  lan services    : wireguard: dns {}:53 {}, {} peer name(s) in .{} ({} with IPv6)",
         t.addr,
         if config::dns_tcp() { "udp+tcp" } else { "udp" },
         t.names.len(),
-        t.domain
+        t.domain,
+        t.names6.len()
     );
     config::dns_tcp().then(|| dns_tcp::Listener::open(&mut hosts[t.host].tcp))
 }
@@ -897,8 +936,13 @@ impl LanServices {
                     }
                 }
             }
-            want.sort_by(|a, b| (&a.0, &a.1, a.2).cmp(&(&b.0, &b.1, b.2)));
         }
+        // WireGuard's peers: from the config, not from neighbors (and not
+        // switched off by `dns_aaaa=0`).
+        if let Some(t) = &self.tunnel {
+            want.extend(t.aaaa(&self.names));
+        }
+        want.sort_by(|a, b| (&a.0, &a.1, a.2).cmp(&(&b.0, &b.1, b.2)));
         if want != self.aaaa {
             let z = self.dns.zone_mut();
             z.clear_hosts6();

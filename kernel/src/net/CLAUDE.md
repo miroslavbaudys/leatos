@@ -115,7 +115,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   broadcast from the network's address). With IPv6 an RA `Advertiser` per network, frames straight
   into the port qdisc; retired ones send a last RA. With `[wireguard]` also DNS :53 on the
   tunnel's link (`TunnelDns`: view `WG_VIEW`, UDP and TCP (`tunnel_tcp`), IPv4 and IPv6, replies
-  from the tunnel address, the peers' names).
+  from the tunnel address, the peers' names: A, and AAAA from `address6`, rebuilt with the
+  clients' AAAA in `refresh_aaaa`).
 - `dns_tcp.rs`: DNS over TCP from clients (RFC 7766): 4 TCP :53 sockets per network, framing in
   `proto_dns::tcp`, length-prefixed queries → `Resolver::handle_query_tcp`, answers by client
   endpoint, pipelining, bounded buffers, 10 s idle close; `/api/status` `dns.tcp`.

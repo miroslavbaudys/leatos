@@ -213,17 +213,18 @@ number: the connection ends, the check fails). No shaping phase, ECN or queue ch
   wireguard module from the modloop and Alpine's `wg`, pinned), like a phone outside. The client
   drives the ISP's `cgi-bin/wg` (peer up toward the router's WAN address, ping, fetch through the
   tunnel).
-- Checks: the router answers ping on 10.99.0.1 through the tunnel (handshake, its own stack),
-  the ISP reaches the client through it (ping and TCP: forwarding both ways, the shard hints, MSS
-  clamped to the tunnel MTU), the peer resolves `labclient.home.arpa` through the tunnel (DNS on
-  the router's tunnel address, the tunnel's view), also over IPv6 from fd00:99::1, and gets
-  `big.isp.example` (too big for UDP) whole over TCP: ID, TC clear, one answer, > 512 bytes, as
-  long as its prefix says (controls: the build before 2026-12-04 answers neither;
-  `LAB_ROUTER_ARGS=dns_tcp=0` fails the TCP one). The LAN resolves the peer's name
-  `isp.home.arpa`, the peer resolves `router.home.arpa` to 10.99.0.1 and loads the page there
-  while the LAN keeps 192.168.1.1 (control: the build before `Zone::set_router_for`, the peer
-  gets 192.168.1.1 and the check fails), `/api/status` `wg` has the session with traffic both
-  ways.
+- Checks: the router answers ping on 10.99.0.1 through the tunnel (handshake, its own stack), the
+  ISP reaches the client through it (ping and TCP: forwarding both ways, the shard hints, MSS
+  clamped to the tunnel MTU), the peer resolves `labclient.home.arpa` through the tunnel (DNS on the
+  router's tunnel address, the tunnel's view), also over IPv6 from fd00:99::1, and gets
+  `big.isp.example` (too big for UDP) whole over TCP: ID, TC clear, one answer, > 512 bytes, as long
+  as its prefix says (controls: the build before 2026-12-04 answers neither;
+  `LAB_ROUTER_ARGS=dns_tcp=0` fails the TCP one). The LAN resolves the peer's name `isp.home.arpa`
+  (A 10.99.0.2, AAAA fd00:99::2, and the PTR of fd00:99::2; the peer gets the AAAA through the
+  tunnel too; control: the build before, no AAAA, no PTR), the peer resolves `router.home.arpa` to
+  10.99.0.1 and loads the page there while the LAN keeps 192.168.1.1 (control: the build before
+  `Zone::set_router_for`, the peer gets 192.168.1.1 and the check fails), `/api/status` `wg` has the
+  session with traffic both ways.
 - Negative controls, each failing the checks it breaks: `LAB_WG_KEY=wrong` (the router expects
   another key: no session), `LAB_WG_ALLOWED=0` (the peer's address outside its `allowed_ips`: the
   router drops the inner packets, `wg.src` counts), `LAB_WG_ZONE=closed` (zone without

@@ -2,10 +2,9 @@
 
 Status (2026-11-29): done (M12), in QEMU and on the apu4 (§10 "On the apu4"). The lab's replay and
 CAKE-in-the-tunnel checks with their controls: docs/lab-tests.md `LAB_WG=1`. DNS over TCP and
-over IPv6 for peers since 2026-12-04 (§7). Later: AAAA names for peers, site-to-site routes, an
-IPv6 outer header. 192.168.1.1 stays silent for
-peers by design (each link answers only its own address); `router.<domain>` gives them 10.99.0.1
-(2026-11-30, §7).
+over IPv6 for peers, and their AAAA names, since 2026-12-04 (§7). Later: site-to-site routes, an
+IPv6 outer header. 192.168.1.1 stays silent for peers by design (each link answers only its own
+address); `router.<domain>` gives them 10.99.0.1 (2026-11-30, §7).
 Step 1: `crates/proto-wg` (tests against boringtun, fuzz target `wg`); `wg_bench` on the apu4:
 32.5 µs per 1420 B packet, 2.3 ms per responder handshake, go for the 90/18 line (§8). Step 2:
 `[wireguard]` in `crates/config` (docs/config-v2.md). Step 3: a link without a port (§2). Step 4:
@@ -325,8 +324,8 @@ age, bytes; `wg::status_lines`). DNS: the tunnel is a viewer and owner in `Confi
 (bit `WG_VIEW` = 16, after the 16 networks' bits; zone `wireguard.zone`, subnet
 `wireguard.address`), `[[dns.host]] networks = ["wireguard"]` names it (a network called that wins);
 the services bind UDP :53 on the tunnel's link and answer as that view, from the router's tunnel
-address; a peer's name is `<peer>.<dns.domain>` = its /32 in the tunnel subnet (A and reverse; no
-AAAA yet: the clients' AAAA refresh clears the zone's IPv6 hosts). For the tunnel's view
+address; a peer's name is `<peer>.<dns.domain>` = its /32 in the tunnel subnet (A and reverse;
+AAAA since 2026-12-04, below). For the tunnel's view
 `router.<domain>` (every local domain) is the tunnel address, AAAA `wireguard.address6` or none
 (`Zone::set_router_for`, 2026-11-30): the tunnel's link answers only on its own addresses, not the
 LAN's. Lab: `LAB_WG=1` resolves `labclient.home.arpa` through the
@@ -339,6 +338,19 @@ As built (2026-12-04): DNS over TCP on the tunnel's link (`LanServices::tunnel_t
 peers asking over IPv6 (from `wireguard.address6`; before, only IPv4 peers got an answer). Lab
 `LAB_WG=1`: the peer asks `fd00:99::1`, and `big.isp.example` (a TXT answer too big for UDP) over
 TCP; controls: the build before (no answer, a RST) and `LAB_ROUTER_ARGS=dns_tcp=0` (TCP).
+
+As built (2026-12-04, AAAA): a peer's name also has AAAA = its first /128 in `allowed_ips` inside
+`wireguard.address6`'s prefix, and its `ip6.arpa` name (the /64s of the router's and the peers'
+addresses are local). The clients' AAAA refresh (`refresh_aaaa`, every 5 s) clears and rebuilds
+the zone's IPv6 hosts, so the peers' records are part of what it rebuilds (from the config, not
+switched off by `dns_aaaa=0`); they are seen where the peer's A record is, or as the tunnel subnet
+for a peer with an IPv6 address only (the zone now answers AAAA for a name without an A record,
+`proto_dns::zone`, and no data for A). "Add peer…" asks for an IPv6 address too when
+`address6` is set (the IPv4 host number in its prefix, 10.99.0.5 → `fd00:99::5`) and puts it in
+the device's config (`Address`, the router's IPv6 as a second `DNS`, and for "home networks only"
+the tunnel's IPv6 prefix and the networks' ULA /64s) and in the peer's `allowed_ips`. Lab
+`LAB_WG=1`: AAAA `fd00:99::2` and the PTR for `isp.home.arpa` from the LAN, AAAA through the
+tunnel; control: the build before (no AAAA, no PTR).
 
 As built (step 5b, 2026-11-29): the web page's WireGuard section (`mgmt.html`): server settings
 (on/off, port, tunnel address and IPv6, zone, MTU, "new router key at the next save" = an empty
@@ -452,8 +464,8 @@ As built (step 4, 2026-11-29; `kernel/src/net/wg.rs`):
   needs no input bit: without `[wireguard]` nothing is taken out of the path and the forwarder
   drops UDP to the port silently, as before.
 - Not yet: an IPv6 outer header; routes to a peer's other subnets (site-to-site: `allowed_ips`
-  outside the tunnel subnet are checked on receive only); AAAA names for the peers (§7). DNS
-  over TCP followed on 2026-12-04 (§7).
+  outside the tunnel subnet are checked on receive only). DNS over TCP and AAAA names for the
+  peers followed on 2026-12-04 (§7).
 
 1. `crates/proto-wg` with host tests and fuzzing; the apu4 benchmark
    (§8) decides whether to continue.

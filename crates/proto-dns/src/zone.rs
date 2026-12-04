@@ -496,6 +496,10 @@ impl Zone {
                 Some(r) => (Lookup::NoData, r.host),
                 None => (Lookup::Hidden, None),
             },
+            // Only IPv6 addresses (a WireGuard peer with an IPv6 address
+            // alone): AAAA, no data for the rest; hidden where it is not seen.
+            None if !v6.is_empty() => (if qtype == TYPE_AAAA { Lookup::Aaaa(v6) } else { Lookup::NoData }, None),
+            None if d.hosts6.get(host).is_some_and(|v| !v.is_empty()) => (Lookup::Hidden, None),
             None => (Lookup::NxDomain, None),
         }
     }
@@ -795,6 +799,30 @@ mod tests {
         // A host without IPv6 addresses: no data, as before.
         z.add_in("lan", "printer", Ipv4Addr::new(192, 168, 1, 60), Source::Static, View::ALL);
         assert!(matches!(z.lookup("printer.lan", TYPE_AAAA, lan), Lookup::NoData));
+    }
+
+    #[test]
+    fn host_with_ipv6_only() {
+        // A name with IPv6 addresses and no A record (a WireGuard peer
+        // with only an IPv6 address in the tunnel): AAAA, no data for A,
+        // hidden from a view that does not see it, its PTR.
+        let mut z = zone();
+        let tun6: Ipv6Addr = "fd00:99::1".parse().unwrap();
+        z.add_subnet6(tun6);
+        let (lan, guest) = (View::network(0), View::network(1));
+        let a: Ipv6Addr = "fd00:99::7".parse().unwrap();
+        z.add_host6_in("lan", "tablet", a, lan);
+        assert!(matches!(z.lookup("tablet.lan", TYPE_AAAA, lan), Lookup::Aaaa(v) if v == [a]));
+        assert!(matches!(z.lookup("tablet.lan", TYPE_A, lan), Lookup::NoData));
+        assert!(matches!(z.lookup("tablet.lan", TYPE_AAAA, guest), Lookup::Hidden));
+        assert!(matches!(z.lookup("tablet.lan", TYPE_A, guest), Lookup::Hidden));
+        assert!(matches!(z.lookup("nobody.lan", TYPE_AAAA, lan), Lookup::NxDomain));
+        let rev: alloc::string::String = a.octets().iter().rev().flat_map(|b| [b & 0xf, b >> 4]).map(|n| alloc::format!("{n:x}.")).collect();
+        let rev = alloc::format!("{rev}ip6.arpa");
+        assert!(matches!(z.lookup(&rev, TYPE_PTR, lan), Lookup::Ptr(n) if n == [alloc::string::String::from("tablet.lan")]));
+        // Cleared (the clients' refresh): gone.
+        z.clear_hosts6();
+        assert!(matches!(z.lookup("tablet.lan", TYPE_AAAA, lan), Lookup::NxDomain));
     }
     #[test]
     fn router_of_the_tunnel_view() {

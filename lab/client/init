@@ -2388,6 +2388,25 @@ if [ -n "$wgm" ]; then
     *10.99.0.2*) pass "wg: the peer's name isp.home.arpa resolves to 10.99.0.2" ;;
     *) fail "wg: the peer's name does not resolve ($r)" ;;
   esac
+  # The peer's IPv6 address (fd00:99::2/128 in its allowed_ips) as AAAA and
+  # its reverse name, from the LAN and through the tunnel. The router's
+  # clients' AAAA refresh (every 5 s) must not clear it: asked well after
+  # boot. Control: the build before (no AAAA, NXDOMAIN for the PTR).
+  r=$($bb nslookup -type=AAAA isp.home.arpa 192.168.1.1 2>&1 | $bb tr '\n' ' ')
+  case "$r" in
+    *fd00:99::2*) pass "wg: the peer's name isp.home.arpa has AAAA fd00:99::2" ;;
+    *) fail "wg: no AAAA for the peer's name ($r)" ;;
+  esac
+  r=$($bb nslookup fd00:99::2 192.168.1.1 2>&1 | $bb tr '\n' ' ')
+  case "$r" in
+    *isp.home.arpa*) pass "wg: fd00:99::2 has the reverse name isp.home.arpa" ;;
+    *) fail "wg: no reverse name for fd00:99::2 ($r)" ;;
+  esac
+  r=$(wgw dns6=isp.home.arpa)
+  case "$r" in
+    *fd00:99::2*) pass "wg: the peer resolves its own AAAA through the tunnel" ;;
+    *) fail "wg: no AAAA for the peer through the tunnel ($r)" ;;
+  esac
   # The router's name for a peer is its tunnel address: the tunnel's link
   # answers only on 10.99.0.1, not on 192.168.1.1 (found on the apu4). The
   # first IPv4 after "Name:" (the server's own address comes first, the
