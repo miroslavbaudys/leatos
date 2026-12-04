@@ -364,6 +364,11 @@ found on p2. `LEATOS_BOOT=uefi QEMU_STORE_BUS=nvme` smoke passes on both arches 
 watchdog resets reboot from the NVMe disk), and install-test with an NVMe target: the installer
 through `leatos-efi`, the installed disk boots through its own.
 
+**On Proxmox (2026-12-04, KVM; docs/proxmox.md §1.4).** Store-, persist-, lease-, cli-test and
+smoke `power-disk-nvme` on NVMe pass on the host under KVM; VMs with an NVMe disk through `args`
+boot it with SeaBIOS (Limine) and OVMF (`leatos-efi`), q35 and i440fx, the installer installs
+onto it, and `qm shutdown` sends the shutdown notification. Left for M20: a real NVMe disk.
+
 **Step 7, NVMe health (2026-12-04, QEMU).** `Nvme::health_raw` reads Identify Controller, the
 SMART / Health log for all namespaces and, if OACS says so, the self-test log; `self_test` sends
 Device Self-test. `disk_health.rs` keeps a `Report` per format (`crates/ata` or `crates/nvme`),

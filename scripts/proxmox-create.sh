@@ -29,12 +29,16 @@
 #                         TSC frequency comes from kvmclock without it
 #   --screen              also a VGA screen (noVNC shows the console, its keyboard types
 #                         into the CLI); the serial console stays
+#   --nvme                the disk as an NVMe SSD (M20): Proxmox offers none, so a raw file
+#                         /var/lib/vz/images/VMID/nvme.raw attached through `args`
+#                         (bootindex 50, before Proxmox's 100+); not managed by Proxmox: no
+#                         backups, `qm destroy` leaves it (docs/proxmox.md §3.6)
 set -euo pipefail
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 VMID="" NAME=leatos ISO="" IMAGE="" STORAGE=local-lvm DISK_GIB=1 WAN=vmbr1 WAN_TAG=""
-LANS=() UEFI=0 MACHINE=q35 CORES=3 MEMORY=1024 AFFINITY="" INVTSC=0 SCREEN=0
+LANS=() UEFI=0 MACHINE=q35 CORES=3 MEMORY=1024 AFFINITY="" INVTSC=0 SCREEN=0 NVME=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --vmid) VMID="$2"; shift ;;
@@ -53,6 +57,7 @@ while [[ $# -gt 0 ]]; do
     --affinity) AFFINITY="$2"; shift ;;
     --invtsc) INVTSC=1 ;;
     --screen) SCREEN=1 ;;
+    --nvme) NVME=1 ;;
     -h|--help) usage ;;
     *) echo "unknown option: $1" >&2; usage 1 >&2 ;;
   esac
@@ -90,7 +95,14 @@ args+=(--net0 "virtio,bridge=$WAN,firewall=0${WAN_TAG:+,tag=$WAN_TAG}")
 i=1
 for b in "${LANS[@]}"; do args+=(--net$i "virtio,bridge=$b,firewall=0"); i=$((i + 1)); done
 [[ -n "$AFFINITY" ]] && args+=(--affinity "$AFFINITY")
-[[ "$INVTSC" == 1 ]] && args+=(--args "-cpu host,+invtsc,+kvm_pv_eoi,+kvm_pv_unhalt")
+QARGS=""
+[[ "$INVTSC" == 1 ]] && QARGS="-cpu host,+invtsc,+kvm_pv_eoi,+kvm_pv_unhalt"
+NVME_FILE="/var/lib/vz/images/$VMID/nvme.raw"
+if [[ "$NVME" == 1 ]]; then
+  QARGS="${QARGS:+$QARGS }-drive file=$NVME_FILE,if=none,id=drive-nvme0,format=raw,cache=none,aio=io_uring"
+  QARGS+=" -device nvme,drive=drive-nvme0,id=nvme0,serial=leatos-$VMID,bootindex=50"
+fi
+[[ -n "$QARGS" ]] && args+=(--args "$QARGS")
 
 q() { # print one shell word, quoted only when needed
   if [[ "$1" =~ ^[A-Za-z0-9_.,:=/+@%-]+$ ]]; then printf '%s' "$1"; else printf "'%s'" "${1//\'/\'\\\'\'}"; fi
@@ -114,11 +126,18 @@ line() { # print a command, continued over lines of at most ~90 columns,
 
 echo "# leatos VM $VMID ($NAME): run on the Proxmox host (docs/proxmox.md §3)"
 echo "set -e"
+if [[ "$NVME" == 1 ]]; then
+  line mkdir -p "/var/lib/vz/images/$VMID"
+  if [[ -n "$IMAGE" ]]; then line cp "$IMAGE" "$NVME_FILE"; else line truncate -s "${DISK_GIB}G" "$NVME_FILE"; fi
+fi
 line qm create "$VMID" "${args[@]}"
 # The boot order in a call of its own, once the disk exists: given with the
 # disk, Proxmox VE 9.3 replaced it (i440fx: `order=net0;ide2`, the disk never
 # tried, so the installer ran again after installing).
-if [[ -n "$IMAGE" ]]; then
+if [[ "$NVME" == 1 ]]; then
+  # The NVMe disk comes first by its bootindex: an empty one is skipped.
+  [[ -n "$ISO" ]] && line qm set "$VMID" --ide2 "$ISO,media=cdrom" && line qm set "$VMID" --boot order=ide2
+elif [[ -n "$IMAGE" ]]; then
   line qm set "$VMID" --virtio0 "$STORAGE:0,import-from=$IMAGE"
   line qm set "$VMID" --boot order=virtio0
 else
@@ -130,6 +149,6 @@ fi
 line qm start "$VMID"
 echo "# Console: qm terminal $VMID (Ctrl-O leaves)."
 if [[ -n "$ISO" ]]; then
-  echo "# The installer lists the disks: type the virtio-blk disk's PCI address. It installs and"
+  echo "# The installer lists the disks: type the $([[ "$NVME" == 1 ]] && echo NVMe || echo virtio-blk) disk's PCI address. It installs and"
   echo "# resets; the disk then boots. Eject the CD: qm set $VMID --ide2 none,media=cdrom"
 fi

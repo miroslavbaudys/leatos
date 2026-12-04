@@ -176,7 +176,7 @@ Keep them current when you change what they describe; keep this file to the map 
     rebooted). An upload cut off mid-way is checked (router kept running: nothing stored;
     restarted: its trial is confirmed only if it runs the uploaded build).
 - Proxmox: `scripts/proxmox-create.sh --vmid N (--iso STORAGE:iso/F | --image PATH) [--uefi]
-  [--machine pc] [--wan BR] [--lan BR]…` prints the `qm` commands for a leatos VM (runs
+  [--machine pc] [--nvme] [--wan BR] [--lan BR]…` prints the `qm` commands for a leatos VM (runs
   nothing; setup guide: docs/proxmox.md §3).
 - Mac:
   - `scripts/mac-lab.sh [--check]`: put the Mac on leatos's LAN (vmnet-host, needs sudo, so run it

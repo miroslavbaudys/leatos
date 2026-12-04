@@ -181,6 +181,27 @@ negative control).
   the queue moved to the apu4's CAKE (still A+, as the apu4 shapes too). Kernel 59ee440.
 - With step 10, `LEATOS_ARCH=x86_64 QEMU_ACCEL=kvm QEMU_SMP=4` smoke and lab pass on the host.
 
+### 1.4 NVMe disks (2026-12-04, M20)
+
+Proxmox VE 9.3 offers no NVMe in its GUI or `qm set`; QEMU's `-device nvme` goes in through
+`args` (§3.6). Build 5729cb8, all under KVM on the host:
+
+- **Tests on the host** (`LEATOS_ARCH=x86_64 QEMU_ACCEL=kvm QEMU_STORE_BUS=nvme`): store-test
+  (also `nvme.mdts=1`, `QEMU_SMP=4`; the QMP critical-warning check included), persist-, lease-,
+  cli-test, smoke `power-disk` and `power-disk-nvme`: all pass.
+- **VMs** with the NVMe disk only through `args` (`bootindex=50`: Proxmox numbers its own boot
+  devices from 100, `net0` included when the VM has no Proxmox disk, and two equal indexes stop
+  QEMU):
+  - SeaBIOS → Limine from NVMe (VM 980, q35) and OVMF → `leatos-efi` from NVMe (VM 981,
+    `Boot0002 "UEFI QEMU NVMe Ctrl …"`): the driver takes over the controller the firmware used;
+    health passed, the store on the NVMe disk at `00:01.0`; `qm agent ping` answers; `qm
+    shutdown` takes 1.2 s and logs `store disk : cache flushed, shutdown notification` before S5.
+  - The installer ISO onto an empty 1 GiB NVMe disk (VM 982, unattended `install_target=00:01.0`;
+    VM 983 as `proxmox-create.sh --nvme --iso … --invtsc` prints it): listed, 80 MiB written and
+    verified, reset, the NVMe disk boots the router (the CD stays an unused ATAPI device).
+  - `--machine pc` (i440fx, VM 984, `--nvme --image`): the disk at `00:02.0` instead (an
+    unattended install must name that address), boots, shuts down the same way.
+
 ## 2. Performance and latency rules for any VM
 
 - **KVM only.** TCG is for tests (docs/qemu.md: "functional, not performance").
@@ -322,6 +343,24 @@ watchdog: model=i6300esb,action=reset
 - Live migration (virtio only): a common CPU type instead of `host`, no `invtsc`.
 - Checked on the first real host (§1.2): OVMF places 64-bit BARs above 4 GiB (~448 GiB) and
   leatos uses them; port order follows `net0`, `net1`.
+
+### 3.6 An NVMe disk
+
+The GUI has no NVMe controller. `proxmox-create.sh --nvme` prints the commands: a raw file
+`/var/lib/vz/images/<vmid>/nvme.raw` (the image copied there, or an empty one of `--disk-gib`
+for the installer) and
+
+```
+args: -drive file=/var/lib/vz/images/120/nvme.raw,if=none,id=drive-nvme0,format=raw,cache=none,
+  aio=io_uring -device nvme,drive=drive-nvme0,id=nvme0,serial=leatos-120,bootindex=50
+```
+
+(one line in the config). `bootindex=50` puts it before Proxmox's own boot devices (100 and up;
+an empty disk is skipped, so the installer CD starts). Proxmox does not manage the file: it is in
+no backup, `qm destroy` leaves it, and `qm move-disk` / migration do not know it. Use it to try
+leatos on NVMe or to mirror a box that has only NVMe; for a production VM a VirtIO Block disk is
+the managed choice. The NVMe disk's PCI address is `00:01.0` on q35 and `00:02.0` on i440fx
+(`install_target=`). Checked on the host: §1.4.
 
 ## 4. Steps
 
