@@ -1,0 +1,12 @@
+[package]
+name = "nvme"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "NVMe registers, commands, completions, Identify and the health logs, parsed into disk-health's model, sans-IO."
+
+[dependencies]
+disk-health.workspace = true
+
+[lints]
+workspace = true

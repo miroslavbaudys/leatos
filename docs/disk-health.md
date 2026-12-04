@@ -204,7 +204,10 @@ the rest show as ID + raw.
 5. On the apu4: persisted, the values against what the disk's vendor tool or smartctl shows
    (once, with the disk in another machine, or skipped). **Done 2026-12-03** against the raw
    dump of step 2 (§7); smartctl skipped.
-6. M20: `crates/nvme`, the driver, `QEMU_STORE_BUS=nvme`, installer target.
+6. M20: `crates/nvme`, the driver, `QEMU_STORE_BUS=nvme`, installer target. **`crates/nvme`
+   done 2026-12-04**: registers, commands, completions and rings, PRPs, Identify, the SMART and
+   self-test logs into `Health` (the conversion of step 7 included), host tests from the spec's
+   layouts and QEMU's values (a fixture from QEMU follows with the driver); fuzz `nvme`.
 7. NVMe health: one conversion into `Health`; the QMP check and its control.
 
 ## 6. Open questions

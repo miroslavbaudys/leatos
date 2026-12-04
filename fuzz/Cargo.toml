@@ -37,6 +37,7 @@ auth = { path = "../crates/auth" }
 proto-wg = { path = "../crates/proto-wg" }
 proto-qga = { path = "../crates/proto-qga" }
 ata = { path = "../crates/ata" }
+nvme = { path = "../crates/nvme" }
 disk-health = { path = "../crates/disk-health" }
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
@@ -217,6 +218,13 @@ bench = false
 [[bin]]
 name = "ata"
 path = "fuzz_targets/ata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nvme"
+path = "fuzz_targets/nvme.rs"
 test = false
 doc = false
 bench = false

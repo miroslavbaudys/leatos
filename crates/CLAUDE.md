@@ -209,6 +209,13 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
 - `disk-health`: one health model for every disk (docs/disk-health.md §2.1): `Health` (fields
   `Option`, stated by the disk), `assess` → `Verdict` + `Finding`s (severities here only),
   `rises` (media / link errors, unsafe shutdowns, highest temperature) and `write_rate`.
+- `nvme`: NVMe for the M20 driver and health (docs/disk-health.md §1.2, §3): `regs` (CAP, CC,
+  CSTS, AQA, doorbell offsets), `command` (64-byte entries: Identify, queues, Get Log Page, Set
+  Features, self-test, read / write / flush), `queue` (`Completion`, `Status` text, `SqRing` /
+  `CqRing` with the phase, `Prp::for_buffer`: PRP1 / PRP2 / one list page), `identify`
+  (`Controller`: MDTS, `WCTEMP` / `CCTEMP`, OACS; `Namespace`: LBA formats, `plain_512`),
+  `log` (SMART 02h, self-test 06h) → `report` → `Health` (critical warning = fails; read-only /
+  reliability findings). Fuzz target `nvme`.
 - `ata`: ATA health into `disk-health`: `identify`, `smart` (attributes, thresholds by ID,
   checksums, names of the common IDs), `log` (self-test log newest first, Device Statistics,
   Phy Event Counters and `phy_errors`), `report`. Standard sources first, vendor attributes as
