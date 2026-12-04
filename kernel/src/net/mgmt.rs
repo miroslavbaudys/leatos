@@ -1833,9 +1833,20 @@ fn status_json(
         } else {
             String::from("null")
         };
+        // Truncated upstream answers asked again over TCP (null with
+        // `dns_up_tcp=0` or over TLS).
+        let u = svc.up_tcp_counters();
+        let up_tcp = if config::dns_up_tcp() && !config::get().dns.tls {
+            format!(
+                "{{\"retries\":{},\"answers\":{},\"fallbacks\":{},\"connections\":{},\"failures\":{},\"busy\":{}}}",
+                st.tcp_retries, st.tcp_answers, st.tcp_fallbacks, u.queries, u.failures, u.busy
+            )
+        } else {
+            String::from("null")
+        };
         let _ = write!(
             s,
-            ",\"dns\":{{\"source\":{},\"upstreams\":[{}],\"tls\":{},\"cached\":{},\"queries\":{},\"local\":{},\"hidden\":{},\"cache_hits\":{},\"forwarded\":{},\"merged\":{},\"timeouts\":{},\"servfails\":{},\"rebind_blocked\":{},\"prefetches\":{},\"prefetch_failed\":{},\"stale_answers\":{},\"special\":{},\"cached_failures\":{},\"tcp\":{}",
+            ",\"dns\":{{\"source\":{},\"upstreams\":[{}],\"tls\":{},\"cached\":{},\"queries\":{},\"local\":{},\"hidden\":{},\"cache_hits\":{},\"forwarded\":{},\"merged\":{},\"timeouts\":{},\"servfails\":{},\"rebind_blocked\":{},\"prefetches\":{},\"prefetch_failed\":{},\"stale_answers\":{},\"special\":{},\"cached_failures\":{},\"tcp\":{},\"upstream_tcp\":{}",
             json_str(svc.upstream_source()),
             ups.join(","),
             svc.dot_status_json().unwrap_or_else(|| "null".into()),
@@ -1854,7 +1865,8 @@ fn status_json(
             st.stale_answers,
             st.special,
             st.cached_failures,
-            tcp
+            tcp,
+            up_tcp
         );
         // Local names ([[dns.host]], config order) and the queries each
         // answered.

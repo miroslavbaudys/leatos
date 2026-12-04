@@ -77,7 +77,8 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
     `DropReason::Martian`, and no ICMP error goes to such a source (`Forwarder::martians`,
     boot argument `fw_martians=0`).
   - Replies to the router's own clients (ports ≥ 60000, UDP 68, ICMP non-echo) always pass
-    (`ROUTER_CLIENT_PORTS`, `ClientPorts`).
+    (`ROUTER_CLIENT_PORTS`, `ClientPorts`); TCP only from `Policy::router_tcp_peers` or to a port
+    open in `set_tcp_client_ports` (upstream DNS over TCP).
   - Port forwards (`PortForward`, DNAT via `Conntrack::create_dnat`, hairpin, `forward_hits`,
     `ShardHints`); the target's own connections out keep the forwarded WAN port
     (`Conntrack::create_from`); tuple collisions are drop reason `clash`.
@@ -132,7 +133,10 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     and AAAA.
   - Answers cut to the client's UDP size with TC, whole over TCP (`handle_query_tcp`,
     `Action::Reply` `tcp`). Upstream queries always EDNS 1232; OPT stripped for clients without
-    EDNS.
+    EDNS. A truncated UDP answer from upstream is asked again over TCP (`Action::UpstreamTcp`,
+    `Config::tcp_retry`, `handle_upstream_tcp`; UDP answers then ignored); a failure
+    (`upstream_tcp_failed`) or `tcp_timeout_ms` gives the truncated answer, uncached. DoT answers
+    go to `handle_upstream_tcp` too. `tcp::Exchange`: the client side's framing.
   - Hits per `[[dns.host]]` entry (`host_hits`, records tagged by `Zone::add_host_in` /
     `add_host_override`; `/api/status` `dns.hosts`, the Hits column on the DNS page, kept across
     config saves by name + address). Counters in `/api/status` `dns`.

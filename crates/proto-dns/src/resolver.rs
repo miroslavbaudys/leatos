@@ -117,6 +117,11 @@ pub enum Action {
     Reply { to: SocketAddr, data: Vec<u8>, tcp: bool },
     /// Send `data` to upstream server `server`, port 53.
     Upstream { server: IpAddr, data: Vec<u8> },
+    /// Send `data` to `server` again over TCP (RFC 7766 §5: its UDP answer
+    /// came back truncated): the answer goes to
+    /// [`Resolver::handle_upstream_tcp`], a failed connection to
+    /// [`Resolver::upstream_tcp_failed`].
+    UpstreamTcp { server: IpAddr, data: Vec<u8> },
 }
 
 #[derive(Clone, Debug)]
@@ -139,6 +144,11 @@ pub struct Config {
     pub special_use: bool,
     /// Cache resolution failures (RFC 9520).
     pub fail_cache: bool,
+    /// Ask again over TCP when a UDP answer comes back truncated.
+    pub tcp_retry: bool,
+    /// How long the TCP retry may take (connect + answer) before the
+    /// truncated answer is given instead.
+    pub tcp_timeout_ms: u64,
 }
 
 impl Default for Config {
@@ -153,6 +163,8 @@ impl Default for Config {
             max_stale_secs: 86_400,
             special_use: true,
             fail_cache: true,
+            tcp_retry: true,
+            tcp_timeout_ms: 3000,
         }
     }
 }
@@ -185,6 +197,12 @@ pub struct Stats {
     /// SERVFAILs from the failure cache (RFC 9520; also counted in
     /// `servfails`).
     pub cached_failures: u64,
+    /// Truncated UDP answers asked again over TCP.
+    pub tcp_retries: u64,
+    /// … answered whole over TCP.
+    pub tcp_answers: u64,
+    /// … whose TCP retry failed or timed out: the truncated answer given.
+    pub tcp_fallbacks: u64,
 }
 
 /// An Extended DNS Error (RFC 8914): INFO-CODE and EXTRA-TEXT.
@@ -250,6 +268,8 @@ struct Pending {
     upstream: usize,
     /// A renewal of a cache entry (clients may have joined since).
     prefetch: bool,
+    /// Asked again over TCP: the truncated UDP answer, given if TCP fails.
+    truncated: Option<Vec<u8>>,
 }
 
 pub struct Resolver {
@@ -574,6 +594,7 @@ impl Resolver {
                 tries: 1,
                 upstream: 0,
                 prefetch: false,
+                truncated: None,
             },
         );
         self.stats.forwarded += 1;
@@ -607,6 +628,7 @@ impl Resolver {
                 tries: 1,
                 upstream: 0,
                 prefetch: true,
+                truncated: None,
             },
         );
         self.stats.prefetches += 1;
@@ -614,8 +636,53 @@ impl Resolver {
     }
 
     /// A response datagram from upstream server `from` (source port 53).
+    /// A truncated one is asked again over TCP ([`Action::UpstreamTcp`],
+    /// with [`Config::tcp_retry`]).
     pub fn handle_upstream(&mut self, now_ms: u64, from: impl Into<IpAddr>, response: &[u8]) -> Vec<Action> {
-        let from: IpAddr = from.into();
+        self.upstream_answer(now_ms, from.into(), response, false)
+    }
+
+    /// An answer that came over a stream (TCP after a truncated UDP
+    /// answer, or DNS over TLS): taken as it is, never asked again.
+    pub fn handle_upstream_tcp(&mut self, now_ms: u64, from: impl Into<IpAddr>, response: &[u8]) -> Vec<Action> {
+        self.upstream_answer(now_ms, from.into(), response, true)
+    }
+
+    /// The TCP retry of query `id` to `server` failed (refused, reset,
+    /// closed without an answer): its clients get the truncated answer.
+    pub fn upstream_tcp_failed(&mut self, now_ms: u64, server: IpAddr, id: u16) -> Vec<Action> {
+        let ours = self.pending.get(&id).is_some_and(|p| {
+            p.truncated.is_some() && self.upstreams.get(p.upstream) == Some(&server)
+        });
+        if !ours {
+            return Vec::new();
+        }
+        let p = self.pending.remove(&id).expect("checked above");
+        self.by_question.remove(&p.key);
+        self.give_truncated(now_ms, p)
+    }
+
+    /// A TCP retry that failed: the truncated answer to every client, not
+    /// cached (RFC 7766 §5 leaves the client to ask over TCP itself, and a
+    /// truncated answer must not stand in for the whole one later).
+    fn give_truncated(&mut self, _now_ms: u64, p: Pending) -> Vec<Action> {
+        self.stats.tcp_fallbacks += 1;
+        if p.prefetch {
+            self.stats.prefetch_failed += 1;
+        }
+        let data = p.truncated.unwrap_or_default();
+        let dnssec_ok = p.key.dnssec_ok;
+        p.waiters
+            .into_iter()
+            .map(|w| {
+                let mut d = data.clone();
+                wire::set_id(&mut d, w.id);
+                Action::Reply { to: w.to, data: for_client(d, w.edns, dnssec_ok, None, w.limit), tcp: w.tcp }
+            })
+            .collect()
+    }
+
+    fn upstream_answer(&mut self, now_ms: u64, from: IpAddr, response: &[u8], stream: bool) -> Vec<Action> {
         let Ok(h) = wire::Header::parse(response) else {
             return Vec::new();
         };
@@ -623,12 +690,24 @@ impl Resolver {
             self.stats.ignored_responses += 1;
             return Vec::new();
         };
-        // Anti-spoofing: right server, right question.
+        // Anti-spoofing: right server, right question; once asked over
+        // TCP, only the TCP answer counts.
         let asked = self.upstreams.get(p.upstream).copied();
         let matches = wire::parse_query(response).is_ok_and(|(_, q, _)| q == p.key.question);
-        if !h.is_response() || asked != Some(from) || !matches {
+        let retrying = p.truncated.is_some();
+        if !h.is_response() || asked != Some(from) || !matches || (retrying && !stream) {
             self.stats.ignored_responses += 1;
             return Vec::new();
+        }
+        if !stream && self.cfg.tcp_retry && wire::is_truncated(response) {
+            let p = self.pending.get_mut(&h.id).expect("checked above");
+            p.truncated = Some(response.to_vec());
+            p.sent_ms = now_ms;
+            self.stats.tcp_retries += 1;
+            return alloc::vec![Action::UpstreamTcp { server: from, data: p.query.clone() }];
+        }
+        if retrying {
+            self.stats.tcp_answers += 1;
         }
         let p = self.pending.remove(&h.id).expect("checked above");
         self.by_question.remove(&p.key);
@@ -759,11 +838,25 @@ impl Resolver {
             });
         }
 
+        // TCP retries that took too long: the truncated answer.
+        let slow: Vec<u16> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| p.truncated.is_some() && p.sent_ms + self.cfg.tcp_timeout_ms <= now_ms)
+            .map(|(&id, _)| id)
+            .collect();
+        for id in slow {
+            if let Some(p) = self.pending.remove(&id) {
+                self.by_question.remove(&p.key);
+                out.extend(self.give_truncated(now_ms, p));
+            }
+        }
+
         let timeout = self.cfg.timeout_ms;
         let due: Vec<u16> = self
             .pending
             .iter()
-            .filter(|(_, p)| p.sent_ms + timeout <= now_ms)
+            .filter(|(_, p)| p.truncated.is_none() && p.sent_ms + timeout <= now_ms)
             .map(|(&id, _)| id)
             .collect();
         for id in due {
@@ -808,7 +901,8 @@ impl Resolver {
             .values()
             .flat_map(|p| {
                 let stale = p.waiters.iter().filter_map(|w| w.stale_at);
-                core::iter::once(p.sent_ms + self.cfg.timeout_ms).chain(stale)
+                let t = if p.truncated.is_some() { self.cfg.tcp_timeout_ms } else { self.cfg.timeout_ms };
+                core::iter::once(p.sent_ms + t).chain(stale)
             })
             .min()
     }
@@ -865,6 +959,108 @@ mod tests {
 
     fn rcode(data: &[u8]) -> u8 {
         wire::Header::parse(data).unwrap().rcode()
+    }
+
+    /// The upstream's UDP answer to `q`, cut with TC set (only the
+    /// question left), and the whole answer.
+    fn truncated_and_whole(q: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        let whole = answer(q, Ipv4Addr::new(93, 184, 216, 34), 300);
+        let cut = wire::fit(&whole, whole.len() - 1);
+        assert!(wire::is_truncated(&cut) && !wire::is_truncated(&whole));
+        (cut, whole)
+    }
+
+    fn upstream_tcp(actions: &[Action]) -> (IpAddr, Vec<u8>) {
+        match actions {
+            [Action::UpstreamTcp { server, data }] => (*server, data.clone()),
+            other => panic!("expected one TCP retry, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_truncated_udp_answer_is_asked_again_over_tcp_and_cached_whole() {
+        let mut r = resolver();
+        let q = build_query(0x1111, "big.example.com", TYPE_A);
+        let (_, up) = upstream(&r.handle_query(0, client(5), &q));
+        let (cut, whole) = truncated_and_whole(&up);
+        // The same query to the same server, over TCP; nobody answered yet.
+        let (server, again) = upstream_tcp(&r.handle_upstream(10, UP1, &cut));
+        assert_eq!((server, &again), (IpAddr::V4(UP1), &up));
+        // A client asking meanwhile joins it.
+        assert!(r.handle_query(20, client(6), &build_query(0x2222, "big.example.com", TYPE_A)).is_empty());
+        // A UDP answer now (a duplicate, or spoofed) does not count.
+        assert!(r.handle_upstream(30, UP1, &whole).is_empty());
+        let a = r.handle_upstream_tcp(40, UP1, &whole);
+        assert_eq!(a.len(), 2);
+        for act in &a {
+            let Action::Reply { data, .. } = act else { panic!("{act:?}") };
+            assert!(!wire::is_truncated(data));
+            assert_eq!(wire::records(data).unwrap().len(), 1);
+        }
+        // Cached whole: the next client gets it without asking.
+        let acts = r.handle_query(50, client(7), &q);
+        let (_, d) = reply(&acts);
+        assert!(!wire::is_truncated(d));
+        assert_eq!((r.stats.tcp_retries, r.stats.tcp_answers, r.stats.tcp_fallbacks), (1, 1, 0));
+    }
+
+    #[test]
+    fn a_failed_tcp_retry_gives_the_truncated_answer_uncached() {
+        let mut r = resolver();
+        let q = build_query(0x1111, "big.example.com", TYPE_A);
+        let (_, up) = upstream(&r.handle_query(0, client(5), &q));
+        let id = wire::Header::parse(&up).unwrap().id;
+        let (cut, _) = truncated_and_whole(&up);
+        upstream_tcp(&r.handle_upstream(10, UP1, &cut));
+        // Another server's failure, or another ID's, changes nothing.
+        assert!(r.upstream_tcp_failed(20, IpAddr::V4(UP2), id).is_empty());
+        assert!(r.upstream_tcp_failed(20, IpAddr::V4(UP1), id.wrapping_add(1)).is_empty());
+        let acts = r.upstream_tcp_failed(30, IpAddr::V4(UP1), id);
+        let (to, d) = reply(&acts);
+        assert_eq!(*to, client(5));
+        assert!(wire::is_truncated(d));
+        assert_eq!(wire::Header::parse(d).unwrap().id, 0x1111);
+        // Not cached: the next client is asked about upstream again.
+        upstream(&r.handle_query(40, client(6), &q));
+        assert_eq!(r.stats.tcp_fallbacks, 1);
+    }
+
+    #[test]
+    fn a_slow_tcp_retry_gives_the_truncated_answer_and_no_udp_retry() {
+        let mut r = resolver();
+        let q = build_query(0x1111, "big.example.com", TYPE_A);
+        let (_, up) = upstream(&r.handle_query(0, client(5), &q));
+        let (cut, _) = truncated_and_whole(&up);
+        upstream_tcp(&r.handle_upstream(10, UP1, &cut));
+        // Past the UDP timeout, before the TCP one: nothing (no retry to UP2).
+        assert_eq!(r.next_deadline(), Some(10 + Config::default().tcp_timeout_ms));
+        assert!(r.poll(10 + Config::default().timeout_ms).is_empty());
+        let acts = r.poll(10 + Config::default().tcp_timeout_ms);
+        let (_, d) = reply(&acts);
+        assert!(wire::is_truncated(d));
+        assert_eq!((r.stats.timeouts, r.stats.tcp_fallbacks), (0, 1));
+        assert!(r.next_deadline().is_none());
+    }
+
+    #[test]
+    fn without_tcp_retry_or_over_a_stream_a_truncated_answer_is_final() {
+        // `tcp_retry` off: as before, the truncated answer goes out.
+        let mut r = resolver();
+        r.reconfigure(Config { tcp_retry: false, ..Config::default() });
+        let q = build_query(0x1111, "big.example.com", TYPE_A);
+        let (_, up) = upstream(&r.handle_query(0, client(5), &q));
+        let (cut, _) = truncated_and_whole(&up);
+        let acts = r.handle_upstream(10, UP1, &cut);
+        let (_, d) = reply(&acts);
+        assert!(wire::is_truncated(d));
+        // Over a stream (TCP, TLS) nothing is asked again either.
+        let mut r = resolver();
+        let (_, up) = upstream(&r.handle_query(0, client(5), &q));
+        let (cut, _) = truncated_and_whole(&up);
+        let acts = r.handle_upstream_tcp(10, UP1, &cut);
+        let (_, d) = reply(&acts);
+        assert!(wire::is_truncated(d));
+        assert_eq!(r.stats.tcp_retries, 0);
     }
 
     #[test]

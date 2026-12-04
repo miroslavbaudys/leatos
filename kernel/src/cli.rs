@@ -516,6 +516,11 @@ fn status(ctx: &Ctx, wan: &str) {
         );
         let (accepted, open) = svc.dns_tcp_status();
         println!("dns-tcp  : {} queries, {} connections ({} open)", st.tcp_queries, accepted, open);
+        let u = svc.up_tcp_counters();
+        println!(
+            "dns-tcp  : upstream: {} truncated answers asked again, {} whole, {} truncated given ({} connections, {} failed, {} not tried)",
+            st.tcp_retries, st.tcp_answers, st.tcp_fallbacks, u.queries, u.failures, u.busy
+        );
         for l in svc.dot_status_lines() {
             println!("dns-tls  : {l}");
         }

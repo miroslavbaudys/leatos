@@ -23,6 +23,7 @@
 use crate::config;
 use crate::config::schema::{HostName, LocalHost, NameVisibility};
 use crate::net::dns_tcp;
+use crate::net::dns_up_tcp::UpTcp;
 use crate::net::dot::Dot;
 use crate::net::mdns::Mdns;
 use crate::net::ntp::{self, Ntp};
@@ -133,6 +134,8 @@ pub struct LanServices {
     /// (trust anchors failed to load), none at all.
     tls: bool,
     dot: Option<Dot>,
+    /// Truncated UDP answers asked again over TCP.
+    up_tcp: UpTcp,
     /// The WAN address changed: DNS-over-TLS connections start over.
     wan_changed: bool,
     next_expire: u64,
@@ -372,6 +375,8 @@ fn resolver_config(d: &config::Dns) -> resolver::Config {
         // Over TLS the first query after a while also waits for TCP and
         // the TLS handshake (two more round trips).
         timeout_ms: if d.tls { 3000 } else { 1500 },
+        // Over TLS answers are whole already.
+        tcp_retry: !d.tls && config::dns_up_tcp(),
         ..Default::default()
     }
 }
@@ -569,6 +574,7 @@ impl LanServices {
             udp_ports: Vec::new(),
             tls: false,
             dot: None,
+            up_tcp: UpTcp::new(),
             wan_changed: false,
             next_expire: 0,
             ntp,
@@ -1022,6 +1028,8 @@ impl LanServices {
     /// Send resolver output: answers to clients go out on the socket of
     /// the network the client is on.
     fn send_dns(&mut self, hosts: &mut [HostIf], sh: &Shared, actions: Vec<Action>) {
+        // TCP retries that could not start: their clients' fallbacks.
+        let mut more = Vec::new();
         for a in actions {
             match a {
                 Action::Reply { to, data, .. } if to == ntp::SELF_CLIENT => {
@@ -1093,7 +1101,18 @@ impl LanServices {
                         up.send(sh, to, &data, now_ms());
                     }
                 }
+                // Same port as over UDP (RFC 7766: a server takes both).
+                Action::UpstreamTcp { server, data } => {
+                    let to = SocketAddr::new(server, self.udp_port(server));
+                    if !self.tls && !self.up_tcp.send(&mut hosts[0], to, &data) {
+                        let id = proto_dns::wire::Header::parse(&data).map_or(0, |h| h.id);
+                        more.extend(self.dns.upstream_tcp_failed(now_ms(), server, id));
+                    }
+                }
             }
+        }
+        if !more.is_empty() {
+            self.send_dns(hosts, sh, more);
         }
     }
 
@@ -1220,16 +1239,29 @@ impl LanServices {
             let actions = self.dns.handle_upstream(now_ms(), from, &data);
             self.send_dns(hosts, sh, actions);
         }
+        let wan_changed = self.wan_changed;
         if let Some(dot) = self.dot.as_mut() {
             if core::mem::take(&mut self.wan_changed) {
                 dot.wan_changed(&mut hosts[0]);
             }
             for (from, answer) in dot.step(&mut hosts[0]) {
-                let actions = self.dns.handle_upstream(now_ms(), from, &answer);
+                let actions = self.dns.handle_upstream_tcp(now_ms(), from, &answer);
                 self.send_dns(hosts, sh, actions);
             }
         }
         self.wan_changed = false;
+        // Truncated answers asked again over TCP.
+        let mut failed = if wan_changed { self.up_tcp.wan_changed(&mut hosts[0]) } else { Vec::new() };
+        let (answers, f) = self.up_tcp.step(&mut hosts[0]);
+        failed.extend(f);
+        for (from, answer) in answers {
+            let actions = self.dns.handle_upstream_tcp(now_ms(), from, &answer);
+            self.send_dns(hosts, sh, actions);
+        }
+        for (from, id) in failed {
+            let actions = self.dns.upstream_tcp_failed(now_ms(), from, id);
+            self.send_dns(hosts, sh, actions);
+        }
         // SNTP: our own name lookups, then the protocol.
         let queries = self.ntp.as_mut().map(|n| n.lookups(now_ms())).unwrap_or_default();
         for q in queries {
@@ -1285,6 +1317,11 @@ impl LanServices {
     }
 
     /// DNS over TCP: connections accepted since boot, open now.
+    /// Truncated upstream answers asked again over TCP (`net::dns_up_tcp`).
+    pub fn up_tcp_counters(&self) -> crate::net::dns_up_tcp::Counters {
+        self.up_tcp.n
+    }
+
     pub fn dns_tcp_status(&self) -> (u64, usize) {
         let open = self.nets.iter().filter_map(|n| n.dns_tcp.as_ref()).map(dns_tcp::Listener::open_conns).sum();
         (dns_tcp::accepted(), open)
@@ -1310,6 +1347,9 @@ impl LanServices {
         }
         if let Some(at) = self.mdns.next_deadline_ms() {
             wait_ms = wait_ms.min(at.saturating_sub(ms_now));
+        }
+        if let Some(at) = self.up_tcp.next_deadline() {
+            wait_ms = wait_ms.min(at.saturating_duration_since(timer::Instant::now()).as_millis() as u64);
         }
         if let Some(at) = self.dot.as_ref().and_then(Dot::next_deadline) {
             wait_ms = wait_ms.min(at.saturating_duration_since(timer::Instant::now()).as_millis() as u64);

@@ -4,6 +4,7 @@
 pub mod datapath;
 pub mod device;
 pub mod dns_tcp;
+pub mod dns_up_tcp;
 pub mod dot;
 pub mod groups;
 pub mod local;

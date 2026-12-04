@@ -42,6 +42,9 @@ use spin::{Mutex, Once};
 /// UDP from outside reach only these (docs/security-audit.md §5 item 7).
 /// Set and cleared by the services task (`services::Upstream`, `ntp`).
 pub static CLIENT_PORTS: fwd::forwarder::ClientPorts = fwd::forwarder::ClientPorts::new();
+/// The router's open plain-TCP client ports (`net::dns_up_tcp`): TCP from
+/// outside to these passes as a reply, from any server.
+pub static TCP_CLIENT_PORTS: fwd::forwarder::ClientPorts = fwd::forwarder::ClientPorts::new();
 
 pub const LOCAL_RX_MAX: usize = 64;
 /// Bound on PPPoE control frames waiting for the client.

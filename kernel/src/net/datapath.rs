@@ -511,6 +511,7 @@ impl Datapath {
                 if crate::config::fw_client_ports() {
                     f.set_client_ports(&crate::net::shared::CLIENT_PORTS);
                 }
+                f.set_tcp_client_ports(&crate::net::shared::TCP_CLIENT_PORTS);
                 Mutex::new(f)
             })
             .collect();

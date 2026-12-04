@@ -3,7 +3,8 @@
 //! internet controls. Upstream answers are built for the resolver's own
 //! last upstream query (so they match its pending state: cache, prefetch,
 //! serve-stale, rebind protection, truncation), damaged copies of them, or
-//! raw bytes. Also every `wire` helper and `special::lookup` on raw input. Checks: replies go to
+//! raw bytes, over UDP or a stream (the TCP retry of a truncated answer,
+//! or its failure). Also every `wire` helper and `special::lookup` on raw input. Checks: replies go to
 //! the client that asked; a reply to a UDP query fits 65535 bytes.
 #![no_main]
 
@@ -61,8 +62,10 @@ enum Op {
     Query { client: u8, view: u8, tcp: bool, id: u16, name: u8, qtype: u16, edns: bool, noise: Option<Vec<u8>> },
     RawQuery { client: u8, tcp: bool, data: Vec<u8> },
     /// Answer the resolver's last upstream query.
-    Answer { rcode: u8, answers: Vec<(Addr, u32)>, aaaa: Vec<(Addr6, u32)>, ptr: Option<u8>, wrong_server: bool, truncated: bool, noise: Option<Vec<u8>> },
-    RawUpstream { server: bool, data: Vec<u8> },
+    Answer { rcode: u8, answers: Vec<(Addr, u32)>, aaaa: Vec<(Addr6, u32)>, ptr: Option<u8>, wrong_server: bool, truncated: bool, stream: bool, noise: Option<Vec<u8>> },
+    RawUpstream { server: bool, stream: bool, data: Vec<u8> },
+    /// The TCP retry of the last upstream query (or of another ID) failed.
+    TcpFailed { server: bool, other_id: Option<u16> },
     Tick(u16),
     WireHelpers(Vec<u8>),
 }
@@ -143,7 +146,7 @@ fuzz_target!(|ops: Vec<Op>| {
                     r.handle_query(now, client(c), &data)
                 }
             }
-            Op::Answer { rcode, answers, aaaa, ptr, wrong_server, truncated, noise } => {
+            Op::Answer { rcode, answers, aaaa, ptr, wrong_server, truncated, stream, noise } => {
                 let Some((server, q)) = &last_up else { continue };
                 let Ok((_, _, end)) = wire::parse_query(q) else { continue };
                 let mut recs: Vec<(Rdata, u32)> = answers.iter().take(20).map(|(a, ttl)| (Rdata::A(a.get()), *ttl % 100_000)).collect();
@@ -159,9 +162,20 @@ fuzz_target!(|ops: Vec<Op>| {
                     damage(&mut resp, n);
                 }
                 let from = if wrong_server { core::net::IpAddr::V4(Ipv4Addr::new(6, 6, 6, 6)) } else { *server };
-                r.handle_upstream(now, from, &resp)
+                if stream { r.handle_upstream_tcp(now, from, &resp) } else { r.handle_upstream(now, from, &resp) }
             }
-            Op::RawUpstream { server, data } => r.handle_upstream(now, UP[usize::from(server)], &data),
+            Op::RawUpstream { server, stream, data } => {
+                let from = UP[usize::from(server)];
+                if stream { r.handle_upstream_tcp(now, from, &data) } else { r.handle_upstream(now, from, &data) }
+            }
+            Op::TcpFailed { server, other_id } => {
+                let id = match (other_id, &last_up) {
+                    (Some(id), _) => id,
+                    (None, Some((_, q))) => wire::Header::parse(q).map_or(0, |h| h.id),
+                    (None, None) => 0,
+                };
+                r.upstream_tcp_failed(now, core::net::IpAddr::V4(UP[usize::from(server)]), id)
+            }
             Op::Tick(ms) => {
                 now += u64::from(ms) * 10;
                 r.poll(now)
@@ -175,6 +189,10 @@ fuzz_target!(|ops: Vec<Op>| {
             match a {
                 Action::Upstream { server, data } => {
                     assert!(matches!(server, core::net::IpAddr::V4(a) if UP.contains(&a)), "query to a server that is not an upstream: {server}");
+                    last_up = Some((server, data));
+                }
+                Action::UpstreamTcp { server, data } => {
+                    assert!(matches!(server, core::net::IpAddr::V4(a) if UP.contains(&a)), "TCP retry to a server that is not an upstream: {server}");
                     last_up = Some((server, data));
                 }
                 Action::Reply { to, data, tcp } => {

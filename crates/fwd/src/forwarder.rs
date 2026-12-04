@@ -669,6 +669,11 @@ pub struct Forwarder {
     /// (tests, boot argument `fw_client_ports=0`): every port in the range
     /// passes, from any source port, as before 2026-11-22.
     client_ports: Option<&'static ClientPorts>,
+    /// The router's open plain-TCP client ports (DNS over TCP after a
+    /// truncated UDP answer): TCP to one of them passes as a reply, from
+    /// any server (the upstreams may come from the WAN's lease; the
+    /// router's TCP takes only its connection's peer, others get a RST).
+    tcp_client_ports: Option<&'static ClientPorts>,
     /// The last [`Self::process`]'s first fragment, forwarded: what its
     /// datagram's later fragments need ([`Self::take_fragment`]).
     frag: Option<frag::Decision>,
@@ -1119,6 +1124,7 @@ impl Forwarder {
             fragments: true,
             split: true,
             client_ports: None,
+            tcp_client_ports: None,
             frag: None,
             ipv6: false,
             addrs6: Vec::new(),
@@ -1366,6 +1372,20 @@ impl Forwarder {
     /// ([`ClientPorts`]).
     pub fn set_client_ports(&mut self, ports: &'static ClientPorts) {
         self.client_ports = Some(ports);
+    }
+
+    /// Pass TCP to the client range from anyone to the ports `ports` has
+    /// open (besides [`Policy::router_tcp_peers`]).
+    pub fn set_tcp_client_ports(&mut self, ports: &'static ClientPorts) {
+        self.tcp_client_ports = Some(ports);
+    }
+
+    /// TCP from `peer` to the router's `dport` is a reply to one of its
+    /// connections.
+    fn tcp_reply<A: PartialEq + Copy>(&self, peer: (A, u16), dport: u16, peers: impl Fn(&Policy) -> &[(A, u16)]) -> bool {
+        dport >= ROUTER_CLIENT_PORTS
+            && (self.policy.as_ref().is_some_and(|p| peers(p).contains(&peer))
+                || self.tcp_client_ports.is_some_and(|t| t.is_open(dport)))
     }
 
     /// UDP from `sport` to the router's `dport` is a reply to one of its
@@ -2008,8 +2028,7 @@ impl Forwarder {
         }
         // TCP replies only from the servers it connects to (DNS over TLS).
         if v.proto == PROTO_TCP
-            && dport.is_some_and(|d| d >= ROUTER_CLIENT_PORTS)
-            && self.policy.as_ref().is_some_and(|p| p.router_tcp_peers6.contains(&(v.src(f), wire::get16(f, v.l4))))
+            && dport.is_some_and(|d| self.tcp_reply((v.src(f), wire::get16(f, v.l4)), d, |p| &p.router_tcp_peers6))
         {
             return self.local();
         }
@@ -2063,10 +2082,7 @@ impl Forwarder {
         let icmp_type = (v.proto == PROTO_ICMP && v.l4_len >= 1 && !v.is_fragment).then(|| f[v.l4]);
         let reply = match v.proto {
             PROTO_UDP => dport.is_some_and(|d| self.client_reply(wire::get16(f, v.l4), d, (67, 68))),
-            PROTO_TCP => dport.is_some_and(|d| d >= ROUTER_CLIENT_PORTS) && {
-                let peer = (v.src(f), wire::get16(f, v.l4));
-                self.policy.as_ref().is_some_and(|p| p.router_tcp_peers.contains(&peer))
-            },
+            PROTO_TCP => dport.is_some_and(|d| self.tcp_reply((v.src(f), wire::get16(f, v.l4)), d, |p| &p.router_tcp_peers)),
             PROTO_ICMP => icmp_type.is_some_and(|t| t != wire::ICMP_ECHO_REQUEST),
             _ => false,
         };
@@ -3725,6 +3741,15 @@ mod tests {
                 "{src}:{sport} → {dport}"
             );
         }
+        // A plain-TCP client port open (DNS over TCP to a lease's server):
+        // from anyone to that port only, while it is open.
+        static TCP_PORTS: ClientPorts = ClientPorts::new();
+        fw.set_tcp_client_ports(&TCP_PORTS);
+        TCP_PORTS.open(62_000);
+        assert_eq!(run(&mut fw, 0, WAN, &mut seg(other, 53, 62_000)), Verdict::Local, "open port");
+        assert_eq!(run(&mut fw, 0, WAN, &mut seg(other, 53, 62_001)), Verdict::Drop(DropReason::Input));
+        TCP_PORTS.close(62_000);
+        assert_eq!(run(&mut fw, 0, WAN, &mut seg(other, 53, 62_000)), Verdict::Drop(DropReason::Input), "closed");
     }
 
     #[test]

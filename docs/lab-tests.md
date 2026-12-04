@@ -76,6 +76,9 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
   forwarded); negative control `LAB_ROUTER_ARGS=dns_fail_cache=0`.
 - DNS over TCP: big.isp.example (850 B TXT from the ISP's cacheless dnsmasq in front of dnsd)
   truncated over UDP, whole over TCP; negative control `LAB_ROUTER_ARGS=dns_tcp=0`.
+- Upstream DNS over TCP: huge.isp.example (2 KB TXT, above the router's EDNS 1232: the ISP's
+  dnsmasq truncates it over UDP) whole to a TCP client, longer than 1232 bytes (only a TCP retry
+  upstream gives that); negative control `LAB_ROUTER_ARGS=dns_up_tcp=0`.
 - DNS special-use names (`proto_dns::special`): `localhost` → 127.0.0.1; `leakcheck.onion`, the
   single label `leakcheck` (crafted A query) and 172.31.250.1's reverse name → NXDOMAIN; the
   resolver's `forwarded` stays, `special` grows by 4, and none of them is in the router's WAN

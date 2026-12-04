@@ -3,18 +3,23 @@
 //! and partial sends interleaved. Checks: every query handed out is
 //! 12..=MAX_QUERY bytes and matches a reference parse of the same stream;
 //! never more than MAX_OUTSTANDING unanswered; buffers stay bounded;
-//! what goes out is exactly the framed answers in order.
+//! what goes out is exactly the framed answers in order. Also the
+//! router's side of an upstream exchange (`Exchange`, what a server on
+//! the internet sends back): the answer is the first framed message of
+//! the stream, whole, however it is cut.
 #![no_main]
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use proto_dns::tcp::{Framing, MAX_OUT, MAX_OUTSTANDING, MAX_QUERY};
+use proto_dns::tcp::{Exchange, Framing, MAX_OUT, MAX_OUTSTANDING, MAX_QUERY};
 
 #[derive(Arbitrary, Debug)]
 enum Op {
     Push(Vec<u8>),
     Answer(u16),
     Send(u16),
+    /// An upstream's stream, pushed in pieces of these sizes.
+    Exchange(Vec<u8>, Vec<u8>),
 }
 
 fuzz_target!(|ops: Vec<Op>| {
@@ -55,6 +60,33 @@ fuzz_target!(|ops: Vec<Op>| {
                         assert_eq!(f.buffered(), 0);
                         (stream, seen, handed, expect_out) = (Vec::new(), 0, 0, Vec::new());
                     }
+                }
+            }
+            Op::Exchange(bytes, cuts) => {
+                let mut x = Exchange::new();
+                let want = (bytes.len() >= 2).then(|| usize::from(u16::from_be_bytes([bytes[0], bytes[1]])));
+                let mut rest = &bytes[..];
+                let mut got = None;
+                for c in cuts.iter().copied().chain(core::iter::repeat(255)) {
+                    if rest.is_empty() || got.is_some() {
+                        break;
+                    }
+                    let (a, b) = rest.split_at(usize::from(c).max(1).min(rest.len()));
+                    rest = b;
+                    match x.push(a) {
+                        Ok(Some(m)) => got = Some(Ok(m)),
+                        Ok(None) => {}
+                        Err(e) => got = Some(Err(e)),
+                    }
+                }
+                match (want, got) {
+                    (Some(len), Some(Ok(m))) => {
+                        assert!(len >= 12);
+                        assert_eq!(&m[..], &bytes[2..2 + len], "not the framed message");
+                    }
+                    (Some(len), Some(Err(_))) => assert!(len < 12),
+                    (Some(len), None) => assert!(bytes.len() < 2 + len, "whole message missed"),
+                    (None, got) => assert!(got.is_none()),
                 }
             }
             Op::Send(n) => {

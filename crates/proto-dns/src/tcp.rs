@@ -3,6 +3,8 @@
 //! connection may carry several queries, answered in any order
 //! (pipelining). Sans-IO: received bytes in, whole queries out; answers in,
 //! framed bytes out. The kernel's `net::dns_tcp` moves the bytes.
+//! [`Exchange`] is the other side: the router's one query to an upstream
+//! over TCP after a truncated UDP answer (`net::dns_up_tcp`).
 //!
 //! Bounded: queries up to [`MAX_QUERY`] bytes (a length outside
 //! 12..=`MAX_QUERY` is not DNS, or more than a query: [`Abort::BadLength`]),
@@ -123,10 +125,81 @@ impl Framing {
     }
 }
 
+/// The router's own side of a TCP query to an upstream (one query, one
+/// answer per connection: the retry of a truncated UDP answer).
+#[derive(Debug, Default)]
+pub struct Exchange {
+    inbuf: Vec<u8>,
+}
+
+/// Why an upstream exchange failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExchangeError {
+    /// A length below a DNS header's 12 bytes.
+    BadLength,
+}
+
+impl Exchange {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `query` framed for the connection (`None` above 65535 bytes).
+    pub fn frame(query: &[u8]) -> Option<Vec<u8>> {
+        let len = u16::try_from(query.len()).ok()?;
+        let mut f = Vec::with_capacity(query.len() + 2);
+        f.extend_from_slice(&len.to_be_bytes());
+        f.extend_from_slice(query);
+        Some(f)
+    }
+
+    /// Received bytes in; the answer once it is whole (at most 2 + 65535
+    /// bytes are ever buffered). Bytes after it are ignored.
+    pub fn push(&mut self, bytes: &[u8]) -> Result<Option<Vec<u8>>, ExchangeError> {
+        let room = (2 + usize::from(u16::MAX)).saturating_sub(self.inbuf.len());
+        self.inbuf.extend_from_slice(&bytes[..bytes.len().min(room)]);
+        if self.inbuf.len() < 2 {
+            return Ok(None);
+        }
+        let len = usize::from(u16::from_be_bytes([self.inbuf[0], self.inbuf[1]]));
+        if len < 12 {
+            return Err(ExchangeError::BadLength);
+        }
+        if self.inbuf.len() < 2 + len {
+            return Ok(None);
+        }
+        Ok(Some(self.inbuf[2..2 + len].to_vec()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn exchange_frames_and_reassembles() {
+        let q = vec![7u8; 40];
+        let f = Exchange::frame(&q).unwrap();
+        assert_eq!(&f[..2], &[0, 40]);
+        assert_eq!(&f[2..], &q[..]);
+        assert!(Exchange::frame(&vec![0u8; 70_000]).is_none());
+        // An answer split across reads, then trailing bytes ignored.
+        let a = vec![9u8; 3000];
+        let mut stream = Exchange::frame(&a).unwrap();
+        stream.extend_from_slice(&[1, 2, 3]);
+        let mut x = Exchange::new();
+        assert_eq!(x.push(&stream[..1]), Ok(None));
+        assert_eq!(x.push(&stream[1..1500]), Ok(None));
+        assert_eq!(x.push(&stream[1500..]), Ok(Some(a)));
+        // A length too small for a DNS header.
+        let mut y = Exchange::new();
+        assert_eq!(y.push(&[0, 5, 1, 2, 3, 4, 5]), Err(ExchangeError::BadLength));
+        // The largest message fits whole.
+        let big = vec![1u8; 65_535];
+        let mut z = Exchange::new();
+        assert_eq!(z.push(&Exchange::frame(&big).unwrap()), Ok(Some(big)));
+    }
 
     fn framed(msg: &[u8]) -> Vec<u8> {
         let mut f = (msg.len() as u16).to_be_bytes().to_vec();

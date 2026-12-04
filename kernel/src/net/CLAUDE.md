@@ -118,6 +118,12 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
 - `dns_tcp.rs`: DNS over TCP from clients (RFC 7766): 4 TCP :53 sockets per network, framing in
   `proto_dns::tcp`, length-prefixed queries → `Resolver::handle_query_tcp`, answers by client
   endpoint, pipelining, bounded buffers, 10 s idle close; `/api/status` `dns.tcp`.
+- `dns_up_tcp.rs`: DNS over TCP to the upstreams: a UDP answer with TC is asked again
+  (`Action::UpstreamTcp`), one `proto_tcp` connection per query on the WAN from a random port
+  in 61000–64999, open in `shared::TCP_CLIENT_PORTS` while it exists (the forwarder passes TCP
+  to those from any server: lease upstreams are not in `Policy::router_tcp_peers`); answers to
+  `Resolver::handle_upstream_tcp`, failures to `upstream_tcp_failed` (truncated answer given);
+  `/api/status` `dns.upstream_tcp`; `dns_up_tcp=0` off (lab control). Not with `dns.tls`.
 - `qga.rs`: the QEMU guest agent (docs/proxmox.md step 4): `crates/proto-qga` on a
   virtio-serial port (`drivers::virtio_serial`, Proxmox's default `agent: 1`; found by `probe`
   after the NICs, MSI-X vector `MSI_INDEX` to `svc`'s core; reset by `stop` before a kexec,

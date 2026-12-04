@@ -1839,6 +1839,13 @@ pub fn dns_tcp() -> bool {
     arg_u64(bootargs(), "dns_tcp") != Some(0)
 }
 
+/// Truncated upstream answers asked again over TCP (`net::dns_up_tcp`);
+/// `dns_up_tcp=0`: the truncated answer goes to the client (the lab's
+/// negative control).
+pub fn dns_up_tcp() -> bool {
+    arg_u64(bootargs(), "dns_up_tcp") != Some(0)
+}
+
 fn arg_u64(bootargs: &str, key: &str) -> Option<u64> {
     arg(bootargs, key).and_then(|v| v.parse().ok())
 }

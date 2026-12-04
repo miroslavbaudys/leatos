@@ -150,9 +150,18 @@ their answers without an OPT record (RFC 6891 §7). Counters in
 `/api/status` `dns.tcp` (`queries`, `accepted`, `open`), CLI `status`,
 the DNS page. Lab check: big.isp.example (an 850-byte TXT answer from the
 ISP's dnsmasq) truncated over UDP, whole over TCP; negative control
-`LAB_ROUTER_ARGS=dns_tcp=0`. Not done: an upstream answer above 1232 bytes
-comes back truncated and is not asked again over TCP (over TLS it is
-whole).
+`LAB_ROUTER_ARGS=dns_tcp=0`. An upstream answer above 1232 bytes comes
+back truncated (TC) over UDP: the router asks the same server again over
+TCP (RFC 7766 §5; `kernel/src/net/dns_up_tcp.rs`, one connection per
+query from a random port in 61000–64999, closed after its answer, at most
+16 at once), and clients waiting for it get the whole answer, which is
+cached. Only that TCP answer counts once the retry started. If the
+connection fails or takes more than 3 s, the clients get the truncated
+answer (not cached). Over TLS answers are whole already. Counters
+`/api/status` `dns.upstream_tcp` (`retries`, `answers`, `fallbacks`,
+`connections`, `failures`, `busy`), CLI `status`, the DNS page. Lab
+check: huge.isp.example (a 2 KB TXT answer) whole over TCP to the client;
+negative control `LAB_ROUTER_ARGS=dns_up_tcp=0`.
 **Prefetch** (`dns.prefetch`, default on; boot argument `dns_prefetch=0`):
 a cache hit in the last tenth of an entry's TTL (TTLs of 10 s and more) is
 answered from the cache and renews the entry in the background with the

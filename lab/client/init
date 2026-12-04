@@ -310,6 +310,27 @@ else
   fail "dns over tcp: no whole answer to big.isp.example ($n bytes):$(echo "$tcp" | $bb cut -c1-60)"
 fi
 
+# Upstream DNS over TCP (net::dns_up_tcp): huge.isp.example has a TXT
+# answer of about 2 KB, more than the router's EDNS 1232, so the ISP's
+# dnsmasq answers the router's UDP query truncated and the router asks
+# again over TCP. Asked over TCP here (crafted: ID 0x4322, RD, TXT): ID
+# 43 22, TC clear, one answer, longer than 1232 bytes (which only a TCP
+# exchange upstream can give: proves the condition), as long as its
+# prefix says; /api/status dns.upstream_tcp counts the retry. Negative
+# control: LAB_ROUTER_ARGS=dns_up_tcp=0 (the truncated answer, no
+# records: the check fails).
+hugeq='\103\042\001\000\000\001\000\000\000\000\000\000\004huge\003isp\007example\000\000\020\000\001'
+htcp=$( { $bb printf '\000\042'; $bb printf "$hugeq"; } | $bb nc -w 5 192.168.1.1 53 2>/dev/null | $bb od -An -v -tx1 | $bb tr -s ' \n' ' ')
+uptcp=$($bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb sed -n 's/.*"upstream_tcp":{"retries":\([0-9]*\),"answers":\([0-9]*\).*/\1 retries, \2 whole/p')
+set -- $htcp
+n=$#
+if [ "$n" -ge 12 ] && [ "$3 $4" = "43 22" ] && [ $((0x$5 & 2)) -eq 0 ] && [ "$9 ${10}" = "00 01" ] \
+   && [ $((0x$1$2)) -gt 1232 ] && [ $((0x$1$2 + 2)) -eq "$n" ]; then
+  pass "dns upstream over tcp: huge.isp.example whole ($((0x$1$2)) bytes > 1232, one TXT answer); router: ${uptcp:-?}"
+else
+  fail "dns upstream over tcp: no whole answer to huge.isp.example ($n bytes; router: ${uptcp:-no counters}):$(echo "$htcp" | $bb cut -c1-60)"
+fi
+
 # Special-use names (proto_dns::special, RFC 6761 / 6303 / 7686): the
 # router answers them itself and never forwards them. localhost ->
 # 127.0.0.1; leakcheck.onion, the reverse name of 172.31.250.1 (private,

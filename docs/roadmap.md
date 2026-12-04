@@ -88,7 +88,7 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
 - **LAN** (from M10): a software bridge across the LAN ports with per-port VLAN membership; i211
   VLAN tag offload.
 - **PPPoE** (from M5): long-run stability with forced daily disconnects (not yet recorded).
-- **DNS**: retry upstream answers truncated above 1232 bytes over TCP, blocklists, DoH, DNSSEC
+- **DNS**: blocklists, DoH, DNSSEC
   validation.
 - **DHCP**: conflict probe, relay; stateful DHCPv6; WAN client options 60/61
   and MAC cloning.

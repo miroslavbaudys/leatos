@@ -8,21 +8,24 @@
 #
 # big.isp.example: a TXT answer of about 850 bytes (four strings of 200),
 # more than a UDP answer without EDNS may carry (512): the client's DNS
-# over TCP check.
+# over TCP check. huge.isp.example: about 2 KB (ten strings), more than
+# the router's EDNS 1232: dnsmasq truncates it over UDP, the router asks
+# again over TCP (net::dns_up_tcp).
 bb=/usr/bin/busybox
 bx=/usr/bin/busybox-extras
 s=$($bb printf '%0200d' 0)
 big="--txt-record=big.isp.example,$s,$s,$s,$s"
+huge="--txt-record=huge.isp.example,$s,$s,$s,$s,$s,$s,$s,$s,$s,$s"
 case "$1" in
   start)
     $bx dnsd -c /etc/dnsd.conf -i 127.0.0.1 -p 5301 -t 12 >/dev/console 2>&1 </dev/null &
     echo $! >/tmp/dnsd.pid
     /usr/sbin/dnsmasq --conf-file=/dev/null --no-resolv --no-hosts --cache-size=0 --server=127.0.0.1#5301 \
-      --listen-address=203.0.113.1 --bind-interfaces --port=53 --user=root --local-ttl=12 "$big" \
+      --listen-address=203.0.113.1 --bind-interfaces --port=53 --user=root --local-ttl=12 "$big" "$huge" \
       --pid-file=/tmp/dnsmasq-plain.pid --log-facility=/tmp/dnsmasq-plain.log || exit 1
     if [ -f /etc/dot/server.pem ]; then
       /usr/sbin/dnsmasq --conf-file=/dev/null --no-resolv --no-hosts --addn-hosts=/tmp/dot-hosts \
-        --listen-address=127.0.0.1 --bind-interfaces --port=5300 --user=root --local-ttl=12 "$big" \
+        --listen-address=127.0.0.1 --bind-interfaces --port=5300 --user=root --local-ttl=12 "$big" "$huge" \
         --pid-file=/tmp/dnsmasq.pid --log-queries --log-facility=/tmp/dot.log || exit 1
     fi
     ;;
