@@ -94,6 +94,15 @@ fn wire_helpers(b: &[u8]) {
     if wire::records(b).is_ok() && wire::add_soa(&mut n, "fuzz.example", 60) {
         assert!(wire::records(&n).is_ok(), "SOA added to a message records() cannot walk");
     }
+    let mut u = b.to_vec();
+    if wire::strip_padding(&mut u) {
+        assert!(u.len() < b.len(), "nothing removed");
+        assert_eq!(wire::records(&u).map(|r| r.len()).ok(), wire::records(b).map(|r| r.len()).ok(), "records lost");
+        assert_eq!(wire::ede_codes(&u), wire::ede_codes(b), "other options lost");
+        assert!(!wire::strip_padding(&mut u.clone()), "padding left");
+    } else {
+        assert_eq!(u, b, "changed without padding removed");
+    }
     let mut s = b.to_vec();
     if wire::strip_opt(&mut s) {
         assert!(!wire::has_edns(&s), "OPT left after strip_opt");

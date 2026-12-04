@@ -83,7 +83,13 @@ LAN client ──UDP 53──> Resolver (zone → cache → upstream)
   queries are not padded. Checked once from a lab WAN capture (2026-12-01,
   TLS 1.3 AES-128-GCM): every application-data segment to port 853 was a
   multiple of 152 bytes (5 record header + 2 length + 128 query + 17), or
-  24 (an alert).
+  24 (an alert). The servers pad their answers too (Cloudflare: to 468
+  bytes); the resolver removes the Padding option from every upstream
+  answer before it is cached or passed on (`wire::strip_padding`; padding
+  is for the encrypted hop, RFC 7830 §5), so clients on plain DNS get
+  `example.com A` in about 70 bytes, not 468. Counter `/api/status`
+  `dns.unpadded`. Only unit-tested and seen on the apu4: the lab's DoT
+  server (dnsmasq behind stunnel) does not pad.
 - **Answers** are matched by ID and question like UDP ones. With TLS on,
   UDP datagrams on the upstream socket are ignored: no query went out by
   UDP, so a datagram with a pending ID would be spoofed.

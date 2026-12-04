@@ -164,24 +164,9 @@ pub fn add_ede(msg: &mut Vec<u8>, code: u16, text: &str, dnssec_ok: bool) -> boo
 /// last record (an upstream query always has one: [`with_edns_size`]).
 pub fn pad(query: &[u8], block: usize) -> Vec<u8> {
     let mut out = query.to_vec();
-    let Some((start, _)) = last_opt(query) else {
+    let Some((rdata, opts, _)) = options_but_padding(query) else {
         return out;
     };
-    let rdata = start + 11; // root, type, class, ttl, rdlength
-    // The options but Padding.
-    let mut opts = Vec::new();
-    let mut pos = rdata;
-    while pos + 4 <= query.len() {
-        let code = u16::from_be_bytes([query[pos], query[pos + 1]]);
-        let len = u16::from_be_bytes([query[pos + 2], query[pos + 3]]) as usize;
-        let Some(end) = pos.checked_add(4 + len).filter(|&e| e <= query.len()) else {
-            return out; // a broken option list: left as it is
-        };
-        if code != EDNS_OPTION_PADDING {
-            opts.extend_from_slice(&query[pos..end]);
-        }
-        pos = end;
-    }
     let unpadded = rdata + opts.len() + 4;
     let fill = (block - unpadded % block.max(1)) % block.max(1);
     let Ok(rdlen) = u16::try_from(opts.len() + 4 + fill) else {
@@ -194,6 +179,47 @@ pub fn pad(query: &[u8], block: usize) -> Vec<u8> {
     out.extend_from_slice(&(fill as u16).to_be_bytes());
     out.resize(out.len() + fill, 0);
     out
+}
+
+/// The last OPT record's rdata offset, its options but Padding, and
+/// whether there was a Padding option; `None` without such a record
+/// ([`last_opt`]) or with a broken option list.
+fn options_but_padding(msg: &[u8]) -> Option<(usize, Vec<u8>, bool)> {
+    let (start, _) = last_opt(msg)?;
+    let rdata = start + 11; // root, type, class, ttl, rdlength
+    let mut opts = Vec::new();
+    let mut padded = false;
+    let mut pos = rdata;
+    while pos < msg.len() {
+        if pos + 4 > msg.len() {
+            return None;
+        }
+        let code = u16::from_be_bytes([msg[pos], msg[pos + 1]]);
+        let len = u16::from_be_bytes([msg[pos + 2], msg[pos + 3]]) as usize;
+        let end = pos.checked_add(4 + len).filter(|&e| e <= msg.len())?;
+        if code == EDNS_OPTION_PADDING {
+            padded = true;
+        } else {
+            opts.extend_from_slice(&msg[pos..end]);
+        }
+        pos = end;
+    }
+    Some((rdata, opts, padded))
+}
+
+/// Remove the EDNS Padding options from `msg`'s OPT record (an upstream's
+/// answer over TLS, RFC 7830 / 8467: padding is for the encrypted hop
+/// only; a client on plain DNS gets the answer without it). Only a last
+/// OPT record ([`last_opt`]); false (unchanged) if there was no Padding
+/// option or the option list is broken.
+pub fn strip_padding(msg: &mut Vec<u8>) -> bool {
+    let Some((rdata, opts, true)) = options_but_padding(msg) else {
+        return false;
+    };
+    msg.truncate(rdata);
+    msg[rdata - 2..rdata].copy_from_slice(&(opts.len() as u16).to_be_bytes());
+    msg.extend_from_slice(&opts);
+    true
 }
 
 /// Add a SOA record for `owner` to the authority section of a negative
@@ -661,6 +687,41 @@ mod tests {
         // Without an OPT record last: unchanged.
         let plain = build_query(4, "a.example", TYPE_A);
         assert_eq!(pad(&plain, QUERY_PAD_BLOCK), plain);
+    }
+
+    #[test]
+    fn padding_is_stripped_from_answers_other_options_kept() {
+        // An answer over TLS the way Cloudflare sends it: padded to 468.
+        let q = with_edns_size(&build_query(5, "example.com", TYPE_A));
+        let (_, _, end) = parse_query(&q).unwrap();
+        let ip = Ipv4Addr::new(93, 184, 216, 34);
+        let plain = with_edns_size(&build_response(&q, end, RCODE_NOERROR, &[(Rdata::A(ip), 300)], false));
+        assert!(has_edns(&plain));
+        let padded = pad(&plain, 468);
+        assert_eq!(padded.len(), 468);
+        let mut a = padded.clone();
+        assert!(strip_padding(&mut a));
+        assert_eq!(a, plain, "the OPT record as before padding");
+        assert!(has_edns(&a));
+        assert_eq!(answer_ipv4s(&a, &records(&a).unwrap()), vec![ip]);
+        // Other options stay (EDE), only Padding goes.
+        let mut e = plain.clone();
+        assert!(add_ede(&mut e, 3, "stale", false));
+        let mut ep = pad(&e, 128);
+        assert!(strip_padding(&mut ep));
+        assert_eq!((ep.clone(), ede_codes(&ep)), (e, vec![3]));
+        // Nothing to strip, no OPT record, a broken option list: unchanged.
+        let mut p2 = plain.clone();
+        assert!(!strip_padding(&mut p2));
+        assert_eq!(p2, plain);
+        let mut no_opt = plain.clone();
+        assert!(strip_opt(&mut no_opt));
+        let before = no_opt.clone();
+        assert!(!strip_padding(&mut no_opt));
+        assert_eq!(no_opt, before);
+        let mut broken = padded.clone();
+        broken.push(0); // a trailing byte no option holds
+        assert!(!strip_padding(&mut broken));
     }
 
     #[test]

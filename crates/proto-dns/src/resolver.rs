@@ -203,6 +203,8 @@ pub struct Stats {
     pub tcp_answers: u64,
     /// … whose TCP retry failed or timed out: the truncated answer given.
     pub tcp_fallbacks: u64,
+    /// Upstream answers whose EDNS Padding was removed (DNS over TLS).
+    pub unpadded: u64,
 }
 
 /// An Extended DNS Error (RFC 8914): INFO-CODE and EXTRA-TEXT.
@@ -709,6 +711,13 @@ impl Resolver {
         if retrying {
             self.stats.tcp_answers += 1;
         }
+        // Padding is for the encrypted hop (DNS over TLS): not cached, not
+        // passed on (RFC 7830 §5, RFC 8467).
+        let mut padless = response.to_vec();
+        if wire::strip_padding(&mut padless) {
+            self.stats.unpadded += 1;
+        }
+        let response = &padless[..];
         let p = self.pending.remove(&h.id).expect("checked above");
         self.by_question.remove(&p.key);
         if matches!(h.rcode(), wire::RCODE_NOERROR | wire::RCODE_NXDOMAIN) {
@@ -975,6 +984,24 @@ mod tests {
             [Action::UpstreamTcp { server, data }] => (*server, data.clone()),
             other => panic!("expected one TCP retry, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn padding_from_upstream_is_neither_passed_on_nor_cached() {
+        let mut r = resolver();
+        let q = wire::with_edns_size(&build_query(0x1111, "example.com", TYPE_A));
+        let (_, up) = upstream(&r.handle_query(0, client(5), &q));
+        let whole = wire::with_edns_size(&answer(&up, Ipv4Addr::new(93, 184, 216, 34), 300));
+        let padded = wire::pad(&whole, 468);
+        assert_eq!(padded.len(), 468);
+        let acts = r.handle_upstream_tcp(10, UP1, &padded);
+        let (_, d) = reply(&acts);
+        assert_eq!(d.len(), whole.len(), "the client's answer without the padding");
+        assert!(wire::has_edns(d));
+        let acts = r.handle_query(20, client(6), &q);
+        let (_, d) = reply(&acts);
+        assert_eq!(d.len(), whole.len(), "cached without it");
+        assert_eq!(r.stats.unpadded, 1);
     }
 
     #[test]

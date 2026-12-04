@@ -137,6 +137,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     `Config::tcp_retry`, `handle_upstream_tcp`; UDP answers then ignored); a failure
     (`upstream_tcp_failed`) or `tcp_timeout_ms` gives the truncated answer, uncached. DoT answers
     go to `handle_upstream_tcp` too. `tcp::Exchange`: the client side's framing.
+    EDNS Padding is removed from every upstream answer (`wire::strip_padding`, counter
+    `unpadded`) before caching: the padding of DoT servers never reaches clients.
   - Hits per `[[dns.host]]` entry (`host_hits`, records tagged by `Zone::add_host_in` /
     `add_host_override`; `/api/status` `dns.hosts`, the Hits column on the DNS page, kept across
     config saves by name + address). Counters in `/api/status` `dns`.
