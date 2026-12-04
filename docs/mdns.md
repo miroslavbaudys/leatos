@@ -12,7 +12,12 @@ router's own: port 5353 on `net::local`, the IGMP / MLD reports from
 `net::groups`; smoltcp has no part in mDNS any more (§4).
 Since 2026-12-01 a discovery proxy (§9, `[[mdns.proxy]]`) answers DNS-SD
 over the router's unicast DNS from an mDNS cache, done in QEMU
-(`LAB_MDNS=1`); open: the apu4 and a real Apple client.
+(`LAB_MDNS=1`). On the apu4 since 2026-12-04 (`_hap._tcp` from `iot` to
+`lan` and WireGuard): a Mac on `lan` browses `iot.home.arpa` with
+`dns-sd -B` and finds the 4 HomeKit devices, `-L` resolves one to
+`Aqara-Hub-D242.iot.home.arpa:4567` (A 192.168.2.50, TXT intact); the
+browse domain comes from `lb._dns-sd._udp.0.1.168.192.in-addr.arpa`; a
+type outside the entry gets NXDOMAIN. Open: a WireGuard peer.
 
 mDNS (RFC 6762) and DNS-SD (RFC 6763) are link-local: queries and
 announcements go to `224.0.0.251:5353` (IPv6 `ff02::fb`) with TTL 255, and
