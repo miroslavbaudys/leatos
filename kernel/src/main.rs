@@ -149,6 +149,7 @@ pub fn kmain(boot_arg: usize) -> ! {
     selftest::fault_tests();
     selftest::spawn(has_net);
     cpuload::spawn();
+    smp::spawn_recheck();
     if let Some((ports, hosts, shared)) = net {
         spawn_net(ports, hosts, shared, store);
     }

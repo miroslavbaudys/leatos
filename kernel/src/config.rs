@@ -1355,6 +1355,13 @@ pub fn log_to_console() -> bool {
     arg(bootargs(), "log") == Some("console")
 }
 
+/// `counter_check_s=N`: how often core 0 checks the other cores' counters
+/// against its own again at run time (`smp::spawn_recheck`; default 3600,
+/// 0 = only at boot).
+pub fn counter_check_s() -> u64 {
+    arg_u64(bootargs(), "counter_check_s").unwrap_or(3600)
+}
+
 /// `counter_skew_ns=N`: every secondary core answers `smp`'s counter check
 /// N ns ahead of its counter, so the check must report the cores as
 /// differing (the smoke `boot` case's negative control; never in a router).

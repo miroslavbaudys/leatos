@@ -1,6 +1,7 @@
 # leatos as a KVM / Proxmox VE guest (plan)
 
-Status (2026-12-02): planned 2026-11-24; done in QEMU since: Proxmox's device layout (§1.1), ports
+Status (2026-12-04): **done** (roadmap M13 closed 2026-12-04; step 10's `EVENT_IDX` and step 11
+are Later). Planned 2026-11-24; done in QEMU since: Proxmox's device layout (§1.1), ports
 by MAC (step 6), the screen console (step 8), install from the ISO, and UEFI boot (M18,
 docs/uefi-and-pie.md), entropy in a VM (step 1), the power button (step 3), the guest agent (step
 4), PCI on i440fx (step 5). First real Proxmox VE host 2026-12-02 (§1.2): leatos boots as a VM
@@ -348,7 +349,12 @@ watchdog: model=i6300esb,action=reset
    22.04, 2026-11-30) logs `tsc: Marking TSC unstable due to TSCs unsynchronized` and runs on
    kvm-clock. So at bring-up core 0 now bounds each core's counter offset by ping-pong
    (docs/smp.md, boot line `counter sync`, logged and warned, not acted on); on the Proxmox host
-   all cores agree within about ±90 ns (§1.2). If a real host shows skew, the fix is kvmclock
+   all cores agree within about ±90 ns (§1.2). Since 2026-12-04 core 0 repeats the check hourly
+   at run time (`smp::recheck_counters`: a short answer task on each other core, the same
+   ping-pong, about 0.1 ms of spinning on both; `counter_check_s=`, 0 = boot only), logged
+   when its verdict changes; the boot selftest runs it once (`counter sync : recheck: …`, the
+   smoke boot case's requirement with `QEMU_SMP` > 1; control `counter_skew_ns=`). If a real
+   host shows skew, the fix is kvmclock
    (pvclock, MSR 0x4b564d01) as the clock, or a per-core offset. Invariant TSC (CPUID 0x80000007
    EDX bit 8) reaches the guest only when the VM's CPU model exposes it (QEMU `-cpu
    host,+invtsc`; which Proxmox setting does is to check), so it is a hint, not a guarantee.
@@ -484,12 +490,17 @@ watchdog: model=i6300esb,action=reset
     interrupts switched off with the ring's flag instead of masking the MSI-X vector (the
     driver is self-masking with MSI-X), no ISR read with MSI-X, TX limit 32 frames.
     `VIRTIO_F_EVENT_IDX` is deliberately not negotiated: with it virtio-drivers 0.13 cannot
-    switch a ring's interrupts off. Planned as **`VIRTIO_F_EVENT_IDX`** (small): fewer kicks
-    and interrupts; measure CPU per
-    Mbit/s under KVM before and after. No multiqueue (one queue pair per NIC, docs/smp.md).
-11. **NIC drivers for passthrough** (large): i350 (igb family: check how far IDs and small
-    register differences go), i225/i226 (igc, common in Proxmox mini PCs). Useful on bare
-    metal too.
+    switch a ring's interrupts off. **`VIRTIO_F_EVENT_IDX`: Later** (decided 2026-12-04, read in
+    virtio-drivers 0.13 `queue.rs`): with it `set_dev_notify` does nothing, `pop_used` re-arms
+    `used_event` for the very next completion, and `should_notify` compares `avail_event` without
+    the wrap-around rule (`vring_need_event`), so it needs an own virtqueue (unsafe ring code)
+    first. The gain is small now: kicks are already one per batch and interrupts go off through
+    the ring flag; 2.3 Gbit/s is beyond any line a VM router here shapes. Measure CPU per
+    Mbit/s under KVM before and after if it is done. No multiqueue (one queue pair per NIC,
+    docs/smp.md).
+11. **NIC drivers for passthrough** (large, **Later**: needs hardware with those NICs): i350
+    (igb family: check how far IDs and small register differences go), i225/i226 (igc, common
+    in Proxmox mini PCs). Useful on bare metal too.
 
 ### Order
 
@@ -504,7 +515,8 @@ Linux host.
   has Secure Boot on, so the guide says `pre-enrolled-keys=0`.
 - NIC passthrough: this host's NICs are Realtek RTL8111 (no driver); VT-d is present but
   passthrough is untested until a host with an i210/i211/82576 (or step 11's drivers).
-- TSC agreement on this host: checked at boot only (§1.2); whether it holds over days (vCPUs
-  moving between host cores, host suspend) is unchecked: the boot check could become periodic.
+- TSC agreement on this host: checked at boot (§1.2) and, since 2026-12-04, hourly at run time
+  (step 2), logged on a change; a VM left running on the host for days would answer whether it
+  holds (vCPUs moving between host cores, host suspend): not run yet.
 - Is leatos on Proxmox ever the main router? The router's uptime becomes the host's (Proxmox
   updates, reboots); until then the apu4 stays it.

@@ -1052,6 +1052,10 @@ pub fn spawn(has_net: bool) {
                 timer::ticks_to_duration(wake).as_micros(),
                 SMP_SLEEP_OVER_US.load(Ordering::Acquire)
             );
+            // The run-time recheck from a task (docs/smp.md): the smoke
+            // boot case needs "counter sync    : recheck: all cores agree".
+            let b = crate::smp::recheck_counters().await;
+            crate::smp::log_recheck(&b, "recheck: ", true);
         }
 
         let st = executor::stats();

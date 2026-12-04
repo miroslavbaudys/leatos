@@ -28,7 +28,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M11 | Multicore: a datapath core per direction, services core | ✅ 2026-11-14 | smp.md |
 | — | Mac integration (`mac-lab.sh`, `mac-internet.sh`) | ✅ | README.md |
 | M12 | WireGuard server, CAKE inside the tunnel 🎂 | ✅ 2026-11-29 (QEMU + apu4) | wireguard.md |
-| M13 | KVM / Proxmox VE guest | ⏳ steps 1–10; real host + ISP checked 2026-12-02/03 | proxmox.md |
+| M13 | KVM / Proxmox VE guest | ✅ 2026-12-04 ⁴ | proxmox.md |
 | M14 | Router-local stack: smoltcp for TCP only | ✅ 2026-12-02 ³ | local-stack.md |
 | M15 | Own router-local TCP, smoltcp removed | ✅ 2026-12-02 ³ | own-tcp.md |
 | M16 | Installer ISO / USB, AHCI | ✅ 2026-12-03 (apu4 on mSATA) | install.md |
@@ -50,20 +50,13 @@ samples (none missed), 64 M packets forwarded, no pool allocation failure or ear
 7168 → 7168, conntrack pass max 74 µs, CPU max 46 °C. The heap less the DNS cache (~940 B per
 entry; 727 → 2911 entries, never full) moved +12 KiB (allowed +1348 KiB): no leak. The script
 first said INVALID, as it waited for the cache to fill; it now subtracts the cache instead.
+⁴ Closed: leatos routes in a Proxmox VM (smoke + lab under KVM, SeaBIOS and OVMF), bufferbloat
+A+ on an emulated line and the real ISP (2026-12-03), clean shutdown and the guest agent's
+addresses in Proxmox; steps 1–10 done, the cores' counters rechecked hourly (2026-12-04, step
+2). `VIRTIO_F_EVENT_IDX` (needs an own virtqueue: virtio-drivers 0.13 cannot switch interrupts
+off with it) and NIC drivers for passthrough (step 11): Later.
 
 ## Open milestones
-
-**M13 Proxmox** (docs/proxmox.md §4):
-- Step 2, KVM timer defaults: done 2026-12-02: spin window 0 under KVM, a boot-time
-  cross-core counter check (cores agree on the Proxmox host), TSC frequency from CPUID when
-  stated, else from kvmclock (2026-12-03: exact with Proxmox's default CPU, no `+invtsc`).
-- Step 7, VM image and setup guide: done 2026-12-02 (proxmox.md §3,
-  `scripts/proxmox-create.sh`; followed on the real host).
-- First real Proxmox run done 2026-12-02 (smoke + lab under KVM, VM boots on SeaBIOS and
-  OVMF; proxmox.md §1.2).
-- Bufferbloat 2026-12-03 without moving the WAN cable (proxmox.md §1.3): an emulated bloated
-  line at 100/20 and 900/900 Mbit/s and the real ISP behind the apu4, A+ shaped, negative
-  controls fail. Step 10: virtio-net under KVM from ~0.2 to ~2.3 Gbit/s.
 
 **M18 UEFI + PIE**: step 7, a first aarch64 board. **Deferred:** no board chosen (2026-11-30).
 
@@ -102,7 +95,9 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
 - **WireGuard** (from M12): AAAA names and DNS over TCP for peers, site-to-site routes, an IPv6
   outer header.
 - **Security** (docs/security-audit.md): signed kernel upgrades (deferred).
-- **Proxmox tier 3** (docs/proxmox.md): i350 / igc drivers for passthrough.
+- **Proxmox** (from M13, docs/proxmox.md): i350 / igc drivers for passthrough (step 11);
+  `VIRTIO_F_EVENT_IDX` with an own virtqueue, measured as CPU per Mbit/s under KVM (step 10);
+  the counter recheck's verdict over days on the Proxmox host (§5).
 - **Ports**: raising the cap of 4 (docs/dynamic-ports.md §5).
 - **Screen console on the apu4**: its log lines for no framebuffer / no i8042 not read yet.
 

@@ -106,6 +106,13 @@ const SYNC_ROUNDS: u64 = 1000;
 const SYNC_DONE: u64 = u64::MAX;
 static SYNC_SEQ: AtomicU64 = AtomicU64::new(SYNC_DONE);
 static SYNC_TICKS: AtomicU64 = AtomicU64::new(0);
+/// Rechecks at run time ([`recheck_counters`]): the core asked to answer,
+/// and the core whose answer task is running (`usize::MAX`: none).
+static SYNC_CORE: AtomicUsize = AtomicUsize::new(usize::MAX);
+static SYNC_READY: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// The last recheck's verdict, for logging changes only: 0 none yet,
+/// 1 agree, 2 differ.
+static RECHECK_VERDICT: AtomicUsize = AtomicUsize::new(0);
 
 /// Core 0's side, once the new core is online: bounds of the new core's
 /// counter minus core 0's, in ticks, or `None` if it stopped answering.
@@ -133,12 +140,14 @@ fn counter_offset() -> Option<(i64, i64)> {
 
 /// The new core's side (after it counts as online): answer every round
 /// until core 0 is done. `counter_skew_ns=` shifts the answers (control).
-fn answer_counter_check() {
+/// `me`: a run-time recheck's answer task, which stops as soon as the
+/// check is for another core (it started late).
+fn answer_counter_check(me: Option<usize>) {
     let skew = (u128::from(crate::config::counter_skew_ns()) * u128::from(arch::timer::frequency())
         / 1_000_000_000) as u64;
     loop {
         let s = SYNC_SEQ.load(Ordering::Acquire);
-        if s == SYNC_DONE {
+        if s == SYNC_DONE || me.is_some_and(|c| SYNC_CORE.load(Ordering::Acquire) != c) {
             return;
         }
         if s % 2 == 1 {
@@ -159,8 +168,15 @@ fn ticks_ns(t: i64) -> i64 {
 }
 
 /// `counter sync    : …`: whether every started core's counter agrees
-/// with core 0's, and the bounds found.
+/// with core 0's, and the bounds found (`label`: empty at boot).
 fn print_counter_check(bounds: &[Option<(i64, i64)>]) {
+    if let Some(line) = counter_check_line(bounds, "") {
+        println!("{line}");
+    }
+}
+
+/// The check's line, and whether every core agreed; `None` with one core.
+fn counter_check_line(bounds: &[Option<(i64, i64)>], label: &str) -> Option<alloc::string::String> {
     let mut agree = true;
     let mut parts = alloc::vec::Vec::new();
     for (core, b) in bounds.iter().enumerate().skip(1) {
@@ -184,13 +200,85 @@ fn print_counter_check(bounds: &[Option<(i64, i64)>]) {
         }
     }
     if parts.is_empty() {
-        return;
+        return None;
     }
-    println!(
-        "  counter sync    : {} with core 0 ({}; {SYNC_ROUNDS} rounds each)",
+    Some(alloc::format!(
+        "  counter sync    : {label}{} with core 0 ({}; {SYNC_ROUNDS} rounds each)",
         if agree { "all cores agree" } else { "cores DIFFER" },
         parts.join(", ")
-    );
+    ))
+}
+
+/// Every core's counter checked against core 0's again, at run time
+/// (docs/proxmox.md §5: whether a VM's TSCs keep agreeing over days, as
+/// vCPUs move between host cores or the host suspends). Run on core 0, in
+/// a task: each other core in turn gets a short answer task, and once it
+/// runs, the boot check's ping-pong runs (about 0.1 ms per core there and
+/// here, both spinning). `None` for a core whose task did not start
+/// within a second. Only on core 0 (elsewhere: all `None`): an answer
+/// task on the caller's own core would spin with the caller never polled.
+pub async fn recheck_counters() -> [Option<(i64, i64)>; MAX_CORES] {
+    let mut out = [None; MAX_CORES];
+    if current() != 0 {
+        return out;
+    }
+    for (core, slot) in out.iter_mut().enumerate().take(online().min(MAX_CORES)).skip(1) {
+        SYNC_CORE.store(core, Ordering::Release);
+        SYNC_SEQ.store(0, Ordering::Release);
+        executor::spawn_on(core, executor::Priority::Service, "counter-check", async {
+            // A task that ran late, for an earlier core, does nothing.
+            let me = current();
+            if SYNC_CORE.load(Ordering::Acquire) == me {
+                SYNC_READY.store(me, Ordering::Release);
+                answer_counter_check(Some(me));
+            }
+        });
+        let deadline = timer::Instant::now().checked_add(Duration::from_secs(1));
+        while SYNC_READY.load(Ordering::Acquire) != core
+            && deadline.is_some_and(|d| timer::Instant::now() < d)
+        {
+            // Short: the other core spins from READY until the rounds.
+            timer::sleep(Duration::from_micros(50)).await;
+        }
+        if SYNC_READY.load(Ordering::Acquire) == core {
+            *slot = counter_offset();
+        }
+        SYNC_SEQ.store(SYNC_DONE, Ordering::Release);
+        SYNC_CORE.store(usize::MAX, Ordering::Release);
+        SYNC_READY.store(usize::MAX, Ordering::Release);
+    }
+    out
+}
+
+/// Log a recheck: always with `force`, else only when the verdict
+/// (agree / differ) changed since the last one.
+pub fn log_recheck(bounds: &[Option<(i64, i64)>; MAX_CORES], label: &str, force: bool) {
+    let n = online().min(MAX_CORES);
+    let agree = bounds[1..n].iter().all(|b| b.is_some_and(|(lo, hi)| lo <= 0 && 0 <= hi));
+    let verdict = if agree { 1 } else { 2 };
+    let before = RECHECK_VERDICT.swap(verdict, Ordering::AcqRel);
+    if (force || before != verdict)
+        && let Some(line) = counter_check_line(&bounds[..n], label)
+    {
+        println!("{line}");
+    }
+}
+
+/// `counter_check_s=N` (default 3600; 0: never): the hourly recheck on
+/// core 0, logged when its verdict changes (the boot selftest logs the
+/// first recheck).
+pub fn spawn_recheck() {
+    let secs = crate::config::counter_check_s();
+    if online() < 2 || secs == 0 {
+        return;
+    }
+    executor::spawn_on(0, executor::Priority::Service, "counter-recheck", async move {
+        loop {
+            timer::sleep(Duration::from_secs(secs)).await;
+            let b = recheck_counters().await;
+            log_recheck(&b, "recheck: ", false);
+        }
+    });
 }
 
 /// This core's index (0 = the boot core).
@@ -285,7 +373,7 @@ pub fn secondary_main(core: usize) -> ! {
     timer::init_secondary();
     record_microcode(core);
     ONLINE.fetch_add(1, Ordering::AcqRel);
-    answer_counter_check();
+    answer_counter_check(None);
     debug_assert_eq!(current(), core);
     irq::enable();
     executor::run()

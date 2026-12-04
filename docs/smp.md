@@ -106,6 +106,16 @@ does one 64-bit access. TCG answered either way.
   agreement; negative control `QEMU_APPEND=counter_skew_ns=1000000` (the
   other cores answer 1 ms ahead) fails it. Seen: HVF ±41 ns (one tick of
   the 24 MHz counter), TCG 0, KVM on Proxmox about ±90 ns.
+- **Counter recheck** (2026-12-04): `smp::recheck_counters` repeats it at
+  run time from a task on core 0: each other core in turn gets a short
+  answer task (Service priority), core 0 waits for it to run (polling
+  every 50 µs, at most 1 s), then the same 1000 rounds, both cores
+  spinning for them (about 0.1 ms). An answer task that started late,
+  for an earlier core, stops at once. Hourly (`counter_check_s=`, 0 =
+  boot only), logged when the verdict changes; the boot selftest runs it
+  once and logs `counter sync : recheck: …`, which the smoke boot case
+  requires with `QEMU_SMP` > 1 (control `counter_skew_ns=1000000`:
+  `recheck: cores DIFFER`, +1 ms AHEAD).
 - `QEMU_SMP=4 scripts/lab-test.sh`: the full lab, with `svc` on core 2
   after step 3 (the per-task CPU line shows `svc@2`; `svc@1` with 2 cores).
 

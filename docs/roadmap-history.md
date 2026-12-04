@@ -342,7 +342,16 @@ smoke `qga` (control `qga=0`); step 5 ✅ in QEMU (2026-11-30): PCI over the leg
 without MCFG (`QEMU_MACHINE=pc` = i440fx: smoke, lab, store pass; control `pci_ports=0`); tier 3
 step 8 ✅ in QEMU (2026-11-28): the console on noVNC's screen (Limine framebuffer, 182x50) and its
 PS/2 keyboard into the CLI; the apu4 boots unchanged with it (4bc7445, 2026-11-28; serial lines for
-no framebuffer / no i8042 not yet read); no real Proxmox / KVM run yet
+no framebuffer / no i8042 not yet read); no real Proxmox / KVM run yet. ✅ Closed 2026-12-04: first
+real host 2026-12-02 (N100, Proxmox VE 9.3: smoke + lab under KVM, SeaBIOS and OVMF, setup guide
+followed end to end; step 2: spin window 0 under KVM, boot-time cross-core counter check, TSC
+frequency from CPUID or kvmclock); 2026-12-03: virtio-net ~0.2 → ~2.3 Gbit/s under KVM (step 10),
+bufferbloat A+ on an emulated bloated line and the real ISP behind the apu4, the guest agent on
+virtio-serial (Proxmox's default) and virtio-scsi (step 9) checked on the host; 2026-12-04: the
+counter check repeated hourly at run time (`counter_check_s=`, smoke boot case, control
+`counter_skew_ns=`). Moved to Later: `VIRTIO_F_EVENT_IDX` (virtio-drivers 0.13 ignores
+`set_dev_notify` with it and re-arms `used_event` on every pop, and its `should_notify` does not
+handle index wrap: an own virtqueue first), i350 / igc for passthrough (step 11)
 
 ## M14
 
