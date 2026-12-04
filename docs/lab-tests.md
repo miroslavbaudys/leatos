@@ -490,7 +490,9 @@ direction moved under 1 Mbit/s.
   FIFO on QEMU's stdin. Runs with the RAM log (the other scripts get `log=console` from
   `qemu-run.sh`). x86_64 also types on the PS/2 keyboard through QMP `send-key`
   (`scripts/lab/qmp-type.py`: Shift, a command runs). Negative controls `CLI_TEST_SKIP_SAVE=1`,
-  `CLI_TEST_LOG=console`, `CLI_TEST_KBD=0` (`kbd=0`: the keyboard checks fail). `disk`: the
+  `CLI_TEST_LOG=console`, `CLI_TEST_KBD=0` (`kbd=0`: the keyboard checks fail). `log boot`: the
+  banner, the PCI scan, the CLI-ready line, the boot time, nothing from after boot (control
+  `CLI_TEST_BOOTLOG=0`: `bootlog=0`, these fail). `disk`: the
   verdict line with `QEMU_STORE_BUS=ahci`, else "no health data".
 - `scripts/pppoe-test.sh` (also `LEATOS_ARCH=x86_64`): the ISP VM as a PPPoE-only AC, the router
   driven over the CLI: DHCP → PPPoE live (password never printed), PADT at reboot + PPPoE from the

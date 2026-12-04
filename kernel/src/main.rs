@@ -68,6 +68,9 @@ pub fn kmain(boot_arg: usize) -> ! {
     info.print();
 
     config::init(info.bootargs);
+    if config::bootlog_off() {
+        console::boot_log_off();
+    }
     mm::heap::init(&info);
     mm::mmu::init(&info);
     arch::irqchip::init(&info);

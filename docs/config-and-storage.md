@@ -307,7 +307,8 @@ reservation), WAN, Networks (networks, VLANs, zone, DHCP per network),
 Routes, LAN & DHCP, DNS (upstreams, DoT state), Firewall (zones, rules,
 port forwards, redirects, mDNS reflect and browse rules, hit counters,
 drops by reason), WireGuard, Traffic shaping, System (time, management
-password, backup and restore, firmware, reboot) and Logs (`GET /api/log`). All pages' forms
+password, backup and restore, firmware, reboot) and Logs (`GET /api/log`,
+`/api/log/boot`). All pages' forms
 edit one working copy of the config. A bar at the bottom counts the
 changes; Review shows the diff (setting, saved, new) and, after a refused
 save, the validation issues with links to their pages; Save posts the
@@ -387,7 +388,8 @@ For when the network is not an option: the console prompt `leatos> `.
 - Commands:
   - `status`, `leases`, `help`, `reboot`
   - `log [N|all|clear]` (the RAM log: after boot, log messages go there
-    instead of the UART unless `log=console`)
+    instead of the UART unless `log=console`); `log boot`: the boot log, what
+    boot printed from its first line (also `GET /api/log/boot`, the Logs page)
   - `config show [running|stored|pending]`
   - `config set <setting> = <value>` (a TOML assignment, `Config::with_assignment`), `config unset <setting>` (back to the default)
   - `config diff` (pending vs stored), `config save`, `config discard`

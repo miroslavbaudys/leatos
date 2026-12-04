@@ -12,10 +12,11 @@
 //!
 //! **Console use**: the console knows the CLI's line (`console::prompt`,
 //! `console::echo`) and redraws it after other output. Once the CLI is
-//! ready, log messages go to the RAM log (`console::log_to_ram`, the `log`
-//! command) unless the boot argument `log=console` keeps them on the UART
-//! (tests); the CLI's own output always goes to the UART
-//! (`console::cli_output`).
+//! ready, boot is over (`console::boot_done`: the boot log, `log boot`,
+//! closes) and log messages go to the RAM log (the `log` command), and
+//! only there unless the boot argument `log=console` keeps them on the UART
+//! too (tests); the CLI's own output always goes to the UART, never into
+//! the log (`console::cli_output`).
 //!
 //! Config edits are TOML assignments on a pending copy of the stored
 //! config (`config::schema::Config::with_assignment`). `config save`
@@ -129,12 +130,13 @@ impl Cli {
         if !self.started {
             self.started = true;
             println!("  cli             : serial console ready (type help)");
-            if !config::log_to_console() {
+            let to_ram = !config::log_to_console();
+            if to_ram {
                 println!(
                     "  log             : further messages go to the RAM log (CLI: log; boot argument log=console keeps them here)"
                 );
-                console::log_to_ram();
             }
+            console::boot_done(to_ram);
             self.prompt();
         }
         let now = timer::Instant::now();
@@ -239,13 +241,13 @@ impl Cli {
                 println!("log cleared");
                 return;
             }
+            LogArg::Boot => {
+                self.stream = Some((boot_log_text(), 0));
+                return;
+            }
             LogArg::All => None,
             LogArg::Last(n) => Some(n),
         };
-        if !console::logging_to_ram() {
-            println!("log messages go to the console (boot argument log=console)");
-            return;
-        }
         let (text, dropped) = console::log_tail(lines, usize::MAX);
         if text.is_empty() {
             println!("log is empty");
@@ -403,8 +405,12 @@ fn status(ctx: &Ctx, wan: &str) {
         "console  : rx {}, {} byte(s) lost, log {}",
         if console::rx_irq() { "interrupt" } else { "polled" },
         console::rx_dropped(),
-        if console::logging_to_ram() { "in RAM (log)" } else { "on the console" }
+        if console::logging_to_ram() { "in RAM (log)" } else { "on the console and in RAM (log)" }
     );
+    match console::boot_took_ms() {
+        Some(ms) => println!("boot     : {}.{:03} s to the CLI (log boot)", ms / 1000, ms % 1000),
+        None => println!("boot     : not over"),
+    }
     println!("wan      : {wan}");
     for (pi, p) in ctx.sh.ports.iter().enumerate() {
         let snap = *p.snap.lock();
@@ -627,4 +633,28 @@ fn leases(ctx: &Ctx) {
     if n == 0 {
         println!("no leases");
     }
+}
+
+/// `log boot`: the boot log with a header (and its footer when lines did
+/// not fit).
+fn boot_log_text() -> String {
+    let b = console::boot_log();
+    if b.off {
+        return String::from("boot log off (boot argument bootlog=0)\n");
+    }
+    let mut out = String::new();
+    match b.took_ms {
+        Some(ms) => {
+            let _ = writeln!(out, "(boot log: {}.{:03} s to the CLI)", ms / 1000, ms % 1000);
+        }
+        None => out.push_str("(boot log: boot not over)\n"),
+    }
+    out.push_str(&b.text);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if b.dropped_lines > 0 {
+        let _ = writeln!(out, "({} more lines not kept: the boot log keeps 32 KiB)", b.dropped_lines);
+    }
+    out
 }

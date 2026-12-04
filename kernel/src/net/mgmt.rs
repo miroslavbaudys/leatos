@@ -40,7 +40,9 @@
 //!   is pending (it would overwrite the only confirmed record).
 //!
 //! - `GET /api/log`: the RAM log's tail as JSON (`{ram, dropped, text}`),
-//!   always with auth: it names hosts and addresses.
+//!   always with auth: it names hosts and addresses. `GET /api/log/boot`:
+//!   the boot log (`{off, took_ms, dropped, text}`, `took_ms` null while
+//!   booting), same auth.
 //! - `POST /api/login` (Basic auth, the page's login screen): a session
 //!   token (`{ok, token}`), sent as `Authorization: Bearer <token>`; it
 //!   lasts while used at least every 12 h. `POST /api/logout` ends it.
@@ -206,6 +208,8 @@ enum Route {
     Login,
     Logout,
     Log,
+    /// The boot log (`console::boot_log`).
+    LogBoot,
     /// Every disk's raw health data (docs/disk-health.md); logged in only.
     DiskRaw,
     /// Every disk's health, parsed.
@@ -728,6 +732,7 @@ impl Mgmt {
             (Method::Post, "/api/login") => Ok(Route::Login),
             (Method::Post, "/api/logout") => Ok(Route::Logout),
             (Method::Get, "/api/log") => Ok(Route::Log),
+            (Method::Get, "/api/log/boot") => Ok(Route::LogBoot),
             (Method::Get, "/api/disk/raw") => Ok(Route::DiskRaw),
             (Method::Get, "/api/disk") => Ok(Route::Disk),
             (Method::Post, "/api/disk/selftest/short") => Ok(Route::DiskSelfTest(false)),
@@ -738,7 +743,7 @@ impl Mgmt {
                 | "/api/upgrade/confirm" | "/api/upgrade/revert" | "/api/reboot"
                 | "/api/config" | "/api/config.json" | "/api/config/effective"
                 | "/api/config/effective.json" | "/api/config/confirm"
-                | "/api/config/revert" | "/api/login" | "/api/logout" | "/api/log"
+                | "/api/config/revert" | "/api/login" | "/api/logout" | "/api/log" | "/api/log/boot"
                 | "/api/disk/raw" | "/api/disk" | "/api/disk/selftest/short"
                 | "/api/disk/selftest/extended",
             ) => {
@@ -771,6 +776,7 @@ impl Mgmt {
                         | Route::Reboot
                         | Route::Login
                         | Route::Log
+                        | Route::LogBoot
                         | Route::DiskRaw
                         | Route::Disk
                         | Route::DiskSelfTest(_)
@@ -915,6 +921,17 @@ impl Mgmt {
                 let body = format!(
                     "{{\"ram\":{ram},\"dropped\":{dropped},\"text\":{}}}",
                     json_str(&text)
+                );
+                self.conns[i].respond_json(200, &body);
+            }
+            Route::LogBoot => {
+                let b = crate::console::boot_log();
+                let took = b.took_ms.map_or(String::from("null"), |ms| format!("{ms}"));
+                let body = format!(
+                    "{{\"off\":{},\"took_ms\":{took},\"dropped\":{},\"text\":{}}}",
+                    b.off,
+                    b.dropped_lines,
+                    json_str(&b.text)
                 );
                 self.conns[i].respond_json(200, &body);
             }

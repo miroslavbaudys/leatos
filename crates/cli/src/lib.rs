@@ -39,6 +39,8 @@ pub enum LogArg {
     Last(usize),
     All,
     Clear,
+    /// `log boot`: the boot log (what boot printed, kept from the first line).
+    Boot,
 }
 
 /// Lines `log` shows without an argument.
@@ -52,7 +54,8 @@ pub enum Command {
     Routes,
     /// `disk`: each disk's health (docs/disk-health.md).
     Disk,
-    /// `log [N|all|clear]`: the last N lines of the RAM log (`None` = all).
+    /// `log [N|all|boot|clear]`: the last N lines of the RAM log, all of it,
+    /// or the boot log.
     Log(LogArg),
     Show(Which),
     /// `config set <path> = <value>`: the assignment, verbatim.
@@ -70,7 +73,8 @@ commands:
   leases                         DHCP leases
   routes                         routing table
   disk                           disk health (SMART)
-  log [N|all|clear]              messages since boot (default: last 40 lines)
+  log [N|all|clear]              messages after boot (default: last 40 lines)
+  log boot                       what boot printed (like dmesg)
   config show [running|stored|pending]
   config set <setting> = <value> edit (TOML), e.g. config set shaping.up_kbit = 18000
   config unset <setting>         back to the default
@@ -98,10 +102,11 @@ pub fn parse(line: &str) -> Result<Option<Command>, String> {
         ("log", []) => Command::Log(LogArg::Last(LOG_DEFAULT_LINES)),
         ("log", ["all"]) => Command::Log(LogArg::All),
         ("log", ["clear"]) => Command::Log(LogArg::Clear),
+        ("log", ["boot"]) => Command::Log(LogArg::Boot),
         ("log", [n]) if n.parse::<usize>().is_ok_and(|n| n > 0) => {
             Command::Log(LogArg::Last(n.parse().unwrap_or(LOG_DEFAULT_LINES)))
         }
-        ("log", _) => return bad("usage: log [N|all|clear]"),
+        ("log", _) => return bad("usage: log [N|all|boot|clear]"),
         ("reboot", []) => Command::Reboot,
         ("config", ["show"] | ["show", "running"]) => Command::Show(Which::Running),
         ("config", ["show", "stored"]) => Command::Show(Which::Stored),

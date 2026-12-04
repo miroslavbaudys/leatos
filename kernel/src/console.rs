@@ -13,6 +13,11 @@
 //!   interrupt, [`poll_rx`] drains the FIFO from thread context. The
 //!   screen's keyboard (`arch::kbd`, [`init_kbd`]) types into the same
 //!   ring, with its own interrupt and the same event.
+//! - **Logs** (like Linux's dmesg): from the first line of `kmain` until
+//!   the CLI is ready, output is also kept in the boot log (a fixed 32 KiB
+//!   buffer: works before the heap); after that in the 64 KiB runtime log,
+//!   and only there unless `log=console`. Both stamp lines with the
+//!   uptime. Fatal reports go into them too, without waiting or allocating.
 
 use alloc::collections::VecDeque;
 use alloc::string::String;
@@ -65,24 +70,216 @@ fn raw(s: &str) {
     crate::drivers::screen::write(s);
 }
 
+// ---- boot log -----------------------------------------------------------
+
+/// Bytes of boot log kept (the first ones: later lines are counted, not kept).
+const BOOT_LOG_SIZE: usize = 32 * 1024;
+
+/// Everything printed from the first line of `kmain` until the CLI is
+/// ready ([`boot_done`]), with uptime stamps: the boot log (CLI `log boot`,
+/// `GET /api/log/boot`). A fixed buffer, so it works before the heap and
+/// on fatal paths; all fields start zero (`.bss`).
+struct BootLog {
+    buf: [u8; BOOT_LOG_SIZE],
+    len: usize,
+    /// The last byte kept did not end a line.
+    mid_line: bool,
+    /// The buffer filled up: later lines are only counted.
+    full: bool,
+    dropped_lines: u64,
+    /// No more capture: boot is over, or `bootlog=0`.
+    closed: bool,
+    /// `bootlog=0`.
+    off: bool,
+    /// Uptime when boot ended ([`boot_done`]), in ms.
+    took_ms: u64,
+}
+
+static BOOT: Mutex<BootLog> = Mutex::new(BootLog {
+    buf: [0; BOOT_LOG_SIZE],
+    len: 0,
+    mid_line: false,
+    full: false,
+    dropped_lines: 0,
+    closed: false,
+    off: false,
+    took_ms: 0,
+});
+/// [`boot_done`] ran: log output goes to the runtime log ([`LOG`]).
+static BOOT_OVER: AtomicBool = AtomicBool::new(false);
+
+/// `[    12.345] ` for the line starting now, formatted without the heap.
+struct Stamp {
+    buf: [u8; 32],
+    len: usize,
+}
+
+impl Stamp {
+    fn now() -> Self {
+        let mut s = Stamp { buf: [0; 32], len: 0 };
+        let t = crate::timer::uptime();
+        let _ = fmt::Write::write_fmt(
+            &mut s,
+            format_args!("[{:6}.{:03}] ", t.as_secs(), t.subsec_millis()),
+        );
+        s
+    }
+
+    fn bytes(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+}
+
+impl fmt::Write for Stamp {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let b = s.as_bytes();
+        let end = self.len + b.len();
+        if end > self.buf.len() {
+            return Err(fmt::Error);
+        }
+        self.buf[self.len..end].copy_from_slice(b);
+        self.len = end;
+        Ok(())
+    }
+}
+
+impl BootLog {
+    fn push(&mut self, b: u8) -> bool {
+        if self.len == BOOT_LOG_SIZE {
+            return false;
+        }
+        self.buf[self.len] = b;
+        self.len += 1;
+        true
+    }
+
+    /// Out of room: drop the partial line, count lines from here on.
+    fn fill_up(&mut self) {
+        self.len = self.buf[..self.len].iter().rposition(|&c| c == b'\n').map_or(0, |p| p + 1);
+        self.full = true;
+    }
+}
+
+impl fmt::Write for BootLog {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        if self.closed {
+            return Ok(());
+        }
+        for &b in s.as_bytes() {
+            if b == b'\r' {
+                continue;
+            }
+            if self.full {
+                if b == b'\n' {
+                    self.dropped_lines += 1;
+                }
+                continue;
+            }
+            if !self.mid_line {
+                let stamp = Stamp::now();
+                if !stamp.bytes().iter().all(|&c| self.push(c)) {
+                    self.fill_up();
+                    if b == b'\n' {
+                        self.dropped_lines += 1;
+                    }
+                    continue;
+                }
+                self.mid_line = true;
+            }
+            if !self.push(b) {
+                self.fill_up();
+                if b == b'\n' {
+                    self.dropped_lines += 1;
+                }
+                continue;
+            }
+            if b == b'\n' {
+                self.mid_line = false;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Boot argument `bootlog=0` (right after `config::init`): empty the boot
+/// log and capture nothing more (the negative control of `cli-test.sh`'s
+/// boot log checks).
+pub fn boot_log_off() {
+    let mut b = BOOT.lock();
+    b.len = 0;
+    b.closed = true;
+    b.off = true;
+}
+
+/// The boot log as [`boot_log`] returns it.
+pub struct BootLogView {
+    pub text: String,
+    /// Lines that did not fit.
+    pub dropped_lines: u64,
+    /// `bootlog=0`.
+    pub off: bool,
+    /// Boot is over (the CLI is ready): how long it took, in ms.
+    pub took_ms: Option<u64>,
+}
+
+pub fn boot_log() -> BootLogView {
+    let b = BOOT.lock();
+    BootLogView {
+        text: String::from_utf8_lossy(&b.buf[..b.len]).into_owned(),
+        dropped_lines: b.dropped_lines,
+        off: b.off,
+        took_ms: BOOT_OVER.load(Ordering::Acquire).then_some(b.took_ms),
+    }
+}
+
+/// How long boot took (to the CLI ready), once it is over.
+pub fn boot_took_ms() -> Option<u64> {
+    BOOT_OVER.load(Ordering::Acquire).then(|| BOOT.lock().took_ms)
+}
+
 // ---- RAM log ------------------------------------------------------------
 
 /// Bytes of log text kept (oldest whole lines go first).
 const LOG_SIZE: usize = 64 * 1024;
 
+/// The runtime log: what is printed after boot. Never grows past its
+/// first allocation (room is made before each byte), so fatal paths can
+/// write to it.
 struct RamLog {
     buf: VecDeque<u8>,
     /// The next byte starts a line (gets a timestamp).
     line_start: bool,
     dropped_lines: u64,
+    /// Where the fatal report starts (`fatal_println!` writes it here too;
+    /// [`fatal_dump_log`] shows only what came before it).
+    fatal_from: Option<usize>,
 }
 
-/// Once set ([`log_to_ram`]), log output goes here instead of the UART.
+impl RamLog {
+    fn push(&mut self, b: u8) {
+        while self.buf.len() >= LOG_SIZE {
+            // Drop the oldest line.
+            let mut n = 0;
+            while let Some(c) = self.buf.pop_front() {
+                n += 1;
+                if c == b'\n' {
+                    break;
+                }
+            }
+            self.fatal_from = self.fatal_from.map(|f| f.saturating_sub(n));
+            self.dropped_lines += 1;
+        }
+        self.buf.push_back(b);
+    }
+}
+
+/// Created by [`boot_done`]: log output goes here.
 static LOG: Mutex<Option<RamLog>> = Mutex::new(None);
+/// Log output stays off the UART ([`boot_done`] without `log=console`).
 static TO_RAM: AtomicBool = AtomicBool::new(false);
 /// Cores currently printing CLI output ([`cli_output`]): that goes to the
-/// UART even while log output goes to RAM. Cooperative tasks: nothing else
-/// runs on the core in the meantime.
+/// UART and not into the log. Cooperative tasks: nothing else runs on the
+/// core in the meantime.
 static CLI_CORE: [AtomicBool; crate::smp::MAX_CORES] =
     [const { AtomicBool::new(false) }; crate::smp::MAX_CORES];
 
@@ -92,43 +289,44 @@ impl fmt::Write for LogWriter<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         let log = &mut *self.0;
         for &b in s.as_bytes() {
+            if b == b'\r' {
+                continue;
+            }
             if log.line_start {
                 log.line_start = false;
-                let t = crate::timer::uptime();
-                let stamp = alloc::format!("[{:6}.{:03}] ", t.as_secs(), t.subsec_millis());
-                log.buf.extend(stamp.as_bytes());
-            }
-            if b != b'\r' {
-                log.buf.push_back(b);
-            }
-            log.line_start = b == b'\n';
-        }
-        while log.buf.len() > LOG_SIZE {
-            // Drop the oldest line.
-            while let Some(b) = log.buf.pop_front() {
-                if b == b'\n' {
-                    break;
+                let stamp = Stamp::now();
+                for &c in stamp.bytes() {
+                    log.push(c);
                 }
             }
-            log.dropped_lines += 1;
+            log.push(b);
+            log.line_start = b == b'\n';
         }
         Ok(())
     }
 }
 
-/// End of boot: log output goes to the RAM log from now on (the serial
-/// console stays free for the CLI). CLI output, panics and fatal reports
-/// still go to the UART.
-pub fn log_to_ram() {
+/// End of boot (the CLI is ready): the boot log closes, log output goes to
+/// the runtime log from now on, and with `to_ram` no longer to the UART
+/// (the serial console stays free for the CLI). CLI output, panics and
+/// fatal reports still go to the UART.
+pub fn boot_done(to_ram: bool) {
+    {
+        let mut b = BOOT.lock();
+        b.closed = true;
+        b.took_ms = crate::timer::uptime().as_millis() as u64;
+    }
     *LOG.lock() = Some(RamLog {
         buf: VecDeque::with_capacity(LOG_SIZE),
         line_start: true,
         dropped_lines: 0,
+        fatal_from: None,
     });
-    TO_RAM.store(true, Ordering::Release);
+    TO_RAM.store(to_ram, Ordering::Release);
+    BOOT_OVER.store(true, Ordering::Release);
 }
 
-/// Is log output going to RAM?
+/// Is log output kept off the UART (in RAM only)?
 pub fn logging_to_ram() -> bool {
     TO_RAM.load(Ordering::Acquire)
 }
@@ -179,6 +377,7 @@ pub fn log_clear() {
     if let Some(log) = LOG.lock().as_mut() {
         log.buf.clear();
         log.line_start = true;
+        log.fatal_from = None;
     }
 }
 
@@ -194,7 +393,10 @@ pub fn fatal_dump_log() {
     };
     let Some(log) = guard.as_ref() else { return };
     crate::arch::console::emergency_write_str("!!! last log lines:\n");
+    // Up to the fatal report: it is on the console already.
+    let end = log.fatal_from.unwrap_or(log.buf.len()).min(log.buf.len());
     let (a, b) = log.buf.as_slices();
+    let (a, b) = if end <= a.len() { (&a[..end], &b[..0]) } else { (a, &b[..end - a.len()]) };
     let total = a.len() + b.len();
     // About the last 2 KiB, from a line start.
     let mut skip = total.saturating_sub(2048);
@@ -208,7 +410,7 @@ pub fn fatal_dump_log() {
             crate::arch::console::emergency_write_str(chunk.valid());
         }
     }
-    if !log.line_start {
+    if end > 0 && log.buf[end - 1] != b'\n' {
         crate::arch::console::emergency_write_str("\n");
     }
 }
@@ -217,14 +419,32 @@ pub fn fatal_dump_log() {
 pub fn _print(args: fmt::Arguments, fatal: bool) {
     if fatal {
         let _ = fmt::Write::write_fmt(&mut Console { fatal, last: 0 }, args);
+        // Into the log too (the report must not wait for a lock, and
+        // allocates nothing: both logs write into memory they have).
+        if let Some(mut guard) = LOG.try_lock() {
+            if let Some(log) = guard.as_mut() {
+                log.fatal_from.get_or_insert(log.buf.len());
+                let _ = fmt::Write::write_fmt(&mut LogWriter(log), args);
+                return;
+            }
+        } else {
+            return;
+        }
+        if let Some(mut boot) = BOOT.try_lock() {
+            let _ = fmt::Write::write_fmt(&mut *boot, args);
+        }
         return;
     }
-    if TO_RAM.load(Ordering::Acquire) && !CLI_CORE[crate::smp::current()].load(Ordering::Relaxed)
-    {
+    if !BOOT_OVER.load(Ordering::Acquire) {
+        // Boot: into the boot log and on the console.
+        let _ = fmt::Write::write_fmt(&mut *BOOT.lock(), args);
+    } else if !CLI_CORE[crate::smp::current()].load(Ordering::Relaxed) {
         if let Some(log) = LOG.lock().as_mut() {
             let _ = fmt::Write::write_fmt(&mut LogWriter(log), args);
         }
-        return;
+        if TO_RAM.load(Ordering::Acquire) {
+            return;
+        }
     }
     let mut line = OUT.lock();
     if line.shown {

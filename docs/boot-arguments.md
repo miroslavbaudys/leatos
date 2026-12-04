@@ -150,7 +150,8 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | `power_button=0` | – | the ACPI power button is left alone: not armed, never polled (otherwise a press, e.g. Proxmox's "Shutdown", shuts down cleanly: leases saved, PPPoE PADT, ACPI S5; x86_64 only; the negative control of the smoke `power-button` case and `pppoe-test.sh` step 5) |
 | `kbd=0` | – | no PS/2 keyboard (`arch::kbd`): the i8042 is left alone, the console reads the UART only (the negative control of `cli-test.sh`'s keyboard check) |
 | `screen=0` | – | no console on the screen (`drivers::screen`: otherwise drawn whenever a PCI display controller exists, e.g. Proxmox `vga: std`: the loader's framebuffer, or VGA text mode) |
-| `log=console` | – | log messages stay on the serial console after boot instead of the RAM log |
+| `log=console` | – | log messages stay on the serial console after boot, besides the RAM log |
+| `bootlog=0` | – | keep no boot log (CLI `log boot`, `GET /api/log/boot`: what boot printed, kept from the first line; the negative control of `cli-test.sh`'s boot log checks) |
 | `store_id=<16 hex digits>` | – | use only the store with this ID (store header, `leatstore id`); none if no disk has it. `scripts/apu-image.sh` passes its store's: a machine with two leatos disks uses the one it booted from (docs/install.md §3.5). Without it: the first store found, with a warning when there are several |
 | `install=1` | – | run the installer instead of the router (docs/install.md): write the boot module (install image) to a disk after a confirmation, keeping its config; set by the ISO's Limine entry |
 | `install_target=<PCI address>` | – | with `install=1`: write this disk without asking (e.g. `00:04.0`, as the installer lists it) |

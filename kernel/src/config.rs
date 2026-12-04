@@ -1359,6 +1359,12 @@ pub fn log_to_console() -> bool {
     arg(bootargs(), "log") == Some("console")
 }
 
+/// `bootlog=0`: keep no boot log (`console::boot_log_off`; the negative
+/// control of `cli-test.sh`'s boot log checks).
+pub fn bootlog_off() -> bool {
+    arg(bootargs(), "bootlog") == Some("0")
+}
+
 /// `counter_check_s=N`: how often core 0 checks the other cores' counters
 /// against its own again at run time (`smp::spawn_recheck`; default 3600,
 /// 0 = only at boot).

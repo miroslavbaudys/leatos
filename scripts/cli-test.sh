@@ -9,7 +9,10 @@
 #                                              # persistence checks must fail
 #   CLI_TEST_LOG=console scripts/cli-test.sh   # negative control: log
 #                                              # messages stay on the console,
-#                                              # the RAM log checks must fail
+#                                              # "log messages stay off the
+#                                              # console" must fail
+#   CLI_TEST_BOOTLOG=0 scripts/cli-test.sh     # negative control: bootlog=0,
+#                                              # the boot log checks must fail
 #   LEATOS_ARCH=x86_64 CLI_TEST_KBD=0 scripts/cli-test.sh  # negative control:
 #                                              # kbd=0, the keyboard check
 #                                              # (x86_64: keys typed through
@@ -69,6 +72,9 @@ expect() { # name pattern
   if has "$2"; then pass "$1"; else fail "$1 (no '$2' in: $(echo "$OUT" | head -5 | tr '\n' '|'))"; fi
 }
 
+# The CLI-ready line on the console (`log boot` prints it too, stamped).
+READY='^  cli             : serial console ready'
+
 cargo build -p leatos-kernel --target "$TARGET" --quiet
 cargo build -p leatstore --release --quiet
 cp "target/$TARGET/debug/leatos" "$WORK/leatos.elf"
@@ -77,12 +83,13 @@ mkfifo "$FIFO"
 
 # The kernel's default: log messages go to the RAM log once the CLI runs.
 KBD_ARG=; [[ "${CLI_TEST_KBD:-1}" == 0 ]] && KBD_ARG=" kbd=0"
+[[ "${CLI_TEST_BOOTLOG:-1}" == 0 ]] && KBD_ARG="$KBD_ARG bootlog=0"
 EXTRA="${QEMU_EXTRA:-}"; [[ "$ARCH" == x86_64 ]] && EXTRA="$EXTRA -qmp unix:$QMP,server=on,wait=off"
 QEMU_APPEND="log=${CLI_TEST_LOG:-ram}$KBD_ARG${QEMU_APPEND:+ $QEMU_APPEND}" QEMU_EXTRA="$EXTRA" \
 QEMU_STORE="$IMG" QEMU_NET=user scripts/qemu-run.sh "$WORK/leatos.elf" <"$FIFO" >"$LOG" 2>&1 &
 QPID=$!
 exec 3>"$FIFO"
-wait_count 1 "serial console ready" $((T * 2)) || { fail "cli started"; exit 1; }
+wait_count 1 "$READY" $((T * 2)) || { fail "cli started"; exit 1; }
 pass "cli started"
 
 echo "== RAM log"
@@ -94,6 +101,16 @@ expect "log lists messages from after boot" '^\[ *[0-9]*\.[0-9]*\]   net self-te
 if [[ "$(tr -d '\r' <"$LOG" | grep -a "net self-test   :" | grep -vac '^\[')" == 0 ]]; then pass "log messages stay off the console"; else fail "log messages stay off the console"; fi
 send "log 1"
 if [[ "$(echo "$OUT" | grep -ac '^\[')" == 1 ]]; then pass "log 1 shows one line"; else fail "log 1 shows one line"; fi
+
+echo "== boot log"
+# Kept from the first line (before the heap), stamped, closed at the CLI.
+send "log boot"
+expect "log boot starts with the banner" '^\[ *0\.[0-9]*\] leatos [0-9.]* — bare metal'
+expect "  ... has the PCI scan" '^\[ *[0-9]*\.[0-9]*\]   pci             : '
+expect "  ... ends with the CLI ready" '^\[ *[0-9]*\.[0-9]*\]   cli             : serial console ready'
+expect "  ... says how long boot took" '^(boot log: [0-9]*\.[0-9]* s to the CLI)'
+if has "net self-test"; then fail "  ... has nothing from after boot"; else pass "  ... has nothing from after boot"; fi
+send "status"; expect "status: boot time" "^boot     : [0-9]*\.[0-9]* s to the CLI"
 
 echo "== commands"
 send "help"; expect "help lists the commands" "config set <setting> = <value>"
@@ -169,10 +186,10 @@ send 'config set lan.ipv4 = "10.20.0.1/24"'
 send "config unset lan.dhcp.static"
 if [[ "${CLI_TEST_SKIP_SAVE:-0}" != 1 ]]; then
   printf 'config save\r' >&3
-  wait_count 2 "serial console ready" $((T * 3)) || true
+  wait_count 2 "$READY" $((T * 3)) || true
 else
   send "reboot"
-  wait_count 2 "serial console ready" $((T * 3)) || true
+  wait_count 2 "$READY" $((T * 3)) || true
 fi
 if [[ "$(count "config          : .*lan 10.20.0.1/24")" -ge 1 ]]; then pass "rebooted with the new LAN"; else fail "rebooted with the new LAN"; fi
 send "config show stored"

@@ -559,7 +559,8 @@
   <section class="page" data-page="logs" data-title="Logs" hidden>
     <h2>Logs</h2>
     <div class="card">
-      <div class="row"><input id="logq" placeholder="Filter" style="flex:1; min-width:160px">
+      <div class="row"><select id="logwhich" style="width:auto"><option value="run">After boot</option><option value="boot">Boot</option></select>
+        <input id="logq" placeholder="Filter" style="flex:1; min-width:160px">
         <label class="check" style="margin:0"><input id="logfollow" type="checkbox" checked>Follow</label>
         <button id="logload" class="plain">Refresh</button></div>
       <div id="loginfo" class="hint"></div>
@@ -2554,11 +2555,16 @@ async function loadLog() {
   if (page !== "logs") return;
   if (!authAvailable) { $("loginfo").textContent = "The log needs a login, and logins are disabled (boot with mgmt_pass=…)."; return; }
   try {
-    const { r, j } = await api("GET", "/api/log");
+    const boot = $("logwhich").value === "boot";
+    const { r, j } = await api("GET", boot ? "/api/log/boot" : "/api/log");
     if (r.ok) {
-      logText = j.text;
-      $("loginfo").textContent = !j.ram ? "Log messages go to the serial console (boot argument log=console); nothing is kept in RAM."
-        : `RAM log, ${n(j.text.length)} bytes` + (j.dropped ? `; ${n(j.dropped)} older lines dropped (64 KiB kept)` : "");
+      logText = j.off ? "" : j.text;
+      $("loginfo").textContent = boot
+        ? (j.off ? "No boot log (boot argument bootlog=0)."
+          : (j.took_ms == null ? "Boot log, still booting" : `Boot log: ${(j.took_ms / 1000).toFixed(3)} s to the CLI`)
+            + `, ${n(j.text.length)} bytes` + (j.dropped ? `; ${n(j.dropped)} later lines not kept (32 KiB kept)` : ""))
+        : `RAM log, ${n(j.text.length)} bytes` + (j.dropped ? `; ${n(j.dropped)} older lines dropped (64 KiB kept)` : "")
+          + (j.ram ? "" : "; also on the serial console (boot argument log=console)");
       showLog();
     } else $("loginfo").textContent = `Refused (${r.status}): ${j.error}`;
   } catch (e) { $("loginfo").textContent = "Request failed: " + e; }
@@ -2567,6 +2573,7 @@ async function loadLog() {
 $("logq").oninput = showLog;
 $("logload").onclick = loadLog;
 $("logfollow").onchange = loadLog;
+$("logwhich").onchange = () => { $("logtext").scrollTop = 0; loadLog(); };
 
 // Start: ask whether there is a password (retrying while the router does
 // not answer), then the login screen or the page.

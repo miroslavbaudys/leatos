@@ -127,12 +127,15 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   health log; after 3 in a row it stops.
 - `src/console.rs`: `println!`, `fatal_println!` (also drawn by `drivers::screen`). The CLI's input
   line is redrawn after other output; UART RX interrupt and the PS/2 keyboard (`arch::kbd`) → one
-  lock-free ring. Once the CLI is up, log messages go to a 64 KiB RAM log (`log=console` keeps them
-  on the UART; fatal paths dump its tail).
+  lock-free ring. Boot log (like dmesg): every line from the first one in `kmain` until the CLI
+  is up, with uptime stamps, in a fixed 32 KiB buffer (works before the heap; `boot_done`
+  closes it; CLI `log boot`, `GET /api/log/boot`, `bootlog=0`). Then log messages go to a 64 KiB
+  RAM log (`log=console`: on the UART too). Fatal reports go into whichever is open (`try_lock`,
+  no allocation); fatal paths dump the RAM log's tail before the report.
 - `src/cli.rs`: the console CLI inside `svc` (serial, or the screen's keyboard): reads `console`'s
-  RX ring line by line. `status`, `leases`, `routes`, `disk`, `log [N|all|clear]`, `config show
-  [running|stored|pending]`, `config set/unset/diff/save/discard` as TOML assignments on a pending
-  copy, `reboot`.
+  RX ring line by line. `status`, `leases`, `routes`, `disk`, `log [N|all|boot|clear]`,
+  `config show [running|stored|pending]`, `config set/unset/diff/save/discard` as TOML
+  assignments on a pending copy, `reboot`.
 
 ## Drivers (`src/drivers/`)
 
