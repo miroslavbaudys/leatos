@@ -5,6 +5,9 @@
 #   ?ping=A    ping A through the tunnel: REPLY or SILENT
 #   ?fetch=U   http://U through the tunnel (the body, or the error)
 #   ?dns=NAME  NAME's address from the router's DNS through the tunnel
+#   ?dns6=NAME the same, asking the router's tunnel IPv6 address fd00:99::1
+#   ?dnstcp    big.isp.example TXT over TCP from 10.99.0.1 (the client's
+#              crafted query, ID 0x4321): the answer as hex bytes
 #   ?show      `wg show wg0 dump` (handshake time, bytes)
 bb=/usr/bin/busybox
 addr=${REMOTE_ADDR#\[}; addr=${addr%\]}; addr=${addr#::ffff:}
@@ -16,7 +19,7 @@ $bb ip route replace 192.168.1.0/24 dev wg0
 case "$QUERY_STRING" in
   up)
     if /usr/bin/wg set wg0 peer "$($bb cat /etc/wg/router.pub)" endpoint "$addr:51820" \
-         allowed-ips 10.99.0.0/24,192.168.1.0/24; then
+         allowed-ips 10.99.0.0/24,192.168.1.0/24,fd00:99::/64; then
       echo "up=$addr"
     else
       echo "up=FAILED"
@@ -35,6 +38,15 @@ case "$QUERY_STRING" in
     out=$($bb nslookup "${QUERY_STRING#dns=}" 10.99.0.1 2>&1 | $bb tr '\n' ' ')
     echo "dns=$out"
     ;;
+  dns6=*)
+    out=$($bb nslookup "${QUERY_STRING#dns6=}" fd00:99::1 2>&1 | $bb tr '\n' ' ')
+    echo "dns6=$out"
+    ;;
+  dnstcp)
+    q='\103\041\001\000\000\001\000\000\000\000\000\000\003big\003isp\007example\000\000\020\000\001'
+    out=$( { $bb printf '\000\041'; $bb printf "$q"; } | $bb nc -w 3 10.99.0.1 53 2>&1 | $bb od -An -v -tx1 | $bb tr -s ' \n' ' ')
+    echo "dnstcp=$out"
+    ;;
   show) /usr/bin/wg show wg0 dump; $bb ip route; $bb ip addr show wg0 ;;
-  *) echo "usage: up | ping=ADDR | fetch=HOST:PORT/PATH | show" ;;
+  *) echo "usage: up | ping=ADDR | fetch=HOST:PORT/PATH | dns=NAME | dns6=NAME | dnstcp | show" ;;
 esac

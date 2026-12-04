@@ -2364,6 +2364,25 @@ if [ -n "$wgm" ]; then
     *192.168.1.100*) pass "wg: a peer resolves labclient.home.arpa through the tunnel" ;;
     *) fail "wg: no DNS through the tunnel ($r)" ;;
   esac
+  # The same over IPv6, to the router's tunnel address fd00:99::1 (the
+  # answer leaves from that address; before, IPv6 peers got none).
+  r=$(wgw dns6=labclient.home.arpa)
+  case "$r" in
+    *192.168.1.100*) pass "wg: a peer resolves labclient.home.arpa over IPv6 (fd00:99::1)" ;;
+    *) fail "wg: no DNS over IPv6 through the tunnel ($r)" ;;
+  esac
+  # DNS over TCP for the peer: big.isp.example (TXT, about 850 bytes, more
+  # than UDP without EDNS takes) asked as the LAN's TCP check does: ID 43 21,
+  # TC clear, one answer, longer than 512, as long as its prefix says.
+  # Before, the tunnel had no TCP :53 (a RST). Control: dns_tcp=0.
+  r=$(wgw dnstcp); set -- ${r#dnstcp=}
+  n=$#
+  if [ "$n" -ge 10 ] && [ "$3 $4" = "43 21" ] && [ $((0x$5 & 2)) -eq 0 ] && [ "$9 ${10}" = "00 01" ] \
+     && [ $((0x$1$2)) -gt 512 ] && [ $((0x$1$2 + 2)) -eq "$n" ]; then
+    pass "wg: DNS over TCP through the tunnel (big.isp.example whole, $((0x$1$2)) bytes)"
+  else
+    fail "wg: no DNS over TCP through the tunnel ($n bytes:$(echo "$r" | $bb cut -c1-70))"
+  fi
   r=$($bb nslookup isp.home.arpa 192.168.1.1 2>&1 | $bb tr '\n' ' ')
   case "$r" in
     *10.99.0.2*) pass "wg: the peer's name isp.home.arpa resolves to 10.99.0.2" ;;

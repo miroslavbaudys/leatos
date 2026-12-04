@@ -176,6 +176,8 @@ if [ -n "$wg" ]; then
      && /usr/bin/wg set wg0 private-key /etc/wg/isp.key listen-port 51820 \
      && $bb ip addr add 10.99.0.2/24 dev wg0 && $bb ip link set wg0 up; then
     echo "LAB isp: WireGuard peer wg0 10.99.0.2/24, public key $(/usr/bin/wg pubkey </etc/wg/isp.key)"
+    # The tunnel's IPv6 (the router's fd00:99::1/64): DNS over IPv6.
+    $bb ip -6 addr add fd00:99::2/64 dev wg0 || echo "LAB isp: no IPv6 on wg0 (fd00:99::2/64)"
   else
     echo "LAB FAIL: isp: WireGuard setup"
   fi

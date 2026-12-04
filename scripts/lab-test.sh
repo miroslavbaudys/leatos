@@ -341,7 +341,12 @@
 #                        cgi-bin/wg): the router answers ping on 10.99.0.1
 #                        through the tunnel (handshake, its own stack), the
 #                        ISP reaches the client through it (ping, TCP), and
-#                        /api/status wg has the session with traffic.
+#                        /api/status wg has the session with traffic. DNS
+#                        for the peer: over UDP (IPv4 10.99.0.1 and IPv6
+#                        fd00:99::1) and over TCP (big.isp.example, too big
+#                        for UDP). Controls for those: the build before
+#                        the tunnel's TCP listener and IPv6 replies (no
+#                        answer); LAB_ROUTER_ARGS=dns_tcp=0 (TCP only).
 #                        Negative controls, each failing those checks:
 #   LAB_WG_KEY=wrong     the router expects another public key for the peer
 #                        (no handshake)
@@ -778,9 +783,9 @@ fi
 # The router's [wireguard] section (LAB_WG=1).
 wg_toml() {
   [[ -n "$WG" && "$WG_SECTION" == 1 ]] || return 0
-  printf '\n[wireguard]\nprivate_key = "%s"\naddress = "10.99.0.1/24"\n' "$WG_ROUTER_PRIV"
+  printf '\n[wireguard]\nprivate_key = "%s"\naddress = "10.99.0.1/24"\naddress6 = "fd00:99::1/64"\n' "$WG_ROUTER_PRIV"
   [[ "$WG_ZONE" == closed ]] && printf 'zone = "vpn"\n'
-  printf '\n[[wireguard.peer]]\nname = "isp"\npublic_key = "%s"\nallowed_ips = ["%s"]\n' \
+  printf '\n[[wireguard.peer]]\nname = "isp"\npublic_key = "%s"\nallowed_ips = ["%s", "fd00:99::2/128"]\n' \
     "$WG_ISP_PUB" "$([[ "$WG_ALLOWED" == 1 ]] && echo 10.99.0.2 || echo 10.99.0.9)"
   [[ "$WG_ZONE" == closed ]] && printf '\n[[zone]]\nname = "vpn"\ninput = "accept"\nforward_to = []\n'
   return 0

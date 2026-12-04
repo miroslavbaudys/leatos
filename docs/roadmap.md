@@ -93,8 +93,8 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
   validation.
 - **DHCP**: conflict probe, relay; stateful DHCPv6; WAN client options 60/61
   and MAC cloning.
-- **WireGuard** (from M12): AAAA names and DNS over TCP for peers, site-to-site routes, an IPv6
-  outer header.
+- **WireGuard** (from M12): AAAA names for peers, site-to-site routes, an IPv6 outer header
+  (DNS over TCP and IPv6 for peers done 2026-12-04).
 - **Security** (docs/security-audit.md): signed kernel upgrades (deferred).
 - **Proxmox** (from M13, docs/proxmox.md): i350 / igc drivers for passthrough (step 11);
   `VIRTIO_F_EVENT_IDX` with an own virtqueue, measured as CPU per Mbit/s under KVM (step 10);
