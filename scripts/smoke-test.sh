@@ -30,13 +30,17 @@
 #                docs/uefi-and-pie.md) must raise a permission fault
 #   fault-stack  unbounded recursion must hit the kernel stack guard page
 #   panic        a panic after boot must reboot the machine (second boot seen)
-#                negative control: QEMU_APPEND=panic=halt must fail it
+#                negative control: QEMU_APPEND=panic=halt must fail it;
+#                and the second boot must show the first one's log ended in
+#                that panic (pstore); negative control: QEMU_APPEND=pstore=0
 #   wdt-task     a task stuck in its poll on one core (2 cores): another core's
 #                watchdog check must notice, name it and reboot
-#                negative control: QEMU_APPEND=watchdog=0 must fail it
+#                negative control: QEMU_APPEND=watchdog=0 must fail it;
+#                the next boot shows the report (pstore; control pstore=0)
 #   wdt-hw       the same with cores=1: nothing in software can notice, the
 #                i6300esb hardware watchdog must reset (and report it on the next boot)
-#                negative control: QEMU_WDT=0 must fail it
+#                negative control: QEMU_WDT=0 must fail it; the next boot shows
+#                the previous log, its end not recorded (pstore; control pstore=0)
 #   rng          a virtio entropy device (QEMU_RNG=1, Proxmox rng0, docs/proxmox.md step 1):
 #                found, its first fill checked, and fills keep arriving at use time
 #                without a use waiting (entropy self-test; with QEMU_PROXMOX=1 under
@@ -160,6 +164,23 @@ boots() { grep -c -- "— bare metal" "$LOG" 2>/dev/null || true; }
 
 has() { grep -q -- "$1" "$LOG"; }
 
+# The second boot's persistent log lines (pstore): the first boot, how it
+# ended, and its fatal report (if the case has one).
+pstore_check() { # what end-pattern [fatal-report-pattern]
+  local ok=0 lines
+  # leatos-efi with efi_base=random may put the second kernel on the log's
+  # place: then there is nothing to check.
+  if tr -d '\r' <"$LOG" | grep -aq "^  pstore          : none (its place in RAM is taken"; then
+    echo "  [SKIP]   ... the next boot shows $1 (pstore: the randomly placed kernel took its place)"
+    return
+  fi
+  lines="$(tr -d '\r' <"$LOG" | grep -a "^  pstore          : .*previous boot" || true)"
+  if echo "$lines" | grep -q "previous boot #1 .*$2, [0-9]* KiB of log" \
+    && { [[ -z "${3:-}" ]] || echo "$lines" | grep -q "previous boot's fatal report: $3"; }; then ok=1; fi
+  result "  ... the next boot shows $1 (pstore)" "$ok"
+  echo "$lines" | head -2 | sed 's/^ */        /'
+}
+
 result() { # name ok
   if [[ "$2" == "1" ]]; then
     echo "  [PASS] $1"
@@ -218,6 +239,7 @@ for c in $CASES; do
       ok=0
       if has "KERNEL PANIC" && has "deliberate panic" && has "rebooting in" && [[ "$(boots)" -ge 2 ]]; then ok=1; fi
       result "panic (panic reboots the machine; $(boots) boot(s))" "$ok"
+      pstore_check "the panic" "ended: fatal error" "!!! KERNEL PANIC"
       ;;
     wdt-task)
       smp="${QEMU_SMP:-1}"; [[ "$smp" -lt 2 ]] && smp=2
@@ -225,6 +247,7 @@ for c in $CASES; do
       ok=0
       if has "WATCHDOG: core $((smp - 1)) stalled" && has 'in task "hang"' && has "rebooting in" && [[ "$(boots)" -ge 2 ]]; then ok=1; fi
       result "wdt-task (cross-core check catches a stuck task, $smp cores; $(boots) boot(s))" "$ok"
+      pstore_check "the watchdog report" "ended: fatal error" "!!! WATCHDOG: core"
       grep -E "WATCHDOG" "$LOG" | head -1 | sed 's/^/        /' || true
       ;;
     rng)
@@ -325,6 +348,7 @@ for c in $CASES; do
       ok=0
       if has "watchdog        : i6300esb 10 s" && ! has "WATCHDOG:" && has "last reset: by the watchdog" && [[ "$(boots)" -ge 2 ]]; then ok=1; fi
       result "wdt-hw (i6300esb resets a hung single core; $(boots) boot(s))" "$ok"
+      pstore_check "the hang" "ended: not recorded (hardware watchdog, reset button or firmware)"
       ;;
     *)
       echo "unknown case: $c" >&2

@@ -132,8 +132,18 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   closes it; CLI `log boot`, `GET /api/log/boot`, `bootlog=0`). Then log messages go to a 64 KiB
   RAM log (`log=console`: on the UART too). Fatal reports go into whichever is open (`try_lock`,
   no allocation); fatal paths dump the RAM log's tail before the report.
+- `src/pstore.rs`: the persistent log (like ramoops): 128 KiB at a fixed place, the RAM bank's
+  start (2 MiB-aligned) + 64 MiB (`mm::heap::pstore_spot`: the same for every kernel; loaders
+  and UEFI allocate from the top; `upgrade::choose_base` keeps kexec off it; none if the kernel
+  sits there), mapped uncached (`map_device`), aligned accesses only. Every log line
+  goes in as printed (header: boot number, bytes written, end, fatal report start, build).
+  `init` after `upgrade::boot` (a loader entering a stored kernel leaves it alone) reads the
+  previous boot's log, then starts afresh with the boot log; `end` records reboot / power off /
+  upgrade / fatal. CLI `log prev`, `GET /api/log/prev`, boot line `pstore`; `pstore=0`.
+  Survives a reset if the firmware keeps RAM: QEMU does (SeaBIOS, Limine, OVMF, AAVMF); the
+  apu4's coreboot: untested.
 - `src/cli.rs`: the console CLI inside `svc` (serial, or the screen's keyboard): reads `console`'s
-  RX ring line by line. `status`, `leases`, `routes`, `disk`, `log [N|all|boot|clear]`,
+  RX ring line by line. `status`, `leases`, `routes`, `disk`, `log [N|all|boot|prev|clear]`,
   `config show [running|stored|pending]`, `config set/unset/diff/save/discard` as TOML
   assignments on a pending copy, `reboot`.
 

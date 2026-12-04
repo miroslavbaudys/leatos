@@ -23,6 +23,10 @@
 #   the first (the old one powers its others off, PSCI CPU_OFF on aarch64);
 #   not checked under HVF, whose CPU_OFF returns and never lets CPU_ON
 #   restart the core (a QEMU bug, docs/uefi-and-pie.md §4).
+#   Persistent log (pstore): after each upgrade and the reboot,
+#   /api/log/prev is the kernel before (its number, how it ended: upgrade or
+#   reboot, its own gen= in the text). Negative control: UPGRADE_PSTORE=0
+#   (pstore=0) must fail these.
 #   LEATOS_BOOT=uefi: the first kernel boots from an apu-image.sh --uefi image
 #   under OVMF (leatos-efi, its default placement: the lowest free place;
 #   efi_base=random can leave too little RAM above the kernel for the
@@ -65,6 +69,7 @@ CRC="$(python3 -I -c 'import sys,zlib; print("%08x" % zlib.crc32(open(sys.argv[1
 # log=console: the uploaded kernels get ARGS as their command line, and
 # the checks read their log messages from the console.
 ARGS="log=console mgmt=wan mgmt_pass=test lan=10.10.0.1/24"
+[[ "${UPGRADE_PSTORE:-1}" == 0 ]] && ARGS="$ARGS pstore=0"
 
 BOOT_WAIT=90
 if [[ "${LEATOS_BOOT:-kernel}" == uefi ]]; then
@@ -118,6 +123,14 @@ KEXEC_BASE="${UPGRADE_KEXEC_BASE-random}"
 start_of() { grep -a "kernel          :" "$LOG" | sed -n "$1p" | sed -n 's/.*kernel          : \(0x[0-9a-f]*\)\.\..*/\1/p' || true; }
 # The load offset the last booted kernel printed ("kernel : ... offset +0x...").
 offset() { grep -a "kernel          :" "$LOG" | tail -1 | sed -n 's/.*offset \([-+]0x[0-9a-f]*\)).*/\1/p' || true; }
+# The previous boot's log as the API gives it: state, boot number, end, and
+# whether its text has "gen=N" (N = $1).
+prev_log() {
+  curl -s -m 5 -u admin:test "$URL/api/log/prev" | python3 -I -c '
+import json, sys
+j = json.load(sys.stdin)
+print(j["state"], j.get("seq"), j.get("end"), ("gen=" + sys.argv[1]) in j.get("text", ""))' "$1" 2>/dev/null || true
+}
 for gen in 2 3; do
   extra=; [[ "$gen" == 2 && -n "$KEXEC_BASE" ]] && extra=" kexec_base=$KEXEC_BASE"
   check "upgrade $((gen - 1)) accepted" 200 "$(code -m 120 -u admin:test -H "X-Image-CRC32: $CRC" -H "X-Cmdline: $ARGS gen=$gen$extra" -X POST --data-binary @"$WORK/new.elf" "$URL/api/upgrade")"
@@ -134,6 +147,11 @@ for gen in 2 3; do
     fi
   fi
   if [[ "$gen" == 2 ]]; then
+    check "upgrade 1: the previous log is the first kernel's, ended by the upgrade" "ok 1 upgrade False" "$(prev_log 1)"
+  else
+    check "upgrade 2: the previous log is gen=2's, ended by the upgrade" "ok 2 upgrade True" "$(prev_log 2)"
+  fi
+  if [[ "$gen" == 2 ]]; then
     check "upgrade 1: kernel where the old one ran ($(start_of 1))" "$(start_of 1)" "$(start_of 2)"
   else
     o="$(offset)"
@@ -147,5 +165,8 @@ check "reboot accepted" 200 "$(code -u admin:test -X POST "$URL/api/reboot")"
 ok=0
 wait_for 4 "leatos 0.1.0" "$BOOT_WAIT" && [[ "$(grep -a 'bootargs' "$LOG" | tail -1)" != *gen=* ]] && ok=1
 check "reboot: firmware boots the original kernel" 1 "$ok"
+p=
+for _ in $(seq 1 "$BOOT_WAIT"); do p="$(prev_log 3)"; [[ -n "$p" ]] && break; sleep 1; done
+check "reboot: the previous log is gen=3's, ended by the reboot" "ok 3 reboot True" "$p"
 
 if [[ "$FAILED" == 0 ]]; then echo "UPGRADE TEST: PASS"; else echo "UPGRADE TEST: FAIL"; exit 1; fi

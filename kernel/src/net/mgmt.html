@@ -559,7 +559,7 @@
   <section class="page" data-page="logs" data-title="Logs" hidden>
     <h2>Logs</h2>
     <div class="card">
-      <div class="row"><select id="logwhich" style="width:auto"><option value="run">After boot</option><option value="boot">Boot</option></select>
+      <div class="row"><select id="logwhich" style="width:auto"><option value="run">After boot</option><option value="boot">Boot</option><option value="prev">Previous boot</option></select>
         <input id="logq" placeholder="Filter" style="flex:1; min-width:160px">
         <label class="check" style="margin:0"><input id="logfollow" type="checkbox" checked>Follow</label>
         <button id="logload" class="plain">Refresh</button></div>
@@ -2555,11 +2555,13 @@ async function loadLog() {
   if (page !== "logs") return;
   if (!authAvailable) { $("loginfo").textContent = "The log needs a login, and logins are disabled (boot with mgmt_pass=…)."; return; }
   try {
-    const boot = $("logwhich").value === "boot";
-    const { r, j } = await api("GET", boot ? "/api/log/boot" : "/api/log");
+    const which = $("logwhich").value, boot = which === "boot", prev = which === "prev";
+    const { r, j } = await api("GET", boot ? "/api/log/boot" : prev ? "/api/log/prev" : "/api/log");
     if (r.ok) {
-      logText = j.off ? "" : j.text;
-      $("loginfo").textContent = boot
+      logText = j.off || (prev && j.state !== "ok") ? "" : j.text;
+      $("loginfo").textContent = prev
+        ? "Previous boot: " + j.summary + (j.fatal ? `. Fatal report: ${j.fatal}` : "")
+        : boot
         ? (j.off ? "No boot log (boot argument bootlog=0)."
           : (j.took_ms == null ? "Boot log, still booting" : `Boot log: ${(j.took_ms / 1000).toFixed(3)} s to the CLI`)
             + `, ${n(j.text.length)} bytes` + (j.dropped ? `; ${n(j.dropped)} later lines not kept (32 KiB kept)` : ""))

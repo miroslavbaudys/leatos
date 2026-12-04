@@ -50,6 +50,11 @@ Variables that work with any QEMU-based script:
   (no PCI: the boot case fails).
 - Negative controls: `QEMU_APPEND=panic=halt`, `QEMU_APPEND=watchdog=0`, `QEMU_WDT=0`. QEMU gets
   `-device i6300esb` unless `QEMU_WDT=0`.
+- Persistent log (`pstore`): panic, wdt-task and wdt-hw also check the second boot's `pstore`
+  lines: previous boot #1, ended by a fatal error (and its report's first line: the panic, the
+  watchdog report) or, after the hardware watchdog, not recorded. Control
+  `QEMU_APPEND=pstore=0`: only these checks fail. Skipped (said so) when `efi_base=random`
+  put the second kernel on the log's place.
 - `LEATOS_BOOT=limine scripts/smoke-test.sh` boots the apu4 image through SeaBIOS + Limine.
 - `LEATOS_BOOT=uefi scripts/lab-test.sh`: the router boots from a `--uefi` image under OVMF (its
   command line in `\boot\cmdline`, `log=console` added); fails unless it came up through
@@ -492,7 +497,9 @@ direction moved under 1 Mbit/s.
   (`scripts/lab/qmp-type.py`: Shift, a command runs). Negative controls `CLI_TEST_SKIP_SAVE=1`,
   `CLI_TEST_LOG=console`, `CLI_TEST_KBD=0` (`kbd=0`: the keyboard checks fail). `log boot`: the
   banner, the PCI scan, the CLI-ready line, the boot time, nothing from after boot (control
-  `CLI_TEST_BOOTLOG=0`: `bootlog=0`, these fail). `disk`: the
+  `CLI_TEST_BOOTLOG=0`: `bootlog=0`, these fail). After the save's reboot, `log prev` and
+  `status`: the previous boot #1 ended by the reboot, with its save in the log (control
+  `CLI_TEST_PSTORE=0`). `disk`: the
   verdict line with `QEMU_STORE_BUS=ahci`, else "no health data".
 - `scripts/pppoe-test.sh` (also `LEATOS_ARCH=x86_64`): the ISP VM as a PPPoE-only AC, the router
   driven over the CLI: DHCP → PPPoE live (password never printed), PADT at reboot + PPPoE from the
@@ -512,7 +519,9 @@ direction moved under 1 Mbit/s.
   `LEATOS_ARCH=aarch64`: on QEMU virt (with `LEATOS_BOOT=uefi`: AAVMF, 512 MiB). With more than
   one core (`QEMU_SMP`) every upgraded kernel must bring up as many cores as the first (not under
   HVF, whose PSCI CPU_OFF returns); control: a kernel that does not power its cores off fails it.
-  "Booted with gen=N and got DHCP" looks at the last boot only.
+  "Booted with gen=N and got DHCP" looks at the last boot only. After each upgrade and the
+  reboot, `GET /api/log/prev` must be the kernel before (its boot number, ended by the upgrade
+  or the reboot, its own `gen=` in the text); control `UPGRADE_PSTORE=0`.
 - `scripts/install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`, `=scsi`; x86_64, TCG): the
   installer ISO as a CD, prompt answered on the console: fresh install (gaps zero, past the
   image untouched, GPT backup zero, the disk boots with its config), config kept,
@@ -526,7 +535,9 @@ direction moved under 1 Mbit/s.
   partition). The `corrupt` control flips every copy of the install image.
 - `scripts/persist-test.sh` (also `QEMU_STORE_BUS=sd`): persistent upgrades, confirm, rollbacks
   (panic, hang, no confirm, revert, kill), `image=golden`, corrupt record. Negative control
-  `PERSIST_TEST_CONTROL=no-confirm`.
+  `PERSIST_TEST_CONTROL=no-confirm`. After the panicking trial, the confirmed kernel's previous
+  log is the panic (the loader that entered it left the log alone); control
+  `PERSIST_TEST_PSTORE=0`.
 
 ## Measurements
 

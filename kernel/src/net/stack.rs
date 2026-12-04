@@ -960,14 +960,17 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
                 match action {
                     Action::Reboot => {
                         crate::watchdog::stop();
+                        crate::pstore::end(crate::pstore::End::Reboot);
                         arch::power::reset()
                     }
                     Action::PowerOff => {
                         crate::watchdog::stop();
                         println!("  power           : off (ACPI S5)");
+                        crate::pstore::end(crate::pstore::End::PowerOff);
                         arch::power::off()
                     }
                     Action::Exec(staging, prepared, cmdline) => {
+                        crate::pstore::end(crate::pstore::End::Upgrade);
                         crate::upgrade::exec(staging, prepared, &cmdline)
                     }
                 }

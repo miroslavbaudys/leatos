@@ -245,6 +245,10 @@ impl Cli {
                 self.stream = Some((boot_log_text(), 0));
                 return;
             }
+            LogArg::Prev => {
+                self.stream = Some((prev_log_text(), 0));
+                return;
+            }
             LogArg::All => None,
             LogArg::Last(n) => Some(n),
         };
@@ -411,6 +415,7 @@ fn status(ctx: &Ctx, wan: &str) {
         Some(ms) => println!("boot     : {}.{:03} s to the CLI (log boot)", ms / 1000, ms % 1000),
         None => println!("boot     : not over"),
     }
+    println!("previous : {} (log prev)", crate::pstore::summary());
     println!("wan      : {wan}");
     for (pi, p) in ctx.sh.ports.iter().enumerate() {
         let snap = *p.snap.lock();
@@ -655,6 +660,21 @@ fn boot_log_text() -> String {
     }
     if b.dropped_lines > 0 {
         let _ = writeln!(out, "({} more lines not kept: the boot log keeps 32 KiB)", b.dropped_lines);
+    }
+    out
+}
+
+/// `log prev`: the previous boot's log, with a header.
+fn prev_log_text() -> String {
+    let mut out = alloc::format!("(previous boot: {})\n", crate::pstore::summary());
+    if let crate::pstore::Found::Prev(p) = crate::pstore::previous() {
+        if let Some(f) = &p.fatal {
+            let _ = writeln!(out, "(its fatal report: {f})");
+        }
+        out.push_str(&p.text);
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
     }
     out
 }

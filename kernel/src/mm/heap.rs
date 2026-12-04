@@ -8,6 +8,14 @@
 //! never overwrite it, and runs from above the destination). Packet buffers
 //! come from `net::packet`'s pool, not ad-hoc allocations.
 //!
+//! The **persistent log** (`crate::pstore`) has a fixed place
+//! ([`pstore_spot`]: 64 MiB above the bank's start, rounded to 2 MiB): every
+//! kernel on the machine computes the same place, low in RAM where boot
+//! loaders and UEFI firmware, which allocate from the top down, leave it
+//! alone; carved out of the gap that holds it ([`pstore_area`]), so it is
+//! neither heap nor mapped Normal; the next kernel of a kexec never goes
+//! there (`crate::upgrade`).
+//!
 //! A **boot module** (the install image, docs/install.md §3.2) lies in RAM
 //! the loader calls available: it is never part of a gap, and [`module`]
 //! hands out its bytes (mapped read-only by `mm::mmu`).
@@ -206,14 +214,57 @@ fn align_up(x: usize) -> usize {
 
 /// Gaps smaller than this are left out (not worth a heap span).
 const MIN_GAP: usize = 64 << 10;
-/// Gaps the kernel, the module and the kept firmware data can leave.
-pub const MAX_GAPS: usize = 4;
+/// Gaps the kernel, the module and the kept firmware data can leave, and
+/// the persistent log's split of one of them.
+pub const MAX_GAPS: usize = 6;
 
 /// Free RAM of the kernel's RAM bank, whole pages: the bank minus the
-/// kernel image, the boot module (unless `module_carve=0`) and
-/// `BootInfo::keep`, ascending, gaps under [`MIN_GAP`] left out. The heap
-/// and the staging area live in them; `mm::mmu::init` maps them RW.
+/// kernel image, the boot module (unless `module_carve=0`),
+/// `BootInfo::keep` and the persistent log ([`pstore_area`]), ascending,
+/// gaps under [`MIN_GAP`] left out. The heap and the staging area live in
+/// them; `mm::mmu::init` maps them RW.
 pub fn regions(info: &BootInfo) -> ([(usize, usize); MAX_GAPS], usize) {
+    let (gaps, n) = gaps(info);
+    let Some((at, len)) = pstore_area(info) else {
+        return (gaps, n);
+    };
+    let mut out = [(0, 0); MAX_GAPS];
+    let mut m = 0;
+    for &(lo, hi) in &gaps[..n] {
+        let parts = if lo <= at && at + len <= hi { [(lo, at), (at + len, hi)] } else { [(lo, hi), (0, 0)] };
+        for (lo, hi) in parts {
+            if hi > lo && hi - lo >= MIN_GAP && m < MAX_GAPS {
+                out[m] = (lo, hi);
+                m += 1;
+            }
+        }
+    }
+    (out, m)
+}
+
+/// The persistent log's place (start, length): `pstore::SIZE` bytes at the
+/// RAM bank's start rounded up to 2 MiB, plus 64 MiB (above any kernel a
+/// loader or kexec puts low: the staging area limits a kernel to 32 MiB).
+pub fn pstore_spot(info: &BootInfo) -> (usize, usize) {
+    let base = (info.ram.0 + (2 << 20) - 1) & !((2 << 20) - 1);
+    (base + (64 << 20), crate::pstore::SIZE)
+}
+
+/// Where the persistent log lives: [`pstore_spot`], if it lies whole in a
+/// free gap (not in the kernel, a module or firmware data) and leaves room
+/// above it for the staging area. `None` with `pstore=0`.
+pub fn pstore_area(info: &BootInfo) -> Option<(usize, usize)> {
+    if crate::config::pstore_off() {
+        return None;
+    }
+    let (at, len) = pstore_spot(info);
+    let (gaps, n) = gaps(info);
+    let inside = gaps[..n].iter().any(|&(lo, hi)| lo <= at && at + len <= hi);
+    let room = at + len + 4 * STAGING_SIZE <= info.ram.0 + info.ram.1;
+    (inside && room).then_some((at, len))
+}
+
+fn gaps(info: &BootInfo) -> ([(usize, usize); MAX_GAPS], usize) {
     let (start, end) = (align_up(info.ram.0), align_down(info.ram.0 + info.ram.1));
     // As (start, end): the module and the kept data come as (start, length).
     let span = |r: Option<(usize, usize)>| r.map(|(a, l)| (a, a + l));
@@ -241,7 +292,17 @@ pub fn regions(info: &BootInfo) -> ([(usize, usize); MAX_GAPS], usize) {
     (out, n)
 }
 
+/// [`pstore_spot`] of this boot (whether in use or not), for kexec.
+static PSTORE_SPOT: Once<(usize, usize)> = Once::new();
+
+/// The persistent log's place, which the next kernel of a kexec must not
+/// overlap (it may use it even if this one does not).
+pub fn pstore_reserved() -> Option<(usize, usize)> {
+    PSTORE_SPOT.get().copied()
+}
+
 pub fn init(info: &BootInfo) {
+    PSTORE_SPOT.call_once(|| pstore_spot(info));
     let (mut gaps, n) = regions(info);
     assert!(n > 0, "no RAM left for the heap");
     let gaps = &mut gaps[..n];

@@ -194,7 +194,8 @@ The web interface on :80.
 - **API:**
   - `GET /api/status` (incl. `drop_reasons`, `mgmt.auth`, `routes`, per queue `delay`, `page` =
     FNV-1a of `mgmt.html`: an open tab reloads when it changes, or with unsaved edits shows a
-    banner), `GET /api/log` (RAM log, auth), `/api/log/boot` (boot log, auth), `GET /api/disk`
+    banner), `GET /api/log` (RAM log, auth), `/api/log/boot` (boot log, auth),
+    `/api/log/prev` (previous boot's log, `pstore`, auth), `GET /api/disk`
     (every disk's health, ATA details) and
     `/api/disk/raw` (raw sectors as hex), `POST /api/disk/selftest/short|extended` (a store op in
     `svc`: 501 without a store, 409 while one runs or the disk has none), all auth

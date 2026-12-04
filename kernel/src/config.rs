@@ -1359,6 +1359,12 @@ pub fn log_to_console() -> bool {
     arg(bootargs(), "log") == Some("console")
 }
 
+/// `pstore=0`: no persistent log (`crate::pstore`): its RAM stays heap
+/// (the negative control of the tests' previous-boot checks).
+pub fn pstore_off() -> bool {
+    arg(bootargs(), "pstore") == Some("0")
+}
+
 /// `bootlog=0`: keep no boot log (`console::boot_log_off`; the negative
 /// control of `cli-test.sh`'s boot log checks).
 pub fn bootlog_off() -> bool {

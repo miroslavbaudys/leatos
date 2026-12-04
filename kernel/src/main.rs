@@ -38,6 +38,8 @@ mod net;
 #[allow(unsafe_code)] // ECAM handle creation (2 operations)
 mod pci;
 mod platform;
+#[allow(unsafe_code)] // one Region over the persistent log's reserved RAM
+mod pstore;
 #[allow(unsafe_code)] // feature-gated deliberate faults
 mod selftest;
 mod smp;
@@ -127,6 +129,11 @@ pub fn kmain(boot_arg: usize) -> ! {
     // only if it boots itself. Before `config::load`: the stored kernel
     // must be the one to mark a config trial booted.
     upgrade::boot(store.as_mut(), &mut hw_watchdog);
+    // This kernel boots itself: the persistent log starts (only now: the
+    // boot partition's kernel, entering a stored one, leaves it alone).
+    let (boot_log, mid_line) = console::boot_snapshot();
+    pstore::init(&info, &boot_log, mid_line);
+    drop(boot_log);
     config::load(store.as_mut(), info.virtual_machine);
     entropy::mix(config::bootargs().as_bytes());
     if let Some(pci) = pci.as_mut() {

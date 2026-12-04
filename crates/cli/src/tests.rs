@@ -98,6 +98,7 @@ fn commands() {
     assert_eq!(p("log all"), Command::Log(LogArg::All));
     assert_eq!(p("log clear"), Command::Log(LogArg::Clear));
     assert_eq!(p("log boot"), Command::Log(LogArg::Boot));
+    assert_eq!(p("log prev"), Command::Log(LogArg::Prev));
     assert_eq!(p("config show"), Command::Show(Which::Running));
     assert_eq!(p("config show stored"), Command::Show(Which::Stored));
     assert_eq!(p("config show pending"), Command::Show(Which::Pending));

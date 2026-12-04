@@ -136,14 +136,21 @@ pub fn prepare(staging: &mut [u8], len: usize) -> Result<Prepared, String> {
 /// UEFI the free RAM at the link address can be a few MiB), else at the
 /// link address, else the lowest free 2 MiB step; a kernel that is not
 /// position independent only at its link address. `kexec_base=` moves a
-/// position-independent kernel to an address or a random free step.
+/// position-independent kernel to an address or a random free step. Never
+/// over the persistent log (`mm::heap::pstore_spot`).
 /// Refusals keep the upgrade from happening.
 fn choose_base(
     plan: LoadPlan,
     max: u64,
     want: Option<config::KexecBase>,
 ) -> Result<LoadPlan, String> {
-    let free = |p: &LoadPlan| arch::kexec::is_free_ram(p.lo, p.hi - p.lo);
+    // Free RAM, and not the persistent log's place (the next kernel reads
+    // the log there: `mm::heap::pstore_spot`).
+    let pstore = crate::mm::heap::pstore_reserved();
+    let free = |p: &LoadPlan| {
+        arch::kexec::is_free_ram(p.lo, p.hi - p.lo)
+            && pstore.is_none_or(|(at, len)| p.hi <= at as u64 || p.lo >= (at + len) as u64)
+    };
     let refused = |e| format!("kexec_base: {e:?}");
     // 2 MiB steps above the link address that fit below `max`.
     let (lo, hi) = (plan.lo, plan.hi);

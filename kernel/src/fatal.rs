@@ -53,6 +53,8 @@ pub fn die() -> ! {
     smp::stop_others();
     // What led up to it, if log output went to RAM (`console::log_to_ram`).
     crate::console::fatal_dump_log();
+    // The next boot shows how this one ended (`crate::pstore`).
+    crate::pstore::end(crate::pstore::End::Fatal);
     // Before the clock runs (very early boot) there is no way to wait, and
     // a fault that early would only fault again: halt.
     let freq = timer::frequency();

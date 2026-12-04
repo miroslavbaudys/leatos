@@ -13,6 +13,8 @@
 #                                              # console" must fail
 #   CLI_TEST_BOOTLOG=0 scripts/cli-test.sh     # negative control: bootlog=0,
 #                                              # the boot log checks must fail
+#   CLI_TEST_PSTORE=0 scripts/cli-test.sh      # negative control: pstore=0,
+#                                              # the previous-boot checks must fail
 #   LEATOS_ARCH=x86_64 CLI_TEST_KBD=0 scripts/cli-test.sh  # negative control:
 #                                              # kbd=0, the keyboard check
 #                                              # (x86_64: keys typed through
@@ -84,6 +86,7 @@ mkfifo "$FIFO"
 # The kernel's default: log messages go to the RAM log once the CLI runs.
 KBD_ARG=; [[ "${CLI_TEST_KBD:-1}" == 0 ]] && KBD_ARG=" kbd=0"
 [[ "${CLI_TEST_BOOTLOG:-1}" == 0 ]] && KBD_ARG="$KBD_ARG bootlog=0"
+[[ "${CLI_TEST_PSTORE:-1}" == 0 ]] && KBD_ARG="$KBD_ARG pstore=0"
 EXTRA="${QEMU_EXTRA:-}"; [[ "$ARCH" == x86_64 ]] && EXTRA="$EXTRA -qmp unix:$QMP,server=on,wait=off"
 QEMU_APPEND="log=${CLI_TEST_LOG:-ram}$KBD_ARG${QEMU_APPEND:+ $QEMU_APPEND}" QEMU_EXTRA="$EXTRA" \
 QEMU_STORE="$IMG" QEMU_NET=user scripts/qemu-run.sh "$WORK/leatos.elf" <"$FIFO" >"$LOG" 2>&1 &
@@ -192,6 +195,13 @@ else
   wait_count 2 "$READY" $((T * 3)) || true
 fi
 if [[ "$(count "config          : .*lan 10.20.0.1/24")" -ge 1 ]]; then pass "rebooted with the new LAN"; else fail "rebooted with the new LAN"; fi
+# The persistent log: the boot before ended in the save's reboot.
+send "log prev"
+expect "log prev: the previous boot ended by the reboot" '^(previous boot: boot #1 (build .*) ended: reboot)'
+if [[ "${CLI_TEST_SKIP_SAVE:-0}" != 1 ]]; then
+  expect "  ... and has its save" '^\[ *[0-9]*\.[0-9]*\]   cli             : config saved'
+fi
+send "status"; expect "status: the previous boot" "^previous : boot #1 (build .*) ended: reboot (log prev)"
 send "config show stored"
 expect "stored config kept the cache size" "cache_entries = 1234"
 expect "  ... and has the LAN address" 'ipv4 = "10.20.0.1/24"'

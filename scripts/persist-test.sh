@@ -24,6 +24,9 @@
 #   record -> the loader boots itself.
 # Negative control for the confirm check: PERSIST_TEST_CONTROL=no-confirm
 #   skips the confirm, so "confirmed kernel entered after a reboot" fails.
+# Persistent log (pstore): after the panicking trial, the confirmed kernel
+#   shows the panic as its previous boot (the loader, which entered it, left
+#   the log alone). Negative control: PERSIST_TEST_PSTORE=0 (pstore=0) fails it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -90,6 +93,7 @@ LEATSTORE=target/release/leatstore
 "$LEATSTORE" create "$IMG" --mib 32 >/dev/null
 
 ARGS="mgmt=wan mgmt_pass=test lan=10.10.0.1/24 trial_secs=20"
+[[ "${PERSIST_TEST_PSTORE:-1}" == 0 ]] && ARGS="$ARGS pstore=0"
 start() { # extra boot arguments
   QEMU_NET=user QEMU_NIC=igb QEMU_STORE="$IMG" QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" \
     QEMU_APPEND="$ARGS${1:+ $1}" scripts/qemu-run.sh "$WORK/boot.elf" >>"$LOG" 2>&1 &
@@ -211,6 +215,12 @@ rollback() { # name file how failure-pattern; the trial goes to slot B, seq $SEQ
 }
 SEQ=2
 rollback "kernel panics" "$WORK/panic.elf" crash "fault-test: deliberate panic"
+# How the panicking trial ended and the first words of its report.
+prev="$(curl -s -m 5 -u admin:test "$URL/api/log/prev" | python3 -I -c '
+import json, sys
+j = json.load(sys.stdin)
+print(j["state"], j.get("end"), (j.get("fatal") or "")[:16])' 2>/dev/null || true)"
+check "kernel panics: the previous boot's log shows the panic" "ok fatal !!! KERNEL PANIC" "$prev"
 rollback "kernel hangs (watchdog)" "$WORK/hang.elf" crash "fault-test: hanging a task"
 rollback "no confirm within trial_secs" "$WORK/new.elf" timeout ""
 rollback "roll back now" "$WORK/new.elf" revert ""

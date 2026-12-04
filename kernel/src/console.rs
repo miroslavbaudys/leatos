@@ -18,6 +18,8 @@
 //!   buffer: works before the heap); after that in the 64 KiB runtime log,
 //!   and only there unless `log=console`. Both stamp lines with the
 //!   uptime. Fatal reports go into them too, without waiting or allocating.
+//!   Every log line also goes to the persistent log (`pstore`), which the
+//!   next boot shows.
 
 use alloc::collections::VecDeque;
 use alloc::string::String;
@@ -108,14 +110,15 @@ static BOOT: Mutex<BootLog> = Mutex::new(BootLog {
 /// [`boot_done`] ran: log output goes to the runtime log ([`LOG`]).
 static BOOT_OVER: AtomicBool = AtomicBool::new(false);
 
-/// `[    12.345] ` for the line starting now, formatted without the heap.
-struct Stamp {
+/// `[    12.345] ` for the line starting now, formatted without the heap
+/// (also `pstore`'s).
+pub struct Stamp {
     buf: [u8; 32],
     len: usize,
 }
 
 impl Stamp {
-    fn now() -> Self {
+    pub fn now() -> Self {
         let mut s = Stamp { buf: [0; 32], len: 0 };
         let t = crate::timer::uptime();
         let _ = fmt::Write::write_fmt(
@@ -125,7 +128,7 @@ impl Stamp {
         s
     }
 
-    fn bytes(&self) -> &[u8] {
+    pub fn bytes(&self) -> &[u8] {
         &self.buf[..self.len]
     }
 }
@@ -230,6 +233,13 @@ pub fn boot_log() -> BootLogView {
         off: b.off,
         took_ms: BOOT_OVER.load(Ordering::Acquire).then_some(b.took_ms),
     }
+}
+
+/// What the boot log holds so far, and whether it ends inside a line
+/// (`pstore::init` starts the persistent log with it).
+pub fn boot_snapshot() -> (alloc::vec::Vec<u8>, bool) {
+    let b = BOOT.lock();
+    (b.buf[..b.len].to_vec(), b.mid_line)
 }
 
 /// How long boot took (to the CLI ready), once it is over.
@@ -419,6 +429,7 @@ pub fn fatal_dump_log() {
 pub fn _print(args: fmt::Arguments, fatal: bool) {
     if fatal {
         let _ = fmt::Write::write_fmt(&mut Console { fatal, last: 0 }, args);
+        crate::pstore::write_fatal(args);
         // Into the log too (the report must not wait for a lock, and
         // allocates nothing: both logs write into memory they have).
         if let Some(mut guard) = LOG.try_lock() {
@@ -435,10 +446,16 @@ pub fn _print(args: fmt::Arguments, fatal: bool) {
         }
         return;
     }
-    if !BOOT_OVER.load(Ordering::Acquire) {
+    let booting = !BOOT_OVER.load(Ordering::Acquire);
+    let cli = !booting && CLI_CORE[crate::smp::current()].load(Ordering::Relaxed);
+    if !cli {
+        // Every log line also goes to the persistent log.
+        crate::pstore::write(args);
+    }
+    if booting {
         // Boot: into the boot log and on the console.
         let _ = fmt::Write::write_fmt(&mut *BOOT.lock(), args);
-    } else if !CLI_CORE[crate::smp::current()].load(Ordering::Relaxed) {
+    } else if !cli {
         if let Some(log) = LOG.lock().as_mut() {
             let _ = fmt::Write::write_fmt(&mut LogWriter(log), args);
         }
