@@ -343,8 +343,8 @@ the LAN side), the rest later that day; every item below has its verdict.
      slots free: 0 of the owner's 20 requests over 60 s answered.
    - Not a problem: session tokens are 128 random bits, compared in
      constant time; a wrong guess against the stored hash costs one
-     PBKDF2 (about 5 ms under HVF, 20,000 iterations), at most one per
-     second today.
+     PBKDF2 (about 5 ms under HVF, 20,000 iterations; 79 ms on the apu4,
+     `auth_bench=1` 2026-12-04), at most one per second today.
    Fixes:
    - a: `auth::Throttle`: wrong passwords counted per source
      (`auth::source_key`: an IPv4 address, or an IPv6 /64), that source
@@ -353,7 +353,11 @@ the LAN side), the rest later that day; every item below has its verdict.
      recently failed goes). PBKDF2 checks: at most 4 per second in all
      (`HASH_CHECKS_PER_SEC`); a password that already verified costs one
      HMAC and needs none (`Cache::known`); none left: 429, not counted as
-     a failure. The boot-argument password is a plain compare.
+     a failure. The boot-argument password is a plain compare. On the
+     apu4 (79 ms a check) a flood of wrong passwords from many sources
+     costs the services core at most 4 × 79 = 316 ms a second, the burst
+     of 4 one 316 ms stall (DNS and DHCP wait). A stored hash at the cap
+     (`MAX_ITERATIONS`, 5×) would cost 1.6 s a second: more than the core.
    - b: 8 slots per network (`LAN_SOCKETS`), and one is always kept
      listening: when the last is taken, a connection whose request head
      has not arrived goes, from the source holding the most slots there,

@@ -71,7 +71,11 @@ first said INVALID, as it waited for the cache to fill; it now subtracts the cac
 apu4's mSATA, persisted); open questions in §6 (shutdown STANDBY IMMEDIATE among them). M20
 (NVMe storage, then NVMe health into `crates/disk-health`) planned: newer boxes have only NVMe.
 
-**M9 hardening**, open: `ct_bench` and the PBKDF2 cost on the apu4; CAKE autorate (Later).
+**M9 hardening**, open: CAKE autorate (Later). Measured on the apu4 2026-12-04 (in RAM, release,
+core 3 at 1 GHz): `ct_bench=1` with 16384 connections in one shard: fill 12.0 µs a connection,
+a pass with none expired 688 µs, 32 removals (a shard's share) 100 µs, 256 (a pass) 753 µs, the
+other 16095 42 ms; when full, refuse 1.6 µs, early drop 11.4 µs (about 14× HVF). `auth_bench=1`:
+one PBKDF2 check (20000 iterations) 79 ms (docs/security-audit.md §5 item 6).
 
 ### Getting the current kernel onto the apu4
 

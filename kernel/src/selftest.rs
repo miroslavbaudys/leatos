@@ -230,6 +230,30 @@ async fn late_fault() {
     }
 }
 
+/// `auth_bench=1` (M9, docs/security-audit.md §5 item 6): one PBKDF2 check
+/// of a stored password hash at `auth::ITERATIONS`, what a login with a
+/// new or wrong password costs the services core. Five runs, ms each;
+/// nothing is asserted beyond the hash verifying.
+pub fn auth_bench() {
+    let mut pool = auth::Pool::new(b"auth-bench");
+    let hash = auth::hash_password("bench-password", &mut pool, auth::ITERATIONS);
+    let mut us = [0u64; 5];
+    for t in us.iter_mut() {
+        let t0 = timer::Instant::now();
+        assert!(auth::verify("bench-password", &hash));
+        *t = t0.elapsed().as_micros() as u64;
+    }
+    us.sort_unstable();
+    println!(
+        "  auth-bench      : core {} pbkdf2-sha256 {} iterations: min {} us, median {} us, max {} us",
+        crate::smp::current(),
+        auth::ITERATIONS,
+        us[0],
+        us[2],
+        us[4]
+    );
+}
+
 /// `ct_bench=1` (M9): conntrack costs on this CPU with one shard holding
 /// the whole table (the worst case for the once-a-second pass: a torrent
 /// client's forward puts every connection in one shard). Prints µs per
@@ -886,7 +910,13 @@ pub fn spawn(has_net: bool) {
         executor::spawn_on(core, Priority::Service, "wg-bench", wg_bench(rounds));
     }
     if crate::config::ct_bench() {
-        executor::spawn(Priority::Service, "ct-bench", async { conntrack_bench() });
+        // The last core: the bench holds its core for its whole run.
+        let core = crate::smp::online() - 1;
+        executor::spawn_on(core, Priority::Service, "ct-bench", async { conntrack_bench() });
+    }
+    if crate::config::auth_bench() {
+        let core = crate::smp::online() - 1;
+        executor::spawn_on(core, Priority::Service, "auth-bench", async { auth_bench() });
     }
     if let Some(holes) = crate::config::heap_bench() {
         executor::spawn(Priority::Service, "heap-bench", async move { heap_bench(holes) });

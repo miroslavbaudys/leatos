@@ -1577,6 +1577,12 @@ pub fn ct_bench() -> bool {
     arg_u64(bootargs(), "ct_bench") == Some(1)
 }
 
+/// `auth_bench=1`: time one PBKDF2 password check at boot
+/// (`selftest::auth_bench`), what a login with a new password costs.
+pub fn auth_bench() -> bool {
+    arg_u64(bootargs(), "auth_bench") == Some(1)
+}
+
 /// `fwd_bench=N`: time the per-packet forwarding path (forwarder, VLAN
 /// tag, each queue kind) on synthetic flows at boot, N rounds (1–50;
 /// `selftest::forward_bench`), for build-flag, offload and queue A/B tests.
