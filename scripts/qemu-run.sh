@@ -43,8 +43,10 @@
 #   QEMU_PCAP_DIR=dir    with QEMU_NET=user: dump WAN/LAN traffic to pcap files
 #   QEMU_DISK=img        boot a disk image via SeaBIOS + Limine instead of -kernel
 #                        (x86_64; scripts/apu-image.sh); QEMU_APPEND is ignored
-#   QEMU_DISK=store      boot QEMU_STORE itself through the firmware (virtio or ahci, as
-#                        Proxmox boots virtio0 / sata0): a disk the installer wrote
+#   QEMU_DISK=store      boot QEMU_STORE itself through the firmware (virtio, ahci, scsi or
+#                        nvme, as Proxmox boots virtio0 / sata0): a disk the installer
+#                        wrote, or an apu-image.sh image (written in place: a copy);
+#                        with LEATOS_ARCH=aarch64 needs QEMU_FIRMWARE=uefi (AAVMF)
 #   QEMU_CDROM=iso       boot an ISO as a CD via SeaBIOS + Limine (x86_64; the
 #                        installer, scripts/apu-image.sh --iso), as Proxmox attaches it
 #   QEMU_FIRMWARE=uefi   x86_64 with QEMU_DISK / QEMU_CDROM: OVMF instead of SeaBIOS
@@ -121,6 +123,11 @@ elif [[ "${QEMU_DISK:-}" == store ]]; then
   KERNEL=
   ARCH=x86_64
   BOOT=(-boot c) # not empty: bash 3.2 calls an empty array unbound under set -u
+  if [[ "${LEATOS_ARCH:-}" == aarch64 ]]; then
+    [[ "${QEMU_FIRMWARE:-}" == uefi ]] || { echo "QEMU_DISK=store on aarch64 needs QEMU_FIRMWARE=uefi" >&2; exit 2; }
+    ARCH=aarch64
+    BOOT=(-name leatos) # AAVMF boots by bootindex; -boot is x86 only
+  fi
   [[ -n "${QEMU_STORE:-}" && "${QEMU_STORE_BUS:-virtio}" != sd ]] \
     || { echo "QEMU_DISK=store needs QEMU_STORE on virtio, ahci, scsi or nvme" >&2; exit 2; }
 elif [[ -n "${QEMU_DISK:-}" ]]; then

@@ -357,7 +357,12 @@ and cli-test (both arches), persist-test (both arches, and mdts=1: kexec into a 
 the controller enabled), install-test (x86_64: written, verified, and SeaBIOS boots the NVMe
 disk). **The split is real:** QEMU's `pci_nvme_read` trace of persist-test's last boot shows 691
 reads of 16 blocks (8 KiB) with mdts=1, against 86 of 128 blocks (64 KiB) with the default.
-Not run yet: `LEATOS_BOOT=uefi`.
+**Under UEFI (2026-12-04).** OVMF and AAVMF boot an `apu-image.sh --uefi` image from the NVMe
+disk (`Boot0001 "UEFI QEMU NVMe Ctrl leatos-nvme 1"`), `leatos-efi` loads the kernel, and the
+driver takes over the controller the firmware used (disable, enable): health passed, the store
+found on p2. `LEATOS_BOOT=uefi QEMU_STORE_BUS=nvme` smoke passes on both arches (panic and
+watchdog resets reboot from the NVMe disk), and install-test with an NVMe target: the installer
+through `leatos-efi`, the installed disk boots through its own.
 
 **Step 7, NVMe health (2026-12-04, QEMU).** `Nvme::health_raw` reads Identify Controller, the
 SMART / Health log for all namespaces and, if OACS says so, the self-test log; `self_test` sends

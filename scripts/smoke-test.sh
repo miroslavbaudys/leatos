@@ -17,7 +17,10 @@
 #                                               # checks that leatos-efi placed the kernel where
 #                                               # it runs (docs/uefi-and-pie.md); negative
 #                                               # control: SMOKE_UEFI_FIRMWARE=bios (Limine boots
-#                                               # the image) must fail it
+#                                               # the image) must fail it. With
+#                                               # QEMU_STORE_BUS=nvme|ahci|scsi|virtio the
+#                                               # image boots from a disk on that bus (a
+#                                               # copy, QEMU_DISK=store), e.g. NVMe (M20)
 #   SMOKE_VERBOSE=1 ...                   # print full console output
 #
 # Cases:
@@ -93,7 +96,7 @@ IMG="$LOG.img"
 # The QEMU monitor socket (power-button): macOS limits socket paths to 104 bytes.
 MON="$(mktemp -u /tmp/leatos-mon.XXXXXX)"
 QGA="$(mktemp -u /tmp/leatos-qga.XXXXXX)"
-trap 'rm -f "$LOG" "$IMG" "$LOG.arm64" "$LOG.killed" "$LOG.qga" "$LOG.store" "$MON" "$QGA"' EXIT
+trap 'rm -f "$LOG" "$IMG" "$LOG.arm64" "$LOG.killed" "$LOG.qga" "$LOG.store" "$LOG.disk" "$MON" "$QGA"' EXIT
 FAILED=0
 
 boot() { # features [extra kernel arguments] [boots to wait for]
@@ -112,7 +115,12 @@ boot() { # features [extra kernel arguments] [boots to wait for]
   if [[ "$BOOT_MODE" == limine ]]; then
     QEMU_MONITOR="${PRESS_POWER:+$MON}" QEMU_QGA="${TALK_QGA:+$QGA}" QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh >"$LOG" 2>&1 &
   elif [[ "$BOOT_MODE" == uefi ]]; then
-    QEMU_MONITOR="${PRESS_POWER:+$MON}" QEMU_QGA="${TALK_QGA:+$QGA}" LEATOS_ARCH="$ARCH" QEMU_FIRMWARE="${SMOKE_UEFI_FIRMWARE:-uefi}" QEMU_DISK="$IMG" QEMU_NET="${QEMU_NET:-user}" \
+    local disk=(QEMU_DISK="$IMG")
+    if [[ -n "${QEMU_STORE_BUS:-}" ]]; then
+      cp "$IMG" "$LOG.disk"
+      disk=(QEMU_DISK=store QEMU_STORE="$LOG.disk")
+    fi
+    env QEMU_MONITOR="${PRESS_POWER:+$MON}" QEMU_QGA="${TALK_QGA:+$QGA}" LEATOS_ARCH="$ARCH" QEMU_FIRMWARE="${SMOKE_UEFI_FIRMWARE:-uefi}" "${disk[@]}" QEMU_NET="${QEMU_NET:-user}" \
       scripts/qemu-run.sh </dev/null >"$LOG" 2>&1 &
   else
     QEMU_MONITOR="${PRESS_POWER:+$MON}" QEMU_QGA="${TALK_QGA:+$QGA}" QEMU_APPEND="$args" QEMU_NET="${QEMU_NET:-user}" scripts/qemu-run.sh "${BOOT_FILE:-$KERNEL}" >"$LOG" 2>&1 &

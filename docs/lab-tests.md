@@ -59,7 +59,10 @@ Variables that work with any QEMU-based script:
 - `LEATOS_BOOT=uefi scripts/smoke-test.sh` boots the same image built with `--uefi` through OVMF
   and `leatos-efi` (`QEMU_FIRMWARE=uefi`), the kernel at `efi_base=$SMOKE_EFI_BASE` (default
   `random`); the boot case also checks that it runs where `leatos-efi` placed it. Negative control
-  `SMOKE_UEFI_FIRMWARE=bios` (Limine boots the image: the check fails).
+  `SMOKE_UEFI_FIRMWARE=bios` (Limine boots the image: the check fails). With `QEMU_STORE_BUS=nvme`
+  (or `ahci`, `scsi`, `virtio`) the image boots from a copy on that bus (`QEMU_DISK=store`, which
+  takes `LEATOS_ARCH=aarch64` with AAVMF too): the firmware's own NVMe driver hands the
+  controller to the kernel (M20; both arches pass, the resets of panic and wdt included).
 
 ## Lab: `scripts/lab-test.sh`
 
