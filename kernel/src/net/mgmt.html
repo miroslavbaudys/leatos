@@ -533,10 +533,10 @@
     </div>
     <div class="card" id="diskcard" hidden><h3>Disk health</h3>
       <table class="kv" id="disks"></table>
-      <div class="row"><button id="selftest" class="plain" title="SMART short self-test in the background (about 2 minutes); the disk keeps working">Start a short self-test</button></div>
+      <div class="row"><button id="selftest" class="plain" title="Short self-test in the background (SATA SMART or NVMe device self-test, about 2 minutes); the disk keeps working">Start a short self-test</button></div>
       <div id="diskmsg" class="msg"></div>
       <details id="diskattrs"><summary>SMART attributes</summary><table id="dattrs"></table></details>
-      <p class="hint">Read at boot and every 30 minutes. Only SATA disks report health; a virtual disk's values are its hypervisor's.</p>
+      <p class="hint">Read at boot and every 30 minutes. Only SATA and NVMe disks report health; a virtual disk's values are its hypervisor's.</p>
     </div>
     <div class="card"><h3>Backup and restore</h3>
       <div class="row"><a id="export" href="/api/config" download="config.toml">Export config.toml</a>
@@ -884,6 +884,24 @@ function showDisk(list) {
         ["Read", `${dur(d.read_s_ago)} ago`]] : [])]);
   }).join("");
   if ($("diskattrs").open) showAttrs();
+  selftestMsg(list);
+}
+// A self-test started from this page (time of the request): its message
+// says "running" while a reading shows it so, and goes once a reading
+// taken after the start shows it ended (the "Last self-test" row has the
+// result). A fast test may never be seen running, and its result may look
+// like the one before, so the reading's age decides, not a change.
+let selftestAt = 0;
+function selftestMsg(list) {
+  if (!selftestAt) return;
+  const d = list.find((x) => x.store) ?? list[0];
+  const readAt = Date.now() - (d.read_s_ago ?? Infinity) * 1000;
+  if (d.last_self_test?.result === "running") {
+    $("diskmsg").textContent = "Self-test running: the result shows here when it ends.";
+  } else if (readAt > selftestAt + 1000 || Date.now() - selftestAt > 20 * 60 * 1000) {
+    $("diskmsg").textContent = "";
+    selftestAt = 0;
+  }
 }
 async function showAttrs() {
   try {
@@ -900,6 +918,7 @@ $("selftest").onclick = async () => {
   if (!(await ensureLogin())) return;
   try {
     const { r, j } = await api("POST", "/api/disk/selftest/short");
+    selftestAt = j.ok ? Date.now() : 0;
     $("diskmsg").textContent = j.ok ? "Self-test started: the result shows here in a few minutes." : `Refused (${r.status}): ${j.error}`;
   } catch (e) { $("diskmsg").textContent = "Request failed: " + e; }
 };
