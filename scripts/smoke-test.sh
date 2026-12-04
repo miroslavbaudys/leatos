@@ -50,6 +50,10 @@
 #                must flush the disk (FLUSH CACHE EXT) and then put it in standby
 #                (STANDBY IMMEDIATE, E0h) before S5 (docs/disk-health.md §6)
 #                negative control: QEMU_APPEND=disk_shutdown=0 must fail it
+#   power-disk-nvme  the same with the store on an NVMe SSD (QEMU_STORE_BUS=nvme, M20):
+#                after the press QEMU's trace must show a FLUSH (pci_nvme_flush_ns) and
+#                then the shutdown notification (pci_nvme_mmio_shutdown_set) before S5
+#                negative control: QEMU_APPEND=disk_shutdown=0 must fail it
 #   qga          x86_64 only: a normal build with the QEMU guest agent's channel (QEMU_QGA:
 #                an isa-serial on COM2, as Proxmox's agent: 1,type=isa); once booted,
 #                scripts/qga-client.py syncs as Proxmox does, pings, reads the interfaces
@@ -67,7 +71,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button power-disk qga qga-virtio image}"
+CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button power-disk power-disk-nvme qga qga-virtio image}"
 BOOT_MODE="${LEATOS_BOOT:-kernel}"
 case "$BOOT_MODE" in
   kernel) ;;
@@ -251,6 +255,27 @@ for c in $CASES; do
         && has "power           : off (ACPI S5)" && [[ ! -e "$LOG.killed" ]] && ! has "PANIC"; then ok=1; fi
       result "power-disk (power button: store disk flushed, then STANDBY IMMEDIATE)" "$ok"
       echo "        ATA commands after the press: ${after:-none}"
+      tr -d '\r' <"$LOG" | grep -a "store disk      :" | sed 's/.*\(store disk\)/        \1/' || true
+      ;;
+    power-disk-nvme)
+      if [[ "$ARCH" != x86_64 || "$BOOT_MODE" != kernel ]]; then echo "  [SKIP] power-disk-nvme (x86_64, kernel boot only)"; continue; fi
+      cargo build -q --release -p leatstore
+      target/release/leatstore create "$LOG.store" --mib 32 >/dev/null
+      extra_before="${QEMU_EXTRA:-}"
+      export QEMU_STORE="$LOG.store" QEMU_STORE_BUS=nvme \
+        QEMU_EXTRA="$extra_before -trace pci_nvme_flush_ns -trace pci_nvme_mmio_shutdown_set"
+      CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} + 20 )) PRESS_POWER=1 boot ""
+      unset QEMU_STORE QEMU_STORE_BUS
+      export QEMU_EXTRA="$extra_before"
+      # The traced events after the press, in order.
+      after="$(tr -d '\r' <"$LOG" | sed -n '/power button    : pressed/,$p' | grep -aoE 'pci_nvme_(flush_ns|mmio_shutdown_set)' \
+        | sed 's/pci_nvme_//' | tr '\n' ' ' || true)"
+      ok=0
+      re='flush_ns (.* )?mmio_shutdown_set'
+      if has "store disk      : cache flushed, shutdown notification" && [[ "$after" =~ $re ]] \
+        && has "power           : off (ACPI S5)" && [[ ! -e "$LOG.killed" ]] && ! has "PANIC"; then ok=1; fi
+      result "power-disk-nvme (power button: NVMe flushed, then the shutdown notification)" "$ok"
+      echo "        NVMe events after the press: ${after:-none}"
       tr -d '\r' <"$LOG" | grep -a "store disk      :" | sed 's/.*\(store disk\)/        \1/' || true
       ;;
     qga|qga-virtio)

@@ -23,7 +23,7 @@ Keep them current when you change what they describe; keep this file to the map 
   CCP TRNG, virtio-rng, virtio-serial, CPU temperature, the console on the screen);
   `src/config.rs` (boot-time `Config`), `store.rs`,
   `upgrade.rs`, `install.rs`, `cli.rs`, `console.rs`, `fatal.rs`, `watchdog.rs`, `entropy.rs`,
-  `wallclock.rs`, `disk_health.rs` (SMART, docs/disk-health.md).
+  `wallclock.rs`, `disk_health.rs` (SMART, NVMe health, docs/disk-health.md).
 - `kernel/src/net/`: the datapath tasks `dp_down`/`dp_up` (`stack.rs`, `datapath.rs`), the services
   task `svc` (`svc.rs`: WAN, LAN services, mgmt; the router's own UDP / ICMP in `local.rs`, its
   TCP = `crates/proto-tcp` per link), `shared.rs` = the only coupling between them, `mgmt.rs` +
@@ -230,6 +230,6 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | PCI config access, ACPI MCFG | smoke + lab + store-test with `LEATOS_ARCH=x86_64 QEMU_MACHINE=pc` (control `QEMU_APPEND=pci_ports=0`) |
 | guest agent (`net/qga.rs`, `crates/proto-qga`, COM2) | smoke `qga` (`LEATOS_ARCH=x86_64`, also `QEMU_PROXMOX=1`, `QEMU_MACHINE=pc`, `LEATOS_BOOT=uefi`; control `QEMU_APPEND=qga=0`), fuzz `qga` |
 | power button, ACPI, shutdown path | smoke `power-button` (`LEATOS_ARCH=x86_64`, also `LEATOS_BOOT=uefi`, `QEMU_PROXMOX=1`), `LEATOS_ARCH=x86_64 scripts/pppoe-test.sh` |
-| disk health (`disk_health.rs`, AHCI SMART, `crates/ata`, `crates/disk-health`) | `QEMU_STORE_BUS=ahci` store-test (its control `smart_sig=0` runs inside) and cli-test (also x86_64), store-test on virtio (the "no health data" control), fuzz `ata` |
-| disk shutdown (`Disk::shutdown`, AHCI standby, the action path in `svc`) | `LEATOS_ARCH=x86_64 SMOKE_CASES=power-disk` smoke (control `QEMU_APPEND=disk_shutdown=0`), `QEMU_STORE_BUS=ahci` persist-test |
+| disk health (`disk_health.rs`, AHCI SMART, `crates/ata`, `crates/nvme`, `crates/disk-health`) | `QEMU_STORE_BUS=ahci` and `=nvme` store-test (their controls run inside) and cli-test (also x86_64), store-test on virtio (the "no health data" control), fuzz `ata`, `nvme` |
+| disk shutdown (`Disk::shutdown`, AHCI standby, NVMe shutdown notification, the action path in `svc`) | `LEATOS_ARCH=x86_64 SMOKE_CASES="power-disk power-disk-nvme"` smoke (control `QEMU_APPEND=disk_shutdown=0`), `QEMU_STORE_BUS=ahci` persist-test |
 | boot arguments, `LAB_*` variables, their docs | `scripts/doc-check.sh` |

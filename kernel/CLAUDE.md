@@ -119,11 +119,12 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   stored mark vouches for it (`holding`, served by `net::ntp`, `scripts/holdover-test.sh`).
 - `src/disk_health.rs` (docs/disk-health.md): every disk's health read once in `store::open`
   (`read_at_boot`, `mark_store`), the store disk's again every 30 min by `svc` (`due` / `poll`;
-  every minute while a self-test runs, 3 s after one starts); parsed by `crates/ata` into
-  `crates/disk-health`; a snapshot for `/api/status` `disk_health`, `GET /api/disk`,
-  `/api/disk/raw` and the CLI's `disk`. Log lines at boot, then on a verdict change or a counter
-  rise. A read fails on a timeout, a failed IDENTIFY, or SMART on but status and data refused
-  (`smart_sig=0`); after 3 in a row it stops.
+  every minute while a self-test runs, 3 s after one starts; `disk_poll_s=` for the lab); parsed
+  by `crates/ata` or `crates/nvme` (a `Report` per format) into `crates/disk-health`; a
+  snapshot for `/api/status` `disk_health`, `GET /api/disk`, `/api/disk/raw` and the CLI's
+  `disk`. Log lines at boot, then on a verdict change or a counter rise. A read fails on a
+  timeout, a failed IDENTIFY, SMART on but status and data refused (`smart_sig=0`), or no NVMe
+  health log; after 3 in a row it stops.
 - `src/console.rs`: `println!`, `fatal_println!` (also drawn by `drivers::screen`). The CLI's input
   line is redrawn after other output; UART RX interrupt and the PS/2 keyboard (`arch::kbd`) → one
   lock-free ring. Once the CLI is up, log messages go to a 64 KiB RAM log (`log=console` keeps them
@@ -177,7 +178,7 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   Health, read only (`health_raw`, docs/disk-health.md): CHECK POWER MODE, SMART RETURN STATUS
   (from the D2H register FIS) / READ DATA / THRESHOLDS / logs 01h, 06h, READ LOG EXT (directory,
   Device Statistics, Phy Event Counters), `self_test` (D4h, background short / extended only);
-  `Disk::health_raw` is `None` for the other disks. `smart_sig=0` drops the 4Fh/C2h signature
+  `Disk::health_raw` is `None` for the disks other than ATA and NVMe. `smart_sig=0` drops the 4Fh/C2h signature
   (lab control). `standby` (E0h): `Disk::shutdown` = flush, plus STANDBY IMMEDIATE on ATA before
   a power-off, run by `svc` before every reboot / power-off / kexec (docs/disk-health.md §6.1;
   `disk_shutdown=0` skips it).
@@ -187,7 +188,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   lists, FLUSH; polled, yields; DMA only through driver-owned `DmaRegion`s. A command
   abandoned or timed out leaves it `dirty`: the next operation resets the controller (CC.EN = 0)
   and creates the queues again. `shutdown` = CC.SHN normal, `Disk::shutdown` before a power-off.
-  Health (`Disk::health_raw`) comes with M20 step 4.
+  Health, read only (`health_raw`): Identify Controller, SMART / Health log 02h (all
+  namespaces), self-test log 06h if OACS has self-tests; `self_test` = Device Self-test (14h,
+  short / extended; QEMU has none: refused).
 - `ccp.rs`: AMD CCP TRNG, PCI 1022:1537.
 - `virtio_serial.rs`: virtio-serial (multiport console) as the guest agent's channel
   (Proxmox `agent: 1`): the control protocol (`DEVICE_READY`, `PORT_READY`, `PORT_NAME`,

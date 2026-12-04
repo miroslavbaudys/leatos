@@ -105,7 +105,8 @@ expect "status: temperature" "^temp     : - (no sensor)"
 send "leases"; expect "leases answers" "no leases"
 send "disk"
 if [[ "${QEMU_STORE_BUS:-virtio}" == ahci ]]; then expect "disk: the SATA disk's verdict" "^  passed (31 °C, 1 h, 7 attributes)"
-else expect "disk: no health data off SATA" "no health data (only SATA disks report it)"; fi
+elif [[ "${QEMU_STORE_BUS:-virtio}" == nvme ]]; then expect "disk: the NVMe disk's verdict" "^  passed (50 °C, 0 % used, 0 h, 0 unsafe shutdowns, spare 0 % (threshold 0 %))"
+else expect "disk: no health data off SATA and NVMe" "no health data (only SATA and NVMe disks report it)"; fi
 # Line editing: "statsx" + 2 backspaces + "us" = "status".
 send $'statsx\x7f\x7fus'; expect "backspace edits the line" ", up "
 send "bogus"; expect "unknown command" "unknown command: bogus"

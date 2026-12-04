@@ -157,6 +157,7 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | `install_keep=0` | – | with `install=1`: do not carry the target's stored config over |
 | `module_carve=0` | – | lab only: the heap does not leave the boot module (install image) out, so it overwrites it and the image's hash fails (docs/install.md §3.2: the negative control) |
 | `smart_sig=0` | – | lab only: SMART commands go out without their 4Fh/C2h signature, so a disk (QEMU's) aborts them: no health verdict, self-tests refused (the negative control of store-test's disk health check, docs/disk-health.md) |
+| `disk_poll_s=<N>` | 1800 | seconds between health reads of the store disk (docs/disk-health.md); the lab sets a few seconds, so a changed health log shows at once (store-test's NVMe critical-warning check) |
 | `disk_shutdown=0` | – | lab only: no cache flush or STANDBY IMMEDIATE on the store disk before a reboot, power-off or kexec (the negative control of the smoke `power-disk` case, docs/disk-health.md §6.1) |
 | `heap=list` | – | the old first-fit linked-list allocator: the heap bench's control, fallback |
 | `fwd_bench=N` | – | time the per-packet forwarding path at boot on the last core, no NICs: 256 NATed TCP flows through the forwarder, the VLAN tag and each queue kind (sparse and bulk, in context and alone), N rounds (1–50), best / median ns per packet (`selftest::forward_bench`); for build-flag, offload and queue A/B tests |

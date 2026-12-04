@@ -184,10 +184,11 @@ the rest show as ID + raw.
   self-test log has one entry with status 0. Negative controls: the boot argument `smart_sig=0`
   that omits 4Fh/C2h (QEMU aborts: the check fails), and `QEMU_STORE_BUS=virtio` (not
   available, no attributes).
-- **Lab, NVMe** (M20): passed at boot; `qom-set ... smart_critical_warning 4` over QMP (as
-  `cli-test.sh` uses QMP) turns it to failing with a log line; the control without the
-  `qom-set` stays passed. Data units written must rise after a store write (proves the log is
-  live, not a constant).
+- **Lab, NVMe** (M20, done 2026-12-04, §7): passed at boot; `qom-set ... smart_critical_warning
+  4` over QMP turns it to failing with a log line; the control without the `qom-set` stays
+  passed. The log's write commands must rise after a store write (proves the log is live, not a
+  constant; data units would not do: QEMU rounds them up to 1000 sectors, so a small write may
+  not move them).
 - After the AHCI change also, per CLAUDE.md: `QEMU_STORE_BUS=ahci` store-, lease-, cli-
   (also x86_64), persist- and install-test; `cargo kcheck-x86`.
 
@@ -210,7 +211,8 @@ the rest show as ID + raw.
    layouts and QEMU's values (a fixture from QEMU follows with the driver); fuzz `nvme`.
    **The driver done in QEMU 2026-12-04** (§7): `Disk::Nvme`, `QEMU_STORE_BUS=nvme`, installer
    target; health (`Disk::health_raw`) and the QMP check are step 7.
-7. NVMe health: one conversion into `Health`; the QMP check and its control.
+7. NVMe health: one conversion into `Health`; the QMP check and its control. **Done in QEMU
+   2026-12-04** (§7).
 
 ## 6. Open questions
 
@@ -355,4 +357,18 @@ and cli-test (both arches), persist-test (both arches, and mdts=1: kexec into a 
 the controller enabled), install-test (x86_64: written, verified, and SeaBIOS boots the NVMe
 disk). **The split is real:** QEMU's `pci_nvme_read` trace of persist-test's last boot shows 691
 reads of 16 blocks (8 KiB) with mdts=1, against 86 of 128 blocks (64 KiB) with the default.
-Not run yet: the shutdown notification (smoke `power-disk` attaches AHCI), `LEATOS_BOOT=uefi`.
+Not run yet: `LEATOS_BOOT=uefi`.
+
+**Step 7, NVMe health (2026-12-04, QEMU).** `Nvme::health_raw` reads Identify Controller, the
+SMART / Health log for all namespaces and, if OACS says so, the self-test log; `self_test` sends
+Device Self-test. `disk_health.rs` keeps a `Report` per format (`crates/ata` or `crates/nvme`),
+one update path: a read without the health log is a failed read; boot line `disk health :
+00:01.0: passed (50 °C, 0 % used, 0 h, 0 unsafe shutdowns, spare 0 % (threshold 0 %))`;
+`/api/disk` adds `nvme` (controller, the whole log, self-tests), `/api/disk/raw` the pages as hex,
+the web card a "Spare" row, the CLI a line with the critical warning and the write commands.
+`disk_poll_s=` (default 1800) lets the lab poll every 2 s. store-test with `=nvme`: passed, the
+log's write commands 0 → 3 after a config save, still passed after several polls (the control),
+`qom-set smart_critical_warning 4` → failing with "reliability degraded" and a `passed ->
+FAILING` line within seconds; self-test 409 (QEMU's controller has none). Shutdown: smoke
+`power-disk-nvme` shows `flush_ns` then `mmio_shutdown_set` after the power button, and the
+control `disk_shutdown=0` shows neither (fails).

@@ -24,6 +24,11 @@
 //!   Requests are split at the controller's MDTS.
 //! - [`Nvme::shutdown`]: the normal shutdown notification (CC.SHN) before
 //!   a power-off, so the cut is no unsafe shutdown for the disk.
+//! - Health, read only ([`Nvme::health_raw`], docs/disk-health.md §1.2):
+//!   Identify Controller, the SMART / Health log (02h, for all
+//!   namespaces), the self-test log (06h) if the controller has
+//!   self-tests; [`Nvme::self_test`] starts a short or extended one in the
+//!   background (Device Self-test, 14h).
 
 use crate::mm::dma::DmaRegion;
 use crate::mmio::Region;
@@ -128,6 +133,15 @@ impl Queue {
     }
 }
 
+/// [`Nvme::health_raw`]'s result: the pages as the controller sent them.
+pub struct HealthRaw {
+    pub identify: Result<Vec<u8>, Error>,
+    /// `None`: not asked (an earlier part ended the read).
+    pub smart: Option<Result<Vec<u8>, Error>>,
+    /// `None`: not asked (no self-tests, or the read ended before).
+    pub self_test: Option<Result<Vec<u8>, Error>>,
+}
+
 pub struct Nvme {
     regs: Region,
     cap: Cap,
@@ -144,6 +158,8 @@ pub struct Nvme {
     sectors: u64,
     /// Largest transfer, bytes (MDTS, at most the buffer).
     max_bytes: usize,
+    /// OACS bit 4: Device Self-test and its log.
+    has_self_test: bool,
     /// For the log: model, serial, firmware, namespace, size, version.
     pub desc: String,
 }
@@ -183,6 +199,7 @@ pub async fn open(dev: &PciDevice) -> Result<Nvme, Error> {
         nsid: 0,
         sectors: 0,
         max_bytes: BUF,
+        has_self_test: false,
         desc: String::from("NVMe"),
     };
     d.init().await?;
@@ -366,6 +383,7 @@ impl Nvme {
         if !ns.plain_512() {
             return Err(Error::Unsupported("LBA format other than 512 bytes without metadata"));
         }
+        self.has_self_test = c.self_test();
         self.nsid = nsid;
         self.sectors = ns.size;
         let (maj, min, _) = regs::version(c.version);
@@ -451,6 +469,48 @@ impl Nvme {
     pub async fn flush(&mut self) -> Result<(), Error> {
         self.settle().await?;
         self.exec(false, Command::flush(self.nsid), FLUSH_TIMEOUT, "flush").await.map(|_| ())
+    }
+
+    /// What the controller reports about its health, raw: each part read
+    /// on its own, one it refuses kept as its error. A timeout or a fatal
+    /// status ends it (the rest would fail the same way).
+    pub async fn health_raw(&mut self) -> HealthRaw {
+        let mut h = HealthRaw { identify: Err(Error::BadRequest), smart: None, self_test: None };
+        if let Err(e) = self.settle().await {
+            h.identify = Err(e);
+            return h;
+        }
+        let fatal = |r: &Result<Vec<u8>, Error>| {
+            matches!(r, Err(Error::Timeout(_) | Error::Fatal(_) | Error::Absent))
+        };
+        let cmd = Command::identify(command::CNS_CONTROLLER, 0, 0);
+        h.identify = self.admin_in(cmd, IDENTIFY_LEN, "identify controller").await;
+        if fatal(&h.identify) {
+            return h;
+        }
+        let len = ::nvme::log::SMART_LEN;
+        let cmd = Command::get_log_page(command::LOG_SMART, command::NSID_ALL, len as u32, 0, 0);
+        let smart = self.admin_in(cmd, len, "SMART / health log").await;
+        let stop = fatal(&smart);
+        h.smart = Some(smart);
+        if stop || !self.has_self_test {
+            return h;
+        }
+        let len = ::nvme::log::SELF_TEST_LEN;
+        let cmd = Command::get_log_page(command::LOG_SELF_TEST, command::NSID_ALL, len as u32, 0, 0);
+        h.self_test = Some(self.admin_in(cmd, len, "self-test log").await);
+        h
+    }
+
+    /// Start a short or extended self-test in the background (for every
+    /// namespace); its progress and result show in the self-test log.
+    pub async fn self_test(&mut self, extended: bool) -> Result<(), Error> {
+        if !self.has_self_test {
+            return Err(Error::Unsupported("no device self-test (OACS)"));
+        }
+        self.settle().await?;
+        let code = if extended { 2 } else { 1 };
+        self.exec(true, Command::self_test(code), ADMIN_TIMEOUT, "device self-test").await.map(|_| ())
     }
 
     /// The normal shutdown notification (CC.SHN = 01b, §3.6.1): the

@@ -876,6 +876,7 @@ function showDisk(list) {
       ...(d.problem ? [["Problem", `<span class="warn">${esc(d.problem)}</span>`]] : []),
       ...(d.verdict ? [["Temperature", dash(d.temperature_c, (t) => t + " °C") + (d.temperature_warn_c != null ? ` <span class="muted">(limit ${d.temperature_warn_c} °C)</span>` : "")],
         ["Wear", dash(d.percentage_used, (u) => u + " % used" + (d.used_estimated ? " (estimated)" : ""))],
+        ...(d.spare_pct != null ? [["Spare", d.spare_pct + " %" + (d.spare_threshold_pct != null ? ` <span class="muted">(threshold ${d.spare_threshold_pct} %)</span>` : "")]] : []),
         ["Errors", `media ${dash(d.media_errors)}, link ${dash(d.link_errors)}`],
         ["Power", `${dash(d.power_on_hours, (h) => n(h) + " h")}, ${dash(d.power_cycles, n)} cycles, ${dash(d.unsafe_shutdowns, n)} unsafe shutdowns`],
         ["Written", dash(d.bytes_written, bytes) + (d.written_per_day != null ? ` · ${bytes(d.written_per_day)} per day` : "")],

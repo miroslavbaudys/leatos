@@ -37,7 +37,9 @@ Variables that work with any QEMU-based script:
   QEMU exits by itself; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`, `=limine`; control
   `QEMU_APPEND=power_button=0`), power-disk (x86_64: the same press with the store on an AHCI
   disk and QEMU's `ide_bus_exec_cmd` traced: FLUSH CACHE EXT then STANDBY IMMEDIATE after the
-  press, docs/disk-health.md §6.1; control `QEMU_APPEND=disk_shutdown=0`), qga (x86_64: a normal build with `QEMU_QGA`, the guest agent's
+  press, docs/disk-health.md §6.1; control `QEMU_APPEND=disk_shutdown=0`), power-disk-nvme
+  (the same on an NVMe store: `pci_nvme_flush_ns` then `pci_nvme_mmio_shutdown_set` traced after
+  the press; same control), qga (x86_64: a normal build with `QEMU_QGA`, the guest agent's
   isa-serial on COM2; `scripts/qga-client.py` syncs as Proxmox does, pings, reads the interfaces
   (wan0 with its lease), has `guest-exec` refused and sends `guest-shutdown`: clean S5, QEMU exits;
   also `QEMU_PROXMOX=1`, `QEMU_MACHINE=pc`, `LEATOS_BOOT=uefi`; control `QEMU_APPEND=qga=0`),
@@ -460,6 +462,11 @@ direction moved under 1 Mbit/s.
   self-test log as passed; control `smart_sig=0` (QEMU aborts the SMART commands): no verdict,
   "SMART commands refused", self-test 409, the store still works. On the other buses (the control
   for "no health data"): `disk_health` empty, `/api/disk` `available` false, self-test 409.
+  With `=nvme` (`disk_poll_s=2`, a QMP socket, `scripts/lab/qmp-cmd.py`): passed, 50 °C, spare
+  0 % of 0 %, a boot line, `/api/disk` shows the controller and its log; a config save raises the
+  log's write commands (the log is live); control: still passed after several polls with nothing
+  changed; then `qom-set /machine/peripheral/nvme0 smart_critical_warning 4` → failing within
+  seconds, "reliability degraded", a `passed -> FAILING` log line; self-test 409 (QEMU has none).
 - `scripts/lease-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_STORE_BUS=sd`): router + lab client:
   leases listed and resolvable after a power cut (router killed after its periodic save) and after
   `POST /api/reboot`; each one `"restored":true` in `/api/status` (expiry an upper bound) until the

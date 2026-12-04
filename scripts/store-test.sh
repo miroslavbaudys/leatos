@@ -44,7 +44,13 @@
 #   password. Control: smart_sig=0 (SMART commands without 4Fh/C2h, which
 #   QEMU aborts) -> no verdict, "SMART commands refused", self-test 409. On
 #   the other buses (the control for "no health data"): disk_health is
-#   empty, /api/disk says not available.
+#   empty, /api/disk says not available. With QEMU_STORE_BUS=nvme (M20,
+#   disk_poll_s=2 and a QMP socket): passed, 50 °C, spare 0 % of 0 %, a
+#   boot line; a config save raises the log's write commands (the log is
+#   live, not a constant); the control: still passed after several polls
+#   with nothing changed; then QMP qom-set smart_critical_warning 4 (the
+#   reliability bit) -> failing within seconds, "reliability degraded", a
+#   log line; QEMU's NVMe has no self-test -> 409.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -429,6 +435,46 @@ if [[ "${QEMU_STORE_BUS:-virtio}" == ahci ]]; then
   check "  ... self-test refused" 409 "$(code -u "$AUTH" -X POST "$URL/api/disk/selftest/short")"
   check "  ... the store still works" 1 "$(count 'store at LBA')"
   stop
+elif [[ "${QEMU_STORE_BUS:-virtio}" == nvme ]]; then
+  # Short path: macOS limits socket paths to 104 bytes.
+  QMP="/tmp/leatos-store-qmp.$$"
+  rm -f "$QMP"
+  boot health "mgmt=wan mgmt_pass=test disk_poll_s=2" QEMU_NET=user QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" \
+    QEMU_EXTRA="${QEMU_EXTRA:-} -qmp unix:$QMP,server=on,wait=off"
+  up 1 || true
+  check "NVMe store disk: passed, 50 °C, spare 0 % of 0 %" "passed 50 0 0 true" \
+    "$(status disk_health.0.verdict) $(status disk_health.0.temperature_c) $(status disk_health.0.spare_pct) $(status disk_health.0.spare_threshold_pct) $(status disk_health.0.store)"
+  check "  ... a boot line" 1 "$(count 'disk health     : [0-9a-f:.]*: passed (50 °C, 0 % used, 0 h, 0 unsafe shutdowns, spare 0 % (threshold 0 %))')"
+  check "  ... /api/disk: the controller and its log" "QEMU NVMe Ctrl 0" "$(disk disks.0.nvme.model) $(json "$WORK/disk" disks.0.nvme.log.critical_warning)"
+  w0="$(json "$WORK/disk" disks.0.nvme.log.host_writes)"
+  lan_toml 10.50.0.1
+  check "a config save -> 200" 200 "$(save_toml "$WORK/lan.toml")"
+  w1="$w0"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    w1="$(disk disks.0.nvme.log.host_writes)"
+    [[ -n "$w1" && -n "$w0" && "$w1" -gt "$w0" ]] && break
+    sleep 1
+  done
+  if [[ -n "$w0" && -n "$w1" && "$w1" -gt "$w0" ]]; then r=rises; else r="stays at $w0 -> $w1"; fi
+  check "  ... the log's write commands rise (it is live: $w0 -> $w1)" rises "$r"
+  sleep 7 # three polls or more
+  check "control: nothing changed -> still passed after several polls" "passed 0" \
+    "$(status disk_health.0.verdict) $(count 'disk health     : .* -> ')"
+  qmp_out="$(python3 -I scripts/lab/qmp-cmd.py "$QMP" qom-set \
+    '{"path": "/machine/peripheral/nvme0", "property": "smart_critical_warning", "value": 4}' 2>&1 || true)"
+  check "QMP qom-set smart_critical_warning 4" "{}" "$qmp_out"
+  v=""
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    v="$(status disk_health.0.verdict)"
+    [[ "$v" == failing ]] && break
+    sleep 1
+  done
+  check "  ... the disk turns failing" failing "$v"
+  check "  ... finding: reliability degraded" 1 "$(status disk_health.0.findings | grep -c 'reliability degraded' || true)"
+  check "  ... a log line" 1 "$(count 'disk health     : [0-9a-f:.]*: passed -> FAILING')"
+  check "  ... self-test refused (QEMU's NVMe has none)" 409 "$(code -u "$AUTH" -X POST "$URL/api/disk/selftest/short")"
+  stop
+  rm -f "$QMP"
 else
   boot health "mgmt=wan mgmt_pass=test" QEMU_NET=user QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80"
   up 1 || true

@@ -2,16 +2,17 @@
 //! once while `store::open` probes it, the store disk's again every
 //! [`POLL`] by the services task (`svc`, which owns the store, so reads
 //! take turns with store writes on the one command slot). Parsed by
-//! `crates/ata` into `crates/disk-health`'s model; kept in a snapshot for
+//! `crates/ata` or `crates/nvme` into `crates/disk-health`'s model; kept in a snapshot for
 //! `/api/status` `disk_health`, `GET /api/disk`, `GET /api/disk/raw` and
 //! the CLI's `disk`, so none of them touches the disk.
 //!
 //! A log line at boot; later only when the verdict changes or a counter
 //! rises (`disk_health::rises`). After [`MAX_FAILURES`] failed reads in a
 //! row polling stops: a failing command costs a port recovery (maybe a
-//! COMRESET) on the disk that holds the store.
+//! COMRESET) or a controller reset on the disk that holds the store.
 
 use crate::drivers::ahci::{self, HealthRaw, Part, SmartStatus};
+use crate::drivers::nvme as nvme_drv;
 use crate::drivers::{Disk, RawHealth};
 use crate::executor::block_on;
 use alloc::format;
@@ -22,8 +23,30 @@ use core::time::Duration;
 use ::disk_health::{Assessment, Counter, Finding, Health, SelfTestResult, Verdict};
 use proto_http::json_str as js;
 
-/// How often the store disk is read again.
+/// How often the store disk is read again (`disk_poll_s=` for the lab).
 const POLL: Duration = Duration::from_secs(30 * 60);
+
+fn poll_interval() -> Duration {
+    crate::config::arg_of("disk_poll_s")
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&s| s > 0)
+        .map_or(POLL, Duration::from_secs)
+}
+
+/// What a disk's health data parse into, per format.
+enum Report {
+    Ata(ata::Report),
+    Nvme(::nvme::Report),
+}
+
+impl Report {
+    fn health(&self) -> &Health {
+        match self {
+            Report::Ata(r) => &r.health,
+            Report::Nvme(r) => &r.health,
+        }
+    }
+}
 /// While a self-test runs, or right after one was started.
 const POLL_TEST: Duration = Duration::from_secs(60);
 const POLL_SOON: Duration = Duration::from_secs(3);
@@ -37,7 +60,7 @@ struct Entry {
     /// Holds the store: polled after boot.
     store: bool,
     raw: Option<RawHealth>,
-    report: Option<ata::Report>,
+    report: Option<Report>,
     assessment: Option<Assessment>,
     /// Uptime of the last read, and the first (for the write rate).
     read_at: Duration,
@@ -48,7 +71,9 @@ struct Entry {
 }
 
 static DISKS: spin::Mutex<Vec<Entry>> = spin::Mutex::new(Vec::new());
-static NEXT_POLL: spin::Mutex<Duration> = spin::Mutex::new(POLL);
+/// Zero: the first `due` sets it from [`poll_interval`] (a boot argument
+/// cannot be read in a static's initialiser).
+static NEXT_POLL: spin::Mutex<Duration> = spin::Mutex::new(Duration::ZERO);
 
 /// Read `disk`'s health at boot (before the store probe takes it).
 pub fn read_at_boot(name: &str, disk: &mut Disk) {
@@ -81,13 +106,19 @@ pub fn mark_store(name: &str) {
 
 /// The services task: time to read the store disk again?
 pub fn due() -> bool {
-    crate::timer::uptime() >= *NEXT_POLL.lock()
+    let mut next = NEXT_POLL.lock();
+    if next.is_zero() {
+        *next = poll_interval();
+    }
+    let due = crate::timer::uptime() >= *next;
+    drop(next);
+    due
         && DISKS.lock().iter().any(|e| e.store && e.raw.is_some() && e.failures < MAX_FAILURES)
 }
 
 /// Read the store disk again (the services task, when [`due`]).
 pub async fn poll(store: Option<&mut crate::store::Store>) {
-    *NEXT_POLL.lock() = crate::timer::uptime() + POLL;
+    *NEXT_POLL.lock() = crate::timer::uptime() + poll_interval();
     let Some(st) = store else { return };
     let raw = st.health_raw().await;
     let mut disks = DISKS.lock();
@@ -96,7 +127,7 @@ pub async fn poll(store: Option<&mut crate::store::Store>) {
     let testing = e
         .report
         .as_ref()
-        .and_then(|r| r.health.last_self_test)
+        .and_then(|r| r.health().last_self_test)
         .is_some_and(|t| t.result == SelfTestResult::InProgress);
     if testing {
         *NEXT_POLL.lock() = crate::timer::uptime() + POLL_TEST;
@@ -111,7 +142,7 @@ pub fn poll_soon() {
 
 /// Why a read failed as a whole (the disk did not answer); `None` if it
 /// answered, even with some parts refused.
-fn failure(h: &HealthRaw) -> Option<String> {
+fn ata_failure(h: &HealthRaw) -> Option<String> {
     let fatal = |e: &ahci::Error| matches!(e, ahci::Error::Timeout(_) | ahci::Error::NotReady { .. });
     if let Some(Err(e)) = &h.identify {
         return Some(format!("IDENTIFY failed ({e})"));
@@ -130,11 +161,27 @@ fn failure(h: &HealthRaw) -> Option<String> {
     }
 }
 
+/// The same for NVMe: without the health log there is no reading.
+fn nvme_failure(h: &nvme_drv::HealthRaw) -> Option<String> {
+    if let Err(e) = &h.identify {
+        return Some(format!("identify failed ({e})"));
+    }
+    match &h.smart {
+        None => Some(String::from("health log not read")),
+        Some(Err(e)) => Some(format!("health log refused ({e})")),
+        Some(Ok(_)) => None,
+    }
+}
+
 /// Parse `raw` into `e`, log what changed.
 fn update(e: &mut Entry, raw: Option<RawHealth>, boot: bool) {
     let now = crate::timer::uptime();
-    let Some(RawHealth::Ata(h)) = &raw else { return };
-    if let Some(why) = failure(h) {
+    let Some(r) = &raw else { return };
+    let (failed, standby) = match r {
+        RawHealth::Ata(h) => (ata_failure(h), matches!(h.power_mode, Some(Ok(0)))),
+        RawHealth::Nvme(h) => (nvme_failure(h), false),
+    };
+    if let Some(why) = failed {
         e.failures += 1;
         e.problem = Some(if e.failures >= MAX_FAILURES {
             format!("not read again: {} failed reads in a row, the last: {why}", e.failures)
@@ -149,17 +196,19 @@ fn update(e: &mut Entry, raw: Option<RawHealth>, boot: bool) {
     }
     e.failures = 0;
     e.problem = None;
-    let standby = matches!(h.power_mode, Some(Ok(0)));
     if standby && !boot {
         // Not woken: keep the last reading.
         return;
     }
-    let report = ata_report(h);
-    let assessment = ::disk_health::assess(&report.health);
+    let report = match r {
+        RawHealth::Ata(h) => Report::Ata(ata_report(h)),
+        RawHealth::Nvme(h) => Report::Nvme(nvme_report(h)),
+    };
+    let assessment = ::disk_health::assess(report.health());
     if boot || e.report.is_none() {
         crate::println!("  disk health     : {}: {}", e.name, summary_line(&report, &assessment, standby));
     } else {
-        let old = e.report.as_ref().map(|r| &r.health);
+        let old = e.report.as_ref().map(Report::health);
         let was = e.assessment.as_ref().map(|a| a.verdict);
         if was != Some(assessment.verdict) {
             crate::println!(
@@ -171,7 +220,7 @@ fn update(e: &mut Entry, raw: Option<RawHealth>, boot: bool) {
             );
         }
         if let Some(old) = old {
-            for r in ::disk_health::rises(old, &report.health) {
+            for r in ::disk_health::rises(old, report.health()) {
                 crate::println!(
                     "  disk health     : {}: {} {} -> {}",
                     e.name,
@@ -183,12 +232,23 @@ fn update(e: &mut Entry, raw: Option<RawHealth>, boot: bool) {
         }
     }
     if e.first.is_none() {
-        e.first = Some((now, report.health.clone()));
+        e.first = Some((now, report.health().clone()));
     }
     e.read_at = now;
     e.raw = raw;
     e.report = Some(report);
     e.assessment = Some(assessment);
+}
+
+fn nvme_report(h: &nvme_drv::HealthRaw) -> ::nvme::Report {
+    fn ok(r: &Option<Result<Vec<u8>, nvme_drv::Error>>) -> Option<&[u8]> {
+        r.as_ref().and_then(|r| r.as_ref().ok()).map(Vec::as_slice)
+    }
+    ::nvme::report(&::nvme::Raw {
+        identify: h.identify.as_ref().ok().map(Vec::as_slice),
+        smart: ok(&h.smart),
+        self_test: ok(&h.self_test),
+    })
 }
 
 fn ata_report(h: &HealthRaw) -> ata::Report {
@@ -266,14 +326,17 @@ fn findings_text(f: &[Finding]) -> String {
 }
 
 /// The boot line: verdict, then the main values.
-fn summary_line(r: &ata::Report, a: &Assessment, standby: bool) -> String {
+fn summary_line(r: &Report, a: &Assessment, standby: bool) -> String {
     if standby {
         return String::from("in standby: SMART not read (it would spin up)");
     }
-    let h = &r.health;
+    let h = r.health();
     let mut s = String::new();
-    match r.smart.as_ref() {
-        None if r.identity.as_ref().is_some_and(|i| !i.smart_supported || !i.smart_enabled) => {
+    match r {
+        Report::Ata(r)
+            if r.smart.is_none()
+                && r.identity.as_ref().is_some_and(|i| !i.smart_supported || !i.smart_enabled) =>
+        {
             s.push_str("SMART not supported or off")
         }
         _ => s.push_str(verdict_text(a.verdict)),
@@ -292,8 +355,17 @@ fn summary_line(r: &ata::Report, a: &Assessment, standby: bool) -> String {
     if let Some(n) = h.unsafe_shutdowns {
         v.push(format!("{n} unsafe shutdowns"));
     }
-    if let Some(n) = r.smart.as_ref().map(|s| s.attributes.len()) {
-        v.push(format!("{n} attributes"));
+    match r {
+        Report::Ata(r) => {
+            if let Some(n) = r.smart.as_ref().map(|s| s.attributes.len()) {
+                v.push(format!("{n} attributes"));
+            }
+        }
+        Report::Nvme(_) => {
+            if let (Some(sp), Some(t)) = (h.spare_pct, h.spare_threshold_pct) {
+                v.push(format!("spare {sp} % (threshold {t} %)"));
+            }
+        }
     }
     let _ = write!(s, " ({})", v.join(", "));
     if !a.findings.is_empty() {
@@ -315,7 +387,7 @@ fn summary_json(e: &Entry, out: &mut String) {
         out.push_str(",\"verdict\":null");
         return;
     };
-    let h = &r.health;
+    let h = r.health();
     let findings: Vec<String> = a.findings.iter().map(|f| js(&finding_text(f))).collect();
     let rate = e.first.as_ref().and_then(|(t0, first)| {
         let secs = e.read_at.checked_sub(*t0)?;
@@ -333,7 +405,7 @@ fn summary_json(e: &Entry, out: &mut String) {
     let _ = write!(
         out,
         ",\"verdict\":\"{}\",\"findings\":[{}],\"read_s_ago\":{},\"temperature_c\":{},\"temperature_max_c\":{},\
-         \"temperature_warn_c\":{},\"percentage_used\":{},\"used_estimated\":{},\"spare_pct\":{},\
+         \"temperature_warn_c\":{},\"percentage_used\":{},\"used_estimated\":{},\"spare_pct\":{},\"spare_threshold_pct\":{},\
          \"media_errors\":{},\"link_errors\":{},\"unsafe_shutdowns\":{},\"power_cycles\":{},\
          \"power_on_hours\":{},\"bytes_written\":{},\"bytes_read\":{},\"written_per_day\":{},\"last_self_test\":{}",
         verdict_text(a.verdict).to_ascii_lowercase(),
@@ -345,6 +417,7 @@ fn summary_json(e: &Entry, out: &mut String) {
         opt(h.percentage_used),
         h.used_estimated,
         opt(h.spare_pct),
+        opt(h.spare_threshold_pct),
         opt(h.media_errors),
         opt(h.link_errors),
         opt(h.unsafe_shutdowns),
@@ -384,9 +457,16 @@ pub fn disk_json() -> String {
         out.push('{');
         summary_json(e, &mut out);
         let _ = write!(out, ",\"available\":{}", e.raw.is_some());
-        if let Some(r) = &e.report {
-            out.push_str(",\"ata\":");
-            ata_json(r, &mut out);
+        match &e.report {
+            Some(Report::Ata(r)) => {
+                out.push_str(",\"ata\":");
+                ata_json(r, &mut out);
+            }
+            Some(Report::Nvme(r)) => {
+                out.push_str(",\"nvme\":");
+                nvme_json(r, &mut out);
+            }
+            None => {}
         }
         out.push('}');
     }
@@ -464,6 +544,60 @@ fn ata_json(r: &ata::Report, out: &mut String) {
     );
 }
 
+fn nvme_json(r: &::nvme::Report, out: &mut String) {
+    out.push('{');
+    if let Some(c) = &r.controller {
+        let (maj, min, ter) = ::nvme::regs::version(c.version);
+        let _ = write!(
+            out,
+            "\"model\":{},\"serial\":{},\"firmware\":{},\"version\":\"{maj}.{min}.{ter}\",\"self_test\":{},",
+            js(&c.model),
+            js(&c.serial),
+            js(&c.firmware),
+            c.self_test()
+        );
+    }
+    match &r.smart {
+        None => out.push_str("\"log\":null"),
+        Some(s) => {
+            let sensors: Vec<String> = s.sensors_k.iter().filter(|&&k| k != 0).map(|k| format!("{k}")).collect();
+            let _ = write!(
+                out,
+                "\"log\":{{\"critical_warning\":{},\"temperature_k\":{},\"spare_pct\":{},\"spare_threshold_pct\":{},\
+                 \"percentage_used\":{},\"data_units_read\":{},\"data_units_written\":{},\"host_reads\":{},\
+                 \"host_writes\":{},\"busy_minutes\":{},\"power_cycles\":{},\"power_on_hours\":{},\
+                 \"unsafe_shutdowns\":{},\"media_errors\":{},\"error_log_entries\":{},\"warn_temp_minutes\":{},\
+                 \"crit_temp_minutes\":{},\"sensors_k\":[{}]}}",
+                s.critical_warning,
+                s.temperature_k,
+                s.spare_pct,
+                s.spare_threshold_pct,
+                s.percentage_used,
+                s.data_units_read,
+                s.data_units_written,
+                s.host_reads,
+                s.host_writes,
+                s.busy_time,
+                s.power_cycles,
+                s.power_on_hours,
+                s.unsafe_shutdowns,
+                s.media_errors,
+                s.error_log_entries,
+                s.warn_temp_minutes,
+                s.crit_temp_minutes,
+                sensors.join(",")
+            );
+        }
+    }
+    let tests: Vec<String> = r
+        .self_tests
+        .iter()
+        .flat_map(|l| &l.entries)
+        .map(|t| format!("{{\"test\":{},\"result\":{},\"at_hours\":{}}}", t.code, t.result, t.power_on_hours))
+        .collect();
+    let _ = write!(out, ",\"self_tests\":[{}]}}", tests.join(","));
+}
+
 /// The CLI's `disk`.
 pub fn cli_text() -> String {
     let disks = DISKS.lock();
@@ -471,7 +605,7 @@ pub fn cli_text() -> String {
     for e in disks.iter() {
         let _ = writeln!(out, "{} {}{}", e.name, e.desc, if e.store { " (store)" } else { "" });
         if e.raw.is_none() {
-            out.push_str("  no health data (only SATA disks report it)\n");
+            out.push_str("  no health data (only SATA and NVMe disks report it)\n");
             continue;
         }
         if let Some(p) = &e.problem {
@@ -479,14 +613,25 @@ pub fn cli_text() -> String {
         }
         let (Some(r), Some(a)) = (&e.report, &e.assessment) else { continue };
         let _ = writeln!(out, "  {}", summary_line(r, a, false));
-        let h = &r.health;
+        let h = r.health();
         if let (Some(w), Some(rd)) = (h.bytes_written, h.bytes_read) {
             let _ = writeln!(out, "  written {} MiB, read {} MiB", w >> 20, rd >> 20);
         }
         if let Some(t) = h.last_self_test {
             let _ = writeln!(out, "  last self-test: {:?}", t.result);
         }
-        if let Some(s) = &r.smart {
+        if let Report::Nvme(n) = r
+            && let Some(s) = &n.smart
+        {
+            let _ = writeln!(
+                out,
+                "  critical warning {:#04x}, {} media errors, {} error log entries, {} write commands",
+                s.critical_warning, s.media_errors, s.error_log_entries, s.host_writes
+            );
+        }
+        if let Report::Ata(r) = r
+            && let Some(s) = &r.smart
+        {
             out.push_str("  id  value worst thresh raw\n");
             for a in &s.attributes {
                 let _ = writeln!(
@@ -516,7 +661,7 @@ fn hex(b: &[u8]) -> String {
     s
 }
 
-fn part_json<T>(r: &Result<T, ahci::Error>, ok: impl Fn(&T) -> String) -> String {
+fn part_json<T, E: core::fmt::Display>(r: &Result<T, E>, ok: impl Fn(&T) -> String) -> String {
     match r {
         Ok(v) => ok(v),
         Err(e) => format!("{{\"error\":{}}}", js(&format!("{e}"))),
@@ -560,6 +705,15 @@ pub fn raw_json() -> String {
                 }
                 for (p, r) in &h.parts {
                     field(&format!("{p}"), part_json(r, |b| js(&hex(b))));
+                }
+                out.push('}');
+            }
+            Some(RawHealth::Nvme(h)) => {
+                let _ = write!(out, "{{\"format\":\"nvme\",\"identify\":{}", part_json(&h.identify, |b| js(&hex(b))));
+                for (k, p) in [("smart", &h.smart), ("self_test", &h.self_test)] {
+                    if let Some(r) = p {
+                        let _ = write!(out, ",{}:{}", js(k), part_json(r, |b| js(&hex(b))));
+                    }
                 }
                 out.push('}');
             }

@@ -34,8 +34,8 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M16 | Installer ISO / USB, AHCI | ✅ 2026-12-03 (apu4 on mSATA) | install.md |
 | M17 | Ports from what is detected (cap 4) | ✅ 2026-11-28 (QEMU) | dynamic-ports.md |
 | M18 | UEFI boot, position-independent kernel | ⏳ steps 1–6 in QEMU | uefi-and-pie.md |
-| M19 | Disk health: SMART (ATA) now, NVMe health with M20 | ✅ ATA 2026-12-03 (QEMU + apu4); NVMe with M20 | disk-health.md |
-| M20 | NVMe storage: driver, store, installer target | ⏳ crate + driver in QEMU 2026-12-04 | disk-health.md |
+| M19 | Disk health: SMART (ATA) now, NVMe health with M20 | ✅ ATA 2026-12-03 (QEMU + apu4); NVMe in QEMU 2026-12-04 | disk-health.md |
+| M20 | NVMe storage: driver, store, installer target | ⏳ driver + health in QEMU 2026-12-04 | disk-health.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 
 ¹ Closed with its core done (2026-11-09), the ingress stage (2026-11-19), the ACK filter and a

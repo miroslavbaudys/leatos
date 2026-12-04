@@ -424,24 +424,25 @@ impl Disk {
     }
 
     /// What the disk reports about its health, raw (docs/disk-health.md):
-    /// ATA disks only; virtio-blk, virtio-scsi and SD cards have no
-    /// standard health data (`None`); NVMe's comes with M20 step 4.
+    /// ATA and NVMe disks; virtio-blk, virtio-scsi and SD cards have no
+    /// standard health data (`None`); NVMe: its health log.
     pub async fn health_raw(&mut self) -> Option<RawHealth> {
         match self {
             Self::Ahci(d) => Some(RawHealth::Ata(Box::new(d.health_raw().await))),
-            Self::Virtio(_) | Self::Scsi(_) | Self::Sd(_) | Self::Nvme(_) => None,
+            Self::Nvme(d) => Some(RawHealth::Nvme(Box::new(d.health_raw().await))),
+            Self::Virtio(_) | Self::Scsi(_) | Self::Sd(_) => None,
         }
     }
 }
 
 impl Disk {
-    /// Start a background self-test (ATA only; docs/disk-health.md §2.4).
+    /// Start a background self-test (ATA, and NVMe controllers that have
+    /// them; docs/disk-health.md §2.4).
     pub async fn self_test(&mut self, extended: bool) -> Result<(), String> {
         match self {
             Self::Ahci(d) => d.self_test(extended).await.map_err(|e| format!("{e}")),
-            Self::Virtio(_) | Self::Scsi(_) | Self::Sd(_) | Self::Nvme(_) => {
-                Err(String::from("this disk has no self-test"))
-            }
+            Self::Nvme(d) => d.self_test(extended).await.map_err(|e| format!("{e}")),
+            Self::Virtio(_) | Self::Scsi(_) | Self::Sd(_) => Err(String::from("this disk has no self-test")),
         }
     }
 
@@ -466,7 +467,8 @@ impl Disk {
     }
 }
 
-/// [`Disk::health_raw`]'s result, per format (NVMe later, M20).
+/// [`Disk::health_raw`]'s result, per format.
 pub enum RawHealth {
     Ata(alloc::boxed::Box<ahci::HealthRaw>),
+    Nvme(alloc::boxed::Box<nvme::HealthRaw>),
 }
