@@ -112,8 +112,16 @@ static V12: &[&SupportedProtocolVersion] = &[&rustls::version::TLS12];
 
 const ANY: ServerOpts = ServerOpts { versions: &[&rustls::version::TLS13, &rustls::version::TLS12], suites: None, kx: None };
 
+/// The test servers' provider. rustls 0.23.48 deprecates ring's for lacking post-quantum key
+/// exchange; the client under test has its own provider, and these servers only need classic
+/// groups to talk to it.
+#[allow(deprecated)]
+fn ring_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 fn server_config(l: &Leaf, o: &ServerOpts) -> Arc<ServerConfig> {
-    let mut p: CryptoProvider = rustls::crypto::ring::default_provider();
+    let mut p: CryptoProvider = ring_provider();
     if let Some(s) = &o.suites {
         p.cipher_suites = s.clone();
     }
@@ -698,7 +706,7 @@ fn a_handshake_signed_with_another_key_fails() {
         let key = rustls::crypto::ring::sign::any_supported_type(&impostor).unwrap();
         let certified = Arc::new(rustls::sign::CertifiedKey::new(genuine.chain.clone(), key));
         for versions in [V13, V12] {
-            let server = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            let server = ServerConfig::builder_with_provider(Arc::new(ring_provider()))
                 .with_protocol_versions(versions)
                 .unwrap()
                 .with_no_client_auth()
