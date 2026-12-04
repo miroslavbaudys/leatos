@@ -115,10 +115,13 @@ pub fn present() -> bool {
     true
 }
 
-/// Set the RTC (UTC), in the register format it already uses. The new
-/// time's first second ends 500 ms after this returns (divider released
-/// last), so write `d` = the current second at a half second.
-pub fn write(d: &DateTime) {
+/// Set the RTC (UTC), in the register format it already uses. With
+/// `divider_reset` the new time's first second ends 500 ms after this
+/// returns (divider released last; MC146818, QEMU), so write `d` = the
+/// current second at a half second; some clocks (the apu4's FCH) keep
+/// their sub-second phase anyway. Without it (lab), only SET brackets the
+/// write and the phase stays (QEMU).
+pub fn write(d: &DateTime, divider_reset: bool) {
     if !d.is_valid() || !(2000..2100).contains(&d.year) {
         return;
     }
@@ -135,7 +138,9 @@ pub fn write(d: &DateTime) {
         enc(h12) | if d.hour >= 12 { 0x80 } else { 0 }
     };
     let a = reg(STATUS_A) & !(UIP | DIVIDER);
-    set_reg(STATUS_A, a | DIV_RESET);
+    if divider_reset {
+        set_reg(STATUS_A, a | DIV_RESET);
+    }
     set_reg(STATUS_B, b | SET);
     set_reg(SEC, enc(d.sec));
     set_reg(MIN, enc(d.min));
@@ -144,5 +149,7 @@ pub fn write(d: &DateTime) {
     set_reg(MONTH, enc(d.month));
     set_reg(YEAR, enc((d.year - 2000) as u8));
     set_reg(STATUS_B, b & !SET);
-    set_reg(STATUS_A, a | DIV_RUN);
+    if divider_reset {
+        set_reg(STATUS_A, a | DIV_RUN);
+    }
 }

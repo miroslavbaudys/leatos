@@ -118,13 +118,39 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   time and releases it last, and the first update follows 500 ms later
   (MC146818; QEMU models it), so the RTC's seconds start on true seconds.
   Log: `rtc : was N ms off after H h (±P ppm), set to … (divider released
-  at N ms past the half second)` (the drift since the last write, against
-  SNTP), then the check one second later: `rtc : set, N ms from the wall
-  clock`. The wall clock itself still steps at each sync, so that is the
-  limit of the RTC's accuracy. In QEMU (TCG) the check shows a few ms: the
-  guest's TSC rate (calibrated against the emulated PIT) and the RTC (the
-  host's clock) disagree; the apu4 gives the real figure. Lab: `LEATOS_ARCH=x86_64 LAB_DOT=1
-  QEMU_EXTRA="-rtc base=2040-01-01" LAB_EXPECT_DATES=expired`.
+  N µs from plan)` (the drift since the last write, against SNTP), then
+  the check one second later: `rtc : set, N ms from the wall clock`. The
+  wall clock itself still steps at each sync, so that is the limit of the
+  RTC's accuracy. In QEMU (TCG) the check shows a few ms: the guest's TSC
+  rate (calibrated against the emulated PIT) and the RTC (the host's
+  clock) disagree.
+- **A clock whose phase cannot be set:** the apu4's FCH ignores the divider
+  reset for the sub-second count (2026-12-04): a write sets the seconds
+  value, and they still tick where they did (−232 ms after writes planned
+  for a first update 500, 732 and 963 ms after the release; the last one
+  only moved it a whole second). Its phase drifts with the crystal (about
+  +17 ppm there), so it is right to 100 ms only now and then; before this,
+  it was rewritten every 9 s without end and its mark went stale. Now a
+  check after a write that finds the RTC out of tolerance but its phase
+  within 20 ms of where it was before the write concludes it
+  (`rtc : a write does not move its phase (still N ms into the second):
+  kept to the nearest second from now on`): from then on, for this boot,
+  it is right within 550 ms (half a second plus a margin, so a phase
+  drifting past ±500 ms is not rewritten back and forth), writes are
+  planned half a second before its own tick (so the written second is the
+  nearest one), and the mark is stored. After 3 writes in a row still out
+  of tolerance, the RTC is left until the next hourly measurement.
+- Lab (`LEATOS_ARCH=x86_64 LAB_DOT=1 QEMU_EXTRA="-rtc base=2040-01-01"
+  LAB_EXPECT_DATES=expired`): SNTP sets the RTC and the check after the
+  last write finds it within 100 ms. With
+  `LAB_ROUTER_ARGS=rtc_lab_phase=300` the first write puts the RTC's tick
+  300 ms into the second and later writes leave out the divider reset, so
+  QEMU keeps that phase (QEMU's SET path keeps it, as the apu4's RTC
+  does): the conclusion must appear and the last check be within 550 ms.
+  A first check within 100 ms is INVALID (left to chance, QEMU's phase
+  stayed within ±125 ms of the lab's clock in 6 of 6 runs, hence the
+  argument). Control: also `rtc_fixed_phase=0`: 3 writes, the RTC left
+  300 ms off, the check fails.
 - Lab: the ISP VM runs `busybox ntpd -l`, a stratum 1 server from the
   host's clock, and `dnsd` serves `ntp.isp.example`. `scripts/lab-test.sh`
   passes `ntp=ntp.isp.example` and checks the router's time against the

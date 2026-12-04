@@ -1577,6 +1577,20 @@ pub fn ct_bench() -> bool {
     arg_u64(bootargs(), "ct_bench") == Some(1)
 }
 
+/// `rtc_lab_phase=N` (lab, 1–999): the first RTC write puts its tick N ms
+/// into the second, later ones leave out the divider reset, so QEMU keeps
+/// that phase as the apu4's FCH keeps its own (`wallclock::RtcSync`).
+pub fn rtc_lab_phase_ms() -> Option<u64> {
+    arg_u64(bootargs(), "rtc_lab_phase").filter(|ms| (1..1000).contains(ms))
+}
+
+/// `rtc_fixed_phase=0` (lab): never conclude that a write cannot move the
+/// RTC's phase (the negative control: such a clock is rewritten until the
+/// cap of missed writes).
+pub fn rtc_fixed_phase() -> bool {
+    arg_u64(bootargs(), "rtc_fixed_phase") != Some(0)
+}
+
 /// `auth_bench=1`: time one PBKDF2 password check at boot
 /// (`selftest::auth_bench`), what a login with a new password costs.
 pub fn auth_bench() -> bool {

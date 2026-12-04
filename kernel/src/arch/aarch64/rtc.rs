@@ -11,4 +11,4 @@ pub fn read() -> Option<DateTime> {
     None
 }
 
-pub fn write(_: &DateTime) {}
+pub fn write(_: &DateTime, _divider_reset: bool) {}

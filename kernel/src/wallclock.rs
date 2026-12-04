@@ -18,6 +18,8 @@
 //! and when it is more than [`RTC_TOLERANCE_NS`] off the wall clock it
 //! writes it at a wall-clock half second (`arch::rtc::write` releases the
 //! divider; the next second follows 500 ms later), then measures again.
+//! A clock that keeps its sub-second phase through that (the apu4's FCH)
+//! is found by that check and from then on kept to the nearest second.
 //!
 //! Holding the time from the RTC: each measurement that finds the RTC
 //! within tolerance of the SNTP-synced clock is a *mark* (Unix seconds,
@@ -141,6 +143,19 @@ const MAX_WRITE_TRIES: u32 = 30;
 /// How early a write is planned, and how long after it the check starts.
 const WRITE_LEAD_NS: i64 = 50_000_000;
 const VERIFY_AFTER_NS: i64 = SEC;
+/// From the divider's release to the RTC's first update (MC146818, QEMU).
+const RELEASE_DELAY_NS: i64 = SEC / 2;
+/// A write that leaves the RTC's sub-second phase within this of where it
+/// was shows a clock whose divider reset does not restart its seconds
+/// (the apu4's FCH, 2026-12-04): only the seconds value can be set.
+const PHASE_SAME_NS: i64 = 20_000_000;
+/// Error tolerated on such a clock: half a second (the seconds value is
+/// the nearest one), plus a margin so a drifting phase near ±500 ms is
+/// not rewritten back and forth.
+const FIXED_PHASE_TOLERANCE_NS: i64 = SEC / 2 + 50_000_000;
+/// Writes in a row that the check still finds out of tolerance before
+/// the RTC is left as it is until the next hourly measurement.
+const MAX_MISSES: u32 = 3;
 /// The RTC is measured again this often while the wall clock is known.
 const MEASURE_EVERY_NS: i64 = 3600 * SEC;
 /// The RTC is taken as the time at most this long after its last check.
@@ -177,6 +192,18 @@ pub struct RtcSync {
     hold: Option<proto_sntp::discipline::Discipline>,
     /// Told the log why the RTC is not taken as the time.
     refused: bool,
+    /// The wall-clock phase (ns into the second) at which a clock whose
+    /// phase cannot be set ticks; `None`: writes align it to the second.
+    phase: Option<i64>,
+    /// The error measured before our last write (for the phase check).
+    before: Option<i64>,
+    /// Lab (`rtc_lab_phase=N`): the first write puts the tick N ms into
+    /// the second; every later one leaves the divider alone (`lab_fixed`),
+    /// so QEMU keeps that phase as the apu4's RTC keeps its own.
+    lab_phase: Option<i64>,
+    lab_fixed: bool,
+    /// Writes in a row whose check found the RTC out of tolerance.
+    misses: u32,
 }
 
 impl Default for RtcSync {
@@ -198,6 +225,11 @@ impl RtcSync {
             stratum: 0,
             hold: None,
             refused: false,
+            phase: None,
+            before: None,
+            lab_phase: crate::config::rtc_lab_phase_ms().map(|ms| ms as i64 * 1_000_000),
+            lab_fixed: false,
+            misses: 0,
         }
     }
 
@@ -249,7 +281,7 @@ impl RtcSync {
             self.err = None;
             self.verify = false;
             self.state = match offset().filter(|_| self.sntp) {
-                Some(off) => RtcState::Write { at: next_half(off), tries: 0 },
+                Some(off) => RtcState::Write { at: next_release(off, self.tick_at()), tries: 0 },
                 None => RtcState::Idle { next: None },
             };
             return;
@@ -292,10 +324,41 @@ impl RtcSync {
             self.verify = false;
             self.since = Some((now, err));
             println!("  rtc             : set, {} from the wall clock", fmt_ns(err));
+            let moved = self.before.map(|b| wrap(err - b));
+            if self.phase.is_none()
+                && err.abs() > RTC_TOLERANCE_NS
+                && moved.is_some_and(|m| m.abs() < PHASE_SAME_NS)
+                && crate::config::rtc_fixed_phase()
+            {
+                // The write changed the seconds, not when they tick.
+                println!(
+                    "  rtc             : a write does not move its phase (still {} into the second): kept to the nearest second from now on",
+                    fmt_ns(wrap(err))
+                );
+                self.phase = Some((-err).rem_euclid(SEC));
+            }
+            self.misses = if err.abs() > self.tolerance() { self.misses + 1 } else { 0 };
+            if self.misses >= MAX_MISSES {
+                // Never rewrite it in a loop (it did every 9 s on the apu4
+                // when the delay was taken as 500 ms).
+                println!(
+                    "  rtc             : still {} off after {} writes: left as it is until the next hourly check",
+                    fmt_ns(err),
+                    self.misses
+                );
+                self.misses = 0;
+                self.err = Some(err);
+                self.state = RtcState::Idle { next: Some(now + MEASURE_EVERY_NS) };
+                return;
+            }
         }
         self.err = Some(err);
-        self.state = if err.abs() > RTC_TOLERANCE_NS {
-            RtcState::Write { at: next_half(off), tries: 0 }
+        if self.phase.is_some() {
+            // It drifts: follow it.
+            self.phase = Some((-err).rem_euclid(SEC));
+        }
+        self.state = if err.abs() > self.tolerance() {
+            RtcState::Write { at: next_release(off, self.tick_at()), tries: 0 }
         } else {
             // Right: a mark for the next boot.
             *MARK.lock() = Some(((off + now).div_euclid(SEC), self.stratum));
@@ -343,23 +406,39 @@ impl RtcSync {
         self.state = RtcState::Idle { next: Some(now + HOLD_MEASURE_EVERY_NS) };
     }
 
+    /// Where in the wall-clock second the RTC's first update after a
+    /// write should fall: 0, or the clock's own phase when it is fixed.
+    fn tick_at(&self) -> i64 {
+        self.phase.or(self.lab_phase).unwrap_or(0)
+    }
+
+    fn tolerance(&self) -> i64 {
+        if self.phase.is_some() { FIXED_PHASE_TOLERANCE_NS } else { RTC_TOLERANCE_NS }
+    }
+
     fn write(&mut self, tries: u32) {
         let Some(off) = offset() else {
             self.state = RtcState::Idle { next: None };
             return;
         };
         let wall = off + uptime_ns();
-        let late = wall.rem_euclid(SEC) - SEC / 2;
+        // The first update after the release must fall on a whole second,
+        // or (phase fixed) on the clock's own tick: half a second after
+        // the release either way, so the written second is the right one.
+        let late = wrap(wall + RELEASE_DELAY_NS - self.tick_at());
         if late.abs() > WRITE_SLACK_NS && tries < MAX_WRITE_TRIES {
-            self.state = RtcState::Write { at: next_half(off), tries: tries + 1 };
+            self.state = RtcState::Write { at: next_release(off, self.tick_at()), tries: tries + 1 };
             return;
         }
-        let secs = wall.div_euclid(SEC);
+        // The second it shows until that update: the one nearest to it,
+        // less one.
+        let secs = (wall + RELEASE_DELAY_NS + SEC / 2).div_euclid(SEC) - 1;
         let d = DateTime::from_unix_secs(secs);
-        crate::arch::rtc::write(&d);
+        let divider_reset = !self.lab_fixed;
+        crate::arch::rtc::write(&d, divider_reset);
         let released = uptime_ns();
-        // Its next second begins 500 ms after the release.
-        RTC_OFFSET.store(secs * SEC + SEC / 2 - released, Ordering::Release);
+        // Its next second begins half a second after the release.
+        RTC_OFFSET.store((secs + 1) * SEC - released - RELEASE_DELAY_NS, Ordering::Release);
         let was = match self.err {
             Some(e) => {
                 let drift = self
@@ -370,24 +449,40 @@ impl RtcSync {
                         format!(" after {} h ({} ppm)", (released - t) / (3600 * SEC), fmt_ppb(ppb as i64))
                     })
                     .unwrap_or_default();
-                format!("was {} off{drift}, ", fmt_ns(e))
+                // Whole seconds off: where in the second it ticks, too.
+                let phase = if e.abs() >= SEC { format!(" ({} into the second)", fmt_ns(wrap(e))) } else { String::new() };
+                format!("was {} off{phase}{drift}, ", fmt_ns(e))
             }
             None => String::new(),
         };
-        let rel = (off + released).rem_euclid(SEC) - SEC / 2;
-        println!("  rtc             : {was}set to {d} (divider released at {} past the half second)", fmt_ns(rel));
+        let rel = wrap(off + released + RELEASE_DELAY_NS - self.tick_at());
+        println!(
+            "  rtc             : {was}set to {d} ({} {} from plan)",
+            if divider_reset { "divider released" } else { "written" },
+            fmt_ns(rel)
+        );
+        self.before = self.err;
         self.err = None;
+        if self.lab_phase.take().is_some() {
+            self.lab_fixed = true;
+        }
         self.verify = true;
         self.state = RtcState::Idle { next: Some(released + VERIFY_AFTER_NS) };
     }
 }
 
-/// The uptime of the next wall-clock half second, at least
-/// [`WRITE_LEAD_NS`] from now.
-fn next_half(off: i64) -> i64 {
-    let w = off + uptime_ns() + WRITE_LEAD_NS;
-    let half = (w - SEC / 2).div_euclid(SEC) * SEC + SEC + SEC / 2;
-    half - off
+/// `ns` reduced to [-SEC/2, SEC/2): where it lies in its second.
+fn wrap(ns: i64) -> i64 {
+    (ns + SEC / 2).rem_euclid(SEC) - SEC / 2
+}
+
+/// The uptime at which to release the divider so that the RTC's first
+/// update, [`RELEASE_DELAY_NS`] later, falls `tick_at` into a wall-clock
+/// second; at least [`WRITE_LEAD_NS`] from now.
+fn next_release(off: i64, tick_at: i64) -> i64 {
+    let w = off + uptime_ns() + WRITE_LEAD_NS + RELEASE_DELAY_NS;
+    let first_update = (w - tick_at).div_euclid(SEC) * SEC + SEC + tick_at;
+    first_update - RELEASE_DELAY_NS - off
 }
 
 /// `-3 s` from a second on, `12.3 ms` below it, `456 µs` below 1 ms.

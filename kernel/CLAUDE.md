@@ -109,8 +109,10 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   RDSEED / RDRAND (`arch::cpu::hw_random`, never on AMD family 15h/16h; aarch64: none yet).
   The selftest task's entropy check (with virtio-rng) proves fills arrive at use time unwaited.
 - `src/wallclock.rs`: UTC from SNTP (a `proto_sntp::Clock`: rate-corrected, slewed); the RTC is
-  read at boot as a hint only; `RtcSync` (driven by `net::ntp`) measures its phase by timed reads and rewrites it at a half second when > 100 ms off
-  (`arch::rtc::write` releases the divider last: next second 500 ms later). Marks (the RTC found
+  read at boot as a hint only; `RtcSync` (driven by `net::ntp`) measures its phase by timed reads and rewrites it when > 100 ms off
+  (`arch::rtc::write` releases the divider last: next second 500 ms later; the apu4's FCH keeps
+  its sub-second phase anyway: detected by the check after a write, then kept to the nearest
+  second, tolerance 550 ms; at most 3 missed writes, then hourly). Marks (the RTC found
   right against SNTP) are stored with the leases; before SNTP it holds the RTC's time if the
   stored mark vouches for it (`holding`, served by `net::ntp`, `scripts/holdover-test.sh`).
 - `src/disk_health.rs` (docs/disk-health.md): every disk's health read once in `store::open`

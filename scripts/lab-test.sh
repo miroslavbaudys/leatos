@@ -355,7 +355,16 @@
 #                        QEMU_EXTRA="-rtc base=2040-01-01" with
 #                        LAB_EXPECT_DATES=expired: an RTC far ahead must not
 #                        break DNS (accepted until SNTP), and SNTP then
-#                        sets the RTC ("rtc ... was N s off, set").
+#                        sets the RTC ("rtc ... was N s off, set") and the
+#                        check after the last write finds it within 100 ms.
+#                        With LAB_ROUTER_ARGS=rtc_lab_phase=300 (the
+#                        first write ticks 300 ms into the second, later
+#                        ones without the divider reset: QEMU keeps the
+#                        phase, as the apu4's RTC does) the router must
+#                        conclude the phase is fixed and the check be
+#                        within 550 ms (a first check within 100 ms:
+#                        INVALID); control: also
+#                        rtc_fixed_phase=0 (3 writes, then it stays off).
 #   LAB_TCP_LOSS=N       a relay between the router's LAN and the client
 #                        (scripts/lab/relay.py) drops N % of the TCP frames
 #                        both ways (docs/own-tcp.md §5): the web page check
@@ -1312,11 +1321,35 @@ if [[ -n "$DOT" ]]; then
       echo "  LAB FAIL: dns over tls dates before SNTP: expected '$pat' ($want)"; router_fails=$((router_fails + 1))
     fi
     if [[ "$want" == expired ]]; then
-      set_line=$(cat "$RLOG" | grep "rtc  .*: was .* s off, set to" | head -1 || true)
+      set_line=$(cat "$RLOG" | grep "rtc  .*: was .* s off.*, set to" | head -1 || true)
       if [[ -n "$set_line" ]]; then
         echo "  LAB PASS: rtc corrected after SNTP: ${set_line##*: }"
       else
         echo "  LAB FAIL: rtc not corrected after SNTP"; router_fails=$((router_fails + 1))
+      fi
+      # The check after the last write: within the tolerance (100 ms, or
+      # 550 ms once the router found the RTC's phase cannot be set).
+      rtc_within() { # check line, limit ms
+        local off ok=0
+        off=$(echo "$1" | sed -n 's/.*: set, -\{0,1\}\([0-9.]*\) \([^ ]*\) from the wall clock.*/\1 \2/p')
+        # The unit compared by bash: macOS awk in a UTF-8 locale takes "s" == "µs".
+        case "${off#* }" in
+          µs) ok=1 ;;
+          ms) LC_ALL=C awk -v v="${off% *}" -v l="$2" 'BEGIN { exit !(v <= l) }' && ok=1 ;;
+        esac
+        [[ -n "$off" && "$ok" == 1 ]]
+      }
+      checks=$(cat "$RLOG" | grep "rtc  .*: set, .* from the wall clock" || true)
+      chk=$(echo "$checks" | tail -1)
+      fixed=$(cat "$RLOG" | grep "rtc  .*: a write does not move its phase" | head -1 || true)
+      limit=100; [[ -n "$fixed" ]] && limit=550
+      if [[ " ${LAB_ROUTER_ARGS:-} " == *" rtc_lab_phase="* ]] && rtc_within "$(echo "$checks" | head -1)" 100; then
+        echo "  LAB FAIL: rtc check INVALID: rtc_lab_phase set, yet the first write landed within 100 ms"
+        router_fails=$((router_fails + 1))
+      elif rtc_within "$chk" "$limit"; then
+        echo "  LAB PASS: rtc within $limit ms after its last write: ${chk##*: set, }${fixed:+ (phase fixed: ${fixed##*: })}"
+      else
+        echo "  LAB FAIL: rtc after its last write (limit $limit ms): ${chk:-no check line}"; router_fails=$((router_fails + 1))
       fi
     fi
   else
