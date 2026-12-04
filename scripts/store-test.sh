@@ -8,6 +8,7 @@
 #   LEATOS_ARCH=x86_64 scripts/store-test.sh   # x86_64 (TCG)
 #   LAB_VERBOSE=1 ...                           # print the router consoles
 #   QEMU_STORE_BUS=sd ...                       # store on an SD card (sdhci-pci)
+#   QEMU_STORE_BUS=nvme ...                     # store on an NVMe SSD (-device nvme)
 #   STORE_MIB=2048 ...                          # image size; QEMU's SD card is
 #                                               # SDHC (block addressing) above 1 GiB
 #

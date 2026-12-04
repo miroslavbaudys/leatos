@@ -6,6 +6,7 @@
 #
 #   scripts/persist-test.sh          # LAB_VERBOSE=1 prints the router console
 #   QEMU_STORE_BUS=sd ...            # store on an SD card (sdhci-pci), as on the apu4
+#   QEMU_STORE_BUS=nvme ...          # store on an NVMe SSD (-device nvme)
 #
 # Checks:
 #   empty store -> the loader boots itself; refusals: no password -> 401,

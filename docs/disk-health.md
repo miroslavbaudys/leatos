@@ -208,6 +208,8 @@ the rest show as ID + raw.
    done 2026-12-04**: registers, commands, completions and rings, PRPs, Identify, the SMART and
    self-test logs into `Health` (the conversion of step 7 included), host tests from the spec's
    layouts and QEMU's values (a fixture from QEMU follows with the driver); fuzz `nvme`.
+   **The driver done in QEMU 2026-12-04** (§7): `Disk::Nvme`, `QEMU_STORE_BUS=nvme`, installer
+   target; health (`Disk::health_raw`) and the QMP check are step 7.
 7. NVMe health: one conversion into `Health`; the QMP check and its control.
 
 ## 6. Open questions
@@ -342,3 +344,15 @@ Device Statistics' sectors written rose by 5 618 176 bytes since the step 2 dump
 kernel (5 616 696 bytes) plus a few KiB, so it counts exactly; attribute 241 stayed at 59 (a
 coarse vendor unit). The standard counter is the one shown; the finding stays informational.
 A kexec reboot is no power cycle: 12 and 174 unchanged.
+
+**Step 6, the driver (2026-12-04, QEMU).** `drivers/nvme.rs` over `crates/nvme` (§3): polled,
+admin + one I/O queue pair, the first active namespace, 512-byte LBAs only, requests split at
+MDTS, FLUSH, a reset before the next command after an abandoned or timed-out one, the shutdown
+notification before a power-off. Boot line: `store : 00:01.0 NVMe QEMU NVMe Ctrl (serial
+leatos-nvme, firmware 11.1.3), namespace 1, … NVMe 1.4`. With `QEMU_STORE_BUS=nvme` pass:
+store-test (aarch64 HVF, x86_64, aarch64 TCG with 4 cores, and `-global nvme.mdts=1`), lease-
+and cli-test (both arches), persist-test (both arches, and mdts=1: kexec into a kernel that finds
+the controller enabled), install-test (x86_64: written, verified, and SeaBIOS boots the NVMe
+disk). **The split is real:** QEMU's `pci_nvme_read` trace of persist-test's last boot shows 691
+reads of 16 blocks (8 KiB) with mdts=1, against 86 of 128 blocks (64 KiB) with the default.
+Not run yet: the shutdown notification (smoke `power-disk` attaches AHCI), `LEATOS_BOOT=uefi`.

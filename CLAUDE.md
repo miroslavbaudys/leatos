@@ -19,9 +19,9 @@ Keep them current when you change what they describe; keep this file to the map 
   `src/arch/{aarch64,x86_64}/` = **all** CPU-specific code (API in `arch/mod.rs`); `src/platform/` =
   DTB / PVH / Multiboot2 / ACPI discovery into `BootInfo`; `src/mm/` (stacks, heap = `talc`, page
   tables, DMA); `src/smp.rs`, `irq.rs`, `timer.rs` (tickless), `executor.rs` (priority async, pinned
-  tasks); `src/drivers/` (virtio-net, igb, virtio-blk, virtio-scsi, sdhci, ahci, watchdogs, CCP
-  TRNG, virtio-rng, virtio-serial, CPU temperature, the console on the screen); `src/config.rs`
-  (boot-time `Config`), `store.rs`,
+  tasks); `src/drivers/` (virtio-net, igb, virtio-blk, virtio-scsi, sdhci, ahci, nvme, watchdogs,
+  CCP TRNG, virtio-rng, virtio-serial, CPU temperature, the console on the screen);
+  `src/config.rs` (boot-time `Config`), `store.rs`,
   `upgrade.rs`, `install.rs`, `cli.rs`, `console.rs`, `fatal.rs`, `watchdog.rs`, `entropy.rs`,
   `wallclock.rs`, `disk_health.rs` (SMART, docs/disk-health.md).
 - `kernel/src/net/`: the datapath tasks `dp_down`/`dp_up` (`stack.rs`, `datapath.rs`), the services
@@ -216,6 +216,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | store, virtio-blk, config loading, mgmt | `store-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`, `=ahci`) |
 | SD driver | `QEMU_STORE_BUS=sd scripts/store-test.sh` (and `STORE_MIB=4096`) |
 | AHCI driver | `QEMU_STORE_BUS=ahci` store-, lease-, cli- (also x86_64), persist-, install-test |
+| NVMe driver (`drivers/nvme.rs`, `crates/nvme`) | `QEMU_STORE_BUS=nvme` store- (also x86_64, `QEMU_EXTRA="-global nvme.mdts=1"`), lease-, cli-, persist- (also mdts=1), install-test; fuzz `nvme` |
 | virtio-scsi driver | `QEMU_STORE_BUS=scsi` store- (also `QEMU_SCSI_LUN=3`), lease-, cli-, persist-, install-test (x86_64; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`) |
 | DHCP, store, `svc` | `lease-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
 | RTC, `wallclock`, NTP, lease record | `holdover-test.sh` and its controls, `lab-test.sh` (x86_64) |

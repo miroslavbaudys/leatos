@@ -32,6 +32,7 @@ wg-replay-off = ["proto-wg/replay-off"]
 
 [dependencies]
 ata.workspace = true
+nvme.workspace = true
 disk-health.workspace = true
 proto-dhcp.workspace = true
 proto-dns.workspace = true

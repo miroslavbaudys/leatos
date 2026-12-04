@@ -126,6 +126,7 @@ impl PciDevice {
             (0x1022, 0x1533 | 0x1583) => "AMD NB misc (temperature)",
             (0x8086, _) if self.info.class == 0x02 => "Intel NIC",
             _ if (self.info.class, self.info.subclass) == (0x08, 0x05) => "SD host (SDHCI)",
+            _ if (self.info.class, self.info.subclass, self.info.prog_if) == (0x01, 0x08, 0x02) => "NVMe",
             _ => match self.info.class {
                 0x01 => "storage",
                 0x02 => "network",

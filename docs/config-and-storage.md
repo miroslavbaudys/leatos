@@ -439,6 +439,10 @@ For when the network is not an option: the console prompt `leatos> `.
   polled, FLUSH CACHE as the store's flush. `QEMU_STORE_BUS=ahci` attaches the store image to
   port 0 of a `-device ahci` (both arches); store-, lease-, cli-, persist- and install-test
   pass over it (2026-11-28). Not yet checked on the apu4 (docs/install.md §3.1).
+- NVMe (M20, docs/disk-health.md §3): `drivers::nvme` (PCI class 01:08:02), the first active
+  namespace with 512-byte LBAs, named by its PCI address; admin + one I/O queue, polled, DMA
+  through driver-owned buffers, requests split at MDTS, FLUSH as the store's flush, the
+  shutdown notification before a power-off. `QEMU_STORE_BUS=nvme` (`-device nvme`).
 - QEMU: `QEMU_STORE_BUS=sd` attaches the store image as an SD card behind
   `sdhci-pci` (image size a power of two; QEMU emulates SDSC up to 2 GiB
   and SDHC above). `scripts/store-test.sh` runs over it too.

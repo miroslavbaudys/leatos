@@ -181,6 +181,13 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   (lab control). `standby` (E0h): `Disk::shutdown` = flush, plus STANDBY IMMEDIATE on ATA before
   a power-off, run by `svc` before every reboot / power-off / kexec (docs/disk-health.md §6.1;
   `disk_shutdown=0` skips it).
+- `nvme.rs` (M20, docs/disk-health.md §3): NVMe over `crates/nvme`: disable / enable with
+  `CAP.TO`, admin + one I/O queue pair (32 entries, no IEN, INTMS masked), Identify, the first
+  active namespace (512-byte LBAs without metadata only), READ / WRITE split at MDTS with PRP
+  lists, FLUSH; polled, yields; DMA only through driver-owned `DmaRegion`s. A command
+  abandoned or timed out leaves it `dirty`: the next operation resets the controller (CC.EN = 0)
+  and creates the queues again. `shutdown` = CC.SHN normal, `Disk::shutdown` before a power-off.
+  Health (`Disk::health_raw`) comes with M20 step 4.
 - `ccp.rs`: AMD CCP TRNG, PCI 1022:1537.
 - `virtio_serial.rs`: virtio-serial (multiport console) as the guest agent's channel
   (Proxmox `agent: 1`): the control protocol (`DEVICE_READY`, `PORT_READY`, `PORT_NAME`,

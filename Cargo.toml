@@ -34,6 +34,7 @@ text-screen = { path = "crates/text-screen" }
 ps2-kbd = { path = "crates/ps2-kbd" }
 disk-health = { path = "crates/disk-health" }
 ata = { path = "crates/ata" }
+nvme = { path = "crates/nvme" }
 proto-wg = { path = "crates/proto-wg" }
 proto-qga = { path = "crates/proto-qga" }
 

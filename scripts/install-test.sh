@@ -12,6 +12,7 @@
 #   scripts/install-test.sh
 #   QEMU_STORE_BUS=sd scripts/install-test.sh    # the target is an SD card
 #   QEMU_STORE_BUS=ahci scripts/install-test.sh  # a SATA disk (Proxmox sata0, apu4 mSATA)
+#   QEMU_STORE_BUS=nvme scripts/install-test.sh  # an NVMe SSD (M20)
 #   INSTALL_TEST_VERBOSE=1 ...                   # print each console
 #
 # Cases (each negative control must leave the target unchanged):
@@ -134,7 +135,7 @@ check "sectors past the image untouched" "ff" "$(sector_bytes "$IMG_SECTORS" 8)"
 check "sector before the GPT backup untouched" "ff" "$(sector_bytes $((TGT_SECTORS - 34)) 1)"
 check "last 33 sectors zero (backup GPT)" "00" "$(sector_bytes $((TGT_SECTORS - 33)) 33)"
 # The installed disk boots (SeaBIOS -> its own Limine) and uses its store;
-# SeaBIOS boots no SD card, so virtio and ahci only. On a copy: booting writes.
+# SeaBIOS boots no SD card, so virtio, ahci, scsi and nvme only. On a copy: booting writes.
 if [[ "${QEMU_STORE_BUS:-virtio}" != sd ]]; then
   cp "$TGT" "$WORK/boot.img"
   QEMU_DISK=store QEMU_STORE="$WORK/boot.img" QEMU_ACCEL=tcg scripts/qemu-run.sh </dev/null >"$LOG" 2>&1 &

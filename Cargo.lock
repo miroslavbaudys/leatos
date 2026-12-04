@@ -910,6 +910,7 @@ dependencies = [
  "fwd",
  "install-image",
  "linked_list_allocator",
+ "nvme",
  "proto-dhcp",
  "proto-dns",
  "proto-dot",

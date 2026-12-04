@@ -9,6 +9,8 @@ pub mod cputemp;
 pub mod ccp;
 #[allow(unsafe_code)] // the register window's constructor
 pub mod i6300esb;
+#[allow(unsafe_code)] // the register window's constructor (DMA through driver-owned DmaRegions)
+pub mod nvme;
 #[allow(unsafe_code)] // register window + DMA buffer hand-off (slot ownership)
 pub mod igb;
 #[allow(unsafe_code)] // the register window's constructor (PIO, no DMA)
@@ -260,6 +262,7 @@ pub enum Disk {
     Scsi(alloc::boxed::Box<virtio_scsi::VirtioScsi>),
     Sd(alloc::boxed::Box<sdhci::Sdhci>),
     Ahci(alloc::boxed::Box<ahci::Ahci>),
+    Nvme(alloc::boxed::Box<nvme::Nvme>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -268,6 +271,7 @@ pub enum DiskError {
     Scsi(virtio_scsi::Error),
     Sd(sdhci::Error),
     Ahci(ahci::Error),
+    Nvme(nvme::Error),
 }
 
 impl core::fmt::Display for DiskError {
@@ -277,6 +281,7 @@ impl core::fmt::Display for DiskError {
             Self::Scsi(e) => write!(f, "virtio-scsi: {e}"),
             Self::Sd(e) => write!(f, "sd: {e:?}"),
             Self::Ahci(e) => write!(f, "ahci: {e}"),
+            Self::Nvme(e) => write!(f, "nvme: {e}"),
         }
     }
 }
@@ -288,19 +293,26 @@ const _: () = assert!(
         && sdhci::MAX_REQUEST_SECTORS == DISK_MAX_SECTORS
         && ahci::MAX_REQUEST_SECTORS == DISK_MAX_SECTORS
         && virtio_scsi::MAX_REQUEST_SECTORS == DISK_MAX_SECTORS
+        && nvme::MAX_REQUEST_SECTORS == DISK_MAX_SECTORS
 );
 
 impl Disk {
     /// The disks on `dev`, if it is a block device we drive (empty when
     /// not): each with its name (the PCI address; `<address>/<port>` on an
     /// AHCI controller, one per port with a device; `<address>/<lun>` on
-    /// virtio-scsi, one per disk LUN) and the initialised
+    /// virtio-scsi, one per disk LUN; NVMe: its first active namespace)
+    /// and the initialised
     /// disk or why it failed. SD cards and AHCI ports are initialised here
     /// (yielding; at boot under `block_on`).
     pub async fn open(pci: &mut Pci, dev: &PciDevice) -> Vec<(String, Result<Self, String>)> {
         let df = format!("{}", dev.df);
         // Every disk driver polls: no interrupts from it (`disable_intx`).
-        if dev.is_virtio_blk() || dev.is_virtio_scsi() || sdhci::supports(dev) || ahci::supports(dev) {
+        if dev.is_virtio_blk()
+            || dev.is_virtio_scsi()
+            || sdhci::supports(dev)
+            || ahci::supports(dev)
+            || nvme::supports(dev)
+        {
             pci.disable_intx(dev);
         }
         if dev.is_virtio_blk() {
@@ -334,6 +346,12 @@ impl Disk {
                     })
                     .collect(),
             }
+        } else if nvme::supports(dev) {
+            let d = nvme::open(dev)
+                .await
+                .map(|d| Self::Nvme(Box::new(d)))
+                .map_err(|e| format!("nvme init failed: {e}"));
+            vec![(df, d)]
         } else {
             Vec::new()
         }
@@ -346,6 +364,7 @@ impl Disk {
             Self::Scsi(d) => d.desc.clone(),
             Self::Sd(d) => alloc::format!("SD card: {}", d.desc),
             Self::Ahci(d) => d.desc.clone(),
+            Self::Nvme(d) => d.desc.clone(),
         }
     }
 
@@ -356,6 +375,7 @@ impl Disk {
             Self::Scsi(d) => d.capacity(),
             Self::Sd(d) => d.capacity(),
             Self::Ahci(d) => d.capacity(),
+            Self::Nvme(d) => d.capacity(),
         }
     }
 
@@ -365,6 +385,7 @@ impl Disk {
             Self::Scsi(d) => d.readonly(),
             Self::Sd(d) => d.readonly(),
             Self::Ahci(d) => d.readonly(),
+            Self::Nvme(d) => d.readonly(),
         }
     }
 
@@ -374,6 +395,7 @@ impl Disk {
             Self::Scsi(d) => d.read(lba, sectors).await.map_err(DiskError::Scsi),
             Self::Sd(d) => d.read(lba, sectors).await.map_err(DiskError::Sd),
             Self::Ahci(d) => d.read(lba, sectors).await.map_err(DiskError::Ahci),
+            Self::Nvme(d) => d.read(lba, sectors).await.map_err(DiskError::Nvme),
         }
     }
 
@@ -383,29 +405,31 @@ impl Disk {
             Self::Scsi(d) => d.write(lba, &data).await.map_err(DiskError::Scsi),
             Self::Sd(d) => d.write(lba, &data).await.map_err(DiskError::Sd),
             Self::Ahci(d) => d.write(lba, &data).await.map_err(DiskError::Ahci),
+            Self::Nvme(d) => d.write(lba, &data).await.map_err(DiskError::Nvme),
         }
     }
 
     /// Make completed writes durable. SD: a write completes only once the
     /// card has programmed it, so there is nothing to flush. virtio-blk:
     /// a blocking flush (`virtio-drivers` has no other). AHCI: FLUSH CACHE.
-    /// virtio-scsi: SYNCHRONIZE CACHE.
+    /// virtio-scsi: SYNCHRONIZE CACHE. NVMe: FLUSH.
     pub async fn flush(&mut self) -> Result<(), DiskError> {
         match self {
             Self::Virtio(d) => d.flush().map_err(DiskError::Virtio),
             Self::Scsi(d) => d.flush().await.map_err(DiskError::Scsi),
             Self::Sd(_) => Ok(()),
             Self::Ahci(d) => d.flush().await.map_err(DiskError::Ahci),
+            Self::Nvme(d) => d.flush().await.map_err(DiskError::Nvme),
         }
     }
 
     /// What the disk reports about its health, raw (docs/disk-health.md):
     /// ATA disks only; virtio-blk, virtio-scsi and SD cards have no
-    /// standard health data (`None`).
+    /// standard health data (`None`); NVMe's comes with M20 step 4.
     pub async fn health_raw(&mut self) -> Option<RawHealth> {
         match self {
             Self::Ahci(d) => Some(RawHealth::Ata(Box::new(d.health_raw().await))),
-            Self::Virtio(_) | Self::Scsi(_) | Self::Sd(_) => None,
+            Self::Virtio(_) | Self::Scsi(_) | Self::Sd(_) | Self::Nvme(_) => None,
         }
     }
 }
@@ -415,20 +439,27 @@ impl Disk {
     pub async fn self_test(&mut self, extended: bool) -> Result<(), String> {
         match self {
             Self::Ahci(d) => d.self_test(extended).await.map_err(|e| format!("{e}")),
-            Self::Virtio(_) | Self::Scsi(_) | Self::Sd(_) => Err(String::from("this disk has no self-test")),
+            Self::Virtio(_) | Self::Scsi(_) | Self::Sd(_) | Self::Nvme(_) => {
+                Err(String::from("this disk has no self-test"))
+            }
         }
     }
 
     /// Before the machine stops or enters the next kernel
     /// (docs/disk-health.md §6): the cache flushed, and before a power-off
-    /// an ATA disk also put in standby, so the power cut is no unsafe
-    /// shutdown for it. Says what it did.
+    /// an ATA disk also put in standby and an NVMe controller sent its
+    /// shutdown notification, so the power cut is no unsafe shutdown for
+    /// it. Says what it did.
     pub async fn shutdown(&mut self, power_off: bool) -> Result<&'static str, String> {
         self.flush().await.map_err(|e| format!("{e}"))?;
         match self {
             Self::Ahci(d) if power_off => {
                 d.standby().await.map_err(|e| format!("{e}"))?;
                 Ok("cache flushed, standby")
+            }
+            Self::Nvme(d) if power_off => {
+                d.shutdown().await.map_err(|e| format!("{e}"))?;
+                Ok("cache flushed, shutdown notification")
             }
             _ => Ok("cache flushed"),
         }
