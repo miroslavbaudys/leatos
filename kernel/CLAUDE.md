@@ -140,8 +140,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   `init` after `upgrade::boot` (a loader entering a stored kernel leaves it alone) reads the
   previous boot's log, then starts afresh with the boot log; `end` records reboot / power off /
   upgrade / fatal. CLI `log prev`, `GET /api/log/prev`, boot line `pstore`; `pstore=0`.
-  Survives a reset if the firmware keeps RAM: QEMU does (SeaBIOS, Limine, OVMF, AAVMF); the
-  apu4's coreboot: untested.
+  Survives a reset if the firmware keeps RAM: QEMU does (SeaBIOS, Limine, OVMF, AAVMF). The
+  apu4 (2026-12-04): kexec keeps it; after a reboot the region is all zeros (coreboot / AGESA
+  clears DRAM). With no valid log, the boot line says what the region holds (`diagnose`).
 - `src/cli.rs`: the console CLI inside `svc` (serial, or the screen's keyboard): reads `console`'s
   RX ring line by line. `status`, `leases`, `routes`, `disk`, `log [N|all|boot|prev|clear]`,
   `config show [running|stored|pending]`, `config set/unset/diff/save/discard` as TOML

@@ -4,7 +4,8 @@
 //! error, an upgrade (kexec) or a hang the hardware watchdog reset, as long
 //! as the RAM kept its contents: across kexec always; across a reset it
 //! depends on the firmware (QEMU with SeaBIOS + Limine, OVMF, AAVMF and the
-//! `-kernel` boots keeps it; the apu4's coreboot is untested). Not where a
+//! `-kernel` boots keeps it; the apu4's firmware zeroes all of it on a
+//! reboot). Not where a
 //! loader put the kernel over its place (`efi_base=random`): none then.
 //!
 //! - **Where:** [`SIZE`] bytes at a fixed place, 64 MiB above the start of
@@ -121,8 +122,8 @@ pub enum Found {
     /// No region: its place is taken (or not initialised yet).
     NoRoom,
     /// The region holds no valid log: power-on, or the firmware cleared or
-    /// overwrote it. The reason, for the boot line.
-    Nothing(&'static str),
+    /// overwrote it. Why, with what the region holds instead ([`diagnose`]).
+    Nothing(String),
     Prev(Prev),
 }
 
@@ -219,14 +220,14 @@ pub fn init(info: &crate::platform::BootInfo, boot: &[u8], mid_line: bool) {
 
 fn read_prev(r: &mut Region) -> Found {
     if r.read64(O_MAGIC) != MAGIC {
-        return Found::Nothing("power-on, or the firmware cleared RAM");
+        return Found::Nothing(diagnose(r, "no header"));
     }
     let seq = r.read64(O_SEQ);
     if r.read32(O_VERSION) != VERSION
         || r.read32(O_RING) != RING as u32
         || r.read64(O_CHECK) != check(seq)
     {
-        return Found::Nothing("a header this kernel does not know, or overwritten");
+        return Found::Nothing(diagnose(r, "a header this kernel does not know"));
     }
     let head = r.read64(O_HEAD);
     let fatal = r.read64(O_FATAL);
@@ -279,9 +280,71 @@ fn read_prev(r: &mut Region) -> Found {
     }
     let text = String::from_utf8_lossy(&bytes[from..]).into_owned();
     if kept > 0 && garbled * 8 > kept {
-        return Found::Nothing("the log there is garbled: overwritten");
+        return Found::Nothing("the log there is garbled: overwritten".into());
     }
     Found::Prev(Prev { seq, build, end, written: head, fatal: fatal_line, text })
+}
+
+/// What the region holds when it has no valid log: whether the firmware
+/// cleared it (zeros), the RAM lost its contents (random bytes), or
+/// something overwrote the header but left log text behind. Byte shares of
+/// the ring's first 4 KiB (where a previous boot's first lines would be)
+/// and of the whole region, and the header's first 16 bytes.
+fn diagnose(r: &mut Region, what: &str) -> String {
+    #[derive(Default)]
+    struct Count {
+        zero: usize,
+        ff: usize,
+        text: usize,
+        all: usize,
+    }
+    impl Count {
+        fn add(&mut self, b: u8) {
+            self.all += 1;
+            match b {
+                0 => self.zero += 1,
+                0xff => self.ff += 1,
+                b'\n' | b'\t' | 0x20..=0x7e => self.text += 1,
+                _ => {}
+            }
+        }
+    }
+    let mut head = Count::default();
+    let mut whole = Count::default();
+    for i in 0..SIZE / 4 {
+        let in_head = (HDR..HDR + 4096).contains(&(4 * i));
+        for b in r.read32(4 * i).to_le_bytes() {
+            whole.add(b);
+            if in_head {
+                head.add(b);
+            }
+        }
+    }
+    let pct = |n: usize, of: usize| n * 100 / of.max(1);
+    let verdict = if pct(whole.zero, whole.all) >= 99 {
+        "all zeros: cleared (firmware) or power-on"
+    } else if pct(whole.ff, whole.all) >= 99 {
+        "all 0xff: cleared (firmware) or power-on"
+    } else if pct(head.text, head.all) >= 90 {
+        "log text without its header: partly overwritten"
+    } else {
+        "random bytes: the RAM lost its contents, or overwritten"
+    };
+    let mut hdr = String::new();
+    for i in 0..4 {
+        for b in r.read32(4 * i).to_le_bytes() {
+            let _ = fmt::Write::write_fmt(&mut hdr, format_args!("{b:02x}"));
+        }
+    }
+    alloc::format!(
+        "{what}; {verdict}: first 4 KiB {}% zero {}% text {}% 0xff, all {}% zero {}% text {}% 0xff, header {hdr}",
+        pct(head.zero, head.all),
+        pct(head.text, head.all),
+        pct(head.ff, head.all),
+        pct(whole.zero, whole.all),
+        pct(whole.text, whole.all),
+        pct(whole.ff, whole.all),
+    )
 }
 
 impl Store {
