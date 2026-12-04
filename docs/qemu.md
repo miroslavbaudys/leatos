@@ -51,7 +51,7 @@ environment variables:
 | `QEMU_APPEND` | unset | kernel command line (boot arguments); `log=console` is added unless it sets `log=` |
 | `QEMU_NIC` | `virtio` | NIC model for WAN and LAN: `igb` = QEMU's Intel 82576, driven by the igb driver written for the apu4's i211 (pinned to slots 4 and 6, more LAN ports 8, a, c: each igb reserves SR-IOV VF functions at devfn + 0x80) |
 | `QEMU_NIC_SWAP` | `0` | `user` or `lab` mode: `1` = the LAN NIC (MAC `:02`) before the WAN NIC (`:01`) in PCI order, for ports by MAC (the lab's `LAB_NIC_SWAP`) |
-| `QEMU_WAN_HOSTFWD` | unset | with `QEMU_NET=user`: forward a host port to the router's WAN, e.g. `tcp:127.0.0.1:8080-:80` (management interface; boot with `mgmt=wan`) |
+| `QEMU_WAN_HOSTFWD` | unset | with `QEMU_NET=user`: forward a host port to the router's WAN, e.g. `tcp:127.0.0.1:8080-:80` (management interface; boot with `mgmt=wan`). QEMU's forward listens with a queue of 1 (`netstat -Lan`: `0/0/1`): the web page's parallel requests sometimes fail at once in the browser ("Failed to fetch", e.g. "Could not load the configuration") without reaching the router; not a leatos fault (checked 2026-12-04 with a WAN capture) |
 | `QEMU_PCAP_DIR` | unset | with `QEMU_NET=user`, write `wan.pcap` and `lan.pcap` |
 | `QEMU_EXTRA` | unset | extra arguments passed to QEMU |
 
