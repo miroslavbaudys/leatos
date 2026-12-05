@@ -66,6 +66,8 @@
   .warn { color:var(--bad); font-weight:600; }
   .pill { display:inline-block; padding:0 7px; border-radius:10px; font-size:12px; border:1px solid var(--line); color:var(--muted); }
   .pill.ok { color:var(--ok); border-color:currentColor; } .pill.bad { color:var(--bad); border-color:currentColor; }
+  .fill { display:flex; height:8px; max-width:320px; margin:3px 0 2px; border-radius:4px; background:var(--line); overflow:hidden; }
+  .fill > i { display:block; height:100%; } .fill .live { background:var(--s3); } .fill .stale { background:var(--s4); } .fill .dead { background:var(--muted); }
   /* Clients: one baseline per row (IPv6 lines continue below), compact
      buttons, sortable headings, copy buttons, "Reserved | ×". */
   #leases td { vertical-align:baseline; }
@@ -927,6 +929,20 @@ $("selftest").onclick = async () => {
 };
 // memory = {ram, kernel, staging, heap (bytes), history_used_kib} or null;
 // heap.used = now.
+// The DNS cache's fill: live entries answer, stale ones only when the
+// upstream fails (serve-stale), expired ones wait to be evicted or
+// replaced. Live evictions mean the cache is too small.
+function dnsCache(d) {
+  const c = d.cache, held = c.live + c.stale + c.expired, pct = (v) => (100 * v / c.limit).toFixed(1) + "%";
+  const asked = d.cache_hits + d.forwarded;
+  return `<div class=fill title="live · stale · expired, of ${n(c.limit)}"><i class=live style="width:${pct(c.live)}"></i><i class=stale style="width:${pct(c.stale)}"></i><i class=dead style="width:${pct(c.expired)}"></i></div>`
+    + `${n(held)} of ${n(c.limit)} entries (${Math.round(100 * held / c.limit)} %): <span style="color:var(--s3)">■</span> ${n(c.live)} live · <span style="color:var(--s4)">■</span> ${n(c.stale)} stale · <span class=muted>■</span> ${n(c.expired)} expired`
+    + ` · ${bytes(c.bytes)}`
+    + (asked ? ` · ${Math.round(100 * d.cache_hits / asked)} % of non-local answers from the cache` : "")
+    + ` · ${n(c.evictions)} evicted to make room` + (c.live_evictions ? `, <span class=warn>${n(c.live_evictions)} before their TTL ran out</span> (cache too small?)` : "")
+    + `<br><span class=hint>stale = expired, answered only when the upstream fails (serve-stale); expired = past that too, kept until evicted or replaced</span>`;
+}
+
 function showMem(m, heap, pool) {
   $("memcard").hidden = !m;
   if (!m) { delete lines.mem; return; }
@@ -1131,6 +1147,7 @@ async function refresh() {
   $("dnsst").innerHTML = rows([["Upstream", ups], ...tls,
     ["Local names", `DHCP host names, reservations and ${n((cfgOrig?.dns?.host ?? []).length)} record(s), as <i>name</i>.${esc(cfgOrig?.dns?.domain ?? "home.arpa")}; ${views}`],
     ...(d ? [["Answers", `${n(d.local)} local · ${n(d.hidden ?? 0)} hidden from the asking network · ${n(d.special ?? 0)} special-use names · ${n(d.cached_failures ?? 0)} recent failures answered from the cache · ${n(d.cache_hits)} from the cache · ${n(d.forwarded)} forwarded`],
+      ...(d.cache ? [["Cache", dnsCache(d)]] : []),
       ["Over TCP", d.tcp ? `${n(d.tcp.queries)} queries · ${n(d.tcp.accepted)} connections (${n(d.tcp.open)} open)` : "off"],
       ...(d.upstream_tcp ? [["Truncated upstream answers", `${n(d.upstream_tcp.retries)} asked again over TCP · ${n(d.upstream_tcp.answers)} whole`
         + (d.upstream_tcp.fallbacks ? ` · ${n(d.upstream_tcp.fallbacks)} given truncated (TCP failed)` : "")]] : [])] : [])]);

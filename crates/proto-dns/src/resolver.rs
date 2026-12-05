@@ -379,6 +379,12 @@ impl Resolver {
         self.cache.len()
     }
 
+    /// How full the cache is at `now_ms`: live, stale and expired entries,
+    /// the limit, bytes and evictions (O(n): for status pages).
+    pub fn cache_fill(&self, now_ms: u64) -> crate::cache::Fill {
+        self.cache.fill(now_ms)
+    }
+
     fn next_id(&mut self) -> u16 {
         loop {
             self.rng ^= self.rng << 13;
@@ -1441,6 +1447,62 @@ mod tests {
         let (_, up) = upstream(&r.handle_query(0, client(1), q));
         let a = r.handle_upstream(0, UP1, &answer(&up, Ipv4Addr::new(1, 2, 3, 4), ttl));
         reply(&a);
+    }
+
+    #[test]
+    fn cache_fill_splits_live_stale_and_expired() {
+        use crate::cache::Fill;
+        let mut r = resolver_with(Config {
+            cache_entries: 3,
+            max_stale_secs: 1000,
+            ..Config::default()
+        });
+        assert_eq!(r.cache_fill(0), Fill { limit: 3, ..Fill::default() });
+        fill(&mut r, &build_query(1, "a.example", TYPE_A), 100);
+        fill(&mut r, &build_query(2, "b.example", TYPE_A), 2000);
+        fill(&mut r, &build_query(3, "c.example", TYPE_A), 5000);
+        let f = r.cache_fill(0);
+        assert_eq!((f.live, f.stale, f.expired, f.total()), (3, 0, 0, 3));
+        assert!(f.bytes > 3 * 2 * "a.example".len(), "{f:?}");
+        // a expired at 100 s, its stale window ends at 1100 s.
+        let f = r.cache_fill(100_000);
+        assert_eq!((f.live, f.stale, f.expired), (2, 1, 0));
+        let f = r.cache_fill(1_100_000);
+        assert_eq!((f.live, f.stale, f.expired), (2, 0, 1));
+        assert_eq!((f.evicted, f.evicted_live), (0, 0));
+        // Full: a (dead) goes first, not counted as live.
+        let (_, up) = upstream(&r.handle_query(1_100_000, client(1), &build_query(4, "d.example", TYPE_A)));
+        r.handle_upstream(1_100_000, UP1, &answer(&up, Ipv4Addr::new(1, 2, 3, 4), 9000));
+        let f = r.cache_fill(1_100_000);
+        assert_eq!((f.live, f.expired, f.evicted, f.evicted_live), (3, 0, 1, 0));
+        // Full of live entries: b goes before its TTL ran out.
+        let (_, up) = upstream(&r.handle_query(1_100_000, client(1), &build_query(5, "e.example", TYPE_A)));
+        r.handle_upstream(1_100_000, UP1, &answer(&up, Ipv4Addr::new(1, 2, 3, 4), 9000));
+        let f = r.cache_fill(1_100_000);
+        assert_eq!((f.live, f.evicted, f.evicted_live), (3, 2, 1));
+        // The byte count follows a shrink to one entry.
+        let before = f.bytes;
+        r.reconfigure(Config { cache_entries: 1, max_stale_secs: 1000, ..Config::default() });
+        let f = r.cache_fill(1_100_000);
+        assert_eq!(f.total(), 1);
+        assert!(f.bytes < before && f.bytes > 0, "{f:?}");
+    }
+
+    #[test]
+    fn cache_bytes_return_to_zero_when_entries_go() {
+        let mut r = resolver_with(Config { max_stale_secs: 0, ..Config::default() });
+        let q = build_query(1, "gone.example", TYPE_A);
+        fill(&mut r, &q, 10);
+        assert!(r.cache_fill(0).bytes > 0);
+        // Refilled: replaced, not counted twice.
+        let one = r.cache_fill(0).bytes;
+        let (_, up) = upstream(&r.handle_query(20_000, client(1), &q));
+        r.handle_upstream(20_000, UP1, &answer(&up, Ipv4Addr::new(1, 2, 3, 4), 10));
+        assert_eq!(r.cache_fill(20_000).bytes, one);
+        // Expired with no stale window: a lookup removes it.
+        r.handle_query(40_000, client(1), &q);
+        let f = r.cache_fill(40_000);
+        assert_eq!((f.total(), f.bytes), (0, 0));
     }
 
     fn with_edns(name: &str) -> Vec<u8> {

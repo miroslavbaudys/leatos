@@ -26,6 +26,11 @@
 //! [`FAILURE_RECHECK_MS`] the stale answer is given without asking again
 //! ([`Cache::failed_recently`]). Stale entries expire first, so eviction
 //! takes them before live ones.
+//!
+//! Expired entries are not swept: one goes when it is looked up past the
+//! stale window, or when a full cache evicts it. [`Cache::fill`] tells
+//! them apart: live, stale (serve-stale may still use it) and expired
+//! (dead, waiting to be evicted or replaced).
 
 use crate::wire::{self, Question};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -90,14 +95,58 @@ pub struct Hit {
     pub refresh: Option<Vec<u8>>,
 }
 
+/// How full the cache is, at one moment ([`Cache::fill`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fill {
+    /// Not expired: answered from the cache.
+    pub live: usize,
+    /// Expired, but within the stale window: answered only when the
+    /// upstream fails (RFC 8767).
+    pub stale: usize,
+    /// Past the stale window: dead, kept until evicted or replaced.
+    pub expired: usize,
+    /// The size limit (entries).
+    pub limit: usize,
+    /// Bytes of the cached answers, their queries and keys (the maps'
+    /// own overhead not counted).
+    pub bytes: usize,
+    /// Since start: [`Cache::evicted`].
+    pub evicted: u64,
+    /// Since start: [`Cache::evicted_live`].
+    pub evicted_live: u64,
+}
+
+impl Fill {
+    /// Entries held, whatever their state.
+    pub fn total(&self) -> usize {
+        self.live + self.stale + self.expired
+    }
+}
+
 pub struct Cache {
     max_entries: usize,
     /// How long an expired entry is kept for stale answers.
     max_stale_ms: u64,
     entries: BTreeMap<Key, Entry>,
     by_expiry: BTreeSet<(u64, Key)>,
+    /// Sum of [`entry_bytes`] over `entries`.
+    bytes: usize,
     pub hits: u64,
     pub misses: u64,
+    /// Entries evicted to make room for a new one (a full cache).
+    pub evicted: u64,
+    /// Of `evicted`, those still live: answers thrown away before their
+    /// TTL ran out, so the cache is too small for the names asked.
+    pub evicted_live: u64,
+}
+
+/// What an entry costs, as [`Fill::bytes`] counts it: the answer, the
+/// query, the TTL offsets and the name (in both maps).
+fn entry_bytes(q: &Key, e: &Entry) -> usize {
+    e.response.len()
+        + e.query.len()
+        + e.ttl_offsets.len() * core::mem::size_of::<usize>()
+        + 2 * q.question.name.len()
 }
 
 impl Cache {
@@ -107,8 +156,11 @@ impl Cache {
             max_stale_ms: 0,
             entries: BTreeMap::new(),
             by_expiry: BTreeSet::new(),
+            bytes: 0,
             hits: 0,
             misses: 0,
+            evicted: 0,
+            evicted_live: 0,
         }
     }
 
@@ -116,12 +168,16 @@ impl Cache {
     /// entries go first.
     pub fn set_max_entries(&mut self, max_entries: usize) {
         self.max_entries = max_entries.max(1);
-        while self.entries.len() > self.max_entries {
-            let Some(oldest) = self.by_expiry.pop_first() else {
-                break;
-            };
-            self.entries.remove(&oldest.1);
+        while self.entries.len() > self.max_entries && self.evict_first().is_some() {}
+    }
+
+    /// Remove the soonest-expiring entry; its expiry time.
+    fn evict_first(&mut self) -> Option<u64> {
+        let (expires_ms, q) = self.by_expiry.pop_first()?;
+        if let Some(e) = self.entries.remove(&q) {
+            self.bytes -= entry_bytes(&q, &e);
         }
+        Some(expires_ms)
     }
 
     /// Keep expired entries this long for stale answers (0 = off: an
@@ -138,9 +194,32 @@ impl Cache {
         self.entries.is_empty()
     }
 
+    /// Live, stale and expired entries at `now_ms`, the limit and the
+    /// bytes held. O(n): for status pages, not per query.
+    pub fn fill(&self, now_ms: u64) -> Fill {
+        let mut f = Fill {
+            limit: self.max_entries,
+            bytes: self.bytes,
+            evicted: self.evicted,
+            evicted_live: self.evicted_live,
+            ..Fill::default()
+        };
+        for &(expires_ms, _) in &self.by_expiry {
+            if expires_ms > now_ms {
+                f.live += 1;
+            } else if now_ms < expires_ms + self.max_stale_ms {
+                f.stale += 1;
+            } else {
+                f.expired += 1;
+            }
+        }
+        f
+    }
+
     fn remove(&mut self, q: &Key) {
         if let Some(e) = self.entries.remove(q) {
             self.by_expiry.remove(&(e.expires_ms, q.clone()));
+            self.bytes -= entry_bytes(q, &e);
         }
     }
 
@@ -181,24 +260,26 @@ impl Cache {
             .collect();
         self.remove(&q);
         while self.entries.len() >= self.max_entries {
-            let Some(oldest) = self.by_expiry.pop_first() else {
+            let Some(expires_ms) = self.evict_first() else {
                 break;
             };
-            self.entries.remove(&oldest.1);
+            self.evicted += 1;
+            if expires_ms > now_ms {
+                self.evicted_live += 1;
+            }
         }
         let expires_ms = now_ms + ttl as u64 * 1000;
+        let e = Entry {
+            response: response.to_vec(),
+            query: query.to_vec(),
+            ttl_offsets,
+            stored_ms: now_ms,
+            expires_ms,
+            failed_until_ms: 0,
+        };
+        self.bytes += entry_bytes(&q, &e);
         self.by_expiry.insert((expires_ms, q.clone()));
-        self.entries.insert(
-            q,
-            Entry {
-                response: response.to_vec(),
-                query: query.to_vec(),
-                ttl_offsets,
-                stored_ms: now_ms,
-                expires_ms,
-                failed_until_ms: 0,
-            },
-        );
+        self.entries.insert(q, e);
     }
 
     /// A cached response for `q` with `id` and aged TTLs, if still valid.

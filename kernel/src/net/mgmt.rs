@@ -1867,7 +1867,11 @@ fn status_json(
     // DNS upstreams: where from, and the DNS-over-TLS connections.
     if let Some(svc) = services {
         let ups: Vec<String> = svc.upstreams().iter().map(|a| json_str(&format!("{a}"))).collect();
-        let (st, cached) = svc.dns_stats();
+        let (st, fill) = svc.dns_stats();
+        let cache = format!(
+            "{{\"live\":{},\"stale\":{},\"expired\":{},\"limit\":{},\"bytes\":{},\"evictions\":{},\"live_evictions\":{}}}",
+            fill.live, fill.stale, fill.expired, fill.limit, fill.bytes, fill.evicted, fill.evicted_live
+        );
         // DNS over TCP from clients (null with `dns_tcp=0`).
         let (accepted, open) = svc.dns_tcp_status();
         let tcp = if config::dns_tcp() {
@@ -1888,11 +1892,11 @@ fn status_json(
         };
         let _ = write!(
             s,
-            ",\"dns\":{{\"source\":{},\"upstreams\":[{}],\"tls\":{},\"cached\":{},\"queries\":{},\"local\":{},\"hidden\":{},\"cache_hits\":{},\"forwarded\":{},\"merged\":{},\"timeouts\":{},\"servfails\":{},\"rebind_blocked\":{},\"prefetches\":{},\"prefetch_failed\":{},\"stale_answers\":{},\"special\":{},\"cached_failures\":{},\"unpadded\":{},\"tcp\":{},\"upstream_tcp\":{}",
+            ",\"dns\":{{\"source\":{},\"upstreams\":[{}],\"tls\":{},\"cached\":{},\"queries\":{},\"local\":{},\"hidden\":{},\"cache_hits\":{},\"forwarded\":{},\"merged\":{},\"timeouts\":{},\"servfails\":{},\"rebind_blocked\":{},\"prefetches\":{},\"prefetch_failed\":{},\"stale_answers\":{},\"special\":{},\"cached_failures\":{},\"unpadded\":{},\"cache\":{},\"tcp\":{},\"upstream_tcp\":{}",
             json_str(svc.upstream_source()),
             ups.join(","),
             svc.dot_status_json().unwrap_or_else(|| "null".into()),
-            cached,
+            fill.total(),
             st.queries,
             st.local_answers,
             st.hidden,
@@ -1908,6 +1912,7 @@ fn status_json(
             st.special,
             st.cached_failures,
             st.unpadded,
+            cache,
             tcp,
             up_tcp
         );

@@ -195,9 +195,15 @@ lookup isp.example    "203.0.113.80"   "upstream isp.example -> 203.0.113.80 (vi
 # The resolver's counters, one /api/status per measurement (it carries the
 # CPU history: costly for svc under TCG, which the lab's CPU split check
 # sees): dnsstat fetches them, dnsc NAME reads one. They start at "cached"
-# (other objects have a "forwarded" too).
-dnsstat() { dns_st=$($bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb grep -o '"cached":[0-9a-z_":,]*'); }
+# (other objects have a "forwarded" too). The same fetch keeps the cache's
+# fill (dns.cache), cachec NAME reads one of it.
+dnsstat() {
+  dns_all=$($bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null)
+  dns_st=$(echo "$dns_all" | $bb grep -o '"cached":[0-9a-z_":,]*')
+  dns_cache=$(echo "$dns_all" | $bb grep -o '"cache":{"live":[^}]*}')
+}
 dnsc() { echo "$dns_st" | $bb grep -o "\"$1\":[0-9]*" | $bb head -1 | $bb cut -d: -f2; }
+cachec() { echo "$dns_cache" | $bb grep -o "\"$1\":[0-9]*" | $bb head -1 | $bb cut -d: -f2; }
 pfq() { $bb nslookup -type=a prefetch.isp.example 192.168.1.1 2>&1 | $bb grep -q "203.0.113.81"; }
 # stale.isp.example (serve-stale check below) cached now, expired by the
 # end of the 15 s loop.
@@ -219,6 +225,20 @@ else
   else
     fail "dns prefetch: $n queries over 15 s (TTL 12 s): $df forwarded (want 1), $dp renewal(s) (want >= 1), all answered: $pf_ok"
   fi
+fi
+
+# Cache fill (dns.cache), from the same status: prefetch.isp.example was
+# just renewed (live), stale.isp.example expired about 15 s ago (TTL 12 s:
+# stale, in the serve-stale window); live + stale + expired = cached, and
+# bytes held. Negative control: LAB_ROUTER_ARGS=dns_stale=0 (no stale
+# window: the expired entry counts as expired, stale stays 0).
+cl=$(cachec live); cs=$(cachec stale); ce=$(cachec expired); cb=$(cachec bytes); ct=$(dnsc cached)
+if [ -z "$cl" ] || [ -z "$cs" ] || [ -z "$ce" ] || [ -z "$cb" ] || [ -z "$ct" ]; then
+  fail "dns cache fill: no dns.cache in /api/status"
+elif [ "$cl" -ge 1 ] && [ "$cs" -ge 1 ] && [ $((cl + cs + ce)) -eq "$ct" ] && [ "$cb" -gt 0 ]; then
+  pass "dns cache fill: $cl live, $cs stale, $ce expired of $ct cached, $cb bytes"
+else
+  fail "dns cache fill: $cl live (want >= 1), $cs stale (want >= 1), $ce expired, $ct cached (want the sum), $cb bytes"
 fi
 
 # Serve-stale (RFC 8767): the ISP's DNS stopped (cgi-bin/dns), then

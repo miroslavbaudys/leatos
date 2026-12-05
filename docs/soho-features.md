@@ -190,6 +190,15 @@ room; after a failure the name is answered stale for 30 s without asking
 (failure recheck timer). Our own refusals (rebind protection) are never
 replaced by stale data. Counter `stale_answers`; lab check (the ISP's DNS
 stopped, negative control `LAB_ROUTER_ARGS=dns_stale=0`).
+**Cache fill**: expired entries are not swept, so with serve-stale the
+cache fills to `dns.cache_entries` and stays there. `/api/status`
+`dns.cache` splits it (`cache::Cache::fill`): `live` (answered from the
+cache), `stale` (in the stale window), `expired` (past it, waiting to be
+evicted or replaced), `limit`, `bytes` (answers, queries and keys, without
+the maps' overhead), `evictions` (to make room) and `live_evictions`
+(before their TTL ran out: the cache is too small). `dns.cached` stays the
+total. Shown as a bar on the DNS page and as `dns-cache:` in the CLI
+`status`.
 **Extended DNS Errors** (RFC 8914), to clients that sent EDNS: Stale
 Answer (3) / Stale NXDOMAIN Answer (19) on stale answers, No Reachable
 Authority (22) on our SERVFAIL when no upstream answered or there is none,

@@ -710,9 +710,10 @@ impl LanServices {
         &self.dns.host_hits
     }
 
-    /// Resolver counters and the number of cached answers.
-    pub fn dns_stats(&self) -> (resolver::Stats, usize) {
-        (self.dns.stats, self.dns.cache_len())
+    /// Resolver counters and how full the cache is (live, stale, expired,
+    /// bytes, evictions).
+    pub fn dns_stats(&self) -> (resolver::Stats, proto_dns::cache::Fill) {
+        (self.dns.stats, self.dns.cache_fill(now_ms()))
     }
 
     /// DNS-over-TLS connections (`/api/status` `dns.tls`), if on.

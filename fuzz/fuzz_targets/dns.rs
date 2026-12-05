@@ -200,6 +200,13 @@ fuzz_target!(|ops: Vec<Op>| {
                 continue;
             }
         };
+        // The cache's fill adds up, and its byte count follows every
+        // insert and removal (a missed one underflows or stays above 0).
+        let f = r.cache_fill(now);
+        assert_eq!(f.total(), r.cache_len(), "{f:?}");
+        assert!(f.total() <= f.limit, "{f:?}");
+        assert_eq!(f.bytes == 0, f.total() == 0, "{f:?}");
+        assert!(f.evicted_live <= f.evicted, "{f:?}");
         for a in actions {
             match a {
                 Action::Upstream { server, data } => {

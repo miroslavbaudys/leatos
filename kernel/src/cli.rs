@@ -508,7 +508,7 @@ fn status(ctx: &Ctx, wan: &str) {
             if ups.is_empty() { String::from("no upstreams") } else { ups.join(", ") },
             svc.upstream_source()
         );
-        let (st, cached) = svc.dns_stats();
+        let (st, fill) = svc.dns_stats();
         println!(
             "dns      : {} queries: {} local ({} hidden, {} special-use), {} cache hits, {} forwarded, {} merged, {} timeouts ({} failures from the cache); {} cached; prefetch {} sent, {} failed; {} stale",
             st.queries,
@@ -520,10 +520,21 @@ fn status(ctx: &Ctx, wan: &str) {
             st.merged,
             st.timeouts,
             st.cached_failures,
-            cached,
+            fill.total(),
             st.prefetches,
             st.prefetch_failed,
             st.stale_answers
+        );
+        println!(
+            "dns-cache: {} / {} entries: {} live, {} stale, {} expired; {} KiB; {} evicted ({} live)",
+            fill.total(),
+            fill.limit,
+            fill.live,
+            fill.stale,
+            fill.expired,
+            fill.bytes.div_ceil(1024),
+            fill.evicted,
+            fill.evicted_live
         );
         let (accepted, open) = svc.dns_tcp_status();
         println!("dns-tcp  : {} queries, {} connections ({} open)", st.tcp_queries, accepted, open);
