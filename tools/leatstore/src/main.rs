@@ -3,7 +3,9 @@
 //! tool (called by the QEMU and image scripts) does.
 //!
 //! ```text
-//! leatstore create <img> [--mib N]        new disk image: MBR + one store partition, formatted
+//! leatstore create <img> [--mib N] [--data-mib M]
+//!                                       new disk image: MBR + one store partition, formatted
+//!                                       (--data-mib: and a data partition after it, formatted)
 //! leatstore format <img> [--force]        format the image's 0xda partition (standard layout)
 //! leatstore show <img>                    layout, store ID and slot states
 //! leatstore id <img>                      the store ID (16 hex digits) for `store_id=`
@@ -16,6 +18,8 @@
 //! leatstore hash <password>               a mgmt.password_hash value
 //! leatstore wg-key                        a new WireGuard private key and its public key
 //! leatstore install-image <raw> <out>     installer image of a raw disk image (docs/install.md)
+//! leatstore data format <img> [--force]   format the data partition (docs/data-partition.md)
+//! leatstore data show <img>               its header, areas, blob slots and ring heads
 //! ```
 //!
 //! Writes follow the kernel's order (payload, then header), through the
@@ -44,6 +48,15 @@ struct Img {
 
 impl Img {
     fn open(path: &str) -> Result<Img> {
+        Img::open_part(path, false)
+    }
+
+    /// The data partition (the 0xda entry after the store's).
+    fn open_data(path: &str) -> Result<Img> {
+        Img::open_part(path, true)
+    }
+
+    fn open_part(path: &str, data: bool) -> Result<Img> {
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -52,13 +65,17 @@ impl Img {
         let mut m = [0; SECTOR];
         file.read_exact(&mut m)
             .map_err(|e| format!("{path}: reading the MBR: {e}"))?;
-        let p = mbr::find_store(&m).ok_or(format!(
-            "{path}: no partition of type {:#04x}",
-            mbr::STORE_PARTITION_TYPE
-        ))?;
+        let p = if data {
+            mbr::find_data(&m).ok_or(format!("{path}: no data partition after the store"))?
+        } else {
+            mbr::find_store(&m).ok_or(format!(
+                "{path}: no partition of type {:#04x}",
+                mbr::STORE_PARTITION_TYPE
+            ))?
+        };
         let len = file.metadata().map_err(|e| e.to_string())?.len() / SECTOR as u64;
         if p.first_lba as u64 + p.sectors as u64 > len {
-            return Err(format!("{path}: store partition extends past the image"));
+            return Err(format!("{path}: partition {} extends past the image", p.index + 1));
         }
         Ok(Img {
             file,
@@ -117,8 +134,9 @@ fn area_of(layout: &Layout, name: &str) -> Result<config_store::Area> {
         .ok_or(format!("no area '{name}'"))
 }
 
-/// A fresh image: zeros, an MBR with one store partition, formatted.
-fn create(path: &str, mib: u64) -> Result<()> {
+/// A fresh image: zeros, an MBR with one store partition, formatted; with
+/// `data_mib`, a data partition of that size after it (entry 2), formatted.
+fn create(path: &str, mib: u64, data_mib: Option<u64>) -> Result<()> {
     let sectors = mib << 11;
     if sectors < FIRST_LBA + STANDARD_MIN_SECTORS {
         return Err(format!(
@@ -127,7 +145,11 @@ fn create(path: &str, mib: u64) -> Result<()> {
         ));
     }
     let f = File::create(path).map_err(|e| format!("{path}: {e}"))?;
-    f.set_len(sectors * SECTOR as u64)
+    let data_sectors = data_mib.unwrap_or(0) << 11;
+    if data_mib.is_some() && data_sectors < config_store::data::DATA_MIN_SECTORS {
+        return Err(format!("--data-mib must be at least {}", config_store::data::DATA_MIN_SECTORS >> 11));
+    }
+    f.set_len((sectors + data_sectors) * SECTOR as u64)
         .map_err(|e| e.to_string())?;
     let mut m = [0u8; SECTOR];
     let e = &mut m[446..462];
@@ -139,10 +161,114 @@ fn create(path: &str, mib: u64) -> Result<()> {
     e[12..16].copy_from_slice(&((sectors - FIRST_LBA) as u32).to_le_bytes());
     m[510] = 0x55;
     m[511] = 0xaa;
+    if data_mib.is_some() {
+        m = mbr::with_partition(&m, 1, mbr::STORE_PARTITION_TYPE, sectors as u32, data_sectors as u32)
+            .ok_or("MBR")?;
+    }
     let mut f = f;
     f.write_all(&m).map_err(|e| e.to_string())?;
     drop(f);
-    format(path, false)
+    format(path, false)?;
+    if data_mib.is_some() {
+        data_format(path, false)?;
+    }
+    Ok(())
+}
+
+/// Format the data partition: the standard areas, bound to the store's
+/// ID, both header copies; slot headers and every ring block's first
+/// sector cleared, so nothing of an earlier format reappears.
+fn data_format(path: &str, force: bool) -> Result<()> {
+    use config_store::data::DataLayout;
+    let id = Img::open(path)?.layout()?.id();
+    let mut img = Img::open_data(path)?;
+    let (h0, h1) = (img.read(0, 1)?, img.read(1, 1)?);
+    if !force && DataLayout::parse(&h0, &h1, img.sectors).is_ok() {
+        return Err(format!("{path}: data partition already formatted (use --force to erase it)"));
+    }
+    let layout = DataLayout::standard(img.sectors, id).map_err(|e| format!("{e:?}"))?;
+    for a in layout.areas() {
+        if let Some(b) = a.as_blob() {
+            for s in [Slot::A, Slot::B] {
+                img.write(b.slot_lba(s), &[0; SECTOR])?;
+            }
+        }
+        if let Some(r) = a.as_ring() {
+            for b in 0..r.blocks {
+                img.write(r.block_lba(b), &[0; SECTOR])?;
+            }
+        }
+    }
+    let h = layout.encode();
+    img.write(0, &h)?;
+    img.write(1, &h)?;
+    println!(
+        "{path}: data partition formatted, {} MiB at LBA {}, store {id:016x}",
+        img.sectors >> 11,
+        img.base
+    );
+    Ok(())
+}
+
+fn data_show(path: &str) -> Result<()> {
+    use config_store::data::{DataLayout, RingHead, RingRead, RingScan, walk_block};
+    let store_id = Img::open(path)?.layout()?.id();
+    let mut img = Img::open_data(path)?;
+    let (h0, h1) = (img.read(0, 1)?, img.read(1, 1)?);
+    let (layout, copy) =
+        DataLayout::parse(&h0, &h1, img.sectors).map_err(|e| format!("data header: {e:?} (not formatted?)"))?;
+    println!(
+        "data: LBA {}, {} sectors, header copy {copy} generation {}, store {:016x}{}, {} MiB free",
+        img.base,
+        img.sectors,
+        layout.generation,
+        layout.store_id,
+        if layout.store_id == store_id { "" } else { " (NOT this image's store)" },
+        layout.free_sectors() >> 11
+    );
+    for a in layout.areas() {
+        if let Some(b) = a.as_blob() {
+            let [sa, sb] = img.slots(b)?;
+            let st = AreaState::from_slots(b, &sa, &sb);
+            println!(
+                "  {:8} blob first {:8} slot {:8} sectors   A: {}   B: {}",
+                a.name(),
+                a.first(),
+                b.slot_sectors,
+                describe(&st.a),
+                describe(&st.b)
+            );
+        }
+        if let Some(r) = a.as_ring() {
+            let mut scan = RingScan::new(&r);
+            for b in 0..r.blocks {
+                scan.block(&r, b, &img.read(r.block_lba(b), 1)?);
+            }
+            let (mut batches, mut bytes) = (0u64, 0u64);
+            let newest_walk = match scan.newest() {
+                Some(b) => walk_block(&r, &img.read(r.block_lba(b), config_store::data::BLOCK_SECTORS as u64)?),
+                None => Vec::new(),
+            };
+            let mut rd = RingRead::new(&scan);
+            while let Some(b) = rd.next_block() {
+                let walk = walk_block(&r, &img.read(r.block_lba(b), config_store::data::BLOCK_SECTORS as u64)?);
+                let Some(walk) = rd.take(&scan, walk) else { break };
+                batches += walk.len() as u64;
+                bytes += walk.iter().map(|(_, h)| h.len as u64).sum::<u64>();
+            }
+            let head = RingHead::find(&scan, &newest_walk);
+            println!(
+                "  {:8} ring first {:8} {} blocks   {batches} batches, {bytes} bytes; next: block {} sector {} seq {}",
+                a.name(),
+                a.first(),
+                r.blocks,
+                head.block,
+                head.offset,
+                head.next_seq
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Write the standard layout and clear every slot header, so records of
@@ -407,9 +533,10 @@ fn install_image(raw: &str, out: &str) -> Result<()> {
 }
 
 fn usage() -> String {
-    "usage: leatstore create <img> [--mib N] | format <img> [--force] | show <img> | id <img> | \
+    "usage: leatstore create <img> [--mib N] [--data-mib M] | format <img> [--force] | show <img> | id <img> | \
      put <img> <area> <file> [--raw] [--version N] [--trial] | get <img> <area> | \
-     corrupt <img> <area> [--slot A|B] | hash <password> | wg-key | install-image <raw img> <out>"
+     corrupt <img> <area> [--slot A|B] | hash <password> | wg-key | install-image <raw img> <out> | \
+     data format <img> [--force] | data show <img>"
         .into()
 }
 
@@ -426,7 +553,7 @@ fn run(args: &[String]) -> Result<()> {
         let mut i = 0;
         while i < args.len() {
             match args[i].as_str() {
-                "--mib" | "--version" | "--slot" => i += 2,
+                "--mib" | "--data-mib" | "--version" | "--slot" => i += 2,
                 a if a.starts_with("--") => i += 1,
                 a => {
                     v.push(a);
@@ -442,7 +569,9 @@ fn run(args: &[String]) -> Result<()> {
             .transpose()
     };
     match pos.as_slice() {
-        ["create", img] => create(img, num("--mib")?.unwrap_or(17)),
+        ["create", img] => create(img, num("--mib")?.unwrap_or(17), num("--data-mib")?),
+        ["data", "format", img] => data_format(img, flag("--force")),
+        ["data", "show", img] => data_show(img),
         ["format", img] => format(img, flag("--force")),
         ["show", img] => show(img),
         ["id", img] => id(img),
@@ -504,7 +633,7 @@ mod tests {
         let img = tmp("img");
         let toml = tmp("toml");
         std::fs::write(&toml, "version = 2\n[[network]]\nname = \"lan\"\nipv4 = \"10.20.0.1/24\"\n").unwrap();
-        create(&img, 17).unwrap();
+        create(&img, 17, None).unwrap();
         assert!(format(&img, false).is_err(), "refuses to reformat");
         assert_eq!(current(&img), None);
         put(&img, "config", &toml, false, None, false).unwrap();
@@ -526,5 +655,35 @@ mod tests {
         assert_eq!(current(&img), None, "format clears old records");
         let _ = std::fs::remove_file(&img);
         let _ = std::fs::remove_file(&toml);
+    }
+
+    #[test]
+    fn data_partition() {
+        use config_store::data::DataLayout;
+        let img = tmp("data");
+        // No data partition: refused.
+        create(&img, 17, None).unwrap();
+        assert!(data_show(&img).unwrap_err().contains("no data partition"));
+        create(&img, 17, Some(20)).unwrap();
+        let id = Img::open(&img).unwrap().layout().unwrap().id();
+        let mut d = Img::open_data(&img).unwrap();
+        assert_eq!((d.base, d.sectors), (17 << 11, 20 << 11));
+        let (l, _) = DataLayout::parse(&d.read(0, 1).unwrap(), &d.read(1, 1).unwrap(), d.sectors).unwrap();
+        assert_eq!(l.store_id, id);
+        assert!(l.area("blocklst").is_some() && l.area("log").is_some());
+        data_show(&img).unwrap();
+        assert!(data_format(&img, false).is_err(), "refuses to reformat");
+        data_format(&img, true).unwrap();
+        // A broken header copy 0: copy 1 still holds it.
+        let mut s = d.read(0, 1).unwrap();
+        s[40] ^= 1;
+        d.write(0, &s).unwrap();
+        data_show(&img).unwrap();
+        // Both broken: not formatted.
+        d.write(1, &s).unwrap();
+        assert!(data_show(&img).unwrap_err().contains("BadChecksum"));
+        // The store is untouched by all of it.
+        assert_eq!(Img::open(&img).unwrap().layout().unwrap().id(), id);
+        let _ = std::fs::remove_file(&img);
     }
 }

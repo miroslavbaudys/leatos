@@ -13,6 +13,8 @@
 //! - [`Layout`]: parse, build and encode the store header
 //! - [`RecordHeader`], [`check_slot`], [`AreaState`]: read side
 //! - [`WritePlan`]: write side (the caller performs the sector writes)
+//! - [`data`]: the data partition (p3, docs/data-partition.md): its
+//!   header, blob areas (these records) and ring areas (append-only)
 //!
 //! `#![no_std]` + `alloc`, sans-IO, no unsafe: sectors in, plans out.
 
@@ -21,6 +23,7 @@
 
 extern crate alloc;
 
+pub mod data;
 mod layout;
 pub mod mbr;
 mod record;
@@ -61,6 +64,10 @@ pub enum Error {
     /// record, and a save after `u64::MAX - 1` is refused (a correct
     /// writer never gets there; only a crafted or damaged store does).
     LastSequence,
+    /// A ring area that is not whole blocks, or fewer than two.
+    BadRingSize,
+    /// A data partition area of an unknown kind.
+    BadAreaKind,
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -93,3 +100,5 @@ fn seal_sector(s: &mut [u8; SECTOR]) {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod data_tests;

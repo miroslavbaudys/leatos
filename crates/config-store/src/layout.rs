@@ -60,7 +60,7 @@ impl Area {
         &self.name
     }
 
-    fn from_raw(name: [u8; 8], first: u32, slot_sectors: u32) -> Result<Self, Error> {
+    pub(crate) fn from_raw(name: [u8; 8], first: u32, slot_sectors: u32) -> Result<Self, Error> {
         let len = name.iter().position(|&c| c == 0).unwrap_or(8);
         if name[len..].iter().any(|&c| c != 0) {
             return Err(Error::BadAreaName);

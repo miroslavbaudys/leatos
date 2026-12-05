@@ -153,6 +153,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "data"
+path = "fuzz_targets/data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "dns_tcp"
 path = "fuzz_targets/dns_tcp.rs"
 test = false
