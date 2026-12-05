@@ -567,6 +567,16 @@
       <details id="diskattrs"><summary>SMART attributes</summary><table id="dattrs"></table></details>
       <p class="hint">Read at boot and every 30 minutes. Only SATA and NVMe disks report health; a virtual disk's values are its hypervisor's.</p>
     </div>
+    <div class="card" id="datacard" hidden><h3>Disk usage</h3>
+      <table class="kv" id="datast"></table>
+      <div class="row"><button id="datacreate" class="plain" hidden>Create the data partition…</button><button id="dataformat" class="plain" hidden>Format the data partition…</button></div>
+      <div id="dataplan" hidden>
+        <pre id="dataplantext" class="msg"></pre>
+        <div class="row"><button id="dataconfirm" class="danger"></button><button id="datacancel" class="plain">Cancel</button></div>
+      </div>
+      <div id="datamsg" class="msg"></div>
+      <p class="hint">The data partition is the rest of the store's disk: it keeps the blocklist set across reboots, later the log (docs/data-partition.md). Creating it adds one entry to the disk's partition table; the boot and store partitions stay as they are. Each step shows what it writes first.</p>
+    </div>
     <div class="card"><h3>Backup and restore</h3>
       <div class="row"><a id="export" href="/api/config" download="config.toml">Export config.toml</a>
         <label class="check" style="margin:0">Import:<input id="import" type="file" accept=".toml,text/plain"></label>
@@ -917,6 +927,77 @@ function showDisk(list) {
   if ($("diskattrs").open) showAttrs();
   selftestMsg(list);
 }
+// data = {used, disk_mib, partitions, store, ...} (docs/data-partition.md):
+// the disk's partitions, the store's areas, the data partition's areas,
+// or what Create would make.
+const PART_KIND = { "0x0c": "boot (FAT32)", "0xda": "leatos" };
+const meter = (used, total) => `<div class="fill"><i class="live" style="width:${Math.min(100, total ? 100 * used / total : 0).toFixed(1)}%"></i></div>`;
+const AREA_TEXT = { config: "config", leases: "DHCP leases, RTC mark", images: "stored kernels", blocklst: "blocklist set", log: "log" };
+function showData(d) {
+  $("datacard").hidden = !d;
+  if (!d) return;
+  const mib = (m) => bytes(m * 1048576);
+  const parts = (d.partitions ?? []).map((p) => {
+    const what = d.used && p.n === d.partition ? "data" : p.kind === "0xda" && p.n === Math.min(...d.partitions.filter((q) => q.kind === "0xda").map((q) => q.n)) ? "store" : PART_KIND[p.kind] ?? p.kind;
+    return `p${p.n} ${esc(what)} ${mib(p.mib)}`;
+  });
+  const end = Math.max(0, ...(d.partitions ?? []).map((p) => p.from_mib + p.mib));
+  const free = d.disk_mib - end;
+  const r = [["Disk", `${mib(d.disk_mib)}: ${parts.join(" · ")}${free > 1 ? ` · ${mib(free)} not partitioned` : ""}` + meter(end, d.disk_mib)]];
+  for (const a of d.store ?? []) {
+    r.push([`Store: ${AREA_TEXT[a.name] ?? a.name}`, `${bytes(a.used_bytes)} of ${bytes(a.slot_bytes)}` + meter(a.used_bytes, a.slot_bytes)]);
+  }
+  if (d.used) {
+    r.push(["Data partition", `p${d.partition}, ${mib(d.mib)} · header generation ${n(d.generation)}${d.free_mib ? ` · ${mib(d.free_mib)} for later areas` : ""}`]);
+    for (const a of d.areas ?? []) {
+      const label = `Data: ${AREA_TEXT[a.name] ?? a.name}`;
+      if (a.kind === "blob") {
+        r.push([label, `${bytes(a.used_bytes)} of ${bytes(a.slot_bytes)} <span class="muted">(two copies: the one before stays until the next save)</span>` + meter(a.used_bytes, a.slot_bytes)]);
+      } else {
+        r.push([label, `${n(a.in_use)} of ${n(a.blocks)} MiB blocks in use, next entry ${n(a.next_seq)}${a.newest ? `<br><span class="muted">newest: ${esc(a.newest)}</span>` : ""}` + meter(a.in_use, a.blocks)]);
+      }
+    }
+  } else {
+    r.push(["Data partition", `none <span class="muted">(${esc(d.note)})</span>`]);
+    r.push(["Create", d.create ? `p${d.create.partition}: ${mib(d.create.mib)} from ${mib(d.create.from_mib)}, ${esc(d.create.areas)}` : `not possible: ${esc(d.create_refused ?? "")}`]);
+  }
+  $("datast").innerHTML = rows(r);
+  $("datacreate").hidden = d.used || !d.create;
+  $("dataformat").hidden = !(d.used || d.format);
+}
+// Create / Format: the router's plan first, then the second button writes
+// it (within a minute; the router checks the disk is still as planned).
+let dataAction = null, dataTimer = 0;
+function dataPlanHide() { $("dataplan").hidden = true; dataAction = null; clearTimeout(dataTimer); }
+async function dataPlan(action) {
+  if (!(await ensureLogin())) return;
+  dataPlanHide();
+  $("datamsg").textContent = "Asking the router…";
+  try {
+    const { r, j } = await api("POST", `/api/storage/data/${action}`);
+    if (!j.ok) { $("datamsg").textContent = `Refused (${r.status}): ${j.error}`; return; }
+    $("datamsg").textContent = "";
+    $("dataplantext").textContent = j.detail;
+    $("dataconfirm").textContent = action === "create" ? "Create it" : "Format it (erases it)";
+    $("dataplan").hidden = false;
+    dataAction = action;
+    dataTimer = setTimeout(() => { dataPlanHide(); $("datamsg").textContent = "The plan expired: show it again."; }, (j.confirm_within_s - 5) * 1000);
+  } catch (e) { $("datamsg").textContent = "Request failed: " + e; }
+}
+$("datacreate").onclick = () => dataPlan("create");
+$("dataformat").onclick = () => dataPlan("format");
+$("datacancel").onclick = () => { dataPlanHide(); $("datamsg").textContent = ""; };
+$("dataconfirm").onclick = async () => {
+  const action = dataAction;
+  if (!action) return;
+  dataPlanHide();
+  $("datamsg").textContent = "Writing…";
+  try {
+    const { r, j } = await api("POST", `/api/storage/data/${action}/confirm`);
+    $("datamsg").textContent = j.ok ? j.detail.split("\n")[0] : `Not written (${r.status}): ${j.error}`;
+    refresh();
+  } catch (e) { $("datamsg").textContent = "Request failed: " + e; }
+};
 // A self-test started from this page (time of the request): its message
 // says "running" while a reading shows it so, and goes once a reading
 // taken after the start shows it ended (the "Last self-test" row has the
@@ -1229,6 +1310,7 @@ async function refresh() {
   if (st.cpu) showCpu(st.cpu);
   showTemp(st.temp);
   showDisk(st.disk_health);
+  showData(st.data);
   showMem(st.memory, st.heap, st.pool);
   if (page === "") drawRate();
   authAvailable = !!st.mgmt.auth; showLogin();

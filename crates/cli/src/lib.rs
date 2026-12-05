@@ -46,7 +46,7 @@ pub enum LogArg {
 }
 
 /// What `dns block` does (docs/dns-blocklists.md §6).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StorageArg {
     /// Its areas and their use.
     Status,

@@ -496,7 +496,10 @@ direction moved under 1 Mbit/s.
   the foreign p3: shown, `yes`, in use, batch 1 after the next boot. A saved blocklist set
   (`leatstore data blocklist-put`) for a list URL that cannot be fetched: loaded at boot, its
   names blocked before any fetch and after the fetch fails; controls: no saved set, a set for a
-  URL the config no longer has: not blocked.
+  URL the config no longer has: not blocked. The web interface (run 8, mgmt on the WAN): the
+  status shows the disk, the store's areas and the plan; create and format over
+  `POST /api/storage/data/…` with confirm; controls: confirm without a plan (409), no
+  password (401), MBR unchanged until confirmed.
 - `scripts/store-test.sh` (also `LEATOS_ARCH=x86_64`): store read at boot, config save via the web
   interface + reboot, trials (confirm, timeout, revert, kill during the trial), corruption negative
   controls. Also with `QEMU_STORE_BUS=sd` (and `STORE_MIB=4096` for SDHC), `=ahci`, `=scsi`

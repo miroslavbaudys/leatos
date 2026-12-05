@@ -223,6 +223,10 @@ enum Route {
     Disk,
     /// Start a self-test on the store disk: extended or short.
     DiskSelfTest(bool),
+    /// `POST /api/storage/data/{create,format}[/confirm]`: the data
+    /// partition (docs/data-partition.md §5.2): the plan, or with
+    /// `/confirm` (within a minute of it) written.
+    Storage(cli::StorageArg),
 }
 
 /// Work for the store, done by the services task (it may take a while and
@@ -249,6 +253,8 @@ pub enum StoreOp {
     /// Start a background self-test on the store disk (extended or short;
     /// docs/disk-health.md §2.4).
     SelfTest(bool),
+    /// Create or format the data partition (`datapart::run`).
+    Data(cli::StorageArg),
 }
 
 /// A trial this boot runs (a config or a kernel).
@@ -583,6 +589,22 @@ impl Mgmt {
                     false,
                 )
             }
+            (StoreOp::Data(arg), Ok(text)) => {
+                let shown = matches!(arg, cli::StorageArg::Create { yes: false } | cli::StorageArg::Format { yes: false });
+                if !shown {
+                    println!("  mgmt            : data partition: {}", text.lines().next().unwrap_or(""));
+                }
+                (
+                    200,
+                    format!(
+                        "{{\"ok\":true,\"detail\":{},\"confirm_within_s\":{}}}",
+                        json_str(&text),
+                        if shown { crate::datapart::CONFIRM_FOR.as_secs() } else { 0 }
+                    ),
+                    false,
+                )
+            }
+            (StoreOp::Data(_), Err(e)) => (409, format!("{{\"ok\":false,\"error\":{}}}", json_str(&e)), false),
             (StoreOp::SelfTest(_), Err(e)) => {
                 println!("  mgmt            : disk self-test refused: {e}");
                 (409, format!("{{\"ok\":false,\"error\":{}}}", json_str(&e)), false)
@@ -747,6 +769,10 @@ impl Mgmt {
             (Method::Get, "/api/disk") => Ok(Route::Disk),
             (Method::Post, "/api/disk/selftest/short") => Ok(Route::DiskSelfTest(false)),
             (Method::Post, "/api/disk/selftest/extended") => Ok(Route::DiskSelfTest(true)),
+            (Method::Post, "/api/storage/data/create") => Ok(Route::Storage(cli::StorageArg::Create { yes: false })),
+            (Method::Post, "/api/storage/data/create/confirm") => Ok(Route::Storage(cli::StorageArg::Create { yes: true })),
+            (Method::Post, "/api/storage/data/format") => Ok(Route::Storage(cli::StorageArg::Format { yes: false })),
+            (Method::Post, "/api/storage/data/format/confirm") => Ok(Route::Storage(cli::StorageArg::Format { yes: true })),
             (
                 _,
                 "/" | "/index.html" | "/api/info" | "/api/status" | "/api/upgrade" | "/api/upgrade/persist"
@@ -755,7 +781,9 @@ impl Mgmt {
                 | "/api/config/effective.json" | "/api/config/confirm"
                 | "/api/config/revert" | "/api/login" | "/api/logout" | "/api/log" | "/api/log/boot" | "/api/log/prev"
                 | "/api/disk/raw" | "/api/disk" | "/api/disk/selftest/short"
-                | "/api/disk/selftest/extended" | "/api/dns/block/update" | "/api/dns/block/test",
+                | "/api/disk/selftest/extended" | "/api/dns/block/update" | "/api/dns/block/test"
+                | "/api/storage/data/create" | "/api/storage/data/create/confirm"
+                | "/api/storage/data/format" | "/api/storage/data/format/confirm",
             ) => {
                 Err((405, "method not allowed"))
             }
@@ -792,6 +820,7 @@ impl Mgmt {
                         | Route::DiskRaw
                         | Route::Disk
                         | Route::DiskSelfTest(_)
+                        | Route::Storage(_)
                         | Route::BlockUpdate
                 )
             {
@@ -807,7 +836,11 @@ impl Mgmt {
             if self_test && !self.has_store {
                 return Err((501, "no store: the self-test runs on the store's disk"));
             }
-            if (changes_config || changes_image || self_test) && self.op_busy {
+            let storage = matches!(r, Route::Storage(_));
+            if storage && !self.has_store {
+                return Err((501, "no store: the data partition goes on the store's disk"));
+            }
+            if (changes_config || changes_image || self_test || storage) && self.op_busy {
                 return Err((409, "another store operation is in progress"));
             }
             match r {
@@ -983,6 +1016,10 @@ impl Mgmt {
             }
             Route::DiskSelfTest(extended) => {
                 self.op = Some((Some(i), StoreOp::SelfTest(extended)));
+                self.op_busy = true;
+            }
+            Route::Storage(arg) => {
+                self.op = Some((Some(i), StoreOp::Data(arg)));
                 self.op_busy = true;
             }
             Route::ConfigConfirm

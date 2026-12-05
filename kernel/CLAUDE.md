@@ -249,7 +249,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
     `ring_read`) through `config_store::data`; `data_create` / `data_format` (re-planned and
     compared with the plan shown, format before the MBR, read back). `src/datapart.rs` (in
     `svc`): one `log` batch per boot, the status for `storage data` and `/api/status` `data`,
-    `storage data create|format [yes]` (`yes` within 60 s of the plan shown).
+    `storage data create|format [yes]` (`yes` within 60 s of the plan shown), the same through
+    `POST /api/storage/data/…` (`run`); refreshed after every store op.
   - DHCP leases live in the `leases` area (`net/svc.rs` `LeaseStore`): restored at boot, written
     when the bound set changes (checked every 60 s) and before reboot/upgrade; format
     `proto_dhcp::v4::persist` (version 3 also carries the RTC's mark, `wallclock`).

@@ -668,6 +668,7 @@ async fn store_op(
             .map(|()| (String::from("erased"), None))
             .map_err(e),
         StoreOp::SelfTest(extended) => st.self_test(*extended).await.map(|()| (String::from("started"), None)),
+        StoreOp::Data(arg) => crate::datapart::run(st, *arg).await.map(|t| (t, None)),
     }
 }
 
@@ -915,6 +916,10 @@ pub async fn run(
         }
         if let Some(svc) = services.as_mut() {
             svc.step(&mut hosts, sh);
+            // A data partition made or formatted: the set goes there now.
+            if crate::datapart::take_changed() {
+                svc.blocklist_save_soon();
+            }
             // Lists changed: the set goes to the data partition (yields
             // while the disk works).
             if let Some(st) = store.as_mut().filter(|s| s.data().is_some())
@@ -967,6 +972,11 @@ pub async fn run(
                 }
             }
             mgmt.op_done(conn, &op, r.map(|(detail, _)| detail));
+            // The store's use changed (a config, a kernel, the data
+            // partition): the status follows (a dozen sector reads).
+            if let Some(st) = store.as_mut() {
+                crate::datapart::refresh(st).await;
+            }
         }
         if leases.due() {
             leases.save(store.as_mut(), services.as_ref()).await;

@@ -25,6 +25,12 @@
 #      loaded at boot, a listed name blocked by that list before any
 #      fetch, the failed fetch keeps it. Controls: no saved set, and a set
 #      whose URL the config no longer has (dropped): not blocked.
+#   8. the web interface (`POST /api/storage/data/...`, mgmt on the WAN,
+#      host port forwarded): `/api/status` shows the disk, the store's use
+#      and what create would make; confirm without a plan, and any POST
+#      without the password, refused (MBR unchanged); create shows it,
+#      confirm writes it; status shows its areas; format + confirm makes
+#      generation 2 (the host tool agrees).
 #
 #   scripts/data-test.sh
 #   LEATOS_ARCH=x86_64 scripts/data-test.sh
@@ -112,9 +118,9 @@ expect_log "data partition found on the store's disk" "store at LBA .*; data par
 wait_count 1 "boot recorded as batch" "$T" || true
 expect_log "the boot is recorded as batch 1" "data            : boot recorded as batch 1$"
 send "storage data status"
-expect "storage data status names the partition" "^data partition p2: 32 MiB, header copy 0 generation 1"
-expect "  ... and the blob area" "^  blocklst A: empty   B: empty"
-expect "  ... and the log ring with the boot" "^  log      ring: 1 of 17 blocks in use, next batch 2; newest: boot: leatos "
+expect "storage data status names the partition" "^data partition p2: 32 MiB of the 49 MiB disk, header copy 0 generation 1"
+expect "  ... and the blob area" "^  blocklst 2 x 7 MiB, 0 KiB used (0 %); A: empty   B: empty"
+expect "  ... and the log ring with the boot" "^  log      ring 17 MiB, 1 of 17 blocks in use (5 %), next batch 2; newest: boot: leatos "
 n=$(count "data            : boot recorded as batch")
 printf 'reboot\r' >&3
 wait_count $((n + 1)) "data            : boot recorded as batch" $((T * 2)) || true
@@ -172,7 +178,7 @@ BEFORE=$(mbr_hash "$IMG")
 boot create "$IMG"
 expect_log "no data partition yet" "; no data partition$"
 send "storage data create yes"
-expect "yes before the plan is shown: refused" "error: run storage data create first"
+expect "yes before the plan is shown: refused" "error: no plan shown in the last minute"
 send "storage data create"
 expect "create shows the partition" "^would create p2, type 0xda: 46 MiB from LBA 34816 (17 MiB) to 63 MiB of the 64 MiB disk"
 expect "  ... its areas" "^areas: blocklst (2 x 11 MiB), log (ring 23 MiB)"
@@ -180,7 +186,7 @@ expect "  ... asks for yes" 'type "storage data create yes" within 60 s'
 if [[ "$(mbr_hash "$IMG")" == "$BEFORE" ]]; then pass "  ... nothing written yet (MBR unchanged)"; else fail "  ... nothing written yet (MBR unchanged)"; fi
 send "storage data create yes"
 expect "create yes writes it" "^created p2 (46 MiB)"
-expect "  ... and it is in use at once" "^data partition p2: 46 MiB, header copy 0 generation 1"
+expect "  ... and it is in use at once" "^data partition p2: 46 MiB of the 64 MiB disk, header copy 0 generation 1"
 send "storage data create"
 expect "create again: refused" "error: p2 is the data partition already"
 n=$(count "data            : boot recorded as batch")
@@ -205,7 +211,7 @@ boot full "$IMG"
 send "storage data create"
 expect "refused" "error: no data partition can be made: 0 MiB free after the last partition, at least 16 MiB needed"
 send "storage data create yes"
-expect "  ... yes too" "error: run storage data create first"
+expect "  ... yes too" "error: no plan shown in the last minute"
 stop
 if [[ "$(mbr_hash "$IMG")" == "$BEFORE" ]]; then pass "  ... MBR unchanged"; else fail "  ... MBR unchanged"; fi
 
@@ -221,7 +227,7 @@ for case in b c; do
   fi
   send "storage data format yes"
   expect "  ... yes formats it" "^formatted p2"
-  expect "  ... in use at once" "^data partition p2: 32 MiB, header copy 0 generation"
+  expect "  ... in use at once" "^data partition p2: 32 MiB of the [0-9]* MiB disk, header copy 0 generation"
   n=$(count "data            : boot recorded as batch")
   printf 'reboot\r' >&3
   wait_count $((n + 1)) "data            : boot recorded as batch" $((T * 2)) || true
@@ -268,6 +274,53 @@ for case in saved none other; do
   esac
   stop
 done
+
+echo "== 8. the web interface"
+PORT="${DATA_TEST_PORT:-18083}"
+URL="http://127.0.0.1:$PORT"
+AUTH=admin:test
+json() { python3 -I -c 'import json,sys
+v=json.load(open(sys.argv[1]))
+for k in sys.argv[2].split("."): v=v[k] if not isinstance(v,list) else v[int(k)]
+print(json.dumps(v) if isinstance(v,(dict,list,bool)) or v is None else v)' "$@" 2>/dev/null || true; }
+code() { curl -s -m 30 -o "$WORK/resp" -w '%{http_code}' "$@" || true; }
+post() { code -u "$AUTH" -X POST "$URL/api/storage/data/$1"; }
+status() { curl -s -m 10 -u "$AUTH" -o "$WORK/status" "$URL/api/status" || true; json "$WORK/status" "data.$1"; }
+check() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1 (want '$2', got '$3')"; fi; }
+IMG="$WORK/w.img"
+"$LEATSTORE" create "$IMG" --mib 17 >/dev/null
+dd if=/dev/zero of="$IMG" bs=1048576 seek=63 count=1 conv=notrunc 2>/dev/null
+ID=$("$LEATSTORE" id "$IMG")
+BEFORE=$(mbr_hash "$IMG")
+QEMU_APPEND="mgmt=wan mgmt_pass=test" QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" boot web "$IMG"
+wait_count 1 "mgmt            : http" "$T" || true
+check "status: no data partition, the disk, create would make p2 (46 MiB)" "false 64 2 46" \
+  "$(status used) $(status disk_mib) $(status create.partition) $(status create.mib)"
+check "  ... the store's areas and their use" "config leases images" \
+  "$(python3 -I -c 'import json,sys; print(" ".join(a["name"] for a in json.load(open(sys.argv[1]))["data"]["store"]))' "$WORK/status" 2>/dev/null || true)"
+check "  ... the disk's partitions (p1 = the store)" "1 0xda 1 16" \
+  "$(status partitions.0.n) $(status partitions.0.kind) $(status partitions.0.from_mib) $(status partitions.0.mib)"
+check "confirm without a plan: refused" "409 no plan shown" "$(post create/confirm) $(json "$WORK/resp" error | cut -c1-13)"
+check "a POST without the password: refused" 401 "$(code -X POST "$URL/api/storage/data/create")"
+check "create shows the plan (60 s to confirm)" "200 60" "$(post create) $(json "$WORK/resp" confirm_within_s)"
+check "  ... the plan's text" "would create p2, type 0xda: 46 MiB from LBA 34816" "$(json "$WORK/resp" detail | head -1 | cut -c1-49)"
+if [[ "$(mbr_hash "$IMG")" == "$BEFORE" ]]; then pass "  ... nothing written yet (MBR unchanged)"; else fail "  ... nothing written yet (MBR unchanged)"; fi
+check "confirm writes it" "200 created p2 (46 MiB)" "$(post create/confirm) $(json "$WORK/resp" detail | head -1)"
+check "status: in use, its areas" "true 2 blocklst blob log ring" \
+  "$(status used) $(status partition) $(status areas.0.name) $(status areas.0.kind) $(status areas.1.name) $(status areas.1.kind)"
+check "  ... the disk has 2 partitions" "2 0xda 17 46" \
+  "$(status partitions.1.n) $(status partitions.1.kind) $(status partitions.1.from_mib) $(status partitions.1.mib)"
+check "create again: refused" "409" "$(post create)"
+check "format shows the plan" "200" "$(post format)"
+check "  ... confirm formats it" "200 formatted p2 2" "$(post format/confirm) $(json "$WORK/resp" detail | head -1) $(status generation)"
+expect_log "  ... the console notes it" "mgmt            : data partition: formatted p2"
+stop
+SHOW=$("$LEATSTORE" data show "$IMG" 2>&1 || true)
+if echo "$SHOW" | grep -q "^data: LBA 34816, 94208 sectors, header copy [01] generation 2, store $ID,"; then
+  pass "leatstore reads it (generation 2)"
+else
+  fail "leatstore reads it (generation 2) ($(echo "$SHOW" | head -1))"
+fi
 
 if [[ "$FAILED" == 0 ]]; then echo "DATA TEST: PASS"; else echo "DATA TEST: FAIL"; fi
 exit "$FAILED"

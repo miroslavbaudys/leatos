@@ -153,6 +153,21 @@ As built (step 3):
   flush, read back), then sector 0, flush, read back, then probed as at boot: in use at once.
   Writes outside the store's disk or over the store are refused (`Part::At`).
   `data_format`: the same on the partition the MBR names, whatever its header.
+
+As built (web interface, 2026-12-05; for routers without a serial console):
+
+- `POST /api/storage/data/create` and `/format` (password, a store op in `svc`): the plan, the
+  same text as the CLI's, and `confirm_within_s`; `…/create/confirm` and `…/format/confirm`
+  write it as `yes` does (same plan, same check, refused without one shown in the last minute).
+  The CLI and the web share one plan (`datapart::run`).
+- `/api/status` `data`: the disk's size and MBR entries (`partitions`), the store's areas with
+  their newest record's size (`store`; header sectors only), and either the data partition's
+  areas with their use (a blob's newest record, a ring's blocks in use, kept by the appends,
+  so no scan) or what `create` would make (`create`, `create_refused`) and whether `format`
+  can start one again. Refreshed at boot and after every store operation.
+- The System page's "Disk usage" card: the partitions and the store's and the data
+  partition's areas as bars; Create / Format show the router's plan, a second button writes it.
+- A partition just made or formatted gets the blocklist set at once (no wait for a download).
 - The commands run in `svc` (`CliAction::Storage`), so the CLI waits; there is no web form
   yet.
 
@@ -223,7 +238,8 @@ The MBR write is the only change to a sector that matters for booting. It is one
 the disk writes whole, and the entries for p1 and p2 are written back unchanged, so a power cut
 leaves either the old or the new table; with the format already in place, the new table is
 usable at once. `storage data status` shows the partition, its areas and their use;
-`storage data format` starts it again (confirmation).
+`storage data format` starts it again (confirmation). Both are also on the web interface
+(System, "Disk usage"; `POST /api/storage/data/…`, §4 as built).
 
 Carry and reflash (`apu-reflash.sh`, `install_keep`): p3 is **not** carried; the new disk gets
 its own empty p3 and fetches again.

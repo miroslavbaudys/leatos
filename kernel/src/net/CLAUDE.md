@@ -216,6 +216,9 @@ The web interface on :80.
     `/api/disk/raw` (raw sectors as hex), `POST /api/disk/selftest/short|extended` (a store op in
     `svc`: 501 without a store, 409 while one runs or the disk has none), all auth
     (`disk_health.rs`); `/api/status` `disk_health`. The System page's "Disk health" card.
+    `POST /api/storage/data/{create,format}[/confirm]` (store op `Data`: the plan, then written;
+    `datapart::run`, shared with the CLI); `/api/status` `data` (`datapart::json`: partitions,
+    store and data areas' use); the System page's "Disk usage" card.
   - `POST /api/upgrade` streamed into the staging area; `POST /api/upgrade/persist` (stored as a
     trial, reboot) + `/api/upgrade/confirm|revert`; `POST /api/reboot`.
   - `GET /api/config[.json]`, `GET /api/config/effective[.json]` (boot arguments applied: for moving

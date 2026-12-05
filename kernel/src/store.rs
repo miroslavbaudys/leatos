@@ -96,8 +96,9 @@ pub struct DataPart {
     pub layout: DataLayout,
     /// Which header copy is current.
     pub copy: u64,
-    /// Rings scanned since boot: where the next batch goes.
-    heads: Vec<(&'static str, RingHead)>,
+    /// Rings scanned since boot: where the next batch goes, kept up to
+    /// date by appends (so the status needs no scan).
+    heads: Vec<(&'static str, RingInfo)>,
 }
 
 /// Which partition an access is for.
@@ -555,12 +556,6 @@ impl Store {
         self.write_record_in(Part::Data, &area, version, u32::MAX, payload, 0).await
     }
 
-    /// Both slots of blob area `name`, for the status.
-    pub async fn data_slots(&mut self, name: &'static str) -> Result<AreaState, Error> {
-        let area = self.blob(name)?;
-        Ok(self.state_in(Part::Data, &area).await?.0)
-    }
-
     /// Scan ring `name`: each block's first sector, then the newest block
     /// (docs/data-partition.md §3.3). Remembers the head for appends.
     pub async fn ring_open(&mut self, name: &'static str) -> Result<RingInfo, Error> {
@@ -575,10 +570,29 @@ impl Store {
             None => Vec::new(),
         };
         let head = RingHead::find(&scan, &walk);
+        let info = RingInfo { blocks: ring.blocks, in_use: scan.read_order().len() as u32, head };
         let d = self.data.as_mut().ok_or(Error::NoData)?;
         d.heads.retain(|(n, _)| *n != name);
-        d.heads.push((name, head));
-        Ok(RingInfo { blocks: ring.blocks, in_use: scan.read_order().len() as u32, head })
+        d.heads.push((name, info));
+        Ok(info)
+    }
+
+    /// Ring `name` as the last scan and the appends since left it, if it
+    /// was opened.
+    pub fn ring_info(&self, name: &str) -> Option<RingInfo> {
+        self.data.as_ref()?.heads.iter().find(|(n, _)| *n == name).map(|(_, i)| *i)
+    }
+
+    /// The headers of blob area `name`'s slots (one sector each; the
+    /// payload's CRC is not checked): for the status.
+    pub async fn data_blob_headers(&mut self, name: &'static str) -> Result<[Option<RecordHeader>; 2], Error> {
+        let area = self.blob(name)?;
+        let mut out = [None, None];
+        for (i, slot) in [Slot::A, Slot::B].into_iter().enumerate() {
+            let s = self.read_in(Part::Data, area.slot_lba(slot), 1).await?;
+            out[i] = RecordHeader::parse(&area, &s).ok();
+        }
+        Ok(out)
     }
 
     /// Append one batch to ring `name` (opened first if it was not):
@@ -586,8 +600,8 @@ impl Store {
     /// After a failure the ring is scanned again before the next append.
     pub async fn ring_append(&mut self, name: &'static str, payload: &[u8]) -> Result<BatchHeader, Error> {
         let ring = self.ring(name)?;
-        let head = match self.data.as_ref().and_then(|d| d.heads.iter().find(|(n, _)| *n == name)) {
-            Some((_, h)) => *h,
+        let head = match self.ring_info(name) {
+            Some(i) => i.head,
             None => self.ring_open(name).await?.head,
         };
         let plan = head.plan_append(&ring, payload).map_err(Error::Plan)?;
@@ -613,9 +627,14 @@ impl Store {
         match r {
             Ok(()) => {
                 if let Some(d) = self.data.as_mut()
-                    && let Some((_, h)) = d.heads.iter_mut().find(|(n, _)| *n == name)
+                    && let Some((_, i)) = d.heads.iter_mut().find(|(n, _)| *n == name)
                 {
-                    *h = plan.next;
+                    // Into a block not in use before: one more in use (a
+                    // reused oldest block keeps the count).
+                    if plan.block != i.head.block || i.in_use == 0 {
+                        i.in_use = (i.in_use + 1).min(i.blocks);
+                    }
+                    i.head = plan.next;
                 }
                 Ok(plan.header)
             }
@@ -637,6 +656,31 @@ impl Store {
         let id = self.id();
         (self.data, self.data_note) = probe_data(&mut self.disk, &mbr, id).await;
         Ok(())
+    }
+
+    /// The store disk's partitions (sector 0's entries), for the status.
+    pub async fn partitions(&mut self) -> Result<Vec<mbr::Partition>, Error> {
+        let m = self.read_mbr().await?;
+        Ok(mbr::partitions(&m).map(|p| p.into_iter().flatten().collect()).unwrap_or_default())
+    }
+
+    /// Each store area: (name, slot size in bytes, size of its newest
+    /// valid record or 0). Header sectors only: a kernel image is not read.
+    pub async fn usage(&mut self) -> Result<Vec<(String, u64, u64)>, Error> {
+        let mut out = Vec::new();
+        for a in self.layout.areas().to_vec() {
+            let mut newest: Option<RecordHeader> = None;
+            for slot in [Slot::A, Slot::B] {
+                let s = self.read(a.slot_lba(slot), 1).await?;
+                if let Ok(h) = RecordHeader::parse(&a, &s)
+                    && newest.is_none_or(|n| h.seq > n.seq)
+                {
+                    newest = Some(h);
+                }
+            }
+            out.push((String::from(a.name()), (a.slot_sectors as u64 - 1) * SECTOR as u64, newest.map_or(0, |h| h.len as u64)));
+        }
+        Ok(out)
     }
 
     /// The store disk's size in MiB.
@@ -734,6 +778,7 @@ impl Store {
 
     /// The newest batches of ring `name`, newest first, at most
     /// `max_blocks` blocks read: (seq, payload).
+    #[allow(dead_code)] // its user is M22 step 6 (the log page, `log show`)
     pub async fn ring_read(&mut self, name: &'static str, max_blocks: u32) -> Result<Vec<(u64, Vec<u8>)>, Error> {
         let ring = self.ring(name)?;
         let mut scan = RingScan::new(&ring);

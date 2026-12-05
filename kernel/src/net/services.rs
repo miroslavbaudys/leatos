@@ -1517,6 +1517,11 @@ impl LanServices {
         self.blocklists.take_save()
     }
 
+    /// Save the set at the next chance (a data partition just appeared).
+    pub fn blocklist_save_soon(&mut self) {
+        self.blocklists.save_soon();
+    }
+
     /// What saving it did (for the status).
     pub fn blocklist_saved(&mut self, note: String) {
         self.blocklists.stored = Some(note);

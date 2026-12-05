@@ -14,6 +14,7 @@ use crate::store::{FormatPlan, Store};
 use crate::timer::{self, Instant};
 use cli::StorageArg;
 use config_store::data::{CreatePlan, DataLayout};
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use alloc::boxed::Box;
 use alloc::format;
@@ -69,8 +70,11 @@ pub async fn save_blocklists(st: &mut Store, svc: &mut crate::net::services::Lan
 /// The status as text (CLI) and JSON (`/api/status`); empty until `boot`.
 static STATUS: spin::Mutex<(String, String)> = spin::Mutex::new((String::new(), String::new()));
 
+/// The log ring's newest batch as text (the boot line until step 6).
+static NEWEST: spin::Mutex<String> = spin::Mutex::new(String::new());
+
 /// How long a shown plan can be confirmed with `yes`.
-const CONFIRM_FOR: Duration = Duration::from_secs(60);
+pub const CONFIRM_FOR: Duration = Duration::from_secs(60);
 
 /// The plan last shown, and when.
 enum Shown {
@@ -99,9 +103,35 @@ fn shown_fresh() -> Option<Shown> {
     }
 }
 
+/// Created or formatted since [`take_changed`] last looked: the services
+/// task saves what belongs there (the blocklist set) at once.
+static CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the data partition was created or formatted since the last call.
+pub fn take_changed() -> bool {
+    CHANGED.swap(false, Ordering::Relaxed)
+}
+
 /// `storage data create|format [yes]`, in `svc`: the text to print.
 pub async fn command(store: Option<&mut Store>, arg: StorageArg) -> String {
     let Some(st) = store else { return String::from("error: no store") };
+    let cli_hint = match &arg {
+        StorageArg::Create { yes: false } => Some("create"),
+        StorageArg::Format { yes: false } => Some("format"),
+        _ => None,
+    };
+    match run(st, arg).await {
+        Ok(t) => match cli_hint {
+            Some(c) => format!("{t}\ntype \"storage data {c} yes\" within {} s to write it", CONFIRM_FOR.as_secs()),
+            None => t,
+        },
+        Err(e) => format!("error: {e}"),
+    }
+}
+
+/// Create or format (shown, or with `yes` written), for the CLI and the
+/// web interface (`POST /api/storage/data/...`): the plan or the result.
+pub async fn run(st: &mut Store, arg: StorageArg) -> Result<String, String> {
     let r = match arg {
         StorageArg::Status => Ok(cli_text()),
         StorageArg::Create { yes: false } => show_create(st).await,
@@ -110,26 +140,31 @@ pub async fn command(store: Option<&mut Store>, arg: StorageArg) -> String {
             Some(Shown::Create(p)) => match st.data_create(&p).await {
                 Ok(()) => {
                     println!("  data            : created p{}: {} MiB at LBA {}", p.index + 1, p.sectors >> 11, p.first_lba);
+                    CHANGED.store(true, Ordering::Relaxed);
                     refresh(st).await;
                     Ok(format!("created p{} ({} MiB)\n{}", p.index + 1, p.sectors >> 11, cli_text()))
                 }
                 Err(e) => Err(format!("not created: {e}")),
             },
-            _ => Err(String::from("run storage data create first: it shows what it writes")),
+            _ => Err(String::from("no plan shown in the last minute: show it first (storage data create), nothing written")),
         },
         StorageArg::Format { yes: true } => match shown_fresh() {
             Some(Shown::Format(p)) => match st.data_format(&p).await {
                 Ok(()) => {
                     println!("  data            : formatted p{} (generation {})", p.index + 1, p.layout.generation);
+                    CHANGED.store(true, Ordering::Relaxed);
                     refresh(st).await;
                     Ok(format!("formatted p{}\n{}", p.index + 1, cli_text()))
                 }
                 Err(e) => Err(format!("not formatted: {e}")),
             },
-            _ => Err(String::from("run storage data format first: it shows what it writes")),
+            _ => Err(String::from("no plan shown in the last minute: show it first (storage data format), nothing written")),
         },
     };
-    r.unwrap_or_else(|e| format!("error: {e}"))
+    if r.is_err() {
+        refresh(st).await;
+    }
+    r
 }
 
 async fn show_create(st: &mut Store) -> Result<String, String> {
@@ -144,8 +179,7 @@ async fn show_create(st: &mut Store) -> Result<String, String> {
     let text = format!(
         "would create p{n}, type 0xda: {mib} MiB from LBA {first} ({from} MiB) to {to} MiB of the {disk} MiB disk\n\
          areas: {areas}\n\
-         writes its format, then sector 0 (the MBR: p{n} added, the other entries unchanged)\n\
-         type \"storage data create yes\" within {secs} s to write it",
+         writes its format, then sector 0 (the MBR: p{n} added, the other entries unchanged)",
         n = p.index + 1,
         mib = p.sectors >> 11,
         first = p.first_lba,
@@ -153,7 +187,6 @@ async fn show_create(st: &mut Store) -> Result<String, String> {
         to = (p.first_lba as u64 + p.sectors as u64) >> 11,
         disk = st.disk_mib(),
         areas = areas_text(&p.layout),
-        secs = CONFIRM_FOR.as_secs(),
     );
     *SHOWN.lock() = Some((Shown::Create(Box::new(p)), Instant::now()));
     Ok(text)
@@ -174,13 +207,11 @@ async fn show_format(st: &mut Store) -> Result<String, String> {
     };
     let text = format!(
         "would format p{n} ({mib} MiB at LBA {first}; {now}): ERASES what it holds (the blocklist set, the log)\n\
-         areas: {areas}\n\
-         type \"storage data format yes\" within {secs} s to write it",
+         areas: {areas}",
         n = p.index + 1,
         mib = p.sectors >> 11,
         first = p.first_lba,
         areas = areas_text(&p.layout),
-        secs = CONFIRM_FOR.as_secs(),
     );
     *SHOWN.lock() = Some((Shown::Format(p), Instant::now()));
     Ok(text)
@@ -203,8 +234,7 @@ pub async fn boot(store: Option<&mut Store>) {
         return;
     };
     if st.data().is_none() {
-        let note = String::from(st.data_note());
-        set_status(note.clone(), format!("{{\"used\":false,\"note\":{}}}", json_str(&note)));
+        refresh(st).await;
         return;
     }
     match st.ring_open("log").await {
@@ -214,48 +244,99 @@ pub async fn boot(store: Option<&mut Store>) {
         ),
         Err(e) => println!("  data            : log ring: {e}"),
     }
-    match st.ring_append("log", boot_line().as_bytes()).await {
-        Ok(h) => println!("  data            : boot recorded as batch {}", h.seq),
+    let line = boot_line();
+    match st.ring_append("log", line.as_bytes()).await {
+        Ok(h) => {
+            println!("  data            : boot recorded as batch {}", h.seq);
+            *NEWEST.lock() = line;
+        }
         Err(e) => println!("  data            : recording the boot: {e}"),
     }
     refresh(st).await;
 }
 
-/// Read the partition's state again (after a write) into the status.
+/// Read the partition's state again (at boot, after a write) into the
+/// status: with a data partition its areas and their use; without one
+/// what `create` would make (or why it cannot) and whether `format` can
+/// start one again.
 pub async fn refresh(st: &mut Store) {
+    let disk_mib = st.disk_mib();
+    let disk = disk_json(st).await;
+    if st.data().is_none() {
+        let note = String::from(st.data_note());
+        let (create, refused) = match st.data_plan_create().await {
+            Ok(Ok(p)) => (
+                format!(
+                    "{{\"partition\":{},\"mib\":{},\"from_mib\":{},\"areas\":{}}}",
+                    p.index + 1,
+                    p.sectors >> 11,
+                    p.first_lba >> 11,
+                    json_str(&areas_text(&p.layout))
+                ),
+                String::from("null"),
+            ),
+            Ok(Err(why)) => (String::from("null"), json_str(&format!("{why}"))),
+            Err(e) => (String::from("null"), json_str(&format!("{e}"))),
+        };
+        let format = matches!(st.data_plan_format().await, Ok(Ok(_)));
+        set_status(
+            format!("data partition: none in use ({note})"),
+            format!(
+                "{{\"used\":false,\"note\":{},\"disk_mib\":{disk_mib},{disk},\"create\":{create},\"create_refused\":{refused},\"format\":{format}}}",
+                json_str(&note)
+            ),
+        );
+        return;
+    }
     let Some(d) = st.data() else { return };
     let (index, sectors, copy, generation, free) =
         (d.index, d.sectors, d.copy, d.layout.generation, d.layout.free_sectors());
-    let areas: Vec<(&'static str, bool)> = d
+    // The kernel's names: only areas it knows are shown in detail.
+    let areas: Vec<(&'static str, bool, u64)> = d
         .layout
         .areas()
         .iter()
         .filter_map(|a| {
-            // The kernel's names: only areas it knows are shown in detail.
             let n: &'static str = match a.name() {
                 "blocklst" => "blocklst",
                 "log" => "log",
                 _ => return None,
             };
-            Some((n, a.as_blob().is_some()))
+            Some((n, a.as_blob().is_some(), a.sectors()))
         })
         .collect();
+    let mib = |s: u64| s >> 11;
     let mut text = format!(
-        "data partition p{}: {} MiB, header copy {copy} generation {generation}, {} MiB free",
+        "data partition p{}: {} MiB of the {disk_mib} MiB disk, header copy {copy} generation {generation}, {} MiB not in an area",
         index + 1,
-        sectors >> 11,
-        free >> 11
+        mib(sectors),
+        mib(free)
     );
     let mut json = Vec::new();
-    for (name, blob) in areas {
+    for (name, blob, area_sectors) in areas {
         if blob {
-            match st.data_slots(name).await {
-                Ok(s) => {
-                    let (a, b) = (crate::store::describe(&s.a), crate::store::describe(&s.b));
-                    text += &format!("\n  {name:8} A: {a}   B: {b}");
+            // Header sectors only: the status never reads a whole set.
+            match st.data_blob_headers(name).await {
+                Ok(hs) => {
+                    let show = |h: &Option<config_store::RecordHeader>| match h {
+                        Some(h) => format!("seq {}, {} KiB", h.seq, h.len / 1024),
+                        None => String::from("empty"),
+                    };
+                    let (a, b) = (show(&hs[0]), show(&hs[1]));
+                    // A blob holds one record (the other slot is the one
+                    // before it): its use is the newest record's size.
+                    let used = hs.iter().flatten().max_by_key(|h| h.seq).map_or(0, |h| h.len as u64);
+                    let slot_bytes = area_sectors / 2 * 512;
+                    text += &format!(
+                        "\n  {name:8} 2 x {} MiB, {} KiB used ({} %); A: {a}   B: {b}",
+                        mib(area_sectors / 2),
+                        used / 1024,
+                        used * 100 / slot_bytes.max(1)
+                    );
                     json.push(format!(
-                        "{{\"name\":{},\"kind\":\"blob\",\"a\":{},\"b\":{}}}",
+                        "{{\"name\":{},\"kind\":\"blob\",\"mib\":{},\"slot_bytes\":{slot_bytes},\"used_bytes\":{used},\"a\":{},\"b\":{}}}",
                         json_str(name),
+                        mib(area_sectors),
                         json_str(&a),
                         json_str(&b)
                     ));
@@ -263,36 +344,75 @@ pub async fn refresh(st: &mut Store) {
                 Err(e) => text += &format!("\n  {name:8} {e}"),
             }
         } else {
-            match (st.ring_open(name).await, st.ring_read(name, 1).await) {
-                (Ok(i), Ok(newest)) => {
-                    let last = newest.first().map(|(_, p)| String::from_utf8_lossy(p).into_owned()).unwrap_or_default();
+            let info = match st.ring_info(name) {
+                Some(i) => Ok(i),
+                None => st.ring_open(name).await,
+            };
+            match info {
+                Ok(i) => {
+                    let last = NEWEST.lock().clone();
                     text += &format!(
-                        "\n  {name:8} ring: {} of {} blocks in use, next batch {}; newest: {last}",
-                        i.in_use, i.blocks, i.head.next_seq
+                        "\n  {name:8} ring {} MiB, {} of {} blocks in use ({} %), next batch {}; newest: {last}",
+                        mib(area_sectors),
+                        i.in_use,
+                        i.blocks,
+                        i.in_use as u64 * 100 / (i.blocks as u64).max(1),
+                        i.head.next_seq
                     );
                     json.push(format!(
-                        "{{\"name\":{},\"kind\":\"ring\",\"blocks\":{},\"in_use\":{},\"next_seq\":{},\"newest\":{}}}",
+                        "{{\"name\":{},\"kind\":\"ring\",\"mib\":{},\"blocks\":{},\"in_use\":{},\"next_seq\":{},\"newest\":{}}}",
                         json_str(name),
+                        mib(area_sectors),
                         i.blocks,
                         i.in_use,
                         i.head.next_seq,
                         json_str(&last)
                     ));
                 }
-                (Err(e), _) | (_, Err(e)) => text += &format!("\n  {name:8} {e}"),
+                Err(e) => text += &format!("\n  {name:8} {e}"),
             }
         }
     }
     set_status(
         text,
         format!(
-            "{{\"used\":true,\"partition\":{},\"mib\":{},\"copy\":{copy},\"generation\":{generation},\"free_mib\":{},\"areas\":[{}]}}",
+            "{{\"used\":true,\"partition\":{},\"mib\":{},\"disk_mib\":{disk_mib},{disk},\"copy\":{copy},\"generation\":{generation},\"free_mib\":{},\"areas\":[{}]}}",
             index + 1,
-            sectors >> 11,
-            free >> 11,
+            mib(sectors),
+            mib(free),
             json.join(",")
         ),
     );
+}
+
+/// `"partitions":[…],"store":[…]` for the status: the disk's MBR entries
+/// and the store's areas with their newest record's size.
+async fn disk_json(st: &mut Store) -> String {
+    let parts = match st.partitions().await {
+        Ok(ps) => ps
+            .iter()
+            .map(|p| {
+                format!(
+                    "{{\"n\":{},\"kind\":\"{:#04x}\",\"from_mib\":{},\"mib\":{}}}",
+                    p.index + 1,
+                    p.kind,
+                    p.first_lba >> 11,
+                    p.sectors >> 11
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Err(_) => String::new(),
+    };
+    let store = match st.usage().await {
+        Ok(u) => u
+            .iter()
+            .map(|(n, slot, used)| format!("{{\"name\":{},\"slot_bytes\":{slot},\"used_bytes\":{used}}}", json_str(n)))
+            .collect::<Vec<_>>()
+            .join(","),
+        Err(_) => String::new(),
+    };
+    format!("\"partitions\":[{parts}],\"store\":[{store}]")
 }
 
 fn set_status(text: String, json: String) {

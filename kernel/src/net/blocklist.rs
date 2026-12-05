@@ -379,6 +379,11 @@ impl Blocklists {
         )
     }
 
+    /// Save the lists at the next chance (a data partition appeared).
+    pub fn save_soon(&mut self) {
+        self.save_due = self.sources.iter().any(|s| s.list.is_some());
+    }
+
     /// The set to save, once a round of downloads that changed a list is
     /// over (no fetch running or due): the payload for the data
     /// partition's `blocklst` record.
