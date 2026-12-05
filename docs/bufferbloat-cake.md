@@ -174,7 +174,9 @@ internet download. Now (`net::datapath`, `Shared::ingress`):
   reach at most 50 ms ahead (`MAX_CHARGE_LEAD_NS`; CAKE has no cap), so
   the link is back at the full rate right after an overload. Tests:
   `ingress_overload_keeps_delivering`, `ingress_recovers_after_an_overload`
-  (controls: each part removed fails one of them). The `qdisc` stats line
+  (controls: each part removed fails one of them); lab `LAB_FLOOD=1` (UDP
+  at 130 % of the rate: 66 % delivered; control `ingress_failsafe=0`: 2 %,
+  docs/lab-tests.md). The `qdisc` stats line
   shows `held max` (longest hold-back of a waiting packet per 10 s) and
   `failsafe` (packets it released); `/api/status` `ingress`
   `failsafe_releases`.

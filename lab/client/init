@@ -1500,6 +1500,61 @@ if [ -n "$swarm" ] && [ "$swarm" != 0 ]; then
   fi
 fi
 
+# --- a download that ignores drops (lab_flood=1) -------------------------------
+# The ISP's iperf3 sends UDP at lab_flood_load percent (130) of the shaped
+# download (lab_flood_kbit) for lab_flood_secs (15), with pings to the ISP
+# alongside. The ingress stage charges every drop to the rate; before
+# 2026-12-05 nothing capped that, the release time ran ahead and delivery
+# collapsed (the apu4: a 417 ms wait behind a 97 ms queue). Pass: >= 60 %
+# of the shaped rate reaches the client (the failsafe's floor is 2/3), the
+# pings get through (<= 10 % lost) and wait <= 100 ms. Invalid unless the
+# ingress queue dropped. Negative control: LAB_ROUTER_ARGS=ingress_failsafe=0.
+flood=$($bb sed -n 's/.*lab_flood=\([0-9]*\).*/\1/p' /proc/cmdline)
+if [ "$flood" = 1 ]; then
+  frate=$($bb sed -n 's/.*lab_flood_kbit=\([0-9]*\).*/\1/p' /proc/cmdline)
+  fload=$($bb sed -n 's/.*lab_flood_load=\([0-9]*\).*/\1/p' /proc/cmdline); fload=${fload:-130}
+  fsecs=$($bb sed -n 's/.*lab_flood_secs=\([0-9]*\).*/\1/p' /proc/cmdline); fsecs=${fsecs:-15}
+  now_ms() { $bb awk '{printf "%d", $1 * 1000}' /proc/uptime; }
+  ing() { echo "$1" | $bb grep -o '"ingress":{[^}]*}' | $bb grep -o "\"$2\":[0-9]*" | $bb cut -d: -f2; }
+  lantx() { echo "$1" | $bb grep -o '"name":"lan0"[^]]*\][^}]*' | $bb grep -o '"tx_bytes":[0-9]*' | $bb cut -d: -f2; }
+  st() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null; }
+  send=$((frate * fload / 100))
+  s0=$(st)
+  $bb ping -c $((fsecs * 5)) -i 0.2 "$ISP" >/tmp/ping-flood 2>&1 &
+  pingp=$!
+  t0=$(now_ms)
+  /usr/bin/iperf3 -c "$ISP" -u -R -b "${send}k" -l 1400 -t "$fsecs" >/tmp/iperf-flood 2>&1
+  irc=$?
+  t1=$(now_ms)
+  wait "$pingp"
+  for i in 1 2 3 4 5 6; do s1=$(st); [ -n "$s1" ] && break; done
+  for k in sent dropped aqm_drops blue_drops overflow_drops failsafe_releases; do
+    a=$(ing "$s0" $k); b=$(ing "$s1" $k)
+    eval "d_$k=$(( ${b:-0} - ${a:-0} ))"
+  done
+  lt0=$(lantx "$s0"); lt1=$(lantx "$s1")
+  ms=$((t1 - t0)); [ "$ms" -gt 0 ] || ms=1
+  kbit=$(( (${lt1:-0} - ${lt0:-0}) * 8 / ms ))
+  prx=$($bb sed -n 's/.* \([0-9]*\) packets received.*/\1/p' /tmp/ping-flood)
+  ptx=$((fsecs * 5))
+  pmax=$($bb awk -F'/' '/min\/avg\/max/{print int($5)}' /tmp/ping-flood)
+  pavg=$($bb awk -F'/' '/min\/avg\/max/{print int($4)}' /tmp/ping-flood)
+  what="sent ${send} kbit/s for ${fsecs} s into ${frate}: delivered ${kbit} kbit/s; ingress sent $d_sent, dropped $d_dropped (aqm $d_aqm_drops, blue $d_blue_drops, overflow $d_overflow_drops), failsafe $d_failsafe_releases; ping ${prx:-0}/$ptx, avg ${pavg:-?} max ${pmax:-?} ms"
+  if [ "$irc" != 0 ]; then
+    fail "flood: INVALID, iperf3 exit $irc: $($bb tail -2 /tmp/iperf-flood | $bb tr '\n' ' ')"
+  elif [ -z "$(ing "$s1" failsafe_releases)" ]; then
+    fail "flood: no ingress counters in /api/status ($what)"
+  elif [ "$d_dropped" = 0 ]; then
+    fail "flood: INVALID, the ingress queue never dropped ($what)"
+  elif [ "$kbit" -lt $((frate * 60 / 100)) ]; then
+    fail "flood: delivery below 60 % of the shaped rate: $what"
+  elif [ "${prx:-0}" -lt $((ptx * 90 / 100)) ] || [ "${pmax:-1000}" -gt 100 ]; then
+    fail "flood: pings lost or held back: $what"
+  else
+    pass "flood: delivery kept under an overload: $what"
+  fi
+fi
+
 # --- IPv6 on the LAN (docs/ipv6.md step 1; lab_ipv6=1) -------------------------
 # The router gives each network a ULA /64 by Router Advertisement (router
 # lifetime 0: no IPv6 default route), answers DNS and the web interface on

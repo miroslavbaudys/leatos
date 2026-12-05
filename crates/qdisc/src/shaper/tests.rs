@@ -287,13 +287,13 @@ impl Packet for F {
 /// seconds: (delivered share of the rate, light flow's share of its
 /// load, light flow's largest wait in ms).
 fn unresponsive_download(load: f64) -> (f64, f64, f64) {
-    download(|_| (0, load), 1_000 * MS, 4_000 * MS)
+    download(|_| (0, load), 1_000 * MS, 4_000 * MS, true)
 }
 
 /// As [`unresponsive_download`], with the heavy sender a function of
 /// time, `(flow, load)` (flow 1 is the light one), and the statistics
 /// taken over `warm..end`.
-fn download(heavy: impl Fn(u64) -> (u32, f64), warm: u64, end: u64) -> (f64, f64, f64) {
+fn download(heavy: impl Fn(u64) -> (u32, f64), warm: u64, end: u64, failsafe: bool) -> (f64, f64, f64) {
     use crate::cake::{Cake, CakeParams};
     let rate = Rate {
         overhead: 32,
@@ -302,6 +302,7 @@ fn download(heavy: impl Fn(u64) -> (u32, f64), warm: u64, end: u64) -> (f64, f64
     let mut p = CakeParams::default();
     p.codel.limit_bytes = rate.queue_limit_bytes(100 * MS, 16 * 1514, 1 << 20);
     let mut q = Shaper::ingress(Cake::new(p), Some(rate));
+    q.set_failsafe(failsafe);
     let per_pkt = rate.tx_time_ns(1500) as f64;
     let step = 20_000u64;
     let (mut credit, mut sent, mut light_in, mut light_out, mut light_wait) =
@@ -358,6 +359,9 @@ fn ingress_overload_keeps_delivering() {
     // Control: below the rate nothing is dropped and everything flows.
     let (delivered, light, wait) = unresponsive_download(0.95);
     assert!(delivered > 0.95 && light > 0.99 && wait < 2.0, "{delivered} {light} {wait}");
+    // Control: with the failsafe off (the old shaper), delivery collapses.
+    let (delivered, _, _) = download(|_| (0, 1.2), 1_000 * MS, 4_000 * MS, false);
+    assert!(delivered < 0.1, "failsafe off: delivered {delivered:.2} of the rate");
 }
 
 #[test]
@@ -390,7 +394,7 @@ fn hold_back_and_failsafe_are_counted() {
 fn ingress_recovers_after_an_overload() {
     // 5 s of flow 0 at 1.2x, then flow 2 at 0.9x: from 1 s after.
     let heavy = |t| if t < 5_000 * MS { (0, 1.2) } else { (2, 0.9) };
-    let (delivered, light, _) = download(heavy, 6_000 * MS, 8_000 * MS);
+    let (delivered, light, _) = download(heavy, 6_000 * MS, 8_000 * MS, true);
     std::eprintln!("after the overload: delivered {:.0} % of the rate", delivered * 100.0);
     assert!(delivered > 0.88, "delivered {delivered:.2} of the rate (offered 0.90)");
     assert!(light > 0.99);

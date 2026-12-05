@@ -99,6 +99,9 @@ pub struct Shaper<Q> {
     next_tx: u64,
     /// Ingress: release time that charges don't move (module docs).
     failsafe_tx: u64,
+    /// Ingress: the failsafe and the charge cap are on (default; off only
+    /// for the lab's negative control, [`Shaper::set_failsafe`]).
+    failsafe: bool,
     /// Charge drops and bypassing traffic to the rate (module docs).
     ingress: bool,
     /// Times the shaper held back a waiting packet (diagnostics).
@@ -122,6 +125,7 @@ impl<Q> Shaper<Q> {
             rate,
             next_tx: 0,
             failsafe_tx: 0,
+            failsafe: true,
             ingress: false,
             throttled: 0,
             charged_bytes: 0,
@@ -136,6 +140,13 @@ impl<Q> Shaper<Q> {
             ingress: true,
             ..Self::new(inner, rate)
         }
+    }
+
+    /// Turn the failsafe and the charge cap off (the shaper before
+    /// 2026-12-05, whose delivery collapses under an overload): only for
+    /// the lab's negative control (boot argument `ingress_failsafe=0`).
+    pub fn set_failsafe(&mut self, on: bool) {
+        self.failsafe = on;
     }
 
     pub fn is_ingress(&self) -> bool {
@@ -157,7 +168,8 @@ impl<Q> Shaper<Q> {
         let bits = (bytes as u64 + packets as u64 * rate.overhead as u64) * 8;
         let t = (bits as u128 * 1_000_000_000).div_ceil(rate.bits_per_sec.max(1) as u128) as u64;
         // Later, never earlier: the cap limits what charges add.
-        let charged = (self.release_base(rate, now) + t).min(now + MAX_CHARGE_LEAD_NS);
+        let lead = if self.failsafe { MAX_CHARGE_LEAD_NS } else { u64::MAX / 4 };
+        let charged = (self.release_base(rate, now) + t).min(now.saturating_add(lead));
         self.next_tx = self.next_tx.max(charged);
     }
 
@@ -174,7 +186,7 @@ impl<Q> Shaper<Q> {
     /// When the next packet may leave: `next_tx`, or in ingress mode the
     /// earlier of it and `failsafe_tx`.
     fn release_at(&self) -> u64 {
-        if self.ingress {
+        if self.ingress && self.failsafe {
             self.next_tx.min(self.failsafe_tx)
         } else {
             self.next_tx
@@ -248,7 +260,7 @@ impl<P: Packet, Q: Qdisc<P>> Qdisc<P> for Shaper<Q> {
                 // packet it let out; else it starts at `now`, so a long
                 // backlog at the full rate can't push it ahead (it gains
                 // 0.5x per packet; CAKE's would) and blunt it later.
-                let via_failsafe = self.next_tx > now + rate.burst_ns;
+                let via_failsafe = self.failsafe && self.next_tx > now + rate.burst_ns;
                 self.failsafe_releases += via_failsafe as u64;
                 let fbase = if via_failsafe { Self::base(self.failsafe_tx, rate, now) } else { now };
                 self.failsafe_tx = fbase + t + t / 2;

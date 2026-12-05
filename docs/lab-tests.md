@@ -463,6 +463,19 @@ rate: INVALID). The ingress queue's `overflow_drops` must stay ≤ `LAB_SWARM_OV
 (`/api/status` `ingress`); invalid unless the queue was pushed and half the rate moved. The usual
 shaping phase is skipped. Negative control `LAB_ROUTER_ARGS=queue_pkts=384`.
 
+### `LAB_FLOOD=1`: a download that ignores drops
+
+The ISP's iperf3 (pinned in `scripts/lab/fetch-alpine.sh`, in both initrds) sends UDP to the
+client (`iperf3 -u -R`, through NAT) at `LAB_FLOOD_LOAD` (130) % of the shaped download
+(`LAB_SHAPE_KBIT`) for `LAB_FLOOD_SECS` (15), with pings to the ISP alongside. The ingress stage
+charges every drop to the rate; before 2026-12-05 (`qdisc::shaper`, docs/bufferbloat-cake.md)
+nothing capped that, and delivery collapsed. Pass: >= 60 % of the shaped rate reaches the client
+(`lan0` `tx_bytes`; the failsafe's floor is 2/3), <= 10 % of the pings lost and none above
+100 ms. Invalid unless the ingress queue dropped. Prints the ingress drops and
+`failsafe_releases`. The usual shaping phase is skipped. Negative control
+`LAB_ROUTER_ARGS=ingress_failsafe=0`. 2026-12-05, HVF: 6593 kbit/s of 10000, pings 75/75 (max
+5 ms), failsafe 8621; control: 154 kbit/s, pings 2/75.
+
 ### `LAB_UPLOAD=N`: parallel uploads (info only)
 
 N parallel TCP uploads from the client to the ISP's byte sink (port 5001) for `LAB_UPLOAD_SECS`

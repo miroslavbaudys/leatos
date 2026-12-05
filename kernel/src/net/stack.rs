@@ -399,7 +399,9 @@ fn ingress_qdisc(qos: &crate::config::Qos) -> PortQdisc {
         queue_bytes(qos, qos.ingress_rate()),
         timer::ticks() ^ 0x1a9e_55c0_de0f_0001,
     );
-    PortQdisc::ingress(aqm, qos.ingress_rate())
+    let mut q = PortQdisc::ingress(aqm, qos.ingress_rate());
+    q.set_failsafe(qos.ingress_failsafe);
+    q
 }
 
 /// The boot log line for the ingress stage; `what` = "queue kept" or the

@@ -52,6 +52,14 @@
 #                        shaping phase is skipped. Negative control
 #                        LAB_ROUTER_ARGS=queue_pkts=384 (the old limit: the
 #                        queue fills by packet count, overflow decides)
+#   LAB_FLOOD=1          a UDP download that ignores drops (iperf3 -u -R from
+#                        the ISP) at LAB_FLOOD_LOAD (130) percent of the shaped
+#                        download (LAB_SHAPE_KBIT) for LAB_FLOOD_SECS (15),
+#                        pings alongside: >= 60 % of the rate must arrive and
+#                        the pings pass (<= 10 % lost, <= 100 ms); the usual
+#                        shaping phase is skipped. Negative control
+#                        LAB_ROUTER_ARGS=ingress_failsafe=0 (the ingress
+#                        shaper before 2026-12-05: delivery collapses)
 #   LAB_UPLOAD=N         N parallel TCP uploads for LAB_UPLOAD_SECS (30) through
 #                        the upload shaped at LAB_UPLOAD_KBIT (18000, the home
 #                        line; download 98000), as macOS networkQuality on the
@@ -620,6 +628,8 @@ if [[ -n "$SWARM" ]]; then
   ROUTER_ARGS="shape_up=${LAB_SWARM_UP_KBIT:-20000} shape_down=$SWARM_KBIT"
   EXPECT_KBIT=0 # no single-download shaping phase
 fi
+FLOOD="${LAB_FLOOD:-}"
+[[ -n "$FLOOD" ]] && EXPECT_KBIT=0 # no single-download shaping phase
 UPLOAD="${LAB_UPLOAD:-}"
 if [[ -n "$UPLOAD" ]]; then
   ROUTER_ARGS="shape_up=${LAB_UPLOAD_KBIT:-18000} shape_down=98000"
@@ -768,7 +778,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/leatos-lab.XXXXXX")
 PCAP_DIR="${LAB_PCAP_DIR:-}"
 [[ -n "$MDNS" && -z "$PCAP_DIR" ]] && PCAP_DIR="$WORK/pcap"
 # The client-port checks read the WAN capture (not in swarm mode: its rate).
-[[ -z "$SWARM$UPLOAD$BIDIR" && -z "$PCAP_DIR" ]] && PCAP_DIR="$WORK/pcap"
+[[ -z "$SWARM$UPLOAD$BIDIR$FLOOD" && -z "$PCAP_DIR" ]] && PCAP_DIR="$WORK/pcap"
 PIDS=()
 cleanup() {
   for p in "${PIDS[@]:-}"; do [[ -n "$p" ]] && kill "$p" 2>/dev/null || true; done
@@ -1133,7 +1143,7 @@ echo "== start client"
 VM_DISK="${GUEST:+$ALPINE_DIR/modloop-virt}" \
   VM_NIC2="${PORTS:+52:54:00:00:00:11 $((LAN1_PORT + 1)) $LAN1_PORT}" \
   VM_NIC3="${PORTS:+52:54:00:00:00:12 $((LAN2_PORT + 1)) $LAN2_PORT}" \
-  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${LAB_UPLOAD_WG:+ lab_upload_wg=$LAB_UPLOAD_WG}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1}${CT_TIMEOUT:+ lab_ct_timeout=$CT_TIMEOUT} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${WG:+ lab_wg=1}$([[ -n "$WG" && -n "$PCAP_DIR" ]] && echo ' lab_wg_replay=1')${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${BLOCK:+ lab_block=$BLOCK}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
+  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${FLOOD:+ lab_flood=1 lab_flood_kbit=$SHAPE_KBIT lab_flood_load=${LAB_FLOOD_LOAD:-130} lab_flood_secs=${LAB_FLOOD_SECS:-15}}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${LAB_UPLOAD_WG:+ lab_upload_wg=$LAB_UPLOAD_WG}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1}${CT_TIMEOUT:+ lab_ct_timeout=$CT_TIMEOUT} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${WG:+ lab_wg=1}$([[ -n "$WG" && -n "$PCAP_DIR" ]] && echo ' lab_wg_replay=1')${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${BLOCK:+ lab_block=$BLOCK}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
 # The other-protocol check: the client says when (its counter read first).
 ( wait_for "$WORK/client.log" "LAB other-proto: inject" "$TIMEOUT" \
   && python3 -I scripts/lab/inject.py "$INJECT_PORT" "$OTHER_PROTO" 4 ) &
@@ -1189,7 +1199,7 @@ if [[ -n "$UPLOAD" ]]; then
   cat "$RLOG" | grep "qdisc wan0 " | sed -n 's/.*flows \([0-9]* new + [0-9]* old\).*overflow drops \([0-9]*\), backlog \([0-9]*\) pkts, max sojourn \(.*\)$/    \4, overflow \2, backlog \3, flows \1/p'
 fi
 # Swarm mode has no upload phase: its check is the client's.
-if [[ "$SHAPE_KBIT" != 0 && -z "$SWARM$UPLOAD$BIDIR$TCP_LOSS$TCP_RST" ]]; then
+if [[ "$SHAPE_KBIT" != 0 && -z "$SWARM$UPLOAD$BIDIR$FLOOD$TCP_LOSS$TCP_RST" ]]; then
   bootarg() { echo " $ROUTER_ARGS " | sed -n "s/.* $1=\([0-9]*\) .*/\1/p"; }
   all=$(bootarg ecn)
   up=$(bootarg ecn_up); up=${up:-${all:-0}}
@@ -1574,7 +1584,7 @@ fi
 # udp_unbound_drop=0" (unreachable again; fw_client_ports=0 alone is caught
 # by the client's "wan client ports" check, the router's UDP drops them),
 # LAB_ROUTER_ARGS=dns_port_random=0 (one port).
-if [[ -z "$SWARM$UPLOAD$BIDIR" ]]; then
+if [[ -z "$SWARM$UPLOAD$BIDIR$FLOOD" ]]; then
   if ! command -v tcpdump >/dev/null || [[ ! -f "$PCAP_DIR/wan.pcap" ]]; then
     echo "  LAB FAIL: client ports: INVALID, no WAN capture or no tcpdump to read it"; router_fails=$((router_fails + 1))
   else

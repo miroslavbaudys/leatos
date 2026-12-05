@@ -1934,6 +1934,10 @@ pub struct Qos {
     /// The download is shaped in the WAN ingress stage (default), not on
     /// LAN egress (boot argument `shape_ingress=0`; fixed at boot).
     pub ingress: bool,
+    /// The ingress shaper's failsafe and charge cap (`qdisc::shaper`); off
+    /// only for the lab's negative control (boot argument
+    /// `ingress_failsafe=0`, `LAB_FLOOD=1`).
+    pub ingress_failsafe: bool,
     /// A shaped queue's limit as time at its rate (ms); 0 = fixed.
     pub queue_ms: u32,
     /// CAKE's ACK filter on WAN egress (the upload) only.
@@ -1975,6 +1979,7 @@ pub fn qos() -> Qos {
         wan_vlan: c.wan.vlan.is_some(),
         wan_pppoe: c.wan.mode == schema::WanMode::Pppoe,
         ingress: arg_u64(bootargs(), "shape_ingress") != Some(0),
+        ingress_failsafe: arg_u64(bootargs(), "ingress_failsafe") != Some(0),
         queue_ms: s.queue_ms,
         ack_filter: s.ack_filter,
         queue_pkts: arg_u64(bootargs(), "queue_pkts").map_or(QUEUE_PACKETS, |n| (n as usize).clamp(16, QUEUE_PACKETS)),

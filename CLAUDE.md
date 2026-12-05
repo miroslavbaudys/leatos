@@ -212,6 +212,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | mDNS, services, multicast | `LAB_MDNS=1` |
 | qdisc, classification | `LAB_ACK=1` |
 | qdisc, queue limits, packet pool | `LAB_SWARM=1` |
+| ingress shaper (`qdisc::shaper`), datapath ingress | `LAB_FLOOD=1` (control `LAB_ROUTER_ARGS=ingress_failsafe=0`) |
 | PPPoE, config apply, `svc` | `pppoe-test.sh` (also x86_64), `LAB_PPPOE=pap scripts/lab-test.sh` |
 | VLAN, config apply, `svc` | `vlan-test.sh` (also x86_64), `LAB_VLAN=848 scripts/lab-test.sh` |
 | store, virtio-blk, config loading, mgmt | `store-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`, `=ahci`) |

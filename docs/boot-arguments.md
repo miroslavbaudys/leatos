@@ -48,6 +48,7 @@ QEMU `-append` via `QEMU_APPEND`. They are parsed in `kernel/src/config.rs` (`ar
 | `shape_down=N` | `shaping.down_kbit` | download rate in kbit/s (the WAN ingress stage) |
 | `shape_overhead=N` | `shaping.overhead` | bytes added per packet, default 0 |
 | `shape_ingress=0` | – | download shaped on LAN egress instead of the ingress stage (the pre-M10 design), which also caps traffic between networks: the lab's negative control for its LAN-to-guest check |
+| `ingress_failsafe=0` | – | the ingress shaper without its failsafe and charge cap (before 2026-12-05: delivery collapses when traffic that ignores drops arrives faster than the rate): the lab's negative control for `LAB_FLOOD=1` |
 | `ecn_up=0\|1` | `shaping.ecn_up` | ECN marking on upload, default 0 = drop |
 | `ecn_down=0\|1` | `shaping.ecn_down` | ECN marking on download, default 1 = mark |
 | `ecn=0\|1` | `shaping.ecn_up`, `shaping.ecn_down` | sets both; `ecn_up=` / `ecn_down=` win |
