@@ -36,7 +36,7 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
-use cli::{Command, LineEditor, LogArg, Output, Which};
+use cli::{BlockArg, Command, LineEditor, LogArg, Output, Which};
 use qdisc::Qdisc as _;
 use core::fmt::Write as _;
 use core::time::Duration;
@@ -339,6 +339,7 @@ impl Cli {
                 println!("rebooting");
                 return Some(CliAction::Reboot);
             }
+            Command::DnsBlock(arg) => dns_block(ctx, arg),
         }
         None
     }
@@ -603,6 +604,96 @@ fn status(ctx: &Ctx, wan: &str) {
         ctx.sh.conntrack(),
         crate::net::datapath::EARLY_DROPS.load(core::sync::atomic::Ordering::Relaxed)
     );
+}
+
+/// `dns block [status|update|test]` (docs/dns-blocklists.md §6).
+fn dns_block(ctx: &Ctx, arg: BlockArg) {
+    let Some(svc) = ctx.services else {
+        println!("no LAN services");
+        return;
+    };
+    let lists = svc.blocklists();
+    match arg {
+        BlockArg::Update if lists.sources.is_empty() => println!("no [[dns.blocklist]] to fetch"),
+        BlockArg::Update => {
+            crate::net::blocklist::request_update();
+            println!("fetching {} list(s); dns block shows how it goes", lists.sources.len());
+        }
+        BlockArg::Test { name, network } => match svc.block_test(&name, network.as_deref()) {
+            Ok((net, v)) => println!("{}", lists.verdict_text(&name, &net, v)),
+            Err(e) => println!("{e}"),
+        },
+        BlockArg::Status => {
+            let (set, hits, views) = svc.dns_block();
+            let (st, _) = svc.dns_stats();
+            let Some(set) = set else {
+                if lists.sources.is_empty() {
+                    println!("dns block: off (no [dns.block] names, no [[dns.blocklist]])");
+                    return;
+                }
+                println!("dns block: nothing loaded yet");
+                return dns_block_lists(lists, hits);
+            };
+            println!(
+                "dns block: {} name(s) blocked, {} allowed, {} KiB; {} queries blocked, {} allowed through",
+                set.blocked_len(),
+                set.allowed_len(),
+                set.bytes() / 1024,
+                st.blocked,
+                st.block_allowed
+            );
+            let mut line = String::new();
+            if let Some((took, steps)) = lists.last_build {
+                let _ = write!(line, "last build {} ms in {steps} step(s), ", took.as_millis());
+            }
+            let _ = write!(line, "longest step {} us", lists.longest_step.as_micros());
+            println!("  {line}");
+            dns_block_lists(lists, hits);
+            let cfg = config::get();
+            let names = cfg
+                .networks
+                .iter()
+                .map(|n| n.name.as_str())
+                .enumerate()
+                .chain(core::iter::once((schema::WG_VIEW, schema::WG_VIEW_NAME)));
+            let mut by = String::new();
+            for (bit, name) in names {
+                if let Some(&n) = views.get(bit).filter(|&&n| n > 0) {
+                    let _ = write!(by, " {name} {n}");
+                }
+            }
+            if !by.is_empty() {
+                println!("  blocked by network:{by}");
+            }
+        }
+    }
+}
+
+/// One line per source: the config's own names, then each list.
+fn dns_block_lists(lists: &crate::net::blocklist::Blocklists, hits: &[u64]) {
+    use crate::net::blocklist::Phase;
+    println!("  {:<4}dns.block: {} hit(s)", 0, hits.first().copied().unwrap_or(0));
+    let now = timer::Instant::now();
+    for (i, l) in lists.sources.iter().enumerate() {
+        let st = l.list().map(|l| l.stats).unwrap_or_default();
+        let state = match &l.phase {
+            Phase::Waiting => String::from("waiting"),
+            Phase::Fetching => String::from("fetching"),
+            Phase::Loaded => String::from("loaded"),
+            Phase::NotModified => String::from("not modified"),
+            Phase::Failed(e) => alloc::format!("failed: {e}"),
+        };
+        println!("  {:<4}{}", i + 1, l.url);
+        let mut line = alloc::format!("{state}; {} name(s), {} allowed, {} ignored", st.blocked, st.allowed, st.ignored);
+        if let Some(t) = l.last_ok {
+            let _ = write!(line, "; ok {} ago", dur(now.saturating_duration_since(t).as_secs()));
+        }
+        if let Some(t) = l.next_at() {
+            let _ = write!(line, "; next in {}", dur(t.saturating_duration_since(now).as_secs()));
+        }
+        let _ = write!(line, "; {} hit(s)", hits.get(i + 1).copied().unwrap_or(0));
+        println!("      {line}");
+    }
 }
 
 fn routes(ctx: &Ctx) {

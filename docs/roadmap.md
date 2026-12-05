@@ -36,7 +36,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M18 | UEFI boot, position-independent kernel | ⏳ steps 1–6 in QEMU | uefi-and-pie.md |
 | M19 | Disk health: SMART (ATA) now, NVMe health with M20 | ✅ ATA 2026-12-03 (QEMU + apu4); NVMe in QEMU 2026-12-04 | disk-health.md |
 | M20 | NVMe storage: driver, store, installer target | ⏳ QEMU + Proxmox 2026-12-04; real disk open | disk-health.md |
-| M21 | DNS blocklists from URLs (HTTPS), allow / deny, per network | ⏳ steps 1–3 in QEMU 2026-12-05 | dns-blocklists.md |
+| M21 | DNS blocklists from URLs (HTTPS), allow / deny, per network | ⏳ steps 1–4 in QEMU 2026-12-05 | dns-blocklists.md |
 | M22 | Data partition: rest of the disk for blocklists, logs | planned 2026-12-05 | data-partition.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 

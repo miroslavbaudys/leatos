@@ -37,6 +37,8 @@ pub struct Head {
     pub method: Method,
     /// Path without the query string.
     pub path: String,
+    /// The query string, after the `?` (empty without one).
+    pub query: String,
     pub content_length: usize,
     /// Header (lower-case name, value) pairs.
     pub headers: Vec<(String, String)>,
@@ -171,7 +173,8 @@ fn parse_head(raw: &[u8]) -> Result<Head, Error> {
         "POST" => Method::Post,
         _ => Method::Other,
     };
-    let path = String::from(target.split('?').next().unwrap_or("/"));
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let (path, query) = (String::from(path), String::from(query));
     let mut headers = Vec::new();
     let mut content_length = None;
     for line in lines {
@@ -195,6 +198,7 @@ fn parse_head(raw: &[u8]) -> Result<Head, Error> {
     Ok(Head {
         method,
         path,
+        query,
         content_length: content_length.unwrap_or(0),
         headers,
     })
@@ -453,6 +457,7 @@ mod tests {
         Head {
             method,
             path: "/api/config".into(),
+            query: String::new(),
             content_length: 0,
             headers: headers.iter().map(|(n, v)| (n.to_ascii_lowercase(), String::from(*v))).collect(),
         }
@@ -562,6 +567,15 @@ mod tests {
     }
 
     #[test]
+    fn the_query_is_kept_apart_from_the_path() {
+        let mut p = Parser::new(1024, 0);
+        let h = p.push(b"GET /api/dns/block/test?name=a.example&network=lan HTTP/1.1\r\n\r\n").unwrap().head.unwrap();
+        assert_eq!((h.path.as_str(), h.query.as_str()), ("/api/dns/block/test", "name=a.example&network=lan"));
+        let h = Parser::new(1024, 0).push(b"GET /x HTTP/1.1\r\n\r\n").unwrap().head.unwrap();
+        assert_eq!((h.path.as_str(), h.query.as_str()), ("/x", ""));
+    }
+
+    #[test]
     fn errors() {
         let e = |req: &[u8], max_head, max_body| Parser::new(max_head, max_body).push(req).unwrap_err();
         assert_eq!(e(b"GARBAGE\r\n\r\n", 100, 0), Error::BadRequest);
@@ -578,6 +592,7 @@ mod tests {
         let h = |v: &str| Head {
             method: Method::Get,
             path: "/".into(),
+            query: String::new(),
             content_length: 0,
             headers: vec![("authorization".into(), v.into())],
         };

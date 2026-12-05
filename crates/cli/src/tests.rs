@@ -132,3 +132,23 @@ fn command_errors() {
     }
     assert!(HELP.contains("config set"));
 }
+
+#[test]
+fn dns_block_commands() {
+    use crate::{BlockArg, Command, parse};
+    assert_eq!(parse("dns block"), Ok(Some(Command::DnsBlock(BlockArg::Status))));
+    assert_eq!(parse(" dns  block status "), Ok(Some(Command::DnsBlock(BlockArg::Status))));
+    assert_eq!(parse("dns block update"), Ok(Some(Command::DnsBlock(BlockArg::Update))));
+    assert_eq!(
+        parse("dns block test ads.example.com"),
+        Ok(Some(Command::DnsBlock(BlockArg::Test { name: "ads.example.com".into(), network: None })))
+    );
+    assert_eq!(
+        parse("dns block test ads.example.com guest"),
+        Ok(Some(Command::DnsBlock(BlockArg::Test { name: "ads.example.com".into(), network: Some("guest".into()) })))
+    );
+    for bad in ["dns", "dns block test", "dns block test a b c", "dns block nope", "dns cache"] {
+        assert!(parse(bad).unwrap_err().starts_with("usage: dns block"), "{bad}");
+    }
+    assert!(crate::HELP.contains("dns block test <name> [net]"));
+}

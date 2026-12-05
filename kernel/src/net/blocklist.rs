@@ -37,7 +37,7 @@ use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr, SocketAddr};
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
-use proto_dns::block::{self, BlockSet, HashKey, List, ListBuilder, SetBuilder};
+use proto_dns::block::{self, BlockSet, HashKey, List, ListBuilder, SetBuilder, Verdict};
 use proto_dns::wire;
 use proto_dns::zone::View;
 use proto_dot::{ServerName, State as TlsState, Stream};
@@ -801,6 +801,44 @@ impl Blocklists {
             }
         }
         self.end(wan, outcome);
+    }
+
+    /// Source `i` of the set as people know it: `dns.block` (the config's
+    /// own names) or the list's URL.
+    pub fn source_name(&self, i: usize) -> String {
+        match i {
+            0 => String::from("dns.block"),
+            i => self.sources.get(i - 1).map_or_else(|| format!("source {i}"), |s| s.url.clone()),
+        }
+    }
+
+    /// `dns block test` in words.
+    pub fn verdict_text(&self, name: &str, network: &str, v: Verdict) -> String {
+        match v {
+            Verdict::Blocked(m) => format!(
+                "{name}: blocked for {network} by {} (entry {}{})",
+                self.source_name(m.source),
+                m.rule(name),
+                if m.sub { " and its subdomains" } else { ", exact" }
+            ),
+            Verdict::Allowed => format!("{name}: allowed for {network} (an allow entry beats the block)"),
+            Verdict::Pass => format!("{name}: not blocked for {network}"),
+        }
+    }
+
+    /// The same as JSON (`GET /api/dns/block/test`).
+    pub fn verdict_json(&self, name: &str, network: &str, v: Verdict) -> String {
+        use proto_http::json_str;
+        let (verdict, source, rule, sub) = match v {
+            Verdict::Blocked(m) => ("blocked", json_str(&self.source_name(m.source)), json_str(m.rule(name)), m.sub),
+            Verdict::Allowed => ("allowed", String::from("null"), String::from("null"), false),
+            Verdict::Pass => ("pass", String::from("null"), String::from("null"), false),
+        };
+        format!(
+            "{{\"name\":{},\"network\":{},\"verdict\":\"{verdict}\",\"source\":{source},\"rule\":{rule},\"subdomains\":{sub}}}",
+            json_str(name),
+            json_str(network)
+        )
     }
 
     /// Work waiting that should not wait for a packet or a timer.

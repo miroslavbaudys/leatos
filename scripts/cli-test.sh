@@ -156,12 +156,21 @@ send "config set dns.nosuch = 1"; expect "unknown setting refused" "unknown fiel
 send "config set dns.cache_entries = 5"; expect "out-of-range value pending" "pending: "
 [[ "${CLI_TEST_SKIP_SAVE:-0}" == 1 ]] || { send "config save"; expect "save refuses an invalid config" "dns.cache_entries: must be 16"; }
 send "config set dns.cache_entries = 1234"
+# A blocked name with the same save (docs/dns-blocklists.md §6); with
+# CLI_TEST_SKIP_SAVE=1 the dns block checks below fail too.
+send 'config set dns.block.deny = ["ads.example.com"]'
 send "config diff"; expect "diff shows the change" "+ dns.cache_entries = 1234"
 if [[ "${CLI_TEST_SKIP_SAVE:-0}" != 1 ]]; then send "config save"; fi
 expect "save applies live" "saved and applied"
 send "log 10"; expect "the save is in the RAM log" "cli             : config saved"
 send "config show running"; expect "running config has the new value" "cache_entries = 1234"
 send "config diff"; expect "nothing pending after the save" "no pending edit"
+send "dns block test x.ads.example.com"
+expect "dns block test names the entry" "x.ads.example.com: blocked for lan by dns.block (entry ads.example.com and its subdomains)"
+send "dns block test example.com guest"; expect "dns block test: an unknown network" 'no network "guest"'
+send "dns block test example.com"; expect "dns block test: a name not blocked" "example.com: not blocked for lan"
+send "dns block"; expect "dns block shows the entries" "^dns block: 1 name(s) blocked, 0 allowed"
+send "dns block update"; expect "dns block update without lists" "no \[\[dns.blocklist\]\] to fetch"
 
 echo "== WireGuard from the CLI (docs/wireguard.md §7)"
 PEER_KEY=$(target/release/leatstore wg-key | sed -n 's/^# public key: //p')

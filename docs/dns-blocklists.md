@@ -1,8 +1,8 @@
 # DNS blocklists (plan)
 
-Status (2026-12-05): steps 1–3 done in QEMU (`[dns.block]` allow / deny, matcher, resolver
-step; TLS `Stream`, HTTP client; `[[dns.blocklist]]` fetched over HTTPS, `LAB_BLOCK`). Next:
-step 4 (status page, CLI). Roadmap M21.
+Status (2026-12-05): steps 1–4 done in QEMU (`[dns.block]` allow / deny, matcher, resolver
+step; TLS `Stream`, HTTP client; `[[dns.blocklist]]` fetched over HTTPS, `LAB_BLOCK`; DNS page
+card, test API, CLI `dns block`). Next: step 5, 24 h on the apu4. Roadmap M21.
 
 The DNS forwarder (`crates/proto-dns`, M3) answers every name it is asked for. Pi-hole and
 AdGuard Home owners expect the router to drop ads, trackers and malware domains for the whole
@@ -174,12 +174,23 @@ the build date hold the time on a reboot, so lists usually load within seconds o
 
 ## 6. Status, interface, CLI
 
-- mgmt API `/api/dns/block` and the DNS page: per list URL, state (loading, ok, not modified,
-  failed + reason), entries, ignored lines, bytes, last success, last attempt, next refresh;
-  totals; blocked per network; set size in bytes. Buttons: update now; test a name.
-- CLI: `dns block status`, `dns block update`, `dns block test <name> [network]` (prints
-  "blocked by list 2 (`*.doubleclick.net`)", "allowed by allow", or "not blocked").
-- Boot log: one line per list when loaded or failed.
+As built (step 4):
+
+- `/api/status` `dns.block` (no separate `/api/dns/block`: the page polls status anyway):
+  entries, bytes, queries blocked / let through, per network, the last build and the longest
+  step; `sources[0]` = `[dns.block]`, then per list its URL, state (waiting, fetching, loaded,
+  not modified, failed + error), names, allowed, ignored lines, lines, bytes, downloads, 304s,
+  failures, last success, next fetch, hits.
+- `POST /api/dns/block/update`; `GET /api/dns/block/test?name=…&network=…` →
+  `{verdict: blocked | allowed | pass, source, rule, subdomains}` (the set only: local names
+  and special-use names, which come first in the resolver, are not looked at).
+- DNS page, card "Blocked names": the totals, a table of the lists, "Update lists now", a name
+  and network to test. Lists and `deny` / `allow` are edited in the config.
+- CLI: `dns block [status]`, `dns block update`, `dns block test <name> [network]` (prints
+  "x.ads.example.com: blocked for lan by dns.block (entry ads.example.com and its
+  subdomains)", "… allowed for lan (an allow entry beats the block)" or "… not blocked for
+  lan"); the network defaults to the first.
+- Boot log: one line per list when loaded, not modified or failed, one per build.
 - Persistence: on the data partition when there is one (§8).
 
 ## 7. Tests
@@ -231,8 +242,8 @@ boot and fail-open covers the gap.
 | 1 ✅ | Config `[dns.block]` + validation; `block.rs` parser + set; resolver step with `allow` / `deny` only; `/api/status` `dns.block` | host tests, fuzz `blocklist`; `LAB_BLOCK=1` (control `=0`) |
 | 2 ✅ | `proto_dot::Stream` split out of DoT's `Conn`; HTTP client in proto-http (`client`) | `LAB_DOT` green; host tests, fuzz `http_client` |
 | 3 ✅ | `[[dns.blocklist]]` + `refresh_hours` in the config; `net/blocklist.rs`: resolve, TCP, TLS, HTTP, parse, build in steps, swap, retries; `POST /api/dns/block/update` | `LAB_BLOCK=1` and its controls `LAB_BLOCK_LISTS=0`, `LAB_BLOCK_CA=0` (§7) |
-| 4 | Status: mgmt page + API, CLI, boot log | cli-test sees `dns block test` |
-| 5 | apu4: OISD big on the home config for a week; DNS latency and heap before and after | no breakage reports, no heap growth across refreshes |
+| 4 ✅ | Status: mgmt page + API (`/api/dns/block/test`), CLI `dns block`, boot log | cli-test sees `dns block test` (control `CLI_TEST_SKIP_SAVE=1`); `LAB_BLOCK` checks the test API |
+| 5 | apu4: OISD big on the home config, `refresh_hours = 1` for 24 h (about 24 rebuilds), then back to 24; hourly heap, longest step, build time, blocked counts; DNS latency before and after | heap flat after the first builds, longest step near 500 µs, no breakage the list does not explain |
 
 Later: CNAME cloaking check, gzip (`miniz_oxide` is no_std), lists for single clients (by MAC),
 regex rules, lists over LAN or plain HTTP. Saving the set: M22 step 5.

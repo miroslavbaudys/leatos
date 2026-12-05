@@ -379,6 +379,16 @@
         <label>Extra trust anchors (PEM, for a private server; usually empty)<textarea id="dnsca" data-x data-path="dns.tls_ca" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
       </form>
     </div>
+    <div class="card" id="blockcard"><h3>Blocked names</h3>
+      <table class="kv" id="blockst"></table>
+      <div class="tw"><table id="blocklists"></table></div>
+      <div class="row"><button type="button" id="blockupdate" class="plain">Update lists now</button>
+        <input id="blockname" placeholder="name to test, e.g. ads.example.com" spellcheck="false" autocapitalize="off" style="max-width:18em">
+        <select id="blocknet"></select>
+        <button type="button" id="blocktest" class="plain">Test</button></div>
+      <p class="hint" id="blockmsg"></p>
+      <p class="hint">Blocked names get <code>0.0.0.0</code> / <code>::</code> (or "no such name"), so ads and trackers fail at once. Lists come from <code>[[dns.blocklist]]</code> URLs (HTTPS; hosts, plain domains and adblock lines), your own names from <code>[dns.block]</code> <i>deny</i> / <i>allow</i>: edit them in the config (System page). Until a list has loaded its names resolve; a failed refresh keeps the last entries. The router's own lookups are never blocked.</p>
+    </div>
     <form class="card cfg" autocomplete="off" id="dnshostform"><h3>Local names</h3>
       <label>Which networks resolve which local names<select data-path="dns.views" data-default="all">
         <option value="all">All: every network resolves every local name</option>
@@ -918,6 +928,54 @@ async function showAttrs() {
         `<td class=num>${a.value}</td><td class=num>${a.worst}</td><td class=num>${a.threshold ?? "–"}</td><td class=num>${n(a.raw32)}</td></tr>`)).join("");
   } catch (e) { $("dattrs").innerHTML = `<tr><td>${esc(String(e))}</td></tr>`; }
 }
+// ================= DNS blocking =================
+// st.dns.block: null when off; sources[0] = the config's own names, then
+// one per [[dns.blocklist]] (docs/dns-blocklists.md §6).
+const ago = (s) => s === null || s === undefined ? "–" : s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${(s / 3600).toFixed(1)} h` : `${Math.round(s / 86400)} d`;
+function blockStatus(b) {
+  $("blockcard").hidden = !b;
+  if (!b) return;
+  $("blockst").innerHTML = rows([
+    ["Entries", `${n(b.names)} blocked · ${n(b.allow_names)} allowed · ${bytes(b.bytes)} · reply ${b.reply === "nxdomain" ? "no such name" : "0.0.0.0 / ::"}`],
+    ["Queries", `${n(b.blocked)} blocked · ${n(b.allowed)} let through by an allow entry` + (b.by_network.length ? " · " + b.by_network.map((x) => `${esc(x.name)} ${n(x.blocked)}`).join(", ") : "")],
+    ...(b.build ? [["Last build", `${n(b.build.ms)} ms in ${n(b.build.steps)} step(s); longest step ${n(b.longest_step_us)} µs`]] : []),
+  ]);
+  const lists = b.sources.slice(1);
+  $("blocklists").innerHTML = "<tr><th>List</th><th>State</th><th class=num>Names</th><th class=num>Ignored lines</th><th class=num>Size</th><th>Last success</th><th>Next</th><th class=num>Hits</th></tr>" +
+    `<tr><td>[dns.block] deny / allow</td><td>–</td><td class=num>–</td><td class=num>–</td><td class=num>–</td><td>–</td><td>–</td><td class=num>${n(b.sources[0].hits)}</td></tr>` +
+    lists.map((l) => `<tr><td><code>${esc(l.name)}</code></td><td>${esc(l.state.replace("_", " "))}${l.error ? `<br><span class="muted">${esc(l.error)}</span>` : ""}</td>` +
+      `<td class=num>${n(l.blocks)}${l.allows ? `<br><span class="muted">${n(l.allows)} allowed</span>` : ""}</td><td class=num>${n(l.ignored)}</td><td class=num>${bytes(l.bytes)}</td>` +
+      `<td>${l.last_ok_secs_ago === null ? "never" : ago(l.last_ok_secs_ago) + " ago"}</td><td>${l.next_in_secs === null ? "–" : "in " + ago(l.next_in_secs)}</td><td class=num>${n(l.hits)}</td></tr>`).join("");
+  $("blockupdate").hidden = !lists.length;
+  const nets = [...(cfgOrig?.network ?? []).map((x, i) => x.name ?? (i === 0 ? "lan" : "")).filter((x) => x), ...(cfgOrig?.wireguard ? ["wireguard"] : [])];
+  const sel = $("blocknet");
+  if (sel.dataset.nets !== nets.join()) {
+    sel.innerHTML = nets.map((x) => `<option>${esc(x)}</option>`).join("");
+    sel.dataset.nets = nets.join();
+  }
+}
+$("blockupdate").onclick = async () => {
+  if (!(await ensureLogin())) return;
+  try {
+    const { r, j } = await api("POST", "/api/dns/block/update");
+    $("blockmsg").textContent = j.ok ? "Fetching every list: the table shows how it goes." : `Refused (${r.status}): ${j.error}`;
+  } catch (e) { $("blockmsg").textContent = "Request failed: " + e; }
+};
+async function blockTest() {
+  const name = $("blockname").value.trim();
+  if (!name) return;
+  if (!(await ensureLogin())) return;
+  try {
+    const q = `name=${encodeURIComponent(name)}` + ($("blocknet").value ? `&network=${encodeURIComponent($("blocknet").value)}` : "");
+    const { j } = await api("GET", "/api/dns/block/test?" + q);
+    $("blockmsg").innerHTML = j.error ? esc(j.error)
+      : j.verdict === "blocked" ? `<b>${esc(j.name)}</b>: blocked for ${esc(j.network)} by ${esc(j.source)} (entry <code>${esc(j.rule)}</code>${j.subdomains ? " and its subdomains" : ", exact"})`
+      : j.verdict === "allowed" ? `<b>${esc(j.name)}</b>: allowed for ${esc(j.network)} (an allow entry beats the block)`
+      : `<b>${esc(j.name)}</b>: not blocked for ${esc(j.network)}`;
+  } catch (e) { $("blockmsg").textContent = "Request failed: " + e; }
+}
+$("blocktest").onclick = blockTest;
+$("blockname").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); blockTest(); } });
 $("diskattrs").addEventListener("toggle", () => { if ($("diskattrs").open) showAttrs(); });
 $("selftest").onclick = async () => {
   if (!(await ensureLogin())) return;
@@ -1151,6 +1209,8 @@ async function refresh() {
       ["Over TCP", d.tcp ? `${n(d.tcp.queries)} queries · ${n(d.tcp.accepted)} connections (${n(d.tcp.open)} open)` : "off"],
       ...(d.upstream_tcp ? [["Truncated upstream answers", `${n(d.upstream_tcp.retries)} asked again over TCP · ${n(d.upstream_tcp.answers)} whole`
         + (d.upstream_tcp.fallbacks ? ` · ${n(d.upstream_tcp.fallbacks)} given truncated (TCP failed)` : "")]] : [])] : [])]);
+
+  blockStatus(d?.block);
 
   // Firewall
   const dr = st.drop_reasons ?? {};

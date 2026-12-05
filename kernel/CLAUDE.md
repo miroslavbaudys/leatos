@@ -146,7 +146,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
 - `src/cli.rs`: the console CLI inside `svc` (serial, or the screen's keyboard): reads `console`'s
   RX ring line by line. `status`, `leases`, `routes`, `disk`, `log [N|all|boot|prev|clear]`,
   `config show [running|stored|pending]`, `config set/unset/diff/save/discard` as TOML
-  assignments on a pending copy, `reboot`.
+  assignments on a pending copy, `dns block [status|update|test <name> [network]]`
+  (docs/dns-blocklists.md §6), `reboot`.
 
 ## Drivers (`src/drivers/`)
 

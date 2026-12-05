@@ -320,7 +320,8 @@ Modes that imply `LAB_GUEST=1`:
   stunnel on :443 with the lab CA (in `dns.tls_ca`). Checks: both lists load; from the LAN
   tracker.isp.example → `0.0.0.0` / `::`, lists.isp.example → `0.0.0.0` (yet the router fetched
   from it: its own lookups are exempt), x.tracker.isp.example not blocked (hosts entries are
-  exact), adhost.isp.example resolves; from the guest x.adhost.isp.example → `0.0.0.0`; the list
+  exact), adhost.isp.example resolves; from the guest x.adhost.isp.example → `0.0.0.0`, and
+  `/api/dns/block/test` names the adblock list for it (pass for the LAN); the list
   changed (`cgi-bin/blocklist?v2`) + `POST /api/dns/block/update`: later.isp.example blocked,
   tracker.isp.example resolves; a second update gets 304; the list removed (`?gone`): failed
   with HTTP 404, later.isp.example still blocked. Negative controls `LAB_BLOCK_LISTS=0` (no
@@ -520,7 +521,10 @@ direction moved under 1 Mbit/s.
   `CLI_TEST_BOOTLOG=0`: `bootlog=0`, these fail). After the save's reboot, `log prev` and
   `status`: the previous boot #1 ended by the reboot, with its save in the log (control
   `CLI_TEST_PSTORE=0`). `disk`: the
-  verdict line with `QEMU_STORE_BUS=ahci`, else "no health data".
+  verdict line with `QEMU_STORE_BUS=ahci`, else "no health data". `dns block`: the save also
+  sets `dns.block.deny`; `dns block test` names the entry, "not blocked" for another name, an
+  unknown network refused, the status line, `update` without lists (`CLI_TEST_SKIP_SAVE=1`:
+  these fail too).
 - `scripts/pppoe-test.sh` (also `LEATOS_ARCH=x86_64`): the ISP VM as a PPPoE-only AC, the router
   driven over the CLI: DHCP → PPPoE live (password never printed), PADT at reboot + PPPoE from the
   store, back to DHCP; x86_64 also step 5: PPPoE again, then the ACPI power button over the QEMU

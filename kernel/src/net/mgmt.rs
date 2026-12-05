@@ -210,6 +210,8 @@ enum Route {
     Logout,
     /// Fetch every DNS blocklist now (`net::blocklist`).
     BlockUpdate,
+    /// `GET /api/dns/block/test?name=…[&network=…]`: is it blocked.
+    BlockTest,
     Log,
     /// The boot log (`console::boot_log`).
     LogBoot,
@@ -737,6 +739,7 @@ impl Mgmt {
             (Method::Post, "/api/login") => Ok(Route::Login),
             (Method::Post, "/api/logout") => Ok(Route::Logout),
             (Method::Post, "/api/dns/block/update") => Ok(Route::BlockUpdate),
+            (Method::Get, "/api/dns/block/test") => Ok(Route::BlockTest),
             (Method::Get, "/api/log") => Ok(Route::Log),
             (Method::Get, "/api/log/boot") => Ok(Route::LogBoot),
             (Method::Get, "/api/log/prev") => Ok(Route::LogPrev),
@@ -752,7 +755,7 @@ impl Mgmt {
                 | "/api/config/effective.json" | "/api/config/confirm"
                 | "/api/config/revert" | "/api/login" | "/api/logout" | "/api/log" | "/api/log/boot" | "/api/log/prev"
                 | "/api/disk/raw" | "/api/disk" | "/api/disk/selftest/short"
-                | "/api/disk/selftest/extended" | "/api/dns/block/update",
+                | "/api/disk/selftest/extended" | "/api/dns/block/update" | "/api/dns/block/test",
             ) => {
                 Err((405, "method not allowed"))
             }
@@ -767,6 +770,7 @@ impl Mgmt {
             let reads = matches!(
                 r,
                 Route::Status
+                    | Route::BlockTest
                     | Route::ConfigGet
                     | Route::ConfigJson
                     | Route::EffectiveGet
@@ -879,7 +883,8 @@ impl Mgmt {
                 let body = format!("{{\"auth\":{}}}", self.auth_configured());
                 self.conns[i].respond_json(200, &body);
             }
-            Route::Status => {
+            Route::Status | Route::BlockTest => {
+                // Built where the services are at hand (`step`).
                 let s = status_json();
                 self.conns[i].respond_json(200, &s);
             }
@@ -1209,8 +1214,11 @@ impl Mgmt {
             }
             let c = &self.conns[i];
             if c.head.is_some() && c.responded_at.is_none() && c.parser.is_done() {
-                let mut json = (c.route == Some(Route::Status))
-                    .then(|| status_json(ifs, sh, services, &self.wan_lease, self));
+                let mut json = match c.route {
+                    Some(Route::Status) => Some(status_json(ifs, sh, services, &self.wan_lease, self)),
+                    Some(Route::BlockTest) => Some(block_test_json(c.head.as_ref().map_or("", |h| h.query.as_str()), services)),
+                    _ => None,
+                };
                 self.on_done(i, &mut || json.take().unwrap_or_default());
             }
             // Send, close, recycle.
@@ -1390,6 +1398,46 @@ fn recent_json(ifs: &[HostIf], time_wait: bool) -> String {
         })
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// The value of `key` in a query string (`%XX` and `+` decoded).
+fn query_param(q: &str, key: &str) -> Option<String> {
+    let v = q.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))?;
+    let b = v.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        match (b[i], b.get(i + 1).and_then(|&c| hex(c)), b.get(i + 2).and_then(|&c| hex(c))) {
+            (b'%', Some(h), Some(l)) => {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+            }
+            (b'+', ..) => {
+                out.push(b' ');
+                i += 1;
+            }
+            (c, ..) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// `GET /api/dns/block/test?name=…[&network=…]` (docs/dns-blocklists.md §6).
+fn block_test_json(query: &str, services: Option<&LanServices>) -> String {
+    let err = |m: &str| format!("{{\"error\":{}}}", json_str(m));
+    let Some(svc) = services else { return err("no LAN services") };
+    let Some(name) = query_param(query, "name").filter(|n| !n.is_empty() && n.len() <= 253) else {
+        return err("name= missing");
+    };
+    let net = query_param(query, "network").filter(|n| !n.is_empty());
+    match svc.block_test(&name, net.as_deref()) {
+        Ok((label, v)) => svc.blocklists().verdict_json(&name, &label, v),
+        Err(e) => err(&e),
+    }
 }
 
 fn status_json(

@@ -2056,6 +2056,15 @@ if [ -n "$guest" ]; then
       if is "$out" 203.0.113.85; then pass "blocklist: adhost.isp.example resolves on the LAN (the adblock list is the guest's)"; else fail "blocklist: adhost.isp.example on the LAN"; echo "$out" | $bb sed 's/^/    | /'; fi
       out=$(gl x.adhost.isp.example)
       if is "$out" 0.0.0.0; then pass "blocklist: x.adhost.isp.example -> 0.0.0.0 on the guest (||adhost.isp.example^ covers subdomains)"; else fail "blocklist: x.adhost.isp.example on the guest"; echo "$out" | $bb sed 's/^/    | /'; fi
+      # The test endpoint (the DNS page's "Test" button) names the list.
+      tj=$($bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/dns/block/test?name=x.adhost.isp.example&network=guest" 2>/dev/null)
+      tl=$($bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/dns/block/test?name=x.adhost.isp.example&network=lan" 2>/dev/null)
+      if echo "$tj" | $bb grep -q '"verdict":"blocked","source":"https://lists.isp.example/blocklist-adblock.txt","rule":"adhost.isp.example","subdomains":true' \
+         && echo "$tl" | $bb grep -q '"verdict":"pass"'; then
+        pass "blocklist: /api/dns/block/test names the adblock list for the guest, pass for the LAN"
+      else
+        fail "blocklist: /api/dns/block/test (guest: ${tj:-nothing}; lan: ${tl:-nothing})"
+      fi
       # The list changes; "update now" fetches it again. Not without the
       # lists (the negative controls): those checks fail at once, so the
       # client stays within its time.

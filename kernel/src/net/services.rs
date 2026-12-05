@@ -1486,6 +1486,20 @@ impl LanServices {
         self.blocklists.busy()
     }
 
+    /// `dns block test`: the set's verdict for `name` on network `net` (by
+    /// name, `wireguard` for the peers; `None`: the first network), with
+    /// the network's name. The local zone and special-use names, which
+    /// come first in the resolver, are not looked at.
+    pub fn block_test(&self, name: &str, net: Option<&str>) -> Result<(String, proto_dns::block::Verdict), String> {
+        let cfg = config::get();
+        let (bit, label) = match net {
+            Some(n) => (cfg.view_index(n).ok_or_else(|| alloc::format!("no network \"{n}\""))?, String::from(n)),
+            None => (0, cfg.networks.first().map(|n| n.name.clone()).ok_or_else(|| String::from("no networks"))?),
+        };
+        let v = self.dns.block().map_or(proto_dns::block::Verdict::Pass, |s| s.check(name, View::network(bit)));
+        Ok((label, v))
+    }
+
     /// The blocklists' state (`/api/status`, CLI).
     pub fn blocklists(&self) -> &Blocklists {
         &self.blocklists

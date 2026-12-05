@@ -45,6 +45,17 @@ pub enum LogArg {
     Prev,
 }
 
+/// What `dns block` does (docs/dns-blocklists.md §6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BlockArg {
+    /// The lists and counters.
+    Status,
+    /// Fetch every list now.
+    Update,
+    /// Whether a name is blocked, for a network (default: the first).
+    Test { name: String, network: Option<String> },
+}
+
 /// Lines `log` shows without an argument.
 pub const LOG_DEFAULT_LINES: usize = 40;
 
@@ -67,6 +78,8 @@ pub enum Command {
     Save,
     Discard,
     Reboot,
+    /// `dns block [status|update|test <name> [network]]`.
+    DnsBlock(BlockArg),
 }
 
 pub const HELP: &str = "\
@@ -84,6 +97,9 @@ commands:
   config diff                    pending edit vs stored config
   config save                    check, store and apply the edit
   config discard                 drop the edit
+  dns block [status]             blocked names: lists, counters
+  dns block update               fetch every blocklist now
+  dns block test <name> [net]    is it blocked, and by which list
   reboot
 keys: Backspace, Ctrl-U clear line, Ctrl-C cancel, Up/Down history";
 
@@ -135,6 +151,13 @@ pub fn parse(line: &str) -> Result<Option<Command>, String> {
         ("config", ["save"]) => Command::Save,
         ("config", ["discard"]) => Command::Discard,
         ("config", _) => return bad("usage: config show|set|unset|diff|save|discard"),
+        ("dns", ["block"] | ["block", "status"]) => Command::DnsBlock(BlockArg::Status),
+        ("dns", ["block", "update"]) => Command::DnsBlock(BlockArg::Update),
+        ("dns", ["block", "test", name]) => Command::DnsBlock(BlockArg::Test { name: (*name).into(), network: None }),
+        ("dns", ["block", "test", name, net]) => {
+            Command::DnsBlock(BlockArg::Test { name: (*name).into(), network: Some((*net).into()) })
+        }
+        ("dns", _) => return bad("usage: dns block [status|update|test <name> [network]]"),
         (
             "help" | "?" | "status" | "leases" | "routes" | "disk" | "reboot",
             _,
