@@ -128,7 +128,8 @@ The raw image is 80 MiB of mostly zeros; the module is a list of extents instead
 
 ### 3.4 Install mode in the kernel (`install.rs`)
 
-- Boot arguments `install=1`, `install_target=`, `install_keep=0` (docs/boot-arguments.md).
+- Boot arguments `install=1`, `install_target=`, `install_keep=0`, `install_data=0`
+  (docs/boot-arguments.md).
   `kmain` calls `install::run` right after PCI, before any store is opened or stored kernel
   entered; no watchdog is armed.
 - Target checks: big enough, not read-only, confirmed (§2 step 3).
@@ -141,6 +142,11 @@ The raw image is 80 MiB of mostly zeros; the module is a list of extents instead
   kernel is the installed version. `install_keep=0` installs with the image's config (or
   defaults). A blank target keeps nothing: moving a router to a new disk carries its records
   in the ISO instead (§3.6).
+- **Data partition** (docs/data-partition.md §5.1): after the image (and a kept config), the
+  rest of the disk becomes p3, planned and written as `storage data create` does (format,
+  then the MBR, read back). The whole disk was confirmed already, so no second prompt. It is
+  expendable: when it cannot be made (too little space, a write error) the installer says so
+  and still finishes; `install_data=0` makes none. Never carried (`--carry` neither).
 - **Exception to "the kernel never formats"** (docs/config-and-storage.md, Safety): only with
   `install` on the command line, a module whose hash checks, and the confirmation. That
   section names this exception.

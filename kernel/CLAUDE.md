@@ -256,8 +256,10 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
 - `src/install.rs`: the installer (docs/install.md): `install=1` → `install::run` right after
   PCI, instead of the router: disks listed, target by PCI address (typed or `install_target=`),
   config kept (`store::probe` + `Store::into_disk`; an unconfirmed trial aborts,
-  `install_keep=0`), `install_image::Image::plan` written and read back, reset. The only code
-  that writes a whole disk. `check_module` logs the module's state on every boot.
+  `install_keep=0`), `install_image::Image::plan` written and read back, then the data
+  partition in the rest of the disk (`Store::data_create`, a failure only warns;
+  `install_data=0`), reset. The only code that writes a whole disk. `check_module` logs the
+  module's state on every boot.
 - `src/upgrade.rs`: kernel upgrades (docs/upgrades.md; x86_64 and aarch64).
   - In RAM: validate + flatten an uploaded kernel in the staging area at the top of RAM
     (`mm::heap::take_staging`); `arch::kexec` copies it into place and enters it like a Multiboot2

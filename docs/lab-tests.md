@@ -556,9 +556,11 @@ direction moved under 1 Mbit/s.
   reboot, `GET /api/log/prev` must be the kernel before (its boot number, ended by the upgrade
   or the reboot, its own `gen=` in the text); control `UPGRADE_PSTORE=0`.
 - `scripts/install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`, `=scsi`; x86_64, TCG): the
-  installer ISO as a CD, prompt answered on the console: fresh install (gaps zero, past the
-  image untouched, GPT backup zero, the disk boots with its config), config kept,
-  `install_target=` + `install_keep=0`, an ISO built with `--carry` puts the old disk's config
+  installer ISO as a CD, prompt answered on the console: fresh install (gaps zero, GPT backup
+  zero, the data partition in the rest: header bound to the store, its other sectors untouched;
+  the disk boots with its config and records its boot in p3), config kept,
+  `install_target=` + `install_keep=0` + `install_data=0` (control: no data partition, the
+  earlier one's MBR entry gone), an ISO built with `--carry` puts the old disk's config
   and leases on a blank one (control: the fresh install has no leases), the ISO as a disk
   offers no disk. Negative controls: an unlisted address, an unconfirmed trial, a flipped
   module byte: nothing written, target hash unchanged

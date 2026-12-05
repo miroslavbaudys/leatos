@@ -216,13 +216,17 @@ fn install(pci: Option<&mut Pci>) -> Result<(), Stop> {
     }
     println!("install: {} MiB written and verified", mib(total));
 
+    let mut st = match store::probe(disk) {
+        Ok((st, _)) => st,
+        Err((why, _)) if kept.is_some() => {
+            return Err(Stop::Failed(format!("the installed image has no store ({why})")));
+        }
+        Err((why, _)) => {
+            println!("install: data partition: not made, the image has no store ({why})");
+            return Ok(());
+        }
+    };
     if let Some((version, payload)) = kept {
-        let mut st = match store::probe(disk) {
-            Ok((st, _)) => st,
-            Err((why, _)) => {
-                return Err(Stop::Failed(format!("the installed image has no store ({why})")));
-            }
-        };
         let r = block_on(st.write_record("config", version, config::schema::VERSION, &payload, 0));
         let (slot, h) = r.map_err(|e| Stop::Failed(format!("storing the kept config: {e}")))?;
         println!(
@@ -232,7 +236,40 @@ fn install(pci: Option<&mut Pci>) -> Result<(), Stop> {
             payload.len()
         );
     }
+    data_partition(&mut st);
     Ok(())
+}
+
+/// The data partition in the rest of the disk (docs/data-partition.md
+/// §5.1): planned like `storage data create`, written after the image (its
+/// format, then the MBR, read back). The user chose the whole disk, so no
+/// second confirmation. Expendable: when it cannot be made the install
+/// still succeeds, the router runs without it, and the CLI can make it.
+fn data_partition(st: &mut store::Store) {
+    if !config::install_data() {
+        println!("install: data partition: not made (install_data=0)");
+        return;
+    }
+    let plan = match block_on(st.data_plan_create()) {
+        Ok(Ok(p)) => p,
+        Ok(Err(why)) => {
+            println!("install: data partition: not made ({why})");
+            return;
+        }
+        Err(e) => {
+            println!("install: data partition: not made (reading the MBR: {e})");
+            return;
+        }
+    };
+    let (n, mib, first) = (plan.index + 1, plan.sectors >> 11, plan.first_lba);
+    println!("install: data partition p{n}: {mib} MiB from LBA {first}, formatting");
+    match block_on(st.data_create(&plan)) {
+        Ok(()) => println!("install: data partition p{n} made and verified"),
+        Err(e) => println!(
+            "install: data partition: FAILED ({e}); the router runs without it \
+             (storage data create makes it later)"
+        ),
+    }
 }
 
 /// The target's current config record, if it is one to keep: `None` when

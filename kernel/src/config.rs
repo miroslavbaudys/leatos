@@ -1671,6 +1671,12 @@ pub fn install_keep() -> bool {
     arg(bootargs(), "install_keep") != Some("0")
 }
 
+/// `install_data=0`: the installer makes no data partition in the free
+/// space after the store (docs/data-partition.md §5.1).
+pub fn install_data() -> bool {
+    arg(bootargs(), "install_data") != Some("0")
+}
+
 /// Where `kexec` (in-RAM and persistent upgrades) loads the next kernel,
 /// if it is position independent (docs/uefi-and-pie.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

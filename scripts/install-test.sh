@@ -17,8 +17,10 @@
 #
 # Cases (each negative control must leave the target unchanged):
 #   fresh       target full of 0xff: installed and verified, the image's
-#               config stored, the image's gaps zero, sectors past it
-#               untouched, the last 33 (backup GPT) zero; it boots
+#               config stored, the image's gaps zero, the last 33 (backup
+#               GPT) zero; the data partition p3 in the rest (80 to 127 MiB,
+#               docs/data-partition.md §5.1): header bound to the store,
+#               its unused sectors untouched; it boots and uses p3
 #   wrong       a disk that was not listed is typed: nothing written
 #   twice       the same ISO onto a second disk of the same machine: refused
 #               (both would carry one store ID, docs/install.md §3.5)
@@ -26,7 +28,8 @@
 #               that config carried over, the stale record gone
 #   trial       the target's config is an unconfirmed trial: nothing written
 #   unattended  install_target= + install_keep=0: no prompt, the image's
-#               config wins over the target's
+#               config wins over the target's; install_data=0 (control):
+#               no data partition, the earlier one's MBR entry gone
 #   carry       an ISO built with --carry BACKUP (a disk moving to another
 #               one, SD card -> mSATA) onto a blank disk: BACKUP's config
 #               and leases installed (control: the fresh case has no leases)
@@ -131,14 +134,22 @@ check "image's config stored" "10.31.0.1/24" "$(cfg_ip)"
 check "no leases record (control for carry)" "0" "$("$LEATSTORE" show "$TGT" | grep -c '^  leases .*seq')"
 sector_bytes() { dd if="$TGT" bs=512 skip="$1" count="$2" 2>/dev/null | od -An -tx1 -v | tr -s ' \n' '\n\n' | sort -u | tr -d '\n'; }
 check "a gap in the image is zero (store slot area)" "00" "$(sector_bytes $(((64 << 11) + 2048 + 600)) 8)"
-check "sectors past the image untouched" "ff" "$(sector_bytes "$IMG_SECTORS" 8)"
+if has "install: data partition p3 made and verified"; then pass "data partition made"; else fail "data partition made"; fi
+DATA_SHOW="$("$LEATSTORE" data show "$TGT" 2>&1 || true)"
+if echo "$DATA_SHOW" | grep -q "^data: LBA $IMG_SECTORS, $((47 << 11)) sectors, header copy 0 generation 1, store $("$LEATSTORE" id "$TGT"), "; then
+  pass "  ... p3 from the image's end to the disk's, bound to the store"
+else
+  fail "  ... p3 from the image's end to the disk's, bound to the store ($(echo "$DATA_SHOW" | head -1))"
+fi
+check "  ... its header sectors only (the rest untouched)" "ff" "$(sector_bytes $((IMG_SECTORS + 2)) 8)"
 check "sector before the GPT backup untouched" "ff" "$(sector_bytes $((TGT_SECTORS - 34)) 1)"
 check "last 33 sectors zero (backup GPT)" "00" "$(sector_bytes $((TGT_SECTORS - 33)) 33)"
 # The installed disk boots (SeaBIOS -> its own Limine) and uses its store;
 # SeaBIOS boots no SD card, so virtio, ahci, scsi and nvme only. On a copy: booting writes.
 if [[ "${QEMU_STORE_BUS:-virtio}" != sd ]]; then
   cp "$TGT" "$WORK/boot.img"
-  QEMU_DISK=store QEMU_STORE="$WORK/boot.img" QEMU_ACCEL=tcg scripts/qemu-run.sh </dev/null >"$LOG" 2>&1 &
+  # NICs: the services task (which records the boot in p3) runs with them.
+  QEMU_NET=user QEMU_DISK=store QEMU_STORE="$WORK/boot.img" QEMU_ACCEL=tcg scripts/qemu-run.sh </dev/null >"$LOG" 2>&1 &
   QPID=$!
   if wait_for "store config" "$T"; then pass "installed disk boots"; else fail "installed disk boots"; fi
   if [[ "${LEATOS_BOOT:-kernel}" == uefi ]]; then
@@ -147,6 +158,9 @@ if [[ "${QEMU_STORE_BUS:-virtio}" != sd ]]; then
   sleep 2
   if has "10.31.0.1"; then pass "installed disk uses the image's config"; else fail "installed disk uses the image's config"; fi
   if has "(store_id=$("$LEATSTORE" id "$TGT"))"; then pass "  ... chosen by its store_id="; else fail "  ... chosen by its store_id="; fi
+  wait_for "boot recorded as batch" "$T" || true
+  if has "data partition p3 at LBA $IMG_SECTORS, 47 MiB"; then pass "  ... finds the data partition"; else fail "  ... finds the data partition"; fi
+  if has "boot recorded as batch 1$"; then pass "  ... and records its boot in it"; else fail "  ... and records its boot in it"; fi
   stop_qemu
   rm -f "$WORK/boot.img"
 fi
@@ -196,12 +210,15 @@ check "target unchanged" "$before" "$(sum "$TGT")"
 
 echo "== unattended"
 scripts/apu-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --config "$WORK/a.toml" \
-  --install-args "install_target=$DF install_keep=0" --out "$WORK/unattended.iso" 2>/dev/null
+  --install-args "install_target=$DF install_keep=0 install_data=0" --out "$WORK/unattended.iso" 2>/dev/null
 run "$WORK/unattended.iso" ""
 if has "install: target $DF (install_target=)"; then pass "no prompt"; else fail "no prompt"; fi
 if has "not kept (install_keep=0)"; then pass "config not kept"; else fail "config not kept"; fi
 if has "install: done"; then pass "installer done"; else fail "installer done"; fi
 check "the image's config wins" "10.31.0.1/24" "$(cfg_ip)"
+if has "data partition: not made (install_data=0)"; then pass "install_data=0: no data partition"; else fail "install_data=0: no data partition"; fi
+DATA_SHOW="$("$LEATSTORE" data show "$TGT" 2>&1 || true)"
+if echo "$DATA_SHOW" | grep -q "no data partition"; then pass "  ... the earlier one's MBR entry gone"; else fail "  ... the earlier one's MBR entry gone"; fi
 
 echo "== carry"
 # The old disk: another config and a leases record (raw, as the kernel
