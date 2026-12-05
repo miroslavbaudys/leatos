@@ -235,3 +235,10 @@ path = "fuzz_targets/blocklist.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "http_client"
+path = "fuzz_targets/http_client.rs"
+test = false
+doc = false
+bench = false

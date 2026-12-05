@@ -4,8 +4,11 @@
 //! - [`provider`]: a rustls crypto provider on RustCrypto (pure Rust)
 //! - [`verify`]: webpki with Mozilla's roots, and what to do before the
 //!   clock is set
-//! - [`Conn`]: one connection, sans-IO (TCP bytes and DNS messages in and
-//!   out)
+//! - [`Stream`]: one TLS client connection as a byte stream, sans-IO (TCP
+//!   bytes and plain bytes in and out); also for HTTPS (blocklists,
+//!   docs/dns-blocklists.md §5)
+//! - [`Conn`]: DNS over TLS on a [`Stream`] (TCP bytes and DNS messages in
+//!   and out)
 //!
 //! rustls runs without `std` through its unbuffered API. Design rules
 //! (`docs/architecture.md`): `#![no_std]` + `alloc`, sans-IO; the kernel
@@ -19,6 +22,7 @@ extern crate alloc;
 
 mod conn;
 pub mod provider;
+pub mod stream;
 pub mod verify;
 
 use alloc::sync::Arc;
@@ -27,6 +31,7 @@ use core::fmt;
 use core::time::Duration;
 
 pub use conn::{Conn, State};
+pub use stream::Stream;
 pub use rustls;
 pub use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 pub use verify::{Clock, Dates};

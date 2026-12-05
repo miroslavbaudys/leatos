@@ -1,7 +1,8 @@
 # DNS blocklists (plan)
 
-Status (2026-12-05): step 1 done in QEMU (`[dns.block]` allow / deny, matcher, resolver step,
-`LAB_BLOCK`); `[[dns.blocklist]]` URLs come with the fetcher in step 3. Roadmap M21.
+Status (2026-12-05): steps 1–2 done in QEMU (`[dns.block]` allow / deny, matcher, resolver
+step, `LAB_BLOCK`; TLS `Stream`, HTTP client); `[[dns.blocklist]]` URLs come with the fetcher
+in step 3. Roadmap M21.
 
 The DNS forwarder (`crates/proto-dns`, M3) answers every name it is asked for. Pi-hole and
 AdGuard Home owners expect the router to drop ads, trackers and malware domains for the whole
@@ -135,11 +136,11 @@ One fetch at a time, list after list, at boot once the WAN has an address, and e
    `View::ROUTER`); A first, AAAA when the WAN has IPv6.
 2. **TCP**: from the WAN, a random local port in 61000–64999 registered in
    `net::shared::TCP_CLIENT_PORTS` for the connection's life (CLAUDE.md port rules, as DoT).
-3. **TLS**: the pieces of `crates/proto-dot` that are not DNS-specific (`provider`, `verify`
-   with Mozilla's roots, the clock rules before the time is set, `tls_ca`) move to a byte
-   stream `TlsStream`; DoT's `Conn` wraps it with DNS framing. Either a module in proto-dot
-   renamed in docs, or a small `crates/proto-tls`; decided in step 2. The extra trust anchors
-   are `dns.tls_ca` (a self-hosted list behind a private CA).
+3. **TLS**: `proto_dot::Stream` (step 2: a module of `crates/proto-dot`, so the provider,
+   `verify` with Mozilla's roots, the clock rules before the time is set and DoT's tests are
+   shared; a crate of its own would only move them): TCP bytes and plain bytes in and out,
+   `peer_closed` when the server sent close_notify. DoT's `Conn` is DNS framing on it. The
+   extra trust anchors are `dns.tls_ca` (a self-hosted list behind a private CA).
 4. **HTTP/1.1 client** in `crates/proto-http` (`client.rs`, sans-IO):
    - `GET` with `Host`, `User-Agent: leatos`, `Accept-Encoding: identity`, `Connection: close`;
    - body by `Content-Length`, **chunked**, or until close;
@@ -211,7 +212,7 @@ boot and fail-open covers the gap.
 | Step | What | Done when |
 |---|---|---|
 | 1 ✅ | Config `[dns.block]` + validation; `block.rs` parser + set; resolver step with `allow` / `deny` only; `/api/status` `dns.block` | host tests, fuzz `blocklist`; `LAB_BLOCK=1` (control `=0`) |
-| 2 | `TlsStream` split out of proto-dot; HTTP client in proto-http | `LAB_DOT` green; host tests, fuzz `http_client` |
+| 2 ✅ | `proto_dot::Stream` split out of DoT's `Conn`; HTTP client in proto-http (`client`) | `LAB_DOT` green; host tests, fuzz `http_client` |
 | 3 | `[[dns.blocklist]]` + `refresh_hours` in the config; `net/blocklist.rs`: resolve, TCP, TLS, HTTP, parse, build in steps, swap, retries | `LAB_BLOCK=1` and its controls (§7) |
 | 4 | Status: mgmt page + API, CLI, boot log | cli-test sees `dns block test` |
 | 5 | apu4: OISD big on the home config for a week; DNS latency and heap before and after | no breakage reports, no heap growth across refreshes |

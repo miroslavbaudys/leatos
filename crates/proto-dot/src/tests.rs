@@ -720,3 +720,86 @@ fn a_handshake_signed_with_another_key_fails() {
         }
     }
 }
+
+/// Move bytes both ways for a [`Stream`] with a server that `reply`s to
+/// what it reads; the client's plain bytes collect in `got`.
+fn pump_stream(c: &mut Stream, s: &mut ServerConnection, got: &mut Vec<u8>, mut reply: impl FnMut(&mut ServerConnection, &[u8])) {
+    for _ in 0..1000 {
+        let out = c.outgoing().to_vec();
+        c.consume(out.len());
+        if !out.is_empty() {
+            let mut r = &out[..];
+            while !r.is_empty() {
+                s.read_tls(&mut r).unwrap();
+            }
+            s.process_new_packets().unwrap();
+            let mut buf = [0u8; 4096];
+            let mut req = Vec::new();
+            while let Ok(n) = s.reader().read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                req.extend_from_slice(&buf[..n]);
+            }
+            if !req.is_empty() {
+                reply(s, &req);
+            }
+        }
+        let mut back = Vec::new();
+        while s.wants_write() {
+            s.write_tls(&mut back).unwrap();
+        }
+        // Fed in pieces, as TCP delivers them.
+        for piece in back.chunks(1460) {
+            c.receive(piece);
+            got.extend_from_slice(&c.take_plain());
+        }
+        if out.is_empty() && back.is_empty() {
+            return;
+        }
+    }
+    panic!("no quiescence");
+}
+
+#[test]
+fn a_stream_carries_bytes_and_tells_a_clean_close_from_a_cut() {
+    let p = pki(&rcgen::PKCS_ECDSA_P256_SHA256);
+    let l = leaf(&p, &rcgen::PKCS_ECDSA_P256_SHA256, &["lists.test"], NOW - YEAR, NOW + YEAR);
+    let cfg = client_config(&p, Some(NOW), 0);
+    let body: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    for clean in [true, false] {
+        let mut c = Stream::new(&cfg, ServerName::try_from("lists.test").unwrap()).unwrap();
+        let mut s = ServerConnection::new(server_config(&l, &ANY)).unwrap();
+        s.set_buffer_limit(None);
+        // Sent before the handshake: waits, then goes out.
+        assert!(c.send(b"GET / HTTP/1.1\r\n\r\n"));
+        let mut got = Vec::new();
+        let b = body.clone();
+        pump_stream(&mut c, &mut s, &mut got, |s, req| {
+            assert_eq!(req, b"GET / HTTP/1.1\r\n\r\n");
+            s.writer().write_all(&b).unwrap();
+            if clean {
+                s.send_close_notify();
+            }
+        });
+        assert_eq!(got.len(), body.len());
+        assert!(got == body);
+        if clean {
+            assert_eq!((c.state(), c.peer_closed()), (&State::Closed, true));
+        } else {
+            assert_eq!((c.state(), c.peer_closed()), (&State::Open, false));
+            c.tcp_closed();
+            assert_eq!((c.state(), c.peer_closed()), (&State::Closed, false));
+        }
+        assert!(!c.send(b"more"), "nothing is sent once closed");
+    }
+}
+
+#[test]
+fn a_stream_refuses_too_much_waiting_data() {
+    let p = pki(&rcgen::PKCS_ECDSA_P256_SHA256);
+    let cfg = client_config(&p, Some(NOW), 0);
+    let mut c = Stream::new(&cfg, ServerName::try_from("lists.test").unwrap()).unwrap();
+    assert!(c.send(&vec![0u8; stream::MAX_QUEUED]));
+    assert!(!c.send(b"x"));
+}

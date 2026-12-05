@@ -1,4 +1,5 @@
-//! Minimal HTTP/1.1, server side, for the router's management interface.
+//! Minimal HTTP/1.1: the server side for the router's management interface,
+//! and a client for downloads ([`client`]: blocklists over HTTPS).
 //!
 //! - [`Parser`]: incremental request parser. The head (request line +
 //!   headers) is buffered up to a limit; the **body streams through** in
@@ -17,6 +18,8 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+
+pub mod client;
 
 use alloc::format;
 use alloc::string::String;

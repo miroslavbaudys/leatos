@@ -149,10 +149,12 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   - Hits per `[[dns.host]]` entry (`host_hits`, records tagged by `Zone::add_host_in` /
     `add_host_override`; `/api/status` `dns.hosts`, the Hits column on the DNS page, kept across
     config saves by name + address). Counters in `/api/status` `dns`.
-- `proto-dot`: DNS over TLS client: rustls 0.23 without std (unbuffered API), own RustCrypto
-  provider (TLS 1.3 + 1.2 ECDHE/AEAD, X25519/P-256/P-384, ECDSA/Ed25519/RSA), Mozilla roots
-  (`webpki-roots`) + `dns.tls_ca`; dates checked at the leaf's notBefore (≥ build time) until the
-  clock is known. Tested against a rustls/ring server.
+- `proto-dot`: TLS client and DNS over TLS: `Stream` = one TLS connection as a byte stream
+  (TCP bytes and plain bytes in and out, `peer_closed` = close_notify seen; also HTTPS for
+  blocklists), `Conn` = DNS framing on a `Stream`. rustls 0.23 without std (unbuffered API),
+  own RustCrypto provider (TLS 1.3 + 1.2 ECDHE/AEAD, X25519/P-256/P-384, ECDSA/Ed25519/RSA),
+  Mozilla roots (`webpki-roots`) + `dns.tls_ca`; dates checked at the leaf's notBefore (≥ build
+  time) until the clock is known. Tested against a rustls/ring server.
 - `proto-pppoe`: PPPoE client: discovery, LCP + echo keepalive, PAP, CHAP-MD5 (`md-5`), IPCP + DNS,
   backoff.
   - IPv6CP with `Config::ipv6` (RFC 5072: EUI-64 interface identifiers, `Event::Ipv6Up`/
@@ -200,7 +202,10 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   `Event` (no answer); exec / file / ssh / password / set-time refused; requests ≤
   `MAX_REQUEST`; fuzz target `qga`.
 - `proto-http`: incremental HTTP/1.1 parser with streaming bodies, Basic auth, JSON escaping,
-  `check_browser_origin`.
+  `check_browser_origin`. `client` (docs/dns-blocklists.md §5): `Url` (`https://` only, no user
+  info, `join` for redirects), `request` (GET, identity, close, validators only when safe),
+  `Response` (head ≤ 16 KiB, 1xx skipped, 204 / 304 empty, Content-Length / chunked / until a
+  clean close, `max_body`); fuzz target `http_client`.
 
 ## System
 
