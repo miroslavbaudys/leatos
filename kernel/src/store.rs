@@ -12,6 +12,13 @@
 //! **and** that partition starts with a valid store header. The kernel
 //! never formats (only `leatstore`, the host tool, does), and every access is
 //! checked to lie inside the partition.
+//!
+//! The **data partition** (docs/data-partition.md, M22) on the same disk
+//! is used only if it lies on the disk, a header copy is valid, and the
+//! header names this store's ID; else the store works as without it.
+//! Blob areas hold the store's records ([`Store::data_read_current`],
+//! [`Store::data_write_record`]), ring areas append-only batches
+//! ([`Store::ring_append`], [`Store::ring_read`]).
 
 use crate::drivers::{DISK_MAX_SECTORS as MAX_REQUEST_SECTORS, Disk, DiskError};
 use crate::executor::block_on;
@@ -20,6 +27,7 @@ use crate::println;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use config_store::data::{BLOCK_SECTORS, BatchHeader, DataLayout, Ring, RingHead, RingRead, RingScan, walk_block};
 use config_store::{Area, AreaState, Layout, RecordHeader, SECTOR, Slot, SlotState, mbr};
 
 #[derive(Debug)]
@@ -32,6 +40,8 @@ pub enum Error {
     OutOfRange,
     /// The record read back after a write is not the one written.
     Verify,
+    /// No usable data partition.
+    NoData,
 }
 
 impl core::fmt::Display for Error {
@@ -42,6 +52,7 @@ impl core::fmt::Display for Error {
             Error::Plan(e) => write!(f, "{e:?}"),
             Error::OutOfRange => f.write_str("access outside the store partition"),
             Error::Verify => f.write_str("read-back after the write does not match"),
+            Error::NoData => f.write_str("no data partition in use"),
         }
     }
 }
@@ -65,6 +76,37 @@ pub struct Store {
     base: u64,
     sectors: u64,
     layout: Layout,
+    data: Option<DataPart>,
+    /// What the probe found about the data partition, for the log.
+    data_note: String,
+}
+
+/// The data partition in use.
+pub struct DataPart {
+    /// MBR entry (0-based).
+    pub index: u8,
+    base: u64,
+    pub sectors: u64,
+    pub layout: DataLayout,
+    /// Which header copy is current.
+    pub copy: u64,
+    /// Rings scanned since boot: where the next batch goes.
+    heads: Vec<(&'static str, RingHead)>,
+}
+
+/// Which partition an access is for.
+#[derive(Clone, Copy)]
+enum Part {
+    Store,
+    Data,
+}
+
+/// A ring after its scan: the newest block, the head, the blocks in use.
+#[derive(Clone, Copy, Debug)]
+pub struct RingInfo {
+    pub blocks: u32,
+    pub in_use: u32,
+    pub head: RingHead,
 }
 
 /// What [`open`] found on each block device (for `/api/status`).
@@ -96,11 +138,12 @@ pub fn open(pci: &mut Pci) -> Option<Store> {
                         Ok((s, parts)) => {
                             let names: Vec<_> = s.layout.areas().iter().map(|a| a.name()).collect();
                             let l = format!(
-                                "{name} {what}, {parts}: store at LBA {}, {} MiB, areas {}, id {}",
+                                "{name} {what}, {parts}: store at LBA {}, {} MiB, areas {}, id {}; {}",
                                 s.base,
                                 s.sectors >> 11,
                                 names.join(", "),
-                                id_text(s.id())
+                                id_text(s.id()),
+                                s.data_note
                             );
                             found.push((name, s));
                             l
@@ -208,15 +251,56 @@ pub fn probe(mut disk: Disk) -> Result<(Store, String), (String, Disk)> {
         Ok(l) => l,
         Err(e) => return Err((format!("{parts}; store header invalid ({e:?}): not formatted"), disk)),
     };
+    let (data, data_note) = probe_data(&mut disk, &mbr, layout.id());
     Ok((
         Store {
             disk,
             base,
             sectors,
             layout,
+            data,
+            data_note,
         },
         parts,
     ))
+}
+
+/// The data partition after the store (docs/data-partition.md §2), if it
+/// can be used: on the disk, a valid header copy, this store's ID. Never
+/// written here: a partition that fails a check is left as it is.
+fn probe_data(disk: &mut Disk, mbr: &[u8], store_id: u64) -> (Option<DataPart>, String) {
+    let Some(p) = mbr::find_data(mbr) else {
+        return (None, String::from("no data partition"));
+    };
+    let n = p.index + 1;
+    let (base, sectors) = (p.first_lba as u64, p.sectors as u64);
+    if base + sectors > disk.capacity() {
+        return (None, format!("data partition p{n} extends past the disk: not used"));
+    }
+    let copies = match block_on(disk.read(base, 2)) {
+        Ok(c) => c,
+        Err(e) => return (None, format!("data partition p{n}: reading its header: {e}: not used")),
+    };
+    let (layout, copy) = match DataLayout::parse(&copies[..SECTOR], &copies[SECTOR..], sectors) {
+        Ok(x) => x,
+        Err(e) => return (None, format!("data partition p{n}: header invalid ({e:?}): not formatted, not used")),
+    };
+    if layout.store_id != store_id {
+        return (
+            None,
+            format!("data partition p{n} belongs to store {}, not this one: not used", id_text(layout.store_id)),
+        );
+    }
+    let areas: Vec<String> = layout
+        .areas()
+        .iter()
+        .map(|a| match a.as_blob() {
+            Some(b) => format!("{} (2 x {} MiB)", a.name(), b.slot_sectors >> 11),
+            None => format!("{} (ring {} MiB)", a.name(), a.sectors() >> 11),
+        })
+        .collect();
+    let note = format!("data partition p{n} at LBA {base}, {} MiB, areas {}", sectors >> 11, areas.join(", "));
+    (Some(DataPart { index: p.index, base, sectors, layout, copy, heads: Vec::new() }), note)
 }
 
 impl Store {
@@ -249,16 +333,24 @@ impl Store {
         self.layout.area(name).copied().ok_or(Error::NoArea(name))
     }
 
-    fn range(&self, lba: u64, sectors: u64) -> Result<u64, Error> {
+    fn range(&self, part: Part, lba: u64, sectors: u64) -> Result<u64, Error> {
+        let (base, len) = match part {
+            Part::Store => (self.base, self.sectors),
+            Part::Data => self.data.as_ref().map(|d| (d.base, d.sectors)).ok_or(Error::NoData)?,
+        };
         match lba.checked_add(sectors) {
-            Some(end) if end <= self.sectors => Ok(self.base + lba),
+            Some(end) if end <= len => Ok(base + lba),
             _ => Err(Error::OutOfRange),
         }
     }
 
-    /// Read `sectors` sectors at partition-relative `lba`.
+    /// Read `sectors` sectors at partition-relative `lba` of the store.
     async fn read(&mut self, lba: u64, sectors: u64) -> Result<Vec<u8>, Error> {
-        let at = self.range(lba, sectors)?;
+        self.read_in(Part::Store, lba, sectors).await
+    }
+
+    async fn read_in(&mut self, part: Part, lba: u64, sectors: u64) -> Result<Vec<u8>, Error> {
+        let at = self.range(part, lba, sectors)?;
         let mut out = Vec::with_capacity(sectors as usize * SECTOR);
         let mut done = 0;
         while done < sectors {
@@ -269,9 +361,13 @@ impl Store {
         Ok(out)
     }
 
-    /// Write whole sectors at partition-relative `lba`.
+    /// Write whole sectors at partition-relative `lba` of the store.
     async fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), Error> {
-        let at = self.range(lba, (data.len() / SECTOR) as u64)?;
+        self.write_in(Part::Store, lba, data).await
+    }
+
+    async fn write_in(&mut self, part: Part, lba: u64, data: &[u8]) -> Result<(), Error> {
+        let at = self.range(part, lba, (data.len() / SECTOR) as u64)?;
         for (i, chunk) in data.chunks(MAX_REQUEST_SECTORS * SECTOR).enumerate() {
             let lba = at + (i * MAX_REQUEST_SECTORS) as u64;
             self.disk.write(lba, chunk.to_vec()).await?;
@@ -282,19 +378,23 @@ impl Store {
     /// One slot from its header sector through its payload (only the
     /// header sector if it is not a valid record header).
     async fn read_slot(&mut self, area: &Area, slot: Slot) -> Result<Vec<u8>, Error> {
+        self.read_slot_in(Part::Store, area, slot).await
+    }
+
+    async fn read_slot_in(&mut self, part: Part, area: &Area, slot: Slot) -> Result<Vec<u8>, Error> {
         let lba = area.slot_lba(slot);
-        let mut buf = self.read(lba, 1).await?;
+        let mut buf = self.read_in(part, lba, 1).await?;
         if let Ok(h) = RecordHeader::parse(area, &buf)
             && h.payload_sectors() > 0
         {
-            buf.extend(self.read(lba + 1, h.payload_sectors()).await?);
+            buf.extend(self.read_in(part, lba + 1, h.payload_sectors()).await?);
         }
         Ok(buf)
     }
 
-    async fn state(&mut self, area: &Area) -> Result<(AreaState, [Vec<u8>; 2]), Error> {
-        let a = self.read_slot(area, Slot::A).await?;
-        let b = self.read_slot(area, Slot::B).await?;
+    async fn state_in(&mut self, part: Part, area: &Area) -> Result<(AreaState, [Vec<u8>; 2]), Error> {
+        let a = self.read_slot_in(part, area, Slot::A).await?;
+        let b = self.read_slot_in(part, area, Slot::B).await?;
         Ok((AreaState::from_slots(area, &a, &b), [a, b]))
     }
 
@@ -306,7 +406,16 @@ impl Store {
         max_version: u32,
     ) -> Result<(Option<Record>, AreaState), Error> {
         let area = self.area(name)?;
-        let (state, mut slots) = self.state(&area).await?;
+        self.read_current_in(Part::Store, &area, max_version).await
+    }
+
+    async fn read_current_in(
+        &mut self,
+        part: Part,
+        area: &Area,
+        max_version: u32,
+    ) -> Result<(Option<Record>, AreaState), Error> {
+        let (state, mut slots) = self.state_in(part, area).await?;
         let rec = state.current(max_version).map(|(slot, header)| {
             let mut buf = core::mem::take(&mut slots[slot_index(slot)]);
             buf.drain(..SECTOR);
@@ -345,23 +454,182 @@ impl Store {
         flags: u32,
     ) -> Result<(Slot, RecordHeader), Error> {
         let area = self.area(name)?;
-        let (state, _) = self.state(&area).await?;
+        self.write_record_in(Part::Store, &area, version, max_version, payload, flags).await
+    }
+
+    async fn write_record_in(
+        &mut self,
+        part: Part,
+        area: &Area,
+        version: u32,
+        max_version: u32,
+        payload: &[u8],
+        flags: u32,
+    ) -> Result<(Slot, RecordHeader), Error> {
+        let (state, _) = self.state_in(part, area).await?;
         let current = state.current(max_version).map(|(s, _)| s);
         let plan = state
-            .plan_write(&area, current, version, payload)
+            .plan_write(area, current, version, payload)
             .map_err(Error::Plan)?
-            .with_flags(&area, flags);
+            .with_flags(area, flags);
         if !plan.payload.is_empty() {
-            self.write(plan.payload_lba, &plan.payload).await?;
+            self.write_in(part, plan.payload_lba, &plan.payload).await?;
             self.disk.flush().await?;
         }
-        self.write(plan.header_lba, &plan.header_sector).await?;
+        self.write_in(part, plan.header_lba, &plan.header_sector).await?;
         self.disk.flush().await?;
-        let back = self.read_slot(&area, plan.slot).await?;
-        match config_store::check_slot(&area, &back) {
+        let back = self.read_slot_in(part, area, plan.slot).await?;
+        match config_store::check_slot(area, &back) {
             SlotState::Valid(h) if h == plan.header => Ok((plan.slot, plan.header)),
             _ => Err(Error::Verify),
         }
+    }
+
+    // ------------------------------------------------ the data partition
+
+    /// The data partition in use, if any.
+    pub fn data(&self) -> Option<&DataPart> {
+        self.data.as_ref()
+    }
+
+    /// What the probe found about the data partition (why not, if unused).
+    pub fn data_note(&self) -> &str {
+        &self.data_note
+    }
+
+    fn data_area(&self, name: &'static str) -> Result<config_store::data::DataArea, Error> {
+        let d = self.data.as_ref().ok_or(Error::NoData)?;
+        d.layout.area(name).copied().ok_or(Error::NoArea(name))
+    }
+
+    fn blob(&self, name: &'static str) -> Result<Area, Error> {
+        self.data_area(name)?.as_blob().copied().ok_or(Error::NoArea(name))
+    }
+
+    fn ring(&self, name: &'static str) -> Result<Ring, Error> {
+        self.data_area(name)?.as_ring().ok_or(Error::NoArea(name))
+    }
+
+    /// The current record of blob area `name` of the data partition.
+    #[allow(dead_code)] // its user is M22 step 5, the blocklist set
+    pub async fn data_read_current(
+        &mut self,
+        name: &'static str,
+        max_version: u32,
+    ) -> Result<(Option<Record>, AreaState), Error> {
+        let area = self.blob(name)?;
+        self.read_current_in(Part::Data, &area, max_version).await
+    }
+
+    /// Write a record into blob area `name` of the data partition, as
+    /// [`Store::write_record`] does for the store.
+    #[allow(dead_code)] // its user is M22 step 5, the blocklist set
+    pub async fn data_write_record(
+        &mut self,
+        name: &'static str,
+        version: u32,
+        payload: &[u8],
+    ) -> Result<(Slot, RecordHeader), Error> {
+        let area = self.blob(name)?;
+        self.write_record_in(Part::Data, &area, version, u32::MAX, payload, 0).await
+    }
+
+    /// Both slots of blob area `name`, for the status.
+    pub async fn data_slots(&mut self, name: &'static str) -> Result<AreaState, Error> {
+        let area = self.blob(name)?;
+        Ok(self.state_in(Part::Data, &area).await?.0)
+    }
+
+    /// Scan ring `name`: each block's first sector, then the newest block
+    /// (docs/data-partition.md §3.3). Remembers the head for appends.
+    pub async fn ring_open(&mut self, name: &'static str) -> Result<RingInfo, Error> {
+        let ring = self.ring(name)?;
+        let mut scan = RingScan::new(&ring);
+        for b in 0..ring.blocks {
+            let s = self.read_in(Part::Data, ring.block_lba(b), 1).await?;
+            scan.block(&ring, b, &s);
+        }
+        let walk = match scan.newest() {
+            Some(b) => walk_block(&ring, &self.read_in(Part::Data, ring.block_lba(b), BLOCK_SECTORS as u64).await?),
+            None => Vec::new(),
+        };
+        let head = RingHead::find(&scan, &walk);
+        let d = self.data.as_mut().ok_or(Error::NoData)?;
+        d.heads.retain(|(n, _)| *n != name);
+        d.heads.push((name, head));
+        Ok(RingInfo { blocks: ring.blocks, in_use: scan.read_order().len() as u32, head })
+    }
+
+    /// Append one batch to ring `name` (opened first if it was not):
+    /// payload, flush, header, flush, then the batch read back and checked.
+    /// After a failure the ring is scanned again before the next append.
+    pub async fn ring_append(&mut self, name: &'static str, payload: &[u8]) -> Result<BatchHeader, Error> {
+        let ring = self.ring(name)?;
+        let head = match self.data.as_ref().and_then(|d| d.heads.iter().find(|(n, _)| *n == name)) {
+            Some((_, h)) => *h,
+            None => self.ring_open(name).await?.head,
+        };
+        let plan = head.plan_append(&ring, payload).map_err(Error::Plan)?;
+        let forget = |s: &mut Self| {
+            if let Some(d) = s.data.as_mut() {
+                d.heads.retain(|(n, _)| *n != name);
+            }
+        };
+        let r: Result<(), Error> = async {
+            if !plan.payload.is_empty() {
+                self.write_in(Part::Data, plan.payload_lba, &plan.payload).await?;
+                self.disk.flush().await?;
+            }
+            self.write_in(Part::Data, plan.header_lba, &plan.header_sector).await?;
+            self.disk.flush().await?;
+            let back = self.read_in(Part::Data, plan.header_lba, plan.header.sectors() as u64).await?;
+            match config_store::data::check_batch(&ring, &back) {
+                Some(h) if h == plan.header => Ok(()),
+                _ => Err(Error::Verify),
+            }
+        }
+        .await;
+        match r {
+            Ok(()) => {
+                if let Some(d) = self.data.as_mut()
+                    && let Some((_, h)) = d.heads.iter_mut().find(|(n, _)| *n == name)
+                {
+                    *h = plan.next;
+                }
+                Ok(plan.header)
+            }
+            Err(e) => {
+                forget(self);
+                Err(e)
+            }
+        }
+    }
+
+    /// The newest batches of ring `name`, newest first, at most
+    /// `max_blocks` blocks read: (seq, payload).
+    pub async fn ring_read(&mut self, name: &'static str, max_blocks: u32) -> Result<Vec<(u64, Vec<u8>)>, Error> {
+        let ring = self.ring(name)?;
+        let mut scan = RingScan::new(&ring);
+        for b in 0..ring.blocks {
+            let s = self.read_in(Part::Data, ring.block_lba(b), 1).await?;
+            scan.block(&ring, b, &s);
+        }
+        let mut rd = RingRead::new(&scan);
+        let mut out = Vec::new();
+        let mut n = 0;
+        while let Some(b) = rd.next_block() {
+            if n == max_blocks {
+                break;
+            }
+            n += 1;
+            let blk = self.read_in(Part::Data, ring.block_lba(b), BLOCK_SECTORS as u64).await?;
+            let Some(walk) = rd.take(&scan, walk_block(&ring, &blk)) else { break };
+            for (off, h) in walk.into_iter().rev() {
+                let at = (off as usize + 1) * SECTOR;
+                out.push((h.seq, blk[at..at + h.len as usize].to_vec()));
+            }
+        }
+        Ok(out)
     }
 
     /// Replace the header of the valid record in `slot` with `header` (the

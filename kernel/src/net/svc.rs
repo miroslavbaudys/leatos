@@ -813,6 +813,9 @@ pub async fn run(
     let links = if sh.has_networks() { links } else { Vec::new() };
     let mut services = LanServices::new(&mut hosts, &links);
     let mut leases = LeaseStore::load(store.as_mut(), services.as_mut()).await;
+    // The data partition (docs/data-partition.md): rings scanned, the boot
+    // recorded, the status set.
+    crate::datapart::boot(store.as_mut()).await;
     let mut mgmt = Mgmt::new(&mut hosts, &links, store.is_some());
     let mut cli = Cli::new(store.is_some());
     let mut pppoe = crate::config::pppoe().map(|c| Pppoe::new(c, &sh.ports[0]));

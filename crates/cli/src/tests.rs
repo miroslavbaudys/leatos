@@ -152,3 +152,12 @@ fn dns_block_commands() {
     }
     assert!(crate::HELP.contains("dns block test <name> [net]"));
 }
+
+#[test]
+fn storage_commands() {
+    use crate::{Command, parse};
+    assert_eq!(parse("storage data"), Ok(Some(Command::StorageData)));
+    assert_eq!(parse("storage data status"), Ok(Some(Command::StorageData)));
+    assert_eq!(parse("storage"), Err("usage: storage data [status]".into()));
+    assert_eq!(parse("storage data bogus"), Err("usage: storage data [status]".into()));
+}

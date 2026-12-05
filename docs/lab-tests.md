@@ -482,6 +482,11 @@ direction moved under 1 Mbit/s.
 
 ## Feature tests
 
+- `scripts/data-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_STORE_BUS=sd|ahci|nvme`): the data
+  partition (docs/data-partition.md): one made by `leatstore create --data-mib 32` is found,
+  each boot is a batch in its `log` ring (1, then 2 after `reboot`, read back by `leatstore`),
+  `storage data status` shows it, the store ID is unchanged. Controls: both header copies
+  damaged, and another store's p3 copied in: not used, nothing recorded, p3's bytes unchanged.
 - `scripts/store-test.sh` (also `LEATOS_ARCH=x86_64`): store read at boot, config save via the web
   interface + reboot, trials (confirm, timeout, revert, kill during the trial), corruption negative
   controls. Also with `QEMU_STORE_BUS=sd` (and `STORE_MIB=4096` for SDHC), `=ahci`, `=scsi`

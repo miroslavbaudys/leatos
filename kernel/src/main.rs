@@ -24,6 +24,7 @@ mod cli;
 mod config;
 mod console;
 mod cpuload;
+mod datapart;
 mod disk_health;
 mod drivers;
 mod entropy;

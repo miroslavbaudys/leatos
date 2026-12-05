@@ -283,6 +283,7 @@ impl Cli {
             Command::Leases => leases(ctx),
             Command::Routes => routes(ctx),
             Command::Disk => crate::println!("{}", crate::disk_health::cli_text().trim_end()),
+            Command::StorageData => crate::println!("{}", crate::datapart::cli_text()),
             Command::Log(arg) => self.log(arg),
             Command::Show(w) => {
                 let c = match w {

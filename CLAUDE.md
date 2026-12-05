@@ -22,8 +22,8 @@ Keep them current when you change what they describe; keep this file to the map 
   tasks); `src/drivers/` (virtio-net, igb, virtio-blk, virtio-scsi, sdhci, ahci, nvme, watchdogs,
   CCP TRNG, virtio-rng, virtio-serial, CPU temperature, the console on the screen);
   `src/config.rs` (boot-time `Config`), `store.rs`,
-  `upgrade.rs`, `install.rs`, `cli.rs`, `console.rs`, `fatal.rs`, `watchdog.rs`, `entropy.rs`,
-  `wallclock.rs`, `disk_health.rs` (SMART, NVMe health, docs/disk-health.md).
+  `upgrade.rs`, `install.rs`, `cli.rs`, `datapart.rs` (the data partition's users),
+  `console.rs`, `fatal.rs`, `watchdog.rs`, `entropy.rs`, `wallclock.rs`, `disk_health.rs` (SMART, NVMe health, docs/disk-health.md).
 - `kernel/src/net/`: the datapath tasks `dp_down`/`dp_up` (`stack.rs`, `datapath.rs`), the services
   task `svc` (`svc.rs`: WAN, LAN services, mgmt; the router's own UDP / ICMP in `local.rs`, its
   TCP = `crates/proto-tcp` per link), `shared.rs` = the only coupling between them, `mgmt.rs` +
@@ -40,8 +40,8 @@ Keep them current when you change what they describe; keep this file to the map 
   commands, queues, Identify, health logs).
 - `fuzz/`: cargo-fuzz targets (own workspace, nightly; fuzz/README.md): `fwd`, `pppoe`, `dns`,
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
-  `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `dns_tcp`, `auth`,
-  `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`, `ata`, `nvme`, `blocklist`,
+  `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `data`, `dns_tcp`,
+  `auth`, `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`, `ata`, `nvme`, `blocklist`,
   `http_client`;
   shared builders in `fuzz/src/lib.rs`.
 - `efi/`: `leatos-efi`, the UEFI loader for x86_64 and aarch64 (docs/uefi-and-pie.md §3): reads
@@ -50,7 +50,7 @@ Keep them current when you change what they describe; keep this file to the map 
   `cargo kbuild-efi[-a64]`, `cargo kclippy-efi[-a64]`.
 - `tools/leatstore`: host tool for store images: `create`, `format` (random store ID), `show`, `id`,
   `put` (refuses a clear `mgmt.password`), `get`, `corrupt`, `hash <password>`, `wg-key`,
-  `install-image <raw> <out>`.
+  `install-image <raw> <out>`; data partition: `create --data-mib M`, `data format`, `data show`.
 - `lab/client/`, `lab/isp/`: overlays for the Alpine lab VMs (`/init`, configs, web/CGI);
   `lab/cache/` (gitignored) holds downloads and results.
 - `scripts/`: `qemu-run.sh` (cargo runner), tests (docs/lab-tests.md), apu4 image + upload, Mac
@@ -154,7 +154,7 @@ Keep them current when you change what they describe; keep this file to the map 
 - `scripts/unsafe-report.sh`: the unsafe audit surface.
 - Tests, their options and negative controls: **docs/lab-tests.md**. `scripts/smoke-test.sh`,
   `scripts/lab-test.sh` (+ `LAB_*` modes), feature tests `store-`, `lease-`, `cli-`, `pppoe-`,
-  `vlan-`, `upgrade-`, `persist-`, `install-`, `holdover-test.sh`; `bufferbloat.sh`,
+  `vlan-`, `upgrade-`, `persist-`, `install-`, `data-`, `holdover-test.sh`; `bufferbloat.sh`,
   `soak-test.sh`; fuzzing `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.
 - apu4:
   - `scripts/apu-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE] [--cmdline "..."]`:
@@ -219,6 +219,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | AHCI driver | `QEMU_STORE_BUS=ahci` store-, lease-, cli- (also x86_64), persist-, install-test |
 | NVMe driver (`drivers/nvme.rs`, `crates/nvme`) | `QEMU_STORE_BUS=nvme` store- (also x86_64, `QEMU_EXTRA="-global nvme.mdts=1"`), lease-, cli-, persist- (also mdts=1), install-test (also `LEATOS_BOOT=uefi`), `LEATOS_BOOT=uefi` smoke (both arches); fuzz `nvme` |
 | virtio-scsi driver | `QEMU_STORE_BUS=scsi` store- (also `QEMU_SCSI_LUN=3`), lease-, cli-, persist-, install-test (x86_64; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`) |
+| data partition (`config_store::data`, `datapart.rs`, the store probe) | `data-test.sh` (also x86_64, `QEMU_STORE_BUS=ahci`), `store-test.sh`; fuzz `data` |
 | DHCP, store, `svc` | `lease-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
 | RTC, `wallclock`, NTP, lease record | `holdover-test.sh` and its controls, `lab-test.sh` (x86_64) |
 | console, CLI, config, `svc`, keyboard | `cli-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |

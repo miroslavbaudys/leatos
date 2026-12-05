@@ -1,7 +1,9 @@
 # Data partition (plan)
 
-Status (2026-12-05): planned, nothing built. Roadmap M22. First user: the DNS blocklist set
-(docs/dns-blocklists.md, M21); then a persistent log.
+Status (2026-12-05): steps 1 and 2 done in QEMU (`config_store::data`: header, blob and ring
+areas, fuzz `data`, `leatstore data`; the kernel finds p3, records each boot in the `log` ring,
+`storage data status`, `scripts/data-test.sh`). Next: step 3, `storage data create`. Roadmap
+M22. First user: the DNS blocklist set (docs/dns-blocklists.md, M21); then a persistent log.
 
 leatos uses the first 80 MiB of its disk: the boot partition (p1) and the store (p2, 16 MiB,
 docs/config-and-storage.md). The rest is unused: 30 GB on the apu4's mSATA, 8 GB on its SD
@@ -95,6 +97,44 @@ wrapping at the end of the area.
 
 Fuzz target `data`: the header, a ring scan over arbitrary sectors (torn batches, stale laps,
 garbage), compared with a model.
+
+As built (step 1, `config_store::data`):
+
+- The size field of a ring's entry is its whole size (whole blocks, at least two); a blob's is
+  the slot size, as in the store. Kinds at bytes 288..304, generation at 304..312.
+- `RingScan` reads each block's first sector (header only); `walk_block` checks whole batches;
+  `RingHead::find` puts the next batch after the newest block's last good one. A newest block
+  whose first batch has a header but a torn payload is written again from its start with that
+  `seq`, so `seq`s stay contiguous.
+- A batch that a later torn try makes whole again (the earlier try's header over a payload
+  that matches it) is valid and read back: it is data that was meant to be written. The fuzz
+  model accepts exactly that (found by the fuzzer).
+- Reading back (`RingRead`) follows the chain: a block's last batch must be followed by the
+  next block's first. The oldest block, partly overwritten by a torn write as its next lap
+  began, can hold intact batches after a gap; the chain ends the reading there, so a read is
+  always one unbroken run of `seq`s (found by the fuzzer).
+- `mbr::find_data` (the first 0xda entry after the store's, starting at or after its end) and
+  `mbr::with_partition` (one entry set, LBA only, the rest of the sector kept), for step 3.
+- `leatstore create --data-mib M` (a data partition after the store), `data format [--force]`,
+  `data show` (header copy and generation, store ID check, blob slots, each ring's batches and
+  head).
+
+As built (step 2, kernel):
+
+- `store::probe` looks for p3 on the store's disk (`probe_data`): used only if it lies on the
+  disk, a header copy is valid and it names this store's ID; else the store works as before and
+  the boot line says why (`not formatted`, `belongs to store …`). Nothing is written to a p3
+  that fails a check.
+- `Store` moves p3's sectors with the store's code, bounds-checked per partition:
+  `data_read_current` / `data_write_record` (blob areas, for step 5), `ring_open` (scan, head
+  kept), `ring_append` (payload, flush, header, flush, read back; after a failure the next
+  append scans again), `ring_read` (newest first, through `RingRead`).
+- `kernel/src/datapart.rs`, in `svc` after the leases: scans `log`, appends one batch per boot
+  (`boot: leatos <build> (<arch>), N ms after start`; the real log is step 6), keeps the status
+  for the CLI's `storage data [status]` and `/api/status` `data`.
+- `scripts/data-test.sh`: found, batch 1, after `reboot` batch 2 (where batch 1 ended), read back
+  by `leatstore`, store ID unchanged; controls: both header copies damaged, and another store's
+  p3: not used, nothing recorded, p3's bytes unchanged (hash).
 
 ### 3.4 Default areas
 
@@ -212,8 +252,8 @@ with a pending ring batch).
 
 | Step | What | Done when |
 |---|---|---|
-| 1 | `crates/config-store`: data header, blob areas in p3, ring areas; fuzz `data`; `leatstore data show` | host tests, fuzz |
-| 2 | Kernel: find p3 on the store's disk, read / write in `svc`, status; `storage data status` | a p3 made by `leatstore` is found and used in QEMU |
+| 1 ✅ | `crates/config-store`: data header, blob areas in p3, ring areas; fuzz `data`; `leatstore data show` | host tests, fuzz |
+| 2 ✅ | Kernel: find p3 on the store's disk, read / write in `svc`, status; `storage data status` | a p3 made by `leatstore` is found and used in QEMU |
 | 3 | `storage data create` / `format` (MBR entry, confirmation) | data-test 1 and its controls |
 | 4 | Installer creates p3 | install-test (also sd, ahci, nvme, UEFI) |
 | 5 | Blocklist set saved and loaded (needs M21 step 3) | data-test 2 |
