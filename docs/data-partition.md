@@ -1,0 +1,223 @@
+# Data partition (plan)
+
+Status (2026-12-05): planned, nothing built. Roadmap M22. First user: the DNS blocklist set
+(docs/dns-blocklists.md, M21); then a persistent log.
+
+leatos uses the first 80 MiB of its disk: the boot partition (p1) and the store (p2, 16 MiB,
+docs/config-and-storage.md). The rest is unused: 30 GB on the apu4's mSATA, 8 GB on its SD
+card, whatever a Proxmox VM was given. Things that are too big for the store, or written too
+often for it, have nowhere to go: the blocklist set (about 10 MB, daily), logs that survive a
+power cut (pstore does not: the apu4's firmware clears RAM on a reboot), later metrics history
+or packet captures. This doc plans a third partition for them.
+
+## 1. Decisions
+
+Agreed with the user on 2026-12-05:
+
+- **A partition of its own, not a bigger store.** The store holds config, leases and kernels:
+  small, rarely written, and losing it means booting with defaults. The data partition holds
+  things the router can fetch or start again: gigabytes, written often. A bug in one must not
+  reach the other, so p2 stays exactly as it is.
+- **It takes the rest of the disk** (up to the MBR's 2 TiB limit).
+- **Existing installs get it from a CLI command** (§5.2), after confirmation; new installs
+  from the installer (§5.1).
+- **Own milestone, M22.** The blocklist set is the first user, logs come later in it (§9).
+
+## 2. Layout
+
+```
+p1  0x0c  FAT32     boot (Limine / EFI + kernel)          1–64 MiB
+p2  0xda  16 MiB    store, header RRSTORE1 (unchanged)    64–80 MiB
+p3  0xda  rest      data, header LEATDATA                 80 MiB – end of disk
+```
+
+- **Same MBR type 0xda, told apart by the header magic.** `config_store::mbr::find_store`
+  takes the first 0xda entry, which is p2: every kernel since the store, the boot partition's
+  golden one and rollback targets included, never looks at p3. The store probe also refuses
+  any partition whose sector 0 is not a valid `RRSTORE1` header, so p3 can never be taken for
+  the store.
+- **Only on the store's disk.** The data partition the kernel uses is the 0xda entry after
+  the store's on the same disk, whose header carries the store's ID (§3). A second leatos disk
+  (an SD card kept as a rollback beside the mSATA) has its own p3, which stays untouched.
+- **Expendable.** Without a usable p3 the router behaves as today: blocklists are fetched
+  after boot (fail-open), logs go to the console and pstore only.
+
+## 3. Format
+
+No filesystem: FAT is not power-fail safe and has no use for this, ext4 or similar would be a
+large driver. The users are a handful of known objects, so the format reuses the store's
+(`crates/config-store`, sans-IO, fuzzed) with one new kind of area.
+
+### 3.1 Header
+
+Sectors 0 and 1 hold two copies of the header, sealed with a CRC as the store header; the copy
+with the valid CRC and the higher generation wins, so rewriting it (an area added) can never
+lose both.
+
+| Bytes | Field |
+|---|---|
+| 0..8 | magic `LEATDATA` |
+| 8..10 | layout version (1) |
+| 10..12 | sector size (512) |
+| 12..14 | number of areas (≤ 16) |
+| 16..24 | partition size in sectors when formatted |
+| 24..280 | areas, 16 bytes each, as the store's: name (8), first sector (u32), size in sectors (u32) |
+| 280..288 | ID of the store this partition belongs to (§2) |
+| 288..304 | kind of each area: 1 = blob, 2 = ring |
+| 304..312 | header generation (u64, higher = newer) |
+| 508..512 | CRC-32 of bytes 0..508 |
+
+Sector numbers are relative to the partition and u32, so 2 TiB at most, which is the MBR's
+limit anyway.
+
+### 3.2 Blob areas (A/B, exists)
+
+Two equal slots holding the store's records unchanged (`RREC` header sector with area name,
+`seq`, version, length, payload CRC; then the payload). A write goes to the slot that is not
+current, is read back and verified; the higher valid `seq` wins (docs/config-and-storage.md
+§3–4). For things replaced whole: the blocklist set.
+
+### 3.3 Ring areas (new)
+
+Append-only, for logs and later metrics. The area is cut into **blocks** of 1 MiB. A write
+appends one **batch**: a header sector (magic `RLOG`, area name, batch `seq` (u64), payload
+length, payload CRC, header CRC) and its payload, padded to whole sectors. A batch never
+crosses a block; when the current block is full, the next block (oldest data) is started,
+wrapping at the end of the area.
+
+- **Finding the head at boot:** read the first sector of every block (1024 reads for a 1 GiB
+  area), take the block with the highest valid `seq`, walk its batches while each is valid and
+  its `seq` is one more than the last. The next batch goes right after the last good one.
+- **Power cut:** a batch half written fails its CRC and is overwritten by the next one. Old
+  batches left behind it from a previous lap have lower `seq`s, so the walk never takes them.
+  At most the batch being written is lost.
+- **Reading back** (mgmt, CLI): newest blocks first, walking each forward.
+
+Fuzz target `data`: the header, a ring scan over arbitrary sectors (torn batches, stale laps,
+garbage), compared with a model.
+
+### 3.4 Default areas
+
+| Area | Kind | Size | Contents |
+|---|---|---|---|
+| `blocklst` | blob | 2 × 64 MiB | the blocklist set (§6) |
+| `log` | ring | 1 GiB | the kernel log, in batches (§7) |
+| (free) | | the rest | for later areas; added by rewriting the header (§3.1) |
+
+On a small partition (QEMU test disks) the sizes scale down: under 256 MiB, each blob slot
+gets a quarter and the ring the rest; under 16 MiB the partition is not used.
+
+## 4. Kernel rules
+
+- **The store keeps its rule:** the kernel never formats p2 (only `leatstore` does).
+- **The kernel formats p3 only on an explicit request:** the installer writing a disk the user
+  chose, or the CLI command of §5.2 after confirmation. A p3 whose header is not valid at boot
+  is **not** formatted: the router runs without it and says so (status, boot log); `storage
+  data format` (with confirmation) starts it again. Never automatically, so a misread disk or
+  a foreign partition of type 0xda is never written. CLAUDE.md's storage rule gets this
+  wording once it is built.
+- Every access is checked to lie inside p3, as for the store.
+- Writes run in `svc` and yield while the disk works (the store's way); big reads (the 10 MB
+  set) too, never `block_on` at boot.
+- Before a reboot, an upgrade (kexec) or a shutdown, the ring's pending batch is written and
+  the disk flushed, beside the leases (the action path in `svc`, `Disk::shutdown`).
+
+## 5. Where p3 comes from
+
+### 5.1 New installs
+
+- The **installer** (docs/install.md) writes the image, then sets MBR entry 3 to the rest of the
+  target (from the end of p2, aligned to 1 MiB, to the end of the disk less the 33 sectors it
+  already zeroes for a stale GPT backup, at most 2 TiB) and writes the `LEATDATA` header. The
+  installer already has the user's confirmation for the whole disk.
+- `apu-image.sh` images (an SD card written with `dd`) do not know the card's size: they come
+  without p3, and the CLI adds it (§5.2). The image tools (`tools/leatstore`) learn to show
+  and check a p3 (`leatstore data show`), for tests and inspection.
+
+### 5.2 Existing installs: `storage data create`
+
+On the console or over the CLI, on the running router:
+
+1. Shows the store's disk, its partitions and what it would create (`p3 0xda 29.9 GB from
+   80 MiB`), and asks for confirmation (typed, as the installer does).
+2. Refuses unless MBR entries 3 and 4 are empty, the free space starts after the last partition
+   and holds at least 16 MiB, and the disk is not read-only.
+3. Writes the format (headers, empty areas) into p3 first, then the one MBR sector with the new
+   entry (LBA only, CHS fields `fe ff ff`), and reads both back.
+
+The MBR write is the only change to a sector that matters for booting. It is one sector that
+the disk writes whole, and the entries for p1 and p2 are written back unchanged, so a power cut
+leaves either the old or the new table; with the format already in place, the new table is
+usable at once. `storage data status` shows the partition, its areas and their use;
+`storage data format` starts it again (confirmation).
+
+Carry and reflash (`apu-reflash.sh`, `install_keep`): p3 is **not** carried; the new disk gets
+its own empty p3 and fetches again.
+
+## 6. The blocklist set (first user)
+
+One `blocklst` blob record: the set's keyed hashes, the list masks, the hash key, and per list
+its URL, ETag, Last-Modified and time of the last success (payload version 1).
+
+- **Saved** after every build that changed the set (normally once a day; 304s change
+  nothing).
+- **Loaded at boot** in `svc` once p3 is found, before the WAN is up: blocking works from the
+  first query. Lists whose URL is no longer in the config are dropped while loading, new ones
+  are fetched as usual.
+- **Refresh:** the stored ETag / Last-Modified make the first fetch after boot a conditional
+  GET, mostly a 304.
+- A record that fails its CRC or has an unknown version is ignored (fetch as without p3).
+
+## 7. The log (second user)
+
+The kernel log (what `println!` sends to the console and pstore), written to the `log` ring in
+batches of 64 KiB or every 5 minutes, whichever comes first, plus at shutdown, reboot and
+upgrade. With wall-clock time on each line once the clock is set. Readable on the mgmt page
+(newest first, paged) and with `log show [N]` in the CLI; a crash's last lines stay in pstore
+as today (the panic path does not write to disk).
+
+At about 1 MB a day on a quiet router, 1 GiB holds years; a noisy day is bounded by the batch
+rate. Wear: a 64 KiB batch every few minutes is far below what an SD card or SSD tolerates,
+and the disk health page (M19) shows SSD wear.
+
+## 8. Tests
+
+Host: `cargo test` for the header (two copies, generation), blob areas in p3, the ring (wrap,
+torn batch, stale lap, full blocks), MBR entry creation (refusals, alignment, 2 TiB cap).
+Fuzz `data`.
+
+QEMU, `data-test.sh` (new; also x86_64, `QEMU_STORE_BUS=sd`, `=ahci`, `=nvme`):
+
+1. a disk without p3: `storage data create`, confirmed, makes it; a reboot finds it;
+2. blocklist set saved, reboot with the WAN held down: a listed name is blocked before any
+   fetch (needs `LAB_BLOCK`'s list server, docs/dns-blocklists.md §7);
+3. log lines written before a reboot are listed after it, in order;
+4. `install-test.sh` checks the installed disk has p3 with a valid header.
+
+Negative controls:
+
+- p3's headers corrupted (`leatstore corrupt`): the router boots, runs without p3, says so, the
+  store and config are untouched; blocking waits for the fetch (fail-open);
+- a torn ring batch (written half): the batch is dropped, earlier ones are listed, the next
+  write follows the last good one;
+- `storage data create` with entry 3 in use, or no free space: refused, MBR unchanged (hash of
+  sector 0 before and after);
+- a kernel from before M22 (the boot partition's golden kernel) on a disk with p3: boots with
+  the store as before, p3 untouched (hash of its header).
+
+`store-test.sh`, `persist-test.sh` and `upgrade-test.sh` must stay green (the store probe, kexec
+with a pending ring batch).
+
+## 9. Steps
+
+| Step | What | Done when |
+|---|---|---|
+| 1 | `crates/config-store`: data header, blob areas in p3, ring areas; fuzz `data`; `leatstore data show` | host tests, fuzz |
+| 2 | Kernel: find p3 on the store's disk, read / write in `svc`, status; `storage data status` | a p3 made by `leatstore` is found and used in QEMU |
+| 3 | `storage data create` / `format` (MBR entry, confirmation) | data-test 1 and its controls |
+| 4 | Installer creates p3 | install-test (also sd, ahci, nvme, UEFI) |
+| 5 | Blocklist set saved and loaded (needs M21 step 3) | data-test 2 |
+| 6 | Log ring: batches, flush on shutdown / reboot / upgrade, mgmt page, `log show` | data-test 3, torn-batch control |
+| 7 | apu4: `storage data create` on the mSATA, a week with blocklists and the log | set loaded at boot, log across reboots, no store change |
+
+Later: metrics history (a ring per series), packet captures to disk, TRIM of freed blocks.

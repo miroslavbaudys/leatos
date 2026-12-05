@@ -36,6 +36,8 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M18 | UEFI boot, position-independent kernel | ⏳ steps 1–6 in QEMU | uefi-and-pie.md |
 | M19 | Disk health: SMART (ATA) now, NVMe health with M20 | ✅ ATA 2026-12-03 (QEMU + apu4); NVMe in QEMU 2026-12-04 | disk-health.md |
 | M20 | NVMe storage: driver, store, installer target | ⏳ QEMU + Proxmox 2026-12-04; real disk open | disk-health.md |
+| M21 | DNS blocklists from URLs (HTTPS), allow / deny, per network | planned 2026-12-05 | dns-blocklists.md |
+| M22 | Data partition: rest of the disk for blocklists, logs | planned 2026-12-05 | data-partition.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 
 ¹ Closed with its core done (2026-11-09), the ingress stage (2026-11-19), the ACK filter and a
@@ -89,8 +91,7 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
   VLAN tag offload.
 - **PPPoE** (from M5): long-run stability with forced daily disconnects (not yet recorded on the
   real line; in the lab both a PADT and a silent loss reconnect, `LAB_PPPOE_KICK=silent`).
-- **DNS**: blocklists, DoH, DNSSEC
-  validation.
+- **DNS**: DoH, DNSSEC validation (blocklists: M21).
 - **DHCP**: conflict probe, relay; stateful DHCPv6; WAN client options 60/61
   and MAC cloning.
 - **WireGuard** (from M12): site-to-site routes, an IPv6 outer header (DNS over TCP and IPv6,
