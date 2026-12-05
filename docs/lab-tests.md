@@ -605,14 +605,28 @@ direction moved under 1 Mbit/s.
 - `scripts/bufferbloat.sh [--label X]`: latency idle vs. under download/upload load, throughput and
   grade. Runs are INVALID if the load failed; results go to `lab/cache/bufferbloat.csv`.
 - `scripts/soak-test.sh [--host H] [--hours 72] [--interval 60] [--label X]` (M9): polls
-  `/api/status` into `lab/cache/soak-LABEL.csv`. FAIL on a reboot, a rising heap minimum or a
-  falling free-pool maximum (first vs. last window after warm-up; the heap less `dns_cached` ×
-  `--dns-entry-bytes`, default 900, as the DNS cache only grows and may never fill; the report
-  prints the per-entry cost fitted to the run, ~940 B on the apu4), INVALID without enough
-  forwarded packets, coverage or room for both windows; `--report CSV` judges a run so far. It
-  only observes: the load comes from real use (the apu4) or another driver. Negative controls (apu4
-  CSVs): a synthetic 50 KiB/h leak on f097ac2 FAILs (fitted cost 3327 B per entry); on 7896fbb,
-  whose cache filled 123 → 4096 entries, `--dns-entry-bytes 0` FAILs (+2.1 MB) where 900 PASSes.
+  `/api/status` into `lab/cache/soak-LABEL.csv` and probes the router each sample (DNS upstream,
+  cached, blocked with `--block-probe NAME`, NTP, `/api/info`; `--no-probes`). FAIL on:
+  - a reboot;
+  - a rising heap minimum (first vs. last window after warm-up; the heap less `dns_cached` ×
+    `--dns-entry-bytes`, default 900, and less the blocklist set; the report prints the
+    per-entry cost fitted to the run, ~940 B on the apu4);
+  - a falling free-pool maximum;
+  - a probe failing `--probe-fails` (10) samples in a row;
+  - a blocklist without a good fetch for `--block-max-hours` (26);
+  - the log ring idle for `--log-max-min` (60);
+  - new disk media / link errors, or disk health not polled for 2 h;
+  - NTP unsynchronised or the IPv6 prefix unbound for over an hour (outside a boot's first hour).
+
+  INVALID without enough forwarded packets, coverage or room for both windows; `--report CSV`
+  judges a run so far. At the end it saves the router's log from the data partition next to the
+  CSV and counts lines that look like trouble (info only). The load comes from real use (the
+  apu4) or another driver. Negative controls: `--controls` builds synthetic runs with one fault
+  each (reboot, leak, blocklist growth not subtracted, overdue fetch, stuck log ring, disk error,
+  disk polling stopped, NTP lost, prefix lost, failing probes) and checks each is caught while
+  a clean run and a growing blocklist pass. Older apu4 CSVs: a synthetic 50 KiB/h leak on
+  f097ac2 FAILs (fitted cost 3327 B per entry); on 7896fbb, whose cache filled 123 → 4096
+  entries, `--dns-entry-bytes 0` FAILs (+2.1 MB) where 900 PASSes.
 
 ## Fuzzing
 
