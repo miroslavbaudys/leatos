@@ -43,6 +43,7 @@
   .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; min-width:0; box-shadow:var(--shadow); margin-bottom:12px; }
   .grid > .card { margin-bottom:0; }
   .grid + .card, .card + .grid { margin-top:12px; }
+  .card h4 { margin:14px 0 6px; font-size:13px; font-weight:600; }
   .card h3 { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); font-weight:600; }
   .wide { grid-column:1 / -1; }
   /* ---- tiles */
@@ -379,16 +380,31 @@
         <label>Extra trust anchors (PEM, for a private server; usually empty)<textarea id="dnsca" data-x data-path="dns.tls_ca" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
       </form>
     </div>
-    <div class="card" id="blockcard"><h3>Blocked names</h3>
+    <form class="card cfg" autocomplete="off" id="blockcard"><h3>Blocked names</h3>
+      <p class="hint">Blocked names (ads, trackers, malware) get <code>0.0.0.0</code> / <code>::</code> or "no such name", so they fail at once. A name blocks its subdomains too (a hosts-file line only the name itself). The router's own lookups are never blocked.</p>
       <table class="kv" id="blockst"></table>
+      <h4>Lists</h4>
       <div class="tw"><table id="blocklists"></table></div>
-      <div class="row"><button type="button" id="blockupdate" class="plain">Update lists now</button>
-        <input id="blockname" placeholder="name to test, e.g. ads.example.com" spellcheck="false" autocapitalize="off" style="max-width:18em">
+      <div class="row"><button type="button" id="addblocklist" class="plain">Add list</button>
+        <button type="button" id="blockupdate" class="plain">Update lists now</button>
+        <span class="hint">HTTPS URLs of hosts files, plain domain lists or adblock lists, e.g. <code>https://big.oisd.nl/</code>; no network checked = every network and the WireGuard peers. Until a list has loaded its names resolve; a failed refresh keeps the last entries.</span></div>
+      <div class="grid">
+        <label>Always block (one name per line)<textarea id="blockdeny" data-x data-path="dns.block.deny" rows="4" spellcheck="false" placeholder="ads.example.com"></textarea></label>
+        <label>Never block (one name per line; beats every list)<textarea id="blockallow" data-x data-path="dns.block.allow" rows="4" spellcheck="false" placeholder="shop.example.com"></textarea></label>
+      </div>
+      <div class="grid">
+        <label>Answer to a blocked name<select id="blockreply" data-x data-path="dns.block.reply">
+          <option value="null">0.0.0.0 / :: (fails fast)</option>
+          <option value="nxdomain">"No such name"</option></select></label>
+        <label>Fetch the lists again every (hours, 1–168)<input id="blockrefresh" data-x data-path="dns.block.refresh_hours" type="number" min="1" max="168" placeholder="24"></label>
+      </div>
+      <h4>Test a name</h4>
+      <div class="row"><input id="blockname" placeholder="e.g. ads.example.com" spellcheck="false" autocapitalize="off" style="max-width:18em">
         <select id="blocknet"></select>
-        <button type="button" id="blocktest" class="plain">Test</button></div>
+        <button type="button" id="blocktest" class="plain">Test</button>
+        <span class="hint">against what the router has loaded (saved settings)</span></div>
       <p class="hint" id="blockmsg"></p>
-      <p class="hint">Blocked names get <code>0.0.0.0</code> / <code>::</code> (or "no such name"), so ads and trackers fail at once. Lists come from <code>[[dns.blocklist]]</code> URLs (HTTPS; hosts, plain domains and adblock lines), your own names from <code>[dns.block]</code> <i>deny</i> / <i>allow</i>: edit them in the config (System page). Until a list has loaded its names resolve; a failed refresh keeps the last entries. The router's own lookups are never blocked.</p>
-    </div>
+    </form>
     <form class="card cfg" autocomplete="off" id="dnshostform"><h3>Local names</h3>
       <label>Which networks resolve which local names<select data-path="dns.views" data-default="all">
         <option value="all">All: every network resolves every local name</option>
@@ -933,27 +949,95 @@ async function showAttrs() {
 // one per [[dns.blocklist]] (docs/dns-blocklists.md §6).
 const ago = (s) => s === null || s === undefined ? "–" : s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${(s / 3600).toFixed(1)} h` : `${Math.round(s / 86400)} d`;
 function blockStatus(b) {
-  $("blockcard").hidden = !b;
-  if (!b) return;
-  $("blockst").innerHTML = rows([
-    ["Entries", `${n(b.names)} blocked · ${n(b.allow_names)} allowed · ${bytes(b.bytes)} · reply ${b.reply === "nxdomain" ? "no such name" : "0.0.0.0 / ::"}`],
-    ["Queries", `${n(b.blocked)} blocked · ${n(b.allowed)} let through by an allow entry` + (b.by_network.length ? " · " + b.by_network.map((x) => `${esc(x.name)} ${n(x.blocked)}`).join(", ") : "")],
-    ...(b.build ? [["Last build", `${n(b.build.ms)} ms in ${n(b.build.steps)} step(s); longest step ${n(b.longest_step_us)} µs`]] : []),
-  ]);
-  const lists = b.sources.slice(1);
-  $("blocklists").innerHTML = "<tr><th>List</th><th>State</th><th class=num>Names</th><th class=num>Ignored lines</th><th class=num>Size</th><th>Last success</th><th>Next</th><th class=num>Hits</th></tr>" +
-    `<tr><td>[dns.block] deny / allow</td><td>–</td><td class=num>–</td><td class=num>–</td><td class=num>–</td><td>–</td><td>–</td><td class=num>${n(b.sources[0].hits)}</td></tr>` +
-    lists.map((l) => `<tr><td><code>${esc(l.name)}</code></td><td>${esc(l.state.replace("_", " "))}${l.error ? `<br><span class="muted">${esc(l.error)}</span>` : ""}</td>` +
-      `<td class=num>${n(l.blocks)}${l.allows ? `<br><span class="muted">${n(l.allows)} allowed</span>` : ""}</td><td class=num>${n(l.ignored)}</td><td class=num>${bytes(l.bytes)}</td>` +
-      `<td>${l.last_ok_secs_ago === null ? "never" : ago(l.last_ok_secs_ago) + " ago"}</td><td>${l.next_in_secs === null ? "–" : "in " + ago(l.next_in_secs)}</td><td class=num>${n(l.hits)}</td></tr>`).join("");
-  $("blockupdate").hidden = !lists.length;
-  const nets = [...(cfgOrig?.network ?? []).map((x, i) => x.name ?? (i === 0 ? "lan" : "")).filter((x) => x), ...(cfgOrig?.wireguard ? ["wireguard"] : [])];
+  $("blockst").innerHTML = b ? rows([
+    ["Entries", `${n(b.names)} blocked · ${n(b.allow_names)} allowed · ${bytes(b.bytes)}`],
+    ["Queries", `${n(b.blocked)} blocked · ${n(b.allowed)} let through by "never block"` + (b.by_network.length ? " · " + b.by_network.map((x) => `${esc(x.name)} ${n(x.blocked)}`).join(", ") : "")],
+    ...(b.build ? [["Last build", `${n(b.build.ms)} ms in ${n(b.build.steps)} step(s); longest step ${n(b.longest_step_us)} µs (download ${n(b.longest_fetch_us)}, build ${n(b.longest_build_us)})`]] : []),
+  ]) : rows([["State", "off: no list and no name saved"]]);
+  // Each saved list's state in its row (by URL); new rows say "not saved".
+  const by = Object.fromEntries((b?.sources ?? []).slice(1).map((l) => [l.name, l]));
+  for (const td of document.querySelectorAll("#blocklists [data-bstate]")) {
+    const l = by[td.dataset.bstate];
+    td.innerHTML = !l ? '<span class="muted">not saved</span>'
+      : `${esc(l.state.replace("_", " "))}${l.error ? ` <span class="muted">· ${esc(l.error)}</span>` : ""}`
+        + `<br><span class="muted">${n(l.blocks)} names${l.allows ? `, ${n(l.allows)} allowed` : ""}${l.ignored ? `, ${n(l.ignored)} line${l.ignored === 1 ? "" : "s"} ignored` : ""}, ${bytes(l.bytes)}`
+        + ` · ${l.last_ok_secs_ago === null ? "never loaded" : "loaded " + ago(l.last_ok_secs_ago) + " ago"}${l.next_in_secs === null ? "" : ", next in " + ago(l.next_in_secs)} · ${n(l.hits)} hits</span>`;
+  }
+  $("blockupdate").disabled = !(b?.sources?.length > 1);
+  const nets = [...netNames(), ...(cfgOrig?.wireguard ? ["wireguard"] : [])];
   const sel = $("blocknet");
   if (sel.dataset.nets !== nets.join()) {
     sel.innerHTML = nets.map((x) => `<option>${esc(x)}</option>`).join("");
     sel.dataset.nets = nets.join();
   }
 }
+// ---- [[dns.blocklist]] rows (by index: dns.blocklist[1].url) and [dns.block].
+let blOrig = [];
+function renderBlock(c) {
+  const blk = c.dns?.block ?? {};
+  $("blockdeny").value = (blk.deny ?? []).join("\n");
+  $("blockallow").value = (blk.allow ?? []).join("\n");
+  $("blockreply").value = blk.reply ?? "null";
+  $("blockrefresh").value = blk.refresh_hours ?? "";
+  renderBlocklists(c.dns?.blocklist ?? []);
+}
+function renderBlocklists(list) {
+  blOrig = list.map((x) => structuredClone(x));
+  const views = [...netNames(), ...($("wgon").checked ? ["wireguard"] : [])];
+  const box = (v, on, label) => el("label", { className: "check", style: "display:inline-flex;margin:0 8px 0 0" }, [el("input", { type: "checkbox", value: v, checked: on }), label]);
+  const t = $("blocklists");
+  t.replaceChildren(el("tr", {}, ["URL", "Networks", "State", ""].map((h) => el("th", { textContent: h }))));
+  list.forEach((l, i) => {
+    const tr = el("tr", { dataset: { orig: String(i) } });
+    const to = el("td", { dataset: { key: "networks" } }, views.map((x) => box(x, (l.networks ?? []).includes(x), x === "wireguard" ? "WireGuard peers" : x)));
+    for (const g of (l.networks ?? []).filter((x) => !views.includes(x))) to.append(box(g, true, g + " (gone)"));
+    tr.append(el("td", {}, [el("input", { value: l.url ?? "", placeholder: "https://big.oisd.nl/", size: 36, spellcheck: false, dataset: { key: "url" } })]),
+      to, el("td", { dataset: { bstate: l.url ?? "" } }),
+      el("td", {}, [el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => { tr.remove(); blocklistPaths(); updatePending(); } })]));
+    t.append(tr);
+  });
+  if (!list.length) t.append(el("tr", {}, [el("td", { colSpan: 4, className: "muted", textContent: "No lists." })]));
+  blocklistPaths();
+  blockStatus(st?.dns?.block);
+}
+const blRows = () => [...$("blocklists").rows].filter((tr) => tr.dataset.orig !== undefined);
+function blocklistPaths() {
+  blRows().forEach((tr, i) => {
+    for (const e of tr.querySelectorAll("[data-key]")) e.dataset.path = `dns.blocklist[${i}].${e.dataset.key}`;
+  });
+}
+function readBlocklists() {
+  if (!$("blocklists").rows.length) return cfgOrig?.dns?.blocklist ?? [];
+  return blRows().map((tr) => {
+    const o = structuredClone(blOrig[Number(tr.dataset.orig)] ?? {});
+    const v = (k) => tr.querySelector(`[data-key="${k}"]`);
+    o.url = v("url").value.trim();
+    const ns = [...v("networks").querySelectorAll("input:checked")].map((b) => b.value);
+    if (ns.length) o.networks = ns; else delete o.networks;
+    return o;
+  });
+}
+// [dns.block] from the fields, defaults left out (as the router writes it).
+function readBlock(c) {
+  const lines = (id) => $(id).value.split(/[\s,]+/).filter((x) => x);
+  const blk = { ...(c.dns?.block ?? {}) };
+  const deny = lines("blockdeny"), allow = lines("blockallow");
+  if (deny.length) blk.deny = deny; else delete blk.deny;
+  if (allow.length) blk.allow = allow; else delete blk.allow;
+  if ($("blockreply").value !== "null") blk.reply = $("blockreply").value; else delete blk.reply;
+  const r = $("blockrefresh").value.trim();
+  if (r !== "" && Number(r) !== 24) blk.refresh_hours = Number(r); else delete blk.refresh_hours;
+  setp(c, "dns.block", Object.keys(blk).length ? blk : undefined);
+  const bl = readBlocklists();
+  setp(c, "dns.blocklist", bl.length ? bl : undefined);
+}
+$("addblocklist").onclick = () => {
+  const bl = readBlocklists();
+  bl.push({ url: "" });
+  renderBlocklists(bl);
+  blRows().at(-1).querySelector('[data-key="url"]').focus();
+  updatePending();
+};
 $("blockupdate").onclick = async () => {
   if (!(await ensureLogin())) return;
   try {
@@ -969,12 +1053,13 @@ async function blockTest() {
     const q = `name=${encodeURIComponent(name)}` + ($("blocknet").value ? `&network=${encodeURIComponent($("blocknet").value)}` : "");
     const { j } = await api("GET", "/api/dns/block/test?" + q);
     $("blockmsg").innerHTML = j.error ? esc(j.error)
-      : j.verdict === "blocked" ? `<b>${esc(j.name)}</b>: blocked for ${esc(j.network)} by ${esc(j.source)} (entry <code>${esc(j.rule)}</code>${j.subdomains ? " and its subdomains" : ", exact"})`
-      : j.verdict === "allowed" ? `<b>${esc(j.name)}</b>: allowed for ${esc(j.network)} (an allow entry beats the block)`
+      : j.verdict === "blocked" ? `<b>${esc(j.name)}</b>: blocked for ${esc(j.network)} by ${j.source === "dns.block" ? "“Always block”" : esc(j.source)} (entry <code>${esc(j.rule)}</code>${j.subdomains ? " and its subdomains" : ", exact"})`
+      : j.verdict === "allowed" ? `<b>${esc(j.name)}</b>: listed, but allowed for ${esc(j.network)} (“Never block” or a list's exception wins)`
       : `<b>${esc(j.name)}</b>: not blocked for ${esc(j.network)}`;
   } catch (e) { $("blockmsg").textContent = "Request failed: " + e; }
 }
 $("blocktest").onclick = blockTest;
+$("blocklists").addEventListener("input", blocklistPaths);
 $("blockname").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); blockTest(); } });
 $("diskattrs").addEventListener("toggle", () => { if ($("diskattrs").open) showAttrs(); });
 $("selftest").onclick = async () => {
@@ -1555,6 +1640,7 @@ function fillForm(c) {
   renderMdns(c.mdns?.reflect ?? []);
   renderHosts(c.dns?.host ?? []);
   renderWg(c.wireguard);
+  renderBlock(c); // after renderWg: offers "wireguard" when it is on
   renderMdnsProxy(c.mdns?.proxy ?? []); // after renderWg: offers "wireguard" when it is on
   $("dnsdom").textContent = c.dns?.domain ?? "home.arpa";
 }
@@ -1586,6 +1672,7 @@ function readForm() {
   const hs = readHosts();
   c.dns = { ...(c.dns ?? {}) };
   if (hs.length) c.dns.host = hs; else delete c.dns.host;
+  readBlock(c);
   for (const e of fields()) {
     let v;
     if (e.type === "checkbox") v = e.checked;
@@ -1798,7 +1885,7 @@ $("addnet").onclick = () => {
 };
 $("nets").addEventListener("input", netPaths);
 $("nets").addEventListener("change", (ev) => {
-  if (ev.target.dataset.key === "name") { renderMdns(readMdns()); renderMdnsProxy(readMdnsProxy()); }
+  if (ev.target.dataset.key === "name") { renderMdns(readMdns()); renderMdnsProxy(readMdnsProxy()); renderBlocklists(readBlocklists()); }
   if (ev.target.dataset.key === "ports") refreshPortMenus();
 });
 
@@ -1847,6 +1934,7 @@ function rezone() {
   renderRedirs(readRedirs());
   renderMdns(readMdns());
   renderMdnsProxy(readMdnsProxy());
+  renderBlocklists(readBlocklists());
   updatePending();
 }
 $("addzone").onclick = () => {
@@ -2890,7 +2978,7 @@ function renderWg(w) {
 }
 $("wgon").addEventListener("change", () => {
   if ($("wgon").checked && !$("wgaddr").value) { $("wgport").value = 51820; $("wgaddr").value = "10.99.0.1/24"; }
-  wgVisibility(); renderMdnsProxy(readMdnsProxy()); updatePending();
+  wgVisibility(); renderMdnsProxy(readMdnsProxy()); renderBlocklists(readBlocklists()); updatePending();
 });
 function wgPeerRow(p, i) {
   const tr = el("tr", { dataset: { orig: String(i) } });

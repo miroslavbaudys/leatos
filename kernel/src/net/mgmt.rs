@@ -1981,7 +1981,7 @@ fn status_json(
             let cfg = config::get();
             let _ = write!(
                 s,
-                ",\"block\":{{\"reply\":\"{}\",\"names\":{},\"allow_names\":{},\"bytes\":{},\"blocked\":{},\"allowed\":{},\"longest_step_us\":{},\"build\":",
+                ",\"block\":{{\"reply\":\"{}\",\"names\":{},\"allow_names\":{},\"bytes\":{},\"blocked\":{},\"allowed\":{},\"longest_step_us\":{},\"longest_fetch_us\":{},\"longest_build_us\":{},\"build\":",
                 if cfg.dns.block.reply == config::schema::BlockReply::Nxdomain { "nxdomain" } else { "null" },
                 set.map_or(0, |b| b.blocked_len()),
                 set.map_or(0, |b| b.allowed_len()),
@@ -1989,6 +1989,8 @@ fn status_json(
                 st.blocked,
                 st.block_allowed,
                 lists.longest_step.as_micros(),
+                lists.longest_fetch.as_micros(),
+                lists.longest_build.as_micros(),
             );
             match lists.last_build {
                 Some((took, steps)) => {

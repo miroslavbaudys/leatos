@@ -151,8 +151,9 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   `Resolver::set_block`; small sets (≤ 4096 entries: boot, config edits) at once. Retries 5 /
   15 / 60 min, refresh `refresh_hours` ± 10 %. `POST /api/dns/block/update`
   (`request_update`), `GET /api/dns/block/test?name=&network=` (`LanServices::block_test`, built
-  in `step` like the status); `/api/status` `dns.block` `sources`, `longest_step_us`, `build`;
-  the DNS page's "Blocked names" card; CLI `dns block`.
+  in `step` like the status); `/api/status` `dns.block` `sources`, `longest_step_us` (and its
+  parts `longest_fetch_us`, `longest_build_us`), `build`; the DNS page's "Blocked names" card
+  (lists, deny / allow, reply, refresh: a config form); CLI `dns block`.
 - `wan6.rs`: the WAN's IPv6 (docs/ipv6.md steps 3–5a).
   - The WAN's own address `config::wan_address6` (::1 in the prefix's last /64); the ISP's IPv6 DNS
     servers after the lease's (`LanServices::set_dns6`).

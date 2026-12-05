@@ -646,7 +646,13 @@ fn dns_block(ctx: &Ctx, arg: BlockArg) {
             if let Some((took, steps)) = lists.last_build {
                 let _ = write!(line, "last build {} ms in {steps} step(s), ", took.as_millis());
             }
-            let _ = write!(line, "longest step {} us", lists.longest_step.as_micros());
+            let _ = write!(
+                line,
+                "longest step {} us (download {} us, build {} us)",
+                lists.longest_step.as_micros(),
+                lists.longest_fetch.as_micros(),
+                lists.longest_build.as_micros()
+            );
             println!("  {line}");
             dns_block_lists(lists, hits);
             let cfg = config::get();

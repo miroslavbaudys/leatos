@@ -114,7 +114,12 @@ keys at once takes 12–16 ms on an M4 Max, about 60–150 ms on the apu4. So:
   duplicates OR-ing their source bits.
 - The kernel bounds each step by **time**, not count: `net::blocklist` stops reading, parsing
   and merging after 500 µs and yields; the longest step is in `/api/status`
-  (`dns.block.longest_step_us`), so the bound is measured, not assumed. A set of at most 4096
+  (`dns.block.longest_step_us`, split into `longest_fetch_us` and `longest_build_us`), so the
+  bound is measured, not assumed. One exception: the TLS handshake's certificate check and key
+  exchange are one rustls call that cannot be split (QEMU / HVF, release, OISD big
+  2026-12-05: 4.8 ms; the same cost as a DoT reconnect). The QEMU dev build is far slower
+  (24 ms handshake, 2.7 ms per 4 KiB record) and `log=console` adds ~1.3 ms per log line:
+  measure in release. A set of at most 4096
   entries (boot, config edits) is built at once.
 
 ## 4. In the resolver

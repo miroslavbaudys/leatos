@@ -190,6 +190,10 @@ pub struct Blocklists {
     closing: Vec<(SocketHandle, u16, timer::Instant)>,
     /// The longest step since boot, and the last build: (time, steps).
     pub longest_step: Duration,
+    /// Its parts: download (TCP, TLS, HTTP, parsing, a list's end) and
+    /// build (merging into a set), each the longest since boot.
+    pub longest_fetch: Duration,
+    pub longest_build: Duration,
     pub last_build: Option<(Duration, u32)>,
 }
 
@@ -262,6 +266,8 @@ impl Blocklists {
             more: false,
             closing: Vec::new(),
             longest_step: Duration::ZERO,
+            longest_fetch: Duration::ZERO,
+            longest_build: Duration::ZERO,
             last_build: None,
         };
         b.configure(d);
@@ -606,11 +612,14 @@ impl Blocklists {
         }
         self.start(wan);
         self.transfer(wan, stop);
+        let t1 = timer::Instant::now();
+        self.longest_fetch = self.longest_fetch.max(t1.saturating_duration_since(t0));
         // A build once no list is being fetched or due (a round of fetches
         // gives one build), or when the config changed.
         let idle = self.fetch.is_none() && !self.sources.iter().any(|s| s.next_at.is_some_and(|t| t <= t0) && self.wan_up);
         if self.dirty && idle && self.build.is_none() {
             if let Some(set) = self.try_build_at_once() {
+                self.longest_build = self.longest_build.max(timer::Instant::now().saturating_duration_since(t1));
                 self.note_step(t0);
                 return Some(set);
             }
@@ -645,6 +654,7 @@ impl Blocklists {
             if out.is_some() {
                 self.build = None;
             }
+            self.longest_build = self.longest_build.max(timer::Instant::now().saturating_duration_since(t1));
         }
         // Sockets on their way out.
         let now = timer::Instant::now();
