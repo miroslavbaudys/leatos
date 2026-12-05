@@ -1501,6 +1501,27 @@ impl LanServices {
     }
 
     /// The blocklists' state (`/api/status`, CLI).
+    /// The saved blocklist set, at boot (`datapart`): loaded, and the set
+    /// built at once when small. What happened, for the log.
+    pub fn blocklist_load(&mut self, payload: &[u8]) -> String {
+        let note = self.blocklists.load(payload, &config::dns());
+        if let Some(set) = self.blocklists.try_build_at_once() {
+            self.dns.set_block(set);
+        }
+        self.blocklists.stored = Some(note.clone());
+        note
+    }
+
+    /// The blocklist set to save, when one is due.
+    pub fn blocklist_save(&mut self) -> Option<Vec<u8>> {
+        self.blocklists.take_save()
+    }
+
+    /// What saving it did (for the status).
+    pub fn blocklist_saved(&mut self, note: String) {
+        self.blocklists.stored = Some(note);
+    }
+
     pub fn blocklists(&self) -> &Blocklists {
         &self.blocklists
     }

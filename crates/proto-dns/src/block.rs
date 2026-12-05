@@ -49,13 +49,19 @@ pub const RUN: usize = 8192;
 /// The entry bit "and its subdomains".
 const SUB: u64 = 1;
 
-/// The key of the entries' hash: random per boot.
-#[derive(Clone, Copy)]
+/// The key of the entries' hash: random, kept with a saved set
+/// (`block_saved`) as long as its lists are.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct HashKey([u8; 16]);
 
 impl HashKey {
     pub fn new(bytes: [u8; 16]) -> Self {
         HashKey(bytes)
+    }
+
+    /// The key itself (to save it with the lists it hashed).
+    pub fn bytes(&self) -> [u8; 16] {
+        self.0
     }
 
     fn hash(&self, name: &str) -> u64 {
@@ -110,6 +116,40 @@ struct Runs {
 }
 
 impl Runs {
+    /// `n_keys`, `n_ends`, the keys, the ends (little endian).
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend((self.keys.len() as u32).to_le_bytes());
+        out.extend((self.ends.len() as u32).to_le_bytes());
+        for k in &self.keys {
+            out.extend(k.to_le_bytes());
+        }
+        for e in &self.ends {
+            out.extend((*e as u32).to_le_bytes());
+        }
+    }
+
+    /// The inverse of [`Runs::encode`], checked as a finished list is:
+    /// every key in a run, the ends rising, each run sorted.
+    fn decode(r: &mut Reader<'_>) -> Option<Runs> {
+        let (n, n_ends) = (r.u32()? as usize, r.u32()? as usize);
+        if n > MAX_ENTRIES || n_ends > n || (n > 0 && n_ends == 0) {
+            return None;
+        }
+        let keys: Vec<u64> = (0..n).map(|_| r.u64()).collect::<Option<_>>()?;
+        let ends: Vec<usize> = (0..n_ends).map(|_| r.u32().map(|e| e as usize)).collect::<Option<_>>()?;
+        if ends.last().copied().unwrap_or(0) != n {
+            return None;
+        }
+        let mut start = 0;
+        for &end in &ends {
+            if end <= start || !keys[start..end].is_sorted() {
+                return None;
+            }
+            start = end;
+        }
+        Some(Runs { keys, ends })
+    }
+
     fn push(&mut self, k: u64) {
         self.keys.push(k);
         let start = self.ends.last().copied().unwrap_or(0);
@@ -349,7 +389,55 @@ pub struct List {
     pub stats: ListStats,
 }
 
+/// Little-endian reads that stop at the end (`None`).
+pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
+
+impl Reader<'_> {
+    pub(crate) fn take(&mut self, n: usize) -> Option<&[u8]> {
+        if self.0.len() < n {
+            return None;
+        }
+        let (a, b) = self.0.split_at(n);
+        self.0 = b;
+        Some(a)
+    }
+    pub(crate) fn u16(&mut self) -> Option<u16> {
+        Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?))
+    }
+    pub(crate) fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+    pub(crate) fn u64(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+}
+
 impl List {
+    /// The list as bytes (for `block_saved`): its stats, then its block
+    /// and allow entries as sorted runs.
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        let s = &self.stats;
+        for v in [s.lines, s.blocked, s.allowed, s.ignored] {
+            out.extend(v.to_le_bytes());
+        }
+        self.block.encode(out);
+        self.allow.encode(out);
+    }
+
+    /// The inverse of [`List::encode`], all of `bytes`: `None` unless it
+    /// is a list as `ListBuilder::finish` makes them (at most
+    /// [`MAX_ENTRIES`]).
+    pub fn decode(bytes: &[u8]) -> Option<List> {
+        let mut r = Reader(bytes);
+        let stats = ListStats { lines: r.u64()?, blocked: r.u64()?, allowed: r.u64()?, ignored: r.u64()? };
+        let block = Runs::decode(&mut r)?;
+        let allow = Runs::decode(&mut r)?;
+        if !r.0.is_empty() || block.keys.len() + allow.keys.len() > MAX_ENTRIES {
+            return None;
+        }
+        Some(List { block, allow, stats })
+    }
+
     /// Entries (duplicates included).
     pub fn len(&self) -> usize {
         self.block.keys.len() + self.allow.keys.len()

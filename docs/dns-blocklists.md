@@ -83,11 +83,12 @@ than 1 KiB is skipped as ignored), so a list is never held whole in memory. Fuzz
 Typical sizes: OISD big and Hagezi Pro hold 200–300k entries, StevenBlack about 100k; several
 lists together about 1M.
 
-- Entry = keyed 64-bit hash of the name (SipHash-1-3 or similar, key random at boot) with one
-  bit for "subdomains too". Kept as a sorted `Vec<u64>` plus a parallel `Vec<u16>` mask of the
-  lists that contain it: **10 bytes per entry**, 1M entries = 10 MB. Strings would need about
-  30 bytes per entry.
-- A false match needs a 64-bit collision; the boot key keeps anyone from aiming for one.
+- Entry = keyed 64-bit hash of the name (SipHash-2-4, key random at boot, or the saved set's,
+  §8) with one bit for "subdomains too". Kept as a sorted `Vec<u64>` plus a parallel `Vec<u16>`
+  mask of the lists that contain it: **10 bytes per entry**, 1M entries = 10 MB. Strings would
+  need about 30 bytes per entry.
+- A false match needs a 64-bit collision; the secret key keeps anyone from aiming for one. A
+  saved set keeps its key (its entries are hashed with it): it is on the router's disk only.
 - Lookup: hash the name, then each parent suffix down to two labels (usually 2–4 hashes), binary
   search each: below 1 µs. Exact entries match only the full name.
 - `allow` / `@@` entries live in a second, small set checked first.
@@ -239,6 +240,14 @@ its URL, ETag and Last-Modified. Loaded at boot before the WAN is up, it makes b
 from the first query, and the first fetch after boot a conditional GET (mostly 304). Without a
 data partition (older disks, until `storage data create`), the lists are fetched after each
 boot and fail-open covers the gap.
+
+As built (M22 step 5): `proto_dns::block_saved` is the payload (the key, per list its URL,
+ETag, Last-Modified, fetch time, body size and entries as sorted runs; no merged set: the set
+is built again from the lists at boot, in bounded steps). Saved by `svc` once a round of
+downloads that changed a list is over (304s save nothing); loaded right after the data
+partition is found, before the main loop. The status says which (`dns.block.stored`, the
+card's "Saved set" row, CLI `dns block`); a list from it shows "saved copy" until it is
+fetched. `leatstore data blocklist` shows a saved set, `data blocklist-put` writes one.
 
 ## 9. Steps
 

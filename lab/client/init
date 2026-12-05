@@ -2040,6 +2040,16 @@ if [ -n "$guest" ]; then
       else
         fail "blocklists: not loaded (hosts: ${h:-none} $(lerr blocklist-hosts.txt); adblock: ${a:-none} $(lerr blocklist-adblock.txt))"
       fi
+      # The set saved on the data partition (M22 step 5; LAB_BLOCK_DATA=0:
+      # none, the check fails).
+      sj() { bjson | $bb sed -n 's/.*"stored":"\([^"]*\)".*/\1/p'; }
+      i=0; while [ $i -lt 15 ]; do sj | $bb grep -q '^saved ' && break; i=$((i + 1)); $bb sleep 1; done
+      sv=$(sj)
+      if echo "$sv" | $bb grep -q '^saved [0-9]* KiB (slot [AB] seq [0-9]*)'; then
+        pass "blocklists: the set saved to the data partition ($sv)"
+      else
+        fail "blocklists: the set not saved (${sv:-no stored note})"
+      fi
       out=$($bb nslookup tracker.isp.example 192.168.1.1 2>&1)
       if is "$out" 0.0.0.0; then pass "blocklist: tracker.isp.example -> 0.0.0.0 on the LAN (hosts list)"; else fail "blocklist: tracker.isp.example on the LAN"; echo "$out" | $bb sed 's/^/    | /'; fi
       out=$($bb nslookup -type=AAAA tracker.isp.example 192.168.1.1 2>&1)

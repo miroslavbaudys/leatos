@@ -671,6 +671,9 @@ fn dns_block(ctx: &Ctx, arg: BlockArg) {
                 lists.longest_build.as_micros()
             );
             println!("  {line}");
+            if let Some(n) = &lists.stored {
+                println!("  {n}");
+            }
             dns_block_lists(lists, hits);
             let cfg = config::get();
             let names = cfg
@@ -705,6 +708,7 @@ fn dns_block_lists(lists: &crate::net::blocklist::Blocklists, hits: &[u64]) {
             Phase::Loaded => String::from("loaded"),
             Phase::NotModified => String::from("not modified"),
             Phase::Failed(e) => alloc::format!("failed: {e}"),
+            Phase::Stored => String::from("saved copy (not fetched since boot)"),
         };
         println!("  {:<4}{}", i + 1, l.url);
         let mut line = alloc::format!("{state}; {} name(s), {} allowed, {} ignored", st.blocked, st.allowed, st.ignored);

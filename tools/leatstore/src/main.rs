@@ -20,6 +20,10 @@
 //! leatstore install-image <raw> <out>     installer image of a raw disk image (docs/install.md)
 //! leatstore data format <img> [--force]   format the data partition (docs/data-partition.md)
 //! leatstore data show <img>               its header, areas, blob slots and ring heads
+//! leatstore data blocklist <img>          the saved blocklist set (docs/data-partition.md §6)
+//! leatstore data blocklist-put <img> <url> <file> [--etag E]
+//!                                       save a set of one list read from <file> (hosts or
+//!                                       adblock lines) as if downloaded from <url>, new key
 //! ```
 //!
 //! Writes follow the kernel's order (payload, then header), through the
@@ -198,6 +202,86 @@ fn data_format(path: &str, force: bool) -> Result<()> {
         "{path}: data partition formatted, {} MiB at LBA {}, store {id:016x}",
         img.sectors >> 11,
         img.base
+    );
+    Ok(())
+}
+
+/// The data partition and its `blocklst` blob area.
+fn blocklist_area(path: &str) -> Result<(Img, config_store::Area)> {
+    use config_store::data::DataLayout;
+    let mut img = Img::open_data(path)?;
+    let (h0, h1) = (img.read(0, 1)?, img.read(1, 1)?);
+    let (layout, _) = DataLayout::parse(&h0, &h1, img.sectors).map_err(|e| format!("data header: {e:?}"))?;
+    let a = layout
+        .area("blocklst")
+        .and_then(|a| a.as_blob().copied())
+        .ok_or("the data partition has no blocklst area")?;
+    Ok((img, a))
+}
+
+fn data_blocklist(path: &str) -> Result<()> {
+    let (mut img, a) = blocklist_area(path)?;
+    let [sa, sb] = img.slots(&a)?;
+    let st = AreaState::from_slots(&a, &sa, &sb);
+    let Some((slot, h)) = st.current(u32::MAX) else {
+        println!("blocklst: no saved set");
+        return Ok(());
+    };
+    let rec = if slot == Slot::A { &sa } else { &sb };
+    let payload = &rec[SECTOR..SECTOR + h.len as usize];
+    let s = proto_dns::block_saved::decode(payload)
+        .ok_or(format!("blocklst: slot {slot:?} seq {} ({} bytes) does not decode", h.seq, h.len))?;
+    println!("blocklst: slot {slot:?} seq {}, version {}, {} bytes, {} list(s)", h.seq, h.version, h.len, s.lists.len());
+    for l in &s.lists {
+        println!(
+            "  {}: {} entries ({} blocked, {} allowed, {} ignored), {} body bytes, fetched {}, etag {}, last-modified {}",
+            l.url,
+            l.list.len(),
+            l.list.stats.blocked,
+            l.list.stats.allowed,
+            l.list.stats.ignored,
+            l.bytes,
+            l.fetched_unix,
+            l.etag.as_deref().unwrap_or("-"),
+            l.last_modified.as_deref().unwrap_or("-")
+        );
+    }
+    Ok(())
+}
+
+fn data_blocklist_put(path: &str, url: &str, file: &str, etag: Option<&str>) -> Result<()> {
+    use proto_dns::block::{HashKey, ListBuilder, MAX_ENTRIES};
+    use proto_dns::block_saved::{SaveList, encode};
+    let text = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+    let mut key = [0u8; 16];
+    std::io::Read::read_exact(
+        &mut File::open("/dev/urandom").map_err(|e| format!("/dev/urandom: {e}"))?,
+        &mut key,
+    )
+    .map_err(|e| format!("/dev/urandom: {e}"))?;
+    let key = HashKey::new(key);
+    let mut b = ListBuilder::new(key, MAX_ENTRIES);
+    b.feed(&text).map_err(|_| format!("{file}: more than {MAX_ENTRIES} entries"))?;
+    let list = b.finish().map_err(|_| format!("{file}: more than {MAX_ENTRIES} entries"))?;
+    let payload = encode(
+        &key,
+        &[SaveList { url, etag, last_modified: None, fetched_unix: 0, bytes: text.len() as u64, list: &list }],
+    );
+    let (mut img, a) = blocklist_area(path)?;
+    let [sa, sb] = img.slots(&a)?;
+    let st = AreaState::from_slots(&a, &sa, &sb);
+    let current = st.current(u32::MAX).map(|(s, _)| s);
+    let plan = st.plan_write(&a, current, 1, &payload).map_err(|e| format!("{e:?}"))?;
+    if !plan.payload.is_empty() {
+        img.write(plan.payload_lba, &plan.payload)?;
+    }
+    img.write(plan.header_lba, &plan.header_sector)?;
+    println!(
+        "blocklst: wrote slot {:?}, seq {}, {} bytes: {url}, {} entries",
+        plan.slot,
+        plan.header.seq,
+        plan.header.len,
+        list.len()
     );
     Ok(())
 }
@@ -528,7 +612,8 @@ fn usage() -> String {
     "usage: leatstore create <img> [--mib N] [--data-mib M] | format <img> [--force] | show <img> | id <img> | \
      put <img> <area> <file> [--raw] [--version N] [--trial] | get <img> <area> | \
      corrupt <img> <area> [--slot A|B] | hash <password> | wg-key | install-image <raw img> <out> | \
-     data format <img> [--force] | data show <img>"
+     data format <img> [--force] | data show <img> | data blocklist <img> | \
+     data blocklist-put <img> <url> <file> [--etag E]"
         .into()
 }
 
@@ -545,7 +630,7 @@ fn run(args: &[String]) -> Result<()> {
         let mut i = 0;
         while i < args.len() {
             match args[i].as_str() {
-                "--mib" | "--data-mib" | "--version" | "--slot" => i += 2,
+                "--mib" | "--data-mib" | "--version" | "--slot" | "--etag" => i += 2,
                 a if a.starts_with("--") => i += 1,
                 a => {
                     v.push(a);
@@ -564,6 +649,8 @@ fn run(args: &[String]) -> Result<()> {
         ["create", img] => create(img, num("--mib")?.unwrap_or(17), num("--data-mib")?),
         ["data", "format", img] => data_format(img, flag("--force")),
         ["data", "show", img] => data_show(img),
+        ["data", "blocklist", img] => data_blocklist(img),
+        ["data", "blocklist-put", img, url, file] => data_blocklist_put(img, url, file, opt("--etag")),
         ["format", img] => format(img, flag("--force")),
         ["show", img] => show(img),
         ["id", img] => id(img),

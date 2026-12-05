@@ -953,13 +953,14 @@ function blockStatus(b) {
     ["Entries", `${n(b.names)} blocked · ${n(b.allow_names)} allowed · ${bytes(b.bytes)}`],
     ["Queries", `${n(b.blocked)} blocked · ${n(b.allowed)} let through by "never block"` + (b.by_network.length ? " · " + b.by_network.map((x) => `${esc(x.name)} ${n(x.blocked)}`).join(", ") : "")],
     ...(b.build ? [["Last build", `${n(b.build.ms)} ms in ${n(b.build.steps)} step(s); longest step ${n(b.longest_step_us)} µs (download ${n(b.longest_fetch_us)}, build ${n(b.longest_build_us)})`]] : []),
+    ...(b.stored ? [["Saved set", esc(b.stored)]] : []),
   ]) : rows([["State", "off: no list and no name saved"]]);
   // Each saved list's state in its row (by URL); new rows say "not saved".
   const by = Object.fromEntries((b?.sources ?? []).slice(1).map((l) => [l.name, l]));
   for (const td of document.querySelectorAll("#blocklists [data-bstate]")) {
     const l = by[td.dataset.bstate];
     td.innerHTML = !l ? '<span class="muted">not saved</span>'
-      : `${esc(l.state.replace("_", " "))}${l.error ? ` <span class="muted">· ${esc(l.error)}</span>` : ""}`
+      : `${esc(l.state === "stored" ? "saved copy" : l.state.replace("_", " "))}${l.error ? ` <span class="muted">· ${esc(l.error)}</span>` : ""}`
         + `<br><span class="muted">${n(l.blocks)} names${l.allows ? `, ${n(l.allows)} allowed` : ""}${l.ignored ? `, ${n(l.ignored)} line${l.ignored === 1 ? "" : "s"} ignored` : ""}, ${bytes(l.bytes)}`
         + ` · ${l.last_ok_secs_ago === null ? "never loaded" : "loaded " + ago(l.last_ok_secs_ago) + " ago"}${l.next_in_secs === null ? "" : ", next in " + ago(l.next_in_secs)} · ${n(l.hits)} hits</span>`;
   }

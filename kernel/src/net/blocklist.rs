@@ -24,6 +24,14 @@
 //! Fail-open: until a list loads, its names resolve. A failed or refused
 //! download keeps the list's last entries; retries after 5, 15 and 60
 //! minutes, then at the next refresh (`refresh_hours`, ±10 %).
+//!
+//! **Saved set** (docs/data-partition.md §6): with a data partition, the
+//! lists, their validators and the hash key are saved after a round of
+//! downloads that changed a list ([`Blocklists::take_save`], written by
+//! `svc` through `datapart`), and loaded at boot ([`Blocklists::load`]):
+//! blocking works before the WAN is up, and the first fetch is a
+//! conditional GET. The key then stays the saved one (random when the
+//! set was first saved), as the saved entries are hashed with it.
 
 use crate::config::Dns as DnsConfig;
 use crate::net::shared::TCP_CLIENT_PORTS;
@@ -101,6 +109,8 @@ pub enum Phase {
     NotModified,
     /// The last attempt failed (the entries of an earlier success stay).
     Failed(String),
+    /// The entries came from the saved set at boot; not fetched since.
+    Stored,
 }
 
 /// One `[[dns.blocklist]]`.
@@ -109,6 +119,9 @@ pub struct Source {
     pub view: View,
     /// The last good entries.
     list: Option<Arc<List>>,
+    /// When they were downloaded (Unix seconds, 0 = unknown), for the
+    /// saved set.
+    fetched_unix: i64,
     etag: Option<String>,
     last_modified: Option<String>,
     pub phase: Phase,
@@ -195,6 +208,10 @@ pub struct Blocklists {
     pub longest_fetch: Duration,
     pub longest_build: Duration,
     pub last_build: Option<(Duration, u32)>,
+    /// A download changed a list since the set was last saved.
+    save_due: bool,
+    /// The saved set: what loading at boot or the last save did.
+    pub stored: Option<String>,
 }
 
 fn own_list(d: &DnsConfig, key: HashKey) -> Option<Arc<List>> {
@@ -216,6 +233,7 @@ fn source(url: &str, view: View) -> Source {
         url: url.into(),
         view,
         list: None,
+        fetched_unix: 0,
         etag: None,
         last_modified: None,
         phase: Phase::Waiting,
@@ -269,6 +287,8 @@ impl Blocklists {
             longest_fetch: Duration::ZERO,
             longest_build: Duration::ZERO,
             last_build: None,
+            save_due: false,
+            stored: None,
         };
         b.configure(d);
         b
@@ -319,6 +339,74 @@ impl Blocklists {
         }
         self.build = None;
         self.dirty = true;
+    }
+
+    /// The saved set (at boot, before any fetch): its key replaces this
+    /// boot's, the config's own names are hashed again with it, and each
+    /// list whose URL the config still has takes its entries and
+    /// validators (the others are dropped). The set is built by the next
+    /// steps. Returns what happened, for the log.
+    pub fn load(&mut self, payload: &[u8], d: &DnsConfig) -> String {
+        let Some(saved) = proto_dns::block_saved::decode(payload) else {
+            return String::from("saved set not readable: fetching as without it");
+        };
+        let total = saved.lists.len();
+        let keep: Vec<_> = saved.lists.into_iter().filter(|l| self.sources.iter().any(|s| s.url == l.url)).collect();
+        if keep.is_empty() {
+            return format!("saved set: none of its {total} list(s) is in the config any more: not used");
+        }
+        self.key = saved.key;
+        self.own = own_list(d, self.key);
+        let mut entries = 0;
+        for l in keep.iter() {
+            if let Some(s) = self.sources.iter_mut().find(|s| s.url == l.url) {
+                entries += l.list.len();
+                s.list = Some(Arc::new(l.list.clone()));
+                s.etag = l.etag.clone();
+                s.last_modified = l.last_modified.clone();
+                s.fetched_unix = l.fetched_unix;
+                s.bytes = l.bytes;
+                s.phase = Phase::Stored;
+            }
+        }
+        self.build = None;
+        self.dirty = true;
+        let dropped = total - keep.len();
+        format!(
+            "saved set loaded: {} list(s), {entries} entries{}",
+            keep.len(),
+            if dropped > 0 { format!(", {dropped} no longer in the config dropped") } else { String::new() }
+        )
+    }
+
+    /// The set to save, once a round of downloads that changed a list is
+    /// over (no fetch running or due): the payload for the data
+    /// partition's `blocklst` record.
+    pub fn take_save(&mut self) -> Option<Vec<u8>> {
+        let now = timer::Instant::now();
+        let idle = self.fetch.is_none() && !self.sources.iter().any(|s| s.next_at.is_some_and(|t| t <= now) && self.wan_up);
+        if !self.save_due || !idle {
+            return None;
+        }
+        self.save_due = false;
+        let lists: Vec<proto_dns::block_saved::SaveList<'_>> = self
+            .sources
+            .iter()
+            .filter_map(|s| {
+                Some(proto_dns::block_saved::SaveList {
+                    url: &s.url,
+                    etag: s.etag.as_deref(),
+                    last_modified: s.last_modified.as_deref(),
+                    fetched_unix: s.fetched_unix,
+                    bytes: s.bytes,
+                    list: s.list.as_deref()?,
+                })
+            })
+            .collect();
+        if lists.is_empty() {
+            return None;
+        }
+        Some(proto_dns::block_saved::encode(&self.key, &lists))
     }
 
     /// The config changed (see [`Self::configure`]); returns the new set
@@ -560,6 +648,8 @@ impl Blocklists {
                     took.as_millis()
                 );
                 s.list = Some(Arc::new(list));
+                s.fetched_unix = crate::wallclock::now().map_or(0, |t| t.secs());
+                self.save_due = true;
                 s.etag = etag;
                 s.last_modified = modified;
                 s.bytes = bytes;

@@ -122,6 +122,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     the name, then parents of ≥ 2 labels, allow wins. `Resolver::set_block`: never for
     `View::ROUTER`; `0.0.0.0` / `::` / no data (or NXDOMAIN, `Config::block_nxdomain`), TTL 10 s,
     EDE 15; counters `blocked`, `block_allowed`, `block_hits` per source, `blocked_views`.
+  - `block_saved`: the blocklist set as saved on the data partition (the key and, per list, URL,
+    validators, fetch time and entries; `List::encode` / `decode`, checked, never panics).
   - `special`: RFC 6761 / 6303 / 7686 names answered locally (`localhost` loopback; `onion`,
     `invalid`, `test`, `local`, single-label A/AAAA, private reverse names NXDOMAIN), after the
     zone; `Resolver::set_forwarded_reverse` = the WAN's subnet, whose reverse names still go up;

@@ -338,6 +338,13 @@
 #                        controls: LAB_BLOCK_LISTS=0 (no [[dns.blocklist]]),
 #                        LAB_BLOCK_CA=0 (lab CA not trusted: the lists fail
 #                        with a TLS error).
+#                        Saved set (M22 step 5): the router's store has a
+#                        data partition; once both lists load, the set is
+#                        saved there (status "stored": "saved ... (slot A
+#                        seq 1)"), and after the run the host decodes the
+#                        record (leatstore data blocklist): both lists with
+#                        their entries. Negative control: LAB_BLOCK_DATA=0
+#                        (no data partition: both checks fail).
 #   LAB_DOT=1            DNS over TLS, strict (docs/dns-over-tls.md): the
 #                        router boots from a store with dns.tls, upstream
 #                        203.0.113.1#dns.isp.example and a CA made for this
@@ -695,6 +702,7 @@ DNS_VIEWS="${LAB_DNS_VIEWS:-}"
 BLOCK="${LAB_BLOCK:-}"
 BLOCK_LISTS="${LAB_BLOCK_LISTS:-1}"
 BLOCK_CA="${LAB_BLOCK_CA:-1}"
+BLOCK_DATA="${LAB_BLOCK_DATA:-1}"
 ROUTES="${LAB_ROUTES:-}"
 [[ -n "$ROUTES" ]] && GUEST=1
 PORTS="${LAB_PORTS:-}"
@@ -1034,13 +1042,15 @@ CFG
   dns_toml >>"$WORK/config.toml"
   wg_toml >>"$WORK/config.toml"
   cargo build -q -p leatstore --release
-  target/release/leatstore create "$WORK/store.img" --mib 32 >/dev/null
+  # LAB_BLOCK: a data partition for the saved blocklist set.
+  DATA_ARGS=(); [[ "$BLOCK" == 1 && "$BLOCK_DATA" == 1 ]] && DATA_ARGS=(--data-mib 32)
+  target/release/leatstore create "$WORK/store.img" --mib 32 ${DATA_ARGS[@]+"${DATA_ARGS[@]}"} >/dev/null
   target/release/leatstore put "$WORK/store.img" config "$WORK/config.toml" >/dev/null
   if [[ -n "$GUEST_LIVE" ]]; then
     # Boot with the main LAN only (everything before the second network);
     # the client adds the rest live.
     awk '/^\[\[network\]\]$/ { n++ } n < 2' "$WORK/config.toml" >"$WORK/boot.toml"
-    target/release/leatstore create "$WORK/store.img" --mib 32 >/dev/null
+    target/release/leatstore create "$WORK/store.img" --mib 32 ${DATA_ARGS[@]+"${DATA_ARGS[@]}"} >/dev/null
     target/release/leatstore put "$WORK/store.img" config "$WORK/boot.toml" >/dev/null
     # The full config goes into the client's initrd (an extra cpio archive).
     mkdir -p "$WORK/extra"; cp "$WORK/config.toml" "$WORK/extra/guest.toml"
@@ -1689,6 +1699,16 @@ if [[ -n "$TCP_RST" ]]; then
     echo "  LAB FAIL: tcp blind rst: INVALID, the relay injected no RST ($rs)"; router_fails=$((router_fails + 1))
   else
     echo "  LAB PASS: tcp blind rst: the relay injected $nrst RSTs ($TCP_RST)"
+  fi
+fi
+
+# LAB_BLOCK: the saved set on the data partition holds both lists.
+if [[ "$BLOCK" == 1 && "$BLOCK_LISTS" == 1 ]]; then
+  saved=$(target/release/leatstore data blocklist "$WORK/store.img" 2>&1 || true)
+  if echo "$saved" | grep -q "blocklist-hosts.txt: [1-9][0-9]* entries" && echo "$saved" | grep -q "blocklist-adblock.txt: [1-9][0-9]* entries"; then
+    echo "  LAB PASS: blocklist saved set: $(echo "$saved" | head -1)"
+  else
+    echo "  LAB FAIL: blocklist saved set: $(echo "$saved" | tr '\n' ' ')"; router_fails=$((router_fails + 1))
   fi
 fi
 

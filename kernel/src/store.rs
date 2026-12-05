@@ -534,7 +534,6 @@ impl Store {
     }
 
     /// The current record of blob area `name` of the data partition.
-    #[allow(dead_code)] // its user is M22 step 5, the blocklist set
     pub async fn data_read_current(
         &mut self,
         name: &'static str,
@@ -546,7 +545,6 @@ impl Store {
 
     /// Write a record into blob area `name` of the data partition, as
     /// [`Store::write_record`] does for the store.
-    #[allow(dead_code)] // its user is M22 step 5, the blocklist set
     pub async fn data_write_record(
         &mut self,
         name: &'static str,

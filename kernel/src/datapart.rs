@@ -21,6 +21,51 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use proto_http::json_str;
 
+/// The `blocklst` record's payload version (`proto_dns::block_saved`).
+const BLOCKLIST_VERSION: u32 = 1;
+
+/// At boot, after [`boot`]: the saved blocklist set into the resolver.
+pub async fn load_blocklists(st: &mut Store, svc: &mut crate::net::services::LanServices) {
+    if st.data().is_none() {
+        return;
+    }
+    let t0 = Instant::now();
+    match st.data_read_current("blocklst", BLOCKLIST_VERSION).await {
+        Ok((Some(rec), _)) => {
+            let (bytes, read) = (rec.payload.len(), t0.elapsed());
+            let note = svc.blocklist_load(&rec.payload);
+            println!(
+                "  dns blocklist   : {note} ({} KiB, slot {} seq {}; read in {} ms, decoded in {} ms)",
+                bytes / 1024,
+                crate::store::slot_name(rec.slot),
+                rec.header.seq,
+                read.as_millis(),
+                t0.elapsed().saturating_sub(read).as_millis()
+            );
+        }
+        Ok((None, _)) => println!("  dns blocklist   : no saved set"),
+        Err(e) => println!("  dns blocklist   : reading the saved set: {e}"),
+    }
+}
+
+/// A round of downloads changed the lists: save the set.
+pub async fn save_blocklists(st: &mut Store, svc: &mut crate::net::services::LanServices, payload: Vec<u8>) {
+    let t0 = Instant::now();
+    let note = match st.data_write_record("blocklst", BLOCKLIST_VERSION, &payload).await {
+        Ok((slot, h)) => format!(
+            "saved {} KiB (slot {} seq {}) in {} ms",
+            payload.len() / 1024,
+            crate::store::slot_name(slot),
+            h.seq,
+            t0.elapsed().as_millis()
+        ),
+        Err(e) => format!("saving {} KiB failed: {e}", payload.len() / 1024),
+    };
+    println!("  dns blocklist   : {note}");
+    svc.blocklist_saved(note);
+    refresh(st).await;
+}
+
 /// The status as text (CLI) and JSON (`/api/status`); empty until `boot`.
 static STATUS: spin::Mutex<(String, String)> = spin::Mutex::new((String::new(), String::new()));
 

@@ -1,10 +1,10 @@
 # Data partition (plan)
 
-Status (2026-12-05): steps 1 to 4 done in QEMU (`config_store::data`: header, blob and ring
+Status (2026-12-05): steps 1 to 5 done in QEMU (`config_store::data`: header, blob and ring
 areas, fuzz `data`, `leatstore data`; the kernel finds p3, records each boot in the `log` ring,
-`storage data status`, `create`, `format`, `scripts/data-test.sh`; the installer makes p3).
-Next: step 5, the blocklist set in p3. Roadmap M22. First user: the DNS blocklist set
-(docs/dns-blocklists.md, M21); then a persistent log.
+`storage data status`, `create`, `format`, `scripts/data-test.sh`; the installer makes p3;
+the blocklist set saved and loaded). Next: step 6, the log ring. Roadmap M22. First user: the
+DNS blocklist set (docs/dns-blocklists.md, M21); then a persistent log.
 
 leatos uses the first 80 MiB of its disk: the boot partition (p1) and the store (p2, 16 MiB,
 docs/config-and-storage.md). The rest is unused: 30 GB on the apu4's mSATA, 8 GB on its SD
@@ -163,6 +163,13 @@ none (the install-test control: the earlier install's p3 entry is gone with the 
 install-test's fresh case: p3 = 80 MiB to 127 MiB of a 128 MiB target, bound to the store, its
 untouched sectors still 0xff, the installed disk finds it and records its boot.
 
+As built (step 5): the `blocklst` record, payload version 1 = `proto_dns::block_saved`
+(docs/dns-blocklists.md §8). `datapart::load_blocklists` / `save_blocklists`; the key is the
+saved set's. Tests: data-test 7 (a set written by `leatstore data blocklist-put`, loaded,
+names blocked before any fetch; controls: no set, a URL no longer configured), `LAB_BLOCK`
+(saved after the lists load, both lists in the record; control `LAB_BLOCK_DATA=0`), fuzz
+`blocklist` (any payload; decode then encode gives the same bytes).
+
 ### 3.4 Default areas
 
 | Area | Kind | Size | Contents |
@@ -283,7 +290,7 @@ with a pending ring batch).
 | 2 ✅ | Kernel: find p3 on the store's disk, read / write in `svc`, status; `storage data status` | a p3 made by `leatstore` is found and used in QEMU |
 | 3 ✅ | `storage data create` / `format` (MBR entry, confirmation) | data-test 1 and its controls |
 | 4 ✅ | Installer creates p3 | install-test (also sd, ahci, nvme, UEFI) |
-| 5 | Blocklist set saved and loaded (needs M21 step 3) | data-test 2 |
+| 5 ✅ | Blocklist set saved and loaded (needs M21 step 3) | data-test 2 |
 | 6 | Log ring: batches, flush on shutdown / reboot / upgrade, mgmt page, `log show` | data-test 3, torn-batch control |
 | 7 | apu4: `storage data create` on the mSATA, a week with blocklists and the log | set loaded at boot, log across reboots, no store change |
 

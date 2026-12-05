@@ -20,6 +20,11 @@
 #      unchanged.
 #   6. `format` on run 2's damaged partition: shown, `yes`: used, the
 #      next boot records batch 1; also on run 3's foreign one.
+#   7. a saved blocklist set (`leatstore data blocklist-put`, step 5) for
+#      a list URL in the config that cannot be fetched (lists.invalid):
+#      loaded at boot, a listed name blocked by that list before any
+#      fetch, the failed fetch keeps it. Controls: no saved set, and a set
+#      whose URL the config no longer has (dropped): not blocked.
 #
 #   scripts/data-test.sh
 #   LEATOS_ARCH=x86_64 scripts/data-test.sh
@@ -221,6 +226,46 @@ for case in b c; do
   printf 'reboot\r' >&3
   wait_count $((n + 1)) "data            : boot recorded as batch" $((T * 2)) || true
   expect_log "  ... the next boot records batch 1" "data            : boot recorded as batch 1$"
+  stop
+done
+
+echo "== 7. the saved blocklist set"
+LIST_URL=https://lists.invalid/blocklist.txt
+printf '0.0.0.0 ads.saved.example\n||tracker.saved.example^\n' >"$WORK/list.txt"
+blconfig() { printf 'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "10.31.0.1/24"\n\n[[dns.blocklist]]\nurl = "%s"\n' "$1" >"$WORK/bl.toml"; }
+for case in saved none other; do
+  IMG="$WORK/bl-$case.img"
+  "$LEATSTORE" create "$IMG" --data-mib 32 >/dev/null
+  blconfig "$LIST_URL"
+  "$LEATSTORE" put "$IMG" config "$WORK/bl.toml" >/dev/null
+  case $case in
+    saved) "$LEATSTORE" data blocklist-put "$IMG" "$LIST_URL" "$WORK/list.txt" --etag '"v1"' >/dev/null ;;
+    other) "$LEATSTORE" data blocklist-put "$IMG" https://lists.invalid/other.txt "$WORK/list.txt" >/dev/null ;;
+  esac
+  boot "blocklist-$case" "$IMG"
+  case $case in
+    saved)
+      expect_log "the saved set is loaded at boot" "dns blocklist   : saved set loaded: 1 list(s), 2 entries (0 KiB, slot A seq 1"
+      send "dns block test ads.saved.example"
+      expect "  ... a listed name blocked before any fetch" "^ads.saved.example: blocked for lan by $LIST_URL (entry ads.saved.example, exact)"
+      send "dns block test x.tracker.saved.example"
+      expect "  ... an adblock entry with its subdomains" "^x.tracker.saved.example: blocked for lan by $LIST_URL (entry tracker.saved.example and its subdomains)"
+      wait_count 1 "cannot resolve lists.invalid" "$T" || true
+      expect_log "  ... the fetch fails" "$LIST_URL: cannot resolve lists.invalid.*old entries kept"
+      send "dns block test ads.saved.example"
+      expect "  ... and the saved entries stay" "^ads.saved.example: blocked for lan by"
+      ;;
+    none)
+      expect_log "control: no saved set" "dns blocklist   : no saved set"
+      send "dns block test ads.saved.example"
+      expect "  ... the name is not blocked" "^ads.saved.example: not blocked for lan"
+      ;;
+    other)
+      expect_log "control: a set for a URL no longer in the config" "saved set: none of its 1 list(s) is in the config any more: not used"
+      send "dns block test ads.saved.example"
+      expect "  ... the name is not blocked" "^ads.saved.example: not blocked for lan"
+      ;;
+  esac
   stop
 done
 

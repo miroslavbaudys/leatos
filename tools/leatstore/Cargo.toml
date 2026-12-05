@@ -10,6 +10,7 @@ config-store = { workspace = true }
 config = { workspace = true }
 auth = { workspace = true }
 install-image = { workspace = true }
+proto-dns = { workspace = true }
 
 [lints]
 workspace = true

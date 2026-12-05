@@ -1999,6 +1999,7 @@ fn status_json(
                 }
                 None => s.push_str("null"),
             }
+            let _ = write!(s, ",\"stored\":{}", lists.stored.as_deref().map_or(String::from("null"), json_str));
             let _ = write!(s, ",\"sources\":[{{\"name\":\"config\",\"hits\":{}}}", hits.first().copied().unwrap_or(0));
             let now = crate::timer::Instant::now();
             let secs = |t: Option<crate::timer::Instant>, ago: bool| match t {
@@ -2014,6 +2015,7 @@ fn status_json(
                     Phase::Loaded => ("loaded", None),
                     Phase::NotModified => ("not_modified", None),
                     Phase::Failed(e) => ("failed", Some(e.as_str())),
+                    Phase::Stored => ("stored", None),
                 };
                 let st = l.list().map(|l| l.stats).unwrap_or_default();
                 let _ = write!(

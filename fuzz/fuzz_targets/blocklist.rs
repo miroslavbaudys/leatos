@@ -5,17 +5,23 @@
 //! label boundary; a source never blocks outside its views; a name the
 //! builder takes is found again by `check` (exact) whatever its case or
 //! trailing dot; the merge in steps of any size (`SetBuilder`) gives the
-//! same verdicts and sizes as at once.
+//! same verdicts and sizes as at once. The saved set
+//! (`block_saved`): any bytes decode without a panic, and a set that
+//! decodes is one encode gives back byte for byte (and a list that does
+//! is the same once merged); a list built here survives a round trip.
 #![no_main]
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use proto_dns::block::{BlockSet, HashKey, List, ListBuilder, SetBuilder, TooMany, Verdict};
+use proto_dns::block_saved::{SaveList, SavedSet, decode, encode};
 use std::sync::Arc;
 use proto_dns::zone::View;
 
 #[derive(Arbitrary, Debug)]
 struct Input {
+    /// Bytes as a saved set's payload (a record from the disk).
+    saved: Vec<u8>,
     text: Vec<u8>,
     cuts: Vec<u16>,
     names: Vec<String>,
@@ -31,7 +37,30 @@ fn build(key: HashKey, limit: usize, parts: &[&[u8]]) -> Result<List, TooMany> {
     b.finish()
 }
 
+fn reencode(s: &SavedSet) -> Vec<u8> {
+    let lists: Vec<SaveList<'_>> = s
+        .lists
+        .iter()
+        .map(|l| SaveList {
+            url: &l.url,
+            etag: l.etag.as_deref(),
+            last_modified: l.last_modified.as_deref(),
+            fetched_unix: l.fetched_unix,
+            bytes: l.bytes,
+            list: &l.list,
+        })
+        .collect();
+    encode(&s.key, &lists)
+}
+
 fuzz_target!(|i: Input| {
+    // Any payload: no panic; what decodes encodes back to the same bytes,
+    // and its lists merge into a set.
+    if let Some(s) = decode(&i.saved) {
+        assert_eq!(reencode(&s), i.saved);
+        let v: Vec<_> = s.lists.iter().map(|l| (View(1), l.list.clone())).collect();
+        let _ = BlockSet::new(s.key, v);
+    }
     let key = HashKey::new([1; 16]);
     let text = &i.text[..i.text.len().min(64 * 1024)];
     let limit = usize::from(i.limit) + 1;
@@ -48,6 +77,10 @@ fuzz_target!(|i: Input| {
     assert_eq!(whole, chunked, "chunks {:?}", parts.iter().map(|p| p.len()).collect::<Vec<_>>());
     let Ok(list) = whole else { return };
     assert!(list.len() <= limit);
+    // The list saved and read back.
+    let p = encode(&key, &[SaveList { url: "https://l/", etag: Some("e"), last_modified: None, fetched_unix: 1, bytes: 2, list: &list }]);
+    let back = decode(&p).expect("a saved list reads back");
+    assert_eq!((back.key, &back.lists[0].list), (key, &list));
     // A second source from the names (overlapping the list where they
     // agree), merged in steps of any size: as at once.
     let mut b = ListBuilder::new(key, 64);

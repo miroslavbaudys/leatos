@@ -816,6 +816,10 @@ pub async fn run(
     // The data partition (docs/data-partition.md): rings scanned, the boot
     // recorded, the status set.
     crate::datapart::boot(store.as_mut()).await;
+    // The saved blocklist set: blocking works before the WAN is up.
+    if let (Some(st), Some(svc)) = (store.as_mut(), services.as_mut()) {
+        crate::datapart::load_blocklists(st, svc).await;
+    }
     let mut mgmt = Mgmt::new(&mut hosts, &links, store.is_some());
     let mut cli = Cli::new(store.is_some());
     let mut pppoe = crate::config::pppoe().map(|c| Pppoe::new(c, &sh.ports[0]));
@@ -911,6 +915,13 @@ pub async fn run(
         }
         if let Some(svc) = services.as_mut() {
             svc.step(&mut hosts, sh);
+            // Lists changed: the set goes to the data partition (yields
+            // while the disk works).
+            if let Some(st) = store.as_mut().filter(|s| s.data().is_some())
+                && let Some(payload) = svc.blocklist_save()
+            {
+                crate::datapart::save_blocklists(st, svc, payload).await;
+            }
         }
         if let Some(dp) = stack::datapath() {
             let key = (dp.local_gen(), services.as_ref().map_or(0, LanServices::mdns_generation));

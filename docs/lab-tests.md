@@ -326,7 +326,10 @@ Modes that imply `LAB_GUEST=1`:
   tracker.isp.example resolves; a second update gets 304; the list removed (`?gone`): failed
   with HTTP 404, later.isp.example still blocked. Negative controls `LAB_BLOCK_LISTS=0` (no
   `[[dns.blocklist]]`) and `LAB_BLOCK_CA=0` (lab CA not trusted: the lists fail with a TLS
-  error); the list checks fail.
+  error); the list checks fail. Saved set (docs/data-partition.md §6): the store has a data
+  partition; once both lists load, `/api/status` `dns.block.stored` says "saved … (slot A
+  seq 1)", and after the run the host decodes the record (`leatstore data blocklist`): both
+  lists with entries. Control `LAB_BLOCK_DATA=0` (no data partition): both checks fail.
 - `LAB_MDNS=1` (docs/mdns.md): rule guest-printers reflects `_ipp._tcp` guest → lan. The client
   announces on VLAN 20 (crafted, `nc -u`), checked by the router's counters and on the LAN capture
   (copy from 192.168.1.1, TTL 255, `_ipp` only; IGMP joins on both networks, with `LAB_IPV6=1`
@@ -490,7 +493,10 @@ direction moved under 1 Mbit/s.
   `storage data create` on a grown 17 MiB store image: shown (MBR unchanged), `yes` writes it,
   in use at once, found by the next boot and by `leatstore`; controls: `yes` before the plan,
   `create` again, no free space (MBR hash unchanged). `storage data format` on the damaged and
-  the foreign p3: shown, `yes`, in use, batch 1 after the next boot.
+  the foreign p3: shown, `yes`, in use, batch 1 after the next boot. A saved blocklist set
+  (`leatstore data blocklist-put`) for a list URL that cannot be fetched: loaded at boot, its
+  names blocked before any fetch and after the fetch fails; controls: no saved set, a set for a
+  URL the config no longer has: not blocked.
 - `scripts/store-test.sh` (also `LEATOS_ARCH=x86_64`): store read at boot, config save via the web
   interface + reboot, trials (confirm, timeout, revert, kill during the trial), corruption negative
   controls. Also with `QEMU_STORE_BUS=sd` (and `STORE_MIB=4096` for SDHC), `=ahci`, `=scsi`
