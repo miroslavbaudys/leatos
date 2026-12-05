@@ -1,8 +1,10 @@
 # DNS blocklists (plan)
 
-Status (2026-12-05): steps 1–4 done in QEMU (`[dns.block]` allow / deny, matcher, resolver
-step; TLS `Stream`, HTTP client; `[[dns.blocklist]]` fetched over HTTPS, `LAB_BLOCK`; DNS page
-card, test API, CLI `dns block`). Next: step 5, 24 h on the apu4. Roadmap M21.
+Status (2026-12-05): steps 1–4 done in QEMU and on the apu4 (`[dns.block]` allow / deny,
+matcher, resolver step; TLS `Stream`, HTTP client; `[[dns.blocklist]]` fetched over HTTPS,
+`LAB_BLOCK`; DNS page card, test API, CLI `dns block`); the apu4 blocks with OISD big. The set
+is kept on the data partition (§8, M22 step 5): blocking starts at boot, before the WAN is up.
+Next: step 5, 24 h on the apu4, with the next soak. Roadmap M21.
 
 The DNS forwarder (`crates/proto-dns`, M3) answers every name it is asked for. Pi-hole and
 AdGuard Home owners expect the router to drop ads, trackers and malware domains for the whole

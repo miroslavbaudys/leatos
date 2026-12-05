@@ -36,8 +36,8 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M18 | UEFI boot, position-independent kernel | ⏳ steps 1–6 in QEMU | uefi-and-pie.md |
 | M19 | Disk health: SMART (ATA) now, NVMe health with M20 | ✅ ATA 2026-12-03 (QEMU + apu4); NVMe in QEMU 2026-12-04 | disk-health.md |
 | M20 | NVMe storage: driver, store, installer target | ⏳ QEMU + Proxmox 2026-12-04; real disk open | disk-health.md |
-| M21 | DNS blocklists from URLs (HTTPS), allow / deny, per network | ⏳ steps 1–4 in QEMU 2026-12-05 | dns-blocklists.md |
-| M22 | Data partition: rest of the disk for blocklists, logs | ⏳ steps 1-6 2026-12-05 | data-partition.md |
+| M21 | DNS blocklists from URLs (HTTPS), allow / deny, per network | ⏳ steps 1–4 on the apu4 2026-12-05 (OISD big); step 5 (24 h) with the next soak | dns-blocklists.md |
+| M22 | Data partition: rest of the disk for blocklists, logs | ⏳ steps 1–6 on the apu4 2026-12-05 (p3 made from the web page); step 7 (a week) running | data-partition.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 
 ¹ Closed with its core done (2026-11-09), the ingress stage (2026-11-19), the ACK filter and a

@@ -3,8 +3,9 @@
 Status (2026-12-05): steps 1 to 6 done in QEMU (`config_store::data`: header, blob and ring
 areas, fuzz `data`, `leatstore data`; the kernel finds p3, `storage data status`, `create`,
 `format`, also on the web page; the installer makes p3; the blocklist set saved and loaded;
-the kernel log saved in the `log` ring, `log disk`, the Logs page). p3 made on the apu4 from the
-web page (2026-12-05). Next: step 7, a week on the apu4. Roadmap M22.
+the kernel log saved in the `log` ring, `log disk`, the Logs page). On the apu4 since
+2026-12-05: p3 made from the web page (30453 MiB on the mSATA), 651d257 persisted; the saved
+blocklist set loads at boot (44 ms). Next: step 7, a week on the apu4 (running). Roadmap M22.
 
 leatos uses the first 80 MiB of its disk: the boot partition (p1) and the store (p2, 16 MiB,
 docs/config-and-storage.md). The rest is unused: 30 GB on the apu4's mSATA, 8 GB on its SD

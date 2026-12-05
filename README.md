@@ -8,7 +8,8 @@ Linux underneath. It is built around keeping latency low under load
 > controlled rate.
 
 **Status:** a one-person project, under heavy development. It runs as the
-author's home router (PC Engines apu4, PPPoE over VLAN). Expect breaking changes.
+author's home router (PC Engines apu4 from its mSATA disk, PPPoE over VLAN). Expect
+breaking changes.
 
 ## Features
 
@@ -35,6 +36,15 @@ author's home router (PC Engines apu4, PPPoE over VLAN). Expect breaking changes
   DNS over TLS upstream, a fresh random upstream port per query, local names
   under `home.arpa` with split-horizon views; mDNS reflector and DNS-SD
   discovery proxy (browsing other networks' services over unicast DNS)
+- **DNS blocklists:** lists from URLs fetched over HTTPS (hosts and adblock
+  formats, e.g. OISD), a local allow / deny list, per network; the set is kept
+  on disk, so blocking starts at boot before the WAN is up
+  ([docs/dns-blocklists.md](docs/dns-blocklists.md))
+- **Storage:** a power-fail-safe store for config, DHCP leases and two kernels
+  (A/B); a data partition on the rest of the disk for the blocklist set and a
+  log that survives reboots, created from the web page or the CLI
+  ([docs/data-partition.md](docs/data-partition.md)); disk health from SMART
+  and NVMe logs; virtio, AHCI, NVMe, SD and virtio-scsi disks
 - **Own network stack:** ARP / ND, UDP, TCP (web interface, DNS over TCP,
   DNS over TLS), ICMP echo, IGMP / MLD and the DHCP client are leatos's own
   sans-IO code; no host stack
@@ -43,7 +53,8 @@ author's home router (PC Engines apu4, PPPoE over VLAN). Expect breaking changes
 - **Management:** web interface (with a live WAN throughput chart), CLI on
   the serial console or on the screen and keyboard (framebuffer console, PS/2
   keyboard: a Proxmox noVNC console works), config in TOML with trial changes
-  that revert unless confirmed, kernel upgrades over HTTP with rollback
+  that revert unless confirmed, kernel upgrades over HTTP with rollback, the
+  log readable across reboots
 - **Boot:** BIOS (Limine, Multiboot2) and UEFI (leatos's own loader, `leatos-efi`) on x86_64
   and aarch64; the kernel is position independent and relocates itself wherever a loader puts
   it ([docs/uefi-and-pie.md](docs/uefi-and-pie.md)); in-RAM kernel upgrades on both
@@ -51,14 +62,15 @@ author's home router (PC Engines apu4, PPPoE over VLAN). Expect breaking changes
 - **Hardening:** silent to scans from the WAN (no RST, no port unreachable),
   DNS-rebinding and cross-site request refusals and per-source login backoff
   on the web interface, a security audit
-  ([docs/security-audit.md](docs/security-audit.md)), 24 fuzz targets
+  ([docs/security-audit.md](docs/security-audit.md)), 29 fuzz targets
 
-IPv6 (M7) and WireGuard (M12) run on the author's apu4. In progress
-([docs/roadmap.md](docs/roadmap.md)): an installer ISO (M16; done in QEMU,
-the apu4 mSATA step is left); UEFI boot and a position-independent kernel (M18; steps 1–6
-done in QEMU under OVMF and AAVMF, the first real aarch64 board is not chosen yet). Planned:
-leatos as a KVM / Proxmox VE guest (M13; Proxmox's device layout, disks, ports by MAC, the
-screen console and `bios: ovmf` already work in QEMU, no real Proxmox host yet).
+IPv6 (M7), WireGuard (M12) and the installer (M16: the apu4 runs from its mSATA disk) are
+done and on the author's apu4; leatos also runs as a KVM / Proxmox VE guest (M13, on a real
+Proxmox host). In progress ([docs/roadmap.md](docs/roadmap.md)): DNS blocklists (M21) and the
+data partition (M22), both on the apu4 for their trial runs; UEFI boot and a
+position-independent kernel (M18; steps 1–6 done in QEMU under OVMF and AAVMF, the first real
+aarch64 board is not chosen yet); NVMe storage (M20; done in QEMU and Proxmox, a real NVMe disk
+is left).
 
 ## Platforms
 
@@ -66,7 +78,8 @@ screen console and `bios: ovmf` already work in QEMU, no real Proxmox host yet).
 |---|---|
 | QEMU aarch64 `virt` (HVF on Apple Silicon) | `cargo krun` |
 | QEMU x86_64 q35 | `cargo krun-x86` |
-| PC Engines apu4 (4× Intel i211) | `scripts/apu-image.sh` → SD card image (Limine + Multiboot2) |
+| PC Engines apu4 (4× Intel i211) | `scripts/apu-image.sh` → SD card image (Limine + Multiboot2); `--iso`: the installer, e.g. onto the mSATA disk |
+| Proxmox VE (KVM) | `scripts/proxmox-create.sh` prints the `qm` commands for a VM ([docs/proxmox.md](docs/proxmox.md)) |
 | A Proxmox VE q35 VM's layout (emulated) | `QEMU_PROXMOX=1` with `QEMU_DISK=` an image, or `QEMU_CDROM=` the installer ISO (`scripts/apu-image.sh --iso`) |
 | QEMU x86_64 q35 with UEFI (OVMF) | `scripts/apu-image.sh --uefi` (boots on BIOS and UEFI), then `QEMU_FIRMWARE=uefi QEMU_DISK=` the image; installer ISO: `--iso --uefi` |
 | QEMU aarch64 `virt` with UEFI (AAVMF) | `scripts/apu-image.sh --arch aarch64`, then `LEATOS_ARCH=aarch64 QEMU_FIRMWARE=uefi QEMU_DISK=` the image |
@@ -92,7 +105,7 @@ scripts/lab-test.sh     # client VM + router + ISP VM: DHCP, DNS, NAT, firewall,
 - `efi/`: `leatos-efi`, the UEFI loader (x86_64 and aarch64)
 - `crates/`: `no_std`, sans-IO protocol and logic crates (DHCP, DNS, PPPoE,
   forwarding, CAKE and other qdiscs, config, store, …), `forbid(unsafe_code)`
-- `tools/leatstore`: host tool for store images
+- `tools/leatstore`: host tool for store and data partition images
 - `fuzz/`: cargo-fuzz targets
 - `docs/`: design notes ([architecture](docs/architecture.md),
   [bufferbloat and CAKE](docs/bufferbloat-cake.md),
