@@ -1999,6 +1999,30 @@ if [ -n "$guest" ]; then
         fail "views: files.isp.example override"; { echo "$out_l"; echo "$out_g"; } | $bb sed 's/^/    | /'
       fi
     fi
+    # DNS blocking (docs/dns-blocklists.md, LAB_BLOCK): [dns.block] denies
+    # ads.lab.example (and below) and ntp.isp.example for every network,
+    # allows ok.ads.lab.example. lab_block=0: the negative control (no
+    # [dns.block]: the blocked checks fail). The router's own SNTP lookup
+    # of ntp.isp.example stays exempt: scripts/lab-test.sh's ntp check.
+    blk=$($bb sed -n 's/.*lab_block=\([01]\).*/\1/p' /proc/cmdline)
+    if [ -n "$blk" ]; then
+      bstat() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb grep -o '"block":{[^]]*' | $bb grep -o '"blocked":[0-9]*' | $bb cut -d: -f2; }
+      # An answer of exactly $2 (the server's own address lines aside).
+      is() { echo "$1" | $bb grep -v "^Server" | $bb grep -q "[ 	]$2\$"; }
+      b0=$(bstat)
+      out=$($bb nslookup ads.lab.example 192.168.1.1 2>&1)
+      if is "$out" 0.0.0.0; then pass "block: ads.lab.example -> 0.0.0.0 on the LAN"; else fail "block: ads.lab.example on the LAN"; echo "$out" | $bb sed 's/^/    | /'; fi
+      out=$($bb nslookup -type=AAAA x.ads.lab.example 192.168.1.1 2>&1)
+      if is "$out" ::; then pass "block: x.ads.lab.example AAAA -> :: (subdomains too)"; else fail "block: x.ads.lab.example AAAA"; echo "$out" | $bb sed 's/^/    | /'; fi
+      out=$(gl x.y.ads.lab.example)
+      if is "$out" 0.0.0.0; then pass "block: x.y.ads.lab.example -> 0.0.0.0 on the guest"; else fail "block: x.y.ads.lab.example on the guest"; echo "$out" | $bb sed 's/^/    | /'; fi
+      out=$($bb nslookup ntp.isp.example 192.168.1.1 2>&1)
+      if is "$out" 0.0.0.0; then pass "block: ntp.isp.example -> 0.0.0.0 for clients (the router still syncs from it)"; else fail "block: ntp.isp.example for clients"; echo "$out" | $bb sed 's/^/    | /'; fi
+      out=$($bb nslookup ok.ads.lab.example 192.168.1.1 2>&1)
+      if ! is "$out" 0.0.0.0 && echo "$out" | $bb grep -q "NXDOMAIN\|can't find"; then pass "block: ok.ads.lab.example allowed (forwarded: the ISP's NXDOMAIN)"; else fail "block: ok.ads.lab.example not forwarded"; echo "$out" | $bb sed 's/^/    | /'; fi
+      b1=$(bstat)
+      if [ -n "$b1" ] && [ "$b1" -ge $((${b0:-0} + 4)) ]; then pass "block: router dns.block.blocked ${b0:-0} -> $b1"; else fail "block: router dns.block.blocked ${b0:-none} -> ${b1:-none} (expected +4)"; fi
+    fi
     before=$(fwdrops)
     $bb ping -c 3 -W 1 -I "$gip" 192.168.1.20 >/dev/null 2>&1
     after=$(fwdrops)

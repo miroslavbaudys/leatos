@@ -1916,6 +1916,40 @@ fn status_json(
             tcp,
             up_tcp
         );
+        // Blocked names (docs/dns-blocklists.md): null when off.
+        let (set, hits, views) = svc.dns_block();
+        match set {
+            None => s.push_str(",\"block\":null"),
+            Some(b) => {
+                let cfg = config::get();
+                let _ = write!(
+                    s,
+                    ",\"block\":{{\"reply\":\"{}\",\"names\":{},\"allow_names\":{},\"bytes\":{},\"blocked\":{},\"allowed\":{},\"sources\":[{{\"name\":\"config\",\"hits\":{}}}],\"by_network\":[",
+                    if cfg.dns.block.reply == config::schema::BlockReply::Nxdomain { "nxdomain" } else { "null" },
+                    b.blocked_len(),
+                    b.allowed_len(),
+                    b.bytes(),
+                    st.blocked,
+                    st.block_allowed,
+                    hits.first().copied().unwrap_or(0)
+                );
+                let names = cfg
+                    .networks
+                    .iter()
+                    .map(|n| n.name.as_str())
+                    .enumerate()
+                    .chain(core::iter::once((config::schema::WG_VIEW, config::schema::WG_VIEW_NAME)));
+                let mut first = true;
+                for (bit, name) in names {
+                    let n = views.get(bit).copied().unwrap_or(0);
+                    if n > 0 {
+                        let _ = write!(s, "{}{{\"name\":{},\"blocked\":{n}}}", if first { "" } else { "," }, json_str(name));
+                        first = false;
+                    }
+                }
+                s.push_str("]}");
+            }
+        }
         // Local names ([[dns.host]], config order) and the queries each
         // answered.
         s.push_str(",\"hosts\":[");

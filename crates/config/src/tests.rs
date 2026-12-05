@@ -480,6 +480,35 @@ fn dns_serve_stale_window() {
 }
 
 #[test]
+fn dns_block() {
+    let c = Config::default();
+    assert!(!c.to_toml().contains("block"), "the default is written as nothing");
+    let doc = "version = 2\n[dns.block]\nreply = \"nxdomain\"\nallow = [\"s.youtube.com\"]\ndeny = [\"ads.example.com\", \"under_score.example.\"]\n";
+    let b = parse(doc).unwrap();
+    assert_eq!(b.dns.block.reply, BlockReply::Nxdomain);
+    assert_eq!((b.dns.block.allow.len(), b.dns.block.deny.len()), (1, 2));
+    assert_eq!(parse(&b.to_toml()).unwrap(), b);
+    assert!(parse("version = 2\n[dns.block]\nreply = \"refused\"\n").is_err());
+    assert!(parse("version = 2\n[dns.block]\nurl = \"x\"\n").is_err());
+    let set = |allow: &[&str], deny: &[&str]| {
+        let (allow, deny): (Vec<String>, Vec<String>) =
+            (allow.iter().map(|s| (*s).into()).collect(), deny.iter().map(|s| (*s).into()).collect());
+        move |c: &mut Config| {
+            c.dns.block.allow = allow;
+            c.dns.block.deny = deny;
+        }
+    };
+    assert_eq!(invalid(set(&[], &["com"])), ["dns.block.deny[0]"]);
+    assert_eq!(invalid(set(&["1.2.3.4"], &[])), ["dns.block.allow[0]"]);
+    assert_eq!(invalid(set(&[], &["a b.example"])), ["dns.block.deny[0]"]);
+    assert_eq!(invalid(set(&[], &["x.example", "X.example."])), ["dns.block.deny[1]"]);
+    assert_eq!(invalid(set(&["x.example"], &["x.example"])), ["dns.block.deny[0]"]);
+    let many: Vec<String> = (0..1025).map(|i| alloc::format!("n{i}.example")).collect();
+    assert_eq!(invalid(move |c| c.dns.block.deny = many), ["dns.block.deny"]);
+    assert!(issues(set(&["ok.example"], &["a.example", "b.example"])).is_empty());
+}
+
+#[test]
 fn dns_upstreams_and_tls() {
     // Cloudflare over TLS, as written by hand.
     let c = parse(

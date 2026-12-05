@@ -112,8 +112,14 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     (`net::wan4`, docs/local-stack.md step 2b).
   - `v6::pd` DHCPv6 prefix delegation client (RFC 8415: Solicit/Advertise/Request/Reply,
     Renew/Rebind, DUID-LL, retransmission with jitter); fuzz target `dhcp6`.
-- `proto-dns`: the forwarder: zone → special-use names → cache (TTL aging, prefetch, serve-stale)
-  → upstream.
+- `proto-dns`: the forwarder: zone → special-use names → blocked names → cache (TTL aging,
+  prefetch, serve-stale) → upstream.
+  - `block` (docs/dns-blocklists.md): `ListBuilder` reads a source (list text in chunks: hosts,
+    domains, `*.x`, adblock `||x^` / `@@||x^`, dnsmasq; or names one by one) into keyed SipHash
+    entries with a "subdomains" bit; `BlockSet` merges ≤ 16 sources with a view each; `check` =
+    the name, then parents of ≥ 2 labels, allow wins. `Resolver::set_block`: never for
+    `View::ROUTER`; `0.0.0.0` / `::` / no data (or NXDOMAIN, `Config::block_nxdomain`), TTL 10 s,
+    EDE 15; counters `blocked`, `block_allowed`, `block_hits` per source, `blocked_views`.
   - `special`: RFC 6761 / 6303 / 7686 names answered locally (`localhost` loopback; `onion`,
     `invalid`, `test`, `local`, single-label A/AAAA, private reverse names NXDOMAIN), after the
     zone; `Resolver::set_forwarded_reverse` = the WAN's subnet, whose reverse names still go up;
@@ -248,6 +254,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   - `[[route]]`: static routes via a router on a network or the WAN subnet (DHCP option 121); IPv6
     routes via a host in a network's ULA /64. `Route::v4/v6`, `Config::route_via`,
     `network_routes`.
+  - `[dns.block]`: `reply` (null / nxdomain), `allow`, `deny` (names of ≥ 2 labels, ≤ 1024
+    each, none in both); the kernel's `services::block_set` = source 0 for every view.
   - `[dns]`: `domain` (default) + per-network `domain`/`[[dns.host]]`; `upstreams`
     (`ip[:port][#name]`, else the WAN lease's) + `tls` (strict DoT) + `tls_ca`. `views` +
     `[[dns.host]] networks` = split horizon (docs/dns-views.md): `names.rs`

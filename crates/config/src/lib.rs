@@ -740,6 +740,49 @@ pub struct Dns {
     /// server with its own CA).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tls_ca: Option<String>,
+    /// Names to block (docs/dns-blocklists.md): the reply, and the
+    /// config's own entries to block or let through.
+    #[serde(skip_serializing_if = "DnsBlock::is_default")]
+    pub block: DnsBlock,
+}
+
+/// `[dns.block]` (docs/dns-blocklists.md §2).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DnsBlock {
+    #[serde(skip_serializing_if = "BlockReply::is_null")]
+    pub reply: BlockReply,
+    /// Names that always resolve, with their subdomains (beat every
+    /// list).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<String>,
+    /// Names blocked for every network and the WireGuard peers, with their
+    /// subdomains.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub deny: Vec<String>,
+}
+
+impl DnsBlock {
+    pub fn is_default(&self) -> bool {
+        *self == DnsBlock::default()
+    }
+}
+
+/// The answer to a blocked name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BlockReply {
+    /// `0.0.0.0` / `::` for A / AAAA, no data for other types.
+    #[default]
+    Null,
+    /// NXDOMAIN.
+    Nxdomain,
+}
+
+impl BlockReply {
+    pub fn is_null(&self) -> bool {
+        *self == BlockReply::Null
+    }
 }
 
 impl Default for Dns {
@@ -755,6 +798,7 @@ impl Default for Dns {
             upstreams: Vec::new(),
             tls: false,
             tls_ca: None,
+            block: DnsBlock::default(),
         }
     }
 }

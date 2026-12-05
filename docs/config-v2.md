@@ -105,6 +105,10 @@ rebind_protection = true
 prefetch = true             # default; false needs version 2
 stale_secs = 86400          # serve-stale window (RFC 8767), 0 = off, max a week
 views = "firewall"          # "all" (default): who resolves which local names
+[dns.block]                 # names to block (docs/dns-blocklists.md)
+reply = "null"              # null (default: 0.0.0.0 / ::, no data) | nxdomain
+deny = ["ads.example.com"]  # blocked for every network, subdomains too
+allow = ["ok.example.com"]  # always resolves, subdomains too (beats deny and lists)
 [[dns.host]]                # local records beside DHCP names
 name = "nas"
 ip = "10.10.0.10"
@@ -440,6 +444,16 @@ decides. `views = "firewall"` lets a network resolve only the names of
 addresses its zone can reach (same zone, `forward_to`, accept rules); the
 default `all` lets every network resolve every local name. Design, rules
 and lab check (`LAB_DNS_VIEWS=1`): docs/dns-views.md.
+
+### `[dns.block]`
+Names to block (docs/dns-blocklists.md, M21). `deny` blocks each name with its subdomains for
+every network and the WireGuard peers; `allow` lets a name and its subdomains through whatever
+blocks them. Names need two labels or more (letters, digits, `-`, `_`), each at most 1024. A
+blocked name gets `0.0.0.0` / `::` for A / AAAA and no data for other types (`reply = "null"`),
+or NXDOMAIN (`reply = "nxdomain"`), with TTL 10 s and EDE 15 (Blocked); the router's own lookups
+(SNTP, DoT names) are never blocked; local names come first. `/api/status` `dns.block`: entries,
+bytes, blocked and allowed queries, per network. Lab check `LAB_BLOCK=1` (control
+`LAB_BLOCK=0`). Blocklists from URLs follow (M21 step 3).
 
 ### `[dns] domain`
 The default local domain (version 1's `lan.domain`, default `home.arpa`, the

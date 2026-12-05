@@ -41,7 +41,7 @@ Keep them current when you change what they describe; keep this file to the map 
 - `fuzz/`: cargo-fuzz targets (own workspace, nightly; fuzz/README.md): `fwd`, `pppoe`, `dns`,
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
   `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `dns_tcp`, `auth`,
-  `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`, `ata`, `nvme`;
+  `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`, `ata`, `nvme`, `blocklist`;
   shared builders in `fuzz/src/lib.rs`.
 - `efi/`: `leatos-efi`, the UEFI loader for x86_64 and aarch64 (docs/uefi-and-pie.md §3): reads
   `\boot\leatos` + `\boot\cmdline`, places the kernel (`boot_image::efi`), exits boot services,

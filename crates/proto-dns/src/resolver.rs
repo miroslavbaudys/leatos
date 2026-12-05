@@ -1,5 +1,5 @@
-//! The DNS forwarder: local zone → special-use names → cache → upstream,
-//! sans-IO.
+//! The DNS forwarder: local zone → special-use names → blocked names →
+//! cache → upstream, sans-IO.
 //!
 //! - **Queries** from LAN clients: [`Resolver::handle_query`] (datagrams),
 //!   [`Resolver::handle_query_tcp`] (one message from a TCP connection).
@@ -40,6 +40,15 @@
 //! `localhost`, `onion`, `invalid`, `test`, `local`, private reverse names
 //! and the like are answered here and never forwarded.
 //!
+//! Blocked names ([`crate::block`], [`Resolver::set_block`],
+//! docs/dns-blocklists.md §4): after the local zone and special-use names,
+//! so a list never breaks the LAN; never for [`View::ROUTER`] (the router's
+//! own lookups). Answered `0.0.0.0` / `::` for A / AAAA and no data for
+//! other types (HTTPS / SVCB included), or NXDOMAIN with
+//! [`Config::block_nxdomain`], TTL [`block::TTL`], EDE Blocked (15); never
+//! cached or forwarded. (Firefox's DoH canary `use-application-dns.net`
+//! is NXDOMAIN for everyone already: [`crate::special`].)
+//!
 //! Negative local answers (NXDOMAIN, no data; local zone and special-use
 //! names) carry a SOA for their zone (RFC 2308 §3), so clients may cache
 //! them for [`LOCAL_TTL`].
@@ -55,7 +64,7 @@
 //! (3) / Stale NXDOMAIN Answer (19) on stale answers, No Reachable
 //! Authority (22) on our SERVFAIL when no upstream answered or there is
 //! none, Cached Error (13) from the failure cache, Blocked (15) on
-//! rebind-protection refusals. Errors from the
+//! rebind-protection refusals and blocked names. Errors from the
 //! upstream go to the client as they came (with its own EDE, if any).
 //!
 //! Sizes: an answer to a UDP client is cut to what it takes (512 bytes
@@ -75,6 +84,7 @@
 //! spoofing resistance relies on the 16-bit ID only. Per-query source ports
 //! are planned.
 
+use crate::block::{self, BlockSet, Verdict};
 use crate::cache::{Cache, Key};
 use crate::special;
 use crate::wire::{self, Rdata};
@@ -149,6 +159,8 @@ pub struct Config {
     /// How long the TCP retry may take (connect + answer) before the
     /// truncated answer is given instead.
     pub tcp_timeout_ms: u64,
+    /// Blocked names get NXDOMAIN instead of `0.0.0.0` / `::` / no data.
+    pub block_nxdomain: bool,
 }
 
 impl Default for Config {
@@ -165,6 +177,7 @@ impl Default for Config {
             fail_cache: true,
             tcp_retry: true,
             tcp_timeout_ms: 3000,
+            block_nxdomain: false,
         }
     }
 }
@@ -205,6 +218,11 @@ pub struct Stats {
     pub tcp_fallbacks: u64,
     /// Upstream answers whose EDNS Padding was removed (DNS over TLS).
     pub unpadded: u64,
+    /// Queries for blocked names ([`Resolver::set_block`]; per source in
+    /// [`Resolver::block_hits`], per view in [`Resolver::blocked_views`]).
+    pub blocked: u64,
+    /// … an allow entry let through.
+    pub block_allowed: u64,
 }
 
 /// An Extended DNS Error (RFC 8914): INFO-CODE and EXTRA-TEXT.
@@ -214,6 +232,7 @@ const EDE_NO_UPSTREAM_ANSWERED: Ede = (wire::EDE_NO_REACHABLE_AUTHORITY, "no ups
 const EDE_NO_UPSTREAM: Ede = (wire::EDE_NO_REACHABLE_AUTHORITY, "no upstream server");
 const EDE_CACHED_FAILURE: Ede = (wire::EDE_CACHED_ERROR, "resolution failed moments ago");
 const EDE_REBIND: Ede = (wire::EDE_BLOCKED, "rebind protection: a private address for a public name");
+const EDE_BLOCKLIST: Ede = (wire::EDE_BLOCKED, "blocked by the router's DNS filter");
 
 /// The EDE of a stale answer `data`.
 fn stale_ede(data: &[u8]) -> Ede {
@@ -290,6 +309,13 @@ pub struct Resolver {
     forwarded_reverse: Vec<(Ipv4Addr, u8)>,
     /// The failure cache (RFC 9520).
     failures: BTreeMap<Key, Failure>,
+    /// Names to block ([`Resolver::set_block`]).
+    block: Option<BlockSet>,
+    /// Blocked queries per source of the [`BlockSet`].
+    pub block_hits: Vec<u64>,
+    /// Blocked queries per view bit (network index; the WireGuard
+    /// tunnel's bit).
+    pub blocked_views: [u64; 32],
 }
 
 /// The owner of the SOA in a negative local answer for `name`: its local
@@ -345,7 +371,21 @@ impl Resolver {
             host_hits: Vec::new(),
             forwarded_reverse: Vec::new(),
             failures: BTreeMap::new(),
+            block: None,
+            block_hits: Vec::new(),
+            blocked_views: [0; 32],
         }
+    }
+
+    /// Names to block from now on (`None`: nothing). Hits per source stay
+    /// with their index (source 0 = the config's own entries).
+    pub fn set_block(&mut self, set: Option<BlockSet>) {
+        self.block_hits.resize(set.as_ref().map_or(0, |s| s.source_stats().len()), 0);
+        self.block = set;
+    }
+
+    pub fn block(&self) -> Option<&BlockSet> {
+        self.block.as_ref()
     }
 
     /// New settings without a restart: the cache keeps what fits the new
@@ -395,6 +435,50 @@ impl Resolver {
                 return id;
             }
         }
+    }
+
+    /// The answer to `q` if it is blocked for `view`.
+    #[allow(clippy::too_many_arguments)]
+    fn blocked(
+        &mut self,
+        to: SocketAddr,
+        tcp: bool,
+        view: View,
+        query: &[u8],
+        q_end: usize,
+        q: &wire::Question,
+        limit: usize,
+    ) -> Option<Action> {
+        match self.block.as_ref()?.check(&q.name, view) {
+            Verdict::Pass => return None,
+            Verdict::Allowed => {
+                self.stats.block_allowed += 1;
+                return None;
+            }
+            Verdict::Blocked(m) => {
+                self.stats.blocked += 1;
+                if let Some(h) = self.block_hits.get_mut(m.source) {
+                    *h += 1;
+                }
+                if view.0.count_ones() == 1 {
+                    self.blocked_views[view.0.trailing_zeros() as usize] += 1;
+                }
+            }
+        }
+        let nxdomain = self.cfg.block_nxdomain;
+        let answers: Vec<(Rdata, u32)> = match q.qtype {
+            _ if nxdomain => Vec::new(),
+            wire::TYPE_A => alloc::vec![(Rdata::A(Ipv4Addr::UNSPECIFIED), block::TTL)],
+            wire::TYPE_AAAA => alloc::vec![(Rdata::Aaaa(Ipv6Addr::UNSPECIFIED), block::TTL)],
+            _ => Vec::new(),
+        };
+        let rcode = if nxdomain { wire::RCODE_NXDOMAIN } else { wire::RCODE_NOERROR };
+        let mut data = wire::build_response(query, q_end, rcode, &answers, false);
+        if answers.is_empty() {
+            wire::add_soa(&mut data, soa_owner(&self.zone, &q.name, nxdomain), block::TTL);
+        }
+        let data = for_client(data, wire::has_edns(query), wire::dnssec_ok(query), Some(EDE_BLOCKLIST), limit);
+        Some(Action::Reply { to, data, tcp })
     }
 
     fn reply_error(&mut self, to: SocketAddr, tcp: bool, query: &[u8], rcode: u8) -> Vec<Action> {
@@ -505,6 +589,12 @@ impl Resolver {
             Lookup::NotLocal => None,
         };
         let limit = if tcp { MAX_TCP_REPLY } else { wire::udp_limit(query, MAX_UDP_REPLY) };
+        if local.is_none()
+            && view != View::ROUTER
+            && let Some(reply) = self.blocked(client, tcp, view, query, q_end, &q, limit)
+        {
+            return alloc::vec![reply];
+        }
         if let Some((rcode, answers)) = local {
             self.stats.local_answers += 1;
             let mut data = wire::build_response(query, q_end, rcode, &answers, true);
@@ -2036,5 +2126,77 @@ mod tests {
         let a = r.handle_query_in(20, client(2), guest, &q);
         let (_, d) = reply(&a);
         assert_eq!(wire::answer_ipv4s(d, &wire::records(d).unwrap()), vec![Ipv4Addr::new(93, 184, 216, 34)]);
+    }
+
+    /// A resolver blocking `ads.example.com` (with subdomains) for network
+    /// 0, allowing `ok.ads.example.com`; network 1 has no blocking.
+    fn blocking() -> Resolver {
+        use crate::block::{HashKey, ListBuilder};
+        let key = HashKey::new([3; 16]);
+        let mut b = ListBuilder::new(key, 100);
+        b.add("ads.example.com", true, false).unwrap();
+        b.add("ok.ads.example.com", true, true).unwrap();
+        b.add("nas.lan", false, false).unwrap();
+        let mut r = resolver();
+        r.set_block(Some(BlockSet::new(key, vec![(View::network(0), b.finish().unwrap())])));
+        r
+    }
+
+    #[test]
+    fn blocked_names_get_null_answers_and_are_never_forwarded() {
+        use crate::wire::{EDE_BLOCKED, TYPE_AAAA, ede_codes};
+        let mut r = blocking();
+        let lan = View::network(0);
+        let a = r.handle_query_in(0, client(1), lan, &build_query(1, "x.ads.example.com", TYPE_A));
+        let (_, d) = reply(&a);
+        let recs = wire::records(d).unwrap();
+        assert_eq!((rcode(d), wire::answer_ipv4s(d, &recs)), (RCODE_NOERROR, vec![Ipv4Addr::UNSPECIFIED]));
+        assert_eq!(recs[0].ttl, block::TTL);
+        let a = r.handle_query_in(0, client(1), lan, &build_query(2, "ads.example.com", TYPE_AAAA));
+        let (_, d) = reply(&a);
+        assert_eq!(wire::answer_ipv6s(d, &wire::records(d).unwrap()), vec![Ipv6Addr::UNSPECIFIED]);
+        // HTTPS (65): no data, with a SOA; an EDNS client hears why.
+        let mut q = with_edns("ads.example.com");
+        let n = q.len();
+        q[n - 14] = 65; // QTYPE's low byte, before QCLASS and the OPT record
+        let a = r.handle_query_in(0, client(1), lan, &q);
+        let (_, d) = reply(&a);
+        let h = wire::Header::parse(d).unwrap();
+        assert_eq!((h.rcode(), h.ancount, h.nscount), (RCODE_NOERROR, 0, 1));
+        assert_eq!(ede_codes(d), vec![EDE_BLOCKED]);
+        assert_eq!((r.stats.blocked, r.stats.forwarded, r.block_hits.clone()), (3, 0, vec![3]));
+        assert_eq!(r.blocked_views[0], 3);
+        // Not cached: nothing to count either.
+        assert_eq!(r.cache_len(), 0);
+    }
+
+    #[test]
+    fn blocking_spares_other_views_the_router_allowed_and_local_names() {
+        let mut r = blocking();
+        let q = build_query(1, "x.ads.example.com", TYPE_A);
+        upstream(&r.handle_query_in(0, client(1), View::network(1), &q));
+        upstream(&r.handle_query_in(0, client(2), View::ROUTER, &build_query(2, "ads.example.com", TYPE_A)));
+        upstream(&r.handle_query_in(0, client(3), View::network(0), &build_query(3, "a.ok.ads.example.com", TYPE_A)));
+        // A local name wins over an entry (the zone comes first).
+        let a = r.handle_query_in(0, client(4), View::network(0), &build_query(4, "nas.lan", TYPE_A));
+        let (_, d) = reply(&a);
+        assert_eq!(wire::answer_ipv4s(d, &wire::records(d).unwrap()), vec![Ipv4Addr::new(192, 168, 1, 10)]);
+        assert_eq!((r.stats.blocked, r.stats.block_allowed), (0, 1));
+    }
+
+    #[test]
+    fn nxdomain_mode_and_blocking_off() {
+        let mut r = blocking();
+        r.reconfigure(Config { block_nxdomain: true, ..Config::default() });
+        let lan = View::network(0);
+        let a = r.handle_query_in(0, client(1), lan, &build_query(1, "ads.example.com", TYPE_A));
+        let (_, d) = reply(&a);
+        let h = wire::Header::parse(d).unwrap();
+        assert_eq!((h.rcode(), h.ancount, h.nscount), (RCODE_NXDOMAIN, 0, 1));
+        assert_eq!(r.stats.blocked, 1);
+        // Blocking off: nothing is blocked.
+        r.set_block(None);
+        upstream(&r.handle_query_in(0, client(4), lan, &build_query(4, "ads.example.com", TYPE_A)));
+        assert!(r.block_hits.is_empty());
     }
 }

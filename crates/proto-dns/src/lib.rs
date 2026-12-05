@@ -2,10 +2,12 @@
 //! leases, rebind protection.
 //!
 //! - [`wire`]: message parsing/building (bounds-checked, fuzz-tested)
+//! - [`block`]: blocklists and the config's allow / deny, as keyed hashes
 //! - [`zone`]: local authoritative names + reverse records
 //! - [`special`]: special-use names answered locally (RFC 6761, 6303, 7686)
 //! - [`cache`]: bounded TTL cache with in-place TTL aging
-//! - [`resolver`]: zone → cache → upstream, with retries and merging
+//! - [`resolver`]: zone → special-use → block → cache → upstream, with retries
+//!   and merging
 //! - [`tcp`]: DNS over TCP framing for one client connection (bounded)
 //!
 //! Design rules (see `docs/architecture.md`): `#![no_std]` + `alloc`,
@@ -17,8 +19,10 @@
 
 extern crate alloc;
 
+pub mod block;
 pub mod cache;
 pub mod resolver;
+mod siphash;
 pub mod special;
 pub mod tcp;
 pub mod wire;

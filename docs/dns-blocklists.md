@@ -1,6 +1,7 @@
 # DNS blocklists (plan)
 
-Status (2026-12-05): planned, nothing built. Roadmap M21.
+Status (2026-12-05): step 1 done in QEMU (`[dns.block]` allow / deny, matcher, resolver step,
+`LAB_BLOCK`); `[[dns.blocklist]]` URLs come with the fetcher in step 3. Roadmap M21.
 
 The DNS forwarder (`crates/proto-dns`, M3) answers every name it is asked for. Pi-hole and
 AdGuard Home owners expect the router to drop ads, trackers and malware domains for the whole
@@ -44,7 +45,8 @@ networks = ["guest"]      # empty = every network and the WireGuard peers
 Validation (`crates/config/src/validate.rs`):
 
 - `url`: `https://` only, at most 512 bytes, a host name or IP literal, optional port and path;
-  no user info (`user@`). At most **16** lists (a `u16` list mask per entry, §3).
+  no user info (`user@`). At most **15** lists (a `u16` source mask per entry,
+  §3; source 0 = `[dns.block]`).
 - `networks`: names of existing networks, or `wireguard` (as `[[dns.host]] networks`).
 - `allow`, `deny`: domains (`validate::is_domain`), at least two labels; at most 1024 each.
 - `[dns.block]` without any list is fine: `deny` alone is a blocklist.
@@ -115,8 +117,8 @@ returns `Done` or `More`).
 - Reply as §1: `null` gives A / AAAA with the unspecified address, every other type (HTTPS /
   SVCB 65 included, so browsers get no address hints) NODATA with an SOA; `nxdomain` gives
   NXDOMAIN with an SOA. TTL 10 s for both, SOA minimum 10 s.
-- `use-application-dns.net` gets NXDOMAIN whenever blocking is on (any list or `deny`) for that
-  view: Firefox then keeps the system resolver instead of DNS over HTTPS.
+- Firefox's DoH canary `use-application-dns.net` needs nothing here: the special-use names
+  (`crates/proto-dns` `special`) answer it NXDOMAIN for every network already.
 - Counters: blocked per list and per view, `block.allowed` (an allow entry won). The resolver's
   `Stats` gets them, mgmt and CLI show them.
 
@@ -166,7 +168,7 @@ the build date hold the time on a reboot, so lists usually load within seconds o
 
 Host: `cargo test` for the parser (every format of §3.1, chunk boundaries, limits), the set
 (exact versus subdomains, allow before block, masks per view), the resolver step (reply per
-type, `View::ROUTER` exempt, canary name), the HTTP client (chunked, redirects, 304, limits).
+type, `View::ROUTER` exempt), the HTTP client (chunked, redirects, 304, limits).
 Fuzz: `blocklist`, `http_client`; `dns` gains a set.
 
 Lab, `LAB_BLOCK=1` (new; line in the header of `scripts/lab-test.sh`): the ISP VM serves
@@ -178,8 +180,7 @@ busybox httpd, the lab CA in `dns.tls_ca`, as `LAB_DOT`). The client checks:
 3. an `allow` name resolves; a `deny` name is blocked without any list;
 4. a network without the list (second LAN) resolves the name;
 5. the router's own NTP name resolves although a list contains it (`View::ROUTER`);
-6. `use-application-dns.net` gives NXDOMAIN;
-7. after the list on the server changes and `dns block update`, the new name is blocked and the
+6. after the list on the server changes and `dns block update`, the new name is blocked and the
    removed one resolves; a second update gets 304.
 
 Negative controls:
@@ -209,9 +210,9 @@ boot and fail-open covers the gap.
 
 | Step | What | Done when |
 |---|---|---|
-| 1 | Config (`[dns.block]`, `[[dns.blocklist]]`, validation); `block.rs` parser + set; resolver step with `allow` / `deny` only | host tests, fuzz `blocklist`; `deny` blocks in the lab |
+| 1 ✅ | Config `[dns.block]` + validation; `block.rs` parser + set; resolver step with `allow` / `deny` only; `/api/status` `dns.block` | host tests, fuzz `blocklist`; `LAB_BLOCK=1` (control `=0`) |
 | 2 | `TlsStream` split out of proto-dot; HTTP client in proto-http | `LAB_DOT` green; host tests, fuzz `http_client` |
-| 3 | `net/blocklist.rs`: resolve, TCP, TLS, HTTP, parse, build in steps, swap, retries | `LAB_BLOCK=1` and its controls (§7) |
+| 3 | `[[dns.blocklist]]` + `refresh_hours` in the config; `net/blocklist.rs`: resolve, TCP, TLS, HTTP, parse, build in steps, swap, retries | `LAB_BLOCK=1` and its controls (§7) |
 | 4 | Status: mgmt page + API, CLI, boot log | cli-test sees `dns block test` |
 | 5 | apu4: OISD big on the home config for a week; DNS latency and heap before and after | no breakage reports, no heap growth across refreshes |
 

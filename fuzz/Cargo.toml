@@ -228,3 +228,10 @@ path = "fuzz_targets/nvme.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "blocklist"
+path = "fuzz_targets/blocklist.rs"
+test = false
+doc = false
+bench = false

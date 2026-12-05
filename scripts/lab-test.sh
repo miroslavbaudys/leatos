@@ -310,6 +310,19 @@
 #                        LAB_DNS_VIEWS=0 (views "all": the hiding checks
 #                        fail), LAB_DNS_HOSTS=0 (no [[dns.host]]: split,
 #                        its hits and override fail), LAB_GUEST_RULES=0 (nas.home.arpa hidden).
+#   LAB_BLOCK=1          (implies LAB_GUEST=1) DNS blocking
+#                        (docs/dns-blocklists.md, M21 step 1): [dns.block]
+#                        deny ads.lab.example (and below) and
+#                        ntp.isp.example, allow ok.ads.lab.example.
+#                        Checks: from the LAN ads.lab.example -> 0.0.0.0,
+#                        x.ads.lab.example AAAA -> ::, from the guest
+#                        x.y.ads.lab.example -> 0.0.0.0, ntp.isp.example ->
+#                        0.0.0.0 while the router's own SNTP still syncs
+#                        from it (the ntp check: router lookups are exempt),
+#                        ok.ads.lab.example forwarded (allowed), the
+#                        router's dns.block.blocked counter rises. Negative
+#                        control: LAB_BLOCK=0 (no [dns.block]: the blocked
+#                        checks fail).
 #   LAB_DOT=1            DNS over TLS, strict (docs/dns-over-tls.md): the
 #                        router boots from a store with dns.tls, upstream
 #                        203.0.113.1#dns.isp.example and a CA made for this
@@ -664,6 +677,7 @@ MDNS_RULES="${LAB_MDNS_RULES:-1}"
 [[ -n "$MDNS" ]] && GUEST=1
 WAN_OPEN="${LAB_WAN_OPEN:-}"
 DNS_VIEWS="${LAB_DNS_VIEWS:-}"
+BLOCK="${LAB_BLOCK:-}"
 ROUTES="${LAB_ROUTES:-}"
 [[ -n "$ROUTES" ]] && GUEST=1
 PORTS="${LAB_PORTS:-}"
@@ -688,6 +702,7 @@ fi
 [[ -n "$PORTS" ]] && GUEST=1
 DNS_HOSTS="${LAB_DNS_HOSTS:-1}"
 [[ -n "$DNS_VIEWS" ]] && GUEST=1
+[[ -n "$BLOCK" ]] && GUEST=1
 [[ -n "$WAN_OPEN" ]] && GUEST=1
 [[ -n "$IPV6_OPEN" ]] && GUEST=1
 [[ -n "$ND_FLOOD" ]] && GUEST=1
@@ -791,9 +806,10 @@ wg_toml() {
   return 0
 }
 # The router's [dns] section: DNS over TLS (LAB_DOT=1), views and local
-# records (LAB_DNS_VIEWS); nothing without either.
+# records (LAB_DNS_VIEWS), blocked names (LAB_BLOCK=1); nothing without
+# any.
 dns_toml() {
-  [[ -n "$DOT$DNS_VIEWS" ]] || return 0
+  [[ -n "$DOT$DNS_VIEWS$BLOCK" ]] || return 0
   printf '\n[dns]\n'
   if [[ -n "$DOT" ]]; then
     # With LAB_IPV6: the ISP's IPv6 address only (step 5b: DoT over IPv6;
@@ -810,6 +826,9 @@ dns_toml() {
     printf '\n[[dns.host]]\nname = "split"\nip = "192.168.1.50"\nnetworks = ["lan"]\n'
     printf '\n[[dns.host]]\nname = "split"\nip = "10.20.0.50"\nnetworks = ["guest"]\n'
     printf '\n[[dns.host]]\nname = "files.isp.example"\nip = "192.168.1.100"\nnetworks = ["lan"]\n'
+  fi
+  if [[ "$BLOCK" == 1 ]]; then
+    printf '\n[dns.block]\ndeny = ["ads.lab.example", "ntp.isp.example"]\nallow = ["ok.ads.lab.example"]\n'
   fi
   return 0
 }
@@ -1004,7 +1023,7 @@ CFG
     CLIENT_INITRD="$WORK/client-initrd.img"
   fi
   ROUTER_STORE="$WORK/store.img"
-  echo "== router config${GUEST_LIVE:+ (added live by the client)}: networks lan + guest (VLAN 20, zone $GUEST_ZONE)$([[ "$GUEST_RULES" == 1 ]] && echo ", 2 rules")$([[ "$FORWARD" == 1 ]] && echo ", port forward")$([[ "$REDIRECT" == 1 ]] && echo ", NTP redirect")$([[ "$REDIRECT" == router ]] && echo ", NTP redirect to the router")$([[ "$GUEST_DOMAIN" == 1 ]] && echo ", domain guest.home.arpa")$([[ -n "$MDNS" ]] && echo ", mdns reflect (enabled: $MDNS_RULES)")$([[ -n "$ROUTES" ]] && echo ", route lab-behind (enabled: $([[ "$ROUTES" == 1 ]] && echo yes || echo no))")$([[ -n "$DNS_VIEWS" ]] && echo ", dns views $([[ "$DNS_VIEWS" == 1 ]] && echo firewall || echo all), dns hosts $DNS_HOSTS")"
+  echo "== router config${GUEST_LIVE:+ (added live by the client)}: networks lan + guest (VLAN 20, zone $GUEST_ZONE)$([[ "$GUEST_RULES" == 1 ]] && echo ", 2 rules")$([[ "$FORWARD" == 1 ]] && echo ", port forward")$([[ "$REDIRECT" == 1 ]] && echo ", NTP redirect")$([[ "$REDIRECT" == router ]] && echo ", NTP redirect to the router")$([[ "$GUEST_DOMAIN" == 1 ]] && echo ", domain guest.home.arpa")$([[ -n "$MDNS" ]] && echo ", mdns reflect (enabled: $MDNS_RULES)")$([[ -n "$ROUTES" ]] && echo ", route lab-behind (enabled: $([[ "$ROUTES" == 1 ]] && echo yes || echo no))")$([[ -n "$DNS_VIEWS" ]] && echo ", dns views $([[ "$DNS_VIEWS" == 1 ]] && echo firewall || echo all), dns hosts $DNS_HOSTS")$([[ -n "$BLOCK" ]] && echo ", dns block $([[ "$BLOCK" == 1 ]] && echo on || echo off)")"
 fi
 
 if [[ -n "$DOT$WG" && -z "$GUEST" ]]; then
@@ -1078,7 +1097,7 @@ echo "== start client"
 VM_DISK="${GUEST:+$ALPINE_DIR/modloop-virt}" \
   VM_NIC2="${PORTS:+52:54:00:00:00:11 $((LAN1_PORT + 1)) $LAN1_PORT}" \
   VM_NIC3="${PORTS:+52:54:00:00:00:12 $((LAN2_PORT + 1)) $LAN2_PORT}" \
-  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${LAB_UPLOAD_WG:+ lab_upload_wg=$LAB_UPLOAD_WG}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1}${CT_TIMEOUT:+ lab_ct_timeout=$CT_TIMEOUT} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${WG:+ lab_wg=1}$([[ -n "$WG" && -n "$PCAP_DIR" ]] && echo ' lab_wg_replay=1')${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
+  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${LAB_UPLOAD_WG:+ lab_upload_wg=$LAB_UPLOAD_WG}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1}${CT_TIMEOUT:+ lab_ct_timeout=$CT_TIMEOUT} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${WG:+ lab_wg=1}$([[ -n "$WG" && -n "$PCAP_DIR" ]] && echo ' lab_wg_replay=1')${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${BLOCK:+ lab_block=$BLOCK}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
 # The other-protocol check: the client says when (its counter read first).
 ( wait_for "$WORK/client.log" "LAB other-proto: inject" "$TIMEOUT" \
   && python3 -I scripts/lab/inject.py "$INJECT_PORT" "$OTHER_PROTO" 4 ) &

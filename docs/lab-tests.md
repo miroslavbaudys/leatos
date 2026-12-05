@@ -309,6 +309,12 @@ Modes that imply `LAB_GUEST=1`:
   LAN. From the guest, labclient.home.arpa and its PTR are NXDOMAIN (`hidden` counter);
   nas.home.arpa still resolves (rule guest-ping-nas). Negative controls `LAB_DNS_VIEWS=0`,
   `LAB_DNS_HOSTS=0`, `LAB_GUEST_RULES=0`.
+- `LAB_BLOCK=1` (docs/dns-blocklists.md, M21 step 1): `[dns.block]` denies ads.lab.example (and
+  below) and ntp.isp.example, allows ok.ads.lab.example. From the LAN ads.lab.example →
+  `0.0.0.0` and x.ads.lab.example AAAA → `::`, from the guest x.y.ads.lab.example → `0.0.0.0`;
+  ntp.isp.example → `0.0.0.0` for clients while the router's own SNTP still syncs from it (the
+  ntp check: router lookups are exempt); ok.ads.lab.example is forwarded (the ISP's NXDOMAIN);
+  `/api/status` `dns.block.blocked` rises. Negative control `LAB_BLOCK=0` (no `[dns.block]`).
 - `LAB_MDNS=1` (docs/mdns.md): rule guest-printers reflects `_ipp._tcp` guest → lan. The client
   announces on VLAN 20 (crafted, `nc -u`), checked by the router's counters and on the LAN capture
   (copy from 192.168.1.1, TTL 255, `_ipp` only; IGMP joins on both networks, with `LAB_IPV6=1`

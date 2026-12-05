@@ -28,6 +28,8 @@ pub const MAX_REDIRECTS: usize = 32;
 /// DHCP option 121 must fit one option: 16 × 9 bytes + the default).
 pub const MAX_ROUTES: usize = 16;
 pub const MAX_DNS_HOSTS: usize = 256;
+/// `dns.block.allow` / `deny` entries at most, each.
+pub const MAX_DNS_BLOCK_NAMES: usize = 1024;
 /// `dns.upstreams` entries.
 pub const MAX_DNS_UPSTREAMS: usize = 4;
 /// `dns.tls_ca`: size and certificates.
@@ -1051,6 +1053,42 @@ fn dns(c: &Config, x: &mut Issues) {
     }
     upstreams(d, x);
     dns_hosts(c, x);
+    dns_block(d, x);
+}
+
+/// `[dns.block]` (docs/dns-blocklists.md §2): names of two labels or more,
+/// each once, none both allowed and denied.
+fn dns_block(d: &crate::Dns, x: &mut Issues) {
+    let b = &d.block;
+    for (what, names) in [("allow", &b.allow), ("deny", &b.deny)] {
+        if names.len() > MAX_DNS_BLOCK_NAMES {
+            x.add(format!("dns.block.{what}"), format!("at most {MAX_DNS_BLOCK_NAMES} names"));
+        }
+        let mut seen = BTreeSet::new();
+        for (i, n) in names.iter().enumerate() {
+            let path = format!("dns.block.{what}[{i}]");
+            let lower = n.trim_end_matches('.').to_ascii_lowercase();
+            if !is_block_name(&lower) {
+                x.add(path, "must be a DNS name of two labels or more (example.com)");
+            } else if !seen.insert(lower.clone()) {
+                x.add(path, format!("\"{n}\" is listed twice"));
+            } else if what == "deny" && b.allow.iter().any(|a| a.trim_end_matches('.').eq_ignore_ascii_case(&lower)) {
+                x.add(path, format!("\"{n}\" is also in dns.block.allow"));
+            }
+        }
+    }
+}
+
+/// A name `proto_dns::block` takes: labels of letters, digits, `-`, `_`,
+/// at least two, the last not all digits (no address).
+fn is_block_name(s: &str) -> bool {
+    let labels: Vec<&str> = s.split('.').collect();
+    s.len() <= 253
+        && labels.len() >= 2
+        && labels.iter().all(|l| {
+            (1..=63).contains(&l.len()) && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        })
+        && !labels[labels.len() - 1].bytes().all(|c| c.is_ascii_digit())
 }
 
 /// `[[dns.host]]` (docs/dns-views.md §5): names, networks, overlaps.

@@ -4,13 +4,15 @@
 //! last upstream query (so they match its pending state: cache, prefetch,
 //! serve-stale, rebind protection, truncation), damaged copies of them, or
 //! raw bytes, over UDP or a stream (the TCP retry of a truncated answer,
-//! or its failure). Also every `wire` helper and `special::lookup` on raw input. Checks: replies go to
-//! the client that asked; a reply to a UDP query fits 65535 bytes.
+//! or its failure), with names blocked for one view. Also every `wire`
+//! helper and `special::lookup` on raw input. Checks: replies go to the
+//! client that asked; a reply to a UDP query fits 65535 bytes.
 #![no_main]
 
 use arbitrary::Arbitrary;
 use core::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
 use libfuzzer_sys::fuzz_target;
+use proto_dns::block::{BlockSet, HashKey, ListBuilder};
 use proto_dns::resolver::{Action, Config, Resolver};
 use proto_dns::special;
 use proto_dns::wire::{self, Rdata};
@@ -125,11 +127,23 @@ fuzz_target!(|ops: Vec<Op>| {
     let peer6 = core::net::Ipv6Addr::new(0xfd00, 0x99, 0, 0, 0, 0, 0, 7);
     z.add_subnet6(peer6);
     z.add_host6_in("lan", "peer6", peer6, View(0b01));
-    let cfg = Config { cache_entries: 32, max_pending: 8, max_stale_secs: 600, ..Config::default() };
-    let mut r = Resolver::new(cfg, z, 0x5eed);
+    let r_cfg = Config { cache_entries: 32, max_pending: 8, max_stale_secs: 600, ..Config::default() };
+    let mut r = Resolver::new(r_cfg.clone(), z, 0x5eed);
     r.set_upstreams(&UP);
     // The WAN's subnet: its private reverse names are forwarded.
     r.set_forwarded_reverse(&[(Ipv4Addr::new(192, 168, 0, 2), 24)]);
+    // Blocked names for view 0b10 (docs/dns-blocklists.md): one exact, one
+    // with subdomains, an allowed name under it, and a local name (the
+    // zone wins); the reply mode from the first op's parity.
+    let key = HashKey::new([9; 16]);
+    let mut b = ListBuilder::new(key, 16);
+    for (n, sub, allow) in [("www.example.com", false, false), ("d.e.f.g.h.example", true, false), ("f.g.h.example", true, true), ("nas.lan", false, false)] {
+        b.add(n, sub, allow).unwrap();
+    }
+    r.set_block(Some(BlockSet::new(key, vec![(View(0b10), b.finish().unwrap())])));
+    if ops.len() % 2 == 1 {
+        r.reconfigure(Config { block_nxdomain: true, ..r_cfg.clone() });
+    }
     let mut now = 1_000u64;
     let mut last_up: Option<(core::net::IpAddr, Vec<u8>)> = None;
     let mut asked: Vec<SocketAddr> = Vec::new();

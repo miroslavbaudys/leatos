@@ -1241,6 +1241,11 @@ pub struct Dns {
     /// `dns_fail_cache=0` asks again every time (the lab's negative
     /// control).
     pub fail_cache: bool,
+    /// `dns.block`: blocked names get NXDOMAIN, not `0.0.0.0` / `::`.
+    pub block_nxdomain: bool,
+    /// `dns.block.allow` / `deny`.
+    pub block_allow: Vec<String>,
+    pub block_deny: Vec<String>,
 }
 
 pub fn dns() -> Dns {
@@ -1256,6 +1261,9 @@ pub fn dns() -> Dns {
         tls_ca: d.tls_ca.clone(),
         special_use: arg_u64(bootargs(), "dns_special") != Some(0),
         fail_cache: arg_u64(bootargs(), "dns_fail_cache") != Some(0),
+        block_nxdomain: d.block.reply == schema::BlockReply::Nxdomain,
+        block_allow: d.block.allow.clone(),
+        block_deny: d.block.deny.clone(),
     }
 }
 

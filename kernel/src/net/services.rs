@@ -41,6 +41,7 @@ use proto_dhcp::v4::packet::{CLIENT_PORT, SERVER_PORT};
 use proto_dhcp::v4::persist;
 use proto_dhcp::v4::server::{self as dhcp, Event as DhcpEvent};
 use proto_dhcp::v6::ra::{Advertiser, RaConfig};
+use proto_dns::block::{self, BlockSet, HashKey, ListBuilder};
 use proto_dns::resolver::{self, Action, Resolver};
 use proto_dns::zone::{Source, View, Zone};
 
@@ -176,6 +177,8 @@ pub struct LanServices {
     /// One forwarder and cache for all networks; one local zone, answered
     /// per network (docs/dns-views.md).
     dns: Resolver,
+    /// The key of the blocked names' hashes (random per boot).
+    block_key: HashKey,
     /// Who resolves which addresses' names (`dns.views`): new leases.
     names: NameVisibility,
     /// The `[[dns.host]]` entries in the zone (their hits follow them
@@ -436,7 +439,41 @@ fn resolver_config(d: &config::Dns) -> resolver::Config {
         timeout_ms: if d.tls { 3000 } else { 1500 },
         // Over TLS answers are whole already.
         tcp_retry: !d.tls && config::dns_up_tcp(),
+        block_nxdomain: d.block_nxdomain,
         ..Default::default()
+    }
+}
+
+/// Every network and the WireGuard peers: who the config's own
+/// `dns.block` entries apply to (never the router's own lookups).
+const BLOCK_EVERYONE: View = View(!View::ROUTER.0);
+
+/// The names to block (docs/dns-blocklists.md): for now the config's own
+/// `dns.block.deny` and `allow`, each with its subdomains (source 0).
+/// `None` when there are none.
+fn block_set(d: &config::Dns, key: HashKey) -> Option<BlockSet> {
+    if d.block_deny.is_empty() && d.block_allow.is_empty() {
+        return None;
+    }
+    let mut own = ListBuilder::new(key, block::MAX_ENTRIES);
+    for (names, allow) in [(&d.block_deny, false), (&d.block_allow, true)] {
+        for n in names {
+            // Validated names, far below the limit: nothing to report.
+            let _ = own.add(n, true, allow);
+        }
+    }
+    let own = own.finish().ok()?;
+    Some(BlockSet::new(key, vec![(BLOCK_EVERYONE, own)]))
+}
+
+fn block_log(set: Option<&BlockSet>, nxdomain: bool) {
+    if let Some(s) = set {
+        println!(
+            "  dns block       : {} name(s) blocked, {} allowed, reply {}",
+            s.blocked_len(),
+            s.allowed_len(),
+            if nxdomain { "nxdomain" } else { "null" }
+        );
     }
 }
 
@@ -624,7 +661,13 @@ impl LanServices {
         let tunnel = tunnel_dns(hosts.len());
         let tunnel_tcp = tunnel.as_ref().and_then(|t| open_tunnel_dns(t, hosts));
         let zone = build_zone(&cfgs, tunnel.as_ref(), &names, &local_hosts, core::iter::empty());
-        let dns = Resolver::new(resolver_config(&dns_cfg), zone, crate::entropy::u64() as u32);
+        let mut dns = Resolver::new(resolver_config(&dns_cfg), zone, crate::entropy::u64() as u32);
+        let mut key = [0u8; 16];
+        key[..8].copy_from_slice(&crate::entropy::u64().to_le_bytes());
+        key[8..].copy_from_slice(&crate::entropy::u64().to_le_bytes());
+        let block_key = HashKey::new(key);
+        dns.set_block(block_set(&dns_cfg, block_key));
+        block_log(dns.block(), dns_cfg.block_nxdomain);
         let nets = cfgs
             .into_iter()
             .zip(links)
@@ -641,6 +684,7 @@ impl LanServices {
             tunnel,
             tunnel_tcp,
             dns,
+            block_key,
             names,
             local_hosts,
             upstream,
@@ -703,6 +747,12 @@ impl LanServices {
     /// The upstreams the resolver asks.
     pub fn upstreams(&self) -> &[IpAddr] {
         self.dns.upstreams()
+    }
+
+    /// The names blocked (`None`: blocking off), blocked queries per
+    /// source and per view bit.
+    pub fn dns_block(&self) -> (Option<&BlockSet>, &[u64], &[u64; 32]) {
+        (self.dns.block(), &self.dns.block_hits, &self.dns.blocked_views)
     }
 
     /// Queries answered per `[[dns.host]]` entry (config order).
@@ -832,6 +882,8 @@ impl LanServices {
         self.local_hosts = local_hosts;
         self.names = names;
         self.dns.reconfigure(resolver_config(&dns_cfg));
+        self.dns.set_block(block_set(&dns_cfg, self.block_key));
+        block_log(self.dns.block(), dns_cfg.block_nxdomain);
         self.apply_upstreams(hosts);
         if let Some(n) = self.ntp.as_mut() {
             n.reconfigure();
