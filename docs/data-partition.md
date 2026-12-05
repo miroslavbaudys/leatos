@@ -1,9 +1,10 @@
 # Data partition (plan)
 
-Status (2026-12-05): steps 1 and 2 done in QEMU (`config_store::data`: header, blob and ring
+Status (2026-12-05): steps 1 to 3 done in QEMU (`config_store::data`: header, blob and ring
 areas, fuzz `data`, `leatstore data`; the kernel finds p3, records each boot in the `log` ring,
-`storage data status`, `scripts/data-test.sh`). Next: step 3, `storage data create`. Roadmap
-M22. First user: the DNS blocklist set (docs/dns-blocklists.md, M21); then a persistent log.
+`storage data status`, `create`, `format`, `scripts/data-test.sh`). Next: step 4, the installer
+makes p3. Roadmap M22. First user: the DNS blocklist set (docs/dns-blocklists.md, M21); then a
+persistent log.
 
 leatos uses the first 80 MiB of its disk: the boot partition (p1) and the store (p2, 16 MiB,
 docs/config-and-storage.md). The rest is unused: 30 GB on the apu4's mSATA, 8 GB on its SD
@@ -136,6 +137,25 @@ As built (step 2, kernel):
   by `leatstore`, store ID unchanged; controls: both header copies damaged, and another store's
   p3: not used, nothing recorded, p3's bytes unchanged (hash).
 
+As built (step 3):
+
+- `config_store::data::plan_create` (pure, host-tested): the entry after the store's (every
+  later one empty, no protective GPT entry), from the last partition's end (any entry's,
+  1 MiB aligned) to the disk's end less 33 sectors (1 MiB aligned, at most 2 TiB), at least
+  16 MiB; the new MBR sector and the standard layout. `format_zero_lbas`: each blob slot's
+  header sector and each ring block's first sector, zeroed before the header (an earlier
+  format's batches are never read); `reformat_layout`: one generation above a valid old header.
+- The confirmation is a second command, not a prompt: `storage data create` / `format` show
+  what they would write and remember it; `… yes` within 60 s writes exactly that, after
+  planning again on the disk as it is now gives the same (else "the disk changed", nothing
+  written). `yes` without a plan shown is refused.
+- `Store::data_create`: format (areas' first sectors, flush, header copy 0, flush, copy 1,
+  flush, read back), then sector 0, flush, read back, then probed as at boot: in use at once.
+  Writes outside the store's disk or over the store are refused (`Part::At`).
+  `data_format`: the same on the partition the MBR names, whatever its header.
+- The commands run in `svc` (`CliAction::Storage`), so the CLI waits; there is no web form
+  yet.
+
 ### 3.4 Default areas
 
 | Area | Kind | Size | Contents |
@@ -226,7 +246,7 @@ Host: `cargo test` for the header (two copies, generation), blob areas in p3, th
 torn batch, stale lap, full blocks), MBR entry creation (refusals, alignment, 2 TiB cap).
 Fuzz `data`.
 
-QEMU, `data-test.sh` (new; also x86_64, `QEMU_STORE_BUS=sd`, `=ahci`, `=nvme`):
+QEMU, `data-test.sh` (also x86_64, `QEMU_STORE_BUS=ahci`, `=nvme`; not `sd`: needs 2^n images):
 
 1. a disk without p3: `storage data create`, confirmed, makes it; a reboot finds it;
 2. blocklist set saved, reboot with the WAN held down: a listed name is blocked before any
@@ -254,7 +274,7 @@ with a pending ring batch).
 |---|---|---|
 | 1 ✅ | `crates/config-store`: data header, blob areas in p3, ring areas; fuzz `data`; `leatstore data show` | host tests, fuzz |
 | 2 ✅ | Kernel: find p3 on the store's disk, read / write in `svc`, status; `storage data status` | a p3 made by `leatstore` is found and used in QEMU |
-| 3 | `storage data create` / `format` (MBR entry, confirmation) | data-test 1 and its controls |
+| 3 ✅ | `storage data create` / `format` (MBR entry, confirmation) | data-test 1 and its controls |
 | 4 | Installer creates p3 | install-test (also sd, ahci, nvme, UEFI) |
 | 5 | Blocklist set saved and loaded (needs M21 step 3) | data-test 2 |
 | 6 | Log ring: batches, flush on shutdown / reboot / upgrade, mgmt page, `log show` | data-test 3, torn-batch control |

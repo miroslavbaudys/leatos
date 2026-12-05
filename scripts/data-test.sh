@@ -2,7 +2,8 @@
 # The data partition (docs/data-partition.md, M22 step 2): a store image
 # with a data partition made by `leatstore create --data-mib`, booted;
 # the kernel finds it, records each boot in the `log` ring, and shows it
-# with `storage data status`. Three runs:
+# with `storage data status`; `storage data create` / `format` (step 3)
+# make and erase one. Runs:
 #
 #   1. normal: found; boot 1 = batch 1; after `reboot`, batch 2; the host
 #      tool reads 2 batches back; the store ID is unchanged.
@@ -10,10 +11,20 @@
 #      nothing recorded, the partition's bytes unchanged, the store used.
 #   3. control: the data partition of another store (copied in from a
 #      second image): "belongs to store", not used, its bytes unchanged.
+#   4. a disk without one (17 MiB store image grown to 64 MiB): `create yes`
+#      before `create` is refused (MBR unchanged); `create` shows it, `yes`
+#      writes it; used at once (boot batch only after the next boot, which
+#      finds it); `create` again refused (entry in use); `leatstore`
+#      reads p2.
+#   5. control: no free space (store image not grown): refused, MBR
+#      unchanged.
+#   6. `format` on run 2's damaged partition: shown, `yes`: used, the
+#      next boot records batch 1; also on run 3's foreign one.
 #
 #   scripts/data-test.sh
 #   LEATOS_ARCH=x86_64 scripts/data-test.sh
-#   QEMU_STORE_BUS=sd|ahci|nvme scripts/data-test.sh
+#   QEMU_STORE_BUS=ahci|nvme scripts/data-test.sh  (not sd: QEMU's SD card
+#                                                  needs a power-of-two image)
 #   DATA_TEST_VERBOSE=1 ...                    # print the consoles
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -105,7 +116,8 @@ wait_count $((n + 1)) "data            : boot recorded as batch" $((T * 2)) || t
 expect_log "after a reboot, batch 2" "data            : boot recorded as batch 2$"
 expect_log "  ... found where batch 1 ended" "log ring: 1 of 17 blocks in use, next batch 2 (block 0, sector 2)"
 stop
-if "$LEATSTORE" data show "$IMG" | grep -q "log      ring first .* 2 batches"; then
+SHOW=$("$LEATSTORE" data show "$IMG" 2>&1 || true)
+if echo "$SHOW" | grep -q "log      ring first .* 2 batches"; then
   pass "the host tool reads 2 batches back"
 else
   fail "the host tool reads 2 batches back ($("$LEATSTORE" data show "$IMG" | tail -1))"
@@ -142,6 +154,75 @@ sleep 3
 refute_log "  ... nothing recorded" "boot recorded as batch"
 stop
 if [[ "$(p3_hash "$IMG" "$LBA")" == "$BEFORE" ]]; then pass "  ... its bytes unchanged"; else fail "  ... its bytes unchanged"; fi
+
+mbr_hash() { dd if="$1" bs=512 count=1 2>/dev/null | shasum | cut -d' ' -f1; }
+
+echo "== 4. storage data create"
+IMG="$WORK/e.img"
+"$LEATSTORE" create "$IMG" --mib 17 >/dev/null
+# Grow the disk to 64 MiB: free space from the store's end (17 MiB) on.
+dd if=/dev/zero of="$IMG" bs=1048576 seek=63 count=1 conv=notrunc 2>/dev/null
+ID=$("$LEATSTORE" id "$IMG")
+BEFORE=$(mbr_hash "$IMG")
+boot create "$IMG"
+expect_log "no data partition yet" "; no data partition$"
+send "storage data create yes"
+expect "yes before the plan is shown: refused" "error: run storage data create first"
+send "storage data create"
+expect "create shows the partition" "^would create p2, type 0xda: 46 MiB from LBA 34816 (17 MiB) to 63 MiB of the 64 MiB disk"
+expect "  ... its areas" "^areas: blocklst (2 x 11 MiB), log (ring 23 MiB)"
+expect "  ... asks for yes" 'type "storage data create yes" within 60 s'
+if [[ "$(mbr_hash "$IMG")" == "$BEFORE" ]]; then pass "  ... nothing written yet (MBR unchanged)"; else fail "  ... nothing written yet (MBR unchanged)"; fi
+send "storage data create yes"
+expect "create yes writes it" "^created p2 (46 MiB)"
+expect "  ... and it is in use at once" "^data partition p2: 46 MiB, header copy 0 generation 1"
+send "storage data create"
+expect "create again: refused" "error: p2 is the data partition already"
+n=$(count "data            : boot recorded as batch")
+printf 'reboot\r' >&3
+wait_count $((n + 1)) "data            : boot recorded as batch" $((T * 2)) || true
+expect_log "the next boot finds it" "data partition p2 at LBA 34816, 46 MiB, areas blocklst (2 x 11 MiB), log (ring 23 MiB)"
+expect_log "  ... and records batch 1" "data            : boot recorded as batch 1$"
+stop
+SHOW=$("$LEATSTORE" data show "$IMG" 2>&1 || true)
+if echo "$SHOW" | grep -q "^data: LBA 34816, 94208 sectors, header copy 0 generation 1, store $ID,"; then
+  pass "leatstore reads the new partition"
+else
+  fail "leatstore reads the new partition ($(echo "$SHOW" | head -1))"
+fi
+if [[ "$("$LEATSTORE" id "$IMG")" == "$ID" ]]; then pass "  ... the store is unchanged (its ID)"; else fail "  ... the store is unchanged (its ID)"; fi
+
+echo "== 5. control: no free space"
+IMG="$WORK/f.img"
+"$LEATSTORE" create "$IMG" --mib 17 >/dev/null
+BEFORE=$(mbr_hash "$IMG")
+boot full "$IMG"
+send "storage data create"
+expect "refused" "error: no data partition can be made: 0 MiB free after the last partition, at least 16 MiB needed"
+send "storage data create yes"
+expect "  ... yes too" "error: run storage data create first"
+stop
+if [[ "$(mbr_hash "$IMG")" == "$BEFORE" ]]; then pass "  ... MBR unchanged"; else fail "  ... MBR unchanged"; fi
+
+echo "== 6. storage data format"
+for case in b c; do
+  IMG="$WORK/$case.img"
+  boot "format-$case" "$IMG"
+  send "storage data format"
+  if [[ "$case" == b ]]; then
+    expect "format shows the damaged one" "^would format p2 (32 MiB at LBA [0-9]*; its header is not valid): ERASES"
+  else
+    expect "format shows another store's" "^would format p2 (32 MiB at LBA [0-9]*; it belongs to store $OTHER_ID (not this one)): ERASES"
+  fi
+  send "storage data format yes"
+  expect "  ... yes formats it" "^formatted p2"
+  expect "  ... in use at once" "^data partition p2: 32 MiB, header copy 0 generation"
+  n=$(count "data            : boot recorded as batch")
+  printf 'reboot\r' >&3
+  wait_count $((n + 1)) "data            : boot recorded as batch" $((T * 2)) || true
+  expect_log "  ... the next boot records batch 1" "data            : boot recorded as batch 1$"
+  stop
+done
 
 if [[ "$FAILED" == 0 ]]; then echo "DATA TEST: PASS"; else echo "DATA TEST: FAIL"; fi
 exit "$FAILED"

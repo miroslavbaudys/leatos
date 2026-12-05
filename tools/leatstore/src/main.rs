@@ -186,18 +186,10 @@ fn data_format(path: &str, force: bool) -> Result<()> {
     if !force && DataLayout::parse(&h0, &h1, img.sectors).is_ok() {
         return Err(format!("{path}: data partition already formatted (use --force to erase it)"));
     }
-    let layout = DataLayout::standard(img.sectors, id).map_err(|e| format!("{e:?}"))?;
-    for a in layout.areas() {
-        if let Some(b) = a.as_blob() {
-            for s in [Slot::A, Slot::B] {
-                img.write(b.slot_lba(s), &[0; SECTOR])?;
-            }
-        }
-        if let Some(r) = a.as_ring() {
-            for b in 0..r.blocks {
-                img.write(r.block_lba(b), &[0; SECTOR])?;
-            }
-        }
+    let old = DataLayout::parse(&h0, &h1, img.sectors).ok().map(|(l, _)| l);
+    let layout = config_store::data::reformat_layout(img.sectors, id, old.as_ref()).map_err(|e| format!("{e:?}"))?;
+    for lba in config_store::data::format_zero_lbas(&layout) {
+        img.write(lba, &[0; SECTOR])?;
     }
     let h = layout.encode();
     img.write(0, &h)?;

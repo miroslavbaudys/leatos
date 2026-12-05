@@ -971,6 +971,10 @@ pub async fn run(
         let mut action = action;
         match cli_action {
             Some(CliAction::Reboot) => action = Some(crate::net::mgmt::Action::Reboot),
+            Some(CliAction::Storage(arg)) => {
+                let text = crate::datapart::command(store.as_mut(), arg).await;
+                cli.storage_done(text);
+            }
             Some(CliAction::Save(_)) if mgmt.image_trial_pending() => cli.save_done(
                 Err(String::from(
                     "a trial kernel is running: confirm it first (POST /api/upgrade/confirm)",

@@ -289,6 +289,118 @@ impl DataLayout {
     }
 }
 
+// ------------------------------------------------ creating and formatting
+
+/// Sectors at the disk's end left out of a new data partition: where a
+/// stale GPT's backup lies (the installer zeroes them).
+pub const DISK_TAIL_SECTORS: u64 = 33;
+
+/// Why a data partition is not created (docs/data-partition.md §5.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreateRefusal {
+    /// Sector 0 is not an MBR.
+    NoMbr,
+    /// The MBR has no store partition.
+    NoStore,
+    /// A protective MBR (type 0xee): a GPT disk, not leatos's layout.
+    Gpt,
+    /// MBR entry (1-based) after the store's is in use.
+    EntryInUse(u8),
+    /// The store is the fourth entry: none left.
+    NoFreeEntry,
+    /// The free space after the last partition (sectors) is under the
+    /// minimum.
+    TooSmall { have: u64 },
+}
+
+impl core::fmt::Display for CreateRefusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            CreateRefusal::NoMbr => f.write_str("sector 0 is not an MBR"),
+            CreateRefusal::NoStore => f.write_str("the MBR has no store partition"),
+            CreateRefusal::Gpt => f.write_str("a GPT disk (protective MBR)"),
+            CreateRefusal::EntryInUse(n) => write!(f, "MBR entry {n} is in use"),
+            CreateRefusal::NoFreeEntry => f.write_str("no MBR entry after the store's"),
+            CreateRefusal::TooSmall { have } => write!(
+                f,
+                "{} MiB free after the last partition, at least {} MiB needed",
+                have >> 11,
+                DATA_MIN_SECTORS >> 11
+            ),
+        }
+    }
+}
+
+/// A new data partition: where it goes, its MBR sector and its format.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CreatePlan {
+    /// MBR entry (0-based): the one after the store's.
+    pub index: u8,
+    pub first_lba: u32,
+    pub sectors: u32,
+    /// Sector 0 with the new entry (the rest unchanged).
+    pub mbr: [u8; SECTOR],
+    pub layout: DataLayout,
+}
+
+/// Plan a data partition on a disk of `disk_sectors` whose sector 0 is
+/// `mbr` (docs/data-partition.md §5.2): the entry after the store's,
+/// every later entry empty, from the end of the last partition (1 MiB
+/// aligned) to the disk's end less [`DISK_TAIL_SECTORS`] (1 MiB aligned,
+/// at most 2 TiB from the disk's start: the MBR's limit), at least
+/// [`DATA_MIN_SECTORS`], with the standard areas bound to `store_id`.
+pub fn plan_create(mbr: &[u8], disk_sectors: u64, store_id: u64) -> Result<CreatePlan, CreateRefusal> {
+    let parts = crate::mbr::partitions(mbr).ok_or(CreateRefusal::NoMbr)?;
+    if parts.iter().flatten().any(|p| p.kind == 0xee) {
+        return Err(CreateRefusal::Gpt);
+    }
+    let store = crate::mbr::find_store(mbr).ok_or(CreateRefusal::NoStore)?;
+    if store.index == 3 {
+        return Err(CreateRefusal::NoFreeEntry);
+    }
+    if let Some(p) = parts.iter().flatten().find(|p| p.index > store.index) {
+        return Err(CreateRefusal::EntryInUse(p.index + 1));
+    }
+    let align = BLOCK_SECTORS as u64;
+    let used_end = parts.iter().flatten().map(|p| p.first_lba as u64 + p.sectors as u64).max().unwrap_or(0);
+    let first = used_end.div_ceil(align) * align;
+    let end = disk_sectors.saturating_sub(DISK_TAIL_SECTORS).min(u32::MAX as u64) / align * align;
+    let have = end.saturating_sub(first);
+    if have < DATA_MIN_SECTORS || first > u32::MAX as u64 {
+        return Err(CreateRefusal::TooSmall { have });
+    }
+    let layout = DataLayout::standard(have, store_id).map_err(|_| CreateRefusal::TooSmall { have })?;
+    let index = store.index + 1;
+    let mbr = crate::mbr::with_partition(mbr, index, crate::mbr::STORE_PARTITION_TYPE, first as u32, have as u32)
+        .ok_or(CreateRefusal::NoMbr)?;
+    Ok(CreatePlan { index, first_lba: first as u32, sectors: have as u32, mbr, layout })
+}
+
+/// The standard layout for a partition being formatted again: one
+/// generation above the header it has (`old`, if valid), so no stale copy
+/// can win over it.
+pub fn reformat_layout(sectors: u64, store_id: u64, old: Option<&DataLayout>) -> Result<DataLayout, Error> {
+    let mut l = DataLayout::standard(sectors, store_id)?;
+    l.generation = old.map_or(1, |o| o.generation.saturating_add(1));
+    Ok(l)
+}
+
+/// The sectors (partition-relative) to zero before the header is written:
+/// each blob slot's header sector and each ring block's first sector, so
+/// nothing an earlier format left there is read as a record or a batch.
+pub fn format_zero_lbas(layout: &DataLayout) -> Vec<u64> {
+    let mut out = Vec::new();
+    for a in layout.areas() {
+        if let Some(b) = a.as_blob() {
+            out.extend([crate::Slot::A, crate::Slot::B].map(|s| b.slot_lba(s)));
+        }
+        if let Some(r) = a.as_ring() {
+            out.extend((0..r.blocks).map(|b| r.block_lba(b)));
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------- rings
 
 pub const BATCH_MAGIC: [u8; 4] = *b"RLOG";

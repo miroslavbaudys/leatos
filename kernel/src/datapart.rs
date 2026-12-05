@@ -3,9 +3,19 @@
 //! `svc`: at boot it scans the `log` ring and appends one batch saying
 //! which build booted (the log itself is step 6), and it keeps the status
 //! the CLI (`storage data status`) and `/api/status` (`data`) show.
+//!
+//! `storage data create` / `format` (§5.2) show what they would write
+//! and remember it; the same command with `yes` within [`CONFIRM_FOR`]
+//! writes exactly that, if planning again still gives the same (`store`
+//! checks), else nothing.
 
 use crate::println;
-use crate::store::Store;
+use crate::store::{FormatPlan, Store};
+use crate::timer::{self, Instant};
+use cli::StorageArg;
+use config_store::data::{CreatePlan, DataLayout};
+use core::time::Duration;
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -14,13 +24,130 @@ use proto_http::json_str;
 /// The status as text (CLI) and JSON (`/api/status`); empty until `boot`.
 static STATUS: spin::Mutex<(String, String)> = spin::Mutex::new((String::new(), String::new()));
 
+/// How long a shown plan can be confirmed with `yes`.
+const CONFIRM_FOR: Duration = Duration::from_secs(60);
+
+/// The plan last shown, and when.
+enum Shown {
+    Create(Box<CreatePlan>),
+    Format(FormatPlan),
+}
+static SHOWN: spin::Mutex<Option<(Shown, Instant)>> = spin::Mutex::new(None);
+
+fn areas_text(l: &DataLayout) -> String {
+    let v: Vec<String> = l
+        .areas()
+        .iter()
+        .map(|a| match a.as_blob() {
+            Some(b) => format!("{} (2 x {} MiB)", a.name(), b.slot_sectors >> 11),
+            None => format!("{} (ring {} MiB)", a.name(), a.sectors() >> 11),
+        })
+        .collect();
+    v.join(", ")
+}
+
+fn shown_fresh() -> Option<Shown> {
+    let mut s = SHOWN.lock();
+    match s.take() {
+        Some((p, at)) if at.elapsed() < CONFIRM_FOR => Some(p),
+        _ => None,
+    }
+}
+
+/// `storage data create|format [yes]`, in `svc`: the text to print.
+pub async fn command(store: Option<&mut Store>, arg: StorageArg) -> String {
+    let Some(st) = store else { return String::from("error: no store") };
+    let r = match arg {
+        StorageArg::Status => Ok(cli_text()),
+        StorageArg::Create { yes: false } => show_create(st).await,
+        StorageArg::Format { yes: false } => show_format(st).await,
+        StorageArg::Create { yes: true } => match shown_fresh() {
+            Some(Shown::Create(p)) => match st.data_create(&p).await {
+                Ok(()) => {
+                    println!("  data            : created p{}: {} MiB at LBA {}", p.index + 1, p.sectors >> 11, p.first_lba);
+                    refresh(st).await;
+                    Ok(format!("created p{} ({} MiB)\n{}", p.index + 1, p.sectors >> 11, cli_text()))
+                }
+                Err(e) => Err(format!("not created: {e}")),
+            },
+            _ => Err(String::from("run storage data create first: it shows what it writes")),
+        },
+        StorageArg::Format { yes: true } => match shown_fresh() {
+            Some(Shown::Format(p)) => match st.data_format(&p).await {
+                Ok(()) => {
+                    println!("  data            : formatted p{} (generation {})", p.index + 1, p.layout.generation);
+                    refresh(st).await;
+                    Ok(format!("formatted p{}\n{}", p.index + 1, cli_text()))
+                }
+                Err(e) => Err(format!("not formatted: {e}")),
+            },
+            _ => Err(String::from("run storage data format first: it shows what it writes")),
+        },
+    };
+    r.unwrap_or_else(|e| format!("error: {e}"))
+}
+
+async fn show_create(st: &mut Store) -> Result<String, String> {
+    if let Some(d) = st.data() {
+        return Err(format!("p{} is the data partition already (storage data status)", d.index + 1));
+    }
+    let p = match st.data_plan_create().await {
+        Ok(Ok(p)) => p,
+        Ok(Err(why)) => return Err(format!("no data partition can be made: {why}")),
+        Err(e) => return Err(format!("{e}")),
+    };
+    let text = format!(
+        "would create p{n}, type 0xda: {mib} MiB from LBA {first} ({from} MiB) to {to} MiB of the {disk} MiB disk\n\
+         areas: {areas}\n\
+         writes its format, then sector 0 (the MBR: p{n} added, the other entries unchanged)\n\
+         type \"storage data create yes\" within {secs} s to write it",
+        n = p.index + 1,
+        mib = p.sectors >> 11,
+        first = p.first_lba,
+        from = p.first_lba >> 11,
+        to = (p.first_lba as u64 + p.sectors as u64) >> 11,
+        disk = st.disk_mib(),
+        areas = areas_text(&p.layout),
+        secs = CONFIRM_FOR.as_secs(),
+    );
+    *SHOWN.lock() = Some((Shown::Create(Box::new(p)), Instant::now()));
+    Ok(text)
+}
+
+async fn show_format(st: &mut Store) -> Result<String, String> {
+    let p = match st.data_plan_format().await {
+        Ok(Ok(p)) => p,
+        Ok(Err(why)) => return Err(why),
+        Err(e) => return Err(format!("{e}")),
+    };
+    let now = match &p.old {
+        None => String::from("its header is not valid"),
+        Some(o) if o.store_id != st.id() => {
+            format!("it belongs to store {} (not this one)", crate::store::id_text(o.store_id))
+        }
+        Some(o) => format!("in use, generation {}", o.generation),
+    };
+    let text = format!(
+        "would format p{n} ({mib} MiB at LBA {first}; {now}): ERASES what it holds (the blocklist set, the log)\n\
+         areas: {areas}\n\
+         type \"storage data format yes\" within {secs} s to write it",
+        n = p.index + 1,
+        mib = p.sectors >> 11,
+        first = p.first_lba,
+        areas = areas_text(&p.layout),
+        secs = CONFIRM_FOR.as_secs(),
+    );
+    *SHOWN.lock() = Some((Shown::Format(p), Instant::now()));
+    Ok(text)
+}
+
 /// The boot batch's payload: one line.
 fn boot_line() -> String {
     format!(
         "boot: leatos {} ({}), {} ms after start",
         env!("LEATOS_BUILD"),
         if cfg!(target_arch = "x86_64") { "x86_64" } else { "aarch64" },
-        crate::timer::uptime().as_millis()
+        timer::uptime().as_millis()
     )
 }
 

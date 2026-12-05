@@ -147,7 +147,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   RX ring line by line. `status`, `leases`, `routes`, `disk`, `log [N|all|boot|prev|clear]`,
   `config show [running|stored|pending]`, `config set/unset/diff/save/discard` as TOML
   assignments on a pending copy, `dns block [status|update|test <name> [network]]`
-  (docs/dns-blocklists.md §6), `storage data [status]` (docs/data-partition.md), `reboot`.
+  (docs/dns-blocklists.md §6), `storage data [status|create [yes]|format [yes]]`
+  (docs/data-partition.md), `reboot`.
 
 ## Drivers (`src/drivers/`)
 
@@ -245,8 +246,10 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   - The data partition (docs/data-partition.md, M22) on the store's disk: `probe_data` (valid
     header copy, this store's ID, else unused and never written); blob records
     (`data_read_current` / `data_write_record`) and rings (`ring_open` / `ring_append` /
-    `ring_read`) through `config_store::data`. `src/datapart.rs` (in `svc`): one `log` batch
-    per boot, the status for `storage data` and `/api/status` `data`.
+    `ring_read`) through `config_store::data`; `data_create` / `data_format` (re-planned and
+    compared with the plan shown, format before the MBR, read back). `src/datapart.rs` (in
+    `svc`): one `log` batch per boot, the status for `storage data` and `/api/status` `data`,
+    `storage data create|format [yes]` (`yes` within 60 s of the plan shown).
   - DHCP leases live in the `leases` area (`net/svc.rs` `LeaseStore`): restored at boot, written
     when the bound set changes (checked every 60 s) and before reboot/upgrade; format
     `proto_dhcp::v4::persist` (version 3 also carries the RTC's mark, `wallclock`).

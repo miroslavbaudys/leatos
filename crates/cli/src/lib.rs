@@ -47,6 +47,17 @@ pub enum LogArg {
 
 /// What `dns block` does (docs/dns-blocklists.md §6).
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StorageArg {
+    /// Its areas and their use.
+    Status,
+    /// Make one in the free space after the store: shown, or with `yes`
+    /// (after it was shown) written.
+    Create { yes: bool },
+    /// Format it again (erases it): shown, or with `yes` written.
+    Format { yes: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockArg {
     /// The lists and counters.
     Status,
@@ -67,8 +78,8 @@ pub enum Command {
     Routes,
     /// `disk`: each disk's health (docs/disk-health.md).
     Disk,
-    /// `storage data [status]`: the data partition (docs/data-partition.md).
-    StorageData,
+    /// `storage data ...`: the data partition (docs/data-partition.md).
+    Storage(StorageArg),
     /// `log [N|all|boot|prev|clear]`: the last N lines of the RAM log, all of
     /// it, the boot log, or the previous boot's log.
     Log(LogArg),
@@ -91,6 +102,8 @@ commands:
   routes                         routing table
   disk                           disk health (SMART)
   storage data [status]          the data partition: areas, log ring
+  storage data create [yes]      make one in the disk's free space (shows it; yes writes it)
+  storage data format [yes]      erase and format it again (shows it; yes writes it)
   log [N|all|clear]              messages after boot (default: last 40 lines)
   log boot                       what boot printed (like dmesg)
   log prev                       the previous boot's log (after a reboot, crash or upgrade)
@@ -121,8 +134,12 @@ pub fn parse(line: &str) -> Result<Option<Command>, String> {
         ("leases", []) => Command::Leases,
         ("routes", []) => Command::Routes,
         ("disk", []) => Command::Disk,
-        ("storage", ["data"] | ["data", "status"]) => Command::StorageData,
-        ("storage", _) => return bad("usage: storage data [status]"),
+        ("storage", ["data"] | ["data", "status"]) => Command::Storage(StorageArg::Status),
+        ("storage", ["data", "create"]) => Command::Storage(StorageArg::Create { yes: false }),
+        ("storage", ["data", "create", "yes"]) => Command::Storage(StorageArg::Create { yes: true }),
+        ("storage", ["data", "format"]) => Command::Storage(StorageArg::Format { yes: false }),
+        ("storage", ["data", "format", "yes"]) => Command::Storage(StorageArg::Format { yes: true }),
+        ("storage", _) => return bad("usage: storage data [status|create [yes]|format [yes]]"),
         ("log", []) => Command::Log(LogArg::Last(LOG_DEFAULT_LINES)),
         ("log", ["all"]) => Command::Log(LogArg::All),
         ("log", ["clear"]) => Command::Log(LogArg::Clear),

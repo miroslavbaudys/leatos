@@ -27,7 +27,10 @@ use crate::println;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use config_store::data::{BLOCK_SECTORS, BatchHeader, DataLayout, Ring, RingHead, RingRead, RingScan, walk_block};
+use config_store::data::{
+    BLOCK_SECTORS, BatchHeader, CreatePlan, CreateRefusal, DataLayout, Ring, RingHead, RingRead, RingScan,
+    format_zero_lbas, plan_create, reformat_layout, walk_block,
+};
 use config_store::{Area, AreaState, Layout, RecordHeader, SECTOR, Slot, SlotState, mbr};
 
 #[derive(Debug)]
@@ -42,6 +45,8 @@ pub enum Error {
     Verify,
     /// No usable data partition.
     NoData,
+    /// The disk is not as it was when the plan was shown.
+    Changed,
 }
 
 impl core::fmt::Display for Error {
@@ -53,6 +58,7 @@ impl core::fmt::Display for Error {
             Error::OutOfRange => f.write_str("access outside the store partition"),
             Error::Verify => f.write_str("read-back after the write does not match"),
             Error::NoData => f.write_str("no data partition in use"),
+            Error::Changed => f.write_str("the disk changed since the plan was shown: run the command again"),
         }
     }
 }
@@ -99,6 +105,20 @@ pub struct DataPart {
 enum Part {
     Store,
     Data,
+    /// A data partition being created or formatted: first sector, length.
+    At(u64, u64),
+}
+
+/// Formatting the data partition again (`storage data format`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormatPlan {
+    pub index: u8,
+    pub first_lba: u64,
+    pub sectors: u64,
+    /// The header it has now, if a copy is valid (its store ID may be
+    /// another store's).
+    pub old: Option<DataLayout>,
+    pub layout: DataLayout,
 }
 
 /// A ring after its scan: the newest block, the head, the blocks in use.
@@ -251,7 +271,7 @@ pub fn probe(mut disk: Disk) -> Result<(Store, String), (String, Disk)> {
         Ok(l) => l,
         Err(e) => return Err((format!("{parts}; store header invalid ({e:?}): not formatted"), disk)),
     };
-    let (data, data_note) = probe_data(&mut disk, &mbr, layout.id());
+    let (data, data_note) = block_on(probe_data(&mut disk, &mbr, layout.id()));
     Ok((
         Store {
             disk,
@@ -268,7 +288,7 @@ pub fn probe(mut disk: Disk) -> Result<(Store, String), (String, Disk)> {
 /// The data partition after the store (docs/data-partition.md §2), if it
 /// can be used: on the disk, a valid header copy, this store's ID. Never
 /// written here: a partition that fails a check is left as it is.
-fn probe_data(disk: &mut Disk, mbr: &[u8], store_id: u64) -> (Option<DataPart>, String) {
+async fn probe_data(disk: &mut Disk, mbr: &[u8], store_id: u64) -> (Option<DataPart>, String) {
     let Some(p) = mbr::find_data(mbr) else {
         return (None, String::from("no data partition"));
     };
@@ -277,7 +297,7 @@ fn probe_data(disk: &mut Disk, mbr: &[u8], store_id: u64) -> (Option<DataPart>, 
     if base + sectors > disk.capacity() {
         return (None, format!("data partition p{n} extends past the disk: not used"));
     }
-    let copies = match block_on(disk.read(base, 2)) {
+    let copies = match disk.read(base, 2).await {
         Ok(c) => c,
         Err(e) => return (None, format!("data partition p{n}: reading its header: {e}: not used")),
     };
@@ -337,6 +357,9 @@ impl Store {
         let (base, len) = match part {
             Part::Store => (self.base, self.sectors),
             Part::Data => self.data.as_ref().map(|d| (d.base, d.sectors)).ok_or(Error::NoData)?,
+            // Never over the store, never past the disk.
+            Part::At(base, len) if base >= self.base + self.sectors && base + len <= self.disk.capacity() => (base, len),
+            Part::At(..) => return Err(Error::OutOfRange),
         };
         match lba.checked_add(sectors) {
             Some(end) if end <= len => Ok(base + lba),
@@ -602,6 +625,112 @@ impl Store {
                 forget(self);
                 Err(e)
             }
+        }
+    }
+
+    /// Sector 0 of the store's disk.
+    async fn read_mbr(&mut self) -> Result<Vec<u8>, Error> {
+        Ok(self.disk.read(0, 1).await?)
+    }
+
+    /// Look for the data partition again (after creating or formatting it).
+    async fn reprobe_data(&mut self) -> Result<(), Error> {
+        let mbr = self.read_mbr().await?;
+        let id = self.id();
+        (self.data, self.data_note) = probe_data(&mut self.disk, &mbr, id).await;
+        Ok(())
+    }
+
+    /// The store disk's size in MiB.
+    pub fn disk_mib(&self) -> u64 {
+        self.disk.capacity() >> 11
+    }
+
+    /// What `storage data create` would write (docs/data-partition.md §5.2).
+    pub async fn data_plan_create(&mut self) -> Result<Result<CreatePlan, CreateRefusal>, Error> {
+        let mbr = self.read_mbr().await?;
+        Ok(plan_create(&mbr, self.disk.capacity(), self.id()))
+    }
+
+    /// Create the data partition as `plan` (shown to the user) says, if
+    /// planning again gives the same: its format first, then the MBR
+    /// sector; both read back, then the partition probed as at boot.
+    pub async fn data_create(&mut self, plan: &CreatePlan) -> Result<(), Error> {
+        match self.data_plan_create().await? {
+            Ok(p) if p == *plan => {}
+            _ => return Err(Error::Changed),
+        }
+        let part = Part::At(plan.first_lba as u64, plan.sectors as u64);
+        self.format_at(part, &plan.layout).await?;
+        self.disk.write(0, plan.mbr.to_vec()).await?;
+        self.disk.flush().await?;
+        if self.read_mbr().await?[..] != plan.mbr[..] {
+            return Err(Error::Verify);
+        }
+        self.reprobe_data().await?;
+        if self.data.is_none() {
+            return Err(Error::Verify);
+        }
+        Ok(())
+    }
+
+    /// What `storage data format` would write: the data partition in the
+    /// MBR (even one not used: a header that is not valid, or another
+    /// store's), with the standard areas for this store.
+    pub async fn data_plan_format(&mut self) -> Result<Result<FormatPlan, String>, Error> {
+        let mbr = self.read_mbr().await?;
+        let Some(p) = mbr::find_data(&mbr) else {
+            return Ok(Err(String::from("no data partition in the MBR (storage data create makes one)")));
+        };
+        let (first_lba, sectors) = (p.first_lba as u64, p.sectors as u64);
+        if first_lba + sectors > self.disk.capacity() {
+            return Ok(Err(format!("p{} extends past the disk", p.index + 1)));
+        }
+        let copies = self.disk.read(first_lba, 2).await?;
+        let old = DataLayout::parse(&copies[..SECTOR], &copies[SECTOR..], sectors).ok().map(|(l, _)| l);
+        let layout = match reformat_layout(sectors, self.id(), old.as_ref()) {
+            Ok(l) => l,
+            Err(e) => return Ok(Err(format!("p{}: {e:?}", p.index + 1))),
+        };
+        Ok(Ok(FormatPlan { index: p.index, first_lba, sectors, old, layout }))
+    }
+
+    /// Format the data partition as `plan` says, if planning again gives
+    /// the same; then probe it as at boot.
+    pub async fn data_format(&mut self, plan: &FormatPlan) -> Result<(), Error> {
+        match self.data_plan_format().await? {
+            Ok(p) if p == *plan => {}
+            _ => return Err(Error::Changed),
+        }
+        self.data = None; // its rings' heads are stale from here on
+        self.format_at(Part::At(plan.first_lba, plan.sectors), &plan.layout).await?;
+        self.reprobe_data().await?;
+        if self.data.is_none() {
+            return Err(Error::Verify);
+        }
+        Ok(())
+    }
+
+    /// Write `layout` into a data partition: the areas' first sectors
+    /// zeroed, flush, then both header copies (each flushed), read back.
+    async fn format_at(&mut self, part: Part, layout: &DataLayout) -> Result<(), Error> {
+        for lba in format_zero_lbas(layout) {
+            self.write_in(part, lba, &[0; SECTOR]).await?;
+        }
+        self.disk.flush().await?;
+        let h = layout.encode();
+        for copy in 0..2 {
+            self.write_in(part, copy, &h).await?;
+            self.disk.flush().await?;
+        }
+        let back = self.read_in(part, 0, 2).await?;
+        let n = match part {
+            Part::At(_, n) => n,
+            _ => return Err(Error::OutOfRange),
+        };
+        match DataLayout::parse(&back[..SECTOR], &back[SECTOR..], n) {
+            Ok((l, _)) if l == *layout => Ok(()),
+            _ => Err(Error::Verify),
         }
     }
 

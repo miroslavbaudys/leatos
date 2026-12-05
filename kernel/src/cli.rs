@@ -36,7 +36,7 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
-use cli::{BlockArg, Command, LineEditor, LogArg, Output, Which};
+use cli::{BlockArg, Command, LineEditor, LogArg, Output, StorageArg, Which};
 use qdisc::Qdisc as _;
 use core::fmt::Write as _;
 use core::time::Duration;
@@ -56,6 +56,8 @@ pub enum CliAction {
     /// Store this (validated) config and apply it; [`Cli::save_done`] after.
     Save(Box<schema::Config>),
     Reboot,
+    /// `storage data create|format [yes]`; [`Cli::storage_done`] after.
+    Storage(StorageArg),
 }
 
 /// What the CLI may look at (lent by the services task each step).
@@ -213,6 +215,15 @@ impl Cli {
         true
     }
 
+    /// The services task finished a [`CliAction::Storage`]: its output.
+    pub fn storage_done(&mut self, text: String) {
+        self.busy = false;
+        console::cli_output(|| {
+            println!("{text}");
+            self.prompt();
+        });
+    }
+
     /// The services task finished a [`CliAction::Save`].
     pub fn save_done(&mut self, result: Result<String, String>, rebooting: bool) {
         self.busy = false;
@@ -283,7 +294,12 @@ impl Cli {
             Command::Leases => leases(ctx),
             Command::Routes => routes(ctx),
             Command::Disk => crate::println!("{}", crate::disk_health::cli_text().trim_end()),
-            Command::StorageData => crate::println!("{}", crate::datapart::cli_text()),
+            Command::Storage(StorageArg::Status) => println!("{}", crate::datapart::cli_text()),
+            Command::Storage(_) if !self.has_store => println!("error: no store"),
+            Command::Storage(arg) => {
+                self.busy = true;
+                return Some(CliAction::Storage(arg));
+            }
             Command::Log(arg) => self.log(arg),
             Command::Show(w) => {
                 let c = match w {

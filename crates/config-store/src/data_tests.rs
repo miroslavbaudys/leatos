@@ -327,3 +327,95 @@ fn a_damaged_oldest_block_ends_the_reading() {
     let seqs: Vec<u64> = r.read_back().iter().map(|(s, _)| *s).collect();
     assert_eq!(seqs, [5, 4, 3]);
 }
+
+/// An apu4-like disk: p1 boot 0x0c 1 MiB..64 MiB, p2 store 64..80 MiB.
+fn apu_mbr() -> [u8; SECTOR] {
+    let mut m = [0u8; SECTOR];
+    m[510] = 0x55;
+    m[511] = 0xaa;
+    let m = mbr::with_partition(&m, 0, 0x0c, 2048, 63 * 2048).unwrap();
+    mbr::with_partition(&m, 1, mbr::STORE_PARTITION_TYPE, 64 * 2048, 16 * 2048).unwrap()
+}
+
+#[test]
+fn plan_create_fills_the_rest_of_the_disk() {
+    let m = apu_mbr();
+    // 30 GB mSATA (an odd size): from 80 MiB to the end less 33, 1 MiB aligned.
+    let disk = 58_626_288u64;
+    let p = plan_create(&m, disk, 9).unwrap();
+    assert_eq!((p.index, p.first_lba), (2, 80 * 2048));
+    let end = p.first_lba as u64 + p.sectors as u64;
+    assert_eq!(end % 2048, 0);
+    assert!(end <= disk - DISK_TAIL_SECTORS && end + 2048 > disk - DISK_TAIL_SECTORS);
+    // The new MBR: p1 and p2 unchanged, p3 found as the data partition.
+    assert_eq!(p.mbr[..478], m[..478]);
+    assert_eq!(p.mbr[510..], [0x55, 0xaa]);
+    let d = mbr::find_data(&p.mbr).unwrap();
+    assert_eq!((d.index, d.first_lba, d.sectors), (2, p.first_lba, p.sectors));
+    assert_eq!(p.layout, DataLayout::standard(p.sectors as u64, 9).unwrap());
+    assert_eq!(p.layout.area("log").unwrap().sectors(), 1024 * MIB);
+    // Just enough room, and one MiB less.
+    let small = (80 + 16 + 1) * MIB + DISK_TAIL_SECTORS;
+    assert_eq!(plan_create(&m, small, 9).unwrap().sectors as u64, 17 * MIB);
+    assert_eq!(plan_create(&m, 96 * MIB + 32, 9), Err(CreateRefusal::TooSmall { have: 15 * MIB }));
+    // Past 2 TiB the partition ends at the MBR's limit.
+    let p = plan_create(&m, 8 << 31, 9).unwrap();
+    assert_eq!(p.first_lba as u64 + p.sectors as u64, (u32::MAX as u64) / 2048 * 2048);
+}
+
+#[test]
+fn plan_create_refusals() {
+    let m = apu_mbr();
+    let disk = 1000 * MIB;
+    assert_eq!(plan_create(&[0; SECTOR], disk, 1), Err(CreateRefusal::NoMbr));
+    let mut no_store = [0u8; SECTOR];
+    no_store[510..].copy_from_slice(&[0x55, 0xaa]);
+    assert_eq!(plan_create(&no_store, disk, 1), Err(CreateRefusal::NoStore));
+    // A data partition already there, or any later entry in use.
+    let with3 = plan_create(&m, disk, 1).unwrap().mbr;
+    assert_eq!(plan_create(&with3, disk, 1), Err(CreateRefusal::EntryInUse(3)));
+    let with4 = mbr::with_partition(&m, 3, 0x83, 200 * MIB as u32, 100).unwrap();
+    assert_eq!(plan_create(&with4, disk, 1), Err(CreateRefusal::EntryInUse(4)));
+    // The store as the fourth entry.
+    let mut last = [0u8; SECTOR];
+    last[510..].copy_from_slice(&[0x55, 0xaa]);
+    let last = mbr::with_partition(&last, 3, mbr::STORE_PARTITION_TYPE, 2048, 16 * 2048).unwrap();
+    assert_eq!(plan_create(&last, disk, 1), Err(CreateRefusal::NoFreeEntry));
+    let gpt = mbr::with_partition(&no_store, 0, 0xee, 1, u32::MAX).unwrap();
+    assert_eq!(plan_create(&gpt, disk, 1), Err(CreateRefusal::Gpt));
+    // A partition before the store's entry but placed after it: the free
+    // space starts after that one.
+    let mut odd = [0u8; SECTOR];
+    odd[510..].copy_from_slice(&[0x55, 0xaa]);
+    let odd = mbr::with_partition(&odd, 0, 0x0c, 500 * MIB as u32, 100 * MIB as u32).unwrap();
+    let odd = mbr::with_partition(&odd, 1, mbr::STORE_PARTITION_TYPE, 2048, 16 * 2048).unwrap();
+    assert_eq!(plan_create(&odd, disk, 1).unwrap().first_lba as u64, 600 * MIB);
+}
+
+#[test]
+fn a_format_clears_what_an_earlier_one_left() {
+    let mut r = RamRing::new(4);
+    let mut head = r.head();
+    for seq in 1..=6 {
+        head = r.append(head, &payload(seq, 300_000));
+    }
+    assert!(!r.read_back().is_empty());
+    let layout = DataLayout::new(
+        2048 + r.ring.blocks as u64 * MIB,
+        &[DataArea::ring("log", 2048, r.ring.blocks * BLOCK_SECTORS).unwrap()],
+        1,
+    )
+    .unwrap();
+    let zero = format_zero_lbas(&layout);
+    assert_eq!(zero.len(), r.ring.blocks as usize);
+    for lba in zero {
+        // The RamRing's LBAs are the ring's own (its first = 2048).
+        r.write(lba, &[0; SECTOR]);
+    }
+    assert!(r.read_back().is_empty(), "nothing of the old ring is read");
+    assert_eq!(r.head(), RingHead { block: 0, offset: 0, next_seq: 1 });
+    // A format again: one generation above the old header.
+    let old = DataLayout::standard(100 * MIB, 1).unwrap();
+    assert_eq!(reformat_layout(100 * MIB, 1, Some(&old)).unwrap().generation, 2);
+    assert_eq!(reformat_layout(100 * MIB, 1, None).unwrap().generation, 1);
+}

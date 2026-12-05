@@ -155,9 +155,16 @@ fn dns_block_commands() {
 
 #[test]
 fn storage_commands() {
-    use crate::{Command, parse};
-    assert_eq!(parse("storage data"), Ok(Some(Command::StorageData)));
-    assert_eq!(parse("storage data status"), Ok(Some(Command::StorageData)));
-    assert_eq!(parse("storage"), Err("usage: storage data [status]".into()));
-    assert_eq!(parse("storage data bogus"), Err("usage: storage data [status]".into()));
+    use crate::{Command, StorageArg, parse};
+    let usage = Err("usage: storage data [status|create [yes]|format [yes]]".into());
+    assert_eq!(parse("storage data"), Ok(Some(Command::Storage(StorageArg::Status))));
+    assert_eq!(parse("storage data status"), Ok(Some(Command::Storage(StorageArg::Status))));
+    assert_eq!(parse("storage data create"), Ok(Some(Command::Storage(StorageArg::Create { yes: false }))));
+    assert_eq!(parse("storage data create yes"), Ok(Some(Command::Storage(StorageArg::Create { yes: true }))));
+    assert_eq!(parse("storage data format"), Ok(Some(Command::Storage(StorageArg::Format { yes: false }))));
+    assert_eq!(parse("storage data format yes"), Ok(Some(Command::Storage(StorageArg::Format { yes: true }))));
+    assert_eq!(parse("storage"), usage);
+    assert_eq!(parse("storage data bogus"), usage);
+    assert_eq!(parse("storage data create y"), usage);
+    assert_eq!(parse("storage data format yes now"), usage);
 }

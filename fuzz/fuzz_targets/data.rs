@@ -4,6 +4,9 @@
 //! - any two header copies: what parses encodes back to itself, keeps its
 //!   areas inside the partition, and `standard` layouts parse back;
 //! - any MBR: `find_data` gives an entry after the store, never the store;
+//!   `plan_create` (any disk size) gives a partition after every other,
+//!   inside the disk and 2 TiB, aligned, with only its own entry changed,
+//!   that `find_data` then finds, and a layout that fits it;
 //! - a ring written through the plans, with torn writes (payload only,
 //!   header over a damaged payload, a prefix of the payload) and boots
 //!   (head found again from the disk), compared with a model: the head
@@ -180,6 +183,22 @@ fuzz_target!(|i: Input| {
     if let Some(d) = mbr::find_data(&i.mbr) {
         let s = mbr::find_store(&i.mbr).expect("a data partition only with a store");
         assert!(d.index > s.index && d.first_lba as u64 >= s.first_lba as u64 + s.sectors as u64);
+    }
+
+    if let Ok(p) = config_store::data::plan_create(&i.mbr, i.sectors, 5) {
+        let parts = mbr::partitions(&i.mbr).unwrap();
+        let (first, end) = (p.first_lba as u64, p.first_lba as u64 + p.sectors as u64);
+        for q in parts.iter().flatten() {
+            assert!(q.index < p.index && q.first_lba as u64 + q.sectors as u64 <= first, "{q:?} {p:?}");
+        }
+        assert!(end <= i.sectors - config_store::data::DISK_TAIL_SECTORS && end <= u32::MAX as u64);
+        assert!(first % 2048 == 0 && end % 2048 == 0 && p.sectors as u64 >= config_store::data::DATA_MIN_SECTORS);
+        let e = 446 + 16 * p.index as usize;
+        assert!(p.mbr[..e] == i.mbr[..e] && p.mbr[e + 16..] == i.mbr[e + 16..SECTOR]);
+        let d = mbr::find_data(&p.mbr).expect("the new partition is found");
+        assert_eq!((d.index, d.first_lba, d.sectors), (p.index, p.first_lba, p.sectors));
+        assert!(p.layout.areas().iter().all(|a| a.end() <= p.sectors as u64));
+        assert_eq!(DataLayout::parse_copy(&p.layout.encode(), p.sectors as u64), Ok(p.layout));
     }
 
     // A ring of 2-4 blocks.
