@@ -109,6 +109,10 @@ views = "firewall"          # "all" (default): who resolves which local names
 reply = "null"              # null (default: 0.0.0.0 / ::, no data) | nxdomain
 deny = ["ads.example.com"]  # blocked for every network, subdomains too
 allow = ["ok.example.com"]  # always resolves, subdomains too (beats deny and lists)
+refresh_hours = 24          # lists fetched again (1–168, ±10 %)
+[[dns.blocklist]]           # a blocklist over HTTPS (at most 15)
+url = "https://big.oisd.nl/domainswild2"
+networks = ["guest"]        # default: every network and the WireGuard peers
 [[dns.host]]                # local records beside DHCP names
 name = "nas"
 ip = "10.10.0.10"
@@ -453,7 +457,16 @@ blocked name gets `0.0.0.0` / `::` for A / AAAA and no data for other types (`re
 or NXDOMAIN (`reply = "nxdomain"`), with TTL 10 s and EDE 15 (Blocked); the router's own lookups
 (SNTP, DoT names) are never blocked; local names come first. `/api/status` `dns.block`: entries,
 bytes, blocked and allowed queries, per network. Lab check `LAB_BLOCK=1` (control
-`LAB_BLOCK=0`). Blocklists from URLs follow (M21 step 3).
+`LAB_BLOCK=0`).
+
+`[[dns.blocklist]]` (M21 step 3): `url` (`https://` only, at most 512 bytes, no user info, each
+once; hosts, plain domains, `*.x`, adblock `||x^` / `@@||x^` and dnsmasq lines), `networks`
+(names of networks or `wireguard`; empty = every network and the peers). At most 15. Fetched by
+the router once the WAN is up and every `refresh_hours` (a conditional GET, mostly 304), with
+`dns.tls_ca` beside Mozilla's roots; until a list loads its names resolve (fail-open), a failed
+fetch keeps its last entries and is retried after 5, 15 and 60 minutes. `POST
+/api/dns/block/update` fetches every list now; `/api/status` `dns.block.sources` per list: state,
+error, entries, bytes, downloads, 304s, failures, last success, next fetch, hits.
 
 ### `[dns] domain`
 The default local domain (version 1's `lan.domain`, default `home.arpa`, the

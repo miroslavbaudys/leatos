@@ -1,0 +1,13 @@
+#!/usr/bin/busybox sh
+# DNS blocklist lab helper (LAB_BLOCK): ?v2 replaces /blocklist-hosts.txt
+# (tracker.isp.example out, later.isp.example in), ?gone removes it (the
+# router's next fetch gets 404).
+bb=/usr/bin/busybox
+echo "Content-Type: text/plain"
+echo
+case "$QUERY_STRING" in
+  v2) $bb printf '# version 2\n0.0.0.0 later.isp.example\n0.0.0.0 lists.isp.example\n' >/www/blocklist-hosts.txt.new \
+        && $bb mv /www/blocklist-hosts.txt.new /www/blocklist-hosts.txt && echo "v2=OK" || echo "v2=FAIL" ;;
+  gone) $bb rm -f /www/blocklist-hosts.txt && echo "gone=OK" || echo "gone=FAIL" ;;
+  *) echo "unknown" ;;
+esac

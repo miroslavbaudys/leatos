@@ -315,6 +315,17 @@ Modes that imply `LAB_GUEST=1`:
   ntp.isp.example → `0.0.0.0` for clients while the router's own SNTP still syncs from it (the
   ntp check: router lookups are exempt); ok.ads.lab.example is forwarded (the ISP's NXDOMAIN);
   `/api/status` `dns.block.blocked` rises. Negative control `LAB_BLOCK=0` (no `[dns.block]`).
+  Blocklists (M21 step 3): the ISP serves `https://lists.isp.example/blocklist-hosts.txt` (for
+  everyone; it lists its own host) and `blocklist-adblock.txt` (`networks = ["guest"]`) through
+  stunnel on :443 with the lab CA (in `dns.tls_ca`). Checks: both lists load; from the LAN
+  tracker.isp.example → `0.0.0.0` / `::`, lists.isp.example → `0.0.0.0` (yet the router fetched
+  from it: its own lookups are exempt), x.tracker.isp.example not blocked (hosts entries are
+  exact), adhost.isp.example resolves; from the guest x.adhost.isp.example → `0.0.0.0`; the list
+  changed (`cgi-bin/blocklist?v2`) + `POST /api/dns/block/update`: later.isp.example blocked,
+  tracker.isp.example resolves; a second update gets 304; the list removed (`?gone`): failed
+  with HTTP 404, later.isp.example still blocked. Negative controls `LAB_BLOCK_LISTS=0` (no
+  `[[dns.blocklist]]`) and `LAB_BLOCK_CA=0` (lab CA not trusted: the lists fail with a TLS
+  error); the list checks fail.
 - `LAB_MDNS=1` (docs/mdns.md): rule guest-printers reflects `_ipp._tcp` guest → lan. The client
   announces on VLAN 20 (crafted, `nc -u`), checked by the router's counters and on the LAN capture
   (copy from 192.168.1.1, TTL 255, `_ipp` only; IGMP joins on both networks, with `LAB_IPV6=1`

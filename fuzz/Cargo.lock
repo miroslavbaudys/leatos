@@ -172,6 +172,7 @@ name = "config"
 version = "0.1.0"
 dependencies = [
  "auth",
+ "proto-http",
  "proto-mdns",
  "proto-wg",
  "rustls-pki-types",

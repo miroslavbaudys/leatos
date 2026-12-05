@@ -30,6 +30,10 @@ pub const MAX_ROUTES: usize = 16;
 pub const MAX_DNS_HOSTS: usize = 256;
 /// `dns.block.allow` / `deny` entries at most, each.
 pub const MAX_DNS_BLOCK_NAMES: usize = 1024;
+/// `[[dns.blocklist]]` entries: a 16-bit source mask per entry, source 0
+/// = `[dns.block]` (docs/dns-blocklists.md §3.2).
+pub const MAX_DNS_BLOCKLISTS: usize = 15;
+pub const MAX_BLOCKLIST_URL: usize = 512;
 /// `dns.upstreams` entries.
 pub const MAX_DNS_UPSTREAMS: usize = 4;
 /// `dns.tls_ca`: size and certificates.
@@ -1054,6 +1058,7 @@ fn dns(c: &Config, x: &mut Issues) {
     upstreams(d, x);
     dns_hosts(c, x);
     dns_block(d, x);
+    dns_blocklists(c, x);
 }
 
 /// `[dns.block]` (docs/dns-blocklists.md §2): names of two labels or more,
@@ -1074,6 +1079,39 @@ fn dns_block(d: &crate::Dns, x: &mut Issues) {
                 x.add(path, format!("\"{n}\" is listed twice"));
             } else if what == "deny" && b.allow.iter().any(|a| a.trim_end_matches('.').eq_ignore_ascii_case(&lower)) {
                 x.add(path, format!("\"{n}\" is also in dns.block.allow"));
+            }
+        }
+    }
+}
+
+/// `[[dns.blocklist]]`: HTTPS URLs, each once; networks that exist.
+fn dns_blocklists(c: &Config, x: &mut Issues) {
+    let b = &c.dns.block;
+    if !(1..=168).contains(&b.refresh_hours) {
+        x.add("dns.block.refresh_hours", "must be 1–168");
+    }
+    let lists = &c.dns.blocklists;
+    if lists.len() > MAX_DNS_BLOCKLISTS {
+        x.add("dns.blocklist", format!("at most {MAX_DNS_BLOCKLISTS} lists"));
+    }
+    let mut urls = BTreeSet::new();
+    for (i, l) in lists.iter().enumerate() {
+        let path = format!("dns.blocklist[{i}]");
+        if l.url.len() > MAX_BLOCKLIST_URL {
+            x.add(format!("{path}.url"), format!("at most {MAX_BLOCKLIST_URL} bytes"));
+        } else {
+            match proto_http::client::Url::parse(&l.url) {
+                Err(e) => x.add(format!("{path}.url"), e.to_string()),
+                Ok(u) if !urls.insert(u.to_string()) => x.add(format!("{path}.url"), "listed twice"),
+                Ok(_) => {}
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for (j, n) in l.networks.iter().enumerate() {
+            if c.view_index(n).is_none() {
+                x.add(format!("{path}.networks[{j}]"), format!("no network \"{n}\""));
+            } else if !seen.insert(n) {
+                x.add(format!("{path}.networks[{j}]"), format!("\"{n}\" is listed twice"));
             }
         }
     }

@@ -1061,7 +1061,11 @@ pub async fn run(
 
         // More frames arrived while we worked: go round again, after
         // letting the datapath run.
-        if cli.more() || crate::net::local::pending() || sh.links.iter().any(|l| !l.local_rx.lock().is_empty()) {
+        if cli.more()
+            || crate::net::local::pending()
+            || sh.links.iter().any(|l| !l.local_rx.lock().is_empty())
+            || services.as_ref().is_some_and(LanServices::busy)
+        {
             crate::executor::yield_now().await;
             continue;
         }

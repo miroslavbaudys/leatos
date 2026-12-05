@@ -323,6 +323,21 @@
 #                        router's dns.block.blocked counter rises. Negative
 #                        control: LAB_BLOCK=0 (no [dns.block]: the blocked
 #                        checks fail).
+#                        Blocklists (M21 step 3): the ISP serves
+#                        https://lists.isp.example/blocklist-hosts.txt (for
+#                        everyone; lists its own host) and
+#                        blocklist-adblock.txt (networks = guest), the lab CA
+#                        in dns.tls_ca. Checks: both lists load, from the
+#                        LAN tracker.isp.example -> 0.0.0.0 / ::,
+#                        x.tracker.isp.example not blocked (hosts entries are
+#                        exact), adhost.isp.example resolves; from the guest
+#                        x.adhost.isp.example -> 0.0.0.0; the list changed +
+#                        POST /api/dns/block/update: later.isp.example
+#                        blocked, tracker.isp.example resolves; the list
+#                        gone (404): failed, its entries kept. Negative
+#                        controls: LAB_BLOCK_LISTS=0 (no [[dns.blocklist]]),
+#                        LAB_BLOCK_CA=0 (lab CA not trusted: the lists fail
+#                        with a TLS error).
 #   LAB_DOT=1            DNS over TLS, strict (docs/dns-over-tls.md): the
 #                        router boots from a store with dns.tls, upstream
 #                        203.0.113.1#dns.isp.example and a CA made for this
@@ -678,6 +693,8 @@ MDNS_RULES="${LAB_MDNS_RULES:-1}"
 WAN_OPEN="${LAB_WAN_OPEN:-}"
 DNS_VIEWS="${LAB_DNS_VIEWS:-}"
 BLOCK="${LAB_BLOCK:-}"
+BLOCK_LISTS="${LAB_BLOCK_LISTS:-1}"
+BLOCK_CA="${LAB_BLOCK_CA:-1}"
 ROUTES="${LAB_ROUTES:-}"
 [[ -n "$ROUTES" ]] && GUEST=1
 PORTS="${LAB_PORTS:-}"
@@ -766,14 +783,15 @@ ALPINE_DIR=$(scripts/lab/fetch-alpine.sh $MODLOOP ${LAB_INITRD_KEA:+kea} | tail 
 ISP_INITRD=$(scripts/lab/build-initrd.sh isp | tail -1)
 CLIENT_INITRD=$(scripts/lab/build-initrd.sh client | tail -1)
 
-if [[ -n "$DOT" ]]; then
+if [[ -n "$DOT" || "$BLOCK" == 1 ]]; then
   # A CA and the ISP's DoT certificate (RSA under an ECDSA CA), made per run
-  # and valid from now; the server's half goes into the ISP's initrd.
+  # and valid from now; the server's half goes into the ISP's initrd. It
+  # also serves HTTPS as lists.isp.example (LAB_BLOCK's lists).
   mkdir -p "$WORK/dot/etc/dot"; d="$WORK/dot"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$d/ca.key" -out "$d/ca.pem" -days 30 \
     -subj "/CN=leatos lab CA" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
   openssl req -newkey rsa:2048 -nodes -keyout "$d/etc/dot/server.key" -out "$d/server.csr" -subj "/CN=dns.isp.example" 2>/dev/null
-  printf 'subjectAltName=DNS:dns.isp.example\nbasicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' >"$d/ext.cnf"
+  printf 'subjectAltName=DNS:dns.isp.example,DNS:lists.isp.example\nbasicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' >"$d/ext.cnf"
   openssl x509 -req -in "$d/server.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" -CAcreateserial -days 30 -extfile "$d/ext.cnf" -out "$d/etc/dot/server.pem" 2>/dev/null
   ( cd "$d" && find etc | cpio -o -H newc 2>/dev/null | gzip -9 ) >"$WORK/isp-dot.cpio.gz"
   cat "$ISP_INITRD" "$WORK/isp-dot.cpio.gz" >"$WORK/isp-initrd.img"
@@ -821,6 +839,10 @@ dns_toml() {
     fi
     if [[ "$DOT_CA" == 1 ]]; then printf 'tls_ca = """\n'; cat "$WORK/dot/ca.pem"; printf '"""\n'; fi
   fi
+  # The lab CA for the blocklists' HTTPS (LAB_DOT puts it in above).
+  if [[ -z "$DOT" && "$BLOCK" == 1 && "$BLOCK_LISTS" == 1 && "$BLOCK_CA" == 1 ]]; then
+    printf 'tls_ca = """\n'; cat "$WORK/dot/ca.pem"; printf '"""\n'
+  fi
   [[ "$DNS_VIEWS" == 1 ]] && printf 'views = "firewall"\n'
   if [[ -n "$DNS_VIEWS" && "$DNS_HOSTS" == 1 ]]; then
     printf '\n[[dns.host]]\nname = "split"\nip = "192.168.1.50"\nnetworks = ["lan"]\n'
@@ -829,6 +851,10 @@ dns_toml() {
   fi
   if [[ "$BLOCK" == 1 ]]; then
     printf '\n[dns.block]\ndeny = ["ads.lab.example", "ntp.isp.example"]\nallow = ["ok.ads.lab.example"]\n'
+    if [[ "$BLOCK_LISTS" == 1 ]]; then
+      printf '\n[[dns.blocklist]]\nurl = "https://lists.isp.example/blocklist-hosts.txt"\n'
+      printf '\n[[dns.blocklist]]\nurl = "https://lists.isp.example/blocklist-adblock.txt"\nnetworks = ["guest"]\n'
+    fi
   fi
   return 0
 }

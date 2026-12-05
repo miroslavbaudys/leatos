@@ -126,7 +126,9 @@ fn later(d: Duration) -> timer::Instant {
     timer::Instant::now().checked_add(d).unwrap_or(timer::Instant::now())
 }
 
-fn tls_config(ca: Option<&str>) -> Result<proto_dot::Config, String> {
+/// TLS client settings: Mozilla's roots plus `dns.tls_ca`, the kernel's
+/// randomness and clock (DoT and the blocklists, `net::blocklist`).
+pub(crate) fn tls_config(ca: Option<&str>) -> Result<proto_dot::Config, String> {
     let extra = match ca {
         Some(pem) => proto_dot::certs_from_pem(pem).map_err(|e| alloc::format!("dns.tls_ca: {e}"))?,
         None => Vec::new(),

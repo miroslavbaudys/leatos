@@ -3,7 +3,12 @@
 //! in, kept as keyed 64-bit hashes.
 //!
 //! - [`ListBuilder`]: one source (a list's text fed in chunks of any size,
-//!   or names added one by one) into a sorted [`List`].
+//!   or names added one by one) into a [`List`] of sorted runs: every
+//!   [`RUN`] entries are sorted as they come, so no step sorts a whole list.
+//! - [`SetBuilder`]: the sources' runs merged in steps of a bounded number
+//!   of entries ([`SetBuilder::step`]), so the caller can yield between
+//!   them (a 1M-entry sort at once takes about 100 ms on a 1 GHz core);
+//!   [`BlockSet::new`] does it in one go.
 //! - [`BlockSet`]: the sources merged, each with the views it applies to;
 //!   [`BlockSet::check`] says whether a name is blocked for a view.
 //!
@@ -21,8 +26,11 @@
 
 use crate::siphash::siphash24;
 use crate::zone::View;
+use alloc::collections::BinaryHeap;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 use core::fmt;
 use core::net::IpAddr;
 
@@ -34,6 +42,9 @@ pub const MAX_ENTRIES: usize = 2_000_000;
 pub const MAX_LINE: usize = 1024;
 /// TTL of a blocked answer, and the minimum of its SOA.
 pub const TTL: u32 = 10;
+/// Entries sorted at a time while a list is read (about 1 ms on a 1 GHz
+/// core).
+pub const RUN: usize = 8192;
 
 /// The entry bit "and its subdomains".
 const SUB: u64 = 1;
@@ -85,9 +96,41 @@ pub struct ListBuilder {
     /// The current line is over [`MAX_LINE`]: drop the rest of it.
     skipping: bool,
     scratch: String,
-    block: Vec<u64>,
-    allow: Vec<u64>,
+    block: Runs,
+    allow: Runs,
     pub stats: ListStats,
+}
+
+/// Entries in sorted runs of [`RUN`] (the last may be shorter).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Runs {
+    keys: Vec<u64>,
+    /// Where each run ends; `keys` past the last end are not sorted yet.
+    ends: Vec<usize>,
+}
+
+impl Runs {
+    fn push(&mut self, k: u64) {
+        self.keys.push(k);
+        let start = self.ends.last().copied().unwrap_or(0);
+        if self.keys.len() - start == RUN {
+            self.seal();
+        }
+    }
+
+    /// Sort the entries after the last run into one.
+    fn seal(&mut self) {
+        let start = self.ends.last().copied().unwrap_or(0);
+        if self.keys.len() > start {
+            self.keys[start..].sort_unstable();
+            self.ends.push(self.keys.len());
+        }
+    }
+
+    fn runs(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let starts = core::iter::once(0).chain(self.ends.iter().copied());
+        starts.zip(self.ends.iter().copied())
+    }
 }
 
 /// One line, classified.
@@ -179,15 +222,15 @@ impl ListBuilder {
             line: Vec::new(),
             skipping: false,
             scratch: String::new(),
-            block: Vec::new(),
-            allow: Vec::new(),
+            block: Runs::default(),
+            allow: Runs::default(),
             stats: ListStats::default(),
         }
     }
 
-    /// Entries so far.
+    /// Entries so far (duplicates included).
     pub fn len(&self) -> usize {
-        self.block.len() + self.allow.len()
+        self.block.keys.len() + self.allow.keys.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -279,7 +322,7 @@ impl ListBuilder {
         Ok(())
     }
 
-    /// The source, sorted. A last line without a newline counts.
+    /// The source, in sorted runs. A last line without a newline counts.
     pub fn finish(mut self) -> Result<List, TooMany> {
         if self.skipping {
             self.stats.lines += 1;
@@ -288,10 +331,8 @@ impl ListBuilder {
             let line = core::mem::take(&mut self.line);
             self.parse_line(&line)?;
         }
-        self.block.sort_unstable();
-        self.block.dedup();
-        self.allow.sort_unstable();
-        self.allow.dedup();
+        self.block.seal();
+        self.allow.seal();
         Ok(List {
             block: self.block,
             allow: self.allow,
@@ -303,15 +344,20 @@ impl ListBuilder {
 /// One source, read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct List {
-    block: Vec<u64>,
-    allow: Vec<u64>,
+    block: Runs,
+    allow: Runs,
     pub stats: ListStats,
 }
 
 impl List {
-    /// Distinct entries.
+    /// Entries (duplicates included).
     pub fn len(&self) -> usize {
-        self.block.len() + self.allow.len()
+        self.block.keys.len() + self.allow.keys.len()
+    }
+
+    /// Bytes its entries take.
+    pub fn bytes(&self) -> usize {
+        (self.block.keys.capacity() + self.allow.keys.capacity()) * 8
     }
 
     pub fn is_empty(&self) -> bool {
@@ -327,30 +373,119 @@ struct Table {
 }
 
 impl Table {
-    /// Sorted lists merged: one entry per key, the sources' bits OR-ed.
-    fn merge(lists: &[&[u64]]) -> Table {
-        let total = lists.iter().map(|l| l.len()).sum();
-        let mut t = Table {
+    fn get(&self, k: u64) -> u16 {
+        self.keys.binary_search(&k).map_or(0, |i| self.masks[i])
+    }
+}
+
+/// A [`BlockSet`] being built: the sources' sorted runs merged through a
+/// heap, a bounded number of entries per [`SetBuilder::step`].
+pub struct SetBuilder {
+    key: HashKey,
+    sources: Vec<Arc<List>>,
+    views: Vec<View>,
+    /// Merging the allow entries (after the block entries).
+    allow: bool,
+    /// Per run: (source, next, end).
+    runs: Vec<(usize, usize, usize)>,
+    /// (next key, run) of every run not used up.
+    heap: BinaryHeap<Reverse<(u64, usize)>>,
+    out: Table,
+    block: Table,
+}
+
+impl SetBuilder {
+    /// `sources` (at most [`MAX_SOURCES`]; more are left out) with the views
+    /// each applies to; their lists must be built with `key`. The lists are
+    /// shared, so the caller can keep them for the next build.
+    pub fn new(key: HashKey, mut sources: Vec<(View, Arc<List>)>) -> Self {
+        sources.truncate(MAX_SOURCES);
+        let mut b = SetBuilder {
+            key,
+            views: sources.iter().map(|(v, _)| *v).collect(),
+            sources: sources.into_iter().map(|(_, l)| l).collect(),
+            allow: false,
+            runs: Vec::new(),
+            heap: BinaryHeap::new(),
+            out: Table::default(),
+            block: Table::default(),
+        };
+        b.start();
+        b
+    }
+
+    /// Set up the merge of the block (or allow) entries.
+    fn start(&mut self) {
+        self.runs.clear();
+        self.heap.clear();
+        let mut total = 0;
+        for (s, l) in self.sources.iter().enumerate() {
+            let r = if self.allow { &l.allow } else { &l.block };
+            total += r.keys.len();
+            for (start, end) in r.runs() {
+                if start < end {
+                    self.heap.push(Reverse((r.keys[start], self.runs.len())));
+                    self.runs.push((s, start, end));
+                }
+            }
+        }
+        self.out = Table {
             keys: Vec::with_capacity(total),
             masks: Vec::with_capacity(total),
         };
-        let mut at: Vec<usize> = alloc::vec![0; lists.len()];
-        while let Some(min) = lists.iter().zip(&at).filter_map(|(l, &i)| l.get(i)).min().copied() {
-            let mut mask = 0u16;
-            for (s, l) in lists.iter().enumerate() {
-                if l.get(at[s]) == Some(&min) {
-                    mask |= 1 << s;
-                    at[s] += 1;
-                }
-            }
-            t.keys.push(min);
-            t.masks.push(mask);
-        }
-        t
     }
 
-    fn get(&self, k: u64) -> u16 {
-        self.keys.binary_search(&k).map_or(0, |i| self.masks[i])
+    /// Entries still to merge.
+    pub fn remaining(&self) -> usize {
+        self.runs.iter().map(|&(_, at, end)| end - at).sum::<usize>()
+            + if self.allow { 0 } else { self.sources.iter().map(|l| l.allow.keys.len()).sum() }
+    }
+
+    /// Merge up to `budget` more entries; the set once it is complete.
+    pub fn step(&mut self, budget: usize) -> Option<BlockSet> {
+        for _ in 0..budget {
+            let Some(Reverse((k, run))) = self.heap.pop() else {
+                if self.allow {
+                    return Some(self.finish());
+                }
+                self.block = core::mem::take(&mut self.out);
+                self.allow = true;
+                self.start();
+                continue;
+            };
+            let (s, at, end) = &mut self.runs[run];
+            let bit = 1u16 << *s;
+            *at += 1;
+            if *at < *end {
+                let l = &self.sources[*s];
+                let r = if self.allow { &l.allow } else { &l.block };
+                self.heap.push(Reverse((r.keys[*at], run)));
+            }
+            if self.out.keys.last() == Some(&k) {
+                *self.out.masks.last_mut().expect("as keys") |= bit;
+            } else {
+                self.out.keys.push(k);
+                self.out.masks.push(bit);
+            }
+        }
+        None
+    }
+
+    fn finish(&mut self) -> BlockSet {
+        let mut block = core::mem::take(&mut self.block);
+        let mut allow = core::mem::take(&mut self.out);
+        // Duplicates within and across sources made the capacity too big.
+        block.keys.shrink_to_fit();
+        block.masks.shrink_to_fit();
+        allow.keys.shrink_to_fit();
+        allow.masks.shrink_to_fit();
+        BlockSet {
+            key: self.key,
+            block,
+            allow,
+            views: core::mem::take(&mut self.views),
+            stats: self.sources.iter().map(|l| l.stats).collect(),
+        }
     }
 }
 
@@ -405,18 +540,13 @@ impl fmt::Debug for BlockSet {
 }
 
 impl BlockSet {
-    /// `sources` (at most [`MAX_SOURCES`]; more are left out) with the views
-    /// each applies to; their lists must be built with `key`.
-    pub fn new(key: HashKey, mut sources: Vec<(View, List)>) -> Self {
-        sources.truncate(MAX_SOURCES);
-        let block: Vec<&[u64]> = sources.iter().map(|(_, l)| l.block.as_slice()).collect();
-        let allow: Vec<&[u64]> = sources.iter().map(|(_, l)| l.allow.as_slice()).collect();
-        BlockSet {
-            key,
-            block: Table::merge(&block),
-            allow: Table::merge(&allow),
-            views: sources.iter().map(|(v, _)| *v).collect(),
-            stats: sources.iter().map(|(_, l)| l.stats).collect(),
+    /// `sources` merged at once (see [`SetBuilder`] for the same in steps).
+    pub fn new(key: HashKey, sources: Vec<(View, List)>) -> Self {
+        let mut b = SetBuilder::new(key, sources.into_iter().map(|(v, l)| (v, Arc::new(l))).collect());
+        loop {
+            if let Some(s) = b.step(usize::MAX) {
+                return s;
+            }
         }
     }
 
@@ -571,7 +701,7 @@ mod tests {
                 b.feed(c).unwrap();
             }
             let l = b.finish().unwrap();
-            assert_eq!((l.block.clone(), l.stats), (whole.block.clone(), whole.stats), "chunks of {size}");
+            assert_eq!(l, whole, "chunks of {size}");
         }
         assert_eq!(whole.stats.blocked, 5);
     }
@@ -642,6 +772,51 @@ mod tests {
         assert_eq!(b.add("nope", true, false), Ok(false));
         assert_eq!(b.add("b.example", true, true), Ok(true));
         assert_eq!(b.add("c.example", true, false), Err(TooMany));
+    }
+
+    #[test]
+    fn runs_merge_in_steps_like_at_once() {
+        // Several runs per list, duplicates within and across lists.
+        let n = RUN * 2 + 100;
+        let mut a = ListBuilder::new(KEY, MAX_ENTRIES);
+        let mut b = ListBuilder::new(KEY, MAX_ENTRIES);
+        for i in 0..n {
+            // a: n<i>, subdomains for every third, every 50th allowed.
+            a.add(&alloc::format!("n{i}.example"), i % 3 == 0, i % 50 == 0).unwrap();
+            // b: the even ones, exact.
+            b.add(&alloc::format!("n{}.example", i * 2), false, false).unwrap();
+        }
+        a.add("n4.example", false, false).unwrap();
+        let (a, b) = (Arc::new(a.finish().unwrap()), Arc::new(b.finish().unwrap()));
+        assert!(a.block.ends.len() >= 2 && b.block.ends.len() >= 3);
+        let both = LAN.union(GUEST);
+        let mut sb = SetBuilder::new(KEY, vec![(LAN, a.clone()), (both, b.clone())]);
+        let mut steps = 0;
+        let stepped = loop {
+            steps += 1;
+            if let Some(s) = sb.step(1000) {
+                break s;
+            }
+            assert!(sb.remaining() > 0);
+        };
+        assert!(steps > 30, "{steps}");
+        let whole = BlockSet::new(KEY, vec![(LAN, (*a).clone()), (both, (*b).clone())]);
+        assert_eq!(stepped.block.keys, whole.block.keys);
+        assert_eq!(stepped.block.masks, whole.block.masks);
+        assert_eq!(stepped.allow.keys, whole.allow.keys);
+        assert!(stepped.block.keys.windows(2).all(|w| w[0] < w[1]));
+        // Every distinct entry once.
+        let mut distinct: Vec<u64> = a.block.keys.iter().chain(&b.block.keys).copied().collect();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(stepped.blocked_len(), distinct.len());
+        assert_eq!(blocked(&stepped, "n4.example", LAN), Some((0, "exact")));
+        assert_eq!(blocked(&stepped, "n4.example", GUEST), Some((1, "exact")));
+        assert_eq!(stepped.check("x.n4.example", LAN), Verdict::Pass);
+        assert_eq!(blocked(&stepped, "x.n3.example", LAN), Some((0, "sub")));
+        // a allows n100 for LAN; b blocks it for both.
+        assert_eq!(stepped.check("n100.example", LAN), Verdict::Allowed);
+        assert_eq!(blocked(&stepped, "n100.example", GUEST), Some((1, "exact")));
     }
 
     #[test]

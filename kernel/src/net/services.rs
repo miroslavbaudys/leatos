@@ -41,7 +41,8 @@ use proto_dhcp::v4::packet::{CLIENT_PORT, SERVER_PORT};
 use proto_dhcp::v4::persist;
 use proto_dhcp::v4::server::{self as dhcp, Event as DhcpEvent};
 use proto_dhcp::v6::ra::{Advertiser, RaConfig};
-use proto_dns::block::{self, BlockSet, HashKey, ListBuilder};
+use crate::net::blocklist::{self, Blocklists};
+use proto_dns::block::{BlockSet, HashKey};
 use proto_dns::resolver::{self, Action, Resolver};
 use proto_dns::zone::{Source, View, Zone};
 
@@ -177,8 +178,8 @@ pub struct LanServices {
     /// One forwarder and cache for all networks; one local zone, answered
     /// per network (docs/dns-views.md).
     dns: Resolver,
-    /// The key of the blocked names' hashes (random per boot).
-    block_key: HashKey,
+    /// Names to block: `[dns.block]` and the lists it fetches.
+    blocklists: Blocklists,
     /// Who resolves which addresses' names (`dns.views`): new leases.
     names: NameVisibility,
     /// The `[[dns.host]]` entries in the zone (their hits follow them
@@ -444,28 +445,6 @@ fn resolver_config(d: &config::Dns) -> resolver::Config {
     }
 }
 
-/// Every network and the WireGuard peers: who the config's own
-/// `dns.block` entries apply to (never the router's own lookups).
-const BLOCK_EVERYONE: View = View(!View::ROUTER.0);
-
-/// The names to block (docs/dns-blocklists.md): for now the config's own
-/// `dns.block.deny` and `allow`, each with its subdomains (source 0).
-/// `None` when there are none.
-fn block_set(d: &config::Dns, key: HashKey) -> Option<BlockSet> {
-    if d.block_deny.is_empty() && d.block_allow.is_empty() {
-        return None;
-    }
-    let mut own = ListBuilder::new(key, block::MAX_ENTRIES);
-    for (names, allow) in [(&d.block_deny, false), (&d.block_allow, true)] {
-        for n in names {
-            // Validated names, far below the limit: nothing to report.
-            let _ = own.add(n, true, allow);
-        }
-    }
-    let own = own.finish().ok()?;
-    Some(BlockSet::new(key, vec![(BLOCK_EVERYONE, own)]))
-}
-
 fn block_log(set: Option<&BlockSet>, nxdomain: bool) {
     if let Some(s) = set {
         println!(
@@ -665,8 +644,10 @@ impl LanServices {
         let mut key = [0u8; 16];
         key[..8].copy_from_slice(&crate::entropy::u64().to_le_bytes());
         key[8..].copy_from_slice(&crate::entropy::u64().to_le_bytes());
-        let block_key = HashKey::new(key);
-        dns.set_block(block_set(&dns_cfg, block_key));
+        let mut blocklists = Blocklists::new(HashKey::new(key), &dns_cfg);
+        if let Some(set) = blocklists.try_build_at_once() {
+            dns.set_block(set);
+        }
         block_log(dns.block(), dns_cfg.block_nxdomain);
         let nets = cfgs
             .into_iter()
@@ -684,7 +665,7 @@ impl LanServices {
             tunnel,
             tunnel_tcp,
             dns,
-            block_key,
+            blocklists,
             names,
             local_hosts,
             upstream,
@@ -882,8 +863,10 @@ impl LanServices {
         self.local_hosts = local_hosts;
         self.names = names;
         self.dns.reconfigure(resolver_config(&dns_cfg));
-        self.dns.set_block(block_set(&dns_cfg, self.block_key));
-        block_log(self.dns.block(), dns_cfg.block_nxdomain);
+        if let Some(set) = self.blocklists.reconfigure(&dns_cfg, &mut hosts[0]) {
+            self.dns.set_block(set);
+            block_log(self.dns.block(), dns_cfg.block_nxdomain);
+        }
         self.apply_upstreams(hosts);
         if let Some(n) = self.ntp.as_mut() {
             n.reconfigure();
@@ -1109,6 +1092,7 @@ impl LanServices {
         if let Some(n) = self.ntp.as_mut() {
             n.set_wan(up);
         }
+        self.blocklists.set_wan(up);
         self.wan_changed = true;
     }
 
@@ -1170,6 +1154,9 @@ impl LanServices {
                     if let Some(n) = self.ntp.as_mut() {
                         n.dns_answer(&data, now_ms());
                     }
+                }
+                Action::Reply { to, data, .. } if to == blocklist::SELF_CLIENT => {
+                    self.blocklists.dns_answer(&data, &mut hosts[0]);
                 }
                 Action::Reply { to, data, tcp: true } => {
                     // The connection's network (the one its query came in
@@ -1417,6 +1404,17 @@ impl LanServices {
         if let Some(n) = self.ntp.as_mut() {
             n.step(sh);
         }
+        // Blocklists: a download, a merge, in bounded steps.
+        if wan_changed {
+            self.blocklists.wan_changed(&mut hosts[0]);
+        }
+        if let Some(set) = self.blocklists.step(&mut hosts[0]) {
+            self.dns.set_block(set);
+        }
+        for q in self.blocklists.lookups() {
+            let actions = self.dns.handle_query_in(now_ms(), blocklist::SELF_CLIENT, View::ROUTER, &q);
+            self.send_dns(hosts, sh, actions);
+        }
 
         // DNS: retries / timeouts.
         let actions = self.dns.poll(now_ms());
@@ -1482,6 +1480,17 @@ impl LanServices {
         (dns_tcp::accepted(), open)
     }
 
+    /// Work that should not wait for a packet or a timer (a blocklist
+    /// download or merge cut at its step budget): yield and step again.
+    pub fn busy(&self) -> bool {
+        self.blocklists.busy()
+    }
+
+    /// The blocklists' state (`/api/status`, CLI).
+    pub fn blocklists(&self) -> &Blocklists {
+        &self.blocklists
+    }
+
     /// When `step` must run again even without traffic.
     pub fn next_deadline(&self) -> timer::Instant {
         let ms_now = now_ms();
@@ -1502,6 +1511,9 @@ impl LanServices {
         }
         if let Some(at) = self.mdns.next_deadline_ms() {
             wait_ms = wait_ms.min(at.saturating_sub(ms_now));
+        }
+        if let Some(at) = self.blocklists.next_deadline() {
+            wait_ms = wait_ms.min(at.saturating_duration_since(timer::Instant::now()).as_millis() as u64);
         }
         if let Some(at) = self.up_tcp.next_deadline() {
             wait_ms = wait_ms.min(at.saturating_duration_since(timer::Instant::now()).as_millis() as u64);

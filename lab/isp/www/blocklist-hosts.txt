@@ -1,0 +1,5 @@
+# The lab's hosts-format blocklist (LAB_BLOCK), version 1. Its own host is
+# listed too: the router's own lookups are exempt, so it still fetches it.
+0.0.0.0 tracker.isp.example
+0.0.0.0 lists.isp.example
+127.0.0.1 localhost

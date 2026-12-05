@@ -509,6 +509,30 @@ fn dns_block() {
 }
 
 #[test]
+fn dns_blocklists() {
+    let doc = "version = 2\n[dns.block]\nrefresh_hours = 6\n[[dns.blocklist]]\nurl = \"https://big.oisd.nl/domainswild2\"\n\
+               [[dns.blocklist]]\nurl = \"https://lists.example/x.txt\"\nnetworks = [\"lan\"]\n";
+    let b = parse(doc).unwrap();
+    assert_eq!((b.dns.block.refresh_hours, b.dns.blocklists.len()), (6, 2));
+    assert_eq!(parse(&b.to_toml()).unwrap(), b);
+    assert!(issues(|c| c.dns = b.dns.clone()).is_empty());
+    assert_eq!(b.blocklists(), [(String::from("https://big.oisd.nl/domainswild2"), None), (String::from("https://lists.example/x.txt"), Some(1))]);
+    let list = |url: &str, nets: &[&str]| crate::DnsBlocklist { url: url.into(), networks: nets.iter().map(|s| (*s).into()).collect() };
+    assert_eq!(invalid(|c| c.dns.blocklists = alloc::vec![list("http://a.example/l", &[])]), ["dns.blocklist[0].url"]);
+    assert_eq!(invalid(|c| c.dns.blocklists = alloc::vec![list("https://u@a.example/l", &[])]), ["dns.blocklist[0].url"]);
+    assert_eq!(invalid(|c| c.dns.blocklists = alloc::vec![list("https://a.example/l", &["nope"])]), ["dns.blocklist[0].networks[0]"]);
+    assert_eq!(
+        invalid(|c| c.dns.blocklists = alloc::vec![list("https://a.example/l", &[]), list("HTTPS://A.example/l", &[])]),
+        ["dns.blocklist[1].url"]
+    );
+    let long = alloc::format!("https://a.example/{}", "x".repeat(600));
+    assert_eq!(invalid(move |c| c.dns.blocklists = alloc::vec![list(&long, &[])]), ["dns.blocklist[0].url"]);
+    let many = (0..16).map(|i| list(&alloc::format!("https://a.example/{i}"), &[])).collect();
+    assert_eq!(invalid(move |c| c.dns.blocklists = many), ["dns.blocklist"]);
+    assert_eq!(invalid(|c| c.dns.block.refresh_hours = 0), ["dns.block.refresh_hours"]);
+}
+
+#[test]
 fn dns_upstreams_and_tls() {
     // Cloudflare over TLS, as written by hand.
     let c = parse(

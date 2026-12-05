@@ -141,6 +141,16 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   `LocalLink`), opened on demand, 30 s idle close, backoff on failure, reconnect once SNTP sets the
   clock. Strict: with `dns.tls` no UDP upstream query and UDP answers ignored. Entropy from
   `entropy`, clock `wallclock`, build time floor `LEATOS_BUILD_TIME`.
+- `blocklist.rs`: DNS blocklists (docs/dns-blocklists.md §5) inside `LanServices`: source 0 =
+  `[dns.block]` allow / deny, then each `[[dns.blocklist]]`. One fetch at a time: the host
+  resolved as client `127.0.0.1:2` (`View::ROUTER`, never blocked), a `proto_tcp` socket on the
+  WAN from 61000–64999 (`TCP_CLIENT_PORTS`), `proto_dot::Stream` (`dot::tls_config`: Mozilla +
+  `dns.tls_ca`), `proto_http::client` (conditional GET, ≤ 3 redirects, ≤ 32 MiB), the body
+  parsed as it streams. Every `step` stops after 500 µs (reading, parsing and the
+  `block::SetBuilder` merge); `busy` makes `svc` yield and come back. Built set swapped in with
+  `Resolver::set_block`; small sets (≤ 4096 entries: boot, config edits) at once. Retries 5 /
+  15 / 60 min, refresh `refresh_hours` ± 10 %. `POST /api/dns/block/update`
+  (`request_update`); `/api/status` `dns.block` `sources`, `longest_step_us`, `build`.
 - `wan6.rs`: the WAN's IPv6 (docs/ipv6.md steps 3–5a).
   - The WAN's own address `config::wan_address6` (::1 in the prefix's last /64); the ISP's IPv6 DNS
     servers after the lease's (`LanServices::set_dns6`).

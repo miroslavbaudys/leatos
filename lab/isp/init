@@ -29,6 +29,10 @@
 #   in front of dnsmasq (TCP on 127.0.0.1:5300) with dnsd's names plus
 #   dot.isp.example, which only this server knows (plain.isp.example only
 #   dnsd does). Queries are logged as "isp-dot: ...".
+#   The same certificate (also for lists.isp.example) serves HTTPS on
+#   203.0.113.1:443 (stunnel in front of httpd): the DNS blocklists of
+#   LAB_BLOCK (/blocklist-hosts.txt, /blocklist-adblock.txt;
+#   cgi-bin/blocklist swaps or removes the first).
 bb=/usr/bin/busybox
 bx=/usr/bin/busybox-extras
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
@@ -201,6 +205,7 @@ if [ -f /etc/dot/server.pem ]; then
     for i in 1 2 3 4 5 6; do $bb ip -6 addr show | $bb grep '2001:db8:ffff::1/' | $bb grep -q tentative || break; $bb sleep 1; done
     $bb printf '[dot6]\naccept = 2001:db8:ffff::1:853\nconnect = 127.0.0.1:5300\ncert = /etc/dot/server.pem\nkey = /etc/dot/server.key\n' >>/tmp/stunnel.conf
   fi
+  $bb printf '[https]\naccept = 203.0.113.1:443\nconnect = 127.0.0.1:80\ncert = /etc/dot/server.pem\nkey = /etc/dot/server.key\n' >>/tmp/stunnel.conf
   /usr/bin/stunnel /tmp/stunnel.conf || { echo "LAB FAIL: isp: stunnel did not start"; $bb poweroff -f; }
   $bb tail -F /tmp/dot.log 2>/dev/null | while IFS= read -r l; do echo "isp-dot: $l"; done &
   echo "LAB isp: DNS over TLS on 203.0.113.1:853"

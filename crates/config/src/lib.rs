@@ -744,14 +744,35 @@ pub struct Dns {
     /// config's own entries to block or let through.
     #[serde(skip_serializing_if = "DnsBlock::is_default")]
     pub block: DnsBlock,
+    /// Blocklists fetched over HTTPS (docs/dns-blocklists.md §2).
+    #[serde(rename = "blocklist", skip_serializing_if = "Vec::is_empty")]
+    pub blocklists: Vec<DnsBlocklist>,
 }
 
+/// `[[dns.blocklist]]`: a list of names to block, fetched over HTTPS.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DnsBlocklist {
+    /// `https://` only (hosts, plain domains, adblock and dnsmasq lines).
+    pub url: String,
+    /// The networks it applies to (`wireguard`: the peers); empty = every
+    /// network and the WireGuard peers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub networks: Vec<String>,
+}
+
+/// `dns.block.refresh_hours` unless set.
+pub const DEFAULT_BLOCK_REFRESH_HOURS: u32 = 24;
+
 /// `[dns.block]` (docs/dns-blocklists.md §2).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DnsBlock {
     #[serde(skip_serializing_if = "BlockReply::is_null")]
     pub reply: BlockReply,
+    /// How often the lists are fetched again (1–168; ±10 % at random).
+    #[serde(skip_serializing_if = "is_default_refresh")]
+    pub refresh_hours: u32,
     /// Names that always resolve, with their subdomains (beat every
     /// list).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -762,10 +783,25 @@ pub struct DnsBlock {
     pub deny: Vec<String>,
 }
 
+impl Default for DnsBlock {
+    fn default() -> Self {
+        DnsBlock {
+            reply: BlockReply::Null,
+            refresh_hours: DEFAULT_BLOCK_REFRESH_HOURS,
+            allow: Vec::new(),
+            deny: Vec::new(),
+        }
+    }
+}
+
 impl DnsBlock {
     pub fn is_default(&self) -> bool {
         *self == DnsBlock::default()
     }
+}
+
+fn is_default_refresh(h: &u32) -> bool {
+    *h == DEFAULT_BLOCK_REFRESH_HOURS
 }
 
 /// The answer to a blocked name.
@@ -799,6 +835,7 @@ impl Default for Dns {
             tls: false,
             tls_ca: None,
             block: DnsBlock::default(),
+            blocklists: Vec::new(),
         }
     }
 }

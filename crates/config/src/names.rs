@@ -201,6 +201,16 @@ impl Config {
     }
 
     /// `[[dns.host]]`, resolved (in order).
+    /// `[[dns.blocklist]]`: (URL, network bits; `None` = every network and
+    /// the WireGuard peers).
+    pub fn blocklists(&self) -> Vec<(String, Option<u32>)> {
+        self.dns
+            .blocklists
+            .iter()
+            .map(|l| (l.url.clone(), (!l.networks.is_empty()).then(|| self.network_mask(&l.networks))))
+            .collect()
+    }
+
     pub fn local_hosts(&self) -> Vec<LocalHost> {
         let domains = self.local_domains();
         self.dns

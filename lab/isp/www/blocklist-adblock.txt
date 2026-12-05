@@ -1,0 +1,2 @@
+! The lab's adblock-format blocklist (LAB_BLOCK): for the guest network only.
+||adhost.isp.example^

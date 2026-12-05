@@ -208,6 +208,8 @@ enum Route {
     /// Credentials check for the page's login form.
     Login,
     Logout,
+    /// Fetch every DNS blocklist now (`net::blocklist`).
+    BlockUpdate,
     Log,
     /// The boot log (`console::boot_log`).
     LogBoot,
@@ -734,6 +736,7 @@ impl Mgmt {
             (Method::Post, "/api/config/revert") => Ok(Route::ConfigRevert),
             (Method::Post, "/api/login") => Ok(Route::Login),
             (Method::Post, "/api/logout") => Ok(Route::Logout),
+            (Method::Post, "/api/dns/block/update") => Ok(Route::BlockUpdate),
             (Method::Get, "/api/log") => Ok(Route::Log),
             (Method::Get, "/api/log/boot") => Ok(Route::LogBoot),
             (Method::Get, "/api/log/prev") => Ok(Route::LogPrev),
@@ -749,7 +752,7 @@ impl Mgmt {
                 | "/api/config/effective.json" | "/api/config/confirm"
                 | "/api/config/revert" | "/api/login" | "/api/logout" | "/api/log" | "/api/log/boot" | "/api/log/prev"
                 | "/api/disk/raw" | "/api/disk" | "/api/disk/selftest/short"
-                | "/api/disk/selftest/extended",
+                | "/api/disk/selftest/extended" | "/api/dns/block/update",
             ) => {
                 Err((405, "method not allowed"))
             }
@@ -785,6 +788,7 @@ impl Mgmt {
                         | Route::DiskRaw
                         | Route::Disk
                         | Route::DiskSelfTest(_)
+                        | Route::BlockUpdate
                 )
             {
                 self.authorized(&head, peer)?;
@@ -918,6 +922,10 @@ impl Mgmt {
                 if let Some(t) = token {
                     self.sessions.remove(t.trim());
                 }
+                self.conns[i].respond_json(200, "{\"ok\":true}");
+            }
+            Route::BlockUpdate => {
+                crate::net::blocklist::request_update();
                 self.conns[i].respond_json(200, "{\"ok\":true}");
             }
             Route::Log => {
@@ -1918,37 +1926,80 @@ fn status_json(
         );
         // Blocked names (docs/dns-blocklists.md): null when off.
         let (set, hits, views) = svc.dns_block();
-        match set {
-            None => s.push_str(",\"block\":null"),
-            Some(b) => {
-                let cfg = config::get();
+        let lists = svc.blocklists();
+        if set.is_none() && lists.sources.is_empty() {
+            s.push_str(",\"block\":null");
+        } else {
+            let cfg = config::get();
+            let _ = write!(
+                s,
+                ",\"block\":{{\"reply\":\"{}\",\"names\":{},\"allow_names\":{},\"bytes\":{},\"blocked\":{},\"allowed\":{},\"longest_step_us\":{},\"build\":",
+                if cfg.dns.block.reply == config::schema::BlockReply::Nxdomain { "nxdomain" } else { "null" },
+                set.map_or(0, |b| b.blocked_len()),
+                set.map_or(0, |b| b.allowed_len()),
+                set.map_or(0, |b| b.bytes()),
+                st.blocked,
+                st.block_allowed,
+                lists.longest_step.as_micros(),
+            );
+            match lists.last_build {
+                Some((took, steps)) => {
+                    let _ = write!(s, "{{\"ms\":{},\"steps\":{steps}}}", took.as_millis());
+                }
+                None => s.push_str("null"),
+            }
+            let _ = write!(s, ",\"sources\":[{{\"name\":\"config\",\"hits\":{}}}", hits.first().copied().unwrap_or(0));
+            let now = crate::timer::Instant::now();
+            let secs = |t: Option<crate::timer::Instant>, ago: bool| match t {
+                Some(t) if ago => alloc::format!("{}", now.saturating_duration_since(t).as_secs()),
+                Some(t) => alloc::format!("{}", t.saturating_duration_since(now).as_secs()),
+                None => String::from("null"),
+            };
+            for (i, l) in lists.sources.iter().enumerate() {
+                use crate::net::blocklist::Phase;
+                let (state, error) = match &l.phase {
+                    Phase::Waiting => ("waiting", None),
+                    Phase::Fetching => ("fetching", None),
+                    Phase::Loaded => ("loaded", None),
+                    Phase::NotModified => ("not_modified", None),
+                    Phase::Failed(e) => ("failed", Some(e.as_str())),
+                };
+                let st = l.list().map(|l| l.stats).unwrap_or_default();
                 let _ = write!(
                     s,
-                    ",\"block\":{{\"reply\":\"{}\",\"names\":{},\"allow_names\":{},\"bytes\":{},\"blocked\":{},\"allowed\":{},\"sources\":[{{\"name\":\"config\",\"hits\":{}}}],\"by_network\":[",
-                    if cfg.dns.block.reply == config::schema::BlockReply::Nxdomain { "nxdomain" } else { "null" },
-                    b.blocked_len(),
-                    b.allowed_len(),
-                    b.bytes(),
+                    ",{{\"name\":{},\"state\":\"{state}\",\"error\":{},\"entries\":{},\"blocks\":{},\"allows\":{},\"ignored\":{},\"lines\":{},\"bytes\":{},\"downloads\":{},\"not_modified\":{},\"failed\":{},\"last_ok_secs_ago\":{},\"next_in_secs\":{},\"hits\":{}}}",
+                    json_str(&l.url),
+                    error.map_or(String::from("null"), json_str),
+                    l.list().map_or(0, |l| l.len()),
                     st.blocked,
-                    st.block_allowed,
-                    hits.first().copied().unwrap_or(0)
+                    st.allowed,
+                    st.ignored,
+                    st.lines,
+                    l.bytes,
+                    l.downloads,
+                    l.not_modified,
+                    l.failed,
+                    secs(l.last_ok, true),
+                    secs(l.next_at(), false),
+                    hits.get(i + 1).copied().unwrap_or(0)
                 );
-                let names = cfg
-                    .networks
-                    .iter()
-                    .map(|n| n.name.as_str())
-                    .enumerate()
-                    .chain(core::iter::once((config::schema::WG_VIEW, config::schema::WG_VIEW_NAME)));
-                let mut first = true;
-                for (bit, name) in names {
-                    let n = views.get(bit).copied().unwrap_or(0);
-                    if n > 0 {
-                        let _ = write!(s, "{}{{\"name\":{},\"blocked\":{n}}}", if first { "" } else { "," }, json_str(name));
-                        first = false;
-                    }
-                }
-                s.push_str("]}");
             }
+            s.push_str("],\"by_network\":[");
+            let names = cfg
+                .networks
+                .iter()
+                .map(|n| n.name.as_str())
+                .enumerate()
+                .chain(core::iter::once((config::schema::WG_VIEW, config::schema::WG_VIEW_NAME)));
+            let mut first = true;
+            for (bit, name) in names {
+                let n = views.get(bit).copied().unwrap_or(0);
+                if n > 0 {
+                    let _ = write!(s, "{}{{\"name\":{},\"blocked\":{n}}}", if first { "" } else { "," }, json_str(name));
+                    first = false;
+                }
+            }
+            s.push_str("]}");
         }
         // Local names ([[dns.host]], config order) and the queries each
         // answered.

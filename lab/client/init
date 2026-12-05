@@ -2022,6 +2022,76 @@ if [ -n "$guest" ]; then
       if ! is "$out" 0.0.0.0 && echo "$out" | $bb grep -q "NXDOMAIN\|can't find"; then pass "block: ok.ads.lab.example allowed (forwarded: the ISP's NXDOMAIN)"; else fail "block: ok.ads.lab.example not forwarded"; echo "$out" | $bb sed 's/^/    | /'; fi
       b1=$(bstat)
       if [ -n "$b1" ] && [ "$b1" -ge $((${b0:-0} + 4)) ]; then pass "block: router dns.block.blocked ${b0:-0} -> $b1"; else fail "block: router dns.block.blocked ${b0:-none} -> ${b1:-none} (expected +4)"; fi
+      # Blocklists (M21 step 3): the ISP serves the hosts list (everyone;
+      # it lists its own host lists.isp.example) and the adblock list (the
+      # guest only) over HTTPS. LAB_BLOCK_LISTS=0 / LAB_BLOCK_CA=0: the
+      # negative controls (no lists, CA not trusted): these checks fail.
+      bjson() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb grep -o '"block":{.*"by_network"'; }
+      # "<state> <downloads> <not_modified>" of the list whose URL ends in $1.
+      lstate() { bjson | $bb tr '{' '\n' | $bb grep "$1\"" | $bb sed -n 's/.*"state":"\([a-z_]*\)".*"downloads":\([0-9]*\),"not_modified":\([0-9]*\).*/\1 \2 \3/p'; }
+      lerr() { bjson | $bb tr '{' '\n' | $bb grep "$1\"" | $bb sed -n 's/.*"error":"\([^"]*\)".*/\1/p'; }
+      # Wait (at most $2 s) until list $1's state line matches the regex $3.
+      lwait() { i=0; while [ $i -lt "$2" ]; do lstate "$1" | $bb grep -q "$3" && return 0; i=$((i + 1)); $bb sleep 1; done; return 1; }
+      update() { $bb wget -q -T 5 -O /dev/null --post-data '' "http://admin:lab-pass@192.168.1.1/api/dns/block/update" 2>/dev/null; }
+      lwait blocklist-hosts.txt 30 '^\(loaded\|failed\)' && lwait blocklist-adblock.txt 10 '^\(loaded\|failed\)'
+      h=$(lstate blocklist-hosts.txt); a=$(lstate blocklist-adblock.txt)
+      if [ "${h%% *}" = loaded ] && [ "${a%% *}" = loaded ]; then
+        pass "blocklists: both loaded over HTTPS (hosts: $h; adblock: $a)"
+      else
+        fail "blocklists: not loaded (hosts: ${h:-none} $(lerr blocklist-hosts.txt); adblock: ${a:-none} $(lerr blocklist-adblock.txt))"
+      fi
+      out=$($bb nslookup tracker.isp.example 192.168.1.1 2>&1)
+      if is "$out" 0.0.0.0; then pass "blocklist: tracker.isp.example -> 0.0.0.0 on the LAN (hosts list)"; else fail "blocklist: tracker.isp.example on the LAN"; echo "$out" | $bb sed 's/^/    | /'; fi
+      out=$($bb nslookup -type=AAAA tracker.isp.example 192.168.1.1 2>&1)
+      if is "$out" ::; then pass "blocklist: tracker.isp.example AAAA -> ::"; else fail "blocklist: tracker.isp.example AAAA"; echo "$out" | $bb sed 's/^/    | /'; fi
+      out=$($bb nslookup lists.isp.example 192.168.1.1 2>&1)
+      if is "$out" 0.0.0.0 && [ "${h%% *}" = loaded ]; then
+        pass "blocklist: lists.isp.example -> 0.0.0.0 for clients, while the router fetched its lists from it (its own lookups are exempt)"
+      else
+        fail "blocklist: lists.isp.example for clients"; echo "$out" | $bb sed 's/^/    | /'
+      fi
+      out=$($bb nslookup x.tracker.isp.example 192.168.1.1 2>&1)
+      if ! is "$out" 0.0.0.0 && echo "$out" | $bb grep -q "NXDOMAIN\|can't find"; then pass "blocklist: x.tracker.isp.example not blocked (hosts entries are exact)"; else fail "blocklist: x.tracker.isp.example"; echo "$out" | $bb sed 's/^/    | /'; fi
+      out=$($bb nslookup adhost.isp.example 192.168.1.1 2>&1)
+      if is "$out" 203.0.113.85; then pass "blocklist: adhost.isp.example resolves on the LAN (the adblock list is the guest's)"; else fail "blocklist: adhost.isp.example on the LAN"; echo "$out" | $bb sed 's/^/    | /'; fi
+      out=$(gl x.adhost.isp.example)
+      if is "$out" 0.0.0.0; then pass "blocklist: x.adhost.isp.example -> 0.0.0.0 on the guest (||adhost.isp.example^ covers subdomains)"; else fail "blocklist: x.adhost.isp.example on the guest"; echo "$out" | $bb sed 's/^/    | /'; fi
+      # The list changes; "update now" fetches it again. Not without the
+      # lists (the negative controls): those checks fail at once, so the
+      # client stays within its time.
+      if [ "${h%% *}" != loaded ]; then
+        fail "blocklist: update, 304 and 404 checks skipped: the lists never loaded"
+      else
+      d0=$(lstate blocklist-hosts.txt | $bb cut -d' ' -f2)
+      $bb wget -q -T 5 -O - "http://$ISP/cgi-bin/blocklist?v2" 2>/dev/null | $bb grep -q "v2=OK" || echo "LAB WARN: client: blocklist v2 not set up"
+      update
+      lwait blocklist-hosts.txt 20 "^loaded $((${d0:-0} + 1)) " && lwait blocklist-adblock.txt 10 '^\(loaded\|not_modified\)'
+      i=0; while [ $i -lt 5 ]; do is "$($bb nslookup later.isp.example 192.168.1.1 2>&1)" 0.0.0.0 && break; i=$((i + 1)); $bb sleep 1; done
+      out=$($bb nslookup later.isp.example 192.168.1.1 2>&1); out2=$($bb nslookup tracker.isp.example 192.168.1.1 2>&1)
+      if is "$out" 0.0.0.0 && is "$out2" 203.0.113.84; then
+        pass "blocklist: after the list changed + update: later.isp.example blocked, tracker.isp.example resolves ($(lstate blocklist-hosts.txt))"
+      else
+        fail "blocklist: update ($(lstate blocklist-hosts.txt))"; { echo "$out"; echo "$out2"; } | $bb sed 's/^/    | /'
+      fi
+      # Unchanged since: a conditional GET, answered 304.
+      n0=$(lstate blocklist-hosts.txt | $bb cut -d' ' -f3)
+      update
+      if lwait blocklist-hosts.txt 20 "^not_modified [0-9]* $((${n0:-0} + 1))\$"; then
+        pass "blocklist: second update: 304 not modified ($(lstate blocklist-hosts.txt))"
+      else
+        fail "blocklist: second update not answered 304 ($(lstate blocklist-hosts.txt))"
+      fi
+      # The list gone (404): failed, its entries kept.
+      $bb wget -q -T 5 -O - "http://$ISP/cgi-bin/blocklist?gone" 2>/dev/null | $bb grep -q "gone=OK" || echo "LAB WARN: client: blocklist not removed"
+      update
+      lwait blocklist-hosts.txt 20 '^failed'
+      out=$($bb nslookup later.isp.example 192.168.1.1 2>&1); e=$(lerr blocklist-hosts.txt)
+      if lstate blocklist-hosts.txt | $bb grep -q '^failed' && echo "$e" | $bb grep -q 404 && is "$out" 0.0.0.0; then
+        pass "blocklist: the list gone: failed ($e), later.isp.example still blocked (old entries kept)"
+      else
+        fail "blocklist: list gone ($(lstate blocklist-hosts.txt), ${e:-no error})"; echo "$out" | $bb sed 's/^/    | /'
+      fi
+      fi
     fi
     before=$(fwdrops)
     $bb ping -c 3 -W 1 -I "$gip" 192.168.1.20 >/dev/null 2>&1

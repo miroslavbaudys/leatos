@@ -1246,6 +1246,9 @@ pub struct Dns {
     /// `dns.block.allow` / `deny`.
     pub block_allow: Vec<String>,
     pub block_deny: Vec<String>,
+    /// `[[dns.blocklist]]`: (URL, network bits; `None` = everyone).
+    pub blocklists: Vec<(String, Option<u32>)>,
+    pub block_refresh_hours: u32,
 }
 
 pub fn dns() -> Dns {
@@ -1264,6 +1267,8 @@ pub fn dns() -> Dns {
         block_nxdomain: d.block.reply == schema::BlockReply::Nxdomain,
         block_allow: d.block.allow.clone(),
         block_deny: d.block.deny.clone(),
+        blocklists: c.blocklists(),
+        block_refresh_hours: d.block.refresh_hours,
     }
 }
 

@@ -1,8 +1,8 @@
 # DNS blocklists (plan)
 
-Status (2026-12-05): steps 1–2 done in QEMU (`[dns.block]` allow / deny, matcher, resolver
-step, `LAB_BLOCK`; TLS `Stream`, HTTP client); `[[dns.blocklist]]` URLs come with the fetcher
-in step 3. Roadmap M21.
+Status (2026-12-05): steps 1–3 done in QEMU (`[dns.block]` allow / deny, matcher, resolver
+step; TLS `Stream`, HTTP client; `[[dns.blocklist]]` fetched over HTTPS, `LAB_BLOCK`). Next:
+step 4 (status page, CLI). Roadmap M21.
 
 The DNS forwarder (`crates/proto-dns`, M3) answers every name it is asked for. Pi-hole and
 AdGuard Home owners expect the router to drop ads, trackers and malware domains for the whole
@@ -98,12 +98,24 @@ Limits: 2M entries in all, 32 MiB per download. A list over a limit fails (old s
 
 ### 3.3 Building a new set
 
-Each fetch parses into a fresh `Vec<u64>` for that list. When every list has an outcome
-(loaded, not modified, failed), the lists that have data are merged into the new set and it
-replaces the old one in one assignment. A failed list keeps its previous entries. Sorting 1M
-keys costs about 50–100 ms on the apu4 at 1 GHz, which would hold up DNS in `svc`: the build
-sorts runs of 32k keys and merges them, yielding between steps (`Builder::step(budget)`
-returns `Done` or `More`).
+Each fetch parses into a fresh list for that source. When every list has an outcome (loaded,
+not modified, failed), the lists that have data are merged into the new set and it replaces
+the old one in one assignment. A failed list keeps its previous entries (each source's `List`
+is kept, shared with the build by `Arc`).
+
+**No step may be long** (as built in step 3). The executor is cooperative: a poll runs to its
+end, and priority only decides who runs next, so a lower class would not help; with one core
+`svc` shares it with the datapath, where a 100 ms poll is a 100 ms latency spike. Sorting 1M
+keys at once takes 12–16 ms on an M4 Max, about 60–150 ms on the apu4. So:
+
+- `ListBuilder` sorts every `RUN` = 8192 entries as they arrive (about 1 ms on the apu4, while
+  the next TLS record is on its way); a list is a series of sorted runs.
+- `SetBuilder` merges every run of every source through a heap, `step(n)` entries at a time,
+  duplicates OR-ing their source bits.
+- The kernel bounds each step by **time**, not count: `net::blocklist` stops reading, parsing
+  and merging after 500 µs and yields; the longest step is in `/api/status`
+  (`dns.block.longest_step_us`), so the bound is measured, not assumed. A set of at most 4096
+  entries (boot, config edits) is built at once.
 
 ## 4. In the resolver
 
@@ -151,6 +163,11 @@ One fetch at a time, list after list, at boot once the WAN has an address, and e
    Fuzz target `http_client` (responses in random chunks).
 5. **Timeouts**: 30 s to connect and handshake, 120 s per download. Failure: retry after 5,
    then 15, then 60 minutes, then at the next refresh; the old entries stay.
+
+As built (step 3): the lookups come from `127.0.0.1:2` (SNTP's are `:1`), A then AAAA if the
+WAN has a global IPv6 source; TCP windows of 64 KiB; the first round after the WAN comes up
+fetches every list, then one build. `POST /api/dns/block/update` fetches every list now (the CLI
+follows in step 4).
 
 Before the clock is set, the TLS check follows DoT's rules (proto-dot `verify`): the RTC and
 the build date hold the time on a reboot, so lists usually load within seconds of the WAN.
@@ -213,7 +230,7 @@ boot and fail-open covers the gap.
 |---|---|---|
 | 1 ✅ | Config `[dns.block]` + validation; `block.rs` parser + set; resolver step with `allow` / `deny` only; `/api/status` `dns.block` | host tests, fuzz `blocklist`; `LAB_BLOCK=1` (control `=0`) |
 | 2 ✅ | `proto_dot::Stream` split out of DoT's `Conn`; HTTP client in proto-http (`client`) | `LAB_DOT` green; host tests, fuzz `http_client` |
-| 3 | `[[dns.blocklist]]` + `refresh_hours` in the config; `net/blocklist.rs`: resolve, TCP, TLS, HTTP, parse, build in steps, swap, retries | `LAB_BLOCK=1` and its controls (§7) |
+| 3 ✅ | `[[dns.blocklist]]` + `refresh_hours` in the config; `net/blocklist.rs`: resolve, TCP, TLS, HTTP, parse, build in steps, swap, retries; `POST /api/dns/block/update` | `LAB_BLOCK=1` and its controls `LAB_BLOCK_LISTS=0`, `LAB_BLOCK_CA=0` (§7) |
 | 4 | Status: mgmt page + API, CLI, boot log | cli-test sees `dns block test` |
 | 5 | apu4: OISD big on the home config for a week; DNS latency and heap before and after | no breakage reports, no heap growth across refreshes |
 
