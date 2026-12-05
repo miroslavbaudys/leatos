@@ -940,6 +940,7 @@ dependencies = [
  "config",
  "config-store",
  "install-image",
+ "proto-dns",
 ]
 
 [[package]]
