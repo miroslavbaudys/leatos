@@ -1640,7 +1640,10 @@ impl Datapath {
             hk.last_dequeued[slot] = s.dequeued;
         }
         let throttled = qdisc.throttled;
-        let charged = qdisc.is_ingress().then_some(qdisc.charged_bytes);
+        let held = qdisc.take_max_held_ns();
+        let charged = qdisc
+            .is_ingress()
+            .then_some((qdisc.charged_bytes, qdisc.failsafe_releases));
         let rate = qdisc.rate();
         let aqm = qdisc.inner_mut();
         let max_sojourn = aqm.take_max_sojourn_ns();
@@ -1649,10 +1652,14 @@ impl Datapath {
         drop(qdisc); // the console is slow: print without holding the lock
         let shaped = match rate {
             Some(r) => alloc::format!(
-                "shaped {} kbit/s, throttled {}{}, ",
+                "shaped {} kbit/s, throttled {} (held max {}.{:03} ms){}, ",
                 r.bits_per_sec / 1000,
                 throttled,
-                charged.map(|c| alloc::format!(", charged {c} B")).unwrap_or_default()
+                held / 1_000_000,
+                held / 1000 % 1000,
+                charged
+                    .map(|(c, f)| alloc::format!(", charged {c} B, failsafe {f}"))
+                    .unwrap_or_default()
             ),
             None => alloc::string::String::new(),
         };

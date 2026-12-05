@@ -27,8 +27,28 @@
 //! itself, firewall drops). Without this, a flood of dropped packets would
 //! let the rest through faster than the link and the queue would move back
 //! upstream.
+//!
+//! **Failsafe** (CAKE's `failsafe_next_packet`): a second release time,
+//! `failsafe_tx`, advances by 1.5x the transmission time of each *released*
+//! packet and never for charges. A packet may leave when either time
+//! allows, so what is kept always gets at least 2/3 of the rate. Without it,
+//! traffic that ignores drops and arrives a little faster than the shaped
+//! rate (the line is faster than the shaping) is all charged, `next_tx`
+//! runs ahead of `now` without bound, and delivery collapses (a host
+//! simulation: 16 % of the rate at 1.05x, nothing at 1.2x; the apu4 saw a
+//! 417 ms wait behind a 97 ms queue).
+//!
+//! **Charges are capped** at [`MAX_CHARGE_LEAD_NS`] ahead of `now`. A
+//! line that delivers no faster than the shaped rate stays within a few
+//! milliseconds of it; a larger lead only counts traffic beyond the rate,
+//! which the shaper cannot hold back, and it would keep the link at the
+//! failsafe's 2/3 for seconds after an overload ends (CAKE has no cap).
 
 use crate::{Dequeue, Packet, Qdisc, Stats};
+
+/// Ingress: how far charges may push the next release ahead of `now`
+/// (module docs).
+pub const MAX_CHARGE_LEAD_NS: u64 = 50_000_000;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Rate {
@@ -77,6 +97,8 @@ pub struct Shaper<Q> {
     inner: Q,
     rate: Option<Rate>,
     next_tx: u64,
+    /// Ingress: release time that charges don't move (module docs).
+    failsafe_tx: u64,
     /// Charge drops and bypassing traffic to the rate (module docs).
     ingress: bool,
     /// Times the shaper held back a waiting packet (diagnostics).
@@ -84,6 +106,12 @@ pub struct Shaper<Q> {
     /// Ingress mode: bytes charged without being released (drops and
     /// traffic that bypassed the queue; diagnostics).
     pub charged_bytes: u64,
+    /// Ingress: packets released only because of the failsafe.
+    pub failsafe_releases: u64,
+    /// Longest time a waiting packet was held back since the last
+    /// [`Shaper::take_max_held_ns`] (diagnostics: a large value means
+    /// charges ran ahead of `now`).
+    max_held_ns: u64,
 }
 
 impl<Q> Shaper<Q> {
@@ -93,9 +121,12 @@ impl<Q> Shaper<Q> {
             inner,
             rate,
             next_tx: 0,
+            failsafe_tx: 0,
             ingress: false,
             throttled: 0,
             charged_bytes: 0,
+            failsafe_releases: 0,
+            max_held_ns: 0,
         }
     }
 
@@ -125,17 +156,35 @@ impl<Q> Shaper<Q> {
         self.charged_bytes += bytes as u64;
         let bits = (bytes as u64 + packets as u64 * rate.overhead as u64) * 8;
         let t = (bits as u128 * 1_000_000_000).div_ceil(rate.bits_per_sec.max(1) as u128) as u64;
-        self.next_tx = self.release_base(rate, now) + t;
+        // Later, never earlier: the cap limits what charges add.
+        let charged = (self.release_base(rate, now) + t).min(now + MAX_CHARGE_LEAD_NS);
+        self.next_tx = self.next_tx.max(charged);
     }
 
     /// Where the next transmission time starts from: `next_tx`, unless the
     /// link was idle beyond the window (no credit for idle time).
     fn release_base(&self, rate: Rate, now: u64) -> u64 {
-        if self.next_tx + rate.burst_ns < now {
-            now
+        Self::base(self.next_tx, rate, now)
+    }
+
+    fn base(t: u64, rate: Rate, now: u64) -> u64 {
+        if t + rate.burst_ns < now { now } else { t }
+    }
+
+    /// When the next packet may leave: `next_tx`, or in ingress mode the
+    /// earlier of it and `failsafe_tx`.
+    fn release_at(&self) -> u64 {
+        if self.ingress {
+            self.next_tx.min(self.failsafe_tx)
         } else {
             self.next_tx
         }
+    }
+
+    /// Longest hold-back of a waiting packet since the previous call
+    /// (resets it).
+    pub fn take_max_held_ns(&mut self) -> u64 {
+        core::mem::take(&mut self.max_held_ns)
     }
 
     pub fn inner(&self) -> &Q {
@@ -169,12 +218,14 @@ impl<P: Packet, Q: Qdisc<P>> Qdisc<P> for Shaper<Q> {
         let Some(rate) = self.rate else {
             return self.inner.dequeue(now);
         };
-        if self.next_tx > now + rate.burst_ns {
+        let release = self.release_at();
+        if release > now + rate.burst_ns {
             if self.inner.stats().backlog_packets == 0 {
                 return Dequeue::Empty;
             }
             self.throttled += 1;
-            return Dequeue::WaitUntil(self.next_tx - rate.burst_ns);
+            self.max_held_ns = self.max_held_ns.max(release - now);
+            return Dequeue::WaitUntil(release - rate.burst_ns);
         }
         // Ingress: what the AQM drops while dequeuing is charged too.
         let before = self.ingress.then(|| self.inner.stats());
@@ -192,7 +243,16 @@ impl<P: Packet, Q: Qdisc<P>> Qdisc<P> for Shaper<Q> {
         match d {
             Dequeue::Packet(p) => {
                 // No credit for idle time or late wake-ups beyond the window.
-                self.next_tx = self.release_base(rate, now) + rate.tx_time_ns(p.len_bytes());
+                let t = rate.tx_time_ns(p.len_bytes());
+                // The failsafe counts on from its own time only for a
+                // packet it let out; else it starts at `now`, so a long
+                // backlog at the full rate can't push it ahead (it gains
+                // 0.5x per packet; CAKE's would) and blunt it later.
+                let via_failsafe = self.next_tx > now + rate.burst_ns;
+                self.failsafe_releases += via_failsafe as u64;
+                let fbase = if via_failsafe { Self::base(self.failsafe_tx, rate, now) } else { now };
+                self.failsafe_tx = fbase + t + t / 2;
+                self.next_tx = self.release_base(rate, now) + t;
                 Dequeue::Packet(p)
             }
             other => other,
@@ -327,13 +387,14 @@ mod tests {
         assert_eq!(n, 10);
     }
 
-    /// Drops every other packet when dequeuing (an AQM in a hurry).
-    struct DropHalf {
+    /// Drops one in `every` packets when dequeuing (an AQM in a hurry).
+    struct DropEvery {
         q: alloc::collections::VecDeque<P>,
         stats: Stats,
+        every: u64,
     }
 
-    impl Qdisc<P> for DropHalf {
+    impl Qdisc<P> for DropEvery {
         fn enqueue(&mut self, p: P, _now: u64) -> Result<(), P> {
             if self.q.len() >= 4 {
                 self.stats.dropped += 1;
@@ -350,7 +411,7 @@ mod tests {
                 };
                 self.stats.backlog_bytes -= p.0;
                 self.stats.dequeued += 1;
-                if self.stats.dequeued % 2 == 1 {
+                if self.stats.dequeued % self.every == 1 {
                     self.stats.dropped += 1;
                     continue;
                 }
@@ -368,15 +429,16 @@ mod tests {
         }
     }
 
-    fn drop_half() -> DropHalf {
-        DropHalf {
+    fn drop_every(every: u64) -> DropEvery {
+        DropEvery {
             q: alloc::collections::VecDeque::new(),
             stats: Stats::default(),
+            every,
         }
     }
 
     /// Release times of `n` packets fed one at a time as the shaper allows.
-    fn release_span(mut q: Shaper<DropHalf>, n: usize) -> (u64, usize) {
+    fn release_span(mut q: Shaper<DropEvery>, n: usize) -> (u64, usize) {
         let (mut now, mut out, mut fed) = (0u64, 0usize, 0usize);
         let mut last = 0;
         while fed < n || q.stats().backlog_packets > 0 {
@@ -398,7 +460,7 @@ mod tests {
 
     #[test]
     fn ingress_charges_aqm_drops_to_the_rate() {
-        // 1000 packets in, the AQM drops half: egress releases the 500
+        // 1000 packets in, the AQM drops one in 4: egress releases the 750
         // survivors at the full rate, ingress takes as long as for 1000
         // (they all crossed the link already).
         let rate = Rate {
@@ -406,11 +468,19 @@ mod tests {
             ..Rate::kbit(12_000)
         };
         let per_pkt = rate.tx_time_ns(1500); // 1 ms
-        let (egress, out_e) = release_span(Shaper::new(drop_half(), Some(rate)), 1000);
-        let (ingress, out_i) = release_span(Shaper::ingress(drop_half(), Some(rate)), 1000);
-        assert_eq!((out_e, out_i), (500, 500));
-        assert!(egress < 500 * per_pkt, "egress {egress} ns");
+        let (egress, out_e) = release_span(Shaper::new(drop_every(4), Some(rate)), 1000);
+        let (ingress, out_i) = release_span(Shaper::ingress(drop_every(4), Some(rate)), 1000);
+        assert_eq!((out_e, out_i), (750, 750));
+        assert!(egress < 750 * per_pkt, "egress {egress} ns");
         assert!(ingress >= 998 * per_pkt, "ingress {ingress} ns for 1000 packets' worth");
+        // Half dropped: the charges would hold the 500 to half the rate;
+        // the failsafe lets them out at 2/3 (1.5 packet times each).
+        let (ingress, out) = release_span(Shaper::ingress(drop_every(2), Some(rate)), 1000);
+        assert_eq!(out, 500);
+        assert!(
+            (745 * per_pkt..=755 * per_pkt).contains(&ingress),
+            "ingress {ingress} ns: expected ~750 packet times"
+        );
     }
 
     #[test]
@@ -419,23 +489,183 @@ mod tests {
             burst_ns: 0,
             ..Rate::kbit(12_000)
         };
-        let per_pkt = rate.tx_time_ns(1500);
+        let per_pkt = rate.tx_time_ns(1500); // 1 ms
         let mut q = Shaper::ingress(BFifo::new(1, usize::MAX), Some(rate));
         q.enqueue(P(1500), 0).unwrap();
-        assert!(q.enqueue(P(1500), 0).is_err(), "full");
-        // The overflow drop pushed the release back by one packet time.
-        assert_eq!(q.dequeue(0), Dequeue::WaitUntil(per_pkt));
-        assert!(matches!(q.dequeue(per_pkt), Dequeue::Packet(_)));
-        // Frames that bypassed the queue (for the router) count as well.
-        q.charge(3000, 2, 2 * per_pkt);
-        q.enqueue(P(1500), 2 * per_pkt).unwrap();
-        assert_eq!(q.dequeue(2 * per_pkt), Dequeue::WaitUntil(4 * per_pkt));
+        assert!(matches!(q.dequeue(0), Dequeue::Packet(_)));
+        // Next release at 1 ms, the failsafe's at 1.5 ms. Frames that
+        // bypassed the queue (for the router) push the release to 3 ms;
+        // the failsafe lets the next kept packet out at 1.5 ms.
+        q.charge(3000, 2, 0);
+        q.enqueue(P(1500), 0).unwrap();
+        assert_eq!(q.dequeue(0), Dequeue::WaitUntil(3 * per_pkt / 2));
+        assert!(matches!(q.dequeue(3 * per_pkt / 2), Dequeue::Packet(_)));
+        // An overflow drop is charged too (release at 4 + 1 ms); the
+        // failsafe again comes first, 1.5 ms after the last release.
+        q.enqueue(P(1500), 3 * per_pkt / 2).unwrap();
+        assert!(q.enqueue(P(1500), 3 * per_pkt / 2).is_err(), "full");
+        assert_eq!(q.dequeue(3 * per_pkt / 2), Dequeue::WaitUntil(3 * per_pkt));
         assert_eq!(q.charged_bytes, 4500);
+        // Charges reach at most MAX_CHARGE_LEAD_NS ahead (and never pull
+        // a release earlier). 300 kbit/s: 40 ms per packet, failsafe 60.
+        let slow = Rate {
+            burst_ns: 0,
+            ..Rate::kbit(300)
+        };
+        assert_eq!(slow.tx_time_ns(1500), 40 * MS);
+        let mut q = Shaper::ingress(BFifo::new(1, usize::MAX), Some(slow));
+        q.enqueue(P(1500), 0).unwrap();
+        assert!(matches!(q.dequeue(0), Dequeue::Packet(_)));
+        q.charge(15_000, 10, 0); // 400 ms of charges
+        q.enqueue(P(1500), 0).unwrap();
+        assert_eq!(q.dequeue(0), Dequeue::WaitUntil(MAX_CHARGE_LEAD_NS));
+        assert!(matches!(q.dequeue(MAX_CHARGE_LEAD_NS), Dequeue::Packet(_)));
+        // 100 kbit/s: a packet alone sets the release 120 ms ahead; a
+        // charge does not pull it back to the cap.
+        let mut q = Shaper::ingress(BFifo::new(1, usize::MAX), Some(Rate { burst_ns: 0, ..Rate::kbit(100) }));
+        q.enqueue(P(1500), 0).unwrap();
+        assert!(matches!(q.dequeue(0), Dequeue::Packet(_)));
+        q.charge(1500, 1, 0);
+        q.enqueue(P(1500), 0).unwrap();
+        assert_eq!(q.dequeue(0), Dequeue::WaitUntil(120 * MS));
         // Egress mode ignores charges.
         let mut e = Shaper::new(BFifo::new(1, usize::MAX), Some(rate));
         e.charge(3000, 2, 0);
         e.enqueue(P(1500), 0).unwrap();
         assert!(matches!(e.dequeue(0), Dequeue::Packet(_)));
+    }
+
+    /// A packet of flow `flow` from one remote host (7) to a LAN host of its
+    /// own (100 + flow), stamped with its arrival.
+    struct F {
+        flow: u32,
+        at: u64,
+    }
+    impl Packet for F {
+        fn len_bytes(&self) -> usize {
+            1500
+        }
+        fn flow_hash(&self) -> u32 {
+            self.flow.wrapping_mul(0x9e37_79b9)
+        }
+        fn host_hashes(&self) -> (u32, u32) {
+            (7, 100 + self.flow)
+        }
+    }
+
+    /// Download through an ingress-shaped CAKE: flow 0 arrives at `load` x
+    /// the shaped rate and ignores drops; flow 1 is light (1 % of the rate).
+    /// Polled every 20 µs like the datapath. Returns, over the last 3 of 4
+    /// seconds: (delivered share of the rate, light flow's share of its
+    /// load, light flow's largest wait in ms).
+    fn unresponsive_download(load: f64) -> (f64, f64, f64) {
+        download(|_| (0, load), 1_000 * MS, 4_000 * MS)
+    }
+
+    /// As [`unresponsive_download`], with the heavy sender a function of
+    /// time, `(flow, load)` (flow 1 is the light one), and the statistics
+    /// taken over `warm..end`.
+    fn download(heavy: impl Fn(u64) -> (u32, f64), warm: u64, end: u64) -> (f64, f64, f64) {
+        use crate::cake::{Cake, CakeParams};
+        let rate = Rate {
+            overhead: 32,
+            ..Rate::kbit(98_000)
+        };
+        let mut p = CakeParams::default();
+        p.codel.limit_bytes = rate.queue_limit_bytes(100 * MS, 16 * 1514, 1 << 20);
+        let mut q = Shaper::ingress(Cake::new(p), Some(rate));
+        let per_pkt = rate.tx_time_ns(1500) as f64;
+        let step = 20_000u64;
+        let (mut credit, mut sent, mut light_in, mut light_out, mut light_wait) =
+            ([0.0f64; 3], 0u64, 0u64, 0u64, 0u64);
+        let mut now = 0;
+        while now < end {
+            for (flow, share) in [heavy(now), (1, 0.01)] {
+                credit[flow as usize] += share * step as f64 / per_pkt;
+                while credit[flow as usize] >= 1.0 {
+                    credit[flow as usize] -= 1.0;
+                    if flow == 1 && now >= warm {
+                        light_in += 1;
+                    }
+                    let _ = q.enqueue(F { flow, at: now }, now);
+                }
+            }
+            while let Dequeue::Packet(p) = q.dequeue(now) {
+                if now >= warm {
+                    sent += 1;
+                    if p.flow == 1 && p.at >= warm {
+                        light_out += 1;
+                        light_wait = light_wait.max(now - p.at);
+                    }
+                }
+            }
+            now += step;
+        }
+        let capacity = (end - warm) as f64 / per_pkt;
+        (
+            sent as f64 / capacity,
+            light_out as f64 / light_in as f64,
+            light_wait as f64 / 1e6,
+        )
+    }
+
+    /// Charging drops must not starve what is kept: a sender that ignores
+    /// drops and arrives slightly faster than the shaped rate (the line is a
+    /// little faster than the shaping) used to push the release time ahead
+    /// without bound, and delivery collapsed (36 % at 1.01x, 0 at 1.05x).
+    /// As CAKE's failsafe: kept packets still leave at >= 2/3 of the rate.
+    #[test]
+    fn ingress_overload_keeps_delivering() {
+        for load in [1.01, 1.05, 1.2, 2.0] {
+            let (delivered, light, wait) = unresponsive_download(load);
+            std::eprintln!(
+                "load {load:.2}x: delivered {:.0} % of the rate, light flow {:.0} % (max wait {wait:.1} ms)",
+                delivered * 100.0,
+                light * 100.0
+            );
+            assert!(delivered > 0.6, "load {load}: delivered {delivered:.2} of the rate");
+            assert!(light > 0.95, "load {load}: light flow got {light:.2} through");
+            assert!(wait < 20.0, "load {load}: light flow waited {wait:.1} ms");
+        }
+        // Control: below the rate nothing is dropped and everything flows.
+        let (delivered, light, wait) = unresponsive_download(0.95);
+        assert!(delivered > 0.95 && light > 0.99 && wait < 2.0, "{delivered} {light} {wait}");
+    }
+
+    #[test]
+    fn hold_back_and_failsafe_are_counted() {
+        let rate = Rate {
+            burst_ns: 0,
+            ..Rate::kbit(12_000)
+        };
+        let per_pkt = rate.tx_time_ns(1500);
+        let mut q = Shaper::ingress(BFifo::new(1, usize::MAX), Some(rate));
+        q.enqueue(P(1500), 0).unwrap();
+        assert!(matches!(q.dequeue(0), Dequeue::Packet(_)));
+        q.enqueue(P(1500), 0).unwrap();
+        assert_eq!(q.dequeue(0), Dequeue::WaitUntil(per_pkt));
+        assert_eq!((q.take_max_held_ns(), q.take_max_held_ns()), (per_pkt, 0));
+        assert!(matches!(q.dequeue(per_pkt), Dequeue::Packet(_)));
+        assert_eq!(q.failsafe_releases, 0);
+        q.charge(3000, 2, per_pkt);
+        q.enqueue(P(1500), per_pkt).unwrap();
+        assert_eq!(q.dequeue(per_pkt), Dequeue::WaitUntil(5 * per_pkt / 2));
+        assert!(matches!(q.dequeue(5 * per_pkt / 2), Dequeue::Packet(_)));
+        assert_eq!(q.failsafe_releases, 1);
+    }
+
+    /// After an overload ends, the shaper is back at the full rate within
+    /// a second: charges for traffic beyond the rate are not a debt that
+    /// holds the link at 2/3 for as long again. (A new sender: BLUE keeps
+    /// dropping the one that ignored drops for seconds, as it should.)
+    #[test]
+    fn ingress_recovers_after_an_overload() {
+        // 5 s of flow 0 at 1.2x, then flow 2 at 0.9x: from 1 s after.
+        let heavy = |t| if t < 5_000 * MS { (0, 1.2) } else { (2, 0.9) };
+        let (delivered, light, _) = download(heavy, 6_000 * MS, 8_000 * MS);
+        std::eprintln!("after the overload: delivered {:.0} % of the rate", delivered * 100.0);
+        assert!(delivered > 0.88, "delivered {delivered:.2} of the rate (offered 0.90)");
+        assert!(light > 0.99);
     }
 
     #[test]

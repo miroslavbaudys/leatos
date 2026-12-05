@@ -161,6 +161,23 @@ internet download. Now (`net::datapath`, `Shared::ingress`):
   once per RX batch). The shaper sees frames with the WAN's VLAN tag and
   PPPoE header removed, so their 4 + 8 bytes are added to the overhead as
   on the upload.
+- **Failsafe and cap** (2026-12-05, after a 417 ms wait behind the 97 ms
+  ingress queue on the apu4): traffic that ignores drops and arrives a
+  little faster than the shaped rate (the line is faster than the
+  shaping) was all charged, the release time ran ahead of `now` without
+  bound and delivery collapsed (host simulation: 16 % of the rate at
+  1.05x, nothing at 1.2x; a stall also drives BLUE up for seconds). As
+  CAKE's `failsafe_next_packet`, a second release time that only released
+  packets advance (by 1.5x their time) lets kept packets out at >= 2/3 of
+  the rate; unlike CAKE's it restarts at `now` unless it released the
+  packet, so a long backlog at the full rate can't push it ahead. Charges
+  reach at most 50 ms ahead (`MAX_CHARGE_LEAD_NS`; CAKE has no cap), so
+  the link is back at the full rate right after an overload. Tests:
+  `ingress_overload_keeps_delivering`, `ingress_recovers_after_an_overload`
+  (controls: each part removed fails one of them). The `qdisc` stats line
+  shows `held max` (longest hold-back of a waiting packet per 10 s) and
+  `failsafe` (packets it released); `/api/status` `ingress`
+  `failsafe_releases`.
 - LAN egress (`lan0`–`lan2`) is CAKE **without a rate**: the NIC's pull-based TX is the
   limit, so between-network traffic runs at what the router can forward
   (lab, HVF: ~230 Mbit/s main → guest with a 10 Mbit/s download shaper;

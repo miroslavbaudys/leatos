@@ -1781,10 +1781,10 @@ fn status_json(
     // `shape_ingress=0`, where lan0 egress shapes it).
     s.push_str("],\"ingress\":");
     {
-        let (on, q, rate, charged, limit, (aqm_drops, blue_drops, overflow_drops), delay) = {
+        let (on, q, rate, charged, failsafe, limit, (aqm_drops, blue_drops, overflow_drops), delay) = {
             let q = sh.ingress.lock();
             let split = q.inner().drop_split();
-            (crate::config::qos().ingress, q.stats(), q.rate(), q.charged_bytes, q.inner().limit_bytes(), split, q.inner().delay)
+            (crate::config::qos().ingress, q.stats(), q.rate(), q.charged_bytes, q.failsafe_releases, q.inner().limit_bytes(), split, q.inner().delay)
         };
         if on {
             let rate = rate
@@ -1792,7 +1792,7 @@ fn status_json(
                 .unwrap_or_else(|| String::from("null"));
             let _ = write!(
                 s,
-                "{{\"shaped_kbit\":{rate},\"limit_bytes\":{limit},\"sent\":{},\"dropped\":{},\"aqm_drops\":{aqm_drops},\"blue_drops\":{blue_drops},\"overflow_drops\":{overflow_drops},\"ecn_marked\":{},\"backlog_packets\":{},\"charged_bytes\":{charged},\"delay\":{}}}",
+                "{{\"shaped_kbit\":{rate},\"limit_bytes\":{limit},\"sent\":{},\"dropped\":{},\"aqm_drops\":{aqm_drops},\"blue_drops\":{blue_drops},\"overflow_drops\":{overflow_drops},\"ecn_marked\":{},\"backlog_packets\":{},\"charged_bytes\":{charged},\"failsafe_releases\":{failsafe},\"delay\":{}}}",
                 q.dequeued, q.dropped, q.marked, q.backlog_packets, delay.json()
             );
         } else {

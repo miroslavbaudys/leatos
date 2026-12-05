@@ -18,8 +18,9 @@ Docs: architecture, bufferbloat-cake, ipv6, dns-over-tls, dns-views, mdns, secur
   (`device.rs` `Aqm`), wrapped in `shaper::Shaper`.
   - WAN egress = upload rate.
   - The ingress stage (`Shared::ingress`, `Shaper::ingress`: drops and bypassing WAN traffic charged
-    to the rate) = download rate. Forwarded WAN packets wait there before the neighbor lookup,
-    drained by `dp_down`.
+    to the rate, at most 50 ms ahead; a failsafe keeps kept packets at >= 2/3 of the rate,
+    docs/bufferbloat-cake.md) = download rate. Forwarded WAN packets wait there before the
+    neighbor lookup, drained by `dp_down`.
   - LAN egress unshaped, so traffic between networks runs at line rate.
   - Boot arguments `shape_up=`/`shape_down=` kbit/s, `shape_overhead=`.
 
