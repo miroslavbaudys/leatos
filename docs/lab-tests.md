@@ -487,19 +487,23 @@ direction moved under 1 Mbit/s.
 
 - `scripts/data-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_STORE_BUS=ahci|nvme`): the data
   partition (docs/data-partition.md): one made by `leatstore create --data-mib 32` is found,
-  each boot is a batch in its `log` ring (1, then 2 after `reboot`, read back by `leatstore`),
-  `storage data status` shows it, the store ID is unchanged. Controls: both header copies
-  damaged, and another store's p3 copied in: not used, nothing recorded, p3's bytes unchanged.
+  the boot log is batch 1 of its `log` ring; a `log mark` before `reboot` is in batch 2 (the
+  lines saved before the reboot), the next boot is batch 3; `log disk` lists boot 1, the mark,
+  boot 3 in order (a mark after the reboot not yet), `leatstore data batches` reads them back;
+  `storage data status` shows it, the store ID is unchanged. Controls: boot 3's batch torn
+  (dropped, written again as 3, the mark still listed); both header copies damaged, and another
+  store's p3 copied in: not used, nothing recorded, p3's bytes unchanged.
   `storage data create` on a grown 17 MiB store image: shown (MBR unchanged), `yes` writes it,
   in use at once, found by the next boot and by `leatstore`; controls: `yes` before the plan,
   `create` again, no free space (MBR hash unchanged). `storage data format` on the damaged and
-  the foreign p3: shown, `yes`, in use, batch 1 after the next boot. A saved blocklist set
+  the foreign p3: shown, `yes`, in use, batch 3 after the next boot. A saved blocklist set
   (`leatstore data blocklist-put`) for a list URL that cannot be fetched: loaded at boot, its
   names blocked before any fetch and after the fetch fails; controls: no saved set, a set for a
   URL the config no longer has: not blocked. The web interface (run 8, mgmt on the WAN): the
   status shows the disk, the store's areas and the plan; create and format over
-  `POST /api/storage/data/…` with confirm; controls: confirm without a plan (409), no
-  password (401), MBR unchanged until confirmed.
+  `POST /api/storage/data/…` with confirm; `GET /api/log/disk` holds this boot's boot log on
+  the new partition; controls: confirm without a plan (409), no password (401, also for the
+  log), MBR unchanged until confirmed.
 - `scripts/store-test.sh` (also `LEATOS_ARCH=x86_64`): store read at boot, config save via the web
   interface + reboot, trials (confirm, timeout, revert, kill during the trial), corruption negative
   controls. Also with `QEMU_STORE_BUS=sd` (and `STORE_MIB=4096` for SDHC), `=ahci`, `=scsi`

@@ -669,6 +669,7 @@ async fn store_op(
             .map_err(e),
         StoreOp::SelfTest(extended) => st.self_test(*extended).await.map(|()| (String::from("started"), None)),
         StoreOp::Data(arg) => crate::datapart::run(st, *arg).await.map(|t| (t, None)),
+        StoreOp::LogRead(before) => crate::datapart::log_disk_json(st, *before).await.map(|t| (t, None)),
     }
 }
 
@@ -971,10 +972,11 @@ pub async fn run(
                     reapply_networks(sh, &mut hosts, services.as_mut(), &mut mgmt, &mut slots, None);
                 }
             }
+            let changed = !matches!(op, StoreOp::LogRead(_));
             mgmt.op_done(conn, &op, r.map(|(detail, _)| detail));
             // The store's use changed (a config, a kernel, the data
             // partition): the status follows (a dozen sector reads).
-            if let Some(st) = store.as_mut() {
+            if changed && let Some(st) = store.as_mut() {
                 crate::datapart::refresh(st).await;
             }
         }
@@ -983,6 +985,13 @@ pub async fn run(
         }
         if crate::disk_health::due() {
             crate::disk_health::poll(store.as_mut()).await;
+        }
+        // The log onto the data partition (docs/data-partition.md §7).
+        if let Some(st) = store.as_mut()
+            && st.data().is_some()
+            && crate::datapart::log_due()
+        {
+            crate::datapart::log_tick(st).await;
         }
         let cli_action = cli.step(&Ctx {
             hosts: &hosts,
@@ -995,6 +1004,13 @@ pub async fn run(
             Some(CliAction::Storage(arg)) => {
                 let text = crate::datapart::command(store.as_mut(), arg).await;
                 cli.storage_done(text);
+            }
+            Some(CliAction::LogDisk(n)) => {
+                let text = match store.as_mut() {
+                    Some(st) => crate::datapart::log_disk_text(st, n).await,
+                    None => String::from("error: no store\n"),
+                };
+                cli.log_disk_done(text);
             }
             Some(CliAction::Save(_)) if mgmt.image_trial_pending() => cli.save_done(
                 Err(String::from(
@@ -1068,6 +1084,10 @@ pub async fn run(
         if let Some(action) = action {
             // Leases first, so the next boot (or kernel) gets them back.
             leases.save(store.as_mut(), services.as_ref()).await;
+            // The log so far onto the data partition.
+            if let Some(st) = store.as_mut() {
+                crate::datapart::log_flush(st).await;
+            }
             // Then the store disk: flushed, and in standby before a power-off
             // (docs/disk-health.md §6); `disk_shutdown=0` skips it (lab control).
             if crate::config::arg_of("disk_shutdown") != Some("0")

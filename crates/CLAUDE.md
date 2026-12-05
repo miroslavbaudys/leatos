@@ -252,8 +252,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   record slots, write plans, trial flags (docs/config-and-storage.md). Magics `RRSTORE1`/`RREC` keep
   the old name. `data` (docs/data-partition.md, M22): the data partition p3, header `LEATDATA`
   in two copies (generation), blob areas (the store's records) and ring areas (`RLOG` batches in
-  1 MiB blocks: `RingScan`, `walk_block`, `RingHead`); `mbr::find_data`, `mbr::with_partition`;
-  fuzz target `data`.
+  1 MiB blocks: `RingScan`, `walk_block`, `RingHead`, `RingRead` (`skip` for pages));
+  `mbr::find_data`, `mbr::with_partition`; `logfmt`: the log's batch header line and rendering
+  (`[uptime]` stamps → UTC); fuzz target `data`.
 - `config`: the `config.toml` schema v2 (docs/config-v2.md) via `toml` + serde; JSON via
   `serde_json` for the web form; defaults, `deny_unknown_fields`, cross-field validation with paths,
   `needs_trial`.

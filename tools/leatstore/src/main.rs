@@ -21,6 +21,9 @@
 //! leatstore data format <img> [--force]   format the data partition (docs/data-partition.md)
 //! leatstore data show <img>               its header, areas, blob slots and ring heads
 //! leatstore data blocklist <img>          the saved blocklist set (docs/data-partition.md §6)
+//! leatstore data batches <img> [--text]   the log ring's batches, oldest first (§7): seq,
+//!                                          image sector, length, first line; with --text each
+//!                                          one's log as `log disk` shows it
 //! leatstore data blocklist-put <img> <url> <file> [--etag E]
 //!                                       save a set of one list read from <file> (hosts or
 //!                                       adblock lines) as if downloaded from <url>, new key
@@ -217,6 +220,43 @@ fn blocklist_area(path: &str) -> Result<(Img, config_store::Area)> {
         .and_then(|a| a.as_blob().copied())
         .ok_or("the data partition has no blocklst area")?;
     Ok((img, a))
+}
+
+/// The `log` ring's batches, oldest first: `seq S lba L len N: first line`
+/// (L counts from the image's start), with `--text` each payload after it.
+fn data_batches(path: &str, text: bool) -> Result<()> {
+    use config_store::data::{DataLayout, RingRead, RingScan, walk_block};
+    let mut img = Img::open_data(path)?;
+    let (h0, h1) = (img.read(0, 1)?, img.read(1, 1)?);
+    let (layout, _) = DataLayout::parse(&h0, &h1, img.sectors).map_err(|e| format!("data header: {e:?}"))?;
+    let r = layout
+        .area("log")
+        .and_then(|a| a.as_ring())
+        .ok_or_else(|| String::from("no log ring"))?;
+    let mut scan = RingScan::new(&r);
+    for b in 0..r.blocks {
+        scan.block(&r, b, &img.read(r.block_lba(b), 1)?);
+    }
+    let mut rd = RingRead::new(&scan);
+    let mut all = Vec::new();
+    while let Some(b) = rd.next_block() {
+        let blk = img.read(r.block_lba(b), config_store::data::BLOCK_SECTORS as u64)?;
+        let Some(walk) = rd.take(&scan, walk_block(&r, &blk)) else { break };
+        for (off, h) in walk.into_iter().rev() {
+            let at = (off as usize + 1) * SECTOR;
+            all.push((h.seq, img.base + r.block_lba(b) + off as u64, blk[at..at + h.len as usize].to_vec()));
+        }
+    }
+    for (seq, lba, p) in all.iter().rev() {
+        let first = String::from_utf8_lossy(p.split(|&c| c == b'\n').next().unwrap_or(&[])).into_owned();
+        println!("seq {seq} lba {lba} len {}: {first}", p.len());
+        if text {
+            let mut out = String::new();
+            config_store::logfmt::render(p, &mut out);
+            print!("{out}");
+        }
+    }
+    Ok(())
 }
 
 fn data_blocklist(path: &str) -> Result<()> {
@@ -612,7 +652,7 @@ fn usage() -> String {
     "usage: leatstore create <img> [--mib N] [--data-mib M] | format <img> [--force] | show <img> | id <img> | \
      put <img> <area> <file> [--raw] [--version N] [--trial] | get <img> <area> | \
      corrupt <img> <area> [--slot A|B] | hash <password> | wg-key | install-image <raw img> <out> | \
-     data format <img> [--force] | data show <img> | data blocklist <img> | \
+     data format <img> [--force] | data show <img> | data blocklist <img> | data batches <img> [--text] | \
      data blocklist-put <img> <url> <file> [--etag E]"
         .into()
 }
@@ -650,6 +690,7 @@ fn run(args: &[String]) -> Result<()> {
         ["data", "format", img] => data_format(img, flag("--force")),
         ["data", "show", img] => data_show(img),
         ["data", "blocklist", img] => data_blocklist(img),
+        ["data", "batches", img] => data_batches(img, flag("--text")),
         ["data", "blocklist-put", img, url, file] => data_blocklist_put(img, url, file, opt("--etag")),
         ["format", img] => format(img, flag("--force")),
         ["show", img] => show(img),

@@ -24,6 +24,7 @@
 extern crate alloc;
 
 pub mod data;
+pub mod logfmt;
 mod layout;
 pub mod mbr;
 mod record;

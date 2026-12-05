@@ -263,6 +263,9 @@ struct RamLog {
     /// Where the fatal report starts (`fatal_println!` writes it here too;
     /// [`fatal_dump_log`] shows only what came before it).
     fatal_from: Option<usize>,
+    /// Bytes pushed since boot: `buf` holds the last `buf.len()` of them
+    /// (the data partition's log follows it, [`log_since`]).
+    total: u64,
 }
 
 impl RamLog {
@@ -280,7 +283,48 @@ impl RamLog {
             self.dropped_lines += 1;
         }
         self.buf.push_back(b);
+        self.total += 1;
+        LOG_TOTAL.store(self.total, Ordering::Relaxed);
     }
+}
+
+/// [`RamLog::total`], readable without the lock.
+static LOG_TOTAL: AtomicU64 = AtomicU64::new(0);
+
+/// Bytes logged since boot (after the boot log): what [`log_since`] counts.
+pub fn log_total() -> u64 {
+    LOG_TOTAL.load(Ordering::Relaxed)
+}
+
+/// Boot is over: the boot log is complete ([`boot_snapshot`]).
+pub fn boot_over() -> bool {
+    BOOT_OVER.load(Ordering::Acquire)
+}
+
+/// The RAM log's bytes from position `from` (counted as [`log_total`]) on,
+/// at most `max` of them, ending at a line's end unless `partial` (then a
+/// line in progress comes too). Returns the bytes, the position after
+/// them, and how many bytes before them the log no longer held (dropped
+/// to make room, or cleared).
+pub fn log_since(from: u64, max: usize, partial: bool) -> (alloc::vec::Vec<u8>, u64, u64) {
+    let guard = LOG.lock();
+    let Some(log) = guard.as_ref() else { return (alloc::vec::Vec::new(), from, 0) };
+    let oldest = log.total - log.buf.len() as u64;
+    let (start, lost) = if from < oldest { (oldest, oldest - from) } else { (from.min(log.total), 0) };
+    let skip = (start - oldest) as usize;
+    let avail = log.buf.len() - skip;
+    let mut take = avail.min(max);
+    if !(partial && take == avail) {
+        // Whole lines only (a single line longer than `max` is cut).
+        let end = (0..take).rev().find(|&i| log.buf[skip + i] == b'\n').map(|i| i + 1);
+        take = match end {
+            Some(e) => e,
+            None if take == max => take,
+            None => 0,
+        };
+    }
+    let bytes = log.buf.range(skip..skip + take).copied().collect();
+    (bytes, start + take as u64, lost)
 }
 
 /// Created by [`boot_done`]: log output goes here.
@@ -331,6 +375,7 @@ pub fn boot_done(to_ram: bool) {
         line_start: true,
         dropped_lines: 0,
         fatal_from: None,
+        total: 0,
     });
     TO_RAM.store(to_ram, Ordering::Release);
     BOOT_OVER.store(true, Ordering::Release);
@@ -346,6 +391,16 @@ pub fn logging_to_ram() -> bool {
 pub fn cli_output<R>(f: impl FnOnce() -> R) -> R {
     let core = crate::smp::current();
     let was = CLI_CORE[core].swap(true, Ordering::Relaxed);
+    let r = f();
+    CLI_CORE[core].store(was, Ordering::Relaxed);
+    r
+}
+
+/// Run `f` with this core's output going to the log, inside a CLI
+/// command (`log mark`).
+pub fn cli_output_off<R>(f: impl FnOnce() -> R) -> R {
+    let core = crate::smp::current();
+    let was = CLI_CORE[core].swap(false, Ordering::Relaxed);
     let r = f();
     CLI_CORE[core].store(was, Ordering::Relaxed);
     r

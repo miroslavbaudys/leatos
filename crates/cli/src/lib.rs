@@ -33,7 +33,7 @@ pub enum Which {
 }
 
 /// What `log` shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogArg {
     /// The last N lines.
     Last(usize),
@@ -43,6 +43,12 @@ pub enum LogArg {
     Boot,
     /// `log prev`: the previous boot's log (the persistent log).
     Prev,
+    /// `log disk [N]`: the last N lines of the log saved on the data
+    /// partition (all boots; docs/data-partition.md §7).
+    Disk(usize),
+    /// `log mark <text>`: a line of the operator's in the log (and so on
+    /// disk), e.g. before a test or a change.
+    Mark(String),
 }
 
 /// What `dns block` does (docs/dns-blocklists.md §6).
@@ -80,8 +86,9 @@ pub enum Command {
     Disk,
     /// `storage data ...`: the data partition (docs/data-partition.md).
     Storage(StorageArg),
-    /// `log [N|all|boot|prev|clear]`: the last N lines of the RAM log, all of
-    /// it, the boot log, or the previous boot's log.
+    /// `log [N|all|boot|prev|clear|disk [N]|mark <text>]`: the last N lines
+    /// of the RAM log, all of it, the boot log, the previous boot's log, the
+    /// log saved on the data partition, or a line of the operator's.
     Log(LogArg),
     Show(Which),
     /// `config set <path> = <value>`: the assignment, verbatim.
@@ -107,6 +114,8 @@ commands:
   log [N|all|clear]              messages after boot (default: last 40 lines)
   log boot                       what boot printed (like dmesg)
   log prev                       the previous boot's log (after a reboot, crash or upgrade)
+  log disk [N]                   the log saved on the data partition, all boots (default: 40 lines)
+  log mark <text>                put a line of your own into the log
   config show [running|stored|pending]
   config set <setting> = <value> edit (TOML), e.g. config set shaping.up_kbit = 18000
   config unset <setting>         back to the default
@@ -148,7 +157,20 @@ pub fn parse(line: &str) -> Result<Option<Command>, String> {
         ("log", [n]) if n.parse::<usize>().is_ok_and(|n| n > 0) => {
             Command::Log(LogArg::Last(n.parse().unwrap_or(LOG_DEFAULT_LINES)))
         }
-        ("log", _) => return bad("usage: log [N|all|boot|prev|clear]"),
+        ("log", ["disk"]) => Command::Log(LogArg::Disk(LOG_DEFAULT_LINES)),
+        ("log", ["disk", n]) if n.parse::<usize>().is_ok_and(|n| n > 0) => {
+            Command::Log(LogArg::Disk(n.parse().unwrap_or(LOG_DEFAULT_LINES)))
+        }
+        ("log", ["mark", _, ..]) => {
+            // The text verbatim (one line: no control characters).
+            let text = line.strip_prefix("log").unwrap_or("").trim_start();
+            let text = text.strip_prefix("mark").unwrap_or("").trim();
+            if text.len() > 200 || text.chars().any(char::is_control) {
+                return bad("log mark: at most 200 characters, no control characters");
+            }
+            Command::Log(LogArg::Mark(text.into()))
+        }
+        ("log", _) => return bad("usage: log [N|all|boot|prev|clear|disk [N]|mark <text>]"),
         ("reboot", []) => Command::Reboot,
         ("config", ["show"] | ["show", "running"]) => Command::Show(Which::Running),
         ("config", ["show", "stored"]) => Command::Show(Which::Stored),

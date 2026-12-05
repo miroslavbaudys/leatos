@@ -1,10 +1,10 @@
 # Data partition (plan)
 
-Status (2026-12-05): steps 1 to 5 done in QEMU (`config_store::data`: header, blob and ring
-areas, fuzz `data`, `leatstore data`; the kernel finds p3, records each boot in the `log` ring,
-`storage data status`, `create`, `format`, `scripts/data-test.sh`; the installer makes p3;
-the blocklist set saved and loaded). Next: step 6, the log ring. Roadmap M22. First user: the
-DNS blocklist set (docs/dns-blocklists.md, M21); then a persistent log.
+Status (2026-12-05): steps 1 to 6 done in QEMU (`config_store::data`: header, blob and ring
+areas, fuzz `data`, `leatstore data`; the kernel finds p3, `storage data status`, `create`,
+`format`, also on the web page; the installer makes p3; the blocklist set saved and loaded;
+the kernel log saved in the `log` ring, `log disk`, the Logs page). p3 made on the apu4 from the
+web page (2026-12-05). Next: step 7, a week on the apu4. Roadmap M22.
 
 leatos uses the first 80 MiB of its disk: the boot partition (p1) and the store (p2, 16 MiB,
 docs/config-and-storage.md). The rest is unused: 30 GB on the apu4's mSATA, 8 GB on its SD
@@ -263,12 +263,37 @@ its URL, ETag, Last-Modified and time of the last success (payload version 1).
 The kernel log (what `println!` sends to the console and pstore), written to the `log` ring in
 batches of 64 KiB or every 5 minutes, whichever comes first, plus at shutdown, reboot and
 upgrade. With wall-clock time on each line once the clock is set. Readable on the mgmt page
-(newest first, paged) and with `log show [N]` in the CLI; a crash's last lines stay in pstore
+(newest first, paged) and with `log disk [N]` in the CLI; a crash's last lines stay in pstore
 as today (the panic path does not write to disk).
 
 At about 1 MB a day on a quiet router, 1 GiB holds years; a noisy day is bounded by the batch
 rate. Wear: a 64 KiB batch every few minutes is far below what an SD card or SSD tolerates,
 and the disk health page (M19) shows SSD wear.
+
+As built (step 6):
+
+- Batches (`config_store::logfmt`, host-tested, fuzz `data`): a header line `#leatos-log v1
+  kind=boot|lines boot=N build= arch= uptime_ms= unix_ms=|- lost=`, then the log text as
+  printed (`[uptime] ` stamps). A boot's number is its boot batch's `seq`. Readers turn each
+  stamp into UTC from the batch's uptime / Unix pair (lines before SNTP get their time too, as
+  long as the batch was written after it); without it the stamps stay.
+- Writer (`datapart`, in `svc`): the boot batch (the boot log, up to 32 KiB) once boot is over;
+  then the RAM log's new bytes (`console::log_since`, a running byte count) as one batch once
+  32 KiB wait (the RAM log holds 64 KiB) or 5 minutes passed, whole lines only; before a
+  reboot, an upgrade or a power-off everything left (after the leases). Bytes the RAM log
+  dropped (or `log clear`) before they were saved are counted in the next batch (`lost=`). A
+  failed write waits 5 minutes. A partition just created or formatted gets this boot's boot
+  log, then the lines from then on. CLI output is not logged, so not saved.
+- The store keeps each ring's block scan (`RingScan`), updated by appends: a reading needs no
+  scan. `ring_read(name, before, max_bytes)`: newest first, blocks holding only newer batches
+  skipped (`RingRead::skip`), the others read whole.
+- Reading: `log disk [N]` (the last N lines, all boots), `GET /api/log/disk[?before=SEQ]`
+  (pages of about 128 KiB, `older` names the next), the Logs page's "Saved on disk" view (no
+  following: read on request, "Older" for more), `leatstore data batches IMG [--text]`.
+- `log mark <text>` puts a line into the log (and so onto the disk): for tests and changes.
+- data-test run 1: a mark before a reboot, batches 1 (boot log), 2 (the lines, with the mark),
+  3 (the next boot), `log disk` lists them in order, a mark after the reboot not yet; 1b: boot
+  3's batch torn: dropped, written again as 3, the mark still listed.
 
 ## 8. Tests
 
@@ -307,7 +332,7 @@ with a pending ring batch).
 | 3 ✅ | `storage data create` / `format` (MBR entry, confirmation) | data-test 1 and its controls |
 | 4 ✅ | Installer creates p3 | install-test (also sd, ahci, nvme, UEFI) |
 | 5 ✅ | Blocklist set saved and loaded (needs M21 step 3) | data-test 2 |
-| 6 | Log ring: batches, flush on shutdown / reboot / upgrade, mgmt page, `log show` | data-test 3, torn-batch control |
+| 6 ✅ | Log ring: batches, flush on shutdown / reboot / upgrade, mgmt page, `log disk` | data-test 1, torn-batch control 1b |
 | 7 | apu4: `storage data create` on the mSATA, a week with blocklists and the log | set loaded at boot, log across reboots, no store change |
 
 Later: metrics history (a ring per series), packet captures to disk, TRIM of freed blocks.

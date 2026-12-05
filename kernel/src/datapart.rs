@@ -1,8 +1,9 @@
 //! The data partition's users and status (docs/data-partition.md, M22).
 //! `store` finds the partition and moves its sectors; this module runs in
-//! `svc`: at boot it scans the `log` ring and appends one batch saying
-//! which build booted (the log itself is step 6), and it keeps the status
-//! the CLI (`storage data status`) and `/api/status` (`data`) show.
+//! `svc`: it saves the kernel log into the `log` ring (§7: the boot log,
+//! then batches of new lines, everything before a reboot), reads it back
+//! (`log disk`, `/api/log/disk`), and keeps the status the CLI (`storage
+//! data status`) and `/api/status` (`data`) show.
 //!
 //! `storage data create` / `format` (§5.2) show what they would write
 //! and remember it; the same command with `yes` within [`CONFIRM_FOR`]
@@ -14,6 +15,7 @@ use crate::store::{FormatPlan, Store};
 use crate::timer::{self, Instant};
 use cli::StorageArg;
 use config_store::data::{CreatePlan, DataLayout};
+use config_store::logfmt;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use alloc::boxed::Box;
@@ -112,6 +114,15 @@ pub fn take_changed() -> bool {
     CHANGED.swap(false, Ordering::Relaxed)
 }
 
+/// A new (or newly formatted) partition: its log starts with this boot's
+/// boot log, then the lines from now on (what came before is not kept).
+fn log_restart() {
+    let mut w = LOG_W.lock();
+    w.boot = None;
+    w.cursor = crate::console::log_total();
+    w.failing = false;
+}
+
 /// `storage data create|format [yes]`, in `svc`: the text to print.
 pub async fn command(store: Option<&mut Store>, arg: StorageArg) -> String {
     let Some(st) = store else { return String::from("error: no store") };
@@ -141,6 +152,7 @@ pub async fn run(st: &mut Store, arg: StorageArg) -> Result<String, String> {
                 Ok(()) => {
                     println!("  data            : created p{}: {} MiB at LBA {}", p.index + 1, p.sectors >> 11, p.first_lba);
                     CHANGED.store(true, Ordering::Relaxed);
+                    log_restart();
                     refresh(st).await;
                     Ok(format!("created p{} ({} MiB)\n{}", p.index + 1, p.sectors >> 11, cli_text()))
                 }
@@ -153,6 +165,7 @@ pub async fn run(st: &mut Store, arg: StorageArg) -> Result<String, String> {
                 Ok(()) => {
                     println!("  data            : formatted p{} (generation {})", p.index + 1, p.layout.generation);
                     CHANGED.store(true, Ordering::Relaxed);
+                    log_restart();
                     refresh(st).await;
                     Ok(format!("formatted p{}\n{}", p.index + 1, cli_text()))
                 }
@@ -218,15 +231,6 @@ async fn show_format(st: &mut Store) -> Result<String, String> {
 }
 
 /// The boot batch's payload: one line.
-fn boot_line() -> String {
-    format!(
-        "boot: leatos {} ({}), {} ms after start",
-        env!("LEATOS_BUILD"),
-        if cfg!(target_arch = "x86_64") { "x86_64" } else { "aarch64" },
-        timer::uptime().as_millis()
-    )
-}
-
 /// At boot, in `svc`: the rings found, a boot batch, the status.
 pub async fn boot(store: Option<&mut Store>) {
     let Some(st) = store else {
@@ -244,15 +248,222 @@ pub async fn boot(store: Option<&mut Store>) {
         ),
         Err(e) => println!("  data            : log ring: {e}"),
     }
-    let line = boot_line();
-    match st.ring_append("log", line.as_bytes()).await {
-        Ok(h) => {
-            println!("  data            : boot recorded as batch {}", h.seq);
-            *NEWEST.lock() = line;
-        }
-        Err(e) => println!("  data            : recording the boot: {e}"),
-    }
+    // The boot batch follows once boot is over (the boot log complete):
+    // [`log_tick`].
     refresh(st).await;
+}
+
+// ---- the log (docs/data-partition.md §7) ---------------------------------
+
+const LOG_RING: &str = "log";
+/// A batch's payload at most (header line included).
+const LOG_BATCH: usize = 64 * 1024;
+/// Write once this much waits (the RAM log holds 64 KiB: room to spare).
+const LOG_SOON: u64 = 32 * 1024;
+/// ... or once anything has waited this long.
+const LOG_EVERY: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Copy)]
+struct LogWriter {
+    /// This boot's number (its boot batch's `seq`), once written.
+    boot: Option<u64>,
+    /// The RAM log is saved up to here (`console::log_total`).
+    cursor: u64,
+    /// The last write (or try).
+    last: Option<Instant>,
+    /// The last write failed: wait [`LOG_EVERY`] before trying again.
+    failing: bool,
+    batches: u64,
+    lost: u64,
+}
+
+static LOG_W: spin::Mutex<LogWriter> =
+    spin::Mutex::new(LogWriter { boot: None, cursor: 0, last: None, failing: false, batches: 0, lost: 0 });
+
+/// Whether [`log_tick`] has something to write (cheap: atomics and a lock).
+pub fn log_due() -> bool {
+    let w = *LOG_W.lock();
+    let waited = w.last.is_none_or(|t| t.elapsed() >= LOG_EVERY);
+    if w.failing {
+        return waited;
+    }
+    if w.boot.is_none() {
+        return crate::console::boot_over();
+    }
+    let pending = crate::console::log_total().saturating_sub(w.cursor);
+    pending >= LOG_SOON || (pending > 0 && waited)
+}
+
+/// In `svc` when [`log_due`]: the boot batch, or the lines logged since
+/// (whole lines, one batch).
+pub async fn log_tick(st: &mut Store) {
+    if st.data().is_none() {
+        return;
+    }
+    let boot = LOG_W.lock().boot.is_none();
+    let ok = if boot { write_boot(st).await } else { write_lines(st, false).await.is_ok() };
+    let mut w = LOG_W.lock();
+    w.failing = !ok;
+    w.last = Some(Instant::now());
+}
+
+/// Before a reboot, an upgrade or a power-off: everything logged so far.
+pub async fn log_flush(st: &mut Store) {
+    if st.data().is_none() || LOG_W.lock().failing {
+        return;
+    }
+    if LOG_W.lock().boot.is_none() && !write_boot(st).await {
+        return;
+    }
+    // A few batches at most (the RAM log holds 64 KiB).
+    for _ in 0..4 {
+        match write_lines(st, true).await {
+            Ok(true) => {}
+            _ => break,
+        }
+    }
+}
+
+/// The header line for a batch written now.
+fn log_header(boot: u64, kind: &str, lost: u64) -> String {
+    logfmt::Info {
+        kind,
+        boot,
+        build: env!("LEATOS_BUILD"),
+        arch: if cfg!(target_arch = "x86_64") { "x86_64" } else { "aarch64" },
+        uptime_ms: timer::uptime().as_millis() as u64,
+        unix_ms: crate::wallclock::now().map(|t| t.0 / 1_000_000),
+        lost,
+    }
+    .line()
+}
+
+/// The boot batch: what boot printed (the boot log). Its `seq` is this
+/// boot's number.
+async fn write_boot(st: &mut Store) -> bool {
+    let Some(seq) = st.ring_info(LOG_RING).map(|i| i.head.next_seq) else {
+        return match st.ring_open(LOG_RING).await {
+            Ok(_) => false, // next time
+            Err(e) => {
+                println!("  data            : log ring: {e}");
+                false
+            }
+        };
+    };
+    let (mut text, mid_line) = crate::console::boot_snapshot();
+    if mid_line {
+        text.push(b'\n');
+    }
+    let mut payload = log_header(seq, "boot", 0).into_bytes();
+    let room = LOG_BATCH - payload.len();
+    if text.len() > room {
+        // The boot log is 32 KiB at most: never cut in practice.
+        text.truncate(room);
+    }
+    payload.extend_from_slice(&text);
+    match st.ring_append(LOG_RING, &payload).await {
+        Ok(h) => {
+            println!("  data            : boot recorded as batch {} ({} KiB of boot log)", h.seq, text.len() / 1024);
+            let mut w = LOG_W.lock();
+            w.boot = Some(h.seq);
+            w.batches += 1;
+            drop(w);
+            *NEWEST.lock() = logfmt::describe(h.seq, &payload);
+            refresh(st).await;
+            true
+        }
+        Err(e) => {
+            println!("  data            : recording the boot: {e}");
+            false
+        }
+    }
+}
+
+/// One batch of the lines logged since the last one (with `partial`, a
+/// line in progress too). `Ok(true)`: more may wait.
+async fn write_lines(st: &mut Store, partial: bool) -> Result<bool, ()> {
+    let (boot, cursor) = {
+        let w = LOG_W.lock();
+        (w.boot.unwrap_or(0), w.cursor)
+    };
+    let header_room = 200;
+    let (text, next, lost) = crate::console::log_since(cursor, LOG_BATCH - header_room, partial);
+    if text.is_empty() && lost == 0 {
+        return Ok(false);
+    }
+    let mut payload = log_header(boot, "lines", lost).into_bytes();
+    payload.extend_from_slice(&text);
+    match st.ring_append(LOG_RING, &payload).await {
+        Ok(h) => {
+            let mut w = LOG_W.lock();
+            w.cursor = next;
+            w.batches += 1;
+            w.lost += lost;
+            drop(w);
+            *NEWEST.lock() = logfmt::describe(h.seq, &payload);
+            refresh(st).await;
+            Ok(crate::console::log_total() > next)
+        }
+        Err(e) => {
+            println!("  data            : writing the log: {e}");
+            Err(())
+        }
+    }
+}
+
+/// `log disk N`: the saved log's last `n` lines, oldest first.
+pub async fn log_disk_text(st: &mut Store, n: usize) -> String {
+    if st.data().is_none() {
+        return format!("error: no data partition ({})\n", st.data_note());
+    }
+    // Newest batches until `n` lines (or 4 MiB read).
+    let mut batches: Vec<(u64, Vec<u8>)> = Vec::new();
+    let (mut lines, mut bytes, mut before) = (0usize, 0usize, None);
+    loop {
+        match st.ring_read(LOG_RING, before, LOG_BATCH).await {
+            Ok((got, more)) => {
+                for (seq, p) in got {
+                    lines += p.iter().filter(|&&b| b == b'\n').count();
+                    bytes += p.len();
+                    before = Some(seq);
+                    batches.push((seq, p));
+                }
+                if !more || lines > n || bytes > 4 << 20 {
+                    break;
+                }
+            }
+            Err(e) => return format!("error: reading the log: {e}\n"),
+        }
+    }
+    if batches.is_empty() {
+        return String::from("the saved log is empty\n");
+    }
+    let mut out = String::new();
+    for (_, p) in batches.iter().rev() {
+        logfmt::render(p, &mut out);
+    }
+    let all: Vec<&str> = out.split_inclusive('\n').collect();
+    let from = all.len().saturating_sub(n);
+    all[from..].concat()
+}
+
+/// `GET /api/log/disk[?before=SEQ]`: a page of the saved log (about
+/// 128 KiB of batches older than `before`), oldest first, as JSON:
+/// `{"text", "older": SEQ to ask for next | null, "batches"}`.
+pub async fn log_disk_json(st: &mut Store, before: Option<u64>) -> Result<String, String> {
+    if st.data().is_none() {
+        return Err(format!("no data partition ({})", st.data_note()));
+    }
+    let (got, more) = st.ring_read(LOG_RING, before, 2 * LOG_BATCH).await.map_err(|e| format!("{e}"))?;
+    let mut text = String::new();
+    for (_, p) in got.iter().rev() {
+        logfmt::render(p, &mut text);
+    }
+    let older = match (more, got.last()) {
+        (true, Some((seq, _))) => format!("{seq}"),
+        _ => String::from("null"),
+    };
+    Ok(format!("{{\"text\":{},\"older\":{older},\"batches\":{}}}", json_str(&text), got.len()))
 }
 
 /// Read the partition's state again (at boot, after a write) into the

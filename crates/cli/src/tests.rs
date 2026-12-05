@@ -99,6 +99,9 @@ fn commands() {
     assert_eq!(p("log clear"), Command::Log(LogArg::Clear));
     assert_eq!(p("log boot"), Command::Log(LogArg::Boot));
     assert_eq!(p("log prev"), Command::Log(LogArg::Prev));
+    assert_eq!(p("log disk"), Command::Log(LogArg::Disk(LOG_DEFAULT_LINES)));
+    assert_eq!(p("log disk 300"), Command::Log(LogArg::Disk(300)));
+    assert_eq!(p("log mark  before  the test "), Command::Log(LogArg::Mark("before  the test".into())));
     assert_eq!(p("config show"), Command::Show(Which::Running));
     assert_eq!(p("config show stored"), Command::Show(Which::Stored));
     assert_eq!(p("config show pending"), Command::Show(Which::Pending));
@@ -126,6 +129,9 @@ fn command_errors() {
         ("log 0", "usage: log"),
         ("log x", "usage: log"),
         ("log 5 6", "usage: log"),
+        ("log disk 0", "usage: log"),
+        ("log mark", "usage: log"),
+        ("log disk x", "usage: log"),
     ] {
         let e = parse(line).unwrap_err();
         assert!(e.starts_with(msg), "{line}: {e}");

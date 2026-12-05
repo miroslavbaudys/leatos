@@ -168,6 +168,18 @@ impl Model {
 }
 
 fuzz_target!(|i: Input| {
+    // A log batch's payload (any bytes): parsed and rendered without a
+    // panic; a parsed header's own line parses to the same.
+    {
+        let (info, _) = config_store::logfmt::parse(&i.copy0);
+        if let Some(info) = info {
+            let line = info.line();
+            assert_eq!(config_store::logfmt::parse(line.as_bytes()).0.map(|j| j.line()), Some(line.clone()));
+        }
+        let mut out = String::new();
+        config_store::logfmt::render(&i.copy0, &mut out);
+        let _ = config_store::logfmt::describe(1, &i.copy0);
+    }
     // Headers.
     if let Ok((l, _)) = DataLayout::parse(&i.copy0, &i.copy1, i.sectors) {
         assert!(l.sectors <= i.sectors);

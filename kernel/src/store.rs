@@ -96,9 +96,10 @@ pub struct DataPart {
     pub layout: DataLayout,
     /// Which header copy is current.
     pub copy: u64,
-    /// Rings scanned since boot: where the next batch goes, kept up to
-    /// date by appends (so the status needs no scan).
-    heads: Vec<(&'static str, RingInfo)>,
+    /// Rings scanned since boot: where the next batch goes and each
+    /// block's first `seq`, kept up to date by appends (so the status and
+    /// a reading need no scan).
+    heads: Vec<(&'static str, RingInfo, RingScan)>,
 }
 
 /// Which partition an access is for.
@@ -572,15 +573,15 @@ impl Store {
         let head = RingHead::find(&scan, &walk);
         let info = RingInfo { blocks: ring.blocks, in_use: scan.read_order().len() as u32, head };
         let d = self.data.as_mut().ok_or(Error::NoData)?;
-        d.heads.retain(|(n, _)| *n != name);
-        d.heads.push((name, info));
+        d.heads.retain(|(n, ..)| *n != name);
+        d.heads.push((name, info, scan));
         Ok(info)
     }
 
     /// Ring `name` as the last scan and the appends since left it, if it
     /// was opened.
     pub fn ring_info(&self, name: &str) -> Option<RingInfo> {
-        self.data.as_ref()?.heads.iter().find(|(n, _)| *n == name).map(|(_, i)| *i)
+        self.data.as_ref()?.heads.iter().find(|(n, ..)| *n == name).map(|(_, i, _)| *i)
     }
 
     /// The headers of blob area `name`'s slots (one sector each; the
@@ -607,7 +608,7 @@ impl Store {
         let plan = head.plan_append(&ring, payload).map_err(Error::Plan)?;
         let forget = |s: &mut Self| {
             if let Some(d) = s.data.as_mut() {
-                d.heads.retain(|(n, _)| *n != name);
+                d.heads.retain(|(n, ..)| *n != name);
             }
         };
         let r: Result<(), Error> = async {
@@ -627,13 +628,13 @@ impl Store {
         match r {
             Ok(()) => {
                 if let Some(d) = self.data.as_mut()
-                    && let Some((_, i)) = d.heads.iter_mut().find(|(n, _)| *n == name)
+                    && let Some((_, i, scan)) = d.heads.iter_mut().find(|(n, ..)| *n == name)
                 {
-                    // Into a block not in use before: one more in use (a
-                    // reused oldest block keeps the count).
-                    if plan.block != i.head.block || i.in_use == 0 {
-                        i.in_use = (i.in_use + 1).min(i.blocks);
+                    // A batch at a block's start is what a scan would see.
+                    if plan.offset == 0 {
+                        scan.block(&ring, plan.block, &plan.header_sector);
                     }
+                    i.in_use = scan.read_order().len() as u32;
                     i.head = plan.next;
                 }
                 Ok(plan.header)
@@ -778,30 +779,51 @@ impl Store {
 
     /// The newest batches of ring `name`, newest first, at most
     /// `max_blocks` blocks read: (seq, payload).
-    #[allow(dead_code)] // its user is M22 step 6 (the log page, `log show`)
-    pub async fn ring_read(&mut self, name: &'static str, max_blocks: u32) -> Result<Vec<(u64, Vec<u8>)>, Error> {
+    /// Read ring `name` back, newest first: the batches older than
+    /// `before` (all if `None`) until `max_bytes` of payload are read (at
+    /// least one batch). Blocks holding only newer batches are not read;
+    /// the rest are read whole (1 MiB), yielding while the disk works.
+    /// Returns the batches and whether older ones are left.
+    pub async fn ring_read(
+        &mut self,
+        name: &'static str,
+        before: Option<u64>,
+        max_bytes: usize,
+    ) -> Result<(Vec<(u64, Vec<u8>)>, bool), Error> {
         let ring = self.ring(name)?;
-        let mut scan = RingScan::new(&ring);
-        for b in 0..ring.blocks {
-            let s = self.read_in(Part::Data, ring.block_lba(b), 1).await?;
-            scan.block(&ring, b, &s);
+        if self.ring_info(name).is_none() {
+            self.ring_open(name).await?;
         }
+        let scan = self
+            .data
+            .as_ref()
+            .and_then(|d| d.heads.iter().find(|(n, ..)| *n == name))
+            .map(|(_, _, s)| s.clone())
+            .ok_or(Error::NoData)?;
+        let before = before.unwrap_or(u64::MAX);
         let mut rd = RingRead::new(&scan);
         let mut out = Vec::new();
-        let mut n = 0;
+        let mut bytes = 0;
         while let Some(b) = rd.next_block() {
-            if n == max_blocks {
-                break;
+            if scan.head_seq(b).is_some_and(|s| s >= before) {
+                rd.skip(&scan);
+                continue;
             }
-            n += 1;
             let blk = self.read_in(Part::Data, ring.block_lba(b), BLOCK_SECTORS as u64).await?;
             let Some(walk) = rd.take(&scan, walk_block(&ring, &blk)) else { break };
             for (off, h) in walk.into_iter().rev() {
+                if h.seq >= before {
+                    continue;
+                }
+                if bytes >= max_bytes && !out.is_empty() {
+                    return Ok((out, true));
+                }
                 let at = (off as usize + 1) * SECTOR;
                 out.push((h.seq, blk[at..at + h.len as usize].to_vec()));
+                bytes += h.len as usize;
             }
         }
-        Ok(out)
+        Ok((out, false))
     }
 
     /// Replace the header of the valid record in `slot` with `header` (the

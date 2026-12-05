@@ -248,7 +248,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
     (`data_read_current` / `data_write_record`) and rings (`ring_open` / `ring_append` /
     `ring_read`) through `config_store::data`; `data_create` / `data_format` (re-planned and
     compared with the plan shown, format before the MBR, read back). `src/datapart.rs` (in
-    `svc`): one `log` batch per boot, the status for `storage data` and `/api/status` `data`,
+    `svc`): the kernel log into the `log` ring (boot batch, then the RAM log's new lines at
+    32 KiB or 5 min, everything before reboot / upgrade / power-off; `log disk`,
+    `/api/log/disk`), the status for `storage data` and `/api/status` `data`,
     `storage data create|format [yes]` (`yes` within 60 s of the plan shown), the same through
     `POST /api/storage/data/…` (`run`); refreshed after every store op.
   - DHCP leases live in the `leases` area (`net/svc.rs` `LeaseStore`): restored at boot, written

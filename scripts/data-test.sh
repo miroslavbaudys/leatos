@@ -5,8 +5,13 @@
 # with `storage data status`; `storage data create` / `format` (step 3)
 # make and erase one. Runs:
 #
-#   1. normal: found; boot 1 = batch 1; after `reboot`, batch 2; the host
-#      tool reads 2 batches back; the store ID is unchanged.
+#   1. normal: found; boot 1's boot log = batch 1; `log mark` before a
+#      `reboot`: batch 2 = the lines (with the mark), batch 3 = boot 2's boot
+#      log; `log disk` lists boot 1, the mark, boot 3 in order (a mark after
+#      the reboot not yet: in RAM only); the host tool reads 3 batches back
+#      (`data batches`: batch 2 holds the mark); the store ID is unchanged.
+#   1b. control: boot 3's batch torn (payload damaged): dropped (host tool:
+#      1 2), the next boot writes batch 3 again, the mark still listed.
 #   2. control: both header copies damaged: "header invalid", not used,
 #      nothing recorded, the partition's bytes unchanged, the store used.
 #   3. control: the data partition of another store (copied in from a
@@ -116,23 +121,56 @@ ID=$("$LEATSTORE" id "$IMG")
 boot normal "$IMG"
 expect_log "data partition found on the store's disk" "store at LBA .*; data partition p2 at LBA [0-9]*, 32 MiB, areas blocklst (2 x 7 MiB), log (ring 17 MiB)"
 wait_count 1 "boot recorded as batch" "$T" || true
-expect_log "the boot is recorded as batch 1" "data            : boot recorded as batch 1$"
+expect_log "the boot log is recorded as batch 1" "data            : boot recorded as batch 1 ("
 send "storage data status"
 expect "storage data status names the partition" "^data partition p2: 32 MiB of the 49 MiB disk, header copy 0 generation 1"
 expect "  ... and the blob area" "^  blocklst 2 x 7 MiB, 0 KiB used (0 %); A: empty   B: empty"
-expect "  ... and the log ring with the boot" "^  log      ring 17 MiB, 1 of 17 blocks in use (5 %), next batch 2; newest: boot: leatos "
+expect "  ... and the log ring with the boot" "^  log      ring 17 MiB, 1 of 17 blocks in use (5 %), next batch 2; newest: batch 1: boot log, "
+MARK="mark-before-reboot-$$"
+send "log mark $MARK"
+expect "log mark" "^marked"
+send "log disk 400"
+expect "log disk shows boot 1's boot log" "^---- boot 1: leatos "
+if echo "$OUT" | grep -aq -- "$MARK"; then fail "  ... the mark not on disk before the next batch"; else pass "  ... the mark not on disk before the next batch"; fi
 n=$(count "data            : boot recorded as batch")
 printf 'reboot\r' >&3
 wait_count $((n + 1)) "data            : boot recorded as batch" $((T * 2)) || true
-expect_log "after a reboot, batch 2" "data            : boot recorded as batch 2$"
-expect_log "  ... found where batch 1 ended" "log ring: 1 of 17 blocks in use, next batch 2 (block 0, sector 2)"
+expect_log "after a reboot: batch 2 = the lines before it, batch 3 = the new boot log" "data            : boot recorded as batch 3 ("
+expect_log "  ... found where batch 2 ended" "log ring: 1 of 17 blocks in use, next batch 3 (block 0, sector "
+send "log mark after-the-reboot"
+send "log disk 400"
+OUT2=$(echo "$OUT" | grep -aoE -- "---- boot [0-9]+|mark-before-reboot-[0-9]+|after-the-reboot" | sed 's/mark-before-reboot-[0-9]*/mark-before/' | tr '\n' ' ' || true)
+if [[ "$OUT2" == "---- boot 1 mark-before ---- boot 3 " ]]; then
+  pass "log disk: boot 1, the mark, boot 3, in order (the new mark not yet saved)"
+else
+  fail "log disk: boot 1, the mark, boot 3, in order (got: $OUT2)"
+fi
 stop
 SHOW=$("$LEATSTORE" data show "$IMG" 2>&1 || true)
-if echo "$SHOW" | grep -q "log      ring first .* 2 batches"; then
-  pass "the host tool reads 2 batches back"
+if echo "$SHOW" | grep -q "log      ring first .* 3 batches"; then
+  pass "the host tool reads 3 batches back"
 else
-  fail "the host tool reads 2 batches back ($("$LEATSTORE" data show "$IMG" | tail -1))"
+  fail "the host tool reads 3 batches back ($(echo "$SHOW" | tail -1))"
 fi
+BATCHES=$("$LEATSTORE" data batches "$IMG" --text 2>&1 || true)
+if echo "$BATCHES" | grep -q "^seq 2 lba .*kind=lines boot=1 " && echo "$BATCHES" | grep -q "mark            : $MARK"; then
+  pass "  ... batch 2 holds boot 1's lines with the mark"
+else
+  fail "  ... batch 2 holds boot 1's lines with the mark ($(echo "$BATCHES" | grep '^seq' | tr '\n' '|'))"
+fi
+
+echo "== 1b. control: a torn batch (boot 3's payload damaged)"
+LBA3=$("$LEATSTORE" data batches "$IMG" | sed -n 's/^seq 3 lba \([0-9]*\) .*/\1/p')
+printf 'torn' | dd of="$IMG" bs=512 seek=$((LBA3 + 1)) conv=notrunc 2>/dev/null
+SEQS=$("$LEATSTORE" data batches "$IMG" | sed -n 's/^seq \([0-9]*\) .*/\1/p' | tr '\n' ' ')
+if [[ "$SEQS" == "1 2 " ]]; then pass "the host tool drops it (batches 1 2)"; else fail "the host tool drops it (got $SEQS)"; fi
+boot torn "$IMG"
+wait_count 1 "boot recorded as batch" "$T" || true
+expect_log "the next boot writes batch 3 again, after batch 2" "data            : boot recorded as batch 3 ("
+send "log disk 400"
+expect "  ... the earlier lines are still listed" "  mark            : $MARK"
+stop
+
 if [[ "$("$LEATSTORE" id "$IMG")" == "$ID" ]]; then pass "the store is unchanged (its ID)"; else fail "the store is unchanged (its ID)"; fi
 
 echo "== 2. control: both header copies damaged"
@@ -193,7 +231,7 @@ n=$(count "data            : boot recorded as batch")
 printf 'reboot\r' >&3
 wait_count $((n + 1)) "data            : boot recorded as batch" $((T * 2)) || true
 expect_log "the next boot finds it" "data partition p2 at LBA 34816, 46 MiB, areas blocklst (2 x 11 MiB), log (ring 23 MiB)"
-expect_log "  ... and records batch 1" "data            : boot recorded as batch 1$"
+expect_log "  ... and records its boot log as batch 3 (1: at the create, 2: before the reboot)" "data            : boot recorded as batch 3 ("
 stop
 SHOW=$("$LEATSTORE" data show "$IMG" 2>&1 || true)
 if echo "$SHOW" | grep -q "^data: LBA 34816, 94208 sectors, header copy 0 generation 1, store $ID,"; then
@@ -231,7 +269,7 @@ for case in b c; do
   n=$(count "data            : boot recorded as batch")
   printf 'reboot\r' >&3
   wait_count $((n + 1)) "data            : boot recorded as batch" $((T * 2)) || true
-  expect_log "  ... the next boot records batch 1" "data            : boot recorded as batch 1$"
+  expect_log "  ... the next boot records batch 3 (1: at the format, 2: before the reboot)" "data            : boot recorded as batch 3 ("
   stop
 done
 
@@ -311,6 +349,10 @@ check "status: in use, its areas" "true 2 blocklst blob log ring" \
 check "  ... the disk has 2 partitions" "2 0xda 17 46" \
   "$(status partitions.1.n) $(status partitions.1.kind) $(status partitions.1.from_mib) $(status partitions.1.mib)"
 check "create again: refused" "409" "$(post create)"
+check "GET /api/log/disk: this boot's boot log on the new partition" "200 ---- boot 1: leatos" \
+  "$(code -u "$AUTH" "$URL/api/log/disk") $(json "$WORK/resp" text | head -1 | cut -c1-19)"
+check "  ... all there is (no older page)" "None" "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["older"])' "$WORK/resp" 2>/dev/null || true)"
+check "  ... not without the password" 401 "$(code "$URL/api/log/disk")"
 check "format shows the plan" "200" "$(post format)"
 check "  ... confirm formats it" "200 formatted p2 2" "$(post format/confirm) $(json "$WORK/resp" detail | head -1) $(status generation)"
 expect_log "  ... the console notes it" "mgmt            : data partition: formatted p2"

@@ -58,6 +58,8 @@ pub enum CliAction {
     Reboot,
     /// `storage data create|format [yes]`; [`Cli::storage_done`] after.
     Storage(StorageArg),
+    /// `log disk N`: read from the data partition; [`Cli::log_disk_done`].
+    LogDisk(usize),
 }
 
 /// What the CLI may look at (lent by the services task each step).
@@ -224,6 +226,13 @@ impl Cli {
         });
     }
 
+    /// The services task read the saved log ([`CliAction::LogDisk`]):
+    /// shown like `log all` (streamed).
+    pub fn log_disk_done(&mut self, text: String) {
+        self.busy = false;
+        self.stream = Some((text, 0));
+    }
+
     /// The services task finished a [`CliAction::Save`].
     pub fn save_done(&mut self, result: Result<String, String>, rebooting: bool) {
         self.busy = false;
@@ -262,6 +271,7 @@ impl Cli {
             }
             LogArg::All => None,
             LogArg::Last(n) => Some(n),
+            LogArg::Disk(_) | LogArg::Mark(_) => return,
         };
         let (text, dropped) = console::log_tail(lines, usize::MAX);
         if text.is_empty() {
@@ -299,6 +309,16 @@ impl Cli {
             Command::Storage(arg) => {
                 self.busy = true;
                 return Some(CliAction::Storage(arg));
+            }
+            Command::Log(LogArg::Disk(_)) if !self.has_store => println!("error: no store"),
+            Command::Log(LogArg::Disk(n)) => {
+                self.busy = true;
+                return Some(CliAction::LogDisk(n));
+            }
+            Command::Log(LogArg::Mark(text)) => {
+                // Into the log (not CLI output), so on disk too.
+                console::cli_output_off(|| println!("  mark            : {text}"));
+                println!("marked");
             }
             Command::Log(arg) => self.log(arg),
             Command::Show(w) => {

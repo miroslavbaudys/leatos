@@ -158,9 +158,16 @@ if [[ "${QEMU_STORE_BUS:-virtio}" != sd ]]; then
   sleep 2
   if has "10.31.0.1"; then pass "installed disk uses the image's config"; else fail "installed disk uses the image's config"; fi
   if has "(store_id=$("$LEATSTORE" id "$TGT"))"; then pass "  ... chosen by its store_id="; else fail "  ... chosen by its store_id="; fi
-  wait_for "boot recorded as batch" "$T" || true
   if has "data partition p3 at LBA $IMG_SECTORS, 47 MiB"; then pass "  ... finds the data partition"; else fail "  ... finds the data partition"; fi
-  if has "boot recorded as batch 1$"; then pass "  ... and records its boot in it"; else fail "  ... and records its boot in it"; fi
+  # The boot batch is written once boot is over (its console line goes to
+  # the RAM log only): look on the disk.
+  BATCH=
+  for _ in $(seq 1 $((T * 2))); do
+    BATCH=$("$LEATSTORE" data batches "$WORK/boot.img" 2>/dev/null | grep -a "^seq 1 .*kind=boot boot=1 " || true)
+    [[ -n "$BATCH" ]] && break
+    sleep 0.5
+  done
+  if [[ -n "$BATCH" ]]; then pass "  ... and saves its boot log in it (batch 1)"; else fail "  ... and saves its boot log in it (batch 1)"; fi
   stop_qemu
   rm -f "$WORK/boot.img"
 fi

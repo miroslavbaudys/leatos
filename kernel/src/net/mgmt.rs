@@ -227,6 +227,9 @@ enum Route {
     /// partition (docs/data-partition.md §5.2): the plan, or with
     /// `/confirm` (within a minute of it) written.
     Storage(cli::StorageArg),
+    /// `GET /api/log/disk[?before=SEQ]`: a page of the log saved on the
+    /// data partition (a store op: `svc` reads it).
+    LogDisk(Option<u64>),
 }
 
 /// Work for the store, done by the services task (it may take a while and
@@ -255,6 +258,9 @@ pub enum StoreOp {
     SelfTest(bool),
     /// Create or format the data partition (`datapart::run`).
     Data(cli::StorageArg),
+    /// Read a page of the saved log (`datapart::log_disk_json`): the
+    /// result is the response's JSON.
+    LogRead(Option<u64>),
 }
 
 /// A trial this boot runs (a config or a kernel).
@@ -604,6 +610,8 @@ impl Mgmt {
                     false,
                 )
             }
+            (StoreOp::LogRead(_), Ok(json)) => (200, json, false),
+            (StoreOp::LogRead(_), Err(e)) => (409, format!("{{\"ok\":false,\"error\":{}}}", json_str(&e)), false),
             (StoreOp::Data(_), Err(e)) => (409, format!("{{\"ok\":false,\"error\":{}}}", json_str(&e)), false),
             (StoreOp::SelfTest(_), Err(e)) => {
                 println!("  mgmt            : disk self-test refused: {e}");
@@ -765,6 +773,10 @@ impl Mgmt {
             (Method::Get, "/api/log") => Ok(Route::Log),
             (Method::Get, "/api/log/boot") => Ok(Route::LogBoot),
             (Method::Get, "/api/log/prev") => Ok(Route::LogPrev),
+            (Method::Get, "/api/log/disk") => match query_param(&head.query, "before") {
+                None => Ok(Route::LogDisk(None)),
+                Some(b) => b.parse().map(|b| Route::LogDisk(Some(b))).map_err(|_| (400, "before= must be a batch number")),
+            },
             (Method::Get, "/api/disk/raw") => Ok(Route::DiskRaw),
             (Method::Get, "/api/disk") => Ok(Route::Disk),
             (Method::Post, "/api/disk/selftest/short") => Ok(Route::DiskSelfTest(false)),
@@ -779,7 +791,7 @@ impl Mgmt {
                 | "/api/upgrade/confirm" | "/api/upgrade/revert" | "/api/reboot"
                 | "/api/config" | "/api/config.json" | "/api/config/effective"
                 | "/api/config/effective.json" | "/api/config/confirm"
-                | "/api/config/revert" | "/api/login" | "/api/logout" | "/api/log" | "/api/log/boot" | "/api/log/prev"
+                | "/api/config/revert" | "/api/login" | "/api/logout" | "/api/log" | "/api/log/boot" | "/api/log/prev" | "/api/log/disk"
                 | "/api/disk/raw" | "/api/disk" | "/api/disk/selftest/short"
                 | "/api/disk/selftest/extended" | "/api/dns/block/update" | "/api/dns/block/test"
                 | "/api/storage/data/create" | "/api/storage/data/create/confirm"
@@ -821,6 +833,7 @@ impl Mgmt {
                         | Route::Disk
                         | Route::DiskSelfTest(_)
                         | Route::Storage(_)
+                        | Route::LogDisk(_)
                         | Route::BlockUpdate
                 )
             {
@@ -836,7 +849,7 @@ impl Mgmt {
             if self_test && !self.has_store {
                 return Err((501, "no store: the self-test runs on the store's disk"));
             }
-            let storage = matches!(r, Route::Storage(_));
+            let storage = matches!(r, Route::Storage(_) | Route::LogDisk(_));
             if storage && !self.has_store {
                 return Err((501, "no store: the data partition goes on the store's disk"));
             }
@@ -1020,6 +1033,10 @@ impl Mgmt {
             }
             Route::Storage(arg) => {
                 self.op = Some((Some(i), StoreOp::Data(arg)));
+                self.op_busy = true;
+            }
+            Route::LogDisk(before) => {
+                self.op = Some((Some(i), StoreOp::LogRead(before)));
                 self.op_busy = true;
             }
             Route::ConfigConfirm

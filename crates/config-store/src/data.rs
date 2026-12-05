@@ -602,6 +602,16 @@ impl RingRead {
         self.at += 1;
         Some(walk)
     }
+
+    /// Pass over [`next_block`](Self::next_block) without reading it (a
+    /// page of newer batches already shown): the older block must chain to
+    /// its first batch as the scan saw it.
+    pub fn skip(&mut self, scan: &RingScan) {
+        if let Some(b) = self.next_block() {
+            self.expect = scan.head_seq(b);
+            self.at += 1;
+        }
+    }
 }
 
 /// Where the next batch goes.

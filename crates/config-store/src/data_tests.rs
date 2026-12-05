@@ -188,6 +188,25 @@ fn ring_appends_wrap_and_read_back() {
 }
 
 #[test]
+fn a_reading_can_skip_newer_blocks() {
+    let mut r = RamRing::new(3);
+    let mut head = r.head();
+    for seq in 1..=20u64 {
+        head = r.append(head, &payload(seq, 300 * 1024));
+    }
+    // Blocks newest first: 19-20, 16-18, 13-15. Skip the newest.
+    let scan = r.scan();
+    let mut rd = RingRead::new(&scan);
+    rd.skip(&scan);
+    let mut seqs = Vec::new();
+    while let Some(b) = rd.next_block() {
+        let Some(walk) = rd.take(&scan, walk_block(&r.ring, r.block(b))) else { break };
+        seqs.extend(walk.iter().rev().map(|(_, h)| h.seq));
+    }
+    assert_eq!(seqs, (13..=18).rev().collect::<Vec<_>>());
+}
+
+#[test]
 fn a_full_block_moves_on_and_a_max_batch_fits() {
     let mut r = RamRing::new(2);
     let mut head = r.head();
