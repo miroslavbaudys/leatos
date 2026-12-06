@@ -386,6 +386,35 @@ fn hold_back_and_failsafe_are_counted() {
     assert_eq!(q.failsafe_releases, 1);
 }
 
+/// A backlog at the rate with nothing charged is the main clock's: the
+/// failsafe must not fire (the apu4's soak, 2026-12-06: ~20 % of busy
+/// downloads counted as failsafe releases with the 1 ms window, as a
+/// failsafe restarted at `now` got the window too and came first), and
+/// releases stay within the window, as without the failsafe.
+#[test]
+fn ingress_backlog_at_the_rate_is_not_failsafe() {
+    for kbit in [12_000u64, 98_000] {
+        let rate = Rate::kbit(kbit);
+        let run = |failsafe: bool| {
+            let mut q = Shaper::ingress(BFifo::new(10_000_000, usize::MAX), Some(rate));
+            q.set_failsafe(failsafe);
+            for _ in 0..5_000 {
+                q.enqueue(P(1500), 0).unwrap();
+            }
+            let until = 5_000 * rate.tx_time_ns(1500) / 2;
+            let (bytes, _, max_burst) = drain(&mut q, until, 0);
+            (bytes, max_burst, q.failsafe_releases)
+        };
+        let (bytes, burst, releases) = run(true);
+        let (bytes_off, burst_off, _) = run(false);
+        assert_eq!(releases, 0, "{kbit} kbit/s: {releases} failsafe releases without a charge");
+        let window = rate.bits_per_sec / 8 * rate.burst_ns / 1_000_000_000 + 1500;
+        assert!(burst <= window.max(burst_off), "{kbit} kbit/s: burst {burst} B, window {window} B");
+        let diff = (bytes as f64 - bytes_off as f64).abs() / bytes_off as f64;
+        assert!(diff < 0.01, "{kbit} kbit/s: {bytes} B vs {bytes_off} B without the failsafe");
+    }
+}
+
 /// After an overload ends, the shaper is back at the full rate within
 /// a second: charges for traffic beyond the rate are not a debt that
 /// holds the link at 2/3 for as long again. (A new sender: BLUE keeps

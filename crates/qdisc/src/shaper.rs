@@ -31,7 +31,12 @@
 //! **Failsafe** (CAKE's `failsafe_next_packet`): a second release time,
 //! `failsafe_tx`, advances by 1.5x the transmission time of each *released*
 //! packet and never for charges. A packet may leave when either time
-//! allows, so what is kept always gets at least 2/3 of the rate. Without it,
+//! allows, so what is kept always gets at least 2/3 of the rate. The
+//! release window applies to `next_tx` only: restarted at `now` after each
+//! normal release, a failsafe with the window would come before the main
+//! clock in any backlog (1 ms window, 122 µs packets) and let packets out
+//! early that the main clock then paid for (half of all releases at the
+//! rate counted as failsafe ones, the apu4's soak). Without it,
 //! traffic that ignores drops and arrives a little faster than the shaped
 //! rate (the line is faster than the shaping) is all charged, `next_tx`
 //! runs ahead of `now` without bound, and delivery collapses (a host
@@ -183,11 +188,13 @@ impl<Q> Shaper<Q> {
         if t + rate.burst_ns < now { now } else { t }
     }
 
-    /// When the next packet may leave: `next_tx`, or in ingress mode the
-    /// earlier of it and `failsafe_tx`.
-    fn release_at(&self) -> u64 {
+    /// When the next packet may leave, as compared with `now` plus the
+    /// release window: `next_tx`, or in ingress mode the earlier of it and
+    /// `failsafe_tx` without a window (the failsafe is due at its time, so
+    /// it never comes first while the main clock keeps up: module docs).
+    fn release_at(&self, rate: Rate) -> u64 {
         if self.ingress && self.failsafe {
-            self.next_tx.min(self.failsafe_tx)
+            self.next_tx.min(self.failsafe_tx.saturating_add(rate.burst_ns))
         } else {
             self.next_tx
         }
@@ -230,7 +237,7 @@ impl<P: Packet, Q: Qdisc<P>> Qdisc<P> for Shaper<Q> {
         let Some(rate) = self.rate else {
             return self.inner.dequeue(now);
         };
-        let release = self.release_at();
+        let release = self.release_at(rate);
         if release > now + rate.burst_ns {
             if self.inner.stats().backlog_packets == 0 {
                 return Dequeue::Empty;

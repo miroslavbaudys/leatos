@@ -170,7 +170,11 @@ internet download. Now (`net::datapath`, `Shared::ingress`):
   CAKE's `failsafe_next_packet`, a second release time that only released
   packets advance (by 1.5x their time) lets kept packets out at >= 2/3 of
   the rate; unlike CAKE's it restarts at `now` unless it released the
-  packet, so a long backlog at the full rate can't push it ahead. Charges
+  packet, so a long backlog at the full rate can't push it ahead. It has
+  no release window (2026-12-06): with the 1 ms window it came before the
+  main clock in any backlog, and the apu4's soak counted ~20 % of busy
+  downloads as failsafe releases with nothing charged (host test
+  `ingress_backlog_at_the_rate_is_not_failsafe`: 1250 of 2500 before). Charges
   reach at most 50 ms ahead (`MAX_CHARGE_LEAD_NS`; CAKE has no cap), so
   the link is back at the full rate right after an overload. Tests:
   `ingress_overload_keeps_delivering`, `ingress_recovers_after_an_overload`
