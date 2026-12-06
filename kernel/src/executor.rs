@@ -55,7 +55,10 @@ struct Task {
 
 const CORES: usize = crate::smp::MAX_CORES;
 
-/// Every task ever spawned (for per-task CPU time).
+/// Every task slot (for per-task CPU time). A finished task's slot is
+/// reused by the next task of its name, core and priority ([`spawn_on`]),
+/// so tasks spawned again and again (the hourly counter recheck's) don't
+/// grow it.
 static TASKS: Mutex<alloc::vec::Vec<Arc<Task>>> = Mutex::new(alloc::vec::Vec::new());
 /// Per core: the `id` + 1 of the task being polled (0 = none), so the
 /// watchdog can name the task a stalled core is stuck in.
@@ -168,7 +171,11 @@ pub fn spawn(prio: Priority, name: &'static str, fut: impl Future<Output = ()> +
     spawn_on(0, prio, name, fut);
 }
 
-/// Spawn a task pinned to `core` (must be online, or 0).
+/// Spawn a task pinned to `core` (must be online, or 0). It takes over
+/// the slot of a finished task with the same name, core and priority, if
+/// there is one (its CPU time and longest poll go on from there;
+/// `task_reuse=0` is the boot selftest's negative control). A stale
+/// waker of the finished task can then only poll the new one spuriously.
 pub fn spawn_on(
     core: usize,
     prio: Priority,
@@ -179,21 +186,46 @@ pub fn spawn_on(
         core < crate::smp::online(),
         "spawn_on: core {core} is not online"
     );
+    let mut fut: Option<BoxFuture> = Some(Box::pin(fut));
     let mut tasks = TASKS.lock();
-    let task = Arc::new(Task {
-        id: tasks.len(),
-        name,
-        prio,
-        core,
-        busy: AtomicU64::new(0),
-        max_poll: AtomicU64::new(0),
-        queued: AtomicBool::new(true),
-        future: Mutex::new(Some(Box::pin(fut))),
+    let mut reused = None;
+    if crate::config::task_reuse() {
+        for t in tasks.iter().filter(|t| t.name == name && t.core == core && t.prio == prio) {
+            // Locked: being polled, so not finished.
+            if let Some(mut slot) = t.future.try_lock()
+                && slot.is_none()
+            {
+                *slot = fut.take();
+                reused = Some(t.clone());
+                break;
+            }
+        }
+    }
+    let task = reused.unwrap_or_else(|| {
+        let t = Arc::new(Task {
+            id: tasks.len(),
+            name,
+            prio,
+            core,
+            busy: AtomicU64::new(0),
+            max_poll: AtomicU64::new(0),
+            queued: AtomicBool::new(false),
+            future: Mutex::new(fut.take()),
+        });
+        tasks.push(t.clone());
+        t
     });
-    tasks.push(task.clone());
     drop(tasks);
-    QUEUES[core][prio as usize].lock().push_back(task);
+    // A reused slot may still sit in the queue (a stale wakeup).
+    if !task.queued.swap(true, Ordering::AcqRel) {
+        QUEUES[core][prio as usize].lock().push_back(task);
+    }
     crate::smp::wake(core);
+}
+
+/// Task slots in use or kept (the boot selftest checks reuse).
+pub fn task_slots() -> usize {
+    TASKS.lock().len()
 }
 
 fn pop(core: usize) -> Option<Arc<Task>> {

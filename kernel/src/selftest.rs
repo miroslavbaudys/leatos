@@ -1064,6 +1064,27 @@ pub fn spawn(has_net: bool, ports: usize) {
             crate::smp::log_recheck(&b, "recheck: ", true);
         }
 
+        // Finished tasks' slots are reused (`executor::spawn_on`): three
+        // short tasks of one name, one after the other, take one slot.
+        // Control `task_reuse=0`: three.
+        {
+            static RUNS: AtomicU64 = AtomicU64::new(0);
+            let before = executor::task_slots();
+            for n in 1..=3 {
+                executor::spawn(Priority::Service, "selftest-reuse", async {
+                    RUNS.fetch_add(1, Ordering::AcqRel);
+                });
+                let deadline = timer::Instant::now().checked_add(Duration::from_secs(1)).unwrap();
+                while RUNS.load(Ordering::Acquire) < n && timer::Instant::now() < deadline {
+                    timer::sleep(Duration::from_millis(1)).await;
+                }
+            }
+            let grown = executor::task_slots() - before;
+            let ran = RUNS.load(Ordering::Acquire);
+            let verdict = if ran == 3 && grown <= 1 { "ok" } else { "FAILED" };
+            println!("  task slots      : {verdict} (3 short tasks ran {ran}x, the list grew by {grown})");
+        }
+
         let st = executor::stats();
         println!(
             "  executor        : ok (priorities, {} timer irqs, {} irqs, {} spurious, {} polls)",

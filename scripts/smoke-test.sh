@@ -197,6 +197,9 @@ for c in $CASES; do
       boot smoke-test
       ok=0
       if has "leatos: boot ok" && has "net self-test   : ok" && has "temp self-test  : ok" && ! has "PANIC" && ! has "UNHANDLED"; then ok=1; fi
+      # Finished tasks' slots are reused (executor::spawn_on). Negative
+      # control: QEMU_APPEND=task_reuse=0 must fail this case.
+      if ! has "task slots      : ok"; then ok=0; fi
       # With QEMU_SMP=N (N > 1, up to 4): every core online, the
       # cross-core wake works and every core's counter agrees with core 0's,
       # at boot and in the run-time recheck from a task.
@@ -214,7 +217,7 @@ for c in $CASES; do
         echo "        leatos-efi placed the kernel at ${efi_at:-?}, it runs at ${runs_at:-?}"
       fi
       result "boot" "$ok"
-      grep -E "sleep overshoot|executor  |net ping|net self-test|smp  |counter sync" "$LOG" | sed 's/^/        /' || true
+      grep -E "sleep overshoot|executor  |task slots|net ping|net self-test|smp  |counter sync" "$LOG" | sed 's/^/        /' || true
       ;;
     fault-wx)
       boot fault-wx panic=halt

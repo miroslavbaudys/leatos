@@ -1413,6 +1413,13 @@ pub fn ctl_core() -> bool {
     arg_u64(bootargs(), "ctl_core") != Some(0)
 }
 
+/// Boot argument `task_reuse=0`: every spawned task gets a new slot in
+/// the executor's task list, as before 2026-12-06 (the list then grows by
+/// three every hour: the boot selftest's negative control).
+pub fn task_reuse() -> bool {
+    arg_u64(bootargs(), "task_reuse") != Some(0)
+}
+
 /// `key=value` from the kernel command line.
 /// The boot argument `key=value`'s value (works before [`load`]).
 pub fn arg_of(key: &str) -> Option<&'static str> {

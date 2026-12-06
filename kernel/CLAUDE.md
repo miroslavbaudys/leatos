@@ -94,8 +94,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
 - `src/mmio.rs`: `Region` = safe, bounds-checked MMIO over `safe-mmio`.
 - `src/irq.rs`: dispatch + `IrqEvent`; shared INTx lines: sharers, `line_done`.
 - `src/timer.rs` (tickless, `sleep`), `src/executor.rs` (priority async; accounts idle,
-  per-priority poll time and each task's longest poll), `src/cpuload.rs` (1 s CPU load samples,
-  5 min history, shown on the mgmt page).
+  per-priority poll time and each task's longest poll; a finished task's slot goes to the next
+  task of its name, core and priority, `task_reuse=0` the control), `src/cpuload.rs` (1 s CPU
+  load samples, 5 min history, shown on the mgmt page).
 - `src/pci.rs`: via `virtio-drivers` `PciRoot` over `pci::Cfg` (ECAM, or the legacy ports:
   `PcieInfo::ports`); drivers' narrow config registers through `pci::ConfigDword`.
   `src/selftest.rs`.
