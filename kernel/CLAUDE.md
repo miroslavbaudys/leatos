@@ -73,8 +73,11 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   `counter sync`, logged only; `counter_skew_ns=` is the control); rechecked from core 0 at run
   time (`recheck_counters`: an answer task per core; hourly, `counter_check_s=`, logged on a
   verdict change; once by the boot selftest).
-  - Tasks are pinned (`executor::spawn_on`; `net::stack::layout`): with ≥ 3 cores `dp_down` on 0,
-    `dp_up` on 1, `svc` on 2; with 2 both directions on 0 and `svc` on 1.
+  - Tasks are pinned (`executor::spawn_on`; `net::stack::layout`): `dp_ctl` always on 0; with
+    ≥ 4 cores alone there and `dp_down` on 1, `dp_up` on 2, `svc` on 3 (`ctl_core=0`: as with 3);
+    with 3 `dp_down` on 0, `dp_up` on 1, `svc` on 2; with 2 both directions on 0 and `svc` on 1.
+    Benchmarks go to `Layout::spare`, else the last core. Each task's longest poll:
+    `/api/status` `cpu.tasks[].max_poll_us`, `cpu.dp_block_max_us`.
   - `dp_down` receives on wan0 and sends on every LAN port, `dp_up` the reverse
     (`stack::PortSet`).
 - `src/mm/`:
@@ -90,9 +93,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   - `dma`: virtio `Hal`. `sym`: linker symbols.
 - `src/mmio.rs`: `Region` = safe, bounds-checked MMIO over `safe-mmio`.
 - `src/irq.rs`: dispatch + `IrqEvent`; shared INTx lines: sharers, `line_done`.
-- `src/timer.rs` (tickless, `sleep`), `src/executor.rs` (priority async; accounts idle and
-  per-priority poll time), `src/cpuload.rs` (1 s CPU load samples, 5 min history, shown on the mgmt
-  page).
+- `src/timer.rs` (tickless, `sleep`), `src/executor.rs` (priority async; accounts idle,
+  per-priority poll time and each task's longest poll), `src/cpuload.rs` (1 s CPU load samples,
+  5 min history, shown on the mgmt page).
 - `src/pci.rs`: via `virtio-drivers` `PciRoot` over `pci::Cfg` (ECAM, or the legacy ports:
   `PcieInfo::ports`); drivers' narrow config registers through `pci::ConfigDword`.
   `src/selftest.rs`.

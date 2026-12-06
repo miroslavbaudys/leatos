@@ -158,7 +158,7 @@ pub fn kmain(boot_arg: usize) -> ! {
     }
 
     selftest::fault_tests();
-    selftest::spawn(has_net);
+    selftest::spawn(has_net, net.as_ref().map_or(0, |n| n.0.len()));
     cpuload::spawn();
     smp::spawn_recheck();
     if let Some((ports, hosts, shared)) = net {
@@ -168,33 +168,40 @@ pub fn kmain(boot_arg: usize) -> ! {
     executor::run()
 }
 
-/// Place the network tasks (docs/smp.md): with two or more ports, one
-/// datapath task per direction (download = WAN RX → every LAN port's TX,
-/// upload = every LAN port's RX → WAN TX);
-/// with 3+ cores each on its own core and the services on a third, with 2
-/// cores both directions on core 0 and the services on core 1.
+/// Place the network tasks (docs/smp.md, `net::stack::layout`): with two
+/// or more ports, one datapath task per direction (download = WAN RX →
+/// every LAN port's TX, upload = every LAN port's RX → WAN TX); with 3
+/// cores each on its own core and the services on a third, with 2 cores
+/// both directions on core 0 and the services on core 1. The control task
+/// `dp_ctl` is on core 0: alone with 4+ cores (the others one core up),
+/// else next to `dp_down`.
 fn spawn_net(
     ports: &'static [net::stack::Port],
     hosts: alloc::vec::Vec<net::svc::HostIf>,
     shared: &'static net::shared::Shared,
     store: Option<store::Store>,
 ) {
-    use net::stack::{Dir, PortSet, run_dir};
+    use net::stack::{Dir, PortSet, run_ctl, run_dir};
     let lay = net::stack::layout(ports.len(), smp::online());
     let dp = net::stack::new_datapath(shared);
+    executor::spawn_on(lay.ctl, Priority::Datapath, "dp_ctl", run_ctl(ports, shared, dp));
     if ports.len() >= 2 {
         let lan = PortSet::range(1, ports.len());
-        let down = Dir { rx: PortSet::one(0), tx: lan, primary: true };
-        let up = Dir { rx: lan, tx: PortSet::one(0), primary: false };
+        let down = Dir { rx: PortSet::one(0), tx: lan };
+        let up = Dir { rx: lan, tx: PortSet::one(0) };
         executor::spawn_on(lay.down, Priority::Datapath, "dp_down", run_dir(down, ports, shared, dp));
         executor::spawn_on(lay.up, Priority::Datapath, "dp_up", run_dir(up, ports, shared, dp));
         println!(
-            "  datapath        : download on core {}, upload on core {}, services on core {}",
-            lay.down, lay.up, lay.svc
+            "  datapath        : control on core {}, download on core {}, upload on core {}, services on core {}",
+            lay.ctl, lay.down, lay.up, lay.svc
         );
     } else {
-        let one = Dir { rx: PortSet::one(0), tx: PortSet::one(0), primary: true };
+        let one = Dir { rx: PortSet::one(0), tx: PortSet::one(0) };
         executor::spawn_on(lay.down, Priority::Datapath, "dp", run_dir(one, ports, shared, dp));
+        println!(
+            "  datapath        : control on core {}, forwarding on core {}, services on core {}",
+            lay.ctl, lay.down, lay.svc
+        );
     }
     executor::spawn_on(lay.svc, Priority::Service, "svc", net::svc::run(hosts, shared, store));
 }

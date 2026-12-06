@@ -134,9 +134,14 @@ fn device_masked(_intid: u32) {}
 
 /// Where the network tasks run (docs/smp.md): with two ports one datapath
 /// task per direction, on their own cores when there are 3+, and the
-/// services on the next core.
-#[derive(Clone, Copy, Debug)]
+/// services on the next core. The control task `dp_ctl` is always on core
+/// 0 (its action path parks the other cores: x86_64 sends them INIT, which
+/// would reset the boot core); with a core to spare (4+ with LAN ports) it
+/// has core 0 to itself and the others move up one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
+    /// `dp_ctl`: control messages, housekeeping, the link poll (core 0).
+    pub ctl: usize,
     /// `dp_down` (WAN RX → LAN TX), or the single task with one port.
     pub down: usize,
     /// `dp_up` (LAN RX → WAN TX).
@@ -144,23 +149,27 @@ pub struct Layout {
     pub svc: usize,
 }
 
+impl Layout {
+    /// A core no network task is pinned to (the benchmarks hold theirs
+    /// for their whole run), or `None` when every core has one.
+    pub fn spare(&self, cores: usize) -> Option<usize> {
+        (0..cores).rev().find(|&c| ![self.ctl, self.down, self.up, self.svc].contains(&c))
+    }
+}
+
 pub fn layout(ports: usize, cores: usize) -> Layout {
-    match (ports >= 2, cores) {
-        (_, 0 | 1) => Layout {
-            down: 0,
-            up: 0,
-            svc: 0,
-        },
-        (true, 2) | (false, _) => Layout {
-            down: 0,
-            up: 0,
-            svc: 1,
-        },
-        (true, _) => Layout {
-            down: 0,
-            up: 1,
-            svc: 2,
-        },
+    // The cores the datapath directions and the services want; a core
+    // beyond those goes to `dp_ctl` (core 0), the rest shift up one.
+    let want = if ports >= 2 { 3 } else { 2 };
+    let base = match (ports >= 2, cores) {
+        (_, 0 | 1) => Layout { ctl: 0, down: 0, up: 0, svc: 0 },
+        (true, 2) | (false, _) => Layout { ctl: 0, down: 0, up: 0, svc: 1 },
+        (true, _) => Layout { ctl: 0, down: 0, up: 1, svc: 2 },
+    };
+    if cores > want && crate::config::ctl_core() {
+        Layout { ctl: 0, down: base.down + 1, up: base.up + 1, svc: base.svc + 1 }
+    } else {
+        base
     }
 }
 
@@ -503,13 +512,12 @@ impl PortSet {
 /// One direction of the datapath: receive on the ports `rx`, forward,
 /// transmit the queues of the ports `tx` (download = WAN → the LAN ports,
 /// upload = the LAN ports → WAN; one task for both when there is a single
-/// port). The `primary` direction also handles control messages,
-/// housekeeping and the status snapshot.
+/// port). Control messages, housekeeping and the link poll are
+/// [`run_ctl`]'s.
 #[derive(Clone, Copy)]
 pub struct Dir {
     pub rx: PortSet,
     pub tx: PortSet,
-    pub primary: bool,
 }
 
 /// The forwarding state both directions share (locked inside, per shard
@@ -789,14 +797,14 @@ pub fn log_networks(nets: &[crate::config::Lan]) {
     }
 }
 
-/// Wait forever (the NICs were stopped; the primary task is rebooting).
+/// Wait forever (the NICs were stopped; `dp_ctl` is rebooting).
 async fn park() -> ! {
     loop {
         timer::sleep(Duration::from_secs(3600)).await;
     }
 }
 
-/// Primary only: link state and counters of every port, once a second;
+/// `dp_ctl`: link state and counters of every port, once a second;
 /// a port's changed `port.<name>.rx_moderation_us` goes to its NIC here.
 fn poll_links(ports: &[Port], sh: &Shared) {
     for (port, sp) in ports.iter().zip(&sh.ports) {
@@ -843,30 +851,103 @@ fn poll_links(ports: &[Port], sh: &Shared) {
     }
 }
 
-/// A datapath direction task: never returns (except into a reboot or a
-/// new kernel, from the primary task).
+/// The datapath's control task `dp_ctl`: control messages from the
+/// services (networks, WAN, reboot / power-off / new kernel), the
+/// forwarder's housekeeping and the status snapshot, the link poll once a
+/// second. Always on core 0 (`layout`): the action path parks the other
+/// cores. Frames a pass released (`touched`) are the transmitting
+/// tasks', woken by their `tx_kick`.
+pub async fn run_ctl(ports: &'static [Port], sh: &'static Shared, dp: SharedDatapath) {
+    let events = [sh.dp_kick];
+    let mut next_links = 0u64;
+    loop {
+        sh.dp_kick.take();
+        let mut touched: datapath::Touched = Default::default();
+        let (wan, networks, action) = {
+            let mut c = sh.control.lock();
+            (c.wan.take(), c.networks.take(), c.action.take())
+        };
+        if let Some(n) = networks {
+            dp.apply(n);
+        }
+        if let Some(action) = action {
+            // End the PPPoE session first, so the ISP does not keep
+            // (and bill, or refuse a new login for) a stale one.
+            if let Some(pkt) = sh.ports.first().and_then(datapath::padt) {
+                if let Some(dev) = ports[0].dev.lock().as_mut() {
+                    dev.reap_tx();
+                    let _ = dev.transmit(pkt);
+                    dev.kick_tx();
+                }
+                timer::sleep(Duration::from_millis(20)).await;
+                println!("  net {}       : PPPoE session ended (PADT)", ports[0].name);
+            }
+            // Quiesce: dropping the NICs resets them (no more DMA); the
+            // other direction then parks. The other virtio devices too:
+            // buffers a host still owns must not land in the next
+            // kernel after a kexec.
+            for port in ports {
+                drop(port.dev.lock().take());
+            }
+            crate::net::qga::stop();
+            crate::entropy::stop_virtio();
+            match action {
+                Action::Reboot => {
+                    crate::watchdog::stop();
+                    crate::pstore::end(crate::pstore::End::Reboot);
+                    arch::power::reset()
+                }
+                Action::PowerOff => {
+                    crate::watchdog::stop();
+                    println!("  power           : off (ACPI S5)");
+                    crate::pstore::end(crate::pstore::End::PowerOff);
+                    arch::power::off()
+                }
+                Action::Exec(staging, prepared, cmdline) => {
+                    crate::pstore::end(crate::pstore::End::Upgrade);
+                    crate::upgrade::exec(staging, prepared, &cmdline)
+                }
+            }
+        }
+        if let Some(w) = wan {
+            dp.set_wan(w.addr, w.gateway, w.mtu);
+        }
+        dp.housekeeping(&mut touched);
+        let next_hk = dp.next_housekeeping();
+        let now = timer::uptime().as_millis() as u64;
+        if now >= next_links {
+            next_links = now + 1000;
+            poll_links(ports, sh);
+        }
+        for (p, &t) in touched.iter().enumerate() {
+            if t && p < sh.tx_kick.len() {
+                sh.tx_kick[p].signal();
+            }
+        }
+        let now_ms = timer::uptime().as_millis() as u64;
+        let due = next_hk.min(next_links);
+        let delay = Duration::from_millis(due.saturating_sub(now_ms).min(1000));
+        WaitAny::new(&events, timer::sleep(delay)).await;
+    }
+}
+
+/// A datapath direction task: never returns (it parks once `dp_ctl`
+/// stopped the NICs).
 pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: SharedDatapath) {
     let rx_ports: Vec<usize> = d.rx.iter().filter(|&p| p < ports.len()).collect();
     let tx_ports: Vec<usize> = d.tx.iter().filter(|&p| p < ports.len()).collect();
     let mut events: Vec<&'static IrqEvent> = rx_ports.iter().filter_map(|&p| ports[p].irq.map(|i| i.ev)).collect();
     events.extend(tx_ports.iter().map(|&p| sh.tx_kick[p]));
     events.extend(tx_ports.iter().filter_map(|&p| ports[p].tx_irq.map(|i| i.ev)));
-    if d.primary {
-        events.push(sh.dp_kick);
-    }
     let mut batch = Vec::with_capacity(datapath::RX_BUDGET);
     // Per receive port: its interrupt is masked until it is drained.
     let mut masked = alloc::vec![false; rx_ports.len()];
-    let mut next_links = 0u64;
     loop {
         for &p in &tx_ports {
             sh.tx_kick[p].take();
             if let Some(t) = ports[p].tx_irq {
                 t.ev.take(); // a TX completion: the flush below reaps it
             }
-        }
-        if d.primary {
-            sh.dp_kick.take();
         }
         let mut touched: datapath::Touched = Default::default();
         let mut more = false;
@@ -928,66 +1009,6 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
             None
         };
 
-        // Step 3 (primary): control messages, housekeeping, status.
-        let mut next_hk = u64::MAX;
-        if d.primary {
-            let (wan, networks, action) = {
-                let mut c = sh.control.lock();
-                (c.wan.take(), c.networks.take(), c.action.take())
-            };
-            if let Some(n) = networks {
-                dp.apply(n);
-            }
-            if let Some(action) = action {
-                // End the PPPoE session first, so the ISP does not keep
-                // (and bill, or refuse a new login for) a stale one.
-                if let Some(pkt) = sh.ports.first().and_then(datapath::padt) {
-                    if let Some(dev) = ports[0].dev.lock().as_mut() {
-                        dev.reap_tx();
-                        let _ = dev.transmit(pkt);
-                        dev.kick_tx();
-                    }
-                    timer::sleep(Duration::from_millis(20)).await;
-                    println!("  net {}       : PPPoE session ended (PADT)", ports[0].name);
-                }
-                // Quiesce: dropping the NICs resets them (no more DMA); the
-                // other direction then parks. The other virtio devices too:
-                // buffers a host still owns must not land in the next
-                // kernel after a kexec.
-                for port in ports {
-                    drop(port.dev.lock().take());
-                }
-                crate::net::qga::stop();
-                crate::entropy::stop_virtio();
-                match action {
-                    Action::Reboot => {
-                        crate::watchdog::stop();
-                        crate::pstore::end(crate::pstore::End::Reboot);
-                        arch::power::reset()
-                    }
-                    Action::PowerOff => {
-                        crate::watchdog::stop();
-                        println!("  power           : off (ACPI S5)");
-                        crate::pstore::end(crate::pstore::End::PowerOff);
-                        arch::power::off()
-                    }
-                    Action::Exec(staging, prepared, cmdline) => {
-                        crate::pstore::end(crate::pstore::End::Upgrade);
-                        crate::upgrade::exec(staging, prepared, &cmdline)
-                    }
-                }
-            }
-            if let Some(w) = wan {
-                dp.set_wan(w.addr, w.gateway, w.mtu);
-            }
-            dp.housekeeping(&mut touched);
-            next_hk = dp.next_housekeeping();
-            let now = timer::uptime().as_millis() as u64;
-            if now >= next_links {
-                next_links = now + 1000;
-                poll_links(ports, sh);
-            }
-        }
         for (p, &t) in touched.iter().enumerate() {
             if t && !d.tx.has(p) && p < sh.tx_kick.len() {
                 sh.tx_kick[p].signal();
@@ -1033,14 +1054,7 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
             crate::executor::yield_now().await;
             continue;
         }
-        // Primary: next housekeeping / link poll; otherwise only events.
-        let now_ms = timer::uptime().as_millis() as u64;
-        let due = if d.primary {
-            next_hk.min(next_links)
-        } else {
-            u64::MAX
-        };
-        let mut delay = Duration::from_millis(due.saturating_sub(now_ms).min(1000));
+        let mut delay = Duration::from_millis(1000);
         for at in [shaper_wake, ingress_wake].into_iter().flatten() {
             delay = delay.min(Duration::from_nanos(at.saturating_sub(datapath::now_ns())));
         }

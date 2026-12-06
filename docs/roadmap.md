@@ -25,7 +25,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M8 | Store, SNTP, watchdog, panic → reboot, CLI, web UI | ✅ 2026-11-14 | config-and-storage.md |
 | M9b | x86_64 port (PVH, ACPI, LAPIC, MSI-X) | ✅ 2026-11-09 | safety-and-portability.md |
 | M10 | apu4 bare metal: igb, networks + zones, routed LAN ports | ✅ 2026-12-01 ² | config-v2.md |
-| M11 | Multicore: a datapath core per direction, services core | ✅ 2026-11-14 | smp.md |
+| M11 | Multicore: a datapath core per direction, services core; control alone on core 0 with 4+ (step 4, QEMU 2026-12-06) | ✅ 2026-11-14 | smp.md |
 | — | Mac integration (`mac-lab.sh`, `mac-internet.sh`) | ✅ | README.md |
 | M12 | WireGuard server, CAKE inside the tunnel 🎂 | ✅ 2026-11-29 (QEMU + apu4) | wireguard.md |
 | M13 | KVM / Proxmox VE guest | ✅ 2026-12-04 ⁴ | proxmox.md |

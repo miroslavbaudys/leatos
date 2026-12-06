@@ -9,14 +9,16 @@ flow of a direction. So leatos does not spread packets over cores by
 flow (RSS), the usual way routers scale. It parallelises by **direction**
 and by **kind of work** instead:
 
-| Cores online | Core 0 | Core 1 | Core 2 |
-|---|---|---|---|
-| 1 | datapath (both directions) + services | | |
-| 2 | datapath (both directions) | services (`svc`) | |
-| ≥ 3 (step 3) | download datapath | upload datapath | services |
+| Cores online | Core 0 | Core 1 | Core 2 | Core 3 |
+|---|---|---|---|---|
+| 1 | datapath (both directions, control) + services | | | |
+| 2 | datapath (both directions, control) | services (`svc`) | | |
+| 3 (step 3) | download datapath + control | upload datapath | services | |
+| ≥ 4 (step 4) | control (`dp_ctl`) | download datapath | upload datapath | services |
 
 The boot argument `cores=N` caps the cores used, for A/B measurements
-(`cores=1` = the single-core layout).
+(`cores=1` = the single-core layout); `ctl_core=0` keeps the 3-core layout
+with more cores. The placement is `net::stack::layout`; interrupts follow it.
 
 ## Step 1: services split ✅
 The datapath task (`net` at the time, now `dp_down`/`dp_up`, step 3; `Priority::Datapath`) owns the
@@ -126,10 +128,11 @@ does one 64-bit access. TCG answered either way.
   `net::stack::run_dir` (a direction is a `PortSet` to receive on and one
   to send on; traffic between LAN ports crosses from `dp_up` to `dp_down`
   through the egress qdisc, like traffic between networks).
-  With 3+ cores they run on cores 0 and 1 and the services on core 2;
-  with 2 cores both directions are on core 0 and the services on core 1.
-  `dp_down` is the primary: it also handles control messages,
-  housekeeping and the status snapshot.
+  With 3 cores they run on cores 0 and 1 and the services on core 2;
+  with 2 cores both directions are on core 0 and the services on core 1
+  (4+ cores: step 4). Control messages, housekeeping and the status
+  snapshot were `dp_down`'s ("primary") until step 4 moved them to
+  `dp_ctl`.
 - **Shared between the two** (`net::datapath::Datapath`, no outer lock):
   - the forwarder in 16 shards (`fwd::forwarder::shard_of`), each with
     its own conntrack and lock. Both directions of a connection hit the
@@ -186,7 +189,49 @@ does one 64-bit access. TCG answered either way.
 - **Checks (lab):**
   - `cpu split`: each direction's task did more work than `svc` (the
     client's download and upload phases load them).
-  - `cpu placement`: `dp_up` on core 1 with `QEMU_SMP` ≥ 3, else core 0.
-    Negative control: `QEMU_SMP=4 LAB_ROUTER_ARGS=cores=2` fails it.
+  - `cpu placement`: `dp_up` on core 1 with `QEMU_SMP` = 3, else core 0
+    (4+: step 4). Negative control: `QEMU_SMP=4 LAB_ROUTER_ARGS=cores=2`
+    fails it.
 - **Later, if needed:** separate RX/TX MSI-X vectors for igb (done: TX
   completions on vector 1, `Igb::arm_tx_irq`).
+
+## Step 4: core 0 for control, the rest one core up (2026-12-06)
+With 4 cores the 4th one had nothing to do, while `dp_down` also did the
+control work: once a second the forwarder's housekeeping (conntrack
+expiry, rule hit counters, stats: up to 347 µs on the apu4, about 0.7 ms
+with many connections in `ct_bench`) and the link poll, and every change
+of the WAN or the networks. No download packet moved meanwhile.
+- **Task `dp_ctl`** (`net::stack::run_ctl`, `Priority::Datapath`): the
+  `Control` messages (`dp_kick`), housekeeping, the link poll and the
+  action path (PADT, NICs stopped, reboot / power-off / kexec). Ports a
+  pass touched get their `tx_kick`, as `dp_ctl` transmits on none.
+- **Always on core 0**: the action path parks the other cores, and on
+  x86_64 `park_others` sends INIT to cores 1..n; INIT to the boot core
+  would reset it into the firmware. So instead of moving `dp_ctl` to the
+  spare core, the others move up one.
+- **Placement** (`layout`): the directions and `svc` want 3 cores (2 with
+  one port); with more, `dp_ctl` keeps core 0 alone and `dp_down`,
+  `dp_up`, `svc` take 1, 2, 3. Otherwise `dp_ctl` shares core 0 with
+  `dp_down` (the executor is cooperative: as before step 4). Core 0's
+  other tasks leave the download path too: `cpuload`, the hourly counter
+  recheck (about 0.1 ms per core), anything `executor::spawn` starts.
+  NIC interrupts follow the RX task's core. Benchmarks (`fwd_bench=`,
+  `wg_bench=`, `ct_bench=`, `auth_bench=`) take a core no network task
+  is on (`Layout::spare`), else the last one.
+- **Measured**: the executor keeps each task's longest poll
+  (`/api/status` `cpu.tasks[].max_poll_us`); `cpu.dp_block_max_us` is,
+  per datapath task, the longest poll of another task on its core since
+  boot, the most a packet waited for that task to run (`cpu.dp_block_by`
+  names that task). With `dp_ctl`
+  alone on core 0 `dp_down`'s is only the watchdog's and the counter
+  recheck's answer task; a forwarder shard `dp_ctl` holds still makes a
+  packet of that shard wait (≤ one shard's pass, `conntrack_pass_us`).
+- **QEMU (debug build, 2026-12-06):** with 4 cores `dp_down` waited at
+  most 0.8 ms (HVF) / 1.2 ms (x86_64 TCG, igb), for its core's
+  `watchdog` (a pet is an exit to QEMU) and the recheck's answer task;
+  with one core `dp_ctl` held it 24 ms and under TCG `svc` 54 ms.
+- **Checks (lab):** `cpu placement` expects `dp_ctl@0`, `dp_down@1`,
+  `dp_up@2` with `QEMU_SMP=4`; negative controls `ctl_core=0` and
+  `cores=2`. The client logs `datapath blocked at most (us)` (info).
+- **Open:** the apu4 A/B (`ctl_core=0` against the default) with the
+  same load, comparing `dp_block_max_us` with `housekeeping_us`.

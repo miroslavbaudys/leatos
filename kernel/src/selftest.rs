@@ -899,23 +899,29 @@ pub async fn wg_bench(rounds: usize) {
     );
 }
 
-pub fn spawn(has_net: bool) {
+/// The core for a benchmark, which holds its core for its whole run: one
+/// no network task is pinned to, else the last (`svc`'s with 3 cores).
+fn bench_core(ports: usize) -> usize {
+    let cores = crate::smp::online();
+    crate::net::stack::layout(ports, cores).spare(cores).unwrap_or(cores - 1)
+}
+
+/// `ports`: the NICs the network tasks run (0 without).
+pub fn spawn(has_net: bool, ports: usize) {
     if let Some(rounds) = crate::config::fwd_bench() {
-        // The last core: on the apu4 the one no task is pinned to.
-        let core = crate::smp::online() - 1;
+        let core = bench_core(ports);
         executor::spawn_on(core, Priority::Service, "fwd-bench", forward_bench(rounds));
     }
     if let Some(rounds) = crate::config::wg_bench() {
-        let core = crate::smp::online() - 1;
+        let core = bench_core(ports);
         executor::spawn_on(core, Priority::Service, "wg-bench", wg_bench(rounds));
     }
     if crate::config::ct_bench() {
-        // The last core: the bench holds its core for its whole run.
-        let core = crate::smp::online() - 1;
+        let core = bench_core(ports);
         executor::spawn_on(core, Priority::Service, "ct-bench", async { conntrack_bench() });
     }
     if crate::config::auth_bench() {
-        let core = crate::smp::online() - 1;
+        let core = bench_core(ports);
         executor::spawn_on(core, Priority::Service, "auth-bench", async { auth_bench() });
     }
     if let Some(holes) = crate::config::heap_bench() {

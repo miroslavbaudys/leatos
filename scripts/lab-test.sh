@@ -18,8 +18,10 @@
 #   LAB_PCAP_DIR=dir     capture router WAN/LAN traffic to pcap
 #   LAB_KEEP_LOGS=1      keep console logs (path printed)
 #   LAB_TIMEOUT=210      seconds before giving up
-#   LAB_EXPECT_UP_CORE=N the core dp_up must run on (default 1 with
-#                        QEMU_SMP >= 3, else 0)
+#   LAB_EXPECT_UP_CORE=N the core dp_up must run on (default 2 with
+#                        QEMU_SMP >= 4, 1 with 3, else 0)
+#   LAB_EXPECT_DOWN_CORE=N the core dp_down must run on (default 1 with
+#                        QEMU_SMP >= 4, else 0)
 #   LAB_SWARM_UP_KBIT=20000 the upload rate during a LAB_SWARM run
 #   Set by the script itself (internal): LAB_LAN_PORT, LAB_LAN_PEER,
 #                        LAB_WAN_PORT and LAB_LAN_PORTS (UDP link ports handed to
@@ -1463,9 +1465,11 @@ fi
 #    split is not checked, only that the counters exist.
 #    Negative control: a kernel with one task doing everything (bdcf72e)
 #    has no svc/dp_* tasks.
-# 2. placement: with QEMU_SMP >= 3 dp_up runs on core 1, else on core 0
-#    (LAB_EXPECT_UP_CORE overrides). Negative control: QEMU_SMP=4 with
-#    LAB_ROUTER_ARGS=cores=2 keeps dp_up on core 0 and fails.
+# 2. placement (docs/smp.md): dp_ctl always on core 0; with QEMU_SMP >= 4
+#    it has core 0 to itself and dp_down / dp_up run on cores 1 / 2, with 3
+#    on 0 / 1, else both on 0 (LAB_EXPECT_DOWN_CORE / LAB_EXPECT_UP_CORE
+#    override). Negative controls: QEMU_SMP=4 with
+#    LAB_ROUTER_ARGS=ctl_core=0 (dp_down back on core 0) or cores=2 fails.
 # The last complete line: the router may be stopped in the middle of one.
 line=$(cat "$RLOG" | grep "  cpu  .*dev irqs \[[0-9, ]*\]" | tail -1 || true)
 task_ms() { echo "$line" | sed -n "s/.*, $1@[0-9]* \([0-9]*\) ms.*/\1/p"; }
@@ -1488,17 +1492,22 @@ else
   echo "  LAB FAIL: cpu split: expected svc > 0 and each direction > svc: $what"; router_fails=$((router_fails + 1))
 fi
 smp="${QEMU_SMP:-1}"
-want_up=${LAB_EXPECT_UP_CORE:-$([[ "$smp" -ge 3 ]] && echo 1 || echo 0)}
-up_core=$(task_core dp_up); down_core=$(task_core dp_down)
-if [[ "$up_core" == "$want_up" && "$down_core" == 0 ]]; then
-  echo "  LAB PASS: cpu placement: dp_down on core ${down_core}, dp_up on core ${up_core} (QEMU_SMP=$smp)"
+if [[ "$smp" -ge 4 ]]; then def_down=1; def_up=2
+elif [[ "$smp" -ge 3 ]]; then def_down=0; def_up=1
+else def_down=0; def_up=0; fi
+want_down=${LAB_EXPECT_DOWN_CORE:-$def_down}
+want_up=${LAB_EXPECT_UP_CORE:-$def_up}
+up_core=$(task_core dp_up); down_core=$(task_core dp_down); ctl_core=$(task_core dp_ctl)
+if [[ "$up_core" == "$want_up" && "$down_core" == "$want_down" && "$ctl_core" == 0 ]]; then
+  echo "  LAB PASS: cpu placement: dp_ctl on core 0, dp_down on core ${down_core}, dp_up on core ${up_core} (QEMU_SMP=$smp)"
 else
-  echo "  LAB FAIL: cpu placement: expected dp_down on core 0, dp_up on core $want_up, got ${down_core:-?}/${up_core:-?}"
+  echo "  LAB FAIL: cpu placement: expected dp_ctl/dp_down/dp_up on cores 0/$want_down/$want_up, got ${ctl_core:-?}/${down_core:-?}/${up_core:-?}"
   router_fails=$((router_fails + 1))
 fi
 # 3. interrupts: the LAN NIC's interrupts are delivered to dp_up's core
 #    (x86_64: MSI-X destination; aarch64: GIC routing on unmask), so with
-#    QEMU_SMP >= 3 core 1 handles device interrupts. Same negative control.
+#    QEMU_SMP >= 3 dp_up's core handles device interrupts. Same negative
+#    controls.
 irqs=$(echo "$line" | sed -n 's/.*dev irqs \[\(.*\)\].*/\1/p' | tr -d ' ')
 irq_up=$(echo "$irqs" | cut -d, -f$((want_up + 1)))
 if [[ -n "$irq_up" && "$irq_up" -gt 0 ]]; then

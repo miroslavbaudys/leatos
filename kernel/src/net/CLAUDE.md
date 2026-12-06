@@ -13,7 +13,9 @@ Docs: architecture, bufferbloat-cake, ipv6, dns-over-tls, dns-views, mdns, secur
   router sends on a link without a link layer (all but PPPoE), next hop by `fwd::local`, then the
   same neighbor table and qdisc as forwarded packets; `LOCAL_NO_ROUTE` counts the rest.
 - `stack.rs`: port bring-up + the **datapath direction tasks** `dp_down`/`dp_up` (`run_dir`):
-  NAPI-style IRQ loop. Lock order NIC → forwarder shard → neighbor table → qdisc.
+  NAPI-style IRQ loop; the control task `dp_ctl` (`run_ctl`, core 0: `Control` messages,
+  housekeeping, link poll, the action path); placement `layout` (docs/smp.md). Lock order NIC →
+  forwarder shard → neighbor table → qdisc.
 - Queues: CAKE is the default qdisc on both ports' egress and in the WAN ingress stage
   (`device.rs` `Aqm`), wrapped in `shaper::Shaper`.
   - WAN egress = upload rate.

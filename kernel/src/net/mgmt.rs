@@ -1554,21 +1554,46 @@ fn status_json(
     }
     // Cumulative CPU time per task, as in the log's "cpu" line
     // (scripts/lab-test.sh compares it before/after the load phase).
+    // `max_poll_us`: the task's longest single poll, how long it kept its
+    // core from the others.
     cpu.push_str("],\"tasks\":[");
     let mut first = true;
-    crate::executor::task_ticks(|name, core, ticks| {
+    let mut polls: alloc::vec::Vec<(&str, usize, u64)> = alloc::vec::Vec::new();
+    crate::executor::task_ticks(|name, core, ticks, max| {
+        let max_us = timer::ticks_to_duration(max).as_micros() as u64;
         let _ = write!(
             cpu,
-            "{}{{\"name\":{},\"core\":{core},\"ms\":{}}}",
+            "{}{{\"name\":{},\"core\":{core},\"ms\":{},\"max_poll_us\":{max_us}}}",
             if first { "" } else { "," },
             json_str(name),
             timer::ticks_to_duration(ticks).as_millis()
         );
+        polls.push((name, core, max_us));
         first = false;
     });
+    // Per datapath task: the longest poll of another task on its core, the
+    // most a packet waited for it to run (docs/smp.md step 4: `dp_ctl`'s
+    // housekeeping next to `dp_down`, or alone on core 0).
+    // `dp_block_by`: that task's name.
+    let mut by = alloc::string::String::new();
+    cpu.push_str("],\"dp_block_max_us\":{");
+    let mut first = true;
+    for &(name, core, _) in polls.iter().filter(|t| matches!(t.0, "dp_down" | "dp_up" | "dp")) {
+        let (block, who) = polls
+            .iter()
+            .filter(|o| o.1 == core && o.0 != name)
+            .map(|o| (o.2, o.0))
+            .max()
+            .unwrap_or((0, ""));
+        let sep = if first { "" } else { "," };
+        let _ = write!(cpu, "{sep}{}:{block}", json_str(name));
+        let _ = write!(by, "{sep}{}:{}", json_str(name), json_str(who));
+        first = false;
+    }
+    let _ = write!(cpu, "}},\"dp_block_by\":{{{by}}}");
     // Device interrupts handled per core since boot, as in the log's "cpu"
     // line (igb moderation, docs/bufferbloat-cake.md §7).
-    cpu.push_str("],\"dev_irqs\":[");
+    cpu.push_str(",\"dev_irqs\":[");
     for core in 0..crate::smp::online() {
         let _ = write!(
             cpu,

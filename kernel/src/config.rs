@@ -1406,6 +1406,13 @@ pub fn cores() -> Option<usize> {
         .filter(|&c| c >= 1)
 }
 
+/// Boot argument `ctl_core=0`: keep the datapath's control task `dp_ctl`
+/// next to `dp_down` even with a core to spare (the layout before it got
+/// core 0 to itself, docs/smp.md step 4; A/B tests and the lab's control).
+pub fn ctl_core() -> bool {
+    arg_u64(bootargs(), "ctl_core") != Some(0)
+}
+
 /// `key=value` from the kernel command line.
 /// The boot argument `key=value`'s value (works before [`load`]).
 pub fn arg_of(key: &str) -> Option<&'static str> {

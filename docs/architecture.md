@@ -167,14 +167,17 @@ netfilter), and it must be fuzzed.
 - The executor has **priority classes**. Datapath work (RX → forward → qdisc → TX) runs before service tasks.
 
 ### Tasks (M11, docs/smp.md)
-| Task | Priority | Core (≥ 3 online) | Owns | Does |
+| Task | Priority | Core (≥ 4 online; 3) | Owns | Does |
 |---|---|---|---|---|
-| `dp_down` / `dp_up` (`net::stack::run_dir`) | Datapath | 0 / 1 | one direction each: RX on one port, TX on the other; share the locked NICs and `Datapath` (16 forwarder shards, neighbor tables) | RX → forward → qdisc → TX, NAPI; `dp_down` also housekeeping and control |
-| `svc` (`net::svc::run`) | Service | 2 | the router's own UDP / ICMP (`net::local`), per link its addresses and TCP (`HostIf`: `LocalLink`, `proto_tcp::Tcp`), WAN DHCP client or PPPoE, LAN DHCP servers, DNS + DoT, SNTP, mDNS, mgmt, CLI, store writes | the router's own traffic |
+| `dp_ctl` (`net::stack::run_ctl`) | Datapath | 0 (0) | `Control` messages, the link poll | housekeeping (conntrack expiry, stats), WAN and network changes, reboot / power-off / kexec (core 0: the action parks the others) |
+| `dp_down` / `dp_up` (`net::stack::run_dir`) | Datapath | 1 / 2 (0 / 1) | one direction each: RX on one port, TX on the other; share the locked NICs and `Datapath` (16 forwarder shards, neighbor tables) | RX → forward → qdisc → TX, NAPI |
+| `svc` (`net::svc::run`) | Service | 3 (2) | the router's own UDP / ICMP (`net::local`), per link its addresses and TCP (`HostIf`: `LocalLink`, `proto_tcp::Tcp`), WAN DHCP client or PPPoE, LAN DHCP servers, DNS + DoT, SNTP, mDNS, mgmt, CLI, store writes | the router's own traffic |
 | `watchdog` (one per core) | Datapath | each | `LAST_SEEN` stamps | cross-core check, hardware watchdog (docs/watchdog-and-time.md) |
 
 With one core everything runs on core 0 (a single `dp` task when there is
 only one port); with two the datapath is on core 0 and `svc` on core 1.
+`dp_ctl` gets core 0 to itself only with a core to spare (docs/smp.md
+step 4), else it shares it with `dp_down`.
 They share only `net::shared`:
 per port a locked qdisc (plus the PPPoE `ctrl_rx` queue and session), per
 link a `local_rx` queue, a stats snapshot for the status page, `Control`

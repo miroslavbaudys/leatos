@@ -1286,6 +1286,11 @@ if [ -n "$want" ] && [ "$want" != 0 ]; then
     [ -n "$a" ] && [ -n "$b" ] && load="$load $t=$((b - a))"
   done
   [ "$ackmode" = 1 ] || echo "LAB CPU load:$load"
+  # The longest poll of another task on each datapath task's core since
+  # boot (docs/smp.md step 4: housekeeping beside dp_down, or not).
+  block=$(echo "$cpu1" | $bb grep -o '"dp_block_max_us":{[^}]*}' | $bb sed 's/.*{//; s/}//; s/"//g')
+  by=$(echo "$cpu1" | $bb grep -o '"dp_block_by":{[^}]*}' | $bb sed 's/.*{//; s/}//; s/"//g')
+  [ -n "$block" ] && echo "LAB INFO: datapath blocked at most (us): $block (by $by)"
   # The ISP's ping replies wait in the download's queue (the WAN ingress
   # stage; lan0 egress with shape_ingress=0) with the download. With flow
   # isolation (CAKE, FQ-CoDel) they are a sparse flow and skip it. The

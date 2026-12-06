@@ -1612,7 +1612,7 @@ impl Datapath {
             let t = crate::executor::cpu_ticks(0);
             let ms = |ticks: u64| timer::ticks_to_duration(ticks).as_millis();
             let mut tasks = alloc::string::String::new();
-            crate::executor::task_ticks(|name, core, ticks| {
+            crate::executor::task_ticks(|name, core, ticks, _| {
                 use core::fmt::Write;
                 let _ = write!(tasks, ", {name}@{core} {} ms", ms(ticks));
             });

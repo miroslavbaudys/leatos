@@ -143,7 +143,9 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
   control).
 - SNTP from the ISP's ntpd, ±5 s of the host; negative control `LAB_ROUTER_ARGS=ntp=203.0.113.99`.
 - Per-task CPU split (`dp_down`, `dp_up` vs `svc`, over the client's load phase, from `/api/status`
-  `cpu.tasks`) and core placement.
+  `cpu.tasks`) and core placement (`dp_ctl` on 0; `dp_down` / `dp_up` on 1 / 2 with `QEMU_SMP` ≥ 4,
+  0 / 1 with 3; controls `LAB_ROUTER_ARGS=ctl_core=0` and `cores=2` with `QEMU_SMP=4`); info line
+  `datapath blocked at most`: `cpu.dp_block_max_us`.
 
 ### WAN variants
 

@@ -46,6 +46,9 @@ struct Task {
     core: usize,
     /// Timer ticks spent in this task's polls.
     busy: AtomicU64,
+    /// The longest single poll, timer ticks: how long the task kept its
+    /// core from the others (docs/smp.md step 4).
+    max_poll: AtomicU64,
     queued: AtomicBool,
     future: Mutex<Option<BoxFuture>>,
 }
@@ -101,10 +104,11 @@ pub struct CpuTicks {
     pub service: u64,
 }
 
-/// Each task's name, core and the timer ticks its polls took so far.
-pub fn task_ticks(mut f: impl FnMut(&'static str, usize, u64)) {
+/// Each task's name, core, the timer ticks its polls took so far and its
+/// longest single poll in ticks.
+pub fn task_ticks(mut f: impl FnMut(&'static str, usize, u64, u64)) {
     for t in TASKS.lock().iter() {
-        f(t.name, t.core, t.busy.load(Ordering::Relaxed));
+        f(t.name, t.core, t.busy.load(Ordering::Relaxed), t.max_poll.load(Ordering::Relaxed));
     }
 }
 
@@ -182,6 +186,7 @@ pub fn spawn_on(
         prio,
         core,
         busy: AtomicU64::new(0),
+        max_poll: AtomicU64::new(0),
         queued: AtomicBool::new(true),
         future: Mutex::new(Some(Box::pin(fut))),
     });
@@ -216,6 +221,7 @@ fn poll_task(core: usize, task: Arc<Task>) {
         let dt = timer::ticks() - t0;
         s.poll_ticks[task.prio as usize].fetch_add(dt, Ordering::Relaxed);
         task.busy.fetch_add(dt, Ordering::Relaxed);
+        task.max_poll.fetch_max(dt, Ordering::Relaxed);
         if done {
             *slot = None; // completed; drop the future now
         }
