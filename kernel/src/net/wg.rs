@@ -20,10 +20,10 @@
 //!   handshake messages sent from the listen port (`net::local::send`).
 //!
 //! DNS for the peers: UDP and TCP :53 on the tunnel's link, their names
-//! with A and AAAA (`net::services`, view `WG_VIEW`). Not yet
-//! (docs/wireguard.md §10): an IPv6 outer header, routes to a peer's other
-//! subnets (site-to-site; `allowed_ips` outside the tunnel subnet are only
-//! checked on receive).
+//! with A and AAAA (`net::services`, view `WG_VIEW`). A peer's subnets
+//! outside the tunnel's are routed to it by the forwarder (site-to-site,
+//! docs/wireguard-site.md). Not yet (docs/wireguard.md §10): an IPv6 outer
+//! header.
 
 use crate::net::packet::PacketBuf;
 use crate::net::shared::{Shared, WG_HS_MAX, WgShared};

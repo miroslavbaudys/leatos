@@ -2585,6 +2585,19 @@ fn wg_dns_views() {
 }
 
 #[test]
+fn wg_site_subnets_apart_from_the_routes() {
+    // The office's 172.16.5.0/24 is routed into the tunnel: a `[[route]]`
+    // to it, or around or inside it, is refused; one elsewhere is fine.
+    let with_route = |dst: &str| {
+        parse(&alloc::format!("{WG_DOC}\n[[route]]\nname = \"r\"\ndst = \"{dst}\"\nvia = \"10.10.0.9\"\n"))
+    };
+    assert!(with_route("172.17.0.0/16").is_ok());
+    for dst in ["172.16.5.0/24", "172.16.0.0/16", "172.16.5.128/25", "172.16.5.9"] {
+        assert_eq!(paths(with_route(dst).unwrap_err()), ["wireguard.peer.office.allowed_ips[1]"], "{dst}");
+    }
+}
+
+#[test]
 fn wg_uplink() {
     // The office peer (it has an IPv4 endpoint) as the uplink for the LAN.
     let doc = WG_DOC.replace(

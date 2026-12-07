@@ -252,6 +252,14 @@ fn not_unicast(ip: Ipv4Addr) -> bool {
     ip.is_broadcast() || ip.is_multicast() || ip.is_unspecified()
 }
 
+/// Subnets behind tunnel peers ([`Forwarder::set_tunnel_routes`]).
+#[derive(Clone, Debug)]
+struct TunnelRoutes {
+    ifx: IfIndex,
+    v4: Vec<(Ipv4Addr, u8)>,
+    v6: Vec<(Ipv6Addr, u8)>,
+}
+
 /// What [`shard_of`] needs to keep both directions of every connection in
 /// one shard: the networks' prefixes (flows between them), the WAN
 /// address and the port forwards (DNAT and hairpin connections live in the
@@ -643,6 +651,10 @@ pub struct Forwarder {
     /// The same for IPv6 (in `routes6` while a network's /64 holds the
     /// router).
     statics6: Vec<(Ipv6Addr, u8, Ipv6Addr)>,
+    /// Subnets behind tunnel peers (WireGuard site-to-site,
+    /// docs/wireguard-site.md): the tunnel's interface and the prefixes;
+    /// in `routes` / `routes6` while the tunnel has an address.
+    tunnel_routes: Option<TunnelRoutes>,
     pub ct: Conntrack,
     pub stats: Stats,
     icmp_tokens: u64,
@@ -1142,6 +1154,7 @@ impl Forwarder {
             routes: RouteTable::new(),
             statics: Vec::new(),
             statics6: Vec::new(),
+            tunnel_routes: None,
             ct: Conntrack::new_shard(max_conns, hash_key, shards, shard),
             stats: Stats::default(),
             icmp_tokens: ICMP_BURST,
@@ -1343,6 +1356,33 @@ impl Forwarder {
                 kind: RouteKind::Static,
             });
         }
+        // Then the subnets behind tunnel peers: no gateway (the tunnel
+        // picks the peer by the destination).
+        if let Some(t) = &self.tunnel_routes
+            && self.ifs[t.ifx as usize].addr.is_some()
+        {
+            for &(prefix, len) in &t.v4 {
+                if self.routes.get(prefix, len).is_none() {
+                    self.routes.set(Route { prefix, len, egress: t.ifx, gateway: None, kind: RouteKind::Static });
+                }
+            }
+        }
+    }
+
+    /// The subnets behind tunnel peers (WireGuard site-to-site,
+    /// docs/wireguard-site.md), routed into `ifx` without NAT: static
+    /// routes without a gateway, so the source check, `inside_networks`
+    /// and the MSS clamp treat them as any `[[route]]`'s. Tracked flows
+    /// that now leave elsewhere: [`Forwarder::recheck`].
+    pub fn set_tunnel_routes(&mut self, ifx: IfIndex, v4: &[(Ipv4Addr, u8)], v6: &[(Ipv6Addr, u8)]) {
+        use crate::route::RouteAddr;
+        self.tunnel_routes = (!v4.is_empty() || !v6.is_empty()).then(|| TunnelRoutes {
+            ifx,
+            v4: v4.iter().map(|&(a, l)| (a.masked(l), l.min(32))).collect(),
+            v6: v6.iter().map(|&(a, l)| (a.masked(l), l.min(128))).collect(),
+        });
+        self.sync_static_routes();
+        self.sync_static_routes6();
     }
 
     /// IPv6 `[[route]]`s: (destination, prefix length, router).
@@ -1365,6 +1405,15 @@ impl Forwarder {
                 continue;
             }
             self.routes6.set(Route { prefix: prefix.masked(len), len, egress: egress as IfIndex, gateway: Some(via), kind: RouteKind::Static });
+        }
+        if let Some(t) = &self.tunnel_routes
+            && self.addrs6[t.ifx as usize].iter().any(Option::is_some)
+        {
+            for &(prefix, len) in &t.v6.clone() {
+                if self.routes6.get(prefix, len).is_none() {
+                    self.routes6.set(Route { prefix, len, egress: t.ifx, gateway: None, kind: RouteKind::Static });
+                }
+            }
         }
     }
 
@@ -1649,9 +1698,12 @@ impl Forwarder {
         }
         let egress = self.at4(route.egress, t.dst);
         // Masqueraded: only while it would still leave with that address
-        // (the uplink switched on or off moves the internet's flows).
+        // (the uplink switched on or off moves the internet's flows); not
+        // masqueraded: only while it would still need none (a route into
+        // the tunnel removed would send it out of the WAN with its
+        // network's address).
         let masq = (egress.role == Role::Wan).then(|| egress.addr.map(|(a, _)| a)).flatten();
-        if c.nat && masq != Some(c.reply.dst) {
+        if (c.nat && masq != Some(c.reply.dst)) || (!c.nat && masq.is_some()) {
             return false;
         }
         let ports = ported.then_some(t.dport);
@@ -3826,6 +3878,69 @@ mod tests {
         assert!(checksums_ok(f));
         assert_eq!(next_hop, if egress == WAN { GW } else { SERVER });
         (egress, v.src(f), wire::get16(f, v.l4))
+    }
+
+    // ---- WireGuard site-to-site (docs/wireguard-site.md) ----------------
+
+    /// A TCP SYN from `src` on `ifx` to `dst`:22: (egress, source) as it
+    /// leaves, or the drop.
+    fn site_syn(fw: &mut Forwarder, ifx: IfIndex, mac: Mac, src: Ipv4Addr, dst: Ipv4Addr, sport: u16) -> Result<(IfIndex, Ipv4Addr), DropReason> {
+        let mut f = tcp_frame(mac, src, dst, sport, 22, TCP_SYN);
+        match run(fw, 0, ifx, &mut f) {
+            Verdict::Forward { egress, len, .. } => {
+                assert!(checksums_ok(&f[..len]));
+                Ok((egress, view(&f[..len]).src(&f[..len])))
+            }
+            Verdict::Drop(r) => Err(r),
+            v => panic!("{v:?}"),
+        }
+    }
+
+    #[test]
+    fn site_subnet_behind_a_peer_is_routed_into_the_tunnel_without_nat() {
+        let mut fw = tunneled();
+        let site_host = Ipv4Addr::new(172, 16, 5, 20);
+        // Without the route (control): the site is the internet, masqueraded
+        // out of the WAN, and its address out of the tunnel is spoofed.
+        assert_eq!(site_syn(&mut fw, LAN, LAN_MAC, HOST, SITE, 7000), Ok((WAN, ROUTER_WAN)));
+        assert_eq!(site_syn(&mut fw, TUN, TUN_MAC, site_host, HOST, 7001), Err(DropReason::Spoofed));
+        fw.set_tunnel_routes(TUN, &[(Ipv4Addr::new(172, 16, 5, 77), 24)], &[]);
+        assert!(fw.routes.get(Ipv4Addr::new(172, 16, 5, 0), 24).is_some(), "the prefix masked");
+        assert_eq!(fw.recheck(), 1, "the flow out of the WAN moves");
+        // The LAN to the site: into the tunnel with its own address.
+        assert_eq!(site_syn(&mut fw, LAN, LAN_MAC, HOST, SITE, 7002), Ok((TUN, HOST)));
+        let mut f = tcp_frame(TUN_MAC, SITE, HOST, 22, 7002, TCP_SYN | TCP_ACK);
+        assert!(matches!(run(&mut fw, 1, TUN, &mut f), Verdict::Forward { egress: LAN, .. }), "the reply back");
+        // The site to the LAN: its source accepted from the tunnel (the
+        // tunnel's zone, lan), refused from a network.
+        assert_eq!(site_syn(&mut fw, TUN, TUN_MAC, site_host, HOST, 7003), Ok((LAN, site_host)));
+        assert_eq!(site_syn(&mut fw, GUEST, GUEST_MAC, site_host, HOST, 7004), Err(DropReason::Spoofed));
+        // The uplink's default does not take it (the longer match wins).
+        fw.set_uplink(uplink_for(&[LAN]));
+        assert_eq!(site_syn(&mut fw, LAN, LAN_MAC, HOST, SITE, 7005), Ok((TUN, HOST)));
+        fw.set_uplink(None);
+        // Only while the tunnel has an address.
+        fw.set_addr(TUN, None);
+        assert!(fw.routes.get(Ipv4Addr::new(172, 16, 5, 0), 24).is_none());
+        fw.set_addr(TUN, Some((ROUTER_TUN, 24)));
+        assert!(fw.routes.get(Ipv4Addr::new(172, 16, 5, 0), 24).is_some());
+        // Removed: out of the WAN again, the tunnel's flows rechecked.
+        fw.set_tunnel_routes(TUN, &[], &[]);
+        assert_eq!(fw.recheck(), 3, "both flows to the site (no NAT, now out of the WAN) and the one from it");
+        assert_eq!(site_syn(&mut fw, LAN, LAN_MAC, HOST, SITE, 7006), Ok((WAN, ROUTER_WAN)));
+    }
+
+    #[test]
+    fn site_subnet_v6_only_while_the_tunnel_has_ipv6() {
+        let mut fw = tunneled();
+        let site6: Ipv6Addr = "fd77:1:2:3::".parse().unwrap();
+        fw.set_tunnel_routes(TUN, &[], &[(site6, 64)]);
+        assert!(fw.routes6.get(site6, 64).is_none(), "no IPv6 on the tunnel");
+        fw.set_gua6(TUN, Some(("fd00:99::2".parse().unwrap(), 64)));
+        let r = fw.routes6.get(site6, 64).copied().expect("routed once the tunnel has IPv6");
+        assert_eq!((r.egress, r.gateway, r.kind), (TUN, None, RouteKind::Static));
+        fw.set_tunnel_routes(TUN, &[], &[]);
+        assert!(fw.routes6.get(site6, 64).is_none());
     }
 
     #[test]

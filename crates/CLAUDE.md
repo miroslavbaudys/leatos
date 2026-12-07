@@ -70,7 +70,11 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
     the interfaces in `from` leaves through the tunnel (`route4`); an address on the tunnel in
     neither its subnet nor `others` is the WAN side (`at4`: role `Wan`, the WAN's zone, NAT to
     the tunnel address; anti-spoofing as on the WAN); `recheck` drops masqueraded flows whose
-    NAT address would change.
+    NAT address would change, and unmasqueraded ones that would now need NAT.
+  - WireGuard site-to-site (`set_tunnel_routes`, docs/wireguard-site.md): peers' subnets as
+    `Static` routes without a gateway on the tunnel (after the `[[route]]`s, while the tunnel
+    has an address; IPv6 while it has IPv6), so anti-spoofing, `inside_networks` (no NAT) and
+    the MSS clamp treat them as any static route's.
   - Zone firewall `Policy`: forward bitmask + input service mask per zone + ordered `Rule`s (first
     match, `rule_hits`; `Action::Reject` answers with a RST / ICMP port unreachable,
     rate-limited).

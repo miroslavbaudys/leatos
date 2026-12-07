@@ -499,9 +499,9 @@ As built (step 4, 2026-11-29; `kernel/src/net/wg.rs`):
   hints (found by the lab: replies landed in another shard). The WAN
   needs no input bit: without `[wireguard]` nothing is taken out of the path and the forwarder
   drops UDP to the port silently, as before.
-- Not yet: an IPv6 outer header; routes to a peer's other subnets (site-to-site: `allowed_ips`
-  outside the tunnel subnet are checked on receive only). DNS over TCP and AAAA names for the
-  peers followed on 2026-12-04 (§7).
+- Not yet: an IPv6 outer header. Routes to a peer's other subnets (site-to-site) came with M24
+  (docs/wireguard-site.md); until then `allowed_ips` outside the tunnel subnet were checked on
+  receive only. DNS over TCP and AAAA names for the peers followed on 2026-12-04 (§7).
 
 1. `crates/proto-wg` with host tests and fuzzing; the apu4 benchmark
    (§8) decides whether to continue.
@@ -518,9 +518,9 @@ As built (step 4, 2026-11-29; `kernel/src/net/wg.rs`):
 5. Web page, CLI, DNS names.
 6. On the apu4: a phone on mobile data reaches the router page and the
    LAN; bufferbloat through the tunnel.
-7. Later: site-to-site (initiating needs an increasing TAI64N across
-   reboots: wallclock from the RTC/SNTP, so not before SNTP on aarch64),
-   an IPv6 outer header (inner IPv6 is in step 4).
+7. Later: site-to-site (M24, docs/wireguard-site.md; initiating needs an
+   increasing TAI64N across reboots, which the RTC and SNTP give), an IPv6
+   outer header (inner IPv6 is in step 4).
 
 ### On the apu4 (step 6, 2026-11-29)
 Deployed over the SSH tunnel (89e0d90, then f097ac2: slot A seq 33, confirmed); `[wireguard]`

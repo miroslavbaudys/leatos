@@ -397,6 +397,11 @@ pub struct Networks {
     /// `set_addr_zones` on the tunnel's link.
     pub peer_zones4: Vec<(Ipv4Addr, u8, u8)>,
     pub peer_zones6: Vec<(Ipv6Addr, u8, u8)>,
+    /// Peers' `allowed_ips` outside the tunnel's own prefixes: subnets
+    /// behind them (site-to-site, docs/wireguard-site.md), for
+    /// `Forwarder::set_tunnel_routes`.
+    pub tunnel_routes4: Vec<(Ipv4Addr, u8)>,
+    pub tunnel_routes6: Vec<(Ipv6Addr, u8)>,
     /// The WireGuard uplink (docs/wireguard-uplink.md), for
     /// `Forwarder::set_uplink`.
     pub uplink: Option<UplinkSlot>,
@@ -719,17 +724,32 @@ impl Shared {
         use fwd::route::RouteKind;
         let nets = crate::config::networks();
         let mut rows = Vec::new();
+        // A subnet behind a tunnel peer (site-to-site): the peer's name.
+        let wg = crate::config::wireguard();
+        let peer_of = |dst: IpAddr, len: u8| {
+            wg.as_ref()?.peers.iter().find_map(|p| {
+                p.allowed
+                    .iter()
+                    .any(|n| match (n, dst) {
+                        (crate::config::schema::AnyNet::V4(n), IpAddr::V4(d)) => (n.0.network(), n.0.prefix) == (d, len),
+                        (crate::config::schema::AnyNet::V6(n), IpAddr::V6(d)) => (n.network(), n.prefix) == (d, len),
+                        _ => false,
+                    })
+                    .then(|| alloc::format!("wireguard peer {}", p.name))
+            })
+        };
         // IPv4: the network whose subnet holds the router, or is the route.
         let table = self.routes.lock().clone();
         let named = crate::config::named_routes();
         for r in &table {
             let ip = r.gateway.unwrap_or(r.prefix);
+            let tun = usize::from(r.egress) == self.tunnel;
             let dev = (r.egress != 0)
-                .then(|| nets.iter().find(|n| n.contains(ip) && (r.gateway.is_some() || n.prefix == r.len)))
-                .map(|n| n.map(|n| n.name.as_str()));
+                .then(|| if tun { Some("wireguard") } else { nets.iter().find(|n| n.contains(ip) && (r.gateway.is_some() || n.prefix == r.len)).map(|n| n.name.as_str()) });
             let name = (r.kind == RouteKind::Static)
                 .then(|| named.iter().find(|n| (n.1, n.2) == (r.prefix, r.len)).map(|n| n.0.clone()))
-                .flatten();
+                .flatten()
+                .or_else(|| tun.then(|| peer_of(r.prefix.into(), r.len)).flatten());
             rows.push(row((r.prefix.into(), r.len), r.gateway.map(Into::into), dev, r.kind, name, true));
         }
         for (name, dst, len, via) in named {
@@ -746,12 +766,13 @@ impl Shared {
         };
         for r in &table {
             let ip = r.gateway.unwrap_or(r.prefix);
+            let tun = usize::from(r.egress) == self.tunnel;
             let dev = (r.egress != 0)
-                .then(|| nets.iter().find(|n| on_net(n, ip) && (r.gateway.is_some() || r.len == 64)))
-                .map(|n| n.map(|n| n.name.as_str()));
+                .then(|| if tun { Some("wireguard") } else { nets.iter().find(|n| on_net(n, ip) && (r.gateway.is_some() || r.len == 64)).map(|n| n.name.as_str()) });
             let name = (r.kind == RouteKind::Static)
                 .then(|| named.iter().find(|n| (n.1, n.2) == (r.prefix, r.len)).map(|n| n.0.clone()))
-                .flatten();
+                .flatten()
+                .or_else(|| tun.then(|| peer_of(r.prefix.into(), r.len)).flatten());
             rows.push(row((r.prefix.into(), r.len), r.gateway.map(Into::into), dev, r.kind, name, true));
         }
         for (name, dst, len, via, _) in named {

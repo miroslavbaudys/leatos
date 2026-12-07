@@ -39,6 +39,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M21 | DNS blocklists from URLs (HTTPS), allow / deny, per network | ⏳ steps 1–4 on the apu4 2026-12-05 (OISD big); step 5 (24 h) with the next soak | dns-blocklists.md |
 | M22 | Data partition: rest of the disk for blocklists, logs | ⏳ steps 1–6 on the apu4 2026-12-05 (p3 made from the web page); step 7 (a week) running | data-partition.md |
 | M23 | WireGuard uplink: the networks' internet through a peer (VPS) | ⏳ steps 1–6 2026-12-07 (QEMU, Proxmox); apu4 open | wireguard-uplink.md |
+| M24 | WireGuard site-to-site: a peer's subnets routed without NAT | ⏳ steps 1–2 2026-12-07 (QEMU); Proxmox, endpoint by name open | wireguard-site.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 
 ¹ Closed with its core done (2026-11-09), the ingress stage (2026-11-19), the ACK filter and a
@@ -95,8 +96,8 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
 - **DNS**: DoH, DNSSEC validation (blocklists: M21).
 - **DHCP**: conflict probe, relay; stateful DHCPv6; WAN client options 60/61
   and MAC cloning.
-- **WireGuard** (from M12): site-to-site routes, an IPv6 outer header (DNS over TCP and IPv6,
-  AAAA names for peers done 2026-12-04).
+- **WireGuard** (from M12): an IPv6 outer header (DNS over TCP and IPv6, AAAA names for peers
+  done 2026-12-04; site-to-site is M24).
 - **Security** (docs/security-audit.md): signed kernel upgrades (deferred).
 - **Proxmox** (from M13, docs/proxmox.md): i350 / igc drivers for passthrough (step 11);
   `VIRTIO_F_EVENT_IDX` with an own virtqueue, measured as CPU per Mbit/s under KVM (step 10);

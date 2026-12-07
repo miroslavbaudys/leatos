@@ -2752,6 +2752,42 @@ if [ -n "$wgm" ]; then
       fail "wg uplink: off again, the ISP sees '$a2' (want $a0; $r)"
     fi
   fi
+  # Site-to-site (docs/wireguard-site.md): the ISP's peer gets a subnet in
+  # its allowed IPs (10.77.0.0/24, 10.77.0.1 on the ISP's loopback; the ISP
+  # routes this LAN back through its wg0), live; the client's fetch of
+  # http://10.77.0.1/cgi-bin/ip must then come with the client's own LAN
+  # address (into the tunnel, no NAT), and from the WAN address once the
+  # subnet is gone. Control lab_wg_site=control: the same post without the
+  # subnet (out of the WAN, masqueraded: the first check fails).
+  wsm=$($bb sed -n 's/.*lab_wg_site=\([a-z0-9]*\).*/\1/p' /proc/cmdline)
+  if [ -n "$wsm" ] && [ "$wsm" != 0 ]; then
+    site() { $bb wget -q -T 5 -O - "http://10.77.0.1/cgi-bin/ip" 2>&1 | $bb tr -d '\n'; }
+    wpost() { $bb wget -q -T 20 -O - --header "Content-Type: application/toml" --post-data="$($bb cat "$1")" \
+      "http://admin:lab-pass@192.168.1.1/api/config" 2>&1; }
+    me=$($bb ip -4 -o addr show dev eth0 | $bb sed -n 's/.* inet \([0-9.]*\)\/.*/\1/p' | $bb head -1)
+    $bb wget -q -T 5 -O /tmp/wsite-orig.toml "http://admin:lab-pass@192.168.1.1/api/config" 2>/dev/null
+    if [ "$wsm" = control ]; then sn=''; else sn='10.77.0.0/24'; fi
+    $bb awk -v sn="$sn" '$0 == "name = \"isp\"" { p = 1 } /^\[/ { p = 0 }
+      p && sn != "" && /^allowed_ips = \[/ { sub(/\]$/, ", \"" sn "\"]") } { print }' /tmp/wsite-orig.toml >/tmp/wsite-on.toml
+    s0=$(site)
+    r=$(wpost /tmp/wsite-on.toml)
+    s1=''
+    for i in 1 2 3 4 5; do s1=$(site); [ "$s1" = "$me" ] && break; $bb sleep 1; done
+    if [ -n "$me" ] && [ "$s1" = "$me" ]; then
+      pass "wg site: 10.77.0.0/24 behind the ISP's peer reached through the tunnel without NAT (it saw $s1; before: $s0)"
+    else
+      fail "wg site: the ISP's subnet saw '$s1', want this client's $me (before: $s0; $r)"
+      $bb grep -n 'allowed_ips' /tmp/wsite-on.toml | $bb sed 's/^/    | /'
+    fi
+    r=$(wpost /tmp/wsite-orig.toml)
+    s2=''
+    for i in 1 2 3; do s2=$(site); [ -n "$s2" ] && [ "$s2" != "$me" ] && break; $bb sleep 1; done
+    if [ -n "$s2" ] && [ "$s2" != "$me" ]; then
+      pass "wg site: the subnet removed, out of the WAN again (the ISP saw $s2)"
+    else
+      fail "wg site: the subnet removed, the ISP saw '$s2' ($r)"
+    fi
+  fi
   # CAKE inside the tunnel (docs/wireguard.md §3): a 6 MB upload to the
   # peer's sink (10.99.0.2:5001) fills the shaped WAN queue while pings to
   # the peer go through the same tunnel. The router's own count of the

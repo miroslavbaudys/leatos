@@ -698,6 +698,24 @@ pub fn place_networks(
             }
         }
     }
+    // Site-to-site: the peers' prefixes outside the tunnel's own.
+    let (mut tunnel_routes4, mut tunnel_routes6) = (Vec::new(), Vec::new());
+    for w in wg.iter() {
+        let in4 = |a: Ipv4Addr, l: u8| l >= w.prefix && crate::net::datapath::fwd_inside((w.addr, w.prefix), a);
+        let in6 = |a: Ipv6Addr, l: u8| {
+            w.addr6.is_some_and(|(t, tl)| {
+                let m = if tl == 0 { 0 } else { u128::MAX << (128 - u32::from(tl.min(128))) };
+                l >= tl && u128::from(t) & m == u128::from(a) & m
+            })
+        };
+        for n in w.peers.iter().flat_map(|p| p.allowed.iter()) {
+            match n {
+                crate::config::schema::AnyNet::V4(n) if !in4(n.0.addr, n.0.prefix) => tunnel_routes4.push((n.0.addr, n.0.prefix)),
+                crate::config::schema::AnyNet::V6(n) if !in6(n.addr, n.prefix) => tunnel_routes6.push((n.addr, n.prefix)),
+                _ => {}
+            }
+        }
+    }
     // The uplink: the links of its networks, the other peers' prefixes.
     let uplink = wg.as_ref().and_then(|w| {
         let u = w.peers.iter().find(|p| p.uplink)?;
@@ -744,6 +762,8 @@ pub fn place_networks(
         }),
         peer_zones4,
         peer_zones6,
+        tunnel_routes4,
+        tunnel_routes6,
         uplink,
     };
     (slots, links, msg)

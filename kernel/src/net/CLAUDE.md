@@ -106,6 +106,9 @@ counters `/api/status` `local.tcp`. `svc` sleeps until the earliest `Tcp::next_d
   cookies, handshakes, timers, keepalives (`Datapath::send_tunnel`), `/api/status` `wg`
   (`wg::status`). Peers in a zone of their own: `Networks::peer_zones4/6` →
   `Forwarder::set_addr_zones` on the tunnel's link (zone by source / destination address).
+  Site-to-site (docs/wireguard-site.md): peers' `allowed_ips` outside the tunnel's prefixes,
+  `Networks::tunnel_routes4/6` → `Forwarder::set_tunnel_routes`, inside for the shard hints
+  (`Topo::routed`); route rows `wireguard`, named after the peer.
 
 ## Services task: `svc.rs`
 

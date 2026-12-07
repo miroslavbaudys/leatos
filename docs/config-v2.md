@@ -522,6 +522,10 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
 #                              # IPv4 endpoint; at most one; keepalive default 25)
 # uplink_networks = ["lan"]    # with uplink: these networks only; default all
 ```
+- **Subnets behind a peer** (M24, docs/wireguard-site.md): an `allowed_ips` prefix outside
+  the tunnel's subnet (and IPv6 prefix) is routed into the tunnel to that peer, without NAT
+  (site-to-site). Checked apart from the networks, the WAN's static subnet, the other peers and
+  the `[[route]]` destinations.
 - **Uplink** (M23, docs/wireguard-uplink.md): `uplink = true`
   sends the networks' IPv4 internet through that peer, masqueraded to the router's tunnel
   address; `uplink_networks` limits it to some networks. Checked: an IPv4 `endpoint`, one

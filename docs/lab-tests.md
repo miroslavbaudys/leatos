@@ -260,6 +260,14 @@ number: the connection ends, the check fails). No shaping phase, ECN or queue ch
   `LAB_WG_UPLINK=control` (posted without `uplink = true`): the first check fails.
   2026-12-07: passes on aarch64 HVF, TCG, `LAB_PPPOE=pap`, x86_64 `QEMU_SMP=4 QEMU_NIC=igb`; the
   control fails the first check only.
+- Site-to-site (docs/wireguard-site.md, `LAB_WG_SITE=on`, the default with `LAB_WG=1`): the
+  client posts the config with 10.77.0.0/24 added to the ISP's peer's `allowed_ips` (the ISP
+  has 10.77.0.1 on its loopback and routes 192.168.1.0/24 back through its wg0); its fetch of
+  `http://10.77.0.1/cgi-bin/ip` must come with the client's own LAN address (into the tunnel,
+  no NAT), and from the WAN address once the original config is back. Control
+  `LAB_WG_SITE=control` (posted without the subnet: out of the WAN, masqueraded): the first
+  check fails. 2026-12-07: passes on aarch64 HVF, TCG, `LAB_PPPOE=pap`, x86_64 `QEMU_SMP=4
+  QEMU_NIC=igb`; the control fails the first check only.
 - Passes also with `LAB_PPPOE=pap`, `LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb` and TCG
   (2026-11-29; again 2026-11-30 with the `router.home.arpa` checks, the replay one too over
   PPPoE; 2026-12-04 with the DNS checks over IPv6 and TCP).

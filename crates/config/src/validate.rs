@@ -1008,6 +1008,13 @@ fn wireguard(c: &Config, x: &mut Issues) {
                     x.add(&q, format!("overlaps {other} ({prev})"));
                 }
             }
+            // Routed into the tunnel (site-to-site): not also a `[[route]]`'s.
+            let route_paths = entry_paths("route", c.routes.iter().map(|r| r.name.as_str()), 32);
+            for (r, rp) in c.routes.iter().zip(&route_paths) {
+                if any_overlaps(net, &r.dst) {
+                    x.add(&q, format!("overlaps {rp}.dst ({})", r.dst));
+                }
+            }
         }
         for net in &peer.allowed_ips {
             claimed.push((p.as_str(), *net));

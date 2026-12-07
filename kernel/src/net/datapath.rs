@@ -294,7 +294,7 @@ struct Topo {
 }
 
 /// `ip` is in the subnet of the interface address `(a, l)`.
-fn fwd_inside((a, l): (Ipv4Addr, u8), ip: Ipv4Addr) -> bool {
+pub(crate) fn fwd_inside((a, l): (Ipv4Addr, u8), ip: Ipv4Addr) -> bool {
     let m = if l == 0 { 0 } else { u32::MAX << (32 - l as u32) };
     u32::from(a) & m == u32::from(ip) & m
 }
@@ -659,6 +659,8 @@ impl Datapath {
             f.set_delegated6(crate::config::delegated6().filter(|_| crate::config::v6_unreachable()));
             f.set_static_routes(&n.routes);
             f.set_static_routes6(&n.routes6);
+            // Subnets behind peers (site-to-site, docs/wireguard-site.md).
+            f.set_tunnel_routes(self.sh.tunnel as IfIndex, &n.tunnel_routes4, &n.tunnel_routes6);
             f.set_policy(Some(n.policy.clone()));
             if crate::config::fw_recheck() {
                 revoked += f.recheck();
@@ -688,6 +690,8 @@ impl Datapath {
                 .iter()
                 .filter(|&&(_, _, via)| n.nets.iter().any(|x| fwd_inside(x.addr, via)))
                 .map(|&(dst, len, _)| (dst, len))
+                // Subnets behind tunnel peers: inside too.
+                .chain(n.tunnel_routes4.iter().copied().filter(|_| n.tunnel.is_some()))
                 .collect(),
             forwards: n.policy.forwards,
             redirects: n.policy.redirects,
