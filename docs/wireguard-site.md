@@ -81,5 +81,20 @@ Hint at the peers' Allowed IPs: a subnet there is routed to the peer (site-to-si
 2. ✅ 2026-12-07 Lab check `LAB_WG_SITE` (passes on aarch64 HVF, TCG, `LAB_PPPOE=pap`, x86_64
    `QEMU_SMP=4 QEMU_NIC=igb`; the control fails the first check only: the ISP saw the WAN
    address); web page hint; docs. Fuzz `fwd` (`Op::SetTunnelRoutes`) 10 min, `config` 5 min.
-3. Proxmox: two leatos sites.
+3. ✅ 2026-12-07 Proxmox (3a17b42, release images by `apu-image.sh --config`): VM 967 site A
+   (WAN 198.51.100.3, LAN 192.168.50.0/24 on vmbr9, tunnel 10.99.0.1), VM 968 site B (WAN .4,
+   LAN 192.168.60.0/24 on vmbr10, a test bridge made at runtime, tunnel 10.99.0.2), each the
+   other's peer with endpoint, keepalive 25 and the other's LAN in `allowed_ips`; B puts A in a
+   zone `remote` that forwards nowhere. Files in /root/pve-s2s (setup.sh, stop.sh, t1–t3.sh).
+   - The session starts with the first packet (none before: no traffic, no handshake, §6).
+   - B's LAN → A's LAN: the server sees 192.168.60.10 (no NAT); 1 MB through the tunnel
+     complete (MSS clamp). A's LAN → B's LAN refused (zone `remote`), pings too; the internet
+     from both LANs still leaves their WANs masqueraded.
+   - B's peer moved to zone lan live: A's LAN reaches B's LAN (the server sees 192.168.50.10),
+     pings pass, B's handshake count unchanged (the session kept). Back to `remote`: refused
+     again.
+   - A's subnet removed live: A's route to 192.168.60.0/24 gone, a connection open across the
+     change cut, new packets leave the WAN masqueraded to 198.51.100.3 (captured on the
+     "internet": no LAN source); put back: the route is listed as `wireguard`, named `wireguard
+     peer site-b`, and the internet side sees nothing to 192.168.60.10 again.
 4. Endpoint by name (separate).

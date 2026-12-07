@@ -39,7 +39,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M21 | DNS blocklists from URLs (HTTPS), allow / deny, per network | ⏳ steps 1–4 on the apu4 2026-12-05 (OISD big); step 5 (24 h) with the next soak | dns-blocklists.md |
 | M22 | Data partition: rest of the disk for blocklists, logs | ⏳ steps 1–6 on the apu4 2026-12-05 (p3 made from the web page); step 7 (a week) running | data-partition.md |
 | M23 | WireGuard uplink: the networks' internet through a peer (VPS) | ⏳ steps 1–6 2026-12-07 (QEMU, Proxmox); apu4 open | wireguard-uplink.md |
-| M24 | WireGuard site-to-site: a peer's subnets routed without NAT | ⏳ steps 1–2 2026-12-07 (QEMU); Proxmox, endpoint by name open | wireguard-site.md |
+| M24 | WireGuard site-to-site: a peer's subnets routed without NAT | ⏳ steps 1–3 2026-12-07 (QEMU, Proxmox); endpoint by name open | wireguard-site.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 
 ¹ Closed with its core done (2026-11-09), the ingress stage (2026-11-19), the ACK filter and a
