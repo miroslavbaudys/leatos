@@ -102,6 +102,15 @@ multicast from the network at all (WireGuard's peers).
   host elsewhere (2026-12-01, `foreign_addresses`). A
   response with no allowed answer, or a query with no allowed question,
   is not sent. `_services._dns-sd._udp` (list everything) never passes.
+- **Negative answers** (2026-12-07, RFC 6762 §6.1): when every A or AAAA
+  record of an allowed name was removed (link-local or foreign), the copy
+  gets an NSEC for the name listing the address types still in it, so the
+  other network's clients learn there is no such address. Found on the
+  apu4: a robot on `iot` (no IPv6 there) answered AAAA with fe80 only, the
+  copy was dropped, and macOS waited 5 s on every lookup of its `.local`
+  name. A device's own NSEC for the name is replaced (its types without
+  the removed ones); the NSEC goes with the answers when a removed record
+  was an answer, TTL = the lowest removed one; goodbyes are not negated.
 - **QU bit cleared** on reflected questions: otherwise the responder
   unicasts to the router's address and that answer would need relaying.
   Queries lose their authority section (probes become plain questions, so

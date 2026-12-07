@@ -339,7 +339,8 @@ Modes that imply `LAB_GUEST=1`:
   The discovery proxy (rule guest-printers-dns, docs/mdns.md §9): from the LAN over unicast DNS,
   `lb._dns-sd._udp.home.arpa` → guest.home.arpa, `_ipp._tcp.guest.home.arpa` → the printer (from
   the cache), nothing for `_ssh`, and a SRV not heard is asked on VLAN 20 (`mdns_proxy`
-  `mdns_queries`, the question from 10.20.0.1 on the capture).
+  `mdns_queries`, the question from 10.20.0.1 on the capture). Negative answers: `labbot.local`
+  announced with A 10.20.0.99 and only fe80::99: its LAN copy holds the A and an NSEC, no AAAA.
   Negative controls `LAB_MDNS_RULES=0` (both rules off: all fail but the `_ssh` check),
   `LAB_ROUTER_ARGS=groups=0` (no reports: both join checks fail).
 - `LAB_ROUTES=1`: `[[route]]` lab-behind 10.30.0.0/24 via the client, 10.30.0.5 on its loopback:

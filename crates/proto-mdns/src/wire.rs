@@ -161,6 +161,46 @@ impl Record {
     }
 }
 
+/// The types an NSEC type bitmap lists (RFC 4034 §4.1.2), in order; stops
+/// at the first malformed window.
+pub fn nsec_types(b: &[u8]) -> Vec<u16> {
+    let mut out = Vec::new();
+    let mut rest = b;
+    while let [block, len, tail @ ..] = rest {
+        let len = usize::from(*len);
+        let Some(bits) = tail.get(..len).filter(|_| (1..=32).contains(&len)) else { break };
+        for (i, &byte) in bits.iter().enumerate() {
+            for k in 0..8 {
+                if byte & (0x80 >> k) != 0 {
+                    out.push(u16::from(*block) << 8 | (i * 8 + k) as u16);
+                }
+            }
+        }
+        rest = &tail[len..];
+    }
+    out
+}
+
+/// An NSEC type bitmap listing `types` (sorted, no duplicates).
+pub fn nsec_bitmap(types: &[u16]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(&first) = types.get(i) {
+        let block = first >> 8;
+        let mut bits = [0u8; 32];
+        let mut len = 0;
+        while let Some(&t) = types.get(i).filter(|&&t| t >> 8 == block) {
+            let low = usize::from(t & 0xff);
+            bits[low / 8] |= 0x80 >> (low % 8);
+            len = len.max(low / 8 + 1);
+            i += 1;
+        }
+        out.extend_from_slice(&[block as u8, len as u8]);
+        out.extend_from_slice(&bits[..len]);
+    }
+    out
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Message {
     pub id: u16,

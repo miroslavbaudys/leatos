@@ -172,9 +172,10 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   unsynchronised after 24 h without a sample).
 - `proto-mdns`: mDNS across networks: whole-message parse/rebuild with raw labels and compression,
   filtered `Reflector` with rules from → to per service type, hosts learned from SRV, link-local
-  addresses and addresses outside the record's network removed (`foreign_addresses`), QU cleared, echo/rate/source checks; docs/mdns.md. `Proxy`: discovery proxy
-  (RFC 8766 subset, docs/mdns.md §9): DNS-SD over unicast DNS in a rule's domain for DNS view
-  bits, from an mDNS cache (TTL, cache flush, goodbyes, bounded; A / AAAA only inside `from`,
+  addresses and addresses outside the record's network removed (`foreign_addresses`; a name
+  left without A or AAAA gets an NSEC, `wire::nsec_bitmap`), QU cleared, echo/rate/source checks;
+  docs/mdns.md. `Proxy`: discovery proxy (RFC 8766 subset, docs/mdns.md §9): DNS-SD over unicast
+  DNS in a rule's domain for DNS view bits, from an mDNS cache (TTL, cache flush, goodbyes, bounded; A / AAAA only inside `from`,
   `foreign_addresses`), questions on a miss with the
   client held ≤ 1 s, background re-asks ≤ every 10 s with POOF, answers TTL ≤ 10 s, browse
   domains `b`/`db`/`lb._dns-sd._udp`; `Message::to_bytes_unicast` (no SRV target compression).

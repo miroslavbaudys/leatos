@@ -562,3 +562,80 @@ fn ipv4_only_networks_take_link_local_ipv6_only() {
     assert!(!r.handle(0, IOT, from6("fe80::1234"), &bytes(&announcement())).is_empty());
     assert!(r.handle(2000, IOT, from6("2001:db8::5"), &bytes(&announcement())).is_empty());
 }
+
+// ---- negative answers for addresses left out ----
+
+fn nsec(name: &str, ttl: u32, types: &[u16]) -> Record {
+    rr(name, TYPE_NSEC, ttl, Rdata { pre: vec![], name: Some(n(name)), post: nsec_bitmap(types) })
+}
+
+const FE80: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+
+/// Teach the reflector `robot.local` (an allowed SRV).
+fn learn_robot(r: &mut Reflector) {
+    r.handle(0, IOT, from(SPEAKER), &bytes(&response(vec![srv("Robot._ipp._tcp.local", 120, "robot.local")], vec![])));
+}
+
+#[test]
+fn nsec_bitmap_roundtrip() {
+    assert_eq!(nsec_bitmap(&[TYPE_A, TYPE_AAAA]), [0, 4, 0x40, 0, 0, 8]);
+    assert_eq!(nsec_bitmap(&[]), Vec::<u8>::new());
+    let types = [TYPE_A, TYPE_TXT, TYPE_AAAA, TYPE_SRV, TYPE_NSEC, 256, 65535];
+    assert_eq!(nsec_types(&nsec_bitmap(&types)), types);
+    // Malformed windows end the list.
+    assert_eq!(nsec_types(&[0, 1, 0x40, 0, 0]), [TYPE_A]);
+    assert_eq!(nsec_types(&[0, 33, 0x40]), Vec::<u16>::new());
+    assert_eq!(nsec_types(&[0, 4, 0x40]), Vec::<u16>::new());
+}
+
+#[test]
+fn only_link_local_aaaa_becomes_nsec() {
+    // A device on a network without IPv6 answers an AAAA question with its
+    // link-local address: the copy says "no AAAA" instead of being dropped
+    // (a Mac waited 5 s for it).
+    let mut r = Reflector::new(config());
+    learn_robot(&mut r);
+    let m = response(vec![aaaa("robot.local", FE80)], vec![a("robot.local", Ipv4Addr::new(10, 30, 0, 55))]);
+    let (net, out) = one(&r.handle(2000, IOT, from(SPEAKER), &bytes(&m)));
+    assert_eq!(net, LAN);
+    assert_eq!(out.answers, [nsec("robot.local", 120, &[TYPE_A])]);
+    assert_eq!(out.additional, [a("robot.local", Ipv4Addr::new(10, 30, 0, 55))]);
+    // An announcement: A in, link-local AAAA out, NSEC alongside.
+    let m = response(vec![a("robot.local", Ipv4Addr::new(10, 30, 0, 55)), aaaa("robot.local", FE80)], vec![]);
+    let (_, out) = one(&r.handle(4000, IOT, from(SPEAKER), &bytes(&m)));
+    assert_eq!(out.answers, [a("robot.local", Ipv4Addr::new(10, 30, 0, 55)), nsec("robot.local", 120, &[TYPE_A])]);
+}
+
+#[test]
+fn nsec_only_where_needed() {
+    let mut r = Reflector::new(config());
+    learn_robot(&mut r);
+    // Another AAAA survives: no NSEC (the announcement test covers A too).
+    let global = [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x55];
+    let m = response(vec![aaaa("robot.local", FE80), aaaa("robot.local", global)], vec![]);
+    let (_, out) = one(&r.handle(2000, IOT, from(SPEAKER), &bytes(&m)));
+    assert_eq!(out.answers, [aaaa("robot.local", global)]);
+    // A goodbye is not negated.
+    let m = response(vec![rr("robot.local", TYPE_AAAA, 0, Rdata::raw(&FE80))], vec![]);
+    assert!(r.handle(4000, IOT, from(SPEAKER), &bytes(&m)).is_empty());
+    // A host nobody learned gets nothing either.
+    let m = response(vec![aaaa("stranger.local", FE80)], vec![]);
+    assert!(r.handle(6000, IOT, from(SPEAKER), &bytes(&m)).is_empty());
+}
+
+#[test]
+fn foreign_address_negated_and_device_nsec_merged() {
+    // Its only A names a host on the LAN, and it sends its own NSEC (A,
+    // AAAA, TXT): the copy keeps the AAAA, and one NSEC without A.
+    let mut r = Reflector::new(config());
+    learn_robot(&mut r);
+    let global = [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x55];
+    let m = response(
+        vec![a("robot.local", Ipv4Addr::new(10, 10, 0, 5))],
+        vec![aaaa("robot.local", global), nsec("robot.local", 4500, &[TYPE_A, TYPE_TXT, TYPE_AAAA])],
+    );
+    let (_, out) = one(&r.handle(2000, IOT, from(SPEAKER), &bytes(&m)));
+    assert_eq!(out.answers, [nsec("robot.local", 120, &[TYPE_TXT, TYPE_AAAA])]);
+    assert_eq!(out.additional, [aaaa("robot.local", global)]);
+    assert_eq!(r.stats(IOT).foreign_addresses, 1);
+}

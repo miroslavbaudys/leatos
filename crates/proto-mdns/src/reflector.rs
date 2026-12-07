@@ -25,7 +25,9 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use crate::wire::{CLASS_TOP_BIT, Message, PORT, Record, TYPE_A, TYPE_AAAA, TYPE_SRV};
+use crate::wire::{
+    CLASS_IN, CLASS_TOP_BIT, Message, Name, PORT, Rdata, Record, TYPE_A, TYPE_AAAA, TYPE_NSEC, TYPE_SRV, nsec_bitmap, nsec_types,
+};
 
 /// Index of a network in [`Config::nets`].
 pub type NetId = usize;
@@ -381,14 +383,72 @@ impl Reflector {
             let keep = |rs: &[Record]| -> Vec<Record> {
                 rs.iter().filter(|r| self.record_allowed(r, from, mask)).cloned().collect()
             };
-            let answers = keep(&m.answers);
+            let mut answers = keep(&m.answers);
+            let mut additional = keep(&m.additional);
+            self.negate(m, from, mask, &mut answers, &mut additional);
             if answers.is_empty() {
                 continue;
             }
-            let additional = keep(&m.additional);
             out.push((to, Message { id: m.id, flags: m.flags, answers, additional, ..Default::default() }));
         }
         out
+    }
+
+    /// Negative answers (RFC 6762 §6.1) for allowed names whose A or AAAA
+    /// records were all left out of a copy (link-local, or outside `from`):
+    /// an NSEC listing the address types still there says the others do not
+    /// exist, so a client stops waiting for them (macOS waits 5 s for an
+    /// AAAA nobody answers). A device's own NSEC for the name is replaced:
+    /// its types without the ones left out. The NSEC goes into the answers
+    /// when a record left out was an answer, else into the additional
+    /// records; its TTL is the lowest of theirs. Goodbyes (TTL 0) are not
+    /// negated.
+    fn negate(&self, m: &Message, from: NetId, mask: u128, answers: &mut Vec<Record>, additional: &mut Vec<Record>) {
+        let all = || m.answers.iter().map(|r| (true, r)).chain(m.additional.iter().map(|r| (false, r)));
+        let left_out = |r: &Record| {
+            matches!(r.rtype, TYPE_A | TYPE_AAAA)
+                && r.ttl > 0
+                && self.name_allowed(&r.name, from, mask)
+                && !self.record_allowed(r, from, mask)
+        };
+        let mut names: Vec<&Name> = Vec::new();
+        for (_, r) in all() {
+            if left_out(r) && !names.iter().any(|n| n.eq_ignore_case(&r.name)) {
+                names.push(&r.name);
+            }
+        }
+        for name in names {
+            let has = |rs: &[Record], t: u16| rs.iter().any(|r| r.rtype == t && r.name.eq_ignore_case(name));
+            let kept = |t: u16| has(answers, t) || has(additional, t);
+            let (mut gone, mut ttl, mut in_answers) = (Vec::new(), u32::MAX, false);
+            for (ans, r) in all().filter(|(_, r)| r.name.eq_ignore_case(name) && left_out(r) && !kept(r.rtype)) {
+                if !gone.contains(&r.rtype) {
+                    gone.push(r.rtype);
+                }
+                ttl = ttl.min(r.ttl);
+                in_answers |= ans;
+            }
+            if gone.is_empty() {
+                continue;
+            }
+            let mut types: Vec<u16> = [TYPE_A, TYPE_AAAA].into_iter().filter(|&t| kept(t)).collect();
+            in_answers |= has(answers, TYPE_NSEC);
+            for list in [&mut *answers, &mut *additional] {
+                list.retain(|r| {
+                    let own = r.rtype == TYPE_NSEC && r.name.eq_ignore_case(name);
+                    if own {
+                        types.extend(nsec_types(&r.rdata.post));
+                    }
+                    !own
+                });
+            }
+            types.retain(|t| !gone.contains(t));
+            types.sort_unstable();
+            types.dedup();
+            let rdata = Rdata { pre: Vec::new(), name: Some(name.clone()), post: nsec_bitmap(&types) };
+            let nsec = Record { name: name.clone(), rtype: TYPE_NSEC, rclass: CLASS_IN | CLASS_TOP_BIT, ttl, rdata };
+            if in_answers { answers.push(nsec) } else { additional.push(nsec) }
+        }
     }
 
     /// Queries from `from` to the networks whose services it may discover.

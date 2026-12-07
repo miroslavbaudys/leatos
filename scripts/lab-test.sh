@@ -302,6 +302,9 @@
 #                        domain, the printer over unicast DNS in
 #                        guest.home.arpa, nothing for _ssh, and a SRV it
 #                        asks on the guest VLAN (the question on the wire).
+#                        Negative answers: labbot.local announced with an A
+#                        and only a link-local AAAA; its LAN copy holds the
+#                        A and an NSEC, no AAAA.
 #                        Negative control: LAB_MDNS_RULES=0 (both rules
 #                        disabled: every mDNS check fails but the _ssh one).
 #   LAB_DNS_VIEWS=1      (implies LAB_GUEST=1) split-horizon local DNS
@@ -1573,6 +1576,18 @@ if [[ -n "$MDNS" ]]; then
     else
       echo "  LAB FAIL: mdns proxy wire: no question from 10.20.0.1 on the guest VLAN"; router_fails=$((router_fails + 1))
       grep "vlan 20" "$WORK/mdns.txt" | grep "5353" | head -3 | cut -c1-200 | sed 's/^/    | /'
+    fi
+  fi
+  # Negative answer: the copy of labbot.local carries its A and an NSEC
+  # (no AAAA) in place of the link-local AAAA (docs/mdns.md §3).
+  if ! tr -d '\r' <"$WORK/client.log" | grep -q "LAB MDNS NSEC SENT"; then
+    echo "  LAB FAIL: mdns nsec wire: the client's check did not pass"; router_fails=$((router_fails + 1))
+  else
+    copy=$(grep -v "vlan 20" "$WORK/mdns.txt" | grep "192.168.1.1.5353 > 224.0.0.251.5353" | grep "labbot.local" | head -1 || true)
+    if [[ "$copy" == *"A 10.20.0.99"* && "$copy" == *NSEC* && "$copy" != *AAAA* ]]; then
+      echo "  LAB PASS: mdns nsec wire: labbot.local copy on the LAN: A 10.20.0.99 + NSEC, no AAAA"
+    else
+      echo "  LAB FAIL: mdns nsec wire: no NSEC in the LAN copy (${copy:0:300})"; router_fails=$((router_fails + 1))
     fi
   fi
   igmp_lan=$(grep -v "vlan 20" "$WORK/mdns.txt" | grep -c "192.168.1.1 > 224.0.0.251: igmp v2 report 224.0.0.251" || true)
