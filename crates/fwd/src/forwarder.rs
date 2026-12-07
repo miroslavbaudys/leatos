@@ -710,6 +710,23 @@ pub struct Forwarder {
     pub martians: bool,
     /// Zones by address on one interface ([`Forwarder::set_addr_zones`]).
     addr_zones: AddrZones,
+    /// The networks' internet through a tunnel peer ([`Forwarder::set_uplink`]).
+    uplink: Option<Uplink>,
+}
+
+/// The networks' internet through a WireGuard peer (docs/wireguard-uplink.md):
+/// the default route of the interfaces in `from` leaves through `ifx`,
+/// masqueraded to its address, and an address on `ifx` that is neither in
+/// its subnet nor in `others` is the uplink's side: the WAN, as seen by NAT,
+/// the firewall (zone of the WAN) and anti-spoofing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Uplink {
+    /// The tunnel's interface.
+    pub ifx: IfIndex,
+    /// Interfaces whose default route goes through it: bit `i` = interface `i`.
+    pub from: u64,
+    /// Prefixes on `ifx` that belong to other peers (not the uplink's).
+    pub others: Vec<(Ipv4Addr, u8)>,
 }
 
 /// Zones by address on one interface: the WireGuard tunnel, whose peers
@@ -1149,6 +1166,7 @@ impl Forwarder {
             icmp6_ext: true,
             martians: true,
             addr_zones: AddrZones::default(),
+            uplink: None,
         }
     }
 
@@ -1375,10 +1393,52 @@ impl Forwarder {
         self.addr_zones = z;
     }
 
+    /// The networks' internet through a tunnel peer, or none
+    /// ([`Uplink`]). For new flows; tracked ones that now leave elsewhere
+    /// (or with another NAT address): [`Forwarder::recheck`].
+    pub fn set_uplink(&mut self, u: Option<Uplink>) {
+        use crate::route::RouteAddr;
+        self.uplink = u.map(|mut u| {
+            for p in &mut u.others {
+                *p = (p.0.masked(p.1), p.1.min(32));
+            }
+            u
+        });
+    }
+
+    /// `a` on `ifx` is the uplink's side ([`Uplink`]): the tunnel has an
+    /// address, and `a` is outside its subnet and every other peer's prefix.
+    fn uplink_side(&self, ifx: IfIndex, a: Ipv4Addr) -> bool {
+        let Some(u) = &self.uplink else { return false };
+        let addr = self.ifs[ifx as usize].addr;
+        u.ifx == ifx && addr.is_some() && !in_net(a, addr) && !u.others.iter().any(|&n| in_net(a, Some(n)))
+    }
+
+    /// The route of a forwarded IPv4 packet from `ingress` to `dst`: the
+    /// table's, but an uplink network's default route goes into the tunnel
+    /// ([`Uplink`]; the tunnel finds the peer by the destination).
+    fn route4(&self, ingress: IfIndex, dst: Ipv4Addr) -> Option<Route> {
+        let r = *self.routes.lookup(dst)?;
+        match &self.uplink {
+            Some(u) if r.kind == RouteKind::Default && ingress < 64 && u.from >> ingress & 1 == 1 => {
+                Some(Route { egress: u.ifx, gateway: None, ..r })
+            }
+            _ => Some(r),
+        }
+    }
+
     /// Interface `ifx` as seen by a packet from or to `a` on it: its zone
-    /// is `a`'s ([`Forwarder::set_addr_zones`]).
+    /// is `a`'s ([`Forwarder::set_addr_zones`]); on the uplink's side it is
+    /// the WAN (role `Wan`, the WAN's zone, NAT to the tunnel address).
     fn at4(&self, ifx: IfIndex, a: Ipv4Addr) -> Interface {
         let mut i = self.ifs[ifx as usize];
+        if self.uplink_side(ifx, a) {
+            i.role = Role::Wan;
+            if let Some(w) = self.ifs.iter().find(|w| w.role == Role::Wan) {
+                i.zone = w.zone;
+            }
+            return i;
+        }
         if self.addr_zones.ifx == Some(ifx)
             && let Some(&(_, _, z)) = self.addr_zones.v4.iter().find(|&&(p, l, _)| in_net(a, Some((p, l))))
         {
@@ -1581,13 +1641,19 @@ impl Forwarder {
         if ported && forwarded_port {
             return false;
         }
-        let Some(route) = self.routes.lookup(t.dst) else {
+        let Some(route) = self.route4(ingress, t.dst) else {
             return true;
         };
         if route.egress == ingress {
             return false;
         }
         let egress = self.at4(route.egress, t.dst);
+        // Masqueraded: only while it would still leave with that address
+        // (the uplink switched on or off moves the internet's flows).
+        let masq = (egress.role == Role::Wan).then(|| egress.addr.map(|(a, _)| a)).flatten();
+        if c.nat && masq != Some(c.reply.dst) {
+            return false;
+        }
         let ports = ported.then_some(t.dport);
         let rule = self
             .policy
@@ -1619,6 +1685,10 @@ impl Forwarder {
     /// and host budget of its own, and its replies would be sent on with
     /// that source.
     fn spoofed_from_lan(&self, ingress: IfIndex, src: Ipv4Addr) -> bool {
+        if self.uplink_side(ingress, src) {
+            // The uplink's side is the internet: the WAN's check.
+            return self.wan_antispoof && self.spoofed_from_wan(&self.at4(ingress, src), src);
+        }
         let iface = &self.ifs[ingress as usize];
         let inside = |(a, l): (Ipv4Addr, u8)| broadcast_of(a, l) == broadcast_of(src, l);
         self.lan_antispoof
@@ -2426,7 +2496,7 @@ impl Forwarder {
             (_, _, Some((_, to))) => to.0,
             _ => dst,
         };
-        let Some(route) = self.routes.lookup(out_dst).copied() else {
+        let Some(route) = self.route4(ingress, out_dst) else {
             return self.drop(DropReason::NoRoute);
         };
         // Back out where it came from: only a translated connection
@@ -3712,6 +3782,115 @@ mod tests {
         fw.set_addr_zones(LAN, &[(GUEST_HOST, 32, 2)], &[]);
         let mut f = tcp_frame(GUEST_MAC, GUEST_HOST, HOST, 5004, 22, TCP_SYN);
         assert!(matches!(run(&mut fw, 0, GUEST, &mut f), Verdict::Forward { egress: LAN, .. }));
+    }
+
+    // ---- WireGuard uplink (docs/wireguard-uplink.md) --------------------
+
+    const TUN_MAC: Mac = [2, 0, 0, 0, 0, 4];
+    const ROUTER_TUN: Ipv4Addr = Ipv4Addr::new(10, 99, 0, 2);
+    const PHONE: Ipv4Addr = Ipv4Addr::new(10, 99, 0, 3);
+    const SITE: Ipv4Addr = Ipv4Addr::new(172, 16, 5, 9);
+    const TUN: IfIndex = 3;
+
+    /// `zoned` plus the tunnel (zone 1, like the LAN) at 10.99.0.2/24; a
+    /// phone peer at 10.99.0.3 and another peer's site 172.16.5.0/24.
+    fn tunneled() -> Forwarder {
+        let mut fw = router();
+        zoned(&mut fw);
+        fw.add_interface(Interface {
+            mac: TUN_MAC,
+            addr: Some((ROUTER_TUN, 24)),
+            role: Role::Lan,
+            zone: 1,
+        });
+        fw
+    }
+
+    fn uplink_for(from: &[IfIndex]) -> Option<Uplink> {
+        Some(Uplink {
+            ifx: TUN,
+            from: from.iter().fold(0, |m, &i| m | 1 << i),
+            others: vec![(SITE, 24)],
+        })
+    }
+
+    /// A TCP SYN from `src` on `ifx` to SERVER:80: (egress, source, source
+    /// port) as it leaves.
+    fn out(fw: &mut Forwarder, ifx: IfIndex, mac: Mac, src: Ipv4Addr, sport: u16) -> (IfIndex, Ipv4Addr, u16) {
+        let mut f = tcp_frame(mac, src, SERVER, sport, 80, TCP_SYN);
+        let Verdict::Forward { egress, next_hop, len, .. } = run(fw, 0, ifx, &mut f) else {
+            panic!("{src} → SERVER not forwarded")
+        };
+        let f = &f[..len];
+        let v = view(f);
+        assert!(checksums_ok(f));
+        assert_eq!(next_hop, if egress == WAN { GW } else { SERVER });
+        (egress, v.src(f), wire::get16(f, v.l4))
+    }
+
+    #[test]
+    fn uplink_takes_the_networks_internet_through_the_tunnel() {
+        let mut fw = tunneled();
+        fw.set_uplink(uplink_for(&[LAN]));
+        // The LAN's internet: into the tunnel, from the tunnel address.
+        let (egress, src, port) = out(&mut fw, LAN, LAN_MAC, HOST, 40001);
+        assert_eq!((egress, src), (TUN, ROUTER_TUN));
+        // The reply out of the tunnel goes back to the host.
+        let mut f = tcp_frame(TUN_MAC, SERVER, ROUTER_TUN, 80, port, TCP_SYN | TCP_ACK);
+        let Verdict::Forward { egress, len, .. } = run(&mut fw, 1, TUN, &mut f) else {
+            panic!("reply not forwarded")
+        };
+        let v = view(&f[..len]);
+        assert_eq!((egress, v.dst(&f[..len]), wire::get16(&f[..len], v.l4 + 2)), (LAN, HOST, 40001));
+        // The guest network is not in the uplink: the WAN, as before; so is
+        // a peer on the tunnel (the phone).
+        assert_eq!(out(&mut fw, GUEST, GUEST_MAC, GUEST_HOST, 40002).0, WAN);
+        let (egress, src, _) = out(&mut fw, TUN, TUN_MAC, PHONE, 40003);
+        assert_eq!((egress, src), (WAN, ROUTER_WAN), "a phone on the tunnel still leaves through the WAN");
+        // Between networks: no change (the LAN reaches the guest network).
+        let mut f = tcp_frame(LAN_MAC, HOST, GUEST_HOST, 6000, 80, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { egress: GUEST, .. }));
+    }
+
+    #[test]
+    fn uplink_side_is_the_wan_for_firewall_and_spoofing() {
+        let mut fw = tunneled();
+        fw.set_uplink(uplink_for(&[LAN]));
+        // A new flow from the internet through the tunnel: zone wan, which
+        // may not open flows into the LAN.
+        let mut f = tcp_frame(TUN_MAC, SERVER, HOST, 5000, 22, TCP_SYN);
+        assert_eq!(run(&mut fw, 0, TUN, &mut f), Verdict::Drop(DropReason::Firewall));
+        // Without the uplink the tunnel's zone (lan) would (control).
+        fw.set_uplink(None);
+        let mut f = tcp_frame(TUN_MAC, PHONE, HOST, 5000, 22, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, TUN, &mut f), Verdict::Forward { egress: LAN, .. }));
+        fw.set_uplink(uplink_for(&[LAN]));
+        // A LAN address coming out of the uplink is spoofed, as from the WAN.
+        let mut f = tcp_frame(TUN_MAC, Ipv4Addr::new(10, 20, 0, 50), HOST, 5001, 22, TCP_SYN);
+        assert_eq!(run(&mut fw, 0, TUN, &mut f), Verdict::Drop(DropReason::Spoofed));
+        // Another peer's prefix is not the uplink's side (its zone, lan).
+        assert!(!fw.uplink_side(TUN, SITE) && !fw.uplink_side(TUN, PHONE) && fw.uplink_side(TUN, SERVER));
+        assert!(!fw.uplink_side(LAN, SERVER), "only on the tunnel");
+    }
+
+    #[test]
+    fn uplink_on_or_off_moves_the_tracked_internet_flows() {
+        let mut fw = tunneled();
+        // Before: the LAN and the guest network out of the WAN.
+        assert_eq!(out(&mut fw, LAN, LAN_MAC, HOST, 40001).0, WAN);
+        assert_eq!(out(&mut fw, GUEST, GUEST_MAC, GUEST_HOST, 40002).0, WAN);
+        let mut f = tcp_frame(LAN_MAC, HOST, GUEST_HOST, 6000, 80, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { egress: GUEST, .. }));
+        // The uplink for the LAN: only its WAN flow goes (it would leave
+        // with another address now).
+        fw.set_uplink(uplink_for(&[LAN]));
+        assert_eq!(fw.recheck(), 1);
+        assert_eq!(out(&mut fw, LAN, LAN_MAC, HOST, 40003).0, TUN);
+        assert_eq!(fw.recheck(), 0, "nothing else moves");
+        // Off again: the tunnel's flow goes.
+        fw.set_uplink(None);
+        assert_eq!(fw.recheck(), 1);
+        assert_eq!(out(&mut fw, LAN, LAN_MAC, HOST, 40004).0, WAN);
     }
 
     #[test]

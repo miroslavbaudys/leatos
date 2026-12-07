@@ -518,7 +518,14 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
 # endpoint = "198.51.100.7:51820"  # only for the router to start (site-to-site)
 # keepalive = 25               # persistent keepalive, seconds
 # zone = "vpn"                 # this peer's zone; default wireguard.zone
+# uplink = true                # the networks' internet through this peer (M23, needs an
+#                              # IPv4 endpoint; at most one; keepalive default 25)
+# uplink_networks = ["lan"]    # with uplink: these networks only; default all
 ```
+- **Uplink** (M23, docs/wireguard-uplink.md; the kernel side is not built yet): `uplink = true`
+  sends the networks' IPv4 internet through that peer, masqueraded to the router's tunnel
+  address; `uplink_networks` limits it to some networks. Checked: an IPv4 `endpoint`, one
+  uplink, `uplink_networks` only with `uplink`, each an existing network, once.
 - **Secrets** like the PPPoE password: `private_key` and `preshared_key` are never shown by
   the API or the CLI (`config diff` prints `(secret)`), and a save that leaves them out keeps the
   stored ones (pre-shared keys by the peer's public key, so a renamed peer keeps its own and a

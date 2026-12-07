@@ -2276,6 +2276,8 @@ fn wg(c: &mut Config) -> &mut Wireguard {
             endpoint: None,
             keepalive: 0,
             zone: None,
+            uplink: false,
+            uplink_networks: Vec::new(),
         }],
         ..Wireguard::default()
     })
@@ -2572,6 +2574,47 @@ fn wg_dns_views() {
         host(&none).validate().unwrap_err().iter().map(|i| i.path.as_str()).collect::<Vec<_>>(),
         ["dns.host[0].networks[0]"]
     );
+}
+
+#[test]
+fn wg_uplink() {
+    // The office peer (it has an IPv4 endpoint) as the uplink for the LAN.
+    let doc = WG_DOC.replace(
+        "endpoint = \"198.51.100.7:51820\"\n",
+        "endpoint = \"198.51.100.7:51820\"\nuplink = true\nuplink_networks = [\"lan\"]\n",
+    );
+    let c = parse(&doc).unwrap();
+    let w = c.wireguard.as_ref().unwrap();
+    let (phone, office) = (&w.peers[0], &w.peers[1]);
+    assert!(office.uplink && office.uplinks("lan") && !office.uplinks("guest"));
+    assert!(!phone.uplinks("lan"));
+    assert_eq!(office.keepalive_secs(), 25, "the uplink's default");
+    assert_eq!(phone.keepalive_secs(), 25, "as set");
+    let toml = c.to_toml();
+    assert!(toml.contains("uplink = true") && toml.contains("uplink_networks = [\"lan\"]"), "{toml}");
+    assert_eq!(parse(&toml).unwrap(), c, "round trip");
+    // Without uplink_networks: every network.
+    let all = parse(&WG_DOC.replace("endpoint = \"198.51.100.7:51820\"\n", "endpoint = \"198.51.100.7:51820\"\nuplink = true\n")).unwrap();
+    assert!(all.wireguard.as_ref().unwrap().peers[1].uplinks("anything"));
+    // Refused: no endpoint, an IPv6 one, two uplinks, networks without
+    // uplink, an unknown or repeated network.
+    let bad = |f: &dyn Fn(&mut Wireguard)| {
+        let mut c = parse(&doc).unwrap();
+        f(c.wireguard.as_mut().unwrap());
+        paths(parse(&c.to_toml()).unwrap_err())
+    };
+    assert_eq!(bad(&|w| w.peers[1].endpoint = None), ["wireguard.peer.office.endpoint"]);
+    assert_eq!(bad(&|w| w.peers[1].endpoint = Some("[2001:db8::7]:51820".parse().unwrap())), ["wireguard.peer.office.endpoint"]);
+    assert_eq!(
+        bad(&|w| {
+            w.peers[0].uplink = true;
+            w.peers[0].endpoint = Some("198.51.100.8:51820".parse().unwrap());
+        }),
+        ["wireguard.peer.office.uplink"]
+    );
+    assert_eq!(bad(&|w| w.peers[0].uplink_networks = vec!["lan".into()]), ["wireguard.peer.phone.uplink_networks"]);
+    assert_eq!(bad(&|w| w.peers[1].uplink_networks = vec!["iot".into()]), ["wireguard.peer.office.uplink_networks[0]"]);
+    assert_eq!(bad(&|w| w.peers[1].uplink_networks = vec!["lan".into(), "lan".into()]), ["wireguard.peer.office.uplink_networks[1]"]);
 }
 
 #[test]

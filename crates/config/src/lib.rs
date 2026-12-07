@@ -1365,9 +1365,28 @@ pub struct WgPeer {
     /// `wireguard.zone`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
+    /// The networks' internet goes through this peer, masqueraded to the
+    /// router's tunnel address (docs/wireguard-uplink.md); at most one
+    /// peer, with an IPv4 `endpoint`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub uplink: bool,
+    /// With `uplink`: only these networks (names); empty = every network.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uplink_networks: Vec<String>,
 }
 
 impl WgPeer {
+    /// The persistent keepalive in seconds: as set, or 25 for the uplink
+    /// (its session must stay up through NATs on the way).
+    pub fn keepalive_secs(&self) -> u16 {
+        if self.keepalive == 0 && self.uplink { 25 } else { self.keepalive }
+    }
+
+    /// With `uplink`: network `name`'s internet goes through it.
+    pub fn uplinks(&self, name: &str) -> bool {
+        self.uplink && (self.uplink_networks.is_empty() || self.uplink_networks.iter().any(|n| n == name))
+    }
+
     /// Its zone: its own, else the tunnel's (`w.zone`).
     pub fn zone_in<'a>(&'a self, w: &'a Wireguard) -> &'a str {
         self.zone.as_deref().filter(|z| !z.is_empty()).unwrap_or(&w.zone)

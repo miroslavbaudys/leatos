@@ -321,6 +321,8 @@ fn optional_known(path: &str) -> bool {
             | "wireguard.peer.*.endpoint"
             | "wireguard.peer.*.keepalive"
             | "wireguard.peer.*.zone"
+            | "wireguard.peer.*.uplink"
+            | "wireguard.peer.*.uplink_networks"
             | "mdns.proxy.*.domain"
     )
 }

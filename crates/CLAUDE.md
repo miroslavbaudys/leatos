@@ -66,6 +66,11 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
     (10000–59999; the port is then kept when free, parity always), else a keyed hash of the
     port's parity; `ShardHints::hashed_ports` = hash only (lab control `nat_keep_ports=0`).
     `Policy::router_udp` (WireGuard's listen port) is never allocated.
+  - WireGuard uplink (`set_uplink`, `Uplink`, docs/wireguard-uplink.md): the default route of
+    the interfaces in `from` leaves through the tunnel (`route4`); an address on the tunnel in
+    neither its subnet nor `others` is the WAN side (`at4`: role `Wan`, the WAN's zone, NAT to
+    the tunnel address; anti-spoofing as on the WAN); `recheck` drops masqueraded flows whose
+    NAT address would change.
   - Zone firewall `Policy`: forward bitmask + input service mask per zone + ordered `Rule`s (first
     match, `rule_hits`; `Action::Reject` answers with a RST / ICMP port unreachable,
     rate-limited).

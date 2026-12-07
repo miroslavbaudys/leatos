@@ -60,6 +60,9 @@ enum Op {
     /// of their own): IPv4 prefixes, IPv6 host prefixes (network, host,
     /// length), each with a zone `% 3`; then a recheck.
     SetAddrZones { ifx: u8, v4: Vec<(Addr, u8, u8)>, v6: Vec<(u8, u8, u8, u8)> },
+    /// The networks' internet through a peer on interface `ifx`
+    /// (docs/wireguard-uplink.md), or none.
+    SetUplink(Option<(u8, u8, Vec<(Addr, u8)>)>),
 }
 
 fn policy() -> Policy {
@@ -757,6 +760,15 @@ fuzz_target!(|ops: Vec<Op>| {
                 let v6: Vec<_> =
                     v6.iter().take(8).map(|&(i, n, l, z)| (host6(i as usize % 3, n & 1 != 0, u16::from(n >> 1)), l % 129, z % 3)).collect();
                 fw.set_addr_zones(ifx % 3, &v4, &v6);
+                fw.recheck();
+                continue;
+            }
+            Op::SetUplink(u) => {
+                fw.set_uplink(u.map(|(ifx, from, others)| fwd::forwarder::Uplink {
+                    ifx: (ifx % 3).into(),
+                    from: u64::from(from & 7),
+                    others: others.iter().take(8).map(|&(a, l)| (a.get(), l % 33)).collect(),
+                }));
                 fw.recheck();
                 continue;
             }

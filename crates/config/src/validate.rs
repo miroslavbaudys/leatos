@@ -1017,6 +1017,24 @@ fn wireguard(c: &Config, x: &mut Issues) {
         {
             x.add(format!("{p}.endpoint"), "must be a unicast address with a port (198.51.100.7:51820)");
         }
+        if peer.uplink {
+            if !matches!(peer.endpoint, Some(core::net::SocketAddr::V4(_))) {
+                x.add(format!("{p}.endpoint"), "the uplink needs an IPv4 endpoint: the router starts its session");
+            }
+            if let Some(j) = w.peers[..i].iter().position(|o| o.uplink) {
+                x.add(format!("{p}.uplink"), format!("only one uplink: {} is one", paths[j]));
+            }
+        } else if !peer.uplink_networks.is_empty() {
+            x.add(format!("{p}.uplink_networks"), "only for the uplink (uplink = true)");
+        }
+        for (k, n) in peer.uplink_networks.iter().enumerate() {
+            let q = format!("{p}.uplink_networks[{k}]");
+            if !c.networks.iter().any(|m| m.name == *n) {
+                x.add(&q, format!("there is no network \"{n}\""));
+            } else if peer.uplink_networks[..k].contains(n) {
+                x.add(&q, "listed twice");
+            }
+        }
         if let Some(z) = peer.zone.as_deref().filter(|z| !z.is_empty()) {
             match c.zone(z) {
                 None => x.add(format!("{p}.zone"), format!("there is no zone \"{z}\"")),
