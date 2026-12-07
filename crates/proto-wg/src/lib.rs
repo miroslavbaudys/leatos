@@ -13,6 +13,7 @@
 //! - [`peer`]: a peer's control plane: handshakes, timestamps, cookies,
 //!   timers
 //! - [`allowed_ips`]: cryptokey routing, longest match
+//! - [`slots`]: which peer slot each peer keeps across a config change
 //! - [`wire`]: the four message formats
 //!
 //! The kernel allocates the 32-bit local session indices and owns the
@@ -29,6 +30,7 @@ mod crypto;
 pub mod noise;
 pub mod peer;
 pub mod session;
+pub mod slots;
 pub mod tai64n;
 pub mod timers;
 pub mod wire;

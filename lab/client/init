@@ -2667,6 +2667,57 @@ if [ -n "$wgm" ]; then
     fail "wg: replayed data messages not refused as replays (replay +$rep, decrypt +$dec)"
   fi
   fi
+  # A live peer change (docs/wireguard.md §6): the config posted with a
+  # second peer, then as it was. The ISP's session must survive both: a
+  # ping through the tunnel right after each answers, and the router saw
+  # no new handshake (its message counter). Control lab_wg_live=psk: the
+  # ISP's peer also gets a pre-shared key, its session restarts, the ping
+  # fails (Linux re-handshakes only after 15 s, without the key at all).
+  wlm=$($bb sed -n 's/.*lab_wg_live=\([a-z0-9]*\).*/\1/p' /proc/cmdline)
+  if [ -n "$wlm" ] && [ "$wlm" != 0 ]; then
+    wpub=$($bb sed -n 's/.*lab_wg_live_pub=\([^ ]*\).*/\1/p' /proc/cmdline)
+    wpsk=$($bb sed -n 's/.*lab_wg_live_psk=\([^ ]*\).*/\1/p' /proc/cmdline)
+    wpost() { $bb wget -q -T 20 -O - --header "Content-Type: application/toml" --post-data="$($bb cat "$1")" \
+      "http://admin:lab-pass@192.168.1.1/api/config" 2>&1; }
+    $bb wget -q -T 5 -O /tmp/wcfg-orig.toml "http://admin:lab-pass@192.168.1.1/api/config" 2>/dev/null
+    if [ "$wlm" = psk ]; then
+      $bb awk -v k="$wpsk" '{ print } $0 == "name = \"isp\"" { print "preshared_key = \"" k "\"" }' \
+        /tmp/wcfg-orig.toml >/tmp/wcfg-base.toml
+    else
+      $bb cp /tmp/wcfg-orig.toml /tmp/wcfg-base.toml
+    fi
+    { $bb cat /tmp/wcfg-base.toml
+      printf '\n[[wireguard.peer]]\nname = "lab2"\npublic_key = "%s"\nallowed_ips = ["10.99.0.3/32"]\n' "$wpub"; } >/tmp/wcfg-add.toml
+    hsn() { cnt "$(wgst)" handshakes; }
+    h0=$(hsn)
+    r=$(wpost /tmp/wcfg-add.toml)
+    p1=$(wgw ping=10.99.0.1)
+    st=$(wgst)
+    h1=$(hsn)
+    case "$r:$p1:$st" in
+      *'"applied":true'*:*ping=REPLY*:*'"name":"lab2"'*)
+        if [ "$h1" = "$h0" ]; then
+          pass "wg: peer lab2 added live, the ISP's session kept (ping at once, handshake messages $h0 -> $h1)"
+        else
+          fail "wg: peer lab2 added live, but a new handshake (handshake messages $h0 -> $h1)"
+        fi ;;
+      *) fail "wg: adding peer lab2 live broke the ISP's session ($r; $p1; ${st:-no status})" ;;
+    esac
+    r=$(wpost /tmp/wcfg-orig.toml)
+    p2=$(wgw ping=10.99.0.1)
+    h2=$(hsn)
+    st=$(wgst)
+    case "$r:$p2:$st" in
+      *'"applied":true'*:*ping=REPLY*:*'"name":"lab2"'*) fail "wg: peer lab2 still listed after its removal" ;;
+      *'"applied":true'*:*ping=REPLY*)
+        if [ "$h2" = "$h1" ]; then
+          pass "wg: peer lab2 removed live, the ISP's session kept (handshake messages $h1 -> $h2)"
+        else
+          fail "wg: peer lab2 removed live, but a new handshake (handshake messages $h1 -> $h2)"
+        fi ;;
+      *) fail "wg: removing peer lab2 live broke the ISP's session ($r; $p2)" ;;
+    esac
+  fi
   # CAKE inside the tunnel (docs/wireguard.md §3): a 6 MB upload to the
   # peer's sink (10.99.0.2:5001) fills the shaped WAN queue while pings to
   # the peer go through the same tunnel. The router's own count of the

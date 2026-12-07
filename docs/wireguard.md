@@ -317,7 +317,15 @@ must exist and not be `wan`.
   link is answered with the view of its source's peer (`TunnelDns::view_of`), and such a peer
   owns its IPv4 `allowed_ips` in `name_visibility`. `wireguard` in `[[dns.host]] networks` or
   `[[mdns.proxy]] to` means every tunnel bit (`Config::view_mask`).
-- A change of zones alone keeps the sessions (`config::Wireguard::same_sessions`).
+- Live peer changes (2026-12-07): a peer keeps its slot, keys and session while its public key
+  stays configured (`proto_wg::slots::plan`; slots no longer follow the config order). Its
+  name, `allowed_ips`, zone, `keepalive` (`Timers::set_persistent_keepalive`) and `endpoint`
+  change in place; a new `preshared_key` restarts only its session; a removed peer's session
+  ends; the tunnel's address, zone and MTU touch no session. Only a new `private_key` or
+  `listen_port` restarts every session. A freed slot goes to a new peer only after 10 s, or when
+  no other is free: packets queued for the tunnel carry their slot and are sealed as they leave
+  the WAN queue. Lab: `LAB_WG=1` adds and removes a peer live (`LAB_WG_LIVE=psk` is the
+  control).
 - Web page: a Zone column in the peer table ("as the server" = unset). CLI:
   `config set wireguard.peer.phone.zone = vpn`.
 - Lab: `LAB_WG_ZONE=peer` (tunnel in a closed zone, the peer in `lan`: must pass) and
@@ -484,10 +492,11 @@ As built (step 4, 2026-11-29; `kernel/src/net/wg.rs`):
   port via `net::local::send`. `/api/status` `wg`: per peer endpoint, handshake age, bytes,
   session; counters `bad`, `src`, `replay`, `decrypt`, `unknown`, `hs_dropped`, `no_peer`,
   `no_key`, `no_endpoint`, `tunnel_drops`; refreshed once a second.
-- **Config**: any change to `[wireguard]` restarts every session (§6 hoped for live peer
-  changes). The tunnel's MTU is `wireguard.mtu` or 1420, not WAN MTU − 60: the WAN's MTU is known
-  only once DHCP or PPPoE is up, and 1420 fits both (1440, 1432). The tunnel's subnet counts as
-  inside for the shard hints (found by the lab: replies landed in another shard). The WAN
+- **Config**: any change to `[wireguard]` restarted every session; since 2026-12-07 only a new
+  private key or listen port does (§6, live peer changes). The tunnel's MTU is
+  `wireguard.mtu` or 1420, not WAN MTU − 60: the WAN's MTU is known only once DHCP or PPPoE
+  is up, and 1420 fits both (1440, 1432). The tunnel's subnet counts as inside for the shard
+  hints (found by the lab: replies landed in another shard). The WAN
   needs no input bit: without `[wireguard]` nothing is taken out of the path and the forwarder
   drops UDP to the port silently, as before.
 - Not yet: an IPv6 outer header; routes to a peer's other subnets (site-to-site: `allowed_ips`

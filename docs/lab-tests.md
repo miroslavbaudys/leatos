@@ -245,6 +245,13 @@ number: the connection ends, the check fails). No shaping phase, ECN or queue ch
   every check must pass (with the peer's zone ignored it fails like `closed`). 2026-12-07: passes
   on aarch64 HVF, TCG, over PPPoE and on x86_64 `QEMU_SMP=4 QEMU_NIC=igb`; `peer-closed` fails
   exactly the checks `closed` fails (client ping, TCP, the CAKE check INVALID).
+- Live peer change (docs/wireguard.md §6): with the session up the client posts the config with
+  a second peer `lab2`, then without it; after each the ISP pings 10.99.0.1 through the tunnel
+  at once and the router's handshake message counter must not move. Control
+  `LAB_WG_LIVE=psk`: the posts also give the ISP's peer a pre-shared key, which restarts its
+  session (both checks fail, ping silent, and the later CAKE check is INVALID);
+  `LAB_WG_LIVE=0` skips. 2026-12-07: passes on aarch64 HVF, TCG, `LAB_PPPOE=pap`, x86_64
+  `QEMU_SMP=4 QEMU_NIC=igb` and with `LAB_WG_ZONE=peer`; the control fails as described.
 - Passes also with `LAB_PPPOE=pap`, `LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb` and TCG
   (2026-11-29; again 2026-11-30 with the `router.home.arpa` checks, the replay one too over
   PPPoE; 2026-12-04 with the DNS checks over IPv6 and TCP).

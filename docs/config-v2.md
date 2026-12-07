@@ -535,8 +535,10 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
   peer's.
 - **CLI:** peers by name (`wireguard.peer.phone.keepalive = 25`, `config unset
   wireguard.peer.phone`).
-- The kernel runs it (docs/wireguard.md §10 step 4): a changed section restarts every session,
-  unless only zones changed.
+- The kernel runs it (docs/wireguard.md §10 step 4), applied live: a new `private_key` or
+  `listen_port` restarts every session; a peer whose public key stays keeps its session (its
+  other fields change in place, a new `preshared_key` restarts only its own); adding or
+  removing a peer touches no other (docs/wireguard.md §6).
 - **Zones:** `zone` is the peers' default; a peer's own `zone` applies to its `allowed_ips`
   (firewall and DNS views; docs/wireguard.md §6).
 - DNS: each peer with a /32 in the tunnel subnet is `<peer>.<dns.domain>`; the peers ask the

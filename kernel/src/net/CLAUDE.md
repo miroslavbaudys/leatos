@@ -98,7 +98,8 @@ counters `/api/status` `local.tcp`. `svc` sleeps until the earliest `Tcp::next_d
   tunnel's link, handshakes to `WgShared::hs_rx`), `tx_peer` / `outer_hop` (`Datapath::to_tunnel`
   marks `PacketMeta::wg_peer` and resolves the WAN's next hop), `seal` (in `flush_port`, before
   PPPoE encap). State in `shared::WgShared` (peer slots: keyring, endpoint, event flags).
-- `Wg` in `svc`: config (`config::wireguard`; any change but zones restarts the sessions), mac1 /
+- `Wg` in `svc`: config (`config::wireguard`; peers keep slot and session by public key,
+  `proto_wg::slots`, only a new private key or listen port restarts all), mac1 /
   cookies, handshakes, timers, keepalives (`Datapath::send_tunnel`), `/api/status` `wg`
   (`wg::status`). Peers in a zone of their own: `Networks::peer_zones4/6` →
   `Forwarder::set_addr_zones` on the tunnel's link (zone by source / destination address).

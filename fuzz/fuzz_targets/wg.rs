@@ -4,7 +4,11 @@
 //! checker under load or not; time steps and timers. Checks beyond "no
 //! panic": a message changed in an authenticated part is never accepted;
 //! no transport counter is accepted twice; decrypted data is what was
-//! sent (with zero padding); at most three sessions per keyring.
+//! sent (with zero padding); at most three sessions per keyring. Peer
+//! slots across config changes (`slots::plan`, a model of the kernel's
+//! 8 slots): a kept key keeps its slot, no slot twice, the freed ones are
+//! exactly the keys gone, a slot freed within the hold is taken only
+//! when no other is free.
 #![no_main]
 
 use std::collections::HashSet;
@@ -165,6 +169,59 @@ enum Op {
     Load { b: bool, on: bool },
     Tick(u32),
     Poll { b: bool },
+    /// A new peer list (keys from a small set, so they repeat) for the
+    /// slot model.
+    Reconfigure { keys: Vec<u8> },
+}
+
+const SLOTS: usize = 8;
+const HOLD: u64 = 10_000_000_000;
+
+/// The kernel's slot bookkeeping (`net::wg::Wg::configure`) around
+/// `slots::plan`, with the invariants checked.
+fn reconfigure(slots: &mut [Option<[u8; 32]>; SLOTS], since: &mut [u64; SLOTS], keys: &[u8], now: u64) {
+    let new: Vec<[u8; 32]> = keys.iter().take(12).map(|k| [k % 12; 32]).collect();
+    let p = proto_wg::slots::plan(&slots[..], &since[..], &new, now, HOLD);
+    assert_eq!(p.slot_of.len(), new.len());
+    let used: Vec<usize> = p.slot_of.iter().flatten().copied().collect();
+    let mut uniq = used.clone();
+    uniq.sort_unstable();
+    uniq.dedup();
+    assert_eq!(uniq.len(), used.len(), "a slot twice: {p:?}");
+    for (i, k) in new.iter().enumerate() {
+        if p.kept[i] {
+            assert_eq!(slots[p.slot_of[i].unwrap()].as_ref(), Some(k), "kept elsewhere");
+        } else if let Some(s) = p.slot_of[i] {
+            assert!(slots[s].is_none() || p.freed.contains(&s), "took a busy slot");
+        }
+    }
+    for s in 0..SLOTS {
+        let gone = slots[s].is_some() && !p.slot_of.iter().zip(&p.kept).any(|(&o, &k)| k && o == Some(s));
+        assert_eq!(p.freed.contains(&s), gone, "freed {s}");
+    }
+    // A slot inside its hold only when every free one is.
+    let free_at = |s: usize| if p.freed.contains(&s) { now } else { since[s] };
+    for (i, &o) in p.slot_of.iter().enumerate() {
+        if let (false, Some(s)) = (p.kept[i], o)
+            && free_at(s).saturating_add(HOLD) > now
+        {
+            let others_ready = (0..SLOTS).any(|t| {
+                !used.contains(&t) && (slots[t].is_none() || p.freed.contains(&t)) && free_at(t).saturating_add(HOLD) <= now
+            });
+            assert!(!others_ready, "held slot {s} taken while another was ready: {p:?}");
+        }
+    }
+    // Every key gets a slot while there are enough.
+    assert_eq!(used.len(), new.len().min(SLOTS));
+    for &s in &p.freed {
+        slots[s] = None;
+        since[s] = now;
+    }
+    for (i, &o) in p.slot_of.iter().enumerate() {
+        if let Some(s) = o {
+            slots[s] = Some(new[i]);
+        }
+    }
 }
 
 /// The part of a message whose change must make it fail.
@@ -192,8 +249,10 @@ fuzz_target!(|input: (u64, bool, Vec<Op>)| {
     // In flight towards side 0 and side 1.
     let mut flight: [Vec<Vec<u8>>; 2] = [Vec::new(), Vec::new()];
     let mut now = 0u64;
+    let (mut slots, mut since) = ([None; SLOTS], [0u64; SLOTS]);
     for op in ops.into_iter().take(300) {
         match op {
+            Op::Reconfigure { keys } => reconfigure(&mut slots, &mut since, &keys, now),
             Op::Initiate { b, retry } => {
                 if let Some(m) = sides[b as usize].initiate(retry, now) {
                     flight[!b as usize].push(m);

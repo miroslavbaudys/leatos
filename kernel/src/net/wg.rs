@@ -352,7 +352,26 @@ fn new_index(slot: u8) -> u32 {
 
 struct PeerCtl {
     name: String,
+    /// As configured (a change restarts the session).
+    psk: Option<[u8; 32]>,
+    keepalive: u16,
     peer: proto_wg::Peer,
+}
+
+/// A freed peer slot is not given to a new peer for this long: packets
+/// queued for the tunnel carry their slot and are sealed only as they
+/// leave the WAN queue (`proto_wg::slots`).
+const SLOT_HOLD_NS: u64 = 10_000_000_000;
+
+/// End a slot's session: inactive (the datapath drops what still names
+/// it), keys and endpoint gone, its events cleared.
+fn end_session(p: &crate::net::shared::WgPeerSlot) {
+    p.active.store(false, Relaxed);
+    p.ring.lock().clear();
+    p.endpoint.store(0, Relaxed);
+    for f in [&p.rx_data, &p.rx_any, &p.tx_data, &p.tx_any, &p.confirmed, &p.want_handshake] {
+        f.store(false, Relaxed);
+    }
 }
 
 /// WireGuard's control plane (in `svc`).
@@ -360,7 +379,10 @@ pub struct Wg {
     cfg: Option<crate::config::Wireguard>,
     id: Option<proto_wg::Identity>,
     checker: Option<proto_wg::cookie::Checker>,
+    /// Per slot (as `WgShared::peers`): its peer, if any.
     peers: Vec<Option<PeerCtl>>,
+    /// Per slot: when it was last freed (ns, 0 = never used).
+    free_since: Vec<u64>,
     /// `configure` ran once.
     started: bool,
     /// When [`STATUS`] was last written (ns).
@@ -378,6 +400,7 @@ impl Wg {
             id: None,
             checker: None,
             peers: Vec::new(),
+            free_since: Vec::new(),
             started: false,
             status_at: 0,
             handshakes: 0,
@@ -392,75 +415,140 @@ impl Wg {
         cfg.mtu.unwrap_or(DEFAULT_MTU).clamp(1280, 1440)
     }
 
-    /// Follow the config (boot, a saved config): any change to
-    /// `[wireguard]` but its zones (the datapath's and DNS's business)
-    /// restarts every session.
+    /// Follow the config (boot, a saved config). A new private key or
+    /// listen port restarts every session; otherwise a peer keeps its
+    /// slot and session while its public key stays (`proto_wg::slots`):
+    /// its name, allowed IPs, zone, keepalive and endpoint change in place,
+    /// a new pre-shared key restarts only its session, a removed peer's
+    /// ends, and the tunnel's address, zone or MTU touch no session.
     pub fn configure(&mut self, sh: &Shared) {
         let cfg = crate::config::wireguard();
-        let same = match (&cfg, &self.cfg) {
-            (Some(a), Some(b)) => a.same_sessions(b),
-            (a, b) => a.is_none() && b.is_none(),
-        };
-        if same && self.started {
-            self.cfg = cfg;
+        if self.started && cfg == self.cfg {
             return;
         }
-        self.started = true;
         let wg = &sh.wg;
-        wg.listen_port.store(0, Relaxed);
-        for p in &wg.peers {
-            p.active.store(false, Relaxed);
-            p.ring.lock().clear();
-            p.endpoint.store(0, Relaxed);
+        let now = now_ns();
+        let restart = !self.started
+            || match (&cfg, &self.cfg) {
+                (Some(a), Some(b)) => a.private_key != b.private_key || a.listen_port != b.listen_port,
+                _ => true,
+            };
+        self.started = true;
+        if self.peers.len() != wg.peers.len() {
+            self.peers.resize_with(wg.peers.len(), || None);
+            self.free_since.resize(wg.peers.len(), 0);
         }
-        *wg.allowed.lock() = Default::default();
-        wg.hs_rx.lock().clear();
-        self.peers.clear();
-        self.id = None;
-        self.checker = None;
-        self.cfg = cfg.clone();
-        self.status_at = 0;
+        if restart {
+            wg.listen_port.store(0, Relaxed);
+            for s in 0..wg.peers.len() {
+                if self.peers[s].take().is_some() {
+                    self.free_since[s] = now;
+                }
+                end_session(&wg.peers[s]);
+            }
+            wg.hs_rx.lock().clear();
+            self.id = None;
+            self.checker = None;
+            self.status_at = 0;
+        }
+        let old_cfg = core::mem::replace(&mut self.cfg, cfg.clone());
         let Some(c) = cfg else {
+            *wg.allowed.lock() = Default::default();
             *STATUS.lock() = String::from("null");
             LINES.lock().clear();
             return;
         };
-        let id = proto_wg::Identity::new(c.private_key);
+        let id = match self.id.take() {
+            Some(id) => id,
+            None => proto_wg::Identity::new(c.private_key),
+        };
+        let old: Vec<Option<[u8; 32]>> = self.peers.iter().map(|p| p.as_ref().map(|p| p.peer.public_key())).collect();
+        let keys: Vec<[u8; 32]> = c.peers.iter().map(|p| p.public_key).collect();
+        let plan = proto_wg::slots::plan(&old, &self.free_since, &keys, now, SLOT_HOLD_NS);
+        // Removed peers first: their sessions end, their prefixes go below.
+        for &s in &plan.freed {
+            self.peers[s] = None;
+            self.free_since[s] = now;
+            end_session(&wg.peers[s]);
+        }
         let mut allowed = proto_wg::allowed_ips::AllowedIps::default();
-        for (i, p) in c.peers.iter().enumerate().take(wg.peers.len()) {
-            let slot = &wg.peers[i];
+        let (mut added, mut reset) = (0, 0);
+        for (i, p) in c.peers.iter().enumerate() {
+            let Some(s) = plan.slot_of[i] else { continue };
             for net in &p.allowed {
                 let (a, l) = match net {
                     config::schema::AnyNet::V4(n) => (IpAddr::V4(n.0.addr), n.0.prefix),
                     config::schema::AnyNet::V6(n) => (IpAddr::V6(n.addr), n.prefix),
                 };
-                allowed.insert(a, l, i as u8);
+                allowed.insert(a, l, s as u8);
             }
-            if let Some(core::net::SocketAddr::V4(e)) = p.endpoint {
-                slot.set_endpoint(*e.ip(), e.port());
-            }
-            for f in [&slot.rx_data, &slot.rx_any, &slot.tx_data, &slot.tx_any, &slot.confirmed, &slot.want_handshake] {
-                f.store(false, Relaxed);
-            }
-            slot.active.store(true, Relaxed);
-            self.peers.push(Some(PeerCtl {
-                name: p.name.clone(),
-                peer: proto_wg::Peer::new(&id, p.public_key, p.psk, p.keepalive, crate::entropy::u64()),
-            }));
         }
+        // The new table before any new slot is active: no packet reaches a
+        // slot by an old prefix.
         *wg.allowed.lock() = allowed;
+        for (i, p) in c.peers.iter().enumerate() {
+            let Some(s) = plan.slot_of[i] else { continue };
+            let slot = &wg.peers[s];
+            let was = plan.kept[i].then(|| self.peers[s].as_mut()).flatten();
+            match was {
+                Some(ctl) if ctl.psk == p.psk => {
+                    // Kept: name, keepalive and endpoint in place.
+                    ctl.name.clone_from(&p.name);
+                    if ctl.keepalive != p.keepalive {
+                        ctl.keepalive = p.keepalive;
+                        ctl.peer.timers.set_persistent_keepalive(p.keepalive, now);
+                    }
+                    let before = old_cfg.as_ref().and_then(|o| o.peers.iter().find(|q| q.public_key == p.public_key)).and_then(|q| q.endpoint);
+                    if p.endpoint != before
+                        && let Some(core::net::SocketAddr::V4(e)) = p.endpoint
+                    {
+                        slot.set_endpoint(*e.ip(), e.port());
+                    }
+                }
+                _ => {
+                    // New, or a new pre-shared key: a fresh session.
+                    if plan.kept[i] {
+                        reset += 1;
+                    } else {
+                        added += 1;
+                    }
+                    end_session(slot);
+                    slot.rx_bytes.store(0, Relaxed);
+                    slot.tx_bytes.store(0, Relaxed);
+                    if let Some(core::net::SocketAddr::V4(e)) = p.endpoint {
+                        slot.set_endpoint(*e.ip(), e.port());
+                    }
+                    self.peers[s] = Some(PeerCtl {
+                        name: p.name.clone(),
+                        psk: p.psk,
+                        keepalive: p.keepalive,
+                        peer: proto_wg::Peer::new(&id, p.public_key, p.psk, p.keepalive, crate::entropy::u64()),
+                    });
+                    slot.active.store(true, Relaxed);
+                }
+            }
+        }
         wg.mtu.store(Self::mtu(&c), Relaxed);
-        println!(
-            "  wireguard       : listening on udp {}, {} peer(s), {}/{} on wg0, public key {}",
-            c.listen_port,
-            c.peers.len(),
-            c.addr,
-            c.prefix,
-            config::schema::WgKey(id.public_key())
-        );
-        self.checker = Some(proto_wg::cookie::Checker::new(&id));
+        if restart {
+            println!(
+                "  wireguard       : listening on udp {}, {} peer(s), {}/{} on wg0, public key {}",
+                c.listen_port,
+                c.peers.len(),
+                c.addr,
+                c.prefix,
+                config::schema::WgKey(id.public_key())
+            );
+            self.checker = Some(proto_wg::cookie::Checker::new(&id));
+            wg.listen_port.store(c.listen_port, Relaxed);
+        } else {
+            println!(
+                "  wireguard       : {} peer(s): {added} added, {} removed, {reset} restarted (new pre-shared key), {} kept their sessions",
+                c.peers.len(),
+                plan.freed.len(),
+                plan.kept.iter().filter(|&&k| k).count() - reset
+            );
+        }
         self.id = Some(id);
-        wg.listen_port.store(c.listen_port, Relaxed);
     }
 
     /// Handshake messages, the datapath's events, timers; [`status`] at
@@ -611,6 +699,16 @@ impl Wg {
         }
     }
 
+    /// The peers' slots in config order (slots follow public keys, not
+    /// the order).
+    fn in_config_order(&self) -> Vec<usize> {
+        let Some(cfg) = &self.cfg else { return Vec::new() };
+        cfg.peers
+            .iter()
+            .filter_map(|p| self.peers.iter().position(|c| c.as_ref().is_some_and(|c| c.peer.public_key() == p.public_key)))
+            .collect()
+    }
+
     /// For the CLI's `status`: the tunnel, then one line per peer.
     fn status_text(&self, sh: &Shared) -> Vec<String> {
         let (Some(cfg), Some(id)) = (&self.cfg, &self.id) else { return Vec::new() };
@@ -626,8 +724,8 @@ impl Wg {
             self.handshakes,
             self.cookies
         )];
-        for (i, c) in self.peers.iter().enumerate() {
-            let Some(c) = c else { continue };
+        for i in self.in_config_order() {
+            let Some(c) = &self.peers[i] else { continue };
             let p = &wg.peers[i];
             out.push(alloc::format!(
                 "  peer {:<10}: {}, {}, rx {} / tx {} bytes",
@@ -649,10 +747,9 @@ impl Wg {
         let wg = &sh.wg;
         let now = now_ns();
         let peers: Vec<String> = self
-            .peers
-            .iter()
-            .enumerate()
-            .filter_map(|(i, c)| Some((i, c.as_ref()?)))
+            .in_config_order()
+            .into_iter()
+            .filter_map(|i| Some((i, self.peers[i].as_ref()?)))
             .map(|(i, c)| {
                 let p = &wg.peers[i];
                 alloc::format!(

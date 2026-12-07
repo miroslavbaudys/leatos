@@ -699,23 +699,6 @@ pub struct WgPeer {
     pub view: usize,
 }
 
-impl Wireguard {
-    /// The same sessions: equal but for zones and views, which change
-    /// only the firewall and DNS (no new handshakes for them).
-    pub fn same_sessions(&self, o: &Wireguard) -> bool {
-        let strip = |w: &Wireguard| {
-            let mut w = w.clone();
-            w.zone = 0;
-            for p in &mut w.peers {
-                p.zone = 0;
-                p.view = 0;
-            }
-            w
-        };
-        strip(self) == strip(o)
-    }
-}
-
 /// The WireGuard server, if configured with a private key (a stored
 /// config always has one: it is made at save).
 pub fn wireguard() -> Option<Wireguard> {

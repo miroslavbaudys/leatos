@@ -118,6 +118,13 @@ impl Timers {
         self.zero_keys = Some(now + ZERO_KEYS_AFTER);
     }
 
+    /// A new persistent keepalive interval in seconds (0 = off), from
+    /// `now`: the first one `interval` from now, none when off.
+    pub fn set_persistent_keepalive(&mut self, secs: u16, now: u64) {
+        self.persistent_interval = secs as u64 * SEC;
+        self.persistent = (secs > 0).then(|| now + self.persistent_interval);
+    }
+
     /// Stop everything (peer removed or keys zeroed).
     pub fn stop(&mut self) {
         let interval = self.persistent_interval;

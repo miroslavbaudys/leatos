@@ -657,6 +657,22 @@ fn timers_zero_keys_and_persistent_keepalive() {
     assert_eq!(acts.last(), Some(&(timers::ZERO_KEYS_AFTER, Action::ZeroKeys)));
 }
 
+#[test]
+fn persistent_keepalive_changed_live() {
+    let id = Identity::new(key(1));
+    let mut p = Peer::new(&id, noise::public_key(&key(2)), None, 0, 7);
+    p.on_received(false, 0);
+    assert!(run(&mut p, 0, 60 * SEC).is_empty(), "off: nothing");
+    // Turned on at 60 s: the first one 10 s later, then every 10 s.
+    p.timers.set_persistent_keepalive(10, 60 * SEC);
+    let times: Vec<u64> = run(&mut p, 60 * SEC, 75 * SEC).iter().map(|x| x.0).collect();
+    assert_eq!(times, vec![70 * SEC]);
+    // Off again: no more.
+    p.timers.set_persistent_keepalive(0, 75 * SEC);
+    p.on_received(false, 76 * SEC);
+    assert!(run(&mut p, 76 * SEC, 200 * SEC).is_empty());
+}
+
 // --- allowed IPs ----------------------------------------------------------
 
 #[test]
