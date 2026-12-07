@@ -2788,6 +2788,38 @@ if [ -n "$wgm" ]; then
       fail "wg site: the subnet removed, the ISP saw '$s2' ($r)"
     fi
   fi
+  # An endpoint by name (docs/wireguard-site.md §6): a peer for the ISP's
+  # wg1 (no endpoint of its own: only the router can start the session)
+  # with endpoint wg2.isp.example:51821, live. The router must resolve the
+  # name (its status: endpoint 203.0.113.1:51821) and start a session
+  # (wg1 records a handshake). Control lab_wg_name=control: a name that
+  # does not exist (no address, no handshake: fails).
+  wnm=$($bb sed -n 's/.*lab_wg_name=\([a-z0-9]*\).*/\1/p' /proc/cmdline)
+  wnp=$($bb sed -n 's/.*lab_wg_name_pub=\([^ ]*\).*/\1/p' /proc/cmdline)
+  if [ -n "$wnm" ] && [ "$wnm" != 0 ]; then
+    wpost() { $bb wget -q -T 20 -O - --header "Content-Type: application/toml" --post-data="$($bb cat "$1")" \
+      "http://admin:lab-pass@192.168.1.1/api/config" 2>&1; }
+    if [ "$wnm" = control ]; then nm=nowhere.isp.example; else nm=wg2.isp.example; fi
+    $bb wget -q -T 5 -O /tmp/wname-orig.toml "http://admin:lab-pass@192.168.1.1/api/config" 2>/dev/null
+    { $bb cat /tmp/wname-orig.toml
+      printf '\n[[wireguard.peer]]\nname = "named"\npublic_key = "%s"\nallowed_ips = ["10.88.0.1/32"]\nendpoint = "%s:51821"\n' "$wnp" "$nm"
+    } >/tmp/wname-on.toml
+    r=$(wpost /tmp/wname-on.toml)
+    hs=0; st=''
+    for i in $($bb seq 1 20); do
+      hs=$($bb wget -q -T 5 -O - "http://$ISP/cgi-bin/wg?show2" 2>/dev/null | $bb awk '{ print $2 }' | $bb head -1)
+      [ -n "$hs" ] && [ "$hs" != 0 ] && break
+      $bb sleep 1
+    done
+    st=$(wgst | $bb grep -o '{"name":"named"[^}]*}')
+    case "$r:$hs:$st" in
+      *'"applied":true'*:0:*|*'"applied":true'*::*) fail "wg name: no handshake from the router to $nm:51821 (status $st)" ;;
+      *'"applied":true'*:*:*'"endpoint":"203.0.113.1:51821","endpoint_name":"wg2.isp.example:51821"'*)
+        pass "wg name: $nm resolved to 203.0.113.1, the router started the session (wg1 handshake at $hs)" ;;
+      *) fail "wg name: handshake '$hs', status $st ($r)" ;;
+    esac
+    wpost /tmp/wname-orig.toml >/dev/null
+  fi
   # CAKE inside the tunnel (docs/wireguard.md §3): a 6 MB upload to the
   # peer's sink (10.99.0.2:5001) fills the shaped WAN queue while pings to
   # the peer go through the same tunnel. The router's own count of the

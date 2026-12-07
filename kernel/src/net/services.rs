@@ -211,6 +211,9 @@ pub struct LanServices {
     dns: Resolver,
     /// Names to block: `[dns.block]` and the lists it fetches.
     blocklists: Blocklists,
+    /// Answers to the tunnel's name lookups (`wg::SELF_CLIENT`), for
+    /// [`LanServices::take_wg_answers`].
+    wg_answers: Vec<Vec<u8>>,
     /// Who resolves which addresses' names (`dns.views`): new leases.
     names: NameVisibility,
     /// The `[[dns.host]]` entries in the zone (their hits follow them
@@ -697,6 +700,7 @@ impl LanServices {
             tunnel_tcp,
             dns,
             blocklists,
+            wg_answers: Vec::new(),
             names,
             local_hosts,
             upstream,
@@ -1143,6 +1147,18 @@ impl LanServices {
         self.mdns.generation()
     }
 
+    /// The tunnel's endpoint names (`Wg::lookups`): into the resolver as
+    /// from `wg::SELF_CLIENT` (the router's view, its cache and upstreams);
+    /// the answers wait in [`LanServices::take_wg_answers`].
+    pub fn wg_lookup(&mut self, hosts: &mut [HostIf], sh: &Shared, query: &[u8]) {
+        let actions = self.dns.handle_query_in(now_ms(), crate::net::wg::SELF_CLIENT, View::ROUTER, query);
+        self.send_dns(hosts, sh, actions);
+    }
+
+    pub fn take_wg_answers(&mut self) -> Vec<Vec<u8>> {
+        core::mem::take(&mut self.wg_answers)
+    }
+
     pub fn mdns_status(&self) -> Vec<(&str, proto_mdns::Stats)> {
         self.mdns.status()
     }
@@ -1188,6 +1204,12 @@ impl LanServices {
                 }
                 Action::Reply { to, data, .. } if to == blocklist::SELF_CLIENT => {
                     self.blocklists.dns_answer(&data, &mut hosts[0]);
+                }
+                Action::Reply { to, data, .. } if to == crate::net::wg::SELF_CLIENT => {
+                    // Bounded: a few peers, one lookup each at a time.
+                    if self.wg_answers.len() < 64 {
+                        self.wg_answers.push(data);
+                    }
                 }
                 Action::Reply { to, data, tcp: true } => {
                     // The connection's network (the one its query came in

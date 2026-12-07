@@ -64,11 +64,37 @@ Hint at the peers' Allowed IPs: a subnet there is routed to the peer (site-to-si
   leaves through the WAN and the check fails.
 - Proxmox: two leatos routers with a network each, both directions, the peers' zones.
 
-## 6. Later
+## 6. Endpoint by name
 
-- An endpoint by name (`office.example.net:51820`), resolved again when handshakes fail: two
-  sites on dynamic addresses (homes) need it; a VPS or a fixed address on one side does not
-  (the other roams).
+Two sites on dynamic addresses (homes) cannot write each other's address; a VPS or a fixed
+address on one side does not need this (the other roams).
+
+```toml
+endpoint = "office.example.net:51820"   # a host name (with a dot) and port, or an address
+```
+
+- Config: `WgEndpoint` (`Addr` or `Name`, lower case); validation: a domain name with a dot,
+  port 1–65535. The uplink may use a name too.
+- Kernel (`net::wg`, `NameEndpoint`): the name is looked up (A) through the router's own
+  resolver, as NTP's names are (`LanServices::wg_lookup`, as from `wg::SELF_CLIENT`
+  127.0.0.1:3, view `ROUTER`: its cache, upstreams and port rules); `svc` hands the queries
+  over and the answers back (`take_wg_answers`). Looked up at configure, again after the
+  answer's TTL (60 s – 1 h), after 10 s when it failed, and early (at most every 30 s) while
+  initiations are retried or a handshake is wanted without an endpoint: the other site's
+  address changed. A new address becomes the endpoint (and a handshake starts if there is no
+  session); the same address leaves an endpoint the peer roamed to.
+- Needs `LanServices` (a router with at least one network): a one-NIC VPS gives its peers no
+  endpoint anyway.
+- Status: `endpoint_name` per peer; the web page shows `at <address> (<name>)`, or
+  "resolving".
+- `LAB_WG_NAME` (in `LAB_WG=1`): the ISP's second WireGuard interface wg1 (UDP 51821, no
+  endpoint of its own, so only the router can start its session) and `wg2.isp.example` in
+  its DNS; the client adds a peer with that name as endpoint, live: wg1 must record a
+  handshake and the router report `203.0.113.1:51821` for it. Control `LAB_WG_NAME=control`:
+  a name that does not exist (no handshake).
+
+## 7. Later
+
 - The session up from the start (as the uplink's) for peers with an endpoint and subnets.
 - A domain's DNS forwarded to the other site's router (`office.home.arpa`).
 
@@ -97,4 +123,19 @@ Hint at the peers' Allowed IPs: a subnet there is routed to the peer (site-to-si
      change cut, new packets leave the WAN masqueraded to 198.51.100.3 (captured on the
      "internet": no LAN source); put back: the route is listed as `wireguard`, named `wireguard
      peer site-b`, and the internet side sees nothing to 192.168.60.10 again.
-4. Endpoint by name (separate).
+4. ✅ 2026-12-07 Endpoint by name (§6). Host test `wg_endpoint_by_name`; lab `LAB_WG_NAME`
+   passes on aarch64 HVF, TCG, `LAB_PPPOE=pap`, x86_64 `QEMU_SMP=4 QEMU_NIC=igb`; the control
+   (a name that does not exist) fails: no endpoint, no handshake. Fuzz `config` 5 min (seed
+   `wireguard-site.toml`). Proxmox (VMs 967 / 968, /root/pve-s2s t4–t6.sh, dns.py: a test
+   DNS server on the "internet" with TTL 5): A has B by name, B has no endpoint for A and no
+   keepalive, so only A's lookups can find B.
+   - Boot (name given live): resolved and the session up within 2 s, without traffic.
+   - First try with `.test`: never resolved. Right: the router's resolver keeps special-use
+     names local (RFC 6761); the test then used `s2s-lab.net`.
+   - B moved while the tunnel was busy: back in 16 s, but by roaming (B still had replies to
+     send from its new address); a control with a stale name recovered the same way. So the
+     checks below move B while the tunnel is quiet.
+   - Control, quiet, the name stale: A's LAN got no answer for 90 s, A kept the old endpoint.
+   - Quiet, the name follows (after the control's failed handshakes): answered at once, A at
+     B's new address. From a healthy session (B moved, the name changed, then A's LAN pings):
+     answered after 12 s, A's endpoint B's new address (the session's keys kept).

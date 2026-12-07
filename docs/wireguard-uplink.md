@@ -23,8 +23,9 @@ uplink = true                     # at most one peer
 uplink_networks = ["lan"]         # optional: these networks only; absent = all
 ```
 
-- `uplink = true` needs an IPv4 `endpoint` (no IPv6 outer header yet). `allowed_ips` stays
-  as validated today (no `/0`): the uplink's "everything else" is implied, never written.
+- `uplink = true` needs an IPv4 `endpoint` or a host name (no IPv6 outer header yet).
+  `allowed_ips` stays as validated today (no `/0`): the uplink's "everything else" is implied,
+  never written.
 - `uplink_networks`: names of networks; each once. Absent = every network.
 - A change of the uplink is applied live (no session restart: docs/wireguard.md §6).
 

@@ -188,6 +188,17 @@ if [ -n "$wg" ]; then
     $bb ip addr add 192.0.2.80/32 dev lo
     # A subnet behind this peer (site-to-site, docs/wireguard-site.md).
     $bb ip addr add 10.77.0.1/24 dev lo
+    # A second identity the router reaches by name only (wg2.isp.example,
+    # LAB_WG_NAME): wg1 on UDP 51821 knows the router's key but no
+    # endpoint, so only the router can start its session.
+    if $bb ip link add wg1 type wireguard \
+       && /usr/bin/wg set wg1 private-key /etc/wg/isp2.key listen-port 51821 \
+            peer "$($bb cat /etc/wg/router.pub)" allowed-ips 10.99.0.1/32 \
+       && $bb ip link set wg1 up; then
+      echo "LAB isp: WireGuard wg1 on 51821 (reached by name), public key $(/usr/bin/wg pubkey </etc/wg/isp2.key)"
+    else
+      echo "LAB FAIL: isp: WireGuard wg1 setup"
+    fi
   else
     echo "LAB FAIL: isp: WireGuard setup"
   fi

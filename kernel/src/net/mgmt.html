@@ -517,7 +517,7 @@
     <form class="card cfg" autocomplete="off" id="wgpeerform"><h3>Peers</h3>
       <div class="tw"><table id="wgpeers"></table></div>
       <div class="row"><button type="button" id="addwgpeer" class="plain">Add peer…</button>
-        <span class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel; a subnet there (e.g. the office's 192.168.2.0/24) is routed to the peer without NAT (site-to-site), and the peer's own zone (Zone) limits what it reaches. Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</span></div>
+        <span class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel; a subnet there (e.g. the office's 192.168.2.0/24) is routed to the peer without NAT (site-to-site), and the peer's own zone (Zone) limits what it reaches. Endpoint: only for the router to start the session, an address or a host name with its port (office.example.net:51820, looked up again when it changes). Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</span></div>
     </form>
   </section>
 
@@ -3209,8 +3209,10 @@ function renderWgStatus() {
   const by = Object.fromEntries((w?.peers ?? []).map((p) => [p.name, p]));
   for (const td of document.querySelectorAll("#wgpeers [data-wgstate]")) {
     const p = by[td.dataset.wgstate];
-    td.textContent = (p?.uplink ? "uplink: " : "") + (!p ? "–" : !p.session ? `no session (handshake ${ago(p.handshake_s)})`
-      : `handshake ${ago(p.handshake_s)}, at ${p.endpoint ?? "?"}, ↓ ${bytes(p.rx_bytes)} ↑ ${bytes(p.tx_bytes)}`);
+    // An endpoint by name: the address it resolved to (or "resolving").
+    const via = p?.endpoint_name ? ` (${p.endpoint_name}${p.endpoint ? "" : ", resolving"})` : "";
+    td.textContent = (p?.uplink ? "uplink: " : "") + (!p ? "–" : !p.session ? `no session (handshake ${ago(p.handshake_s)})${via}`
+      : `handshake ${ago(p.handshake_s)}, at ${p.endpoint ?? "?"}${via}, ↓ ${bytes(p.rx_bytes)} ↑ ${bytes(p.tx_bytes)}`);
   }
 }
 // ---- A new peer: keys made here, the config shown once.

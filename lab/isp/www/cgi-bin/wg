@@ -9,6 +9,7 @@
 #   ?dnstcp    big.isp.example TXT over TCP from 10.99.0.1 (the client's
 #              crafted query, ID 0x4321): the answer as hex bytes
 #   ?show      `wg show wg0 dump` (handshake time, bytes)
+#   ?show2     wg1's latest handshake (the peer reached by name, LAB_WG_NAME)
 bb=/usr/bin/busybox
 addr=${REMOTE_ADDR#\[}; addr=${addr%\]}; addr=${addr#::ffff:}
 echo "Content-Type: text/plain"
@@ -48,5 +49,6 @@ case "$QUERY_STRING" in
     echo "dnstcp=$out"
     ;;
   show) /usr/bin/wg show wg0 dump; $bb ip route; $bb ip addr show wg0 ;;
-  *) echo "usage: up | ping=ADDR | fetch=HOST:PORT/PATH | dns=NAME | dns6=NAME | dnstcp | show" ;;
+  show2) /usr/bin/wg show wg1 latest-handshakes ;;
+  *) echo "usage: up | ping=ADDR | fetch=HOST:PORT/PATH | dns=NAME | dns6=NAME | dnstcp | show | show2" ;;
 esac

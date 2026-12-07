@@ -691,7 +691,7 @@ pub struct WgPeer {
     pub public_key: [u8; 32],
     pub psk: Option<[u8; 32]>,
     pub allowed: Vec<schema::AnyNet>,
-    pub endpoint: Option<core::net::SocketAddr>,
+    pub endpoint: Option<schema::WgEndpoint>,
     pub keepalive: u16,
     /// Zone index: its own (`[[wireguard.peer]] zone`) or the tunnel's.
     pub zone: u8,
@@ -726,7 +726,7 @@ pub fn wireguard() -> Option<Wireguard> {
                 public_key: p.public_key.0,
                 psk: key(p.preshared_key.as_deref()),
                 allowed: p.allowed_ips.clone(),
-                endpoint: p.endpoint,
+                endpoint: p.endpoint.clone(),
                 keepalive: p.keepalive_secs(),
                 zone: zone_index(&names, p.zone_in(w)),
                 view: c.wg_peer_view(p),

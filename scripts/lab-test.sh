@@ -428,6 +428,13 @@
 #                        LAN address, and from the WAN address once it is
 #                        gone (default on; =control posts without the
 #                        subnet: fails; =0 skips).
+#   LAB_WG_NAME=on       an endpoint by name (docs/wireguard-site.md §6),
+#                        live: a peer for the ISP's second interface (wg1,
+#                        no endpoint of its own) with endpoint
+#                        wg2.isp.example:51821; the router must resolve it
+#                        and start the session (wg1 records a handshake;
+#                        default on; =control names a host that does not
+#                        exist: fails; =0 skips).
 #                        Replay: when the client says, three of the ISP's
 #                        data messages from the WAN capture are sent again
 #                        (scripts/lab/wg-replay.py); the router must count
@@ -789,6 +796,7 @@ WG_SECTION="${LAB_WG_SECTION:-1}"
 WG_LIVE="${LAB_WG_LIVE:-add}"
 WG_UPLINK="${LAB_WG_UPLINK:-on}"
 WG_SITE="${LAB_WG_SITE:-on}"
+WG_NAME="${LAB_WG_NAME:-on}"
 WG_REPLAY_OFF="${LAB_WG_REPLAY_OFF:-}"
 [[ "$WG_REPLAY_OFF" == 1 ]] && KERNEL_FEATURES="$KERNEL_FEATURES --features wg-replay-off"
 [[ -n "$WG" ]] && export ISP_WG=1
@@ -860,8 +868,11 @@ if [[ -n "$WG" ]]; then
   # The peer added live, and the control's pre-shared key (any 32 bytes).
   WG_LIVE_PUB=$(wgkey | sed -n 's/^# public key: //p')
   WG_LIVE_PSK=$(wgkey | sed -n 's/^private_key = "\(.*\)"/\1/p')
+  # The ISP's second identity, reached by name (LAB_WG_NAME).
+  k=$(wgkey); WG_ISP2_PRIV=$(echo "$k" | sed -n 's/^private_key = "\(.*\)"/\1/p'); WG_ISP2_PUB=$(echo "$k" | sed -n 's/^# public key: //p')
   mkdir -p "$WORK/wg/etc/wg"
   echo "$WG_ISP_PRIV" >"$WORK/wg/etc/wg/isp.key"
+  echo "$WG_ISP2_PRIV" >"$WORK/wg/etc/wg/isp2.key"
   echo "$WG_ROUTER_PUB" >"$WORK/wg/etc/wg/router.pub"
   ( cd "$WORK/wg" && find etc | cpio -o -H newc 2>/dev/null | gzip -9 ) >"$WORK/isp-wg.cpio.gz"
   cat "$ISP_INITRD" "$WORK/isp-wg.cpio.gz" >"$WORK/isp-initrd-wg.img"
@@ -1181,7 +1192,7 @@ echo "== start client"
 VM_DISK="${GUEST:+$ALPINE_DIR/modloop-virt}" \
   VM_NIC2="${PORTS:+52:54:00:00:00:11 $((LAN1_PORT + 1)) $LAN1_PORT}" \
   VM_NIC3="${PORTS:+52:54:00:00:00:12 $((LAN2_PORT + 1)) $LAN2_PORT}" \
-  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${FLOOD:+ lab_flood=1 lab_flood_kbit=$SHAPE_KBIT lab_flood_load=${LAB_FLOOD_LOAD:-130} lab_flood_secs=${LAB_FLOOD_SECS:-15}}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${LAB_UPLOAD_WG:+ lab_upload_wg=$LAB_UPLOAD_WG}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1}${CT_TIMEOUT:+ lab_ct_timeout=$CT_TIMEOUT} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${WG:+ lab_wg=1 lab_wg_live=$WG_LIVE lab_wg_live_pub=$WG_LIVE_PUB lab_wg_live_psk=$WG_LIVE_PSK lab_wg_uplink=$WG_UPLINK lab_wg_site=$WG_SITE}$([[ -n "$WG" && -n "$PCAP_DIR" ]] && echo ' lab_wg_replay=1')${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${BLOCK:+ lab_block=$BLOCK}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
+  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${FLOOD:+ lab_flood=1 lab_flood_kbit=$SHAPE_KBIT lab_flood_load=${LAB_FLOOD_LOAD:-130} lab_flood_secs=${LAB_FLOOD_SECS:-15}}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${LAB_UPLOAD_WG:+ lab_upload_wg=$LAB_UPLOAD_WG}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1}${CT_TIMEOUT:+ lab_ct_timeout=$CT_TIMEOUT} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${WG:+ lab_wg=1 lab_wg_live=$WG_LIVE lab_wg_live_pub=$WG_LIVE_PUB lab_wg_live_psk=$WG_LIVE_PSK lab_wg_uplink=$WG_UPLINK lab_wg_site=$WG_SITE lab_wg_name=$WG_NAME lab_wg_name_pub=$WG_ISP2_PUB}$([[ -n "$WG" && -n "$PCAP_DIR" ]] && echo ' lab_wg_replay=1')${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${BLOCK:+ lab_block=$BLOCK}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
 # The other-protocol check: the client says when (its counter read first).
 ( wait_for "$WORK/client.log" "LAB other-proto: inject" "$TIMEOUT" \
   && python3 -I scripts/lab/inject.py "$INJECT_PORT" "$OTHER_PROTO" 4 ) &

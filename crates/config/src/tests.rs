@@ -2585,6 +2585,35 @@ fn wg_dns_views() {
 }
 
 #[test]
+fn wg_endpoint_by_name() {
+    use crate::WgEndpoint;
+    let with = |ep: &str| WG_DOC.replace("endpoint = \"198.51.100.7:51820\"", &alloc::format!("endpoint = \"{ep}\""));
+    // A name and port: kept (lower case), written back the same, valid.
+    let c = parse(&with("Office.Example.NET:51821")).unwrap();
+    let ep = c.wireguard.as_ref().unwrap().peers[1].endpoint.clone();
+    assert_eq!(ep, Some(WgEndpoint::Name("office.example.net".into(), 51821)));
+    assert_eq!(ep.as_ref().map(WgEndpoint::port), Some(51821));
+    assert!(ep.as_ref().unwrap().addr().is_none());
+    assert!(c.to_toml().contains("endpoint = \"office.example.net:51821\""), "{}", c.to_toml());
+    assert_eq!(parse(&c.to_toml()).unwrap(), c, "round trip");
+    // Addresses stay addresses (IPv6 in brackets).
+    assert!(matches!("[2001:db8::7]:51820".parse::<WgEndpoint>(), Ok(WgEndpoint::Addr(_))));
+    assert!(matches!("198.51.100.7:51820".parse::<WgEndpoint>(), Ok(WgEndpoint::Addr(_))));
+    // Not an endpoint at all: no port, IPv6 without brackets, an address
+    // with a bad port.
+    for bad in ["office.example.net", "2001:db8::7:51820", "198.51.100.7:99999", ":51820"] {
+        assert!(bad.parse::<WgEndpoint>().is_err(), "{bad}");
+    }
+    // Refused by validation: port 0, no dot, a bad label.
+    for bad in ["office.example.net:0", "office:51820", "-office.example.net:51820", "office..example.net:51820"] {
+        assert_eq!(paths(parse(&with(bad)).unwrap_err()), ["wireguard.peer.office.endpoint"], "{bad}");
+    }
+    // The uplink may use a name.
+    let up = with("vps.example.net:51820").replace("endpoint = \"vps.example.net:51820\"\n", "endpoint = \"vps.example.net:51820\"\nuplink = true\n");
+    assert!(parse(&up).is_ok(), "{:?}", parse(&up).err());
+}
+
+#[test]
 fn wg_site_subnets_apart_from_the_routes() {
     // The office's 172.16.5.0/24 is routed into the tunnel: a `[[route]]`
     // to it, or around or inside it, is refused; one elsewhere is fine.

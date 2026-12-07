@@ -1019,14 +1019,26 @@ fn wireguard(c: &Config, x: &mut Issues) {
         for net in &peer.allowed_ips {
             claimed.push((p.as_str(), *net));
         }
-        if let Some(e) = peer.endpoint
-            && (e.port() == 0 || e.ip().is_unspecified() || e.ip().is_multicast() || e.ip().is_loopback())
-        {
-            x.add(format!("{p}.endpoint"), "must be a unicast address with a port (198.51.100.7:51820)");
+        match &peer.endpoint {
+            Some(crate::WgEndpoint::Addr(e))
+                if e.port() == 0 || e.ip().is_unspecified() || e.ip().is_multicast() || e.ip().is_loopback() =>
+            {
+                x.add(format!("{p}.endpoint"), "must be a unicast address with a port (198.51.100.7:51820)");
+            }
+            Some(crate::WgEndpoint::Name(n, port)) if *port == 0 || !is_domain(n) || !n.contains('.') => {
+                x.add(
+                    format!("{p}.endpoint"),
+                    "must be a host name with a port (office.example.net:51820) or an address",
+                );
+            }
+            _ => {}
         }
         if peer.uplink {
-            if !matches!(peer.endpoint, Some(core::net::SocketAddr::V4(_))) {
-                x.add(format!("{p}.endpoint"), "the uplink needs an IPv4 endpoint: the router starts its session");
+            if !matches!(peer.endpoint, Some(crate::WgEndpoint::Addr(core::net::SocketAddr::V4(_)) | crate::WgEndpoint::Name(..))) {
+                x.add(
+                    format!("{p}.endpoint"),
+                    "the uplink needs an IPv4 endpoint or a host name: the router starts its session",
+                );
             }
             if let Some(j) = w.peers[..i].iter().position(|o| o.uplink) {
                 x.add(format!("{p}.uplink"), format!("only one uplink: {} is one", paths[j]));

@@ -236,6 +236,69 @@ impl FromStr for WgKey {
 
 string_serde!(WgKey);
 
+/// Where a WireGuard peer is reached: an address and port
+/// (`198.51.100.7:51820`, `[2001:db8::7]:51820`) or a host name and port
+/// (`office.example.net:51820`, resolved by the router: two sites on
+/// dynamic addresses, docs/wireguard-site.md). The name's syntax and the
+/// port are checked by validation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WgEndpoint {
+    Addr(core::net::SocketAddr),
+    Name(String, u16),
+}
+
+impl WgEndpoint {
+    /// The address, if it is one.
+    pub fn addr(&self) -> Option<core::net::SocketAddr> {
+        match self {
+            WgEndpoint::Addr(a) => Some(*a),
+            WgEndpoint::Name(..) => None,
+        }
+    }
+
+    pub fn port(&self) -> u16 {
+        match self {
+            WgEndpoint::Addr(a) => a.port(),
+            WgEndpoint::Name(_, p) => *p,
+        }
+    }
+}
+
+impl From<core::net::SocketAddr> for WgEndpoint {
+    fn from(a: core::net::SocketAddr) -> Self {
+        WgEndpoint::Addr(a)
+    }
+}
+
+impl fmt::Display for WgEndpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WgEndpoint::Addr(a) => write!(f, "{a}"),
+            WgEndpoint::Name(n, p) => write!(f, "{n}:{p}"),
+        }
+    }
+}
+
+impl FromStr for WgEndpoint {
+    type Err = &'static str;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        const BAD: &str = "expected address:port or name:port (198.51.100.7:51820, office.example.net:51820)";
+        if let Ok(a) = s.parse::<core::net::SocketAddr>() {
+            return Ok(WgEndpoint::Addr(a));
+        }
+        let (name, port) = s.rsplit_once(':').ok_or(BAD)?;
+        let port: u16 = port.parse().map_err(|_| BAD)?;
+        // An IPv6 address without brackets, or an address with a bad port,
+        // is not a name.
+        if name.is_empty() || name.contains([':', '[', ']']) || name.parse::<core::net::IpAddr>().is_ok() {
+            return Err(BAD);
+        }
+        Ok(WgEndpoint::Name(name.to_ascii_lowercase(), port))
+    }
+}
+
+string_serde!(WgEndpoint);
+
 /// An address or subnet in a firewall rule: `10.10.0.20` (= /32) or
 /// `10.10.0.0/24`. Host bits must be zero (checked by validation).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

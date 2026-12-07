@@ -515,11 +515,12 @@ name = "phone"
 public_key = "…"               # base64, as `wg pubkey` writes it
 preshared_key = "…"            # secret, optional (`wg genpsk`)
 allowed_ips = ["10.99.0.2", "fd00:99::2"]
-# endpoint = "198.51.100.7:51820"  # only for the router to start (site-to-site)
+# endpoint = "198.51.100.7:51820"  # only for the router to start (site-to-site); also
+#                              # a name: "office.example.net:51820" (resolved, M24)
 # keepalive = 25               # persistent keepalive, seconds
 # zone = "vpn"                 # this peer's zone; default wireguard.zone
 # uplink = true                # the networks' internet through this peer (M23, needs an
-#                              # IPv4 endpoint; at most one; keepalive default 25)
+#                              # IPv4 or name endpoint; at most one; keepalive 25)
 # uplink_networks = ["lan"]    # with uplink: these networks only; default all
 ```
 - **Subnets behind a peer** (M24, docs/wireguard-site.md): an `allowed_ips` prefix outside
@@ -528,7 +529,7 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
   the `[[route]]` destinations.
 - **Uplink** (M23, docs/wireguard-uplink.md): `uplink = true`
   sends the networks' IPv4 internet through that peer, masqueraded to the router's tunnel
-  address; `uplink_networks` limits it to some networks. Checked: an IPv4 `endpoint`, one
+  address; `uplink_networks` limits it to some networks. Checked: an IPv4 or name `endpoint`, one
   uplink, `uplink_networks` only with `uplink`, each an existing network, once.
 - **Secrets** like the PPPoE password: `private_key` and `preshared_key` are never shown by
   the API or the CLI (`config diff` prints `(secret)`), and a save that leaves them out keeps the

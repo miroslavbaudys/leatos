@@ -268,6 +268,13 @@ number: the connection ends, the check fails). No shaping phase, ECN or queue ch
   `LAB_WG_SITE=control` (posted without the subnet: out of the WAN, masqueraded): the first
   check fails. 2026-12-07: passes on aarch64 HVF, TCG, `LAB_PPPOE=pap`, x86_64 `QEMU_SMP=4
   QEMU_NIC=igb`; the control fails the first check only.
+- Endpoint by name (docs/wireguard-site.md §6, `LAB_WG_NAME=on`, the default with
+  `LAB_WG=1`): the ISP's second WireGuard interface wg1 (UDP 51821, no endpoint of its own)
+  and `wg2.isp.example` in its DNS; the client adds a peer for wg1 with that name as endpoint,
+  live; wg1 must record a handshake (only the router can start it) and the router's status
+  must show `203.0.113.1:51821` for `wg2.isp.example:51821`. Control `LAB_WG_NAME=control`
+  (`nowhere.isp.example`): fails, no endpoint and no handshake. 2026-12-07: passes on aarch64
+  HVF, TCG, `LAB_PPPOE=pap`, x86_64 `QEMU_SMP=4 QEMU_NIC=igb`; the control fails as described.
 - Passes also with `LAB_PPPOE=pap`, `LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb` and TCG
   (2026-11-29; again 2026-11-30 with the `router.home.arpa` checks, the replay one too over
   PPPoE; 2026-12-04 with the DNS checks over IPv6 and TCP).

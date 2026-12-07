@@ -358,6 +358,54 @@ struct PeerCtl {
     psk: Option<[u8; 32]>,
     keepalive: u16,
     peer: proto_wg::Peer,
+    /// The endpoint as a host name, resolved by the router.
+    by_name: Option<NameEndpoint>,
+}
+
+/// A peer's endpoint given as a host name (docs/wireguard-site.md §6):
+/// looked up through the router's own resolver (`LanServices`, as from
+/// [`SELF_CLIENT`]) at configure, again after the answer's TTL (kept to
+/// [`NAME_TTL_MIN_MS`]–[`NAME_TTL_MAX_MS`]), after [`NAME_RETRY_MS`] when
+/// it failed, and early (at most every [`NAME_RETRY_FAILING_MS`]) while
+/// handshakes go unanswered: the other site's address changed. A new
+/// address replaces the endpoint; the same one leaves an endpoint the
+/// peer roamed to.
+struct NameEndpoint {
+    name: String,
+    port: u16,
+    addr: Option<Ipv4Addr>,
+    /// The id of the lookup in flight.
+    lookup: Option<u16>,
+    /// When to look it up next / when it was last asked (ms).
+    next_ms: u64,
+    asked_ms: u64,
+    /// "Cannot resolve" logged once per failure run.
+    warned: bool,
+}
+
+impl NameEndpoint {
+    fn new(name: &str, port: u16) -> Self {
+        NameEndpoint { name: name.into(), port, addr: None, lookup: None, next_ms: 0, asked_ms: 0, warned: false }
+    }
+}
+
+/// The "client" address the tunnel's name lookups carry inside the
+/// resolver (`ntp::SELF_CLIENT` is :1, `blocklist::SELF_CLIENT` :2).
+pub const SELF_CLIENT: core::net::SocketAddr =
+    core::net::SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 3);
+const NAME_RETRY_MS: u64 = 10_000;
+const NAME_RETRY_FAILING_MS: u64 = 30_000;
+const NAME_TTL_MIN_MS: u64 = 60_000;
+const NAME_TTL_MAX_MS: u64 = 3_600_000;
+
+/// The configured endpoint: an IPv4 address to set now, or a name to
+/// resolve (IPv6 endpoints: no IPv6 outer header yet).
+fn endpoint_of(p: &crate::config::WgPeer) -> (Option<(Ipv4Addr, u16)>, Option<NameEndpoint>) {
+    match &p.endpoint {
+        Some(crate::config::schema::WgEndpoint::Addr(core::net::SocketAddr::V4(e))) => (Some((*e.ip(), e.port())), None),
+        Some(crate::config::schema::WgEndpoint::Name(n, port)) => (None, Some(NameEndpoint::new(n, *port))),
+        _ => (None, None),
+    }
 }
 
 /// A freed peer slot is not given to a new peer for this long: packets
@@ -397,6 +445,8 @@ pub struct Wg {
     pub handshakes: u64,
     pub cookies: u64,
     warned_clock: bool,
+    /// The next id for a name lookup.
+    next_lookup_id: u16,
 }
 
 impl Wg {
@@ -412,6 +462,7 @@ impl Wg {
             handshakes: 0,
             cookies: 0,
             warned_clock: false,
+            next_lookup_id: (crate::entropy::u64() as u16) | 1,
         }
     }
 
@@ -515,11 +566,13 @@ impl Wg {
                         ctl.keepalive = p.keepalive;
                         ctl.peer.timers.set_persistent_keepalive(p.keepalive, now);
                     }
-                    let before = old_cfg.as_ref().and_then(|o| o.peers.iter().find(|q| q.public_key == p.public_key)).and_then(|q| q.endpoint);
-                    if p.endpoint != before
-                        && let Some(core::net::SocketAddr::V4(e)) = p.endpoint
-                    {
-                        slot.set_endpoint(*e.ip(), e.port());
+                    let before = old_cfg.as_ref().and_then(|o| o.peers.iter().find(|q| q.public_key == p.public_key)).and_then(|q| q.endpoint.clone());
+                    if p.endpoint != before {
+                        let (addr, name) = endpoint_of(p);
+                        if let Some((a, port)) = addr {
+                            slot.set_endpoint(a, port);
+                        }
+                        ctl.by_name = name;
                     }
                 }
                 _ => {
@@ -532,14 +585,16 @@ impl Wg {
                     end_session(slot);
                     slot.rx_bytes.store(0, Relaxed);
                     slot.tx_bytes.store(0, Relaxed);
-                    if let Some(core::net::SocketAddr::V4(e)) = p.endpoint {
-                        slot.set_endpoint(*e.ip(), e.port());
+                    let (addr, by_name) = endpoint_of(p);
+                    if let Some((a, port)) = addr {
+                        slot.set_endpoint(a, port);
                     }
                     self.peers[s] = Some(PeerCtl {
                         name: p.name.clone(),
                         psk: p.psk,
                         keepalive: p.keepalive,
                         peer: proto_wg::Peer::new(&id, p.public_key, p.psk, p.keepalive, crate::entropy::u64()),
+                        by_name,
                     });
                     slot.active.store(true, Relaxed);
                 }
@@ -699,6 +754,14 @@ impl Wg {
             if down {
                 initiate = initiate.or(Some(false));
             }
+            // Handshakes unanswered, or none possible yet: a name endpoint
+            // is looked up again soon (the other site's address changed).
+            if let (Some(retry), Some(n)) = (initiate, self.peers[slot].as_mut().and_then(|c| c.by_name.as_mut())) {
+                let ms = now / 1_000_000;
+                if (retry || p.endpoint().is_none()) && n.lookup.is_none() && ms.saturating_sub(n.asked_ms) >= NAME_RETRY_FAILING_MS {
+                    n.next_ms = n.next_ms.min(ms);
+                }
+            }
             if let (Some(retry), Some(ep)) = (initiate, p.endpoint()) {
                 self.initiate(sh, slot, retry, ep, now);
             }
@@ -767,7 +830,8 @@ impl Wg {
             out.push(alloc::format!(
                 "  peer {:<10}: {}, {}, rx {} / tx {} bytes",
                 c.name,
-                p.endpoint().map_or(String::from("no endpoint"), |(a, port)| alloc::format!("at {a}:{port}")),
+                p.endpoint().map_or(String::from("no endpoint"), |(a, port)| alloc::format!("at {a}:{port}"))
+                    + &c.by_name.as_ref().map_or(String::new(), |n| alloc::format!(" ({}:{})", n.name, n.port)),
                 c.peer
                     .last_handshake()
                     .map_or(String::from("no handshake"), |t| alloc::format!("handshake {} s ago", now.saturating_sub(t) / 1_000_000_000)),
@@ -776,6 +840,73 @@ impl Wg {
             ));
         }
         out
+    }
+
+    /// DNS queries for endpoints given as names, due now (`svc` hands them
+    /// to the resolver as from [`SELF_CLIENT`]).
+    pub fn lookups(&mut self, now_ms: u64) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        for c in self.peers.iter_mut().flatten() {
+            let Some(n) = c.by_name.as_mut() else { continue };
+            // A lookup still out at its deadline is replaced (its answer
+            // would be ignored: unknown id).
+            if now_ms < n.next_ms {
+                continue;
+            }
+            let id = self.next_lookup_id;
+            self.next_lookup_id = self.next_lookup_id.wrapping_add(1).max(1);
+            n.lookup = Some(id);
+            n.asked_ms = now_ms;
+            n.next_ms = now_ms + NAME_RETRY_MS;
+            out.push(proto_dns::wire::build_query(id, &n.name, proto_dns::wire::TYPE_A));
+        }
+        out
+    }
+
+    /// When the next name lookup is due (ms), for the caller's wakeup.
+    pub fn next_lookup_ms(&self) -> Option<u64> {
+        self.peers.iter().flatten().filter_map(|c| c.by_name.as_ref()).map(|n| n.next_ms).min()
+    }
+
+    /// The resolver's answer to one of [`Wg::lookups`]: a new address
+    /// becomes the peer's endpoint (and starts a handshake if it has no
+    /// session).
+    pub fn dns_answer(&mut self, sh: &Shared, data: &[u8], now_ms: u64) {
+        use proto_dns::wire as dns;
+        let Ok(h) = dns::Header::parse(data) else { return };
+        let Some((slot, c)) = self
+            .peers
+            .iter_mut()
+            .enumerate()
+            .find_map(|(i, c)| Some((i, c.as_mut().filter(|c| c.by_name.as_ref().is_some_and(|n| n.lookup == Some(h.id)))?)))
+        else {
+            return;
+        };
+        let Some(n) = c.by_name.as_mut() else { return };
+        n.lookup = None;
+        let recs = dns::records(data).unwrap_or_default();
+        let addr = dns::answer_ipv4s(data, &recs).first().copied();
+        let Some(a) = addr.filter(|_| h.rcode() == dns::RCODE_NOERROR) else {
+            if !n.warned {
+                println!("  wireguard       : peer {}: cannot resolve {} (rcode {}), trying again", c.name, n.name, h.rcode());
+                n.warned = true;
+            }
+            return;
+        };
+        n.warned = false;
+        let ttl = recs.iter().filter(|r| r.section == 0 && r.rtype == dns::TYPE_A).map(|r| r.ttl).min().unwrap_or(0);
+        n.next_ms = now_ms + (u64::from(ttl) * 1000).clamp(NAME_TTL_MIN_MS, NAME_TTL_MAX_MS);
+        if n.addr == Some(a) {
+            return;
+        }
+        n.addr = Some(a);
+        let p = &sh.wg.peers[slot];
+        p.set_endpoint(a, n.port);
+        println!("  wireguard       : peer {}: {} is {a}", c.name, n.name);
+        if p.ring.lock().current().is_none() {
+            p.flag(&p.want_handshake, sh.wg.kick);
+        }
+        self.status_at = 0;
     }
 
     /// For `/api/status`: per peer (name, endpoint, last handshake age in
@@ -790,9 +921,10 @@ impl Wg {
             .map(|(i, c)| {
                 let p = &wg.peers[i];
                 alloc::format!(
-                    "{{\"name\":{},\"endpoint\":{},\"handshake_s\":{},\"rx_bytes\":{},\"tx_bytes\":{},\"session\":{},\"uplink\":{}}}",
+                    "{{\"name\":{},\"endpoint\":{},\"endpoint_name\":{},\"handshake_s\":{},\"rx_bytes\":{},\"tx_bytes\":{},\"session\":{},\"uplink\":{}}}",
                     proto_http::json_str(&c.name),
                     p.endpoint().map_or(String::from("null"), |(a, port)| alloc::format!("\"{a}:{port}\"")),
+                    c.by_name.as_ref().map_or(String::from("null"), |n| proto_http::json_str(&alloc::format!("{}:{}", n.name, n.port))),
                     c.peer.last_handshake().map_or(String::from("null"), |t| alloc::format!("{}", now.saturating_sub(t) / 1_000_000_000)),
                     p.rx_bytes.load(Relaxed),
                     p.tx_bytes.load(Relaxed),

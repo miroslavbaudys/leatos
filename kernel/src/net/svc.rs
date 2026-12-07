@@ -916,7 +916,14 @@ pub async fn run(
             reapply_networks(sh, &mut hosts, services.as_mut(), &mut mgmt, &mut slots, None);
         }
         if let Some(svc) = services.as_mut() {
+            // The tunnel's endpoint names (docs/wireguard-site.md §6).
+            for q in wg.lookups(now_ms()) {
+                svc.wg_lookup(&mut hosts, sh, &q);
+            }
             svc.step(&mut hosts, sh);
+            for a in svc.take_wg_answers() {
+                wg.dns_answer(sh, &a, now_ms());
+            }
             // A data partition made or formatted: the set goes there now.
             if crate::datapart::take_changed() {
                 svc.blocklist_save_soon();
@@ -1150,6 +1157,9 @@ pub async fn run(
         if let Some(at) = wg_next {
             let now = crate::net::datapath::now_ns();
             delay = delay.min(Duration::from_nanos(at.saturating_sub(now)));
+        }
+        if let Some(at) = wg.next_lookup_ms().filter(|_| services.is_some()) {
+            delay = delay.min(Duration::from_millis(at.saturating_sub(now_ms())));
         }
         // Handshakes waiting (they arrived while we worked).
         if !sh.wg.hs_rx.lock().is_empty() {

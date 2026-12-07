@@ -33,7 +33,7 @@ mod validate;
 
 pub use edit::{diff_lines, flat_lines, is_secret_path};
 pub use names::{HostName, LocalHost, NameVisibility, WG_EXTRA_VIEWS, WG_VIEW, WG_VIEW_NAME};
-pub use types::{AnyNet, Cidr, Cidr6, Mac, Net, PortRange, RedirectTo, Target, WgKey};
+pub use types::{AnyNet, Cidr, Cidr6, Mac, Net, PortRange, RedirectTo, Target, WgEndpoint, WgKey};
 pub use validate::Issue;
 pub use validate::{MAX_NETWORKS, MAX_VLAN_ID};
 
@@ -1352,11 +1352,12 @@ pub struct WgPeer {
     /// tunnel subnet (`10.99.0.2`), and for another site its networks.
     #[serde(default)]
     pub allowed_ips: Vec<AnyNet>,
-    /// Where to reach it first (an IP address and port); only needed for the
-    /// router to start a handshake (site-to-site). Otherwise learned from
-    /// its packets.
+    /// Where to reach it first (an IP address or a host name, and a port);
+    /// only needed for the router to start a handshake (site-to-site, the
+    /// uplink). Otherwise learned from its packets; a name is resolved by
+    /// the router (docs/wireguard-site.md §6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub endpoint: Option<core::net::SocketAddr>,
+    pub endpoint: Option<WgEndpoint>,
     /// Persistent keepalive in seconds (0 = off): keeps a NAT in front of
     /// the peer open.
     #[serde(default, skip_serializing_if = "is_zero_u16")]

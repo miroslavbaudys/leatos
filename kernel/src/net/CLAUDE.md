@@ -108,7 +108,9 @@ counters `/api/status` `local.tcp`. `svc` sleeps until the earliest `Tcp::next_d
   `Forwarder::set_addr_zones` on the tunnel's link (zone by source / destination address).
   Site-to-site (docs/wireguard-site.md): peers' `allowed_ips` outside the tunnel's prefixes,
   `Networks::tunnel_routes4/6` → `Forwarder::set_tunnel_routes`, inside for the shard hints
-  (`Topo::routed`); route rows `wireguard`, named after the peer.
+  (`Topo::routed`); route rows `wireguard`, named after the peer. Endpoints by name
+  (`NameEndpoint`, docs/wireguard-site.md §6): `Wg::lookups` → `LanServices::wg_lookup`
+  (resolver, as from `wg::SELF_CLIENT`) → `take_wg_answers` → `Wg::dns_answer` (in `svc`).
 
 ## Services task: `svc.rs`
 
