@@ -2515,6 +2515,14 @@ fn wg_cli_paths_and_secrets() {
     let c5 = c.without("wireguard.peer.phone.preshared_key").unwrap();
     assert!(c5.wireguard.as_ref().unwrap().peers[0].preshared_key.is_none());
     assert_eq!(c.without("wireguard.mtu").unwrap(), c);
+    // The uplink by name (the office peer has an endpoint), and off again.
+    let up = c.with_assignment("wireguard.peer.office.uplink = true").unwrap();
+    let up = up.with_assignment("wireguard.peer.office.uplink_networks = [\"lan\"]").unwrap();
+    assert!(up.validate().is_ok(), "{:?}", up.validate());
+    assert!(up.wireguard.as_ref().unwrap().peers[1].uplinks("lan"));
+    let off = up.without("wireguard.peer.office.uplink").unwrap().without("wireguard.peer.office.uplink_networks").unwrap();
+    assert_eq!(off, c);
+    assert!(c.with_assignment("wireguard.peer.phone.uplink = true").unwrap().validate().is_err(), "no endpoint");
     let c6 = c.without("wireguard.listen_port").unwrap();
     assert_eq!(c6.wireguard.as_ref().unwrap().listen_port, 51820);
     assert!(c.without("wireguard").unwrap().wireguard.is_none());

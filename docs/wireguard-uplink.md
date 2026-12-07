@@ -81,7 +81,14 @@ uplink_networks = ["lan"]         # optional: these networks only; absent = all
    must come from 10.99.0.1, and from the WAN address again once the original config is
    back. The ISP's Linux WireGuard needs nothing new: it answers its own address. Control
    `LAB_WG_UPLINK=control` (the post without `uplink = true`): fails.
-5. Web page (a peer's "Uplink" switch and networks), CLI paths.
+5. ✅ 2026-12-07 Web page: the peer table's Uplink column (a switch and a drop-down of the
+   router's networks, a box each, none ticked = all; a saved name that is gone shows as
+   "(gone)"; the drop-down is greyed out while the switch is off), "uplink:" in the peer's state, an
+   Uplink row in the status (up, or down: "its networks have no internet"); the peers' State
+   column keeps 14em (with one more column the table had crushed it to one character). CLI:
+   `config set wireguard.peer.vps.uplink = true`, `… .uplink_networks = ["lan"]` (test
+   `wg_cli_paths_and_secrets`). Checked in Chrome on a QEMU router: a second uplink without an
+   endpoint refused with both fields marked; off and on with networks saved and applied.
 6. ⏳ Proxmox, leatos to leatos (2026-12-07, VMs 965 "vps" with one NIC and 966 "home", the
    test bridges; an SNTP server and a web server at 192.0.2.80 in a namespace): the home LAN's
    fetch arrives from the VPS's address (the VPS masquerades as for any peer); VPS stopped:

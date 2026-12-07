@@ -85,6 +85,14 @@
   #wgconf { font:12px/1.4 ui-monospace, monospace; white-space:pre; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; overflow-x:auto; margin:0; }
   #wgqr svg { display:block; max-width:100%; height:auto; background:#fff; }
   #wgpeers code { font-size:11px; }
+  /* The state text keeps a readable width (the row scrolls in .tw instead); the uplink
+     switch and its networks stay on one line. */
+  #wgpeers td[data-wgstate] { min-width:14em; } #wgpeers td:has(> input[data-key="uplink"]) { white-space:nowrap; }
+  #wgpeers details.upnets { display:inline-block; position:relative; margin:0; color:var(--fg); }
+  #wgpeers details.upnets.off { pointer-events:none; opacity:.4; }
+  #wgpeers details.upnets > summary { cursor:pointer; }
+  #wgpeers details.upnets > div { position:absolute; z-index:4; display:flex; flex-direction:column; gap:4px; padding:8px 10px;
+    background:var(--card); border:1px solid var(--line); border-radius:6px; min-width:9em; }
   #leases .addr { display:inline-flex; align-items:center; gap:2px; white-space:nowrap; }
   #leases button.copy { background:none; border:1px solid transparent; color:var(--muted); padding:0 4px; line-height:18px; font-size:12px; border-radius:4px; opacity:.55; }
   #leases tr:hover button.copy, #leases button.copy:focus-visible { opacity:1; border-color:var(--line); }
@@ -509,7 +517,7 @@
     <form class="card cfg" autocomplete="off" id="wgpeerform"><h3>Peers</h3>
       <div class="tw"><table id="wgpeers"></table></div>
       <div class="row"><button type="button" id="addwgpeer" class="plain">Add peer…</button>
-        <span class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel.</span></div>
+        <span class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel. Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</span></div>
     </form>
   </section>
 
@@ -3091,10 +3099,33 @@ function wgPeerRow(p, i) {
     inp("keepalive", p.keepalive || "", "0", 3, { type: "number", min: 0, max: 65535 }),
     inp("endpoint", p.endpoint ?? "", "only to initiate", 14),
     el("td", {}, [wgPeerZoneMenu(p.zone ?? "")]),
+    wgUplinkCell(p),
     inp("preshared_key", "", wgPeerOrig[i] ? "empty = keep" : "optional", 10, { type: "password", autocomplete: "new-password" }),
     el("td", { dataset: { wgstate: p.name ?? "" } }),
     el("td", {}, [el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => { tr.remove(); updatePending(); } })]));
   return tr;
+}
+// The uplink (docs/wireguard-uplink.md): the networks' internet through
+// this peer; its networks, empty = all.
+function wgUplinkCell(p) {
+  const on = el("input", { type: "checkbox", checked: !!p.uplink, dataset: { key: "uplink" }, title: "The networks' internet goes through this peer" });
+  // The networks: a drop-down of the router's networks with a box each
+  // (none ticked = all); a saved name that no longer exists stays, marked.
+  const have = netNames(), chosen = p.uplink_networks ?? [];
+  const box = (n, label) => el("label", { className: "check" }, [el("input", { type: "checkbox", value: n, checked: chosen.includes(n) }), label]);
+  const sum = el("summary", {});
+  const nets = el("details", { className: "upnets", dataset: { key: "uplink_networks" } }, [sum,
+    el("div", {}, [...have.map((n) => box(n, n)), ...chosen.filter((n) => !have.includes(n)).map((n) => box(n, n + " (gone)"))])]);
+  const sync = () => {
+    const ns = [...nets.querySelectorAll("input:checked")].map((e) => e.value);
+    sum.textContent = ns.length ? ns.join(", ") : "all networks";
+    nets.classList.toggle("off", !on.checked);
+    if (!on.checked) nets.open = false;
+  };
+  nets.addEventListener("change", () => { sync(); updatePending(); });
+  on.addEventListener("change", () => { sync(); updatePending(); });
+  sync();
+  return el("td", {}, [on, " ", nets]);
 }
 // A peer's zone: empty = the server's ("Zone of the peers").
 function wgPeerZoneMenu(cur) {
@@ -3112,7 +3143,7 @@ function wgPeerZoneMenu(cur) {
 }
 function renderWgPeers(list) {
   wgPeerOrig = list.map((p) => structuredClone(p));
-  $("wgpeers").replaceChildren(el("tr", {}, ["Name", "Public key", "Allowed IPs", "Keepalive (s)", "Endpoint", "Zone", "Pre-shared key", "State", ""].map((h) => el("th", { textContent: h }))),
+  $("wgpeers").replaceChildren(el("tr", {}, ["Name", "Public key", "Allowed IPs", "Keepalive (s)", "Endpoint", "Zone", "Uplink", "Pre-shared key", "State", ""].map((h) => el("th", { textContent: h }))),
     ...list.map((p, i) => wgPeerRow(p, i)));
   wgPeerPaths();
   renderWgStatus();
@@ -3134,6 +3165,14 @@ function readWgPeers() {
     if (Number(v("keepalive"))) o.keepalive = Number(v("keepalive")); else delete o.keepalive;
     if (v("endpoint")) o.endpoint = v("endpoint"); else delete o.endpoint;
     if (v("zone")) o.zone = v("zone"); else delete o.zone;
+    if (tr.querySelector('[data-key="uplink"]').checked) {
+      o.uplink = true;
+      const ns = [...tr.querySelectorAll('[data-key="uplink_networks"] input:checked')].map((e) => e.value);
+      if (ns.length) o.uplink_networks = ns; else delete o.uplink_networks;
+    } else {
+      delete o.uplink;
+      delete o.uplink_networks;
+    }
     const psk = tr.querySelector('[data-key="preshared_key"]').value;
     if (psk) o.preshared_key = psk; else delete o.preshared_key; // left out: the router keeps it
     return o;
@@ -3163,14 +3202,15 @@ function renderWgStatus() {
     ["Router public key", w.public_key ? `<code>${esc(w.public_key)}</code>` : "–"],
     ["Tunnel", `${esc(w.address ?? "–")}, MTU ${w.mtu}`],
     ["Peers", `${w.peers.length}, ${w.peers.filter((p) => p.session).length} with a session`],
+    ...w.peers.filter((p) => p.uplink).map((p) => ["Uplink", `${esc(p.name)}: ${p.session ? "up, the networks' internet goes through it" : "<b>down</b>: its networks have no internet until it is back"}`]),
     ["Handshake messages", `${n(w.handshakes)}, ${n(w.cookies)} cookie replies (under load)`],
     ["Dropped", `${n(w.bad)} malformed, ${n(w.decrypt)} undecryptable, ${n(w.replay)} replayed, ${n(w.src)} from outside allowed IPs, ${n(w.unknown)} unknown session; to peers: ${n(w.no_peer + w.no_key + w.no_endpoint)}`],
   ]);
   const by = Object.fromEntries((w?.peers ?? []).map((p) => [p.name, p]));
   for (const td of document.querySelectorAll("#wgpeers [data-wgstate]")) {
     const p = by[td.dataset.wgstate];
-    td.textContent = !p ? "–" : !p.session ? `no session (handshake ${ago(p.handshake_s)})`
-      : `handshake ${ago(p.handshake_s)}, at ${p.endpoint ?? "?"}, ↓ ${bytes(p.rx_bytes)} ↑ ${bytes(p.tx_bytes)}`;
+    td.textContent = (p?.uplink ? "uplink: " : "") + (!p ? "–" : !p.session ? `no session (handshake ${ago(p.handshake_s)})`
+      : `handshake ${ago(p.handshake_s)}, at ${p.endpoint ?? "?"}, ↓ ${bytes(p.rx_bytes)} ↑ ${bytes(p.tx_bytes)}`);
   }
 }
 // ---- A new peer: keys made here, the config shown once.

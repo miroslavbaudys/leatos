@@ -720,7 +720,7 @@ impl Wg {
         let Some(t) = crate::wallclock::now() else {
             if !self.warned_clock {
                 self.warned_clock = true;
-                println!("  wireguard       : no wall clock yet: waiting for the peers to initiate");
+                println!("  wireguard       : no wall clock yet: the router starts no handshake until NTP sets it (peers may)");
             }
             return;
         };
