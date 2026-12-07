@@ -183,6 +183,9 @@ if [ -n "$wg" ]; then
     echo "LAB isp: WireGuard peer wg0 10.99.0.2/24, public key $(/usr/bin/wg pubkey </etc/wg/isp.key)"
     # The tunnel's IPv6 (the router's fd00:99::1/64): DNS over IPv6.
     $bb ip -6 addr add fd00:99::2/64 dev wg0 || echo "LAB isp: no IPv6 on wg0 (fd00:99::2/64)"
+    # A server beyond the WAN's subnet (the router reaches it by its
+    # default route, which the uplink takes; the WAN subnet stays direct).
+    $bb ip addr add 192.0.2.80/32 dev lo
   else
     echo "LAB FAIL: isp: WireGuard setup"
   fi

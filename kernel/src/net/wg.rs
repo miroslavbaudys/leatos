@@ -52,8 +52,9 @@ pub enum Rx {
     /// Not WireGuard: on through the normal path.
     Pass(PacketBuf),
     /// A decrypted packet for the tunnel's link (Ethernet header + IP);
-    /// `extra` = what the outer frame was longer (shaper accounting).
-    Inner { pkt: PacketBuf, extra: u32 },
+    /// `extra` = what the outer frame was longer (shaper accounting);
+    /// `slot` = the peer's.
+    Inner { pkt: PacketBuf, extra: u32, slot: u8 },
     /// Taken (a handshake message, a keepalive) or dropped (counted).
     Done,
 }
@@ -188,6 +189,7 @@ fn transport(wg: &WgShared, mut pkt: PacketBuf, (start, end): (usize, usize), fr
     Rx::Inner {
         extra: (outer_len - pkt.len()) as u32,
         pkt,
+        slot,
     }
 }
 
@@ -363,6 +365,10 @@ struct PeerCtl {
 /// leave the WAN queue (`proto_wg::slots`).
 const SLOT_HOLD_NS: u64 = 10_000_000_000;
 
+/// The uplink without a session tries again this often (the wall clock
+/// may have come; the peer may be back).
+const UPLINK_RETRY_NS: u64 = 5_000_000_000;
+
 /// End a slot's session: inactive (the datapath drops what still names
 /// it), keys and endpoint gone, its events cleared.
 fn end_session(p: &crate::net::shared::WgPeerSlot) {
@@ -423,6 +429,9 @@ impl Wg {
     /// ends, and the tunnel's address, zone or MTU touch no session.
     pub fn configure(&mut self, sh: &Shared) {
         let cfg = crate::config::wireguard();
+        if cfg.is_none() {
+            sh.wg.uplink.store(0, Relaxed);
+        }
         if self.started && cfg == self.cfg {
             return;
         }
@@ -449,8 +458,9 @@ impl Wg {
             wg.hs_rx.lock().clear();
             self.id = None;
             self.checker = None;
-            self.status_at = 0;
         }
+        // `/api/status` shows the change at the next step, not a second later.
+        self.status_at = 0;
         let old_cfg = core::mem::replace(&mut self.cfg, cfg.clone());
         let Some(c) = cfg else {
             *wg.allowed.lock() = Default::default();
@@ -482,7 +492,14 @@ impl Wg {
                 };
                 allowed.insert(a, l, s as u8);
             }
+            // The uplink carries the internet: every IPv4 address no other
+            // peer's longer prefix claims (docs/wireguard-uplink.md).
+            if p.uplink {
+                allowed.insert(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0, s as u8);
+            }
         }
+        let up = c.peers.iter().zip(&plan.slot_of).find(|(p, _)| p.uplink).and_then(|(_, s)| *s);
+        wg.uplink.store(up.map_or(0, |s| s as u8 + 1), Relaxed);
         // The new table before any new slot is active: no packet reaches a
         // slot by an old prefix.
         *wg.allowed.lock() = allowed;
@@ -527,6 +544,13 @@ impl Wg {
                     slot.active.store(true, Relaxed);
                 }
             }
+        }
+        // The uplink starts its session now, not at the first packet: the
+        // networks have no internet without it (needs the wall clock).
+        if let Some(s) = up
+            && wg.peers[s].ring.lock().current().is_none()
+        {
+            wg.peers[s].want_handshake.store(true, Relaxed);
         }
         wg.mtu.store(Self::mtu(&c), Relaxed);
         if restart {
@@ -666,10 +690,23 @@ impl Wg {
                     proto_wg::timers::Action::GiveUp => {}
                 }
             }
+            // The uplink keeps trying while it has no session (the networks
+            // have no internet without it): also once the wall clock comes,
+            // and after the timers gave up. At most one initiation per
+            // REKEY_TIMEOUT (`Peer::initiate`'s rate limit).
+            let uplink = usize::from(sh.wg.uplink.load(Relaxed)) == slot + 1;
+            let down = uplink && ctl.peer.pending_index().is_none() && p.ring.lock().current().is_none();
+            if down {
+                initiate = initiate.or(Some(false));
+            }
             if let (Some(retry), Some(ep)) = (initiate, p.endpoint()) {
                 self.initiate(sh, slot, retry, ep, now);
             }
             if let Some(d) = self.peers[slot].as_ref().and_then(|c| c.peer.next_deadline()) {
+                next = Some(next.map_or(d, |n| n.min(d)));
+            }
+            if down {
+                let d = now + UPLINK_RETRY_NS;
                 next = Some(next.map_or(d, |n| n.min(d)));
             }
         }
@@ -753,13 +790,14 @@ impl Wg {
             .map(|(i, c)| {
                 let p = &wg.peers[i];
                 alloc::format!(
-                    "{{\"name\":{},\"endpoint\":{},\"handshake_s\":{},\"rx_bytes\":{},\"tx_bytes\":{},\"session\":{}}}",
+                    "{{\"name\":{},\"endpoint\":{},\"handshake_s\":{},\"rx_bytes\":{},\"tx_bytes\":{},\"session\":{},\"uplink\":{}}}",
                     proto_http::json_str(&c.name),
                     p.endpoint().map_or(String::from("null"), |(a, port)| alloc::format!("\"{a}:{port}\"")),
                     c.peer.last_handshake().map_or(String::from("null"), |t| alloc::format!("{}", now.saturating_sub(t) / 1_000_000_000)),
                     p.rx_bytes.load(Relaxed),
                     p.tx_bytes.load(Relaxed),
-                    p.ring.lock().current().is_some()
+                    p.ring.lock().current().is_some(),
+                    usize::from(wg.uplink.load(Relaxed)) == i + 1
                 )
             })
             .collect();

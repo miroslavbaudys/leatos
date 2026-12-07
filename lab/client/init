@@ -2718,6 +2718,40 @@ if [ -n "$wgm" ]; then
       *) fail "wg: removing peer lab2 live broke the ISP's session ($r; $p2)" ;;
     esac
   fi
+  # The uplink (docs/wireguard-uplink.md): the ISP's peer becomes it, live;
+  # this client's internet then reaches the ISP's web server beyond the
+  # WAN subnet (192.0.2.80: the WAN subnet itself stays direct) from the
+  # router's tunnel address 10.99.0.1 instead of its WAN address, and again
+  # from the WAN address once the uplink is off. Control
+  # lab_wg_uplink=control: the same post without `uplink = true` (the
+  # server keeps seeing the WAN address).
+  wum=$($bb sed -n 's/.*lab_wg_uplink=\([a-z0-9]*\).*/\1/p' /proc/cmdline)
+  if [ -n "$wum" ] && [ "$wum" != 0 ]; then
+    seen() { $bb wget -q -T 5 -O - "http://192.0.2.80/cgi-bin/ip" 2>&1 | $bb tr -d '\n'; }
+    wpost() { $bb wget -q -T 20 -O - --header "Content-Type: application/toml" --post-data="$($bb cat "$1")" \
+      "http://admin:lab-pass@192.168.1.1/api/config" 2>&1; }
+    $bb wget -q -T 5 -O /tmp/wup-orig.toml "http://admin:lab-pass@192.168.1.1/api/config" 2>/dev/null
+    if [ "$wum" = control ]; then ul=''; else ul='uplink = true'; fi
+    $bb awk -v ul="$ul" -v ep="$ISP:51820" '{ print } $0 == "name = \"isp\"" { print "endpoint = \"" ep "\""; if (ul != "") print ul }' \
+      /tmp/wup-orig.toml >/tmp/wup-on.toml
+    a0=$(seen)
+    r=$(wpost /tmp/wup-on.toml)
+    a1=''
+    for i in 1 2 3 4 5; do a1=$(seen); [ "$a1" = 10.99.0.1 ] && break; $bb sleep 1; done
+    st=$(wgst)
+    case "$r:$a1:$st" in
+      *'"applied":true'*:10.99.0.1:*'"name":"isp"'*'"uplink":true'*)
+        pass "wg uplink: this client's internet leaves through the tunnel (the ISP saw $a0, now $a1)" ;;
+      *) fail "wg uplink: the ISP sees '$a1' with the uplink on (before: $a0; $r)"; echo "$st" | $bb sed 's/^/    | /' ;;
+    esac
+    r=$(wpost /tmp/wup-orig.toml)
+    a2=$(seen)
+    if [ "$a2" = "$a0" ] && [ "$a2" != 10.99.0.1 ]; then
+      pass "wg uplink: off again, the ISP sees the WAN address $a2"
+    else
+      fail "wg uplink: off again, the ISP sees '$a2' (want $a0; $r)"
+    fi
+  fi
   # CAKE inside the tunnel (docs/wireguard.md §3): a 6 MB upload to the
   # peer's sink (10.99.0.2:5001) fills the shaped WAN queue while pings to
   # the peer go through the same tunnel. The router's own count of the

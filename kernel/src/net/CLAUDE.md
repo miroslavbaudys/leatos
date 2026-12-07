@@ -99,7 +99,10 @@ counters `/api/status` `local.tcp`. `svc` sleeps until the earliest `Tcp::next_d
   marks `PacketMeta::wg_peer` and resolves the WAN's next hop), `seal` (in `flush_port`, before
   PPPoE encap). State in `shared::WgShared` (peer slots: keyring, endpoint, event flags).
 - `Wg` in `svc`: config (`config::wireguard`; peers keep slot and session by public key,
-  `proto_wg::slots`, only a new private key or listen port restarts all), mac1 /
+  `proto_wg::slots`, only a new private key or listen port restarts all; the uplink,
+  docs/wireguard-uplink.md: `Networks::uplink` → `Forwarder::set_uplink`, its slot in
+  `WgShared::uplink` (its packets sharded as the WAN's), cryptokey route `0.0.0.0/0`, session
+  retried every 5 s while down), mac1 /
   cookies, handshakes, timers, keepalives (`Datapath::send_tunnel`), `/api/status` `wg`
   (`wg::status`). Peers in a zone of their own: `Networks::peer_zones4/6` →
   `Forwarder::set_addr_zones` on the tunnel's link (zone by source / destination address).

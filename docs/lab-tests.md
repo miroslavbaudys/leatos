@@ -252,6 +252,14 @@ number: the connection ends, the check fails). No shaping phase, ECN or queue ch
   session (both checks fail, ping silent, and the later CAKE check is INVALID);
   `LAB_WG_LIVE=0` skips. 2026-12-07: passes on aarch64 HVF, TCG, `LAB_PPPOE=pap`, x86_64
   `QEMU_SMP=4 QEMU_NIC=igb` and with `LAB_WG_ZONE=peer`; the control fails as described.
+- Uplink (docs/wireguard-uplink.md, `LAB_WG_UPLINK=on`, the default with `LAB_WG=1`): the client
+  posts the config with the ISP's peer as the uplink; its fetch of the ISP's
+  `http://192.0.2.80/cgi-bin/ip` (beyond the WAN subnet, which stays direct) must come from the
+  router's tunnel address 10.99.0.1, `/api/status` must mark the peer `uplink`, and with the
+  original config back the fetch comes from the WAN address again. Control
+  `LAB_WG_UPLINK=control` (posted without `uplink = true`): the first check fails.
+  2026-12-07: passes on aarch64 HVF, TCG, `LAB_PPPOE=pap`, x86_64 `QEMU_SMP=4 QEMU_NIC=igb`; the
+  control fails the first check only.
 - Passes also with `LAB_PPPOE=pap`, `LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb` and TCG
   (2026-11-29; again 2026-11-30 with the `router.home.arpa` checks, the replay one too over
   PPPoE; 2026-12-04 with the DNS checks over IPv6 and TCP).

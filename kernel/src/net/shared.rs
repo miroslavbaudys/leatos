@@ -34,7 +34,7 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use spin::{Mutex, Once};
 
 /// Bound on frames waiting for the router stack.
@@ -397,6 +397,18 @@ pub struct Networks {
     /// `set_addr_zones` on the tunnel's link.
     pub peer_zones4: Vec<(Ipv4Addr, u8, u8)>,
     pub peer_zones6: Vec<(Ipv6Addr, u8, u8)>,
+    /// The WireGuard uplink (docs/wireguard-uplink.md), for
+    /// `Forwarder::set_uplink`.
+    pub uplink: Option<UplinkSlot>,
+}
+
+/// The WireGuard uplink as the datapath applies it.
+#[derive(Clone, Debug)]
+pub struct UplinkSlot {
+    /// The links whose internet goes through the tunnel.
+    pub from: Vec<usize>,
+    /// The other peers' IPv4 prefixes (not the uplink's side).
+    pub others: Vec<(Ipv4Addr, u8)>,
 }
 
 /// The tunnel's link as the datapath applies it.
@@ -514,6 +526,9 @@ pub struct WgShared {
     pub peers: Vec<WgPeerSlot>,
     /// Cryptokey routing: inner address → peer slot.
     pub allowed: Mutex<proto_wg::allowed_ips::AllowedIps<u8>>,
+    /// The uplink's slot + 1 (0 = none): its decrypted packets are the
+    /// WAN side for `shard_of` (docs/wireguard-uplink.md).
+    pub uplink: AtomicU8,
     /// Handshake messages (whole frames from the WAN) for the services.
     pub hs_rx: Mutex<VecDeque<PacketBuf>>,
     /// Counters (`/api/status` `wg`).
@@ -595,6 +610,7 @@ impl WgShared {
             wan_gw: AtomicU32::new(0),
             peers: (0..WG_PEERS).map(|_| WgPeerSlot::new()).collect(),
             allowed: Mutex::new(proto_wg::allowed_ips::AllowedIps::default()),
+            uplink: AtomicU8::new(0),
             hs_rx: Mutex::new(VecDeque::with_capacity(WG_HS_MAX)),
             rx_bad: AtomicU64::new(0),
             rx_src: AtomicU64::new(0),

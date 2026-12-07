@@ -34,6 +34,9 @@ uplink_networks = ["lan"]         # optional: these networks only; absent = all
   network, not a static route, not the tunnel subnet or another peer) leaves through the
   tunnel to the uplink peer, masqueraded to the router's tunnel address. The firewall sees it
   as going to zone `wan` (the same rules as the internet). Port forwards stay on the WAN.
+- **The WAN's own subnet stays direct** (a connected route, not the default one): the modem
+  and the ISP's gateway stay reachable with the uplink up (found by the first lab run: the
+  lab ISP's server is on the WAN subnet).
 - **What stays on the WAN:** the router's own traffic (DNS upstream, NTP, blocklists, the
   WireGuard packets themselves: `fwd::local` picks the link, not the forwarder's routes);
   other peers' traffic (a phone on the tunnel goes out of the WAN as before); networks not in
@@ -65,15 +68,27 @@ uplink_networks = ["lan"]         # optional: these networks only; absent = all
    masqueraded flows whose NAT address would change; tests `uplink_*` (each fails with the
    route override or the WAN view removed), fuzz op `SetUplink`. `shard_of` needs nothing new:
    the datapath passes role `Wan` for the uplink peer's packets (step 3).
-3. Kernel: `Networks` → `set_uplink`; the datapath's shard role for the uplink peer's packets;
-   `net::wg`: the uplink peer accepts any inner source, starts its session at configure and
-   after a loss; `/api/status` `wg.uplink` (peer, session, packets).
-4. Lab `LAB_WG_UPLINK=1`: the ISP's Linux WireGuard is the VPS (it forwards and masquerades
-   its peers); the client's fetch reaches the ISP's web server from the ISP's tunnel side, and
-   the server sees the router's tunnel address, not its WAN address. Controls: uplink off (the
-   WAN address), `uplink_networks` without the client's network.
+3. ✅ 2026-12-07 Kernel: `Networks::uplink` (`UplinkSlot`: the links of its networks, the other
+   peers' IPv4 prefixes; `stack::place_networks`) → `Forwarder::set_uplink` on every shard;
+   `wg::Rx::Inner` carries the peer's slot and `WgShared::uplink` names the uplink's, whose
+   packets are sharded with role `Wan`; `net::wg`: the uplink's cryptokey route `0.0.0.0/0`
+   (other peers' longer prefixes win), its session started at configure and retried every
+   5 s while it has none (`UPLINK_RETRY_NS`: the clock may come later, the peer may be back);
+   `/api/status` `wg.peers[].uplink`; the status is refreshed at once after a change.
+4. ✅ 2026-12-07 Lab, part of `LAB_WG=1` (`LAB_WG_UPLINK=on`): the client posts the config
+   with the ISP's peer as the uplink (`endpoint`, `uplink = true`); its fetch of
+   `http://192.0.2.80/cgi-bin/ip` (an address on the ISP's loopback, beyond the WAN subnet)
+   must come from 10.99.0.1, and from the WAN address again once the original config is
+   back. The ISP's Linux WireGuard needs nothing new: it answers its own address. Control
+   `LAB_WG_UPLINK=control` (the post without `uplink = true`): fails.
 5. Web page (a peer's "Uplink" switch and networks), CLI paths.
-6. Proxmox: leatos to leatos (VMs 965 / 966), then the apu4 to a real VPS (ask first).
+6. ⏳ Proxmox, leatos to leatos (2026-12-07, VMs 965 "vps" with one NIC and 966 "home", the
+   test bridges; an SNTP server and a web server at 192.0.2.80 in a namespace): the home LAN's
+   fetch arrives from the VPS's address (the VPS masquerades as for any peer); VPS stopped:
+   no internet and nothing leaves home's WAN (kill switch); VPS started: back after 10 s;
+   uplink off live: home's WAN address, on again: the VPS's; booted with no LAN traffic: the
+   session is up 18 s after boot (before the retry: none after 30 s). Left: the apu4 to a
+   real VPS (ask first).
 
 ## 4. Later
 

@@ -632,6 +632,12 @@ impl Datapath {
             f.set_zone(t as IfIndex, n.tunnel.map_or(1, |x| x.zone));
             // Peers in zones of their own (by their allowed IPs).
             f.set_addr_zones(t as IfIndex, &n.peer_zones4, &n.peer_zones6);
+            // The networks' internet through a peer (docs/wireguard-uplink.md).
+            f.set_uplink(n.uplink.as_ref().filter(|_| ta.is_some()).map(|u| fwd::forwarder::Uplink {
+                ifx: t as IfIndex,
+                from: u.from.iter().filter(|&&l| l < 64).fold(0, |m, &l| m | 1 << l),
+                others: u.others.clone(),
+            }));
             f.set_gua6(t as IfIndex, n.tunnel.and_then(|x| x.addr6));
             if let Some(x) = n.tunnel {
                 f.set_mtu(t as IfIndex, x.mtu);
@@ -1053,10 +1059,13 @@ impl Datapath {
                         b.bypass(outer);
                         continue;
                     }
-                    crate::net::wg::Rx::Inner { pkt: p, extra } => {
+                    crate::net::wg::Rx::Inner { pkt: p, extra, slot } => {
                         pkt = p;
                         ifx = self.sh.tunnel as IfIndex;
-                        role = Role::Lan;
+                        // The uplink's packets come from the internet: NAT
+                        // replies, sharded by their port like the WAN's.
+                        let up = self.sh.wg.uplink.load(Ordering::Relaxed);
+                        role = if up != 0 && slot + 1 == up { Role::Wan } else { Role::Lan };
                         b.extra = extra;
                     }
                 }

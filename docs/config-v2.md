@@ -522,7 +522,7 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
 #                              # IPv4 endpoint; at most one; keepalive default 25)
 # uplink_networks = ["lan"]    # with uplink: these networks only; default all
 ```
-- **Uplink** (M23, docs/wireguard-uplink.md; the kernel side is not built yet): `uplink = true`
+- **Uplink** (M23, docs/wireguard-uplink.md): `uplink = true`
   sends the networks' IPv4 internet through that peer, masqueraded to the router's tunnel
   address; `uplink_networks` limits it to some networks. Checked: an IPv4 `endpoint`, one
   uplink, `uplink_networks` only with `uplink`, each an existing network, once.
