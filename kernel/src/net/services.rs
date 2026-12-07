@@ -70,7 +70,8 @@ struct Net {
 
 /// DNS for WireGuard's peers (docs/wireguard.md §7): UDP and TCP :53 on
 /// the tunnel's link (TCP: [`LanServices::tunnel_tcp`]), IPv4 and IPv6,
-/// answered with the tunnel's view (`config::WG_VIEW`); the
+/// answered with the tunnel's view (`config::WG_VIEW`, or the view of a
+/// peer's own zone: [`TunnelDns::view_of`]); the
 /// peers' names (`<peer>.<dns.domain>`: A = its /32 in the tunnel subnet,
 /// AAAA = its /128 in `wireguard.address6`'s prefix), and
 /// `router.<domain>` = the tunnel addresses (`addr`, `addr6`): the only
@@ -88,6 +89,11 @@ struct TunnelDns {
     /// The peers' IPv6 addresses (AAAA, kept through the clients' AAAA
     /// refresh: [`LanServices::refresh_aaaa`]).
     names6: Vec<(alloc::string::String, Ipv6Addr)>,
+    /// Peers with a view of their own (a zone other than the tunnel's):
+    /// their `allowed_ips` and view bit.
+    views: Vec<(config::schema::AnyNet, usize)>,
+    /// Every tunnel view (`router.<domain>` answers them all).
+    all_views: View,
 }
 
 /// From `[wireguard]`; the tunnel's link is the last (`Shared::tunnel`).
@@ -122,7 +128,16 @@ fn tunnel_dns(hosts: usize) -> Option<TunnelDns> {
         }
         None => Vec::new(),
     };
+    let views = w
+        .peers
+        .iter()
+        .filter(|p| p.view != config::schema::WG_VIEW)
+        .flat_map(|p| p.allowed.iter().map(move |n| (*n, p.view)))
+        .collect();
+    let all_views = View(config::get().wg_view_mask());
     Some(TunnelDns {
+        views,
+        all_views,
         host: hosts.checked_sub(1)?,
         addr: w.addr,
         addr6: w.addr6.map(|(a, _)| a),
@@ -146,6 +161,22 @@ impl TunnelDns {
                 (self.domain.clone(), n.clone(), *ip, seen_by(names, v4))
             })
             .collect()
+    }
+
+    /// The view a query from `ip` gets: its peer's own zone's, else the
+    /// tunnel's. (`allowed_ips` of different peers never overlap, and the
+    /// tunnel lets a peer send only from its own.)
+    fn view_of(&self, ip: IpAddr) -> View {
+        let has = |n: &config::schema::AnyNet| match (n, ip) {
+            (config::schema::AnyNet::V4(n), IpAddr::V4(a)) => n.contains(a),
+            (config::schema::AnyNet::V6(n), IpAddr::V6(a)) => {
+                let l = u32::from(n.prefix.min(128));
+                let m = if l == 0 { 0 } else { u128::MAX << (128 - l) };
+                u128::from(a) & m == u128::from(n.addr) & m
+            }
+            _ => false,
+        };
+        self.views.iter().find(|(n, _)| has(n)).map_or(TUNNEL_VIEW, |&(_, k)| View::network(k))
     }
 
     /// `ip` is a peer's address in the tunnel subnet (IPv4 or IPv6): the
@@ -503,7 +534,7 @@ fn build_zone<'a>(
         }
         // The peers' `router.<domain>`: the tunnel address, not the LAN's
         // (the tunnel's link does not answer on that).
-        zone.set_router_for(TUNNEL_VIEW, t.addr, t.addr6);
+        zone.set_router_for(t.all_views, t.addr, t.addr6);
     }
     for n in nets {
         for s in &n.statics {
@@ -1348,7 +1379,9 @@ impl LanServices {
         if let Some(t) = &self.tunnel {
             let host = t.host;
             while let Some(d) = local::recv(host as fwd::IfIndex, DNS_PORT) {
-                let actions = self.dns_query(sh, from_of(&d.ends), false, TUNNEL_VIEW, &d.payload);
+                let from = from_of(&d.ends);
+                let view = self.tunnel.as_ref().map_or(TUNNEL_VIEW, |t| t.view_of(from.ip()));
+                let actions = self.dns_query(sh, from, false, view, &d.payload);
                 self.send_dns(hosts, sh, actions);
             }
             let queries = match self.tunnel_tcp.as_mut() {
@@ -1356,7 +1389,8 @@ impl LanServices {
                 None => Vec::new(),
             };
             for (client, q) in queries {
-                let actions = self.dns_query(sh, client, true, TUNNEL_VIEW, &q);
+                let view = self.tunnel.as_ref().map_or(TUNNEL_VIEW, |t| t.view_of(client.ip()));
+                let actions = self.dns_query(sh, client, true, view, &q);
                 self.send_dns(hosts, sh, actions);
             }
         }

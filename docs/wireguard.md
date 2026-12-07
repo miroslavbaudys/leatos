@@ -302,6 +302,27 @@ As built (2026-11-29, step 2; the reference is docs/config-v2.md `[wireguard]`):
 - `leatstore wg-key` makes a key pair for config files; `leatstore put` refuses a section
   without a private key.
 
+As built (2026-12-07): a zone per peer. `[[wireguard.peer]] zone` (optional; unset or empty =
+`wireguard.zone`, which stays the default) puts that peer's `allowed_ips` in another zone; it
+must exist and not be `wan`.
+- Firewall: zones stay per interface in the forwarder, plus one table of zones by address on
+  the tunnel's link (`Forwarder::set_addr_zones`, from `Networks::peer_zones4/6`): a packet
+  from the tunnel takes the zone of its source address, one into it the zone of its destination;
+  anything else the tunnel's zone. Forwarding, the router's input policy, redirects and the
+  conntrack recheck all use it. The source can be trusted: the tunnel drops inner packets whose
+  source is not in the sending peer's `allowed_ips` (`wg.src`), and those never overlap.
+- Peer to peer stays refused as before (in and out of the same link: `Hairpin`).
+- DNS views: each further zone peers are in gets a viewer bit after `WG_VIEW`
+  (`Config::wg_views`, at most `WG_EXTRA_VIEWS` = 14, validated); a query on the tunnel's
+  link is answered with the view of its source's peer (`TunnelDns::view_of`), and such a peer
+  owns its IPv4 `allowed_ips` in `name_visibility`. `wireguard` in `[[dns.host]] networks` or
+  `[[mdns.proxy]] to` means every tunnel bit (`Config::view_mask`).
+- A change of zones alone keeps the sessions (`config::Wireguard::same_sessions`).
+- Web page: a Zone column in the peer table ("as the server" = unset). CLI:
+  `config set wireguard.peer.phone.zone = vpn`.
+- Lab: `LAB_WG_ZONE=peer` (tunnel in a closed zone, the peer in `lan`: must pass) and
+  `LAB_WG_ZONE=peer-closed` (the reverse: fails like `closed`), docs/lab-tests.md.
+
 ## 7. Web page, CLI, DNS
 - Page section "WireGuard": the router's public key and endpoint, the
   peer table (name, allowed IPs, endpoint, last handshake, RX/TX bytes),

@@ -393,10 +393,16 @@ impl Wg {
     }
 
     /// Follow the config (boot, a saved config): any change to
-    /// `[wireguard]` restarts every session.
+    /// `[wireguard]` but its zones (the datapath's and DNS's business)
+    /// restarts every session.
     pub fn configure(&mut self, sh: &Shared) {
         let cfg = crate::config::wireguard();
-        if cfg == self.cfg && self.started {
+        let same = match (&cfg, &self.cfg) {
+            (Some(a), Some(b)) => a.same_sessions(b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if same && self.started {
+            self.cfg = cfg;
             return;
         }
         self.started = true;

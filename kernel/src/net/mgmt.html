@@ -502,7 +502,7 @@
           <label>Zone of the peers<select id="wgzone" data-x data-path="wireguard.zone"></select></label>
           <label>MTU (empty = 1420)<input id="wgmtu" data-x data-path="wireguard.mtu" type="number" min="1280" max="1440"></label>
           <label class="check"><input id="wgnewkey" data-x type="checkbox">New router key at the next save (every peer then needs a new config)</label>
-          <p class="hint">The router makes its key when the section is first saved; it never leaves the router. Peers in zone <b>lan</b> are treated like devices at home; a zone of their own limits them (Firewall page).</p>
+          <p class="hint">The router makes its key when the section is first saved; it never leaves the router. Peers in zone <b>lan</b> are treated like devices at home; a zone of their own limits them (Firewall page). A peer may have a zone of its own (Peers, column Zone).</p>
         </div>
       </form>
     </div>
@@ -3090,14 +3090,29 @@ function wgPeerRow(p, i) {
     inp("allowed_ips", (p.allowed_ips ?? []).join(", "), "10.99.0.2", 14),
     inp("keepalive", p.keepalive || "", "0", 3, { type: "number", min: 0, max: 65535 }),
     inp("endpoint", p.endpoint ?? "", "only to initiate", 14),
+    el("td", {}, [wgPeerZoneMenu(p.zone ?? "")]),
     inp("preshared_key", "", wgPeerOrig[i] ? "empty = keep" : "optional", 10, { type: "password", autocomplete: "new-password" }),
     el("td", { dataset: { wgstate: p.name ?? "" } }),
     el("td", {}, [el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => { tr.remove(); updatePending(); } })]));
   return tr;
 }
+// A peer's zone: empty = the server's ("Zone of the peers").
+function wgPeerZoneMenu(cur) {
+  const s = el("select", { dataset: { key: "zone" } });
+  const fill = () => {
+    const v = s.value || cur, zs = zoneNames();
+    if (v && !zs.includes(v)) zs.push(v);
+    s.replaceChildren(el("option", { value: "", textContent: `as the server (${$("wgzone").value || "lan"})` }),
+      ...zs.map((z) => el("option", { value: z, textContent: z })));
+    s.value = v;
+  };
+  fill();
+  s.addEventListener("focus", fill);
+  return s;
+}
 function renderWgPeers(list) {
   wgPeerOrig = list.map((p) => structuredClone(p));
-  $("wgpeers").replaceChildren(el("tr", {}, ["Name", "Public key", "Allowed IPs", "Keepalive (s)", "Endpoint", "Pre-shared key", "State", ""].map((h) => el("th", { textContent: h }))),
+  $("wgpeers").replaceChildren(el("tr", {}, ["Name", "Public key", "Allowed IPs", "Keepalive (s)", "Endpoint", "Zone", "Pre-shared key", "State", ""].map((h) => el("th", { textContent: h }))),
     ...list.map((p, i) => wgPeerRow(p, i)));
   wgPeerPaths();
   renderWgStatus();
@@ -3118,6 +3133,7 @@ function readWgPeers() {
     o.allowed_ips = v("allowed_ips").split(",").map((x) => x.trim()).filter((x) => x);
     if (Number(v("keepalive"))) o.keepalive = Number(v("keepalive")); else delete o.keepalive;
     if (v("endpoint")) o.endpoint = v("endpoint"); else delete o.endpoint;
+    if (v("zone")) o.zone = v("zone"); else delete o.zone;
     const psk = tr.querySelector('[data-key="preshared_key"]').value;
     if (psk) o.preshared_key = psk; else delete o.preshared_key; // left out: the router keeps it
     return o;

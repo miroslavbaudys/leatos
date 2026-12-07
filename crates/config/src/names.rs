@@ -6,7 +6,9 @@
 //! Network masks: bit `k` = `networks[k]` (config order; at most
 //! [`crate::MAX_NETWORKS`]), and bit [`WG_VIEW`] = the WireGuard tunnel
 //! (its peers ask and are named like a network in `wireguard.zone`,
-//! owning `wireguard.address`'s subnet).
+//! owning `wireguard.address`'s subnet). Peers in another zone
+//! (`[[wireguard.peer]] zone`) get a bit per zone after it
+//! ([`Config::wg_views`]), owning their `allowed_ips`.
 
 use crate::{Cidr, Config, DnsViews, Net, Rule, ZONE_WAN};
 use alloc::string::String;
@@ -15,8 +17,15 @@ use core::net::Ipv4Addr;
 
 /// The tunnel's bit in network masks (after the networks').
 pub const WG_VIEW: usize = crate::MAX_NETWORKS;
-/// Its name in `[[dns.host]] networks` (a network of that name wins).
+/// Its name in `[[dns.host]] networks` (a network of that name wins):
+/// every tunnel bit.
 pub const WG_VIEW_NAME: &str = "wireguard";
+/// Further tunnel bits, one per zone peers are in besides
+/// `wireguard.zone`: `WG_VIEW + 1 ..= 30` (bit 31 is the router's own
+/// lookups, `proto_dns::zone::View::ROUTER`).
+pub const WG_EXTRA_VIEWS: usize = 30 - WG_VIEW;
+/// Viewer bits in all: the networks', then the tunnel's.
+const VIEWERS: usize = WG_VIEW + 1 + WG_EXTRA_VIEWS;
 
 /// Who resolves the names of an address: built by
 /// [`Config::name_visibility`], asked per address
@@ -119,15 +128,13 @@ impl Config {
     }
 
     /// The networks named in `names` as a mask (unknown names: no bit);
-    /// [`WG_VIEW_NAME`] is the tunnel.
+    /// [`WG_VIEW_NAME`] is the tunnel (all its bits).
     pub(crate) fn network_mask(&self, names: &[String]) -> u32 {
-        names
-            .iter()
-            .filter_map(|n| self.view_index(n))
-            .fold(0, |m, k| m | 1 << k)
+        names.iter().filter_map(|n| self.view_mask(n)).fold(0, |m, k| m | k)
     }
 
-    /// A name in `[[dns.host]] networks`: its bit.
+    /// A name in `[[dns.host]] networks`: its bit ([`WG_VIEW`] for the
+    /// tunnel; [`Config::view_mask`] has all of the tunnel's).
     pub fn view_index(&self, name: &str) -> Option<usize> {
         self.networks
             .iter()
@@ -135,23 +142,78 @@ impl Config {
             .or_else(|| (name == WG_VIEW_NAME && self.wireguard.is_some()).then_some(WG_VIEW))
     }
 
-    /// Who asks and owns names: (bit, zone, subnet) per network, then the
-    /// tunnel.
-    fn viewers(&self) -> Vec<(usize, &str, Cidr)> {
-        let mut v: Vec<(usize, &str, Cidr)> =
-            self.networks.iter().enumerate().map(|(k, n)| (k, n.zone.as_str(), n.ipv4)).collect();
-        if let Some(w) = &self.wireguard {
-            v.push((WG_VIEW, w.zone.as_str(), w.address));
+    /// A name in `[[dns.host]] networks` or `[[mdns.proxy]] to` as a mask:
+    /// a network's bit, or every tunnel bit for [`WG_VIEW_NAME`].
+    pub fn view_mask(&self, name: &str) -> Option<u32> {
+        match self.view_index(name)? {
+            WG_VIEW => Some(self.wg_view_mask()),
+            k => Some(1 << k),
+        }
+    }
+
+    /// The tunnel's views: (bit, zone), [`WG_VIEW`] for `wireguard.zone`,
+    /// then one per further zone peers are in (first use first, at most
+    /// [`WG_EXTRA_VIEWS`]). Empty without `[wireguard]`.
+    pub fn wg_views(&self) -> Vec<(usize, &str)> {
+        let Some(w) = &self.wireguard else { return Vec::new() };
+        let mut v = alloc::vec![(WG_VIEW, w.zone.as_str())];
+        for p in &w.peers {
+            let z = p.zone_in(w);
+            if !v.iter().any(|&(_, y)| y == z) && v.len() <= WG_EXTRA_VIEWS {
+                v.push((WG_VIEW + v.len(), z));
+            }
         }
         v
     }
 
-    /// The networks (and the tunnel) in zone `zone`, or all for `any`.
+    /// Every tunnel bit.
+    pub fn wg_view_mask(&self) -> u32 {
+        self.wg_views().iter().fold(0, |m, &(k, _)| m | 1 << k)
+    }
+
+    /// The view bit of a peer of `[wireguard]` (its zone's).
+    pub fn wg_peer_view(&self, peer: &crate::WgPeer) -> usize {
+        let Some(w) = &self.wireguard else { return WG_VIEW };
+        let z = peer.zone_in(w);
+        self.wg_views().iter().find(|&&(_, y)| y == z).map_or(WG_VIEW, |&(k, _)| k)
+    }
+
+    /// Who asks and owns names: (bit, zone) per network, then the
+    /// tunnel's views.
+    fn viewers(&self) -> Vec<(usize, &str)> {
+        let mut v: Vec<(usize, &str)> = self.networks.iter().enumerate().map(|(k, n)| (k, n.zone.as_str())).collect();
+        v.extend(self.wg_views());
+        v
+    }
+
+    /// The subnets the viewers own: a peer with a view of its own its
+    /// IPv4 `allowed_ips` (first: they lie inside the tunnel subnet or
+    /// apart from everything else), then each network's and the tunnel's.
+    fn viewer_subnets(&self) -> Vec<(Cidr, usize)> {
+        let mut v = Vec::new();
+        if let Some(w) = &self.wireguard {
+            for p in &w.peers {
+                let k = self.wg_peer_view(p);
+                if k != WG_VIEW {
+                    v.extend(p.allowed_ips.iter().filter_map(|n| n.v4()).map(|n| (n.0, k)));
+                }
+            }
+            v.sort_by_key(|(c, _)| core::cmp::Reverse(c.prefix));
+        }
+        v.extend(self.networks.iter().enumerate().map(|(k, n)| (n.ipv4, k)));
+        if let Some(w) = &self.wireguard {
+            v.push((w.address, WG_VIEW));
+        }
+        v
+    }
+
+    /// The networks (and the tunnel's views) in zone `zone`, or all for
+    /// `any`.
     fn zone_mask(&self, zone: &str) -> u32 {
         self.viewers()
             .iter()
-            .filter(|(_, z, _)| zone == "any" || *z == zone)
-            .fold(0, |m, (k, _, _)| m | 1 << k)
+            .filter(|(_, z)| zone == "any" || *z == zone)
+            .fold(0, |m, (k, _)| m | 1 << k)
     }
 
     /// Who resolves which names (docs/dns-views.md §4).
@@ -161,12 +223,12 @@ impl Config {
             viewer == owner || self.zone(viewer).is_some_and(|z| z.forward_to.iter().any(|t| t == owner))
         };
         let viewers = self.viewers();
-        let mut by_zone = alloc::vec![0u32; WG_VIEW + 1];
-        for &(o, owner_zone, _) in &viewers {
+        let mut by_zone = alloc::vec![0u32; VIEWERS];
+        for &(o, owner_zone) in &viewers {
             by_zone[o] = viewers
                 .iter()
-                .filter(|(_, z, _)| zone_sees(z, owner_zone))
-                .fold(0, |m, (k, _, _)| m | 1 << k);
+                .filter(|(_, z)| zone_sees(z, owner_zone))
+                .fold(0, |m, (k, _)| m | 1 << k);
         }
         let accepts = |r: &&Rule| r.enabled && r.action == crate::Action::Accept && r.to != "router" && r.from != ZONE_WAN;
         let rules = self
@@ -179,7 +241,7 @@ impl Config {
             .map(|r| (self.zone_mask(&r.from), self.zone_mask(&r.to), r.dst.and_then(|n| n.v4())))
             .filter(|(from, to, _)| *from != 0 && *to != 0)
             .collect();
-        let mut subnets: Vec<(Cidr, usize)> = viewers.iter().map(|&(k, _, c)| (c, k)).collect();
+        let mut subnets = self.viewer_subnets();
         let mut routed: Vec<(Cidr, usize)> = self
             .routes
             .iter()

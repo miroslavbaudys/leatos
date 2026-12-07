@@ -320,6 +320,7 @@ fn optional_known(path: &str) -> bool {
             | "wireguard.peer.*.allowed_ips"
             | "wireguard.peer.*.endpoint"
             | "wireguard.peer.*.keepalive"
+            | "wireguard.peer.*.zone"
             | "mdns.proxy.*.domain"
     )
 }

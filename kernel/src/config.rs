@@ -693,6 +693,27 @@ pub struct WgPeer {
     pub allowed: Vec<schema::AnyNet>,
     pub endpoint: Option<core::net::SocketAddr>,
     pub keepalive: u16,
+    /// Zone index: its own (`[[wireguard.peer]] zone`) or the tunnel's.
+    pub zone: u8,
+    /// Its DNS view bit ([`schema::Config::wg_peer_view`]).
+    pub view: usize,
+}
+
+impl Wireguard {
+    /// The same sessions: equal but for zones and views, which change
+    /// only the firewall and DNS (no new handshakes for them).
+    pub fn same_sessions(&self, o: &Wireguard) -> bool {
+        let strip = |w: &Wireguard| {
+            let mut w = w.clone();
+            w.zone = 0;
+            for p in &mut w.peers {
+                p.zone = 0;
+                p.view = 0;
+            }
+            w
+        };
+        strip(self) == strip(o)
+    }
 }
 
 /// The WireGuard server, if configured with a private key (a stored
@@ -720,6 +741,8 @@ pub fn wireguard() -> Option<Wireguard> {
                 allowed: p.allowed_ips.clone(),
                 endpoint: p.endpoint,
                 keepalive: p.keepalive,
+                zone: zone_index(&names, p.zone_in(w)),
+                view: c.wg_peer_view(p),
             })
             .collect(),
     })
@@ -1063,7 +1086,8 @@ pub fn mdns_rules() -> Vec<proto_mdns::Rule> {
 /// The enabled `[[mdns.proxy]]` entries for `proto_mdns::Proxy`
 /// (docs/mdns.md §9): `from` as an index into [`networks`], `to` as DNS
 /// view bits (network `k` = bit `k`, the tunnel = bit
-/// [`schema::WG_VIEW`], as `proto_dns::zone::View`).
+/// [`schema::WG_VIEW`] and its peers' zones' bits after it, as
+/// `proto_dns::zone::View`).
 pub fn mdns_proxy_rules() -> Vec<proto_mdns::ProxyRule> {
     let c = get();
     let idx = |name: &str| c.networks.iter().position(|n| n.name == name);
@@ -1072,7 +1096,7 @@ pub fn mdns_proxy_rules() -> Vec<proto_mdns::ProxyRule> {
         .iter()
         .filter(|r| r.enabled)
         .filter_map(|r| {
-            let to = r.to.iter().filter_map(|t| c.view_index(t)).fold(0u32, |m, k| m | 1 << k);
+            let to = r.to.iter().filter_map(|t| c.view_mask(t)).fold(0u32, |m, k| m | k);
             Some(proto_mdns::ProxyRule {
                 from: idx(&r.from)?,
                 to,

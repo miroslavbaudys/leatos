@@ -392,6 +392,11 @@ pub struct Networks {
     pub routes6: Vec<(Ipv6Addr, u8, Ipv6Addr)>,
     /// The tunnel's link (`[wireguard]`), `None` = off.
     pub tunnel: Option<TunnelSlot>,
+    /// Peers in a zone other than the tunnel's: their `allowed_ips`
+    /// (prefix, length, zone) by family, for the forwarder's
+    /// `set_addr_zones` on the tunnel's link.
+    pub peer_zones4: Vec<(Ipv4Addr, u8, u8)>,
+    pub peer_zones6: Vec<(Ipv6Addr, u8, u8)>,
 }
 
 /// The tunnel's link as the datapath applies it.

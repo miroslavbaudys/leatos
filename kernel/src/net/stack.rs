@@ -688,6 +688,16 @@ pub fn place_networks(
     let nets = crate::config::networks();
     let names: Vec<&str> = nets.iter().map(|n| n.name.as_str()).collect();
     let (slots, links) = shared::assign_slots(prev, &names);
+    let wg = crate::config::wireguard();
+    let (mut peer_zones4, mut peer_zones6) = (Vec::new(), Vec::new());
+    for p in wg.iter().flat_map(|w| w.peers.iter().filter(|p| p.zone != w.zone)) {
+        for n in &p.allowed {
+            match n {
+                crate::config::schema::AnyNet::V4(n) => peer_zones4.push((n.0.addr, n.0.prefix, p.zone)),
+                crate::config::schema::AnyNet::V6(n) => peer_zones6.push((n.addr, n.prefix, p.zone)),
+            }
+        }
+    }
     let msg = shared::Networks {
         nets: nets
             .iter()
@@ -705,12 +715,14 @@ pub fn place_networks(
         policy: crate::config::firewall(),
         routes: crate::config::static_routes(),
         routes6: crate::config::static_routes6(),
-        tunnel: crate::config::wireguard().map(|w| shared::TunnelSlot {
+        tunnel: wg.map(|w| shared::TunnelSlot {
             addr: (w.addr, w.prefix),
             addr6: w.addr6,
             zone: w.zone,
             mtu: crate::net::wg::Wg::mtu(&w),
         }),
+        peer_zones4,
+        peer_zones6,
     };
     (slots, links, msg)
 }

@@ -56,6 +56,10 @@ enum Op {
     SetPolicy(bool, Option<u16>),
     SetMtu(u16),
     SetWanAddr(Option<Addr>),
+    /// Zones by address on interface `ifx % 3` (WireGuard peers in zones
+    /// of their own): IPv4 prefixes, IPv6 host prefixes (network, host,
+    /// length), each with a zone `% 3`; then a recheck.
+    SetAddrZones { ifx: u8, v4: Vec<(Addr, u8, u8)>, v6: Vec<(u8, u8, u8, u8)> },
 }
 
 fn policy() -> Policy {
@@ -746,6 +750,14 @@ fuzz_target!(|ops: Vec<Op>| {
             }
             Op::SetWanAddr(a) => {
                 fw.set_addr(WAN, a.map(|a| (a.get(), 24)));
+                continue;
+            }
+            Op::SetAddrZones { ifx, v4, v6 } => {
+                let v4: Vec<_> = v4.iter().take(8).map(|&(a, l, z)| (a.get(), l % 33, z % 3)).collect();
+                let v6: Vec<_> =
+                    v6.iter().take(8).map(|&(i, n, l, z)| (host6(i as usize % 3, n & 1 != 0, u16::from(n >> 1)), l % 129, z % 3)).collect();
+                fw.set_addr_zones(ifx % 3, &v4, &v6);
+                fw.recheck();
                 continue;
             }
         };

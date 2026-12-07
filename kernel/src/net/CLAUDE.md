@@ -98,8 +98,10 @@ counters `/api/status` `local.tcp`. `svc` sleeps until the earliest `Tcp::next_d
   tunnel's link, handshakes to `WgShared::hs_rx`), `tx_peer` / `outer_hop` (`Datapath::to_tunnel`
   marks `PacketMeta::wg_peer` and resolves the WAN's next hop), `seal` (in `flush_port`, before
   PPPoE encap). State in `shared::WgShared` (peer slots: keyring, endpoint, event flags).
-- `Wg` in `svc`: config (`config::wireguard`; any change restarts the sessions), mac1 / cookies,
-  handshakes, timers, keepalives (`Datapath::send_tunnel`), `/api/status` `wg` (`wg::status`).
+- `Wg` in `svc`: config (`config::wireguard`; any change but zones restarts the sessions), mac1 /
+  cookies, handshakes, timers, keepalives (`Datapath::send_tunnel`), `/api/status` `wg`
+  (`wg::status`). Peers in a zone of their own: `Networks::peer_zones4/6` →
+  `Forwarder::set_addr_zones` on the tunnel's link (zone by source / destination address).
 
 ## Services task: `svc.rs`
 
@@ -117,7 +119,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   random upstream port per query on the WAN (bound in `local` and `CLIENT_PORTS`), DHCP :67 (replies
   broadcast from the network's address). With IPv6 an RA `Advertiser` per network, frames straight
   into the port qdisc; retired ones send a last RA. With `[wireguard]` also DNS :53 on the
-  tunnel's link (`TunnelDns`: view `WG_VIEW`, UDP and TCP (`tunnel_tcp`), IPv4 and IPv6, replies
+  tunnel's link (`TunnelDns`: view `WG_VIEW`, or a peer's own zone's by source address
+  (`view_of`), UDP and TCP (`tunnel_tcp`), IPv4 and IPv6, replies
   from the tunnel address, the peers' names: A, and AAAA from `address6`, rebuilt with the
   clients' AAAA in `refresh_aaaa`).
 - `dns_tcp.rs`: DNS over TCP from clients (RFC 7766): 4 TCP :53 sockets per network, framing in

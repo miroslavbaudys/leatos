@@ -1017,6 +1017,19 @@ fn wireguard(c: &Config, x: &mut Issues) {
         {
             x.add(format!("{p}.endpoint"), "must be a unicast address with a port (198.51.100.7:51820)");
         }
+        if let Some(z) = peer.zone.as_deref().filter(|z| !z.is_empty()) {
+            match c.zone(z) {
+                None => x.add(format!("{p}.zone"), format!("there is no zone \"{z}\"")),
+                Some(_) if z == ZONE_WAN => x.add(format!("{p}.zone"), "a peer cannot be in the wan zone"),
+                Some(_) => {}
+            }
+        }
+    }
+    let mut zones: Vec<&str> = w.peers.iter().map(|p| p.zone_in(w)).filter(|&z| z != w.zone).collect();
+    zones.sort_unstable();
+    zones.dedup();
+    if zones.len() > crate::names::WG_EXTRA_VIEWS {
+        x.add("wireguard.peer", format!("peers in at most {} zones besides wireguard.zone", crate::names::WG_EXTRA_VIEWS));
     }
 }
 

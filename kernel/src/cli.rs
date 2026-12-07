@@ -702,9 +702,12 @@ fn dns_block(ctx: &Ctx, arg: BlockArg) {
                 .map(|n| n.name.as_str())
                 .enumerate()
                 .chain(core::iter::once((schema::WG_VIEW, schema::WG_VIEW_NAME)));
+            // The tunnel: its bit and its peers' zones' after it.
+            let count = |bit: usize| if bit == schema::WG_VIEW { views[bit..31].iter().sum() } else { views[bit] };
             let mut by = String::new();
             for (bit, name) in names {
-                if let Some(&n) = views.get(bit).filter(|&&n| n > 0) {
+                let n: u64 = count(bit);
+                if n > 0 {
                     let _ = write!(by, " {name} {n}");
                 }
             }

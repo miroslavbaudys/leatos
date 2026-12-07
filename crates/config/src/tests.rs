@@ -1,5 +1,6 @@
 use crate::*;
 use alloc::string::String;
+use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -2274,6 +2275,7 @@ fn wg(c: &mut Config) -> &mut Wireguard {
             allowed_ips: vec!["10.99.0.2".parse().unwrap()],
             endpoint: None,
             keepalive: 0,
+            zone: None,
         }],
         ..Wireguard::default()
     })
@@ -2437,6 +2439,11 @@ fn wg_checks() {
     assert!(peer(|p| p.allowed_ips.push("172.16.5.0/24".parse().unwrap())).is_empty(), "another site's network");
     assert_eq!(peer(|p| p.endpoint = Some("0.0.0.0:51820".parse().unwrap())), ["wireguard.peer.phone.endpoint"]);
     assert_eq!(peer(|p| p.endpoint = Some("198.51.100.7:0".parse().unwrap())), ["wireguard.peer.phone.endpoint"]);
+    // A zone of its own: one that exists, not the WAN's; empty = the tunnel's.
+    assert_eq!(peer(|p| p.zone = Some("vpn".into())), ["wireguard.peer.phone.zone"]);
+    assert_eq!(peer(|p| p.zone = Some("wan".into())), ["wireguard.peer.phone.zone"]);
+    assert!(peer(|p| p.zone = Some("lan".into())).is_empty());
+    assert!(peer(|p| p.zone = Some(String::new())).is_empty());
     // Two peers: names, keys and prefixes apart.
     let two = |f: fn(&mut WgPeer)| {
         issues(|c| {
@@ -2565,6 +2572,66 @@ fn wg_dns_views() {
         host(&none).validate().unwrap_err().iter().map(|i| i.path.as_str()).collect::<Vec<_>>(),
         ["dns.host[0].networks[0]"]
     );
+}
+
+#[test]
+fn wg_peer_zones() {
+    let doc = format!("{WG_DOC}zone = \"vpn\"\n\n[[zone]]\nname = \"vpn\"\nforward_to = []\n");
+    let mut c = parse(&doc).unwrap();
+    assert!(c.validate().is_ok(), "{:?}", c.validate());
+    let w = c.wireguard.as_ref().unwrap();
+    assert_eq!(w.peers[1].zone.as_deref(), Some("vpn"), "the last peer (office)");
+    assert_eq!(w.peers[0].zone_in(w), "lan");
+    assert_eq!(w.peers[1].zone_in(w), "vpn");
+    assert!(c.to_toml().contains("zone = \"vpn\""), "written back");
+    assert_eq!(c.wg_views(), [(WG_VIEW, "lan"), (WG_VIEW + 1, "vpn")]);
+    assert_eq!(c.wg_peer_view(&w.peers[0]), WG_VIEW);
+    assert_eq!(c.wg_peer_view(&w.peers[1]), WG_VIEW + 1);
+    assert_eq!(c.view_mask(WG_VIEW_NAME), Some(3 << WG_VIEW), "every tunnel bit");
+    assert_eq!(c.view_mask("lan"), Some(1));
+    // DNS views: the vpn peer (and its site) sees only its own names; the
+    // LAN and the lan peers do not see it.
+    const LAN: u32 = 1;
+    const WG: u32 = 1 << WG_VIEW;
+    const VPN: u32 = 1 << (WG_VIEW + 1);
+    c.dns.views = DnsViews::Firewall;
+    let v = c.name_visibility();
+    assert_eq!(v.all_networks(), LAN | WG | VPN);
+    assert_eq!(v.seen_by(ip(10, 10, 0, 20)), LAN | WG, "a LAN host");
+    assert_eq!(v.seen_by(ip(10, 99, 0, 2)), LAN | WG, "the lan peer");
+    assert_eq!(v.seen_by(ip(10, 99, 0, 3)), VPN, "the vpn peer");
+    assert_eq!(v.seen_by(ip(172, 16, 5, 9)), VPN, "behind the vpn peer");
+    // Its zone may reach the LAN: it sees the LAN's names.
+    c.zones.last_mut().unwrap().forward_to = vec!["lan".into()];
+    assert_eq!(c.name_visibility().seen_by(ip(10, 10, 0, 20)), LAN | WG | VPN);
+    // `networks = ["wireguard"]`: every tunnel bit.
+    c.dns.hosts.push(DnsHost { name: "nas".into(), ip: ip(10, 10, 0, 5), networks: vec![WG_VIEW_NAME.into()] });
+    assert_eq!(c.local_hosts()[0].networks, Some(WG | VPN));
+    // Peers in the tunnel's zone get no bit of their own.
+    let mut same = parse(&doc).unwrap();
+    same.wireguard.as_mut().unwrap().peers[1].zone = Some("lan".into());
+    assert_eq!(same.wg_views(), [(WG_VIEW, "lan")]);
+    // At most WG_EXTRA_VIEWS further zones.
+    let mut many = parse(WG_DOC).unwrap();
+    let w = many.wireguard.as_mut().unwrap();
+    let base = w.peers[0].clone();
+    w.peers.clear();
+    for i in 0..=WG_EXTRA_VIEWS {
+        let mut p = base.clone();
+        p.name = format!("p{i}");
+        p.public_key = WgKey(core::array::from_fn(|k| (k + 2 * i + 1) as u8));
+        p.allowed_ips = vec![format!("10.99.0.{}", i + 2).parse().unwrap()];
+        p.zone = Some(format!("z{i}"));
+        w.peers.push(p);
+    }
+    for i in 0..=WG_EXTRA_VIEWS {
+        many.zones.push(Zone { name: format!("z{i}"), input: Policy::Accept, allow: vec![], forward_to: vec![] });
+    }
+    let e = many.validate().unwrap_err();
+    assert!(e.iter().any(|i| i.path == "wireguard.peer"), "{e:?}");
+    assert_eq!(many.wg_views().len(), 1 + WG_EXTRA_VIEWS, "capped");
+    many.wireguard.as_mut().unwrap().peers.pop();
+    assert!(many.validate().is_ok(), "{:?}", many.validate());
 }
 
 #[test]

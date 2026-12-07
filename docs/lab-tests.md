@@ -238,8 +238,13 @@ number: the connection ends, the check fails). No shaping phase, ECN or queue ch
 - Negative controls, each failing the checks it breaks: `LAB_WG_KEY=wrong` (the router expects
   another key: no session), `LAB_WG_ALLOWED=0` (the peer's address outside its `allowed_ips`: the
   router drops the inner packets, `wg.src` counts), `LAB_WG_ZONE=closed` (zone without
-  `forward_to`: the router answers, the client does not), `LAB_WG_SECTION=0` (no section: the WAN
-  stays silent).
+  `forward_to`: the router answers, the client does not), `LAB_WG_ZONE=peer-closed` (the tunnel in
+  `lan`, the peer alone in that closed zone through `[[wireguard.peer]] zone`: fails like `closed`),
+  `LAB_WG_SECTION=0` (no section: the WAN stays silent).
+- A zone per peer: `LAB_WG_ZONE=peer` puts the tunnel in the closed zone and the peer in `lan`;
+  every check must pass (with the peer's zone ignored it fails like `closed`). 2026-12-07: passes
+  on aarch64 HVF, TCG, over PPPoE and on x86_64 `QEMU_SMP=4 QEMU_NIC=igb`; `peer-closed` fails
+  exactly the checks `closed` fails (client ping, TCP, the CAKE check INVALID).
 - Passes also with `LAB_PPPOE=pap`, `LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb` and TCG
   (2026-11-29; again 2026-11-30 with the `router.home.arpa` checks, the replay one too over
   PPPoE; 2026-12-04 with the DNS checks over IPv6 and TCP).

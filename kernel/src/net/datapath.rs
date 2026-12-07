@@ -630,6 +630,8 @@ impl Datapath {
             let mut f = s.lock();
             f.set_addr(t as IfIndex, ta);
             f.set_zone(t as IfIndex, n.tunnel.map_or(1, |x| x.zone));
+            // Peers in zones of their own (by their allowed IPs).
+            f.set_addr_zones(t as IfIndex, &n.peer_zones4, &n.peer_zones6);
             f.set_gua6(t as IfIndex, n.tunnel.and_then(|x| x.addr6));
             if let Some(x) = n.tunnel {
                 f.set_mtu(t as IfIndex, x.mtu);

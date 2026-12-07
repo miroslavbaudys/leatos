@@ -67,7 +67,10 @@ client asking another network's router address is still answered as its
 own network. The router's own lookups (`ntp::SELF_CLIENT`) use a `ROUTER`
 view that sees everything. WireGuard's peers (docs/wireguard.md §7) ask on the tunnel's link and
 are one more viewer, bit `config::WG_VIEW` (16), in `wireguard.zone` and owning its subnet; in
-`[[dns.host]] networks` they are `wireguard`. Unlike a network asking another network's router
+`[[dns.host]] networks` they are `wireguard`. Peers in a zone of their own
+(`[[wireguard.peer]] zone`) are a viewer per zone, bits 17–30 (`Config::wg_views`), owning their
+`allowed_ips`; their queries are told apart by source address, which the tunnel enforces per
+peer, and `wireguard` names all the tunnel's bits. Unlike a network asking another network's router
 address, a peer gets the tunnel address for `router.<domain>`: the tunnel's link answers on
 nothing else.
 

@@ -402,6 +402,12 @@
 #                        router drops it: wg.src counts)
 #   LAB_WG_ZONE=closed   wg0 in a zone without forward_to (the router
 #                        answers, the client does not)
+#   LAB_WG_ZONE=peer-closed  wg0 in lan, the peer alone in that closed zone
+#                        ([[wireguard.peer]] zone; fails like closed)
+#                        Per-peer zone: LAB_WG_ZONE=peer puts wg0 in the
+#                        closed zone and the peer in lan: every check must
+#                        pass (with the peer's zone ignored it fails like
+#                        closed).
 #   LAB_WG_SECTION=0     no [wireguard] section (the WAN stays silent)
 #                        Replay: when the client says, three of the ISP's
 #                        data messages from the WAN capture are sent again
@@ -840,10 +846,12 @@ fi
 wg_toml() {
   [[ -n "$WG" && "$WG_SECTION" == 1 ]] || return 0
   printf '\n[wireguard]\nprivate_key = "%s"\naddress = "10.99.0.1/24"\naddress6 = "fd00:99::1/64"\n' "$WG_ROUTER_PRIV"
-  [[ "$WG_ZONE" == closed ]] && printf 'zone = "vpn"\n'
+  [[ "$WG_ZONE" == closed || "$WG_ZONE" == peer ]] && printf 'zone = "vpn"\n'
   printf '\n[[wireguard.peer]]\nname = "isp"\npublic_key = "%s"\nallowed_ips = ["%s", "fd00:99::2/128"]\n' \
     "$WG_ISP_PUB" "$([[ "$WG_ALLOWED" == 1 ]] && echo 10.99.0.2 || echo 10.99.0.9)"
-  [[ "$WG_ZONE" == closed ]] && printf '\n[[zone]]\nname = "vpn"\ninput = "accept"\nforward_to = []\n'
+  [[ "$WG_ZONE" == peer ]] && printf 'zone = "lan"\n'
+  [[ "$WG_ZONE" == peer-closed ]] && printf 'zone = "vpn"\n'
+  [[ "$WG_ZONE" == lan ]] || printf '\n[[zone]]\nname = "vpn"\ninput = "accept"\nforward_to = []\n'
   return 0
 }
 # The router's [dns] section: DNS over TLS (LAB_DOT=1), views and local

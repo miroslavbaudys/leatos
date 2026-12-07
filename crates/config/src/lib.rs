@@ -32,7 +32,7 @@ mod types;
 mod validate;
 
 pub use edit::{diff_lines, flat_lines, is_secret_path};
-pub use names::{HostName, LocalHost, NameVisibility, WG_VIEW, WG_VIEW_NAME};
+pub use names::{HostName, LocalHost, NameVisibility, WG_EXTRA_VIEWS, WG_VIEW, WG_VIEW_NAME};
 pub use types::{AnyNet, Cidr, Cidr6, Mac, Net, PortRange, RedirectTo, Target, WgKey};
 pub use validate::Issue;
 pub use validate::{MAX_NETWORKS, MAX_VLAN_ID};
@@ -1361,6 +1361,17 @@ pub struct WgPeer {
     /// the peer open.
     #[serde(default, skip_serializing_if = "is_zero_u16")]
     pub keepalive: u16,
+    /// Firewall zone of this peer (its `allowed_ips`); unset or empty =
+    /// `wireguard.zone`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+}
+
+impl WgPeer {
+    /// Its zone: its own, else the tunnel's (`w.zone`).
+    pub fn zone_in<'a>(&'a self, w: &'a Wireguard) -> &'a str {
+        self.zone.as_deref().filter(|z| !z.is_empty()).unwrap_or(&w.zone)
+    }
 }
 
 fn is_zero_u16(v: &u16) -> bool {

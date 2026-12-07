@@ -708,6 +708,19 @@ pub struct Forwarder {
     /// Drop forwarded IPv4 martians ([`DropReason::Martian`]); off only for
     /// the lab's negative control.
     pub martians: bool,
+    /// Zones by address on one interface ([`Forwarder::set_addr_zones`]).
+    addr_zones: AddrZones,
+}
+
+/// Zones by address on one interface: the WireGuard tunnel, whose peers
+/// may each be in a zone of their own (their `allowed_ips`, which the
+/// tunnel enforces as their source addresses). (prefix, length, zone),
+/// longest first; an address in none is in the interface's zone.
+#[derive(Clone, Debug, Default)]
+struct AddrZones {
+    ifx: Option<IfIndex>,
+    v4: Vec<(Ipv4Addr, u8, u8)>,
+    v6: Vec<(Ipv6Addr, u8, u8)>,
 }
 
 /// An address no forwarded IPv4 packet may carry (RFC 1812 §5.3.7, RFC
@@ -1135,6 +1148,7 @@ impl Forwarder {
             lan_antispoof: true,
             icmp6_ext: true,
             martians: true,
+            addr_zones: AddrZones::default(),
         }
     }
 
@@ -1342,6 +1356,48 @@ impl Forwarder {
         self.ifs[ifx as usize].zone = zone;
     }
 
+    /// Zones by address on `ifx` (the WireGuard tunnel's peers in zones of
+    /// their own: their `allowed_ips`): a packet from (into the router) or
+    /// to (out of it) an address in one of the prefixes is in its zone,
+    /// any other address in the interface's ([`Forwarder::set_zone`]).
+    /// Only one interface has them; empty lists remove them. Prefixes of
+    /// one family must not overlap, or the longest wins. For new flows;
+    /// tracked ones: [`Forwarder::recheck`].
+    pub fn set_addr_zones(&mut self, ifx: IfIndex, v4: &[(Ipv4Addr, u8, u8)], v6: &[(Ipv6Addr, u8, u8)]) {
+        use crate::route::RouteAddr;
+        let mut z = AddrZones {
+            ifx: (!v4.is_empty() || !v6.is_empty()).then_some(ifx),
+            v4: v4.iter().map(|&(a, l, z)| (a.masked(l), l.min(32), z)).collect(),
+            v6: v6.iter().map(|&(a, l, z)| (a.masked(l), l.min(128), z)).collect(),
+        };
+        z.v4.sort_by_key(|&(_, l, _)| core::cmp::Reverse(l));
+        z.v6.sort_by_key(|&(_, l, _)| core::cmp::Reverse(l));
+        self.addr_zones = z;
+    }
+
+    /// Interface `ifx` as seen by a packet from or to `a` on it: its zone
+    /// is `a`'s ([`Forwarder::set_addr_zones`]).
+    fn at4(&self, ifx: IfIndex, a: Ipv4Addr) -> Interface {
+        let mut i = self.ifs[ifx as usize];
+        if self.addr_zones.ifx == Some(ifx)
+            && let Some(&(_, _, z)) = self.addr_zones.v4.iter().find(|&&(p, l, _)| in_net(a, Some((p, l))))
+        {
+            i.zone = z;
+        }
+        i
+    }
+
+    /// [`Forwarder::at4`] for IPv6.
+    fn at6(&self, ifx: IfIndex, a: Ipv6Addr) -> Interface {
+        let mut i = self.ifs[ifx as usize];
+        if self.addr_zones.ifx == Some(ifx)
+            && let Some(&(_, _, z)) = self.addr_zones.v6.iter().find(|&&(p, l, _)| in_net6(a, Some((p, l))))
+        {
+            i.zone = z;
+        }
+        i
+    }
+
     /// Largest IP packet `ifx` sends; bigger forwarded packets get ICMP
     /// "fragmentation needed" (DF) or are dropped, and TCP SYNs through
     /// it have their MSS clamped to fit.
@@ -1471,7 +1527,7 @@ impl Forwarder {
         if a.egress == b.egress {
             return false;
         }
-        let (from, to) = (self.ifs[a.egress as usize], self.ifs[b.egress as usize]);
+        let (from, to) = (self.at6(a.egress, t.src), self.at6(b.egress, t.dst));
         self.allowed6(&from, &to, t.proto, (t.src, t.dst), matches!(t.proto, PROTO_TCP | PROTO_UDP).then_some(t.dport)).0 == Action::Accept
     }
 
@@ -1502,7 +1558,7 @@ impl Forwarder {
             .lookup(t.src)
             .filter(|r| self.ifs[r.egress as usize].role == Role::Lan)
             .map_or(wan as IfIndex, |r| r.egress);
-        let iface = self.ifs[ingress as usize];
+        let iface = self.at4(ingress, t.src);
         let ported = matches!(t.proto, PROTO_TCP | PROTO_UDP);
         let dnat_now = self
             .forward_for(&iface, t)
@@ -1531,7 +1587,7 @@ impl Forwarder {
         if route.egress == ingress {
             return false;
         }
-        let egress = self.ifs[route.egress as usize];
+        let egress = self.at4(route.egress, t.dst);
         let ports = ported.then_some(t.dport);
         let rule = self
             .policy
@@ -1690,7 +1746,7 @@ impl Forwarder {
     fn forward6(&mut self, now: u64, ingress: IfIndex, buf: &mut [u8], len: usize, v: &V6) -> Verdict {
         let f = &buf[..len];
         let (src, dst) = (v.src(f), v.dst(f));
-        let iface = self.ifs[ingress as usize];
+        let iface = self.at6(ingress, src);
         // Never forwarded (RFC 4291 §2.5.6): link-local either side;
         // unspecified, loopback or multicast sources.
         let link_local = |a: Ipv6Addr| a.segments()[0] & 0xffc0 == 0xfe80;
@@ -1759,7 +1815,7 @@ impl Forwarder {
         if route.egress == ingress && route.kind != RouteKind::Static {
             return self.drop(DropReason::Hairpin);
         }
-        let egress_if = self.ifs[route.egress as usize];
+        let egress_if = self.at6(route.egress, dst);
         let hit = match &key {
             Key6::Flow(t, _) => self.ct6.lookup_live(now, t),
             Key6::Related(inner) => self.ct6.lookup_live(now, &inner.inverse()),
@@ -1999,7 +2055,7 @@ impl Forwarder {
     /// needed (no multicast routing) and dropped.
     fn input6(&mut self, now: u64, ingress: IfIndex, buf: &mut [u8], len: usize, v: &Ipv6View) -> Verdict {
         let f = &buf[..len];
-        let zone = self.ifs[ingress as usize].zone;
+        let zone = self.at6(ingress, v.src(f)).zone;
         let l4 = |n: usize| v.has_l4() && v.l4_len >= n;
         if v.proto == PROTO_ICMPV6 && l4(1) {
             match f[v.l4] {
@@ -2077,7 +2133,7 @@ impl Forwarder {
     /// is no way in for anyone else.
     fn input(&mut self, now: u64, ingress: IfIndex, buf: &mut [u8], len: usize, v: &Ipv4View) -> Verdict {
         let f = &buf[..len];
-        let zone = self.ifs[ingress as usize].zone;
+        let zone = self.at4(ingress, v.src(f)).zone;
         let dport = (v.l4_len >= 4 && !v.is_fragment).then(|| wire::get16(f, v.l4 + 2));
         let icmp_type = (v.proto == PROTO_ICMP && v.l4_len >= 1 && !v.is_fragment).then(|| f[v.l4]);
         let reply = match v.proto {
@@ -2289,6 +2345,7 @@ impl Forwarder {
         if iface.role == Role::Wan && self.wan_antispoof && self.spoofed_from_wan(&iface, v.src(f)) {
             return self.drop(DropReason::Spoofed);
         }
+        let iface = self.at4(ingress, v.src(f));
         let Some((my_ip, my_len)) = iface.addr else {
             return self.local();
         }; // e.g. WAN DHCP in progress
@@ -2378,7 +2435,7 @@ impl Forwarder {
         if route.egress == ingress && !nat_conn && dnat.is_none() {
             return self.drop(DropReason::Hairpin);
         }
-        let egress_if = self.ifs[route.egress as usize];
+        let egress_if = self.at4(route.egress, out_dst);
 
         // Firewall + conntrack for new flows.
         let (id, dir) = match hit {
@@ -3602,6 +3659,58 @@ mod tests {
         fw.set_policy(Some(Policy { forward: vec![0, 0b001, 0b001], ..Policy::default() }));
         fw.ifs[GUEST as usize].zone = 1;
         let mut f = tcp_frame(GUEST_MAC, GUEST_HOST, HOST, 5001, 22, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, GUEST, &mut f), Verdict::Forward { egress: LAN, .. }));
+    }
+
+    /// The WireGuard case: one interface (here the guest's, in zone 1 like
+    /// the LAN) whose hosts are in zones of their own by address.
+    #[test]
+    fn zones_by_address_on_one_interface() {
+        let mut fw = router();
+        zoned(&mut fw);
+        // Zone 1 (lan) reaches the WAN and itself; zone 2 the WAN only and
+        // only DNS on the router.
+        fw.set_policy(Some(Policy {
+            forward: vec![0, 0b001, 0b001],
+            input: vec![None, None, Some(svc::DNS)],
+            ..Policy::default()
+        }));
+        fw.set_zone(GUEST, 1);
+        let other = Ipv4Addr::new(10, 20, 0, 101);
+        fw.set_addr_zones(GUEST, &[(GUEST_HOST, 32, 2)], &[]);
+        // From the address in zone 2: to the LAN refused, to the WAN fine.
+        let mut f = tcp_frame(GUEST_MAC, GUEST_HOST, HOST, 5000, 22, TCP_SYN);
+        assert_eq!(run(&mut fw, 0, GUEST, &mut f), Verdict::Drop(DropReason::Firewall));
+        let mut f = tcp_frame(GUEST_MAC, GUEST_HOST, SERVER, 5000, 443, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, GUEST, &mut f), Verdict::Forward { egress: WAN, .. }));
+        // Another address on the interface: its zone (1), same as the LAN.
+        let mut f = tcp_frame(GUEST_MAC, other, HOST, 5001, 22, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, GUEST, &mut f), Verdict::Forward { egress: LAN, .. }));
+        // Towards it: the LAN (zone 1) may not open flows to zone 2.
+        let mut f = tcp_frame(LAN_MAC, HOST, GUEST_HOST, 6000, 80, TCP_SYN);
+        assert_eq!(run(&mut fw, 0, LAN, &mut f), Verdict::Drop(DropReason::Firewall));
+        let mut f = tcp_frame(LAN_MAC, HOST, other, 6001, 80, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { egress: GUEST, .. }));
+        // The router itself: zone 2's input policy.
+        let udp = |src, dport| {
+            let d = udp_datagram(src, ROUTER_GUEST, 5353, dport, b"q");
+            to(GUEST_MAC, ipv4_frame(src, ROUTER_GUEST, PROTO_UDP, 64, &d))
+        };
+        assert_eq!(run(&mut fw, 0, GUEST, &mut udp(GUEST_HOST, 53)), Verdict::Local);
+        assert_eq!(run(&mut fw, 0, GUEST, &mut udp(GUEST_HOST, 123)), Verdict::Drop(DropReason::Input));
+        assert_eq!(run(&mut fw, 0, GUEST, &mut udp(other, 123)), Verdict::Local);
+        // Moving `other` into zone 2 ends its LAN connections (recheck) and
+        // refuses new ones; removing the table puts both back in zone 1.
+        fw.set_addr_zones(GUEST, &[(Ipv4Addr::new(10, 20, 0, 100), 31, 2)], &[]);
+        assert_eq!(fw.recheck(), 2, "other → LAN and LAN → other");
+        let mut f = tcp_frame(GUEST_MAC, other, HOST, 5002, 22, TCP_SYN);
+        assert_eq!(run(&mut fw, 0, GUEST, &mut f), Verdict::Drop(DropReason::Firewall));
+        fw.set_addr_zones(GUEST, &[], &[]);
+        let mut f = tcp_frame(GUEST_MAC, GUEST_HOST, HOST, 5003, 22, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, GUEST, &mut f), Verdict::Forward { egress: LAN, .. }));
+        // Only the interface given: the same address elsewhere keeps its zone.
+        fw.set_addr_zones(LAN, &[(GUEST_HOST, 32, 2)], &[]);
+        let mut f = tcp_frame(GUEST_MAC, GUEST_HOST, HOST, 5004, 22, TCP_SYN);
         assert!(matches!(run(&mut fw, 0, GUEST, &mut f), Verdict::Forward { egress: LAN, .. }));
     }
 
@@ -5489,6 +5598,32 @@ mod tests {
         assert!(matches!(run(&mut fw, 2, LAN, &mut e), Verdict::Forward6 { egress: WAN, .. }));
         let mut e = frame6(WAN_MAC, S6, H6, 60, PROTO_ICMPV6, &echo6(S6, H6, 129, 7));
         assert!(matches!(run(&mut fw, 3, WAN, &mut e), Verdict::Forward6 { egress: LAN, .. }));
+    }
+
+    #[test]
+    fn ipv6_zones_by_address() {
+        let mut fw = router6f();
+        fw.set_policy(Some(Policy {
+            forward: vec![0, 0b001, 0b001],
+            input: vec![Some(0), None, Some(svc::DNS)],
+            ..Policy::default()
+        }));
+        fw.set_zone(GUEST, 1);
+        const G6B: &str = "2001:db8:100:1::11";
+        fw.set_addr_zones(GUEST, &[], &[(a6(G6), 128, 2)]);
+        let mut f = frame6(GUEST_MAC, G6, H6, 64, PROTO_TCP, &tcp6(G6, H6, 5000, 22, wire::TCP_SYN, None));
+        assert_eq!(run(&mut fw, 0, GUEST, &mut f), dropped(DropReason::Firewall), "zone 2 → lan");
+        let mut f = frame6(GUEST_MAC, G6B, H6, 64, PROTO_TCP, &tcp6(G6B, H6, 5001, 22, wire::TCP_SYN, None));
+        assert!(matches!(run(&mut fw, 0, GUEST, &mut f), Verdict::Forward6 { egress: LAN, .. }), "zone 1 → lan");
+        let mut f = frame6(LAN_MAC, H6, G6, 64, PROTO_TCP, &tcp6(H6, G6, 6000, 22, wire::TCP_SYN, None));
+        assert_eq!(run(&mut fw, 0, LAN, &mut f), dropped(DropReason::Firewall), "lan → zone 2");
+        // The router: zone 2 gets DNS only.
+        let g = "2001:db8:100:1::1";
+        assert_eq!(v6(&mut fw, GUEST, frame6(GUEST_MAC, G6, g, 64, PROTO_UDP, &udp6(G6, g, 5000, 123, b"x"))), dropped(DropReason::Input));
+        assert_eq!(v6(&mut fw, GUEST, frame6(GUEST_MAC, G6B, g, 64, PROTO_UDP, &udp6(G6B, g, 5000, 123, b"x"))), LOCAL);
+        // Recheck: G6B moved into zone 2 loses its LAN connection.
+        fw.set_addr_zones(GUEST, &[], &[(a6(G6), 120, 2)]);
+        assert_eq!(fw.recheck(), 1);
     }
 
     #[test]

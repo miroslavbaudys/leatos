@@ -2124,8 +2124,10 @@ fn status_json(
                 .enumerate()
                 .chain(core::iter::once((config::schema::WG_VIEW, config::schema::WG_VIEW_NAME)));
             let mut first = true;
+            // The tunnel: its bit and its peers' zones' after it.
+            let count = |bit: usize| if bit == config::schema::WG_VIEW { views[bit..31].iter().sum() } else { views[bit] };
             for (bit, name) in names {
-                let n = views.get(bit).copied().unwrap_or(0);
+                let n: u64 = count(bit);
                 if n > 0 {
                     let _ = write!(s, "{}{{\"name\":{},\"blocked\":{n}}}", if first { "" } else { "," }, json_str(name));
                     first = false;

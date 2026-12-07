@@ -517,6 +517,7 @@ preshared_key = "…"            # secret, optional (`wg genpsk`)
 allowed_ips = ["10.99.0.2", "fd00:99::2"]
 # endpoint = "198.51.100.7:51820"  # only for the router to start (site-to-site)
 # keepalive = 25               # persistent keepalive, seconds
+# zone = "vpn"                 # this peer's zone; default wireguard.zone
 ```
 - **Secrets** like the PPPoE password: `private_key` and `preshared_key` are never shown by
   the API or the CLI (`config diff` prints `(secret)`), and a save that leaves them out keeps the
@@ -528,12 +529,16 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
 - **Checks:** keys are 32 bytes of canonical base64; `address` is a host address (/8–/30)
   apart from every network and the static WAN subnet; the zone exists and is not `wan`; at most
   32 peers with unique names and public keys, not the router's own and not a weak (low-order)
-  key; each peer 1–16 `allowed_ips` without host bits, not `/0`, not holding the router's
+  key; a peer's `zone` exists and is not `wan` (peers in at most 14 zones besides the tunnel's);
+  each peer 1–16 `allowed_ips` without host bits, not `/0`, not holding the router's
   addresses, apart from the networks unless inside the tunnel subnet, and apart from every other
   peer's.
 - **CLI:** peers by name (`wireguard.peer.phone.keepalive = 25`, `config unset
   wireguard.peer.phone`).
-- The kernel runs it (docs/wireguard.md §10 step 4): a changed section restarts every session.
+- The kernel runs it (docs/wireguard.md §10 step 4): a changed section restarts every session,
+  unless only zones changed.
+- **Zones:** `zone` is the peers' default; a peer's own `zone` applies to its `allowed_ips`
+  (firewall and DNS views; docs/wireguard.md §6).
 - DNS: each peer with a /32 in the tunnel subnet is `<peer>.<dns.domain>`; the peers ask the
   router's tunnel address. `[[dns.host]] networks` may list `wireguard` (the peers).
 
