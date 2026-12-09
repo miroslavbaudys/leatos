@@ -22,6 +22,7 @@
 #   CLI_TEST_VERBOSE=1 ...                     # print the console
 set -euo pipefail
 cd "$(dirname "$0")/.."
+CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 
 ARCH="${LEATOS_ARCH:-aarch64}"
 case "$ARCH" in aarch64 | x86_64) ;; *) echo "LEATOS_ARCH must be aarch64 or x86_64" >&2; exit 2 ;; esac
@@ -79,8 +80,8 @@ READY='^  cli             : serial console ready'
 
 cargo build -p leatos-kernel --target "$TARGET" --quiet
 cargo build -p leatstore --release --quiet
-cp "target/$TARGET/debug/leatos" "$WORK/leatos.elf"
-target/release/leatstore create "$IMG" --mib 32 >/dev/null
+cp "$CARGO_OUT/$TARGET/debug/leatos" "$WORK/leatos.elf"
+"$CARGO_OUT"/release/leatstore create "$IMG" --mib 32 >/dev/null
 mkfifo "$FIFO"
 
 # The kernel's default: log messages go to the RAM log once the CLI runs.
@@ -173,7 +174,7 @@ send "dns block"; expect "dns block shows the entries" "^dns block: 1 name(s) bl
 send "dns block update"; expect "dns block update without lists" "no \[\[dns.blocklist\]\] to fetch"
 
 echo "== WireGuard from the CLI (docs/wireguard.md §7)"
-PEER_KEY=$(target/release/leatstore wg-key | sed -n 's/^# public key: //p')
+PEER_KEY=$("$CARGO_OUT"/release/leatstore wg-key | sed -n 's/^# public key: //p')
 send "config set wireguard.peer.phone = { public_key = \"$PEER_KEY\", allowed_ips = [\"10.99.0.2\"] }"
 expect "a peer by name" "pending: "
 if [[ "${CLI_TEST_SKIP_SAVE:-0}" != 1 ]]; then

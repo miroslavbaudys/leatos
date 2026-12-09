@@ -77,6 +77,7 @@
 #                negative control: SMOKE_IMAGE_OFFSET=0 (link address) must fail it
 set -euo pipefail
 cd "$(dirname "$0")/.."
+CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 
 CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button power-disk power-disk-nvme qga qga-virtio image}"
 BOOT_MODE="${LEATOS_BOOT:-kernel}"
@@ -89,7 +90,7 @@ esac
 ARCH="${LEATOS_ARCH:-aarch64}"
 case "$ARCH" in aarch64 | x86_64) ;; *) echo "LEATOS_ARCH must be aarch64 or x86_64" >&2; exit 2 ;; esac
 TARGET="$ARCH-unknown-none"
-KERNEL="target/$TARGET/debug/leatos"
+KERNEL="$CARGO_OUT/$TARGET/debug/leatos"
 # x86_64 runs under TCG on Apple Silicon: allow more time.
 [[ "$ARCH" == x86_64 ]] && SMOKE_TIMEOUT="${SMOKE_TIMEOUT:-40}"
 # OVMF under TCG takes its time before leatos-efi runs.
@@ -275,7 +276,7 @@ for c in $CASES; do
     power-disk)
       if [[ "$ARCH" != x86_64 || "$BOOT_MODE" != kernel ]]; then echo "  [SKIP] power-disk (x86_64, kernel boot only)"; continue; fi
       cargo build -q --release -p leatstore
-      target/release/leatstore create "$LOG.store" --mib 32 >/dev/null
+      "$CARGO_OUT"/release/leatstore create "$LOG.store" --mib 32 >/dev/null
       extra_before="${QEMU_EXTRA:-}"
       export QEMU_STORE="$LOG.store" QEMU_STORE_BUS=ahci QEMU_EXTRA="$extra_before -trace ide_bus_exec_cmd"
       CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} + 20 )) PRESS_POWER=1 boot ""
@@ -294,7 +295,7 @@ for c in $CASES; do
     power-disk-nvme)
       if [[ "$ARCH" != x86_64 || "$BOOT_MODE" != kernel ]]; then echo "  [SKIP] power-disk-nvme (x86_64, kernel boot only)"; continue; fi
       cargo build -q --release -p leatstore
-      target/release/leatstore create "$LOG.store" --mib 32 >/dev/null
+      "$CARGO_OUT"/release/leatstore create "$LOG.store" --mib 32 >/dev/null
       extra_before="${QEMU_EXTRA:-}"
       export QEMU_STORE="$LOG.store" QEMU_STORE_BUS=nvme \
         QEMU_EXTRA="$extra_before -trace pci_nvme_flush_ns -trace pci_nvme_mmio_shutdown_set"

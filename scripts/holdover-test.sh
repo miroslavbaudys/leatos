@@ -14,6 +14,7 @@
 #   scripts/holdover-test.sh             (LAB_VERBOSE=1 prints the consoles)
 set -euo pipefail
 cd "$(dirname "$0")/.."
+CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 
 MODE="${HOLDOVER_TEST_MARK:-recent}"
 LAN_PORT="${LAB_LAN_PORT:-10033}"
@@ -38,7 +39,7 @@ cargo build -q -p leatstore --release
 ALPINE_DIR=$(scripts/lab/fetch-alpine.sh | tail -1)
 CLIENT_INITRD=$(scripts/lab/build-initrd.sh client | tail -1)
 
-target/release/leatstore create "$WORK/store.img" --mib 32 >/dev/null
+"$CARGO_OUT"/release/leatstore create "$WORK/store.img" --mib 32 >/dev/null
 now=$(date -u +%s)
 case "$MODE" in
   recent) mark=$((now - 3600)) ;;
@@ -50,12 +51,12 @@ esac
 if [[ -n "$mark" ]]; then
   # No networks, no prefix, then the mark: u8 1, i64 seconds, u8 stratum.
   perl -e 'print pack("CCCq>C", 0, 0, 1, $ARGV[0], 2)' "$mark" >"$WORK/leases.bin"
-  target/release/leatstore put "$WORK/store.img" leases "$WORK/leases.bin" --raw --version 3 >/dev/null
+  "$CARGO_OUT"/release/leatstore put "$WORK/store.img" leases "$WORK/leases.bin" --raw --version 3 >/dev/null
 fi
 
 echo "== start leatos (mark: $MODE${mark:+, $(date -u -r "$mark" +%FT%TZ)})"
 QEMU_STORE="$WORK/store.img" QEMU_NET=lab LAB_LAN_PORT="$LAN_PORT" LAB_WAN_PORT="$WAN_PORT" QEMU_ACCEL="$QEMU_ACCEL" \
-  QEMU_APPEND="mgmt_pass=lab-pass ntp=" scripts/qemu-run.sh "target/$ARCH-unknown-none/debug/leatos" >"$WORK/router.log" 2>&1 &
+  QEMU_APPEND="mgmt_pass=lab-pass ntp=" scripts/qemu-run.sh "$CARGO_OUT/$ARCH-unknown-none/debug/leatos" >"$WORK/router.log" 2>&1 &
 ROUTER_PID=$!
 wait_for "$WORK/router.log" "leatos: boot ok" 60 || { echo "router did not boot:"; cat "$WORK/router.log"; exit 1; }
 echo "== start client"

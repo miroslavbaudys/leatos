@@ -23,6 +23,25 @@ Variables that work with any QEMU-based script:
   `ide2` CD, `virtio0` / `sata0`, bootindex; docs/proxmox.md §1.1). For install- and lab-test.
 - `QEMU_APPEND`: boot arguments (docs/boot-arguments.md).
 
+## Many tests at once: `scripts/test-matrix.sh`
+
+`scripts/test-matrix.sh [-j N] [-o DIR] [-t SECS] [-n] CASES` runs a list of cases, one per line
+(`NAME [solo] [fails=REGEX] [VAR=value ...] SCRIPT [ARGS ...]`), N at once (default 4). Lists
+live in `scripts/matrix/` (`kexec.txt`: every path into a new kernel, every disk bus, controls).
+
+- Lanes: each has its own cargo output (`CARGO_TARGET_DIR=target/lane-<n>`, which every test
+  script and `apu-image.sh` honour), so one lane's build never replaces the kernel another is
+  about to boot, and its own ports (20000 + 100 × lane: `LAB_*_PORT`, `*_TEST_PORT`).
+- `solo` cases run alone after the rest: lab-test's shaping and latency phases, `LAB_SWARM`,
+  `LAB_FLOOD` and bufferbloat measure time and are wrong under CPU contention.
+- A case is OK only with exit 0 and its script's `… TEST …: PASS` line. A negative control
+  (`fails=REGEX`) is OK only with a FAIL verdict whose every failed check matches REGEX: it
+  failed for the reason it controls. `-t` (default 3600 s) kills a case and all it started.
+- Shared downloads and initrds in `lab/cache` are renamed into place whole
+  (`fetch-alpine.sh`, `build-initrd.sh`; the ISP's with Kea is a file of its own), and
+  fetched once before the lanes start.
+- Output: `DIR` (default `target/matrix/<date-time>`), a log per case and `summary.txt`.
+
 ## Smoke test: `scripts/smoke-test.sh`
 
 - Cases: boot (DHCP + ping), fault-wx, fault-relro (the relocated constants are read-only,

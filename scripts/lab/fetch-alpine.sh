@@ -82,8 +82,9 @@ for f in $FILES; do
   [[ "$f" == stunnel-* ]] && url="$COMMUNITY_PKGS/$f"
   if [[ ! -f "$DIR/$f" ]]; then
     echo "fetch: $url" >&2
-    curl -fsSL --max-time 300 -o "$DIR/$f.part" "$url"
-    mv "$DIR/$f.part" "$DIR/$f"
+    # A .part of its own: test runs in parallel (scripts/test-matrix.sh) may fetch at once.
+    curl -fsSL --max-time 300 -o "$DIR/$f.part.$$" "$url"
+    mv "$DIR/$f.part.$$" "$DIR/$f"
   fi
   got=$(shasum -a 256 "$DIR/$f" | cut -d' ' -f1)
   if [[ "$got" != "$(sha_for "$f")" ]]; then

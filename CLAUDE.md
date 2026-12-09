@@ -152,7 +152,9 @@ Keep them current when you change what they describe; keep this file to the map 
 - `cargo test` (host tests for `crates/*` and `tools/*`), `cargo clippy --all-targets`.
 - `scripts/doc-check.sh`: boot arguments and `LAB_*` variables documented.
 - `scripts/unsafe-report.sh`: the unsafe audit surface.
-- Tests, their options and negative controls: **docs/lab-tests.md**. `scripts/smoke-test.sh`,
+- Tests, their options and negative controls: **docs/lab-tests.md**.
+  `scripts/test-matrix.sh -j N scripts/matrix/<list>.txt` runs a list of cases in parallel
+  lanes (own `CARGO_TARGET_DIR` and ports each, `solo` for timing-sensitive cases). `scripts/smoke-test.sh`,
   `scripts/lab-test.sh` (+ `LAB_*` modes), feature tests `store-`, `lease-`, `cli-`, `pppoe-`,
   `vlan-`, `upgrade-`, `persist-`, `install-`, `data-`, `holdover-test.sh`; `bufferbloat.sh`,
   `soak-test.sh`; fuzzing `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.

@@ -24,6 +24,7 @@
 #   PPPOE_TEST_PCAP_DIR=dir ...                    # capture the router's traffic
 set -euo pipefail
 cd "$(dirname "$0")/.."
+CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 export LC_ALL=C   # the console log has binary bytes: tr/grep must not choke
 ARCH="${LEATOS_ARCH:-aarch64}"
 case "$ARCH" in aarch64 | x86_64) ;; *) echo "LEATOS_ARCH must be aarch64 or x86_64" >&2; exit 2 ;; esac
@@ -66,8 +67,8 @@ source scripts/lab/common.sh
 lab_cpu_flags
 cargo build -p leatos-kernel --target "$TARGET" --quiet
 cargo build -p leatstore --release --quiet
-cp "target/$TARGET/debug/leatos" "$WORK/leatos.elf"
-target/release/leatstore create "$IMG" --mib 32 >/dev/null
+cp "$CARGO_OUT/$TARGET/debug/leatos" "$WORK/leatos.elf"
+"$CARGO_OUT"/release/leatstore create "$IMG" --mib 32 >/dev/null
 ALPINE_DIR=$(scripts/lab/fetch-alpine.sh modloop | tail -1)
 ISP_INITRD=$(scripts/lab/build-initrd.sh isp | tail -1)
 ISP_PPPOE=pap start_isp "$WAN_PORT" "$ISPLOG" || exit 1

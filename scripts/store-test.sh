@@ -53,6 +53,7 @@
 #   log line; QEMU's NVMe has no self-test -> 409.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 
 ARCH="${LEATOS_ARCH:-aarch64}"
 case "$ARCH" in aarch64 | x86_64) ;; *) echo "LEATOS_ARCH must be aarch64 or x86_64" >&2; exit 2 ;; esac
@@ -91,8 +92,8 @@ count() { grep -ac -- "$1" "$LOG" || true; }
 
 cargo build -p leatos-kernel --target "$TARGET" --release --quiet
 cargo build -p leatstore --release --quiet
-LEATSTORE=target/release/leatstore
-cp "target/$TARGET/release/leatos" "$WORK/leatos.elf" # the build may change under us
+LEATSTORE="$CARGO_OUT"/release/leatstore
+cp "$CARGO_OUT/$TARGET/release/leatos" "$WORK/leatos.elf" # the build may change under us
 
 boot() { # name append [extra env...]: boot with the store, log to $WORK/name.log
   local name="$1" append="$2"

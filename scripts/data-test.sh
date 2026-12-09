@@ -44,6 +44,7 @@
 #   DATA_TEST_VERBOSE=1 ...                    # print the consoles
 set -euo pipefail
 cd "$(dirname "$0")/.."
+CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 export LC_ALL=C
 
 ARCH="${LEATOS_ARCH:-aarch64}"
@@ -87,10 +88,10 @@ refute_log() { if has_log "$2"; then fail "$1 ('$2' on the console)"; else pass 
 expect() { if echo "$OUT" | grep -aq -- "$2"; then pass "$1"; else fail "$1 (no '$2' in: $(echo "$OUT" | head -6 | tr '\n' '|'))"; fi; }
 
 READY='^  cli             : serial console ready'
-LEATSTORE=target/release/leatstore
+LEATSTORE="$CARGO_OUT"/release/leatstore
 cargo build -p leatos-kernel --target "$TARGET" --quiet
 cargo build -p leatstore --release --quiet
-cp "target/$TARGET/debug/leatos" "$WORK/leatos.elf"
+cp "$CARGO_OUT/$TARGET/debug/leatos" "$WORK/leatos.elf"
 
 # The data partition's first sector on an image (`leatstore data show`)
 # and a hash of the whole partition.

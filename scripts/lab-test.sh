@@ -642,6 +642,7 @@
 # (nothing answers there) must fail the check.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 
 TIMEOUT="${LAB_TIMEOUT:-210}"
 NEIGH="${LAB_NEIGH:-}"
@@ -861,7 +862,7 @@ if [[ -n "$WG" ]]; then
   # told a third one for the ISP); the ISP's private key and the router's
   # public key go into the ISP's initrd.
   cargo build -q -p leatstore --release
-  wgkey() { target/release/leatstore wg-key; }
+  wgkey() { "$CARGO_OUT"/release/leatstore wg-key; }
   k=$(wgkey); WG_ROUTER_PRIV=$(echo "$k" | sed -n 's/^private_key = "\(.*\)"/\1/p'); WG_ROUTER_PUB=$(echo "$k" | sed -n 's/^# public key: //p')
   k=$(wgkey); WG_ISP_PRIV=$(echo "$k" | sed -n 's/^private_key = "\(.*\)"/\1/p'); WG_ISP_PUB=$(echo "$k" | sed -n 's/^# public key: //p')
   [[ "$WG_KEY" == wrong ]] && WG_ISP_PUB=$(wgkey | sed -n 's/^# public key: //p')
@@ -1103,14 +1104,14 @@ CFG
   cargo build -q -p leatstore --release
   # LAB_BLOCK: a data partition for the saved blocklist set.
   DATA_ARGS=(); [[ "$BLOCK" == 1 && "$BLOCK_DATA" == 1 ]] && DATA_ARGS=(--data-mib 32)
-  target/release/leatstore create "$WORK/store.img" --mib 32 ${DATA_ARGS[@]+"${DATA_ARGS[@]}"} >/dev/null
-  target/release/leatstore put "$WORK/store.img" config "$WORK/config.toml" >/dev/null
+  "$CARGO_OUT"/release/leatstore create "$WORK/store.img" --mib 32 ${DATA_ARGS[@]+"${DATA_ARGS[@]}"} >/dev/null
+  "$CARGO_OUT"/release/leatstore put "$WORK/store.img" config "$WORK/config.toml" >/dev/null
   if [[ -n "$GUEST_LIVE" ]]; then
     # Boot with the main LAN only (everything before the second network);
     # the client adds the rest live.
     awk '/^\[\[network\]\]$/ { n++ } n < 2' "$WORK/config.toml" >"$WORK/boot.toml"
-    target/release/leatstore create "$WORK/store.img" --mib 32 ${DATA_ARGS[@]+"${DATA_ARGS[@]}"} >/dev/null
-    target/release/leatstore put "$WORK/store.img" config "$WORK/boot.toml" >/dev/null
+    "$CARGO_OUT"/release/leatstore create "$WORK/store.img" --mib 32 ${DATA_ARGS[@]+"${DATA_ARGS[@]}"} >/dev/null
+    "$CARGO_OUT"/release/leatstore put "$WORK/store.img" config "$WORK/boot.toml" >/dev/null
     # The full config goes into the client's initrd (an extra cpio archive).
     mkdir -p "$WORK/extra"; cp "$WORK/config.toml" "$WORK/extra/guest.toml"
     ( cd "$WORK/extra" && echo guest.toml | cpio -o -H newc 2>/dev/null | gzip -9 ) >"$WORK/extra.cpio.gz"
@@ -1142,8 +1143,8 @@ CFG
   dns_toml >>"$WORK/config.toml"
   wg_toml >>"$WORK/config.toml"
   cargo build -q -p leatstore --release
-  target/release/leatstore create "$WORK/store.img" --mib 32 >/dev/null
-  target/release/leatstore put "$WORK/store.img" config "$WORK/config.toml" >/dev/null
+  "$CARGO_OUT"/release/leatstore create "$WORK/store.img" --mib 32 >/dev/null
+  "$CARGO_OUT"/release/leatstore put "$WORK/store.img" config "$WORK/config.toml" >/dev/null
   ROUTER_STORE="$WORK/store.img"
 fi
 [[ -n "$WG" ]] && echo "== router config: WireGuard wg0 10.99.0.1/24, peer isp (key $WG_KEY, allowed_ips $([[ "$WG_ALLOWED" == 1 ]] && echo 10.99.0.2 || echo 10.99.0.9), zone $WG_ZONE$([[ "$WG_SECTION" == 1 ]] || echo ', NO SECTION'))"
@@ -1175,7 +1176,7 @@ if [[ "$BOOT_MODE" == uefi ]]; then
     scripts/qemu-run.sh >"$WORK/router.log" 2>&1 &
 else
 QEMU_NIC_SWAP="${NIC_SWAP:+1}" QEMU_STORE="$ROUTER_STORE" QEMU_NET=lab LAB_LAN_PORT="$LAN_PORT" LAB_LAN_PEER="$ROUTER_PEER" LAB_WAN_PORT="$WAN_PORT" LAB_LAN_PORTS="${PORTS:+$LAN1_PORT $LAN2_PORT$([[ "$PORTS_EXTRA" == 1 ]] && echo " $EXTRA_PORT")}" QEMU_PCAP_DIR="$PCAP_DIR" QEMU_ACCEL="$QEMU_ACCEL" QEMU_APPEND="$ROUTER_ARGS" \
-  scripts/qemu-run.sh "target/$ARCH-unknown-none/debug/leatos" >"$WORK/router.log" 2>&1 &
+  scripts/qemu-run.sh "$CARGO_OUT/$ARCH-unknown-none/debug/leatos" >"$WORK/router.log" 2>&1 &
 fi
 PIDS+=($!)
 wait_for "$WORK/router.log" "leatos: boot ok" "$BOOT_WAIT" || { echo "router did not boot:"; cat "$WORK/router.log"; exit 1; }
@@ -1782,7 +1783,7 @@ fi
 
 # LAB_BLOCK: the saved set on the data partition holds both lists.
 if [[ "$BLOCK" == 1 && "$BLOCK_LISTS" == 1 ]]; then
-  saved=$(target/release/leatstore data blocklist "$WORK/store.img" 2>&1 || true)
+  saved=$("$CARGO_OUT"/release/leatstore data blocklist "$WORK/store.img" 2>&1 || true)
   if echo "$saved" | grep -q "blocklist-hosts.txt: [1-9][0-9]* entries" && echo "$saved" | grep -q "blocklist-adblock.txt: [1-9][0-9]* entries"; then
     echo "  LAB PASS: blocklist saved set: $(echo "$saved" | head -1)"
   else

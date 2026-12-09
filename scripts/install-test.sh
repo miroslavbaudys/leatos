@@ -39,6 +39,7 @@
 #               it): the installer runs and does not offer its own medium
 set -euo pipefail
 cd "$(dirname "$0")/.."
+CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 export LC_ALL=C
 
 T=180 # seconds for one installer run (TCG, debug kernel)
@@ -77,7 +78,7 @@ wait_for() { # pattern seconds
   done
   return 1
 }
-LEATSTORE=target/release/leatstore
+LEATSTORE="$CARGO_OUT"/release/leatstore
 sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
 cfg_ip() { "$LEATSTORE" get "$TGT" config 2>/dev/null | sed -n 's/^ipv4 = "\(.*\)"$/\1/p' | head -1; }
 

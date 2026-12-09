@@ -1,0 +1,27 @@
+# The kexec device quiesce and DMA fixes (docs/upgrades.md §6, docs/security-audit.md §5 item 12):
+# every path into a new kernel, every disk bus, and the negative controls.
+#   scripts/test-matrix.sh -j 4 scripts/matrix/kexec.txt
+persist-x86-ahci        LEATOS_ARCH=x86_64 QEMU_STORE_BUS=ahci scripts/persist-test.sh
+persist-x86-nvme        LEATOS_ARCH=x86_64 QEMU_STORE_BUS=nvme scripts/persist-test.sh
+persist-x86-scsi        LEATOS_ARCH=x86_64 QEMU_STORE_BUS=scsi scripts/persist-test.sh
+persist-x86-sd          LEATOS_ARCH=x86_64 QEMU_STORE_BUS=sd scripts/persist-test.sh
+persist-a64             scripts/persist-test.sh
+persist-a64-sd          QEMU_STORE_BUS=sd scripts/persist-test.sh
+persist-a64-ahci        QEMU_STORE_BUS=ahci scripts/persist-test.sh
+persist-a64-nvme-mdts   QEMU_STORE_BUS=nvme QEMU_EXTRA="-global nvme.mdts=1" scripts/persist-test.sh
+upgrade-a64             scripts/upgrade-test.sh
+upgrade-x86             LEATOS_ARCH=x86_64 scripts/upgrade-test.sh
+upgrade-uefi-x86        LEATOS_BOOT=uefi LEATOS_ARCH=x86_64 scripts/upgrade-test.sh
+upgrade-uefi-a64        LEATOS_BOOT=uefi LEATOS_ARCH=aarch64 scripts/upgrade-test.sh
+upgrade-a64-tcg-smp4    LEATOS_ARCH=aarch64 QEMU_ACCEL=tcg QEMU_SMP=4 scripts/upgrade-test.sh
+install-ahci            QEMU_STORE_BUS=ahci scripts/install-test.sh
+install-nvme            QEMU_STORE_BUS=nvme scripts/install-test.sh
+power-disk-x86          LEATOS_ARCH=x86_64 SMOKE_CASES="power-disk power-disk-nvme" scripts/smoke-test.sh
+smoke-x86               LEATOS_ARCH=x86_64 scripts/smoke-test.sh
+smoke-a64               scripts/smoke-test.sh
+# Negative controls: kexec_quiesce=0 must fail exactly the "at entry" checks.
+control-persist-ahci    fails='no bus master' PERSIST_TEST_QUIESCE=0 LEATOS_ARCH=x86_64 QEMU_STORE_BUS=ahci scripts/persist-test.sh
+control-upgrade-x86     fails='no bus master' UPGRADE_QUIESCE=0 LEATOS_ARCH=x86_64 scripts/upgrade-test.sh
+control-upgrade-a64     fails='no bus master' UPGRADE_QUIESCE=0 scripts/upgrade-test.sh
+# Timing-sensitive: alone at the end.
+lab-x86-igb-smp4  solo  LEATOS_ARCH=x86_64 QEMU_NIC=igb QEMU_SMP=4 scripts/lab-test.sh

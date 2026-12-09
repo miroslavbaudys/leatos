@@ -33,6 +33,7 @@
 #   PERSIST_TEST_QUIESCE=0 (kexec_quiesce=0) fails both.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 
 PORT="${PERSIST_TEST_PORT:-18082}"
 URL="http://127.0.0.1:$PORT"
@@ -85,15 +86,15 @@ build() { # features out
   local args=(build -p leatos-kernel --target "$TARGET" --release --quiet)
   [[ -n "$1" ]] && args+=(--features "$1")
   cargo "${args[@]}"
-  strip "target/$TARGET/release/leatos" "$2"
+  strip "$CARGO_OUT/$TARGET/release/leatos" "$2"
 }
 # Test kernels first; the plain build last, so the tree keeps it.
 build fault-panic "$WORK/panic.elf"
 build fault-hang "$WORK/hang.elf"
 build "" "$WORK/new.elf"
-cp "target/$TARGET/release/leatos" "$WORK/boot.elf" # the loader (boot partition)
+cp "$CARGO_OUT/$TARGET/release/leatos" "$WORK/boot.elf" # the loader (boot partition)
 cargo build -p leatstore --release --quiet
-LEATSTORE=target/release/leatstore
+LEATSTORE="$CARGO_OUT"/release/leatstore
 "$LEATSTORE" create "$IMG" --mib 32 >/dev/null
 
 ARGS="mgmt=wan mgmt_pass=test lan=10.10.0.1/24 trial_secs=20"

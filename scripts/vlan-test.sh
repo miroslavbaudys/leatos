@@ -17,6 +17,7 @@
 #   VLAN_TEST_VERBOSE=1 ...                      # print the relevant console lines
 set -euo pipefail
 cd "$(dirname "$0")/.."
+CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 ARCH="${LEATOS_ARCH:-aarch64}"
 case "$ARCH" in aarch64 | x86_64) ;; *) echo "LEATOS_ARCH must be aarch64 or x86_64" >&2; exit 2 ;; esac
 TARGET="$ARCH-unknown-none"
@@ -42,8 +43,8 @@ check() { # name n pattern seconds
 
 cargo build -p leatos-kernel --target "$TARGET" --quiet
 cargo build -p leatstore --release --quiet
-cp "target/$TARGET/debug/leatos" "$WORK/leatos.elf"
-target/release/leatstore create "$IMG" --mib 32 >/dev/null
+cp "$CARGO_OUT/$TARGET/debug/leatos" "$WORK/leatos.elf"
+"$CARGO_OUT"/release/leatstore create "$IMG" --mib 32 >/dev/null
 mkfifo "$FIFO"
 QEMU_APPEND="shape_up=10000" QEMU_STORE="$IMG" QEMU_NET=user scripts/qemu-run.sh "$WORK/leatos.elf" <"$FIFO" >"$LOG" 2>&1 &
 QPID=$!

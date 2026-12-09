@@ -37,6 +37,7 @@
 #   UEFI-booted kernel: its memory map and boot facts come from leatos-efi.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 
 PORT="${UPGRADE_TEST_PORT:-18080}"
 URL="http://127.0.0.1:$PORT"
@@ -64,7 +65,7 @@ wait_for() { # count pattern seconds
 
 ARCH="${LEATOS_ARCH:-x86_64}"
 cargo build -p leatos-kernel --target "$ARCH-unknown-none" --release --quiet
-ELF="target/$ARCH-unknown-none/release/leatos"
+ELF="$CARGO_OUT/$ARCH-unknown-none/release/leatos"
 OBJCOPY="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-objcopy"
 if [[ -x "$OBJCOPY" ]]; then "$OBJCOPY" --strip-debug "$ELF" "$WORK/new.elf"; else cp "$ELF" "$WORK/new.elf"; fi
 cp "$ELF" "$WORK/boot.elf" # boot a copy: the build may change under us
