@@ -27,6 +27,10 @@
 # Persistent log (pstore): after the panicking trial, the confirmed kernel
 #   shows the panic as its previous boot (the loader, which entered it, left
 #   the log alone). Negative control: PERSIST_TEST_PSTORE=0 (pstore=0) fails it.
+# Devices across kexec (docs/upgrades.md §6): the kernel the loader enters
+#   and the one an in-RAM upgrade enters find no endpoint with bus mastering
+#   on and no AHCI port / NVMe controller running. Negative control:
+#   PERSIST_TEST_QUIESCE=0 (kexec_quiesce=0) fails both.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -94,6 +98,7 @@ LEATSTORE=target/release/leatstore
 
 ARGS="mgmt=wan mgmt_pass=test lan=10.10.0.1/24 trial_secs=20"
 [[ "${PERSIST_TEST_PSTORE:-1}" == 0 ]] && ARGS="$ARGS pstore=0"
+[[ "${PERSIST_TEST_QUIESCE:-1}" == 0 ]] && ARGS="$ARGS kexec_quiesce=0"
 start() { # extra boot arguments
   QEMU_NET=user QEMU_NIC=igb QEMU_STORE="$IMG" QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" \
     QEMU_APPEND="$ARGS${1:+ $1}" scripts/qemu-run.sh "$WORK/boot.elf" >>"$LOG" 2>&1 &
@@ -108,6 +113,18 @@ wait_boot() { # seconds
     sleep 1
   done
   return 1
+}
+# The kernel entered by the last kexec ("upgrade : jumping to"), up to its
+# DHCP lease: "<endpoints with bus mastering on at entry> <disks running at
+# entry>" (docs/upgrades.md §6: "0 0" when the old kernel quiesced them).
+at_entry() {
+  awk '
+    index($0, "upgrade         : jumping to") { seen = 1; done = 0; bm = "?"; run = 0; next }
+    !seen || done { next }
+    /bus mastering on at entry: / { s = $0; sub(/.*bus mastering on at entry: /, "", s); split(s, w, " "); bm = w[1] }
+    /: running at entry/ { run++ }
+    /dhcp lease/ { done = 1 }
+    END { print bm, run }' "$LOG"
 }
 # Wait until the router is down (the request led to a reboot), then up again
 # with a fresh uptime.
@@ -138,6 +155,7 @@ wait_reboot 240 || echo "  [FAIL] no reboot after the persistent upload"
 check "loader entered the trial" 1 "$(count 'entering the stored kernel (slot A, seq 1, trial)')"
 check "stored kernel runs as a trial" "store (slot A, seq 1)" "$(source_now)"
 check "trial announced on the console" 1 "$(count 'trial kernel: confirm within 20 s or it is rolled back')"
+check "loader: entered kernel finds no bus master or disk running" "0 0" "$(at_entry)"
 check "trial seq in the status" 1 "$(trial_now)"
 check "record marked booted" "A: seq 1 version 1 $(wc -c <"$WORK/new.elf" | tr -d ' ') bytes trial booted | B: empty" "$(images)"
 check "config save during the trial -> 409" 409 "$(code -u admin:test -X POST --data-binary 'version = 2' "$URL/api/config")"
@@ -164,6 +182,7 @@ echo "== in-RAM upgrade from a stored kernel"
 check "in-RAM upgrade accepted" 200 "$(upload "$WORK/new.elf" /api/upgrade)"
 wait_reboot 120 || echo "  [FAIL] in-RAM kernel did not come up"
 check "in-RAM kernel does not chain-load" "in-RAM upgrade" "$(source_now)"
+check "in-RAM upgrade: new kernel finds no bus master or disk running" "0 0" "$(at_entry)"
 code -u admin:test -X POST "$URL/api/reboot" >/dev/null
 wait_reboot 240 || echo "  [FAIL] no reboot"
 

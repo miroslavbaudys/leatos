@@ -465,6 +465,19 @@ impl Disk {
             _ => Ok("cache flushed"),
         }
     }
+
+    /// Stop the disk's DMA before the next kernel takes the memory (kexec),
+    /// without yielding: an AHCI port's engines off, an NVMe controller
+    /// disabled. virtio-blk / virtio-scsi have nothing in flight between
+    /// requests and use their rings only when notified (dropping them resets
+    /// the device); SD cards use PIO.
+    pub fn quiesce(&mut self) {
+        match self {
+            Self::Ahci(d) => d.quiesce(),
+            Self::Nvme(d) => d.quiesce(),
+            Self::Virtio(_) | Self::Scsi(_) | Self::Sd(_) => {}
+        }
+    }
 }
 
 /// [`Disk::health_raw`]'s result, per format.

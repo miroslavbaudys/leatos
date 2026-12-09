@@ -182,6 +182,11 @@ pub struct Pci {
     /// ECAM base (bus 0), for byte-wide config writes; `None`: the ports.
     ecam: Option<usize>,
     pub devices: Vec<PciDevice>,
+    /// Endpoints found with Bus Master Enable already on, before [`init`]
+    /// changed anything, and how many endpoints there are. After a kexec it
+    /// must be 0 (`stop_bus_masters`; docs/upgrades.md §6); firmware may
+    /// leave some on.
+    pub bus_masters_at_entry: (usize, usize),
 }
 
 const CAP_MSIX: u8 = 0x11;
@@ -199,6 +204,22 @@ impl Pci {
     pub fn disable_intx(&mut self, dev: &PciDevice) {
         let (_, cmd) = self.root.get_status_command(dev.df);
         self.root.set_command(dev.df, cmd | Command::INTERRUPT_DISABLE);
+    }
+
+    /// Before a kexec: Bus Master Enable off on every function [`init`]
+    /// turned it on for (the endpoints, `HeaderType::Standard`; bridges
+    /// keep what the firmware set), so no device's DMA or MSI write can
+    /// land in the memory the next kernel is copied into or allocates
+    /// before its drivers reset the devices. The drivers stop their own
+    /// DMA first (`Nic` drop, `Disk::quiesce`); this covers a device that
+    /// did not stop in time. The next kernel's [`init`] turns it back on.
+    pub fn stop_bus_masters(&mut self) {
+        for dev in self.devices.iter().filter(|d| d.info.header_type == HeaderType::Standard) {
+            let (_, cmd) = self.root.get_status_command(dev.df);
+            if cmd.contains(Command::BUS_MASTER) {
+                self.root.set_command(dev.df, cmd - Command::BUS_MASTER);
+            }
+        }
     }
 
     pub fn config_read(&self, df: DeviceFunction, offset: u8) -> u32 {
@@ -357,6 +378,22 @@ fn assign_bars(
     bars
 }
 
+/// The PCI view after boot: kept by `kmain` once the drivers are set up,
+/// for [`stop_bus_masters`] before an in-RAM upgrade.
+static KEPT: spin::Mutex<Option<Pci>> = spin::Mutex::new(None);
+
+/// Keep `pci` for the rest of the kernel's life (end of boot).
+pub fn keep(pci: Option<Pci>) {
+    *KEPT.lock() = pci;
+}
+
+/// [`Pci::stop_bus_masters`] on the kept PCI view, if there is one.
+pub fn stop_bus_masters() {
+    if let Some(pci) = KEPT.lock().as_mut() {
+        pci.stop_bus_masters();
+    }
+}
+
 /// The config access `info` describes.
 fn config_access(info: &PcieInfo) -> Cfg {
     if info.ports {
@@ -403,10 +440,14 @@ pub fn init(info: &PcieInfo) -> Pci {
     });
 
     let mut devices = Vec::new();
+    let mut at_entry = (0, 0);
     for bus in info.bus_start..=info.bus_end {
         let found: Vec<_> = root.enumerate_bus(bus).collect();
         for (df, dinfo) in found {
             let bars = if dinfo.header_type == HeaderType::Standard {
+                let (_, cmd) = root.get_status_command(df);
+                at_entry.0 += usize::from(cmd.contains(Command::BUS_MASTER));
+                at_entry.1 += 1;
                 assign_bars(&mut root, df, &mut mmio)
             } else {
                 [None; 6]
@@ -428,11 +469,16 @@ pub fn init(info: &PcieInfo) -> Pci {
         cfg,
         ecam: (!info.ports).then_some(info.ecam),
         devices,
+        bus_masters_at_entry: at_entry,
     }
 }
 
 pub fn print(pci: &Pci) {
-    println!("  pci             : {} function(s)", pci.devices.len());
+    let (on, of) = pci.bus_masters_at_entry;
+    println!(
+        "  pci             : {} function(s); bus mastering on at entry: {on} of {of} endpoint(s)",
+        pci.devices.len()
+    );
     for d in &pci.devices {
         let irq = d
             .intx

@@ -51,15 +51,17 @@ pub fn hw_random(_source: &'static str) -> Option<u64> {
 /// Unmask IRQs on this core.
 #[inline]
 pub fn irq_enable() {
-    // SAFETY: only changes PSTATE.I.
-    unsafe { asm!("msr daifclr, #2", options(nomem, nostack)) };
+    // SAFETY: only changes PSTATE.I. Not `nomem`: it ends a critical
+    // section, so it must also be a compiler barrier (no load or store of
+    // the section moves past it; Linux's "memory" clobber).
+    unsafe { asm!("msr daifclr, #2", options(nostack)) };
 }
 
 /// Mask IRQs on this core.
 #[inline]
 pub fn irq_disable() {
-    // SAFETY: only changes PSTATE.I.
-    unsafe { asm!("msr daifset, #2", options(nomem, nostack)) };
+    // SAFETY: only changes PSTATE.I. Not `nomem`, as in `irq_enable`.
+    unsafe { asm!("msr daifset, #2", options(nostack)) };
 }
 
 /// Are IRQs currently unmasked?

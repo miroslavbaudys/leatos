@@ -1106,6 +1106,13 @@ pub async fn run(
                     Err(e) => println!("  store disk      : before stopping: {e}"),
                 }
             }
+            // Done with the disk: dropping it stops its DMA (AHCI port
+            // engines off, NVMe disabled, virtio reset), which a kexec
+            // needs: its buffers' memory goes to the next kernel.
+            // (`kexec_quiesce=0`, the lab control: kept, never dropped.)
+            if crate::upgrade::quiesce_on() {
+                drop(store.take());
+            }
             // The datapath stops the NICs and acts; nothing left to do here.
             sh.post_action(action);
             loop {

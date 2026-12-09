@@ -195,7 +195,8 @@ fn choose_base(
     }
 }
 
-/// Enter the prepared image. Devices must already be quiet.
+/// Enter the prepared image. Devices must already be quiet: NICs dropped,
+/// the store disk quiesced, bus mastering off (`pci::stop_bus_masters`).
 pub fn exec(staging: &'static mut [u8], p: Prepared, cmdline: &str) -> ! {
     let (head, scratch) = staging.split_at_mut(p.scratch_at);
     let flat = &head[p.flat_at..p.flat_at + p.plan.len()];
@@ -204,6 +205,13 @@ pub fn exec(staging: &'static mut [u8], p: Prepared, cmdline: &str) -> ! {
     arch::smp::park_others();
     crate::watchdog::pet_now();
     arch::kexec::exec(flat, p.plan.lo, p.plan.entry, cmdline, scratch)
+}
+
+/// Stop devices before a kexec (the store disk, PCI bus mastering)?
+/// `kexec_quiesce=0` skips it: the lab's negative control for the check
+/// that the next kernel finds no bus master on (docs/upgrades.md §6).
+pub fn quiesce_on() -> bool {
+    config::arg_of("kexec_quiesce") != Some("0")
 }
 
 /// `cmdline` with `key=value` instead of any `key=...` it had.
@@ -246,7 +254,7 @@ fn set_source(s: String) {
 /// there is one (never returns then), else note why this kernel runs.
 /// `hw`: re-armed right before the jump, so the new kernel has the full
 /// timeout to boot.
-pub fn boot(store: Option<&mut Store>, hw: &mut Option<Box<dyn HwWatchdog>>) {
+pub fn boot(store: Option<&mut Store>, pci: Option<&mut crate::pci::Pci>, hw: &mut Option<Box<dyn HwWatchdog>>) {
     match config::arg_of("image") {
         Some("golden") => {
             return set_source(String::from("boot partition (image=golden: stored kernels not used)"));
@@ -261,7 +269,7 @@ pub fn boot(store: Option<&mut Store>, hw: &mut Option<Box<dyn HwWatchdog>>) {
     let Some(store) = store else {
         return set_source(String::from("boot partition (no store)"));
     };
-    let why = chain_load(store, hw);
+    let why = chain_load(store, pci, hw);
     set_source(format!("boot partition ({why})"));
 }
 
@@ -298,7 +306,7 @@ fn from_store(store: Option<&mut Store>, v: &str) {
 }
 
 /// The loader. Returns why it did not jump.
-fn chain_load(store: &mut Store, hw: &mut Option<Box<dyn HwWatchdog>>) -> String {
+fn chain_load(store: &mut Store, mut pci: Option<&mut crate::pci::Pci>, hw: &mut Option<Box<dyn HwWatchdog>>) -> String {
     let mut reverted: Option<u64> = None;
     let note = |r: Option<u64>| r.map(|s| format!(", trial seq {s} rolled back")).unwrap_or_default();
     loop {
@@ -374,6 +382,15 @@ fn chain_load(store: &mut Store, hw: &mut Option<Box<dyn HwWatchdog>>) -> String
             note(reverted)
         );
         crate::watchdog::arm_early(hw);
+        // Devices quiet before the next kernel takes the memory: the store
+        // disk read the kernel and may still own DMA buffers, and the
+        // firmware's or our own bus masters must not write into it.
+        if quiesce_on() {
+            store.quiesce();
+            if let Some(pci) = pci.as_deref_mut() {
+                pci.stop_bus_masters();
+            }
+        }
         exec(staging, p, &cmdline);
     }
 }

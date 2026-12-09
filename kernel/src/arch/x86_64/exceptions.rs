@@ -37,6 +37,8 @@ unsafe extern "C" {
     static isr_vectors: [[u64; 2]; STUBS];
     /// The TSS descriptor slots (selector 0x18 + 16 × core) in boot.S's GDT.
     static gdt_tss: [[AtomicU64; 2]; MAX_CORES];
+    /// The end of boot.S's GDT, right after the last TSS slot.
+    static gdt_end: u8;
 }
 
 #[repr(C, align(16))]
@@ -60,6 +62,12 @@ struct Dtr {
 /// Install TSS (IST1 = exception stack) and IDT. Called first thing in
 /// 64-bit mode, so even discovery faults are reported.
 pub fn init() {
+    // boot.S writes out one TSS slot per core by hand; `gdt_tss` above is
+    // declared with MAX_CORES of them. Raising MAX_CORES without boot.S
+    // would make `per_core` write the last cores' descriptors past the GDT
+    // (over `kernel_load_offset` and `gdt_ptr`) before `ltr` faults.
+    let slots = (&raw const gdt_end as usize) - (&raw const gdt_tss as usize);
+    assert!(slots == 16 * MAX_CORES, "boot.S has {} TSS slots, MAX_CORES is {MAX_CORES}", slots / 16);
     per_core(0, mm::sym::exc_stack_top() as u64);
     build_idt();
     load_idt();

@@ -159,7 +159,7 @@ docs/lan-neighbors.md replaces the hints on the LANs (smoltcp on `Medium::Ip`, t
 | Stored kernels (`images` area) | `boot-image` | the loader enters whatever the store says is current: an SD card written offline is a persistent compromise (A7, accepted unless signing is added) |
 | Boot arguments | `config.rs` parsers | from the bootloader config on the SD card (A7) or DTB; `mgmt_pass=` in clear there |
 | Firmware tables (DTB, PVH, Multiboot2, ACPI) | `platform/` | trusted (A7 / firmware), but parsers should still be bounds-checked (`phys.rs` one unsafe constructor) |
-| DMA from NICs / storage controller | `mm/dma.rs`, drivers | the device is trusted (no IOMMU); driver must still not trust descriptor lengths beyond the buffer (memory safety, not security boundary) |
+| DMA from NICs / storage controller | `mm/dma.rs`, drivers | the device is trusted (no IOMMU); driver must still not trust descriptor lengths beyond the buffer (memory safety, not security boundary); no device may own DMA memory across a kexec (§5 item 12) |
 
 ### 4.5 Supply chain
 
@@ -544,6 +544,56 @@ the LAN side), the rest later that day; every item below has its verdict.
     cost of 20,000 iterations, which with the global budget of 4 checks a
     second (§5 item 6) bounds how much of `svc`'s core a password-guessing
     flood can take.
+12. **FIXED (2026-12-09): unsafe, DMA and assembly review** (all 169 unsafe
+    sites in `kernel/src`, `scripts/unsafe-report.sh`, and the five assembly
+    files: both `boot.S`, both `kexec.S`, `isr.S`).
+    Sound: the slot-owned DMA hand-off (igb, the five virtio drivers),
+    `DmaRegion`s that are never freed (AHCI, NVMe), virtio wrappers whose
+    field order resets the device before its buffers are freed, `mmio`
+    bounds checks, the heap, page tables, firmware views, kvmclock (on only
+    while read). Fixed:
+    - a. **Disks kept DMA across a kexec.** Neither the in-RAM upgrade nor
+      the loader stopped the store disk: an AHCI port kept `ST`/`FRE` (the
+      HBA writes a received FIS on its own after a link event) and an NVMe
+      controller stayed enabled, their rings in memory the next kernel
+      reuses. Now `Ahci::quiesce` / `Nvme::quiesce` (also their `Drop`),
+      `Store::quiesce` in the loader, the store dropped by `svc`, and
+      `Pci::stop_bus_masters` before every jump (docs/upgrades.md §6).
+    - b. **igb took the tail of a multi-descriptor frame for a frame**
+      (Linux e1000's CVE-2009-4536): only `RLPML` = the buffer size kept
+      such frames out; now every descriptor up to the EOP is dropped.
+    - c. **`cli`/`sti`, `msr daifset/daifclr` were `options(nomem)`**, so
+      the compiler could move a critical section's loads and stores past
+      them (`with_gic`, `with_lapic`: IRQs masked, then a lock); now
+      compiler barriers, as Linux's "memory" clobber.
+    - d. **`DmaRegion::at`'s bounds check could wrap** (`offset + size` in
+      release); now `checked_add`.
+    - e. **x86 `boot.S` has 4 TSS slots by hand**, Rust declares `gdt_tss`
+      with `MAX_CORES`: raising it would let `per_core` write past the GDT
+      (over `kernel_load_offset`, `gdt_ptr`). `exceptions::init` now checks
+      `gdt_end - gdt_tss` at boot.
+    - f. **kexec layout only implied**: the source below 4 GiB (x86: the
+      trampoline's tables map no more) and the scratch outside the
+      destination held by `upgrade.rs`'s staging layout alone; now asserted
+      in both `kexec.rs`.
+    Assembly found sound: relocation passes (RELATIVE only; aarch64 refuses
+    `.text`), cache maintenance around the MMU switch and in aarch64
+    `kexec.S` (destination cleaned before the copy, invalidated after,
+    `ic ialluis`), SP_EL1 set on every entry, the IRQ frame (all
+    caller-saved and SIMD registers, 16-byte aligned, no nesting), the x86
+    stubs (error-code vectors, alignment, no red zone on
+    `x86_64-unknown-none`), the AP trampolines (0x8000 checked free).
+    The check for a: the next kernel counts the endpoints with bus
+    mastering on at entry (PCI line) and logs a disk running at entry;
+    `upgrade-test.sh` / `persist-test.sh` require none after every kexec,
+    control `kexec_quiesce=0`.
+    Notes, not changed: aarch64 never unmasks SError, so an asynchronous
+    abort (a bad MMIO write) is lost, not reported; NMI, #DF, #PF and #MC
+    share IST1 (all fatal: a fault inside the fatal report overwrites the
+    first frame, never resumed); a DTB or Multiboot2 info that crosses a
+    1 GiB boundary would be partly Device memory in aarch64's boot map.
+    Open: DMA without cache maintenance assumes coherent devices (true for
+    the apu4 and QEMU, not for many aarch64 boards, M18 step 7).
 
 ## 6. Next steps
 

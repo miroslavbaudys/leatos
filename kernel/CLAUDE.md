@@ -98,7 +98,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   task of its name, core and priority, `task_reuse=0` the control), `src/cpuload.rs` (1 s CPU
   load samples, 5 min history, shown on the mgmt page).
 - `src/pci.rs`: via `virtio-drivers` `PciRoot` over `pci::Cfg` (ECAM, or the legacy ports:
-  `PcieInfo::ports`); drivers' narrow config registers through `pci::ConfigDword`.
+  `PcieInfo::ports`); drivers' narrow config registers through `pci::ConfigDword`. `kmain`
+  keeps the `Pci` at the end of boot (`pci::keep`) for `stop_bus_masters` before a kexec
+  (endpoints only; the loader calls it on its own `Pci`).
   `src/selftest.rs`.
 
 ## Robustness, entropy, time, console
@@ -201,13 +203,15 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   `Disk::health_raw` is `None` for the disks other than ATA and NVMe. `smart_sig=0` drops the 4Fh/C2h signature
   (lab control). `standby` (E0h): `Disk::shutdown` = flush, plus STANDBY IMMEDIATE on ATA before
   a power-off, run by `svc` before every reboot / power-off / kexec (docs/disk-health.md §6.1;
-  `disk_shutdown=0` skips it).
+  `disk_shutdown=0` skips it). `quiesce` (engines off without yielding) before a kexec and in
+  `Drop`: the port's leaked `DmaRegion`s must not be written once the next kernel owns them.
 - `nvme.rs` (M20, docs/disk-health.md §3): NVMe over `crates/nvme`: disable / enable with
   `CAP.TO`, admin + one I/O queue pair (32 entries, no IEN, INTMS masked), Identify, the first
   active namespace (512-byte LBAs without metadata only), READ / WRITE split at MDTS with PRP
   lists, FLUSH; polled, yields; DMA only through driver-owned `DmaRegion`s. A command
   abandoned or timed out leaves it `dirty`: the next operation resets the controller (CC.EN = 0)
   and creates the queues again. `shutdown` = CC.SHN normal, `Disk::shutdown` before a power-off.
+  `quiesce` (CC.EN = 0 without yielding) before a kexec and in `Drop`, as AHCI's.
   Health, read only (`health_raw`): Identify Controller, SMART / Health log 02h (all
   namespaces), self-test log 06h if OACS has self-tests; `self_test` = Device Self-test (14h,
   short / extended; QEMU has none: refused).

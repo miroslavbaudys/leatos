@@ -202,6 +202,13 @@ pub async fn open(dev: &PciDevice) -> Result<Nvme, Error> {
         has_self_test: false,
         desc: String::from("NVMe"),
     };
+    // Still enabled from before (firmware, or a kernel that did not quiesce
+    // it before a kexec: docs/upgrades.md §6): logged, the lab checks there
+    // is none after a kexec. `init` resets it.
+    let cc = d.regs.read32(regs::CC);
+    if !Csts::absent(cc) && cc & 1 != 0 {
+        crate::println!("  nvme            : {}: running at entry (CC {cc:#x})", dev.df);
+    }
     d.init().await?;
     Ok(d)
 }
@@ -260,6 +267,34 @@ impl Nvme {
         self.io_ready = false;
         self.dirty = false;
         Ok(())
+    }
+
+    /// [`Self::disable`] without yielding, for paths that cannot await:
+    /// before a kexec and in `Drop`. The queues and buffers are leaked
+    /// [`DmaRegion`]s that the next kernel may reuse; an enabled controller
+    /// still owns them. Waits for `RDY` = 0 up to `CAP.TO` (a controller
+    /// that never gets there: bus mastering is cleared before a kexec as
+    /// well, `pci::Pci::stop_bus_masters`).
+    pub fn quiesce(&mut self) {
+        let cc = self.regs.read32(regs::CC);
+        if Csts::absent(cc) {
+            return;
+        }
+        if cc & 1 != 0 {
+            self.regs.write32(regs::CC, cc & !1);
+        }
+        let (t, t0) = (self.ready_timeout(), Instant::now());
+        loop {
+            let raw = self.regs.read32(regs::CSTS);
+            if Csts::absent(raw) || !Csts::parse(raw).ready || t0.elapsed() > t {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        self.admin.clear();
+        self.io.clear();
+        self.io_ready = false;
+        self.dirty = false;
     }
 
     /// Reset, then enable with the admin queue (§3.5.1).
@@ -531,5 +566,14 @@ impl Nvme {
         // Commands need a reset now: the next `settle` does it.
         self.io_ready = false;
         Ok(())
+    }
+}
+
+impl Drop for Nvme {
+    /// The queues and buffers are leaked, not freed, but an enabled
+    /// controller would still own them after the memory went to the next
+    /// kernel: disable it (a disk the store probe passed over, a kexec).
+    fn drop(&mut self) {
+        self.quiesce();
     }
 }

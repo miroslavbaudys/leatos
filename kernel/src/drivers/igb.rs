@@ -215,6 +215,12 @@ pub struct Igb {
     rx_next: usize,
     /// RX descriptors refilled but not yet handed over through `RDT`.
     rx_unflushed: usize,
+    /// Inside a frame that spans descriptors (one without EOP was seen):
+    /// every descriptor up to and including its EOP is dropped, so the
+    /// frame's tail is never taken for a frame of its own (Linux e1000's
+    /// CVE-2009-4536). `RLPML` = the buffer size keeps such frames out
+    /// already; this does not rely on it.
+    rx_discard: bool,
     /// Next free TX descriptor (= the `TDT` value).
     tx_next: usize,
     /// Oldest in-flight TX descriptor.
@@ -268,6 +274,7 @@ impl Igb {
             tx_slots: Box::new([const { None }; TX_RING]),
             rx_next: 0,
             rx_unflushed: 0,
+            rx_discard: false,
             tx_next: 0,
             tx_clean: 0,
             tx_inflight_bytes: 0,
@@ -608,7 +615,10 @@ impl Igb {
             let mut buf = self.rx_slots[i].take().expect("igb: empty rx slot");
             self.rx_next = (i + 1) % RX_RING;
             self.rx_unflushed += 1;
-            let good = status & RXD_STAT_EOP != 0 && status & RXD_ERR_FRAME == 0 && len > 0;
+            let eop = status & RXD_STAT_EOP != 0;
+            let tail = self.rx_discard;
+            self.rx_discard = !eop;
+            let good = eop && !tail && status & RXD_ERR_FRAME == 0 && len > 0;
             let fresh = if good { PacketBuf::alloc() } else { None };
             let Some(fresh) = fresh else {
                 // Bad frame, or the pool is empty: drop it and reuse the

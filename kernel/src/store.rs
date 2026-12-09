@@ -347,6 +347,11 @@ impl Store {
         self.disk.shutdown(power_off).await
     }
 
+    /// The disk's DMA stopped before a kexec ([`Disk::quiesce`]).
+    pub fn quiesce(&mut self) {
+        self.disk.quiesce();
+    }
+
     pub fn into_disk(self) -> Disk {
         self.disk
     }

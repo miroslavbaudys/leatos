@@ -365,6 +365,24 @@ impl Ahci {
         self.wait(P_CMD, CMD_FR, 0, STOP_TIMEOUT, "FIS receive stop").await
     }
 
+    /// [`Self::stop`] without yielding, for paths that cannot await: before
+    /// a kexec and in `Drop`. The port's command list, received-FIS area
+    /// and buffers are leaked [`DmaRegion`]s that the next kernel (or the
+    /// heap) may reuse, and with `FRE` set the HBA writes a FIS there on
+    /// its own (a link event, a device reset), so both engines must be off.
+    /// Gives up after [`STOP_TIMEOUT`] each (a hung port: PCI bus mastering
+    /// is cleared before a kexec as well, `pci::Pci::stop_bus_masters`).
+    pub fn quiesce(&mut self) {
+        for (bit, running) in [(CMD_ST, CMD_CR), (CMD_FRE, CMD_FR)] {
+            self.regs.modify32(P_CMD, |v| v & !bit);
+            let t0 = Instant::now();
+            while self.regs.read32(P_CMD) & running != 0 && t0.elapsed() < STOP_TIMEOUT {
+                core::hint::spin_loop();
+            }
+        }
+        self.in_progress = false;
+    }
+
     /// COMRESET (§10.4.2): DET = 1 for at least 1 ms, then wait for the
     /// link to come back. As Linux's `sata_link_hardreset`: IPM = 3
     /// (no partial / slumber) with the speed limit kept, and PxSERR
@@ -390,6 +408,13 @@ impl Ahci {
 
     /// Set the port up: `Ok(false)` if nothing is attached.
     async fn init(&mut self) -> Result<bool, Error> {
+        // Still running from before (firmware, or a kernel that did not
+        // quiesce it before a kexec: docs/upgrades.md §6): logged, the lab
+        // checks there is none after a kexec. `stop` below ends it.
+        let cmd = self.regs.read32(P_CMD);
+        if cmd & (CMD_ST | CMD_CR | CMD_FRE | CMD_FR) != 0 {
+            crate::println!("  ahci            : port {}: running at entry (PxCMD {cmd:#x})", self.port);
+        }
         if !self.s64 {
             let top = [&self.clb, &self.fis, &self.table, &self.buf]
                 .iter()
@@ -812,6 +837,15 @@ impl Ahci {
     pub async fn self_test(&mut self, extended: bool) -> Result<(), Error> {
         let kind = if extended { 2 } else { 1 };
         self.run_regs(ATA_SMART, SMART_EXECUTE_OFFLINE, smart_lba() | kind, "SMART self-test").await.map(|_| ())
+    }
+}
+
+impl Drop for Ahci {
+    /// The port's `DmaRegion`s are leaked, not freed, but a running port
+    /// would still write into them after the memory went to the next kernel:
+    /// stop it (a disk the store probe passed over, a kexec).
+    fn drop(&mut self) {
+        self.quiesce();
     }
 }
 

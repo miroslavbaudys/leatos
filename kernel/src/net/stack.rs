@@ -959,6 +959,11 @@ pub async fn run_ctl(ports: &'static [Port], sh: &'static Shared, dp: SharedData
                 }
                 Action::Exec(staging, prepared, cmdline) => {
                     crate::pstore::end(crate::pstore::End::Upgrade);
+                    // Devices stopped above (and the store disk by `svc`);
+                    // this covers any that did not (docs/upgrades.md).
+                    if crate::upgrade::quiesce_on() {
+                        crate::pci::stop_bus_masters();
+                    }
                     crate::upgrade::exec(staging, prepared, &cmdline)
                 }
             }

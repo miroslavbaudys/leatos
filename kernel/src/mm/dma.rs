@@ -59,7 +59,7 @@ impl DmaRegion {
     fn at<T>(&self, offset: usize) -> *mut T {
         let size = core::mem::size_of::<T>();
         assert!(
-            offset.is_multiple_of(size) && offset + size <= self.len,
+            offset.is_multiple_of(size) && offset.checked_add(size).is_some_and(|end| end <= self.len),
             "dma: offset {offset:#x} out of range"
         );
         self.ptr.as_ptr().wrapping_add(offset).cast()

@@ -10,14 +10,16 @@ pub fn privilege_level() -> u8 {
 
 #[inline]
 pub fn irq_enable() {
-    // SAFETY: only sets RFLAGS.IF.
-    unsafe { asm!("sti", options(nomem, nostack)) };
+    // SAFETY: only sets RFLAGS.IF. Not `nomem`: it ends a critical
+    // section, so it must also be a compiler barrier (no load or store of
+    // the section moves past it; Linux's "memory" clobber).
+    unsafe { asm!("sti", options(nostack)) };
 }
 
 #[inline]
 pub fn irq_disable() {
-    // SAFETY: only clears RFLAGS.IF.
-    unsafe { asm!("cli", options(nomem, nostack)) };
+    // SAFETY: only clears RFLAGS.IF. Not `nomem`, as in `irq_enable`.
+    unsafe { asm!("cli", options(nostack)) };
 }
 
 #[inline]
@@ -65,7 +67,8 @@ pub fn dma_barrier() {
 #[cfg_attr(feature = "idle-poll", allow(dead_code))]
 pub fn wait_for_interrupt() {
     // SAFETY: `sti; hlt` enables interrupts and halts until one arrives.
-    unsafe { asm!("sti", "hlt", options(nomem, nostack)) };
+    // Not `nomem`: interrupt handlers run in between and change memory.
+    unsafe { asm!("sti", "hlt", options(nostack)) };
 }
 
 /// Stop this core forever (as [`halt`]; the aarch64 one differs).

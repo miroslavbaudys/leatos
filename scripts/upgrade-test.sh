@@ -27,6 +27,9 @@
 #   /api/log/prev is the kernel before (its number, how it ended: upgrade or
 #   reboot, its own gen= in the text). Negative control: UPGRADE_PSTORE=0
 #   (pstore=0) must fail these.
+#   Devices across kexec (docs/upgrades.md §6): each upgraded kernel finds
+#   no endpoint with bus mastering on (and no disk running). Negative
+#   control: UPGRADE_QUIESCE=0 (kexec_quiesce=0) fails it.
 #   LEATOS_BOOT=uefi: the first kernel boots from an apu-image.sh --uefi image
 #   under OVMF (leatos-efi, its default placement: the lowest free place;
 #   efi_base=random can leave too little RAM above the kernel for the
@@ -70,6 +73,7 @@ CRC="$(python3 -I -c 'import sys,zlib; print("%08x" % zlib.crc32(open(sys.argv[1
 # the checks read their log messages from the console.
 ARGS="log=console mgmt=wan mgmt_pass=test lan=10.10.0.1/24"
 [[ "${UPGRADE_PSTORE:-1}" == 0 ]] && ARGS="$ARGS pstore=0"
+[[ "${UPGRADE_QUIESCE:-1}" == 0 ]] && ARGS="$ARGS kexec_quiesce=0"
 
 BOOT_WAIT=90
 if [[ "${LEATOS_BOOT:-kernel}" == uefi ]]; then
@@ -118,6 +122,18 @@ check "garbage upload -> 422" 422 "$(code -u admin:test -X POST --data-binary @"
 check "wrong CRC -> 422" 422 "$(code -m 120 -u admin:test -H 'X-Image-CRC32: deadbeef' -X POST --data-binary @"$WORK/new.elf" "$URL/api/upgrade")"
 check "refused uploads did not restart the kernel" 1 "$(grep -ac 'leatos 0.1.0' "$LOG")"
 
+# The kernel entered by the last kexec ("upgrade : jumping to"), up to its
+# DHCP lease: "<endpoints with bus mastering on at entry> <disks running at
+# entry>" (docs/upgrades.md §6: "0 0" when the old kernel quiesced them).
+at_entry() {
+  awk '
+    index($0, "upgrade         : jumping to") { seen = 1; done = 0; bm = "?"; run = 0; next }
+    !seen || done { next }
+    /bus mastering on at entry: / { s = $0; sub(/.*bus mastering on at entry: /, "", s); split(s, w, " "); bm = w[1] }
+    /: running at entry/ { run++ }
+    /dhcp lease/ { done = 1 }
+    END { print bm, run }' "$LOG"
+}
 KEXEC_BASE="${UPGRADE_KEXEC_BASE-random}"
 # Where the n-th booted kernel ran ("kernel : 0x...").
 start_of() { grep -a "kernel          :" "$LOG" | sed -n "$1p" | sed -n 's/.*kernel          : \(0x[0-9a-f]*\)\.\..*/\1/p' || true; }
@@ -137,6 +153,7 @@ for gen in 2 3; do
   ok=0
   wait_boot "$gen" "$BOOT_WAIT" && last_boot | grep -aq "bootargs .*gen=$gen" && ok=1
   check "upgrade $((gen - 1)): new kernel booted with gen=$gen and got DHCP" 1 "$ok"
+  check "upgrade $((gen - 1)): no bus master or disk running at entry" "0 0" "$(at_entry)"
   check "upgrade $((gen - 1)): API answers again" "$ARCH" "$(curl -s -m 5 -u admin:test "$URL/api/status" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["arch"])' 2>/dev/null || true)"
   cores_of() { grep -a "smp             : .* of .* core" "$LOG" | sed -n "$1p" | sed -n 's/.*: \([0-9]*\) of.*/\1/p' || true; }
   if [[ "${QEMU_SMP:-1}" -gt 1 ]]; then

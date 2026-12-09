@@ -84,6 +84,12 @@ pub fn exec(flat: &[u8], dst: u64, entry: u64, cmdline: &str, scratch: &mut [u8]
         flat.as_ptr() as u64 > dst,
         "kexec: source must lie above the destination"
     );
+    // kexec.S runs from the scratch area and copies over the destination:
+    // the scratch (its own code) must survive the copy.
+    assert!(
+        base >= dst + flat.len() as u64 || base + SCRATCH_SIZE as u64 <= dst,
+        "kexec: scratch inside the destination"
+    );
     let facts = FACTS.get().expect("kexec: boot facts not saved");
     let info = multiboot2::build_info(cmdline, &facts.mmap[..facts.mmap_len], &[], None);
     assert!(

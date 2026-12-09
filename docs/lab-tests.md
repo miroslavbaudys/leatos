@@ -618,7 +618,9 @@ direction moved under 1 Mbit/s.
   HVF, whose PSCI CPU_OFF returns); control: a kernel that does not power its cores off fails it.
   "Booted with gen=N and got DHCP" looks at the last boot only. After each upgrade and the
   reboot, `GET /api/log/prev` must be the kernel before (its boot number, ended by the upgrade
-  or the reboot, its own `gen=` in the text); control `UPGRADE_PSTORE=0`.
+  or the reboot, its own `gen=` in the text); control `UPGRADE_PSTORE=0`. Each upgraded
+  kernel's PCI line must say no endpoint had bus mastering on at entry, and no disk may log
+  "running at entry" (docs/upgrades.md §6); control `UPGRADE_QUIESCE=0` (`kexec_quiesce=0`).
 - `scripts/install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`, `=scsi`; x86_64, TCG): the
   installer ISO as a CD, prompt answered on the console: fresh install (gaps zero, GPT backup
   zero, the data partition in the rest: header bound to the store, its other sectors untouched;
@@ -636,7 +638,11 @@ direction moved under 1 Mbit/s.
   (panic, hang, no confirm, revert, kill), `image=golden`, corrupt record. Negative control
   `PERSIST_TEST_CONTROL=no-confirm`. After the panicking trial, the confirmed kernel's previous
   log is the panic (the loader that entered it left the log alone); control
-  `PERSIST_TEST_PSTORE=0`.
+  `PERSIST_TEST_PSTORE=0`. The kernel the loader enters and the one an in-RAM upgrade enters
+  find no endpoint with bus mastering on and no AHCI port or NVMe controller running
+  (docs/upgrades.md §6: the store disk quiesced, `Pci::stop_bus_masters`); control
+  `PERSIST_TEST_QUIESCE=0` (`kexec_quiesce=0`; with `QEMU_STORE_BUS=ahci` / `=nvme` the disk
+  line shows up too).
 
 ## Measurements
 

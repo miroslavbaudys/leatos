@@ -288,7 +288,8 @@ ap_trampoline_end:
  * GDT: null, 64-bit code (0x08), data (0x10), and one 16-byte TSS
  * descriptor per core (0x18, 0x28, 0x38, 0x48) that exceptions.rs fills in
  * before `ltr`. Writable (.data): the CPU sets accessed/busy bits in
- * descriptors.
+ * descriptors. One slot per `smp::MAX_CORES`: exceptions::init checks
+ * that gdt_end - gdt_tss is exactly that (Rust indexes gdt_tss by core).
  */
     .section .data
     .balign 16
@@ -297,7 +298,7 @@ gdt:
     .quad 0
     .quad 0x00af9a000000ffff            /* code: present, ring 0, long mode */
     .quad 0x00cf92000000ffff            /* data: present, ring 0, writable */
-    .global gdt_tss
+    .global gdt_tss, gdt_end
 gdt_tss:
     .quad 0, 0
     .quad 0, 0

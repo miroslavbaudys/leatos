@@ -129,7 +129,7 @@ pub fn kmain(boot_arg: usize) -> ! {
     // enters the kernel stored on the disk, if there is one, and returns
     // only if it boots itself. Before `config::load`: the stored kernel
     // must be the one to mark a config trial booted.
-    upgrade::boot(store.as_mut(), &mut hw_watchdog);
+    upgrade::boot(store.as_mut(), pci.as_mut(), &mut hw_watchdog);
     // This kernel boots itself: the persistent log starts (only now: the
     // boot partition's kernel, entering a stored one, leaves it alone).
     let (boot_log, mid_line) = console::boot_snapshot();
@@ -164,6 +164,8 @@ pub fn kmain(boot_arg: usize) -> ! {
     if let Some((ports, hosts, shared)) = net {
         spawn_net(ports, hosts, shared, store);
     }
+    // Kept for `pci::stop_bus_masters` before an in-RAM upgrade.
+    pci::keep(pci);
     watchdog::start(hw_watchdog);
     executor::run()
 }

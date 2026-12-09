@@ -128,6 +128,24 @@ resets), the loader re-arms it right before the jump, and
 `watchdog::start` arms it for good once the boot is done. With
 `watchdog=0`, `start` stops a timer the previous kernel left running.
 
+**Devices across kernels.** The next kernel is copied over this one and
+takes the rest of RAM for its heap, so no device may still own DMA memory
+of this one (security audit §5 item 12). Before the jump:
+- In-RAM upgrade: `svc` drops the store (AHCI port engines off, NVMe
+  disabled, virtio reset: `Drop` on each driver), the datapath drops the
+  NICs, the guest agent and virtio-rng.
+- Loader (`upgrade::chain_load`): `Store::quiesce` (the disk that just
+  read the kernel: `Disk::quiesce`, the same stop without dropping it).
+- Both: `Pci::stop_bus_masters` clears Bus Master Enable on every
+  endpoint function, so a device that did not stop in time cannot write
+  either; the next kernel's `pci::init` sets it again.
+
+The next kernel shows it: its PCI line counts the endpoints it found with
+bus mastering on at entry, and an AHCI port or NVMe controller still
+running logs "running at entry". `upgrade-test.sh` and `persist-test.sh`
+require "0" and none after every kexec; `kexec_quiesce=0` skips the stop
+(their negative control).
+
 ## 7. Tests
 `scripts/persist-test.sh` (x86_64, QEMU; `QEMU_STORE_BUS=sd` for the SD
 card path): QEMU's `-kernel` plays the boot partition's kernel (every
