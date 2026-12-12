@@ -1,6 +1,6 @@
 # Web interface from sources: `web/`, built into one page
 
-Status: steps 1–4 done (2026-12-12), roadmap M26. The page: `kernel/src/net/mgmt.html`, served by
+Status: steps 1–5 done (2026-12-12), roadmap M26. The page: `kernel/src/net/mgmt.html`, served by
 `kernel/src/net/mgmt.rs` (`GET /`), built from `web/` since step 1.
 
 The aim: the web interface written as source files (modules, shared components, types, tests)
@@ -236,12 +236,22 @@ outside click, the pending changes, their marks on fields and in the menu, the r
 DNS names and block lists; WireGuard turned on; the mDNS page's `multiSelect()`. Size: 216.6 →
 259.6 KB, 60.0 → 72.7 KB gzipped (Preact, hooks and signals ~10 KB of that).
 
+As built, step 5 (2026-12-12): compressed in the kernel's `build.rs`, not by `build.mjs`: the
+bytes of Node's bundled zlib can differ by platform and CPU, so a committed `.gz` might not
+match what CI builds. `build.rs` gzips `mgmt.html` with miniz_oxide 0.9.1 (a build dependency,
+pinned; level 9, no name, time 0, OS unknown) into `OUT_DIR/mgmt.html.gz`; every build so far
+gave the same bytes. `GET /` sends it with `Content-Encoding: gzip` when `Accept-Encoding` takes
+gzip (`proto_http::accepts_gzip`: `gzip` / `x-gzip` with a weight above 0, else `*`; unit tests,
+the `http` fuzz target), else the plain page; both with `Vary: Accept-Encoding`. The CSP hash
+and the page id stay the plain page's. Lab (always): the page asked gzipped unpacks to the
+page's SHA-256, `gzip;q=0` gets it plain; control: the kernel's choice inverted fails both. In
+Chrome: 72,745 bytes sent, 259,596 unpacked, no console errors. 259.6 → 72.7 KB on the wire.
+
 ## 7. Open questions
 
 - Minify or not: minified output is smaller (likely 221 → ~130 KB before gzip) but makes a
   served page harder to read in a browser; a source map is not served (CSP, size).
-- Step 5 needs `Content-Encoding` in `proto_http` and a gzip file compiled in; worth it once
-  the page is built anyway.
+- Gzip (step 5): done in `build.rs`. What minifying would save on top of it is not measured.
 - Tests with a DOM: linkedom chosen (step 3; small, no layout); its gaps are filled in
   `test/dom.mjs`. Preact runs on it unchanged (step 4). The tests are bundled but not type-checked
   (they import `dom.mjs`; types for Node would be one more dependency).

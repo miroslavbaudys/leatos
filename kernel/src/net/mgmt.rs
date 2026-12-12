@@ -1,7 +1,8 @@
 //! Management web interface: HTTP on port 80 (`proto_tcp` ↔ `proto_http`).
 //!
-//! - `GET /`: the page (`mgmt.html`, compiled in): a login screen first
-//!   when a password exists, then the interface, which polls
+//! - `GET /`: the page (`mgmt.html`, compiled in, gzipped when the browser
+//!   accepts it): a login screen first when a password exists, then the
+//!   interface, which polls
 //! - `GET /api/status`: JSON (interfaces, link, qdisc, DHCP leases, memory)
 //! - `GET /api/info`: `{auth}`, without auth: whether a password exists
 //!   (the page shows its login screen then). Nothing else is public.
@@ -129,6 +130,10 @@ const FLUSH_TIMEOUT: Duration = Duration::from_millis(1000);
 /// upload early can leave the connection half-open).
 const LINGER: Duration = Duration::from_secs(2);
 const PAGE: &str = include_str!("mgmt.html");
+/// The page gzipped by `build.rs`, for browsers that accept it (docs/web-ui.md
+/// §6 step 5): about a quarter of the bytes to send. The CSP hash and
+/// `PAGE_ID` stay those of `PAGE`, which is what it unpacks to.
+const PAGE_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mgmt.html.gz"));
 /// FNV-1a of the page, `/api/status` `page`: an open page reloads itself when
 /// the router serves a different one (an upgrade). The build id cannot tell:
 /// every uncommitted build is `<commit>-dirty`.
@@ -939,7 +944,18 @@ impl Mgmt {
         };
         match route {
             Route::Index => {
-                self.conns[i].respond(200, "text/html; charset=utf-8", &[], PAGE.as_bytes())
+                let c = &mut self.conns[i];
+                let gzip = c
+                    .head
+                    .as_ref()
+                    .and_then(|h| h.header("accept-encoding"))
+                    .is_some_and(proto_http::accepts_gzip);
+                let (extra, body): (&[(&str, &str)], &[u8]) = if gzip {
+                    (&[("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")], PAGE_GZ)
+                } else {
+                    (&[("Vary", "Accept-Encoding")], PAGE.as_bytes())
+                };
+                c.respond(200, "text/html; charset=utf-8", extra, body)
             }
             Route::Info => {
                 let body = format!("{{\"auth\":{}}}", self.auth_configured());

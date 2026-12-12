@@ -566,6 +566,34 @@ if [ -n "$psha" ]; then
   fi
   [ -n "$tloss" ] && echo "LAB INFO: tcp: router retransmits $(( ${r1:-0} - ${r0:-0} )) during the page ($r0 -> $r1)"
 fi
+# The page gzipped (docs/web-ui.md §6 step 5): asked with Accept-Encoding: gzip
+# it comes compressed (Content-Encoding: gzip, Vary) and unpacks to the same
+# page; asked with gzip;q=0 it comes plain (the negotiation's control, in the
+# same run). The plain fetch above sends no Accept-Encoding: also plain.
+if [ -n "$psha" ]; then
+  gh=$($bb wget -S -q -T 60 --header 'Accept-Encoding: gzip, deflate' -O /tmp/page.gz "http://192.168.1.1/" 2>&1 | $bb tr -d '\r')
+  gsz=$($bb wc -c < /tmp/page.gz)
+  gsha=$($bb gunzip -c /tmp/page.gz 2>/dev/null | $bb sha256sum | $bb cut -d' ' -f1)
+  if ! echo "$gh" | $bb grep -qi '^ *Content-Encoding: gzip$'; then
+    fail "web page gzipped: no Content-Encoding: gzip (headers: $(echo "$gh" | $bb tr '\n' '|'))"
+  elif ! echo "$gh" | $bb grep -qi '^ *Vary: Accept-Encoding$'; then
+    fail "web page gzipped: no Vary: Accept-Encoding"
+  elif [ "$gsha" != "$psha" ]; then
+    fail "web page gzipped: unpacks to sha256 $gsha, expected $psha ($gsz bytes)"
+  else
+    pass "web page gzipped: $gsz bytes, unpacks to the page"
+  fi
+  nh=$($bb wget -S -q -T 60 --header 'Accept-Encoding: gzip;q=0' -O /tmp/page.plain "http://192.168.1.1/" 2>&1 | $bb tr -d '\r')
+  nsha=$($bb sha256sum < /tmp/page.plain | $bb cut -d' ' -f1)
+  if echo "$nh" | $bb grep -qi 'Content-Encoding'; then
+    fail "web page: gzip;q=0 still got a Content-Encoding"
+  elif [ "$nsha" != "$psha" ]; then
+    fail "web page: gzip;q=0 got sha256 $nsha, expected the plain page"
+  else
+    pass "web page: gzip;q=0 gets it plain ($($bb wc -c < /tmp/page.plain) bytes)"
+  fi
+  $bb rm -f /tmp/page.gz /tmp/page.plain
+fi
 # A closed router port on the LAN (no input policy there): refused at once
 # with a RST. Negative control LAB_ROUTER_ARGS=tcp_rst=0 (silent: nc
 # times out).

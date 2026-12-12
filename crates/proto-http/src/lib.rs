@@ -411,6 +411,42 @@ impl Authority {
     }
 }
 
+/// Whether an `Accept-Encoding` value accepts gzip (RFC 9110 §12.5.3): `gzip` or `x-gzip`
+/// with a weight above 0 decides; without either, `*` with a weight above 0. A weight that does
+/// not parse counts as 0 (the plain body is always fine).
+pub fn accepts_gzip(accept_encoding: &str) -> bool {
+    let mut star = false;
+    for item in accept_encoding.split(',') {
+        let mut parts = item.split(';');
+        let coding = parts.next().unwrap_or("").trim();
+        let mut weight = true;
+        for p in parts {
+            let p = p.trim();
+            if p.len() >= 2 && p[..2].eq_ignore_ascii_case("q=") {
+                weight = q_above_zero(p[2..].trim());
+            }
+        }
+        if coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip") {
+            return weight;
+        }
+        if coding == "*" {
+            star = weight;
+        }
+    }
+    star
+}
+
+/// A qvalue (`0`, `0.5`, `1.000`) above 0; anything else that is not one: false.
+fn q_above_zero(q: &str) -> bool {
+    let (int, frac) = q.split_once('.').unwrap_or((q, ""));
+    let digits = frac.len() <= 3 && frac.bytes().all(|b| b.is_ascii_digit());
+    match int {
+        "1" => digits && frac.bytes().all(|b| b == b'0'),
+        "0" => digits && frac.bytes().any(|b| b != b'0'),
+        _ => false,
+    }
+}
+
 /// Compare without an early exit on the first differing byte.
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -440,6 +476,18 @@ pub fn json_str(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gzip_accepted() {
+        for yes in ["gzip", "gzip, deflate, br, zstd", "deflate, GZIP", "x-gzip", "gzip;q=0.5", "gzip; q=1",
+            "*", "br, *;q=0.1", "gzip;q=1.000"] {
+            assert!(accepts_gzip(yes), "{yes}");
+        }
+        for no in ["", "identity", "deflate, br", "gzip;q=0", "gzip; q=0.000", "*;q=0", "gzip;q=0, *",
+            "gzip;q=2", "gzip;q=0.0001", "gzip;q=x", "gzip;q=", "gzipx", "*;q=0, gzip;q=0"] {
+            assert!(!accepts_gzip(no), "{no}");
+        }
+    }
     use alloc::vec;
 
     const UPLOAD: &[u8] = b"POST /api/upgrade?x=1 HTTP/1.1\r\nHost: r\r\nContent-Length: 10\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\n\r\n0123456789TRAILING";

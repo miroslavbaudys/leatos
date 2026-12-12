@@ -75,3 +75,8 @@ ps2-kbd.workspace = true
 
 [lints]
 workspace = true
+
+[build-dependencies]
+# build.rs gzips the web page (docs/web-ui.md §6 step 5): on the build machine only, nothing of
+# it is in the kernel. Pinned: the compressed bytes follow its version.
+miniz_oxide = "=0.9.1"
