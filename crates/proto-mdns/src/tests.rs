@@ -346,15 +346,32 @@ fn hosts_learned_from_srv_records() {
     r.handle(2, IOT, from(SPEAKER), &bytes(&response(vec![srv("s._ssh._tcp.local", 120, "speaker.local")], vec![])));
     r.handle(3, IOT, from(SPEAKER), &bytes(&response(vec![srv("s._ipp._tcp.local", 0, "speaker.local")], vec![])));
     assert!(r.handle(4, LAN, from(PHONE), &host_q()).is_empty());
-    // An allowed SRV does, for its TTL.
+    // An allowed SRV does, for 75 min whatever its own TTL (10 s here).
     r.handle(5, IOT, from(SPEAKER), &bytes(&response(vec![srv("s._ipp._tcp.local", 10, "Speaker.local")], vec![])));
     assert_eq!(one(&r.handle(1000, LAN, from(PHONE), &host_q())).0, IOT);
+    // Its address answer passes and keeps it: 75 min from now.
     assert_eq!(one(&r.handle(2000, IOT, from(SPEAKER), &host_a())).0, LAN);
     // Only on the network it was learned on.
     let guest_host = bytes(&response(vec![a("speaker.local", GUEST_HOST)], vec![]));
     assert!(r.handle(3000, GUEST, from(GUEST_HOST), &guest_host).is_empty());
-    // Expired.
-    assert!(r.handle(10_006, LAN, from(PHONE), &host_q()).is_empty());
+    // Long past the SRV's TTL.
+    assert_eq!(one(&r.handle(60_000, LAN, from(PHONE), &host_q())).0, IOT);
+    // Past 75 min after the SRV, still kept by the address answer.
+    assert_eq!(one(&r.handle(4_501_000, LAN, from(PHONE), &host_q())).0, IOT);
+    // Expired 75 min after that answer.
+    assert!(r.handle(4_502_001, LAN, from(PHONE), &host_q()).is_empty());
+}
+
+#[test]
+fn host_outlives_its_srv_ttl() {
+    // The robot on the apu4: SRV and A with TTL 120. Safari on the LAN
+    // asked for its A minutes later, and nothing passed the question.
+    let mut r = Reflector::new(config());
+    learn_robot(&mut r);
+    let host_q = bytes(&query(vec![q("robot.local", TYPE_A)]));
+    assert_eq!(one(&r.handle(300_000, LAN, from(PHONE), &host_q)).0, IOT);
+    let host_a = bytes(&response(vec![a("robot.local", Ipv4Addr::new(10, 30, 0, 55))], vec![]));
+    assert_eq!(one(&r.handle(300_100, IOT, from(SPEAKER), &host_a)).0, LAN);
 }
 
 #[test]

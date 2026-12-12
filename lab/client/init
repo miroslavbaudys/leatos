@@ -2627,6 +2627,29 @@ if [ -n "$guest" ]; then
       else
         fail "mdns nsec: not reflected (guest received ${r0:-none} -> ${r1:-none}, lan sent ${s0:-none} -> ${s1:-none}) $($bb cat /tmp/mdns-nc)"
       fi
+      # A host outlives its SRV's TTL (docs/mdns.md §3): labold.local is
+      # announced with SRV and A of TTL 2 s; 4 s later the main LAN asks
+      # for its A, as a browser does long after browsing. The router must
+      # still pass that question to the guest VLAN (the host checks it on
+      # the wire); it used to forget the host with the SRV's TTL.
+      $bb ip route add 224.0.0.251/32 dev eth0.20
+      $bb printf '\000\000\204\000\000\000\000\002\000\000\000\000\006\154\141\142\157\154\144\004\137\151\160\160\004\137\164\143\160\005\154\157\143\141\154\000\000\041\200\001\000\000\000\002\000\024\000\000\000\000\002\167\006\154\141\142\157\154\144\005\154\157\143\141\154\000\006\154\141\142\157\154\144\005\154\157\143\141\154\000\000\001\200\001\000\000\000\002\000\004\012\024\000\142' \
+        | $bb nc -u -p 5353 -w 1 224.0.0.251 5353 2>/tmp/mdns-nc
+      $bb ip route del 224.0.0.251/32 dev eth0.20
+      $bb sleep 4
+      g0=$(mstat guest sent)
+      $bb ip route add 224.0.0.251/32 dev eth0
+      $bb printf '\000\000\000\000\000\001\000\000\000\000\000\000\006\154\141\142\157\154\144\005\154\157\143\141\154\000\000\001\000\001' \
+        | $bb nc -u -p 5353 -w 1 224.0.0.251 5353 2>>/tmp/mdns-nc
+      $bb ip route del 224.0.0.251/32 dev eth0
+      $bb sleep 1
+      g1=$(mstat guest sent)
+      if [ -n "$g1" ] && [ "$g1" -gt "${g0:-0}" ]; then
+        pass "mdns host: labold.local asked from lan 4 s after its SRV (TTL 2 s), passed to guest (guest sent ${g0:-0} -> $g1)"
+        echo "LAB MDNS HOST ASKED"
+      else
+        fail "mdns host: question for labold.local not passed to guest (guest sent ${g0:-none} -> ${g1:-none}) $($bb cat /tmp/mdns-nc)"
+      fi
     fi
     # A new policy also ends tracked connections (Forwarder::recheck): a
     # ping from the guest to the ISP runs (one ICMP id, one tracked

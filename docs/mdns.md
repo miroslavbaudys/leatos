@@ -93,8 +93,12 @@ multicast from the network at all (WireGuard's peers).
   in one message, so each copy is **rebuilt** with only what is allowed
   for its target network: names under an allowed type (instances,
   subtypes, the browse name), and names of hosts learned from allowed SRV
-  records (per source network and type, for the SRV's TTL, at most 75 min,
-  128 entries; a goodbye (TTL 0) teaches nothing). A/AAAA records with
+  records (per source network and type, 128 entries; a goodbye (TTL 0)
+  teaches nothing). A host stays 75 min after its last SRV or allowed
+  address answer, not the SRV's own TTL: 2026-12-12 the robot's SRV had
+  TTL 120, Safari on the LAN asked for its A minutes later, the reflector
+  had forgotten the name and dropped the question; the page loaded only
+  when something browsed `_http._tcp` again. A/AAAA records with
   link-local addresses (169.254/16, fe80::/10) are always removed, and so
   are those with an address outside the network the record is about (the
   source network's subnet and /64s; known answers in a query: the target
@@ -278,7 +282,8 @@ services = ["_hap._tcp", "_ipp._tcp"]
   `_hap._tcp.local` PTR on `iot`, the answer's `Lamp._hap._tcp.local` is
   `Lamp._hap._tcp.iot.home.arpa`, its SRV target `lamp.iot.home.arpa`. Only
   names under the entry's service types and hosts learned from their SRV
-  records are the proxy's; every other name goes to the resolver as before
+  records (kept 75 min after the last SRV or address answer, as in the
+  reflector) are the proxy's; every other name goes to the resolver as before
   (the zone's DHCP names in the same domain keep working). The domain must
   be local (a network's or `dns.domain`, or under one: never forwarded
   upstream) and hold one network's services.

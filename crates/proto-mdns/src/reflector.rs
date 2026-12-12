@@ -44,9 +44,11 @@ pub const MAX_HOSTS: usize = 128;
 pub const MAX_OUTPUT: usize = 1472;
 /// The same over IPv6 (40 bytes of header instead of 20).
 pub const MAX_OUTPUT_V6: usize = 1452;
-/// Cap on how long a learned host stays (RFC 6762 §10: 75 min for most
-/// records).
-const MAX_HOST_TTL_SECS: u64 = 4500;
+/// How long a learned host stays after its last SRV or address answer:
+/// the 75 min of a service's PTR and TXT (RFC 6762 §10), not the SRV's own
+/// TTL (often 120 s). A client holding the service asks for the host's
+/// address long after the SRV went by (Safari waited on a robot's name).
+const HOST_SECS: u64 = 4500;
 const MAX_RECENT: usize = 64;
 /// Distinct service types across all rules (one bit each); more are ignored.
 pub const MAX_SERVICES: usize = 128;
@@ -355,13 +357,21 @@ impl Reflector {
     /// reach.
     fn responses(&mut self, now_ms: u64, from: NetId, sender_v4: bool, m: &Message) -> Vec<(NetId, Message)> {
         // Learn SRV targets first, so the A records in the same message pass.
+        let expires_ms = now_ms + HOST_SECS * 1000;
         for r in m.answers.iter().chain(&m.additional).filter(|r| r.rtype == TYPE_SRV && r.ttl > 0) {
             let Some(target) = &r.rdata.name else { continue };
             for (i, s) in self.services.iter().enumerate() {
                 let reachable = self.cfg.rules.iter().any(|x| x.from == from && x.services.contains(s));
                 if reachable && s.covers(&r.name) {
-                    let expires_ms = now_ms + u64::from(r.ttl).min(MAX_HOST_TTL_SECS) * 1000;
                     learn(&mut self.hosts, Host { net: from, service: i, name: target.clone(), expires_ms });
+                }
+            }
+        }
+        // A learned host answering with its own address is still in use.
+        for r in m.answers.iter().chain(&m.additional) {
+            if matches!(r.rtype, TYPE_A | TYPE_AAAA) && r.ttl > 0 && !r.is_link_local_address() && self.address_in(r, from) {
+                for h in self.hosts.iter_mut().filter(|h| h.net == from && h.name.eq_ignore_case(&r.name)) {
+                    h.expires_ms = h.expires_ms.max(expires_ms);
                 }
             }
         }

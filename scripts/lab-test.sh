@@ -321,7 +321,10 @@
 #                        and only a link-local AAAA; its LAN copy holds the
 #                        A and an NSEC, no AAAA; announced with only the
 #                        link-local AAAA (no A), its copy is an NSEC that
-#                        still lists A.
+#                        still lists A. A host outlives its SRV's TTL:
+#                        labold.local announced with TTL 2 s, its A asked
+#                        from the LAN 4 s later; the question must appear
+#                        on the guest VLAN from 10.20.0.1.
 #                        Negative control: LAB_MDNS_RULES=0 (both rules
 #                        disabled: every mDNS check fails but the _ssh one).
 #   LAB_DNS_VIEWS=1      (implies LAB_GUEST=1) split-horizon local DNS
@@ -769,6 +772,8 @@ GUEST_LIVE="${LAB_GUEST_LIVE:-}"
 MDNS="${LAB_MDNS:-}"
 MDNS_RULES="${LAB_MDNS_RULES:-1}"
 [[ -n "$MDNS" ]] && GUEST=1
+# Its checks wait about 15 s (duplicate windows, TTLs running out).
+[[ -n "$MDNS" && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 30))
 WAN_OPEN="${LAB_WAN_OPEN:-}"
 DNS_VIEWS="${LAB_DNS_VIEWS:-}"
 BLOCK="${LAB_BLOCK:-}"
@@ -1677,6 +1682,19 @@ if [[ -n "$MDNS" ]]; then
       echo "  LAB PASS: mdns nsec wire: labbot.local AAAA-only answer: NSEC on the LAN lists A"
     else
       echo "  LAB FAIL: mdns nsec wire: no NSEC listing A for the AAAA-only answer"; router_fails=$((router_fails + 1))
+    fi
+  fi
+  # The host outlives its SRV: the LAN's question for labold.local, asked
+  # after the SRV's TTL, copied onto the guest VLAN by the router.
+  if ! tr -d '\r' <"$WORK/client.log" | grep -q "LAB MDNS HOST ASKED"; then
+    echo "  LAB FAIL: mdns host wire: the client's check did not pass"; router_fails=$((router_fails + 1))
+  else
+    ask=$(grep "vlan 20" "$WORK/mdns.txt" | grep "10.20.0.1.5353 > 224.0.0.251.5353" | grep "A (QM)? labold.local" | head -1 || true)
+    if [[ -n "$ask" ]]; then
+      echo "  LAB PASS: mdns host wire: A labold.local asked from 10.20.0.1 on the guest VLAN after the SRV's TTL"
+    else
+      echo "  LAB FAIL: mdns host wire: no question for labold.local on the guest VLAN"; router_fails=$((router_fails + 1))
+      grep "vlan 20" "$WORK/mdns.txt" | grep "labold" | head -3 | cut -c1-200 | sed 's/^/    | /'
     fi
   fi
   igmp_lan=$(grep -v "vlan 20" "$WORK/mdns.txt" | grep -c "192.168.1.1 > 224.0.0.251: igmp v2 report 224.0.0.251" || true)

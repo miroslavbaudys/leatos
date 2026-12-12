@@ -74,8 +74,10 @@ pub const POOF_MS: u64 = 1000;
 const POOF_MISSES: u8 = 2;
 /// RFC 6762 §10.2 / §10.1: one second.
 const FLUSH_MS: u64 = 1000;
-/// RFC 6762 §10: most records live at most 75 minutes.
-const MAX_HOST_TTL_SECS: u64 = 4500;
+/// How long a learned host stays after its last SRV or address answer:
+/// the 75 min of a service's PTR and TXT (RFC 6762 §10), not the SRV's own
+/// TTL (often 120 s), so a client holding the service can still resolve it.
+const HOST_SECS: u64 = 4500;
 /// Answer sizes: a datagram without EDNS, the most over UDP (one
 /// unfragmented datagram at MTU 1500), over TCP.
 const MIN_UDP: usize = 512;
@@ -303,12 +305,24 @@ impl Proxy {
         self.expire(now_ms);
         let mask = self.mask_of(self.cfg.rules.iter().filter(|r| r.from == from));
         // SRV targets first, so the addresses in the same message are kept.
+        let expires_ms = now_ms + HOST_SECS * 1000;
         for r in m.answers.iter().chain(&m.additional).filter(|r| r.rtype == TYPE_SRV && r.ttl > 0) {
             let Some(target) = &r.rdata.name else { continue };
             for i in 0..self.services.len() {
                 if mask & (1u128 << i) != 0 && self.services[i].covers(&r.name) {
-                    let expires_ms = now_ms + u64::from(r.ttl).min(MAX_HOST_TTL_SECS) * 1000;
                     self.learn(Host { net: from, service: i, name: target.clone(), expires_ms });
+                }
+            }
+        }
+        // A learned host answering with its own address is still in use.
+        for r in m.answers.iter().chain(&m.additional) {
+            if matches!(r.rtype, TYPE_A | TYPE_AAAA)
+                && r.ttl > 0
+                && !r.is_link_local_address()
+                && r.address().is_some_and(|ip| net.contains(ip))
+            {
+                for h in self.hosts.iter_mut().filter(|h| h.net == from && h.name.eq_ignore_case(&r.name)) {
+                    h.expires_ms = h.expires_ms.max(expires_ms);
                 }
             }
         }

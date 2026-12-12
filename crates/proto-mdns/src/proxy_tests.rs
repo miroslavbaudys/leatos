@@ -184,6 +184,22 @@ fn only_allowed_names_and_views() {
 }
 
 #[test]
+fn host_outlives_its_srv_ttl() {
+    // The speaker's SRV has TTL 120: its host stays allowed for 75 min
+    // (a client holding the service resolves it later), asked on the
+    // network once its A is gone from the cache; an address answer keeps
+    // it for 75 min more.
+    let mut p = heard();
+    let ask = |p: &mut Proxy, t: u64| p.dns_query(t, client(), false, V_LAN, &dns_query("speaker.iot.home.arpa", TYPE_A, 1));
+    let q = queries(&ask(&mut p, 600_000).unwrap());
+    assert_eq!(q.len(), 1);
+    assert_eq!(q[0].1.questions[0].name, n("speaker.local"));
+    p.observe(601_000, IOT, from(SPEAKER), &bytes(&response(vec![a("speaker.local", SPEAKER)], vec![])));
+    assert!(ask(&mut p, 4_501_000).is_some());
+    assert!(ask(&mut p, 5_101_001).is_none());
+}
+
+#[test]
 fn miss_asks_and_holds_until_answers_settle() {
     let mut p = Proxy::new(config());
     let out = p.dns_query(0, client(), false, V_LAN, &dns_query("_ipp._tcp.iot.home.arpa", TYPE_PTR, 9)).unwrap();
