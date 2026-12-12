@@ -26,7 +26,7 @@ while iot uses 192.168.1.238 (1,725 hits).
   unsupported example is now a static WAN) pass.
 - Step 5: the DNS page has a "Local names" card (`net/mgmt.html`): the
   views switch, a hosts table (rows by index, so validation paths
-  `dns.host[i].…` highlight them; networks as checkboxes, gone ones kept
+  `dns.host[i].…` highlight them; networks in a drop-down, gone ones kept
   and marked), warnings for overrides of public names, and local/hidden
   answers in the status table. Checked with Node against a minimal DOM
   (load, edit, remove, warnings) and through the API on a running router

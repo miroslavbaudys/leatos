@@ -194,8 +194,8 @@ services = ["_airplay._tcp", "_raop._tcp", "_googlecast._tcp", "_ipp._tcp"]
   `[mdns]` needs schema version 2. Applied live, no trial.
 - Default: no rules, nothing reflected.
 - Web page (Firewall, "mDNS across networks"): a row per entry (on, name,
-  "Services on" = `from`, "Discoverable on" = `to` as checkboxes of the
-  networks, service types with presets: AirPlay, Chromecast, printers,
+  "Services on" = `from`, "Discoverable on" = `to` as a drop-down of the
+  networks (search, a box each), service types with presets: AirPlay, Chromecast, printers,
   scanners, HomeKit, ESPHome, Spotify Connect, file shares), the counters
   per network from `/api/status`. Before saving it warns about a zone that
   does not allow `mdns` (the router would refuse) and about clients that

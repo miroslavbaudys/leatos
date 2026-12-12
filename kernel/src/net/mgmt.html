@@ -84,15 +84,45 @@
   #leases th[aria-sort=descending] > button.sort::after { content:"▼"; opacity:1; color:var(--accent); }
   #wgconf { font:12px/1.4 ui-monospace, monospace; white-space:pre; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; overflow-x:auto; margin:0; }
   #wgqr svg { display:block; max-width:100%; height:auto; background:#fff; }
-  #wgpeers code { font-size:11px; }
-  /* The state text keeps a readable width (the row scrolls in .tw instead); the uplink
-     switch and its networks stay on one line. */
-  #wgpeers td[data-wgstate] { min-width:14em; } #wgpeers td:has(> input[data-key="uplink"]) { white-space:nowrap; }
-  #wgpeers details.upnets { display:inline-block; position:relative; margin:0; color:var(--fg); }
-  #wgpeers details.upnets.off { pointer-events:none; opacity:.4; }
-  #wgpeers details.upnets > summary { cursor:pointer; }
-  #wgpeers details.upnets > div { position:absolute; z-index:4; display:flex; flex-direction:column; gap:4px; padding:8px 10px;
-    background:var(--card); border:1px solid var(--line); border-radius:6px; min-width:9em; }
+  /* Peers: a card each. Its fields with their labels flow and wrap (a phone gets one or two
+     a line); the last line is the state, Remove on its right. */
+  #wgpeers .peer { border:1px solid var(--line); border-radius:8px; background:var(--bg); padding:4px 12px 10px; margin:0 0 10px; }
+  #wgpeers .fields { display:flex; flex-wrap:wrap; gap:0 14px; align-items:flex-start; }
+  #wgpeers .fields > label, #wgpeers .fields > div { margin:6px 0 0; flex:1 1 12em; min-width:0; }
+  #wgpeers .fields > .f-name { flex:0 1 10em; }
+  #wgpeers .fields > .f-key { flex:3 1 27em; }
+  #wgpeers .fields > .f-ips { flex:2 1 20em; }
+  #wgpeers .fields > .f-ka { flex:0 1 7em; }
+  #wgpeers .fields > div { display:grid; gap:2px; color:var(--muted); }
+  #wgpeers input[data-key="name"] { font-weight:600; }
+  #wgpeers input[data-key="public_key"] { font-family:ui-monospace, monospace; font-size:12px; line-height:20px; }
+  #wgpeers label.check.upl { margin:0; min-height:34px; }
+  #wgpeers .f-upn { flex:1 1 14em; }
+  #wgpeers .pstate { display:flex; align-items:center; gap:12px; margin-top:10px; padding-top:8px; border-top:1px solid var(--line); }
+  #wgpeers .pstate > span { flex:1; font-size:13px; color:var(--muted); }
+  #wgpeers .pstate b { color:var(--fg); font-weight:600; }
+  #wgpeers .nopeers { color:var(--muted); margin:6px 0; }
+  /* A drop-down of check boxes (multiSelect: networks, zones, services): a select-like
+     button showing the choice; its panel (search, a box per item, a footer) is fixed at
+     the button, over the page, so opening it moves nothing and no scroll box clips it. */
+  .msel { position:relative; min-width:11em; }
+  .msel-btn { width:100%; display:flex; align-items:center; gap:8px; background:var(--bg); color:var(--fg); border:1px solid var(--line); text-align:left; }
+  .msel-btn > span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .msel-btn > span.none { color:var(--muted); }
+  .msel-btn::after { content:"▾"; color:var(--muted); }
+  .msel-btn[aria-expanded=true] { border-color:var(--accent); }
+  .msel.changed .msel-btn { border-color:var(--warn); }
+  .msel-btn:disabled { opacity:.45; }
+  .msel-panel { position:fixed; z-index:20; background:var(--card); border:1px solid var(--line); border-radius:8px;
+    box-shadow:0 6px 20px rgba(0,0,0,.25); padding:6px; max-width:calc(100vw - 16px); }
+  .msel-panel input[type=search] { width:100%; margin:0 0 4px; }
+  .msel-list { max-height:16em; overflow:auto; }
+  .msel-list label.check { margin:0; padding:6px; border-radius:4px; white-space:nowrap; }
+  .msel-list label.check:hover { background:var(--bg); }
+  .msel-list p { margin:6px; color:var(--muted); }
+  .msel-foot { display:flex; gap:16px; margin-top:4px; padding:8px 6px 2px; border-top:1px solid var(--line); }
+  .msel-link { all:unset; cursor:pointer; color:var(--accent); font-size:13px; }
+  .msel-link:focus-visible { outline:2px solid var(--accent); }
   #leases .addr { display:inline-flex; align-items:center; gap:2px; white-space:nowrap; }
   #leases button.copy { background:none; border:1px solid transparent; color:var(--muted); padding:0 4px; line-height:18px; font-size:12px; border-radius:4px; opacity:.55; }
   #leases tr:hover button.copy, #leases button.copy:focus-visible { opacity:1; border-color:var(--line); }
@@ -510,14 +540,14 @@
           <label>Zone of the peers<select id="wgzone" data-x data-path="wireguard.zone"></select></label>
           <label>MTU (empty = 1420)<input id="wgmtu" data-x data-path="wireguard.mtu" type="number" min="1280" max="1440"></label>
           <label class="check"><input id="wgnewkey" data-x type="checkbox">New router key at the next save (every peer then needs a new config)</label>
-          <p class="hint">The router makes its key when the section is first saved; it never leaves the router. Peers in zone <b>lan</b> are treated like devices at home; a zone of their own limits them (Firewall page). A peer may have a zone of its own (Peers, column Zone).</p>
+          <p class="hint">The router makes its key when the section is first saved; it never leaves the router. Peers in zone <b>lan</b> are treated like devices at home; a zone of their own limits them (Firewall page). A peer may have a zone of its own (Peers: Firewall zone).</p>
         </div>
       </form>
     </div>
     <form class="card cfg" autocomplete="off" id="wgpeerform"><h3>Peers</h3>
-      <div class="tw"><table id="wgpeers"></table></div>
+      <div id="wgpeers"></div>
       <div class="row"><button type="button" id="addwgpeer" class="plain">Add peer…</button>
-        <span class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel; a subnet there (e.g. the office's 192.168.2.0/24) is routed to the peer without NAT (site-to-site), and the peer's own zone (Zone) limits what it reaches. Endpoint: only for the router to start the session, an address or a host name with its port (office.example.net:51820, looked up again when it changes). Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</span></div>
+        <span class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel; a subnet there (e.g. the office's 192.168.2.0/24) is routed to the peer without NAT (site-to-site), and the peer's own zone (Firewall zone) limits what it reaches. Endpoint: only for the router to start the session, an address or a host name with its port (office.example.net:51820, looked up again when it changes). Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</span></div>
     </form>
   </section>
 
@@ -1073,14 +1103,12 @@ function renderBlock(c) {
 }
 function renderBlocklists(list) {
   blOrig = list.map((x) => structuredClone(x));
-  const views = [...netNames(), ...($("wgon").checked ? ["wireguard"] : [])];
-  const box = (v, on, label) => el("label", { className: "check", style: "display:inline-flex;margin:0 8px 0 0" }, [el("input", { type: "checkbox", value: v, checked: on }), label]);
   const t = $("blocklists");
   t.replaceChildren(el("tr", {}, ["URL", "Networks", "State", ""].map((h) => el("th", { textContent: h }))));
   list.forEach((l, i) => {
     const tr = el("tr", { dataset: { orig: String(i) } });
-    const to = el("td", { dataset: { key: "networks" } }, views.map((x) => box(x, (l.networks ?? []).includes(x), x === "wireguard" ? "WireGuard peers" : x)));
-    for (const g of (l.networks ?? []).filter((x) => !views.includes(x))) to.append(box(g, true, g + " (gone)"));
+    const to = el("td", {}, [multiSelect({ key: "networks", items: netItems($("wgon").checked), chosen: l.networks ?? [],
+      empty: "All networks and peers", all: "All networks and peers" })]);
     tr.append(el("td", {}, [el("input", { value: l.url ?? "", placeholder: "https://big.oisd.nl/", size: 36, spellcheck: false, dataset: { key: "url" } })]),
       to, el("td", { dataset: { bstate: l.url ?? "" } }),
       el("td", {}, [el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => { tr.remove(); blocklistPaths(); updatePending(); } })]));
@@ -1994,8 +2022,7 @@ function zoneRow(z, i, list) {
   const name = el("input", { value: z.name ?? "", size: 10, placeholder: "guest", dataset: { key: "name" } });
   const input = el("select", { dataset: { key: "input" } }, ["accept", "drop", "reject"].map((p) => el("option", { value: p, textContent: p })));
   input.value = z.input ?? "accept";
-  const boxes = (key, opts, on) => el("td", { dataset: { key } }, opts.map((o) =>
-    el("label", { className: "check", style: "display:inline-flex;margin:0 8px 0 0" }, [el("input", { type: "checkbox", value: o, checked: on.includes(o) }), o])));
+  const boxes = (key, opts, on) => el("td", {}, [multiSelect({ key, items: opts.map((o) => [o, o]), chosen: on })]);
   const rm = el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => { tr.remove(); rezone(); } });
   tr.append(el("td", {}, [name]), el("td", {}, [input]), boxes("allow", SERVICES, z.allow ?? []),
     boxes("forward_to", all.filter((n) => n !== z.name), z.forward_to ?? ["wan"]), el("td", {}, [rm]));
@@ -2293,6 +2320,81 @@ function serviceInput(services) {
   return [svc, preset];
 }
 // The networks of the working copy (the LAN page's first, then the others).
+// ---- A drop-down of check boxes (UniFi-style) for every pick of several
+// networks, zones or services, so they all look and work the same. items:
+// [[value, label in the list, label on the button]]; a chosen value not
+// among them stays, marked. empty: the button's text with nothing ticked;
+// all: a footer link that clears the ticks (where none ticked means all),
+// else "Select all" and "Clear". Reading: its data-key element's
+// input[type=checkbox]:checked values. A tick, or a footer link, fires
+// "change" on the form like any input.
+function multiSelect({ key, items, chosen = [], empty = "None", all = "" }) {
+  const have = new Set(items.map(([v]) => v));
+  const gone = (v) => v === "wireguard" ? ["wireguard", "WireGuard peers (WireGuard off)", "WireGuard peers"] : [v, `${v} (gone)`, v];
+  const list = [...items, ...chosen.filter((v) => !have.has(v)).map(gone)];
+  const boxes = list.map(([v, text, short]) => el("label", { className: "check", dataset: { text: String(text).toLowerCase(), short: short ?? v } },
+    [el("input", { type: "checkbox", value: v, checked: chosen.includes(v) }), text]));
+  const nomatch = el("p", { textContent: "No match.", hidden: true });
+  const search = el("input", { type: "search", placeholder: "Search", ariaLabel: "Search" });
+  const pick = el("div", { className: "msel", dataset: { key } });
+  const fire = () => { sync(); pick.dispatchEvent(new Event("change", { bubbles: true })); };
+  const tick = (on) => { for (const b of boxes) b.firstChild.checked = on; fire(); };
+  const link = (text, fn, title) => el("button", { type: "button", className: "msel-link", textContent: text, title: title ?? "", onclick: fn });
+  const foot = el("div", { className: "msel-foot" }, all ? [link(all, () => { tick(false); open(false); btn.focus(); }, `Nothing ticked: ${all.toLowerCase()}`)]
+    : [link("Select all", () => tick(true)), link("Clear", () => tick(false))]);
+  const panel = el("div", { className: "msel-panel", hidden: true }, [search, el("div", { className: "msel-list" }, [...boxes, nomatch]), foot]);
+  const shown = el("span");
+  const btn = el("button", { type: "button", className: "msel-btn", ariaHasPopup: "true", ariaExpanded: "false" }, [shown]);
+  pick.append(btn, panel);
+  // Below the button, or above it when the window has no room below.
+  const place = () => {
+    const r = btn.getBoundingClientRect();
+    panel.style.minWidth = `${Math.max(r.width, 200)}px`;
+    const h = panel.offsetHeight, w = panel.offsetWidth;
+    panel.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
+    panel.style.top = `${innerHeight - r.bottom < h + 8 && r.top > h + 8 ? r.top - h - 4 : r.bottom + 4}px`;
+  };
+  const open = (yes) => {
+    panel.hidden = !yes; btn.ariaExpanded = String(yes);
+    if (yes) { search.value = ""; filter(); place(); search.focus({ preventScroll: true }); }
+  };
+  const filter = () => {
+    const q = search.value.trim().toLowerCase();
+    for (const b of boxes) b.hidden = !!q && !b.dataset.text.includes(q);
+    nomatch.hidden = boxes.some((b) => !b.hidden);
+  };
+  const sync = () => {
+    const on = boxes.filter((b) => b.firstChild.checked).map((b) => b.dataset.short);
+    shown.textContent = on.length ? on.join(", ") : empty;
+    shown.className = on.length ? "" : "none";
+    btn.title = shown.textContent;
+  };
+  btn.onclick = () => open(panel.hidden);
+  search.oninput = filter;
+  panel.addEventListener("change", sync);
+  pick.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) { e.stopPropagation(); open(false); btn.focus(); } });
+  pick.addEventListener("focusout", (e) => { if (e.relatedTarget && !pick.contains(e.relatedTarget)) open(false); });
+  pick.msel = { open, place, disable: (d) => { btn.disabled = d; if (d) open(false); } };
+  sync();
+  return pick;
+}
+// A click outside an open picker closes it; a scroll or resize moves it
+// along with its button.
+document.addEventListener("click", (e) => {
+  for (const m of document.querySelectorAll(".msel")) if (!m.contains(e.target) && !m.querySelector(".msel-panel").hidden) m.msel.open(false);
+});
+for (const ev of ["scroll", "resize"]) {
+  addEventListener(ev, () => { for (const m of document.querySelectorAll(".msel")) if (!m.querySelector(".msel-panel").hidden) m.msel.place(); }, true);
+}
+// The networks as multiSelect items: "iot (VLAN 2)", and with peers the
+// WireGuard peers.
+function netItems(peers = false) {
+  const rest = readNets() ?? (cfgOrig?.network ?? []).slice(1);
+  const first = cfgOrig?.network?.[0];
+  return [...[{ name: first?.name ?? "lan", vlan: first?.vlan }, ...rest].filter((n) => n.name)
+    .map((n) => [n.name, `${n.name} (${n.vlan ? `VLAN ${n.vlan}` : "untagged"})`, n.name]),
+    ...(peers ? [["wireguard", "WireGuard peers", "WireGuard peers"]] : [])];
+}
 function netNames() {
   const rest = readNets() ?? (cfgOrig?.network ?? []).slice(1);
   return [cfgOrig?.network?.[0]?.name ?? "lan", ...rest.map((n) => n.name)].filter((n) => n);
@@ -2307,11 +2409,7 @@ function renderMdns(list) {
     const from = el("select", { dataset: { key: "from" } }, nets.map((n) => el("option", { value: n, textContent: n })));
     if (r.from && !nets.includes(r.from)) from.append(el("option", { value: r.from, textContent: r.from + " (gone)" }));
     from.value = r.from ?? nets[0];
-    const to = el("td", { dataset: { key: "to" } }, nets.map((n) =>
-      el("label", { className: "check", style: "display:inline-flex;margin:0 8px 0 0" }, [el("input", { type: "checkbox", value: n, checked: (r.to ?? []).includes(n) }), n])));
-    for (const g of (r.to ?? []).filter((n) => !nets.includes(n))) {
-      to.append(el("label", { className: "check", style: "display:inline-flex;margin:0 8px 0 0" }, [el("input", { type: "checkbox", value: g, checked: true }), g + " (gone)"]));
-    }
+    const to = el("td", {}, [multiSelect({ key: "to", items: netItems(), chosen: r.to ?? [] })]);
     const [svc, preset] = serviceInput(r.services);
     tr.append(el("td", {}, [el("input", { type: "checkbox", checked: r.enabled !== false, dataset: { key: "enabled" } })]),
       el("td", {}, [el("input", { value: r.name ?? "", placeholder: "iot-to-lan", size: 12, dataset: { key: "name" } })]),
@@ -2385,7 +2483,6 @@ $("mdns").addEventListener("input", mdnsPaths);
 // ---- Browse over DNS (docs/mdns.md §9): [[mdns.proxy]], by name. "to"
 // lists networks and, with WireGuard on, "wireguard" (its peers).
 let mdnsProxyOrig = [];
-const checkbox = (v, on, label) => el("label", { className: "check", style: "display:inline-flex;margin:0 8px 0 0" }, [el("input", { type: "checkbox", value: v, checked: on }), label]);
 // The domain a rule's services are browsed in, if its domain is empty.
 function netDomain(c, net) {
   return ((c.network ?? []).find((x) => x.name === net)?.domain || c.dns?.domain || "home.arpa").toLowerCase();
@@ -2393,7 +2490,6 @@ function netDomain(c, net) {
 function renderMdnsProxy(list) {
   mdnsProxyOrig = list.map((r) => structuredClone(r));
   const nets = netNames();
-  const views = [...nets, ...($("wgon").checked ? ["wireguard"] : [])];
   const c = cfgOrig ? { ...cfgOrig, network: [cfgOrig.network[0], ...(readNets() ?? cfgOrig.network.slice(1))] } : {};
   const t = $("mdnsproxy");
   t.replaceChildren(el("tr", {}, ["On", "Name", "Services on", "Browsable from", "Service types", "Domain", ""].map((h) => el("th", { textContent: h, style: "white-space:nowrap" }))));
@@ -2402,8 +2498,7 @@ function renderMdnsProxy(list) {
     const from = el("select", { dataset: { key: "from" } }, nets.map((x) => el("option", { value: x, textContent: x })));
     if (r.from && !nets.includes(r.from)) from.append(el("option", { value: r.from, textContent: r.from + " (gone)" }));
     from.value = r.from ?? nets[0];
-    const to = el("td", { dataset: { key: "to" } }, views.map((x) => checkbox(x, (r.to ?? []).includes(x), x === "wireguard" ? "WireGuard peers" : x)));
-    for (const g of (r.to ?? []).filter((x) => !views.includes(x))) to.append(checkbox(g, true, g + (g === "wireguard" ? " (WireGuard off)" : " (gone)")));
+    const to = el("td", {}, [multiSelect({ key: "to", items: netItems($("wgon").checked), chosen: r.to ?? [] })]);
     const [svc, preset] = serviceInput(r.services);
     const dom = el("input", { value: r.domain ?? "", size: 16, dataset: { key: "domain" } });
     const ph = () => { dom.placeholder = netDomain(c, from.value); };
@@ -2496,14 +2591,11 @@ $("mdnsproxy").addEventListener("input", mdnsProxyPaths);
 let hostsOrig = [];
 function renderHosts(list) {
   hostsOrig = list.map((h) => structuredClone(h));
-  const nets = netNames();
   const t = $("dnshosts");
-  const box = (v, on, label) => el("label", { className: "check", style: "display:inline-flex;margin:0 8px 0 0" }, [el("input", { type: "checkbox", value: v, checked: on }), label]);
   t.replaceChildren(el("tr", {}, ["Name", "Address", "Answered to", "Hits", ""].map((h) => el("th", { textContent: h }))));
   list.forEach((h, i) => {
     const tr = el("tr", { dataset: { orig: String(i) } });
-    const to = el("td", { dataset: { key: "networks" } }, nets.map((x) => box(x, (h.networks ?? []).includes(x), x)));
-    for (const g of (h.networks ?? []).filter((x) => !nets.includes(x))) to.append(box(g, true, g + " (gone)"));
+    const to = el("td", {}, [multiSelect({ key: "networks", items: netItems(), chosen: h.networks ?? [], empty: "By DNS views", all: "By DNS views" })]);
     tr.append(el("td", {}, [el("input", { value: h.name ?? "", placeholder: "nas", size: 22, dataset: { key: "name" } })]),
       el("td", {}, [el("input", { value: h.ip ?? "", placeholder: "192.168.1.10", size: 14, dataset: { key: "ip" } })]),
       to,
@@ -3091,41 +3183,43 @@ $("wgon").addEventListener("change", () => {
   if ($("wgon").checked && !$("wgaddr").value) { $("wgport").value = 51820; $("wgaddr").value = "10.99.0.1/24"; }
   wgVisibility(); renderMdnsProxy(readMdnsProxy()); renderBlocklists(readBlocklists()); updatePending();
 });
+// A peer: a card of its fields, each with its label, and its state with
+// Remove on the last line.
 function wgPeerRow(p, i) {
-  const tr = el("tr", { dataset: { orig: String(i) } });
-  const inp = (key, v, ph, size, extra = {}) => el("td", {}, [el("input", { value: v ?? "", placeholder: ph, size, dataset: { key }, ...extra })]);
-  tr.append(inp("name", p.name, "phone", 9), inp("public_key", p.public_key, "base64, 44 characters", 24),
-    inp("allowed_ips", (p.allowed_ips ?? []).join(", "), "10.99.0.2", 14),
-    inp("keepalive", p.keepalive || "", "0", 3, { type: "number", min: 0, max: 65535 }),
-    inp("endpoint", p.endpoint ?? "", "only to initiate", 14),
-    el("td", {}, [wgPeerZoneMenu(p.zone ?? "")]),
-    wgUplinkCell(p),
-    inp("preshared_key", "", wgPeerOrig[i] ? "empty = keep" : "optional", 10, { type: "password", autocomplete: "new-password" }),
-    el("td", { dataset: { wgstate: p.name ?? "" } }),
-    el("td", {}, [el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => { tr.remove(); updatePending(); } })]));
-  return tr;
+  const card = el("div", { className: "peer", dataset: { orig: String(i) } });
+  const input = (key, v, ph, extra = {}) => el("input", { value: v ?? "", placeholder: ph, dataset: { key }, ...extra });
+  const field = (cls, label, ctl) => el("label", { className: cls }, [label, ctl]);
+  card.append(
+    el("div", { className: "fields" }, [
+      field("f-name", "Name", input("name", p.name, "phone")),
+      field("f-key", "Public key", input("public_key", p.public_key, "base64, 44 characters", { spellcheck: false })),
+      field("f-ips", "Allowed IPs", input("allowed_ips", (p.allowed_ips ?? []).join(", "), "10.99.0.2")),
+      field("f-ep", "Endpoint (optional)", input("endpoint", p.endpoint ?? "", "host:port")),
+      field("f-ka", "Keepalive (s)", input("keepalive", p.keepalive || "", "0", { type: "number", min: 0, max: 65535 })),
+      field("f-zone", "Firewall zone", wgPeerZoneMenu(p.zone ?? "")),
+      ...wgUplink(p),
+      field("f-psk", "Pre-shared key", input("preshared_key", "", wgPeerOrig[i] ? "empty = keep" : "optional", { type: "password", autocomplete: "new-password" }))]),
+    el("div", { className: "pstate" }, [el("span", { dataset: { wgstate: p.name ?? "" } }),
+      el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => { card.remove(); wgEmpty(); updatePending(); } })]));
+  return card;
+}
+const wgCards = () => [...$("wgpeers").querySelectorAll(":scope > .peer")];
+function wgEmpty() {
+  const none = !wgCards().length, note = $("wgpeers").querySelector(".nopeers");
+  if (none && !note) $("wgpeers").append(el("p", { className: "nopeers", textContent: "No peers yet. Add peer… makes one." }));
+  if (!none) note?.remove();
 }
 // The uplink (docs/wireguard-uplink.md): the networks' internet through
-// this peer; its networks, empty = all.
-function wgUplinkCell(p) {
-  const on = el("input", { type: "checkbox", checked: !!p.uplink, dataset: { key: "uplink" }, title: "The networks' internet goes through this peer" });
-  // The networks: a drop-down of the router's networks with a box each
-  // (none ticked = all); a saved name that no longer exists stays, marked.
-  const have = netNames(), chosen = p.uplink_networks ?? [];
-  const box = (n, label) => el("label", { className: "check" }, [el("input", { type: "checkbox", value: n, checked: chosen.includes(n) }), label]);
-  const sum = el("summary", {});
-  const nets = el("details", { className: "upnets", dataset: { key: "uplink_networks" } }, [sum,
-    el("div", {}, [...have.map((n) => box(n, n)), ...chosen.filter((n) => !have.includes(n)).map((n) => box(n, n + " (gone)"))])]);
-  const sync = () => {
-    const ns = [...nets.querySelectorAll("input:checked")].map((e) => e.value);
-    sum.textContent = ns.length ? ns.join(", ") : "all networks";
-    nets.classList.toggle("off", !on.checked);
-    if (!on.checked) nets.open = false;
-  };
-  nets.addEventListener("change", () => { sync(); updatePending(); });
-  on.addEventListener("change", () => { sync(); updatePending(); });
+// this peer; its networks, none ticked = all (also ones added later). Two
+// fields: the switch, and the networks (greyed out while the switch is off).
+function wgUplink(p) {
+  const on = el("input", { type: "checkbox", checked: !!p.uplink, dataset: { key: "uplink" } });
+  const pick = multiSelect({ key: "uplink_networks", items: netItems(), chosen: p.uplink_networks ?? [], empty: "All networks", all: "All networks" });
+  const sync = () => pick.msel.disable(!on.checked);
+  on.addEventListener("change", sync);
   sync();
-  return el("td", {}, [on, " ", nets]);
+  return [el("div", { className: "f-up" }, ["Uplink", el("label", { className: "check upl" }, [on, "internet through this peer"])]),
+    el("div", { className: "f-upn" }, ["Uplink networks", pick])];
 }
 // A peer's zone: empty = the server's ("Zone of the peers").
 function wgPeerZoneMenu(cur) {
@@ -3143,20 +3237,20 @@ function wgPeerZoneMenu(cur) {
 }
 function renderWgPeers(list) {
   wgPeerOrig = list.map((p) => structuredClone(p));
-  $("wgpeers").replaceChildren(el("tr", {}, ["Name", "Public key", "Allowed IPs", "Keepalive (s)", "Endpoint", "Zone", "Uplink", "Pre-shared key", "State", ""].map((h) => el("th", { textContent: h }))),
-    ...list.map((p, i) => wgPeerRow(p, i)));
+  $("wgpeers").replaceChildren(...list.map((p, i) => wgPeerRow(p, i)));
+  wgEmpty();
   wgPeerPaths();
   renderWgStatus();
 }
 function wgPeerPaths() {
-  for (const tr of [...$("wgpeers").rows].slice(1)) {
-    const name = tr.querySelector('[data-key="name"]').value.trim();
-    for (const e of tr.querySelectorAll("[data-key]")) e.dataset.path = `wireguard.peer.${name}.${e.dataset.key}`;
+  for (const tb of wgCards()) {
+    const name = tb.querySelector('[data-key="name"]').value.trim();
+    for (const e of tb.querySelectorAll("[data-key]")) e.dataset.path = `wireguard.peer.${name}.${e.dataset.key}`;
   }
 }
 $("wgpeers").addEventListener("input", wgPeerPaths);
 function readWgPeers() {
-  return [...$("wgpeers").rows].slice(1).map((tr) => {
+  return wgCards().map((tr) => {
     const o = structuredClone(wgPeerOrig[Number(tr.dataset.orig)] ?? {});
     const v = (k) => tr.querySelector(`[data-key="${k}"]`).value.trim();
     o.name = v("name");
@@ -3167,7 +3261,7 @@ function readWgPeers() {
     if (v("zone")) o.zone = v("zone"); else delete o.zone;
     if (tr.querySelector('[data-key="uplink"]').checked) {
       o.uplink = true;
-      const ns = [...tr.querySelectorAll('[data-key="uplink_networks"] input:checked')].map((e) => e.value);
+      const ns = [...tr.querySelectorAll('[data-key="uplink_networks"] input[type=checkbox]:checked')].map((e) => e.value);
       if (ns.length) o.uplink_networks = ns; else delete o.uplink_networks;
     } else {
       delete o.uplink;
@@ -3211,8 +3305,14 @@ function renderWgStatus() {
     const p = by[td.dataset.wgstate];
     // An endpoint by name: the address it resolved to (or "resolving").
     const via = p?.endpoint_name ? ` (${p.endpoint_name}${p.endpoint ? "" : ", resolving"})` : "";
-    td.textContent = (p?.uplink ? "uplink: " : "") + (!p ? "–" : !p.session ? `no session (handshake ${ago(p.handshake_s)})${via}`
-      : `handshake ${ago(p.handshake_s)}, at ${p.endpoint ?? "?"}${via}, ↓ ${bytes(p.rx_bytes)} ↑ ${bytes(p.tx_bytes)}`);
+    const since = (x) => x == null ? "never" : x < 60 ? `${x} s ago` : x < 3600 ? `${Math.floor(x / 60)} min ago`
+      : x < 86400 ? `${Math.floor(x / 3600)} h ${Math.floor(x % 3600 / 60)} min ago` : `${Math.floor(x / 86400)} days ago`;
+    const dot = el("i", { className: "dot" + (p?.session ? " up" : p?.uplink ? " down" : "") });
+    const parts = !p ? ["not in effect yet (shown once saved)"]
+      : p.session ? [`last handshake ${since(p.handshake_s)}`, `from ${p.endpoint ?? "?"}${via}`, `received ${bytes(p.rx_bytes)}`, `sent ${bytes(p.tx_bytes)}`]
+      : [`last handshake ${since(p.handshake_s)}`, ...(via ? [`endpoint${via}`] : [])];
+    td.replaceChildren(dot, el("b", { textContent: !p ? "New" : p.uplink ? (p.session ? "Uplink connected" : "Uplink down") : p.session ? "Connected" : "Not connected" }),
+      " · " + parts.join(" · "));
   }
 }
 // ---- A new peer: keys made here, the config shown once.
@@ -3319,7 +3419,7 @@ $("wgnew").onsubmit = (ev) => {
   renderWgPeers(rs);
   wgPeerOrig = keep;
   // Not stored yet: nothing to keep.
-  [...$("wgpeers").rows].at(-1).querySelector('[data-key="preshared_key"]').placeholder = "optional";
+  wgCards().at(-1).querySelector('[data-key="preshared_key"]').placeholder = "optional";
   $("wgconf").textContent = conf;
   try { $("wgqr").innerHTML = qrSvg(conf, 3); } catch (e) { $("wgqr").textContent = e.message; }
   $("wgdl").onclick = () => {
