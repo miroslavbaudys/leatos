@@ -22,7 +22,7 @@ import "./pages/logs";
 import "./lib/x25519";
 import "./lib/qr";
 import "./pages/wireguard";
-import { authAvailable, lock, setAuthAvailable, showLogin, startPolling, token, unlock } from "./api";
+import { authAvailable, lock, setAuthAvailable, showLogin, startLive, token, unlock } from "./api";
 import { loadConfig } from "./config";
 import { route } from "./nav";
 
@@ -47,5 +47,5 @@ new ResizeObserver(([e]) => document.documentElement.style.setProperty("--toph",
   else unlock();
   route();
   loadConfig();
-  startPolling();
+  startLive();
 })();

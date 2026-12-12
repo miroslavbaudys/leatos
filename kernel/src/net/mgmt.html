@@ -761,6 +761,13 @@
     }
     return out;
   }
+  function applyPatch(doc, patch) {
+    const isObj = (v4) => v4 !== null && typeof v4 === "object" && !Array.isArray(v4);
+    if (!isObj(doc) || !isObj(patch)) return patch;
+    const out = { ...doc };
+    for (const [k4, v4] of Object.entries(patch)) out[k4] = isObj(out[k4]) && isObj(v4) ? applyPatch(out[k4], v4) : v4;
+    return out;
+  }
 
   // src/api.ts
   var token = store.get("leatos-token");
@@ -857,12 +864,18 @@
   var failures = 0;
   var inFlight = null;
   var again = false;
+  function update(next) {
+    latest = mergeStatus(latest, next);
+    failures = 0;
+    publish("offline", false);
+    publish("status", latest);
+  }
   var leasesWanted = false;
   function wantLeases(on) {
-    if (on && !leasesWanted) {
-      leasesWanted = true;
-      poll();
-    } else leasesWanted = on;
+    if (on === leasesWanted) return;
+    leasesWanted = on;
+    if (streamCtl) restartStream();
+    else if (on) poll();
   }
   function poll() {
     if (inFlight) {
@@ -880,22 +893,85 @@
   }
   async function pollOnce() {
     if (locked()) return;
+    let j4;
     try {
-      const { r: r4, j: j4 } = await api("GET", "/api/status" + statusQuery(latest, leasesWanted));
+      const { r: r4, j: body } = await api("GET", "/api/status" + statusQuery(latest, leasesWanted));
       if (!r4.ok) throw new Error(`HTTP ${r4.status}`);
-      latest = mergeStatus(latest, j4);
+      j4 = body;
     } catch {
       if (++failures >= 2) publish("offline", true);
       else setTimeout(poll, 700);
       return;
     }
-    failures = 0;
-    publish("offline", false);
-    publish("status", latest);
+    update(j4);
   }
-  function startPolling() {
+  var pollTimer = null;
+  var pollEvery = () => {
+    pollTimer ??= setInterval(poll, 2e3);
+  };
+  var stopPolling = () => {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = null;
+  };
+  var streamCtl = null;
+  var streamRaw = null;
+  var restarting = false;
+  var retryS = 2;
+  function restartStream() {
+    restarting = true;
+    streamCtl?.abort();
+  }
+  async function openStream() {
+    if (streamCtl) return;
+    if (locked()) {
+      setTimeout(openStream, 2e3);
+      return;
+    }
+    const ctl = new AbortController();
+    streamCtl = ctl;
+    streamRaw = null;
+    restarting = false;
+    try {
+      const r4 = await fetch("/api/events" + (leasesWanted ? "" : "?leases=0"), { cache: "no-store", headers: authHeaders(), signal: ctl.signal });
+      if (!r4.ok || !r4.body) throw new Error(`HTTP ${r4.status}`);
+      stopPolling();
+      const rd = r4.body.getReader(), dec = new TextDecoder();
+      let buf = "";
+      for (; ; ) {
+        const { value, done } = await rd.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        for (let n4 = buf.indexOf("\n"); n4 >= 0; n4 = buf.indexOf("\n")) {
+          const line = JSON.parse(buf.slice(0, n4));
+          buf = buf.slice(n4 + 1);
+          retryS = 2;
+          if (!onLine(line)) {
+            restarting = true;
+            ctl.abort();
+          }
+        }
+      }
+    } catch {
+    }
+    streamCtl = null;
+    if (restarting) {
+      openStream();
+      return;
+    }
     poll();
-    setInterval(poll, 2e3);
+    pollEvery();
+    setTimeout(openStream, retryS * 1e3);
+    retryS = Math.min(retryS * 2, 30);
+  }
+  function onLine(line) {
+    const s3 = line.full ?? (streamRaw && line.patch ? applyPatch(streamRaw, line.patch) : null);
+    if (!s3) return false;
+    streamRaw = s3;
+    update(s3);
+    return latest.cpu?.since == null;
+  }
+  function startLive() {
+    openStream();
   }
 
   // src/components/dialogs.ts
@@ -5176,7 +5252,7 @@ Starting the new kernel; this page reconnects by itself.`);
     else unlock();
     route();
     loadConfig();
-    startPolling();
+    startLive();
   })();
 })();
 </script>

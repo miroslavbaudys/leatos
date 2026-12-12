@@ -80,6 +80,12 @@ name = "http"
 path = "fuzz_targets/http.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "json_patch"
+path = "fuzz_targets/json_patch.rs"
+test = false
+doc = false
 bench = false
 
 [[bin]]

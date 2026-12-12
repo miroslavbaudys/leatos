@@ -232,7 +232,8 @@ browser whose `Accept-Encoding` takes gzip (`proto_http::accepts_gzip`), with `V
   the public key).
 - **API:**
   - `GET /api/status[?since=N&rate_since=N&leases=0]` (whole without a query; the page asks
-    only for new history samples, `StatusOpts`, docs/web-ui.md step 6; incl. `drop_reasons`,
+    only for new history samples, `StatusOpts`, docs/web-ui.md step 6; `GET /api/events` the
+    same as a stream of lines, a patch each second, `Stream`, step 7; incl. `drop_reasons`,
     `mgmt.auth`, `routes`, per queue `delay`, `page` = FNV-1a of `mgmt.html`: an open tab
     reloads when it changes, or with unsaved edits shows a banner), `GET /api/log` (RAM log,
     auth), `/api/log/boot` (boot log, auth),

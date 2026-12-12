@@ -63,3 +63,17 @@ export function mergeStatus(prev: Status | null, next: Status): Status {
   }
   return out;
 }
+
+/**
+ * A patch from the event stream (`GET /api/events`, docs/web-ui.md §6 step 7;
+ * proto_http::json_patch) applied to the status the line before described: objects member by
+ * member, everything else (arrays, null, numbers, strings) replaced. Gives the status this line
+ * describes, which mergeStatus then merges like a poll's answer. Neither argument is changed.
+ */
+export function applyPatch<T>(doc: T, patch: unknown): T {
+  const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+  if (!isObj(doc) || !isObj(patch)) return patch as T;
+  const out: Record<string, unknown> = { ...doc };
+  for (const [k, v] of Object.entries(patch)) out[k] = isObj(out[k]) && isObj(v) ? applyPatch(out[k], v) : v;
+  return out as T;
+}

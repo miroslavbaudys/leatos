@@ -486,7 +486,10 @@
 #                        asked gzipped: unpacked, the same; with gzip;q=0:
 #                        plain, the negotiation's control), /api/status
 #                        ?since=SEQ&leases=0 (only new CPU samples, since
-#                        echoed, no leases; control: the query ignored), a
+#                        echoed, no leases; control: the query ignored),
+#                        /api/events (whole status, a line a second, a ping
+#                        shown within 2 s; a SIGSTOPped reader cut: control
+#                        LAB_ROUTER_ARGS=events_stall=0), a
 #                        closed router port refused at once (RST; negative
 #                        control LAB_ROUTER_ARGS=tcp_rst=0), and the other-
 #                        protocol check: the host injects 4 frames with IP

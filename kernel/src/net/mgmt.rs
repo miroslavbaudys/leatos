@@ -129,6 +129,14 @@ const FLUSH_TIMEOUT: Duration = Duration::from_millis(1000);
 /// long to close; then the socket is aborted (a client that stopped an
 /// upload early can leave the connection half-open).
 const LINGER: Duration = Duration::from_secs(2);
+/// Event streams (`GET /api/events`) at once per link: a LAN link has 8
+/// connection slots, the WAN's 4; more are refused (503: the page polls).
+const LAN_STREAMS: usize = 3;
+const WAN_STREAMS: usize = 2;
+/// A stream whose line has not gone into the socket for this long is cut
+/// (`events_stall=0`: never, the lab's control): a stalled reader holds a
+/// slot, never memory (one line at a time).
+const STREAM_STALL: Duration = Duration::from_secs(15);
 const PAGE: &str = include_str!("mgmt.html");
 /// The page gzipped by `build.rs`, for browsers that accept it (docs/web-ui.md
 /// §6 step 5): about a quarter of the bytes to send. The CSP hash and
@@ -200,6 +208,8 @@ enum Route {
     /// Public: whether a password exists.
     Info,
     Status,
+    /// `GET /api/events[?leases=0]`: the status as a stream of lines (docs/web-ui.md §6 step 7).
+    Events,
     Upgrade,
     UpgradePersist,
     UpgradeConfirm,
@@ -307,6 +317,30 @@ struct Conn {
     no_prompt: bool,
     /// The client's source ([`auth::source_key`]), once connected.
     peer: Option<u128>,
+    /// `GET /api/events`: the stream's state once its head is sent.
+    stream: Option<alloc::boxed::Box<Stream>>,
+}
+
+/// One event stream (docs/web-ui.md §6 step 7): a line per `cpuload` tick, the first the
+/// whole status, each later one a patch against the line before (`proto_http::json_patch`).
+/// A line is built only once the last has gone into the socket: the newest status wins, and a
+/// slow reader costs one line of memory.
+struct Stream {
+    /// `?leases=0`.
+    no_leases: bool,
+    /// The session token it was opened with (re-checked for every line; `None`: Basic auth,
+    /// or no password at all).
+    token: Option<String>,
+    /// The status the last line described: the next patch's base.
+    last: Option<String>,
+    /// The histories' sequence numbers in that status (the next `since`, `rate_since`).
+    seq: Option<u64>,
+    rate_seq: Option<usize>,
+    /// When the last line was built, and when bytes last went into the socket.
+    line_at: timer::Instant,
+    progress_at: timer::Instant,
+    /// The password changed: no more lines.
+    end: bool,
 }
 
 impl Conn {
@@ -326,6 +360,7 @@ impl Conn {
             since: None,
             responded_at: None,
             no_prompt: false,
+            stream: None,
             peer: None,
         }
     }
@@ -352,6 +387,22 @@ impl Conn {
             self.out = response(status, content_type, &headers, body);
             self.sent = 0;
             self.responded_at = Some(timer::Instant::now());
+        }
+    }
+
+    /// The head of an event stream: its lines follow as they are built (`step`), until the
+    /// connection closes.
+    fn respond_stream(&mut self, stream: Stream) {
+        if self.responded_at.is_none() {
+            let mut headers: Vec<(&str, &str)> = Vec::new();
+            if config::mgmt_csp() {
+                headers.push(("Content-Security-Policy", proto_http::csp::OTHER_CSP));
+                headers.extend_from_slice(&proto_http::csp::HEADERS);
+            }
+            self.out = proto_http::stream_head(200, "application/x-ndjson", &headers);
+            self.sent = 0;
+            self.responded_at = Some(timer::Instant::now());
+            self.stream = Some(alloc::boxed::Box::new(stream));
         }
     }
 
@@ -440,6 +491,10 @@ impl Trial {
 static THROTTLED: AtomicU64 = AtomicU64::new(0);
 static HASH_BUSY: AtomicU64 = AtomicU64::new(0);
 static EVICTED: AtomicU64 = AtomicU64::new(0);
+/// Event streams refused (the link's cap), cut for stalling, and lines sent.
+static STREAMS_REFUSED: AtomicU64 = AtomicU64::new(0);
+static STREAM_STALLS: AtomicU64 = AtomicU64::new(0);
+static STREAM_LINES: AtomicU64 = AtomicU64::new(0);
 
 /// Requests refused by [`check_origin`] (`/api/status` `mgmt.refused`).
 static REFUSED_HOST: AtomicU64 = AtomicU64::new(0);
@@ -556,6 +611,11 @@ impl Mgmt {
                 // A new password: every session ends (log in again).
                 if core::mem::take(&mut self.password_changing) {
                     self.sessions.clear();
+                    for c in &mut self.conns {
+                        if let Some(st) = c.stream.as_mut() {
+                            st.end = true;
+                        }
+                    }
                     println!("  mgmt            : password changed: sessions ended");
                 }
                 // A trial must boot to be confirmed, a new network layout
@@ -675,10 +735,26 @@ impl Mgmt {
 
     /// When a trial times out ([`Self::step`] reverts it then).
     pub fn wake_at(&self) -> Option<timer::Instant> {
+        let now = timer::Instant::now();
+        let after = |t: timer::Instant, d: Duration| t.checked_add(d);
+        let streams = self.conns.iter().filter_map(|c| {
+            let st = c.stream.as_ref()?;
+            if c.sent < c.out.len() {
+                // Waiting for the reader: the stall check.
+                after(st.progress_at, STREAM_STALL)
+            } else if st.seq.is_none() {
+                Some(now)
+            } else {
+                // The next sampler tick: a second after the last line, then
+                // soon again until it has come.
+                after(st.line_at, crate::cpuload::INTERVAL).max(after(now, Duration::from_millis(20)))
+            }
+        });
         [&self.trial, &self.image_trial]
             .into_iter()
             .flatten()
             .map(|t| t.deadline)
+            .chain(streams)
             .min()
     }
 
@@ -775,6 +851,7 @@ impl Mgmt {
             (Method::Get, "/" | "/index.html") => Ok(Route::Index),
             (Method::Get, "/api/info") => Ok(Route::Info),
             (Method::Get, "/api/status") => Ok(Route::Status),
+            (Method::Get, "/api/events") => Ok(Route::Events),
             (Method::Post, "/api/upgrade") => Ok(Route::Upgrade),
             (Method::Post, "/api/upgrade/persist") => Ok(Route::UpgradePersist),
             (Method::Post, "/api/upgrade/confirm") => Ok(Route::UpgradeConfirm),
@@ -831,6 +908,7 @@ impl Mgmt {
             let reads = matches!(
                 r,
                 Route::Status
+                    | Route::Events
                     | Route::BlockTest
                     | Route::ConfigGet
                     | Route::ConfigJson
@@ -960,6 +1038,33 @@ impl Mgmt {
             Route::Info => {
                 let body = format!("{{\"auth\":{}}}", self.auth_configured());
                 self.conns[i].respond_json(200, &body);
+            }
+            Route::Events => {
+                let ifx = self.conns[i].ifx;
+                let open = self.conns.iter().filter(|c| c.ifx == ifx && c.stream.is_some()).count();
+                let cap = if ifx == 0 { WAN_STREAMS } else { LAN_STREAMS };
+                let c = &mut self.conns[i];
+                if open >= cap {
+                    STREAMS_REFUSED.fetch_add(1, Ordering::Relaxed);
+                    c.error(503, "too many event streams here: poll /api/status");
+                    return;
+                }
+                let head = c.head.as_ref();
+                let token = head
+                    .and_then(|h| h.header("authorization"))
+                    .and_then(|a| a.trim().strip_prefix("Bearer "))
+                    .map(|t| String::from(t.trim()));
+                let now = timer::Instant::now();
+                c.respond_stream(Stream {
+                    no_leases: StatusOpts::parse(head.map_or("", |h| h.query.as_str())).no_leases,
+                    token,
+                    last: None,
+                    seq: None,
+                    rate_seq: None,
+                    line_at: now,
+                    progress_at: now,
+                    end: false,
+                });
             }
             Route::Status | Route::BlockTest => {
                 // Built where the services are at hand (`step`).
@@ -1303,12 +1408,22 @@ impl Mgmt {
                 let mut json = match c.route {
                     Some(Route::Status) => {
                         let opts = StatusOpts::parse(c.head.as_ref().map_or("", |h| h.query.as_str()));
-                        Some(status_json(ifs, sh, services, &self.wan_lease, self, opts))
+                        Some(status_json(ifs, sh, services, &self.wan_lease, self, opts, &mut Seqs::default()))
                     }
                     Some(Route::BlockTest) => Some(block_test_json(c.head.as_ref().map_or("", |h| h.query.as_str()), services)),
                     _ => None,
                 };
                 self.on_done(i, &mut || json.take().unwrap_or_default());
+            }
+            // An event stream: its next line, once the last is in the socket.
+            // The reader closing its side (a tab closed, a reload) ends it at
+            // once: nothing more is sent into a connection it will reset.
+            let c = &self.conns[i];
+            let peer_done = ifs[ifx].tcp.get(handle).state() == TcpState::CloseWait;
+            if c.stream.is_some() && (peer_done || c.sent == c.out.len() && !self.stream_line(i, ifs, sh, services)) {
+                // Ended (the session is gone): close once sent, as any answer.
+                self.conns[i].stream = None;
+                ifs[ifx].tcp.get_mut(handle).close();
             }
             // Send, close, recycle.
             let sock = ifs[ifx].tcp.get_mut(handle);
@@ -1316,8 +1431,11 @@ impl Mgmt {
             if c.sent < c.out.len() && sock.can_send() {
                 if let Ok(n) = sock.send_slice(&c.out[c.sent..]) {
                     c.sent += n;
+                    if let Some(st) = c.stream.as_mut().filter(|_| n > 0) {
+                        st.progress_at = timer::Instant::now();
+                    }
                 }
-                if c.sent == c.out.len() {
+                if c.sent == c.out.len() && c.stream.is_none() {
                     sock.close();
                 }
             }
@@ -1345,7 +1463,15 @@ impl Mgmt {
             // has its answer, the rest of the body is unwanted.
             let early = flushed && !c.parser.is_done();
             let lingering = flushed && c.responded_at.is_some_and(|t| t.elapsed() > LINGER);
-            let lingering = lingering || early;
+            let lingering = (lingering || early) && c.stream.is_none();
+            // A stream has no deadline but its reader's: a line that does not
+            // go into the socket for STREAM_STALL ends it.
+            let stalled = c.stream.as_ref().is_some_and(|st| {
+                c.sent < c.out.len() && st.progress_at.elapsed() > STREAM_STALL && config::events_stall()
+            });
+            if stalled {
+                STREAM_STALLS.fetch_add(1, Ordering::Relaxed);
+            }
             // The request gets `limit` to arrive; once answered, the answer
             // gets REQUEST_TIMEOUT to be delivered, counted from the answer
             // (a rejected upload releases the upload slot, but its 422 must
@@ -1353,6 +1479,7 @@ impl Mgmt {
             let wait = if c.head.is_none() { HEAD_TIMEOUT } else { limit };
             let timed_out = match c.responded_at {
                 None => c.since.is_some_and(|t| t.elapsed() > wait),
+                Some(_) if c.stream.is_some() => stalled,
                 Some(t) => t.elapsed() > REQUEST_TIMEOUT,
             };
             if lingering || timed_out {
@@ -1402,8 +1529,46 @@ impl Mgmt {
     }
 
     /// A connection is in progress (poll again soon).
+    /// Builds connection `i`'s next stream line if the sampler has ticked
+    /// since the last: the whole status first, then patches. `false`: the
+    /// stream ends (its session is gone, or the password changed).
+    fn stream_line(&mut self, i: usize, ifs: &[HostIf], sh: &Shared, services: Option<&LanServices>) -> bool {
+        let Some(st) = self.conns[i].stream.as_mut() else { return true };
+        if st.end {
+            return false;
+        }
+        if st.seq.is_some_and(|s| crate::cpuload::tick() <= s) {
+            return true;
+        }
+        let (token, last) = (st.token.clone(), st.last.take());
+        let opts = StatusOpts { since: st.seq, rate_since: st.rate_seq, no_leases: st.no_leases };
+        // Logged out or expired (a check refreshes it, as a poll did).
+        let now_ms = timer::uptime().as_millis() as u64;
+        if token.is_some_and(|t| !self.sessions.check(&t, now_ms)) {
+            return false;
+        }
+        let mut seqs = Seqs::default();
+        let s = status_json(ifs, sh, services, &self.wan_lease, self, opts, &mut seqs);
+        let line = match last.as_deref().and_then(|l| proto_http::json_patch::diff(l, &s)) {
+            Some(p) => format!("{{\"patch\":{p}}}\n"),
+            None => format!("{{\"full\":{s}}}\n"),
+        };
+        let c = &mut self.conns[i];
+        let Some(st) = c.stream.as_mut() else { return true };
+        st.last = Some(s);
+        st.seq = Some(seqs.tick);
+        st.rate_seq = seqs.rate;
+        st.line_at = timer::Instant::now();
+        c.out = line.into_bytes();
+        c.sent = 0;
+        STREAM_LINES.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
+    /// A request in progress (not an event stream: those wake `svc` by
+    /// [`Self::wake_at`] and their socket's events).
     pub fn busy(&self) -> bool {
-        self.conns.iter().any(|c| c.since.is_some())
+        self.conns.iter().any(|c| c.since.is_some() && c.stream.is_none())
     }
 }
 
@@ -1529,6 +1694,14 @@ fn block_test_json(query: &str, services: Option<&LanServices>) -> String {
     }
 }
 
+/// The histories' sequence numbers a status was built with: the next poll's
+/// (or stream line's) `since` and `rate_since`.
+#[derive(Clone, Copy, Debug, Default)]
+struct Seqs {
+    tick: u64,
+    rate: Option<usize>,
+}
+
 /// What a poll of `/api/status` asks for (its query; docs/web-ui.md §5 A).
 /// Without one: everything, the histories whole (scripts, the lab).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1566,11 +1739,13 @@ fn status_json(
     wan_lease: &str,
     mgmt: &Mgmt,
     opts: StatusOpts,
+    seqs: &mut Seqs,
 ) -> String {
     let mut s = String::with_capacity(2048);
     // The histories up to this tick; `since` applies only if not beyond it
     // (a larger one is from before a reboot: everything then, `since` null).
     let tick = crate::cpuload::tick();
+    seqs.tick = tick;
     let since = opts.since.filter(|&n| n <= tick);
     let from = since.unwrap_or(0);
     let trial = Trial::json(mgmt.trial.as_ref());
@@ -1713,7 +1888,7 @@ fn status_json(
         "{{\"version\":{},\"build\":{},\"page\":\"{PAGE_ID:08x}\",\"image\":{image},\"arch\":{},\"cmdline\":{},\"config\":{},\"overrides\":{{{}}},\"store\":{},\"disks\":[{}],\"data\":{},\"trial\":{},\"uptime_s\":{},\"forwarded\":{},\"dropped\":{},\"tx_failed\":{},\"nic_lock_waits\":{{\"rx\":{},\"tx\":{},\"rx_us\":{},\"tx_us\":{}}},\"vlan_drops\":{},\"conntrack\":{},\"early_drops\":{},\"conntrack_pass_us\":{{\"last\":{},\"max\":{}}},\"housekeeping_us\":{{\"last\":{},\"max\":{}}},\"revoked\":{},\"rejected\":{},\"icmp_errors\":{},\"unreachable6\":{},\"neigh_probes\":{},\"lan_nd\":{{\"arp_replies\":{},\"na_sent\":{},\"conflicts\":{},\"local_no_route\":{},\"local_queued\":{},\"local_dropped\":{}}},\"wan_nd\":{{\"medium\":\"{}\",\"arp_replies\":{},\"na_sent\":{}}},\"wan_dhcp\":{},\"local\":{{\"udp_dropped\":{},\"udp_unbound\":{},\"echo_replies\":{},\"other_dropped\":{},\"tcp\":{}}},\
          \"pool\":{{\"free\":{pool_free},\"capacity\":{pool_cap},\"alloc_failures\":{pool_fail}}},\
          \"heap\":{{\"used\":{heap_used},\"free\":{heap_free},{heap_ops}}},\"cpu\":{cpu},\"temp\":{temp},\"disk_health\":{disk_health},\"memory\":{memory},\"microcode\":{microcode},\"wan_lease\":{wan_lease},\"pppoe\":{},\"pppoe_drops\":{},\
-         \"fragments\":{{\"forwarded\":{},\"parked\":{},\"park_drops\":{},\"split\":{},\"split_drops\":{}}},\"drop_reasons\":{{{}}},\"entropy\":{},\"mgmt\":{{\"on_wan\":{},\"auth\":{},\"password\":{},\"upgrade\":{},\"persist\":{},\"origin_check\":{},\"refused\":{{\"host\":{},\"cross_site\":{}}},\"throttle\":{{\"sources\":{},\"throttled\":{},\"hash_busy\":{},\"evicted\":{}}}}},\"port_names\":[{}],\"interfaces\":[",
+         \"fragments\":{{\"forwarded\":{},\"parked\":{},\"park_drops\":{},\"split\":{},\"split_drops\":{}}},\"drop_reasons\":{{{}}},\"entropy\":{},\"mgmt\":{{\"on_wan\":{},\"auth\":{},\"password\":{},\"upgrade\":{},\"persist\":{},\"origin_check\":{},\"refused\":{{\"host\":{},\"cross_site\":{}}},\"throttle\":{{\"sources\":{},\"throttled\":{},\"hash_busy\":{},\"evicted\":{}}},\"streams\":{{\"open\":{},\"lines\":{},\"refused\":{},\"stalls\":{}}}}},\"port_names\":[{}],\"interfaces\":[",
         json_str(env!("CARGO_PKG_VERSION")),
         json_str(env!("LEATOS_BUILD")),
         json_str(if cfg!(target_arch = "x86_64") {
@@ -1806,6 +1981,10 @@ fn status_json(
         THROTTLED.load(Ordering::Relaxed),
         HASH_BUSY.load(Ordering::Relaxed),
         EVICTED.load(Ordering::Relaxed),
+        mgmt.conns.iter().filter(|c| c.stream.is_some()).count(),
+        STREAM_LINES.load(Ordering::Relaxed),
+        STREAMS_REFUSED.load(Ordering::Relaxed),
+        STREAM_STALLS.load(Ordering::Relaxed),
         // The ports this machine has and those the stored config has
         // settings for (the web page's per-port settings).
         config::port_names().iter().map(|p| json_str(p)).collect::<Vec<_>>().join(","),
@@ -1854,6 +2033,7 @@ fn status_json(
                 let _ = write!(hist, "{}[{rx},{tx}]", if first { "" } else { "," });
                 first = false;
             });
+            seqs.rate = Some(w);
             let _ = write!(
                 rates,
                 ",\"rate_seq\":{w},\"rate_since\":{},\"rate_history_kbit\":[{hist}]",

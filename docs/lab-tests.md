@@ -159,6 +159,13 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
 - The router's own TCP (docs/own-tcp.md): the web page byte-exact (SHA-256 against
   `kernel/src/net/mgmt.html`); a closed router port refused at once with a RST (negative control
   `LAB_ROUTER_ARGS=tcp_rst=0`: silent, the client's `nc` times out).
+- The web interface's data (docs/web-ui.md §6 steps 5–7): the page asked gzipped unpacks to
+  the same SHA-256, `gzip;q=0` gets it plain (control: the kernel's choice inverted);
+  `/api/status?since=SEQ&leases=0` echoes `since`, sends only new CPU samples and no leases
+  (control: the query ignored); `GET /api/events` sends the whole status, then a line a second,
+  and a ping to the router shows in `local.echo_replies` within 2 s; a reader stopped by
+  SIGSTOP with a 4 KiB receive buffer is cut (`mgmt.streams.stalls`, its slot freed). Negative
+  control `LAB_ROUTER_ARGS=events_stall=0`: the stream stays open (and still holds one line).
 - Other protocols: the host injects 4 frames with IP protocol 253 (`LAB_OTHER_PROTO`) from the
   client to the router (`scripts/lab/inject.py`); the router drops them (`local.other_dropped`
   rises) and the LAN capture shows no ICMP unreachable back. Negative control `LAB_OTHER_PROTO=17

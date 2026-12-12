@@ -1,7 +1,8 @@
 # Web interface from sources: `web/`, built into one page
 
-Status: steps 1–6 done (2026-12-12), roadmap M26. The page: `kernel/src/net/mgmt.html`, served by
-`kernel/src/net/mgmt.rs` (`GET /`), built from `web/` since step 1.
+Status: all steps (1–7) done in QEMU (2026-12-12), the apu4 open, roadmap M26. The page:
+`kernel/src/net/mgmt.html`, served by `kernel/src/net/mgmt.rs` (`GET /`), built from `web/`
+since step 1.
 
 The aim: the web interface written as source files (modules, shared components, types, tests)
 in a project of its own in this repo, `web/`, and built into the one page the kernel serves
@@ -263,6 +264,33 @@ samples, leases null, smaller; control: the query ignored fails it. Measured on 
 router with full histories and no DHCP clients: 22.2 KB whole, 9.1 KB per later poll (gzip
 3.6 / 2.9 KB, not used for JSON). Not done: the counters split into fast and slow parts (§5
 A's 3–5 KB); what is left is counters (`local` 2.4 KB, `cpu.tasks`, `interfaces`).
+
+As built, step 7 (2026-12-12): `GET /api/events[?leases=0]` (auth as `/api/status`) answers
+`application/x-ndjson` without a length, the body ending with the connection (RFC 9112 §6.3;
+not chunked: nothing to frame but lines). A line per `cpuload` tick: `{"full":<status>}`
+first, then `{"patch":<p>}`, `p` = what changed against the status the line before described
+(`proto_http::json_patch`: objects member by member, arrays and scalars whole, `null` a value;
+member names that differ give a `full` line). Each status is built as a poll with `since` =
+the last line's would be, so the page feeds it to `mergeStatus` unchanged. A line is built
+only once the last has gone into the socket (newest wins; one line of memory per stream);
+nothing taken for 15 s cuts it (`events_stall=0` keeps it); the reader closing its side ends it
+at once. The session is checked (and kept alive) at every line; logout or a password change
+ends the stream. At most 3 streams per network, 2 on the WAN (more get 503: that tab polls).
+`/api/status` `mgmt.streams` {open, lines, refused, stalls}. `svc` wakes for the next tick
+(`Mgmt::wake_at`), not every 10 ms (`busy` leaves streams out).
+In `web/`: `api.ts` opens the stream (`startLive`, no poll first), applies lines
+(`statusmerge.applyPatch`), stops polling while it runs; when it fails or ends: polling, and
+the stream again after 2, 4, … 30 s (every 2 s without a request while the login screen is
+up); a line that does not merge restarts it, and so does `wantLeases` changing. Tests: 6
+`json_patch` unit tests, fuzz target `json_patch` (seeded; found duplicate names and loose
+numbers, both refused now), 1 page test. Lab (always): whole status first, a line a second, a
+ping shows within 2 s (10–930 ms seen); a stopped reader cut. In Chrome: one request instead
+of polls, Clients restarts it with leases, logout ends it, no console errors. Measured (4-core
+QEMU, no DHCP clients): first line 10.9 KB, then 3.2 KB/s, a line a second (polling: ~4.5 KB/s
+at one every 2 s). Not reached: §5's ~1 KB/s; most of a patch is `cpu.tasks` and
+`interfaces`, arrays sent whole when one counter in them moves (patching arrays by element
+would cut it). Events other than the status (log lines, at once on a link change) are not
+sent: a link change shows with the next tick's line.
 
 ## 7. Open questions
 

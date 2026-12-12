@@ -617,6 +617,66 @@ elif [ "$ps" -lt 1 ] || [ "$ps" -ge "$fs" ] || [ "${#part}" -ge "${#full}" ]; th
 else
   pass "status since: $ps new CPU samples instead of $fs, ${#part} bytes instead of ${#full}"
 fi
+# The event stream (docs/web-ui.md §6 step 7): GET /api/events sends a line a
+# second, the whole status first, then patches. A ping to the router changes
+# local.echo_replies: the first line after it must show the new count within
+# 2 s (a line per sampler tick; the router's own change, as a link going up or
+# down would be). Then a reader that stops: wget with a 4 KiB receive buffer,
+# stopped (SIGSTOP), must be cut once its own and the router's buffers are
+# full plus 15 s (34 s in all) (mgmt.streams.stalls, its
+# slot freed). Negative control LAB_ROUTER_ARGS=events_stall=0: still open.
+evurl="http://admin:lab-pass@192.168.1.1/api/events?leases=0"
+uptime_ms() { $bb awk '{printf "%d", $1 * 1000}' /proc/uptime; }
+$bb rm -f /tmp/ev.txt
+( $bb timeout 9 $bb wget -q -T 9 -O - "$evurl" 2>/dev/null | while IFS= read -r l; do
+    e=$(echo "$l" | $bb grep -o '"echo_replies":[0-9]*' | $bb cut -d: -f2)
+    echo "$(uptime_ms) ${e:--} $(echo "$l" | $bb cut -c1-9)"
+  done > /tmp/ev.txt ) &
+evp=$!
+$bb sleep 4
+t0=$(uptime_ms)
+$bb ping -c 1 -W 1 192.168.1.1 >/dev/null 2>&1
+wait $evp
+lines=$($bb wc -l < /tmp/ev.txt)
+first=$($bb head -1 /tmp/ev.txt | $bb cut -d' ' -f3)
+e0=$($bb awk -v t="$t0" '$1 <= t && $2 != "-" { e = $2 } END { print e }' /tmp/ev.txt)
+hit=$($bb awk -v t="$t0" -v e0="$e0" '$1 > t && $2 != "-" && $2 > e0 { print $1 - t; exit }' /tmp/ev.txt)
+if [ "$first" != '{"full":{' ] || [ "$lines" -lt 6 ]; then
+  fail "events: $lines lines in 9 s, the first $first (expected the whole status, then one a second)"
+elif [ -z "$e0" ] || [ -z "$hit" ]; then
+  fail "events: no line showed the ping (echo_replies before: ${e0:-none})"
+elif [ "$hit" -gt 2000 ]; then
+  fail "events: the ping showed after $hit ms (over 2 s)"
+else
+  pass "events: $lines lines in 9 s, the whole status first; a ping showed after $hit ms"
+fi
+stj() { $bb wget -q -T 5 -O - "$sturl" 2>/dev/null; }
+streams() { stj | $bb grep -o '"streams":{[^}]*}'; }
+num() { echo "$1" | $bb grep -o "\"$2\":[0-9]*" | $bb cut -d: -f2; }
+rmem=$($bb cat /proc/sys/net/ipv4/tcp_rmem)
+[ -n "$rmem" ] || rmem="4096 131072 6291456"
+echo "4096 4096 4096" > /proc/sys/net/ipv4/tcp_rmem
+s0=$(streams)
+heap0=$(stj | $bb sed -n 's/.*"heap":{"used":\([0-9]*\).*/\1/p')
+$bb wget -q -T 60 -O /dev/null "$evurl" 2>/dev/null &
+wp=$!
+$bb sleep 2
+kill -STOP $wp
+echo "$rmem" > /proc/sys/net/ipv4/tcp_rmem
+$bb sleep 8
+s1=$(streams)
+heap1=$(stj | $bb sed -n 's/.*"heap":{"used":\([0-9]*\).*/\1/p')
+$bb sleep 26
+s2=$(streams)
+kill -CONT $wp 2>/dev/null; kill $wp 2>/dev/null; wait $wp 2>/dev/null
+echo "LAB INFO: events stall: streams $s0 -> $s1 (stopped 8 s) -> $s2 (34 s); heap used ${heap0:-?} -> ${heap1:-?}"
+if [ "$(num "$s1" open)" != "$(( $(num "$s0" open) + 1 ))" ]; then
+  fail "events stall: the stopped reader's stream was not open after 8 s ($s0 -> $s1)"
+elif [ "$(num "$s2" stalls)" != "$(( $(num "$s0" stalls) + 1 ))" ] || [ "$(num "$s2" open)" != "$(num "$s0" open)" ]; then
+  fail "events stall: the stopped reader was not cut within 34 s ($s0 -> $s2)"
+else
+  pass "events stall: a stopped reader was cut, its slot freed ($s2)"
+fi
 # A closed router port on the LAN (no input policy there): refused at once
 # with a RST. Negative control LAB_ROUTER_ARGS=tcp_rst=0 (silent: nc
 # times out).

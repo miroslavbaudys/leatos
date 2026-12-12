@@ -12,6 +12,9 @@
 //!   requests (CSRF) that only a browser sends.
 //! - [`json_str`]: JSON string escaping for status output.
 //! - [`csp`]: security headers, the page's `Content-Security-Policy`.
+//! - [`json_patch`]: what changed between two status documents (the event stream).
+//! - [`stream_head`]: a response head without a length, for a body that ends with the
+//!   connection.
 //!
 //! `#![no_std]` + `alloc`, sans-IO: bytes in, events and bytes out.
 
@@ -22,6 +25,7 @@ extern crate alloc;
 
 pub mod client;
 pub mod csp;
+pub mod json_patch;
 
 use alloc::format;
 use alloc::string::String;
@@ -243,6 +247,23 @@ pub fn response(status: u16, content_type: &str, extra: &[(&str, &str)], body: &
     let mut out = head.into_bytes();
     out.extend_from_slice(body);
     out
+}
+
+/// The head of a response whose body runs until the connection closes (no `Content-Length`;
+/// RFC 9112 §6.3 item 8): the event stream. `extra` headers as given.
+pub fn stream_head(status: u16, content_type: &str, extra: &[(&str, &str)]) -> Vec<u8> {
+    let mut head = format!(
+        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nConnection: close\r\nCache-Control: no-store\r\n",
+        reason(status)
+    );
+    for (n, v) in extra {
+        head.push_str(n);
+        head.push_str(": ");
+        head.push_str(v);
+        head.push_str("\r\n");
+    }
+    head.push_str("\r\n");
+    head.into_bytes()
 }
 
 /// (user, password) from `Authorization: Basic …`.

@@ -121,6 +121,7 @@ QEMU `-append` via `QEMU_APPEND`. They are parsed in `kernel/src/config.rs` (`ar
 | `mgmt_pass=` | – | the web interface password (enables upgrade, reboot, config save); masked in logs; else `mgmt.password_hash` |
 | `mgmt=wan` | – | web interface on the WAN too: development only |
 | `mgmt_evict=0` | – | no idle connection cut to keep a web interface slot free: the lab's negative control |
+| `events_stall=0` | – | an event stream (`GET /api/events`) whose reader stopped is kept, not cut after 15 s: the lab's negative control |
 | `mgmt_csp=0` | – | no `Content-Security-Policy`, `X-Frame-Options` and the other security headers on the web interface: the lab's negative control |
 | `mgmt_origin=0` | – | no `Host` / `Origin` check on the web interface: the lab's negative control for its DNS-rebinding and CSRF refusals |
 | `config=defaults` | – | ignore the stored config (recovery) |

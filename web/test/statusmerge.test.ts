@@ -73,3 +73,13 @@ test("merge: a router that restarted keeps nothing of before", () => {
   assert.deepEqual(m2.temp.history_mc, [1, 2, 3, 4, 5]);
   assert.equal(statusQuery(m2, true), "");
 });
+
+test("patch: objects member by member, the rest replaced, null a value", async () => {
+  const { applyPatch } = await import("../src/lib/statusmerge");
+  const doc = { a: 1, b: { x: [1, 2], y: "s", z: { q: 1 } }, c: [{ q: 1 }], t: { c: 1 } };
+  const p = { b: { y: "t", z: { q: 2 } }, c: [{ q: 2 }], t: null };
+  assert.deepEqual(applyPatch(doc, p), { a: 1, b: { x: [1, 2], y: "t", z: { q: 2 } }, c: [{ q: 2 }], t: null });
+  assert.deepEqual(applyPatch({ t: null }, { t: { c: 1 } }), { t: { c: 1 } });
+  assert.deepEqual(applyPatch(doc, {}), doc);
+  assert.equal(doc.b.y, "s"); // unchanged
+});

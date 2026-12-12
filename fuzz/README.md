@@ -18,7 +18,8 @@ cargo +nightly fuzz fmt fwd artifacts/fwd/crash-...        # show the input
 
 Corpora (`corpus/`) and crashes (`artifacts/`) are gitignored; `seeds/`
 holds committed starting inputs (`seeds/config`: the examples of
-docs/config-v2.md), passed as a second corpus directory:
+docs/config-v2.md; `seeds/json_patch`: two status-like documents), passed as a second corpus
+directory:
 `cargo +nightly fuzz run config corpus/config seeds/config -- -max_len=16384`. A crash that
 reveals a bug gets a host regression test in its crate before the fix.
 
@@ -30,6 +31,7 @@ reveals a bug gets a host regression test in its crate before the fix.
 | `dhcp6` | `crates/proto-dhcp` `v6::pd` client (DHCPv6-PD), `v6::ra::parse_frame` | WAN (the ISP's server and routers) | a held delegation is a /1–/64 with preferred ≤ valid; nothing held after `Lost`; deadline never past; RA parse bounded |
 | `sntp` | `crates/proto-sntp` | WAN replies | requests only to configured servers |
 | `http` | `crates/proto-http` parser | LAN, before authentication | body ≤ limits and Content-Length; whole and split feeds agree |
+| `json_patch` | `proto_http::json_patch` (the event stream) | the router's own status | a patch applied to its base means the new document; a document's patch against itself is `{}` |
 | `dhcp` | `crates/proto-dhcp` server, packet, persist | LAN | no shared addresses; pool bounds; persist round trip; emit/parse |
 | `dhcp_client` | `crates/proto-dhcp` `v4::client` (the WAN's client, `net::wan4`) | WAN (the ISP's server, anyone on the segment) | requests from our MAC, from 0.0.0.0 to broadcast unless renewing; a held lease is a host address with a contiguous mask; `Lost` only after `Bound`; deadline never past |
 | `mdns` | `crates/proto-mdns` wire + reflector + discovery proxy | LAN multicast, DNS queries | rebuild = parse; reflects only along rules, never back; proxy answers parse, fit, only for its views |

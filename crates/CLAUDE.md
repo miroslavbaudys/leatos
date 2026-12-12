@@ -227,6 +227,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   query, `Head::query` after the `?`), Basic auth, JSON escaping, `check_browser_origin`.
   `csp`: security headers; `page_csp` = the page's policy with its inline scripts by SHA-256
   (a test checks `mgmt.html` against it: one script, no inline handlers, nothing external).
+  `json_patch` (the event stream's patches: `diff` / `apply` / `canonical`, strict JSON, no
+  duplicate names, depth ≤ 32; fuzz target `json_patch`), `stream_head` (a response without a
+  length), `accepts_gzip`.
   `client` (docs/dns-blocklists.md §5): `Url` (`https://` only, no user info, `join` for
   redirects), `request` (GET, identity, close, validators only when safe),
   `Response` (head ≤ 16 KiB, 1xx skipped, 204 / 304 empty, Content-Length / chunked / until a

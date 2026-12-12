@@ -1851,6 +1851,13 @@ pub fn mgmt_evict() -> bool {
     arg_u64(bootargs(), "mgmt_evict") != Some(0)
 }
 
+/// An event stream whose reader takes nothing for 15 s is cut (`net::mgmt`,
+/// docs/web-ui.md §6 step 7); boot argument `events_stall=0` keeps it (the
+/// lab's negative control).
+pub fn events_stall() -> bool {
+    arg_u64(bootargs(), "events_stall") != Some(0)
+}
+
 /// The management interface sends a `Content-Security-Policy` and the other
 /// security headers (`proto_http::csp`, docs/security-audit.md §5 item 13);
 /// boot argument `mgmt_csp=0` leaves them out (the lab's negative control).

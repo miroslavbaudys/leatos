@@ -1,5 +1,5 @@
 // Login screen, session token, and api(): fetch with the session.
-import { mergeStatus, statusQuery } from "./lib/statusmerge";
+import { applyPatch, mergeStatus, statusQuery } from "./lib/statusmerge";
 import { $, store } from "./lib/util";
 import type { Status } from "./types/status";
 
@@ -79,10 +79,12 @@ export async function api(method: string, path: string,
 
 // ================= Live data =================
 // Pages never fetch the status themselves (docs/web-ui.md §5): they subscribe, and the
-// transport behind it can change without touching them. Now: polling /api/status every 2 s,
-// asking only for the history samples the page lacks (lib/statusmerge). Topics:
-// "status" = the whole status after each poll; "offline" = true after two failed polls in a
-// row, false at the next answer.
+// transport behind it can change without touching them. Topics: "status" = the whole status
+// after each update; "offline" = true after two failed polls in a row, false at the next
+// answer.
+// Transport: the event stream GET /api/events (a line per second: the whole status, then
+// patches; step 7) while the router serves it; else polling /api/status every 2 s for only
+// the history samples the page lacks (step 6), and the stream tried again after 2, 4, … 30 s.
 interface Topics { status: Status; offline: boolean }
 const listeners: { [K in keyof Topics]: Set<(v: Topics[K]) => void> } = { status: new Set(), offline: new Set() };
 export function subscribe<K extends keyof Topics>(topic: K, fn: (v: Topics[K]) => void): () => void {
@@ -93,13 +95,22 @@ function publish<K extends keyof Topics>(topic: K, v: Topics[K]) {
   for (const fn of listeners[topic]) fn(v);
 }
 let latest: Status | null = null, failures = 0, inFlight: Promise<void> | null = null, again = false;
+function update(next: Status) {
+  latest = mergeStatus(latest, next);
+  failures = 0;
+  publish("offline", false);
+  publish("status", latest);
+}
 // The lease list is big and shown on one page: asked for only while that page is open.
 let leasesWanted = false;
 export function wantLeases(on: boolean) {
-  if (on && !leasesWanted) { leasesWanted = true; poll(); } else leasesWanted = on;
+  if (on === leasesWanted) return;
+  leasesWanted = on;
+  if (streamCtl) restartStream();
+  else if (on) poll();
 }
-/** Poll now (after a change the page made). One at a time: a call during a poll runs one more
- * after it, so two answers never race on `since`. */
+/** Poll now (after a change the page made; also while streaming). One at a time: a call
+ * during a poll runs one more after it, so two answers never race on `since`. */
 export function poll(): Promise<void> {
   if (inFlight) { again = true; return inFlight; }
   inFlight = (async () => {
@@ -113,10 +124,11 @@ export function poll(): Promise<void> {
 }
 async function pollOnce() {
   if (locked()) return;
+  let j: Status;
   try {
-    const { r, j } = await api("GET", "/api/status" + statusQuery(latest, leasesWanted));
+    const { r, j: body } = await api("GET", "/api/status" + statusQuery(latest, leasesWanted));
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    latest = mergeStatus(latest, j);
+    j = body;
   } catch {
     // The router serves few connections at once: one failed poll (e.g.
     // while the page loads) is retried soon; offline after two in a row.
@@ -124,11 +136,64 @@ async function pollOnce() {
     else setTimeout(poll, 700);
     return;
   }
-  failures = 0;
-  publish("offline", false);
-  publish("status", latest);
+  update(j);
 }
-export function startPolling() {
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+const pollEvery = () => { pollTimer ??= setInterval(poll, 2000); };
+const stopPolling = () => { if (pollTimer) clearInterval(pollTimer); pollTimer = null; };
+// The open stream (abort ends it), and the status its last line described: the next patch's
+// base.
+let streamCtl: AbortController | null = null, streamRaw: Status | null = null, restarting = false;
+// Seconds until the next try after a stream failed: 2, 4, … 30; back to 2 once a line arrives.
+let retryS = 2;
+function restartStream() {
+  restarting = true;
+  streamCtl?.abort();
+}
+async function openStream() {
+  if (streamCtl) return;
+  // Behind the login screen: look again soon (no request until logged in).
+  if (locked()) { setTimeout(openStream, 2000); return; }
+  const ctl = new AbortController();
+  streamCtl = ctl; streamRaw = null; restarting = false;
+  try {
+    const r = await fetch("/api/events" + (leasesWanted ? "" : "?leases=0"), { cache: "no-store", headers: authHeaders(), signal: ctl.signal });
+    if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
+    stopPolling();
+    const rd = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await rd.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      for (let n = buf.indexOf("\n"); n >= 0; n = buf.indexOf("\n")) {
+        const line = JSON.parse(buf.slice(0, n));
+        buf = buf.slice(n + 1);
+        retryS = 2;
+        if (!onLine(line)) { restarting = true; ctl.abort(); }
+      }
+    }
+  } catch { /* refused, cut, or aborted: see below */ }
+  streamCtl = null;
+  if (restarting) { openStream(); return; }
+  // Ended or refused: poll meanwhile (at once, then every 2 s), try again later.
   poll();
-  setInterval(poll, 2000);
+  pollEvery();
+  setTimeout(openStream, retryS * 1000);
+  retryS = Math.min(retryS * 2, 30);
+}
+/** One stream line: `false` if it does not fit what the page holds (the stream then starts
+ * again with a whole status). */
+function onLine(line: { full?: Status; patch?: unknown }): boolean {
+  const s = line.full ?? (streamRaw && line.patch ? applyPatch(streamRaw, line.patch) : null);
+  if (!s) return false;
+  streamRaw = s;
+  update(s);
+  // Not whole after the merge: its histories did not meet ours.
+  return latest.cpu?.since == null;
+}
+/** Start: the stream's first line is the whole status (no poll first: one connection less
+ * while the page loads); if it fails, polling. */
+export function startLive() {
+  openStream();
 }
