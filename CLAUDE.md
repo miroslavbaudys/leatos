@@ -48,6 +48,10 @@ Keep them current when you change what they describe; keep this file to the map 
   `\boot\leatos` + `\boot\cmdline`, places the kernel (`boot_image::efi`), exits boot services,
   enters it (x86_64 through `kexec.S`, aarch64 MMU off with x0 = DTB). Not a default member:
   `cargo kbuild-efi[-a64]`, `cargo kclippy-efi[-a64]`.
+- `web/`: the web interface's sources (docs/web-ui.md): `src/index.html` (the shell),
+  `src/main.js`, bundled by esbuild (`build.mjs`, Node >= 18, `npm ci` once) into
+  `kernel/src/net/mgmt.html`, which stays committed so the kernel builds without Node. Edit
+  `web/src`, never `mgmt.html`; then `cd web && npm run build`. Outside the Cargo workspace.
 - `tools/leatstore`: host tool for store images: `create`, `format` (random store ID), `show`, `id`,
   `put` (refuses a clear `mgmt.password`), `get`, `corrupt`, `hash <password>`, `wg-key`,
   `install-image <raw> <out>`; data partition: `create --data-mib M`, `data format`, `data show`.
@@ -153,6 +157,7 @@ Keep them current when you change what they describe; keep this file to the map 
   `wg-replay-off` (the lab's WireGuard replay control; never in a router).
 - `cargo test` (host tests for `crates/*` and `tools/*`), `cargo clippy --all-targets`.
 - `scripts/doc-check.sh`: boot arguments and `LAB_*` variables documented.
+- `scripts/web-check.sh`: the committed `mgmt.html` is what `web/src` builds.
 - `scripts/unsafe-report.sh`: the unsafe audit surface.
 - Tests, their options and negative controls: **docs/lab-tests.md**.
   `scripts/test-matrix.sh -j N scripts/matrix/<list>.txt` runs a list of cases in parallel
@@ -240,3 +245,4 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | disk health (`disk_health.rs`, AHCI SMART, `crates/ata`, `crates/nvme`, `crates/disk-health`) | `QEMU_STORE_BUS=ahci` and `=nvme` store-test (their controls run inside) and cli-test (also x86_64), store-test on virtio (the "no health data" control), fuzz `ata`, `nvme` |
 | disk shutdown (`Disk::shutdown`, AHCI standby, NVMe shutdown notification, the action path in `svc`) | `LEATOS_ARCH=x86_64 SMOKE_CASES="power-disk power-disk-nvme"` smoke (control `QEMU_APPEND=disk_shutdown=0`), `QEMU_STORE_BUS=ahci` persist-test |
 | boot arguments, `LAB_*` variables, their docs | `scripts/doc-check.sh` |
+| web interface (`web/`, `mgmt.html`) | `scripts/web-check.sh`, `lab-test.sh` (page and CSP checks), the changed pages in a browser |

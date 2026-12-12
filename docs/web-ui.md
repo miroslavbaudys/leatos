@@ -1,7 +1,7 @@
 # Web interface from sources: `web/`, built into one page
 
-Status: plan (2026-12-12), roadmap M26. Today's page: `kernel/src/net/mgmt.html`, served by
-`kernel/src/net/mgmt.rs` (`GET /`).
+Status: step 1 done (2026-12-12), roadmap M26. The page: `kernel/src/net/mgmt.html`, served by
+`kernel/src/net/mgmt.rs` (`GET /`), built from `web/` since step 1.
 
 The aim: the web interface written as source files (modules, shared components, types, tests)
 in a project of its own in this repo, `web/`, and built into the one page the kernel serves
@@ -118,6 +118,18 @@ them.
 | 5 | Optional: the page served gzipped (`Accept-Encoding`), built and compressed at build time | lab page check on the decompressed page; size 221 → ~65 KB |
 | 6 | Live data A (§5): `/api/status` split, histories with `?since=`; `api.ts` `subscribe` | bytes per poll measured before / after; lab status checks unchanged |
 | 7 | Live data B (§5): `GET /api/events`, NDJSON over chunked; bounded per connection, newest wins; the page falls back to polling | lab: an event arrives within 1 s of a link change; a stalled reader does not grow the heap (control: a client that never reads) |
+
+As built, step 1 (2026-12-12): `web/src/index.html` is the page's markup and CSS with
+`<script src="main.js"></script>` where the script was; `web/src/main.js` is the script as it
+was. `build.mjs` bundles each such tag's file with esbuild 0.28.2 (IIFE, not minified,
+`target: esnext` so nothing is lowered, `charset: utf8`, comments dropped) and inlines it;
+exactly one script tag, and a bundle containing `</script` fails the build. The page went
+221 → 216 KB (59 KB gzipped): the comments now live only in the sources. One difference esbuild
+makes in a bundle: top-level `const` / `let` become `var` inside the IIFE, so a use before
+initialisation no longer throws (no change for code that ran without errors). Checked: lab
+(page byte-exact, CSP hash), all 13 pages in Chrome against a QEMU router (no console errors,
+the pending-changes diff reacts), `web-check.sh` fails on a hand-edited page and on a source
+edited without a build (controls). CI's host job runs `npm ci` and `web-check.sh`.
 
 ## 7. Open questions
 

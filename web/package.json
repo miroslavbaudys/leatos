@@ -1,0 +1,13 @@
+{
+  "name": "leatos-web",
+  "private": true,
+  "description": "leatos web interface: sources built into kernel/src/net/mgmt.html (docs/web-ui.md)",
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

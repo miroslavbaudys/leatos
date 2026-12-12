@@ -29,6 +29,12 @@ jobs:
       # scripts/lab-test.sh header); cheap, so first.
       - name: doc check
         run: scripts/doc-check.sh
+      # The committed web page is what web/src builds (docs/web-ui.md); the
+      # runner's Node is enough, packages pinned by web/package-lock.json.
+      - name: web check
+        run: |
+          (cd web && npm ci --no-audit --no-fund)
+          scripts/web-check.sh
       # rust-toolchain.toml pins the channel, both kernel targets and clippy.
       - run: rustup toolchain install # installs what rust-toolchain.toml names
       - uses: Swatinem/rust-cache@v2

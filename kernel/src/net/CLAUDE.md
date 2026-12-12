@@ -199,7 +199,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
 
 ## Management: `mgmt.rs` + `mgmt.html`
 
-The web interface on :80.
+The web interface on :80. `mgmt.html` is built from `web/src` (docs/web-ui.md): edit the
+sources and run `cd web && npm run build`; `scripts/web-check.sh` fails on a page edited by hand.
 
 - **Page:** one hash-routed page: overview, interfaces, clients, WAN, WireGuard (server, peers,
   "Add peer…": keys made in the browser by a BigInt X25519, the device's config as text and QR

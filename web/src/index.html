@@ -1,0 +1,689 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>leatos</title>
+<style>
+  :root { --toph:56px; --bg:#f4f5f7; --card:#fff; --fg:#1d2330; --muted:#6b7280; --line:#e3e6eb; --ok:#15803d; --bad:#b91c1c; --warn:#b45309; --accent:#2563eb;
+          --nav:#fff; --navsel:#e8effd; --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#8a5cd6; --shadow:0 1px 2px rgba(0,0,0,.05); }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --card:#1a1f26; --fg:#e6e9ee; --muted:#9aa3af; --line:#2a313b; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24; --accent:#60a5fa;
+            --nav:#161a20; --navsel:#1f2a3a; --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#9d76ea; --shadow:none; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui, sans-serif; }
+  a { color:var(--accent); }
+  /* ---- shell */
+  .top { position:sticky; top:0; z-index:5; display:flex; gap:12px; align-items:center; padding:10px 16px; background:var(--nav); border-bottom:1px solid var(--line); }
+  .top h1 { margin:0; font-size:17px; letter-spacing:.01em; }
+  .top .meta { color:var(--muted); display:flex; gap:12px; flex-wrap:wrap; min-width:0; flex:1; font-size:13px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--muted); margin-right:5px; vertical-align:1px; }
+  .dot.up { background:var(--ok); } .dot.down { background:var(--bad); }
+  .shell { display:grid; grid-template-columns:200px minmax(0, 1fr); min-height:calc(100vh - var(--toph)); }
+  nav { background:var(--nav); border-right:1px solid var(--line); padding:10px 8px 90px; box-sizing:border-box;
+        position:sticky; top:var(--toph); align-self:start; height:calc(100vh - var(--toph)); overflow-y:auto; }
+  nav .grp { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.06em; padding:12px 10px 4px; }
+  nav a { display:block; padding:7px 10px; border-radius:6px; color:var(--fg); text-decoration:none; }
+  nav a:hover { background:var(--bg); }
+  nav a[aria-current=page] { background:var(--navsel); color:var(--accent); font-weight:600; }
+  nav a .mark { color:var(--warn); margin-left:4px; }
+  main { padding:16px; max-width:1180px; width:100%; padding-bottom:90px; }
+  @media (max-width: 760px) {
+    .shell { display:block; }
+    nav { position:sticky; top:var(--toph); z-index:4; display:flex; overflow-x:auto; gap:2px; padding:6px 8px; border-right:none; height:auto; overflow-y:visible; border-bottom:1px solid var(--line); }
+    nav .grp { display:none; }
+    nav a { white-space:nowrap; }
+    .top .meta .opt { display:none; }
+  }
+  .page[hidden] { display:none; }
+  .page > h2 { margin:2px 0 12px; font-size:20px; font-weight:600; }
+  .page > p.lead { margin:-6px 0 14px; color:var(--muted); }
+  .grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; min-width:0; box-shadow:var(--shadow); margin-bottom:12px; }
+  .grid > .card { margin-bottom:0; }
+  .grid + .card, .card + .grid { margin-top:12px; }
+  .card h4 { margin:14px 0 6px; font-size:13px; font-weight:600; }
+  .card h3 { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); font-weight:600; }
+  .wide { grid-column:1 / -1; }
+  /* ---- tiles */
+  .tiles { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); margin-bottom:12px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 14px; box-shadow:var(--shadow); min-width:0; }
+  .tile span { display:block; color:var(--muted); font-size:12px; }
+  .tile b { display:block; font-size:21px; font-weight:600; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  .tile small { color:var(--muted); overflow-wrap:anywhere; }
+  small.v6 { color:var(--muted); white-space:nowrap; }
+  /* ---- tables */
+  .tw { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  td, th { text-align:left; padding:5px 8px 5px 0; border-bottom:1px solid var(--line); vertical-align:top; overflow-wrap:anywhere; }
+  th { color:var(--muted); font-weight:500; }
+  table.kv th { width:34%; }
+  td.num, th.num { text-align:right; }
+  /* Numbers, button groups and the rules' headers never wrap: a table too
+     wide for its card scrolls (.tw) instead of crushing them into tall rows. */
+  td.num, th.num, td:has(> button.plain), #rules th { white-space:nowrap; overflow-wrap:normal; }
+  .up { color:var(--ok); } .down { color:var(--bad); } .muted { color:var(--muted); }
+  .warn { color:var(--bad); font-weight:600; }
+  .pill { display:inline-block; padding:0 7px; border-radius:10px; font-size:12px; border:1px solid var(--line); color:var(--muted); }
+  .pill.ok { color:var(--ok); border-color:currentColor; } .pill.bad { color:var(--bad); border-color:currentColor; }
+  .fill { display:flex; height:8px; max-width:320px; margin:3px 0 2px; border-radius:4px; background:var(--line); overflow:hidden; }
+  .fill > i { display:block; height:100%; } .fill .live { background:var(--s3); } .fill .stale { background:var(--s4); } .fill .dead { background:var(--muted); }
+  /* Clients: one baseline per row (IPv6 lines continue below), compact
+     buttons, sortable headings, copy buttons, "Reserved | ×". */
+  #leases td { vertical-align:baseline; }
+  /* Editable rows: checkboxes, counters and text centred on the inputs. */
+  form.cfg td { vertical-align:middle; }
+  #leases button.plain { padding:2px 8px; }
+  #leases th > button.sort { all:unset; cursor:pointer; white-space:nowrap; border-radius:4px; }
+  #leases th > button.sort:hover, #leases th[aria-sort] > button.sort { color:var(--fg); }
+  #leases th[aria-sort] > button.sort { font-weight:600; }
+  #leases th > button.sort:focus-visible { outline:2px solid var(--accent); }
+  #leases th > button.sort::after { content:"↕"; margin-left:4px; opacity:.35; font-size:11px; }
+  #leases th[aria-sort=ascending] > button.sort::after { content:"▲"; opacity:1; color:var(--accent); }
+  #leases th[aria-sort=descending] > button.sort::after { content:"▼"; opacity:1; color:var(--accent); }
+  #wgconf { font:12px/1.4 ui-monospace, monospace; white-space:pre; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; overflow-x:auto; margin:0; }
+  #wgqr svg { display:block; max-width:100%; height:auto; background:#fff; }
+  /* Peers: a card each. Its fields with their labels flow and wrap (a phone gets one or two
+     a line); the last line is the state, Remove on its right. */
+  #wgpeers .peer { border:1px solid var(--line); border-radius:8px; background:var(--bg); padding:4px 12px 10px; margin:0 0 10px; }
+  #wgpeers .fields { display:flex; flex-wrap:wrap; gap:0 14px; align-items:flex-start; }
+  #wgpeers .fields > label, #wgpeers .fields > div { margin:6px 0 0; flex:1 1 12em; min-width:0; }
+  #wgpeers .fields > .f-name { flex:0 1 10em; }
+  #wgpeers .fields > .f-key { flex:3 1 27em; }
+  #wgpeers .fields > .f-ips { flex:2 1 20em; }
+  #wgpeers .fields > .f-ka { flex:0 1 7em; }
+  #wgpeers .fields > div { display:grid; gap:2px; color:var(--muted); }
+  #wgpeers input[data-key="name"] { font-weight:600; }
+  #wgpeers input[data-key="public_key"] { font-family:ui-monospace, monospace; font-size:12px; line-height:20px; }
+  #wgpeers label.check.upl { margin:0; min-height:34px; }
+  #wgpeers .f-upn { flex:1 1 14em; }
+  #wgpeers .pstate { display:flex; align-items:center; gap:12px; margin-top:10px; padding-top:8px; border-top:1px solid var(--line); }
+  #wgpeers .pstate > span { flex:1; font-size:13px; color:var(--muted); }
+  #wgpeers .pstate b { color:var(--fg); font-weight:600; }
+  #wgpeers .nopeers { color:var(--muted); margin:6px 0; }
+  /* A drop-down of check boxes (multiSelect: networks, zones, services): a select-like
+     button showing the choice; its panel (search, a box per item, a footer) is fixed at
+     the button, over the page, so opening it moves nothing and no scroll box clips it. */
+  .msel { position:relative; min-width:11em; }
+  .msel-btn { width:100%; display:flex; align-items:center; gap:8px; background:var(--bg); color:var(--fg); border:1px solid var(--line); text-align:left; }
+  .msel-btn > span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .msel-btn > span.none { color:var(--muted); }
+  .msel-btn::after { content:"▾"; color:var(--muted); }
+  .msel-btn[aria-expanded=true] { border-color:var(--accent); }
+  .msel.changed .msel-btn { border-color:var(--warn); }
+  .msel-btn:disabled { opacity:.45; }
+  .msel-panel { position:fixed; z-index:20; background:var(--card); border:1px solid var(--line); border-radius:8px;
+    box-shadow:0 6px 20px rgba(0,0,0,.25); padding:6px; max-width:calc(100vw - 16px); }
+  .msel-panel input[type=search] { width:100%; margin:0 0 4px; }
+  .msel-list { max-height:16em; overflow:auto; }
+  .msel-list label.check { margin:0; padding:6px; border-radius:4px; white-space:nowrap; }
+  .msel-list label.check:hover { background:var(--bg); }
+  .msel-list p { margin:6px; color:var(--muted); }
+  .msel-foot { display:flex; gap:16px; margin-top:4px; padding:8px 6px 2px; border-top:1px solid var(--line); }
+  .msel-link { all:unset; cursor:pointer; color:var(--accent); font-size:13px; }
+  .msel-link:focus-visible { outline:2px solid var(--accent); }
+  #leases .addr { display:inline-flex; align-items:center; gap:2px; white-space:nowrap; }
+  #leases button.copy { background:none; border:1px solid transparent; color:var(--muted); padding:0 4px; line-height:18px; font-size:12px; border-radius:4px; opacity:.55; }
+  #leases tr:hover button.copy, #leases button.copy:focus-visible { opacity:1; border-color:var(--line); }
+  #leases button.copy:hover { color:var(--accent); }
+  #leases button.copy.done { opacity:1; color:var(--ok); border-color:currentColor; }
+  @media (hover:none) { #leases button.copy { opacity:1; } }
+  #leases .resv { display:inline-flex; border:1px solid var(--line); border-radius:6px; white-space:nowrap; }
+  #leases .resv > span { padding:2px 8px; color:var(--ok); }
+  #leases .resv > button.plain { border:none; border-left:1px solid var(--line); border-radius:0 6px 6px 0; color:var(--muted); }
+  #leases .resv > button.plain:hover { color:var(--bad); }
+  /* ---- forms */
+  input, button, select { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); max-width:100%; }
+  button { background:var(--accent); color:#fff; border:none; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  button.danger { background:var(--bad); }
+  button.plain { background:none; color:var(--accent); border:1px solid var(--line); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+  .form { display:grid; gap:4px 20px; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); }
+  label { display:grid; gap:2px; margin:6px 0; color:var(--muted); }
+  label[hidden] { display:none; }
+  label.check { display:flex; gap:8px; align-items:center; color:var(--fg); }
+  label input:not([type=checkbox]), label select { width:100%; }
+  /* In a form row a label stretches to the row's tallest (a two-line
+     text): the text takes the extra height, so every control keeps its
+     own and the row's controls line up at the bottom. */
+  .form > label:not(.check) { grid-template-rows:1fr auto; }
+  .hint { color:var(--muted); font-size:13px; margin:4px 0; }
+  .ovr { color:var(--bad); font-size:12px; }
+  .bad { outline:2px solid var(--bad); outline-offset:1px; }
+  .changed { border-color:var(--warn); }
+  #statics input, .netstatics input { width:100%; min-width:0; }
+  .netstatics td { border:none; padding:2px 6px 2px 0; }
+  tr.netdetail > td { background:var(--bg); padding:8px 10px; }
+  #statics td { border:none; padding:2px 6px 2px 0; }
+  .msg { white-space:pre-wrap; }
+  .msg.err { color:var(--bad); }
+  /* ---- banners, pending bar, dialogs */
+  .banner { background:var(--card); border:2px solid var(--bad); border-radius:8px; padding:10px 14px; margin-bottom:12px; }
+  .banner b { font-variant-numeric:tabular-nums; }
+  .pending { position:fixed; left:0; right:0; bottom:0; z-index:6; background:var(--card); border-top:2px solid var(--warn);
+             padding:10px 16px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; box-shadow:0 -2px 10px rgba(0,0,0,.08); }
+  .pending[hidden] { display:none; }
+  .pending .what { flex:1; min-width:180px; }
+  dialog { border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--fg); padding:16px; width:min(560px, calc(100vw - 32px)); }
+  dialog::backdrop { background:rgba(0,0,0,.35); }
+  dialog h3 { margin:0 0 10px; font-size:16px; }
+  .diff td { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; }
+  .diff .old { color:var(--bad); text-decoration:line-through; } .diff .new { color:var(--ok); }
+  /* ---- charts */
+  .legend { display:flex; gap:14px; flex-wrap:wrap; color:var(--muted); font-size:13px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+  .stat { display:flex; gap:20px; align-items:baseline; flex-wrap:wrap; margin:6px 0; }
+  .stat b { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .stat span { color:var(--muted); }
+  .chart { position:relative; }
+  .chart svg { display:block; width:100%; height:150px; touch-action:none; }
+  .chart .grid { stroke:var(--line); stroke-width:1; }
+  .chart text { fill:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
+  .chart .hair { stroke:var(--muted); stroke-width:1; }
+  .tip { position:absolute; top:4px; pointer-events:none; background:var(--card); border:1px solid var(--line); border-radius:6px;
+         padding:6px 8px; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,.12); }
+  .tip i { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:5px; }
+  details { margin-top:6px; color:var(--muted); }
+  /* ---- login screen: covers the page until logged in (the page keeps its state) */
+  body.locked > .top, body.locked > .shell, body.locked > .pending { display:none; }
+  .gate { min-height:100vh; display:grid; place-items:center; padding:16px; }
+  .gate[hidden], .gate form[hidden] { display:none; }
+  .gate .card { width:min(360px, 100%); margin:0; padding:20px; }
+  .gate h1 { margin:0 0 4px; font-size:20px; }
+  .gate button { width:100%; margin-top:6px; }
+  pre.log { margin:0; max-height:65vh; overflow:auto; font:12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+</style>
+</head>
+<body class="locked">
+<div class="gate" id="gate">
+  <div class="card">
+    <h1>leatos</h1>
+    <p class="hint" id="gatemsg">Connecting to the router…</p>
+    <form id="loginform" hidden>
+      <input type="text" name="username" autocomplete="username" value="admin" hidden>
+      <label>Password<input id="loginpass" type="password" autocomplete="current-password"></label>
+      <div id="loginmsg" class="msg err"></div>
+      <button id="loginok">Log in</button>
+    </form>
+  </div>
+</div>
+<div class="top">
+  <h1>leatos</h1>
+  <div class="meta"><span id="wanstate"><i class="dot"></i>WAN …</span><span id="up"></span><span id="ver" class="opt">…</span><span id="wanwarn" class="warn"></span></div>
+  <button id="loginbtn" class="plain">Log in</button>
+</div>
+<div class="shell">
+<nav aria-label="Pages">
+  <div class="grp">Status</div>
+  <a href="#/">Overview</a>
+  <a href="#/interfaces">Interfaces</a>
+  <a href="#/clients">Clients</a>
+  <div class="grp">Network</div>
+  <a href="#/wan">WAN</a>
+  <a href="#/networks">Networks</a>
+  <a href="#/routes">Routes</a>
+  <a href="#/lan">LAN &amp; DHCP</a>
+  <a href="#/dns">DNS</a>
+  <a href="#/firewall">Firewall</a>
+  <a href="#/wireguard">WireGuard</a>
+  <a href="#/shaping">Traffic shaping</a>
+  <div class="grp">System</div>
+  <a href="#/system">System</a>
+  <a href="#/logs">Logs</a>
+</nav>
+<main>
+  <div id="ktrialbar" class="banner" hidden>
+    <div><b>Trial kernel</b> (<span id="ksrc"></span>). Confirm within <b id="ktrialleft">–</b> s, or the router reboots into the previous kernel.</div>
+    <div class="row"><button id="kconfirm">Confirm kernel</button><button id="krevert" class="danger">Roll back now</button></div>
+    <div id="ktrialmsg" class="msg"></div>
+  </div>
+  <div id="trialbar" class="banner" hidden>
+    <div><b>Trial configuration.</b> Confirm within <b id="trialleft">–</b> s, or the router reverts to the previous configuration and reboots.</div>
+    <div class="row"><button id="confirm">Confirm</button><button id="revert" class="danger">Revert now</button></div>
+    <div id="trialmsg" class="msg"></div>
+  </div>
+  <div id="offline" class="banner" hidden>The router does not answer. This page keeps trying.</div>
+  <div id="newpage" class="banner" hidden>The router now runs a different build (<span id="newbuild"></span>) with a
+    different version of this page. Save or discard your changes, then <button id="newreload" class="plain">reload</button>.</div>
+
+  <!-- ================= Overview ================= -->
+  <section class="page" data-page="" data-title="Overview">
+    <h2>Overview</h2>
+    <div class="tiles">
+      <div class="tile"><span>WAN</span><b id="t-wan">–</b><small id="t-wan2"></small></div>
+      <div class="tile"><span>Download now</span><b id="t-down">–</b><small id="t-down2">WAN receive</small></div>
+      <div class="tile"><span>Upload now</span><b id="t-upl">–</b><small id="t-upl2">WAN send</small></div>
+      <div class="tile"><span>Clients</span><b id="t-clients">–</b><small>DHCP leases</small></div>
+      <div class="tile"><span>Connections</span><b id="t-conns">–</b><small id="t-fwd"></small></div>
+      <div class="tile"><span>Time (UTC)</span><b id="t-time">–</b><small id="t-time2"></small></div>
+    </div>
+    <div class="card"><h3>WAN throughput</h3>
+      <div class="legend"><span><i style="background:var(--s1)"></i>Download</span><span><i style="background:var(--s2)"></i>Upload</span><span>last 5 minutes, every second</span></div>
+      <div class="chart"><svg id="ratechart" role="img" aria-label="WAN throughput"></svg><div id="ratetip" class="tip" hidden></div></div>
+    </div>
+    <div class="card"><h3 id="cpuhead">CPU load per core</h3>
+      <div class="legend"><span><i style="background:var(--s1)"></i>Datapath (forwarding, CAKE)</span><span><i style="background:var(--s2)"></i>Services (DHCP, DNS, web)</span><span><i style="background:var(--s3)"></i>Other (IRQs, timers)</span></div>
+      <div id="cpucharts"></div>
+      <div id="tempbox" hidden>
+        <div class="stat"><div><b>Temperature</b></div><div><b id="t-temp">–</b> <span>last second</span></div>
+          <div><b id="t-tempavg">–</b> <span id="t-tempavgl">average</span></div><div><span id="t-temp2"></span></div></div>
+        <div class="chart"><svg id="tempchart" role="img" aria-label="CPU temperature (one sensor for the whole chip) over the last 5 minutes"></svg><div id="temptip" class="tip" hidden></div></div>
+      </div>
+      <details><summary>Last 10 seconds as a table</summary><div class="tw"><table id="cputab"></table></div></details>
+    </div>
+    <div class="card" id="memcard" hidden><h3>Memory</h3>
+      <div class="legend"><span><i style="background:var(--s1)"></i>Heap in use (connections, DNS cache, leases, buffers)</span></div>
+      <div class="stat"><div><b id="m-used">–</b> <span id="m-usedl">used</span></div><div><b id="m-peak">–</b> <span id="m-peakl">peak</span></div></div>
+      <div class="legend"><span id="m-info"></span></div>
+      <div class="chart"><svg id="memchart" role="img" aria-label="Heap in use over the last 5 minutes"></svg><div id="memtip" class="tip" hidden></div></div>
+    </div>
+  </section>
+
+  <!-- ================= Interfaces ================= -->
+  <section class="page" data-page="interfaces" data-title="Interfaces" hidden>
+    <h2>Interfaces</h2>
+    <p class="lead">Physical ports, their network cards' settings, and the router's addresses on them.</p>
+    <div class="card"><h3>Ports</h3><div class="tw"><table id="ifs"></table></div></div>
+    <form class="card cfg" autocomplete="off"><h3>Network cards</h3>
+      <div class="tw"><table id="nicports"><tr><td class="muted">Waiting for the router's ports…</td></tr></table></div>
+      <p class="hint">RX interrupt moderation: at most one receive interrupt per this many µs under load (0 = off, at most 8191); a packet after a quiet moment is never delayed. A port's value applies to what it receives: wan0 the download, the LAN ports uploads and traffic between networks. TX-completion moderation applies only while the port's transmit ring is full (its interrupt is off otherwise): a longer interval delays refilling it; not measured yet. Intel i210/i211 only, applied within a second. On an apu4 at gigabit, 50–100 µs cut interrupts 2–3× with no latency cost; on a 90/18 Mbit/s line it saved nothing (docs/igb-interrupt-moderation.md). Pinned to MAC: the port keeps its name on the NIC with that MAC whatever the PCI order (a Proxmox VM with more than four NICs, a NIC added or replaced); ports without a pin take the other NICs in PCI order. Applied at boot, as a trial: a wrong pin can move the WAN or your network to another socket.</p>
+    </form>
+    <div class="card"><h3>Queues</h3><div class="tw"><table id="qdiscs"></table></div>
+      <p class="hint">Each port's transmit side has its own queue (CAKE by default); settings under <a href="#/shaping">Traffic shaping</a>.</p></div>
+    <div class="card"><h3>Networks on the LAN ports</h3><div class="tw"><table id="ifnets"></table></div>
+      <p class="hint">Router interfaces on the LAN ports, untagged or on a VLAN: configured under <a href="#/networks">Networks</a>.</p></div>
+  </section>
+
+  <!-- ================= Clients ================= -->
+  <section class="page" data-page="clients" data-title="Clients" hidden>
+    <h2>Clients</h2>
+    <p class="lead">Devices with a DHCP lease from the router, with the IPv6 addresses they were seen using in the last 30 minutes.</p>
+    <div class="card">
+      <div class="row"><input id="clientq" placeholder="Filter by name, IPv4/IPv6 address or MAC" style="flex:1; min-width:180px"><span id="clientcount" class="muted"></span></div>
+      <div class="tw"><table id="leases"></table></div>
+      <p class="hint">Click a column heading to sort, again to reverse. ⧉ copies the address. Reserve and × are pending changes until you save.</p>
+    </div>
+  </section>
+
+  <!-- ================= Networks ================= -->
+  <section class="page" data-page="networks" data-title="Networks" hidden>
+    <h2>Networks</h2>
+    <p class="lead">Each network is a subnet on one LAN port, untagged or on its own VLAN, with its own DHCP pool and a firewall zone (for example a guest or IoT network).</p>
+    <form class="card cfg" autocomplete="off" id="netsform"><h3>Networks</h3>
+      <div class="tw"><table id="nets"></table></div>
+      <div class="row"><button type="button" id="addnet" class="plain">Add network</button>
+        <span class="hint">The first network is the main LAN: edit it under <a href="#/lan">LAN &amp; DHCP</a>.</span></div>
+      <p class="hint">Adding, removing or changing a network (VLAN, address, zone) applies at once, without a reboot; changing the address of the network you use for this page boots as a trial. A VLAN needs a switch or access point that tags it on the LAN cable.</p>
+    </form>
+    <form class="card cfg" autocomplete="off"><h3>IPv6</h3>
+      <label class="check"><input data-path="ipv6.enabled" data-default="true" type="checkbox">IPv6: a unique local /64 per network and, with a prefix from the ISP (DHCPv6 prefix delegation, also over PPPoE), a global one; router advertisements (SLAAC), DNS and this page over IPv6, forwarding with a stateful firewall (inbound blocked unless a rule opens it).</label>
+      <div class="form">
+        <label>Unique local /48 (empty = derived from the WAN MAC)<input data-path="ipv6.ula_prefix" data-opt placeholder="e.g. fd12:3456:789a::/48"></label>
+      </div>
+    </form>
+  </section>
+
+  <!-- ================= Routes ================= -->
+  <section class="page" data-page="routes" data-title="Routes" hidden>
+    <h2>Routes</h2>
+    <p class="lead">Where the router sends packets: its networks, the WAN's gateway, and subnets behind other routers.</p>
+    <div class="card"><h3>Routing table</h3><div class="tw"><table id="rtab"></table></div>
+      <p class="hint">The most specific matching route wins. <b>connected</b>: a network's own subnet (with IPv6, also its /64s); <b>default</b>: everything else, to the WAN's gateway (IPv4 and, with IPv6, the ISP's router); <b>static</b>: configured below.</p></div>
+    <form class="card cfg" autocomplete="off" id="routesform"><h3>Static routes</h3>
+      <div class="tw"><table id="routes"></table></div>
+      <div class="row"><button type="button" id="addroute" class="plain">Add route</button>
+        <span class="hint">A subnet behind another router (a lab router, a VPN box, a second building) and that router's address. Applied at once.</span></div>
+      <p class="hint">The router must be a host on one of the networks, or on the WAN's subnet. DHCP clients of its network learn the route (option 121) and send to it directly; devices with a fixed address need the route themselves, since the router does not send a packet back out the network it came from. Hosts behind it belong to that network's zone, and are NATed to the internet like the network's own.</p>
+    </form>
+  </section>
+
+  <!-- ================= WAN ================= -->
+  <section class="page" data-page="wan" data-title="WAN" hidden>
+    <h2>WAN</h2>
+    <p class="lead">The internet uplink.</p>
+    <div class="grid">
+      <div class="card"><h3>Status</h3><table class="kv" id="wan"></table></div>
+      <form class="card cfg" autocomplete="off"><h3>Link</h3>
+        <label>VLAN ID (empty = untagged)<input data-path="wan.vlan" data-opt type="number" min="1" max="4094" placeholder="e.g. 848"></label>
+        <label>VLAN priority (PCP 0–7)<input data-path="wan.vlan_pcp" data-opt type="number" min="0" max="7" placeholder="0"></label>
+        <p class="hint">Only if the ISP requires a tagged link. A change restarts the WAN.</p>
+      </form>
+    </div>
+    <form class="card cfg" autocomplete="off"><h3>Connection</h3>
+      <div class="form">
+        <label>Type<select data-path="wan.mode" id="wanmode"><option value="dhcp">DHCP</option><option value="pppoe">PPPoE</option><option value="static">Static</option></select></label>
+      </div>
+      <div class="form" id="staticfields">
+        <label>Address/prefix<input id="wsip" data-x data-path="wan.static.ipv4" placeholder="e.g. 203.0.113.50/24"></label>
+        <label>Gateway<input id="wsgw" data-x data-path="wan.static.gateway" placeholder="e.g. 203.0.113.1"></label>
+        <label>DNS servers (comma-separated)<input id="wsdns" data-x data-path="wan.static.dns" placeholder="the ISP's; empty = none (set DNS upstreams)"></label>
+      </div>
+      <div class="form" id="pppoefields">
+        <label>User name<input data-path="wan.pppoe.username" placeholder="empty = no authentication" autocomplete="off"></label>
+        <label>Password<input data-path="wan.pppoe.password" data-secret type="password" placeholder="empty = keep the stored one" autocomplete="new-password"></label>
+        <label>Service name (empty = any)<input data-path="wan.pppoe.service"></label>
+        <label>Access concentrator (empty = first to answer)<input data-path="wan.pppoe.ac_name"></label>
+        <label>MTU (1500: RFC 4638, if the ISP and modem carry it; else 1492)<input data-path="wan.pppoe.mtu" data-opt type="number" min="1280" max="1500" placeholder="1492"></label>
+        <label>LCP echo interval, s (0 = off)<input data-path="wan.pppoe.lcp_echo_interval" data-opt type="number" min="0" max="3600" placeholder="10"></label>
+        <label>LCP echo failures before reconnecting<input data-path="wan.pppoe.lcp_echo_failure" data-opt type="number" min="1" max="100" placeholder="5"></label>
+      </div>
+      <p class="hint">A change restarts the WAN (DHCP client, PPPoE session or static address). The PPPoE password is never shown.</p>
+    </form>
+  </section>
+
+  <!-- ================= LAN ================= -->
+  <section class="page" data-page="lan" data-title="LAN & DHCP" hidden>
+    <h2>LAN &amp; DHCP</h2>
+    <p class="lead">The local network, its DHCP server and fixed addresses.</p>
+    <form class="card cfg" autocomplete="off"><h3>Network</h3>
+      <div class="form">
+        <label>Router address / prefix<input data-net="ipv4" data-path="network.lan.ipv4" placeholder="192.168.1.1/24"></label>
+        <label>Local domain (also for networks without their own)<input data-path="dns.domain" placeholder="home.arpa"></label>
+        <label class="check"><input data-net="ipv6" data-path="network.lan.ipv6" data-default="true" type="checkbox">IPv6 on this network (while IPv6 is on under System)</label>
+      </div>
+      <p class="hint">Changing the router address boots as a trial: open the page at the new address and confirm, or the router goes back.</p>
+    </form>
+    <form class="card cfg" autocomplete="off"><h3>DHCP server</h3>
+      <div class="form">
+        <label>Pool, first address (empty = automatic, .100–.199)<input id="rlo" data-x data-net="dhcp.range" data-path="network.lan.dhcp.range" placeholder="automatic"></label>
+        <label>Pool, last address<input id="rhi" data-x data-net="dhcp.range" data-path="network.lan.dhcp.range" placeholder="automatic"></label>
+        <label>Lease time, hours<input id="lease" data-x data-net="dhcp.lease_secs" data-path="network.lan.dhcp.lease_secs" type="number" min="0.02" step="any"></label>
+      </div>
+    </form>
+    <form class="card cfg" autocomplete="off" id="reservations"><h3>Reservations</h3>
+      <p class="hint">Always the same address for a device. Add one from <a href="#/clients">Clients</a>, or by hand.</p>
+      <div class="tw"><table id="statics"></table></div>
+      <div class="row"><button type="button" id="addstatic" class="plain">Add reservation</button></div>
+    </form>
+  </section>
+
+  <!-- ================= DNS ================= -->
+  <section class="page" data-page="dns" data-title="DNS" hidden>
+    <h2>DNS</h2>
+    <p class="lead">The router forwards LAN queries to the WAN's DNS servers, or to servers of your own (over TLS if you like), and answers local names itself.</p>
+    <div class="grid">
+      <div class="card"><h3>Status</h3><table class="kv" id="dnsst"></table></div>
+      <form class="card cfg" autocomplete="off"><h3>Forwarder</h3>
+        <label>Cache entries<input data-path="dns.cache_entries" type="number" min="16" max="65536"></label>
+        <label class="check"><input data-path="dns.rebind_protection" type="checkbox">Rebind protection (drop answers pointing into private ranges)</label>
+        <label class="check"><input data-path="dns.prefetch" data-default="true" type="checkbox">Prefetch (renew popular names shortly before they expire)</label>
+        <label>Serve stale for (s, 0 = off)<input data-path="dns.stale_secs" data-default="86400" type="number" min="0" max="604800"></label>
+      </form>
+      <form class="card cfg" autocomplete="off"><h3>Upstream servers</h3>
+        <label>Servers (comma-separated; empty = the WAN's)<input id="dnsups" data-x data-path="dns.upstreams" placeholder="1.1.1.1#cloudflare-dns.com, 1.0.0.1#cloudflare-dns.com"></label>
+        <p class="hint"><i>address</i>, <i>address:port</i>, and for TLS <i>address#name</i>: the name the server's certificate must carry. Cloudflare: <code>1.1.1.1#cloudflare-dns.com</code>, Quad9: <code>9.9.9.9#dns.quad9.net</code>, Google: <code>8.8.8.8#dns.google</code>.</p>
+        <label class="check"><input data-path="dns.tls" type="checkbox">DNS over TLS, strict (port 853; certificates checked against Mozilla's roots; never plain DNS, so a failing server means failing lookups)</label>
+        <label>Extra trust anchors (PEM, for a private server; usually empty)<textarea id="dnsca" data-x data-path="dns.tls_ca" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+      </form>
+    </div>
+    <form class="card cfg" autocomplete="off" id="blockcard"><h3>Blocked names</h3>
+      <p class="hint">Blocked names (ads, trackers, malware) get <code>0.0.0.0</code> / <code>::</code> or "no such name", so they fail at once. A name blocks its subdomains too (a hosts-file line only the name itself). The router's own lookups are never blocked.</p>
+      <table class="kv" id="blockst"></table>
+      <h4>Lists</h4>
+      <div class="tw"><table id="blocklists"></table></div>
+      <div class="row"><button type="button" id="addblocklist" class="plain">Add list</button>
+        <button type="button" id="blockupdate" class="plain">Update lists now</button>
+        <span class="hint">HTTPS URLs of hosts files, plain domain lists or adblock lists, e.g. <code>https://big.oisd.nl/</code>; no network checked = every network and the WireGuard peers. Until a list has loaded its names resolve; a failed refresh keeps the last entries.</span></div>
+      <div class="grid">
+        <label>Always block (one name per line)<textarea id="blockdeny" data-x data-path="dns.block.deny" rows="4" spellcheck="false" placeholder="ads.example.com"></textarea></label>
+        <label>Never block (one name per line; beats every list)<textarea id="blockallow" data-x data-path="dns.block.allow" rows="4" spellcheck="false" placeholder="shop.example.com"></textarea></label>
+      </div>
+      <div class="grid">
+        <label>Answer to a blocked name<select id="blockreply" data-x data-path="dns.block.reply">
+          <option value="null">0.0.0.0 / :: (fails fast)</option>
+          <option value="nxdomain">"No such name"</option></select></label>
+        <label>Fetch the lists again every (hours, 1–168)<input id="blockrefresh" data-x data-path="dns.block.refresh_hours" type="number" min="1" max="168" placeholder="24"></label>
+      </div>
+      <h4>Test a name</h4>
+      <div class="row"><input id="blockname" placeholder="e.g. ads.example.com" spellcheck="false" autocapitalize="off" style="max-width:18em">
+        <select id="blocknet"></select>
+        <button type="button" id="blocktest" class="plain">Test</button>
+        <span class="hint">against what the router has loaded (saved settings)</span></div>
+      <p class="hint" id="blockmsg"></p>
+    </form>
+    <form class="card cfg" autocomplete="off" id="dnshostform"><h3>Local names</h3>
+      <label>Which networks resolve which local names<select data-path="dns.views" data-default="all">
+        <option value="all">All: every network resolves every local name</option>
+        <option value="firewall">By the firewall: a network resolves only the names of devices its zone can reach</option></select></label>
+      <p class="hint">Local names are DHCP host names, reservations and the names below. <b>By the firewall</b>: a network sees the names of its own zone, of the zones it may open connections to, and of devices an accept rule lets it reach; other names answer "no such name", forward and reverse. Guests then cannot list your devices.</p>
+      <div class="tw"><table id="dnshosts"></table></div>
+      <div class="row"><button type="button" id="adddnshost" class="plain">Add name</button>
+        <span class="hint">A name without a dot is in the local domain (<i>nas</i> = nas.<span id="dnsdom">lan</span>); a longer one in the local domain it ends in. Any other name (<i>files.example.com</i>) overrides the public name for the networks checked; the others get the public answer. Check networks to give one name another address per network; none checked = as chosen above.</span></div>
+      <div id="dnshostwarn"></div>
+    </form>
+  </section>
+
+  <!-- ================= Firewall ================= -->
+  <section class="page" data-page="firewall" data-title="Firewall" hidden>
+    <h2>Firewall</h2>
+    <p class="lead">Stateful: replies to tracked connections always pass; new connections follow the policy below.</p>
+    <div class="card"><h3>Zones in effect</h3>
+      <div class="tw"><table id="zmatrix"></table></div>
+      <p class="hint">Rows: where a new connection starts; columns: where it goes. Networks of one zone always reach each other. New TCP connections must start with a SYN; protocols other than TCP, UDP and ICMP are dropped for new flows. The WAN zone is fixed: nothing new comes in from the internet except through port forwards (below).</p>
+    </div>
+    <form class="card cfg" autocomplete="off" id="zonesform"><h3>Zones</h3>
+      <div class="tw"><table id="zones"></table></div>
+      <div class="row"><button type="button" id="addzone" class="plain">Add zone</button>
+        <span class="hint">Built in: <b>wan</b>, and <b>lan</b> (everything to the router, forwards to the WAN) until you define a zone named lan.</span></div>
+      <p class="hint">"To the router: drop" refuses everything from that zone except the services ticked (DHCP is needed for clients to get an address). Changes apply to new connections at once.</p>
+    </form>
+    <form class="card cfg" autocomplete="off" id="rulesform"><h3>Rules</h3>
+      <div class="tw"><table id="rules"></table></div>
+      <div class="row"><button type="button" id="addrule" class="plain">Add rule</button>
+        <span class="hint">Checked from the top for each new connection (and for traffic to the router); the first match decides, otherwise the zones do. Applied at once, to new connections.</span></div>
+      <p class="hint">"To" <b>router</b> means traffic for the router itself (its web interface, DNS, …); <b>any</b> matches forwarded traffic and the router. Replies to the router's own requests (DHCP, DNS upstream, time) always pass. <b>drop</b> is silent; <b>reject</b> answers (TCP reset, else ICMP port unreachable), so clients fail at once. A changed rule also ends tracked connections it now refuses. Rules to the router boot as a trial.</p>
+    </form>
+    <form class="card cfg" autocomplete="off" id="fwdsform"><h3>Port forwards</h3>
+      <div class="tw"><table id="fwds"></table></div>
+      <div class="row"><button type="button" id="addfwd" class="plain">Add port forward</button>
+        <span class="hint">New connections to the router's WAN address on these ports go to a device inside; no extra rule needed. Applied at once.</span></div>
+      <p class="hint">Target: <code>address</code> (same ports) or <code>address:port</code> (a range maps onto port, port+1, …). <b>Hairpin</b>: devices inside reach it through the WAN address too. Ports 60000–65535 are the router's own.</p>
+    </form>
+    <form class="card cfg" autocomplete="off" id="redirsform"><h3>Redirects</h3>
+      <div class="tw"><table id="redirs"></table></div>
+      <datalist id="redirto"><option value="router">the router's own time server (NTP, UDP 123)</option></datalist>
+      <div class="row"><button type="button" id="addredir" class="plain">Add redirect</button>
+        <span class="hint">New connections from the networks of a zone to these ports of an outside server (or of the router, for ports it does not serve) go to a device inside instead, for devices with hard-coded servers (NTP, DNS). They still think they talk to the server they chose. No extra rule needed. Applied at once.</span></div>
+      <p class="hint">The target's own connections, and connections addressed to it or to other devices inside, are left alone. Clients on the target's network reach it through the router's address there. To: <code>router</code> for NTP (UDP 123) or DNS (port 53, UDP and TCP: <code>tcp+udp</code>): the router's own time or DNS server answers, as the server asked (NTP needs "Serve NTP" under System; DNS-over-TLS on port 853 and DNS over HTTPS cannot be redirected); or a device, <code>address</code> (same ports) or <code>address:port</code>. <code>router</code> covers IPv4 and IPv6; a device target is IPv4 only: a dual-stack device can reach the server over IPv6 instead (a reject rule for that port with destination <code>::/0</code>, IPv6 only, closes that path).</p>
+    </form>
+    <form class="card cfg" autocomplete="off" id="mdnsform"><h3>mDNS across networks</h3>
+      <div class="tw"><table id="mdns"></table></div>
+      <div class="row"><button type="button" id="addmdns" class="plain">Add mDNS rule</button>
+        <span class="hint">Makes services on one network (printers, AirPlay, Chromecast, …) discoverable on others: their questions go to the "from" network, the answers come back, with only the listed service types. Applied at once.</span></div>
+      <div id="mdnswarn"></div>
+      <p class="hint">A network takes part only through a rule here, and its zone must accept everything or allow <b>mdns</b> (Zones above). Finding a device is not reaching it: clients still need the zones or a rule to open connections to it.</p>
+      <div class="tw"><table id="mdnsstats"></table></div>
+    </form>
+    <form class="card cfg" autocomplete="off" id="mdnsproxyform"><h3>Browse over DNS</h3>
+      <div class="tw"><table id="mdnsproxy"></table></div>
+      <div class="row"><button type="button" id="addmdnsproxy" class="plain">Add browse rule</button>
+        <span class="hint">Makes services on one network browsable through the router's DNS, for clients that never see that network's mDNS: WireGuard's peers, or networks you would rather keep quiet. The router listens on the "from" network and answers DNS-SD questions in the domain (<i>_ipp._tcp.iot.home.arpa</i>) with what the devices say there; Macs, iPhones and iPads find the domain by themselves. Applied at once.</span></div>
+      <div id="mdnsproxywarn"></div>
+      <p class="hint">Domain empty = the "from" network's. It must be a local domain (or under one) and hold one network's services; host names from DHCP in it keep working. Answers last 10 seconds, so a device that goes away disappears soon. As above, finding a device is not reaching it.</p>
+      <div class="tw"><table id="mdnsproxystats"></table></div>
+    </form>
+    <form class="card cfg" autocomplete="off"><h3>Connection timeouts</h3>
+      <div class="form">
+        <label>TCP SYN sent, s<input data-path="firewall.timeouts.tcp_syn_sent" data-opt type="number" min="5" max="604800" placeholder="240"></label>
+        <label>TCP SYN received, s<input data-path="firewall.timeouts.tcp_syn_recv" data-opt type="number" min="5" max="604800" placeholder="240"></label>
+        <label>TCP established, s<input data-path="firewall.timeouts.tcp_established" data-opt type="number" min="5" max="604800" placeholder="7440"></label>
+        <label>TCP FIN wait (half-closed), s<input data-path="firewall.timeouts.tcp_fin_wait" data-opt type="number" min="5" max="604800" placeholder="240"></label>
+        <label>TCP time wait (both FINs), s<input data-path="firewall.timeouts.tcp_time_wait" data-opt type="number" min="5" max="604800" placeholder="240"></label>
+        <label>TCP close (after a RST), s<input data-path="firewall.timeouts.tcp_close" data-opt type="number" min="5" max="604800" placeholder="240"></label>
+        <label>UDP, no reply yet, s<input data-path="firewall.timeouts.udp" data-opt type="number" min="5" max="604800" placeholder="120"></label>
+        <label>UDP stream (replied), s<input data-path="firewall.timeouts.udp_stream" data-opt type="number" min="5" max="604800" placeholder="300"></label>
+        <label>UDP to ports below 1024, no reply, s<input data-path="firewall.timeouts.udp_well_known" data-opt type="number" min="5" max="604800" placeholder="30"></label>
+        <label>UDP to ports below 1024, replied, s<input data-path="firewall.timeouts.udp_well_known_stream" data-opt type="number" min="5" max="604800" placeholder="180"></label>
+        <label>ICMP echo, s<input data-path="firewall.timeouts.icmp" data-opt type="number" min="5" max="604800" placeholder="60"></label>
+      </div>
+      <p class="hint">How long a tracked connection may stay idle, in seconds (5 s to 7 days); empty = the default shown, the minimum the NAT RFCs ask for (RFC 5382 TCP, RFC 4787 UDP, RFC 5508 ICMP). Shorter values free the table sooner but cut idle connections: SSH or database sessions that send a keepalive only every 2 h need TCP established above 7200. Applied at once, to each connection with its next packet.</p>
+    </form>
+    <div class="card"><h3>Dropped packets by reason</h3><div class="tw"><table id="drops"></table></div>
+      <p class="hint">Counted since boot by the forwarding plane (packets the router forwards, not its own).</p>
+      <p class="hint" id="fragst"></p></div>
+  </section>
+
+  <!-- ================= WireGuard ================= -->
+  <section class="page" data-page="wireguard" data-title="WireGuard" hidden>
+    <h2>WireGuard</h2>
+    <p class="lead">A VPN into your networks: phones and laptops reach home (and the internet through it) from anywhere, encrypted.</p>
+    <div class="grid">
+      <div class="card"><h3>Status</h3><table class="kv" id="wgst"></table></div>
+      <form class="card cfg" autocomplete="off" id="wgform"><h3>Server</h3>
+        <label class="check"><input id="wgon" data-x data-path="wireguard" type="checkbox">WireGuard on</label>
+        <div id="wgfields">
+          <label>UDP port on the WAN<input id="wgport" data-x data-path="wireguard.listen_port" type="number" min="1" max="59999" placeholder="51820"></label>
+          <label>Router address / prefix in the tunnel<input id="wgaddr" data-x data-path="wireguard.address" placeholder="10.99.0.1/24"></label>
+          <label>IPv6 address / prefix in the tunnel (optional)<input id="wgaddr6" data-x data-path="wireguard.address6" placeholder="fd00:99::1/64"></label>
+          <label>Zone of the peers<select id="wgzone" data-x data-path="wireguard.zone"></select></label>
+          <label>MTU (empty = 1420)<input id="wgmtu" data-x data-path="wireguard.mtu" type="number" min="1280" max="1440"></label>
+          <label class="check"><input id="wgnewkey" data-x type="checkbox">New router key at the next save (every peer then needs a new config)</label>
+          <p class="hint">The router makes its key when the section is first saved; it never leaves the router. Peers in zone <b>lan</b> are treated like devices at home; a zone of their own limits them (Firewall page). A peer may have a zone of its own (Peers: Firewall zone).</p>
+        </div>
+      </form>
+    </div>
+    <form class="card cfg" autocomplete="off" id="wgpeerform"><h3>Peers</h3>
+      <div id="wgpeers"></div>
+      <div class="row"><button type="button" id="addwgpeer" class="plain">Add peer…</button>
+        <span class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel; a subnet there (e.g. the office's 192.168.2.0/24) is routed to the peer without NAT (site-to-site), and the peer's own zone (Firewall zone) limits what it reaches. Endpoint: only for the router to start the session, an address or a host name with its port (office.example.net:51820, looked up again when it changes). Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</span></div>
+    </form>
+  </section>
+
+  <!-- ================= Shaping ================= -->
+  <section class="page" data-page="shaping" data-title="Traffic shaping" hidden>
+    <h2>Traffic shaping</h2>
+    <p class="lead">Set the rates a little below the line's real speed, so the queue builds in the router (where CAKE keeps latency low) instead of in the modem.</p>
+    <form class="card cfg" autocomplete="off"><h3>Rates</h3>
+      <div class="form">
+        <label>Upload, kbit/s (empty = unshaped)<input data-path="shaping.up_kbit" data-opt type="number" min="64"></label>
+        <label>Download, kbit/s (empty = unshaped)<input data-path="shaping.down_kbit" data-opt type="number" min="64"></label>
+        <label>Overhead per packet, bytes<input data-path="shaping.overhead" type="number" min="0" max="256"></label>
+      </div>
+      <p class="hint">The WAN's VLAN tag (+4 B) and PPPoE header (+8 B) are added to the overhead automatically.</p>
+    </form>
+    <form class="card cfg" autocomplete="off"><h3>Queue</h3>
+      <div class="form">
+        <label>Queue discipline<select data-path="shaping.qdisc"><option value="cake">CAKE</option><option value="fq_codel">FQ-CoDel</option><option value="codel">CoDel (one queue)</option></select></label>
+        <label>Fairness<select data-path="shaping.isolation"><option value="triple-isolate" title="per host, then per flow">triple-isolate (host, then flow)</option><option value="dual-srchost">dual-srchost</option><option value="dual-dsthost">dual-dsthost</option><option value="flows">flows only</option></select></label>
+        <label>Queue limit, ms at the shaped rate (empty = 100, 0 = fixed 384 packets)<input data-path="shaping.queue_ms" data-opt type="number" min="0" max="1000" placeholder="100"></label>
+        <div style="grid-column:1 / -1; display:flex; flex-wrap:wrap; column-gap:24px">
+          <label class="check"><input data-path="shaping.ecn_up" type="checkbox">ECN marking on upload</label>
+          <label class="check"><input data-path="shaping.ecn_down" type="checkbox">ECN marking on download</label>
+          <label class="check"><input data-path="shaping.ack_filter" type="checkbox">ACK filter on upload (drops TCP ACKs a newer one makes redundant; for asymmetric lines)</label>
+        </div>
+      </div>
+      <p class="hint">Another queue discipline, fairness or ECN setting rebuilds the queue (packets in it are dropped once). NIC interrupt moderation and ports pinned to MACs: under <a href="#/interfaces">Interfaces</a>.</p>
+    </form>
+    <div class="card"><h3>Queues now</h3><div class="tw"><table id="qdiscs2"></table></div></div>
+  </section>
+
+  <!-- ================= System ================= -->
+  <section class="page" data-page="system" data-title="System" hidden>
+    <h2>System</h2>
+    <div class="grid">
+      <div class="card"><h3>Router</h3><table class="kv" id="sys"></table></div>
+      <div>
+        <form class="card cfg" autocomplete="off"><h3>Time</h3>
+          <label>NTP servers (comma-separated; empty = off)<input id="ntp" data-x data-path="time.ntp_servers" placeholder="pool.ntp.org"></label>
+          <label class="check"><input data-path="time.serve" data-default="true" type="checkbox"><span>Serve NTP to the networks (UDP 123 where the zone allows <code>ntp</code>, once synced; DHCP option 42)</span></label>
+        </form>
+        <form class="card cfg" autocomplete="off"><h3>Management</h3>
+          <label class="check"><input data-path="mgmt.on_wan" type="checkbox">Also on the WAN (development only)</label>
+          <p class="hint">Boots as a trial: confirm afterwards, or the router reverts.</p>
+          <label>New password (user admin; 8–128 characters)<input id="newpass" data-x data-path="mgmt.password" type="password" autocomplete="new-password" placeholder="unchanged"></label>
+          <label>Repeat it<input id="newpass2" data-x type="password" autocomplete="new-password" placeholder="unchanged"></label>
+          <p class="hint" id="passhint">Stored as a salted PBKDF2 hash, never shown. Saving it ends every login session, this one too.</p>
+        </form>
+      </div>
+    </div>
+    <div class="card" id="diskcard" hidden><h3>Disk health</h3>
+      <table class="kv" id="disks"></table>
+      <div class="row"><button id="selftest" class="plain" title="Short self-test in the background (SATA SMART or NVMe device self-test, about 2 minutes); the disk keeps working">Start a short self-test</button></div>
+      <div id="diskmsg" class="msg"></div>
+      <details id="diskattrs"><summary>SMART attributes</summary><table id="dattrs"></table></details>
+      <p class="hint">Read at boot and every 30 minutes. Only SATA and NVMe disks report health; a virtual disk's values are its hypervisor's.</p>
+    </div>
+    <div class="card" id="datacard" hidden><h3>Disk usage</h3>
+      <table class="kv" id="datast"></table>
+      <div class="row"><button id="datacreate" class="plain" hidden>Create the data partition…</button><button id="dataformat" class="plain" hidden>Format the data partition…</button></div>
+      <div id="dataplan" hidden>
+        <pre id="dataplantext" class="msg"></pre>
+        <div class="row"><button id="dataconfirm" class="danger"></button><button id="datacancel" class="plain">Cancel</button></div>
+      </div>
+      <div id="datamsg" class="msg"></div>
+      <p class="hint">The data partition is the rest of the store's disk: it keeps the blocklist set across reboots, later the log (docs/data-partition.md). Creating it adds one entry to the disk's partition table; the boot and store partitions stay as they are. Each step shows what it writes first.</p>
+    </div>
+    <div class="card"><h3>Backup and restore</h3>
+      <div class="row"><a id="export" href="/api/config" download="config.toml">Export config.toml</a>
+        <label class="check" style="margin:0">Import:<input id="import" type="file" accept=".toml,text/plain"></label>
+        <button id="effective" class="plain" hidden title="Fill the forms with the values the router runs with, boot arguments included; then save, and remove those boot arguments">Use values in effect</button></div>
+      <p class="hint">The export leaves out secrets (the PPPoE password); an import without them keeps the stored ones.</p>
+      <div id="bkmsg" class="msg"></div>
+    </div>
+    <div class="card"><h3>Firmware</h3>
+      <div class="row"><input id="file" type="file"></div>
+      <label class="check"><input id="persist" type="checkbox">Store on the boot disk as a trial (otherwise in RAM only: a power cycle boots the stored kernel again)</label>
+      <div class="row"><input id="cmd" placeholder="kernel command line for an in-RAM upgrade (empty = keep current)" style="flex:1; min-width:200px"></div>
+      <div class="row"><button id="go">Upload and start</button><button id="reboot" class="danger">Reboot</button></div>
+      <div id="msg" class="msg"></div>
+    </div>
+  </section>
+
+  <!-- ================= Logs ================= -->
+  <section class="page" data-page="logs" data-title="Logs" hidden>
+    <h2>Logs</h2>
+    <div class="card">
+      <div class="row"><select id="logwhich" style="width:auto"><option value="run">After boot</option><option value="boot">Boot</option><option value="prev">Previous boot</option><option value="disk">Saved on disk (all boots)</option></select>
+        <input id="logq" placeholder="Filter" style="flex:1; min-width:160px">
+        <label class="check" style="margin:0"><input id="logfollow" type="checkbox" checked>Follow</label>
+        <button id="logload" class="plain">Refresh</button><button id="logolder" class="plain" hidden>Older</button></div>
+      <div id="loginfo" class="hint"></div>
+      <pre class="log" id="logtext"></pre>
+    </div>
+  </section>
+</main>
+</div>
+
+<div class="pending" id="pending" hidden>
+  <div class="what"><b id="pcount"></b> <span id="pmsg" class="msg"></span></div>
+  <button id="review" class="plain">Review</button>
+  <button id="discard" class="plain">Discard</button>
+  <button id="save">Save</button>
+</div>
+
+<dialog id="reviewdlg">
+  <h3>Unsaved changes</h3>
+  <div id="issues" class="msg err"></div>
+  <div class="tw"><table class="diff" id="difftab"></table></div>
+  <div class="row"><button id="rsave">Save</button><button type="button" class="plain" id="rclose">Close</button></div>
+</dialog>
+<dialog id="wgdlg">
+  <h3>New WireGuard peer</h3>
+  <form id="wgnew" autocomplete="off">
+    <label>Name<input id="wgnname" required pattern="[a-z][a-z0-9\-]{0,31}" placeholder="phone"></label>
+    <label>Address in the tunnel<input id="wgnaddr" placeholder="10.99.0.2"></label>
+    <label id="wgnaddr6l">IPv6 address in the tunnel (empty = none)<input id="wgnaddr6" placeholder="fd00:99::2"></label>
+    <label>Router as seen from outside (address or name, for the config)<input id="wgnhost" placeholder="vpn.example.com"></label>
+    <label>Through the tunnel<select id="wgnroute"><option value="all">All traffic (the internet too)</option><option value="home">Home networks only</option></select></label>
+    <label class="check"><input id="wgnka" type="checkbox" checked>Keepalive every 25 s (behind a NAT, mobile data)</label>
+    <div id="wgnmsg" class="msg err"></div>
+    <div class="row"><button id="wgnok">Create</button><button type="button" class="plain" id="wgncancel">Cancel</button></div>
+  </form>
+  <div id="wgout" hidden>
+    <p class="msg"><b>Save this config now</b>: its private key is shown only here. Then save the router's configuration to let the peer in.</p>
+    <div id="wgqr"></div>
+    <pre id="wgconf"></pre>
+    <div class="row"><button type="button" id="wgdl" class="plain">Download .conf</button><button type="button" id="wgdone">Done</button></div>
+  </div>
+</dialog>
+<dialog id="askdlg">
+  <h3 id="asktitle"></h3>
+  <p id="asktext" class="msg"></p>
+  <div class="row"><button id="askok"></button><button type="button" class="plain" id="askcancel">Cancel</button></div>
+</dialog>
+
+<script src="main.js"></script>
+</body>
+</html>
