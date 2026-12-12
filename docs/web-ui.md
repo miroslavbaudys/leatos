@@ -51,7 +51,7 @@ web/
   src/index.html                    the shell: header, nav, the pages' markup
   src/style.css
   src/main.ts                       boot: login, status polling, routing
-  src/api.ts                        fetch with the session, /api/status types
+  src/api.ts                        fetch with the session, subscribe(), /api/status types
   src/config.ts                     config.toml types, read / flatten / diff (pending changes)
   src/components/                   multiselect, editable table, status line, dialogs
   src/pages/                        one module per page: overview, wan, networks, …, wireguard
@@ -77,7 +77,37 @@ Chosen: modules first (steps 1–3), then **Preact** for new and rewritten cards
 smallest change to the build (esbuild compiles JSX itself), it can take over one card at a
 time while the rest stays as it is, and it is widely known. Revisit before step 4.
 
-## 5. Steps
+## 5. Live data
+
+Today (measured 2026-12-12): every open tab fetches `/api/status` every 2 s, 42 KB of JSON
+(10 KB gzipped), one TCP connection per request (`Connection: close`, one of the 8 web slots
+per network). Most of it is the same every time: `cpu` 15.6 KB (the 5-minute load history, sent
+whole), `dhcp_leases` 8.3 KB, `interfaces` 6.4 KB (the 5-minute rate history, sent whole). About
+21 KB/s per tab, and the services core builds 42 KB of JSON every 2 s even when nothing changed.
+
+| | A. Smaller polls | B. Streamed HTTP | C. WebSocket |
+|---|---|---|---|
+| Kernel | `/api/status` split into fast counters and slow parts; histories from a point on (`?since=`); gzip optional | one long-lived `GET /api/events`, chunked: a JSON line with what changed each second, and events | upgrade handshake (SHA-1), frames with masking, control frames, close |
+| Direction | browser asks | router → browser | both |
+| Login | `Authorization` as now | as now: `fetch` sends the header | not on a WebSocket: the token in the first message |
+| Origin | as now | as `/api/status` | the upgrade is a GET, which the Origin check (non-GET only) passes: it needs its own check, or another site's page could open a socket to the router |
+| Connections | one per poll | one per tab, open | one per tab, open |
+| New to test and fuzz | little | chunked responses; a slow browser must not grow memory (bounded, newest wins) | B's, plus frames and SHA-1; a fuzz target |
+| Per tab | 42 → ~3–5 KB / 2 s | ~1 KB/s, nothing when idle | as B |
+| Updates | every 2 s | at once: link up/down, handshakes, log lines | at once |
+
+Chosen: **A, then B.** The page only needs data from the router: every change already goes
+through a `POST` (save, confirm, upgrade) and stays one. B gives the same live updates as C
+with the existing login and Origin checks and far less new code in the router's own TCP
+stack. C is worth it only for traffic both ways: the router's CLI in a browser terminal, or a
+packet capture started and stopped from the page; it would be a milestone of its own and could
+share B's connection handling.
+
+In `web/`, the pages never fetch status themselves: `api.ts` offers `subscribe("status", …)`,
+`subscribe("log", …)`, and the transport behind it (polling, A, B) changes without touching
+them.
+
+## 6. Steps
 
 | Step | What | Done when |
 |---|---|---|
@@ -86,8 +116,10 @@ time while the rest stays as it is, and it is widely known. Revisit before step 
 | 3 | TypeScript (`tsc --noEmit` in `npm run check`): `/api/status` and config types; unit tests (`node --test`) for `multiSelect`, the pending-changes diff, the peer cards | a renamed status field fails the build (control); tests run in `web-check.sh` |
 | 4 | Preact: shared components (multi-select, editable table, status line), then the WireGuard, firewall and DNS cards | each card: lab + browser; page size measured each step |
 | 5 | Optional: the page served gzipped (`Accept-Encoding`), built and compressed at build time | lab page check on the decompressed page; size 221 → ~65 KB |
+| 6 | Live data A (§5): `/api/status` split, histories with `?since=`; `api.ts` `subscribe` | bytes per poll measured before / after; lab status checks unchanged |
+| 7 | Live data B (§5): `GET /api/events`, NDJSON over chunked; bounded per connection, newest wins; the page falls back to polling | lab: an event arrives within 1 s of a link change; a stalled reader does not grow the heap (control: a client that never reads) |
 
-## 6. Open questions
+## 7. Open questions
 
 - Minify or not: minified output is smaller (likely 221 → ~130 KB before gzip) but makes a
   served page harder to read in a browser; a source map is not served (CSP, size).
