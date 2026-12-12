@@ -65,6 +65,7 @@ Keep them current when you change what they describe; keep this file to the map 
   uefi-and-pie (plan: position-independent kernel, own UEFI stub, groundwork for aarch64 boards),
   disk-health (plan: SMART for ATA, NVMe health and NVMe storage), redirect-improvement
   (plan: iptables-style redirects to the router, IPv6 redirects),
+  web-ui (plan: the web interface from sources in `web/`, built into `mgmt.html`),
   …
 
 ## Rules
