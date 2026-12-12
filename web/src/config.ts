@@ -1,9 +1,10 @@
 // The config working copy: forms ↔ /api/config.json, pending changes and their
+// diff, review, save, export / import.
 import type { Status } from "./types/status";
 import type { Config } from "./types/config";
-// diff, review, save, export / import.
 import { api, authAvailable, ensureLogin, lock, setToken } from "./api";
 import { ask } from "./components/dialogs";
+import { setEdited } from "./components/edittable";
 import { $, esc } from "./lib/util";
 import { pageOf } from "./nav";
 import { readBlock, readHosts, renderBlock, renderHostWarn, renderHosts } from "./pages/dns";
@@ -208,6 +209,7 @@ export const pSay = (t, err?) => { $("pmsg").textContent = t; $("pmsg").classNam
 document.addEventListener("input", (ev) => { if ((ev.target as Element).closest("form.cfg")) { if ($("pmsg").className.includes("err")) pSay(""); updatePending(); } });
 document.addEventListener("change", (ev) => { if ((ev.target as Element).closest("form.cfg")) updatePending(); });
 for (const f of document.querySelectorAll<HTMLFormElement>("form.cfg")) f.onsubmit = (ev) => ev.preventDefault();
+setEdited(updatePending);
 
 function markIssues(issues) {
   document.querySelectorAll("form.cfg .bad").forEach((e) => e.classList.remove("bad"));

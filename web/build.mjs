@@ -34,6 +34,11 @@ async function bundle(entry) {
     // Keep "→", "–", … as they are (the default escapes them).
     charset: "utf8",
     legalComments: "none",
+    // JSX: Preact's automatic runtime (docs/web-ui.md §4).
+    jsx: "automatic",
+    jsxImportSource: "preact",
+    // The MIT notices of what the bundle includes (their files carry none).
+    banner: { js: "/* Preact © 2015-present Jason Miller; @preact/signals © 2022-present Preact Team; MIT License */" },
     logLevel: "warning",
   });
   return r.outputFiles[0].text;

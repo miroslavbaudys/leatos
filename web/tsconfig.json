@@ -9,9 +9,14 @@
     "noEmit": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
+    // Only syntax esbuild strips: no enum, namespace or parameter properties (docs/web-ui.md §3).
+    "erasableSyntaxOnly": true,
     "strict": false,
     "noUnusedLocals": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    // JSX for Preact (docs/web-ui.md §4), compiled by esbuild with the same settings.
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact"
   },
   "include": ["src"]
 }

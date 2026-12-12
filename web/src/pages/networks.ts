@@ -1,12 +1,13 @@
 // Interfaces (NIC settings per port) and Networks (VLANs) pages; the networks
+// as multiSelect items.
+import type { Item } from "../components/multiselect";
 import type { Status } from "../types/status";
 import type { Network } from "../types/config";
-// as multiSelect items.
 import { cfgOrig, getp, updatePending } from "../config";
 import { $, el } from "../lib/util";
 import { showLeases } from "./clients";
 import { readBlocklists, renderBlocklists } from "./dns";
-import { readZones, renderRuleHits } from "./firewall";
+import { readZones } from "./firewall";
 import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy } from "./mdns";
 import { st } from "../status";
 
@@ -122,7 +123,6 @@ export function renderNets(list: Network[]) {
   netOrig = list.slice(1).map((n) => structuredClone(n));
   list.slice(1).forEach((n, i) => netRow(n, i));
   renderNetStatus();
-  renderRuleHits();
 }
 function netRow(n: any = {}, i = netOrig.length) {
   const tr = el("tr", { dataset: { orig: String(i) } });
@@ -247,12 +247,12 @@ $("nets").addEventListener("change", (ev) => {
 
 // The networks as multiSelect items: "iot (VLAN 2)", and with peers the
 // WireGuard peers.
-export function netItems(peers = false) {
+export function netItems(peers = false): Item[] {
   const rest = readNets() ?? (cfgOrig?.network ?? []).slice(1);
   const first = cfgOrig?.network?.[0];
   return [...[{ name: first?.name ?? "lan", vlan: first?.vlan }, ...rest].filter((n) => n.name)
-    .map((n) => [n.name, `${n.name} (${n.vlan ? `VLAN ${n.vlan}` : "untagged"})`, n.name]),
-    ...(peers ? [["wireguard", "WireGuard peers", "WireGuard peers"]] : [])];
+    .map((n): Item => [n.name, `${n.name} (${n.vlan ? `VLAN ${n.vlan}` : "untagged"})`, n.name]),
+    ...(peers ? [["wireguard", "WireGuard peers", "WireGuard peers"] as Item] : [])];
 }
 export function netNames() {
   const rest = readNets() ?? (cfgOrig?.network ?? []).slice(1);

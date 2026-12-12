@@ -55,7 +55,9 @@ Keep them current when you change what they describe; keep this file to the map 
   so the kernel builds without Node. Edit `web/src`, never `mgmt.html`; then `cd web && npm run
   build` and `npm run check` (tsc + `test/`, node --test). A status or config field renamed in
   the router: rename it in `web/src/types`. Modules change each other's variables only through
-  setters; start-up code goes in `main.ts`. Outside the Cargo workspace.
+  setters; start-up code goes in `main.ts`. Cards in Preact + signals (`.tsx`, docs/web-ui.md
+  §3): lists in `components/edittable` (`List`, read back from rows, not the DOM). Outside the
+  Cargo workspace.
 - `tools/leatstore`: host tool for store images: `create`, `format` (random store ID), `show`, `id`,
   `put` (refuses a clear `mgmt.password`), `get`, `corrupt`, `hash <password>`, `wg-key`,
   `install-image <raw> <out>`; data partition: `create --data-mib M`, `data format`, `data show`.

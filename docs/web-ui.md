@@ -1,6 +1,6 @@
 # Web interface from sources: `web/`, built into one page
 
-Status: steps 1–3 done (2026-12-12), roadmap M26. The page: `kernel/src/net/mgmt.html`, served by
+Status: steps 1–4 done (2026-12-12), roadmap M26. The page: `kernel/src/net/mgmt.html`, served by
 `kernel/src/net/mgmt.rs` (`GET /`), built from `web/` since step 1.
 
 The aim: the web interface written as source files (modules, shared components, types, tests)
@@ -43,11 +43,12 @@ logic (dns-views.md step 5 was once checked by hand with Node).
 ## 3. Layout
 
 `web/` is a project of its own outside the Cargo workspace, like `fuzz/` and `efi/`. As built
-(steps 1–3):
+(steps 1–4):
 
 ```
 web/
-  package.json, package-lock.json   esbuild, typescript, linkedom (dev only), pinned exactly
+  package.json, package-lock.json   preact, @preact/signals (in the page); esbuild, typescript,
+                                    linkedom (dev only); all pinned exactly
   tsconfig.json                     type check only (`npm run check`); esbuild builds
   build.mjs                         bundle → ../kernel/src/net/mgmt.html
   src/index.html                    the shell: header, nav, the pages' markup
@@ -60,10 +61,11 @@ web/
                                     (pending changes), review, save, export / import
   src/types/status.ts, config.ts    /api/status and config.toml (schema v2) as types
   src/lib/                          util ($, esc, el, formats), x25519, qr
-  src/components/                   multiselect, dialogs
+  src/components/                   multiselect, edittable (List, EditTable, the fields),
+                                    statusline (Kv, StatusLine), dialogs
   src/pages/                        one module per page: overview, clients, wan, lan,
                                     networks (also Interfaces), routes, dns, firewall, mdns,
-                                    wireguard, disk, system, logs
+                                    wireguard, disk, system, logs (.tsx: in Preact)
   test/                             *.test.ts (node --test), dom.mjs (linkedom + the page's
                                     markup), run.mjs (bundles the tests, runs them)
 ```
@@ -83,7 +85,28 @@ Rules the bundle needs:
   top-level `const` becomes `var` in the bundle: a value another module reads while loading
   could be `undefined` without an error.
 - **Types are type-only:** no `enum`, `namespace` or parameter properties (code TypeScript
-  emits); `verbatimModuleSyntax` keeps type imports as `import type`.
+  emits; `erasableSyntaxOnly` refuses them); `verbatimModuleSyntax` keeps type imports as
+  `import type`.
+
+Preact (step 4): a card in Preact renders into an element of the shell (its `<table>`, a
+`<div>`), the rest of the page stays markup and `el()`. Its rules:
+
+- **Lists hold the working copy.** A `List<T>` keeps a list's rows in a signal: `renderX(list)`
+  sets them, `readX()` reads the config back from them, not from the DOM. Each edit redraws
+  the table at once (`List.draw`, synchronous), so the DOM matches the rows before the
+  document's input / change listener updates the pending changes and marks fields by their
+  `data-path`; Remove and the arrows report through `setEdited`. Fields keep `data-key` (the
+  generic form reader skips them) and `data-path` (the marks, the router's validation
+  messages).
+- **Signals for what other cards show.** A card that reads another list (the rules' zone menus
+  read the zones) or a live counter (`status`, set by each poll: a rule's hits, a peer's
+  handshake, a list's state) redraws by itself. Status cards that show only `/api/status` are
+  drawn by `status.ts` each poll, as before. `@preact/signals` skips a component whose props
+  and signals did not change, so `island()` passes a draw counter to make a draw render.
+- **Values are elements, not HTML.** `Kv` and `StatusLine` take text and JSX; no `innerHTML`
+  in the Preact cards.
+- A multi-select's open / closed state, search and place stay on the DOM: they change on clicks
+  and scrolling and must not reset when its list redraws.
 
 Types: `src/types/status.ts` is written by hand from `kernel/src/net/mgmt.rs` `status_json` (and
 the parts other modules write) and a live answer; `src/types/config.ts` from
@@ -106,7 +129,10 @@ is checked.
 
 Chosen: modules first (steps 1–3), then **Preact** for new and rewritten cards (step 4): the
 smallest change to the build (esbuild compiles JSX itself), it can take over one card at a
-time while the rest stays as it is, and it is widely known. Revisit before step 4.
+time while the rest stays as it is, and it is widely known. Revisited before step 4 with the
+bundle measured (gzipped, not minified: Preact with hooks +6.8 KB, with signals +10.3 KB, Lit
++6.9 KB; none needs `eval`, so the CSP stays): **Preact with signals** (preact 11.3.0,
+@preact/signals 2.12.0), for state other cards and the status poll share.
 
 ## 5. Live data
 
@@ -188,6 +214,28 @@ each use; a config field renamed (`forward_to`) gives 9 errors; breaking `flatte
 reading or the button text fails tests. The bundle differs from step 2's only by `diff` and the
 dead local.
 
+As built, step 4 (2026-12-12): Preact 11.3.0 with @preact/signals 2.12.0 (§4), JSX compiled by
+esbuild; the bundle starts with the libraries' MIT notices. Shared components: `MultiSelect`
+(every multi-pick; `multiSelect()` renders it for the pages still built with `el()`),
+`List` / `EditTable` / the field components (`Text`, `Check`, `Choice`, `Picks`, `Remove`,
+`Move`), `Kv` and `StatusLine`. In Preact: the firewall's zones, rules, port forwards,
+redirects and zone matrix; the DNS page's status card, block lists, block status and test
+result, local names and their warnings; WireGuard's status card and peer cards. Live cells
+(rule, forward and redirect hits, a list's state, a name's hits, a peer's handshake) follow the
+`status` signal instead of being written by each poll; a zone renamed updates the rules',
+redirects' and peers' zone menus at once (a value no longer offered stays, shown as is). The
+other pages are unchanged. Tests (24): the step 3 ones, now acting through DOM events, plus the
+firewall lists (round trip, edits, arrows, Remove, paths, zone menus following a rename, hits
+from the signal) and the DNS lists (round trip, paths by index, a list's state and a name's
+hits from the signal). Controls: a no-op move, unformatted hits, a draw that does not render,
+a changed state text, a menu dropping a value not offered each fail a test; an `enum` fails
+the type check. Checked: `lab-test.sh` (page byte-exact, CSP hash: Preact needs no `eval`); in
+Chrome against a QEMU router: every page, no console errors under the router's CSP; adding,
+renaming, moving and removing rules and zones, a multi-select opening, ticking and closing on an
+outside click, the pending changes, their marks on fields and in the menu, the review dialog;
+DNS names and block lists; WireGuard turned on; the mDNS page's `multiSelect()`. Size: 216.6 →
+259.6 KB, 60.0 → 72.7 KB gzipped (Preact, hooks and signals ~10 KB of that).
+
 ## 7. Open questions
 
 - Minify or not: minified output is smaller (likely 221 → ~130 KB before gzip) but makes a
@@ -195,5 +243,5 @@ dead local.
 - Step 5 needs `Content-Encoding` in `proto_http` and a gzip file compiled in; worth it once
   the page is built anyway.
 - Tests with a DOM: linkedom chosen (step 3; small, no layout); its gaps are filled in
-  `test/dom.mjs`. The tests are bundled but not type-checked (they import `dom.mjs`; types for
-  Node would be one more dependency).
+  `test/dom.mjs`. Preact runs on it unchanged (step 4). The tests are bundled but not type-checked
+  (they import `dom.mjs`; types for Node would be one more dependency).

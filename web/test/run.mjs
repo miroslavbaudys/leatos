@@ -10,10 +10,12 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const web = join(here, "..");
 const out = join(web, ".test-build");
-const tests = readdirSync(here).filter((f) => f.endsWith(".test.ts"));
+const tests = readdirSync(here).filter((f) => /\.test\.tsx?$/.test(f));
 rmSync(out, { recursive: true, force: true });
 await build({
   entryPoints: tests.map((f) => join(here, f)),
+  jsx: "automatic",
+  jsxImportSource: "preact",
   absWorkingDir: web,
   bundle: true,
   platform: "node",
@@ -24,6 +26,6 @@ await build({
   outExtension: { ".js": ".mjs" },
   logLevel: "warning",
 });
-const files = tests.map((f) => join(out, f.replace(/\.ts$/, ".mjs")));
+const files = tests.map((f) => join(out, f.replace(/\.tsx?$/, ".mjs")));
 const r = spawnSync(process.execPath, ["--test", ...files], { stdio: "inherit" });
 process.exit(r.status ?? 1);

@@ -1,12 +1,12 @@
 // /api/status, polled every 2 s (refresh): hands each part to its page.
+import { signal } from "@preact/signals";
 import { api, locked, setAuthAvailable, showLogin } from "./api";
-import { cfgOrig, changes, loadConfig, pSay, showOverrides, updatePending } from "./config";
+import { changes, loadConfig, pSay, showOverrides, updatePending } from "./config";
 import { $, bits, bytes, dur, esc, n, rows } from "./lib/util";
 import { page } from "./nav";
 import { showLeases } from "./pages/clients";
 import { showData, showDisk } from "./pages/disk";
-import { blockStatus, dnsCache, renderHostHits } from "./pages/dns";
-import { renderRuleHits } from "./pages/firewall";
+import { blockStatus, renderDnsStatus } from "./pages/dns";
 import { renderMdnsProxyStats, renderMdnsStats } from "./pages/mdns";
 import { refreshPortMenus, renderNetStatus, renderNicPorts } from "./pages/networks";
 import { drawRate, ifRates, setPrevIfs, showCpu, showMem, showTemp, trackRates } from "./pages/overview";
@@ -37,6 +37,9 @@ const DROP_TEXT = {
 export let savedReboot = false;
 export const setSavedReboot = (v) => { savedReboot = v; };
 export let st: Status = null, lastUptime = null, failures = 0;
+// The same, as a signal: cards drawn by Preact that show live counters (a rule's hits, a peer's
+// handshake) read it and redraw by themselves after each poll.
+export const status = signal<Status>(null);
 // The page this tab runs (`/api/status` `page`, a hash the kernel computes):
 // a different one after an upgrade means this tab's code is stale.
 let pageId = null;
@@ -46,6 +49,7 @@ export async function refresh() {
     const { r, j } = await api("GET", "/api/status");
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     st = j;
+    status.value = j;
   } catch (e) {
     // The router serves few connections at once: one failed poll (e.g.
     // while the page loads) is retried soon; offline after two in a row.
@@ -121,22 +125,8 @@ export async function refresh() {
       ? `prefix ${esc(st.wan_ipv6.prefix ?? "none")} (DHCPv6-PD ${esc(st.wan_ipv6.state)}${st.wan_ipv6.prefix ? `, valid ${st.wan_ipv6.valid} s` : ""})${st.wan_ipv6.addr ? ` · address ${esc(st.wan_ipv6.addr)}` : ""} · router ${esc(st.wan_ipv6.gateway ?? "none")}${st.wan_ipv6.router_from ? ` (${st.wan_ipv6.router_from === "ra" ? "from its RA" : "the PPPoE peer: no RA"})` : ""}${(st.wan_ipv6.dns || []).length ? ` · DNS ${st.wan_ipv6.dns.map(esc).join(", ")}` : ""}`
       : `${esc(st.wan_ipv6.addr ?? "")} · router ${esc(st.wan_ipv6.gateway)} (static)`]] : []),
     ...(p?.ipv6cp_offered ? [["IPv6", `offered by the access concentrator (${n(p.ipv6cp_offered)} IPv6CP request(s)), not used: IPv6 is off`]] : [])]);
-  const d = st.dns;
-  const ups = d ? (d.upstreams.length ? d.upstreams.map(esc).join(", ") + ` <span class=hint>(${esc(d.source)})</span>` : "none" + (d.source === "WAN lease" ? " (no WAN lease)" : ""))
-    : (l?.dns?.length ? l.dns.map(esc).join(", ") : "none (no WAN lease)");
-  const tls = (d?.tls ?? []).map((t) => [`TLS ${esc(t.server)}`, esc(t.state) + (t.tls ? ` · ${esc(t.tls)}` : "")
-    + ` · ${n(t.queries)} queries, ${n(t.answers)} answers, ${n(t.connects)} connects` + (t.failures ? `, ${n(t.failures)} failures` : "")
-    + (t.dropped ? `, ${n(t.dropped)} dropped while failing` : "") + (t.error ? ` · last error: ${esc(t.error)}` : "")]);
-  const views = cfgOrig?.dns?.views === "firewall" ? "by the firewall" : "all networks see all";
-  $("dnsst").innerHTML = rows([["Upstream", ups], ...tls,
-    ["Local names", `DHCP host names, reservations and ${n((cfgOrig?.dns?.host ?? []).length)} record(s), as <i>name</i>.${esc(cfgOrig?.dns?.domain ?? "home.arpa")}; ${views}`],
-    ...(d ? [["Answers", `${n(d.local)} local · ${n(d.hidden ?? 0)} hidden from the asking network · ${n(d.special ?? 0)} special-use names · ${n(d.cached_failures ?? 0)} recent failures answered from the cache · ${n(d.cache_hits)} from the cache · ${n(d.forwarded)} forwarded`],
-      ...(d.cache ? [["Cache", dnsCache(d)]] : []),
-      ["Over TCP", d.tcp ? `${n(d.tcp.queries)} queries · ${n(d.tcp.accepted)} connections (${n(d.tcp.open)} open${d.tcp.evicted ? `, ${n(d.tcp.evicted)} cut to free a slot` : ""})` : "off"],
-      ...(d.upstream_tcp ? [["Truncated upstream answers", `${n(d.upstream_tcp.retries)} asked again over TCP · ${n(d.upstream_tcp.answers)} whole`
-        + (d.upstream_tcp.fallbacks ? ` · ${n(d.upstream_tcp.fallbacks)} given truncated (TCP failed)` : "")]] : [])] : [])]);
-
-  blockStatus(d?.block);
+  renderDnsStatus(st);
+  blockStatus(st.dns?.block);
 
   // Firewall
   const dr = st.drop_reasons ?? {};
@@ -204,10 +194,8 @@ export async function refresh() {
     nets.map((n) => `<tr><td>${esc(n.name)}</td><td>${esc(n.port ?? "lan0")}</td><td>${n.vlan || "untagged"}</td><td>${esc(n.ipv4)}${n.ipv6 ? `<br><span class="muted">${esc(n.ipv6)}${n.ra ? ` · ${n.ra.sent} RAs` : ""}</span>` : ""}</td><td>${esc(n.zone)}</td><td class=num>${n.dhcp ? n.leases : "no DHCP"}</td></tr>`).join("")
     : rows([["Networks", "none"]]);
   renderNetStatus();
-  renderRuleHits();
   renderRouteTable();
   renderWgStatus();
-  renderHostHits();
   renderMdnsStats();
   renderMdnsProxyStats();
 }

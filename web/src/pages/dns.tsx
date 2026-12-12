@@ -1,0 +1,189 @@
+// DNS page: its Status card, blocking (blocklists), local names ([[dns.host]]).
+import { render } from "preact";
+import { api, ensureLogin } from "../api";
+import { EditTable, List, Picks, Remove, Text, island } from "../components/edittable";
+import { Kv, statusLine } from "../components/statusline";
+import { cfgOrig, setp, updatePending } from "../config";
+import { $, bytes, esc, n } from "../lib/util";
+import { netItems, netNames } from "./networks";
+import { status } from "../status";
+import type { Dns, Status } from "../types/status";
+import type { Config, DnsBlocklist, DnsHost } from "../types/config";
+
+// ================= Status =================
+export function renderDnsStatus(st: Status) {
+  render(<DnsStatus st={st} />, $("dnsst"));
+}
+function DnsStatus({ st }: { st: Status }) {
+  const d = st.dns, l = st.wan_lease;
+  const ups = d ? (d.upstreams.length ? <>{d.upstreams.join(", ")} <span class="hint">({d.source})</span></> : "none" + (d.source === "WAN lease" ? " (no WAN lease)" : ""))
+    : (l?.dns?.length ? l.dns.join(", ") : "none (no WAN lease)");
+  const tls = (d?.tls ?? []).map((t): [string, string] => [`TLS ${t.server}`, t.state + (t.tls ? ` · ${t.tls}` : "")
+    + ` · ${n(t.queries)} queries, ${n(t.answers)} answers, ${n(t.connects)} connects` + (t.failures ? `, ${n(t.failures)} failures` : "")
+    + (t.dropped ? `, ${n(t.dropped)} dropped while failing` : "") + (t.error ? ` · last error: ${t.error}` : "")]);
+  const views = cfgOrig?.dns?.views === "firewall" ? "by the firewall" : "all networks see all";
+  return <Kv rows={[["Upstream", ups], ...tls,
+    ["Local names", <>DHCP host names, reservations and {n((cfgOrig?.dns?.host ?? []).length)} record(s), as <i>name</i>.{cfgOrig?.dns?.domain ?? "home.arpa"}; {views}</>],
+    ...(d ? [["Answers", `${n(d.local)} local · ${n(d.hidden ?? 0)} hidden from the asking network · ${n(d.special ?? 0)} special-use names · ${n(d.cached_failures ?? 0)} recent failures answered from the cache · ${n(d.cache_hits)} from the cache · ${n(d.forwarded)} forwarded`],
+      ...(d.cache ? [["Cache", <DnsCache d={d} />]] : []),
+      ["Over TCP", d.tcp ? `${n(d.tcp.queries)} queries · ${n(d.tcp.accepted)} connections (${n(d.tcp.open)} open${d.tcp.evicted ? `, ${n(d.tcp.evicted)} cut to free a slot` : ""})` : "off"],
+      ...(d.upstream_tcp ? [["Truncated upstream answers", `${n(d.upstream_tcp.retries)} asked again over TCP · ${n(d.upstream_tcp.answers)} whole`
+        + (d.upstream_tcp.fallbacks ? ` · ${n(d.upstream_tcp.fallbacks)} given truncated (TCP failed)` : "")]] : [])] as [string, any][] : [])]} />;
+}
+// The DNS cache's fill: live entries answer, stale ones only when the upstream fails
+// (serve-stale), expired ones wait to be evicted or replaced. Live evictions mean the cache is
+// too small.
+function DnsCache({ d }: { d: Dns }) {
+  const c = d.cache, held = c.live + c.stale + c.expired, pct = (v: number) => (100 * v / c.limit).toFixed(1) + "%";
+  const asked = d.cache_hits + d.forwarded;
+  return <>
+    <div class="fill" title={`live · stale · expired, of ${n(c.limit)}`}><i class="live" style={{ width: pct(c.live) }}></i><i class="stale" style={{ width: pct(c.stale) }}></i><i class="dead" style={{ width: pct(c.expired) }}></i></div>
+    {n(held)} of {n(c.limit)} entries ({Math.round(100 * held / c.limit)} %): <span style={{ color: "var(--s3)" }}>■</span> {n(c.live)} live · <span style={{ color: "var(--s4)" }}>■</span> {n(c.stale)} stale · <span class="muted">■</span> {n(c.expired)} expired
+    {" · "}{bytes(c.bytes)}
+    {asked ? ` · ${Math.round(100 * d.cache_hits / asked)} % of non-local answers from the cache` : ""}
+    {" · "}{n(c.evictions)} evicted to make room{c.live_evictions ? <>, <span class="warn">{n(c.live_evictions)} before their TTL ran out</span> (cache too small?)</> : ""}
+    <br /><span class="hint">stale = expired, answered only when the upstream fails (serve-stale); expired = past that too, kept until evicted or replaced</span>
+  </>;
+}
+
+// ================= DNS blocking =================
+// st.dns.block: null when off; sources[0] = the config's own names, then one per
+// [[dns.blocklist]] (docs/dns-blocklists.md §6).
+const ago = (s) => s === null || s === undefined ? "–" : s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${(s / 3600).toFixed(1)} h` : `${Math.round(s / 86400)} d`;
+export function blockStatus(b: Dns["block"]) {
+  render(<Kv rows={b ? [
+    ["Entries", `${n(b.names)} blocked · ${n(b.allow_names)} allowed · ${bytes(b.bytes)}`],
+    ["Queries", `${n(b.blocked)} blocked · ${n(b.allowed)} let through by "never block"` + (b.by_network.length ? " · " + b.by_network.map((x) => `${x.name} ${n(x.blocked)}`).join(", ") : "")],
+    ...(b.build ? [["Last build", `${n(b.build.ms)} ms in ${n(b.build.steps)} step(s); longest step ${n(b.longest_step_us)} µs (download ${n(b.longest_fetch_us)}, build ${n(b.longest_build_us)})`] as [string, string]] : []),
+    ...(b.stored ? [["Saved set", b.stored] as [string, string]] : []),
+  ] : [["State", "off: no list and no name saved"]]} />, $("blockst"));
+  $("blockupdate").disabled = !(b?.sources?.length > 1);
+  const nets = [...netNames(), ...(cfgOrig?.wireguard ? ["wireguard"] : [])];
+  const sel = $("blocknet");
+  if (sel.dataset.nets !== nets.join()) {
+    sel.innerHTML = nets.map((x) => `<option>${esc(x)}</option>`).join("");
+    sel.dataset.nets = nets.join();
+  }
+}
+// A saved list's state (by URL); a new one says "not saved".
+function ListState({ url }: { url: string }) {
+  const l = (status.value?.dns?.block?.sources ?? []).slice(1).find((x) => x.name === url.trim());
+  if (!l) return <span class="muted">not saved</span>;
+  return <>
+    {l.state === "stored" ? "saved copy" : l.state.replace("_", " ")}{l.error ? <> <span class="muted">· {l.error}</span></> : ""}
+    <br /><span class="muted">{n(l.blocks)} names{l.allows ? `, ${n(l.allows)} allowed` : ""}{l.ignored ? `, ${n(l.ignored)} line${l.ignored === 1 ? "" : "s"} ignored` : ""}, {bytes(l.bytes)}
+      {" · "}{l.last_ok_secs_ago === null ? "never loaded" : "loaded " + ago(l.last_ok_secs_ago) + " ago"}{l.next_in_secs === null ? "" : ", next in " + ago(l.next_in_secs)} · {n(l.hits)} hits</span>
+  </>;
+}
+// ---- [[dns.blocklist]] rows (by index: dns.blocklist[1].url) and [dns.block].
+const networks = (f: { networks: string[] }, o: { networks?: string[] }) => { if (f.networks.length) o.networks = f.networks; else delete o.networks; };
+const blocklists = new List<DnsBlocklist>(
+  (l) => ({ url: l.url ?? "", networks: l.networks ?? [] }),
+  (f, o) => { o.url = f.url.trim(); networks(f as any, o); return o; });
+blocklists.draw = island(() => $("blocklists"), () =>
+  <EditTable list={blocklists} head={["URL", "Networks", "State", ""]} path={(_, i) => `dns.blocklist[${i}]`} empty="No lists.">
+    {(r) => <>
+      <td><Text k="url" placeholder="https://big.oisd.nl/" size={36} spellcheck={false} /></td>
+      <td><Picks k="networks" items={netItems($("wgon").checked)} empty="All networks and peers" all="All networks and peers" /></td>
+      <td><ListState url={r.f.url} /></td>
+      <td><Remove /></td>
+    </>}
+  </EditTable>);
+export function renderBlock(c: Config) {
+  const blk = c.dns?.block ?? {};
+  $("blockdeny").value = (blk.deny ?? []).join("\n");
+  $("blockallow").value = (blk.allow ?? []).join("\n");
+  $("blockreply").value = blk.reply ?? "null";
+  $("blockrefresh").value = blk.refresh_hours ?? "";
+  renderBlocklists(c.dns?.blocklist ?? []);
+}
+export function renderBlocklists(list: DnsBlocklist[]) { blocklists.set(list); }
+export function readBlocklists(): DnsBlocklist[] {
+  return blocklists.loaded ? blocklists.values() : cfgOrig?.dns?.blocklist ?? [];
+}
+// [dns.block] from the fields, defaults left out (as the router writes it).
+export function readBlock(c: Config) {
+  const lines = (id) => $(id).value.split(/[\s,]+/).filter((x) => x);
+  const blk = { ...(c.dns?.block ?? {}) };
+  const deny = lines("blockdeny"), allow = lines("blockallow");
+  if (deny.length) blk.deny = deny; else delete blk.deny;
+  if (allow.length) blk.allow = allow; else delete blk.allow;
+  if ($("blockreply").value !== "null") blk.reply = $("blockreply").value; else delete blk.reply;
+  const r = $("blockrefresh").value.trim();
+  if (r !== "" && Number(r) !== 24) blk.refresh_hours = Number(r); else delete blk.refresh_hours;
+  setp(c, "dns.block", Object.keys(blk).length ? blk : undefined);
+  const bl = readBlocklists();
+  setp(c, "dns.blocklist", bl.length ? bl : undefined);
+}
+$("addblocklist").onclick = () => {
+  blocklists.add({ url: "" });
+  [...$("blocklists").rows].at(-1).querySelector('[data-key="url"]').focus();
+  updatePending();
+};
+const blockSay = statusLine(() => $("blockmsg"), "hint");
+$("blockupdate").onclick = async () => {
+  if (!(await ensureLogin())) return;
+  try {
+    const { r, j } = await api("POST", "/api/dns/block/update");
+    blockSay(j.ok ? "Fetching every list: the table shows how it goes." : `Refused (${r.status}): ${j.error}`);
+  } catch (e) { blockSay("Request failed: " + e); }
+};
+async function blockTest() {
+  const name = $("blockname").value.trim();
+  if (!name) return;
+  if (!(await ensureLogin())) return;
+  try {
+    const q = `name=${encodeURIComponent(name)}` + ($("blocknet").value ? `&network=${encodeURIComponent($("blocknet").value)}` : "");
+    const { j } = await api("GET", "/api/dns/block/test?" + q);
+    blockSay(j.error ? j.error
+      : j.verdict === "blocked" ? <><b>{j.name}</b>: blocked for {j.network} by {j.source === "dns.block" ? "“Always block”" : j.source} (entry <code>{j.rule}</code>{j.subdomains ? " and its subdomains" : ", exact"})</>
+      : j.verdict === "allowed" ? <><b>{j.name}</b>: listed, but allowed for {j.network} (“Never block” or a list's exception wins)</>
+      : <><b>{j.name}</b>: not blocked for {j.network}</>);
+  } catch (e) { blockSay("Request failed: " + e); }
+}
+$("blocktest").onclick = blockTest;
+$("blockname").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); blockTest(); } });
+
+// ---- Local DNS names (docs/dns-views.md): [[dns.host]], by index (as the router's validation
+// names them: dns.host[2].name).
+// Queries each saved name answered (/api/status dns.hosts), by name and address as saved; "–"
+// for names not saved yet.
+function HostHits({ name, ip }: { name: string; ip: string }) {
+  const h = (status.value?.dns?.hosts ?? []).find((x) => x.name.toLowerCase() === name.trim().toLowerCase() && x.ip === ip.trim());
+  return <>{h ? n(h.hits) : "–"}</>;
+}
+const hosts = new List<DnsHost>(
+  (h) => ({ name: h.name ?? "", ip: h.ip ?? "", networks: h.networks ?? [] }),
+  (f, o) => { o.name = f.name.trim(); o.ip = f.ip.trim(); networks(f as any, o); return o; });
+hosts.draw = island(() => $("dnshosts"), () =>
+  <EditTable list={hosts} head={["Name", "Address", "Answered to", "Hits", ""]} path={(_, i) => `dns.host[${i}]`}>
+    {(r) => <>
+      <td><Text k="name" placeholder="nas" size={22} /></td>
+      <td><Text k="ip" placeholder="192.168.1.10" size={14} /></td>
+      <td><Picks k="networks" items={netItems()} empty="By DNS views" all="By DNS views" /></td>
+      <td class="num"><HostHits name={r.f.name} ip={r.f.ip} /></td>
+      <td><Remove /></td>
+    </>}
+  </EditTable>);
+export function renderHosts(list: DnsHost[]) { hosts.set(list); }
+export function readHosts(): DnsHost[] {
+  return hosts.loaded ? hosts.values() : cfgOrig?.dns?.host ?? [];
+}
+// Before saving: names outside the local domains override public names.
+export function renderHostWarn(c: Config) {
+  const doms = [c.dns?.domain ?? "home.arpa", ...(c.network ?? []).map((x) => x.domain).filter((d) => d)].map((d) => d.toLowerCase());
+  const out = [];
+  for (const h of c.dns?.host ?? []) {
+    const name = (h.name ?? "").toLowerCase();
+    if (!name.includes(".") || doms.some((d) => name === d || name.endsWith("." + d))) continue;
+    out.push(h.networks?.length
+      ? `${h.name}: not in a local domain, so it overrides the public name on ${h.networks.join(", ")}. Devices that check DNSSEC for it refuse the local answer.`
+      : `${h.name}: not in a local domain, so it overrides a public name: check the networks that get it (the router refuses it for everyone).`);
+  }
+  render(<>{out.map((m) => <p class="hint warn">{m}</p>)}</>, $("dnshostwarn"));
+}
+$("adddnshost").onclick = () => {
+  hosts.add({ name: "", ip: "" });
+  [...$("dnshosts").rows].at(-1).querySelector('[data-key="name"]').focus();
+  updatePending();
+};
