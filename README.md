@@ -7,9 +7,8 @@ Linux underneath. It is built around keeping latency low under load
 > A *leat* is an open channel that carries water to a mill wheel at a steady,
 > controlled rate.
 
-**Status:** a one-person project, under heavy development. It runs as the
-author's home router (PC Engines apu4 from its mSATA disk, PPPoE over VLAN). Expect
-breaking changes.
+**Status:** a one-person project, under heavy development. It runs on real
+hardware (PC Engines apu4). Expect breaking changes.
 
 ## Features
 
@@ -64,10 +63,10 @@ breaking changes.
   on the web interface, a security audit
   ([docs/security-audit.md](docs/security-audit.md)), 29 fuzz targets
 
-IPv6 (M7), WireGuard (M12) and the installer (M16: the apu4 runs from its mSATA disk) are
-done and on the author's apu4; leatos also runs as a KVM / Proxmox VE guest (M13, on a real
-Proxmox host). In progress ([docs/roadmap.md](docs/roadmap.md)): DNS blocklists (M21) and the
-data partition (M22), both on the apu4 for their trial runs; UEFI boot and a
+IPv6 (M7), WireGuard (M12), the installer (M16) and the data partition (M22) are done and
+tested on real hardware; leatos also runs as a KVM / Proxmox VE guest (M13, on a real Proxmox
+host). In progress ([docs/roadmap.md](docs/roadmap.md)): DNS blocklists (M21, one timing check
+left); UEFI boot and a
 position-independent kernel (M18; steps 1–6 done in QEMU under OVMF and AAVMF, the first real
 aarch64 board is not chosen yet); NVMe storage (M20; done in QEMU and Proxmox, a real NVMe disk
 is left).

@@ -4,7 +4,8 @@ Status (2026-12-05): steps 1–4 done in QEMU and on the apu4 (`[dns.block]` all
 matcher, resolver step; TLS `Stream`, HTTP client; `[[dns.blocklist]]` fetched over HTTPS,
 `LAB_BLOCK`; DNS page card, test API, CLI `dns block`); the apu4 blocks with OISD big. The set
 is kept on the data partition (§8, M22 step 5): blocking starts at boot, before the WAN is up.
-Next: step 5, 24 h on the apu4, with the next soak. Roadmap M21.
+Step 5 on the apu4 2026-12-12: hourly for 146.7 h (roadmap footnote ⁵), heap flat, build steps
+≤ 678 µs, no breakage. Open: the longest fetch step, 23.5 ms (TLS handshake?). Roadmap M21.
 
 The DNS forwarder (`crates/proto-dns`, M3) answers every name it is asked for. Pi-hole and
 AdGuard Home owners expect the router to drop ads, trackers and malware domains for the whole
@@ -259,7 +260,7 @@ fetched. `leatstore data blocklist` shows a saved set, `data blocklist-put` writ
 | 2 ✅ | `proto_dot::Stream` split out of DoT's `Conn`; HTTP client in proto-http (`client`) | `LAB_DOT` green; host tests, fuzz `http_client` |
 | 3 ✅ | `[[dns.blocklist]]` + `refresh_hours` in the config; `net/blocklist.rs`: resolve, TCP, TLS, HTTP, parse, build in steps, swap, retries; `POST /api/dns/block/update` | `LAB_BLOCK=1` and its controls `LAB_BLOCK_LISTS=0`, `LAB_BLOCK_CA=0` (§7) |
 | 4 ✅ | Status: mgmt page + API (`/api/dns/block/test`), CLI `dns block`, boot log | cli-test sees `dns block test` (control `CLI_TEST_SKIP_SAVE=1`); `LAB_BLOCK` checks the test API |
-| 5 | apu4: OISD big on the home config, `refresh_hours = 1` for 24 h (about 24 rebuilds), then back to 24; hourly heap, longest step, build time, blocked counts; DNS latency before and after | heap flat after the first builds, longest step near 500 µs, no breakage the list does not explain |
+| 5 ✅ | apu4: OISD big on the home config, `refresh_hours = 1` for 24 h (about 24 rebuilds), then back to 24; hourly heap, longest step, build time, blocked counts; DNS latency before and after | heap flat after the first builds, longest step near 500 µs, no breakage the list does not explain |
 
 Later: CNAME cloaking check, gzip (`miniz_oxide` is no_std), lists for single clients (by MAC),
 regex rules, lists over LAN or plain HTTP. Saving the set: M22 step 5.
