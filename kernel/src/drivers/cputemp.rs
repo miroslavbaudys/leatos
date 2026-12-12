@@ -85,18 +85,20 @@ pub fn htc() -> Option<i32> {
     HTC_MC.get().copied().flatten()
 }
 
-/// Read and append to the history (called once per `cpuload::INTERVAL`).
-pub fn sample() {
+/// Read and append to the history (called by `cpuload` once per interval,
+/// with its tick).
+pub fn sample(tick: u64) {
     let Some(m) = SENSOR.get() else { return };
     let mut s = m.lock();
     let t = decode_temp(s.reg.read32(0));
-    s.hist.push(t);
+    s.hist.push(t, tick);
 }
 
-/// The history in milli-°C, oldest first; `false` without a sensor.
-pub fn history(f: impl FnMut(i32)) -> bool {
+/// The history in milli-°C after `cpuload` tick `since` up to `upto`,
+/// oldest first; `false` without a sensor.
+pub fn history(since: u64, upto: u64, f: impl FnMut(i32)) -> bool {
     let Some(m) = SENSOR.get() else { return false };
-    m.lock().hist.for_each(f);
+    m.lock().hist.for_each_since(since, upto, f);
     true
 }
 

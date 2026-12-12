@@ -22,10 +22,9 @@ import "./pages/logs";
 import "./lib/x25519";
 import "./lib/qr";
 import "./pages/wireguard";
-import { authAvailable, lock, setAuthAvailable, showLogin, token, unlock } from "./api";
+import { authAvailable, lock, setAuthAvailable, showLogin, startPolling, token, unlock } from "./api";
 import { loadConfig } from "./config";
 import { route } from "./nav";
-import { refresh } from "./status";
 
 // The menu sticks below the top bar, whose height depends on fonts and on
 // how its status line wraps: --toph follows the bar's real height.
@@ -48,6 +47,5 @@ new ResizeObserver(([e]) => document.documentElement.style.setProperty("--toph",
   else unlock();
   route();
   loadConfig();
-  refresh();
-  setInterval(refresh, 2000);
+  startPolling();
 })();

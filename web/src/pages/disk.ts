@@ -1,7 +1,6 @@
 // System page, disks: health (SMART / NVMe), the data partition, self-tests.
-import { api, ensureLogin } from "../api";
+import { api, ensureLogin, poll } from "../api";
 import { $, bytes, dur, esc, n, rows } from "../lib/util";
-import { refresh } from "../status";
 import type { Status } from "../types/status";
 
 // disk_health = [{name, desc, store, verdict, findings, temperature_c, ...}]
@@ -96,7 +95,7 @@ $("dataconfirm").onclick = async () => {
   try {
     const { r, j } = await api("POST", `/api/storage/data/${action}/confirm`);
     $("datamsg").textContent = j.ok ? j.detail.split("\n")[0] : `Not written (${r.status}): ${j.error}`;
-    refresh();
+    poll();
   } catch (e) { $("datamsg").textContent = "Request failed: " + e; }
 };
 // A self-test started from this page (time of the request): its message

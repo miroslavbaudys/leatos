@@ -1301,7 +1301,10 @@ impl Mgmt {
             let c = &self.conns[i];
             if c.head.is_some() && c.responded_at.is_none() && c.parser.is_done() {
                 let mut json = match c.route {
-                    Some(Route::Status) => Some(status_json(ifs, sh, services, &self.wan_lease, self)),
+                    Some(Route::Status) => {
+                        let opts = StatusOpts::parse(c.head.as_ref().map_or("", |h| h.query.as_str()));
+                        Some(status_json(ifs, sh, services, &self.wan_lease, self, opts))
+                    }
                     Some(Route::BlockTest) => Some(block_test_json(c.head.as_ref().map_or("", |h| h.query.as_str()), services)),
                     _ => None,
                 };
@@ -1526,14 +1529,50 @@ fn block_test_json(query: &str, services: Option<&LanServices>) -> String {
     }
 }
 
+/// What a poll of `/api/status` asks for (its query; docs/web-ui.md §5 A).
+/// Without one: everything, the histories whole (scripts, the lab).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct StatusOpts {
+    /// `since=N`: the CPU, temperature and memory histories only after
+    /// `cpuload` tick N (the last answer's `cpu.seq`).
+    since: Option<u64>,
+    /// `rate_since=N`: the WAN's rate history only after its N-th sample
+    /// (the last answer's `rate_seq`).
+    rate_since: Option<usize>,
+    /// `leases=0`: `dhcp_leases` null (`networks[].leases` still counts the
+    /// bound ones).
+    no_leases: bool,
+}
+
+impl StatusOpts {
+    fn parse(query: &str) -> Self {
+        let mut o = Self::default();
+        for (k, v) in query.split('&').filter_map(|kv| kv.split_once('=')) {
+            match k {
+                "since" => o.since = v.parse().ok(),
+                "rate_since" => o.rate_since = v.parse().ok(),
+                "leases" => o.no_leases = v == "0",
+                _ => {}
+            }
+        }
+        o
+    }
+}
+
 fn status_json(
     ifs: &[HostIf],
     sh: &Shared,
     services: Option<&LanServices>,
     wan_lease: &str,
     mgmt: &Mgmt,
+    opts: StatusOpts,
 ) -> String {
     let mut s = String::with_capacity(2048);
+    // The histories up to this tick; `since` applies only if not beyond it
+    // (a larger one is from before a reboot: everything then, `since` null).
+    let tick = crate::cpuload::tick();
+    let since = opts.since.filter(|&n| n <= tick);
+    let from = since.unwrap_or(0);
     let trial = Trial::json(mgmt.trial.as_ref());
     let image = format!(
         "{{\"source\":{},\"trial\":{}}}",
@@ -1563,15 +1602,17 @@ fn status_json(
         )
     };
     // CPU load history per core: [busy, datapath, service] in permille,
-    // oldest first.
+    // oldest first; `seq` = the newest sample's tick, `since` = the tick the
+    // histories start after (null: whole).
     let mut cpu = format!(
-        "{{\"interval_s\":{},\"cores\":[",
-        crate::cpuload::INTERVAL.as_secs()
+        "{{\"interval_s\":{},\"seq\":{tick},\"since\":{},\"cores\":[",
+        crate::cpuload::INTERVAL.as_secs(),
+        since.map_or_else(|| String::from("null"), |n| format!("{n}"))
     );
     for core in 0..crate::smp::online() {
         cpu.push_str(if core > 0 { ",[" } else { "[" });
         let mut first = true;
-        crate::cpuload::history(core, |x| {
+        crate::cpuload::history(core, from, tick, |x| {
             let _ = write!(
                 cpu,
                 "{}[{},{},{}]",
@@ -1640,7 +1681,7 @@ fn status_json(
     let temp = {
         use crate::drivers::cputemp;
         let mut hist = String::new();
-        let found = cputemp::history(|t| {
+        let found = cputemp::history(from, tick, |t| {
             let _ = write!(hist, "{}{t}", if hist.is_empty() { "" } else { "," });
         });
         match cputemp::read() {
@@ -1654,7 +1695,7 @@ fn status_json(
     // Heap use history (KiB per cpuload interval) and the RAM layout.
     let memory = {
         let mut hist = String::new();
-        crate::cpuload::memory_history(|k| {
+        crate::cpuload::memory_history(from, tick, |k| {
             let _ = write!(hist, "{}{k}", if hist.is_empty() { "" } else { "," });
         });
         match crate::mm::heap::layout() {
@@ -1800,15 +1841,24 @@ fn status_json(
         // Throughput history ([rx, tx] kbit/s per ~1 s, oldest first), so
         // the chart has the last 5 minutes when the page opens. Only the
         // WAN's (the one charted): ~5 KiB per port and poll otherwise.
+        // `rate_seq` = samples written so far; with `rate_since` (not beyond
+        // it) only those after it, and `rate_since` says so (null: whole).
         let mut rates = String::new();
         if n == 0 {
-            rates.push_str(",\"rate_history_kbit\":[");
+            // A `rate_since` beyond what was written is from before a
+            // reboot: the whole history then.
+            let applied = opts.rate_since.filter(|&r| r <= nif.rates.written());
+            let mut hist = String::new();
             let mut first = true;
-            nif.rates.for_each(|rx, tx| {
-                let _ = write!(rates, "{}[{rx},{tx}]", if first { "" } else { "," });
+            let w = nif.rates.for_each_since(applied.unwrap_or(0), |rx, tx| {
+                let _ = write!(hist, "{}[{rx},{tx}]", if first { "" } else { "," });
                 first = false;
             });
-            rates.push(']');
+            let _ = write!(
+                rates,
+                ",\"rate_seq\":{w},\"rate_since\":{},\"rate_history_kbit\":[{hist}]",
+                applied.map_or_else(|| String::from("null"), |r| format!("{r}"))
+            );
         }
         let us = |v: Option<u32>| v.map_or_else(|| String::from("null"), |us| format!("{us}"));
         let (moderation, tx_moderation) = (us(snap.rx_moderation_us), us(snap.tx_moderation_us));
@@ -1856,8 +1906,13 @@ fn status_json(
             s.push_str("null");
         }
     }
-    s.push_str(",\"dhcp_leases\":[");
-    if let Some(svc) = services {
+    s.push_str(",\"dhcp_leases\":");
+    if opts.no_leases {
+        s.push_str("null");
+    } else {
+        s.push('[');
+    }
+    if let Some(svc) = services.filter(|_| !opts.no_leases) {
         let now = timer::uptime().as_secs();
         // With the IPv6 addresses the client's MAC was seen at (neighbor
         // discovery, the last 30 min; empty without IPv6).
@@ -1883,7 +1938,9 @@ fn status_json(
             );
         }
     }
-    s.push(']');
+    if !opts.no_leases {
+        s.push(']');
+    }
     // The networks: router interfaces on the LAN ports (docs/config-v2.md).
     s.push_str(",\"networks\":[");
     let v6 = services.map(LanServices::ipv6_status).unwrap_or_default();

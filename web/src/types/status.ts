@@ -75,7 +75,8 @@ export interface Status {
   interfaces: Interface[];
   /** The WAN ingress shaper; null when it is off. */
   ingress: Queue & { charged_bytes: number; failsafe_releases: number } | null;
-  dhcp_leases: Lease[];
+  /** null when asked with `?leases=0` (statusmerge keeps the last list). */
+  dhcp_leases: Lease[] | null;
   networks: Network[];
   wan_ipv6: WanIpv6 | null;
   routes: Route[];
@@ -102,6 +103,10 @@ export interface OpTimes { count: number; avg_ns: number; max_ns: number }
 
 export interface Cpu {
   interval_s: number;
+  /** The newest sample's number (`cpuload` tick); the next poll's `?since=`. */
+  seq: number;
+  /** The histories (cpu, temp, memory) hold only the samples after this one; null: all kept. */
+  since: number | null;
   /** Per core, oldest first: [busy, datapath, service] in permille. */
   cores: [number, number, number][][];
   tasks: { name: string; core: number; ms: number; max_poll_us: number }[];
@@ -211,6 +216,10 @@ export interface Interface {
   addrs: string[];
   /** wan0 only: [rx, tx] kbit/s, oldest first. */
   rate_history_kbit?: [number, number][];
+  /** wan0 only: samples written since boot; the next poll's `?rate_since=`. */
+  rate_seq?: number;
+  /** wan0 only: the history holds only the samples after this one; null: all kept. */
+  rate_since?: number | null;
   rx_moderation_us: number | null;
   tx_moderation_us: number | null;
   rx_packets: number;

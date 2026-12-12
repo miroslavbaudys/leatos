@@ -1,6 +1,6 @@
-// /api/status, polled every 2 s (refresh): hands each part to its page.
+// /api/status as api.ts delivers it (subscribe, every 2 s): hands each part to its page.
 import { signal } from "@preact/signals";
-import { api, locked, setAuthAvailable, showLogin } from "./api";
+import { setAuthAvailable, showLogin, subscribe } from "./api";
 import { changes, loadConfig, pSay, showOverrides, updatePending } from "./config";
 import { $, bits, bytes, dur, esc, n, rows } from "./lib/util";
 import { page } from "./nav";
@@ -14,7 +14,7 @@ import { renderRouteTable } from "./pages/routes";
 import { renderWgStatus } from "./pages/wireguard";
 import type { Queue, Status } from "./types/status";
 
-// ================= Status (polled every 2 s) =================
+// ================= Status (every 2 s, from api.ts subscribe) =================
 const DROP_TEXT = {
   "firewall": "new connection not allowed by the policy (e.g. unsolicited from the WAN)",
   "invalid": "new TCP connection without SYN, or an ICMP error for no connection",
@@ -36,28 +36,19 @@ const DROP_TEXT = {
 };
 export let savedReboot = false;
 export const setSavedReboot = (v) => { savedReboot = v; };
-export let st: Status = null, lastUptime = null, failures = 0;
+export let st: Status = null, lastUptime = null;
 // The same, as a signal: cards drawn by Preact that show live counters (a rule's hits, a peer's
 // handshake) read it and redraw by themselves after each poll.
 export const status = signal<Status>(null);
 // The page this tab runs (`/api/status` `page`, a hash the kernel computes):
 // a different one after an upgrade means this tab's code is stale.
 let pageId = null;
-export async function refresh() {
-  if (locked()) return;
-  try {
-    const { r, j } = await api("GET", "/api/status");
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    st = j;
-    status.value = j;
-  } catch (e) {
-    // The router serves few connections at once: one failed poll (e.g.
-    // while the page loads) is retried soon; offline after two in a row.
-    if (++failures >= 2) { $("offline").hidden = false; $("up").textContent = "offline"; }
-    else setTimeout(refresh, 700);
-    return;
-  }
-  failures = 0;
+// Polled by api.ts (subscribe): each status hands its parts to the pages.
+subscribe("offline", (off) => { if (off) { $("offline").hidden = false; $("up").textContent = "offline"; } });
+subscribe("status", show);
+function show(j: Status) {
+  st = j;
+  status.value = j;
   $("offline").hidden = true;
   if (st.page) {
     pageId ??= st.page;
@@ -93,7 +84,8 @@ export async function refresh() {
   const down = st.ingress ? st.ingress.shaped_kbit : st.interfaces[1]?.qdisc.shaped_kbit;
   $("t-down2").textContent = "WAN receive" + (down ? ` · shaped ${bits(down * 1000)}` : "");
   $("t-upl2").textContent = "WAN send" + (sh[0] ? ` · shaped ${bits(sh[0] * 1000)}` : "");
-  $("t-clients").textContent = n(st.dhcp_leases.filter((d) => d.bound).length);
+  // Bound leases: counted per network (the lease list comes only while the Clients page is open).
+  $("t-clients").textContent = n((st.networks ?? []).reduce((a, x) => a + x.leases, 0));
   $("t-conns").textContent = n(st.conntrack);
   $("t-fwd").textContent = `${n(st.forwarded)} forwarded, ${n(st.dropped)} dropped` + (st.early_drops ? `, ${n(st.early_drops)} early-dropped` : "");
   $("t-time").textContent = st.time?.utc ? st.time.utc.slice(11, 19) : "not synced";

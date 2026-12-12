@@ -1,5 +1,7 @@
 // Login screen, session token, and api(): fetch with the session.
+import { mergeStatus, statusQuery } from "./lib/statusmerge";
 import { $, store } from "./lib/util";
+import type { Status } from "./types/status";
 
 // ================= Login screen and session =================
 // With a password, everything but the page and /api/info needs a login
@@ -73,4 +75,60 @@ export async function api(method: string, path: string,
     setToken(null);
     await lock(had ? "Session ended: log in again." : "");
   }
+}
+
+// ================= Live data =================
+// Pages never fetch the status themselves (docs/web-ui.md §5): they subscribe, and the
+// transport behind it can change without touching them. Now: polling /api/status every 2 s,
+// asking only for the history samples the page lacks (lib/statusmerge). Topics:
+// "status" = the whole status after each poll; "offline" = true after two failed polls in a
+// row, false at the next answer.
+interface Topics { status: Status; offline: boolean }
+const listeners: { [K in keyof Topics]: Set<(v: Topics[K]) => void> } = { status: new Set(), offline: new Set() };
+export function subscribe<K extends keyof Topics>(topic: K, fn: (v: Topics[K]) => void): () => void {
+  listeners[topic].add(fn);
+  return () => { listeners[topic].delete(fn); };
+}
+function publish<K extends keyof Topics>(topic: K, v: Topics[K]) {
+  for (const fn of listeners[topic]) fn(v);
+}
+let latest: Status | null = null, failures = 0, inFlight: Promise<void> | null = null, again = false;
+// The lease list is big and shown on one page: asked for only while that page is open.
+let leasesWanted = false;
+export function wantLeases(on: boolean) {
+  if (on && !leasesWanted) { leasesWanted = true; poll(); } else leasesWanted = on;
+}
+/** Poll now (after a change the page made). One at a time: a call during a poll runs one more
+ * after it, so two answers never race on `since`. */
+export function poll(): Promise<void> {
+  if (inFlight) { again = true; return inFlight; }
+  inFlight = (async () => {
+    do {
+      again = false;
+      await pollOnce();
+    } while (again);
+    inFlight = null;
+  })();
+  return inFlight;
+}
+async function pollOnce() {
+  if (locked()) return;
+  try {
+    const { r, j } = await api("GET", "/api/status" + statusQuery(latest, leasesWanted));
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    latest = mergeStatus(latest, j);
+  } catch {
+    // The router serves few connections at once: one failed poll (e.g.
+    // while the page loads) is retried soon; offline after two in a row.
+    if (++failures >= 2) publish("offline", true);
+    else setTimeout(poll, 700);
+    return;
+  }
+  failures = 0;
+  publish("offline", false);
+  publish("status", latest);
+}
+export function startPolling() {
+  poll();
+  setInterval(poll, 2000);
 }

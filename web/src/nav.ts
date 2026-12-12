@@ -1,4 +1,5 @@
 // The pages: hash routing (#/wan) and the menu.
+import { wantLeases } from "./api";
 import { lanName } from "./config";
 import { loadLog } from "./pages/logs";
 import { cpuCores, drawCpu, drawLine, drawRate } from "./pages/overview";
@@ -18,6 +19,7 @@ export function route() {
   document.title = (page ? sec.dataset.title + " · " : "") + "leatos";
   if (page === "") { cpuCores.forEach((_, c) => drawCpu(c)); drawRate(); drawLine("temp"); drawLine("mem"); }
   if (page === "logs") loadLog();
+  wantLeases(page === "clients");
 }
 window.addEventListener("hashchange", route);
 // Config path → the page that edits it (validation issues link there).

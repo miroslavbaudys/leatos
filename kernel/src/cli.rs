@@ -618,7 +618,7 @@ fn status(ctx: &Ctx, wan: &str) {
     let mut cpu = String::new();
     for core in 0..crate::smp::online() {
         let mut last = None;
-        crate::cpuload::history(core, |x| last = Some(x));
+        crate::cpuload::history(core, 0, u64::MAX, |x| last = Some(x));
         if let Some(x) = last {
             let _ = write!(cpu, "{}core {core} {}.{}%", if core > 0 { ", " } else { "" }, x.busy / 10, x.busy % 10);
         }

@@ -721,6 +721,47 @@
     return e4;
   };
 
+  // src/lib/statusmerge.ts
+  var KEEP = 300;
+  function statusQuery(prev, leases) {
+    const q2 = [];
+    if (prev?.cpu && prev.cpu.since == null) q2.push(`since=${prev.cpu.seq}`);
+    const wan = prev?.interfaces?.[0];
+    if (wan?.rate_seq != null && wan.rate_since == null) q2.push(`rate_since=${wan.rate_seq}`);
+    if (!leases) q2.push("leases=0");
+    return q2.length ? "?" + q2.join("&") : "";
+  }
+  function join(old, seq, since2, add) {
+    const overlap = seq - since2;
+    if (overlap < 0 || overlap > old.length) return null;
+    const all = old.slice(0, old.length - overlap).concat(add);
+    return all.length > KEEP ? all.slice(all.length - KEEP) : all;
+  }
+  function mergeStatus(prev, next) {
+    const fresh = !prev || next.uptime_s < prev.uptime_s;
+    const out = { ...next };
+    if (next.dhcp_leases == null) out.dhcp_leases = fresh ? [] : prev.dhcp_leases ?? [];
+    if (fresh) return out;
+    const [pc, nc] = [prev.cpu, next.cpu];
+    if (pc && nc && nc.since != null && pc.since == null && pc.cores.length === nc.cores.length) {
+      const j4 = (a5, b3) => join(a5, pc.seq, nc.since, b3);
+      const cores = nc.cores.map((c4, i4) => j4(pc.cores[i4], c4));
+      const temp = next.temp && prev.temp ? j4(prev.temp.history_mc, next.temp.history_mc) : [];
+      const mem = next.memory && prev.memory ? j4(prev.memory.history_used_kib, next.memory.history_used_kib) : [];
+      if (cores.every((c4) => c4) && temp && mem) {
+        out.cpu = { ...nc, since: null, cores };
+        if (next.temp && prev.temp) out.temp = { ...next.temp, history_mc: temp };
+        if (next.memory && prev.memory) out.memory = { ...next.memory, history_used_kib: mem };
+      }
+    }
+    const [pw, nw] = [prev.interfaces?.[0], next.interfaces?.[0]];
+    if (pw && nw && pw.name === nw.name && nw.rate_since != null && pw.rate_since == null && pw.rate_seq != null) {
+      const r4 = join(pw.rate_history_kbit ?? [], pw.rate_seq, nw.rate_since, nw.rate_history_kbit ?? []);
+      if (r4) out.interfaces = [{ ...nw, rate_since: null, rate_history_kbit: r4 }, ...next.interfaces.slice(1)];
+    }
+    return out;
+  }
+
   // src/api.ts
   var token = store.get("leatos-token");
   var authAvailable = false;
@@ -801,6 +842,60 @@
       setToken(null);
       await lock(had ? "Session ended: log in again." : "");
     }
+  }
+  var listeners = { status: /* @__PURE__ */ new Set(), offline: /* @__PURE__ */ new Set() };
+  function subscribe(topic, fn) {
+    listeners[topic].add(fn);
+    return () => {
+      listeners[topic].delete(fn);
+    };
+  }
+  function publish(topic, v4) {
+    for (const fn of listeners[topic]) fn(v4);
+  }
+  var latest = null;
+  var failures = 0;
+  var inFlight = null;
+  var again = false;
+  var leasesWanted = false;
+  function wantLeases(on) {
+    if (on && !leasesWanted) {
+      leasesWanted = true;
+      poll();
+    } else leasesWanted = on;
+  }
+  function poll() {
+    if (inFlight) {
+      again = true;
+      return inFlight;
+    }
+    inFlight = (async () => {
+      do {
+        again = false;
+        await pollOnce();
+      } while (again);
+      inFlight = null;
+    })();
+    return inFlight;
+  }
+  async function pollOnce() {
+    if (locked()) return;
+    try {
+      const { r: r4, j: j4 } = await api("GET", "/api/status" + statusQuery(latest, leasesWanted));
+      if (!r4.ok) throw new Error(`HTTP ${r4.status}`);
+      latest = mergeStatus(latest, j4);
+    } catch {
+      if (++failures >= 2) publish("offline", true);
+      else setTimeout(poll, 700);
+      return;
+    }
+    failures = 0;
+    publish("offline", false);
+    publish("status", latest);
+  }
+  function startPolling() {
+    poll();
+    setInterval(poll, 2e3);
   }
 
   // src/components/dialogs.ts
@@ -2298,7 +2393,7 @@
     try {
       const { r: r4, j: j4 } = await api("POST", `/api/storage/data/${action}/confirm`);
       $("datamsg").textContent = j4.ok ? j4.detail.split("\n")[0] : `Not written (${r4.status}): ${j4.error}`;
-      refresh();
+      poll();
     } catch (e4) {
       $("datamsg").textContent = "Request failed: " + e4;
     }
@@ -3490,24 +3585,18 @@ AllowedIPs = ${allowed}
   };
   var st = null;
   var lastUptime = null;
-  var failures = 0;
   var status = y2(null);
   var pageId = null;
-  async function refresh() {
-    if (locked()) return;
-    try {
-      const { r: r4, j: j4 } = await api("GET", "/api/status");
-      if (!r4.ok) throw new Error(`HTTP ${r4.status}`);
-      st = j4;
-      status.value = j4;
-    } catch (e4) {
-      if (++failures >= 2) {
-        $("offline").hidden = false;
-        $("up").textContent = "offline";
-      } else setTimeout(refresh, 700);
-      return;
+  subscribe("offline", (off) => {
+    if (off) {
+      $("offline").hidden = false;
+      $("up").textContent = "offline";
     }
-    failures = 0;
+  });
+  subscribe("status", show);
+  function show(j4) {
+    st = j4;
+    status.value = j4;
     $("offline").hidden = true;
     if (st.page) {
       pageId ??= st.page;
@@ -3544,7 +3633,7 @@ AllowedIPs = ${allowed}
     const down = st.ingress ? st.ingress.shaped_kbit : st.interfaces[1]?.qdisc.shaped_kbit;
     $("t-down2").textContent = "WAN receive" + (down ? ` · shaped ${bits(down * 1e3)}` : "");
     $("t-upl2").textContent = "WAN send" + (sh[0] ? ` · shaped ${bits(sh[0] * 1e3)}` : "");
-    $("t-clients").textContent = n(st.dhcp_leases.filter((d4) => d4.bound).length);
+    $("t-clients").textContent = n((st.networks ?? []).reduce((a5, x4) => a5 + x4.leases, 0));
     $("t-conns").textContent = n(st.conntrack);
     $("t-fwd").textContent = `${n(st.forwarded)} forwarded, ${n(st.dropped)} dropped` + (st.early_drops ? `, ${n(st.early_drops)} early-dropped` : "");
     $("t-time").textContent = st.time?.utc ? st.time.utc.slice(11, 19) : "not synced";
@@ -4851,7 +4940,7 @@ AllowedIPs = ${allowed}
         if (!changes().length) pSay("");
       }, 6e3);
       await loadConfig();
-      refresh();
+      poll();
     }
     return true;
   }
@@ -5006,6 +5095,7 @@ AllowedIPs = ${allowed}
       drawLine("mem");
     }
     if (page === "logs") loadLog();
+    wantLeases(page === "clients");
   }
   window.addEventListener("hashchange", route);
   var pageOf = (path) => path === "dns.domain" || path.startsWith(`network.${lanName}.`) ? "lan" : { wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", time: "system", mgmt: "system", wireguard: "wireguard" }[path.split(/[.[]/)[0]] ?? "";
@@ -5017,7 +5107,7 @@ AllowedIPs = ${allowed}
     try {
       const { r: r4, j: j4 } = await api("POST", base + what);
       $(msg).textContent = j4.ok ? j4.detail : `Refused (${r4.status}): ${j4.error}`;
-      refresh();
+      poll();
     } catch (e4) {
       $(msg).textContent = "Request failed: " + e4;
     }
@@ -5086,8 +5176,7 @@ Starting the new kernel; this page reconnects by itself.`);
     else unlock();
     route();
     loadConfig();
-    refresh();
-    setInterval(refresh, 2e3);
+    startPolling();
   })();
 })();
 </script>

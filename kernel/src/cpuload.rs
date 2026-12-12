@@ -17,6 +17,7 @@
 use crate::executor::{self, CpuTicks, Priority};
 use crate::smp::{self, MAX_CORES};
 use crate::timer;
+use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 use spin::Mutex;
 
@@ -33,12 +34,25 @@ pub struct Sample {
     pub service: u16,
 }
 
+/// Sampler ticks since boot ([`tick`]): every history's samples are numbered
+/// by the tick that took them, so a reader that has the samples up to tick n
+/// asks for those after it (`/api/status?since=n`), whichever history it is
+/// and however late it started (the temperature's).
+static TICK: AtomicU64 = AtomicU64::new(0);
+
+/// The last tick sampled (0: none yet).
+pub fn tick() -> u64 {
+    TICK.load(Ordering::Acquire)
+}
+
 /// The last [`HISTORY`] values of something sampled every [`INTERVAL`].
 pub struct Ring<T: Copy> {
     buf: [T; HISTORY],
     /// Next slot to write.
     head: usize,
     len: usize,
+    /// The tick of the newest sample.
+    last: u64,
 }
 
 impl<T: Copy> Ring<T> {
@@ -47,19 +61,28 @@ impl<T: Copy> Ring<T> {
             buf: [zero; HISTORY],
             head: 0,
             len: 0,
+            last: 0,
         }
     }
 
-    pub fn push(&mut self, x: T) {
+    /// The sample taken at `tick`.
+    pub fn push(&mut self, x: T, tick: u64) {
         self.buf[self.head] = x;
         self.head = (self.head + 1) % HISTORY;
         self.len = (self.len + 1).min(HISTORY);
+        self.last = tick;
     }
 
-    /// Oldest first.
-    pub fn for_each(&self, mut f: impl FnMut(T)) {
-        let start = (self.head + HISTORY - self.len) % HISTORY;
-        for i in 0..self.len {
+    /// The samples taken after tick `since` up to tick `upto`, oldest first
+    /// (0, `u64::MAX`: all). `upto` = the tick a reader reports, so a sample
+    /// taken meanwhile comes with the next read, not twice.
+    pub fn for_each_since(&self, since: u64, upto: u64, mut f: impl FnMut(T)) {
+        // Newer than `upto`: left out (at most `len`).
+        let skip = self.last.saturating_sub(upto).min(self.len as u64) as usize;
+        let end = self.last.min(upto);
+        let newer = end.saturating_sub(since).min((self.len - skip) as u64) as usize;
+        let start = (self.head + 2 * HISTORY - skip - newer) % HISTORY;
+        for i in 0..newer {
             f(self.buf[(start + i) % HISTORY]);
         }
     }
@@ -92,14 +115,15 @@ fn sample(a: &CpuTicks, b: &CpuTicks) -> Sample {
     }
 }
 
-/// `core`'s samples, oldest first.
-pub fn history(core: usize, f: impl FnMut(Sample)) {
-    HIST[core].lock().for_each(f);
+/// `core`'s samples after tick `since` up to `upto`, oldest first.
+pub fn history(core: usize, since: u64, upto: u64, f: impl FnMut(Sample)) {
+    HIST[core].lock().for_each_since(since, upto, f);
 }
 
-/// Heap in use (KiB) per interval, oldest first.
-pub fn memory_history(f: impl FnMut(u32)) {
-    MEM.lock().for_each(f);
+/// Heap in use (KiB) per interval after tick `since` up to `upto`, oldest
+/// first.
+pub fn memory_history(since: u64, upto: u64, f: impl FnMut(u32)) {
+    MEM.lock().for_each_since(since, upto, f);
 }
 
 /// The sampling task (service priority; it only takes a snapshot).
@@ -107,15 +131,19 @@ pub async fn sampler() {
     let mut last: [CpuTicks; MAX_CORES] = core::array::from_fn(executor::cpu_ticks);
     loop {
         timer::sleep(INTERVAL).await;
+        // Published after every history has its sample: a reader at this
+        // tick finds it in all of them.
+        let t = TICK.load(Ordering::Relaxed) + 1;
         for (core, prev) in last.iter_mut().enumerate().take(smp::online()) {
             let now = executor::cpu_ticks(core);
             let s = sample(prev, &now);
             *prev = now;
-            HIST[core].lock().push(s);
+            HIST[core].lock().push(s, t);
         }
         let (used, _) = crate::mm::heap::usage();
-        MEM.lock().push((used >> 10) as u32);
-        crate::drivers::cputemp::sample();
+        MEM.lock().push((used >> 10) as u32, t);
+        crate::drivers::cputemp::sample(t);
+        TICK.store(t, Ordering::Release);
     }
 }
 

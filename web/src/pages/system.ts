@@ -1,8 +1,7 @@
 // System page: config and kernel trials, firmware upgrade, reboot.
-import { api, ensureLogin } from "../api";
+import { api, ensureLogin, poll } from "../api";
 import { ask } from "../components/dialogs";
 import { $, n } from "../lib/util";
-import { refresh } from "../status";
 
 // ================= Trials, firmware, reboot =================
 async function trialOp(what, base, msg) {
@@ -11,7 +10,7 @@ async function trialOp(what, base, msg) {
   try {
     const { r, j } = await api("POST", base + what);
     $(msg).textContent = j.ok ? j.detail : `Refused (${r.status}): ${j.error}`;
-    refresh();
+    poll();
   } catch (e) { $(msg).textContent = "Request failed: " + e; }
 }
 $("confirm").onclick = () => trialOp("confirm", "/api/config/", "trialmsg");

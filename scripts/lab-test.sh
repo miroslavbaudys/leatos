@@ -484,7 +484,9 @@
 #                        Always (relay or not): the web page check (the page
 #                        against kernel/src/net/mgmt.html's SHA-256; also
 #                        asked gzipped: unpacked, the same; with gzip;q=0:
-#                        plain, the negotiation's control), a
+#                        plain, the negotiation's control), /api/status
+#                        ?since=SEQ&leases=0 (only new CPU samples, since
+#                        echoed, no leases; control: the query ignored), a
 #                        closed router port refused at once (RST; negative
 #                        control LAB_ROUTER_ARGS=tcp_rst=0), and the other-
 #                        protocol check: the host injects 4 frames with IP

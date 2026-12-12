@@ -117,13 +117,21 @@ impl RateRing {
         self.written.store(w + 1, Ordering::Release);
     }
 
-    /// Reader: (rx, tx) kbit/s, oldest first.
-    pub fn for_each(&self, mut f: impl FnMut(u32, u32)) {
+    /// Samples written so far.
+    pub fn written(&self) -> usize {
+        self.written.load(Ordering::Acquire)
+    }
+
+    /// Reader: (rx, tx) kbit/s of the samples after the `since`-th, oldest
+    /// first (0: all kept). Returns the number written so far, the next
+    /// reader's `since`.
+    pub fn for_each_since(&self, since: usize, mut f: impl FnMut(u32, u32)) -> usize {
         let w = self.written.load(Ordering::Acquire);
-        for i in w.saturating_sub(HISTORY)..w {
+        for i in w.saturating_sub(HISTORY).max(since.min(w))..w {
             let v = self.slots[i % HISTORY].load(Ordering::Relaxed);
             f((v >> 32) as u32, v as u32);
         }
+        w
     }
 }
 

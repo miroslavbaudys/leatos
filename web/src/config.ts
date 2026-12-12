@@ -2,7 +2,7 @@
 // diff, review, save, export / import.
 import type { Status } from "./types/status";
 import type { Config } from "./types/config";
-import { api, authAvailable, ensureLogin, lock, setToken } from "./api";
+import { api, authAvailable, ensureLogin, lock, poll, setToken } from "./api";
 import { ask } from "./components/dialogs";
 import { setEdited } from "./components/edittable";
 import { $, esc } from "./lib/util";
@@ -15,7 +15,7 @@ import { readNets, refreshPortMenus, renderNets } from "./pages/networks";
 import { readRoutes, renderRoutes } from "./pages/routes";
 import { pppoeVisibility } from "./pages/wan";
 import { readWg, renderWg } from "./pages/wireguard";
-import { refresh, setSavedReboot, st } from "./status";
+import { setSavedReboot, st } from "./status";
 
 // ================= Configuration: forms ↔ /api/config.json =================
 // data-path = the field's path in the schema, which is also how validation
@@ -274,7 +274,7 @@ async function postConfig(body, type) {
     pSay(`${j.detail[0].toUpperCase() + j.detail.slice(1)}: in effect now.` + (pwChanged ? " The password changed: log in again with the new one." : ""));
     if (pwChanged) { $("newpass").value = ""; $("newpass2").value = ""; setToken(null); lock("The password changed: log in with the new one."); }
     setTimeout(() => { if (!changes().length) pSay(""); }, 6000);
-    await loadConfig(); refresh();
+    await loadConfig(); poll();
   }
   return true;
 }

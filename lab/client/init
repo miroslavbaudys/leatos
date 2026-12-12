@@ -594,6 +594,29 @@ if [ -n "$psha" ]; then
   fi
   $bb rm -f /tmp/page.gz /tmp/page.plain
 fi
+# Smaller status polls (docs/web-ui.md §5 A): /api/status?since=SEQ&leases=0
+# sends only the CPU samples after SEQ (the whole answer's cpu.seq), echoes
+# "since" and leaves the lease list out. Whole answers (no query, as every
+# other check here reads) say "since":null. Negative control: a kernel that
+# ignores the query fails the "since" and size checks.
+sturl="http://admin:lab-pass@192.168.1.1/api/status"
+samples() { echo "$1" | $bb sed -n 's/.*"cores":\(.*\)\],"tasks".*/\1/p' | $bb grep -o '\[[0-9]*,[0-9]*,[0-9]*\]' | $bb wc -l; }
+full=$($bb wget -q -T 5 -O - "$sturl" 2>/dev/null)
+seq=$(echo "$full" | $bb sed -n 's/.*"cpu":{"interval_s":[0-9]*,"seq":\([0-9]*\).*/\1/p')
+$bb sleep 3
+part=$($bb wget -q -T 5 -O - "$sturl?since=$seq&leases=0" 2>/dev/null)
+fs=$(samples "$full"); ps=$(samples "$part")
+if [ -z "$seq" ] || ! echo "$full" | $bb grep -q '"seq":[0-9]*,"since":null,'; then
+  fail "status since: the whole answer has no cpu seq / since null"
+elif ! echo "$part" | $bb grep -q "\"seq\":[0-9]*,\"since\":$seq,"; then
+  fail "status since: since=$seq not echoed"
+elif ! echo "$part" | $bb grep -q '"dhcp_leases":null'; then
+  fail "status since: leases=0 still sent the lease list"
+elif [ "$ps" -lt 1 ] || [ "$ps" -ge "$fs" ] || [ "${#part}" -ge "${#full}" ]; then
+  fail "status since: $ps CPU samples (whole: $fs), ${#part} bytes (whole: ${#full})"
+else
+  pass "status since: $ps new CPU samples instead of $fs, ${#part} bytes instead of ${#full}"
+fi
 # A closed router port on the LAN (no input policy there): refused at once
 # with a RST. Negative control LAB_ROUTER_ARGS=tcp_rst=0 (silent: nc
 # times out).

@@ -41,7 +41,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M23 | WireGuard uplink: the networks' internet through a peer (VPS) | ⏳ steps 1–6 2026-12-07 (QEMU, Proxmox); apu4 open | wireguard-uplink.md |
 | M24 | WireGuard site-to-site: a peer's subnets routed without NAT | ✅ 2026-12-07 (QEMU, Proxmox; endpoint by name too) | wireguard-site.md |
 | M25 | Redirect improvement: iptables-style redirects to the router, IPv6 redirects | ⏳ planned 2026-12-12; stage 0 (DNS to the router, per service; IPv6) in QEMU | redirect-improvement.md |
-| M26 | Web interface from sources: `web/` (modules, types, tests, Preact) built into one page | ⏳ steps 1–5 done 2026-12-12 (`web/`, esbuild, `web-check.sh`; modules; TypeScript, tests; Preact; gzip) | web-ui.md |
+| M26 | Web interface from sources: `web/` (modules, types, tests, Preact) built into one page | ⏳ steps 1–6 done 2026-12-12 (`web/`, esbuild, `web-check.sh`; modules; TypeScript, tests; Preact; gzip; status `?since=`) | web-ui.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 
 ¹ Closed with its core done (2026-11-09), the ingress stage (2026-11-19), the ACK filter and a

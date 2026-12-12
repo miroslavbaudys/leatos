@@ -1,6 +1,6 @@
 # Web interface from sources: `web/`, built into one page
 
-Status: steps 1–5 done (2026-12-12), roadmap M26. The page: `kernel/src/net/mgmt.html`, served by
+Status: steps 1–6 done (2026-12-12), roadmap M26. The page: `kernel/src/net/mgmt.html`, served by
 `kernel/src/net/mgmt.rs` (`GET /`), built from `web/` since step 1.
 
 The aim: the web interface written as source files (modules, shared components, types, tests)
@@ -246,6 +246,23 @@ the `http` fuzz target), else the plain page; both with `Vary: Accept-Encoding`.
 and the page id stay the plain page's. Lab (always): the page asked gzipped unpacks to the
 page's SHA-256, `gzip;q=0` gets it plain; control: the kernel's choice inverted fails both. In
 Chrome: 72,745 bytes sent, 259,596 unpacked, no console errors. 259.6 → 72.7 KB on the wire.
+
+As built, step 6 (2026-12-12): `/api/status` takes a query; without one the answer is whole,
+as before (scripts, every lab check). `since=N`: the CPU, temperature and memory histories
+only after `cpuload` tick N (the samples are numbered by the sampler's tick; `cpu.seq` = the
+newest, `cpu.since` echoes N, null = whole; an N beyond the tick, from before a reboot, gets
+it whole). `rate_since=N`: the WAN's rate history after its N-th sample (`rate_seq`,
+`rate_since`). `leases=0`: `dhcp_leases` null (the overview counts `networks[].leases`).
+In `web/`: `api.ts` `subscribe("status" | "offline", fn)`, `poll()` (one at a time: a call
+during a poll runs one more after it), `startPolling()`, `wantLeases()` (the Clients page,
+from `nav.ts`); `lib/statusmerge.ts` builds the query and merges an answer into a whole status
+(an answer that does not meet the last one, or a router whose uptime went back, is not
+merged, and the next poll asks for everything); `status.ts` is a subscriber. Tests: 5 for the
+merge (control: `join` ignoring the overlap fails one). Lab (always): `since` echoed, only new
+samples, leases null, smaller; control: the query ignored fails it. Measured on a 4-core QEMU
+router with full histories and no DHCP clients: 22.2 KB whole, 9.1 KB per later poll (gzip
+3.6 / 2.9 KB, not used for JSON). Not done: the counters split into fast and slow parts (§5
+A's 3–5 KB); what is left is counters (`local` 2.4 KB, `cpu.tasks`, `interfaces`).
 
 ## 7. Open questions
 
