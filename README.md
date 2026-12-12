@@ -63,10 +63,9 @@ hardware (PC Engines apu4). Expect breaking changes.
   on the web interface, a security audit
   ([docs/security-audit.md](docs/security-audit.md)), 29 fuzz targets
 
-IPv6 (M7), WireGuard (M12), the installer (M16) and the data partition (M22) are done and
-tested on real hardware; leatos also runs as a KVM / Proxmox VE guest (M13, on a real Proxmox
-host). In progress ([docs/roadmap.md](docs/roadmap.md)): DNS blocklists (M21, one timing check
-left); UEFI boot and a
+IPv6 (M7), WireGuard (M12), the installer (M16), DNS blocklists (M21) and the data partition
+(M22) are done and tested on real hardware; leatos also runs as a KVM / Proxmox VE guest (M13,
+on a real Proxmox host). In progress ([docs/roadmap.md](docs/roadmap.md)): UEFI boot and a
 position-independent kernel (M18; steps 1–6 done in QEMU under OVMF and AAVMF, the first real
 aarch64 board is not chosen yet); NVMe storage (M20; done in QEMU and Proxmox, a real NVMe disk
 is left).

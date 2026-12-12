@@ -1,11 +1,11 @@
-# DNS blocklists (plan)
+# DNS blocklists
 
 Status (2026-12-05): steps 1–4 done in QEMU and on the apu4 (`[dns.block]` allow / deny,
 matcher, resolver step; TLS `Stream`, HTTP client; `[[dns.blocklist]]` fetched over HTTPS,
 `LAB_BLOCK`; DNS page card, test API, CLI `dns block`); the apu4 blocks with OISD big. The set
 is kept on the data partition (§8, M22 step 5): blocking starts at boot, before the WAN is up.
 Step 5 on the apu4 2026-12-12: hourly for 146.7 h (roadmap footnote ⁵), heap flat, build steps
-≤ 678 µs, no breakage. Open: the longest fetch step, 23.5 ms (TLS handshake?). Roadmap M21.
+≤ 678 µs, no breakage; the longest fetch step (23.5 ms) is the TLS handshake (§3). Done; M21.
 
 The DNS forwarder (`crates/proto-dns`, M3) answers every name it is asked for. Pi-hole and
 AdGuard Home owners expect the router to drop ads, trackers and malware domains for the whole
@@ -121,7 +121,8 @@ keys at once takes 12–16 ms on an M4 Max, about 60–150 ms on the apu4. So:
   (`dns.block.longest_step_us`, split into `longest_fetch_us` and `longest_build_us`), so the
   bound is measured, not assumed. One exception: the TLS handshake's certificate check and key
   exchange are one rustls call that cannot be split (QEMU / HVF, release, OISD big
-  2026-12-05: 4.8 ms; the same cost as a DoT reconnect). The QEMU dev build is far slower
+  2026-12-05: 4.8 ms; the same cost as a DoT reconnect; the apu4's 1 GHz cores: 21 ms, measured
+  on a fetch answered 304 without a body, 2026-12-12). The QEMU dev build is far slower
   (24 ms handshake, 2.7 ms per 4 KiB record) and `log=console` adds ~1.3 ms per log line:
   measure in release. A set of at most 4096
   entries (boot, config edits) is built at once.

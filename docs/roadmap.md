@@ -36,7 +36,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M18 | UEFI boot, position-independent kernel | ⏳ steps 1–6 in QEMU | uefi-and-pie.md |
 | M19 | Disk health: SMART (ATA) now, NVMe health with M20 | ✅ ATA 2026-12-03 (QEMU + apu4); NVMe in QEMU 2026-12-04 | disk-health.md |
 | M20 | NVMe storage: driver, store, installer target | ⏳ QEMU + Proxmox 2026-12-04; real disk open | disk-health.md |
-| M21 | DNS blocklists from URLs (HTTPS), allow / deny, per network | ⏳ steps 1–5 on the apu4 2026-12-12 (OISD big, hourly for 6 days ⁵); open: the 23.5 ms fetch step | dns-blocklists.md |
+| M21 | DNS blocklists from URLs (HTTPS), allow / deny, per network | ✅ 2026-12-12 (apu4, OISD big) ⁵ | dns-blocklists.md |
 | M22 | Data partition: rest of the disk for blocklists, logs | ✅ 2026-12-12 (apu4, mSATA p3) ⁵ | data-partition.md |
 | M23 | WireGuard uplink: the networks' internet through a peer (VPS) | ⏳ steps 1–6 2026-12-07 (QEMU, Proxmox); apu4 open | wireguard-uplink.md |
 | M24 | WireGuard site-to-site: a peer's subnets routed without NAT | ✅ 2026-12-07 (QEMU, Proxmox; endpoint by name too) | wireguard-site.md |
@@ -62,7 +62,8 @@ addresses in Proxmox; steps 1–10 done, the cores' counters rechecked hourly (2
 off with it) and NIC drivers for passthrough (step 11): Later.
 ⁵ A soak of about 6 days on the apu4 with the blocklist refreshed hourly (2026-12-12): PASS
 (no reboot, no leak, no pool failure); longest build step 678 µs, longest fetch step 23.5 ms
-(the TLS handshake? not yet confirmed). Then a reboot kept the saved set and the log.
+(the TLS handshake: 21 ms for a 304 answer without a body; on the services core). Then a
+reboot kept the saved set and the log.
 
 ## Open milestones
 
