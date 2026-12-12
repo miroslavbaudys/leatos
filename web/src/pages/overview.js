@@ -1,0 +1,232 @@
+// Overview: CPU load per core, temperature, memory and throughput charts.
+import { $, bits, bytes, n } from "../lib/util.js";
+import { page } from "../nav.js";
+
+// ================= CPU load per core =================
+// cpu.cores[c] = samples [busy, datapath, service] in permille, oldest
+// first, one per second. Stacked from the bottom: datapath, services,
+// other (the rest of busy: IRQs, timers, the executor).
+export let cpuCores = [], cpuEv = [], cpuInterval = 1;
+const pct = (p) => (p / 10).toFixed(1) + " %";
+function cpuChart(c) {
+  if (!$("cpu" + c)) {
+    const box = document.createElement("div");
+    box.innerHTML = `<div class="stat"><div><b>Core ${c}</b></div><div><b id="cpunow${c}">–</b> <span>last second</span></div>` +
+      `<div><b id="cpuavg${c}">–</b> <span id="cpuavgl${c}">average</span></div></div>` +
+      `<div class="chart"><svg id="cpu${c}" role="img" aria-label="CPU load of core ${c} over the last 5 minutes"></svg><div id="cputip${c}" class="tip" hidden></div></div>`;
+    $("cpucharts").append(box);
+    $("cpu" + c).addEventListener("pointermove", (ev) => cpuHover(c, ev));
+    $("cpu" + c).addEventListener("pointerleave", () => {
+      cpuEv[c] = null; $("cputip" + c).hidden = true;
+      const h = $("hair" + c); if (h) h.setAttribute("visibility", "hidden");
+    });
+  }
+  return $("cpu" + c);
+}
+export function drawCpu(c) {
+  const svg = cpuChart(c), s = cpuCores[c] || [], N = 300;
+  const W = Math.max(svg.clientWidth, 200), H = cpuCores.length > 1 ? 110 : 150, L = 40, R = 6, T = 8, B = 20;
+  svg.style.height = H + "px";
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const x = (i) => L + (W - L - R) * (N - s.length + i) / (N - 1);
+  const y = (v) => T + (H - T - B) * (1 - Math.min(v, 1000) / 1000);
+  let g = "";
+  for (const v of [0, 500, 1000]) {
+    g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v / 10} %</text>`;
+  }
+  g += `<text x="${L}" y="${H - 4}">5 min ago</text><text x="${W - R}" y="${H - 4}" text-anchor="end">now</text>`;
+  if (s.length >= 2) {
+    const pts = (f) => s.map((d, i) => `${x(i).toFixed(1)},${y(f(d)).toFixed(1)}`);
+    const dp = pts((d) => d[1]), sv = pts((d) => d[1] + d[2]), tot = pts((d) => Math.max(d[0], d[1] + d[2]));
+    const x0 = x(0).toFixed(1), xn = x(s.length - 1).toFixed(1), y0 = y(0);
+    const band = (top, bottom) => `M${top.join("L")}L${bottom.slice().reverse().join("L")}Z`;
+    g += `<path d="M${x0},${y0}L${dp.join("L")}L${xn},${y0}Z" fill="var(--s1)" fill-opacity=".16"/>`;
+    g += `<path d="${band(sv, dp)}" fill="var(--s2)" fill-opacity=".16"/>`;
+    g += `<path d="${band(tot, sv)}" fill="var(--s3)" fill-opacity=".16"/>`;
+    for (const [p, col] of [[tot, "--s3"], [sv, "--s2"], [dp, "--s1"]]) {
+      g += `<polyline points="${p.join(" ")}" fill="none" stroke="var(${col})" stroke-width="2" stroke-linejoin="round"/>`;
+    }
+  } else {
+    g += `<text x="${(L + W) / 2}" y="${H / 2}" text-anchor="middle">collecting…</text>`;
+  }
+  g += `<line id="hair${c}" class="hair" y1="${T}" y2="${H - B}" visibility="hidden"/>`;
+  svg.innerHTML = g;
+  svg.cpuMap = { x, L, R, W, N };
+  if (cpuEv[c]) cpuHover(c, cpuEv[c]);
+}
+function tipLines(tip, lines) {
+  tip.replaceChildren(...lines.map(([color, text]) => {
+    const d = document.createElement("div");
+    if (color) { const k = document.createElement("i"); k.style.background = color; d.append(k); }
+    d.append(text);
+    return d;
+  }));
+  tip.hidden = false;
+}
+function placeTip(tip, hx, r, W) {
+  const left = hx * r.width / W;
+  tip.style.left = (left + 12 + tip.offsetWidth > r.width ? left - 12 - tip.offsetWidth : left + 12) + "px";
+}
+function cpuHover(c, ev) {
+  cpuEv[c] = ev;
+  const svg = $("cpu" + c), m = svg.cpuMap, s = cpuCores[c] || [];
+  if (!m || !s.length) return;
+  const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) * m.W / r.width;
+  const i = Math.max(0, Math.min(s.length - 1, Math.round((px - m.L) / (m.W - m.L - m.R) * (m.N - 1)) - (m.N - s.length)));
+  const [busy, dp, sv] = s[i], hx = m.x(i), ago = s.length - 1 - i;
+  const h = $("hair" + c);
+  h.setAttribute("x1", hx); h.setAttribute("x2", hx); h.setAttribute("visibility", "visible");
+  const tip = $("cputip" + c);
+  tipLines(tip, [[null, `core ${c}, ` + (ago ? `${ago} s ago` : "last second")], ["var(--s1)", "Datapath: " + pct(dp)],
+    ["var(--s2)", "Services: " + pct(sv)], ["var(--s3)", "Other: " + pct(Math.max(busy - dp - sv, 0))], [null, "Total: " + pct(busy)]]);
+  placeTip(tip, hx, r, m.W);
+}
+window.addEventListener("resize", () => { cpuCores.forEach((_, c) => drawCpu(c)); drawRate(); drawLine("temp"); drawLine("mem"); });
+// Single-series charts over the last 5 minutes, one sample per cpu.interval_s
+// (temperature, memory): lines[id] = {s, lo, hi, axis(v), tip(v), label, color}.
+const lines = {}, lineEv = {};
+export function drawLine(id) {
+  const svg = $(id + "chart"), o = lines[id];
+  if (!o || page !== "") return;
+  const s = o.s, N = 300, { lo, hi } = o;
+  const W = Math.max(svg.clientWidth, 200), H = cpuCores.length > 1 ? 110 : 150, L = 56, R = 6, T = 8, B = 20;
+  svg.style.height = H + "px";
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const x = (i) => L + (W - L - R) * (N - s.length + i) / (N - 1);
+  const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  let g = "";
+  for (const v of [lo, (lo + hi) / 2, hi]) g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${o.axis(v)}</text>`;
+  g += `<text x="${L}" y="${H - 4}">5 min ago</text><text x="${W - R}" y="${H - 4}" text-anchor="end">now</text>`;
+  if (s.length >= 2) g += `<polyline points="${s.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}" fill="none" stroke="var(${o.color})" stroke-width="2" stroke-linejoin="round"/>`;
+  else g += `<text x="${(L + W) / 2}" y="${H / 2}" text-anchor="middle">collecting…</text>`;
+  g += `<line id="${id}hair" class="hair" y1="${T}" y2="${H - B}" visibility="hidden"/>`;
+  svg.innerHTML = g;
+  svg.lineMap = { x, L, R, W, N };
+  if (lineEv[id]) lineHover(id, lineEv[id]);
+}
+function lineHover(id, ev) {
+  lineEv[id] = ev;
+  const svg = $(id + "chart"), m = svg.lineMap, o = lines[id], s = o?.s || [];
+  if (!m || !s.length) return;
+  const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) * m.W / r.width;
+  const i = Math.max(0, Math.min(s.length - 1, Math.round((px - m.L) / (m.W - m.L - m.R) * (m.N - 1)) - (m.N - s.length)));
+  const hx = m.x(i), h = $(id + "hair"), ago = (s.length - 1 - i) * cpuInterval;
+  h.setAttribute("x1", hx); h.setAttribute("x2", hx); h.setAttribute("visibility", "visible");
+  tipLines($(id + "tip"), [[null, o.label + ", " + (ago ? `${ago} s ago` : "last second")], [`var(${o.color})`, o.tip(s[i])]]);
+  placeTip($(id + "tip"), hx, r, m.W);
+}
+for (const id of ["temp", "mem"]) {
+  $(id + "chart").addEventListener("pointermove", (ev) => lineHover(id, ev));
+  $(id + "chart").addEventListener("pointerleave", () => { lineEv[id] = null; $(id + "tip").hidden = true; const h = $(id + "hair"); if (h) h.setAttribute("visibility", "hidden"); });
+}
+const avgLabel = (len) => { const secs = len * cpuInterval; return secs >= 60 ? `average, last ${Math.round(secs / 60)} min` : `average, last ${secs} s`; };
+const avg = (s) => s.reduce((a, v) => a + v, 0) / s.length;
+// temp = {cpu_mc, htc_mc, history_mc} (milli-°C) or null.
+const degC = (mc) => (mc / 1000).toFixed(1) + " °C";
+export function showTemp(t) {
+  $("tempbox").hidden = !t;
+  $("cpuhead").textContent = t ? "CPU load per core and temperature" : "CPU load per core";
+  if (!t) { delete lines.temp; return; }
+  const s = t.history_mc;
+  // Whole-5 °C range around the samples (at least 10 °C tall).
+  let lo = Math.floor(Math.min(...s, t.cpu_mc) / 5000) * 5000, hi = Math.ceil(Math.max(...s, t.cpu_mc) / 5000) * 5000;
+  if (hi - lo < 10000) hi = lo + 10000;
+  lines.temp = { s, lo, hi, axis: (v) => (v / 1000).toFixed(0) + " °C", tip: degC, label: "chip", color: "--s4" };
+  $("t-temp").textContent = degC(t.cpu_mc);
+  $("t-tempavg").textContent = s.length ? degC(avg(s)) : "–";
+  $("t-tempavgl").textContent = avgLabel(s.length);
+  $("t-temp2").textContent = "one sensor for the whole chip" + (t.htc_mc != null ? ` · throttles at ${degC(t.htc_mc)}` : "");
+  drawLine("temp");
+}
+// memory = {ram, kernel, staging, heap (bytes), history_used_kib} or null;
+// heap.used = now.
+
+export function showMem(m, heap, pool) {
+  $("memcard").hidden = !m;
+  if (!m) { delete lines.mem; return; }
+  const s = m.history_used_kib.map((k) => k * 1024), MiB = 1 << 20;
+  const hi = niceMax(Math.max(...s, heap.used) / MiB) * MiB;
+  lines.mem = { s, lo: 0, hi, axis: bytes, tip: (v) => bytes(v) + " used", label: "heap", color: "--s1" };
+  $("m-used").textContent = bytes(heap.used);
+  $("m-usedl").textContent = `of ${bytes(m.heap)} heap (${(heap.used / m.heap * 100).toFixed(1)} %)`;
+  $("m-peak").textContent = s.length ? bytes(Math.max(...s)) : "–";
+  $("m-peakl").textContent = avgLabel(s.length).replace("average", "peak");
+  $("m-info").textContent = `RAM ${bytes(m.ram)}: kernel ${bytes(m.kernel)}` + (m.staging ? `, upgrade staging ${bytes(m.staging)}` : "") +
+    `, heap ${bytes(m.heap)} · packet buffers ${n(pool.capacity - pool.free)} of ${n(pool.capacity)} in use (incl. NIC receive rings)`;
+  drawLine("mem");
+}
+export function showCpu(cpu) {
+  cpuCores = cpu.cores; cpuInterval = cpu.interval_s;
+  cpuCores.forEach((s, c) => {
+    cpuChart(c);
+    const last = s[s.length - 1];
+    $("cpunow" + c).textContent = last ? pct(last[0]) : "–";
+    $("cpuavg" + c).textContent = s.length ? pct(s.reduce((a, d) => a + d[0], 0) / s.length) : "–";
+    const secs = s.length * cpuInterval;
+    $("cpuavgl" + c).textContent = secs >= 60 ? `average, last ${Math.round(secs / 60)} min` : `average, last ${secs} s`;
+    if (page === "") drawCpu(c);
+  });
+  const head = cpuCores.map((_, c) => `<th>Core ${c}: total / datapath / services</th>`).join("");
+  const rows10 = [];
+  for (let i = 0; i < 10; i++) {
+    const cells = cpuCores.map((s) => { const d = s[s.length - 1 - i]; return `<td>${d ? `${pct(d[0])} / ${pct(d[1])} / ${pct(d[2])}` : "–"}</td>`; }).join("");
+    rows10.push(`<tr><td>${i}</td>${cells}</tr>`);
+  }
+  $("cputab").innerHTML = `<tr><th>Seconds ago</th>${head}</tr>` + rows10.join("");
+}
+
+// ================= Throughput =================
+// The chart: the kernel's history of the WAN port (rate_history_kbit, one
+// [rx, tx] per ~1 s since boot, last 5 min), so it is full when the page
+// opens. The interface table's current rates: byte counters between polls.
+const RATE_N = 300, RATE_STEP_S = 1;
+export let rateHist = [], prevIfs = null, rateEv = null, ifRates = {};
+export const setPrevIfs = (v) => { prevIfs = v; };
+export function trackRates(st) {
+  const h = st.interfaces[0] && st.interfaces[0].rate_history_kbit;
+  rateHist = h ? h.slice(-RATE_N).map(([rx, tx]) => [rx * 1000, tx * 1000]) : [];
+  const now = performance.now(), cur = {};
+  for (const i of st.interfaces) cur[i.name] = { rx: i.rx_bytes, tx: i.tx_bytes };
+  if (prevIfs && now > prevIfs.t) {
+    const dt = (now - prevIfs.t) / 1000;
+    for (const [name, c] of Object.entries(cur)) {
+      const p = prevIfs.v[name];
+      if (p && c.rx >= p.rx && c.tx >= p.tx) ifRates[name] = { rx: (c.rx - p.rx) * 8 / dt, tx: (c.tx - p.tx) * 8 / dt };
+    }
+  }
+  prevIfs = { t: now, v: cur };
+}
+function niceMax(v) { if (v <= 0) return 1e6; const e = 10 ** Math.floor(Math.log10(v)), m = v / e; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * e; }
+export function drawRate() {
+  const svg = $("ratechart"), s = rateHist;
+  const W = Math.max(svg.clientWidth, 200), H = 150, L = 80, R = 6, T = 8, B = 20;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const max = niceMax(Math.max(0, ...s.flat()));
+  const x = (i) => L + (W - L - R) * (RATE_N - s.length + i) / (RATE_N - 1);
+  const y = (v) => T + (H - T - B) * (1 - v / max);
+  let g = "";
+  for (const v of [0, max / 2, max]) g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${bits(v)}</text>`;
+  g += `<text x="${L}" y="${H - 4}">5 min ago</text><text x="${W - R}" y="${H - 4}" text-anchor="end">now</text>`;
+  if (s.length >= 2) {
+    for (const [k, col] of [[1, "--s2"], [0, "--s1"]]) {
+      g += `<polyline points="${s.map((d, i) => `${x(i).toFixed(1)},${y(d[k]).toFixed(1)}`).join(" ")}" fill="none" stroke="var(${col})" stroke-width="2" stroke-linejoin="round"/>`;
+    }
+  } else g += `<text x="${(L + W) / 2}" y="${H / 2}" text-anchor="middle">collecting…</text>`;
+  g += `<line id="ratehair" class="hair" y1="${T}" y2="${H - B}" visibility="hidden"/>`;
+  svg.innerHTML = g;
+  svg.rateMap = { x, L, R, W };
+  if (rateEv) rateHover(rateEv);
+}
+function rateHover(ev) {
+  rateEv = ev;
+  const svg = $("ratechart"), m = svg.rateMap, s = rateHist;
+  if (!m || !s.length) return;
+  const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) * m.W / r.width;
+  const i = Math.max(0, Math.min(s.length - 1, Math.round((px - m.L) / (m.W - m.L - m.R) * (RATE_N - 1)) - (RATE_N - s.length)));
+  const hx = m.x(i), h = $("ratehair"), ago = (s.length - 1 - i) * RATE_STEP_S;
+  h.setAttribute("x1", hx); h.setAttribute("x2", hx); h.setAttribute("visibility", "visible");
+  tipLines($("ratetip"), [[null, ago ? `${ago} s ago` : "now"], ["var(--s1)", "Download: " + bits(s[i][0])], ["var(--s2)", "Upload: " + bits(s[i][1])]]);
+  placeTip($("ratetip"), hx, r, m.W);
+}
+$("ratechart").addEventListener("pointermove", rateHover);
+$("ratechart").addEventListener("pointerleave", () => { rateEv = null; $("ratetip").hidden = true; const h = $("ratehair"); if (h) h.setAttribute("visibility", "hidden"); });

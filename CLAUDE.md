@@ -48,10 +48,12 @@ Keep them current when you change what they describe; keep this file to the map 
   `\boot\leatos` + `\boot\cmdline`, places the kernel (`boot_image::efi`), exits boot services,
   enters it (x86_64 through `kexec.S`, aarch64 MMU off with x0 = DTB). Not a default member:
   `cargo kbuild-efi[-a64]`, `cargo kclippy-efi[-a64]`.
-- `web/`: the web interface's sources (docs/web-ui.md): `src/index.html` (the shell),
-  `src/main.js`, bundled by esbuild (`build.mjs`, Node >= 18, `npm ci` once) into
+- `web/`: the web interface's sources (docs/web-ui.md §3): `src/index.html` (the shell),
+  `style.css`, `main.js` + modules (`api`, `nav`, `status`, `config`, `lib/`, `components/`,
+  `pages/`), bundled by esbuild (`build.mjs`, Node >= 18, `npm ci` once) into
   `kernel/src/net/mgmt.html`, which stays committed so the kernel builds without Node. Edit
   `web/src`, never `mgmt.html`; then `cd web && npm run build`. Outside the Cargo workspace.
+  Modules change each other's variables only through setters; start-up code goes in `main.js`.
 - `tools/leatstore`: host tool for store images: `create`, `format` (random store ID), `show`, `id`,
   `put` (refuses a clear `mgmt.password`), `get`, `corrupt`, `hash <password>`, `wg-key`,
   `install-image <raw> <out>`; data partition: `create --data-mib M`, `data format`, `data show`.

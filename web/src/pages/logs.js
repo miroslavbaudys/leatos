@@ -1,0 +1,61 @@
+// Logs page: the RAM, boot, previous-boot and disk logs.
+import { api, authAvailable } from "../api.js";
+import { $, n } from "../lib/util.js";
+import { page } from "../nav.js";
+
+// ================= Logs =================
+let logText = "", logTimer = null;
+function showLog(keepTop) {
+  const q = $("logq").value.trim().toLowerCase();
+  const lines = logText.split("\n");
+  const shown = q ? lines.filter((x) => x.toLowerCase().includes(q)) : lines;
+  const pre = $("logtext"), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+  const fromEnd = pre.scrollHeight - pre.scrollTop;
+  pre.textContent = shown.join("\n");
+  if (keepTop) pre.scrollTop = pre.scrollHeight - fromEnd; // older lines came in above
+  else if (atEnd || !q) pre.scrollTop = pre.scrollHeight;
+}
+// The log saved on the data partition (docs/data-partition.md §7): pages of
+// about 128 KiB, newest first; "Older" adds the one before, above. Read
+// from disk on request only (no following).
+let diskOlder = null, diskBytes = 0;
+async function loadDiskLog(older) {
+  const { r, j } = await api("GET", "/api/log/disk" + (older ? `?before=${diskOlder}` : ""));
+  if (!r.ok) { $("loginfo").textContent = `Not available (${r.status}): ${j.error}`; logText = ""; showLog(); $("logolder").hidden = true; return; }
+  logText = older ? j.text + logText : j.text;
+  diskBytes = older ? diskBytes + j.text.length : j.text.length;
+  diskOlder = j.older;
+  $("logolder").hidden = diskOlder == null;
+  $("loginfo").textContent = `Saved on the data partition: ${n(diskBytes)} bytes shown` + (diskOlder == null ? ", all there is" : "; Older loads more")
+    + ". Times are UTC where the router knew the time when it saved them, else uptime. Saved every 5 minutes (sooner when busy) and before a reboot or an upgrade.";
+  showLog(older);
+}
+$("logolder").onclick = async () => { try { await loadDiskLog(true); } catch (e) { $("loginfo").textContent = "Request failed: " + e; } };
+export async function loadLog() {
+  clearTimeout(logTimer);
+  if (page !== "logs") return;
+  if (!authAvailable) { $("loginfo").textContent = "The log needs a login, and logins are disabled (boot with mgmt_pass=…)."; return; }
+  try {
+    const which = $("logwhich").value, boot = which === "boot", prev = which === "prev";
+    $("logolder").hidden = true;
+    if (which === "disk") { await loadDiskLog(false); return; }
+    const { r, j } = await api("GET", boot ? "/api/log/boot" : prev ? "/api/log/prev" : "/api/log");
+    if (r.ok) {
+      logText = j.off || (prev && j.state !== "ok") ? "" : j.text;
+      $("loginfo").textContent = prev
+        ? "Previous boot: " + j.summary + (j.fatal ? `. Fatal report: ${j.fatal}` : "")
+        : boot
+        ? (j.off ? "No boot log (boot argument bootlog=0)."
+          : (j.took_ms == null ? "Boot log, still booting" : `Boot log: ${(j.took_ms / 1000).toFixed(3)} s to the CLI`)
+            + `, ${n(j.text.length)} bytes` + (j.dropped ? `; ${n(j.dropped)} later lines not kept (32 KiB kept)` : ""))
+        : `RAM log, ${n(j.text.length)} bytes` + (j.dropped ? `; ${n(j.dropped)} older lines dropped (64 KiB kept)` : "")
+          + (j.ram ? "" : "; also on the serial console (boot argument log=console)");
+      showLog();
+    } else $("loginfo").textContent = `Refused (${r.status}): ${j.error}`;
+  } catch (e) { $("loginfo").textContent = "Request failed: " + e; }
+  if ($("logfollow").checked) logTimer = setTimeout(loadLog, 3000);
+}
+$("logq").oninput = showLog;
+$("logload").onclick = loadLog;
+$("logfollow").onchange = loadLog;
+$("logwhich").onchange = () => { $("logtext").scrollTop = 0; loadLog(); };

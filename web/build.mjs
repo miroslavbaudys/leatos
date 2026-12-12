@@ -1,7 +1,8 @@
 // Builds the web interface into the one page the kernel serves (docs/web-ui.md §3):
-// src/index.html is the shell; each `<script src="X"></script>` in it is replaced by
-// X bundled with esbuild (one IIFE, inline). The page must keep exactly one inline
-// script: mgmt.rs builds the CSP from its hash, the lab checks both.
+// src/index.html is the shell; its `<script src="X"></script>` is replaced by X
+// (main.js, which imports the rest) bundled with esbuild (one IIFE, inline), each
+// `<link rel="stylesheet" href="Y">` by Y as it is, in a <style>. The page must keep
+// exactly one inline script: mgmt.rs builds the CSP from its hash, the lab checks both.
 //
 //   node build.mjs              writes ../kernel/src/net/mgmt.html
 //   node build.mjs --out FILE   writes FILE instead (scripts/web-check.sh)
@@ -38,6 +39,11 @@ async function bundle(entry) {
 }
 
 let page = readFileSync(join(src, "index.html"), "utf8");
+for (const [tag, file] of [...page.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)]) {
+  const css = readFileSync(join(src, file), "utf8");
+  if (/<\/style/i.test(css)) throw new Error(`${file}: "</style" in it`);
+  page = page.replace(tag, () => `<style>\n${css}</style>`);
+}
 const tags = [...page.matchAll(/<script src="([^"]+)"><\/script>/g)];
 if (tags.length !== 1) throw new Error(`index.html: ${tags.length} script tags, the page needs exactly 1`);
 for (const [tag, entry] of tags) {

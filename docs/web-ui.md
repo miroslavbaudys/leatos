@@ -1,6 +1,6 @@
 # Web interface from sources: `web/`, built into one page
 
-Status: step 1 done (2026-12-12), roadmap M26. The page: `kernel/src/net/mgmt.html`, served by
+Status: steps 1–2 done (2026-12-12), roadmap M26. The page: `kernel/src/net/mgmt.html`, served by
 `kernel/src/net/mgmt.rs` (`GET /`), built from `web/` since step 1.
 
 The aim: the web interface written as source files (modules, shared components, types, tests)
@@ -59,7 +59,21 @@ web/
 ```
 
 `build.mjs` bundles `main.ts` with esbuild (one IIFE, minified), inlines it and the CSS into
-`index.html`, and writes the page. `scripts/web-check.sh`: builds into a temporary file and
+`index.html`, and writes the page.
+
+As built (step 2), still JavaScript: `src/main.js` (starts the page), `api.js` (login, session,
+`api()`), `nav.js` (routing), `status.js` (the 2 s poll), `config.js` (working copy, pending
+changes, save), `lib/` (`util.js`: `$`, `esc`, `el`, formats; `x25519.js`, `qr.js`),
+`components/` (`dialogs.js`, `multiselect.js`), `pages/` (`overview`, `clients`, `wan`, `lan`,
+`networks` (also Interfaces), `routes`, `dns`, `firewall`, `mdns`, `wireguard`, `disk`,
+`system`, `logs`). Rules the bundle needs:
+
+- **Imports are read-only.** A module that changes another's variable calls the owner's setter
+  (`setAuthAvailable`, `setPrevIfs`, `setSavedReboot`); esbuild fails the build otherwise.
+- **Top-level code only declares and wires handlers;** what runs at start is in `main.js`.
+  esbuild evaluates modules in dependency order, not in the order `main.js` lists them, and a
+  top-level `const` becomes `var` in the bundle: a value another module reads while loading
+  could be `undefined` without an error. `scripts/web-check.sh`: builds into a temporary file and
 compares it with the committed page (fails on a difference: "run `cd web && npm run build`");
 part of `doc-check.sh`'s place in the "what to run" table.
 
@@ -130,6 +144,18 @@ initialisation no longer throws (no change for code that ran without errors). Ch
 (page byte-exact, CSP hash), all 13 pages in Chrome against a QEMU router (no console errors,
 the pending-changes diff reacts), `web-check.sh` fails on a hand-edited page and on a source
 edited without a build (controls). CI's host job runs `npm ci` and `web-check.sh`.
+
+As built, step 2 (2026-12-12): the script cut into 23 modules at its section boundaries (every
+line kept once), imports found by TypeScript's "cannot find name" diagnostics, the CSS in
+`src/style.css` (`<link rel="stylesheet">` in the shell, inlined as it is). Three variables
+assigned from other modules got setters (above); start-up (`/api/info`, then login or page) moved
+to the end of `main.js`, after every module (it ran mid-script before, behind an `await`).
+Checked: the new bundle's top-level statements equal the old ones but for the setters
+(normalised text, as a multiset), no top-level variable is read before its declaration at load
+(calls followed), the page outside the script is byte-identical, every element's handlers are
+wired once; in Chrome, all 13 pages' DOM identical old / new (same API answers replayed to both,
+script excluded), no console errors with the router's CSP, a multi-select and the pending
+changes work; `lab-test.sh`, `cli-test.sh`. 216.6 KB, 60 KB gzipped.
 
 ## 7. Open questions
 
