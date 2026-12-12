@@ -1,9 +1,9 @@
 // Clients: DHCP leases, sort, filter, reservations.
-import { lanName, updatePending } from "../config.js";
-import { $, dur, esc, rows, store } from "../lib/util.js";
-import { readStatics, staticRow } from "./lan.js";
-import { netMainRows, netPaths, netStaticRow, readNets } from "./networks.js";
-import { st } from "../status.js";
+import { lanName, updatePending } from "../config";
+import { $, dur, esc, rows, store } from "../lib/util";
+import { readStatics, staticRow } from "./lan";
+import { netMainRows, netPaths, netStaticRow, readNets } from "./networks";
+import { st } from "../status";
 
 // ================= Clients =================
 // MACs compared without separators or case (aa:bb:… and AA-BB-… alike).
@@ -37,7 +37,7 @@ async function copyText(text) {
   return ok;
 }
 // The reservation rows (LAN page and every network's DHCP panel) for a MAC.
-const reservationRows = (mac) => [...document.querySelectorAll('#statics input[data-key="mac"], .netstatics input[data-skey="mac"]')]
+const reservationRows = (mac) => [...document.querySelectorAll<HTMLInputElement>('#statics input[data-key="mac"], .netstatics input[data-skey="mac"]')]
   .filter((i) => macKey(i.value) === macKey(mac)).map((i) => i.closest("tr"));
 export function showLeases() {
   if (!st) return;
@@ -56,7 +56,7 @@ export function showLeases() {
   // discovery (global first, then unique local "ULA"; the last 30 min).
   const v6 = (d) => (d.ipv6 ?? []).map((a) => `<br><span class="addr"><small class="v6">${esc(a)}${/^f[cd]/i.test(a) ? " (ULA)" : ""}</small>${copy(a)}</span>`).join("");
   const head = LEASE_COLS.map((x) => `<th${x.desc ? ' class="num"' : ""}${x.k === leaseSort.k ? ` aria-sort="${leaseSort.dir > 0 ? "ascending" : "descending"}"` : ""}><button class="sort" data-sort="${x.k}">${x.label}</button></th>`).join("");
-  const focus = document.activeElement?.closest?.("#leases") && document.activeElement.dataset.sort;
+  const focus = document.activeElement?.closest?.("#leases") && (document.activeElement as HTMLElement).dataset.sort;
   $("clientcount").textContent = !st.dhcp_leases.length ? "" : q ? `${ls.length} of ${st.dhcp_leases.length}` : `${ls.length} clients`;
   $("leases").innerHTML = st.dhcp_leases.length
     ? `<tr>${head}<th></th></tr>` + ls.map((d) =>

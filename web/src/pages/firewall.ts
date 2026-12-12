@@ -1,15 +1,16 @@
 // Firewall page: zones, rules, port forwards, redirects, the zone matrix.
-import { multiSelect } from "../components/multiselect.js";
-import { cfgOrig, updatePending } from "../config.js";
-import { $, el, n } from "../lib/util.js";
-import { readBlocklists, renderBlocklists } from "./dns.js";
-import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy } from "./mdns.js";
-import { SERVICES, readNets, refreshPortMenus, renderNets, zoneNames } from "./networks.js";
-import { st } from "../status.js";
+import { multiSelect } from "../components/multiselect";
+import { cfgOrig, updatePending } from "../config";
+import { $, el, n } from "../lib/util";
+import { readBlocklists, renderBlocklists } from "./dns";
+import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy } from "./mdns";
+import { SERVICES, readNets, refreshPortMenus, renderNets, zoneNames } from "./networks";
+import { st } from "../status";
+import type { Config, Forward, Redirect, Rule, Zone } from "../types/config";
 
 // ---- Zones: the defined ones, editable; lan and wan are built in.
 let zoneOrig = [];
-export function renderZones(list) {
+export function renderZones(list: Zone[]) {
   zoneOrig = list.map((z) => structuredClone(z));
   const t = $("zones");
   t.replaceChildren(el("tr", {}, ["Name", "To the router", "Still allowed", "May open connections to", ""].map((h) => el("th", { textContent: h }))));
@@ -28,7 +29,7 @@ function zoneRow(z, i, list) {
   $("zones").append(tr);
   for (const e of tr.querySelectorAll("[data-key]")) e.dataset.path = `zone.${z.name}.${e.dataset.key}`;
 }
-export function readZones() {
+export function readZones(): Zone[] {
   if (!$("zones").rows.length) return cfgOrig?.zone ?? [];
   return [...$("zones").rows].slice(1).map((tr) => {
     const o = structuredClone(zoneOrig[Number(tr.dataset.orig)] ?? {});
@@ -65,7 +66,7 @@ $("zones").addEventListener("change", (ev) => { if (ev.target.dataset.key === "n
 // ---- Rules: ordered; first match decides.
 const PROTOS = ["any", "tcp", "udp", "tcp+udp", "icmp"];
 let ruleOrig = [];
-export function renderRules(list) {
+export function renderRules(list: Rule[]) {
   ruleOrig = list.map((r) => structuredClone(r));
   const zs = ["wan", ...zoneNames()];
   const t = $("rules");
@@ -95,7 +96,7 @@ function rulePaths() {
     for (const e of tr.querySelectorAll("[data-key]")) e.dataset.path = `firewall.rule.${name}.${e.dataset.key}`;
   }
 }
-export function readRules() {
+export function readRules(): Rule[] {
   if (!$("rules").rows.length) return cfgOrig?.firewall?.rule ?? [];
   return [...$("rules").rows].slice(1).map((tr) => {
     const o = structuredClone(ruleOrig[Number(tr.dataset.orig)] ?? {});
@@ -110,11 +111,11 @@ export function readRules() {
 }
 export function renderRuleHits() {
   const by = Object.fromEntries((st?.rules ?? []).map((r) => [r.name, r.hits]));
-  for (const td of document.querySelectorAll("#rules [data-hits]")) td.textContent = td.dataset.hits in by ? n(by[td.dataset.hits]) : "–";
+  for (const td of document.querySelectorAll<HTMLElement>("#rules [data-hits]")) td.textContent = td.dataset.hits in by ? n(by[td.dataset.hits]) : "–";
   const fb = Object.fromEntries((st?.forwards ?? []).map((r) => [r.name, r.hits]));
-  for (const td of document.querySelectorAll("#fwds [data-fhits]")) td.textContent = td.dataset.fhits in fb ? n(fb[td.dataset.fhits]) : "–";
+  for (const td of document.querySelectorAll<HTMLElement>("#fwds [data-fhits]")) td.textContent = td.dataset.fhits in fb ? n(fb[td.dataset.fhits]) : "–";
   const rb = Object.fromEntries((st?.redirects ?? []).map((r) => [r.name, r.hits]));
-  for (const td of document.querySelectorAll("#redirs [data-rhits]")) td.textContent = td.dataset.rhits in rb ? n(rb[td.dataset.rhits]) : "–";
+  for (const td of document.querySelectorAll<HTMLElement>("#redirs [data-rhits]")) td.textContent = td.dataset.rhits in rb ? n(rb[td.dataset.rhits]) : "–";
 }
 $("addrule").onclick = () => {
   const rs = readRules();
@@ -127,7 +128,7 @@ $("rules").addEventListener("input", rulePaths);
 
 // ---- Port forwards.
 let fwdOrig = [];
-export function renderFwds(list) {
+export function renderFwds(list: Forward[]) {
   fwdOrig = list.map((f) => structuredClone(f));
   const t = $("fwds");
   t.replaceChildren(el("tr", {}, ["On", "Name", "Protocol", "WAN port", "To", "Only from", "Hairpin", "Connections", ""].map((h) => el("th", { textContent: h }))));
@@ -153,7 +154,7 @@ function fwdPaths() {
     for (const e of tr.querySelectorAll("[data-key]")) e.dataset.path = `firewall.forward.${name}.${e.dataset.key}`;
   }
 }
-export function readFwds() {
+export function readFwds(): Forward[] {
   if (!$("fwds").rows.length) return cfgOrig?.firewall?.forward ?? [];
   return [...$("fwds").rows].slice(1).map((tr) => {
     const o = structuredClone(fwdOrig[Number(tr.dataset.orig)] ?? {});
@@ -178,7 +179,7 @@ $("fwds").addEventListener("input", fwdPaths);
 
 // ---- Redirects: connections to outside servers, to a device inside.
 let redirOrig = [];
-export function renderRedirs(list) {
+export function renderRedirs(list: Redirect[]) {
   redirOrig = list.map((r) => structuredClone(r));
   const t = $("redirs");
   t.replaceChildren(el("tr", {}, ["On", "Name", "From zone", "Protocol", "Port", "To", "Connections", ""].map((h) => el("th", { textContent: h }))));
@@ -207,7 +208,7 @@ function redirPaths() {
     for (const e of tr.querySelectorAll("[data-key]")) e.dataset.path = `firewall.redirect.${name}.${e.dataset.key}`;
   }
 }
-export function readRedirs() {
+export function readRedirs(): Redirect[] {
   if (!$("redirs").rows.length) return cfgOrig?.firewall?.redirect ?? [];
   return [...$("redirs").rows].slice(1).map((tr) => {
     const o = structuredClone(redirOrig[Number(tr.dataset.orig)] ?? {});
@@ -231,15 +232,15 @@ $("addredir").onclick = () => {
 $("redirs").addEventListener("input", redirPaths);
 
 // Zone matrix of the working copy: who may open connections to whom.
-export function renderMatrix(c) {
+export function renderMatrix(c: Config) {
   const defs = c.zone ?? [];
-  const zone = (n) => n === "wan" ? { name: "wan", input: "drop", forward_to: [] }
+  const zone = (n): Zone => n === "wan" ? { name: "wan", input: "drop", forward_to: [] }
     : defs.find((z) => z.name === n) ?? (n === "lan" ? { name: "lan", input: "accept", forward_to: ["wan"] } : null);
   const names = ["wan", ...zoneNames(defs)];
   const used = (n) => n === "wan" || (c.network ?? []).some((x) => (x.zone ?? "lan") === n);
   const head = el("tr", {}, [el("th", { textContent: "From \\ to" }), ...names.map((n) => el("th", { textContent: n })), el("th", { textContent: "Router itself" })]);
   const body = names.map((from) => {
-    const z = zone(from) ?? { forward_to: [] };
+    const z: Partial<Zone> = zone(from) ?? { forward_to: [] };
     const cells = names.map((to) => {
       if (from === to) return el("td", { className: "muted", textContent: from === "wan" ? "–" : "same zone" });
       const ok = (z.forward_to ?? ["wan"]).includes(to);

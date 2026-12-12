@@ -1,11 +1,12 @@
 // System page, disks: health (SMART / NVMe), the data partition, self-tests.
-import { api, ensureLogin } from "../api.js";
-import { $, bytes, dur, esc, n, rows } from "../lib/util.js";
-import { refresh } from "../status.js";
+import { api, ensureLogin } from "../api";
+import { $, bytes, dur, esc, n, rows } from "../lib/util";
+import { refresh } from "../status";
+import type { Status } from "../types/status";
 
 // disk_health = [{name, desc, store, verdict, findings, temperature_c, ...}]
 // (docs/disk-health.md §2.4): the disks that report health.
-export function showDisk(list) {
+export function showDisk(list: Status["disk_health"]) {
   $("diskcard").hidden = !list?.length;
   if (!list?.length) return;
   const dash = (v, f = (x) => x) => v === null || v === undefined ? "–" : f(v);
@@ -33,7 +34,7 @@ export function showDisk(list) {
 const PART_KIND = { "0x0c": "boot (FAT32)", "0xda": "leatos" };
 const meter = (used, total) => `<div class="fill"><i class="live" style="width:${Math.min(100, total ? 100 * used / total : 0).toFixed(1)}%"></i></div>`;
 const AREA_TEXT = { config: "config", leases: "DHCP leases, RTC mark", images: "stored kernels", blocklst: "blocklist set", log: "log" };
-export function showData(d) {
+export function showData(d: Status["data"]) {
   $("datacard").hidden = !d;
   if (!d) return;
   const mib = (m) => bytes(m * 1048576);
@@ -104,7 +105,7 @@ $("dataconfirm").onclick = async () => {
 // result). A fast test may never be seen running, and its result may look
 // like the one before, so the reading's age decides, not a change.
 let selftestAt = 0;
-function selftestMsg(list) {
+function selftestMsg(list: Status["disk_health"]) {
   if (!selftestAt) return;
   const d = list.find((x) => x.store) ?? list[0];
   const readAt = Date.now() - (d.read_s_ago ?? Infinity) * 1000;

@@ -1,11 +1,12 @@
 // Routes page: static routes and the routing table in use.
-import { cfgOrig, updatePending } from "../config.js";
-import { $, el, esc, rows } from "../lib/util.js";
-import { st } from "../status.js";
+import { cfgOrig, updatePending } from "../config";
+import { $, el, esc, rows } from "../lib/util";
+import { st } from "../status";
+import type { Route } from "../types/config";
 
 // ---- Static routes, and the routing table in use.
 let routeOrig = [];
-export function renderRoutes(list) {
+export function renderRoutes(list: Route[]) {
   routeOrig = list.map((r) => structuredClone(r));
   const t = $("routes");
   t.replaceChildren(el("tr", {}, ["On", "Name", "Destination", "Via router", "State", ""].map((h) => el("th", { textContent: h }))));
@@ -27,7 +28,7 @@ function routePaths() {
     for (const e of tr.querySelectorAll("[data-key]")) e.dataset.path = `route.${name}.${e.dataset.key}`;
   }
 }
-export function readRoutes() {
+export function readRoutes(): Route[] {
   if (!$("routes").rows.length) return cfgOrig?.route ?? [];
   return [...$("routes").rows].slice(1).map((tr) => {
     const o = structuredClone(routeOrig[Number(tr.dataset.orig)] ?? {});
@@ -47,7 +48,7 @@ export function renderRouteTable() {
         `<td>${esc(r.kind)}${r.active ? "" : " (not in use)"}</td><td>${esc(r.name ?? "")}</td></tr>`).join("")
     : rows([["Routes", st ? "none (no address yet)" : "–"]]);
   const by = Object.fromEntries(rs.filter((r) => r.name).map((r) => [r.name, r]));
-  for (const td of document.querySelectorAll("#routes [data-rstate]")) {
+  for (const td of document.querySelectorAll<HTMLElement>("#routes [data-rstate]")) {
     const r = by[td.dataset.rstate];
     td.textContent = !r ? "–" : r.active ? `in use, via ${r.dev}`
       : r.dst.includes(":") ? "not in use: the router is in no network's unique local /64 (or IPv6 is off)"

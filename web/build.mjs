@@ -1,6 +1,7 @@
 // Builds the web interface into the one page the kernel serves (docs/web-ui.md §3):
 // src/index.html is the shell; its `<script src="X"></script>` is replaced by X
-// (main.js, which imports the rest) bundled with esbuild (one IIFE, inline), each
+// (main.ts, which imports the rest) bundled with esbuild (one IIFE, inline; types are only
+// stripped: `npm run check` type-checks), each
 // `<link rel="stylesheet" href="Y">` by Y as it is, in a <style>. The page must keep
 // exactly one inline script: mgmt.rs builds the CSP from its hash, the lab checks both.
 //

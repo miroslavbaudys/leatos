@@ -1,6 +1,7 @@
 // Overview: CPU load per core, temperature, memory and throughput charts.
-import { $, bits, bytes, n } from "../lib/util.js";
-import { page } from "../nav.js";
+import { $, bits, bytes, n } from "../lib/util";
+import { page } from "../nav";
+import type { Status } from "../types/status";
 
 // ================= CPU load per core =================
 // cpu.cores[c] = samples [busy, datapath, service] in permille, oldest
@@ -84,7 +85,7 @@ function cpuHover(c, ev) {
 window.addEventListener("resize", () => { cpuCores.forEach((_, c) => drawCpu(c)); drawRate(); drawLine("temp"); drawLine("mem"); });
 // Single-series charts over the last 5 minutes, one sample per cpu.interval_s
 // (temperature, memory): lines[id] = {s, lo, hi, axis(v), tip(v), label, color}.
-const lines = {}, lineEv = {};
+const lines: Record<string, any> = {}, lineEv = {};
 export function drawLine(id) {
   const svg = $(id + "chart"), o = lines[id];
   if (!o || page !== "") return;
@@ -123,7 +124,7 @@ const avgLabel = (len) => { const secs = len * cpuInterval; return secs >= 60 ? 
 const avg = (s) => s.reduce((a, v) => a + v, 0) / s.length;
 // temp = {cpu_mc, htc_mc, history_mc} (milli-°C) or null.
 const degC = (mc) => (mc / 1000).toFixed(1) + " °C";
-export function showTemp(t) {
+export function showTemp(t: Status["temp"]) {
   $("tempbox").hidden = !t;
   $("cpuhead").textContent = t ? "CPU load per core and temperature" : "CPU load per core";
   if (!t) { delete lines.temp; return; }
@@ -141,7 +142,7 @@ export function showTemp(t) {
 // memory = {ram, kernel, staging, heap (bytes), history_used_kib} or null;
 // heap.used = now.
 
-export function showMem(m, heap, pool) {
+export function showMem(m: Status["memory"], heap: Status["heap"], pool: Status["pool"]) {
   $("memcard").hidden = !m;
   if (!m) { delete lines.mem; return; }
   const s = m.history_used_kib.map((k) => k * 1024), MiB = 1 << 20;
@@ -155,7 +156,7 @@ export function showMem(m, heap, pool) {
     `, heap ${bytes(m.heap)} · packet buffers ${n(pool.capacity - pool.free)} of ${n(pool.capacity)} in use (incl. NIC receive rings)`;
   drawLine("mem");
 }
-export function showCpu(cpu) {
+export function showCpu(cpu: Status["cpu"]) {
   cpuCores = cpu.cores; cpuInterval = cpu.interval_s;
   cpuCores.forEach((s, c) => {
     cpuChart(c);
@@ -182,10 +183,10 @@ export function showCpu(cpu) {
 const RATE_N = 300, RATE_STEP_S = 1;
 export let rateHist = [], prevIfs = null, rateEv = null, ifRates = {};
 export const setPrevIfs = (v) => { prevIfs = v; };
-export function trackRates(st) {
+export function trackRates(st: Status) {
   const h = st.interfaces[0] && st.interfaces[0].rate_history_kbit;
   rateHist = h ? h.slice(-RATE_N).map(([rx, tx]) => [rx * 1000, tx * 1000]) : [];
-  const now = performance.now(), cur = {};
+  const now = performance.now(), cur: Record<string, { rx: number; tx: number }> = {};
   for (const i of st.interfaces) cur[i.name] = { rx: i.rx_bytes, tx: i.tx_bytes };
   if (prevIfs && now > prevIfs.t) {
     const dt = (now - prevIfs.t) / 1000;

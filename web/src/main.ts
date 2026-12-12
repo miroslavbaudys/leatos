@@ -1,31 +1,31 @@
-import { $ } from "./lib/util.js";
+import { $ } from "./lib/util";
 // The page's script: each module wires its own page; this one starts it.
-import "./lib/util.js";
-import "./nav.js";
-import "./components/dialogs.js";
-import "./api.js";
-import "./pages/overview.js";
-import "./pages/disk.js";
-import "./pages/dns.js";
-import "./status.js";
-import "./pages/clients.js";
-import "./config.js";
-import "./pages/lan.js";
-import "./pages/networks.js";
-import "./pages/firewall.js";
-import "./pages/routes.js";
-import "./pages/mdns.js";
-import "./components/multiselect.js";
-import "./pages/wan.js";
-import "./pages/system.js";
-import "./pages/logs.js";
-import "./lib/x25519.js";
-import "./lib/qr.js";
-import "./pages/wireguard.js";
-import { authAvailable, lock, setAuthAvailable, showLogin, token, unlock } from "./api.js";
-import { loadConfig } from "./config.js";
-import { route } from "./nav.js";
-import { refresh } from "./status.js";
+import "./lib/util";
+import "./nav";
+import "./components/dialogs";
+import "./api";
+import "./pages/overview";
+import "./pages/disk";
+import "./pages/dns";
+import "./status";
+import "./pages/clients";
+import "./config";
+import "./pages/lan";
+import "./pages/networks";
+import "./pages/firewall";
+import "./pages/routes";
+import "./pages/mdns";
+import "./components/multiselect";
+import "./pages/wan";
+import "./pages/system";
+import "./pages/logs";
+import "./lib/x25519";
+import "./lib/qr";
+import "./pages/wireguard";
+import { authAvailable, lock, setAuthAvailable, showLogin, token, unlock } from "./api";
+import { loadConfig } from "./config";
+import { route } from "./nav";
+import { refresh } from "./status";
 
 // The menu sticks below the top bar, whose height depends on fonts and on
 // how its status line wraps: --toph follows the bar's real height.

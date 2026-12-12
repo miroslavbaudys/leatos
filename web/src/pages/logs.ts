@@ -1,11 +1,11 @@
 // Logs page: the RAM, boot, previous-boot and disk logs.
-import { api, authAvailable } from "../api.js";
-import { $, n } from "../lib/util.js";
-import { page } from "../nav.js";
+import { api, authAvailable } from "../api";
+import { $, n } from "../lib/util";
+import { page } from "../nav";
 
 // ================= Logs =================
 let logText = "", logTimer = null;
-function showLog(keepTop) {
+function showLog(keepTop?) {
   const q = $("logq").value.trim().toLowerCase();
   const lines = logText.split("\n");
   const shown = q ? lines.filter((x) => x.toLowerCase().includes(q)) : lines;

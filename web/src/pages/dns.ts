@@ -1,16 +1,18 @@
 // DNS page: blocking (blocklists), the cache, local names ([[dns.host]]).
-import { api, ensureLogin } from "../api.js";
-import { multiSelect } from "../components/multiselect.js";
-import { cfgOrig, setp, updatePending } from "../config.js";
-import { $, bytes, el, esc, n, rows } from "../lib/util.js";
-import { netItems, netNames } from "./networks.js";
-import { st } from "../status.js";
+import { api, ensureLogin } from "../api";
+import { multiSelect } from "../components/multiselect";
+import { cfgOrig, setp, updatePending } from "../config";
+import { $, bytes, el, esc, n, rows } from "../lib/util";
+import { netItems, netNames } from "./networks";
+import { st } from "../status";
+import type { Dns } from "../types/status";
+import type { Config, DnsBlocklist, DnsHost } from "../types/config";
 
 // ================= DNS blocking =================
 // st.dns.block: null when off; sources[0] = the config's own names, then
 // one per [[dns.blocklist]] (docs/dns-blocklists.md §6).
 const ago = (s) => s === null || s === undefined ? "–" : s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${(s / 3600).toFixed(1)} h` : `${Math.round(s / 86400)} d`;
-export function blockStatus(b) {
+export function blockStatus(b: Dns["block"]) {
   $("blockst").innerHTML = b ? rows([
     ["Entries", `${n(b.names)} blocked · ${n(b.allow_names)} allowed · ${bytes(b.bytes)}`],
     ["Queries", `${n(b.blocked)} blocked · ${n(b.allowed)} let through by "never block"` + (b.by_network.length ? " · " + b.by_network.map((x) => `${esc(x.name)} ${n(x.blocked)}`).join(", ") : "")],
@@ -19,7 +21,7 @@ export function blockStatus(b) {
   ]) : rows([["State", "off: no list and no name saved"]]);
   // Each saved list's state in its row (by URL); new rows say "not saved".
   const by = Object.fromEntries((b?.sources ?? []).slice(1).map((l) => [l.name, l]));
-  for (const td of document.querySelectorAll("#blocklists [data-bstate]")) {
+  for (const td of document.querySelectorAll<HTMLElement>("#blocklists [data-bstate]")) {
     const l = by[td.dataset.bstate];
     td.innerHTML = !l ? '<span class="muted">not saved</span>'
       : `${esc(l.state === "stored" ? "saved copy" : l.state.replace("_", " "))}${l.error ? ` <span class="muted">· ${esc(l.error)}</span>` : ""}`
@@ -36,7 +38,7 @@ export function blockStatus(b) {
 }
 // ---- [[dns.blocklist]] rows (by index: dns.blocklist[1].url) and [dns.block].
 let blOrig = [];
-export function renderBlock(c) {
+export function renderBlock(c: Config) {
   const blk = c.dns?.block ?? {};
   $("blockdeny").value = (blk.deny ?? []).join("\n");
   $("blockallow").value = (blk.allow ?? []).join("\n");
@@ -44,7 +46,7 @@ export function renderBlock(c) {
   $("blockrefresh").value = blk.refresh_hours ?? "";
   renderBlocklists(c.dns?.blocklist ?? []);
 }
-export function renderBlocklists(list) {
+export function renderBlocklists(list: DnsBlocklist[]) {
   blOrig = list.map((x) => structuredClone(x));
   const t = $("blocklists");
   t.replaceChildren(el("tr", {}, ["URL", "Networks", "State", ""].map((h) => el("th", { textContent: h }))));
@@ -67,7 +69,7 @@ function blocklistPaths() {
     for (const e of tr.querySelectorAll("[data-key]")) e.dataset.path = `dns.blocklist[${i}].${e.dataset.key}`;
   });
 }
-export function readBlocklists() {
+export function readBlocklists(): DnsBlocklist[] {
   if (!$("blocklists").rows.length) return cfgOrig?.dns?.blocklist ?? [];
   return blRows().map((tr) => {
     const o = structuredClone(blOrig[Number(tr.dataset.orig)] ?? {});
@@ -79,7 +81,7 @@ export function readBlocklists() {
   });
 }
 // [dns.block] from the fields, defaults left out (as the router writes it).
-export function readBlock(c) {
+export function readBlock(c: Config) {
   const lines = (id) => $(id).value.split(/[\s,]+/).filter((x) => x);
   const blk = { ...(c.dns?.block ?? {}) };
   const deny = lines("blockdeny"), allow = lines("blockallow");
@@ -125,7 +127,7 @@ $("blockname").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.p
 // The DNS cache's fill: live entries answer, stale ones only when the
 // upstream fails (serve-stale), expired ones wait to be evicted or
 // replaced. Live evictions mean the cache is too small.
-export function dnsCache(d) {
+export function dnsCache(d: Dns) {
   const c = d.cache, held = c.live + c.stale + c.expired, pct = (v) => (100 * v / c.limit).toFixed(1) + "%";
   const asked = d.cache_hits + d.forwarded;
   return `<div class=fill title="live · stale · expired, of ${n(c.limit)}"><i class=live style="width:${pct(c.live)}"></i><i class=stale style="width:${pct(c.stale)}"></i><i class=dead style="width:${pct(c.expired)}"></i></div>`
@@ -138,7 +140,7 @@ export function dnsCache(d) {
 // ---- Local DNS names (docs/dns-views.md): [[dns.host]], by index (as the
 // router's validation names them: dns.host[2].name).
 let hostsOrig = [];
-export function renderHosts(list) {
+export function renderHosts(list: DnsHost[]) {
   hostsOrig = list.map((h) => structuredClone(h));
   const t = $("dnshosts");
   t.replaceChildren(el("tr", {}, ["Name", "Address", "Answered to", "Hits", ""].map((h) => el("th", { textContent: h }))));
@@ -159,14 +161,14 @@ export function renderHosts(list) {
 // address as saved; "–" for names not saved yet.
 export function renderHostHits() {
   const by = Object.fromEntries((st?.dns?.hosts ?? []).map((h) => [`${h.name.toLowerCase()}|${h.ip}`, h.hits]));
-  for (const td of document.querySelectorAll("#dnshosts [data-hhits]")) td.textContent = td.dataset.hhits in by ? n(by[td.dataset.hhits]) : "–";
+  for (const td of document.querySelectorAll<HTMLElement>("#dnshosts [data-hhits]")) td.textContent = td.dataset.hhits in by ? n(by[td.dataset.hhits]) : "–";
 }
 function hostPaths() {
   [...$("dnshosts").rows].slice(1).forEach((tr, i) => {
     for (const e of tr.querySelectorAll("[data-key]")) e.dataset.path = `dns.host[${i}].${e.dataset.key}`;
   });
 }
-export function readHosts() {
+export function readHosts(): DnsHost[] {
   if (!$("dnshosts").rows.length) return cfgOrig?.dns?.host ?? [];
   return [...$("dnshosts").rows].slice(1).map((tr) => {
     const o = structuredClone(hostsOrig[Number(tr.dataset.orig)] ?? {});
@@ -179,7 +181,7 @@ export function readHosts() {
   });
 }
 // Before saving: names outside the local domains override public names.
-export function renderHostWarn(c) {
+export function renderHostWarn(c: Config) {
   const doms = [c.dns?.domain ?? "home.arpa", ...(c.network ?? []).map((x) => x.domain).filter((d) => d)].map((d) => d.toLowerCase());
   const out = [];
   for (const h of c.dns?.host ?? []) {

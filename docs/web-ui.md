@@ -1,6 +1,6 @@
 # Web interface from sources: `web/`, built into one page
 
-Status: steps 1–2 done (2026-12-12), roadmap M26. The page: `kernel/src/net/mgmt.html`, served by
+Status: steps 1–3 done (2026-12-12), roadmap M26. The page: `kernel/src/net/mgmt.html`, served by
 `kernel/src/net/mgmt.rs` (`GET /`), built from `web/` since step 1.
 
 The aim: the web interface written as source files (modules, shared components, types, tests)
@@ -42,40 +42,57 @@ logic (dns-views.md step 5 was once checked by hand with Node).
 
 ## 3. Layout
 
-`web/` is a project of its own outside the Cargo workspace, like `fuzz/` and `efi/`:
+`web/` is a project of its own outside the Cargo workspace, like `fuzz/` and `efi/`. As built
+(steps 1–3):
 
 ```
 web/
-  package.json, package-lock.json   esbuild, typescript (later preact)
+  package.json, package-lock.json   esbuild, typescript, linkedom (dev only), pinned exactly
+  tsconfig.json                     type check only (`npm run check`); esbuild builds
   build.mjs                         bundle → ../kernel/src/net/mgmt.html
   src/index.html                    the shell: header, nav, the pages' markup
-  src/style.css
-  src/main.ts                       boot: login, status polling, routing
-  src/api.ts                        fetch with the session, subscribe(), /api/status types
-  src/config.ts                     config.toml types, read / flatten / diff (pending changes)
-  src/components/                   multiselect, editable table, status line, dialogs
-  src/pages/                        one module per page: overview, wan, networks, …, wireguard
-  test/                             node --test with a small DOM
+  src/style.css                     inlined as it is
+  src/main.ts                       start: /api/info, then the login screen or the page
+  src/api.ts                        login screen, session, api() (fetch with the session)
+  src/nav.ts                        hash routing, the menu
+  src/status.ts                     /api/status every 2 s (refresh), handed to the pages
+  src/config.ts                     the working copy: forms ↔ /api/config.json, flatten / diff
+                                    (pending changes), review, save, export / import
+  src/types/status.ts, config.ts    /api/status and config.toml (schema v2) as types
+  src/lib/                          util ($, esc, el, formats), x25519, qr
+  src/components/                   multiselect, dialogs
+  src/pages/                        one module per page: overview, clients, wan, lan,
+                                    networks (also Interfaces), routes, dns, firewall, mdns,
+                                    wireguard, disk, system, logs
+  test/                             *.test.ts (node --test), dom.mjs (linkedom + the page's
+                                    markup), run.mjs (bundles the tests, runs them)
 ```
 
-`build.mjs` bundles `main.ts` with esbuild (one IIFE, minified), inlines it and the CSS into
-`index.html`, and writes the page.
+`build.mjs` bundles `main.ts` with esbuild (one IIFE, not minified, types only stripped),
+inlines it and the CSS into `index.html`, and writes the page. `npm run check` = `tsc` + the
+tests. `scripts/web-check.sh` builds into a temporary file and compares it with the committed
+page (fails on a difference: "run `cd web && npm run build`"), then runs the type check and the
+tests; CI's host job runs it, the "what to run" table names it for `web/` changes.
 
-As built (step 2), still JavaScript: `src/main.js` (starts the page), `api.js` (login, session,
-`api()`), `nav.js` (routing), `status.js` (the 2 s poll), `config.js` (working copy, pending
-changes, save), `lib/` (`util.js`: `$`, `esc`, `el`, formats; `x25519.js`, `qr.js`),
-`components/` (`dialogs.js`, `multiselect.js`), `pages/` (`overview`, `clients`, `wan`, `lan`,
-`networks` (also Interfaces), `routes`, `dns`, `firewall`, `mdns`, `wireguard`, `disk`,
-`system`, `logs`). Rules the bundle needs:
+Rules the bundle needs:
 
 - **Imports are read-only.** A module that changes another's variable calls the owner's setter
   (`setAuthAvailable`, `setPrevIfs`, `setSavedReboot`); esbuild fails the build otherwise.
-- **Top-level code only declares and wires handlers;** what runs at start is in `main.js`.
-  esbuild evaluates modules in dependency order, not in the order `main.js` lists them, and a
+- **Top-level code only declares and wires handlers;** what runs at start is in `main.ts`.
+  esbuild evaluates modules in dependency order, not in the order `main.ts` lists them, and a
   top-level `const` becomes `var` in the bundle: a value another module reads while loading
-  could be `undefined` without an error. `scripts/web-check.sh`: builds into a temporary file and
-compares it with the committed page (fails on a difference: "run `cd web && npm run build`");
-part of `doc-check.sh`'s place in the "what to run" table.
+  could be `undefined` without an error.
+- **Types are type-only:** no `enum`, `namespace` or parameter properties (code TypeScript
+  emits); `verbatimModuleSyntax` keeps type imports as `import type`.
+
+Types: `src/types/status.ts` is written by hand from `kernel/src/net/mgmt.rs` `status_json` (and
+the parts other modules write) and a live answer; `src/types/config.ts` from
+`crates/config/src/lib.rs`. A field the router renames must be renamed there: the check then
+names every use. Nothing checks the types against the router's real output yet (a lab check
+could compare a live `/api/status` with them). The check is not strict: `strict: false`, so
+`null` is not tracked and an unannotated parameter is `any`; `$()` returns `any` (typed element
+lookups later). The functions that take status or config parts are annotated, so what they read
+is checked.
 
 ## 4. Framework
 
@@ -157,11 +174,26 @@ wired once; in Chrome, all 13 pages' DOM identical old / new (same API answers r
 script excluded), no console errors with the router's CSP, a multi-select and the pending
 changes work; `lab-test.sh`, `cli-test.sh`. 216.6 KB, 60 KB gzipped.
 
+As built, step 3 (2026-12-12): the modules renamed to `.ts`; TypeScript 6.0.3 (7.0's launcher
+does not run on Node 18), `tsc --noEmit` clean. Type-only changes where the checker needed
+them (element generics on `querySelectorAll`, casts on `ev.target`, `?` on optional
+parameters); one dead local removed (`ago` in `renderWgStatus`), `changes()` split into a pure
+`diff(base, current)`. Tests (16): `multiSelect` (button text, gone values, select all / clear,
+search, outside click, Escape, disable), `flatten` / `diff` (keyed and ordered lists, password
+masking), the WireGuard peer cards (`renderWg` → `readWg` round trip, kept pre-shared key,
+edits and paths, uplink off, Remove, WireGuard off). The test DOM (`test/dom.mjs`) adds what
+linkedom lacks: `table.rows`, a settable `select.value`, `input.checked` mirrored by the
+attribute (for `:checked`). Controls: a status field renamed in the type fails the check at
+each use; a config field renamed (`forward_to`) gives 9 errors; breaking `flatten`, the peer
+reading or the button text fails tests. The bundle differs from step 2's only by `diff` and the
+dead local.
+
 ## 7. Open questions
 
 - Minify or not: minified output is smaller (likely 221 → ~130 KB before gzip) but makes a
   served page harder to read in a browser; a source map is not served (CSP, size).
 - Step 5 needs `Content-Encoding` in `proto_http` and a gzip file compiled in; worth it once
   the page is built anyway.
-- Tests with a DOM: `happy-dom` or `linkedom` as a dev dependency, or the few DOM calls the
-  components use, faked.
+- Tests with a DOM: linkedom chosen (step 3; small, no layout); its gaps are filled in
+  `test/dom.mjs`. The tests are bundled but not type-checked (they import `dom.mjs`; types for
+  Node would be one more dependency).

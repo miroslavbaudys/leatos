@@ -1,5 +1,5 @@
 // multiSelect(): the drop-down of check boxes.
-import { el } from "../lib/util.js";
+import { el } from "../lib/util";
 
 // ---- A drop-down of check boxes (UniFi-style) for every pick of several
 // networks, zones or services, so they all look and work the same. items:
@@ -9,6 +9,8 @@ import { el } from "../lib/util.js";
 // else "Select all" and "Clear". Reading: its data-key element's
 // input[type=checkbox]:checked values. A tick, or a footer link, fires
 // "change" on the form like any input.
+// The element multiSelect returns: its controls hang on it as .msel.
+type MselHost = HTMLElement & { msel: { open(on: boolean): void; place(): void } };
 export function multiSelect({ key, items, chosen = [], empty = "None", all = "" }) {
   const have = new Set(items.map(([v]) => v));
   const gone = (v) => v === "wireguard" ? ["wireguard", "WireGuard peers (WireGuard off)", "WireGuard peers"] : [v, `${v} (gone)`, v];
@@ -20,7 +22,7 @@ export function multiSelect({ key, items, chosen = [], empty = "None", all = "" 
   const pick = el("div", { className: "msel", dataset: { key } });
   const fire = () => { sync(); pick.dispatchEvent(new Event("change", { bubbles: true })); };
   const tick = (on) => { for (const b of boxes) b.firstChild.checked = on; fire(); };
-  const link = (text, fn, title) => el("button", { type: "button", className: "msel-link", textContent: text, title: title ?? "", onclick: fn });
+  const link = (text, fn, title?) => el("button", { type: "button", className: "msel-link", textContent: text, title: title ?? "", onclick: fn });
   const foot = el("div", { className: "msel-foot" }, all ? [link(all, () => { tick(false); open(false); btn.focus(); }, `Nothing ticked: ${all.toLowerCase()}`)]
     : [link("Select all", () => tick(true)), link("Clear", () => tick(false))]);
   const panel = el("div", { className: "msel-panel", hidden: true }, [search, el("div", { className: "msel-list" }, [...boxes, nomatch]), foot]);
@@ -62,8 +64,8 @@ export function multiSelect({ key, items, chosen = [], empty = "None", all = "" 
 // A click outside an open picker closes it; a scroll or resize moves it
 // along with its button.
 document.addEventListener("click", (e) => {
-  for (const m of document.querySelectorAll(".msel")) if (!m.contains(e.target) && !m.querySelector(".msel-panel").hidden) m.msel.open(false);
+  for (const m of document.querySelectorAll<MselHost>(".msel")) if (!m.contains(e.target as Node) && !m.querySelector<HTMLElement>(".msel-panel").hidden) m.msel.open(false);
 });
 for (const ev of ["scroll", "resize"]) {
-  addEventListener(ev, () => { for (const m of document.querySelectorAll(".msel")) if (!m.querySelector(".msel-panel").hidden) m.msel.place(); }, true);
+  addEventListener(ev, () => { for (const m of document.querySelectorAll<MselHost>(".msel")) if (!m.querySelector<HTMLElement>(".msel-panel").hidden) m.msel.place(); }, true);
 }

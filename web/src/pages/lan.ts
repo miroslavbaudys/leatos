@@ -1,7 +1,8 @@
 // LAN & DHCP page: static leases ([[dhcp.static]]).
-import { lanPath, updatePending } from "../config.js";
-import { $ } from "../lib/util.js";
-import { showLeases } from "./clients.js";
+import { lanPath, updatePending } from "../config";
+import { $ } from "../lib/util";
+import { showLeases } from "./clients";
+import type { StaticLease } from "../types/config";
 
 export function staticRow(s = {}) {
   if (!$("statics").rows.length) staticHead();
@@ -23,9 +24,9 @@ function renumber() {
     inp.dataset.path = lanPath(`dhcp.static[${i}].${inp.dataset.key}`);
   }));
 }
-export function readStatics() {
+export function readStatics(): StaticLease[] {
   return [...$("statics").rows].slice(1).map((tr) => {
-    const o = {};
+    const o = {} as StaticLease;
     tr.querySelectorAll("input").forEach((i) => { if (i.value.trim()) o[i.dataset.key] = i.value.trim(); });
     return o;
   }).filter((o) => Object.keys(o).length);

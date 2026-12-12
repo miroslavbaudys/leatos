@@ -1,18 +1,20 @@
 // Interfaces (NIC settings per port) and Networks (VLANs) pages; the networks
+import type { Status } from "../types/status";
+import type { Network } from "../types/config";
 // as multiSelect items.
-import { cfgOrig, getp, updatePending } from "../config.js";
-import { $, el } from "../lib/util.js";
-import { showLeases } from "./clients.js";
-import { readBlocklists, renderBlocklists } from "./dns.js";
-import { readZones, renderRuleHits } from "./firewall.js";
-import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy } from "./mdns.js";
-import { st } from "../status.js";
+import { cfgOrig, getp, updatePending } from "../config";
+import { $, el } from "../lib/util";
+import { showLeases } from "./clients";
+import { readBlocklists, renderBlocklists } from "./dns";
+import { readZones, renderRuleHits } from "./firewall";
+import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy } from "./mdns";
+import { st } from "../status";
 
 // ---- Network cards: a row per port name the router knows (/api/status
 // port_names), present or not, so a stored value can always be changed;
 // each says what the port's NIC does with it and what is in effect.
 let nicKey = "";
-export function renderNicPorts(st) {
+export function renderNicPorts(st: Status) {
   const ifs = st.interfaces ?? [];
   const names = [...new Set([...(st.port_names ?? []), ...ifs.map((i) => i.name)])];
   const byName = Object.fromEntries(ifs.map((i) => [i.name, i]));
@@ -79,7 +81,7 @@ export function zoneNames(zones = readZones()) {
 }
 // The LAN ports a network may use: those this router has (status), plus
 // any a network names (the same config boots on machines with fewer).
-function lanPorts(extra) {
+function lanPorts(extra?) {
   const v = (st?.interfaces ?? []).map((i) => i.name).filter((n) => n.startsWith("lan"));
   if (!v.length) v.push("lan0");
   if (extra && !v.includes(extra)) v.push(extra);
@@ -94,7 +96,7 @@ export function refreshPortMenus() {
   const key = lanPorts().join(",");
   if (key !== portMenuKey) {
     portMenuKey = key;
-    for (const sel of document.querySelectorAll('#nets select[data-key="ports"]')) {
+    for (const sel of document.querySelectorAll<HTMLSelectElement>('#nets select[data-key="ports"]')) {
       const cur = sel.value;
       sel.replaceChildren(...lanPorts(cur).map((p) => el("option", { value: p, textContent: p })));
       sel.value = cur;
@@ -103,12 +105,12 @@ export function refreshPortMenus() {
   // A network on a port this router lacks (the same config on another
   // machine, a NIC gone): kept, but not in use; the boot log says so too.
   const present = new Set((st?.interfaces ?? []).map((i) => i.name));
-  for (const sel of document.querySelectorAll('#nets select[data-key="ports"]')) {
+  for (const sel of document.querySelectorAll<HTMLSelectElement>('#nets select[data-key="ports"]')) {
     const note = sel.parentElement?.querySelector("[data-port-note]");
     if (note) note.textContent = st && !present.has(sel.value) ? `no ${sel.value} on this router: not in use` : "";
   }
 }
-export function renderNets(list) {
+export function renderNets(list: Network[]) {
   const t = $("nets");
   t.replaceChildren(el("tr", {}, ["Name", "Port", "VLAN", "Router address / prefix", "Zone", "DHCP", "IPv6", "Clients", ""].map((h) => el("th", { textContent: h }))));
   const first = list[0];
@@ -122,7 +124,7 @@ export function renderNets(list) {
   renderNetStatus();
   renderRuleHits();
 }
-function netRow(n = {}, i = netOrig.length) {
+function netRow(n: any = {}, i = netOrig.length) {
   const tr = el("tr", { dataset: { orig: String(i) } });
   const inp = (key, props) => el("td", {}, [el("input", { value: n[key] ?? "", ...props, dataset: { key } })]);
   const zone = el("select", { dataset: { key: "zone" } });
@@ -190,7 +192,7 @@ export function netPaths() {
       r.querySelectorAll("[data-skey]").forEach((e) => { e.dataset.path = `network.${name}.dhcp.static[${i}].${e.dataset.skey}`; }));
   }
 }
-export function readNets() {
+export function readNets(): Network[] {
   if (!$("nets").rows.length) return null;
   return netMainRows().map((tr) => {
     const o = structuredClone(netOrig[Number(tr.dataset.orig)] ?? {});
@@ -225,7 +227,7 @@ export function readNets() {
 }
 export function renderNetStatus() {
   const by = Object.fromEntries((st?.networks ?? []).map((n) => [n.name, n]));
-  for (const td of document.querySelectorAll("#nets [data-leases]")) {
+  for (const td of document.querySelectorAll<HTMLElement>("#nets [data-leases]")) {
     const n = by[td.dataset.leases];
     td.textContent = !n ? "–" : n.dhcp ? String(n.leases) : "no DHCP";
   }

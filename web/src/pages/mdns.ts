@@ -1,12 +1,13 @@
 // Firewall page, mDNS: reflect rules and browse over DNS ([[mdns.proxy]]).
-import { multiSelect } from "../components/multiselect.js";
-import { cfgOrig, updatePending } from "../config.js";
-import { $, el, n } from "../lib/util.js";
-import { netItems, netNames, readNets } from "./networks.js";
-import { st } from "../status.js";
+import { multiSelect } from "../components/multiselect";
+import { cfgOrig, updatePending } from "../config";
+import { $, el, n } from "../lib/util";
+import { netItems, netNames, readNets } from "./networks";
+import { st } from "../status";
+import type { Config, MdnsProxy, MdnsReflect } from "../types/config";
 
 // ---- mDNS across networks (docs/mdns.md): reflect rules, by network.
-const MDNS_PRESETS = [
+const MDNS_PRESETS: [string, string[]][] = [
   ["AirPlay", ["_airplay._tcp", "_raop._tcp"]],
   ["Chromecast", ["_googlecast._tcp"]],
   ["Printers", ["_ipp._tcp", "_ipps._tcp", "_pdl-datastream._tcp", "_printer._tcp"]],
@@ -34,7 +35,7 @@ function serviceInput(services) {
   return [svc, preset];
 }
 // The networks of the working copy (the LAN page's first, then the others).
-export function renderMdns(list) {
+export function renderMdns(list: MdnsReflect[]) {
   mdnsOrig = list.map((r) => structuredClone(r));
   const nets = netNames();
   const t = $("mdns");
@@ -61,7 +62,7 @@ function mdnsPaths() {
     for (const e of tr.querySelectorAll("[data-key]")) e.dataset.path = `mdns.reflect.${name}.${e.dataset.key}`;
   }
 }
-export function readMdns() {
+export function readMdns(): MdnsReflect[] {
   if (!$("mdns").rows.length) return cfgOrig?.mdns?.reflect ?? [];
   return [...$("mdns").rows].slice(1).map((tr) => {
     const o = structuredClone(mdnsOrig[Number(tr.dataset.orig)] ?? {});
@@ -77,7 +78,7 @@ export function readMdns() {
 // Before saving: what the router would refuse (a zone without mdns) and
 // what would not work (clients that cannot open connections to the
 // devices found).
-export function renderMdnsWarn(c) {
+export function renderMdnsWarn(c: Config) {
   const defs = c.zone ?? [];
   const zone = (n) => defs.find((z) => z.name === n) ?? (n === "lan" ? { name: "lan", input: "accept", forward_to: ["wan"] } : null);
   const zoneOf = (net) => (c.network ?? []).find((x) => x.name === net)?.zone ?? "lan";
@@ -122,7 +123,7 @@ let mdnsProxyOrig = [];
 function netDomain(c, net) {
   return ((c.network ?? []).find((x) => x.name === net)?.domain || c.dns?.domain || "home.arpa").toLowerCase();
 }
-export function renderMdnsProxy(list) {
+export function renderMdnsProxy(list: MdnsProxy[]) {
   mdnsProxyOrig = list.map((r) => structuredClone(r));
   const nets = netNames();
   const c = cfgOrig ? { ...cfgOrig, network: [cfgOrig.network[0], ...(readNets() ?? cfgOrig.network.slice(1))] } : {};
@@ -154,7 +155,7 @@ function mdnsProxyPaths() {
     for (const e of tr.querySelectorAll("[data-key]")) e.dataset.path = `mdns.proxy.${name}.${e.dataset.key}`;
   }
 }
-export function readMdnsProxy() {
+export function readMdnsProxy(): MdnsProxy[] {
   if (!$("mdnsproxy").rows.length) return cfgOrig?.mdns?.proxy ?? [];
   return [...$("mdnsproxy").rows].slice(1).map((tr) => {
     const o = structuredClone(mdnsProxyOrig[Number(tr.dataset.orig)] ?? {});
@@ -172,7 +173,7 @@ export function readMdnsProxy() {
 // Before saving: what the router refuses (the "from" zone without mdns,
 // one domain for two networks) and what would not work (clients that
 // cannot open connections to the devices found).
-export function renderMdnsProxyWarn(c) {
+export function renderMdnsProxyWarn(c: Config) {
   const defs = c.zone ?? [];
   const zone = (zn) => defs.find((z) => z.name === zn) ?? (zn === "lan" ? { name: "lan", input: "accept", forward_to: ["wan"] } : null);
   const zoneOf = (net) => net === "wireguard" ? (c.wireguard?.zone ?? "lan") : (c.network ?? []).find((x) => x.name === net)?.zone ?? "lan";

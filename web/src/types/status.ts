@@ -1,0 +1,410 @@
+// GET /api/status, as kernel/src/net/mgmt.rs `status_json` writes it (with the parts other
+// modules write: wan4, wan6, pppoe, dot, wg, disk_health, datapart). Written by hand from that
+// source and a live answer: what the page reads is typed; when the router renames or drops a
+// field, change it here and the type check names every use (docs/web-ui.md §6 step 3).
+// `| null`: the router writes null (feature off, nothing known yet).
+
+export interface Status {
+  version: string;
+  build: string;
+  /** FNV-1a of the page the router serves: an open tab reloads when it changes. */
+  page: string;
+  image: { source: string; trial: Trial | null };
+  arch: "x86_64" | "aarch64";
+  cmdline: string;
+  /** Where the config came from. */
+  config: string;
+  /** Boot arguments that override a config path: path → "key=value". */
+  overrides: Record<string, string>;
+  store: boolean;
+  /** Disks the store probe looked at. */
+  disks: string[];
+  data: DataPartition | null;
+  trial: Trial | null;
+  uptime_s: number;
+  forwarded: number;
+  dropped: number;
+  tx_failed: number;
+  nic_lock_waits: { rx: number; tx: number; rx_us: number; tx_us: number };
+  vlan_drops: number;
+  conntrack: number;
+  early_drops: number;
+  conntrack_pass_us: LastMax;
+  housekeeping_us: LastMax;
+  revoked: number;
+  rejected: number;
+  icmp_errors: number;
+  unreachable6: number;
+  neigh_probes: number;
+  lan_nd: {
+    arp_replies: number; na_sent: number; conflicts: number;
+    local_no_route: number; local_queued: number; local_dropped: number;
+  };
+  wan_nd: { medium: "ppp" | "ip" | "eth"; arp_replies: number; na_sent: number };
+  wan_dhcp: { state: string; sent: number; received: number; naks: number; ignored: number; send_failed: number };
+  local: {
+    udp_dropped: number; udp_unbound: number; echo_replies: number; other_dropped: number;
+    tcp: Record<string, number | unknown[]>;
+  };
+  pool: { free: number; capacity: number; alloc_failures: number };
+  heap: {
+    used: number; free: number; allocator: string; fragments: number | null; live: number;
+    alloc: OpTimes; dealloc: OpTimes; lock_wait: OpTimes;
+  };
+  cpu: Cpu;
+  temp: Temp | null;
+  disk_health: DiskHealth[];
+  memory: Memory | null;
+  microcode: { cpu: string; levels: (string | null)[] } | null;
+  wan_lease: WanLease | null;
+  pppoe: Pppoe | null;
+  pppoe_drops: number;
+  fragments: { forwarded: number; parked: number; park_drops: number; split: number; split_drops: number };
+  /** Forwarder drop reasons (fwd::forwarder::DropReason names) → packets. */
+  drop_reasons: Record<string, number>;
+  entropy: string;
+  mgmt: {
+    on_wan: boolean; auth: boolean; password: string; upgrade: boolean; persist: boolean;
+    origin_check: boolean;
+    refused: { host: number; cross_site: number };
+    throttle: { sources: number; throttled: number; hash_busy: number; evicted: number };
+  };
+  /** Every port name the config may use (wan0, lan0, …), present or not. */
+  port_names: string[];
+  /** One per port, wan0 first. */
+  interfaces: Interface[];
+  /** The WAN ingress shaper; null when it is off. */
+  ingress: Queue & { charged_bytes: number; failsafe_releases: number } | null;
+  dhcp_leases: Lease[];
+  networks: Network[];
+  wan_ipv6: WanIpv6 | null;
+  routes: Route[];
+  routes6: { name: string; dst: string; via: string; active: boolean }[];
+  rules: Hits[];
+  forwards: Hits[];
+  redirects: Hits[];
+  mdns: MdnsStats[];
+  /** Only with the DNS-SD proxy on. */
+  mdns_proxy?: {
+    queries: number; answered: number; no_data: number; held: number; mdns_queries: number;
+    purged: number; truncated: number; foreign_addresses: number; records: number;
+  };
+  /** Missing while the LAN services are not up. */
+  dns?: Dns;
+  time: Time;
+  wg: Wg | null;
+  watchdog: { enabled: boolean; hardware: string | null; hw_secs: number; last_reset_by_watchdog: boolean } | null;
+}
+
+export interface Trial { seq: number; remaining_s: number }
+export interface LastMax { last: number; max: number }
+export interface OpTimes { count: number; avg_ns: number; max_ns: number }
+
+export interface Cpu {
+  interval_s: number;
+  /** Per core, oldest first: [busy, datapath, service] in permille. */
+  cores: [number, number, number][][];
+  tasks: { name: string; core: number; ms: number; max_poll_us: number }[];
+  dp_block_max_us: Record<string, number>;
+  dp_block_by: Record<string, string>;
+  dev_irqs: number[];
+}
+
+/** Milli-°C. */
+export interface Temp { cpu_mc: number; htc_mc: number | null; history_mc: number[] }
+
+export interface Memory { ram: number; kernel: number; staging: number; heap: number; history_used_kib: number[] }
+
+/** A disk that reports health (docs/disk-health.md §2.4); verdict null: no reading yet. */
+export interface DiskHealth {
+  name: string;
+  desc: string;
+  /** The disk the store is on. */
+  store: boolean;
+  problem: string | null;
+  verdict: "passed" | "warning" | "failing" | null;
+  findings?: string[];
+  read_s_ago?: number;
+  temperature_c?: number | null;
+  temperature_max_c?: number | null;
+  temperature_warn_c?: number | null;
+  percentage_used?: number | null;
+  used_estimated?: boolean;
+  spare_pct?: number | null;
+  spare_threshold_pct?: number | null;
+  media_errors?: number | null;
+  link_errors?: number | null;
+  unsafe_shutdowns?: number | null;
+  power_cycles?: number | null;
+  power_on_hours?: number | null;
+  bytes_written?: number | null;
+  bytes_read?: number | null;
+  written_per_day?: number | null;
+  last_self_test?: { result: string; at_hours: number | null } | null;
+}
+
+/** The data partition (kernel/src/datapart.rs): in use (used), or what Create / Format would
+ * make. One type: the page tests `used` in ways the checker does not narrow without strict mode. */
+export interface DataPartition {
+  used: boolean;
+  disk_mib: number;
+  /** The disk's MBR entries; kind as "0x0c", "0xda", … */
+  partitions: { n: number; kind: string; from_mib: number; mib: number }[];
+  /** The store's areas, with their newest record's size. */
+  store: { name: string; slot_bytes: number; used_bytes: number }[];
+  // used: true
+  partition?: number;
+  mib?: number;
+  copy?: number;
+  generation?: number;
+  free_mib?: number;
+  areas?: DataArea[];
+  // used: false
+  note?: string;
+  /** What Create would make; null with create_refused saying why. */
+  create?: { partition: number; mib: number; from_mib: number; areas: string } | null;
+  create_refused?: string | null;
+  /** Format could start one again. */
+  format?: boolean;
+}
+export type DataArea =
+  | { name: string; kind: "blob"; mib: number; slot_bytes: number; used_bytes: number; a: string; b: string }
+  | { name: string; kind: "ring"; mib: number; blocks: number; in_use: number; next_seq: number; newest: unknown };
+
+export interface WanLease {
+  addr: string;
+  gateway: string | null;
+  dns: string[];
+  mtu: number;
+  /** The link under the address (PPPoE), null for DHCP. */
+  via: string | null;
+}
+
+export interface Pppoe {
+  state: string;
+  sessions: number;
+  last_error: string | null;
+  /** IPv6CP requests seen while IPv6 is off. */
+  ipv6cp_offered: number;
+  [field: string]: unknown;
+}
+
+export interface Queue {
+  shaped_kbit: number | null;
+  limit_bytes: number;
+  sent: number;
+  dropped: number;
+  aqm_drops: number;
+  blue_drops: number;
+  overflow_drops: number;
+  ecn_marked: number;
+  backlog_packets: number;
+  delay: { pkts: number; us: number; echo_pkts: number; echo_us: number };
+}
+
+export interface Interface {
+  name: string;
+  model: string;
+  mac: string;
+  vlan: { id: number; pcp: number } | null;
+  link: { up: boolean; mbps: number; full_duplex: boolean } | null;
+  addrs: string[];
+  /** wan0 only: [rx, tx] kbit/s, oldest first. */
+  rate_history_kbit?: [number, number][];
+  rx_moderation_us: number | null;
+  tx_moderation_us: number | null;
+  rx_packets: number;
+  rx_bytes: number;
+  rx_no_buf: number;
+  rx_missed: number;
+  tx_packets: number;
+  tx_bytes: number;
+  qdisc: Queue & { ack_drops: number };
+}
+
+export interface Lease {
+  network: string;
+  mac: string;
+  ip: string;
+  ipv6: string[];
+  hostname: string | null;
+  bound: boolean;
+  /** Read back from the store at boot, not yet renewed. */
+  restored: boolean;
+  expires_in_s: number;
+}
+
+export interface Network {
+  name: string;
+  port: string;
+  vlan: number;
+  ipv4: string;
+  ipv6: string | null;
+  ipv6_global: string | null;
+  ra: { sent: number; solicits: number } | null;
+  zone: string;
+  dhcp: boolean;
+  dhcp_stats: { pool_full: number; offers_reclaimed: number; declines_refused: number } | null;
+  mgmt: boolean;
+  leases: number;
+}
+
+export type WanIpv6 =
+  | {
+      source: "dhcpv6-pd" | string;
+      state: string;
+      gateway: string | null;
+      router_from: string | null;
+      prefix: string | null;
+      preferred: number;
+      valid: number;
+      addr: string | null;
+      dns: string[];
+    }
+  | { source: "static"; addr: string | null; gateway: string; state?: undefined; prefix?: undefined; valid?: undefined };
+
+export interface Route {
+  dst: string;
+  via: string | null;
+  dev: string;
+  kind: string;
+  /** Set for a configured [[route]]. */
+  name: string | null;
+  active: boolean;
+}
+
+export interface Hits { name: string; hits: number }
+
+export interface MdnsStats {
+  network: string;
+  received: number; sent: number; filtered: number; duplicate: number; rate_limited: number;
+  malformed: number; foreign: number; oversize: number; foreign_addresses: number;
+}
+
+export interface Dns {
+  /** Where the upstreams came from ("WAN lease", "config", …). */
+  source: string;
+  upstreams: string[];
+  /** DNS over TLS, one per server; null without dns.tls. */
+  tls: DotServer[] | null;
+  cached: number;
+  queries: number;
+  local: number;
+  hidden: number;
+  cache_hits: number;
+  forwarded: number;
+  merged: number;
+  timeouts: number;
+  servfails: number;
+  rebind_blocked: number;
+  prefetches: number;
+  prefetch_failed: number;
+  stale_answers: number;
+  special: number;
+  cached_failures: number;
+  unpadded: number;
+  cache: { live: number; stale: number; expired: number; limit: number; bytes: number; evictions: number; live_evictions: number };
+  tcp: { queries: number; accepted: number; open: number; evicted: number } | null;
+  upstream_tcp: { retries: number; answers: number; fallbacks: number; connections: number; failures: number; busy: number } | null;
+  block: Block | null;
+  hosts: { name: string; ip: string; hits: number }[];
+}
+
+export interface DotServer {
+  server: string;
+  port: number;
+  state: string;
+  tls: string | null;
+  queries: number;
+  answers: number;
+  dropped: number;
+  connects: number;
+  failures: number;
+  error: string | null;
+}
+
+export interface Block {
+  reply: "nxdomain" | "null";
+  names: number;
+  allow_names: number;
+  bytes: number;
+  blocked: number;
+  allowed: number;
+  longest_step_us: number;
+  longest_fetch_us: number;
+  longest_build_us: number;
+  build: { ms: number; steps: number } | null;
+  stored: string | null;
+  /** The config's own list first ("config"), then each [[dns.blocklist]] by URL. */
+  sources: BlockSource[];
+  by_network: { name: string; blocked: number }[];
+}
+
+export interface BlockSource {
+  name: string;
+  hits: number;
+  state?: "waiting" | "fetching" | "loaded" | "not_modified" | "failed" | "stored";
+  error?: string | null;
+  entries?: number;
+  blocks?: number;
+  allows?: number;
+  ignored?: number;
+  lines?: number;
+  bytes?: number;
+  downloads?: number;
+  not_modified?: number;
+  failed?: number;
+  last_ok_secs_ago?: number | null;
+  next_in_secs?: number | null;
+}
+
+export interface Time {
+  utc: string | null;
+  unix_s: number | null;
+  servers: string[];
+  server: string | null;
+  offset_from_boot_ms: number | null;
+  delay_ms: number | null;
+  stratum: number | null;
+  poll_s: number;
+  rate_ppm: number | null;
+  skipped: number;
+  serve: boolean;
+  served: number;
+  ignored: number;
+  /** The RTC is holding the time (no NTP yet). */
+  rtc_hold: boolean;
+}
+
+export interface Wg {
+  on: boolean;
+  port: number;
+  public_key: string | null;
+  address: string | null;
+  mtu: number;
+  peers: WgPeer[];
+  handshakes: number;
+  cookies: number;
+  /** Dropped: malformed, from outside a peer's allowed IPs, replayed, undecryptable, unknown session. */
+  bad: number;
+  src: number;
+  replay: number;
+  decrypt: number;
+  unknown: number;
+  hs_dropped: number;
+  no_peer: number;
+  no_key: number;
+  no_endpoint: number;
+  tunnel_drops: number;
+}
+
+export interface WgPeer {
+  name: string;
+  endpoint: string | null;
+  endpoint_name: string | null;
+  handshake_s: number | null;
+  rx_bytes: number;
+  tx_bytes: number;
+  session: boolean;
+  uplink: boolean;
+}

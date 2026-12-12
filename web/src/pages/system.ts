@@ -1,8 +1,8 @@
 // System page: config and kernel trials, firmware upgrade, reboot.
-import { api, ensureLogin } from "../api.js";
-import { ask } from "../components/dialogs.js";
-import { $, n } from "../lib/util.js";
-import { refresh } from "../status.js";
+import { api, ensureLogin } from "../api";
+import { ask } from "../components/dialogs";
+import { $, n } from "../lib/util";
+import { refresh } from "../status";
 
 // ================= Trials, firmware, reboot =================
 async function trialOp(what, base, msg) {

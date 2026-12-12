@@ -4,8 +4,8 @@
 // this page is plain HTTP on the LAN. Not constant time: it runs once per
 // new peer, in the admin's own browser.
 const X_P = 2n ** 255n - 19n;
-const xmod = (a) => { const r = a % X_P; return r >= 0n ? r : r + X_P; };
-function xpow(b, e) { let r = 1n; b = xmod(b); while (e > 0n) { if (e & 1n) r = r * b % X_P; b = b * b % X_P; e >>= 1n; } return r; }
+const xmod = (a: bigint) => { const r = a % X_P; return r >= 0n ? r : r + X_P; };
+function xpow(b: bigint, e: bigint) { let r = 1n; b = xmod(b); while (e > 0n) { if (e & 1n) r = r * b % X_P; b = b * b % X_P; e >>= 1n; } return r; }
 function x25519(k, u) {
   const kc = Uint8Array.from(k); kc[0] &= 248; kc[31] &= 127; kc[31] |= 64;
   let s = 0n; for (let i = 31; i >= 0; i--) s = (s << 8n) | BigInt(kc[i]);

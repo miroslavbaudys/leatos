@@ -686,7 +686,7 @@
 
 <script>
 (() => {
-  // src/lib/util.js
+  // src/lib/util.ts
   var $ = (id) => document.getElementById(id);
   var esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   var n = (x) => Number(x).toLocaleString();
@@ -720,7 +720,7 @@
     return e;
   };
 
-  // src/api.js
+  // src/api.ts
   var token = store.get("leatos-token");
   var authAvailable = false;
   var setAuthAvailable = (v) => {
@@ -802,7 +802,7 @@
     }
   }
 
-  // src/components/dialogs.js
+  // src/components/dialogs.ts
   function ask(title, text, ok = "OK", danger = false) {
     return new Promise((resolve) => {
       $("asktitle").textContent = title;
@@ -822,7 +822,7 @@
     });
   }
 
-  // src/components/multiselect.js
+  // src/components/multiselect.ts
   function multiSelect({ key, items, chosen = [], empty = "None", all = "" }) {
     const have = new Set(items.map(([v]) => v));
     const gone = (v) => v === "wireguard" ? ["wireguard", "WireGuard peers (WireGuard off)", "WireGuard peers"] : [v, `${v} (gone)`, v];
@@ -910,7 +910,7 @@
     }, true);
   }
 
-  // src/pages/lan.js
+  // src/pages/lan.ts
   function staticRow(s = {}) {
     if (!$("statics").rows.length) staticHead();
     const tr = document.createElement("tr");
@@ -959,7 +959,7 @@
     updatePending();
   };
 
-  // src/pages/disk.js
+  // src/pages/disk.ts
   function showDisk(list) {
     $("diskcard").hidden = !list?.length;
     if (!list?.length) return;
@@ -1106,7 +1106,7 @@
     }
   };
 
-  // src/pages/mdns.js
+  // src/pages/mdns.ts
   var MDNS_PRESETS = [
     ["AirPlay", ["_airplay._tcp", "_raop._tcp"]],
     ["Chromecast", ["_googlecast._tcp"]],
@@ -1338,7 +1338,7 @@
   };
   $("mdnsproxy").addEventListener("input", mdnsProxyPaths);
 
-  // src/pages/firewall.js
+  // src/pages/firewall.ts
   var zoneOrig = [];
   function renderZones(list) {
     zoneOrig = list.map((z) => structuredClone(z));
@@ -1642,7 +1642,7 @@
     $("zmatrix").replaceChildren(head, ...body);
   }
 
-  // src/pages/overview.js
+  // src/pages/overview.ts
   var cpuCores = [];
   var cpuEv = [];
   var cpuInterval = 1;
@@ -1911,7 +1911,7 @@
     if (h) h.setAttribute("visibility", "hidden");
   });
 
-  // src/pages/routes.js
+  // src/pages/routes.ts
   var routeOrig = [];
   function renderRoutes(list) {
     routeOrig = list.map((r) => structuredClone(r));
@@ -1973,7 +1973,7 @@
   };
   $("routes").addEventListener("input", routePaths);
 
-  // src/lib/qr.js
+  // src/lib/qr.ts
   var QR_ECC_M = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28];
   var QR_BLOCKS_M = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49];
   function qrRawModules(v) {
@@ -2189,7 +2189,7 @@
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n2} ${n2}" width="${n2 * px}" height="${n2 * px}" shape-rendering="crispEdges"><rect width="${n2}" height="${n2}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
   }
 
-  // src/lib/x25519.js
+  // src/lib/x25519.ts
   var X_P = 2n ** 255n - 19n;
   var xmod = (a) => {
     const r = a % X_P;
@@ -2252,7 +2252,7 @@
     return { priv: b64bytes(k), pub: b64bytes(x25519(k, nine)) };
   }
 
-  // src/pages/wireguard.js
+  // src/pages/wireguard.ts
   var wgOrig = null;
   var wgPeerOrig = [];
   function wgZoneMenu(cur) {
@@ -2408,7 +2408,6 @@
   var wgWan = () => (st?.wan_lease?.addr ?? "").split("/")[0];
   function renderWgStatus() {
     const w = st?.wg;
-    const ago2 = (s) => s == null ? "never" : `${dur(s)} ago`;
     $("wgst").innerHTML = !w ? rows([["WireGuard", st ? "off" : "–"]]) : rows([
       ["Listening", `UDP ${w.port} on the WAN${wgWan() ? ` (${esc(wgWan())}:${w.port})` : ""}`],
       ["Router public key", w.public_key ? `<code>${esc(w.public_key)}</code>` : "–"],
@@ -2564,7 +2563,7 @@ AllowedIPs = ${allowed}
     updatePending();
   };
 
-  // src/status.js
+  // src/status.ts
   var DROP_TEXT = {
     "firewall": "new connection not allowed by the policy (e.g. unsolicited from the WAN)",
     "invalid": "new TCP connection without SYN, or an ICMP error for no connection",
@@ -2754,7 +2753,7 @@ AllowedIPs = ${allowed}
     renderMdnsProxyStats();
   }
 
-  // src/pages/clients.js
+  // src/pages/clients.ts
   var macKey = (m) => (m ?? "").toLowerCase().replace(/[^0-9a-f]/g, "");
   var ip4 = (a) => (a ?? "").split(".").reduce((n2, o) => n2 * 256 + (+o || 0), 0);
   var LEASE_COLS = [
@@ -2858,7 +2857,7 @@ AllowedIPs = ${allowed}
     }
   };
 
-  // src/pages/networks.js
+  // src/pages/networks.ts
   var nicKey = "";
   function renderNicPorts(st2) {
     const ifs = st2.interfaces ?? [];
@@ -3154,7 +3153,7 @@ AllowedIPs = ${allowed}
     return [cfgOrig?.network?.[0]?.name ?? "lan", ...rest.map((n2) => n2.name)].filter((n2) => n2);
   }
 
-  // src/pages/dns.js
+  // src/pages/dns.ts
   var ago = (s) => s === null || s === void 0 ? "–" : s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${(s / 3600).toFixed(1)} h` : `${Math.round(s / 86400)} d`;
   function blockStatus(b) {
     $("blockst").innerHTML = b ? rows([
@@ -3354,14 +3353,14 @@ AllowedIPs = ${allowed}
     updatePending();
   };
 
-  // src/pages/wan.js
+  // src/pages/wan.ts
   function pppoeVisibility() {
     $("pppoefields").hidden = $("wanmode").value !== "pppoe";
     $("staticfields").hidden = $("wanmode").value !== "static";
   }
   $("wanmode").addEventListener("change", pppoeVisibility);
 
-  // src/config.js
+  // src/config.ts
   var cfgOrig = null;
   var cfgBase = null;
   var segs = (path) => path.replace(/\[(\d+)\]/g, ".$1").split(".");
@@ -3506,14 +3505,17 @@ AllowedIPs = ${allowed}
     } else if (o !== void 0) out[pre] = Array.isArray(o) ? o.join(", ") : String(o);
     return out;
   }
-  function changes() {
-    if (!cfgBase) return [];
-    const a = flatten(cfgBase), b = flatten(readForm()), out = [];
+  function diff(base, cur) {
+    const a = flatten(base), b = flatten(cur), out = [];
     for (const k of /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])) {
       if (k === "version" || a[k] === b[k]) continue;
       out.push({ path: k, old: a[k], new: k === "wan.pppoe.password" || k === "mgmt.password" ? "(new password)" : b[k] });
     }
     return out;
+  }
+  function changes() {
+    if (!cfgBase) return [];
+    return diff(cfgBase, readForm());
   }
   function updatePending() {
     const ch = changes();
@@ -3704,7 +3706,7 @@ AllowedIPs = ${allowed}
     if (await postConfig(await f.text(), "application/toml")) $("bkmsg").textContent = `${f.name} imported.`;
   };
 
-  // src/pages/logs.js
+  // src/pages/logs.ts
   var logText = "";
   var logTimer = null;
   function showLog(keepTop) {
@@ -3775,7 +3777,7 @@ AllowedIPs = ${allowed}
     loadLog();
   };
 
-  // src/nav.js
+  // src/nav.ts
   var PAGES = [...document.querySelectorAll(".page")].map((p) => p.dataset.page);
   var page = "";
   function route() {
@@ -3800,7 +3802,7 @@ AllowedIPs = ${allowed}
   window.addEventListener("hashchange", route);
   var pageOf = (path) => path === "dns.domain" || path.startsWith(`network.${lanName}.`) ? "lan" : { wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", time: "system", mgmt: "system", wireguard: "wireguard" }[path.split(/[.[]/)[0]] ?? "";
 
-  // src/pages/system.js
+  // src/pages/system.ts
   async function trialOp(what, base, msg) {
     if (!await ensureLogin()) return;
     $(msg).textContent = "…";
@@ -3855,7 +3857,7 @@ Starting the new kernel; this page reconnects by itself.`);
     }
   };
 
-  // src/main.js
+  // src/main.ts
   new ResizeObserver(([e]) => document.documentElement.style.setProperty(
     "--toph",
     e.target.getBoundingClientRect().height + "px"

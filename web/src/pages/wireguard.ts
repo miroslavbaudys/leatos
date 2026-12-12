@@ -1,14 +1,15 @@
 // WireGuard page: server, peers as cards, a new peer's keys and config.
-import { ask } from "../components/dialogs.js";
-import { multiSelect } from "../components/multiselect.js";
-import { cfgOrig, updatePending } from "../config.js";
-import { qrSvg } from "../lib/qr.js";
-import { $, bytes, dur, el, esc, n, rows } from "../lib/util.js";
-import { wgKeyPair } from "../lib/x25519.js";
-import { readBlocklists, renderBlocklists } from "./dns.js";
-import { readMdnsProxy, renderMdnsProxy } from "./mdns.js";
-import { netItems, zoneNames } from "./networks.js";
-import { st } from "../status.js";
+import { ask } from "../components/dialogs";
+import { multiSelect } from "../components/multiselect";
+import { cfgOrig, updatePending } from "../config";
+import { qrSvg } from "../lib/qr";
+import { $, bytes, el, esc, n, rows } from "../lib/util";
+import { wgKeyPair } from "../lib/x25519";
+import { readBlocklists, renderBlocklists } from "./dns";
+import { readMdnsProxy, renderMdnsProxy } from "./mdns";
+import { netItems, zoneNames } from "./networks";
+import { st } from "../status";
+import type { WgPeer, Wireguard } from "../types/config";
 
 // ================= WireGuard (docs/wireguard.md §7) =================
 let wgOrig = null;   // [wireguard] as loaded (secrets left out by the router)
@@ -21,7 +22,7 @@ function wgZoneMenu(cur) {
 }
 $("wgzone").addEventListener("focus", () => wgZoneMenu($("wgzone").value));
 function wgVisibility() { $("wgfields").hidden = $("wgpeerform").hidden = !$("wgon").checked; }
-export function renderWg(w) {
+export function renderWg(w: Wireguard) {
   wgOrig = w ? structuredClone(w) : null;
   $("wgon").checked = !!w;
   $("wgport").value = w?.listen_port ?? "";
@@ -89,7 +90,7 @@ function wgPeerZoneMenu(cur) {
   s.addEventListener("focus", fill);
   return s;
 }
-function renderWgPeers(list) {
+function renderWgPeers(list: WgPeer[]) {
   wgPeerOrig = list.map((p) => structuredClone(p));
   $("wgpeers").replaceChildren(...list.map((p, i) => wgPeerRow(p, i)));
   wgEmpty();
@@ -103,7 +104,7 @@ function wgPeerPaths() {
   }
 }
 $("wgpeers").addEventListener("input", wgPeerPaths);
-function readWgPeers() {
+function readWgPeers(): WgPeer[] {
   return wgCards().map((tr) => {
     const o = structuredClone(wgPeerOrig[Number(tr.dataset.orig)] ?? {});
     const v = (k) => tr.querySelector(`[data-key="${k}"]`).value.trim();
@@ -126,7 +127,7 @@ function readWgPeers() {
     return o;
   });
 }
-export function readWg() {
+export function readWg(): Wireguard {
   if (!$("wgon").checked) return undefined;
   const w = structuredClone(wgOrig ?? {});
   const port = $("wgport").value.trim();
@@ -144,7 +145,6 @@ export function readWg() {
 const wgWan = () => (st?.wan_lease?.addr ?? "").split("/")[0];
 export function renderWgStatus() {
   const w = st?.wg;
-  const ago = (s) => s == null ? "never" : `${dur(s)} ago`;
   $("wgst").innerHTML = !w ? rows([["WireGuard", st ? "off" : "–"]]) : rows([
     ["Listening", `UDP ${w.port} on the WAN${wgWan() ? ` (${esc(wgWan())}:${w.port})` : ""}`],
     ["Router public key", w.public_key ? `<code>${esc(w.public_key)}</code>` : "–"],
@@ -155,7 +155,7 @@ export function renderWgStatus() {
     ["Dropped", `${n(w.bad)} malformed, ${n(w.decrypt)} undecryptable, ${n(w.replay)} replayed, ${n(w.src)} from outside allowed IPs, ${n(w.unknown)} unknown session; to peers: ${n(w.no_peer + w.no_key + w.no_endpoint)}`],
   ]);
   const by = Object.fromEntries((w?.peers ?? []).map((p) => [p.name, p]));
-  for (const td of document.querySelectorAll("#wgpeers [data-wgstate]")) {
+  for (const td of document.querySelectorAll<HTMLElement>("#wgpeers [data-wgstate]")) {
     const p = by[td.dataset.wgstate];
     // An endpoint by name: the address it resolved to (or "resolving").
     const via = p?.endpoint_name ? ` (${p.endpoint_name}${p.endpoint ? "" : ", resolving"})` : "";

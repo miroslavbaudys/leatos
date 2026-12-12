@@ -1,24 +1,26 @@
 // The config working copy: forms ↔ /api/config.json, pending changes and their
+import type { Status } from "./types/status";
+import type { Config } from "./types/config";
 // diff, review, save, export / import.
-import { api, authAvailable, ensureLogin, lock, setToken } from "./api.js";
-import { ask } from "./components/dialogs.js";
-import { $, esc } from "./lib/util.js";
-import { pageOf } from "./nav.js";
-import { readBlock, readHosts, renderBlock, renderHostWarn, renderHosts } from "./pages/dns.js";
-import { readFwds, readRedirs, readRules, readZones, renderFwds, renderMatrix, renderRedirs, renderRules, renderZones } from "./pages/firewall.js";
-import { readStatics, staticHead, staticRow } from "./pages/lan.js";
-import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy, renderMdnsProxyWarn, renderMdnsWarn } from "./pages/mdns.js";
-import { readNets, refreshPortMenus, renderNets } from "./pages/networks.js";
-import { readRoutes, renderRoutes } from "./pages/routes.js";
-import { pppoeVisibility } from "./pages/wan.js";
-import { readWg, renderWg } from "./pages/wireguard.js";
-import { refresh, setSavedReboot, st } from "./status.js";
+import { api, authAvailable, ensureLogin, lock, setToken } from "./api";
+import { ask } from "./components/dialogs";
+import { $, esc } from "./lib/util";
+import { pageOf } from "./nav";
+import { readBlock, readHosts, renderBlock, renderHostWarn, renderHosts } from "./pages/dns";
+import { readFwds, readRedirs, readRules, readZones, renderFwds, renderMatrix, renderRedirs, renderRules, renderZones } from "./pages/firewall";
+import { readStatics, staticHead, staticRow } from "./pages/lan";
+import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy, renderMdnsProxyWarn, renderMdnsWarn } from "./pages/mdns";
+import { readNets, refreshPortMenus, renderNets } from "./pages/networks";
+import { readRoutes, renderRoutes } from "./pages/routes";
+import { pppoeVisibility } from "./pages/wan";
+import { readWg, renderWg } from "./pages/wireguard";
+import { refresh, setSavedReboot, st } from "./status";
 
 // ================= Configuration: forms ↔ /api/config.json =================
 // data-path = the field's path in the schema, which is also how validation
 // issues name it. All pages' forms are one working copy; the bar at the
 // bottom shows how it differs from the saved config (cfgBase).
-export let cfgOrig = null, cfgBase = null;
+export let cfgOrig: Config = null, cfgBase: Config = null;
 // Paths as the router names them: list entries by name
 // (`network.lan.ipv4`) or index (`dhcp.static[2].ip`).
 const segs = (path) => path.replace(/\[(\d+)\]/g, ".$1").split(".");
@@ -41,20 +43,21 @@ export const setp = (o, path, v) => {
 // The LAN page edits the first network.
 export let lanName = "lan";
 export const lanPath = (rest) => `network.${lanName}.${rest}`;
-const cfgFields = () => [...document.querySelectorAll("form.cfg [data-path]")];
+// Inputs and selects alike: both have .value, .type and .dataset.
+const cfgFields = () => [...document.querySelectorAll<HTMLInputElement>("form.cfg [data-path]")];
 // Inputs read generically by their data-path; list editors (statics,
 // network rows and DHCP panels, zones, rules, forwards) read their own.
 const fields = () => cfgFields().filter((e) => !e.hasAttribute("data-x") && !e.dataset.key && !e.dataset.dkey && !e.dataset.skey);
 
-function fillForm(c) {
+function fillForm(c: Config) {
   lanName = c.network?.[0]?.name ?? "lan";
-  for (const e of document.querySelectorAll("form.cfg [data-net]")) e.dataset.path = lanPath(e.dataset.net);
+  for (const e of document.querySelectorAll<HTMLElement>("form.cfg [data-net]")) e.dataset.path = lanPath(e.dataset.net);
   for (const e of fields()) {
     // Left out of the config = the default: the first option, or
     // data-default (fields the config omits while they hold their default).
     const v = getp(c, e.dataset.path) ?? (e.type === "checkbox" && e.dataset.default ? e.dataset.default === "true" : e.dataset.default);
     if (e.type === "checkbox") e.checked = !!v;
-    else if (e.tagName === "SELECT") e.value = v ?? e.options[0].value;
+    else if (e.tagName === "SELECT") e.value = v ?? (e as unknown as HTMLSelectElement).options[0].value;
     else e.value = v ?? "";
   }
   const r = getp(c, lanPath("dhcp.range"));
@@ -84,7 +87,7 @@ function fillForm(c) {
   renderMdnsProxy(c.mdns?.proxy ?? []); // after renderWg: offers "wireguard" when it is on
   $("dnsdom").textContent = c.dns?.domain ?? "home.arpa";
 }
-function readForm() {
+function readForm(): Config {
   const c = structuredClone(cfgOrig);
   // Lists edited on the Networks and Firewall pages first; the LAN page's
   // fields then apply to the first network.
@@ -153,7 +156,7 @@ function readForm() {
 const KEYED = ["network", "zone", "route", "firewall.rule", "firewall.forward", "firewall.redirect", "mdns.reflect", "mdns.proxy"];
 // Keyed lists whose order matters (first match wins): the order is one more entry.
 const ORDERED = ["firewall.rule"];
-function flatten(o, pre = "", out = {}, named = false) {
+export function flatten(o, pre = "", out: Record<string, string> = {}, named = false): Record<string, string> {
   if (Array.isArray(o) && o.some((x) => x && typeof x === "object")) {
     const byName = KEYED.includes(pre);
     if (byName && ORDERED.includes(pre)) out[`${pre}[order]`] = o.map((x) => x?.name).join(", ");
@@ -164,14 +167,19 @@ function flatten(o, pre = "", out = {}, named = false) {
   else if (o !== undefined) out[pre] = Array.isArray(o) ? o.join(", ") : String(o);
   return out;
 }
-export function changes() {
-  if (!cfgBase) return [];
-  const a = flatten(cfgBase), b = flatten(readForm()), out = [];
+export interface Change { path: string; old: string | undefined; new: string | undefined }
+// What differs between two configs, path by path (a new password is never shown).
+export function diff(base: Config, cur: Config): Change[] {
+  const a = flatten(base), b = flatten(cur), out = [];
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
     if (k === "version" || a[k] === b[k]) continue;
     out.push({ path: k, old: a[k], new: k === "wan.pppoe.password" || k === "mgmt.password" ? "(new password)" : b[k] });
   }
   return out;
+}
+export function changes(): Change[] {
+  if (!cfgBase) return [];
+  return diff(cfgBase, readForm());
 }
 export function updatePending() {
   const ch = changes();
@@ -189,17 +197,17 @@ export function updatePending() {
     e.classList.toggle("changed", [...paths].some((x) => x === p || x.startsWith(p + ".") || x.startsWith(p + "[")));
   }
   const pages = new Set(ch.map((c) => pageOf(c.path)));
-  for (const a of document.querySelectorAll("nav a")) {
+  for (const a of document.querySelectorAll<HTMLAnchorElement>("nav a")) {
     const pg = a.getAttribute("href").replace(/^#\/?/, "");
-    let m = a.querySelector(".mark");
+    let m = a.querySelector<HTMLElement>(".mark");
     if (pages.has(pg) && pg) { if (!m) { m = document.createElement("span"); m.className = "mark"; m.textContent = "●"; m.title = "unsaved changes"; a.append(m); } }
     else if (m) m.remove();
   }
 }
-export const pSay = (t, err) => { $("pmsg").textContent = t; $("pmsg").className = "msg" + (err ? " err" : ""); updatePending(); };
-document.addEventListener("input", (ev) => { if (ev.target.closest("form.cfg")) { if ($("pmsg").className.includes("err")) pSay(""); updatePending(); } });
-document.addEventListener("change", (ev) => { if (ev.target.closest("form.cfg")) updatePending(); });
-for (const f of document.querySelectorAll("form.cfg")) f.onsubmit = (ev) => ev.preventDefault();
+export const pSay = (t, err?) => { $("pmsg").textContent = t; $("pmsg").className = "msg" + (err ? " err" : ""); updatePending(); };
+document.addEventListener("input", (ev) => { if ((ev.target as Element).closest("form.cfg")) { if ($("pmsg").className.includes("err")) pSay(""); updatePending(); } });
+document.addEventListener("change", (ev) => { if ((ev.target as Element).closest("form.cfg")) updatePending(); });
+for (const f of document.querySelectorAll<HTMLFormElement>("form.cfg")) f.onsubmit = (ev) => ev.preventDefault();
 
 function markIssues(issues) {
   document.querySelectorAll("form.cfg .bad").forEach((e) => e.classList.remove("bad"));
@@ -210,7 +218,7 @@ function markIssues(issues) {
     }
   }
   // A problem in a network's DHCP panel: show the panel.
-  for (const tr of document.querySelectorAll("tr.netdetail")) if (tr.querySelector(".bad")) tr.hidden = false;
+  for (const tr of document.querySelectorAll<HTMLElement>("tr.netdetail")) if (tr.querySelector(".bad")) tr.hidden = false;
 }
 export async function loadConfig() {
   try {
@@ -274,7 +282,7 @@ $("rsave").onclick = saveNow;
 
 // Boot arguments win over the stored config: say so at each field they
 // set (the form shows the stored value).
-export function showOverrides(ov) {
+export function showOverrides(ov: Status["overrides"]) {
   $("effective").hidden = !Object.keys(ov).length;
   document.querySelectorAll("form.cfg .ovr").forEach((e) => e.remove());
   for (const [path, kv] of Object.entries(ov)) {

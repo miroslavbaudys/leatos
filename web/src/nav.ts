@@ -1,20 +1,20 @@
 // The pages: hash routing (#/wan) and the menu.
-import { lanName } from "./config.js";
-import { loadLog } from "./pages/logs.js";
-import { cpuCores, drawCpu, drawLine, drawRate } from "./pages/overview.js";
+import { lanName } from "./config";
+import { loadLog } from "./pages/logs";
+import { cpuCores, drawCpu, drawLine, drawRate } from "./pages/overview";
 
 // ================= Pages (hash routing) =================
-const PAGES = [...document.querySelectorAll(".page")].map((p) => p.dataset.page);
+const PAGES = [...document.querySelectorAll<HTMLElement>(".page")].map((p) => p.dataset.page);
 export let page = "";
 export function route() {
   const h = location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
   page = PAGES.includes(h) ? h : "";
-  for (const p of document.querySelectorAll(".page")) p.hidden = p.dataset.page !== page;
+  for (const p of document.querySelectorAll<HTMLElement>(".page")) p.hidden = p.dataset.page !== page;
   for (const a of document.querySelectorAll("nav a")) {
     const target = a.getAttribute("href").replace(/^#\/?/, "");
     if (target === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
-  const sec = document.querySelector(`.page[data-page="${page}"]`);
+  const sec = document.querySelector<HTMLElement>(`.page[data-page="${page}"]`);
   document.title = (page ? sec.dataset.title + " · " : "") + "leatos";
   if (page === "") { cpuCores.forEach((_, c) => drawCpu(c)); drawRate(); drawLine("temp"); drawLine("mem"); }
   if (page === "logs") loadLog();

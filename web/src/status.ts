@@ -1,17 +1,18 @@
 // /api/status, polled every 2 s (refresh): hands each part to its page.
-import { api, locked, setAuthAvailable, showLogin } from "./api.js";
-import { cfgOrig, changes, loadConfig, pSay, showOverrides, updatePending } from "./config.js";
-import { $, bits, bytes, dur, esc, n, rows } from "./lib/util.js";
-import { page } from "./nav.js";
-import { showLeases } from "./pages/clients.js";
-import { showData, showDisk } from "./pages/disk.js";
-import { blockStatus, dnsCache, renderHostHits } from "./pages/dns.js";
-import { renderRuleHits } from "./pages/firewall.js";
-import { renderMdnsProxyStats, renderMdnsStats } from "./pages/mdns.js";
-import { refreshPortMenus, renderNetStatus, renderNicPorts } from "./pages/networks.js";
-import { drawRate, ifRates, setPrevIfs, showCpu, showMem, showTemp, trackRates } from "./pages/overview.js";
-import { renderRouteTable } from "./pages/routes.js";
-import { renderWgStatus } from "./pages/wireguard.js";
+import { api, locked, setAuthAvailable, showLogin } from "./api";
+import { cfgOrig, changes, loadConfig, pSay, showOverrides, updatePending } from "./config";
+import { $, bits, bytes, dur, esc, n, rows } from "./lib/util";
+import { page } from "./nav";
+import { showLeases } from "./pages/clients";
+import { showData, showDisk } from "./pages/disk";
+import { blockStatus, dnsCache, renderHostHits } from "./pages/dns";
+import { renderRuleHits } from "./pages/firewall";
+import { renderMdnsProxyStats, renderMdnsStats } from "./pages/mdns";
+import { refreshPortMenus, renderNetStatus, renderNicPorts } from "./pages/networks";
+import { drawRate, ifRates, setPrevIfs, showCpu, showMem, showTemp, trackRates } from "./pages/overview";
+import { renderRouteTable } from "./pages/routes";
+import { renderWgStatus } from "./pages/wireguard";
+import type { Queue, Status } from "./types/status";
 
 // ================= Status (polled every 2 s) =================
 const DROP_TEXT = {
@@ -35,7 +36,7 @@ const DROP_TEXT = {
 };
 export let savedReboot = false;
 export const setSavedReboot = (v) => { savedReboot = v; };
-export let st = null, lastUptime = null, failures = 0;
+export let st: Status = null, lastUptime = null, failures = 0;
 // The page this tab runs (`/api/status` `page`, a hash the kernel computes):
 // a different one after an upgrade means this tab's code is stale.
 let pageId = null;
@@ -142,7 +143,7 @@ export async function refresh() {
   // Outside the forwarder: a full queue (per queue), no buffer while
   // splitting, a NIC refusing a packet; "other" is whatever is left of
   // the total (a full queue can drop more than one packet per arrival).
-  const queues = [...st.interfaces.map((i) => [i.name + " egress", i.qdisc]), ...(st.ingress ? [["wan0 ingress", st.ingress]] : [])];
+  const queues: [string, Queue & { ack_drops?: number }][] = [...st.interfaces.map((i): [string, Queue] => [i.name + " egress", i.qdisc]), ...(st.ingress ? [["wan0 ingress", st.ingress] as [string, Queue]] : [])];
   const extra = [
     ...queues.filter(([, q]) => q.overflow_drops).map(([name, q]) => [`queue full · ${name}`, q.overflow_drops, "the queue was at its packet or byte limit: dropped from the biggest flow"]),
     ...(st.fragments?.split_drops ? [["no buffer", st.fragments.split_drops, "packet pool empty while splitting a packet for a smaller MTU"]] : []),
@@ -155,7 +156,7 @@ export async function refresh() {
   const aqm = queues.flatMap(([name, q]) => [
     ...(q.aqm_drops ? [[`AQM · ${name}`, q.aqm_drops, "CAKE dropped it to keep the queue's delay low, so the sender slows down: normal under load" + (q.blue_drops ? ` (${n(q.blue_drops)} by BLUE, for flows that ignore it)` : "")]] : []),
     ...(q.ack_drops ? [[`ACK filter · ${name}`, q.ack_drops, "a TCP ACK made redundant by a newer one in the queue"]] : []),
-  ]).sort((a, b) => b[1] - a[1]);
+  ]).sort((a, b) => (b[1] as number) - (a[1] as number));
   const drow = ([k, v, t]) => `<tr><td>${esc(k)}</td><td class=num>${n(v)}</td><td class="muted">${esc(t)}</td></tr>`;
   $("drops").innerHTML = "<tr><th>Reason</th><th class=num>Packets</th><th>Meaning</th></tr>" + all.map(drow).join("") +
     (aqm.length ? `<tr><th colspan=3>Shaping: dropped in the queues on purpose (not in the total above)</th></tr>` + aqm.map(drow).join("") : "");

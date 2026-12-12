@@ -1,0 +1,201 @@
+// The config as GET /api/config.json gives it and POST /api/config takes it: crates/config's
+// schema v2 (src/lib.rs, docs/config-v2.md) through serde_json. Field names are the TOML names
+// (`network`, `zone`, `firewall.rule`, …). Optional everywhere: the router leaves out fields
+// that hold their default, and the page edits a working copy. Addresses, prefixes, MACs, keys
+// and port ranges are strings as in the TOML ("10.10.0.1/24", "8000-8100").
+
+export interface Config {
+  version?: number;
+  wan?: Wan;
+  /** The first is the LAN page's network. */
+  network?: Network[];
+  zone?: Zone[];
+  firewall?: Firewall;
+  route?: Route[];
+  dns?: Dns;
+  mdns?: Mdns;
+  wireguard?: Wireguard;
+  ipv6?: Ipv6;
+  shaping?: Shaping;
+  /** Per physical port by name (`[port.lan0]`). */
+  port?: Record<string, Port>;
+  mgmt?: Mgmt;
+  time?: Time;
+}
+
+export interface Wan {
+  port?: string;
+  vlan?: number;
+  vlan_pcp?: number;
+  mode?: "dhcp" | "pppoe" | "static";
+  pppoe?: {
+    username?: string;
+    /** A secret: never sent by the router; left out = keep the stored one. */
+    password?: string;
+    service?: string;
+    ac_name?: string;
+    mtu?: number;
+    lcp_echo_interval?: number;
+    lcp_echo_failure?: number;
+  };
+  static?: { ipv4: string; gateway: string; dns?: string[] };
+}
+
+export interface Network {
+  name: string;
+  ports?: string[];
+  vlan?: number;
+  ipv4?: string;
+  ipv6?: boolean;
+  zone?: string;
+  domain?: string;
+  dhcp?: Dhcp;
+}
+
+export interface Dhcp {
+  enabled?: boolean;
+  range?: [string, string];
+  lease_secs?: number;
+  static?: StaticLease[];
+}
+
+export interface StaticLease { mac: string; ip: string; hostname?: string }
+
+export type Service = "dhcp" | "dns" | "ntp" | "ping" | "mgmt" | "mdns";
+export type Proto = "tcp" | "udp" | "tcp+udp" | "icmp" | "any";
+export type Action = "accept" | "drop" | "reject";
+
+export interface Zone {
+  name: string;
+  input?: Action;
+  allow?: Service[];
+  forward_to?: string[];
+}
+
+export interface Firewall {
+  rule?: Rule[];
+  forward?: Forward[];
+  redirect?: Redirect[];
+  /** Seconds, per conntrack state. */
+  timeouts?: Record<string, number>;
+}
+
+export interface Rule {
+  name: string;
+  enabled?: boolean;
+  from: string;
+  to: string;
+  proto?: Proto;
+  src?: string;
+  dst?: string;
+  dst_iid?: string;
+  dst_port?: number | string;
+  action: Action;
+}
+
+export interface Forward {
+  name: string;
+  enabled?: boolean;
+  proto?: Proto;
+  wan_port: number | string;
+  /** "ip" or "ip:port". */
+  to: string;
+  src?: string;
+  hairpin?: boolean;
+}
+
+export interface Redirect {
+  name: string;
+  enabled?: boolean;
+  from: string;
+  proto?: Proto;
+  dst_port: number | string;
+  /** "router", "ip" or "ip:port". */
+  to: string;
+}
+
+export interface Route {
+  name: string;
+  enabled?: boolean;
+  dst: string;
+  via: string;
+}
+
+export interface Mdns { reflect?: MdnsReflect[]; proxy?: MdnsProxy[] }
+
+export interface MdnsReflect {
+  name: string;
+  enabled?: boolean;
+  from: string;
+  to: string[];
+  services: string[];
+}
+
+export interface MdnsProxy extends MdnsReflect { domain?: string }
+
+export interface Dns {
+  cache_entries?: number;
+  rebind_protection?: boolean;
+  prefetch?: boolean;
+  stale_secs?: number;
+  domain?: string;
+  views?: "all" | "firewall";
+  host?: DnsHost[];
+  upstreams?: string[];
+  tls?: boolean;
+  tls_ca?: string;
+  block?: DnsBlock;
+  blocklist?: DnsBlocklist[];
+}
+
+export interface DnsHost { name: string; ip: string; networks?: string[] }
+export interface DnsBlock { reply?: "null" | "nxdomain"; refresh_hours?: number; allow?: string[]; deny?: string[] }
+export interface DnsBlocklist { url: string; networks?: string[] }
+
+export interface Wireguard {
+  listen_port?: number;
+  /** A secret: never sent by the router; empty = generate one. */
+  private_key?: string;
+  address?: string;
+  address6?: string;
+  zone?: string;
+  mtu?: number;
+  peer?: WgPeer[];
+}
+
+export interface WgPeer {
+  name: string;
+  public_key: string;
+  preshared_key?: string;
+  allowed_ips?: string[];
+  endpoint?: string;
+  keepalive?: number;
+  zone?: string;
+  uplink?: boolean;
+  uplink_networks?: string[];
+}
+
+export interface Ipv6 { enabled?: boolean; ula_prefix?: string; dhcpv6_pd?: boolean; prefix_hint?: number }
+
+export interface Shaping {
+  up_kbit?: number;
+  down_kbit?: number;
+  overhead?: number;
+  ecn_up?: boolean;
+  ecn_down?: boolean;
+  qdisc?: "cake" | "fq_codel" | "codel";
+  isolation?: "triple-isolate" | "dual-srchost" | "dual-dsthost" | "flows";
+  queue_ms?: number;
+  ack_filter?: boolean;
+}
+
+export interface Port { rx_moderation_us?: number; tx_moderation_us?: number; mac?: string }
+
+export interface Mgmt {
+  on_wan?: boolean;
+  password_hash?: string;
+  /** A new password in clear: the router hashes it on save. */
+  password?: string;
+}
+
+export interface Time { ntp_servers?: string[]; serve?: boolean }

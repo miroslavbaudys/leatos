@@ -1,5 +1,5 @@
 // ask(): a yes / no question in the page's own dialog.
-import { $ } from "../lib/util.js";
+import { $ } from "../lib/util";
 
 // ================= Dialogs =================
 export function ask(title, text, ok = "OK", danger = false) {

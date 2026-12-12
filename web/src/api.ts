@@ -1,5 +1,5 @@
 // Login screen, session token, and api(): fetch with the session.
-import { $, store } from "./lib/util.js";
+import { $, store } from "./lib/util";
 
 // ================= Login screen and session =================
 // With a password, everything but the page and /api/info needs a login
@@ -25,7 +25,7 @@ export const locked = () => document.body.classList.contains("locked");
 let loginWaiters = [];
 // Show the login screen; resolves once logged in. Pending changes stay.
 export function lock(why = "") {
-  for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  for (const d of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) d.close();
   document.body.classList.add("locked");
   $("gate").hidden = false; $("loginform").hidden = false;
   $("gatemsg").innerHTML = "Log in as <b>admin</b> with the router's password (or the boot argument <code>mgmt_pass=</code>).";
@@ -61,7 +61,8 @@ export async function ensureLogin() {
 // rebooted, the password changed) shows the login screen; once logged in
 // the call is sent again.
 // raw: j is the response body as text (downloads) instead of parsed JSON.
-export async function api(method, path, { body, type, headers = {}, raw = false } = {}) {
+export async function api(method: string, path: string,
+  { body, type, headers = {}, raw = false }: { body?: BodyInit; type?: string; headers?: Record<string, string>; raw?: boolean } = {}) {
   for (;;) {
     const r = await fetch(path, { method, cache: "no-store", body,
       headers: { ...authHeaders(), ...(type ? { "Content-Type": type } : {}), ...headers } });
