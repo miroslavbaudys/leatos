@@ -183,7 +183,15 @@ internet download. Now (`net::datapath`, `Shared::ingress`):
   docs/lab-tests.md). The `qdisc` stats line
   shows `held max` (longest hold-back of a waiting packet per 10 s) and
   `failsafe` (packets it released); `/api/status` `ingress`
-  `failsafe_releases`.
+  `failsafe_releases`. Under AQM drops it fires about once per drop (a
+  charged drop leaves 2 packet times to the next release, the failsafe
+  allows 1.5), more when a dequeue drops several: the apu4's soak counted
+  1.45 per drop in a saturating download (2026-12-11), host simulation
+  1.5 with 2 drops per dequeue, 1.67 with 3; that is no overload. It
+  counts the packet the main clock let out in the dequeue that dropped
+  (read after that dequeue's charge) instead of the next one, which the
+  failsafe lets out early: same totals and rates (lab `LAB_FLOOD=1` with
+  the order swapped: 6367 vs 6327 kbit/s, failsafe 8566 vs 8522).
 - LAN egress (`lan0`–`lan2`) is CAKE **without a rate**: the NIC's pull-based TX is the
   limit, so between-network traffic runs at what the router can forward
   (lab, HVF: ~230 Mbit/s main → guest with a 10 Mbit/s download shaper;
