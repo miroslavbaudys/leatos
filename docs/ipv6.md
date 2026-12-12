@@ -92,9 +92,10 @@ CAKE handling IPv6 like IPv4.
   transport (`ff02::fb`) and link-local filtering for AAAA would need work.
 - `crates/config` `Network` has `ipv4: Cidr` and no IPv6 field. `Wan` has
   no `ipv6`. docs/config-v2.md §9 item 12 reserves `[wan.ipv6]`.
-- Redirects (`[[firewall.redirect]]`, e.g. the home NTP redirect) are
-  DNAT. A dual-stack client that reaches an outside server over IPv6
-  will bypass them.
+- Redirects (`[[firewall.redirect]]`, e.g. the home NTP redirect) to a
+  host are DNAT, IPv4 only: a dual-stack client that reaches an outside
+  server over IPv6 bypasses them. Redirects to the router cover IPv6
+  (2026-12-12, untracked: no translation).
 
 ### Lab
 - The ISP VM (Alpine aarch64) has dnsmasq 2.92, which can send RAs and
@@ -242,9 +243,12 @@ New or changed (2026-11-20):
   forward" is an accept rule to a host. The host is named by its
   **interface identifier** (`dst = "::1:238/-64"` = any prefix, this
   suffix), so the rule survives a prefix change.
-- **Redirects stay IPv4.** No DNAT66. Docs and the firewall page say that
-  dual-stack clients can bypass a redirect over IPv6, and a rule can block
-  outbound IPv6 for that port.
+- **Host redirects stay IPv4.** No DNAT66. Docs and the firewall page say
+  that dual-stack clients can bypass a host redirect over IPv6, and a rule
+  can block outbound IPv6 for that port. Redirects to the router
+  (`to = "router"`) cover IPv6 since 2026-12-12: handed over untracked as
+  for IPv4, answered from the address asked (docs/config-v2.md). Host
+  targets over IPv6: docs/redirect-improvement.md §6.
 - **DNS:** AAAA for the router's names (ULA, plus the global address once
   there is one), `ip6.arpa` PTR for the ULA and the delegated /64s,
   `[[dns.host]] ipv6`. Rebind protection covers AAAA (see §1). Our own

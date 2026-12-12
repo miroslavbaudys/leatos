@@ -22,7 +22,7 @@
 //! The boot argument `dns_tcp=0` opens no listeners (`config::dns_tcp`).
 
 use alloc::vec::Vec;
-use core::net::SocketAddr;
+use core::net::{IpAddr, SocketAddr};
 use core::sync::atomic::{AtomicU64, Ordering};
 use proto_dns::tcp::{Framing, Slot};
 use proto_tcp::{Handle as SocketHandle, Socket, State, Tcp as SocketSet};
@@ -56,6 +56,11 @@ struct Conn {
     sock: SocketHandle,
     /// The client, once connected (answers are routed by it).
     remote: Option<SocketAddr>,
+    /// The address the client connected to, once connected: the router's,
+    /// or an outside server's for a redirect to the router. Answers find
+    /// their connection by both ends: one client port may hold a
+    /// connection to the router and one to a redirected server at once.
+    local: Option<IpAddr>,
     /// Queries in, answers out (`proto_dns::tcp`).
     framing: Framing,
     /// Last traffic (ms since boot); before the client is connected, when
@@ -70,6 +75,7 @@ struct Conn {
 impl Conn {
     fn reset(&mut self) {
         self.remote = None;
+        self.local = None;
         self.taken = false;
         self.framing.reset();
         self.closing = false;
@@ -105,6 +111,7 @@ impl Listener {
             .map(|_| Conn {
                 sock: sockets.add(socket()),
                 remote: None,
+                local: None,
                 framing: Framing::new(),
                 last_ms: 0,
                 taken: false,
@@ -122,9 +129,9 @@ impl Listener {
         }
     }
 
-    /// Whole queries received since the last call: (client, message
-    /// without its length).
-    pub fn recv(&mut self, sockets: &mut SocketSet, now_ms: u64) -> Vec<(SocketAddr, Vec<u8>)> {
+    /// Whole queries received since the last call: (client, the address
+    /// it connected to, message without its length).
+    pub fn recv(&mut self, sockets: &mut SocketSet, now_ms: u64) -> Vec<(SocketAddr, IpAddr, Vec<u8>)> {
         let mut queries = Vec::new();
         let mut buf = [0u8; 512];
         for c in &mut self.conns {
@@ -134,15 +141,16 @@ impl Listener {
                 State::Established | State::FinWait1 | State::FinWait2 | State::CloseWait
             );
             if c.remote.is_none() && connected {
-                let Some(ep) = s.remote_endpoint() else { continue };
+                let (Some(ep), Some(me)) = (s.remote_endpoint(), s.local_endpoint()) else { continue };
                 c.remote = Some(ep);
+                c.local = Some(me.ip());
                 c.last_ms = now_ms;
                 ACCEPTED.fetch_add(1, Ordering::Relaxed);
             }
-            let Some(client) = c.remote else { continue };
+            let (Some(client), Some(local)) = (c.remote, c.local) else { continue };
             // Queries that waited for answers to make room come out first.
             match c.framing.push(&[]) {
-                Ok(qs) => queries.extend(qs.into_iter().map(|q| (client, q))),
+                Ok(qs) => queries.extend(qs.into_iter().map(|q| (client, local, q))),
                 Err(_) => {
                     s.abort();
                     continue;
@@ -155,7 +163,7 @@ impl Listener {
                 }
                 c.last_ms = now_ms;
                 match c.framing.push(&buf[..n]) {
-                    Ok(qs) => queries.extend(qs.into_iter().map(|q| (client, q))),
+                    Ok(qs) => queries.extend(qs.into_iter().map(|q| (client, local, q))),
                     Err(_) => {
                         s.abort(); // not DNS, or more than a query
                         break;
@@ -166,10 +174,13 @@ impl Listener {
         queries
     }
 
-    /// An answer for `to`: framed and sent on its connection. False if no
-    /// connection of this network has that client (it went away).
-    pub fn send(&mut self, sockets: &mut SocketSet, to: SocketAddr, data: &[u8], now_ms: u64) -> bool {
-        let Some(c) = self.conns.iter_mut().find(|c| c.remote == Some(to)) else {
+    /// An answer for `to` on its connection to `local` (the address the
+    /// client asked; `None`: any of the client's, for answers that do not
+    /// know it): framed and sent. False if no connection of this network
+    /// has that client (it went away).
+    pub fn send(&mut self, sockets: &mut SocketSet, to: SocketAddr, local: Option<IpAddr>, data: &[u8], now_ms: u64) -> bool {
+        let mine = |c: &Conn| c.remote == Some(to) && local.is_none_or(|l| c.local == Some(l));
+        let Some(c) = self.conns.iter_mut().find(|c| mine(c)) else {
             return false;
         };
         let s = sockets.get_mut(c.sock);

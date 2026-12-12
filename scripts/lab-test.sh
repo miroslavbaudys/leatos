@@ -280,6 +280,13 @@
 #                        else) with the router's stratum 2, hits and
 #                        time.served rising. Negative control:
 #                        LAB_ROUTER_ARGS=ntp_serve=0 (hits rise, no answer).
+#                        With it lab-dns (tcp+udp 53, to = "router"): a
+#                        query for router.home.arpa to 203.0.113.99 over UDP
+#                        from both networks and over TCP from the main LAN,
+#                        answered by the router as that server, lab-dns hits
+#                        rising. Negative control: LAB_REDIRECT_DNS=0 (no
+#                        lab-dns: no answers). With LAB_IPV6=1 NTP and DNS
+#                        (UDP, TCP) over IPv6 too, to 2001:db8:53::99.
 #                        DNS domain: the guest network has its own,
 #                        guest.home.arpa (nested in the LAN's home.arpa); checks: the
 #                        guest lease's domain, labguest.guest.home.arpa and
@@ -794,6 +801,7 @@ FORWARD="${LAB_FORWARD:-1}"
 FWD_CUT="${LAB_FWD_CUT:-}"
 CT_TIMEOUT="${LAB_CT_TIMEOUT:-}"
 REDIRECT="${LAB_REDIRECT:-1}"
+REDIRECT_DNS="${LAB_REDIRECT_DNS:-1}"
 GUEST_DOMAIN="${LAB_GUEST_DOMAIN:-1}"
 GUEST_IPV6="${LAB_GUEST_IPV6:-1}"
 DOT="${LAB_DOT:-}"
@@ -1088,6 +1096,15 @@ from = "any"
 dst_port = 123
 to = "router"
 CFG
+  [[ "$REDIRECT" == router && "$REDIRECT_DNS" == 1 ]] && cat >>"$WORK/config.toml" <<'CFG'
+
+[[firewall.redirect]]
+name = "lab-dns"
+from = "any"
+proto = "tcp+udp"
+dst_port = 53
+to = "router"
+CFG
   [[ -n "$ROUTES" ]] && cat >>"$WORK/config.toml" <<CFG
 
 [[route]]
@@ -1127,7 +1144,7 @@ CFG
     CLIENT_INITRD="$WORK/client-initrd.img"
   fi
   ROUTER_STORE="$WORK/store.img"
-  echo "== router config${GUEST_LIVE:+ (added live by the client)}: networks lan + guest (VLAN 20, zone $GUEST_ZONE)$([[ "$GUEST_RULES" == 1 ]] && echo ", 2 rules")$([[ "$FORWARD" == 1 ]] && echo ", port forward")$([[ "$REDIRECT" == 1 ]] && echo ", NTP redirect")$([[ "$REDIRECT" == router ]] && echo ", NTP redirect to the router")$([[ "$GUEST_DOMAIN" == 1 ]] && echo ", domain guest.home.arpa")$([[ -n "$MDNS" ]] && echo ", mdns reflect (enabled: $MDNS_RULES)")$([[ -n "$ROUTES" ]] && echo ", route lab-behind (enabled: $([[ "$ROUTES" == 1 ]] && echo yes || echo no))")$([[ -n "$DNS_VIEWS" ]] && echo ", dns views $([[ "$DNS_VIEWS" == 1 ]] && echo firewall || echo all), dns hosts $DNS_HOSTS")$([[ -n "$BLOCK" ]] && echo ", dns block $([[ "$BLOCK" == 1 ]] && echo on || echo off)")"
+  echo "== router config${GUEST_LIVE:+ (added live by the client)}: networks lan + guest (VLAN 20, zone $GUEST_ZONE)$([[ "$GUEST_RULES" == 1 ]] && echo ", 2 rules")$([[ "$FORWARD" == 1 ]] && echo ", port forward")$([[ "$REDIRECT" == 1 ]] && echo ", NTP redirect")$([[ "$REDIRECT" == router ]] && echo ", NTP$([[ "$REDIRECT_DNS" == 1 ]] && echo " + DNS") redirect to the router")$([[ "$GUEST_DOMAIN" == 1 ]] && echo ", domain guest.home.arpa")$([[ -n "$MDNS" ]] && echo ", mdns reflect (enabled: $MDNS_RULES)")$([[ -n "$ROUTES" ]] && echo ", route lab-behind (enabled: $([[ "$ROUTES" == 1 ]] && echo yes || echo no))")$([[ -n "$DNS_VIEWS" ]] && echo ", dns views $([[ "$DNS_VIEWS" == 1 ]] && echo firewall || echo all), dns hosts $DNS_HOSTS")$([[ -n "$BLOCK" ]] && echo ", dns block $([[ "$BLOCK" == 1 ]] && echo on || echo off)")"
 fi
 
 if [[ -n "$DOT$WG" && -z "$GUEST" ]]; then

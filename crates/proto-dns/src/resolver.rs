@@ -123,8 +123,10 @@ pub const MAX_FAILURES: usize = 512;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Send `data` to the LAN client `to`: over its TCP connection (`tcp`,
-    /// framed by the caller) or as a datagram.
-    Reply { to: SocketAddr, data: Vec<u8>, tcp: bool },
+    /// framed by the caller) or as a datagram, from `from` if set (the
+    /// server the client asked, [`Resolver::handle_query_asked`]; else the
+    /// caller's own address).
+    Reply { to: SocketAddr, data: Vec<u8>, tcp: bool, from: Option<IpAddr> },
     /// Send `data` to upstream server `server`, port 53.
     Upstream { server: IpAddr, data: Vec<u8> },
     /// Send `data` to `server` again over TCP (RFC 7766 §5: its UDP answer
@@ -259,6 +261,8 @@ struct Waiter {
     to: SocketAddr,
     /// It asked over TCP.
     tcp: bool,
+    /// The address it asked, if not the caller's own (a redirect).
+    from: Option<IpAddr>,
     /// Its query ID.
     id: u16,
     /// Its query had EDNS (so the answer may carry an EDE).
@@ -478,7 +482,7 @@ impl Resolver {
             wire::add_soa(&mut data, soa_owner(&self.zone, &q.name, nxdomain), block::TTL);
         }
         let data = for_client(data, wire::has_edns(query), wire::dnssec_ok(query), Some(EDE_BLOCKLIST), limit);
-        Some(Action::Reply { to, data, tcp })
+        Some(Action::Reply { to, data, tcp, from: None })
     }
 
     fn reply_error(&mut self, to: SocketAddr, tcp: bool, query: &[u8], rcode: u8) -> Vec<Action> {
@@ -486,7 +490,7 @@ impl Resolver {
             self.stats.servfails += 1;
         }
         wire::error_response(query, rcode)
-            .map(|data| Action::Reply { to, data, tcp })
+            .map(|data| Action::Reply { to, data, tcp, from: None })
             .into_iter()
             .collect()
     }
@@ -500,6 +504,7 @@ impl Resolver {
             to: w.to,
             data: for_client(data, w.edns, dnssec_ok, Some(ede), w.limit),
             tcp: w.tcp,
+            from: w.from,
         }
     }
 
@@ -515,7 +520,22 @@ impl Resolver {
     /// it may not see is NXDOMAIN ([`Stats::hidden`]). Cache and upstream
     /// do not depend on the view (local answers are never cached).
     pub fn handle_query_in(&mut self, now_ms: u64, client: SocketAddr, view: View, query: &[u8]) -> Vec<Action> {
-        self.query(now_ms, client, false, view, query)
+        self.query(now_ms, client, false, None, view, query)
+    }
+
+    /// [`Self::handle_query_in`] for a datagram the client sent to another
+    /// server, `asked` (a redirect to the router, docs/config-v2.md): every
+    /// answer to it, now or later, carries `from: Some(asked)`, so it goes
+    /// back as if that server sent it.
+    pub fn handle_query_asked(
+        &mut self,
+        now_ms: u64,
+        client: SocketAddr,
+        asked: IpAddr,
+        view: View,
+        query: &[u8],
+    ) -> Vec<Action> {
+        self.query(now_ms, client, false, Some(asked), view, query)
     }
 
     /// [`Self::handle_query_in`] for one query from a TCP connection (the
@@ -523,10 +543,42 @@ impl Resolver {
     /// datagram ([`MAX_TCP_REPLY`]) and go back with `tcp` set.
     pub fn handle_query_tcp(&mut self, now_ms: u64, client: SocketAddr, view: View, query: &[u8]) -> Vec<Action> {
         self.stats.tcp_queries += 1;
-        self.query(now_ms, client, true, view, query)
+        self.query(now_ms, client, true, None, view, query)
     }
 
-    fn query(&mut self, now_ms: u64, client: SocketAddr, tcp: bool, view: View, query: &[u8]) -> Vec<Action> {
+    /// [`Self::handle_query_tcp`] for a connection to `local` (the router's
+    /// address, or an outside server's for a redirect to the router):
+    /// every answer carries `from: Some(local)`, so the caller finds the
+    /// connection by both ends (one client port may hold two).
+    pub fn handle_query_tcp_on(
+        &mut self,
+        now_ms: u64,
+        client: SocketAddr,
+        local: IpAddr,
+        view: View,
+        query: &[u8],
+    ) -> Vec<Action> {
+        self.stats.tcp_queries += 1;
+        self.query(now_ms, client, true, Some(local), view, query)
+    }
+
+    fn query(&mut self, now_ms: u64, client: SocketAddr, tcp: bool, asked: Option<IpAddr>, view: View, query: &[u8]) -> Vec<Action> {
+        let mut out = self.query_inner(now_ms, client, tcp, asked, view, query);
+        // Answers now go to this client only (others' come later, from
+        // their waiters).
+        if asked.is_some() {
+            for a in &mut out {
+                if let Action::Reply { to, from, .. } = a
+                    && *to == client
+                {
+                    *from = asked;
+                }
+            }
+        }
+        out
+    }
+
+    fn query_inner(&mut self, now_ms: u64, client: SocketAddr, tcp: bool, asked: Option<IpAddr>, view: View, query: &[u8]) -> Vec<Action> {
         let Ok(h) = wire::Header::parse(query) else {
             return Vec::new();
         };
@@ -603,7 +655,7 @@ impl Resolver {
                 wire::add_soa(&mut data, owner, LOCAL_TTL);
             }
             let data = wire::fit(&data, limit);
-            return alloc::vec![Action::Reply { to: client, data, tcp }];
+            return alloc::vec![Action::Reply { to: client, data, tcp, from: None }];
         }
 
         // 3. Cache, per question and DNSSEC flags.
@@ -612,6 +664,7 @@ impl Resolver {
         let waiter = Waiter {
             to: client,
             tcp,
+            from: asked,
             id: h.id,
             edns,
             limit,
@@ -620,7 +673,7 @@ impl Resolver {
         if let Some(hit) = self.cache.get(now_ms, &key, h.id) {
             self.stats.cache_hits += 1;
             let data = for_client(hit.data, edns, key.dnssec_ok, None, limit);
-            let mut out = alloc::vec![Action::Reply { to: client, data, tcp }];
+            let mut out = alloc::vec![Action::Reply { to: client, data, tcp, from: None }];
             if let Some(query) = hit.refresh {
                 out.extend(self.prefetch(now_ms, key, query));
             }
@@ -658,7 +711,7 @@ impl Resolver {
             self.stats.cached_failures += 1;
             self.stats.servfails += 1;
             let data = for_client(data, edns, key.dnssec_ok, Some(EDE_CACHED_FAILURE), limit);
-            return alloc::vec![Action::Reply { to: client, data, tcp }];
+            return alloc::vec![Action::Reply { to: client, data, tcp, from: None }];
         }
         if self.upstreams.is_empty() || self.pending.len() >= self.cfg.max_pending {
             let dnssec_ok = key.dnssec_ok;
@@ -673,7 +726,7 @@ impl Resolver {
                 return Vec::new();
             };
             let data = for_client(data, edns, dnssec_ok, Some(EDE_NO_UPSTREAM), limit);
-            return alloc::vec![Action::Reply { to: client, data, tcp }];
+            return alloc::vec![Action::Reply { to: client, data, tcp, from: None }];
         }
         let id = self.next_id();
         // Whole answers up to 1232 bytes, whatever the client takes (it
@@ -775,7 +828,7 @@ impl Resolver {
             .map(|w| {
                 let mut d = data.clone();
                 wire::set_id(&mut d, w.id);
-                Action::Reply { to: w.to, data: for_client(d, w.edns, dnssec_ok, None, w.limit), tcp: w.tcp }
+                Action::Reply { to: w.to, data: for_client(d, w.edns, dnssec_ok, None, w.limit), tcp: w.tcp, from: w.from }
             })
             .collect()
     }
@@ -861,6 +914,7 @@ impl Resolver {
                     to: w.to,
                     data: for_client(d, w.edns, dnssec_ok, ede, w.limit),
                     tcp: w.tcp,
+                    from: w.from,
                 }
             })
             .collect()
@@ -892,6 +946,7 @@ impl Resolver {
                         to: w.to,
                         data: for_client(data, w.edns, dnssec_ok, ede, w.limit),
                         tcp: w.tcp,
+                        from: w.from,
                     });
                 }
             }
@@ -938,6 +993,7 @@ impl Resolver {
                     to: w.to,
                     data: for_client(data, w.edns, p.key.dnssec_ok, Some(ede), w.limit),
                     tcp: w.tcp,
+                    from: w.from,
                 });
                 false
             });
@@ -1276,6 +1332,59 @@ mod tests {
     }
 
     #[test]
+    fn redirected_queries_are_answered_from_the_server_asked() {
+        let mut r = resolver();
+        let google = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+        let from = |a: &Action| match a {
+            Action::Reply { to, from, .. } => (*to, *from),
+            other => panic!("{other:?}"),
+        };
+        // At once: local, error, and (later) cached answers.
+        let a = r.handle_query_asked(0, client(1), google, View::ALL, &build_query(1, "nas.lan", TYPE_A));
+        assert_eq!(from(&a[0]), (client(1), Some(google)));
+        let a = r.handle_query_asked(0, client(1), google, View::ALL, &[0u8; 5]);
+        assert!(a.is_empty(), "garbage: no answer");
+        // Merged with a client that asked the router: each its own source.
+        let (_, up) = upstream(&r.handle_query_asked(0, client(1), google, View::ALL, &build_query(2, "a.com", TYPE_A)));
+        assert!(r.handle_query(0, client(2), &build_query(3, "a.com", TYPE_A)).is_empty());
+        let a = r.handle_upstream(5, UP1, &answer(&up, Ipv4Addr::new(1, 1, 1, 1), 60));
+        assert_eq!(a.iter().map(from).collect::<Vec<_>>(), [(client(1), Some(google)), (client(2), None)]);
+        let a = r.handle_query_asked(10, client(3), google, View::ALL, &build_query(4, "a.com", TYPE_A));
+        assert_eq!(from(&a[0]), (client(3), Some(google)), "cache hit");
+        // Timed out: the SERVFAIL comes from the server asked too.
+        let (_, _) = upstream(&r.handle_query_asked(20, client(4), google, View::ALL, &build_query(5, "b.com", TYPE_A)));
+        let fails: Vec<_> = (100..60_000).step_by(100).flat_map(|t| r.poll(t)).filter(|a| matches!(a, Action::Reply { .. })).collect();
+        assert_eq!(fails.iter().map(from).collect::<Vec<_>>(), [(client(4), Some(google))]);
+    }
+
+    #[test]
+    fn tcp_answers_name_the_connection_they_belong_to() {
+        // One client port, two connections: to the router and, redirected,
+        // to 8.8.8.8; the same question merges upstream. Each answer
+        // carries its connection's local address, whole (TCP), with its ID.
+        let mut r = resolver();
+        let router = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1));
+        let google = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+        let (_, up) = upstream(&r.handle_query_tcp_on(0, client(7), router, View::ALL, &build_query(1, "c.com", TYPE_A)));
+        assert!(r.handle_query_tcp_on(0, client(7), google, View::ALL, &build_query(2, "c.com", TYPE_A)).is_empty());
+        let a = r.handle_upstream(5, UP1, &answer(&up, Ipv4Addr::new(1, 2, 3, 4), 60));
+        let got: Vec<_> = a
+            .iter()
+            .map(|a| match a {
+                Action::Reply { to, from, tcp, data } => (*to, *from, *tcp, wire::Header::parse(data).unwrap().id),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(got, [(client(7), Some(router), true, 1), (client(7), Some(google), true, 2)]);
+        // At once (local name, cache hit) too.
+        let a = r.handle_query_tcp_on(6, client(7), google, View::ALL, &build_query(3, "nas.lan", TYPE_A));
+        assert!(matches!(&a[..], [Action::Reply { from: Some(f), tcp: true, .. }] if *f == google));
+        let a = r.handle_query_tcp_on(6, client(7), router, View::ALL, &build_query(4, "c.com", TYPE_A));
+        assert!(matches!(&a[..], [Action::Reply { from: Some(f), tcp: true, .. }] if *f == router));
+        assert_eq!(r.stats.tcp_queries, 4);
+    }
+
+    #[test]
     fn spoofed_or_mismatched_responses_are_ignored() {
         let mut r = resolver();
         let (_, up) = upstream(&r.handle_query(0, client(1), &build_query(1, "bank.com", TYPE_A)));
@@ -1506,7 +1615,7 @@ mod tests {
 
         // The UDP client without EDNS: truncated (TC), no OPT record.
         let a = r.handle_upstream(10, UP1, &big);
-        let [Action::Reply { to, data, tcp: false }] = &a[..] else { panic!("{a:?}") };
+        let [Action::Reply { to, data, tcp: false, .. }] = &a[..] else { panic!("{a:?}") };
         assert_eq!(to, &client(1));
         assert!(wire::is_truncated(data) && !wire::has_edns(data));
         assert_eq!(wire::Header::parse(data).unwrap().id, 7);

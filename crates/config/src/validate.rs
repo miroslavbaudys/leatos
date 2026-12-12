@@ -719,12 +719,17 @@ fn redirects(c: &Config, x: &mut Issues) {
         }
         match rd.to {
             crate::RedirectTo::Host(to) => target_ok(c, x, format!("{p}.to"), &to, rd.dst_port.span()),
-            // The router answers only NTP as the server asked (its other
-            // services answer from their own address).
+            // The router answers only NTP and DNS as the server asked (its
+            // other services answer from their own address).
             crate::RedirectTo::Router => {
-                if rd.proto != crate::Proto::Udp || rd.dst_port != crate::PortRange::one(123) {
-                    x.add(format!("{p}.to"), "\"router\" is for NTP only: proto \"udp\", dst_port 123");
-                } else if !c.time.serve {
+                let ntp = rd.proto == crate::Proto::Udp && rd.dst_port == crate::PortRange::one(123);
+                let dns = rd.proto.has_ports() && rd.dst_port == crate::PortRange::one(53);
+                if !ntp && !dns {
+                    x.add(
+                        format!("{p}.to"),
+                        "\"router\" is for NTP (proto \"udp\", dst_port 123) or DNS (dst_port 53) only",
+                    );
+                } else if ntp && !c.time.serve {
                     x.add(format!("{p}.to"), "\"router\" needs time.serve (the router's NTP server)");
                 }
             }

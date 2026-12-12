@@ -93,7 +93,10 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
     (`Conntrack::create_from`); tuple collisions are drop reason `clash`.
   - Redirects (`Redirect`): the networks' connections to outside servers or to router ports it does
     not serve (`router_serves`) DNAT'd to a device inside, SNAT on the target's own network,
-    `redirect_hits`, target-endpoint shard.
+    `redirect_hits`, target-endpoint shard; `RedirectTo::Router` (NTP, DNS UDP / TCP; config
+    validation) = untracked, to the router's stack as addressed (`Verdict::Local`), IPv4 and
+    IPv6 (`redirect_to_router6` in `forward6` before routing: global unicast outside the
+    networks and the delegated prefix; `recheck` too).
   - `Role::Wan` = masquerade only. Per-interface MTU: ICMP frag-needed for DF, else dropped. MSS
     clamp on SYNs.
 
@@ -147,8 +150,11 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     address) answers AAAA, and no data for A. `set_router_for(view, …)`: a view on a link of its
     own (WireGuard) gets that link's router address for `router.<domain>`.
   - Per-network answers (`View`): records carry the networks that see them; `handle_query_in` takes
-    the asking network (the DNS socket a query came in on). Hidden names NXDOMAIN (counter
-    `hidden`); overrides of public names.
+    the asking network (the DNS socket a query came in on). `handle_query_asked`: a datagram
+    sent to another server (a redirect to the router); the waiter keeps the address, every
+    answer to it is `Action::Reply` `from: Some(addr)`; `handle_query_tcp_on` the same for a
+    TCP connection's local address (the kernel finds the connection by both ends). Hidden
+    names NXDOMAIN (counter `hidden`); overrides of public names.
   - Extended DNS Errors, RFC 8914: stale 3/19, unreachable 22, rebind 15. Rebind protection on A
     and AAAA.
   - Answers cut to the client's UDP size with TC, whole over TCP (`handle_query_tcp`,

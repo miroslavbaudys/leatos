@@ -63,7 +63,9 @@ impl Addr6 {
 
 #[derive(Arbitrary, Debug)]
 enum Op {
-    Query { client: u8, view: u8, tcp: bool, id: u16, name: u8, qtype: u16, edns: bool, noise: Option<Vec<u8>> },
+    /// `to`: the address asked (`handle_query_asked` / `handle_query_tcp_on`:
+    /// a redirect to the router, or a TCP connection's local address).
+    Query { client: u8, view: u8, tcp: bool, id: u16, name: u8, qtype: u16, edns: bool, noise: Option<Vec<u8>>, to: Option<u8> },
     RawQuery { client: u8, tcp: bool, data: Vec<u8> },
     /// Answer the resolver's last upstream query.
     Answer { rcode: u8, answers: Vec<(Addr, u32)>, aaaa: Vec<(Addr6, u32)>, ptr: Option<u8>, wrong_server: bool, truncated: bool, stream: bool, noise: Option<Vec<u8>> },
@@ -73,6 +75,9 @@ enum Op {
     Tick(u16),
     WireHelpers(Vec<u8>),
 }
+
+/// Addresses a client may ask: the router's, and outside servers'.
+const ASKED: [Ipv4Addr; 3] = [Ipv4Addr::new(192, 168, 1, 1), Ipv4Addr::new(8, 8, 8, 8), Ipv4Addr::new(1, 1, 1, 1)];
 
 fn client(n: u8) -> SocketAddr {
     SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 100 + n % 4), 40000 + u16::from(n)))
@@ -149,7 +154,7 @@ fuzz_target!(|ops: Vec<Op>| {
     let mut asked: Vec<SocketAddr> = Vec::new();
     for op in ops.into_iter().take(150) {
         let actions = match op {
-            Op::Query { client: c, view, tcp, id, name, qtype, edns, noise } => {
+            Op::Query { client: c, view, tcp, id, name, qtype, edns, noise, to } => {
                 let name = NAMES[name as usize % NAMES.len()];
                 let qtype = [wire::TYPE_A, wire::TYPE_AAAA, wire::TYPE_PTR, wire::TYPE_SOA, qtype][qtype as usize % 5];
                 let mut q = wire::build_query(id, name, qtype);
@@ -161,10 +166,12 @@ fuzz_target!(|ops: Vec<Op>| {
                 }
                 asked.push(client(c));
                 let view = View(1 << (view % 3));
-                if tcp {
-                    r.handle_query_tcp(now, client(c), view, &q)
-                } else {
-                    r.handle_query_in(now, client(c), view, &q)
+                let to = to.map(|t| core::net::IpAddr::V4(ASKED[t as usize % ASKED.len()]));
+                match (tcp, to) {
+                    (true, Some(a)) => r.handle_query_tcp_on(now, client(c), a, view, &q),
+                    (true, None) => r.handle_query_tcp(now, client(c), view, &q),
+                    (false, Some(a)) => r.handle_query_asked(now, client(c), a, view, &q),
+                    (false, None) => r.handle_query_in(now, client(c), view, &q),
                 }
             }
             Op::RawQuery { client: c, tcp, data } => {
@@ -231,8 +238,9 @@ fuzz_target!(|ops: Vec<Op>| {
                     assert!(matches!(server, core::net::IpAddr::V4(a) if UP.contains(&a)), "TCP retry to a server that is not an upstream: {server}");
                     last_up = Some((server, data));
                 }
-                Action::Reply { to, data, tcp } => {
+                Action::Reply { to, data, tcp, from } => {
                     assert!(asked.contains(&to), "reply to {to}, who never asked");
+                    assert!(from.is_none_or(|f| ASKED.iter().any(|&a| core::net::IpAddr::V4(a) == f)), "reply from {from:?}, never asked");
                     assert!(tcp || data.len() <= 65_535);
                 }
             }

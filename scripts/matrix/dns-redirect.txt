@@ -1,0 +1,21 @@
+# DNS redirect to the router (docs/config-v2.md [[firewall.redirect]], to = "router",
+# UDP and TCP 53) and its negative control.
+#   scripts/test-matrix.sh -j 1 scripts/matrix/dns-redirect.txt
+guest-router            solo  LAB_GUEST=1 LAB_REDIRECT=router scripts/lab-test.sh
+guest-router-tcg        solo  QEMU_ACCEL=tcg LAB_GUEST=1 LAB_REDIRECT=router scripts/lab-test.sh
+guest-router-x86        solo  LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb LAB_GUEST=1 LAB_REDIRECT=router scripts/lab-test.sh
+guest-host-redirect     solo  LAB_GUEST=1 scripts/lab-test.sh
+lab-a64                 solo  scripts/lab-test.sh
+lab-a64-tcg             solo  QEMU_ACCEL=tcg scripts/lab-test.sh
+lab-x86                 solo  LEATOS_ARCH=x86_64 scripts/lab-test.sh
+lab-dot-x86             solo  LAB_DOT=1 LEATOS_ARCH=x86_64 scripts/lab-test.sh
+lab-dns-views           solo  LAB_DNS_VIEWS=1 scripts/lab-test.sh
+lab-wg                  solo  LAB_WG=1 scripts/lab-test.sh
+# Over IPv6 too (to = "router" covers both families).
+v6-router               solo  LAB_IPV6=1 LAB_GUEST=1 LAB_REDIRECT=router scripts/lab-test.sh
+v6-router-tcg           solo  QEMU_ACCEL=tcg LAB_IPV6=1 LAB_GUEST=1 LAB_REDIRECT=router scripts/lab-test.sh
+v6-router-x86           solo  LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb LAB_IPV6=1 LAB_GUEST=1 LAB_REDIRECT=router scripts/lab-test.sh
+lab-v6                  solo  LAB_IPV6=1 scripts/lab-test.sh
+# Negative control: must fail the DNS redirect checks only.
+control-dns-redirect    solo  fails='redirect to the router: (DNS|lab-dns)' LAB_GUEST=1 LAB_REDIRECT=router LAB_REDIRECT_DNS=0 scripts/lab-test.sh
+control-dns-redirect-v6 solo  fails='redirect to the router: (DNS|lab-dns)' LAB_IPV6=1 LAB_GUEST=1 LAB_REDIRECT=router LAB_REDIRECT_DNS=0 scripts/lab-test.sh

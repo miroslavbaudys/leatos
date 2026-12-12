@@ -594,7 +594,7 @@ fn now_ms() -> u64 {
 /// The discovery proxy's answers as resolver output (`send_dns` routes
 /// them like any other answer).
 fn proxy_actions(replies: Vec<crate::net::mdns::DnsReply>) -> Vec<Action> {
-    replies.into_iter().map(|(to, data, tcp)| Action::Reply { to, data, tcp }).collect()
+    replies.into_iter().map(|(to, data, tcp)| Action::Reply { to, data, tcp, from: None }).collect()
 }
 
 fn now_secs() -> u64 {
@@ -1211,31 +1211,35 @@ impl LanServices {
                         self.wg_answers.push(data);
                     }
                 }
-                Action::Reply { to, data, tcp: true } => {
+                Action::Reply { to, data, tcp: true, from } => {
                     // The connection's network (the one its query came in
-                    // on), or the tunnel's.
+                    // on), or the tunnel's; the connection by both ends
+                    // (`from` = the address the client connected to).
                     let mut sent = false;
                     for net in &mut self.nets {
                         let sockets = &mut hosts[net.host].tcp;
-                        if net.dns_tcp.as_mut().is_some_and(|l| l.send(sockets, to, &data, now_ms())) {
+                        if net.dns_tcp.as_mut().is_some_and(|l| l.send(sockets, to, from, &data, now_ms())) {
                             sent = true;
                             break;
                         }
                     }
                     if !sent && let (Some(t), Some(l)) = (&self.tunnel, self.tunnel_tcp.as_mut()) {
-                        l.send(&mut hosts[t.host].tcp, to, &data, now_ms());
+                        l.send(&mut hosts[t.host].tcp, to, from, &data, now_ms());
                     }
                 }
-                Action::Reply { to, data, tcp: false } => {
+                Action::Reply { to, data, tcp: false, from } => {
                     // The client's network: its IPv4 subnet, or its IPv6
-                    // address in the network's ULA /64 (a client asking the
-                    // router's ULA asks from its own ULA, RFC 6724); else
-                    // the network whose `[[route]]` leads to it (a host
-                    // behind a router there).
-                    let ula64 = |n: &Net, ip: Ipv6Addr| n.cfg.ula.is_some_and(|u| u128::from(u) >> 64 == u128::from(ip) >> 64);
+                    // address in the network's ULA or global /64 (a client
+                    // asking the router's ULA asks from its own ULA, RFC
+                    // 6724; one asking a global address, as a redirected
+                    // query to an outside server does, from its global
+                    // one); else the network whose `[[route]]` leads to it
+                    // (a host behind a router there).
+                    let same64 = |a: Option<Ipv6Addr>, ip: Ipv6Addr| a.is_some_and(|u| u128::from(u) >> 64 == u128::from(ip) >> 64);
+                    let ula64 = |n: &Net, ip: Ipv6Addr| same64(n.cfg.ula, ip);
                     let mine = |n: &&Net| match to.ip() {
                         IpAddr::V4(ip) => n.cfg.reaches(ip),
-                        IpAddr::V6(ip) => ula64(n, ip),
+                        IpAddr::V6(ip) => ula64(n, ip) || same64(n.cfg.gua, ip),
                     };
                     let net = self.nets.iter().find(mine).or_else(|| {
                         let IpAddr::V6(ip) = to.ip() else {
@@ -1248,20 +1252,25 @@ impl LanServices {
                         self.nets.iter().find(|n| ula64(n, via.2))
                     });
                     let Some(net) = net else {
-                        // A WireGuard peer: from the router's tunnel
-                        // address of the peer's family.
+                        // A WireGuard peer: from the address it asked (a
+                        // redirect), else the router's tunnel address of
+                        // the peer's family.
+                        let asked = from.filter(|f| f.is_ipv4() == to.is_ipv4());
                         if let Some(t) = &self.tunnel
-                            && let Some(e) = t.source_for(to.ip()).and_then(|src| ends(src, DNS_PORT, to))
+                            && let Some(e) = asked.or_else(|| t.source_for(to.ip())).and_then(|src| ends(src, DNS_PORT, to))
                         {
                             local::send(sh, t.host as fwd::IfIndex, &e, fwd::udp::TTL, &data);
                         }
                         continue;
                     };
                     let link = net.host as fwd::IfIndex;
-                    // From the network's own address toward the client.
-                    let src = match to.ip() {
-                        IpAddr::V4(_) => Some(IpAddr::V4(net.cfg.addr)),
-                        IpAddr::V6(_) => local::source(link, to.ip()),
+                    // From the address the client asked (a redirect), else
+                    // the network's own address toward the client.
+                    let src = match (to.ip(), from) {
+                        (IpAddr::V4(_), Some(f @ IpAddr::V4(_))) => Some(f),
+                        (IpAddr::V4(_), _) => Some(IpAddr::V4(net.cfg.addr)),
+                        (IpAddr::V6(_), Some(f @ IpAddr::V6(_))) => Some(f),
+                        (IpAddr::V6(_), _) => local::source(link, to.ip()),
                     };
                     if let Some(e) = src.and_then(|src| ends(src, DNS_PORT, to)) {
                         local::send(sh, link, &e, fwd::udp::TTL, &data);
@@ -1366,7 +1375,16 @@ impl LanServices {
             let host = self.nets[i].host;
             while let Some(d) = local::recv(host as fwd::IfIndex, DNS_PORT) {
                 let client = from_of(&d.ends);
-                let actions = self.dns_query(sh, client, false, View::network(i), &d.payload);
+                // Asked at another address than this network's: a redirect
+                // to the router (an outside server, answered as that
+                // server), or the router's address on another network.
+                let asked = match d.ends {
+                    local::Ends::V4(e) if !e.dst.is_broadcast() && !e.dst.is_multicast() => Some(IpAddr::V4(e.dst)),
+                    local::Ends::V6(e) if !e.dst.is_multicast() => Some(IpAddr::V6(e.dst)),
+                    _ => None,
+                }
+                .filter(|&a| !hosts[host].is_ours(a));
+                let actions = self.dns_query(sh, client, false, asked, View::network(i), &d.payload);
                 self.send_dns(hosts, sh, actions);
             }
             let host = &mut hosts[host];
@@ -1374,8 +1392,8 @@ impl LanServices {
                 Some(l) => l.recv(&mut host.tcp, now_ms()),
                 None => Vec::new(),
             };
-            for (client, q) in queries {
-                let actions = self.dns_query(sh, client, true, View::network(i), &q);
+            for (client, local, q) in queries {
+                let actions = self.dns_query(sh, client, true, Some(local), View::network(i), &q);
                 self.send_dns(hosts, sh, actions);
             }
         }
@@ -1403,16 +1421,23 @@ impl LanServices {
             while let Some(d) = local::recv(host as fwd::IfIndex, DNS_PORT) {
                 let from = from_of(&d.ends);
                 let view = self.tunnel.as_ref().map_or(TUNNEL_VIEW, |t| t.view_of(from.ip()));
-                let actions = self.dns_query(sh, from, false, view, &d.payload);
+                // A peer's query to an outside server (a redirect).
+                let asked = match d.ends {
+                    local::Ends::V4(e) if !e.dst.is_broadcast() && !e.dst.is_multicast() => Some(IpAddr::V4(e.dst)),
+                    local::Ends::V6(e) if !e.dst.is_multicast() => Some(IpAddr::V6(e.dst)),
+                    _ => None,
+                }
+                .filter(|&a| !hosts[host].is_ours(a));
+                let actions = self.dns_query(sh, from, false, asked, view, &d.payload);
                 self.send_dns(hosts, sh, actions);
             }
             let queries = match self.tunnel_tcp.as_mut() {
                 Some(l) => l.recv(&mut hosts[host].tcp, now_ms()),
                 None => Vec::new(),
             };
-            for (client, q) in queries {
+            for (client, local, q) in queries {
                 let view = self.tunnel.as_ref().map_or(TUNNEL_VIEW, |t| t.view_of(client.ip()));
-                let actions = self.dns_query(sh, client, true, view, &q);
+                let actions = self.dns_query(sh, client, true, Some(local), view, &q);
                 self.send_dns(hosts, sh, actions);
             }
         }
@@ -1494,15 +1519,28 @@ impl LanServices {
     }
 
     /// A DNS query from a client of `view`: the discovery proxy's if it
-    /// takes it (docs/mdns.md §9), else the resolver's.
-    fn dns_query(&mut self, sh: &Shared, client: SocketAddr, tcp: bool, view: View, query: &[u8]) -> Vec<Action> {
+    /// takes it (docs/mdns.md §9), else the resolver's. `asked`: over UDP
+    /// the address a datagram was sent to if not the router's own there (a
+    /// redirect to the router): the answers go out from it; over TCP the
+    /// connection's local address, always: the answers find it by both
+    /// ends.
+    fn dns_query(&mut self, sh: &Shared, client: SocketAddr, tcp: bool, asked: Option<IpAddr>, view: View, query: &[u8]) -> Vec<Action> {
         if let Some(replies) = self.mdns.dns_query(sh, client, tcp, view.0, query) {
-            return proxy_actions(replies);
+            // Held answers come later from the router's own address: the
+            // discovery proxy's domain is not a redirected client's.
+            let mut out = proxy_actions(replies);
+            for a in &mut out {
+                if let Action::Reply { from, .. } = a {
+                    *from = asked;
+                }
+            }
+            return out;
         }
-        if tcp {
-            self.dns.handle_query_tcp(now_ms(), client, view, query)
-        } else {
-            self.dns.handle_query_in(now_ms(), client, view, query)
+        match (tcp, asked) {
+            (true, Some(ip)) => self.dns.handle_query_tcp_on(now_ms(), client, ip, view, query),
+            (true, None) => self.dns.handle_query_tcp(now_ms(), client, view, query),
+            (false, Some(ip)) => self.dns.handle_query_asked(now_ms(), client, ip, view, query),
+            (false, None) => self.dns.handle_query_in(now_ms(), client, view, query),
         }
     }
 

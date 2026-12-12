@@ -361,6 +361,12 @@ adds eth0.20.
   203.0.113.99 from both networks answered from that address with the router's stratum 2,
   hits and `time.served` rising. Control: `LAB_ROUTER_ARGS=ntp_serve=0` (hits still rise, no
   answer: the router's NTP server is what answers; the forwarder's side has unit tests).
+  With it redirect lab-dns (`tcp+udp` 53 → `router`): `router.home.arpa` A asked of
+  203.0.113.99 over UDP from both networks and over TCP from the main LAN (nc's connected
+  socket and the TCP tuple take answers from that address only), answered with the query's ID,
+  the main LAN's holding 192.168.1.1; lab-dns hits rise. Control: `LAB_REDIRECT_DNS=0` (no
+  lab-dns: no answers, no hits). With `LAB_IPV6=1` also over IPv6, to 2001:db8:53::99 (no such
+  host) from the client's global address: NTP, DNS over UDP and TCP.
   - `LAB_GUEST_DOMAIN=0`: lease domain, labguest and router checks fail.
 - `LAB_GUEST_LIVE=1`: the router boots with the main LAN only and the client adds the rest live
   through `/api/config` (combines with the controls).

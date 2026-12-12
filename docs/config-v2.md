@@ -329,16 +329,66 @@ What is redirected (`fwd::forwarder::Redirect`):
   broadcast and multicast.
 - A port forward wins over a redirect for the same connection.
 
-`to = "router"`: the router's own NTP server answers instead (only `proto
-= "udp"`, `dst_port = 123`, and only with `time.serve`). The forwarder
+`to = "router"`: the router's own NTP or DNS server answers instead:
+NTP with `proto = "udp"`, `dst_port = 123` and `time.serve`; DNS with
+`dst_port = 53` and any of `udp`, `tcp`, `tcp+udp` (`tcp+udp` is the
+one to use: a client whose UDP answer came back truncated asks again
+over TCP, and that would otherwise reach the real server). The forwarder
 hands such a request to the router's stack as it is, still addressed to
 the server the client chose (`fwd::forwarder::RedirectTo::Router`), and
-the NTP server answers from the address asked, so the reply looks like
-the server's. Untracked: every request is matched (and counted) again; a
+the service answers from the address asked, so the reply looks like the
+server's. Untracked: every packet is matched (and counted) again; a
 connection tracked before the redirect existed ends when it is saved
-(`recheck`). The same exclusions apply (NTP to the router's own address
-is its input, as the zones allow). Until the router has synced, requests
-get no answer, as from an unbound port.
+(`recheck`). The same exclusions apply (NTP or DNS to the router's own
+address is its input, as the zones allow). Until the router has synced,
+NTP requests get no answer, as from an unbound port.
+
+`to = "router"` covers IPv4 and IPv6 (host targets are IPv4 only): over
+IPv6 the forwarder hands over a new UDP / TCP flow from a network of the
+zone to a global unicast address (2000::/3) outside every network and
+our delegated prefix (`redirect_to_router6`, in `forward6` before
+routing, so it works without IPv6 on the WAN; fragments stay as
+addressed). The router's own IPv6 addresses never get there (`input6`),
+nor do link-local, ULA and multicast destinations. The services answer
+from the IPv6 address asked as for IPv4; `recheck` ends IPv6 flows a
+redirect now takes.
+
+```toml
+[[firewall.redirect]]
+name = "dns"
+from = "any"
+proto = "tcp+udp"
+dst_port = 53
+to = "router"
+```
+
+DNS as the server asked:
+- UDP: the network's DNS socket takes the datagram (`net::local` goes by
+  port); `services.rs` passes the address asked to
+  `Resolver::handle_query_asked`, which keeps it with the client while
+  the query waits upstream, so every answer (local, cached, from
+  upstream, stale, SERVFAIL) is `Action::Reply` `from` that address.
+  The answer is the network's view (the socket it came in on), as for a
+  query to the router. Answers the mDNS discovery proxy holds for a
+  moment go out from the router's address (its domain is no redirected
+  client's).
+- TCP: `svc::poll_stacks` lets TCP to port 53 of a foreign IPv4 address
+  into the link's `proto_tcp` (`redirected_tcp`; the forwarder hands it
+  over only for such a redirect, and no other port is let in, since
+  `proto_tcp`'s listeners take any destination). The network's DNS
+  listener takes the connection; its tuple holds the address asked, so
+  every segment goes out from it. Connections share the network's 8 DNS
+  slots (`dns_tcp.rs`); with `dns_tcp=0` they get a RST, from the
+  address asked.
+- Not redirected: DNS over TLS (853) and over HTTPS (443) are encrypted
+  to the server; a reject rule for TCP 853 to the WAN makes clients fall
+  back to port 53. Host redirects are IPv4 only: a dual-stack device
+  reaches the server over IPv6 around them (docs/ipv6.md).
+
+Planned (docs/redirect-improvement.md, M25): `to = "router"` as a tracked
+DNAT to the router's address with the replies translated back, like
+iptables `REDIRECT`, so no service needs the code above; host redirects
+over IPv6.
 
 How: the forwarder translates the destination (`Conntrack::create_dnat`)
 and lets the connection through the firewall, like a port forward (no

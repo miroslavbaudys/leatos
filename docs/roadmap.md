@@ -40,6 +40,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M22 | Data partition: rest of the disk for blocklists, logs | ⏳ steps 1–6 on the apu4 2026-12-05 (p3 made from the web page); step 7 (a week) running | data-partition.md |
 | M23 | WireGuard uplink: the networks' internet through a peer (VPS) | ⏳ steps 1–6 2026-12-07 (QEMU, Proxmox); apu4 open | wireguard-uplink.md |
 | M24 | WireGuard site-to-site: a peer's subnets routed without NAT | ✅ 2026-12-07 (QEMU, Proxmox; endpoint by name too) | wireguard-site.md |
+| M25 | Redirect improvement: iptables-style redirects to the router, IPv6 redirects | ⏳ planned 2026-12-12; stage 0 (DNS to the router, per service; IPv6) in QEMU | redirect-improvement.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 
 ¹ Closed with its core done (2026-11-09), the ingress stage (2026-11-19), the ACK filter and a

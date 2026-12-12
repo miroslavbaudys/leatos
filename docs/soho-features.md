@@ -302,7 +302,9 @@ lease changes, unless `dns.upstreams` is set).
 - Port forwarding (DNAT) and hairpin NAT ✅ (2026-11-15, docs/config-v2.md).
 - Redirects ✅ (2026-11-16, `[[firewall.redirect]]`, docs/config-v2.md): the
   networks' connections to an outside server on given ports go to a device
-  inside (NTP to the LAN's time server, as UniFi's NTP redirect).
+  inside (NTP to the LAN's time server, as UniFi's NTP redirect), or to the
+  router itself, which answers as the server asked: NTP, and DNS over UDP
+  and TCP ✅ (2026-12-12, for devices with hard-coded DNS servers).
 - MSS clamping and ICMP "fragmentation needed" for DF packets above the
   egress MTU ✅ (M5, with PPPoE).
 - IP fragments through NAT and the firewall ✅ (2026-11-18, `fwd::frag`,

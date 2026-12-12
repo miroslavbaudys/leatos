@@ -103,7 +103,7 @@ impl HostIf {
     }
 
     /// One of the router's unicast addresses on this link.
-    fn is_ours(&self, a: IpAddr) -> bool {
+    pub(crate) fn is_ours(&self, a: IpAddr) -> bool {
         match a {
             IpAddr::V4(a) => self.link.v4.is_some_and(|(x, _)| x == a),
             IpAddr::V6(a) => self.link.v6.iter().any(|&(x, _)| x == a),
@@ -559,6 +559,16 @@ fn publish_wan(
     }
 }
 
+/// DNS over TCP to an outside server that a `to = "router"` redirect
+/// (`[[firewall.redirect]]`, IPv4 and IPv6) handed to the router: the
+/// forwarder gives the router no other TCP to a foreign address. Only port
+/// 53 is let in: `proto_tcp`'s listeners take any destination address, so
+/// anything else would reach every listener of the link (mgmt's :80). The
+/// connection's segments go out from the address asked (its tuple).
+fn redirected_tcp(l4: &[u8]) -> bool {
+    l4.len() >= 4 && u16::from_be_bytes([l4[2], l4[3]]) == 53
+}
+
 /// The router stack's receive and send for every link: frames from the
 /// datapath (`local_rx`) to `net::local` (UDP, ICMP echo, IGMP / MLD
 /// queries) or the link's TCP; anything else for the router is dropped
@@ -582,7 +592,9 @@ fn poll_stacks(hosts: &mut [HostIf], sh: &Shared) {
                 continue;
             }
             match fwd::tcp::parse(f) {
-                Some(seg) if host.is_ours(seg.dst) => host.tcp.receive(now, seg.src, seg.dst, &f[seg.l4.0..seg.l4.1]),
+                Some(seg) if host.is_ours(seg.dst) || redirected_tcp(&f[seg.l4.0..seg.l4.1]) => {
+                    host.tcp.receive(now, seg.src, seg.dst, &f[seg.l4.0..seg.l4.1])
+                }
                 _ => local::other(sh, ifx, f),
             }
         }

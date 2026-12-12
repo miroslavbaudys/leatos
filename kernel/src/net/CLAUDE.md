@@ -48,12 +48,14 @@ The only coupling between the datapath and the services:
 
 Per link a `svc::HostIf`: its addresses and routes (`fwd::local::LocalLink`), its TCP
 (`proto_tcp::Tcp`), the RX tap and MAC. `svc::poll_stacks` takes the link's `local_rx` frames:
-`device::tap` (the WAN's RA, RS seen), then `local::take` (UDP, ICMP echo, IGMP / MLD queries),
-then TCP to one of the link's own addresses (`fwd::tcp::parse`, `HostIf::is_ours`) into
-`proto_tcp`; anything else `local::other` (dropped, `/api/status` `local.other_dropped`). TCP
-segments out: `fwd::tcp::frame` around `proto_tcp`'s segment, `local::send_frame`; a segment that
-cannot be queued counts `local.tcp.tx_drops` and the retransmission timer covers it. TCP
-counters `/api/status` `local.tcp`. `svc` sleeps until the earliest `Tcp::next_deadline`.
+`device::tap` (the WAN's RA, RS seen), then `local::take` (UDP, ICMP echo, IGMP / MLD queries), then
+TCP to one of the link's own addresses (`fwd::tcp::parse`, `HostIf::is_ours`), or to port 53 of a
+foreign IPv4 address (`redirected_tcp`: a DNS redirect to the router; the connection's tuple answers
+as that address), into `proto_tcp`; anything else `local::other` (dropped, `/api/status`
+`local.other_dropped`). TCP segments out: `fwd::tcp::frame` around `proto_tcp`'s segment,
+`local::send_frame`; a segment that cannot be queued counts `local.tcp.tx_drops` and the
+retransmission timer covers it. TCP counters `/api/status` `local.tcp`. `svc` sleeps until the
+earliest `Tcp::next_deadline`.
 
 - **The datapath does the link layer on every link but PPPoE** (`HostIf::ip_only` =
   `LinkShared::ip_only`; the MAC is `HostIf::mac`): `Datapath::send_local` (next hop by
@@ -123,19 +125,21 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   reboot/upgrade/power-off from the datapath (`mgmt::Action`; `PowerOff` = the ACPI power
   button, polled by `svc` at most every 250 ms, then leases saved like a reboot).
 - `services.rs`: per network a DHCP server + DNS, one resolver/zone (the WAN's subnet passed on as
-  `set_wan_subnet`: its private reverse names still go upstream), all UDP on `net::local` (step
-  3): DNS :53 per network's link (answers from the network's address), `services::Upstream` a fresh
-  random upstream port per query on the WAN (bound in `local` and `CLIENT_PORTS`), DHCP :67 (replies
-  broadcast from the network's address). With IPv6 an RA `Advertiser` per network, frames straight
-  into the port qdisc; retired ones send a last RA. With `[wireguard]` also DNS :53 on the
-  tunnel's link (`TunnelDns`: view `WG_VIEW`, or a peer's own zone's by source address
-  (`view_of`), UDP and TCP (`tunnel_tcp`), IPv4 and IPv6, replies
-  from the tunnel address, the peers' names: A, and AAAA from `address6`, rebuilt with the
-  clients' AAAA in `refresh_aaaa`).
+  `set_wan_subnet`: its private reverse names still go upstream), all UDP on `net::local` (step 3):
+  DNS :53 per network's link (answers from the network's address, or from the address asked: a
+  redirect to the router, `Resolver::handle_query_asked`, `Action::Reply` `from`),
+  `services::Upstream` a fresh random upstream port per query on the WAN (bound in `local` and
+  `CLIENT_PORTS`), DHCP :67 (replies broadcast from the network's address). With IPv6 an RA
+  `Advertiser` per network, frames straight into the port qdisc; retired ones send a last RA. With
+  `[wireguard]` also DNS :53 on the tunnel's link (`TunnelDns`: view `WG_VIEW`, or a peer's own
+  zone's by source address (`view_of`), UDP and TCP (`tunnel_tcp`), IPv4 and IPv6, replies from the
+  tunnel address, the peers' names: A, and AAAA from `address6`, rebuilt with the clients' AAAA in
+  `refresh_aaaa`).
 - `dns_tcp.rs`: DNS over TCP from clients (RFC 7766): 8 TCP :53 sockets per network, one always
   listening (`proto_dns::tcp::evict` picks the connection to abort, `dns.tcp.evicted`), framing in
-  `proto_dns::tcp`, length-prefixed queries → `Resolver::handle_query_tcp`, answers by client
-  endpoint, pipelining, bounded buffers, 10 s idle close; `/api/status` `dns.tcp`.
+  `proto_dns::tcp`, length-prefixed queries → `Resolver::handle_query_tcp_on`, answers by client
+  endpoint and local address (one client port may hold a connection to the router and one to a
+  redirected server), pipelining, bounded buffers, 10 s idle close; `/api/status` `dns.tcp`.
 - `dns_up_tcp.rs`: DNS over TCP to the upstreams: a UDP answer with TC is asked again
   (`Action::UpstreamTcp`), one `proto_tcp` connection per query on the WAN from a random port
   in 61000–64999, open in `shared::TCP_CLIENT_PORTS` while it exists (the forwarder passes TCP

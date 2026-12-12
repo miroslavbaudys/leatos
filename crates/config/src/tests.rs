@@ -1203,12 +1203,22 @@ fn redirect_checks() {
     assert_eq!(rd(|c| to(c, ip(10, 10, 0, 1), None)), ["firewall.redirect.ntp.to"], "the router's address");
     assert_eq!(rd(|c| { ntp(c).dst_port = PortRange { lo: 100, hi: 200 }; to(c, ip(10, 10, 0, 10), Some(65500)) }), ["firewall.redirect.ntp.to"]);
     assert!(rd(|c| to(c, ip(10, 10, 0, 10), Some(1123))).is_empty());
-    // The router itself: NTP only, while it serves NTP.
+    // The router itself: NTP (while it serves NTP) and DNS only.
     assert!(rd(|c| ntp(c).to = RedirectTo::Router).is_empty());
     assert_eq!(rd(|c| { ntp(c).to = RedirectTo::Router; ntp(c).proto = Proto::TcpUdp }), ["firewall.redirect.ntp.to"]);
-    assert_eq!(rd(|c| { ntp(c).to = RedirectTo::Router; ntp(c).dst_port = PortRange::one(53) }), ["firewall.redirect.ntp.to"]);
     assert_eq!(rd(|c| { ntp(c).to = RedirectTo::Router; ntp(c).dst_port = PortRange { lo: 123, hi: 124 } }), ["firewall.redirect.ntp.to"]);
     assert_eq!(rd(|c| { ntp(c).to = RedirectTo::Router; c.time.serve = false }), ["firewall.redirect.ntp.to"]);
+    assert_eq!(rd(|c| { ntp(c).to = RedirectTo::Router; ntp(c).dst_port = PortRange::one(80) }), ["firewall.redirect.ntp.to"]);
+    for proto in [Proto::Udp, Proto::Tcp, Proto::TcpUdp] {
+        let dns = |c: &mut Config, proto| {
+            ntp(c).to = RedirectTo::Router;
+            ntp(c).dst_port = PortRange::one(53);
+            ntp(c).proto = proto;
+        };
+        assert!(with_v2(move |c| dns(c, proto)).is_empty(), "DNS over {proto:?}");
+        assert!(with_v2(move |c| { dns(c, proto); c.time.serve = false }).is_empty(), "DNS needs no NTP server");
+    }
+    assert_eq!(rd(|c| { ntp(c).to = RedirectTo::Router; ntp(c).dst_port = PortRange { lo: 53, hi: 54 } }), ["firewall.redirect.ntp.to"]);
     assert!(rd(|c| c.time.serve = false).is_empty(), "control: a host target needs no NTP server");
     // Overlaps: same port from zones that meet.
     let second = |from: &str, proto: Proto| {

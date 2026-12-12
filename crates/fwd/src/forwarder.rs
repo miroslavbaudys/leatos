@@ -1637,6 +1637,9 @@ impl Forwarder {
             return false;
         }
         let (from, to) = (self.at6(a.egress, t.src), self.at6(b.egress, t.dst));
+        if self.redirect_to_router6(&from, t).is_some() {
+            return false; // a redirect takes it now
+        }
         self.allowed6(&from, &to, t.proto, (t.src, t.dst), matches!(t.proto, PROTO_TCP | PROTO_UDP).then_some(t.dport)).0 == Action::Accept
     }
 
@@ -1821,6 +1824,36 @@ impl Forwarder {
             .position(|r| r.from.is_none_or(|z| z == iface.zone) && r.goes_to_router(t.proto, t.dport))
     }
 
+    /// [`Self::redirect_to_router`] for IPv6: a flow `t` from a network on
+    /// `iface` to an outside server (global unicast, 2000::/3, outside
+    /// every network and our delegated prefix): the redirect's index. The
+    /// router's own addresses never get here (`input6` takes them first);
+    /// link-local, ULA and multicast destinations are never redirected.
+    fn redirect_to_router6(&self, iface: &Interface, t: &crate::conntrack::Tuple<Ipv6Addr>) -> Option<usize> {
+        if iface.role != Role::Lan || !matches!(t.proto, PROTO_TCP | PROTO_UDP) {
+            return None;
+        }
+        let rds = &self.policy.as_ref()?.redirects;
+        if !rds.iter().any(|r| r.to == RedirectTo::Router) {
+            return None;
+        }
+        if t.dst.segments()[0] & 0xe000 != 0x2000 || self.inside_networks6(t.dst) {
+            return None;
+        }
+        rds.iter()
+            .position(|r| r.from.is_none_or(|z| z == iface.zone) && r.goes_to_router(t.proto, t.dport))
+    }
+
+    /// `ip` is on one of the networks, routed through a router on one (or
+    /// a WireGuard peer's subnet), or in our delegated prefix.
+    fn inside_networks6(&self, ip: Ipv6Addr) -> bool {
+        self.in_delegated6(ip)
+            || self
+                .routes6
+                .lookup(ip)
+                .is_some_and(|r| r.kind != RouteKind::Default && self.ifs[r.egress as usize].role == Role::Lan)
+    }
+
     /// The rule that decides a new flow or packet for the router, counted.
     fn decide(&mut self, from: u8, to: RuleTo, p: u8, src: Ipv4Addr, dst: Ipv4Addr, dport: Option<u16>) -> Option<Action> {
         let (i, action) = self.policy.as_ref()?.rule(from, to, p, src, dst, dport)?;
@@ -1894,6 +1927,22 @@ impl Forwarder {
         // not understood, as before 2026-12-01.
         if !self.icmp6_ext && matches!(key, Key6::Related(_)) && matches!(f.get(v.l4 + 8 + 6), Some(0 | 43 | 44 | 60)) {
             key = Key6::Other;
+        }
+        // A redirect to the router itself: its own stack takes the packet
+        // as it is (the service answers as the server asked), untracked,
+        // as for IPv4; before routing, so it needs no IPv6 on the WAN. A
+        // flow tracked before the redirect existed goes on until `recheck`
+        // ends it. Fragments stay as addressed (the router's stack takes
+        // no fragmented datagram).
+        if let Key6::Flow(t, _) = &key
+            && !v.is_fragment
+            && let Some(i) = self.redirect_to_router6(&iface, t)
+            && self.ct6.lookup_live(now, t).is_none()
+        {
+            if let Some(h) = self.redirect_hits.get_mut(i) {
+                *h += 1;
+            }
+            return self.local();
         }
         // Never an ICMPv6 error about an ICMPv6 error (RFC 4443 §2.4 e),
         // whether or not its quote is understood.
@@ -5892,6 +5941,77 @@ mod tests {
         assert!(matches!(run(&mut fw, 2, LAN, &mut e), Verdict::Forward6 { egress: WAN, .. }));
         let mut e = frame6(WAN_MAC, S6, H6, 60, PROTO_ICMPV6, &echo6(S6, H6, 129, 7));
         assert!(matches!(run(&mut fw, 3, WAN, &mut e), Verdict::Forward6 { egress: LAN, .. }));
+    }
+
+    fn dns_to_router(from: Option<u8>) -> Redirect {
+        Redirect { from, protos: proto::UDP | proto::TCP, lo: 53, hi: 53, to: RedirectTo::Router }
+    }
+
+    #[test]
+    fn ipv6_redirect_to_the_router_hands_the_packet_over_as_addressed() {
+        let mut fw = router6f();
+        // Control: without the redirect, DNS to the internet goes out.
+        with_redirects(&mut fw, vec![]);
+        let mut f = frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp6(H6, S6, 40_000, 53, b"q"));
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward6 { egress: WAN, .. }));
+        assert_eq!(fw.ct6.len(), 1);
+        assert_eq!(fw.recheck(), 0, "control: nothing changed");
+        with_redirects(&mut fw, vec![dns_to_router(None)]);
+        assert_eq!(fw.recheck(), 1, "the redirect takes the tracked flow now");
+        // UDP and TCP, from the LAN and the guest (whose zone may not use
+        // the router's DNS over IPv6 here: the redirect lets it in), each
+        // packet, unchanged, untracked.
+        for (iface, mac, host) in [(LAN, LAN_MAC, H6), (GUEST, GUEST_MAC, G6)] {
+            let mut f = frame6(mac, host, S6, 64, PROTO_UDP, &udp6(host, S6, 40_001, 53, b"q"));
+            let before = f.clone();
+            assert_eq!(run(&mut fw, 1, iface, &mut f), LOCAL, "UDP from {host}");
+            assert_eq!(f, before, "still addressed to the server");
+            let mut f = frame6(mac, host, S6, 64, PROTO_TCP, &tcp6(host, S6, 40_002, 53, wire::TCP_SYN, None));
+            assert_eq!(run(&mut fw, 1, iface, &mut f), LOCAL, "TCP from {host}");
+        }
+        // Hop limit 1: the router is where it ends, no Time Exceeded.
+        let mut f = frame6(LAN_MAC, H6, S6, 1, PROTO_UDP, &udp6(H6, S6, 40_003, 53, b"q"));
+        assert_eq!(run(&mut fw, 1, LAN, &mut f), LOCAL);
+        assert_eq!(fw.redirect_hits, [5], "every packet counts");
+        assert_eq!(fw.ct6.len(), 0, "untracked");
+        // No IPv6 on the WAN (no route out): redirected all the same.
+        let mut fw = router6();
+        fw.set_gua6(LAN, Some((a6("2001:db8:100::1"), 64)));
+        with_redirects(&mut fw, vec![dns_to_router(None)]);
+        assert_eq!(v6(&mut fw, LAN, frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp6(H6, S6, 40_004, 53, b"q"))), LOCAL);
+        with_redirects(&mut fw, vec![]);
+        assert_eq!(v6(&mut fw, LAN, frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp6(H6, S6, 40_004, 53, b"q"))), dropped(DropReason::NoRoute), "control");
+    }
+
+    #[test]
+    fn ipv6_redirect_to_the_router_leaves_other_traffic_alone() {
+        let mut fw = router6f();
+        fw.set_delegated6(Some((a6("2001:db8:100::"), 56)));
+        with_redirects(&mut fw, vec![dns_to_router(None)]);
+        let udp = |src: &str, dst: &str, dport: u16| udp6(src, dst, 40_010, dport, b"q");
+        // Another port: out as addressed.
+        let mut f = frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp(H6, S6, 54));
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward6 { egress: WAN, .. }));
+        // Inside: another network, our ULA, our delegated prefix without a
+        // network, multicast: never the router.
+        for dst in [G6, "fd00:1:2:1::10", "2001:db8:100:5::1", "ff0e::fb"] {
+            let mut f = frame6(LAN_MAC, H6, dst, 64, PROTO_UDP, &udp(H6, dst, 53));
+            assert_ne!(run(&mut fw, 0, LAN, &mut f), LOCAL, "to {dst}");
+        }
+        // From the WAN: never.
+        let mut f = frame6(WAN_MAC, S6, H6, 60, PROTO_UDP, &udp(S6, H6, 53));
+        assert_ne!(run(&mut fw, 0, WAN, &mut f), LOCAL);
+        assert_eq!(fw.redirect_hits, [0]);
+        // Only from its zone (the guest's, 2).
+        with_redirects(&mut fw, vec![dns_to_router(Some(2))]);
+        let mut f = frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp(H6, S6, 53));
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward6 { egress: WAN, .. }), "LAN zone: out");
+        let mut f = frame6(GUEST_MAC, G6, S6, 64, PROTO_UDP, &udp(G6, S6, 53));
+        assert_eq!(run(&mut fw, 0, GUEST, &mut f), LOCAL, "guest zone: the router");
+        // A host redirect is IPv4 only: IPv6 goes out as addressed.
+        with_redirects(&mut fw, vec![Redirect { to: RedirectTo::Host { ip: NAS, port: None }, ..dns_to_router(None) }]);
+        let mut f = frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp6(H6, S6, 40_011, 53, b"q"));
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward6 { egress: WAN, .. }));
     }
 
     #[test]
