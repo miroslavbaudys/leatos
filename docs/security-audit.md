@@ -90,7 +90,7 @@ Columns: **Parser** = where untrusted bytes are first interpreted.
 | DHCPv4 server | `proto-dhcp` v4 server | persist ≤ 4096 leases, pool .100–.199 | `dhcp` | **pool exhaustion by random MACs** (no per-port limit?), host-name option content (shown in UI, DNS names from leases), option 82/overload, client-chosen lease time |
 | Lease host names → DNS | `proto-dns` zone (`add_host_in`) | — | `dns` | a client naming itself `router`, `nas` or a public name: override precedence, label validation |
 | DNS UDP :53 | `proto-dns` resolver/zone | reply ≤ 1472 B, cache bound | `dns` | amplification toward a spoofed LAN source (anti-spoofing helps), query rate per client, views (`handle_query_in`): leaks of hidden names via PTR, cache shared across views? |
-| DNS TCP :53 | `net/dns_tcp.rs` | 4 conns per network, query ≤ 1024 B, 16 outstanding, 128 KiB out, 10 s idle / 30 s hard | — | 4 sockets per network: trivially taken by one client (DoS of DNS-TCP only) |
+| DNS TCP :53 | `net/dns_tcp.rs` | 8 conns per network, one always listening (§5 item 14), query ≤ 1024 B, 16 outstanding, 128 KiB out, 10 s idle / 30 s hard | `dns_tcp` | was: 4 sockets per network, trivially taken by one client (DoS of DNS-TCP only); fixed 2026-12-12 |
 | mDNS 5353 (reflector) | `proto-mdns` parse/rebuild, `Reflector` | 128 hosts, 128 services, 64 recent, output ≤ 1472 B | `mdns` | compression loops in parse, rule bypass (service type spoofing), amplification between networks, rate limits; addresses outside the source network (dropped since 2026-12-01, `foreign_addresses`) |
 | mDNS discovery proxy (`[[mdns.proxy]]`, added 2026-12-01, partly reviewed) | `proto-mdns` `Proxy`: `observe` (mDNS responses on a rule's `from` network: source port 5353, inside the network's subnet, not the router), `dns_query` (unicast DNS from the views in `to`: UDP, TCP, the WireGuard tunnel; before the resolver) | 512 records, 128 hosts, 64 held clients (≤ 1 s), 64 remembered questions, one mDNS question per name and type per 10 s, answer TTL ≤ 10 s, UDP ≤ 1472 B | `mdns` | a device on `from` (often the less trusted IoT network) feeding the cache what `to` gets over DNS: only names under the rule's service types and hosts from their SRV records; A / AAAA records outside `from`'s subnet or /64s are dropped since 2026-12-01 (`foreign_addresses`: an instance pointing at a host on the trusted LAN; the reflector drops them too, same date and counter); cache churn evicting real devices (512, soonest expiry first); a `to` client driving mDNS questions on `from` (dedup and `MAX_QUESTIONS`) or holding many clients; answers bypass the resolver (no rebind check: local domain only) |
 | RS → RA | `proto_dhcp::v6::ra` | solicited ≥ 3 s apart | — (RS side) | RS flood |
@@ -146,8 +146,8 @@ docs/lan-neighbors.md replaces the hints on the LANs (smoltcp on `Medium::Ip`, t
 | Session tokens | 8 sessions, 12 h idle; entropy from `entropy.rs` | token length/entropy at early boot; a 9th login evicts which one? |
 | CSRF (A5) | UI sends `Authorization: Bearer` from `localStorage` (cross-site forms cannot set it); since 2026-11-22 cross-origin non-GETs are refused (§5 item 1) | was: **Basic auth is still accepted**: a browser that ever cached Basic credentials (a non-UI request answered with `WWW-Authenticate`) attaches them to cross-site form POSTs. `POST /api/config` accepts TOML, i.e. `text/plain`, which a form can send. No `Origin`/`Host` check found (`grep origin mgmt.rs` empty) |
 | DNS rebinding (A5) | rebind protection in the forwarder (private answers for public names blocked); since 2026-11-22 a `Host` check (§5 item 2) | was: covers clients that use the router's DNS; a client with its own resolver (DoH in the browser) is not covered, and without a password `GET /api/status` etc. are public: needs a `Host` check |
-| XSS (A3/A4 → owner's browser) | `esc()` (`mgmt.html` 494) escapes `& < > "`; ~30 `innerHTML` assignments | check every client-controlled string (DHCP host name, mDNS names, PPPoE AC name/messages, DNS names, log lines) passes `esc`; `'` is not escaped (fine only in `"`-quoted attributes) |
-| Security headers | none found (`Content-Security-Policy`, `X-Frame-Options`) | clickjacking of the config page; a CSP would contain any missed escape |
+| XSS (A3/A4 → owner's browser) | `esc()` escapes `& < > "`; ~30 `innerHTML` assignments; since 2026-12-12 a CSP allows only the page's own script (§5 item 13) | check every client-controlled string (DHCP host name, mDNS names, PPPoE AC name/messages, DNS names, log lines) passes `esc`; `'` is not escaped (fine only in `"`-quoted attributes) |
+| Security headers | since 2026-12-12 (§5 item 13): CSP with the script's hash, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `no-referrer` | was: none; clickjacking of the config page, nothing to contain a missed escape. Still open: a pass over every `innerHTML` for `esc` |
 | Upload | `POST /api/upgrade` streamed into the staging area; `boot-image` validates ELF64 + Multiboot2 + CRC-32 | **no signature**: P7 rests on the password alone; auth is checked on the request head, before any body byte is streamed (`on_head`, verified) |
 
 ### 4.4 Local / physical (A7) and boot-time inputs
@@ -594,6 +594,39 @@ the LAN side), the rest later that day; every item below has its verdict.
     1 GiB boundary would be partly Device memory in aarch64's boot map.
     Open: DMA without cache maintenance assumes coherent devices (true for
     the apu4 and QEMU, not for many aarch64 boards, M18 step 7).
+
+13. **FIXED (2026-12-12): no security headers on the web interface** (A3/A4 → A6's
+    browser, A5). Any escaping mistake in `mgmt.html` (about 30 `innerHTML` writes; client-chosen
+    DHCP host names, mDNS names, PPPoE messages and log lines end up there) would have run a
+    script with the owner's session token (`localStorage`), and any site could frame the page
+    (clickjacking). Fix (`proto_http::csp`, every response of `net::mgmt`):
+    - the page: `default-src 'none'; script-src 'sha256-…'` (its one inline script, hashed at
+      the first request), `style-src 'unsafe-inline'` (the page builds `style` attributes),
+      `img-src 'self'`, `connect-src 'self'`, `base-uri 'none'`, `form-action 'none'` (every
+      form is handled by the script; an injected form cannot post to `/api/config` from the
+      router's own origin, which the origin check of item 1 lets through),
+      `frame-ancestors 'none'`;
+    - every other response: `default-src 'none'; frame-ancestors 'none'; base-uri 'none';
+      form-action 'none'`;
+    - all: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+      `Referrer-Policy: no-referrer`.
+    An injected inline handler, `javascript:` URL or `<script>` does not run; injected CSS has
+    no URL it may load. Host test `the_management_page_fits_its_policy` (one inline script, no
+    inline handlers, `javascript:`, `eval`, external resources: an edit that would break under
+    the policy fails it). Lab: `security headers` checks (the hash computed on the host with
+    openssl), negative control `mgmt_csp=0`. Not done: the `innerHTML` pass itself (the CSP
+    contains a miss, it does not find it).
+14. **FIXED (2026-12-12): DNS over TCP slots** (A3/A4). Each network had 4 TCP :53 sockets
+    and no eviction: 4 idle connections from one client (each held up to 10 s idle, then
+    reopened) refused everyone else's DNS over TCP, i.e. every answer that is truncated over
+    UDP. Fix: 8 slots, and one always listens: when the last is taken,
+    `proto_dns::tcp::evict` picks the connection to abort, from the source (IPv4 address or
+    IPv6 /64) holding the most slots (half-open connections count as one source), idle ones
+    before those with queries outstanding, then the one quiet longest (RFC 7766 §6.2.3: a
+    server under pressure may close connections, clients retry). Counter `dns.tcp.evicted`
+    (`/api/status`, CLI, DNS page). Host tests in `proto_dns::tcp` (a flooding source
+    reconnecting as slots free never takes the owner's); lab `dns tcp slots`, negative control
+    `dns_tcp_evict=0`.
 
 ## 6. Next steps
 

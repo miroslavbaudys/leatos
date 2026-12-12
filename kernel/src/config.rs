@@ -1851,6 +1851,21 @@ pub fn mgmt_evict() -> bool {
     arg_u64(bootargs(), "mgmt_evict") != Some(0)
 }
 
+/// The management interface sends a `Content-Security-Policy` and the other
+/// security headers (`proto_http::csp`, docs/security-audit.md §5 item 13);
+/// boot argument `mgmt_csp=0` leaves them out (the lab's negative control).
+pub fn mgmt_csp() -> bool {
+    arg_u64(bootargs(), "mgmt_csp") != Some(0)
+}
+
+/// DNS over TCP keeps a connection slot listening per network by aborting
+/// one when all are taken (`net::dns_tcp`, docs/security-audit.md §5 item
+/// 14); boot argument `dns_tcp_evict=0` turns that off (the lab's negative
+/// control).
+pub fn dns_tcp_evict() -> bool {
+    arg_u64(bootargs(), "dns_tcp_evict") != Some(0)
+}
+
 /// The forwarder passes UDP to the router's client range only to bound
 /// ports (`fwd::forwarder::ClientPorts`); boot argument `fw_client_ports=0`
 /// passes the whole range from anyone, as before (the lab's negative

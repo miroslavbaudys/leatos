@@ -125,6 +125,40 @@ impl Framing {
     }
 }
 
+/// A server connection slot as [`evict`] sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot {
+    /// Listening: free for the next client.
+    pub free: bool,
+    /// The client's source (an IPv4 address or an IPv6 /64, the kernel's
+    /// `auth::source_key`); `None` while the handshake is under way.
+    pub source: Option<u128>,
+    /// Queries waiting for answers, or answers not yet read.
+    pub busy: bool,
+    /// Last traffic, or when the slot stopped listening (ms).
+    pub last_ms: u64,
+}
+
+/// Which connection to close so that a slot listens again (RFC 7766
+/// §6.2.3: a server under resource pressure may close connections; clients
+/// retry), or `None` while one still listens (docs/security-audit.md §5
+/// item 14). One client must not lock everyone else out by holding every
+/// slot, idle or with slow queries.
+///
+/// The source holding the most slots goes first (half-open connections
+/// count together as one source: a SYN flood cuts itself); among its
+/// connections an idle one before a busy one, then the one quiet longest.
+pub fn evict(slots: &[Slot]) -> Option<usize> {
+    if slots.is_empty() || slots.iter().any(|s| s.free) {
+        return None;
+    }
+    let held = |src: Option<u128>| slots.iter().filter(|s| s.source == src).count();
+    (0..slots.len()).max_by_key(|&i| {
+        let s = &slots[i];
+        (held(s.source), !s.busy, core::cmp::Reverse(s.last_ms))
+    })
+}
+
 /// The router's own side of a TCP query to an upstream (one query, one
 /// answer per connection: the retry of a truncated UDP answer).
 #[derive(Debug, Default)]
@@ -176,6 +210,65 @@ impl Exchange {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    fn slot(source: Option<u128>, busy: bool, last_ms: u64) -> Slot {
+        Slot { free: false, source, busy, last_ms }
+    }
+
+    #[test]
+    fn nothing_is_evicted_while_a_slot_listens() {
+        let mut slots = vec![slot(Some(1), false, 0); 7];
+        slots.push(Slot { free: true, source: None, busy: false, last_ms: 0 });
+        assert_eq!(evict(&slots), None);
+        assert_eq!(evict(&[]), None);
+    }
+
+    #[test]
+    fn the_source_holding_most_slots_goes_first() {
+        // Source 9 holds 3 (busy and recent), the others 1 each (idle, old).
+        let slots = [
+            slot(Some(1), false, 10),
+            slot(Some(9), true, 500),
+            slot(Some(9), true, 400),
+            slot(Some(2), false, 20),
+            slot(Some(9), true, 450),
+        ];
+        assert_eq!(evict(&slots), Some(2), "source 9's quietest");
+    }
+
+    #[test]
+    fn idle_before_busy_then_the_longest_quiet() {
+        let slots = [slot(Some(1), true, 10), slot(Some(2), false, 300), slot(Some(3), false, 200), slot(Some(4), true, 5)];
+        assert_eq!(evict(&slots), Some(2));
+        let busy = [slot(Some(1), true, 10), slot(Some(4), true, 5)];
+        assert_eq!(evict(&busy), Some(1), "all busy: one still goes");
+    }
+
+    #[test]
+    fn half_open_connections_count_as_one_source() {
+        // A SYN flood from many addresses: every half-open slot is one group.
+        let slots = [slot(None, false, 50), slot(Some(1), false, 1), slot(None, false, 40), slot(None, false, 60)];
+        assert_eq!(evict(&slots), Some(2));
+    }
+
+    /// One client keeps reconnecting as slots free: another client that
+    /// connects in between keeps its slot while the flooder holds more.
+    #[test]
+    fn a_flooding_source_cannot_hold_every_slot() {
+        let mut slots = vec![slot(Some(9), false, 0); 8];
+        for t in 1..1000u64 {
+            if let Some(i) = evict(&slots) {
+                slots[i] = Slot { free: true, source: None, busy: false, last_ms: t };
+            }
+            let free = slots.iter().position(|s| s.free).unwrap();
+            // Every 100 ms the owner (source 1) asks; otherwise the flooder.
+            let src = if t % 100 == 0 { 1 } else { 9 };
+            slots[free] = slot(Some(src), src == 1, t);
+        }
+        // The owner connected 9 times: its connections stay until it holds
+        // as many as the flooder (then its busy ones lose the tie).
+        assert_eq!(slots.iter().filter(|s| s.source == Some(1)).count(), 4, "the owner holds 4 of 8 slots");
+    }
 
     #[test]
     fn exchange_frames_and_reassembles() {

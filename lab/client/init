@@ -470,7 +470,7 @@ if [ "$att" = "$ip" ]; then
   # Negative control: our own address is backed off; wait it out.
   for _ in $($bb seq 1 40); do [ "$(hreq "$ip" "$good" /api/status)" = 200 ] && break; $bb sleep 1; done
 fi
-evicted() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb sed -n 's/.*"evicted":\([0-9]*\).*/\1/p'; }
+evicted() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb sed -n 's/.*"throttle":{[^}]*"evicted":\([0-9]*\).*/\1/p'; }
 ev0=$(evicted)
 idle=""
 for _ in $($bb seq 1 8); do ( $bb sleep 15 | $bb nc -s "$att" 192.168.1.1 80 >/dev/null 2>&1 ) & idle="$idle $!"; $bb sleep 0.2; done
@@ -485,7 +485,57 @@ if [ "$c" = 200 ] && [ "${ev1:-0}" -gt "${ev0:-0}" ]; then
 else
   fail "web slots: with 8 idle connections from another address: '$c', evicted ${ev0:-?} -> ${ev1:-?}"
 fi
+
+# DNS over TCP slots (docs/security-audit.md §5 item 14): the same second
+# address holds 8 idle connections to :53 (every slot), then ours asks
+# big.isp.example over TCP: answered, /api/status dns.tcp.evicted rises.
+# Negative control LAB_ROUTER_ARGS=dns_tcp_evict=0 (no slot: our query
+# gets a RST, no answer).
+dnsev() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb sed -n 's/.*"tcp":{"queries":[0-9]*,"accepted":[0-9]*,"open":[0-9]*,"evicted":\([0-9]*\).*/\1/p'; }
+if [ "$att" != "$ip" ]; then
+  dv0=$(dnsev)
+  idle=""
+  for _ in $($bb seq 1 8); do ( $bb sleep 8 | $bb nc -s "$att" 192.168.1.1 53 >/dev/null 2>&1 ) & idle="$idle $!"; $bb sleep 0.2; done
+  $bb sleep 1
+  dq=$( { $bb printf '\000\041'; $bb printf "$bigq"; } | $bb nc -w 3 -s "$ip" 192.168.1.1 53 2>/dev/null | $bb od -An -v -tx1 | $bb tr -s ' \n' ' ')
+  for p in $idle; do $bb kill "$p" 2>/dev/null; done
+  $bb pkill -f "nc -s $att" 2>/dev/null
+  $bb sleep 1
+  dv1=$(dnsev)
+  set -- $dq
+  if [ "$#" -ge 4 ] && [ "$3 $4" = "43 21" ] && [ "${dv1:-0}" -gt "${dv0:-0}" ]; then
+    pass "dns tcp slots: answered with 8 idle connections from another address (evicted ${dv0:-?} -> $dv1)"
+  else
+    fail "dns tcp slots: with 8 idle connections from another address: $# bytes, evicted ${dv0:-?} -> ${dv1:-?}"
+  fi
+fi
 [ "$att" = "$ip" ] || $bb ip addr del "$att/24" dev eth0
+
+# Security headers (docs/security-audit.md §5 item 13): the page allows its
+# own inline script by hash (lab_csp_sha, computed by scripts/lab-test.sh
+# from kernel/src/net/mgmt.html with openssl) and may not be framed; an API
+# answer gets "default-src 'none'" and nosniff. Negative control
+# LAB_ROUTER_ARGS=mgmt_csp=0 (no headers: both checks fail).
+csha=$($bb sed -n 's/.*lab_csp_sha=\([A-Za-z0-9+/=]*\).*/\1/p' /proc/cmdline)
+hhead() { printf 'GET %s HTTP/1.1\r\nHost: 192.168.1.1\r\nConnection: close\r\n\r\n' "$1" | $bb nc -w 5 192.168.1.1 80 2>/dev/null | $bb tr -d '\r' | $bb sed '/^$/q'; }
+ph=$(hhead /)
+csp=$(echo "$ph" | $bb sed -n 's/^Content-Security-Policy: //p')
+case "$csp" in
+  *"script-src 'sha256-$csha';"*"form-action 'none'"*"frame-ancestors 'none'"*)
+    if echo "$ph" | $bb grep -q '^X-Frame-Options: DENY$'; then
+      pass "security headers: the page's CSP allows its script by hash ($csha), no framing"
+    else
+      fail "security headers: the page has no X-Frame-Options: DENY"
+    fi ;;
+  *) fail "security headers: the page's CSP is '${csp:-none}' (want script-src 'sha256-$csha')" ;;
+esac
+ah=$(hhead /api/info)
+if echo "$ah" | $bb grep -q "^Content-Security-Policy: default-src 'none';" \
+   && echo "$ah" | $bb grep -q '^X-Content-Type-Options: nosniff$'; then
+  pass "security headers: an API answer runs and loads nothing (default-src 'none', nosniff)"
+else
+  fail "security headers: /api/info lacks default-src 'none' or nosniff: $(echo "$ah" | $bb tr '\n' '|')"
+fi
 
 # The router's own TCP (docs/own-tcp.md). The web page byte-exact (its
 # SHA-256 against kernel/src/net/mgmt.html, from scripts/lab-test.sh); with

@@ -11,6 +11,7 @@
 //! - [`check_browser_origin`]: refuse DNS-rebound `Host`s and cross-site
 //!   requests (CSRF) that only a browser sends.
 //! - [`json_str`]: JSON string escaping for status output.
+//! - [`csp`]: security headers, the page's `Content-Security-Policy`.
 //!
 //! `#![no_std]` + `alloc`, sans-IO: bytes in, events and bytes out.
 
@@ -20,6 +21,7 @@
 extern crate alloc;
 
 pub mod client;
+pub mod csp;
 
 use alloc::format;
 use alloc::string::String;

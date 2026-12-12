@@ -1519,13 +1519,14 @@ impl LanServices {
             .collect()
     }
 
-    /// DNS over TCP: connections accepted since boot, open now.
     /// Truncated upstream answers asked again over TCP (`net::dns_up_tcp`).
     pub fn up_tcp_counters(&self) -> crate::net::dns_up_tcp::Counters {
         self.up_tcp.n
     }
 
-    pub fn dns_tcp_status(&self) -> (u64, usize) {
+    /// DNS over TCP: connections accepted since boot, open now, aborted
+    /// to keep a slot listening.
+    pub fn dns_tcp_status(&self) -> (u64, usize, u64) {
         let open = self
             .nets
             .iter()
@@ -1533,7 +1534,7 @@ impl LanServices {
             .chain(self.tunnel_tcp.as_ref())
             .map(dns_tcp::Listener::open_conns)
             .sum();
-        (dns_tcp::accepted(), open)
+        (dns_tcp::accepted(), open, dns_tcp::evicted())
     }
 
     /// Work that should not wait for a packet or a timer (a blocklist

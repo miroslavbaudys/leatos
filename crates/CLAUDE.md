@@ -156,7 +156,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     EDNS. A truncated UDP answer from upstream is asked again over TCP (`Action::UpstreamTcp`,
     `Config::tcp_retry`, `handle_upstream_tcp`; UDP answers then ignored); a failure
     (`upstream_tcp_failed`) or `tcp_timeout_ms` gives the truncated answer, uncached. DoT answers
-    go to `handle_upstream_tcp` too. `tcp::Exchange`: the client side's framing.
+    go to `handle_upstream_tcp` too. `tcp::Exchange`: the client side's framing. `tcp::evict`:
+    which server connection to cut so one slot listens (most-held source, idle first).
     EDNS Padding is removed from every upstream answer (`wire::strip_padding`, counter
     `unpadded`) before caching: the padding of DoT servers never reaches clients.
   - Hits per `[[dns.host]]` entry (`host_hits`, records tagged by `Zone::add_host_in` /
@@ -217,8 +218,11 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   `Event` (no answer); exec / file / ssh / password / set-time refused; requests ≤
   `MAX_REQUEST`; fuzz target `qga`.
 - `proto-http`: incremental HTTP/1.1 parser with streaming bodies (`Head::path` without the
-  query, `Head::query` after the `?`), Basic auth, JSON escaping, `check_browser_origin`. `client` (docs/dns-blocklists.md §5): `Url` (`https://` only, no user
-  info, `join` for redirects), `request` (GET, identity, close, validators only when safe),
+  query, `Head::query` after the `?`), Basic auth, JSON escaping, `check_browser_origin`.
+  `csp`: security headers; `page_csp` = the page's policy with its inline scripts by SHA-256
+  (a test checks `mgmt.html` against it: one script, no inline handlers, nothing external).
+  `client` (docs/dns-blocklists.md §5): `Url` (`https://` only, no user info, `join` for
+  redirects), `request` (GET, identity, close, validators only when safe),
   `Response` (head ≤ 16 KiB, 1xx skipped, 204 / 304 empty, Content-Length / chunked / until a
   clean close, `max_body`); fuzz target `http_client`.
 

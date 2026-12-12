@@ -125,6 +125,13 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
   logs in (always answered); 8 idle connections from it, the client is still answered and
   `mgmt.throttle.evicted` rises. Negative controls `LAB_MGMT_SAME_SOURCE=1`,
   `LAB_ROUTER_ARGS=mgmt_evict=0`.
+- DNS over TCP slots: 8 idle connections to :53 from that second address; the client's TCP query
+  is still answered and `dns.tcp.evicted` rises. Negative control
+  `LAB_ROUTER_ARGS=dns_tcp_evict=0`.
+- Security headers: the page's `Content-Security-Policy` names its inline script's SHA-256 (the
+  host computes it from `mgmt.html` with openssl, `lab_csp_sha=`), `form-action 'none'`,
+  `frame-ancestors 'none'`, `X-Frame-Options: DENY`; `/api/info` gets `default-src 'none'` and
+  `nosniff`. Negative control `LAB_ROUTER_ARGS=mgmt_csp=0`.
 - Firewall end to end.
 - Martians: the client pings 169.254.7.7 and 240.0.0.7; the router drops them (`martian` +2).
   Negative control `LAB_ROUTER_ARGS=fw_martians=0`.

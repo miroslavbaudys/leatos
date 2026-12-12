@@ -144,13 +144,15 @@ clients are cut to their EDNS size with TC.
 (`kernel/src/net/dns_tcp.rs`), so a client whose UDP answer came back
 truncated gets it whole over TCP (up to 64 KiB, `handle_query_tcp`).
 Length-prefixed messages, several queries per connection answered as they
-come (pipelining), 4 connections per network, queries up to 1 KiB, at most
+come (pipelining), 8 connections per network (one always listens: when the
+last is taken, one from the client holding the most is cut, idle before busy;
+`dns_tcp_evict=0` the control), queries up to 1 KiB, at most
 16 unanswered per connection (then reading pauses), 128 KiB of queued
 answers, closed after 10 s idle (aborted after 30 s). Upstream queries
 always announce EDNS with 1232 bytes, whatever the client sent, so the
 cache gets whole answers for TCP clients too; clients without EDNS get
 their answers without an OPT record (RFC 6891 §7). Counters in
-`/api/status` `dns.tcp` (`queries`, `accepted`, `open`), CLI `status`,
+`/api/status` `dns.tcp` (`queries`, `accepted`, `open`, `evicted`), CLI `status`,
 the DNS page. Lab check: big.isp.example (an 850-byte TXT answer from the
 ISP's dnsmasq) truncated over UDP, whole over TCP; negative control
 `LAB_ROUTER_ARGS=dns_tcp=0`. An upstream answer above 1232 bytes comes

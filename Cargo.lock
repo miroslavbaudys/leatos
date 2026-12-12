@@ -1312,6 +1312,9 @@ dependencies = [
 [[package]]
 name = "proto-http"
 version = "0.1.0"
+dependencies = [
+ "sha2",
+]
 
 [[package]]
 name = "proto-mdns"

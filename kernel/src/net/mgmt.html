@@ -1382,7 +1382,7 @@ async function refresh() {
     ["Local names", `DHCP host names, reservations and ${n((cfgOrig?.dns?.host ?? []).length)} record(s), as <i>name</i>.${esc(cfgOrig?.dns?.domain ?? "home.arpa")}; ${views}`],
     ...(d ? [["Answers", `${n(d.local)} local · ${n(d.hidden ?? 0)} hidden from the asking network · ${n(d.special ?? 0)} special-use names · ${n(d.cached_failures ?? 0)} recent failures answered from the cache · ${n(d.cache_hits)} from the cache · ${n(d.forwarded)} forwarded`],
       ...(d.cache ? [["Cache", dnsCache(d)]] : []),
-      ["Over TCP", d.tcp ? `${n(d.tcp.queries)} queries · ${n(d.tcp.accepted)} connections (${n(d.tcp.open)} open)` : "off"],
+      ["Over TCP", d.tcp ? `${n(d.tcp.queries)} queries · ${n(d.tcp.accepted)} connections (${n(d.tcp.open)} open${d.tcp.evicted ? `, ${n(d.tcp.evicted)} cut to free a slot` : ""})` : "off"],
       ...(d.upstream_tcp ? [["Truncated upstream answers", `${n(d.upstream_tcp.retries)} asked again over TCP · ${n(d.upstream_tcp.answers)} whole`
         + (d.upstream_tcp.fallbacks ? ` · ${n(d.upstream_tcp.fallbacks)} given truncated (TCP failed)` : "")]] : [])] : [])]);
 

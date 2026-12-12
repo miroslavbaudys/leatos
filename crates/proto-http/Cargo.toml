@@ -6,6 +6,7 @@ license.workspace = true
 description = "Minimal HTTP/1.1 server side for the management interface: incremental request parser (streaming bodies), responses, Basic auth, JSON escaping."
 
 [dependencies]
+sha2 = { version = "0.11", default-features = false }  # CSP script hashes (csp.rs)
 
 [lints]
 workspace = true

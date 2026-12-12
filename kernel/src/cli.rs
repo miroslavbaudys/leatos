@@ -574,8 +574,11 @@ fn status(ctx: &Ctx, wan: &str) {
             fill.evicted,
             fill.evicted_live
         );
-        let (accepted, open) = svc.dns_tcp_status();
-        println!("dns-tcp  : {} queries, {} connections ({} open)", st.tcp_queries, accepted, open);
+        let (accepted, open, evicted) = svc.dns_tcp_status();
+        println!(
+            "dns-tcp  : {} queries, {} connections ({} open, {} cut to free a slot)",
+            st.tcp_queries, accepted, open, evicted
+        );
         let u = svc.up_tcp_counters();
         println!(
             "dns-tcp  : upstream: {} truncated answers asked again, {} whole, {} truncated given ({} connections, {} failed, {} not tried)",

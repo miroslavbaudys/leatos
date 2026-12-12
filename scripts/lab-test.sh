@@ -113,7 +113,15 @@
 #                        rises). Negative controls LAB_MGMT_SAME_SOURCE=1
 #                        (the guesses come from the client's own address:
 #                        its logins get 429) and LAB_ROUTER_ARGS=mgmt_evict=0
-#                        (no free slot: the request is refused)
+#                        (no free slot: the request is refused).
+#                        DNS over TCP slots (§5 item 14): 8 idle
+#                        connections to :53 from that address, the client's
+#                        TCP query is still answered, dns.tcp.evicted rises;
+#                        control LAB_ROUTER_ARGS=dns_tcp_evict=0. Security
+#                        headers (§5 item 13): the page's CSP names its
+#                        script's SHA-256, no framing, API answers
+#                        default-src 'none' + nosniff; control
+#                        LAB_ROUTER_ARGS=mgmt_csp=0
 #                        Client ports (§5 item 7), from the WAN capture
 #                        (always taken but in swarm mode): the ISP's UDP
 #                        probes to unbound client ports and 68 get no ICMP
@@ -1163,6 +1171,8 @@ if [[ -n "$TCP_LOSS$TCP_RST" ]]; then
   echo "== relay: router LAN <-> client, ${TCP_LOSS:-0} % of the TCP frames dropped${TCP_RST:+, RST injection ($TCP_RST)}"
 fi
 PAGE_SHA=$(shasum -a 256 kernel/src/net/mgmt.html | cut -d' ' -f1)
+# The page's inline script as the browser hashes it, for the CSP check.
+CSP_SHA=$(perl -0777 -ne 'print $1 if m{<script>(.*?)</script>}s' kernel/src/net/mgmt.html | openssl dgst -sha256 -binary | openssl base64 -A)
 
 echo "== start leatos${ROUTER_ARGS:+ ($(echo "$ROUTER_ARGS" | sed 's/pppoe_pass=[^ ]*/pppoe_pass=***/'))}"
 BOOT_WAIT=40
@@ -1193,7 +1203,7 @@ echo "== start client"
 VM_DISK="${GUEST:+$ALPINE_DIR/modloop-virt}" \
   VM_NIC2="${PORTS:+52:54:00:00:00:11 $((LAN1_PORT + 1)) $LAN1_PORT}" \
   VM_NIC3="${PORTS:+52:54:00:00:00:12 $((LAN2_PORT + 1)) $LAN2_PORT}" \
-  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${FLOOD:+ lab_flood=1 lab_flood_kbit=$SHAPE_KBIT lab_flood_load=${LAB_FLOOD_LOAD:-130} lab_flood_secs=${LAB_FLOOD_SECS:-15}}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${LAB_UPLOAD_WG:+ lab_upload_wg=$LAB_UPLOAD_WG}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1}${CT_TIMEOUT:+ lab_ct_timeout=$CT_TIMEOUT} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${WG:+ lab_wg=1 lab_wg_live=$WG_LIVE lab_wg_live_pub=$WG_LIVE_PUB lab_wg_live_psk=$WG_LIVE_PSK lab_wg_uplink=$WG_UPLINK lab_wg_site=$WG_SITE lab_wg_name=$WG_NAME lab_wg_name_pub=$WG_ISP2_PUB}$([[ -n "$WG" && -n "$PCAP_DIR" ]] && echo ' lab_wg_replay=1')${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${BLOCK:+ lab_block=$BLOCK}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
+  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA lab_csp_sha=$CSP_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${FLOOD:+ lab_flood=1 lab_flood_kbit=$SHAPE_KBIT lab_flood_load=${LAB_FLOOD_LOAD:-130} lab_flood_secs=${LAB_FLOOD_SECS:-15}}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${LAB_UPLOAD_WG:+ lab_upload_wg=$LAB_UPLOAD_WG}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1}${CT_TIMEOUT:+ lab_ct_timeout=$CT_TIMEOUT} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${WG:+ lab_wg=1 lab_wg_live=$WG_LIVE lab_wg_live_pub=$WG_LIVE_PUB lab_wg_live_psk=$WG_LIVE_PSK lab_wg_uplink=$WG_UPLINK lab_wg_site=$WG_SITE lab_wg_name=$WG_NAME lab_wg_name_pub=$WG_ISP2_PUB}$([[ -n "$WG" && -n "$PCAP_DIR" ]] && echo ' lab_wg_replay=1')${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${BLOCK:+ lab_block=$BLOCK}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
 # The other-protocol check: the client says when (its counter read first).
 ( wait_for "$WORK/client.log" "LAB other-proto: inject" "$TIMEOUT" \
   && python3 -I scripts/lab/inject.py "$INJECT_PORT" "$OTHER_PROTO" 4 ) &

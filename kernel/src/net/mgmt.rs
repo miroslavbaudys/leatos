@@ -143,6 +143,9 @@ const PAGE_ID: u32 = {
     }
     h
 };
+/// The page's `Content-Security-Policy` (its script's SHA-256), made on the
+/// first request.
+static PAGE_CSP: spin::Once<String> = spin::Once::new();
 /// `GET /api/log`: at most this much of the RAM log's tail (all of it).
 const LOG_MAX: usize = 64 * 1024;
 
@@ -328,7 +331,20 @@ impl Conn {
 
     fn respond(&mut self, status: u16, content_type: &str, extra: &[(&str, &str)], body: &[u8]) {
         if self.responded_at.is_none() {
-            self.out = response(status, content_type, extra, body);
+            // Security headers on every response (proto_http::csp,
+            // docs/security-audit.md §5 item 13); `mgmt_csp=0` leaves them
+            // out (the lab's negative control).
+            let mut headers: Vec<(&str, &str)> = extra.to_vec();
+            if config::mgmt_csp() {
+                let csp = if content_type.starts_with("text/html") {
+                    PAGE_CSP.call_once(|| proto_http::csp::page_csp(PAGE)).as_str()
+                } else {
+                    proto_http::csp::OTHER_CSP
+                };
+                headers.push(("Content-Security-Policy", csp));
+                headers.extend_from_slice(&proto_http::csp::HEADERS);
+            }
+            self.out = response(status, content_type, &headers, body);
             self.sent = 0;
             self.responded_at = Some(timer::Instant::now());
         }
@@ -2009,9 +2025,12 @@ fn status_json(
             fill.live, fill.stale, fill.expired, fill.limit, fill.bytes, fill.evicted, fill.evicted_live
         );
         // DNS over TCP from clients (null with `dns_tcp=0`).
-        let (accepted, open) = svc.dns_tcp_status();
+        let (accepted, open, evicted) = svc.dns_tcp_status();
         let tcp = if config::dns_tcp() {
-            format!("{{\"queries\":{},\"accepted\":{accepted},\"open\":{open}}}", st.tcp_queries)
+            format!(
+                "{{\"queries\":{},\"accepted\":{accepted},\"open\":{open},\"evicted\":{evicted}}}",
+                st.tcp_queries
+            )
         } else {
             String::from("null")
         };

@@ -132,7 +132,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   (`view_of`), UDP and TCP (`tunnel_tcp`), IPv4 and IPv6, replies
   from the tunnel address, the peers' names: A, and AAAA from `address6`, rebuilt with the
   clients' AAAA in `refresh_aaaa`).
-- `dns_tcp.rs`: DNS over TCP from clients (RFC 7766): 4 TCP :53 sockets per network, framing in
+- `dns_tcp.rs`: DNS over TCP from clients (RFC 7766): 8 TCP :53 sockets per network, one always
+  listening (`proto_dns::tcp::evict` picks the connection to abort, `dns.tcp.evicted`), framing in
   `proto_dns::tcp`, length-prefixed queries → `Resolver::handle_query_tcp`, answers by client
   endpoint, pipelining, bounded buffers, 10 s idle close; `/api/status` `dns.tcp`.
 - `dns_up_tcp.rs`: DNS over TCP to the upstreams: a UDP answer with TC is asked again

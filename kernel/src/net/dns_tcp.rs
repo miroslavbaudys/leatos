@@ -8,9 +8,13 @@
 //! order (pipelining, RFC 7766 §6.2.1.1), each as soon as the resolver has
 //! it.
 //!
-//! Bounded: [`CONNS`] connections per network (more are refused with a
-//! RST by `proto_tcp`: no socket listens); the framing and its limits (query
-//! size, unanswered queries, answers waiting) are `proto_dns::tcp`, which
+//! Bounded: [`CONNS`] connections per network, and one always listens:
+//! when the last is taken, [`proto_dns::tcp::evict`] picks a connection to
+//! abort, from the source holding the most (docs/security-audit.md §5 item
+//! 14; boot argument `dns_tcp_evict=0` turns that off, the lab's negative
+//! control: then more are refused with a RST by `proto_tcp`). The framing
+//! and its limits (query size, unanswered queries, answers waiting) are
+//! `proto_dns::tcp`, which
 //! the `dns_tcp` fuzz target covers. A connection with nothing to answer is
 //! closed after [`IDLE_MS`] without traffic; one still waiting after
 //! [`HARD_MS`] is aborted.
@@ -20,12 +24,12 @@
 use alloc::vec::Vec;
 use core::net::SocketAddr;
 use core::sync::atomic::{AtomicU64, Ordering};
-use proto_dns::tcp::Framing;
+use proto_dns::tcp::{Framing, Slot};
 use proto_tcp::{Handle as SocketHandle, Socket, State, Tcp as SocketSet};
 
 const PORT: u16 = 53;
 /// Connections per network.
-pub const CONNS: usize = 4;
+pub const CONNS: usize = 8;
 const RX_BUF: usize = 2048;
 const TX_BUF: usize = 16 * 1024;
 /// A connection with nothing outstanding is closed after this long
@@ -37,9 +41,15 @@ pub const HARD_MS: u64 = 30_000;
 
 /// Connections accepted since boot (all networks; `/api/status`).
 static ACCEPTED: AtomicU64 = AtomicU64::new(0);
+/// Connections aborted to keep a slot listening (all networks).
+static EVICTED: AtomicU64 = AtomicU64::new(0);
 
 pub fn accepted() -> u64 {
     ACCEPTED.load(Ordering::Relaxed)
+}
+
+pub fn evicted() -> u64 {
+    EVICTED.load(Ordering::Relaxed)
 }
 
 struct Conn {
@@ -48,8 +58,11 @@ struct Conn {
     remote: Option<SocketAddr>,
     /// Queries in, answers out (`proto_dns::tcp`).
     framing: Framing,
-    /// Last traffic (ms since boot).
+    /// Last traffic (ms since boot); before the client is connected, when
+    /// the socket stopped listening.
     last_ms: u64,
+    /// The socket is not listening (a handshake or a connection).
+    taken: bool,
     /// We sent our FIN: `proto_tcp` finishes the connection.
     closing: bool,
 }
@@ -57,6 +70,7 @@ struct Conn {
 impl Conn {
     fn reset(&mut self) {
         self.remote = None;
+        self.taken = false;
         self.framing.reset();
         self.closing = false;
     }
@@ -93,6 +107,7 @@ impl Listener {
                 remote: None,
                 framing: Framing::new(),
                 last_ms: 0,
+                taken: false,
                 closing: false,
             })
             .collect();
@@ -181,7 +196,12 @@ impl Listener {
                 continue;
             }
             if c.remote.is_none() {
-                continue; // listening, or a handshake under way
+                // Listening, or a handshake under way (since now).
+                if s.state() != State::Listen && !c.taken {
+                    c.taken = true;
+                    c.last_ms = now_ms;
+                }
+                continue;
             }
             c.flush(s);
             let idle = now_ms.saturating_sub(c.last_ms);
@@ -196,6 +216,34 @@ impl Listener {
                 c.closing = true;
             }
         }
+        if crate::config::dns_tcp_evict() {
+            self.keep_one_listening(sockets);
+        }
+    }
+
+    /// Every slot taken: abort the one [`proto_dns::tcp::evict`] picks, so
+    /// the next client gets in.
+    fn keep_one_listening(&mut self, sockets: &mut SocketSet) {
+        if self.conns.iter().any(|c| sockets.get(c.sock).state() == State::Listen) {
+            return; // the common case: nothing to build
+        }
+        let mut slots = [Slot { free: true, source: None, busy: false, last_ms: 0 }; CONNS];
+        for (slot, c) in slots.iter_mut().zip(&self.conns) {
+            let s = sockets.get(c.sock);
+            *slot = Slot {
+                free: s.state() == State::Listen,
+                source: c.remote.map(|r| auth::source_key(r.ip())),
+                busy: !c.framing.idle() || s.send_queue() > 0,
+                last_ms: c.last_ms,
+            };
+        }
+        let Some(i) = proto_dns::tcp::evict(&slots) else { return };
+        let c = &mut self.conns[i];
+        let s = sockets.get_mut(c.sock);
+        s.abort();
+        c.reset();
+        let _ = s.listen(PORT);
+        EVICTED.fetch_add(1, Ordering::Relaxed);
     }
 
     /// When [`Self::step`] must run without traffic (a timeout).

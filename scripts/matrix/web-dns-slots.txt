@@ -1,0 +1,13 @@
+# Security headers on the web interface and DNS-over-TCP slot eviction
+# (docs/security-audit.md §5 items 13, 14) and their negative controls.
+#   scripts/test-matrix.sh -j 3 scripts/matrix/web-dns-slots.txt
+cli-a64                 scripts/cli-test.sh
+cli-x86                 LEATOS_ARCH=x86_64 scripts/cli-test.sh
+lab-a64           solo  scripts/lab-test.sh
+lab-a64-tcg       solo  QEMU_ACCEL=tcg scripts/lab-test.sh
+lab-x86           solo  LEATOS_ARCH=x86_64 scripts/lab-test.sh
+lab-dot-x86       solo  LAB_DOT=1 LEATOS_ARCH=x86_64 scripts/lab-test.sh
+lab-wg            solo  LAB_WG=1 scripts/lab-test.sh
+# Negative controls: each must fail exactly its own check.
+control-csp       solo  fails='security headers' LAB_ROUTER_ARGS=mgmt_csp=0 scripts/lab-test.sh
+control-dns-evict solo  fails='dns tcp slots' LAB_ROUTER_ARGS=dns_tcp_evict=0 scripts/lab-test.sh

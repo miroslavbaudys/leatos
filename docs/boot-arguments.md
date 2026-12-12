@@ -68,6 +68,7 @@ QEMU `-append` via `QEMU_APPEND`. They are parsed in `kernel/src/config.rs` (`ar
 | `dns_prefetch=0\|1` | `dns.prefetch` | default on: cache hits in the last tenth of the TTL renew the entry |
 | `dns_stale=SECS` | `dns.stale_secs` | serve-stale (RFC 8767), default 86400, `0` = off |
 | `dns_tcp=0` | – | no DNS over TCP from clients: the lab's negative control |
+| `dns_tcp_evict=0` | – | no DNS-over-TCP connection cut to keep a slot listening: the lab's negative control |
 | `dns_up_tcp=0` | – | a truncated upstream answer is not asked again over TCP: the lab's negative control |
 | `dns_aaaa=0` | – | no AAAA names for DHCP clients from neighbor discovery: the lab's negative control |
 | `client6_probe=N` | – | every N s (default 300) the router solicits each lease's EUI-64 address and the clients' known IPv6 addresses not seen since the last round (`net::services`); `0` = never: the lab's negative control (the lab uses 2) |
@@ -120,6 +121,7 @@ QEMU `-append` via `QEMU_APPEND`. They are parsed in `kernel/src/config.rs` (`ar
 | `mgmt_pass=` | – | the web interface password (enables upgrade, reboot, config save); masked in logs; else `mgmt.password_hash` |
 | `mgmt=wan` | – | web interface on the WAN too: development only |
 | `mgmt_evict=0` | – | no idle connection cut to keep a web interface slot free: the lab's negative control |
+| `mgmt_csp=0` | – | no `Content-Security-Policy`, `X-Frame-Options` and the other security headers on the web interface: the lab's negative control |
 | `mgmt_origin=0` | – | no `Host` / `Origin` check on the web interface: the lab's negative control for its DNS-rebinding and CSRF refusals |
 | `config=defaults` | – | ignore the stored config (recovery) |
 | `trial_secs=N` | – | confirm window of a trial config or kernel, default 120 (tests) |
