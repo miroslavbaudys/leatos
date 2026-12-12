@@ -1,6 +1,6 @@
 # Web interface from sources: `web/`, built into one page
 
-Status: all steps (1–7) done in QEMU (2026-12-12), the apu4 open, roadmap M26. The page:
+Status: all steps (1–7) done (2026-12-12), on the apu4 since then, roadmap M26. The page:
 `kernel/src/net/mgmt.html`, served by `kernel/src/net/mgmt.rs` (`GET /`), built from `web/`
 since step 1.
 
@@ -291,6 +291,9 @@ at one every 2 s). Not reached: §5's ~1 KB/s; most of a patch is `cpu.tasks` an
 `interfaces`, arrays sent whole when one counter in them moves (patching arrays by element
 would cut it). Events other than the status (log lines, at once on a link change) are not
 sent: a link change shows with the next tick's line.
+On the apu4 (3 networks, 4 ports, 2 WireGuard peers): first line 20 KB, then ~8.6 KB/s; a poll
+with `since` is 17.2 KB every 2 s, so the stream costs the same bytes at twice the rate. Most of
+a patch: `local` 3.0 KB, `interfaces` 2.3 KB, `cpu` 1.1 KB (arrays whole).
 
 ## 7. Open questions
 
