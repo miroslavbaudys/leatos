@@ -623,8 +623,8 @@ fi
 # 2 s (a line per sampler tick; the router's own change, as a link going up or
 # down would be). Then a reader that stops: wget with a 4 KiB receive buffer,
 # stopped (SIGSTOP), must be cut once its own and the router's buffers are
-# full plus 15 s (34 s in all) (mgmt.streams.stalls, its
-# slot freed). Negative control LAB_ROUTER_ARGS=events_stall=0: still open.
+# full plus 15 s (within 90 s: small patches fill them slowly;
+# mgmt.streams.stalls, its slot freed). Negative control LAB_ROUTER_ARGS=events_stall=0: still open.
 evurl="http://admin:lab-pass@192.168.1.1/api/events?leases=0"
 uptime_ms() { $bb awk '{printf "%d", $1 * 1000}' /proc/uptime; }
 $bb rm -f /tmp/ev.txt
@@ -666,16 +666,25 @@ echo "$rmem" > /proc/sys/net/ipv4/tcp_rmem
 $bb sleep 8
 s1=$(streams)
 heap1=$(stj | $bb sed -n 's/.*"heap":{"used":\([0-9]*\).*/\1/p')
-$bb sleep 26
-s2=$(streams)
+# Small patch lines fill the stopped reader's 4 KiB a line at a time (half a
+# minute), then the 15 s stall timer runs: wait up to 90 s for the cut.
+cut=
+w=10
+while [ $w -lt 90 ]; do
+  $bb sleep 2; w=$((w + 2))
+  s2=$(streams)
+  if [ "$(num "$s2" stalls)" = "$(( $(num "$s0" stalls) + 1 ))" ] && [ "$(num "$s2" open)" = "$(num "$s0" open)" ]; then
+    cut=$w; break
+  fi
+done
 kill -CONT $wp 2>/dev/null; kill $wp 2>/dev/null; wait $wp 2>/dev/null
-echo "LAB INFO: events stall: streams $s0 -> $s1 (stopped 8 s) -> $s2 (34 s); heap used ${heap0:-?} -> ${heap1:-?}"
+echo "LAB INFO: events stall: streams $s0 -> $s1 (stopped 8 s) -> $s2 (${cut:-90} s); heap used ${heap0:-?} -> ${heap1:-?}"
 if [ "$(num "$s1" open)" != "$(( $(num "$s0" open) + 1 ))" ]; then
   fail "events stall: the stopped reader's stream was not open after 8 s ($s0 -> $s1)"
-elif [ "$(num "$s2" stalls)" != "$(( $(num "$s0" stalls) + 1 ))" ] || [ "$(num "$s2" open)" != "$(num "$s0" open)" ]; then
-  fail "events stall: the stopped reader was not cut within 34 s ($s0 -> $s2)"
+elif [ -z "$cut" ]; then
+  fail "events stall: the stopped reader was not cut within 90 s ($s0 -> $s2)"
 else
-  pass "events stall: a stopped reader was cut, its slot freed ($s2)"
+  pass "events stall: a stopped reader was cut after ${cut} s, its slot freed ($s2)"
 fi
 # A closed router port on the LAN (no input policy there): refused at once
 # with a RST. Negative control LAB_ROUTER_ARGS=tcp_rst=0 (silent: nc

@@ -83,3 +83,12 @@ test("patch: objects member by member, the rest replaced, null a value", async (
   assert.deepEqual(applyPatch(doc, {}), doc);
   assert.equal(doc.b.y, "s"); // unchanged
 });
+
+test("patch: arrays item by item, by index", async () => {
+  const { applyPatch } = await import("../src/lib/statusmerge");
+  const doc = { t: [{ name: "svc", ms: 100 }, { name: "dp", ms: 7 }], c: [[[1, 2, 3]], [[4, 5, 6]]], a: [1, 2] };
+  const p = { t: { 0: { ms: 101 } }, c: { 1: [[4, 5, 7]] }, a: [1, 3] };
+  assert.deepEqual(applyPatch(doc, p), { t: [{ name: "svc", ms: 101 }, { name: "dp", ms: 7 }], c: [[[1, 2, 3]], [[4, 5, 7]]], a: [1, 3] });
+  assert.equal(doc.t[0].ms, 100); // unchanged
+  assert.deepEqual(applyPatch({ a: [{ x: 1 }, { y: 2 }] }, { a: { 1: null } }), { a: [{ x: 1 }, null] });
+});

@@ -123,7 +123,7 @@ export function poll(): Promise<void> {
   return inFlight;
 }
 async function pollOnce() {
-  if (locked()) return;
+  if (locked() || paused) return;
   let j: Status;
   try {
     const { r, j: body } = await api("GET", "/api/status" + statusQuery(latest, leasesWanted));
@@ -151,7 +151,7 @@ function restartStream() {
   streamCtl?.abort();
 }
 async function openStream() {
-  if (streamCtl) return;
+  if (streamCtl || paused) return;
   // Behind the login screen: look again soon (no request until logged in).
   if (locked()) { setTimeout(openStream, 2000); return; }
   const ctl = new AbortController();
@@ -176,6 +176,7 @@ async function openStream() {
   } catch { /* refused, cut, or aborted: see below */ }
   streamCtl = null;
   if (restarting) { openStream(); return; }
+  if (paused) return; // hidden: visibilitychange opens it again
   // Ended or refused: poll meanwhile (at once, then every 2 s), try again later.
   poll();
   pollEvery();
@@ -192,6 +193,21 @@ function onLine(line: { full?: Status; patch?: unknown }): boolean {
   // Not whole after the merge: its histories did not meet ours.
   return latest.cpu?.since == null;
 }
+// A hidden page (another tab, another app, a phone's lock screen) takes nothing: the stream is
+// closed and nothing is polled, and it opens again when the page is shown (its first line is the
+// whole status, so nothing is missed). A hidden page that kept a connection busy and redrew
+// every second is what Safari stops and reloads when it is shown again.
+let paused = document.hidden;
+document.addEventListener("visibilitychange", () => {
+  paused = document.hidden;
+  if (paused) {
+    stopPolling();
+    streamCtl?.abort();
+  } else {
+    retryS = 2;
+    openStream();
+  }
+});
 /** Start: the stream's first line is the whole status (no poll first: one connection less
  * while the page loads); if it fails, polling. */
 export function startLive() {

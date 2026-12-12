@@ -66,14 +66,21 @@ export function mergeStatus(prev: Status | null, next: Status): Status {
 
 /**
  * A patch from the event stream (`GET /api/events`, docs/web-ui.md §6 step 7;
- * proto_http::json_patch) applied to the status the line before described: objects member by
- * member, everything else (arrays, null, numbers, strings) replaced. Gives the status this line
- * describes, which mergeStatus then merges like a poll's answer. Neither argument is changed.
+ * proto_http::json_patch) applied to the status the line before described: an object patches
+ * an object member by member and an array item by item (its names are indexes); anything else
+ * (an array, null, a number, a string) replaces. Gives the status this line describes, which
+ * mergeStatus then merges like a poll's answer. Neither argument is changed.
  */
 export function applyPatch<T>(doc: T, patch: unknown): T {
   const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
-  if (!isObj(doc) || !isObj(patch)) return patch as T;
+  if (!isObj(patch)) return patch as T;
+  if (Array.isArray(doc)) {
+    const out = [...doc];
+    for (const [k, v] of Object.entries(patch)) out[+k] = applyPatch(out[+k], v);
+    return out as T;
+  }
+  if (!isObj(doc)) return patch as T;
   const out: Record<string, unknown> = { ...doc };
-  for (const [k, v] of Object.entries(patch)) out[k] = isObj(out[k]) && isObj(v) ? applyPatch(out[k], v) : v;
+  for (const [k, v] of Object.entries(patch)) out[k] = applyPatch(out[k], v);
   return out as T;
 }

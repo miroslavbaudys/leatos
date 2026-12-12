@@ -294,6 +294,12 @@ sent: a link change shows with the next tick's line.
 On the apu4 (3 networks, 4 ports, 2 WireGuard peers): first line 20 KB, then ~8.6 KB/s; a poll
 with `since` is 17.2 KB every 2 s, so the stream costs the same bytes at twice the rate. Most of
 a patch: `local` 3.0 KB, `interfaces` 2.3 KB, `cpu` 1.1 KB (arrays whole).
+Then (2026-12-12) arrays item by item: an array of the same length is patched as an object
+whose names are its indexes (`{"3":{"ms":4}}`), when that is shorter than the array; one of
+another length, or with an item no patch can say, whole; an array becoming an object gives a
+`full` line. Same QEMU: 0.68 KB/s (was 3.2), so §5's ~1 KB/s is reached. A hidden page (another
+tab or app, a locked phone) closes the stream and polls nothing; shown again, it opens a stream
+(whole status first). Safari reloads a tab that kept working while hidden when it is shown again.
 
 ## 7. Open questions
 

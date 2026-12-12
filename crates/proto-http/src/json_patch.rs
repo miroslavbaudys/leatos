@@ -2,12 +2,15 @@
 //! stream (`GET /api/events`, docs/web-ui.md §6 step 7): each line after the first carries only
 //! what changed since the line before.
 //!
-//! A patch is a JSON object: every member whose value changed, with its new value; where both
+//! A patch is a JSON object: every member whose value changed, with its new value. Where both
 //! values are objects with the same member names, a patch of those instead (applied member by
-//! member); arrays and other values are replaced whole. Nothing is ever removed, so a `null` in
-//! a patch is a value like any other. [`diff`] gives `None` when the two documents' members
-//! differ anywhere it would recurse (a member added or gone): the caller then sends the whole
-//! document. [`apply`] does what the page does with a patch (tests, fuzzing).
+//! member). Where both are arrays of the same length, a patch of their items if that is shorter
+//! than the new array: an object whose names are item indexes (`{"3":…}`), each with the item's
+//! patch or new value; applied to an array, an object patches items. Other values, and arrays
+//! that changed length, are replaced whole. Nothing is ever removed, so a `null` in a patch is a
+//! value like any other. [`diff`] gives `None` where a patch could not say it (member names
+//! added or gone, an array becoming an object): the caller then sends the whole document.
+//! [`apply`] does what the page does with a patch (tests, fuzzing).
 //!
 //! The parser is for the router's own output: it finds the extent of each value and compares
 //! values as text, so two documents that differ only in spacing or number spelling differ. It
@@ -19,10 +22,12 @@ use alloc::vec::Vec;
 /// Deepest nesting accepted.
 pub const MAX_DEPTH: usize = 32;
 
-/// One value: its text, and for an object its members (name text with quotes, value).
+/// One value: its text; for an object its members (name text with quotes, value), for an
+/// array its items.
 struct Value<'a> {
     text: &'a str,
     members: Option<Vec<(&'a str, Value<'a>)>>,
+    items: Option<Vec<Value<'a>>>,
 }
 
 struct Scan<'a> {
@@ -68,7 +73,7 @@ impl<'a> Scan<'a> {
         }
         self.ws();
         let start = self.i;
-        let mut members = None;
+        let (mut members, mut items) = (None, None);
         match *self.b.get(self.i)? {
             b'{' => {
                 self.i += 1;
@@ -93,15 +98,17 @@ impl<'a> Scan<'a> {
             }
             b'[' => {
                 self.i += 1;
+                let mut v = Vec::new();
                 if self.eat(b']').is_none() {
                     loop {
-                        self.value(depth + 1)?;
+                        v.push(self.value(depth + 1)?);
                         if self.eat(b',').is_none() {
                             self.eat(b']')?;
                             break;
                         }
                     }
                 }
+                items = Some(v);
             }
             b'"' => {
                 self.string()?;
@@ -119,7 +126,7 @@ impl<'a> Scan<'a> {
                 }
             }
         }
-        Some(Value { text: self.s.get(start..self.i)?, members })
+        Some(Value { text: self.s.get(start..self.i)?, members, items })
     }
 }
 
@@ -170,100 +177,159 @@ fn same_names(a: &[(&str, Value)], b: &[(&str, Value)]) -> bool {
     a.len() == b.len() && b.iter().all(|(k, _)| a.iter().any(|(j, _)| j == k))
 }
 
-/// Appends the patch from `old` to `new` (both objects with the same names) to `out`.
-/// `None`: the names differ somewhere below.
-fn diff_into(old: &[(&str, Value)], new: &[(&str, Value)], out: &mut String) -> Option<()> {
-    out.push('{');
-    let mut first = true;
-    for (k, nv) in new {
-        let (_, ov) = old.iter().find(|(j, _)| j == k)?;
-        if ov.text == nv.text {
-            continue;
-        }
-        if !first {
-            out.push(',');
-        }
-        first = false;
-        out.push_str(k);
-        out.push(':');
-        match (&ov.members, &nv.members) {
-            (Some(om), Some(nm)) => {
-                if !same_names(om, nm) {
-                    return None;
-                }
-                diff_into(om, nm, out)?;
-            }
-            _ => out.push_str(nv.text),
-        }
+/// The patch from `old` to `new`, `Ok(None)` if they are the same; `Err` if no patch can say it
+/// (an object whose names changed, an array becoming an object).
+fn patch(old: &Value, new: &Value) -> Result<Option<String>, ()> {
+    if old.text == new.text {
+        return Ok(None);
     }
-    out.push('}');
-    Some(())
+    match (&old.members, &new.members, &old.items, &new.items) {
+        (Some(om), Some(nm), _, _) => {
+            if !same_names(om, nm) {
+                return Err(());
+            }
+            let mut out = String::from("{");
+            for (k, nv) in nm {
+                let (_, ov) = om.iter().find(|(j, _)| j == k).ok_or(())?;
+                if let Some(p) = patch(ov, nv)? {
+                    if out.len() > 1 {
+                        out.push(',');
+                    }
+                    out.push_str(k);
+                    out.push(':');
+                    out.push_str(&p);
+                }
+            }
+            out.push('}');
+            Ok(Some(out))
+        }
+        // An object where an array was would read as a patch of its items.
+        (None, Some(_), Some(_), None) => Err(()),
+        (_, _, Some(oi), Some(ni)) if oi.len() == ni.len() => {
+            // Item by item, if that says it shorter; an item no patch can say: whole.
+            let mut out = String::from("{");
+            for (n, (o, v)) in oi.iter().zip(ni).enumerate() {
+                match patch(o, v) {
+                    Ok(None) => {}
+                    Ok(Some(p)) => {
+                        if out.len() > 1 {
+                            out.push(',');
+                        }
+                        out.push_str(&alloc::format!("\"{n}\":{p}"));
+                    }
+                    Err(()) => return Ok(Some(String::from(new.text))),
+                }
+                if out.len() >= new.text.len() {
+                    return Ok(Some(String::from(new.text)));
+                }
+            }
+            out.push('}');
+            Ok(Some(out))
+        }
+        _ => Ok(Some(String::from(new.text))),
+    }
 }
 
 /// The patch that turns `old` into `new`: `{}` if they are the same. `None` if either is not a
-/// JSON object, or their member names differ where the patch would describe them.
+/// JSON object, or no patch can say the change (see the module's description).
 pub fn diff(old: &str, new: &str) -> Option<String> {
     let (o, n) = (parse(old)?, parse(new)?);
-    let (om, nm) = (o.members.as_ref()?, n.members.as_ref()?);
-    if !same_names(om, nm) {
-        return None;
+    o.members.as_ref()?;
+    n.members.as_ref()?;
+    match patch(&o, &n) {
+        Ok(Some(p)) => Some(p),
+        Ok(None) => Some(String::from("{}")),
+        Err(()) => None,
     }
-    let mut out = String::new();
-    diff_into(om, nm, &mut out)?;
-    Some(out)
 }
 
-fn apply_into(doc: &[(&str, Value)], patch: &[(&str, Value)], out: &mut String) {
-    out.push('{');
-    let mut names: Vec<&str> = doc.iter().map(|(k, _)| *k).collect();
-    names.extend(patch.iter().map(|(k, _)| *k).filter(|k| !doc.iter().any(|(j, _)| j == k)));
-    for (n, k) in names.iter().enumerate() {
-        if n > 0 {
-            out.push(',');
-        }
-        out.push_str(k);
-        out.push(':');
-        let d = doc.iter().find(|(j, _)| j == k).map(|(_, v)| v);
-        match (d, patch.iter().find(|(j, _)| j == k).map(|(_, v)| v)) {
-            (Some(Value { members: Some(dm), .. }), Some(Value { members: Some(pm), .. })) => apply_into(dm, pm, out),
-            (_, Some(p)) => out.push_str(p.text),
-            (Some(d), None) => out.push_str(d.text),
-            (None, None) => {}
-        }
-    }
-    out.push('}');
-}
-
-/// `doc` with `patch` applied, as the page applies it. `None` if either is not a JSON object.
-pub fn apply(doc: &str, patch: &str) -> Option<String> {
-    let (d, p) = (parse(doc)?, parse(patch)?);
-    let mut out = String::new();
-    apply_into(d.members.as_ref()?, p.members.as_ref()?, &mut out);
-    Some(out)
-}
-
-fn canon_into(v: &Value, out: &mut String) {
-    match &v.members {
-        Some(m) => {
-            let mut m: Vec<&(&str, Value)> = m.iter().collect();
-            m.sort_by_key(|(k, _)| *k);
+/// `doc` with `patch` applied, appended to `out`. `None`: an item index that is not one.
+fn apply_into(doc: Option<&Value>, patch: &Value, out: &mut String) -> Option<()> {
+    match (doc, &patch.members) {
+        (Some(Value { members: Some(dm), .. }), Some(pm)) => {
             out.push('{');
-            for (n, (k, v)) in m.iter().enumerate() {
+            let mut names: Vec<&str> = dm.iter().map(|(k, _)| *k).collect();
+            names.extend(pm.iter().map(|(k, _)| *k).filter(|k| !dm.iter().any(|(j, _)| j == k)));
+            for (n, k) in names.iter().enumerate() {
                 if n > 0 {
                     out.push(',');
                 }
                 out.push_str(k);
                 out.push(':');
-                canon_into(v, out);
+                let d = dm.iter().find(|(j, _)| j == k).map(|(_, v)| v);
+                match pm.iter().find(|(j, _)| j == k).map(|(_, v)| v) {
+                    Some(p) => apply_into(d, p, out)?,
+                    None => canon_into(d?, out),
+                }
             }
             out.push('}');
         }
-        // Arrays and scalars are compared as text: the same text in, the same out.
-        None => out.push_str(v.text),
+        (Some(Value { items: Some(di), .. }), Some(pm)) => {
+            for (k, _) in pm {
+                let i: usize = k.trim_matches('"').parse().ok()?;
+                if i >= di.len() || alloc::format!("\"{i}\"") != *k {
+                    return None;
+                }
+            }
+            out.push('[');
+            for (n, d) in di.iter().enumerate() {
+                if n > 0 {
+                    out.push(',');
+                }
+                let key = alloc::format!("\"{n}\"");
+                match pm.iter().find(|(k, _)| *k == key) {
+                    Some((_, p)) => apply_into(Some(d), p, out)?,
+                    None => canon_into(d, out),
+                }
+            }
+            out.push(']');
+        }
+        _ => canon_into(patch, out),
+    }
+    Some(())
+}
+
+/// `doc` with `patch` applied, as the page applies it. `None` if either is not a JSON object,
+/// or the patch names an item an array does not have.
+pub fn apply(doc: &str, patch: &str) -> Option<String> {
+    let (d, p) = (parse(doc)?, parse(patch)?);
+    d.members.as_ref()?;
+    p.members.as_ref()?;
+    let mut out = String::new();
+    apply_into(Some(&d), &p, &mut out)?;
+    Some(out)
+}
+
+fn canon_into(v: &Value, out: &mut String) {
+    if let Some(m) = &v.members {
+        let mut m: Vec<&(&str, Value)> = m.iter().collect();
+        m.sort_by_key(|(k, _)| *k);
+        out.push('{');
+        for (n, (k, v)) in m.iter().enumerate() {
+            if n > 0 {
+                out.push(',');
+            }
+            out.push_str(k);
+            out.push(':');
+            canon_into(v, out);
+        }
+        out.push('}');
+    } else if let Some(items) = &v.items {
+        out.push('[');
+        for (n, v) in items.iter().enumerate() {
+            if n > 0 {
+                out.push(',');
+            }
+            canon_into(v, out);
+        }
+        out.push(']');
+    } else {
+        // Strings, numbers and literals as written.
+        out.push_str(v.text);
     }
 }
 
-/// `s` with every object's members sorted by name (only objects are rewritten): two documents
+/// `s` with every object's members sorted by name and no space between tokens: two documents
 /// with equal canonical forms mean the same. `None` if `s` is not JSON.
 pub fn canonical(s: &str) -> Option<String> {
     let v = parse(s)?;
@@ -291,6 +357,25 @@ mod tests {
     }
 
     #[test]
+    fn arrays_item_by_item() {
+        let old = r#"{"t":[{"name":"svc","ms":100,"max":5},{"name":"dp","ms":7,"max":9}]}"#;
+        let new = r#"{"t":[{"name":"svc","ms":101,"max":5},{"name":"dp","ms":7,"max":9}]}"#;
+        assert_eq!(roundtrip(old, new), r#"{"t":{"0":{"ms":101}}}"#);
+        // Nested arrays, the cores' samples.
+        assert_eq!(roundtrip(r#"{"c":[[[1,2,3]],[[4,5,6]]]}"#, r#"{"c":[[[1,2,3]],[[4,5,7]]]}"#), r#"{"c":{"1":[[4,5,7]]}}"#);
+        // A short array: whole is shorter.
+        assert_eq!(roundtrip(r#"{"a":[1,2]}"#, r#"{"a":[1,3]}"#), r#"{"a":[1,3]}"#);
+        // Another length: whole.
+        assert_eq!(roundtrip(r#"{"a":[1,2,3]}"#, r#"{"a":[1,2]}"#), r#"{"a":[1,2]}"#);
+        // An item that became an array, or null.
+        let long = r#"{"a":[{"x":1111111111},{"y":2222222222},{"z":3333333333}]}"#;
+        assert_eq!(roundtrip(long, r#"{"a":[{"x":1111111111},null,{"z":3333333333}]}"#), r#"{"a":{"1":null}}"#);
+        // Applying names an item the array lacks.
+        assert_eq!(apply(r#"{"a":[1]}"#, r#"{"a":{"1":2}}"#), None);
+        assert_eq!(apply(r#"{"a":[1]}"#, r#"{"a":{"00":2}}"#), None);
+    }
+
+    #[test]
     fn null_is_a_value() {
         assert_eq!(roundtrip(r#"{"t":{"c":1}}"#, r#"{"t":null}"#), r#"{"t":null}"#);
         assert_eq!(roundtrip(r#"{"t":null}"#, r#"{"t":{"c":1}}"#), r#"{"t":{"c":1}}"#);
@@ -301,8 +386,10 @@ mod tests {
     fn names_changed_means_whole() {
         assert_eq!(diff(r#"{"a":1}"#, r#"{"a":1,"b":2}"#), None);
         assert_eq!(diff(r#"{"a":{"x":1}}"#, r#"{"a":{"y":1}}"#), None);
-        // Inside an array: replaced whole, no recursion.
+        // Inside an array: names changed, the array whole.
         assert_eq!(roundtrip(r#"{"a":[{"x":1}]}"#, r#"{"a":[{"y":1}]}"#), r#"{"a":[{"y":1}]}"#);
+        // An array becoming an object would read as an item patch.
+        assert_eq!(diff(r#"{"a":[1]}"#, r#"{"a":{"0":2}}"#), None);
         // Unchanged members below may have any names.
         assert_eq!(roundtrip(r#"{"a":{"x":1},"b":2}"#, r#"{"b":3,"a":{"x":1}}"#), r#"{"b":3}"#);
     }

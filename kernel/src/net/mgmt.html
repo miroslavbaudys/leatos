@@ -763,9 +763,15 @@
   }
   function applyPatch(doc, patch) {
     const isObj = (v4) => v4 !== null && typeof v4 === "object" && !Array.isArray(v4);
-    if (!isObj(doc) || !isObj(patch)) return patch;
+    if (!isObj(patch)) return patch;
+    if (Array.isArray(doc)) {
+      const out2 = [...doc];
+      for (const [k4, v4] of Object.entries(patch)) out2[+k4] = applyPatch(out2[+k4], v4);
+      return out2;
+    }
+    if (!isObj(doc)) return patch;
     const out = { ...doc };
-    for (const [k4, v4] of Object.entries(patch)) out[k4] = isObj(out[k4]) && isObj(v4) ? applyPatch(out[k4], v4) : v4;
+    for (const [k4, v4] of Object.entries(patch)) out[k4] = applyPatch(out[k4], v4);
     return out;
   }
 
@@ -892,7 +898,7 @@
     return inFlight;
   }
   async function pollOnce() {
-    if (locked()) return;
+    if (locked() || paused) return;
     let j4;
     try {
       const { r: r4, j: body } = await api("GET", "/api/status" + statusQuery(latest, leasesWanted));
@@ -922,7 +928,7 @@
     streamCtl?.abort();
   }
   async function openStream() {
-    if (streamCtl) return;
+    if (streamCtl || paused) return;
     if (locked()) {
       setTimeout(openStream, 2e3);
       return;
@@ -958,6 +964,7 @@
       openStream();
       return;
     }
+    if (paused) return;
     poll();
     pollEvery();
     setTimeout(openStream, retryS * 1e3);
@@ -970,6 +977,17 @@
     update(s3);
     return latest.cpu?.since == null;
   }
+  var paused = document.hidden;
+  document.addEventListener("visibilitychange", () => {
+    paused = document.hidden;
+    if (paused) {
+      stopPolling();
+      streamCtl?.abort();
+    } else {
+      retryS = 2;
+      openStream();
+    }
+  });
   function startLive() {
     openStream();
   }
