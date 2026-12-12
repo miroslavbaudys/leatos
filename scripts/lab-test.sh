@@ -319,7 +319,9 @@
 #                        asks on the guest VLAN (the question on the wire).
 #                        Negative answers: labbot.local announced with an A
 #                        and only a link-local AAAA; its LAN copy holds the
-#                        A and an NSEC, no AAAA.
+#                        A and an NSEC, no AAAA; announced with only the
+#                        link-local AAAA (no A), its copy is an NSEC that
+#                        still lists A.
 #                        Negative control: LAB_MDNS_RULES=0 (both rules
 #                        disabled: every mDNS check fails but the _ssh one).
 #   LAB_DNS_VIEWS=1      (implies LAB_GUEST=1) split-horizon local DNS
@@ -1660,6 +1662,14 @@ if [[ -n "$MDNS" ]]; then
       echo "  LAB PASS: mdns nsec wire: labbot.local copy on the LAN: A 10.20.0.99 + NSEC, no AAAA"
     else
       echo "  LAB FAIL: mdns nsec wire: no NSEC in the LAN copy (${copy:0:300})"; router_fails=$((router_fails + 1))
+    fi
+    # The answer with only a link-local AAAA: the copy = one NSEC whose
+    # list holds A (header, owner, type 47, TTL 120, next name, bitmap A).
+    nsec_a=000084000000000100000000066c6162626f74056c6f63616c00002f8001000000780011066c6162626f74056c6f63616c00000140
+    if xxd -p "$PCAP_DIR/lan.pcap" | tr -d '\n' | grep -q "$nsec_a"; then
+      echo "  LAB PASS: mdns nsec wire: labbot.local AAAA-only answer: NSEC on the LAN lists A"
+    else
+      echo "  LAB FAIL: mdns nsec wire: no NSEC listing A for the AAAA-only answer"; router_fails=$((router_fails + 1))
     fi
   fi
   igmp_lan=$(grep -v "vlan 20" "$WORK/mdns.txt" | grep -c "192.168.1.1 > 224.0.0.251: igmp v2 report 224.0.0.251" || true)

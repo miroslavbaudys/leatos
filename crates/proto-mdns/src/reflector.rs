@@ -270,7 +270,7 @@ impl Reflector {
             }
         };
         self.hosts.retain(|h| h.expires_ms > now_ms);
-        let copies = if m.is_response() { self.responses(now_ms, from, &m) } else { self.queries(from, &m) };
+        let copies = if m.is_response() { self.responses(now_ms, from, !v6, &m) } else { self.queries(from, &m) };
 
         let mut out = Vec::new();
         for (net, copy) in copies {
@@ -353,7 +353,7 @@ impl Reflector {
 
     /// Answers and announcements from `from` to the networks its rules
     /// reach.
-    fn responses(&mut self, now_ms: u64, from: NetId, m: &Message) -> Vec<(NetId, Message)> {
+    fn responses(&mut self, now_ms: u64, from: NetId, sender_v4: bool, m: &Message) -> Vec<(NetId, Message)> {
         // Learn SRV targets first, so the A records in the same message pass.
         for r in m.answers.iter().chain(&m.additional).filter(|r| r.rtype == TYPE_SRV && r.ttl > 0) {
             let Some(target) = &r.rdata.name else { continue };
@@ -385,7 +385,7 @@ impl Reflector {
             };
             let mut answers = keep(&m.answers);
             let mut additional = keep(&m.additional);
-            self.negate(m, from, mask, &mut answers, &mut additional);
+            self.negate(m, from, sender_v4, mask, &mut answers, &mut additional);
             if answers.is_empty() {
                 continue;
             }
@@ -402,8 +402,17 @@ impl Reflector {
     /// its types without the ones left out. The NSEC goes into the answers
     /// when a record left out was an answer, else into the additional
     /// records; its TTL is the lowest of theirs. Goodbyes (TTL 0) are not
-    /// negated.
-    fn negate(&self, m: &Message, from: NetId, mask: u128, answers: &mut Vec<Record>, additional: &mut Vec<Record>) {
+    /// negated. The list names A when the sender spoke IPv4 (`sender_v4`),
+    /// unless its A records were the ones left out.
+    fn negate(
+        &self,
+        m: &Message,
+        from: NetId,
+        sender_v4: bool,
+        mask: u128,
+        answers: &mut Vec<Record>,
+        additional: &mut Vec<Record>,
+    ) {
         let all = || m.answers.iter().map(|r| (true, r)).chain(m.additional.iter().map(|r| (false, r)));
         let left_out = |r: &Record| {
             matches!(r.rtype, TYPE_A | TYPE_AAAA)
@@ -432,6 +441,13 @@ impl Reflector {
                 continue;
             }
             let mut types: Vec<u16> = [TYPE_A, TYPE_AAAA].into_iter().filter(|&t| kept(t)).collect();
+            // A device answering over IPv4 from inside `from` has an A
+            // record even when this message holds none (an answer to an
+            // AAAA question): an NSEC without A would deny it, and a client
+            // would drop the A it has (Safari waited on such a name).
+            if sender_v4 {
+                types.push(TYPE_A);
+            }
             in_answers |= has(answers, TYPE_NSEC);
             for list in [&mut *answers, &mut *additional] {
                 list.retain(|r| {

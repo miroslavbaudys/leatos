@@ -607,6 +607,21 @@ fn only_link_local_aaaa_becomes_nsec() {
 }
 
 #[test]
+fn nsec_keeps_a_of_an_ipv4_sender() {
+    // What the robot on the apu4 sends to an AAAA question: its link-local
+    // address alone, no A in the message. The NSEC must still list A (it
+    // answered over IPv4), else a client drops the A it holds. Over IPv6
+    // nothing says it has an A: the list stays empty.
+    let mut r = Reflector::new(config());
+    learn_robot(&mut r);
+    let m = response(vec![aaaa("robot.local", FE80)], vec![]);
+    let (_, out) = one(&r.handle(2000, IOT, from(SPEAKER), &bytes(&m)));
+    assert_eq!(out.answers, [nsec("robot.local", 120, &[TYPE_A])]);
+    let (_, out) = one(&r.handle(4000, IOT, from6("fe80::1234"), &bytes(&m)));
+    assert_eq!(out.answers, [nsec("robot.local", 120, &[])]);
+}
+
+#[test]
 fn nsec_only_where_needed() {
     let mut r = Reflector::new(config());
     learn_robot(&mut r);

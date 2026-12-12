@@ -111,6 +111,11 @@ multicast from the network at all (WireGuard's peers).
   name. A device's own NSEC for the name is replaced (its types without
   the removed ones); the NSEC goes with the answers when a removed record
   was an answer, TTL = the lowest removed one; goodbyes are not negated.
+  A sender that spoke IPv4 has an A record, so the list names A even when
+  the message holds none (2026-12-12: the robot's answer to an AAAA
+  question is its fe80 AAAA alone; the NSEC listed no type, denied the A
+  too, and Safari on the LAN stalled on the name until the A came again),
+  unless its A records were the ones removed.
 - **QU bit cleared** on reflected questions: otherwise the responder
   unicasts to the router's address and that answer would need relaying.
   Queries lose their authority section (probes become plain questions, so
