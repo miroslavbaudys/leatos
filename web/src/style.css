@@ -117,22 +117,11 @@
   #wgqr svg { display:block; max-width:100%; height:auto; background:#fff; }
   /* Peers: a card each. Its fields with their labels flow and wrap (a phone gets one or two
      a line); the last line is the state, Remove on its right. */
-  #wgpeers .peer { border:1px solid var(--line); border-radius:8px; background:var(--bg); padding:4px 12px 10px; margin:0 0 10px; }
-  #wgpeers .fields { display:flex; flex-wrap:wrap; gap:0 14px; align-items:flex-start; }
-  #wgpeers .fields > label, #wgpeers .fields > div { margin:6px 0 0; flex:1 1 12em; min-width:0; }
-  #wgpeers .fields > .f-name { flex:0 1 10em; }
-  #wgpeers .fields > .f-key { flex:3 1 27em; }
-  #wgpeers .fields > .f-ips { flex:2 1 20em; }
-  #wgpeers .fields > .f-ka { flex:0 1 7em; }
-  #wgpeers .fields > div { display:grid; gap:2px; color:var(--muted); }
-  #wgpeers input[data-key="name"] { font-weight:600; }
-  #wgpeers input[data-key="public_key"] { font-family:ui-monospace, monospace; font-size:12px; line-height:20px; }
-  #wgpeers label.check.upl { margin:0; min-height:34px; }
-  #wgpeers .f-upn { flex:1 1 14em; }
-  #wgpeers .pstate { display:flex; align-items:center; gap:12px; margin-top:10px; padding-top:8px; border-top:1px solid var(--line); }
-  #wgpeers .pstate > span { flex:1; font-size:13px; color:var(--muted); }
-  #wgpeers .pstate b { color:var(--fg); font-weight:600; }
-  #wgpeers .nopeers { color:var(--muted); margin:6px 0; }
+  #wgpeers input[data-key="public_key"] { font-family:ui-monospace, monospace; font-size:12px; }
+  #wgpeers .form > label.wide { grid-column:span 2; }
+  #wgpeers .form > .f-upn { display:grid; gap:5px; margin:6px 0; color:var(--muted); font-size:12px; font-weight:500; }
+  #wgpeers p.pstate { margin:10px 0 0; font-size:13px; color:var(--muted); }
+  #wgpeers p.pstate b { color:var(--fg); font-weight:600; }
   /* A drop-down of check boxes (multiSelect: networks, zones, services): a select-like
      button showing the choice; its panel (search, a box per item, a footer) is fixed at
      the button, over the page, so opening it moves nothing and no scroll box clips it. */

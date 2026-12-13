@@ -340,10 +340,10 @@
         </div>
       </form>
     </div>
-    <form class="card cfg" autocomplete="off" id="wgpeerform"><h3>Peers</h3>
-      <div id="wgpeers"></div>
-      <div class="row"><button type="button" id="addwgpeer" class="plain">Add peer…</button>
-        <span class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel; a subnet there (e.g. the office's 192.168.2.0/24) is routed to the peer without NAT (site-to-site), and the peer's own zone (Firewall zone) limits what it reaches. Endpoint: only for the router to start the session, an address or a host name with its port (office.example.net:51820, looked up again when it changes). Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</span></div>
+    <form class="card cfg" autocomplete="off" id="wgpeerform">
+      <div class="cardhead"><div><h3>Peers</h3></div><button type="button" id="addwgpeer">+ Add peer…</button></div>
+      <div class="tw"><table id="wgpeers"></table></div>
+      <p class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel; a subnet there (e.g. the office's 192.168.2.0/24) is routed to the peer without NAT (site-to-site), and the peer's own zone (Firewall zone) limits what it reaches. Endpoint: only for the router to start the session, an address or a host name with its port (office.example.net:51820, looked up again when it changes). Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</p>
     </form>
   </section>
 

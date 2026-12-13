@@ -124,22 +124,11 @@
   #wgqr svg { display:block; max-width:100%; height:auto; background:#fff; }
   /* Peers: a card each. Its fields with their labels flow and wrap (a phone gets one or two
      a line); the last line is the state, Remove on its right. */
-  #wgpeers .peer { border:1px solid var(--line); border-radius:8px; background:var(--bg); padding:4px 12px 10px; margin:0 0 10px; }
-  #wgpeers .fields { display:flex; flex-wrap:wrap; gap:0 14px; align-items:flex-start; }
-  #wgpeers .fields > label, #wgpeers .fields > div { margin:6px 0 0; flex:1 1 12em; min-width:0; }
-  #wgpeers .fields > .f-name { flex:0 1 10em; }
-  #wgpeers .fields > .f-key { flex:3 1 27em; }
-  #wgpeers .fields > .f-ips { flex:2 1 20em; }
-  #wgpeers .fields > .f-ka { flex:0 1 7em; }
-  #wgpeers .fields > div { display:grid; gap:2px; color:var(--muted); }
-  #wgpeers input[data-key="name"] { font-weight:600; }
-  #wgpeers input[data-key="public_key"] { font-family:ui-monospace, monospace; font-size:12px; line-height:20px; }
-  #wgpeers label.check.upl { margin:0; min-height:34px; }
-  #wgpeers .f-upn { flex:1 1 14em; }
-  #wgpeers .pstate { display:flex; align-items:center; gap:12px; margin-top:10px; padding-top:8px; border-top:1px solid var(--line); }
-  #wgpeers .pstate > span { flex:1; font-size:13px; color:var(--muted); }
-  #wgpeers .pstate b { color:var(--fg); font-weight:600; }
-  #wgpeers .nopeers { color:var(--muted); margin:6px 0; }
+  #wgpeers input[data-key="public_key"] { font-family:ui-monospace, monospace; font-size:12px; }
+  #wgpeers .form > label.wide { grid-column:span 2; }
+  #wgpeers .form > .f-upn { display:grid; gap:5px; margin:6px 0; color:var(--muted); font-size:12px; font-weight:500; }
+  #wgpeers p.pstate { margin:10px 0 0; font-size:13px; color:var(--muted); }
+  #wgpeers p.pstate b { color:var(--fg); font-weight:600; }
   /* A drop-down of check boxes (multiSelect: networks, zones, services): a select-like
      button showing the choice; its panel (search, a box per item, a footer) is fixed at
      the button, over the page, so opening it moves nothing and no scroll box clips it. */
@@ -689,10 +678,10 @@
         </div>
       </form>
     </div>
-    <form class="card cfg" autocomplete="off" id="wgpeerform"><h3>Peers</h3>
-      <div id="wgpeers"></div>
-      <div class="row"><button type="button" id="addwgpeer" class="plain">Add peer…</button>
-        <span class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel; a subnet there (e.g. the office's 192.168.2.0/24) is routed to the peer without NAT (site-to-site), and the peer's own zone (Firewall zone) limits what it reaches. Endpoint: only for the router to start the session, an address or a host name with its port (office.example.net:51820, looked up again when it changes). Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</span></div>
+    <form class="card cfg" autocomplete="off" id="wgpeerform">
+      <div class="cardhead"><div><h3>Peers</h3></div><button type="button" id="addwgpeer">+ Add peer…</button></div>
+      <div class="tw"><table id="wgpeers"></table></div>
+      <p class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel; a subnet there (e.g. the office's 192.168.2.0/24) is routed to the peer without NAT (site-to-site), and the peer's own zone (Firewall zone) limits what it reaches. Endpoint: only for the router to start the session, an address or a host name with its port (office.example.net:51820, looked up again when it changes). Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</p>
     </form>
   </section>
 
@@ -3197,11 +3186,11 @@
       list.draw();
     }
   }
-  function OpenTable({ list, head, path, summary, form }) {
+  function OpenTable({ list, head, path, summary, form, empty, num = [] }) {
     const open = openRows.value;
     return /* @__PURE__ */ a2($2, { children: [
       /* @__PURE__ */ a2("tr", { children: [
-        head.map((h4) => /* @__PURE__ */ a2("th", { children: h4 })),
+        head.map((h4) => /* @__PURE__ */ a2("th", { class: num.includes(h4) ? "num" : void 0, children: h4 })),
         /* @__PURE__ */ a2("th", {})
       ] }),
       list.rows.value.map((r4) => {
@@ -3220,7 +3209,8 @@
           ] }),
           on ? /* @__PURE__ */ a2("tr", { class: "oedit", children: /* @__PURE__ */ a2("td", { colSpan: head.length + 1, children: form(r4) }) }) : null
         ] }, r4.id);
-      })
+      }),
+      empty && !list.rows.value.length ? /* @__PURE__ */ a2("tr", { children: /* @__PURE__ */ a2("td", { colSpan: head.length + 1, class: "muted", children: empty }) }) : null
     ] });
   }
   var Switch = ({ k: k4, title }) => /* @__PURE__ */ a2("label", { class: "check sw", title, children: /* @__PURE__ */ a2(Check, { k: k4 }) });
@@ -3656,41 +3646,78 @@
       return o5;
     }
   );
-  var field = (cls, label, ctl) => /* @__PURE__ */ a2("label", { class: cls, children: [
-    label,
-    ctl
-  ] });
+  var peerPath = (r4) => `wireguard.peer.${r4.f.name.trim()}`;
+  var peerSt = (name) => (status.value?.wg?.peers ?? []).find((x4) => x4.name === name.trim());
   peers.draw = island(() => $("wgpeers"), () => {
     const zones2 = [["", `as the server (${$("wgzone").value || "lan"})`], ...zoneNames().map((z3) => [z3, z3])];
-    return /* @__PURE__ */ a2($2, { children: [
-      /* @__PURE__ */ a2(Rows, { list: peers, path: (r4) => `wireguard.peer.${r4.f.name.trim()}`, children: (r4) => /* @__PURE__ */ a2("div", { class: "peer", children: [
-        /* @__PURE__ */ a2("div", { class: "fields", children: [
-          field("f-name", "Name", /* @__PURE__ */ a2(Text, { k: "name", placeholder: "phone" })),
-          field("f-key", "Public key", /* @__PURE__ */ a2(Text, { k: "public_key", placeholder: "base64, 44 characters", spellcheck: false })),
-          field("f-ips", "Allowed IPs", /* @__PURE__ */ a2(Text, { k: "allowed_ips", placeholder: "10.99.0.2" })),
-          field("f-ep", "Endpoint (optional)", /* @__PURE__ */ a2(Text, { k: "endpoint", placeholder: "host:port" })),
-          field("f-ka", "Keepalive (s)", /* @__PURE__ */ a2(Text, { k: "keepalive", placeholder: "0", type: "number", min: 0, max: 65535 })),
-          field("f-zone", "Firewall zone", /* @__PURE__ */ a2(Choice, { k: "zone", opts: zones2 })),
-          /* @__PURE__ */ a2("div", { class: "f-up", children: [
-            "Uplink",
+    return /* @__PURE__ */ a2(
+      OpenTable,
+      {
+        list: peers,
+        head: ["", "Peer", "Allowed IPs", "Endpoint", "Last handshake", "Traffic"],
+        path: peerPath,
+        empty: "No peers yet. Add peer… makes one.",
+        summary: (r4) => {
+          const p3 = peerSt(r4.f.name);
+          return /* @__PURE__ */ a2($2, { children: [
+            /* @__PURE__ */ a2("td", { title: !p3 ? "not in effect yet" : p3.session ? "connected" : "not connected", children: /* @__PURE__ */ a2("i", { class: "dot" + (p3?.session ? " up" : p3?.uplink ? " down" : "") }) }),
+            /* @__PURE__ */ a2("td", { class: "oname", children: [
+              r4.f.name.trim() || /* @__PURE__ */ a2("i", { class: "muted", children: "new peer" }),
+              r4.f.uplink ? /* @__PURE__ */ a2($2, { children: [
+                " ",
+                /* @__PURE__ */ a2("span", { class: "pill", children: "uplink" })
+              ] }) : null
+            ] }),
+            /* @__PURE__ */ a2("td", { class: "mono", children: words(r4.f.allowed_ips).join(", ") || "–" }),
+            /* @__PURE__ */ a2("td", { class: "mono muted", children: p3?.endpoint ?? (r4.f.endpoint.trim() || "–") }),
+            /* @__PURE__ */ a2("td", { class: "muted nowrap", children: p3 ? since(p3.handshake_s) : "–" }),
+            /* @__PURE__ */ a2("td", { class: "muted nowrap", children: p3?.session ? `↓ ${bytes(p3.rx_bytes)} ↑ ${bytes(p3.tx_bytes)}` : "–" })
+          ] });
+        },
+        form: (r4) => /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2("div", { class: "form", children: [
+            /* @__PURE__ */ a2("label", { children: [
+              "Name",
+              /* @__PURE__ */ a2(Text, { k: "name", placeholder: "phone", spellcheck: false })
+            ] }),
+            /* @__PURE__ */ a2("label", { class: "wide", children: [
+              "Public key",
+              /* @__PURE__ */ a2(Text, { k: "public_key", placeholder: "base64, 44 characters", spellcheck: false })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "Allowed IPs",
+              /* @__PURE__ */ a2(Text, { k: "allowed_ips", placeholder: "10.99.0.2", spellcheck: false })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "Endpoint (optional)",
+              /* @__PURE__ */ a2(Text, { k: "endpoint", placeholder: "host:port", spellcheck: false })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "Keepalive (s)",
+              /* @__PURE__ */ a2(Text, { k: "keepalive", placeholder: "0", type: "number", min: 0, max: 65535 })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "Firewall zone",
+              /* @__PURE__ */ a2(Choice, { k: "zone", opts: zones2 })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "Pre-shared key",
+              /* @__PURE__ */ a2(Text, { k: "preshared_key", placeholder: r4.orig ? "empty = keep" : "optional", type: "password", autocomplete: "new-password" })
+            ] }),
             /* @__PURE__ */ a2("label", { class: "check upl", children: [
               /* @__PURE__ */ a2(Check, { k: "uplink" }),
-              "internet through this peer"
+              "Uplink: internet through this peer"
+            ] }),
+            /* @__PURE__ */ a2("div", { class: "f-upn", children: [
+              "Uplink networks",
+              /* @__PURE__ */ a2(Picks, { k: "uplink_networks", items: netItems(), empty: "All networks", all: "All networks", disabled: !r4.f.uplink })
             ] })
           ] }),
-          /* @__PURE__ */ a2("div", { class: "f-upn", children: [
-            "Uplink networks",
-            /* @__PURE__ */ a2(Picks, { k: "uplink_networks", items: netItems(), empty: "All networks", all: "All networks", disabled: !r4.f.uplink })
-          ] }),
-          field("f-psk", "Pre-shared key", /* @__PURE__ */ a2(Text, { k: "preshared_key", placeholder: r4.orig ? "empty = keep" : "optional", type: "password", autocomplete: "new-password" }))
-        ] }),
-        /* @__PURE__ */ a2("div", { class: "pstate", children: [
-          /* @__PURE__ */ a2(PeerState, { name: r4.f.name }),
-          /* @__PURE__ */ a2(Remove, {})
+          /* @__PURE__ */ a2("p", { class: "pstate", children: /* @__PURE__ */ a2(PeerState, { name: r4.f.name }) }),
+          /* @__PURE__ */ a2(FormFoot, { what: "peer" })
         ] })
-      ] }) }),
-      peers.rows.value.length ? null : /* @__PURE__ */ a2("p", { class: "nopeers", children: "No peers yet. Add peer… makes one." })
-    ] });
+      }
+    );
   });
   $("wgzone").addEventListener("change", () => peers.draw());
   function renderWgPeers(list) {
@@ -4420,7 +4447,7 @@ AllowedIPs = ${allowed}
     const names = [.../* @__PURE__ */ new Set([...st2.port_names ?? [], ...ifs.map((i4) => i4.name)])];
     const byName = Object.fromEntries(ifs.map((i4) => [i4.name, i4]));
     const saved = (path) => (cfgOrig ? getp(cfgOrig, path) : void 0) ?? "";
-    const field2 = (name, dir) => {
+    const field = (name, dir) => {
       const i4 = byName[name], us = i4?.[`${dir}_moderation_us`];
       return /* @__PURE__ */ a2("td", { children: [
         /* @__PURE__ */ a2(
@@ -4475,8 +4502,8 @@ AllowedIPs = ${allowed}
           /* @__PURE__ */ a2("div", { class: "muted", style: { whiteSpace: "nowrap" }, children: byName[n4].mac })
         ] }) : /* @__PURE__ */ a2("td", { class: "muted", children: "none on this port now" }),
         pin(n4),
-        field2(n4, "rx"),
-        field2(n4, "tx")
+        field(n4, "rx"),
+        field(n4, "tx")
       ] }, n4))
     ] });
   }
@@ -4620,7 +4647,7 @@ AllowedIPs = ${allowed}
     const now = () => nets.rows.value.find((x4) => x4.id === r4.id)?.f.statics ?? [];
     const statics = (sts) => set(r4, "statics", sts);
     const editStatic = (i5, k4, v5) => statics(now().map((x4, j4) => j4 === i5 ? { ...x4, [k4]: v5 } : x4));
-    const field2 = (k4, text, path, a5 = {}) => /* @__PURE__ */ a2("label", { children: [
+    const field = (k4, text, path, a5 = {}) => /* @__PURE__ */ a2("label", { children: [
       text,
       /* @__PURE__ */ a2(In, { r: r4, k: k4, p: `${p3}.${path}`, ...a5 })
     ] });
@@ -4641,7 +4668,7 @@ AllowedIPs = ${allowed}
       ] }) : null,
       /* @__PURE__ */ a2("h4", { class: "sech", children: "General" }),
       /* @__PURE__ */ a2("div", { class: "form", children: [
-        field2("name", "Name", "name", { placeholder: "guest", spellcheck: false }),
+        field("name", "Name", "name", { placeholder: "guest", spellcheck: false }),
         /* @__PURE__ */ a2("label", { children: [
           "Port",
           /* @__PURE__ */ a2(Sel, { r: r4, k: "ports", p: `${p3}.ports`, opts: lanPorts(f5.ports), title: "The LAN port this network is on (tagged with its VLAN, or untagged)" }),
@@ -4651,7 +4678,7 @@ AllowedIPs = ${allowed}
             " on this router: not in use"
           ] }) : null
         ] }),
-        field2("vlan", "VLAN (empty = untagged)", "vlan", { type: "number", min: 1, max: 4094, placeholder: "untagged" }),
+        field("vlan", "VLAN (empty = untagged)", "vlan", { type: "number", min: 1, max: 4094, placeholder: "untagged" }),
         /* @__PURE__ */ a2("label", { children: [
           "Firewall zone",
           /* @__PURE__ */ a2(Sel, { r: r4, k: "zone", p: `${p3}.zone`, opts: zoneNames() })
@@ -4659,7 +4686,7 @@ AllowedIPs = ${allowed}
       ] }),
       /* @__PURE__ */ a2("h4", { class: "sech", children: "Addresses" }),
       /* @__PURE__ */ a2("div", { class: "form", children: [
-        field2("ipv4", "Router address / prefix", "ipv4", { placeholder: main ? "192.168.1.1/24" : "10.20.0.1/24" }),
+        field("ipv4", "Router address / prefix", "ipv4", { placeholder: main ? "192.168.1.1/24" : "10.20.0.1/24" }),
         /* @__PURE__ */ a2("label", { class: "check", children: [
           /* @__PURE__ */ a2(Box, { r: r4, k: "ipv6", p: `${p3}.ipv6` }),
           "IPv6 on this network (while IPv6 for all networks is on, under the list)"
@@ -4671,10 +4698,10 @@ AllowedIPs = ${allowed}
         "Hand out addresses on this network"
       ] }),
       /* @__PURE__ */ a2("div", { class: "form", children: [
-        field2("lo", "Pool, first address", "dhcp.range[0]", { placeholder: v4 ? `automatic (${v4}.100)` : "automatic" }),
-        field2("hi", "Pool, last address", "dhcp.range[1]", { placeholder: v4 ? `automatic (${v4}.199)` : "automatic" }),
-        field2("lease", "Lease time, hours", "dhcp.lease_secs", { type: "number", min: 0.02, step: "any", placeholder: "12" }),
-        field2("domain", "DNS domain (empty = the DNS page's local domain)", "domain", { placeholder: cfgOrig?.dns?.domain ?? "home.arpa", spellcheck: false })
+        field("lo", "Pool, first address", "dhcp.range[0]", { placeholder: v4 ? `automatic (${v4}.100)` : "automatic" }),
+        field("hi", "Pool, last address", "dhcp.range[1]", { placeholder: v4 ? `automatic (${v4}.199)` : "automatic" }),
+        field("lease", "Lease time, hours", "dhcp.lease_secs", { type: "number", min: 0.02, step: "any", placeholder: "12" }),
+        field("domain", "DNS domain (empty = the DNS page's local domain)", "domain", { placeholder: cfgOrig?.dns?.domain ?? "home.arpa", spellcheck: false })
       ] }),
       /* @__PURE__ */ a2("h4", { class: "sech", children: [
         "Reservations ",
@@ -5086,6 +5113,7 @@ AllowedIPs = ${allowed}
       {
         list: rules,
         head: ["On", "Rule", "From → To", "Matches", "Action", "Hits", ""],
+        num: ["Hits"],
         path: rulePath,
         summary: (r4) => /* @__PURE__ */ a2($2, { children: [
           /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Switch, { k: "enabled", title: "Rule on" }) }),
@@ -5194,6 +5222,7 @@ AllowedIPs = ${allowed}
     {
       list: fwds,
       head: ["On", "Port forward", "WAN port", "To", "Only from", "Connections"],
+      num: ["Connections"],
       path: fwdPath,
       summary: (r4) => /* @__PURE__ */ a2($2, { children: [
         /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Switch, { k: "enabled", title: "Port forward on" }) }),
@@ -5269,6 +5298,7 @@ AllowedIPs = ${allowed}
     {
       list: redirs,
       head: ["On", "Redirect", "From zone", "Port", "To", "Connections"],
+      num: ["Connections"],
       path: redirPath,
       summary: (r4) => /* @__PURE__ */ a2($2, { children: [
         /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Switch, { k: "enabled", title: "Redirect on" }) }),
@@ -6140,6 +6170,8 @@ AllowedIPs = ${allowed}
   }
   function openMenu(s3) {
     sel = s3;
+    const host = s3.closest("dialog") ?? document.body;
+    if (panel.parentElement !== host) host.append(panel);
     active = Math.max(0, current(s3));
     panel.hidden = false;
     s3.setAttribute("aria-expanded", "true");

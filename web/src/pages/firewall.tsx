@@ -81,7 +81,7 @@ function Matches({ f }: { f: Form }) {
 const rulePath = (r: Row<Rule>) => `firewall.rule.${r.f.name.trim()}`;
 rules.draw = island(() => $("rules"), () => {
   const zs = ["wan", ...zoneNames()];
-  return <OpenTable list={rules} head={["On", "Rule", "From → To", "Matches", "Action", "Hits", ""]} path={rulePath}
+  return <OpenTable list={rules} head={["On", "Rule", "From → To", "Matches", "Action", "Hits", ""]} num={["Hits"]} path={rulePath}
     summary={(r) => <>
       <td><Switch k="enabled" title="Rule on" /></td>
       <td class="oname">{r.f.name.trim() || <i class="muted">new rule</i>}</td>
@@ -136,7 +136,7 @@ const fwds = new List<Forward>(
   });
 const fwdPath = (r: Row<Forward>) => `firewall.forward.${r.f.name.trim()}`;
 fwds.draw = island(() => $("fwds"), () =>
-  <OpenTable list={fwds} head={["On", "Port forward", "WAN port", "To", "Only from", "Connections"]} path={fwdPath}
+  <OpenTable list={fwds} head={["On", "Port forward", "WAN port", "To", "Only from", "Connections"]} num={["Connections"]} path={fwdPath}
     summary={(r) => <>
       <td><Switch k="enabled" title="Port forward on" /></td>
       <td class="oname">{r.f.name.trim() || <i class="muted">new port forward</i>}</td>
@@ -180,7 +180,7 @@ const redirs = new List<Redirect>(
   });
 const redirPath = (r: Row<Redirect>) => `firewall.redirect.${r.f.name.trim()}`;
 redirs.draw = island(() => $("redirs"), () =>
-  <OpenTable list={redirs} head={["On", "Redirect", "From zone", "Port", "To", "Connections"]} path={redirPath}
+  <OpenTable list={redirs} head={["On", "Redirect", "From zone", "Port", "To", "Connections"]} num={["Connections"]} path={redirPath}
     summary={(r) => <>
       <td><Switch k="enabled" title="Redirect on" /></td>
       <td class="oname">{r.f.name.trim() || <i class="muted">new redirect</i>}</td>

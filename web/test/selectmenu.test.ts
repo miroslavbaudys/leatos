@@ -61,3 +61,19 @@ test("a disabled option cannot be chosen; the same option fires nothing", () => 
   assert.deepEqual(fired, []);
   s.remove();
 });
+
+test("in a modal dialog the list opens inside it (the dialog is drawn above the page)", () => {
+  const d = document.createElement("dialog");
+  document.body.append(d);
+  const { s } = makeSelect();
+  d.append(s);
+  press(s);
+  assert.equal(panel().parentElement, d);
+  key(s, "Escape");
+  s.remove(); d.remove();
+  const { s: s2 } = makeSelect();
+  press(s2);
+  assert.equal(panel().parentElement, document.body);
+  key(s2, "Escape");
+  s2.remove();
+});

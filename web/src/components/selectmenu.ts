@@ -43,6 +43,9 @@ function draw() {
 }
 export function openMenu(s: HTMLSelectElement) {
   sel = s;
+  // A modal dialog is drawn above the page (and makes the rest inert): the list goes in it.
+  const host = s.closest("dialog") ?? document.body;
+  if (panel.parentElement !== host) host.append(panel);
   active = Math.max(0, current(s));
   panel.hidden = false;
   s.setAttribute("aria-expanded", "true");

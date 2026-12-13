@@ -1,7 +1,8 @@
-// WireGuard page: status, server, peers as cards (Preact), a new peer's keys and config.
+// WireGuard page: status, server, peers as rows that open (Preact), a new peer's keys and config.
 import { render } from "preact";
 import { ask } from "../components/dialogs";
-import { Check, Choice, List, Picks, Remove, Rows, Text, island, words } from "../components/edittable";
+import { Check, Choice, FormFoot, List, OpenTable, Picks, Text, island, words } from "../components/edittable";
+import type { Row } from "../components/edittable";
 import { Kv } from "../components/statusline";
 import { cfgOrig, updatePending } from "../config";
 import { qrSvg } from "../lib/qr";
@@ -39,7 +40,7 @@ $("wgon").addEventListener("change", () => {
   if ($("wgon").checked && !$("wgaddr").value) { $("wgport").value = 51820; $("wgaddr").value = "10.99.0.1/24"; }
   wgVisibility(); renderMdnsProxy(readMdnsProxy()); renderBlocklists(readBlocklists()); updatePending();
 });
-// ---- Peers: a card each, its fields with their labels, its state and Remove on the last line.
+// ---- Peers: a row each (state, name, addresses, handshake, traffic); a click opens its form.
 const peers = new List<WgPeer>(
   (p) => ({ name: p.name ?? "", public_key: p.public_key ?? "", allowed_ips: (p.allowed_ips ?? []).join(", "), endpoint: p.endpoint ?? "",
     keepalive: p.keepalive || "", zone: p.zone ?? "", uplink: !!p.uplink, uplink_networks: p.uplink_networks ?? [], preshared_key: "" }),
@@ -62,30 +63,40 @@ const peers = new List<WgPeer>(
     if (f.preshared_key) o.preshared_key = f.preshared_key; else delete o.preshared_key; // left out: the router keeps it
     return o;
   });
-const field = (cls: string, label: string, ctl) => <label class={cls}>{label}{ctl}</label>;
+const peerPath = (r: Row<WgPeer>) => `wireguard.peer.${r.f.name.trim()}`;
+const peerSt = (name: string) => (status.value?.wg?.peers ?? []).find((x) => x.name === name.trim());
 peers.draw = island(() => $("wgpeers"), () => {
   // A peer's zone: empty = the server's ("Zone of the peers").
   const zones: [string, string][] = [["", `as the server (${$("wgzone").value || "lan"})`], ...zoneNames().map((z): [string, string] => [z, z])];
-  return <>
-    <Rows list={peers} path={(r) => `wireguard.peer.${r.f.name.trim()}`}>
-      {(r) => <div class="peer">
-        <div class="fields">
-          {field("f-name", "Name", <Text k="name" placeholder="phone" />)}
-          {field("f-key", "Public key", <Text k="public_key" placeholder="base64, 44 characters" spellcheck={false} />)}
-          {field("f-ips", "Allowed IPs", <Text k="allowed_ips" placeholder="10.99.0.2" />)}
-          {field("f-ep", "Endpoint (optional)", <Text k="endpoint" placeholder="host:port" />)}
-          {field("f-ka", "Keepalive (s)", <Text k="keepalive" placeholder="0" type="number" min={0} max={65535} />)}
-          {field("f-zone", "Firewall zone", <Choice k="zone" opts={zones} />)}
-          {/* Two fields: the switch, and the networks (greyed out while the switch is off). */}
-          <div class="f-up">Uplink<label class="check upl"><Check k="uplink" />internet through this peer</label></div>
-          <div class="f-upn">Uplink networks<Picks k="uplink_networks" items={netItems()} empty="All networks" all="All networks" disabled={!r.f.uplink} /></div>
-          {field("f-psk", "Pre-shared key", <Text k="preshared_key" placeholder={r.orig ? "empty = keep" : "optional"} type="password" autocomplete="new-password" />)}
-        </div>
-        <div class="pstate"><PeerState name={r.f.name} /><Remove /></div>
-      </div>}
-    </Rows>
-    {peers.rows.value.length ? null : <p class="nopeers">No peers yet. Add peer… makes one.</p>}
-  </>;
+  return <OpenTable list={peers} head={["", "Peer", "Allowed IPs", "Endpoint", "Last handshake", "Traffic"]} path={peerPath}
+    empty="No peers yet. Add peer… makes one."
+    summary={(r) => {
+      const p = peerSt(r.f.name);
+      return <>
+        <td title={!p ? "not in effect yet" : p.session ? "connected" : "not connected"}><i class={"dot" + (p?.session ? " up" : p?.uplink ? " down" : "")}></i></td>
+        <td class="oname">{r.f.name.trim() || <i class="muted">new peer</i>}{r.f.uplink ? <> <span class="pill">uplink</span></> : null}</td>
+        <td class="mono">{words(r.f.allowed_ips).join(", ") || "–"}</td>
+        <td class="mono muted">{p?.endpoint ?? (r.f.endpoint.trim() || "–")}</td>
+        <td class="muted nowrap">{p ? since(p.handshake_s) : "–"}</td>
+        <td class="muted nowrap">{p?.session ? `↓ ${bytes(p.rx_bytes)} ↑ ${bytes(p.tx_bytes)}` : "–"}</td>
+      </>;
+    }}
+    form={(r) => <>
+      <div class="form">
+        <label>Name<Text k="name" placeholder="phone" spellcheck={false} /></label>
+        <label class="wide">Public key<Text k="public_key" placeholder="base64, 44 characters" spellcheck={false} /></label>
+        <label>Allowed IPs<Text k="allowed_ips" placeholder="10.99.0.2" spellcheck={false} /></label>
+        <label>Endpoint (optional)<Text k="endpoint" placeholder="host:port" spellcheck={false} /></label>
+        <label>Keepalive (s)<Text k="keepalive" placeholder="0" type="number" min={0} max={65535} /></label>
+        <label>Firewall zone<Choice k="zone" opts={zones} /></label>
+        <label>Pre-shared key<Text k="preshared_key" placeholder={r.orig ? "empty = keep" : "optional"} type="password" autocomplete="new-password" /></label>
+        {/* The switch, and the networks (greyed out while the switch is off). */}
+        <label class="check upl"><Check k="uplink" />Uplink: internet through this peer</label>
+        <div class="f-upn">Uplink networks<Picks k="uplink_networks" items={netItems()} empty="All networks" all="All networks" disabled={!r.f.uplink} /></div>
+      </div>
+      <p class="pstate"><PeerState name={r.f.name} /></p>
+      <FormFoot what="peer" />
+    </>} />;
 });
 // The label of "as the server" follows the server's zone.
 $("wgzone").addEventListener("change", () => peers.draw());
@@ -121,7 +132,7 @@ export function renderWgStatus() {
     ["Dropped", `${n(w.bad)} malformed, ${n(w.decrypt)} undecryptable, ${n(w.replay)} replayed, ${n(w.src)} from outside allowed IPs, ${n(w.unknown)} unknown session; to peers: ${n(w.no_peer + w.no_key + w.no_endpoint)}`],
   ]} />, $("wgst"));
 }
-// A peer's state in its card, live from /api/status.
+// A peer's state in its form, live from /api/status.
 const since = (x) => x == null ? "never" : x < 60 ? `${x} s ago` : x < 3600 ? `${Math.floor(x / 60)} min ago`
   : x < 86400 ? `${Math.floor(x / 3600)} h ${Math.floor(x % 3600 / 60)} min ago` : `${Math.floor(x / 86400)} days ago`;
 function PeerState({ name }: { name: string }) {

@@ -152,13 +152,14 @@ export function openWith<T>(list: List<T>, path: (r: Row<T>) => string, paths: s
   const bad = list.rows.value.filter((r) => under(paths, path(r)));
   if (bad.length) { openRows.value = new Set([...openRows.value, ...bad.map((r) => r.id)]); list.draw(); }
 }
-export function OpenTable<T>({ list, head, path, summary, form }: {
-  list: List<T>; head: string[]; path: (r: Row<T>) => string;
+// num: the headings of number columns (right-aligned, like their td.num cells).
+export function OpenTable<T>({ list, head, path, summary, form, empty, num = [] }: {
+  list: List<T>; head: string[]; path: (r: Row<T>) => string; empty?: ComponentChildren; num?: string[];
   summary: (r: Row<T>) => ComponentChildren; form: (r: Row<T>) => ComponentChildren;
 }) {
   const open = openRows.value;
   return <>
-    <tr>{head.map((h) => <th>{h}</th>)}<th></th></tr>
+    <tr>{head.map((h) => <th class={num.includes(h) ? "num" : undefined}>{h}</th>)}<th></th></tr>
     {list.rows.value.map((r) => {
       const p = path(r), on = open.has(r.id);
       const bad = under(issuePaths.value, p), pend = !r.orig || under(changedPaths.value, p);
@@ -179,6 +180,7 @@ export function OpenTable<T>({ list, head, path, summary, form }: {
         </td></tr> : null}
       </RowCtx.Provider>;
     })}
+    {empty && !list.rows.value.length ? <tr><td colSpan={head.length + 1} class="muted">{empty}</td></tr> : null}
   </>;
 }
 // A switch for an on / off field in a summary row.

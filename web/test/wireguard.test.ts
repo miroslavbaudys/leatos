@@ -1,4 +1,4 @@
-// The WireGuard peers as cards: what renderWg shows, readWg reads back.
+// The WireGuard peers as rows that open: what renderWg shows, readWg reads back.
 import "./dom.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,8 +8,13 @@ import type { Wireguard } from "../src/types/config";
 const KEY1 = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=";
 const KEY2 = "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=";
 const server = (peer): Wireguard => ({ listen_port: 51820, address: "10.99.0.1/24", zone: "lan", peer });
-const cards = () => [...document.querySelectorAll("#wgpeers > .peer")];
-const field = (card, key) => card.querySelector(`[data-key="${key}"]`);
+const cards = () => [...document.querySelectorAll("#wgpeers tr.orow")] as HTMLElement[];
+// A peer's form (opened by a click on its row), where its fields are.
+const form = (tr: HTMLElement) => {
+  if (!tr.classList.contains("open")) tr.dispatchEvent(new Event("click", { bubbles: true }));
+  return document.querySelector(`#wgpeers tr.orow[data-id="${tr.dataset.id}"]`).nextElementSibling;
+};
+const field = (tr, key) => form(tr).querySelector(`[data-key="${key}"]`);
 // As the browser does: the value changes, then the event.
 const type = (e, v) => { e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); };
 const tick = (e, on) => { e.checked = on; e.dispatchEvent(new Event("change", { bubbles: true })); };
@@ -46,17 +51,24 @@ test("an edited card reads back edited, and its fields follow the new name", () 
 test("uplink off drops its networks; Remove drops the peer; no peers, no list", () => {
   renderWg(server([{ name: "office", public_key: KEY2, allowed_ips: [], uplink: true, uplink_networks: ["lan"] }]));
   tick(field(cards()[0], "uplink"), false);
-  assert.equal(cards()[0].querySelector(".msel-btn").disabled, true);
+  assert.equal(form(cards()[0]).querySelector(".msel-btn").disabled, true);
   const p = readWg().peer[0];
   assert.equal(p.uplink, undefined);
   assert.equal(p.uplink_networks, undefined);
-  [...cards()[0].querySelectorAll("button")].find((b) => b.textContent === "Remove").click();
+  [...form(cards()[0]).querySelectorAll("button")].find((b) => b.textContent === "Remove peer").click();
   assert.equal(cards().length, 0);
-  assert.ok(document.querySelector("#wgpeers .nopeers"));
+  assert.match(document.getElementById("wgpeers").textContent, /No peers yet/);
   assert.equal(readWg().peer, undefined);
 });
 
 test("WireGuard off reads as no [wireguard] section", () => {
   renderWg(undefined);
   assert.equal(readWg(), undefined);
+});
+
+test("a peer's row: its name, uplink mark and allowed IPs without opening it", () => {
+  renderWg(server([{ name: "office", public_key: KEY2, allowed_ips: ["10.99.0.3/32", "192.168.50.0/24"], uplink: true }]));
+  const r = cards()[0];
+  assert.equal(r.nextElementSibling?.classList.contains("oedit") ?? false, false);
+  assert.match(r.textContent, /office.*uplink.*10\.99\.0\.3\/32, 192\.168\.50\.0\/24/);
 });
