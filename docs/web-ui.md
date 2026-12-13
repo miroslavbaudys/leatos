@@ -114,6 +114,10 @@ Clients, the status tables (`pages/statuscards.tsx`), Overview's tables and late
 review dialog. Tests: `routes`, `lan`, `mdns`, `networks`. No HTML strings are left but the
 charts' SVG (numbers only), the WireGuard QR code (`qrSvg`) and the login hint (constant text);
 `esc()` and `rows()` are gone.
+DNS page: the status in one wide card (answer tiles, the cache bar, a row per upstream server;
+cipher and last error on hover) and `dns.upstreams` edited as a list (address, port, certificate
+name, order, a provider menu); an entry not edited keeps its saved text (test
+`dnsupstreams.test.ts`).
 - A multi-select's open / closed state, search and place stay on the DOM: they change on clicks
   and scrolling and must not reset when its list redraws.
 

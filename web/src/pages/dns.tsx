@@ -1,50 +1,130 @@
 // DNS page: its Status card, blocking (blocklists), local names ([[dns.host]]).
 import { render } from "preact";
 import { api, ensureLogin } from "../api";
-import { EditTable, List, Picks, Remove, Text, island } from "../components/edittable";
+import { EditTable, List, Move, Picks, Remove, Text, island } from "../components/edittable";
 import { Kv, statusLine } from "../components/statusline";
 import { cfgOrig, setp, updatePending } from "../config";
 import { $, bytes, n } from "../lib/util";
 import { netItems, netNames } from "./networks";
 import { status } from "../status";
-import type { Dns, Status } from "../types/status";
+import type { DotServer, Dns, Status } from "../types/status";
 import type { Config, DnsBlocklist, DnsHost } from "../types/config";
 
 // ================= Status =================
 export function renderDnsStatus(st: Status) {
   render(<DnsStatus st={st} />, $("dnsst"));
 }
+// The answers as tiles, the cache as a bar, the upstream servers as a table (a row each; the
+// TLS cipher on hover), the rest as short lines.
 function DnsStatus({ st }: { st: Status }) {
   const d = st.dns, l = st.wan_lease;
-  const ups = d ? (d.upstreams.length ? <>{d.upstreams.join(", ")} <span class="hint">({d.source})</span></> : "none" + (d.source === "WAN lease" ? " (no WAN lease)" : ""))
-    : (l?.dns?.length ? l.dns.join(", ") : "none (no WAN lease)");
-  const tls = (d?.tls ?? []).map((t): [string, string] => [`TLS ${t.server}`, t.state + (t.tls ? ` · ${t.tls}` : "")
-    + ` · ${n(t.queries)} queries, ${n(t.answers)} answers, ${n(t.connects)} connects` + (t.failures ? `, ${n(t.failures)} failures` : "")
-    + (t.dropped ? `, ${n(t.dropped)} dropped while failing` : "") + (t.error ? ` · last error: ${t.error}` : "")]);
   const views = cfgOrig?.dns?.views === "firewall" ? "by the firewall" : "all networks see all";
-  return <Kv rows={[["Upstream", ups], ...tls,
-    ["Local names", <>DHCP host names, reservations and {n((cfgOrig?.dns?.host ?? []).length)} record(s), as <i>name</i>.{cfgOrig?.dns?.domain ?? "home.arpa"}; {views}</>],
-    ...(d ? [["Answers", `${n(d.local)} local · ${n(d.hidden ?? 0)} hidden from the asking network · ${n(d.special ?? 0)} special-use names · ${n(d.cached_failures ?? 0)} recent failures answered from the cache · ${n(d.cache_hits)} from the cache · ${n(d.forwarded)} forwarded`],
-      ...(d.cache ? [["Cache", <DnsCache d={d} />]] : []),
+  const local = <>DHCP host names, reservations and {n((cfgOrig?.dns?.host ?? []).length)} record(s), as <i>name</i>.{cfgOrig?.dns?.domain ?? "home.arpa"}; {views}</>;
+  if (!d) return <Kv rows={[["Upstream", l?.dns?.length ? l.dns.join(", ") : "none (no WAN lease)"], ["Local names", local]]} />;
+  const asked = d.cache_hits + d.forwarded;
+  const tiles: [string, number, string?][] = [
+    ["answered locally", d.local], ["from the cache", d.cache_hits, asked ? `${Math.round(100 * d.cache_hits / asked)} % of non-local` : undefined],
+    ["forwarded", d.forwarded], ["special-use names", d.special ?? 0],
+    ...(d.hidden ? [["hidden from the asking network", d.hidden] as [string, number]] : []),
+    ...(d.cached_failures ? [["recent failures from the cache", d.cached_failures] as [string, number]] : []),
+  ];
+  // One row per upstream: the TLS sessions, or (plain DNS) just the addresses.
+  const servers = d.tls?.length ? d.tls : d.upstreams.map((u) => ({ server: u } as Partial<DotServer>));
+  const tls = !!d.tls?.length;
+  return <>
+    <div class="stats">{tiles.map(([label, v, sub]) => <div><b>{n(v)}</b><span>{label}{sub ? <><br />{sub}</> : null}</span></div>)}</div>
+    {d.cache ? <DnsCache d={d} /> : null}
+    <h4>Upstream servers <span class="hint">({d.source})</span></h4>
+    {servers.length ? <div class="tw"><table>
+      <tr><th>Server</th>{tls ? <><th>State</th><th class="num">Queries</th><th class="num">Answers</th><th class="num">Connects</th><th class="num">Failures</th><th class="num" title="queries dropped while the server was failing">Dropped</th></> : null}</tr>
+      {servers.map((t) => <tr>
+        <td class="mono">{t.server}</td>
+        {tls ? <>
+          {/* One line a row: the cipher and the last error on hover; an error turns the state red. */}
+          <td title={[t.tls, t.error && "last error: " + t.error].filter(Boolean).join("\n") || undefined}>
+            <span class={"pill" + (t.error ? " bad" : t.state === "open" ? " ok" : "")}>{t.state}{t.error ? " !" : ""}</span>{t.tls?.includes("resumed") ? <span class="muted"> resumed</span> : null}</td>
+          <td class="num">{n(t.queries)}</td><td class="num">{n(t.answers)}</td><td class="num">{n(t.connects)}</td>
+          <td class="num">{n(t.failures)}</td><td class="num">{n(t.dropped)}</td>
+        </> : null}
+      </tr>)}
+    </table></div> : <p class="hint">none{d.source === "WAN lease" ? " (no WAN lease)" : ""}</p>}
+    <Kv rows={[["Local names", local],
       ["Over TCP", d.tcp ? `${n(d.tcp.queries)} queries · ${n(d.tcp.accepted)} connections (${n(d.tcp.open)} open${d.tcp.evicted ? `, ${n(d.tcp.evicted)} cut to free a slot` : ""})` : "off"],
-      ...(d.upstream_tcp ? [["Truncated upstream answers", `${n(d.upstream_tcp.retries)} asked again over TCP · ${n(d.upstream_tcp.answers)} whole`
-        + (d.upstream_tcp.fallbacks ? ` · ${n(d.upstream_tcp.fallbacks)} given truncated (TCP failed)` : "")]] : [])] as [string, any][] : [])]} />;
+      ...(d.upstream_tcp ? [["Truncated answers", `${n(d.upstream_tcp.retries)} asked again over TCP · ${n(d.upstream_tcp.answers)} whole`
+        + (d.upstream_tcp.fallbacks ? ` · ${n(d.upstream_tcp.fallbacks)} given truncated (TCP failed)` : "")] as [string, string]] : [])]} />
+  </>;
 }
 // The DNS cache's fill: live entries answer, stale ones only when the upstream fails
 // (serve-stale), expired ones wait to be evicted or replaced. Live evictions mean the cache is
 // too small.
 function DnsCache({ d }: { d: Dns }) {
   const c = d.cache, held = c.live + c.stale + c.expired, pct = (v: number) => (100 * v / c.limit).toFixed(1) + "%";
-  const asked = d.cache_hits + d.forwarded;
-  return <>
+  return <div class="dnscache">
+    <div class="qhead"><span>Cache: {n(held)} of {n(c.limit)} entries ({Math.round(100 * held / c.limit)} %)</span><span class="muted">{bytes(c.bytes)}</span></div>
     <div class="fill" title={`live · stale · expired, of ${n(c.limit)}`}><i class="live" style={{ width: pct(c.live) }}></i><i class="stale" style={{ width: pct(c.stale) }}></i><i class="dead" style={{ width: pct(c.expired) }}></i></div>
-    {n(held)} of {n(c.limit)} entries ({Math.round(100 * held / c.limit)} %): <span style={{ color: "var(--s3)" }}>■</span> {n(c.live)} live · <span style={{ color: "var(--s4)" }}>■</span> {n(c.stale)} stale · <span class="muted">■</span> {n(c.expired)} expired
-    {" · "}{bytes(c.bytes)}
-    {asked ? ` · ${Math.round(100 * d.cache_hits / asked)} % of non-local answers from the cache` : ""}
-    {" · "}{n(c.evictions)} evicted to make room{c.live_evictions ? <>, <span class="warn">{n(c.live_evictions)} before their TTL ran out</span> (cache too small?)</> : ""}
-    <br /><span class="hint">stale = expired, answered only when the upstream fails (serve-stale); expired = past that too, kept until evicted or replaced</span>
-  </>;
+    <div class="muted" title="stale = expired, answered only when the upstream fails (serve-stale); expired = past that too, kept until evicted or replaced">
+      <span style={{ color: "var(--s3)" }}>■</span> {n(c.live)} live · <span style={{ color: "var(--s4)" }}>■</span> {n(c.stale)} stale · ■ {n(c.expired)} expired
+      {" · "}{n(c.evictions)} evicted to make room{c.live_evictions ? <>, <span class="warn">{n(c.live_evictions)} before their TTL ran out</span> (cache too small?)</> : ""}
+    </div>
+  </div>;
 }
+
+// ================= Upstream servers =================
+// dns.upstreams: `ip[:port][#name]` each (crates/config Upstream::parse), as a row of fields; an
+// IPv6 address with a port is written [addr]:port. A row not edited keeps its text as saved.
+export interface Upstream { ip: string; port: string; name: string }
+export function parseUpstream(s: string): Upstream {
+  const [addr, name = ""] = s.split("#", 2) as [string, string?];
+  const v6 = /^\[([^\]]*)\](?::(\d*))?$/.exec(addr);
+  if (v6) return { ip: v6[1], port: v6[2] ?? "", name };
+  const parts = addr.split(":");
+  return parts.length === 2 ? { ip: parts[0], port: parts[1], name } : { ip: addr, port: "", name };
+}
+export function joinUpstream(u: Upstream): string {
+  const ip = u.ip.trim().replace(/^\[(.*)\]$/, "$1"), port = u.port.trim(), name = u.name.trim();
+  return (port ? (ip.includes(":") ? `[${ip}]:${port}` : `${ip}:${port}`) : ip) + (name ? "#" + name : "");
+}
+const PROVIDERS: [string, string, string[]][] = [
+  ["Cloudflare", "cloudflare-dns.com", ["1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001"]],
+  ["Quad9", "dns.quad9.net", ["9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"]],
+  ["Google", "dns.google", ["8.8.8.8", "8.8.4.4", "2001:4860:4860::8888", "2001:4860:4860::8844"]],
+];
+const ups = new List<string>(
+  (s) => parseUpstream(s ?? ""),
+  (f, o) => {
+    const u = { ip: f.ip, port: f.port, name: f.name };
+    // Unchanged: the text as saved ("[2606:…]#name" stays, not rewritten as "2606:…#name").
+    if (typeof o === "string") { const p = parseUpstream(o); if (p.ip === u.ip && p.port === u.port && p.name === u.name) return o; }
+    return joinUpstream(u);
+  });
+ups.draw = island(() => $("dnsups"), () =>
+  <EditTable list={ups} head={["Server address", "Port", "Certificate name", ""]} path={(_, i) => `dns.upstreams[${i}]`} empty="None: the WAN's servers are used.">
+    {() => <>
+      <td><Text k="ip" placeholder="1.1.1.1" size={24} spellcheck={false} /></td>
+      <td><Text k="port" placeholder="default" size={6} /></td>
+      <td><Text k="name" placeholder="cloudflare-dns.com" size={22} spellcheck={false} /></td>
+      <td style={{ whiteSpace: "nowrap" }}><Move d={-1} /><Move d={1} /> <Remove /></td>
+    </>}
+  </EditTable>);
+export function renderUpstreams(list: string[]) { ups.set(list); }
+export function readUpstreams(): string[] {
+  return (ups.loaded ? ups.values() : cfgOrig?.dns?.upstreams ?? []).filter((x) => x && x !== "#");
+}
+$("addup").onclick = () => {
+  ups.add("", false);
+  [...$("dnsups").querySelectorAll('[data-key="ip"]')].at(-1)?.focus();
+  updatePending();
+};
+render(<>{[["", "Use a provider…"], ...PROVIDERS.map(([p]) => [p, p])].map(([v, t]) => <option value={v}>{t}</option>)}</>, $("dnspreset"));
+$("dnspreset").onchange = () => {
+  const sel = $("dnspreset") as HTMLSelectElement, p = PROVIDERS.find(([x]) => x === sel.value);
+  sel.value = "";
+  if (!p) return;
+  // New rows (not "as loaded"), so a provider's list reads back in its own form.
+  ups.rows.value = [];
+  for (const ip of p[2]) ups.add(`${ip}#${p[1]}`, false);
+  updatePending();
+};
 
 // ================= DNS blocking =================
 // st.dns.block: null when off; sources[0] = the config's own names, then one per

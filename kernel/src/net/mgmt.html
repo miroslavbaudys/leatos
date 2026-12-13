@@ -80,7 +80,7 @@
   td, th { text-align:left; padding:9px 12px 9px 0; border-bottom:1px solid var(--line); vertical-align:top; overflow-wrap:anywhere; }
   th { color:var(--muted); font-weight:600; font-size:12px; white-space:nowrap; }
   tbody tr:last-child > td { border-bottom:none; }
-  table.kv th { width:34%; font-size:13px; font-weight:500; }
+  table.kv th { width:34%; white-space:normal; overflow-wrap:anywhere; font-size:13px; font-weight:500; }
   td.num, th.num { text-align:right; }
   /* Numbers, button groups and the rules' headers never wrap: a table too
      wide for its card scrolls (.tw) instead of crushing them into tall rows. */
@@ -181,7 +181,7 @@
   .form { display:grid; gap:6px 20px; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); }
   label { display:grid; gap:5px; margin:6px 0; color:var(--muted); font-size:12px; font-weight:500; }
   label > input, label > select, label > textarea, label > .msel { font-size:14px; font-weight:400; }
-  label.check { display:flex; gap:10px; align-items:center; color:var(--fg); font-size:14px; font-weight:400; }
+  label.check { display:flex; gap:10px; align-items:center; margin:10px 0; color:var(--fg); font-size:14px; font-weight:400; }
   label[hidden], label.check[hidden] { display:none; }
   /* A setting that is on or off (a config path): a switch, still the same checkbox. Picks in
      lists and tables, and one-off choices, stay check boxes. */
@@ -249,6 +249,14 @@
   .qrow .qmore { color:var(--muted); font-size:12px; margin-top:6px; }
   .qnums b { display:block; font-size:16px; font-weight:650; font-variant-numeric:tabular-nums; }
   .qnums span { color:var(--muted); font-size:12px; }
+  /* Small number tiles (DNS status). */
+  .stats { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; margin-bottom:14px; }
+  .stats > div { background:var(--raised); border-radius:var(--rs); padding:8px 12px; }
+  .stats b { display:block; font-size:18px; font-weight:650; font-variant-numeric:tabular-nums; }
+  .stats span { color:var(--muted); font-size:12px; }
+  .dnscache { margin-bottom:14px; } .dnscache .fill { max-width:none; }
+  #dnsst h4 { margin:0 0 4px; font-size:13px; font-weight:600; }
+  #dnsst .tw td { vertical-align:middle; }
   /* Overview: the cores side by side, two a row where they fit. */
   #cpucharts { display:grid; gap:4px 28px; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); }
   #cpucharts .chart svg { height:auto; }
@@ -486,21 +494,24 @@
   <section class="page" data-page="dns" data-title="DNS" hidden>
     <h2>DNS</h2>
     <p class="lead">The router forwards LAN queries to the WAN's DNS servers, or to servers of your own (over TLS if you like), and answers local names itself.</p>
-    <div class="grid">
-      <div class="card"><h3>Status</h3><table class="kv" id="dnsst"></table></div>
-      <form class="card cfg" autocomplete="off"><h3>Forwarder</h3>
-        <label>Cache entries<input data-path="dns.cache_entries" type="number" min="16" max="65536"></label>
-        <label class="check"><input data-path="dns.rebind_protection" type="checkbox">Rebind protection (drop answers pointing into private ranges)</label>
-        <label class="check"><input data-path="dns.prefetch" data-default="true" type="checkbox">Prefetch (renew popular names shortly before they expire)</label>
-        <label>Serve stale for (s, 0 = off)<input data-path="dns.stale_secs" data-default="86400" type="number" min="0" max="604800"></label>
-      </form>
-      <form class="card cfg" autocomplete="off"><h3>Upstream servers</h3>
-        <label>Servers (comma-separated; empty = the WAN's)<input id="dnsups" data-x data-path="dns.upstreams" placeholder="1.1.1.1#cloudflare-dns.com, 1.0.0.1#cloudflare-dns.com"></label>
-        <p class="hint"><i>address</i>, <i>address:port</i>, and for TLS <i>address#name</i>: the name the server's certificate must carry. Cloudflare: <code>1.1.1.1#cloudflare-dns.com</code>, Quad9: <code>9.9.9.9#dns.quad9.net</code>, Google: <code>8.8.8.8#dns.google</code>.</p>
-        <label class="check"><input data-path="dns.tls" type="checkbox">DNS over TLS, strict (port 853; certificates checked against Mozilla's roots; never plain DNS, so a failing server means failing lookups)</label>
-        <label>Extra trust anchors (PEM, for a private server; usually empty)<textarea id="dnsca" data-x data-path="dns.tls_ca" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
-      </form>
-    </div>
+    <div class="card"><h3>Status</h3><div id="dnsst"></div></div>
+    <form class="card cfg" autocomplete="off"><h3>Upstream servers</h3>
+      <p class="hint">In order of preference; none = the servers the WAN gets (DHCP / PPPoE).</p>
+      <div class="tw"><table id="dnsups"></table></div>
+      <div class="row"><button type="button" class="plain" id="addup">Add server</button>
+        <select id="dnspreset" title="Replace the list with a provider's servers (IPv4 and IPv6, with their certificate names)"><option value="">Use a provider…</option></select></div>
+      <p class="hint">Port: empty = 53, or 853 with DNS over TLS. Certificate name: the name the server's certificate must carry; needed for DNS over TLS.</p>
+      <label class="check"><input data-path="dns.tls" type="checkbox">DNS over TLS, strict (port 853; certificates checked against Mozilla's roots; never plain DNS, so a failing server means failing lookups)</label>
+      <label>Extra trust anchors (PEM, for a private server; usually empty)<textarea id="dnsca" data-x data-path="dns.tls_ca" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+    </form>
+    <form class="card cfg" autocomplete="off"><h3>Forwarder</h3>
+      <div class="form">
+      <label>Cache entries<input data-path="dns.cache_entries" type="number" min="16" max="65536"></label>
+      <label>Serve stale for (s, 0 = off)<input data-path="dns.stale_secs" data-default="86400" type="number" min="0" max="604800"></label>
+      </div>
+      <label class="check"><input data-path="dns.rebind_protection" type="checkbox">Rebind protection (drop answers pointing into private ranges)</label>
+      <label class="check"><input data-path="dns.prefetch" data-default="true" type="checkbox">Prefetch (renew popular names shortly before they expire)</label>
+    </form>
     <form class="card cfg" autocomplete="off" id="blockcard"><h3>Blocked names</h3>
       <p class="hint">Blocked names (ads, trackers, malware) get <code>0.0.0.0</code> / <code>::</code> or "no such name", so they fail at once. A name blocks its subdomains too (a hosts-file line only the name itself). The router's own lookups are never blocked.</p>
       <table class="kv" id="blockst"></table>
@@ -4932,83 +4943,192 @@ AllowedIPs = ${allowed}
   }
   function DnsStatus({ st: st2 }) {
     const d4 = st2.dns, l4 = st2.wan_lease;
-    const ups = d4 ? d4.upstreams.length ? /* @__PURE__ */ a4($2, { children: [
-      d4.upstreams.join(", "),
-      " ",
-      /* @__PURE__ */ a4("span", { class: "hint", children: [
-        "(",
-        d4.source,
-        ")"
-      ] })
-    ] }) : "none" + (d4.source === "WAN lease" ? " (no WAN lease)" : "") : l4?.dns?.length ? l4.dns.join(", ") : "none (no WAN lease)";
-    const tls = (d4?.tls ?? []).map((t4) => [`TLS ${t4.server}`, t4.state + (t4.tls ? ` · ${t4.tls}` : "") + ` · ${n(t4.queries)} queries, ${n(t4.answers)} answers, ${n(t4.connects)} connects` + (t4.failures ? `, ${n(t4.failures)} failures` : "") + (t4.dropped ? `, ${n(t4.dropped)} dropped while failing` : "") + (t4.error ? ` · last error: ${t4.error}` : "")]);
     const views = cfgOrig?.dns?.views === "firewall" ? "by the firewall" : "all networks see all";
-    return /* @__PURE__ */ a4(Kv, { rows: [
-      ["Upstream", ups],
-      ...tls,
-      ["Local names", /* @__PURE__ */ a4($2, { children: [
-        "DHCP host names, reservations and ",
-        n((cfgOrig?.dns?.host ?? []).length),
-        " record(s), as ",
-        /* @__PURE__ */ a4("i", { children: "name" }),
-        ".",
-        cfgOrig?.dns?.domain ?? "home.arpa",
-        "; ",
-        views
-      ] })],
-      ...d4 ? [
-        ["Answers", `${n(d4.local)} local · ${n(d4.hidden ?? 0)} hidden from the asking network · ${n(d4.special ?? 0)} special-use names · ${n(d4.cached_failures ?? 0)} recent failures answered from the cache · ${n(d4.cache_hits)} from the cache · ${n(d4.forwarded)} forwarded`],
-        ...d4.cache ? [["Cache", /* @__PURE__ */ a4(DnsCache, { d: d4 })]] : [],
+    const local = /* @__PURE__ */ a4($2, { children: [
+      "DHCP host names, reservations and ",
+      n((cfgOrig?.dns?.host ?? []).length),
+      " record(s), as ",
+      /* @__PURE__ */ a4("i", { children: "name" }),
+      ".",
+      cfgOrig?.dns?.domain ?? "home.arpa",
+      "; ",
+      views
+    ] });
+    if (!d4) return /* @__PURE__ */ a4(Kv, { rows: [["Upstream", l4?.dns?.length ? l4.dns.join(", ") : "none (no WAN lease)"], ["Local names", local]] });
+    const asked = d4.cache_hits + d4.forwarded;
+    const tiles = [
+      ["answered locally", d4.local],
+      ["from the cache", d4.cache_hits, asked ? `${Math.round(100 * d4.cache_hits / asked)} % of non-local` : void 0],
+      ["forwarded", d4.forwarded],
+      ["special-use names", d4.special ?? 0],
+      ...d4.hidden ? [["hidden from the asking network", d4.hidden]] : [],
+      ...d4.cached_failures ? [["recent failures from the cache", d4.cached_failures]] : []
+    ];
+    const servers = d4.tls?.length ? d4.tls : d4.upstreams.map((u4) => ({ server: u4 }));
+    const tls = !!d4.tls?.length;
+    return /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("div", { class: "stats", children: tiles.map(([label, v4, sub]) => /* @__PURE__ */ a4("div", { children: [
+        /* @__PURE__ */ a4("b", { children: n(v4) }),
+        /* @__PURE__ */ a4("span", { children: [
+          label,
+          sub ? /* @__PURE__ */ a4($2, { children: [
+            /* @__PURE__ */ a4("br", {}),
+            sub
+          ] }) : null
+        ] })
+      ] })) }),
+      d4.cache ? /* @__PURE__ */ a4(DnsCache, { d: d4 }) : null,
+      /* @__PURE__ */ a4("h4", { children: [
+        "Upstream servers ",
+        /* @__PURE__ */ a4("span", { class: "hint", children: [
+          "(",
+          d4.source,
+          ")"
+        ] })
+      ] }),
+      servers.length ? /* @__PURE__ */ a4("div", { class: "tw", children: /* @__PURE__ */ a4("table", { children: [
+        /* @__PURE__ */ a4("tr", { children: [
+          /* @__PURE__ */ a4("th", { children: "Server" }),
+          tls ? /* @__PURE__ */ a4($2, { children: [
+            /* @__PURE__ */ a4("th", { children: "State" }),
+            /* @__PURE__ */ a4("th", { class: "num", children: "Queries" }),
+            /* @__PURE__ */ a4("th", { class: "num", children: "Answers" }),
+            /* @__PURE__ */ a4("th", { class: "num", children: "Connects" }),
+            /* @__PURE__ */ a4("th", { class: "num", children: "Failures" }),
+            /* @__PURE__ */ a4("th", { class: "num", title: "queries dropped while the server was failing", children: "Dropped" })
+          ] }) : null
+        ] }),
+        servers.map((t4) => /* @__PURE__ */ a4("tr", { children: [
+          /* @__PURE__ */ a4("td", { class: "mono", children: t4.server }),
+          tls ? /* @__PURE__ */ a4($2, { children: [
+            /* @__PURE__ */ a4("td", { title: [t4.tls, t4.error && "last error: " + t4.error].filter(Boolean).join("\n") || void 0, children: [
+              /* @__PURE__ */ a4("span", { class: "pill" + (t4.error ? " bad" : t4.state === "open" ? " ok" : ""), children: [
+                t4.state,
+                t4.error ? " !" : ""
+              ] }),
+              t4.tls?.includes("resumed") ? /* @__PURE__ */ a4("span", { class: "muted", children: " resumed" }) : null
+            ] }),
+            /* @__PURE__ */ a4("td", { class: "num", children: n(t4.queries) }),
+            /* @__PURE__ */ a4("td", { class: "num", children: n(t4.answers) }),
+            /* @__PURE__ */ a4("td", { class: "num", children: n(t4.connects) }),
+            /* @__PURE__ */ a4("td", { class: "num", children: n(t4.failures) }),
+            /* @__PURE__ */ a4("td", { class: "num", children: n(t4.dropped) })
+          ] }) : null
+        ] }))
+      ] }) }) : /* @__PURE__ */ a4("p", { class: "hint", children: [
+        "none",
+        d4.source === "WAN lease" ? " (no WAN lease)" : ""
+      ] }),
+      /* @__PURE__ */ a4(Kv, { rows: [
+        ["Local names", local],
         ["Over TCP", d4.tcp ? `${n(d4.tcp.queries)} queries · ${n(d4.tcp.accepted)} connections (${n(d4.tcp.open)} open${d4.tcp.evicted ? `, ${n(d4.tcp.evicted)} cut to free a slot` : ""})` : "off"],
-        ...d4.upstream_tcp ? [["Truncated upstream answers", `${n(d4.upstream_tcp.retries)} asked again over TCP · ${n(d4.upstream_tcp.answers)} whole` + (d4.upstream_tcp.fallbacks ? ` · ${n(d4.upstream_tcp.fallbacks)} given truncated (TCP failed)` : "")]] : []
-      ] : []
+        ...d4.upstream_tcp ? [["Truncated answers", `${n(d4.upstream_tcp.retries)} asked again over TCP · ${n(d4.upstream_tcp.answers)} whole` + (d4.upstream_tcp.fallbacks ? ` · ${n(d4.upstream_tcp.fallbacks)} given truncated (TCP failed)` : "")]] : []
+      ] })
     ] });
   }
   function DnsCache({ d: d4 }) {
     const c4 = d4.cache, held = c4.live + c4.stale + c4.expired, pct2 = (v4) => (100 * v4 / c4.limit).toFixed(1) + "%";
-    const asked = d4.cache_hits + d4.forwarded;
-    return /* @__PURE__ */ a4($2, { children: [
+    return /* @__PURE__ */ a4("div", { class: "dnscache", children: [
+      /* @__PURE__ */ a4("div", { class: "qhead", children: [
+        /* @__PURE__ */ a4("span", { children: [
+          "Cache: ",
+          n(held),
+          " of ",
+          n(c4.limit),
+          " entries (",
+          Math.round(100 * held / c4.limit),
+          " %)"
+        ] }),
+        /* @__PURE__ */ a4("span", { class: "muted", children: bytes(c4.bytes) })
+      ] }),
       /* @__PURE__ */ a4("div", { class: "fill", title: `live · stale · expired, of ${n(c4.limit)}`, children: [
         /* @__PURE__ */ a4("i", { class: "live", style: { width: pct2(c4.live) } }),
         /* @__PURE__ */ a4("i", { class: "stale", style: { width: pct2(c4.stale) } }),
         /* @__PURE__ */ a4("i", { class: "dead", style: { width: pct2(c4.expired) } })
       ] }),
-      n(held),
-      " of ",
-      n(c4.limit),
-      " entries (",
-      Math.round(100 * held / c4.limit),
-      " %): ",
-      /* @__PURE__ */ a4("span", { style: { color: "var(--s3)" }, children: "■" }),
-      " ",
-      n(c4.live),
-      " live · ",
-      /* @__PURE__ */ a4("span", { style: { color: "var(--s4)" }, children: "■" }),
-      " ",
-      n(c4.stale),
-      " stale · ",
-      /* @__PURE__ */ a4("span", { class: "muted", children: "■" }),
-      " ",
-      n(c4.expired),
-      " expired",
-      " · ",
-      bytes(c4.bytes),
-      asked ? ` · ${Math.round(100 * d4.cache_hits / asked)} % of non-local answers from the cache` : "",
-      " · ",
-      n(c4.evictions),
-      " evicted to make room",
-      c4.live_evictions ? /* @__PURE__ */ a4($2, { children: [
-        ", ",
-        /* @__PURE__ */ a4("span", { class: "warn", children: [
-          n(c4.live_evictions),
-          " before their TTL ran out"
-        ] }),
-        " (cache too small?)"
-      ] }) : "",
-      /* @__PURE__ */ a4("br", {}),
-      /* @__PURE__ */ a4("span", { class: "hint", children: "stale = expired, answered only when the upstream fails (serve-stale); expired = past that too, kept until evicted or replaced" })
+      /* @__PURE__ */ a4("div", { class: "muted", title: "stale = expired, answered only when the upstream fails (serve-stale); expired = past that too, kept until evicted or replaced", children: [
+        /* @__PURE__ */ a4("span", { style: { color: "var(--s3)" }, children: "■" }),
+        " ",
+        n(c4.live),
+        " live · ",
+        /* @__PURE__ */ a4("span", { style: { color: "var(--s4)" }, children: "■" }),
+        " ",
+        n(c4.stale),
+        " stale · ■ ",
+        n(c4.expired),
+        " expired",
+        " · ",
+        n(c4.evictions),
+        " evicted to make room",
+        c4.live_evictions ? /* @__PURE__ */ a4($2, { children: [
+          ", ",
+          /* @__PURE__ */ a4("span", { class: "warn", children: [
+            n(c4.live_evictions),
+            " before their TTL ran out"
+          ] }),
+          " (cache too small?)"
+        ] }) : ""
+      ] })
     ] });
   }
+  function parseUpstream(s3) {
+    const [addr, name = ""] = s3.split("#", 2);
+    const v6 = /^\[([^\]]*)\](?::(\d*))?$/.exec(addr);
+    if (v6) return { ip: v6[1], port: v6[2] ?? "", name };
+    const parts = addr.split(":");
+    return parts.length === 2 ? { ip: parts[0], port: parts[1], name } : { ip: addr, port: "", name };
+  }
+  function joinUpstream(u4) {
+    const ip = u4.ip.trim().replace(/^\[(.*)\]$/, "$1"), port = u4.port.trim(), name = u4.name.trim();
+    return (port ? ip.includes(":") ? `[${ip}]:${port}` : `${ip}:${port}` : ip) + (name ? "#" + name : "");
+  }
+  var PROVIDERS = [
+    ["Cloudflare", "cloudflare-dns.com", ["1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001"]],
+    ["Quad9", "dns.quad9.net", ["9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"]],
+    ["Google", "dns.google", ["8.8.8.8", "8.8.4.4", "2001:4860:4860::8888", "2001:4860:4860::8844"]]
+  ];
+  var ups = new List(
+    (s3) => parseUpstream(s3 ?? ""),
+    (f5, o5) => {
+      const u4 = { ip: f5.ip, port: f5.port, name: f5.name };
+      if (typeof o5 === "string") {
+        const p3 = parseUpstream(o5);
+        if (p3.ip === u4.ip && p3.port === u4.port && p3.name === u4.name) return o5;
+      }
+      return joinUpstream(u4);
+    }
+  );
+  ups.draw = island(() => $("dnsups"), () => /* @__PURE__ */ a4(EditTable, { list: ups, head: ["Server address", "Port", "Certificate name", ""], path: (_5, i4) => `dns.upstreams[${i4}]`, empty: "None: the WAN's servers are used.", children: () => /* @__PURE__ */ a4($2, { children: [
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Text, { k: "ip", placeholder: "1.1.1.1", size: 24, spellcheck: false }) }),
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Text, { k: "port", placeholder: "default", size: 6 }) }),
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Text, { k: "name", placeholder: "cloudflare-dns.com", size: 22, spellcheck: false }) }),
+    /* @__PURE__ */ a4("td", { style: { whiteSpace: "nowrap" }, children: [
+      /* @__PURE__ */ a4(Move, { d: -1 }),
+      /* @__PURE__ */ a4(Move, { d: 1 }),
+      " ",
+      /* @__PURE__ */ a4(Remove, {})
+    ] })
+  ] }) }));
+  function renderUpstreams(list) {
+    ups.set(list);
+  }
+  function readUpstreams() {
+    return (ups.loaded ? ups.values() : cfgOrig?.dns?.upstreams ?? []).filter((x4) => x4 && x4 !== "#");
+  }
+  $("addup").onclick = () => {
+    ups.add("", false);
+    [...$("dnsups").querySelectorAll('[data-key="ip"]')].at(-1)?.focus();
+    updatePending();
+  };
+  J(/* @__PURE__ */ a4($2, { children: [["", "Use a provider…"], ...PROVIDERS.map(([p3]) => [p3, p3])].map(([v4, t4]) => /* @__PURE__ */ a4("option", { value: v4, children: t4 })) }), $("dnspreset"));
+  $("dnspreset").onchange = () => {
+    const sel = $("dnspreset"), p3 = PROVIDERS.find(([x4]) => x4 === sel.value);
+    sel.value = "";
+    if (!p3) return;
+    ups.rows.value = [];
+    for (const ip of p3[2]) ups.add(`${ip}#${p3[1]}`, false);
+    updatePending();
+  };
   var ago = (s3) => s3 === null || s3 === void 0 ? "–" : s3 < 90 ? `${s3} s` : s3 < 5400 ? `${Math.round(s3 / 60)} min` : s3 < 172800 ? `${(s3 / 3600).toFixed(1)} h` : `${Math.round(s3 / 86400)} d`;
   function blockStatus(b3) {
     J(/* @__PURE__ */ a4(Kv, { rows: b3 ? [
@@ -5248,7 +5368,7 @@ AllowedIPs = ${allowed}
     const ls = getp(c4, lanPath("dhcp.lease_secs"));
     $("lease").value = ls === void 0 ? "" : +(ls / 3600).toFixed(4);
     $("ntp").value = (c4.time?.ntp_servers ?? []).join(", ");
-    $("dnsups").value = (c4.dns?.upstreams ?? []).join(", ");
+    renderUpstreams(c4.dns?.upstreams ?? []);
     $("dnsca").value = c4.dns?.tls_ca ?? "";
     $("wsip").value = c4.wan?.static?.ipv4 ?? "";
     $("wsgw").value = c4.wan?.static?.gateway ?? "";
@@ -5320,8 +5440,8 @@ AllowedIPs = ${allowed}
     setp(c4, lanPath("dhcp.range"), lo || hi ? [lo, hi] : void 0);
     setp(c4, lanPath("dhcp.lease_secs"), Math.round(Number($("lease").value) * 3600));
     setp(c4, "time.ntp_servers", $("ntp").value.split(",").map((x4) => x4.trim()).filter((x4) => x4));
-    const ups = $("dnsups").value.split(",").map((x4) => x4.trim()).filter((x4) => x4);
-    setp(c4, "dns.upstreams", ups.length ? ups : void 0);
+    const ups2 = readUpstreams();
+    setp(c4, "dns.upstreams", ups2.length ? ups2 : void 0);
     const sip = $("wsip").value.trim(), sgw = $("wsgw").value.trim();
     const sdns = $("wsdns").value.split(",").map((x4) => x4.trim()).filter((x4) => x4);
     setp(c4, "wan.static", sip || sgw || sdns.length ? { ipv4: sip, gateway: sgw, ...sdns.length ? { dns: sdns } : {} } : void 0);

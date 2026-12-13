@@ -8,7 +8,7 @@ import { setEdited } from "./components/edittable";
 import { render } from "preact";
 import { $ } from "./lib/util";
 import { pageOf } from "./nav";
-import { readBlock, readHosts, renderBlock, renderHostWarn, renderHosts } from "./pages/dns";
+import { readBlock, readHosts, readUpstreams, renderBlock, renderHostWarn, renderHosts, renderUpstreams } from "./pages/dns";
 import { readFwds, readRedirs, readRules, readZones, renderFwds, renderMatrix, renderRedirs, renderRules, renderZones } from "./pages/firewall";
 import { readStatics, renderStatics } from "./pages/lan";
 import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy, renderMdnsProxyWarn, renderMdnsWarn } from "./pages/mdns";
@@ -67,7 +67,7 @@ function fillForm(c: Config) {
   const ls = getp(c, lanPath("dhcp.lease_secs"));
   $("lease").value = ls === undefined ? "" : +(ls / 3600).toFixed(4);
   $("ntp").value = (c.time?.ntp_servers ?? []).join(", ");
-  $("dnsups").value = (c.dns?.upstreams ?? []).join(", ");
+  renderUpstreams(c.dns?.upstreams ?? []);
   $("dnsca").value = c.dns?.tls_ca ?? "";
   $("wsip").value = c.wan?.static?.ipv4 ?? "";
   $("wsgw").value = c.wan?.static?.gateway ?? "";
@@ -132,7 +132,7 @@ function readForm(): Config {
   setp(c, lanPath("dhcp.range"), lo || hi ? [lo, hi] : undefined);
   setp(c, lanPath("dhcp.lease_secs"), Math.round(Number($("lease").value) * 3600));
   setp(c, "time.ntp_servers", $("ntp").value.split(",").map((x) => x.trim()).filter((x) => x));
-  const ups = $("dnsups").value.split(",").map((x) => x.trim()).filter((x) => x);
+  const ups = readUpstreams();
   setp(c, "dns.upstreams", ups.length ? ups : undefined);
   // [wan.static]: kept while another mode is chosen, left out when empty.
   const sip = $("wsip").value.trim(), sgw = $("wsgw").value.trim();

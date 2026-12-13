@@ -73,7 +73,7 @@
   td, th { text-align:left; padding:9px 12px 9px 0; border-bottom:1px solid var(--line); vertical-align:top; overflow-wrap:anywhere; }
   th { color:var(--muted); font-weight:600; font-size:12px; white-space:nowrap; }
   tbody tr:last-child > td { border-bottom:none; }
-  table.kv th { width:34%; font-size:13px; font-weight:500; }
+  table.kv th { width:34%; white-space:normal; overflow-wrap:anywhere; font-size:13px; font-weight:500; }
   td.num, th.num { text-align:right; }
   /* Numbers, button groups and the rules' headers never wrap: a table too
      wide for its card scrolls (.tw) instead of crushing them into tall rows. */
@@ -174,7 +174,7 @@
   .form { display:grid; gap:6px 20px; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); }
   label { display:grid; gap:5px; margin:6px 0; color:var(--muted); font-size:12px; font-weight:500; }
   label > input, label > select, label > textarea, label > .msel { font-size:14px; font-weight:400; }
-  label.check { display:flex; gap:10px; align-items:center; color:var(--fg); font-size:14px; font-weight:400; }
+  label.check { display:flex; gap:10px; align-items:center; margin:10px 0; color:var(--fg); font-size:14px; font-weight:400; }
   label[hidden], label.check[hidden] { display:none; }
   /* A setting that is on or off (a config path): a switch, still the same checkbox. Picks in
      lists and tables, and one-off choices, stay check boxes. */
@@ -242,6 +242,14 @@
   .qrow .qmore { color:var(--muted); font-size:12px; margin-top:6px; }
   .qnums b { display:block; font-size:16px; font-weight:650; font-variant-numeric:tabular-nums; }
   .qnums span { color:var(--muted); font-size:12px; }
+  /* Small number tiles (DNS status). */
+  .stats { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; margin-bottom:14px; }
+  .stats > div { background:var(--raised); border-radius:var(--rs); padding:8px 12px; }
+  .stats b { display:block; font-size:18px; font-weight:650; font-variant-numeric:tabular-nums; }
+  .stats span { color:var(--muted); font-size:12px; }
+  .dnscache { margin-bottom:14px; } .dnscache .fill { max-width:none; }
+  #dnsst h4 { margin:0 0 4px; font-size:13px; font-weight:600; }
+  #dnsst .tw td { vertical-align:middle; }
   /* Overview: the cores side by side, two a row where they fit. */
   #cpucharts { display:grid; gap:4px 28px; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); }
   #cpucharts .chart svg { height:auto; }
