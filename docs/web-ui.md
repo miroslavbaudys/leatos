@@ -108,12 +108,24 @@ Preact (step 4): a card in Preact renders into an element of the shell (its `<ta
   in the Preact cards.
 
 Pages moved whole from `el()` / `innerHTML` to Preact with the redesign (2026-12-13): routes,
-LAN reservations, Networks (a `List` of networks, each with its DHCP panel and reservations;
-Clients' Reserve calls `addNetStatic`), the network cards, mDNS reflect and browse rules, disk,
-Clients, the status tables (`pages/statuscards.tsx`), Overview's tables and latency card, the
-review dialog. Tests: `routes`, `lan`, `mdns`, `networks`. No HTML strings are left but the
+Networks (a `List` of networks, each with its DHCP settings and reservations; Clients' Reserve
+calls `addNetStatic`), the network cards, mDNS reflect and browse rules, disk, Clients, the
+status tables (`pages/statuscards.tsx`), Overview's tables and latency card, the review dialog.
+Tests: `routes`, `mdns`, `networks`. No HTML strings are left but the
 charts' SVG (numbers only), the WireGuard QR code (`qrSvg`) and the login hint (constant text);
 `esc()` and `rows()` are gone.
+Networks page (2026-12-13): the LAN & DHCP page is gone; every network, the first ("main":
+the boot argument `lan=` applies to it, no Remove) included, is a summary row (port, VLAN,
+address, zone, DHCP clients, IPv6; a dot for unsaved changes or a refused setting). The row
+picked opens its editor below the list (General, Addresses, DHCP server, Reservations); every
+network's editor is drawn, the others hidden, so the change marks and the router's messages
+find their fields, and a refused setting shows its network. `#/lan` leads to Networks; the
+local domain (`dns.domain`) is on the DNS page.
+Drop-downs: every single-choice `<select>` opens our own list (`components/selectmenu.ts`,
+the MultiSelect panel's look: check mark on the current choice, arrow keys, type-ahead, Escape)
+instead of the system's menu; the `<select>` keeps the value and gets `input` and `change`, so
+the form reader, the Preact lists and the change marks are as before. Touch screens keep their
+own picker.
 DNS page: the status in one wide card (answer tiles, the cache bar, a row per upstream server;
 cipher and last error on hover) and `dns.upstreams` edited as a list (address, port, certificate
 name, order, a provider menu); an entry not edited keeps its saved text (test

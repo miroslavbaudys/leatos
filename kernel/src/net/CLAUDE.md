@@ -206,9 +206,9 @@ browser whose `Accept-Encoding` takes gzip (`proto_http::accepts_gzip`), with `V
 
 - **Page:** one hash-routed page: overview, interfaces, clients, WAN, WireGuard (server, peers,
   "Add peer…": keys made in the browser by a BigInt X25519, the device's config as text and QR
-  code from the page's own encoder; docs/wireguard.md §7), networks (VLANs, zone, DHCP
-  per network), routes (table in use + `[[route]]` list), LAN & DHCP, DNS (upstreams, local names:
-  `dns.views` + `[[dns.host]]` table), firewall (zones, rules, port forwards, redirects, mDNS
+  code from the page's own encoder; docs/wireguard.md §7), networks (every network, the
+  first included: VLANs, zone, DHCP, reservations), routes (table in use + `[[route]]` list),
+  DNS (local domain, upstreams, local names: `dns.views` + `[[dns.host]]` table), firewall (zones, rules, port forwards, redirects, mDNS
   reflect rules and browse-over-DNS rules, each with warnings and counters), shaping, system,
   logs. Pending changes with a diff; a config form with import/export.
 - **Login:** a screen covering the page (LuCI-style) via `POST /api/login` (Basic `admin` +

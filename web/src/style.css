@@ -146,11 +146,19 @@
   .msel-list label.check { margin:0; padding:7px 8px; border-radius:6px; white-space:nowrap; }
   .msel-list label.check:hover { background:var(--raised); }
   .msel-list p { margin:6px; color:var(--muted); }
+  /* The single-choice list every <select> opens (components/selectmenu.ts). */
+  .smenu { max-height:18em; overflow:auto; }
+  .smenu-opt { padding:7px 28px 7px 8px; border-radius:6px; font-size:14px; color:var(--fg); white-space:nowrap; cursor:pointer; position:relative; }
+  .smenu-opt.active { background:var(--raised); }
+  .smenu-opt[aria-selected=true] { color:var(--accent); font-weight:500; }
+  .smenu-opt[aria-selected=true]::after { content:"✓"; position:absolute; right:9px; }
+  .smenu-opt[aria-disabled=true] { color:var(--muted); cursor:default; }
+  select[aria-expanded=true] { border-color:var(--accent); }
   .msel-foot { display:flex; gap:16px; margin-top:4px; padding:8px 6px 2px; border-top:1px solid var(--line); }
   .msel-link { all:unset; cursor:pointer; color:var(--accent); font-size:13px; }
   .msel-link:focus-visible { outline:2px solid var(--accent); }
   #leases .addr { display:inline-flex; align-items:center; gap:2px; white-space:nowrap; }
-  #leases button.copy { background:none; border:1px solid transparent; color:var(--muted); padding:0 4px; line-height:18px; font-size:12px; border-radius:4px; opacity:.55; }
+  #leases button.copy { background:none; border:1px solid transparent; color:var(--muted); min-height:0; margin-left:6px; padding:0 4px; line-height:18px; font-size:12px; border-radius:4px; opacity:.55; }
   #leases tr:hover button.copy, #leases button.copy:focus-visible { opacity:1; border-color:var(--line); }
   #leases button.copy:hover { color:var(--accent); }
   #leases button.copy.done { opacity:1; color:var(--ok); border-color:currentColor; }
@@ -183,6 +191,8 @@
   label { display:grid; gap:5px; margin:6px 0; color:var(--muted); font-size:12px; font-weight:500; }
   label > input, label > select, label > textarea, label > .msel { font-size:14px; font-weight:400; }
   label.check { display:flex; gap:10px; align-items:center; margin:10px 0; color:var(--fg); font-size:14px; font-weight:400; }
+  /* A switch in a form grid lines up with the fields beside it (their label is above them). */
+  .form > label.check { align-self:end; min-height:37px; margin:6px 0; }
   label[hidden], label.check[hidden] { display:none; }
   /* A setting that is on or off (a config path): a switch, still the same checkbox. Picks in
      lists and tables, and one-off choices, stay check boxes. */
@@ -204,9 +214,37 @@
   .ovr { color:var(--bad); font-size:12px; }
   .bad { border-color:var(--bad) !important; outline:3px solid var(--badbg); }
   .changed { border-color:var(--warn); }
-  #statics input, .netstatics input { width:100%; min-width:0; }
+  .netstatics input { width:100%; min-width:0; }
   .netstatics td { border:none; padding:2px 6px 2px 0; }
-  tr.netdetail > td { background:var(--bg); padding:10px 12px; }
+  /* Networks: summary rows pick the network the editor below shows. */
+  .page[data-page=networks] { position:relative; }
+  #addnet { position:absolute; top:0; right:0; }
+  .page[data-page=networks] > p.lead { margin-right:150px; }
+  .netlistcard { padding:6px; }
+  .netv6 { display:flex; flex-wrap:wrap; align-items:center; gap:8px 24px; margin:6px 0 0; padding:12px 12px 8px; border-top:1px solid var(--line); }
+  .netv6 label.check { margin:0; flex:1 1 300px; }
+  .netv6 label.check .hint { margin-left:8px; }
+  .netv6 > label:not(.check) { display:flex; align-items:center; gap:10px; flex:0 1 420px; color:var(--muted); font-size:13px; white-space:nowrap; }
+  .netv6 > label:not(.check) input { flex:1; min-width:160px; }
+  #netlist { border-collapse:separate; border-spacing:0; }
+  #netlist th, #netlist td { border:none; padding:11px 12px; vertical-align:middle; }
+  #netlist th { padding:8px 12px 4px; }
+  #netlist tr:not(:first-child) { cursor:pointer; }
+  #netlist td:first-child { border-radius:8px 0 0 8px; } #netlist td:last-child { border-radius:0 8px 8px 0; }
+  #netlist tr:not(:first-child):hover td { background:var(--raised); }
+  #netlist tr.sel td { background:var(--accentbg); }
+  #netlist tr.sel td:first-child { box-shadow:inset 3px 0 0 var(--accent); }
+  #netlist td.muted { font-size:13px; }
+  #netlist .netpick { all:unset; font-weight:600; cursor:pointer; }
+  #netlist .netpick:focus-visible { outline:3px solid var(--accentbg); border-radius:4px; }
+  #netlist td:last-child { width:24px; text-align:center; }
+  .mk { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--warn); }
+  .mk.bad { background:var(--bad); }
+  .pill.acc { color:var(--accent); background:var(--accentbg); }
+  .netedit h3 b { font-weight:650; }
+  .netedit h4.sech { margin:18px 0 8px; font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+  .netedit h4.sech .hint { text-transform:none; letter-spacing:0; font-weight:400; margin-left:8px; }
+  button.dangertext { color:var(--bad); margin-left:auto; }
   #statics td { border:none; padding:2px 6px 2px 0; }
   .msg { white-space:pre-wrap; }
   .msg.err { color:var(--bad); }

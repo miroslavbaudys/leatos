@@ -303,8 +303,8 @@ is UI-managed, with import/export.
 The web interface (`kernel/src/net/mgmt.html`, one compiled-in file) is
 hash-routed into pages: Overview (WAN state, throughput from the byte
 counters, CPU per core), Interfaces, Clients (leases; "Reserve" adds a
-reservation), WAN, Networks (networks, VLANs, zone, DHCP per network),
-Routes, LAN & DHCP, DNS (upstreams, DoT state), Firewall (zones, rules,
+reservation), WAN, Networks (every network: VLAN, zone, DHCP,
+reservations), Routes, DNS (upstreams, DoT state), Firewall (zones, rules,
 port forwards, redirects, mDNS reflect and browse rules, hit counters,
 drops by reason), WireGuard, Traffic shaping, System (time, management
 password, backup and restore, firmware, reboot) and Logs (`GET /api/log`,

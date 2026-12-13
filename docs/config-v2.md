@@ -788,12 +788,11 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
 ## 8. Web interface mapping
 | Page | Sections |
 |---|---|
-| Networks | `[[network]]` list + editor (VLAN, subnet, zone, domain), a DHCP panel per network (pool, lease time, reservations) |
+| Networks | every `[[network]]`, the first included: a summary row each, the editor of the one picked (port, VLAN, subnet, zone, IPv6, DHCP pool, lease time, domain, reservations) |
 | Routes | the routing table in use; `[[route]]` list (enable toggle, destination, router, state) |
 | WAN | `[wan]` (mode, VLAN, PPPoE, static) |
-| LAN & DHCP | the first network's address and DHCP |
 | Clients | leases of all networks, "Reserve" |
-| DNS | `[dns]` (upstreams, DoT, cache, prefetch, stale), DoT state per server |
+| DNS | `[dns]` (local domain, upstreams, DoT, cache, prefetch, stale), DoT state per server |
 | WireGuard | `[wireguard]`, `[[wireguard.peer]]` |
 | Interfaces | `[port.<name>]` (interrupt moderation, MAC pins) |
 | Firewall | zone matrix (rows from, columns to), zone input/allow, rules (ordered, enable toggle, hit counters), port forwards, redirects, mDNS reflect rules, mDNS browse-over-DNS rules |

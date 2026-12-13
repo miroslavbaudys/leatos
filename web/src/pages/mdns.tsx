@@ -121,7 +121,7 @@ const proxy = new List<MdnsProxy>(
   (f, o) => { commonOut(f, o); const d = f.domain.trim(); if (d) o.domain = d; else delete o.domain; return o; });
 proxy.draw = island(() => $("mdnsproxy"), () => {
   // The working copy's networks, for each rule's default domain (the placeholder).
-  const c = cfgOrig ? { ...cfgOrig, network: [cfgOrig.network[0], ...(readNets() ?? cfgOrig.network.slice(1))] } : {};
+  const c = cfgOrig ? { ...cfgOrig, network: readNets() ?? cfgOrig.network } : {};
   return <EditTable list={proxy} head={["On", "Name", "Services on", "Browsable from", "Service types", "Domain", ""]} path={(r) => `mdns.proxy.${r.f.name.trim()}`}>
     {(r) => <>
       <td><Check k="enabled" /></td>

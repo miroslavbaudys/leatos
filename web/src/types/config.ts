@@ -7,7 +7,7 @@
 export interface Config {
   version?: number;
   wan?: Wan;
-  /** The first is the LAN page's network. */
+  /** The first is the main network (the boot argument lan= applies to it; cannot be removed). */
   network?: Network[];
   zone?: Zone[];
   firewall?: Firewall;

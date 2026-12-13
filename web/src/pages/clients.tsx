@@ -1,8 +1,8 @@
 // Clients: DHCP leases, sort, filter, reservations. The table in Preact.
-import { lanName, updatePending } from "../config";
+import { updatePending } from "../config";
+import { route } from "../nav";
 import { render } from "preact";
 import { $, dur, store } from "../lib/util";
-import { addStatic, readStatics } from "./lan";
 import { addNetStatic, readNets } from "./networks";
 import { st } from "../status";
 import type { Lease } from "../types/status";
@@ -38,8 +38,8 @@ async function copyText(text) {
   ta.remove();
   return ok;
 }
-// The reservation rows (LAN page and every network's DHCP panel) for a MAC.
-const reservationRows = (mac) => [...document.querySelectorAll<HTMLInputElement>('#statics input[data-key="mac"], .netstatics input[data-skey="mac"]')]
+// The reservation rows (every network's editor on the Networks page) for a MAC.
+const reservationRows = (mac) => [...document.querySelectorAll<HTMLInputElement>('.netstatics input[data-skey="mac"]')]
   .filter((i) => macKey(i.value) === macKey(mac)).map((i) => i.closest("tr"));
 // The leases a filter keeps: in network `net` (all with ""), and with `q` (lower case) in the
 // name, an address or the MAC.
@@ -62,7 +62,7 @@ export function showLeases() {
   if (!st) return;
   const q = $("clientq").value.trim().toLowerCase();
   netButtons([...new Set(st.dhcp_leases.map((d) => d.network ?? ""))].filter(Boolean).sort());
-  const reserved = new Set([...readStatics(), ...(readNets() ?? []).flatMap((x) => x.dhcp?.static ?? [])].map((s) => macKey(s.mac)));
+  const reserved = new Set([...(readNets() ?? []).flatMap((x) => x.dhcp?.static ?? [])].map((s) => macKey(s.mac)));
   const c = LEASE_COLS.find((x) => x.k === leaseSort.k);
   const ls = filterLeases(st.dhcp_leases, q, netFilter)
     .map((d) => [c.key(d), ip4(d.ip), d])
@@ -134,17 +134,12 @@ $("leases").onclick = async (ev) => {
   const d = mac && st.dhcp_leases.find((x) => x.mac === mac);
   if (!d) return;
   const lease = { mac: d.mac, ip: d.ip, hostname: d.hostname ?? "" };
-  // The first network's reservations are on the LAN page; the others' in
-  // their DHCP panel on the Networks page.
-  const net = d.network ?? lanName;
-  if (net !== lanName && addNetStatic(net, lease)) {
-    updatePending(); showLeases();
-    location.hash = "#/networks";
-    [...document.querySelectorAll<HTMLElement>("#nets tr.netdetail")].find((tr) => tr.dataset.net === net)?.scrollIntoView({ block: "center" });
-  } else {
-    addStatic(lease);
-    updatePending(); showLeases();
-    location.hash = "#/lan";
-    $("reservations").scrollIntoView({ block: "start" });
-  }
+  // On the Networks page, in the network's editor (the first network's without a name).
+  const net = d.network ?? readNets()?.[0]?.name;
+  if (!addNetStatic(net, lease)) return;
+  updatePending(); showLeases();
+  location.hash = "#/networks";
+  route(); // now, not at hashchange: that would scroll back to the top after the line below
+  // The new row, once the editor is drawn.
+  requestAnimationFrame(() => $("nets").querySelector(".netedit:not([hidden]) .netstatics tr:last-child")?.scrollIntoView({ block: "center" }));
 };

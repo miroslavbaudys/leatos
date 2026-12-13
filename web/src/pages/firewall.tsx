@@ -44,7 +44,7 @@ export function readZones(): Zone[] {
 // follow the zones by themselves).
 function rezone() {
   const ns = readNets();
-  if (ns) { renderNets([cfgOrig.network[0], ...ns]); refreshPortMenus(); }
+  if (ns) { renderNets(ns); refreshPortMenus(); }
   renderMdns(readMdns());
   renderMdnsProxy(readMdnsProxy());
   updatePending();

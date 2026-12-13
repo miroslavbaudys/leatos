@@ -1,6 +1,5 @@
 // The pages: hash routing (#/wan) and the menu.
 import { wantLeases } from "./api";
-import { lanName } from "./config";
 import { loadLog } from "./pages/logs";
 import { cpuCores, drawCpu, drawLine, drawRate } from "./pages/overview";
 
@@ -8,8 +7,12 @@ import { cpuCores, drawCpu, drawLine, drawRate } from "./pages/overview";
 const PAGES = [...document.querySelectorAll<HTMLElement>(".page")].map((p) => p.dataset.page);
 export let page = "";
 export function route() {
-  const h = location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
+  let h = location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
+  if (h === "lan") { h = "networks"; history.replaceState(null, "", "#/networks"); } // the old LAN & DHCP page
+  const was = page;
   page = PAGES.includes(h) ? h : "";
+  // Every page shares the window's scroll: another page starts at its top.
+  if (page !== was) window.scrollTo(0, 0);
   for (const p of document.querySelectorAll<HTMLElement>(".page")) p.hidden = p.dataset.page !== page;
   for (const a of document.querySelectorAll("nav a")) {
     const target = a.getAttribute("href").replace(/^#\/?/, "");
@@ -23,5 +26,4 @@ export function route() {
 }
 window.addEventListener("hashchange", route);
 // Config path → the page that edits it (validation issues link there).
-export const pageOf = (path) => path === "dns.domain" || path.startsWith(`network.${lanName}.`) ? "lan"
-  : ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", time: "system", mgmt: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";
+export const pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", time: "system", mgmt: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";

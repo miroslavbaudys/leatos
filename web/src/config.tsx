@@ -10,9 +10,8 @@ import { $ } from "./lib/util";
 import { pageOf } from "./nav";
 import { readBlock, readHosts, readUpstreams, renderBlock, renderHostWarn, renderHosts, renderUpstreams } from "./pages/dns";
 import { readFwds, readRedirs, readRules, readZones, renderFwds, renderMatrix, renderRedirs, renderRules, renderZones } from "./pages/firewall";
-import { readStatics, renderStatics } from "./pages/lan";
 import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy, renderMdnsProxyWarn, renderMdnsWarn } from "./pages/mdns";
-import { readNets, refreshPortMenus, renderNets } from "./pages/networks";
+import { readNets, refreshPortMenus, renderNets, setNetIssues, setNetPending } from "./pages/networks";
 import { readRoutes, renderRoutes } from "./pages/routes";
 import { pppoeVisibility } from "./pages/wan";
 import { readWg, renderWg } from "./pages/wireguard";
@@ -42,9 +41,6 @@ export const setp = (o, path, v) => {
   }
   if (v === undefined) delete t[last]; else t[last] = v;
 };
-// The LAN page edits the first network.
-export let lanName = "lan";
-export const lanPath = (rest) => `network.${lanName}.${rest}`;
 // Inputs and selects alike: both have .value, .type and .dataset.
 const cfgFields = () => [...document.querySelectorAll<HTMLInputElement>("form.cfg [data-path]")];
 // Inputs read generically by their data-path; list editors (statics,
@@ -52,8 +48,6 @@ const cfgFields = () => [...document.querySelectorAll<HTMLInputElement>("form.cf
 const fields = () => cfgFields().filter((e) => !e.hasAttribute("data-x") && !e.dataset.key && !e.dataset.dkey && !e.dataset.skey);
 
 function fillForm(c: Config) {
-  lanName = c.network?.[0]?.name ?? "lan";
-  for (const e of document.querySelectorAll<HTMLElement>("form.cfg [data-net]")) e.dataset.path = lanPath(e.dataset.net);
   for (const e of fields()) {
     // Left out of the config = the default: the first option, or
     // data-default (fields the config omits while they hold their default).
@@ -62,17 +56,12 @@ function fillForm(c: Config) {
     else if (e.tagName === "SELECT") e.value = v ?? (e as unknown as HTMLSelectElement).options[0].value;
     else e.value = v ?? "";
   }
-  const r = getp(c, lanPath("dhcp.range"));
-  $("rlo").value = r ? r[0] : ""; $("rhi").value = r ? r[1] : "";
-  const ls = getp(c, lanPath("dhcp.lease_secs"));
-  $("lease").value = ls === undefined ? "" : +(ls / 3600).toFixed(4);
   $("ntp").value = (c.time?.ntp_servers ?? []).join(", ");
   renderUpstreams(c.dns?.upstreams ?? []);
   $("dnsca").value = c.dns?.tls_ca ?? "";
   $("wsip").value = c.wan?.static?.ipv4 ?? "";
   $("wsgw").value = c.wan?.static?.gateway ?? "";
   $("wsdns").value = (c.wan?.static?.dns ?? []).join(", ");
-  renderStatics(getp(c, lanPath("dhcp.static")) ?? []);
   pppoeVisibility();
   renderZones(c.zone ?? []);
   renderNets(c.network ?? []);
@@ -90,10 +79,9 @@ function fillForm(c: Config) {
 }
 function readForm(): Config {
   const c = structuredClone(cfgOrig);
-  // Lists edited on the Networks and Firewall pages first; the LAN page's
-  // fields then apply to the first network.
+  // Lists edited on the Networks and Firewall pages first.
   const nets = readNets();
-  if (nets) c.network = [c.network[0], ...nets];
+  if (nets) c.network = nets;
   const zones = readZones();
   if (zones.length) c.zone = zones; else delete c.zone;
   const rules = readRules();
@@ -128,9 +116,6 @@ function readForm(): Config {
     }
     setp(c, e.dataset.path, v);
   }
-  const lo = $("rlo").value.trim(), hi = $("rhi").value.trim();
-  setp(c, lanPath("dhcp.range"), lo || hi ? [lo, hi] : undefined);
-  setp(c, lanPath("dhcp.lease_secs"), Math.round(Number($("lease").value) * 3600));
   setp(c, "time.ntp_servers", $("ntp").value.split(",").map((x) => x.trim()).filter((x) => x));
   const ups = readUpstreams();
   setp(c, "dns.upstreams", ups.length ? ups : undefined);
@@ -141,8 +126,6 @@ function readForm(): Config {
   setp(c, "dns.tls_ca", $("dnsca").value.trim() ? $("dnsca").value.trim() + "\n" : undefined);
   if (!c.dns?.tls) setp(c, "dns.tls", undefined);
   if (c.dns?.views === "all") setp(c, "dns.views", undefined); // the default: left out
-  const sts = readStatics();
-  setp(c, lanPath("dhcp.static"), sts.length ? sts : undefined);
   // A new password only when both fields agree.
   const np = $("newpass").value, np2 = $("newpass2").value;
   if (np && np === np2) setp(c, "mgmt.password", np); else setp(c, "mgmt.password", undefined);
@@ -197,6 +180,7 @@ export function updatePending() {
     const p = e.dataset.path;
     e.classList.toggle("changed", [...paths].some((x) => x === p || x.startsWith(p + ".") || x.startsWith(p + "[")));
   }
+  setNetPending([...paths].filter((p) => p.startsWith("network")));
   const pages = new Set(ch.map((c) => pageOf(c.path)));
   for (const a of document.querySelectorAll<HTMLAnchorElement>("nav a")) {
     const pg = a.getAttribute("href").replace(/^#\/?/, "");
@@ -219,8 +203,8 @@ function markIssues(issues) {
       if (x.path === p || x.path.startsWith(p + ".") || x.path.startsWith(p + "[") || p.startsWith(x.path + ".")) e.classList.add("bad");
     }
   }
-  // A problem in a network's DHCP panel: show the panel.
-  for (const tr of document.querySelectorAll<HTMLElement>("tr.netdetail")) if (tr.querySelector(".bad")) tr.hidden = false;
+  // A problem in a network: its row is marked, and its editor shown.
+  setNetIssues(issues.map((x) => x.path));
 }
 export async function loadConfig() {
   try {

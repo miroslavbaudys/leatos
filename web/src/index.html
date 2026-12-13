@@ -35,7 +35,6 @@
   <a href="#/wan"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3.5 3.5 3.5 14.5 0 18M12 3c-3.5 3.5-3.5 14.5 0 18"/></svg>WAN</a>
   <a href="#/networks"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v5H9zM12 8v4M5 12h14M5 12v3M12 12v3M19 12v3M3 15h4v5H3zM10 15h4v5h-4zM17 15h4v5h-4z"/></svg>Networks</a>
   <a href="#/routes"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 16v-6a4 4 0 0 1 4-4h6M18 8v6a4 4 0 0 1-4 4H8"/></svg>Routes</a>
-  <a href="#/lan"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 9h.01M11 9h5M8 13h.01M11 13h5"/></svg>LAN &amp; DHCP</a>
   <a href="#/dns"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"/></svg>DNS</a>
   <a href="#/firewall"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>Firewall</a>
   <a href="#/wireguard"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4"/></svg>WireGuard</a>
@@ -131,18 +130,19 @@
   <!-- ================= Networks ================= -->
   <section class="page" data-page="networks" data-title="Networks" hidden>
     <h2>Networks</h2>
+    <button type="button" id="addnet">+ Add network</button>
     <p class="lead">Each network is a subnet on one LAN port, untagged or on its own VLAN, with its own DHCP pool and a firewall zone (for example a guest or IoT network).</p>
-    <form class="card cfg" autocomplete="off" id="netsform"><h3>Networks</h3>
-      <div class="tw"><table id="nets"></table></div>
-      <div class="row"><button type="button" id="addnet" class="plain">Add network</button>
-        <span class="hint">The first network is the main LAN: edit it under <a href="#/lan">LAN &amp; DHCP</a>.</span></div>
-      <p class="hint">Adding, removing or changing a network (VLAN, address, zone) applies at once, without a reboot; changing the address of the network you use for this page boots as a trial. A VLAN needs a switch or access point that tags it on the LAN cable.</p>
-    </form>
-    <form class="card cfg" autocomplete="off"><h3>IPv6</h3>
-      <label class="check"><input data-path="ipv6.enabled" data-default="true" type="checkbox">IPv6: a unique local /64 per network and, with a prefix from the ISP (DHCPv6 prefix delegation, also over PPPoE), a global one; router advertisements (SLAAC), DNS and this page over IPv6, forwarding with a stateful firewall (inbound blocked unless a rule opens it).</label>
-      <div class="form">
-        <label>Unique local /48 (empty = derived from the WAN MAC)<input data-path="ipv6.ula_prefix" data-opt placeholder="e.g. fd12:3456:789a::/48"></label>
+    <form class="cfg" autocomplete="off" id="netsform">
+      <div class="card netlistcard">
+        <div id="netlisthost"></div>
+        <div class="netv6">
+          <label class="check" title="A unique local /64 per network and, with a prefix from the ISP (DHCPv6 prefix delegation, also over PPPoE), a global one; router advertisements (SLAAC), DNS and this page over IPv6, forwarding with a stateful firewall (inbound blocked unless a rule opens it)."><input data-path="ipv6.enabled" data-default="true" type="checkbox">IPv6 for all networks <span class="hint">each network can turn it off for itself</span></label>
+          <label>Unique local /48<input data-path="ipv6.ula_prefix" data-opt placeholder="automatic (from the WAN MAC)" spellcheck="false"></label>
+        </div>
       </div>
+      <div id="nets"></div>
+      <p class="hint">Adding, removing or changing a network (VLAN, address, zone) applies at once, without a reboot; changing the address of the network you use for this page boots as a trial. A VLAN needs a switch or access point that tags it on the LAN cable. Networks keep their order: each one's IPv6 unique local /64 comes from its place in the list.</p>
+
     </form>
   </section>
 
@@ -194,32 +194,6 @@
     </form>
   </section>
 
-  <!-- ================= LAN ================= -->
-  <section class="page" data-page="lan" data-title="LAN & DHCP" hidden>
-    <h2>LAN &amp; DHCP</h2>
-    <p class="lead">The local network, its DHCP server and fixed addresses.</p>
-    <form class="card cfg" autocomplete="off"><h3>Network</h3>
-      <div class="form">
-        <label>Router address / prefix<input data-net="ipv4" data-path="network.lan.ipv4" placeholder="192.168.1.1/24"></label>
-        <label>Local domain (also for networks without their own)<input data-path="dns.domain" placeholder="home.arpa"></label>
-        <label class="check"><input data-net="ipv6" data-path="network.lan.ipv6" data-default="true" type="checkbox">IPv6 on this network (while IPv6 is on under System)</label>
-      </div>
-      <p class="hint">Changing the router address boots as a trial: open the page at the new address and confirm, or the router goes back.</p>
-    </form>
-    <form class="card cfg" autocomplete="off"><h3>DHCP server</h3>
-      <div class="form">
-        <label>Pool, first address (empty = automatic, .100–.199)<input id="rlo" data-x data-net="dhcp.range" data-path="network.lan.dhcp.range" placeholder="automatic"></label>
-        <label>Pool, last address<input id="rhi" data-x data-net="dhcp.range" data-path="network.lan.dhcp.range" placeholder="automatic"></label>
-        <label>Lease time, hours<input id="lease" data-x data-net="dhcp.lease_secs" data-path="network.lan.dhcp.lease_secs" type="number" min="0.02" step="any"></label>
-      </div>
-    </form>
-    <form class="card cfg" autocomplete="off" id="reservations"><h3>Reservations</h3>
-      <p class="hint">Always the same address for a device. Add one from <a href="#/clients">Clients</a>, or by hand.</p>
-      <div class="tw"><table id="statics"></table></div>
-      <div class="row"><button type="button" id="addstatic" class="plain">Add reservation</button></div>
-    </form>
-  </section>
-
   <!-- ================= DNS ================= -->
   <section class="page" data-page="dns" data-title="DNS" hidden>
     <h2>DNS</h2>
@@ -236,6 +210,7 @@
     </form>
     <form class="card cfg" autocomplete="off"><h3>Forwarder</h3>
       <div class="form">
+      <label>Local domain (for networks without their own)<input data-path="dns.domain" placeholder="home.arpa" spellcheck="false"></label>
       <label>Cache entries<input data-path="dns.cache_entries" type="number" min="16" max="65536"></label>
       <label>Serve stale for (s, 0 = off)<input data-path="dns.stale_secs" data-default="86400" type="number" min="0" max="604800"></label>
       </div>
