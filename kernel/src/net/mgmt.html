@@ -4342,6 +4342,11 @@ AllowedIPs = ${allowed}
     requestAnimationFrame(() => $("nets").querySelector(".netedit:not([hidden]) .netstatics tr:last-child")?.scrollIntoView({ block: "center" }));
   };
 
+  // src/components/action.tsx
+  function Action({ a: a5 }) {
+    return /* @__PURE__ */ a2("span", { class: "act " + a5, children: a5 });
+  }
+
   // src/pages/firewall.tsx
   var opt = (o5, k4, v4) => {
     v4 = String(v4 ?? "").trim();
@@ -4375,7 +4380,7 @@ AllowedIPs = ${allowed}
       summary: (r4) => /* @__PURE__ */ a2($2, { children: [
         /* @__PURE__ */ a2("td", { class: "oname", children: r4.f.name.trim() || /* @__PURE__ */ a2("i", { class: "muted", children: "new zone" }) }),
         /* @__PURE__ */ a2("td", { class: "nowrap", children: [
-          /* @__PURE__ */ a2("span", { class: "act " + r4.f.input, children: r4.f.input }),
+          /* @__PURE__ */ a2(Action, { a: r4.f.input }),
           r4.f.input !== "accept" && r4.f.allow.length ? /* @__PURE__ */ a2("span", { class: "muted", children: [
             " except ",
             r4.f.allow.join(", ")
@@ -4499,7 +4504,7 @@ AllowedIPs = ${allowed}
             r4.f.to
           ] }),
           /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Matches, { f: r4.f }) }),
-          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2("span", { class: "act " + r4.f.action, children: r4.f.action }) }),
+          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Action, { a: r4.f.action }) }),
           /* @__PURE__ */ a2("td", { class: "num", children: hits(status.value?.rules, r4.f.name) }),
           /* @__PURE__ */ a2("td", { class: "nowrap", children: [
             /* @__PURE__ */ a2(Move, { d: -1 }),
@@ -4747,7 +4752,7 @@ AllowedIPs = ${allowed}
             if (from === to) return /* @__PURE__ */ a2("td", { class: "muted", children: from === "wan" ? "–" : "same zone" });
             const ok = (z3.forward_to ?? ["wan"]).includes(to);
             return /* @__PURE__ */ a2("td", { children: [
-              /* @__PURE__ */ a2("span", { class: "pill " + (ok ? "ok" : "bad"), children: ok ? "allow" : "drop" }),
+              /* @__PURE__ */ a2(Action, { a: ok ? "accept" : "drop" }),
               to === "wan" && ok ? " NAT" : ""
             ] });
           }),

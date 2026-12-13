@@ -1,4 +1,5 @@
 // Firewall page: zones, rules, port forwards, redirects (Preact lists), the zone matrix.
+import { Action } from "../components/action";
 import { Check, Choice, FormFoot, List, Move, OpenTable, Picks, Seg, Switch, Text, island, listText, openLast, openWith } from "../components/edittable";
 import type { Form, Row } from "../components/edittable";
 import { cfgOrig, updatePending } from "../config";
@@ -34,7 +35,7 @@ zones.draw = island(() => $("zones"), () =>
     empty="None defined: every network is in the built-in zone lan."
     summary={(r) => <>
       <td class="oname">{r.f.name.trim() || <i class="muted">new zone</i>}</td>
-      <td class="nowrap"><span class={"act " + r.f.input}>{r.f.input}</span>
+      <td class="nowrap"><Action a={r.f.input} />
         {r.f.input !== "accept" && r.f.allow.length ? <span class="muted"> except {r.f.allow.join(", ")}</span> : null}</td>
       <td>{listText(r.f.forward_to, <span class="muted">nothing</span>)}</td>
       <td>{listText(netsIn(r.f.name.trim()), <span class="muted">none yet</span>)}</td>
@@ -99,7 +100,7 @@ rules.draw = island(() => $("rules"), () => {
       <td class="oname">{r.f.name.trim() || <i class="muted">new rule</i>}</td>
       <td class="nowrap">{r.f.from} <span class="muted">→</span> {r.f.to}</td>
       <td><Matches f={r.f} /></td>
-      <td><span class={"act " + r.f.action}>{r.f.action}</span></td>
+      <td><Action a={r.f.action} /></td>
       <td class="num">{hits(status.value?.rules, r.f.name)}</td>
       <td class="nowrap"><Move d={-1} /><Move d={1} /></td>
     </>}
@@ -242,7 +243,7 @@ function Matrix({ c }: { c: Config }) {
         {names.map((to) => {
           if (from === to) return <td class="muted">{from === "wan" ? "–" : "same zone"}</td>;
           const ok = (z.forward_to ?? ["wan"]).includes(to);
-          return <td><span class={"pill " + (ok ? "ok" : "bad")}>{ok ? "allow" : "drop"}</span>{to === "wan" && ok ? " NAT" : ""}</td>;
+          return <td><Action a={ok ? "accept" : "drop"} />{to === "wan" && ok ? " NAT" : ""}</td>;
         })}
         <td>{inp}</td>
       </tr>;
