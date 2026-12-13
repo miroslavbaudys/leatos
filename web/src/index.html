@@ -459,7 +459,7 @@
   <section class="page" data-page="logs" data-title="Logs" hidden>
     <h2>Logs</h2>
     <div class="card">
-      <div class="row"><select id="logwhich" style="width:auto"><option value="run">After boot</option><option value="boot">Boot</option><option value="prev">Previous boot</option><option value="disk">Saved on disk (all boots)</option></select>
+      <div class="row"><div class="seg" id="logwhich" role="group" aria-label="Which log"><button type="button" data-log="run" aria-pressed="true">After boot</button><button type="button" data-log="boot" aria-pressed="false">Boot</button><button type="button" data-log="prev" aria-pressed="false">Previous boot</button><button type="button" data-log="disk" aria-pressed="false" title="Saved on the data partition, all boots">Saved on disk</button></div>
         <input id="logq" placeholder="Filter" style="flex:1; min-width:160px">
         <label class="check" style="margin:0"><input id="logfollow" type="checkbox" checked>Follow</label>
         <button id="logload" class="plain">Refresh</button><button id="logolder" class="plain" hidden>Older</button></div>

@@ -162,12 +162,20 @@
   #leases button.copy:hover { color:var(--accent); }
   #leases button.copy.done { opacity:1; color:var(--ok); border-color:currentColor; }
   @media (hover:none) { #leases button.copy { opacity:1; } }
-  #leases .resv { display:inline-flex; border:1px solid var(--line); border-radius:6px; white-space:nowrap; }
-  #leases .resv > span { padding:2px 8px; color:var(--ok); }
-  #leases .resv > button.plain { border:none; border-left:1px solid var(--line); border-radius:0 6px 6px 0; color:var(--muted); }
+  /* Reserved: green text and its own × (removes the reservation) in one box, as tall and wide
+     as the Reserve button (the × is not: no min-height). */
+  #leases [data-reserve], #leases .resv { min-width:104px; }
+  #leases .resv { display:inline-flex; align-items:stretch; height:36px; box-sizing:border-box; border:1px solid var(--line); border-radius:var(--rs); white-space:nowrap; }
+  #leases .resv > span { flex:1; display:flex; align-items:center; justify-content:center; padding:0 8px; color:var(--ok); }
+  #leases .resv > button.plain { min-height:0; padding:0 8px; border:none; border-left:1px solid var(--line); border-radius:0 var(--rs) var(--rs) 0; color:var(--muted); }
   #leases .resv > button.plain:hover { color:var(--bad); }
   /* ---- forms: a button is the main action (accent); .plain the others (neutral) */
   input, button, select, textarea { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:var(--rs); background:var(--bg); color:var(--fg); max-width:100%; min-height:36px; }
+  /* Drop-downs: our own arrow, 12 px in from the edge (the browser's sits on it). Drawn with two
+     gradients: the CSP allows no data: images. */
+  select:not([multiple]) { appearance:none; padding-right:32px;
+    background-image:linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position:calc(100% - 17px) 50%, calc(100% - 12px) 50%; background-size:5px 5px; background-repeat:no-repeat; }
   input:focus-visible, select:focus-visible, textarea:focus-visible { outline:3px solid var(--accentbg); border-color:var(--accent); }
   input[type=checkbox], input[type=radio] { min-height:0; width:16px; height:16px; padding:0; margin:0; accent-color:var(--accent); flex:none; }
   button { background:var(--accent); color:var(--onaccent); border:1px solid var(--accent); cursor:pointer; font-weight:500; }
@@ -729,7 +737,7 @@
   <section class="page" data-page="logs" data-title="Logs" hidden>
     <h2>Logs</h2>
     <div class="card">
-      <div class="row"><select id="logwhich" style="width:auto"><option value="run">After boot</option><option value="boot">Boot</option><option value="prev">Previous boot</option><option value="disk">Saved on disk (all boots)</option></select>
+      <div class="row"><div class="seg" id="logwhich" role="group" aria-label="Which log"><button type="button" data-log="run" aria-pressed="true">After boot</button><button type="button" data-log="boot" aria-pressed="false">Boot</button><button type="button" data-log="prev" aria-pressed="false">Previous boot</button><button type="button" data-log="disk" aria-pressed="false" title="Saved on the data partition, all boots">Saved on disk</button></div>
         <input id="logq" placeholder="Filter" style="flex:1; min-width:160px">
         <label class="check" style="margin:0"><input id="logfollow" type="checkbox" checked>Follow</label>
         <button id="logload" class="plain">Refresh</button><button id="logolder" class="plain" hidden>Older</button></div>
@@ -5694,6 +5702,7 @@ AllowedIPs = ${allowed}
   // src/pages/logs.ts
   var logText = "";
   var logTimer = null;
+  var which = "run";
   function showLog(keepTop) {
     const q2 = $("logq").value.trim().toLowerCase();
     const lines3 = logText.split("\n");
@@ -5737,7 +5746,7 @@ AllowedIPs = ${allowed}
       return;
     }
     try {
-      const which = $("logwhich").value, boot = which === "boot", prev = which === "prev";
+      const boot = which === "boot", prev = which === "prev";
       $("logolder").hidden = true;
       if (which === "disk") {
         await loadDiskLog(false);
@@ -5757,7 +5766,11 @@ AllowedIPs = ${allowed}
   $("logq").oninput = showLog;
   $("logload").onclick = loadLog;
   $("logfollow").onchange = loadLog;
-  $("logwhich").onchange = () => {
+  $("logwhich").onclick = (ev) => {
+    const b3 = ev.target.closest("[data-log]");
+    if (!b3 || b3.dataset.log === which) return;
+    which = b3.dataset.log;
+    for (const x4 of $("logwhich").children) x4.setAttribute("aria-pressed", String(x4 === b3));
     $("logtext").scrollTop = 0;
     loadLog();
   };

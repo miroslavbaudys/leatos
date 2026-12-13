@@ -5,6 +5,8 @@ import { page } from "../nav";
 
 // ================= Logs =================
 let logText = "", logTimer = null;
+// The log shown: run (after boot), boot, prev (previous boot) or disk.
+let which = "run";
 function showLog(keepTop?) {
   const q = $("logq").value.trim().toLowerCase();
   const lines = logText.split("\n");
@@ -36,7 +38,7 @@ export async function loadLog() {
   if (page !== "logs") return;
   if (!authAvailable) { $("loginfo").textContent = "The log needs a login, and logins are disabled (boot with mgmt_pass=…)."; return; }
   try {
-    const which = $("logwhich").value, boot = which === "boot", prev = which === "prev";
+    const boot = which === "boot", prev = which === "prev";
     $("logolder").hidden = true;
     if (which === "disk") { await loadDiskLog(false); return; }
     const { r, j } = await api("GET", boot ? "/api/log/boot" : prev ? "/api/log/prev" : "/api/log");
@@ -58,4 +60,12 @@ export async function loadLog() {
 $("logq").oninput = showLog;
 $("logload").onclick = loadLog;
 $("logfollow").onchange = loadLog;
-$("logwhich").onchange = () => { $("logtext").scrollTop = 0; loadLog(); };
+// Which log: buttons as on Clients (the pressed one is shown).
+$("logwhich").onclick = (ev) => {
+  const b = (ev.target as HTMLElement).closest<HTMLElement>("[data-log]");
+  if (!b || b.dataset.log === which) return;
+  which = b.dataset.log;
+  for (const x of $("logwhich").children) x.setAttribute("aria-pressed", String(x === b));
+  $("logtext").scrollTop = 0;
+  loadLog();
+};

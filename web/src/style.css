@@ -155,12 +155,20 @@
   #leases button.copy:hover { color:var(--accent); }
   #leases button.copy.done { opacity:1; color:var(--ok); border-color:currentColor; }
   @media (hover:none) { #leases button.copy { opacity:1; } }
-  #leases .resv { display:inline-flex; border:1px solid var(--line); border-radius:6px; white-space:nowrap; }
-  #leases .resv > span { padding:2px 8px; color:var(--ok); }
-  #leases .resv > button.plain { border:none; border-left:1px solid var(--line); border-radius:0 6px 6px 0; color:var(--muted); }
+  /* Reserved: green text and its own × (removes the reservation) in one box, as tall and wide
+     as the Reserve button (the × is not: no min-height). */
+  #leases [data-reserve], #leases .resv { min-width:104px; }
+  #leases .resv { display:inline-flex; align-items:stretch; height:36px; box-sizing:border-box; border:1px solid var(--line); border-radius:var(--rs); white-space:nowrap; }
+  #leases .resv > span { flex:1; display:flex; align-items:center; justify-content:center; padding:0 8px; color:var(--ok); }
+  #leases .resv > button.plain { min-height:0; padding:0 8px; border:none; border-left:1px solid var(--line); border-radius:0 var(--rs) var(--rs) 0; color:var(--muted); }
   #leases .resv > button.plain:hover { color:var(--bad); }
   /* ---- forms: a button is the main action (accent); .plain the others (neutral) */
   input, button, select, textarea { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:var(--rs); background:var(--bg); color:var(--fg); max-width:100%; min-height:36px; }
+  /* Drop-downs: our own arrow, 12 px in from the edge (the browser's sits on it). Drawn with two
+     gradients: the CSP allows no data: images. */
+  select:not([multiple]) { appearance:none; padding-right:32px;
+    background-image:linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position:calc(100% - 17px) 50%, calc(100% - 12px) 50%; background-size:5px 5px; background-repeat:no-repeat; }
   input:focus-visible, select:focus-visible, textarea:focus-visible { outline:3px solid var(--accentbg); border-color:var(--accent); }
   input[type=checkbox], input[type=radio] { min-height:0; width:16px; height:16px; padding:0; margin:0; accent-color:var(--accent); flex:none; }
   button { background:var(--accent); color:var(--onaccent); border:1px solid var(--accent); cursor:pointer; font-weight:500; }
