@@ -70,6 +70,24 @@ position-independent kernel (M18; steps 1–6 done in QEMU under OVMF and AAVMF,
 aarch64 board is not chosen yet); NVMe storage (M20; done in QEMU and Proxmox, a real NVMe disk
 is left).
 
+## Web interface
+
+Served by the router itself, one page with no external resources. The screenshots show demo
+data (documentation addresses, made-up devices), not a real network.
+
+![Overview: WAN, live throughput, latency under load, CPU per core](docs/images/ui-overview.png)
+
+<table>
+<tr>
+<td><img src="docs/images/ui-firewall.png" alt="Firewall rules, one opened for editing"></td>
+<td><img src="docs/images/ui-clients.png" alt="DHCP clients with their IPv6 addresses"></td>
+</tr>
+<tr>
+<td><img src="docs/images/ui-shaping.png" alt="Traffic shaping: the CAKE queues"></td>
+<td><img src="docs/images/ui-wireguard.png" alt="WireGuard server and peers"></td>
+</tr>
+</table>
+
 ## Platforms
 
 | Platform | How |
