@@ -33,9 +33,14 @@ function MselBody({ items, value, onChange, empty = "None", all = "", disabled =
   const btn = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null), nomatch = useRef<HTMLParagraphElement>(null);
   const boxes = () => [...panel.current.querySelectorAll<HTMLElement>(".msel-list label")];
+  // Every word typed must start a word of the label ("lan" finds "lan", not "VLAN 2").
+  const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const filter = () => {
-    const q = search.current.value.trim().toLowerCase();
-    for (const b of boxes()) b.hidden = !!q && !b.dataset.text.includes(q);
+    const q = words(search.current.value);
+    for (const b of boxes()) {
+      const w = words(b.dataset.text);
+      b.hidden = !q.every((x) => w.some((y) => y.startsWith(x)));
+    }
     nomatch.current.hidden = boxes().some((b) => !b.hidden);
   };
   // Below the button, or above it when the window has no room below.
