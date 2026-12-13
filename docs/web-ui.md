@@ -300,6 +300,10 @@ another length, or with an item no patch can say, whole; an array becoming an ob
 `full` line. Same QEMU: 0.68 KB/s (was 3.2), so §5's ~1 KB/s is reached. A hidden page (another
 tab or app, a locked phone) closes the stream and polls nothing; shown again, it opens a stream
 (whole status first). Safari reloads a tab that kept working while hidden when it is shown again.
+On the apu4 (83ea25a, 2026-12-12, 60 s each): a line a second, no `full` line after the first;
+with `?leases=0` first line 37.3 KB, then 3.1 KB/s; with leases (42) 45 KB, then 4.3 KB/s
+(`dhcp_leases` 1.2 KB a line). Was ~8.6 KB/s. §5's ~1 KB/s is not reached there: of a patch,
+`local` is 1.45 KB, `interfaces` 0.47 KB, `cpu` 0.18 KB, `heap` 0.15 KB.
 
 ## 7. Open questions
 

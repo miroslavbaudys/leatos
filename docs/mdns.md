@@ -98,7 +98,12 @@ multicast from the network at all (WireGuard's peers).
   address answer, not the SRV's own TTL: 2026-12-12 the robot's SRV had
   TTL 120, Safari on the LAN asked for its A minutes later, the reflector
   had forgotten the name and dropped the question; the page loaded only
-  when something browsed `_http._tcp` again. A/AAAA records with
+  when something browsed `_http._tcp` again (from the Mac, `dns-sd -G`:
+  answered right after a browse, nothing ~3.5 min later). Fixed in
+  83ea25a, verified on the apu4 the same day: one browse, then `dns-sd -G`
+  and the page by name at 3, 5 and 8 min with no browse in between, all
+  answered through the router (the Mac's 120 s cache had run out; name
+  lookup 0.4-0.6 s); Safari loads the page at once. A/AAAA records with
   link-local addresses (169.254/16, fe80::/10) are always removed, and so
   are those with an address outside the network the record is about (the
   source network's subnet and /64s; known answers in a query: the target
@@ -243,7 +248,11 @@ services = ["_airplay._tcp", "_raop._tcp", "_googlecast._tcp", "_ipp._tcp"]
   Negative control `LAB_MDNS_RULES=0` (the rule disabled: all three
   fail). Combines with `LAB_GUEST_LIVE=1` (added live) and
   `LEATOS_ARCH=x86_64`. The discovery proxy's checks (§9) run in the same
-  mode.
+  mode, and so do the negative answers (§3: `labbot.local`'s NSEC, also
+  for an answer holding only its fe80 AAAA) and the host lifetime
+  (`labold.local`, SRV TTL 2 s, its A asked from the LAN 4 s later and
+  copied onto the guest VLAN; control: the pre-83ea25a reflector fails
+  only those two checks).
 - Open: a browse test with real mDNS software (`avahi-publish` on one
   network, `avahi-browse` on the other, in **separate network
   namespaces**: a host on both links finds the service directly and
@@ -259,9 +268,10 @@ services = ["_airplay._tcp", "_raop._tcp", "_googlecast._tcp", "_ipp._tcp"]
 5. ✅ On the apu4 with a real IoT VLAN (`_hap._tcp` iot → lan, counters in §2).
 6. Later: legacy unicast (IPv6 `ff02::fb` done with M7 step 5b). A caching proxy on
    the multicast side: not built (§2, the apu4's counters).
-7. ✅ Discovery proxy over unicast DNS (§9), in QEMU. Open: the apu4, a real client
-   (`dns-sd -B _hap._tcp iot.home.arpa` on a Mac through WireGuard). Web page done
-   (Firewall, "Browse over DNS"), checked in Safari against QEMU.
+7. ✅ Discovery proxy over unicast DNS (§9), in QEMU; on the apu4 since 2026-12-04
+   (a Mac on `lan` browses and resolves `iot.home.arpa`). Open: a client through
+   WireGuard (`dns-sd -B _hap._tcp iot.home.arpa`). Web page done (Firewall, "Browse
+   over DNS"), checked in Safari against QEMU.
 
 ## 9. Discovery proxy: DNS-SD over unicast DNS (RFC 8766 subset)
 For clients that see no multicast from the services' network: WireGuard's

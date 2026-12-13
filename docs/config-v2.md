@@ -910,12 +910,12 @@ In rough order of value:
    interface over IPv6, the zone input policy for IPv6. All steps done, on by
    default since 2026-11-27.
 13. **mDNS across networks** (`docs/mdns.md`; reflector, config and
-   kernel and web page done in QEMU, `LAB_MDNS=1 scripts/lab-test.sh`;
-   open: avahi browse test, apu4). A filtered reflector: `[[mdns.reflect]]` rules (from, to,
+   kernel and web page done in QEMU, `LAB_MDNS=1 scripts/lab-test.sh`; on the apu4;
+   open: avahi browse test). A filtered reflector: `[[mdns.reflect]]` rules (from, to,
    service types), `allow = ["mdns"]` for zones; `ff02::fb` done (M7).
    `[[mdns.proxy]]` (from, to = networks or `wireguard`, services,
    optional domain): DNS-SD over the router's unicast DNS from an mDNS
-   cache (docs/mdns.md §9, in QEMU); web page "Browse over DNS".
+   cache (docs/mdns.md §9, on the apu4); web page "Browse over DNS".
 
 Outside this document (`docs/roadmap.md` "Later"): PPPoE long-run stability
 (from M5), CAKE tuning (from M6: DiffServ tins, rate-aware target; the ACK

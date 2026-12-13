@@ -414,7 +414,12 @@ Modes that imply `LAB_GUEST=1`:
   `lb._dns-sd._udp.home.arpa` → guest.home.arpa, `_ipp._tcp.guest.home.arpa` → the printer (from
   the cache), nothing for `_ssh`, and a SRV not heard is asked on VLAN 20 (`mdns_proxy`
   `mdns_queries`, the question from 10.20.0.1 on the capture). Negative answers: `labbot.local`
-  announced with A 10.20.0.99 and only fe80::99: its LAN copy holds the A and an NSEC, no AAAA.
+  announced with A 10.20.0.99 and only fe80::99: its LAN copy holds the A and an NSEC, no AAAA;
+  answered with fe80::99 alone (no A), its copy is an NSEC that still lists A (bytes on the
+  capture). A host outlives its SRV's TTL: `labold.local` announced with SRV and A of TTL 2 s,
+  its A asked from the LAN 4 s later must be copied onto VLAN 20 from 10.20.0.1 (router counter
+  `guest sent` and the capture; control: the pre-83ea25a reflector fails only these two). The
+  mode gives the client 30 s more (`LAB_TIMEOUT` 240).
   Negative controls `LAB_MDNS_RULES=0` (both rules off: all fail but the `_ssh` check),
   `LAB_ROUTER_ARGS=groups=0` (no reports: both join checks fail).
 - `LAB_ROUTES=1`: `[[route]]` lab-behind 10.30.0.0/24 via the client, 10.30.0.5 on its loopback:
