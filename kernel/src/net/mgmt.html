@@ -70,7 +70,12 @@
   /* ---- tiles */
   .tiles { display:grid; gap:var(--gap); grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); margin-bottom:var(--gap); }
   .tile { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:14px var(--pad); box-shadow:var(--shadow); min-width:0; }
-  .tile span { display:block; color:var(--muted); font-size:12px; font-weight:500; }
+  .tile > span { display:block; color:var(--muted); font-size:12px; font-weight:500; }
+  /* WAN: the state on the label's row, the addresses below. */
+  .wantile > span { display:flex; justify-content:space-between; gap:8px; margin-bottom:6px; }
+  .wantile > span b { font-size:inherit; font-weight:600; margin:0; letter-spacing:0; }
+  .wantile small .line { line-height:1.7; }
+  .tile small .line { display:block; overflow-wrap:normal; }
   .tile b { display:block; font-size:26px; line-height:1.25; margin:2px 0; font-weight:650; letter-spacing:-.02em; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
   .tile small { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
   small.v6 { color:var(--muted); white-space:nowrap; }
@@ -378,7 +383,7 @@
   <section class="page" data-page="" data-title="Overview">
     <h2>Overview</h2>
     <div class="tiles">
-      <div class="tile"><span>WAN</span><b id="t-wan">–</b><small id="t-wan2"></small></div>
+      <div class="tile wantile"><span>WAN<b id="t-wan">–</b></span><small id="t-wan2"></small></div>
       <div class="tile"><span>Download now</span><b id="t-down">–</b><small id="t-down2">WAN receive</small><svg class="spark" id="sp-down" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="tile"><span>Upload now</span><b id="t-upl">–</b><small id="t-upl2">WAN send</small><svg class="spark" id="sp-up" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="tile"><span>Clients</span><b id="t-clients">–</b><small>DHCP leases</small></div>
@@ -4102,8 +4107,15 @@ AllowedIPs = ${allowed}
     const l4 = st.wan_lease, p3 = st.pppoe, wan = st.interfaces[0];
     const wanUp = !!l4 && (!wan?.link || wan.link.up);
     $("wanstate").replaceChildren(el("i", { className: `dot ${wanUp ? "up" : "down"}` }), `WAN ${wanUp ? l4.addr : "down"}`);
-    $("t-wan").replaceChildren(el("span", { className: wanUp ? "up" : "down", textContent: wanUp ? "online" : "offline" }));
-    $("t-wan2").textContent = l4 ? `${l4.addr}${l4.gateway ? " via " + l4.gateway : ""}${p3 ? " · PPPoE" : ""}` : p3 ? "PPPoE: " + p3.state : "no lease";
+    $("t-wan").replaceChildren(el("span", { className: wanUp ? "up" : "down", textContent: wanUp ? "Online" : "Offline" }));
+    const v4 = l4 ? `${l4.addr.replace(/\/32$/, "")}${p3 ? " · PPPoE" : ""}` : p3 ? "PPPoE: " + p3.state : "no lease";
+    const w6 = st.wan_ipv6, a6 = w6?.prefix ?? w6?.addr;
+    const v6 = !w6 ? "" : a6 ?? (w6.state ? `IPv6: ${w6.state}` : "");
+    const line = (t4, title) => el("span", { className: "line", title }, t4.split(":").flatMap((x4, i4) => i4 ? [":", el("wbr"), x4] : [x4]));
+    $("t-wan2").replaceChildren(
+      line(v4, l4 ? `${l4.addr}${l4.gateway ? " via " + l4.gateway : ""}${p3 ? " · PPPoE" : ""}` : v4),
+      ...v6 ? [line(v6, a6 ? `IPv6 ${a6}${w6.prefix && w6.addr ? " · WAN " + w6.addr : ""}` : v6)] : []
+    );
     const wr = wan && ifRates[wan.name];
     $("t-down").textContent = wr ? bits(wr.rx) : "–";
     $("t-upl").textContent = wr ? bits(wr.tx) : "–";

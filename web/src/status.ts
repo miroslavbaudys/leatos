@@ -58,8 +58,17 @@ function show(j: Status) {
   $("wanstate").replaceChildren(el("i", { className: `dot ${wanUp ? "up" : "down"}` }), `WAN ${wanUp ? l.addr : "down"}`);
 
   // Overview tiles
-  $("t-wan").replaceChildren(el("span", { className: wanUp ? "up" : "down", textContent: wanUp ? "online" : "offline" }));
-  $("t-wan2").textContent = l ? `${l.addr}${l.gateway ? " via " + l.gateway : ""}${p ? " · PPPoE" : ""}` : (p ? "PPPoE: " + p.state : "no lease");
+  $("t-wan").replaceChildren(el("span", { className: wanUp ? "up" : "down", textContent: wanUp ? "Online" : "Offline" }));
+  // One short line each: the IPv4 address (no /32, the gateway on hover and on the WAN page) and
+  // IPv6: the prefix from the ISP, else the WAN's own address, else how far it got (none while off).
+  const v4 = l ? `${l.addr.replace(/\/32$/, "")}${p ? " · PPPoE" : ""}` : (p ? "PPPoE: " + p.state : "no lease");
+  const w6 = st.wan_ipv6, a6 = w6?.prefix ?? w6?.addr;
+  const v6 = !w6 ? "" : a6 ?? (w6.state ? `IPv6: ${w6.state}` : "");
+  // A line too long for the tile wraps: an address only after a colon, never inside a group.
+  const line = (t: string, title: string) =>
+    el("span", { className: "line", title }, t.split(":").flatMap((x, i) => i ? [":", el("wbr"), x] : [x]));
+  $("t-wan2").replaceChildren(line(v4, l ? `${l.addr}${l.gateway ? " via " + l.gateway : ""}${p ? " · PPPoE" : ""}` : v4),
+    ...(v6 ? [line(v6, a6 ? `IPv6 ${a6}${w6.prefix && w6.addr ? " · WAN " + w6.addr : ""}` : v6)] : []));
   const wr = wan && ifRates[wan.name];
   $("t-down").textContent = wr ? bits(wr.rx) : "–";
   $("t-upl").textContent = wr ? bits(wr.tx) : "–";
