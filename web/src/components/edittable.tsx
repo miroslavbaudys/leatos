@@ -127,5 +127,70 @@ export function Move({ d }: { d: -1 | 1 }) {
   const { list, row } = useRow();
   return <button type="button" class="plain" title={d < 0 ? "Move up" : "Move down"} onClick={() => list.move(row.id, d)}>{d < 0 ? "↑" : "↓"}</button>;
 }
+// A choice of a few values as buttons (accept / reject / drop).
+export function Seg({ k, opts }: { k: string; opts: string[] }) {
+  const { list, row, path } = useRow();
+  return <span class="seg" role="group" data-x data-path={`${path}.${k}`}>
+    {opts.map((o) => <button type="button" aria-pressed={row.f[k] === o} onClick={() => { list.update(row.id, k, o); edited(); }}>{o}</button>)}
+  </span>;
+}
+
+// ---- Rows that open: each entry a summary row (plain text, a switch, the arrows); a click
+// opens its form in a row right under it. The fields stay in the list's rows, so a closed
+// form loses nothing. Dots: unsaved changes (amber), a setting the router refused (red).
+export const openRows = signal<Set<number>>(new Set());
+export const changedPaths = signal<string[]>([]);
+export const issuePaths = signal<string[]>([]);
+const under = (paths: string[], p: string) => paths.some((x) => x === p || x.startsWith(p + ".") || x.startsWith(p + "["));
+export const setOpen = (id: number, on: boolean) => {
+  const s = new Set(openRows.value);
+  if (on) s.add(id); else s.delete(id);
+  openRows.value = s;
+};
+// The rows of `list` whose path has a refused setting open (the router's messages).
+export function openWith<T>(list: List<T>, path: (r: Row<T>) => string, paths: string[]) {
+  const bad = list.rows.value.filter((r) => under(paths, path(r)));
+  if (bad.length) { openRows.value = new Set([...openRows.value, ...bad.map((r) => r.id)]); list.draw(); }
+}
+export function OpenTable<T>({ list, head, path, summary, form }: {
+  list: List<T>; head: string[]; path: (r: Row<T>) => string;
+  summary: (r: Row<T>) => ComponentChildren; form: (r: Row<T>) => ComponentChildren;
+}) {
+  const open = openRows.value;
+  return <>
+    <tr>{head.map((h) => <th>{h}</th>)}<th></th></tr>
+    {list.rows.value.map((r) => {
+      const p = path(r), on = open.has(r.id);
+      const bad = under(issuePaths.value, p), pend = !r.orig || under(changedPaths.value, p);
+      // A click on the row opens or closes it; not one on its switch or arrows.
+      const click = (e: MouseEvent) => {
+        for (let el = e.target as HTMLElement | null; el && el !== e.currentTarget; el = el.parentElement)
+          if (["INPUT", "BUTTON", "SELECT", "A", "LABEL"].includes(el.tagName)) return;
+        setOpen(r.id, !on); list.draw();
+      };
+      return <RowCtx.Provider key={r.id} value={{ list, row: r, path: p }}>
+        <tr class={"orow" + (on ? " open" : "") + (r.f.enabled === false ? " off" : "")} onClick={click} data-id={r.id}>
+          {summary(r)}
+          <td class="mkc">{bad ? <i class="mk bad" title="The router refused a setting here" aria-label="has an error"></i>
+            : pend ? <i class="mk" title="Unsaved changes" aria-label="unsaved changes"></i> : null}</td>
+        </tr>
+        {on ? <tr class="oedit"><td colSpan={head.length + 1}>
+          {form(r)}
+        </td></tr> : null}
+      </RowCtx.Provider>;
+    })}
+  </>;
+}
+// A switch for an on / off field in a summary row.
+export const Switch = ({ k, title }: { k: string; title?: string }) => <label class="check sw" title={title}><Check k={k} /></label>;
+// The form's foot: Remove (with `then`) and Close.
+export function FormFoot({ what, then, children }: { what: string; then?: () => void; children?: ComponentChildren }) {
+  const { list, row } = useRow();
+  return <div class="row ofoot">{children}<span class="grow"></span>
+    <button type="button" class="plain dangertext" onClick={() => { setOpen(row.id, false); list.remove(row.id); then?.(); }}>Remove {what}</button>
+    <button type="button" class="plain" onClick={() => { setOpen(row.id, false); list.draw(); }}>Close</button>
+  </div>;
+}
+
 // The words of a comma-separated field.
 export const words = (s: string) => String(s ?? "").split(",").map((x) => x.trim()).filter((x) => x);

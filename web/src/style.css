@@ -221,6 +221,34 @@
   .changed { border-color:var(--warn); }
   .netstatics input { width:100%; min-width:0; }
   .netstatics td { border:none; padding:2px 6px 2px 0; }
+  /* A card's title with its Add button on the right. */
+  .cardhead { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:8px; }
+  .cardhead h3 { margin:0 0 2px; } .cardhead .hint { margin:0; }
+  .cardhead > button { flex:none; }
+  /* Rows that open (components/edittable OpenTable): a summary row, its form right under it. */
+  table:has(> tr.orow), table:has(> tbody > tr.orow) { border-collapse:separate; border-spacing:0; }
+  tr.orow td, tr.oedit td { border:none; vertical-align:middle; padding:10px 12px 10px 0; }
+  tr.orow td:first-child { padding-left:12px; border-radius:8px 0 0 8px; } tr.orow td:last-child { border-radius:0 8px 8px 0; }
+  tr.orow { cursor:pointer; }
+  tr.orow:hover td { background:var(--raised); }
+  tr.orow.open td { background:var(--accentbg); }
+  tr.orow.open td:first-child { box-shadow:inset 3px 0 0 var(--accent); border-radius:8px 0 0 0; } tr.orow.open td:last-child { border-radius:0 8px 0 0; }
+  tr.orow.off td:not(:first-child) { opacity:.55; }
+  tr.orow td.oname { font-weight:600; }
+  tr.orow td.nowrap, tr.orow .nowrap { white-space:nowrap; }
+  tr.orow td.mkc { width:20px; text-align:center; padding-right:12px; }
+  tr.orow label.check.sw { margin:0; }
+  tr.orow button.plain { min-height:0; padding:2px 7px; }
+  tr.oedit > td { background:var(--bg); padding:16px 16px 12px 19px; box-shadow:inset 3px 0 0 var(--accent); border-radius:0 0 8px 8px; }
+  tr.oedit + tr.orow td { border-top:6px solid transparent; background-clip:padding-box; }
+  tr.orow + tr.orow td { border-top:1px solid var(--line); }
+  tr.orow + tr.orow:hover td, tr.orow + tr.orow.open td { border-top-color:transparent; }
+  .match { display:flex; flex-wrap:wrap; gap:2px 10px; color:var(--muted); }
+  .match b { color:var(--fg); font-weight:500; }
+  .act { display:inline-block; padding:1px 10px; border-radius:999px; font-size:12px; font-weight:600; }
+  .act.accept { background:var(--okbg); color:var(--ok); } .act.reject { background:var(--badbg); color:var(--bad); } .act.drop { background:var(--raised); color:var(--muted); }
+  .ofoot { align-items:center; gap:10px; margin-top:8px; } .ofoot .grow { flex:1; }
+  .ofoot .olabel { color:var(--muted); font-size:12px; font-weight:500; }
   /* Networks: summary rows pick the network the editor below shows. */
   .page[data-page=networks] { position:relative; }
   #addnet { position:absolute; top:0; right:0; }

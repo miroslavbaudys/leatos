@@ -121,6 +121,11 @@ picked opens its editor below the list (General, Addresses, DHCP server, Reserva
 network's editor is drawn, the others hidden, so the change marks and the router's messages
 find their fields, and a refused setting shows its network. `#/lan` leads to Networks; the
 local domain (`dns.domain`) is on the DNS page.
+Firewall rules, port forwards and redirects: rows that open (`OpenTable` in
+`components/edittable.tsx`). Each entry is a summary row (switch, name, a rule's match as a short
+sentence leaving out "any", the action as a pill, hits, the arrows); a click opens its form in a
+row right under it (Remove, Close). The fields stay in the list's rows, so a closed form loses
+nothing; dots mark unsaved changes and refused settings, and a refused entry opens by itself.
 Drop-downs: every single-choice `<select>` opens our own list (`components/selectmenu.ts`,
 the MultiSelect panel's look: check mark on the current choice, arrow keys, type-ahead, Escape)
 instead of the system's menu; the `<select>` keeps the value and gets `input` and `change`, so

@@ -1,6 +1,6 @@
 // Firewall page: zones, rules, port forwards, redirects (Preact lists), the zone matrix.
-import { Check, Choice, EditTable, List, Move, Picks, Remove, Text, island } from "../components/edittable";
-import type { Form } from "../components/edittable";
+import { Check, Choice, EditTable, FormFoot, List, Move, OpenTable, Picks, Remove, Seg, Switch, Text, island, openWith, setOpen } from "../components/edittable";
+import type { Form, Row } from "../components/edittable";
 import { cfgOrig, updatePending } from "../config";
 import { $, n } from "../lib/util";
 import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy } from "./mdns";
@@ -68,35 +68,56 @@ const rules = new List<Rule>(
     for (const k of ["src", "dst", "dst_iid", "dst_port"]) opt(o, k, f[k]);
     return o;
   });
+// A rule's match as a short sentence: what is not "any".
+function Matches({ f }: { f: Form }) {
+  const t = (k: string) => String(f[k] ?? "").trim();
+  const parts = [f.proto !== "any" ? <b>{f.proto}</b> : null,
+    t("src") ? <span>from <b class="mono">{t("src")}</b></span> : null,
+    t("dst") ? <span>to <b class="mono">{t("dst")}</b></span> : null,
+    t("dst_iid") ? <span>host <b class="mono">{t("dst_iid")}</b></span> : null,
+    t("dst_port") ? <span>port <b>{t("dst_port")}</b></span> : null].filter((x) => x);
+  return <span class="match">{parts.length ? parts : <span>everything</span>}</span>;
+}
+const rulePath = (r: Row<Rule>) => `firewall.rule.${r.f.name.trim()}`;
 rules.draw = island(() => $("rules"), () => {
   const zs = ["wan", ...zoneNames()];
-  return <EditTable list={rules} head={["On", "Name", "From", "To", "Protocol", "Source", "Destination", "IPv6 host ID", "Port", "Action", "Hits", ""]}
-    path={(r) => `firewall.rule.${r.f.name.trim()}`}>
-    {(r) => <>
-      <td><Check k="enabled" /></td>
-      <td><Text k="name" placeholder="allow-printer" size={10} /></td>
-      <td><Choice k="from" opts={["any", ...zs]} /></td>
-      <td><Choice k="to" opts={["any", "router", ...zs]} /></td>
-      <td><Choice k="proto" opts={PROTOS} /></td>
-      <td><Text k="src" placeholder="any" size={11} /></td>
-      <td><Text k="dst" placeholder="any" size={11} /></td>
-      <td><Text k="dst_iid" placeholder="any" size={10} title="IPv6 only: the destination's interface identifier (low 64 bits, e.g. ::5054:ff:fe00:10), under any prefix: a pinhole that survives renumbering" /></td>
-      <td><Text k="dst_port" placeholder="any" size={6} /></td>
-      <td><Choice k="action" opts={["accept", "drop", "reject"]} /></td>
+  return <OpenTable list={rules} head={["On", "Rule", "From → To", "Matches", "Action", "Hits", ""]} path={rulePath}
+    summary={(r) => <>
+      <td><Switch k="enabled" title="Rule on" /></td>
+      <td class="oname">{r.f.name.trim() || <i class="muted">new rule</i>}</td>
+      <td class="nowrap">{r.f.from} <span class="muted">→</span> {r.f.to}</td>
+      <td><Matches f={r.f} /></td>
+      <td><span class={"act " + r.f.action}>{r.f.action}</span></td>
       <td class="num">{hits(status.value?.rules, r.f.name)}</td>
-      <td><Move d={-1} /><Move d={1} /><Remove text="✕" title="Remove" /></td>
+      <td class="nowrap"><Move d={-1} /><Move d={1} /></td>
     </>}
-  </EditTable>;
+    form={() => <>
+      <div class="form">
+        <label>Name<Text k="name" placeholder="allow-printer" spellcheck={false} /></label>
+        <label>From<Choice k="from" opts={["any", ...zs]} /></label>
+        <label>To<Choice k="to" opts={["any", "router", ...zs]} /></label>
+        <label>Protocol<Choice k="proto" opts={PROTOS} /></label>
+        <label>Source address<Text k="src" placeholder="any" spellcheck={false} /></label>
+        <label>Destination address<Text k="dst" placeholder="any" spellcheck={false} /></label>
+        <label title="IPv6 only: the destination's interface identifier (low 64 bits, e.g. ::5054:ff:fe00:10), under any prefix: a pinhole that survives renumbering">IPv6 host ID<Text k="dst_iid" placeholder="any" spellcheck={false} /></label>
+        <label>Port<Text k="dst_port" placeholder="any" /></label>
+      </div>
+      <FormFoot what="rule"><span class="olabel">Action</span><Seg k="action" opts={["accept", "reject", "drop"]} /></FormFoot>
+    </>} />;
 });
 export function renderRules(list: Rule[]) { rules.set(list); }
 export function readRules(): Rule[] {
   return rules.loaded ? rules.values() : cfgOrig?.firewall?.rule ?? [];
 }
-// The last row's field `k`, focused (a row just added).
-const focusLast = (table: string, k: string) => [...$(table).rows].at(-1).querySelector(`[data-key="${k}"]`).focus();
+// A row just added: its form open, field `k` focused.
+function openLast<T>(list: List<T>, table: string, k: string) {
+  setOpen(list.rows.value.at(-1).id, true);
+  list.draw();
+  ($(table).querySelector(`tr.oedit:last-child [data-key="${k}"]`) as HTMLInputElement)?.focus();
+}
 $("addrule").onclick = () => {
   rules.add({ name: "", from: zoneNames().includes("guest") ? "guest" : "lan", to: "router", proto: "tcp", dst_port: "80", action: "accept" });
-  focusLast("rules", "name");
+  openLast(rules, "rules", "name");
   updatePending();
 };
 
@@ -113,28 +134,35 @@ const fwds = new List<Forward>(
     opt(o, "src", f.src);
     return o;
   });
+const fwdPath = (r: Row<Forward>) => `firewall.forward.${r.f.name.trim()}`;
 fwds.draw = island(() => $("fwds"), () =>
-  <EditTable list={fwds} head={["On", "Name", "Protocol", "WAN port", "To", "Only from", "Hairpin", "Connections", ""]}
-    path={(r) => `firewall.forward.${r.f.name.trim()}`}>
-    {(r) => <>
-      <td><Check k="enabled" /></td>
-      <td><Text k="name" placeholder="nas-https" size={12} /></td>
-      <td><Choice k="proto" opts={["tcp", "udp", "tcp+udp"]} /></td>
-      <td><Text k="wan_port" placeholder="8443 or 8000-8010" size={12} /></td>
-      <td><Text k="to" placeholder="192.168.1.10:443" size={18} /></td>
-      <td><Text k="src" placeholder="anyone" size={14} /></td>
-      <td><Check k="hairpin" /></td>
+  <OpenTable list={fwds} head={["On", "Port forward", "WAN port", "To", "Only from", "Connections"]} path={fwdPath}
+    summary={(r) => <>
+      <td><Switch k="enabled" title="Port forward on" /></td>
+      <td class="oname">{r.f.name.trim() || <i class="muted">new port forward</i>}</td>
+      <td class="nowrap">{r.f.proto} <b>{r.f.wan_port.trim() || "–"}</b></td>
+      <td class="mono">{r.f.to.trim() || "–"}</td>
+      <td class="muted">{r.f.src.trim() || "anyone"}</td>
       <td class="num">{hits(status.value?.forwards, r.f.name)}</td>
-      <td><Remove /></td>
     </>}
-  </EditTable>);
+    form={() => <>
+      <div class="form">
+        <label>Name<Text k="name" placeholder="nas-https" spellcheck={false} /></label>
+        <label>Protocol<Choice k="proto" opts={["tcp", "udp", "tcp+udp"]} /></label>
+        <label>WAN port<Text k="wan_port" placeholder="8443 or 8000-8010" /></label>
+        <label>To (address:port)<Text k="to" placeholder="192.168.1.10:443" spellcheck={false} /></label>
+        <label>Only from<Text k="src" placeholder="anyone" spellcheck={false} /></label>
+        <label class="check" title="Devices inside reach it at the WAN address too">Hairpin<Check k="hairpin" /></label>
+      </div>
+      <FormFoot what="port forward" />
+    </>} />);
 export function renderFwds(list: Forward[]) { fwds.set(list); }
 export function readFwds(): Forward[] {
   return fwds.loaded ? fwds.values() : cfgOrig?.firewall?.forward ?? [];
 }
 $("addfwd").onclick = () => {
   fwds.add({ name: "", wan_port: "", to: "" });
-  focusLast("fwds", "name");
+  openLast(fwds, "fwds", "name");
   updatePending();
 };
 
@@ -150,21 +178,28 @@ const redirs = new List<Redirect>(
     o.to = f.to.trim();
     return o;
   });
+const redirPath = (r: Row<Redirect>) => `firewall.redirect.${r.f.name.trim()}`;
 redirs.draw = island(() => $("redirs"), () =>
-  <EditTable list={redirs} head={["On", "Name", "From zone", "Protocol", "Port", "To", "Connections", ""]}
-    path={(r) => `firewall.redirect.${r.f.name.trim()}`}>
-    {(r) => <>
-      <td><Check k="enabled" /></td>
-      <td><Text k="name" placeholder="ntp" size={12} /></td>
-      <td><Choice k="from" opts={["any", ...zoneNames()]} /></td>
-      <td><Choice k="proto" opts={["udp", "tcp", "tcp+udp"]} /></td>
-      <td><Text k="dst_port" placeholder="123" size={9} /></td>
-      {/* "To": suggests router (the router's NTP server), else an address. */}
-      <td><Text k="to" placeholder="router or 192.168.1.200" size={18} list="redirto" /></td>
+  <OpenTable list={redirs} head={["On", "Redirect", "From zone", "Port", "To", "Connections"]} path={redirPath}
+    summary={(r) => <>
+      <td><Switch k="enabled" title="Redirect on" /></td>
+      <td class="oname">{r.f.name.trim() || <i class="muted">new redirect</i>}</td>
+      <td>{r.f.from}</td>
+      <td class="nowrap">{r.f.proto} <b>{r.f.dst_port.trim() || "–"}</b></td>
+      <td class="mono">{r.f.to.trim() || "–"}</td>
       <td class="num">{hits(status.value?.redirects, r.f.name)}</td>
-      <td><Remove /></td>
     </>}
-  </EditTable>);
+    form={() => <>
+      <div class="form">
+        <label>Name<Text k="name" placeholder="ntp" spellcheck={false} /></label>
+        <label>From zone<Choice k="from" opts={["any", ...zoneNames()]} /></label>
+        <label>Protocol<Choice k="proto" opts={["udp", "tcp", "tcp+udp"]} /></label>
+        <label>Port<Text k="dst_port" placeholder="123" /></label>
+        {/* "To": suggests router (the router's NTP server), else an address. */}
+        <label>To<Text k="to" placeholder="router or 192.168.1.200" list="redirto" spellcheck={false} /></label>
+      </div>
+      <FormFoot what="redirect" />
+    </>} />);
 export function renderRedirs(list: Redirect[]) { redirs.set(list); }
 export function readRedirs(): Redirect[] {
   return redirs.loaded ? redirs.values() : cfgOrig?.firewall?.redirect ?? [];
@@ -172,9 +207,14 @@ export function readRedirs(): Redirect[] {
 $("addredir").onclick = () => {
   const first = !readRedirs().length;
   redirs.add({ name: first ? "ntp" : "", from: "any", dst_port: "123", to: first ? "router" : "" });
-  focusLast("redirs", "to");
+  openLast(redirs, "redirs", "to");
   updatePending();
 };
+
+// The router refused a setting: its rule, forward or redirect opens.
+export function openFirewallIssues(paths: string[]) {
+  openWith(rules, rulePath, paths); openWith(fwds, fwdPath, paths); openWith(redirs, redirPath, paths);
+}
 
 // Zone matrix of the working copy: who may open connections to whom.
 function Matrix({ c }: { c: Config }) {

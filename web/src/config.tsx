@@ -4,12 +4,12 @@ import type { Status } from "./types/status";
 import type { Config } from "./types/config";
 import { api, authAvailable, ensureLogin, lock, poll, setToken } from "./api";
 import { ask } from "./components/dialogs";
-import { setEdited } from "./components/edittable";
+import { changedPaths, issuePaths, setEdited } from "./components/edittable";
 import { render } from "preact";
 import { $ } from "./lib/util";
 import { pageOf } from "./nav";
 import { readBlock, readHosts, readUpstreams, renderBlock, renderHostWarn, renderHosts, renderUpstreams } from "./pages/dns";
-import { readFwds, readRedirs, readRules, readZones, renderFwds, renderMatrix, renderRedirs, renderRules, renderZones } from "./pages/firewall";
+import { openFirewallIssues, readFwds, readRedirs, readRules, readZones, renderFwds, renderMatrix, renderRedirs, renderRules, renderZones } from "./pages/firewall";
 import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy, renderMdnsProxyWarn, renderMdnsWarn } from "./pages/mdns";
 import { readNets, refreshPortMenus, renderNets, setNetIssues, setNetPending } from "./pages/networks";
 import { readRoutes, renderRoutes } from "./pages/routes";
@@ -181,6 +181,7 @@ export function updatePending() {
     e.classList.toggle("changed", [...paths].some((x) => x === p || x.startsWith(p + ".") || x.startsWith(p + "[")));
   }
   setNetPending([...paths].filter((p) => p.startsWith("network")));
+  if ([...paths].join() !== changedPaths.value.join()) changedPaths.value = [...paths];
   const pages = new Set(ch.map((c) => pageOf(c.path)));
   for (const a of document.querySelectorAll<HTMLAnchorElement>("nav a")) {
     const pg = a.getAttribute("href").replace(/^#\/?/, "");
@@ -205,6 +206,8 @@ function markIssues(issues) {
   }
   // A problem in a network: its row is marked, and its editor shown.
   setNetIssues(issues.map((x) => x.path));
+  issuePaths.value = issues.map((x) => x.path);
+  openFirewallIssues(issuePaths.value);
 }
 export async function loadConfig() {
   try {

@@ -228,6 +228,34 @@
   .changed { border-color:var(--warn); }
   .netstatics input { width:100%; min-width:0; }
   .netstatics td { border:none; padding:2px 6px 2px 0; }
+  /* A card's title with its Add button on the right. */
+  .cardhead { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:8px; }
+  .cardhead h3 { margin:0 0 2px; } .cardhead .hint { margin:0; }
+  .cardhead > button { flex:none; }
+  /* Rows that open (components/edittable OpenTable): a summary row, its form right under it. */
+  table:has(> tr.orow), table:has(> tbody > tr.orow) { border-collapse:separate; border-spacing:0; }
+  tr.orow td, tr.oedit td { border:none; vertical-align:middle; padding:10px 12px 10px 0; }
+  tr.orow td:first-child { padding-left:12px; border-radius:8px 0 0 8px; } tr.orow td:last-child { border-radius:0 8px 8px 0; }
+  tr.orow { cursor:pointer; }
+  tr.orow:hover td { background:var(--raised); }
+  tr.orow.open td { background:var(--accentbg); }
+  tr.orow.open td:first-child { box-shadow:inset 3px 0 0 var(--accent); border-radius:8px 0 0 0; } tr.orow.open td:last-child { border-radius:0 8px 0 0; }
+  tr.orow.off td:not(:first-child) { opacity:.55; }
+  tr.orow td.oname { font-weight:600; }
+  tr.orow td.nowrap, tr.orow .nowrap { white-space:nowrap; }
+  tr.orow td.mkc { width:20px; text-align:center; padding-right:12px; }
+  tr.orow label.check.sw { margin:0; }
+  tr.orow button.plain { min-height:0; padding:2px 7px; }
+  tr.oedit > td { background:var(--bg); padding:16px 16px 12px 19px; box-shadow:inset 3px 0 0 var(--accent); border-radius:0 0 8px 8px; }
+  tr.oedit + tr.orow td { border-top:6px solid transparent; background-clip:padding-box; }
+  tr.orow + tr.orow td { border-top:1px solid var(--line); }
+  tr.orow + tr.orow:hover td, tr.orow + tr.orow.open td { border-top-color:transparent; }
+  .match { display:flex; flex-wrap:wrap; gap:2px 10px; color:var(--muted); }
+  .match b { color:var(--fg); font-weight:500; }
+  .act { display:inline-block; padding:1px 10px; border-radius:999px; font-size:12px; font-weight:600; }
+  .act.accept { background:var(--okbg); color:var(--ok); } .act.reject { background:var(--badbg); color:var(--bad); } .act.drop { background:var(--raised); color:var(--muted); }
+  .ofoot { align-items:center; gap:10px; margin-top:8px; } .ofoot .grow { flex:1; }
+  .ofoot .olabel { color:var(--muted); font-size:12px; font-weight:500; }
   /* Networks: summary rows pick the network the editor below shows. */
   .page[data-page=networks] { position:relative; }
   #addnet { position:absolute; top:0; right:0; }
@@ -589,23 +617,20 @@
         <span class="hint">Built in: <b>wan</b>, and <b>lan</b> (everything to the router, forwards to the WAN) until you define a zone named lan.</span></div>
       <p class="hint">"To the router: drop" refuses everything from that zone except the services ticked (DHCP is needed for clients to get an address). Changes apply to new connections at once.</p>
     </form>
-    <form class="card cfg" autocomplete="off" id="rulesform"><h3>Rules</h3>
+    <form class="card cfg" autocomplete="off" id="rulesform">
+      <div class="cardhead"><div><h3>Rules</h3><p class="hint">Checked from the top for each new connection (and for traffic to the router); the first match decides, otherwise the zones do. Applied at once, to new connections.</p></div><button type="button" id="addrule">+ Add rule</button></div>
       <div class="tw"><table id="rules"></table></div>
-      <div class="row"><button type="button" id="addrule" class="plain">Add rule</button>
-        <span class="hint">Checked from the top for each new connection (and for traffic to the router); the first match decides, otherwise the zones do. Applied at once, to new connections.</span></div>
       <p class="hint">"To" <b>router</b> means traffic for the router itself (its web interface, DNS, …); <b>any</b> matches forwarded traffic and the router. Replies to the router's own requests (DHCP, DNS upstream, time) always pass. <b>drop</b> is silent; <b>reject</b> answers (TCP reset, else ICMP port unreachable), so clients fail at once. A changed rule also ends tracked connections it now refuses. Rules to the router boot as a trial.</p>
     </form>
-    <form class="card cfg" autocomplete="off" id="fwdsform"><h3>Port forwards</h3>
+    <form class="card cfg" autocomplete="off" id="fwdsform">
+      <div class="cardhead"><div><h3>Port forwards</h3><p class="hint">New connections to the router's WAN address on these ports go to a device inside; no extra rule needed. Applied at once.</p></div><button type="button" id="addfwd">+ Add port forward</button></div>
       <div class="tw"><table id="fwds"></table></div>
-      <div class="row"><button type="button" id="addfwd" class="plain">Add port forward</button>
-        <span class="hint">New connections to the router's WAN address on these ports go to a device inside; no extra rule needed. Applied at once.</span></div>
       <p class="hint">Target: <code>address</code> (same ports) or <code>address:port</code> (a range maps onto port, port+1, …). <b>Hairpin</b>: devices inside reach it through the WAN address too. Ports 60000–65535 are the router's own.</p>
     </form>
-    <form class="card cfg" autocomplete="off" id="redirsform"><h3>Redirects</h3>
+    <form class="card cfg" autocomplete="off" id="redirsform">
+      <div class="cardhead"><div><h3>Redirects</h3><p class="hint">New connections from the networks of a zone to these ports of an outside server (or of the router, for ports it does not serve) go to a device inside instead, for devices with hard-coded servers (NTP, DNS). They still think they talk to the server they chose. No extra rule needed. Applied at once.</p></div><button type="button" id="addredir">+ Add redirect</button></div>
       <div class="tw"><table id="redirs"></table></div>
       <datalist id="redirto"><option value="router">the router's own time server (NTP, UDP 123)</option></datalist>
-      <div class="row"><button type="button" id="addredir" class="plain">Add redirect</button>
-        <span class="hint">New connections from the networks of a zone to these ports of an outside server (or of the router, for ports it does not serve) go to a device inside instead, for devices with hard-coded servers (NTP, DNS). They still think they talk to the server they chose. No extra rule needed. Applied at once.</span></div>
       <p class="hint">The target's own connections, and connections addressed to it or to other devices inside, are left alone. Clients on the target's network reach it through the router's address there. To: <code>router</code> for NTP (UDP 123) or DNS (port 53, UDP and TCP: <code>tcp+udp</code>): the router's own time or DNS server answers, as the server asked (NTP needs "Serve NTP" under System; DNS-over-TLS on port 853 and DNS over HTTPS cannot be redirected); or a device, <code>address</code> (same ports) or <code>address:port</code>. <code>router</code> covers IPv4 and IPv6; a device target is IPv4 only: a dual-stack device can reach the server over IPv6 instead (a reject rule for that port with destination <code>::/0</code>, IPv6 only, closes that path).</p>
     </form>
     <form class="card cfg" autocomplete="off" id="mdnsform"><h3>mDNS across networks</h3>
@@ -3148,6 +3173,76 @@
     const { list, row } = useRow();
     return /* @__PURE__ */ a2("button", { type: "button", class: "plain", title: d4 < 0 ? "Move up" : "Move down", onClick: () => list.move(row.id, d4), children: d4 < 0 ? "↑" : "↓" });
   }
+  function Seg({ k: k4, opts: opts2 }) {
+    const { list, row, path } = useRow();
+    return /* @__PURE__ */ a2("span", { class: "seg", role: "group", "data-x": true, "data-path": `${path}.${k4}`, children: opts2.map((o5) => /* @__PURE__ */ a2("button", { type: "button", "aria-pressed": row.f[k4] === o5, onClick: () => {
+      list.update(row.id, k4, o5);
+      edited();
+    }, children: o5 })) });
+  }
+  var openRows = y2(/* @__PURE__ */ new Set());
+  var changedPaths = y2([]);
+  var issuePaths = y2([]);
+  var under = (paths, p3) => paths.some((x4) => x4 === p3 || x4.startsWith(p3 + ".") || x4.startsWith(p3 + "["));
+  var setOpen = (id, on) => {
+    const s3 = new Set(openRows.value);
+    if (on) s3.add(id);
+    else s3.delete(id);
+    openRows.value = s3;
+  };
+  function openWith(list, path, paths) {
+    const bad = list.rows.value.filter((r4) => under(paths, path(r4)));
+    if (bad.length) {
+      openRows.value = /* @__PURE__ */ new Set([...openRows.value, ...bad.map((r4) => r4.id)]);
+      list.draw();
+    }
+  }
+  function OpenTable({ list, head, path, summary, form }) {
+    const open = openRows.value;
+    return /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("tr", { children: [
+        head.map((h4) => /* @__PURE__ */ a2("th", { children: h4 })),
+        /* @__PURE__ */ a2("th", {})
+      ] }),
+      list.rows.value.map((r4) => {
+        const p3 = path(r4), on = open.has(r4.id);
+        const bad = under(issuePaths.value, p3), pend = !r4.orig || under(changedPaths.value, p3);
+        const click = (e4) => {
+          for (let el2 = e4.target; el2 && el2 !== e4.currentTarget; el2 = el2.parentElement)
+            if (["INPUT", "BUTTON", "SELECT", "A", "LABEL"].includes(el2.tagName)) return;
+          setOpen(r4.id, !on);
+          list.draw();
+        };
+        return /* @__PURE__ */ a2(RowCtx.Provider, { value: { list, row: r4, path: p3 }, children: [
+          /* @__PURE__ */ a2("tr", { class: "orow" + (on ? " open" : "") + (r4.f.enabled === false ? " off" : ""), onClick: click, "data-id": r4.id, children: [
+            summary(r4),
+            /* @__PURE__ */ a2("td", { class: "mkc", children: bad ? /* @__PURE__ */ a2("i", { class: "mk bad", title: "The router refused a setting here", "aria-label": "has an error" }) : pend ? /* @__PURE__ */ a2("i", { class: "mk", title: "Unsaved changes", "aria-label": "unsaved changes" }) : null })
+          ] }),
+          on ? /* @__PURE__ */ a2("tr", { class: "oedit", children: /* @__PURE__ */ a2("td", { colSpan: head.length + 1, children: form(r4) }) }) : null
+        ] }, r4.id);
+      })
+    ] });
+  }
+  var Switch = ({ k: k4, title }) => /* @__PURE__ */ a2("label", { class: "check sw", title, children: /* @__PURE__ */ a2(Check, { k: k4 }) });
+  function FormFoot({ what, then, children }) {
+    const { list, row } = useRow();
+    return /* @__PURE__ */ a2("div", { class: "row ofoot", children: [
+      children,
+      /* @__PURE__ */ a2("span", { class: "grow" }),
+      /* @__PURE__ */ a2("button", { type: "button", class: "plain dangertext", onClick: () => {
+        setOpen(row.id, false);
+        list.remove(row.id);
+        then?.();
+      }, children: [
+        "Remove ",
+        what
+      ] }),
+      /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => {
+        setOpen(row.id, false);
+        list.draw();
+      }, children: "Close" })
+    ] });
+  }
   var words = (s3) => String(s3 ?? "").split(",").map((x4) => x4.trim()).filter((x4) => x4);
 
   // src/pages/routes.tsx
@@ -4467,12 +4562,12 @@ AllowedIPs = ${allowed}
     return rs.some((r4) => r4.id === selected.value) ? selected.value : rs[0]?.id ?? null;
   };
   var pendingPaths = y2([]);
-  var issuePaths = y2([]);
+  var issuePaths2 = y2([]);
   function setNetPending(paths) {
     if (paths.join() !== pendingPaths.value.join()) pendingPaths.value = paths;
   }
   function setNetIssues(paths) {
-    issuePaths.value = paths;
+    issuePaths2.value = paths;
     const bad = nets.rows.value.filter((r4, i4) => hasPath(paths, r4.f.name.trim(), i4));
     if (bad.length && !bad.some((r4) => r4.id === shownId())) pick(bad[0].id);
   }
@@ -4496,7 +4591,7 @@ AllowedIPs = ${allowed}
       ] }),
       rs.map((r4, i4) => {
         const f5 = r4.f, name = f5.name.trim(), ns = netStatus(name);
-        const pend = !r4.orig || hasPath(pendingPaths.value, name, i4), bad = hasPath(issuePaths.value, name, i4);
+        const pend = !r4.orig || hasPath(pendingPaths.value, name, i4), bad = hasPath(issuePaths2.value, name, i4);
         return /* @__PURE__ */ a2("tr", { class: r4.id === cur ? "sel" : void 0, onClick: () => pick(r4.id), children: [
           /* @__PURE__ */ a2("td", { children: [
             /* @__PURE__ */ a2("button", { type: "button", class: "netpick", "aria-pressed": r4.id === cur, children: name || /* @__PURE__ */ a2("i", { class: "muted", children: "new network" }) }),
@@ -4960,30 +5055,94 @@ AllowedIPs = ${allowed}
       return o5;
     }
   );
+  function Matches({ f: f5 }) {
+    const t4 = (k4) => String(f5[k4] ?? "").trim();
+    const parts = [
+      f5.proto !== "any" ? /* @__PURE__ */ a2("b", { children: f5.proto }) : null,
+      t4("src") ? /* @__PURE__ */ a2("span", { children: [
+        "from ",
+        /* @__PURE__ */ a2("b", { class: "mono", children: t4("src") })
+      ] }) : null,
+      t4("dst") ? /* @__PURE__ */ a2("span", { children: [
+        "to ",
+        /* @__PURE__ */ a2("b", { class: "mono", children: t4("dst") })
+      ] }) : null,
+      t4("dst_iid") ? /* @__PURE__ */ a2("span", { children: [
+        "host ",
+        /* @__PURE__ */ a2("b", { class: "mono", children: t4("dst_iid") })
+      ] }) : null,
+      t4("dst_port") ? /* @__PURE__ */ a2("span", { children: [
+        "port ",
+        /* @__PURE__ */ a2("b", { children: t4("dst_port") })
+      ] }) : null
+    ].filter((x4) => x4);
+    return /* @__PURE__ */ a2("span", { class: "match", children: parts.length ? parts : /* @__PURE__ */ a2("span", { children: "everything" }) });
+  }
+  var rulePath = (r4) => `firewall.rule.${r4.f.name.trim()}`;
   rules.draw = island(() => $("rules"), () => {
     const zs = ["wan", ...zoneNames()];
     return /* @__PURE__ */ a2(
-      EditTable,
+      OpenTable,
       {
         list: rules,
-        head: ["On", "Name", "From", "To", "Protocol", "Source", "Destination", "IPv6 host ID", "Port", "Action", "Hits", ""],
-        path: (r4) => `firewall.rule.${r4.f.name.trim()}`,
-        children: (r4) => /* @__PURE__ */ a2($2, { children: [
-          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Check, { k: "enabled" }) }),
-          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "name", placeholder: "allow-printer", size: 10 }) }),
-          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Choice, { k: "from", opts: ["any", ...zs] }) }),
-          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Choice, { k: "to", opts: ["any", "router", ...zs] }) }),
-          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Choice, { k: "proto", opts: PROTOS }) }),
-          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "src", placeholder: "any", size: 11 }) }),
-          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "dst", placeholder: "any", size: 11 }) }),
-          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "dst_iid", placeholder: "any", size: 10, title: "IPv6 only: the destination's interface identifier (low 64 bits, e.g. ::5054:ff:fe00:10), under any prefix: a pinhole that survives renumbering" }) }),
-          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "dst_port", placeholder: "any", size: 6 }) }),
-          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Choice, { k: "action", opts: ["accept", "drop", "reject"] }) }),
+        head: ["On", "Rule", "From → To", "Matches", "Action", "Hits", ""],
+        path: rulePath,
+        summary: (r4) => /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Switch, { k: "enabled", title: "Rule on" }) }),
+          /* @__PURE__ */ a2("td", { class: "oname", children: r4.f.name.trim() || /* @__PURE__ */ a2("i", { class: "muted", children: "new rule" }) }),
+          /* @__PURE__ */ a2("td", { class: "nowrap", children: [
+            r4.f.from,
+            " ",
+            /* @__PURE__ */ a2("span", { class: "muted", children: "→" }),
+            " ",
+            r4.f.to
+          ] }),
+          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Matches, { f: r4.f }) }),
+          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2("span", { class: "act " + r4.f.action, children: r4.f.action }) }),
           /* @__PURE__ */ a2("td", { class: "num", children: hits(status.value?.rules, r4.f.name) }),
-          /* @__PURE__ */ a2("td", { children: [
+          /* @__PURE__ */ a2("td", { class: "nowrap", children: [
             /* @__PURE__ */ a2(Move, { d: -1 }),
-            /* @__PURE__ */ a2(Move, { d: 1 }),
-            /* @__PURE__ */ a2(Remove, { text: "✕", title: "Remove" })
+            /* @__PURE__ */ a2(Move, { d: 1 })
+          ] })
+        ] }),
+        form: () => /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2("div", { class: "form", children: [
+            /* @__PURE__ */ a2("label", { children: [
+              "Name",
+              /* @__PURE__ */ a2(Text, { k: "name", placeholder: "allow-printer", spellcheck: false })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "From",
+              /* @__PURE__ */ a2(Choice, { k: "from", opts: ["any", ...zs] })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "To",
+              /* @__PURE__ */ a2(Choice, { k: "to", opts: ["any", "router", ...zs] })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "Protocol",
+              /* @__PURE__ */ a2(Choice, { k: "proto", opts: PROTOS })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "Source address",
+              /* @__PURE__ */ a2(Text, { k: "src", placeholder: "any", spellcheck: false })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "Destination address",
+              /* @__PURE__ */ a2(Text, { k: "dst", placeholder: "any", spellcheck: false })
+            ] }),
+            /* @__PURE__ */ a2("label", { title: "IPv6 only: the destination's interface identifier (low 64 bits, e.g. ::5054:ff:fe00:10), under any prefix: a pinhole that survives renumbering", children: [
+              "IPv6 host ID",
+              /* @__PURE__ */ a2(Text, { k: "dst_iid", placeholder: "any", spellcheck: false })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "Port",
+              /* @__PURE__ */ a2(Text, { k: "dst_port", placeholder: "any" })
+            ] })
+          ] }),
+          /* @__PURE__ */ a2(FormFoot, { what: "rule", children: [
+            /* @__PURE__ */ a2("span", { class: "olabel", children: "Action" }),
+            /* @__PURE__ */ a2(Seg, { k: "action", opts: ["accept", "reject", "drop"] })
           ] })
         ] })
       }
@@ -4995,10 +5154,14 @@ AllowedIPs = ${allowed}
   function readRules() {
     return rules.loaded ? rules.values() : cfgOrig?.firewall?.rule ?? [];
   }
-  var focusLast = (table, k4) => [...$(table).rows].at(-1).querySelector(`[data-key="${k4}"]`).focus();
+  function openLast(list, table, k4) {
+    setOpen(list.rows.value.at(-1).id, true);
+    list.draw();
+    $(table).querySelector(`tr.oedit:last-child [data-key="${k4}"]`)?.focus();
+  }
   $("addrule").onclick = () => {
     rules.add({ name: "", from: zoneNames().includes("guest") ? "guest" : "lan", to: "router", proto: "tcp", dst_port: "80", action: "accept" });
-    focusLast("rules", "name");
+    openLast(rules, "rules", "name");
     updatePending();
   };
   var fwds = new List(
@@ -5025,22 +5188,53 @@ AllowedIPs = ${allowed}
       return o5;
     }
   );
+  var fwdPath = (r4) => `firewall.forward.${r4.f.name.trim()}`;
   fwds.draw = island(() => $("fwds"), () => /* @__PURE__ */ a2(
-    EditTable,
+    OpenTable,
     {
       list: fwds,
-      head: ["On", "Name", "Protocol", "WAN port", "To", "Only from", "Hairpin", "Connections", ""],
-      path: (r4) => `firewall.forward.${r4.f.name.trim()}`,
-      children: (r4) => /* @__PURE__ */ a2($2, { children: [
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Check, { k: "enabled" }) }),
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "name", placeholder: "nas-https", size: 12 }) }),
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Choice, { k: "proto", opts: ["tcp", "udp", "tcp+udp"] }) }),
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "wan_port", placeholder: "8443 or 8000-8010", size: 12 }) }),
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "to", placeholder: "192.168.1.10:443", size: 18 }) }),
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "src", placeholder: "anyone", size: 14 }) }),
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Check, { k: "hairpin" }) }),
-        /* @__PURE__ */ a2("td", { class: "num", children: hits(status.value?.forwards, r4.f.name) }),
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Remove, {}) })
+      head: ["On", "Port forward", "WAN port", "To", "Only from", "Connections"],
+      path: fwdPath,
+      summary: (r4) => /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Switch, { k: "enabled", title: "Port forward on" }) }),
+        /* @__PURE__ */ a2("td", { class: "oname", children: r4.f.name.trim() || /* @__PURE__ */ a2("i", { class: "muted", children: "new port forward" }) }),
+        /* @__PURE__ */ a2("td", { class: "nowrap", children: [
+          r4.f.proto,
+          " ",
+          /* @__PURE__ */ a2("b", { children: r4.f.wan_port.trim() || "–" })
+        ] }),
+        /* @__PURE__ */ a2("td", { class: "mono", children: r4.f.to.trim() || "–" }),
+        /* @__PURE__ */ a2("td", { class: "muted", children: r4.f.src.trim() || "anyone" }),
+        /* @__PURE__ */ a2("td", { class: "num", children: hits(status.value?.forwards, r4.f.name) })
+      ] }),
+      form: () => /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2("div", { class: "form", children: [
+          /* @__PURE__ */ a2("label", { children: [
+            "Name",
+            /* @__PURE__ */ a2(Text, { k: "name", placeholder: "nas-https", spellcheck: false })
+          ] }),
+          /* @__PURE__ */ a2("label", { children: [
+            "Protocol",
+            /* @__PURE__ */ a2(Choice, { k: "proto", opts: ["tcp", "udp", "tcp+udp"] })
+          ] }),
+          /* @__PURE__ */ a2("label", { children: [
+            "WAN port",
+            /* @__PURE__ */ a2(Text, { k: "wan_port", placeholder: "8443 or 8000-8010" })
+          ] }),
+          /* @__PURE__ */ a2("label", { children: [
+            "To (address:port)",
+            /* @__PURE__ */ a2(Text, { k: "to", placeholder: "192.168.1.10:443", spellcheck: false })
+          ] }),
+          /* @__PURE__ */ a2("label", { children: [
+            "Only from",
+            /* @__PURE__ */ a2(Text, { k: "src", placeholder: "anyone", spellcheck: false })
+          ] }),
+          /* @__PURE__ */ a2("label", { class: "check", title: "Devices inside reach it at the WAN address too", children: [
+            "Hairpin",
+            /* @__PURE__ */ a2(Check, { k: "hairpin" })
+          ] })
+        ] }),
+        /* @__PURE__ */ a2(FormFoot, { what: "port forward" })
       ] })
     }
   ));
@@ -5052,7 +5246,7 @@ AllowedIPs = ${allowed}
   }
   $("addfwd").onclick = () => {
     fwds.add({ name: "", wan_port: "", to: "" });
-    focusLast("fwds", "name");
+    openLast(fwds, "fwds", "name");
     updatePending();
   };
   var redirs = new List(
@@ -5069,21 +5263,49 @@ AllowedIPs = ${allowed}
       return o5;
     }
   );
+  var redirPath = (r4) => `firewall.redirect.${r4.f.name.trim()}`;
   redirs.draw = island(() => $("redirs"), () => /* @__PURE__ */ a2(
-    EditTable,
+    OpenTable,
     {
       list: redirs,
-      head: ["On", "Name", "From zone", "Protocol", "Port", "To", "Connections", ""],
-      path: (r4) => `firewall.redirect.${r4.f.name.trim()}`,
-      children: (r4) => /* @__PURE__ */ a2($2, { children: [
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Check, { k: "enabled" }) }),
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "name", placeholder: "ntp", size: 12 }) }),
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Choice, { k: "from", opts: ["any", ...zoneNames()] }) }),
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Choice, { k: "proto", opts: ["udp", "tcp", "tcp+udp"] }) }),
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "dst_port", placeholder: "123", size: 9 }) }),
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "to", placeholder: "router or 192.168.1.200", size: 18, list: "redirto" }) }),
-        /* @__PURE__ */ a2("td", { class: "num", children: hits(status.value?.redirects, r4.f.name) }),
-        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Remove, {}) })
+      head: ["On", "Redirect", "From zone", "Port", "To", "Connections"],
+      path: redirPath,
+      summary: (r4) => /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Switch, { k: "enabled", title: "Redirect on" }) }),
+        /* @__PURE__ */ a2("td", { class: "oname", children: r4.f.name.trim() || /* @__PURE__ */ a2("i", { class: "muted", children: "new redirect" }) }),
+        /* @__PURE__ */ a2("td", { children: r4.f.from }),
+        /* @__PURE__ */ a2("td", { class: "nowrap", children: [
+          r4.f.proto,
+          " ",
+          /* @__PURE__ */ a2("b", { children: r4.f.dst_port.trim() || "–" })
+        ] }),
+        /* @__PURE__ */ a2("td", { class: "mono", children: r4.f.to.trim() || "–" }),
+        /* @__PURE__ */ a2("td", { class: "num", children: hits(status.value?.redirects, r4.f.name) })
+      ] }),
+      form: () => /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2("div", { class: "form", children: [
+          /* @__PURE__ */ a2("label", { children: [
+            "Name",
+            /* @__PURE__ */ a2(Text, { k: "name", placeholder: "ntp", spellcheck: false })
+          ] }),
+          /* @__PURE__ */ a2("label", { children: [
+            "From zone",
+            /* @__PURE__ */ a2(Choice, { k: "from", opts: ["any", ...zoneNames()] })
+          ] }),
+          /* @__PURE__ */ a2("label", { children: [
+            "Protocol",
+            /* @__PURE__ */ a2(Choice, { k: "proto", opts: ["udp", "tcp", "tcp+udp"] })
+          ] }),
+          /* @__PURE__ */ a2("label", { children: [
+            "Port",
+            /* @__PURE__ */ a2(Text, { k: "dst_port", placeholder: "123" })
+          ] }),
+          /* @__PURE__ */ a2("label", { children: [
+            "To",
+            /* @__PURE__ */ a2(Text, { k: "to", placeholder: "router or 192.168.1.200", list: "redirto", spellcheck: false })
+          ] })
+        ] }),
+        /* @__PURE__ */ a2(FormFoot, { what: "redirect" })
       ] })
     }
   ));
@@ -5096,9 +5318,14 @@ AllowedIPs = ${allowed}
   $("addredir").onclick = () => {
     const first = !readRedirs().length;
     redirs.add({ name: first ? "ntp" : "", from: "any", dst_port: "123", to: first ? "router" : "" });
-    focusLast("redirs", "to");
+    openLast(redirs, "redirs", "to");
     updatePending();
   };
+  function openFirewallIssues(paths) {
+    openWith(rules, rulePath, paths);
+    openWith(fwds, fwdPath, paths);
+    openWith(redirs, redirPath, paths);
+  }
   function Matrix({ c: c4 }) {
     const defs = c4.zone ?? [];
     const zone = (n4) => n4 === "wan" ? { name: "wan", input: "drop", forward_to: [] } : defs.find((z3) => z3.name === n4) ?? (n4 === "lan" ? { name: "lan", input: "accept", forward_to: ["wan"] } : null);
@@ -5301,6 +5528,7 @@ AllowedIPs = ${allowed}
       e4.classList.toggle("changed", [...paths].some((x4) => x4 === p3 || x4.startsWith(p3 + ".") || x4.startsWith(p3 + "[")));
     }
     setNetPending([...paths].filter((p3) => p3.startsWith("network")));
+    if ([...paths].join() !== changedPaths.value.join()) changedPaths.value = [...paths];
     const pages = new Set(ch.map((c4) => pageOf(c4.path)));
     for (const a5 of document.querySelectorAll("nav a")) {
       const pg = a5.getAttribute("href").replace(/^#\/?/, "");
@@ -5341,6 +5569,8 @@ AllowedIPs = ${allowed}
       }
     }
     setNetIssues(issues.map((x4) => x4.path));
+    issuePaths.value = issues.map((x4) => x4.path);
+    openFirewallIssues(issuePaths.value);
   }
   async function loadConfig() {
     try {

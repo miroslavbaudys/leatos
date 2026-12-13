@@ -268,23 +268,20 @@
         <span class="hint">Built in: <b>wan</b>, and <b>lan</b> (everything to the router, forwards to the WAN) until you define a zone named lan.</span></div>
       <p class="hint">"To the router: drop" refuses everything from that zone except the services ticked (DHCP is needed for clients to get an address). Changes apply to new connections at once.</p>
     </form>
-    <form class="card cfg" autocomplete="off" id="rulesform"><h3>Rules</h3>
+    <form class="card cfg" autocomplete="off" id="rulesform">
+      <div class="cardhead"><div><h3>Rules</h3><p class="hint">Checked from the top for each new connection (and for traffic to the router); the first match decides, otherwise the zones do. Applied at once, to new connections.</p></div><button type="button" id="addrule">+ Add rule</button></div>
       <div class="tw"><table id="rules"></table></div>
-      <div class="row"><button type="button" id="addrule" class="plain">Add rule</button>
-        <span class="hint">Checked from the top for each new connection (and for traffic to the router); the first match decides, otherwise the zones do. Applied at once, to new connections.</span></div>
       <p class="hint">"To" <b>router</b> means traffic for the router itself (its web interface, DNS, …); <b>any</b> matches forwarded traffic and the router. Replies to the router's own requests (DHCP, DNS upstream, time) always pass. <b>drop</b> is silent; <b>reject</b> answers (TCP reset, else ICMP port unreachable), so clients fail at once. A changed rule also ends tracked connections it now refuses. Rules to the router boot as a trial.</p>
     </form>
-    <form class="card cfg" autocomplete="off" id="fwdsform"><h3>Port forwards</h3>
+    <form class="card cfg" autocomplete="off" id="fwdsform">
+      <div class="cardhead"><div><h3>Port forwards</h3><p class="hint">New connections to the router's WAN address on these ports go to a device inside; no extra rule needed. Applied at once.</p></div><button type="button" id="addfwd">+ Add port forward</button></div>
       <div class="tw"><table id="fwds"></table></div>
-      <div class="row"><button type="button" id="addfwd" class="plain">Add port forward</button>
-        <span class="hint">New connections to the router's WAN address on these ports go to a device inside; no extra rule needed. Applied at once.</span></div>
       <p class="hint">Target: <code>address</code> (same ports) or <code>address:port</code> (a range maps onto port, port+1, …). <b>Hairpin</b>: devices inside reach it through the WAN address too. Ports 60000–65535 are the router's own.</p>
     </form>
-    <form class="card cfg" autocomplete="off" id="redirsform"><h3>Redirects</h3>
+    <form class="card cfg" autocomplete="off" id="redirsform">
+      <div class="cardhead"><div><h3>Redirects</h3><p class="hint">New connections from the networks of a zone to these ports of an outside server (or of the router, for ports it does not serve) go to a device inside instead, for devices with hard-coded servers (NTP, DNS). They still think they talk to the server they chose. No extra rule needed. Applied at once.</p></div><button type="button" id="addredir">+ Add redirect</button></div>
       <div class="tw"><table id="redirs"></table></div>
       <datalist id="redirto"><option value="router">the router's own time server (NTP, UDP 123)</option></datalist>
-      <div class="row"><button type="button" id="addredir" class="plain">Add redirect</button>
-        <span class="hint">New connections from the networks of a zone to these ports of an outside server (or of the router, for ports it does not serve) go to a device inside instead, for devices with hard-coded servers (NTP, DNS). They still think they talk to the server they chose. No extra rule needed. Applied at once.</span></div>
       <p class="hint">The target's own connections, and connections addressed to it or to other devices inside, are left alone. Clients on the target's network reach it through the router's address there. To: <code>router</code> for NTP (UDP 123) or DNS (port 53, UDP and TCP: <code>tcp+udp</code>): the router's own time or DNS server answers, as the server asked (NTP needs "Serve NTP" under System; DNS-over-TLS on port 853 and DNS over HTTPS cannot be redirected); or a device, <code>address</code> (same ports) or <code>address:port</code>. <code>router</code> covers IPv4 and IPv6; a device target is IPv4 only: a dual-stack device can reach the server over IPv6 instead (a reject rule for that port with destination <code>::/0</code>, IPv6 only, closes that path).</p>
     </form>
     <form class="card cfg" autocomplete="off" id="mdnsform"><h3>mDNS across networks</h3>
