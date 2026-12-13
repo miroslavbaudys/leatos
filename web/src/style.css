@@ -87,6 +87,17 @@
   /* Clients: one baseline per row (IPv6 lines continue below), compact
      buttons, sortable headings, copy buttons, "Reserved | ×". */
   #leases td { vertical-align:baseline; }
+  .toolbar { gap:10px; margin-top:0; }
+  label.search { position:relative; display:block; margin:0; flex:1 1 220px; max-width:360px; }
+  label.search svg.i { position:absolute; left:10px; top:50%; translate:0 -50%; width:16px; height:16px; color:var(--muted); pointer-events:none; }
+  label.search input { width:100%; padding-left:34px; }
+  .seg { display:inline-flex; flex-wrap:wrap; gap:2px; padding:3px; border-radius:calc(var(--rs) + 1px); background:var(--raised); }
+  .seg[hidden] { display:none; }
+  .seg > button { background:transparent; border:0; color:var(--muted); min-height:30px; padding:4px 12px; border-radius:6px; }
+  .seg > button:hover:not(:disabled) { filter:none; color:var(--fg); }
+  .seg > button[aria-pressed=true] { background:var(--card); color:var(--fg); box-shadow:0 1px 2px rgba(0,0,0,.15); }
+  .mono { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; }
+  .pill .dot { width:6px; height:6px; margin-right:5px; vertical-align:1px; }
   /* Editable rows: checkboxes, counters and text centred on the inputs. */
   form.cfg td { vertical-align:middle; }
   #leases button.plain { padding:2px 8px; }
@@ -165,6 +176,17 @@
   label > input, label > select, label > textarea, label > .msel { font-size:14px; font-weight:400; }
   label.check { display:flex; gap:10px; align-items:center; color:var(--fg); font-size:14px; font-weight:400; }
   label[hidden], label.check[hidden] { display:none; }
+  /* A setting that is on or off (a config path): a switch, still the same checkbox. Picks in
+     lists and tables, and one-off choices, stay check boxes. */
+  label.check > input[type=checkbox][data-path] { appearance:none; -webkit-appearance:none; position:relative; width:34px; height:20px;
+    border-radius:999px; border:0; background:color-mix(in srgb, var(--muted) 45%, transparent); cursor:pointer; transition:background .15s; }
+  label.check > input[type=checkbox][data-path]::before { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px;
+    border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.3); transition:left .15s; }
+  label.check > input[type=checkbox][data-path]:checked { background:var(--accent); }
+  label.check > input[type=checkbox][data-path]:checked::before { left:16px; }
+  label.check > input[type=checkbox][data-path]:focus-visible { outline:3px solid var(--accentbg); outline-offset:1px; }
+  label.check > input[type=checkbox][data-path]:disabled { opacity:.45; cursor:default; }
+  label.check > input[type=checkbox][data-path].changed { outline:2px solid var(--warn); outline-offset:2px; }
   label input:not([type=checkbox]), label select { width:100%; }
   /* In a form row a label stretches to the row's tallest (a two-line
      text): the text takes the extra height, so every control keeps its

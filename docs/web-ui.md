@@ -135,6 +135,12 @@ ingress, else lan0's egress) and the upload queue (wan0's egress) up to 30 s apa
 sums' differences give the average wait of pings and of all packets, and drops and ECN marks
 over the same window. It shows only measured values, no grade.
 
+Switches: a `label.check` holding a checkbox with a `data-path` (a setting that is on or off) is
+drawn as a switch by CSS alone; it stays the same checkbox for the forms. Picks in lists and
+tables, and one-off choices (Follow, a trial upload), keep the check box. Clients: a search box,
+network buttons (All and each network with a lease, `filterLeases`, test `clients.test.ts`;
+shown with two networks or more), pills for network and state.
+
 ## 4. Framework
 
 | Option | Gzipped | CSP | Step by step | Notes |

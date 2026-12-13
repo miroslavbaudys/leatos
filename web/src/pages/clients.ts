@@ -4,6 +4,7 @@ import { $, dur, esc, rows, store } from "../lib/util";
 import { readStatics, staticRow } from "./lan";
 import { netMainRows, netPaths, netStaticRow, readNets } from "./networks";
 import { st } from "../status";
+import type { Lease } from "../types/status";
 
 // ================= Clients =================
 // MACs compared without separators or case (aa:bb:… and AA-BB-… alike).
@@ -39,12 +40,30 @@ async function copyText(text) {
 // The reservation rows (LAN page and every network's DHCP panel) for a MAC.
 const reservationRows = (mac) => [...document.querySelectorAll<HTMLInputElement>('#statics input[data-key="mac"], .netstatics input[data-skey="mac"]')]
   .filter((i) => macKey(i.value) === macKey(mac)).map((i) => i.closest("tr"));
+// The leases a filter keeps: in network `net` (all with ""), and with `q` (lower case) in the
+// name, an address or the MAC.
+export const filterLeases = (ls: Lease[], q: string, net: string) => ls.filter((d) => (!net || d.network === net)
+  && (!q || [d.hostname, d.ip, d.mac, ...(d.ipv6 ?? [])].some((v) => (v ?? "").toLowerCase().includes(q))));
+// The network buttons: All, then every network with a lease; rebuilt only when that set changes
+// (the 2 s redraw keeps their focus). A network that is gone falls back to All.
+let netFilter = "", netKey = null;
+function netButtons(names: string[]) {
+  if (!names.includes(netFilter)) netFilter = "";
+  const key = names.join("\n");
+  if (key !== netKey) {
+    netKey = key;
+    $("clientnets").innerHTML = ["", ...names].map((x) => `<button type="button" data-net="${esc(x)}">${x ? esc(x) : "All"}</button>`).join("");
+  }
+  $("clientnets").hidden = names.length < 2;
+  for (const b of $("clientnets").children) b.setAttribute("aria-pressed", String(b.dataset.net === netFilter));
+}
 export function showLeases() {
   if (!st) return;
   const q = $("clientq").value.trim().toLowerCase();
+  netButtons([...new Set(st.dhcp_leases.map((d) => d.network ?? ""))].filter(Boolean).sort());
   const reserved = new Set([...readStatics(), ...(readNets() ?? []).flatMap((x) => x.dhcp?.static ?? [])].map((s) => macKey(s.mac)));
   const c = LEASE_COLS.find((x) => x.k === leaseSort.k);
-  const ls = st.dhcp_leases.filter((d) => !q || [d.hostname, d.ip, d.mac, ...(d.ipv6 ?? [])].some((v) => (v ?? "").toLowerCase().includes(q)))
+  const ls = filterLeases(st.dhcp_leases, q, netFilter)
     .map((d) => [c.key(d), ip4(d.ip), d])
     .sort(([a, ta], [b, tb]) => a === b ? ta - tb : a === null ? 1 : b === null ? -1 : (a < b ? -1 : 1) * leaseSort.dir)
     .map((x) => x[2]);
@@ -57,10 +76,10 @@ export function showLeases() {
   const v6 = (d) => (d.ipv6 ?? []).map((a) => `<br><span class="addr"><small class="v6">${esc(a)}${/^f[cd]/i.test(a) ? " (ULA)" : ""}</small>${copy(a)}</span>`).join("");
   const head = LEASE_COLS.map((x) => `<th${x.desc ? ' class="num"' : ""}${x.k === leaseSort.k ? ` aria-sort="${leaseSort.dir > 0 ? "ascending" : "descending"}"` : ""}><button class="sort" data-sort="${x.k}">${x.label}</button></th>`).join("");
   const focus = document.activeElement?.closest?.("#leases") && (document.activeElement as HTMLElement).dataset.sort;
-  $("clientcount").textContent = !st.dhcp_leases.length ? "" : q ? `${ls.length} of ${st.dhcp_leases.length}` : `${ls.length} clients`;
+  $("clientcount").textContent = !st.dhcp_leases.length ? "" : q || netFilter ? `${ls.length} of ${st.dhcp_leases.length}` : `${ls.length} clients`;
   $("leases").innerHTML = st.dhcp_leases.length
     ? `<tr>${head}<th></th></tr>` + ls.map((d) =>
-        `<tr><td>${d.hostname ? esc(d.hostname) : '<span class="muted">–</span>'}</td><td><span class="addr">${esc(d.ip)}${copy(d.ip)}</span>${v6(d)}</td><td>${esc(d.network ?? "")}</td><td>${esc(d.mac)}</td><td>${d.bound ? "bound" : "offered"}</td>` +
+        `<tr><td>${d.hostname ? esc(d.hostname) : '<span class="muted">–</span>'}</td><td><span class="addr">${esc(d.ip)}${copy(d.ip)}</span>${v6(d)}</td><td>${d.network ? `<span class="pill">${esc(d.network)}</span>` : ""}</td><td class="mono">${esc(d.mac)}</td><td>${d.bound ? '<span class="pill ok"><i class="dot up"></i>bound</span>' : '<span class="pill">offered</span>'}</td>` +
         // Restored after a restart, not renewed since: the router's expiry
         // is an upper bound (a full lease time from the restart).
         (d.restored ? `<td class="num" title="Restored after the router restarted; not renewed since. The device's own lease ends earlier and it renews at half its lease time.">≤ ${dur(d.expires_in_s)} <span class="muted">(restored)</span></td>` : `<td class="num">${dur(d.expires_in_s)}</td>`) +
@@ -72,6 +91,10 @@ export function showLeases() {
   if (focus) $("leases").querySelector(`[data-sort="${focus}"]`)?.focus();
 }
 $("clientq").oninput = showLeases;
+$("clientnets").onclick = (ev) => {
+  const b = (ev.target as HTMLElement).closest<HTMLElement>("button[data-net]");
+  if (b) { netFilter = b.dataset.net; showLeases(); }
+};
 $("leases").onclick = async (ev) => {
   const s = ev.target.closest("[data-sort]");
   if (s) {

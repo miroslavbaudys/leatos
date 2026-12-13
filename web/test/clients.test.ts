@@ -1,0 +1,26 @@
+// Clients: the filter by network and by text.
+import "./dom.mjs";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { filterLeases } from "../src/pages/clients";
+
+const lease = (hostname, ip, mac, network, ipv6 = []) => ({ hostname, ip, mac, network, ipv6, bound: true }) as any;
+const ls = [
+  lease("macbook", "10.10.0.112", "7c:d1:c3:4a:20:9f", "lan", ["2001:db8::5e1a"]),
+  lease("vacuum", "10.20.0.14", "50:ec:50:2b:77:01", "iot"),
+  lease(null, "10.20.0.15", "18:b4:30:5d:e2:44", "iot"),
+];
+const names = (x) => x.map((d) => d.ip);
+
+test("no filter keeps every lease", () => assert.deepEqual(names(filterLeases(ls, "", "")), names(ls)));
+test("a network keeps only its leases", () =>
+  assert.deepEqual(names(filterLeases(ls, "", "iot")), ["10.20.0.14", "10.20.0.15"]));
+test("text matches name, addresses and MAC; a lease without a name is no error", () => {
+  assert.deepEqual(names(filterLeases(ls, "5e1a", "")), ["10.10.0.112"]);
+  assert.deepEqual(names(filterLeases(ls, "18:b4", "")), ["10.20.0.15"]);
+  assert.deepEqual(names(filterLeases(ls, "vac", "")), ["10.20.0.14"]);
+});
+test("network and text together", () => {
+  assert.deepEqual(names(filterLeases(ls, "10.", "lan")), ["10.10.0.112"]);
+  assert.deepEqual(names(filterLeases(ls, "macbook", "iot")), []);
+});

@@ -118,7 +118,11 @@
     <h2>Clients</h2>
     <p class="lead">Devices with a DHCP lease from the router, with the IPv6 addresses they were seen using in the last 30 minutes.</p>
     <div class="card">
-      <div class="row"><input id="clientq" placeholder="Filter by name, IPv4/IPv6 address or MAC" style="flex:1; min-width:180px"><span id="clientcount" class="muted"></span></div>
+      <div class="row toolbar">
+        <label class="search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg><input id="clientq" type="search" placeholder="Name, IPv4/IPv6 address or MAC" aria-label="Filter clients"></label>
+        <div id="clientnets" class="seg" role="group" aria-label="Network" hidden></div>
+        <span id="clientcount" class="muted"></span>
+      </div>
       <div class="tw"><table id="leases"></table></div>
       <p class="hint">Click a column heading to sort, again to reverse. ⧉ copies the address. Reserve and × are pending changes until you save.</p>
     </div>

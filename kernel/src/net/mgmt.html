@@ -94,6 +94,17 @@
   /* Clients: one baseline per row (IPv6 lines continue below), compact
      buttons, sortable headings, copy buttons, "Reserved | ×". */
   #leases td { vertical-align:baseline; }
+  .toolbar { gap:10px; margin-top:0; }
+  label.search { position:relative; display:block; margin:0; flex:1 1 220px; max-width:360px; }
+  label.search svg.i { position:absolute; left:10px; top:50%; translate:0 -50%; width:16px; height:16px; color:var(--muted); pointer-events:none; }
+  label.search input { width:100%; padding-left:34px; }
+  .seg { display:inline-flex; flex-wrap:wrap; gap:2px; padding:3px; border-radius:calc(var(--rs) + 1px); background:var(--raised); }
+  .seg[hidden] { display:none; }
+  .seg > button { background:transparent; border:0; color:var(--muted); min-height:30px; padding:4px 12px; border-radius:6px; }
+  .seg > button:hover:not(:disabled) { filter:none; color:var(--fg); }
+  .seg > button[aria-pressed=true] { background:var(--card); color:var(--fg); box-shadow:0 1px 2px rgba(0,0,0,.15); }
+  .mono { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; }
+  .pill .dot { width:6px; height:6px; margin-right:5px; vertical-align:1px; }
   /* Editable rows: checkboxes, counters and text centred on the inputs. */
   form.cfg td { vertical-align:middle; }
   #leases button.plain { padding:2px 8px; }
@@ -172,6 +183,17 @@
   label > input, label > select, label > textarea, label > .msel { font-size:14px; font-weight:400; }
   label.check { display:flex; gap:10px; align-items:center; color:var(--fg); font-size:14px; font-weight:400; }
   label[hidden], label.check[hidden] { display:none; }
+  /* A setting that is on or off (a config path): a switch, still the same checkbox. Picks in
+     lists and tables, and one-off choices, stay check boxes. */
+  label.check > input[type=checkbox][data-path] { appearance:none; -webkit-appearance:none; position:relative; width:34px; height:20px;
+    border-radius:999px; border:0; background:color-mix(in srgb, var(--muted) 45%, transparent); cursor:pointer; transition:background .15s; }
+  label.check > input[type=checkbox][data-path]::before { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px;
+    border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.3); transition:left .15s; }
+  label.check > input[type=checkbox][data-path]:checked { background:var(--accent); }
+  label.check > input[type=checkbox][data-path]:checked::before { left:16px; }
+  label.check > input[type=checkbox][data-path]:focus-visible { outline:3px solid var(--accentbg); outline-offset:1px; }
+  label.check > input[type=checkbox][data-path]:disabled { opacity:.45; cursor:default; }
+  label.check > input[type=checkbox][data-path].changed { outline:2px solid var(--warn); outline-offset:2px; }
   label input:not([type=checkbox]), label select { width:100%; }
   /* In a form row a label stretches to the row's tallest (a two-line
      text): the text takes the extra height, so every control keeps its
@@ -358,7 +380,11 @@
     <h2>Clients</h2>
     <p class="lead">Devices with a DHCP lease from the router, with the IPv6 addresses they were seen using in the last 30 minutes.</p>
     <div class="card">
-      <div class="row"><input id="clientq" placeholder="Filter by name, IPv4/IPv6 address or MAC" style="flex:1; min-width:180px"><span id="clientcount" class="muted"></span></div>
+      <div class="row toolbar">
+        <label class="search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg><input id="clientq" type="search" placeholder="Name, IPv4/IPv6 address or MAC" aria-label="Filter clients"></label>
+        <div id="clientnets" class="seg" role="group" aria-label="Network" hidden></div>
+        <span id="clientcount" class="muted"></span>
+      </div>
       <div class="tw"><table id="leases"></table></div>
       <p class="hint">Click a column heading to sort, again to reverse. ⧉ copies the address. Reserve and × are pending changes until you save.</p>
     </div>
@@ -3981,12 +4007,26 @@ AllowedIPs = ${allowed}
     return ok;
   }
   var reservationRows = (mac) => [...document.querySelectorAll('#statics input[data-key="mac"], .netstatics input[data-skey="mac"]')].filter((i4) => macKey(i4.value) === macKey(mac)).map((i4) => i4.closest("tr"));
+  var filterLeases = (ls, q2, net) => ls.filter((d4) => (!net || d4.network === net) && (!q2 || [d4.hostname, d4.ip, d4.mac, ...d4.ipv6 ?? []].some((v4) => (v4 ?? "").toLowerCase().includes(q2))));
+  var netFilter = "";
+  var netKey = null;
+  function netButtons(names) {
+    if (!names.includes(netFilter)) netFilter = "";
+    const key = names.join("\n");
+    if (key !== netKey) {
+      netKey = key;
+      $("clientnets").innerHTML = ["", ...names].map((x4) => `<button type="button" data-net="${esc(x4)}">${x4 ? esc(x4) : "All"}</button>`).join("");
+    }
+    $("clientnets").hidden = names.length < 2;
+    for (const b3 of $("clientnets").children) b3.setAttribute("aria-pressed", String(b3.dataset.net === netFilter));
+  }
   function showLeases() {
     if (!st) return;
     const q2 = $("clientq").value.trim().toLowerCase();
+    netButtons([...new Set(st.dhcp_leases.map((d4) => d4.network ?? ""))].filter(Boolean).sort());
     const reserved = new Set([...readStatics(), ...(readNets() ?? []).flatMap((x4) => x4.dhcp?.static ?? [])].map((s3) => macKey(s3.mac)));
     const c4 = LEASE_COLS.find((x4) => x4.k === leaseSort.k);
-    const ls = st.dhcp_leases.filter((d4) => !q2 || [d4.hostname, d4.ip, d4.mac, ...d4.ipv6 ?? []].some((v4) => (v4 ?? "").toLowerCase().includes(q2))).map((d4) => [c4.key(d4), ip4(d4.ip), d4]).sort(([a5, ta], [b3, tb]) => a5 === b3 ? ta - tb : a5 === null ? 1 : b3 === null ? -1 : (a5 < b3 ? -1 : 1) * leaseSort.dir).map((x4) => x4[2]);
+    const ls = filterLeases(st.dhcp_leases, q2, netFilter).map((d4) => [c4.key(d4), ip4(d4.ip), d4]).sort(([a5, ta], [b3, tb]) => a5 === b3 ? ta - tb : a5 === null ? 1 : b3 === null ? -1 : (a5 < b3 ? -1 : 1) * leaseSort.dir).map((x4) => x4[2]);
     const copy = (a5) => {
       const done = leaseCopied.text === a5 && Date.now() < leaseCopied.until;
       return `<button class="copy${done ? " done" : ""}" data-copy="${esc(a5)}" title="Copy ${esc(a5)}" aria-label="Copy ${esc(a5)}">${done ? "Copied" : "⧉"}</button>`;
@@ -3994,13 +4034,20 @@ AllowedIPs = ${allowed}
     const v6 = (d4) => (d4.ipv6 ?? []).map((a5) => `<br><span class="addr"><small class="v6">${esc(a5)}${/^f[cd]/i.test(a5) ? " (ULA)" : ""}</small>${copy(a5)}</span>`).join("");
     const head = LEASE_COLS.map((x4) => `<th${x4.desc ? ' class="num"' : ""}${x4.k === leaseSort.k ? ` aria-sort="${leaseSort.dir > 0 ? "ascending" : "descending"}"` : ""}><button class="sort" data-sort="${x4.k}">${x4.label}</button></th>`).join("");
     const focus = document.activeElement?.closest?.("#leases") && document.activeElement.dataset.sort;
-    $("clientcount").textContent = !st.dhcp_leases.length ? "" : q2 ? `${ls.length} of ${st.dhcp_leases.length}` : `${ls.length} clients`;
-    $("leases").innerHTML = st.dhcp_leases.length ? `<tr>${head}<th></th></tr>` + ls.map((d4) => `<tr><td>${d4.hostname ? esc(d4.hostname) : '<span class="muted">–</span>'}</td><td><span class="addr">${esc(d4.ip)}${copy(d4.ip)}</span>${v6(d4)}</td><td>${esc(d4.network ?? "")}</td><td>${esc(d4.mac)}</td><td>${d4.bound ? "bound" : "offered"}</td>` + // Restored after a restart, not renewed since: the router's expiry
+    $("clientcount").textContent = !st.dhcp_leases.length ? "" : q2 || netFilter ? `${ls.length} of ${st.dhcp_leases.length}` : `${ls.length} clients`;
+    $("leases").innerHTML = st.dhcp_leases.length ? `<tr>${head}<th></th></tr>` + ls.map((d4) => `<tr><td>${d4.hostname ? esc(d4.hostname) : '<span class="muted">–</span>'}</td><td><span class="addr">${esc(d4.ip)}${copy(d4.ip)}</span>${v6(d4)}</td><td>${d4.network ? `<span class="pill">${esc(d4.network)}</span>` : ""}</td><td class="mono">${esc(d4.mac)}</td><td>${d4.bound ? '<span class="pill ok"><i class="dot up"></i>bound</span>' : '<span class="pill">offered</span>'}</td>` + // Restored after a restart, not renewed since: the router's expiry
     // is an upper bound (a full lease time from the restart).
     (d4.restored ? `<td class="num" title="Restored after the router restarted; not renewed since. The device's own lease ends earlier and it renews at half its lease time.">≤ ${dur(d4.expires_in_s)} <span class="muted">(restored)</span></td>` : `<td class="num">${dur(d4.expires_in_s)}</td>`) + `<td>${reserved.has(macKey(d4.mac)) ? `<span class="resv"><span>Reserved</span><button class="plain" data-unreserve="${esc(d4.mac)}" title="Remove the reservation" aria-label="Remove the reservation for ${esc(d4.mac)}">×</button></span>` : `<button class="plain" data-reserve="${esc(d4.mac)}">Reserve</button>`}</td></tr>`).join("") : rows([["Leases", "none"]]);
     if (focus) $("leases").querySelector(`[data-sort="${focus}"]`)?.focus();
   }
   $("clientq").oninput = showLeases;
+  $("clientnets").onclick = (ev) => {
+    const b3 = ev.target.closest("button[data-net]");
+    if (b3) {
+      netFilter = b3.dataset.net;
+      showLeases();
+    }
+  };
   $("leases").onclick = async (ev) => {
     const s3 = ev.target.closest("[data-sort]");
     if (s3) {
