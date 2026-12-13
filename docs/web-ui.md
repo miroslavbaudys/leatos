@@ -10,6 +10,11 @@ today, so that it can grow without one file growing with it.
 
 ## 1. Where it stands
 
+**Done.** M26 (the sources in `web/`, steps 1–6) since 2026-12-12; the redesign (every page in
+Preact, lists as rows that open with a chevron, tiles for status, phone widths) since 2026-12-13,
+commits 8a33457 … 0a543d3, tested in QEMU (`lab-test.sh`) and in a browser, not yet on the apu4.
+Left, optional: a density switch (compact rows). What follows is the state before M26.
+
 `mgmt.html` is one file of 3434 lines, 221 KB (65 KB gzipped): 190 lines of CSS, 2745 of
 JavaScript, 13 pages. 109 commits changed it. The script is global functions that build the
 DOM by hand (`el()`); 30 places set `innerHTML` (escaped with `esc()`). Lists edited in
@@ -388,9 +393,11 @@ with `?leases=0` first line 37.3 KB, then 3.1 KB/s; with leases (42) 45 KB, then
 
 ## 7. Open questions
 
-- Minify or not: minified output is smaller (likely 221 → ~130 KB before gzip) but makes a
-  served page harder to read in a browser; a source map is not served (CSP, size).
-- Gzip (step 5): done in `build.rs`. What minifying would save on top of it is not measured.
+- Minify or not: decided not for now (2026-12-13). Measured on the 340 KB page: minified
+  235 KB, 76 KB gzipped instead of 89 KB (names kept: 258 KB, 81 KB). A source map is not
+  served (CSP, size), so a minified page is hard to read in a browser; a later option is a
+  minified page plus a readable build for the preview proxy.
+- Gzip (step 5): done in `build.rs`.
 - Tests with a DOM: linkedom chosen (step 3; small, no layout); its gaps are filled in
   `test/dom.mjs`. Preact runs on it unchanged (step 4). The tests are bundled but not type-checked
   (they import `dom.mjs`; types for Node would be one more dependency).
