@@ -200,7 +200,8 @@ export function trackRates(st: Status) {
 function niceMax(v) { if (v <= 0) return 1e6; const e = 10 ** Math.floor(Math.log10(v)), m = v / e; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * e; }
 export function drawRate() {
   const svg = $("ratechart"), s = rateHist;
-  const W = Math.max(svg.clientWidth, 200), H = 150, L = 80, R = 6, T = 8, B = 20;
+  // As tall as its box (the Overview stretches it beside the latency card), at least 150.
+  const W = Math.max(svg.clientWidth, 200), H = Math.max(svg.clientHeight, 150), L = 80, R = 6, T = 8, B = 20;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const max = niceMax(Math.max(0, ...s.flat()));
   const x = (i) => L + (W - L - R) * (RATE_N - s.length + i) / (RATE_N - 1);
@@ -231,3 +232,62 @@ function rateHover(ev) {
 }
 $("ratechart").addEventListener("pointermove", rateHover);
 $("ratechart").addEventListener("pointerleave", () => { rateEv = null; $("ratetip").hidden = true; const h = $("ratehair"); if (h) h.setAttribute("visibility", "hidden"); });
+
+// ================= Tiles' trend lines, latency under load =================
+// The download and upload lines are the last minute of rateHist; the connections line has no
+// history on the router, so it starts when the page opens.
+const SPARK_N = 60;
+const connHist: number[] = [];
+function spark(id: string, v: number[], color: string) {
+  const svg = $(id);
+  if (!svg) return;
+  if (v.length < 2) { svg.innerHTML = ""; return; }
+  const max = Math.max(...v) || 1, step = 120 / (SPARK_N - 1), x0 = 120 - step * (v.length - 1);
+  const pts = v.map((y, i) => `${(x0 + i * step).toFixed(1)} ${(29 - 27 * y / max).toFixed(1)}`);
+  const line = "M" + pts.join(" L");
+  svg.innerHTML = `<path d="${line} L120 30 L${x0.toFixed(1)} 30 Z" fill="var(${color})" opacity=".13"/>` +
+    `<path d="${line}" fill="none" stroke="var(${color})" stroke-width="1.6" vector-effect="non-scaling-stroke"/>`;
+}
+
+// Queue delay: the router sums each queue's waiting time since boot (all packets, and pings
+// apart); the difference across the window is the average wait in it. Numbers are copied:
+// the event stream patches the status object in place.
+type QSnap = { us: number; pkts: number; eus: number; epkts: number; dropped: number; ecn: number; kbit: number | null };
+const snap = (q: Status["ingress"] | Status["interfaces"][0]["qdisc"]): QSnap => q && {
+  us: q.delay.us, pkts: q.delay.pkts, eus: q.delay.echo_us, epkts: q.delay.echo_pkts,
+  dropped: q.dropped, ecn: q.ecn_marked, kbit: q.shaped_kbit };
+const Q_WINDOW_MS = 30_000;
+const qHist: { t: number; down: QSnap | null; up: QSnap | null }[] = [];
+let wanName = "";
+export function trackOverview(st: Status) {
+  wanName = st.interfaces[0]?.name ?? "";
+  connHist.push(st.conntrack);
+  if (connHist.length > SPARK_N) connHist.shift();
+  const t = performance.now();
+  // Download: the WAN ingress stage, else lan0's egress (as the tiles' "shaped").
+  qHist.push({ t, down: snap(st.ingress ?? st.interfaces[1]?.qdisc ?? null), up: snap(st.interfaces[0]?.qdisc ?? null) });
+  while (qHist.length > 2 && t - qHist[1].t >= Q_WINDOW_MS) qHist.shift();
+}
+const ms = (us: number) => us < 100 ? "< 0.1 ms" : (us / 1000).toFixed(us < 10_000 ? 1 : 0) + " ms";
+function qrow(name: string, color: string, a: QSnap | null, b: QSnap | null, now: number | undefined) {
+  if (!a || !b || b.pkts < a.pkts) return "";
+  const pk = b.pkts - a.pkts, ep = b.epkts - a.epkts;
+  const avg = pk ? ms((b.us - a.us) / pk) : "–", ping = ep ? ms((b.eus - a.eus) / ep) : "no pings";
+  const drops = b.dropped - a.dropped, ecn = b.ecn - a.ecn;
+  const fill = b.kbit && now != null ? Math.min(100, now / (b.kbit * 10)) : 0;
+  return `<div class="qrow"><div class="qhead"><span>${name}</span><span class="muted">${now != null ? bits(now) : "–"}${b.kbit ? " of " + bits(b.kbit * 1000) : " · not shaped"}</span></div>` +
+    (b.kbit ? `<div class="fill"><i style="width:${fill.toFixed(1)}%;background:var(${color})"></i></div>` : "") +
+    `<div class="qnums"><div><b>${ping}</b><span>pings</span></div><div><b>${avg}</b><span>all packets</span></div></div>` +
+    `<div class="qmore">${n(drops)} dropped · ${n(ecn)} ECN marked</div></div>`;
+}
+export function drawOverview() {
+  const s = rateHist.slice(-SPARK_N);
+  spark("sp-down", s.map((d) => d[0]), "--s1");
+  spark("sp-up", s.map((d) => d[1]), "--s2");
+  spark("sp-conns", connHist, "--s3");
+  if (qHist.length < 2) { $("qrows").innerHTML = '<p class="hint">collecting…</p>'; return; }
+  // The rates the tiles show (byte counters), so the two agree.
+  const a = qHist[0], b = qHist[qHist.length - 1], r = ifRates[wanName];
+  $("qwin").textContent = `last ${Math.round((b.t - a.t) / 1000)} s`;
+  $("qrows").innerHTML = qrow("Download", "--s1", a.down, b.down, r?.rx) + qrow("Upload", "--s2", a.up, b.up, r?.tx);
+}

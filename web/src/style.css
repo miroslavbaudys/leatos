@@ -206,6 +206,20 @@
   .chart .grid { stroke:var(--line); stroke-width:1; stroke-dasharray:3 3; }
   .chart text { fill:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
   .chart .hair { stroke:var(--muted); stroke-width:1; }
+  /* Overview: trend lines in the tiles; throughput beside latency under load. */
+  .tile svg.spark { display:block; width:100%; height:28px; margin-top:8px; }
+  .duo { display:flex; flex-wrap:wrap; gap:var(--gap); margin-bottom:var(--gap); }
+  .duo > .card:first-child { display:flex; flex-direction:column; }
+  .duo > .card:first-child .chart { flex:1; min-height:150px; } .duo > .card:first-child .chart svg { position:absolute; inset:0; height:100%; }
+  .duo > .card { margin:0; flex:1 1 300px; } .duo > .card:first-child { flex:2 1 480px; }
+  .qrow + .qrow { margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
+  .qhead { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-weight:500; }
+  .qrow .fill { max-width:none; }
+  .qnums { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; margin-top:10px; }
+  .qnums > div { background:var(--raised); border-radius:var(--rs); padding:6px 10px; }
+  .qrow .qmore { color:var(--muted); font-size:12px; margin-top:6px; }
+  .qnums b { display:block; font-size:16px; font-weight:650; font-variant-numeric:tabular-nums; }
+  .qnums span { color:var(--muted); font-size:12px; }
   /* Overview: the cores side by side, two a row where they fit. */
   #cpucharts { display:grid; gap:4px 28px; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); }
   #cpucharts .chart svg { height:auto; }

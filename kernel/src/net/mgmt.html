@@ -213,6 +213,20 @@
   .chart .grid { stroke:var(--line); stroke-width:1; stroke-dasharray:3 3; }
   .chart text { fill:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
   .chart .hair { stroke:var(--muted); stroke-width:1; }
+  /* Overview: trend lines in the tiles; throughput beside latency under load. */
+  .tile svg.spark { display:block; width:100%; height:28px; margin-top:8px; }
+  .duo { display:flex; flex-wrap:wrap; gap:var(--gap); margin-bottom:var(--gap); }
+  .duo > .card:first-child { display:flex; flex-direction:column; }
+  .duo > .card:first-child .chart { flex:1; min-height:150px; } .duo > .card:first-child .chart svg { position:absolute; inset:0; height:100%; }
+  .duo > .card { margin:0; flex:1 1 300px; } .duo > .card:first-child { flex:2 1 480px; }
+  .qrow + .qrow { margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
+  .qhead { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-weight:500; }
+  .qrow .fill { max-width:none; }
+  .qnums { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; margin-top:10px; }
+  .qnums > div { background:var(--raised); border-radius:var(--rs); padding:6px 10px; }
+  .qrow .qmore { color:var(--muted); font-size:12px; margin-top:6px; }
+  .qnums b { display:block; font-size:16px; font-weight:650; font-variant-numeric:tabular-nums; }
+  .qnums span { color:var(--muted); font-size:12px; }
   /* Overview: the cores side by side, two a row where they fit. */
   #cpucharts { display:grid; gap:4px 28px; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); }
   #cpucharts .chart svg { height:auto; }
@@ -290,15 +304,21 @@
     <h2>Overview</h2>
     <div class="tiles">
       <div class="tile"><span>WAN</span><b id="t-wan">–</b><small id="t-wan2"></small></div>
-      <div class="tile"><span>Download now</span><b id="t-down">–</b><small id="t-down2">WAN receive</small></div>
-      <div class="tile"><span>Upload now</span><b id="t-upl">–</b><small id="t-upl2">WAN send</small></div>
+      <div class="tile"><span>Download now</span><b id="t-down">–</b><small id="t-down2">WAN receive</small><svg class="spark" id="sp-down" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+      <div class="tile"><span>Upload now</span><b id="t-upl">–</b><small id="t-upl2">WAN send</small><svg class="spark" id="sp-up" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="tile"><span>Clients</span><b id="t-clients">–</b><small>DHCP leases</small></div>
-      <div class="tile"><span>Connections</span><b id="t-conns">–</b><small id="t-fwd"></small></div>
+      <div class="tile"><span>Connections</span><b id="t-conns">–</b><small id="t-fwd"></small><svg class="spark" id="sp-conns" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="tile"><span>Time (UTC)</span><b id="t-time">–</b><small id="t-time2"></small></div>
     </div>
-    <div class="card"><h3>WAN throughput</h3>
-      <div class="legend"><span><i style="background:var(--s1)"></i>Download</span><span><i style="background:var(--s2)"></i>Upload</span><span>last 5 minutes, every second</span></div>
-      <div class="chart"><svg id="ratechart" role="img" aria-label="WAN throughput"></svg><div id="ratetip" class="tip" hidden></div></div>
+    <div class="duo">
+      <div class="card"><h3>WAN throughput</h3>
+        <div class="legend"><span><i style="background:var(--s1)"></i>Download</span><span><i style="background:var(--s2)"></i>Upload</span><span>last 5 minutes, every second</span></div>
+        <div class="chart"><svg id="ratechart" role="img" aria-label="WAN throughput"></svg><div id="ratetip" class="tip" hidden></div></div>
+      </div>
+      <div class="card" id="qcard"><h3>Latency under load</h3>
+        <p class="hint">Time packets waited in CAKE, <span id="qwin">last 30 s</span>. Pings beside a busy flow show what a call or a game feels.</p>
+        <div id="qrows"></div>
+      </div>
     </div>
     <div class="card"><h3 id="cpuhead">CPU load per core</h3>
       <div class="legend"><span><i style="background:var(--s1)"></i>Datapath (forwarding, CAKE)</span><span><i style="background:var(--s2)"></i>Services (DHCP, DNS, web)</span><span><i style="background:var(--s3)"></i>Other (IRQs, timers)</span></div>
@@ -2669,20 +2689,20 @@
     $("mdnswarn").replaceChildren(...out.map((m5) => el("p", { className: "hint warn", textContent: m5 })));
   }
   function renderMdnsStats() {
-    const ms = st?.mdns ?? [];
-    $("mdnsstats").replaceChildren(...!ms.length ? [] : [
+    const ms2 = st?.mdns ?? [];
+    $("mdnsstats").replaceChildren(...!ms2.length ? [] : [
       el("tr", {}, ["Network", "Received", "Sent", "Filtered", "Duplicate", "Rate-limited", "Malformed", "Foreign", "Foreign address"].map((h4, i4) => el("th", { textContent: h4, className: i4 ? "num" : "" }))),
-      ...ms.map((m5) => el("tr", {}, [
+      ...ms2.map((m5) => el("tr", {}, [
         el("td", { textContent: m5.network }),
         ...["received", "sent", "filtered", "duplicate", "rate_limited", "malformed", "foreign", "foreign_addresses"].map((k4) => el("td", { className: "num", textContent: n(m5[k4] ?? 0) }))
       ]))
     ]);
   }
   $("addmdns").onclick = () => {
-    const ms = readMdns(), nets = netNames();
+    const ms2 = readMdns(), nets = netNames();
     const from = nets.find((x4) => x4 !== nets[0]) ?? nets[0];
-    ms.push({ name: ms.some((m5) => m5.name === "printers") ? "" : "printers", from, to: [nets[0]].filter((x4) => x4 !== from), services: ["_ipp._tcp", "_ipps._tcp"] });
-    renderMdns(ms);
+    ms2.push({ name: ms2.some((m5) => m5.name === "printers") ? "" : "printers", from, to: [nets[0]].filter((x4) => x4 !== from), services: ["_ipp._tcp", "_ipps._tcp"] });
+    renderMdns(ms2);
     [...$("mdns").rows].at(-1).querySelector('[data-key="name"]').focus();
     updatePending();
   };
@@ -2790,11 +2810,11 @@
     ]);
   }
   $("addmdnsproxy").onclick = () => {
-    const ms = readMdnsProxy(), nets = netNames();
+    const ms2 = readMdnsProxy(), nets = netNames();
     const from = nets.find((x4) => x4 !== nets[0]) ?? nets[0];
     const to = [nets[0], ...$("wgon").checked ? ["wireguard"] : []].filter((x4) => x4 !== from);
-    ms.push({ name: ms.some((m5) => m5.name === "printers-dns") ? "" : "printers-dns", from, to, services: ["_ipp._tcp", "_ipps._tcp"] });
-    renderMdnsProxy(ms);
+    ms2.push({ name: ms2.some((m5) => m5.name === "printers-dns") ? "" : "printers-dns", from, to, services: ["_ipp._tcp", "_ipps._tcp"] });
+    renderMdnsProxy(ms2);
     [...$("mdnsproxy").rows].at(-1).querySelector('[data-key="name"]').focus();
     updatePending();
   };
@@ -3030,7 +3050,7 @@
   }
   function drawRate() {
     const svg = $("ratechart"), s3 = rateHist;
-    const W = Math.max(svg.clientWidth, 200), H2 = 150, L2 = 80, R = 6, T4 = 8, B3 = 20;
+    const W = Math.max(svg.clientWidth, 200), H2 = Math.max(svg.clientHeight, 150), L2 = 80, R = 6, T4 = 8, B3 = 20;
     svg.setAttribute("viewBox", `0 0 ${W} ${H2}`);
     const max = niceMax(Math.max(0, ...s3.flat()));
     const x4 = (i4) => L2 + (W - L2 - R) * (RATE_N - s3.length + i4) / (RATE_N - 1);
@@ -3068,6 +3088,62 @@
     const h4 = $("ratehair");
     if (h4) h4.setAttribute("visibility", "hidden");
   });
+  var SPARK_N = 60;
+  var connHist = [];
+  function spark(id, v4, color) {
+    const svg = $(id);
+    if (!svg) return;
+    if (v4.length < 2) {
+      svg.innerHTML = "";
+      return;
+    }
+    const max = Math.max(...v4) || 1, step2 = 120 / (SPARK_N - 1), x0 = 120 - step2 * (v4.length - 1);
+    const pts = v4.map((y5, i4) => `${(x0 + i4 * step2).toFixed(1)} ${(29 - 27 * y5 / max).toFixed(1)}`);
+    const line = "M" + pts.join(" L");
+    svg.innerHTML = `<path d="${line} L120 30 L${x0.toFixed(1)} 30 Z" fill="var(${color})" opacity=".13"/><path d="${line}" fill="none" stroke="var(${color})" stroke-width="1.6" vector-effect="non-scaling-stroke"/>`;
+  }
+  var snap = (q2) => q2 && {
+    us: q2.delay.us,
+    pkts: q2.delay.pkts,
+    eus: q2.delay.echo_us,
+    epkts: q2.delay.echo_pkts,
+    dropped: q2.dropped,
+    ecn: q2.ecn_marked,
+    kbit: q2.shaped_kbit
+  };
+  var Q_WINDOW_MS = 3e4;
+  var qHist = [];
+  var wanName = "";
+  function trackOverview(st2) {
+    wanName = st2.interfaces[0]?.name ?? "";
+    connHist.push(st2.conntrack);
+    if (connHist.length > SPARK_N) connHist.shift();
+    const t4 = performance.now();
+    qHist.push({ t: t4, down: snap(st2.ingress ?? st2.interfaces[1]?.qdisc ?? null), up: snap(st2.interfaces[0]?.qdisc ?? null) });
+    while (qHist.length > 2 && t4 - qHist[1].t >= Q_WINDOW_MS) qHist.shift();
+  }
+  var ms = (us) => us < 100 ? "< 0.1 ms" : (us / 1e3).toFixed(us < 1e4 ? 1 : 0) + " ms";
+  function qrow(name, color, a5, b3, now) {
+    if (!a5 || !b3 || b3.pkts < a5.pkts) return "";
+    const pk = b3.pkts - a5.pkts, ep = b3.epkts - a5.epkts;
+    const avg2 = pk ? ms((b3.us - a5.us) / pk) : "–", ping = ep ? ms((b3.eus - a5.eus) / ep) : "no pings";
+    const drops = b3.dropped - a5.dropped, ecn = b3.ecn - a5.ecn;
+    const fill = b3.kbit && now != null ? Math.min(100, now / (b3.kbit * 10)) : 0;
+    return `<div class="qrow"><div class="qhead"><span>${name}</span><span class="muted">${now != null ? bits(now) : "–"}${b3.kbit ? " of " + bits(b3.kbit * 1e3) : " · not shaped"}</span></div>` + (b3.kbit ? `<div class="fill"><i style="width:${fill.toFixed(1)}%;background:var(${color})"></i></div>` : "") + `<div class="qnums"><div><b>${ping}</b><span>pings</span></div><div><b>${avg2}</b><span>all packets</span></div></div><div class="qmore">${n(drops)} dropped · ${n(ecn)} ECN marked</div></div>`;
+  }
+  function drawOverview() {
+    const s3 = rateHist.slice(-SPARK_N);
+    spark("sp-down", s3.map((d4) => d4[0]), "--s1");
+    spark("sp-up", s3.map((d4) => d4[1]), "--s2");
+    spark("sp-conns", connHist, "--s3");
+    if (qHist.length < 2) {
+      $("qrows").innerHTML = '<p class="hint">collecting…</p>';
+      return;
+    }
+    const a5 = qHist[0], b3 = qHist[qHist.length - 1], r4 = ifRates[wanName];
+    $("qwin").textContent = `last ${Math.round((b3.t - a5.t) / 1e3)} s`;
+    $("qrows").innerHTML = qrow("Download", "--s1", a5.down, b3.down, r4?.rx) + qrow("Upload", "--s2", a5.up, b3.up, r4?.tx);
+  }
 
   // src/pages/routes.ts
   var routeOrig = [];
@@ -3745,12 +3821,16 @@ AllowedIPs = ${allowed}
       }
     }
     trackRates(st);
+    trackOverview(st);
     if (st.cpu) showCpu(st.cpu);
     showTemp(st.temp);
     showDisk(st.disk_health);
     showData(st.data);
     showMem(st.memory, st.heap, st.pool);
-    if (page === "") drawRate();
+    if (page === "") {
+      drawRate();
+      drawOverview();
+    }
     setAuthAvailable(!!st.mgmt.auth);
     showLogin();
     $("ver").textContent = `v${st.version} · ${st.build ?? "?"} · ${st.arch}`;
@@ -3777,8 +3857,8 @@ AllowedIPs = ${allowed}
       const r4 = ifRates[i4.name];
       return `<tr><td><b>${esc(i4.name)}</b>${i4.vlan ? `<br><span class="muted">VLAN ${i4.vlan.id}, PCP ${i4.vlan.pcp}</span>` : ""}</td><td>${esc(i4.model)}</td><td>${esc(i4.mac)}</td><td>${i4.link === null ? "–" : i4.link.up ? `<span class="up">up ${i4.link.mbps} Mbit/s${i4.link.full_duplex ? "" : " half"}</span>` : '<span class="down">down</span>'}</td><td>${i4.addrs.map(esc).join("<br>") || "–"}</td><td class=num>${n(i4.rx_packets)} pkts<br><span class="muted">${bytes(i4.rx_bytes)}</span>${i4.rx_no_buf ? `<br><span class="warn">${n(i4.rx_no_buf)} no buffer</span>` : ""}${i4.rx_missed ? `<br><span class="warn">${n(i4.rx_missed)} missed (NIC)</span>` : ""}</td><td class=num>${n(i4.tx_packets)} pkts<br><span class="muted">${bytes(i4.tx_bytes)}</span></td><td class=num>${r4 ? bits(r4.rx) + "<br>" + bits(r4.tx) : "–"}</td></tr>`;
     }).join("");
-    const qrow = (name, what, q2) => `<tr><td>${esc(name)} <span class="muted">(${what})</span></td><td>${q2.shaped_kbit === null ? "unshaped" : n(q2.shaped_kbit) + " kbit/s"}${q2.limit_bytes === void 0 ? "" : `<br><span class="muted">limit ${bytes(q2.limit_bytes)}${q2.shaped_kbit ? `, ${Math.round(q2.limit_bytes * 8 / q2.shaped_kbit)} ms` : ""}</span>`}</td><td class=num>${n(q2.sent)}</td><td class=num>${n(q2.dropped)}${q2.ack_drops ? `<br><span class="muted">${n(q2.ack_drops)} redundant ACKs</span>` : ""}${q2.overflow_drops ? `<br><span class="muted" title="dropped because the queue was full (the rest: the AQM)">${n(q2.overflow_drops)} queue full</span>` : ""}</td><td class=num>${n(q2.ecn_marked)}</td><td class=num>${n(q2.backlog_packets)} pkts</td></tr>`;
-    const qrows = "<tr><th>Queue</th><th>Shaper</th><th class=num>Sent</th><th class=num>Dropped</th><th class=num>ECN marked</th><th class=num>Queued now</th></tr>" + st.interfaces.map((i4) => qrow(i4.name + " egress", i4 === st.interfaces[0] ? "upload" : st.ingress ? "to the LAN, unshaped" : "download", i4.qdisc)).join("") + (st.ingress ? qrow("wan0 ingress", "download", st.ingress) : "");
+    const qrow2 = (name, what, q2) => `<tr><td>${esc(name)} <span class="muted">(${what})</span></td><td>${q2.shaped_kbit === null ? "unshaped" : n(q2.shaped_kbit) + " kbit/s"}${q2.limit_bytes === void 0 ? "" : `<br><span class="muted">limit ${bytes(q2.limit_bytes)}${q2.shaped_kbit ? `, ${Math.round(q2.limit_bytes * 8 / q2.shaped_kbit)} ms` : ""}</span>`}</td><td class=num>${n(q2.sent)}</td><td class=num>${n(q2.dropped)}${q2.ack_drops ? `<br><span class="muted">${n(q2.ack_drops)} redundant ACKs</span>` : ""}${q2.overflow_drops ? `<br><span class="muted" title="dropped because the queue was full (the rest: the AQM)">${n(q2.overflow_drops)} queue full</span>` : ""}</td><td class=num>${n(q2.ecn_marked)}</td><td class=num>${n(q2.backlog_packets)} pkts</td></tr>`;
+    const qrows = "<tr><th>Queue</th><th>Shaper</th><th class=num>Sent</th><th class=num>Dropped</th><th class=num>ECN marked</th><th class=num>Queued now</th></tr>" + st.interfaces.map((i4) => qrow2(i4.name + " egress", i4 === st.interfaces[0] ? "upload" : st.ingress ? "to the LAN, unshaped" : "download", i4.qdisc)).join("") + (st.ingress ? qrow2("wan0 ingress", "download", st.ingress) : "");
     $("qdiscs").innerHTML = qrows;
     $("qdiscs2").innerHTML = qrows;
     const ppp = p3 ? [["PPPoE", esc(p3.state) + (p3.sessions ? ` · ${n(p3.sessions)} session(s)` : "") + (p3.last_error ? ` · last: ${esc(p3.last_error)}` : "")]] : [];

@@ -64,15 +64,21 @@
     <h2>Overview</h2>
     <div class="tiles">
       <div class="tile"><span>WAN</span><b id="t-wan">–</b><small id="t-wan2"></small></div>
-      <div class="tile"><span>Download now</span><b id="t-down">–</b><small id="t-down2">WAN receive</small></div>
-      <div class="tile"><span>Upload now</span><b id="t-upl">–</b><small id="t-upl2">WAN send</small></div>
+      <div class="tile"><span>Download now</span><b id="t-down">–</b><small id="t-down2">WAN receive</small><svg class="spark" id="sp-down" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+      <div class="tile"><span>Upload now</span><b id="t-upl">–</b><small id="t-upl2">WAN send</small><svg class="spark" id="sp-up" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="tile"><span>Clients</span><b id="t-clients">–</b><small>DHCP leases</small></div>
-      <div class="tile"><span>Connections</span><b id="t-conns">–</b><small id="t-fwd"></small></div>
+      <div class="tile"><span>Connections</span><b id="t-conns">–</b><small id="t-fwd"></small><svg class="spark" id="sp-conns" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="tile"><span>Time (UTC)</span><b id="t-time">–</b><small id="t-time2"></small></div>
     </div>
-    <div class="card"><h3>WAN throughput</h3>
-      <div class="legend"><span><i style="background:var(--s1)"></i>Download</span><span><i style="background:var(--s2)"></i>Upload</span><span>last 5 minutes, every second</span></div>
-      <div class="chart"><svg id="ratechart" role="img" aria-label="WAN throughput"></svg><div id="ratetip" class="tip" hidden></div></div>
+    <div class="duo">
+      <div class="card"><h3>WAN throughput</h3>
+        <div class="legend"><span><i style="background:var(--s1)"></i>Download</span><span><i style="background:var(--s2)"></i>Upload</span><span>last 5 minutes, every second</span></div>
+        <div class="chart"><svg id="ratechart" role="img" aria-label="WAN throughput"></svg><div id="ratetip" class="tip" hidden></div></div>
+      </div>
+      <div class="card" id="qcard"><h3>Latency under load</h3>
+        <p class="hint">Time packets waited in CAKE, <span id="qwin">last 30 s</span>. Pings beside a busy flow show what a call or a game feels.</p>
+        <div id="qrows"></div>
+      </div>
     </div>
     <div class="card"><h3 id="cpuhead">CPU load per core</h3>
       <div class="legend"><span><i style="background:var(--s1)"></i>Datapath (forwarding, CAKE)</span><span><i style="background:var(--s2)"></i>Services (DHCP, DNS, web)</span><span><i style="background:var(--s3)"></i>Other (IRQs, timers)</span></div>

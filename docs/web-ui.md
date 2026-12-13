@@ -128,6 +128,13 @@ button picks light or dark (`lib/theme.ts`, kept in localStorage as `theme`; rem
 it matches the system). Menu icons are inline SVG (`svg.i`, stroke `currentColor`): the CSP
 allows no `data:` images and no fonts.
 
+Overview: the download, upload and connections tiles draw the last minute as a trend line
+(throughput from `rate_history_kbit`; connections kept by the page from when it opened, the router
+has no history of them). "Latency under load" takes two snapshots of the download queue (WAN
+ingress, else lan0's egress) and the upload queue (wan0's egress) up to 30 s apart: the `delay`
+sums' differences give the average wait of pings and of all packets, and drops and ECN marks
+over the same window. It shows only measured values, no grade.
+
 ## 4. Framework
 
 | Option | Gzipped | CSP | Step by step | Notes |
