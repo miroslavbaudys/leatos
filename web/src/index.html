@@ -397,14 +397,14 @@
       </form>
     </div>
     <div class="card" id="diskcard" hidden><h3>Disk health</h3>
-      <table class="kv" id="disks"></table>
+      <div id="disks"></div>
       <div class="row"><button id="selftest" class="plain" title="Short self-test in the background (SATA SMART or NVMe device self-test, about 2 minutes); the disk keeps working">Start a short self-test</button></div>
       <div id="diskmsg" class="msg"></div>
       <details id="diskattrs"><summary>SMART attributes</summary><table id="dattrs"></table></details>
       <p class="hint">Read at boot and every 30 minutes. Only SATA and NVMe disks report health; a virtual disk's values are its hypervisor's.</p>
     </div>
     <div class="card" id="datacard" hidden><h3>Disk usage</h3>
-      <table class="kv" id="datast"></table>
+      <div id="datast"></div>
       <div class="row"><button id="datacreate" class="plain" hidden>Create the data partition…</button><button id="dataformat" class="plain" hidden>Format the data partition…</button></div>
       <div id="dataplan" hidden>
         <pre id="dataplantext" class="msg"></pre>

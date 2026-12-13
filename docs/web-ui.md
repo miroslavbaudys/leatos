@@ -148,6 +148,13 @@ device where a preset's types are all there), DNS blocklists and local names (pa
 Each card's Add button sits in its header (`.cardhead`); a refused setting opens its entry
 (`openRouteIssues`, `openDnsIssues`, `openMdnsIssues`). Upstream DNS servers stay a list edited
 in place. Test helpers for the lists: `test/rows.ts`.
+Last batch (2026-12-13): Interfaces' network cards as a summary row per port (NIC, pin,
+moderation in effect) whose editor opens under it; every port's editor is drawn, closed ones
+hidden, as the form reader finds their fields by `data-path` (test `nicports.test.ts`). System's
+disk cards open with tiles (health, temperature, wear, hours on; disk size, data partition).
+Phones (checked at 400 px): summary rows and the Clients and DNS tables wrap only between words,
+so a wide table scrolls in its card instead of breaking names letter by letter; the top bar
+hides the build. Drop red, reject amber (how hard they refuse), accept green.
 - A multi-select's open / closed state, search and place stay on the DOM: they change on clicks
   and scrolling and must not reset when its list redraws.
 

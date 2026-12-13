@@ -3,6 +3,7 @@ import { api, ensureLogin, poll } from "../api";
 import { render } from "preact";
 import type { ComponentChildren } from "preact";
 import { Kv } from "../components/statusline";
+import { Tiles } from "./statuscards";
 import { $, bytes, dur, n } from "../lib/util";
 import type { Status } from "../types/status";
 
@@ -16,19 +17,24 @@ export function showDisk(list: Status["disk_health"]) {
   render(<>{list.map((d) => {
     const cls = d.verdict === "passed" ? "up" : d.verdict === "warning" ? "warn" : "down";
     const f = d.findings || [];
-    const r: [string, ComponentChildren][] = [[d.name + (d.store ? " (store)" : ""), d.desc],
-      ["Verdict", <>{d.verdict ? <span class={cls}>{d.verdict}</span> : "not read"}{f.length ? <><br />{muted(f.map((x, i) => <>{i ? <br /> : null}{x}</>))}</> : null}</>],
+    // Tiles: the verdict, temperature, wear and hours on; the rest as rows.
+    const tiles: [ComponentChildren, string, ComponentChildren?][] = [
+      [d.verdict ? <span class={cls}>{d.verdict}</span> : "not read", "Health", `${d.name}${d.store ? " (store)" : ""}`]];
+    if (d.verdict) tiles.push(
+      [dash(d.temperature_c, (t) => t + " °C"), "Temperature", d.temperature_warn_c != null ? `limit ${d.temperature_warn_c} °C` : undefined],
+      [dash(d.percentage_used, (u) => u + " %"), "Wear (life used)", d.used_estimated ? "estimated" : undefined],
+      [dash(d.power_on_hours, (h) => n(h) + " h"), "Powered on", d.power_cycles != null ? `${n(d.power_cycles)} power cycles` : undefined]);
+    const r: [string, ComponentChildren][] = [["Disk", d.desc],
+      ...(f.length ? [["Findings", muted(f.map((x, i) => <>{i ? <br /> : null}{x}</>))] as [string, ComponentChildren]] : []),
       ...(d.problem ? [["Problem", <span class="warn">{d.problem}</span>] as [string, ComponentChildren]] : [])];
     if (d.verdict) r.push(
-      ["Temperature", <>{dash(d.temperature_c, (t) => t + " °C")}{d.temperature_warn_c != null ? <> {muted(`(limit ${d.temperature_warn_c} °C)`)}</> : null}</>],
-      ["Wear", dash(d.percentage_used, (u) => u + " % used" + (d.used_estimated ? " (estimated)" : ""))],
       ...(d.spare_pct != null ? [["Spare", <>{d.spare_pct} %{d.spare_threshold_pct != null ? <> {muted(`(threshold ${d.spare_threshold_pct} %)`)}</> : null}</>] as [string, ComponentChildren]] : []),
       ["Errors", `media ${dash(d.media_errors)}, link ${dash(d.link_errors)}`],
-      ["Power", `${dash(d.power_on_hours, (h) => n(h) + " h")}, ${dash(d.power_cycles, n)} cycles, ${dash(d.unsafe_shutdowns, n)} unsafe shutdowns`],
+      ["Unsafe shutdowns", dash(d.unsafe_shutdowns, n)],
       ["Written", dash(d.bytes_written, bytes) + (d.written_per_day != null ? ` · ${bytes(d.written_per_day)} per day` : "")],
       ["Last self-test", d.last_self_test ? d.last_self_test.result + (d.last_self_test.at_hours != null ? ` at ${n(d.last_self_test.at_hours)} h` : "") : "none"],
       ["Read", `${dur(d.read_s_ago)} ago`]);
-    return <Kv rows={r} />;
+    return <><Tiles tiles={tiles} cls="addrs" /><table class="kv"><Kv rows={r} /></table></>;
   })}</>, $("disks"));
   if ($("diskattrs").open) showAttrs();
   selftestMsg(list);
@@ -67,7 +73,11 @@ export function showData(d: Status["data"]) {
     r.push(["Data partition", <>none <span class="muted">({d.note})</span></>]);
     r.push(["Create", d.create ? `p${d.create.partition}: ${mib(d.create.mib)} from ${mib(d.create.from_mib)}, ${d.create.areas}` : `not possible: ${d.create_refused ?? ""}`]);
   }
-  render(<Kv rows={r} />, $("datast"));
+  const used = d.used ? (d.areas ?? []).reduce((a, x) => a + (x.kind === "blob" ? x.used_bytes : x.in_use * 1048576), 0) : 0;
+  const tiles: [ComponentChildren, string, ComponentChildren?][] = [
+    [mib(d.disk_mib), "Disk", `${(d.partitions ?? []).length} partitions${free > 1 ? `, ${mib(free)} free` : ""}`],
+    d.used ? [mib(d.mib), "Data partition", `p${d.partition} · ${bytes(used)} in use`] : ["none", "Data partition", d.create ? "can be created" : undefined]];
+  render(<><Tiles tiles={tiles} cls="addrs" /><table class="kv"><Kv rows={r} /></table></>, $("datast"));
   $("datacreate").hidden = d.used || !d.create;
   $("dataformat").hidden = !(d.used || d.format);
 }

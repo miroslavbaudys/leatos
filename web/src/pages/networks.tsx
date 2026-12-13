@@ -1,7 +1,7 @@
 // Interfaces (NIC settings per port) and Networks (VLANs) pages, in Preact; the networks as
 // multiSelect items.
 import { render } from "preact";
-import { List, island } from "../components/edittable";
+import { List, changedPaths, island } from "../components/edittable";
 import type { Row } from "../components/edittable";
 import type { Item } from "../components/multiselect";
 import type { Status } from "../types/status";
@@ -17,46 +17,75 @@ import { status } from "../status";
 
 // ---- Network cards: a row per port name the router knows (/api/status port_names), present or
 // not, so a stored value can always be changed; each says what the port's NIC does with it and
-// what is in effect. The inputs are read generically by their data-path (no data-key): drawn
+// what is in effect. A summary row per port opens its editor under it. Every editor is drawn
+// (closed ones hidden): the inputs are read generically by their data-path (no data-key), drawn
 // with their saved value once (defaultValue), then left to the form.
+const nicOpen = signal<Set<string>>(new Set());
+const underPath = (paths: string[], p: string) => paths.some((x) => x === p || x.startsWith(p + "."));
 function NicPorts({ st }: { st: Status }) {
   const ifs = st.interfaces ?? [];
   const names = [...new Set([...(st.port_names ?? []), ...ifs.map((i) => i.name)])];
   const byName = Object.fromEntries(ifs.map((i) => [i.name, i]));
   const saved = (path: string) => (cfgOrig ? getp(cfgOrig, path) : undefined) ?? "";
-  const field = (name: string, dir: "rx" | "tx") => {
+  const inEffect = (name: string, dir: "rx" | "tx") => {
     const i = byName[name], us = i?.[`${dir}_moderation_us`];
-    return <td>
-      <input type="number" min="0" max="8191" placeholder="0" style={{ width: "7em" }} data-path={`port.${name}.${dir}_moderation_us`} data-opt=""
-        defaultValue={saved(`port.${name}.${dir}_moderation_us`)} aria-label={`${name} ${dir.toUpperCase()} interrupt moderation, µs`} />
-      <div class="muted">{!i ? "applies when a NIC appears"
-        : us == null ? (dir === "rx" ? "not on this NIC: ignored" : "no own TX interrupt here: ignored")
-        : `in effect: ${us ? us + " µs" : "off"}`}</div>
-    </td>;
+    return !i ? "applies when a NIC appears" : us == null ? (dir === "rx" ? "not on this NIC: ignored" : "no own TX interrupt here: ignored")
+      : `in effect: ${us ? us + " µs" : "off"}`;
   };
+  const field = (name: string, dir: "rx" | "tx", label: string) =>
+    <label>{label}
+      <input type="number" min="0" max="8191" placeholder="0" data-path={`port.${name}.${dir}_moderation_us`} data-opt=""
+        defaultValue={saved(`port.${name}.${dir}_moderation_us`)} />
+      <span class="hint">{inEffect(name, dir)}</span></label>;
   // Ports by MAC: pin the port's name to a NIC (empty = PCI order).
-  const pin = (name: string) => {
+  const pinState = (name: string) => {
     const i = byName[name], pinned = saved(`port.${name}.mac`);
+    return !pinned ? "PCI order" : i?.mac === pinned ? "pinned to its NIC"
+      : `pinned to ${pinned}: no NIC has it, so ${name} took the next NIC in PCI order (pins apply at boot)`;
+  };
+  const pin = (name: string) => {
+    const i = byName[name];
     const take = (e: MouseEvent) => {
-      const inp = (e.currentTarget as HTMLElement).parentElement.querySelector("input");
+      const inp = (e.currentTarget as HTMLElement).closest("label").querySelector("input");
       inp.value = i?.mac ?? "";
       inp.dispatchEvent(new Event("change", { bubbles: true }));
     };
-    return <td style={{ whiteSpace: "nowrap" }}>
-      <input type="text" placeholder={i?.mac ?? "aa:bb:cc:dd:ee:ff"} style={{ width: "11em" }} spellcheck={false} data-path={`port.${name}.mac`} data-opt=""
-        defaultValue={saved(`port.${name}.mac`)} aria-label={`${name}: pin to the NIC with this MAC`} />
-      {" "}<button type="button" title="Pin this port to the NIC it is on now" disabled={!i} onClick={take}>Pin</button>
-      <div class="muted" style={{ whiteSpace: "normal", maxWidth: "17em" }}>{!pinned ? "PCI order" : i?.mac === pinned ? "on its NIC"
-        : `no NIC has this MAC: ${name} took the next NIC in PCI order (pins apply at boot)`}</div>
-    </td>;
+    return <label>Pinned to MAC (empty = PCI order)
+      <span class="row svcrow">
+        <input type="text" placeholder={i?.mac ?? "aa:bb:cc:dd:ee:ff"} spellcheck={false} data-path={`port.${name}.mac`} data-opt=""
+          defaultValue={saved(`port.${name}.mac`)} />
+        <button type="button" class="plain" title="Pin this port to the NIC it is on now" disabled={!i} onClick={take}>Use this NIC's</button>
+      </span>
+      <span class="hint">{pinState(name)}</span></label>;
   };
+  const effect = (name: string) => {
+    const i = byName[name];
+    if (!i) return <span class="muted">–</span>;
+    const v = (us: number | null) => us == null ? "–" : us ? `${us} µs` : "off";
+    return <>{v(i.rx_moderation_us)} <span class="muted">/</span> {v(i.tx_moderation_us)}</>;
+  };
+  const open = nicOpen.value, changed = changedPaths.value, bad = issuePaths.value;
+  const toggle = (name: string) => { const o = new Set(open); if (o.has(name)) o.delete(name); else o.add(name); nicOpen.value = o; };
   return <>
-    <tr>{["Port", "NIC", "Pinned to MAC", "RX interrupt moderation, µs", "TX-completion interrupt moderation, µs"].map((h) => <th>{h}</th>)}</tr>
-    {names.map((n) => <tr key={n}>
-      <td style={{ whiteSpace: "nowrap" }}><b>{n}</b></td>
-      {byName[n] ? <td>{byName[n].model}<div class="muted" style={{ whiteSpace: "nowrap" }}>{byName[n].mac}</div></td> : <td class="muted">none on this port now</td>}
-      {pin(n)}{field(n, "rx")}{field(n, "tx")}
-    </tr>)}
+    <tr><th>Port</th><th>NIC</th><th>Pinned</th><th>Interrupt moderation RX / TX</th><th></th></tr>
+    {names.map((name) => {
+      const i = byName[name], on = open.has(name) || underPath(bad, `port.${name}`);
+      const mk = underPath(bad, `port.${name}`) ? <i class="mk bad" title="The router refused a setting here"></i>
+        : underPath(changed, `port.${name}`) ? <i class="mk" title="Unsaved changes"></i> : null;
+      return <>
+        <tr key={name} class={"orow" + (on ? " open" : "")} data-port={name} onClick={() => toggle(name)}>
+          <td class="oname">{name}</td>
+          <td>{i ? <>{i.model} <span class="muted mono">{i.mac}</span></> : <span class="muted">none on this port now</span>}</td>
+          <td class={saved(`port.${name}.mac`) && i?.mac !== saved(`port.${name}.mac`) ? "warn" : "muted"}>{pinState(name).split(":")[0]}</td>
+          <td>{effect(name)}</td>
+          <td class="mkc">{mk}</td>
+        </tr>
+        <tr key={name + "-edit"} class="oedit" hidden={!on}><td colSpan={5}>
+          <div class="form">{pin(name)}{field(name, "rx", "RX interrupt moderation, µs (0 = off)")}{field(name, "tx", "TX-completion moderation, µs (0 = off)")}</div>
+          <div class="row ofoot"><span class="grow"></span><button type="button" class="plain" onClick={() => toggle(name)}>Close</button></div>
+        </td></tr>
+      </>;
+    })}
   </>;
 }
 // The first time: out with index.html's "Waiting…" row (inside the parser's own <tbody>, which
