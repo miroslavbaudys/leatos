@@ -118,6 +118,16 @@ could compare a live `/api/status` with them). The check is not strict: `strict:
 lookups later). The functions that take status or config parts are annotated, so what they read
 is checked.
 
+The look (2026-12-13, mockup on a private design canvas): `src/style.css` starts with its tokens,
+light in `:root`, dark from `prefers-color-scheme` or `html[data-theme=dark]`: colours (`--bg`,
+`--card`, `--raised`, `--line`, `--fg`, `--muted`, `--accent` with `--onaccent` and
+`--accentbg`, `--ok`/`--bad`/`--warn` with their `*bg`), radii `--r` (cards) and `--rs`
+(controls), spacing `--gap` and `--pad`, shadows `--shadow` and `--pop`. New rules use these, not
+literal values. A `button` is the main action (accent), `button.plain` any other. The top bar's
+button picks light or dark (`lib/theme.ts`, kept in localStorage as `theme`; removed again when
+it matches the system). Menu icons are inline SVG (`svg.i`, stroke `currentColor`): the CSP
+allows no `data:` images and no fonts.
+
 ## 4. Framework
 
 | Option | Gzipped | CSP | Step by step | Notes |

@@ -25,6 +25,9 @@ import "./pages/wireguard";
 import { authAvailable, lock, setAuthAvailable, showLogin, startLive, token, unlock } from "./api";
 import { loadConfig } from "./config";
 import { route } from "./nav";
+import { initTheme } from "./lib/theme";
+
+initTheme();
 
 // The menu sticks below the top bar, whose height depends on fonts and on
 // how its status line wraps: --toph follows the bar's real height.
