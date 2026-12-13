@@ -5,11 +5,12 @@ import type { Config } from "./types/config";
 import { api, authAvailable, ensureLogin, lock, poll, setToken } from "./api";
 import { ask } from "./components/dialogs";
 import { setEdited } from "./components/edittable";
-import { $, esc } from "./lib/util";
+import { render } from "preact";
+import { $ } from "./lib/util";
 import { pageOf } from "./nav";
 import { readBlock, readHosts, renderBlock, renderHostWarn, renderHosts } from "./pages/dns";
 import { readFwds, readRedirs, readRules, readZones, renderFwds, renderMatrix, renderRedirs, renderRules, renderZones } from "./pages/firewall";
-import { readStatics, staticHead, staticRow } from "./pages/lan";
+import { readStatics, renderStatics } from "./pages/lan";
 import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy, renderMdnsProxyWarn, renderMdnsWarn } from "./pages/mdns";
 import { readNets, refreshPortMenus, renderNets } from "./pages/networks";
 import { readRoutes, renderRoutes } from "./pages/routes";
@@ -71,8 +72,7 @@ function fillForm(c: Config) {
   $("wsip").value = c.wan?.static?.ipv4 ?? "";
   $("wsgw").value = c.wan?.static?.gateway ?? "";
   $("wsdns").value = (c.wan?.static?.dns ?? []).join(", ");
-  staticHead();
-  (getp(c, lanPath("dhcp.static")) ?? []).forEach((s) => staticRow(s));
+  renderStatics(getp(c, lanPath("dhcp.static")) ?? []);
   pppoeVisibility();
   renderZones(c.zone ?? []);
   renderNets(c.network ?? []);
@@ -234,11 +234,12 @@ export async function loadConfig() {
 }
 function showReview(issues = []) {
   const ch = changes();
-  $("issues").innerHTML = issues.length ? "Not saved:<br>" + issues.map((x) =>
-    `<a href="#/${pageOf(x.path)}" data-close>${esc(x.path)}</a>: ${esc(x.msg)}`).join("<br>") : "";
-  $("difftab").innerHTML = ch.length ? "<tr><th>Setting</th><th>Saved</th><th>New</th></tr>" + ch.map((c) =>
-    `<tr><td><a href="#/${pageOf(c.path)}" data-close>${esc(c.path)}</a></td><td class="old">${esc(c.old ?? "(default)")}</td><td class="new">${esc(c.new ?? "(default)")}</td></tr>`).join("")
-    : "<tr><td>No changes.</td></tr>";
+  const go = (path: string) => <a href={`#/${pageOf(path)}`} data-close>{path}</a>;
+  render(issues.length ? <>Not saved:{issues.map((x) => <><br />{go(x.path)}: {x.msg}</>)}</> : null, $("issues"));
+  render(ch.length ? <>
+    <tr><th>Setting</th><th>Saved</th><th>New</th></tr>
+    {ch.map((c) => <tr><td>{go(c.path)}</td><td class="old">{c.old ?? "(default)"}</td><td class="new">{c.new ?? "(default)"}</td></tr>)}
+  </> : <tr><td>No changes.</td></tr>, $("difftab"));
   if (!$("reviewdlg").open) $("reviewdlg").showModal();
 }
 $("reviewdlg").onclick = (ev) => { if (ev.target.hasAttribute?.("data-close")) $("reviewdlg").close(); };

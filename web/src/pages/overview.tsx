@@ -1,4 +1,6 @@
-// Overview: CPU load per core, temperature, memory and throughput charts.
+// Overview: CPU load per core, temperature, memory and throughput charts (SVG drawn from numbers
+// only, as strings); the tables and the latency card in Preact.
+import { render } from "preact";
 import { $, bits, bytes, n } from "../lib/util";
 import { page } from "../nav";
 import type { Status } from "../types/status";
@@ -12,9 +14,11 @@ const pct = (p) => (p / 10).toFixed(1) + " %";
 function cpuChart(c) {
   if (!$("cpu" + c)) {
     const box = document.createElement("div");
-    box.innerHTML = `<div class="stat"><div><b>Core ${c}</b></div><div><b id="cpunow${c}">–</b> <span>last second</span></div>` +
-      `<div><b id="cpuavg${c}">–</b> <span id="cpuavgl${c}">average</span></div></div>` +
-      `<div class="chart"><svg id="cpu${c}" role="img" aria-label="CPU load of core ${c} over the last 5 minutes"></svg><div id="cputip${c}" class="tip" hidden></div></div>`;
+    render(<>
+      <div class="stat"><div><b>Core {c}</b></div><div><b id={"cpunow" + c}>–</b> <span>last second</span></div>
+        <div><b id={"cpuavg" + c}>–</b> <span id={"cpuavgl" + c}>average</span></div></div>
+      <div class="chart"><svg id={"cpu" + c} role="img" aria-label={`CPU load of core ${c} over the last 5 minutes`}></svg><div id={"cputip" + c} class="tip" hidden></div></div>
+    </>, box);
     $("cpucharts").append(box);
     $("cpu" + c).addEventListener("pointermove", (ev) => cpuHover(c, ev));
     $("cpu" + c).addEventListener("pointerleave", () => {
@@ -167,13 +171,13 @@ export function showCpu(cpu: Status["cpu"]) {
     $("cpuavgl" + c).textContent = secs >= 60 ? `average, last ${Math.round(secs / 60)} min` : `average, last ${secs} s`;
     if (page === "") drawCpu(c);
   });
-  const head = cpuCores.map((_, c) => `<th>Core ${c}: total / datapath / services</th>`).join("");
-  const rows10 = [];
-  for (let i = 0; i < 10; i++) {
-    const cells = cpuCores.map((s) => { const d = s[s.length - 1 - i]; return `<td>${d ? `${pct(d[0])} / ${pct(d[1])} / ${pct(d[2])}` : "–"}</td>`; }).join("");
-    rows10.push(`<tr><td>${i}</td>${cells}</tr>`);
-  }
-  $("cputab").innerHTML = `<tr><th>Seconds ago</th>${head}</tr>` + rows10.join("");
+  render(<>
+    <tr><th>Seconds ago</th>{cpuCores.map((_, c) => <th>Core {c}: total / datapath / services</th>)}</tr>
+    {[...Array(10).keys()].map((i) => <tr><td>{i}</td>{cpuCores.map((s) => {
+      const d = s[s.length - 1 - i];
+      return <td>{d ? `${pct(d[0])} / ${pct(d[1])} / ${pct(d[2])}` : "–"}</td>;
+    })}</tr>)}
+  </>, $("cputab"));
 }
 
 // ================= Throughput =================
@@ -269,25 +273,28 @@ export function trackOverview(st: Status) {
   while (qHist.length > 2 && t - qHist[1].t >= Q_WINDOW_MS) qHist.shift();
 }
 const ms = (us: number) => us < 100 ? "< 0.1 ms" : (us / 1000).toFixed(us < 10_000 ? 1 : 0) + " ms";
-function qrow(name: string, color: string, a: QSnap | null, b: QSnap | null, now: number | undefined) {
-  if (!a || !b || b.pkts < a.pkts) return "";
+function QRow({ name, color, a, b, now }: { name: string; color: string; a: QSnap | null; b: QSnap | null; now: number | undefined }) {
+  if (!a || !b || b.pkts < a.pkts) return null;
   const pk = b.pkts - a.pkts, ep = b.epkts - a.epkts;
-  const avg = pk ? ms((b.us - a.us) / pk) : "–", ping = ep ? ms((b.eus - a.eus) / ep) : "no pings";
-  const drops = b.dropped - a.dropped, ecn = b.ecn - a.ecn;
   const fill = b.kbit && now != null ? Math.min(100, now / (b.kbit * 10)) : 0;
-  return `<div class="qrow"><div class="qhead"><span>${name}</span><span class="muted">${now != null ? bits(now) : "–"}${b.kbit ? " of " + bits(b.kbit * 1000) : " · not shaped"}</span></div>` +
-    (b.kbit ? `<div class="fill"><i style="width:${fill.toFixed(1)}%;background:var(${color})"></i></div>` : "") +
-    `<div class="qnums"><div><b>${ping}</b><span>pings</span></div><div><b>${avg}</b><span>all packets</span></div></div>` +
-    `<div class="qmore">${n(drops)} dropped · ${n(ecn)} ECN marked</div></div>`;
+  return <div class="qrow">
+    <div class="qhead"><span>{name}</span><span class="muted">{now != null ? bits(now) : "–"}{b.kbit ? " of " + bits(b.kbit * 1000) : " · not shaped"}</span></div>
+    {b.kbit ? <div class="fill"><i style={{ width: `${fill.toFixed(1)}%`, background: `var(${color})` }}></i></div> : null}
+    <div class="qnums">
+      <div><b>{ep ? ms((b.eus - a.eus) / ep) : "no pings"}</b><span>pings</span></div>
+      <div><b>{pk ? ms((b.us - a.us) / pk) : "–"}</b><span>all packets</span></div>
+    </div>
+    <div class="qmore">{n(b.dropped - a.dropped)} dropped · {n(b.ecn - a.ecn)} ECN marked</div>
+  </div>;
 }
 export function drawOverview() {
   const s = rateHist.slice(-SPARK_N);
   spark("sp-down", s.map((d) => d[0]), "--s1");
   spark("sp-up", s.map((d) => d[1]), "--s2");
   spark("sp-conns", connHist, "--s3");
-  if (qHist.length < 2) { $("qrows").innerHTML = '<p class="hint">collecting…</p>'; return; }
+  if (qHist.length < 2) { render(<p class="hint">collecting…</p>, $("qrows")); return; }
   // The rates the tiles show (byte counters), so the two agree.
   const a = qHist[0], b = qHist[qHist.length - 1], r = ifRates[wanName];
   $("qwin").textContent = `last ${Math.round((b.t - a.t) / 1000)} s`;
-  $("qrows").innerHTML = qrow("Download", "--s1", a.down, b.down, r?.rx) + qrow("Upload", "--s2", a.up, b.up, r?.tx);
+  render(<><QRow name="Download" color="--s1" a={a.down} b={b.down} now={r?.rx} /><QRow name="Upload" color="--s2" a={a.up} b={b.up} now={r?.tx} /></>, $("qrows"));
 }

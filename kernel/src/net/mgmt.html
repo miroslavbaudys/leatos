@@ -772,9 +772,7 @@
 (() => {
   // src/lib/util.ts
   var $ = (id) => document.getElementById(id);
-  var esc = (s3) => String(s3).replace(/[&<>"]/g, (c4) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c4]);
   var n = (x4) => Number(x4).toLocaleString();
-  var rows = (pairs) => pairs.map(([k4, v4]) => `<tr><th>${esc(k4)}</th><td>${v4}</td></tr>`).join("");
   var dur = (s3) => {
     const d4 = Math.floor(s3 / 86400), h4 = Math.floor(s3 % 86400 / 3600), m5 = Math.floor(s3 % 3600 / 60);
     return (d4 ? d4 + "d " : "") + h4 + "h " + m5 + "m " + s3 % 60 + "s";
@@ -2148,9 +2146,9 @@
   // src/components/multiselect.tsx
   var gone = (v4) => v4 === "wireguard" ? ["wireguard", "WireGuard peers (WireGuard off)", "WireGuard peers"] : [v4, `${v4} (gone)`, v4];
   function MselBody({ items, value, onChange, empty = "None", all = "", disabled = false }) {
-    const first = _2(value);
+    const first2 = _2(value);
     const have = new Set(items.map(([v4]) => v4));
-    const extra = [.../* @__PURE__ */ new Set([...first.current, ...value])].filter((v4) => !have.has(v4)).map(gone);
+    const extra = [.../* @__PURE__ */ new Set([...first2.current, ...value])].filter((v4) => !have.has(v4)).map(gone);
     const list = [...items, ...extra];
     const btn = _2(null), panel = _2(null);
     const search = _2(null), nomatch = _2(null);
@@ -2182,7 +2180,7 @@
       }
     };
     const host = () => btn.current.parentElement;
-    const set = (v4) => {
+    const set2 = (v4) => {
       onChange(v4);
       host().dispatchEvent(new Event("change", { bubbles: true }));
     };
@@ -2241,30 +2239,18 @@
           /* @__PURE__ */ a4("p", { ref: nomatch, hidden: true, children: "No match." })
         ] }),
         /* @__PURE__ */ a4("div", { class: "msel-foot", children: all ? link(all, () => {
-          set([]);
+          set2([]);
           open(false);
           btn.current.focus();
         }, `Nothing ticked: ${all.toLowerCase()}`) : /* @__PURE__ */ a4($2, { children: [
-          link("Select all", () => set(list.map(([v4]) => v4))),
-          link("Clear", () => set([]))
+          link("Select all", () => set2(list.map(([v4]) => v4))),
+          link("Clear", () => set2([]))
         ] }) })
       ] })
     ] });
   }
   function MultiSelect({ dataKey, path, ...p3 }) {
     return /* @__PURE__ */ a4("div", { class: "msel", "data-key": dataKey, "data-path": path, children: /* @__PURE__ */ a4(MselBody, { ...p3 }) });
-  }
-  function multiSelect({ key, items, chosen = [], empty = "None", all = "" }) {
-    const host = document.createElement("div");
-    host.className = "msel";
-    host.dataset.key = key;
-    let value = chosen;
-    const draw = () => J(/* @__PURE__ */ a4(MselBody, { items, value, empty, all, onChange: (v4) => {
-      value = v4;
-      draw();
-    } }), host);
-    draw();
-    return host;
   }
   document.addEventListener("click", (e4) => {
     for (const m5 of document.querySelectorAll(".msel")) if (!m5.contains(e4.target) && !m5.querySelector(".msel-panel").hidden) m5.msel.open(false);
@@ -2396,8 +2382,8 @@
   var words = (s3) => String(s3 ?? "").split(",").map((x4) => x4.trim()).filter((x4) => x4);
 
   // src/components/statusline.tsx
-  function Kv({ rows: rows2 }) {
-    return /* @__PURE__ */ a4($2, { children: rows2.map(([k4, v4]) => /* @__PURE__ */ a4("tr", { children: [
+  function Kv({ rows }) {
+    return /* @__PURE__ */ a4($2, { children: rows.map(([k4, v4]) => /* @__PURE__ */ a4("tr", { children: [
       /* @__PURE__ */ a4("th", { children: k4 }),
       /* @__PURE__ */ a4("td", { children: v4 })
     ] })) });
@@ -2418,85 +2404,93 @@
     };
   }
 
-  // src/pages/lan.ts
-  function staticRow(s3 = {}) {
-    if (!$("statics").rows.length) staticHead();
-    const tr = document.createElement("tr");
-    for (const [k4, ph] of [["mac", "52:54:00:12:34:56"], ["ip", "192.168.1.10"], ["hostname", "name (optional)"]]) {
-      const td2 = document.createElement("td"), inp = document.createElement("input");
-      inp.dataset.key = k4;
-      inp.placeholder = ph;
-      inp.value = s3[k4] ?? "";
-      td2.append(inp);
-      tr.append(td2);
+  // src/pages/lan.tsx
+  var KEYS = ["mac", "ip", "hostname"];
+  var statics = new List(
+    (s3) => ({ mac: s3.mac ?? "", ip: s3.ip ?? "", hostname: s3.hostname ?? "" }),
+    (f5, o5) => {
+      for (const k4 of KEYS) {
+        const v4 = String(f5[k4] ?? "").trim();
+        if (v4) o5[k4] = v4;
+        else delete o5[k4];
+      }
+      return o5;
     }
-    const td = document.createElement("td"), b3 = document.createElement("button");
-    b3.type = "button";
-    b3.className = "plain";
-    b3.textContent = "Remove";
-    b3.onclick = () => {
-      tr.remove();
-      renumber();
-      updatePending();
-      showLeases();
-    };
-    td.append(b3);
-    tr.append(td);
-    $("statics").append(tr);
-    renumber();
-  }
-  function staticHead() {
-    $("statics").innerHTML = "<tr><th>MAC</th><th>IP address</th><th>Name</th><th></th></tr>";
-  }
-  function renumber() {
-    [...$("statics").rows].slice(1).forEach((tr, i4) => tr.querySelectorAll("input").forEach((inp) => {
-      inp.dataset.path = lanPath(`dhcp.static[${i4}].${inp.dataset.key}`);
-    }));
+  );
+  statics.draw = island(() => $("statics"), () => /* @__PURE__ */ a4(EditTable, { list: statics, head: ["MAC", "IP address", "Name", ""], path: (_5, i4) => lanPath(`dhcp.static[${i4}]`), children: () => /* @__PURE__ */ a4($2, { children: [
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Text, { k: "mac", placeholder: "52:54:00:12:34:56" }) }),
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Text, { k: "ip", placeholder: "192.168.1.10" }) }),
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Text, { k: "hostname", placeholder: "name (optional)" }) }),
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Remove, { then: showLeases }) })
+  ] }) }));
+  function renderStatics(list) {
+    statics.set(list);
   }
   function readStatics() {
-    return [...$("statics").rows].slice(1).map((tr) => {
-      const o5 = {};
-      tr.querySelectorAll("input").forEach((i4) => {
-        if (i4.value.trim()) o5[i4.dataset.key] = i4.value.trim();
-      });
-      return o5;
-    }).filter((o5) => Object.keys(o5).length);
+    return (statics.loaded ? statics.values() : getp(cfgOrig, lanPath("dhcp.static")) ?? []).filter((o5) => Object.keys(o5).length);
+  }
+  function addStatic(s3) {
+    statics.add(s3, false);
   }
   $("addstatic").onclick = () => {
-    staticRow();
+    statics.add({ mac: "", ip: "" }, false);
+    [...$("statics").rows].at(-1).querySelector('[data-key="mac"]').focus();
     updatePending();
   };
 
-  // src/pages/disk.ts
+  // src/pages/disk.tsx
   function showDisk(list) {
     $("diskcard").hidden = !list?.length;
     if (!list?.length) return;
     const dash = (v4, f5 = (x4) => x4) => v4 === null || v4 === void 0 ? "–" : f5(v4);
-    $("disks").innerHTML = list.map((d4) => {
+    const muted2 = (t4) => /* @__PURE__ */ a4("span", { class: "muted", children: t4 });
+    J(/* @__PURE__ */ a4($2, { children: list.map((d4) => {
       const cls = d4.verdict === "passed" ? "up" : d4.verdict === "warning" ? "warn" : "down";
-      const v4 = d4.verdict ? `<span class="${cls}">${esc(d4.verdict)}</span>` : "not read";
-      const f5 = (d4.findings || []).map(esc).join("<br>");
-      return rows([
-        [d4.name + (d4.store ? " (store)" : ""), esc(d4.desc)],
-        ["Verdict", v4 + (f5 ? `<br><span class="muted">${f5}</span>` : "")],
-        ...d4.problem ? [["Problem", `<span class="warn">${esc(d4.problem)}</span>`]] : [],
-        ...d4.verdict ? [
-          ["Temperature", dash(d4.temperature_c, (t4) => t4 + " °C") + (d4.temperature_warn_c != null ? ` <span class="muted">(limit ${d4.temperature_warn_c} °C)</span>` : "")],
-          ["Wear", dash(d4.percentage_used, (u4) => u4 + " % used" + (d4.used_estimated ? " (estimated)" : ""))],
-          ...d4.spare_pct != null ? [["Spare", d4.spare_pct + " %" + (d4.spare_threshold_pct != null ? ` <span class="muted">(threshold ${d4.spare_threshold_pct} %)</span>` : "")]] : [],
-          ["Errors", `media ${dash(d4.media_errors)}, link ${dash(d4.link_errors)}`],
-          ["Power", `${dash(d4.power_on_hours, (h4) => n(h4) + " h")}, ${dash(d4.power_cycles, n)} cycles, ${dash(d4.unsafe_shutdowns, n)} unsafe shutdowns`],
-          ["Written", dash(d4.bytes_written, bytes) + (d4.written_per_day != null ? ` · ${bytes(d4.written_per_day)} per day` : "")],
-          ["Last self-test", d4.last_self_test ? esc(d4.last_self_test.result) + (d4.last_self_test.at_hours != null ? ` at ${n(d4.last_self_test.at_hours)} h` : "") : "none"],
-          ["Read", `${dur(d4.read_s_ago)} ago`]
-        ] : []
-      ]);
-    }).join("");
+      const f5 = d4.findings || [];
+      const r4 = [
+        [d4.name + (d4.store ? " (store)" : ""), d4.desc],
+        ["Verdict", /* @__PURE__ */ a4($2, { children: [
+          d4.verdict ? /* @__PURE__ */ a4("span", { class: cls, children: d4.verdict }) : "not read",
+          f5.length ? /* @__PURE__ */ a4($2, { children: [
+            /* @__PURE__ */ a4("br", {}),
+            muted2(f5.map((x4, i4) => /* @__PURE__ */ a4($2, { children: [
+              i4 ? /* @__PURE__ */ a4("br", {}) : null,
+              x4
+            ] })))
+          ] }) : null
+        ] })],
+        ...d4.problem ? [["Problem", /* @__PURE__ */ a4("span", { class: "warn", children: d4.problem })]] : []
+      ];
+      if (d4.verdict) r4.push(
+        ["Temperature", /* @__PURE__ */ a4($2, { children: [
+          dash(d4.temperature_c, (t4) => t4 + " °C"),
+          d4.temperature_warn_c != null ? /* @__PURE__ */ a4($2, { children: [
+            " ",
+            muted2(`(limit ${d4.temperature_warn_c} °C)`)
+          ] }) : null
+        ] })],
+        ["Wear", dash(d4.percentage_used, (u4) => u4 + " % used" + (d4.used_estimated ? " (estimated)" : ""))],
+        ...d4.spare_pct != null ? [["Spare", /* @__PURE__ */ a4($2, { children: [
+          d4.spare_pct,
+          " %",
+          d4.spare_threshold_pct != null ? /* @__PURE__ */ a4($2, { children: [
+            " ",
+            muted2(`(threshold ${d4.spare_threshold_pct} %)`)
+          ] }) : null
+        ] })]] : [],
+        ["Errors", `media ${dash(d4.media_errors)}, link ${dash(d4.link_errors)}`],
+        ["Power", `${dash(d4.power_on_hours, (h4) => n(h4) + " h")}, ${dash(d4.power_cycles, n)} cycles, ${dash(d4.unsafe_shutdowns, n)} unsafe shutdowns`],
+        ["Written", dash(d4.bytes_written, bytes) + (d4.written_per_day != null ? ` · ${bytes(d4.written_per_day)} per day` : "")],
+        ["Last self-test", d4.last_self_test ? d4.last_self_test.result + (d4.last_self_test.at_hours != null ? ` at ${n(d4.last_self_test.at_hours)} h` : "") : "none"],
+        ["Read", `${dur(d4.read_s_ago)} ago`]
+      );
+      return /* @__PURE__ */ a4(Kv, { rows: r4 });
+    }) }), $("disks"));
     if ($("diskattrs").open) showAttrs();
     selftestMsg(list);
   }
   var PART_KIND = { "0x0c": "boot (FAT32)", "0xda": "leatos" };
-  var meter = (used, total) => `<div class="fill"><i class="live" style="width:${Math.min(100, total ? 100 * used / total : 0).toFixed(1)}%"></i></div>`;
+  var meter = (used, total) => /* @__PURE__ */ a4("div", { class: "fill", children: /* @__PURE__ */ a4("i", { class: "live", style: { width: `${Math.min(100, total ? 100 * used / total : 0).toFixed(1)}%` } }) });
   var AREA_TEXT = { config: "config", leases: "DHCP leases, RTC mark", images: "stored kernels", blocklst: "blocklist set", log: "log" };
   function showData(d4) {
     $("datacard").hidden = !d4;
@@ -2504,29 +2498,56 @@
     const mib = (m5) => bytes(m5 * 1048576);
     const parts = (d4.partitions ?? []).map((p3) => {
       const what = d4.used && p3.n === d4.partition ? "data" : p3.kind === "0xda" && p3.n === Math.min(...d4.partitions.filter((q2) => q2.kind === "0xda").map((q2) => q2.n)) ? "store" : PART_KIND[p3.kind] ?? p3.kind;
-      return `p${p3.n} ${esc(what)} ${mib(p3.mib)}`;
+      return `p${p3.n} ${what} ${mib(p3.mib)}`;
     });
     const end = Math.max(0, ...(d4.partitions ?? []).map((p3) => p3.from_mib + p3.mib));
     const free = d4.disk_mib - end;
-    const r4 = [["Disk", `${mib(d4.disk_mib)}: ${parts.join(" · ")}${free > 1 ? ` · ${mib(free)} not partitioned` : ""}` + meter(end, d4.disk_mib)]];
+    const r4 = [["Disk", /* @__PURE__ */ a4($2, { children: [
+      `${mib(d4.disk_mib)}: ${parts.join(" · ")}${free > 1 ? ` · ${mib(free)} not partitioned` : ""}`,
+      meter(end, d4.disk_mib)
+    ] })]];
     for (const a5 of d4.store ?? []) {
-      r4.push([`Store: ${AREA_TEXT[a5.name] ?? a5.name}`, `${bytes(a5.used_bytes)} of ${bytes(a5.slot_bytes)}` + meter(a5.used_bytes, a5.slot_bytes)]);
+      r4.push([`Store: ${AREA_TEXT[a5.name] ?? a5.name}`, /* @__PURE__ */ a4($2, { children: [
+        `${bytes(a5.used_bytes)} of ${bytes(a5.slot_bytes)}`,
+        meter(a5.used_bytes, a5.slot_bytes)
+      ] })]);
     }
     if (d4.used) {
       r4.push(["Data partition", `p${d4.partition}, ${mib(d4.mib)} · header generation ${n(d4.generation)}${d4.free_mib ? ` · ${mib(d4.free_mib)} for later areas` : ""}`]);
       for (const a5 of d4.areas ?? []) {
         const label = `Data: ${AREA_TEXT[a5.name] ?? a5.name}`;
         if (a5.kind === "blob") {
-          r4.push([label, `${bytes(a5.used_bytes)} of ${bytes(a5.slot_bytes)} <span class="muted">(two copies: the one before stays until the next save)</span>` + meter(a5.used_bytes, a5.slot_bytes)]);
+          r4.push([label, /* @__PURE__ */ a4($2, { children: [
+            `${bytes(a5.used_bytes)} of ${bytes(a5.slot_bytes)} `,
+            /* @__PURE__ */ a4("span", { class: "muted", children: "(two copies: the one before stays until the next save)" }),
+            meter(a5.used_bytes, a5.slot_bytes)
+          ] })]);
         } else {
-          r4.push([label, `${n(a5.in_use)} of ${n(a5.blocks)} MiB blocks in use, next entry ${n(a5.next_seq)}${a5.newest ? `<br><span class="muted">newest: ${esc(a5.newest)}</span>` : ""}` + meter(a5.in_use, a5.blocks)]);
+          r4.push([label, /* @__PURE__ */ a4($2, { children: [
+            `${n(a5.in_use)} of ${n(a5.blocks)} MiB blocks in use, next entry ${n(a5.next_seq)}`,
+            a5.newest ? /* @__PURE__ */ a4($2, { children: [
+              /* @__PURE__ */ a4("br", {}),
+              /* @__PURE__ */ a4("span", { class: "muted", children: [
+                "newest: ",
+                a5.newest
+              ] })
+            ] }) : null,
+            meter(a5.in_use, a5.blocks)
+          ] })]);
         }
       }
     } else {
-      r4.push(["Data partition", `none <span class="muted">(${esc(d4.note)})</span>`]);
-      r4.push(["Create", d4.create ? `p${d4.create.partition}: ${mib(d4.create.mib)} from ${mib(d4.create.from_mib)}, ${esc(d4.create.areas)}` : `not possible: ${esc(d4.create_refused ?? "")}`]);
+      r4.push(["Data partition", /* @__PURE__ */ a4($2, { children: [
+        "none ",
+        /* @__PURE__ */ a4("span", { class: "muted", children: [
+          "(",
+          d4.note,
+          ")"
+        ] })
+      ] })]);
+      r4.push(["Create", d4.create ? `p${d4.create.partition}: ${mib(d4.create.mib)} from ${mib(d4.create.from_mib)}, ${d4.create.areas}` : `not possible: ${d4.create_refused ?? ""}`]);
     }
-    $("datast").innerHTML = rows(r4);
+    J(/* @__PURE__ */ a4(Kv, { rows: r4 }), $("datast"));
     $("datacreate").hidden = d4.used || !d4.create;
     $("dataformat").hidden = !(d4.used || d4.format);
   }
@@ -2595,9 +2616,34 @@
     try {
       const { r: r4, j: j4 } = await api("GET", "/api/disk");
       if (!r4.ok) throw new Error(`HTTP ${r4.status}`);
-      $("dattrs").innerHTML = "<tr><th>Disk</th><th class=num>ID</th><th>Attribute</th><th class=num>Value</th><th class=num>Worst</th><th class=num>Threshold</th><th class=num>Raw (low 32 bits)</th></tr>" + j4.disks.filter((d4) => d4.ata?.attributes).flatMap((d4) => d4.ata.attributes.map((a5) => `<tr><td>${esc(d4.name)}</td><td class=num>${a5.id}</td><td>${esc(a5.name ?? "vendor-specific")}${a5.prefail ? ' <span class="muted">pre-fail</span>' : ""}</td><td class=num>${a5.value}</td><td class=num>${a5.worst}</td><td class=num>${a5.threshold ?? "–"}</td><td class=num>${n(a5.raw32)}</td></tr>`)).join("");
+      J(/* @__PURE__ */ a4($2, { children: [
+        /* @__PURE__ */ a4("tr", { children: [
+          /* @__PURE__ */ a4("th", { children: "Disk" }),
+          /* @__PURE__ */ a4("th", { class: "num", children: "ID" }),
+          /* @__PURE__ */ a4("th", { children: "Attribute" }),
+          /* @__PURE__ */ a4("th", { class: "num", children: "Value" }),
+          /* @__PURE__ */ a4("th", { class: "num", children: "Worst" }),
+          /* @__PURE__ */ a4("th", { class: "num", children: "Threshold" }),
+          /* @__PURE__ */ a4("th", { class: "num", children: "Raw (low 32 bits)" })
+        ] }),
+        j4.disks.filter((d4) => d4.ata?.attributes).flatMap((d4) => d4.ata.attributes.map((a5) => /* @__PURE__ */ a4("tr", { children: [
+          /* @__PURE__ */ a4("td", { children: d4.name }),
+          /* @__PURE__ */ a4("td", { class: "num", children: a5.id }),
+          /* @__PURE__ */ a4("td", { children: [
+            a5.name ?? "vendor-specific",
+            a5.prefail ? /* @__PURE__ */ a4($2, { children: [
+              " ",
+              /* @__PURE__ */ a4("span", { class: "muted", children: "pre-fail" })
+            ] }) : null
+          ] }),
+          /* @__PURE__ */ a4("td", { class: "num", children: a5.value }),
+          /* @__PURE__ */ a4("td", { class: "num", children: a5.worst }),
+          /* @__PURE__ */ a4("td", { class: "num", children: a5.threshold ?? "–" }),
+          /* @__PURE__ */ a4("td", { class: "num", children: n(a5.raw32) })
+        ] })))
+      ] }), $("dattrs"));
     } catch (e4) {
-      $("dattrs").innerHTML = `<tr><td>${esc(String(e4))}</td></tr>`;
+      J(/* @__PURE__ */ a4("tr", { children: /* @__PURE__ */ a4("td", { children: String(e4) }) }), $("dattrs"));
     }
   }
   $("diskattrs").addEventListener("toggle", () => {
@@ -2614,7 +2660,7 @@
     }
   };
 
-  // src/pages/mdns.ts
+  // src/pages/mdns.tsx
   var MDNS_PRESETS = [
     ["AirPlay", ["_airplay._tcp", "_raop._tcp"]],
     ["Chromecast", ["_googlecast._tcp"]],
@@ -2626,71 +2672,63 @@
     ["Spotify Connect", ["_spotify-connect._tcp"]],
     ["File shares", ["_smb._tcp", "_afpovertcp._tcp"]]
   ];
-  var mdnsOrig = [];
-  function serviceInput(services) {
-    const svc = el("input", { value: (services ?? []).join(", "), placeholder: "_ipp._tcp, _airplay._tcp", size: 30, dataset: { key: "services" } });
-    const preset = el(
-      "select",
-      { title: "Add the service types of a common device" },
-      [el("option", { value: "", textContent: "Add…" }), ...MDNS_PRESETS.map(([n4]) => el("option", { value: n4, textContent: n4 }))]
-    );
-    preset.onchange = () => {
-      const p3 = MDNS_PRESETS.find(([n4]) => n4 === preset.value);
-      preset.value = "";
+  var fromOpts = (v4) => {
+    const nets2 = netNames();
+    return v4 && !nets2.includes(v4) ? [...nets2, [v4, v4 + " (gone)"]] : nets2;
+  };
+  function Services({ list, r: r4 }) {
+    const add = (name) => {
+      const p3 = MDNS_PRESETS.find(([x4]) => x4 === name);
       if (!p3) return;
-      const have = svc.value.split(",").map((x4) => x4.trim()).filter((x4) => x4);
-      svc.value = [...have, ...p3[1].filter((x4) => !have.includes(x4))].join(", ");
+      const have = words(r4.f.services);
+      list.update(r4.id, "services", [...have, ...p3[1].filter((x4) => !have.includes(x4))].join(", "));
       updatePending();
     };
-    return [svc, preset];
+    return /* @__PURE__ */ a4("td", { children: [
+      /* @__PURE__ */ a4(Text, { k: "services", placeholder: "_ipp._tcp, _airplay._tcp", size: 30 }),
+      " ",
+      /* @__PURE__ */ a4("select", { title: "Add the service types of a common device", value: "", onChange: (e4) => {
+        const t4 = e4.currentTarget;
+        add(t4.value);
+        t4.value = "";
+      }, children: [
+        /* @__PURE__ */ a4("option", { value: "", children: "Add…" }),
+        MDNS_PRESETS.map(([x4]) => /* @__PURE__ */ a4("option", { value: x4, children: x4 }))
+      ] })
+    ] });
   }
+  var common = (r4) => ({
+    enabled: r4.enabled !== false,
+    name: r4.name ?? "",
+    from: r4.from ?? netNames()[0] ?? "",
+    to: r4.to ?? [],
+    services: (r4.services ?? []).join(", ")
+  });
+  function commonOut(f5, o5) {
+    o5.name = f5.name.trim();
+    if (f5.enabled) delete o5.enabled;
+    else o5.enabled = false;
+    o5.from = f5.from;
+    o5.to = f5.to;
+    o5.services = words(f5.services);
+  }
+  var reflect = new List(common, (f5, o5) => {
+    commonOut(f5, o5);
+    return o5;
+  });
+  reflect.draw = island(() => $("mdns"), () => /* @__PURE__ */ a4(EditTable, { list: reflect, head: ["On", "Name", "Services on", "Discoverable on", "Service types", ""], path: (r4) => `mdns.reflect.${r4.f.name.trim()}`, children: (r4) => /* @__PURE__ */ a4($2, { children: [
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Check, { k: "enabled" }) }),
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Text, { k: "name", placeholder: "iot-to-lan", size: 12 }) }),
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Choice, { k: "from", opts: fromOpts(r4.f.from) }) }),
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Picks, { k: "to", items: netItems() }) }),
+    /* @__PURE__ */ a4(Services, { list: reflect, r: r4 }),
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Remove, {}) })
+  ] }) }));
   function renderMdns(list) {
-    mdnsOrig = list.map((r4) => structuredClone(r4));
-    const nets = netNames();
-    const t4 = $("mdns");
-    t4.replaceChildren(el("tr", {}, ["On", "Name", "Services on", "Discoverable on", "Service types", ""].map((h4) => el("th", { textContent: h4 }))));
-    list.forEach((r4, i4) => {
-      const tr = el("tr", { dataset: { orig: String(i4) } });
-      const from = el("select", { dataset: { key: "from" } }, nets.map((n4) => el("option", { value: n4, textContent: n4 })));
-      if (r4.from && !nets.includes(r4.from)) from.append(el("option", { value: r4.from, textContent: r4.from + " (gone)" }));
-      from.value = r4.from ?? nets[0];
-      const to = el("td", {}, [multiSelect({ key: "to", items: netItems(), chosen: r4.to ?? [] })]);
-      const [svc, preset] = serviceInput(r4.services);
-      tr.append(
-        el("td", {}, [el("input", { type: "checkbox", checked: r4.enabled !== false, dataset: { key: "enabled" } })]),
-        el("td", {}, [el("input", { value: r4.name ?? "", placeholder: "iot-to-lan", size: 12, dataset: { key: "name" } })]),
-        el("td", {}, [from]),
-        to,
-        el("td", {}, [svc, " ", preset]),
-        el("td", {}, [el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => {
-          tr.remove();
-          updatePending();
-        } })])
-      );
-      t4.append(tr);
-    });
-    mdnsPaths();
-    renderMdnsStats();
-  }
-  function mdnsPaths() {
-    for (const tr of [...$("mdns").rows].slice(1)) {
-      const name = tr.querySelector('[data-key="name"]').value.trim();
-      for (const e4 of tr.querySelectorAll("[data-key]")) e4.dataset.path = `mdns.reflect.${name}.${e4.dataset.key}`;
-    }
+    reflect.set(list);
   }
   function readMdns() {
-    if (!$("mdns").rows.length) return cfgOrig?.mdns?.reflect ?? [];
-    return [...$("mdns").rows].slice(1).map((tr) => {
-      const o5 = structuredClone(mdnsOrig[Number(tr.dataset.orig)] ?? {});
-      const v4 = (k4) => tr.querySelector(`[data-key="${k4}"]`);
-      o5.name = v4("name").value.trim();
-      if (v4("enabled").checked) delete o5.enabled;
-      else o5.enabled = false;
-      o5.from = v4("from").value;
-      o5.to = [...v4("to").querySelectorAll("input:checked")].map((b3) => b3.value);
-      o5.services = v4("services").value.split(",").map((x4) => x4.trim()).filter((x4) => x4);
-      return o5;
-    });
+    return reflect.loaded ? reflect.values() : cfgOrig?.mdns?.reflect ?? [];
   }
   function renderMdnsWarn(c4) {
     const defs = c4.zone ?? [];
@@ -2712,89 +2750,57 @@
         if (!opens(a5, b3)) out.push(`${r4.name}: devices on ${r4.from} become visible on ${t4}, but zone ${a5} may not open connections to zone ${b3}: add it to "May open connections to" or add an accept rule.`);
       }
     }
-    $("mdnswarn").replaceChildren(...out.map((m5) => el("p", { className: "hint warn", textContent: m5 })));
+    J(/* @__PURE__ */ a4($2, { children: out.map((m5) => /* @__PURE__ */ a4("p", { class: "hint warn", children: m5 })) }), $("mdnswarn"));
   }
-  function renderMdnsStats() {
-    const ms2 = st?.mdns ?? [];
-    $("mdnsstats").replaceChildren(...!ms2.length ? [] : [
-      el("tr", {}, ["Network", "Received", "Sent", "Filtered", "Duplicate", "Rate-limited", "Malformed", "Foreign", "Foreign address"].map((h4, i4) => el("th", { textContent: h4, className: i4 ? "num" : "" }))),
-      ...ms2.map((m5) => el("tr", {}, [
-        el("td", { textContent: m5.network }),
-        ...["received", "sent", "filtered", "duplicate", "rate_limited", "malformed", "foreign", "foreign_addresses"].map((k4) => el("td", { className: "num", textContent: n(m5[k4] ?? 0) }))
-      ]))
-    ]);
+  function MdnsStats() {
+    const ms2 = status.value?.mdns ?? [];
+    if (!ms2.length) return null;
+    return /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("tr", { children: ["Network", "Received", "Sent", "Filtered", "Duplicate", "Rate-limited", "Malformed", "Foreign", "Foreign address"].map((h4, i4) => /* @__PURE__ */ a4("th", { class: i4 ? "num" : void 0, children: h4 })) }),
+      ms2.map((m5) => /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("td", { children: m5.network }),
+        ["received", "sent", "filtered", "duplicate", "rate_limited", "malformed", "foreign", "foreign_addresses"].map((k4) => /* @__PURE__ */ a4("td", { class: "num", children: n(m5[k4] ?? 0) }))
+      ] }))
+    ] });
   }
+  var renderMdnsStats = island(() => $("mdnsstats"), () => /* @__PURE__ */ a4(MdnsStats, {}));
   $("addmdns").onclick = () => {
-    const ms2 = readMdns(), nets = netNames();
-    const from = nets.find((x4) => x4 !== nets[0]) ?? nets[0];
-    ms2.push({ name: ms2.some((m5) => m5.name === "printers") ? "" : "printers", from, to: [nets[0]].filter((x4) => x4 !== from), services: ["_ipp._tcp", "_ipps._tcp"] });
-    renderMdns(ms2);
+    const ms2 = readMdns(), nets2 = netNames();
+    const from = nets2.find((x4) => x4 !== nets2[0]) ?? nets2[0];
+    reflect.add({ name: ms2.some((m5) => m5.name === "printers") ? "" : "printers", from, to: [nets2[0]].filter((x4) => x4 !== from), services: ["_ipp._tcp", "_ipps._tcp"] }, false);
     [...$("mdns").rows].at(-1).querySelector('[data-key="name"]').focus();
     updatePending();
   };
-  $("mdns").addEventListener("input", mdnsPaths);
-  var mdnsProxyOrig = [];
   function netDomain(c4, net) {
     return ((c4.network ?? []).find((x4) => x4.name === net)?.domain || c4.dns?.domain || "home.arpa").toLowerCase();
   }
-  function renderMdnsProxy(list) {
-    mdnsProxyOrig = list.map((r4) => structuredClone(r4));
-    const nets = netNames();
-    const c4 = cfgOrig ? { ...cfgOrig, network: [cfgOrig.network[0], ...readNets() ?? cfgOrig.network.slice(1)] } : {};
-    const t4 = $("mdnsproxy");
-    t4.replaceChildren(el("tr", {}, ["On", "Name", "Services on", "Browsable from", "Service types", "Domain", ""].map((h4) => el("th", { textContent: h4, style: "white-space:nowrap" }))));
-    list.forEach((r4, i4) => {
-      const tr = el("tr", { dataset: { orig: String(i4) } });
-      const from = el("select", { dataset: { key: "from" } }, nets.map((x4) => el("option", { value: x4, textContent: x4 })));
-      if (r4.from && !nets.includes(r4.from)) from.append(el("option", { value: r4.from, textContent: r4.from + " (gone)" }));
-      from.value = r4.from ?? nets[0];
-      const to = el("td", {}, [multiSelect({ key: "to", items: netItems($("wgon").checked), chosen: r4.to ?? [] })]);
-      const [svc, preset] = serviceInput(r4.services);
-      const dom = el("input", { value: r4.domain ?? "", size: 16, dataset: { key: "domain" } });
-      const ph = () => {
-        dom.placeholder = netDomain(c4, from.value);
-      };
-      from.addEventListener("change", ph);
-      ph();
-      tr.append(
-        el("td", {}, [el("input", { type: "checkbox", checked: r4.enabled !== false, dataset: { key: "enabled" } })]),
-        el("td", {}, [el("input", { value: r4.name ?? "", placeholder: "iot-dns", size: 12, dataset: { key: "name" } })]),
-        el("td", {}, [from]),
-        to,
-        el("td", {}, [svc, " ", preset]),
-        el("td", {}, [dom]),
-        el("td", {}, [el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => {
-          tr.remove();
-          updatePending();
-        } })])
-      );
-      t4.append(tr);
-    });
-    mdnsProxyPaths();
-    renderMdnsProxyStats();
-  }
-  function mdnsProxyPaths() {
-    for (const tr of [...$("mdnsproxy").rows].slice(1)) {
-      const name = tr.querySelector('[data-key="name"]').value.trim();
-      for (const e4 of tr.querySelectorAll("[data-key]")) e4.dataset.path = `mdns.proxy.${name}.${e4.dataset.key}`;
-    }
-  }
-  function readMdnsProxy() {
-    if (!$("mdnsproxy").rows.length) return cfgOrig?.mdns?.proxy ?? [];
-    return [...$("mdnsproxy").rows].slice(1).map((tr) => {
-      const o5 = structuredClone(mdnsProxyOrig[Number(tr.dataset.orig)] ?? {});
-      const v4 = (k4) => tr.querySelector(`[data-key="${k4}"]`);
-      o5.name = v4("name").value.trim();
-      if (v4("enabled").checked) delete o5.enabled;
-      else o5.enabled = false;
-      o5.from = v4("from").value;
-      o5.to = [...v4("to").querySelectorAll("input:checked")].map((b3) => b3.value);
-      o5.services = v4("services").value.split(",").map((x4) => x4.trim()).filter((x4) => x4);
-      const d4 = v4("domain").value.trim();
+  var proxy = new List(
+    (r4) => ({ ...common(r4), domain: r4.domain ?? "" }),
+    (f5, o5) => {
+      commonOut(f5, o5);
+      const d4 = f5.domain.trim();
       if (d4) o5.domain = d4;
       else delete o5.domain;
       return o5;
-    });
+    }
+  );
+  proxy.draw = island(() => $("mdnsproxy"), () => {
+    const c4 = cfgOrig ? { ...cfgOrig, network: [cfgOrig.network[0], ...readNets() ?? cfgOrig.network.slice(1)] } : {};
+    return /* @__PURE__ */ a4(EditTable, { list: proxy, head: ["On", "Name", "Services on", "Browsable from", "Service types", "Domain", ""], path: (r4) => `mdns.proxy.${r4.f.name.trim()}`, children: (r4) => /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Check, { k: "enabled" }) }),
+      /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Text, { k: "name", placeholder: "iot-dns", size: 12 }) }),
+      /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Choice, { k: "from", opts: fromOpts(r4.f.from) }) }),
+      /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Picks, { k: "to", items: netItems($("wgon").checked) }) }),
+      /* @__PURE__ */ a4(Services, { list: proxy, r: r4 }),
+      /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Text, { k: "domain", size: 16, placeholder: netDomain(c4, r4.f.from) }) }),
+      /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Remove, {}) })
+    ] }) });
+  });
+  function renderMdnsProxy(list) {
+    proxy.set(list);
+  }
+  function readMdnsProxy() {
+    return proxy.loaded ? proxy.values() : cfgOrig?.mdns?.proxy ?? [];
   }
   function renderMdnsProxyWarn(c4) {
     const defs = c4.zone ?? [];
@@ -2826,27 +2832,27 @@
       const who = t4 === "wireguard" ? "WireGuard peers" : t4;
       out.push(`${names.join(", ")}: ${who} can browse ${from}, but zone ${a5} may not open connections to zone ${b3}: add it to "May open connections to" or add an accept rule.`);
     }
-    $("mdnsproxywarn").replaceChildren(...out.map((m5) => el("p", { className: "hint warn", textContent: m5 })));
+    J(/* @__PURE__ */ a4($2, { children: out.map((m5) => /* @__PURE__ */ a4("p", { class: "hint warn", children: m5 })) }), $("mdnsproxywarn"));
   }
-  function renderMdnsProxyStats() {
-    const p3 = st?.mdns_proxy;
-    $("mdnsproxystats").replaceChildren(...!p3 ? [] : [
-      el("tr", {}, ["Questions", "Answered", "No data", "Waited", "Asked on the network", "Records", "Dropped (gone)", "Dropped (foreign address)"].map((h4) => el("th", { textContent: h4, className: "num" }))),
-      el("tr", {}, ["queries", "answered", "no_data", "held", "mdns_queries", "records", "purged", "foreign_addresses"].map((k4) => el("td", { className: "num", textContent: n(p3[k4] ?? 0) })))
-    ]);
+  function ProxyStats() {
+    const p3 = status.value?.mdns_proxy;
+    if (!p3) return null;
+    return /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("tr", { children: ["Questions", "Answered", "No data", "Waited", "Asked on the network", "Records", "Dropped (gone)", "Dropped (foreign address)"].map((h4) => /* @__PURE__ */ a4("th", { class: "num", children: h4 })) }),
+      /* @__PURE__ */ a4("tr", { children: ["queries", "answered", "no_data", "held", "mdns_queries", "records", "purged", "foreign_addresses"].map((k4) => /* @__PURE__ */ a4("td", { class: "num", children: n(p3[k4] ?? 0) })) })
+    ] });
   }
+  var renderMdnsProxyStats = island(() => $("mdnsproxystats"), () => /* @__PURE__ */ a4(ProxyStats, {}));
   $("addmdnsproxy").onclick = () => {
-    const ms2 = readMdnsProxy(), nets = netNames();
-    const from = nets.find((x4) => x4 !== nets[0]) ?? nets[0];
-    const to = [nets[0], ...$("wgon").checked ? ["wireguard"] : []].filter((x4) => x4 !== from);
-    ms2.push({ name: ms2.some((m5) => m5.name === "printers-dns") ? "" : "printers-dns", from, to, services: ["_ipp._tcp", "_ipps._tcp"] });
-    renderMdnsProxy(ms2);
+    const ms2 = readMdnsProxy(), nets2 = netNames();
+    const from = nets2.find((x4) => x4 !== nets2[0]) ?? nets2[0];
+    const to = [nets2[0], ...$("wgon").checked ? ["wireguard"] : []].filter((x4) => x4 !== from);
+    proxy.add({ name: ms2.some((m5) => m5.name === "printers-dns") ? "" : "printers-dns", from, to, services: ["_ipp._tcp", "_ipps._tcp"] }, false);
     [...$("mdnsproxy").rows].at(-1).querySelector('[data-key="name"]').focus();
     updatePending();
   };
-  $("mdnsproxy").addEventListener("input", mdnsProxyPaths);
 
-  // src/pages/overview.ts
+  // src/pages/overview.tsx
   var cpuCores = [];
   var cpuEv = [];
   var cpuInterval = 1;
@@ -2854,7 +2860,28 @@
   function cpuChart(c4) {
     if (!$("cpu" + c4)) {
       const box = document.createElement("div");
-      box.innerHTML = `<div class="stat"><div><b>Core ${c4}</b></div><div><b id="cpunow${c4}">–</b> <span>last second</span></div><div><b id="cpuavg${c4}">–</b> <span id="cpuavgl${c4}">average</span></div></div><div class="chart"><svg id="cpu${c4}" role="img" aria-label="CPU load of core ${c4} over the last 5 minutes"></svg><div id="cputip${c4}" class="tip" hidden></div></div>`;
+      J(/* @__PURE__ */ a4($2, { children: [
+        /* @__PURE__ */ a4("div", { class: "stat", children: [
+          /* @__PURE__ */ a4("div", { children: /* @__PURE__ */ a4("b", { children: [
+            "Core ",
+            c4
+          ] }) }),
+          /* @__PURE__ */ a4("div", { children: [
+            /* @__PURE__ */ a4("b", { id: "cpunow" + c4, children: "–" }),
+            " ",
+            /* @__PURE__ */ a4("span", { children: "last second" })
+          ] }),
+          /* @__PURE__ */ a4("div", { children: [
+            /* @__PURE__ */ a4("b", { id: "cpuavg" + c4, children: "–" }),
+            " ",
+            /* @__PURE__ */ a4("span", { id: "cpuavgl" + c4, children: "average" })
+          ] })
+        ] }),
+        /* @__PURE__ */ a4("div", { class: "chart", children: [
+          /* @__PURE__ */ a4("svg", { id: "cpu" + c4, role: "img", "aria-label": `CPU load of core ${c4} over the last 5 minutes` }),
+          /* @__PURE__ */ a4("div", { id: "cputip" + c4, class: "tip", hidden: true })
+        ] })
+      ] }), box);
       $("cpucharts").append(box);
       $("cpu" + c4).addEventListener("pointermove", (ev) => cpuHover(c4, ev));
       $("cpu" + c4).addEventListener("pointerleave", () => {
@@ -2897,8 +2924,8 @@
     svg.cpuMap = { x: x4, L: L2, R, W, N: N2 };
     if (cpuEv[c4]) cpuHover(c4, cpuEv[c4]);
   }
-  function tipLines(tip, lines2) {
-    tip.replaceChildren(...lines2.map(([color, text]) => {
+  function tipLines(tip, lines3) {
+    tip.replaceChildren(...lines3.map(([color, text]) => {
       const d4 = document.createElement("div");
       if (color) {
         const k4 = document.createElement("i");
@@ -3035,16 +3062,23 @@
       $("cpuavgl" + c4).textContent = secs >= 60 ? `average, last ${Math.round(secs / 60)} min` : `average, last ${secs} s`;
       if (page === "") drawCpu(c4);
     });
-    const head = cpuCores.map((_5, c4) => `<th>Core ${c4}: total / datapath / services</th>`).join("");
-    const rows10 = [];
-    for (let i4 = 0; i4 < 10; i4++) {
-      const cells = cpuCores.map((s3) => {
-        const d4 = s3[s3.length - 1 - i4];
-        return `<td>${d4 ? `${pct(d4[0])} / ${pct(d4[1])} / ${pct(d4[2])}` : "–"}</td>`;
-      }).join("");
-      rows10.push(`<tr><td>${i4}</td>${cells}</tr>`);
-    }
-    $("cputab").innerHTML = `<tr><th>Seconds ago</th>${head}</tr>` + rows10.join("");
+    J(/* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("th", { children: "Seconds ago" }),
+        cpuCores.map((_5, c4) => /* @__PURE__ */ a4("th", { children: [
+          "Core ",
+          c4,
+          ": total / datapath / services"
+        ] }))
+      ] }),
+      [...Array(10).keys()].map((i4) => /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("td", { children: i4 }),
+        cpuCores.map((s3) => {
+          const d4 = s3[s3.length - 1 - i4];
+          return /* @__PURE__ */ a4("td", { children: d4 ? `${pct(d4[0])} / ${pct(d4[1])} / ${pct(d4[2])}` : "–" });
+        })
+      ] }))
+    ] }), $("cputab"));
   }
   var RATE_N = 300;
   var RATE_STEP_S = 1;
@@ -3149,13 +3183,36 @@
     while (qHist.length > 2 && t4 - qHist[1].t >= Q_WINDOW_MS) qHist.shift();
   }
   var ms = (us) => us < 100 ? "< 0.1 ms" : (us / 1e3).toFixed(us < 1e4 ? 1 : 0) + " ms";
-  function qrow(name, color, a5, b3, now) {
-    if (!a5 || !b3 || b3.pkts < a5.pkts) return "";
+  function QRow({ name, color, a: a5, b: b3, now }) {
+    if (!a5 || !b3 || b3.pkts < a5.pkts) return null;
     const pk = b3.pkts - a5.pkts, ep = b3.epkts - a5.epkts;
-    const avg2 = pk ? ms((b3.us - a5.us) / pk) : "–", ping = ep ? ms((b3.eus - a5.eus) / ep) : "no pings";
-    const drops = b3.dropped - a5.dropped, ecn = b3.ecn - a5.ecn;
     const fill = b3.kbit && now != null ? Math.min(100, now / (b3.kbit * 10)) : 0;
-    return `<div class="qrow"><div class="qhead"><span>${name}</span><span class="muted">${now != null ? bits(now) : "–"}${b3.kbit ? " of " + bits(b3.kbit * 1e3) : " · not shaped"}</span></div>` + (b3.kbit ? `<div class="fill"><i style="width:${fill.toFixed(1)}%;background:var(${color})"></i></div>` : "") + `<div class="qnums"><div><b>${ping}</b><span>pings</span></div><div><b>${avg2}</b><span>all packets</span></div></div><div class="qmore">${n(drops)} dropped · ${n(ecn)} ECN marked</div></div>`;
+    return /* @__PURE__ */ a4("div", { class: "qrow", children: [
+      /* @__PURE__ */ a4("div", { class: "qhead", children: [
+        /* @__PURE__ */ a4("span", { children: name }),
+        /* @__PURE__ */ a4("span", { class: "muted", children: [
+          now != null ? bits(now) : "–",
+          b3.kbit ? " of " + bits(b3.kbit * 1e3) : " · not shaped"
+        ] })
+      ] }),
+      b3.kbit ? /* @__PURE__ */ a4("div", { class: "fill", children: /* @__PURE__ */ a4("i", { style: { width: `${fill.toFixed(1)}%`, background: `var(${color})` } }) }) : null,
+      /* @__PURE__ */ a4("div", { class: "qnums", children: [
+        /* @__PURE__ */ a4("div", { children: [
+          /* @__PURE__ */ a4("b", { children: ep ? ms((b3.eus - a5.eus) / ep) : "no pings" }),
+          /* @__PURE__ */ a4("span", { children: "pings" })
+        ] }),
+        /* @__PURE__ */ a4("div", { children: [
+          /* @__PURE__ */ a4("b", { children: pk ? ms((b3.us - a5.us) / pk) : "–" }),
+          /* @__PURE__ */ a4("span", { children: "all packets" })
+        ] })
+      ] }),
+      /* @__PURE__ */ a4("div", { class: "qmore", children: [
+        n(b3.dropped - a5.dropped),
+        " dropped · ",
+        n(b3.ecn - a5.ecn),
+        " ECN marked"
+      ] })
+    ] });
   }
   function drawOverview() {
     const s3 = rateHist.slice(-SPARK_N);
@@ -3163,75 +3220,79 @@
     spark("sp-up", s3.map((d4) => d4[1]), "--s2");
     spark("sp-conns", connHist, "--s3");
     if (qHist.length < 2) {
-      $("qrows").innerHTML = '<p class="hint">collecting…</p>';
+      J(/* @__PURE__ */ a4("p", { class: "hint", children: "collecting…" }), $("qrows"));
       return;
     }
     const a5 = qHist[0], b3 = qHist[qHist.length - 1], r4 = ifRates[wanName];
     $("qwin").textContent = `last ${Math.round((b3.t - a5.t) / 1e3)} s`;
-    $("qrows").innerHTML = qrow("Download", "--s1", a5.down, b3.down, r4?.rx) + qrow("Upload", "--s2", a5.up, b3.up, r4?.tx);
+    J(/* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4(QRow, { name: "Download", color: "--s1", a: a5.down, b: b3.down, now: r4?.rx }),
+      /* @__PURE__ */ a4(QRow, { name: "Upload", color: "--s2", a: a5.up, b: b3.up, now: r4?.tx })
+    ] }), $("qrows"));
   }
 
-  // src/pages/routes.ts
-  var routeOrig = [];
-  function renderRoutes(list) {
-    routeOrig = list.map((r4) => structuredClone(r4));
-    const t4 = $("routes");
-    t4.replaceChildren(el("tr", {}, ["On", "Name", "Destination", "Via router", "State", ""].map((h4) => el("th", { textContent: h4 }))));
-    list.forEach((r4, i4) => {
-      const tr = el("tr", { dataset: { orig: String(i4) } });
-      const inp = (key, v4, ph, size) => el("td", {}, [el("input", { value: v4 ?? "", placeholder: ph, size, dataset: { key } })]);
-      tr.append(
-        el("td", {}, [el("input", { type: "checkbox", checked: r4.enabled !== false, dataset: { key: "enabled" } })]),
-        inp("name", r4.name, "lab", 12),
-        inp("dst", r4.dst, "10.20.0.0/24", 18),
-        inp("via", r4.via, "192.168.1.2", 15),
-        el("td", { dataset: { rstate: r4.name ?? "" } }),
-        el("td", {}, [el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => {
-          tr.remove();
-          updatePending();
-        } })])
-      );
-      t4.append(tr);
-    });
-    routePaths();
-    renderRouteTable();
-  }
-  function routePaths() {
-    for (const tr of [...$("routes").rows].slice(1)) {
-      const name = tr.querySelector('[data-key="name"]').value.trim();
-      for (const e4 of tr.querySelectorAll("[data-key]")) e4.dataset.path = `route.${name}.${e4.dataset.key}`;
+  // src/pages/routes.tsx
+  var routes = new List(
+    (r4) => ({ enabled: r4.enabled !== false, name: r4.name ?? "", dst: r4.dst ?? "", via: r4.via ?? "" }),
+    (f5, o5) => {
+      o5.name = f5.name.trim();
+      if (f5.enabled) delete o5.enabled;
+      else o5.enabled = false;
+      o5.dst = f5.dst.trim();
+      o5.via = f5.via.trim();
+      return o5;
     }
+  );
+  function routeState(name) {
+    const r4 = (status.value?.routes ?? []).find((x4) => x4.name && x4.name === name.trim());
+    return !r4 ? "–" : r4.active ? `in use, via ${r4.dev}` : r4.dst.includes(":") ? "not in use: the router is in no network's unique local /64 (or IPv6 is off)" : "not in use: no network or WAN subnet holds the router";
+  }
+  routes.draw = island(() => $("routes"), () => /* @__PURE__ */ a4(EditTable, { list: routes, head: ["On", "Name", "Destination", "Via router", "State", ""], path: (r4) => `route.${r4.f.name.trim()}`, children: (r4) => /* @__PURE__ */ a4($2, { children: [
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Check, { k: "enabled" }) }),
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Text, { k: "name", placeholder: "lab", size: 12 }) }),
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Text, { k: "dst", placeholder: "10.20.0.0/24", size: 18 }) }),
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Text, { k: "via", placeholder: "192.168.1.2", size: 15 }) }),
+    /* @__PURE__ */ a4("td", { children: routeState(r4.f.name) }),
+    /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Remove, {}) })
+  ] }) }));
+  function renderRoutes(list) {
+    routes.set(list);
   }
   function readRoutes() {
-    if (!$("routes").rows.length) return cfgOrig?.route ?? [];
-    return [...$("routes").rows].slice(1).map((tr) => {
-      const o5 = structuredClone(routeOrig[Number(tr.dataset.orig)] ?? {});
-      const v4 = (k4) => tr.querySelector(`[data-key="${k4}"]`);
-      o5.name = v4("name").value.trim();
-      if (v4("enabled").checked) delete o5.enabled;
-      else o5.enabled = false;
-      o5.dst = v4("dst").value.trim();
-      o5.via = v4("via").value.trim();
-      return o5;
-    });
-  }
-  function renderRouteTable() {
-    const rs = st?.routes ?? [];
-    $("rtab").innerHTML = rs.length ? "<tr><th>Destination</th><th>Via</th><th>Interface</th><th>Type</th><th>Route</th></tr>" + rs.map((r4) => `<tr${r4.active ? "" : " class=muted"}><td>${esc(r4.dst === "0.0.0.0/0" || r4.dst === "::/0" ? `default (${r4.dst})` : r4.dst)}</td><td>${esc(r4.via ?? "direct")}</td><td>${esc(r4.dev)}</td><td>${esc(r4.kind)}${r4.active ? "" : " (not in use)"}</td><td>${esc(r4.name ?? "")}</td></tr>`).join("") : rows([["Routes", st ? "none (no address yet)" : "–"]]);
-    const by = Object.fromEntries(rs.filter((r4) => r4.name).map((r4) => [r4.name, r4]));
-    for (const td of document.querySelectorAll("#routes [data-rstate]")) {
-      const r4 = by[td.dataset.rstate];
-      td.textContent = !r4 ? "–" : r4.active ? `in use, via ${r4.dev}` : r4.dst.includes(":") ? "not in use: the router is in no network's unique local /64 (or IPv6 is off)" : "not in use: no network or WAN subnet holds the router";
-    }
+    return routes.loaded ? routes.values() : cfgOrig?.route ?? [];
   }
   $("addroute").onclick = () => {
-    const rs = readRoutes();
-    rs.push({ name: "", dst: "", via: "" });
-    renderRoutes(rs);
+    routes.add({ name: "", dst: "", via: "" });
     [...$("routes").rows].at(-1).querySelector('[data-key="name"]').focus();
     updatePending();
   };
-  $("routes").addEventListener("input", routePaths);
+  function RouteTable() {
+    const st2 = status.value, rs = st2?.routes ?? [];
+    if (!rs.length) return /* @__PURE__ */ a4("tr", { children: [
+      /* @__PURE__ */ a4("th", { children: "Routes" }),
+      /* @__PURE__ */ a4("td", { children: st2 ? "none (no address yet)" : "–" })
+    ] });
+    return /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("th", { children: "Destination" }),
+        /* @__PURE__ */ a4("th", { children: "Via" }),
+        /* @__PURE__ */ a4("th", { children: "Interface" }),
+        /* @__PURE__ */ a4("th", { children: "Type" }),
+        /* @__PURE__ */ a4("th", { children: "Route" })
+      ] }),
+      rs.map((r4) => /* @__PURE__ */ a4("tr", { class: r4.active ? "" : "muted", children: [
+        /* @__PURE__ */ a4("td", { children: r4.dst === "0.0.0.0/0" || r4.dst === "::/0" ? `default (${r4.dst})` : r4.dst }),
+        /* @__PURE__ */ a4("td", { children: r4.via ?? "direct" }),
+        /* @__PURE__ */ a4("td", { children: r4.dev }),
+        /* @__PURE__ */ a4("td", { children: [
+          r4.kind,
+          r4.active ? "" : " (not in use)"
+        ] }),
+        /* @__PURE__ */ a4("td", { children: r4.name ?? "" })
+      ] }))
+    ] });
+  }
+  var renderRouteTable = island(() => $("rtab"), () => /* @__PURE__ */ a4(RouteTable, {}));
 
   // src/lib/qr.ts
   var QR_ECC_M = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28];
@@ -3320,18 +3381,18 @@
     const size = v4 * 4 + 17;
     const m5 = Array.from({ length: size }, () => new Array(size).fill(false));
     const fn = Array.from({ length: size }, () => new Array(size).fill(false));
-    const set = (x4, y5, dark2) => {
+    const set2 = (x4, y5, dark2) => {
       m5[y5][x4] = dark2;
       fn[y5][x4] = true;
     };
     for (let i5 = 0; i5 < size; i5++) {
-      set(6, i5, i5 % 2 === 0);
-      set(i5, 6, i5 % 2 === 0);
+      set2(6, i5, i5 % 2 === 0);
+      set2(i5, 6, i5 % 2 === 0);
     }
     const finder = (cx, cy) => {
       for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
         const d4 = Math.max(Math.abs(dx), Math.abs(dy)), x4 = cx + dx, y5 = cy + dy;
-        if (x4 >= 0 && x4 < size && y5 >= 0 && y5 < size) set(x4, y5, d4 !== 2 && d4 !== 4);
+        if (x4 >= 0 && x4 < size && y5 >= 0 && y5 < size) set2(x4, y5, d4 !== 2 && d4 !== 4);
       }
     };
     finder(3, 3);
@@ -3340,7 +3401,7 @@
     const al = qrAlignment(v4);
     al.forEach((a5, i5) => al.forEach((b3, j4) => {
       if (i5 === 0 && j4 === 0 || i5 === 0 && j4 === al.length - 1 || i5 === al.length - 1 && j4 === 0) return;
-      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(a5 + dx, b3 + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set2(a5 + dx, b3 + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
     }));
     const format = (mask) => {
       const d4 = mask;
@@ -3348,14 +3409,14 @@
       for (let i5 = 0; i5 < 10; i5++) r4 = r4 << 1 ^ (r4 >>> 9) * 1335;
       const b3 = (d4 << 10 | r4) ^ 21522;
       const bit = (i5) => (b3 >>> i5 & 1) !== 0;
-      for (let i5 = 0; i5 <= 5; i5++) set(8, i5, bit(i5));
-      set(8, 7, bit(6));
-      set(8, 8, bit(7));
-      set(7, 8, bit(8));
-      for (let i5 = 9; i5 < 15; i5++) set(14 - i5, 8, bit(i5));
-      for (let i5 = 0; i5 < 8; i5++) set(size - 1 - i5, 8, bit(i5));
-      for (let i5 = 8; i5 < 15; i5++) set(8, size - 15 + i5, bit(i5));
-      set(8, size - 8, true);
+      for (let i5 = 0; i5 <= 5; i5++) set2(8, i5, bit(i5));
+      set2(8, 7, bit(6));
+      set2(8, 8, bit(7));
+      set2(7, 8, bit(8));
+      for (let i5 = 9; i5 < 15; i5++) set2(14 - i5, 8, bit(i5));
+      for (let i5 = 0; i5 < 8; i5++) set2(size - 1 - i5, 8, bit(i5));
+      for (let i5 = 8; i5 < 15; i5++) set2(8, size - 15 + i5, bit(i5));
+      set2(8, size - 8, true);
     };
     format(0);
     if (v4 >= 7) {
@@ -3364,8 +3425,8 @@
       const b3 = v4 << 12 | r4;
       for (let i5 = 0; i5 < 18; i5++) {
         const dark2 = (b3 >>> i5 & 1) !== 0, a5 = size - 11 + i5 % 3, c4 = Math.floor(i5 / 3);
-        set(a5, c4, dark2);
-        set(c4, a5, dark2);
+        set2(a5, c4, dark2);
+        set2(c4, a5, dark2);
       }
     }
     let i4 = 0;
@@ -3796,7 +3857,7 @@ AllowedIPs = ${allowed}
     updatePending();
   };
 
-  // src/status.ts
+  // src/pages/statuscards.tsx
   var DROP_TEXT = {
     "firewall": "new connection not allowed by the policy (e.g. unsolicited from the WAN)",
     "invalid": "new TCP connection without SYN, or an ICMP error for no connection",
@@ -3816,6 +3877,268 @@ AllowedIPs = ${allowed}
     "neighbor": "waiting for the next hop's address (ARP / neighbor discovery): more than 3 queued, or never answered",
     "clash": "new connection whose addresses and ports a tracked one already uses (or a fragmented datagram whose IP ID another one already uses through NAT)"
   };
+  var muted = (t4) => /* @__PURE__ */ a4("span", { class: "muted", children: t4 });
+  var lines2 = (xs) => xs.map((x4, i4) => /* @__PURE__ */ a4($2, { children: [
+    i4 ? /* @__PURE__ */ a4("br", {}) : null,
+    x4
+  ] }));
+  function Interfaces({ st: st2 }) {
+    return /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("th", { children: "Port" }),
+        /* @__PURE__ */ a4("th", { children: "NIC" }),
+        /* @__PURE__ */ a4("th", { children: "MAC" }),
+        /* @__PURE__ */ a4("th", { children: "Link" }),
+        /* @__PURE__ */ a4("th", { children: "Addresses" }),
+        /* @__PURE__ */ a4("th", { class: "num", children: "RX" }),
+        /* @__PURE__ */ a4("th", { class: "num", children: "TX" }),
+        /* @__PURE__ */ a4("th", { class: "num", children: "Now in / out" })
+      ] }),
+      st2.interfaces.map((i4) => {
+        const r4 = ifRates[i4.name];
+        return /* @__PURE__ */ a4("tr", { children: [
+          /* @__PURE__ */ a4("td", { children: [
+            /* @__PURE__ */ a4("b", { children: i4.name }),
+            i4.vlan ? /* @__PURE__ */ a4($2, { children: [
+              /* @__PURE__ */ a4("br", {}),
+              muted(`VLAN ${i4.vlan.id}, PCP ${i4.vlan.pcp}`)
+            ] }) : null
+          ] }),
+          /* @__PURE__ */ a4("td", { children: i4.model }),
+          /* @__PURE__ */ a4("td", { children: i4.mac }),
+          /* @__PURE__ */ a4("td", { children: i4.link === null ? "–" : i4.link.up ? /* @__PURE__ */ a4("span", { class: "up", children: [
+            "up ",
+            i4.link.mbps,
+            " Mbit/s",
+            i4.link.full_duplex ? "" : " half"
+          ] }) : /* @__PURE__ */ a4("span", { class: "down", children: "down" }) }),
+          /* @__PURE__ */ a4("td", { children: i4.addrs.length ? lines2(i4.addrs) : "–" }),
+          /* @__PURE__ */ a4("td", { class: "num", children: [
+            n(i4.rx_packets),
+            " pkts",
+            /* @__PURE__ */ a4("br", {}),
+            muted(bytes(i4.rx_bytes)),
+            i4.rx_no_buf ? /* @__PURE__ */ a4($2, { children: [
+              /* @__PURE__ */ a4("br", {}),
+              /* @__PURE__ */ a4("span", { class: "warn", children: [
+                n(i4.rx_no_buf),
+                " no buffer"
+              ] })
+            ] }) : null,
+            i4.rx_missed ? /* @__PURE__ */ a4($2, { children: [
+              /* @__PURE__ */ a4("br", {}),
+              /* @__PURE__ */ a4("span", { class: "warn", children: [
+                n(i4.rx_missed),
+                " missed (NIC)"
+              ] })
+            ] }) : null
+          ] }),
+          /* @__PURE__ */ a4("td", { class: "num", children: [
+            n(i4.tx_packets),
+            " pkts",
+            /* @__PURE__ */ a4("br", {}),
+            muted(bytes(i4.tx_bytes))
+          ] }),
+          /* @__PURE__ */ a4("td", { class: "num", children: r4 ? /* @__PURE__ */ a4($2, { children: [
+            bits(r4.rx),
+            /* @__PURE__ */ a4("br", {}),
+            bits(r4.tx)
+          ] }) : "–" })
+        ] });
+      })
+    ] });
+  }
+  function Queues({ st: st2 }) {
+    const row = (name, what, q2) => /* @__PURE__ */ a4("tr", { children: [
+      /* @__PURE__ */ a4("td", { children: [
+        name,
+        " ",
+        muted(`(${what})`)
+      ] }),
+      /* @__PURE__ */ a4("td", { children: [
+        q2.shaped_kbit === null ? "unshaped" : n(q2.shaped_kbit) + " kbit/s",
+        q2.limit_bytes === void 0 ? null : /* @__PURE__ */ a4($2, { children: [
+          /* @__PURE__ */ a4("br", {}),
+          muted(`limit ${bytes(q2.limit_bytes)}${q2.shaped_kbit ? `, ${Math.round(q2.limit_bytes * 8 / q2.shaped_kbit)} ms` : ""}`)
+        ] })
+      ] }),
+      /* @__PURE__ */ a4("td", { class: "num", children: n(q2.sent) }),
+      /* @__PURE__ */ a4("td", { class: "num", children: [
+        n(q2.dropped),
+        q2.ack_drops ? /* @__PURE__ */ a4($2, { children: [
+          /* @__PURE__ */ a4("br", {}),
+          muted(`${n(q2.ack_drops)} redundant ACKs`)
+        ] }) : null,
+        q2.overflow_drops ? /* @__PURE__ */ a4($2, { children: [
+          /* @__PURE__ */ a4("br", {}),
+          /* @__PURE__ */ a4("span", { class: "muted", title: "dropped because the queue was full (the rest: the AQM)", children: [
+            n(q2.overflow_drops),
+            " queue full"
+          ] })
+        ] }) : null
+      ] }),
+      /* @__PURE__ */ a4("td", { class: "num", children: n(q2.ecn_marked) }),
+      /* @__PURE__ */ a4("td", { class: "num", children: [
+        n(q2.backlog_packets),
+        " pkts"
+      ] })
+    ] });
+    return /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("th", { children: "Queue" }),
+        /* @__PURE__ */ a4("th", { children: "Shaper" }),
+        /* @__PURE__ */ a4("th", { class: "num", children: "Sent" }),
+        /* @__PURE__ */ a4("th", { class: "num", children: "Dropped" }),
+        /* @__PURE__ */ a4("th", { class: "num", children: "ECN marked" }),
+        /* @__PURE__ */ a4("th", { class: "num", children: "Queued now" })
+      ] }),
+      st2.interfaces.map((i4) => row(i4.name + " egress", i4 === st2.interfaces[0] ? "upload" : st2.ingress ? "to the LAN, unshaped" : "download", i4.qdisc)),
+      st2.ingress ? row("wan0 ingress", "download", st2.ingress) : null
+    ] });
+  }
+  function wanRows(st2) {
+    const l4 = st2.wan_lease, p3 = st2.pppoe, wan = st2.interfaces[0], v6 = st2.wan_ipv6;
+    const r4 = [["Port", wan ? wan.name + (wan.link ? wan.link.up ? ` · up ${wan.link.mbps} Mbit/s` : " · link down" : "") : "–"]];
+    if (wan?.vlan) r4.push(["VLAN", `${wan.vlan.id} (PCP ${wan.vlan.pcp})` + (st2.vlan_drops ? ` · ${n(st2.vlan_drops)} frames with the wrong tag` : "")]);
+    if (l4) {
+      r4.push(["Address", l4.addr], ["Gateway", l4.gateway ?? "–"], ["DNS servers", l4.dns.join(", ") || "–"]);
+      if (l4.via) r4.push(["Link", `${l4.via}, MTU ${l4.mtu}`]);
+    } else r4.push(["Lease", "none"]);
+    if (p3) r4.push(["PPPoE", p3.state + (p3.sessions ? ` · ${n(p3.sessions)} session(s)` : "") + (p3.last_error ? ` · last: ${p3.last_error}` : "")]);
+    if (st2.pppoe_drops) r4.push(["PPPoE drops", n(st2.pppoe_drops)]);
+    if (v6) r4.push(["IPv6", v6.source === "dhcpv6-pd" ? `prefix ${v6.prefix ?? "none"} (DHCPv6-PD ${v6.state}${v6.prefix ? `, valid ${v6.valid} s` : ""})${v6.addr ? ` · address ${v6.addr}` : ""} · router ${v6.gateway ?? "none"}${v6.router_from ? ` (${v6.router_from === "ra" ? "from its RA" : "the PPPoE peer: no RA"})` : ""}${(v6.dns || []).length ? ` · DNS ${v6.dns.join(", ")}` : ""}` : `${v6.addr ?? ""} · router ${v6.gateway} (static)`]);
+    if (p3?.ipv6cp_offered) r4.push(["IPv6", `offered by the access concentrator (${n(p3.ipv6cp_offered)} IPv6CP request(s)), not used: IPv6 is off`]);
+    return r4;
+  }
+  function Drops({ st: st2 }) {
+    const dr = st2.drop_reasons ?? {};
+    const queues = [
+      ...st2.interfaces.map((i4) => [i4.name + " egress", i4.qdisc]),
+      ...st2.ingress ? [["wan0 ingress", st2.ingress]] : []
+    ];
+    const all = [
+      ...Object.entries(dr).map(([k4, v4]) => [k4, v4, DROP_TEXT[k4] ?? ""]),
+      ...queues.filter(([, q2]) => q2.overflow_drops).map(([name, q2]) => [`queue full · ${name}`, q2.overflow_drops, "the queue was at its packet or byte limit: dropped from the biggest flow"]),
+      ...st2.fragments?.split_drops ? [["no buffer", st2.fragments.split_drops, "packet pool empty while splitting a packet for a smaller MTU"]] : [],
+      ...st2.tx_failed ? [["send failed", st2.tx_failed, "the NIC refused a packet"]] : []
+    ].sort((a5, b3) => b3[1] - a5[1]);
+    const rest = st2.dropped - all.reduce((a5, [, v4]) => a5 + v4, 0);
+    if (rest > 0) all.push(["other", rest, "not counted by a reason above"]);
+    const aqm = queues.flatMap(([name, q2]) => [
+      ...q2.aqm_drops ? [[`AQM · ${name}`, q2.aqm_drops, "CAKE dropped it to keep the queue's delay low, so the sender slows down: normal under load" + (q2.blue_drops ? ` (${n(q2.blue_drops)} by BLUE, for flows that ignore it)` : "")]] : [],
+      ...q2.ack_drops ? [[`ACK filter · ${name}`, q2.ack_drops, "a TCP ACK made redundant by a newer one in the queue"]] : []
+    ]).sort((a5, b3) => b3[1] - a5[1]);
+    const row = ([k4, v4, t4]) => /* @__PURE__ */ a4("tr", { children: [
+      /* @__PURE__ */ a4("td", { children: k4 }),
+      /* @__PURE__ */ a4("td", { class: "num", children: n(v4) }),
+      /* @__PURE__ */ a4("td", { class: "muted", children: t4 })
+    ] });
+    return /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("th", { children: "Reason" }),
+        /* @__PURE__ */ a4("th", { class: "num", children: "Packets" }),
+        /* @__PURE__ */ a4("th", { children: "Meaning" })
+      ] }),
+      all.map(row),
+      aqm.length ? /* @__PURE__ */ a4($2, { children: [
+        /* @__PURE__ */ a4("tr", { children: /* @__PURE__ */ a4("th", { colSpan: 3, children: "Shaping: dropped in the queues on purpose (not in the total above)" }) }),
+        aqm.map(row)
+      ] }) : null
+    ] });
+  }
+  var PASSWORD = {
+    "boot argument": "from the boot argument mgmt_pass= (wins over the configured one)",
+    config: "configured (stored as a hash)",
+    none: 'none: changes are disabled (serial CLI: config set mgmt.password = "…")'
+  };
+  function sysRows(st2) {
+    const t4 = st2.time, w4 = st2.watchdog;
+    return [
+      ["Version", `${st2.version} (${st2.build ?? "?"}, ${st2.arch})`],
+      ["Uptime", dur(st2.uptime_s)],
+      ["Kernel", st2.image?.source ?? "–"],
+      ["Config", /* @__PURE__ */ a4($2, { children: [
+        st2.config,
+        st2.store ? null : /* @__PURE__ */ a4($2, { children: [
+          " · ",
+          /* @__PURE__ */ a4("span", { class: "warn", children: "no store: changes cannot be saved" })
+        ] })
+      ] })],
+      ["Command line", st2.cmdline || "–"],
+      ["Time (UTC)", t4?.utc ? /* @__PURE__ */ a4($2, { children: [
+        t4.utc.replace("T", " ").replace("Z", ""),
+        /* @__PURE__ */ a4("br", {}),
+        muted(/* @__PURE__ */ a4($2, { children: [
+          "NTP ",
+          t4.server ?? "?",
+          ", stratum ",
+          t4.stratum,
+          ", delay ",
+          t4.delay_ms,
+          " ms, every ",
+          dur(t4.poll_s),
+          t4.rate_ppm != null ? `, counter ${t4.rate_ppm > 0 ? "+" : ""}${t4.rate_ppm} ppm` : "",
+          t4.serve ? /* @__PURE__ */ a4($2, { children: [
+            /* @__PURE__ */ a4("br", {}),
+            "serving the networks: ",
+            t4.served,
+            " answered"
+          ] }) : null
+        ] }))
+      ] }) : `not synced${t4?.servers?.length ? " (NTP: " + t4.servers.join(", ") + ")" : " (no NTP servers)"}`],
+      ["Watchdog", !w4 ? "–" : !w4.enabled ? "off (watchdog=0)" : /* @__PURE__ */ a4($2, { children: [
+        (w4.hardware ? `${w4.hardware} ${w4.hw_secs} s` : "software only") + " + cross-core check",
+        w4.last_reset_by_watchdog ? /* @__PURE__ */ a4($2, { children: [
+          " · ",
+          /* @__PURE__ */ a4("span", { class: "warn", children: "last reset by the watchdog" })
+        ] }) : null
+      ] })],
+      ["Packet pool", `${n(st2.pool.free)} free of ${n(st2.pool.capacity)}` + (st2.pool.alloc_failures ? `, ${n(st2.pool.alloc_failures)} failures` : "")],
+      ["Heap", `${n(Math.round(st2.heap.used / 1024))} KiB used, ${n(Math.round(st2.heap.free / 1048576))} MiB free`],
+      ["Password", PASSWORD[st2.mgmt.password] ?? "–"],
+      ["Randomness", st2.entropy ?? "–"],
+      ["Upgrade", !st2.mgmt.auth ? "disabled (no password)" : st2.mgmt.upgrade ? st2.mgmt.persist ? "in RAM or stored" : "in RAM only (no store)" : "unavailable"]
+    ];
+  }
+  function Networks({ st: st2 }) {
+    const nets2 = st2.networks ?? [];
+    if (!nets2.length) return /* @__PURE__ */ a4(Kv, { rows: [["Networks", "none"]] });
+    return /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("th", { children: "Network" }),
+        /* @__PURE__ */ a4("th", { children: "Port" }),
+        /* @__PURE__ */ a4("th", { children: "VLAN" }),
+        /* @__PURE__ */ a4("th", { children: "Address" }),
+        /* @__PURE__ */ a4("th", { children: "Zone" }),
+        /* @__PURE__ */ a4("th", { class: "num", children: "Clients" })
+      ] }),
+      nets2.map((x4) => /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("td", { children: x4.name }),
+        /* @__PURE__ */ a4("td", { children: x4.port ?? "lan0" }),
+        /* @__PURE__ */ a4("td", { children: x4.vlan || "untagged" }),
+        /* @__PURE__ */ a4("td", { children: [
+          x4.ipv4,
+          x4.ipv6 ? /* @__PURE__ */ a4($2, { children: [
+            /* @__PURE__ */ a4("br", {}),
+            muted(`${x4.ipv6}${x4.ra ? ` · ${x4.ra.sent} RAs` : ""}`)
+          ] }) : null
+        ] }),
+        /* @__PURE__ */ a4("td", { children: x4.zone }),
+        /* @__PURE__ */ a4("td", { class: "num", children: x4.dhcp ? x4.leases : "no DHCP" })
+      ] }))
+    ] });
+  }
+  function renderStatusCards(st2) {
+    J(/* @__PURE__ */ a4(Interfaces, { st: st2 }), $("ifs"));
+    J(/* @__PURE__ */ a4(Queues, { st: st2 }), $("qdiscs"));
+    J(/* @__PURE__ */ a4(Queues, { st: st2 }), $("qdiscs2"));
+    J(/* @__PURE__ */ a4(Kv, { rows: wanRows(st2) }), $("wan"));
+    J(/* @__PURE__ */ a4(Drops, { st: st2 }), $("drops"));
+    J(/* @__PURE__ */ a4(Kv, { rows: sysRows(st2) }), $("sys"));
+    J(/* @__PURE__ */ a4(Networks, { st: st2 }), $("ifnets"));
+  }
+
+  // src/status.ts
   var savedReboot = false;
   var setSavedReboot = (v4) => {
     savedReboot = v4;
@@ -3864,8 +4187,8 @@ AllowedIPs = ${allowed}
     $("wanwarn").textContent = st.mgmt.on_wan ? "management open on the WAN" : "";
     const l4 = st.wan_lease, p3 = st.pppoe, wan = st.interfaces[0];
     const wanUp = !!l4 && (!wan?.link || wan.link.up);
-    $("wanstate").innerHTML = `<i class="dot ${wanUp ? "up" : "down"}"></i>WAN ${wanUp ? esc(l4.addr) : "down"}`;
-    $("t-wan").innerHTML = wanUp ? '<span class="up">online</span>' : '<span class="down">offline</span>';
+    $("wanstate").replaceChildren(el("i", { className: `dot ${wanUp ? "up" : "down"}` }), `WAN ${wanUp ? l4.addr : "down"}`);
+    $("t-wan").replaceChildren(el("span", { className: wanUp ? "up" : "down", textContent: wanUp ? "online" : "offline" }));
     $("t-wan2").textContent = l4 ? `${l4.addr}${l4.gateway ? " via " + l4.gateway : ""}${p3 ? " · PPPoE" : ""}` : p3 ? "PPPoE: " + p3.state : "no lease";
     const wr = wan && ifRates[wan.name];
     $("t-down").textContent = wr ? bits(wr.rx) : "–";
@@ -3879,64 +4202,11 @@ AllowedIPs = ${allowed}
     $("t-fwd").textContent = `${n(st.forwarded)} forwarded, ${n(st.dropped)} dropped` + (st.early_drops ? `, ${n(st.early_drops)} early-dropped` : "");
     $("t-time").textContent = st.time?.utc ? st.time.utc.slice(11, 19) : "not synced";
     $("t-time2").textContent = st.time?.utc ? st.time.utc.slice(0, 10) + ` · NTP stratum ${st.time.stratum}` : st.time?.servers?.length ? "NTP: " + st.time.servers.join(", ") : "no NTP servers";
-    $("ifs").innerHTML = "<tr><th>Port</th><th>NIC</th><th>MAC</th><th>Link</th><th>Addresses</th><th class=num>RX</th><th class=num>TX</th><th class=num>Now in / out</th></tr>" + st.interfaces.map((i4) => {
-      const r4 = ifRates[i4.name];
-      return `<tr><td><b>${esc(i4.name)}</b>${i4.vlan ? `<br><span class="muted">VLAN ${i4.vlan.id}, PCP ${i4.vlan.pcp}</span>` : ""}</td><td>${esc(i4.model)}</td><td>${esc(i4.mac)}</td><td>${i4.link === null ? "–" : i4.link.up ? `<span class="up">up ${i4.link.mbps} Mbit/s${i4.link.full_duplex ? "" : " half"}</span>` : '<span class="down">down</span>'}</td><td>${i4.addrs.map(esc).join("<br>") || "–"}</td><td class=num>${n(i4.rx_packets)} pkts<br><span class="muted">${bytes(i4.rx_bytes)}</span>${i4.rx_no_buf ? `<br><span class="warn">${n(i4.rx_no_buf)} no buffer</span>` : ""}${i4.rx_missed ? `<br><span class="warn">${n(i4.rx_missed)} missed (NIC)</span>` : ""}</td><td class=num>${n(i4.tx_packets)} pkts<br><span class="muted">${bytes(i4.tx_bytes)}</span></td><td class=num>${r4 ? bits(r4.rx) + "<br>" + bits(r4.tx) : "–"}</td></tr>`;
-    }).join("");
-    const qrow2 = (name, what, q2) => `<tr><td>${esc(name)} <span class="muted">(${what})</span></td><td>${q2.shaped_kbit === null ? "unshaped" : n(q2.shaped_kbit) + " kbit/s"}${q2.limit_bytes === void 0 ? "" : `<br><span class="muted">limit ${bytes(q2.limit_bytes)}${q2.shaped_kbit ? `, ${Math.round(q2.limit_bytes * 8 / q2.shaped_kbit)} ms` : ""}</span>`}</td><td class=num>${n(q2.sent)}</td><td class=num>${n(q2.dropped)}${q2.ack_drops ? `<br><span class="muted">${n(q2.ack_drops)} redundant ACKs</span>` : ""}${q2.overflow_drops ? `<br><span class="muted" title="dropped because the queue was full (the rest: the AQM)">${n(q2.overflow_drops)} queue full</span>` : ""}</td><td class=num>${n(q2.ecn_marked)}</td><td class=num>${n(q2.backlog_packets)} pkts</td></tr>`;
-    const qrows = "<tr><th>Queue</th><th>Shaper</th><th class=num>Sent</th><th class=num>Dropped</th><th class=num>ECN marked</th><th class=num>Queued now</th></tr>" + st.interfaces.map((i4) => qrow2(i4.name + " egress", i4 === st.interfaces[0] ? "upload" : st.ingress ? "to the LAN, unshaped" : "download", i4.qdisc)).join("") + (st.ingress ? qrow2("wan0 ingress", "download", st.ingress) : "");
-    $("qdiscs").innerHTML = qrows;
-    $("qdiscs2").innerHTML = qrows;
-    const ppp = p3 ? [["PPPoE", esc(p3.state) + (p3.sessions ? ` · ${n(p3.sessions)} session(s)` : "") + (p3.last_error ? ` · last: ${esc(p3.last_error)}` : "")]] : [];
-    const vl = wan?.vlan ? [["VLAN", `${wan.vlan.id} (PCP ${wan.vlan.pcp})` + (st.vlan_drops ? ` · ${n(st.vlan_drops)} frames with the wrong tag` : "")]] : [];
-    $("wan").innerHTML = rows([
-      ["Port", wan ? esc(wan.name) + (wan.link ? wan.link.up ? ` · up ${wan.link.mbps} Mbit/s` : " · link down" : "") : "–"],
-      ...vl,
-      ...l4 ? [
-        ["Address", esc(l4.addr)],
-        ["Gateway", esc(l4.gateway ?? "–")],
-        ["DNS servers", l4.dns.map(esc).join(", ") || "–"],
-        ...l4.via ? [["Link", `${esc(l4.via)}, MTU ${l4.mtu}`]] : []
-      ] : [["Lease", "none"]],
-      ...ppp,
-      ...st.pppoe_drops ? [["PPPoE drops", n(st.pppoe_drops)]] : [],
-      ...st.wan_ipv6 ? [["IPv6", st.wan_ipv6.source === "dhcpv6-pd" ? `prefix ${esc(st.wan_ipv6.prefix ?? "none")} (DHCPv6-PD ${esc(st.wan_ipv6.state)}${st.wan_ipv6.prefix ? `, valid ${st.wan_ipv6.valid} s` : ""})${st.wan_ipv6.addr ? ` · address ${esc(st.wan_ipv6.addr)}` : ""} · router ${esc(st.wan_ipv6.gateway ?? "none")}${st.wan_ipv6.router_from ? ` (${st.wan_ipv6.router_from === "ra" ? "from its RA" : "the PPPoE peer: no RA"})` : ""}${(st.wan_ipv6.dns || []).length ? ` · DNS ${st.wan_ipv6.dns.map(esc).join(", ")}` : ""}` : `${esc(st.wan_ipv6.addr ?? "")} · router ${esc(st.wan_ipv6.gateway)} (static)`]] : [],
-      ...p3?.ipv6cp_offered ? [["IPv6", `offered by the access concentrator (${n(p3.ipv6cp_offered)} IPv6CP request(s)), not used: IPv6 is off`]] : []
-    ]);
+    renderStatusCards(st);
     renderDnsStatus(st);
     blockStatus(st.dns?.block);
-    const dr = st.drop_reasons ?? {};
-    const queues = [...st.interfaces.map((i4) => [i4.name + " egress", i4.qdisc]), ...st.ingress ? [["wan0 ingress", st.ingress]] : []];
-    const extra = [
-      ...queues.filter(([, q2]) => q2.overflow_drops).map(([name, q2]) => [`queue full · ${name}`, q2.overflow_drops, "the queue was at its packet or byte limit: dropped from the biggest flow"]),
-      ...st.fragments?.split_drops ? [["no buffer", st.fragments.split_drops, "packet pool empty while splitting a packet for a smaller MTU"]] : [],
-      ...st.tx_failed ? [["send failed", st.tx_failed, "the NIC refused a packet"]] : []
-    ];
-    const all = [...Object.entries(dr).map(([k4, v4]) => [k4, v4, DROP_TEXT[k4] ?? ""]), ...extra].sort((a5, b3) => b3[1] - a5[1]);
-    const rest = st.dropped - all.reduce((a5, [, v4]) => a5 + v4, 0);
-    if (rest > 0) all.push(["other", rest, "not counted by a reason above"]);
-    const aqm = queues.flatMap(([name, q2]) => [
-      ...q2.aqm_drops ? [[`AQM · ${name}`, q2.aqm_drops, "CAKE dropped it to keep the queue's delay low, so the sender slows down: normal under load" + (q2.blue_drops ? ` (${n(q2.blue_drops)} by BLUE, for flows that ignore it)` : "")]] : [],
-      ...q2.ack_drops ? [[`ACK filter · ${name}`, q2.ack_drops, "a TCP ACK made redundant by a newer one in the queue"]] : []
-    ]).sort((a5, b3) => b3[1] - a5[1]);
-    const drow = ([k4, v4, t4]) => `<tr><td>${esc(k4)}</td><td class=num>${n(v4)}</td><td class="muted">${esc(t4)}</td></tr>`;
-    $("drops").innerHTML = "<tr><th>Reason</th><th class=num>Packets</th><th>Meaning</th></tr>" + all.map(drow).join("") + (aqm.length ? `<tr><th colspan=3>Shaping: dropped in the queues on purpose (not in the total above)</th></tr>` + aqm.map(drow).join("") : "");
     const fr = st.fragments;
     $("fragst").textContent = fr ? `IP fragments: ${n(fr.forwarded)} forwarded after their first one · ${n(fr.parked)} arrived before it (held) · ${n(fr.park_drops)} held and dropped · ${n(fr.split ?? 0)} packets split for a smaller MTU` + (fr.split_drops ? ` (${n(fr.split_drops)} lost: no buffer)` : "") : "";
-    $("sys").innerHTML = rows([
-      ["Version", esc(`${st.version} (${st.build ?? "?"}, ${st.arch})`)],
-      ["Uptime", dur(st.uptime_s)],
-      ["Kernel", esc(st.image?.source ?? "–")],
-      ["Config", esc(st.config) + (st.store ? "" : ' · <span class="warn">no store: changes cannot be saved</span>')],
-      ["Command line", esc(st.cmdline || "–")],
-      ["Time (UTC)", st.time?.utc ? `${esc(st.time.utc.replace("T", " ").replace("Z", ""))}<br><span class="muted">NTP ${esc(st.time.server ?? "?")}, stratum ${st.time.stratum}, delay ${st.time.delay_ms} ms, every ${dur(st.time.poll_s)}${st.time.rate_ppm != null ? `, counter ${st.time.rate_ppm > 0 ? "+" : ""}${st.time.rate_ppm} ppm` : ""}${st.time.serve ? `<br>serving the networks: ${st.time.served} answered` : ""}</span>` : `not synced${st.time?.servers?.length ? " (NTP: " + st.time.servers.map(esc).join(", ") + ")" : " (no NTP servers)"}`],
-      ["Watchdog", !st.watchdog ? "–" : !st.watchdog.enabled ? "off (watchdog=0)" : (st.watchdog.hardware ? `${esc(st.watchdog.hardware)} ${st.watchdog.hw_secs} s` : "software only") + " + cross-core check" + (st.watchdog.last_reset_by_watchdog ? ' · <span class="warn">last reset by the watchdog</span>' : "")],
-      ["Packet pool", `${n(st.pool.free)} free of ${n(st.pool.capacity)}` + (st.pool.alloc_failures ? `, ${n(st.pool.alloc_failures)} failures` : "")],
-      ["Heap", `${n(Math.round(st.heap.used / 1024))} KiB used, ${n(Math.round(st.heap.free / 1048576))} MiB free`],
-      ["Password", { "boot argument": "from the boot argument mgmt_pass= (wins over the configured one)", config: "configured (stored as a hash)", none: 'none: changes are disabled (serial CLI: config set mgmt.password = "…")' }[st.mgmt.password] ?? "–"],
-      ["Randomness", esc(st.entropy ?? "–")],
-      ["Upgrade", !st.mgmt.auth ? "disabled (no password)" : st.mgmt.upgrade ? st.mgmt.persist ? "in RAM or stored" : "in RAM only (no store)" : "unavailable"]
-    ]);
     $("persist").disabled = !st.mgmt.persist;
     if (!st.mgmt.persist) $("persist").checked = false;
     renderNicPorts(st);
@@ -3961,8 +4231,6 @@ AllowedIPs = ${allowed}
     }
     lastUptime = st.uptime_s;
     showLeases();
-    const nets = st.networks ?? [];
-    $("ifnets").innerHTML = nets.length ? "<tr><th>Network</th><th>Port</th><th>VLAN</th><th>Address</th><th>Zone</th><th class=num>Clients</th></tr>" + nets.map((n4) => `<tr><td>${esc(n4.name)}</td><td>${esc(n4.port ?? "lan0")}</td><td>${n4.vlan || "untagged"}</td><td>${esc(n4.ipv4)}${n4.ipv6 ? `<br><span class="muted">${esc(n4.ipv6)}${n4.ra ? ` · ${n4.ra.sent} RAs` : ""}</span>` : ""}</td><td>${esc(n4.zone)}</td><td class=num>${n4.dhcp ? n4.leases : "no DHCP"}</td></tr>`).join("") : rows([["Networks", "none"]]);
     renderNetStatus();
     renderRouteTable();
     renderWgStatus();
@@ -3970,7 +4238,7 @@ AllowedIPs = ${allowed}
     renderMdnsProxyStats();
   }
 
-  // src/pages/clients.ts
+  // src/pages/clients.tsx
   var macKey = (m5) => (m5 ?? "").toLowerCase().replace(/[^0-9a-f]/g, "");
   var ip4 = (a5) => (a5 ?? "").split(".").reduce((n4, o5) => n4 * 256 + (+o5 || 0), 0);
   var LEASE_COLS = [
@@ -4015,7 +4283,7 @@ AllowedIPs = ${allowed}
     const key = names.join("\n");
     if (key !== netKey) {
       netKey = key;
-      $("clientnets").innerHTML = ["", ...names].map((x4) => `<button type="button" data-net="${esc(x4)}">${x4 ? esc(x4) : "All"}</button>`).join("");
+      J(/* @__PURE__ */ a4($2, { children: ["", ...names].map((x4) => /* @__PURE__ */ a4("button", { type: "button", "data-net": x4, children: x4 || "All" })) }), $("clientnets"));
     }
     $("clientnets").hidden = names.length < 2;
     for (const b3 of $("clientnets").children) b3.setAttribute("aria-pressed", String(b3.dataset.net === netFilter));
@@ -4029,15 +4297,55 @@ AllowedIPs = ${allowed}
     const ls = filterLeases(st.dhcp_leases, q2, netFilter).map((d4) => [c4.key(d4), ip4(d4.ip), d4]).sort(([a5, ta], [b3, tb]) => a5 === b3 ? ta - tb : a5 === null ? 1 : b3 === null ? -1 : (a5 < b3 ? -1 : 1) * leaseSort.dir).map((x4) => x4[2]);
     const copy = (a5) => {
       const done = leaseCopied.text === a5 && Date.now() < leaseCopied.until;
-      return `<button class="copy${done ? " done" : ""}" data-copy="${esc(a5)}" title="Copy ${esc(a5)}" aria-label="Copy ${esc(a5)}">${done ? "Copied" : "⧉"}</button>`;
+      return /* @__PURE__ */ a4("button", { class: "copy" + (done ? " done" : ""), "data-copy": a5, title: `Copy ${a5}`, "aria-label": `Copy ${a5}`, children: done ? "Copied" : "⧉" });
     };
-    const v6 = (d4) => (d4.ipv6 ?? []).map((a5) => `<br><span class="addr"><small class="v6">${esc(a5)}${/^f[cd]/i.test(a5) ? " (ULA)" : ""}</small>${copy(a5)}</span>`).join("");
-    const head = LEASE_COLS.map((x4) => `<th${x4.desc ? ' class="num"' : ""}${x4.k === leaseSort.k ? ` aria-sort="${leaseSort.dir > 0 ? "ascending" : "descending"}"` : ""}><button class="sort" data-sort="${x4.k}">${x4.label}</button></th>`).join("");
+    const v6 = (d4) => (d4.ipv6 ?? []).map((a5) => /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("br", {}),
+      /* @__PURE__ */ a4("span", { class: "addr", children: [
+        /* @__PURE__ */ a4("small", { class: "v6", children: [
+          a5,
+          /^f[cd]/i.test(a5) ? " (ULA)" : ""
+        ] }),
+        copy(a5)
+      ] })
+    ] }));
     const focus = document.activeElement?.closest?.("#leases") && document.activeElement.dataset.sort;
     $("clientcount").textContent = !st.dhcp_leases.length ? "" : q2 || netFilter ? `${ls.length} of ${st.dhcp_leases.length}` : `${ls.length} clients`;
-    $("leases").innerHTML = st.dhcp_leases.length ? `<tr>${head}<th></th></tr>` + ls.map((d4) => `<tr><td>${d4.hostname ? esc(d4.hostname) : '<span class="muted">–</span>'}</td><td><span class="addr">${esc(d4.ip)}${copy(d4.ip)}</span>${v6(d4)}</td><td>${d4.network ? `<span class="pill">${esc(d4.network)}</span>` : ""}</td><td class="mono">${esc(d4.mac)}</td><td>${d4.bound ? '<span class="pill ok"><i class="dot up"></i>bound</span>' : '<span class="pill">offered</span>'}</td>` + // Restored after a restart, not renewed since: the router's expiry
-    // is an upper bound (a full lease time from the restart).
-    (d4.restored ? `<td class="num" title="Restored after the router restarted; not renewed since. The device's own lease ends earlier and it renews at half its lease time.">≤ ${dur(d4.expires_in_s)} <span class="muted">(restored)</span></td>` : `<td class="num">${dur(d4.expires_in_s)}</td>`) + `<td>${reserved.has(macKey(d4.mac)) ? `<span class="resv"><span>Reserved</span><button class="plain" data-unreserve="${esc(d4.mac)}" title="Remove the reservation" aria-label="Remove the reservation for ${esc(d4.mac)}">×</button></span>` : `<button class="plain" data-reserve="${esc(d4.mac)}">Reserve</button>`}</td></tr>`).join("") : rows([["Leases", "none"]]);
+    J(st.dhcp_leases.length ? /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("tr", { children: [
+        LEASE_COLS.map((x4) => /* @__PURE__ */ a4("th", { class: x4.desc ? "num" : void 0, "aria-sort": x4.k === leaseSort.k ? leaseSort.dir > 0 ? "ascending" : "descending" : void 0, children: /* @__PURE__ */ a4("button", { class: "sort", "data-sort": x4.k, children: x4.label }) })),
+        /* @__PURE__ */ a4("th", {})
+      ] }),
+      ls.map((d4) => /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("td", { children: d4.hostname ? d4.hostname : /* @__PURE__ */ a4("span", { class: "muted", children: "–" }) }),
+        /* @__PURE__ */ a4("td", { children: [
+          /* @__PURE__ */ a4("span", { class: "addr", children: [
+            d4.ip,
+            copy(d4.ip)
+          ] }),
+          v6(d4)
+        ] }),
+        /* @__PURE__ */ a4("td", { children: d4.network ? /* @__PURE__ */ a4("span", { class: "pill", children: d4.network }) : null }),
+        /* @__PURE__ */ a4("td", { class: "mono", children: d4.mac }),
+        /* @__PURE__ */ a4("td", { children: d4.bound ? /* @__PURE__ */ a4("span", { class: "pill ok", children: [
+          /* @__PURE__ */ a4("i", { class: "dot up" }),
+          "bound"
+        ] }) : /* @__PURE__ */ a4("span", { class: "pill", children: "offered" }) }),
+        d4.restored ? /* @__PURE__ */ a4("td", { class: "num", title: "Restored after the router restarted; not renewed since. The device's own lease ends earlier and it renews at half its lease time.", children: [
+          "≤ ",
+          dur(d4.expires_in_s),
+          " ",
+          /* @__PURE__ */ a4("span", { class: "muted", children: "(restored)" })
+        ] }) : /* @__PURE__ */ a4("td", { class: "num", children: dur(d4.expires_in_s) }),
+        /* @__PURE__ */ a4("td", { children: reserved.has(macKey(d4.mac)) ? /* @__PURE__ */ a4("span", { class: "resv", children: [
+          /* @__PURE__ */ a4("span", { children: "Reserved" }),
+          /* @__PURE__ */ a4("button", { class: "plain", "data-unreserve": d4.mac, title: "Remove the reservation", "aria-label": `Remove the reservation for ${d4.mac}`, children: "×" })
+        ] }) : /* @__PURE__ */ a4("button", { class: "plain", "data-reserve": d4.mac, children: "Reserve" }) })
+      ] }))
+    ] }) : /* @__PURE__ */ a4("tr", { children: [
+      /* @__PURE__ */ a4("th", { children: "Leases" }),
+      /* @__PURE__ */ a4("td", { children: "none" })
+    ] }), $("leases"));
     if (focus) $("leases").querySelector(`[data-sort="${focus}"]`)?.focus();
   }
   $("clientq").oninput = showLeases;
@@ -4076,18 +4384,14 @@ AllowedIPs = ${allowed}
     const d4 = mac && st.dhcp_leases.find((x4) => x4.mac === mac);
     if (!d4) return;
     const lease = { mac: d4.mac, ip: d4.ip, hostname: d4.hostname ?? "" };
-    const row = (d4.network ?? lanName) === lanName ? null : netMainRows().find((tr) => tr.querySelector('[data-key="name"]').value.trim() === d4.network);
-    if (row) {
-      const det = row.nextElementSibling;
-      netStaticRow(det.querySelector(".netstatics"), lease);
-      det.hidden = false;
-      netPaths();
+    const net = d4.network ?? lanName;
+    if (net !== lanName && addNetStatic(net, lease)) {
       updatePending();
       showLeases();
       location.hash = "#/networks";
-      det.scrollIntoView({ block: "center" });
+      [...document.querySelectorAll("#nets tr.netdetail")].find((tr) => tr.dataset.net === net)?.scrollIntoView({ block: "center" });
     } else {
-      staticRow(lease);
+      addStatic(lease);
       updatePending();
       showLeases();
       location.hash = "#/lan";
@@ -4305,8 +4609,8 @@ AllowedIPs = ${allowed}
     return redirs.loaded ? redirs.values() : cfgOrig?.firewall?.redirect ?? [];
   }
   $("addredir").onclick = () => {
-    const first = !readRedirs().length;
-    redirs.add({ name: first ? "ntp" : "", from: "any", dst_port: "123", to: first ? "router" : "" });
+    const first2 = !readRedirs().length;
+    redirs.add({ name: first2 ? "ntp" : "", from: "any", dst_port: "123", to: first2 ? "router" : "" });
     focusLast("redirs", "to");
     updatePending();
   };
@@ -4324,9 +4628,9 @@ AllowedIPs = ${allowed}
       names.map((from) => {
         const z3 = zone(from) ?? { forward_to: [] };
         const inp = from === "wan" ? "replies to the router's own clients" : (z3.input ?? "accept") === "accept" ? "everything" : z3.allow?.length ? "only " + z3.allow.join(", ") : "nothing";
-        const nets = (c4.network ?? []).filter((x4) => (x4.zone ?? "lan") === from).map((x4) => x4.name);
+        const nets2 = (c4.network ?? []).filter((x4) => (x4.zone ?? "lan") === from).map((x4) => x4.name);
         return /* @__PURE__ */ a4("tr", { class: used(from) ? "" : "muted", children: [
-          /* @__PURE__ */ a4("th", { children: from + (nets.length ? ` (${nets.join(", ")})` : from === "wan" ? "" : " (no network)") }),
+          /* @__PURE__ */ a4("th", { children: from + (nets2.length ? ` (${nets2.join(", ")})` : from === "wan" ? "" : " (no network)") }),
           names.map((to) => {
             if (from === to) return /* @__PURE__ */ a4("td", { class: "muted", children: from === "wan" ? "–" : "same zone" });
             const ok = (z3.forward_to ?? ["wan"]).includes(to);
@@ -4344,293 +4648,276 @@ AllowedIPs = ${allowed}
     island(() => $("zmatrix"), () => /* @__PURE__ */ a4(Matrix, { c: c4 }))();
   }
 
-  // src/pages/networks.ts
-  var nicKey = "";
-  function renderNicPorts(st2) {
+  // src/pages/networks.tsx
+  function NicPorts({ st: st2 }) {
     const ifs = st2.interfaces ?? [];
     const names = [.../* @__PURE__ */ new Set([...st2.port_names ?? [], ...ifs.map((i4) => i4.name)])];
     const byName = Object.fromEntries(ifs.map((i4) => [i4.name, i4]));
-    const key = names.map((n4) => {
-      const i4 = byName[n4];
-      return i4 ? `${n4}/${i4.model}/${i4.mac}/${i4.rx_moderation_us == null}/${i4.tx_moderation_us == null}` : n4;
-    }).join(",");
-    if (key !== nicKey) {
-      nicKey = key;
-      const field2 = (name, dir) => {
-        const path = `port.${name}.${dir}_moderation_us`;
-        const inp = el("input", { type: "number", min: "0", max: "8191", placeholder: "0", style: "width:7em" });
-        inp.dataset.path = path;
-        inp.setAttribute("data-opt", "");
-        const v4 = cfgOrig ? getp(cfgOrig, path) : void 0;
-        inp.value = v4 ?? "";
-        inp.setAttribute("aria-label", `${name} ${dir.toUpperCase()} interrupt moderation, µs`);
-        return el("td", {}, [inp, el("div", { className: "muted", dataset: { nicEffect: `${name}/${dir}` } })]);
+    const saved = (path) => (cfgOrig ? getp(cfgOrig, path) : void 0) ?? "";
+    const field2 = (name, dir) => {
+      const i4 = byName[name], us = i4?.[`${dir}_moderation_us`];
+      return /* @__PURE__ */ a4("td", { children: [
+        /* @__PURE__ */ a4(
+          "input",
+          {
+            type: "number",
+            min: "0",
+            max: "8191",
+            placeholder: "0",
+            style: { width: "7em" },
+            "data-path": `port.${name}.${dir}_moderation_us`,
+            "data-opt": "",
+            defaultValue: saved(`port.${name}.${dir}_moderation_us`),
+            "aria-label": `${name} ${dir.toUpperCase()} interrupt moderation, µs`
+          }
+        ),
+        /* @__PURE__ */ a4("div", { class: "muted", children: !i4 ? "applies when a NIC appears" : us == null ? dir === "rx" ? "not on this NIC: ignored" : "no own TX interrupt here: ignored" : `in effect: ${us ? us + " µs" : "off"}` })
+      ] });
+    };
+    const pin = (name) => {
+      const i4 = byName[name], pinned = saved(`port.${name}.mac`);
+      const take = (e4) => {
+        const inp = e4.currentTarget.parentElement.querySelector("input");
+        inp.value = i4?.mac ?? "";
+        inp.dispatchEvent(new Event("change", { bubbles: true }));
       };
-      const pin = (name) => {
-        const path = `port.${name}.mac`;
-        const inp = el("input", { type: "text", placeholder: byName[name]?.mac ?? "aa:bb:cc:dd:ee:ff", style: "width:11em", spellcheck: false });
-        inp.dataset.path = path;
-        inp.setAttribute("data-opt", "");
-        inp.value = (cfgOrig ? getp(cfgOrig, path) : void 0) ?? "";
-        inp.setAttribute("aria-label", `${name}: pin to the NIC with this MAC`);
-        const btn = el("button", { type: "button", textContent: "Pin", title: "Pin this port to the NIC it is on now", disabled: !byName[name] });
-        btn.addEventListener("click", () => {
-          inp.value = byName[name]?.mac ?? "";
-          inp.dispatchEvent(new Event("change", { bubbles: true }));
-        });
-        return el("td", { style: "white-space:nowrap" }, [inp, " ", btn, el("div", { className: "muted", style: "white-space:normal;max-width:17em", dataset: { nicPin: name } })]);
-      };
-      $("nicports").replaceChildren(
-        el("tr", {}, ["Port", "NIC", "Pinned to MAC", "RX interrupt moderation, µs", "TX-completion interrupt moderation, µs"].map((h4) => el("th", { textContent: h4 }))),
-        ...names.map((n4) => el("tr", {}, [
-          el("td", { style: "white-space:nowrap" }, [el("b", { textContent: n4 })]),
-          el("td", { className: byName[n4] ? "" : "muted" }, byName[n4] ? [byName[n4].model, el("div", { className: "muted", style: "white-space:nowrap", textContent: byName[n4].mac })] : ["none on this port now"]),
-          pin(n4),
-          field2(n4, "rx"),
-          field2(n4, "tx")
-        ]))
-      );
+      return /* @__PURE__ */ a4("td", { style: { whiteSpace: "nowrap" }, children: [
+        /* @__PURE__ */ a4(
+          "input",
+          {
+            type: "text",
+            placeholder: i4?.mac ?? "aa:bb:cc:dd:ee:ff",
+            style: { width: "11em" },
+            spellcheck: false,
+            "data-path": `port.${name}.mac`,
+            "data-opt": "",
+            defaultValue: saved(`port.${name}.mac`),
+            "aria-label": `${name}: pin to the NIC with this MAC`
+          }
+        ),
+        " ",
+        /* @__PURE__ */ a4("button", { type: "button", title: "Pin this port to the NIC it is on now", disabled: !i4, onClick: take, children: "Pin" }),
+        /* @__PURE__ */ a4("div", { class: "muted", style: { whiteSpace: "normal", maxWidth: "17em" }, children: !pinned ? "PCI order" : i4?.mac === pinned ? "on its NIC" : `no NIC has this MAC: ${name} took the next NIC in PCI order (pins apply at boot)` })
+      ] });
+    };
+    return /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("tr", { children: ["Port", "NIC", "Pinned to MAC", "RX interrupt moderation, µs", "TX-completion interrupt moderation, µs"].map((h4) => /* @__PURE__ */ a4("th", { children: h4 })) }),
+      names.map((n4) => /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("td", { style: { whiteSpace: "nowrap" }, children: /* @__PURE__ */ a4("b", { children: n4 }) }),
+        byName[n4] ? /* @__PURE__ */ a4("td", { children: [
+          byName[n4].model,
+          /* @__PURE__ */ a4("div", { class: "muted", style: { whiteSpace: "nowrap" }, children: byName[n4].mac })
+        ] }) : /* @__PURE__ */ a4("td", { class: "muted", children: "none on this port now" }),
+        pin(n4),
+        field2(n4, "rx"),
+        field2(n4, "tx")
+      ] }, n4))
+    ] });
+  }
+  var nicDrawn = false;
+  function renderNicPorts(st2) {
+    if (!nicDrawn) {
+      $("nicports").replaceChildren();
+      nicDrawn = true;
     }
-    for (const n4 of names) {
-      const i4 = byName[n4];
-      const pinned = cfgOrig ? getp(cfgOrig, `port.${n4}.mac`) : void 0;
-      const ps = document.querySelector(`[data-nic-pin="${n4}"]`);
-      if (ps) ps.textContent = !pinned ? "PCI order" : i4?.mac === pinned ? "on its NIC" : `no NIC has this MAC: ${n4} took the next NIC in PCI order (pins apply at boot)`;
-      for (const dir of ["rx", "tx"]) {
-        const s3 = document.querySelector(`[data-nic-effect="${n4}/${dir}"]`);
-        if (!s3) continue;
-        const us = i4?.[`${dir}_moderation_us`];
-        s3.textContent = !i4 ? "applies when a NIC appears" : us == null ? dir === "rx" ? "not on this NIC: ignored" : "no own TX interrupt here: ignored" : `in effect: ${us ? us + " µs" : "off"}`;
-      }
-    }
+    J(/* @__PURE__ */ a4(NicPorts, { st: st2 }), $("nicports"));
   }
   var SERVICES = ["dhcp", "dns", "ntp", "ping", "mgmt", "mdns"];
-  var netOrig = [];
   function zoneNames(zones2 = readZones()) {
-    const v4 = ["lan", ...zones2.map((z3) => z3.name).filter((n4) => n4 && n4 !== "lan")];
-    return v4;
+    return ["lan", ...zones2.map((z3) => z3.name).filter((n4) => n4 && n4 !== "lan")];
   }
   function lanPorts(extra) {
-    const v4 = (st?.interfaces ?? []).map((i4) => i4.name).filter((n4) => n4.startsWith("lan"));
+    const v4 = (status.value?.interfaces ?? []).map((i4) => i4.name).filter((n4) => n4.startsWith("lan"));
     if (!v4.length) v4.push("lan0");
     if (extra && !v4.includes(extra)) v4.push(extra);
     return v4;
   }
-  var portMenuKey = "";
-  function refreshPortMenus() {
-    const key = lanPorts().join(",");
-    if (key !== portMenuKey) {
-      portMenuKey = key;
-      for (const sel of document.querySelectorAll('#nets select[data-key="ports"]')) {
-        const cur = sel.value;
-        sel.replaceChildren(...lanPorts(cur).map((p3) => el("option", { value: p3, textContent: p3 })));
-        sel.value = cur;
-      }
-    }
-    const present = new Set((st?.interfaces ?? []).map((i4) => i4.name));
-    for (const sel of document.querySelectorAll('#nets select[data-key="ports"]')) {
-      const note = sel.parentElement?.querySelector("[data-port-note]");
-      if (note) note.textContent = st && !present.has(sel.value) ? `no ${sel.value} on this router: not in use` : "";
-    }
-  }
-  function renderNets(list) {
-    const t4 = $("nets");
-    t4.replaceChildren(el("tr", {}, ["Name", "Port", "VLAN", "Router address / prefix", "Zone", "DHCP", "IPv6", "Clients", ""].map((h4) => el("th", { textContent: h4 }))));
-    const first = list[0];
-    if (first) {
-      t4.append(el("tr", {}, [
-        el("td", { textContent: first.name }),
-        el("td", { textContent: (first.ports ?? ["lan0"]).join(", ") }),
-        el("td", { textContent: first.vlan ? first.vlan : "untagged" }),
-        el("td", { textContent: first.ipv4 }),
-        el("td", { textContent: first.zone ?? "lan" }),
-        el("td", { textContent: first.dhcp?.enabled === false ? "off" : "on" }),
-        el("td", { textContent: first.ipv6 === false ? "off" : "on" }),
-        el("td", { className: "num", dataset: { leases: first.name } }),
-        el("td", {}, [el("a", { href: "#/lan", textContent: "Edit" })])
-      ]));
-    }
-    netOrig = list.slice(1).map((n4) => structuredClone(n4));
-    list.slice(1).forEach((n4, i4) => netRow(n4, i4));
-    renderNetStatus();
-  }
-  function netRow(n4 = {}, i4 = netOrig.length) {
-    const tr = el("tr", { dataset: { orig: String(i4) } });
-    const inp = (key, props) => el("td", {}, [el("input", { value: n4[key] ?? "", ...props, dataset: { key } })]);
-    const zone = el("select", { dataset: { key: "zone" } });
-    for (const z3 of zoneNames()) zone.append(el("option", { value: z3, textContent: z3 }));
-    if (n4.zone && !zoneNames().includes(n4.zone)) zone.append(el("option", { value: n4.zone, textContent: n4.zone }));
-    zone.value = n4.zone ?? "lan";
-    const cur = (n4.ports ?? ["lan0"])[0];
-    const port = el("select", { dataset: { key: "ports" }, title: "The LAN port this network is on (tagged with its VLAN, or untagged)" });
-    for (const p3 of lanPorts(cur)) port.append(el("option", { value: p3, textContent: p3 }));
-    port.value = cur;
-    portMenuKey = "";
-    const dhcp = el("input", { type: "checkbox", checked: n4.dhcp?.enabled !== false, dataset: { key: "dhcp" } });
-    const ipv6 = el("input", {
-      type: "checkbox",
-      checked: n4.ipv6 !== false,
-      dataset: { key: "ipv6" },
-      title: "IPv6 on this network (its unique local and global /64s, router advertisements) while IPv6 is on under System; off = IPv4 only"
-    });
-    const detail = netDetail(n4);
-    const more = el("button", {
-      type: "button",
-      className: "plain",
-      textContent: "DHCP…",
-      title: "Pool, lease time, reservations, DNS domain",
-      onclick: () => {
-        detail.hidden = !detail.hidden;
-      }
-    });
-    const rm = el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => {
-      tr.remove();
-      detail.remove();
-      netPaths();
-      updatePending();
-      showLeases();
-    } });
-    tr.append(
-      inp("name", { placeholder: "guest", size: 10 }),
-      el("td", {}, [port, el("div", { className: "warn", dataset: { portNote: "" } })]),
-      inp("vlan", { type: "number", min: 1, max: 4094, placeholder: "20", size: 5 }),
-      inp("ipv4", { placeholder: "10.20.0.1/24", size: 15 }),
-      el("td", {}, [zone]),
-      el("td", {}, [dhcp]),
-      el("td", {}, [ipv6]),
-      el("td", { className: "num", dataset: { leases: n4.name ?? "" } }),
-      el("td", {}, [more, rm])
-    );
-    $("nets").append(tr, detail);
-    netPaths();
-  }
-  function netDetail(n4) {
-    const d4 = n4.dhcp ?? {};
-    const field2 = (dkey, label, v4, props = {}) => el("label", {}, [label, el("input", { value: v4 ?? "", ...props, dataset: { dkey } })]);
-    const statics = el("table", { className: "netstatics" });
-    const head = el("tr", {}, ["MAC", "IP address", "Name", ""].map((h4) => el("th", { textContent: h4 })));
-    statics.append(head);
-    const box = el("td", { colSpan: 9 }, [
-      el("div", { className: "form" }, [
-        field2("lo", "Pool, first address (empty = automatic)", d4.range?.[0], { placeholder: "automatic" }),
-        field2("hi", "Pool, last address", d4.range?.[1], { placeholder: "automatic" }),
-        field2("lease", "Lease time, hours", d4.lease_secs === void 0 ? "" : +(d4.lease_secs / 3600).toFixed(4), { type: "number", min: 0.02, step: "any", placeholder: "12" }),
-        field2("domain", "DNS domain (empty = the LAN page's)", n4.domain, { placeholder: cfgOrig?.dns?.domain ?? "home.arpa" })
-      ]),
-      el("div", { className: "hint", textContent: "Reservations: always the same address for a device." }),
-      statics,
-      el("div", { className: "row" }, [el("button", {
-        type: "button",
-        className: "plain",
-        textContent: "Add reservation",
-        onclick: () => {
-          netStaticRow(statics, {});
-          netPaths();
-          updatePending();
-        }
-      })])
-    ]);
-    const tr = el("tr", { className: "netdetail", hidden: true }, [box]);
-    (d4.static ?? []).forEach((x4) => netStaticRow(statics, x4));
-    return tr;
-  }
-  function netStaticRow(table, s3) {
-    const tr = el("tr");
-    for (const [k4, ph] of [["mac", "52:54:00:12:34:56"], ["ip", "10.20.0.10"], ["hostname", "name (optional)"]]) {
-      tr.append(el("td", {}, [el("input", { value: s3[k4] ?? "", placeholder: ph, dataset: { skey: k4 } })]));
-    }
-    tr.append(el("td", {}, [el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => {
-      tr.remove();
-      netPaths();
-      updatePending();
-      showLeases();
-    } })]));
-    table.append(tr);
-  }
-  var netMainRows = () => [...$("nets").rows].slice(2).filter((tr) => tr.dataset.orig !== void 0);
-  function netPaths() {
-    for (const tr of netMainRows()) {
-      const name = tr.querySelector('[data-key="name"]').value.trim();
-      for (const e4 of tr.querySelectorAll("[data-key]")) e4.dataset.path = `network.${name}.${e4.dataset.key === "dhcp" ? "dhcp.enabled" : e4.dataset.key}`;
-      const det = tr.nextElementSibling;
-      if (!det?.classList.contains("netdetail")) continue;
-      const dp = { lo: "dhcp.range[0]", hi: "dhcp.range[1]", lease: "dhcp.lease_secs", domain: "domain" };
-      for (const e4 of det.querySelectorAll("[data-dkey]")) e4.dataset.path = `network.${name}.${dp[e4.dataset.dkey]}`;
-      [...det.querySelectorAll(".netstatics tr")].slice(1).forEach((r4, i4) => r4.querySelectorAll("[data-skey]").forEach((e4) => {
-        e4.dataset.path = `network.${name}.dhcp.static[${i4}].${e4.dataset.skey}`;
-      }));
-    }
-  }
-  function readNets() {
-    if (!$("nets").rows.length) return null;
-    return netMainRows().map((tr) => {
-      const o5 = structuredClone(netOrig[Number(tr.dataset.orig)] ?? {});
-      const v4 = (k4) => tr.querySelector(`[data-key="${k4}"]`);
-      o5.name = v4("name").value.trim();
-      const vlan = v4("vlan").value.trim();
+  var nets = new List(
+    (n4) => {
+      const d4 = n4.dhcp ?? {};
+      return {
+        name: n4.name ?? "",
+        ports: (n4.ports ?? ["lan0"])[0],
+        vlan: n4.vlan ? String(n4.vlan) : "",
+        ipv4: n4.ipv4 ?? "",
+        zone: n4.zone ?? "lan",
+        dhcp: d4.enabled !== false,
+        ipv6: n4.ipv6 !== false,
+        lo: d4.range?.[0] ?? "",
+        hi: d4.range?.[1] ?? "",
+        lease: d4.lease_secs === void 0 ? "" : String(+(d4.lease_secs / 3600).toFixed(4)),
+        domain: n4.domain ?? "",
+        statics: (d4.static ?? []).map((x4) => ({ mac: x4.mac ?? "", ip: x4.ip ?? "", hostname: x4.hostname ?? "" })),
+        open: false
+      };
+    },
+    (f5, o5) => {
+      o5.name = f5.name.trim();
+      const vlan = f5.vlan.trim();
       if (vlan === "" || Number(vlan) === 0) delete o5.vlan;
       else o5.vlan = Number(vlan);
-      o5.ipv4 = v4("ipv4").value.trim();
-      o5.zone = v4("zone").value;
-      const port = v4("ports").value;
-      if (port === "lan0" && !(o5.ports ?? []).length) delete o5.ports;
-      else o5.ports = [port];
+      o5.ipv4 = f5.ipv4.trim();
+      o5.zone = f5.zone;
+      if (f5.ports === "lan0" && !(o5.ports ?? []).length) delete o5.ports;
+      else o5.ports = [f5.ports];
       o5.dhcp = { ...o5.dhcp ?? {} };
-      if (v4("dhcp").checked) delete o5.dhcp.enabled;
+      if (f5.dhcp) delete o5.dhcp.enabled;
       else o5.dhcp.enabled = false;
-      if (v4("ipv6").checked) delete o5.ipv6;
+      if (f5.ipv6) delete o5.ipv6;
       else o5.ipv6 = false;
-      const det = tr.nextElementSibling;
-      if (det?.classList.contains("netdetail")) {
-        const dv = (k4) => det.querySelector(`[data-dkey="${k4}"]`).value.trim();
-        if (dv("lo") || dv("hi")) o5.dhcp.range = [dv("lo"), dv("hi")];
-        else delete o5.dhcp.range;
-        if (dv("lease")) o5.dhcp.lease_secs = Math.round(Number(dv("lease")) * 3600);
-        if (dv("domain")) o5.domain = dv("domain");
-        else delete o5.domain;
-        const sts = [...det.querySelectorAll(".netstatics tr")].slice(1).map((r4) => {
-          const x4 = {};
-          r4.querySelectorAll("[data-skey]").forEach((e4) => {
-            if (e4.value.trim()) x4[e4.dataset.skey] = e4.value.trim();
-          });
-          return x4;
-        }).filter((x4) => Object.keys(x4).length);
-        if (sts.length) o5.dhcp.static = sts;
-        else delete o5.dhcp.static;
-      }
+      const lo = f5.lo.trim(), hi = f5.hi.trim(), lease = f5.lease.trim(), domain = f5.domain.trim();
+      if (lo || hi) o5.dhcp.range = [lo, hi];
+      else delete o5.dhcp.range;
+      if (lease) o5.dhcp.lease_secs = Math.round(Number(lease) * 3600);
+      if (domain) o5.domain = domain;
+      else delete o5.domain;
+      const sts = f5.statics.map((x4) => {
+        const y5 = {};
+        for (const k4 of ["mac", "ip", "hostname"]) {
+          const v4 = String(x4[k4] ?? "").trim();
+          if (v4) y5[k4] = v4;
+        }
+        return y5;
+      }).filter((y5) => Object.keys(y5).length);
+      if (sts.length) o5.dhcp.static = sts;
+      else delete o5.dhcp.static;
       if (!Object.keys(o5.dhcp).length) delete o5.dhcp;
       return o5;
-    });
-  }
-  function renderNetStatus() {
-    const by = Object.fromEntries((st?.networks ?? []).map((n4) => [n4.name, n4]));
-    for (const td of document.querySelectorAll("#nets [data-leases]")) {
-      const n4 = by[td.dataset.leases];
-      td.textContent = !n4 ? "–" : n4.dhcp ? String(n4.leases) : "no DHCP";
     }
+  );
+  var first = null;
+  var set = (r4, k4, v4) => nets.update(r4.id, k4, v4);
+  var In = ({ r: r4, k: k4, p: p3, ...a5 }) => /* @__PURE__ */ a4("input", { ...a5, value: r4.f[k4] ?? "", "data-key": k4, "data-path": p3, onInput: (e4) => set(r4, k4, e4.currentTarget.value) });
+  var Box = ({ r: r4, k: k4, p: p3, ...a5 }) => /* @__PURE__ */ a4("input", { ...a5, type: "checkbox", checked: !!r4.f[k4], "data-key": k4, "data-path": p3, onChange: (e4) => set(r4, k4, e4.currentTarget.checked) });
+  var Sel = ({ r: r4, k: k4, p: p3, opts, ...a5 }) => /* @__PURE__ */ a4("select", { ...a5, value: r4.f[k4], "data-key": k4, "data-path": p3, onChange: (e4) => set(r4, k4, e4.currentTarget.value), children: (opts.includes(r4.f[k4]) ? opts : [...opts, r4.f[k4]]).map((x4) => /* @__PURE__ */ a4("option", { value: x4, children: x4 })) });
+  function leasesOf(name) {
+    const n4 = (status.value?.networks ?? []).find((x4) => x4.name === name.trim());
+    return !n4 ? "–" : n4.dhcp ? String(n4.leases) : "no DHCP";
+  }
+  function NetRows(r4) {
+    const f5 = r4.f, p3 = `network.${f5.name.trim()}`;
+    const st2 = status.value, missing = st2 && !(st2.interfaces ?? []).some((i4) => i4.name === f5.ports);
+    const now = () => nets.rows.value.find((x4) => x4.id === r4.id)?.f.statics ?? [];
+    const statics2 = (sts) => set(r4, "statics", sts);
+    const editStatic = (i4, k4, v4) => statics2(now().map((x4, j4) => j4 === i4 ? { ...x4, [k4]: v4 } : x4));
+    const label = (k4, text, path, a5 = {}) => /* @__PURE__ */ a4("label", { children: [
+      text,
+      /* @__PURE__ */ a4(In, { r: r4, k: k4, p: `${p3}.${path}`, ...a5 })
+    ] });
+    return /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(In, { r: r4, k: "name", p: `${p3}.name`, placeholder: "guest", size: 10 }) }),
+        /* @__PURE__ */ a4("td", { children: [
+          /* @__PURE__ */ a4(Sel, { r: r4, k: "ports", p: `${p3}.ports`, opts: lanPorts(f5.ports), title: "The LAN port this network is on (tagged with its VLAN, or untagged)" }),
+          /* @__PURE__ */ a4("div", { class: "warn", children: missing ? `no ${f5.ports} on this router: not in use` : "" })
+        ] }),
+        /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(In, { r: r4, k: "vlan", p: `${p3}.vlan`, type: "number", min: 1, max: 4094, placeholder: "20", size: 5 }) }),
+        /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(In, { r: r4, k: "ipv4", p: `${p3}.ipv4`, placeholder: "10.20.0.1/24", size: 15 }) }),
+        /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Sel, { r: r4, k: "zone", p: `${p3}.zone`, opts: zoneNames() }) }),
+        /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Box, { r: r4, k: "dhcp", p: `${p3}.dhcp.enabled` }) }),
+        /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(Box, { r: r4, k: "ipv6", p: `${p3}.ipv6`, title: "IPv6 on this network (its unique local and global /64s, router advertisements) while IPv6 is on under System; off = IPv4 only" }) }),
+        /* @__PURE__ */ a4("td", { class: "num", children: leasesOf(f5.name) }),
+        /* @__PURE__ */ a4("td", { style: { whiteSpace: "nowrap" }, children: [
+          /* @__PURE__ */ a4("button", { type: "button", class: "plain", title: "Pool, lease time, reservations, DNS domain", onClick: () => set(r4, "open", !f5.open), children: "DHCP…" }),
+          " ",
+          /* @__PURE__ */ a4("button", { type: "button", class: "plain", onClick: () => {
+            nets.remove(r4.id);
+            showLeases();
+          }, children: "Remove" })
+        ] })
+      ] }),
+      /* @__PURE__ */ a4("tr", { class: "netdetail", hidden: !f5.open, "data-net": f5.name.trim(), children: /* @__PURE__ */ a4("td", { colSpan: 9, children: [
+        /* @__PURE__ */ a4("div", { class: "form", children: [
+          label("lo", "Pool, first address (empty = automatic)", "dhcp.range[0]", { placeholder: "automatic" }),
+          label("hi", "Pool, last address", "dhcp.range[1]", { placeholder: "automatic" }),
+          label("lease", "Lease time, hours", "dhcp.lease_secs", { type: "number", min: 0.02, step: "any", placeholder: "12" }),
+          label("domain", "DNS domain (empty = the LAN page's)", "domain", { placeholder: cfgOrig?.dns?.domain ?? "home.arpa" })
+        ] }),
+        /* @__PURE__ */ a4("div", { class: "hint", children: "Reservations: always the same address for a device." }),
+        /* @__PURE__ */ a4("table", { class: "netstatics", children: [
+          /* @__PURE__ */ a4("tr", { children: [
+            /* @__PURE__ */ a4("th", { children: "MAC" }),
+            /* @__PURE__ */ a4("th", { children: "IP address" }),
+            /* @__PURE__ */ a4("th", { children: "Name" }),
+            /* @__PURE__ */ a4("th", {})
+          ] }),
+          f5.statics.map((x4, i4) => /* @__PURE__ */ a4("tr", { children: [
+            [["mac", "52:54:00:12:34:56"], ["ip", "10.20.0.10"], ["hostname", "name (optional)"]].map(([k4, ph]) => /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4(
+              "input",
+              {
+                value: x4[k4],
+                placeholder: ph,
+                "data-skey": k4,
+                "data-path": `${p3}.dhcp.static[${i4}].${k4}`,
+                onInput: (e4) => editStatic(i4, k4, e4.currentTarget.value)
+              }
+            ) })),
+            /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4("button", { type: "button", class: "plain", onClick: () => {
+              statics2(now().filter((_5, j4) => j4 !== i4));
+              updatePending();
+              showLeases();
+            }, children: "Remove" }) })
+          ] }))
+        ] }),
+        /* @__PURE__ */ a4("div", { class: "row", children: /* @__PURE__ */ a4("button", { type: "button", class: "plain", onClick: () => {
+          statics2([...now(), { mac: "", ip: "", hostname: "" }]);
+          updatePending();
+        }, children: "Add reservation" }) })
+      ] }) })
+    ] });
+  }
+  nets.draw = island(() => $("nets"), () => /* @__PURE__ */ a4($2, { children: [
+    /* @__PURE__ */ a4("tr", { children: ["Name", "Port", "VLAN", "Router address / prefix", "Zone", "DHCP", "IPv6", "Clients", ""].map((h4) => /* @__PURE__ */ a4("th", { children: h4 })) }),
+    first ? /* @__PURE__ */ a4("tr", { children: [
+      /* @__PURE__ */ a4("td", { children: first.name }),
+      /* @__PURE__ */ a4("td", { children: (first.ports ?? ["lan0"]).join(", ") }),
+      /* @__PURE__ */ a4("td", { children: first.vlan ? first.vlan : "untagged" }),
+      /* @__PURE__ */ a4("td", { children: first.ipv4 }),
+      /* @__PURE__ */ a4("td", { children: first.zone ?? "lan" }),
+      /* @__PURE__ */ a4("td", { children: first.dhcp?.enabled === false ? "off" : "on" }),
+      /* @__PURE__ */ a4("td", { children: first.ipv6 === false ? "off" : "on" }),
+      /* @__PURE__ */ a4("td", { class: "num", children: leasesOf(first.name) }),
+      /* @__PURE__ */ a4("td", { children: /* @__PURE__ */ a4("a", { href: "#/lan", children: "Edit" }) })
+    ] }) : null,
+    /* @__PURE__ */ a4(Rows, { list: nets, path: (r4) => `network.${r4.f.name.trim()}`, children: (r4) => NetRows(r4) })
+  ] }));
+  function renderNets(list) {
+    first = list[0] ?? null;
+    nets.set(list.slice(1));
+  }
+  function readNets() {
+    return nets.loaded ? nets.values() : null;
+  }
+  var refreshPortMenus = () => nets.draw();
+  var renderNetStatus = () => nets.draw();
+  function addNetStatic(net, s3) {
+    const r4 = nets.rows.value.find((x4) => x4.f.name.trim() === net);
+    if (!r4) return false;
+    nets.update(r4.id, "statics", [...r4.f.statics, { mac: s3.mac ?? "", ip: s3.ip ?? "", hostname: s3.hostname ?? "" }]);
+    const now = nets.rows.value.find((x4) => x4.id === r4.id);
+    if (!now.f.open) nets.update(r4.id, "open", true);
+    return true;
   }
   $("addnet").onclick = () => {
     const used = /* @__PURE__ */ new Set([...(cfgOrig?.network ?? []).map((n4) => n4.vlan), ...(readNets() ?? []).map((n4) => n4.vlan)]);
     let vid = 20;
     while (used.has(vid)) vid += 10;
-    netRow({ name: "", vlan: vid, ipv4: `10.${vid}.0.1/24`, zone: zoneNames().includes("guest") ? "guest" : "lan" });
-    $("nets").rows[$("nets").rows.length - 1].querySelector('[data-key="name"]').focus();
+    nets.add({ name: "", vlan: vid, ipv4: `10.${vid}.0.1/24`, zone: zoneNames().includes("guest") ? "guest" : "lan" }, false);
+    [...$("nets").querySelectorAll('[data-key="name"]')].at(-1)?.focus();
     updatePending();
   };
-  $("nets").addEventListener("input", netPaths);
   $("nets").addEventListener("change", (ev) => {
     if (ev.target.dataset.key === "name") {
       renderMdns(readMdns());
       renderMdnsProxy(readMdnsProxy());
       renderBlocklists(readBlocklists());
     }
-    if (ev.target.dataset.key === "ports") refreshPortMenus();
   });
   function netItems(peers2 = false) {
     const rest = readNets() ?? (cfgOrig?.network ?? []).slice(1);
-    const first = cfgOrig?.network?.[0];
+    const first2 = cfgOrig?.network?.[0];
     return [
-      ...[{ name: first?.name ?? "lan", vlan: first?.vlan }, ...rest].filter((n4) => n4.name).map((n4) => [n4.name, `${n4.name} (${n4.vlan ? `VLAN ${n4.vlan}` : "untagged"})`, n4.name]),
+      ...[{ name: first2?.name ?? "lan", vlan: first2?.vlan }, ...rest].filter((n4) => n4.name).map((n4) => [n4.name, `${n4.name} (${n4.vlan ? `VLAN ${n4.vlan}` : "untagged"})`, n4.name]),
       ...peers2 ? [["wireguard", "WireGuard peers", "WireGuard peers"]] : []
     ];
   }
@@ -4731,11 +5018,11 @@ AllowedIPs = ${allowed}
       ...b3.stored ? [["Saved set", b3.stored]] : []
     ] : [["State", "off: no list and no name saved"]] }), $("blockst"));
     $("blockupdate").disabled = !(b3?.sources?.length > 1);
-    const nets = [...netNames(), ...cfgOrig?.wireguard ? ["wireguard"] : []];
+    const nets2 = [...netNames(), ...cfgOrig?.wireguard ? ["wireguard"] : []];
     const sel = $("blocknet");
-    if (sel.dataset.nets !== nets.join()) {
-      sel.innerHTML = nets.map((x4) => `<option>${esc(x4)}</option>`).join("");
-      sel.dataset.nets = nets.join();
+    if (sel.dataset.nets !== nets2.join()) {
+      J(/* @__PURE__ */ a4($2, { children: nets2.map((x4) => /* @__PURE__ */ a4("option", { children: x4 })) }), sel);
+      sel.dataset.nets = nets2.join();
     }
   }
   function ListState({ url }) {
@@ -4800,9 +5087,9 @@ AllowedIPs = ${allowed}
     return blocklists.loaded ? blocklists.values() : cfgOrig?.dns?.blocklist ?? [];
   }
   function readBlock(c4) {
-    const lines2 = (id) => $(id).value.split(/[\s,]+/).filter((x4) => x4);
+    const lines3 = (id) => $(id).value.split(/[\s,]+/).filter((x4) => x4);
     const blk = { ...c4.dns?.block ?? {} };
-    const deny = lines2("blockdeny"), allow = lines2("blockallow");
+    const deny = lines3("blockdeny"), allow = lines3("blockallow");
     if (deny.length) blk.deny = deny;
     else delete blk.deny;
     if (allow.length) blk.allow = allow;
@@ -4918,7 +5205,7 @@ AllowedIPs = ${allowed}
   }
   $("wanmode").addEventListener("change", pppoeVisibility);
 
-  // src/config.ts
+  // src/config.tsx
   var cfgOrig = null;
   var cfgBase = null;
   var segs = (path) => path.replace(/\[(\d+)\]/g, ".$1").split(".");
@@ -4966,8 +5253,7 @@ AllowedIPs = ${allowed}
     $("wsip").value = c4.wan?.static?.ipv4 ?? "";
     $("wsgw").value = c4.wan?.static?.gateway ?? "";
     $("wsdns").value = (c4.wan?.static?.dns ?? []).join(", ");
-    staticHead();
-    (getp(c4, lanPath("dhcp.static")) ?? []).forEach((s3) => staticRow(s3));
+    renderStatics(getp(c4, lanPath("dhcp.static")) ?? []);
     pppoeVisibility();
     renderZones(c4.zone ?? []);
     renderNets(c4.network ?? []);
@@ -4985,8 +5271,8 @@ AllowedIPs = ${allowed}
   }
   function readForm() {
     const c4 = structuredClone(cfgOrig);
-    const nets = readNets();
-    if (nets) c4.network = [c4.network[0], ...nets];
+    const nets2 = readNets();
+    if (nets2) c4.network = [c4.network[0], ...nets2];
     const zones2 = readZones();
     if (zones2.length) c4.zone = zones2;
     else delete c4.zone;
@@ -5001,8 +5287,8 @@ AllowedIPs = ${allowed}
     if (redirs2.length) c4.firewall.redirect = redirs2;
     else delete c4.firewall.redirect;
     if (!Object.keys(c4.firewall).length) delete c4.firewall;
-    const routes = readRoutes();
-    if (routes.length) c4.route = routes;
+    const routes2 = readRoutes();
+    if (routes2.length) c4.route = routes2;
     else delete c4.route;
     const md = readMdns(), mp = readMdnsProxy();
     c4.mdns = { ...c4.mdns ?? {} };
@@ -5150,8 +5436,28 @@ AllowedIPs = ${allowed}
   }
   function showReview(issues = []) {
     const ch = changes();
-    $("issues").innerHTML = issues.length ? "Not saved:<br>" + issues.map((x4) => `<a href="#/${pageOf(x4.path)}" data-close>${esc(x4.path)}</a>: ${esc(x4.msg)}`).join("<br>") : "";
-    $("difftab").innerHTML = ch.length ? "<tr><th>Setting</th><th>Saved</th><th>New</th></tr>" + ch.map((c4) => `<tr><td><a href="#/${pageOf(c4.path)}" data-close>${esc(c4.path)}</a></td><td class="old">${esc(c4.old ?? "(default)")}</td><td class="new">${esc(c4.new ?? "(default)")}</td></tr>`).join("") : "<tr><td>No changes.</td></tr>";
+    const go = (path) => /* @__PURE__ */ a4("a", { href: `#/${pageOf(path)}`, "data-close": true, children: path });
+    J(issues.length ? /* @__PURE__ */ a4($2, { children: [
+      "Not saved:",
+      issues.map((x4) => /* @__PURE__ */ a4($2, { children: [
+        /* @__PURE__ */ a4("br", {}),
+        go(x4.path),
+        ": ",
+        x4.msg
+      ] }))
+    ] }) : null, $("issues"));
+    J(ch.length ? /* @__PURE__ */ a4($2, { children: [
+      /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("th", { children: "Setting" }),
+        /* @__PURE__ */ a4("th", { children: "Saved" }),
+        /* @__PURE__ */ a4("th", { children: "New" })
+      ] }),
+      ch.map((c4) => /* @__PURE__ */ a4("tr", { children: [
+        /* @__PURE__ */ a4("td", { children: go(c4.path) }),
+        /* @__PURE__ */ a4("td", { class: "old", children: c4.old ?? "(default)" }),
+        /* @__PURE__ */ a4("td", { class: "new", children: c4.new ?? "(default)" })
+      ] }))
+    ] }) : /* @__PURE__ */ a4("tr", { children: /* @__PURE__ */ a4("td", { children: "No changes." }) }), $("difftab"));
     if (!$("reviewdlg").open) $("reviewdlg").showModal();
   }
   $("reviewdlg").onclick = (ev) => {
@@ -5270,8 +5576,8 @@ AllowedIPs = ${allowed}
   var logTimer = null;
   function showLog(keepTop) {
     const q2 = $("logq").value.trim().toLowerCase();
-    const lines2 = logText.split("\n");
-    const shown = q2 ? lines2.filter((x4) => x4.toLowerCase().includes(q2)) : lines2;
+    const lines3 = logText.split("\n");
+    const shown = q2 ? lines3.filter((x4) => x4.toLowerCase().includes(q2)) : lines3;
     const pre = $("logtext"), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
     const fromEnd = pre.scrollHeight - pre.scrollTop;
     pre.textContent = shown.join("\n");

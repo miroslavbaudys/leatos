@@ -4,7 +4,7 @@ import { api, ensureLogin } from "../api";
 import { EditTable, List, Picks, Remove, Text, island } from "../components/edittable";
 import { Kv, statusLine } from "../components/statusline";
 import { cfgOrig, setp, updatePending } from "../config";
-import { $, bytes, esc, n } from "../lib/util";
+import { $, bytes, n } from "../lib/util";
 import { netItems, netNames } from "./networks";
 import { status } from "../status";
 import type { Dns, Status } from "../types/status";
@@ -61,7 +61,7 @@ export function blockStatus(b: Dns["block"]) {
   const nets = [...netNames(), ...(cfgOrig?.wireguard ? ["wireguard"] : [])];
   const sel = $("blocknet");
   if (sel.dataset.nets !== nets.join()) {
-    sel.innerHTML = nets.map((x) => `<option>${esc(x)}</option>`).join("");
+    render(<>{nets.map((x) => <option>{x}</option>)}</>, sel);
     sel.dataset.nets = nets.join();
   }
 }

@@ -61,7 +61,7 @@ web/
   src/config.ts                     the working copy: forms ↔ /api/config.json, flatten / diff
                                     (pending changes), review, save, export / import
   src/types/status.ts, config.ts    /api/status and config.toml (schema v2) as types
-  src/lib/                          util ($, esc, el, formats), x25519, qr
+  src/lib/                          util ($, el, formats), x25519, qr
   src/components/                   multiselect, edittable (List, EditTable, the fields),
                                     statusline (Kv, StatusLine), dialogs
   src/pages/                        one module per page: overview, clients, wan, lan,
@@ -106,6 +106,14 @@ Preact (step 4): a card in Preact renders into an element of the shell (its `<ta
   and signals did not change, so `island()` passes a draw counter to make a draw render.
 - **Values are elements, not HTML.** `Kv` and `StatusLine` take text and JSX; no `innerHTML`
   in the Preact cards.
+
+Pages moved whole from `el()` / `innerHTML` to Preact with the redesign (2026-12-13): routes,
+LAN reservations, Networks (a `List` of networks, each with its DHCP panel and reservations;
+Clients' Reserve calls `addNetStatic`), the network cards, mDNS reflect and browse rules, disk,
+Clients, the status tables (`pages/statuscards.tsx`), Overview's tables and latency card, the
+review dialog. Tests: `routes`, `lan`, `mdns`, `networks`. No HTML strings are left but the
+charts' SVG (numbers only), the WireGuard QR code (`qrSvg`) and the login hint (constant text);
+`esc()` and `rows()` are gone.
 - A multi-select's open / closed state, search and place stay on the DOM: they change on clicks
   and scrolling and must not reset when its list redraws.
 
