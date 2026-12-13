@@ -12,7 +12,7 @@ today, so that it can grow without one file growing with it.
 
 **Done.** M26 (the sources in `web/`, steps 1–6) since 2026-12-12; the redesign (every page in
 Preact, lists as rows that open with a chevron, tiles for status, phone widths) since 2026-12-13,
-commits 8a33457 … 0a543d3, tested in QEMU (`lab-test.sh`) and in a browser, not yet on the apu4.
+commits 8a33457 … 0a543d3, tested in QEMU (`lab-test.sh`) and in a browser, on the apu4 since 2026-12-13.
 Left, optional: a density switch (compact rows). What follows is the state before M26.
 
 `mgmt.html` is one file of 3434 lines, 221 KB (65 KB gzipped): 190 lines of CSS, 2745 of
