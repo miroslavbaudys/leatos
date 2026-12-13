@@ -1,7 +1,8 @@
 // DNS page: its Status card, blocking (blocklists), local names ([[dns.host]]).
 import { render } from "preact";
 import { api, ensureLogin } from "../api";
-import { EditTable, List, Move, Picks, Remove, Text, island } from "../components/edittable";
+import { EditTable, FormFoot, List, Move, OpenTable, Picks, Remove, Text, island, listText, openLast, openWith } from "../components/edittable";
+import type { Row } from "../components/edittable";
 import { Kv, statusLine } from "../components/statusline";
 import { cfgOrig, setp, updatePending } from "../config";
 import { $, bytes, n } from "../lib/util";
@@ -160,15 +161,24 @@ const networks = (f: { networks: string[] }, o: { networks?: string[] }) => { if
 const blocklists = new List<DnsBlocklist>(
   (l) => ({ url: l.url ?? "", networks: l.networks ?? [] }),
   (f, o) => { o.url = f.url.trim(); networks(f as any, o); return o; });
+// By index, as the router's validation names them.
+const blockPath = (r: Row<DnsBlocklist>) => `dns.blocklist[${blocklists.rows.value.indexOf(r)}]`;
+// A URL as host and path, without the scheme (the whole URL on hover).
+const shortUrl = (u: string) => u.trim().replace(/^https:\/\//, "");
 blocklists.draw = island(() => $("blocklists"), () =>
-  <EditTable list={blocklists} head={["URL", "Networks", "State", ""]} path={(_, i) => `dns.blocklist[${i}]`} empty="No lists.">
-    {(r) => <>
-      <td><Text k="url" placeholder="https://big.oisd.nl/" size={36} spellcheck={false} /></td>
-      <td><Picks k="networks" items={netItems($("wgon").checked)} empty="All networks and peers" all="All networks and peers" /></td>
+  <OpenTable list={blocklists} head={["List", "Networks", "State"]} path={blockPath} empty="No lists."
+    summary={(r) => <>
+      <td class="oname mono" title={r.f.url.trim()}>{shortUrl(r.f.url) || <i class="muted">new list</i>}</td>
+      <td>{listText(r.f.networks.map((x: string) => x === "wireguard" ? "WireGuard peers" : x), <span class="muted">all</span>)}</td>
       <td><ListState url={r.f.url} /></td>
-      <td><Remove /></td>
     </>}
-  </EditTable>);
+    form={() => <>
+      <div class="form">
+        <label class="wide">URL (HTTPS)<Text k="url" placeholder="https://big.oisd.nl/" spellcheck={false} /></label>
+        <label>Networks<Picks k="networks" items={netItems($("wgon").checked)} empty="All networks and peers" all="All networks and peers" /></label>
+      </div>
+      <FormFoot what="list" />
+    </>} />);
 export function renderBlock(c: Config) {
   const blk = c.dns?.block ?? {};
   $("blockdeny").value = (blk.deny ?? []).join("\n");
@@ -197,7 +207,7 @@ export function readBlock(c: Config) {
 }
 $("addblocklist").onclick = () => {
   blocklists.add({ url: "" });
-  [...$("blocklists").rows].at(-1).querySelector('[data-key="url"]').focus();
+  openLast(blocklists, "blocklists", "url");
   updatePending();
 };
 const blockSay = statusLine(() => $("blockmsg"), "hint");
@@ -235,16 +245,23 @@ function HostHits({ name, ip }: { name: string; ip: string }) {
 const hosts = new List<DnsHost>(
   (h) => ({ name: h.name ?? "", ip: h.ip ?? "", networks: h.networks ?? [] }),
   (f, o) => { o.name = f.name.trim(); o.ip = f.ip.trim(); networks(f as any, o); return o; });
+const hostPath = (r: Row<DnsHost>) => `dns.host[${hosts.rows.value.indexOf(r)}]`;
 hosts.draw = island(() => $("dnshosts"), () =>
-  <EditTable list={hosts} head={["Name", "Address", "Answered to", "Hits", ""]} path={(_, i) => `dns.host[${i}]`}>
-    {(r) => <>
-      <td><Text k="name" placeholder="nas" size={22} /></td>
-      <td><Text k="ip" placeholder="192.168.1.10" size={14} /></td>
-      <td><Picks k="networks" items={netItems()} empty="By DNS views" all="By DNS views" /></td>
+  <OpenTable list={hosts} head={["Name", "Address", "Answered to", "Hits"]} num={["Hits"]} path={hostPath} empty="None."
+    summary={(r) => <>
+      <td class="oname">{r.f.name.trim() || <i class="muted">new name</i>}</td>
+      <td class="mono">{r.f.ip.trim() || "–"}</td>
+      <td>{listText(r.f.networks, <span class="muted">by DNS views</span>)}</td>
       <td class="num"><HostHits name={r.f.name} ip={r.f.ip} /></td>
-      <td><Remove /></td>
     </>}
-  </EditTable>);
+    form={() => <>
+      <div class="form">
+        <label>Name<Text k="name" placeholder="nas" spellcheck={false} /></label>
+        <label>Address<Text k="ip" placeholder="192.168.1.10" spellcheck={false} /></label>
+        <label>Answered to<Picks k="networks" items={netItems()} empty="By DNS views" all="By DNS views" /></label>
+      </div>
+      <FormFoot what="name" />
+    </>} />);
 export function renderHosts(list: DnsHost[]) { hosts.set(list); }
 export function readHosts(): DnsHost[] {
   return hosts.loaded ? hosts.values() : cfgOrig?.dns?.host ?? [];
@@ -264,6 +281,9 @@ export function renderHostWarn(c: Config) {
 }
 $("adddnshost").onclick = () => {
   hosts.add({ name: "", ip: "" });
-  [...$("dnshosts").rows].at(-1).querySelector('[data-key="name"]').focus();
+  openLast(hosts, "dnshosts", "name");
   updatePending();
 };
+
+// The router refused a setting: its list or name opens.
+export function openDnsIssues(paths: string[]) { openWith(blocklists, blockPath, paths); openWith(hosts, hostPath, paths); }

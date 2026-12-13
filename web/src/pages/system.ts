@@ -40,6 +40,6 @@ $("reboot").onclick = async () => {
   if (!(await ensureLogin())) return;
   try {
     const { r, j } = await api("POST", "/api/reboot");
-    say(j.ok ? "Rebooting…" : `Refused (${r.status}): ${j.error}`);
-  } catch (e) { say("Request failed: " + e); }
+    $("sysmsg").textContent = j.ok ? "Rebooting… this page reconnects by itself." : `Refused (${r.status}): ${j.error}`;
+  } catch (e) { $("sysmsg").textContent = "Request failed: " + e; }
 };

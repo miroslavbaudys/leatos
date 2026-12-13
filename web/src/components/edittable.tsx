@@ -131,7 +131,7 @@ export function Move({ d }: { d: -1 | 1 }) {
 export function Seg({ k, opts }: { k: string; opts: string[] }) {
   const { list, row, path } = useRow();
   return <span class="seg" role="group" data-x data-path={`${path}.${k}`}>
-    {opts.map((o) => <button type="button" aria-pressed={row.f[k] === o} onClick={() => { list.update(row.id, k, o); edited(); }}>{o}</button>)}
+    {opts.map((o) => <button type="button" class={"v-" + o} aria-pressed={row.f[k] === o} onClick={() => { list.update(row.id, k, o); edited(); }}>{o}</button>)}
   </span>;
 }
 
@@ -183,6 +183,15 @@ export function OpenTable<T>({ list, head, path, summary, form, empty, num = [] 
     {empty && !list.rows.value.length ? <tr><td colSpan={head.length + 1} class="muted">{empty}</td></tr> : null}
   </>;
 }
+// A row just added: its form open, field `k` focused (`table`: the id of the list's <table>).
+export function openLast<T>(list: List<T>, table: string, k: string) {
+  setOpen(list.rows.value.at(-1).id, true);
+  list.draw();
+  (document.getElementById(table)?.querySelector(`tr.oedit:last-child [data-key="${k}"]`) as HTMLInputElement)?.focus();
+}
+// A list's items as short text in a summary row ("none" for an empty list).
+export const listText = (xs: string[], none: ComponentChildren = <span class="muted">none</span>) =>
+  xs.length ? xs.join(", ") : none;
 // A switch for an on / off field in a summary row.
 export const Switch = ({ k, title }: { k: string; title?: string }) => <label class="check sw" title={title}><Check k={k} /></label>;
 // The form's foot: Remove (with `then`) and Close.

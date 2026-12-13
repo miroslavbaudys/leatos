@@ -5,17 +5,14 @@ import assert from "node:assert/strict";
 import { readBlocklists, readHosts, renderBlocklists, renderHosts } from "../src/pages/dns";
 import { status } from "../src/status";
 
-const rows = (id) => [...document.getElementById(id).querySelectorAll("tr")].slice(1);
-const field = (tr, key) => tr.querySelector(`[data-key="${key}"]`);
-const type = (e, v) => { e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); };
-const tick = () => new Promise((r) => setTimeout(r, 0));
+import { button, field, form, rows, tick, type } from "./rows";
 
 test("block lists: read back; paths by index; no lists says so", () => {
   const ls = [{ url: "https://a.example/hosts" }, { url: "https://b.example/list", networks: ["lan"] }];
   renderBlocklists(ls);
   assert.deepEqual(readBlocklists(), ls);
   assert.equal(field(rows("blocklists")[1], "url").dataset.path, "dns.blocklist[1].url");
-  [...rows("blocklists")[0].querySelectorAll("button")].find((b) => b.textContent === "Remove").click();
+  button(form(rows("blocklists")[0]), "Remove list").click();
   assert.equal(field(rows("blocklists")[0], "url").dataset.path, "dns.blocklist[0].url");
   renderBlocklists([]);
   assert.equal(rows("blocklists")[0].textContent, "No lists.");
@@ -42,4 +39,12 @@ test("local names: read back, trimmed; hits by name and address", async () => {
   await tick();
   assert.deepEqual(rows("dnshosts").map((tr) => tr.querySelector("td.num").textContent), ["3", "–"]);
   status.value = null;
+});
+
+test("a refused local name opens by its index", async () => {
+  const { openDnsIssues } = await import("../src/pages/dns");
+  renderHosts([{ name: "a", ip: "10.0.0.1" }, { name: "b", ip: "bad" }]);
+  openDnsIssues(["dns.host[1].ip"]);
+  assert.deepEqual(rows("dnshosts").map((tr) => tr.classList.contains("open")), [false, true]);
+  assert.equal(field(rows("dnshosts")[1], "ip").dataset.path, "dns.host[1].ip");
 });

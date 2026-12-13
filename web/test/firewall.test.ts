@@ -6,19 +6,7 @@ import assert from "node:assert/strict";
 import { openFirewallIssues, readFwds, readRedirs, readRules, readZones, renderFwds, renderRedirs, renderRules, renderZones } from "../src/pages/firewall";
 import { status } from "../src/status";
 
-// Summary rows (the zones table has plain rows); a row's fields: in it, else in its form (opened).
-const rows = (id) => { const t = document.getElementById(id); const o = [...t.querySelectorAll("tr.orow")]; return o.length ? o : [...t.querySelectorAll("tr")].slice(1); };
-const form = (tr) => {
-  if (!tr.classList.contains("orow")) return tr;
-  if (!tr.classList.contains("open")) tr.dispatchEvent(new Event("click", { bubbles: true }));
-  const now = document.querySelector(`tr.orow[data-id="${tr.dataset.id}"]`);
-  return now.nextElementSibling;
-};
-const field = (tr, key) => tr.querySelector(`[data-key="${key}"]`) ?? form(tr).querySelector(`[data-key="${key}"]`);
-const type = (e, v) => { e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); };
-const choose = (e, v) => { e.value = v; e.dispatchEvent(new Event("change", { bubbles: true })); };
-const button = (tr, text) => [...tr.querySelectorAll("button")].find((b) => b.textContent === text);
-const tick = () => new Promise((r) => setTimeout(r, 0)); // signals redraw after the event
+import { button, choose, field, form, rows, tick, type } from "./rows";
 
 const RULES = [
   { name: "web", from: "lan", to: "router", proto: "tcp" as const, dst_port: "80", action: "accept" as const },
@@ -96,4 +84,15 @@ test("the Action buttons set the action; a refused setting opens its rule", () =
   renderRules(RULES);
   openFirewallIssues(["firewall.rule.nope.src"]);
   assert.deepEqual(rows("rules").map((r) => r.classList.contains("open")), [false, true]);
+});
+
+test("a zone's row: its policy, what it may reach and its networks", () => {
+  renderZones([{ name: "guest", input: "drop", allow: ["dhcp", "dns"], forward_to: ["wan"] }]);
+  const tr = rows("zones")[0];
+  assert.match(tr.textContent, /guest/);
+  assert.match(tr.textContent, /drop except dhcp, dns/);
+  assert.match(tr.textContent, /wan/);
+  // The policy is buttons in its form.
+  button(form(tr), "accept").click();
+  assert.equal(readZones()[0].input, "accept");
 });

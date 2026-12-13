@@ -1,9 +1,9 @@
 // Firewall page: zones, rules, port forwards, redirects (Preact lists), the zone matrix.
-import { Check, Choice, EditTable, FormFoot, List, Move, OpenTable, Picks, Remove, Seg, Switch, Text, island, openWith, setOpen } from "../components/edittable";
+import { Check, Choice, FormFoot, List, Move, OpenTable, Picks, Seg, Switch, Text, island, listText, openLast, openWith } from "../components/edittable";
 import type { Form, Row } from "../components/edittable";
 import { cfgOrig, updatePending } from "../config";
 import { $, n } from "../lib/util";
-import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy } from "./mdns";
+import { openMdnsIssues, readMdns, readMdnsProxy, renderMdns, renderMdnsProxy } from "./mdns";
 import { SERVICES, readNets, refreshPortMenus, renderNets, zoneNames } from "./networks";
 import { status } from "../status";
 import type { Config, Forward, Redirect, Rule, Zone } from "../types/config";
@@ -26,16 +26,27 @@ const zones = new List<Zone>(
     o.forward_to = f.forward_to;
     return o;
   });
+// The networks in a zone (the working copy's; lan for those without one).
+const netsIn = (z: string) => (readNets() ?? cfgOrig?.network ?? []).filter((x) => (x.zone ?? "lan") === z).map((x) => x.name);
+const zonePath = (r: Row<Zone>) => `zone.${r.f.name.trim()}`;
 zones.draw = island(() => $("zones"), () =>
-  <EditTable list={zones} head={["Name", "To the router", "Still allowed", "May open connections to", ""]} path={(r) => `zone.${r.f.name.trim()}`}>
-    {(r) => <>
-      <td><Text k="name" size={10} placeholder="guest" /></td>
-      <td><Choice k="input" opts={["accept", "drop", "reject"]} /></td>
-      <td><Picks k="allow" items={SERVICES.map((s) => [s, s])} /></td>
-      <td><Picks k="forward_to" items={["wan", ...zoneNames()].filter((z) => z !== r.f.name.trim()).map((z) => [z, z])} /></td>
-      <td><Remove then={rezone} /></td>
+  <OpenTable list={zones} head={["Zone", "To the router", "May open connections to", "Networks"]} path={zonePath}
+    empty="None defined: every network is in the built-in zone lan."
+    summary={(r) => <>
+      <td class="oname">{r.f.name.trim() || <i class="muted">new zone</i>}</td>
+      <td class="nowrap"><span class={"act " + r.f.input}>{r.f.input}</span>
+        {r.f.input !== "accept" && r.f.allow.length ? <span class="muted"> except {r.f.allow.join(", ")}</span> : null}</td>
+      <td>{listText(r.f.forward_to, <span class="muted">nothing</span>)}</td>
+      <td>{listText(netsIn(r.f.name.trim()), <span class="muted">none yet</span>)}</td>
     </>}
-  </EditTable>);
+    form={(r) => <>
+      <div class="form">
+        <label>Name<Text k="name" placeholder="guest" spellcheck={false} /></label>
+        <label>Still allowed to the router<Picks k="allow" items={SERVICES.map((s) => [s, s])} /></label>
+        <label>May open connections to<Picks k="forward_to" items={["wan", ...zoneNames()].filter((z) => z !== r.f.name.trim()).map((z) => [z, z])} /></label>
+      </div>
+      <FormFoot what="zone" then={rezone}><span class="olabel">To the router</span><Seg k="input" opts={["accept", "drop", "reject"]} /></FormFoot>
+    </>} />);
 export function renderZones(list: Zone[]) { zones.set(list); }
 export function readZones(): Zone[] {
   return zones.loaded ? zones.values() : cfgOrig?.zone ?? [];
@@ -51,6 +62,7 @@ function rezone() {
 }
 $("addzone").onclick = () => {
   zones.add({ name: readZones().some((z) => z.name === "guest") ? "" : "guest", input: "drop", allow: ["dhcp", "dns"], forward_to: ["wan"] });
+  openLast(zones, "zones", "name");
   updatePending();
 };
 $("zones").addEventListener("change", (ev) => { if (ev.target.dataset.key === "name") rezone(); });
@@ -108,12 +120,6 @@ rules.draw = island(() => $("rules"), () => {
 export function renderRules(list: Rule[]) { rules.set(list); }
 export function readRules(): Rule[] {
   return rules.loaded ? rules.values() : cfgOrig?.firewall?.rule ?? [];
-}
-// A row just added: its form open, field `k` focused.
-function openLast<T>(list: List<T>, table: string, k: string) {
-  setOpen(list.rows.value.at(-1).id, true);
-  list.draw();
-  ($(table).querySelector(`tr.oedit:last-child [data-key="${k}"]`) as HTMLInputElement)?.focus();
 }
 $("addrule").onclick = () => {
   rules.add({ name: "", from: zoneNames().includes("guest") ? "guest" : "lan", to: "router", proto: "tcp", dst_port: "80", action: "accept" });
@@ -213,7 +219,8 @@ $("addredir").onclick = () => {
 
 // The router refused a setting: its rule, forward or redirect opens.
 export function openFirewallIssues(paths: string[]) {
-  openWith(rules, rulePath, paths); openWith(fwds, fwdPath, paths); openWith(redirs, redirPath, paths);
+  openWith(zones, zonePath, paths); openWith(rules, rulePath, paths); openWith(fwds, fwdPath, paths); openWith(redirs, redirPath, paths);
+  openMdnsIssues(paths);
 }
 
 // Zone matrix of the working copy: who may open connections to whom.

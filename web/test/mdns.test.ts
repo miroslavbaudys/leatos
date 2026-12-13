@@ -5,7 +5,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy } from "../src/pages/mdns";
 
-const cell = (table: string, row: number, sel: string) => document.querySelectorAll(`#${table} tr`)[row + 1].querySelector(sel) as HTMLInputElement & HTMLSelectElement;
+import { form, rows } from "./rows";
+
+const cell = (table: string, row: number, sel: string) => form(rows(table)[row]).querySelector(sel) as HTMLInputElement & HTMLSelectElement;
 
 test("reflect rules read back as given; enabled = true left out", () => {
   const list = [{ name: "printers", from: "lan", to: ["lan"], services: ["_ipp._tcp", "_ipps._tcp"] },
@@ -28,4 +30,16 @@ test("browse rules keep a domain only when one is given", () => {
     { name: "b", from: "lan", to: [], services: ["_ipp._tcp"] }];
   renderMdnsProxy(list);
   assert.deepEqual(readMdnsProxy(), list);
+});
+
+test("a rule's row names the devices whose types it holds, then the other types", async () => {
+  const { serviceText } = await import("../src/pages/mdns");
+  assert.equal(serviceText("_airplay._tcp, _raop._tcp, _foo._udp"), "AirPlay, _foo._udp");
+  assert.equal(serviceText("_airplay._tcp"), "_airplay._tcp"); // half of AirPlay: the type itself
+  renderMdns([{ name: "tv", from: "iot", to: ["lan"], services: ["_googlecast._tcp"] }]);
+  const tr = rows("mdns")[0];
+  assert.match(tr.textContent, /tv/);
+  assert.match(tr.textContent, /iot → lan/);
+  assert.match(tr.textContent, /Chromecast/);
+  assert.ok(!tr.classList.contains("open"));
 });

@@ -214,6 +214,10 @@
   .cardhead { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:8px; }
   .cardhead h3 { margin:0 0 2px; } .cardhead .hint { margin:0; }
   .cardhead > button { flex:none; }
+  .cardhead > .row { flex:none; margin:0; flex-wrap:nowrap; }
+  .cardhead.subhead { margin-top:16px; } .cardhead.subhead h4 { margin:0 0 2px; }
+  /* mDNS rules: the service types field with its device menu beside it. */
+  .svcrow { margin:0; flex-wrap:nowrap; } .svcrow > input { flex:1; min-width:0; } .svcrow > select { width:auto; flex:none; }
   /* Rows that open (components/edittable OpenTable): a summary row, its form right under it. */
   table:has(> tr.orow), table:has(> tbody > tr.orow) { border-collapse:separate; border-spacing:0; }
   tr.orow td, tr.oedit td { border:none; vertical-align:middle; padding:10px 12px 10px 0; }
@@ -235,11 +239,15 @@
   .match { display:flex; flex-wrap:wrap; gap:2px 10px; color:var(--muted); }
   .match b { color:var(--fg); font-weight:500; }
   .act { display:inline-block; padding:1px 10px; border-radius:999px; font-size:12px; font-weight:600; }
-  .act.accept { background:var(--okbg); color:var(--ok); } .act.reject { background:var(--badbg); color:var(--bad); } .act.drop { background:var(--raised); color:var(--muted); }
+  .act.accept { background:var(--okbg); color:var(--ok); } .act.reject { background:var(--warnbg); color:var(--warn); } .act.drop { background:var(--badbg); color:var(--bad); }
+  /* Actions by how hard they refuse: drop (silent, the sender waits) red, reject (refused at
+     once) amber. The pressed one in a form's buttons: the colour of its pill. */
+  .seg > button.v-accept[aria-pressed=true] { background:var(--okbg); color:var(--ok); }
+  .seg > button.v-drop[aria-pressed=true] { background:var(--badbg); color:var(--bad); }
+  .seg > button.v-reject[aria-pressed=true] { background:var(--warnbg); color:var(--warn); }
   .ofoot { align-items:center; gap:10px; margin-top:8px; } .ofoot .grow { flex:1; }
   .ofoot .olabel { color:var(--muted); font-size:12px; font-weight:500; }
   /* Networks: summary rows pick the network the editor below shows. */
-  .page[data-page=networks] { position:relative; }
   #addnet { position:absolute; top:0; right:0; }
   .page[data-page=networks] > p.lead { margin-right:150px; }
   .netlistcard { padding:6px; }
@@ -314,7 +322,8 @@
   .stats { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; margin-bottom:14px; }
   .stats > div { background:var(--raised); border-radius:var(--rs); padding:8px 12px; }
   .stats b { display:block; font-size:18px; font-weight:650; font-variant-numeric:tabular-nums; }
-  .stats span { color:var(--muted); font-size:12px; }
+  .stats > div > span { color:var(--muted); font-size:12px; }
+  .stats b .up { color:var(--ok); } .stats b .down { color:var(--bad); }
   .dnscache { margin-bottom:14px; } .dnscache .fill { max-width:none; }
   #dnsst h4 { margin:0 0 4px; font-size:13px; font-weight:600; }
   #dnsst .tw td { vertical-align:middle; }
@@ -334,4 +343,27 @@
   .gate .card { width:min(360px, 100%); margin:0; padding:28px; box-shadow:var(--pop); }
   .gate h1 { margin:0 0 4px; font-size:20px; font-weight:700; display:flex; align-items:center; gap:10px; }
   .gate button { width:100%; margin-top:8px; }
-  pre.log { margin:0; max-height:65vh; overflow:auto; font:12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+  pre.log { margin:8px 0 0; min-height:12em; max-height:65vh; overflow:auto; font:12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre-wrap; overflow-wrap:anywhere;
+            background:var(--bg); border:1px solid var(--line); border-radius:var(--rs); padding:10px 12px; }
+  .toolbar .grow { flex:1; }
+  /* ---- WAN, System, Shaping (status tiles; the connection type as buttons) */
+  /* Tiles that hold addresses and versions: smaller numbers, wrapping only after a colon or dot. */
+  .stats.addrs { grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); }
+  .stats.addrs b { font-size:16px; overflow-wrap:normal; }
+  .stats + table.kv { margin-top:4px; }
+  .card h4.sech { margin:18px 0 8px; font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+  .card h4.sech .hint { text-transform:none; letter-spacing:0; font-weight:400; margin-left:8px; }
+  #wanseg { margin:2px 0 4px; }
+  #wanmode.changed + .seg { outline:2px solid var(--warn); outline-offset:2px; }
+  #wanseg > button { min-width:80px; }
+  /* A page's own actions, on the title's row (Networks: Add network; System: Reboot). */
+  .page { position:relative; }
+  .pageact { position:absolute; top:0; right:0; display:flex; gap:8px; }
+  .msg:empty { margin:0; }
+  /* Links and file pickers that look like buttons. */
+  a.btn, label.btn { display:inline-flex; align-items:center; margin:0; min-height:36px; padding:7px 12px; border-radius:var(--rs); font-size:14px; font-weight:500; cursor:pointer; }
+  a.btn.plain, label.btn.plain { background:var(--raised); color:var(--fg); border:1px solid var(--line); }
+  a.btn:hover, label.btn:hover { text-decoration:none; border-color:var(--muted); }
+  label.btn:focus-within { outline:3px solid var(--accentbg); }
+  input[type=file]::file-selector-button { font:inherit; font-weight:500; background:var(--raised); color:var(--fg); border:1px solid var(--line);
+    border-radius:6px; padding:3px 10px; margin-right:10px; cursor:pointer; }

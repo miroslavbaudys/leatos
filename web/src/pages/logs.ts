@@ -14,6 +14,7 @@ function showLog(keepTop?) {
   const pre = $("logtext"), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
   const fromEnd = pre.scrollHeight - pre.scrollTop;
   pre.textContent = shown.join("\n");
+  $("logcount").textContent = q ? `${n(shown.length)} of ${n(lines.length)} lines` : "";
   if (keepTop) pre.scrollTop = pre.scrollHeight - fromEnd; // older lines came in above
   else if (atEnd || !q) pre.scrollTop = pre.scrollHeight;
 }

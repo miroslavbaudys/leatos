@@ -1,6 +1,7 @@
 // Firewall page, mDNS: reflect rules and browse over DNS ([[mdns.proxy]]), Preact lists.
 import { render } from "preact";
-import { Check, Choice, EditTable, List, Picks, Remove, Text, island, words } from "../components/edittable";
+import type { ComponentChildren } from "preact";
+import { Choice, FormFoot, List, OpenTable, Picks, Switch, Text, island, listText, openLast, openWith, words } from "../components/edittable";
 import type { Form, Row } from "../components/edittable";
 import { cfgOrig, updatePending } from "../config";
 import { $, n } from "../lib/util";
@@ -34,14 +35,30 @@ function Services<T>({ list, r }: { list: List<T>; r: Row<T> }) {
     list.update(r.id, "services", [...have, ...p[1].filter((x) => !have.includes(x))].join(", "));
     updatePending();
   };
-  return <td>
-    <Text k="services" placeholder="_ipp._tcp, _airplay._tcp" size={30} />{" "}
-    <select title="Add the service types of a common device" value="" onChange={(e) => { const t = e.currentTarget as HTMLSelectElement; add(t.value); t.value = ""; }}>
-      <option value="">Add…</option>
-      {MDNS_PRESETS.map(([x]) => <option value={x}>{x}</option>)}
-    </select>
-  </td>;
+  return <label class="wide">Service types
+    <span class="row svcrow">
+      <Text k="services" placeholder="_ipp._tcp, _airplay._tcp" spellcheck={false} />
+      <select title="Add the service types of a common device" value="" onChange={(e) => { const t = e.currentTarget as HTMLSelectElement; add(t.value); t.value = ""; }}>
+        <option value="">Add a device's…</option>
+        {MDNS_PRESETS.map(([x]) => <option value={x}>{x}</option>)}
+      </select>
+    </span></label>;
 }
+// A rule's service types in its summary row: the devices whose types it holds all, then the rest.
+export function serviceText(services: string): string {
+  const have = words(services), named: string[] = [], used = new Set<string>();
+  for (const [name, types] of MDNS_PRESETS) {
+    if (types.every((t) => have.includes(t))) { named.push(name); types.forEach((t) => used.add(t)); }
+  }
+  return [...named, ...have.filter((t) => !used.has(t))].join(", ");
+}
+const mdnsSummary = (r: Row<MdnsReflect | MdnsProxy>, extra?: ComponentChildren) => <>
+  <td><Switch k="enabled" title="Rule on" /></td>
+  <td class="oname">{r.f.name.trim() || <i class="muted">new rule</i>}</td>
+  <td>{r.f.from || "–"} <span class="muted">→</span> {listText(r.f.to.map((x: string) => x === "wireguard" ? "WireGuard peers" : x), <span class="muted">nowhere</span>)}</td>
+  <td>{serviceText(r.f.services) || <span class="muted">none</span>}</td>
+  {extra}
+</>;
 const common = (r: MdnsReflect | MdnsProxy) => ({ enabled: r.enabled !== false, name: r.name ?? "", from: r.from ?? netNames()[0] ?? "",
   to: r.to ?? [], services: (r.services ?? []).join(", ") });
 function commonOut(f: Form, o: MdnsReflect | MdnsProxy) {
@@ -53,17 +70,19 @@ function commonOut(f: Form, o: MdnsReflect | MdnsProxy) {
 }
 
 const reflect = new List<MdnsReflect>(common, (f, o) => { commonOut(f, o); return o; });
+const reflectPath = (r: Row<MdnsReflect>) => `mdns.reflect.${r.f.name.trim()}`;
 reflect.draw = island(() => $("mdns"), () =>
-  <EditTable list={reflect} head={["On", "Name", "Services on", "Discoverable on", "Service types", ""]} path={(r) => `mdns.reflect.${r.f.name.trim()}`}>
-    {(r) => <>
-      <td><Check k="enabled" /></td>
-      <td><Text k="name" placeholder="iot-to-lan" size={12} /></td>
-      <td><Choice k="from" opts={fromOpts(r.f.from)} /></td>
-      <td><Picks k="to" items={netItems()} /></td>
-      <Services list={reflect} r={r} />
-      <td><Remove /></td>
-    </>}
-  </EditTable>);
+  <OpenTable list={reflect} head={["On", "Rule", "Services on → discoverable on", "Service types"]} path={reflectPath} empty="No rules: each network keeps its mDNS to itself."
+    summary={(r) => mdnsSummary(r)}
+    form={(r) => <>
+      <div class="form">
+        <label>Name<Text k="name" placeholder="iot-to-lan" spellcheck={false} /></label>
+        <label>Services on<Choice k="from" opts={fromOpts(r.f.from)} /></label>
+        <label>Discoverable on<Picks k="to" items={netItems()} /></label>
+        <Services list={reflect} r={r} />
+      </div>
+      <FormFoot what="rule" />
+    </>} />);
 export function renderMdns(list: MdnsReflect[]) { reflect.set(list); }
 export function readMdns(): MdnsReflect[] {
   return reflect.loaded ? reflect.values() : cfgOrig?.mdns?.reflect ?? [];
@@ -106,7 +125,7 @@ $("addmdns").onclick = () => {
   const ms = readMdns(), nets = netNames();
   const from = nets.find((x) => x !== nets[0]) ?? nets[0];
   reflect.add({ name: ms.some((m) => m.name === "printers") ? "" : "printers", from, to: [nets[0]].filter((x) => x !== from), services: ["_ipp._tcp", "_ipps._tcp"] }, false);
-  [...$("mdns").rows].at(-1).querySelector('[data-key="name"]').focus();
+  openLast(reflect, "mdns", "name");
   updatePending();
 };
 
@@ -119,20 +138,22 @@ function netDomain(c, net) {
 const proxy = new List<MdnsProxy>(
   (r) => ({ ...common(r), domain: r.domain ?? "" }),
   (f, o) => { commonOut(f, o); const d = f.domain.trim(); if (d) o.domain = d; else delete o.domain; return o; });
+const proxyPath = (r: Row<MdnsProxy>) => `mdns.proxy.${r.f.name.trim()}`;
 proxy.draw = island(() => $("mdnsproxy"), () => {
   // The working copy's networks, for each rule's default domain (the placeholder).
   const c = cfgOrig ? { ...cfgOrig, network: readNets() ?? cfgOrig.network } : {};
-  return <EditTable list={proxy} head={["On", "Name", "Services on", "Browsable from", "Service types", "Domain", ""]} path={(r) => `mdns.proxy.${r.f.name.trim()}`}>
-    {(r) => <>
-      <td><Check k="enabled" /></td>
-      <td><Text k="name" placeholder="iot-dns" size={12} /></td>
-      <td><Choice k="from" opts={fromOpts(r.f.from)} /></td>
-      <td><Picks k="to" items={netItems($("wgon").checked)} /></td>
-      <Services list={proxy} r={r} />
-      <td><Text k="domain" size={16} placeholder={netDomain(c, r.f.from)} /></td>
-      <td><Remove /></td>
-    </>}
-  </EditTable>;
+  return <OpenTable list={proxy} head={["On", "Rule", "Services on → browsable from", "Service types", "Domain"]} path={proxyPath} empty="No rules."
+    summary={(r) => mdnsSummary(r, <td class="mono">{r.f.domain.trim() || <span class="muted">{netDomain(c, r.f.from)}</span>}</td>)}
+    form={(r) => <>
+      <div class="form">
+        <label>Name<Text k="name" placeholder="iot-dns" spellcheck={false} /></label>
+        <label>Services on<Choice k="from" opts={fromOpts(r.f.from)} /></label>
+        <label>Browsable from<Picks k="to" items={netItems($("wgon").checked)} /></label>
+        <label>Domain<Text k="domain" placeholder={netDomain(c, r.f.from)} spellcheck={false} /></label>
+        <Services list={proxy} r={r} />
+      </div>
+      <FormFoot what="rule" />
+    </>} />;
 });
 export function renderMdnsProxy(list: MdnsProxy[]) { proxy.set(list); }
 export function readMdnsProxy(): MdnsProxy[] {
@@ -186,6 +207,9 @@ $("addmdnsproxy").onclick = () => {
   const from = nets.find((x) => x !== nets[0]) ?? nets[0];
   const to = [nets[0], ...($("wgon").checked ? ["wireguard"] : [])].filter((x) => x !== from);
   proxy.add({ name: ms.some((m) => m.name === "printers-dns") ? "" : "printers-dns", from, to, services: ["_ipp._tcp", "_ipps._tcp"] }, false);
-  [...$("mdnsproxy").rows].at(-1).querySelector('[data-key="name"]').focus();
+  openLast(proxy, "mdnsproxy", "name");
   updatePending();
 };
+
+// The router refused a setting: its rule opens.
+export function openMdnsIssues(paths: string[]) { openWith(reflect, reflectPath, paths); openWith(proxy, proxyPath, paths); }

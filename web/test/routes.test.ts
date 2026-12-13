@@ -3,8 +3,9 @@ import "./dom.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readRoutes, renderRoutes } from "../src/pages/routes";
+import { field, rows } from "./rows";
 
-const input = (row: number, key: string) => document.querySelectorAll("#routes tr")[row + 1].querySelector(`[data-key="${key}"]`) as HTMLInputElement;
+const input = (row: number, key: string) => field(rows("routes")[row], key) as HTMLInputElement;
 
 test("routes read back as given; enabled = true is left out, unknown fields kept", () => {
   const list = [{ name: "lab", dst: "10.20.0.0/24", via: "192.168.1.2" }, { name: "off", dst: "10.30.0.0/24", via: "192.168.1.3", enabled: false, extra: 1 } as any];
@@ -22,4 +23,16 @@ test("an edit in an input changes what is read back", () => {
   on.checked = false;
   on.dispatchEvent(new Event("change", { bubbles: true }));
   assert.deepEqual(readRoutes(), [{ name: "lab", dst: "10.20.0.0/24", via: "192.168.1.9", enabled: false }]);
+});
+
+test("a refused setting opens its route; the row shows destination and router", async () => {
+  const { openRouteIssues } = await import("../src/pages/routes");
+  renderRoutes([{ name: "a", dst: "10.20.0.0/24", via: "192.168.1.2" }, { name: "b", dst: "10.30.0.0/24", via: "192.168.1.3" }]);
+  const r = rows("routes");
+  assert.match(r[1].textContent, /10\.30\.0\.0\/24.*192\.168\.1\.3/);
+  assert.ok(!r[1].classList.contains("open"));
+  openRouteIssues(["route.b.via"]);
+  const now = rows("routes");
+  assert.ok(now[1].classList.contains("open"));
+  assert.ok(!now[0].classList.contains("open"));
 });

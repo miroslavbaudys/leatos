@@ -152,10 +152,9 @@
     <p class="lead">Where the router sends packets: its networks, the WAN's gateway, and subnets behind other routers.</p>
     <div class="card"><h3>Routing table</h3><div class="tw"><table id="rtab"></table></div>
       <p class="hint">The most specific matching route wins. <b>connected</b>: a network's own subnet (with IPv6, also its /64s); <b>default</b>: everything else, to the WAN's gateway (IPv4 and, with IPv6, the ISP's router); <b>static</b>: configured below.</p></div>
-    <form class="card cfg" autocomplete="off" id="routesform"><h3>Static routes</h3>
+    <form class="card cfg" autocomplete="off" id="routesform">
+      <div class="cardhead"><div><h3>Static routes</h3><p class="hint">A subnet behind another router (a lab router, a VPN box, a second building) and that router's address. Applied at once.</p></div><button type="button" id="addroute">+ Add route</button></div>
       <div class="tw"><table id="routes"></table></div>
-      <div class="row"><button type="button" id="addroute" class="plain">Add route</button>
-        <span class="hint">A subnet behind another router (a lab router, a VPN box, a second building) and that router's address. Applied at once.</span></div>
       <p class="hint">The router must be a host on one of the networks, or on the WAN's subnet. DHCP clients of its network learn the route (option 121) and send to it directly; devices with a fixed address need the route themselves, since the router does not send a packet back out the network it came from. Hosts behind it belong to that network's zone, and are NATed to the internet like the network's own.</p>
     </form>
   </section>
@@ -164,33 +163,40 @@
   <section class="page" data-page="wan" data-title="WAN" hidden>
     <h2>WAN</h2>
     <p class="lead">The internet uplink.</p>
-    <div class="grid">
-      <div class="card"><h3>Status</h3><table class="kv" id="wan"></table></div>
-      <form class="card cfg" autocomplete="off"><h3>Link</h3>
+    <div class="card"><h3>Status</h3><div id="wan"></div></div>
+    <form class="card cfg" autocomplete="off"><h3>Connection</h3>
+      <select data-path="wan.mode" id="wanmode" hidden><option value="dhcp">DHCP</option><option value="pppoe">PPPoE</option><option value="static">Static</option></select>
+      <div class="seg" id="wanseg" role="group" aria-label="Connection type"><button type="button" data-mode="dhcp" aria-pressed="true">DHCP</button><button type="button" data-mode="pppoe" aria-pressed="false">PPPoE</button><button type="button" data-mode="static" aria-pressed="false">Static</button></div>
+      <p class="hint" id="wanmodehint"></p>
+      <div id="staticfields">
+        <h4 class="sech">Static address</h4>
+        <div class="form">
+          <label>Address/prefix<input id="wsip" data-x data-path="wan.static.ipv4" placeholder="e.g. 203.0.113.50/24"></label>
+          <label>Gateway<input id="wsgw" data-x data-path="wan.static.gateway" placeholder="e.g. 203.0.113.1"></label>
+          <label>DNS servers (comma-separated)<input id="wsdns" data-x data-path="wan.static.dns" placeholder="the ISP's; empty = none (set DNS upstreams)"></label>
+        </div>
+      </div>
+      <div id="pppoefields">
+        <h4 class="sech">PPPoE login</h4>
+        <div class="form">
+          <label>User name<input data-path="wan.pppoe.username" placeholder="empty = no authentication" autocomplete="off"></label>
+          <label>Password<input data-path="wan.pppoe.password" data-secret type="password" placeholder="empty = keep the stored one" autocomplete="new-password"></label>
+          <label>Service name (empty = any)<input data-path="wan.pppoe.service"></label>
+          <label>Access concentrator (empty = first to answer)<input data-path="wan.pppoe.ac_name"></label>
+        </div>
+        <h4 class="sech">PPPoE link</h4>
+        <div class="form">
+          <label>MTU (1500: RFC 4638, if the ISP and modem carry it; else 1492)<input data-path="wan.pppoe.mtu" data-opt type="number" min="1280" max="1500" placeholder="1492"></label>
+          <label>LCP echo interval, s (0 = off)<input data-path="wan.pppoe.lcp_echo_interval" data-opt type="number" min="0" max="3600" placeholder="10"></label>
+          <label>LCP echo failures before reconnecting<input data-path="wan.pppoe.lcp_echo_failure" data-opt type="number" min="1" max="100" placeholder="5"></label>
+        </div>
+      </div>
+      <h4 class="sech">VLAN <span class="hint">only if the ISP requires a tagged link</span></h4>
+      <div class="form">
         <label>VLAN ID (empty = untagged)<input data-path="wan.vlan" data-opt type="number" min="1" max="4094" placeholder="e.g. 848"></label>
         <label>VLAN priority (PCP 0–7)<input data-path="wan.vlan_pcp" data-opt type="number" min="0" max="7" placeholder="0"></label>
-        <p class="hint">Only if the ISP requires a tagged link. A change restarts the WAN.</p>
-      </form>
-    </div>
-    <form class="card cfg" autocomplete="off"><h3>Connection</h3>
-      <div class="form">
-        <label>Type<select data-path="wan.mode" id="wanmode"><option value="dhcp">DHCP</option><option value="pppoe">PPPoE</option><option value="static">Static</option></select></label>
       </div>
-      <div class="form" id="staticfields">
-        <label>Address/prefix<input id="wsip" data-x data-path="wan.static.ipv4" placeholder="e.g. 203.0.113.50/24"></label>
-        <label>Gateway<input id="wsgw" data-x data-path="wan.static.gateway" placeholder="e.g. 203.0.113.1"></label>
-        <label>DNS servers (comma-separated)<input id="wsdns" data-x data-path="wan.static.dns" placeholder="the ISP's; empty = none (set DNS upstreams)"></label>
-      </div>
-      <div class="form" id="pppoefields">
-        <label>User name<input data-path="wan.pppoe.username" placeholder="empty = no authentication" autocomplete="off"></label>
-        <label>Password<input data-path="wan.pppoe.password" data-secret type="password" placeholder="empty = keep the stored one" autocomplete="new-password"></label>
-        <label>Service name (empty = any)<input data-path="wan.pppoe.service"></label>
-        <label>Access concentrator (empty = first to answer)<input data-path="wan.pppoe.ac_name"></label>
-        <label>MTU (1500: RFC 4638, if the ISP and modem carry it; else 1492)<input data-path="wan.pppoe.mtu" data-opt type="number" min="1280" max="1500" placeholder="1492"></label>
-        <label>LCP echo interval, s (0 = off)<input data-path="wan.pppoe.lcp_echo_interval" data-opt type="number" min="0" max="3600" placeholder="10"></label>
-        <label>LCP echo failures before reconnecting<input data-path="wan.pppoe.lcp_echo_failure" data-opt type="number" min="1" max="100" placeholder="5"></label>
-      </div>
-      <p class="hint">A change restarts the WAN (DHCP client, PPPoE session or static address). The PPPoE password is never shown.</p>
+      <p class="hint">Any change here restarts the WAN (DHCP client, PPPoE session or static address). The PPPoE password is never shown.</p>
     </form>
   </section>
 
@@ -220,11 +226,9 @@
     <form class="card cfg" autocomplete="off" id="blockcard"><h3>Blocked names</h3>
       <p class="hint">Blocked names (ads, trackers, malware) get <code>0.0.0.0</code> / <code>::</code> or "no such name", so they fail at once. A name blocks its subdomains too (a hosts-file line only the name itself). The router's own lookups are never blocked.</p>
       <table class="kv" id="blockst"></table>
-      <h4>Lists</h4>
+      <div class="cardhead subhead"><div><h4>Lists</h4><p class="hint">HTTPS URLs of hosts files, plain domain lists or adblock lists, e.g. <code>https://big.oisd.nl/</code>; no network checked = every network and the WireGuard peers. Until a list has loaded its names resolve; a failed refresh keeps the last entries.</p></div>
+        <div class="row"><button type="button" id="blockupdate" class="plain">Update lists now</button><button type="button" id="addblocklist">+ Add list</button></div></div>
       <div class="tw"><table id="blocklists"></table></div>
-      <div class="row"><button type="button" id="addblocklist" class="plain">Add list</button>
-        <button type="button" id="blockupdate" class="plain">Update lists now</button>
-        <span class="hint">HTTPS URLs of hosts files, plain domain lists or adblock lists, e.g. <code>https://big.oisd.nl/</code>; no network checked = every network and the WireGuard peers. Until a list has loaded its names resolve; a failed refresh keeps the last entries.</span></div>
       <div class="grid">
         <label>Always block (one name per line)<textarea id="blockdeny" data-x data-path="dns.block.deny" rows="4" spellcheck="false" placeholder="ads.example.com"></textarea></label>
         <label>Never block (one name per line; beats every list)<textarea id="blockallow" data-x data-path="dns.block.allow" rows="4" spellcheck="false" placeholder="shop.example.com"></textarea></label>
@@ -242,14 +246,14 @@
         <span class="hint">against what the router has loaded (saved settings)</span></div>
       <div id="blockmsg"></div>
     </form>
-    <form class="card cfg" autocomplete="off" id="dnshostform"><h3>Local names</h3>
+    <form class="card cfg" autocomplete="off" id="dnshostform">
+      <div class="cardhead"><div><h3>Local names</h3></div><button type="button" id="adddnshost">+ Add name</button></div>
       <label>Which networks resolve which local names<select data-path="dns.views" data-default="all">
         <option value="all">All: every network resolves every local name</option>
         <option value="firewall">By the firewall: a network resolves only the names of devices its zone can reach</option></select></label>
       <p class="hint">Local names are DHCP host names, reservations and the names below. <b>By the firewall</b>: a network sees the names of its own zone, of the zones it may open connections to, and of devices an accept rule lets it reach; other names answer "no such name", forward and reverse. Guests then cannot list your devices.</p>
       <div class="tw"><table id="dnshosts"></table></div>
-      <div class="row"><button type="button" id="adddnshost" class="plain">Add name</button>
-        <span class="hint">A name without a dot is in the local domain (<i>nas</i> = nas.<span id="dnsdom">lan</span>); a longer one in the local domain it ends in. Any other name (<i>files.example.com</i>) overrides the public name for the networks checked; the others get the public answer. Check networks to give one name another address per network; none checked = as chosen above.</span></div>
+      <div class="row"><span class="hint">A name without a dot is in the local domain (<i>nas</i> = nas.<span id="dnsdom">lan</span>); a longer one in the local domain it ends in. Any other name (<i>files.example.com</i>) overrides the public name for the networks checked; the others get the public answer. Check networks to give one name another address per network; none checked = as chosen above.</span></div>
       <div id="dnshostwarn"></div>
     </form>
   </section>
@@ -262,11 +266,10 @@
       <div class="tw"><table id="zmatrix"></table></div>
       <p class="hint">Rows: where a new connection starts; columns: where it goes. Networks of one zone always reach each other. New TCP connections must start with a SYN; protocols other than TCP, UDP and ICMP are dropped for new flows. The WAN zone is fixed: nothing new comes in from the internet except through port forwards (below).</p>
     </div>
-    <form class="card cfg" autocomplete="off" id="zonesform"><h3>Zones</h3>
+    <form class="card cfg" autocomplete="off" id="zonesform">
+      <div class="cardhead"><div><h3>Zones</h3><p class="hint">Built in: <b>wan</b>, and <b>lan</b> (everything to the router, forwards to the WAN) until you define a zone named lan. Changes apply to new connections at once.</p></div><button type="button" id="addzone">+ Add zone</button></div>
       <div class="tw"><table id="zones"></table></div>
-      <div class="row"><button type="button" id="addzone" class="plain">Add zone</button>
-        <span class="hint">Built in: <b>wan</b>, and <b>lan</b> (everything to the router, forwards to the WAN) until you define a zone named lan.</span></div>
-      <p class="hint">"To the router: drop" refuses everything from that zone except the services ticked (DHCP is needed for clients to get an address). Changes apply to new connections at once.</p>
+      <p class="hint">"To the router: drop" refuses everything from that zone except the services still allowed (DHCP is needed for clients to get an address).</p>
     </form>
     <form class="card cfg" autocomplete="off" id="rulesform">
       <div class="cardhead"><div><h3>Rules</h3><p class="hint">Checked from the top for each new connection (and for traffic to the router); the first match decides, otherwise the zones do. Applied at once, to new connections.</p></div><button type="button" id="addrule">+ Add rule</button></div>
@@ -284,18 +287,16 @@
       <datalist id="redirto"><option value="router">the router's own time server (NTP, UDP 123)</option></datalist>
       <p class="hint">The target's own connections, and connections addressed to it or to other devices inside, are left alone. Clients on the target's network reach it through the router's address there. To: <code>router</code> for NTP (UDP 123) or DNS (port 53, UDP and TCP: <code>tcp+udp</code>): the router's own time or DNS server answers, as the server asked (NTP needs "Serve NTP" under System; DNS-over-TLS on port 853 and DNS over HTTPS cannot be redirected); or a device, <code>address</code> (same ports) or <code>address:port</code>. <code>router</code> covers IPv4 and IPv6; a device target is IPv4 only: a dual-stack device can reach the server over IPv6 instead (a reject rule for that port with destination <code>::/0</code>, IPv6 only, closes that path).</p>
     </form>
-    <form class="card cfg" autocomplete="off" id="mdnsform"><h3>mDNS across networks</h3>
+    <form class="card cfg" autocomplete="off" id="mdnsform">
+      <div class="cardhead"><div><h3>mDNS across networks</h3><p class="hint">Makes services on one network (printers, AirPlay, Chromecast, …) discoverable on others: their questions go to the "from" network, the answers come back, with only the listed service types. Applied at once.</p></div><button type="button" id="addmdns">+ Add rule</button></div>
       <div class="tw"><table id="mdns"></table></div>
-      <div class="row"><button type="button" id="addmdns" class="plain">Add mDNS rule</button>
-        <span class="hint">Makes services on one network (printers, AirPlay, Chromecast, …) discoverable on others: their questions go to the "from" network, the answers come back, with only the listed service types. Applied at once.</span></div>
       <div id="mdnswarn"></div>
       <p class="hint">A network takes part only through a rule here, and its zone must accept everything or allow <b>mdns</b> (Zones above). Finding a device is not reaching it: clients still need the zones or a rule to open connections to it.</p>
       <div class="tw"><table id="mdnsstats"></table></div>
     </form>
-    <form class="card cfg" autocomplete="off" id="mdnsproxyform"><h3>Browse over DNS</h3>
+    <form class="card cfg" autocomplete="off" id="mdnsproxyform">
+      <div class="cardhead"><div><h3>Browse over DNS</h3><p class="hint">Makes services on one network browsable through the router's DNS, for clients that never see that network's mDNS: WireGuard's peers, or networks you would rather keep quiet. The router listens on the "from" network and answers DNS-SD questions in the domain (<i>_ipp._tcp.iot.home.arpa</i>) with what the devices say there; Macs, iPhones and iPads find the domain by themselves. Applied at once.</p></div><button type="button" id="addmdnsproxy">+ Add rule</button></div>
       <div class="tw"><table id="mdnsproxy"></table></div>
-      <div class="row"><button type="button" id="addmdnsproxy" class="plain">Add browse rule</button>
-        <span class="hint">Makes services on one network browsable through the router's DNS, for clients that never see that network's mDNS: WireGuard's peers, or networks you would rather keep quiet. The router listens on the "from" network and answers DNS-SD questions in the domain (<i>_ipp._tcp.iot.home.arpa</i>) with what the devices say there; Macs, iPhones and iPads find the domain by themselves. Applied at once.</span></div>
       <div id="mdnsproxywarn"></div>
       <p class="hint">Domain empty = the "from" network's. It must be a local domain (or under one) and hold one network's services; host names from DHCP in it keep working. Answers last 10 seconds, so a device that goes away disappears soon. As above, finding a device is not reaching it.</p>
       <div class="tw"><table id="mdnsproxystats"></table></div>
@@ -351,6 +352,8 @@
   <section class="page" data-page="shaping" data-title="Traffic shaping" hidden>
     <h2>Traffic shaping</h2>
     <p class="lead">Set the rates a little below the line's real speed, so the queue builds in the router (where CAKE keeps latency low) instead of in the modem.</p>
+    <div class="card"><h3>Status</h3><div id="shapest"></div><div class="tw"><table id="qdiscs2"></table></div>
+      <p class="hint">How long packets wait in these queues under load: <a href="#/">Overview</a>, Latency under load.</p></div>
     <form class="card cfg" autocomplete="off"><h3>Rates</h3>
       <div class="form">
         <label>Upload, kbit/s (empty = unshaped)<input data-path="shaping.up_kbit" data-opt type="number" min="64"></label>
@@ -372,27 +375,26 @@
       </div>
       <p class="hint">Another queue discipline, fairness or ECN setting rebuilds the queue (packets in it are dropped once). NIC interrupt moderation and ports pinned to MACs: under <a href="#/interfaces">Interfaces</a>.</p>
     </form>
-    <div class="card"><h3>Queues now</h3><div class="tw"><table id="qdiscs2"></table></div></div>
   </section>
 
   <!-- ================= System ================= -->
   <section class="page" data-page="system" data-title="System" hidden>
     <h2>System</h2>
+    <div class="pageact"><button id="reboot" class="plain dangertext" type="button">Reboot…</button></div>
+    <p id="sysmsg" class="msg"></p>
+    <div class="card"><h3>Router</h3><div id="sys"></div></div>
     <div class="grid">
-      <div class="card"><h3>Router</h3><table class="kv" id="sys"></table></div>
-      <div>
-        <form class="card cfg" autocomplete="off"><h3>Time</h3>
-          <label>NTP servers (comma-separated; empty = off)<input id="ntp" data-x data-path="time.ntp_servers" placeholder="pool.ntp.org"></label>
-          <label class="check"><input data-path="time.serve" data-default="true" type="checkbox"><span>Serve NTP to the networks (UDP 123 where the zone allows <code>ntp</code>, once synced; DHCP option 42)</span></label>
-        </form>
-        <form class="card cfg" autocomplete="off"><h3>Management</h3>
-          <label class="check"><input data-path="mgmt.on_wan" type="checkbox">Also on the WAN (development only)</label>
-          <p class="hint">Boots as a trial: confirm afterwards, or the router reverts.</p>
-          <label>New password (user admin; 8–128 characters)<input id="newpass" data-x data-path="mgmt.password" type="password" autocomplete="new-password" placeholder="unchanged"></label>
-          <label>Repeat it<input id="newpass2" data-x type="password" autocomplete="new-password" placeholder="unchanged"></label>
-          <p class="hint" id="passhint">Stored as a salted PBKDF2 hash, never shown. Saving it ends every login session, this one too.</p>
-        </form>
-      </div>
+      <form class="card cfg" autocomplete="off"><h3>Time</h3>
+        <label>NTP servers (comma-separated; empty = off)<input id="ntp" data-x data-path="time.ntp_servers" placeholder="pool.ntp.org"></label>
+        <label class="check"><input data-path="time.serve" data-default="true" type="checkbox"><span>Serve NTP to the networks (UDP 123 where the zone allows <code>ntp</code>, once synced; DHCP option 42)</span></label>
+      </form>
+      <form class="card cfg" autocomplete="off"><h3>Management</h3>
+        <label class="check"><input data-path="mgmt.on_wan" type="checkbox">Also on the WAN (development only)</label>
+        <p class="hint">Boots as a trial: confirm afterwards, or the router reverts.</p>
+        <label>New password (user admin; 8–128 characters)<input id="newpass" data-x data-path="mgmt.password" type="password" autocomplete="new-password" placeholder="unchanged"></label>
+        <label>Repeat it<input id="newpass2" data-x type="password" autocomplete="new-password" placeholder="unchanged"></label>
+        <p class="hint" id="passhint">Stored as a salted PBKDF2 hash, never shown. Saving it ends every login session, this one too.</p>
+      </form>
     </div>
     <div class="card" id="diskcard" hidden><h3>Disk health</h3>
       <table class="kv" id="disks"></table>
@@ -411,19 +413,22 @@
       <div id="datamsg" class="msg"></div>
       <p class="hint">The data partition is the rest of the store's disk: it keeps the blocklist set across reboots, later the log (docs/data-partition.md). Creating it adds one entry to the disk's partition table; the boot and store partitions stay as they are. Each step shows what it writes first.</p>
     </div>
-    <div class="card"><h3>Backup and restore</h3>
-      <div class="row"><a id="export" href="/api/config" download="config.toml">Export config.toml</a>
-        <label class="check" style="margin:0">Import:<input id="import" type="file" accept=".toml,text/plain"></label>
-        <button id="effective" class="plain" hidden title="Fill the forms with the values the router runs with, boot arguments included; then save, and remove those boot arguments">Use values in effect</button></div>
-      <p class="hint">The export leaves out secrets (the PPPoE password); an import without them keeps the stored ones.</p>
-      <div id="bkmsg" class="msg"></div>
-    </div>
-    <div class="card"><h3>Firmware</h3>
-      <div class="row"><input id="file" type="file"></div>
-      <label class="check"><input id="persist" type="checkbox">Store on the boot disk as a trial (otherwise in RAM only: a power cycle boots the stored kernel again)</label>
-      <div class="row"><input id="cmd" placeholder="kernel command line for an in-RAM upgrade (empty = keep current)" style="flex:1; min-width:200px"></div>
-      <div class="row"><button id="go">Upload and start</button><button id="reboot" class="danger">Reboot</button></div>
-      <div id="msg" class="msg"></div>
+    <div class="grid">
+      <div class="card"><h3>Backup and restore</h3>
+        <p class="hint">The export leaves out secrets (the PPPoE password); an import without them keeps the stored ones. An import replaces the whole configuration (it asks first).</p>
+        <div class="row"><a id="export" class="btn plain" href="/api/config" download="config.toml">Export config.toml</a>
+          <label class="btn plain">Import…<input id="import" type="file" accept=".toml,text/plain" hidden></label>
+          <button id="effective" class="plain" hidden title="Fill the forms with the values the router runs with, boot arguments included; then save, and remove those boot arguments">Use values in effect</button></div>
+        <div id="bkmsg" class="msg"></div>
+      </div>
+      <div class="card"><h3>Firmware</h3>
+        <p class="hint">Upload a kernel ELF. In RAM only, a power cycle boots the stored kernel again; stored, it boots as a trial that you confirm, or the router rolls back.</p>
+        <div class="row"><input id="file" type="file"></div>
+        <label class="check"><input id="persist" type="checkbox">Store on the boot disk as a trial</label>
+        <label>Kernel command line, in RAM only (empty = keep the current one)<input id="cmd" spellcheck="false"></label>
+        <div class="row"><button id="go">Upload and start</button></div>
+        <div id="msg" class="msg"></div>
+      </div>
     </div>
   </section>
 
@@ -431,9 +436,10 @@
   <section class="page" data-page="logs" data-title="Logs" hidden>
     <h2>Logs</h2>
     <div class="card">
-      <div class="row"><div class="seg" id="logwhich" role="group" aria-label="Which log"><button type="button" data-log="run" aria-pressed="true">After boot</button><button type="button" data-log="boot" aria-pressed="false">Boot</button><button type="button" data-log="prev" aria-pressed="false">Previous boot</button><button type="button" data-log="disk" aria-pressed="false" title="Saved on the data partition, all boots">Saved on disk</button></div>
-        <input id="logq" placeholder="Filter" style="flex:1; min-width:160px">
-        <label class="check" style="margin:0"><input id="logfollow" type="checkbox" checked>Follow</label>
+      <div class="row toolbar"><div class="seg" id="logwhich" role="group" aria-label="Which log"><button type="button" data-log="run" aria-pressed="true">After boot</button><button type="button" data-log="boot" aria-pressed="false">Boot</button><button type="button" data-log="prev" aria-pressed="false">Previous boot</button><button type="button" data-log="disk" aria-pressed="false" title="Saved on the data partition, all boots">Saved on disk</button></div>
+        <label class="search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg><input id="logq" type="search" placeholder="Filter lines" aria-label="Filter lines"></label>
+        <span id="logcount" class="muted"></span><span class="grow"></span>
+        <label class="check" style="margin:0" title="Fetch the log again every 3 seconds"><input id="logfollow" type="checkbox" checked>Follow</label>
         <button id="logload" class="plain">Refresh</button><button id="logolder" class="plain" hidden>Older</button></div>
       <div id="loginfo" class="hint"></div>
       <pre class="log" id="logtext"></pre>

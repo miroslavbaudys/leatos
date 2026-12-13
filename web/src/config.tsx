@@ -8,11 +8,11 @@ import { changedPaths, issuePaths, setEdited } from "./components/edittable";
 import { render } from "preact";
 import { $ } from "./lib/util";
 import { pageOf } from "./nav";
-import { readBlock, readHosts, readUpstreams, renderBlock, renderHostWarn, renderHosts, renderUpstreams } from "./pages/dns";
+import { openDnsIssues, readBlock, readHosts, readUpstreams, renderBlock, renderHostWarn, renderHosts, renderUpstreams } from "./pages/dns";
 import { openFirewallIssues, readFwds, readRedirs, readRules, readZones, renderFwds, renderMatrix, renderRedirs, renderRules, renderZones } from "./pages/firewall";
 import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy, renderMdnsProxyWarn, renderMdnsWarn } from "./pages/mdns";
 import { readNets, refreshPortMenus, renderNets, setNetIssues, setNetPending } from "./pages/networks";
-import { readRoutes, renderRoutes } from "./pages/routes";
+import { openRouteIssues, readRoutes, renderRoutes } from "./pages/routes";
 import { pppoeVisibility } from "./pages/wan";
 import { readWg, renderWg } from "./pages/wireguard";
 import { setSavedReboot, st } from "./status";
@@ -208,6 +208,8 @@ function markIssues(issues) {
   setNetIssues(issues.map((x) => x.path));
   issuePaths.value = issues.map((x) => x.path);
   openFirewallIssues(issuePaths.value);
+  openRouteIssues(issuePaths.value);
+  openDnsIssues(issuePaths.value);
 }
 export async function loadConfig() {
   try {

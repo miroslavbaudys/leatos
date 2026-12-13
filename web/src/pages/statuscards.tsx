@@ -3,6 +3,7 @@
 import { render } from "preact";
 import type { ComponentChildren } from "preact";
 import { Kv } from "../components/statusline";
+import { cfgOrig } from "../config";
 import { $, bits, bytes, dur, n } from "../lib/util";
 import { ifRates } from "./overview";
 import type { Queue, Status } from "../types/status";
@@ -38,8 +39,8 @@ function Interfaces({ st }: { st: Status }) {
       const r = ifRates[i.name];
       return <tr>
         <td><b>{i.name}</b>{i.vlan ? <><br />{muted(`VLAN ${i.vlan.id}, PCP ${i.vlan.pcp}`)}</> : null}</td>
-        <td>{i.model}</td><td>{i.mac}</td>
-        <td>{i.link === null ? "–" : i.link.up ? <span class="up">up {i.link.mbps} Mbit/s{i.link.full_duplex ? "" : " half"}</span> : <span class="down">down</span>}</td>
+        <td>{i.model}</td><td class="mono">{i.mac}</td>
+        <td>{i.link === null ? "–" : i.link.up ? <span class="pill ok">{i.link.mbps} Mbit/s{i.link.full_duplex ? "" : " half"}</span> : <span class="pill bad">down</span>}</td>
         <td>{i.addrs.length ? lines(i.addrs) : "–"}</td>
         <td class="num">{n(i.rx_packets)} pkts<br />{muted(bytes(i.rx_bytes))}
           {i.rx_no_buf ? <><br /><span class="warn">{n(i.rx_no_buf)} no buffer</span></> : null}
@@ -72,22 +73,50 @@ function Queues({ st }: { st: Status }) {
   </>;
 }
 
-function wanRows(st: Status): Row[] {
-  const l = st.wan_lease, p = st.pppoe, wan = st.interfaces[0], v6 = st.wan_ipv6;
-  const r: Row[] = [["Port", wan ? wan.name + (wan.link ? (wan.link.up ? ` · up ${wan.link.mbps} Mbit/s` : " · link down") : "") : "–"]];
-  if (wan?.vlan) r.push(["VLAN", `${wan.vlan.id} (PCP ${wan.vlan.pcp})` + (st.vlan_drops ? ` · ${n(st.vlan_drops)} frames with the wrong tag` : "")]);
+// Number tiles (.stats): a value, its label, an optional line under it.
+type Tile = [ComponentChildren, string, ComponentChildren?];
+export const Tiles = ({ tiles, cls = "" }: { tiles: Tile[]; cls?: string }) =>
+  <div class={"stats " + cls}>{tiles.map(([v, label, sub]) => <div><b>{v}</b><span>{label}{sub ? <><br />{sub}</> : null}</span></div>)}</div>;
+
+// An address that wraps only after a colon or a dot, never inside a group.
+const addr = (t: string) => t.split(/(?<=[:.])/).map((x, i) => <>{i ? <wbr /> : null}{x}</>);
+
+// WAN: state, addresses and port as tiles; the details as rows under them.
+function WanStatus({ st }: { st: Status }) {
+  const l = st.wan_lease, p = st.pppoe, wan = st.interfaces[0], v6 = st.wan_ipv6, d = st.wan_dhcp;
+  const up = !!l && (!wan?.link || wan.link.up);
+  const mode = cfgOrig?.wan?.mode ?? (p ? "pppoe" : "dhcp");
+  const how = { dhcp: "DHCP", pppoe: "PPPoE", static: "static address" }[mode] ?? mode;
+  const tiles: Tile[] = [
+    [<span class={up ? "up" : "down"}>{up ? "Online" : "Offline"}</span>, how,
+      p ? `session ${p.state}` : !l ? (d ? `DHCP ${d.state}` : "no address") : undefined],
+    [l ? addr(l.addr.replace(/\/32$/, "")) : "–", "IPv4 address", l?.gateway ? `gateway ${l.gateway}` : undefined],
+  ];
+  if (v6) tiles.push([addr(v6.prefix ?? v6.addr ?? "–"), v6.prefix ? "IPv6 prefix" : "IPv6 address",
+    v6.source === "dhcpv6-pd" ? `DHCPv6-PD ${v6.state}` : "static"]);
+  tiles.push([wan ? wan.name : "–", "Port",
+    wan?.link ? (wan.link.up ? `up ${wan.link.mbps} Mbit/s${wan.link.full_duplex ? "" : " half"}` : "link down") : undefined]);
+  const r: Row[] = [];
   if (l) {
-    r.push(["Address", l.addr], ["Gateway", l.gateway ?? "–"], ["DNS servers", l.dns.join(", ") || "–"]);
+    r.push(["DNS servers", l.dns.join(", ") || "–"]);
     if (l.via) r.push(["Link", `${l.via}, MTU ${l.mtu}`]);
-  } else r.push(["Lease", "none"]);
-  if (p) r.push(["PPPoE", p.state + (p.sessions ? ` · ${n(p.sessions)} session(s)` : "") + (p.last_error ? ` · last: ${p.last_error}` : "")]);
+  }
+  if (p) r.push(["PPPoE", <>{p.state}{p.sessions ? ` · ${n(p.sessions)} session(s) since boot` : ""}
+    {p.last_error ? <> · <span class="warn">last error: {p.last_error}</span></> : null}</>]);
   if (st.pppoe_drops) r.push(["PPPoE drops", n(st.pppoe_drops)]);
+  if (mode === "dhcp" && d) r.push(["DHCP client", `${d.state} · ${n(d.sent)} sent, ${n(d.received)} received`
+    + (d.naks ? `, ${n(d.naks)} NAK` : "") + (d.ignored ? `, ${n(d.ignored)} ignored` : "")]);
+  if (wan?.vlan) r.push(["VLAN", `${wan.vlan.id} (PCP ${wan.vlan.pcp})` + (st.vlan_drops ? ` · ${n(st.vlan_drops)} frames with the wrong tag` : "")]);
   if (v6) r.push(["IPv6", v6.source === "dhcpv6-pd"
-    ? `prefix ${v6.prefix ?? "none"} (DHCPv6-PD ${v6.state}${v6.prefix ? `, valid ${v6.valid} s` : ""})${v6.addr ? ` · address ${v6.addr}` : ""} · router ${v6.gateway ?? "none"}` +
-      `${v6.router_from ? ` (${v6.router_from === "ra" ? "from its RA" : "the PPPoE peer: no RA"})` : ""}${(v6.dns || []).length ? ` · DNS ${v6.dns.join(", ")}` : ""}`
+    ? <>{v6.prefix ? `prefix ${v6.prefix}, valid ${dur(v6.valid)}` : "no prefix yet"}{v6.addr ? ` · WAN address ${v6.addr}` : ""}
+        <br />{muted(`router ${v6.gateway ?? "none"}${v6.router_from ? ` (${v6.router_from === "ra" ? "from its RA" : "the PPPoE peer: no RA"})` : ""}`
+          + ((v6.dns || []).length ? ` · DNS ${v6.dns.join(", ")}` : ""))}</>
     : `${v6.addr ?? ""} · router ${v6.gateway} (static)`]);
-  if (p?.ipv6cp_offered) r.push(["IPv6", `offered by the access concentrator (${n(p.ipv6cp_offered)} IPv6CP request(s)), not used: IPv6 is off`]);
-  return r;
+  if (p?.ipv6cp_offered && !v6) r.push(["IPv6", `offered by the access concentrator (${n(p.ipv6cp_offered)} IPv6CP request(s)), not used: IPv6 is off`]);
+  return <>
+    <Tiles tiles={tiles} cls="addrs" />
+    {r.length ? <table class="kv"><Kv rows={r} /></table> : null}
+  </>;
 }
 
 function Drops({ st }: { st: Status }) {
@@ -120,18 +149,22 @@ function Drops({ st }: { st: Status }) {
 
 const PASSWORD = { "boot argument": "from the boot argument mgmt_pass= (wins over the configured one)", config: "configured (stored as a hash)",
   none: "none: changes are disabled (serial CLI: config set mgmt.password = \"…\")" };
-function sysRows(st: Status): Row[] {
+// System: version, uptime, time and kernel as tiles; the rest as rows.
+function SysStatus({ st }: { st: Status }) {
   const t = st.time, w = st.watchdog;
-  return [
-    ["Version", `${st.version} (${st.build ?? "?"}, ${st.arch})`], ["Uptime", dur(st.uptime_s)],
-    ["Kernel", st.image?.source ?? "–"],
+  const tiles: Tile[] = [
+    ["v" + st.version, "Version", `${st.build ?? "?"} · ${st.arch}`],
+    [dur(st.uptime_s), "Uptime"],
+    [t?.utc ? t.utc.slice(11, 19) : "not synced", "Time (UTC)", t?.utc ? t.utc.slice(0, 10) : undefined],
+    [st.image?.source ?? "–", "Kernel", st.image?.trial ? <span class="warn">trial</span> : undefined],
+  ];
+  const r: Row[] = [
     ["Config", <>{st.config}{st.store ? null : <> · <span class="warn">no store: changes cannot be saved</span></>}</>],
-    ["Command line", st.cmdline || "–"],
-    ["Time (UTC)", t?.utc
-      ? <>{t.utc.replace("T", " ").replace("Z", "")}<br />{muted(<>
-          NTP {t.server ?? "?"}, stratum {t.stratum}, delay {t.delay_ms} ms, every {dur(t.poll_s)}
+    ["Command line", st.cmdline ? <span class="mono">{st.cmdline}</span> : "–"],
+    ["NTP", t?.utc
+      ? <>{t.server ?? "?"}, stratum {t.stratum}, delay {t.delay_ms} ms, every {dur(t.poll_s)}
           {t.rate_ppm != null ? `, counter ${t.rate_ppm > 0 ? "+" : ""}${t.rate_ppm} ppm` : ""}
-          {t.serve ? <><br />serving the networks: {t.served} answered</> : null}</>)}</>
+          {t.serve ? <><br />{muted(`serving the networks: ${n(t.served)} answered`)}</> : null}</>
       : `not synced${t?.servers?.length ? " (NTP: " + t.servers.join(", ") + ")" : " (no NTP servers)"}`],
     ["Watchdog", !w ? "–" : !w.enabled ? "off (watchdog=0)"
       : <>{(w.hardware ? `${w.hardware} ${w.hw_secs} s` : "software only") + " + cross-core check"}{w.last_reset_by_watchdog ? <> · <span class="warn">last reset by the watchdog</span></> : null}</>],
@@ -141,6 +174,7 @@ function sysRows(st: Status): Row[] {
     ["Randomness", st.entropy ?? "–"],
     ["Upgrade", !st.mgmt.auth ? "disabled (no password)" : st.mgmt.upgrade ? (st.mgmt.persist ? "in RAM or stored" : "in RAM only (no store)") : "unavailable"],
   ];
+  return <><Tiles tiles={tiles} cls="addrs" /><table class="kv"><Kv rows={r} /></table></>;
 }
 
 function Networks({ st }: { st: Status }) {
@@ -156,13 +190,25 @@ function Networks({ st }: { st: Status }) {
   </>;
 }
 
+// Shaping: upload and download as tiles (shaped rate, the WAN's rate now, the queue now).
+function ShapeStatus({ st }: { st: Status }) {
+  const wan = st.interfaces[0], r = wan && ifRates[wan.name];
+  if (!wan) return null;
+  const down = st.ingress ?? st.interfaces[1]?.qdisc;
+  const tile = (q: Queue | undefined, now: number | undefined, what: string): Tile =>
+    [q?.shaped_kbit ? bits(q.shaped_kbit * 1000) : "unshaped", what,
+      <>{now === undefined ? "–" : bits(now)} now · {q ? `${n(q.backlog_packets)} queued` : "–"}</>];
+  return <Tiles cls="addrs" tiles={[tile(wan.qdisc, r?.tx, "Upload, shaped at"), tile(down, r?.rx, "Download, shaped at")]} />;
+}
+
 // Each poll: every table, whether its page is shown or not (they are small).
 export function renderStatusCards(st: Status) {
   render(<Interfaces st={st} />, $("ifs"));
   render(<Queues st={st} />, $("qdiscs"));
   render(<Queues st={st} />, $("qdiscs2"));
-  render(<Kv rows={wanRows(st)} />, $("wan"));
+  render(<ShapeStatus st={st} />, $("shapest"));
+  render(<WanStatus st={st} />, $("wan"));
   render(<Drops st={st} />, $("drops"));
-  render(<Kv rows={sysRows(st)} />, $("sys"));
+  render(<SysStatus st={st} />, $("sys"));
   render(<Networks st={st} />, $("ifnets"));
 }

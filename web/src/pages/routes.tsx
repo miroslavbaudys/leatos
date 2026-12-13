@@ -1,5 +1,6 @@
 // Routes page: static routes (a Preact list) and the routing table in use.
-import { Check, EditTable, List, Remove, Text, island } from "../components/edittable";
+import { FormFoot, List, OpenTable, Switch, Text, island, openLast, openWith } from "../components/edittable";
+import type { Row } from "../components/edittable";
 import { cfgOrig, updatePending } from "../config";
 import { $ } from "../lib/util";
 import { status } from "../status";
@@ -21,26 +22,36 @@ function routeState(name: string) {
     : r.dst.includes(":") ? "not in use: the router is in no network's unique local /64 (or IPv6 is off)"
     : "not in use: no network or WAN subnet holds the router";
 }
+const routePath = (r: Row<Route>) => `route.${r.f.name.trim()}`;
 routes.draw = island(() => $("routes"), () =>
-  <EditTable list={routes} head={["On", "Name", "Destination", "Via router", "State", ""]} path={(r) => `route.${r.f.name.trim()}`}>
-    {(r) => <>
-      <td><Check k="enabled" /></td>
-      <td><Text k="name" placeholder="lab" size={12} /></td>
-      <td><Text k="dst" placeholder="10.20.0.0/24" size={18} /></td>
-      <td><Text k="via" placeholder="192.168.1.2" size={15} /></td>
-      <td>{routeState(r.f.name)}</td>
-      <td><Remove /></td>
+  <OpenTable list={routes} head={["On", "Route", "Destination", "Via router", "State"]} path={routePath} empty="None."
+    summary={(r) => <>
+      <td><Switch k="enabled" title="Route on" /></td>
+      <td class="oname">{r.f.name.trim() || <i class="muted">new route</i>}</td>
+      <td class="mono">{r.f.dst.trim() || "–"}</td>
+      <td class="mono">{r.f.via.trim() || "–"}</td>
+      <td class="muted">{routeState(r.f.name)}</td>
     </>}
-  </EditTable>);
+    form={() => <>
+      <div class="form">
+        <label>Name<Text k="name" placeholder="lab" spellcheck={false} /></label>
+        <label>Destination (subnet)<Text k="dst" placeholder="10.20.0.0/24" spellcheck={false} /></label>
+        <label>Via router<Text k="via" placeholder="192.168.1.2" spellcheck={false} /></label>
+      </div>
+      <FormFoot what="route" />
+    </>} />);
 export function renderRoutes(list: Route[]) { routes.set(list); }
 export function readRoutes(): Route[] {
   return routes.loaded ? routes.values() : cfgOrig?.route ?? [];
 }
 $("addroute").onclick = () => {
   routes.add({ name: "", dst: "", via: "" });
-  [...$("routes").rows].at(-1).querySelector('[data-key="name"]').focus();
+  openLast(routes, "routes", "name");
   updatePending();
 };
+
+// The router refused a setting: its route opens.
+export function openRouteIssues(paths: string[]) { openWith(routes, routePath, paths); }
 
 // ---- The routing table in use, redrawn by status.ts after each poll.
 function RouteTable() {

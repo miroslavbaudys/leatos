@@ -135,6 +135,19 @@ DNS page: the status in one wide card (answer tiles, the cache bar, a row per up
 cipher and last error on hover) and `dns.upstreams` edited as a list (address, port, certificate
 name, order, a provider menu); an entry not edited keeps its saved text (test
 `dnsupstreams.test.ts`).
+WAN, System, Logs, Interfaces, Shaping (2026-12-13): status cards open with number tiles
+(`Tiles` in `pages/statuscards.tsx`; addresses wrap only after a colon or dot), details as rows
+under them. WAN: the connection type as buttons that set the hidden `wan.mode` `<select>` (its
+change mark outlines them; test `wan.test.ts`), the type's fields and the VLAN in one card.
+System: Reboot on the title's row (`.pageact`), Time and Management side by side, export and
+import as buttons. Logs: a search box as on Clients, "N of M lines" while filtering. Shaping:
+the status first, upload and download as tiles (shaped rate, rate now, queued).
+Rows that open for the other lists too (2026-12-13): zones (policy as a pill and buttons, the
+networks in the zone), static routes, mDNS reflect and browse rules (service types named by
+device where a preset's types are all there), DNS blocklists and local names (paths by index).
+Each card's Add button sits in its header (`.cardhead`); a refused setting opens its entry
+(`openRouteIssues`, `openDnsIssues`, `openMdnsIssues`). Upstream DNS servers stay a list edited
+in place. Test helpers for the lists: `test/rows.ts`.
 - A multi-select's open / closed state, search and place stay on the DOM: they change on clicks
   and scrolling and must not reset when its list redraws.
 
