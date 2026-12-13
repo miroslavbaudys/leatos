@@ -36,3 +36,15 @@ test("a refused setting opens its route; the row shows destination and router", 
   assert.ok(now[1].classList.contains("open"));
   assert.ok(!now[0].classList.contains("open"));
 });
+
+test("the chevron is a button that opens and closes its row and says which", () => {
+  renderRoutes([{ name: "lab", dst: "10.20.0.0/24", via: "192.168.1.2" }]);
+  const chev = () => rows("routes")[0].querySelector("button.chev") as HTMLButtonElement;
+  assert.equal(chev().getAttribute("aria-expanded"), "false");
+  assert.match(chev().getAttribute("aria-label"), /^lab: open to edit/);
+  chev().click();
+  assert.ok(rows("routes")[0].classList.contains("open"));
+  assert.equal(chev().getAttribute("aria-expanded"), "true");
+  chev().click();
+  assert.ok(!rows("routes")[0].classList.contains("open"));
+});

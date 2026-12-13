@@ -235,12 +235,32 @@
   tr.orow.open td:first-child { box-shadow:inset 3px 0 0 var(--accent); border-radius:8px 0 0 0; } tr.orow.open td:last-child { border-radius:0 8px 0 0; }
   tr.orow.off td:not(:first-child) { opacity:.55; }
   tr.orow td.oname { font-weight:600; }
+  /* A list's headings start where its rows' text does (12 px in); counter tables under a list
+     line up with it too. */
+  table:has(> tr.orow) > tr:first-child > th:first-child, table:has(> tbody > tr.orow) > tbody > tr:first-child > th:first-child,
+  table.ctab th:first-child, table.ctab td:first-child { padding-left:12px; }
+  .card h4 .hint { margin-left:8px; font-weight:400; }
+  /* Drop reasons: the name with its meaning under it, a bar for the share, the count. */
+  table.reasons td { vertical-align:middle; }
+  table.reasons td .muted { font-size:12.5px; margin-top:1px; }
+  table.reasons td.share { width:28%; min-width:120px; } table.reasons .fill { max-width:none; margin:0; }
+  .tipword { border-bottom:1px dotted var(--muted); cursor:help; }
+  /* Eight counters: two rows of four (one column of two on a phone). */
+  .stats.four { grid-template-columns:repeat(4, minmax(0, 1fr)); }
+  @media (max-width: 760px) { .stats.four { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
   /* Summary rows wrap only between words: names, pills and addresses stay whole, and a table
      too wide for a phone scrolls in its card (.tw) instead of breaking them letter by letter. */
   tr.orow td, #netlist td, #leases td, #dnsst td { overflow-wrap:normal; }
   tr.orow td.oname, #netlist td:first-child, .act, .pill { white-space:nowrap; }
   tr.orow td.nowrap, tr.orow .nowrap { white-space:nowrap; }
   tr.orow td.mkc { width:20px; text-align:center; padding-right:12px; }
+  /* The chevron at a row's end: down while closed, up while open (components/edittable Chevron). */
+  tr.orow td.chevc { width:32px; padding:4px 8px 4px 0; text-align:right; }
+  button.chev { all:unset; display:inline-grid; place-items:center; width:28px; height:28px; border-radius:6px; color:var(--muted); cursor:pointer; }
+  button.chev svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; transition:transform .15s; }
+  button.chev[aria-expanded=true] svg { transform:rotate(180deg); }
+  tr.orow:hover button.chev, button.chev:hover, tr.orow.open button.chev { color:var(--fg); }
+  button.chev:focus-visible { outline:3px solid var(--accentbg); outline-offset:0; }
   tr.orow label.check.sw { margin:0; }
   tr.orow button.plain { min-height:0; padding:2px 7px; }
   tr.oedit > td { background:var(--bg); padding:16px 16px 12px 19px; box-shadow:inset 3px 0 0 var(--accent); border-radius:0 0 8px 8px; }
@@ -477,6 +497,7 @@
     <p class="lead">Physical ports, their network cards' settings, and the router's addresses on them.</p>
     <div class="card"><h3>Ports</h3><div class="tw"><table id="ifs"></table></div></div>
     <form class="card cfg" autocomplete="off"><h3>Network cards</h3>
+      <p class="hint">Click a port to pin it to a NIC or set its interrupt moderation.</p>
       <div class="tw"><table id="nicports"><tr><td class="muted">Waiting for the router's ports…</td></tr></table></div>
       <p class="hint">RX interrupt moderation: at most one receive interrupt per this many µs under load (0 = off, at most 8191); a packet after a quiet moment is never delayed. A port's value applies to what it receives: wan0 the download, the LAN ports uploads and traffic between networks. TX-completion moderation applies only while the port's transmit ring is full (its interrupt is off otherwise): a longer interval delays refilling it; not measured yet. Intel i210/i211 only, applied within a second. On an apu4 at gigabit, 50–100 µs cut interrupts 2–3× with no latency cost; on a 90/18 Mbit/s line it saved nothing (docs/igb-interrupt-moderation.md). Pinned to MAC: the port keeps its name on the NIC with that MAC whatever the PCI order (a Proxmox VM with more than four NICs, a NIC added or replaced); ports without a pin take the other NICs in PCI order. Applied at boot, as a trial: a wrong pin can move the WAN or your network to another socket.</p>
     </form>
@@ -527,7 +548,7 @@
     <div class="card"><h3>Routing table</h3><div class="tw"><table id="rtab"></table></div>
       <p class="hint">The most specific matching route wins. <b>connected</b>: a network's own subnet (with IPv6, also its /64s); <b>default</b>: everything else, to the WAN's gateway (IPv4 and, with IPv6, the ISP's router); <b>static</b>: configured below.</p></div>
     <form class="card cfg" autocomplete="off" id="routesform">
-      <div class="cardhead"><div><h3>Static routes</h3><p class="hint">A subnet behind another router (a lab router, a VPN box, a second building) and that router's address. Applied at once.</p></div><button type="button" id="addroute">+ Add route</button></div>
+      <div class="cardhead"><div><h3>Static routes</h3><p class="hint">A subnet behind another router (a lab router, a VPN box, a second building) and that router's address. Applied at once. Click a route to edit it.</p></div><button type="button" id="addroute">+ Add route</button></div>
       <div class="tw"><table id="routes"></table></div>
       <p class="hint">The router must be a host on one of the networks, or on the WAN's subnet. DHCP clients of its network learn the route (option 121) and send to it directly; devices with a fixed address need the route themselves, since the router does not send a packet back out the network it came from. Hosts behind it belong to that network's zone, and are NATed to the internet like the network's own.</p>
     </form>
@@ -600,7 +621,7 @@
     <form class="card cfg" autocomplete="off" id="blockcard"><h3>Blocked names</h3>
       <p class="hint">Blocked names (ads, trackers, malware) get <code>0.0.0.0</code> / <code>::</code> or "no such name", so they fail at once. A name blocks its subdomains too (a hosts-file line only the name itself). The router's own lookups are never blocked.</p>
       <table class="kv" id="blockst"></table>
-      <div class="cardhead subhead"><div><h4>Lists</h4><p class="hint">HTTPS URLs of hosts files, plain domain lists or adblock lists, e.g. <code>https://big.oisd.nl/</code>; no network checked = every network and the WireGuard peers. Until a list has loaded its names resolve; a failed refresh keeps the last entries.</p></div>
+      <div class="cardhead subhead"><div><h4>Lists</h4><p class="hint">HTTPS URLs of hosts files, plain domain lists or adblock lists, e.g. <code>https://big.oisd.nl/</code>; no network checked = every network and the WireGuard peers. Until a list has loaded its names resolve; a failed refresh keeps the last entries. Click a list to edit it.</p></div>
         <div class="row"><button type="button" id="blockupdate" class="plain">Update lists now</button><button type="button" id="addblocklist">+ Add list</button></div></div>
       <div class="tw"><table id="blocklists"></table></div>
       <div class="grid">
@@ -621,7 +642,7 @@
       <div id="blockmsg"></div>
     </form>
     <form class="card cfg" autocomplete="off" id="dnshostform">
-      <div class="cardhead"><div><h3>Local names</h3></div><button type="button" id="adddnshost">+ Add name</button></div>
+      <div class="cardhead"><div><h3>Local names</h3><p class="hint">Click a name to edit it.</p></div><button type="button" id="adddnshost">+ Add name</button></div>
       <label>Which networks resolve which local names<select data-path="dns.views" data-default="all">
         <option value="all">All: every network resolves every local name</option>
         <option value="firewall">By the firewall: a network resolves only the names of devices its zone can reach</option></select></label>
@@ -641,39 +662,39 @@
       <p class="hint">Rows: where a new connection starts; columns: where it goes. Networks of one zone always reach each other. New TCP connections must start with a SYN; protocols other than TCP, UDP and ICMP are dropped for new flows. The WAN zone is fixed: nothing new comes in from the internet except through port forwards (below).</p>
     </div>
     <form class="card cfg" autocomplete="off" id="zonesform">
-      <div class="cardhead"><div><h3>Zones</h3><p class="hint">Built in: <b>wan</b>, and <b>lan</b> (everything to the router, forwards to the WAN) until you define a zone named lan. Changes apply to new connections at once.</p></div><button type="button" id="addzone">+ Add zone</button></div>
+      <div class="cardhead"><div><h3>Zones</h3><p class="hint">Built in: <b>wan</b>, and <b>lan</b> (everything to the router, forwards to the WAN) until you define a zone named lan. Changes apply to new connections at once. Click a zone to edit it.</p></div><button type="button" id="addzone">+ Add zone</button></div>
       <div class="tw"><table id="zones"></table></div>
       <p class="hint">"To the router: drop" refuses everything from that zone except the services still allowed (DHCP is needed for clients to get an address).</p>
     </form>
     <form class="card cfg" autocomplete="off" id="rulesform">
-      <div class="cardhead"><div><h3>Rules</h3><p class="hint">Checked from the top for each new connection (and for traffic to the router); the first match decides, otherwise the zones do. Applied at once, to new connections.</p></div><button type="button" id="addrule">+ Add rule</button></div>
+      <div class="cardhead"><div><h3>Rules</h3><p class="hint">Checked from the top for each new connection (and for traffic to the router); the first match decides, otherwise the zones do. Applied at once, to new connections. Click a rule to edit it.</p></div><button type="button" id="addrule">+ Add rule</button></div>
       <div class="tw"><table id="rules"></table></div>
       <p class="hint">"To" <b>router</b> means traffic for the router itself (its web interface, DNS, …); <b>any</b> matches forwarded traffic and the router. Replies to the router's own requests (DHCP, DNS upstream, time) always pass. <b>drop</b> is silent; <b>reject</b> answers (TCP reset, else ICMP port unreachable), so clients fail at once. A changed rule also ends tracked connections it now refuses. Rules to the router boot as a trial.</p>
     </form>
     <form class="card cfg" autocomplete="off" id="fwdsform">
-      <div class="cardhead"><div><h3>Port forwards</h3><p class="hint">New connections to the router's WAN address on these ports go to a device inside; no extra rule needed. Applied at once.</p></div><button type="button" id="addfwd">+ Add port forward</button></div>
+      <div class="cardhead"><div><h3>Port forwards</h3><p class="hint">New connections to the router's WAN address on these ports go to a device inside; no extra rule needed. Applied at once. Click one to edit it.</p></div><button type="button" id="addfwd">+ Add port forward</button></div>
       <div class="tw"><table id="fwds"></table></div>
       <p class="hint">Target: <code>address</code> (same ports) or <code>address:port</code> (a range maps onto port, port+1, …). <b>Hairpin</b>: devices inside reach it through the WAN address too. Ports 60000–65535 are the router's own.</p>
     </form>
     <form class="card cfg" autocomplete="off" id="redirsform">
-      <div class="cardhead"><div><h3>Redirects</h3><p class="hint">New connections from the networks of a zone to these ports of an outside server (or of the router, for ports it does not serve) go to a device inside instead, for devices with hard-coded servers (NTP, DNS). They still think they talk to the server they chose. No extra rule needed. Applied at once.</p></div><button type="button" id="addredir">+ Add redirect</button></div>
+      <div class="cardhead"><div><h3>Redirects</h3><p class="hint">New connections from the networks of a zone to these ports of an outside server (or of the router, for ports it does not serve) go to a device inside instead, for devices with hard-coded servers (NTP, DNS). They still think they talk to the server they chose. No extra rule needed. Applied at once. Click one to edit it.</p></div><button type="button" id="addredir">+ Add redirect</button></div>
       <div class="tw"><table id="redirs"></table></div>
       <datalist id="redirto"><option value="router">the router's own time server (NTP, UDP 123)</option></datalist>
       <p class="hint">The target's own connections, and connections addressed to it or to other devices inside, are left alone. Clients on the target's network reach it through the router's address there. To: <code>router</code> for NTP (UDP 123) or DNS (port 53, UDP and TCP: <code>tcp+udp</code>): the router's own time or DNS server answers, as the server asked (NTP needs "Serve NTP" under System; DNS-over-TLS on port 853 and DNS over HTTPS cannot be redirected); or a device, <code>address</code> (same ports) or <code>address:port</code>. <code>router</code> covers IPv4 and IPv6; a device target is IPv4 only: a dual-stack device can reach the server over IPv6 instead (a reject rule for that port with destination <code>::/0</code>, IPv6 only, closes that path).</p>
     </form>
     <form class="card cfg" autocomplete="off" id="mdnsform">
-      <div class="cardhead"><div><h3>mDNS across networks</h3><p class="hint">Makes services on one network (printers, AirPlay, Chromecast, …) discoverable on others: their questions go to the "from" network, the answers come back, with only the listed service types. Applied at once.</p></div><button type="button" id="addmdns">+ Add rule</button></div>
+      <div class="cardhead"><div><h3>mDNS across networks</h3><p class="hint">Makes services on one network (printers, AirPlay, Chromecast, …) discoverable on others: their questions go to the "from" network, the answers come back, with only the listed service types. Applied at once. Click a rule to edit it.</p></div><button type="button" id="addmdns">+ Add rule</button></div>
       <div class="tw"><table id="mdns"></table></div>
       <div id="mdnswarn"></div>
       <p class="hint">A network takes part only through a rule here, and its zone must accept everything or allow <b>mdns</b> (Zones above). Finding a device is not reaching it: clients still need the zones or a rule to open connections to it.</p>
-      <div class="tw"><table id="mdnsstats"></table></div>
+      <div id="mdnsstats"></div>
     </form>
     <form class="card cfg" autocomplete="off" id="mdnsproxyform">
-      <div class="cardhead"><div><h3>Browse over DNS</h3><p class="hint">Makes services on one network browsable through the router's DNS, for clients that never see that network's mDNS: WireGuard's peers, or networks you would rather keep quiet. The router listens on the "from" network and answers DNS-SD questions in the domain (<i>_ipp._tcp.iot.home.arpa</i>) with what the devices say there; Macs, iPhones and iPads find the domain by themselves. Applied at once.</p></div><button type="button" id="addmdnsproxy">+ Add rule</button></div>
+      <div class="cardhead"><div><h3>Browse over DNS</h3><p class="hint">Makes services on one network browsable through the router's DNS, for clients that never see that network's mDNS: WireGuard's peers, or networks you would rather keep quiet. The router listens on the "from" network and answers DNS-SD questions in the domain (<i>_ipp._tcp.iot.home.arpa</i>) with what the devices say there; Macs, iPhones and iPads find the domain by themselves. Applied at once. Click a rule to edit it.</p></div><button type="button" id="addmdnsproxy">+ Add rule</button></div>
       <div class="tw"><table id="mdnsproxy"></table></div>
       <div id="mdnsproxywarn"></div>
       <p class="hint">Domain empty = the "from" network's. It must be a local domain (or under one) and hold one network's services; host names from DHCP in it keep working. Answers last 10 seconds, so a device that goes away disappears soon. As above, finding a device is not reaching it.</p>
-      <div class="tw"><table id="mdnsproxystats"></table></div>
+      <div id="mdnsproxystats"></div>
     </form>
     <form class="card cfg" autocomplete="off"><h3>Connection timeouts</h3>
       <div class="form">
@@ -691,9 +712,9 @@
       </div>
       <p class="hint">How long a tracked connection may stay idle, in seconds (5 s to 7 days); empty = the default shown, the minimum the NAT RFCs ask for (RFC 5382 TCP, RFC 4787 UDP, RFC 5508 ICMP). Shorter values free the table sooner but cut idle connections: SSH or database sessions that send a keepalive only every 2 h need TCP established above 7200. Applied at once, to each connection with its next packet.</p>
     </form>
-    <div class="card"><h3>Dropped packets by reason</h3><div class="tw"><table id="drops"></table></div>
+    <div class="card"><h3>Dropped packets by reason</h3>
       <p class="hint">Counted since boot by the forwarding plane (packets the router forwards, not its own).</p>
-      <p class="hint" id="fragst"></p></div>
+      <div id="drops"></div></div>
   </section>
 
   <!-- ================= WireGuard ================= -->
@@ -716,7 +737,7 @@
       </form>
     </div>
     <form class="card cfg" autocomplete="off" id="wgpeerform">
-      <div class="cardhead"><div><h3>Peers</h3></div><button type="button" id="addwgpeer">+ Add peer…</button></div>
+      <div class="cardhead"><div><h3>Peers</h3><p class="hint">Click a peer to edit it.</p></div><button type="button" id="addwgpeer">+ Add peer…</button></div>
       <div class="tw"><table id="wgpeers"></table></div>
       <p class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel; a subnet there (e.g. the office's 192.168.2.0/24) is routed to the peer without NAT (site-to-site), and the peer's own zone (Firewall zone) limits what it reaches. Endpoint: only for the router to start the session, an address or a host name with its port (office.example.net:51820, looked up again when it changes). Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</p>
     </form>
@@ -3012,27 +3033,49 @@
     return /* @__PURE__ */ a2($2, { children: [
       /* @__PURE__ */ a2("tr", { children: [
         head.map((h4) => /* @__PURE__ */ a2("th", { class: num.includes(h4) ? "num" : void 0, children: h4 })),
+        /* @__PURE__ */ a2("th", {}),
         /* @__PURE__ */ a2("th", {})
       ] }),
       list.rows.value.map((r4) => {
         const p3 = path(r4), on = open.has(r4.id);
         const bad = under(issuePaths.value, p3), pend = !r4.orig || under(changedPaths.value, p3);
         const click = (e4) => {
-          for (let el2 = e4.target; el2 && el2 !== e4.currentTarget; el2 = el2.parentElement)
-            if (["INPUT", "BUTTON", "SELECT", "A", "LABEL"].includes(el2.tagName)) return;
+          if (e4.target.closest("input, button, select, a, label")) return;
           setOpen(r4.id, !on);
           list.draw();
         };
         return /* @__PURE__ */ a2(RowCtx.Provider, { value: { list, row: r4, path: p3 }, children: [
           /* @__PURE__ */ a2("tr", { class: "orow" + (on ? " open" : "") + (r4.f.enabled === false ? " off" : ""), onClick: click, "data-id": r4.id, children: [
             summary(r4),
-            /* @__PURE__ */ a2("td", { class: "mkc", children: bad ? /* @__PURE__ */ a2("i", { class: "mk bad", title: "The router refused a setting here", "aria-label": "has an error" }) : pend ? /* @__PURE__ */ a2("i", { class: "mk", title: "Unsaved changes", "aria-label": "unsaved changes" }) : null })
+            /* @__PURE__ */ a2("td", { class: "mkc", children: bad ? /* @__PURE__ */ a2("i", { class: "mk bad", title: "The router refused a setting here", "aria-label": "has an error" }) : pend ? /* @__PURE__ */ a2("i", { class: "mk", title: "Unsaved changes", "aria-label": "unsaved changes" }) : null }),
+            /* @__PURE__ */ a2("td", { class: "chevc", children: /* @__PURE__ */ a2(Chevron, { open: on, label: rowLabel(r4), onClick: () => {
+              setOpen(r4.id, !on);
+              list.draw();
+            } }) })
           ] }),
-          on ? /* @__PURE__ */ a2("tr", { class: "oedit", children: /* @__PURE__ */ a2("td", { colSpan: head.length + 1, children: form(r4) }) }) : null
+          on ? /* @__PURE__ */ a2("tr", { class: "oedit", children: /* @__PURE__ */ a2("td", { colSpan: head.length + 2, children: form(r4) }) }) : null
         ] }, r4.id);
       }),
-      empty && !list.rows.value.length ? /* @__PURE__ */ a2("tr", { children: /* @__PURE__ */ a2("td", { colSpan: head.length + 1, class: "muted", children: empty }) }) : null
+      empty && !list.rows.value.length ? /* @__PURE__ */ a2("tr", { children: /* @__PURE__ */ a2("td", { colSpan: head.length + 2, class: "muted", children: empty }) }) : null
     ] });
+  }
+  var rowLabel = (r4) => String(r4.f.name ?? r4.f.url ?? r4.f.dst ?? "").trim() || "new entry";
+  function Chevron({ open, label, onClick }) {
+    return /* @__PURE__ */ a2(
+      "button",
+      {
+        type: "button",
+        class: "chev",
+        "aria-expanded": open,
+        "aria-label": `${label}: ${open ? "close" : "open to edit"}`,
+        title: open ? "Close" : "Open to edit",
+        onClick: (e4) => {
+          e4.stopPropagation();
+          onClick();
+        },
+        children: /* @__PURE__ */ a2("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", children: /* @__PURE__ */ a2("path", { d: "M6 9l6 6 6-6" }) })
+      }
+    );
   }
   function openLast(list, table, k4) {
     setOpen(list.rows.value.at(-1).id, true);
@@ -3204,11 +3247,17 @@
     const ms2 = status.value?.mdns ?? [];
     if (!ms2.length) return null;
     return /* @__PURE__ */ a2($2, { children: [
-      /* @__PURE__ */ a2("tr", { children: ["Network", "Received", "Sent", "Filtered", "Duplicate", "Rate-limited", "Malformed", "Foreign", "Foreign address"].map((h4, i4) => /* @__PURE__ */ a2("th", { class: i4 ? "num" : void 0, children: h4 })) }),
-      ms2.map((m5) => /* @__PURE__ */ a2("tr", { children: [
-        /* @__PURE__ */ a2("td", { children: m5.network }),
-        ["received", "sent", "filtered", "duplicate", "rate_limited", "malformed", "foreign", "foreign_addresses"].map((k4) => /* @__PURE__ */ a2("td", { class: "num", children: n(m5[k4] ?? 0) }))
-      ] }))
+      /* @__PURE__ */ a2("h4", { children: [
+        "Counters per network ",
+        /* @__PURE__ */ a2("span", { class: "hint", children: "mDNS packets since boot" })
+      ] }),
+      /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "ctab", children: [
+        /* @__PURE__ */ a2("tr", { children: ["Network", "Received", "Sent", "Filtered", "Duplicate", "Rate-limited", "Malformed", "Foreign", "Foreign address"].map((h4, i4) => /* @__PURE__ */ a2("th", { class: i4 ? "num" : void 0, children: h4 })) }),
+        ms2.map((m5) => /* @__PURE__ */ a2("tr", { children: [
+          /* @__PURE__ */ a2("td", { children: m5.network }),
+          ["received", "sent", "filtered", "duplicate", "rate_limited", "malformed", "foreign", "foreign_addresses"].map((k4) => /* @__PURE__ */ a2("td", { class: "num", children: n(m5[k4] ?? 0) }))
+        ] }))
+      ] }) })
     ] });
   }
   var renderMdnsStats = island(() => $("mdnsstats"), () => /* @__PURE__ */ a2(MdnsStats, {}));
@@ -3309,9 +3358,22 @@
   function ProxyStats() {
     const p3 = status.value?.mdns_proxy;
     if (!p3) return null;
+    const t4 = (k4, label) => [n(p3[k4] ?? 0), label];
     return /* @__PURE__ */ a2($2, { children: [
-      /* @__PURE__ */ a2("tr", { children: ["Questions", "Answered", "No data", "Waited", "Asked on the network", "Records", "Dropped (gone)", "Dropped (foreign address)"].map((h4) => /* @__PURE__ */ a2("th", { class: "num", children: h4 })) }),
-      /* @__PURE__ */ a2("tr", { children: ["queries", "answered", "no_data", "held", "mdns_queries", "records", "purged", "foreign_addresses"].map((k4) => /* @__PURE__ */ a2("td", { class: "num", children: n(p3[k4] ?? 0) })) })
+      /* @__PURE__ */ a2("h4", { children: [
+        "Counters ",
+        /* @__PURE__ */ a2("span", { class: "hint", children: "since boot" })
+      ] }),
+      /* @__PURE__ */ a2(Tiles, { cls: "four", tiles: [
+        t4("queries", "questions"),
+        t4("answered", "answered"),
+        t4("no_data", "no data"),
+        t4("held", "waited for an answer"),
+        t4("mdns_queries", "asked on the network"),
+        t4("records", "records held"),
+        t4("purged", "dropped: gone"),
+        t4("foreign_addresses", "dropped: foreign address")
+      ] })
     ] });
   }
   var renderMdnsProxyStats = island(() => $("mdnsproxystats"), () => /* @__PURE__ */ a2(ProxyStats, {}));
@@ -4094,8 +4156,6 @@ AllowedIPs = ${allowed}
     renderStatusCards(st);
     renderDnsStatus(st);
     blockStatus(st.dns?.block);
-    const fr = st.fragments;
-    $("fragst").textContent = fr ? `IP fragments: ${n(fr.forwarded)} forwarded after their first one · ${n(fr.parked)} arrived before it (held) · ${n(fr.park_drops)} held and dropped · ${n(fr.split ?? 0)} packets split for a smaller MTU` + (fr.split_drops ? ` (${n(fr.split_drops)} lost: no buffer)` : "") : "";
     $("persist").disabled = !st.mgmt.persist;
     if (!st.mgmt.persist) $("persist").checked = false;
     renderNicPorts(st);
@@ -4783,24 +4843,37 @@ AllowedIPs = ${allowed}
         /* @__PURE__ */ a2("th", { children: "NIC" }),
         /* @__PURE__ */ a2("th", { children: "Pinned" }),
         /* @__PURE__ */ a2("th", { children: "Interrupt moderation RX / TX" }),
+        /* @__PURE__ */ a2("th", {}),
         /* @__PURE__ */ a2("th", {})
       ] }),
       names.map((name) => {
         const i4 = byName[name], on = open.has(name) || underPath(bad, `port.${name}`);
         const mk = underPath(bad, `port.${name}`) ? /* @__PURE__ */ a2("i", { class: "mk bad", title: "The router refused a setting here" }) : underPath(changed, `port.${name}`) ? /* @__PURE__ */ a2("i", { class: "mk", title: "Unsaved changes" }) : null;
         return /* @__PURE__ */ a2($2, { children: [
-          /* @__PURE__ */ a2("tr", { class: "orow" + (on ? " open" : ""), "data-port": name, onClick: () => toggle(name), children: [
-            /* @__PURE__ */ a2("td", { class: "oname", children: name }),
-            /* @__PURE__ */ a2("td", { children: i4 ? /* @__PURE__ */ a2($2, { children: [
-              i4.model,
-              " ",
-              /* @__PURE__ */ a2("span", { class: "muted mono", children: i4.mac })
-            ] }) : /* @__PURE__ */ a2("span", { class: "muted", children: "none on this port now" }) }),
-            /* @__PURE__ */ a2("td", { class: saved(`port.${name}.mac`) && i4?.mac !== saved(`port.${name}.mac`) ? "warn" : "muted", children: pinState(name).split(":")[0] }),
-            /* @__PURE__ */ a2("td", { children: effect(name) }),
-            /* @__PURE__ */ a2("td", { class: "mkc", children: mk })
-          ] }, name),
-          /* @__PURE__ */ a2("tr", { class: "oedit", hidden: !on, children: /* @__PURE__ */ a2("td", { colSpan: 5, children: [
+          /* @__PURE__ */ a2(
+            "tr",
+            {
+              class: "orow" + (on ? " open" : ""),
+              "data-port": name,
+              onClick: (e4) => {
+                if (!e4.target.closest("button, input, a")) toggle(name);
+              },
+              children: [
+                /* @__PURE__ */ a2("td", { class: "oname", children: name }),
+                /* @__PURE__ */ a2("td", { children: i4 ? /* @__PURE__ */ a2($2, { children: [
+                  i4.model,
+                  " ",
+                  /* @__PURE__ */ a2("span", { class: "muted mono", children: i4.mac })
+                ] }) : /* @__PURE__ */ a2("span", { class: "muted", children: "none on this port now" }) }),
+                /* @__PURE__ */ a2("td", { class: saved(`port.${name}.mac`) && i4?.mac !== saved(`port.${name}.mac`) ? "warn" : "muted", children: pinState(name).split(":")[0] }),
+                /* @__PURE__ */ a2("td", { children: effect(name) }),
+                /* @__PURE__ */ a2("td", { class: "mkc", children: mk }),
+                /* @__PURE__ */ a2("td", { class: "chevc", children: /* @__PURE__ */ a2(Chevron, { open: on, label: name, onClick: () => toggle(name) }) })
+              ]
+            },
+            name
+          ),
+          /* @__PURE__ */ a2("tr", { class: "oedit", hidden: !on, children: /* @__PURE__ */ a2("td", { colSpan: 6, children: [
             /* @__PURE__ */ a2("div", { class: "form", children: [
               pin(name),
               field(name, "rx", "RX interrupt moderation, µs (0 = off)"),
@@ -6143,6 +6216,17 @@ AllowedIPs = ${allowed}
       r4.length ? /* @__PURE__ */ a2("table", { class: "kv", children: /* @__PURE__ */ a2(Kv, { rows: r4 }) }) : null
     ] });
   }
+  function ReasonRows({ list }) {
+    const top = Math.max(1, ...list.map(([, v4]) => v4));
+    return /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "ctab reasons", children: list.map(([k4, v4, t4]) => /* @__PURE__ */ a2("tr", { children: [
+      /* @__PURE__ */ a2("td", { children: [
+        /* @__PURE__ */ a2("b", { children: k4 }),
+        t4 ? /* @__PURE__ */ a2("div", { class: "muted", children: t4 }) : null
+      ] }),
+      /* @__PURE__ */ a2("td", { class: "share", children: /* @__PURE__ */ a2("div", { class: "fill", children: /* @__PURE__ */ a2("i", { class: "live", style: { width: `${(100 * v4 / top).toFixed(1)}%` } }) }) }),
+      /* @__PURE__ */ a2("td", { class: "num", children: n(v4) })
+    ] })) }) });
+  }
   function Drops({ st: st2 }) {
     const dr = st2.drop_reasons ?? {};
     const queues = [
@@ -6161,21 +6245,38 @@ AllowedIPs = ${allowed}
       ...q2.aqm_drops ? [[`AQM · ${name}`, q2.aqm_drops, "CAKE dropped it to keep the queue's delay low, so the sender slows down: normal under load" + (q2.blue_drops ? ` (${n(q2.blue_drops)} by BLUE, for flows that ignore it)` : "")]] : [],
       ...q2.ack_drops ? [[`ACK filter · ${name}`, q2.ack_drops, "a TCP ACK made redundant by a newer one in the queue"]] : []
     ]).sort((a5, b3) => b3[1] - a5[1]);
-    const row = ([k4, v4, t4]) => /* @__PURE__ */ a2("tr", { children: [
-      /* @__PURE__ */ a2("td", { children: k4 }),
-      /* @__PURE__ */ a2("td", { class: "num", children: n(v4) }),
-      /* @__PURE__ */ a2("td", { class: "muted", children: t4 })
-    ] });
+    const seen = all.filter(([, v4]) => v4 > 0), zero = all.filter(([, v4]) => v4 === 0);
+    const total = st2.forwarded + st2.dropped, onPurpose = aqm.reduce((a5, [, v4]) => a5 + v4, 0), fr = st2.fragments;
     return /* @__PURE__ */ a2($2, { children: [
-      /* @__PURE__ */ a2("tr", { children: [
-        /* @__PURE__ */ a2("th", { children: "Reason" }),
-        /* @__PURE__ */ a2("th", { class: "num", children: "Packets" }),
-        /* @__PURE__ */ a2("th", { children: "Meaning" })
+      /* @__PURE__ */ a2(Tiles, { tiles: [
+        [n(st2.forwarded), "forwarded"],
+        [n(st2.dropped), "dropped", total ? `${(100 * st2.dropped / total).toFixed(2)} % of all` : void 0],
+        [n(onPurpose), "dropped on purpose by shaping", "not in the dropped total"]
       ] }),
-      all.map(row),
+      seen.length ? /* @__PURE__ */ a2(ReasonRows, { list: seen }) : /* @__PURE__ */ a2("p", { class: "hint", children: "No packet dropped yet." }),
+      zero.length ? /* @__PURE__ */ a2("p", { class: "hint", children: [
+        "None yet: ",
+        zero.map(([k4, , t4], i4) => /* @__PURE__ */ a2($2, { children: [
+          i4 ? ", " : "",
+          /* @__PURE__ */ a2("span", { title: t4, class: "tipword", children: k4 })
+        ] })),
+        "."
+      ] }) : null,
       aqm.length ? /* @__PURE__ */ a2($2, { children: [
-        /* @__PURE__ */ a2("tr", { children: /* @__PURE__ */ a2("th", { colSpan: 3, children: "Shaping: dropped in the queues on purpose (not in the total above)" }) }),
-        aqm.map(row)
+        /* @__PURE__ */ a2("h4", { children: [
+          "Shaping ",
+          /* @__PURE__ */ a2("span", { class: "hint", children: "dropped in the queues on purpose, so senders slow down" })
+        ] }),
+        /* @__PURE__ */ a2(ReasonRows, { list: aqm })
+      ] }) : null,
+      fr ? /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2("h4", { children: "IP fragments" }),
+        /* @__PURE__ */ a2(Tiles, { tiles: [
+          [n(fr.forwarded), "forwarded after their first"],
+          [n(fr.parked), "arrived before it (held)"],
+          [n(fr.park_drops), "held and dropped"],
+          [n(fr.split ?? 0), "split for a smaller MTU", fr.split_drops ? `${n(fr.split_drops)} lost: no buffer` : void 0]
+        ] })
       ] }) : null
     ] });
   }

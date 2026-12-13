@@ -155,6 +155,15 @@ disk cards open with tiles (health, temperature, wear, hours on; disk size, data
 Phones (checked at 400 px): summary rows and the Clients and DNS tables wrap only between words,
 so a wide table scrolls in its card instead of breaking names letter by letter; the top bar
 hides the build. Drop red, reject amber (how hard they refuse), accept green.
+Rows that open show it (chosen 2026-12-13 from a mockup of four ways): a chevron at the row's
+end, down while closed, up while open (`Chevron` in `components/edittable.tsx`). It is a real
+button with `aria-expanded`, so Tab and screen readers reach every row (the row's own click is
+for the mouse and ignores clicks on controls); each list's hint says once "Click a … to edit it".
+A list's headings start 12 px in, where its rows' text does; counters under a list get a small
+heading and line up with it (`table.ctab`), or are tiles when they are one row (browse rules).
+Dropped packets by reason: tiles (forwarded, dropped with its share, dropped on purpose by
+shaping), the reasons that happened as rows with their meaning and a bar for the share, the ones
+still at zero on one line, then Shaping and IP fragments (tiles) as sections of their own.
 - A multi-select's open / closed state, search and place stay on the DOM: they change on clicks
   and scrolling and must not reset when its list redraws.
 

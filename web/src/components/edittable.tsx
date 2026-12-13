@@ -159,14 +159,13 @@ export function OpenTable<T>({ list, head, path, summary, form, empty, num = [] 
 }) {
   const open = openRows.value;
   return <>
-    <tr>{head.map((h) => <th class={num.includes(h) ? "num" : undefined}>{h}</th>)}<th></th></tr>
+    <tr>{head.map((h) => <th class={num.includes(h) ? "num" : undefined}>{h}</th>)}<th></th><th></th></tr>
     {list.rows.value.map((r) => {
       const p = path(r), on = open.has(r.id);
       const bad = under(issuePaths.value, p), pend = !r.orig || under(changedPaths.value, p);
       // A click on the row opens or closes it; not one on its switch or arrows.
       const click = (e: MouseEvent) => {
-        for (let el = e.target as HTMLElement | null; el && el !== e.currentTarget; el = el.parentElement)
-          if (["INPUT", "BUTTON", "SELECT", "A", "LABEL"].includes(el.tagName)) return;
+        if ((e.target as Element).closest("input, button, select, a, label")) return;
         setOpen(r.id, !on); list.draw();
       };
       return <RowCtx.Provider key={r.id} value={{ list, row: r, path: p }}>
@@ -174,14 +173,25 @@ export function OpenTable<T>({ list, head, path, summary, form, empty, num = [] 
           {summary(r)}
           <td class="mkc">{bad ? <i class="mk bad" title="The router refused a setting here" aria-label="has an error"></i>
             : pend ? <i class="mk" title="Unsaved changes" aria-label="unsaved changes"></i> : null}</td>
+          <td class="chevc"><Chevron open={on} label={rowLabel(r)} onClick={() => { setOpen(r.id, !on); list.draw(); }} /></td>
         </tr>
-        {on ? <tr class="oedit"><td colSpan={head.length + 1}>
+        {on ? <tr class="oedit"><td colSpan={head.length + 2}>
           {form(r)}
         </td></tr> : null}
       </RowCtx.Provider>;
     })}
-    {empty && !list.rows.value.length ? <tr><td colSpan={head.length + 1} class="muted">{empty}</td></tr> : null}
+    {empty && !list.rows.value.length ? <tr><td colSpan={head.length + 2} class="muted">{empty}</td></tr> : null}
   </>;
+}
+// What a row's chevron says to a screen reader: the entry's name (or address), and the action.
+const rowLabel = (r: Row<any>) => String(r.f.name ?? r.f.url ?? r.f.dst ?? "").trim() || "new entry";
+// The end of a row that opens: a chevron, down while closed, up while open. A real button (the
+// row's click is for the mouse; Tab and screen readers reach this one), aria-expanded.
+export function Chevron({ open, label, onClick }: { open: boolean; label: string; onClick: () => void }) {
+  return <button type="button" class="chev" aria-expanded={open} aria-label={`${label}: ${open ? "close" : "open to edit"}`}
+    title={open ? "Close" : "Open to edit"} onClick={(e) => { e.stopPropagation(); onClick(); }}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+  </button>;
 }
 // A row just added: its form open, field `k` focused (`table`: the id of the list's <table>).
 export function openLast<T>(list: List<T>, table: string, k: string) {

@@ -87,9 +87,6 @@ function show(j: Status) {
   renderDnsStatus(st);
   blockStatus(st.dns?.block);
 
-  const fr = st.fragments;
-  $("fragst").textContent = fr ? `IP fragments: ${n(fr.forwarded)} forwarded after their first one · ${n(fr.parked)} arrived before it (held) · ${n(fr.park_drops)} held and dropped · ${n(fr.split ?? 0)} packets split for a smaller MTU` + (fr.split_drops ? ` (${n(fr.split_drops)} lost: no buffer)` : "") : "";
-
   $("persist").disabled = !st.mgmt.persist;
   if (!st.mgmt.persist) $("persist").checked = false;
 

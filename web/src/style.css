@@ -228,12 +228,32 @@
   tr.orow.open td:first-child { box-shadow:inset 3px 0 0 var(--accent); border-radius:8px 0 0 0; } tr.orow.open td:last-child { border-radius:0 8px 0 0; }
   tr.orow.off td:not(:first-child) { opacity:.55; }
   tr.orow td.oname { font-weight:600; }
+  /* A list's headings start where its rows' text does (12 px in); counter tables under a list
+     line up with it too. */
+  table:has(> tr.orow) > tr:first-child > th:first-child, table:has(> tbody > tr.orow) > tbody > tr:first-child > th:first-child,
+  table.ctab th:first-child, table.ctab td:first-child { padding-left:12px; }
+  .card h4 .hint { margin-left:8px; font-weight:400; }
+  /* Drop reasons: the name with its meaning under it, a bar for the share, the count. */
+  table.reasons td { vertical-align:middle; }
+  table.reasons td .muted { font-size:12.5px; margin-top:1px; }
+  table.reasons td.share { width:28%; min-width:120px; } table.reasons .fill { max-width:none; margin:0; }
+  .tipword { border-bottom:1px dotted var(--muted); cursor:help; }
+  /* Eight counters: two rows of four (one column of two on a phone). */
+  .stats.four { grid-template-columns:repeat(4, minmax(0, 1fr)); }
+  @media (max-width: 760px) { .stats.four { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
   /* Summary rows wrap only between words: names, pills and addresses stay whole, and a table
      too wide for a phone scrolls in its card (.tw) instead of breaking them letter by letter. */
   tr.orow td, #netlist td, #leases td, #dnsst td { overflow-wrap:normal; }
   tr.orow td.oname, #netlist td:first-child, .act, .pill { white-space:nowrap; }
   tr.orow td.nowrap, tr.orow .nowrap { white-space:nowrap; }
   tr.orow td.mkc { width:20px; text-align:center; padding-right:12px; }
+  /* The chevron at a row's end: down while closed, up while open (components/edittable Chevron). */
+  tr.orow td.chevc { width:32px; padding:4px 8px 4px 0; text-align:right; }
+  button.chev { all:unset; display:inline-grid; place-items:center; width:28px; height:28px; border-radius:6px; color:var(--muted); cursor:pointer; }
+  button.chev svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; transition:transform .15s; }
+  button.chev[aria-expanded=true] svg { transform:rotate(180deg); }
+  tr.orow:hover button.chev, button.chev:hover, tr.orow.open button.chev { color:var(--fg); }
+  button.chev:focus-visible { outline:3px solid var(--accentbg); outline-offset:0; }
   tr.orow label.check.sw { margin:0; }
   tr.orow button.plain { min-height:0; padding:2px 7px; }
   tr.oedit > td { background:var(--bg); padding:16px 16px 12px 19px; box-shadow:inset 3px 0 0 var(--accent); border-radius:0 0 8px 8px; }

@@ -6,6 +6,7 @@ import type { Form, Row } from "../components/edittable";
 import { cfgOrig, updatePending } from "../config";
 import { $, n } from "../lib/util";
 import { netItems, netNames, readNets } from "./networks";
+import { Tiles } from "./statuscards";
 import { status } from "../status";
 import type { Config, MdnsProxy, MdnsReflect } from "../types/config";
 
@@ -115,9 +116,12 @@ function MdnsStats() {
   const ms = status.value?.mdns ?? [];
   if (!ms.length) return null;
   return <>
-    <tr>{["Network", "Received", "Sent", "Filtered", "Duplicate", "Rate-limited", "Malformed", "Foreign", "Foreign address"].map((h, i) => <th class={i ? "num" : undefined}>{h}</th>)}</tr>
-    {ms.map((m) => <tr><td>{m.network}</td>
-      {["received", "sent", "filtered", "duplicate", "rate_limited", "malformed", "foreign", "foreign_addresses"].map((k) => <td class="num">{n(m[k] ?? 0)}</td>)}</tr>)}
+    <h4>Counters per network <span class="hint">mDNS packets since boot</span></h4>
+    <div class="tw"><table class="ctab">
+      <tr>{["Network", "Received", "Sent", "Filtered", "Duplicate", "Rate-limited", "Malformed", "Foreign", "Foreign address"].map((h, i) => <th class={i ? "num" : undefined}>{h}</th>)}</tr>
+      {ms.map((m) => <tr><td>{m.network}</td>
+        {["received", "sent", "filtered", "duplicate", "rate_limited", "malformed", "foreign", "foreign_addresses"].map((k) => <td class="num">{n(m[k] ?? 0)}</td>)}</tr>)}
+    </table></div>
   </>;
 }
 export const renderMdnsStats = island(() => $("mdnsstats"), () => <MdnsStats />);
@@ -196,9 +200,11 @@ export function renderMdnsProxyWarn(c: Config) {
 function ProxyStats() {
   const p = status.value?.mdns_proxy;
   if (!p) return null;
+  const t = (k: string, label: string): [string, string] => [n(p[k] ?? 0), label];
   return <>
-    <tr>{["Questions", "Answered", "No data", "Waited", "Asked on the network", "Records", "Dropped (gone)", "Dropped (foreign address)"].map((h) => <th class="num">{h}</th>)}</tr>
-    <tr>{["queries", "answered", "no_data", "held", "mdns_queries", "records", "purged", "foreign_addresses"].map((k) => <td class="num">{n(p[k] ?? 0)}</td>)}</tr>
+    <h4>Counters <span class="hint">since boot</span></h4>
+    <Tiles cls="four" tiles={[t("queries", "questions"), t("answered", "answered"), t("no_data", "no data"), t("held", "waited for an answer"),
+      t("mdns_queries", "asked on the network"), t("records", "records held"), t("purged", "dropped: gone"), t("foreign_addresses", "dropped: foreign address")]} />
   </>;
 }
 export const renderMdnsProxyStats = island(() => $("mdnsproxystats"), () => <ProxyStats />);

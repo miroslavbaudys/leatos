@@ -119,6 +119,20 @@ function WanStatus({ st }: { st: Status }) {
   </>;
 }
 
+// Dropped packets: totals as tiles; the reasons that happened as rows (meaning under the name, a
+// bar for the share, biggest first); those still at zero on one line; shaping and fragments
+// in sections of their own.
+type Reason = [string, number, string];
+function ReasonRows({ list }: { list: Reason[] }) {
+  const top = Math.max(1, ...list.map(([, v]) => v));
+  return <div class="tw"><table class="ctab reasons">
+    {list.map(([k, v, t]) => <tr>
+      <td><b>{k}</b>{t ? <div class="muted">{t}</div> : null}</td>
+      <td class="share"><div class="fill"><i class="live" style={{ width: `${(100 * v / top).toFixed(1)}%` }}></i></div></td>
+      <td class="num">{n(v)}</td>
+    </tr>)}
+  </table></div>;
+}
 function Drops({ st }: { st: Status }) {
   const dr = st.drop_reasons ?? {};
   // Outside the forwarder: a full queue (per queue), no buffer while splitting, a NIC refusing a
@@ -126,24 +140,33 @@ function Drops({ st }: { st: Status }) {
   // per arrival).
   const queues: [string, Queue & { ack_drops?: number }][] = [...st.interfaces.map((i): [string, Queue] => [i.name + " egress", i.qdisc]),
     ...(st.ingress ? [["wan0 ingress", st.ingress] as [string, Queue]] : [])];
-  const all: [string, number, string][] = [
-    ...Object.entries(dr).map(([k, v]): [string, number, string] => [k, v as number, DROP_TEXT[k] ?? ""]),
-    ...queues.filter(([, q]) => q.overflow_drops).map(([name, q]): [string, number, string] => [`queue full · ${name}`, q.overflow_drops, "the queue was at its packet or byte limit: dropped from the biggest flow"]),
-    ...(st.fragments?.split_drops ? [["no buffer", st.fragments.split_drops, "packet pool empty while splitting a packet for a smaller MTU"] as [string, number, string]] : []),
-    ...(st.tx_failed ? [["send failed", st.tx_failed as number, "the NIC refused a packet"] as [string, number, string]] : []),
+  const all: Reason[] = [
+    ...Object.entries(dr).map(([k, v]): Reason => [k, v as number, DROP_TEXT[k] ?? ""]),
+    ...queues.filter(([, q]) => q.overflow_drops).map(([name, q]): Reason => [`queue full · ${name}`, q.overflow_drops, "the queue was at its packet or byte limit: dropped from the biggest flow"]),
+    ...(st.fragments?.split_drops ? [["no buffer", st.fragments.split_drops, "packet pool empty while splitting a packet for a smaller MTU"] as Reason] : []),
+    ...(st.tx_failed ? [["send failed", st.tx_failed as number, "the NIC refused a packet"] as Reason] : []),
   ].sort((a, b) => b[1] - a[1]);
   const rest = st.dropped - all.reduce((a, [, v]) => a + v, 0);
   if (rest > 0) all.push(["other", rest, "not counted by a reason above"]);
   // Dropped by design inside the queues, on the way out: not in the total.
-  const aqm = queues.flatMap(([name, q]): [string, number, string][] => [
-    ...(q.aqm_drops ? [[`AQM · ${name}`, q.aqm_drops, "CAKE dropped it to keep the queue's delay low, so the sender slows down: normal under load" + (q.blue_drops ? ` (${n(q.blue_drops)} by BLUE, for flows that ignore it)` : "")] as [string, number, string]] : []),
-    ...(q.ack_drops ? [[`ACK filter · ${name}`, q.ack_drops, "a TCP ACK made redundant by a newer one in the queue"] as [string, number, string]] : []),
+  const aqm = queues.flatMap(([name, q]): Reason[] => [
+    ...(q.aqm_drops ? [[`AQM · ${name}`, q.aqm_drops, "CAKE dropped it to keep the queue's delay low, so the sender slows down: normal under load" + (q.blue_drops ? ` (${n(q.blue_drops)} by BLUE, for flows that ignore it)` : "")] as Reason] : []),
+    ...(q.ack_drops ? [[`ACK filter · ${name}`, q.ack_drops, "a TCP ACK made redundant by a newer one in the queue"] as Reason] : []),
   ]).sort((a, b) => b[1] - a[1]);
-  const row = ([k, v, t]: [string, number, string]) => <tr><td>{k}</td><td class="num">{n(v)}</td><td class="muted">{t}</td></tr>;
+  const seen = all.filter(([, v]) => v > 0), zero = all.filter(([, v]) => v === 0);
+  const total = st.forwarded + st.dropped, onPurpose = aqm.reduce((a, [, v]) => a + v, 0), fr = st.fragments;
   return <>
-    <tr><th>Reason</th><th class="num">Packets</th><th>Meaning</th></tr>
-    {all.map(row)}
-    {aqm.length ? <><tr><th colSpan={3}>Shaping: dropped in the queues on purpose (not in the total above)</th></tr>{aqm.map(row)}</> : null}
+    <Tiles tiles={[
+      [n(st.forwarded), "forwarded"],
+      [n(st.dropped), "dropped", total ? `${(100 * st.dropped / total).toFixed(2)} % of all` : undefined],
+      [n(onPurpose), "dropped on purpose by shaping", "not in the dropped total"],
+    ]} />
+    {seen.length ? <ReasonRows list={seen} /> : <p class="hint">No packet dropped yet.</p>}
+    {zero.length ? <p class="hint">None yet: {zero.map(([k, , t], i) => <>{i ? ", " : ""}<span title={t} class="tipword">{k}</span></>)}.</p> : null}
+    {aqm.length ? <><h4>Shaping <span class="hint">dropped in the queues on purpose, so senders slow down</span></h4><ReasonRows list={aqm} /></> : null}
+    {fr ? <><h4>IP fragments</h4>
+      <Tiles tiles={[[n(fr.forwarded), "forwarded after their first"], [n(fr.parked), "arrived before it (held)"],
+        [n(fr.park_drops), "held and dropped"], [n(fr.split ?? 0), "split for a smaller MTU", fr.split_drops ? `${n(fr.split_drops)} lost: no buffer` : undefined]]} /></> : null}
   </>;
 }
 

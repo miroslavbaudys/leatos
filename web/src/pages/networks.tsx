@@ -1,7 +1,7 @@
 // Interfaces (NIC settings per port) and Networks (VLANs) pages, in Preact; the networks as
 // multiSelect items.
 import { render } from "preact";
-import { List, changedPaths, island } from "../components/edittable";
+import { Chevron, List, changedPaths, island } from "../components/edittable";
 import type { Row } from "../components/edittable";
 import type { Item } from "../components/multiselect";
 import type { Status } from "../types/status";
@@ -67,20 +67,22 @@ function NicPorts({ st }: { st: Status }) {
   const open = nicOpen.value, changed = changedPaths.value, bad = issuePaths.value;
   const toggle = (name: string) => { const o = new Set(open); if (o.has(name)) o.delete(name); else o.add(name); nicOpen.value = o; };
   return <>
-    <tr><th>Port</th><th>NIC</th><th>Pinned</th><th>Interrupt moderation RX / TX</th><th></th></tr>
+    <tr><th>Port</th><th>NIC</th><th>Pinned</th><th>Interrupt moderation RX / TX</th><th></th><th></th></tr>
     {names.map((name) => {
       const i = byName[name], on = open.has(name) || underPath(bad, `port.${name}`);
       const mk = underPath(bad, `port.${name}`) ? <i class="mk bad" title="The router refused a setting here"></i>
         : underPath(changed, `port.${name}`) ? <i class="mk" title="Unsaved changes"></i> : null;
       return <>
-        <tr key={name} class={"orow" + (on ? " open" : "")} data-port={name} onClick={() => toggle(name)}>
+        <tr key={name} class={"orow" + (on ? " open" : "")} data-port={name}
+          onClick={(e) => { if (!(e.target as Element).closest("button, input, a")) toggle(name); }}>
           <td class="oname">{name}</td>
           <td>{i ? <>{i.model} <span class="muted mono">{i.mac}</span></> : <span class="muted">none on this port now</span>}</td>
           <td class={saved(`port.${name}.mac`) && i?.mac !== saved(`port.${name}.mac`) ? "warn" : "muted"}>{pinState(name).split(":")[0]}</td>
           <td>{effect(name)}</td>
           <td class="mkc">{mk}</td>
+          <td class="chevc"><Chevron open={on} label={name} onClick={() => toggle(name)} /></td>
         </tr>
-        <tr key={name + "-edit"} class="oedit" hidden={!on}><td colSpan={5}>
+        <tr key={name + "-edit"} class="oedit" hidden={!on}><td colSpan={6}>
           <div class="form">{pin(name)}{field(name, "rx", "RX interrupt moderation, µs (0 = off)")}{field(name, "tx", "TX-completion moderation, µs (0 = off)")}</div>
           <div class="row ofoot"><span class="grow"></span><button type="button" class="plain" onClick={() => toggle(name)}>Close</button></div>
         </td></tr>

@@ -103,6 +103,7 @@
     <p class="lead">Physical ports, their network cards' settings, and the router's addresses on them.</p>
     <div class="card"><h3>Ports</h3><div class="tw"><table id="ifs"></table></div></div>
     <form class="card cfg" autocomplete="off"><h3>Network cards</h3>
+      <p class="hint">Click a port to pin it to a NIC or set its interrupt moderation.</p>
       <div class="tw"><table id="nicports"><tr><td class="muted">Waiting for the router's ports…</td></tr></table></div>
       <p class="hint">RX interrupt moderation: at most one receive interrupt per this many µs under load (0 = off, at most 8191); a packet after a quiet moment is never delayed. A port's value applies to what it receives: wan0 the download, the LAN ports uploads and traffic between networks. TX-completion moderation applies only while the port's transmit ring is full (its interrupt is off otherwise): a longer interval delays refilling it; not measured yet. Intel i210/i211 only, applied within a second. On an apu4 at gigabit, 50–100 µs cut interrupts 2–3× with no latency cost; on a 90/18 Mbit/s line it saved nothing (docs/igb-interrupt-moderation.md). Pinned to MAC: the port keeps its name on the NIC with that MAC whatever the PCI order (a Proxmox VM with more than four NICs, a NIC added or replaced); ports without a pin take the other NICs in PCI order. Applied at boot, as a trial: a wrong pin can move the WAN or your network to another socket.</p>
     </form>
@@ -153,7 +154,7 @@
     <div class="card"><h3>Routing table</h3><div class="tw"><table id="rtab"></table></div>
       <p class="hint">The most specific matching route wins. <b>connected</b>: a network's own subnet (with IPv6, also its /64s); <b>default</b>: everything else, to the WAN's gateway (IPv4 and, with IPv6, the ISP's router); <b>static</b>: configured below.</p></div>
     <form class="card cfg" autocomplete="off" id="routesform">
-      <div class="cardhead"><div><h3>Static routes</h3><p class="hint">A subnet behind another router (a lab router, a VPN box, a second building) and that router's address. Applied at once.</p></div><button type="button" id="addroute">+ Add route</button></div>
+      <div class="cardhead"><div><h3>Static routes</h3><p class="hint">A subnet behind another router (a lab router, a VPN box, a second building) and that router's address. Applied at once. Click a route to edit it.</p></div><button type="button" id="addroute">+ Add route</button></div>
       <div class="tw"><table id="routes"></table></div>
       <p class="hint">The router must be a host on one of the networks, or on the WAN's subnet. DHCP clients of its network learn the route (option 121) and send to it directly; devices with a fixed address need the route themselves, since the router does not send a packet back out the network it came from. Hosts behind it belong to that network's zone, and are NATed to the internet like the network's own.</p>
     </form>
@@ -226,7 +227,7 @@
     <form class="card cfg" autocomplete="off" id="blockcard"><h3>Blocked names</h3>
       <p class="hint">Blocked names (ads, trackers, malware) get <code>0.0.0.0</code> / <code>::</code> or "no such name", so they fail at once. A name blocks its subdomains too (a hosts-file line only the name itself). The router's own lookups are never blocked.</p>
       <table class="kv" id="blockst"></table>
-      <div class="cardhead subhead"><div><h4>Lists</h4><p class="hint">HTTPS URLs of hosts files, plain domain lists or adblock lists, e.g. <code>https://big.oisd.nl/</code>; no network checked = every network and the WireGuard peers. Until a list has loaded its names resolve; a failed refresh keeps the last entries.</p></div>
+      <div class="cardhead subhead"><div><h4>Lists</h4><p class="hint">HTTPS URLs of hosts files, plain domain lists or adblock lists, e.g. <code>https://big.oisd.nl/</code>; no network checked = every network and the WireGuard peers. Until a list has loaded its names resolve; a failed refresh keeps the last entries. Click a list to edit it.</p></div>
         <div class="row"><button type="button" id="blockupdate" class="plain">Update lists now</button><button type="button" id="addblocklist">+ Add list</button></div></div>
       <div class="tw"><table id="blocklists"></table></div>
       <div class="grid">
@@ -247,7 +248,7 @@
       <div id="blockmsg"></div>
     </form>
     <form class="card cfg" autocomplete="off" id="dnshostform">
-      <div class="cardhead"><div><h3>Local names</h3></div><button type="button" id="adddnshost">+ Add name</button></div>
+      <div class="cardhead"><div><h3>Local names</h3><p class="hint">Click a name to edit it.</p></div><button type="button" id="adddnshost">+ Add name</button></div>
       <label>Which networks resolve which local names<select data-path="dns.views" data-default="all">
         <option value="all">All: every network resolves every local name</option>
         <option value="firewall">By the firewall: a network resolves only the names of devices its zone can reach</option></select></label>
@@ -267,39 +268,39 @@
       <p class="hint">Rows: where a new connection starts; columns: where it goes. Networks of one zone always reach each other. New TCP connections must start with a SYN; protocols other than TCP, UDP and ICMP are dropped for new flows. The WAN zone is fixed: nothing new comes in from the internet except through port forwards (below).</p>
     </div>
     <form class="card cfg" autocomplete="off" id="zonesform">
-      <div class="cardhead"><div><h3>Zones</h3><p class="hint">Built in: <b>wan</b>, and <b>lan</b> (everything to the router, forwards to the WAN) until you define a zone named lan. Changes apply to new connections at once.</p></div><button type="button" id="addzone">+ Add zone</button></div>
+      <div class="cardhead"><div><h3>Zones</h3><p class="hint">Built in: <b>wan</b>, and <b>lan</b> (everything to the router, forwards to the WAN) until you define a zone named lan. Changes apply to new connections at once. Click a zone to edit it.</p></div><button type="button" id="addzone">+ Add zone</button></div>
       <div class="tw"><table id="zones"></table></div>
       <p class="hint">"To the router: drop" refuses everything from that zone except the services still allowed (DHCP is needed for clients to get an address).</p>
     </form>
     <form class="card cfg" autocomplete="off" id="rulesform">
-      <div class="cardhead"><div><h3>Rules</h3><p class="hint">Checked from the top for each new connection (and for traffic to the router); the first match decides, otherwise the zones do. Applied at once, to new connections.</p></div><button type="button" id="addrule">+ Add rule</button></div>
+      <div class="cardhead"><div><h3>Rules</h3><p class="hint">Checked from the top for each new connection (and for traffic to the router); the first match decides, otherwise the zones do. Applied at once, to new connections. Click a rule to edit it.</p></div><button type="button" id="addrule">+ Add rule</button></div>
       <div class="tw"><table id="rules"></table></div>
       <p class="hint">"To" <b>router</b> means traffic for the router itself (its web interface, DNS, …); <b>any</b> matches forwarded traffic and the router. Replies to the router's own requests (DHCP, DNS upstream, time) always pass. <b>drop</b> is silent; <b>reject</b> answers (TCP reset, else ICMP port unreachable), so clients fail at once. A changed rule also ends tracked connections it now refuses. Rules to the router boot as a trial.</p>
     </form>
     <form class="card cfg" autocomplete="off" id="fwdsform">
-      <div class="cardhead"><div><h3>Port forwards</h3><p class="hint">New connections to the router's WAN address on these ports go to a device inside; no extra rule needed. Applied at once.</p></div><button type="button" id="addfwd">+ Add port forward</button></div>
+      <div class="cardhead"><div><h3>Port forwards</h3><p class="hint">New connections to the router's WAN address on these ports go to a device inside; no extra rule needed. Applied at once. Click one to edit it.</p></div><button type="button" id="addfwd">+ Add port forward</button></div>
       <div class="tw"><table id="fwds"></table></div>
       <p class="hint">Target: <code>address</code> (same ports) or <code>address:port</code> (a range maps onto port, port+1, …). <b>Hairpin</b>: devices inside reach it through the WAN address too. Ports 60000–65535 are the router's own.</p>
     </form>
     <form class="card cfg" autocomplete="off" id="redirsform">
-      <div class="cardhead"><div><h3>Redirects</h3><p class="hint">New connections from the networks of a zone to these ports of an outside server (or of the router, for ports it does not serve) go to a device inside instead, for devices with hard-coded servers (NTP, DNS). They still think they talk to the server they chose. No extra rule needed. Applied at once.</p></div><button type="button" id="addredir">+ Add redirect</button></div>
+      <div class="cardhead"><div><h3>Redirects</h3><p class="hint">New connections from the networks of a zone to these ports of an outside server (or of the router, for ports it does not serve) go to a device inside instead, for devices with hard-coded servers (NTP, DNS). They still think they talk to the server they chose. No extra rule needed. Applied at once. Click one to edit it.</p></div><button type="button" id="addredir">+ Add redirect</button></div>
       <div class="tw"><table id="redirs"></table></div>
       <datalist id="redirto"><option value="router">the router's own time server (NTP, UDP 123)</option></datalist>
       <p class="hint">The target's own connections, and connections addressed to it or to other devices inside, are left alone. Clients on the target's network reach it through the router's address there. To: <code>router</code> for NTP (UDP 123) or DNS (port 53, UDP and TCP: <code>tcp+udp</code>): the router's own time or DNS server answers, as the server asked (NTP needs "Serve NTP" under System; DNS-over-TLS on port 853 and DNS over HTTPS cannot be redirected); or a device, <code>address</code> (same ports) or <code>address:port</code>. <code>router</code> covers IPv4 and IPv6; a device target is IPv4 only: a dual-stack device can reach the server over IPv6 instead (a reject rule for that port with destination <code>::/0</code>, IPv6 only, closes that path).</p>
     </form>
     <form class="card cfg" autocomplete="off" id="mdnsform">
-      <div class="cardhead"><div><h3>mDNS across networks</h3><p class="hint">Makes services on one network (printers, AirPlay, Chromecast, …) discoverable on others: their questions go to the "from" network, the answers come back, with only the listed service types. Applied at once.</p></div><button type="button" id="addmdns">+ Add rule</button></div>
+      <div class="cardhead"><div><h3>mDNS across networks</h3><p class="hint">Makes services on one network (printers, AirPlay, Chromecast, …) discoverable on others: their questions go to the "from" network, the answers come back, with only the listed service types. Applied at once. Click a rule to edit it.</p></div><button type="button" id="addmdns">+ Add rule</button></div>
       <div class="tw"><table id="mdns"></table></div>
       <div id="mdnswarn"></div>
       <p class="hint">A network takes part only through a rule here, and its zone must accept everything or allow <b>mdns</b> (Zones above). Finding a device is not reaching it: clients still need the zones or a rule to open connections to it.</p>
-      <div class="tw"><table id="mdnsstats"></table></div>
+      <div id="mdnsstats"></div>
     </form>
     <form class="card cfg" autocomplete="off" id="mdnsproxyform">
-      <div class="cardhead"><div><h3>Browse over DNS</h3><p class="hint">Makes services on one network browsable through the router's DNS, for clients that never see that network's mDNS: WireGuard's peers, or networks you would rather keep quiet. The router listens on the "from" network and answers DNS-SD questions in the domain (<i>_ipp._tcp.iot.home.arpa</i>) with what the devices say there; Macs, iPhones and iPads find the domain by themselves. Applied at once.</p></div><button type="button" id="addmdnsproxy">+ Add rule</button></div>
+      <div class="cardhead"><div><h3>Browse over DNS</h3><p class="hint">Makes services on one network browsable through the router's DNS, for clients that never see that network's mDNS: WireGuard's peers, or networks you would rather keep quiet. The router listens on the "from" network and answers DNS-SD questions in the domain (<i>_ipp._tcp.iot.home.arpa</i>) with what the devices say there; Macs, iPhones and iPads find the domain by themselves. Applied at once. Click a rule to edit it.</p></div><button type="button" id="addmdnsproxy">+ Add rule</button></div>
       <div class="tw"><table id="mdnsproxy"></table></div>
       <div id="mdnsproxywarn"></div>
       <p class="hint">Domain empty = the "from" network's. It must be a local domain (or under one) and hold one network's services; host names from DHCP in it keep working. Answers last 10 seconds, so a device that goes away disappears soon. As above, finding a device is not reaching it.</p>
-      <div class="tw"><table id="mdnsproxystats"></table></div>
+      <div id="mdnsproxystats"></div>
     </form>
     <form class="card cfg" autocomplete="off"><h3>Connection timeouts</h3>
       <div class="form">
@@ -317,9 +318,9 @@
       </div>
       <p class="hint">How long a tracked connection may stay idle, in seconds (5 s to 7 days); empty = the default shown, the minimum the NAT RFCs ask for (RFC 5382 TCP, RFC 4787 UDP, RFC 5508 ICMP). Shorter values free the table sooner but cut idle connections: SSH or database sessions that send a keepalive only every 2 h need TCP established above 7200. Applied at once, to each connection with its next packet.</p>
     </form>
-    <div class="card"><h3>Dropped packets by reason</h3><div class="tw"><table id="drops"></table></div>
+    <div class="card"><h3>Dropped packets by reason</h3>
       <p class="hint">Counted since boot by the forwarding plane (packets the router forwards, not its own).</p>
-      <p class="hint" id="fragst"></p></div>
+      <div id="drops"></div></div>
   </section>
 
   <!-- ================= WireGuard ================= -->
@@ -342,7 +343,7 @@
       </form>
     </div>
     <form class="card cfg" autocomplete="off" id="wgpeerform">
-      <div class="cardhead"><div><h3>Peers</h3></div><button type="button" id="addwgpeer">+ Add peer…</button></div>
+      <div class="cardhead"><div><h3>Peers</h3><p class="hint">Click a peer to edit it.</p></div><button type="button" id="addwgpeer">+ Add peer…</button></div>
       <div class="tw"><table id="wgpeers"></table></div>
       <p class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel; a subnet there (e.g. the office's 192.168.2.0/24) is routed to the peer without NAT (site-to-site), and the peer's own zone (Firewall zone) limits what it reaches. Endpoint: only for the router to start the session, an address or a host name with its port (office.example.net:51820, looked up again when it changes). Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</p>
     </form>
