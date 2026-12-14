@@ -5,7 +5,8 @@
 //! for the counter's rate error and slewed instead of stepped
 //! (`proto_sntp::discipline`). Unknown until the first sync.
 //!
-//! The battery-backed RTC (`arch::rtc`: the apu4's CMOS clock) is read
+//! The battery-backed RTC (`crate::rtc`: the apu4's CMOS clock, the CM4 IO
+//! board's PCF85063A) is read
 //! once at boot ([`init_rtc`]) but is **not** the wall clock: a dead
 //! battery or a clock set wrong must not pass for the time, and in the lab
 //! it would hide a broken SNTP. It is only a hint ([`rtc_hint`]) for
@@ -16,7 +17,7 @@
 //! millisecond, though it counts whole seconds: it measures where the
 //! RTC's seconds begin by reading it at planned instants (no busy wait),
 //! and when it is more than [`RTC_TOLERANCE_NS`] off the wall clock it
-//! writes it at a wall-clock half second (`arch::rtc::write` releases the
+//! writes it at a wall-clock half second (`crate::rtc::write` releases the
 //! divider; the next second follows 500 ms later), then measures again.
 //! A clock that keeps its sub-second phase through that (the apu4's FCH)
 //! is found by that check and from then on kept to the nearest second.
@@ -100,7 +101,7 @@ pub fn holding() -> Option<(i64, u8)> {
 /// uptimes before and after the read, so `r ≤ offset + u < r + 1 s`.
 fn rtc_probe() -> Option<(i64, i64)> {
     let ua = uptime_ns();
-    let d = crate::arch::rtc::read().filter(DateTime::is_valid)?;
+    let d = crate::rtc::read().filter(DateTime::is_valid)?;
     let ub = uptime_ns();
     let r = d.unix_secs() * SEC;
     Some((r - ub, r + SEC - ua))
@@ -214,7 +215,7 @@ impl Default for RtcSync {
 
 impl RtcSync {
     pub fn new() -> Self {
-        let next = crate::arch::rtc::present().then_some(0);
+        let next = crate::rtc::present().then_some(0);
         RtcSync {
             state: RtcState::Idle { next },
             err: None,
@@ -243,7 +244,7 @@ impl RtcSync {
             println!("  rtc             : SNTP synced, no longer holding the RTC's time");
         }
         if !self.compared
-            && crate::arch::rtc::present()
+            && crate::rtc::present()
             && let RtcState::Idle { next } = &mut self.state
         {
             *next = Some(0);
@@ -435,7 +436,7 @@ impl RtcSync {
         let secs = (wall + RELEASE_DELAY_NS + SEC / 2).div_euclid(SEC) - 1;
         let d = DateTime::from_unix_secs(secs);
         let divider_reset = !self.lab_fixed;
-        crate::arch::rtc::write(&d, divider_reset);
+        crate::rtc::write(&d, divider_reset);
         let released = uptime_ns();
         // Its next second begins half a second after the release.
         RTC_OFFSET.store((secs + 1) * SEC - released - RELEASE_DELAY_NS, Ordering::Release);

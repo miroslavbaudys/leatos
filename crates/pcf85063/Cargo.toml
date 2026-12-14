@@ -1,0 +1,11 @@
+[package]
+name = "pcf85063"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "NXP PCF85063A real-time clock registers (the CM4 IO board's RTC): decode, encode, sans-IO."
+
+[dependencies]
+
+[lints]
+workspace = true

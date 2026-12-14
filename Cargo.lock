@@ -917,6 +917,7 @@ dependencies = [
  "linked_list_allocator",
  "miniz_oxide",
  "nvme",
+ "pcf85063",
  "proto-dhcp",
  "proto-dns",
  "proto-dot",
@@ -1164,6 +1165,10 @@ dependencies = [
  "digest 0.11.3",
  "hmac 0.13.0",
 ]
+
+[[package]]
+name = "pcf85063"
+version = "0.1.0"
 
 [[package]]
 name = "pem"

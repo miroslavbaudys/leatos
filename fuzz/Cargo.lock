@@ -535,6 +535,7 @@ dependencies = [
  "install-image",
  "libfuzzer-sys",
  "nvme",
+ "pcf85063",
  "proto-dhcp",
  "proto-dns",
  "proto-dot",
@@ -647,6 +648,10 @@ dependencies = [
  "digest",
  "hmac",
 ]
+
+[[package]]
+name = "pcf85063"
+version = "0.1.0"
 
 [[package]]
 name = "pem-rfc7468"

@@ -140,6 +140,23 @@ pub struct GenetInfo {
     pub mac: Option<[u8; 6]>,
 }
 
+/// The I2C bus of the CM4 IO board's RTC (PCF85063A, `crate::rtc`): the
+/// BSC controller and the GPIO pins its mux selects for the bus named
+/// `i2c_csi_dsi` (GPIO 44/45), from the DTB.
+#[derive(Clone, Copy, Debug)]
+pub struct RtcI2cInfo {
+    /// The BSC controller's registers (CPU address, length).
+    pub bsc: (usize, usize),
+    /// The GPIO block's registers (CPU address, length).
+    pub gpio: (usize, usize),
+    /// SDA, SCL and their pin function (`brcm,function`: the `GPFSEL` code).
+    pub pins: [u8; 2],
+    pub function: u8,
+    /// The mux's other pins for the same controller (GPIO 0/1), set back
+    /// to inputs so only the RTC's pins drive the bus.
+    pub other_pins: Option<[u8; 2]>,
+}
+
 /// RGMII clock delays (`phy-mode`): who adds the 2 ns on RXC / TXC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PhyMode {
@@ -194,6 +211,8 @@ pub struct BootInfo {
     pub pcie: Option<PcieInfo>,
     /// The Pi's own Ethernet (aarch64 DTB); `None` elsewhere.
     pub genet: Option<GenetInfo>,
+    /// The CM4 IO board's RTC bus (aarch64 DTB); `None` elsewhere.
+    pub rtc_i2c: Option<RtcI2cInfo>,
     /// Running under a hypervisor (QEMU `virt`): enables hybrid idle.
     pub virtual_machine: bool,
     /// The hypervisor is KVM (x86_64: CPUID's hypervisor leaf; aarch64: not
@@ -230,8 +249,10 @@ pub struct BootInfo {
     pub cpu_release: [u64; crate::smp::MAX_CORES],
 }
 
-/// Entries of [`BootInfo::mmio`].
-pub const MAX_MMIO: usize = 6;
+/// Entries of [`BootInfo::mmio`]: the Pi needs 7 (console, PM, the GIC's
+/// two, GENET, the RTC's I2C controller and GPIO); more panics at boot
+/// (an unmapped device would fault later, far from the cause).
+pub const MAX_MMIO: usize = 12;
 /// Entries of [`BootInfo::reserved`].
 pub const MAX_RESERVED: usize = 4;
 pub const MAX_RAM_EXTRA: usize = 3;
@@ -349,6 +370,12 @@ impl BootInfo {
                 g.phy_mode,
                 m[0], m[1], m[2], m[3], m[4], m[5],
                 if g.mac.is_none() { " (none in the DTB)" } else { "" },
+            );
+        }
+        if let Some(r) = self.rtc_i2c {
+            println!(
+                "  rtc i2c         : bsc {:#x}, gpio {}/{} function {} (CM4 IO board)",
+                r.bsc.0, r.pins[0], r.pins[1], r.function
             );
         }
     }

@@ -57,7 +57,8 @@
 //!   the ACPI fixed event; aarch64: none yet)
 //! - `rtc`: `present() -> bool`, `read() -> Option<wallclock::DateTime>`,
 //!   `write(&DateTime)` (its first second ends 500 ms after it returns): the
-//!   battery-backed clock in UTC (x86_64: CMOS; aarch64: none)
+//!   battery-backed clock in UTC (x86_64: CMOS; aarch64: none). `wallclock`
+//!   goes through `crate::rtc`, which prefers a board's chip from the DTB
 //! - `watchdog`: `probe(smbus_rev) -> Option<Box<dyn HwWatchdog>>`: a
 //!   chipset watchdog (x86_64: the AMD FCH's, given the revision of its
 //!   SMBus function; aarch64: none)

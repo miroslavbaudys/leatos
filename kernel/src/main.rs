@@ -39,6 +39,7 @@ mod net;
 #[allow(unsafe_code)] // ECAM handle creation (2 operations)
 mod pci;
 mod platform;
+mod rtc;
 #[allow(unsafe_code)] // one Region over the persistent log's reserved RAM
 mod pstore;
 #[allow(unsafe_code)] // feature-gated deliberate faults
@@ -151,6 +152,7 @@ pub fn kmain(boot_arg: usize) -> ! {
     }
     entropy::add_cpu();
     println!("  entropy         : {}", entropy::status());
+    rtc::init(&info);
     wallclock::init_rtc();
     let qos = config::qos();
     let net = net::stack::bring_up(pci.as_mut(), info.genet, &qos);

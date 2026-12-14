@@ -38,6 +38,7 @@ ata = { path = "crates/ata" }
 nvme = { path = "crates/nvme" }
 proto-wg = { path = "crates/proto-wg" }
 proto-qga = { path = "crates/proto-qga" }
+pcf85063 = { path = "crates/pcf85063" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

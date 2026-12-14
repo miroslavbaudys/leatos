@@ -81,9 +81,14 @@
 #                4 cores started through the spin table, the firmware's spin table kept out
 #                of the heap, self-tests ok, and the power-off through the PM watchdog ends
 #                QEMU by itself; then a panic build: the PM watchdog's reset boots it again,
-#                and that boot shows the panic (pstore)
+#                and that boot shows the panic (pstore). The IO board's RTC (PCF85063A,
+#                crate::rtc): its bus from the DTB (I2C0, GPIO 44/45), nobody at 0x51 = none
+#                and no hang; an EEPROM at 0x51 on that bus holding the RTC's registers is
+#                read as the clock and becomes wallclock's hint; with the OS flag set the
+#                time is refused (the flag's own control)
 #                negative controls: QEMU_APPEND=cores=1 must fail it (no core released);
-#                QEMU_APPEND=panic=halt must fail it (no reset)
+#                QEMU_APPEND=panic=halt must fail it (no reset); SMOKE_RTC_BUS=1 (the
+#                EEPROM on another controller's bus) must fail the RTC read
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
@@ -370,6 +375,39 @@ for c in $CASES; do
       if has "deliberate panic" && has "rebooting in" && [[ "$(boots)" -ge 2 ]]; then ok=1; fi
       result "  ... a panic resets through the PM watchdog ($(boots) boot(s))" "$ok"
       pstore_check "the panic" "ended: fatal error" "!!! KERNEL PANIC"
+      # The IO board's RTC: the first boot had nobody at 0x51.
+      QEMU_MACHINE=raspi4b boot smoke-test
+      ok=0
+      if has "rtc i2c         : bsc 0xfe205000, gpio 44/45 function 5" \
+        && has "rtc chip        : none (I2C Nack at 0x51)" && has "leatos: boot ok"; then ok=1; fi
+      result "  ... RTC bus from the DTB (I2C0, GPIO 44/45), nobody at 0x51: none, no hang" "$ok"
+      # An AT24C04 EEPROM at 0x51 as the PCF85063A: 1-byte register
+      # addresses, the 9th address bit from the device address (0x51 reads
+      # 0x100 on), so the registers are at 0x000 and 0x100.
+      extra_before="${QEMU_EXTRA:-}"
+      for flag in ok stopped; do
+        python3 -I -c '
+import sys
+r = bytearray([0, 0, 0, 0, 0x30, 0x45, 0x12, 0x14, 0x01, 0x12, 0x26])
+if sys.argv[2] == "stopped":
+    r[4] |= 0x80
+b = bytearray(512); b[0:11] = r; b[0x100:0x10b] = r
+open(sys.argv[1], "wb").write(b)' "$LOG.rtc" "$flag"
+        export QEMU_EXTRA="$extra_before -drive if=none,id=rtc,format=raw,file=$LOG.rtc -device at24c-eeprom,bus=i2c-bus.${SMOKE_RTC_BUS:-0},address=0x51,address-size=1,rom-size=512,drive=rtc"
+        QEMU_MACHINE=raspi4b boot smoke-test
+        export QEMU_EXTRA="$extra_before"
+        ok=0
+        if [[ "$flag" == ok ]]; then
+          if has "rtc chip        : PCF85063A at 0x51, reads 2026-12-14T12:45:30Z" \
+            && has "rtc             : 2026-12-14T12:45:30Z (a hint until SNTP"; then ok=1; fi
+          result "  ... the RTC read over I2C becomes wallclock's hint" "$ok"
+        else
+          if has "rtc chip        : PCF85063A at 0x51, its clock stopped" && has "rtc             : none"; then ok=1; fi
+          result "  ... its OS flag set: the time is refused" "$ok"
+        fi
+        grep -E "rtc chip        :|rtc             :" "$LOG" | sed 's/^/        /' || true
+      done
+      rm -f "$LOG.rtc"
       ;;
     wdt-hw)
       # 10 s hardware timeout; one core, so no software check can run.

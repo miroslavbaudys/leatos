@@ -68,8 +68,15 @@ needs the real board.
    window (`dma-ranges`) that limits where the NIC may DMA; INTx through the GIC.
 6. The 82576 on real hardware (PHY, EEPROM, link), then routed traffic.
 7. On the board: serial console (USB-TTL on GPIO 14/15), `config.txt`, first boot. Then the
-   hardware watchdog (the PM block, `WDOG`), the RNG (`iproc-rng200`), the IO board's RTC
-   (PCF85063A on I2C), storage (eMMC / SD through SDHCI).
+   hardware watchdog (the PM block, `WDOG`), the RNG (`iproc-rng200`), storage (eMMC / SD
+   through SDHCI). ✅ The IO board's RTC (2026-12-14): an NXP PCF85063A at I2C address 0x51
+   on I2C0, pins GPIO 44/45 (the mux group `i2c_csi_dsi`; GPIO 0/1 are the other group).
+   `platform::dtb::rtc_i2c` finds the controller and the pins on a CM4 whatever the nodes'
+   status (the base DTB disables them, `dtparam=i2c_vc=on` enables them for Linux);
+   `drivers/bcm2835_i2c.rs` = the BSC, polled, about 100 kHz (DIV 5000 of the 500 MHz core
+   clock); `crates/pcf85063` = its registers; `crate::rtc` puts it behind `wallclock`'s RTC
+   (`arch::rtc` stays the CPU platform's clock). Its OS flag (oscillator stopped: no battery)
+   means no time. Smoke case `raspi`: an EEPROM posing as the chip in QEMU.
 8. In-RAM upgrades with the Pi's firmware: a holding pen for the cores (they cannot be turned
    off without PSCI), or boot through UEFI firmware, which has PSCI.
 
@@ -104,6 +111,15 @@ Found on the board:
   fragments, about 450 KiB), and talc's debug check (`scan_for_errors`, every free fragment
   on every allocation) made the debug pool fill quadratic: 8 s under TCG, so the raspi smoke
   case's pstore check timed out. One slab for the whole pool has neither (fill 10 ms).
+- The RTC (step 7), measured under Raspberry Pi OS: the first second after the clock is
+  restarted (Control_1 STOP cleared) ends 499.6–501.4 ms later, the 500 ms `wallclock`'s
+  contract wants; writing the time without stopping it keeps the phase. It counted from its
+  reset date (OS flag set) until set: the board had lost power, a battery is untested. On the
+  board leatos reads it at boot as `wallclock`'s hint; setting it from SNTP (`RtcSync`) is not
+  yet seen there: a CM4 with one port runs no LAN services, and the SNTP client is one.
+- Found with the RTC: `BootInfo::mmio` held 6 regions and dropped more without a word; the
+  board's DTB enables GENET (the base DTB does not), so the 7th, the GPIO block, was left
+  unmapped and the first access faulted. Now 12, and more panics at boot.
 - Open: the PCIe card's DMA must stay inside the controller's inbound window (`dma-ranges`;
   on 2 GB all RAM; a 4 or 8 GB CM4 has RAM above it). Linux shows the PCIe window the
   driver will need: outbound CPU 0x6_0000_0000 → bus 0xc000_0000 (1 GiB), inbound RAM

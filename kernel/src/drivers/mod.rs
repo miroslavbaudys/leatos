@@ -5,6 +5,8 @@
 #[allow(unsafe_code)] // the register windows' constructor (DMA through driver-owned DmaRegions)
 pub mod ahci;
 pub mod cputemp;
+#[allow(unsafe_code)] // the register windows' constructor (I2C controller, GPIO function select)
+pub mod bcm2835_i2c;
 #[allow(unsafe_code)] // the register window's constructor (read-only TRNG registers)
 pub mod ccp;
 #[allow(unsafe_code)] // the register window's constructor

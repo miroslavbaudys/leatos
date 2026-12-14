@@ -270,6 +270,10 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   translate a bus address through each ancestor's `ranges` (the Pi: `0x7e..` → `0xfe..`);
   paths, aliases, `stdout`, `find_compatible` (enabled nodes), `/memreserve/`. Tests on built
   blobs (Pi and virt layouts, NOPs, every truncation and byte flip); fuzz target `dtb`.
+- `pcf85063`: the NXP PCF85063A RTC (the CM4 IO board's, `kernel/src/rtc.rs`): `decode` of
+  Control_1 through years (OS flag = `Stopped`, BCD and date checked, 12- / 24-hour mode),
+  `stop` / `time` / `start` writes (24-hour mode, OS cleared, load capacitance kept),
+  `FIRST_TICK_NS` = 500 ms after the start (measured on the board); fuzz target `rtc`.
 - `ps2-kbd`: PS/2 scan codes (set 1) to the bytes a serial terminal sends (US layout, Shift,
   Caps Lock, Ctrl-letter, arrows / Home / End / Delete as VT100 sequences, keypad with Num Lock);
   the kernel's `arch::kbd`; fuzz target `ps2_kbd`.

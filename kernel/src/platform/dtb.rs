@@ -6,7 +6,7 @@
 
 use super::{
     BootInfo, GenetInfo, IntxMap, PhyMode, IntxRoute, IrqChipInfo, MAX_MMIO, MAX_RAM_EXTRA, MAX_RESERVED, PciWindow, PcieInfo,
-    PowerMethod,
+    PowerMethod, RtcI2cInfo,
 };
 use devtree::{Node, Tree};
 
@@ -25,6 +25,12 @@ const GICV2_COMPATIBLE: &[&str] = &[
 const PL011: &[&str] = &["arm,pl011"];
 /// The Raspberry Pi 4's power-management block: reset and watchdog.
 const GENET: &[&str] = &["brcm,bcm2711-genet-v5"];
+/// The board whose RTC bus `rtc_i2c` finds (the CM4 on its IO board).
+const CM4: &[&str] = &["raspberrypi,4-compute-module"];
+const BSC: &[&str] = &["brcm,bcm2711-i2c", "brcm,bcm2835-i2c"];
+const BCM_GPIO: &[&str] = &["brcm,bcm2711-gpio", "brcm,bcm2835-gpio"];
+/// The pin group of I2C0's mux that reaches the IO board's RTC.
+const RTC_BUS: &str = "i2c_csi_dsi";
 const BCM2835_PM: &[&str] = &["brcm,bcm2835-pm-wdt", "brcm,bcm2835-pm", "brcm,bcm2711-pm"];
 
 /// Fallback: ARM generic virtual timer PPI 11 = INTID 27.
@@ -71,8 +77,9 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
     // Device registers to map (mm::mmu), at CPU addresses.
     let mut mmio = [None; MAX_MMIO];
     let mut add_mmio = |r: Option<(usize, usize)>| {
-        if let (Some(r), Some(slot)) = (r, mmio.iter_mut().find(|m| m.is_none())) {
-            *slot = Some(r);
+        if let Some(r) = r {
+            let slot = mmio.iter_mut().find(|m| m.is_none());
+            *slot.expect("dtb: more device regions than platform::MAX_MMIO") = Some(r);
         }
     };
 
@@ -217,6 +224,10 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
     });
     add_mmio(genet.map(|g| g.regs));
 
+    let rtc_i2c = rtc_i2c(&fdt);
+    add_mmio(rtc_i2c.map(|r| r.bsc));
+    add_mmio(rtc_i2c.map(|r| r.gpio));
+
     Ok(BootInfo {
         firmware: ("dtb", addr, fdt.total_size()),
         cpus,
@@ -230,6 +241,7 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         timer_intid,
         pcie,
         genet,
+        rtc_i2c,
         virtual_machine,
         // `virt`'s DTB is the same under HVF, KVM and TCG.
         kvm: false,
@@ -242,6 +254,46 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         reserved_dropped,
         cpu_release,
     })
+}
+
+/// The CM4 IO board's RTC bus (`crate::rtc`): I2C0's pin mux
+/// (`i2c-mux-pinctrl`), its parent controller and the pin group named
+/// [`RTC_BUS`]. Only on a CM4; the nodes' status is ignored: the base DTB
+/// disables them and the firmware enables them only with
+/// `dtparam=i2c_vc=on`, which tells Linux, not which pins are wired.
+fn rtc_i2c(fdt: &Tree) -> Option<RtcI2cInfo> {
+    if !fdt.root()?.compatible(CM4) {
+        return None;
+    }
+    let by_phandle = |ph: u32| fdt.nodes().find(|n| n.prop_u32("phandle") == Some(ph));
+    // A two-pin group: its pins and function.
+    let group = |ph: u32| {
+        let g = by_phandle(ph)?;
+        let mut pins = g.cells("brcm,pins")?;
+        let p = [pins.next()?, pins.next()?];
+        if pins.next().is_some() || p.iter().any(|&x| x > 57) {
+            return None;
+        }
+        Some(([p[0] as u8, p[1] as u8], g.prop_u32("brcm,function")? as u8))
+    };
+    let pinctrl = |mux: &Node, i: usize| {
+        let name = ["pinctrl-0", "pinctrl-1", "pinctrl-2", "pinctrl-3"].get(i)?;
+        group(mux.prop_u32(name)?)
+    };
+    for mux in fdt.nodes().filter(|n| n.compatible(&["i2c-mux-pinctrl"])) {
+        let Some(bsc) = mux.prop_u32("i2c-parent").and_then(by_phandle) else { continue };
+        if !bsc.compatible(BSC) {
+            continue;
+        }
+        let Some(i) = mux.strings("pinctrl-names").and_then(|mut n| n.position(|s| s == RTC_BUS)) else {
+            continue;
+        };
+        let (pins, function) = pinctrl(&mux, i)?;
+        let other_pins = (0..4).filter(|&j| j != i).find_map(|j| pinctrl(&mux, j)).map(|(p, _)| p);
+        let gpio = fdt.nodes().find(|n| n.compatible(BCM_GPIO))?;
+        return Some(RtcI2cInfo { bsc: reg_cpu(&bsc, 0)?, gpio: reg_cpu(&gpio, 0)?, pins, function, other_pins });
+    }
+    None
 }
 
 /// `reg` entry `i` at its CPU address, as (address, size).

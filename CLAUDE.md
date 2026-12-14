@@ -20,10 +20,11 @@ Keep them current when you change what they describe; keep this file to the map 
   DTB / PVH / Multiboot2 / ACPI discovery into `BootInfo`; `src/mm/` (stacks, heap = `talc`, page
   tables, DMA); `src/smp.rs`, `irq.rs`, `timer.rs` (tickless), `executor.rs` (priority async, pinned
   tasks); `src/drivers/` (virtio-net, igb, genet (the Pi's own port), virtio-blk, virtio-scsi,
-  sdhci, ahci, nvme, watchdogs, CCP TRNG, virtio-rng, virtio-serial, CPU temperature, the console
-  on the screen);
+  sdhci, ahci, nvme, watchdogs, CCP TRNG, the Pi's I2C (RTC), virtio-rng, virtio-serial, CPU
+  temperature, the console on the screen);
   `src/config.rs` (boot-time `Config`), `store.rs`,
   `upgrade.rs`, `install.rs`, `cli.rs`, `datapart.rs` (the data partition's users),
+  `rtc.rs` (the RTC: CMOS or the CM4's PCF85063A),
   `console.rs`, `fatal.rs`, `watchdog.rs`, `entropy.rs`, `wallclock.rs`, `disk_health.rs` (SMART, NVMe health, docs/disk-health.md).
 - `kernel/src/net/`: the datapath tasks `dp_down`/`dp_up` (`stack.rs`, `datapath.rs`), the services
   task `svc` (`svc.rs`: WAN, LAN services, mgmt; the router's own UDP / ICMP in `local.rs`, its
@@ -38,12 +39,12 @@ Keep them current when you change what they describe; keep this file to the map 
   on a screen), `ps2-kbd` (its keyboard), `devtree` (the aarch64 device tree reader), `config` (`config.toml` schema v2, docs/config-v2.md),
   `config-store` (power-fail-safe store), `boot-image`, `install-image` (installer image format,
   docs/install.md), `disk-health` + `ata` (disk health, docs/disk-health.md), `nvme` (M20: NVMe
-  commands, queues, Identify, health logs).
+  commands, queues, Identify, health logs), `pcf85063` (the CM4 IO board's RTC).
 - `fuzz/`: cargo-fuzz targets (own workspace, nightly; fuzz/README.md): `fwd`, `pppoe`, `dns`,
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
   `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `data`, `dns_tcp`,
   `auth`, `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`, `ata`, `nvme`, `blocklist`,
-  `http_client`, `json_patch` (seeds in `fuzz/seeds/json_patch`), `dtb`;
+  `http_client`, `json_patch` (seeds in `fuzz/seeds/json_patch`), `dtb`, `rtc`;
   shared builders in `fuzz/src/lib.rs`.
 - `efi/`: `leatos-efi`, the UEFI loader for x86_64 and aarch64 (docs/uefi-and-pie.md §3): reads
   `\boot\leatos` + `\boot\cmdline`, places the kernel (`boot_image::efi`), exits boot services,
@@ -244,6 +245,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | data partition (`config_store::data`, `datapart.rs`, the store probe) | `data-test.sh` (also x86_64, `QEMU_STORE_BUS=ahci`), `store-test.sh`; fuzz `data` |
 | DHCP, store, `svc` | `lease-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
 | RTC, `wallclock`, NTP, lease record | `holdover-test.sh` and its controls, `lab-test.sh` (x86_64) |
+| the Pi's RTC (`rtc.rs`, `drivers/bcm2835_i2c.rs`, `crates/pcf85063`) | smoke `raspi` (TCG `QEMU_GIC=2`; control `SMOKE_RTC_BUS=1`), holdover-test; fuzz `rtc` |
 | console, CLI, config, `svc`, keyboard | `cli-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
 | screen, framebuffer, Multiboot2 header | `LEATOS_BOOT=limine` smoke; `QEMU_PROXMOX=1` + `-device VGA` and a disk image: screendump (docs/proxmox.md §8) |
 | mgmt, upgrade, kexec, store, watchdog, boot, x86 NIC path | `upgrade-test.sh`, `persist-test.sh` (also `QEMU_STORE_BUS=sd`) |

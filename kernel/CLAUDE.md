@@ -14,7 +14,7 @@ Boot arguments: docs/boot-arguments.md.
     sets it up from the DTB before its first line), smp = PSCI `CPU_ON` (and `CPU_OFF` from
     `park` before a kexec) or a spin table (`cpu-release-addr` ← `_secondary_spin`; then
     `kexec::unavailable` refuses in-RAM upgrades), kexec (+ kexec.S: MMU off, copy, enter with the DTB + Multiboot2 info); rtc and
-    watchdog are stubs. Whichever core enters `boot.S` boots (after a kexec: the services core).
+    watchdog are stubs (a board's RTC chip: `src/rtc.rs`). Whichever core enters `boot.S` boots (after a kexec: the services core).
   - `x86_64/`: boot.S = PVH + Multiboot2 entry → long mode, AP trampoline; isr.S; exceptions =
     IDT/TSS/IST; irqchip = local APIC + MSI-X (+ IOAPIC entries for ISA IRQs from the MADT only:
     COM1's IRQ 4, the keyboard's IRQ 1);
@@ -126,9 +126,13 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   via `drivers/ccp.rs` (registers at BAR2 + 0x20000), virtio-rng (`drivers/virtio_rng.rs`), and
   RDSEED / RDRAND (`arch::cpu::hw_random`, never on AMD family 15h/16h; aarch64: none yet).
   The selftest task's entropy check (with virtio-rng) proves fills arrive at use time unwaited.
+- `src/rtc.rs`: the RTC `wallclock` uses: a chip on I2C from the DTB (the CM4 IO board's
+  PCF85063A: `drivers/bcm2835_i2c.rs` + `crates/pcf85063`; boot line `rtc chip`; its OS flag =
+  no time), else `arch::rtc` (x86_64 CMOS). `write` with `divider_reset` = stop, set, start:
+  the next second 500 ms later, as the CMOS clock's divider release.
 - `src/wallclock.rs`: UTC from SNTP (a `proto_sntp::Clock`: rate-corrected, slewed); the RTC is
   read at boot as a hint only; `RtcSync` (driven by `net::ntp`) measures its phase by timed reads and rewrites it when > 100 ms off
-  (`arch::rtc::write` releases the divider last: next second 500 ms later; the apu4's FCH keeps
+  (`rtc::write` releases the divider last: next second 500 ms later; the apu4's FCH keeps
   its sub-second phase anyway: detected by the check after a write, then kept to the nearest
   second, tolerance 550 ms; at most 3 missed writes, then hourly). Marks (the RTC found
   right against SNTP) are stored with the leases; before SNTP it holds the RTC's time if the
@@ -197,6 +201,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   pool's slab is cache-line aligned, checked against `arch::cpu::dcache_line`); PHY over MDIO
   (BCM54210PE, RGMII delays as Linux sets them);
   RX interrupt level SPI (MBDONE), TX reaped by polling.
+- `bcm2835_i2c.rs`: the BCM2711's BSC I2C master for the CM4 IO board's RTC (`src/rtc.rs`):
+  polled, bounded waits, transfers within the 16-byte FIFO (started, then fed; reads drained as
+  bytes arrive: QEMU's model needs both), the RTC bus's pins switched to it from the DTB.
 - `virtio_blk.rs`: the store disk in QEMU: polled, one driver-owned request in flight, yields while
   waiting.
 - Every disk driver polls, so `Disk::open` turns INTx off at the device (`Pci::disable_intx`, PCI
