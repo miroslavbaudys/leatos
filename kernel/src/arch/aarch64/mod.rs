@@ -70,12 +70,25 @@ pub fn discover(boot_arg: usize) -> Result<BootInfo, &'static str> {
         let si = multiboot2::parse(mb2, sym::kernel_start(), sym::kernel_end())?;
         info.bootargs = si.cmdline;
         info.ram = si.ram;
+        // The firmware's map is the truth (UEFI keeps its own data in the
+        // DTB's `/memory`): only its region, as on x86_64.
+        info.ram_extra = [None; crate::platform::MAX_RAM_EXTRA];
         info.module = si.module;
         info.firmware = ("dtb + multiboot2 info", info.firmware.1, info.firmware.2);
         kexec::save(&si.mmap[..si.mmap_len], info.keep);
     } else {
-        kexec::save(&[(info.ram.0 as u64, info.ram.1 as u64, 1)], info.keep);
+        let mut mmap = [(0, 0, 0); 1 + crate::platform::MAX_RAM_EXTRA];
+        let banks = core::iter::once(info.ram).chain(info.ram_extra.into_iter().flatten());
+        let mut n = 0;
+        for ((s, l), e) in banks.zip(mmap.iter_mut()) {
+            *e = (s as u64, l as u64, 1);
+            n += 1;
+        }
+        kexec::save(&mmap[..n], info.keep);
     }
     mmu::boot_map_ram(info.ram.0, info.ram.1);
+    for (s, l) in info.ram_extra.into_iter().flatten() {
+        mmu::boot_map_ram(s, l);
+    }
     Ok(info)
 }

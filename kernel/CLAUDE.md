@@ -50,7 +50,7 @@ Boot arguments: docs/boot-arguments.md.
     `upgrade::choose_base`). Entered by `leatos-efi` (efi/) under UEFI like a Multiboot2 loader.
   - aarch64: `adr_l`; relocation with the MMU off, then stale cache lines invalidated; `-z
     notext` (precompiled `core`), relocations into `.text` park; early map = the kernel's and
-    the DTB's GiB, the RAM bank after discovery (`arch::mmu::boot_map_ram`). An arm64 Image
+    the DTB's GiB, the RAM banks after discovery (`arch::mmu::boot_map_ram`). An arm64 Image
     header at `_start` (flat binary: QEMU, U-Boot `booti`, UEFI). `BootInfo::keep` (the DTB) is
     kept out of the heap and mapped read-only. Multiboot2 info in x1 / magic in x2 (leatos-efi,
     kexec): command line, RAM region and module from it, devices from the DTB.
@@ -94,8 +94,10 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
     every hole. Every alloc/free is timed: `/api/status` `heap.allocator`/`fragments`/`live`/
     `alloc`/`dealloc`/`lock_wait`, soak CSV columns. `heap::regions`: every gap of the kernel's
     RAM bank around the kernel image, the boot module (Limine puts it right after the kernel;
-    `module_carve=0` is the negative control) and `BootInfo::keep`, both sides of the kernel;
-    talc claims them all (`heap=list`: the largest), staging comes off the top of the highest gap
+    `module_carve=0` is the negative control), `BootInfo::keep` and `BootInfo::reserved`, both
+    sides of the kernel, then the other banks' (`BootInfo::ram_extra`: aarch64 DTB `/memory`
+    only, the Pi's RAM above 1 GiB; none with Multiboot2 info); talc claims them all
+    (`heap=list`: the largest), staging comes off the top of the kernel's bank's highest gap
     above the kernel; `mmu` maps the gaps RW, the module read-only, `heap::module` hands it out.
   - `mmu`: neutral page-table builder; arch supplies the encoding.
   - `dma`: virtio `Hal`. `sym`: linker symbols.
@@ -157,7 +159,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   Survives a reset if the firmware keeps RAM: QEMU does (SeaBIOS, Limine, OVMF, AAVMF). The
   apu4 (2026-12-04): kexec keeps it; after a reboot the region is all zeros (coreboot / AGESA
   clears DRAM). With no valid log, the boot line says what the region holds (`diagnose`).
-- `src/cli.rs`: the console CLI inside `svc` (serial, or the screen's keyboard): reads `console`'s
+- `src/cli.rs`: the console CLI inside `svc` (serial, or the screen's keyboard; without a NIC,
+  so without `svc`, in a `console` task of its own, `console_only`: no network output, no
+  saves, `reboot` resets directly): reads `console`'s
   RX ring line by line. `status`, `leases`, `routes`, `disk`, `log [N|all|boot|prev|clear]`,
   `config show [running|stored|pending]`, `config set/unset/diff/save/discard` as TOML
   assignments on a pending copy, `dns block [status|update|test <name> [network]]`

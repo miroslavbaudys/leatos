@@ -151,6 +151,10 @@ pub struct BootInfo {
     pub cpu_ids: [u64; crate::smp::MAX_CORES],
     /// (start, size) of the RAM bank that contains the kernel.
     pub ram: (usize, usize),
+    /// The other RAM banks (aarch64 DTB `/memory`: the Pi's RAM above its
+    /// VideoCore hole), heap only (`mm::heap`); none with a firmware
+    /// memory map (Multiboot2 info, x86_64).
+    pub ram_extra: [Option<(usize, usize)>; MAX_RAM_EXTRA],
     pub console_base: Option<usize>,
     /// The console UART's interrupt (aarch64: GIC INTID from the DTB;
     /// x86_64: `None`, COM1's comes with `IrqChipInfo::Apic`).
@@ -200,6 +204,7 @@ pub struct BootInfo {
 pub const MAX_MMIO: usize = 6;
 /// Entries of [`BootInfo::reserved`].
 pub const MAX_RESERVED: usize = 4;
+pub const MAX_RAM_EXTRA: usize = 3;
 
 impl BootInfo {
     pub fn print(&self) {
@@ -212,6 +217,9 @@ impl BootInfo {
             self.ram.0 + self.ram.1,
             self.ram.1 >> 20
         );
+        for (s, l) in self.ram_extra.into_iter().flatten() {
+            println!("  ram             : {s:#x}..{:#x} ({} MiB, heap only)", s + l, l >> 20);
+        }
         let (start, end) = (crate::mm::sym::kernel_start(), crate::mm::sym::kernel_end());
         let offset = crate::arch::load_offset();
         println!(

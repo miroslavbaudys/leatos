@@ -1,6 +1,8 @@
 # leatos on the Raspberry Pi 4 / Compute Module 4 (M27)
 
-Status: **steps 1–3 done in QEMU** (2026-12-14); nothing has run on a real Pi yet. The goal is
+Status: **steps 1–3 done in QEMU** (2026-12-14), and the same build (46f18ad) **boots on a real
+CM4** (Rev 1.0, 2 GB, eMMC) from the Pi's firmware: GICv2, 4 cores through the spin table,
+console, self-tests ok, a panic resets through the PM watchdog. No network yet. The goal is
 a CM4 on its IO board with an Intel PCIe NIC: a cheap aarch64 board that reuses the aarch64
 backend and the igb driver, and the first real aarch64 hardware (docs/uefi-and-pie.md step 7).
 
@@ -59,10 +61,32 @@ needs the real board.
 8. In-RAM upgrades with the Pi's firmware: a holding pen for the cores (they cannot be turned
    off without PSCI), or boot through UEFI firmware, which has PSCI.
 
-## 4. Booting on the board (planned, not tried)
+## 4. Booting on the board
 
-`config.txt` on the boot partition: `arm_64bit=1`, `kernel=leatos.img` (the flat Image:
-`llvm-objcopy -O binary`), `enable_uart=1`, and `dtoverlay=disable-bt` on a CM4 with
-wireless so the PL011 is on GPIO 14/15 (else `/chosen/stdout-path` names the mini UART, which
-leatos does not drive: it falls back to the first enabled PL011). The firmware loads the
-kernel at 0x80000 or 0x200000; the kernel is position independent (docs/uefi-and-pie.md).
+Tried 2026-12-14 on a CM4 with eMMC, beside Raspberry Pi OS, which stays the default:
+
+- Serial: a 3.3 V USB-TTL adapter on header pins 6 (GND), 8 (GPIO 14, the Pi's TX) and 10
+  (GPIO 15, RX), 115200 8N1. `config.txt`: `enable_uart=1`, `dtoverlay=disable-bt` (the PL011
+  on these pins instead of the mini UART; Linux's console becomes `ttyAMA0`).
+- The flat Image (`llvm-objcopy -O binary`) as `/boot/firmware/leatos.img`, and a
+  `tryboot.txt` = `config.txt` plus `kernel=leatos.img`, `cmdline=leatos-cmdline.txt`
+  (`log=console`), `auto_initramfs=0`, `os_check=0`. `sudo reboot "0 tryboot"` boots leatos
+  once; the next reset boots Raspberry Pi OS again. No jumper, no `rpiboot`.
+- The firmware loads the kernel at 0x200000 (offset −0x40000000 from the link address) and
+  puts its own Linux arguments before the `cmdline` file's in `/chosen/bootargs` (leatos
+  ignores the ones it does not know).
+
+Found on the board:
+
+- Fixed: the CLI ran only in `svc`, which starts only with a NIC, so without the PCIe card
+  nothing read the console. Without a NIC it now runs in a `console` task of its own
+  (`cli::console_only`: `status`, `log`, `config show`, `reboot`; no network, no saves).
+- Fixed: only the RAM bank holding the kernel was used (948 MiB of 2 GB). The DTB's other
+  banks (`BootInfo::ram_extra`) now go to the heap: 1916 MiB free. QEMU's raspi4b gives
+  one bank only, so this is shown on the board alone.
+- The persistent log survives the PM watchdog's reset (and Raspberry Pi OS booting in
+  between): the boot after a panic showed its report.
+- Open: the PCIe card's DMA must stay inside the controller's inbound window (`dma-ranges`;
+  on 2 GB all RAM; a 4 or 8 GB CM4 has RAM above it). Linux shows the PCIe window the
+  driver will need: outbound CPU 0x6_0000_0000 → bus 0xc000_0000 (1 GiB), inbound RAM
+  0..2 GiB at bus 0x4_0000_0000 (DMA addresses offset).

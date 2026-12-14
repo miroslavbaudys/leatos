@@ -62,10 +62,11 @@ pub enum CliAction {
     LogDisk(usize),
 }
 
-/// What the CLI may look at (lent by the services task each step).
+/// What the CLI may look at (lent by the services task each step, or by
+/// `console_only` on a machine without a NIC: no `sh`, no `services`).
 pub struct Ctx<'a> {
     pub hosts: &'a [HostIf],
-    pub sh: &'a Shared,
+    pub sh: Option<&'a Shared>,
     pub services: Option<&'a LanServices>,
 }
 
@@ -455,7 +456,11 @@ fn status(ctx: &Ctx, wan: &str) {
     }
     println!("previous : {} (log prev)", crate::pstore::summary());
     println!("wan      : {wan}");
-    for (pi, p) in ctx.sh.ports.iter().enumerate() {
+    if ctx.sh.is_none() {
+        println!("ports    : none (no NIC found: no network, only this console)");
+    }
+    let (ports, links) = ctx.sh.map_or((&[][..], &[][..]), |s| (&s.ports[..], &s.links[..]));
+    for (pi, p) in ports.iter().enumerate() {
         let snap = *p.snap.lock();
         let (q, rate) = {
             let q = p.qdisc.lock();
@@ -470,7 +475,7 @@ fn status(ctx: &Ctx, wan: &str) {
         let addrs: Vec<String> = ctx
             .hosts
             .iter()
-            .zip(&ctx.sh.links)
+            .zip(links)
             .filter(|(_, l)| l.port() == Some(pi))
             .flat_map(|(h, l)| {
                 h.addrs_text()
@@ -497,9 +502,11 @@ fn status(ctx: &Ctx, wan: &str) {
             q.backlog_packets
         );
     }
-    if config::qos().ingress {
+    if config::qos().ingress
+        && let Some(sh) = ctx.sh
+    {
         let (q, rate) = {
-            let q = ctx.sh.ingress.lock();
+            let q = sh.ingress.lock();
             (q.stats(), q.rate())
         };
         println!(
@@ -641,7 +648,7 @@ fn status(ctx: &Ctx, wan: &str) {
         used >> 10,
         free >> 20,
         crate::net::datapath::FORWARDED.load(core::sync::atomic::Ordering::Relaxed),
-        ctx.sh.conntrack(),
+        ctx.sh.map_or(0, Shared::conntrack),
         crate::net::datapath::EARLY_DROPS.load(core::sync::atomic::Ordering::Relaxed)
     );
 }
@@ -750,7 +757,11 @@ fn dns_block_lists(lists: &crate::net::blocklist::Blocklists, hits: &[u64]) {
 }
 
 fn routes(ctx: &Ctx) {
-    for r in ctx.sh.route_rows() {
+    let Some(sh) = ctx.sh else {
+        println!("no network (no NIC found)");
+        return;
+    };
+    for r in sh.route_rows() {
         let dst = alloc::format!("{}/{}", r.dst.0, r.dst.1);
         let via = r.via.map_or_else(|| String::from("-"), |v| alloc::format!("{v}"));
         println!(
@@ -768,13 +779,13 @@ fn routes(ctx: &Ctx) {
 }
 
 fn leases(ctx: &Ctx) {
-    let Some(svc) = ctx.services else {
+    let (Some(svc), Some(sh)) = (ctx.services, ctx.sh) else {
         println!("no LAN services");
         return;
     };
     let now = timer::uptime().as_secs();
     let mut n = 0;
-    for (_, l, v6) in svc.leases_with_ipv6(ctx.sh, timer::uptime().as_millis() as u64) {
+    for (_, l, v6) in svc.leases_with_ipv6(sh, timer::uptime().as_millis() as u64) {
         n += 1;
         println!(
             "{:<15} {}  {:<20} {} {}{}",
@@ -832,4 +843,31 @@ fn prev_log_text() -> String {
         }
     }
     out
+}
+
+/// The CLI on a machine without a NIC, where no `svc` runs (a board
+/// before its network driver, docs/raspberry-pi.md): `status`, `log`,
+/// `disk`, `config show / set / diff`, `reboot`. Nothing to save to here:
+/// the store is `svc`'s, so `config save` and `storage` say "no store".
+pub async fn console_only() {
+    let mut cli = Cli::new(false);
+    let rx = console::rx_event();
+    let events: Vec<&'static crate::irq::IrqEvent> = rx.into_iter().collect();
+    loop {
+        if let Some(rx) = rx {
+            rx.take();
+        }
+        let ctx = Ctx { hosts: &[], sh: None, services: None };
+        if let Some(CliAction::Reboot) = cli.step(&ctx) {
+            crate::watchdog::stop();
+            crate::pstore::end(crate::pstore::End::Reboot);
+            crate::arch::power::reset();
+        }
+        if cli.more() {
+            crate::executor::yield_now().await;
+            continue;
+        }
+        let delay = cli.wake_at().saturating_duration_since(timer::Instant::now());
+        crate::net::stack::WaitAny::new(&events, timer::sleep(delay)).await;
+    }
 }

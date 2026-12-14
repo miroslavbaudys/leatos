@@ -142,6 +142,7 @@ pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
         framebuffer: si.framebuffer,
         mmio: [None; crate::platform::MAX_MMIO],
         reserved: [None; crate::platform::MAX_RESERVED],
+        ram_extra: [None; crate::platform::MAX_RAM_EXTRA],
         reserved_dropped: 0,
         cpu_release: [0; crate::smp::MAX_CORES],
     })

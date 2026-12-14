@@ -1014,7 +1014,7 @@ pub async fn run(
         }
         let cli_action = cli.step(&Ctx {
             hosts: &hosts,
-            sh,
+            sh: Some(sh),
             services: services.as_ref(),
         });
         let mut action = action;

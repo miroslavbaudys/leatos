@@ -5,7 +5,7 @@
 //! Runs before the heap exists: no allocation anywhere in this file.
 
 use super::{
-    BootInfo, IntxMap, IntxRoute, IrqChipInfo, MAX_MMIO, MAX_RESERVED, PciWindow, PcieInfo,
+    BootInfo, IntxMap, IntxRoute, IrqChipInfo, MAX_MMIO, MAX_RAM_EXTRA, MAX_RESERVED, PciWindow, PcieInfo,
     PowerMethod,
 };
 use devtree::{Node, Tree};
@@ -49,15 +49,23 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
     let blob: &'static [u8] = unsafe { core::slice::from_raw_parts(addr as *const u8, size) };
     let fdt = Tree::parse(blob).map_err(|_| "invalid FDT")?;
 
-    // The bank holding the kernel, from every `memory` node's `reg`.
-    let ram = fdt
-        .nodes()
-        .filter(|n| n.prop_str("device_type") == Some("memory"))
-        .filter_map(|n| n.reg())
-        .flatten()
-        .map(|(s, len)| (s as usize, len as usize))
+    // The bank holding the kernel, from every `memory` node's `reg`; the
+    // others (the Pi: RAM above the VideoCore's hole) for the heap.
+    let banks = || {
+        fdt.nodes()
+            .filter(|n| n.prop_str("device_type") == Some("memory") && n.enabled())
+            .filter_map(|n| n.reg())
+            .flatten()
+            .map(|(s, len)| (s as usize, len as usize))
+            .filter(|&(_, len)| len > 0)
+    };
+    let ram = banks()
         .find(|&(s, len)| kernel_start >= s && kernel_start < s + len)
         .ok_or("no memory region contains the kernel")?;
+    let mut ram_extra = [None; MAX_RAM_EXTRA];
+    for (slot, b) in ram_extra.iter_mut().zip(banks().filter(|&b| b != ram)) {
+        *slot = Some(b);
+    }
 
     // Device registers to map (mm::mmu), at CPU addresses.
     let mut mmio = [None; MAX_MMIO];
@@ -189,6 +197,7 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         cpus,
         cpu_ids,
         ram,
+        ram_extra,
         console_base,
         console_irq,
         power,

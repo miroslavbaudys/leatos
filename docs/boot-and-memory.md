@@ -45,7 +45,7 @@ __kernel_end → heap
    exception switches to SP_EL1. That's why a kernel stack overflow can still be reported.
 5. Zero `.bss`, apply the relocations (`R_AARCH64_RELATIVE`, docs/uefi-and-pie.md), then
    build a **coarse identity map** (one L1 table, 1 GiB blocks: the kernel's and the DTB's
-   GiB Normal, everything else Device; the rest of the RAM bank after discovery),
+   GiB Normal, everything else Device; the RAM banks after discovery),
    invalidate stale cache lines and turn on the MMU and caches. **This is
    required before running Rust code**: with the MMU off, all memory is Device,
    so unaligned accesses and atomic exclusives can fault on real cores (HVF).
@@ -53,7 +53,8 @@ __kernel_end → heap
 
 `kernel/src/main.rs` (`kmain`, called by `arch::aarch64::kernel_main`):
 7. Start the clock, discover hardware from the DTB (**no heap use before `heap::init`**), print the report.
-8. `heap::init`: the RAM bank's gaps around the kernel, the DTB and the boot module.
+8. `heap::init`: the RAM bank's gaps around the kernel, the DTB, the boot module and the
+   firmware's reserved RAM, then the DTB's other RAM banks (the Pi's RAM above 1 GiB).
 9. `mmu::init`: build **4 KiB-granular** tables from the heap and switch TTBR0
    (MMU off → swap → TLB flush → MMU on, which avoids break-before-make
    conflicts). It also sets **SCTLR.WXN**. Permissions: `.text` RX, `.rodata` and

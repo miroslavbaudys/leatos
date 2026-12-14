@@ -167,6 +167,9 @@ pub fn kmain(boot_arg: usize) -> ! {
     smp::spawn_recheck();
     if let Some((ports, hosts, shared)) = net {
         spawn_net(ports, hosts, shared, store);
+    } else {
+        // No NIC, so no `svc`: the console's CLI on its own.
+        executor::spawn_on(smp::online() - 1, Priority::Service, "console", cli::console_only());
     }
     // Kept for `pci::stop_bus_masters` before an in-RAM upgrade.
     pci::keep(pci);

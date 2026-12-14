@@ -216,12 +216,13 @@ fn align_up(x: usize) -> usize {
 const MIN_GAP: usize = 64 << 10;
 /// Gaps the kernel, the module, the kept firmware data and the firmware's
 /// reserved RAM can leave, and the persistent log's split of one of them.
-pub const MAX_GAPS: usize = 10;
+pub const MAX_GAPS: usize = 12;
 
-/// Free RAM of the kernel's RAM bank, whole pages: the bank minus the
-/// kernel image, the boot module (unless `module_carve=0`),
-/// `BootInfo::keep` and the persistent log ([`pstore_area`]), ascending,
-/// gaps under [`MIN_GAP`] left out. The heap and the staging area live in
+/// Free RAM, whole pages: the kernel's RAM bank and the others
+/// (`BootInfo::ram_extra`) minus the kernel image, the boot module (unless
+/// `module_carve=0`), `BootInfo::keep`, the firmware's reserved RAM and the
+/// persistent log ([`pstore_area`]); the kernel's bank first, each bank
+/// ascending, gaps under [`MIN_GAP`] left out. The heap and the staging area live in
 /// them; `mm::mmu::init` maps them RW.
 pub fn regions(info: &BootInfo) -> ([(usize, usize); MAX_GAPS], usize) {
     let (gaps, n) = gaps(info);
@@ -264,8 +265,19 @@ pub fn pstore_area(info: &BootInfo) -> Option<(usize, usize)> {
     (inside && room).then_some((at, len))
 }
 
+/// Every bank's free gaps: the kernel's bank first (in address order), then
+/// the others (`BootInfo::ram_extra`), each around the same holes.
 fn gaps(info: &BootInfo) -> ([(usize, usize); MAX_GAPS], usize) {
-    let (start, end) = (align_up(info.ram.0), align_down(info.ram.0 + info.ram.1));
+    let mut out = [(0, 0); MAX_GAPS];
+    let mut n = 0;
+    for bank in core::iter::once(info.ram).chain(info.ram_extra.into_iter().flatten()) {
+        n += bank_gaps(info, bank, &mut out[n..]);
+    }
+    (out, n)
+}
+
+fn bank_gaps(info: &BootInfo, bank: (usize, usize), out: &mut [(usize, usize)]) -> usize {
+    let (start, end) = (align_up(bank.0), align_down(bank.0 + bank.1));
     // As (start, end): the module and the kept data come as (start, length).
     let span = |r: Option<(usize, usize)>| r.map(|(a, l)| (a, a + l));
     let module = span(info.module.filter(|_| crate::config::module_carve()));
@@ -275,10 +287,9 @@ fn gaps(info: &BootInfo) -> ([(usize, usize); MAX_GAPS], usize) {
         .map(|r| r.map(|(lo, hi)| (align_down(lo), align_up(hi))));
     let m = holes.len();
     holes.sort_unstable_by_key(|h| h.map_or(usize::MAX, |(lo, _)| lo));
-    let mut out = [(0, 0); MAX_GAPS];
     let mut n = 0;
     let mut push = |lo: usize, hi: usize| {
-        if hi > lo && hi - lo >= MIN_GAP && n < MAX_GAPS {
+        if hi > lo && hi - lo >= MIN_GAP && n < out.len() {
             out[n] = (lo, hi);
             n += 1;
         }
@@ -290,7 +301,7 @@ fn gaps(info: &BootInfo) -> ([(usize, usize); MAX_GAPS], usize) {
         from = from.max(hi);
     }
     push(from, end);
-    (out, n)
+    n
 }
 
 /// [`pstore_spot`] of this boot (whether in use or not), for kexec.
@@ -310,9 +321,15 @@ pub fn init(info: &BootInfo) {
     if let Some(m) = info.module {
         MODULE.call_once(|| m);
     }
-    // Staging: the top of the highest gap, if it lies above the kernel (the
-    // next kernel is copied downwards from it) and is large enough.
-    if let Some(top) = gaps.last_mut().filter(|g| g.0 >= sym::kernel_end())
+    // Staging: the top of the kernel's bank's highest gap, if it lies above
+    // the kernel (the next kernel is copied downwards from it) and is large
+    // enough. Never in another bank: a kexec hands on the kernel's bank.
+    let bank_end = info.ram.0 + info.ram.1;
+    if let Some(top) = gaps
+        .iter_mut()
+        .filter(|g| g.1 <= bank_end)
+        .last()
+        .filter(|g| g.0 >= sym::kernel_end())
         && crate::arch::kexec::SUPPORTED
         && top.1 - top.0 >= 4 * STAGING_SIZE
     {
@@ -322,9 +339,10 @@ pub fn init(info: &BootInfo) {
     }
     let size: usize = gaps.iter().map(|g| g.1 - g.0).sum();
     let staging = STAGING.get().map_or(0, |&(_, l)| l);
+    let ram = info.ram.1 + info.ram_extra.iter().flatten().map(|b| b.1).sum::<usize>();
     LAYOUT.call_once(|| Layout {
-        ram: info.ram.1,
-        kernel: info.ram.1 - size - staging,
+        ram,
+        kernel: ram - size - staging,
         staging,
         heap: size,
     });
