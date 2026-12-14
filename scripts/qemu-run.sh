@@ -76,6 +76,11 @@
 #                        Intel 82576, driven by the same igb driver as the apu4's i211
 #   QEMU_WDT=1|0         attach QEMU's i6300esb PCI watchdog (default 1; the
 #                        router's hardware watchdog in the lab, both arches)
+#   QEMU_MACHINE=raspi4b aarch64 kernels: QEMU's Raspberry Pi 4B (BCM2711: GIC-400, PL011,
+#                        spin table, PM watchdog; no PCIe, no Ethernet, no disks) with the
+#                        CM4's device tree (scripts/lab/fetch-pi-dtb.sh), the kernel as a
+#                        flat arm64 Image through QEMU's Linux loader; TCG, 4 cores, 2 GiB
+#                        (docs/raspberry-pi.md). Only QEMU_APPEND, QEMU_EXTRA, QEMU_BIN apply
 #   QEMU_MACHINE=q35|pc  x86_64 machine (default q35); pc = i440fx, Proxmox's default type: no
 #                        ECAM (no ACPI MCFG), PCI through the legacy config ports
 #                        (docs/proxmox.md step 5). Not with QEMU_PROXMOX=1 (its q35 layout)
@@ -165,6 +170,27 @@ if [[ -z "${QEMU_ACCEL:-}" ]]; then
   else
     QEMU_ACCEL=tcg
   fi
+fi
+
+if [[ "${QEMU_MACHINE:-}" == raspi4b ]]; then
+  if [[ "$ARCH" != aarch64 || -z "$KERNEL" ]]; then
+    echo "QEMU_MACHINE=raspi4b: an aarch64 kernel given as the argument only" >&2; exit 2
+  fi
+  # No -accel: QEMU runs this machine under TCG (QEMU_ACCEL is ignored).
+  DTB="$(scripts/lab/fetch-pi-dtb.sh)"
+  IMAGE="$KERNEL"
+  if [[ "$(od -An -tx1 -N4 "$KERNEL" | tr -d ' ')" == "7f454c46" ]]; then
+    IMAGE="$KERNEL.raspi.img"
+    host="$(rustc -vV | sed -n 's/^host: //p')"
+    "$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-objcopy" -O binary "$KERNEL" "$IMAGE"
+  fi
+  APPEND="${QEMU_APPEND:-}"
+  case " $APPEND" in *" log="*) ;; *) APPEND="log=console${APPEND:+ $APPEND}" ;; esac
+  # shellcheck disable=SC2206
+  EXTRA=(${QEMU_EXTRA:-})
+  # QEMU warns that it disabled the nodes of devices it lacks (PCIe, GENET, RNG).
+  exec "${QEMU_BIN:-qemu-system-aarch64}" -machine raspi4b -dtb "$DTB" -kernel "$IMAGE" \
+    -append "$APPEND" -nographic ${EXTRA[@]+"${EXTRA[@]}"} "$@"
 fi
 
 # An x86_64 guest can only use hardware acceleration on an x86_64 host.

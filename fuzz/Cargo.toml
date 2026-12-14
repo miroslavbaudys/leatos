@@ -38,6 +38,7 @@ proto-wg = { path = "../crates/proto-wg" }
 proto-qga = { path = "../crates/proto-qga" }
 ata = { path = "../crates/ata" }
 nvme = { path = "../crates/nvme" }
+devtree = { path = "../crates/devtree" }
 disk-health = { path = "../crates/disk-health" }
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
@@ -252,6 +253,13 @@ bench = false
 [[bin]]
 name = "http_client"
 path = "fuzz_targets/http_client.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dtb"
+path = "fuzz_targets/dtb.rs"
 test = false
 doc = false
 bench = false

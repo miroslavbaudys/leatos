@@ -101,6 +101,9 @@ pub fn prepare(staging: &mut [u8], len: usize) -> Result<Prepared, String> {
     if !arch::kexec::SUPPORTED {
         return Err("in-RAM upgrade is not supported on this architecture".into());
     }
+    if let Some(why) = arch::kexec::unavailable() {
+        return Err(format!("in-RAM upgrade unavailable: {why}"));
+    }
     let base = staging.as_ptr() as u64;
     let elf = &staging[..len];
     let plan = boot_image::parse(elf, MACHINE, MIN_LOAD, base)
@@ -265,6 +268,9 @@ pub fn boot(store: Option<&mut Store>, pci: Option<&mut crate::pci::Pci>, hw: &m
     }
     if !arch::kexec::SUPPORTED {
         return set_source(String::from("boot partition"));
+    }
+    if let Some(why) = arch::kexec::unavailable() {
+        return set_source(format!("boot partition (stored kernels not entered: {why})"));
     }
     let Some(store) = store else {
         return set_source(String::from("boot partition (no store)"));

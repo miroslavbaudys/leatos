@@ -10,8 +10,11 @@ pub const TOP_LEVEL_SHIFT: usize = 30;
 pub const VA_BITS: u32 = 39;
 
 /// Device MMIO that is not described elsewhere: on QEMU virt the whole
-/// first GiB (GIC, UART, RTC, virtio-mmio, PCIe MMIO/PIO windows).
-pub const PLATFORM_MMIO: &[(usize, usize)] = &[(0, 1 << 30)];
+/// first GiB (GIC, UART, RTC, virtio-mmio, PCIe MMIO/PIO windows). On
+/// boards (the Raspberry Pi: RAM from 0) none: `BootInfo::mmio` names it.
+pub fn platform_mmio(info: &crate::platform::BootInfo) -> &'static [(usize, usize)] {
+    if info.virtual_machine { &[(0, 1 << 30)] } else { &[] }
+}
 
 const VALID: u64 = 1 << 0;
 const TABLE: u64 = 1 << 1; // table (L1/L2) or page (L3); clear = block

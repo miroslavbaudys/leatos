@@ -64,6 +64,7 @@ pub fn discover(boot_arg: usize) -> Result<BootInfo, &'static str> {
     // SAFETY: called once at boot; the DTB lies in RAM that stays mapped
     // (read-only) for the kernel's lifetime (BootInfo::keep).
     let mut info = unsafe { crate::platform::dtb::discover(boot_arg, sym::kernel_start()) }?;
+    smp::set_release(&info.cpu_release);
     let mb2 = MB2_INFO.load(Ordering::Relaxed);
     if mb2 != 0 {
         let si = multiboot2::parse(mb2, sym::kernel_start(), sym::kernel_end())?;

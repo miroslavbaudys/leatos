@@ -51,6 +51,10 @@ pub enum IrqChipInfo {
 pub enum PowerMethod {
     PsciHvc,
     PsciSmc,
+    /// No PSCI (the Raspberry Pi's own firmware): reset and power-off
+    /// through the BCM2835/2711 power-management block's watchdog.
+    #[allow(dead_code)] // read by the aarch64 backend only
+    Bcm2835Pm { base: usize },
     /// ACPI S5 (soft off): write `SLP_TYP | SLP_EN` to the PM1 control
     /// register(s) (I/O ports from the FADT, `SLP_TYP` from the DSDT `\_S5`).
     #[allow(dead_code)] // fields are read by the x86_64 backend only
@@ -177,7 +181,25 @@ pub struct BootInfo {
     /// linear framebuffer, or EGA text): `drivers::screen` draws the
     /// console there.
     pub framebuffer: Option<boot_image::multiboot2::Framebuffer>,
+    /// Device registers the firmware tables name, at CPU addresses (start,
+    /// length): the console, the interrupt controller, the reset block.
+    /// `mm::mmu` maps those `arch::mmu::platform_mmio` does not cover.
+    pub mmio: [Option<(usize, usize)>; MAX_MMIO],
+    /// RAM the firmware keeps (start, length): DTB `/memreserve/` and
+    /// `/reserved-memory`. Left out of the heap and unmapped.
+    pub reserved: [Option<(usize, usize)>; MAX_RESERVED],
+    /// Reserved regions that did not fit in `reserved` (reported).
+    pub reserved_dropped: usize,
+    /// Per core (as `cpu_ids`): the spin-table release address it polls
+    /// for its entry point, 0 = started by PSCI (aarch64 DTB
+    /// `enable-method = "spin-table"`; x86_64: unused).
+    pub cpu_release: [u64; crate::smp::MAX_CORES],
 }
+
+/// Entries of [`BootInfo::mmio`].
+pub const MAX_MMIO: usize = 6;
+/// Entries of [`BootInfo::reserved`].
+pub const MAX_RESERVED: usize = 4;
 
 impl BootInfo {
     pub fn print(&self) {
@@ -198,11 +220,28 @@ impl BootInfo {
             if offset < 0 { "-" } else { "+" },
             offset.unsigned_abs()
         );
+        for (start, len) in self.reserved.iter().flatten() {
+            println!("  reserved        : {start:#x}..{:#x} (firmware)", start + len);
+        }
+        if self.reserved_dropped > 0 {
+            println!(
+                "  reserved        : {} more region(s) NOT kept out of the heap",
+                self.reserved_dropped
+            );
+        }
+        if self.cpu_release.iter().any(|&r| r != 0) {
+            println!("  smp method      : spin-table");
+        }
         match self.console_base {
             Some(b) => println!("  console         : {b:#x}"),
             None => println!("  console         : default address"),
         }
-        println!("  power           : {:?}", self.power);
+        match self.power {
+            PowerMethod::Bcm2835Pm { base } => {
+                println!("  power           : BCM2835 PM watchdog {base:#x} (no PSCI)")
+            }
+            p => println!("  power           : {p:?}"),
+        }
         println!(
             "  machine         : {}",
             if self.kvm {

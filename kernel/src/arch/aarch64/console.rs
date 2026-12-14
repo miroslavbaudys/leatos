@@ -1,6 +1,11 @@
-//! PL011 UART console backend. QEMU's PL011 needs no initialisation: poll
-//! the TX-FIFO-full flag and write bytes. Receive: the RX and RX-timeout
+//! PL011 UART console backend. QEMU's PL011 needs no initialisation, and
+//! on the Raspberry Pi the firmware sets it up (`enable_uart=1`): poll the
+//! TX-FIFO-full flag and write bytes. Receive: the RX and RX-timeout
 //! interrupts drain the FIFO into `crate::console`'s ring.
+//!
+//! Nothing is written before `init`: QEMU virt's address is RAM on other
+//! boards (the Pi's RAM starts at 0), so `kmain` sets the console up from
+//! the device tree before its first line.
 
 use crate::mmio::Region;
 use spin::Mutex;
@@ -22,7 +27,7 @@ fn new_region(base: usize) -> Region {
     unsafe { Region::new(base, SIZE) }
 }
 
-/// Switch to the address from the firmware tables.
+/// Switch to the address from the firmware tables (`None`: QEMU virt's).
 pub fn init(base: Option<usize>) {
     let base = base.unwrap_or(DEFAULT_BASE);
     *UART.lock() = Some(new_region(base));
@@ -48,9 +53,9 @@ fn write_with(uart: &mut Region, s: &str) {
 
 /// Write a string (thread context only, never from IRQ handlers).
 pub fn write_str(s: &str) {
-    let mut guard = UART.lock();
-    let uart = guard.get_or_insert_with(|| new_region(DEFAULT_BASE));
-    write_with(uart, s);
+    if let Some(uart) = UART.lock().as_mut() {
+        write_with(uart, s);
+    }
 }
 
 /// The receive side: a second view of the same PL011 (data and interrupt
@@ -109,9 +114,9 @@ pub fn rx_irq_setup(info: &crate::platform::BootInfo) -> Option<(u32, crate::irq
 
 /// Let the PL011 raise its receive and receive-timeout interrupts.
 pub fn rx_irq_enable() {
-    let mut guard = UART.lock();
-    let uart = guard.get_or_insert_with(|| new_region(DEFAULT_BASE));
-    uart.write32(UARTIMSC, INT_RX | INT_RT);
+    if let Some(uart) = UART.lock().as_mut() {
+        uart.write32(UARTIMSC, INT_RX | INT_RT);
+    }
 }
 
 /// No legacy text screen on aarch64 (`drivers::screen`).

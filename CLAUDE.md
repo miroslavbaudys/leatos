@@ -34,7 +34,7 @@ Keep them current when you change what they describe; keep this file to the map 
 - `crates/`: sans-IO protocol and policy crates: `fwd` (forwarder, conntrack/NAT, firewall, routes,
   fragments), `qdisc` (CoDel, fq_codel, CAKE),
   `proto-{dhcp,dns,dot,pppoe,sntp,mdns,http,tcp,wg,qga}`, `auth`, `cli`, `text-screen` (the console
-  on a screen), `ps2-kbd` (its keyboard), `config` (`config.toml` schema v2, docs/config-v2.md),
+  on a screen), `ps2-kbd` (its keyboard), `devtree` (the aarch64 device tree reader), `config` (`config.toml` schema v2, docs/config-v2.md),
   `config-store` (power-fail-safe store), `boot-image`, `install-image` (installer image format,
   docs/install.md), `disk-health` + `ata` (disk health, docs/disk-health.md), `nvme` (M20: NVMe
   commands, queues, Identify, health logs).
@@ -42,7 +42,7 @@ Keep them current when you change what they describe; keep this file to the map 
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
   `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `data`, `dns_tcp`,
   `auth`, `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`, `ata`, `nvme`, `blocklist`,
-  `http_client`, `json_patch` (seeds in `fuzz/seeds/json_patch`);
+  `http_client`, `json_patch` (seeds in `fuzz/seeds/json_patch`), `dtb`;
   shared builders in `fuzz/src/lib.rs`.
 - `efi/`: `leatos-efi`, the UEFI loader for x86_64 and aarch64 (docs/uefi-and-pie.md §3): reads
   `\boot\leatos` + `\boot\cmdline`, places the kernel (`boot_image::efi`), exits boot services,
@@ -73,6 +73,7 @@ Keep them current when you change what they describe; keep this file to the map 
   local-stack (done in QEMU: smoltcp for TCP only), own-tcp (done in QEMU: smoltcp removed),
   proxmox (plan: leatos as a KVM / Proxmox guest), install (plan: ISO / USB installer, AHCI),
   uefi-and-pie (plan: position-independent kernel, own UEFI stub, groundwork for aarch64 boards),
+  raspberry-pi (M27: the Pi 4 / CM4; QEMU `raspi4b` done, the board open),
   disk-health (plan: SMART for ATA, NVMe health and NVMe storage), redirect-improvement
   (plan: iptables-style redirects to the router, IPv6 redirects),
   web-ui (plan: the web interface from sources in `web/`, built into `mgmt.html`),
@@ -156,6 +157,8 @@ Keep them current when you change what they describe; keep this file to the map 
 - `cargo kbuild [--release]` builds the kernel; `cargo krun` boots it (`Ctrl-A X` quits;
   `QEMU_NET=user` adds 2 NICs). x86_64: `cargo kbuild-x86` / `krun-x86`.
 - `cargo kcheck-x86`: type-check neutral code for x86_64 (**must stay green**).
+- `QEMU_MACHINE=raspi4b cargo krun`: the kernel on QEMU's Raspberry Pi 4B with the CM4's
+  device tree (TCG, no network; docs/raspberry-pi.md).
 - `cargo kbuild-efi [--release]`, `cargo kclippy-efi`: the UEFI loader (`BOOTX64.EFI`);
   `kbuild-efi-a64`, `kclippy-efi-a64`: `BOOTAA64.EFI`.
 - `cargo kclippy [--features <f>]` and `cargo kclippy-x86 [--features <f>]`: run for each of
@@ -215,6 +218,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | arch, boot, IRQ, timer, PCI, drivers | smoke + lab with `LEATOS_ARCH=x86_64` |
 | executor, timer, IRQ, smp, arch, datapath | smoke + lab with `QEMU_SMP=4` (HVF and TCG) |
 | aarch64 GIC (`gicv2`, `gicv3`, `irqchip`), IRQ entry | smoke, lab and aarch64 upgrade-test with `QEMU_ACCEL=tcg QEMU_GIC=2 QEMU_SMP=4`, smoke with GICv3 (HVF and TCG) |
+| device tree (`crates/devtree`, `platform/dtb.rs`), aarch64 boot, spin table, PM power | smoke (HVF; TCG `QEMU_GIC=2`; `SMOKE_CASES=raspi` and its controls), `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64` smoke, aarch64 upgrade-test; fuzz `dtb` |
 | x86 boot, linker scripts | `LEATOS_BOOT=limine scripts/smoke-test.sh` |
 | igb driver, datapath | smoke + lab with `QEMU_NIC=igb` |
 | datapath, VLAN, zones, services | `LAB_GUEST=1` (also `QEMU_SMP=4`, `QEMU_NIC=igb`, x86_64, TCG) |

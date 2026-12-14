@@ -65,8 +65,9 @@ zerocopy = { version = "0.8", default-features = false }
 bitflags = { version = "2", default-features = false }
 safe-mmio = "0.4"
 
+# The device tree reader (platform/dtb.rs).
 [target.'cfg(target_arch = "aarch64")'.dependencies]
-fdt = "0.1.5"
+devtree.workspace = true
 aarch64-cpu = "12"
 
 # The PS/2 keyboard decoder (arch/x86_64/kbd.rs).

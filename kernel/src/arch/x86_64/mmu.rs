@@ -10,8 +10,12 @@ pub const VA_BITS: u32 = 48;
 /// Interrupt controllers at their architectural addresses: IOAPIC and local
 /// APIC (the ACPI MADT reports these; on PCs they never move). PCIe ECAM is
 /// mapped from `BootInfo`.
-pub const PLATFORM_MMIO: &[(usize, usize)] =
+const PLATFORM_MMIO: &[(usize, usize)] =
     &[(0xfec0_0000, 0xfec0_1000), (0xfee0_0000, 0xfee0_1000)];
+
+pub fn platform_mmio(_info: &crate::platform::BootInfo) -> &'static [(usize, usize)] {
+    PLATFORM_MMIO
+}
 
 const PRESENT: u64 = 1 << 0;
 const WRITABLE: u64 = 1 << 1;

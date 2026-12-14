@@ -15,6 +15,12 @@ Variables that work with any QEMU-based script:
 - `QEMU_NIC=igb`: router NICs are QEMU's 82576 instead of virtio-net.
 - `QEMU_GIC=2` (aarch64, with `QEMU_ACCEL=tcg`: HVF emulates no GICv2): QEMU `virt` with a GICv2,
   as the Raspberry Pi 4 / CM4's GIC-400; the boot line `irqchip : GICv2 up` shows it was used.
+- `QEMU_MACHINE=raspi4b` (aarch64 `-kernel` boots; scripts/qemu-run.sh): QEMU's Raspberry Pi 4B
+  with the CM4's device tree (pinned, `scripts/lab/fetch-pi-dtb.sh`), TCG, no PCIe or Ethernet.
+  Smoke case `raspi` (docs/raspberry-pi.md): translated console, GICv2, 4 cores through the
+  spin table, the firmware's spin table outside the heap, the PM watchdog's power-off ending
+  QEMU and its reset after a panic; controls `QEMU_APPEND=cores=1` and `QEMU_APPEND=panic=halt`
+  fail it.
 - `LEATOS_ARCH=x86_64`: the x86_64 kernel (TCG; the client and ISP VMs stay aarch64).
 - `QEMU_STORE=img`: attach a store image as virtio-blk, as an SD card with `QEMU_STORE_BUS=sd`,
   as a SATA disk with `QEMU_STORE_BUS=ahci`, on virtio-scsi with `QEMU_STORE_BUS=scsi`

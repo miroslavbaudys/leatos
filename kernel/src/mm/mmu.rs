@@ -174,8 +174,20 @@ fn align_up(x: usize) -> usize {
 pub fn init(info: &BootInfo) {
     let mut space = AddressSpace::new();
 
-    for &(start, end) in hw::PLATFORM_MMIO {
+    let platform = hw::platform_mmio(info);
+    for &(start, end) in platform {
         space.map(start, end, Perm::Device);
+    }
+    // Device registers from the firmware tables, where not covered above.
+    for &(start, len) in info.mmio.iter().flatten() {
+        let (lo, hi) = (align_down(start), align_up(start + len.max(1)));
+        if !platform.iter().any(|&(s, e)| s <= lo && hi <= e) {
+            for page in (lo..hi).step_by(PAGE) {
+                if !space.is_mapped(page) {
+                    space.map(page, page + PAGE, Perm::Device);
+                }
+            }
+        }
     }
     if let Some(p) = info.pcie.filter(|p| !p.ports) {
         space.map(

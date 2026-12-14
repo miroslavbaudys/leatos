@@ -29,14 +29,17 @@
 //!   unmask/mask). SMP: `IPI_INTID`, `init_secondary()` (this core's
 //!   interface), `send_ipi(core)` (wake/stop IPI)
 //! - `smp`: `start(core, hw_id, exc_stack_top, stack_top)` (start a
-//!   secondary core, which then calls `crate::smp::secondary_main`)
+//!   secondary core, which then calls `crate::smp::secondary_main`;
+//!   aarch64: PSCI `CPU_ON`, or the spin table of `BootInfo::cpu_release`)
 //! - `timer`: `frequency`, `frequency_source` (where it came from, and an
 //!   independent measurement if there is one), `ticks`, `ticks_ordered` (after
 //!   every earlier instruction: cross-core comparisons), `set_deadline`, `stop`,
 //!   `mask_from_irq`
 //! - `mmu`: descriptor encoding (`LEVELS`, `TOP_LEVEL_SHIFT`, `VA_BITS`,
 //!   `block_allowed`, `is_valid`, `is_table`, `desc_addr`, `table_desc`,
-//!   `leaf_desc`), `PLATFORM_MMIO`, `unsafe fn activate(root)`,
+//!   `leaf_desc`), `platform_mmio(&BootInfo)` (device ranges mapped whole:
+//!   x86_64 the APICs, aarch64 QEMU virt's first GiB, boards none; the rest
+//!   comes from `BootInfo::mmio`), `unsafe fn activate(root)`,
 //!   `sync_tables` (after adding entries to the live tables)
 //! - `serial2`: the guest agent's UART (x86_64: COM2 0x2f8, ISA IRQ 3;
 //!   aarch64: none): `init() -> bool` (found), `irq_setup(&BootInfo)`,
@@ -55,7 +58,8 @@
 //! - `watchdog`: `probe(smbus_rev) -> Option<Box<dyn HwWatchdog>>`: a
 //!   chipset watchdog (x86_64: the AMD FCH's, given the revision of its
 //!   SMBus function; aarch64: none)
-//! - `kexec`: `SUPPORTED`, `SCRATCH_SIZE`,
+//! - `kexec`: `SUPPORTED`, `unavailable() -> Option<&str>` (why not now:
+//!   aarch64 without PSCI with cores started), `SCRATCH_SIZE`,
 //!   `exec(flat, dst, entry, cmdline, scratch) -> !` (enter a new kernel in
 //!   RAM), `is_free_ram(start, len)` (inside one region the firmware's
 //!   memory map calls available RAM)

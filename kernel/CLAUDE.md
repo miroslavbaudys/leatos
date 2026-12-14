@@ -9,8 +9,11 @@ Boot arguments: docs/boot-arguments.md.
 - `src/arch/`: **all** CPU-specific code. `arch/mod.rs` documents the API every backend provides.
   - `aarch64/`: boot.S, cpu, exceptions + IRQ entry, irqchip = `gicv3` or `gicv2` (GIC-400,
     Raspberry Pi 4 / CM4; from the DTB, `QEMU_GIC=2` under TCG), timer, mmu descriptors,
-    power = PSCI, console = PL011, smp = PSCI `CPU_ON` (and `CPU_OFF` from `park` before a
-    kexec), kexec (+ kexec.S: MMU off, copy, enter with the DTB + Multiboot2 info); rtc and
+    power = PSCI or, without it (the Pi's firmware), the BCM2711 PM watchdog (reset; power-off =
+    reset into the firmware's halt), console = PL011 (nothing written before `init`: `kmain`
+    sets it up from the DTB before its first line), smp = PSCI `CPU_ON` (and `CPU_OFF` from
+    `park` before a kexec) or a spin table (`cpu-release-addr` ← `_secondary_spin`; then
+    `kexec::unavailable` refuses in-RAM upgrades), kexec (+ kexec.S: MMU off, copy, enter with the DTB + Multiboot2 info); rtc and
     watchdog are stubs. Whichever core enters `boot.S` boots (after a kexec: the services core).
   - `x86_64/`: boot.S = PVH + Multiboot2 entry → long mode, AP trampoline; isr.S; exceptions =
     IDT/TSS/IST; irqchip = local APIC + MSI-X (+ IOAPIC entries for ISA IRQs from the MADT only:
@@ -26,7 +29,11 @@ Boot arguments: docs/boot-arguments.md.
     serial2 = COM2 (0x2f8, ISA IRQ 3 → vector 36, NAPI at the device: the IRQ clears IER) for
     the guest agent (`net::qga`); pci = config mechanism #1 (0xCF8/0xCFC, `PortCam`, one lock
     per address/data pair) when ACPI has no MCFG (QEMU `pc` / i440fx; `pci_ports=0` off).
-- `src/platform/`: the neutral `BootInfo` (no allocation); `dtb.rs` (aarch64); `pvh.rs` /
+- `src/platform/`: the neutral `BootInfo` (no allocation); `dtb.rs` (aarch64, through
+  `crates/devtree`: addresses through `ranges`, console from `stdout-path`, `BootInfo::mmio` =
+  device registers `mm::mmu` maps beyond `arch::mmu::platform_mmio` (virt's first GiB, only on
+  virt), `BootInfo::reserved` = `/memreserve/` + `/reserved-memory`, kept out of the heap,
+  `cpu_release` = spin-table addresses; docs/raspberry-pi.md); `pvh.rs` /
   `multiboot2.rs` + `acpi.rs` over `phys.rs` (x86_64: one unsafe byte-view constructor, safe
   parsers). `BootInfo.framebuffer`: Multiboot2 tag 8 (`drivers::screen`). `BootInfo.module`:
   the first boot module (Multiboot2 tag 3, PVH modlist = QEMU `-initrd`), the installer's image

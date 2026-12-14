@@ -230,6 +230,16 @@ inval:
     bl      kernel_main             // never returns
 
 // ---- Secondary cores ---------------------------------------------------------
+// Spin-table entry (the Raspberry Pi's firmware: no PSCI): the core jumps
+// here with the MMU off and no argument; its index is in spin_core, which
+// the boot core wrote and cleaned to the point of coherency before the
+// release (cores start one at a time).
+.global _secondary_spin
+_secondary_spin:
+    adr_l   x0, spin_core
+    ldr     x0, [x0]
+    b       _secondary_start
+
 // Entered from PSCI CPU_ON with the MMU off, x0 = core index (context ID).
 // Turns on the MMU with the kernel's final tables (secondary_ttbr, cleaned
 // to the point of coherency by the boot core: with the MMU off this load

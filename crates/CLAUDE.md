@@ -263,6 +263,13 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   low 32 bits; 233 never used as wear; 241 checked against Device Statistics
   (`CountersDisagree`). Fixtures in `tests/fixtures` (QEMU, the apu4's mSATA, serial blanked);
   fuzz target `ata`.
+- `devtree`: the flattened device tree reader for `kernel/src/platform/dtb.rs` (replaced the
+  `fdt` crate, which panicked on the NOP tokens libfdt edits leave): every walk skips NOPs,
+  every read bounds-checked (a bad blob: `None`, never a panic), no allocation (used before the
+  heap). `Node` carries its ancestors (≤ `MAX_DEPTH`), so `Tree::cpu_addr` / `Node::reg_cpu`
+  translate a bus address through each ancestor's `ranges` (the Pi: `0x7e..` → `0xfe..`);
+  paths, aliases, `stdout`, `find_compatible` (enabled nodes), `/memreserve/`. Tests on built
+  blobs (Pi and virt layouts, NOPs, every truncation and byte flip); fuzz target `dtb`.
 - `ps2-kbd`: PS/2 scan codes (set 1) to the bytes a serial terminal sends (US layout, Shift,
   Caps Lock, Ctrl-letter, arrows / Home / End / Delete as VT100 sequences, keypad with Num Lock);
   the kernel's `arch::kbd`; fuzz target `ps2_kbd`.

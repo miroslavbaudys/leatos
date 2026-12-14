@@ -19,6 +19,11 @@ use spin::Once;
 
 pub const SUPPORTED: bool = true;
 
+/// Why this machine cannot enter another kernel now: always can.
+pub fn unavailable() -> Option<&'static str> {
+    None
+}
+
 struct BootFacts {
     mmap: [MmapEntry; crate::platform::pvh::MAX_MMAP],
     mmap_len: usize,

@@ -56,6 +56,13 @@ use executor::Priority;
 /// and a valid stack. `boot_arg` is the firmware hand-off (DTB address in x0).
 pub fn kmain(boot_arg: usize) -> ! {
     timer::init_clock();
+    // The console first (the device tree names it on aarch64 boards), so
+    // nothing is written to a guessed address; discovery prints nothing.
+    let info = arch::discover(boot_arg).unwrap_or_else(|e| {
+        arch::console::init(None);
+        panic!("platform discovery: {e}")
+    });
+    arch::console::init(info.console_base);
     println!();
     println!(
         "leatos {} — bare metal (build {})",
@@ -63,9 +70,6 @@ pub fn kmain(boot_arg: usize) -> ! {
         env!("LEATOS_BUILD")
     );
     println!("  privilege level : {}", arch::cpu::privilege_level());
-
-    let info = arch::discover(boot_arg).unwrap_or_else(|e| panic!("platform discovery: {e}"));
-    arch::console::init(info.console_base);
     drivers::screen::early(&info);
     arch::power::init(info.power);
     info.print();

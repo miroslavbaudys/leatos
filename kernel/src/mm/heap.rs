@@ -214,9 +214,9 @@ fn align_up(x: usize) -> usize {
 
 /// Gaps smaller than this are left out (not worth a heap span).
 const MIN_GAP: usize = 64 << 10;
-/// Gaps the kernel, the module and the kept firmware data can leave, and
-/// the persistent log's split of one of them.
-pub const MAX_GAPS: usize = 6;
+/// Gaps the kernel, the module, the kept firmware data and the firmware's
+/// reserved RAM can leave, and the persistent log's split of one of them.
+pub const MAX_GAPS: usize = 10;
 
 /// Free RAM of the kernel's RAM bank, whole pages: the bank minus the
 /// kernel image, the boot module (unless `module_carve=0`),
@@ -270,7 +270,8 @@ fn gaps(info: &BootInfo) -> ([(usize, usize); MAX_GAPS], usize) {
     let span = |r: Option<(usize, usize)>| r.map(|(a, l)| (a, a + l));
     let module = span(info.module.filter(|_| crate::config::module_carve()));
     let kernel = Some((sym::kernel_start(), sym::kernel_end()));
-    let mut holes = [kernel, module, span(info.keep)]
+    let [r0, r1, r2, r3] = info.reserved.map(span);
+    let mut holes = [kernel, module, span(info.keep), r0, r1, r2, r3]
         .map(|r| r.map(|(lo, hi)| (align_down(lo), align_up(hi))));
     let m = holes.len();
     holes.sort_unstable_by_key(|h| h.map_or(usize::MAX, |(lo, _)| lo));

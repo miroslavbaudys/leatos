@@ -1,10 +1,14 @@
-//! Device-tree backend: QEMU `virt` (and other DTB platforms) → [`BootInfo`].
+//! Device-tree backend: QEMU `virt`, the Raspberry Pi 4 / CM4 (and other
+//! DTB platforms) → [`BootInfo`], through `crates/devtree` (tolerates the
+//! NOPs firmware edits leave, translates bus addresses through `ranges`).
 //!
 //! Runs before the heap exists: no allocation anywhere in this file.
 
-use super::{BootInfo, IntxMap, IntxRoute, IrqChipInfo, PciWindow, PcieInfo, PowerMethod};
-use fdt::Fdt;
-use fdt::node::FdtNode;
+use super::{
+    BootInfo, IntxMap, IntxRoute, IrqChipInfo, MAX_MMIO, MAX_RESERVED, PciWindow, PcieInfo,
+    PowerMethod,
+};
+use devtree::{Node, Tree};
 
 /// QEMU places the DTB at the start of RAM for bare-metal ELF boots.
 const QEMU_VIRT_DTB: usize = 0x4000_0000;
@@ -18,6 +22,10 @@ const GICV2_COMPATIBLE: &[&str] = &[
     "arm,cortex-a9-gic",
     "arm,cortex-a7-gic",
 ];
+const PL011: &[&str] = &["arm,pl011"];
+/// The Raspberry Pi 4's power-management block: reset and watchdog.
+const BCM2835_PM: &[&str] = &["brcm,bcm2835-pm-wdt", "brcm,bcm2835-pm", "brcm,bcm2711-pm"];
+
 /// Fallback: ARM generic virtual timer PPI 11 = INTID 27.
 const DEFAULT_VTIMER_INTID: u32 = 27;
 
@@ -32,93 +40,153 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         // SAFETY: candidates are non-zero RAM addresses, identity-mapped.
         .find(|&a| a != 0 && unsafe { has_magic(a) })
         .ok_or("no FDT magic at x0 or 0x4000_0000")?;
-    // SAFETY: magic checked above; caller guarantees lifetime.
-    let fdt = unsafe { Fdt::from_ptr(addr as *const u8) }.map_err(|_| "invalid FDT")?;
+    // SAFETY: the magic at `addr` was read above, so its 8-byte header
+    // (magic, totalsize) is readable too.
+    let header = unsafe { core::slice::from_raw_parts(addr as *const u8, 8) };
+    let size = devtree::total_size(header).ok_or("invalid FDT")?;
+    // SAFETY: the caller guarantees the DTB (totalsize bytes from its
+    // header) stays mapped and unmodified for the kernel's lifetime.
+    let blob: &'static [u8] = unsafe { core::slice::from_raw_parts(addr as *const u8, size) };
+    let fdt = Tree::parse(blob).map_err(|_| "invalid FDT")?;
 
+    // The bank holding the kernel, from every `memory` node's `reg`.
     let ram = fdt
-        .memory()
-        .regions()
-        .filter_map(|r| Some((r.starting_address as usize, r.size?)))
+        .nodes()
+        .filter(|n| n.prop_str("device_type") == Some("memory"))
+        .filter_map(|n| n.reg())
+        .flatten()
+        .map(|(s, len)| (s as usize, len as usize))
         .find(|&(s, len)| kernel_start >= s && kernel_start < s + len)
         .ok_or("no memory region contains the kernel")?;
 
-    let uart = fdt.find_compatible(&["arm,pl011"]);
-    let console_base = uart
-        .and_then(|n| n.reg()?.next())
-        .map(|r| r.starting_address as usize);
+    // Device registers to map (mm::mmu), at CPU addresses.
+    let mut mmio = [None; MAX_MMIO];
+    let mut add_mmio = |r: Option<(usize, usize)>| {
+        if let (Some(r), Some(slot)) = (r, mmio.iter_mut().find(|m| m.is_none())) {
+            *slot = Some(r);
+        }
+    };
+
+    // The console: `/chosen/stdout-path` if it names a PL011 (the Pi's
+    // firmware points it at whichever UART is on GPIO 14/15), else the
+    // first enabled PL011.
+    let uart = fdt
+        .stdout()
+        .filter(|n| n.compatible(PL011) && n.enabled())
+        .or_else(|| fdt.find_compatible(PL011));
+    let console = uart.and_then(|n| reg_cpu(&n, 0));
+    add_mmio(console);
+    let console_base = console.map(|(base, _)| base);
     // `interrupts = <type num flags>` (GIC, 3 cells).
     let console_irq = uart.and_then(|n| {
-        let mut cells = be_u32s(n.property("interrupts")?.value);
+        let mut cells = n.cells("interrupts")?;
         Some(gic_intid(cells.next()?, cells.next()?))
     });
 
-    let power = match fdt
-        .find_node("/psci")
-        .and_then(|n| n.property("method"))
-        .and_then(|p| p.as_str())
-    {
+    // PSCI if the firmware offers it (QEMU, TF-A, UEFI on the Pi), else
+    // the Broadcom PM block (the Pi's own firmware: no PSCI).
+    let power = match fdt.find_path("/psci").and_then(|n| n.prop_str("method")) {
         Some("smc") => PowerMethod::PsciSmc,
-        _ => PowerMethod::PsciHvc,
+        Some(_) => PowerMethod::PsciHvc,
+        None => match fdt.find_compatible(BCM2835_PM).and_then(|n| reg_cpu(&n, 0)) {
+            Some(pm) => {
+                add_mmio(Some(pm));
+                PowerMethod::Bcm2835Pm { base: pm.0 }
+            }
+            None => PowerMethod::PsciHvc,
+        },
     };
 
     let gic3 = fdt.find_compatible(&["arm,gic-v3"]);
-    let gic2 = fdt.find_compatible(GICV2_COMPATIBLE);
-    let gic_node = gic3.or(gic2);
+    let gic_node = gic3.or_else(|| fdt.find_compatible(GICV2_COMPATIBLE));
     let irqchip = gic_node.and_then(|n| {
-        let mut regs = n.reg()?;
-        let d = regs.next()?.starting_address as usize;
-        let r = regs.next()?;
+        let d = reg_cpu(&n, 0)?;
+        let r = reg_cpu(&n, 1)?;
+        add_mmio(Some(d));
+        add_mmio(Some(r));
         Some(if gic3.is_some() {
             IrqChipInfo::GicV3 {
-                gicd: d,
-                gicr: r.starting_address as usize,
-                gicr_size: r.size.unwrap_or(0),
+                gicd: d.0,
+                gicr: r.0,
+                gicr_size: r.1,
             }
         } else {
-            IrqChipInfo::GicV2 {
-                gicd: d,
-                gicc: r.starting_address as usize,
-            }
+            IrqChipInfo::GicV2 { gicd: d.0, gicc: r.0 }
         })
     });
 
     let timer_intid = fdt
         .find_compatible(&["arm,armv8-timer"])
-        .and_then(vtimer_intid)
+        .and_then(|n| vtimer_intid(&n))
         .unwrap_or(DEFAULT_VTIMER_INTID);
 
-    let gic_addr_cells = gic_node
-        .map(|n| cell_prop(&n, "#address-cells").unwrap_or(0))
-        .unwrap_or(0);
+    let gic_addr_cells = gic_node.and_then(|n| n.prop_u32("#address-cells")).unwrap_or(0);
     let pcie = fdt
         .find_compatible(&["pci-host-ecam-generic"])
-        .and_then(|n| pcie_info(n, gic_addr_cells as usize));
+        .and_then(|n| pcie_info(&n, gic_addr_cells as usize));
 
     // QEMU's `virt` machine identifies itself in the root node.
     let virtual_machine = fdt
-        .find_node("/")
-        .and_then(|n| n.compatible())
-        .is_some_and(|c| c.all().any(|s| s == "linux,dummy-virt"));
+        .root()
+        .is_some_and(|n| n.compatible(&["linux,dummy-virt"]));
 
     // The DTB stays mapped for the kernel's lifetime (caller contract), so
     // borrowing its strings as 'static is sound.
-    let bootargs: &'static str = fdt.chosen().bootargs().unwrap_or("");
+    let bootargs: &'static str =
+        fdt.find_path("/chosen").and_then(|n| n.prop_str("bootargs")).unwrap_or("");
 
-    // Core IDs (MPIDR affinity, `reg`), the boot core (ours) first.
+    // Core IDs (MPIDR affinity, `reg`), the boot core (ours) first, and
+    // where a spin-table core waits for its entry address (0: PSCI).
     let mut cpu_ids = [0u64; crate::smp::MAX_CORES];
+    let mut cpu_release = [0u64; crate::smp::MAX_CORES];
     let boot = crate::arch::cpu::hw_core_id();
     let mut n = 1;
+    let mut cpus = 0;
     cpu_ids[0] = boot;
-    for c in fdt.cpus() {
-        let id = c.ids().first() as u64;
-        if id != boot && n < cpu_ids.len() {
+    let cpu_nodes = fdt
+        .find_path("/cpus")
+        .into_iter()
+        .flat_map(|c| c.children())
+        .filter(|c| c.prop_str("device_type") == Some("cpu") && c.enabled());
+    for c in cpu_nodes {
+        let Some((id, _)) = c.reg().and_then(|mut r| r.next()) else { continue };
+        cpus += 1;
+        let release = if c.prop_str("enable-method") == Some("spin-table") {
+            c.cells("cpu-release-addr")
+                .map_or(0, |w| w.fold(0u64, |a, w| a << 32 | w as u64))
+        } else {
+            0
+        };
+        if id == boot {
+            cpu_release[0] = release;
+        } else if n < cpu_ids.len() {
             cpu_ids[n] = id;
+            cpu_release[n] = release;
             n += 1;
         }
     }
+
+    // RAM the firmware still uses: /memreserve/ (the Pi's spin table at
+    // 0..4 KiB) and /reserved-memory nodes with a fixed `reg`.
+    let mut reserved = [None; MAX_RESERVED];
+    let mut reserved_dropped = 0;
+    let rmem = fdt
+        .find_path("/reserved-memory")
+        .into_iter()
+        .flat_map(|n| n.children())
+        .filter(|n| n.enabled())
+        .filter_map(|n| reg_cpu(&n, 0));
+    let memreserve = fdt.memreserve().map(|(a, s)| (a as usize, s as usize));
+    for r in memreserve.chain(rmem).filter(|r| r.1 > 0) {
+        match reserved.iter_mut().find(|s| s.is_none()) {
+            Some(slot) => *slot = Some(r),
+            None => reserved_dropped += 1,
+        }
+    }
+
     Ok(BootInfo {
         firmware: ("dtb", addr, fdt.total_size()),
-        cpus: fdt.cpus().count(),
+        cpus,
         cpu_ids,
         ram,
         console_base,
@@ -134,19 +202,16 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         module: None,
         keep: Some((addr, fdt.total_size())),
         framebuffer: None,
+        mmio,
+        reserved,
+        reserved_dropped,
+        cpu_release,
     })
 }
 
-fn be_u32s(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
-    bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|c| u32::from_be_bytes(*c))
-}
-
-fn cell_prop(node: &FdtNode, name: &str) -> Option<u32> {
-    be_u32s(node.property(name)?.value).next()
+/// `reg` entry `i` at its CPU address, as (address, size).
+fn reg_cpu(node: &Node, i: usize) -> Option<(usize, usize)> {
+    node.reg_cpu(i).map(|(a, s)| (a as usize, s as usize))
 }
 
 /// GIC interrupt specifier `<type num flags>` → INTID.
@@ -157,17 +222,16 @@ fn gic_intid(kind: u32, num: u32) -> u32 {
 
 /// The armv8-timer `interrupts` property holds four `<type num flags>`
 /// triples: secure phys, non-secure phys, **virtual**, hypervisor.
-fn vtimer_intid(node: FdtNode) -> Option<u32> {
-    let mut cells = be_u32s(node.property("interrupts")?.value).skip(6);
+fn vtimer_intid(node: &Node) -> Option<u32> {
+    let mut cells = node.cells("interrupts")?.skip(6);
     Some(gic_intid(cells.next()?, cells.next()?))
 }
 
-fn pcie_info(node: FdtNode, gic_addr_cells: usize) -> Option<PcieInfo> {
-    let ecam = node.reg()?.next()?;
+fn pcie_info(node: &Node, gic_addr_cells: usize) -> Option<PcieInfo> {
+    let ecam = reg_cpu(node, 0)?;
     let (bus_start, bus_end) = node
-        .property("bus-range")
-        .map(|p| {
-            let mut it = be_u32s(p.value);
+        .cells("bus-range")
+        .map(|mut it| {
             (
                 it.next().unwrap_or(0) as u8,
                 it.next().unwrap_or(0xff) as u8,
@@ -178,11 +242,11 @@ fn pcie_info(node: FdtNode, gic_addr_cells: usize) -> Option<PcieInfo> {
     // `ranges`: <pci-addr(3) cpu-addr(2) size(2)>; phys.hi bits 24..25 =
     // space code: 1 = I/O, 2 = 32-bit MMIO, 3 = 64-bit MMIO.
     let mut mem32 = None;
-    if let Some(ranges) = node.property("ranges") {
-        for entry in ranges.value.as_chunks::<{ 7 * 4 }>().0 {
+    if let Some(ranges) = node.prop("ranges") {
+        for entry in ranges.as_chunks::<{ 7 * 4 }>().0 {
             let mut e = [0u32; 7];
-            for (dst, src) in e.iter_mut().zip(be_u32s(entry)) {
-                *dst = src;
+            for (dst, src) in e.iter_mut().zip(entry.as_chunks::<4>().0) {
+                *dst = u32::from_be_bytes(*src);
             }
             let space = (e[0] >> 24) & 0b11;
             if space == 2 && mem32.is_none() {
@@ -197,40 +261,37 @@ fn pcie_info(node: FdtNode, gic_addr_cells: usize) -> Option<PcieInfo> {
 
     Some(PcieInfo {
         ports: false,
-        ecam: ecam.starting_address as usize,
-        ecam_size: ecam.size.unwrap_or(0),
+        ecam: ecam.0,
+        ecam_size: ecam.1,
         bus_start,
         bus_end,
         mem32,
-        intx: intx_map(&node, gic_addr_cells),
+        intx: intx_map(node, gic_addr_cells),
     })
 }
 
 /// Parse `interrupt-map` + `interrupt-map-mask`. Entry layout:
 /// child unit address (3 cells), child pin (1), parent phandle (1),
 /// parent unit address (`gic_addr_cells`), parent specifier (3: type num flags).
-fn intx_map(node: &FdtNode, gic_addr_cells: usize) -> IntxMap {
+fn intx_map(node: &Node, gic_addr_cells: usize) -> IntxMap {
     let mut map = IntxMap::EMPTY;
-    if let Some(mask) = node.property("interrupt-map-mask") {
-        let m: [u32; 4] = {
-            let mut a = [0u32; 4];
-            for (d, s) in a.iter_mut().zip(be_u32s(mask.value)) {
-                *d = s;
-            }
-            a
-        };
+    if let Some(mask) = node.cells("interrupt-map-mask") {
+        let mut m = [0u32; 4];
+        for (d, s) in m.iter_mut().zip(mask) {
+            *d = s;
+        }
         map.mask_hi = m[0];
         map.mask_pin = m[3] as u8;
     }
-    let Some(prop) = node.property("interrupt-map") else {
+    let Some(prop) = node.prop("interrupt-map") else {
         return map;
     };
     let entry_cells = 3 + 1 + 1 + gic_addr_cells + 3;
-    for entry in prop.value.chunks_exact(entry_cells * 4) {
+    for entry in prop.chunks_exact(entry_cells * 4) {
         if map.len == map.routes.len() {
             break;
         }
-        let mut cells = be_u32s(entry);
+        let mut cells = entry.as_chunks::<4>().0.iter().map(|c| u32::from_be_bytes(*c));
         let addr_hi = cells.next().unwrap_or(0);
         let mut rest = cells.skip(2); // phys.mid, phys.lo
         let pin = rest.next().unwrap_or(0) as u8;

@@ -75,11 +75,20 @@
 #                Linux loader: the position-independent kernel must boot away from
 #                its link address (docs/uefi-and-pie.md), the DTB kept out of the heap
 #                negative control: SMOKE_IMAGE_OFFSET=0 (link address) must fail it
+#   raspi        aarch64 only: QEMU's raspi4b with the CM4's device tree (QEMU_MACHINE=raspi4b,
+#                docs/raspberry-pi.md): the console found through /chosen/stdout-path at its
+#                CPU address (bus 0x7e201000 -> 0xfe201000 via `ranges`), the GIC-400 (GICv2),
+#                4 cores started through the spin table, the firmware's spin table kept out
+#                of the heap, self-tests ok, and the power-off through the PM watchdog ends
+#                QEMU by itself; then a panic build: the PM watchdog's reset boots it again,
+#                and that boot shows the panic (pstore)
+#                negative controls: QEMU_APPEND=cores=1 must fail it (no core released);
+#                QEMU_APPEND=panic=halt must fail it (no reset)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 
-CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button power-disk power-disk-nvme qga qga-virtio image}"
+CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button power-disk power-disk-nvme qga qga-virtio image raspi}"
 BOOT_MODE="${LEATOS_BOOT:-kernel}"
 case "$BOOT_MODE" in
   kernel) ;;
@@ -345,6 +354,22 @@ for c in $CASES; do
       if has "leatos: boot ok" && has "net self-test   : ok" && ! has "PANIC" && [[ -n "$off" && "$off" != "+0x0" ]]; then ok=1; fi
       result "image (arm64 Image via QEMU's Linux loader, kernel offset ${off:-?})" "$ok"
       grep -E "firmware        :|kernel          :|  heap            :" "$LOG" | head -3 | sed 's/^/        /' || true
+      ;;
+    raspi)
+      if [[ "$ARCH" != aarch64 || "$BOOT_MODE" != kernel ]]; then echo "  [SKIP] raspi (aarch64 -kernel boots only)"; continue; fi
+      QEMU_MACHINE=raspi4b boot smoke-test
+      ok=0
+      if has "leatos: boot ok" && has "irqchip         : GICv2 up" && has "smp method      : spin-table" \
+        && has "smp             : 4 of 4 core(s) online" && has "console         : 0xfe201000" \
+        && has "reserved        : 0x0..0x1000 (firmware)" && has "smp self-test   : ok" \
+        && ! has "PANIC" && ! has "UNHANDLED" && [[ ! -e "$LOG.killed" ]]; then ok=1; fi
+      result "raspi (CM4 device tree: GICv2, spin table, translated console; PM power-off ended QEMU)" "$ok"
+      grep -E "console         :|irqchip         : GICv2 up|smp             :|power           :" "$LOG" | sed 's/^/        /' || true
+      QEMU_MACHINE=raspi4b CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} + 15 )) boot fault-panic "" 2
+      ok=0
+      if has "deliberate panic" && has "rebooting in" && [[ "$(boots)" -ge 2 ]]; then ok=1; fi
+      result "  ... a panic resets through the PM watchdog ($(boots) boot(s))" "$ok"
+      pstore_check "the panic" "ended: fatal error" "!!! KERNEL PANIC"
       ;;
     wdt-hw)
       # 10 s hardware timeout; one core, so no software check can run.

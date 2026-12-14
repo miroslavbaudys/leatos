@@ -1,6 +1,9 @@
 //! Secondary cores on aarch64: PSCI `CPU_ON` into `_secondary_start`
 //! (`boot.S`), which switches to the kernel's page tables and stacks and
-//! calls [`secondary_rust`].
+//! calls [`secondary_rust`]. Without PSCI (the Raspberry Pi's firmware) a
+//! spin table: the core polls its `cpu-release-addr` and jumps to the
+//! address written there, `_secondary_spin`, which takes its index from
+//! `spin_core`.
 
 use crate::smp::MAX_CORES;
 use core::arch::asm;
@@ -22,8 +25,33 @@ static secondary_stacks: [[AtomicU64; 2]; MAX_CORES] =
 /// MPIDR affinity of each core (for IPIs).
 static MPIDR: [AtomicU64; MAX_CORES] = [const { AtomicU64::new(0) }; MAX_CORES];
 
+/// Each core's spin-table release address (0: PSCI), from the DTB.
+static RELEASE: [AtomicU64; MAX_CORES] = [const { AtomicU64::new(0) }; MAX_CORES];
+
+/// The index of the core a spin-table release starts (read by `boot.S`
+/// with the MMU off).
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)] // referenced by name from boot.S
+static spin_core: AtomicU64 = AtomicU64::new(0);
+
 unsafe extern "C" {
     fn _secondary_start();
+    fn _secondary_spin();
+}
+
+/// Record the cores' spin-table release addresses (`discover`).
+pub(super) fn set_release(addrs: &[u64; MAX_CORES]) {
+    for (slot, &a) in RELEASE.iter().zip(addrs) {
+        slot.store(a, Ordering::Relaxed);
+    }
+}
+
+/// Clean the cache line holding `v` to the point of coherency, so a core
+/// with its MMU off (caches bypassed) reads the value just stored.
+fn clean_to_poc<T>(v: &T) {
+    let addr = v as *const T as u64;
+    // SAFETY: cleans one cache line (no data change) and waits for it.
+    unsafe { asm!("dc cvac, {}", "dsb sy", in(reg) addr, options(nostack, preserves_flags)) };
 }
 
 /// Record the boot core's affinity (called from `irqchip::init`).
@@ -46,10 +74,14 @@ pub fn start(
     secondary_stacks[core][0].store(exc_top as u64, Ordering::Relaxed);
     secondary_stacks[core][1].store(stack_top as u64, Ordering::Relaxed);
     secondary_ttbr.store(crate::mm::mmu::root(), Ordering::Relaxed);
-    let ttbr = &secondary_ttbr as *const AtomicU64 as u64;
-    // SAFETY: cleans one cache line to the point of coherency (no data
-    // change), so the new core sees `secondary_ttbr` with its MMU off.
-    unsafe { asm!("dc cvac, {}", "dsb sy", in(reg) ttbr, options(nostack, preserves_flags)) };
+    clean_to_poc(&secondary_ttbr);
+    let release = RELEASE[core].load(Ordering::Relaxed);
+    if release != 0 {
+        return release_spin(core, release);
+    }
+    if !super::power::has_psci() {
+        return Err("no PSCI and no spin-table release address");
+    }
     let entry = _secondary_start as *const () as usize as u64;
     let ret: i64;
     if super::power::uses_smc() {
@@ -73,10 +105,33 @@ pub fn start(
     }
 }
 
+/// Start a spin-table core: write the entry address to the release address
+/// it polls (mapped uncached, so its MMU-off reads see it) and wake it.
+fn release_spin(core: usize, release: u64) -> Result<(), &'static str> {
+    if !release.is_multiple_of(8) {
+        return Err("spin-table: release address not 8-byte aligned");
+    }
+    spin_core.store(core as u64, Ordering::Relaxed);
+    clean_to_poc(&spin_core);
+    let addr = release as usize;
+    crate::mm::mmu::map_device(addr, addr + 8);
+    let entry = _secondary_spin as *const () as usize as u64;
+    // SAFETY: the release address the device tree gives this core, inside
+    // RAM the firmware reserved for its spin table (BootInfo::reserved:
+    // never heap), just mapped as device memory; 8-byte aligned.
+    unsafe { core::ptr::write_volatile(addr as *mut u64, entry) };
+    // SAFETY: completes the write, then wakes the cores waiting in `wfe`.
+    unsafe { asm!("dsb sy", "sev", options(nostack, preserves_flags)) };
+    Ok(())
+}
+
 /// Before an in-RAM upgrade, after `smp::stop_others`: the parked cores
 /// power themselves off (PSCI CPU_OFF), so the next kernel can start them
 /// with CPU_ON. Waits up to 100 ms per core for PSCI to report it off.
 pub fn park_others() {
+    if !super::power::has_psci() {
+        return; // `kexec::unavailable` refuses before this point
+    }
     super::cpu::PARK_OFF.store(true, Ordering::Release);
     // SAFETY: `sev` wakes the cores waiting in `park`'s `wfe`; no memory effect.
     unsafe { asm!("dsb sy", "sev", options(nostack, preserves_flags)) };
