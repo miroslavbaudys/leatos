@@ -8,10 +8,14 @@
 //! - **Headroom:** every buffer reserves space in front of the data, so
 //!   encapsulation (virtio-net header, VLAN, PPPoE) is a pointer move, not a copy.
 //! - **[`PacketMeta`]** travels with every packet (docs/bufferbloat-cake.md §3.3).
+//! - **Cache-line aligned:** one 64-byte-aligned slab, so each buffer owns
+//!   its cache lines: a device without coherent DMA (the Pi's GENET) can be
+//!   lent a buffer around cache maintenance without touching a neighbour's
+//!   line. One allocation also leaves no alignment gaps in the heap.
 //!
 //! Thread context only.
 
-use alloc::boxed::Box;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use spin::Mutex;
@@ -25,7 +29,24 @@ pub const RX_AREA: usize = 2048;
 /// Buffer size: headroom + receive area.
 pub const BUF_SIZE: usize = HEADROOM + RX_AREA;
 
-type Storage = Box<[u8; BUF_SIZE]>;
+/// Alignment of every buffer: at least a cache line of the CPUs leatos
+/// runs on (64 bytes: Cortex-A72, x86_64; `arch::cpu::dma_from_device`
+/// checks the real one).
+pub const BUF_ALIGN: usize = 64;
+
+#[derive(Clone, Copy)]
+#[repr(C, align(64))]
+struct Aligned([u8; BUF_SIZE]);
+const _: () = assert!(
+    core::mem::align_of::<Aligned>() == BUF_ALIGN
+        && core::mem::size_of::<Aligned>() == BUF_SIZE
+        && BUF_SIZE.is_multiple_of(BUF_ALIGN)
+        && HEADROOM.is_multiple_of(BUF_ALIGN)
+);
+
+/// One buffer of the slab, owned by whoever holds it (the pool or a
+/// [`PacketBuf`]).
+type Storage = &'static mut Aligned;
 
 static POOL: Mutex<Vec<Storage>> = Mutex::new(Vec::new());
 static CAPACITY: AtomicUsize = AtomicUsize::new(0);
@@ -69,9 +90,10 @@ pub fn init_pool(count: usize) {
     let mut pool = POOL.lock();
     assert!(pool.is_empty(), "packet pool initialised twice");
     pool.reserve_exact(count); // pushes on free never reallocate
-    for _ in 0..count {
-        pool.push(Box::new([0u8; BUF_SIZE]));
-    }
+    // One allocation for all of them, never freed: buffers are handed out
+    // as `&'static mut`, each exactly once.
+    let slab: &'static mut [Aligned] = vec![Aligned([0u8; BUF_SIZE]); count].leak();
+    pool.extend(slab.iter_mut());
     CAPACITY.store(count, Ordering::Relaxed);
 }
 
@@ -109,11 +131,11 @@ impl PacketBuf {
     }
 
     fn buf(&self) -> &[u8; BUF_SIZE] {
-        self.storage.as_ref().expect("packet: storage taken")
+        &self.storage.as_ref().expect("packet: storage taken").0
     }
 
     fn buf_mut(&mut self) -> &mut [u8; BUF_SIZE] {
-        self.storage.as_mut().expect("packet: storage taken")
+        &mut self.storage.as_mut().expect("packet: storage taken").0
     }
 
     /// The packet bytes.

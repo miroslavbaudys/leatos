@@ -12,6 +12,8 @@ pub mod i6300esb;
 #[allow(unsafe_code)] // the register window's constructor (DMA through driver-owned DmaRegions)
 pub mod nvme;
 #[allow(unsafe_code)] // register window + DMA buffer hand-off (slot ownership)
+pub mod genet;
+#[allow(unsafe_code)] // register window + DMA buffer hand-off (slot ownership)
 pub mod igb;
 #[allow(unsafe_code)] // the register window's constructor (PIO, no DMA)
 pub mod sdhci;
@@ -56,6 +58,8 @@ pub enum Nic {
     // Boxed: virtio-drivers' queue state is large (~2.4 KiB).
     Virtio(alloc::boxed::Box<virtio_net::VirtioNet>),
     Igb(igb::Igb),
+    /// The Pi 4 / CM4's own port (from the DTB, not PCI).
+    Genet(alloc::boxed::Box<genet::Genet>),
 }
 
 /// Does a driver exist for this PCI function?
@@ -76,11 +80,19 @@ impl Nic {
         }
     }
 
+    /// The Pi's GENET from the DTB (`BootInfo::genet`).
+    pub fn genet(info: &crate::platform::GenetInfo) -> Result<Self, alloc::string::String> {
+        let g = genet::Genet::new(info).map_err(|e| alloc::format!("{e}"))?;
+        crate::println!("  genet           : GENET v5, PHY id {:#010x}", g.phy_id);
+        Ok(Self::Genet(alloc::boxed::Box::new(g)))
+    }
+
     /// Model name for the boot log.
     pub fn model(&self) -> &'static str {
         match self {
             Self::Virtio(_) => "virtio-net",
             Self::Igb(n) => n.model,
+            Self::Genet(_) => "genet",
         }
     }
 
@@ -88,7 +100,7 @@ impl Nic {
     pub fn prepare_msix(&mut self, pci: &Pci, dev: &PciDevice) -> Result<(), ()> {
         match self {
             Self::Virtio(n) => n.route_msix(pci, dev, 0).map_err(|_| ()),
-            Self::Igb(_) => Ok(()),
+            Self::Igb(_) | Self::Genet(_) => Ok(()),
         }
     }
 
@@ -106,13 +118,14 @@ impl Nic {
         match self {
             Self::Virtio(_) => {} // virtio-drivers enables queue interrupts at init
             Self::Igb(n) => n.enable_irq(msix, tx_vector, itr_us, tx_itr_us),
+            Self::Genet(n) => n.enable_irq(),
         }
     }
 
     /// RX interrupt moderation in µs, if the NIC has it (igb; 0 = none).
     pub fn rx_moderation_us(&self) -> Option<u32> {
         match self {
-            Self::Virtio(_) => None,
+            Self::Virtio(_) | Self::Genet(_) => None,
             Self::Igb(n) => Some(n.itr_us()),
         }
     }
@@ -146,6 +159,7 @@ impl Nic {
         match self {
             Self::Virtio(_) => {}
             Self::Igb(n) => n.update_stats(),
+            Self::Genet(n) => n.update_stats(),
         }
     }
 
@@ -153,7 +167,7 @@ impl Nic {
     /// `false` = not armed (no TX vector, or room again: transmit).
     pub fn arm_tx_irq(&mut self) -> bool {
         match self {
-            Self::Virtio(_) => false,
+            Self::Virtio(_) | Self::Genet(_) => false,
             Self::Igb(n) => n.arm_tx_irq(),
         }
     }
@@ -162,6 +176,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.mac(),
             Self::Igb(n) => n.mac(),
+            Self::Genet(n) => n.mac(),
         }
     }
 
@@ -170,6 +185,7 @@ impl Nic {
         match self {
             Self::Virtio(_) => None,
             Self::Igb(n) => n.link_changed(),
+            Self::Genet(n) => n.link_changed(),
         }
     }
 
@@ -181,6 +197,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.self_masking(),
             Self::Igb(n) => n.self_masking(),
+            Self::Genet(_) => false,
         }
     }
 
@@ -194,6 +211,7 @@ impl Nic {
                 n.unmask_irq();
                 (false, false)
             }
+            Self::Genet(_) => (false, false),
         }
     }
 
@@ -201,6 +219,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.ack_interrupt(),
             Self::Igb(n) => n.ack_interrupt(),
+            Self::Genet(n) => n.ack_interrupt(),
         }
     }
 
@@ -208,6 +227,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.receive(),
             Self::Igb(n) => n.receive(),
+            Self::Genet(n) => n.receive(),
         }
     }
 
@@ -215,6 +235,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.reap_tx(),
             Self::Igb(n) => n.reap_tx(),
+            Self::Genet(n) => n.reap_tx(),
         }
     }
 
@@ -222,6 +243,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.can_transmit(),
             Self::Igb(n) => n.can_transmit(),
+            Self::Genet(n) => n.can_transmit(),
         }
     }
 
@@ -230,6 +252,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.transmit(pkt),
             Self::Igb(n) => n.transmit(pkt),
+            Self::Genet(n) => n.transmit(pkt),
         }
     }
 
@@ -240,6 +263,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.kick_tx(),
             Self::Igb(n) => n.kick_tx(),
+            Self::Genet(n) => n.kick_tx(),
         }
     }
 
@@ -248,6 +272,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.stats,
             Self::Igb(n) => n.stats,
+            Self::Genet(n) => n.stats,
         }
     }
 }

@@ -134,6 +134,7 @@ pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
         }),
         timer_intid: exceptions::TIMER_VECTOR,
         pcie,
+        genet: None,
         virtual_machine: cpu::hypervisor(),
         kvm: cpu::kvm(),
         bootargs: si.cmdline,

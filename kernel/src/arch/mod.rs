@@ -8,7 +8,10 @@
 //!   `park` (stop this core only), `hw_random_source() -> Option<&str>` +
 //!   `hw_random(source) -> Option<u64>` (a CPU random instruction we trust:
 //!   x86_64 RDSEED / RDRAND, not on AMD family 15h/16h; aarch64: none),
-//!   `dma_barrier` (order descriptor accesses against device DMA and MMIO)
+//!   `dma_barrier` (order descriptor accesses against device DMA and MMIO),
+//!   `dma_to_device` / `dma_from_device` (cache maintenance around
+//!   non-coherent DMA on the CPU's address, the Pi's GENET; no-ops on
+//!   x86_64), `dcache_line` (the smallest data cache line)
 //! - `console`: `init(base)`, `write_str`, `emergency_write_str`; receive:
 //!   `rx_irq_setup(&BootInfo) -> Option<(intid, Trigger)>` (route the UART's
 //!   RX interrupt, masked), `rx_irq_enable`, `rx_drain_irq(push)` (IRQ

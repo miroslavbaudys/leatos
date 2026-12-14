@@ -19,8 +19,9 @@ Keep them current when you change what they describe; keep this file to the map 
   `src/arch/{aarch64,x86_64}/` = **all** CPU-specific code (API in `arch/mod.rs`); `src/platform/` =
   DTB / PVH / Multiboot2 / ACPI discovery into `BootInfo`; `src/mm/` (stacks, heap = `talc`, page
   tables, DMA); `src/smp.rs`, `irq.rs`, `timer.rs` (tickless), `executor.rs` (priority async, pinned
-  tasks); `src/drivers/` (virtio-net, igb, virtio-blk, virtio-scsi, sdhci, ahci, nvme, watchdogs,
-  CCP TRNG, virtio-rng, virtio-serial, CPU temperature, the console on the screen);
+  tasks); `src/drivers/` (virtio-net, igb, genet (the Pi's own port), virtio-blk, virtio-scsi,
+  sdhci, ahci, nvme, watchdogs, CCP TRNG, virtio-rng, virtio-serial, CPU temperature, the console
+  on the screen);
   `src/config.rs` (boot-time `Config`), `store.rs`,
   `upgrade.rs`, `install.rs`, `cli.rs`, `datapart.rs` (the data partition's users),
   `console.rs`, `fatal.rs`, `watchdog.rs`, `entropy.rs`, `wallclock.rs`, `disk_health.rs` (SMART, NVMe health, docs/disk-health.md).

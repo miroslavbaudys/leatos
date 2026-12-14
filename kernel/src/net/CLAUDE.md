@@ -5,7 +5,8 @@ Docs: architecture, bufferbloat-cake, ipv6, dns-over-tls, dns-views, mdns, secur
 
 ## Datapath
 
-- `packet.rs`: bounded pool, headroom, `PacketMeta`, `pop_vlan`/`push_vlan`.
+- `packet.rs`: bounded pool (one 64-byte-aligned slab, `BUF_ALIGN`: each buffer owns its cache
+  lines for non-coherent DMA), headroom, `PacketMeta`, `pop_vlan`/`push_vlan`.
 - `datapath.rs`: NIC RX → VLAN check/untag → PPPoE decap → `fwd::Forwarder` → (from the WAN:
   the ingress qdisc, `drain_ingress`) → neighbor (PPPoE: the AC) → qdisc → PPPoE encap → VLAN
   tag → NIC TX. PPPoE control frames → `ctrl_rx`.

@@ -177,6 +177,17 @@ pub fn layout(ports: usize, cores: usize) -> Layout {
 /// [`shared::MAX_PORTS`]: first = WAN (`wan0`), then the LAN ports
 /// (`lan0`, `lan1`, ..: `config::PORT_NAMES`); a NIC past the cap is
 /// logged, not used.
+/// A NIC found at bring-up: on PCI, or from the DTB (no PCI device).
+struct Found {
+    /// The PCI address, or the register base.
+    label: alloc::string::String,
+    name: &'static str,
+    /// A level-triggered INTx / SPI line, if the platform routes one.
+    intx: Option<u32>,
+    pci: Option<PciDevice>,
+    nic: Option<Nic>,
+}
+
 /// WAN egress is shaped at the upload rate; the download in the WAN
 /// ingress stage (`Shared::ingress`), so LAN egress is unshaped and
 /// traffic between networks runs at the line rate (`shape_ingress=0`:
@@ -185,30 +196,50 @@ pub fn layout(ports: usize, cores: usize) -> Layout {
 /// each on its LAN port. Returns the datapath's ports, the services' router-stack
 /// interfaces (one per link) and the shared state (`None` without NICs).
 pub fn bring_up(
-    pci: &mut Pci,
+    mut pci: Option<&mut Pci>,
+    genet: Option<crate::platform::GenetInfo>,
     qos: &crate::config::Qos,
 ) -> Option<(&'static [Port], Vec<HostIf>, &'static Shared)> {
     let devs: Vec<_> = pci
-        .devices
-        .iter()
-        .filter(|d| drivers::is_nic(d))
-        .cloned()
-        .collect();
+        .as_deref()
+        .map(|p| p.devices.iter().filter(|d| drivers::is_nic(d)).cloned().collect())
+        .unwrap_or_default();
     let mut ports = Vec::new();
     let mut shared_ports = Vec::new();
     let mut links = Vec::new();
     let mut hosts = Vec::new();
     // Every supported NIC first: its MAC decides its port (ports by MAC,
     // `[port.<name>] mac`, `schema::assign_ports`; without pins PCI order).
-    let mut found: Vec<(PciDevice, Option<Nic>)> = Vec::new();
-    for d in &devs {
-        match Nic::new(pci, d) {
-            Ok(dev) => found.push((d.clone(), Some(dev))),
-            Err(e) => println!("  net             : NIC {} ({}) init failed: {e:?}", d.df, d.name()),
+    // PCI NICs in PCI order, then the DTB's (the Pi's GENET).
+    let mut found: Vec<Found> = Vec::new();
+    if let Some(pci) = pci.as_deref_mut() {
+        for d in &devs {
+            match Nic::new(pci, d) {
+                Ok(dev) => found.push(Found {
+                    label: alloc::format!("{}", d.df),
+                    name: d.name(),
+                    intx: d.intx,
+                    pci: Some(d.clone()),
+                    nic: Some(dev),
+                }),
+                Err(e) => println!("  net             : NIC {} ({}) init failed: {e:?}", d.df, d.name()),
+            }
+        }
+    }
+    if let Some(g) = genet {
+        match Nic::genet(&g) {
+            Ok(dev) => found.push(Found {
+                label: alloc::format!("{:#x}", g.regs.0),
+                name: "GENET",
+                intx: Some(g.intid),
+                pci: None,
+                nic: Some(dev),
+            }),
+            Err(e) => println!("  net             : GENET {:#x} init failed: {e}", g.regs.0),
         }
     }
     let macs: Vec<schema::Mac> =
-        found.iter().map(|(_, n)| schema::Mac(n.as_ref().map_or([0; 6], |n| n.mac()))).collect();
+        found.iter().map(|f| schema::Mac(f.nic.as_ref().map_or([0; 6], |n| n.mac()))).collect();
     let plan = schema::assign_ports(&macs, &crate::config::get().port_pins());
     for note in &plan.notes {
         match *note {
@@ -218,24 +249,23 @@ pub fn bring_up(
             ),
             schema::PinNote::PastPorts { port, nic } => println!(
                 "  net             : NIC {} pinned to {}, but there are only {} ports: placed in PCI order",
-                found[nic].0.df,
+                found[nic].label,
                 PORT_NAMES[port],
                 plan.nics.len()
             ),
         }
     }
     for &k in &plan.unused {
-        let (d, nic) = &mut found[k];
-        println!("  net             : NIC {} ({}) not used (at most {} ports)", d.df, d.name(), shared::MAX_PORTS);
+        let f = &mut found[k];
+        println!("  net             : NIC {} ({}) not used (at most {} ports)", f.label, f.name, shared::MAX_PORTS);
         // Stops its DMA (igb resets it; virtio unsets its queues).
-        drop(nic.take());
+        drop(f.nic.take());
     }
     let lay = layout(plan.nics.len(), crate::smp::online());
     for (i, &k) in plan.nics.iter().enumerate() {
-        let (d, nic) = &mut found[k];
-        let d = d.clone();
-        let d = &d;
-        let Some(mut dev) = nic.take() else { continue };
+        let f = &mut found[k];
+        let (label, intx, pdev) = (f.label.clone(), f.intx, f.pci.clone());
+        let Some(mut dev) = f.nic.take() else { continue };
         // Interrupts go to the core of the task that receives on this port.
         let rx_core = if i == 0 { lay.down } else { lay.up };
         let tx_core = if i == 0 { lay.up } else { lay.down };
@@ -303,8 +333,9 @@ pub fn bring_up(
         }
         // Legacy INTx where the platform routes it (aarch64 DTB), otherwise
         // MSI-X (x86_64: INTx routing would need ACPI AML).
-        let line = d.intx.map(|intid| (intid, Trigger::Level, "")).or_else(|| {
+        let line = intx.map(|intid| (intid, Trigger::Level, "")).or_else(|| {
             let vector = arch::irqchip::msi_vector(i)?;
+            let (pci, d) = (pci.as_deref_mut()?, pdev.as_ref()?);
             dev.prepare_msix(pci, d).ok()?;
             pci.enable_msix(d, 0, vector, rx_core)?;
             Some((vector, Trigger::Edge, " (MSI-X)"))
@@ -314,6 +345,7 @@ pub fn bring_up(
             .filter(|&(_, trigger, _)| trigger == Trigger::Edge && dev.has_tx_vector())
             .and_then(|_| {
                 let intid = arch::irqchip::msi_vector(i + shared::MAX_PORTS)?;
+                let (pci, d) = (pci.as_deref_mut()?, pdev.as_ref()?);
                 pci.enable_msix(d, 1, intid, tx_core)?;
                 let ev = irq::new_event();
                 irq::register(intid, device_masked, ev);
@@ -340,7 +372,7 @@ pub fn bring_up(
         println!(
             "  net {name}       : {} {} mac {} {}",
             dev.model(),
-            d.df,
+            label,
             shared::mac_text(&mac),
             match irq {
                 Some((irq, kind)) => {

@@ -125,6 +125,34 @@ impl IntxMap {
     }
 }
 
+/// The BCM2711's GENET v5 Ethernet MAC (the Pi 4 / CM4's own port,
+/// `drivers::genet`) from the DTB.
+#[derive(Clone, Copy, Debug)]
+pub struct GenetInfo {
+    /// Registers (CPU address, length).
+    pub regs: (usize, usize),
+    /// GIC INTID of its first interrupt (`INTRL2_0`: the default ring).
+    pub intid: u32,
+    /// The PHY's MDIO address (`phy-handle`'s `reg`).
+    pub phy_addr: u8,
+    pub phy_mode: PhyMode,
+    /// `local-mac-address` (the firmware fills it in).
+    pub mac: Option<[u8; 6]>,
+}
+
+/// RGMII clock delays (`phy-mode`): who adds the 2 ns on RXC / TXC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhyMode {
+    /// Neither the PHY (the board does).
+    Rgmii,
+    /// The PHY on both clocks.
+    RgmiiId,
+    /// The PHY on RXC (the CM4).
+    RgmiiRxid,
+    /// The PHY on TXC.
+    RgmiiTxid,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct PcieInfo {
     /// ECAM window (bus 0's address, size); 0, 0 with `ports`.
@@ -164,6 +192,8 @@ pub struct BootInfo {
     /// Interrupt ID of the per-CPU timer used for tickless deadlines.
     pub timer_intid: u32,
     pub pcie: Option<PcieInfo>,
+    /// The Pi's own Ethernet (aarch64 DTB); `None` elsewhere.
+    pub genet: Option<GenetInfo>,
     /// Running under a hypervisor (QEMU `virt`): enables hybrid idle.
     pub virtual_machine: bool,
     /// The hypervisor is KVM (x86_64: CPUID's hypervisor leaf; aarch64: not
@@ -307,6 +337,19 @@ impl BootInfo {
                 }
             }
             None => println!("  pcie            : none"),
+        }
+        if let Some(g) = self.genet {
+            // Before the heap: no String.
+            let m = g.mac.unwrap_or([0; 6]);
+            println!(
+                "  genet           : {:#x}, intid {}, phy {} ({:?}), mac {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}{}",
+                g.regs.0,
+                g.intid,
+                g.phy_addr,
+                g.phy_mode,
+                m[0], m[1], m[2], m[3], m[4], m[5],
+                if g.mac.is_none() { " (none in the DTB)" } else { "" },
+            );
         }
     }
 }

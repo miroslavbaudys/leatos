@@ -82,6 +82,57 @@ pub fn dma_barrier() {
     unsafe { asm!("dmb osh", options(nostack, preserves_flags)) };
 }
 
+/// The smallest data cache line (`CTR_EL0.DminLine`), for cache maintenance
+/// by address; a DMA buffer must be aligned to it (`net::packet::BUF_ALIGN`).
+pub fn dcache_line() -> usize {
+    let ctr: u64;
+    // SAFETY: reads a read-only ID register; no other effect.
+    unsafe { asm!("mrs {}, ctr_el0", out(reg) ctr, options(nomem, nostack, preserves_flags)) };
+    4 << ((ctr >> 16) & 0xf)
+}
+
+/// Non-coherent DMA (docs/raspberry-pi.md step 4), before a device reads
+/// `len` bytes at `ptr` (a frame to send): written back to the point of
+/// coherency (`dc cvac`), then `dsb sy` so it lands before the doorbell.
+/// `ptr` is the CPU's address, never the device's (`mm::dma::bus_addr`).
+pub fn dma_to_device(ptr: *const u8, len: usize) {
+    dcache_op(ptr as usize, len, false);
+}
+
+/// Non-coherent DMA, around a device writing `len` bytes at `ptr` (a
+/// receive buffer): cleaned and invalidated (`dc civac`, never loses data),
+/// once before the buffer is handed over (no dirty line may later be
+/// evicted over what the device wrote) and once after the device is done
+/// (lines fetched speculatively meanwhile hold stale bytes). Every line
+/// the range touches must belong to the buffer, which nothing else writes
+/// while the device owns it: buffers aligned to [`dcache_line`]
+/// (`net::packet`'s slab).
+pub fn dma_from_device(ptr: *const u8, len: usize) {
+    dcache_op(ptr as usize, len, true);
+}
+
+fn dcache_op(addr: usize, len: usize, invalidate: bool) {
+    if len == 0 {
+        return;
+    }
+    let line = dcache_line();
+    let mut a = addr & !(line - 1);
+    while a < addr + len {
+        if invalidate {
+            // SAFETY: clean + invalidate of one line by VA; mapped memory
+            // (the buffer), data is written back first, so nothing is lost.
+            unsafe { asm!("dc civac, {}", in(reg) a, options(nostack, preserves_flags)) };
+        } else {
+            // SAFETY: clean of one line by VA: a write-back, no data change.
+            unsafe { asm!("dc cvac, {}", in(reg) a, options(nostack, preserves_flags)) };
+        }
+        a += line;
+    }
+    // SAFETY: a barrier: the maintenance completes before later accesses
+    // (the descriptor / doorbell writes, or reading the received bytes).
+    unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
+}
+
 /// Sleep until an interrupt is pending (works even while IRQs are masked).
 #[cfg_attr(feature = "idle-poll", allow(dead_code))]
 pub fn wait_for_interrupt() {

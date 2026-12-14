@@ -2,7 +2,8 @@
 
 Status: **steps 1–3 done in QEMU** (2026-12-14), and the same build (46f18ad) **boots on a real
 CM4** (Rev 1.0, 2 GB, eMMC) from the Pi's firmware: GICv2, 4 cores through the spin table,
-console, self-tests ok, a panic resets through the PM watchdog. No network yet. The goal is
+console, self-tests ok, a panic resets through the PM watchdog. Its own Ethernet works
+(GENET, step 4: link at 1 Gbit/s, DHCP lease, the web interface served intact). The goal is
 a CM4 on its IO board with an Intel PCIe NIC: a cheap aarch64 board that reuses the aarch64
 backend and the igb driver, and the first real aarch64 hardware (docs/uefi-and-pie.md step 7).
 
@@ -13,7 +14,8 @@ backend and the igb driver, and the first real aarch64 hardware (docs/uefi-and-p
 - **PCIe:** one Gen2 x1 lane behind Broadcom's own host controller (`brcm,bcm2711-pcie`, not
   ECAM). The CM4 IO board has an open-ended x1 slot.
 - **NIC:** an Intel 82576 dual-port card (Gigabit ET Dual Port, PCI ID 8086:10c9), which
-  `drivers/igb.rs` drives today in QEMU. The CM4's own Ethernet (BCM GENET) is not planned.
+  `drivers/igb.rs` drives today in QEMU. The CM4's own Ethernet (BCM GENET v5 + a BCM54210PE
+  PHY, RGMII) is `drivers/genet.rs`: one port, so `wan0` alone until the card arrives.
 - **Firmware:** the Pi's own (`config.txt`): no PSCI, cores in a spin table, the device tree
   edited by the firmware (with NOP tokens) and passed in x0. Alternatively the community UEFI
   firmware (pftf `rpi4-uefi`): PSCI through TF-A, boots `BOOTAA64.EFI` (leatos-efi).
@@ -49,9 +51,19 @@ needs the real board.
    spin table, PM reset / power-off.
 3. ✅ Test harness: `QEMU_MACHINE=raspi4b`, the CM4 DTB pinned (`scripts/lab/fetch-pi-dtb.sh`),
    smoke case `raspi` with negative controls.
-4. Non-coherent DMA: cache clean / invalidate around descriptors and packet buffers
-   (`mm/dma.rs` assumes coherent DMA, true for QEMU and the apu4, likely not for the BCM2711's
-   PCIe). Needed before any NIC works on the Pi.
+4. ✅ Non-coherent DMA and the CM4's own port (on the board, 2026-12-14):
+   `arch::cpu::dma_to_device` (`dc cvac`) / `dma_from_device` (`dc civac`, before the device
+   writes and again after; the range must own its cache lines), on the CPU's address (never
+   `mm::dma::bus_addr`: the PCIe card's bus addresses are offset), no-ops on x86_64. Packet
+   buffers come from one 64-byte-aligned slab (`net::packet::BUF_ALIGN`), so each owns its
+   lines; GENET refuses a CPU with longer lines (`arch::cpu::dcache_line`). GENET
+   (`drivers/genet.rs`, found by `brcm,bcm2711-genet-v5` in the DTB, `BootInfo::genet`):
+   descriptors live in the controller's own registers, so only packet buffers need cache
+   maintenance; one RX and one TX ring (ring 16, 256 descriptors each), RX buffers from
+   `net::packet` lent whole (the 2 KiB receive area), the PHY over MDIO with
+   Linux's RGMII delay set-up, link speed into the UMAC, RX interrupt SPI 157 (level).
+   `net::stack::bring_up` takes NICs from PCI and the DTB. Control: the same build with the
+   cache operations removed got no DHCP lease and answered nothing.
 5. Broadcom PCIe host driver: link up, config space through its index window, the inbound
    window (`dma-ranges`) that limits where the NIC may DMA; INTx through the GIC.
 6. The 82576 on real hardware (PHY, EEPROM, link), then routed traffic.
@@ -86,6 +98,12 @@ Found on the board:
   one bank only, so this is shown on the board alone.
 - The persistent log survives the PM watchdog's reset (and Raspberry Pi OS booting in
   between): the boot after a panic showed its report.
+- GENET (step 4): the first board boot with it took a DHCP lease and served the web
+  interface (`mgmt=wan`, 340 KiB) 20 times byte for byte.
+- Aligned buffers allocated one by one left a 56-byte free fragment below each (8192
+  fragments, about 450 KiB), and talc's debug check (`scan_for_errors`, every free fragment
+  on every allocation) made the debug pool fill quadratic: 8 s under TCG, so the raspi smoke
+  case's pstore check timed out. One slab for the whole pool has neither (fill 10 ms).
 - Open: the PCIe card's DMA must stay inside the controller's inbound window (`dma-ranges`;
   on 2 GB all RAM; a 4 or 8 GB CM4 has RAM above it). Linux shows the PCIe window the
   driver will need: outbound CPU 0x6_0000_0000 → bus 0xc000_0000 (1 GiB), inbound RAM

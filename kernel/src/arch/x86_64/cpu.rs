@@ -61,6 +61,18 @@ pub fn dma_barrier() {
     core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
 }
 
+/// DMA is cache-coherent on x86: nothing to do (see aarch64's).
+pub fn dma_to_device(_ptr: *const u8, _len: usize) {}
+
+/// DMA is cache-coherent on x86: nothing to do (see aarch64's).
+pub fn dma_from_device(_ptr: *const u8, _len: usize) {}
+
+/// The cache line every x86_64 CPU leatos runs on has (only checked
+/// against the packet buffers' alignment; DMA is coherent here).
+pub fn dcache_line() -> usize {
+    64
+}
+
 /// Called with interrupts disabled (the executor's idle path). `sti; hlt`
 /// is atomic: the interrupt shadow of `sti` covers `hlt`, so an IRQ that
 /// arrives in between still wakes the CPU. Interrupts stay enabled after.

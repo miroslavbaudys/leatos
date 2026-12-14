@@ -5,7 +5,7 @@
 //! Runs before the heap exists: no allocation anywhere in this file.
 
 use super::{
-    BootInfo, IntxMap, IntxRoute, IrqChipInfo, MAX_MMIO, MAX_RAM_EXTRA, MAX_RESERVED, PciWindow, PcieInfo,
+    BootInfo, GenetInfo, IntxMap, PhyMode, IntxRoute, IrqChipInfo, MAX_MMIO, MAX_RAM_EXTRA, MAX_RESERVED, PciWindow, PcieInfo,
     PowerMethod,
 };
 use devtree::{Node, Tree};
@@ -24,6 +24,7 @@ const GICV2_COMPATIBLE: &[&str] = &[
 ];
 const PL011: &[&str] = &["arm,pl011"];
 /// The Raspberry Pi 4's power-management block: reset and watchdog.
+const GENET: &[&str] = &["brcm,bcm2711-genet-v5"];
 const BCM2835_PM: &[&str] = &["brcm,bcm2835-pm-wdt", "brcm,bcm2835-pm", "brcm,bcm2711-pm"];
 
 /// Fallback: ARM generic virtual timer PPI 11 = INTID 27.
@@ -192,6 +193,30 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         }
     }
 
+    // The Pi 4 / CM4's own Ethernet (drivers::genet): registers, the first
+    // interrupt, the PHY on its MDIO bus (`phy-handle`, else the first
+    // `ethernet-phy` below it) and the clock delays.
+    let genet = fdt.find_compatible(GENET).and_then(|n| {
+        let regs = reg_cpu(&n, 0)?;
+        let mut cells = n.cells("interrupts")?;
+        let intid = gic_intid(cells.next()?, cells.next()?);
+        let phandle = n.prop_u32("phy-handle");
+        let phy = fdt
+            .nodes()
+            .filter(|p| p.name.starts_with("ethernet-phy"))
+            .find(|p| phandle.is_none() || p.prop_u32("phandle") == phandle)?;
+        let phy_mode = match n.prop_str("phy-mode")? {
+            "rgmii" => PhyMode::Rgmii,
+            "rgmii-id" => PhyMode::RgmiiId,
+            "rgmii-rxid" => PhyMode::RgmiiRxid,
+            "rgmii-txid" => PhyMode::RgmiiTxid,
+            _ => return None, // the internal PHY / MII of other GENETs: not driven
+        };
+        let mac = n.prop("local-mac-address").and_then(|m| <[u8; 6]>::try_from(m).ok());
+        Some(GenetInfo { regs, intid, phy_addr: phy.prop_u32("reg")? as u8, phy_mode, mac })
+    });
+    add_mmio(genet.map(|g| g.regs));
+
     Ok(BootInfo {
         firmware: ("dtb", addr, fdt.total_size()),
         cpus,
@@ -204,6 +229,7 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         irqchip,
         timer_intid,
         pcie,
+        genet,
         virtual_machine,
         // `virt`'s DTB is the same under HVF, KVM and TCG.
         kvm: false,

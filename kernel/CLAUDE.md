@@ -190,6 +190,13 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
     `PortShared::rx_moderation_us` / `tx_moderation_us` → the link poll writes them within a
     second; `/api/status` `interfaces[].rx_moderation_us` / `tx_moderation_us`, `port_names`.
   - NIC drops `MPC` + `RQDPC0` → `/api/status` `rx_missed`.
+- `genet.rs`: the Pi 4 / CM4's own Ethernet (GENET v5, docs/raspberry-pi.md step 4), from the
+  DTB (`BootInfo::genet`), no PCI: `net::stack::bring_up` takes it after the PCI NICs.
+  Descriptors in its registers; one RX / TX ring (16); packet buffers lent with
+  `arch::cpu::dma_to_device` / `dma_from_device` (non-coherent DMA, on CPU addresses; the
+  pool's slab is cache-line aligned, checked against `arch::cpu::dcache_line`); PHY over MDIO
+  (BCM54210PE, RGMII delays as Linux sets them);
+  RX interrupt level SPI (MBDONE), TX reaped by polling.
 - `virtio_blk.rs`: the store disk in QEMU: polled, one driver-owned request in flight, yields while
   waiting.
 - Every disk driver polls, so `Disk::open` turns INTx off at the device (`Pci::disable_intx`, PCI
