@@ -238,7 +238,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | PPPoE, config apply, `svc` | `pppoe-test.sh` (also x86_64), `LAB_PPPOE=pap scripts/lab-test.sh` |
 | VLAN, config apply, `svc` | `vlan-test.sh` (also x86_64), `LAB_VLAN=848 scripts/lab-test.sh` |
 | store, virtio-blk, config loading, mgmt | `store-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`, `=ahci`) |
-| SD driver | `QEMU_STORE_BUS=sd scripts/store-test.sh` (and `STORE_MIB=4096`) |
+| SD / eMMC driver (`drivers/sdhci.rs`) | `QEMU_STORE_BUS=sd scripts/store-test.sh` (and `STORE_MIB=4096`), `QEMU_STORE_BUS=emmc` store- (also `STORE_MIB=4096`), lease-, cli-test; smoke `raspi` (control `SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus`) |
 | AHCI driver | `QEMU_STORE_BUS=ahci` store-, lease-, cli- (also x86_64), persist-, install-test |
 | NVMe driver (`drivers/nvme.rs`, `crates/nvme`) | `QEMU_STORE_BUS=nvme` store- (also x86_64, `QEMU_EXTRA="-global nvme.mdts=1"`), lease-, cli-, persist- (also mdts=1), install-test (also `LEATOS_BOOT=uefi`), `LEATOS_BOOT=uefi` smoke (both arches); fuzz `nvme` |
 | virtio-scsi driver | `QEMU_STORE_BUS=scsi` store- (also `QEMU_SCSI_LUN=3`), lease-, cli-, persist-, install-test (x86_64; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`) |

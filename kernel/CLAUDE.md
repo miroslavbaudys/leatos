@@ -214,7 +214,12 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   command bit 10): virtio-blk interrupts despite `disable_interrupts` (with `RING_EVENT_IDX`
   virtio-drivers ignores it), and on a line shared with a NIC (aarch64 `virt`) the unacknowledged
   level interrupt kept the NIC's datapath task running, so `svc` never ran (found with 5 NICs).
-- `sdhci.rs`: SD card behind a standard SDHCI (the apu4's slot at 00:14.7): PIO, polled, yields.
+- `sdhci.rs`: SD card or eMMC behind a standard SDHCI: the apu4's slot at 00:14.7 (PCI), the
+  CM4's eMMC on the BCM2711's `emmc2` (DTB: `BootInfo::emmc`, `Disk::open_platform`, named
+  `emmc2`; base clock from the caps, else 100 MHz); PIO, polled, yields. eMMC when the card
+  ignores CMD8 and CMD55: CMD1, RCA 1, EXT_CSD size, 4-bit by CMD6, 26 MHz. At ≤ 400 kHz a pause
+  after each register write (the bcm2711's `emmc2` loses close writes). `store::open` probes
+  the PCI disks, then this one.
 - `virtio_scsi.rs`: disks behind virtio-scsi (Proxmox `scsi0`; own driver, `virtio-drivers` has
   none): SCSI commands on request queue 2 (REPORT LUNS per target 0–7, INQUIRY, TEST UNIT READY,
   READ CAPACITY(16), MODE SENSE(6) for write protection; READ/WRITE(16), SYNCHRONIZE CACHE(10)),

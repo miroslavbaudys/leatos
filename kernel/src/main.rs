@@ -125,7 +125,7 @@ pub fn kmain(boot_arg: usize) -> ! {
     }
     // The config may live on a disk, so it is loaded once PCI is up. Code
     // above this line reads only boot arguments, never `config::get`.
-    let mut store = pci.as_mut().and_then(store::open);
+    let mut store = store::open(pci.as_mut(), info.emmc);
     // Armed early (and again by `watchdog::start`): a hang in the rest of
     // the boot, or in a kernel entered from the store, resets.
     let mut hw_watchdog = drivers::watchdog::probe(pci.as_mut());

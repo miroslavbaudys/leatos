@@ -5,7 +5,7 @@
 //! Runs before the heap exists: no allocation anywhere in this file.
 
 use super::{
-    BootInfo, GenetInfo, IntxMap, PhyMode, IntxRoute, IrqChipInfo, MAX_MMIO, MAX_RAM_EXTRA, MAX_RESERVED, PciWindow, PcieInfo,
+    BootInfo, EmmcInfo, GenetInfo, IntxMap, PhyMode, IntxRoute, IrqChipInfo, MAX_MMIO, MAX_RAM_EXTRA, MAX_RESERVED, PciWindow, PcieInfo,
     PowerMethod, RtcI2cInfo,
 };
 use devtree::{Node, Tree};
@@ -28,6 +28,10 @@ const GENET: &[&str] = &["brcm,bcm2711-genet-v5"];
 /// The board whose RTC bus `rtc_i2c` finds (the CM4 on its IO board).
 const CM4: &[&str] = &["raspberrypi,4-compute-module"];
 const RNG200: &[&str] = &["brcm,bcm2711-rng200"];
+const EMMC2: &[&str] = &["brcm,bcm2711-emmc2"];
+/// `emmc2`'s clock as the Pi's firmware sets it (the DTB names a firmware
+/// clock, not a rate).
+const EMMC2_HZ: u64 = 100_000_000;
 const BSC: &[&str] = &["brcm,bcm2711-i2c", "brcm,bcm2835-i2c"];
 const BCM_GPIO: &[&str] = &["brcm,bcm2711-gpio", "brcm,bcm2835-gpio"];
 /// The pin group of I2C0's mux that reaches the IO board's RTC.
@@ -232,6 +236,11 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
     add_mmio(rtc_i2c.map(|r| r.gpio));
     let rng200 = fdt.find_compatible(RNG200).and_then(|n| reg_cpu(&n, 0));
     add_mmio(rng200);
+    let emmc = fdt.find_compatible(EMMC2).and_then(|n| reg_cpu(&n, 0)).map(|regs| EmmcInfo {
+        regs,
+        base_hz: EMMC2_HZ,
+    });
+    add_mmio(emmc.map(|e| e.regs));
 
     Ok(BootInfo {
         firmware: ("dtb", addr, fdt.total_size()),
@@ -249,6 +258,7 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         rtc_i2c,
         rng200,
         pm_block,
+        emmc,
         virtual_machine,
         // `virt`'s DTB is the same under HVF, KVM and TCG.
         kvm: false,

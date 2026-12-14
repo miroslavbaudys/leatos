@@ -450,6 +450,14 @@ For when the network is not an option: the console prompt `leatos> `.
 - QEMU: `QEMU_STORE_BUS=sd` attaches the store image as an SD card behind
   `sdhci-pci` (image size a power of two; QEMU emulates SDSC up to 2 GiB
   and SDHC above). `scripts/store-test.sh` runs over it too.
+- The CM4's eMMC (docs/raspberry-pi.md step 7): the same `drivers::sdhci`
+  on the BCM2711's `emmc2`, found in the device tree (no PCI), named
+  `emmc2`. An eMMC is told from an SD card by its silence to CMD8 and
+  CMD55, then started as JEDEC 84 says: CMD1 with sector mode, RCA 1 set
+  by the host, the size from EXT_CSD `SEC_COUNT`, a 4-bit bus by CMD6
+  (checked with CMD13), 26 MHz. `QEMU_STORE_BUS=emmc` attaches the store
+  image as QEMU's `emmc` behind `sdhci-pci`: store-, lease- and cli-test
+  run over it (not data-test: QEMU wants a power-of-two eMMC, as for SD).
 - `/api/status` lists what the store probe found on each block device
   (`disks`): model, size, partitions, store or why not.
 - Drivers are async and run at service priority: a store write never

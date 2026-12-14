@@ -1,6 +1,8 @@
-//! SD card behind a standard SD host controller (SDHCI 2.0/3.0, PCI class
-//! 08:05): the apu4's SD slot (AMD FCH), and QEMU's `sdhci-pci` +
-//! `sd-card` for tests. The store disk (docs/config-and-storage.md §7).
+//! SD card or eMMC behind a standard SD host controller (SDHCI 2.0/3.0):
+//! the apu4's SD slot (AMD FCH, PCI class 08:05), QEMU's `sdhci-pci` +
+//! `sd-card` for tests, and the CM4's eMMC on the BCM2711's `emmc2` (from
+//! the DTB; QEMU raspi4b + `-device emmc`). The store disk
+//! (docs/config-and-storage.md §7).
 //!
 //! - **PIO, polled:** data moves through the buffer data port, 32 bits at
 //!   a time; no DMA, no interrupts (signal enables stay 0). The only
@@ -9,7 +11,14 @@
 //!   yields to the executor in between (the store runs in the services
 //!   task); at boot the same code runs under `executor::block_on`.
 //! - **Cards:** SD v1 (SDSC, byte addressing) and v2 (SDSC, SDHC/SDXC
-//!   with block addressing), 4-bit bus, default speed (25 MHz). Reads and
+//!   with block addressing), 4-bit bus, default speed (25 MHz). eMMC
+//!   (tried when the card ignores the SD commands): CMD1 with sector
+//!   mode, RCA 1, size from EXT_CSD, 4-bit bus by CMD6, legacy speed
+//!   (26 MHz); its CID's product name in the log.
+//! - **BCM2711 `emmc2`** (Linux `sdhci-iproc`): writes at most every two
+//!   card clocks, so a pause after each register write while the clock is
+//!   400 kHz or less; block size and count, transfer mode and command each
+//!   go as one 32-bit write (as everywhere here). Reads and
 //!   writes of up to [`MAX_REQUEST_SECTORS`] go as one multi-block command
 //!   with Auto CMD12.
 //! - **Cancellation:** a caller dropped mid-transfer leaves the controller
@@ -97,6 +106,13 @@ const READ_TIMEOUT: Duration = Duration::from_secs(1);
 /// for erase-before-write on cheap cards.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 const INIT_TIMEOUT: Duration = Duration::from_secs(1);
+/// After a register write at 400 kHz: four card clocks and a margin
+/// (Linux waits 10 µs at 400 kHz).
+const SLOW_WRITE_PAUSE: Duration = Duration::from_micros(12);
+/// CMD1's argument: sector mode, 2.7–3.6 V.
+const MMC_OCR_ARG: u32 = 0x40ff_8080;
+/// R1 card status: the last SWITCH was refused.
+const MMC_SWITCH_ERROR: u32 = 1 << 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -121,6 +137,10 @@ pub struct Sdhci {
     regs: Region,
     version: u8,
     base_hz: u64,
+    /// Card clock at most 400 kHz: pause after register writes.
+    slow: bool,
+    /// An eMMC (MMC commands), not an SD card.
+    mmc: bool,
     rca: u32,
     /// SDHC/SDXC: block addresses; SDSC: byte addresses.
     block_addressing: bool,
@@ -145,10 +165,30 @@ impl Sdhci {
         // SAFETY: BAR0 of an SD host controller, mapped as device memory by
         // pci::init; this driver is its only user (one Sdhci per function).
         let regs = unsafe { Region::new(bar.addr as usize, 0x100) };
+        Self::with_regs(regs, None).await
+    }
+
+    /// A controller from the device tree (the BCM2711's `emmc2`):
+    /// registers at `base` (`len` bytes), `base_hz` = its clock when the
+    /// capabilities do not state one.
+    pub async fn new_platform(base: usize, len: usize, base_hz: u64) -> Result<Self, Error> {
+        if len < 0x100 {
+            return Err(Error::NoRegisters);
+        }
+        // SAFETY: the controller's registers from the device tree (size
+        // checked), mapped as device memory by mm::mmu (BootInfo::mmio);
+        // opened once, by `Disk::open_platform`, its only user.
+        let regs = unsafe { Region::new(base, 0x100) };
+        Self::with_regs(regs, Some(base_hz)).await
+    }
+
+    async fn with_regs(regs: Region, base_hz: Option<u64>) -> Result<Self, Error> {
         let mut s = Sdhci {
             regs,
             version: 0,
-            base_hz: 0,
+            base_hz: base_hz.unwrap_or(0),
+            slow: true,
+            mmc: false,
             rca: 0,
             block_addressing: false,
             sectors: 0,
@@ -169,7 +209,7 @@ impl Sdhci {
     }
 
     async fn init(&mut self) -> Result<(), Error> {
-        self.regs.modify32(CLOCK, |v| v | RESET_ALL);
+        self.m32(CLOCK, |v| v | RESET_ALL);
         self.wait_reg(CLOCK, RESET_ALL, 0, "reset").await?;
         self.version = (self.regs.read32(VERSION) >> 16) as u8;
         let caps = self.regs.read32(CAPS);
@@ -179,17 +219,20 @@ impl Sdhci {
         } else {
             (caps >> 8) & 0x3f
         };
-        self.base_hz = if mhz == 0 { 50 } else { mhz as u64 } * 1_000_000;
+        self.base_hz = match (mhz, self.base_hz) {
+            (0, 0) => 50_000_000,
+            (0, hint) => hint,
+            (m, _) => m as u64 * 1_000_000,
+        };
 
         // Some boards don't wire card detect: force "inserted" and let
         // the commands tell whether a card answers.
         if self.regs.read32(PRESENT) & PRESENT_CARD == 0 {
-            self.regs
-                .modify32(HOST, |v| v | HOST_CD_TEST_SELECT | HOST_CD_TEST_LEVEL);
+            self.m32(HOST, |v| v | HOST_CD_TEST_SELECT | HOST_CD_TEST_LEVEL);
         }
-        self.regs.modify32(HOST, |v| (v & !0xff00) | POWER_33V_ON);
-        self.regs.write32(INT_SIGNAL, 0);
-        self.regs.write32(
+        self.m32(HOST, |v| (v & !0xff00) | POWER_33V_ON);
+        self.w32(INT_SIGNAL, 0);
+        self.w32(
             INT_ENABLE,
             0xffff_0000
                 | INT_CMD_COMPLETE
@@ -197,11 +240,10 @@ impl Sdhci {
                 | INT_BUF_WRITE_READY
                 | INT_BUF_READ_READY,
         );
-        self.regs.write32(INT_STATUS, 0xffff_ffff);
+        self.w32(INT_STATUS, 0xffff_ffff);
         self.set_clock(400_000).await?;
         // Data timeout: the largest counter value.
-        self.regs
-            .modify32(CLOCK, |v| (v & !0x00ff_0000) | (0x0e << 16));
+        self.m32(CLOCK, |v| (v & !0x00ff_0000) | (0x0e << 16));
         // The card needs 74 clocks (185 µs at 400 kHz) after power-up.
         spin(Duration::from_millis(2));
 
@@ -209,7 +251,8 @@ impl Sdhci {
             Error::Controller(_) | Error::Timeout(_) => Error::NoCard,
             e => e,
         })?;
-        // CMD8: only v2 cards answer; v1 cards time out.
+        // CMD8: only v2 cards answer; v1 cards and eMMC (in the idle
+        // state) time out.
         let v2 = match self.cmd(8, 0x1aa, R7, 0).await {
             Ok(r) if r[0] & 0xfff == 0x1aa => true,
             Ok(_) => return Err(Error::Init("CMD8 echo")),
@@ -218,6 +261,11 @@ impl Sdhci {
                 false
             }
         };
+        // An eMMC ignores CMD55 (not an SD command): try it as one.
+        if !v2 && self.cmd(55, 0, R1, 0).await.is_err() {
+            self.reset_lines().await;
+            return self.init_mmc().await;
+        }
         let t0 = Instant::now();
         let ocr = loop {
             self.cmd(55, 0, R1, 0).await.map_err(|_| Error::NoCard)?;
@@ -261,7 +309,7 @@ impl Sdhci {
         self.cmd(6, 2, R1, 0)
             .await
             .map_err(|_| Error::Init("ACMD6"))?;
-        self.regs.modify32(HOST, |v| v | HOST_4BIT);
+        self.m32(HOST, |v| v | HOST_4BIT);
         self.set_clock(25_000_000).await?;
         self.readonly = self.regs.read32(PRESENT) & PRESENT_WRITE_ENABLED == 0;
         let kind = match (v2, self.block_addressing) {
@@ -271,7 +319,7 @@ impl Sdhci {
             (false, false) => "SDSC v1",
         };
         self.desc = format!(
-            "{kind} {} MiB{}, SDHCI {}.00, base clock {} MHz",
+            "SD card: {kind} {} MiB{}, SDHCI {}.00, base clock {} MHz",
             self.sectors >> 11,
             if self.readonly {
                 ", write-protected"
@@ -284,10 +332,113 @@ impl Sdhci {
         Ok(())
     }
 
+    /// An eMMC after CMD0 (JEDEC 84: CMD1 until ready, CID, RCA, CSD,
+    /// select, EXT_CSD, bus width).
+    async fn init_mmc(&mut self) -> Result<(), Error> {
+        self.mmc = true;
+        self.cmd(0, 0, RESP_NONE, 0).await.map_err(|_| Error::NoCard)?;
+        let t0 = Instant::now();
+        let ocr = loop {
+            // Sector mode (bit 30) and 2.7–3.6 V.
+            let r = self.cmd(1, MMC_OCR_ARG, R3, 0).await.map_err(|_| Error::NoCard)?;
+            if r[0] & 1 << 31 != 0 {
+                break r[0];
+            }
+            if t0.elapsed() > INIT_TIMEOUT {
+                return Err(Error::Timeout("CMD1 (eMMC busy)"));
+            }
+            sleep_yield(Duration::from_millis(10)).await;
+        };
+        self.block_addressing = (ocr >> 29) & 3 == 2;
+        let cid = self.cmd(2, 0, R2, 0).await.map_err(|_| Error::Init("CMD2"))?;
+        // The host assigns the eMMC's address.
+        self.rca = 1;
+        self.cmd(3, self.rca << 16, R1, 0)
+            .await
+            .map_err(|_| Error::Init("CMD3"))?;
+        let csd = self
+            .cmd(9, self.rca << 16, R2, 0)
+            .await
+            .map_err(|_| Error::Init("CMD9"))?;
+        self.cmd(7, self.rca << 16, R1B, 0)
+            .await
+            .map_err(|_| Error::Init("CMD7"))?;
+        let ext = self.read_ext_csd().await?;
+        self.sectors = if self.block_addressing {
+            u32::from_le_bytes([ext[212], ext[213], ext[214], ext[215]]) as u64
+        } else {
+            csd_v1_sectors(&csd)
+        };
+        if self.sectors == 0 {
+            return Err(Error::Init("EXT_CSD SEC_COUNT"));
+        }
+        if !self.block_addressing {
+            self.cmd(16, SECTOR as u32, R1, 0)
+                .await
+                .map_err(|_| Error::Init("CMD16"))?;
+        }
+        // CMD6 SWITCH: write byte BUS_WIDTH (183) = 1 (4 bits).
+        self.cmd(6, 3 << 24 | 183 << 16 | 1 << 8, R1B, 0)
+            .await
+            .map_err(|_| Error::Init("CMD6 bus width"))?;
+        let st = self
+            .cmd(13, self.rca << 16, R1, 0)
+            .await
+            .map_err(|_| Error::Init("CMD13"))?;
+        if st[0] & MMC_SWITCH_ERROR != 0 {
+            return Err(Error::Init("CMD6 bus width refused"));
+        }
+        self.m32(HOST, |v| v | HOST_4BIT);
+        self.set_clock(26_000_000).await?;
+        self.readonly = false;
+        let name: String = cid_name(&cid).into_iter().map(char::from).collect();
+        self.desc = format!(
+            "eMMC {} {} MiB (EXT_CSD rev {}), 4-bit 26 MHz, SDHCI {}.00, base clock {} MHz",
+            name.trim(),
+            self.sectors >> 11,
+            ext[192],
+            self.version as u32 + 1,
+            self.base_hz / 1_000_000
+        );
+        Ok(())
+    }
+
+    /// The eMMC's EXT_CSD (CMD8 SEND_EXT_CSD: one 512-byte block).
+    async fn read_ext_csd(&mut self) -> Result<[u8; SECTOR], Error> {
+        self.w32(BLOCK, 1 << 16 | SECTOR as u32);
+        self.cmd(8, 0, R1 | DATA_PRESENT, TM_READ)
+            .await
+            .map_err(|_| Error::Init("CMD8 EXT_CSD"))?;
+        self.wait_int(INT_BUF_READ_READY, READ_TIMEOUT, "EXT_CSD")
+            .await?;
+        let mut ext = [0u8; SECTOR];
+        for w in ext.chunks_mut(4) {
+            w.copy_from_slice(&self.regs.read32(DATA).to_le_bytes());
+        }
+        self.wait_int(INT_XFER_COMPLETE, READ_TIMEOUT, "EXT_CSD complete")
+            .await?;
+        Ok(ext)
+    }
+
+    /// A register write; at a card clock of 400 kHz or less followed by a
+    /// pause of four card clocks (the BCM2711's `emmc2` loses writes that
+    /// come closer, Linux `sdhci_iproc_writel`).
+    fn w32(&mut self, reg: usize, v: u32) {
+        self.regs.write32(reg, v);
+        if self.slow {
+            spin(SLOW_WRITE_PAUSE);
+        }
+    }
+
+    fn m32(&mut self, reg: usize, f: impl FnOnce(u32) -> u32) {
+        let v = f(self.regs.read32(reg));
+        self.w32(reg, v);
+    }
+
     /// SD clock at most `hz`: divided base clock (10-bit divider from
     /// version 3.00 on; powers of two before).
     async fn set_clock(&mut self, hz: u64) -> Result<(), Error> {
-        self.regs.modify32(CLOCK, |v| v & !0xffff);
+        self.m32(CLOCK, |v| v & !0xffff);
         let n = if self.base_hz <= hz {
             0
         } else if self.version >= 2 {
@@ -296,11 +447,11 @@ impl Sdhci {
             self.base_hz.div_ceil(2 * hz).next_power_of_two().min(128)
         } as u32;
         let field = (n & 0xff) << 8 | ((n >> 8) & 3) << 6;
-        self.regs
-            .modify32(CLOCK, |v| v | field | CLOCK_INTERNAL_ENABLE);
+        self.m32(CLOCK, |v| v | field | CLOCK_INTERNAL_ENABLE);
         self.wait_reg(CLOCK, CLOCK_INTERNAL_STABLE, CLOCK_INTERNAL_STABLE, "clock")
             .await?;
-        self.regs.modify32(CLOCK, |v| v | CLOCK_SD_ENABLE);
+        self.m32(CLOCK, |v| v | CLOCK_SD_ENABLE);
+        self.slow = hz <= 400_000;
         Ok(())
     }
 
@@ -334,12 +485,11 @@ impl Sdhci {
         loop {
             let st = self.regs.read32(INT_STATUS);
             if st & INT_ERROR != 0 {
-                self.regs
-                    .write32(INT_STATUS, st & (0xffff_0000 | INT_ERROR));
+                self.w32(INT_STATUS, st & (0xffff_0000 | INT_ERROR));
                 return Err(Error::Controller((st >> 16) as u16));
             }
             if st & mask != 0 {
-                self.regs.write32(INT_STATUS, st & mask);
+                self.w32(INT_STATUS, st & mask);
                 return Ok(());
             }
             if t0.elapsed() > timeout {
@@ -364,9 +514,9 @@ impl Sdhci {
         }
         self.wait_reg(PRESENT, inhibit, 0, "command inhibit")
             .await?;
-        self.regs.write32(INT_STATUS, 0xffff_ffff);
-        self.regs.write32(ARG, arg);
-        self.regs.write32(CMD, (index << 8 | flags) << 16 | mode);
+        self.w32(INT_STATUS, 0xffff_ffff);
+        self.w32(ARG, arg);
+        self.w32(CMD, (index << 8 | flags) << 16 | mode);
         let r = self
             .wait_int(INT_CMD_COMPLETE, CMD_TIMEOUT, "command")
             .await;
@@ -393,11 +543,11 @@ impl Sdhci {
 
     /// Reset the command and data lines and clear the status.
     async fn reset_lines(&mut self) {
-        self.regs.modify32(CLOCK, |v| v | RESET_CMD | RESET_DAT);
+        self.m32(CLOCK, |v| v | RESET_CMD | RESET_DAT);
         let _ = self
             .wait_reg(CLOCK, RESET_CMD | RESET_DAT, 0, "line reset")
             .await;
-        self.regs.write32(INT_STATUS, 0xffff_ffff);
+        self.w32(INT_STATUS, 0xffff_ffff);
     }
 
     /// After a failed or abandoned transfer: reset the lines and stop the
@@ -498,8 +648,7 @@ impl Sdhci {
             self.wait_int(INT_BUF_WRITE_READY, WRITE_TIMEOUT, "write buffer")
                 .await?;
             for w in block.chunks(4) {
-                self.regs
-                    .write32(DATA, u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
+                self.w32(DATA, u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
             }
         }
         // Signalled once the card left busy (programmed the data).
@@ -524,6 +673,27 @@ fn csd_sectors(r: &[u32; 4]) -> Option<u64> {
         1 => Some((bits(69, 48) + 1) * 1024),
         _ => None,
     }
+}
+
+/// Size of an eMMC up to 2 GB from its CSD (the SDSC layout: C_SIZE,
+/// C_SIZE_MULT, READ_BL_LEN), whatever CSD_STRUCTURE says.
+fn csd_v1_sectors(r: &[u32; 4]) -> u64 {
+    let v = (r[3] as u128) << 96 | (r[2] as u128) << 64 | (r[1] as u128) << 32 | r[0] as u128;
+    let bits = |hi: u32, lo: u32| ((v >> (lo - 8)) & ((1u128 << (hi - lo + 1)) - 1)) as u64;
+    ((bits(73, 62) + 1) << (bits(49, 47) + 2) << bits(83, 80)) / SECTOR as u64
+}
+
+/// An eMMC's product name from its CID (PNM, bits 103:56; an R2
+/// response, so CID bit `b` is response bit `b - 8`). Unprintable bytes
+/// become `?`.
+fn cid_name(r: &[u32; 4]) -> [u8; 6] {
+    let v = (r[3] as u128) << 96 | (r[2] as u128) << 64 | (r[1] as u128) << 32 | r[0] as u128;
+    let mut out = [0u8; 6];
+    for (i, b) in out.iter_mut().enumerate() {
+        let c = (v >> (95 - 8 * i as u32 - 7)) as u8;
+        *b = if c.is_ascii_graphic() || c == b' ' { c } else { b'?' };
+    }
+    out
 }
 
 /// Busy-wait (only during init, before the card is usable).

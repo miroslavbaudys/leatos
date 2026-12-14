@@ -23,11 +23,14 @@ Variables that work with any QEMU-based script:
   fail it. The IO board's RTC: its bus from the DTB, none at 0x51 without a device; an
   `at24c-eeprom` at 0x51 holding the PCF85063A's registers is read and becomes `wallclock`'s
   hint, and with the OS flag set the time is refused; `SMOKE_RTC_BUS=1` (the EEPROM on another
-  controller's bus) fails the read. The PM watchdog: armed at 15 s on QEMU ≥ 11.2 (and a
-  hung single core reset by it), else the boot line must show `hw_watchdog=0` (the hang test
-  SKIPs).
+  controller's bus) fails the read. The eMMC: `emmc2` from the DTB, `NoCard` without one; QEMU's
+  `emmc` with a store on `emmc2`'s bus is read and its store found; control
+  `SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus` (on another controller) fails it. The PM watchdog: armed
+  at 15 s on QEMU ≥ 11.2 (and a hung single core reset by it), else the boot line must show
+  `hw_watchdog=0` (the hang test SKIPs).
 - `LEATOS_ARCH=x86_64`: the x86_64 kernel (TCG; the client and ISP VMs stay aarch64).
 - `QEMU_STORE=img`: attach a store image as virtio-blk, as an SD card with `QEMU_STORE_BUS=sd`,
+  as an eMMC with `QEMU_STORE_BUS=emmc` (QEMU's `emmc` behind the same `sdhci-pci`),
   as a SATA disk with `QEMU_STORE_BUS=ahci`, on virtio-scsi with `QEMU_STORE_BUS=scsi`
   (`QEMU_SCSI_LUN=N`: at LUN N), or as an NVMe SSD with `QEMU_STORE_BUS=nvme` (`QEMU_EXTRA=
   "-global nvme.mdts=1"`: 8 KiB transfers, so requests are split) (written in place).
@@ -614,7 +617,8 @@ direction moved under 1 Mbit/s.
   log), MBR unchanged until confirmed.
 - `scripts/store-test.sh` (also `LEATOS_ARCH=x86_64`): store read at boot, config save via the web
   interface + reboot, trials (confirm, timeout, revert, kill during the trial), corruption negative
-  controls. Also with `QEMU_STORE_BUS=sd` (and `STORE_MIB=4096` for SDHC), `=ahci`, `=scsi`
+  controls. Also with `QEMU_STORE_BUS=sd` (and `STORE_MIB=4096` for SDHC), `=emmc` (and
+  `STORE_MIB=4096`: sector mode), `=ahci`, `=scsi`
   (also `QEMU_SCSI_LUN=3`: no LUN 0) and `=nvme` (also with `nvme.mdts=1`). With
   `QEMU_NIC=igb`: `port.lan0.rx_moderation_us` 0 → 50 → 0 and `tx_moderation_us` 0 → 20 → 0
   applied live, wan0 left at 0 (each state and port the others' control; TX only on x86_64 with

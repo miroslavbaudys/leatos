@@ -218,6 +218,8 @@ pub struct BootInfo {
     /// The Broadcom PM block (aarch64 DTB, the Pi), with or without PSCI:
     /// its watchdog is the hardware watchdog either way.
     pub pm_block: Option<usize>,
+    /// The BCM2711's eMMC controller (`emmc2`, aarch64 DTB): the CM4's eMMC.
+    pub emmc: Option<EmmcInfo>,
     /// Running under a hypervisor (QEMU `virt`): enables hybrid idle.
     pub virtual_machine: bool,
     /// The hypervisor is KVM (x86_64: CPUID's hypervisor leaf; aarch64: not
@@ -252,6 +254,16 @@ pub struct BootInfo {
     /// for its entry point, 0 = started by PSCI (aarch64 DTB
     /// `enable-method = "spin-table"`; x86_64: unused).
     pub cpu_release: [u64; crate::smp::MAX_CORES],
+}
+
+/// An SDHCI the device tree names (the BCM2711's `emmc2`).
+#[derive(Clone, Copy, Debug)]
+pub struct EmmcInfo {
+    /// Registers (CPU address, length).
+    pub regs: (usize, usize),
+    /// Its clock when the controller's capabilities state none: the Pi's
+    /// firmware runs `emmc2` at 100 MHz (`vcgencmd measure_clock emmc2`).
+    pub base_hz: u64,
 }
 
 /// Entries of [`BootInfo::mmio`]: the Pi needs 7 (console, PM, the GIC's
@@ -385,6 +397,9 @@ impl BootInfo {
                 "  rtc i2c         : bsc {:#x}, gpio {}/{} function {} (CM4 IO board)",
                 r.bsc.0, r.pins[0], r.pins[1], r.function
             );
+        }
+        if let Some(e) = self.emmc {
+            println!("  emmc            : {:#x} (BCM2711 emmc2)", e.regs.0);
         }
         if let Some((base, _)) = self.rng200 {
             println!("  rng             : iproc-rng200 {base:#x}");

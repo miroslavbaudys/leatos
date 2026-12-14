@@ -140,17 +140,27 @@ pub fn probes() -> Vec<String> {
     PROBES.lock().clone()
 }
 
-/// Find the store: a block device (virtio-blk, SD card, SATA disk) with
+/// Find the store: a block device (virtio-blk, SD card, SATA disk, the
+/// CM4's eMMC from the device tree) with
 /// a store partition and a valid store header. With `store_id=` (the boot
 /// partition passes it, docs/install.md §3.5) only the store with that ID,
 /// none if no disk has it; without, the first found, with a warning when
 /// there are several. Logs what it finds on every block device.
-pub fn open(pci: &mut Pci) -> Option<Store> {
-    let devs: Vec<_> = pci.devices.clone();
+pub fn open(mut pci: Option<&mut Pci>, emmc: Option<crate::platform::EmmcInfo>) -> Option<Store> {
+    let devs: Vec<_> = pci.as_ref().map(|p| p.devices.clone()).unwrap_or_default();
     let mut found: Vec<(String, Store)> = Vec::new();
+    let mut disks = Vec::new();
     for dev in devs {
         // Not a block device: no disks. AHCI: one per port with a device.
-        for (name, disk) in block_on(Disk::open(pci, &dev)) {
+        if let Some(pci) = pci.as_deref_mut() {
+            disks.extend(block_on(Disk::open(pci, &dev)));
+        }
+    }
+    if let Some(e) = emmc {
+        disks.push(block_on(Disk::open_platform(e)));
+    }
+    {
+        for (name, disk) in disks {
             let line = match disk {
                 Err(e) => format!("{name}: {e}"),
                 Ok(mut disk) => {

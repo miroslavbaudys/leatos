@@ -67,8 +67,14 @@ needs the real board.
 5. Broadcom PCIe host driver: link up, config space through its index window, the inbound
    window (`dma-ranges`) that limits where the NIC may DMA; INTx through the GIC.
 6. The 82576 on real hardware (PHY, EEPROM, link), then routed traffic.
-7. On the board: serial console (USB-TTL on GPIO 14/15), `config.txt`, first boot. Then
-   storage (eMMC / SD through SDHCI). ✅ The hardware watchdog (2026-12-14): the PM block's
+7. On the board: serial console (USB-TTL on GPIO 14/15), `config.txt`, first boot. Then storage ✅
+   (2026-12-14): `drivers/sdhci.rs` on `emmc2`, eMMC start-up (CMD1, EXT_CSD, CMD6 4-bit, 26 MHz);
+   on the board `BJTD4R`, 29820 MiB, EXT_CSD rev 8, caps state the 100 MHz base clock. Raspberry Pi
+   OS filled the eMMC, so its root was shrunk by 1 GiB from a Mac (`rpiboot`, `e2fsck`, `resize2fs`)
+   for p3 = store (64 MiB, type 0xda) and p4 = data (960 MiB); Pi OS still boots from p2. A config
+   saved from the CLI and the log ring's batches were found again on the next boot. QEMU: raspi4b
+   `-device emmc` on `emmc2`'s bus (smoke `raspi`), `QEMU_STORE_BUS=emmc` on `virt` for the store
+   tests with writes. ✅ The hardware watchdog (2026-12-14): the PM block's
    (`arch/aarch64/watchdog.rs`, beside the reset and halt in `power.rs`, as Linux's
    `bcm2835_wdt`): WDOG counts 65536 ticks a second in 20 bits, so at most 15 s
    (`watchdog_secs` is cut to it); a hung single core was reset about 10.4 s after the hang

@@ -326,6 +326,17 @@ const _: () = assert!(
 );
 
 impl Disk {
+    /// The disk on a controller the device tree names (the CM4's eMMC on
+    /// the BCM2711's `emmc2`): its name and the initialised disk or why
+    /// it failed.
+    pub async fn open_platform(emmc: crate::platform::EmmcInfo) -> (String, Result<Self, String>) {
+        let d = sdhci::Sdhci::new_platform(emmc.regs.0, emmc.regs.1, emmc.base_hz)
+            .await
+            .map(|d| Self::Sd(Box::new(d)))
+            .map_err(|e| format!("emmc2 init failed: {e:?}"));
+        (String::from("emmc2"), d)
+    }
+
     /// The disks on `dev`, if it is a block device we drive (empty when
     /// not): each with its name (the PCI address; `<address>/<port>` on an
     /// AHCI controller, one per port with a device; `<address>/<lun>` on
@@ -391,7 +402,7 @@ impl Disk {
         match self {
             Self::Virtio(d) => alloc::format!("virtio-blk {} MiB", d.capacity() >> 11),
             Self::Scsi(d) => d.desc.clone(),
-            Self::Sd(d) => alloc::format!("SD card: {}", d.desc),
+            Self::Sd(d) => d.desc.clone(),
             Self::Ahci(d) => d.desc.clone(),
             Self::Nvme(d) => d.desc.clone(),
         }

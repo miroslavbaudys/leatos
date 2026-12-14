@@ -89,9 +89,13 @@
 #                watchdog: armed at 15 s (QEMU 11.2 on; before it QEMU resets at once, so
 #                qemu-run.sh sets hw_watchdog=0 and the line must say so), and with QEMU
 #                11.2 on a hung single core is reset by it (else SKIP)
+#                The CM4's eMMC (emmc2 from the DTB): none in the slot = no card, no
+#                hang; QEMU's emmc with a store on emmc2's bus is read and its store found
 #                negative controls: QEMU_APPEND=cores=1 must fail it (no core released);
 #                QEMU_APPEND=panic=halt must fail it (no reset); SMOKE_RTC_BUS=1 (the
-#                EEPROM on another controller's bus) must fail the RTC read
+#                EEPROM on another controller's bus) must fail the RTC read;
+#                SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus (the eMMC on another controller)
+#                must fail the eMMC check
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
@@ -405,6 +409,10 @@ for c in $CASES; do
       if has "rtc i2c         : bsc 0xfe205000, gpio 44/45 function 5" \
         && has "rtc chip        : none (I2C Nack at 0x51)" && has "leatos: boot ok"; then ok=1; fi
       result "  ... RTC bus from the DTB (I2C0, GPIO 44/45), nobody at 0x51: none, no hang" "$ok"
+      ok=0
+      if has "emmc            : 0xfe340000 (BCM2711 emmc2)" \
+        && has "store           : emmc2: emmc2 init failed: NoCard" && has "leatos: boot ok"; then ok=1; fi
+      result "  ... emmc2 from the DTB, no eMMC: no card, no hang" "$ok"
       # An AT24C04 EEPROM at 0x51 as the PCF85063A: 1-byte register
       # addresses, the 9th address bit from the device address (0x51 reads
       # 0x100 on), so the registers are at 0x000 and 0x100.
@@ -432,6 +440,19 @@ open(sys.argv[1], "wb").write(b)' "$LOG.rtc" "$flag"
         grep -E "rtc chip        :|rtc             :" "$LOG" | sed 's/^/        /' || true
       done
       rm -f "$LOG.rtc"
+      # The CM4's eMMC: QEMU's emmc with a store, on emmc2 (the first
+      # generic-sdhci; the second carries raspi4b's own SD card).
+      rm -f "$LOG.emmc"
+      cargo run -q -p leatstore -- create "$LOG.emmc" --mib 64 >/dev/null
+      export QEMU_EXTRA="$extra_before -drive if=none,id=emmc,format=raw,file=$LOG.emmc -device emmc,drive=emmc,bus=${SMOKE_EMMC_BUS:-/generic-sdhci/sd-bus}"
+      QEMU_MACHINE=raspi4b boot smoke-test
+      export QEMU_EXTRA="$extra_before"
+      ok=0
+      if has "store           : emmc2 eMMC QEMU!! 64 MiB" && has "store at LBA 2048" \
+        && has "config          : defaults (store has no valid config)"; then ok=1; fi
+      result "  ... an eMMC on emmc2: read, its store found" "$ok"
+      grep -E "store           :" "$LOG" | cut -c1-150 | sed 's/^/        /' || true
+      rm -f "$LOG.emmc"
       ;;
     wdt-hw)
       # 10 s hardware timeout; one core, so no software check can run.
