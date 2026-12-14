@@ -1332,6 +1332,10 @@ pub struct Watchdog {
     /// `watchdog=0` turns the software check and the hardware timer off
     /// (debugging with gdb, where a stopped core looks hung).
     pub enabled: bool,
+    /// `hw_watchdog=0`: the hardware timer stays off (stopped if a
+    /// previous kernel left it running), the software check runs (QEMU
+    /// raspi4b before 11.2, whose PM block resets at once when armed).
+    pub hw: bool,
     /// Hardware timeout in seconds (`watchdog_secs=`, 10–600, default 30).
     pub hw_secs: u32,
 }
@@ -1340,6 +1344,7 @@ pub fn watchdog() -> Watchdog {
     let args = bootargs();
     Watchdog {
         enabled: arg_u64(args, "watchdog") != Some(0),
+        hw: arg_u64(args, "hw_watchdog") != Some(0),
         hw_secs: arg_u64(args, "watchdog_secs")
             .filter(|s| (10..=600).contains(s))
             .map_or(30, |s| s as u32),

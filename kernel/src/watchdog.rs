@@ -11,7 +11,7 @@
 //!    interrupts masked, or without its timer. The checker reports the
 //!    core and the task it is polling and resets (`fatal::die`).
 //! 2. **Hardware** (`drivers::watchdog`: QEMU's i6300esb, the apu4's
-//!    FCH timer), petted by the checkers only while every core is fresh.
+//!    FCH timer, the Pi's PM block), petted by the checkers only while every core is fresh.
 //!    It covers what the first layer cannot: all cores stuck, or one core
 //!    only (`cores=1`).
 //!
@@ -25,8 +25,10 @@
 //! again in [`start`]. A probe never stops a timer the previous kernel
 //! left running (in-RAM upgrade, kernel from the store), it reloads it.
 //!
-//! Boot arguments: `watchdog=0` turns both layers off (gdb), and
-//! `watchdog_secs=N` sets the hardware timeout (default 30 s).
+//! Boot arguments: `watchdog=0` turns both layers off (gdb),
+//! `hw_watchdog=0` the hardware timer only, and
+//! `watchdog_secs=N` sets the hardware timeout (default 30 s; cut to what
+//! the timer can count: the Pi's 15 s).
 
 use crate::drivers::watchdog::HwWatchdog;
 use crate::executor::{self, Priority};
@@ -45,6 +47,8 @@ const CORES: usize = smp::MAX_CORES;
 static LAST_SEEN: [AtomicU64; CORES] = [const { AtomicU64::new(0) }; CORES];
 static HW: Mutex<Option<Box<dyn HwWatchdog>>> = Mutex::new(None);
 static FIRED: AtomicBool = AtomicBool::new(false);
+/// `hw_watchdog=0` stopped the timer [`arm_early`] found.
+static HW_OFF: AtomicBool = AtomicBool::new(false);
 
 /// What the status page shows.
 #[derive(Clone, Copy, Debug)]
@@ -67,10 +71,17 @@ pub fn status() -> Option<Status> {
 /// less than the timeout.
 pub fn arm_early(hw: &mut Option<Box<dyn HwWatchdog>>) {
     let cfg = config::watchdog();
+    if !cfg.hw
+        && let Some(mut w) = hw.take()
+    {
+        // A previous kernel may have left it running.
+        w.stop();
+        HW_OFF.store(true, Ordering::Relaxed);
+    }
     if cfg.enabled
         && let Some(w) = hw.as_mut()
     {
-        w.start(cfg.hw_secs);
+        w.start(cfg.hw_secs.min(w.max_secs()));
     }
 }
 
@@ -81,10 +92,11 @@ pub fn start(hw: Option<Box<dyn HwWatchdog>>) {
     let cfg = config::watchdog();
     let fired = hw.as_ref().is_some_and(|w| w.fired_last_boot());
     FIRED.store(fired, Ordering::Relaxed);
+    let hw_secs = hw.as_ref().map_or(cfg.hw_secs, |w| cfg.hw_secs.min(w.max_secs()));
     let st = Status {
         enabled: cfg.enabled,
         hw: hw.as_ref().map(|w| w.name()),
-        hw_secs: cfg.hw_secs,
+        hw_secs,
         fired_last_boot: fired,
     };
     STATUS.call_once(|| st);
@@ -104,20 +116,25 @@ pub fn start(hw: Option<Box<dyn HwWatchdog>>) {
     let online = smp::online();
     match hw {
         Some(mut w) => {
-            w.start(cfg.hw_secs);
+            w.start(hw_secs);
             println!(
                 "  watchdog        : {} {} s + cross-core check ({} core(s), stall {} s){last}",
                 w.name(),
-                cfg.hw_secs,
+                hw_secs,
                 online,
                 STALL.as_secs()
             );
             *HW.lock() = Some(w);
         }
         None => println!(
-            "  watchdog        : software only ({} core(s), stall {} s; no hardware timer){last}",
+            "  watchdog        : software only ({} core(s), stall {} s; {}){last}",
             online,
-            STALL.as_secs()
+            STALL.as_secs(),
+            if HW_OFF.load(Ordering::Relaxed) {
+                "hardware timer off: hw_watchdog=0"
+            } else {
+                "no hardware timer"
+            }
         ),
     }
     let now = timer::ticks();

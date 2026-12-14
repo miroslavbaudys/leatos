@@ -67,9 +67,15 @@ needs the real board.
 5. Broadcom PCIe host driver: link up, config space through its index window, the inbound
    window (`dma-ranges`) that limits where the NIC may DMA; INTx through the GIC.
 6. The 82576 on real hardware (PHY, EEPROM, link), then routed traffic.
-7. On the board: serial console (USB-TTL on GPIO 14/15), `config.txt`, first boot. Then the
-   hardware watchdog (the PM block, `WDOG`), the RNG (`iproc-rng200`), storage (eMMC / SD
-   through SDHCI). ✅ The IO board's RTC (2026-12-14): an NXP PCF85063A at I2C address 0x51
+7. On the board: serial console (USB-TTL on GPIO 14/15), `config.txt`, first boot. Then
+   storage (eMMC / SD through SDHCI). ✅ The hardware watchdog (2026-12-14): the PM block's
+   (`arch/aarch64/watchdog.rs`, beside the reset and halt in `power.rs`, as Linux's
+   `bcm2835_wdt`): WDOG counts 65536 ticks a second in 20 bits, so at most 15 s
+   (`watchdog_secs` is cut to it); a hung single core was reset about 10.4 s after the hang
+   with `watchdog_secs=10`. ✅ The RNG (2026-12-14): `drivers/rng200.rs`, started as Linux's
+   bcm2711 init (0x40000 warm-up bits discarded), 16 words at boot (482 ms on the board),
+   then the words already in its FIFO at every use (`crate::entropy`). ✅ The IO board's RTC
+   (2026-12-14): an NXP PCF85063A at I2C address 0x51
    on I2C0, pins GPIO 44/45 (the mux group `i2c_csi_dsi`; GPIO 0/1 are the other group).
    `platform::dtb::rtc_i2c` finds the controller and the pins on a CM4 whatever the nodes'
    status (the base DTB disables them, `dtparam=i2c_vc=on` enables them for Linux);
@@ -77,8 +83,16 @@ needs the real board.
    clock); `crates/pcf85063` = its registers; `crate::rtc` puts it behind `wallclock`'s RTC
    (`arch::rtc` stays the CPU platform's clock). Its OS flag (oscillator stopped: no battery)
    means no time. Smoke case `raspi`: an EEPROM posing as the chip in QEMU.
-8. In-RAM upgrades with the Pi's firmware: a holding pen for the cores (they cannot be turned
-   off without PSCI), or boot through UEFI firmware, which has PSCI.
+8. Upgrades with the Pi's firmware. Planned: by reboot through the firmware's own A/B
+   (`tryboot`: the new kernel as a second file on the boot partition, the one-shot flag
+   set through the firmware mailbox, made the default once it ran stably; a failed trial
+   falls back by itself), so users need nothing beyond the leatos image. In-RAM upgrades
+   need the other cores stopped, which needs PSCI or a holding pen of our own (later, if
+   the reboot matters). Not planned: TF-A as `armstub` (`PLAT=rpi4`, checked 2026-12-14:
+   it adds `/psci` with SMC and reserves 0–0x80000; CPU_OFF returns a core to its holding
+   pen; "This port isn't secure"), a second firmware component to build and maintain for
+   in-RAM upgrades only. The PM watchdog is found with or without PSCI, so TF-A or UEFI
+   would keep it.
 
 ## 4. Booting on the board
 
@@ -117,6 +131,16 @@ Found on the board:
   reset date (OS flag set) until set: the board had lost power, a battery is untested. On the
   board leatos reads it at boot as `wallclock`'s hint; setting it from SNTP (`RtcSync`) is not
   yet seen there: a CM4 with one port runs no LAN services, and the SNTP client is one.
+- The RNG's soft-reset bits are levels: set and not cleared again, the block stayed in reset
+  and gave nothing (the first board boot); Linux sets and clears them. QEMU's model resets on
+  the write, so it cannot show this, and QEMU disables the RNG's DTB node anyway (no rng200
+  check in QEMU).
+- QEMU before 11.2 (commit 21fcfb6, in the 11.2 release candidates) resets as soon as RSTC is
+  set to a full reset: no countdown, so an armed watchdog reset-looped every boot (615 boots
+  in 2 minutes). `qemu-run.sh` adds `hw_watchdog=0` for raspi4b on those versions; the smoke
+  case checks the line saying so, and runs its hang test only on 11.2 and later. On the board
+  the hang test used a `fault-hang` build without its network self-check (the board's DHCP
+  lease takes about 14 s, the check 10).
 - Found with the RTC: `BootInfo::mmio` held 6 regions and dropped more without a word; the
   board's DTB enables GENET (the base DTB does not), so the 7th, the GPIO block, was left
   unmapped and the first access faulted. Now 12, and more panics at boot.

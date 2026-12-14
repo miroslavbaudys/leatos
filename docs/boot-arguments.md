@@ -147,7 +147,8 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | `counter_skew_ns=N` | – | lab control: every secondary core answers the boot-time counter check N ns ahead, so `counter sync` reports `cores DIFFER` (docs/smp.md; never in a router) |
 | `idle_spin_us=N` | – | hybrid idle spin window, default 4000 on virtual machines, 0 under KVM and on hardware (`timer::set_spin_window`) |
 | `watchdog=0` | – | no watchdog (gdb) |
-| `watchdog_secs=N` | – | hardware watchdog timeout, default 30 |
+| `watchdog_secs=N` | – | hardware watchdog timeout, default 30 (cut to the timer's limit: the Pi's PM block counts 15 s) |
+| `hw_watchdog=0` | – | the hardware watchdog stays off (stopped if a previous kernel left it running); the cross-core check runs. `qemu-run.sh` sets it for QEMU raspi4b before 11.2, whose PM block resets at once when armed |
 | `panic=halt` | – | halt instead of rebooting on panics and exceptions |
 | `kexec_base=0x<hex>\|random` | – | where in-RAM and persistent upgrades (`kexec`) load the next kernel, if it is position independent (docs/uefi-and-pie.md §2.4): this physical address (refused unless it keeps the image's alignment, lies between 1 MiB and the staging area, below 4 GiB, in available RAM), or a random free place 2 MiB steps above the link address (the upgrade test's proof that the kernel runs anywhere). Default: where the running kernel runs (else the link address, else the lowest free step) |
 | `fault_wx=relro` | – | `fault-wx` builds only: write to the relocated constants (vtables, pointers patched by boot.S, docs/uefi-and-pie.md) instead of `.text`; must fault (smoke case `fault-relro`) |

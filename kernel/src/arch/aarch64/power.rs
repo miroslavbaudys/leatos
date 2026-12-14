@@ -12,41 +12,55 @@ pub(super) const CPU_OFF: u64 = 0x8400_0002;
 /// AFFINITY_INFO (SMC64): 0 = on, 1 = off, 2 = on pending.
 pub(super) const AFFINITY_INFO: u64 = 0xc400_0004;
 static USE_SMC: AtomicBool = AtomicBool::new(false);
-/// The PM block's base when there is no PSCI (0: PSCI).
+/// The PM block's base (0: none): the Pi's, with or without PSCI.
 static PM: AtomicUsize = AtomicUsize::new(0);
+/// Reset and power-off through the PM block (no PSCI).
+static USE_PM: AtomicBool = AtomicBool::new(false);
 
 // BCM2835/2711 PM registers (Linux bcm2835_wdt.c).
-const PM_RSTC: usize = 0x1c;
+pub(super) const PM_RSTC: usize = 0x1c;
 const PM_RSTS: usize = 0x20;
-const PM_WDOG: usize = 0x24;
-const PM_PASSWORD: u32 = 0x5a00_0000;
-const PM_WDOG_TIME_SET: u32 = 0x000f_ffff;
-const PM_RSTC_WRCFG_CLR: u32 = 0xffff_ffcf;
-const PM_RSTC_WRCFG_FULL_RESET: u32 = 0x0000_0020;
+pub(super) const PM_WDOG: usize = 0x24;
+pub(super) const PM_PASSWORD: u32 = 0x5a00_0000;
+pub(super) const PM_WDOG_TIME_SET: u32 = 0x000f_ffff;
+pub(super) const PM_RSTC_WRCFG_CLR: u32 = 0xffff_ffcf;
+pub(super) const PM_RSTC_WRCFG_FULL_RESET: u32 = 0x0000_0020;
+/// RSTC after a stop (Linux `PM_RSTC_RESET`): no reset configured.
+pub(super) const PM_RSTC_RESET: u32 = 0x0000_0102;
 /// Boot partition 63 in RSTS: the firmware halts instead of booting.
 const PM_RSTS_HALT: u32 = 0x555;
 
-pub fn init(method: PowerMethod) {
+pub fn init(method: PowerMethod, pm_block: Option<usize>) {
     USE_SMC.store(matches!(method, PowerMethod::PsciSmc), Ordering::Relaxed);
-    if let PowerMethod::Bcm2835Pm { base } = method {
-        PM.store(base, Ordering::Relaxed);
-    }
+    let pm = match method {
+        PowerMethod::Bcm2835Pm { base } => Some(base),
+        _ => pm_block,
+    };
+    PM.store(pm.unwrap_or(0), Ordering::Relaxed);
+    USE_PM.store(matches!(method, PowerMethod::Bcm2835Pm { .. }), Ordering::Relaxed);
 }
 
-/// Whether PSCI is there (CPU_OFF, AFFINITY_INFO, CPU_ON).
+/// The PM block is there (its watchdog: `arch::watchdog`).
+pub(super) fn has_pm() -> bool {
+    PM.load(Ordering::Relaxed) != 0
+}
+
+/// Whether PSCI is there (CPU_OFF, AFFINITY_INFO, CPU_ON); without it
+/// the PM block is (`arch::watchdog`).
 pub(super) fn has_psci() -> bool {
-    PM.load(Ordering::Relaxed) == 0
+    !USE_PM.load(Ordering::Relaxed)
 }
 
-fn pm_read(offset: usize) -> u32 {
+pub(super) fn pm_read(offset: usize) -> u32 {
     let addr = PM.load(Ordering::Relaxed) + offset;
     // SAFETY: the PM block from the device tree, mapped as device memory
-    // (boot map, then mm::mmu from BootInfo::mmio); only the power paths,
-    // which do not return, write it.
+    // (boot map, then mm::mmu from BootInfo::mmio); written only by the
+    // power paths, which do not return, and `arch::watchdog` (RSTC and
+    // WDOG, under its owner's lock).
     unsafe { core::ptr::read_volatile(addr as *const u32) }
 }
 
-fn pm_write(offset: usize, value: u32) {
+pub(super) fn pm_write(offset: usize, value: u32) {
     let addr = PM.load(Ordering::Relaxed) + offset;
     // SAFETY: as in `pm_read`.
     unsafe { core::ptr::write_volatile(addr as *mut u32, value) }

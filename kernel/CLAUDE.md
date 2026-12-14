@@ -13,8 +13,10 @@ Boot arguments: docs/boot-arguments.md.
     reset into the firmware's halt), console = PL011 (nothing written before `init`: `kmain`
     sets it up from the DTB before its first line), smp = PSCI `CPU_ON` (and `CPU_OFF` from
     `park` before a kexec) or a spin table (`cpu-release-addr` ← `_secondary_spin`; then
-    `kexec::unavailable` refuses in-RAM upgrades), kexec (+ kexec.S: MMU off, copy, enter with the DTB + Multiboot2 info); rtc and
-    watchdog are stubs (a board's RTC chip: `src/rtc.rs`). Whichever core enters `boot.S` boots (after a kexec: the services core).
+    `kexec::unavailable` refuses in-RAM upgrades), kexec (+ kexec.S: MMU off, copy, enter with the DTB + Multiboot2 info); rtc is a stub (a board's RTC chip:
+    `src/rtc.rs`); watchdog = the Pi's PM block, with or without PSCI (15 s at most; `hw_watchdog=0`
+    on QEMU raspi4b before 11.2, which resets at once), none on `virt`. Whichever core enters
+    `boot.S` boots (after a kexec: the services core).
   - `x86_64/`: boot.S = PVH + Multiboot2 entry → long mode, AP trampoline; isr.S; exceptions =
     IDT/TSS/IST; irqchip = local APIC + MSI-X (+ IOAPIC entries for ISA IRQs from the MADT only:
     COM1's IRQ 4, the keyboard's IRQ 1);
@@ -120,11 +122,13 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   halts.
 - `src/watchdog.rs`: cross-core check: a `watchdog` task per core; a core unseen for 5 s is reported
   and reset. Pets the hardware watchdog `drivers::watchdog` = i6300esb in QEMU, AMD FCH on the apu4
-  in `arch/x86_64/watchdog.rs`.
+  in `arch/x86_64/watchdog.rs`, the PM block on the Pi in `arch/aarch64/watchdog.rs`
+  (probed with or without PCI; `watchdog_secs` cut to `HwWatchdog::max_secs`).
 - `src/entropy.rs`: SHA-256 pool from timing jitter, boot data, MACs, request arrival times, and
   every hardware source, each health-checked and an extra input only: the apu4's AMD CCP TRNG
-  via `drivers/ccp.rs` (registers at BAR2 + 0x20000), virtio-rng (`drivers/virtio_rng.rs`), and
-  RDSEED / RDRAND (`arch::cpu::hw_random`, never on AMD family 15h/16h; aarch64: none yet).
+  via `drivers/ccp.rs` (registers at BAR2 + 0x20000), virtio-rng (`drivers/virtio_rng.rs`),
+  the Pi's `iproc-rng200` (`drivers/rng200.rs`: 16 words at boot, then only words already in its
+  FIFO), and RDSEED / RDRAND (`arch::cpu::hw_random`, never on AMD family 15h/16h).
   The selftest task's entropy check (with virtio-rng) proves fills arrive at use time unwaited.
 - `src/rtc.rs`: the RTC `wallclock` uses: a chip on I2C from the DTB (the CM4 IO board's
   PCF85063A: `drivers/bcm2835_i2c.rs` + `crates/pcf85063`; boot line `rtc chip`; its OS flag =
@@ -242,6 +246,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   namespaces), self-test log 06h if OACS has self-tests; `self_test` = Device Self-test (14h,
   short / extended; QEMU has none: refused).
 - `ccp.rs`: AMD CCP TRNG, PCI 1022:1537.
+- `rng200.rs`: the BCM2711's RNG from the DTB (`brcm,bcm2711-rng200`): soft resets set and
+  cleared, 0x40000 warm-up bits, then FIFO words; lockout, repeats, 0 / all ones switch it off.
 - `virtio_serial.rs`: virtio-serial (multiport console) as the guest agent's channel
   (Proxmox `agent: 1`): the control protocol (`DEVICE_READY`, `PORT_READY`, `PORT_NAME`,
   `PORT_OPEN`), queues for ports 1–3, the port named `org.qemu.guest_agent.0` opened; buffers

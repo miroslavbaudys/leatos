@@ -16,7 +16,7 @@ use spin::Once;
 
 static METHOD: Once<PowerMethod> = Once::new();
 
-pub fn init(method: PowerMethod) {
+pub fn init(method: PowerMethod, _pm_block: Option<usize>) {
     METHOD.call_once(|| method);
 }
 

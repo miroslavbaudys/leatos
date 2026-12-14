@@ -11,6 +11,8 @@ pub mod bcm2835_i2c;
 pub mod ccp;
 #[allow(unsafe_code)] // the register window's constructor
 pub mod i6300esb;
+#[allow(unsafe_code)] // the register window's constructor (the Pi's RNG)
+pub mod rng200;
 #[allow(unsafe_code)] // the register window's constructor (DMA through driver-owned DmaRegions)
 pub mod nvme;
 #[allow(unsafe_code)] // register window + DMA buffer hand-off (slot ownership)

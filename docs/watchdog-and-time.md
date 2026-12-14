@@ -33,7 +33,8 @@ Two layers:
   probe reloads it (never stops it), `watchdog::arm_early` arms it and
   `watchdog::start` arms it for good, so a new kernel that hangs on the
   way is still reset (docs/upgrades.md §6).
-- `watchdog=0` turns both layers off (gdb).
+- `watchdog=0` turns both layers off (gdb); `hw_watchdog=0` the hardware
+  timer only.
 
 Hardware drivers (`HwWatchdog`: `start`, `pet`, `stop`, `fired_last_boot`):
 - **i6300esb** (`drivers/i6300esb.rs`): QEMU `-device i6300esb`, added by
@@ -45,6 +46,15 @@ Hardware drivers (`HwWatchdog`: `start`, `pet`, `stop`, `fired_last_boot`):
   Linux `sp5100_tco`, found through the SMBus function 1022:780b rev ≥ 0x41.
   It uses PM index/data ports 0xcd6/0xcd7 and MMIO at 0xfeb00000 or
   0xfed80b00. Not testable in QEMU.
+- **BCM2711 PM** (`arch/aarch64/watchdog.rs`, the Raspberry Pi, found in the
+  DTB with or without PSCI): the power-management block that also resets and
+  halts the Pi when there is no PSCI (Linux `bcm2835_wdt`). WDOG counts
+  65536 ticks a second in 20 bits, so the timeout is cut to 15 s
+  (`HwWatchdog::max_secs`); RSTC = full reset arms it, 0x102 stops it. A
+  reboot resets through the same timer, so it cannot tell a watchdog reset
+  apart (`fired_last_boot` false; the persistent log's end says). QEMU
+  before 11.2 resets at once when it is armed: `hw_watchdog=0` (set by
+  `qemu-run.sh`) leaves it off and keeps the cross-core check.
 
 The boot log and `/api/status` (`watchdog`) say which layer runs and
 whether the previous reset was the watchdog's.

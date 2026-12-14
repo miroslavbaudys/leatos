@@ -80,7 +80,9 @@
 #                        spin table, PM watchdog; no PCIe, no Ethernet, no disks) with the
 #                        CM4's device tree (scripts/lab/fetch-pi-dtb.sh), the kernel as a
 #                        flat arm64 Image through QEMU's Linux loader; TCG, 4 cores, 2 GiB
-#                        (docs/raspberry-pi.md). Only QEMU_APPEND, QEMU_EXTRA, QEMU_BIN apply
+#                        (docs/raspberry-pi.md). Only QEMU_APPEND, QEMU_EXTRA, QEMU_BIN apply.
+#                        Before QEMU 11.2 the PM block resets at once when its watchdog is
+#                        armed (no countdown): hw_watchdog=0 is added unless QEMU_APPEND sets it
 #   QEMU_MACHINE=q35|pc  x86_64 machine (default q35); pc = i440fx, Proxmox's default type: no
 #                        ECAM (no ACPI MCFG), PCI through the legacy config ports
 #                        (docs/proxmox.md step 5). Not with QEMU_PROXMOX=1 (its q35 layout)
@@ -186,6 +188,12 @@ if [[ "${QEMU_MACHINE:-}" == raspi4b ]]; then
   fi
   APPEND="${QEMU_APPEND:-}"
   case " $APPEND" in *" log="*) ;; *) APPEND="log=console${APPEND:+ $APPEND}" ;; esac
+  # QEMU before 11.2 (commit 21fcfb6): an armed PM watchdog resets at once.
+  qv="$("${QEMU_BIN:-qemu-system-aarch64}" --version | sed -n '1s/.*version \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')"
+  qmaj="${qv% *}"; qmin="${qv#* }"
+  if [[ -z "$qv" || "$qmaj" -lt 11 || ( "$qmaj" -eq 11 && "$qmin" -lt 2 ) ]]; then
+    case " $APPEND" in *" hw_watchdog="*) ;; *) APPEND="$APPEND hw_watchdog=0" ;; esac
+  fi
   # shellcheck disable=SC2206
   EXTRA=(${QEMU_EXTRA:-})
   # QEMU warns that it disabled the nodes of devices it lacks (PCIe, GENET, RNG).

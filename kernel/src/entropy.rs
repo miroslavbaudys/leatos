@@ -9,6 +9,8 @@
 //! - a virtio entropy device in a VM (`drivers::virtio_rng`, Proxmox
 //!   `rng0`): its first fill at boot, then whatever fill the host has
 //!   finished by each use (never waited for: Proxmox rate-limits it);
+//! - the BCM2711's `iproc-rng200` on the Pi (`drivers::rng200`): 16
+//!   checked words at boot, then up to 4 already in its FIFO at every use;
 //! - the CPU's RDSEED / RDRAND (`arch::cpu::hw_random`), except on AMD
 //!   family 15h/16h (Jaguar, whose RNGs have returned constants): 8 checked
 //!   words at boot, 2 more at every use.
@@ -19,6 +21,7 @@
 //! nanosecond resolution).
 
 use crate::drivers::ccp::CcpTrng;
+use crate::drivers::rng200::Rng200;
 use crate::drivers::virtio_rng::{self, Fill, VirtioRng};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -28,18 +31,22 @@ use spin::Mutex;
 static POOL: Mutex<Option<auth::Pool>> = Mutex::new(None);
 static HW: Mutex<Sources> = Mutex::new(Sources {
     ccp: None,
+    rng200: None,
     virtio: None,
     cpu: None,
 });
 
 /// CCP words mixed in per use.
 const CCP_WORDS_PER_USE: usize = 4;
+/// rng200 words taken per use (those already in its FIFO).
+const RNG200_WORDS_PER_USE: usize = 4;
 /// CPU words at boot and per use.
 const CPU_WORDS_AT_BOOT: usize = 8;
 const CPU_WORDS_PER_USE: usize = 2;
 
 struct Sources {
     ccp: Option<CcpTrng>,
+    rng200: Option<Rng200>,
     virtio: Option<VirtioRng>,
     cpu: Option<CpuRng>,
 }
@@ -87,6 +94,13 @@ pub fn add_ccp(mut t: CcpTrng) {
     }
     mix(&buf);
     HW.lock().ccp = Some(t);
+}
+
+/// The Pi's RNG (after its startup test) and its startup words.
+pub fn add_rng200((r, words): (Rng200, Vec<u32>)) {
+    let buf: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    mix(&buf);
+    HW.lock().rng200 = Some(r);
 }
 
 /// The virtio entropy device and its first fill.
@@ -137,6 +151,12 @@ fn describe(s: &Sources) -> String {
                 t.queue_mask()
             )),
             Some(why) => off.push(format!("AMD CCP TRNG switched off ({why})")),
+        }
+    }
+    if let Some(r) = &s.rng200 {
+        match r.failure() {
+            None => good.push(format!("iproc-rng200 ({} checked words)", r.words())),
+            Some(why) => off.push(format!("iproc-rng200 switched off ({why})")),
         }
     }
     if let Some(r) = &s.virtio {
@@ -200,7 +220,8 @@ pub fn u64() -> u64 {
 }
 
 /// Room for one use's fresh bytes from every source.
-const FRESH_MAX: usize = 4 * CCP_WORDS_PER_USE + virtio_rng::CHUNK + 8 * CPU_WORDS_PER_USE;
+const FRESH_MAX: usize =
+    4 * CCP_WORDS_PER_USE + 4 * RNG200_WORDS_PER_USE + virtio_rng::CHUNK + 8 * CPU_WORDS_PER_USE;
 
 /// Fresh bytes from the healthy hardware sources into `out` (no
 /// allocation: this runs per DNS query), none of them waited for longer
@@ -217,6 +238,13 @@ fn fresh(s: &mut Sources, out: &mut [u8; FRESH_MAX]) -> usize {
                 Some(v) => put(&v.to_le_bytes()),
                 None => break,
             }
+        }
+    }
+    if let Some(r) = s.rng200.as_mut() {
+        let mut w = [0u32; RNG200_WORDS_PER_USE];
+        let k = r.take(&mut w);
+        for v in &w[..k] {
+            put(&v.to_le_bytes());
         }
     }
     if let Some(f) = s.virtio.as_mut().and_then(VirtioRng::take) {

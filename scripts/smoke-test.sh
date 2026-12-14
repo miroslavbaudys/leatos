@@ -85,7 +85,10 @@
 #                crate::rtc): its bus from the DTB (I2C0, GPIO 44/45), nobody at 0x51 = none
 #                and no hang; an EEPROM at 0x51 on that bus holding the RTC's registers is
 #                read as the clock and becomes wallclock's hint; with the OS flag set the
-#                time is refused (the flag's own control)
+#                time is refused (the flag's own control). The PM block's hardware
+#                watchdog: armed at 15 s (QEMU 11.2 on; before it QEMU resets at once, so
+#                qemu-run.sh sets hw_watchdog=0 and the line must say so), and with QEMU
+#                11.2 on a hung single core is reset by it (else SKIP)
 #                negative controls: QEMU_APPEND=cores=1 must fail it (no core released);
 #                QEMU_APPEND=panic=halt must fail it (no reset); SMOKE_RTC_BUS=1 (the
 #                EEPROM on another controller's bus) must fail the RTC read
@@ -370,11 +373,32 @@ for c in $CASES; do
         && ! has "PANIC" && ! has "UNHANDLED" && [[ ! -e "$LOG.killed" ]]; then ok=1; fi
       result "raspi (CM4 device tree: GICv2, spin table, translated console; PM power-off ended QEMU)" "$ok"
       grep -E "console         :|irqchip         : GICv2 up|smp             :|power           :" "$LOG" | sed 's/^/        /' || true
+      qv="$("${QEMU_BIN:-qemu-system-aarch64}" --version | sed -n '1s/.*version \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')"
+      qmaj="${qv% *}"; qmin="${qv#* }"
+      pm_countdown=1
+      if [[ -z "$qv" || "$qmaj" -lt 11 || ( "$qmaj" -eq 11 && "$qmin" -lt 2 ) ]]; then pm_countdown=0; fi
+      ok=0
+      if [[ "$pm_countdown" == 1 ]]; then
+        if has "watchdog        : BCM2711 PM 15 s + cross-core check"; then ok=1; fi
+        result "  ... the PM watchdog armed (15 s, watchdog_secs cut to its limit)" "$ok"
+      else
+        if has "hardware timer off: hw_watchdog=0"; then ok=1; fi
+        result "  ... QEMU $qmaj.$qmin's PM block resets when armed: hw_watchdog=0, software check only" "$ok"
+      fi
+      grep -E "watchdog        :" "$LOG" | sed 's/^/        /' || true
       QEMU_MACHINE=raspi4b CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} + 15 )) boot fault-panic "" 2
       ok=0
       if has "deliberate panic" && has "rebooting in" && [[ "$(boots)" -ge 2 ]]; then ok=1; fi
       result "  ... a panic resets through the PM watchdog ($(boots) boot(s))" "$ok"
       pstore_check "the panic" "ended: fatal error" "!!! KERNEL PANIC"
+      if [[ "$pm_countdown" == 1 ]]; then
+        QEMU_MACHINE=raspi4b CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} * 2 + 15 )) boot fault-hang "cores=1 watchdog_secs=10" 2
+        ok=0
+        if has "watchdog        : BCM2711 PM 10 s" && ! has "WATCHDOG:" && [[ "$(boots)" -ge 2 ]]; then ok=1; fi
+        result "  ... a hung single core is reset by the PM watchdog ($(boots) boot(s))" "$ok"
+      else
+        echo "  [SKIP]   ... the PM watchdog's reset of a hang (QEMU $qmaj.$qmin has no countdown; 11.2 has)"
+      fi
       # The IO board's RTC: the first boot had nobody at 0x51.
       QEMU_MACHINE=raspi4b boot smoke-test
       ok=0

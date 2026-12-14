@@ -72,7 +72,7 @@ pub fn kmain(boot_arg: usize) -> ! {
     );
     println!("  privilege level : {}", arch::cpu::privilege_level());
     drivers::screen::early(&info);
-    arch::power::init(info.power);
+    arch::power::init(info.power, info.pm_block);
     info.print();
 
     config::init(info.bootargs);
@@ -128,7 +128,7 @@ pub fn kmain(boot_arg: usize) -> ! {
     let mut store = pci.as_mut().and_then(store::open);
     // Armed early (and again by `watchdog::start`): a hang in the rest of
     // the boot, or in a kernel entered from the store, resets.
-    let mut hw_watchdog = pci.as_mut().and_then(drivers::watchdog::probe);
+    let mut hw_watchdog = drivers::watchdog::probe(pci.as_mut());
     watchdog::arm_early(&mut hw_watchdog);
     // Persistent upgrades (docs/upgrades.md): the boot partition's kernel
     // enters the kernel stored on the disk, if there is one, and returns
@@ -149,6 +149,9 @@ pub fn kmain(boot_arg: usize) -> ! {
         if let Some(r) = drivers::virtio_rng::probe(pci) {
             entropy::add_virtio(r);
         }
+    }
+    if let Some(r) = info.rng200.and_then(drivers::rng200::probe) {
+        entropy::add_rng200(r);
     }
     entropy::add_cpu();
     println!("  entropy         : {}", entropy::status());

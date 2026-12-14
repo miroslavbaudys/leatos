@@ -27,6 +27,7 @@ const PL011: &[&str] = &["arm,pl011"];
 const GENET: &[&str] = &["brcm,bcm2711-genet-v5"];
 /// The board whose RTC bus `rtc_i2c` finds (the CM4 on its IO board).
 const CM4: &[&str] = &["raspberrypi,4-compute-module"];
+const RNG200: &[&str] = &["brcm,bcm2711-rng200"];
 const BSC: &[&str] = &["brcm,bcm2711-i2c", "brcm,bcm2835-i2c"];
 const BCM_GPIO: &[&str] = &["brcm,bcm2711-gpio", "brcm,bcm2835-gpio"];
 /// The pin group of I2C0's mux that reaches the IO board's RTC.
@@ -99,16 +100,18 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         Some(gic_intid(cells.next()?, cells.next()?))
     });
 
+    // The Broadcom PM block (the Pi): its watchdog whatever resets the
+    // machine (`arch::watchdog`).
+    let pm = fdt.find_compatible(BCM2835_PM).and_then(|n| reg_cpu(&n, 0));
+    add_mmio(pm);
+    let pm_block = pm.map(|(base, _)| base);
     // PSCI if the firmware offers it (QEMU, TF-A, UEFI on the Pi), else
-    // the Broadcom PM block (the Pi's own firmware: no PSCI).
+    // the PM block (the Pi's own firmware: no PSCI).
     let power = match fdt.find_path("/psci").and_then(|n| n.prop_str("method")) {
         Some("smc") => PowerMethod::PsciSmc,
         Some(_) => PowerMethod::PsciHvc,
-        None => match fdt.find_compatible(BCM2835_PM).and_then(|n| reg_cpu(&n, 0)) {
-            Some(pm) => {
-                add_mmio(Some(pm));
-                PowerMethod::Bcm2835Pm { base: pm.0 }
-            }
+        None => match pm_block {
+            Some(base) => PowerMethod::Bcm2835Pm { base },
             None => PowerMethod::PsciHvc,
         },
     };
@@ -227,6 +230,8 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
     let rtc_i2c = rtc_i2c(&fdt);
     add_mmio(rtc_i2c.map(|r| r.bsc));
     add_mmio(rtc_i2c.map(|r| r.gpio));
+    let rng200 = fdt.find_compatible(RNG200).and_then(|n| reg_cpu(&n, 0));
+    add_mmio(rng200);
 
     Ok(BootInfo {
         firmware: ("dtb", addr, fdt.total_size()),
@@ -242,6 +247,8 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         pcie,
         genet,
         rtc_i2c,
+        rng200,
+        pm_block,
         virtual_machine,
         // `virt`'s DTB is the same under HVF, KVM and TCG.
         kvm: false,

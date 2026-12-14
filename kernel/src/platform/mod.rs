@@ -213,6 +213,11 @@ pub struct BootInfo {
     pub genet: Option<GenetInfo>,
     /// The CM4 IO board's RTC bus (aarch64 DTB); `None` elsewhere.
     pub rtc_i2c: Option<RtcI2cInfo>,
+    /// The BCM2711's RNG registers (aarch64 DTB `brcm,bcm2711-rng200`).
+    pub rng200: Option<(usize, usize)>,
+    /// The Broadcom PM block (aarch64 DTB, the Pi), with or without PSCI:
+    /// its watchdog is the hardware watchdog either way.
+    pub pm_block: Option<usize>,
     /// Running under a hypervisor (QEMU `virt`): enables hybrid idle.
     pub virtual_machine: bool,
     /// The hypervisor is KVM (x86_64: CPUID's hypervisor leaf; aarch64: not
@@ -301,6 +306,9 @@ impl BootInfo {
             }
             p => println!("  power           : {p:?}"),
         }
+        if let (Some(base), PowerMethod::PsciHvc | PowerMethod::PsciSmc) = (self.pm_block, self.power) {
+            println!("  pm block        : {base:#x} (its watchdog; resets through PSCI)");
+        }
         println!(
             "  machine         : {}",
             if self.kvm {
@@ -377,6 +385,9 @@ impl BootInfo {
                 "  rtc i2c         : bsc {:#x}, gpio {}/{} function {} (CM4 IO board)",
                 r.bsc.0, r.pins[0], r.pins[1], r.function
             );
+        }
+        if let Some((base, _)) = self.rng200 {
+            println!("  rng             : iproc-rng200 {base:#x}");
         }
     }
 }

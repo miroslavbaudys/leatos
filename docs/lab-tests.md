@@ -23,7 +23,9 @@ Variables that work with any QEMU-based script:
   fail it. The IO board's RTC: its bus from the DTB, none at 0x51 without a device; an
   `at24c-eeprom` at 0x51 holding the PCF85063A's registers is read and becomes `wallclock`'s
   hint, and with the OS flag set the time is refused; `SMOKE_RTC_BUS=1` (the EEPROM on another
-  controller's bus) fails the read.
+  controller's bus) fails the read. The PM watchdog: armed at 15 s on QEMU ≥ 11.2 (and a
+  hung single core reset by it), else the boot line must show `hw_watchdog=0` (the hang test
+  SKIPs).
 - `LEATOS_ARCH=x86_64`: the x86_64 kernel (TCG; the client and ISP VMs stay aarch64).
 - `QEMU_STORE=img`: attach a store image as virtio-blk, as an SD card with `QEMU_STORE_BUS=sd`,
   as a SATA disk with `QEMU_STORE_BUS=ahci`, on virtio-scsi with `QEMU_STORE_BUS=scsi`
