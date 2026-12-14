@@ -30,6 +30,8 @@ pub enum IrqChipInfo {
         gicr: usize,
         gicr_size: usize,
     },
+    /// GICv2 (GIC-400): distributor and CPU interface.
+    GicV2 { gicd: usize, gicc: usize },
     /// x86: local APIC (xAPIC MMIO) and the first IOAPIC.
     #[allow(dead_code)] // fields are read by the x86_64 backend only
     Apic {
@@ -226,6 +228,9 @@ impl BootInfo {
         match self.irqchip {
             Some(IrqChipInfo::GicV3 { gicd, gicr, .. }) => {
                 println!("  irqchip         : GICv3, gicd {gicd:#x}, gicr {gicr:#x}")
+            }
+            Some(IrqChipInfo::GicV2 { gicd, gicc }) => {
+                println!("  irqchip         : GICv2, gicd {gicd:#x}, gicc {gicc:#x}")
             }
             Some(IrqChipInfo::Apic { lapic, ioapic, .. }) => match ioapic {
                 Some((io, gsi)) => println!(

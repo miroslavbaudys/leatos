@@ -13,8 +13,7 @@ use crate::{fatal_println, mm};
 extern "C" fn rust_irq() {
     let mut handled_any = false;
     loop {
-        let iar = irqchip::ack();
-        let intid = iar & 0x00ff_ffff;
+        let (iar, intid) = irqchip::ack();
         if intid >= 1020 {
             // 1020..=1023: special/spurious, nothing (more) pending.
             if !handled_any {

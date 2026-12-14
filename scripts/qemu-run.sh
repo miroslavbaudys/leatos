@@ -8,6 +8,9 @@
 #                        (x86_64 guests on Apple Silicon: always tcg)
 #   QEMU_MEM=256M        guest RAM (aarch64: 4G checked; the boot map follows the DTB's RAM)
 #   QEMU_SMP=1
+#   QEMU_GIC=3|2         aarch64 virt's interrupt controller (default 3); 2 = GICv2, as the
+#                        GIC-400 of the Raspberry Pi 4 / CM4 (at most 8 cores; TCG only:
+#                        HVF emulates no GICv2)
 #   QEMU_GDB=1           start paused with a gdb stub on :1234
 #   QEMU_BIN=path        QEMU binary (default: qemu-system-aarch64 from PATH;
 #                        set it when running under sudo, whose PATH lacks Homebrew)
@@ -209,11 +212,15 @@ if [[ "$ARCH" == x86_64 ]]; then
   if [[ "$QEMU_ACCEL" == tcg ]]; then CPU=(-accel tcg -cpu max); else CPU=(-accel "$QEMU_ACCEL" -cpu host); fi
   DEFAULT_BIN=qemu-system-x86_64
 elif [[ "$QEMU_ACCEL" == "hvf" ]]; then
-  MACHINE=(-machine virt,gic-version=3)
+  if [[ "${QEMU_GIC:-3}" == 2 ]]; then
+    echo "QEMU_GIC=2 needs QEMU_ACCEL=tcg (HVF emulates no GICv2)" >&2
+    exit 2
+  fi
+  MACHINE=(-machine virt,gic-version=${QEMU_GIC:-3})
   CPU=(-accel hvf -cpu host)
   DEFAULT_BIN=qemu-system-aarch64
 else
-  MACHINE=(-machine virt,gic-version=3)
+  MACHINE=(-machine virt,gic-version=${QEMU_GIC:-3})
   CPU=(-accel tcg -cpu cortex-a76)
   DEFAULT_BIN=qemu-system-aarch64
 fi
@@ -223,7 +230,7 @@ if [[ "$ARCH" == aarch64 && "${QEMU_FIRMWARE:-}" == uefi ]]; then
   vars="${QEMU_OVMF_VARS:-$share/edk2-arm-vars.fd}"
   [[ -f "$code" && -f "$vars" ]] || { echo "QEMU_FIRMWARE=uefi: no AAVMF at $code / $vars" >&2; exit 2; }
   # acpi=off: the firmware then installs the device tree for the loader.
-  MACHINE=(-machine virt,gic-version=3,acpi=off
+  MACHINE=(-machine virt,gic-version=${QEMU_GIC:-3},acpi=off
     -drive "if=pflash,format=raw,unit=0,readonly=on,file=$code"
     -drive "if=pflash,format=raw,unit=1,snapshot=on,file=$vars")
 fi

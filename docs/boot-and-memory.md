@@ -58,7 +58,7 @@ __kernel_end → heap
    (MMU off → swap → TLB flush → MMU on, which avoids break-before-make
    conflicts). It also sets **SCTLR.WXN**. Permissions: `.text` RX, `.rodata` and
    DTB RO, everything writable is XN, guard pages unmapped, MMIO Device+XN.
-10. `arch::irqchip::init` (GICv3), `timer::init_irq`, hybrid-idle spin
+10. `arch::irqchip::init` (GICv3 or GICv2), `timer::init_irq`, hybrid-idle spin
     window, unmask IRQs, console RX interrupt.
 11. `smp::start`: secondary cores (docs/smp.md).
 12. Packet pool, `pci::init`: scan ECAM and assign memory BARs from the
@@ -85,6 +85,13 @@ __kernel_end → heap
   (`GICD_IROUTER`, so a NIC's interrupt lands on its RX core). The
   redistributor is found by walking GICR frames and matching affinity
   (one 64-bit `GICR_TYPER` read, see docs/smp.md "HVF note").
+- **GICv2** (GIC-400: Raspberry Pi 4 / CM4; QEMU `gic-version=2`, `QEMU_GIC=2`, TCG only):
+  `arch::irqchip` picks it when the DTB has no `arm,gic-v3` node. Groups as firmware left them
+  (as Linux), priority `0xa0`, each SPI targeted (`GICD_ITARGETSR`) at the core that unmasks it,
+  IPIs through `GICD_SGIR` with each core's CPU-interface bit, `ack` / `eoi` through the banked
+  `GICC` without a lock. At most 8 cores. Each core's set-up first ends what a previous kernel
+  left active (EOI, `GICC_APR` cleared): CPU_ON does not reset a GICv2 CPU interface, and a core
+  parked inside the stop IPI's handler before a kexec kept that IPI's running priority.
 
 ## Timers
 The EL1 **virtual** timer (INTID 27, read from the DTB) runs **tickless**:

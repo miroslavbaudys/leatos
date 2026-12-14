@@ -7,7 +7,8 @@ Boot arguments: docs/boot-arguments.md.
 
 - `src/main.rs`: the arch-neutral boot order (`kmain`). `#![deny(unsafe_code)]` applies crate-wide.
 - `src/arch/`: **all** CPU-specific code. `arch/mod.rs` documents the API every backend provides.
-  - `aarch64/`: boot.S, cpu, exceptions + IRQ entry, irqchip = GICv3, timer, mmu descriptors,
+  - `aarch64/`: boot.S, cpu, exceptions + IRQ entry, irqchip = `gicv3` or `gicv2` (GIC-400,
+    Raspberry Pi 4 / CM4; from the DTB, `QEMU_GIC=2` under TCG), timer, mmu descriptors,
     power = PSCI, console = PL011, smp = PSCI `CPU_ON` (and `CPU_OFF` from `park` before a
     kexec), kexec (+ kexec.S: MMU off, copy, enter with the DTB + Multiboot2 info); rtc and
     watchdog are stubs. Whichever core enters `boot.S` boots (after a kexec: the services core).

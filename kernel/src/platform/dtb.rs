@@ -9,6 +9,15 @@ use fdt::node::FdtNode;
 /// QEMU places the DTB at the start of RAM for bare-metal ELF boots.
 const QEMU_VIRT_DTB: usize = 0x4000_0000;
 const FDT_MAGIC: u32 = 0xd00d_feed;
+
+/// GICv2 nodes (the GIC-400 of the Raspberry Pi 4 / CM4, QEMU `virt` with
+/// `gic-version=2`), as Linux's irq-gic matches them.
+const GICV2_COMPATIBLE: &[&str] = &[
+    "arm,gic-400",
+    "arm,cortex-a15-gic",
+    "arm,cortex-a9-gic",
+    "arm,cortex-a7-gic",
+];
 /// Fallback: ARM generic virtual timer PPI 11 = INTID 27.
 const DEFAULT_VTIMER_INTID: u32 = 27;
 
@@ -52,15 +61,24 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         _ => PowerMethod::PsciHvc,
     };
 
-    let gic_node = fdt.find_compatible(&["arm,gic-v3"]);
+    let gic3 = fdt.find_compatible(&["arm,gic-v3"]);
+    let gic2 = fdt.find_compatible(GICV2_COMPATIBLE);
+    let gic_node = gic3.or(gic2);
     let irqchip = gic_node.and_then(|n| {
         let mut regs = n.reg()?;
-        let d = regs.next()?;
+        let d = regs.next()?.starting_address as usize;
         let r = regs.next()?;
-        Some(IrqChipInfo::GicV3 {
-            gicd: d.starting_address as usize,
-            gicr: r.starting_address as usize,
-            gicr_size: r.size.unwrap_or(0),
+        Some(if gic3.is_some() {
+            IrqChipInfo::GicV3 {
+                gicd: d,
+                gicr: r.starting_address as usize,
+                gicr_size: r.size.unwrap_or(0),
+            }
+        } else {
+            IrqChipInfo::GicV2 {
+                gicd: d,
+                gicc: r.starting_address as usize,
+            }
         })
     });
 

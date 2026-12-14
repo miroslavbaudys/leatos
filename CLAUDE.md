@@ -214,6 +214,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | boot, MMU, IRQ, timer, drivers | `smoke-test.sh`, also with TCG |
 | arch, boot, IRQ, timer, PCI, drivers | smoke + lab with `LEATOS_ARCH=x86_64` |
 | executor, timer, IRQ, smp, arch, datapath | smoke + lab with `QEMU_SMP=4` (HVF and TCG) |
+| aarch64 GIC (`gicv2`, `gicv3`, `irqchip`), IRQ entry | smoke, lab and aarch64 upgrade-test with `QEMU_ACCEL=tcg QEMU_GIC=2 QEMU_SMP=4`, smoke with GICv3 (HVF and TCG) |
 | x86 boot, linker scripts | `LEATOS_BOOT=limine scripts/smoke-test.sh` |
 | igb driver, datapath | smoke + lab with `QEMU_NIC=igb` |
 | datapath, VLAN, zones, services | `LAB_GUEST=1` (also `QEMU_SMP=4`, `QEMU_NIC=igb`, x86_64, TCG) |

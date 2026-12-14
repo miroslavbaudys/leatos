@@ -13,6 +13,8 @@ Variables that work with any QEMU-based script:
   and the cores' counters in agreement (`counter sync : all cores agree`; negative controls:
   `QEMU_APPEND=cores=1`, `QEMU_APPEND=counter_skew_ns=1000000`).
 - `QEMU_NIC=igb`: router NICs are QEMU's 82576 instead of virtio-net.
+- `QEMU_GIC=2` (aarch64, with `QEMU_ACCEL=tcg`: HVF emulates no GICv2): QEMU `virt` with a GICv2,
+  as the Raspberry Pi 4 / CM4's GIC-400; the boot line `irqchip : GICv2 up` shows it was used.
 - `LEATOS_ARCH=x86_64`: the x86_64 kernel (TCG; the client and ISP VMs stay aarch64).
 - `QEMU_STORE=img`: attach a store image as virtio-blk, as an SD card with `QEMU_STORE_BUS=sd`,
   as a SATA disk with `QEMU_STORE_BUS=ahci`, on virtio-scsi with `QEMU_STORE_BUS=scsi`

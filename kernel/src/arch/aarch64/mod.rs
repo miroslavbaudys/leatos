@@ -1,8 +1,10 @@
-//! aarch64 backend (QEMU `virt`: GICv3, generic timer, PL011, PSCI, DTB).
+//! aarch64 backend (QEMU `virt`: GICv3 or GICv2, generic timer, PL011, PSCI, DTB).
 
 pub mod console;
 pub mod cpu;
 mod exceptions;
+mod gicv2;
+mod gicv3;
 pub mod irqchip;
 pub mod kbd;
 pub mod kexec;
