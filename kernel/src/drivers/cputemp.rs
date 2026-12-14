@@ -13,8 +13,15 @@
 //! Config space only, read-only: the A4 dword through
 //! [`Pci::config_dword`], read once a second by `cpuload`'s sampler into a
 //! history like the CPU load's.
+//!
+//! The Raspberry Pi 4 / CM4 (BCM2711, [`probe_avs`]): the AVS monitor's
+//! `AVS_RO_TEMP_STATUS` (offset 0x200; Linux `bcm2711_thermal`): a 10-bit
+//! code in bits 9:0, used only with a valid bit (16 or 10) set; milli-°C =
+//! slope × code + offset from the DTB's `cpu-thermal` zone (−487, 410040).
+//! No throttle limit is read (the firmware throttles by itself).
 
 use crate::cpuload::Ring;
+use crate::mmio::Region;
 use crate::pci::Pci;
 use crate::println;
 use spin::{Mutex, Once};
@@ -25,9 +32,51 @@ const NB_F3: [u16; 2] = [0x1533, 0x1583];
 const REG_HTC: u8 = 0x64;
 const REG_TEMP: u8 = 0xa4;
 
+enum Reader {
+    Amd(crate::pci::ConfigDword),
+    Avs { regs: Region, slope: i32, offset: i32 },
+}
+
+impl Reader {
+    fn read(&mut self) -> Option<i32> {
+        match self {
+            Self::Amd(reg) => Some(decode_temp(reg.read32(0))),
+            Self::Avs { regs, slope, offset } => decode_avs(regs.read32(0), *slope, *offset),
+        }
+    }
+}
+
 struct Sensor {
-    reg: crate::pci::ConfigDword,
+    reg: Reader,
     hist: Ring<i32>,
+}
+
+/// The AVS monitor's temperature status register.
+const AVS_RO_TEMP_STATUS: usize = 0x200;
+const AVS_VALID: u32 = 1 << 16 | 1 << 10;
+
+/// `AVS_RO_TEMP_STATUS` → milli-°C; `None` without a valid bit.
+pub fn decode_avs(reg: u32, slope: i32, offset: i32) -> Option<i32> {
+    (reg & AVS_VALID != 0).then(|| slope * (reg & 0x3ff) as i32 + offset)
+}
+
+/// The BCM2711's sensor from the DTB.
+pub fn probe_avs(t: crate::platform::AvsTemp) {
+    if t.regs.1 < AVS_RO_TEMP_STATUS + 4 {
+        return;
+    }
+    // SAFETY: the AVS monitor's registers from the device tree (size
+    // checked), mapped as device memory by mm::mmu (BootInfo::mmio); this
+    // module only reads its temperature status, once a second.
+    let regs = unsafe { Region::new(t.regs.0 + AVS_RO_TEMP_STATUS, 4) };
+    let mut reg = Reader::Avs { regs, slope: t.slope, offset: t.offset };
+    let Some(now) = reg.read() else {
+        println!("  cpu temperature : BCM2711 sensor gives no valid reading: not used");
+        return;
+    };
+    HTC_MC.call_once(|| None);
+    SENSOR.call_once(|| Mutex::new(Sensor { reg, hist: Ring::new(0) }));
+    println!("  cpu temperature : {} (BCM2711 AVS monitor)", fmt_mc(now));
 }
 
 static SENSOR: Once<Mutex<Sensor>> = Once::new();
@@ -57,8 +106,9 @@ pub fn probe(pci: &mut Pci) {
         return;
     };
     let htc = decode_htc(pci.config_read(df, REG_HTC));
-    let mut reg = pci.config_dword(df, REG_TEMP);
-    let now = decode_temp(reg.read32(0));
+    let mut dword = pci.config_dword(df, REG_TEMP);
+    let now = decode_temp(dword.read32(0));
+    let reg = Reader::Amd(dword);
     HTC_MC.call_once(|| htc);
     SENSOR.call_once(|| {
         Mutex::new(Sensor {
@@ -76,8 +126,7 @@ pub fn probe(pci: &mut Pci) {
 
 /// The current temperature in milli-°C; `None` without a sensor.
 pub fn read() -> Option<i32> {
-    let mut s = SENSOR.get()?.lock();
-    Some(decode_temp(s.reg.read32(0)))
+    SENSOR.get()?.lock().reg.read()
 }
 
 /// The hardware throttle (HTC) limit in milli-°C, if enabled.
@@ -90,8 +139,9 @@ pub fn htc() -> Option<i32> {
 pub fn sample(tick: u64) {
     let Some(m) = SENSOR.get() else { return };
     let mut s = m.lock();
-    let t = decode_temp(s.reg.read32(0));
-    s.hist.push(t, tick);
+    if let Some(t) = s.reg.read() {
+        s.hist.push(t, tick);
+    }
 }
 
 /// The history in milli-°C after `cpuload` tick `since` up to `upto`,

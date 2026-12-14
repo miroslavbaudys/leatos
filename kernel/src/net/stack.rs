@@ -980,6 +980,7 @@ pub async fn run_ctl(ports: &'static [Port], sh: &'static Shared, dp: SharedData
             match action {
                 Action::Reboot => {
                     crate::watchdog::stop();
+                    crate::drivers::rpi_firmware::before_reset();
                     crate::pstore::end(crate::pstore::End::Reboot);
                     arch::power::reset()
                 }

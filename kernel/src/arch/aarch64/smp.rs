@@ -128,6 +128,12 @@ fn release_spin(core: usize, release: u64) -> Result<(), &'static str> {
 /// Before an in-RAM upgrade, after `smp::stop_others`: the parked cores
 /// power themselves off (PSCI CPU_OFF), so the next kernel can start them
 /// with CPU_ON. Waits up to 100 ms per core for PSCI to report it off.
+/// Whether started cores can be stopped again (PSCI `CPU_OFF`); not with
+/// a spin table, whose cores never return to the firmware.
+pub fn cores_stoppable() -> bool {
+    super::power::has_psci()
+}
+
 pub fn park_others() {
     if !super::power::has_psci() {
         return; // `kexec::unavailable` refuses before this point

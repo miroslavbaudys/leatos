@@ -25,7 +25,11 @@ Variables that work with any QEMU-based script:
   hint, and with the OS flag set the time is refused; `SMOKE_RTC_BUS=1` (the EEPROM on another
   controller's bus) fails the read. The eMMC: `emmc2` from the DTB, `NoCard` without one; QEMU's
   `emmc` with a store on `emmc2`'s bus is read and its store found; control
-  `SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus` (on another controller) fails it. The PM watchdog: armed
+  `SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus` (on another controller) fails it. The firmware's
+  mailbox answers with QEMU's revision (346337). Upgrades: this kernel as a trial in the
+  eMMC's store is entered by the boot partition's kernel on one core and starts the others;
+  booted again, the unconfirmed trial is rolled back; control `QEMU_APPEND=image=golden`
+  fails both. The PM watchdog: armed
   at 15 s on QEMU ≥ 11.2 (and a hung single core reset by it), else the boot line must show
   `hw_watchdog=0` (the hang test SKIPs).
 - `LEATOS_ARCH=x86_64`: the x86_64 kernel (TCG; the client and ISP VMs stay aarch64).

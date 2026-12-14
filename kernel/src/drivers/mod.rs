@@ -4,6 +4,7 @@
 
 #[allow(unsafe_code)] // the register windows' constructor (DMA through driver-owned DmaRegions)
 pub mod ahci;
+#[allow(unsafe_code)] // the AVS monitor's register window (the Pi's CPU temperature)
 pub mod cputemp;
 #[allow(unsafe_code)] // the register windows' constructor (I2C controller, GPIO function select)
 pub mod bcm2835_i2c;
@@ -13,6 +14,8 @@ pub mod ccp;
 pub mod i6300esb;
 #[allow(unsafe_code)] // the register window's constructor (the Pi's RNG)
 pub mod rng200;
+#[allow(unsafe_code)] // the mailbox's register window (the Raspberry Pi firmware)
+pub mod rpi_firmware;
 #[allow(unsafe_code)] // the register window's constructor (DMA through driver-owned DmaRegions)
 pub mod nvme;
 #[allow(unsafe_code)] // register window + DMA buffer hand-off (slot ownership)

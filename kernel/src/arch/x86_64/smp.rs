@@ -109,6 +109,11 @@ extern "C" fn ap_rust(core: usize) -> ! {
 /// Put the stopped secondary cores into wait-for-SIPI (before replacing
 /// the kernel in RAM: a halted core would otherwise sit in code that gets
 /// overwritten).
+/// Started cores can always be stopped again (INIT).
+pub fn cores_stoppable() -> bool {
+    true
+}
+
 pub fn park_others() {
     for core in 1..crate::smp::online() {
         super::irqchip::send_init_core(core);

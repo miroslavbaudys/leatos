@@ -41,7 +41,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M23 | WireGuard uplink: the networks' internet through a peer (VPS) | ⏳ steps 1–6 2026-12-07 (QEMU, Proxmox); apu4 open | wireguard-uplink.md |
 | M24 | WireGuard site-to-site: a peer's subnets routed without NAT | ✅ 2026-12-07 (QEMU, Proxmox; endpoint by name too) | wireguard-site.md |
 | M25 | Redirect improvement: iptables-style redirects to the router, IPv6 redirects | ⏳ planned 2026-12-12; stage 0 (DNS to the router, per service; IPv6) in QEMU | redirect-improvement.md |
-| M27 | Raspberry Pi 4 / CM4 with an Intel PCIe NIC | ⏳ steps 1–3 in QEMU 2026-12-14 (GICv2, Pi firmware boot on `raspi4b`) | raspberry-pi.md |
+| M27 | Raspberry Pi 4 / CM4 with an Intel PCIe NIC | ⏳ steps 1–4, 7, 8 done 2026-12-14 (on the CM4: GENET, RTC, RNG, watchdog, eMMC store, upgrades, temperature); open: PCIe + Intel NIC (5, 6) | raspberry-pi.md |
 | M26 | Web interface from sources: `web/` (modules, types, tests, Preact) built into one page | ✅ 2026-12-12 (apu4; `web/`, esbuild, `web-check.sh`; modules; TypeScript, tests; Preact; gzip; status `?since=`; `/api/events`); redesign ✅ 2026-12-13 (apu4; QEMU, browser) | web-ui.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 

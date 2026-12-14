@@ -92,8 +92,11 @@ fn u64_at(b: &[u8], o: usize) -> Option<u64> {
 }
 
 /// Validate a little-endian ELF64 executable (`ET_EXEC`, or `ET_DYN`: a
-/// position-independent kernel) for `machine` whose loadable
-/// segments must all lie inside `[min_addr, max_addr)` (physical).
+/// position-independent kernel) for `machine`. An `ET_EXEC` kernel's
+/// loadable segments must all lie inside `[min_addr, max_addr)`
+/// (physical); a position-independent one's link addresses are not where
+/// it goes (a Pi's RAM below 1 GiB, linked at 0x4020_0000): [`LoadPlan::rebase`]
+/// checks the place it is moved to.
 pub fn parse(elf: &[u8], machine: u16, min_addr: u64, max_addr: u64) -> Result<LoadPlan, Error> {
     // e_ident: magic, ELFCLASS64 (2), ELFDATA2LSB (1).
     if elf.len() < 64 || elf[..4] != *b"\x7fELF" || elf[4] != 2 || elf[5] != 1 {
@@ -140,7 +143,7 @@ pub fn parse(elf: &[u8], machine: u16, min_addr: u64, max_addr: u64) -> Result<L
             return Err(Error::SegmentOutsideFile);
         }
         let seg_end = paddr.checked_add(memsz);
-        if paddr < min_addr || seg_end.is_none_or(|e| e > max_addr) {
+        if seg_end.is_none() || !relocatable && (paddr < min_addr || seg_end.is_some_and(|e| e > max_addr)) {
             return Err(Error::SegmentOutOfRange { paddr, memsz });
         }
         if segments.len() == MAX_SEGMENTS {
@@ -318,6 +321,10 @@ mod tests {
         let (p, g) = (parse(&pie, EM_X86_64, 0, u64::MAX).unwrap(), parse(&good, EM_X86_64, 0, u64::MAX).unwrap());
         assert!(p.relocatable && !g.relocatable);
         assert_eq!((p.lo, p.hi, p.entry, &p.segments), (g.lo, g.hi, g.entry, &g.segments));
+        // Linked outside the range: only where it is moved to counts
+        // (rebase), the link address does not.
+        assert!(parse(&pie, EM_X86_64, 2 * MIB, u64::MAX).is_ok());
+        assert!(parse(&pie, EM_X86_64, 0, MIB + 2).is_ok());
         for t in [1u8, 4] {
             // ET_REL, ET_CORE
             let mut no_exec = good.clone();

@@ -98,6 +98,9 @@ pub enum Command {
     Save,
     Discard,
     Reboot,
+    /// `reboot default`: on a Raspberry Pi started by tryboot, boot the
+    /// firmware's default next (else as `reboot`).
+    RebootDefault,
     /// `dns block [status|update|test <name> [network]]`.
     DnsBlock(BlockArg),
 }
@@ -125,7 +128,8 @@ commands:
   dns block [status]             blocked names: lists, counters
   dns block update               fetch every blocklist now
   dns block test <name> [net]    is it blocked, and by which list
-  reboot
+  reboot [default]               restart (default: a Pi started by tryboot
+                                 boots the firmware's default next)
 keys: Backspace, Ctrl-U clear line, Ctrl-C cancel, Up/Down history";
 
 /// One line → a command. Empty lines are `Ok(None)`.
@@ -172,6 +176,7 @@ pub fn parse(line: &str) -> Result<Option<Command>, String> {
         }
         ("log", _) => return bad("usage: log [N|all|boot|prev|clear|disk [N]|mark <text>]"),
         ("reboot", []) => Command::Reboot,
+        ("reboot", ["default"]) => Command::RebootDefault,
         ("config", ["show"] | ["show", "running"]) => Command::Show(Which::Running),
         ("config", ["show", "stored"]) => Command::Show(Which::Stored),
         ("config", ["show", "pending"]) => Command::Show(Which::Pending),
@@ -203,9 +208,10 @@ pub fn parse(line: &str) -> Result<Option<Command>, String> {
         }
         ("dns", _) => return bad("usage: dns block [status|update|test <name> [network]]"),
         (
-            "help" | "?" | "status" | "leases" | "routes" | "disk" | "reboot",
+            "help" | "?" | "status" | "leases" | "routes" | "disk",
             _,
         ) => return Err(alloc::format!("{first} takes no arguments")),
+        ("reboot", _) => return bad("usage: reboot [default]"),
         _ => return Err(alloc::format!("unknown command: {first} (try help)")),
     };
     Ok(Some(cmd))

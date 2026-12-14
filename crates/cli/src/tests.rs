@@ -93,6 +93,8 @@ fn commands() {
     assert_eq!(p("disk"), Command::Disk);
     assert!(parse("disk now").is_err());
     assert_eq!(p("reboot"), Command::Reboot);
+    assert_eq!(p("reboot default"), Command::RebootDefault);
+    assert!(parse("reboot now").is_err());
     assert_eq!(p("log"), Command::Log(LogArg::Last(LOG_DEFAULT_LINES)));
     assert_eq!(p("log 5"), Command::Log(LogArg::Last(5)));
     assert_eq!(p("log all"), Command::Log(LogArg::All));

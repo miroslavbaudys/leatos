@@ -377,6 +377,14 @@ impl Cli {
                 println!("rebooting");
                 return Some(CliAction::Reboot);
             }
+            Command::RebootDefault => {
+                if crate::drivers::rpi_firmware::boot_default() {
+                    println!("rebooting into the firmware's default (not tryboot's)");
+                } else {
+                    println!("rebooting");
+                }
+                return Some(CliAction::Reboot);
+            }
             Command::DnsBlock(arg) => dns_block(ctx, arg),
         }
         None
@@ -860,6 +868,7 @@ pub async fn console_only() {
         let ctx = Ctx { hosts: &[], sh: None, services: None };
         if let Some(CliAction::Reboot) = cli.step(&ctx) {
             crate::watchdog::stop();
+            crate::drivers::rpi_firmware::before_reset();
             crate::pstore::end(crate::pstore::End::Reboot);
             crate::arch::power::reset();
         }

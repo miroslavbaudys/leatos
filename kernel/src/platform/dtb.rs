@@ -5,7 +5,7 @@
 //! Runs before the heap exists: no allocation anywhere in this file.
 
 use super::{
-    BootInfo, EmmcInfo, GenetInfo, IntxMap, PhyMode, IntxRoute, IrqChipInfo, MAX_MMIO, MAX_RAM_EXTRA, MAX_RESERVED, PciWindow, PcieInfo,
+    AvsTemp, BootInfo, EmmcInfo, GenetInfo, PiFirmware, IntxMap, PhyMode, IntxRoute, IrqChipInfo, MAX_MMIO, MAX_RAM_EXTRA, MAX_RESERVED, PciWindow, PcieInfo,
     PowerMethod, RtcI2cInfo,
 };
 use devtree::{Node, Tree};
@@ -29,6 +29,14 @@ const GENET: &[&str] = &["brcm,bcm2711-genet-v5"];
 const CM4: &[&str] = &["raspberrypi,4-compute-module"];
 const RNG200: &[&str] = &["brcm,bcm2711-rng200"];
 const EMMC2: &[&str] = &["brcm,bcm2711-emmc2"];
+const MBOX: &[&str] = &["brcm,bcm2835-mbox"];
+const AVS_THERMAL: &[&str] = &["brcm,bcm2711-thermal"];
+/// The VideoCore's view of RAM when the mailbox bus states none: bus
+/// 0xc000_0000 = RAM from 0, 1 GiB (the BCM2711's `/soc` `dma-ranges`).
+const VC_DMA: (u64, u64, u64) = (0xc000_0000, 0, 0x4000_0000);
+/// The CPU sensor's coefficients when `/thermal-zones/cpu-thermal` states
+/// none (the BCM2711's: Linux `bcm2711-rpi.dtsi`).
+const AVS_COEFFICIENTS: (i32, i32) = (-487, 410_040);
 /// `emmc2`'s clock as the Pi's firmware sets it (the DTB names a firmware
 /// clock, not a rate).
 const EMMC2_HZ: u64 = 100_000_000;
@@ -241,6 +249,23 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         base_hz: EMMC2_HZ,
     });
     add_mmio(emmc.map(|e| e.regs));
+    let pi_firmware = fdt.find_compatible(MBOX).and_then(|n| {
+        Some(PiFirmware {
+            mbox: reg_cpu(&n, 0)?,
+            dma: n.parent().and_then(|bus| dma_window(&bus)).unwrap_or(VC_DMA),
+            tryboot: fdt.find_path("/chosen/bootloader").and_then(|b| b.prop_u32("tryboot")).map(|v| v != 0),
+        })
+    });
+    add_mmio(pi_firmware.map(|f| f.mbox));
+    let avs_temp = fdt.find_compatible(AVS_THERMAL).and_then(|n| {
+        let mut c = fdt.find_path("/thermal-zones/cpu-thermal").and_then(|z| z.cells("coefficients"));
+        let (slope, offset) = match (c.as_mut().and_then(|c| c.next()), c.as_mut().and_then(|c| c.next())) {
+            (Some(s), Some(o)) => (s as i32, o as i32),
+            _ => AVS_COEFFICIENTS,
+        };
+        Some(AvsTemp { regs: reg_cpu(&n.parent()?, 0)?, slope, offset })
+    });
+    add_mmio(avs_temp.map(|t| t.regs));
 
     Ok(BootInfo {
         firmware: ("dtb", addr, fdt.total_size()),
@@ -259,6 +284,8 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         rng200,
         pm_block,
         emmc,
+        pi_firmware,
+        avs_temp,
         virtual_machine,
         // `virt`'s DTB is the same under HVF, KVM and TCG.
         kvm: false,
@@ -314,6 +341,32 @@ fn rtc_i2c(fdt: &Tree) -> Option<RtcI2cInfo> {
 }
 
 /// `reg` entry `i` at its CPU address, as (address, size).
+/// The first window of a bus's `dma-ranges` that maps RAM from 0 (bus
+/// address, CPU address, length): `<child parent size>` with the bus's
+/// cells for the child address and size, its parent's for the CPU address.
+fn dma_window(bus: &Node) -> Option<(u64, u64, u64)> {
+    let (ca, sa) = (bus.address_cells(), bus.size_cells());
+    let pa = bus.parent()?.address_cells();
+    if ![ca, pa, sa].iter().all(|c| (1..=2).contains(c)) {
+        return None;
+    }
+    let mut entry = [0u32; 6];
+    let mut have = 0;
+    for w in bus.cells("dma-ranges")? {
+        entry[have] = w;
+        have += 1;
+        if have == ca + pa + sa {
+            have = 0;
+            let take = |c: &[u32]| c.iter().fold(0u64, |v, &w| v << 32 | w as u64);
+            let (bus_addr, cpu, len) = (take(&entry[..ca]), take(&entry[ca..ca + pa]), take(&entry[ca + pa..ca + pa + sa]));
+            if cpu == 0 {
+                return Some((bus_addr, cpu, len));
+            }
+        }
+    }
+    None
+}
+
 fn reg_cpu(node: &Node, i: usize) -> Option<(usize, usize)> {
     node.reg_cpu(i).map(|(a, s)| (a as usize, s as usize))
 }

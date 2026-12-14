@@ -220,6 +220,10 @@ pub struct BootInfo {
     pub pm_block: Option<usize>,
     /// The BCM2711's eMMC controller (`emmc2`, aarch64 DTB): the CM4's eMMC.
     pub emmc: Option<EmmcInfo>,
+    /// The Raspberry Pi firmware's mailbox (aarch64 DTB).
+    pub pi_firmware: Option<PiFirmware>,
+    /// The BCM2711's temperature sensor (the AVS monitor, aarch64 DTB).
+    pub avs_temp: Option<AvsTemp>,
     /// Running under a hypervisor (QEMU `virt`): enables hybrid idle.
     pub virtual_machine: bool,
     /// The hypervisor is KVM (x86_64: CPUID's hypervisor leaf; aarch64: not
@@ -266,10 +270,34 @@ pub struct EmmcInfo {
     pub base_hz: u64,
 }
 
-/// Entries of [`BootInfo::mmio`]: the Pi needs 7 (console, PM, the GIC's
-/// two, GENET, the RTC's I2C controller and GPIO); more panics at boot
-/// (an unmapped device would fault later, far from the cause).
-pub const MAX_MMIO: usize = 12;
+/// The Raspberry Pi firmware's mailbox (DTB `brcm,bcm2835-mbox`).
+#[derive(Clone, Copy, Debug)]
+pub struct PiFirmware {
+    /// Registers (CPU address, length).
+    pub mbox: (usize, usize),
+    /// How the VideoCore sees RAM (the mailbox bus's `dma-ranges`): bus
+    /// address, CPU address, length.
+    pub dma: (u64, u64, u64),
+    /// `/chosen/bootloader/tryboot`: whether the firmware started this boot
+    /// by tryboot (`None`: not stated, e.g. QEMU).
+    pub tryboot: Option<bool>,
+}
+
+/// The BCM2711's temperature sensor (DTB `brcm,bcm2711-thermal`, in the
+/// AVS monitor's registers): milli-°C = `slope` × code + `offset`.
+#[derive(Clone, Copy, Debug)]
+pub struct AvsTemp {
+    /// The AVS monitor's registers (CPU address, length).
+    pub regs: (usize, usize),
+    pub slope: i32,
+    pub offset: i32,
+}
+
+/// Entries of [`BootInfo::mmio`]: the Pi needs 11 (console, PM, the GIC's
+/// two, GENET, the RTC's I2C controller and GPIO, RNG, eMMC, mailbox, AVS
+/// monitor); more panics at boot (an unmapped device would fault later,
+/// far from the cause).
+pub const MAX_MMIO: usize = 16;
 /// Entries of [`BootInfo::reserved`].
 pub const MAX_RESERVED: usize = 4;
 pub const MAX_RAM_EXTRA: usize = 3;

@@ -1,7 +1,8 @@
 //! Kernel upload validation (`crates/boot-image`): the bytes of an
 //! uploaded kernel (authenticated, but a corrupt image must be refused,
-//! never crash the router). Checks: an accepted plan lies inside the
-//! allowed range, its entry inside the image; flattening fits its length;
+//! never crash the router). Checks: an accepted fixed (`ET_EXEC`) plan
+//! lies inside the allowed range (a position-independent one only where
+//! it is rebased to), its entry inside the image; flattening fits its length;
 //! a rebased plan (position-independent kernels) is the same image moved:
 //! inside the range, offsets and alignment kept, the same flat bytes; the
 //! UEFI loader's placement lies inside a free region and the range (a
@@ -44,7 +45,8 @@ fuzz_target!(|data: &[u8]| {
     assert!(map[..n].iter().all(|e| e.1 > 0));
     for machine in [62u16, 183] {
         if let Ok(plan) = parse(data, machine, MIN, MAX) {
-            assert!(MIN <= plan.lo && plan.lo <= plan.hi && plan.hi <= MAX, "{plan:?}");
+            assert!(plan.lo <= plan.hi, "{plan:?}");
+            assert!(plan.relocatable || MIN <= plan.lo && plan.hi <= MAX, "{plan:?}");
             assert!((plan.lo..plan.hi).contains(&plan.entry), "entry outside: {plan:?}");
             for s in &plan.segments {
                 assert!(s.filesz <= s.memsz && s.offset + s.filesz <= data.len(), "{s:?}");

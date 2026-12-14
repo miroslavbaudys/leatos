@@ -139,6 +139,8 @@ pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
         rng200: None,
         pm_block: None,
         emmc: None,
+        pi_firmware: None,
+        avs_temp: None,
         virtual_machine: cpu::hypervisor(),
         kvm: cpu::kvm(),
         bootargs: si.cmdline,

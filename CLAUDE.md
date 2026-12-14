@@ -20,8 +20,8 @@ Keep them current when you change what they describe; keep this file to the map 
   DTB / PVH / Multiboot2 / ACPI discovery into `BootInfo`; `src/mm/` (stacks, heap = `talc`, page
   tables, DMA); `src/smp.rs`, `irq.rs`, `timer.rs` (tickless), `executor.rs` (priority async, pinned
   tasks); `src/drivers/` (virtio-net, igb, genet (the Pi's own port), virtio-blk, virtio-scsi,
-  sdhci, ahci, nvme, watchdogs, CCP TRNG, the Pi's I2C (RTC) and RNG, virtio-rng, virtio-serial, CPU
-  temperature, the console on the screen);
+  sdhci, ahci, nvme, watchdogs, CCP TRNG, the Pi's I2C (RTC), RNG and firmware mailbox,
+  virtio-rng, virtio-serial, CPU temperature (apu4, the Pi), the console on the screen);
   `src/config.rs` (boot-time `Config`), `store.rs`,
   `upgrade.rs`, `install.rs`, `cli.rs`, `datapart.rs` (the data partition's users),
   `rtc.rs` (the RTC: CMOS or the CM4's PCF85063A),
@@ -246,6 +246,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | DHCP, store, `svc` | `lease-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
 | RTC, `wallclock`, NTP, lease record | `holdover-test.sh` and its controls, `lab-test.sh` (x86_64) |
 | the Pi's RTC (`rtc.rs`, `drivers/bcm2835_i2c.rs`, `crates/pcf85063`) | smoke `raspi` (TCG `QEMU_GIC=2`; control `SMOKE_RTC_BUS=1`), holdover-test; fuzz `rtc` |
+| the Pi's upgrades, mailbox, temperature (`upgrade.rs`, `smp` start order, `drivers/rpi_firmware.rs`, `cputemp.rs`, `boot-image`) | smoke `raspi` (control `QEMU_APPEND=image=golden`), smoke (HVF, TCG GICv2, x86, both UEFI), upgrade-test (both arches, UEFI), persist-, cli-test; on the board: a trial in the eMMC's store, its rollback, `reboot default` |
 | the Pi's watchdog and RNG (`arch/aarch64/watchdog.rs`, `drivers/rng200.rs`) | smoke `raspi` (its hang test needs QEMU ≥ 11.2; before it on the CM4: `fault-hang`, `cores=1 watchdog_secs=10`), smoke (both arches: `wdt-*`); the RNG only on the board |
 | console, CLI, config, `svc`, keyboard | `cli-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
 | screen, framebuffer, Multiboot2 header | `LEATOS_BOOT=limine` smoke; `QEMU_PROXMOX=1` + `-device VGA` and a disk image: screendump (docs/proxmox.md §8) |

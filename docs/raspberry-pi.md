@@ -89,16 +89,24 @@ needs the real board.
    clock); `crates/pcf85063` = its registers; `crate::rtc` puts it behind `wallclock`'s RTC
    (`arch::rtc` stays the CPU platform's clock). Its OS flag (oscillator stopped: no battery)
    means no time. Smoke case `raspi`: an EEPROM posing as the chip in QEMU.
-8. Upgrades with the Pi's firmware. Planned: by reboot through the firmware's own A/B
-   (`tryboot`: the new kernel as a second file on the boot partition, the one-shot flag
-   set through the firmware mailbox, made the default once it ran stably; a failed trial
-   falls back by itself), so users need nothing beyond the leatos image. In-RAM upgrades
-   need the other cores stopped, which needs PSCI or a holding pen of our own (later, if
-   the reboot matters). Not planned: TF-A as `armstub` (`PLAT=rpi4`, checked 2026-12-14:
-   it adds `/psci` with SMC and reserves 0–0x80000; CPU_OFF returns a core to its holding
-   pen; "This port isn't secure"), a second firmware component to build and maintain for
-   in-RAM upgrades only. The PM watchdog is found with or without PSCI, so TF-A or UEFI
-   would keep it.
+8. ✅ Upgrades (2026-12-14): persistent ones as on the apu4 (docs/upgrades.md): the kernel in the
+   store's `images` area as a trial, entered at boot by the boot partition's kernel. Without PSCI
+   started cores cannot be stopped, so on a spin table `kmain` starts the other cores only after
+   `upgrade::boot`: while they still wait in the firmware, the loader enters the stored kernel
+   (kexec), which starts them. In-RAM upgrades stay refused there ("a persistent upgrade works"); a
+   persistent upload is only checked, not entered. `boot_image::parse` no longer holds a
+   position-independent kernel to its link address (0x4020_0000, above the Pi's 1 GiB bank 0):
+   `rebase` checks where it goes. The firmware's mailbox (`drivers/rpi_firmware.rs`, property
+   channel): a boot the firmware started by tryboot (`/chosen/bootloader/tryboot`) sets the tryboot
+   flag again before every orderly reboot (`RPI_FIRMWARE_SET_REBOOT_FLAGS`, as Linux's `reboot "0
+   tryboot"`), so a board with Raspberry Pi OS as its default comes back to leatos after a reboot or
+   an upgrade's; `reboot default` (CLI) boots the default. On the board: the trial entered in about
+   1 s, all 4 cores up, rolled back after 120 s without a confirm, back in leatos through the flag;
+   `reboot default` went to Raspberry Pi OS. The firmware's own A/B (a second kernel file on the
+   boot partition) is not needed: the loader's rollback covers a bad kernel, a hang resets through
+   the PM watchdog into the boot partition's kernel (on a board with Raspberry Pi OS as its default:
+   into it). Not planned: TF-A as `armstub` (`PLAT=rpi4`, checked 2026-12-14: it adds `/psci` with
+   SMC and reserves 0–0x80000; "This port isn't secure"), only for in-RAM upgrades.
 
 ## 4. Booting on the board
 
@@ -119,7 +127,8 @@ Found on the board:
 
 - Fixed: the CLI ran only in `svc`, which starts only with a NIC, so without the PCIe card
   nothing read the console. Without a NIC it now runs in a `console` task of its own
-  (`cli::console_only`: `status`, `log`, `config show`, `reboot`; no network, no saves).
+  (`cli::console_only`: `status`, `log`, `config show`, `reboot [default]`; no network, no
+  saves).
 - Fixed: only the RAM bank holding the kernel was used (948 MiB of 2 GB). The DTB's other
   banks (`BootInfo::ram_extra`) now go to the heap: 1916 MiB free. QEMU's raspi4b gives
   one bank only, so this is shown on the board alone.
@@ -137,6 +146,11 @@ Found on the board:
   reset date (OS flag set) until set: the board had lost power, a battery is untested. On the
   board leatos reads it at boot as `wallclock`'s hint; setting it from SNTP (`RtcSync`) is not
   yet seen there: a CM4 with one port runs no LAN services, and the SNTP client is one.
+- CPU temperature: the AVS monitor's `AVS_RO_TEMP_STATUS` (Linux `bcm2711_thermal`), with the
+  DTB's coefficients (−487, 410040): 34.0 °C at idle where Raspberry Pi OS read 32.6 °C; in the
+  web interface's tile and chart as the apu4's. QEMU disables the sensor's node.
+- The mailbox's firmware revision is the build time: 1746020019 = 2025-04-30 13:33:39, the
+  date Linux reports for the same firmware.
 - The RNG's soft-reset bits are levels: set and not cleared again, the block stayed in reset
   and gave nothing (the first board boot); Linux sets and clears them. QEMU's model resets on
   the write, so it cannot show this, and QEMU disables the RNG's DTB node anyway (no rng200

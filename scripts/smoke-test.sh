@@ -90,12 +90,16 @@
 #                qemu-run.sh sets hw_watchdog=0 and the line must say so), and with QEMU
 #                11.2 on a hung single core is reset by it (else SKIP)
 #                The CM4's eMMC (emmc2 from the DTB): none in the slot = no card, no
-#                hang; QEMU's emmc with a store on emmc2's bus is read and its store found
+#                hang; QEMU's emmc with a store on emmc2's bus is read and its store found.
+#                The firmware's mailbox answers with QEMU's revision. A trial kernel in
+#                the eMMC's store is entered (the other cores started by it), and
+#                rolled back on the next boot
 #                negative controls: QEMU_APPEND=cores=1 must fail it (no core released);
 #                QEMU_APPEND=panic=halt must fail it (no reset); SMOKE_RTC_BUS=1 (the
 #                EEPROM on another controller's bus) must fail the RTC read;
 #                SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus (the eMMC on another controller)
-#                must fail the eMMC check
+#                must fail the eMMC check; QEMU_APPEND=image=golden (stored kernels not
+#                entered) must fail the stored-trial check (and the rollback after it)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
@@ -452,7 +456,37 @@ open(sys.argv[1], "wb").write(b)' "$LOG.rtc" "$flag"
         && has "config          : defaults (store has no valid config)"; then ok=1; fi
       result "  ... an eMMC on emmc2: read, its store found" "$ok"
       grep -E "store           :" "$LOG" | cut -c1-150 | sed 's/^/        /' || true
+      ok=0
+      if has "firmware        : Raspberry Pi mailbox, revision 346337"; then ok=1; fi
+      result "  ... the firmware's mailbox answers (QEMU's revision 346337)" "$ok"
+      # Upgrades on the Pi (docs/raspberry-pi.md step 8): this kernel as a
+      # trial in the eMMC's store; the boot partition's kernel enters it
+      # while the other cores still wait in the firmware's spin table, the
+      # stored one starts them. Booted again, the trial (booted, never
+      # confirmed) is rolled back.
       rm -f "$LOG.emmc"
+      cargo build -p leatos-kernel --target "$TARGET" --features smoke-test --quiet
+      host="$(rustc -vV | sed -n 's/^host: //p')"
+      "$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-objcopy" --strip-all "$KERNEL" "$LOG.elf"
+      cargo run -q -p leatstore -- create "$LOG.emmc" --mib 64 >/dev/null
+      cargo run -q -p leatstore -- put "$LOG.emmc" images "$LOG.elf" --raw --version 1 --trial >/dev/null
+      export QEMU_EXTRA="$extra_before -drive if=none,id=emmc,format=raw,file=$LOG.emmc -device emmc,drive=emmc,bus=/generic-sdhci/sd-bus"
+      CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} * 4 )) QEMU_MACHINE=raspi4b boot smoke-test
+      ok=0
+      if has "image           : entering the stored kernel (slot A, seq 1, trial)" \
+        && has "image           : trial kernel: confirm within" \
+        && sed -n '/entering the stored kernel/,$p' "$LOG" | grep -q "smp             : 4 of 4 core(s) online" \
+        && has "leatos: boot ok" && ! has "PANIC" && [[ ! -e "$LOG.killed" ]]; then ok=1; fi
+      result "  ... a stored trial kernel entered on one core, it starts the others" "$ok"
+      grep -E "image           :" "$LOG" | cut -c1-150 | sed 's/^/        /' || true
+      CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} * 2 )) QEMU_MACHINE=raspi4b boot smoke-test
+      export QEMU_EXTRA="$extra_before"
+      ok=0
+      if has "slot A seq 1: trial kernel never confirmed: rolling back" \
+        && has "image           : boot partition (no kernel in the store, trial seq 1 rolled back)" \
+        && has "smp             : 4 of 4 core(s) online" && has "leatos: boot ok"; then ok=1; fi
+      result "  ... booted again: the unconfirmed trial is rolled back" "$ok"
+      rm -f "$LOG.emmc" "$LOG.elf"
       ;;
     wdt-hw)
       # 10 s hardware timeout; one core, so no software check can run.

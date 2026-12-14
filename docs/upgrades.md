@@ -54,6 +54,11 @@ As the loader, it reads the current `images` record:
 | trial, booted bit set | it never confirmed: erase it, look again (the previous record, or boot itself) |
 | fails the checks | a trial: erase it, look again; a confirmed one: boot itself |
 
+On a machine whose started cores cannot be stopped again (the Raspberry
+Pi's spin table, no PSCI), `kmain` starts the other cores after
+`upgrade::boot`, so the loader runs alone and can enter the stored
+kernel; in-RAM upgrades are refused there (docs/raspberry-pi.md step 8).
+
 Entering = copy the payload into the staging area, `upgrade::prepare`,
 re-arm the hardware watchdog with its full timeout, then `upgrade::exec`
 (the other cores are parked, the image is copied into place and entered

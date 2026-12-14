@@ -78,7 +78,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
 
 - `src/smp.rs`: multicore (docs/smp.md): `start` (secondary cores via `arch::smp::start`: aarch64
   PSCI `CPU_ON`, x86_64 INIT-SIPI-SIPI into the `boot.S` trampoline at 0x8000), `secondary_main`,
-  `current()`, `wake(core)` (IPI), `stop_others`; boot argument `cores=N`. At bring-up each
+  `current()`, `wake(core)` (IPI), `stop_others`; boot argument `cores=N`. Where started cores
+  cannot be stopped (`arch::smp::cores_stoppable`: the Pi's spin table) `kmain` starts them
+  after `upgrade::boot`, so the loader can still enter a stored kernel. At bring-up each
   core's counter is checked against core 0's (ping-pong, `arch::timer::ticks_ordered`; boot line
   `counter sync`, logged only; `counter_skew_ns=` is the control); rechecked from core 0 at run
   time (`recheck_counters`: an answer task per core; hourly, `counter_check_s=`, logged on a
@@ -174,7 +176,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   `config show [running|stored|pending]`, `config set/unset/diff/save/discard` as TOML
   assignments on a pending copy, `dns block [status|update|test <name> [network]]`
   (docs/dns-blocklists.md §6), `storage data [status|create [yes]|format [yes]]`
-  (docs/data-partition.md), `reboot`.
+  (docs/data-partition.md), `reboot [default]` (`default`: a Pi started by tryboot boots the
+  firmware's default next).
 
 ## Drivers (`src/drivers/`)
 
@@ -251,6 +254,10 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   namespaces), self-test log 06h if OACS has self-tests; `self_test` = Device Self-test (14h,
   short / extended; QEMU has none: refused).
 - `ccp.rs`: AMD CCP TRNG, PCI 1022:1537.
+- `rpi_firmware.rs`: the Raspberry Pi firmware's mailbox (property channel 8, a static buffer
+  cleaned / invalidated around the VideoCore's DMA, bus address from `dma-ranges`): revision at
+  boot; `before_reset` (orderly reboots in `svc` and the console CLI) sets the tryboot flag
+  again when the firmware started this boot by tryboot, unless `reboot default`.
 - `rng200.rs`: the BCM2711's RNG from the DTB (`brcm,bcm2711-rng200`): soft resets set and
   cleared, 0x40000 warm-up bits, then FIFO words; lockout, repeats, 0 / all ones switch it off.
 - `virtio_serial.rs`: virtio-serial (multiport console) as the guest agent's channel
@@ -271,7 +278,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   (docs/proxmox.md §8); its input is `arch::kbd`.
 - `watchdog.rs` (`HwWatchdog` + probe), `i6300esb.rs` (QEMU's PCI watchdog).
 - `cputemp.rs`: AMD family 16h die temperature from PCI 00:18.3 D18F3xA4 + HTC limit x64 (k10temp's
-  decoding); sampled with `cpuload`; `/api/status` `temp` (null without a sensor, e.g. QEMU),
+  decoding), or the BCM2711's AVS monitor (`BootInfo::avs_temp`, DTB coefficients); sampled
+  with `cpuload`; `/api/status` `temp` (null without a sensor, e.g. QEMU),
   overview tile + chart, CLI `status`.
 
 ## Configuration, store, upgrades

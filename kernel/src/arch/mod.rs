@@ -33,7 +33,9 @@
 //!   interface), `send_ipi(core)` (wake/stop IPI)
 //! - `smp`: `start(core, hw_id, exc_stack_top, stack_top)` (start a
 //!   secondary core, which then calls `crate::smp::secondary_main`;
-//!   aarch64: PSCI `CPU_ON`, or the spin table of `BootInfo::cpu_release`)
+//!   aarch64: PSCI `CPU_ON`, or the spin table of `BootInfo::cpu_release`),
+//!   `cores_stoppable()` (false with a spin table: the other cores start
+//!   after `upgrade::boot` then, so a stored kernel can be entered)
 //! - `timer`: `frequency`, `frequency_source` (where it came from, and an
 //!   independent measurement if there is one), `ticks`, `ticks_ordered` (after
 //!   every earlier instruction: cross-core comparisons), `set_deadline`, `stop`,

@@ -101,9 +101,8 @@ pub fn prepare(staging: &mut [u8], len: usize) -> Result<Prepared, String> {
     if !arch::kexec::SUPPORTED {
         return Err("in-RAM upgrade is not supported on this architecture".into());
     }
-    if let Some(why) = arch::kexec::unavailable() {
-        return Err(format!("in-RAM upgrade unavailable: {why}"));
-    }
+    // Whether it can be entered now is the caller's check
+    // (`arch::kexec::unavailable`): a kernel for the store is only checked.
     let base = staging.as_ptr() as u64;
     let elf = &staging[..len];
     let plan = boot_image::parse(elf, MACHINE, MIN_LOAD, base)

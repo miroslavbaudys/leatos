@@ -26,8 +26,9 @@ pub const SUPPORTED: bool = true;
 /// Why this machine cannot enter another kernel now, if it cannot: without
 /// PSCI (the Raspberry Pi's own firmware, spin table) started cores cannot
 /// be turned off, and they would run on in memory the next kernel
-/// overwrites. With one core online (`cores=1`) the others still wait in
-/// the firmware's spin table, so that works.
+/// overwrites. With one core online (`cores=1`, or at boot: `kmain` starts
+/// them after `upgrade::boot` there) the others still wait in the
+/// firmware's spin table, so that works.
 pub fn unavailable() -> Option<&'static str> {
     (!super::power::has_psci() && crate::smp::online() > 1)
         .then_some("no PSCI to stop the other cores (spin table): boot with cores=1 or via UEFI")

@@ -98,7 +98,14 @@ pub fn kmain(boot_arg: usize) -> ! {
         timer_source(),
         timer::spin_window().as_micros()
     );
-    smp::start(&info);
+    drivers::rpi_firmware::init(info.pi_firmware);
+    // Cores that cannot be stopped again (the Pi's spin table: no PSCI)
+    // start only after `upgrade::boot`: while they still wait in the
+    // firmware, this kernel can enter one stored on the disk.
+    let early_smp = arch::smp::cores_stoppable();
+    if early_smp {
+        smp::start(&info);
+    }
 
     net::packet::init_pool(net_pool_size());
     // After the heap and the packet pool are in use: a module the heap
@@ -118,6 +125,9 @@ pub fn kmain(boot_arg: usize) -> ! {
     if let Some(pci) = pci.as_mut() {
         drivers::cputemp::probe(pci);
     }
+    if let Some(t) = info.avs_temp {
+        drivers::cputemp::probe_avs(t);
+    }
     // install=1 (docs/install.md): the installer runs instead of the
     // router, before any store is opened or stored kernel entered.
     if config::install() {
@@ -135,6 +145,9 @@ pub fn kmain(boot_arg: usize) -> ! {
     // only if it boots itself. Before `config::load`: the stored kernel
     // must be the one to mark a config trial booted.
     upgrade::boot(store.as_mut(), pci.as_mut(), &mut hw_watchdog);
+    if !early_smp {
+        smp::start(&info);
+    }
     // This kernel boots itself: the persistent log starts (only now: the
     // boot partition's kernel, entering a stored one, leaves it alone).
     let (boot_log, mid_line) = console::boot_snapshot();

@@ -386,7 +386,7 @@ record, a revert lands on the defaults.
 ### Serial console (`kernel/src/cli.rs`, `crates/cli`)
 For when the network is not an option: the console prompt `leatos> `.
 - Commands:
-  - `status`, `leases`, `help`, `reboot`
+  - `status`, `leases`, `help`, `reboot [default]`
   - `log [N|all|clear]` (the RAM log: after boot, log messages go there
     instead of the UART unless `log=console`); `log boot`: the boot log, what
     boot printed from its first line (also `GET /api/log/boot`, the Logs page);
