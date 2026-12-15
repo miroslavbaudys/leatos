@@ -810,7 +810,10 @@
     </div>
     <div class="grid">
       <div class="card"><h3>Backup and restore</h3>
-        <p class="hint">The export leaves out secrets (the PPPoE password); an import without them keeps the stored ones. An import replaces the whole configuration (it asks first).</p>
+        <p class="hint">A full backup is everything a replacement router needs: the configuration with its passwords and keys, the DHCP leases and the IPv6 prefix. Keep the file private. Restoring shows what it would change first.</p>
+        <div class="row"><button id="backup">Full backup…</button>
+          <label class="btn plain">Restore…<input id="restore" type="file" accept=".toml,text/plain" hidden></label></div>
+        <p class="hint">Only the configuration, to edit or to share: the export leaves out passwords and keys, an import without them keeps the stored ones.</p>
         <div class="row"><a id="export" class="btn plain" href="/api/config" download="config.toml">Export config.toml</a>
           <label class="btn plain">Import…<input id="import" type="file" accept=".toml,text/plain" hidden></label>
           <button id="effective" class="plain" hidden title="Fill the forms with the values the router runs with, boot arguments included; then save, and remove those boot arguments">Use values in effect</button></div>
@@ -874,6 +877,20 @@
     <pre id="wgconf"></pre>
     <div class="row"><button type="button" id="wgdl" class="plain">Download .conf</button><button type="button" id="wgdone">Done</button></div>
   </div>
+</dialog>
+<dialog id="bkdlg">
+  <h3>Full backup</h3>
+  <form id="bkform" autocomplete="off">
+    <p class="msg">The file holds every password and key of this router in clear text. Enter the router's password again to download it.</p>
+    <label>Password<input id="bkpass" type="password" required autocomplete="current-password"></label>
+    <div id="bkdlgmsg" class="msg err"></div>
+    <div class="row"><button>Download</button><button type="button" class="plain" id="bkcancel">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="rstdlg">
+  <h3>Restore this backup?</h3>
+  <div id="rstbody"></div>
+  <div class="row"><button id="rstgo" class="danger">Restore and reboot</button><button type="button" id="rstoff" class="danger">Restore and power off</button><button type="button" class="plain" id="rstcancel">Cancel</button></div>
 </dialog>
 <dialog id="askdlg">
   <h3 id="asktitle"></h3>
@@ -3104,6 +3121,125 @@
     ] });
   }
   var words = (s3) => String(s3 ?? "").split(",").map((x4) => x4.trim()).filter((x4) => x4);
+
+  // src/pages/backup.tsx
+  var isBackup = (text) => /^[ \t]*\[backup\]/m.test(text);
+  var fileName = (d4) => `leatos-backup-${d4.toISOString().slice(0, 10)}.toml`;
+  function Summary({ p: p3, name }) {
+    const from = [p3.created && `made ${p3.created.replace("T", " ").replace("Z", " UTC")}`, p3.build && `by leatos ${p3.build}`, p3.arch && `on ${p3.arch}`].filter(Boolean).join(" ");
+    return /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("p", { class: "msg", children: [
+        name,
+        from && `: ${from}`,
+        ". It replaces this router's whole configuration and its DHCP leases."
+      ] }),
+      /* @__PURE__ */ a2("table", { children: [
+        p3.networks.map((x4) => /* @__PURE__ */ a2("tr", { children: [
+          /* @__PURE__ */ a2("th", { children: x4.name }),
+          /* @__PURE__ */ a2("td", { children: x4.ipv4 })
+        ] })),
+        /* @__PURE__ */ a2("tr", { children: [
+          /* @__PURE__ */ a2("th", { children: "Leases" }),
+          /* @__PURE__ */ a2("td", { children: p3.leases_fit === p3.leases ? p3.leases : `${p3.leases_fit} of ${p3.leases}` })
+        ] }),
+        p3.wireguard_key && /* @__PURE__ */ a2("tr", { children: [
+          /* @__PURE__ */ a2("th", { children: "WireGuard key" }),
+          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2("code", { children: p3.wireguard_key }) })
+        ] })
+      ] }),
+      p3.notes.length > 0 && /* @__PURE__ */ a2("ul", { children: p3.notes.map((x4) => /* @__PURE__ */ a2("li", { children: [
+        x4[0].toUpperCase() + x4.slice(1),
+        "."
+      ] })) }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: [
+        /* @__PURE__ */ a2("b", { children: "Reboot" }),
+        ": this router starts with it at ",
+        p3.lan ?? "its new address",
+        ".",
+        p3.trial && ` It is a trial: log in there and press Confirm within ${p3.confirm_within_s} s, or it goes back to the configuration it has now.`
+      ] }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: [
+        /* @__PURE__ */ a2("b", { children: "Power off" }),
+        ": for replacing another router. It is stored for good, without a trial. Take the old router off the network (both would use the same addresses), move the cables, then switch this one on."
+      ] })
+    ] });
+  }
+  $("backup").onclick = () => {
+    if (!authAvailable) {
+      $("bkmsg").textContent = "A full backup needs a router password: set one first.";
+      return;
+    }
+    $("bkmsg").textContent = "";
+    $("bkdlgmsg").textContent = "";
+    $("bkpass").value = "";
+    $("bkdlg").showModal();
+    $("bkpass").focus();
+  };
+  $("bkcancel").onclick = () => $("bkdlg").close();
+  $("bkdlg").onclose = () => {
+    $("bkpass").value = "";
+  };
+  $("bkform").onsubmit = async (ev) => {
+    ev.preventDefault();
+    $("bkdlgmsg").textContent = "…";
+    try {
+      const r4 = await fetch("/api/backup", { cache: "no-store", headers: { "X-Leatos-UI": "1", Authorization: "Basic " + b64("admin:" + $("bkpass").value) } });
+      if (!r4.ok) {
+        const j4 = await r4.json().catch(() => ({}));
+        $("bkdlgmsg").textContent = r4.status === 401 ? "Wrong password." : j4.error ?? `Refused (${r4.status})`;
+        return;
+      }
+      const a5 = document.createElement("a"), name = fileName(/* @__PURE__ */ new Date());
+      a5.href = URL.createObjectURL(await r4.blob());
+      a5.download = name;
+      document.body.append(a5);
+      a5.click();
+      a5.remove();
+      setTimeout(() => URL.revokeObjectURL(a5.href), 1e4);
+      $("bkdlg").close();
+      $("bkmsg").textContent = `${name} downloaded. Keep it private.`;
+    } catch (e4) {
+      $("bkdlgmsg").textContent = "Request failed: " + e4;
+    }
+  };
+  async function post(path, text) {
+    const { r: r4, j: j4 } = await api("POST", path, { body: text, type: "application/toml" });
+    if (!j4.ok) throw new Error(`Refused (${r4.status}): ${j4.error}`);
+    return j4;
+  }
+  async function openRestore(text, name) {
+    if (!await ensureLogin()) return;
+    const say2 = (t4) => {
+      $("bkmsg").textContent = t4;
+    };
+    say2("Checking…");
+    try {
+      const p3 = await post("/api/restore/check", text);
+      say2("");
+      J(/* @__PURE__ */ a2(Summary, { p: p3, name }), $("rstbody"));
+      const go = async (off) => {
+        $("rstdlg").close();
+        say2("Restoring…");
+        try {
+          const j4 = await post("/api/restore" + (off ? "?then=poweroff" : ""), text);
+          say2(off ? `${j4.detail}. Once it is off, move the cables and switch it on: it is then at http://${j4.lan}/.` : `${j4.detail}. Open http://${j4.lan}/ (renew your DHCP lease if needed)` + (j4.trial ? ` and press Confirm within ${j4.confirm_within_s} s.` : "."));
+        } catch (e4) {
+          say2(e4.message);
+        }
+      };
+      $("rstgo").onclick = () => go(false);
+      $("rstoff").onclick = () => go(true);
+      $("rstcancel").onclick = () => $("rstdlg").close();
+      $("rstdlg").showModal();
+    } catch (e4) {
+      say2(e4.message);
+    }
+  }
+  $("restore").onchange = async () => {
+    const f5 = $("restore").files[0];
+    $("restore").value = "";
+    if (f5) openRestore(await f5.text(), f5.name);
+  };
 
   // src/pages/mdns.tsx
   var MDNS_PRESETS = [
@@ -5954,7 +6090,7 @@ AllowedIPs = ${allowed}
       await loadConfig();
       poll();
     }
-    return true;
+    return j4;
   }
   var saveNow = () => {
     if ($("reviewdlg").open) $("reviewdlg").close();
@@ -6010,9 +6146,13 @@ AllowedIPs = ${allowed}
   $("import").onchange = async () => {
     const f5 = $("import").files[0];
     $("import").value = "";
-    if (!f5 || !await ask("Import configuration?", `Replace the whole configuration with ${f5.name}? Changes to the LAN address or management boot as a trial.`, "Import")) return;
+    if (!f5) return;
+    const text = await f5.text();
+    if (isBackup(text)) return openRestore(text, f5.name);
+    if (!await ask("Import configuration?", `Replace the whole configuration with ${f5.name}? Changes to the LAN address or management boot as a trial.`, "Import")) return;
     $("bkmsg").textContent = "";
-    if (await postConfig(await f5.text(), "application/toml")) $("bkmsg").textContent = `${f5.name} imported.`;
+    const j4 = await postConfig(text, "application/toml");
+    if (j4) $("bkmsg").textContent = `${f5.name} imported.` + (j4.new_wireguard_key ? ` It had no WireGuard private key and this router has none, so a new one was made. Every peer needs the new public key: ${j4.new_wireguard_key}` : "");
   };
 
   // src/pages/statuscards.tsx

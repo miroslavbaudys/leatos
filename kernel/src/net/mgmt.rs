@@ -40,6 +40,11 @@
 //!   erases it and reboots into the previous record. No save while a trial
 //!   is pending (it would overwrite the only confirmed record).
 //!
+//! - `GET /api/backup` (Basic auth only: the password, not a session): the
+//!   full backup, config with secrets + DHCP leases (docs/backup.md).
+//!   `POST /api/restore/check`: what restoring the body would do;
+//!   `POST /api/restore[?then=poweroff]`: store it, then reboot into it (a
+//!   trial like `POST /api/config`), or stored for good and powered off.
 //! - `GET /api/log`: the RAM log's tail as JSON (`{ram, dropped, text}`),
 //!   always with auth: it names hosts and addresses. `GET /api/log/boot`:
 //!   the boot log (`{off, took_ms, dropped, text}`, `took_ms` null while
@@ -223,6 +228,12 @@ enum Route {
     ConfigPut,
     ConfigConfirm,
     ConfigRevert,
+    /// The full backup (`net::backup`).
+    Backup,
+    RestoreCheck,
+    Restore {
+        power_off: bool,
+    },
     /// Credentials check for the page's login form.
     Login,
     Logout,
@@ -264,6 +275,13 @@ pub enum StoreOp {
         reboot: bool,
         cfg: alloc::boxed::Box<config::schema::Config>,
     },
+    /// Write a backup's leases and config, then reboot or power off.
+    Restore {
+        backup: alloc::boxed::Box<backup::Backup>,
+        /// The config's record: a trial or not.
+        flags: u32,
+        power_off: bool,
+    },
     /// Write a kernel ELF to the `images` area as a trial (then reboot).
     SaveImage(Vec<u8>),
     /// Clear the trial flags of this boot's record in an area (`config`
@@ -293,6 +311,7 @@ enum After {
     Nothing,
     Exec(Prepared, String),
     Reboot,
+    PowerOff,
 }
 
 struct Conn {
@@ -304,7 +323,7 @@ struct Conn {
     /// Upload: bytes received into the staging area, running CRC.
     upload_len: usize,
     crc: u32,
-    /// `POST /api/config`: the body.
+    /// `POST /api/config`, `/api/restore`: the body.
     body: Vec<u8>,
     /// Queued response and how much of it has been sent.
     out: Vec<u8>,
@@ -457,6 +476,8 @@ pub struct Mgmt {
     reboot_pending: bool,
     /// The LAN address of the config being saved (for the answer).
     saved_lan: Option<String>,
+    /// The public key, if the config being saved got a new WireGuard key.
+    saved_wg_key: Option<String>,
 }
 
 impl Trial {
@@ -582,6 +603,7 @@ impl Mgmt {
                 .map(|(slot, header)| Trial::new(upgrade::AREA, slot, header)),
             reboot_pending: false,
             saved_lan: None,
+            saved_wg_key: None,
         }
     }
 
@@ -632,16 +654,37 @@ impl Mgmt {
                 };
                 println!("  mgmt            : config {what} ({detail})");
                 let lan = self.saved_lan.take().unwrap_or_default();
+                let wg_key = self.saved_wg_key.take().map_or(String::from("null"), |k| json_str(&k));
                 (
                     200,
                     format!(
-                        "{{\"ok\":true,\"detail\":{},\"trial\":{trial},\"reboot\":{reboot},\"applied\":{},\"confirm_within_s\":{},\"lan\":{}}}",
+                        "{{\"ok\":true,\"detail\":{},\"trial\":{trial},\"reboot\":{reboot},\"applied\":{},\"confirm_within_s\":{},\"lan\":{},\"new_wireguard_key\":{wg_key}}}",
                         json_str(&format!("{what} ({detail})")),
                         !reboot,
                         if trial { config::trial_secs() } else { 0 },
                         json_str(&lan)
                     ),
                     reboot,
+                )
+            }
+            (StoreOp::Restore { flags, power_off, .. }, Ok(detail)) => {
+                let trial = *flags != 0;
+                let what = match (*power_off, trial) {
+                    (true, _) => "restored, powering off",
+                    (false, true) => "restored as a trial, rebooting",
+                    (false, false) => "restored, rebooting",
+                };
+                println!("  mgmt            : backup {what} ({detail})");
+                let lan = self.saved_lan.take().unwrap_or_default();
+                (
+                    200,
+                    format!(
+                        "{{\"ok\":true,\"detail\":{},\"trial\":{trial},\"power_off\":{power_off},\"confirm_within_s\":{},\"lan\":{}}}",
+                        json_str(&format!("{what} ({detail})")),
+                        if trial { config::trial_secs() } else { 0 },
+                        json_str(&lan)
+                    ),
+                    true,
                 )
             }
             (StoreOp::SaveImage(_), Ok(detail)) => {
@@ -728,7 +771,10 @@ impl Mgmt {
             let c = &mut self.conns[i];
             c.respond_json(status, &body);
             if reboot {
-                c.after = After::Reboot;
+                c.after = match op {
+                    StoreOp::Restore { power_off: true, .. } => After::PowerOff,
+                    _ => After::Reboot,
+                };
             }
         }
     }
@@ -864,6 +910,13 @@ impl Mgmt {
             (Method::Post, "/api/config") => Ok(Route::ConfigPut),
             (Method::Post, "/api/config/confirm") => Ok(Route::ConfigConfirm),
             (Method::Post, "/api/config/revert") => Ok(Route::ConfigRevert),
+            (Method::Get, "/api/backup") => Ok(Route::Backup),
+            (Method::Post, "/api/restore/check") => Ok(Route::RestoreCheck),
+            (Method::Post, "/api/restore") => match query_param(&head.query, "then").as_deref() {
+                None | Some("reboot") => Ok(Route::Restore { power_off: false }),
+                Some("poweroff") => Ok(Route::Restore { power_off: true }),
+                Some(_) => Err((400, "then= must be reboot or poweroff")),
+            },
             (Method::Post, "/api/login") => Ok(Route::Login),
             (Method::Post, "/api/logout") => Ok(Route::Logout),
             (Method::Post, "/api/dns/block/update") => Ok(Route::BlockUpdate),
@@ -889,7 +942,7 @@ impl Mgmt {
                 | "/api/upgrade/confirm" | "/api/upgrade/revert" | "/api/reboot"
                 | "/api/config" | "/api/config.json" | "/api/config/effective"
                 | "/api/config/effective.json" | "/api/config/confirm"
-                | "/api/config/revert" | "/api/login" | "/api/logout" | "/api/log" | "/api/log/boot" | "/api/log/prev" | "/api/log/disk"
+                | "/api/config/revert" | "/api/backup" | "/api/restore" | "/api/restore/check" | "/api/login" | "/api/logout" | "/api/log" | "/api/log/boot" | "/api/log/prev" | "/api/log/disk"
                 | "/api/disk/raw" | "/api/disk" | "/api/disk/selftest/short"
                 | "/api/disk/selftest/extended" | "/api/dns/block/update" | "/api/dns/block/test"
                 | "/api/storage/data/create" | "/api/storage/data/create/confirm"
@@ -901,7 +954,7 @@ impl Mgmt {
         });
         let route = route.and_then(|r| {
             let changes_config =
-                matches!(r, Route::ConfigPut | Route::ConfigConfirm | Route::ConfigRevert);
+                matches!(r, Route::ConfigPut | Route::ConfigConfirm | Route::ConfigRevert | Route::Restore { .. });
             let changes_image =
                 matches!(r, Route::UpgradePersist | Route::UpgradeConfirm | Route::UpgradeRevert);
             // Reads are public only while there is no password at all.
@@ -918,11 +971,18 @@ impl Mgmt {
             if reads && self.auth_configured() {
                 self.authorized(&head, peer)?;
             }
+            // Every secret in the clear: a session token (which the page keeps
+            // in the browser) is not enough, the password is asked again.
+            if r == Route::Backup && proto_http::basic_auth(&head).is_none() && self.auth_configured() {
+                return Err((401, "the full backup holds every secret: give the password itself (Basic auth)"));
+            }
             if changes_config
                 || changes_image
                 || matches!(
                     r,
-                    Route::Upgrade
+                    Route::Backup
+                        | Route::RestoreCheck
+                        | Route::Upgrade
                         | Route::Reboot
                         | Route::Login
                         | Route::Log
@@ -956,10 +1016,10 @@ impl Mgmt {
                 return Err((409, "another store operation is in progress"));
             }
             match r {
-                Route::ConfigPut if self.trial.is_some() => {
+                Route::ConfigPut | Route::Restore { .. } if self.trial.is_some() => {
                     return Err((409, "a trial config is pending: confirm or revert it first"));
                 }
-                Route::ConfigPut if self.image_trial.is_some() => {
+                Route::ConfigPut | Route::Restore { .. } if self.image_trial.is_some() => {
                     return Err((409, "a trial kernel is pending: confirm or revert it first"));
                 }
                 Route::ConfigConfirm | Route::ConfigRevert if self.trial.is_none() => {
@@ -986,7 +1046,11 @@ impl Mgmt {
         });
         let route = route.and_then(|r| {
             if !matches!(r, Route::Upgrade | Route::UpgradePersist) {
-                return if head.content_length > MAX_SMALL_BODY {
+                let max = match r {
+                    Route::Restore { .. } | Route::RestoreCheck => backup::MAX_LEN,
+                    _ => MAX_SMALL_BODY,
+                };
+                return if head.content_length > max {
                     Err((413, "body too large"))
                 } else {
                     Ok(r)
@@ -1066,6 +1130,12 @@ impl Mgmt {
                     end: false,
                 });
             }
+            Route::Backup => {
+                let s = status_json();
+                println!("  mgmt            : full backup exported ({} bytes)", s.len());
+                self.conns[i].respond(200, "application/toml", &[], s.as_bytes());
+            }
+            Route::RestoreCheck | Route::Restore { .. } => self.check_restore(i, route),
             Route::Status | Route::BlockTest => {
                 // Built where the services are at hand (`step`).
                 let s = status_json();
@@ -1214,20 +1284,7 @@ impl Mgmt {
             Err(e) => {
                 let msg = format!("{e}");
                 println!("  mgmt            : config rejected: {}", msg.replace('\n', "; "));
-                let issues = match &e {
-                    schema::Error::Invalid(v) => v
-                        .iter()
-                        .map(|x| {
-                            format!(
-                                "{{\"path\":{},\"msg\":{}}}",
-                                json_str(&x.path),
-                                json_str(&x.msg)
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join(","),
-                    _ => String::new(),
-                };
+                let issues = issues_json(&e);
                 c.respond_json(
                     422,
                     &format!(
@@ -1242,9 +1299,11 @@ impl Mgmt {
                 // A new password in clear is stored as a hash only.
                 self.password_changing = crate::entropy::with(|p| cfg.hash_new_password(p));
                 // A WireGuard section without a private key gets one.
+                self.saved_wg_key = None;
                 if crate::entropy::with(|p| cfg.generate_wireguard_key(p))
                     && let Some(k) = cfg.wireguard_public_key()
                 {
+                    self.saved_wg_key = Some(format!("{k}"));
                     println!("  wireguard       : new private key, public key {k}");
                 }
                 let flags = if cfg.needs_trial(&config::base()) {
@@ -1265,6 +1324,34 @@ impl Mgmt {
                 self.op_busy = true;
             }
         }
+    }
+
+    /// `POST /api/restore[/check]`: check the backup in the body; answer
+    /// with what it would do, or queue it.
+    fn check_restore(&mut self, i: usize, route: Route) {
+        let c = &mut self.conns[i];
+        let body = core::mem::take(&mut c.body);
+        let plan = match crate::net::backup::plan(&body) {
+            Ok(p) => p,
+            Err((msg, issues)) => {
+                println!("  mgmt            : backup refused: {}", msg.replace('\n', "; "));
+                c.respond_json(
+                    422,
+                    &format!("{{\"ok\":false,\"error\":{},\"issues\":[{issues}]}}", json_str(&msg)),
+                );
+                return;
+            }
+        };
+        let Route::Restore { power_off } = route else {
+            c.respond_json(200, &plan.json());
+            return;
+        };
+        self.saved_lan = plan.backup.config.lan().map(|n| format!("{}", n.ipv4.addr));
+        // Powered off for moving to the place of another router: nobody can
+        // confirm a trial there within its time, so it is stored for good.
+        let flags = if plan.trial && !power_off { config_store::FLAG_TRIAL } else { 0 };
+        self.op = Some((Some(i), StoreOp::Restore { backup: plan.backup, flags, power_off }));
+        self.op_busy = true;
     }
 
     fn finish_upload(&mut self, i: usize, route: Route) {
@@ -1362,7 +1449,9 @@ impl Mgmt {
             st[c.upload_len..end].copy_from_slice(step.body);
             c.crc = boot_image::crc32(c.crc, step.body);
             c.upload_len = end;
-        } else if c.route == Some(Route::ConfigPut) && c.responded_at.is_none() {
+        } else if matches!(c.route, Some(Route::ConfigPut | Route::RestoreCheck | Route::Restore { .. }))
+            && c.responded_at.is_none()
+        {
             c.body.extend_from_slice(step.body);
         }
     }
@@ -1415,6 +1504,7 @@ impl Mgmt {
                         let opts = StatusOpts::parse(c.head.as_ref().map_or("", |h| h.query.as_str()));
                         Some(status_json(ifs, sh, services, &self.wan_lease, self, opts, &mut Seqs::default()))
                     }
+                    Some(Route::Backup) => services.map(crate::net::backup::export),
                     Some(Route::BlockTest) => Some(block_test_json(c.head.as_ref().map_or("", |h| h.query.as_str()), services)),
                     _ => None,
                 };
@@ -1451,6 +1541,7 @@ impl Mgmt {
             if (flushed || flush_timeout) && !matches!(c.after, After::Nothing) {
                 match core::mem::replace(&mut c.after, After::Nothing) {
                     After::Reboot => action = Some(Action::Reboot),
+                    After::PowerOff => action = Some(Action::PowerOff),
                     After::Exec(p, cmdline) => {
                         if let Some(st) = self.staging.take() {
                             action = Some(Action::Exec(st, p, cmdline));
@@ -1580,6 +1671,15 @@ impl Mgmt {
 /// "config" or "kernel", for logs.
 fn what_trial(area: &str) -> &'static str {
     if area == upgrade::AREA { "kernel" } else { "config" }
+}
+
+/// A refused config's issues as JSON objects (path, msg).
+pub(super) fn issues_json(e: &config::schema::Error) -> String {
+    let config::schema::Error::Invalid(v) = e else { return String::new() };
+    v.iter()
+        .map(|x| format!("{{\"path\":{},\"msg\":{}}}", json_str(&x.path), json_str(&x.msg)))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// The router's TCP, all links summed (`/api/status` `local.tcp`).

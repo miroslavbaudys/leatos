@@ -416,7 +416,10 @@
     </div>
     <div class="grid">
       <div class="card"><h3>Backup and restore</h3>
-        <p class="hint">The export leaves out secrets (the PPPoE password); an import without them keeps the stored ones. An import replaces the whole configuration (it asks first).</p>
+        <p class="hint">A full backup is everything a replacement router needs: the configuration with its passwords and keys, the DHCP leases and the IPv6 prefix. Keep the file private. Restoring shows what it would change first.</p>
+        <div class="row"><button id="backup">Full backup…</button>
+          <label class="btn plain">Restore…<input id="restore" type="file" accept=".toml,text/plain" hidden></label></div>
+        <p class="hint">Only the configuration, to edit or to share: the export leaves out passwords and keys, an import without them keeps the stored ones.</p>
         <div class="row"><a id="export" class="btn plain" href="/api/config" download="config.toml">Export config.toml</a>
           <label class="btn plain">Import…<input id="import" type="file" accept=".toml,text/plain" hidden></label>
           <button id="effective" class="plain" hidden title="Fill the forms with the values the router runs with, boot arguments included; then save, and remove those boot arguments">Use values in effect</button></div>
@@ -480,6 +483,20 @@
     <pre id="wgconf"></pre>
     <div class="row"><button type="button" id="wgdl" class="plain">Download .conf</button><button type="button" id="wgdone">Done</button></div>
   </div>
+</dialog>
+<dialog id="bkdlg">
+  <h3>Full backup</h3>
+  <form id="bkform" autocomplete="off">
+    <p class="msg">The file holds every password and key of this router in clear text. Enter the router's password again to download it.</p>
+    <label>Password<input id="bkpass" type="password" required autocomplete="current-password"></label>
+    <div id="bkdlgmsg" class="msg err"></div>
+    <div class="row"><button>Download</button><button type="button" class="plain" id="bkcancel">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="rstdlg">
+  <h3>Restore this backup?</h3>
+  <div id="rstbody"></div>
+  <div class="row"><button id="rstgo" class="danger">Restore and reboot</button><button type="button" id="rstoff" class="danger">Restore and power off</button><button type="button" class="plain" id="rstcancel">Cancel</button></div>
 </dialog>
 <dialog id="askdlg">
   <h3 id="asktitle"></h3>

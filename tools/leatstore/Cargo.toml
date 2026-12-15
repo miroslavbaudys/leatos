@@ -7,6 +7,8 @@ description = "Host tool for leatos store partitions: create, format, write/read
 
 [dependencies]
 config-store = { workspace = true }
+backup = { workspace = true }
+proto-dhcp = { workspace = true }
 config = { workspace = true }
 auth = { workspace = true }
 install-image = { workspace = true }

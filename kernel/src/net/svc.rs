@@ -616,6 +616,26 @@ fn poll_stacks(hosts: &mut [HostIf], sh: &Shared) {
     }
 }
 
+/// A new `config` record: the detail for the answer, and where the config
+/// now comes from. The header names the schema version: an older kernel
+/// skips a newer record and keeps the one before it.
+async fn save_config(
+    st: &mut crate::store::Store,
+    toml: &str,
+    flags: u32,
+) -> Result<(String, Option<String>), String> {
+    use crate::config::schema;
+    let (slot, h) = st
+        .write_record("config", schema::VERSION, schema::VERSION, toml.as_bytes(), flags)
+        .await
+        .map_err(|e| alloc::format!("{e}"))?;
+    let slot = crate::store::slot_name(slot);
+    Ok((
+        alloc::format!("slot {slot}, seq {}, {} bytes", h.seq, h.len),
+        Some(alloc::format!("stored (slot {slot}, seq {})", h.seq)),
+    ))
+}
+
 /// Carry out a management request on the store (`config` area, or
 /// `images` for a kernel). Returns
 /// a detail for the answer and, for a save, where the config now comes
@@ -624,28 +644,10 @@ async fn store_op(
     st: &mut crate::store::Store,
     op: &StoreOp,
 ) -> Result<(String, Option<String>), String> {
-    use crate::config::schema;
     let e = |e: crate::store::Error| alloc::format!("{e}");
     match op {
-        StoreOp::Save { toml, flags, .. } => {
-            // The header names the schema version: an older kernel skips a
-            // newer record and keeps the one before it.
-            let (slot, h) = st
-                .write_record(
-                    "config",
-                    schema::VERSION,
-                    schema::VERSION,
-                    toml.as_bytes(),
-                    *flags,
-                )
-                .await
-                .map_err(e)?;
-            let slot = crate::store::slot_name(slot);
-            Ok((
-                alloc::format!("slot {slot}, seq {}, {} bytes", h.seq, h.len),
-                Some(alloc::format!("stored (slot {slot}, seq {})", h.seq)),
-            ))
-        }
+        StoreOp::Save { toml, flags, .. } => save_config(st, toml, *flags).await,
+        StoreOp::Restore { .. } => Err(String::from("restored by the services task")),
         StoreOp::SaveImage(image) => {
             use crate::upgrade::{AREA, IMAGE_FORMAT};
             let (slot, h) = st
@@ -698,6 +700,9 @@ struct LeaseStore {
     saved_prefix: Option<(core::net::Ipv6Addr, u8)>,
     /// The RTC's last check against SNTP as stored (`wallclock::mark`).
     saved_mark: Option<(i64, u8)>,
+    /// The record is not this router's any more (a restore that failed half
+    /// way): write it at the next check whatever changed.
+    stale: bool,
     next_check: timer::Instant,
 }
 
@@ -713,6 +718,7 @@ impl LeaseStore {
             absent: Vec::new(),
             saved_prefix: None,
             saved_mark: None,
+            stale: false,
             next_check: timer::Instant::now().checked_add(LEASE_CHECK).unwrap_or(timer::Instant::now()),
         };
         let Some(st) = st else { return me };
@@ -763,6 +769,28 @@ impl LeaseStore {
         self.enabled && timer::Instant::now() >= self.next_check
     }
 
+    /// A restored backup's leases become the record ([`StoreOp::Restore`]),
+    /// for the next boot. The RTC's mark stays this router's own.
+    async fn replace(&mut self, st: &mut crate::store::Store, b: &backup::Backup) -> Result<String, String> {
+        self.stale = true;
+        let rtc = crate::wallclock::mark().map(|(verified, stratum)| persist::RtcMark { verified, stratum });
+        let data = persist::encode_v3(&b.leases, b.wan_prefix, rtc);
+        let (slot, h) = st
+            .write_record(LEASE_AREA, persist::FORMAT_V3, persist::FORMAT_V3, &data, 0)
+            .await
+            .map_err(|e| alloc::format!("leases: {e}"))?;
+        Ok(alloc::format!("{} leases in slot {}, seq {}", b.lease_count(), crate::store::slot_name(slot), h.seq))
+    }
+
+    /// The restored record waits for the reboot: what this boot has bound
+    /// must not overwrite it, neither at the next check nor on the way down
+    /// (`restore_hold=0`, the test's control: it does).
+    fn hold(&mut self) {
+        if crate::config::arg_of("restore_hold") != Some("0") {
+            self.enabled = false;
+        }
+    }
+
     /// Write the bound leases if they differ from the stored ones.
     async fn save(&mut self, st: Option<&mut crate::store::Store>, svc: &LanServices) {
         self.next_check = timer::Instant::now().checked_add(LEASE_CHECK).unwrap_or(timer::Instant::now());
@@ -775,7 +803,7 @@ impl LeaseStore {
             (Some(m), Some(s)) if m.0 - s.0 < MARK_EVERY_SECS => Some(s),
             (m, s) => m.or(s),
         };
-        if snap == self.saved && prefix == self.saved_prefix && mark == self.saved_mark {
+        if !self.stale && snap == self.saved && prefix == self.saved_prefix && mark == self.saved_mark {
             return;
         }
         let rtc = mark.map(|(verified, stratum)| persist::RtcMark { verified, stratum });
@@ -794,6 +822,7 @@ impl LeaseStore {
                 self.saved = snap;
                 self.saved_prefix = prefix;
                 self.saved_mark = mark;
+                self.stale = false;
             }
             // Tried again at the next check.
             Err(e) => println!("  leases          : save failed: {e}"),
@@ -968,7 +997,21 @@ pub async fn run(
             && let Some(st) = store.as_mut()
         {
             // Yields while the disk works: the datapath keeps running.
-            let r = store_op(st, &op).await;
+            let r = match &op {
+                // Leases first: a power cut in between leaves this router's
+                // config, which keeps only the leases that fit it.
+                StoreOp::Restore { backup, flags, .. } => match leases.replace(st, backup).await {
+                    Ok(kept) => {
+                        let r = save_config(st, &backup.config.to_toml(), *flags).await;
+                        if r.is_ok() {
+                            leases.hold();
+                        }
+                        r.map(|(detail, _)| (alloc::format!("{detail}; {kept}"), None))
+                    }
+                    Err(e) => Err(e),
+                },
+                _ => store_op(st, &op).await,
+            };
             if let (
                 Ok((_, Some(source))),
                 StoreOp::Save {

@@ -1,0 +1,12 @@
+# The full backup (docs/backup.md) and what it touches: leases, the store,
+# config saves.
+#   scripts/test-matrix.sh -j 3 scripts/matrix/backup.txt
+backup                        scripts/backup-test.sh
+backup-to-x86                 BACKUP_TEST_FROM=aarch64 BACKUP_TEST_TO=x86_64 scripts/backup-test.sh
+backup-sd                     QEMU_STORE_BUS=sd scripts/backup-test.sh
+lease                         scripts/lease-test.sh
+store                         scripts/store-test.sh
+store-x86                     LEATOS_ARCH=x86_64 scripts/store-test.sh
+cli                           scripts/cli-test.sh
+persist                       scripts/persist-test.sh
+lab                           scripts/lab-test.sh

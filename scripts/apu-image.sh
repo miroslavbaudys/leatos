@@ -28,6 +28,8 @@
 #                                              # FILE overrides its config). With --iso: move a
 #                                              # router to another disk (SD card -> mSATA) and keep
 #                                              # them. The output then holds secrets (mode 600)
+#   scripts/apu-image.sh --backup FILE         # the store gets the config and leases of a full
+#                                              # backup (web interface, docs/backup.md); mode 600
 #   scripts/apu-image.sh --features smoke-test --out FILE   # used by smoke-test.sh
 #   scripts/apu-image.sh --uefi                # also bootable by UEFI firmware: leatos-efi as
 #                                              # \EFI\BOOT\BOOTX64.EFI next to Limine, the kernel
@@ -67,6 +69,7 @@ MGMT_WAN=0
 MGMT_PASS=0
 CONFIG=
 CARRY=
+BACKUP=
 ISO=0
 INSTALL_ARGS=
 OUT_SET=0
@@ -87,7 +90,8 @@ while [[ $# -gt 0 ]]; do
     --mgmt-pass) MGMT_PASS=1 ;;
     --config) CONFIG="$2"; shift ;;
     --carry) CARRY="$2"; shift ;;
-    -h | --help) sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --backup) BACKUP="$2"; shift ;;
+    -h | --help) sed -n '2,59p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -105,6 +109,8 @@ if [[ "$MGMT_PASS" == 1 ]]; then
 fi
 [[ "$MGMT_WAN" == 1 ]] && CMDLINE="mgmt=wan $CMDLINE"
 [[ -z "$CONFIG" || -f "$CONFIG" ]] || { echo "--config: no such file: $CONFIG" >&2; exit 2; }
+[[ -z "$BACKUP" || -f "$BACKUP" ]] || { echo "--backup: no such file: $BACKUP" >&2; exit 2; }
+[[ -z "$BACKUP" || -z "$CONFIG$CARRY" ]] || { echo "--backup has the config: not with --config or --carry" >&2; exit 2; }
 [[ -z "$CARRY" || -f "$CARRY" ]] || { echo "--carry: no such file: $CARRY" >&2; exit 2; }
 
 [[ "$ISO" == 1 && "$OUT_SET" == 0 ]] && OUT=target/apu4/leatos-install.iso
@@ -232,6 +238,11 @@ if [[ -n "$CARRY" ]]; then
   fi
   STORE_DESC="$STORE_DESC of $CARRY"
 fi
+if [[ -n "$BACKUP" ]]; then
+  "$CARGO_OUT"/release/leatstore restore "$IMG" "$BACKUP" >/dev/null \
+    || { echo "$BACKUP: refused" >&2; exit 1; }
+  STORE_DESC=" with the config and leases of $BACKUP"
+fi
 if [[ -n "$CONFIG" ]]; then
   "$CARGO_OUT"/release/leatstore put "$IMG" config "$CONFIG" >/dev/null \
     || { echo "$CONFIG: refused by this kernel's config schema" >&2; exit 1; }
@@ -283,11 +294,11 @@ EOF
     ${efi_boot[@]+"${efi_boot[@]}"} \
     --protective-msdos-label -partition_offset 16 "$ROOT" -o "$WORK/install.iso" >&2 || { echo "xorriso failed" >&2; exit 1; }
   out="$(limine bios-install "$WORK/install.iso" 2>&1)" || { echo "$out" >&2; exit 1; }
-  [[ -n "$CARRY" ]] && chmod 600 "$WORK/install.iso"
+  [[ -n "$CARRY$BACKUP" ]] && chmod 600 "$WORK/install.iso"
   mv "$WORK/install.iso" "$OUT"
   echo "installer: $OUT ($(($(wc -c <"$OUT") >> 20)) MiB; installs a $IMG_MIB MiB image, store $STORE_ID$STORE_DESC, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}${INSTALL_ARGS:+; installer args \"$INSTALL_ARGS\"}$([[ "$UEFI" == 1 ]] && printf '; BIOS + UEFI'))"
   exit 0
 fi
-[[ -n "$CARRY" ]] && chmod 600 "$IMG"
+[[ -n "$CARRY$BACKUP" ]] && chmod 600 "$IMG"
 mv "$IMG" "$OUT"
 echo "image: $OUT ($IMG_MIB MiB: boot + 16 MiB store $STORE_ID$STORE_DESC, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}$([[ "$UEFI" == 1 ]] && { [[ "$ARCH" == x86_64 ]] && printf '; BIOS + UEFI' || printf '; UEFI, aarch64'; }))"

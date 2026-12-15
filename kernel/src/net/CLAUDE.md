@@ -233,6 +233,10 @@ browser whose `Accept-Encoding` takes gzip (`proto_http::accepts_gzip`), with `V
   from `kernel/src/entropy.rs`) and ends all sessions. A `[wireguard]` section without a private
   key gets one the same way (`Config::generate_wireguard_key`, web and CLI saves; the log prints
   the public key).
+- **Full backup** (docs/backup.md, `net/backup.rs`): `GET /api/backup` (Basic auth only, never a
+  session token), `POST /api/restore/check`, `POST /api/restore[?then=poweroff]` →
+  `StoreOp::Restore`, done in `svc` (leases through `LeaseStore::replace`, then the config;
+  `LeaseStore::hold` keeps this boot's leases from overwriting them before the reboot).
 - **API:**
   - `GET /api/status[?since=N&rate_since=N&leases=0]` (whole without a query; the page asks
     only for new history samples, `StatusOpts`, docs/web-ui.md step 6; `GET /api/events` the

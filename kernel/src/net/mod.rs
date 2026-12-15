@@ -1,6 +1,7 @@
 //! Networking: packet buffers, network interfaces, the router's own IP
 //! stack for local services (`local` for UDP / ICMP, `proto_tcp` for TCP).
 
+pub mod backup;
 pub mod datapath;
 pub mod device;
 pub mod dns_tcp;

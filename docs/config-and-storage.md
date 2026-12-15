@@ -291,7 +291,8 @@ rollbacks.
   without a secret field keeps the current value
   (`Config::without_secrets`, `Config::keep_secrets`); an empty string
   clears it. The CLI's `config show` omits them too, and `config diff`
-  prints `wan.pppoe.password = (secret)`. Boot arguments with secrets
+  prints `wan.pppoe.password = (secret)`. Only the full backup has them
+  (`GET /api/backup`, docs/backup.md), for the password itself. Boot arguments with secrets
   (`mgmt_pass=`, `pppoe_pass=`) are masked in logs and `/api/status`.
 
 ### Comments

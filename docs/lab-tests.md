@@ -644,6 +644,13 @@ direction moved under 1 Mbit/s.
   `POST /api/reboot`; each one `"restored":true` in `/api/status` (expiry an upper bound) until the
   client asks for it again, then `false`. Negative control `LEASE_TEST_NO_STORE=1`; a restore that
   leaves the flag clear fails the "marked restored" checks.
+- `scripts/backup-test.sh` (also `BACKUP_TEST_FROM=aarch64 BACKUP_TEST_TO=x86_64`,
+  `QEMU_STORE_BUS=sd`): the full backup (docs/backup.md) of an x86_64 router, restored over HTTP on
+  an aarch64 one with an empty store and another WAN MAC (`QEMU_WAN_MAC`): password asked again,
+  refusals leave the store empty, power-off restore without a trial, leases / ULA / WireGuard key
+  moved, the same backup out again; a reboot restore as a trial, reverted and confirmed. Negative
+  controls run inside: the machine's own ULA differs, a `config.toml` import makes another
+  WireGuard key, `restore_hold=0` loses the restored leases.
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
   servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its
   RTC was checked against a stratum 2 source an hour ago; it logs that it holds the RTC's time and

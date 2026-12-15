@@ -282,6 +282,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   `MAX_CELLS`, no allocation, `const` constructor: used before the heap); `glyph`: 7x16 Noto Sans
   Mono (`noto-sans-mono-bitmap`, 8-bit intensities) for framebuffers. The kernel's
   `drivers::screen`; fuzz target `text_screen`.
+- `backup`: the full backup file (docs/backup.md): `Backup::{to_toml, parse}` around
+  `config::Config` with secrets and `proto_dhcp::v4::persist` leases; `fitting` = leases its own
+  config still allows. Used by the kernel (`net/backup.rs`) and `leatstore backup` / `restore`.
 - `config-store`: the power-fail-safe store partition: MBR lookup, store header with areas and a
   store ID (`Layout::id`, bytes 280..288, 0 = none; no layout version bump), A/B
   record slots, write plans, trial flags (docs/config-and-storage.md). Magics `RRSTORE1`/`RREC` keep

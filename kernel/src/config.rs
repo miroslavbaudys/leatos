@@ -114,6 +114,11 @@ pub fn ula_router(index: usize) -> Ipv6Addr {
     Ipv6Addr::from(p | ((index as u128 & 0xffff) << 64) | 1)
 }
 
+/// How many ports this machine has (`wan0`, `lan0`, ...).
+pub fn ports_present() -> usize {
+    PORTS_PRESENT.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 fn port_present(i: usize) -> bool {
     i < PORTS_PRESENT.load(core::sync::atomic::Ordering::Relaxed)
 }

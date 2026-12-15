@@ -8,6 +8,7 @@ import { changedPaths, issuePaths, setEdited } from "./components/edittable";
 import { render } from "preact";
 import { $ } from "./lib/util";
 import { pageOf } from "./nav";
+import { isBackup, openRestore } from "./pages/backup";
 import { openDnsIssues, readBlock, readHosts, readUpstreams, renderBlock, renderHostWarn, renderHosts, renderUpstreams } from "./pages/dns";
 import { openFirewallIssues, readFwds, readRedirs, readRules, readZones, renderFwds, renderMatrix, renderRedirs, renderRules, renderZones } from "./pages/firewall";
 import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy, renderMdnsProxyWarn, renderMdnsWarn } from "./pages/mdns";
@@ -266,7 +267,7 @@ async function postConfig(body, type) {
     setTimeout(() => { if (!changes().length) pSay(""); }, 6000);
     await loadConfig(); poll();
   }
-  return true;
+  return j;
 }
 const saveNow = () => { if ($("reviewdlg").open) $("reviewdlg").close(); if (cfgOrig && changes().length) postConfig(JSON.stringify(readForm()), "application/json"); };
 $("save").onclick = saveNow;
@@ -314,7 +315,12 @@ $("export").onclick = async (ev) => {
 $("import").onchange = async () => {
   const f = $("import").files[0];
   $("import").value = "";
-  if (!f || !(await ask("Import configuration?", `Replace the whole configuration with ${f.name}? Changes to the LAN address or management boot as a trial.`, "Import"))) return;
+  if (!f) return;
+  const text = await f.text();
+  if (isBackup(text)) return openRestore(text, f.name);
+  if (!(await ask("Import configuration?", `Replace the whole configuration with ${f.name}? Changes to the LAN address or management boot as a trial.`, "Import"))) return;
   $("bkmsg").textContent = "";
-  if (await postConfig(await f.text(), "application/toml")) $("bkmsg").textContent = `${f.name} imported.`;
+  const j = await postConfig(text, "application/toml");
+  if (j) $("bkmsg").textContent = `${f.name} imported.` + (j.new_wireguard_key
+    ? ` It had no WireGuard private key and this router has none, so a new one was made. Every peer needs the new public key: ${j.new_wireguard_key}` : "");
 };

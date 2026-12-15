@@ -15,7 +15,7 @@ import type { Status } from "./types/status";
 export let token = store.get("leatos-token");
 export let authAvailable = false;
 export const setAuthAvailable = (v) => { authAvailable = v; };
-const b64 = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+export const b64 = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 const authHeaders = () => ({ "X-Leatos-UI": "1", ...(token ? { Authorization: "Bearer " + token } : {}) });
 export function setToken(t) { token = t; store.set("leatos-token", t); showLogin(); }
 export function showLogin() {

@@ -35,7 +35,8 @@ Keep them current when you change what they describe; keep this file to the map 
   port.
 - `crates/`: sans-IO protocol and policy crates: `fwd` (forwarder, conntrack/NAT, firewall, routes,
   fragments), `qdisc` (CoDel, fq_codel, CAKE),
-  `proto-{dhcp,dns,dot,pppoe,sntp,mdns,http,tcp,wg,qga}`, `auth`, `cli`, `text-screen` (the console
+  `proto-{dhcp,dns,dot,pppoe,sntp,mdns,http,tcp,wg,qga}`, `backup` (full backup file,
+  docs/backup.md), `auth`, `cli`, `text-screen` (the console
   on a screen), `ps2-kbd` (its keyboard), `devtree` (the aarch64 device tree reader), `config` (`config.toml` schema v2, docs/config-v2.md),
   `config-store` (power-fail-safe store), `boot-image`, `install-image` (installer image format,
   docs/install.md), `disk-health` + `ata` (disk health, docs/disk-health.md), `nvme` (M20: NVMe
@@ -44,7 +45,8 @@ Keep them current when you change what they describe; keep this file to the map 
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
   `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `data`, `dns_tcp`,
   `auth`, `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`, `ata`, `nvme`, `blocklist`,
-  `http_client`, `json_patch` (seeds in `fuzz/seeds/json_patch`), `dtb`, `rtc`;
+  `http_client`, `json_patch` (seeds in `fuzz/seeds/json_patch`), `dtb`, `rtc`,
+  `backup` (seeds in `fuzz/seeds/backup`);
   shared builders in `fuzz/src/lib.rs`.
 - `efi/`: `leatos-efi`, the UEFI loader for x86_64 and aarch64 (docs/uefi-and-pie.md §3): reads
   `\boot\leatos` + `\boot\cmdline`, places the kernel (`boot_image::efi`), exits boot services,
@@ -62,7 +64,8 @@ Keep them current when you change what they describe; keep this file to the map 
   Cargo workspace.
 - `tools/leatstore`: host tool for store images: `create`, `format` (random store ID), `show`, `id`,
   `put` (refuses a clear `mgmt.password`), `get`, `corrupt`, `hash <password>`, `wg-key`,
-  `install-image <raw> <out>`; data partition: `create --data-mib M`, `data format`, `data show`.
+  `install-image <raw> <out>`, `backup <img> <out>` / `restore <img> <file>`
+  (docs/backup.md); data partition: `create --data-mib M`, `data format`, `data show`.
 - `lab/client/`, `lab/isp/`: overlays for the Alpine lab VMs (`/init`, configs, web/CGI);
   `lab/cache/` (gitignored) holds downloads and results.
 - `scripts/`: `qemu-run.sh` (cargo runner), tests (docs/lab-tests.md), apu4 image + upload, Mac
@@ -174,11 +177,12 @@ Keep them current when you change what they describe; keep this file to the map 
   `scripts/test-matrix.sh -j N scripts/matrix/<list>.txt` runs a list of cases in parallel
   lanes (own `CARGO_TARGET_DIR` and ports each, `solo` for timing-sensitive cases). `scripts/smoke-test.sh`,
   `scripts/lab-test.sh` (+ `LAB_*` modes), feature tests `store-`, `lease-`, `cli-`, `pppoe-`,
-  `vlan-`, `upgrade-`, `persist-`, `install-`, `data-`, `holdover-`,
+  `vlan-`, `upgrade-`, `persist-`, `install-`, `data-`, `holdover-`, `backup-`,
   `wan-only-test.sh`; `bufferbloat.sh`,
   `soak-test.sh`; fuzzing `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.
 - apu4:
-  - `scripts/apu-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE] [--cmdline "..."]`:
+  - `scripts/apu-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE | --backup FILE]
+    [--cmdline "..."]`:
     bootable SD image (`target/apu4/leatos-apu4.img`: MBR + FAT32 + Limine BIOS → Multiboot2, plus
     the 16 MiB store partition p2; needs `brew install limine mtools`). `--config` seeds the store
     (validated); the apu4's config lives in `target/apu4/config.toml`, so the command line needs
@@ -246,6 +250,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | virtio-scsi driver | `QEMU_STORE_BUS=scsi` store- (also `QEMU_SCSI_LUN=3`), lease-, cli-, persist-, install-test (x86_64; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`) |
 | data partition (`config_store::data`, `datapart.rs`, the store probe) | `data-test.sh` (also x86_64, `QEMU_STORE_BUS=ahci`), `store-test.sh`; fuzz `data` |
 | DHCP, store, `svc` | `lease-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
+| full backup (`crates/backup`, `net/backup.rs`), `LeaseStore`, `StoreOp` | `backup-test.sh` (also `BACKUP_TEST_FROM=aarch64 BACKUP_TEST_TO=x86_64`); fuzz `backup` |
 | RTC, `wallclock`, NTP, lease record | `holdover-test.sh` and its controls, `lab-test.sh` (x86_64) |
 | the Pi's RTC (`rtc.rs`, `drivers/bcm2835_i2c.rs`, `crates/pcf85063`) | smoke `raspi` (TCG `QEMU_GIC=2`; control `SMOKE_RTC_BUS=1`), holdover-test; fuzz `rtc` |
 | the Pi's upgrades, mailbox, temperature (`upgrade.rs`, `smp` start order, `drivers/rpi_firmware.rs`, `cputemp.rs`, `boot-image`) | smoke `raspi` (control `QEMU_APPEND=image=golden`), smoke (HVF, TCG GICv2, x86, both UEFI), upgrade-test (both arches, UEFI), persist-, cli-test; on the board: a trial in the eMMC's store, its rollback, `reboot default` |

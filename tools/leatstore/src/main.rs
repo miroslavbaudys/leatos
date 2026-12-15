@@ -13,6 +13,9 @@
 //!                                       write a record (config: validated unless --raw;
 //!                                       --trial: as an unconfirmed trial)
 //! leatstore get <img> <area>              current record's payload to stdout
+//! leatstore backup <img> <out>            the store's config and leases as a full backup
+//!                                       (docs/backup.md; holds secrets: mode 600)
+//! leatstore restore <img> <file>          a full backup's config and leases into the store
 //! leatstore corrupt <img> <area> [--slot A|B]
 //!                                       flip a payload byte (default: of the current record)
 //! leatstore hash <password>               a mgmt.password_hash value
@@ -547,6 +550,84 @@ fn get(path: &str, area: &str) -> Result<()> {
         .map_err(|e| e.to_string())
 }
 
+/// An area's current record: its version and payload.
+fn current_record(img: &mut Img, layout: &Layout, area: &str) -> Result<Option<(u32, Vec<u8>)>> {
+    let a = area_of(layout, area)?;
+    let [sa, sb] = img.slots(&a)?;
+    Ok(AreaState::from_slots(&a, &sa, &sb).current(u32::MAX).map(|(slot, h)| {
+        let buf = if slot == Slot::A { sa } else { sb };
+        (h.version, buf[SECTOR..SECTOR + h.len as usize].to_vec())
+    }))
+}
+
+/// What `GET /api/backup` gives on the router, from its disk (or the image
+/// of it). The derived IPv6 ULA prefix is not known here (it comes from the
+/// WAN's MAC): only a configured one is in the file.
+fn backup_image(path: &str, out: &str) -> Result<()> {
+    use proto_dhcp::v4::persist;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut img = Img::open(path)?;
+    let layout = img.layout()?;
+    let (_, toml) = current_record(&mut img, &layout, "config")?.ok_or("config: no valid record")?;
+    let text = std::str::from_utf8(&toml).map_err(|_| "config: not UTF-8")?;
+    let config = config::parse(text).map_err(|e| format!("config: {e}"))?;
+    let (leases, wan_prefix) = match current_record(&mut img, &layout, "leases")? {
+        Some((v, data)) => persist::decode_version(v, &data).map_err(|e| format!("leases: {e}"))?,
+        None => (Vec::new(), None),
+    };
+    let b = backup::Backup {
+        build: "leatstore".into(),
+        arch: String::new(),
+        created: None,
+        wan_prefix,
+        leases,
+        config,
+    };
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(out)
+        .and_then(|mut f| f.write_all(b.to_toml().as_bytes()))
+        .map_err(|e| format!("{out}: {e}"))?;
+    println!("{out}: config and {} leases (holds secrets: keep it private)", b.lease_count());
+    Ok(())
+}
+
+/// As `POST /api/restore?then=poweroff`: both records, confirmed.
+fn restore_image(path: &str, file: &str) -> Result<()> {
+    use proto_dhcp::v4::persist;
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let b = backup::Backup::parse(&text).map_err(|e| format!("{file}: {e}"))?;
+    let tmp = |what: &str, data: &[u8]| -> Result<String> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let p = std::env::temp_dir().join(format!("leatstore-{}-{what}", std::process::id()));
+        let p = p.to_string_lossy().into_owned();
+        let _ = std::fs::remove_file(&p);
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&p)
+            .and_then(|mut f| f.write_all(data))
+            .map_err(|e| format!("{p}: {e}"))?;
+        Ok(p)
+    };
+    // The config first: `put` checks it, and a refused one changes nothing.
+    let c = tmp("config", b.config.to_toml().as_bytes())?;
+    let r = put(path, "config", &c, false, None, false);
+    let _ = std::fs::remove_file(&c);
+    r?;
+    let l = tmp("leases", &persist::encode_v3(&b.leases, b.wan_prefix, None))?;
+    let r = put(path, "leases", &l, true, Some(persist::FORMAT_V3), false);
+    let _ = std::fs::remove_file(&l);
+    r?;
+    if b.fitting() < b.lease_count() {
+        println!("warning: {} of {} leases do not fit the config", b.lease_count() - b.fitting(), b.lease_count());
+    }
+    Ok(())
+}
+
 fn corrupt(path: &str, area: &str, slot: Option<Slot>) -> Result<()> {
     let mut img = Img::open(path)?;
     let layout = img.layout()?;
@@ -704,6 +785,8 @@ fn run(args: &[String]) -> Result<()> {
             flag("--trial"),
         ),
         ["get", img, area] => get(img, area),
+        ["backup", img, out] => backup_image(img, out),
+        ["restore", img, file] => restore_image(img, file),
         ["hash", password] => hash(password),
         ["wg-key"] => wg_key(),
         ["install-image", raw, out] => install_image(raw, out),
@@ -775,6 +858,34 @@ mod tests {
         assert_eq!(current(&img), None, "format clears old records");
         let _ = std::fs::remove_file(&img);
         let _ = std::fs::remove_file(&toml);
+    }
+
+    #[test]
+    fn backup_and_restore() {
+        let (a, b, f, g) = (tmp("bk-a"), tmp("bk-b"), tmp("bk-f"), tmp("bk-g"));
+        for p in [&f, &g] {
+            let _ = std::fs::remove_file(p);
+        }
+        let text = "[backup]\nformat = 1\nwan_prefix = \"2001:db8::/60\"\n\
+            [[lease]]\nnetwork = \"lan\"\nmac = \"52:54:00:00:00:10\"\nip = \"10.20.0.120\"\nhostname = \"pc\"\n\
+            [config]\nversion = 2\n[[config.network]]\nname = \"lan\"\nipv4 = \"10.20.0.1/24\"\n";
+        std::fs::write(&f, text).unwrap();
+        create(&a, 17, None).unwrap();
+        assert!(backup_image(&a, &g).unwrap_err().contains("no valid record"));
+        restore_image(&a, &f).unwrap();
+        backup_image(&a, &g).unwrap();
+        let out = backup::Backup::parse(&std::fs::read_to_string(&g).unwrap()).unwrap();
+        let want = backup::Backup::parse(text).unwrap();
+        assert_eq!((&out.config, &out.leases, out.wan_prefix), (&want.config, &want.leases, want.wan_prefix));
+        assert!(backup_image(&a, &g).is_err(), "never overwrites a backup");
+        // A refused config changes nothing.
+        create(&b, 17, None).unwrap();
+        std::fs::write(&f, text.replace("10.20.0.1/24", "10.20.0.1/99")).unwrap();
+        assert!(restore_image(&b, &f).is_err());
+        assert_eq!(current(&b), None);
+        for p in [&a, &b, &f, &g] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 
     #[test]

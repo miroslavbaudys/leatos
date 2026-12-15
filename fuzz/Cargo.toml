@@ -28,6 +28,7 @@ boot-image = { path = "../crates/boot-image" }
 install-image = { path = "../crates/install-image" }
 cli = { path = "../crates/cli" }
 config = { path = "../crates/config" }
+backup = { path = "../crates/backup" }
 config-store = { path = "../crates/config-store" }
 proto-dot = { path = "../crates/proto-dot" }
 proto-tcp = { path = "../crates/proto-tcp" }
@@ -268,6 +269,13 @@ bench = false
 [[bin]]
 name = "rtc"
 path = "fuzz_targets/rtc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "backup"
+path = "fuzz_targets/backup.rs"
 test = false
 doc = false
 bench = false
