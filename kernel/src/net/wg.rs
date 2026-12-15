@@ -360,6 +360,9 @@ struct PeerCtl {
     peer: proto_wg::Peer,
     /// The endpoint as a host name, resolved by the router.
     by_name: Option<NameEndpoint>,
+    /// A handshake was wanted before the wall clock was known: start it
+    /// once it is (unless the peer started a session meanwhile).
+    awaits_clock: bool,
 }
 
 /// A peer's endpoint given as a host name (docs/wireguard-site.md §6):
@@ -595,6 +598,7 @@ impl Wg {
                         keepalive: p.keepalive,
                         peer: proto_wg::Peer::new(&id, p.public_key, p.psk, p.keepalive, crate::entropy::u64()),
                         by_name,
+                        awaits_clock: false,
                     });
                     slot.active.store(true, Relaxed);
                 }
@@ -745,6 +749,12 @@ impl Wg {
                     proto_wg::timers::Action::GiveUp => {}
                 }
             }
+            if ctl.awaits_clock && crate::wallclock::now().is_some() {
+                ctl.awaits_clock = false;
+                if p.ring.lock().current().is_none() {
+                    initiate = initiate.or(Some(false));
+                }
+            }
             // The uplink keeps trying while it has no session (the networks
             // have no internet without it): also once the wall clock comes,
             // and after the timers gave up. At most one initiation per
@@ -784,6 +794,9 @@ impl Wg {
             if !self.warned_clock {
                 self.warned_clock = true;
                 println!("  wireguard       : no wall clock yet: the router starts no handshake until NTP sets it (peers may)");
+            }
+            if let Some(ctl) = self.peers.get_mut(slot).and_then(Option::as_mut) {
+                ctl.awaits_clock = true;
             }
             return;
         };
