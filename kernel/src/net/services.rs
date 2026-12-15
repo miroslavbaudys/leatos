@@ -510,9 +510,14 @@ fn build_zone<'a>(
     hosts: &[LocalHost],
     leases: impl Iterator<Item = (&'a str, &'a dhcp::Lease)>,
 ) -> Zone {
-    let first = &nets[0];
-    let mut zone = Zone::new(&first.domain, first.addr, (first.addr, first.prefix));
-    for n in &nets[1..] {
+    // Without networks (a WAN-only router) the tunnel comes first; without
+    // a tunnel too, only the router itself asks.
+    let mut zone = match (nets.first(), tunnel) {
+        (Some(n), _) => Zone::new(&n.domain, n.addr, (n.addr, n.prefix)),
+        (None, Some(t)) => Zone::new(&t.domain, t.addr, (t.addr, t.prefix)),
+        (None, None) => Zone::new(&config::get().dns.domain, Ipv4Addr::LOCALHOST, (Ipv4Addr::LOCALHOST, 8)),
+    };
+    for n in nets.iter().skip(1) {
         zone.add_domain(&n.domain, n.addr);
         zone.add_subnet((n.addr, n.prefix));
     }
@@ -663,11 +668,14 @@ fn log_net(cfg: &config::Lan) {
 
 impl LanServices {
     /// `hosts[0]` is the WAN; network `k` of `config::networks` is on
-    /// `hosts[links[k]]`. `None` without networks.
-    pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Option<Self> {
+    /// `hosts[links[k]]`. Without networks (a WAN-only router: a VPS, a
+    /// board with one port) what is left runs: SNTP, the resolver for the
+    /// router's own lookups, DNS for WireGuard's peers.
+    pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Self {
         let cfgs = config::networks();
-        if cfgs.is_empty() || links.len() != cfgs.len() {
-            return None;
+        debug_assert_eq!(links.len(), cfgs.len());
+        if cfgs.is_empty() {
+            println!("  lan services    : no networks: ntp and dns for the router and its WireGuard peers only");
         }
         let dns_cfg = config::dns();
         let (names, local_hosts) = config::dns_names();
@@ -722,7 +730,7 @@ impl LanServices {
             probe_round: 0,
         };
         me.apply_upstreams(hosts);
-        Some(me)
+        me
     }
 
     /// The resolver's upstreams from the config (`dns.upstreams`,
@@ -907,7 +915,10 @@ impl LanServices {
             n.reconfigure();
         }
         self.mdns.reconfigure(hosts, links);
-        let first = &cfgs[0];
+        let Some(first) = cfgs.first() else {
+            println!("  lan services    : reconfigured: no networks, cache {}", dns_cfg.cache_entries);
+            return;
+        };
         println!(
             "  lan services    : reconfigured: dhcp {}..{} ({} static, {} lease(s) dropped), domain .{}, cache {}",
             first.dhcp_range.0,

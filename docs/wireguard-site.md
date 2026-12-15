@@ -83,8 +83,9 @@ endpoint = "office.example.net:51820"   # a host name (with a dot) and port, or 
   initiations are retried or a handshake is wanted without an endpoint: the other site's
   address changed. A new address becomes the endpoint (and a handshake starts if there is no
   session); the same address leaves an endpoint the peer roamed to.
-- Needs `LanServices` (a router with at least one network): a one-NIC VPS gives its peers no
-  endpoint anyway.
+- A handshake wanted before the wall clock is set starts once it is (since 2026-12-15; it was
+  lost when the name resolved before the first SNTP sync).
+- Works on a router without networks too (a one-NIC VPS, docs/wireguard.md §12).
 - Status: `endpoint_name` per peer; the web page shows `at <address> (<name>)`, or
   "resolving".
 - `LAB_WG_NAME` (in `LAB_WG=1`): the ISP's second WireGuard interface wg1 (UDP 51821, no

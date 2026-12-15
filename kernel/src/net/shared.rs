@@ -701,11 +701,6 @@ impl Shared {
         1..self.tunnel
     }
 
-    /// There are network slots (the machine has a LAN port).
-    pub fn has_networks(&self) -> bool {
-        !self.net_links().is_empty()
-    }
-
     /// Services → datapath.
     pub fn post_wan(&self, change: WanChange) {
         self.control.lock().wan = Some(change);

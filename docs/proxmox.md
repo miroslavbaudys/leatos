@@ -241,6 +241,8 @@ stopped on `qm shutdown` in 1.2 s.
 - **LAN:** a bridge to the LAN switch, usually the host's own `vmbr0`. Give the host a static
   address there (outside leatos's DHCP pool), so it does not depend on the router it runs.
 - Up to three LAN bridges (`lan0`–`lan2`); leatos uses at most 4 ports.
+- **None** with `--wan-only`: a WireGuard gateway with one NIC, as on a VPS
+  (docs/wireguard.md §12). Seed its `[wireguard]` section with `--config`.
 
 ### 3.2 Get leatos
 

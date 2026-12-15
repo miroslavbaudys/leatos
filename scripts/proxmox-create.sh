@@ -18,6 +18,7 @@
 #   --wan BRIDGE          wan0's bridge, no host IP on it [vmbr1]
 #   --wan-tag N           VLAN tag on the WAN NIC (e.g. 848 for PPPoE on a VLAN)
 #   --lan BRIDGE          a LAN port's bridge; repeat for lan1, lan2 [vmbr0]
+#   --wan-only            no LAN port: a WireGuard gateway, as on a VPS
 #   --uefi                OVMF with Secure Boot off (pre-enrolled-keys=0: leatos-efi is
 #                         unsigned); needs an image or ISO built with --uefi
 #   --machine q35|pc      q35 [q35]; pc = Proxmox's default i440fx (virtio only: NIC
@@ -38,7 +39,7 @@ set -euo pipefail
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 VMID="" NAME=leatos ISO="" IMAGE="" STORAGE=local-lvm DISK_GIB=1 WAN=vmbr1 WAN_TAG=""
-LANS=() UEFI=0 MACHINE=q35 CORES=3 MEMORY=1024 AFFINITY="" INVTSC=0 SCREEN=0 NVME=0
+LANS=() WAN_ONLY=0 UEFI=0 MACHINE=q35 CORES=3 MEMORY=1024 AFFINITY="" INVTSC=0 SCREEN=0 NVME=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --vmid) VMID="$2"; shift ;;
@@ -50,6 +51,7 @@ while [[ $# -gt 0 ]]; do
     --wan) WAN="$2"; shift ;;
     --wan-tag) WAN_TAG="$2"; shift ;;
     --lan) LANS+=("$2"); shift ;;
+    --wan-only) WAN_ONLY=1 ;;
     --uefi) UEFI=1 ;;
     --machine) MACHINE="$2"; shift ;;
     --cores) CORES="$2"; shift ;;
@@ -72,7 +74,8 @@ num --vmid "$VMID"; num --disk-gib "$DISK_GIB"; num --cores "$CORES"; num --memo
 [[ -z "$ISO" || -z "$IMAGE" ]] || die "give --iso or --image, not both"
 [[ "$MACHINE" == q35 || "$MACHINE" == pc ]] || die "--machine is q35 or pc"
 [[ "$NAME" =~ ^[A-Za-z0-9.-]+$ ]] || die "--name: letters, digits, '.', '-' only"
-[[ ${#LANS[@]} -gt 0 ]] || LANS=(vmbr0)
+[[ "$WAN_ONLY" == 0 || ${#LANS[@]} -eq 0 ]] || die "--wan-only or --lan, not both"
+[[ "$WAN_ONLY" == 1 || ${#LANS[@]} -gt 0 ]] || LANS=(vmbr0)
 [[ ${#LANS[@]} -le 3 ]] || die "at most 3 --lan (lan0-lan2; leatos uses up to 4 ports)"
 [[ "$CORES" -ge 1 ]] || die "--cores must be at least 1"
 
@@ -93,7 +96,7 @@ fi
 if [[ "$SCREEN" == 1 ]]; then args+=(--vga std); else args+=(--vga serial0); fi
 args+=(--net0 "virtio,bridge=$WAN,firewall=0${WAN_TAG:+,tag=$WAN_TAG}")
 i=1
-for b in "${LANS[@]}"; do args+=(--net$i "virtio,bridge=$b,firewall=0"); i=$((i + 1)); done
+for b in ${LANS[@]+"${LANS[@]}"}; do args+=(--net$i "virtio,bridge=$b,firewall=0"); i=$((i + 1)); done
 [[ -n "$AFFINITY" ]] && args+=(--affinity "$AFFINITY")
 QARGS=""
 [[ "$INVTSC" == 1 ]] && QARGS="-cpu host,+invtsc,+kvm_pv_eoi,+kvm_pv_unhalt"

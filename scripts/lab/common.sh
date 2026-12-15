@@ -46,6 +46,7 @@ linux_vm() { # initrd mac local_port remote_port log [extra kernel args]
 # PPPoE access concentrator, with ISP_WG=1 a WireGuard peer (/etc/wg in
 # its initrd; all three need ALPINE_DIR from `fetch-alpine.sh modloop`),
 # with ISP_STATIC=1 it runs no DHCP server,
+# with /etc/wanonly in its initrd it checks the router itself (lab-wanonly),
 # with ISP_LEASE=N its DHCP leases last N seconds.
 start_isp() { # wan_port log
   local args="${ISP_WG:+lab_wg=$ISP_WG} ${ISP_VLAN:+lab_vlan=$ISP_VLAN} ${ISP_PPPOE:+lab_pppoe=$ISP_PPPOE} ${ISP_PPPOE_IPV6:+lab_pppoe_ipv6=$ISP_PPPOE_IPV6} ${ISP_STATIC:+lab_static=1} ${ISP_LEASE:+lab_lease=$ISP_LEASE} ${ISP_IPV6:+lab_ipv6=$ISP_IPV6 lab_pd=$ISP_PD lab_dns6=$ISP_DNS6 lab_dot6=$ISP_DOT6}"

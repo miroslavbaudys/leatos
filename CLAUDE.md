@@ -174,7 +174,8 @@ Keep them current when you change what they describe; keep this file to the map 
   `scripts/test-matrix.sh -j N scripts/matrix/<list>.txt` runs a list of cases in parallel
   lanes (own `CARGO_TARGET_DIR` and ports each, `solo` for timing-sensitive cases). `scripts/smoke-test.sh`,
   `scripts/lab-test.sh` (+ `LAB_*` modes), feature tests `store-`, `lease-`, `cli-`, `pppoe-`,
-  `vlan-`, `upgrade-`, `persist-`, `install-`, `data-`, `holdover-test.sh`; `bufferbloat.sh`,
+  `vlan-`, `upgrade-`, `persist-`, `install-`, `data-`, `holdover-`,
+  `wan-only-test.sh`; `bufferbloat.sh`,
   `soak-test.sh`; fuzzing `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.
 - apu4:
   - `scripts/apu-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE] [--cmdline "..."]`:
@@ -197,8 +198,8 @@ Keep them current when you change what they describe; keep this file to the map 
     rebooted). An upload cut off mid-way is checked (router kept running: nothing stored;
     restarted: its trial is confirmed only if it runs the uploaded build).
 - Proxmox: `scripts/proxmox-create.sh --vmid N (--iso STORAGE:iso/F | --image PATH) [--uefi]
-  [--machine pc] [--nvme] [--wan BR] [--lan BR]…` prints the `qm` commands for a leatos VM (runs
-  nothing; setup guide: docs/proxmox.md §3).
+  [--machine pc] [--nvme] [--wan BR] [--lan BR]… [--wan-only]` prints the `qm` commands for a
+  leatos VM (runs nothing; setup guide: docs/proxmox.md §3).
 - Mac:
   - `scripts/mac-lab.sh [--check]`: put the Mac on leatos's LAN (vmnet-host, needs sudo, so run it
     in Terminal); only 203.0.113.0/24 and `*.home.arpa`/`*.example` DNS go via leatos; cleans up
@@ -230,6 +231,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | IPv6, DNS, services, device, datapath, zones | `LAB_IPV6=1` (also `QEMU_NIC=igb`, x86_64, `QEMU_SMP=4`, TCG) |
 | DNS, DoT, TCP, firewall, `svc` | `LAB_DOT=1` (also x86_64, TCG) |
 | WireGuard (`net/wg.rs`, `crates/proto-wg`), datapath, `svc` | `LAB_WG=1` (also `LAB_PPPOE=pap`, x86_64 + `QEMU_SMP=4` + igb, TCG) and its controls |
+| `svc`, services, WireGuard, DNS, NTP on a router with one NIC | `wan-only-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) and its controls |
 | DNS, zones, services | `LAB_DNS_VIEWS=1` |
 | mDNS, services, multicast | `LAB_MDNS=1` |
 | qdisc, classification | `LAB_ACK=1` |

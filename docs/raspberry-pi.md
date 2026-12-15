@@ -145,7 +145,8 @@ Found on the board:
   contract wants; writing the time without stopping it keeps the phase. It counted from its
   reset date (OS flag set) until set: the board had lost power, a battery is untested. On the
   board leatos reads it at boot as `wallclock`'s hint; setting it from SNTP (`RtcSync`) is not
-  yet seen there: a CM4 with one port runs no LAN services, and the SNTP client is one.
+  yet seen there: until 2026-12-15 a router with one port ran no SNTP client (it does now,
+  `scripts/wan-only-test.sh`).
 - CPU temperature: the AVS monitor's `AVS_RO_TEMP_STATUS` (Linux `bcm2711_thermal`), with the
   DTB's coefficients (−487, 410040): 34.0 °C at idle where Raspberry Pi OS read 32.6 °C; in the
   web interface's tile and chart as the apu4's. QEMU disables the sensor's node.

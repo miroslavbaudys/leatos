@@ -99,7 +99,7 @@ Decided and built (step 3, 2026-11-29): `LinkShared` has a fixed kind (`LinkKind
 link → port site choose (storing the WAN port in the tunnel's link would have let a forgotten
 site treat `wg0` as a WAN link, e.g. ARP for a peer's address). The tunnel's link always exists,
 inactive, as the last link (`Shared::tunnel`; without a LAN port it follows the WAN directly, so
-"is there a LAN" is `Shared::has_networks`, no longer the link count), with a router-stack
+"is there a LAN" is `Shared::net_links`, no longer the link count), with a router-stack
 `HostIf` without addresses and the forwarder MAC `TUNNEL_MAC`. Until step 4 every path to it
 drops and counts (`TUNNEL_DROPS`): egress (`enqueue`, `to_next_hop`/`6`, `send_resolved`), the
 router stack's TX (`net::local::send_frame`); RX demux, ARP / ND, RAs, IGMP / MLD and the
@@ -555,3 +555,27 @@ WireGuard app, config from the page), not a phone.
   measure the per-packet cost before and after.
 - First packets of a new session are dropped (no staging queue): fine
   for TCP and ping, visible as one lost packet after idle.
+
+## 12. A router with one NIC (a VPS)
+
+Without a LAN port every `[[network]]` is left out (`config::networks` is empty); the config still
+needs one, and the default `lan` will do. Since 2026-12-15 (QEMU, `scripts/wan-only-test.sh`) such
+a router has:
+
+- the wall clock from SNTP, and with it handshakes it starts itself and endpoints by name;
+- DNS for the peers on the tunnel address, which the web page's "Add peer" writes into their config;
+- live config changes: firewall, zones, tunnel address, site-to-site routes (they were saved but
+  reached the datapath only at the next boot);
+- the store's `leases` record (the RTC's mark). Leases of networks whose port is missing are kept
+  in it, so a NIC that does not come up does not cost them.
+
+Two uses: a gateway for phones and laptops (their traffic leaves with the VPS's address), and the
+other end of a home router's uplink (docs/wireguard-uplink.md). There the home router starts the
+session. IPv6 of the uplink's networks and the home router's own DNS queries still leave directly.
+
+Before choosing a provider:
+
+- It must boot an own disk image or ISO (`scripts/apu-image.sh`, virtio or NVMe disk, virtio NIC).
+- Seed `[wireguard]` with the first peer (`--config`): the web interface is closed on the WAN.
+- leatos ignores the MTU in the DHCP lease: below 1500, boot with `wan_mtu=`.
+- A `/32` lease with a gateway outside it: not tested.

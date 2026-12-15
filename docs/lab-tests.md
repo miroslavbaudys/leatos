@@ -650,6 +650,13 @@ direction moved under 1 Mbit/s.
   the client gets NTP answers (stratum 4, reference `LOCL`, dispersion ≥ 100 ms, within 5 s of its
   clock) and `time.rtc_hold`. Negative controls `HOLDOVER_TEST_MARK=old` (8 days), `=future` (a
   reset RTC reads before the mark), `=none` (no record).
+- `scripts/wan-only-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_ACCEL=tcg`, `QEMU_SMP=4`,
+  `QEMU_NIC=igb`): a router with one NIC, its WAN (`QEMU_NET=wan`), as on a VPS
+  (docs/wireguard.md §12). The ISP VM is its WireGuard peer and checks through the tunnel
+  (`lab-wanonly`): the web interface, SNTP synced from a server by name, DNS for the peer, a
+  session the router starts to a peer by name, and live changes (tunnel address, zone). Negative
+  controls `WAN_ONLY_CONTROL=ntp` (ntp and handshake fail), `=dns`, `=live`, and
+  `WAN_ONLY_KERNEL=ELF` with a kernel from before 2026-12-15 (all but address and ping fail).
 - `scripts/cli-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_STORE_BUS=sd`): types into the UART via a
   FIFO on QEMU's stdin. Runs with the RAM log (the other scripts get `log=console` from
   `qemu-run.sh`). x86_64 also types on the PS/2 keyboard through QMP `send-key`

@@ -25,6 +25,8 @@
 #   /etc/wg/isp.key and the router's public key /etc/wg/router.pub (made per
 #   run). cgi-bin/wg sets the router (the caller's WAN address) as its peer
 #   and routes the router's LAN 192.168.1.0/24 through the tunnel.
+# /etc/wanonly (scripts/wan-only-test.sh puts the configs to post there):
+#   the router has no LAN; lab-wanonly checks it as its WireGuard peer.
 # /etc/dot/server.pem + server.key (scripts/lab-test.sh LAB_DOT=1 adds them,
 #   made per run under a lab CA): DNS over TLS on 203.0.113.1:853, stunnel
 #   in front of dnsmasq (TCP on 127.0.0.1:5300) with dnsd's names plus
@@ -230,6 +232,8 @@ if [ -f /etc/dot/server.pem ]; then
   $bb tail -F /tmp/dot.log 2>/dev/null | while IFS= read -r l; do echo "isp-dot: $l"; done &
   echo "LAB isp: DNS over TLS on 203.0.113.1:853"
 fi
-$bb ntpd -n -l &
+# (lab-wanonly starts it later.)
+[ -d /etc/wanonly ] || $bb ntpd -n -l &
 echo "LAB isp ready"
+[ -d /etc/wanonly ] && /usr/sbin/lab-wanonly
 while :; do $bb sleep 3600; done

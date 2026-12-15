@@ -14,7 +14,7 @@
 #   QEMU_GDB=1           start paused with a gdb stub on :1234
 #   QEMU_BIN=path        QEMU binary (default: qemu-system-aarch64 from PATH;
 #                        set it when running under sudo, whose PATH lacks Homebrew)
-#   QEMU_NET=none|user|lab|mac
+#   QEMU_NET=none|user|lab|wan|mac
 #                        none (default); user = WAN + LAN on QEMU user-mode
 #                        networking; lab = WAN and LAN on UDP socket links to
 #                        the ISP and client VMs (scripts/lab-test.sh)
@@ -316,6 +316,15 @@ if [[ "${QEMU_NET:-none}" == "lab" ]]; then
     -netdev "dgram,id=lan,local.type=inet,local.host=127.0.0.1,local.port=$lp,remote.type=inet,remote.host=127.0.0.1,remote.port=${LAB_LAN_PEER:-$((lp + 1))}"
     -device "$NIC,netdev=lan,mac=52:54:00:00:00:02$LAN_ADDR"
   )
+fi
+# The WAN link alone, as a VPS with one NIC (scripts/wan-only-test.sh).
+if [[ "${QEMU_NET:-none}" == "wan" ]]; then
+  wp="${LAB_WAN_PORT:-10005}"
+  NET=(
+    -netdev "dgram,id=wan,local.type=inet,local.host=127.0.0.1,local.port=$wp,remote.type=inet,remote.host=127.0.0.1,remote.port=$((wp + 1))"
+    -device "$NIC,netdev=wan,mac=52:54:00:00:00:01$WAN_ADDR"
+  )
+  [[ -n "${QEMU_PCAP_DIR:-}" ]] && mkdir -p "$QEMU_PCAP_DIR" && NET+=(-object "filter-dump,id=dwan,netdev=wan,file=$QEMU_PCAP_DIR/wan.pcap")
 fi
 # QEMU_NIC_SWAP: the LAN pair first on the command line (automatic slots).
 if [[ "${QEMU_NIC_SWAP:-0}" == 1 && "${QEMU_NET:-none}" =~ ^(user|lab)$ ]]; then

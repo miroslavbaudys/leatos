@@ -1,0 +1,65 @@
+#!/usr/bin/busybox sh
+# Checks of a router with one NIC, its WAN (scripts/wan-only-test.sh), run
+# on the ISP VM, which is also the router's WireGuard peer (wg0 10.99.0.2;
+# wg1, which the router reaches by name only). /etc/wanonly/moved.toml and
+# closed.toml are configs to post through the tunnel.
+bb=/usr/bin/busybox
+fails=0
+pass() { echo "LAB PASS: $1"; }
+fail() { echo "LAB FAIL: $1"; fails=$((fails + 1)); }
+# Run "$@" until it succeeds, at most $1 times, a second apart.
+try() { local n=$1 i=0; shift; while [ $i -lt "$n" ]; do "$@" && return 0; i=$((i + 1)); $bb sleep 1; done; return 1; }
+pings() { $bb ping -c 1 -W 2 "$1" >/dev/null 2>&1; }
+status() { $bb wget -q -T 5 -O - "http://admin:lab-pass@$1/api/status" 2>/dev/null; }
+post() { $bb wget -q -T 10 -O - --header "Content-Type: application/toml" --post-data="$($bb cat "$2")" "http://admin:lab-pass@$1/api/config" 2>&1 | $bb head -c 200; }
+asks() { $bb nslookup "$1" "$2" 2>/dev/null | $bb grep -q "Address.*[: ]$3\$"; }
+
+# The router's WAN address: its DHCP lease, seen as its ARP entry.
+addr=""
+find_router() {
+  addr=$($bb awk 'tolower($4) == "52:54:00:00:00:01" && $1 ~ /^203/ { print $1; exit }' /proc/net/arp)
+  [ -n "$addr" ]
+}
+if try 120 find_router; then pass "wan only: the router has WAN address $addr"; else fail "wan only: no router on the WAN"; fi
+/usr/bin/wg set wg0 peer "$($bb cat /etc/wg/router.pub)" endpoint "$addr:51820" allowed-ips 10.99.0.0/24
+if try 30 pings 10.99.0.1; then pass "wan only: the router answers ping through the tunnel"; else fail "wan only: no ping through the tunnel"; fi
+
+# The NTP server only now that the router knows the named peer's address: the
+# handshake it wanted then has to wait for the clock, not get lost.
+named() { status 10.99.0.1 | $bb grep -q '"endpoint":"203.0.113.1:51821"'; }
+if try 40 named; then pass "wan only dns: the router resolved its peer's name"; else fail "wan only dns: the router's peer has no address"; fi
+if status 10.99.0.1 | $bb grep -q '"utc":null'; then :; else fail "wan only handshake: INVALID, the clock was set before the name resolved"; fi
+$bb ntpd -n -l &
+
+synced() { status 10.99.0.1 | $bb grep -q '"time":{"utc":"[^}]*"server":"203.0.113.1"[^}]*"stratum":[0-9]'; }
+if try 100 synced; then
+  t=$(status 10.99.0.1 | $bb sed -n 's/.*"time":{"utc":"[^"]*","unix_s":\([0-9]*\).*/\1/p')
+  d=$((t - $($bb date +%s))); d=${d#-}
+  if [ "$d" -le 3 ]; then pass "wan only ntp: synced, $d s from this clock"; else fail "wan only ntp: $d s from this clock"; fi
+else
+  fail "wan only ntp: not synced ($(status 10.99.0.1 | $bb grep -o '"time":{[^}]*}'))"
+fi
+
+if try 5 asks isp.example 10.99.0.1 203.0.113.80; then pass "wan only dns: a peer resolves an outside name"; else fail "wan only dns: no answer for isp.example"; fi
+if try 3 asks router.home.arpa 10.99.0.1 10.99.0.1; then pass "wan only dns: router.home.arpa is the tunnel address"; else fail "wan only dns: router.home.arpa"; fi
+
+# Only the router can start wg1's session: the name resolved, the clock set.
+shook() { /usr/bin/wg show wg1 latest-handshakes | $bb awk '$2 > 0 { ok = 1 } END { exit !ok }'; }
+if try 40 shook; then pass "wan only handshake: the router started a session to a peer by name"; else fail "wan only handshake: none on wg1"; fi
+
+# Live changes reach the datapath: another tunnel address, then a zone
+# that lets peers reach the web interface only.
+if pings 10.99.0.3; then fail "wan only live: 10.99.0.3 answers before the change"; fi
+r=$(post 10.99.0.1 /etc/wanonly/moved.toml)
+if try 10 pings 10.99.0.3; then pass "wan only live: the new tunnel address answers"; else fail "wan only live: no answer on 10.99.0.3 (post: $r)"; fi
+if try 5 asks isp.example 10.99.0.3 203.0.113.80; then pass "wan only live: dns on the new address"; else fail "wan only live: no dns on 10.99.0.3"; fi
+r=$(post 10.99.0.3 /etc/wanonly/closed.toml)
+$bb sleep 2
+if [ -z "$(status 10.99.0.3)" ]; then
+  fail "wan only firewall: INVALID, the router does not answer at all (post: $r)"
+elif asks isp.example 10.99.0.3 203.0.113.80; then
+  fail "wan only firewall: dns still answered in the closed zone"
+else
+  pass "wan only firewall: a zone change applied live (dns refused, web interface open)"
+fi
+echo "LAB DONE fails=$fails"

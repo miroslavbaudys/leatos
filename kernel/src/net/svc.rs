@@ -425,7 +425,7 @@ fn apply_saved(
     sh: &Shared,
     hosts: &mut [HostIf],
     clients: WanClients<'_>,
-    services: Option<&mut LanServices>,
+    services: &mut LanServices,
     mgmt: &mut Mgmt,
     slots: &mut Vec<Option<String>>,
 ) -> Option<LeaseChange> {
@@ -501,36 +501,31 @@ fn now_ms() -> u64 {
 fn reapply_networks(
     sh: &Shared,
     hosts: &mut [HostIf],
-    services: Option<&mut LanServices>,
+    services: &mut LanServices,
     mgmt: &mut Mgmt,
     slots: &mut Vec<Option<String>>,
     old: Option<&[crate::config::Lan]>,
 ) {
-    if sh.has_networks() {
-        let (placed, links, msg) = stack::place_networks(slots);
-        *slots = placed;
-        let nets = crate::config::networks();
-        stack::set_host_addrs(hosts, &nets, &links, &stack::port_macs(&sh.ports));
-        if let Some(dp) = stack::datapath() {
-            stack::set_local_links(dp, sh, &nets, &links);
-            stack::set_wan_local_link(dp, &mut hosts[0]);
-        }
-        let shape = |v: &[crate::config::Lan]| -> Vec<(String, usize, u16, core::net::Ipv4Addr, u8, u8)> {
-            v.iter().map(|n| (n.name.clone(), n.port, n.vid, n.addr, n.prefix, n.zone)).collect()
-        };
-        if old.is_some_and(|o| shape(o) != shape(&nets)) {
-            stack::log_networks(&nets);
-        }
-        sh.post_networks(msg);
-        if let Some(svc) = services {
-            svc.set_dns6(&crate::net::wan6::dns());
-            svc.reconfigure(hosts, &links);
-        }
-        mgmt.add_sockets(hosts, &links);
-    } else if let Some(svc) = services {
-        svc.set_dns6(&crate::net::wan6::dns());
-        svc.reconfigure(hosts, &[]);
+    // Without network slots (no LAN port) too: the firewall, the tunnel,
+    // its routes and the WAN's IPv6 go the same way.
+    let (placed, links, msg) = stack::place_networks(slots);
+    *slots = placed;
+    let nets = crate::config::networks();
+    stack::set_host_addrs(hosts, &nets, &links, &stack::port_macs(&sh.ports));
+    if let Some(dp) = stack::datapath() {
+        stack::set_local_links(dp, sh, &nets, &links);
+        stack::set_wan_local_link(dp, &mut hosts[0]);
     }
+    let shape = |v: &[crate::config::Lan]| -> Vec<(String, usize, u16, core::net::Ipv4Addr, u8, u8)> {
+        v.iter().map(|n| (n.name.clone(), n.port, n.vid, n.addr, n.prefix, n.zone)).collect()
+    };
+    if old.is_some_and(|o| shape(o) != shape(&nets)) {
+        stack::log_networks(&nets);
+    }
+    sh.post_networks(msg);
+    services.set_dns6(&crate::net::wan6::dns());
+    services.reconfigure(hosts, &links);
+    mgmt.add_sockets(hosts, &links);
 }
 
 /// Tell everyone who depends on the WAN address about a change.
@@ -540,7 +535,7 @@ fn publish_wan(
     sh: &Shared,
     mgmt: &mut Mgmt,
     cli: &mut Cli,
-    services: Option<&mut LanServices>,
+    services: &mut LanServices,
 ) {
     sh.post_wan(WanChange {
         addr: change.addr,
@@ -552,11 +547,9 @@ fn publish_wan(
     }
     mgmt.set_wan_lease(lease_json(change));
     cli.set_wan(lease_text(change));
-    if let Some(svc) = services {
-        svc.set_upstreams(&change.dns);
-        svc.set_wan_subnet(change.addr);
-        svc.set_wan_up(change.addr.is_some());
-    }
+    services.set_upstreams(&change.dns);
+    services.set_wan_subnet(change.addr);
+    services.set_wan_up(change.addr.is_some());
 }
 
 /// DNS over TCP to an outside server that a `to = "router"` redirect
@@ -695,10 +688,12 @@ const LEASE_AREA: &str = "leases";
 /// renewals alone never write the SD card) and before a reboot or an
 /// upgrade.
 struct LeaseStore {
-    /// Off without a store, without a `leases` area or without networks.
+    /// Off without a store or without a `leases` area.
     enabled: bool,
     /// What the store holds (or, after a restore, what was kept of it).
     saved: Vec<persist::Network>,
+    /// The record read at boot ([`Self::with_absent`]).
+    absent: Vec<persist::Network>,
     /// The WAN's last delegated IPv6 prefix as stored (`net::wan6::last`).
     saved_prefix: Option<(core::net::Ipv6Addr, u8)>,
     /// The RTC's last check against SNTP as stored (`wallclock::mark`).
@@ -711,17 +706,16 @@ struct LeaseStore {
 const MARK_EVERY_SECS: i64 = 6 * 3600;
 
 impl LeaseStore {
-    async fn load(st: Option<&mut crate::store::Store>, svc: Option<&mut LanServices>) -> Self {
+    async fn load(st: Option<&mut crate::store::Store>, svc: &mut LanServices) -> Self {
         let mut me = LeaseStore {
             enabled: false,
             saved: Vec::new(),
+            absent: Vec::new(),
             saved_prefix: None,
             saved_mark: None,
             next_check: timer::Instant::now().checked_add(LEASE_CHECK).unwrap_or(timer::Instant::now()),
         };
-        let (Some(st), Some(svc)) = (st, svc) else {
-            return me;
-        };
+        let Some(st) = st else { return me };
         match st.read_current(LEASE_AREA, persist::FORMAT_V3).await {
             Err(e) => {
                 println!("  leases          : not kept ({e})");
@@ -742,13 +736,23 @@ impl LeaseStore {
                     );
                     crate::net::wan6::set_last(prefix);
                     me.saved_prefix = prefix;
+                    me.absent = nets;
                 }
                 Err(e) => println!("  leases          : stored record unreadable ({e}), starting empty"),
             },
         }
         me.enabled = true;
-        me.saved = svc.lease_snapshot();
+        me.saved = me.with_absent(svc.lease_snapshot());
         me
+    }
+
+    /// `snap` plus the stored leases of configured networks whose port is
+    /// missing this boot: a NIC that did not come up must not cost them.
+    fn with_absent(&self, mut snap: Vec<persist::Network>) -> Vec<persist::Network> {
+        let missing = crate::config::missing_networks();
+        let gone = self.absent.iter().filter(|n| missing.iter().any(|(name, _)| *name == n.name));
+        snap.extend(gone.cloned());
+        snap
     }
 
     fn wake_at(&self) -> Option<timer::Instant> {
@@ -760,12 +764,12 @@ impl LeaseStore {
     }
 
     /// Write the bound leases if they differ from the stored ones.
-    async fn save(&mut self, st: Option<&mut crate::store::Store>, svc: Option<&LanServices>) {
+    async fn save(&mut self, st: Option<&mut crate::store::Store>, svc: &LanServices) {
         self.next_check = timer::Instant::now().checked_add(LEASE_CHECK).unwrap_or(timer::Instant::now());
-        let (true, Some(st), Some(svc)) = (self.enabled, st, svc) else {
+        let (true, Some(st)) = (self.enabled, st) else {
             return;
         };
-        let snap = svc.lease_snapshot();
+        let snap = self.with_absent(svc.lease_snapshot());
         let prefix = crate::net::wan6::last();
         let mark = match (crate::wallclock::mark(), self.saved_mark) {
             (Some(m), Some(s)) if m.0 - s.0 < MARK_EVERY_SECS => Some(s),
@@ -824,15 +828,14 @@ pub async fn run(
     let mut pinger = Pinger::new();
     // Network slots as bring_up placed them (`stack::place_networks`).
     let (mut slots, links, _) = stack::place_networks(&[]);
-    let links = if sh.has_networks() { links } else { Vec::new() };
     let mut services = LanServices::new(&mut hosts, &links);
-    let mut leases = LeaseStore::load(store.as_mut(), services.as_mut()).await;
+    let mut leases = LeaseStore::load(store.as_mut(), &mut services).await;
     // The data partition (docs/data-partition.md): rings scanned, the boot
     // recorded, the status set.
     crate::datapart::boot(store.as_mut()).await;
     // The saved blocklist set: blocking works before the WAN is up.
-    if let (Some(st), Some(svc)) = (store.as_mut(), services.as_mut()) {
-        crate::datapart::load_blocklists(st, svc).await;
+    if let Some(st) = store.as_mut() {
+        crate::datapart::load_blocklists(st, &mut services).await;
     }
     let mut mgmt = Mgmt::new(&mut hosts, &links, store.is_some());
     let mut cli = Cli::new(store.is_some());
@@ -861,7 +864,7 @@ pub async fn run(
     }
     if let crate::config::WanLink::Static(s) = crate::config::wan_link() {
         let c = configure_static(sh.ports[0].name, &mut hosts[0], &mut pinger, &s);
-        publish_wan(&c, &mut hosts[0], sh, &mut mgmt, &mut cli, services.as_mut());
+        publish_wan(&c, &mut hosts[0], sh, &mut mgmt, &mut cli, &mut services);
     }
     // The power button (ACPI, docs/proxmox.md step 3): polled here, at
     // most every 250 ms (a port read, a VM exit under KVM); `svc` wakes
@@ -906,7 +909,7 @@ pub async fn run(
             }
         };
         if let Some(change) = change {
-            publish_wan(&change, &mut hosts[0], sh, &mut mgmt, &mut cli, services.as_mut());
+            publish_wan(&change, &mut hosts[0], sh, &mut mgmt, &mut cli, &mut services);
         }
         let now6 = crate::net::wan6::ppp_link();
         if now6 != ppp6 {
@@ -917,7 +920,7 @@ pub async fn run(
                 old.stop(&mut hosts[0]);
             }
             wan6 = crate::net::wan6::Wan6::new(sh, now_ms());
-            reapply_networks(sh, &mut hosts, services.as_mut(), &mut mgmt, &mut slots, None);
+            reapply_networks(sh, &mut hosts, &mut services, &mut mgmt, &mut slots, None);
         }
         pinger.step(sh);
         let wg_next = wg.step(sh);
@@ -925,34 +928,32 @@ pub async fn run(
             && w.step(&mut hosts[0], sh, now_ms())
         {
             // A router or prefix came, changed or went: the networks follow.
-            reapply_networks(sh, &mut hosts, services.as_mut(), &mut mgmt, &mut slots, None);
+            reapply_networks(sh, &mut hosts, &mut services, &mut mgmt, &mut slots, None);
         }
-        if let Some(svc) = services.as_mut() {
-            // The tunnel's endpoint names (docs/wireguard-site.md §6).
-            for q in wg.lookups(now_ms()) {
-                svc.wg_lookup(&mut hosts, sh, &q);
-            }
-            svc.step(&mut hosts, sh);
-            for a in svc.take_wg_answers() {
-                wg.dns_answer(sh, &a, now_ms());
-            }
-            // A data partition made or formatted: the set goes there now.
-            if crate::datapart::take_changed() {
-                svc.blocklist_save_soon();
-            }
-            // Lists changed: the set goes to the data partition (yields
-            // while the disk works).
-            if let Some(st) = store.as_mut().filter(|s| s.data().is_some())
-                && let Some(payload) = svc.blocklist_save()
-            {
-                crate::datapart::save_blocklists(st, svc, payload).await;
-            }
+        // The tunnel's endpoint names (docs/wireguard-site.md §6).
+        for q in wg.lookups(now_ms()) {
+            services.wg_lookup(&mut hosts, sh, &q);
+        }
+        services.step(&mut hosts, sh);
+        for a in services.take_wg_answers() {
+            wg.dns_answer(sh, &a, now_ms());
+        }
+        // A data partition made or formatted: the set goes there now.
+        if crate::datapart::take_changed() {
+            services.blocklist_save_soon();
+        }
+        // Lists changed: the set goes to the data partition (yields
+        // while the disk works).
+        if let Some(st) = store.as_mut().filter(|s| s.data().is_some())
+            && let Some(payload) = services.blocklist_save()
+        {
+            crate::datapart::save_blocklists(st, &mut services, payload).await;
         }
         if let Some(dp) = stack::datapath() {
-            let key = (dp.local_gen(), services.as_ref().map_or(0, LanServices::mdns_generation));
+            let key = (dp.local_gen(), services.mdns_generation());
             if key != groups_seen {
                 groups_seen = key;
-                let mdns = services.as_ref().map(LanServices::mdns_members).unwrap_or_default();
+                let mdns = services.mdns_members();
                 for ifx in 0..sh.links.len() {
                     groups.set(sh, ifx, crate::net::groups::wanted(sh, ifx, &mdns), now_ms());
                 }
@@ -962,7 +963,7 @@ pub async fn run(
             groups.query(ifx as usize, q, now_ms());
         }
         groups.step(sh, now_ms());
-        let action = mgmt.step(&mut hosts, sh, services.as_ref());
+        let action = mgmt.step(&mut hosts, sh, Some(&services));
         if let Some((conn, op)) = mgmt.take_op()
             && let Some(st) = store.as_mut()
         {
@@ -980,15 +981,14 @@ pub async fn run(
             {
                 // Saved without a trial: run it now, no reboot.
                 let cfg = (**cfg).clone();
-                let svc = services.as_mut();
                 let wan6_before = wan6_key();
-                let saved = apply_saved((cfg, source.clone()), sh, &mut hosts, (&mut pppoe, &mut pinger, &mut wan4), svc, &mut mgmt, &mut slots);
+                let saved = apply_saved((cfg, source.clone()), sh, &mut hosts, (&mut pppoe, &mut pinger, &mut wan4), &mut services, &mut mgmt, &mut slots);
                 wg.configure(sh);
                 if let Some(c) = saved {
-                    publish_wan(&c, &mut hosts[0], sh, &mut mgmt, &mut cli, services.as_mut());
+                    publish_wan(&c, &mut hosts[0], sh, &mut mgmt, &mut cli, &mut services);
                 }
                 if wan6_follow(&mut wan6, &wan6_before, &mut hosts[0], sh) {
-                    reapply_networks(sh, &mut hosts, services.as_mut(), &mut mgmt, &mut slots, None);
+                    reapply_networks(sh, &mut hosts, &mut services, &mut mgmt, &mut slots, None);
                 }
             }
             let changed = !matches!(op, StoreOp::LogRead(_));
@@ -1000,7 +1000,7 @@ pub async fn run(
             }
         }
         if leases.due() {
-            leases.save(store.as_mut(), services.as_ref()).await;
+            leases.save(store.as_mut(), &services).await;
         }
         if crate::disk_health::due() {
             crate::disk_health::poll(store.as_mut()).await;
@@ -1015,7 +1015,7 @@ pub async fn run(
         let cli_action = cli.step(&Ctx {
             hosts: &hosts,
             sh: Some(sh),
-            services: services.as_ref(),
+            services: Some(&services),
         });
         let mut action = action;
         match cli_action {
@@ -1063,15 +1063,14 @@ pub async fn run(
                             if reboot {
                                 action = Some(crate::net::mgmt::Action::Reboot);
                             } else if let Some(source) = source {
-                                let svc = services.as_mut();
                                 let wan6_before = wan6_key();
-                                let saved = apply_saved((*cfg, source), sh, &mut hosts, (&mut pppoe, &mut pinger, &mut wan4), svc, &mut mgmt, &mut slots);
+                                let saved = apply_saved((*cfg, source), sh, &mut hosts, (&mut pppoe, &mut pinger, &mut wan4), &mut services, &mut mgmt, &mut slots);
                                 wg.configure(sh);
                                 if let Some(c) = saved {
-                                    publish_wan(&c, &mut hosts[0], sh, &mut mgmt, &mut cli, services.as_mut());
+                                    publish_wan(&c, &mut hosts[0], sh, &mut mgmt, &mut cli, &mut services);
                                 }
                                 if wan6_follow(&mut wan6, &wan6_before, &mut hosts[0], sh) {
-                                    reapply_networks(sh, &mut hosts, services.as_mut(), &mut mgmt, &mut slots, None);
+                                    reapply_networks(sh, &mut hosts, &mut services, &mut mgmt, &mut slots, None);
                                 }
                             }
                             cli.save_done(Ok(detail), reboot);
@@ -1102,7 +1101,7 @@ pub async fn run(
         }
         if let Some(action) = action {
             // Leases first, so the next boot (or kernel) gets them back.
-            leases.save(store.as_mut(), services.as_ref()).await;
+            leases.save(store.as_mut(), &services).await;
             // The log so far onto the data partition.
             if let Some(st) = store.as_mut() {
                 crate::datapart::log_flush(st).await;
@@ -1138,7 +1137,7 @@ pub async fn run(
         if cli.more()
             || crate::net::local::pending()
             || sh.links.iter().any(|l| !l.local_rx.lock().is_empty())
-            || services.as_ref().is_some_and(LanServices::busy)
+            || services.busy()
         {
             crate::executor::yield_now().await;
             continue;
@@ -1150,12 +1149,7 @@ pub async fn run(
             .map(|d| Duration::from_millis(d.saturating_sub(t)))
             .min()
             .unwrap_or(Duration::from_secs(1));
-        if let Some(svc) = &services {
-            delay = delay.min(
-                svc.next_deadline()
-                    .saturating_duration_since(timer::Instant::now()),
-            );
-        }
+        delay = delay.min(services.next_deadline().saturating_duration_since(timer::Instant::now()));
         if let Some(at) = leases.wake_at() {
             delay = delay.min(at.saturating_duration_since(timer::Instant::now()));
         }
@@ -1177,7 +1171,7 @@ pub async fn run(
             let now = crate::net::datapath::now_ns();
             delay = delay.min(Duration::from_nanos(at.saturating_sub(now)));
         }
-        if let Some(at) = wg.next_lookup_ms().filter(|_| services.is_some()) {
+        if let Some(at) = wg.next_lookup_ms() {
             delay = delay.min(Duration::from_millis(at.saturating_sub(now_ms())));
         }
         // Handshakes waiting (they arrived while we worked).

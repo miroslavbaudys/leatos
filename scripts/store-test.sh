@@ -53,6 +53,7 @@
 #   log line; QEMU's NVMe has no self-test -> 409.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+unset LAB_LAN1_PORT LAB_LAN_PORTS # test-matrix.sh sets one: a third NIC here
 CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 
 ARCH="${LEATOS_ARCH:-aarch64}"
