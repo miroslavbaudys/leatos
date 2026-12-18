@@ -113,15 +113,16 @@ static V12: &[&SupportedProtocolVersion] = &[&rustls::version::TLS12];
 const ANY: ServerOpts = ServerOpts { versions: &[&rustls::version::TLS13, &rustls::version::TLS12], suites: None, kx: None };
 
 /// The test servers' provider. rustls 0.23.48 deprecates ring's for lacking post-quantum key
-/// exchange; the client under test has its own provider, and these servers only need classic
-/// groups to talk to it.
+/// exchange; the client under test has its own provider. Servers with X25519MLKEM768 run on
+/// aws-lc-rs (`server_config`).
 #[allow(deprecated)]
 fn ring_provider() -> CryptoProvider {
     rustls::crypto::ring::default_provider()
 }
 
 fn server_config(l: &Leaf, o: &ServerOpts) -> Arc<ServerConfig> {
-    let mut p: CryptoProvider = ring_provider();
+    let hybrid = o.kx == Some("X25519MLKEM768");
+    let mut p: CryptoProvider = if hybrid { rustls::crypto::aws_lc_rs::default_provider() } else { ring_provider() };
     if let Some(s) = &o.suites {
         p.cipher_suites = s.clone();
     }
@@ -297,6 +298,70 @@ fn every_key_exchange_group() {
             assert_eq!(s.tls.negotiated_key_exchange_group().map(|g| alloc::format!("{:?}", g.name())), Some(kx.into()));
         }
     }
+}
+
+/// The server's view of the key exchange: the group, and the handshake's kind.
+fn kx_of(s: &Server) -> (String, HandshakeKind) {
+    let g = s.tls.negotiated_key_exchange_group().map(|g| alloc::format!("{:?}", g.name())).unwrap();
+    (g, s.tls.handshake_kind().unwrap())
+}
+
+#[test]
+fn post_quantum_first_then_p384() {
+    let p = pki(&rcgen::PKCS_ECDSA_P256_SHA256);
+    let l = valid_leaf(&p, &rcgen::PKCS_ECDSA_P256_SHA256);
+    let kx = |cfg: &Config, o: ServerOpts| {
+        let (mut c, mut s) = connect(cfg, "dns.test", server_config(&l, &o));
+        round_trip(&mut c, &mut s);
+        kx_of(&s)
+    };
+    let fresh = || client_config(&p, Some(NOW), 0);
+    // Both shares go out at once: no second round trip with either.
+    let hybrid = ServerOpts { kx: Some("X25519MLKEM768"), ..ANY };
+    assert_eq!(kx(&fresh(), hybrid), ("X25519MLKEM768".into(), HandshakeKind::Full));
+    // The status names it, also after a resumption (TLS 1.3 exchanges keys again).
+    let (cfg, server) = (fresh(), server_config(&l, &ServerOpts { kx: Some("X25519MLKEM768"), ..ANY }));
+    for resumed in ["", ", resumed"] {
+        let (mut c, mut s) = connect(&cfg, "dns.test", server.clone());
+        round_trip(&mut c, &mut s);
+        assert!(c.tls_info().unwrap().ends_with(&alloc::format!(" X25519MLKEM768{resumed}")), "{:?}", c.tls_info());
+    }
+    // A server with every classic group: secp384r1.
+    assert_eq!(kx(&fresh(), ANY), ("secp384r1".into(), HandshakeKind::Full));
+    // One with neither asks for what it has: one round trip more.
+    for g in ["X25519", "secp256r1"] {
+        let o = ServerOpts { kx: Some(g), ..ANY };
+        assert_eq!(kx(&fresh(), o), (g.into(), HandshakeKind::FullWithHelloRetryRequest));
+    }
+}
+
+#[test]
+fn hybrid_share_checks() {
+    use rustls::crypto::{ActiveKeyExchange, SupportedKxGroup};
+    let ours: &dyn SupportedKxGroup = provider::provider(&RNG).kx_groups[0];
+    let aws = rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768;
+    let start = || -> Box<dyn ActiveKeyExchange> { ours.start().unwrap() };
+    let c = start();
+    assert_eq!(c.pub_key().len(), 1184 + 32);
+    let peer = aws.start_and_complete(c.pub_key()).unwrap();
+    assert_eq!(peer.pub_key.len(), 1088 + 32);
+    assert_eq!(c.complete(&peer.pub_key).unwrap().secret_bytes(), peer.secret.secret_bytes());
+    // Either half changed: another secret.
+    for at in [0, 1087, 1088 + 5] {
+        let c = start();
+        let peer = aws.start_and_complete(c.pub_key()).unwrap();
+        let mut bad = peer.pub_key.clone();
+        bad[at] ^= 1;
+        assert_ne!(c.complete(&bad).unwrap().secret_bytes(), peer.secret.secret_bytes(), "byte {at}");
+    }
+    // A wrong length, or an X25519 half of low order (all zeros).
+    for len in [0, 32, 1088, 1119, 1121] {
+        assert!(start().complete(&vec![9; len]).is_err(), "{len} bytes");
+    }
+    let c = start();
+    let mut low = aws.start_and_complete(c.pub_key()).unwrap().pub_key;
+    low[1088..].fill(0);
+    assert!(c.complete(&low).is_err(), "a low-order X25519 share");
 }
 
 #[test]
@@ -485,9 +550,7 @@ fn reconnects_resume_the_session() {
     let p = pki(&rcgen::PKCS_ECDSA_P256_SHA256);
     let l = valid_leaf(&p, &rcgen::PKCS_ECDSA_P256_SHA256);
     let cfg = client_config(&p, Some(NOW), 0);
-    // A server on rustls >= 0.23.49 prefers secp384r1 to the X25519 share we
-    // send first and asks again: pinned, so the first handshake is a full one.
-    let server = server_config(&l, &ServerOpts { kx: Some("X25519"), ..ANY });
+    let server = server_config(&l, &ANY);
     let (mut c, mut s) = connect(&cfg, "dns.test", server.clone());
     round_trip(&mut c, &mut s);
     assert_eq!(s.tls.handshake_kind(), Some(HandshakeKind::Full));

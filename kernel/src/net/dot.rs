@@ -105,6 +105,8 @@ struct Link {
     /// When the current connection started (its handshake deadline).
     opened: timer::Instant,
     last_used: timer::Instant,
+    /// Computing for the current connection's handshake (DNS waits for it).
+    work: Duration,
     retry_at: Option<timer::Instant>,
     backoff: Duration,
     /// Logged "connected" for the current connection.
@@ -147,6 +149,7 @@ fn link(up: &Upstream) -> Option<Link> {
         conn: None,
         opened: timer::Instant::now(),
         last_used: timer::Instant::now(),
+        work: Duration::ZERO,
         retry_at: None,
         backoff: BACKOFF_MIN,
         announced: false,
@@ -283,6 +286,7 @@ impl Dot {
             Ok(c) => c,
             Err(e) => return self.fail(i, alloc::format!("{e}")),
         };
+        l.work = l.opened.elapsed();
         let mut s = Socket::new(TCP_BUF, TCP_BUF);
         // Unacknowledged data for this long ends the connection.
         s.set_timeout(Some(10_000));
@@ -354,7 +358,11 @@ impl Dot {
                 match s.recv_slice(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        let t0 = timer::Instant::now();
                         c.receive(&buf[..n]);
+                        if !l.announced {
+                            l.work += t0.elapsed();
+                        }
                         // Arrival times are a little more jitter for the pool.
                         crate::entropy::mix(&(n as u32).to_le_bytes());
                     }
@@ -396,9 +404,12 @@ impl Dot {
                         l.error = None;
                         l.tls = c.tls_info();
                         println!(
-                            "  dns-over-tls    : {} up: {}{}",
+                            "  dns-over-tls    : {} up: {} in {} ms ({}.{} ms computing){}",
                             l.up,
                             l.tls.as_deref().unwrap_or("?"),
+                            l.opened.elapsed().as_millis(),
+                            l.work.as_millis(),
+                            l.work.subsec_micros() / 100 % 10,
                             c.dates().map(|d| alloc::format!(" ({d})")).unwrap_or_default()
                         );
                     }

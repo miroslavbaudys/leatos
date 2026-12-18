@@ -396,6 +396,10 @@
 #                        Mozilla's roots) and LAB_ROUTER_ARGS=dns_tls=0
 #                        (plain DNS to the same server): the checks fail,
 #                        the first two without any plain DNS either.
+#                        Key exchange: X25519MLKEM768 (post-quantum).
+#                        Negative control LAB_DOT_KX=P-384 (what the ISP's
+#                        stunnel accepts, as OpenSSL names it; also X25519,
+#                        P-256): DNS works, only this check fails.
 #                        Certificate dates before SNTP: checked against the
 #                        battery-backed RTC on x86_64 (CMOS), at the
 #                        certificate's issue time on aarch64 (no RTC); the
@@ -748,6 +752,7 @@ ISP_IPV6="$IPV6"
 ISP_PD="${LAB_IPV6_PD:-1}"
 ISP_DNS6="${LAB_IPV6_DNS6:-1}"
 ISP_DOT6="${LAB_DOT_V6:-1}"
+ISP_DOT_KX="${LAB_DOT_KX:-}"
 if [[ "$IPV6" == static && -n "$ISP_PPPOE" ]]; then
   echo "lab-test: LAB_IPV6=static is for an Ethernet WAN; with LAB_PPPOE use LAB_IPV6=1" >&2
   exit 2
@@ -1477,6 +1482,11 @@ if [[ -n "$DOT" ]]; then
   n=$(tr -d '\r' <"$WORK/isp.log" | grep -c "isp-dot: .*query\[" || true)
   if [[ -n "$up" && "$n" -gt 0 ]]; then
     echo "  LAB PASS: dns over tls: ${up##*: $srv} ($n queries at the ISP's DoT server)"
+    if [[ "$up" == *" X25519MLKEM768 in "* ]]; then
+      echo "  LAB PASS: dns over tls key exchange: X25519MLKEM768"
+    else
+      echo "  LAB FAIL: dns over tls key exchange: not X25519MLKEM768 ($up)"; router_fails=$((router_fails + 1))
+    fi
     want=${LAB_EXPECT_DATES:-$([[ "$ARCH" == x86_64 ]] && echo rtc || echo issue)}
     case "$want" in
       rtc) pat="dates checked against the RTC" ;;

@@ -266,6 +266,8 @@ number: the connection ends, the check fails). No shaping phase, ECN or queue ch
 - The client resolves `dot.isp.example` (DoT server only), not `plain.isp.example` (plain dnsd
   only); the router's connection and the ISP's query log are checked.
 - Negative controls `LAB_DOT_NAME=wrong.example`, `LAB_DOT_CA=0`, `LAB_ROUTER_ARGS=dns_tls=0`.
+- The key exchange is X25519MLKEM768 (the router's log). Negative control `LAB_DOT_KX=P-384` (all
+  the ISP's stunnel accepts): DNS works, only this check fails.
 - Certificate dates before SNTP: the RTC on x86_64, the issue time on aarch64 (`LAB_EXPECT_DATES`).
   RTC control: `LEATOS_ARCH=x86_64 QEMU_EXTRA="-rtc base=2040-01-01" LAB_EXPECT_DATES=expired`
   (DNS keeps working, the RTC is corrected after SNTP).

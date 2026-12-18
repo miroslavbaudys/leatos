@@ -93,14 +93,16 @@ impl Stream {
         matches!(self.state, State::Handshaking | State::Open)
     }
 
-    /// The negotiated protocol and cipher suite, once open
-    /// (`TLSv1_3 TLS13_AES_128_GCM_SHA256`), and whether the session was
+    /// The negotiated protocol, cipher suite and key exchange group, once
+    /// open (`TLSv1_3 TLS13_AES_128_GCM_SHA256 X25519MLKEM768`), and whether the session was
     /// resumed.
     pub fn tls_info(&self) -> Option<alloc::string::String> {
         let v = self.tls.protocol_version()?;
         let s = self.tls.negotiated_cipher_suite()?;
         let resumed = self.tls.handshake_kind() == Some(rustls::HandshakeKind::Resumed);
-        Some(alloc::format!("{v:?} {:?}{}", s.suite(), if resumed { ", resumed" } else { "" }))
+        // A resumed TLS 1.2 session has no key exchange.
+        let kx = self.tls.negotiated_key_exchange_group().map(|g| alloc::format!(" {:?}", g.name())).unwrap_or_default();
+        Some(alloc::format!("{v:?} {:?}{kx}{}", s.suite(), if resumed { ", resumed" } else { "" }))
     }
 
     /// What the certificate's dates were checked against (`None`: a

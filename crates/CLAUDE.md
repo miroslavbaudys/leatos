@@ -172,9 +172,10 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
 - `proto-dot`: TLS client and DNS over TLS: `Stream` = one TLS connection as a byte stream
   (TCP bytes and plain bytes in and out, `peer_closed` = close_notify seen; also HTTPS for
   blocklists), `Conn` = DNS framing on a `Stream`. rustls 0.23 without std (unbuffered API),
-  own RustCrypto provider (TLS 1.3 + 1.2 ECDHE/AEAD, X25519/P-256/P-384, ECDSA/Ed25519/RSA),
+  own RustCrypto provider (TLS 1.3 + 1.2 ECDHE/AEAD; key exchange X25519MLKEM768, then P-384,
+  X25519, P-256: docs/dns-over-tls.md; ECDSA/Ed25519/RSA),
   Mozilla roots (`webpki-roots`) + `dns.tls_ca`; dates checked at the leaf's notBefore (≥ build
-  time) until the clock is known. Tested against a rustls/ring server.
+  time) until the clock is known. Tested against rustls servers (ring, aws-lc-rs).
 - `proto-pppoe`: PPPoE client: discovery, LCP + echo keepalive, PAP, CHAP-MD5 (`md-5`), IPCP + DNS,
   backoff.
   - IPv6CP with `Config::ipv6` (RFC 5072: EUI-64 interface identifiers, `Event::Ipv6Up`/

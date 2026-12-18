@@ -466,7 +466,8 @@ the LAN side), the rest later that day; every item below has its verdict.
    - key exchange: X25519 refuses low-order points (`was_contributory`,
      RFC 7748 §6.1); P-256/P-384 only uncompressed points, checked on the
      curve, shared secret = the x-coordinate; private keys by rejection
-     sampling, zeroized;
+     sampling, zeroized; since 2026-12-18 X25519MLKEM768 first (not part of
+     this review; ML-KEM from RustCrypto's `ml-kem`, docs/dns-over-tls.md);
    - signatures: scheme → algorithm table and algorithm identifiers as in
      rustls' own providers; Ed25519 `verify_strict`; RSA 2048–8192 bits
      (`rsa` 0.10 caps at 8192 itself), PSS salt = hash length (RFC 8446

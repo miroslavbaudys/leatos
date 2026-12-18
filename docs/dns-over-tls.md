@@ -63,12 +63,23 @@ LAN client ──UDP 53──> Resolver (zone → cache → upstream)
   `crates/proto-dot` (sans-IO: TCP bytes and DNS messages in and out).
   TLS 1.3 and 1.2 (ECDHE, AEAD only).
 - **Crypto provider** (`proto_dot::provider`): RustCrypto, pure Rust, no C
-  or assembly to cross-compile. AES-GCM, ChaCha20-Poly1305, X25519,
-  P-256, P-384; signatures ECDSA P-256/P-384, Ed25519, RSA PKCS#1 v1.5 and
+  or assembly to cross-compile. AES-GCM, ChaCha20-Poly1305, ML-KEM-768,
+  X25519, P-256, P-384; signatures ECDSA P-256/P-384, Ed25519, RSA PKCS#1 v1.5 and
   PSS (2048–8192 bits). x86_64-unknown-none has no SSE: the crates' SIMD
   backends are switched off there (`.cargo/config.toml`, sha2's
   `force-soft`). Debug builds still optimise these crates (`Cargo.toml`
   `[profile.dev.package]`): a handshake would otherwise take seconds.
+- **Key exchange**, most preferred first: X25519MLKEM768 (RFC 10024, TLS 1.3
+  only), secp384r1, X25519, secp256r1. The first is ML-KEM-768 and X25519
+  together: the session stays secret while either holds, also against
+  traffic recorded now and attacked later. P-384 comes next because doubts
+  about 256-bit curves were raised in December 2026 (no public break); the
+  other two stay for servers with neither. The first message carries a
+  share for the first two, so only a server that wants X25519 or P-256 costs
+  another round trip (and is remembered). Cloudflare, Quad9 and Google
+  accept X25519MLKEM768 (2026-12-18); Google refuses P-384. Not covered:
+  the servers' certificates (their choice) and WireGuard (X25519 by
+  design; a peer's `preshared_key` adds a secret that is not a curve).
 - **Connections** (`net::dot`): opened when a query needs one, closed
   after 30 s without queries; session tickets (TLS 1.3 resumption) make
   the next handshake one round trip and skip the certificate check. A
@@ -153,8 +164,9 @@ no hardware source, so it is best effort there, as for password salts.
 
 - Boot log: `dns-over-tls    : strict, 1.1.1.1#cloudflare-dns.com, …
   (N trust anchors)`, then per connection `… up: TLSv1_3
-  TLS13_AES_128_GCM_SHA256` (`, resumed` on resumption), failures with
-  the reason and the backoff.
+  TLS13_AES_128_GCM_SHA256 X25519MLKEM768` (`, resumed` on resumption) and
+  how long it took: since the query, and computing (the services task is
+  busy for that long); failures with the reason and the backoff.
 - `/api/status` `dns`: `source`, `upstreams`, `tls` per server (state,
   protocol, queries, answers, dropped, connects, failures, last error);
   the web interface's DNS page shows them.
@@ -162,7 +174,8 @@ no hardware source, so it is best effort there, as for password salts.
 
 ## Tests
 
-- `cargo test -p proto-dot`: handshakes against a rustls server (ring) for
+- `cargo test -p proto-dot`: handshakes against a rustls server (ring;
+  aws-lc-rs for X25519MLKEM768) for
   every TLS 1.3 and 1.2 suite, key exchange group and certificate type
   (ECDSA P-256/P-384, Ed25519, RSA), resumption, wrong name, unknown and
   forged issuers, expired / not yet valid certificates, the unknown-clock
@@ -175,4 +188,5 @@ no hardware source, so it is best effort there, as for password salts.
   `plain.isp.example` (only plain dnsd has it). Negative controls:
   `LAB_DOT_NAME=wrong.example`, `LAB_DOT_CA=0` (both: no connection, and
   still no plain DNS), `LAB_ROUTER_ARGS=dns_tls=0` (plain DNS: both name
-  checks fail).
+  checks fail). The connection must use X25519MLKEM768 (control
+  `LAB_DOT_KX=P-384`).

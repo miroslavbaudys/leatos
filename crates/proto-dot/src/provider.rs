@@ -6,7 +6,9 @@
 //! - TLS 1.2 (servers that have no 1.3): ECDHE with ECDSA or RSA, AES-GCM
 //!   or ChaCha20-Poly1305 (forward secrecy and AEAD only: no CBC, no RSA
 //!   key exchange)
-//! - Key exchange: X25519, secp256r1, secp384r1
+//! - Key exchange, most preferred first: X25519MLKEM768 (TLS 1.3; holds
+//!   while either half does), secp384r1, then X25519 and secp256r1 for
+//!   servers with neither (docs/dns-over-tls.md)
 //! - Signatures (certificates and handshakes): ECDSA P-256/P-384 with
 //!   SHA-256/384, Ed25519, RSA PKCS#1 v1.5 and PSS with SHA-256/384/512
 //!   (2048–8192-bit keys)
@@ -42,9 +44,10 @@ use rustls::{
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
 /// The provider, with `rng` for key shares and handshake randoms. Leaks
-/// three small key-exchange objects (rustls wants `'static` ones): call
+/// four small key-exchange objects (rustls wants `'static` ones): call
 /// it once.
 pub fn provider(rng: &'static dyn SecureRandom) -> CryptoProvider {
+    let hybrid: &'static X25519MlKem768 = Box::leak(Box::new(X25519MlKem768(rng)));
     let x25519: &'static X25519 = Box::leak(Box::new(X25519(rng)));
     let p256: &'static P256 = Box::leak(Box::new(P256(rng)));
     let p384: &'static P384 = Box::leak(Box::new(P384(rng)));
@@ -60,7 +63,7 @@ pub fn provider(rng: &'static dyn SecureRandom) -> CryptoProvider {
             TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
             TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
         ],
-        kx_groups: alloc::vec![x25519, p256, p384],
+        kx_groups: alloc::vec![hybrid, p384, x25519, p256],
         signature_verification_algorithms: SIGNATURE_ALGORITHMS,
         secure_random: rng,
         key_provider: &NoKeys,
@@ -565,6 +568,61 @@ impl ActiveKeyExchange for X25519Kx {
     }
     fn group(&self) -> NamedGroup {
         NamedGroup::X25519
+    }
+}
+
+/// X25519MLKEM768 (RFC 10024): ML-KEM-768 and X25519 side by side, ML-KEM
+/// first in both shares and in the secret.
+struct X25519MlKem768(&'static dyn SecureRandom);
+
+/// ML-KEM-768's ciphertext, the first part of the server's share.
+const MLKEM768_CT: usize = 1088;
+
+impl fmt::Debug for X25519MlKem768 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("X25519MLKEM768")
+    }
+}
+
+impl SupportedKxGroup for X25519MlKem768 {
+    fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
+        use ml_kem::KeyExport;
+        let x25519 = X25519(self.0).start()?;
+        let mlkem = ml_kem::ml_kem_768::DecapsulationKey::from_seed(random::<64>(self.0)?.into());
+        let mut public = mlkem.encapsulation_key().to_bytes().to_vec();
+        public.extend_from_slice(x25519.pub_key());
+        Ok(Box::new(X25519MlKem768Kx { mlkem, x25519, public }))
+    }
+    fn name(&self) -> NamedGroup {
+        NamedGroup::X25519MLKEM768
+    }
+    fn usable_for_version(&self, version: ProtocolVersion) -> bool {
+        version == ProtocolVersion::TLSv1_3
+    }
+}
+
+struct X25519MlKem768Kx {
+    mlkem: ml_kem::ml_kem_768::DecapsulationKey,
+    x25519: Box<dyn ActiveKeyExchange>,
+    public: Vec<u8>,
+}
+
+impl ActiveKeyExchange for X25519MlKem768Kx {
+    fn complete(self: Box<Self>, peer: &[u8]) -> Result<SharedSecret, Error> {
+        use ml_kem::Decapsulate;
+        let (ct, peer) = peer.split_at_checked(MLKEM768_CT).ok_or(PeerMisbehaved::InvalidKeyShare)?;
+        let ct = ml_kem::ml_kem_768::Ciphertext::try_from(ct).map_err(|_| PeerMisbehaved::InvalidKeyShare)?;
+        let x25519 = self.x25519.complete(peer)?;
+        // A forged ciphertext gives a random secret, not an error (FIPS 203):
+        // the handshake then fails at the first record.
+        let mlkem = self.mlkem.decapsulate(&ct);
+        Ok(SharedSecret::from([&mlkem[..], x25519.secret_bytes()].concat()))
+    }
+    fn pub_key(&self) -> &[u8] {
+        &self.public
+    }
+    fn group(&self) -> NamedGroup {
+        NamedGroup::X25519MLKEM768
     }
 }
 

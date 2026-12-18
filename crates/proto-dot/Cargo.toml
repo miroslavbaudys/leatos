@@ -6,7 +6,7 @@ license.workspace = true
 description = "DNS over TLS (RFC 7858) client connections: rustls (no_std, unbuffered) with a RustCrypto provider and the Mozilla roots."
 
 [dependencies]
-rustls = { version = "0.23.46", default-features = false, features = ["tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["tls12"] }
 webpki-roots = "1"
 spin = { version = "0.12", default-features = false, features = ["spin_mutex"] }
 # Crypto provider (src/provider.rs): RustCrypto, pure Rust.
@@ -16,6 +16,8 @@ hmac = { version = "0.13", default-features = false }
 aes-gcm = { version = "0.11", default-features = false, features = ["aes"] }
 chacha20poly1305 = { version = "0.11", default-features = false }
 x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
+# Post-quantum half of X25519MLKEM768.
+ml-kem = { version = "0.3.8", default-features = false, features = ["zeroize"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "arithmetic"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "arithmetic"] }
 ecdsa = { version = "0.17", default-features = false, features = ["digest", "der"] }
@@ -24,8 +26,9 @@ ed25519-dalek = { version = "3", default-features = false }
 signature = { version = "3", default-features = false }
 
 [dev-dependencies]
-# A real TLS server for the tests (host only): rustls with ring, rcgen certificates.
-rustls = { version = "0.23.46", default-features = false, features = ["std", "ring", "tls12"] }
+# A real TLS server for the tests (host only): rustls with ring, rcgen certificates;
+# aws-lc-rs for X25519MLKEM768, which ring lacks (another ML-KEM than ours).
+rustls = { version = "0.23.49", default-features = false, features = ["std", "ring", "aws_lc_rs", "tls12"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 time = "0.3"
 # Signatures for every algorithm and curve/hash combination, to check the

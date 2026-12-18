@@ -43,7 +43,7 @@ impl Conn {
     }
 
     /// The negotiated protocol and cipher suite, once open
-    /// (`TLSv1_3 TLS13_AES_128_GCM_SHA256`), and whether the session was
+    /// (`TLSv1_3 TLS13_AES_128_GCM_SHA256 X25519MLKEM768`), and whether the session was
     /// resumed.
     pub fn tls_info(&self) -> Option<alloc::string::String> {
         self.stream.tls_info()
