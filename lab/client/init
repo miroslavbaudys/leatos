@@ -635,6 +635,8 @@ $bb rm -f /tmp/ev.txt
 evp=$!
 $bb sleep 4
 t0=$(uptime_ms)
+# /proc/uptime counts in 10 ms: a line with the ping must not carry t0 too.
+$bb sleep 0.05
 $bb ping -c 1 -W 1 192.168.1.1 >/dev/null 2>&1
 wait $evp
 lines=$($bb wc -l < /tmp/ev.txt)
@@ -648,7 +650,7 @@ elif [ -z "$e0" ] || [ -z "$hit" ]; then
 elif [ "$hit" -gt 2000 ]; then
   fail "events: the ping showed after $hit ms (over 2 s)"
 else
-  pass "events: $lines lines in 9 s, the whole status first; a ping showed after $hit ms"
+  pass "events: $lines lines in 9 s, the whole status first; a ping showed after $hit ms (echo_replies before: $e0)"
 fi
 stj() { $bb wget -q -T 5 -O - "$sturl" 2>/dev/null; }
 streams() { stj | $bb grep -o '"streams":{[^}]*}'; }
