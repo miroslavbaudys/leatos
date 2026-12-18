@@ -485,7 +485,9 @@ fn reconnects_resume_the_session() {
     let p = pki(&rcgen::PKCS_ECDSA_P256_SHA256);
     let l = valid_leaf(&p, &rcgen::PKCS_ECDSA_P256_SHA256);
     let cfg = client_config(&p, Some(NOW), 0);
-    let server = server_config(&l, &ANY);
+    // A server on rustls >= 0.23.49 prefers secp384r1 to the X25519 share we
+    // send first and asks again: pinned, so the first handshake is a full one.
+    let server = server_config(&l, &ServerOpts { kx: Some("X25519"), ..ANY });
     let (mut c, mut s) = connect(&cfg, "dns.test", server.clone());
     round_trip(&mut c, &mut s);
     assert_eq!(s.tls.handshake_kind(), Some(HandshakeKind::Full));
