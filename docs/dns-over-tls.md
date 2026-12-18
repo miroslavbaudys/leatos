@@ -80,6 +80,15 @@ LAN client ──UDP 53──> Resolver (zone → cache → upstream)
   accept X25519MLKEM768 (2026-12-18); Google refuses P-384. Not covered:
   the servers' certificates (their choice) and WireGuard (X25519 by
   design; a peer's `preshared_key` adds a secret that is not a curve).
+  Nearly all of the cost is the P-384 share. It uses a table of the base
+  point's multiples (`p384`'s `precomputed-tables`, 56 KiB), which makes it
+  about four times cheaper; the first connection after boot fills the table
+  (IRQs masked on the services' core meanwhile, `kernel/src/critical.rs`).
+  On the CM4 at 600 MHz a connection computes for 37 ms (Cloudflare), 30 ms
+  (Quad9) or 14 ms (Google), 7 ms less than without the table; filling it
+  took 15 ms once.
+  Certificate checks gain nothing from it. NEON would not help: the curves
+  need 64-bit multiplications; ML-KEM uses it where it is enabled.
 - **Connections** (`net::dot`): opened when a query needs one, closed
   after 30 s without queries; session tickets (TLS 1.3 resumption) make
   the next handshake one round trip and skip the certificate check. A

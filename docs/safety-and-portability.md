@@ -30,6 +30,9 @@ page-table *construction*, PCI enumeration logic, driver state machines) can be 
   - `mm::sym`: `unsafe extern` declarations of linker symbols (addresses only)
   - `mmio`: one constructor that turns an address into an MMIO region, plus `Region::read64` (one 64-bit access inside a region it owns; GICv3 `GICR_TYPER` under HVF)
   - `pci`: the ECAM handle
+  - `critical`: the `critical-section` lock (an `unsafe impl`: IRQs masked
+    plus a spin lock that knows its owner), held only while the P-384
+    table is filled
   - `platform::dtb`: DTB blob pointer; `platform::phys` (x86_64): the one
     constructor that views firmware memory as bytes
   - `drivers::virtio_net`: the DMA buffer hand-off (begin/complete pairs)

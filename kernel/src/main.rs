@@ -25,6 +25,8 @@ mod config;
 mod console;
 mod cpuclock;
 mod cpuload;
+#[allow(unsafe_code)] // `unsafe impl` of critical-section's lock (IRQs masked + a spin lock)
+mod critical;
 mod datapart;
 mod disk_health;
 mod drivers;

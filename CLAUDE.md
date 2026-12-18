@@ -25,7 +25,8 @@ Keep them current when you change what they describe; keep this file to the map 
   `src/config.rs` (boot-time `Config`), `store.rs`,
   `upgrade.rs`, `install.rs`, `cli.rs`, `datapart.rs` (the data partition's users),
   `rtc.rs` (the RTC: CMOS or the CM4's PCF85063A),
-  `console.rs`, `fatal.rs`, `watchdog.rs`, `entropy.rs`, `wallclock.rs`, `disk_health.rs` (SMART, NVMe health, docs/disk-health.md).
+  `console.rs`, `fatal.rs`, `watchdog.rs`, `entropy.rs`, `wallclock.rs`, `critical.rs` (the
+  `critical-section` lock), `disk_health.rs` (SMART, NVMe health, docs/disk-health.md).
 - `kernel/src/net/`: the datapath tasks `dp_down`/`dp_up` (`stack.rs`, `datapath.rs`), the services
   task `svc` (`svc.rs`: WAN, LAN services, mgmt; the router's own UDP / ICMP in `local.rs`, its
   TCP = `crates/proto-tcp` per link), `shared.rs` = the only coupling between them, `mgmt.rs` +

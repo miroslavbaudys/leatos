@@ -451,6 +451,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "critical-section"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
+
+[[package]]
 name = "crypto-bigint"
 version = "0.7.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1003,6 +1009,7 @@ dependencies = [
  "cli",
  "config",
  "config-store",
+ "critical-section",
  "devtree",
  "disk-health",
  "fwd",
@@ -1223,6 +1230,10 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+dependencies = [
+ "critical-section",
+ "portable-atomic",
+]
 
 [[package]]
 name = "opaque-debug"
@@ -1410,6 +1421,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c9f42978c78a00e3d68f69fc03e57a234debae69da4020a4fb588fcdcd07b06"
 dependencies = [
  "elliptic-curve",
+ "once_cell",
  "primefield",
  "wnaf",
 ]
@@ -1440,6 +1452,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "chacha20poly1305 0.11.0",
+ "critical-section",
  "digest 0.11.3",
  "ecdsa",
  "ed25519-dalek",
@@ -1447,6 +1460,7 @@ dependencies = [
  "ml-kem",
  "p256",
  "p384",
+ "primeorder",
  "rcgen",
  "ring",
  "rsa",

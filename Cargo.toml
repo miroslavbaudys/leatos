@@ -72,6 +72,9 @@ shake = { opt-level = 3 }
 sponge-cursor = { opt-level = 3 }
 p384 = { opt-level = 3 }
 primeorder = { opt-level = 3 }
+# Also where p384's table is filled (its generic code lands here): 200 KiB of
+# stack unoptimised, under 64 KiB optimised.
+proto-dot = { opt-level = 3 }
 elliptic-curve = { opt-level = 3 }
 ecdsa = { opt-level = 3 }
 crypto-bigint = { opt-level = 3 }

@@ -19,7 +19,11 @@ x25519-dalek = { version = "3", default-features = false, features = ["static_se
 # Post-quantum half of X25519MLKEM768.
 ml-kem = { version = "0.3.8", default-features = false, features = ["zeroize"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "arithmetic"] }
-p384 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "arithmetic"] }
+# Tables of the base point's multiples: a P-384 key share (one per connection)
+# costs a quarter. Filled on first use under `critical-section`'s global lock,
+# which whoever links this crate provides (kernel: critical.rs).
+p384 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "arithmetic", "precomputed-tables"] }
+primeorder = { version = "0.14", default-features = false, features = ["critical-section"] }
 ecdsa = { version = "0.17", default-features = false, features = ["digest", "der"] }
 rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"] }
 ed25519-dalek = { version = "3", default-features = false }
@@ -31,6 +35,8 @@ signature = { version = "3", default-features = false }
 rustls = { version = "0.23.49", default-features = false, features = ["std", "ring", "aws_lc_rs", "tls12"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 time = "0.3"
+# The global lock on the host (p384's tables).
+critical-section = { version = "1.2", features = ["std"] }
 # Signatures for every algorithm and curve/hash combination, to check the
 # provider rejects what it must (the version rustls already pulls in).
 ring = "0.17"

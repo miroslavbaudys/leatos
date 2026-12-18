@@ -66,6 +66,8 @@ virtio-drivers = { version = "0.13", default-features = false }
 zerocopy = { version = "0.8", default-features = false }
 bitflags = { version = "2", default-features = false }
 safe-mmio = "0.4"
+# Only to provide its lock (critical.rs; its user: proto-dot's P-384 tables).
+critical-section = { version = "1.2", features = ["restore-state-u8"] }
 
 # The device tree reader (platform/dtb.rs).
 [target.'cfg(target_arch = "aarch64")'.dependencies]
