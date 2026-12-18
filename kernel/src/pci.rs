@@ -120,6 +120,7 @@ impl PciDevice {
             (0x8086, 0x10c9) => "Intel 82576 (igb)",
             (0x8086, 0x1533 | 0x1536 | 0x1537 | 0x1538 | 0x157b) => "Intel i210 (igb)",
             (0x8086, 0x1539) => "Intel i211 (igb)",
+            (0x10ec, 0x8168) => "Realtek RTL8111/8168",
             (0x8086, 0x25ab) => "i6300esb watchdog",
             (0x1022, 0x780b) => "AMD FCH SMBus (watchdog)",
             (0x1022, 0x1537) => "AMD crypto coprocessor (TRNG)",

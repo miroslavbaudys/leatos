@@ -1,0 +1,11 @@
+[package]
+name = "rtl8168"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Realtek RTL8111H / RTL8168H Ethernet controller: registers, descriptors, PHY access words, sans-IO."
+
+[dependencies]
+
+[lints]
+workspace = true

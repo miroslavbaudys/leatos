@@ -203,6 +203,13 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
     `PortShared::rx_moderation_us` / `tx_moderation_us` → the link poll writes them within a
     second; `/api/status` `interfaces[].rx_moderation_us` / `tx_moderation_us`, `port_names`.
   - NIC drops `MPC` + `RQDPC0` → `/api/status` `rx_missed`.
+- `rtl8168.rs`: Realtek RTL8111H (docs/realtek-nic.md; registers in `crates/rtl8168`), other chips
+  of PCI ID 10ec:8168 refused by version. No tail register: `OWN` written last, one `TX_POLL`
+  doorbell per batch, rung again by `reap_tx` while frames are left (it can be lost). One vector;
+  MSI-X masked by the driver in `INT_MASK` (`ack_interrupt` / `unmask_irq`, which then checks the
+  rings). The chip clears its enable bits after PHY mode changes: `keep_enabled` → `restart`
+  (a reset keeps all other registers). Register reads take 6 µs: one per interrupt, none per packet.
+  Missed frames from the counter block, read a second after it was asked for.
 - `genet.rs`: the Pi 4 / CM4's own Ethernet (GENET v5, docs/raspberry-pi.md step 4), from the
   DTB (`BootInfo::genet`), no PCI: `net::stack::bring_up` takes it after the PCI NICs.
   Descriptors in its registers; one RX / TX ring (16); packet buffers lent with

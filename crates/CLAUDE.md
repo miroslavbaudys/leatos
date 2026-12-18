@@ -275,6 +275,10 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   Control_1 through years (OS flag = `Stopped`, BCD and date checked, 12- / 24-hour mode),
   `stop` / `time` / `start` writes (24-hour mode, OS cleared, load capacitance kept),
   `FIRST_TICK_NS` = 500 ms after the start (measured on the board); fuzz target `rtc`.
+- `rtl8168`: the Realtek RTL8111H (`kernel/src/drivers/rtl8168.rs`, docs/realtek-nic.md): register
+  offsets and bits, `model` (version check), descriptor words (`rx_give`, `tx_give`, `rx_frame` =
+  a length only for a whole, good frame that fits), PHY access words, link byte, missed-frame
+  count; fuzz target `rtl8168`.
 - `ps2-kbd`: PS/2 scan codes (set 1) to the bytes a serial terminal sends (US layout, Shift,
   Caps Lock, Ctrl-letter, arrows / Home / End / Delete as VT100 sequences, keypad with Num Lock);
   the kernel's `arch::kbd`; fuzz target `ps2_kbd`.

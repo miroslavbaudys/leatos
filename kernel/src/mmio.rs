@@ -111,6 +111,16 @@ impl Region {
         reg.write(value);
     }
 
+    /// Read one byte with one 8-bit access (the RTL8111H's command and
+    /// status registers).
+    pub fn read8(&mut self, offset: usize) -> u8 {
+        let _ = self.reg(offset & !3); // bounds
+        let ptr = NonNull::new((self.base + offset) as *mut ReadOnly<u8>).expect("mmio: null");
+        // SAFETY: as in `read16`.
+        let mut reg = unsafe { UniqueMmioPointer::new(ptr) };
+        reg.read()
+    }
+
     /// Write one byte with one 8-bit access (PCI config registers that
     /// only react to byte writes).
     pub fn write8(&mut self, offset: usize, value: u8) {

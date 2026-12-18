@@ -19,7 +19,8 @@ Keep them current when you change what they describe; keep this file to the map 
   `src/arch/{aarch64,x86_64}/` = **all** CPU-specific code (API in `arch/mod.rs`); `src/platform/` =
   DTB / PVH / Multiboot2 / ACPI discovery into `BootInfo`; `src/mm/` (stacks, heap = `talc`, page
   tables, DMA); `src/smp.rs`, `irq.rs`, `timer.rs` (tickless), `executor.rs` (priority async, pinned
-  tasks); `src/drivers/` (virtio-net, igb, genet (the Pi's own port), virtio-blk, virtio-scsi,
+  tasks); `src/drivers/` (virtio-net, igb, rtl8168 (Realtek RTL8111H),
+  genet (the Pi's own port), virtio-blk, virtio-scsi,
   sdhci, ahci, nvme, watchdogs, CCP TRNG, the Pi's I2C (RTC), RNG and firmware mailbox,
   virtio-rng, virtio-serial, CPU temperature (apu4, the Pi), the console on the screen);
   `src/config.rs` (boot-time `Config`), `store.rs`,
@@ -41,12 +42,13 @@ Keep them current when you change what they describe; keep this file to the map 
   on a screen), `ps2-kbd` (its keyboard), `devtree` (the aarch64 device tree reader), `config` (`config.toml` schema v2, docs/config-v2.md),
   `config-store` (power-fail-safe store), `boot-image`, `install-image` (installer image format,
   docs/install.md), `disk-health` + `ata` (disk health, docs/disk-health.md), `nvme` (M20: NVMe
-  commands, queues, Identify, health logs), `pcf85063` (the CM4 IO board's RTC).
+  commands, queues, Identify, health logs), `pcf85063` (the CM4 IO board's RTC), `rtl8168`
+  (RTL8111H registers and descriptors, docs/realtek-nic.md).
 - `fuzz/`: cargo-fuzz targets (own workspace, nightly; fuzz/README.md): `fwd`, `pppoe`, `dns`,
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
   `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `data`, `dns_tcp`,
   `auth`, `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`, `ata`, `nvme`, `blocklist`,
-  `http_client`, `json_patch` (seeds in `fuzz/seeds/json_patch`), `dtb`, `rtc`,
+  `http_client`, `json_patch` (seeds in `fuzz/seeds/json_patch`), `dtb`, `rtc`, `rtl8168`,
   `backup` (seeds in `fuzz/seeds/backup`);
   shared builders in `fuzz/src/lib.rs`.
 - `efi/`: `leatos-efi`, the UEFI loader for x86_64 and aarch64 (docs/uefi-and-pie.md §3): reads
@@ -82,7 +84,7 @@ Keep them current when you change what they describe; keep this file to the map 
   raspberry-pi (M27: the Pi 4 / CM4; QEMU `raspi4b` done, the board open),
   disk-health (plan: SMART for ATA, NVMe health and NVMe storage), redirect-improvement
   (plan: iptables-style redirects to the router, IPv6 redirects),
-  realtek-nic (plan: RTL8111H driver, M29),
+  realtek-nic (M29: RTL8111H driver, routes on the chip; long runs open),
   web-ui (plan: the web interface from sources in `web/`, built into `mgmt.html`),
   …
 
@@ -233,6 +235,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | device tree (`crates/devtree`, `platform/dtb.rs`), aarch64 boot, spin table, PM power | smoke (HVF; TCG `QEMU_GIC=2`; `SMOKE_CASES=raspi` and its controls), `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64` smoke, aarch64 upgrade-test; fuzz `dtb` |
 | x86 boot, linker scripts | `LEATOS_BOOT=limine scripts/smoke-test.sh` |
 | igb driver, datapath | smoke + lab with `QEMU_NIC=igb` |
+| Realtek driver (`drivers/rtl8168.rs`, `crates/rtl8168`) | no QEMU model: the Proxmox host's free port passed through (docs/realtek-nic.md §7, §10); fuzz `rtl8168` |
 | datapath, VLAN, zones, services | `LAB_GUEST=1` (also `QEMU_SMP=4`, `QEMU_NIC=igb`, x86_64, TCG) |
 | datapath, ports, tasks, NICs | `LAB_PORTS=1` (also `QEMU_SMP=4`, `QEMU_NIC=igb`, x86_64) |
 | neighbors, ARP, device, datapath | `LAB_NEIGH=1` (also `QEMU_SMP=4`, `QEMU_NIC=igb`, x86_64) |

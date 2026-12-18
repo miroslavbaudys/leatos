@@ -1030,6 +1030,7 @@ dependencies = [
  "proto-wg",
  "ps2-kbd",
  "qdisc",
+ "rtl8168",
  "safe-mmio 0.4.2",
  "spin",
  "talc",
@@ -1649,6 +1650,10 @@ dependencies = [
  "spki",
  "zeroize",
 ]
+
+[[package]]
+name = "rtl8168"
+version = "0.1.0"
 
 [[package]]
 name = "rustc_version"

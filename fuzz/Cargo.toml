@@ -43,6 +43,7 @@ ata = { path = "../crates/ata" }
 nvme = { path = "../crates/nvme" }
 devtree = { path = "../crates/devtree" }
 pcf85063 = { path = "../crates/pcf85063" }
+rtl8168 = { path = "../crates/rtl8168" }
 disk-health = { path = "../crates/disk-health" }
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
@@ -278,6 +279,13 @@ bench = false
 [[bin]]
 name = "backup"
 path = "fuzz_targets/backup.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtl8168"
+path = "fuzz_targets/rtl8168.rs"
 test = false
 doc = false
 bench = false

@@ -44,6 +44,7 @@ boot-image.workspace = true
 install-image.workspace = true
 text-screen.workspace = true
 pcf85063.workspace = true
+rtl8168.workspace = true
 proto-http.workspace = true
 config.workspace = true
 auth.workspace = true

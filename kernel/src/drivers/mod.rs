@@ -22,6 +22,8 @@ pub mod nvme;
 pub mod genet;
 #[allow(unsafe_code)] // register window + DMA buffer hand-off (slot ownership)
 pub mod igb;
+#[allow(unsafe_code)] // register window + DMA buffer hand-off (slot ownership)
+pub mod rtl8168;
 #[allow(unsafe_code)] // the register window's constructor (PIO, no DMA)
 pub mod sdhci;
 #[allow(unsafe_code)] // DMA buffer hand-off (submit/complete pairs, driver-owned buffers)
@@ -65,13 +67,15 @@ pub enum Nic {
     // Boxed: virtio-drivers' queue state is large (~2.4 KiB).
     Virtio(alloc::boxed::Box<virtio_net::VirtioNet>),
     Igb(igb::Igb),
+    /// Realtek RTL8111H (docs/realtek-nic.md).
+    Rtl8168(alloc::boxed::Box<rtl8168::Rtl8168>),
     /// The Pi 4 / CM4's own port (from the DTB, not PCI).
     Genet(alloc::boxed::Box<genet::Genet>),
 }
 
 /// Does a driver exist for this PCI function?
 pub fn is_nic(dev: &PciDevice) -> bool {
-    dev.is_virtio_net() || igb::supports(dev)
+    dev.is_virtio_net() || igb::supports(dev) || rtl8168::supports(dev)
 }
 
 impl Nic {
@@ -80,6 +84,10 @@ impl Nic {
             virtio_net::VirtioNet::new(pci, dev)
                 .map(|n| Self::Virtio(alloc::boxed::Box::new(n)))
                 .map_err(|e| alloc::format!("virtio-net: {e:?}"))
+        } else if rtl8168::supports(dev) {
+            let n = rtl8168::Rtl8168::new(pci, dev).map_err(|e| alloc::format!("rtl8168: {e:x?}"))?;
+            crate::println!("  rtl8168         : {}, PHY id {:#010x}", n.model, n.phy_id);
+            Ok(Self::Rtl8168(alloc::boxed::Box::new(n)))
         } else {
             igb::Igb::new(dev)
                 .map(Self::Igb)
@@ -99,6 +107,7 @@ impl Nic {
         match self {
             Self::Virtio(_) => "virtio-net",
             Self::Igb(n) => n.model,
+            Self::Rtl8168(n) => n.model,
             Self::Genet(_) => "genet",
         }
     }
@@ -107,7 +116,7 @@ impl Nic {
     pub fn prepare_msix(&mut self, pci: &Pci, dev: &PciDevice) -> Result<(), ()> {
         match self {
             Self::Virtio(n) => n.route_msix(pci, dev, 0).map_err(|_| ()),
-            Self::Igb(_) | Self::Genet(_) => Ok(()),
+            Self::Igb(_) | Self::Rtl8168(_) | Self::Genet(_) => Ok(()),
         }
     }
 
@@ -125,6 +134,7 @@ impl Nic {
         match self {
             Self::Virtio(_) => {} // virtio-drivers enables queue interrupts at init
             Self::Igb(n) => n.enable_irq(msix, tx_vector, itr_us, tx_itr_us),
+            Self::Rtl8168(n) => n.enable_irq(msix),
             Self::Genet(n) => n.enable_irq(),
         }
     }
@@ -132,7 +142,7 @@ impl Nic {
     /// RX interrupt moderation in µs, if the NIC has it (igb; 0 = none).
     pub fn rx_moderation_us(&self) -> Option<u32> {
         match self {
-            Self::Virtio(_) | Self::Genet(_) => None,
+            Self::Virtio(_) | Self::Rtl8168(_) | Self::Genet(_) => None,
             Self::Igb(n) => Some(n.itr_us()),
         }
     }
@@ -166,6 +176,7 @@ impl Nic {
         match self {
             Self::Virtio(_) => {}
             Self::Igb(n) => n.update_stats(),
+            Self::Rtl8168(n) => n.update_stats(),
             Self::Genet(n) => n.update_stats(),
         }
     }
@@ -174,7 +185,7 @@ impl Nic {
     /// `false` = not armed (no TX vector, or room again: transmit).
     pub fn arm_tx_irq(&mut self) -> bool {
         match self {
-            Self::Virtio(_) | Self::Genet(_) => false,
+            Self::Virtio(_) | Self::Rtl8168(_) | Self::Genet(_) => false,
             Self::Igb(n) => n.arm_tx_irq(),
         }
     }
@@ -183,6 +194,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.mac(),
             Self::Igb(n) => n.mac(),
+            Self::Rtl8168(n) => n.mac(),
             Self::Genet(n) => n.mac(),
         }
     }
@@ -192,6 +204,7 @@ impl Nic {
         match self {
             Self::Virtio(_) => None,
             Self::Igb(n) => n.link_changed(),
+            Self::Rtl8168(n) => n.link_changed(),
             Self::Genet(n) => n.link_changed(),
         }
     }
@@ -204,6 +217,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.self_masking(),
             Self::Igb(n) => n.self_masking(),
+            Self::Rtl8168(n) => n.self_masking(),
             Self::Genet(_) => false,
         }
     }
@@ -214,6 +228,7 @@ impl Nic {
     pub fn unmask_irq(&mut self) -> (bool, bool) {
         match self {
             Self::Virtio(n) => n.unmask_irq(),
+            Self::Rtl8168(n) => n.unmask_irq(),
             Self::Igb(n) => {
                 n.unmask_irq();
                 (false, false)
@@ -226,6 +241,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.ack_interrupt(),
             Self::Igb(n) => n.ack_interrupt(),
+            Self::Rtl8168(n) => n.ack_interrupt(),
             Self::Genet(n) => n.ack_interrupt(),
         }
     }
@@ -234,6 +250,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.receive(),
             Self::Igb(n) => n.receive(),
+            Self::Rtl8168(n) => n.receive(),
             Self::Genet(n) => n.receive(),
         }
     }
@@ -242,6 +259,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.reap_tx(),
             Self::Igb(n) => n.reap_tx(),
+            Self::Rtl8168(n) => n.reap_tx(),
             Self::Genet(n) => n.reap_tx(),
         }
     }
@@ -250,6 +268,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.can_transmit(),
             Self::Igb(n) => n.can_transmit(),
+            Self::Rtl8168(n) => n.can_transmit(),
             Self::Genet(n) => n.can_transmit(),
         }
     }
@@ -259,6 +278,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.transmit(pkt),
             Self::Igb(n) => n.transmit(pkt),
+            Self::Rtl8168(n) => n.transmit(pkt),
             Self::Genet(n) => n.transmit(pkt),
         }
     }
@@ -270,6 +290,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.kick_tx(),
             Self::Igb(n) => n.kick_tx(),
+            Self::Rtl8168(n) => n.kick_tx(),
             Self::Genet(n) => n.kick_tx(),
         }
     }
@@ -279,6 +300,7 @@ impl Nic {
         match self {
             Self::Virtio(n) => n.stats,
             Self::Igb(n) => n.stats,
+            Self::Rtl8168(n) => n.stats,
             Self::Genet(n) => n.stats,
         }
     }

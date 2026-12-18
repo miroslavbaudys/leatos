@@ -1,9 +1,10 @@
 # Realtek NICs: RTL8111H, later RTL8125 (M29)
 
-Status: **planned** (2026-12-18), nothing written yet. The goal is a driver for the Realtek PCIe
-NICs found in most cheap mini PCs and many ARM router boards, next to `drivers/igb.rs`. First the
-RTL8111H (also sold as RTL8168H, 1 Gbit/s), because two of them are at hand; then the RTL8125
-(2.5 Gbit/s), which shares the design but not all registers.
+Status: **driver written, routes 935 Mbit/s on the chip** (2026-12-18, §10), in a VM with the NIC
+passed through. Open: the rest of steps 4–7 (long runs, latency, upgrades).
+The goal is a driver for the Realtek PCIe NICs found in most cheap mini PCs and many ARM router
+boards, next to `drivers/igb.rs`. First the RTL8111H (also sold as RTL8168H, 1 Gbit/s), because two
+of them are at hand; then the RTL8125 (2.5 Gbit/s), which shares the design but not all registers.
 
 ## 1. Why, and what it opens
 
@@ -51,6 +52,14 @@ From the BSD drivers (§4), checked 2026-12-18; everything here is to be confirm
   bit 19) is opened. **Stop:** close the gate, wait for the TX queue (`TXCFG` bit 11) and both
   FIFOs (0xd3, bits 4 and 5) to drain, clear the enable bits, then reset. The older chips' stop
   command (`STOPREQ`) can wedge this one.
+- **It switches itself off:** about 11 ms after some PHY mode changes (leaving power-down, for one)
+  the chip clears its own RX / TX enable bits, before the link comes up (found on the chip, §10;
+  not in the BSD drivers' code or comments that we read).
+- **Registers are slow:** 6.1 µs per read on the bare host, whatever the link does. Writes are
+  posted (the CPU goes on at once), but the chip takes about 6 µs for each, and a read waits for
+  those before it: 18 writes and a read take 122 µs.
+- **A reset** clears only the two enable bits and the chip's place in the rings; every other
+  register keeps its value. It is done at the first look.
 - **PHY:** internal, through `PHYAR` (0x60); link state in one byte at 0x6c.
 - **Drop counter:** in a 64-byte block the chip writes to memory on request (`DUMPSTATS`, 0x10);
   the missed-packet count in it is only 16 bits wide.
@@ -70,7 +79,9 @@ Realtek publishes no full datasheet for this chip. leatos is MIT / Apache-2.0, s
 ## 5. Risks
 
 1. **The lost doorbell (§3).** It would show up as rare latency spikes, the thing this router
-   exists to prevent. The driver counts the times it had to ring again, and step 5 tests for it.
+   exists to prevent. The driver rings again at every reap that leaves frames, keeps the TX-done
+   interrupt on so that a reap happens, and reports and restarts a ring stuck for a second. Step 5
+   tests for it.
 2. **No QEMU model.** QEMU has the RTL8139, a different chip. CI-style lab runs cannot cover this
    driver; it is tested on the Proxmox host only, so as much as possible goes into a host-tested
    crate (§6).
@@ -99,12 +110,17 @@ and the counter block (length below the FCS, over the buffer, a frame without st
   (8 × 1514) as igb: that limit, not the ring, is what keeps the queue in CAKE.
 - **TX:** `transmit` fills the descriptor, `kick_tx` rings once per batch. `reap_tx` rings again
   when frames are left.
+- **Restart:** `keep_enabled` (when an interrupt reports a link change, and once a second) looks
+  whether the chip switched itself off; then it resets it, refreshes both rings in memory and
+  enables it again: one register read. Nothing cheaper works (§10). Frames in flight are lost.
 - **RX:** one buffer per frame; a frame that spans descriptors is dropped up to and including its
   end (igb's `rx_discard`). If the pool is empty the buffer is reused and the frame dropped.
 - **Interrupts:** one vector. The chip does not mask itself when it fires, so `ack_interrupt`
-  writes `IMR` = 0 and clears `ISR`, and `unmask_irq` restores `IMR` and reports work that came in
-  between, as virtio does. `has_tx_vector` = false at first: a blocked sender polls, as with
-  virtio and GENET. Step 7 measures whether that is good enough.
+  writes `IMR` = 0, and `unmask_irq` clears `ISR`, restores `IMR`, reads `ISR` once (which also
+  tells of a link change) and reports work that came in between, as virtio does. One slow read
+  (§3) per interrupt. TX completions interrupt on the same vector (the lost doorbell needs it), so a
+  blocked sender is woken by them; `has_tx_vector` = false. Step 7 measures the cost, and whether
+  that read can go too (if a cause already pending fires when `IMR` is restored) or moderation pays.
 - **Moderation off** (`INTRMOD` = 0), no flow control, no checksum or segmentation offload, no
   jumbo frames. Promiscuous mode off; broadcast, all multicast and our own MAC accepted.
 
@@ -129,10 +145,10 @@ reports `null`.
 | # | Step | Done when |
 |---|---|---|
 | 1 | Set-up: cable, VM with the NIC passed through, baseline under Linux | a Linux VM reaches line rate through it; the VM restarts 10 times and the NIC returns each time |
-| 2 | `crates/rtl8168`, tests, fuzz target | `cargo test`, 10 minutes of fuzzing clean |
-| 3 | Probe: version, MAC, reset, PHY, link | boot log shows version and MAC as Linux does; pulling the cable is reported. Control: a wrong version mask is refused, and the boot goes on |
+| 2 ✅ | `crates/rtl8168`, tests, fuzz target | `cargo test`, 10 minutes of fuzzing clean |
+| 3 ✅ | Probe: version, MAC, reset, PHY, link | boot log shows version and MAC as Linux does; pulling the cable is reported. Control: a wrong version mask is refused, and the boot goes on |
 | 4 | RX, TX, interrupts | a client gets a lease and reaches the web interface; 24 h idle without an interrupt storm or a lost one |
-| 5 | Load: 1 Gbit/s each way and both ways, 64-byte frames, the doorbell | no stall in 1 h; the re-ring counter is above 0 (else the case was not reached). Control: the re-ring removed, frames get stuck |
+| 5 | Load: 1 Gbit/s each way and both ways, 64-byte frames, the doorbell | no "no progress" line in 1 h, also with the cable pulled under load. Control: the re-ring removed, frames get stuck (if not, the case was not reached) |
 | 6 | Restart paths: in-RAM upgrade under load, VM reset under load, watchdog reset | link and traffic return each time. Control: `Drop` without the stop sequence, judged by the IOMMU faults in the host's log |
 | 7 | Latency: `bufferbloat.sh` shaped, compared with virtio and Linux | no worse than virtio in the same VM; CPU per Mbit/s recorded; decide on TX interrupts and moderation |
 | 8 | INTx and aarch64 | only once an aarch64 board has working PCIe (docs/raspberry-pi.md steps 5, 6) |
@@ -159,3 +175,44 @@ After each kernel step: `cargo kcheck-x86`, clippy for both architectures, and s
   bare metal.
 - Bare metal on an N100 box: boot from USB through `leatos-efi` would also test the rest of such a
   machine. The Proxmox host is the only one at hand; not planned.
+
+## 10. Results on the chip (2026-12-18)
+
+On the Proxmox host's free port, passed through to a KVM guest (`-device vfio-pci`, kernel started
+with `-kernel`), no cable:
+
+- **Probe:** version, MAC (as Linux shows it) and PHY (`0x001cc800`) found; MSI-X. 10 VM restarts in
+  a row found it again: VFIO's bus reset works for this chip. No IOMMU fault in any run. `ethtool`
+  had shown no PHY patch loaded on this port.
+- **Control:** with another version in `rtl8168::model`, the chip is refused
+  (`UnknownVersion(54000000)`) and the router boots on with its other ports.
+- **Fuzzing:** target `rtl8168`, 10 minutes, 85 M runs, clean.
+- **Loopback** (throwaway code in the driver's start: PHY control = 0x4140, frames with a pattern to
+  its own MAC, rings polled): 1,000,000 frames of 60–1514 bytes back, every byte right, 737 Mbit/s
+  with 32 frames outstanding; 200,000 of 60 bytes in 414 ms. The MAC's own loopback (`TXCFG` bits
+  17, 18) moves no frame without a link.
+- **Found this way:** the chip switching itself off (§3). At first no frame moved at all; with the
+  enable bits merely set again, a link drop under load left 12 frames stuck for good. With the
+  restart: 4 × 5 link drops under load, traffic went on each time, about 96 of 200,000 frames lost
+  per run, none damaged. Runs with drops took 2–3 s longer, which is not explained: look again with
+  a cable (step 5).
+- **Cheaper than a reset?** No: setting the enable bits again, or loading the TX ring's address
+  again before, between or after that, left the port dead in 120 of 120 link drops, also with
+  nothing in flight; a reset worked each time. The first restart also wrote all settings again, for
+  nothing: 231 µs. Without that: 120 of 120 link drops recovered, the longest hold of the core
+  118 µs in the VM with the interrupt's own accesses in it (277 µs before).
+- **QEMU traps every register access** to this chip: its `vfio-rtl8168-window` quirk sits in the
+  register page (0x70–0x77), so KVM cannot map the page. A read takes 14–16 µs in the VM, a write
+  8 µs. No option turns it off. Bare metal will do better than any number from a VM here.
+- **With a cable** to a Raspberry Pi CM4 (Raspberry Pi OS), the chip as `lan0`, the WAN virtio to an
+  iperf3 server on the host; Linux's PHY patch was loaded by then (until a power cycle):
+  - TCP routed with NAT 935 Mbit/s each way; 200 pings, none lost, 0.40 ms on average.
+  - CPU: idle 0 %; at 100 Mbit/s about 12 % of each datapath core; at full rate both about 100 %,
+    with QEMU's traps in it.
+  - The link dropped 6 times under full load (3 renegotiations, 3 times the CM4's port down for
+    1 s): traffic went on each time, 4 to 6 s after the drop with the renegotiation in
+    it. **The chip did not switch itself off in any of them**, so the restart ran for none. Seen so
+    far only when our side's PHY leaves power-down or changes mode: at start-up, and not every time.
+
+Not tested yet: latency under load, small frames, the drop counter, upgrades, an hour of load, the
+chip without the PHY patch under traffic.
