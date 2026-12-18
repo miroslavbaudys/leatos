@@ -15,6 +15,8 @@
 #   scripts/apu-upload.sh --persist --stable-secs 60   # longer stability window before confirming
 #   scripts/apu-upload.sh --confirm | --revert # confirm / roll back the running trial kernel
 #   scripts/apu-upload.sh --host ROUTER_IP --cmdline "mgmt=wan mgmt_pass=... shape_up=20000"
+#   scripts/apu-upload.sh --pi --host H --persist   # a Raspberry Pi CM4: the aarch64 kernel, the
+#                                              # password from target/cm4/mgmt-pass
 #   scripts/apu-upload.sh --debug              # debug kernel (bigger, slower)
 #   scripts/apu-upload.sh --reboot             # only reboot the router
 #   scripts/apu-upload.sh --features fault-hang --cmdline "... cores=1"
@@ -47,12 +49,15 @@ PERSIST=0
 CONFIRM=1
 STABLE=30
 TRIAL_OP=
+ARCH=x86_64
+BOARD_DIR=target/apu4
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --host) HOST="$2"; shift ;;
     --pass) PASS="$2"; shift ;;
     --tunnel) TUNNEL="$2"; shift ;;
     --cmdline) CMDLINE="$2"; shift ;;
+    --pi) ARCH=aarch64 BOARD_DIR=target/cm4 ;;
     --debug) PROFILE=debug ;;
     --features) FEATURES="$2"; shift ;;
     --reboot) REBOOT=1 ;;
@@ -61,15 +66,15 @@ while [[ $# -gt 0 ]]; do
     --stable-secs) STABLE="$2"; shift ;;
     --confirm) TRIAL_OP=confirm ;;
     --revert) TRIAL_OP=revert ;;
-    -h | --help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
 done
 [[ "$PERSIST" == 1 && -n "$CMDLINE" ]] && { echo "--persist: a stored kernel boots with the boot disk's command line (no --cmdline)" >&2; exit 2; }
 [[ -n "$HOST" ]] || { echo "no router: --host ADDR or LEATOS_HOST" >&2; exit 2; }
-if [[ -z "$PASS" && -f target/apu4/mgmt-pass ]]; then PASS="$(cat target/apu4/mgmt-pass)"; fi
-[[ -n "$PASS" ]] || { echo "no password: --pass, LEATOS_PASS or target/apu4/mgmt-pass" >&2; exit 2; }
+if [[ -z "$PASS" && -f "$BOARD_DIR/mgmt-pass" ]]; then PASS="$(cat "$BOARD_DIR/mgmt-pass")"; fi
+[[ -n "$PASS" ]] || { echo "no password: --pass, LEATOS_PASS or $BOARD_DIR/mgmt-pass" >&2; exit 2; }
 URL="http://$HOST"
 
 # /api/status, re-opening the tunnel first when nothing listens at the host
@@ -130,11 +135,11 @@ if [[ -n "$TRIAL_OP" ]]; then
   exit $?
 fi
 
-args=(build -p leatos-kernel --target x86_64-unknown-none --quiet)
+args=(build -p leatos-kernel --target "$ARCH-unknown-none" --quiet)
 [[ "$PROFILE" == release ]] && args+=(--release)
 [[ -n "$FEATURES" ]] && args+=(--features "$FEATURES")
 cargo "${args[@]}"
-ELF="target/x86_64-unknown-none/$PROFILE/leatos"
+ELF="target/$ARCH-unknown-none/$PROFILE/leatos"
 # Strip debug info (12 MiB -> < 1 MiB) when llvm-objcopy is available.
 OBJCOPY="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-objcopy"
 UPLOAD="$(mktemp -t leatos-upload.XXXXXX)"

@@ -108,7 +108,7 @@ data (documentation addresses, made-up devices), not a real network.
 | QEMU aarch64 `virt` (HVF on Apple Silicon) | `cargo krun` |
 | QEMU x86_64 q35 | `cargo krun-x86` |
 | PC Engines apu4 (4× Intel i211) | `scripts/apu-image.sh` → SD card image (Limine + Multiboot2); `--iso`: the installer, e.g. onto the mSATA disk |
-| Raspberry Pi CM4 (work in progress: one port, no PCIe yet) | set up by hand, no ready image yet ([docs/raspberry-pi.md](docs/raspberry-pi.md) §4) |
+| Raspberry Pi CM4 (work in progress: one port, no PCIe yet) | `scripts/pi-image.sh` → eMMC image, tested in QEMU, not yet on a board ([docs/raspberry-pi.md](docs/raspberry-pi.md) §4) |
 | QEMU Raspberry Pi 4B (no network) | `QEMU_MACHINE=raspi4b cargo krun` |
 | Proxmox VE (KVM) | `scripts/proxmox-create.sh` prints the `qm` commands for a VM ([docs/proxmox.md](docs/proxmox.md)) |
 | A Proxmox VE q35 VM's layout (emulated) | `QEMU_PROXMOX=1` with `QEMU_DISK=` an image, or `QEMU_CDROM=` the installer ISO (`scripts/apu-image.sh --iso`) |

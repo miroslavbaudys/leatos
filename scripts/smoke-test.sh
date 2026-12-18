@@ -85,7 +85,9 @@
 #                crate::rtc): its bus from the DTB (I2C0, GPIO 44/45), nobody at 0x51 = none
 #                and no hang; an EEPROM at 0x51 on that bus holding the RTC's registers is
 #                read as the clock and becomes wallclock's hint; with the OS flag set the
-#                time is refused (the flag's own control). The PM block's hardware
+#                time is refused (the flag's own control). pi-image.sh's image (needs
+#                mtools): its kernel and arguments load its seeded config; control:
+#                another store_id. The PM block's hardware
 #                watchdog: armed at 15 s (QEMU 11.2 on; before it QEMU resets at once, so
 #                qemu-run.sh sets hw_watchdog=0 and the line must say so), and with QEMU
 #                11.2 on a hung single core is reset by it (else SKIP)
@@ -496,6 +498,36 @@ open(sys.argv[1], "wb").write(b)' "$LOG.rtc" "$flag"
         && has "smp             : 4 of 4 core(s) online" && has "leatos: boot ok"; then ok=1; fi
       result "  ... booted again: the unconfirmed trial is rolled back" "$ok"
       rm -f "$LOG.emmc" "$LOG.elf"
+      # scripts/pi-image.sh: the kernel and arguments its boot partition gives the firmware
+      # (which QEMU does not run), the image as the eMMC: the seeded config is loaded. Control:
+      # another store_id, so the store is not this image's.
+      if command -v mformat >/dev/null; then
+        printf 'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "10.44.0.1/24"\n' >"$LOG.toml"
+        scripts/pi-image.sh --features smoke-test --debug --config "$LOG.toml" --out "$LOG.emmc" >/dev/null
+        mcopy -n -i "$LOG.emmc@@1048576" ::/leatos.img "$LOG.img"
+        kargs="$(mtype -i "$LOG.emmc@@1048576" ::/cmdline.txt)"
+        named="$(mtype -i "$LOG.emmc@@1048576" ::/config.txt | grep -c '^kernel=leatos.img$' || true)"
+        # QEMU wants a power of two.
+        dd if=/dev/zero of="$LOG.emmc" bs=1048576 seek=127 count=1 conv=notrunc 2>/dev/null
+        export QEMU_EXTRA="$extra_before -drive if=none,id=emmc,format=raw,file=$LOG.emmc -device emmc,drive=emmc,bus=/generic-sdhci/sd-bus"
+        for id in image other; do
+          [[ "$id" == image ]] || kargs="store_id=0123456789abcdef"
+          BOOT_FILE="$LOG.img" QEMU_MACHINE=raspi4b boot smoke-test "$kargs"
+          ok=0
+          if [[ "$id" == image ]]; then
+            if [[ "$named" == 1 ]] && has "config          : stored (slot A, seq 1), lan 10.44.0.1/24" && has "leatos: boot ok"; then ok=1; fi
+            result "  ... pi-image.sh's image: its kernel, arguments and seeded config" "$ok"
+          else
+            if has "config          : defaults (no store)" && has "leatos: boot ok"; then ok=1; fi
+            result "  ... control: another store_id, its config is not used" "$ok"
+          fi
+          grep -E "^  (store|config)  *:" "$LOG" | cut -c1-150 | sed 's/^/        /' || true
+        done
+        export QEMU_EXTRA="$extra_before"
+        rm -f "$LOG.emmc" "$LOG.img" "$LOG.toml"
+      else
+        echo "  [SKIP] ... pi-image.sh's image (needs mtools: brew install mtools)"
+      fi
       ;;
     wdt-hw)
       # 10 s hardware timeout; one core, so no software check can run.
