@@ -240,6 +240,8 @@ pub struct Genet {
     mac: [u8; 6],
     /// Last reported link state (for [`Self::link_changed`]).
     link_reported: Option<(bool, u32, bool)>,
+    /// A `BMSR` read was started for the next [`Self::link_changed`].
+    link_read: bool,
     /// RX frames the hardware dropped (no descriptor), last reading.
     discards_last: u16,
     pub phy_id: u32,
@@ -272,6 +274,7 @@ impl Genet {
             tx_unkicked: 0,
             mac: [0; 6],
             link_reported: None,
+            link_read: false,
             discards_last: 0,
             phy_id: 0,
             stats: Stats::default(),
@@ -398,9 +401,13 @@ impl Genet {
         self.regs.write32(TDMA_REGS + DMA_RING_CFG, 1 << DEFAULT_RING);
     }
 
-    fn mdio(&mut self, cmd: u32) -> Option<u32> {
+    fn mdio_start(&mut self, cmd: u32) {
         self.regs.write32(MDIO_CMD, cmd);
         self.regs.write32(MDIO_CMD, cmd | MDIO_START_BUSY);
+    }
+
+    fn mdio(&mut self, cmd: u32) -> Option<u32> {
+        self.mdio_start(cmd);
         let end = timer::uptime() + Duration::from_millis(20);
         loop {
             let c = self.regs.read32(MDIO_CMD);
@@ -414,8 +421,12 @@ impl Genet {
         }
     }
 
+    fn read_cmd(&self, reg: u8) -> u32 {
+        MDIO_RD | u32::from(self.phy) << 21 | u32::from(reg) << 16
+    }
+
     fn phy_read(&mut self, reg: u8) -> Option<u16> {
-        let c = self.mdio(MDIO_RD | u32::from(self.phy) << 21 | u32::from(reg) << 16)?;
+        let c = self.mdio(self.read_cmd(reg))?;
         (c & MDIO_READ_FAIL == 0).then_some(c as u16)
     }
 
@@ -486,8 +497,25 @@ impl Genet {
 
     /// The link state, if it changed since the last call; a new link also
     /// sets the MAC's speed and duplex and tells the RGMII block.
+    ///
+    /// While the link is up this never waits for the MDIO bus (the caller
+    /// holds the port's lock): each call starts a `BMSR` read and the next
+    /// one, a second later, collects it. The link bit latches low, so one
+    /// read shows any drop since the last, however short; only then, or
+    /// with the link down, is the PHY read here and waited for.
     pub fn link_changed(&mut self) -> Option<(bool, u32, bool)> {
-        let l = self.link();
+        let still_up = core::mem::take(&mut self.link_read) && {
+            let c = self.regs.read32(MDIO_CMD);
+            c & (MDIO_START_BUSY | MDIO_READ_FAIL) == 0 && c as u16 & BMSR_LINK != 0
+        };
+        let l = match self.link_reported {
+            Some(l) if still_up => l,
+            _ => self.link(),
+        };
+        if l.0 {
+            self.mdio_start(self.read_cmd(BMSR));
+            self.link_read = true;
+        }
         if self.link_reported == Some(l) {
             return None;
         }

@@ -10,6 +10,10 @@ pub fn frequency() -> u64 {
     CNTFRQ_EL0.get().max(1)
 }
 
+/// Every core reads one counter (the architecture's system counter), so
+/// they cannot drift apart.
+pub const ONE_COUNTER: bool = true;
+
 /// Where [`frequency`] came from (firmware sets CNTFRQ); no cross-check.
 pub fn frequency_source() -> (&'static str, Option<u64>) {
     ("CNTFRQ", None)

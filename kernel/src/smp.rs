@@ -264,7 +264,7 @@ pub fn log_recheck(bounds: &[Option<(i64, i64)>; MAX_CORES], label: &str, force:
     }
 }
 
-/// `counter_check_s=N` (default 3600; 0: never): the hourly recheck on
+/// `counter_check_s=N` (default 3600, on aarch64 hardware 0: never): the hourly recheck on
 /// core 0, logged when its verdict changes (the boot selftest logs the
 /// first recheck).
 pub fn spawn_recheck() {

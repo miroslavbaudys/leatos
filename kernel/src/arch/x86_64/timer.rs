@@ -213,6 +213,9 @@ pub fn frequency() -> u64 {
     TSC_HZ.call_once(calibrate).0
 }
 
+/// Each core has its own TSC.
+pub const ONE_COUNTER: bool = false;
+
 /// Where [`frequency`] came from, and the PIT's own measurement (Hz) as a
 /// cross-check (the boot line `timer`).
 pub fn frequency_source() -> (&'static str, Option<u64>) {

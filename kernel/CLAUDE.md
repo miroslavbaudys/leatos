@@ -83,8 +83,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   after `upgrade::boot`, so the loader can still enter a stored kernel. At bring-up each
   core's counter is checked against core 0's (ping-pong, `arch::timer::ticks_ordered`; boot line
   `counter sync`, logged only; `counter_skew_ns=` is the control); rechecked from core 0 at run
-  time (`recheck_counters`: an answer task per core; hourly, `counter_check_s=`, logged on a
-  verdict change; once by the boot selftest).
+  time (`recheck_counters`: an answer task per core; hourly but on aarch64 hardware,
+  `counter_check_s=`, logged on a verdict change; once by the boot selftest).
   - Tasks are pinned (`executor::spawn_on`; `net::stack::layout`): `dp_ctl` always on 0; with
     ≥ 4 cores alone there and `dp_down` on 1, `dp_up` on 2, `svc` on 3 (`ctl_core=0`: as with 3);
     with 3 `dp_down` on 0, `dp_up` on 1, `svc` on 2; with 2 both directions on 0 and `svc` on 1.
@@ -208,7 +208,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   Descriptors in its registers; one RX / TX ring (16); packet buffers lent with
   `arch::cpu::dma_to_device` / `dma_from_device` (non-coherent DMA, on CPU addresses; the
   pool's slab is cache-line aligned, checked against `arch::cpu::dcache_line`); PHY over MDIO
-  (BCM54210PE, RGMII delays as Linux sets them);
+  (BCM54210PE, RGMII delays as Linux sets them; while the link is up its check starts a read and
+  the next one collects it, never waiting);
   RX interrupt level SPI (MBDONE), TX reaped by polling.
 - `bcm2835_i2c.rs`: the BCM2711's BSC I2C master for the CM4 IO board's RTC (`src/rtc.rs`):
   polled, bounded waits, transfers within the 16-byte FIFO (started, then fed; reads drained as

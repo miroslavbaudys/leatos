@@ -1408,10 +1408,12 @@ pub fn bootlog_off() -> bool {
 }
 
 /// `counter_check_s=N`: how often core 0 checks the other cores' counters
-/// against its own again at run time (`smp::spawn_recheck`; default 3600,
-/// 0 = only at boot).
+/// against its own again at run time (`smp::spawn_recheck`; 0 = only at
+/// boot). Default 3600, but 0 on hardware whose cores read one counter
+/// (aarch64): nothing to find there, and both cores spin for the check.
 pub fn counter_check_s() -> u64 {
-    arg_u64(bootargs(), "counter_check_s").unwrap_or(3600)
+    let default = if crate::arch::timer::ONE_COUNTER && !virtual_machine() { 0 } else { 3600 };
+    arg_u64(bootargs(), "counter_check_s").unwrap_or(default)
 }
 
 /// `counter_skew_ns=N`: every secondary core answers `smp`'s counter check

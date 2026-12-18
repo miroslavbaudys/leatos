@@ -39,8 +39,9 @@
 //!   aarch64: PSCI `CPU_ON`, or the spin table of `BootInfo::cpu_release`),
 //!   `cores_stoppable()` (false with a spin table: the other cores start
 //!   after `upgrade::boot` then, so a stored kernel can be entered)
-//! - `timer`: `frequency`, `frequency_source` (where it came from, and an
-//!   independent measurement if there is one), `ticks`, `ticks_ordered` (after
+//! - `timer`: `ONE_COUNTER` (all cores read the same one), `frequency`,
+//!   `frequency_source` (where it came from, and an independent
+//!   measurement if there is one), `ticks`, `ticks_ordered` (after
 //!   every earlier instruction: cross-core comparisons), `set_deadline`, `stop`,
 //!   `mask_from_irq`
 //! - `mmu`: descriptor encoding (`LEVELS`, `TOP_LEVEL_SHIFT`, `VA_BITS`,

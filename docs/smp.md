@@ -114,7 +114,8 @@ does one 64-bit access. TCG answered either way.
   every 50 µs, at most 1 s), then the same 1000 rounds, both cores
   spinning for them (about 0.1 ms). An answer task that started late,
   for an earlier core, stops at once. Hourly (`counter_check_s=`, 0 =
-  boot only), logged when the verdict changes; the boot selftest runs it
+  boot only, the default on aarch64 hardware: its cores read one system
+  counter, and the check held a CM4 core for 0.35 ms), logged when the verdict changes; the boot selftest runs it
   once and logs `counter sync : recheck: …`, which the smoke boot case
   requires with `QEMU_SMP` > 1 (control `counter_skew_ns=1000000`:
   `recheck: cores DIFFER`, +1 ms AHEAD).
