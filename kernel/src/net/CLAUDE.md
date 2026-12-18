@@ -45,6 +45,11 @@ The only coupling between the datapath and the services:
   pushed when a frame is queued on the port.
 - `Control` messages (WAN lease, zone `Policy`, reboot/exec), `dp_kick`/`svc_kick` events.
 
+**`svc` and the disk:** `svc` awaits its store operations one at a time. The long ones (a kernel
+stored, the blocklist set, the saved log read) run in `svc::serve_during`, which serves DNS, DHCP,
+NTP and TCP whenever the disk driver yields; a new long one must too. Config and lease saves wait
+alone (short, and their order matters). The web, CLI, WAN and WireGuard control planes wait in both.
+
 ## The router's own stack (no host stack; docs/own-tcp.md, docs/local-stack.md)
 
 Per link a `svc::HostIf`: its addresses and routes (`fwd::local::LocalLink`), its TCP

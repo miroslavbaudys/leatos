@@ -562,6 +562,34 @@ fn redirected_tcp(l4: &[u8]) -> bool {
     l4.len() >= 4 && u16::from_be_bytes([l4[2], l4[3]]) == 53
 }
 
+/// How often [`serve_during`] runs the services without a frame waiting
+/// (DNS retries, DHCP expiry, TCP timers).
+const SERVE_EVERY: Duration = Duration::from_millis(1);
+
+/// Run `work` (a long store operation) to its end, with DNS, DHCP, NTP and
+/// the TCP stack served whenever it waits for the disk: the drivers yield
+/// between sectors or requests. Everything else of the services task (web
+/// requests, the CLI, the WAN's and WireGuard's control planes) waits, so
+/// nothing else can start a store operation or change the config meanwhile.
+/// Only for work whose result does not depend on leases or hosts.
+async fn serve_during<F: Future>(work: F, hosts: &mut [HostIf], services: &mut LanServices, sh: &Shared) -> F::Output {
+    let mut work = core::pin::pin!(work);
+    let mut last = timer::Instant::now();
+    core::future::poll_fn(|cx| {
+        if let core::task::Poll::Ready(v) = work.as_mut().poll(cx) {
+            return core::task::Poll::Ready(v);
+        }
+        if last.elapsed() >= SERVE_EVERY || sh.links.iter().any(|l| !l.local_rx.lock().is_empty()) {
+            poll_stacks(hosts, sh);
+            services.step(hosts, sh);
+            poll_stacks(hosts, sh);
+            last = timer::Instant::now();
+        }
+        core::task::Poll::Pending
+    })
+    .await
+}
+
 /// The router stack's receive and send for every link: frames from the
 /// datapath (`local_rx`) to `net::local` (UDP, ICMP echo, IGMP / MLD
 /// queries) or the link's TCP; anything else for the router is dropped
@@ -971,12 +999,13 @@ pub async fn run(
         if crate::datapart::take_changed() {
             services.blocklist_save_soon();
         }
-        // Lists changed: the set goes to the data partition (yields
-        // while the disk works).
+        // Lists changed: the set goes to the data partition (megabytes:
+        // DNS and DHCP are served meanwhile).
         if let Some(st) = store.as_mut().filter(|s| s.data().is_some())
             && let Some(payload) = services.blocklist_save()
         {
-            crate::datapart::save_blocklists(st, &mut services, payload).await;
+            let note = serve_during(crate::datapart::save_blocklists(st, payload), &mut hosts, &mut services, sh).await;
+            services.blocklist_saved(note);
         }
         if let Some(dp) = stack::datapath() {
             let key = (dp.local_gen(), services.mdns_generation());
@@ -1010,6 +1039,8 @@ pub async fn run(
                     }
                     Err(e) => Err(e),
                 },
+                // Long ones: DNS and DHCP are served meanwhile.
+                StoreOp::SaveImage(_) | StoreOp::LogRead(_) => serve_during(store_op(st, &op), &mut hosts, &mut services, sh).await,
                 _ => store_op(st, &op).await,
             };
             if let (
@@ -1069,7 +1100,7 @@ pub async fn run(
             }
             Some(CliAction::LogDisk(n)) => {
                 let text = match store.as_mut() {
-                    Some(st) => crate::datapart::log_disk_text(st, n).await,
+                    Some(st) => serve_during(crate::datapart::log_disk_text(st, n), &mut hosts, &mut services, sh).await,
                     None => String::from("error: no store\n"),
                 };
                 cli.log_disk_done(text);

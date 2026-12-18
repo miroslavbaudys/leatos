@@ -52,7 +52,7 @@ pub async fn load_blocklists(st: &mut Store, svc: &mut crate::net::services::Lan
 }
 
 /// A round of downloads changed the lists: save the set.
-pub async fn save_blocklists(st: &mut Store, svc: &mut crate::net::services::LanServices, payload: Vec<u8>) {
+pub async fn save_blocklists(st: &mut Store, payload: Vec<u8>) -> String {
     let t0 = Instant::now();
     let note = match st.data_write_record("blocklst", BLOCKLIST_VERSION, &payload).await {
         Ok((slot, h)) => format!(
@@ -65,8 +65,8 @@ pub async fn save_blocklists(st: &mut Store, svc: &mut crate::net::services::Lan
         Err(e) => format!("saving {} KiB failed: {e}", payload.len() / 1024),
     };
     println!("  dns blocklist   : {note}");
-    svc.blocklist_saved(note);
     refresh(st).await;
+    note
 }
 
 /// The status as text (CLI) and JSON (`/api/status`); empty until `boot`.

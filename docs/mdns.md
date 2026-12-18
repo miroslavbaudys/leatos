@@ -145,7 +145,7 @@ multicast from the network at all (WireGuard's peers).
 ## 4. Kernel (`kernel/src/net/mdns.rs`)
 - Transport (since 2026-11-26, docs/local-stack.md steps 3–4; before, a
   smoltcp UDP socket and its `multicast` feature): port 5353 bound on the
-  link in `net::local` (8 datagrams queued, the rest dropped and counted
+  link in `net::local` (64 datagrams queued, the rest dropped and counted
   in `local.udp_dropped`), copies sent with `local::send` and TTL 255;
   the memberships (`Mdns::members`, `generation`) go to `net::groups`,
   which sends the IGMPv2 / MLDv2 reports and answers queries.

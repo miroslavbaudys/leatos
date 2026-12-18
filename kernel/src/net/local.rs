@@ -57,8 +57,9 @@ impl Ends {
     }
 }
 
-/// Datagrams waiting per bound port.
-const QUEUE: usize = 8;
+/// Datagrams waiting per bound port: as many as frames wait for the
+/// services task (a burst it took in one go must not be dropped here).
+const QUEUE: usize = crate::net::shared::LOCAL_RX_MAX;
 
 /// A received datagram: its ends and payload.
 pub struct Datagram {
@@ -258,7 +259,7 @@ pub fn source(ifx: IfIndex, dst: IpAddr) -> Option<IpAddr> {
 impl Udp {
     pub fn bind(&mut self, ifx: IfIndex, port: u16) {
         if !self.bound.iter().any(|b| b.ifx == ifx && b.port == port) {
-            self.bound.push(Bound { ifx, port, q: VecDeque::with_capacity(QUEUE) });
+            self.bound.push(Bound { ifx, port, q: VecDeque::new() });
         }
     }
 

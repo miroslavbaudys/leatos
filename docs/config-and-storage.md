@@ -338,7 +338,9 @@ Networks, zones, rules and port forwards are described in
   inconsistencies, `issues: [{path, msg}]`; 409 while a trial is pending;
   501 without a store. The kernel stores the canonical TOML of the parsed
   structs. The save runs in the services task and yields while the disk
-  works.
+  works (DNS and DHCP wait for this short write; during the long ones,
+  a kernel, the blocklists, reading the saved log, they are served:
+  `svc::serve_during`).
 - `POST /api/config/confirm`, `POST /api/config/revert` (auth; 409
   without a pending trial). `/api/status` has `config` (where it came
   from), `store` and `trial` (`{seq, remaining_s}` or `null`).
