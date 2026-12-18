@@ -130,7 +130,9 @@ Found on the board:
   (`cli::console_only`: `status`, `log`, `config show`, `reboot [default]`; no network, no
   saves).
 - Fixed: only the RAM bank holding the kernel was used (948 MiB of 2 GB). The DTB's other
-  banks (`BootInfo::ram_extra`) now go to the heap: 1916 MiB free. QEMU's raspi4b gives
+  banks (`BootInfo::ram_extra`) now go to the heap: 1916 MiB free. A kernel started by
+  another (every one in the store) still lost them until 2026-12-18 (891 MiB free): it took
+  only its own region of the memory map handed to it (`platform::free_banks`). QEMU's raspi4b gives
   one bank only, so this is shown on the board alone.
 - The persistent log survives the PM watchdog's reset (and Raspberry Pi OS booting in
   between): the boot after a panic showed its report.

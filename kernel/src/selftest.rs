@@ -109,6 +109,19 @@ fn cpuclock_self_test() {
     assert_eq!(mhz(5, 0, 1), None);
 }
 
+/// The RAM banks a kernel started by another keeps (QEMU's Pi has one
+/// bank, so this is what it can check): the CM4's second GiB.
+fn free_banks_self_test() {
+    use crate::platform::free_banks;
+    let (low, high) = ((0, 0x3b40_0000, 1), (0x4000_0000, 0x4000_0000, 1));
+    let banks = [Some((0x4000_0000, 0x4000_0000)), None, None];
+    assert_eq!(free_banks(banks, &[low, high]), banks);
+    // Not in the map, only partly free, or the firmware's: left out.
+    assert_eq!(free_banks(banks, &[low]), [None; 3]);
+    assert_eq!(free_banks(banks, &[low, (0x4000_0000, 0x3000_0000, 1)]), [None; 3]);
+    assert_eq!(free_banks(banks, &[low, (0x4000_0000, 0x4000_0000, 2)]), [None; 3]);
+}
+
 /// Where the cores have cycle counters: every core's clock shows up.
 #[cfg(feature = "smoke-test")]
 async fn cpuclock_live() {
@@ -205,6 +218,7 @@ pub fn fault_tests() {
     ecn_self_test();
     cputemp_self_test();
     cpuclock_self_test();
+    free_banks_self_test();
     relro_self_test();
 
     #[cfg(feature = "fault-wx")]

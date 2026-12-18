@@ -71,8 +71,9 @@ pub fn discover(boot_arg: usize) -> Result<BootInfo, &'static str> {
         info.bootargs = si.cmdline;
         info.ram = si.ram;
         // The firmware's map is the truth (UEFI keeps its own data in the
-        // DTB's `/memory`): only its region, as on x86_64.
-        info.ram_extra = [None; crate::platform::MAX_RAM_EXTRA];
+        // DTB's `/memory`): another bank only if the map has all of it as
+        // free RAM, as after a kexec from a kernel the Pi's firmware started.
+        info.ram_extra = crate::platform::free_banks(info.ram_extra, &si.mmap[..si.mmap_len]);
         info.module = si.module;
         info.firmware = ("dtb + multiboot2 info", info.firmware.1, info.firmware.2);
         kexec::save(&si.mmap[..si.mmap_len], info.keep);
