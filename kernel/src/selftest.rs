@@ -97,6 +97,35 @@ fn cputemp_self_test() {
     println!("  temp self-test  : ok");
 }
 
+/// The clock's arithmetic (virtual machines have no counter to read).
+fn cpuclock_self_test() {
+    use crate::cpuclock::mhz;
+    // 1 ms awake at a 54 MHz timer.
+    assert_eq!(mhz(600_000, 54_000, 54_000_000), Some(600));
+    // Ten hours at 1 GHz by a 998 MHz TSC: no overflow.
+    assert_eq!(mhz(36_000_000_000_000, 35_928_000_000_000, 998_000_000), Some(1000));
+    // Less than 20 µs awake, or none: not known.
+    assert_eq!(mhz(11_000, 1_000, 54_000_000), None);
+    assert_eq!(mhz(5, 0, 1), None);
+}
+
+/// Where the cores have cycle counters: every core's clock shows up.
+#[cfg(feature = "smoke-test")]
+async fn cpuclock_live() {
+    if !crate::cpuclock::counting() {
+        return;
+    }
+    let cores = crate::smp::online();
+    for _ in 0..50 {
+        if (0..cores).all(|c| crate::cpuclock::read(c).is_some()) {
+            break;
+        }
+        timer::sleep(Duration::from_millis(200)).await;
+    }
+    let all: alloc::vec::Vec<u32> = (0..cores).map(|c| crate::cpuclock::read(c).unwrap_or(0)).collect();
+    println!("  clock self-test : {all:?} MHz");
+}
+
 /// ECN marking on a real packet buffer: ECT(0) → CE with a valid header
 /// checksum; Not-ECT is refused (the AQM drops those instead).
 fn ecn_self_test() {
@@ -175,6 +204,7 @@ pub fn fault_tests() {
     heap_self_test();
     ecn_self_test();
     cputemp_self_test();
+    cpuclock_self_test();
     relro_self_test();
 
     #[cfg(feature = "fault-wx")]
@@ -1108,6 +1138,8 @@ pub fn spawn(has_net: bool, ports: usize) {
             free >> 20
         );
         println!("  uptime          : {} us", timer::uptime().as_micros());
+        #[cfg(feature = "smoke-test")]
+        cpuclock_live().await;
         println!("leatos: boot ok");
 
         #[cfg(any(feature = "fault-hang", feature = "fault-panic"))]

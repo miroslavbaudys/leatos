@@ -23,6 +23,7 @@ mod arch;
 mod cli;
 mod config;
 mod console;
+mod cpuclock;
 mod cpuload;
 mod datapart;
 mod disk_health;
@@ -99,6 +100,7 @@ pub fn kmain(boot_arg: usize) -> ! {
         timer::spin_window().as_micros()
     );
     drivers::rpi_firmware::init(info.pi_firmware);
+    cpuclock::init(info.virtual_machine);
     // Cores that cannot be stopped again (the Pi's spin table: no PSCI)
     // start only after `upgrade::boot`: while they still wait in the
     // firmware, this kernel can enter one stored on the disk.

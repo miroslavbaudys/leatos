@@ -26,7 +26,8 @@ Variables that work with any QEMU-based script:
   controller's bus) fails the read. The eMMC: `emmc2` from the DTB, `NoCard` without one; QEMU's
   `emmc` with a store on `emmc2`'s bus is read and its store found; control
   `SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus` (on another controller) fails it. The firmware's
-  mailbox answers with QEMU's revision (346337). Upgrades: this kernel as a trial in the
+  mailbox answers with QEMU's revision (346337). Every core's clock (`clock self-test`) is the
+  1000 MHz of QEMU's cycle counter. Upgrades: this kernel as a trial in the
   eMMC's store is entered by the boot partition's kernel on one core and starts the others;
   booted again, the unconfirmed trial is rolled back; control `QEMU_APPEND=image=golden`
   fails both. The PM watchdog: armed

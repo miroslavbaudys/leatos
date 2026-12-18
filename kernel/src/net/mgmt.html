@@ -362,6 +362,7 @@
   #cpucharts { display:grid; gap:4px 28px; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); }
   #cpucharts .chart svg { height:auto; }
   #cpucharts .stat b { font-size:18px; }
+  #cpucharts .stat { column-gap:14px; } #cpucharts .stat span { font-size:13px; }
   .tip { position:absolute; top:4px; pointer-events:none; background:var(--card); border:1px solid var(--line); border-radius:var(--rs);
          padding:6px 10px; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; box-shadow:var(--pop); }
   .tip i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
@@ -1591,10 +1592,13 @@
       const box = document.createElement("div");
       J(/* @__PURE__ */ a2($2, { children: [
         /* @__PURE__ */ a2("div", { class: "stat", children: [
-          /* @__PURE__ */ a2("div", { children: /* @__PURE__ */ a2("b", { children: [
-            "Core ",
-            c4
-          ] }) }),
+          /* @__PURE__ */ a2("div", { children: [
+            /* @__PURE__ */ a2("b", { children: [
+              "Core ",
+              c4
+            ] }),
+            /* @__PURE__ */ a2("span", { id: "cpumhz" + c4 })
+          ] }),
           /* @__PURE__ */ a2("div", { children: [
             /* @__PURE__ */ a2("b", { id: "cpunow" + c4, children: "–" }),
             " ",
@@ -1784,7 +1788,8 @@
     cpuInterval = cpu.interval_s;
     cpuCores.forEach((s3, c4) => {
       cpuChart(c4);
-      const last = s3[s3.length - 1];
+      const last = s3[s3.length - 1], mhz = cpu.mhz?.[c4];
+      $("cpumhz" + c4).textContent = mhz ? ` · ${mhz} MHz` : "";
       $("cpunow" + c4).textContent = last ? pct(last[0]) : "–";
       $("cpuavg" + c4).textContent = s3.length ? pct(s3.reduce((a5, d4) => a5 + d4[0], 0) / s3.length) : "–";
       const secs = s3.length * cpuInterval;

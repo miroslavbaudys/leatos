@@ -1905,6 +1905,15 @@ fn status_json(
         });
         cpu.push(']');
     }
+    // Each core's clock while it works (null: not known, e.g. in a VM).
+    cpu.push_str("],\"mhz\":[");
+    for core in 0..crate::smp::online() {
+        let sep = if core > 0 { "," } else { "" };
+        let _ = match crate::cpuclock::read(core) {
+            Some(m) => write!(cpu, "{sep}{m}"),
+            None => write!(cpu, "{sep}null"),
+        };
+    }
     // Cumulative CPU time per task, as in the log's "cpu" line
     // (scripts/lab-test.sh compares it before/after the load phase).
     // `max_poll_us`: the task's longest single poll, how long it kept its

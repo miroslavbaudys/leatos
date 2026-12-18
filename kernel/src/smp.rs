@@ -372,6 +372,7 @@ pub fn secondary_main(core: usize) -> ! {
     arch::irqchip::enable(arch::irqchip::IPI_INTID, irq::Trigger::Edge);
     timer::init_secondary();
     record_microcode(core);
+    crate::cpuclock::init_core(core);
     ONLINE.fetch_add(1, Ordering::AcqRel);
     answer_counter_check(None);
     debug_assert_eq!(current(), core);

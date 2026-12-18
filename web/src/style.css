@@ -355,6 +355,7 @@
   #cpucharts { display:grid; gap:4px 28px; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); }
   #cpucharts .chart svg { height:auto; }
   #cpucharts .stat b { font-size:18px; }
+  #cpucharts .stat { column-gap:14px; } #cpucharts .stat span { font-size:13px; }
   .tip { position:absolute; top:4px; pointer-events:none; background:var(--card); border:1px solid var(--line); border-radius:var(--rs);
          padding:6px 10px; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; box-shadow:var(--pop); }
   .tip i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }

@@ -110,7 +110,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
 - `src/timer.rs` (tickless, `sleep`), `src/executor.rs` (priority async; accounts idle,
   per-priority poll time and each task's longest poll; a finished task's slot goes to the next
   task of its name, core and priority, `task_reuse=0` the control), `src/cpuload.rs` (1 s CPU
-  load samples, 5 min history, shown on the mgmt page).
+  load samples, 5 min history, shown on the mgmt page), `src/cpuclock.rs` (each core's MHz while
+  it works: APERF / MPERF once a second, on Arm the PMU's cycle counter around each task run;
+  `/api/status` `cpu.mhz`, null in virtual machines).
 - `src/pci.rs`: via `virtio-drivers` `PciRoot` over `pci::Cfg` (ECAM, or the legacy ports:
   `PcieInfo::ports`); drivers' narrow config registers through `pci::ConfigDword`. `kmain`
   keeps the `Pci` at the end of boot (`pci::keep`) for `stop_bus_masters` before a kexec

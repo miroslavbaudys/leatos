@@ -109,6 +109,8 @@ export interface Cpu {
   since: number | null;
   /** Per core, oldest first: [busy, datapath, service] in permille. */
   cores: [number, number, number][][];
+  /** Each core's clock while it works; null: not known (virtual machines). */
+  mhz: (number | null)[];
   tasks: { name: string; core: number; ms: number; max_poll_us: number }[];
   dp_block_max_us: Record<string, number>;
   dp_block_by: Record<string, string>;

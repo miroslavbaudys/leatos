@@ -150,6 +150,10 @@ Found on the board:
 - CPU temperature: the AVS monitor's `AVS_RO_TEMP_STATUS` (Linux `bcm2711_thermal`), with the
   DTB's coefficients (−487, 410040): 34.0 °C at idle where Raspberry Pi OS read 32.6 °C; in the
   web interface's tile and chart as the apu4's. QEMU disables the sensor's node.
+- CPU clock per core (`src/cpuclock.rs`): the PMU's cycle counter around each task run, shown
+  beside the core's load. On the board (2026-12-18): 1500 MHz on every core for the first 60 s
+  (`initial_turbo`), then 600 MHz, as nothing asks for more; the firmware's own reading said the
+  same. It costs 11 ns per task run. QEMU's counter always runs at 1000 MHz.
 - The mailbox's firmware revision is the build time: 1746020019 = 2025-04-30 13:33:39, the
   date Linux reports for the same firmware.
 - The RNG's soft-reset bits are levels: set and not cleared again, the block stayed in reset

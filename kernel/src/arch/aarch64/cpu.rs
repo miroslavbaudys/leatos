@@ -133,6 +133,50 @@ fn dcache_op(addr: usize, len: usize, invalidate: bool) {
     unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
 }
 
+/// The CPU does not count the time it was awake ([`awake_ticks`]).
+pub const AWAKE_COUNTER: bool = false;
+
+/// Start this core's PMU cycle counter; false without an architected PMU.
+pub fn cycle_counter_init() -> bool {
+    let dfr0: u64;
+    // SAFETY: reads an ID register; no side effects.
+    unsafe { asm!("mrs {}, id_aa64dfr0_el1", out(reg) dfr0, options(nomem, nostack, preserves_flags)) };
+    // PMUVer: 0 = none, 15 = not the architecture's.
+    if matches!((dfr0 >> 8) & 0xf, 0 | 0xf) {
+        return false;
+    }
+    // SAFETY: the PMU exists (checked) and nothing else uses it: cycles
+    // counted at EL1, the counter on (bit 31), PMCR.E = on, .LC = 64 bits.
+    // It raises no interrupt (PMINTENCLR).
+    unsafe {
+        asm!(
+            "msr pmintenclr_el1, {cc}",
+            "msr pmccfiltr_el0, xzr",
+            "msr pmcntenset_el0, {cc}",
+            "msr pmcr_el0, {on}",
+            "isb",
+            cc = in(reg) 1u64 << 31,
+            on = in(reg) 1u64 | 1 << 6,
+            options(nomem, nostack, preserves_flags)
+        )
+    };
+    true
+}
+
+/// CPU cycles so far. Only where [`cycle_counter_init`] returned true.
+#[inline]
+pub fn cycles() -> u64 {
+    let v: u64;
+    // SAFETY: reads a counter the PMU has (the caller's contract; without
+    // one this is an undefined instruction, a reported fault).
+    unsafe { asm!("mrs {}, pmccntr_el0", out(reg) v, options(nomem, nostack, preserves_flags)) };
+    v
+}
+
+pub fn awake_ticks() -> u64 {
+    0
+}
+
 /// Sleep until an interrupt is pending (works even while IRQs are masked).
 #[cfg_attr(feature = "idle-poll", allow(dead_code))]
 pub fn wait_for_interrupt() {

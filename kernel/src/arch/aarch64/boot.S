@@ -63,6 +63,9 @@ primary:
     msr     cntvoff_el2, xzr
     mov     x1, #(1 << 31)          // HCR_EL2.RW: EL1 is AArch64
     msr     hcr_el2, x1
+    mrs     x1, mdcr_el2            // TPM, TPMCR = 0: EL1 may use the cycle
+    bic     x1, x1, #(3 << 5)       // counter (cpuclock.rs)
+    msr     mdcr_el2, x1
     mov     x1, #0x3c5              // SPSR: EL1h, DAIF masked
     msr     spsr_el2, x1
     adr     x1, at_el1
@@ -257,6 +260,9 @@ _secondary_start:
     msr     cntvoff_el2, xzr
     mov     x1, #(1 << 31)
     msr     hcr_el2, x1
+    mrs     x1, mdcr_el2            // TPM, TPMCR = 0: EL1 may use the cycle
+    bic     x1, x1, #(3 << 5)       // counter (cpuclock.rs)
+    msr     mdcr_el2, x1
     mov     x1, #0x3c5
     msr     spsr_el2, x1
     adr     x1, 2f

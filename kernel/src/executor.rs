@@ -14,7 +14,7 @@
 //!   hybrid-idle spin window (`timer::set_spin_window`), a deadline that is
 //!   close is spun out with IRQs enabled instead.
 
-use crate::{irq, timer};
+use crate::{cpuclock, irq, timer};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
@@ -247,10 +247,13 @@ fn poll_task(core: usize, task: Arc<Task>) {
         let s = &STATS[core];
         s.polls.fetch_add(1, Ordering::Relaxed);
         let t0 = timer::ticks();
+        let c0 = cpuclock::before_run(core);
         POLLING[core].store(task.id + 1, Ordering::Relaxed);
         let done = fut.as_mut().poll(&mut cx).is_ready();
         POLLING[core].store(0, Ordering::Relaxed);
-        let dt = timer::ticks() - t0;
+        let t1 = timer::ticks();
+        let dt = t1 - t0;
+        cpuclock::after_run(core, c0, t1, dt);
         s.poll_ticks[task.prio as usize].fetch_add(dt, Ordering::Relaxed);
         task.busy.fetch_add(dt, Ordering::Relaxed);
         task.max_poll.fetch_max(dt, Ordering::Relaxed);

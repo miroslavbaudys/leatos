@@ -417,6 +417,15 @@ for c in $CASES; do
       if has "emmc            : 0xfe340000 (BCM2711 emmc2)" \
         && has "store           : emmc2: emmc2 init failed: NoCard" && has "leatos: boot ok"; then ok=1; fi
       result "  ... emmc2 from the DTB, no eMMC: no card, no hang" "$ok"
+      # The cores' clocks: QEMU's cycle counter always runs at 1000 MHz.
+      clocks="$(sed -n 's/.*clock self-test : \[\(.*\)\] MHz.*/\1/p' "$LOG" | tr -d ',')"
+      ok=1; cores=0
+      for mhz in $clocks; do
+        cores=$((cores + 1))
+        if [[ "$mhz" -lt 900 || "$mhz" -gt 1100 ]]; then ok=0; fi
+      done
+      if [[ "$cores" != 4 ]]; then ok=0; fi
+      result "  ... every core's cycle counter gives QEMU's 1000 MHz (${clocks:-none})" "$ok"
       # An AT24C04 EEPROM at 0x51 as the PCF85063A: 1-byte register
       # addresses, the 9th address bit from the device address (0x51 reads
       # 0x100 on), so the registers are at 0x000 and 0x100.

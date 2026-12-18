@@ -15,7 +15,7 @@ function cpuChart(c) {
   if (!$("cpu" + c)) {
     const box = document.createElement("div");
     render(<>
-      <div class="stat"><div><b>Core {c}</b></div><div><b id={"cpunow" + c}>–</b> <span>last second</span></div>
+      <div class="stat"><div><b>Core {c}</b><span id={"cpumhz" + c}></span></div><div><b id={"cpunow" + c}>–</b> <span>last second</span></div>
         <div><b id={"cpuavg" + c}>–</b> <span id={"cpuavgl" + c}>average</span></div></div>
       <div class="chart"><svg id={"cpu" + c} role="img" aria-label={`CPU load of core ${c} over the last 5 minutes`}></svg><div id={"cputip" + c} class="tip" hidden></div></div>
     </>, box);
@@ -164,7 +164,8 @@ export function showCpu(cpu: Status["cpu"]) {
   cpuCores = cpu.cores; cpuInterval = cpu.interval_s;
   cpuCores.forEach((s, c) => {
     cpuChart(c);
-    const last = s[s.length - 1];
+    const last = s[s.length - 1], mhz = cpu.mhz?.[c];
+    $("cpumhz" + c).textContent = mhz ? ` · ${mhz} MHz` : "";
     $("cpunow" + c).textContent = last ? pct(last[0]) : "–";
     $("cpuavg" + c).textContent = s.length ? pct(s.reduce((a, d) => a + d[0], 0) / s.length) : "–";
     const secs = s.length * cpuInterval;

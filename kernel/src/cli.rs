@@ -636,6 +636,9 @@ fn status(ctx: &Ctx, wan: &str) {
         crate::cpuload::history(core, 0, u64::MAX, |x| last = Some(x));
         if let Some(x) = last {
             let _ = write!(cpu, "{}core {core} {}.{}%", if core > 0 { ", " } else { "" }, x.busy / 10, x.busy % 10);
+            if let Some(m) = crate::cpuclock::read(core) {
+                let _ = write!(cpu, " at {m} MHz");
+            }
         }
     }
     println!("cpu      : {} (last second)", if cpu.is_empty() { "-" } else { &cpu });

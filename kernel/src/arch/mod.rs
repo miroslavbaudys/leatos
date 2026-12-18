@@ -11,7 +11,10 @@
 //!   `dma_barrier` (order descriptor accesses against device DMA and MMIO),
 //!   `dma_to_device` / `dma_from_device` (cache maintenance around
 //!   non-coherent DMA on the CPU's address, the Pi's GENET; no-ops on
-//!   x86_64), `dcache_line` (the smallest data cache line)
+//!   x86_64), `dcache_line` (the smallest data cache line),
+//!   `cycle_counter_init() -> bool` (start this core's cycle counter, if it
+//!   has one), `cycles`, and with `AWAKE_COUNTER` `awake_ticks` (the timer
+//!   ticks the core was awake, counted by the CPU: x86_64)
 //! - `console`: `init(base)`, `write_str`, `emergency_write_str`; receive:
 //!   `rx_irq_setup(&BootInfo) -> Option<(intid, Trigger)>` (route the UART's
 //!   RX interrupt, masked), `rx_irq_enable`, `rx_drain_irq(push)` (IRQ

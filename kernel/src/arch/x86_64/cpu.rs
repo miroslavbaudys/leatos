@@ -187,7 +187,26 @@ pub fn microcode_revision() -> Option<u32> {
     }
 }
 
-/// Read MSR 0x8B (the only caller checks the vendor and family first).
+/// The CPU counts the time it was awake ([`awake_ticks`]).
+pub const AWAKE_COUNTER: bool = true;
+
+/// Whether the CPU has APERF / MPERF (CPUID.6:ECX[0]); they always count.
+pub fn cycle_counter_init() -> bool {
+    cpuid(0).eax >= 6 && cpuid(6).ecx & 1 != 0
+}
+
+/// CPU cycles so far, halted ones left out (APERF). Only where
+/// [`cycle_counter_init`] returned true, as [`awake_ticks`].
+pub fn cycles() -> u64 {
+    rdmsr(0xe8)
+}
+
+/// TSC ticks so far, halted ones left out (MPERF).
+pub fn awake_ticks() -> u64 {
+    rdmsr(0xe7)
+}
+
+/// Read an MSR (callers check that the CPU has it).
 fn rdmsr(msr: u32) -> u64 {
     let (lo, hi): (u32, u32);
     // SAFETY: callers pass only an MSR this CPU implements; reading it
