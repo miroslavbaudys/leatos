@@ -8,7 +8,8 @@ Linux underneath. It is built around keeping latency low under load
 > controlled rate.
 
 **Status:** a one-person project, under heavy development. It runs on real
-hardware (PC Engines apu4). Expect breaking changes.
+hardware (PC Engines apu4; a Raspberry Pi CM4 so far with its one built-in network port).
+Expect breaking changes.
 
 ## Features
 
@@ -25,10 +26,15 @@ hardware (PC Engines apu4). Expect breaking changes.
   stateful firewall with pinholes by interface identifier, anti-spoofing,
   ICMPv6 errors incl. Packet Too Big, fragments, CAKE for both families,
   DNS/NTP/DoT over IPv6, AAAA names for DHCP clients, mDNS over `ff02::fb`
-- **WireGuard server** (road-warrior peers, own zone): CAKE sees the flows
-  inside the tunnel (encryption on dequeue from the WAN qdisc), names in DNS
-  for the peers, the web interface over the tunnel
-  ([docs/wireguard.md](docs/wireguard.md))
+- **WireGuard:** a server for phones and laptops (own zone, or one per peer), with
+  names in DNS for the peers and the web interface over the tunnel; CAKE sees the
+  flows inside the tunnel (encryption on dequeue from the WAN qdisc)
+  ([docs/wireguard.md](docs/wireguard.md)); site-to-site without NAT, peers by name
+  ([docs/wireguard-site.md](docs/wireguard-site.md)); a network's internet traffic
+  sent through a peer, e.g. a VPS
+  ([docs/wireguard-uplink.md](docs/wireguard-uplink.md))
+- **One network port is enough** for a WireGuard gateway, e.g. on a VPS (tested in QEMU,
+  not yet at a provider)
 - **Queueing:** CAKE (default), FQ-CoDel or CoDel; shaped upload and a shaped
   download stage, ECN
 - **DNS:** caching forwarder with prefetch and serve-stale, DNS over TCP,
@@ -47,28 +53,35 @@ hardware (PC Engines apu4). Expect breaking changes.
 - **Own network stack:** ARP / ND, UDP, TCP (web interface, DNS over TCP,
   DNS over TLS), ICMP echo, IGMP / MLD and the DHCP client are leatos's own
   sans-IO code; no host stack
-- **SNTP**, hardware and cross-core watchdogs, multicore datapath (download,
-  upload and services on their own cores)
+- **Time:** SNTP client, NTP server for the networks, a hardware clock where the
+  board has one
+- **Multicore:** download, upload and services on their own cores; hardware and
+  cross-core watchdogs
 - **Management:** web interface (with a live WAN throughput chart), CLI on
   the serial console or on the screen and keyboard (framebuffer console, PS/2
   keyboard: a Proxmox noVNC console works), config in TOML with trial changes
   that revert unless confirmed, kernel upgrades over HTTP with rollback, the
-  log readable across reboots
+  log readable across reboots, CPU load, clock and temperature
+- **Full backup:** one file with the config, its secrets and the DHCP leases, to
+  restore on the same or another board, x86_64 or aarch64 (tested in QEMU); it is not
+  encrypted, so keep it private ([docs/backup.md](docs/backup.md))
 - **Boot:** BIOS (Limine, Multiboot2) and UEFI (leatos's own loader, `leatos-efi`) on x86_64
   and aarch64; the kernel is position independent and relocates itself wherever a loader puts
-  it ([docs/uefi-and-pie.md](docs/uefi-and-pie.md)); in-RAM kernel upgrades on both
-  architectures; an installer ISO that boots on BIOS and UEFI, as a CD or a USB stick
+  it ([docs/uefi-and-pie.md](docs/uefi-and-pie.md)); the Raspberry Pi's own firmware; in-RAM
+  kernel upgrades on both architectures (not on the Pi: stored upgrades only); an installer
+  ISO that boots on BIOS and UEFI, as a CD or a USB stick
 - **Hardening:** silent to scans from the WAN (no RST, no port unreachable),
   DNS-rebinding and cross-site request refusals and per-source login backoff
   on the web interface, a security audit
-  ([docs/security-audit.md](docs/security-audit.md)), 29 fuzz targets
+  ([docs/security-audit.md](docs/security-audit.md)), 33 fuzz targets
 
 IPv6 (M7), WireGuard (M12), the installer (M16), DNS blocklists (M21) and the data partition
 (M22) are done and tested on real hardware; leatos also runs as a KVM / Proxmox VE guest (M13,
 on a real Proxmox host). In progress ([docs/roadmap.md](docs/roadmap.md)): UEFI boot and a
-position-independent kernel (M18; steps 1–6 done in QEMU under OVMF and AAVMF, the first real
-aarch64 board is not chosen yet); NVMe storage (M20; done in QEMU and Proxmox, a real NVMe disk
-is left).
+position-independent kernel (M18; done in QEMU under OVMF and AAVMF, real UEFI hardware is left);
+NVMe storage (M20; done in QEMU and Proxmox, a real NVMe disk is left); the Raspberry Pi 4 / CM4
+(M27; a CM4 runs with its own Ethernet, eMMC, clock and watchdog; a PCIe network card, which it
+needs to route between a WAN and a LAN, is left).
 
 ## Web interface
 
@@ -95,6 +108,8 @@ data (documentation addresses, made-up devices), not a real network.
 | QEMU aarch64 `virt` (HVF on Apple Silicon) | `cargo krun` |
 | QEMU x86_64 q35 | `cargo krun-x86` |
 | PC Engines apu4 (4× Intel i211) | `scripts/apu-image.sh` → SD card image (Limine + Multiboot2); `--iso`: the installer, e.g. onto the mSATA disk |
+| Raspberry Pi CM4 (work in progress: one port, no PCIe yet) | set up by hand, no ready image yet ([docs/raspberry-pi.md](docs/raspberry-pi.md) §4) |
+| QEMU Raspberry Pi 4B (no network) | `QEMU_MACHINE=raspi4b cargo krun` |
 | Proxmox VE (KVM) | `scripts/proxmox-create.sh` prints the `qm` commands for a VM ([docs/proxmox.md](docs/proxmox.md)) |
 | A Proxmox VE q35 VM's layout (emulated) | `QEMU_PROXMOX=1` with `QEMU_DISK=` an image, or `QEMU_CDROM=` the installer ISO (`scripts/apu-image.sh --iso`) |
 | QEMU x86_64 q35 with UEFI (OVMF) | `scripts/apu-image.sh --uefi` (boots on BIOS and UEFI), then `QEMU_FIRMWARE=uefi QEMU_DISK=` the image; installer ISO: `--iso --uefi` |
