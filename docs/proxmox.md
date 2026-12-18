@@ -555,7 +555,8 @@ Linux host.
 - Answered 2026-12-02 (§1.2): a Proxmox host exists (N100, KVM); Proxmox's default OVMF VM
   has Secure Boot on, so the guide says `pre-enrolled-keys=0`.
 - NIC passthrough: this host's NICs are Realtek RTL8111 (no driver); VT-d is present but
-  passthrough is untested until a host with an i210/i211/82576 (or step 11's drivers).
+  passthrough is untested until a host with an i210/i211/82576 (or step 11's drivers). A driver
+  for the RTL8111H, tested by passing this host's free port through: docs/realtek-nic.md (M29).
 - TSC agreement on this host: checked at boot (§1.2) and, since 2026-12-04, hourly at run time
   (step 2), logged on a change; a VM left running on the host for days would answer whether it
   holds (vCPUs moving between host cores, host suspend): not run yet.

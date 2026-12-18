@@ -82,6 +82,7 @@ Keep them current when you change what they describe; keep this file to the map 
   raspberry-pi (M27: the Pi 4 / CM4; QEMU `raspi4b` done, the board open),
   disk-health (plan: SMART for ATA, NVMe health and NVMe storage), redirect-improvement
   (plan: iptables-style redirects to the router, IPv6 redirects),
+  realtek-nic (plan: RTL8111H driver, M29),
   web-ui (plan: the web interface from sources in `web/`, built into `mgmt.html`),
   …
 
