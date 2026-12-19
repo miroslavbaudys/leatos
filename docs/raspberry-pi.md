@@ -99,6 +99,30 @@ needs the real board.
    **Control:** the same build with `to_device` / `from_device` doing nothing: link up, not one
    packet through. Open: a long run, a persistent upgrade with the card active, the 82576 (same
    slot, one card at a time; not tried on the board).
+   **Shaping** (2026-12-19, same setup, CAKE on both directions, 4 TCP flows each way, 100 pings
+   a second through the router, cores at 600 MHz, see below). TCP is up + down at the same time:
+   | Shaper up / down, Mbit/s | TCP, Mbit/s | ping avg / p99 / max, ms |
+   |---|---|---|
+   | none | 939 + 939 | 2.86 / 3.14 / 3.19 |
+   | 18 / 90 | 15 + 85 | 0.49 / 0.85 / 0.93 |
+   | 18 / 90, `codel` (control) | 15 + 78 | 26.6 / 34.1 / 34.6 |
+   | 300 / 300 | 280 + 280 | 0.21 / 0.46 / 0.52 |
+   | 500 / 500 | 470 + 470 | 0.45 / 1.03 / 1.15 |
+   | 800 / 800 | 759 + 759 | 1.14 / 1.97 / 2.23 |
+   | 930 / 930 | 885 + 872 | 2.15 / 3.15 / 3.68 |
+
+   With 20 ms of added delay (netem): 18 / 90, 300 / 300 and 800 / 800 add at most 0.9, 0.5 and
+   2.1 ms to it. No ping was lost with CAKE.
+   - **CPU clock:** the firmware runs the cores at 1500 MHz for the first 60 s, then at 600; leatos
+     asks for nothing. With 1500 MHz asked for once at boot (mailbox tag 0x38002, test build) it
+     stayed there for the 5 minutes of the run, at most 47 °C: 64-byte packets 250 kpps up (600 MHz:
+     150), down at least 285 (143); datapath cores at 18 / 90 both ways 19 % and 18 % busy
+     (37 % and 34 %). TCP rates and latency are the same.
+   - **Unshaped at line rate, small pings are lost** (0-20 % per run, intermittent, always in the
+     saturated direction): not in leatos. Its counters, the sender's and the receiver's show the
+     frames sent and not received, also for the Proxmox host's own; full-size pings sent at the same
+     time all arrived (8 runs). Probably the switch's full queue. A shaper below the line rate
+     avoids it.
 7. On the board: serial console (USB-TTL on GPIO 14/15), `config.txt`, first boot. Then storage ✅
    (2026-12-14): `drivers/sdhci.rs` on `emmc2`, eMMC start-up (CMD1, EXT_CSD, CMD6 4-bit, 26 MHz);
    on the board `BJTD4R`, 29820 MiB, EXT_CSD rev 8, caps state the 100 MHz base clock. Raspberry Pi
