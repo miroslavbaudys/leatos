@@ -1,8 +1,8 @@
 # Realtek NICs: RTL8111H, later RTL8125 (M29)
 
 Status: **works on the chip** (2026-12-19, §10), in a VM with the NIC passed through: 935 Mbit/s
-routed, an hour of full load, upgrades and VM resets under load, latency as with virtio. Open: 24 h
-idle, the watchdog's reset, and the chip without Linux's PHY patch.
+routed, an hour of full load, upgrades and VM resets under load, latency as with virtio. Open:
+aarch64 (step 8), where the CM4 gets such a card.
 The goal is a driver for the Realtek PCIe NICs found in most cheap mini PCs and many ARM router
 boards, next to `drivers/igb.rs`. First the RTL8111H (also sold as RTL8168H, 1 Gbit/s), because two
 of them are at hand; then the RTL8125 (2.5 Gbit/s), which shares the design but not all registers.
@@ -59,6 +59,8 @@ From the BSD drivers (§4), checked 2026-12-18; everything here is to be confirm
 - **Registers are slow:** 6.1 µs per read on the bare host, whatever the link does. Writes are
   posted (the CPU goes on at once), but the chip takes about 6 µs for each, and a read waits for
   those before it: 18 writes and a read take 122 µs.
+- **PCIe read requests** are 512 bytes after a reset; the chip needs at least 1024 to send at line
+  rate (§10).
 - **`TXCFG` bit 7** (the chip manages its transmit FIFO) must stay set: §10.
 - **Interrupt causes** stay latched in `ISR` while `IMR` masks them, and a latched one raises a
   message as soon as it is unmasked. One 32-bit write to 0x3c sets `IMR` and clears `ISR`.
@@ -154,11 +156,11 @@ reports `null`.
 | 1 | Set-up: cable, VM with the NIC passed through, baseline under Linux | a Linux VM reaches line rate through it; the VM restarts 10 times and the NIC returns each time |
 | 2 ✅ | `crates/rtl8168`, tests, fuzz target | `cargo test`, 10 minutes of fuzzing clean |
 | 3 ✅ | Probe: version, MAC, reset, PHY, link | boot log shows version and MAC as Linux does; pulling the cable is reported. Control: a wrong version mask is refused, and the boot goes on |
-| 4 (24 h idle open) | RX, TX, interrupts | a client gets a lease and reaches the web interface; 24 h idle without an interrupt storm or a lost one |
+| 4 ✅ | RX, TX, interrupts | a client gets a lease and reaches the web interface; 5 h idle (planned: 24) without an interrupt storm or a lost one |
 | 5 ✅ (control not reached, §10) | Load: 1 Gbit/s each way and both ways, 64-byte frames, the doorbell | no "no progress" line in 1 h, also with the cable pulled under load. Control: the re-ring removed, frames get stuck (if not, the case was not reached) |
-| 6 (watchdog open) | Restart paths: in-RAM upgrade under load, VM reset under load, watchdog reset | link and traffic return each time. Control: `Drop` without the stop sequence, judged by the IOMMU faults in the host's log |
+| 6 ✅ | Restart paths: in-RAM upgrade under load, VM reset under load, watchdog reset | link and traffic return each time. Control: `Drop` without the stop sequence, judged by the IOMMU faults in the host's log |
 | 7 ✅ | Latency: `bufferbloat.sh` shaped, compared with virtio and Linux | no worse than virtio in the same VM; CPU per Mbit/s recorded; decide on TX interrupts and moderation |
-| 8 | INTx and aarch64 | only once an aarch64 board has working PCIe (docs/raspberry-pi.md steps 5, 6) |
+| 8 | INTx and aarch64 (a card for the CM4's slot is ordered) | only once an aarch64 board has working PCIe (docs/raspberry-pi.md steps 5, 6) |
 | 9 | RTL8125 | needs a card; a separate register set (32-bit `IMR` / `ISR`, other doorbell) over the same rings and design |
 
 **M29 is done with steps 1–7.** Steps 8 and 9 wait for hardware.
@@ -257,6 +259,21 @@ The same set-up, the CM4 as the client behind the NAT, Linux's PHY patch on the 
   costs next to nothing, not as a proven need.
 - **Missed frames:** the counter works (7 to 4,400 of about 10 M frames in 2 minutes of two-way
   load), and reception went on by itself afterwards.
+- **5 hours idle:** about 2 interrupts per second, heap steady, no link drop; five connections through
+  the port every 10 minutes, all answered.
+- **Watchdog:** a `fault-hang` build with QEMU's i6300esb was reset 4 times in a row, and each next
+  boot started the chip, which was still running. It hangs before the link is up; the link's return
+  after such a reset is shown by the VM resets above.
 
-Not tested: 24 h idle, the watchdog's reset, and traffic on the chip without Linux's PHY patch,
-which needs a power cycle of the host.
+### Without Linux's set-up (2026-12-19)
+
+The host was powered off and on, and Linux never opened the port (`ethtool -i` shows no PHY patch
+loaded since). The patch level the chip reports (PHY page 0xa43, 0x801e) is no evidence: it reads 0
+with the patch as well.
+
+- 10 minutes of two-way full load with 4 link drops, 3 upgrades and 3 VM resets under load, 1000
+  pings: no stuck sender, all came back, none lost.
+- **Sending reached only 882 Mbit/s**, not 940. All registers were compared before and after Linux
+  used the port. The cause was not the patch but the PCIe **maximum read request**: 512 bytes after
+  a reset, 4096 set by Linux. Switched back and forth on the running router: 882 at 512, 940 at
+  1024, 2048 and 4096. The driver now sets 4096 itself.

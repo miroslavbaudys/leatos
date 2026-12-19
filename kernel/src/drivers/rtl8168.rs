@@ -60,6 +60,10 @@ const CAP_PCIE: u8 = 0x10;
 /// Link Control in the PCI Express capability: ASPM (bits 1:0), CLKREQ
 /// (bit 8).
 const PCIE_LINK_CONTROL: u8 = 0x10;
+/// Device Control in the PCI Express capability. Its upper byte holds
+/// Max_Read_Request_Size (bits 14:12); 5 = 4096 bytes.
+const PCIE_DEVICE_CONTROL: u8 = 0x08;
+const MAX_READ_REQUEST_4096: u8 = 5 << 4;
 
 // PHY registers (IEEE 802.3 clause 22, and Realtek's page select).
 const PHY_CONTROL: u8 = 0;
@@ -167,6 +171,17 @@ fn disable_aspm(pci: &mut Pci, dev: &PciDevice) {
     }
 }
 
+/// Let the chip read a whole frame from memory in one request. After a
+/// reset it asks for 512 bytes at a time, which held sending to 882 Mbit/s
+/// (940 from 1024 bytes up; docs/realtek-nic.md §10).
+fn set_max_read_request(pci: &mut Pci, dev: &PciDevice) {
+    let Some(cap) = pci.capability(dev.df, CAP_PCIE) else { return };
+    let mut reg = pci.config_dword(dev.df, cap + PCIE_DEVICE_CONTROL);
+    let [_, hi, ..] = reg.read32(0).to_le_bytes();
+    // A byte: the dword's upper half is Device Status (write 1 to clear).
+    reg.write8(1, hi & 0x8f | MAX_READ_REQUEST_4096);
+}
+
 impl Rtl8168 {
     /// Stop and reset the chip, set up its rings and start it. Interrupts
     /// stay masked until [`Self::enable_irq`].
@@ -182,6 +197,7 @@ impl Rtl8168 {
         // Before anything is written to a chip that may be another one.
         let model = chip::model(regs.read32(reg::TX_CONFIG)).map_err(Error::UnknownVersion)?;
         disable_aspm(pci, dev);
+        set_max_read_request(pci, dev);
         let mut nic = Self {
             regs,
             rx_ring: DmaRegion::new(RX_RING * DESC_LEN, chip::RING_ALIGN),
