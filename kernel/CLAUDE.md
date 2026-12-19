@@ -140,6 +140,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   PCF85063A: `drivers/bcm2835_i2c.rs` + `crates/pcf85063`; boot line `rtc chip`; its OS flag =
   no time), else `arch::rtc` (x86_64 CMOS). `write` with `divider_reset` = stop, set, start:
   the next second 500 ms later, as the CMOS clock's divider release.
+- `src/fan.rs`: the CM4 IO board's fan (EMC2301, `crates/emc2301`): a task on the services core, one
+  round a second (the chip's watchdog sets full speed after 4 s without one), duty by
+  `cputemp::read`; CLI `status`; `fan=0` = off (docs/raspberry-pi.md, "The fan").
 - `src/wallclock.rs`: UTC from SNTP (a `proto_sntp::Clock`: rate-corrected, slewed); the RTC is
   read at boot as a hint only; `RtcSync` (driven by `net::ntp`) measures its phase by timed reads and rewrites it when > 100 ms off
   (`rtc::write` releases the divider last: next second 500 ms later; the apu4's FCH keeps
@@ -228,7 +231,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   (BCM54210PE, RGMII delays as Linux sets them; while the link is up its check starts a read and
   the next one collects it, never waiting);
   RX interrupt level SPI (MBDONE), TX reaped by polling.
-- `bcm2835_i2c.rs`: the BCM2711's BSC I2C master for the CM4 IO board's RTC (`src/rtc.rs`):
+- `bcm2835_i2c.rs`: the BCM2711's BSC I2C master for the CM4 IO board's RTC (`src/rtc.rs`) and fan
+  controller (`src/fan.rs`), shared through `src/i2c.rs` (one lock, held per register or block):
   polled, bounded waits, transfers within the 16-byte FIFO (started, then fed; reads drained as
   bytes arrive: QEMU's model needs both), the RTC bus's pins switched to it from the DTB.
 - `virtio_blk.rs`: the store disk in QEMU: polled, one driver-owned request in flight, yields while

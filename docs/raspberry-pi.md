@@ -193,6 +193,29 @@ needs the real board.
    into it). Not planned: TF-A as `armstub` (`PLAT=rpi4`, checked 2026-12-14: it adds `/psci` with
    SMC and reserves 0–0x80000; "This port isn't secure"), only for in-RAM upgrades.
 
+### The fan
+
+Written 2026-12-19, tested in QEMU only. The IO board's connector J17 (4-pin, 12 V straight from the
+board's input) is driven by a Microchip EMC2301 at I2C address 0x2f, on the RTC's bus (`src/i2c.rs`
+shares it). `crates/emc2301` = registers and control, `src/fan.rs` = one round a second on the
+services core, each register its own transfer (about 0.4 ms, polled) with other tasks in between.
+
+- Without a driver the chip starts with the PWM at 0 and, 4 s after power-on, its watchdog sets full
+  speed for good.
+- leatos sets the duty (direct mode) by the CPU's temperature: 30 % up to 50 °C, rising evenly to
+  100 % at 70 °C, slower again only 3 °C below. No temperature: 100 %.
+- The chip's watchdog runs continuously: 4 s without an access and it sets full speed. So a hang, a
+  reboot or a kernel without this driver gives a loud fan, not a stopped one. A watchdog that
+  fired, or a chip that was reset, is set up again by the next round.
+- The speed comes from the tachometer (two pulses a turn, from about 480 rpm). Five rounds without a
+  turn: 100 % until it turns again, and from then on at least 10 % more than it stopped at. A
+  slow, large fan below 480 rpm looks the same and ends up faster than it needs to be.
+- A fan without a tacho signal (or no fan) therefore stays at 100 %. A 3-pin fan ignores the duty.
+- CLI `status`: `fan : 1240 rpm, set to 30 %`; the log has the first speed, stops and failed
+  transfers. `fan=0` leaves the chip alone. Not yet: the web page and settings.
+- QEMU has no EMC2301 and no CPU temperature: the smoke case `raspi` uses an EEPROM at 0x2f, so the
+  curve itself is checked by host tests and on the board only.
+
 ## 4. Booting on the board
 
 ### An image of its own

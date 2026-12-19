@@ -1,0 +1,11 @@
+[package]
+name = "emc2301"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Microchip EMC2301 fan controller (the CM4 IO board's): registers, RPM, the fan curve, sans-IO."
+
+[dependencies]
+
+[lints]
+workspace = true

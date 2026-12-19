@@ -32,7 +32,9 @@ mod disk_health;
 mod drivers;
 mod entropy;
 mod executor;
+mod fan;
 mod fatal;
+mod i2c;
 mod install;
 mod irq;
 mod mm;
@@ -173,7 +175,9 @@ pub fn kmain(boot_arg: usize) -> ! {
     }
     entropy::add_cpu();
     println!("  entropy         : {}", entropy::status());
-    rtc::init(&info);
+    i2c::init(&info);
+    rtc::init();
+    fan::init();
     wallclock::init_rtc();
     let qos = config::qos();
     let net = net::stack::bring_up(pci.as_mut(), info.genet, &qos);
@@ -193,6 +197,7 @@ pub fn kmain(boot_arg: usize) -> ! {
     } else {
         // No NIC, so no `svc`: the console's CLI on its own.
         executor::spawn_on(smp::online() - 1, Priority::Service, "console", cli::console_only());
+        fan::spawn(smp::online() - 1);
     }
     // Kept for `pci::stop_bus_masters` before an in-RAM upgrade.
     pci::keep(pci);
@@ -236,6 +241,7 @@ fn spawn_net(
         );
     }
     executor::spawn_on(lay.svc, Priority::Service, "svc", net::svc::run(hosts, shared, store));
+    fan::spawn(lay.svc);
 }
 
 /// Packet buffers to preallocate: the NICs' RX and TX rings plus room for

@@ -1,12 +1,12 @@
 //! The BCM2835 / BCM2711 BSC ("Broadcom Serial Controller") as an I2C
-//! master, polled: the bus of the CM4 IO board's RTC (`crate::rtc`,
-//! docs/raspberry-pi.md). Found in the DTB (`BootInfo::rtc_i2c`): the
+//! master, polled: the bus of the CM4 IO board's RTC and fan controller
+//! (`crate::i2c`, docs/raspberry-pi.md). Found in the DTB (`BootInfo::rtc_i2c`): the
 //! controller, and the pins its pin mux selects for the RTC's bus (I2C0
 //! on GPIO 44/45), which [`Bsc::new`] switches to it.
 //!
 //! Transfers fit the 16-byte FIFO: a write (a register address, or the
 //! address and its data; started, then fed), then a separate read. The BSC cannot send a
-//! repeated start; the PCF85063A keeps its register pointer across a stop.
+//! repeated start; both chips keep their register pointer across a stop.
 //! No interrupts: a transfer of 12 bytes takes about 1.3 ms at 100 kHz,
 //! and every wait is bounded ([`TIMEOUT`]).
 
@@ -87,7 +87,7 @@ impl Bsc {
         }
         // SAFETY: the BSC's registers from the DTB, mapped as device memory
         // by `mm::mmu::init` (`BootInfo::mmio`); owned by this `Bsc` alone
-        // (`crate::rtc` keeps the only one).
+        // (`crate::i2c` keeps the only one).
         let mut regs = unsafe { Region::new(info.bsc.0, info.bsc.1.min(REGS_LEN)) };
         regs.write32(C, C_CLEAR);
         regs.write32(S, S_CLKT | S_ERR | S_DONE);

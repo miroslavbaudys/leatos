@@ -26,7 +26,10 @@ Variables that work with any QEMU-based script:
   fail it. The IO board's RTC: its bus from the DTB, none at 0x51 without a device; an
   `at24c-eeprom` at 0x51 holding the PCF85063A's registers is read and becomes `wallclock`'s
   hint, and with the OS flag set the time is refused; `SMOKE_RTC_BUS=1` (the EEPROM on another
-  controller's bus) fails the read. The eMMC: `emmc2` from the DTB, `NoCard` without one; QEMU's
+  controller's bus) fails the read. The fan controller the same way, at 0x2f: its speed is read,
+  full speed set (QEMU has no temperature) and its watchdog started, all checked in the EEPROM's
+  file; a chip with another product ID is not written to; controls `SMOKE_FAN_BUS=1` and
+  `QEMU_APPEND=fan=0`. The eMMC: `emmc2` from the DTB, `NoCard` without one; QEMU's
   `emmc` with a store on `emmc2`'s bus is read and its store found; control
   `SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus` (on another controller) fails it. The firmware's
   mailbox answers with QEMU's revision (346337). Every core's clock (`clock self-test`) is the

@@ -653,6 +653,9 @@ fn status(ctx: &Ctx, wan: &str) {
             None => println!("temp     : - (no sensor)"),
         }
     }
+    if let Some(fan) = crate::fan::status() {
+        println!("fan      : {fan}");
+    }
     let (used, free) = crate::mm::heap::usage();
     println!(
         "memory   : heap {} KiB used, {} MiB free; forwarded {}, connections {} ({} early-dropped)",

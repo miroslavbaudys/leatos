@@ -406,6 +406,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "emc2301"
+version = "0.1.0"
+
+[[package]]
 name = "ff"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -571,6 +575,7 @@ dependencies = [
  "critical-section",
  "devtree",
  "disk-health",
+ "emc2301",
  "fwd",
  "install-image",
  "libfuzzer-sys",
@@ -588,6 +593,7 @@ dependencies = [
  "proto-wg",
  "ps2-kbd",
  "qdisc",
+ "rtl8168",
  "serde_json",
  "text-screen",
 ]
@@ -968,6 +974,10 @@ dependencies = [
  "spki",
  "zeroize",
 ]
+
+[[package]]
+name = "rtl8168"
+version = "0.1.0"
 
 [[package]]
 name = "rustc_version"

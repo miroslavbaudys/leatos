@@ -1389,6 +1389,12 @@ pub fn cpu_clock_off() -> bool {
     arg(bootargs(), "cpu_clock") == Some("0")
 }
 
+/// `fan=0`: the fan controller is left alone (`crate::fan`); its own
+/// watchdog then sets full speed.
+pub fn fan_off() -> bool {
+    arg(bootargs(), "fan") == Some("0")
+}
+
 /// `pci_ports=0`: without ECAM, no PCI at all, instead of the legacy
 /// config ports (docs/proxmox.md step 5's negative control).
 pub fn pci_ports_off() -> bool {

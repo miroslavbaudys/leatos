@@ -98,7 +98,8 @@
 #                rolled back on the next boot
 #                negative controls: QEMU_APPEND=cores=1 must fail it (no core released);
 #                QEMU_APPEND=panic=halt must fail it (no reset); SMOKE_RTC_BUS=1 (the
-#                EEPROM on another controller's bus) must fail the RTC read;
+#                EEPROM on another controller's bus) must fail the RTC read,
+#                SMOKE_FAN_BUS=1 and QEMU_APPEND=fan=0 the fan controller's;
 #                SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus (the eMMC on another controller)
 #                must fail the eMMC check; QEMU_APPEND=image=golden (stored kernels not
 #                entered) must fail the stored-trial check (and the rollback after it)
@@ -459,6 +460,36 @@ open(sys.argv[1], "wb").write(b)' "$LOG.rtc" "$flag"
         grep -E "rtc chip        :|rtc             :" "$LOG" | sed 's/^/        /' || true
       done
       rm -f "$LOG.rtc"
+      # The same EEPROM at 0x2f as the EMC2301 fan controller: 256 registers,
+      # at 0x100 for an odd address (as above).
+      # QEMU has no CPU temperature, so the fan must be set to full speed.
+      # "other": another product ID, which must not be written to.
+      for flag in ok other; do
+        python3 -I -c '
+import sys
+b = bytearray(256)
+b[0x20] = 0x40; b[0x32] = 0x2b; b[0x3e] = 0x28; b[0x3f] = 0xf0
+b[0xfd] = 0x37 if sys.argv[2] == "ok" else 0x36; b[0xfe] = 0x5d
+open(sys.argv[1], "wb").write(b + b)' "$LOG.fan" "$flag"
+        export QEMU_EXTRA="$extra_before -drive if=none,id=fan,format=raw,file=$LOG.fan -device at24c-eeprom,bus=i2c-bus.${SMOKE_FAN_BUS:-0},address=0x2f,address-size=1,rom-size=512,drive=fan"
+        QEMU_MACHINE=raspi4b boot smoke-test
+        export QEMU_EXTRA="$extra_before"
+        regs="$(python3 -I -c '
+import sys
+b = open(sys.argv[1], "rb").read()[0x100:]
+print("%02x %02x %02x" % (b[0x20], b[0x32], b[0x30]))' "$LOG.fan")"
+        ok=0
+        if [[ "$flag" == ok ]]; then
+          if has "fan controller  : EMC2301 at 0x2f" && has "fan: turning at 3001 rpm, set to 100 %" \
+            && [[ "$regs" == "60 0b ff" ]]; then ok=1; fi
+          result "  ... the fan controller: speed read, full speed without a temperature, its watchdog on ($regs)" "$ok"
+        else
+          if has "fan controller  : none (a chip at 0x2f with IDs 0x36 0x5d" && [[ "$regs" == "40 2b 00" ]]; then ok=1; fi
+          result "  ... another chip at its address is not written to ($regs)" "$ok"
+        fi
+        grep -E "fan controller  :|fan: " "$LOG" | sed 's/^/        /' || true
+      done
+      rm -f "$LOG.fan"
       # The CM4's eMMC: QEMU's emmc with a store, on emmc2 (the first
       # generic-sdhci; the second carries raspi4b's own SD card).
       rm -f "$LOG.emmc"

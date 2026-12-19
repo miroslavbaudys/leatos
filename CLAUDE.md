@@ -25,7 +25,7 @@ Keep them current when you change what they describe; keep this file to the map 
   virtio-rng, virtio-serial, CPU temperature (apu4, the Pi), the console on the screen);
   `src/config.rs` (boot-time `Config`), `store.rs`,
   `upgrade.rs`, `install.rs`, `cli.rs`, `datapart.rs` (the data partition's users),
-  `rtc.rs` (the RTC: CMOS or the CM4's PCF85063A),
+  `rtc.rs` (the RTC: CMOS or the CM4's PCF85063A), `i2c.rs` (the CM4's I2C bus), `fan.rs` (its fan),
   `console.rs`, `fatal.rs`, `watchdog.rs`, `entropy.rs`, `wallclock.rs`, `critical.rs` (the
   `critical-section` lock), `disk_health.rs` (SMART, NVMe health, docs/disk-health.md).
 - `kernel/src/net/`: the datapath tasks `dp_down`/`dp_up` (`stack.rs`, `datapath.rs`), the services
@@ -43,13 +43,14 @@ Keep them current when you change what they describe; keep this file to the map 
   `config-store` (power-fail-safe store), `boot-image`, `install-image` (installer image format,
   docs/install.md), `disk-health` + `ata` (disk health, docs/disk-health.md), `nvme` (M20: NVMe
   commands, queues, Identify, health logs), `pcf85063` (the CM4 IO board's RTC),
+  `emc2301` (its fan controller),
   `bcm2711-pcie` (the CM4's PCIe host controller, docs/raspberry-pi.md step 5), `rtl8168`
   (RTL8111H registers and descriptors, docs/realtek-nic.md).
 - `fuzz/`: cargo-fuzz targets (own workspace, nightly; fuzz/README.md): `fwd`, `pppoe`, `dns`,
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
   `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `data`, `dns_tcp`,
   `auth`, `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`, `ata`, `nvme`, `blocklist`,
-  `http_client`, `json_patch` (seeds in `fuzz/seeds/json_patch`), `dtb`, `rtc`, `rtl8168`,
+  `http_client`, `json_patch` (seeds in `fuzz/seeds/json_patch`), `dtb`, `rtc`, `fan`, `rtl8168`,
   `backup` (seeds in `fuzz/seeds/backup`);
   shared builders in `fuzz/src/lib.rs`.
 - `efi/`: `leatos-efi`, the UEFI loader for x86_64 and aarch64 (docs/uefi-and-pie.md §3): reads
@@ -266,6 +267,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | full backup (`crates/backup`, `net/backup.rs`), `LeaseStore`, `StoreOp` | `backup-test.sh` (also `BACKUP_TEST_FROM=aarch64 BACKUP_TEST_TO=x86_64`); fuzz `backup` |
 | RTC, `wallclock`, NTP, lease record | `holdover-test.sh` and its controls, `lab-test.sh` (x86_64) |
 | the Pi's RTC (`rtc.rs`, `drivers/bcm2835_i2c.rs`, `crates/pcf85063`) | smoke `raspi` (TCG `QEMU_GIC=2`; control `SMOKE_RTC_BUS=1`), holdover-test; fuzz `rtc` |
+| the Pi's fan and I2C bus (`fan.rs`, `i2c.rs`, `crates/emc2301`) | smoke `raspi` (TCG `QEMU_GIC=2`; controls `SMOKE_FAN_BUS=1`, `QEMU_APPEND=fan=0`); fuzz `fan`; the curve only on the board |
 | the Pi's upgrades, mailbox, temperature (`upgrade.rs`, `smp` start order, `drivers/rpi_firmware.rs`, `cputemp.rs`, `boot-image`) | smoke `raspi` (control `QEMU_APPEND=image=golden`), smoke (HVF, TCG GICv2, x86, both UEFI), upgrade-test (both arches, UEFI), persist-, cli-test; on the board: a trial in the eMMC's store, its rollback, `reboot default` |
 | PCIe host and non-coherent DMA (`drivers/bcm2711_pcie.rs`, `crates/bcm2711-pcie`, `mm/dma.rs`, `pci.rs`) | smoke + lab with `QEMU_ACCEL=tcg QEMU_NIC=igb` and `dma_uncached=1` (`QEMU_APPEND`, `LAB_ROUTER_ARGS`), smoke `raspi`, aarch64 upgrade-test; the controller only on the board |
 | the Pi's watchdog and RNG (`arch/aarch64/watchdog.rs`, `drivers/rng200.rs`) | smoke `raspi` (its hang test needs QEMU ≥ 11.2; before it on the CM4: `fault-hang`, `cores=1 watchdog_secs=10`), smoke (both arches: `wdt-*`); the RNG only on the board |
