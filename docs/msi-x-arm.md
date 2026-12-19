@@ -49,7 +49,8 @@ Details to get right:
 - **Step 2, order:** clear the status bit *before* waking the task, so that a message arriving in
   between sets it again. The status is a level into the GIC, so it must be empty on return.
 - **Step 2, wrong core:** every vector lands on the core that has the SPI. Waking a task pinned to
-  another core then costs an IPI. With one card only the second vector (TX) is affected: measure with
+  another core then costs an IPI. With one card only the second vector (TX) is affected: measure
+  with
   and without it, and leave it out if it does not help.
 - **Upgrades:** the old kernel masks the MSI-X entries and the receiver before it enters the new
   one, which may be a kernel that only knows INTx. Test both directions (old → new → old).
