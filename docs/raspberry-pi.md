@@ -195,7 +195,8 @@ needs the real board.
 
 ### The fan
 
-Written 2026-12-19, tested in QEMU only. The IO board's connector J17 (4-pin, 12 V straight from the
+On the board since 2026-12-19: the fan turns at 30 % (34 °C). Not yet seen there: the curve above
+50 °C, the settled speed, full speed after a hang. The IO board's connector J17 (4-pin, 12 V straight from the
 board's input) is driven by a Microchip EMC2301 at I2C address 0x2f, on the RTC's bus (`src/i2c.rs`
 shares it). `crates/emc2301` = registers and control, `src/fan.rs` = one round a second on the
 services core, each register its own transfer (about 0.4 ms, polled) with other tasks in between.
