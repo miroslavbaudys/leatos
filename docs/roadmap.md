@@ -41,9 +41,9 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M23 | WireGuard uplink: the networks' internet through a peer (VPS) | ⏳ steps 1–6 2026-12-07 (QEMU, Proxmox); apu4 open | wireguard-uplink.md |
 | M24 | WireGuard site-to-site: a peer's subnets routed without NAT | ✅ 2026-12-07 (QEMU, Proxmox; endpoint by name too) | wireguard-site.md |
 | M25 | Redirect improvement: iptables-style redirects to the router, IPv6 redirects | ⏳ planned 2026-12-12; stage 0 (DNS to the router, per service; IPv6) in QEMU | redirect-improvement.md |
-| M27 | Raspberry Pi 4 / CM4 with an Intel PCIe NIC | ⏳ steps 1–4, 7, 8 done 2026-12-14 (on the CM4: GENET, RTC, RNG, watchdog, eMMC store, upgrades, temperature); PCIe host driver and an RTL8111H card in the slot 2026-12-19 (5, 6: 941 Mbit/s routed, both ways at once); open: long run, the Intel card | raspberry-pi.md |
+| M27 | Raspberry Pi 4 / CM4 with an Intel PCIe NIC | ⏳ steps 1–4, 7, 8 done 2026-12-14 (on the CM4: GENET, RTC, RNG, watchdog, eMMC store, upgrades, temperature); PCIe host driver and an RTL8111H card in the slot 2026-12-19 (5, 6: 941 Mbit/s routed, both ways at once); open: the Intel card (i210), long run | raspberry-pi.md |
 | M28 | Full backup and restore: config with secrets + leases, to another board | ✅ 2026-12-15 (QEMU, x86_64 ⇄ aarch64; open: real hardware) | backup.md |
-| M29 | Realtek PCIe NICs: RTL8111H, later RTL8125 | ⏳ driver 2026-12-19 (real chip in a VM: 940 Mbit/s routed, 1 h full load, upgrades, latency): steps 1–8 done (also in the CM4's slot); open: RTL8125 | realtek-nic.md |
+| M29 | Realtek PCIe NICs: RTL8111H, later RTL8125 | ✅ 2026-12-19 RTL8111H (real chip in a VM: 940 Mbit/s routed, 1 h full load, upgrades, latency; in the CM4's slot: 941 Mbit/s, CAKE 800 / 800); later: RTL8125 (needs a card) | realtek-nic.md |
 | M26 | Web interface from sources: `web/` (modules, types, tests, Preact) built into one page | ✅ 2026-12-12 (apu4; `web/`, esbuild, `web-check.sh`; modules; TypeScript, tests; Preact; gzip; status `?since=`; `/api/events`); redesign ✅ 2026-12-13 (apu4; QEMU, browser) | web-ui.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 
