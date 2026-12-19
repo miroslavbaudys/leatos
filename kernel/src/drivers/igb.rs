@@ -151,6 +151,8 @@ const EITR_CNT_INGR: u32 = 1 << 31;
 /// Extended interrupt bits: vector 0 = RX (and TX without a TX vector), 1 = TX.
 const EI_RX: u32 = 1 << 0;
 const EI_TX: u32 = 1 << 1;
+/// Non-MSI-X: every cause in `ICR` ("other cause").
+const EI_OTHER: u32 = 1 << 31;
 const ICR_TXDW: u32 = 1 << 0;
 const ICR_LSC: u32 = 1 << 2;
 const ICR_RXDMT0: u32 = 1 << 4;
@@ -460,6 +462,12 @@ impl Igb {
             self.regs.write32(EIMS, EI_RX);
         } else {
             self.regs.write32(GPIE, GPIE_NSICR);
+            // INTx passes only with the extended mask's "other cause" bit
+            // set too. It is set at power-up, but `disable_irqs` cleared
+            // it: without it an i210 never interrupts (QEMU's igb does).
+            // The queue bits stay off: reading `ICR` does not clear their
+            // `EICR` bits, so the line would stay asserted.
+            self.regs.write32(EIMS, EI_OTHER);
             self.regs
                 .write32(IMS, ICR_TXDW | ICR_LSC | ICR_RXDMT0 | ICR_RXO | ICR_RXT0);
         }

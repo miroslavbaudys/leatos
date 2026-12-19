@@ -99,6 +99,17 @@ needs the real board.
    **Control:** the same build with `to_device` / `from_device` doing nothing: link up, not one
    packet through. Open: a long run, a persistent upgrade with the card active, the 82576 (same
    slot, one card at a time; not tried on the board).
+   **Intel i210** (2026-12-19, `drivers/igb.rs`, INTx, 1500 MHz, same setup): TCP up / down 929 /
+   941 Mbit/s, both at once 931 + 930; ping 0.14 ms to the router, 0.19 through it; 64-byte packets
+   at least 238 kpps each way; 200 MB files 10 of 10 up; 20 link drops under load, all back; CAKE
+   as with the Realtek card (800 / 800: 761 + 761, ping avg 1.11 ms, max 2.42).
+   - **Bug found:** the first boot had pings of up to 1 s: no interrupt ever came, packets waited
+     for the once-a-second poll (under load polling hid it). INTx passes only with `EIMS` bit 31
+     ("other cause") set; it is at power-up, but `disable_irqs` clears all of `EIMS`, and a reset
+     does not restore it. MSI-X (apu4) does not use the bit, QEMU's igb does not need it. Linux
+     forced to INTx (`msi_bus` = 0) on the same card showed the hardware was fine.
+   - **Interrupt rate** at full TCP load: 81 000 a second on the card's core, one per packet.
+     MSI-X is possible (the controller takes 32 MSIs, all on one SPI, so on one core); not done.
    **Shaping** (2026-12-19, same setup, CAKE on both directions, 4 TCP flows each way, 100 pings
    a second through the router, cores at 600 MHz, see below). TCP is up + down at the same time:
    | Shaper up / down, Mbit/s | TCP, Mbit/s | ping avg / p99 / max, ms |
