@@ -160,7 +160,7 @@ reports `null`.
 | 5 ✅ (control not reached, §10) | Load: 1 Gbit/s each way and both ways, 64-byte frames, the doorbell | no "no progress" line in 1 h, also with the cable pulled under load. Control: the re-ring removed, frames get stuck (if not, the case was not reached) |
 | 6 ✅ | Restart paths: in-RAM upgrade under load, VM reset under load, watchdog reset | link and traffic return each time. Control: `Drop` without the stop sequence, judged by the IOMMU faults in the host's log |
 | 7 ✅ | Latency: `bufferbloat.sh` shaped, compared with virtio and Linux | no worse than virtio in the same VM; CPU per Mbit/s recorded; decide on TX interrupts and moderation |
-| 8 | INTx and aarch64 (a card for the CM4's slot is ordered) | only once an aarch64 board has working PCIe (docs/raspberry-pi.md steps 5, 6) |
+| 8 | ✅ INTx and aarch64 (2026-12-19) | a card in the CM4's slot: 941 Mbit/s routed, both directions at once (docs/raspberry-pi.md step 6) |
 | 9 | RTL8125 | needs a card; a separate register set (32-bit `IMR` / `ISR`, other doorbell) over the same rings and design |
 
 **M29 is done with steps 1–7.** Steps 8 and 9 wait for hardware.
@@ -168,7 +168,7 @@ reports `null`.
 Step 8 is more than routing an interrupt. Where DMA is not coherent (the CM4), four 16-byte
 descriptors share one 64-byte cache line, so writing back one could overwrite what the chip just
 put into its neighbour. The rings then come from uncached memory, and packets get cache
-maintenance (written 2026-12-19, docs/raspberry-pi.md step 5; untested with a card).
+maintenance (docs/raspberry-pi.md steps 5 and 6: without it no packet gets through).
 
 After each kernel step: `cargo kcheck-x86`, clippy for both architectures, and smoke + lab with
 `LEATOS_ARCH=x86_64` and `QEMU_NIC=igb`, to show the other NICs still work.

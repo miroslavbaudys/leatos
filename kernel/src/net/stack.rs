@@ -173,7 +173,7 @@ pub fn layout(ports: usize, cores: usize) -> Layout {
     }
 }
 
-/// Bring up the supported NICs in PCI order, at most
+/// Bring up the supported NICs (the DTB's, then PCI order), at most
 /// [`shared::MAX_PORTS`]: first = WAN (`wan0`), then the LAN ports
 /// (`lan0`, `lan1`, ..: `config::PORT_NAMES`); a NIC past the cap is
 /// logged, not used.
@@ -209,9 +209,22 @@ pub fn bring_up(
     let mut links = Vec::new();
     let mut hosts = Vec::new();
     // Every supported NIC first: its MAC decides its port (ports by MAC,
-    // `[port.<name>] mac`, `schema::assign_ports`; without pins PCI order).
-    // PCI NICs in PCI order, then the DTB's (the Pi's GENET).
+    // `[port.<name>] mac`, `schema::assign_ports`; without pins this order).
+    // The DTB's NIC (the Pi's GENET), then PCI NICs in PCI order: a card put
+    // into the Pi's slot does not move the WAN.
     let mut found: Vec<Found> = Vec::new();
+    if let Some(g) = genet {
+        match Nic::genet(&g) {
+            Ok(dev) => found.push(Found {
+                label: alloc::format!("{:#x}", g.regs.0),
+                name: "GENET",
+                intx: Some(g.intid),
+                pci: None,
+                nic: Some(dev),
+            }),
+            Err(e) => println!("  net             : GENET {:#x} init failed: {e}", g.regs.0),
+        }
+    }
     if let Some(pci) = pci.as_deref_mut() {
         for d in &devs {
             match Nic::new(pci, d) {
@@ -224,18 +237,6 @@ pub fn bring_up(
                 }),
                 Err(e) => println!("  net             : NIC {} ({}) init failed: {e:?}", d.df, d.name()),
             }
-        }
-    }
-    if let Some(g) = genet {
-        match Nic::genet(&g) {
-            Ok(dev) => found.push(Found {
-                label: alloc::format!("{:#x}", g.regs.0),
-                name: "GENET",
-                intx: Some(g.intid),
-                pci: None,
-                nic: Some(dev),
-            }),
-            Err(e) => println!("  net             : GENET {:#x} init failed: {e}", g.regs.0),
         }
     }
     let macs: Vec<schema::Mac> =

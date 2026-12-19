@@ -67,8 +67,9 @@ per-port moderation values (`PortShared`). `config::set_ports` already records h
 - **`/api/status` `port_names`:** the detected ports plus any port the config names, in index
   order; each interface keeps its entry in `interfaces`. The web card (already built from
   `port_names`) then shows exactly the box's ports and the ones with stored settings.
-- **Order stays PCI order.** Choosing which NIC is `wan0` by MAC is M13 step 6 ("ports by MAC",
-  docs/proxmox.md); it builds on this and is not part of it (done 2026-11-28: `[port.<name>] mac`).
+- **Order stays PCI order** (on the Pi its own port comes first, docs/raspberry-pi.md).
+  Choosing which NIC is `wan0` by MAC is M13 step 6 ("ports by MAC", docs/proxmox.md); it builds
+  on this and is not part of it (done 2026-11-28: `[port.<name>] mac`).
 - **Cores:** unchanged. `dp_down` receives on wan0, `dp_up` on every LAN port.
 
 ## 3. Steps

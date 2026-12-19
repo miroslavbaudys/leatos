@@ -61,8 +61,9 @@ Boot arguments: docs/boot-arguments.md.
 
 ## Ports
 
-`wan0` + LAN ports `lan0`–`lan2` (NICs in PCI order, `config::PORT_NAMES`), at most
-`config::MAX_PORTS` = 4 (the cap in `crates/config`; `shared::MAX_PORTS` and `Touched` follow it,
+`wan0` + LAN ports `lan0`–`lan2` (the Pi's GENET first, then NICs in PCI order,
+`config::PORT_NAMES`), at most `config::MAX_PORTS` = 4 (the cap in `crates/config`;
+`shared::MAX_PORTS` and `Touched` follow it,
 compile-time asserts in `stack.rs` for `PortSet` and `arch::irqchip::MSI_VECTOR_COUNT`;
 raising it: docs/dynamic-ports.md §5). Ports by MAC: `bring_up` initialises every NIC first,
 then `schema::assign_ports` gives pinned NICs (`[port.<name>] mac`) their names and the rest

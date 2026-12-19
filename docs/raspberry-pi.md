@@ -15,7 +15,8 @@ backend and the igb driver, and the first real aarch64 hardware (docs/uefi-and-p
   ECAM). The CM4 IO board has an open-ended x1 slot.
 - **NIC:** an Intel 82576 dual-port card (Gigabit ET Dual Port, PCI ID 8086:10c9), which
   `drivers/igb.rs` drives today in QEMU. The CM4's own Ethernet (BCM GENET v5 + a BCM54210PE
-  PHY, RGMII) is `drivers/genet.rs`: one port, so `wan0` alone until the card arrives.
+  PHY, RGMII) is `drivers/genet.rs`: always `wan0` (unless ports are pinned by MAC), so putting a
+  card into the slot or taking it out does not move the WAN; the card's ports are `lan0` and up.
 - **Firmware:** the Pi's own (`config.txt`): no PSCI, cores in a spin table, the device tree
   edited by the firmware (with NOP tokens) and passed in x0. Alternatively the community UEFI
   firmware (pftf `rpi4-uefi`): PSCI through TF-A, boots `BOOTAA64.EFI` (leatos-efi).
@@ -64,7 +65,7 @@ needs the real board.
    Linux's RGMII delay set-up, link speed into the UMAC, RX interrupt SPI 157 (level).
    `net::stack::bring_up` takes NICs from PCI and the DTB. Control: the same build with the
    cache operations removed got no DHCP lease and answered nothing.
-5. ⏳ Broadcom PCIe host driver (written 2026-12-19; on the board only with an empty slot so far):
+5. ✅ Broadcom PCIe host driver (2026-12-19):
    `crates/bcm2711-pcie` (registers, window arithmetic, host tests) and
    `drivers/bcm2711_pcie.rs`: resets the bridge and the card, trains the link, opens the windows of
    the DTB (`ranges`, `dma-ranges`), sets up the root port; `pci.rs` enumerates bus 0 and 1 through
@@ -80,11 +81,24 @@ needs the real board.
      packet (`dma::to_device`, `from_device`). All RAM must lie in the cards' window, else PCIe
      stays off with a line saying so.
    - **Tested in QEMU** with `dma_uncached=1`: smoke and the whole lab with `QEMU_NIC=igb` under
-     TCG. That shows the path breaks nothing, not that it is sufficient: TCG has no caches. Only a
-     card on the board can show that; control then: the same build without the maintenance.
-   - Open: everything behind the link (config space of a card, BARs, INTx, DMA).
-6. A card on real hardware, then routed traffic: an RTL8111H card is ordered (2026-12-19,
-   docs/realtek-nic.md); the 82576 fits the same slot, one at a time.
+     TCG. That shows the path breaks nothing, not that it is sufficient: TCG has no caches; the
+     board showed that (step 6).
+6. ✅ A card on real hardware, routed traffic (2026-12-19): an RTL8111H card in the CM4 IO board's
+   slot (link up after 22 ms, gen 1 x1), `lan0` = the card, `wan0` = GENET, a Linux client behind
+   the card, iperf3 server on the WAN side, no shaping, no IPv6:
+   | Check | Result |
+   |---|---|
+   | TCP up / down / 8 flows down | 930–941 / 941 / 941 Mbit/s |
+   | both directions at once | 931 + 931–933 Mbit/s |
+   | UDP up, 1400 B | 85 kpps, 0 % lost |
+   | UDP up, 64 B | 290 kpps offered, 47 % lost (the NIC's ring overflows: one core's limit) |
+   | ping through the router, idle / TCP load up / down | 0.2 / 2.1 / 2.2 ms |
+   | 200 MB files compared byte for byte | 5 of 5 down, 10 of 10 up; 0 TCP checksum errors |
+   | 20 link drops under load | all back in 3–4 s (autonegotiation), 941 Mbit/s after |
+
+   **Control:** the same build with `to_device` / `from_device` doing nothing: link up, not one
+   packet through. Open: a long run, a persistent upgrade with the card active, the 82576 (same
+   slot, one card at a time; not tried on the board).
 7. On the board: serial console (USB-TTL on GPIO 14/15), `config.txt`, first boot. Then storage ✅
    (2026-12-14): `drivers/sdhci.rs` on `emmc2`, eMMC start-up (CMD1, EXT_CSD, CMD6 4-bit, 26 MHz);
    on the board `BJTD4R`, 29820 MiB, EXT_CSD rev 8, caps state the 100 MHz base clock. Raspberry Pi

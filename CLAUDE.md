@@ -82,10 +82,10 @@ Keep them current when you change what they describe; keep this file to the map 
   local-stack (done in QEMU: smoltcp for TCP only), own-tcp (done in QEMU: smoltcp removed),
   proxmox (plan: leatos as a KVM / Proxmox guest), install (plan: ISO / USB installer, AHCI),
   uefi-and-pie (plan: position-independent kernel, own UEFI stub, groundwork for aarch64 boards),
-  raspberry-pi (M27: the Pi 4 / CM4; QEMU `raspi4b` done, the board open),
+  raspberry-pi (M27: the Pi 4 / CM4; runs on the board, also with a PCIe card),
   disk-health (plan: SMART for ATA, NVMe health and NVMe storage), redirect-improvement
   (plan: iptables-style redirects to the router, IPv6 redirects),
-  realtek-nic (M29: RTL8111H driver, tested on the chip; aarch64 open),
+  realtek-nic (M29: RTL8111H driver, tested on the chip, also in the CM4),
   web-ui (plan: the web interface from sources in `web/`, built into `mgmt.html`),
   …
 
