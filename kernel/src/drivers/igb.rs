@@ -582,6 +582,7 @@ impl Igb {
         let area = buf.rx_area_mut();
         assert!(area.len() >= RX_AREA);
         let addr = dma::bus_addr(area.as_mut_ptr());
+        dma::from_device(area.as_ptr(), RX_AREA);
         assert!(self.rx_slots[i].is_none(), "igb: rx slot {i} in use");
         self.rx_slots[i] = Some(buf);
         // SAFETY: the buffer (RX_AREA bytes = SRRCTL.BSIZEPACKET) now lives
@@ -636,7 +637,9 @@ impl Igb {
             if self.rx_unflushed >= RX_TAIL_BATCH {
                 self.flush_rx_tail();
             }
-            buf.set_rx_range(0, len.min(RX_AREA));
+            let len = len.min(RX_AREA);
+            dma::from_device(buf.rx_area_mut().as_ptr(), len);
+            buf.set_rx_range(0, len);
             self.stats.rx_packets += 1;
             self.stats.rx_bytes += len as u64;
             return Some(buf);
@@ -677,6 +680,7 @@ impl Igb {
         }
         let i = self.tx_next;
         let addr = dma::bus_addr(pkt.data().as_ptr());
+        dma::to_device(pkt.data().as_ptr(), len);
         self.tx_slots[i] = Some(pkt);
         // SAFETY: the packet (`len` bytes at `addr`) now lives in
         // `tx_slots[i]` and is only taken out after the device set DD on

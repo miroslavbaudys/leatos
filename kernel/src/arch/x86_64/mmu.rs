@@ -29,7 +29,7 @@ fn attrs(perm: Perm) -> u64 {
     match perm {
         Perm::Rx => 0,
         Perm::Ro => NX,
-        Perm::Rw => WRITABLE | NX,
+        Perm::Rw | Perm::Uncached => WRITABLE | NX, // DMA is coherent
         Perm::Device => WRITABLE | NX | PCD | PWT,
     }
 }

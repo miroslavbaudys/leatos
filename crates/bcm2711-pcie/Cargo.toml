@@ -1,0 +1,11 @@
+[package]
+name = "bcm2711-pcie"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The BCM2711's PCIe host controller (Raspberry Pi 4 / CM4): registers and address windows, sans-IO."
+
+[dependencies]
+
+[lints]
+workspace = true

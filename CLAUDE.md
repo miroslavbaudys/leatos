@@ -20,7 +20,7 @@ Keep them current when you change what they describe; keep this file to the map 
   DTB / PVH / Multiboot2 / ACPI discovery into `BootInfo`; `src/mm/` (stacks, heap = `talc`, page
   tables, DMA); `src/smp.rs`, `irq.rs`, `timer.rs` (tickless), `executor.rs` (priority async, pinned
   tasks); `src/drivers/` (virtio-net, igb, rtl8168 (Realtek RTL8111H),
-  genet (the Pi's own port), virtio-blk, virtio-scsi,
+  genet (the Pi's own port), bcm2711_pcie (the CM4's PCIe slot), virtio-blk, virtio-scsi,
   sdhci, ahci, nvme, watchdogs, CCP TRNG, the Pi's I2C (RTC), RNG and firmware mailbox,
   virtio-rng, virtio-serial, CPU temperature (apu4, the Pi), the console on the screen);
   `src/config.rs` (boot-time `Config`), `store.rs`,
@@ -42,7 +42,8 @@ Keep them current when you change what they describe; keep this file to the map 
   on a screen), `ps2-kbd` (its keyboard), `devtree` (the aarch64 device tree reader), `config` (`config.toml` schema v2, docs/config-v2.md),
   `config-store` (power-fail-safe store), `boot-image`, `install-image` (installer image format,
   docs/install.md), `disk-health` + `ata` (disk health, docs/disk-health.md), `nvme` (M20: NVMe
-  commands, queues, Identify, health logs), `pcf85063` (the CM4 IO board's RTC), `rtl8168`
+  commands, queues, Identify, health logs), `pcf85063` (the CM4 IO board's RTC),
+  `bcm2711-pcie` (the CM4's PCIe host controller, docs/raspberry-pi.md step 5), `rtl8168`
   (RTL8111H registers and descriptors, docs/realtek-nic.md).
 - `fuzz/`: cargo-fuzz targets (own workspace, nightly; fuzz/README.md): `fwd`, `pppoe`, `dns`,
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
@@ -263,6 +264,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | RTC, `wallclock`, NTP, lease record | `holdover-test.sh` and its controls, `lab-test.sh` (x86_64) |
 | the Pi's RTC (`rtc.rs`, `drivers/bcm2835_i2c.rs`, `crates/pcf85063`) | smoke `raspi` (TCG `QEMU_GIC=2`; control `SMOKE_RTC_BUS=1`), holdover-test; fuzz `rtc` |
 | the Pi's upgrades, mailbox, temperature (`upgrade.rs`, `smp` start order, `drivers/rpi_firmware.rs`, `cputemp.rs`, `boot-image`) | smoke `raspi` (control `QEMU_APPEND=image=golden`), smoke (HVF, TCG GICv2, x86, both UEFI), upgrade-test (both arches, UEFI), persist-, cli-test; on the board: a trial in the eMMC's store, its rollback, `reboot default` |
+| PCIe host and non-coherent DMA (`drivers/bcm2711_pcie.rs`, `crates/bcm2711-pcie`, `mm/dma.rs`, `pci.rs`) | smoke + lab with `QEMU_ACCEL=tcg QEMU_NIC=igb` and `dma_uncached=1` (`QEMU_APPEND`, `LAB_ROUTER_ARGS`), smoke `raspi`, aarch64 upgrade-test; the controller only on the board |
 | the Pi's watchdog and RNG (`arch/aarch64/watchdog.rs`, `drivers/rng200.rs`) | smoke `raspi` (its hang test needs QEMU ≥ 11.2; before it on the CM4: `fault-hang`, `cores=1 watchdog_secs=10`), smoke (both arches: `wdt-*`); the RNG only on the board |
 | console, CLI, config, `svc`, keyboard | `cli-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
 | screen, framebuffer, Multiboot2 header | `LEATOS_BOOT=limine` smoke; `QEMU_PROXMOX=1` + `-device VGA` and a disk image: screendump (docs/proxmox.md §8) |

@@ -1367,6 +1367,12 @@ pub fn qga_off() -> bool {
     arg(bootargs(), "qga") == Some("0")
 }
 
+/// `dma_uncached=1`: treat PCI DMA as not coherent, as on the CM4 (a test
+/// of that path in QEMU, TCG only: docs/raspberry-pi.md step 5).
+pub fn dma_uncached() -> bool {
+    arg(bootargs(), "dma_uncached") == Some("1")
+}
+
 /// `pci_ports=0`: without ECAM, no PCI at all, instead of the legacy
 /// config ports (docs/proxmox.md step 5's negative control).
 pub fn pci_ports_off() -> bool {

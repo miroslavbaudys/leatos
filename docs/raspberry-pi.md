@@ -64,9 +64,27 @@ needs the real board.
    Linux's RGMII delay set-up, link speed into the UMAC, RX interrupt SPI 157 (level).
    `net::stack::bring_up` takes NICs from PCI and the DTB. Control: the same build with the
    cache operations removed got no DHCP lease and answered nothing.
-5. Broadcom PCIe host driver: link up, config space through its index window, the inbound
-   window (`dma-ranges`) that limits where the NIC may DMA; INTx through the GIC.
-6. The 82576 on real hardware (PHY, EEPROM, link), then routed traffic.
+5. ⏳ Broadcom PCIe host driver (written 2026-12-19; on the board only with an empty slot so far):
+   `crates/bcm2711-pcie` (registers, window arithmetic, host tests) and
+   `drivers/bcm2711_pcie.rs`: resets the bridge and the card, trains the link, opens the windows of
+   the DTB (`ranges`, `dma-ranges`), sets up the root port; `pci.rs` enumerates bus 0 and 1 through
+   its index window (`PcieAccess::Bcm2711`). BARs hold bus addresses, `Bar::addr` the CPU's. INTx
+   through the GIC (`interrupt-map`); the controller's MSI is not used.
+   - **An empty slot** is found within 0.1 s, the controller goes back into reset and its registers
+     are given up: while the bridge is in reset or its SerDes off, reading any register but the
+     reset one hangs the SoC. (Seen with a read from Linux, which turns the controller off when
+     the slot is empty: the board froze until its watchdog reset it.)
+   - **DMA** (`mm::dma`): cards see RAM at an offset (`bus_addr`) and past the caches. Descriptor
+     rings come from a 1 MiB pool mapped uncached (`Perm::Uncached`, MAIR attribute 2), since four
+     16-byte descriptors share a cache line; igb and rtl8168 do cache maintenance around each
+     packet (`dma::to_device`, `from_device`). All RAM must lie in the cards' window, else PCIe
+     stays off with a line saying so.
+   - **Tested in QEMU** with `dma_uncached=1`: smoke and the whole lab with `QEMU_NIC=igb` under
+     TCG. That shows the path breaks nothing, not that it is sufficient: TCG has no caches. Only a
+     card on the board can show that; control then: the same build without the maintenance.
+   - Open: everything behind the link (config space of a card, BARs, INTx, DMA).
+6. A card on real hardware, then routed traffic: an RTL8111H card is ordered (2026-12-19,
+   docs/realtek-nic.md); the 82576 fits the same slot, one at a time.
 7. On the board: serial console (USB-TTL on GPIO 14/15), `config.txt`, first boot. Then storage ✅
    (2026-12-14): `drivers/sdhci.rs` on `emmc2`, eMMC start-up (CMD1, EXT_CSD, CMD6 4-bit, 26 MHz);
    on the board `BJTD4R`, 29820 MiB, EXT_CSD rev 8, caps state the 100 MHz base clock. Raspberry Pi
@@ -189,7 +207,5 @@ Found on the board:
 - Found with the RTC: `BootInfo::mmio` held 6 regions and dropped more without a word; the
   board's DTB enables GENET (the base DTB does not), so the 7th, the GPIO block, was left
   unmapped and the first access faulted. Now 12, and more panics at boot.
-- Open: the PCIe card's DMA must stay inside the controller's inbound window (`dma-ranges`;
-  on 2 GB all RAM; a 4 or 8 GB CM4 has RAM above it). Linux shows the PCIe window the
-  driver will need: outbound CPU 0x6_0000_0000 → bus 0xc000_0000 (1 GiB), inbound RAM
-  0..2 GiB at bus 0x4_0000_0000 (DMA addresses offset).
+- PCIe windows on the 2 GB board: outbound CPU 0x6_0000_0000 → bus 0xc000_0000 (1 GiB), inbound
+  RAM 0..2 GiB at bus 0x4_0000_0000. Boards with more RAM: not tried.

@@ -170,19 +170,45 @@ pub enum PhyMode {
     RgmiiTxid,
 }
 
+/// How PCI config space is reached.
+#[derive(Clone, Copy, Debug)]
+pub enum PcieAccess {
+    /// The ECAM window (bus 0's address, size).
+    Ecam { base: usize, size: usize },
+    /// No ECAM: the legacy ports (x86 mechanism #1, `arch::pci::PortCam`;
+    /// QEMU `pc` / i440fx, no ACPI MCFG).
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    Ports,
+    /// The BCM2711's host controller (`drivers::bcm2711_pcie`): its
+    /// registers, and the cards' window on RAM (`dma-ranges`), where DMA
+    /// is not cache-coherent.
+    #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+    Bcm2711 { regs: (usize, usize), dma: PciWindow },
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct PcieInfo {
-    /// ECAM window (bus 0's address, size); 0, 0 with `ports`.
-    pub ecam: usize,
-    pub ecam_size: usize,
-    /// No ECAM: config space through the legacy ports (x86 mechanism #1,
-    /// `arch::pci::PortCam`; QEMU `pc` / i440fx, no ACPI MCFG).
-    pub ports: bool,
+    pub access: PcieAccess,
     pub bus_start: u8,
     pub bus_end: u8,
     /// 32-bit non-prefetchable MMIO window, used for BAR assignment.
     pub mem32: Option<PciWindow>,
     pub intx: IntxMap,
+}
+
+impl PcieInfo {
+    pub fn ports(&self) -> bool {
+        matches!(self.access, PcieAccess::Ports)
+    }
+
+    /// The registers to map (start, length).
+    pub fn mmio(&self) -> Option<(usize, usize)> {
+        match self.access {
+            PcieAccess::Ecam { base, size } => Some((base, size)),
+            PcieAccess::Bcm2711 { regs, .. } => Some(regs),
+            PcieAccess::Ports => None,
+        }
+    }
 }
 
 /// What the kernel needs to know about the machine.
@@ -316,6 +342,12 @@ pub fn free_banks(banks: Banks, mmap: &[pvh::MmapEntry]) -> Banks {
 }
 
 impl BootInfo {
+    /// The end of the highest RAM bank.
+    pub fn ram_end(&self) -> u64 {
+        let banks = self.ram_extra.iter().flatten().chain([&self.ram]);
+        banks.map(|&(s, len)| (s + len) as u64).max().unwrap_or(0)
+    }
+
     pub fn print(&self) {
         let (kind, addr, size) = self.firmware;
         println!("  firmware        : {kind} @ {addr:#x} ({size} bytes)");
@@ -402,14 +434,25 @@ impl BootInfo {
         println!("  timer intid     : {}", self.timer_intid);
         match self.pcie {
             Some(p) => {
-                println!(
-                    "  pcie ecam       : {:#x} ({} MiB), buses {}..={}, {} INTx routes",
-                    p.ecam,
-                    p.ecam_size >> 20,
-                    p.bus_start,
-                    p.bus_end,
-                    p.intx.len
-                );
+                match p.access {
+                    PcieAccess::Bcm2711 { regs, dma } => println!(
+                        "  pcie            : BCM2711 {:#x}, DMA window {:#x} ({} MiB), {} INTx routes",
+                        regs.0,
+                        dma.pci_addr,
+                        dma.size >> 20,
+                        p.intx.len
+                    ),
+                    PcieAccess::Ecam { .. } | PcieAccess::Ports => {
+                        let (base, size) = p.mmio().unwrap_or((0, 0));
+                        println!(
+                            "  pcie ecam       : {base:#x} ({} MiB), buses {}..={}, {} INTx routes",
+                            size >> 20,
+                            p.bus_start,
+                            p.bus_end,
+                            p.intx.len
+                        );
+                    }
+                }
                 if let Some(w) = p.mem32 {
                     println!(
                         "  pcie mem32      : {:#x} ({} MiB)",

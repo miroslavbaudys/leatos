@@ -6,6 +6,8 @@
 pub mod ahci;
 #[allow(unsafe_code)] // the AVS monitor's register window (the Pi's CPU temperature)
 pub mod cputemp;
+#[allow(unsafe_code)] // the register window's constructor (the Pi's PCIe host controller)
+pub mod bcm2711_pcie;
 #[allow(unsafe_code)] // the register windows' constructor (I2C controller, GPIO function select)
 pub mod bcm2835_i2c;
 #[allow(unsafe_code)] // the register window's constructor (read-only TRNG registers)

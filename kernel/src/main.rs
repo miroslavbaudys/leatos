@@ -115,13 +115,13 @@ pub fn kmain(boot_arg: usize) -> ! {
     // After the heap and the packet pool are in use: a module the heap
     // overlapped fails its hash here (docs/install.md §3.2).
     install::check_module();
-    if info.pcie.is_some_and(|p| p.ports) && config::pci_ports_off() {
+    if info.pcie.is_some_and(|p| p.ports()) && config::pci_ports_off() {
         println!("  pci             : off (no ECAM, pci_ports=0)");
     }
     let mut pci = info
         .pcie
-        .filter(|p| !(p.ports && config::pci_ports_off()))
-        .map(|p| pci::init(&p));
+        .filter(|p| !(p.ports() && config::pci_ports_off()))
+        .and_then(|p| pci::init(&p, info.ram_end()));
     if let Some(pci) = &pci {
         pci::print(pci);
     }

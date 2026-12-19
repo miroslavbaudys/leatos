@@ -167,8 +167,8 @@ reports `null`.
 
 Step 8 is more than routing an interrupt. Where DMA is not coherent (the CM4), four 16-byte
 descriptors share one 64-byte cache line, so writing back one could overwrite what the chip just
-put into its neighbour. The rings then need uncached memory, which `DmaRegion` does not offer
-today. The same holds for igb on that board.
+put into its neighbour. The rings then come from uncached memory, and packets get cache
+maintenance (written 2026-12-19, docs/raspberry-pi.md step 5; untested with a card).
 
 After each kernel step: `cargo kcheck-x86`, clippy for both architectures, and smoke + lab with
 `LEATOS_ARCH=x86_64` and `QEMU_NIC=igb`, to show the other NICs still work.
@@ -259,8 +259,8 @@ The same set-up, the CM4 as the client behind the NAT, Linux's PHY patch on the 
   costs next to nothing, not as a proven need.
 - **Missed frames:** the counter works (7 to 4,400 of about 10 M frames in 2 minutes of two-way
   load), and reception went on by itself afterwards.
-- **5 hours idle:** about 2 interrupts per second, heap steady, no link drop; five connections through
-  the port every 10 minutes, all answered.
+- **5 hours idle:** about 2 interrupts per second, heap steady, no link drop; five connections
+  through the port every 10 minutes, all answered.
 - **Watchdog:** a `fault-hang` build with QEMU's i6300esb was reset 4 times in a row, and each next
   boot started the chip, which was still running. It hangs before the link is up; the link's return
   after such a reset is shown by the VM resets above.

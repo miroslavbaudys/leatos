@@ -212,6 +212,12 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   fires then). The chip clears its enable bits after PHY mode changes: `keep_enabled` → `restart`
   (a reset keeps all other registers). Register reads take 6 µs: one per interrupt, none per packet.
   Missed frames from the counter block, read a second after it was asked for.
+- `bcm2711_pcie.rs`: the CM4's PCIe slot (docs/raspberry-pi.md step 5), started by `pci::init`;
+  config space through an index window under a lock. No link: back into reset, registers never
+  touched again (a read would hang the SoC). Its cards' DMA is not coherent and at an offset:
+  `mm::dma` (`bus_addr`, uncached `DmaRegion` pool, `to_device` / `from_device` around packets in
+  igb and rtl8168; test option `dma_uncached=1`, TCG only). Devices on the SoC's own bus (GENET)
+  use CPU addresses, never `bus_addr`.
 - `genet.rs`: the Pi 4 / CM4's own Ethernet (GENET v5, docs/raspberry-pi.md step 4), from the
   DTB (`BootInfo::genet`), no PCI: `net::stack::bring_up` takes it after the PCI NICs.
   Descriptors in its registers; one RX / TX ring (16); packet buffers lent with

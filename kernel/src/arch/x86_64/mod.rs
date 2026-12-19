@@ -21,7 +21,7 @@ pub mod smp;
 pub mod timer;
 pub mod watchdog;
 
-use crate::platform::{BootInfo, IntxMap, IrqChipInfo, PcieInfo, PowerMethod, acpi, multiboot2, pvh};
+use crate::platform::{BootInfo, IntxMap, IrqChipInfo, PcieAccess, PcieInfo, PowerMethod, acpi, multiboot2, pvh};
 use core::sync::atomic::{AtomicU32, Ordering};
 
 /// `eax` at `_start32`: [`multiboot2::MAGIC`] for Multiboot2, anything else for PVH.
@@ -74,9 +74,7 @@ pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
     // `ecam` is the bus-0 address (MmioCam takes absolute bus numbers);
     // the window ends after `last`.
     let pcie = a.mcfg.map(|(base, first, last)| PcieInfo {
-        ecam: base as usize,
-        ecam_size: (last as usize + 1) << 20,
-        ports: false,
+        access: PcieAccess::Ecam { base: base as usize, size: (last as usize + 1) << 20 },
         bus_start: first,
         bus_end: last,
         mem32: None, // firmware (SeaBIOS/coreboot) assigned the BARs
@@ -86,9 +84,7 @@ pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
     // config ports, every bus (docs/proxmox.md step 5).
     let pcie = pcie.or_else(|| {
         pci::probe().then_some(PcieInfo {
-            ecam: 0,
-            ecam_size: 0,
-            ports: true,
+            access: PcieAccess::Ports,
             bus_start: 0,
             bus_end: 255,
             mem32: None,

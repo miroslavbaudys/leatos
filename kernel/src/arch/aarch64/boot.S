@@ -201,8 +201,10 @@ inval:
     dsb     ish                     // Shareable: cores the loader or an old kernel
     isb                             // left with lines for this address range)
 
-    // MAIR: attr0 = Device-nGnRnE (0x00), attr1 = Normal WB RW-alloc (0xff)
+    // MAIR: attr0 = Device-nGnRnE (0x00), attr1 = Normal WB RW-alloc (0xff),
+    //       attr2 = Normal non-cacheable (0x44)
     mov     x2, #0xff00
+    movk    x2, #0x44, lsl #16
     msr     mair_el1, x2
     // TCR: T0SZ=25 (39-bit VA, start at L1), WB-cacheable inner-shareable
     //      walks, TG0=4K, EPD1 (no TTBR1 walks), IPS=40-bit PA
@@ -275,6 +277,7 @@ _secondary_start:
     msr     sctlr_el1, x1
     isb
     mov     x2, #0xff00             // MAIR and TCR as on the boot core
+    movk    x2, #0x44, lsl #16
     msr     mair_el1, x2
     ldr     x2, =0x200803519
     msr     tcr_el1, x2

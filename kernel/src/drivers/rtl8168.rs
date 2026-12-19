@@ -508,6 +508,7 @@ impl Rtl8168 {
         let area = buf.rx_area_mut();
         assert!(area.len() >= RX_AREA);
         let addr = dma::bus_addr(area.as_mut_ptr());
+        dma::from_device(area.as_ptr(), RX_AREA);
         assert!(self.rx_slots[i].is_none(), "rtl8168: rx slot {i} in use");
         self.rx_slots[i] = Some(buf);
         // SAFETY: the buffer (RX_AREA bytes, as the status word says) now
@@ -540,6 +541,7 @@ impl Rtl8168 {
                 continue;
             };
             self.give_rx(i, fresh);
+            dma::from_device(buf.rx_area_mut().as_ptr(), len);
             buf.set_rx_range(0, len);
             self.stats.rx_packets += 1;
             self.stats.rx_bytes += len as u64;
@@ -590,6 +592,7 @@ impl Rtl8168 {
         }
         let i = self.tx_next;
         let addr = dma::bus_addr(pkt.data().as_ptr());
+        dma::to_device(pkt.data().as_ptr(), len);
         self.tx_slots[i] = Some(pkt);
         // SAFETY: the packet (`len` bytes at `addr`) now lives in
         // `tx_slots[i]` and is only taken out after the chip cleared OWN

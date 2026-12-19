@@ -40,6 +40,7 @@ nvme = { path = "crates/nvme" }
 proto-wg = { path = "crates/proto-wg" }
 proto-qga = { path = "crates/proto-qga" }
 pcf85063 = { path = "crates/pcf85063" }
+bcm2711-pcie = { path = "crates/bcm2711-pcie" }
 rtl8168 = { path = "crates/rtl8168" }
 
 [workspace.lints.rust]

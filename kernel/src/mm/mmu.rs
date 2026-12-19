@@ -17,6 +17,7 @@
 //! | stack guard pages      | **unmapped**          |
 //! | stacks, heap           | RW, XN                |
 //! | PCIe ECAM              | device, RW, XN        |
+//! | `mm::dma`'s pool       | uncached, RW, XN      |
 //!
 //! On aarch64 SCTLR_EL1.WXN is also set (writable ⇒ never executable).
 
@@ -51,6 +52,9 @@ pub enum Perm {
     Ro,
     /// Read-write data, never executable.
     Rw,
+    /// Read-write data the caches never hold: descriptor rings shared with
+    /// a device whose DMA is not coherent (`mm::dma`). x86_64: as `Rw`.
+    Uncached,
     /// MMIO.
     Device,
 }
@@ -189,12 +193,8 @@ pub fn init(info: &BootInfo) {
             }
         }
     }
-    if let Some(p) = info.pcie.filter(|p| !p.ports) {
-        space.map(
-            align_down(p.ecam),
-            align_up(p.ecam + p.ecam_size),
-            Perm::Device,
-        );
+    if let Some((base, size)) = info.pcie.and_then(|p| p.mmio()) {
+        space.map(align_down(base), align_up(base + size), Perm::Device);
     }
 
     // Kernel image, section by section.
@@ -213,8 +213,15 @@ pub fn init(info: &BootInfo) {
     // kernel (`heap::regions`, whole pages). The rest of the bank stays
     // unmapped, apart from what follows.
     let (gaps, n) = crate::mm::heap::regions(info);
+    let (ulo, uhi) = crate::mm::dma::reserve_uncached(info).unwrap_or((0, 0));
     for &(lo, hi) in &gaps[..n] {
-        space.map(lo, hi, Perm::Rw);
+        if lo <= ulo && uhi <= hi && ulo < uhi {
+            space.map(lo, ulo, Perm::Rw);
+            space.map(ulo, uhi, Perm::Uncached);
+            space.map(uhi, hi, Perm::Rw);
+        } else {
+            space.map(lo, hi, Perm::Rw);
+        }
     }
     // The boot module and the firmware data kept (`BootInfo::keep`, the
     // aarch64 DTB), read-only (never executable): their pages that are not
@@ -230,6 +237,7 @@ pub fn init(info: &BootInfo) {
     // SAFETY: code, data, stacks, heap, the boot module, the kept firmware
     // data and all MMIO in use are mapped above.
     let tables = unsafe { space.activate() };
+    crate::mm::dma::uncached_mapped();
     MODULE_MAPPED.store(info.module.is_some(), Ordering::Release);
     println!("  mmu             : 4 KiB pages, W^X, guard pages ({tables} tables)");
 }

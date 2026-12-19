@@ -20,6 +20,7 @@ const VALID: u64 = 1 << 0;
 const TABLE: u64 = 1 << 1; // table (L1/L2) or page (L3); clear = block
 const ATTR_DEVICE: u64 = 0 << 2; // MAIR attr0 = Device-nGnRnE
 const ATTR_NORMAL: u64 = 1 << 2; // MAIR attr1 = Normal WB
+const ATTR_UNCACHED: u64 = 2 << 2; // MAIR attr2 = Normal non-cacheable
 const AP_RO: u64 = 1 << 7;
 const SH_INNER: u64 = 3 << 8;
 const AF: u64 = 1 << 10;
@@ -32,6 +33,7 @@ fn attrs(perm: Perm) -> u64 {
         Perm::Rx => ATTR_NORMAL | SH_INNER | AF | AP_RO | UXN,
         Perm::Ro => ATTR_NORMAL | SH_INNER | AF | AP_RO | PXN | UXN,
         Perm::Rw => ATTR_NORMAL | SH_INNER | AF | PXN | UXN,
+        Perm::Uncached => ATTR_UNCACHED | AF | PXN | UXN,
         Perm::Device => ATTR_DEVICE | AF | PXN | UXN,
     }
 }

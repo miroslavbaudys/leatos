@@ -1,6 +1,8 @@
 //! PCIe enumeration and BAR assignment (arch-neutral), over ECAM or, on PCs
 //! without it (QEMU `pc` / i440fx: no ACPI MCFG), the legacy config ports
-//! (`arch::pci::PortCam`, [`Cfg`]).
+//! (`arch::pci::PortCam`, [`Cfg`]), or the Pi's own host controller
+//! (`drivers::bcm2711_pcie`), where a card's addresses differ from the
+//! CPU's: [`Bar`]s hold the CPU's, `mm::dma::bus_addr` gives the card's.
 //!
 //! Config-space access goes through `virtio-drivers`' `PciRoot`. The
 //! `unsafe` here: creating the ECAM handle; two clones of it, one read-only
@@ -27,7 +29,8 @@
 
 use crate::mm::{dma, mmu};
 use crate::mmio::Region;
-use crate::platform::{PciWindow, PcieInfo};
+use crate::platform::{PciWindow, PcieAccess, PcieInfo};
+use crate::drivers::bcm2711_pcie;
 use crate::{arch, println};
 use alloc::vec::Vec;
 use virtio_drivers::transport::pci::bus::{
@@ -41,6 +44,7 @@ const INTERRUPT_LINE_PIN: u8 = 0x3c;
 pub enum Cfg {
     Ecam(MmioCam<'static>),
     Ports(arch::pci::PortCam),
+    Bcm2711(bcm2711_pcie::Cam),
 }
 
 impl ConfigurationAccess for Cfg {
@@ -48,6 +52,7 @@ impl ConfigurationAccess for Cfg {
         match self {
             Self::Ecam(c) => c.read_word(df, offset),
             Self::Ports(c) => c.read_word(df, offset),
+            Self::Bcm2711(c) => c.read_word(df, offset),
         }
     }
 
@@ -55,6 +60,7 @@ impl ConfigurationAccess for Cfg {
         match self {
             Self::Ecam(c) => c.write_word(df, offset, data),
             Self::Ports(c) => c.write_word(df, offset, data),
+            Self::Bcm2711(c) => c.write_word(df, offset, data),
         }
     }
 
@@ -64,6 +70,7 @@ impl ConfigurationAccess for Cfg {
             Self::Ecam(c) => Self::Ecam(unsafe { c.unsafe_clone() }),
             // SAFETY: as above.
             Self::Ports(c) => Self::Ports(unsafe { c.unsafe_clone() }),
+            Self::Bcm2711(c) => Self::Bcm2711(*c), // a lock around the registers
         }
     }
 }
@@ -73,6 +80,7 @@ impl ConfigurationAccess for Cfg {
 pub enum ConfigDword {
     Ecam(Region),
     Ports(arch::pci::PortDword),
+    Bcm2711(DeviceFunction, u8),
 }
 
 impl ConfigDword {
@@ -82,6 +90,7 @@ impl ConfigDword {
         match self {
             Self::Ecam(r) => r.read32(0),
             Self::Ports(p) => p.read32(),
+            Self::Bcm2711(df, at) => bcm2711_pcie::read32(*df, *at),
         }
     }
 
@@ -90,12 +99,14 @@ impl ConfigDword {
         match self {
             Self::Ecam(r) => r.write8(i & 3, v),
             Self::Ports(p) => p.write8(i, v),
+            Self::Bcm2711(df, at) => bcm2711_pcie::write8(*df, *at | (i & 3) as u8, v),
         }
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Bar {
+    /// The CPU's address (on the CM4 not what the BAR register holds).
     pub addr: u64,
     pub size: u64,
     pub is_64bit: bool,
@@ -180,8 +191,7 @@ pub struct Pci {
     pub root: PciRoot<Cfg>,
     /// Config access for registers `PciRoot` doesn't handle (capabilities).
     cfg: Cfg,
-    /// ECAM base (bus 0), for byte-wide config writes; `None`: the ports.
-    ecam: Option<usize>,
+    access: PcieAccess,
     pub devices: Vec<PciDevice>,
     /// Endpoints found with Bus Master Enable already on, before [`init`]
     /// changed anything, and how many endpoints there are. After a kexec it
@@ -234,8 +244,10 @@ impl Pci {
     /// dword once and is then its only user.
     pub fn config_dword(&mut self, df: DeviceFunction, offset: u8) -> ConfigDword {
         assert!(offset >= 0x40, "pci: config header is PciRoot's");
-        let Some(ecam) = self.ecam else {
-            return ConfigDword::Ports(arch::pci::PortDword::new(df, offset & !3));
+        let ecam = match self.access {
+            PcieAccess::Ecam { base, .. } => base,
+            PcieAccess::Ports => return ConfigDword::Ports(arch::pci::PortDword::new(df, offset & !3)),
+            PcieAccess::Bcm2711 { .. } => return ConfigDword::Bcm2711(df, offset & !3),
         };
         let func = (df.bus as usize) << 20 | (df.device as usize) << 15 | (df.function as usize) << 12;
         let dword = ecam + func + (offset as usize & !3);
@@ -286,7 +298,7 @@ impl Pci {
     }
 }
 
-/// Bump allocator over the 32-bit MMIO window.
+/// Bump allocator over the 32-bit MMIO window, in PCI bus addresses.
 struct MmioAlloc {
     window: PciWindow,
     next: u64,
@@ -325,6 +337,12 @@ fn assign_bars(
     mmio: &mut Option<MmioAlloc>,
 ) -> [Option<Bar>; 6] {
     let mut bars = [None; 6];
+    // The CPU's address of a bus address inside the window.
+    let window = mmio.as_ref().map(|m| m.window);
+    let to_cpu = |pci: u64| match window {
+        Some(w) if (w.pci_addr..w.pci_addr + w.size).contains(&pci) => pci - w.pci_addr + w.cpu_addr,
+        _ => pci,
+    };
     let Ok(infos) = root.bars(df) else {
         return bars;
     };
@@ -367,6 +385,7 @@ fn assign_bars(
             }
             pci
         };
+        let addr = to_cpu(addr);
         mmu::map_device(addr as usize, (addr + size) as usize);
         dma::add_mmio_range(addr as usize, (addr + size) as usize);
         bars[i] = Some(Bar {
@@ -397,27 +416,53 @@ pub fn stop_bus_masters() {
 
 /// The config access `info` describes.
 fn config_access(info: &PcieInfo) -> Cfg {
-    if info.ports {
-        return Cfg::Ports(arch::pci::PortCam::new());
-    }
+    let (base, size) = match info.access {
+        PcieAccess::Ecam { base, size } => (base, size),
+        PcieAccess::Ports => return Cfg::Ports(arch::pci::PortCam::new()),
+        PcieAccess::Bcm2711 { .. } => return Cfg::Bcm2711(bcm2711_pcie::Cam),
+    };
     // Firmware may describe fewer than 256 buses (coreboot: often 64).
     // Only buses inside the window are ever accessed (the loop in `init`).
     assert!(
-        info.ecam_size >= ((info.bus_end as usize) + 1) << 20,
+        size >= ((info.bus_end as usize) + 1) << 20,
         "pci: ECAM window smaller than its bus range"
     );
     // SAFETY: the ECAM window comes from firmware, is mapped as device
     // memory by mm::mmu, and is accessed only through this PciRoot (and
     // the clones `init` documents), for buses bus_start..=bus_end, which
     // lie inside the window.
-    Cfg::Ecam(unsafe { MmioCam::new(info.ecam as *mut u8, Cam::Ecam) })
+    Cfg::Ecam(unsafe { MmioCam::new(base as *mut u8, Cam::Ecam) })
+}
+
+/// Start the BCM2711's controller; `false`: no PCI.
+fn start_bcm2711(info: &PcieInfo, regs: (usize, usize), dma: PciWindow, ram_end: u64) -> bool {
+    // Any buffer may be lent to a card: all RAM must be in its window.
+    if dma.cpu_addr != 0 || ram_end > dma.size {
+        println!("  pcie            : RAM up to {ram_end:#x} is not all in the cards' DMA window, off");
+        return false;
+    }
+    let Some(out) = info.mem32.filter(|_| regs.1 >= ::bcm2711_pcie::reg::LEN) else {
+        println!("  pcie            : no 32-bit memory window, off");
+        return false;
+    };
+    if !bcm2711_pcie::init(regs.0, &out, &dma) {
+        return false;
+    }
+    dma::set_pci_offset(dma.pci_addr);
+    true
 }
 
 /// Enumerate every function on every bus in the ECAM window (with the
-/// ports: buses 0..=255).
-pub fn init(info: &PcieInfo) -> Pci {
+/// ports: buses 0..=255). `ram_end`: the end of the machine's RAM. `None`:
+/// the platform's host controller has no card.
+pub fn init(info: &PcieInfo, ram_end: u64) -> Option<Pci> {
+    if let PcieAccess::Bcm2711 { regs, dma } = info.access
+        && !start_bcm2711(info, regs, dma, ram_end)
+    {
+        return None;
+    }
     let cam = config_access(info);
-    if info.ports {
+    if info.ports() {
         println!("  pci             : no ECAM (no ACPI MCFG): config space through ports 0xcf8/0xcfc");
     }
     // SAFETY: `ro` is used only to read the read-only Interrupt Pin register.
@@ -427,17 +472,10 @@ pub fn init(info: &PcieInfo) -> Pci {
     let cfg = unsafe { cam.unsafe_clone() };
     let mut root = PciRoot::new(cam);
 
-    let mut mmio = info.mem32.map(|w| {
-        // BAR addresses are handed to drivers as CPU addresses.
-        assert_eq!(
-            w.pci_addr, w.cpu_addr,
-            "pci: non-identity MMIO window unsupported"
-        );
-        MmioAlloc {
-            window: w,
-            next: w.pci_addr,
-            top: w.pci_addr + w.size,
-        }
+    let mut mmio = info.mem32.map(|w| MmioAlloc {
+        window: w,
+        next: w.pci_addr,
+        top: w.pci_addr + w.size,
     });
 
     let mut devices = Vec::new();
@@ -465,13 +503,13 @@ pub fn init(info: &PcieInfo) -> Pci {
             });
         }
     }
-    Pci {
+    Some(Pci {
         root,
         cfg,
-        ecam: (!info.ports).then_some(info.ecam),
+        access: info.access,
         devices,
         bus_masters_at_entry: at_entry,
-    }
+    })
 }
 
 pub fn print(pci: &Pci) {

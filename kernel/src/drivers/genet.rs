@@ -29,7 +29,6 @@
 //! igb's multicast-promiscuous; the forwarder drops frames for other MACs.
 
 use crate::drivers::Stats;
-use crate::mm::dma;
 use crate::mmio::Region;
 use crate::net::packet::{self, PacketBuf, RX_AREA};
 use crate::platform::{GenetInfo, PhyMode};
@@ -563,7 +562,7 @@ impl Genet {
     fn give_rx(&mut self, i: usize, mut buf: PacketBuf) {
         let area = buf.rx_area_mut();
         assert!(area.len() >= RX_AREA);
-        let addr = dma::bus_addr(area.as_mut_ptr());
+        let addr = area.as_mut_ptr() as u64;
         // No dirty line of the buffer may be written back over the frame.
         arch::cpu::dma_from_device(area.as_ptr(), RX_BUF);
         assert!(self.rx_slots[i].is_none(), "genet: rx slot {i} in use");
@@ -664,7 +663,7 @@ impl Genet {
         let len = pkt.len();
         let i = usize::from(self.tx_prod) % RING;
         arch::cpu::dma_to_device(pkt.data().as_ptr(), len);
-        let addr = dma::bus_addr(pkt.data().as_ptr());
+        let addr = pkt.data().as_ptr() as u64;
         self.tx_slots[i] = Some(pkt);
         let d = TX_DESC + i * DESC;
         // SAFETY: the frame (`len` bytes at `addr`) now lives in

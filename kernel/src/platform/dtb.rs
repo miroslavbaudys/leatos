@@ -5,7 +5,7 @@
 //! Runs before the heap exists: no allocation anywhere in this file.
 
 use super::{
-    AvsTemp, BootInfo, EmmcInfo, GenetInfo, PiFirmware, IntxMap, PhyMode, IntxRoute, IrqChipInfo, MAX_MMIO, MAX_RAM_EXTRA, MAX_RESERVED, PciWindow, PcieInfo,
+    AvsTemp, BootInfo, EmmcInfo, GenetInfo, PiFirmware, IntxMap, PhyMode, IntxRoute, IrqChipInfo, MAX_MMIO, MAX_RAM_EXTRA, MAX_RESERVED, PciWindow, PcieAccess, PcieInfo,
     PowerMethod, RtcI2cInfo,
 };
 use devtree::{Node, Tree};
@@ -153,7 +153,7 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
 
     let gic_addr_cells = gic_node.and_then(|n| n.prop_u32("#address-cells")).unwrap_or(0);
     let pcie = fdt
-        .find_compatible(&["pci-host-ecam-generic"])
+        .find_compatible(&["pci-host-ecam-generic", "brcm,bcm2711-pcie"])
         .and_then(|n| pcie_info(&n, gic_addr_cells as usize));
 
     // QEMU's `virt` machine identifies itself in the root node.
@@ -385,7 +385,14 @@ fn vtimer_intid(node: &Node) -> Option<u32> {
 }
 
 fn pcie_info(node: &Node, gic_addr_cells: usize) -> Option<PcieInfo> {
-    let ecam = reg_cpu(node, 0)?;
+    let regs = reg_cpu(node, 0)?;
+    let bcm2711 = node.compatible(&["brcm,bcm2711-pcie"]);
+    let access = if bcm2711 {
+        // One window over all the RAM a card can reach.
+        PcieAccess::Bcm2711 { regs, dma: pci_window(node, "dma-ranges")? }
+    } else {
+        PcieAccess::Ecam { base: regs.0, size: regs.1 }
+    };
     let (bus_start, bus_end) = node
         .cells("bus-range")
         .map(|mut it| {
@@ -396,35 +403,34 @@ fn pcie_info(node: &Node, gic_addr_cells: usize) -> Option<PcieInfo> {
         })
         .unwrap_or((0, 0xff));
 
-    // `ranges`: <pci-addr(3) cpu-addr(2) size(2)>; phys.hi bits 24..25 =
-    // space code: 1 = I/O, 2 = 32-bit MMIO, 3 = 64-bit MMIO.
-    let mut mem32 = None;
-    if let Some(ranges) = node.prop("ranges") {
-        for entry in ranges.as_chunks::<{ 7 * 4 }>().0 {
-            let mut e = [0u32; 7];
-            for (dst, src) in e.iter_mut().zip(entry.as_chunks::<4>().0) {
-                *dst = u32::from_be_bytes(*src);
-            }
-            let space = (e[0] >> 24) & 0b11;
-            if space == 2 && mem32.is_none() {
-                mem32 = Some(PciWindow {
-                    pci_addr: (e[1] as u64) << 32 | e[2] as u64,
-                    cpu_addr: (e[3] as u64) << 32 | e[4] as u64,
-                    size: (e[5] as u64) << 32 | e[6] as u64,
-                });
-            }
-        }
-    }
-
     Some(PcieInfo {
-        ports: false,
-        ecam: ecam.0,
-        ecam_size: ecam.1,
+        access,
         bus_start,
-        bus_end,
-        mem32,
+        // The BCM2711 has one lane: the root port and the card behind it.
+        bus_end: if bcm2711 { 1 } else { bus_end },
+        mem32: pci_window(node, "ranges"),
         intx: intx_map(node, gic_addr_cells),
     })
+}
+
+/// The first 32-bit memory window in `ranges` / `dma-ranges`:
+/// <pci-addr(3) cpu-addr(2) size(2)>; phys.hi bits 24..25 = space code:
+/// 1 = I/O, 2 = 32-bit MMIO, 3 = 64-bit MMIO.
+fn pci_window(node: &Node, prop: &str) -> Option<PciWindow> {
+    for entry in node.prop(prop)?.as_chunks::<{ 7 * 4 }>().0 {
+        let mut e = [0u32; 7];
+        for (dst, src) in e.iter_mut().zip(entry.as_chunks::<4>().0) {
+            *dst = u32::from_be_bytes(*src);
+        }
+        if (e[0] >> 24) & 0b11 == 2 {
+            return Some(PciWindow {
+                pci_addr: (e[1] as u64) << 32 | e[2] as u64,
+                cpu_addr: (e[3] as u64) << 32 | e[4] as u64,
+                size: (e[5] as u64) << 32 | e[6] as u64,
+            });
+        }
+    }
+    None
 }
 
 /// Parse `interrupt-map` + `interrupt-map-mask`. Entry layout:

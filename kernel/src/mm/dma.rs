@@ -1,15 +1,24 @@
 //! DMA support: the `virtio-drivers` `Hal`, and [`DmaRegion`] for drivers
 //! that own their descriptor rings (igb).
 //!
-//! The kernel identity-maps all RAM (VA == PA), and the devices we drive
+//! The kernel identity-maps all RAM (VA == PA), and most devices we drive
 //! (QEMU's, and PCIe on x86 hardware) are cache-coherent, so sharing a
 //! buffer with a device is just handing over its address ([`bus_addr`]).
-//! Non-coherent hardware would need cache maintenance in `share` /
-//! `unshare` and around [`DmaRegion`] accesses.
+//!
+//! **Non-coherent PCIe** (the CM4's slot, `drivers::bcm2711_pcie`): cards
+//! see RAM at an offset ([`set_pci_offset`]) and past the caches. Then
+//! [`DmaRegion`]s come from a pool mapped uncached, as several descriptors
+//! share a cache line and writing one back could overwrite what the device
+//! just put into its neighbour; packet buffers own their lines and get
+//! cache maintenance ([`to_device`], [`from_device`]). The virtio `Hal`
+//! does neither: such a bus has no virtio devices.
 
+use crate::platform::{BootInfo, PcieAccess};
+use crate::{arch, println};
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::vec::Vec;
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use spin::Mutex;
 use virtio_drivers::{BufferDirection, Hal, PAGE_SIZE, PhysAddr};
 
@@ -17,9 +26,79 @@ use virtio_drivers::{BufferDirection, Hal, PAGE_SIZE, PhysAddr};
 /// `pci` found and mapped as device memory.
 static MMIO: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 
-/// The address a device uses for `ptr` (identity mapping, no IOMMU).
+/// The uncached pool: rings and tables of a few devices (a NIC's take
+/// 9 KiB, NVMe's with its buffer the most).
+const POOL: usize = 1 << 20;
+/// What is left of it (next free address, end).
+static UNCACHED: Mutex<(usize, usize)> = Mutex::new((0, 0));
+/// PCI DMA is not coherent: the pool is mapped and in use.
+static NONCOHERENT: AtomicBool = AtomicBool::new(false);
+/// PCI bus address of RAM address 0.
+static PCI_OFFSET: AtomicU64 = AtomicU64::new(0);
+
+/// The address a PCI device uses for `ptr` (identity mapping, no IOMMU).
+/// Not for devices on the SoC's own bus: theirs is the CPU's.
 pub fn bus_addr(ptr: *const u8) -> u64 {
-    ptr as u64
+    ptr as u64 + PCI_OFFSET.load(Ordering::Relaxed)
+}
+
+/// PCI devices see RAM address 0 at `offset`. Before any driver starts.
+pub fn set_pci_offset(offset: u64) {
+    PCI_OFFSET.store(offset, Ordering::Relaxed);
+}
+
+/// `mm::mmu::init`, before it builds the page tables: the pool to map
+/// uncached, if this machine's PCI needs it (or `dma_uncached=1`). Written
+/// back and out of the caches.
+pub fn reserve_uncached(info: &BootInfo) -> Option<(usize, usize)> {
+    let bcm = info.pcie.is_some_and(|p| matches!(p.access, PcieAccess::Bcm2711 { .. }));
+    if !bcm && !crate::config::dma_uncached() {
+        return None;
+    }
+    let layout = Layout::from_size_align(POOL, PAGE_SIZE).expect("dma: bad pool layout");
+    // SAFETY: `layout` has non-zero size.
+    let ptr = unsafe { alloc_zeroed(layout) };
+    assert!(!ptr.is_null(), "dma: no memory for the uncached pool");
+    arch::cpu::dma_from_device(ptr, POOL);
+    *UNCACHED.lock() = (ptr as usize, ptr as usize + POOL);
+    Some((ptr as usize, ptr as usize + POOL))
+}
+
+/// The pool is mapped uncached now: use it.
+pub fn uncached_mapped() {
+    let (start, end) = *UNCACHED.lock();
+    if start < end {
+        // Clean lines fetched through the old mapping since.
+        arch::cpu::dma_from_device(start as *const u8, end - start);
+        NONCOHERENT.store(true, Ordering::Release);
+        println!("  dma             : not coherent, rings in {} KiB of uncached memory", POOL >> 10);
+    }
+}
+
+fn alloc_uncached(len: usize, align: usize) -> *mut u8 {
+    let mut pool = UNCACHED.lock();
+    let at = pool.0.next_multiple_of(align);
+    assert!(at + len <= pool.1, "dma: the uncached pool is used up");
+    pool.0 = at + len;
+    at as *mut u8
+}
+
+/// Before a PCI device reads the packet at `ptr`: out of the caches, if
+/// its DMA is not coherent.
+#[inline]
+pub fn to_device(ptr: *const u8, len: usize) {
+    if NONCOHERENT.load(Ordering::Relaxed) {
+        arch::cpu::dma_to_device(ptr, len);
+    }
+}
+
+/// Before a PCI device may write to the buffer at `ptr`, and again once it
+/// has (`arch::cpu::dma_from_device`), if its DMA is not coherent.
+#[inline]
+pub fn from_device(ptr: *const u8, len: usize) {
+    if NONCOHERENT.load(Ordering::Relaxed) {
+        arch::cpu::dma_from_device(ptr, len);
+    }
 }
 
 /// Memory shared with a device for its whole lifetime: zeroed, aligned,
@@ -40,8 +119,12 @@ impl DmaRegion {
     pub fn new(len: usize, align: usize) -> Self {
         assert!(len > 0 && len.is_multiple_of(8));
         let layout = Layout::from_size_align(len, align.max(8)).expect("dma: bad region layout");
-        // SAFETY: `layout` has non-zero size.
-        let ptr = unsafe { alloc_zeroed(layout) };
+        let ptr = if NONCOHERENT.load(Ordering::Acquire) {
+            alloc_uncached(len, layout.align()) // zeroed, never handed out twice
+        } else {
+            // SAFETY: `layout` has non-zero size.
+            unsafe { alloc_zeroed(layout) }
+        };
         Self {
             ptr: NonNull::new(ptr).expect("dma: out of memory"),
             len,
