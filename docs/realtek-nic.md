@@ -161,7 +161,7 @@ reports `null`.
 | 5 ✅ (control not reached, §10) | Load: 1 Gbit/s each way and both ways, 64-byte frames, the doorbell | no "no progress" line in 1 h, also with the cable pulled under load. Control: the re-ring removed, frames get stuck (if not, the case was not reached) |
 | 6 ✅ | Restart paths: in-RAM upgrade under load, VM reset under load, watchdog reset | link and traffic return each time. Control: `Drop` without the stop sequence, judged by the IOMMU faults in the host's log |
 | 7 ✅ | Latency: `bufferbloat.sh` shaped, compared with virtio and Linux | no worse than virtio in the same VM; CPU per Mbit/s recorded; decide on TX interrupts and moderation |
-| 8 | ✅ INTx (removed by M30) and aarch64 (2026-12-19) | a card in the CM4's slot: 941 Mbit/s routed, both directions at once (docs/raspberry-pi.md step 6) |
+| 8 | ✅ INTx (removed by M30) and aarch64 (2026-12-19) | a card in the CM4's slot: 941 Mbit/s routed, both directions at once (docs/raspberry-pi.md step 6; on MSI-X: docs/msi-x-arm.md §3) |
 | 9 | RTL8125 | needs a card; a separate register set (32-bit `IMR` / `ISR`, other doorbell) over the same rings and design |
 
 **M29 is done with steps 1–7.** Steps 8 and 9 wait for hardware.

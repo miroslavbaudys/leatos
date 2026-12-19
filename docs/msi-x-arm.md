@@ -67,7 +67,19 @@ In-RAM upgrades on the CM4 (`cores=1`), under load: twice to the same kernel, th
 INTx kernel and forward again. The card came back each time, with 920 to 941 Mbit/s each way
 (one core for everything).
 
+**CM4, RTL8111H in the slot** (same day, same setup): TCP up 930 to 941, down 941 Mbit/s, 932 + 932
+at once; ping 0.13 ms to the router, 0.18 through it; 200 MB files 10 of 10 intact; 20 of 20 link
+drops recovered. The core with the card's interrupts, two runs:
+
+| Load | Core | interrupts/s |
+|---|---|---|
+| TCP up 941 Mbit/s | 66 % | 81 000 |
+| TCP down 941 Mbit/s | 48 % | 82 000 |
+| UDP up, 64 B, 100 kpps | 52 % | 34 000 |
+
+More than the i210, above all for downloads: the chip has one vector, so sent frames interrupt too,
+and `rtl8168.rs` has no moderation setting.
+
 Open:
 - A long run on the CM4 under load, and a stored upgrade (a reboot) with the card in use.
-- The RTL8111H on the CM4 with MSI-X: its driver's MSI-X path ran on the chip in a VM
-  (docs/realtek-nic.md), the CM4's receiver with the i210, not yet the two together.
+- The RTL8111H: the same CPU figures with the last INTx kernel, and in-RAM upgrades on the CM4.
