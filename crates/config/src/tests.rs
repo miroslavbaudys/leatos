@@ -2899,6 +2899,9 @@ fn fan_percent_is_written_only_when_set() {
     let fan = c.with_assignment("system.fan_percent = 40").unwrap();
     assert_eq!(fan.system.fan_percent, 40);
     assert_eq!(parse(&fan.to_toml()).unwrap(), fan);
+    // Nor the clock's 0 beside it: the web page has no such choice.
+    assert!(!fan.to_toml().contains("cpu_mhz"), "{}", fan.to_toml());
+    assert!(!serde_json::to_string(&fan).unwrap().contains("cpu_mhz"));
     assert!(!fan.needs_trial(&c) && !fan.needs_reboot(&c), "live");
     assert_eq!(parse("[system]\nfan_percent = 0\n").unwrap(), c);
     for bad in ["1", "19", "101", "-1", "\"auto\""] {

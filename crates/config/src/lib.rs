@@ -1411,6 +1411,7 @@ pub struct System {
     /// The cores' clock in MHz on a board whose clock the router can set
     /// (Raspberry Pi: its firmware); 0 = the board's full rate. Kept within
     /// what the board states; other machines ignore it. Applied live.
+    #[serde(skip_serializing_if = "is_zero_u32")]
     pub cpu_mhz: u32,
     /// The fan's speed in percent where the router drives one (the CM4 IO
     /// board), full when the CPU is hot all the same; 0 = by the CPU's
