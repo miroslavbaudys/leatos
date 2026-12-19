@@ -109,7 +109,23 @@ needs the real board.
      does not restore it. MSI-X (apu4) does not use the bit, QEMU's igb does not need it. Linux
      forced to INTx (`msi_bus` = 0) on the same card showed the hardware was fine.
    - **Interrupt rate** at full TCP load: 81 000 a second on the card's core, one per packet.
-     MSI-X is possible (the controller takes 32 MSIs, all on one SPI, so on one core); not done.
+     `rx_moderation_us` on the card's port (two runs each, 1500 MHz; the `dp_up` core, which also
+     serves the card's interrupts; ping = 300 Mbit/s UDP up, average, ms):
+     | µs | interrupts/s | core, TCP up | core, TCP down | TCP up, Mbit/s | ping |
+     |---|---|---|---|---|---|
+     | 0 (default) | 81 000 | 65 % | 46 % | 923-941 | 0.12 |
+     | 20 | 50 000 | 52 % | 28 % | 941 | 0.12 |
+     | 50 | 20 000 | 35 % | 23 % | 941 | 0.15 |
+     | 100 | 10 000 | 32 % | 19 % | 940 | 0.19 |
+     | 200 | 5 600 | 28 % | 18 % | 763 | 0.25 |
+
+     Idle ping stays 0.18 ms at every setting. 200 is too much: the upload drops to 763 Mbit/s
+     and 800 Mbit/s of UDP to 507. Probably `genet.rs`'s `TX_BYTE_LIMIT` (12 KB in flight): refilled
+     once per 200 µs, it allows 484 Mbit/s.
+   - **MSI-X** is possible (the controller takes 32 MSIs, all on one SPI, so on one core); not
+     done. It would save the `ICR` read of each interrupt, 1.4 µs measured, for a controller read
+     and write of 0.2 + 0.1 µs: about 1.1 µs × 81 000 = 9 % of a core by calculation. Moderation of
+     50 µs saves 30 % without new code.
    **Shaping** (2026-12-19, same setup, CAKE on both directions, 4 TCP flows each way, 100 pings
    a second through the router, cores at 600 MHz, see below). TCP is up + down at the same time:
    | Shaper up / down, Mbit/s | TCP, Mbit/s | ping avg / p99 / max, ms |
