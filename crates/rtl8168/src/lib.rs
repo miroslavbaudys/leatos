@@ -91,7 +91,11 @@ pub const INTERRUPTS: u16 = INT_RX_OK
     | INT_RX_FIFO_OVERFLOW;
 
 /// Standard interframe gap, DMA bursts up to 2 KiB.
-pub const TX_CONFIG: u32 = 0x0300_0000 | 0x0700;
+pub const TX_CONFIG: u32 = 0x0300_0000 | 0x0700 | TX_CONFIG_AUTO_FIFO;
+/// The chip manages its transmit FIFO by itself (the driver finds it on).
+/// Without it the sender gets stuck for good under load both ways, every
+/// minute or so, until a reset (docs/realtek-nic.md §10).
+const TX_CONFIG_AUTO_FIFO: u32 = 1 << 7;
 /// [`reg::TX_CONFIG`]: no frame waits in the TX queue.
 pub const TX_CONFIG_QUEUE_EMPTY: u32 = 1 << 11;
 const TX_CONFIG_VERSION: u32 = 0x7cc0_0000;

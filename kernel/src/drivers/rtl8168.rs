@@ -10,10 +10,10 @@
 //!
 //! **The doorbell can be lost** when it is rung while the chip finishes
 //! the frames before: the new ones then wait with nothing in progress.
-//! [`Rtl8168::reap_tx`] rings again whenever frames are left, and TX
-//! completions interrupt, so that it runs. A ring that still makes no
-//! progress for a second is reported, and the chip restarted
-//! ([`Rtl8168::link_changed`]).
+//! [`Rtl8168::reap_tx`] rings again for frames left behind a completed
+//! one, or after [`REKICK`], and TX completions interrupt, so that it runs.
+//! A ring that still makes no progress for a second is reported, and the
+//! chip restarted ([`Rtl8168::link_changed`]).
 //!
 //! **The chip switches itself off** (`COMMAND`'s enable bits) after some
 //! PHY mode changes. With frames in flight setting them again is not
@@ -31,10 +31,12 @@
 //! control.
 //!
 //! Interrupts: MSI-X entry 0 or INTx. The chip does not mask itself when a
-//! message goes out; with MSI-X [`Rtl8168::ack_interrupt`] masks it in
-//! `INT_MASK` and [`Rtl8168::unmask_irq`] re-arms it, then looks at the
-//! rings for what came in between, so nothing depends on whether a cause
-//! already pending raises a message.
+//! message goes out. With MSI-X [`Rtl8168::ack_interrupt`] masks it and
+//! clears the causes in one write, before the rings are drained;
+//! [`Rtl8168::unmask_irq`] lifts the mask once they are empty. A cause that
+//! came in between stays latched and raises a message at that moment
+//! (tested on the chip), so no event is lost; its one read makes sure the
+//! clearing has reached the chip before the last look at the rings.
 
 use crate::drivers::Stats;
 use crate::mm::dma::{self, DmaRegion};
@@ -50,6 +52,9 @@ const RX_RING: usize = 256;
 /// In practice the byte limit binds first.
 const TX_RING: usize = 64;
 const TX_BYTE_LIMIT: usize = super::igb::DEFAULT_TX_BYTE_LIMIT;
+
+/// Frames still in flight this long after the last doorbell: ring again.
+const REKICK: Duration = Duration::from_micros(100);
 
 const CAP_PCIE: u8 = 0x10;
 /// Link Control in the PCI Express capability: ASPM (bits 1:0), CLKREQ
@@ -104,6 +109,8 @@ pub struct Rtl8168 {
     tx_inflight_bytes: usize,
     /// Frames given to the chip since the last doorbell.
     tx_unkicked: bool,
+    /// `timer::ticks` at the last doorbell.
+    tx_kicked_at: u64,
     /// Frames reaped so far, and the value at the last [`Self::check_tx`]
     /// if frames were in flight then.
     tx_reaped: u64,
@@ -111,6 +118,10 @@ pub struct Rtl8168 {
     mac: [u8; 6],
     link_reported: Option<(bool, u32, bool)>,
     msix: bool,
+    /// With MSI-X: masked since the last interrupt ([`Self::unmask_irq`]),
+    /// and whether the causes were cleared since the rings were last drained.
+    masked: bool,
+    causes_cleared: bool,
     /// The last missed-packet count, once one was read.
     missed_last: Option<u16>,
     counters_started: bool,
@@ -183,11 +194,14 @@ impl Rtl8168 {
             tx_clean: 0,
             tx_inflight_bytes: 0,
             tx_unkicked: false,
+            tx_kicked_at: 0,
             tx_reaped: 0,
             tx_checked: None,
             mac: [0; 6],
             link_reported: None,
             msix: false,
+            masked: false,
+            causes_cleared: false,
             missed_last: None,
             counters_started: false,
             switched_off: 0,
@@ -198,6 +212,9 @@ impl Rtl8168 {
         };
         // It may be running: an earlier kernel (kexec), or a VM restarted
         // without a reset of the function (the chip has none).
+        if nic.regs.read8(reg::COMMAND) & chip::CMD_ENABLE != 0 {
+            println!("  rtl8168         : still running at entry");
+        }
         if !nic.stop() {
             return Err(Error::ResetTimeout);
         }
@@ -411,10 +428,18 @@ impl Rtl8168 {
         self.msix
     }
 
-    /// MSI-X: mask, no read. INTx: clear the causes, which lowers the line.
+    /// MSI-X: mask and clear the causes, but for a link change
+    /// ([`Self::unmask_irq`] looks for that), in one write and no read.
+    /// Nothing to do while polling goes on ([`Self::unmask_irq`]).
+    /// INTx: clear the causes, which lowers the line.
     pub fn ack_interrupt(&mut self) {
         if self.msix {
-            self.regs.write16(reg::INT_MASK, 0);
+            self.causes_cleared = !self.masked;
+            if !self.masked {
+                // `INT_MASK` is the low half of this dword, `INT_STATUS` the high.
+                self.regs.write32(reg::INT_MASK, u32::from(!chip::INT_LINK_CHANGE) << 16);
+                self.masked = true;
+            }
             return;
         }
         let causes = self.regs.read16(reg::INT_STATUS);
@@ -424,24 +449,42 @@ impl Rtl8168 {
         }
     }
 
-    /// MSI-X: interrupts on again (after RX was drained). Returns whether
-    /// received frames / TX completions are already waiting. The causes
-    /// are cleared first: one left standing could keep the next event of
-    /// its kind from raising a message.
+    /// MSI-X: interrupts on again, after RX was drained. Returns whether
+    /// received frames / TX completions are already waiting. With received
+    /// frames it leaves the interrupt masked and the chip alone: the caller
+    /// polls again ([`Self::ack_interrupt`], `receive`) and comes back, so
+    /// under load there is no register access at all.
     pub fn unmask_irq(&mut self) -> (bool, bool) {
-        self.regs.write16(reg::INT_STATUS, !chip::INT_LINK_CHANGE);
-        self.regs.write16(reg::INT_MASK, chip::INTERRUPTS);
-        // The one read: both writes have reached the chip before the rings
-        // are looked at, and it tells of a link change (left standing).
+        if self.rx_waiting() {
+            return (true, self.tx_done());
+        }
+        if !self.causes_cleared {
+            self.regs.write16(reg::INT_STATUS, !chip::INT_LINK_CHANGE);
+        }
+        // The one read: the clearing (here or in `ack_interrupt`) has then
+        // reached the chip, so a cause it took away belongs to a frame the rings
+        // show below; later ones stay latched. It also tells of a link change.
         if self.regs.read16(reg::INT_STATUS) & chip::INT_LINK_CHANGE != 0 {
             self.regs.write16(reg::INT_STATUS, chip::INT_LINK_CHANGE);
             self.keep_enabled();
         }
-        arch::cpu::dma_barrier();
-        let rx = self.rx_ring.read32(self.rx_next * DESC_LEN) & DESC_OWN == 0;
-        let tx = self.tx_inflight() > 0
-            && self.tx_ring.read32(self.tx_clean * DESC_LEN) & DESC_OWN == 0;
+        let (rx, tx) = (self.rx_waiting(), self.tx_done());
+        if !rx {
+            self.regs.write16(reg::INT_MASK, chip::INTERRUPTS);
+            self.masked = false;
+        }
         (rx, tx)
+    }
+
+    /// A received frame is in the ring.
+    fn rx_waiting(&self) -> bool {
+        arch::cpu::dma_barrier();
+        self.rx_ring.read32(self.rx_next * DESC_LEN) & DESC_OWN == 0
+    }
+
+    /// A transmission completed and is not reaped yet.
+    fn tx_done(&self) -> bool {
+        self.tx_inflight() > 0 && self.tx_ring.read32(self.tx_clean * DESC_LEN) & DESC_OWN == 0
     }
 
     /// Lend `buf` to the chip in RX descriptor `i`.
@@ -491,11 +534,16 @@ impl Rtl8168 {
     /// Free buffers of completed transmissions; ring again if frames are
     /// left (module docs).
     pub fn reap_tx(&mut self) {
+        let before = self.tx_reaped;
         while self.tx_clean != self.tx_next {
             let i = self.tx_clean;
             if self.tx_ring.read32(i * DESC_LEN) & DESC_OWN != 0 {
-                self.tx_unkicked = true;
-                self.kick_tx();
+                if self.tx_reaped != before
+                    || timer::ticks().wrapping_sub(self.tx_kicked_at) > timer::duration_to_ticks(REKICK)
+                {
+                    self.tx_unkicked = true;
+                    self.kick_tx();
+                }
                 break;
             }
             arch::cpu::dma_barrier();
@@ -549,6 +597,7 @@ impl Rtl8168 {
             arch::cpu::dma_barrier(); // descriptors before the doorbell
             self.regs.write8(reg::TX_POLL, chip::TX_POLL_NORMAL);
             self.tx_unkicked = false;
+            self.tx_kicked_at = timer::ticks();
         }
     }
 }

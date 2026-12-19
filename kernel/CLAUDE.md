@@ -205,9 +205,10 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   - NIC drops `MPC` + `RQDPC0` → `/api/status` `rx_missed`.
 - `rtl8168.rs`: Realtek RTL8111H (docs/realtek-nic.md; registers in `crates/rtl8168`), other chips
   of PCI ID 10ec:8168 refused by version. No tail register: `OWN` written last, one `TX_POLL`
-  doorbell per batch, rung again by `reap_tx` while frames are left (it can be lost). One vector;
-  MSI-X masked by the driver in `INT_MASK` (`ack_interrupt` / `unmask_irq`, which then checks the
-  rings). The chip clears its enable bits after PHY mode changes: `keep_enabled` → `restart`
+  doorbell per batch, rung again by `reap_tx` while frames are left (it can be lost). `TX_CONFIG`
+  bit 7 must stay set, or the sender gets stuck under load. One vector; MSI-X masked and cleared
+  in one write (`ack_interrupt`); `unmask_irq` checks the rings, then unmasks (a latched cause
+  fires then). The chip clears its enable bits after PHY mode changes: `keep_enabled` → `restart`
   (a reset keeps all other registers). Register reads take 6 µs: one per interrupt, none per packet.
   Missed frames from the counter block, read a second after it was asked for.
 - `genet.rs`: the Pi 4 / CM4's own Ethernet (GENET v5, docs/raspberry-pi.md step 4), from the
