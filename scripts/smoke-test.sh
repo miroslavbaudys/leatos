@@ -470,6 +470,10 @@ open(sys.argv[1], "wb").write(b)' "$LOG.rtc" "$flag"
       ok=0
       if has "firmware        : Raspberry Pi mailbox, revision 346337"; then ok=1; fi
       result "  ... the firmware's mailbox answers (QEMU's revision 346337)" "$ok"
+      # Negative control: QEMU_APPEND=cpu_clock=0.
+      ok=0
+      if has "cpu clock       : asked the firmware for the full 700 MHz, answer 700 MHz"; then ok=1; fi
+      result "  ... the cores' full clock asked for (QEMU's 700 MHz)" "$ok"
       # Upgrades on the Pi (docs/raspberry-pi.md step 8): this kernel as a
       # trial in the eMMC's store; the boot partition's kernel enters it
       # while the other cores still wait in the firmware's spin table, the

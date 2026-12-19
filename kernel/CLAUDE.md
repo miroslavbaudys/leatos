@@ -273,7 +273,7 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   namespaces), self-test log 06h if OACS has self-tests; `self_test` = Device Self-test (14h,
   short / extended; QEMU has none: refused).
 - `ccp.rs`: AMD CCP TRNG, PCI 1022:1537.
-- `rpi_firmware.rs`: the Raspberry Pi firmware's mailbox (property channel 8, a static buffer
+- `rpi_firmware.rs`: the Raspberry Pi firmware's mailbox, the cores' full clock at boot (property channel 8, a static buffer
   cleaned / invalidated around the VideoCore's DMA, bus address from `dma-ranges`): revision at
   boot; `before_reset` (orderly reboots in `svc` and the console CLI) sets the tryboot flag
   again when the firmware started this boot by tryboot, unless `reboot default`.

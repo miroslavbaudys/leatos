@@ -1,6 +1,7 @@
 //! The Raspberry Pi's firmware through the VideoCore mailbox (DTB
 //! `brcm,bcm2835-mbox`, the property channel 8; Linux
-//! `rpi_firmware_property`): its revision at boot (the mailbox works), and
+//! `rpi_firmware_property`): its revision at boot (the mailbox works), the
+//! cores' full clock (the firmware lowers it after a minute otherwise), and
 //! the one-shot tryboot flag before an orderly reboot when the firmware
 //! started this boot by tryboot (`/chosen/bootloader/tryboot`), as Linux's
 //! `reboot "0 tryboot"` sets it (`RPI_FIRMWARE_SET_REBOOT_FLAGS`). A board
@@ -35,6 +36,9 @@ const CHANNEL_PROPERTY: u32 = 8;
 const RESPONSE: u32 = 1 << 31;
 const TAG_FIRMWARE_REVISION: u32 = 0x0000_0001;
 const TAG_SET_REBOOT_FLAGS: u32 = 0x0003_8064;
+const TAG_GET_MAX_CLOCK_RATE: u32 = 0x0003_0004;
+const TAG_SET_CLOCK_RATE: u32 = 0x0003_8002;
+const CLOCK_ARM: u32 = 3;
 const REBOOT_FLAG_TRYBOOT: u32 = 1;
 const TIMEOUT: Duration = Duration::from_millis(100);
 /// Words of a request: size, code, tag, value size, tag code, up to 8
@@ -79,6 +83,30 @@ pub fn init(fw: Option<PiFirmware>) {
     match property(TAG_FIRMWARE_REVISION, &[], 1) {
         Ok(r) => println!("  firmware        : Raspberry Pi mailbox, revision {}, {started}", r[0]),
         Err(e) => println!("  firmware        : Raspberry Pi mailbox: {e}; {started}"),
+    }
+    full_clock();
+}
+
+/// Ask for the cores' highest rate, once: the firmware runs them at it for
+/// the first minute (`initial_turbo`) and then at the lowest, 600 of the
+/// CM4's 1500 MHz, unless the system asks. It still throttles a hot chip.
+fn full_clock() {
+    if crate::config::cpu_clock_off() {
+        println!("  cpu clock       : left to the firmware (cpu_clock=0)");
+        return;
+    }
+    let set = property(TAG_GET_MAX_CLOCK_RATE, &[CLOCK_ARM], 2).and_then(|r| match r[1] {
+        0 => Err("no highest rate stated"),
+        // The last word 0: the firmware sets the voltage and turbo for it.
+        max => property(TAG_SET_CLOCK_RATE, &[CLOCK_ARM, max, 0], 2).map(|r| (max, r[1])),
+    });
+    match set {
+        Ok((max, got)) => println!(
+            "  cpu clock       : asked the firmware for the full {} MHz, answer {} MHz",
+            max / 1_000_000,
+            got / 1_000_000
+        ),
+        Err(e) => println!("  cpu clock       : full rate not set ({e}): left to the firmware"),
     }
 }
 

@@ -113,11 +113,12 @@ needs the real board.
 
    With 20 ms of added delay (netem): 18 / 90, 300 / 300 and 800 / 800 add at most 0.9, 0.5 and
    2.1 ms to it. No ping was lost with CAKE.
-   - **CPU clock:** the firmware runs the cores at 1500 MHz for the first 60 s, then at 600; leatos
-     asks for nothing. With 1500 MHz asked for once at boot (mailbox tag 0x38002, test build) it
-     stayed there for the 5 minutes of the run, at most 47 °C: 64-byte packets 250 kpps up (600 MHz:
-     150), down at least 285 (143); datapath cores at 18 / 90 both ways 19 % and 18 % busy
-     (37 % and 34 %). TCP rates and latency are the same.
+   - **CPU clock:** the firmware runs the cores at 1500 MHz for the first 60 s, then at 600 unless
+     asked. leatos asks for the highest rate once at boot since then (`rpi_firmware::full_clock`,
+     mailbox tag 0x38002; `cpu_clock=0` = not). With it the clock stayed at 1500 for the 5 minutes
+     of the run, at most 47 °C: 64-byte packets 250 kpps up (600 MHz: 150), down at least 285
+     (143); datapath cores at 18 / 90 both ways 19 % and 18 % busy (37 % and 34 %). TCP rates and
+     latency are the same.
    - **Unshaped at line rate, small pings are lost** (0-20 % per run, intermittent, always in the
      saturated direction): not in leatos. Its counters, the sender's and the receiver's show the
      frames sent and not received, also for the Proxmox host's own; full-size pings sent at the same
@@ -228,8 +229,9 @@ Found on the board:
   web interface's tile and chart as the apu4's. QEMU disables the sensor's node.
 - CPU clock per core (`src/cpuclock.rs`): the PMU's cycle counter around each task run, shown
   beside the core's load. On the board (2026-12-18): 1500 MHz on every core for the first 60 s
-  (`initial_turbo`), then 600 MHz, as nothing asks for more; the firmware's own reading said the
-  same. It costs 11 ns per task run. QEMU's counter always runs at 1000 MHz.
+  (`initial_turbo`), then 600 MHz, as nothing asked for more (since 2026-12-19 leatos does,
+  `cpu_clock=0` = not: 1500 MHz after 2 minutes too); the firmware's own reading said the same. It
+  costs 11 ns per task run. QEMU's counter always runs at 1000 MHz.
 - The mailbox's firmware revision is the build time: 1746020019 = 2025-04-30 13:33:39, the
   date Linux reports for the same firmware.
 - The RNG's soft-reset bits are levels: set and not cleared again, the block stayed in reset

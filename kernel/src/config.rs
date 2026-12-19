@@ -1373,6 +1373,12 @@ pub fn dma_uncached() -> bool {
     arg(bootargs(), "dma_uncached") == Some("1")
 }
 
+/// `cpu_clock=0`: do not ask the Pi's firmware for the cores' full clock
+/// (`drivers::rpi_firmware`).
+pub fn cpu_clock_off() -> bool {
+    arg(bootargs(), "cpu_clock") == Some("0")
+}
+
 /// `pci_ports=0`: without ECAM, no PCI at all, instead of the legacy
 /// config ports (docs/proxmox.md step 5's negative control).
 pub fn pci_ports_off() -> bool {
