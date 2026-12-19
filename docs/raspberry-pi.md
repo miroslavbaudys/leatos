@@ -6,6 +6,8 @@ console, self-tests ok, a panic resets through the PM watchdog. Its own Ethernet
 (GENET, step 4: link at 1 Gbit/s, DHCP lease, the web interface served intact). The goal is
 a CM4 on its IO board with an Intel PCIe NIC: a cheap aarch64 board that reuses the aarch64
 backend and the igb driver, and the first real aarch64 hardware (docs/uefi-and-pie.md step 7).
+Reached 2026-12-19: PCIe, an RTL8111H and an i210 in the slot (steps 5, 6), and leatos alone on
+the eMMC from its own image (§4). Open: a run of hours under load.
 
 ## 1. Target hardware
 
@@ -98,7 +100,7 @@ needs the real board.
    | 20 link drops under load | all back in 3–4 s (autonegotiation), 941 Mbit/s after |
 
    **Control:** the same build with `to_device` / `from_device` doing nothing: link up, not one
-   packet through. Open: a long run, a persistent upgrade with the card active, the 82576 (same
+   packet through. Open: a long run, the 82576 (same
    slot, one card at a time; not tried on the board).
    **Intel i210** (2026-12-19, `drivers/igb.rs`, INTx, 1500 MHz, same setup): TCP up / down 929 /
    941 Mbit/s, both at once 931 + 930; ping 0.14 ms to the router, 0.19 through it; 64-byte packets
@@ -201,13 +203,24 @@ does for the apu4: a FAT32 partition with the Pi's firmware (pinned,
 a flat Image, then the 16 MiB store. `--config` or `--backup` seed the store. It replaces everything
 on the eMMC, Raspberry Pi OS too. To write it: fit the IO board's jumper that disables eMMC boot
 (J2), run `rpiboot` (github.com/raspberrypi/usbboot) so that the eMMC shows up as a USB disk, then
-Raspberry Pi Imager ("Use custom") or `dd`. Until a PCIe NIC works the board has only the WAN port:
+Raspberry Pi Imager ("Use custom") or `dd`. Without a PCIe card the board has only the WAN port:
 build with `--mgmt-wan` (or `[mgmt] on_wan = true` in the config) to reach the web interface.
 Later kernels: `scripts/apu-upload.sh --pi --host H --persist`.
 
 Tested: the image's kernel, arguments and store in QEMU (smoke `raspi`, control: another
-`store_id`). QEMU does not run the Pi's firmware, so `config.txt` with this firmware version is
-**not yet tried on a board**; the settings are those of the `tryboot.txt` below, which is.
+`store_id`). QEMU does not run the Pi's firmware, so this part is tested on the board alone.
+
+**On the board** (2026-12-19, RTL8111H in the slot): the image's firmware (revision of
+2026-12-11) first through `tryboot` beside Raspberry Pi OS, with `start_file`, `fixup_file`,
+`device_tree` and `overlay_prefix` naming copies of the image's files, so a failure would have
+cost nothing. Then the image written over the whole eMMC (`rpiboot`, `dd`, read back and
+compared): it boots by itself, with the config seeded by `--config`; DHCP and DNS on the LAN,
+941 Mbit/s routed each way. A stored upgrade after that (`--persist`): trial, 30 s, confirmed;
+the LAN did not answer for about 8 s. A rollback of a bad trial: not tried on this installation.
+
+Give the image a `--config`: the default LAN is 192.168.1.1/24, which clashes with the WAN if the
+board is first tried behind a home router that uses that network. The data partition is not in the
+image: create it from the web page (docs/data-partition.md §5.2).
 
 ### Beside Raspberry Pi OS
 

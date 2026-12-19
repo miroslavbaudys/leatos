@@ -1,6 +1,6 @@
 # MSI-X on aarch64, no INTx (M30)
 
-Status: **done in QEMU and on the CM4** (2026-12-19), but for the long run of step 3. PCI devices
+Status: **done in QEMU and on the CM4** (2026-12-19), but for a run of hours. PCI devices
 have one interrupt path on both architectures: MSI-X, or polling for a device without it. INTx is
 gone from the kernel, and off at every device (`pci.rs`).
 
@@ -78,8 +78,11 @@ drops recovered. The core with the card's interrupts, two runs:
 | UDP up, 64 B, 100 kpps | 52 % | 34 000 |
 
 More than the i210, above all for downloads: the chip has one vector, so sent frames interrupt too,
-and `rtl8168.rs` has no moderation setting.
+and `rtl8168.rs` has no moderation setting. The last INTx kernel used the same: 64 % at
+921 Mbit/s up, 48 % down, so here MSI-X saves nothing.
+
+In-RAM upgrades as with the i210, all four came back, 925 to 941 Mbit/s each way after them. A
+stored upgrade with this card in use, on 4 cores: docs/raspberry-pi.md §4.
 
 Open:
-- A long run on the CM4 under load, and a stored upgrade (a reboot) with the card in use.
-- The RTL8111H: the same CPU figures with the last INTx kernel, and in-RAM upgrades on the CM4.
+- A run of hours on the CM4 under load.

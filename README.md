@@ -8,7 +8,7 @@ Linux underneath. It is built around keeping latency low under load
 > controlled rate.
 
 **Status:** a one-person project, under heavy development. It runs on real
-hardware (PC Engines apu4; a Raspberry Pi CM4 so far with its one built-in network port).
+hardware: the PC Engines apu4, and a Raspberry Pi CM4 with a PCIe network card.
 Expect breaking changes.
 
 ## Features
@@ -65,6 +65,9 @@ Expect breaking changes.
 - **Full backup:** one file with the config, its secrets and the DHCP leases, to
   restore on the same or another board, x86_64 or aarch64 (tested in QEMU); it is not
   encrypted, so keep it private ([docs/backup.md](docs/backup.md))
+- **Network cards:** virtio-net, Intel i210 / i211 (and QEMU's 82576), Realtek RTL8111H
+  ([docs/realtek-nic.md](docs/realtek-nic.md)), the Raspberry Pi 4's built-in port; cards
+  interrupt by MSI-X on both architectures ([docs/msi-x-arm.md](docs/msi-x-arm.md))
 - **Boot:** BIOS (Limine, Multiboot2) and UEFI (leatos's own loader, `leatos-efi`) on x86_64
   and aarch64; the kernel is position independent and relocates itself wherever a loader puts
   it ([docs/uefi-and-pie.md](docs/uefi-and-pie.md)); the Raspberry Pi's own firmware; in-RAM
@@ -80,8 +83,8 @@ IPv6 (M7), WireGuard (M12), the installer (M16), DNS blocklists (M21) and the da
 on a real Proxmox host). In progress ([docs/roadmap.md](docs/roadmap.md)): UEFI boot and a
 position-independent kernel (M18; done in QEMU under OVMF and AAVMF, real UEFI hardware is left);
 NVMe storage (M20; done in QEMU and Proxmox, a real NVMe disk is left); the Raspberry Pi 4 / CM4
-(M27; a CM4 runs with its own Ethernet, eMMC, clock and watchdog; a PCIe network card, which it
-needs to route between a WAN and a LAN, is left).
+(M27; a CM4 boots leatos from its eMMC and routes 941 Mbit/s between its own port and a card in
+the IO board's PCIe slot, 800 / 800 Mbit/s shaped with CAKE; a run of hours under load is left).
 
 ## Web interface
 
@@ -108,7 +111,7 @@ data (documentation addresses, made-up devices), not a real network.
 | QEMU aarch64 `virt` (HVF on Apple Silicon) | `cargo krun` |
 | QEMU x86_64 q35 | `cargo krun-x86` |
 | PC Engines apu4 (4× Intel i211) | `scripts/apu-image.sh` → SD card image (Limine + Multiboot2); `--iso`: the installer, e.g. onto the mSATA disk |
-| Raspberry Pi CM4 (work in progress: one port, no PCIe yet) | `scripts/pi-image.sh` → eMMC image, tested in QEMU, not yet on a board ([docs/raspberry-pi.md](docs/raspberry-pi.md) §4) |
+| Raspberry Pi CM4 on its IO board (WAN: the built-in port; LAN: an Intel i210 or Realtek RTL8111H card in the PCIe slot) | `scripts/pi-image.sh` → eMMC image ([docs/raspberry-pi.md](docs/raspberry-pi.md) §4) |
 | QEMU Raspberry Pi 4B (no network) | `QEMU_MACHINE=raspi4b cargo krun` |
 | Proxmox VE (KVM) | `scripts/proxmox-create.sh` prints the `qm` commands for a VM ([docs/proxmox.md](docs/proxmox.md)) |
 | A Proxmox VE q35 VM's layout (emulated) | `QEMU_PROXMOX=1` with `QEMU_DISK=` an image, or `QEMU_CDROM=` the installer ISO (`scripts/apu-image.sh --iso`) |
