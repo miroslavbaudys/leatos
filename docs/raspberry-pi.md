@@ -123,7 +123,7 @@ needs the real board.
      and 800 Mbit/s of UDP to 507. Probably `genet.rs`'s `TX_BYTE_LIMIT` (12 KB in flight): refilled
      once per 200 µs, it allows 484 Mbit/s.
    - **MSI-X** is possible (the controller takes 32 MSIs, all on one SPI, so on one core); not
-     done. It would save the `ICR` read of each interrupt, 1.4 µs measured, for a controller read
+     done (plan: docs/msi-x-arm.md). It would save the `ICR` read of each interrupt, 1.4 µs measured, for a controller read
      and write of 0.2 + 0.1 µs: about 1.1 µs × 81 000 = 9 % of a core by calculation. Moderation of
      50 µs saves 30 % without new code.
    **Shaping** (2026-12-19, same setup, CAKE on both directions, 4 TCP flows each way, 100 pings

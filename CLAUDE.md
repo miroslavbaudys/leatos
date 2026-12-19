@@ -87,6 +87,7 @@ Keep them current when you change what they describe; keep this file to the map 
   (plan: iptables-style redirects to the router, IPv6 redirects),
   realtek-nic (M29: RTL8111H driver, tested on the chip, also in the CM4),
   web-ui (plan: the web interface from sources in `web/`, built into `mgmt.html`),
+  msi-x-arm (M30, plan: MSI-X on aarch64, then no INTx),
   …
 
 ## Rules
