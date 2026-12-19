@@ -129,6 +129,8 @@ mac = "bc:24:11:00:00:02"   # optional: pin this name to the NIC with this MAC (
 [mgmt]                      # on_wan, password_hash (PBKDF2-SHA256, crates/auth)
 [time]                      # ntp_servers; serve = false turns the router's NTP server
                             # for the networks (and DHCP option 42) off
+[system]                    # left out while it holds the default
+cpu_mhz = 1000              # the cores' clock, MHz; 0 = full rate; live (Raspberry Pi)
 ```
 
 ## 3. Sections
@@ -550,6 +552,15 @@ input policy; forwarding through the zone firewall (docs/ipv6.md). `ula_prefix`
 must be a /48 in `fc00::/7`. Applied live. Prefix delegation is `dhcpv6_pd` /
 `prefix_hint` here (no `[wan.ipv6]`).
 
+### `[system]`
+`cpu_mhz`: the cores' clock on a board whose clock the router can set, today the Raspberry Pi
+(through its firmware). Left out or 0: the board's full rate. A value outside the board's range is
+taken to its nearest end, and other machines ignore it, so a config or a backup can move between
+boards. Never above the rated clock. Applied at once, without a trial; a boot runs at the full rate
+until the config is read. The System page shows the setting only where `/api/status` has
+`cpu.clock` (`min`, `max`, `set`). Kernels from before 2026-12-19 refuse a config with this
+section: go back to full speed and save before a return to one.
+
 ### `[wireguard]` (M12, docs/wireguard.md)
 ```toml
 [wireguard]
@@ -797,7 +808,7 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
 | Interfaces | `[port.<name>]` (interrupt moderation, MAC pins) |
 | Firewall | zone matrix (rows from, columns to), zone input/allow, rules (ordered, enable toggle, hit counters), port forwards, redirects, mDNS reflect rules, mDNS browse-over-DNS rules |
 | Traffic shaping | `[shaping]` |
-| System | `[time]`, `[mgmt]` (password), backup/restore, upgrade, reboot |
+| System | `[time]`, `[mgmt]` (password), `[system]` (CPU clock, where it can be set), backup/restore, upgrade, reboot |
 
 Lists are edited by key, never by index, so a validation issue keeps
 pointing at the right row while the user edits.

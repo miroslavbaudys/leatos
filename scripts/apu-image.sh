@@ -15,9 +15,13 @@
 #   scripts/apu-image.sh                       # release kernel -> target/apu4/leatos-apu4.img
 #   scripts/apu-image.sh --debug               # debug kernel (slower, more checks)
 #   scripts/apu-image.sh --cmdline "shape_up=20000 shape_down=100000"
-#   scripts/apu-image.sh --mgmt-pass           # command line gets mgmt_pass= (upgrades, saves);
-#                                              # password in target/apu4/mgmt-pass, used by
-#                                              # scripts/apu-upload.sh
+#   scripts/apu-image.sh --mgmt-pass           # web password (upgrades, saves): the one in
+#                                              # target/apu4/mgmt-pass (made if missing), used by
+#                                              # scripts/apu-upload.sh. Its hash goes into the
+#                                              # store's config, in place of one that --config,
+#                                              # --carry or --backup brings: the System page
+#                                              # can change it later
+#   scripts/apu-image.sh --pass-file FILE      # --mgmt-pass with the password in FILE
 #   scripts/apu-image.sh --mgmt-wan            # --mgmt-pass plus mgmt=wan (web interface on the
 #                                              # WAN too; development: the Mac reaches the apu4
 #                                              # via its WAN). Prefer [mgmt] on_wan in --config
@@ -68,6 +72,7 @@ CMDLINE=
 OUT=target/apu4/leatos-apu4.img
 MGMT_WAN=0
 MGMT_PASS=0
+PASSFILE=
 CONFIG=
 CARRY=
 BACKUP=
@@ -92,10 +97,11 @@ while [[ $# -gt 0 ]]; do
     --install-args) INSTALL_ARGS="$2"; shift ;;
     --mgmt-wan) MGMT_WAN=1 MGMT_PASS=1 ;;
     --mgmt-pass) MGMT_PASS=1 ;;
+    --pass-file) PASSFILE="$2"; MGMT_PASS=1; shift ;;
     --config) CONFIG="$2"; shift ;;
     --carry) CARRY="$2"; shift ;;
     --backup) BACKUP="$2"; shift ;;
-    -h | --help) sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,64p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -107,16 +113,16 @@ if [[ "$PI" == 1 ]]; then
 fi
 
 if [[ "$MGMT_PASS" == 1 ]]; then
-  PASSFILE=$BOARD_DIR/mgmt-pass
-  mkdir -p "$BOARD_DIR"
+  [[ -z "$PASSFILE" || -s "$PASSFILE" ]] || { echo "--pass-file: no password in $PASSFILE" >&2; exit 2; }
+  PASSFILE="${PASSFILE:-$BOARD_DIR/mgmt-pass}"
   if [[ ! -s "$PASSFILE" ]]; then
+    mkdir -p "$BOARD_DIR"
     # Finite input: no SIGPIPE under pipefail.
     pw="$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9')"
     (umask 077; printf '%s' "${pw:0:16}" >"$PASSFILE")
   fi
-  CMDLINE="mgmt_pass=$(cat "$PASSFILE")${CMDLINE:+ $CMDLINE}"
 fi
-[[ "$MGMT_WAN" == 1 ]] && CMDLINE="mgmt=wan $CMDLINE"
+[[ "$MGMT_WAN" == 1 ]] && CMDLINE="mgmt=wan${CMDLINE:+ $CMDLINE}"
 [[ -z "$CONFIG" || -f "$CONFIG" ]] || { echo "--config: no such file: $CONFIG" >&2; exit 2; }
 [[ -z "$BACKUP" || -f "$BACKUP" ]] || { echo "--backup: no such file: $BACKUP" >&2; exit 2; }
 [[ -z "$BACKUP" || -z "$CONFIG$CARRY" ]] || { echo "--backup has the config: not with --config or --carry" >&2; exit 2; }
@@ -280,6 +286,13 @@ if [[ -n "$CONFIG" ]]; then
   "$CARGO_OUT"/release/leatstore put "$IMG" config "$CONFIG" >/dev/null \
     || { echo "$CONFIG: refused by this kernel's config schema" >&2; exit 1; }
 fi
+if [[ "$MGMT_PASS" == 1 ]]; then
+  # In the config, not mgmt_pass= on the command line: that would win over
+  # every password set on the web page.
+  "$CARGO_OUT"/release/leatstore set-password "$IMG" "$PASSFILE" >/dev/null \
+    || { echo "$PASSFILE: password refused" >&2; exit 1; }
+  STORE_DESC="$STORE_DESC, web password of $PASSFILE"
+fi
 if [[ "$ARCH" == x86_64 ]]; then
   out="$(limine bios-install "$IMG" 2>&1)" || { echo "$out" >&2; exit 1; }
 fi
@@ -327,11 +340,11 @@ EOF
     ${efi_boot[@]+"${efi_boot[@]}"} \
     --protective-msdos-label -partition_offset 16 "$ROOT" -o "$WORK/install.iso" >&2 || { echo "xorriso failed" >&2; exit 1; }
   out="$(limine bios-install "$WORK/install.iso" 2>&1)" || { echo "$out" >&2; exit 1; }
-  [[ -n "$CARRY$BACKUP" ]] && chmod 600 "$WORK/install.iso"
+  [[ -n "$CARRY$BACKUP" || "$MGMT_PASS" == 1 ]] && chmod 600 "$WORK/install.iso"
   mv "$WORK/install.iso" "$OUT"
   echo "installer: $OUT ($(($(wc -c <"$OUT") >> 20)) MiB; installs a $IMG_MIB MiB image, store $STORE_ID$STORE_DESC, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}${INSTALL_ARGS:+; installer args \"$INSTALL_ARGS\"}$([[ "$UEFI" == 1 ]] && printf '; BIOS + UEFI'))"
   exit 0
 fi
-[[ -n "$CARRY$BACKUP" ]] && chmod 600 "$IMG"
+[[ -n "$CARRY$BACKUP" || "$MGMT_PASS" == 1 ]] && chmod 600 "$IMG"
 mv "$IMG" "$OUT"
 echo "image: $OUT ($IMG_MIB MiB: boot + 16 MiB store $STORE_ID$STORE_DESC, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}$([[ "$UEFI" == 1 ]] && { [[ "$ARCH" == x86_64 ]] && printf '; BIOS + UEFI' || printf '; UEFI, aarch64'; }; [[ "$PI" == 1 ]] && printf '; Raspberry Pi CM4'; true))"

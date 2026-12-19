@@ -1905,8 +1905,14 @@ fn status_json(
         });
         cpu.push(']');
     }
+    // The clock the router can set (null: none on this machine).
+    cpu.push_str("],\"clock\":");
+    let _ = match crate::drivers::rpi_firmware::clock() {
+        Some(c) => write!(cpu, "{{\"min\":{},\"max\":{},\"set\":{}}}", c.min, c.max, c.set),
+        None => write!(cpu, "null"),
+    };
     // Each core's clock while it works (null: not known, e.g. in a VM).
-    cpu.push_str("],\"mhz\":[");
+    cpu.push_str(",\"mhz\":[");
     for core in 0..crate::smp::online() {
         let sep = if core > 0 { "," } else { "" };
         let _ = match crate::cpuclock::read(core) {

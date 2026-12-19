@@ -25,7 +25,9 @@
 #   twice       the same ISO onto a second disk of the same machine: refused
 #               (both would carry one store ID, docs/install.md §3.5)
 #   keep        target with another config and a stale leases record:
-#               that config carried over, the stale record gone
+#               that config carried over, the stale record gone; it has no web
+#               password, so the image's (--pass-file) is added; control: a
+#               target with its own keeps that
 #   trial       the target's config is an unconfirmed trial: nothing written
 #   unattended  install_target= + install_keep=0: no prompt, the image's
 #               config wins over the target's; install_data=0 (control):
@@ -106,8 +108,10 @@ run() {
 printf 'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "%s"\n' 10.31.0.1/24 >"$WORK/a.toml"
 printf 'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "%s"\n' 10.32.0.1/24 >"$WORK/b.toml"
 printf 'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "%s"\n' 10.33.0.1/24 >"$WORK/c.toml"
+cfg_hash() { "$LEATSTORE" get "$1" config 2>/dev/null | sed -n 's/^password_hash = "\(.*\)"$/\1/p'; }
+echo 'inst-s3cret-pass' >"$WORK/pass"
 cargo build -p leatstore --release --quiet
-scripts/apu-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --config "$WORK/a.toml" --out "$WORK/install.iso" 2>/dev/null
+scripts/apu-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --config "$WORK/a.toml" --pass-file "$WORK/pass" --out "$WORK/install.iso" 2>/dev/null
 IMG_SECTORS=$((80 << 11))
 TGT_SECTORS=$((128 << 11))
 
@@ -132,6 +136,9 @@ if has "install: done"; then pass "installer done"; else fail "installer done"; 
 if has "config: none to keep"; then pass "blank target: no config to keep"; else fail "blank target: no config to keep"; fi
 stop_qemu
 check "image's config stored" "10.31.0.1/24" "$(cfg_ip)"
+HASH="$(cfg_hash "$TGT")"
+check "the web password stored as a hash" "pbkdf2-sha256" "${HASH%%\$*}"
+check "  ... not in clear anywhere (command line)" "0" "$(grep -ac inst-s3cret-pass "$TGT" || true)"
 check "no leases record (control for carry)" "0" "$("$LEATSTORE" show "$TGT" | grep -c '^  leases .*seq')"
 sector_bytes() { dd if="$TGT" bs=512 skip="$1" count="$2" 2>/dev/null | od -An -tx1 -v | tr -s ' \n' '\n\n' | sort -u | tr -d '\n'; }
 check "a gap in the image is zero (store slot area)" "00" "$(sector_bytes $(((64 << 11) + 2048 + 600)) 8)"
@@ -207,7 +214,15 @@ check "stale leases record planted" "1" "$("$LEATSTORE" show "$TGT" | grep -c '^
 run "$WORK/install.iso" "$DF"
 if has "config carried over"; then pass "config carried over"; else fail "config carried over"; fi
 check "the target's config kept" "10.32.0.1/24" "$(cfg_ip)"
+check "  ... with the image's web password added" "$HASH" "$(cfg_hash "$TGT")"
 check "stale leases record gone" "0" "$("$LEATSTORE" show "$TGT" | grep -c '^  leases .*seq')"
+
+echo "== keep, with a password of its own (control)"
+OWN="$("$LEATSTORE" hash own-s3cret-pass)"
+{ cat "$WORK/b.toml"; printf '\n[mgmt]\npassword_hash = "%s"\n' "$OWN"; } >"$WORK/own.toml"
+"$LEATSTORE" put "$TGT" config "$WORK/own.toml" >/dev/null
+run "$WORK/install.iso" "$DF"
+check "the target's config and password kept" "10.32.0.1/24 $OWN" "$(cfg_ip) $(cfg_hash "$TGT")"
 
 echo "== trial (negative control)"
 "$LEATSTORE" put "$TGT" config "$WORK/c.toml" --trial >/dev/null

@@ -198,6 +198,7 @@ curl -s -m 10 -u "$AUTH" -o "$WORK/cfg.json" "$URL/api/config.json" || true
 check "GET /api/config.json shows the stored LAN (schema v2)" "10.20.0.1/24" "$(json "$WORK/cfg.json" network.0.ipv4)"
 check "status reports the config source" "stored (slot A, seq 1)" "$(status config)"
 check "status: no trial" "null" "$(json "$WORK/status" trial)"
+check "no CPU clock to set on a virtual machine (the page hides the card)" null "$(json "$WORK/status" cpu.clock)"
 check "status lists the boot-argument overrides (mgmt=wan only)" '{"mgmt.on_wan": "mgmt=wan"}' "$(json "$WORK/status" overrides)"
 curl -s -m 10 -u "$AUTH" -o "$WORK/eff.json" "$URL/api/config/effective.json" || true
 check "effective config = stored + boot arguments (on_wan from mgmt=wan)" "10.20.0.1/24 true false" \
@@ -368,8 +369,11 @@ stop
 
 echo "== management password in the config, login sessions"
 "$LEATSTORE" create "$IMG" --mib "$STORE_MIB" >/dev/null
-printf 'version = 2\n\n[mgmt]\non_wan = true\npassword_hash = "%s"\n' "$("$LEATSTORE" hash 's3cret-pass')" >"$WORK/pw.toml"
+# As apu-image.sh --mgmt-pass makes it: the hash in the config, no mgmt_pass=.
+printf 'version = 2\n\n[mgmt]\non_wan = true\n' >"$WORK/pw.toml"
 "$LEATSTORE" put "$IMG" config "$WORK/pw.toml" >/dev/null
+echo 's3cret-pass' >"$WORK/pass"
+"$LEATSTORE" set-password "$IMG" "$WORK/pass" >/dev/null
 boot pw "" QEMU_NET=user QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80"   # no mgmt_pass=
 up 1 || true
 AUTH=admin:s3cret-pass

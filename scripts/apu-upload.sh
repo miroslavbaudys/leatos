@@ -33,7 +33,8 @@
 # confirmed only if it runs the build that was uploaded.
 #
 # Defaults: host from $LEATOS_HOST, password from $LEATOS_PASS or the
-# file target/apu4/mgmt-pass (written by scripts/apu-image.sh --mgmt-wan).
+# file target/apu4/mgmt-pass (written by scripts/apu-image.sh --mgmt-pass; a
+# password changed on the web page must be put there by hand).
 # The command line stays the running kernel's unless --cmdline is given.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -66,7 +67,7 @@ while [[ $# -gt 0 ]]; do
     --stable-secs) STABLE="$2"; shift ;;
     --confirm) TRIAL_OP=confirm ;;
     --revert) TRIAL_OP=revert ;;
-    -h | --help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift

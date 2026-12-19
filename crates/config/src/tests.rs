@@ -2874,3 +2874,18 @@ fn ntp_serve_defaults_on_and_is_written_only_when_off() {
     assert_eq!(parse(&text).unwrap(), off);
     assert!(parse("[time]\nserve = true\n").unwrap().time.serve);
 }
+
+#[test]
+fn cpu_mhz_is_written_only_when_set() {
+    let c = Config::default();
+    assert!(!c.to_toml().contains("[system]"), "the default is not written (older kernels)");
+    let slow = c.with_assignment("system.cpu_mhz = 1000").unwrap();
+    assert_eq!(slow.system.cpu_mhz, 1000);
+    assert!(slow.to_toml().contains("[system]\ncpu_mhz = 1000"), "{}", slow.to_toml());
+    assert_eq!(parse(&slow.to_toml()).unwrap(), slow);
+    assert!(!slow.needs_trial(&c) && !slow.needs_reboot(&c), "live");
+    assert_eq!(parse("[system]\ncpu_mhz = 0\n").unwrap(), c);
+    for bad in ["99", "5001", "-1", "\"fast\""] {
+        assert!(parse(&format!("[system]\ncpu_mhz = {bad}\n")).is_err(), "{bad}");
+    }
+}

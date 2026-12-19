@@ -235,8 +235,8 @@ such field. `GET /api/config/effective` returns the config in effect;
 saving it ("Use values in effect" on the page) and then removing the
 arguments leaves the router with the same settings from the store. For a
 new SD image: `scripts/apu-image.sh --mgmt-pass --config FILE` writes
-FILE (validated) into the store, and the command line keeps only
-`mgmt_pass=` (or nothing, once the config has `mgmt.password_hash`). Lab fixtures (the
+FILE (validated) into the store together with the web password's hash
+(`mgmt.password_hash`), and no boot argument is needed. Lab fixtures (the
 `nas` reservation) are added to the defaults on virtual machines only,
 so they never end up in a hardware config.
 
@@ -261,8 +261,12 @@ rollbacks.
   set mgmt.password = "…"`; at least 8 characters); the kernel hashes it
   with a fresh salt before the config is stored or used, and ends every
   login session. `leatstore put` refuses a clear `mgmt.password`; `leatstore
-  hash <password>` prints a hash for a config file. The boot argument
-  `mgmt_pass=` wins over the stored hash (development, recovery). Without
+  hash <password>` prints a hash for a config file, `leatstore set-password
+  <img> <file>` puts one into an image's store. The boot argument
+  `mgmt_pass=` wins over the stored hash (development, recovery): a password
+  saved on the System page has no effect then, and the page says so. Images
+  built with `--mgmt-pass` had that argument until 2026-12-19; now they have
+  the hash in their config, so the page can change the password. Without
   either, nothing can be changed through the web interface; the first
   password is set over the serial console.
 - **Sessions:** `POST /api/login` (HTTP Basic, once) returns a token the

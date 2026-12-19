@@ -48,11 +48,41 @@ const cfgFields = () => [...document.querySelectorAll<HTMLInputElement>("form.cf
 // network rows and DHCP panels, zones, rules, forwards) read their own.
 const fields = () => cfgFields().filter((e) => !e.hasAttribute("data-x") && !e.dataset.key && !e.dataset.dkey && !e.dataset.skey);
 
+const option = (text: string, value: string) => {
+  const o = document.createElement("option");
+  o.value = value; o.textContent = text;
+  return o;
+};
+// A number the list does not offer (set in the CLI, or on another board) stays selectable, so
+// saving something else never changes it.
+function keepOption(s: HTMLSelectElement, v: number | undefined) {
+  if (v && ![...s.options].some((o) => o.value === String(v))) s.append(option(`${v} MHz`, String(v)));
+}
+// The CPU clock card: only where the router can set it, with the rates of this board.
+let clockRange = "";
+export function showClock(cpu: Status["cpu"]) {
+  const k = cpu.clock;
+  $("clockcard").hidden = !k || k.min === k.max;
+  if (!k) return;
+  const now = cpu.mhz.filter((m) => m != null);
+  $("clocknow").textContent = now.length ? `Now ${Math.round(Math.max(...now))} MHz. ` : "";
+  if (clockRange === `${k.min}-${k.max}`) return;
+  clockRange = `${k.min}-${k.max}`;
+  const s = $("cpumhz") as HTMLSelectElement, v = s.value;
+  const opts = [option(`Full speed (${k.max} MHz)`, "")];
+  for (let m = Math.ceil(k.max / 100) * 100 - 100; m > k.min; m -= 100) opts.push(option(`${m} MHz`, String(m)));
+  opts.push(option(`${k.min} MHz (lowest)`, String(k.min)));
+  s.replaceChildren(...opts);
+  keepOption(s, Number(v));
+  s.value = v;
+}
+
 function fillForm(c: Config) {
   for (const e of fields()) {
     // Left out of the config = the default: the first option, or
     // data-default (fields the config omits while they hold their default).
     const v = getp(c, e.dataset.path) ?? (e.type === "checkbox" && e.dataset.default ? e.dataset.default === "true" : e.dataset.default);
+    if (e.hasAttribute("data-num")) keepOption(e as unknown as HTMLSelectElement, v);
     if (e.type === "checkbox") e.checked = !!v;
     else if (e.tagName === "SELECT") e.value = v ?? (e as unknown as HTMLSelectElement).options[0].value;
     else e.value = v ?? "";
@@ -114,9 +144,12 @@ function readForm(): Config {
     else {
       v = e.value.trim();
       if (v === "" && e.hasAttribute("data-opt")) v = undefined; // optional: left out
+      else if (e.hasAttribute("data-num")) v = Number(v); // a <select> of numbers
     }
-    setp(c, e.dataset.path, v);
+    // Optional and not there: no empty section for it.
+    if (v !== undefined || getp(c, e.dataset.path) !== undefined) setp(c, e.dataset.path, v);
   }
+  if (c.system && !Object.keys(c.system).length) delete c.system;
   setp(c, "time.ntp_servers", $("ntp").value.split(",").map((x) => x.trim()).filter((x) => x));
   const ups = readUpstreams();
   setp(c, "dns.upstreams", ups.length ? ups : undefined);
@@ -275,7 +308,8 @@ $("rsave").onclick = saveNow;
 
 // Boot arguments win over the stored config: say so at each field they
 // set (the form shows the stored value).
-export function showOverrides(ov: Status["overrides"]) {
+// A boot password does too, but is no config field: its note says what a new one is good for.
+export function showOverrides(ov: Status["overrides"], password?: string) {
   $("effective").hidden = !Object.keys(ov).length;
   document.querySelectorAll("form.cfg .ovr").forEach((e) => e.remove());
   for (const [path, kv] of Object.entries(ov)) {
@@ -286,6 +320,12 @@ export function showOverrides(ov: Status["overrides"]) {
     note.className = "ovr";
     note.textContent = `In effect: boot argument ${kv} (overrides the saved value)`;
     label.append(note);
+  }
+  if (password === "boot argument") {
+    const note = document.createElement("span");
+    note.className = "ovr";
+    note.textContent = "In effect: the password from the boot argument mgmt_pass=. One saved here is stored, but is not used until that argument is removed from the boot disk's command line.";
+    $("newpass").closest("label")!.append(note);
   }
 }
 $("effective").onclick = async () => {

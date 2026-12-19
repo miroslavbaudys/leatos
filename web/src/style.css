@@ -56,7 +56,7 @@
   .grid { display:grid; gap:var(--gap); grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); }
   .card { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:var(--pad); min-width:0; box-shadow:var(--shadow); margin-bottom:var(--gap); }
   .grid > .card { margin-bottom:0; }
-  .grid + .card, .card + .grid { margin-top:var(--gap); }
+  .page > .grid { margin-bottom:var(--gap); } /* not by siblings: a hidden card may follow */
   .card h4 { margin:16px 0 6px; font-size:13px; font-weight:600; }
   .card h3 { margin:0 0 10px; font-size:14px; font-weight:600; color:var(--fg); letter-spacing:-.005em; }
   .wide { grid-column:1 / -1; }

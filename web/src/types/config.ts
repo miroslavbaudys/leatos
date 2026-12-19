@@ -21,6 +21,8 @@ export interface Config {
   port?: Record<string, Port>;
   mgmt?: Mgmt;
   time?: Time;
+  /** cpu_mhz 0 or left out: the board's full rate. */
+  system?: { cpu_mhz?: number };
 }
 
 export interface Wan {

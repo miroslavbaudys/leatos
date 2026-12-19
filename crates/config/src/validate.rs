@@ -214,6 +214,12 @@ pub(crate) fn check(c: &Config) -> Result<(), Vec<Issue>> {
             }
         }
     }
+    if c.system.cpu_mhz != 0 && !crate::CPU_MHZ.contains(&c.system.cpu_mhz) {
+        x.add(
+            "system.cpu_mhz",
+            format!("must be 0 (full rate) or {}-{} MHz", crate::CPU_MHZ.start(), crate::CPU_MHZ.end()),
+        );
+    }
     let ntp = &c.time.ntp_servers;
     if ntp.len() > MAX_NTP_SERVERS {
         x.add(

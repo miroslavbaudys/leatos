@@ -227,6 +227,7 @@ fn install(pci: Option<&mut Pci>) -> Result<(), Stop> {
         }
     };
     if let Some((version, payload)) = kept {
+        let (version, payload) = with_password(&mut st, version, payload);
         let r = block_on(st.write_record("config", version, config::schema::VERSION, &payload, 0));
         let (slot, h) = r.map_err(|e| Stop::Failed(format!("storing the kept config: {e}")))?;
         println!(
@@ -308,6 +309,25 @@ fn keep_config(st: &mut store::Store) -> Result<Option<(u32, Vec<u8>)>, Stop> {
         rec.payload.len()
     );
     Ok(Some((rec.header.version, rec.payload)))
+}
+
+/// A kept config without a web password (its router had `mgmt_pass=` on the
+/// old boot partition's command line, which is gone now) takes the one of
+/// the image's config, if that has one: the router stays manageable.
+fn with_password(st: &mut store::Store, version: u32, payload: Vec<u8>) -> (u32, Vec<u8>) {
+    let parse = |p: &[u8]| core::str::from_utf8(p).ok().and_then(|t| config::schema::parse(t).ok());
+    let Some(mut kept) = parse(&payload) else { return (version, payload) };
+    if kept.mgmt.password_hash.is_some() {
+        return (version, payload);
+    }
+    let image = match block_on(st.read_current("config", config::schema::VERSION)) {
+        Ok((Some(rec), _)) => parse(&rec.payload),
+        _ => None,
+    };
+    let Some(hash) = image.and_then(|c| c.mgmt.password_hash) else { return (version, payload) };
+    println!("install: config: it has no web password: taking the image's");
+    kept.mgmt.password_hash = Some(hash);
+    (config::schema::VERSION, kept.to_toml().into_bytes())
 }
 
 /// The store ID the image's store header carries (`None`: no store in

@@ -364,6 +364,7 @@ pub fn overrides() -> Vec<(String, &'static str)> {
         ("dns_prefetch", "dns.prefetch"),
         ("dns_stale", "dns.stale_secs"),
         ("ipv6", "ipv6.enabled"),
+        ("cpu_clock", "system.cpu_mhz"),
     ];
     let args = bootargs();
     let mut v = Vec::new();
@@ -498,6 +499,10 @@ fn apply_bootargs(c: &mut schema::Config, args: &str) {
     }
     if let Some(v) = arg_u64(args, "ipv6") {
         c.ipv6.enabled = v != 0;
+    }
+    // `cpu_clock=0` is not a rate: [`cpu_clock_off`].
+    if let Some(v) = arg_u64(args, "cpu_clock") {
+        c.system.cpu_mhz = v as u32;
     }
     if let Some(us) = arg_u64(args, "igb_itr_us") {
         // Every port this machine has (all of them before bring-up,
@@ -1367,14 +1372,19 @@ pub fn qga_off() -> bool {
     arg(bootargs(), "qga") == Some("0")
 }
 
+/// The cores' clock to ask for, MHz; `None`: the full rate (`system.cpu_mhz`).
+pub fn cpu_mhz() -> Option<u32> {
+    Some(get().system.cpu_mhz).filter(|&m| m != 0)
+}
+
 /// `dma_uncached=1`: treat PCI DMA as not coherent, as on the CM4 (a test
 /// of that path in QEMU, TCG only: docs/raspberry-pi.md step 5).
 pub fn dma_uncached() -> bool {
     arg(bootargs(), "dma_uncached") == Some("1")
 }
 
-/// `cpu_clock=0`: do not ask the Pi's firmware for the cores' full clock
-/// (`drivers::rpi_firmware`).
+/// `cpu_clock=0`: never set the cores' clock, leave it to the Pi's firmware
+/// (`drivers::rpi_firmware`); another value sets `system.cpu_mhz`.
 pub fn cpu_clock_off() -> bool {
     arg(bootargs(), "cpu_clock") == Some("0")
 }

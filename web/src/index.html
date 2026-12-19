@@ -397,6 +397,10 @@
         <p class="hint" id="passhint">Stored as a salted PBKDF2 hash, never shown. Saving it ends every login session, this one too.</p>
       </form>
     </div>
+    <form class="card cfg" autocomplete="off" id="clockcard" hidden><h3>CPU clock</h3>
+      <label>Speed of the cores<select id="cpumhz" data-path="system.cpu_mhz" data-opt data-num><option value="">Full speed</option></select></label>
+      <p class="hint"><span id="clocknow"></span>Applied at once and kept across reboots. Lower saves a little power and heat, and leaves less headroom for shaping, WireGuard and small packets. The board still slows itself down when it gets too hot.</p>
+    </form>
     <div class="card" id="diskcard" hidden><h3>Disk health</h3>
       <div id="disks"></div>
       <div class="row"><button id="selftest" class="plain" title="Short self-test in the background (SATA SMART or NVMe device self-test, about 2 minutes); the disk keeps working">Start a short self-test</button></div>

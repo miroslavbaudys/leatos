@@ -198,7 +198,8 @@ image carries them (2026-12-03):
 2. `scripts/apu-image.sh --mgmt-pass --iso --carry target/apu4/card-<time>.img`: the image's
    store gets the backup's current config (validated by this kernel's schema) and leases (raw,
    with their version), as `apu-reflash.sh carry` does for a card. The ISO then holds secrets
-   (mode 600; wipe the stick afterwards).
+   (mode 600; wipe the stick afterwards). `--mgmt-pass` replaces the carried web password;
+   leave it out to keep that one, if the old config has one (not `mgmt_pass=`).
 3. `dd` the ISO to a USB stick, boot the apu4 from it **without the SD card**, type the
    mSATA's address (`00:11.0/0`); "config: none to keep" is right: the carried one is in the
    image. Remove the stick; the apu4 boots the mSATA.

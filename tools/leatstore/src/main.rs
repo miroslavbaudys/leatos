@@ -9,9 +9,14 @@
 //! leatstore format <img> [--force]        format the image's 0xda partition (standard layout)
 //! leatstore show <img>                    layout, store ID and slot states
 //! leatstore id <img>                      the store ID (16 hex digits) for `store_id=`
-//! leatstore put <img> <area> <file> [--raw] [--version N] [--trial]
+//! leatstore put <img> <area> <file> [--raw] [--version N] [--trial] [--keep-password]
 //!                                       write a record (config: validated unless --raw;
-//!                                       --trial: as an unconfirmed trial)
+//!                                       --trial: as an unconfirmed trial; --keep-password:
+//!                                       a config without a web password takes the one of
+//!                                       the store's current config)
+//! leatstore set-password <img> <file>     the web password in <file> (one line, 8–128
+//!                                       characters), as a hash, into the store's config
+//!                                       (none stored: the defaults)
 //! leatstore get <img> <area>              current record's payload to stdout
 //! leatstore backup <img> <out>            the store's config and leases as a full backup
 //!                                       (docs/backup.md; holds secrets: mode 600)
@@ -481,6 +486,19 @@ fn show(path: &str) -> Result<()> {
 
 fn put(path: &str, area: &str, file: &str, raw: bool, version: Option<u32>, trial: bool) -> Result<()> {
     let payload = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+    put_bytes(path, area, file, payload, raw, version, trial)
+}
+
+/// [`put`] of `payload`; `file` is its name in error messages.
+fn put_bytes(
+    path: &str,
+    area: &str,
+    file: &str,
+    payload: Vec<u8>,
+    raw: bool,
+    version: Option<u32>,
+    trial: bool,
+) -> Result<()> {
     let mut doc_version = 1;
     if area == "config" && !raw {
         let text = std::str::from_utf8(&payload).map_err(|_| format!("{file}: not UTF-8"))?;
@@ -558,6 +576,41 @@ fn current_record(img: &mut Img, layout: &Layout, area: &str) -> Result<Option<(
         let buf = if slot == Slot::A { sa } else { sb };
         (h.version, buf[SECTOR..SECTOR + h.len as usize].to_vec())
     }))
+}
+
+/// The store's current config (`None`: no valid record).
+fn current_config(path: &str) -> Result<Option<config::Config>> {
+    let mut img = Img::open(path)?;
+    let layout = img.layout()?;
+    let Some((_, toml)) = current_record(&mut img, &layout, "config")? else { return Ok(None) };
+    let text = std::str::from_utf8(&toml).map_err(|_| "config: not UTF-8")?;
+    config::parse(text).map(Some).map_err(|e| format!("config: {e}"))
+}
+
+/// `put <img> config <file> --keep-password`: a config without a web
+/// password takes the current one's, so the router is never left without.
+fn put_config_keeping_password(path: &str, file: &str, trial: bool) -> Result<()> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let mut c = config::parse(&text).map_err(|e| format!("{file}: {e}"))?;
+    let old = current_config(path)?.and_then(|c| c.mgmt.password_hash);
+    let payload = if c.mgmt.password_hash.is_none() && old.is_some() {
+        println!("config: the web password of the store's current config kept");
+        c.mgmt.password_hash = old;
+        c.to_toml()
+    } else {
+        text
+    };
+    put_bytes(path, "config", file, payload.into_bytes(), false, None, trial)
+}
+
+/// The web password, as the System page sets it: only its hash is stored,
+/// and it can be changed there (a `mgmt_pass=` boot argument could not).
+fn set_password(path: &str, file: &str) -> Result<()> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let mut c = current_config(path)?.unwrap_or_default();
+    c.mgmt.password = None;
+    c.mgmt.password_hash = Some(hash_of(text.trim_end_matches(['\r', '\n']))?);
+    put_bytes(path, "config", "the config with the password", c.to_toml().into_bytes(), false, None, false)
 }
 
 /// What `GET /api/backup` gives on the router, from its disk (or the image
@@ -675,12 +728,16 @@ fn os_pool() -> Result<auth::Pool> {
 
 /// `mgmt.password_hash` for a config file (salt from the OS).
 fn hash(password: &str) -> Result<()> {
+    println!("{}", hash_of(password)?);
+    Ok(())
+}
+
+fn hash_of(password: &str) -> Result<String> {
     if !(8..=128).contains(&password.chars().count()) {
         return Err("the password must be 8–128 characters".into());
     }
     let mut pool = os_pool()?;
-    println!("{}", auth::hash_password(password, &mut pool, auth::ITERATIONS));
-    Ok(())
+    Ok(auth::hash_password(password, &mut pool, auth::ITERATIONS))
 }
 
 /// A WireGuard key pair for a config file, made the way the router makes
@@ -731,7 +788,8 @@ fn install_image(raw: &str, out: &str) -> Result<()> {
 
 fn usage() -> String {
     "usage: leatstore create <img> [--mib N] [--data-mib M] | format <img> [--force] | show <img> | id <img> | \
-     put <img> <area> <file> [--raw] [--version N] [--trial] | get <img> <area> | \
+     put <img> <area> <file> [--raw] [--version N] [--trial] [--keep-password] | get <img> <area> | \
+     set-password <img> <file> | \
      corrupt <img> <area> [--slot A|B] | hash <password> | wg-key | install-image <raw img> <out> | \
      data format <img> [--force] | data show <img> | data blocklist <img> | data batches <img> [--text] | \
      data blocklist-put <img> <url> <file> [--etag E]"
@@ -776,6 +834,10 @@ fn run(args: &[String]) -> Result<()> {
         ["format", img] => format(img, flag("--force")),
         ["show", img] => show(img),
         ["id", img] => id(img),
+        ["put", img, "config", file] if flag("--keep-password") => {
+            put_config_keeping_password(img, file, flag("--trial"))
+        }
+        ["set-password", img, file] => set_password(img, file),
         ["put", img, area, file] => put(
             img,
             area,
@@ -858,6 +920,44 @@ mod tests {
         assert_eq!(current(&img), None, "format clears old records");
         let _ = std::fs::remove_file(&img);
         let _ = std::fs::remove_file(&toml);
+    }
+
+    #[test]
+    fn web_password() {
+        let (img, pass, toml) = (tmp("pw-img"), tmp("pw-pass"), tmp("pw-toml"));
+        let hash = || current_config(&img).unwrap().unwrap().mgmt.password_hash;
+        create(&img, 17, None).unwrap();
+        std::fs::write(&pass, "short\n").unwrap();
+        assert!(set_password(&img, &pass).unwrap_err().contains("8–128"));
+        assert_eq!(current(&img), None, "a refused one writes nothing");
+        // Into an empty store: the defaults with the password (without the file's newline).
+        std::fs::write(&pass, "first-pass\n").unwrap();
+        set_password(&img, &pass).unwrap();
+        assert!(auth::verify("first-pass", &hash().unwrap()));
+        let mut c = current_config(&img).unwrap().unwrap();
+        c.mgmt.password_hash = None;
+        assert_eq!(c, config::Config::default());
+        // Into a config: the rest stays, its old password goes.
+        std::fs::write(&toml, "version = 2\n[[network]]\nname = \"lan\"\nipv4 = \"10.20.0.1/24\"\n").unwrap();
+        let kept = hash();
+        put_config_keeping_password(&img, &toml, false).unwrap();
+        assert_eq!(hash(), kept, "--keep-password");
+        std::fs::write(&pass, "second-pass").unwrap();
+        set_password(&img, &pass).unwrap();
+        assert!(auth::verify("second-pass", &hash().unwrap()) && !auth::verify("first-pass", &hash().unwrap()));
+        assert_eq!(current_config(&img).unwrap().unwrap().networks[0].ipv4.to_string(), "10.20.0.1/24");
+        // A config with its own keeps it; a plain put of one without drops it.
+        let own = hash_of("own-password").unwrap();
+        let text = std::fs::read_to_string(&toml).unwrap();
+        std::fs::write(&toml, format!("{text}[mgmt]\npassword_hash = \"{own}\"\n")).unwrap();
+        put_config_keeping_password(&img, &toml, false).unwrap();
+        assert_eq!(hash(), Some(own));
+        std::fs::write(&toml, text).unwrap();
+        put(&img, "config", &toml, false, None, false).unwrap();
+        assert_eq!(hash(), None);
+        for f in [&img, &pass, &toml] {
+            let _ = std::fs::remove_file(f);
+        }
     }
 
     #[test]

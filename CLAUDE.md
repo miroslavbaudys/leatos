@@ -68,7 +68,8 @@ Keep them current when you change what they describe; keep this file to the map 
   Cargo workspace.
 - `tools/leatstore`: host tool for store images: `create`, `format` (random store ID), `show`, `id`,
   `put` (refuses a clear `mgmt.password`), `get`, `corrupt`, `hash <password>`, `wg-key`,
-  `install-image <raw> <out>`, `backup <img> <out>` / `restore <img> <file>`
+  `set-password <img> <file>`, `install-image <raw> <out>`,
+  `backup <img> <out>` / `restore <img> <file>`
   (docs/backup.md); data partition: `create --data-mib M`, `data format`, `data show`.
 - `lab/client/`, `lab/isp/`: overlays for the Alpine lab VMs (`/init`, configs, web/CGI);
   `lab/cache/` (gitignored) holds downloads and results.
@@ -190,8 +191,9 @@ Keep them current when you change what they describe; keep this file to the map 
     [--cmdline "..."]`:
     bootable SD image (`target/apu4/leatos-apu4.img`: MBR + FAT32 + Limine BIOS → Multiboot2, plus
     the 16 MiB store partition p2; needs `brew install limine mtools`). `--config` seeds the store
-    (validated); the apu4's config lives in `target/apu4/config.toml`, so the command line needs
-    only `mgmt_pass=`. `--iso [--install-args "..."]`: the installer ISO
+    (validated); the apu4's config lives in `target/apu4/config.toml`. `--mgmt-pass` puts the
+    password's hash into the store's config (not `mgmt_pass=`, which would win over the web page).
+    `--iso [--install-args "..."]`: the installer ISO
     (`target/apu4/leatos-install.iso`, docs/install.md; CD in a VM or `dd` to a USB stick, needs
     `brew install xorriso`): boots with `install=1` and writes this image to a chosen disk.
   - `scripts/apu-reflash.sh backup diskN | carry BACKUP | flash IMG diskN`: reflash the SD card

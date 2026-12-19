@@ -143,7 +143,9 @@ cmd_carry() {
   if [[ -z "$config" ]]; then config="$backup.config.toml"; fi
   cp "$image" "$TMP/new.img"
   # Validated as the new kernel would: a config it rejects never reaches the card.
-  leatstore put "$TMP/new.img" config "$config" || die "$config: refused by the new schema (fix it and pass --config)"
+  # An old card whose password was on its command line has none in its config:
+  # the new image's (--mgmt-pass) stays then.
+  leatstore put "$TMP/new.img" config "$config" --keep-password || die "$config: refused by the new schema (fix it and pass --config)"
   if v="$(extract "$backup" leases "$backup.leases.bin")"; then
     # The payload as is, with its schema version: the kernel decodes it.
     leatstore put "$TMP/new.img" leases "$backup.leases.bin" --raw --version "$v"

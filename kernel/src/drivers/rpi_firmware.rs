@@ -1,7 +1,8 @@
 //! The Raspberry Pi's firmware through the VideoCore mailbox (DTB
 //! `brcm,bcm2835-mbox`, the property channel 8; Linux
 //! `rpi_firmware_property`): its revision at boot (the mailbox works), the
-//! cores' full clock (the firmware lowers it after a minute otherwise), and
+//! cores' clock (full at boot, the firmware lowers it after a minute
+//! otherwise; then the config's `system.cpu_mhz`, also after a save), and
 //! the one-shot tryboot flag before an orderly reboot when the firmware
 //! started this boot by tryboot (`/chosen/bootloader/tryboot`), as Linux's
 //! `reboot "0 tryboot"` sets it (`RPI_FIRMWARE_SET_REBOOT_FLAGS`). A board
@@ -37,6 +38,7 @@ const RESPONSE: u32 = 1 << 31;
 const TAG_FIRMWARE_REVISION: u32 = 0x0000_0001;
 const TAG_SET_REBOOT_FLAGS: u32 = 0x0003_8064;
 const TAG_GET_MAX_CLOCK_RATE: u32 = 0x0003_0004;
+const TAG_GET_MIN_CLOCK_RATE: u32 = 0x0003_0007;
 const TAG_SET_CLOCK_RATE: u32 = 0x0003_8002;
 const CLOCK_ARM: u32 = 3;
 const REBOOT_FLAG_TRYBOOT: u32 = 1;
@@ -56,6 +58,19 @@ struct Mbox {
 }
 
 static MBOX: Once<Mutex<Mbox>> = Once::new();
+const MHZ: u32 = 1_000_000;
+
+/// The cores' clock, MHz: the board's range, the rate last asked for and
+/// the firmware's answer.
+#[derive(Clone, Copy)]
+pub struct Clock {
+    pub min: u32,
+    pub max: u32,
+    pub asked: u32,
+    pub set: u32,
+}
+static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
+
 /// The firmware started this boot by tryboot.
 static TRYBOOT: AtomicBool = AtomicBool::new(false);
 /// Cleared by `reboot default`.
@@ -90,6 +105,7 @@ pub fn init(fw: Option<PiFirmware>) {
 /// Ask for the cores' highest rate, once: the firmware runs them at it for
 /// the first minute (`initial_turbo`) and then at the lowest, 600 of the
 /// CM4's 1500 MHz, unless the system asks. It still throttles a hot chip.
+/// Boot runs at the full rate; [`follow_config`] sets another one after it.
 fn full_clock() {
     if crate::config::cpu_clock_off() {
         println!("  cpu clock       : left to the firmware (cpu_clock=0)");
@@ -97,17 +113,55 @@ fn full_clock() {
     }
     let set = property(TAG_GET_MAX_CLOCK_RATE, &[CLOCK_ARM], 2).and_then(|r| match r[1] {
         0 => Err("no highest rate stated"),
-        // The last word 0: the firmware sets the voltage and turbo for it.
-        max => property(TAG_SET_CLOCK_RATE, &[CLOCK_ARM, max, 0], 2).map(|r| (max, r[1])),
+        max => set_clock(max).map(|got| (max, got)),
     });
     match set {
-        Ok((max, got)) => println!(
-            "  cpu clock       : asked the firmware for the full {} MHz, answer {} MHz",
-            max / 1_000_000,
-            got / 1_000_000
-        ),
+        Ok((max, got)) => {
+            // No lowest rate stated: no choice.
+            let min = match property(TAG_GET_MIN_CLOCK_RATE, &[CLOCK_ARM], 2) {
+                Ok(r) if r[1] != 0 && r[1] <= max => r[1],
+                _ => max,
+            };
+            let clock = Clock { min: min / MHZ, max: max / MHZ, asked: max / MHZ, set: got / MHZ };
+            println!(
+                "  cpu clock       : asked the firmware for the full {} MHz, answer {} MHz",
+                clock.max, clock.set
+            );
+            *CLOCK.lock() = Some(clock);
+        }
         Err(e) => println!("  cpu clock       : full rate not set ({e}): left to the firmware"),
     }
+}
+
+/// Ask for `hz`; the rate the firmware answers with.
+fn set_clock(hz: u32) -> Result<u32, &'static str> {
+    // The last word 0: the firmware sets the voltage and turbo for it.
+    property(TAG_SET_CLOCK_RATE, &[CLOCK_ARM, hz, 0], 2).map(|r| r[1])
+}
+
+/// The cores' clock as the config wants it (`system.cpu_mhz`, within the
+/// board's range; none: the full rate): once the config is loaded and after
+/// each save. Nothing on a machine whose clock is not ours to set.
+pub fn follow_config() {
+    let want = crate::config::cpu_mhz();
+    // Not held over the mailbox: status readers take it too.
+    let Some(clock) = *CLOCK.lock() else { return };
+    let mhz = want.map_or(clock.max, |m| m.clamp(clock.min, clock.max));
+    if mhz == clock.asked {
+        return;
+    }
+    match set_clock(mhz * MHZ) {
+        Ok(got) => {
+            println!("  cpu clock       : asked the firmware for {mhz} MHz, answer {} MHz", got / MHZ);
+            *CLOCK.lock() = Some(Clock { asked: mhz, set: got / MHZ, ..clock });
+        }
+        Err(e) => println!("  cpu clock       : {mhz} MHz not set ({e})"),
+    }
+}
+
+/// The cores' clock setting; `None`: not ours to set.
+pub fn clock() -> Option<Clock> {
+    *CLOCK.lock()
 }
 
 /// `reboot default`: the next orderly reboot boots the firmware's default.

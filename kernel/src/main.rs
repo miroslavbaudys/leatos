@@ -158,6 +158,7 @@ pub fn kmain(boot_arg: usize) -> ! {
     pstore::init(&info, &boot_log, mid_line);
     drop(boot_log);
     config::load(store.as_mut(), info.virtual_machine);
+    drivers::rpi_firmware::follow_config();
     entropy::mix(config::bootargs().as_bytes());
     if let Some(pci) = pci.as_mut() {
         if let Some(t) = drivers::ccp::probe(pci) {

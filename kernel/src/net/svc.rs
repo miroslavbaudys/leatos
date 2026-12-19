@@ -461,6 +461,7 @@ fn apply_saved(
         p.rx_moderation_us.store(crate::config::rx_moderation_us(p.name), Relaxed);
         p.tx_moderation_us.store(crate::config::tx_moderation_us(p.name), Relaxed);
     }
+    crate::drivers::rpi_firmware::follow_config();
     reapply_networks(sh, hosts, services, mgmt, slots, Some(&old_nets));
     change
 }

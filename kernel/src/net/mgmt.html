@@ -63,7 +63,7 @@
   .grid { display:grid; gap:var(--gap); grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); }
   .card { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:var(--pad); min-width:0; box-shadow:var(--shadow); margin-bottom:var(--gap); }
   .grid > .card { margin-bottom:0; }
-  .grid + .card, .card + .grid { margin-top:var(--gap); }
+  .page > .grid { margin-bottom:var(--gap); } /* not by siblings: a hidden card may follow */
   .card h4 { margin:16px 0 6px; font-size:13px; font-weight:600; }
   .card h3 { margin:0 0 10px; font-size:14px; font-weight:600; color:var(--fg); letter-spacing:-.005em; }
   .wide { grid-column:1 / -1; }
@@ -792,6 +792,10 @@
         <p class="hint" id="passhint">Stored as a salted PBKDF2 hash, never shown. Saving it ends every login session, this one too.</p>
       </form>
     </div>
+    <form class="card cfg" autocomplete="off" id="clockcard" hidden><h3>CPU clock</h3>
+      <label>Speed of the cores<select id="cpumhz" data-path="system.cpu_mhz" data-opt data-num><option value="">Full speed</option></select></label>
+      <p class="hint"><span id="clocknow"></span>Applied at once and kept across reboots. Lower saves a little power and heat, and leaves less headroom for shaping, WireGuard and small packets. The board still slows itself down when it gets too hot.</p>
+    </form>
     <div class="card" id="diskcard" hidden><h3>Disk health</h3>
       <div id="disks"></div>
       <div class="row"><button id="selftest" class="plain" title="Short self-test in the background (SATA SMART or NVMe device self-test, about 2 minutes); the disk keeps working">Start a short self-test</button></div>
@@ -1995,7 +1999,7 @@
     wantLeases(page === "clients");
   }
   window.addEventListener("hashchange", route);
-  var pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", route: "routes", time: "system", mgmt: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";
+  var pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", route: "routes", time: "system", mgmt: "system", system: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";
 
   // src/components/dialogs.ts
   function ask(title, text, ok = "OK", danger = false) {
@@ -4301,7 +4305,8 @@ AllowedIPs = ${allowed}
     if (!st.mgmt.persist) $("persist").checked = false;
     renderNicPorts(st);
     refreshPortMenus();
-    showOverrides(st.overrides ?? {});
+    showOverrides(st.overrides ?? {}, st.mgmt.password);
+    if (st.cpu) showClock(st.cpu);
     $("trialbar").hidden = !st.trial;
     if (st.trial) $("trialleft").textContent = st.trial.remaining_s;
     const kt = st.image?.trial;
@@ -5825,9 +5830,36 @@ AllowedIPs = ${allowed}
   };
   var cfgFields = () => [...document.querySelectorAll("form.cfg [data-path]")];
   var fields = () => cfgFields().filter((e4) => !e4.hasAttribute("data-x") && !e4.dataset.key && !e4.dataset.dkey && !e4.dataset.skey);
+  var option = (text, value) => {
+    const o5 = document.createElement("option");
+    o5.value = value;
+    o5.textContent = text;
+    return o5;
+  };
+  function keepOption(s3, v4) {
+    if (v4 && ![...s3.options].some((o5) => o5.value === String(v4))) s3.append(option(`${v4} MHz`, String(v4)));
+  }
+  var clockRange = "";
+  function showClock(cpu) {
+    const k4 = cpu.clock;
+    $("clockcard").hidden = !k4 || k4.min === k4.max;
+    if (!k4) return;
+    const now = cpu.mhz.filter((m5) => m5 != null);
+    $("clocknow").textContent = now.length ? `Now ${Math.round(Math.max(...now))} MHz. ` : "";
+    if (clockRange === `${k4.min}-${k4.max}`) return;
+    clockRange = `${k4.min}-${k4.max}`;
+    const s3 = $("cpumhz"), v4 = s3.value;
+    const opts2 = [option(`Full speed (${k4.max} MHz)`, "")];
+    for (let m5 = Math.ceil(k4.max / 100) * 100 - 100; m5 > k4.min; m5 -= 100) opts2.push(option(`${m5} MHz`, String(m5)));
+    opts2.push(option(`${k4.min} MHz (lowest)`, String(k4.min)));
+    s3.replaceChildren(...opts2);
+    keepOption(s3, Number(v4));
+    s3.value = v4;
+  }
   function fillForm(c4) {
     for (const e4 of fields()) {
       const v4 = getp(c4, e4.dataset.path) ?? (e4.type === "checkbox" && e4.dataset.default ? e4.dataset.default === "true" : e4.dataset.default);
+      if (e4.hasAttribute("data-num")) keepOption(e4, v4);
       if (e4.type === "checkbox") e4.checked = !!v4;
       else if (e4.tagName === "SELECT") e4.value = v4 ?? e4.options[0].value;
       else e4.value = v4 ?? "";
@@ -5897,9 +5929,11 @@ AllowedIPs = ${allowed}
       else {
         v4 = e4.value.trim();
         if (v4 === "" && e4.hasAttribute("data-opt")) v4 = void 0;
+        else if (e4.hasAttribute("data-num")) v4 = Number(v4);
       }
-      setp(c4, e4.dataset.path, v4);
+      if (v4 !== void 0 || getp(c4, e4.dataset.path) !== void 0) setp(c4, e4.dataset.path, v4);
     }
+    if (c4.system && !Object.keys(c4.system).length) delete c4.system;
     setp(c4, "time.ntp_servers", $("ntp").value.split(",").map((x4) => x4.trim()).filter((x4) => x4));
     const ups2 = readUpstreams();
     setp(c4, "dns.upstreams", ups2.length ? ups2 : void 0);
@@ -6103,7 +6137,7 @@ AllowedIPs = ${allowed}
   };
   $("save").onclick = saveNow;
   $("rsave").onclick = saveNow;
-  function showOverrides(ov) {
+  function showOverrides(ov, password) {
     $("effective").hidden = !Object.keys(ov).length;
     document.querySelectorAll("form.cfg .ovr").forEach((e4) => e4.remove());
     for (const [path, kv] of Object.entries(ov)) {
@@ -6114,6 +6148,12 @@ AllowedIPs = ${allowed}
       note.className = "ovr";
       note.textContent = `In effect: boot argument ${kv} (overrides the saved value)`;
       label.append(note);
+    }
+    if (password === "boot argument") {
+      const note = document.createElement("span");
+      note.className = "ovr";
+      note.textContent = "In effect: the password from the boot argument mgmt_pass=. One saved here is stored, but is not used until that argument is removed from the boot disk's command line.";
+      $("newpass").closest("label").append(note);
     }
   }
   $("effective").onclick = async () => {

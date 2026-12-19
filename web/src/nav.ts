@@ -26,4 +26,4 @@ export function route() {
 }
 window.addEventListener("hashchange", route);
 // Config path → the page that edits it (validation issues link there).
-export const pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", route: "routes", time: "system", mgmt: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";
+export const pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", route: "routes", time: "system", mgmt: "system", system: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";

@@ -142,8 +142,8 @@ needs the real board.
    With 20 ms of added delay (netem): 18 / 90, 300 / 300 and 800 / 800 add at most 0.9, 0.5 and
    2.1 ms to it. No ping was lost with CAKE.
    - **CPU clock:** the firmware runs the cores at 1500 MHz for the first 60 s, then at 600 unless
-     asked. leatos asks for the highest rate once at boot since then (`rpi_firmware::full_clock`,
-     mailbox tag 0x38002; `cpu_clock=0` = not). With it the clock stayed at 1500 for the 5 minutes
+     asked. leatos asks for the highest rate at boot since then (`rpi_firmware::full_clock`,
+     mailbox tag 0x38002; `cpu_clock=0` = not), or for `system.cpu_mhz` (System page, CPU clock). With it the clock stayed at 1500 for the 5 minutes
      of the run, at most 47 °C: 64-byte packets 250 kpps up (600 MHz: 150), down at least 285
      (143); datapath cores at 18 / 90 both ways 19 % and 18 % busy (37 % and 34 %). TCP rates and
      latency are the same.
@@ -205,7 +205,9 @@ on the eMMC, Raspberry Pi OS too. To write it: fit the IO board's jumper that di
 (J2), run `rpiboot` (github.com/raspberrypi/usbboot) so that the eMMC shows up as a USB disk, then
 Raspberry Pi Imager ("Use custom") or `dd`. Without a PCIe card the board has only the WAN port:
 build with `--mgmt-wan` (or `[mgmt] on_wan = true` in the config) to reach the web interface.
-Later kernels: `scripts/apu-upload.sh --pi --host H --persist`.
+Later kernels: `scripts/apu-upload.sh --pi --host H --persist`. `--mgmt-pass` and `--mgmt-wan` set
+the web password in `target/cm4/mgmt-pass` (stored as a hash, so the System page can change it;
+put a new one into that file too, `apu-upload.sh` reads it).
 
 Tested: the image's kernel, arguments and store in QEMU (smoke `raspi`, control: another
 `store_id`). QEMU does not run the Pi's firmware, so this part is tested on the board alone.

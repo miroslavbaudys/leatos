@@ -111,6 +111,8 @@ export interface Cpu {
   cores: [number, number, number][][];
   /** Each core's clock while it works; null: not known (virtual machines). */
   mhz: (number | null)[];
+  /** The clock the router can set, MHz (`system.cpu_mhz`); null: not on this machine. */
+  clock: { min: number; max: number; set: number } | null;
   tasks: { name: string; core: number; ms: number; max_poll_us: number }[];
   dp_block_max_us: Record<string, number>;
   dp_block_by: Record<string, string>;

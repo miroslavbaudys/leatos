@@ -120,6 +120,9 @@ pub struct Config {
     pub ports: BTreeMap<String, Port>,
     pub mgmt: Mgmt,
     pub time: Time,
+    /// Written only when set: kernels from before 2026-12-19 refuse it.
+    #[serde(skip_serializing_if = "System::is_default")]
+    pub system: System,
 }
 
 impl Default for Config {
@@ -139,6 +142,7 @@ impl Default for Config {
             ports: BTreeMap::new(),
             mgmt: Mgmt::default(),
             time: Time::default(),
+            system: System::default(),
         }
     }
 }
@@ -1399,6 +1403,26 @@ fn is_zero_u16(v: &u16) -> bool {
 }
 
 // ---- system ----------------------------------------------------------------
+
+/// The machine itself.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct System {
+    /// The cores' clock in MHz on a board whose clock the router can set
+    /// (Raspberry Pi: its firmware); 0 = the board's full rate. Kept within
+    /// what the board states; other machines ignore it. Applied live.
+    pub cpu_mhz: u32,
+}
+
+impl System {
+    fn is_default(&self) -> bool {
+        *self == System::default()
+    }
+}
+
+/// [`System::cpu_mhz`] when not 0. The board's own range is narrower; a
+/// config may come from another board, so that one is not an error.
+pub const CPU_MHZ: core::ops::RangeInclusive<u32> = 100..=5000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
