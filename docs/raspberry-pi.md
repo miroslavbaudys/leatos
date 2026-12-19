@@ -69,8 +69,9 @@ needs the real board.
    `crates/bcm2711-pcie` (registers, window arithmetic, host tests) and
    `drivers/bcm2711_pcie.rs`: resets the bridge and the card, trains the link, opens the windows of
    the DTB (`ranges`, `dma-ranges`), sets up the root port; `pci.rs` enumerates bus 0 and 1 through
-   its index window (`PcieAccess::Bcm2711`). BARs hold bus addresses, `Bar::addr` the CPU's. INTx
-   through the GIC (`interrupt-map`); the controller's MSI is not used.
+   its index window (`PcieAccess::Bcm2711`). BARs hold bus addresses, `Bar::addr` the CPU's. Cards
+   interrupt through the controller's MSI receiver (docs/msi-x-arm.md; INTx until then, as in the
+   numbers of step 6).
    - **An empty slot** is found within 0.1 s, the controller goes back into reset and its registers
      are given up: while the bridge is in reset or its SerDes off, reading any register but the
      reset one hangs the SoC. (Seen with a read from Linux, which turns the controller off when
@@ -122,10 +123,8 @@ needs the real board.
      Idle ping stays 0.18 ms at every setting. 200 is too much: the upload drops to 763 Mbit/s
      and 800 Mbit/s of UDP to 507. Probably `genet.rs`'s `TX_BYTE_LIMIT` (12 KB in flight): refilled
      once per 200 µs, it allows 484 Mbit/s.
-   - **MSI-X** is possible (the controller takes 32 MSIs, all on one SPI, so on one core); not
-     done (plan: docs/msi-x-arm.md). It would save the `ICR` read of each interrupt, 1.4 µs measured, for a controller read
-     and write of 0.2 + 0.1 µs: about 1.1 µs × 81 000 = 9 % of a core by calculation. Moderation of
-     50 µs saves 30 % without new code.
+   - **MSI-X** replaced INTx the same day (docs/msi-x-arm.md §3): 50 % instead of 65 % of the core
+     at 0 µs, 31 % instead of 35 % at 50 µs.
    **Shaping** (2026-12-19, same setup, CAKE on both directions, 4 TCP flows each way, 100 pings
    a second through the router, cores at 600 MHz, see below). TCP is up + down at the same time:
    | Shaper up / down, Mbit/s | TCP, Mbit/s | ping avg / p99 / max, ms |

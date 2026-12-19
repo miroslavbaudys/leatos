@@ -13,8 +13,11 @@ Variables that work with any QEMU-based script:
   and the cores' counters in agreement (`counter sync : all cores agree`; negative controls:
   `QEMU_APPEND=cores=1`, `QEMU_APPEND=counter_skew_ns=1000000`).
 - `QEMU_NIC=igb`: router NICs are QEMU's 82576 instead of virtio-net.
-- `QEMU_GIC=2` (aarch64, with `QEMU_ACCEL=tcg`: HVF emulates no GICv2): QEMU `virt` with a GICv2,
-  as the Raspberry Pi 4 / CM4's GIC-400; the boot line `irqchip : GICv2 up` shows it was used.
+- `QEMU_GIC=2|3` (aarch64): QEMU `virt` with a GICv2, as the Raspberry Pi 4 / CM4's GIC-400
+  (default with `QEMU_ACCEL=tcg`; HVF emulates none), or a GICv3 (default with HVF); the boot line
+  `irqchip : GICv2 up` shows which. TCG's GICv3 has no MSI receiver leatos can use, so its NICs
+  are polled: the negative control of the smoke `boot` case's `(MSI-X)` check
+  (docs/msi-x-arm.md).
 - `QEMU_MACHINE=raspi4b` (aarch64 `-kernel` boots; scripts/qemu-run.sh): QEMU's Raspberry Pi 4B
   with the CM4's device tree (pinned, `scripts/lab/fetch-pi-dtb.sh`), TCG, no PCIe or Ethernet.
   Smoke case `raspi` (docs/raspberry-pi.md): translated console, GICv2, 4 cores through the
@@ -628,8 +631,8 @@ direction moved under 1 Mbit/s.
   `STORE_MIB=4096`: sector mode), `=ahci`, `=scsi`
   (also `QEMU_SCSI_LUN=3`: no LUN 0) and `=nvme` (also with `nvme.mdts=1`). With
   `QEMU_NIC=igb`: `port.lan0.rx_moderation_us` 0 → 50 → 0 and `tx_moderation_us` 0 → 20 → 0
-  applied live, wan0 left at 0 (each state and port the others' control; TX only on x86_64 with
-  MSI-X, `null` on aarch64 INTx and virtio-net). `port_names` = the ports present (`wan0`,
+  applied live, wan0 left at 0 (each state and port the others' control; `null` on
+  virtio-net). `port_names` = the ports present (`wan0`,
   `lan0`), plus `lan2` while a save holds `[port.lan2]` (no such NIC), with an "unused" log line;
   control: the next save drops `[port.*]` and the list shrinks back.
   Disk health (docs/disk-health.md): with `=ahci` the store disk reads passed, 31 °C, 1 h, QEMU's

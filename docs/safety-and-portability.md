@@ -94,7 +94,7 @@ Multiboot2), the developer's home router since 2026-11-15.
 | Boot | QEMU `-kernel` (arm64 Image header), DTB; UEFI via `leatos-efi` (Multiboot2 info + DTB) | **PVH** (`XEN_ELFNOTE_PHYS32_ENTRY`): QEMU `-kernel`, 32-bit entry stub in `boot.S` → long mode; **Multiboot2** for Limine on the apu4 and for `leatos-efi` under UEFI (`platform::multiboot2`) | arch + platform backend |
 | HW discovery | DTB | PVH start info or Multiboot2 info (memory map, command line) + ACPI: MADT (LAPIC/IOAPIC), MCFG (ECAM), FADT + DSDT `\_S5` | neutral `BootInfo`, two backends |
 | Console | PL011 MMIO | 16550 UART (port I/O `0x3f8`); the screen (framebuffer or VGA text, `drivers::screen`) and the PS/2 keyboard (i8042) | `arch::console`, `arch::kbd` |
-| Interrupt controller | GICv3, INTx from the DTB `interrupt-map` | local APIC, 8259 PICs remapped (224–239) and masked; devices via **MSI-X**; IOAPIC entries for COM1's ISA IRQ 4, COM2's IRQ 3 and the keyboard's IRQ 1 (from the MADT, no AML) | `arch::irqchip` API |
+| Interrupt controller | GICv3 or GICv2; devices via **MSI-X** (GICv2m, BCM2711 PCIe) | local APIC, 8259 PICs remapped (224–239) and masked; devices via **MSI-X**; IOAPIC entries for COM1's ISA IRQ 4, COM2's IRQ 3 and the keyboard's IRQ 1 (from the MADT, no AML) | `arch::irqchip` API |
 | Timer (tickless) | generic timer, CNTV_CVAL | TSC clock (calibrated on the 8254 PIT), **LAPIC one-shot** deadlines. TSC-deadline mode isn't used: the apu4's AMD GX-412TC lacks it | `arch::timer` API |
 | Page tables | 4 KiB granule, 512-entry levels | 4-level, 4 KiB × 512; NX via EFER.NXE, W^X enforced for ring 0 by CR0.WP | **neutral builder** + per-arch descriptor bits |
 | Exceptions | vector table, ESR decode | IDT, TSS with IST1 (exception stack) for #PF/#DF/NMI/#MC, error codes, CR2 | arch |
@@ -102,7 +102,7 @@ Multiboot2), the developer's home router since 2026-11-15.
 | Memory ordering for DMA | weak (`dmb`/`dsb`) | strong (TSO) | handled inside virtio-drivers / fences |
 | PCIe | ECAM, we assign BARs | ECAM via MCFG, else config mechanism #1 ports (QEMU `pc`); firmware assigned the BARs; every BAR is mapped at runtime (`mm::mmu::map_device`) | **neutral** |
 | virtio-net (PCI) | ✔ | ✔ | **neutral**. This is why we use virtio-**pci**, not virtio-mmio |
-| Real NICs | (igb on QEMU's 82576, INTx) | Intel i211 (igb) on the apu4 | neutral driver over `mmio` + `dma` |
+| Real NICs | igb, rtl8168 (CM4's slot) | Intel i211 (igb) on the apu4 | neutral driver over `mmio` + `dma` |
 | SMP | PSCI `CPU_ON` | INIT-SIPI-SIPI, trampoline at 0x8000 | `arch::smp` (docs/smp.md) |
 | Watchdog, RTC, kexec | watchdog, RTC: stubs (i6300esb over PCI in QEMU); kexec: in-RAM kernel replacement (MMU off) | AMD FCH watchdog, CMOS RTC, in-RAM kernel replacement | `arch::watchdog`, `arch::rtc`, `arch::kexec` |
 
@@ -111,7 +111,7 @@ Multiboot2), the developer's home router since 2026-11-15.
 kernel/src/
   main.rs            arch-neutral boot order
   arch/mod.rs        selects the backend; documents the arch API contract
-  arch/aarch64/      boot.S, cpu, exceptions, irqchip (GICv3), timer, mmu bits, power (PSCI),
+  arch/aarch64/      boot.S, cpu, exceptions, irqchip (GICv2/3), msi, timer, mmu bits, power (PSCI),
                      console (PL011), smp, kexec (+ kexec.S); stubs: rtc, watchdog, kbd, serial2
   arch/x86_64/       boot.S (PVH + Multiboot2 entry, AP trampoline), isr.S, cpu, exceptions
                      (IDT/TSS), irqchip (LAPIC, MSI-X, IOAPIC entries for COM1 and the
@@ -142,17 +142,16 @@ crates. Neutral code calls only the `arch::` API.
   those slices.
 
 ### 3.3 Device interrupts: the main design fork
-- aarch64 QEMU virt: legacy INTx through the DTB `interrupt-map` is simple.
-  MSI-X needs the GICv3 ITS (complex).
+- aarch64: MSI-X needs a driver for the board's receiver (docs/msi-x-arm.md).
+  INTx through the DTB `interrupt-map` is simple and was used until M30.
 - x86: MSI-X is simple (write the LAPIC address/data), while INTx needs ACPI
   `_PRT`, which means AML interpretation (complex).
-- **Decision (implemented):** drivers see an interrupt ID plus an
-  `IrqEvent` either way.
-  - **INTx where the platform routes it:** aarch64.
-  - **Otherwise MSI-X:** `pci::Pci::enable_msix` programs a table entry (igb:
+- **Decision:** MSI-X only, on both (M30); a device without it is polled.
+  Drivers see an interrupt ID plus an `IrqEvent`.
+  - `pci::Pci::enable_msix` programs a table entry (igb:
     0 = RX, 1 = TX completions) with `arch::irqchip::msi_message`.
     `arch::irqchip::enable` and `disable` unmask and mask that entry.
-    Device vectors are 48–63; a message raised while masked stays pending
+    Device vectors are 48–63 on x86_64; a message raised while masked stays pending
     in the device, so NAPI-style masking loses nothing.
 - **virtio caveat:** `virtio-drivers` 0.13 doesn't assign MSI-X vectors to
   the queues. `VirtioNet::route_msix` writes `msix_config` and

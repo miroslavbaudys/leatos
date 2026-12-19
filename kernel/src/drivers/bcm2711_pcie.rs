@@ -11,8 +11,10 @@
 //! Config space has no flat window: an index register selects the function,
 //! one at a time, under a lock. Never used in interrupt context.
 //!
-//! Not used: the controller's MSI (cards interrupt by INTx, which has one
-//! GIC line per pin), link power saving, spread spectrum clocking.
+//! The controller's MSI receiver is an interrupt controller: `arch::irqchip`
+//! (aarch64 `msi`) drives its registers once the link is up.
+//!
+//! Not used: INTx, link power saving, spread spectrum clocking.
 
 use crate::mmio::Region;
 use crate::platform::PciWindow;

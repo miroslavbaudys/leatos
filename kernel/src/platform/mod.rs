@@ -82,49 +82,6 @@ pub struct PciWindow {
     pub size: u64,
 }
 
-/// One legacy-INTx routing entry: (device address bits, pin) → interrupt.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct IntxRoute {
-    /// PCI `phys.hi` bits (bus/device/function), already masked.
-    pub addr_hi: u32,
-    /// INTA..INTD = 1..4, already masked.
-    pub pin: u8,
-    pub intid: u32,
-}
-
-pub const MAX_INTX_ROUTES: usize = 32;
-
-#[derive(Clone, Copy, Debug)]
-pub struct IntxMap {
-    pub mask_hi: u32,
-    pub mask_pin: u8,
-    pub routes: [IntxRoute; MAX_INTX_ROUTES],
-    pub len: usize,
-}
-
-impl IntxMap {
-    pub const EMPTY: Self = Self {
-        mask_hi: 0,
-        mask_pin: 0,
-        routes: [IntxRoute {
-            addr_hi: 0,
-            pin: 0,
-            intid: 0,
-        }; MAX_INTX_ROUTES],
-        len: 0,
-    };
-
-    /// Interrupt for a function at `bus:dev.func` using `pin` (1 = INTA).
-    pub fn lookup(&self, bus: u8, dev: u8, func: u8, pin: u8) -> Option<u32> {
-        let hi = (bus as u32) << 16 | (dev as u32) << 11 | (func as u32) << 8;
-        let (hi, pin) = (hi & self.mask_hi, pin & self.mask_pin);
-        self.routes[..self.len]
-            .iter()
-            .find(|r| r.addr_hi == hi && r.pin == pin)
-            .map(|r| r.intid)
-    }
-}
-
 /// The BCM2711's GENET v5 Ethernet MAC (the Pi 4 / CM4's own port,
 /// `drivers::genet`) from the DTB.
 #[derive(Clone, Copy, Debug)]
@@ -183,7 +140,8 @@ pub enum PcieAccess {
     /// registers, and the cards' window on RAM (`dma-ranges`), where DMA
     /// is not cache-coherent.
     #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
-    Bcm2711 { regs: (usize, usize), dma: PciWindow },
+    /// `msi`: the INTID its MSI receiver raises.
+    Bcm2711 { regs: (usize, usize), dma: PciWindow, msi: Option<u32> },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -193,7 +151,6 @@ pub struct PcieInfo {
     pub bus_end: u8,
     /// 32-bit non-prefetchable MMIO window, used for BAR assignment.
     pub mem32: Option<PciWindow>,
-    pub intx: IntxMap,
 }
 
 impl PcieInfo {
@@ -233,6 +190,8 @@ pub struct BootInfo {
     pub console_irq: Option<u32>,
     pub power: PowerMethod,
     pub irqchip: Option<IrqChipInfo>,
+    /// The MSI receiver beside a GIC (aarch64 DTB); `None`: no MSI-X there.
+    pub v2m: Option<V2mInfo>,
     /// Interrupt ID of the per-CPU timer used for tickless deadlines.
     pub timer_intid: u32,
     pub pcie: Option<PcieInfo>,
@@ -325,6 +284,16 @@ pub struct AvsTemp {
 /// monitor); more panics at boot (an unmapped device would fault later,
 /// far from the cause).
 pub const MAX_MMIO: usize = 16;
+
+/// A GICv2m frame (DTB `arm,gic-v2m-frame`): its registers, and the SPIs
+/// it raises where the DTB overrides what the frame states.
+#[derive(Clone, Copy, Debug)]
+pub struct V2mInfo {
+    pub base: usize,
+    pub first_spi: Option<u32>,
+    pub spis: Option<u32>,
+}
+pub const V2M_LEN: usize = 0x1000;
 /// Entries of [`BootInfo::reserved`].
 pub const MAX_RESERVED: usize = 4;
 pub const MAX_RAM_EXTRA: usize = 3;
@@ -435,21 +404,19 @@ impl BootInfo {
         match self.pcie {
             Some(p) => {
                 match p.access {
-                    PcieAccess::Bcm2711 { regs, dma } => println!(
-                        "  pcie            : BCM2711 {:#x}, DMA window {:#x} ({} MiB), {} INTx routes",
+                    PcieAccess::Bcm2711 { regs, dma, .. } => println!(
+                        "  pcie            : BCM2711 {:#x}, DMA window {:#x} ({} MiB)",
                         regs.0,
                         dma.pci_addr,
                         dma.size >> 20,
-                        p.intx.len
                     ),
                     PcieAccess::Ecam { .. } | PcieAccess::Ports => {
                         let (base, size) = p.mmio().unwrap_or((0, 0));
                         println!(
-                            "  pcie ecam       : {base:#x} ({} MiB), buses {}..={}, {} INTx routes",
+                            "  pcie ecam       : {base:#x} ({} MiB), buses {}..={}",
                             size >> 20,
                             p.bus_start,
                             p.bus_end,
-                            p.intx.len
                         );
                     }
                 }

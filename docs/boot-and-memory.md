@@ -86,7 +86,7 @@ __kernel_end → heap
   (`GICD_IROUTER`, so a NIC's interrupt lands on its RX core). The
   redistributor is found by walking GICR frames and matching affinity
   (one 64-bit `GICR_TYPER` read, see docs/smp.md "HVF note").
-- **GICv2** (GIC-400: Raspberry Pi 4 / CM4; QEMU `gic-version=2`, `QEMU_GIC=2`, TCG only):
+- **GICv2** (GIC-400: Raspberry Pi 4 / CM4; QEMU `gic-version=2`, TCG only, its default):
   `arch::irqchip` picks it when the DTB has no `arm,gic-v3` node. Groups as firmware left them
   (as Linux), priority `0xa0`, each SPI targeted (`GICD_ITARGETSR`) at the core that unmasks it,
   IPIs through `GICD_SGIR` with each core's CPU-interface bit, `ack` / `eoi` through the banked
@@ -112,8 +112,7 @@ it so automated runs exit.
   the 32-bit window (`pci.rs`). RAM up to `-m 4G` is checked. Moving to a 48-bit VA (start at
   L0) is a small change once it's needed.
 - PCI: bus 0 only in practice (bridges are listed but not configured), no
-  I/O BARs. Device interrupts use legacy INTx routed through the DTB
-  `interrupt-map` (virtio-net: INTID 36/37). MSI-X is used on x86_64 only;
-  on aarch64 it would need the GIC ITS.
+  I/O BARs. Devices interrupt by MSI-X (on aarch64 through a GICv2m or the
+  CM4's PCIe controller, docs/msi-x-arm.md) or are polled.
 - The stack was 64 KiB until M2: NIC bring-up in debug builds overflowed it.
   The guard page caught this cleanly.

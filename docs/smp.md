@@ -186,7 +186,8 @@ does one 64-bit access. TCG answered either way.
     the SPI to the core that unmasks it (`GICD_IROUTER`, written with one
     64-bit access: HVF ignores 32-bit halves, so before this fix every
     interrupt stayed on core 0). The console's `cpu` line and the lab's
-    `irq placement` check show device interrupts per core.
+    `irq placement` check show device interrupts per core. (MSI-X vectors, since
+    M30: to the core the message was set up for, whoever unmasks it.)
 - **Checks (lab):**
   - `cpu split`: each direction's task did more work than `svc` (the
     client's download and upload phases load them).

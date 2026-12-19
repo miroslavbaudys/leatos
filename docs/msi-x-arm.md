@@ -1,73 +1,73 @@
-# MSI-X on aarch64, then no INTx (M30)
+# MSI-X on aarch64, no INTx (M30)
 
-Status: **plan** (2026-12-19), nothing built. The goal is one interrupt path for PCI devices on both
-architectures. x86_64 uses MSI-X only; aarch64 uses INTx only, because leatos has no driver for any
-of its MSI receivers (`arch::irqchip::msi_vector` returns `None`).
+Status: **done in QEMU and on the CM4** (2026-12-19), but for the long run of step 3. PCI devices
+have one interrupt path on both architectures: MSI-X, or polling for a device without it. INTx is
+gone from the kernel, and off at every device (`pci.rs`).
 
 ## 1. Why
 
 - **One path to test.** An i210 in the CM4 never interrupted, as the INTx setup of `igb.rs` had only
   ever run on QEMU's igb (docs/raspberry-pi.md step 6). The same driver's MSI-X path had run on the
   apu4 for weeks.
-- **Less code:** shared lines, `ICR` acknowledge, `interrupt-map` parsing go (§4).
-- **Interrupts per queue, each to the core that wants it,** where the receiver allows it (§2).
-- **Not for speed on the CM4.** INTx reaches 941 Mbit/s there. MSI-X would save about 9 % of one
-  core at that rate (calculated from measured register times); `rx_moderation_us = 50` saves 30 %
-  today.
+- **Less code:** shared lines, the `ICR` acknowledge and `interrupt-map` parsing are gone.
+- **An interrupt per queue, each to the core that wants it,** where the receiver allows it (§2).
+- **Less CPU on the CM4** (§3), though that was not the reason.
 
-The cards are ready: igb, i210, RTL8111H and virtio-net have MSI-X, and their drivers use it on
-x86_64.
+INTx had been the fallback for a board without a usable receiver. Every current aarch64 board with
+PCIe has some receiver for MSI, so leatos needs the driver for that, not a second path.
 
 ## 2. Receivers
 
-| Where | Receiver | Core per vector | Size |
+`arch/aarch64/msi.rs` holds both that exist:
+
+| Where | Receiver | Core per vector | |
 |---|---|---|---|
-| CM4 / Pi 4 | BCM2711 PCIe controller, 32 messages → one SPI (0x94) | no, all on one | small |
-| QEMU `virt`, HVF (GICv3) | GICv2m frame: a write raises an SPI | yes (SPI routing) | small |
-| QEMU `virt`, TCG, GICv2 | GICv2m, the same | yes | small |
-| QEMU `virt`, TCG, GICv3 | ITS only (`its=off` gives no GICv2m) | yes | large |
-| ARM servers, KVM guests, bigger boards (GICv3) | usually ITS | yes | large |
+| QEMU `virt`, HVF (GICv3) | GICv2m frame: a write raises an SPI | yes (SPI routing) | ✅ |
+| QEMU `virt`, TCG, GICv2 | GICv2m, the same | yes | ✅ |
+| CM4 / Pi 4 | BCM2711 PCIe controller, 32 messages → one SPI (0x94) | no, all on one | ✅ |
+| QEMU `virt`, TCG, GICv3 | ITS only (`its=off` gives no GICv2m) | yes | polled |
+| ARM servers, KVM guests, bigger boards (GICv3) | usually ITS | yes | polled |
 
-The QEMU rows are from the device trees of QEMU 11.1.3. The **ITS** (interrupt translation service)
-needs tables in memory, a command queue and LPIs, a new kind of interrupt, in `gicv3.rs`. The other
-two are a few registers each.
+The QEMU rows are from the device trees of QEMU 11.1.3.
 
-## 3. Steps
+- **GICv2m:** a vector is an SPI, edge-triggered. The GIC routes it to the core `msi_message` was
+  asked for, not to the one that enables it, as for other SPIs. The table entry is unmasked last:
+  a message before the SPI is edge-triggered could get lost.
+- **BCM2711:** vectors are numbers past the GIC's (1004 to 1019). `msi::deliver` runs for the SPI:
+  reads the status, clears it, then dispatches, so a message that arrives meanwhile raises the SPI
+  again. Cards write to an address above the DMA window (`bcm2711_pcie::msi_address`). The
+  receiver starts once the link is up (`irqchip::pcie_started`): before, its registers hang the SoC.
+- **Upgrades:** the old kernel switches MSI-X off at every function before it enters the new one
+  (`Pci::stop_bus_masters`), which may be a kernel that knows only INTx.
 
-| # | Step | Check |
-|---|---|---|
-| 1 | GICv2m: find `arm,gic-v2m-frame` in the DTB, `msi_vector` / `msi_message` / `attach_msix` for aarch64, SPIs edge-triggered. MSI-X if there is a receiver, else INTx. `msix=0` forces INTx while both exist | smoke + lab, HVF and TCG GICv2, virtio and igb, `QEMU_SMP=4`: log says MSI-X, interrupts on the planned cores; control: `msix=0` says INTx |
-| 2 | BCM2711: MSI target address outside the DMA window, unmask, a handler on SPI 0x94 that reads the status, clears it and dispatches each vector | host tests in `crates/bcm2711-pcie`; the board with both cards: the tables of docs/raspberry-pi.md step 6 again, no worse than INTx |
-| 3 | A long run on the CM4 and an upgrade with the card in use, on MSI-X | no stall, no lost interrupt |
-| 4 | Decide on TCG + GICv3 (§5), then build the ITS or move those tests | the regression table in CLAUDE.md still covers GICv3 |
-| 5 | Remove INTx (§4) | all aarch64 tests; a device without MSI-X is logged as not used |
+**The ITS is not built.** It needs tables in memory, a command queue and LPIs, a new kind of
+interrupt. On a machine with only an ITS the NICs are polled (1 ms; the boot log says `no irq:
+polling`), which works but is no state to run a router in. It is the next piece when such a board
+or an ARM KVM guest comes. Until then `qemu-run.sh` uses GICv2 under TCG, and HVF covers GICv3.
 
-Step 1 comes before the CM4: it can be tested at every build, and it builds the neutral part
-(`irqchip` API, the choice in `stack.rs`) that step 2 uses.
+## 3. Results
 
-Details to get right:
-- **Step 2, order:** clear the status bit *before* waking the task, so that a message arriving in
-  between sets it again. The status is a level into the GIC, so it must be empty on return.
-- **Step 2, wrong core:** every vector lands on the core that has the SPI. Waking a task pinned to
-  another core then costs an IPI. With one card only the second vector (TX) is affected: measure
-  with
-  and without it, and leave it out if it does not help.
-- **Upgrades:** the old kernel masks the MSI-X entries and the receiver before it enters the new
-  one, which may be a kernel that only knows INTx. Test both directions (old → new → old).
-- **Memory order:** no read of the card is needed before the rings, as MSI-X messages do not
-  overtake its earlier DMA writes. Today the `ICR` read does that job.
+**QEMU:** smoke, lab, upgrade-, store- and persist-test on MSI-X (docs/lab-tests.md). The smoke
+`boot` case demands `(MSI-X)` on the NICs. Control: `QEMU_ACCEL=tcg QEMU_GIC=3` fails it.
 
-## 4. What goes, what stays
+**CM4, i210 in the slot** (setup of docs/raspberry-pi.md step 6): TCP 941 Mbit/s up and down, 931 +
+931 at once, 200 MB files 10 of 10 intact, 20 of 20 link drops recovered. CPU of the core with the
+card's interrupts, INTx from the same day:
 
-Goes: `IntxMap` and its DTB parser, `disable_intx`, the INTx branches of `igb.rs`, `rtl8168.rs` and
-virtio-net, several sharers per line in `irq.rs` (`line_done`).
+| `rx_moderation_us`, load | INTx | MSI-X | interrupts/s |
+|---|---|---|---|
+| 0, TCP up 941 Mbit/s | 65 % | 50 % | 81 000 |
+| 0, TCP down 941 Mbit/s | 46 % | 18 % | 2 900 on MSI-X |
+| 50, TCP up 941 Mbit/s | 35 % | 31 % | 20 000 |
 
-Stays: level-triggered interrupts masked at the GIC. The Pi's own port (GENET) is not on PCI and
-works that way.
+Downloads gain most: finished transmissions no longer interrupt (TX has its own vector, armed only
+while sending waits for room). One run per row for MSI-X, two for INTx.
 
-## 5. Open questions
+In-RAM upgrades on the CM4 (`cores=1`), under load: twice to the same kernel, then back to the last
+INTx kernel and forward again. The card came back each time, with 920 to 941 Mbit/s each way
+(one core for everything).
 
-- **TCG + GICv3:** the ITS only for this is much work. Alternative: network tests under TCG use
-  GICv2, and GICv3 stays covered by HVF. The ITS is then built when a board or a KVM guest on ARM
-  needs it. Recommended, unless such a machine is planned by then.
-- **Cards or boards whose MSI-X does not work:** INTx is the fallback until step 5. None is known.
+Open:
+- A long run on the CM4 under load, and a stored upgrade (a reboot) with the card in use.
+- The RTL8111H on the CM4 with MSI-X: its driver's MSI-X path ran on the chip in a VM
+  (docs/realtek-nic.md), the CM4's receiver with the i210, not yet the two together.

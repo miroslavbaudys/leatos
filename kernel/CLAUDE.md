@@ -8,7 +8,8 @@ Boot arguments: docs/boot-arguments.md.
 - `src/main.rs`: the arch-neutral boot order (`kmain`). `#![deny(unsafe_code)]` applies crate-wide.
 - `src/arch/`: **all** CPU-specific code. `arch/mod.rs` documents the API every backend provides.
   - `aarch64/`: boot.S, cpu, exceptions + IRQ entry, irqchip = `gicv3` or `gicv2` (GIC-400,
-    Raspberry Pi 4 / CM4; from the DTB, `QEMU_GIC=2` under TCG), timer, mmu descriptors,
+    Raspberry Pi 4 / CM4; from the DTB; QEMU: TCG's default), `msi` = the MSI-X receivers: GICv2m,
+    the BCM2711's PCIe controller (32 messages, one SPI; docs/msi-x-arm.md), timer, mmu descriptors,
     power = PSCI or, without it (the Pi's firmware), the BCM2711 PM watchdog (reset; power-off =
     reset into the firmware's halt), console = PL011 (nothing written before `init`: `kmain`
     sets it up from the DTB before its first line), smp = PSCI `CPU_ON` (and `CPU_OFF` from
@@ -107,7 +108,7 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   - `mmu`: neutral page-table builder; arch supplies the encoding.
   - `dma`: virtio `Hal`. `sym`: linker symbols.
 - `src/mmio.rs`: `Region` = safe, bounds-checked MMIO over `safe-mmio`.
-- `src/irq.rs`: dispatch + `IrqEvent`; shared INTx lines: sharers, `line_done`.
+- `src/irq.rs`: dispatch + `IrqEvent`; one device per interrupt.
 - `src/timer.rs` (tickless, `sleep`), `src/executor.rs` (priority async; accounts idle,
   per-priority poll time and each task's longest poll; a finished task's slot goes to the next
   task of its name, core and priority, `task_reuse=0` the control), `src/cpuload.rs` (1 s CPU
@@ -197,7 +198,7 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
     `disable_interrupts` with it.
 - `igb.rs`: i210/i211 + QEMU's 82576, same TX contract.
   - Own descriptor rings in `mm::dma::DmaRegion`, 256-entry RX ring.
-  - INTx or MSI-X (self-masking via `EIAM`, no `ICR` read). TX completions on vector 1 to the
+  - MSI-X (self-masking via `EIAM`, no `ICR` read). TX completions on vector 1 to the
     transmitting core, armed only while TX is blocked (`arm_tx_irq`). RX moderation
     per port `port.<name>.rx_moderation_us` / `igb_itr_us=` for all (`set_itr_us`), TX
     completions `tx_moderation_us` (`EITR1`, `set_tx_itr_us`, only with a TX vector); a save →
@@ -232,10 +233,7 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   bytes arrive: QEMU's model needs both), the RTC bus's pins switched to it from the DTB.
 - `virtio_blk.rs`: the store disk in QEMU: polled, one driver-owned request in flight, yields while
   waiting.
-- Every disk driver polls, so `Disk::open` turns INTx off at the device (`Pci::disable_intx`, PCI
-  command bit 10): virtio-blk interrupts despite `disable_interrupts` (with `RING_EVENT_IDX`
-  virtio-drivers ignores it), and on a line shared with a NIC (aarch64 `virt`) the unacknowledged
-  level interrupt kept the NIC's datapath task running, so `svc` never ran (found with 5 NICs).
+- Every disk driver polls. INTx is off at every PCI device (`pci::init`, command bit 10).
 - `sdhci.rs`: SD card or eMMC behind a standard SDHCI: the apu4's slot at 00:14.7 (PCI), the
   CM4's eMMC on the BCM2711's `emmc2` (DTB: `BootInfo::emmc`, `Disk::open_platform`, named
   `emmc2`; base clock from the caps, else 100 MHz); PIO, polled, yields. eMMC when the card

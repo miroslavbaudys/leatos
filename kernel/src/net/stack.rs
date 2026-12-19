@@ -13,9 +13,9 @@
 //!   (`Priority::Service`), so they never delay forwarding by more than
 //!   one of their polls.
 //!
-//! Interrupts work NAPI-style: the IRQ action masks the INTx line or MSI-X
-//! vector (or the device masked itself: igb with MSI-X); this task wakes,
-//! clears the device's interrupt status, polls until idle, and unmasks.
+//! Interrupts work NAPI-style: an interrupt is masked (by the device itself, or
+//! for GENET's line by the IRQ action); this task wakes, polls until idle,
+//! and unmasks.
 
 use crate::drivers::{self, Nic};
 use crate::irq::{self, IrqEvent, Trigger};
@@ -122,9 +122,9 @@ pub fn vlan_text(tci: u16) -> alloc::string::String {
     alloc::format!("vlan {} (pcp {})", tci & 0x0fff, tci >> 13)
 }
 
-/// IRQ context: mask the (level-triggered, possibly shared) INTx line until
-/// the network task has drained the device.
-fn mask_intx(intid: u32) {
+/// IRQ context: mask the device's level-triggered line (GENET) until the
+/// network task has drained it.
+fn mask_line(intid: u32) {
     arch::irqchip::disable(intid);
 }
 
@@ -182,8 +182,8 @@ struct Found {
     /// The PCI address, or the register base.
     label: alloc::string::String,
     name: &'static str,
-    /// A level-triggered INTx / SPI line, if the platform routes one.
-    intx: Option<u32>,
+    /// Its level-triggered line, for a NIC that is not on PCI.
+    line: Option<u32>,
     pci: Option<PciDevice>,
     nic: Option<Nic>,
 }
@@ -218,7 +218,7 @@ pub fn bring_up(
             Ok(dev) => found.push(Found {
                 label: alloc::format!("{:#x}", g.regs.0),
                 name: "GENET",
-                intx: Some(g.intid),
+                line: Some(g.intid),
                 pci: None,
                 nic: Some(dev),
             }),
@@ -231,7 +231,7 @@ pub fn bring_up(
                 Ok(dev) => found.push(Found {
                     label: alloc::format!("{}", d.df),
                     name: d.name(),
-                    intx: d.intx,
+                    line: None,
                     pci: Some(d.clone()),
                     nic: Some(dev),
                 }),
@@ -265,7 +265,7 @@ pub fn bring_up(
     let lay = layout(plan.nics.len(), crate::smp::online());
     for (i, &k) in plan.nics.iter().enumerate() {
         let f = &mut found[k];
-        let (label, intx, pdev) = (f.label.clone(), f.intx, f.pci.clone());
+        let (label, line, pdev) = (f.label.clone(), f.line, f.pci.clone());
         let Some(mut dev) = f.nic.take() else { continue };
         // Interrupts go to the core of the task that receives on this port.
         let rx_core = if i == 0 { lay.down } else { lay.up };
@@ -332,15 +332,14 @@ pub fn bring_up(
                 hosts.push(HostIf::new(port.mac, ip_only, port.mtu()));
             }
         }
-        // Legacy INTx where the platform routes it (aarch64 DTB), otherwise
-        // MSI-X (x86_64: INTx routing would need ACPI AML).
-        let line = intx.map(|intid| (intid, Trigger::Level, "")).or_else(|| {
-            let vector = arch::irqchip::msi_vector(i)?;
+        // MSI-X, or the line of a NIC that is not on PCI.
+        let msix = arch::irqchip::msi_vector(i).and_then(|vector| {
             let (pci, d) = (pci.as_deref_mut()?, pdev.as_ref()?);
             dev.prepare_msix(pci, d).ok()?;
             pci.enable_msix(d, 0, vector, rx_core)?;
             Some((vector, Trigger::Edge, " (MSI-X)"))
         });
+        let line = msix.or_else(|| line.map(|intid| (intid, Trigger::Level, "")));
         // TX completions on MSI-X entry 1, to the transmitting core.
         let tx_irq = line
             .filter(|&(_, trigger, _)| trigger == Trigger::Edge && dev.has_tx_vector())
@@ -357,13 +356,12 @@ pub fn bring_up(
             // The device first (the line / MSI-X entry is still masked), so
             // the action can depend on how it masks.
             dev.enable_irq(
-                trigger == Trigger::Edge,
                 tx_irq.is_some(),
                 crate::config::rx_moderation_us(name),
                 crate::config::tx_moderation_us(name),
             );
             let self_mask = dev.self_masking();
-            irq::register(intid, if self_mask { device_masked } else { mask_intx }, ev);
+            irq::register(intid, if self_mask { device_masked } else { mask_line }, ev);
             arch::irqchip::enable(intid, trigger);
             (PortIrq { intid, ev, self_mask }, kind)
         });
@@ -518,7 +516,7 @@ const _: () = assert!(
     "an RX and a TX MSI-X vector per port, and the guest agent's (`net::qga::MSI_INDEX`)"
 );
 
-/// `need` MSI-X vectors fit in `have` (0 = no MSI-X: INTx, no limit here).
+/// `need` MSI-X vectors fit in `have` (0 = no MSI-X: polled, no limit here).
 const fn msi_fits(have: usize, need: usize) -> bool {
     have == 0 || need <= have
 }
@@ -1129,16 +1127,12 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
 
         // Step 5: unmask (a still-pending device re-fires). On aarch64 this
         // also routes the line to this core.
-        // A shared INTx line (several NICs) only once every sharer has
-        // drained its device (`irq::line_done`).
         for (k, &p) in rx_ports.iter().enumerate() {
             if masked[k] && let Some(i) = ports[p].irq
                 && !i.self_mask
             {
                 masked[k] = false;
-                if irq::line_done(i.intid, i.ev) {
-                    arch::irqchip::enable(i.intid, Trigger::Level);
-                }
+                arch::irqchip::enable(i.intid, Trigger::Level);
             }
         }
 

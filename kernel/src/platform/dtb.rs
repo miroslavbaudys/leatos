@@ -5,7 +5,7 @@
 //! Runs before the heap exists: no allocation anywhere in this file.
 
 use super::{
-    AvsTemp, BootInfo, EmmcInfo, GenetInfo, PiFirmware, IntxMap, PhyMode, IntxRoute, IrqChipInfo, MAX_MMIO, MAX_RAM_EXTRA, MAX_RESERVED, PciWindow, PcieAccess, PcieInfo,
+    AvsTemp, BootInfo, EmmcInfo, GenetInfo, PiFirmware, PhyMode, IrqChipInfo, MAX_MMIO, MAX_RAM_EXTRA, MAX_RESERVED, PciWindow, PcieAccess, PcieInfo, V2M_LEN, V2mInfo,
     PowerMethod, RtcI2cInfo,
 };
 use devtree::{Node, Tree};
@@ -146,15 +146,25 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         })
     });
 
+    // The first GICv2m frame, as Linux's irq-gic-v2m reads it.
+    let v2m = fdt.find_compatible(&["arm,gic-v2m-frame"]).and_then(|n| {
+        let r = reg_cpu(&n, 0).filter(|r| r.1 >= V2M_LEN)?;
+        add_mmio(Some(r));
+        Some(V2mInfo {
+            base: r.0,
+            first_spi: n.prop_u32("arm,msi-base-spi"),
+            spis: n.prop_u32("arm,msi-num-spis"),
+        })
+    });
+
     let timer_intid = fdt
         .find_compatible(&["arm,armv8-timer"])
         .and_then(|n| vtimer_intid(&n))
         .unwrap_or(DEFAULT_VTIMER_INTID);
 
-    let gic_addr_cells = gic_node.and_then(|n| n.prop_u32("#address-cells")).unwrap_or(0);
     let pcie = fdt
         .find_compatible(&["pci-host-ecam-generic", "brcm,bcm2711-pcie"])
-        .and_then(|n| pcie_info(&n, gic_addr_cells as usize));
+        .and_then(|n| pcie_info(&n));
 
     // QEMU's `virt` machine identifies itself in the root node.
     let virtual_machine = fdt
@@ -277,6 +287,7 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         console_irq,
         power,
         irqchip,
+        v2m,
         timer_intid,
         pcie,
         genet,
@@ -384,12 +395,17 @@ fn vtimer_intid(node: &Node) -> Option<u32> {
     Some(gic_intid(cells.next()?, cells.next()?))
 }
 
-fn pcie_info(node: &Node, gic_addr_cells: usize) -> Option<PcieInfo> {
+fn pcie_info(node: &Node) -> Option<PcieInfo> {
     let regs = reg_cpu(node, 0)?;
     let bcm2711 = node.compatible(&["brcm,bcm2711-pcie"]);
     let access = if bcm2711 {
+        // Interrupts: the controller's own, then its MSI receiver's.
+        let msi = node.cells("interrupts").and_then(|c| {
+            let mut c = c.skip(3);
+            Some(gic_intid(c.next()?, c.next()?))
+        });
         // One window over all the RAM a card can reach.
-        PcieAccess::Bcm2711 { regs, dma: pci_window(node, "dma-ranges")? }
+        PcieAccess::Bcm2711 { regs, dma: pci_window(node, "dma-ranges")?, msi }
     } else {
         PcieAccess::Ecam { base: regs.0, size: regs.1 }
     };
@@ -409,7 +425,6 @@ fn pcie_info(node: &Node, gic_addr_cells: usize) -> Option<PcieInfo> {
         // The BCM2711 has one lane: the root port and the card behind it.
         bus_end: if bcm2711 { 1 } else { bus_end },
         mem32: pci_window(node, "ranges"),
-        intx: intx_map(node, gic_addr_cells),
     })
 }
 
@@ -431,43 +446,6 @@ fn pci_window(node: &Node, prop: &str) -> Option<PciWindow> {
         }
     }
     None
-}
-
-/// Parse `interrupt-map` + `interrupt-map-mask`. Entry layout:
-/// child unit address (3 cells), child pin (1), parent phandle (1),
-/// parent unit address (`gic_addr_cells`), parent specifier (3: type num flags).
-fn intx_map(node: &Node, gic_addr_cells: usize) -> IntxMap {
-    let mut map = IntxMap::EMPTY;
-    if let Some(mask) = node.cells("interrupt-map-mask") {
-        let mut m = [0u32; 4];
-        for (d, s) in m.iter_mut().zip(mask) {
-            *d = s;
-        }
-        map.mask_hi = m[0];
-        map.mask_pin = m[3] as u8;
-    }
-    let Some(prop) = node.prop("interrupt-map") else {
-        return map;
-    };
-    let entry_cells = 3 + 1 + 1 + gic_addr_cells + 3;
-    for entry in prop.chunks_exact(entry_cells * 4) {
-        if map.len == map.routes.len() {
-            break;
-        }
-        let mut cells = entry.as_chunks::<4>().0.iter().map(|c| u32::from_be_bytes(*c));
-        let addr_hi = cells.next().unwrap_or(0);
-        let mut rest = cells.skip(2); // phys.mid, phys.lo
-        let pin = rest.next().unwrap_or(0) as u8;
-        let mut parent = rest.skip(1 + gic_addr_cells); // phandle, parent unit address
-        let (kind, num) = (parent.next().unwrap_or(0), parent.next().unwrap_or(0));
-        map.routes[map.len] = IntxRoute {
-            addr_hi: addr_hi & map.mask_hi,
-            pin: pin & map.mask_pin,
-            intid: gic_intid(kind, num),
-        };
-        map.len += 1;
-    }
-    map
 }
 
 /// # Safety

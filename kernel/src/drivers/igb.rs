@@ -22,16 +22,14 @@
 //! interval, at most one per interval under load); TX (`EITR1`) at its
 //! 1 µs minimum, since it is armed only when blocked.
 //!
-//! Interrupts: INTx (aarch64 `virt`; `ICR`/`IMS`: the IRQ action masks the
-//! line, the poll reads `ICR` to de-assert it) or MSI-X vector 0 (x86_64;
-//! `GPIE.MSIX_MODE`, `EIMS`). RX queue 0 and TX queue 0 both map to vector
-//! 0 through `IVAR0`. With MSI-X the device masks itself: `EIAM` clears the
+//! Interrupts: MSI-X vector 0 (`GPIE.MSIX_MODE`, `EIMS`). RX queue 0 and TX
+//! queue 0 both map to it through `IVAR0`. The device masks itself: `EIAM` clears the
 //! vector's `EIMS` bit when the message goes out and `EIAC` clears its
 //! `EICR` bit, so the IRQ action only signals, no `ICR` read is needed (a
 //! non-posted PCIe read), and [`Igb::unmask_irq`] re-arms it with one
 //! posted `EIMS` write; a cause that came in meanwhile fires at once.
 //!
-//! MSI-X with a TX vector ([`Igb::enable_irq`] `tx_vector`): TX queue 0
+//! With a TX vector ([`Igb::enable_irq`] `tx_vector`): TX queue 0
 //! maps to vector 1 instead, delivered to the core that transmits on the
 //! port (the other datapath direction), and it is armed only while that
 //! side waits for room ([`Igb::arm_tx_irq`]: qdisc backlog, ring or byte
@@ -72,7 +70,6 @@ const MDIC: usize = 0x0020;
 const ICR: usize = 0x00c0;
 /// Missed packets (receive FIFO full), read-to-clear.
 const MPC: usize = 0x4010;
-const IMS: usize = 0x00d0;
 const IMC: usize = 0x00d8;
 const RCTL: usize = 0x0100;
 const TCTL: usize = 0x0400;
@@ -151,13 +148,6 @@ const EITR_CNT_INGR: u32 = 1 << 31;
 /// Extended interrupt bits: vector 0 = RX (and TX without a TX vector), 1 = TX.
 const EI_RX: u32 = 1 << 0;
 const EI_TX: u32 = 1 << 1;
-/// Non-MSI-X: every cause in `ICR` ("other cause").
-const EI_OTHER: u32 = 1 << 31;
-const ICR_TXDW: u32 = 1 << 0;
-const ICR_LSC: u32 = 1 << 2;
-const ICR_RXDMT0: u32 = 1 << 4;
-const ICR_RXO: u32 = 1 << 6;
-const ICR_RXT0: u32 = 1 << 7;
 const MDIC_READ: u32 = 2 << 26;
 const MDIC_WRITE: u32 = 1 << 26;
 const MDIC_READY: u32 = 1 << 28;
@@ -234,8 +224,6 @@ pub struct Igb {
     mac: [u8; 6],
     /// Last reported link state (for [`Self::link_changed`]).
     link_reported: Option<(bool, u32, bool)>,
-    /// MSI-X mode ([`Self::enable_irq`]): the device masks itself.
-    msix: bool,
     /// TX completions on their own MSI-X vector (1), armed on demand.
     tx_vector: bool,
     /// RX interrupt moderation in µs (`EITR0`), 0 = none.
@@ -284,7 +272,6 @@ impl Igb {
             tx_unkicked: 0,
             mac: [0; 6],
             link_reported: None,
-            msix: false,
             tx_vector: false,
             itr_us: 0,
             tx_itr_us: 0,
@@ -436,13 +423,11 @@ impl Igb {
         Ok(())
     }
 
-    /// Route queue 0 to interrupt vector 0 and unmask it: MSI-X mode when
-    /// `msix` (the PCI MSI-X capability is already enabled), else INTx.
-    /// `tx_vector` (MSI-X only, table entry 1 routed): TX queue 0 on vector
+    /// Route queue 0 to interrupt vector 0 and unmask it (the PCI MSI-X
+    /// capability is already enabled). `tx_vector` (table entry 1 routed): TX queue 0 on vector
     /// 1, left masked until [`Self::arm_tx_irq`]. `itr_us` / `tx_itr_us`:
     /// RX / TX-completion interrupt moderation (`EITR0` / `EITR1`), 0 = none.
-    pub fn enable_irq(&mut self, msix: bool, tx_vector: bool, itr_us: u32, tx_itr_us: u32) {
-        let tx_vector = msix && tx_vector;
+    pub fn enable_irq(&mut self, tx_vector: bool, itr_us: u32, tx_itr_us: u32) {
         // Interval = bits 14:2 in µs; 0 "is not a valid setting" (datasheet
         // §8.8.14), so "none" is the 1 µs minimum.
         self.set_itr_us(itr_us);
@@ -451,26 +436,13 @@ impl Igb {
         // vector 0, or 1 with a TX vector.
         self.regs
             .write32(IVAR0, IVAR_VALID | (IVAR_VALID | tx_vector as u32) << 8);
-        self.msix = msix;
         self.tx_vector = tx_vector;
-        if msix {
-            let vectors = if tx_vector { EI_RX | EI_TX } else { EI_RX };
-            self.regs
-                .write32(GPIE, GPIE_NSICR | GPIE_MSIX_MODE | GPIE_EIAME | GPIE_PBA);
-            self.regs.write32(EIAC, vectors); // auto-clear the EICR bit on the message
-            self.regs.write32(EIAM, vectors); // and auto-mask it (EIMS)
-            self.regs.write32(EIMS, EI_RX);
-        } else {
-            self.regs.write32(GPIE, GPIE_NSICR);
-            // INTx passes only with the extended mask's "other cause" bit
-            // set too. It is set at power-up, but `disable_irqs` cleared
-            // it: without it an i210 never interrupts (QEMU's igb does).
-            // The queue bits stay off: reading `ICR` does not clear their
-            // `EICR` bits, so the line would stay asserted.
-            self.regs.write32(EIMS, EI_OTHER);
-            self.regs
-                .write32(IMS, ICR_TXDW | ICR_LSC | ICR_RXDMT0 | ICR_RXO | ICR_RXT0);
-        }
+        let vectors = if tx_vector { EI_RX | EI_TX } else { EI_RX };
+        self.regs
+            .write32(GPIE, GPIE_NSICR | GPIE_MSIX_MODE | GPIE_EIAME | GPIE_PBA);
+        self.regs.write32(EIAC, vectors); // auto-clear the EICR bit on the message
+        self.regs.write32(EIAM, vectors); // and auto-mask it (EIMS)
+        self.regs.write32(EIMS, EI_RX);
     }
 
     pub fn mac(&self) -> [u8; 6] {
@@ -541,15 +513,7 @@ impl Igb {
         })
     }
 
-    /// INTx: clear the interrupt cause (read-to-clear; with `GPIE.NSICR`
-    /// this also de-asserts the line). MSI-X: nothing to do (`EIAC`).
-    pub fn ack_interrupt(&mut self) {
-        if !self.msix {
-            let _ = self.regs.read32(ICR);
-        }
-    }
-
-    /// MSI-X: the device masked vector 0 when it fired (`EIAM`); re-arm it.
+    /// The device masked vector 0 when it fired (`EIAM`); re-arm it.
     pub fn unmask_irq(&mut self) {
         self.regs.write32(EIMS, EI_RX);
     }
@@ -576,12 +540,6 @@ impl Igb {
         }
         self.regs.write32(EIMS, EI_TX);
         true
-    }
-
-    /// The device masks its own interrupt (MSI-X with `EIAM`) and is
-    /// re-armed by [`Self::unmask_irq`], not at the interrupt controller.
-    pub fn self_masking(&self) -> bool {
-        self.msix
     }
 
     /// Put `buf` into RX descriptor `i`. The device owns it once `RDT`

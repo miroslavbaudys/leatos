@@ -5,6 +5,7 @@ pub mod cpu;
 mod exceptions;
 mod gicv2;
 mod gicv3;
+mod msi;
 pub mod irqchip;
 pub mod kbd;
 pub mod kexec;

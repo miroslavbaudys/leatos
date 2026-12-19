@@ -21,7 +21,7 @@ pub mod smp;
 pub mod timer;
 pub mod watchdog;
 
-use crate::platform::{BootInfo, IntxMap, IrqChipInfo, PcieAccess, PcieInfo, PowerMethod, acpi, multiboot2, pvh};
+use crate::platform::{BootInfo, IrqChipInfo, PcieAccess, PcieInfo, PowerMethod, acpi, multiboot2, pvh};
 use core::sync::atomic::{AtomicU32, Ordering};
 
 /// `eax` at `_start32`: [`multiboot2::MAGIC`] for Multiboot2, anything else for PVH.
@@ -78,7 +78,6 @@ pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
         bus_start: first,
         bus_end: last,
         mem32: None, // firmware (SeaBIOS/coreboot) assigned the BARs
-        intx: IntxMap::EMPTY,
     });
     // No MCFG (QEMU `pc` / i440fx, Proxmox's default machine): the legacy
     // config ports, every bus (docs/proxmox.md step 5).
@@ -88,7 +87,6 @@ pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
             bus_start: 0,
             bus_end: 255,
             mem32: None,
-            intx: IntxMap::EMPTY,
         })
     });
     Ok(BootInfo {
@@ -128,6 +126,7 @@ pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
             com2: a.com2,
             kbd: a.kbd,
         }),
+        v2m: None,
         timer_intid: exceptions::TIMER_VECTOR,
         pcie,
         genet: None,

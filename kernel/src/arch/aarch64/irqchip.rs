@@ -4,10 +4,10 @@
 //! enables them, use SGI 0 as the wake/stop IPI and one default priority.
 
 use crate::irq::Trigger;
-use crate::platform::{BootInfo, IrqChipInfo};
+use crate::platform::{BootInfo, IrqChipInfo, PcieInfo};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use super::{gicv2, gicv3};
+use super::{gicv2, gicv3, msi};
 
 /// The wake/stop IPI (`smp`): SGI 0.
 pub const IPI_INTID: u32 = 0;
@@ -35,6 +35,7 @@ pub fn init(info: &BootInfo) {
         }
         _ => panic!("irqchip: no GICv2 or GICv3 in the device tree"),
     }
+    msi::init(info.v2m);
 }
 
 /// Bring up this (secondary) core's part of the GIC.
@@ -55,35 +56,49 @@ pub fn send_ipi(core: usize) {
     }
 }
 
-/// MSI-X isn't used on aarch64 (QEMU virt routes INTx through the GIC;
-/// MSI would need the GICv3 ITS or GICv2m).
-pub fn msi_vector(_n: usize) -> Option<u32> {
-    None
+/// Device vectors [`msi_vector`] hands out at most (fewer, or none,
+/// without a receiver).
+pub const MSI_VECTOR_COUNT: usize = msi::VECTORS;
+
+/// The PCIe host controller runs: start the MSI receiver inside it, if it
+/// has one (BCM2711). Before any device's MSI-X is set up.
+pub fn pcie_started(info: &PcieInfo) {
+    msi::pcie_started(info);
 }
 
-/// Device vectors [`msi_vector`] hands out: none.
-pub const MSI_VECTOR_COUNT: usize = 0;
+pub use msi::{attach as attach_msix, message as msi_message, vector as msi_vector};
 
-pub fn msi_message(_vector: u32, _core: usize) -> Option<(u64, u32)> {
-    None
-}
-
-pub fn attach_msix(_vector: u32, _entry: crate::mmio::Region) {
-    unreachable!("aarch64: msi_message() is None, so MSI-X is never attached")
-}
-
-/// Enable an interrupt. SPIs (>= 32) are routed to this core with `trigger`.
+/// Enable an interrupt. SPIs (>= 32) are routed with `trigger` to this
+/// core, or for MSI-X to the one its message was asked for.
 pub fn enable(intid: u32, trigger: Trigger) {
     assert!((intid as usize) < MAX_INTID);
-    if v2() {
-        gicv2::enable(intid, trigger)
-    } else {
-        gicv3::enable(intid, trigger)
+    let core = msi::core(intid).unwrap_or_else(super::cpu::core_id);
+    // A message of the PCIe controller is no interrupt of the GIC's: that
+    // has one line for them all.
+    if let Some(line) = msi::line_to_enable(intid) {
+        let trigger = if line == intid { trigger } else { Trigger::Level };
+        if v2() {
+            gicv2::enable(line, trigger, core)
+        } else {
+            gicv3::enable(line, trigger, core)
+        }
+    }
+    msi::unmask(intid);
+}
+
+/// IRQ context: hand an acknowledged interrupt to `crate::irq`.
+#[inline]
+pub(super) fn deliver(intid: u32) {
+    if !msi::deliver(intid) {
+        crate::irq::dispatch(intid);
     }
 }
 
 /// Disable an interrupt. Safe to call from IRQ context.
 pub fn disable(intid: u32) {
+    if msi::mask(intid) {
+        return;
+    }
     if v2() {
         gicv2::disable(intid)
     } else {

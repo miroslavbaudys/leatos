@@ -62,7 +62,6 @@ pub struct VirtioRng {
 /// returned too, so its state can be reported).
 pub fn probe(pci: &mut Pci) -> Option<(VirtioRng, Option<Fill>)> {
     let dev: PciDevice = pci.devices.iter().find(|d| d.is_virtio_rng())?.clone();
-    pci.disable_intx(&dev);
     let mut transport = match PciTransport::new::<DmaHal, _>(&mut pci.root, dev.df) {
         Ok(t) => t,
         Err(e) => {

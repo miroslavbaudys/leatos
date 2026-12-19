@@ -87,7 +87,7 @@ Keep them current when you change what they describe; keep this file to the map 
   (plan: iptables-style redirects to the router, IPv6 redirects),
   realtek-nic (M29: RTL8111H driver, tested on the chip, also in the CM4),
   web-ui (plan: the web interface from sources in `web/`, built into `mgmt.html`),
-  msi-x-arm (M30, plan: MSI-X on aarch64, then no INTx),
+  msi-x-arm (M30: MSI-X on aarch64, its receivers, no INTx),
   …
 
 ## Rules
@@ -116,8 +116,9 @@ Keep them current when you change what they describe; keep this file to the map 
   statics.
 - New MMIO must be mapped in `mm::mmu::init` (or `arch::mmu::PLATFORM_MMIO`), or at runtime with
   `mm::mmu::map_device` (PCI BARs). Writable memory is never executable.
-- Device interrupts: INTx where the platform routes it (aarch64), else MSI-X (`Pci::enable_msix`,
-  vectors from `arch::irqchip::msi_vector`). Never add IOAPIC/INTx routing that needs ACPI AML.
+- PCI devices interrupt by **MSI-X** (`Pci::enable_msix`, vectors from `arch::irqchip::msi_vector`)
+  or are polled. No INTx: a board whose MSI receiver is missing needs a driver for that
+  (`arch/aarch64/msi.rs`, docs/msi-x-arm.md).
 - **Latency-first datapath (CAKE):** the qdisc is the only place packets may wait (no other
   FIFOs). TX is pull-based (`can_transmit` before `transmit`). Timers are tickless, so no periodic
   tick. Datapath tasks run at `Priority::Datapath`; router-local work (TCP, DHCP, DNS, mgmt,
@@ -140,9 +141,7 @@ Keep them current when you change what they describe; keep this file to the map 
 - **IRQ handlers** (`irq::register` actions) only acknowledge or mask hardware and touch atomics.
   No allocation, no `println!`, no locks except ones thread context takes with IRQs masked (the
   irqchip lock). Work runs in tasks awaiting an `IrqEvent`. Device interrupts follow NAPI: mask →
-  poll until empty → unmask. INTx lines may be shared (QEMU `virt`: slots 4 and 8 on one line with
-  three igbs): `irq::register` takes up to 4 sharers with one action, signals every sharer's
-  event, and the line is unmasked only when `irq::line_done` says every sharer drained its device.
+  poll until empty → unmask. One device per interrupt (`irq::register`).
 - Timer precision under QEMU/HVF comes from **hybrid idle** (`timer::set_spin_window`, 4 ms on
   virtual machines, 0 under KVM and on hardware). Don't add other workarounds for `wfi` latency;
   `idle-poll` is only for experiments.
@@ -233,7 +232,8 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | boot, MMU, IRQ, timer, drivers | `smoke-test.sh`, also with TCG |
 | arch, boot, IRQ, timer, PCI, drivers | smoke + lab with `LEATOS_ARCH=x86_64` |
 | executor, timer, IRQ, smp, arch, datapath | smoke + lab with `QEMU_SMP=4` (HVF and TCG) |
-| aarch64 GIC (`gicv2`, `gicv3`, `irqchip`), IRQ entry | smoke, lab and aarch64 upgrade-test with `QEMU_ACCEL=tcg QEMU_GIC=2 QEMU_SMP=4`, smoke with GICv3 (HVF and TCG) |
+| aarch64 GIC (`gicv2`, `gicv3`, `irqchip`), IRQ entry | smoke, lab and aarch64 upgrade-test with `QEMU_ACCEL=tcg QEMU_SMP=4` (GICv2), smoke with HVF (GICv3) |
+| MSI receivers (`arch/aarch64/msi.rs`), MSI-X, `pci.rs` | the row above, lab with `QEMU_NIC=igb QEMU_SMP=4`; smoke control `QEMU_ACCEL=tcg QEMU_GIC=3` (no receiver) must fail; the BCM2711's only on the board |
 | device tree (`crates/devtree`, `platform/dtb.rs`), aarch64 boot, spin table, PM power | smoke (HVF; TCG `QEMU_GIC=2`; `SMOKE_CASES=raspi` and its controls), `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64` smoke, aarch64 upgrade-test; fuzz `dtb` |
 | x86 boot, linker scripts | `LEATOS_BOOT=limine scripts/smoke-test.sh` |
 | igb driver, datapath | smoke + lab with `QEMU_NIC=igb` |

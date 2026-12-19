@@ -217,9 +217,8 @@ pub(super) fn send_ipi(core: usize) {
     with_gic(|g| g.gicd.write32(GICD_SGIR, mask << 16 | IPI_INTID));
 }
 
-/// Enable an interrupt. SPIs (>= 32) are routed to this core with `trigger`.
-pub(super) fn enable(intid: u32, trigger: Trigger) {
-    let core = super::cpu::core_id();
+/// Enable an interrupt. SPIs (>= 32) are routed to `core` with `trigger`.
+pub(super) fn enable(intid: u32, trigger: Trigger, core: usize) {
     with_gic(|g| {
         let i = intid as usize;
         if i >= 32 {

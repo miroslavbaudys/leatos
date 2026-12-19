@@ -22,7 +22,6 @@ deliberate, bounded change: §5 lists what it needs.
 | `kernel/src/arch/x86_64/exceptions.rs:27` | `MSI_VECTORS = 48..=63`: 16 vectors | 8 ports × (RX + TX) |
 | `kernel/src/arch/x86_64/irqchip.rs:30` | MSI-X entries `[Option<Region>; 16]` | 16 vectors |
 | `kernel/src/net/datapath.rs:99` | `Touched = [bool; MAX_PORTS]` (per batch, on the stack) | compile-time size |
-| `kernel/src/irq.rs:101` | `MAX_SHARERS = 4` per INTx line (aarch64 `virt`) | NICs per shared line |
 | `kernel/src/net/mgmt.rs:1468` | `/api/status` `port_names` = the constant | web card rows |
 | `kernel/src/net/mgmt.rs:1616`, `stack.rs:194, 695` | `PORTS[i]` indexed directly | safe via validation |
 | `kernel/src/config.rs:35–51` | `port_index`, `set_ports` | names from `PORTS` |
@@ -125,7 +124,7 @@ NIC (aarch64 `virt`, here once the extra NICs moved the disk to slot 5 or 6) the
 after the watchdog line. virtio-drivers negotiates `RING_EVENT_IDX` for virtio-blk and then
 ignores `disable_interrupts`, so the polled disk interrupted, nobody acknowledged it, and the
 NIC's datapath task never stopped running. Fix: `Disk::open` sets Interrupt Disable in the PCI
-command register for every polled disk (`Pci::disable_intx`); before and after on the same
+command register for every polled disk (since M30 for every device); before and after on the same
 layout is the control (hang / boots). Also found: on Proxmox with igb passthrough a 5th NIC
 (`hostpci4`, root port at 10.0) is scanned first and becomes `wan0` (§5), so the lab leaves it
 out there. Passed: `LAB_PORTS=1` on aarch64 virtio and igb, x86_64 virtio and igb,
@@ -137,7 +136,7 @@ kclippy for every feature on both arches. One aarch64 virtio run failed the queu
 
 ## 4. Open questions
 
-None at the cap of 4: the pool, the MSI-X vectors (8 of 16), the INTx sharing and the name shift
+None at the cap of 4: the pool, the MSI-X vectors (8 of 16) and the name shift
 after a failed NIC are all as today. They come back when the cap is raised (§5).
 
 ## 5. Raising the cap (later, not M17)
@@ -155,10 +154,6 @@ point at the rest:
   every qdisc limit) against the pool, and scale the pool with the port count or accept the
   shortfall (on exhaustion we drop, never grow). Lab: `LAB_SWARM` with every LAN NIC, no pool
   allocation failure.
-- **INTx on aarch64 `virt`:** every PCI device lands on one of four lines (slot + pin, mod 4),
-  `irq::MAX_SHARERS = 4` each. 8 NICs + the store disk + the watchdog is at most 3 per line if
-  spread evenly: `qemu-run.sh` places the NICs in explicit slots rather than relying on the
-  default order.
 - **Name shift:** a NIC that fails bring-up renames every unpinned port after it (PCI order);
   with more ports, more networks move without a word. Ports by MAC (`[port.<name>] mac`, M13
   step 6, done 2026-11-28) pins the ones that matter; bring-up logs each port's PCI address and

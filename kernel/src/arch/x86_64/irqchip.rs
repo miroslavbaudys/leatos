@@ -129,6 +129,10 @@ pub fn init(info: &BootInfo) {
     );
 }
 
+/// For the MSI receiver inside a PCIe controller (aarch64); here the local
+/// APICs take every message.
+pub fn pcie_started(_info: &crate::platform::PcieInfo) {}
+
 /// The `n`-th device interrupt vector (MSI-X), if there is one.
 pub fn msi_vector(n: usize) -> Option<u32> {
     let v = MSI_VECTORS.start() + n as u32;

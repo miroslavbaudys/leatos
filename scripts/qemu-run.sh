@@ -8,9 +8,10 @@
 #                        (x86_64 guests on Apple Silicon: always tcg)
 #   QEMU_MEM=256M        guest RAM (aarch64: 4G checked; the boot map follows the DTB's RAM)
 #   QEMU_SMP=1
-#   QEMU_GIC=3|2         aarch64 virt's interrupt controller (default 3); 2 = GICv2, as the
-#                        GIC-400 of the Raspberry Pi 4 / CM4 (at most 8 cores; TCG only:
-#                        HVF emulates no GICv2)
+#   QEMU_GIC=3|2         aarch64 virt's interrupt controller; default 3 with HVF (which
+#                        emulates no GICv2), 2 with TCG (GIC-400 as in the Raspberry Pi 4 /
+#                        CM4, at most 8 cores): TCG's GICv3 has only an ITS for MSI-X,
+#                        which leatos does not drive, so its NICs are polled
 #   QEMU_GDB=1           start paused with a gdb stub on :1234
 #   QEMU_BIN=path        QEMU binary (default: qemu-system-aarch64 from PATH;
 #                        set it when running under sudo, whose PATH lacks Homebrew)
@@ -257,7 +258,7 @@ elif [[ "$QEMU_ACCEL" == "hvf" ]]; then
   CPU=(-accel hvf -cpu host)
   DEFAULT_BIN=qemu-system-aarch64
 else
-  MACHINE=(-machine virt,gic-version=${QEMU_GIC:-3})
+  MACHINE=(-machine virt,gic-version=${QEMU_GIC:-2})
   CPU=(-accel tcg -cpu cortex-a76)
   DEFAULT_BIN=qemu-system-aarch64
 fi
@@ -267,7 +268,7 @@ if [[ "$ARCH" == aarch64 && "${QEMU_FIRMWARE:-}" == uefi ]]; then
   vars="${QEMU_OVMF_VARS:-$share/edk2-arm-vars.fd}"
   [[ -f "$code" && -f "$vars" ]] || { echo "QEMU_FIRMWARE=uefi: no AAVMF at $code / $vars" >&2; exit 2; }
   # acpi=off: the firmware then installs the device tree for the loader.
-  MACHINE=(-machine virt,gic-version=${QEMU_GIC:-3},acpi=off
+  MACHINE=(-machine virt,gic-version=${QEMU_GIC:-$([[ "$QEMU_ACCEL" == tcg ]] && echo 2 || echo 3)},acpi=off
     -drive "if=pflash,format=raw,unit=0,readonly=on,file=$code"
     -drive "if=pflash,format=raw,unit=1,snapshot=on,file=$vars")
 fi
@@ -275,8 +276,6 @@ fi
 # Fixed slots for igb: each one reserves its SR-IOV VF functions at
 # devfn + 0x80, which collide when QEMU places two igbs next to each other.
 # The NICs after lan0 (LAB_LAN_PORTS) take LANX_ADDR[0], [1], ..
-# (aarch64 virt INTx: line = slot + pin mod 4, so 0x4, 0x8, 0xc share one
-# line and 0x6, 0xa another: at most 3 NICs per line, irq::MAX_SHARERS 4.)
 WAN_ADDR=
 LAN_ADDR=
 LANX_ADDR=("" "" "")

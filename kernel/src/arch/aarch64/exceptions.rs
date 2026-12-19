@@ -1,7 +1,7 @@
 //! Exception entry points called from the vector table in `boot.S`.
 //!
 //! - `rust_irq`: normal IRQ path (on SP_EL1, IRQs masked): acknowledge,
-//!   dispatch to `crate::irq`, EOI, until nothing is pending.
+//!   deliver to `crate::irq`, EOI, until nothing is pending.
 //! - `rust_exception`: every other vector is fatal; decode and report, then
 //!   `crate::fatal::die` (reboot; `panic=halt` halts). Runs on the exception
 //!   stack, so kernel stack overflows are reported.
@@ -22,7 +22,7 @@ extern "C" fn rust_irq() {
             break;
         }
         handled_any = true;
-        crate::irq::dispatch(intid);
+        irqchip::deliver(intid);
         irqchip::eoi(iar);
     }
 }

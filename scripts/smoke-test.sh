@@ -237,6 +237,10 @@ for c in $CASES; do
       if [[ "$smp" -gt 1 ]] && ! { has "smp             : $smp of" && has "smp self-test   : ok" \
         && has "counter sync    : all cores agree" \
         && has "counter sync    : recheck: all cores agree"; }; then ok=0; fi
+      # Every NIC interrupts by MSI-X, the only way there is for one on PCI
+      # (docs/msi-x-arm.md). Negative control (aarch64): QEMU_ACCEL=tcg
+      # QEMU_GIC=3, which has no MSI receiver leatos can use, must fail.
+      if ! has "net wan0 .*(MSI-X)" || has "no irq: polling"; then ok=0; fi
       # UEFI: leatos-efi loaded the kernel, at the address it then runs at.
       if [[ "$BOOT_MODE" == uefi ]]; then
         efi_at="$(tr -d '\r' <"$LOG" | sed -n 's/^leatos-efi: kernel \(0x[0-9a-f]*\)\.\..*/\1/p' | head -1 || true)"

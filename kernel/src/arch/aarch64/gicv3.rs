@@ -257,8 +257,8 @@ pub(super) fn send_ipi(core: usize) {
     unsafe { asm!("msr icc_sgi1r_el1, {}", "isb", in(reg) v, options(nostack, preserves_flags)) };
 }
 
-/// Enable an interrupt. SPIs (>= 32) are routed to this core with `trigger`.
-pub(super) fn enable(intid: u32, trigger: Trigger) {
+/// Enable an interrupt. SPIs (>= 32) are routed to `core` with `trigger`.
+pub(super) fn enable(intid: u32, trigger: Trigger, core: usize) {
     with_gic(|g| {
         let i = intid as usize;
         if i >= 32 {
@@ -270,7 +270,7 @@ pub(super) fn enable(intid: u32, trigger: Trigger) {
             });
             // IROUTER: Aff3 in bits 32..40 (not GICR_TYPER's layout).
             g.gicd
-                .write64(GICD_IROUTER + i * 8, super::cpu::hw_core_id());
+                .write64(GICD_IROUTER + i * 8, super::smp::mpidr(core));
         }
         g.set_enabled(intid, true);
     });

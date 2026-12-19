@@ -132,11 +132,11 @@ impl Nic {
     /// `tx_vector`: MSI-X table entry 1 is routed too ([`Self::has_tx_vector`]).
     /// igb: RX / TX-completion interrupt moderation `itr_us` / `tx_itr_us`
     /// (`config::rx_moderation_us` / `tx_moderation_us`).
-    pub fn enable_irq(&mut self, msix: bool, tx_vector: bool, itr_us: u32, tx_itr_us: u32) {
+    pub fn enable_irq(&mut self, tx_vector: bool, itr_us: u32, tx_itr_us: u32) {
         match self {
             Self::Virtio(_) => {} // virtio-drivers enables queue interrupts at init
-            Self::Igb(n) => n.enable_irq(msix, tx_vector, itr_us, tx_itr_us),
-            Self::Rtl8168(n) => n.enable_irq(msix),
+            Self::Igb(n) => n.enable_irq(tx_vector, itr_us, tx_itr_us),
+            Self::Rtl8168(n) => n.enable_irq(),
             Self::Genet(n) => n.enable_irq(),
         }
     }
@@ -211,15 +211,14 @@ impl Nic {
         }
     }
 
-    /// The device masks its own interrupt (igb with MSI-X: when it fires;
-    /// virtio with MSI-X: in its rings at [`Self::ack_interrupt`]): the IRQ
-    /// action then only signals, and the poll re-arms it with
-    /// [`Self::unmask_irq`] instead of at the interrupt controller.
+    /// The device masks its own interrupt (igb when it fires, the others on
+    /// PCI at [`Self::ack_interrupt`]): the IRQ action then only signals,
+    /// and the poll re-arms it with [`Self::unmask_irq`] instead of at the
+    /// interrupt controller. Only the Pi's GENET does not (a level-triggered
+    /// line).
     pub fn self_masking(&self) -> bool {
         match self {
-            Self::Virtio(n) => n.self_masking(),
-            Self::Igb(n) => n.self_masking(),
-            Self::Rtl8168(n) => n.self_masking(),
+            Self::Virtio(_) | Self::Igb(_) | Self::Rtl8168(_) => true,
             Self::Genet(_) => false,
         }
     }
@@ -242,7 +241,7 @@ impl Nic {
     pub fn ack_interrupt(&mut self) {
         match self {
             Self::Virtio(n) => n.ack_interrupt(),
-            Self::Igb(n) => n.ack_interrupt(),
+            Self::Igb(_) => {} // `EIAC`
             Self::Rtl8168(n) => n.ack_interrupt(),
             Self::Genet(n) => n.ack_interrupt(),
         }
@@ -373,15 +372,6 @@ impl Disk {
     /// (yielding; at boot under `block_on`).
     pub async fn open(pci: &mut Pci, dev: &PciDevice) -> Vec<(String, Result<Self, String>)> {
         let df = format!("{}", dev.df);
-        // Every disk driver polls: no interrupts from it (`disable_intx`).
-        if dev.is_virtio_blk()
-            || dev.is_virtio_scsi()
-            || sdhci::supports(dev)
-            || ahci::supports(dev)
-            || nvme::supports(dev)
-        {
-            pci.disable_intx(dev);
-        }
         if dev.is_virtio_blk() {
             let d = virtio_blk::VirtioBlk::new(pci, dev)
                 .map(|d| Self::Virtio(Box::new(d)))

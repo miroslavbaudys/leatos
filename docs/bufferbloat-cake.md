@@ -816,7 +816,7 @@ five costs. Four are fixed; interrupt moderation (step 5) followed on 2026-11-28
    message goes out, the IRQ action only signals, re-arming is one posted
    `EIMS` write, and the MSI-X table lock is off the per-packet path.
 
-INTx (aarch64 QEMU) and virtio-net keep the old scheme. Since then also:
+INTx (then aarch64 QEMU's, gone since M30) and virtio-net kept the old scheme. Since then also:
 `EITR` "off" is its 1 µs minimum (0x4), not 0, which the datasheet calls
 invalid; and `disable_irqs` (reset, `Drop` before a kexec) clears `EIAM`,
 `EIAC`, `GPIE` and `EICR`. Those survive even `CTRL.DEV_RST`, so a kernel

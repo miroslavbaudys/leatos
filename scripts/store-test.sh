@@ -23,8 +23,8 @@
 #   page sends it) -> saved and applied live, no reboot: shaper rate, qdisc
 #   rebuild, DHCP/DNS reconfigured; a rate-only change keeps the queue;
 #   port.lan0.rx_moderation_us 0 -> 50 -> 0 and tx_moderation_us
-#   0 -> 20 -> 0 live, wan0 untouched (QEMU_NIC=igb; TX only on x86_64,
-#   MSI-X; null elsewhere and on virtio-net); port_names = the ports
+#   0 -> 20 -> 0 live, wan0 untouched (QEMU_NIC=igb; null on
+#   virtio-net); port_names = the ports
 #   present, plus [port.lan2] (no such NIC) while a save has it, with an
 #   "unused" line (control: the next save drops it, the list shrinks).
 # Trials (LAN address changes; trial_secs=20):
@@ -233,8 +233,8 @@ status uptime_s >/dev/null; up0="$(json "$WORK/status" uptime_s)"
 # out (each state, and each port, the control of the others).
 if [[ "${QEMU_NIC:-virtio}" == igb ]]; then ITR=("0 0" "0 50" "0 0"); else ITR=("null null" "null null" "null null"); fi
 # TX-completion moderation (EITR1) only where TX completions have their own
-# MSI-X vector: igb on x86_64; INTx on aarch64 and virtio-net report null.
-if [[ "${QEMU_NIC:-virtio}" == igb && "$ARCH" == x86_64 ]]; then TXI=("0 0" "0 20" "0 0"); else TXI=("null null" "null null" "null null"); fi
+# MSI-X vector: igb; virtio-net reports null.
+if [[ "${QEMU_NIC:-virtio}" == igb ]]; then TXI=("0 0" "0 20" "0 0"); else TXI=("null null" "null null" "null null"); fi
 check "igb rx moderation before the save (wan0, lan0)" "${ITR[0]}" "$(json "$WORK/status" interfaces.0.rx_moderation_us) $(json "$WORK/status" interfaces.1.rx_moderation_us)"
 check "igb tx moderation before the save (wan0, lan0)" "${TXI[0]}" "$(json "$WORK/status" interfaces.0.tx_moderation_us) $(json "$WORK/status" interfaces.1.tx_moderation_us)"
 # port_names = the ports this machine has (QEMU_NET=user: wan0, lan0) and

@@ -5,18 +5,17 @@
 //! CPU's: [`Bar`]s hold the CPU's, `mm::dma::bus_addr` gives the card's.
 //!
 //! Config-space access goes through `virtio-drivers`' `PciRoot`. The
-//! `unsafe` here: creating the ECAM handle; two clones of it, one read-only
-//! (Interrupt Pin) and one for the MSI-X capability, which `PciRoot` never
-//! touches; and the MSI-X table entry region.
+//! `unsafe` here: creating the ECAM handle; a clone of it for the MSI-X capability, which
+//! `PciRoot` never touches; and the MSI-X table entry region.
 //!
 //! Every memory BAR is mapped as device memory when found
 //! (`mm::mmu::map_device`): on PCs, firmware may put BARs anywhere in the
 //! PCI hole.
 //!
 //! **MSI-X** ([`Pci::enable_msix`]): a table entry per interrupt source
-//! (entry 0; igb also entry 1 for TX), each pointing at a local-APIC vector
-//! (`arch::irqchip`). Used where legacy INTx routing
-//! would need ACPI AML (`_PRT`): x86_64.
+//! (entry 0; igb also entry 1 for TX), each raising a vector of
+//! `arch::irqchip`. The only interrupts PCI devices have here: INTx is off
+//! at every device ([`init`]), and one without MSI-X is polled.
 //!
 //! With `-kernel` on QEMU aarch64 no firmware assigns BARs, so we size every
 //! memory BAR and place it in the host bridge's 32-bit MMIO window. BARs that
@@ -38,7 +37,6 @@ use virtio_drivers::transport::pci::bus::{
     MemoryBarType, MmioCam, PciRoot,
 };
 
-const INTERRUPT_LINE_PIN: u8 = 0x3c;
 
 /// How config space is reached: the ECAM window, or the legacy ports.
 pub enum Cfg {
@@ -117,8 +115,6 @@ pub struct PciDevice {
     pub df: DeviceFunction,
     pub info: DeviceFunctionInfo,
     pub bars: [Option<Bar>; 6],
-    /// Legacy INTx interrupt ID (from the platform's routing table), if any.
-    pub intx: Option<u32>,
 }
 
 impl PciDevice {
@@ -205,18 +201,6 @@ const MSIX_ENABLE: u32 = 1 << 15;
 const MSIX_FUNCTION_MASK: u32 = 1 << 14;
 
 impl Pci {
-    /// A device we poll: INTx off at the device (command register bit
-    /// 10, Interrupt Disable), so it never asserts a line it may share
-    /// with a NIC (aarch64 `virt`: four lines for every slot). Needed
-    /// because virtio-blk interrupts anyway: with `RING_EVENT_IDX`
-    /// negotiated, virtio-drivers' `disable_interrupts` does nothing,
-    /// and an interrupt nobody acknowledges keeps a shared level line
-    /// asserted, so the NIC's datapath task never stops running.
-    pub fn disable_intx(&mut self, dev: &PciDevice) {
-        let (_, cmd) = self.root.get_status_command(dev.df);
-        self.root.set_command(dev.df, cmd | Command::INTERRUPT_DISABLE);
-    }
-
     /// Before a kexec: Bus Master Enable off on every function [`init`]
     /// turned it on for (the endpoints, `HeaderType::Standard`; bridges
     /// keep what the firmware set), so no device's DMA or MSI write can
@@ -224,8 +208,14 @@ impl Pci {
     /// before its drivers reset the devices. The drivers stop their own
     /// DMA first (`Nic` drop, `Disk::quiesce`); this covers a device that
     /// did not stop in time. The next kernel's [`init`] turns it back on.
+    /// MSI-X goes off too: a next kernel from before M30 knows only INTx on
+    /// aarch64, which a function never asserts while its MSI-X is on.
     pub fn stop_bus_masters(&mut self) {
         for dev in self.devices.iter().filter(|d| d.info.header_type == HeaderType::Standard) {
+            if let Some(cap) = self.capability(dev.df, CAP_MSIX) {
+                let header = self.cfg.read_word(dev.df, cap);
+                self.cfg.write_word(dev.df, cap, header & !(MSIX_ENABLE << 16));
+            }
             let (_, cmd) = self.root.get_status_command(dev.df);
             if cmd.contains(Command::BUS_MASTER) {
                 self.root.set_command(dev.df, cmd - Command::BUS_MASTER);
@@ -267,8 +257,8 @@ impl Pci {
     }
 
     /// Route the device's MSI-X table entry `entry` to `vector` (masked
-    /// until `arch::irqchip::enable`) and switch the function from INTx to
-    /// MSI-X. `None` if the device or the platform lacks MSI-X, or the
+    /// until `arch::irqchip::enable`) and switch the function's MSI-X on.
+    /// `None` if the device or the platform lacks MSI-X, or the
     /// table has no such entry. `core`: the core the interrupt is delivered to.
     pub fn enable_msix(&mut self, dev: &PciDevice, entry: u16, vector: u32, core: usize) -> Option<()> {
         let (addr, data) = arch::irqchip::msi_message(vector, core)?;
@@ -394,7 +384,9 @@ fn assign_bars(
             is_64bit,
         });
     }
-    root.set_command(df, Command::MEMORY_SPACE | Command::BUS_MASTER);
+    // No INTx: a device interrupts by MSI-X (`Pci::enable_msix`) or is
+    // polled.
+    root.set_command(df, Command::MEMORY_SPACE | Command::BUS_MASTER | Command::INTERRUPT_DISABLE);
     bars
 }
 
@@ -456,17 +448,16 @@ fn start_bcm2711(info: &PcieInfo, regs: (usize, usize), dma: PciWindow, ram_end:
 /// ports: buses 0..=255). `ram_end`: the end of the machine's RAM. `None`:
 /// the platform's host controller has no card.
 pub fn init(info: &PcieInfo, ram_end: u64) -> Option<Pci> {
-    if let PcieAccess::Bcm2711 { regs, dma } = info.access
-        && !start_bcm2711(info, regs, dma, ram_end)
-    {
-        return None;
+    if let PcieAccess::Bcm2711 { regs, dma, .. } = info.access {
+        if !start_bcm2711(info, regs, dma, ram_end) {
+            return None;
+        }
+        arch::irqchip::pcie_started(info);
     }
     let cam = config_access(info);
     if info.ports() {
         println!("  pci             : no ECAM (no ACPI MCFG): config space through ports 0xcf8/0xcfc");
     }
-    // SAFETY: `ro` is used only to read the read-only Interrupt Pin register.
-    let ro = unsafe { cam.unsafe_clone() };
     // SAFETY: `cfg` only accesses capability registers (MSI-X), which
     // PciRoot never reads or writes.
     let cfg = unsafe { cam.unsafe_clone() };
@@ -491,15 +482,10 @@ pub fn init(info: &PcieInfo, ram_end: u64) -> Option<Pci> {
             } else {
                 [None; 6]
             };
-            let pin = (ro.read_word(df, INTERRUPT_LINE_PIN) >> 8) as u8;
-            let intx = (pin != 0)
-                .then(|| info.intx.lookup(df.bus, df.device, df.function, pin))
-                .flatten();
             devices.push(PciDevice {
                 df,
                 info: dinfo,
                 bars,
-                intx,
             });
         }
     }
@@ -519,12 +505,8 @@ pub fn print(pci: &Pci) {
         pci.devices.len()
     );
     for d in &pci.devices {
-        let irq = d
-            .intx
-            .map(|i| alloc::format!(", INTx -> intid {i}"))
-            .unwrap_or_default();
         println!(
-            "    {} {:04x}:{:04x} class {:02x}.{:02x}  {}{irq}",
+            "    {} {:04x}:{:04x} class {:02x}.{:02x}  {}",
             d.df,
             d.info.vendor_id,
             d.info.device_id,

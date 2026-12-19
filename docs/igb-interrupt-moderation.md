@@ -127,7 +127,7 @@ Intel igb NICs (i210, i211, QEMU's 82576); other NICs ignore it.
 `net lan0 : rx moderation now 100 us` when it changes.
 
 `tx_moderation_us` sets the other `EITR`, of the interrupt for finished transmissions. It exists
-only where that interrupt has its own MSI-X vector (igb on x86_64, as on the apu4), and leatos
+only where that interrupt has its own MSI-X vector (igb), and leatos
 turns it on only while a port's transmit ring is full; otherwise finished packets are collected on
 the next send. A longer interval there delays refilling a full ring, so it may cost throughput
 rather than save CPU. It has not been measured; the measurements above are all RX.

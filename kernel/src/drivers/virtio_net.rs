@@ -40,7 +40,7 @@
 //! `virtio-drivers` 0.13 can switch a ring's interrupts off only without
 //! it (with it, `set_dev_notify` does nothing and every pop re-arms).
 //!
-//! **MSI-X** (x86_64): `virtio-drivers` 0.13 doesn't assign MSI-X vectors
+//! **MSI-X**: `virtio-drivers` 0.13 doesn't assign MSI-X vectors
 //! to the queues, and a device with MSI-X enabled but no vector raises no
 //! interrupts at all. [`VirtioNet::route_msix`] therefore writes the two
 //! vector registers of the virtio common configuration itself, once, after
@@ -283,8 +283,6 @@ pub struct VirtioNet {
     doorbells: Doorbells,
     /// RX buffers posted since the last RX doorbell.
     rx_unkicked: usize,
-    /// Queue interrupts go to an MSI-X vector: the ISR register is unused.
-    msix: bool,
     // Boxed: keeps the driver struct small (it is moved around at init).
     rx_slots: Box<[Option<PacketBuf>; QUEUE_SIZE]>,
     tx_slots: Box<[Option<PacketBuf>; QUEUE_SIZE]>,
@@ -316,7 +314,6 @@ impl VirtioNet {
             raw,
             doorbells,
             rx_unkicked: 0,
-            msix: false,
             rx_slots: Box::new([const { None }; QUEUE_SIZE]),
             tx_slots: Box::new([const { None }; QUEUE_SIZE]),
             tx_inflight_bytes: 0,
@@ -334,31 +331,19 @@ impl VirtioNet {
     /// Point the RX and TX queues at MSI-X table entry `entry` and disable
     /// configuration-change interrupts (see the module docs).
     pub fn route_msix(&mut self, pci: &Pci, dev: &PciDevice, entry: u16) -> Result<(), Error> {
-        route_queues_msix(pci, dev, &[QUEUE_RX, QUEUE_TX], entry)?;
-        self.msix = true;
-        Ok(())
+        route_queues_msix(pci, dev, &[QUEUE_RX, QUEUE_TX], entry)
     }
 
     pub fn mac(&self) -> [u8; 6] {
         self.raw.mac_address()
     }
 
-    /// An interrupt was taken. INTx: clear the device's interrupt status
-    /// (de-asserts the line). MSI-X: switch the rings' interrupts off until
+    /// An interrupt was taken: switch the rings' interrupts off until
     /// [`Self::unmask_irq`] (module docs); the ISR register is not used for
     /// queue interrupts then (virtio 1.x §4.1.4.5), and reading it is an
     /// exit to QEMU's userspace under KVM.
     pub fn ack_interrupt(&mut self) {
-        if self.msix {
-            self.raw.disable_interrupts();
-        } else {
-            let _ = self.raw.ack_interrupt();
-        }
-    }
-
-    /// With MSI-X the driver masks its own interrupts (module docs).
-    pub fn self_masking(&self) -> bool {
-        self.msix
+        self.raw.disable_interrupts();
     }
 
     /// Switch the rings' interrupts back on (after RX was drained). Returns

@@ -29,13 +29,25 @@ pub mod reg {
     pub const IN2_LO: usize = 0x4034;
     pub const IN2_HI: usize = 0x4038;
     pub const IN3_LO: usize = 0x403c;
+    /// Where cards write their MSI messages (bus address; bit 0 of the low
+    /// half: on), and which data values count as one.
+    pub const MSI_ADDR_LO: usize = 0x4044;
+    pub const MSI_ADDR_HI: usize = 0x4048;
+    pub const MSI_DATA: usize = 0x404c;
+    /// Write 1 when the messages in `MSI_STATUS` were taken.
+    pub const MSI_EOI: usize = 0x4060;
     pub const STATUS: usize = 0x4068;
     pub const REVISION: usize = 0x406c;
     pub const OUT_CPU_BASE_LIMIT: usize = 0x4070;
     pub const OUT_CPU_BASE_HI: usize = 0x4080;
     pub const OUT_CPU_LIMIT_HI: usize = 0x4084;
     pub const HARD_DEBUG: usize = 0x4204;
+    /// A bit per message: arrived (masked or not), and write-1 registers to
+    /// clear it, mask it and unmask it.
+    pub const MSI_STATUS: usize = 0x4500;
+    pub const MSI_CLEAR: usize = 0x4508;
     pub const MSI_MASK_SET: usize = 0x4510;
+    pub const MSI_MASK_CLEAR: usize = 0x4514;
     /// 4 KiB window on the config space [`CONFIG_INDEX`] selects.
     pub const CONFIG_DATA: usize = 0x8000;
     pub const CONFIG_INDEX: usize = 0x9000;
@@ -81,6 +93,23 @@ pub enum WindowError {
     /// The card's side of the outbound window must lie below 4 GiB (32-bit
     /// BARs, and the bridge's non-prefetchable window).
     Above4G,
+}
+
+/// [`reg::MSI_DATA`] for 32 messages: the data's low five bits are the
+/// message's number, the rest must be [`msi_data`]'s.
+pub const MSI_DATA_32: u32 = 0xffe0_6540;
+
+/// The bus address cards write messages to: as FreeBSD, at the top of the
+/// controller's 64 GiB, where no RAM is. `None`: the inbound window `dma`
+/// covers it.
+pub fn msi_address(dma: &Window) -> Option<u64> {
+    const ADDRESS: u64 = 0xf_ffff_fffc;
+    (dma.pci.checked_add(dma.size)? <= ADDRESS).then_some(ADDRESS)
+}
+
+/// What a card writes there to raise message `n` (0 to 31).
+pub fn msi_data(n: u32) -> u32 {
+    MSI_DATA_32 & 0xffff | (n & 31)
 }
 
 /// The link is trained and its data link layer up.
@@ -219,6 +248,20 @@ mod tests {
         assert_eq!(outbound(&Window { pci: 0xc000_1000, ..OUT }), Err(WindowError::Align));
         assert_eq!(outbound(&Window { pci: 0xf000_0000, ..OUT }), Err(WindowError::Above4G));
         assert_eq!(outbound(&Window { cpu: u64::MAX - 0xfffff, ..OUT }), Err(WindowError::Size));
+    }
+
+    #[test]
+    fn messages() {
+        let dma = Window { pci: 0x4_0000_0000, cpu: 0, size: 8 << 30 };
+        let at = msi_address(&dma).unwrap();
+        assert!(at >= dma.pci + dma.size && at.is_multiple_of(4));
+        assert_eq!(msi_address(&Window { size: 64 << 30, ..dma }), None);
+        assert_eq!(msi_address(&Window { size: u64::MAX, ..dma }), None);
+        for n in 0..32 {
+            // The controller compares the bits its mask (high half) names.
+            assert_eq!(msi_data(n) & MSI_DATA_32 >> 16, MSI_DATA_32 & 0xffff);
+            assert_eq!(msi_data(n) & 31, n);
+        }
     }
 
     #[test]

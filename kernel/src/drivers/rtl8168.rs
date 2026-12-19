@@ -30,8 +30,8 @@
 //! byte limit, no queue in the driver, interrupt moderation off, no flow
 //! control.
 //!
-//! Interrupts: MSI-X entry 0 or INTx. The chip does not mask itself when a
-//! message goes out. With MSI-X [`Rtl8168::ack_interrupt`] masks it and
+//! Interrupts: MSI-X entry 0. The chip does not mask itself when a
+//! message goes out: [`Rtl8168::ack_interrupt`] masks it and
 //! clears the causes in one write, before the rings are drained;
 //! [`Rtl8168::unmask_irq`] lifts the mask once they are empty. A cause that
 //! came in between stays latched and raises a message at that moment
@@ -121,7 +121,6 @@ pub struct Rtl8168 {
     tx_checked: Option<u64>,
     mac: [u8; 6],
     link_reported: Option<(bool, u32, bool)>,
-    msix: bool,
     /// With MSI-X: masked since the last interrupt ([`Self::unmask_irq`]),
     /// and whether the causes were cleared since the rings were last drained.
     masked: bool,
@@ -215,7 +214,6 @@ impl Rtl8168 {
             tx_checked: None,
             mac: [0; 6],
             link_reported: None,
-            msix: false,
             masked: false,
             causes_cleared: false,
             missed_last: None,
@@ -371,8 +369,7 @@ impl Rtl8168 {
         r.write8(reg::COMMAND, chip::CMD_ENABLE);
     }
 
-    pub fn enable_irq(&mut self, msix: bool) {
-        self.msix = msix;
+    pub fn enable_irq(&mut self) {
         self.regs.write16(reg::INT_STATUS, u16::MAX);
         self.regs.write16(reg::INT_MASK, chip::INTERRUPTS);
     }
@@ -439,33 +436,19 @@ impl Rtl8168 {
         self.counters_started = true;
     }
 
-    /// With MSI-X the driver masks its own interrupts (module docs).
-    pub fn self_masking(&self) -> bool {
-        self.msix
-    }
-
-    /// MSI-X: mask and clear the causes, but for a link change
+    /// Mask and clear the causes, but for a link change
     /// ([`Self::unmask_irq`] looks for that), in one write and no read.
     /// Nothing to do while polling goes on ([`Self::unmask_irq`]).
-    /// INTx: clear the causes, which lowers the line.
     pub fn ack_interrupt(&mut self) {
-        if self.msix {
-            self.causes_cleared = !self.masked;
-            if !self.masked {
-                // `INT_MASK` is the low half of this dword, `INT_STATUS` the high.
-                self.regs.write32(reg::INT_MASK, u32::from(!chip::INT_LINK_CHANGE) << 16);
-                self.masked = true;
-            }
-            return;
-        }
-        let causes = self.regs.read16(reg::INT_STATUS);
-        self.regs.write16(reg::INT_STATUS, causes);
-        if causes & chip::INT_LINK_CHANGE != 0 {
-            self.keep_enabled();
+        self.causes_cleared = !self.masked;
+        if !self.masked {
+            // `INT_MASK` is the low half of this dword, `INT_STATUS` the high.
+            self.regs.write32(reg::INT_MASK, u32::from(!chip::INT_LINK_CHANGE) << 16);
+            self.masked = true;
         }
     }
 
-    /// MSI-X: interrupts on again, after RX was drained. Returns whether
+    /// Interrupts on again, after RX was drained. Returns whether
     /// received frames / TX completions are already waiting. With received
     /// frames it leaves the interrupt masked and the chip alone: the caller
     /// polls again ([`Self::ack_interrupt`], `receive`) and comes back, so
