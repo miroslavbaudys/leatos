@@ -277,8 +277,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   `FIRST_TICK_NS` = 500 ms after the start (measured on the board); fuzz target `rtc`.
 - `emc2301`: the CM4 IO board's fan controller (`kernel/src/fan.rs`): registers, `arm` (duty set,
   the chip's 4 s watchdog running), `rpm`, `Control` (a round: temperature and speed in, duty out:
-  curve, hysteresis, full speed when the temperature is unknown or the fan stopped); fuzz target
-  `fan`.
+  curve or a fixed speed, hysteresis, full speed when the temperature is unknown or the fan
+  stopped); fuzz target `fan`.
 - `bcm2711-pcie`: the CM4's PCIe host controller (`kernel/src/drivers/bcm2711_pcie.rs`): register
   offsets, inbound / outbound window and root port values, which functions config space may be
   asked for (others hang the controller). No fuzz target: its input is the device tree's windows.

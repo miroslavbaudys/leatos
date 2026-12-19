@@ -1389,6 +1389,12 @@ pub fn cpu_clock_off() -> bool {
     arg(bootargs(), "cpu_clock") == Some("0")
 }
 
+/// A fixed speed for the fan, percent; `None`: by temperature
+/// (`system.fan_percent`).
+pub fn fan_percent() -> Option<u32> {
+    Some(get().system.fan_percent).filter(|&p| p != 0)
+}
+
 /// `fan=0`: the fan controller is left alone (`crate::fan`); its own
 /// watchdog then sets full speed.
 pub fn fan_off() -> bool {

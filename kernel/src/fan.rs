@@ -25,6 +25,7 @@ static PRESENT: AtomicBool = AtomicBool::new(false);
 /// The last round's speed (0: no turn seen) and drive, and whether it failed.
 static RPM: AtomicU32 = AtomicU32::new(0);
 static DRIVE: AtomicU32 = AtomicU32::new(0);
+static STOPPED: AtomicBool = AtomicBool::new(false);
 static FAILED: AtomicBool = AtomicBool::new(false);
 /// Times the fan stopped or turned again: the first 8 are logged, then 16, 32, …
 static EVENTS: AtomicU32 = AtomicU32::new(0);
@@ -120,6 +121,7 @@ async fn round(control: &mut Control, set: &mut Option<u8>) -> Result<bool, Erro
     // The tachometer's range is only known once the chip is set up.
     let rpm = if set.is_some() { emc2301::rpm(high, low) } else { None };
     let temp = cputemp::read();
+    control.set_fixed(config::fan_percent().map(emc2301::from_percent));
     let event = control.step(temp, rpm);
     let drive = control.drive();
     if set.is_none() {
@@ -127,6 +129,10 @@ async fn round(control: &mut Control, set: &mut Option<u8>) -> Result<bool, Erro
             timer::sleep(GAP).await;
             write(&w)?;
         }
+        // A watchdog that fired before this is dealt with: not news to the
+        // next round.
+        timer::sleep(GAP).await;
+        read(STATUS)?;
     } else if *set != Some(drive) {
         timer::sleep(GAP).await;
         write(&[SETTING, drive])?;
@@ -134,6 +140,7 @@ async fn round(control: &mut Control, set: &mut Option<u8>) -> Result<bool, Erro
     *set = Some(drive);
     RPM.store(rpm.unwrap_or(0), Ordering::Relaxed);
     DRIVE.store(u32::from(drive), Ordering::Relaxed);
+    STOPPED.store(control.is_stopped(), Ordering::Relaxed);
 
     let percent = emc2301::percent(drive);
     // A tacho signal that comes and goes must not fill the log.
@@ -162,4 +169,23 @@ pub fn status() -> Option<alloc::string::String> {
         0 => alloc::format!("no speed read, set to {percent} %"),
         rpm => alloc::format!("{rpm} rpm, set to {percent} %"),
     })
+}
+
+/// `/api/status` `fan`: `null` without a controller. `rpm` is null while no
+/// turn is seen, `percent` the drive, `stopped` no turn for some rounds,
+/// `failed` the controller not answering (the other values are then old).
+pub fn status_json() -> alloc::string::String {
+    if !PRESENT.load(Ordering::Acquire) {
+        return "null".into();
+    }
+    let rpm = match RPM.load(Ordering::Relaxed) {
+        0 => "null".into(),
+        rpm => alloc::format!("{rpm}"),
+    };
+    alloc::format!(
+        "{{\"rpm\":{rpm},\"percent\":{},\"stopped\":{},\"failed\":{}}}",
+        emc2301::percent(DRIVE.load(Ordering::Relaxed) as u8),
+        STOPPED.load(Ordering::Relaxed),
+        FAILED.load(Ordering::Relaxed)
+    )
 }

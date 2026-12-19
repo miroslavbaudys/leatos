@@ -1412,7 +1412,20 @@ pub struct System {
     /// (Raspberry Pi: its firmware); 0 = the board's full rate. Kept within
     /// what the board states; other machines ignore it. Applied live.
     pub cpu_mhz: u32,
+    /// The fan's speed in percent where the router drives one (the CM4 IO
+    /// board), full when the CPU is hot all the same; 0 = by the CPU's
+    /// temperature. Applied live. Written only when set: kernels older
+    /// than the setting refuse it.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub fan_percent: u32,
 }
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
+/// [`System::fan_percent`] when not 0: slower, many fans stop.
+pub const FAN_PERCENT: core::ops::RangeInclusive<u32> = 20..=100;
 
 impl System {
     fn is_default(&self) -> bool {

@@ -142,7 +142,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   the next second 500 ms later, as the CMOS clock's divider release.
 - `src/fan.rs`: the CM4 IO board's fan (EMC2301, `crates/emc2301`): a task on the services core, one
   round a second (the chip's watchdog sets full speed after 4 s without one), duty by
-  `cputemp::read`; CLI `status`; `fan=0` = off (docs/raspberry-pi.md, "The fan").
+  `cputemp::read` or `system.fan_percent`; CLI `status`, `/api/status` `fan`; `fan=0` = off
+  (docs/raspberry-pi.md, "The fan").
 - `src/wallclock.rs`: UTC from SNTP (a `proto_sntp::Clock`: rate-corrected, slewed); the RTC is
   read at boot as a hint only; `RtcSync` (driven by `net::ntp`) measures its phase by timed reads and rewrites it when > 100 ms off
   (`rtc::write` releases the divider last: next second 500 ms later; the apu4's FCH keeps

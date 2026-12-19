@@ -131,6 +131,7 @@ mac = "bc:24:11:00:00:02"   # optional: pin this name to the NIC with this MAC (
                             # for the networks (and DHCP option 42) off
 [system]                    # left out while it holds the default
 cpu_mhz = 1000              # the cores' clock, MHz; 0 = full rate; live (Raspberry Pi)
+fan_percent = 40            # fan speed, 20-100 %; 0 = by the CPU's temperature; live (CM4 IO board)
 ```
 
 ## 3. Sections
@@ -561,6 +562,13 @@ until the config is read. The System page shows the setting only where `/api/sta
 `cpu.clock` (`min`, `max`, `set`). Kernels from before 2026-12-19 refuse a config with this
 section: go back to full speed and save before a return to one.
 
+`fan_percent`: the speed of the fan on the CM4 IO board's connector (docs/raspberry-pi.md, "The
+fan"). Left out or 0: by the CPU's temperature. 20 to 100: that speed, but full at 70 °C, without a
+temperature, or while the fan does not turn. Applied within a second, without a trial; other
+machines ignore it. Shown where `/api/status` has `fan` (`rpm`, `percent`, `stopped`, `failed`).
+Left out of the stored config while 0: kernels older than the setting refuse it, so go back to
+automatic and save before a return to one.
+
 ### `[wireguard]` (M12, docs/wireguard.md)
 ```toml
 [wireguard]
@@ -808,7 +816,7 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
 | Interfaces | `[port.<name>]` (interrupt moderation, MAC pins) |
 | Firewall | zone matrix (rows from, columns to), zone input/allow, rules (ordered, enable toggle, hit counters), port forwards, redirects, mDNS reflect rules, mDNS browse-over-DNS rules |
 | Traffic shaping | `[shaping]` |
-| System | `[time]`, `[mgmt]` (password), `[system]` (CPU clock, where it can be set), backup/restore, upgrade, reboot |
+| System | `[time]`, `[mgmt]` (password), `[system]` (CPU clock, fan, where they can be set), backup/restore, upgrade, reboot |
 
 Lists are edited by key, never by index, so a validation issue keeps
 pointing at the right row while the user edits.

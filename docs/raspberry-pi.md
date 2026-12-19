@@ -195,11 +195,12 @@ needs the real board.
 
 ### The fan
 
-On the board since 2026-12-19: the fan turns at 30 % (34 °C). Not yet seen there: the curve above
-50 °C, the settled speed, full speed after a hang. The IO board's connector J17 (4-pin, 12 V straight from the
-board's input) is driven by a Microchip EMC2301 at I2C address 0x2f, on the RTC's bus (`src/i2c.rs`
-shares it). `crates/emc2301` = registers and control, `src/fan.rs` = one round a second on the
-services core, each register its own transfer (about 0.4 ms, polled) with other tasks in between.
+On the board since 2026-12-19: the fan turns at 30 % (34 °C). Not yet seen there: the curve above 50
+°C, the settled speed, full speed after a hang. The IO board's connector J17 (4-pin, 12 V straight
+from the board's input) is driven by a Microchip EMC2301 at I2C address 0x2f, on the RTC's bus
+(`src/i2c.rs` shares it). `crates/emc2301` = registers and control, `src/fan.rs` = one round a
+second on the services core, each register its own transfer (about 0.4 ms, polled) with other tasks
+in between.
 
 - Without a driver the chip starts with the PWM at 0 and, 4 s after power-on, its watchdog sets full
   speed for good.
@@ -213,7 +214,9 @@ services core, each register its own transfer (about 0.4 ms, polled) with other 
   slow, large fan below 480 rpm looks the same and ends up faster than it needs to be.
 - A fan without a tacho signal (or no fan) therefore stays at 100 %. A 3-pin fan ignores the duty.
 - CLI `status`: `fan : 1240 rpm, set to 30 %`; the log has the first speed, stops and failed
-  transfers. `fan=0` leaves the chip alone. Not yet: the web page and settings.
+  transfers. `fan=0` leaves the chip alone.
+- `system.fan_percent` (System page, Fan; docs/config-v2.md) sets a fixed speed instead of the
+  curve, still 100 % at 70 °C; a change also forgets the speed the fan stopped at.
 - QEMU has no EMC2301 and no CPU temperature: the smoke case `raspi` uses an EEPROM at 0x2f, so the
   curve itself is checked by host tests and on the board only.
 

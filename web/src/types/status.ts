@@ -53,6 +53,8 @@ export interface Status {
   };
   cpu: Cpu;
   temp: Temp | null;
+  /** Null: no fan controller on this machine. */
+  fan: Fan | null;
   disk_health: DiskHealth[];
   memory: Memory | null;
   microcode: { cpu: string; levels: (string | null)[] } | null;
@@ -118,6 +120,9 @@ export interface Cpu {
   dp_block_by: Record<string, string>;
   dev_irqs: number[];
 }
+
+/** The fan: rpm null while no turn is seen; failed: the controller does not answer, the rest is old. */
+export interface Fan { rpm: number | null; percent: number; stopped: boolean; failed: boolean }
 
 /** Milli-°C. */
 export interface Temp { cpu_mc: number; htc_mc: number | null; history_mc: number[] }

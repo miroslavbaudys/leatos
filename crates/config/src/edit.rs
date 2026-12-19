@@ -296,6 +296,7 @@ fn optional_known(path: &str) -> bool {
             | "mgmt.password_hash"
             | "system"
             | "system.cpu_mhz"
+            | "system.fan_percent"
             | "wan"
             | "wan.port"
             | "wan.vlan"

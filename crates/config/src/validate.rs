@@ -220,6 +220,12 @@ pub(crate) fn check(c: &Config) -> Result<(), Vec<Issue>> {
             format!("must be 0 (full rate) or {}-{} MHz", crate::CPU_MHZ.start(), crate::CPU_MHZ.end()),
         );
     }
+    if c.system.fan_percent != 0 && !crate::FAN_PERCENT.contains(&c.system.fan_percent) {
+        x.add(
+            "system.fan_percent",
+            format!("must be 0 (by temperature) or {}-{} %", crate::FAN_PERCENT.start(), crate::FAN_PERCENT.end()),
+        );
+    }
     let ntp = &c.time.ntp_servers;
     if ntp.len() > MAX_NTP_SERVERS {
         x.add(

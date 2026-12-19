@@ -77,6 +77,11 @@ pub fn rpm(high: u8, low: u8) -> Option<u32> {
     (count != 0 && count < 0x1fff).then(|| 3_932_160 / count)
 }
 
+/// The drive for `percent` (at most 100), the inverse of [`percent`].
+pub fn from_percent(percent: u32) -> u8 {
+    ((percent.min(100) * 255 + 50) / 100) as u8
+}
+
 /// `drive` in percent, rounded.
 pub fn percent(drive: u8) -> u32 {
     (u32::from(drive) * 100 + 127) / 255
@@ -136,7 +141,9 @@ pub enum Event {
 #[derive(Clone, Copy, Debug)]
 pub struct Control {
     curve: Curve,
-    /// The least drive: the curve's, raised when the fan stopped there.
+    /// A drive set by the user, instead of the curve's.
+    fixed: Option<u8>,
+    /// The least drive, raised when the fan stopped.
     floor: u8,
     drive: u8,
     stopped: u8,
@@ -146,7 +153,30 @@ pub struct Control {
 impl Control {
     /// Full speed until the first [`Control::step`].
     pub const fn new(curve: Curve) -> Self {
-        Self { floor: curve.min, curve, drive: FULL, stopped: 0, turning: false }
+        Self { curve, fixed: None, floor: 0, drive: FULL, stopped: 0, turning: false }
+    }
+
+    /// A fixed drive instead of the curve's, or `None` for the curve. Full
+    /// speed still holds at the curve's end and without a temperature. A
+    /// change forgets where the fan stopped before.
+    pub fn set_fixed(&mut self, fixed: Option<u8>) {
+        if self.fixed != fixed {
+            self.fixed = fixed;
+            self.floor = 0;
+        }
+    }
+
+    /// The drive after this one at temperature `mc`.
+    fn next(&self, mc: i32) -> u8 {
+        let Some(fixed) = self.fixed else { return self.curve.next(self.drive, mc) };
+        // Full speed ends the hysteresis below the curve's end.
+        let from = if self.drive == FULL { mc.saturating_add(self.curve.hysteresis_mc) } else { mc };
+        if from >= self.curve.high_mc { FULL } else { fixed }
+    }
+
+    /// Counted as stopped (or never seen turning).
+    pub fn is_stopped(&self) -> bool {
+        self.stopped >= STOPPED_ROUNDS
     }
 
     /// The drive to set now.
@@ -175,7 +205,7 @@ impl Control {
             }
         }
         self.drive = match mc {
-            Some(mc) if self.stopped < STOPPED_ROUNDS => self.curve.next(self.drive, mc).max(self.floor),
+            Some(mc) if self.stopped < STOPPED_ROUNDS => self.next(mc).max(self.floor),
             _ => FULL,
         };
         event
@@ -273,6 +303,46 @@ mod tests {
         // It turns again: from now on 10 % more.
         assert_eq!(c.step(Some(40_000), Some(2000)), Some(Event::Turning));
         assert_eq!(c.drive(), 77 + FLOOR_STEP);
+    }
+
+    #[test]
+    fn percents() {
+        for p in 0..=100 {
+            assert_eq!(percent(from_percent(p)), p);
+        }
+        assert_eq!((from_percent(30), from_percent(100), from_percent(u32::MAX)), (77, FULL, FULL));
+    }
+
+    #[test]
+    fn a_fixed_speed() {
+        let mut c = Control::new(CURVE);
+        c.set_fixed(Some(51));
+        c.step(Some(40_000), Some(900));
+        assert_eq!(c.drive(), 51, "below the curve's least");
+        c.step(Some(69_000), Some(900));
+        assert_eq!(c.drive(), 51);
+        // Too hot: full, until 3 °C cooler.
+        for (mc, drive) in [(70_000, FULL), (68_000, FULL), (67_000, FULL), (66_000, 51)] {
+            c.step(Some(mc), Some(900));
+            assert_eq!(c.drive(), drive, "{mc}");
+        }
+        c.step(None, Some(900));
+        assert_eq!(c.drive(), FULL, "no temperature");
+        c.step(Some(40_000), Some(900));
+        assert_eq!(c.drive(), 51);
+        // It stops there: faster from then on, until the setting changes.
+        for _ in 0..STOPPED_ROUNDS {
+            c.step(Some(40_000), None);
+        }
+        assert!(c.is_stopped() && c.drive() == FULL);
+        c.step(Some(40_000), Some(2000));
+        assert_eq!(c.drive(), 51 + FLOOR_STEP);
+        c.set_fixed(Some(51));
+        c.step(Some(40_000), Some(900));
+        assert_eq!(c.drive(), 51 + FLOOR_STEP, "the same setting again");
+        c.set_fixed(None);
+        c.step(Some(40_000), Some(900));
+        assert_eq!(c.drive(), 77);
     }
 
     #[test]

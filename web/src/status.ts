@@ -1,7 +1,7 @@
 // /api/status as api.ts delivers it (subscribe, every 2 s): hands each part to its page.
 import { signal } from "@preact/signals";
 import { setAuthAvailable, showLogin, subscribe } from "./api";
-import { changes, loadConfig, pSay, showOverrides, showClock, updatePending } from "./config";
+import { changes, loadConfig, pSay, showOverrides, showClock, showFan, updatePending } from "./config";
 import { $, bits, dur, el, n } from "./lib/util";
 import { page } from "./nav";
 import { showLeases } from "./pages/clients";
@@ -94,6 +94,7 @@ function show(j: Status) {
   refreshPortMenus();
   showOverrides(st.overrides ?? {}, st.mgmt.password);
   if (st.cpu) showClock(st.cpu);
+  showFan(st.fan);
   $("trialbar").hidden = !st.trial;
   if (st.trial) $("trialleft").textContent = st.trial.remaining_s;
   const kt = st.image?.trial;

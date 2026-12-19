@@ -2889,3 +2889,19 @@ fn cpu_mhz_is_written_only_when_set() {
         assert!(parse(&format!("[system]\ncpu_mhz = {bad}\n")).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn fan_percent_is_written_only_when_set() {
+    let c = Config::default();
+    // A clock setting alone stays readable for kernels without the fan's.
+    let slow = c.with_assignment("system.cpu_mhz = 1000").unwrap();
+    assert!(!slow.to_toml().contains("fan_percent"), "{}", slow.to_toml());
+    let fan = c.with_assignment("system.fan_percent = 40").unwrap();
+    assert_eq!(fan.system.fan_percent, 40);
+    assert_eq!(parse(&fan.to_toml()).unwrap(), fan);
+    assert!(!fan.needs_trial(&c) && !fan.needs_reboot(&c), "live");
+    assert_eq!(parse("[system]\nfan_percent = 0\n").unwrap(), c);
+    for bad in ["1", "19", "101", "-1", "\"auto\""] {
+        assert!(parse(&format!("[system]\nfan_percent = {bad}\n")).is_err(), "{bad}");
+    }
+}

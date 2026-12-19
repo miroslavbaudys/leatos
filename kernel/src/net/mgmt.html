@@ -793,8 +793,12 @@
       </form>
     </div>
     <form class="card cfg" autocomplete="off" id="clockcard" hidden><h3>CPU clock</h3>
-      <label>Speed of the cores<select id="cpumhz" data-path="system.cpu_mhz" data-opt data-num><option value="">Full speed</option></select></label>
+      <label>Speed of the cores<select id="cpumhz" data-path="system.cpu_mhz" data-opt data-num="MHz"><option value="">Full speed</option></select></label>
       <p class="hint"><span id="clocknow"></span>Applied at once and kept across reboots. Lower saves a little power and heat, and leaves less headroom for shaping, WireGuard and small packets. The board still slows itself down when it gets too hot.</p>
+    </form>
+    <form class="card cfg" autocomplete="off" id="fancard" hidden><h3>Fan</h3>
+      <label>Speed<select id="fanspeed" data-path="system.fan_percent" data-opt data-num="%"><option value="">Automatic (by the CPU's temperature)</option><option value="100">100 %</option><option value="90">90 %</option><option value="80">80 %</option><option value="70">70 %</option><option value="60">60 %</option><option value="50">50 %</option><option value="40">40 %</option><option value="30">30 %</option><option value="20">20 %</option></select></label>
+      <p class="hint"><span id="fannow"></span>Applied at once and kept across reboots. Automatic: 30 % up to 50 °C, rising to full speed at 70 °C. A fixed speed also goes to full at 70 °C. A fan that stops runs at full speed until it turns, then a little faster than before.</p>
     </form>
     <div class="card" id="diskcard" hidden><h3>Disk health</h3>
       <div id="disks"></div>
@@ -4307,6 +4311,7 @@ AllowedIPs = ${allowed}
     refreshPortMenus();
     showOverrides(st.overrides ?? {}, st.mgmt.password);
     if (st.cpu) showClock(st.cpu);
+    showFan(st.fan);
     $("trialbar").hidden = !st.trial;
     if (st.trial) $("trialleft").textContent = st.trial.remaining_s;
     const kt = st.image?.trial;
@@ -5837,7 +5842,7 @@ AllowedIPs = ${allowed}
     return o5;
   };
   function keepOption(s3, v4) {
-    if (v4 && ![...s3.options].some((o5) => o5.value === String(v4))) s3.append(option(`${v4} MHz`, String(v4)));
+    if (v4 && ![...s3.options].some((o5) => o5.value === String(v4))) s3.append(option(`${v4} ${s3.dataset.num}`, String(v4)));
   }
   var clockRange = "";
   function showClock(cpu) {
@@ -5855,6 +5860,11 @@ AllowedIPs = ${allowed}
     s3.replaceChildren(...opts2);
     keepOption(s3, Number(v4));
     s3.value = v4;
+  }
+  function showFan(f5) {
+    $("fancard").hidden = !f5;
+    if (!f5) return;
+    $("fannow").textContent = f5.failed ? "The fan controller does not answer; it sets full speed by itself. " : f5.stopped ? `No turn seen: stuck, or no fan connected. Set to ${f5.percent} %. ` : `Now ${f5.rpm == null ? "" : `${f5.rpm} rpm, `}set to ${f5.percent} %. `;
   }
   function fillForm(c4) {
     for (const e4 of fields()) {

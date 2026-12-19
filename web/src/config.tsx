@@ -56,7 +56,7 @@ const option = (text: string, value: string) => {
 // A number the list does not offer (set in the CLI, or on another board) stays selectable, so
 // saving something else never changes it.
 function keepOption(s: HTMLSelectElement, v: number | undefined) {
-  if (v && ![...s.options].some((o) => o.value === String(v))) s.append(option(`${v} MHz`, String(v)));
+  if (v && ![...s.options].some((o) => o.value === String(v))) s.append(option(`${v} ${s.dataset.num}`, String(v)));
 }
 // The CPU clock card: only where the router can set it, with the rates of this board.
 let clockRange = "";
@@ -75,6 +75,15 @@ export function showClock(cpu: Status["cpu"]) {
   s.replaceChildren(...opts);
   keepOption(s, Number(v));
   s.value = v;
+}
+
+// The fan card: only where the router drives a fan.
+export function showFan(f: Status["fan"] | undefined) {
+  $("fancard").hidden = !f;
+  if (!f) return;
+  $("fannow").textContent = f.failed ? "The fan controller does not answer; it sets full speed by itself. "
+    : f.stopped ? `No turn seen: stuck, or no fan connected. Set to ${f.percent} %. `
+    : `Now ${f.rpm == null ? "" : `${f.rpm} rpm, `}set to ${f.percent} %. `;
 }
 
 function fillForm(c: Config) {
