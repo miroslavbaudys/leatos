@@ -335,6 +335,14 @@ impl Servers {
         }
     }
 
+    /// A query counted by [`Self::asked`] was not sent after all.
+    pub fn unsent(&mut self, ip: IpAddr) {
+        if let Some(s) = self.get(ip) {
+            s.misses = s.misses.saturating_sub(1);
+            s.asked = s.asked.saturating_sub(1);
+        }
+    }
+
     /// `ip` answered query `id`, after `rtt` ms if that says something
     /// about its speed.
     pub fn answered(&mut self, now: u64, ip: IpAddr, id: u16, rtt: Option<u64>, refused: bool) {

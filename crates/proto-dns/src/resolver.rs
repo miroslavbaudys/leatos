@@ -950,6 +950,24 @@ impl Resolver {
             self.servers.failed(now_ms, server);
         }
         self.late.retain(|l| l.server != server);
+        self.move_on(now_ms, server, !down, true)
+    }
+
+    /// The last query to `server` could not be sent for want of an address
+    /// of ours (the WAN is not up, or not for this IP version): the next
+    /// server, or wait ([`Self::hold`]). Says nothing about the server, so
+    /// nothing is counted.
+    pub fn upstream_unsent(&mut self, now_ms: u64, server: IpAddr) -> Vec<Action> {
+        self.servers.unsent(server);
+        if self.cfg.order == Order::Fixed {
+            return Vec::new();
+        }
+        self.move_on(now_ms, server, false, false)
+    }
+
+    /// The questions waiting for `server` only: to the next one (none
+    /// left: to it `again`, or they wait). `count`: as failovers.
+    fn move_on(&mut self, now_ms: u64, server: IpAddr, again: bool, count: bool) -> Vec<Action> {
         let mut out = Vec::new();
         let ids: Vec<u16> = self
             .pending
@@ -972,7 +990,7 @@ impl Resolver {
             let asked = p.servers();
             let next = match self.servers.next(now_ms, &asked, false) {
                 Some(s) => Some(s),
-                None if !down => Some(server),
+                None if again => Some(server),
                 None => None,
             };
             if asked.len() >= self.max_asks() {
@@ -980,7 +998,7 @@ impl Resolver {
                     out.extend(self.give_up(now_ms, id));
                 }
             } else if let Some(next) = next {
-                self.stats.failovers += 1;
+                self.stats.failovers += u64::from(count);
                 out.extend(self.ask(now_ms, id, next, false));
             }
         }
@@ -2770,7 +2788,7 @@ mod tests {
         for _ in 0..50 {
             let Some(i) = acts.iter().position(|a| matches!(a, Action::Upstream { .. })) else { return acts };
             let Action::Upstream { server, .. } = acts.remove(i) else { unreachable!() };
-            acts.extend(r.upstream_failed(now, server, true));
+            acts.extend(r.upstream_unsent(now, server));
         }
         panic!("asks without end");
     }
@@ -2780,10 +2798,22 @@ mod tests {
         let mut r = resolver();
         let acts = r.handle_query(10, client(1), &build_query(1, "a.com", TYPE_A));
         assert!(unsendable(&mut r, 10, acts).is_empty(), "no error at once");
+        assert!(r.server_status(10).iter().all(|s| s.asked == 0 && s.failures == 0), "not the servers' fault");
+        assert_eq!((r.stats.failovers, r.switches()), (0, 0));
         let up = r.upstreams_reset(400);
         let (s, q) = upstream(&up);
         assert_eq!(s, UP1);
         assert_eq!(rcode(reply(&r.handle_upstream(410, UP1, &answer(&q, IP, 60))).1), RCODE_NOERROR);
+    }
+
+    #[test]
+    fn no_address_for_one_ip_version_goes_to_the_next_server() {
+        let mut r = resolver();
+        let (s, _) = upstream(&r.handle_query(0, client(1), &build_query(1, "a.com", TYPE_A)));
+        let (s2, q) = upstream(&r.upstream_unsent(0, s));
+        assert_eq!((s, s2), (IpAddr::V4(UP1), IpAddr::V4(UP2)));
+        assert_eq!(rcode(reply(&r.handle_upstream(9, UP2, &answer(&q, IP, 60))).1), RCODE_NOERROR);
+        assert!(r.server_status(9)[0].preferred);
     }
 
     #[test]

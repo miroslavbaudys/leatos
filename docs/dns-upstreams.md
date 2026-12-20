@@ -19,6 +19,7 @@ the changes below.
    this, and the failure cache.
    When no server can be reached at all (no WAN address yet), queries wait as long as before
    (3 timeouts) and go out again as soon as the WAN changes: clients remember a SERVFAIL.
+   A query that could not be sent for want of an address counts for nothing in the statistics.
 2. **A failed connection moves its queries at once** (`Resolver::upstream_failed`), no timeout. A
    connection the server closed with queries unanswered: they are sent again.
 3. **SERVFAIL, REFUSED and other errors** are kept while the next server is asked; the first error

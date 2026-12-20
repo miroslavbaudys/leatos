@@ -312,12 +312,13 @@ elif [ "$servers" = outage ]; then
     t=$(($(ms) - t1)); [ $t -lt 2000 ] && fast=$((fast + 1)) && first="${first:-$t}"
     $bb sleep 1
   done
+  dnsstat; d="$(srvc 203.0.113.2 failures) $(srvc 203.0.113.1 failures)"
   if [ "$out" != "outage=OK" ] || [ $down -ge 90 ] || [ $i -lt 2 ]; then
     fail "dns servers: INVALID, no WAN outage ('$out', address lost after $down s, $i names)"
-  elif [ $fast -eq 0 ] && [ -n "$okat" ]; then
-    pass "dns servers: WAN lost after $down s, back by $okat s: none of $i names failed within 2 s"
+  elif [ $fast -eq 0 ] && [ -n "$okat" ] && [ "$d" = "0 0" ]; then
+    pass "dns servers: WAN lost after $down s, back by $okat s: none of $i names failed within 2 s, no server blamed"
   else
-    fail "dns servers: WAN lost after $down s: $fast of $i names failed within 2 s (the first in ${first:-?} ms), resolved again at ${okat:-never} s"
+    fail "dns servers: WAN lost after $down s: $fast of $i names failed within 2 s (the first in ${first:-?} ms), resolved again at ${okat:-never} s, servers down $d time(s) (want 0 0)"
   fi
 fi
 

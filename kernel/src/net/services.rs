@@ -1303,6 +1303,7 @@ impl LanServices {
                     match sent {
                         Sent::Now => {}
                         Sent::Connecting => self.dns.upstream_connecting(server),
+                        Sent::NoAddress => more.extend(self.dns.upstream_unsent(now_ms(), server)),
                         Sent::Failed => more.extend(self.dns.upstream_failed(now_ms(), server, true)),
                     }
                 }
@@ -1311,7 +1312,7 @@ impl LanServices {
                     if let Some(up) = self.upstream.as_mut()
                         && !up.send(sh, to, &data, now_ms())
                     {
-                        more.extend(self.dns.upstream_failed(now_ms(), server, true));
+                        more.extend(self.dns.upstream_unsent(now_ms(), server));
                     }
                 }
                 // Same port as over UDP (RFC 7766: a server takes both).

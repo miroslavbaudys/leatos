@@ -78,6 +78,8 @@ enum Op {
     /// A server's connection failed or closed, or is being opened.
     Failed { server: u8, down: bool },
     Connecting(u8),
+    /// No address to send from.
+    Unsent(u8),
     WanChanged,
     Order(u8),
     Tick(u16),
@@ -233,6 +235,7 @@ fuzz_target!(|ops: Vec<Op>| {
                 r.upstream_connecting(core::net::IpAddr::V4(UP[server as usize % UP.len()]));
                 continue;
             }
+            Op::Unsent(s) => r.upstream_unsent(now, UP[s as usize % UP.len()].into()),
             Op::WanChanged => r.upstreams_reset(now),
             Op::Order(o) => {
                 let order = [Order::Adaptive, Order::Strict, Order::Fixed][o as usize % 3];

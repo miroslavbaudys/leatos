@@ -96,12 +96,22 @@ pub struct Counters {
     pub failures: u64,
 }
 
+/// Our address toward the server `ip`, if there is one.
+fn source(wan: &HostIf, ip: IpAddr) -> Option<IpAddr> {
+    match ip {
+        IpAddr::V4(_) => wan.link.source4().map(IpAddr::V4),
+        IpAddr::V6(d) => wan.link.source6(d).map(IpAddr::V6),
+    }
+}
+
 /// What became of a query ([`Dot::send`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sent {
     Now,
     /// It waits for the connection to open.
     Connecting,
+    /// Not sent: no address of ours to reach it from (the WAN is not up).
+    NoAddress,
     /// Not sent: the server is backed off, or no connection can be made.
     Failed,
 }
@@ -263,6 +273,7 @@ impl Dot {
             let l = &mut self.links[i];
             l.retry_at = None;
             l.backoff = BACKOFF_MIN;
+            l.error = None;
         }
     }
 
@@ -276,6 +287,9 @@ impl Dot {
         let Some(i) = self.links.iter().position(|l| l.up.ip == ip) else {
             return Sent::Failed;
         };
+        if source(wan, ip).is_none() {
+            return Sent::NoAddress;
+        }
         let now = timer::Instant::now();
         if self.links[i].retry_at.is_some_and(|t| now < t) {
             self.links[i].n.dropped += 1;
@@ -314,11 +328,7 @@ impl Dot {
         // Unacknowledged data for this long ends the connection.
         s.set_timeout(Some(10_000));
         let remote = core::net::SocketAddr::new(l.up.ip, l.port);
-        let source = match l.up.ip {
-            IpAddr::V4(_) => wan.link.source4().map(IpAddr::V4),
-            IpAddr::V6(d) => wan.link.source6(d).map(IpAddr::V6),
-        };
-        let Some(source) = source else {
+        let Some(source) = source(wan, l.up.ip) else {
             return self.fail(i, String::from("connect: no WAN address"));
         };
         if let Err(e) = s.connect(core::net::SocketAddr::new(source, port), remote) {
