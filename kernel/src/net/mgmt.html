@@ -607,6 +607,7 @@
       <div class="row"><button type="button" class="plain" id="addup">Add server</button>
         <select id="dnspreset" title="Replace the list with a provider's servers (IPv4 and IPv6, with their certificate names)"><option value="">Use a provider…</option></select></div>
       <p class="hint">Port: empty = 53, or 853 with DNS over TLS. Certificate name: the name the server's certificate must carry; needed for DNS over TLS.</p>
+      <label class="check"><input data-path="dns.strict_order" type="checkbox">Strict order: always the first server that works (for a first server that knows private names). Otherwise the router keeps one server, asks a second one when it is slow, and changes to a clearly faster one</label>
       <label class="check"><input data-path="dns.tls" type="checkbox">DNS over TLS, strict (port 853; certificates checked against Mozilla's roots; never plain DNS, so a failing server means failing lookups)</label>
       <label>Extra trust anchors (PEM, for a private server; usually empty)<textarea id="dnsca" data-x data-path="dns.tls_ca" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
     </form>
@@ -5378,8 +5379,8 @@ AllowedIPs = ${allowed}
       ...d4.hidden ? [["hidden from the asking network", d4.hidden]] : [],
       ...d4.cached_failures ? [["recent failures from the cache", d4.cached_failures]] : []
     ];
-    const servers = d4.tls?.length ? d4.tls : d4.upstreams.map((u4) => ({ server: u4 }));
-    const tls = !!d4.tls?.length;
+    const servers = d4.servers ?? [], tls = d4.tls ?? [];
+    const dot = (ip) => tls.find((t4) => t4.server.split("#")[0].replace(/^\[(.*)\](:\d+)?$/, "$1").replace(/^([\d.]+):\d+$/, "$1") === ip);
     return /* @__PURE__ */ a2($2, { children: [
       /* @__PURE__ */ a2("div", { class: "stats", children: tiles.map(([label, v4, sub]) => /* @__PURE__ */ a2("div", { children: [
         /* @__PURE__ */ a2("b", { children: n(v4) }),
@@ -5403,41 +5404,63 @@ AllowedIPs = ${allowed}
       servers.length ? /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { children: [
         /* @__PURE__ */ a2("tr", { children: [
           /* @__PURE__ */ a2("th", { children: "Server" }),
-          tls ? /* @__PURE__ */ a2($2, { children: [
-            /* @__PURE__ */ a2("th", { children: "State" }),
-            /* @__PURE__ */ a2("th", { class: "num", children: "Queries" }),
-            /* @__PURE__ */ a2("th", { class: "num", children: "Answers" }),
+          /* @__PURE__ */ a2("th", { children: "Use" }),
+          /* @__PURE__ */ a2("th", { class: "num", title: "usual time to an answer (median of the last 9)", children: "Response" }),
+          /* @__PURE__ */ a2("th", { class: "num", children: "Queries" }),
+          /* @__PURE__ */ a2("th", { class: "num", children: "Answers" }),
+          /* @__PURE__ */ a2("th", { class: "num", title: "times it stopped answering and was skipped for a while", children: "Went down" }),
+          tls.length ? /* @__PURE__ */ a2($2, { children: [
+            /* @__PURE__ */ a2("th", { children: "TLS" }),
             /* @__PURE__ */ a2("th", { class: "num", children: "Connects" }),
-            /* @__PURE__ */ a2("th", { class: "num", children: "Failures" }),
-            /* @__PURE__ */ a2("th", { class: "num", title: "queries dropped while the server was failing", children: "Dropped" })
+            /* @__PURE__ */ a2("th", { class: "num", title: "connections that failed", children: "Failures" })
           ] }) : null
         ] }),
-        servers.map((t4) => /* @__PURE__ */ a2("tr", { children: [
-          /* @__PURE__ */ a2("td", { class: "mono", children: t4.server }),
-          tls ? /* @__PURE__ */ a2($2, { children: [
-            /* @__PURE__ */ a2("td", { title: [t4.tls, t4.error && "last error: " + t4.error].filter(Boolean).join("\n") || void 0, children: [
-              /* @__PURE__ */ a2("span", { class: "pill" + (t4.error ? " bad" : t4.state === "open" ? " ok" : ""), children: [
-                t4.state,
-                t4.error ? " !" : ""
-              ] }),
-              t4.tls?.includes("resumed") ? /* @__PURE__ */ a2("span", { class: "muted", children: " resumed" }) : null
-            ] }),
-            /* @__PURE__ */ a2("td", { class: "num", children: n(t4.queries) }),
-            /* @__PURE__ */ a2("td", { class: "num", children: n(t4.answers) }),
-            /* @__PURE__ */ a2("td", { class: "num", children: n(t4.connects) }),
-            /* @__PURE__ */ a2("td", { class: "num", children: n(t4.failures) }),
-            /* @__PURE__ */ a2("td", { class: "num", children: n(t4.dropped) })
-          ] }) : null
+        servers.map((u4) => /* @__PURE__ */ a2("tr", { children: [
+          /* @__PURE__ */ a2("td", { class: "mono", children: dot(u4.ip)?.server ?? u4.ip }),
+          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2("span", { class: "pill" + (u4.down_ms !== null ? " bad" : u4.preferred ? " ok" : ""), title: u4.down_ms !== null ? `tried again in ${Math.ceil(u4.down_ms / 1e3)} s` : void 0, children: u4.down_ms !== null ? "down" : u4.preferred ? "preferred" : "standby" }) }),
+          /* @__PURE__ */ a2("td", { class: "num", children: u4.rtt_ms === null ? "–" : `${u4.rtt_ms} ms` }),
+          /* @__PURE__ */ a2("td", { class: "num", children: n(u4.asked) }),
+          /* @__PURE__ */ a2("td", { class: "num", children: n(u4.answered) }),
+          /* @__PURE__ */ a2("td", { class: "num", children: n(u4.failures) }),
+          tls.length ? /* @__PURE__ */ a2(DotCells, { t: dot(u4.ip) }) : null
         ] }))
       ] }) }) : /* @__PURE__ */ a2("p", { class: "hint", children: [
         "none",
         d4.source === "WAN lease" ? " (no WAN lease)" : ""
       ] }),
+      servers.length > 1 ? /* @__PURE__ */ a2("p", { class: "hint", children: [
+        n(d4.hedged),
+        " question(s) also sent to a second server (the first was slow) · ",
+        n(d4.failovers),
+        " passed on (a server failed) · ",
+        n(d4.copies),
+        " copied to compare the speed · preferred server changed ",
+        n(d4.switches),
+        " time(s)"
+      ] }) : null,
       /* @__PURE__ */ a2(Kv, { rows: [
         ["Local names", local],
         ["Over TCP", d4.tcp ? `${n(d4.tcp.queries)} queries · ${n(d4.tcp.accepted)} connections (${n(d4.tcp.open)} open${d4.tcp.evicted ? `, ${n(d4.tcp.evicted)} cut to free a slot` : ""})` : "off"],
         ...d4.upstream_tcp ? [["Truncated answers", `${n(d4.upstream_tcp.retries)} asked again over TCP · ${n(d4.upstream_tcp.answers)} whole` + (d4.upstream_tcp.fallbacks ? ` · ${n(d4.upstream_tcp.fallbacks)} given truncated (TCP failed)` : "")]] : []
       ] })
+    ] });
+  }
+  function DotCells({ t: t4 }) {
+    if (!t4) return /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("td", {}),
+      /* @__PURE__ */ a2("td", {}),
+      /* @__PURE__ */ a2("td", {})
+    ] });
+    return /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("td", { title: [t4.tls, t4.error && "last error: " + t4.error].filter(Boolean).join("\n") || void 0, children: [
+        /* @__PURE__ */ a2("span", { class: "pill" + (t4.error ? " bad" : t4.state === "open" ? " ok" : ""), children: [
+          t4.state,
+          t4.error ? " !" : ""
+        ] }),
+        t4.tls?.includes("resumed") ? /* @__PURE__ */ a2("span", { class: "muted", children: " resumed" }) : null
+      ] }),
+      /* @__PURE__ */ a2("td", { class: "num", children: n(t4.connects) }),
+      /* @__PURE__ */ a2("td", { class: "num", children: n(t4.failures) })
     ] });
   }
   function DnsCache({ d: d4 }) {

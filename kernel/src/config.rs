@@ -363,6 +363,7 @@ pub fn overrides() -> Vec<(String, &'static str)> {
         ("dns_tls", "dns.tls"),
         ("dns_prefetch", "dns.prefetch"),
         ("dns_stale", "dns.stale_secs"),
+        ("dns_order", "dns.strict_order"),
         ("ipv6", "ipv6.enabled"),
         ("cpu_clock", "system.cpu_mhz"),
     ];
@@ -560,6 +561,12 @@ fn apply_bootargs(c: &mut schema::Config, args: &str) {
     }
     if let Some(v) = arg_u64(args, "dns_prefetch") {
         c.dns.prefetch = v != 0;
+    }
+    // `fixed` (the lab's negative control) is no setting: see `dns()`.
+    match arg(args, "dns_order") {
+        Some("strict") => c.dns.strict_order = true,
+        Some("adaptive") => c.dns.strict_order = false,
+        _ => {}
     }
     // Seconds; validated with the rest (at most a week).
     if let Some(v) = arg_u64(args, "dns_stale") {
@@ -1264,6 +1271,13 @@ pub struct Dns {
     /// `dns_fail_cache=0` asks again every time (the lab's negative
     /// control).
     pub fail_cache: bool,
+    /// How `upstreams` are used (`dns.strict_order`,
+    /// docs/dns-upstreams.md); boot argument `dns_order=fixed`: always the
+    /// first, failures forgotten (the lab's negative control).
+    pub order: proto_dns::upstream::Order,
+    /// The servers' speed compared now and then; boot argument
+    /// `dns_measure=0`: never (the lab's negative control).
+    pub measure: bool,
     /// `dns.block`: blocked names get NXDOMAIN, not `0.0.0.0` / `::`.
     pub block_nxdomain: bool,
     /// `dns.block.allow` / `deny`.
@@ -1287,6 +1301,12 @@ pub fn dns() -> Dns {
         tls_ca: d.tls_ca.clone(),
         special_use: arg_u64(bootargs(), "dns_special") != Some(0),
         fail_cache: arg_u64(bootargs(), "dns_fail_cache") != Some(0),
+        order: match (arg(bootargs(), "dns_order"), d.strict_order) {
+            (Some("fixed"), _) => proto_dns::upstream::Order::Fixed,
+            (_, true) => proto_dns::upstream::Order::Strict,
+            (_, false) => proto_dns::upstream::Order::Adaptive,
+        },
+        measure: arg_u64(bootargs(), "dns_measure") != Some(0),
         block_nxdomain: d.block.reply == schema::BlockReply::Nxdomain,
         block_allow: d.block.allow.clone(),
         block_deny: d.block.deny.clone(),

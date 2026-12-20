@@ -321,11 +321,32 @@ export interface Dns {
   special: number;
   cached_failures: number;
   unpadded: number;
+  /** Questions a second server was asked because the first was slow / had failed. */
+  hedged: number;
+  failovers: number;
+  /** Queries copied to another server to compare the speed; changes of the preferred server. */
+  copies: number;
+  switches: number;
+  servers: DnsServer[];
   cache: { live: number; stale: number; expired: number; limit: number; bytes: number; evictions: number; live_evictions: number };
   tcp: { queries: number; accepted: number; open: number; evicted: number } | null;
   upstream_tcp: { retries: number; answers: number; fallbacks: number; connections: number; failures: number; busy: number } | null;
   block: Block | null;
   hosts: { name: string; ip: string; hits: number }[];
+}
+
+/** An upstream server as the resolver sees it (docs/dns-upstreams.md), in the order configured. */
+export interface DnsServer {
+  ip: string;
+  /** Asked first now. */
+  preferred: boolean;
+  /** Skipped for this long yet; null = up. */
+  down_ms: number | null;
+  rtt_ms: number | null;
+  asked: number;
+  answered: number;
+  /** Times it went down. */
+  failures: number;
 }
 
 export interface DotServer {

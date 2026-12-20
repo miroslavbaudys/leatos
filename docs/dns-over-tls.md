@@ -36,7 +36,7 @@ and `dns_tls=1|0`.
 ## Settings (`crates/config`)
 
 - `dns.upstreams`: up to 4 entries `ip[:port][#name]`, in order of
-  preference; the resolver rotates through them on timeouts. Port: 53, or
+  preference; which one is asked: docs/dns-upstreams.md. Port: 53, or
   853 with TLS. Empty = the WAN lease's servers (DHCP option 6, PPPoE
   IPCP).
 - `dns.tls`: needs at least one server, and a `#name` on every one
@@ -93,9 +93,9 @@ LAN client ──UDP 53──> Resolver (zone → cache → upstream)
   after 30 s without queries; session tickets (TLS 1.3 resumption) make
   the next handshake one round trip and skip the certificate check. A
   handshake has 5 s; a failure (bad certificate, refused, timeout) backs
-  the server off 2 s doubling to 60 s, its queries are dropped meanwhile
-  (the resolver's retry goes to the next server; clients get SERVFAIL
-  when all fail). The resolver waits 3 s per try with TLS (1.5 s without).
+  the server off 2 s doubling to 60 s; its queries go to the next server
+  at once (docs/dns-upstreams.md; clients get SERVFAIL when all fail).
+  The resolver waits 3 s per try with TLS (1.5 s without).
 - **Padding** (RFC 7830, RFC 8467 block-length padding): every query is
   padded to a multiple of 128 bytes with an EDNS Padding option
   (`proto_dns::wire::pad`, in `net::dot` before it goes into TLS), so the

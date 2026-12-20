@@ -212,6 +212,7 @@
       <div class="row"><button type="button" class="plain" id="addup">Add server</button>
         <select id="dnspreset" title="Replace the list with a provider's servers (IPv4 and IPv6, with their certificate names)"><option value="">Use a provider…</option></select></div>
       <p class="hint">Port: empty = 53, or 853 with DNS over TLS. Certificate name: the name the server's certificate must carry; needed for DNS over TLS.</p>
+      <label class="check"><input data-path="dns.strict_order" type="checkbox">Strict order: always the first server that works (for a first server that knows private names). Otherwise the router keeps one server, asks a second one when it is slow, and changes to a clearly faster one</label>
       <label class="check"><input data-path="dns.tls" type="checkbox">DNS over TLS, strict (port 853; certificates checked against Mozilla's roots; never plain DNS, so a failing server means failing lookups)</label>
       <label>Extra trust anchors (PEM, for a private server; usually empty)<textarea id="dnsca" data-x data-path="dns.tls_ca" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
     </form>

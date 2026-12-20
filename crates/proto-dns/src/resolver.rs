@@ -26,6 +26,13 @@
 //! A failed renewal changes nothing: the old entry expires as it would
 //! have.
 //!
+//! Several upstream servers ([`crate::upstream`], docs/dns-upstreams.md):
+//! one is preferred. If it takes long, a second one is asked as well and
+//! the first good answer counts; if its connection fails or it answers
+//! SERVFAIL, REFUSED, … the next one is asked at once, and the first error
+//! is the answer only if nobody does better. Servers that stop answering
+//! are skipped for a while.
+//!
 //! Serve-stale (RFC 8767, [`Config::max_stale_secs`]): an expired entry is
 //! kept that long. A client asking for it is forwarded as usual, but gets
 //! the stale answer (TTL 30 s) if the upstream has not answered within
@@ -75,21 +82,16 @@
 //! whole answers up to that size for TCP clients too; a client that sent
 //! no EDNS gets its answers without an OPT record (RFC 6891 §7).
 //!
-//! Known gap: an upstream answer larger than 1232 bytes comes back
-//! truncated over UDP (it is not cached, and TCP clients get it truncated
-//! too): the forwarder does not ask the upstream again over TCP. Over TLS
-//! (`dns.tls`) there is no such limit.
-//!
-//! Known gap: one fixed upstream source port (chosen by the caller), so
-//! spoofing resistance relies on the 16-bit ID only. Per-query source ports
-//! are planned.
+//! The caller picks the source port of upstream queries (a fresh random
+//! one each: spoofing resistance beyond the 16-bit ID).
 
 use crate::block::{self, BlockSet, Verdict};
 use crate::cache::{Cache, Key};
 use crate::special;
+use crate::upstream::{Order, ServerStatus, Servers};
 use crate::wire::{self, Rdata};
 use crate::zone::{Lookup, View, Zone};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
@@ -120,6 +122,14 @@ pub const FAIL_MAX_MS: u64 = 300_000;
 /// Failed questions remembered at most.
 pub const MAX_FAILURES: usize = 512;
 
+/// A server not asked yet gets a question this long after the last one
+/// was asked, if nobody has answered (the second server sooner,
+/// [`Servers::hedge_ms`]).
+const NEXT_SERVER_MS: u64 = 1_000;
+/// Unanswered queries of settled questions remembered: this many, this long.
+const MAX_LATE: usize = 64;
+const LATE_MS: u64 = 5_000;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Send `data` to the LAN client `to`: over its TCP connection (`tcp`,
@@ -142,8 +152,13 @@ pub struct Config {
     /// Drop upstream answers that point public names at private addresses.
     pub rebind_protection: bool,
     pub timeout_ms: u64,
-    /// Total attempts per query (rotating through upstreams).
+    /// Queries sent per question at most (or one per upstream, if there are
+    /// more).
     pub max_tries: u8,
+    /// How the upstreams are used ([`crate::upstream`]).
+    pub order: Order,
+    /// Compare the upstreams' speed now and then, with copies of queries.
+    pub measure: bool,
     /// Bound on concurrently pending upstream queries.
     pub max_pending: usize,
     /// Renew popular cache entries shortly before they expire.
@@ -172,6 +187,8 @@ impl Default for Config {
             rebind_protection: true,
             timeout_ms: 1500,
             max_tries: 3,
+            order: Order::Adaptive,
+            measure: true,
             max_pending: 256,
             prefetch: true,
             max_stale_secs: 86_400,
@@ -199,6 +216,13 @@ pub struct Stats {
     pub prefetches: u64,
     /// Renewals that timed out or got an answer that is not cached.
     pub prefetch_failed: u64,
+    /// Questions a second server was asked because the first was slow.
+    pub hedged: u64,
+    /// Questions passed on to another server because one failed (its
+    /// connection, or SERVFAIL, REFUSED, …).
+    pub failovers: u64,
+    /// Copies of queries sent to compare the servers' speed.
+    pub copies: u64,
     /// Stale answers given (RFC 8767).
     pub stale_answers: u64,
     /// Local names withheld from the asking network (answered NXDOMAIN;
@@ -281,6 +305,19 @@ struct Failure {
     hold_ms: u64,
 }
 
+/// One query sent to one server.
+struct Ask {
+    server: IpAddr,
+    sent_ms: u64,
+    /// Sent to compare the servers' speed: its answer counts only if the
+    /// others are late or failed.
+    copy: bool,
+    /// It waited for a connection to open: its time says nothing.
+    cold: bool,
+    /// Failed, or answered with an error.
+    done: bool,
+}
+
 struct Pending {
     /// The question and the client's DNSSEC flags: queries are merged and
     /// answers cached per key.
@@ -288,20 +325,56 @@ struct Pending {
     /// The upstream query (with our ID).
     query: Vec<u8>,
     waiters: Vec<Waiter>,
-    sent_ms: u64,
-    tries: u8,
-    upstream: usize,
+    /// Who was asked, in order.
+    asks: Vec<Ask>,
+    /// When [`Resolver::poll`] goes on: the next server, or giving up.
+    next_ms: u64,
     /// A renewal of a cache entry (clients may have joined since).
     prefetch: bool,
-    /// Asked again over TCP: the truncated UDP answer, given if TCP fails.
-    truncated: Option<Vec<u8>>,
+    /// Asked again over TCP: the server, and its truncated UDP answer,
+    /// given if TCP fails.
+    truncated: Option<(IpAddr, Vec<u8>)>,
+    /// The first error answer (SERVFAIL, …), given if nobody does better.
+    error: Option<Vec<u8>>,
+    /// The answer to a copy, for when the others are late or failed.
+    spare: Option<Vec<u8>>,
+}
+
+impl Pending {
+    fn new(key: Key, query: Vec<u8>, waiters: Vec<Waiter>, prefetch: bool) -> Self {
+        Pending { key, query, waiters, asks: Vec::new(), next_ms: 0, prefetch, truncated: None, error: None, spare: None }
+    }
+
+    /// Queries sent, without the copies.
+    fn tries(&self) -> usize {
+        self.asks.iter().filter(|a| !a.copy).count()
+    }
+
+    fn servers(&self) -> Vec<IpAddr> {
+        self.asks.iter().filter(|a| !a.copy).map(|a| a.server).collect()
+    }
+
+    /// A query (no copy) may still be answered.
+    fn waiting(&self) -> bool {
+        self.asks.iter().any(|a| !a.copy && !a.done)
+    }
+}
+
+/// A query still unanswered when its question was settled: a late answer
+/// shows that the server is alive, and how fast it is.
+struct Late {
+    id: u16,
+    server: IpAddr,
+    sent_ms: u64,
+    cold: bool,
 }
 
 pub struct Resolver {
     cfg: Config,
     zone: Zone,
     cache: Cache,
-    upstreams: Vec<IpAddr>,
+    servers: Servers,
+    late: VecDeque<Late>,
     pending: BTreeMap<u16, Pending>,
     by_question: BTreeMap<Key, u16>,
     rng: u32,
@@ -363,11 +436,15 @@ impl Resolver {
     pub fn new(cfg: Config, zone: Zone, seed: u32) -> Self {
         let mut cache = Cache::new(cfg.cache_entries);
         cache.set_max_stale_secs(cfg.max_stale_secs);
+        let mut servers = Servers::default();
+        servers.set_order(cfg.order);
+        servers.set_measure(cfg.measure);
         Self {
             cfg,
             zone,
             cache,
-            upstreams: Vec::new(),
+            servers,
+            late: VecDeque::new(),
             pending: BTreeMap::new(),
             by_question: BTreeMap::new(),
             rng: seed | 1,
@@ -397,6 +474,8 @@ impl Resolver {
     pub fn reconfigure(&mut self, cfg: Config) {
         self.cache.set_max_entries(cfg.cache_entries);
         self.cache.set_max_stale_secs(cfg.max_stale_secs);
+        self.servers.set_order(cfg.order);
+        self.servers.set_measure(cfg.measure);
         self.cfg = cfg;
     }
 
@@ -405,7 +484,7 @@ impl Resolver {
     }
 
     pub fn set_upstreams<A: Copy + Into<IpAddr>>(&mut self, servers: &[A]) {
-        self.upstreams = servers.iter().map(|&a| a.into()).collect();
+        self.servers.set(servers.iter().map(|&a| a.into()).collect());
     }
 
     /// Subnets whose reverse names go upstream although they are private
@@ -416,7 +495,17 @@ impl Resolver {
     }
 
     pub fn upstreams(&self) -> &[IpAddr] {
-        &self.upstreams
+        self.servers.ips()
+    }
+
+    /// Per upstream server: preferred, down, response time, counters.
+    pub fn server_status(&self, now_ms: u64) -> Vec<ServerStatus> {
+        self.servers.status(now_ms)
+    }
+
+    /// Times another server became the preferred one.
+    pub fn switches(&self) -> u64 {
+        self.servers.switches
     }
 
     pub fn cache_len(&self) -> usize {
@@ -435,7 +524,7 @@ impl Resolver {
             self.rng ^= self.rng >> 17;
             self.rng ^= self.rng << 5;
             let id = (self.rng >> 8) as u16;
-            if !self.pending.contains_key(&id) {
+            if !self.pending.contains_key(&id) && !self.late.iter().any(|l| l.id == id) {
                 return id;
             }
         }
@@ -684,7 +773,7 @@ impl Resolver {
         // is nobody to ask.
         let stale = self.cache.stale(now_ms, &key, h.id);
         if let Some(data) = &stale
-            && (self.cache.failed_recently(now_ms, &key) || self.upstreams.is_empty())
+            && (self.cache.failed_recently(now_ms, &key) || self.servers.is_empty())
         {
             let dnssec_ok = key.dnssec_ok;
             return alloc::vec![self.reply_stale(&waiter, data.clone(), dnssec_ok)];
@@ -701,6 +790,9 @@ impl Resolver {
         {
             p.waiters.push(waiter);
             self.stats.merged += 1;
+            // Somebody waits for a renewal now: a second server earlier.
+            let id = *id;
+            self.schedule(now_ms, id);
             return Vec::new();
         }
         if self.cfg.fail_cache
@@ -713,12 +805,12 @@ impl Resolver {
             let data = for_client(data, edns, key.dnssec_ok, Some(EDE_CACHED_FAILURE), limit);
             return alloc::vec![Action::Reply { to: client, data, tcp, from: None }];
         }
-        if self.upstreams.is_empty() || self.pending.len() >= self.cfg.max_pending {
+        if self.servers.is_empty() || self.pending.len() >= self.cfg.max_pending {
             let dnssec_ok = key.dnssec_ok;
             if let Some(data) = stale {
                 return alloc::vec![self.reply_stale(&waiter, data, dnssec_ok)];
             }
-            if !self.upstreams.is_empty() {
+            if !self.servers.is_empty() {
                 return self.reply_error(client, tcp, query, wire::RCODE_SERVFAIL);
             }
             self.stats.servfails += 1;
@@ -733,57 +825,207 @@ impl Resolver {
         // may ask again over TCP).
         let mut up = wire::with_edns_size(query);
         wire::set_id(&mut up, id);
-        let server = self.upstreams[0];
         self.by_question.insert(key.clone(), id);
-        self.pending.insert(
-            id,
-            Pending {
-                key,
-                query: up.clone(),
-                waiters: alloc::vec![waiter],
-                sent_ms: now_ms,
-                tries: 1,
-                upstream: 0,
-                prefetch: false,
-                truncated: None,
-            },
-        );
+        self.pending.insert(id, Pending::new(key, up, alloc::vec![waiter], false));
         self.stats.forwarded += 1;
-        alloc::vec![Action::Upstream { server, data: up }]
+        self.start(now_ms, id)
     }
 
     /// Renew the cache entry for `q` with its upstream `query`, unless
     /// switched off, already under way, or the pending queries are a
     /// quarter full.
-    fn prefetch(&mut self, now_ms: u64, key: Key, mut query: Vec<u8>) -> Option<Action> {
+    fn prefetch(&mut self, now_ms: u64, key: Key, mut query: Vec<u8>) -> Vec<Action> {
         let busy = self.pending.values().filter(|p| p.prefetch).count();
         if !self.cfg.prefetch
-            || self.upstreams.is_empty()
+            || self.servers.is_empty()
             || self.by_question.contains_key(&key)
             || busy >= (self.cfg.max_pending / 4).max(1)
             || self.pending.len() >= self.cfg.max_pending
         {
-            return None;
+            return Vec::new();
         }
         let id = self.next_id();
         wire::set_id(&mut query, id);
-        let server = self.upstreams[0];
         self.by_question.insert(key.clone(), id);
-        self.pending.insert(
-            id,
-            Pending {
-                key,
-                query: query.clone(),
-                waiters: Vec::new(),
-                sent_ms: now_ms,
-                tries: 1,
-                upstream: 0,
-                prefetch: true,
-                truncated: None,
-            },
-        );
+        self.pending.insert(id, Pending::new(key, query, Vec::new(), true));
         self.stats.prefetches += 1;
-        Some(Action::Upstream { server, data: query })
+        self.start(now_ms, id)
+    }
+
+    /// The first query for `id`, to the preferred server; now and then a
+    /// copy to another one, to compare them.
+    fn start(&mut self, now_ms: u64, id: u16) -> Vec<Action> {
+        let Some(first) = self.servers.next(now_ms, &[], false) else {
+            return Vec::new();
+        };
+        let mut out: Vec<Action> = self.ask(now_ms, id, first, false).into_iter().collect();
+        if let Some(other) = self.servers.copy_to(now_ms, id, first) {
+            self.stats.copies += 1;
+            out.extend(self.ask(now_ms, id, other, true));
+        }
+        out
+    }
+
+    fn ask(&mut self, now_ms: u64, id: u16, server: IpAddr, copy: bool) -> Option<Action> {
+        let p = self.pending.get_mut(&id)?;
+        // Its copy is on the way already: that one counts now.
+        if let Some(a) = p.asks.iter_mut().find(|a| !copy && a.copy && !a.done && a.server == server) {
+            a.copy = false;
+            self.schedule(now_ms, id);
+            return None;
+        }
+        p.asks.push(Ask { server, sent_ms: now_ms, copy, cold: false, done: false });
+        let data = p.query.clone();
+        self.servers.asked(now_ms, server);
+        self.schedule(now_ms, id);
+        Some(Action::Upstream { server, data })
+    }
+
+    /// Queries per question at most.
+    fn max_asks(&self) -> usize {
+        usize::from(self.cfg.max_tries).max(match self.cfg.order {
+            Order::Fixed => 0,
+            _ => self.servers.len().min(8),
+        })
+    }
+
+    /// When `id` goes on without an answer: soon for a second server that
+    /// is up ([`Servers::hedge_ms`]; not for a renewal nobody waits for),
+    /// then [`NEXT_SERVER_MS`] per server not asked yet, else the timeout.
+    fn schedule(&mut self, now_ms: u64, id: u16) {
+        let timeout = self.cfg.timeout_ms;
+        let Some(p) = self.pending.get(&id) else { return };
+        let mut asks = p.asks.iter().filter(|a| !a.copy);
+        let (Some(first), n) = (asks.next(), p.tries()) else { return };
+        let last_ms = asks.map(|a| a.sent_ms).max().unwrap_or(first.sent_ms);
+        let (first_ms, server) = (first.sent_ms, first.server);
+        let next_ms = if self.cfg.order != Order::Adaptive || n >= self.max_asks() {
+            last_ms + timeout
+        } else if n == 1
+            && !p.waiters.is_empty()
+            && (p.spare.is_some() || self.servers.next(now_ms, &p.servers(), true).is_some())
+        {
+            first_ms + self.servers.hedge_ms(server).min(timeout)
+        } else if self.servers.next(now_ms, &p.servers(), false).is_some() {
+            last_ms + NEXT_SERVER_MS.min(timeout)
+        } else {
+            last_ms + timeout
+        };
+        if let Some(p) = self.pending.get_mut(&id) {
+            p.next_ms = next_ms;
+        }
+    }
+
+    /// The server to ask next for `id`: one not asked yet (those that are
+    /// down last), else around the list again; `None`: enough asked.
+    fn next_server(&mut self, now_ms: u64, id: u16) -> Option<IpAddr> {
+        let p = self.pending.get(&id)?;
+        let (asked, n) = (p.servers(), p.tries());
+        if n >= self.max_asks() {
+            return None;
+        }
+        self.servers.next(now_ms, &asked, false).or_else(|| {
+            let ips = self.servers.ips();
+            let last = asked.last().and_then(|l| ips.iter().position(|ip| ip == l));
+            ips.get(last.map_or(0, |i| (i + 1) % ips.len().max(1))).copied()
+        })
+    }
+
+    /// The caller could not send to `server`, or its connection failed
+    /// (`down`), or the connection closed with queries unanswered (not
+    /// `down`: the server may be fine, e.g. it closed an idle one). Those
+    /// queries go to the next server at once; with a single server they
+    /// are sent again (not `down`) or wait for their timeout.
+    pub fn upstream_failed(&mut self, now_ms: u64, server: IpAddr, down: bool) -> Vec<Action> {
+        if self.cfg.order == Order::Fixed {
+            return Vec::new();
+        }
+        if down {
+            self.servers.failed(now_ms, server);
+        }
+        self.late.retain(|l| l.server != server);
+        let mut out = Vec::new();
+        let ids: Vec<u16> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| p.truncated.is_none() && p.asks.iter().any(|a| a.server == server && !a.done))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in ids {
+            let Some(p) = self.pending.get_mut(&id) else { continue };
+            for a in p.asks.iter_mut().filter(|a| a.server == server) {
+                a.done = true;
+            }
+            if p.waiting() {
+                continue;
+            }
+            if let Some(data) = p.spare.take() {
+                out.extend(self.settle(now_ms, id, &data));
+                continue;
+            }
+            let asked = p.servers();
+            let next = match self.servers.next(now_ms, &asked, false) {
+                Some(s) => Some(s),
+                None if !down => Some(server),
+                None => None,
+            };
+            if asked.len() >= self.max_asks() {
+                out.extend(self.give_up(now_ms, id));
+            } else if let Some(next) = next {
+                self.stats.failovers += 1;
+                out.extend(self.ask(now_ms, id, next, false));
+            }
+        }
+        out
+    }
+
+    /// Queries to `server` wait for its connection to open (DNS over TLS):
+    /// their times are not its speed.
+    pub fn upstream_connecting(&mut self, server: IpAddr) {
+        self.servers.connecting(server);
+        for a in self.pending.values_mut().flat_map(|p| &mut p.asks).filter(|a| a.server == server) {
+            a.cold = true;
+        }
+    }
+
+    /// The WAN came or went: what failed before says nothing now.
+    pub fn upstreams_reset(&mut self) {
+        self.servers.reset();
+        self.late.clear();
+        self.failures.clear();
+    }
+
+    /// `id` is settled: its unanswered queries are remembered for a while.
+    fn take(&mut self, id: u16) -> Option<Pending> {
+        let p = self.pending.remove(&id)?;
+        self.by_question.remove(&p.key);
+        for a in p.asks.iter().filter(|a| !a.done) {
+            if self.late.len() >= MAX_LATE {
+                self.late.pop_front();
+            }
+            self.late.push_back(Late { id, server: a.server, sent_ms: a.sent_ms, cold: a.cold });
+        }
+        Some(p)
+    }
+
+    /// Nobody answered `id` in time: the first error answer, else SERVFAIL
+    /// (or stale answers).
+    fn give_up(&mut self, now_ms: u64, id: u16) -> Vec<Action> {
+        let Some(mut p) = self.take(id) else { return Vec::new() };
+        if p.prefetch {
+            self.stats.prefetch_failed += 1;
+        }
+        match p.error.take() {
+            Some(e) => self.failed(now_ms, p, |q| {
+                let mut d = e.clone();
+                wire::set_id(&mut d, wire::Header::parse(q).map_or(0, |h| h.id));
+                (d, None)
+            }),
+            None => self.failed(now_ms, p, |q| {
+                let d = wire::error_response(q, wire::RCODE_SERVFAIL).unwrap_or_default();
+                (d, Some(EDE_NO_UPSTREAM_ANSWERED))
+            }),
+        }
     }
 
     /// A response datagram from upstream server `from` (source port 53).
@@ -803,25 +1045,24 @@ impl Resolver {
     /// closed without an answer): its clients get the truncated answer.
     pub fn upstream_tcp_failed(&mut self, now_ms: u64, server: IpAddr, id: u16) -> Vec<Action> {
         let ours = self.pending.get(&id).is_some_and(|p| {
-            p.truncated.is_some() && self.upstreams.get(p.upstream) == Some(&server)
+            p.truncated.as_ref().is_some_and(|(s, _)| *s == server)
         });
         if !ours {
             return Vec::new();
         }
-        let p = self.pending.remove(&id).expect("checked above");
-        self.by_question.remove(&p.key);
-        self.give_truncated(now_ms, p)
+        self.give_truncated(now_ms, id)
     }
 
     /// A TCP retry that failed: the truncated answer to every client, not
     /// cached (RFC 7766 §5 leaves the client to ask over TCP itself, and a
     /// truncated answer must not stand in for the whole one later).
-    fn give_truncated(&mut self, _now_ms: u64, p: Pending) -> Vec<Action> {
+    fn give_truncated(&mut self, _now_ms: u64, id: u16) -> Vec<Action> {
+        let Some(p) = self.take(id) else { return Vec::new() };
         self.stats.tcp_fallbacks += 1;
         if p.prefetch {
             self.stats.prefetch_failed += 1;
         }
-        let data = p.truncated.unwrap_or_default();
+        let data = p.truncated.map(|(_, d)| d).unwrap_or_default();
         let dnssec_ok = p.key.dnssec_ok;
         p.waiters
             .into_iter()
@@ -838,28 +1079,92 @@ impl Resolver {
             return Vec::new();
         };
         let Some(p) = self.pending.get(&h.id) else {
-            self.stats.ignored_responses += 1;
+            self.late_answer(now_ms, h, from);
             return Vec::new();
         };
         // Anti-spoofing: right server, right question; once asked over
         // TCP, only the TCP answer counts.
-        let asked = self.upstreams.get(p.upstream).copied();
+        let ask = p.asks.iter().position(|a| a.server == from && !a.done);
         let matches = wire::parse_query(response).is_ok_and(|(_, q, _)| q == p.key.question);
-        let retrying = p.truncated.is_some();
-        if !h.is_response() || asked != Some(from) || !matches || (retrying && !stream) {
+        let retrying = p.truncated.as_ref().map(|(s, _)| *s);
+        let expected = match retrying {
+            Some(s) => stream && s == from,
+            None => ask.is_some(),
+        };
+        if !h.is_response() || !matches || !expected {
             self.stats.ignored_responses += 1;
             return Vec::new();
         }
+        let error = !matches!(h.rcode(), wire::RCODE_NOERROR | wire::RCODE_NXDOMAIN);
+        let Some(p) = self.pending.get_mut(&h.id) else { return Vec::new() };
+        if retrying.is_some() {
+            self.stats.tcp_answers += 1;
+        } else if let Some(i) = ask {
+            // Asked twice, it is unknown which query this answers.
+            let once = p.asks.iter().filter(|a| a.server == from).count() == 1;
+            let a = &mut p.asks[i];
+            a.done = true;
+            let rtt = (once && !a.cold && !error).then(|| now_ms.saturating_sub(a.sent_ms));
+            let copy = a.copy;
+            self.servers.answered(now_ms, from, h.id, rtt, h.rcode() == wire::RCODE_REFUSED);
+            // A copy is for measuring: used later if the others are slow.
+            if copy && (error || (p.waiting() && p.tries() == 1)) {
+                if !error && (stream || !wire::is_truncated(response)) {
+                    p.spare = Some(response.to_vec());
+                    self.schedule(now_ms, h.id);
+                }
+                return Vec::new();
+            }
+        }
         if !stream && self.cfg.tcp_retry && wire::is_truncated(response) {
-            let p = self.pending.get_mut(&h.id).expect("checked above");
-            p.truncated = Some(response.to_vec());
-            p.sent_ms = now_ms;
+            p.truncated = Some((from, response.to_vec()));
+            p.next_ms = now_ms + self.cfg.tcp_timeout_ms;
             self.stats.tcp_retries += 1;
             return alloc::vec![Action::UpstreamTcp { server: from, data: p.query.clone() }];
         }
-        if retrying {
-            self.stats.tcp_answers += 1;
+        if error && self.cfg.order != Order::Fixed && retrying.is_none() {
+            // SERVFAIL, REFUSED, …: another server may do better. This
+            // answer is kept for when none does.
+            let mut e = response.to_vec();
+            wire::strip_padding(&mut e);
+            p.error.get_or_insert(e);
+            if p.waiting() {
+                return Vec::new();
+            }
+            if let Some(data) = p.spare.take() {
+                return self.settle(now_ms, h.id, &data);
+            }
+            let asked = p.servers();
+            // A server that refuses does not serve us at all: then also one
+            // that was down, it may be back.
+            let up_only = h.rcode() != wire::RCODE_REFUSED;
+            return match self.servers.next(now_ms, &asked, up_only) {
+                Some(next) if asked.len() < self.max_asks() => {
+                    self.stats.failovers += 1;
+                    self.ask(now_ms, h.id, next, false).into_iter().collect()
+                }
+                _ => self.give_up(now_ms, h.id),
+            };
         }
+        self.settle(now_ms, h.id, response)
+    }
+
+    /// An answer to a question settled before: its server is alive.
+    fn late_answer(&mut self, now_ms: u64, h: wire::Header, from: IpAddr) {
+        self.late.retain(|l| now_ms < l.sent_ms + LATE_MS);
+        match self.late.iter().position(|l| l.id == h.id && l.server == from && h.is_response()) {
+            Some(i) => {
+                let l = self.late.remove(i).expect("just found");
+                let error = !matches!(h.rcode(), wire::RCODE_NOERROR | wire::RCODE_NXDOMAIN);
+                let rtt = (!l.cold && !error).then(|| now_ms.saturating_sub(l.sent_ms));
+                self.servers.answered(now_ms, from, h.id, rtt, h.rcode() == wire::RCODE_REFUSED);
+            }
+            None => self.stats.ignored_responses += 1,
+        }
+    }
+
+    /// `response` is the answer to `id`: cache it, pass it on.
+    fn settle(&mut self, now_ms: u64, id: u16, response: &[u8]) -> Vec<Action> {
         // Padding is for the encrypted hop (DNS over TLS): not cached, not
         // passed on (RFC 7830 §5, RFC 8467).
         let mut padless = response.to_vec();
@@ -867,13 +1172,9 @@ impl Resolver {
             self.stats.unpadded += 1;
         }
         let response = &padless[..];
-        let p = self.pending.remove(&h.id).expect("checked above");
-        self.by_question.remove(&p.key);
-        if matches!(h.rcode(), wire::RCODE_NOERROR | wire::RCODE_NXDOMAIN) {
-            self.failures.remove(&p.key);
-        }
-
-        if !matches!(h.rcode(), wire::RCODE_NOERROR | wire::RCODE_NXDOMAIN) {
+        let Some(p) = self.take(id) else { return Vec::new() };
+        let rcode = wire::Header::parse(response).map_or(wire::RCODE_SERVFAIL, |h| h.rcode());
+        if !matches!(rcode, wire::RCODE_NOERROR | wire::RCODE_NXDOMAIN) {
             // The upstream failed (SERVFAIL, REFUSED, …): not cached; stale
             // answers where there are any, else its answer.
             if p.prefetch {
@@ -886,6 +1187,7 @@ impl Resolver {
             };
             return self.failed(now_ms, p, as_sent);
         }
+        self.failures.remove(&p.key);
         let mut data = response.to_vec();
         let mut ede = None;
         let in_local_domain = self.zone.is_local_name(&p.key.question.name);
@@ -999,58 +1301,32 @@ impl Resolver {
             });
         }
 
-        // TCP retries that took too long: the truncated answer.
-        let slow: Vec<u16> = self
-            .pending
-            .iter()
-            .filter(|(_, p)| p.truncated.is_some() && p.sent_ms + self.cfg.tcp_timeout_ms <= now_ms)
-            .map(|(&id, _)| id)
-            .collect();
-        for id in slow {
-            if let Some(p) = self.pending.remove(&id) {
-                self.by_question.remove(&p.key);
-                out.extend(self.give_truncated(now_ms, p));
-            }
-        }
-
-        let timeout = self.cfg.timeout_ms;
-        let due: Vec<u16> = self
-            .pending
-            .iter()
-            .filter(|(_, p)| p.truncated.is_none() && p.sent_ms + timeout <= now_ms)
-            .map(|(&id, _)| id)
-            .collect();
+        let due: Vec<u16> = self.pending.iter().filter(|(_, p)| p.next_ms <= now_ms).map(|(&id, _)| id).collect();
         for id in due {
-            // A query nobody waits for any more (a renewal, or its clients
-            // got stale answers) is not a client's timeout.
-            if self.pending.get(&id).is_some_and(|p| !p.waiters.is_empty()) {
+            let Some(p) = self.pending.get_mut(&id) else { continue };
+            // A TCP retry that took too long: the truncated answer.
+            if p.truncated.is_some() {
+                out.extend(self.give_truncated(now_ms, id));
+                continue;
+            }
+            // The preferred server is late, another answered already.
+            if let Some(data) = p.spare.take() {
+                self.stats.hedged += 1;
+                out.extend(self.settle(now_ms, id, &data));
+                continue;
+            }
+            let last_ms = p.asks.iter().filter(|a| !a.copy).map(|a| a.sent_ms).max().unwrap_or(0);
+            let early = last_ms + self.cfg.timeout_ms.min(NEXT_SERVER_MS) > now_ms;
+            if early {
+                self.stats.hedged += 1;
+            } else if !p.waiters.is_empty() {
+                // A query nobody waits for any more (a renewal, or its
+                // clients got stale answers) is not a client's timeout.
                 self.stats.timeouts += 1;
             }
-            let retry = self
-                .pending
-                .get(&id)
-                .is_some_and(|p| p.tries < self.cfg.max_tries)
-                && !self.upstreams.is_empty();
-            if retry {
-                let n = self.upstreams.len();
-                let p = self.pending.get_mut(&id).expect("due id");
-                p.tries += 1;
-                p.upstream = (p.upstream + 1) % n;
-                p.sent_ms = now_ms;
-                out.push(Action::Upstream {
-                    server: self.upstreams[p.upstream],
-                    data: p.query.clone(),
-                });
-            } else if let Some(p) = self.pending.remove(&id) {
-                self.by_question.remove(&p.key);
-                if p.prefetch {
-                    self.stats.prefetch_failed += 1;
-                }
-                let servfail = |q: &[u8]| {
-                    let d = wire::error_response(q, wire::RCODE_SERVFAIL).unwrap_or_default();
-                    (d, Some(EDE_NO_UPSTREAM_ANSWERED))
-                };
-                out.extend(self.failed(now_ms, p, servfail));
+            match self.next_server(now_ms, id) {
+                Some(next) => out.extend(self.ask(now_ms, id, next, false)),
+                None => out.extend(self.give_up(now_ms, id)),
             }
         }
         out
@@ -1062,8 +1338,7 @@ impl Resolver {
             .values()
             .flat_map(|p| {
                 let stale = p.waiters.iter().filter_map(|w| w.stale_at);
-                let t = if p.truncated.is_some() { self.cfg.tcp_timeout_ms } else { self.cfg.timeout_ms };
-                core::iter::once(p.sent_ms + t).chain(stale)
+                core::iter::once(p.next_ms).chain(stale)
             })
             .min()
     }
@@ -1086,6 +1361,11 @@ mod tests {
         SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 100), port))
     }
 
+    /// Without copies to a second server, so a query is one action.
+    fn no_copies() -> Config {
+        Config { measure: false, ..Config::default() }
+    }
+
     fn resolver() -> Resolver {
         let mut z = Zone::new(
             "lan",
@@ -1093,7 +1373,7 @@ mod tests {
             (Ipv4Addr::new(192, 168, 1, 0), 24),
         );
         z.add("nas", Ipv4Addr::new(192, 168, 1, 10), Source::Static);
-        let mut r = Resolver::new(Config::default(), z, 0xdead_beef);
+        let mut r = Resolver::new(no_copies(), z, 0xdead_beef);
         r.set_upstreams(&[UP1, UP2]);
         r
     }
@@ -1225,7 +1505,7 @@ mod tests {
     fn without_tcp_retry_or_over_a_stream_a_truncated_answer_is_final() {
         // `tcp_retry` off: as before, the truncated answer goes out.
         let mut r = resolver();
-        r.reconfigure(Config { tcp_retry: false, ..Config::default() });
+        r.reconfigure(Config { tcp_retry: false, ..no_copies() });
         let q = build_query(0x1111, "big.example.com", TYPE_A);
         let (_, up) = upstream(&r.handle_query(0, client(5), &q));
         let (cut, _) = truncated_and_whole(&up);
@@ -1312,8 +1592,8 @@ mod tests {
         }
         let (server, up) = retry.expect("retried");
         assert_eq!(server, IpAddr::V6(v6));
-        // Only the server asked may answer.
-        assert!(r.handle_upstream(20_000, UP1, &answer(&up, Ipv4Addr::new(93, 184, 216, 34), 300)).is_empty());
+        // Only a server that was asked may answer.
+        assert!(r.handle_upstream(20_000, UP2, &answer(&up, Ipv4Addr::new(93, 184, 216, 34), 300)).is_empty());
         let a = r.handle_upstream(20_000, v6, &answer(&up, Ipv4Addr::new(93, 184, 216, 34), 300));
         assert_eq!(reply(&a).0, &client(5));
     }
@@ -1435,14 +1715,14 @@ mod tests {
         r.set_forwarded_reverse(&[(Ipv4Addr::new(10, 0, 2, 15), 24)]);
         upstream(&r.handle_query(0, client(1), &build_query(8, "3.2.0.10.in-addr.arpa", TYPE_PTR)));
         // Switched off: forwarded as before.
-        r.reconfigure(Config { special_use: false, ..Config::default() });
+        r.reconfigure(Config { special_use: false, ..no_copies() });
         upstream(&r.handle_query(0, client(1), &build_query(9, "facebookcorewwwi.onion", TYPE_A)));
         assert_eq!((r.stats.special, r.stats.forwarded), (6, 2));
     }
 
     #[test]
     fn timeout_rotates_upstreams_then_servfails() {
-        let mut r = resolver();
+        let mut r = resolver_with(Config { order: Order::Fixed, ..no_copies() });
         r.handle_query(0, client(1), &build_query(7, "slow.com", TYPE_A));
         assert_eq!(r.next_deadline(), Some(1500));
         assert!(r.poll(1499).is_empty());
@@ -1654,7 +1934,7 @@ mod tests {
         let mut r = resolver_with(Config {
             cache_entries: 3,
             max_stale_secs: 1000,
-            ..Config::default()
+            ..no_copies()
         });
         assert_eq!(r.cache_fill(0), Fill { limit: 3, ..Fill::default() });
         fill(&mut r, &build_query(1, "a.example", TYPE_A), 100);
@@ -1681,7 +1961,7 @@ mod tests {
         assert_eq!((f.live, f.evicted, f.evicted_live), (3, 2, 1));
         // The byte count follows a shrink to one entry.
         let before = f.bytes;
-        r.reconfigure(Config { cache_entries: 1, max_stale_secs: 1000, ..Config::default() });
+        r.reconfigure(Config { cache_entries: 1, max_stale_secs: 1000, ..no_copies() });
         let f = r.cache_fill(1_100_000);
         assert_eq!(f.total(), 1);
         assert!(f.bytes < before && f.bytes > 0, "{f:?}");
@@ -1689,7 +1969,7 @@ mod tests {
 
     #[test]
     fn cache_bytes_return_to_zero_when_entries_go() {
-        let mut r = resolver_with(Config { max_stale_secs: 0, ..Config::default() });
+        let mut r = resolver_with(Config { max_stale_secs: 0, ..no_copies() });
         let q = build_query(1, "gone.example", TYPE_A);
         fill(&mut r, &q, 10);
         assert!(r.cache_fill(0).bytes > 0);
@@ -1747,13 +2027,14 @@ mod tests {
     #[test]
     fn upstream_servfail_is_cached_and_the_cache_can_be_switched_off() {
         let mut r = resolver();
+        r.set_upstreams(&[UP1]);
         let (_, up) = upstream(&r.handle_query(0, client(1), &build_query(1, "bad.com", TYPE_A)));
         let fail = wire::error_response(&up, RCODE_SERVFAIL).unwrap();
         assert_eq!(rcode(reply(&r.handle_upstream(10, UP1, &fail)).1), RCODE_SERVFAIL);
         let a = r.handle_query(20, client(1), &build_query(2, "bad.com", TYPE_A));
         assert_eq!(rcode(reply(&a).1), RCODE_SERVFAIL);
         assert_eq!(r.stats.cached_failures, 1);
-        r.reconfigure(Config { fail_cache: false, ..Config::default() });
+        r.reconfigure(Config { fail_cache: false, ..no_copies() });
         upstream(&r.handle_query(30, client(1), &build_query(3, "bad.com", TYPE_A)));
         assert_eq!(r.stats.cached_failures, 1);
     }
@@ -1861,6 +2142,7 @@ mod tests {
         assert_eq!(r.stats.merged, 1);
         // SERVFAIL from upstream: counted, not cached.
         let mut r = resolver();
+        r.set_upstreams(&[UP1]);
         fill(&mut r, &q, 100);
         let a = r.handle_query(95_000, client(2), &q);
         let [_, Action::Upstream { data: up, .. }] = &a[..] else { panic!() };
@@ -1882,7 +2164,7 @@ mod tests {
         let mut r = Resolver::new(
             Config {
                 prefetch: false,
-                ..Config::default()
+                ..no_copies()
             },
             Zone::new("lan", Ipv4Addr::new(192, 168, 1, 1), (Ipv4Addr::new(192, 168, 1, 0), 24)),
             1,
@@ -1898,7 +2180,7 @@ mod tests {
         let mut r = Resolver::new(
             Config {
                 max_pending: 8,
-                ..Config::default()
+                ..no_copies()
             },
             Zone::new("lan", Ipv4Addr::new(192, 168, 1, 1), (Ipv4Addr::new(192, 168, 1, 0), 24)),
             1,
@@ -1986,8 +2268,9 @@ mod tests {
     fn stale_answer_when_the_upstream_is_slow_then_refreshed() {
         let mut r = resolver_with(Config {
             timeout_ms: 3000,
-            ..Config::default()
+            ..no_copies()
         });
+        r.set_upstreams(&[UP1]);
         let q = build_query(7, "slow.example", TYPE_A);
         fill(&mut r, &q, 100);
         // Expired: forwarded as usual, the client waits up to 1.8 s.
@@ -2016,6 +2299,7 @@ mod tests {
     #[test]
     fn stale_answer_when_the_upstream_fails_then_no_recheck_for_30_s() {
         let mut r = resolver();
+        r.set_upstreams(&[UP1]);
         let q = build_query(7, "broken.example", TYPE_A);
         fill(&mut r, &q, 100);
         let t = 200_000;
@@ -2038,7 +2322,7 @@ mod tests {
         let mut r = resolver_with(Config {
             timeout_ms: 500,
             max_tries: 2,
-            ..Config::default()
+            ..no_copies()
         });
         let q = build_query(7, "gone.example", TYPE_A);
         fill(&mut r, &q, 100);
@@ -2055,7 +2339,7 @@ mod tests {
     fn stale_answer_at_once_without_upstreams_until_the_window_ends() {
         let mut r = resolver_with(Config {
             max_stale_secs: 3600,
-            ..Config::default()
+            ..no_copies()
         });
         let q = build_query(7, "wan-down.example", TYPE_A);
         fill(&mut r, &q, 100);
@@ -2071,7 +2355,7 @@ mod tests {
         // Switched off: SERVFAIL as soon as the entry expired.
         let mut r = resolver_with(Config {
             max_stale_secs: 0,
-            ..Config::default()
+            ..no_copies()
         });
         fill(&mut r, &q, 100);
         r.set_upstreams::<Ipv4Addr>(&[]);
@@ -2142,6 +2426,7 @@ mod tests {
 
         // An upstream's own error goes through as it came (its ID aside).
         let mut r = resolver();
+        r.set_upstreams(&[UP1]);
         let (_, up) = upstream(&r.handle_query(0, client(1), &with_edns("fail.example")));
         let (_, _, end) = wire::parse_query(&up).unwrap();
         let mut fail = wire::build_response(&up, end, RCODE_SERVFAIL, &[], false);
@@ -2296,7 +2581,7 @@ mod tests {
     #[test]
     fn nxdomain_mode_and_blocking_off() {
         let mut r = blocking();
-        r.reconfigure(Config { block_nxdomain: true, ..Config::default() });
+        r.reconfigure(Config { block_nxdomain: true, ..no_copies() });
         let lan = View::network(0);
         let a = r.handle_query_in(0, client(1), lan, &build_query(1, "ads.example.com", TYPE_A));
         let (_, d) = reply(&a);
@@ -2307,5 +2592,212 @@ mod tests {
         r.set_block(None);
         upstream(&r.handle_query_in(0, client(4), lan, &build_query(4, "ads.example.com", TYPE_A)));
         assert!(r.block_hits.is_empty());
+    }
+
+    /// A SERVFAIL (or other error) answer to `q`.
+    fn error(q: &[u8], rcode: u8) -> Vec<u8> {
+        let (_, _, end) = wire::parse_query(q).unwrap();
+        wire::build_response(q, end, rcode, &[], false)
+    }
+
+    const IP: Ipv4Addr = Ipv4Addr::new(93, 184, 216, 34);
+    const UP3: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+
+    #[test]
+    fn a_slow_server_gets_company_and_the_first_answer_counts() {
+        let mut r = resolver();
+        let (s, up) = upstream(&r.handle_query(0, client(1), &build_query(7, "a.com", TYPE_A)));
+        assert_eq!((s, r.next_deadline()), (IpAddr::V4(UP1), Some(150)));
+        assert!(r.poll(149).is_empty());
+        let (s, again) = upstream(&r.poll(150));
+        assert_eq!((s, &again), (IpAddr::V4(UP2), &up), "the same query");
+        let a = r.handle_upstream(165, UP2, &answer(&up, IP, 60));
+        assert_eq!(reply(&a).0, &client(1));
+        // The first server's answer comes late: no second reply, but it is
+        // alive.
+        assert!(r.handle_upstream(400, UP1, &answer(&up, IP, 60)).is_empty());
+        assert_eq!((r.stats.hedged, r.stats.timeouts, r.stats.ignored_responses), (1, 0, 0));
+        let st = r.server_status(400);
+        assert_eq!((st[0].answered, st[0].rtt_ms, st[0].preferred), (1, Some(400), true));
+        // A forged late answer (nobody was asked) is ignored.
+        assert!(r.handle_upstream(401, UP1, &answer(&up, IP, 60)).is_empty());
+        assert_eq!(r.stats.ignored_responses, 1);
+    }
+
+    #[test]
+    fn a_dead_first_server_costs_a_few_queries_not_all() {
+        let mut r = resolver();
+        for i in 0..10u16 {
+            let t = u64::from(i) * 2_000 % 18_001;
+            let name = alloc::format!("n{i}.com");
+            let (s, up) = upstream(&r.handle_query(t, client(1), &build_query(i, &name, TYPE_A)));
+            let (s, t) = if s == UP1 { (upstream(&r.poll(t + 150)).0, t + 150) } else { (s, t) };
+            assert_eq!(s, UP2);
+            assert_eq!(r.handle_upstream(t + 10, UP2, &answer(&up, IP, 60)).len(), 1);
+        }
+        let st = r.server_status(18_000);
+        assert_eq!((st[0].asked, st[1].asked, st[1].preferred), (3, 10, true), "{st:?}");
+        assert_eq!((r.stats.hedged, r.stats.timeouts, r.switches()), (3, 0, 1));
+    }
+
+    #[test]
+    fn a_failed_connection_moves_its_queries_at_once() {
+        let mut r = resolver();
+        let (_, a) = upstream(&r.handle_query(0, client(1), &build_query(1, "a.com", TYPE_A)));
+        let (_, b) = upstream(&r.handle_query(0, client(2), &build_query(2, "b.com", TYPE_A)));
+        let moved = r.upstream_failed(5, IpAddr::V4(UP1), true);
+        assert!(matches!(&moved[..], [Action::Upstream { server: x, .. }, Action::Upstream { server: y, .. }] if *x == UP2 && *y == UP2), "{moved:?}");
+        assert_eq!(r.handle_upstream(20, UP2, &answer(&a, IP, 60)).len(), 1);
+        assert_eq!(r.handle_upstream(20, UP2, &answer(&b, IP, 60)).len(), 1);
+        // Skipped from now on.
+        assert_eq!(upstream(&r.handle_query(30, client(1), &build_query(3, "c.com", TYPE_A))).0, UP2);
+        assert_eq!((r.stats.failovers, r.stats.timeouts), (2, 0));
+    }
+
+    #[test]
+    fn a_closed_connection_repeats_the_query_even_with_one_server() {
+        let mut r = resolver();
+        r.set_upstreams(&[UP1]);
+        let (_, q) = upstream(&r.handle_query(0, client(1), &build_query(1, "a.com", TYPE_A)));
+        assert_eq!(upstream(&r.upstream_failed(5, IpAddr::V4(UP1), false)), (IpAddr::V4(UP1), q.clone()));
+        assert_eq!(r.handle_upstream(20, UP1, &answer(&q, IP, 60)).len(), 1);
+        // A connection that cannot be made: the retry waits its time, and
+        // after the last one the client hears of it.
+        let mut t = 1_000;
+        upstream(&r.handle_query(t, client(1), &build_query(1, "b.com", TYPE_A)));
+        for _ in 0..2 {
+            assert!(r.upstream_failed(t, IpAddr::V4(UP1), true).is_empty());
+            t += 1_500;
+            assert!(r.poll(t - 1).is_empty());
+            upstream(&r.poll(t));
+        }
+        assert_eq!(rcode(reply(&r.upstream_failed(t, IpAddr::V4(UP1), true)).1), RCODE_SERVFAIL);
+        assert_eq!(r.next_deadline(), None);
+    }
+
+    #[test]
+    fn an_error_is_the_answer_only_if_every_server_gives_one() {
+        let mut r = resolver();
+        r.set_upstreams(&[UP1, UP2, UP3]);
+        let (_, q) = upstream(&r.handle_query(0, client(1), &build_query(1, "a.com", TYPE_A)));
+        assert_eq!(upstream(&r.handle_upstream(10, UP1, &error(&q, RCODE_SERVFAIL))).0, UP2);
+        assert_eq!(upstream(&r.handle_upstream(20, UP2, &error(&q, RCODE_REFUSED))).0, UP3);
+        assert_eq!(rcode(reply(&r.handle_upstream(30, UP3, &answer(&q, IP, 60))).1), RCODE_NOERROR);
+        let (_, q) = upstream(&r.handle_query(40, client(1), &build_query(9, "b.com", TYPE_A)));
+        upstream(&r.handle_upstream(50, UP1, &error(&q, RCODE_SERVFAIL)));
+        upstream(&r.handle_upstream(60, UP2, &error(&q, RCODE_REFUSED)));
+        let a = r.handle_upstream(70, UP3, &error(&q, RCODE_REFUSED));
+        let (_, d) = reply(&a);
+        assert_eq!((rcode(d), wire::Header::parse(d).unwrap().id), (RCODE_SERVFAIL, 9), "the first one");
+        // An error while the other server still works on it: wait for that.
+        let (_, q) = upstream(&r.handle_query(80, client(1), &build_query(2, "c.com", TYPE_A)));
+        upstream(&r.poll(230));
+        assert!(r.handle_upstream(240, UP1, &error(&q, RCODE_SERVFAIL)).is_empty());
+        assert_eq!(rcode(reply(&r.handle_upstream(250, UP2, &answer(&q, IP, 60))).1), RCODE_NOERROR);
+    }
+
+    #[test]
+    fn a_refusal_gives_a_server_that_was_down_another_chance() {
+        let mut r = resolver();
+        r.upstream_failed(0, IpAddr::V4(UP1), true);
+        let (s, q) = upstream(&r.handle_query(10, client(1), &build_query(1, "a.com", TYPE_A)));
+        assert_eq!(s, UP2);
+        assert_eq!(upstream(&r.handle_upstream(20, UP2, &error(&q, RCODE_REFUSED))).0, UP1);
+        assert_eq!(rcode(reply(&r.handle_upstream(30, UP1, &answer(&q, IP, 60))).1), RCODE_NOERROR);
+        // SERVFAIL (the name is broken) does not wait for a dead server.
+        r.upstream_failed(40, IpAddr::V4(UP1), true);
+        let (_, q) = upstream(&r.handle_query(50, client(1), &build_query(1, "b.com", TYPE_A)));
+        assert_eq!(rcode(reply(&r.handle_upstream(60, UP2, &error(&q, RCODE_SERVFAIL))).1), RCODE_SERVFAIL);
+    }
+
+    #[test]
+    fn every_server_is_asked_before_giving_up() {
+        let mut r = resolver();
+        let ups = [UP1, UP2, UP3, Ipv4Addr::new(4, 4, 4, 4)];
+        r.set_upstreams(&ups);
+        let mut asked = vec![upstream(&r.handle_query(0, client(1), &build_query(1, "a.com", TYPE_A))).0];
+        let mut t = 0;
+        let servfail = loop {
+            t = r.next_deadline().expect("pending").max(t);
+            match &r.poll(t)[..] {
+                [Action::Upstream { server, .. }] => asked.push(*server),
+                a => break rcode(reply(a).1),
+            }
+        };
+        assert_eq!((asked, servfail), (ups.map(IpAddr::V4).to_vec(), RCODE_SERVFAIL));
+        assert_eq!(t, 150 + 1000 + 1000 + 1500);
+    }
+
+    #[test]
+    fn strict_order_waits_for_the_first_server() {
+        let mut r = resolver_with(Config { order: Order::Strict, ..Config::default() });
+        let (s, _) = upstream(&r.handle_query(0, client(1), &build_query(1, "a.com", TYPE_A)));
+        assert_eq!((s, r.next_deadline()), (IpAddr::V4(UP1), Some(1500)));
+        assert_eq!(upstream(&r.poll(1500)).0, UP2);
+        r.upstream_failed(1600, IpAddr::V4(UP1), true);
+        assert_eq!(upstream(&r.handle_query(1700, client(1), &build_query(1, "b.com", TYPE_A))).0, UP2);
+        assert_eq!(upstream(&r.handle_query(3700, client(1), &build_query(1, "c.com", TYPE_A))).0, UP1);
+    }
+
+    /// `n` questions, one a second from `t0`; the servers answer in order
+    /// of `ms`. Returns the address each client got.
+    fn ask_all(r: &mut Resolver, t0: u64, n: u64, ms: &[(Ipv4Addr, u64, Ipv4Addr)]) -> Vec<Ipv4Addr> {
+        let mut got = Vec::new();
+        for i in 0..n {
+            let t = t0 + i * 1000;
+            let acts = r.handle_query(t, client(1), &build_query(1, &alloc::format!("q{t}.com"), TYPE_A));
+            let mut due: Vec<(u64, Ipv4Addr, Ipv4Addr, Vec<u8>)> = Vec::new();
+            for a in acts {
+                let Action::Upstream { server, data } = a else { panic!("{a:?}") };
+                let &(s, rtt, ip) = ms.iter().find(|m| server == m.0).unwrap();
+                due.push((t + rtt, s, ip, data));
+            }
+            due.sort();
+            for (at, s, ip, q) in due {
+                for a in r.poll(at).into_iter().chain(r.handle_upstream(at, s, &answer(&q, ip, 60))) {
+                    if let Action::Reply { data, .. } = a {
+                        got.extend(wire::answer_ipv4s(&data, &wire::records(&data).unwrap()));
+                    }
+                }
+            }
+        }
+        got
+    }
+
+    #[test]
+    fn a_clearly_faster_server_takes_over_and_copies_never_change_answers() {
+        let mut r = resolver_with(Config::default());
+        let (a, b) = (Ipv4Addr::new(93, 0, 0, 1), Ipv4Addr::new(93, 0, 0, 2));
+        // Until the switch every client gets the preferred server's answer,
+        // though the other one's comes first.
+        let got = ask_all(&mut r, 0, 300, &[(UP1, 60, a), (UP2, 10, b)]);
+        assert_eq!(got.len(), 300, "one answer each");
+        let first_b = got.iter().position(|&x| x == b).expect("switched");
+        assert!(got[..first_b].iter().all(|&x| x == a) && got[first_b..].iter().all(|&x| x == b));
+        assert!(r.server_status(300_000)[1].preferred);
+        assert_eq!((r.switches(), r.stats.hedged), (1, 0));
+        assert!((8..=20).contains(&r.stats.copies), "{}", r.stats.copies);
+        // About the same speed: no change.
+        let mut r = resolver_with(Config::default());
+        let got = ask_all(&mut r, 0, 1200, &[(UP1, 13, a), (UP2, 11, b)]);
+        assert!(got.len() == 1200 && got.iter().all(|&x| x == a));
+        assert!(r.stats.copies > 0);
+    }
+
+    #[test]
+    fn a_copy_answers_when_the_preferred_server_is_late() {
+        let mut r = resolver_with(Config::default());
+        ask_all(&mut r, 0, 1, &[(UP1, 10, IP)]);
+        let a = r.handle_query(61_000, client(1), &build_query(1, "x.com", TYPE_A));
+        let [Action::Upstream { server, data: q }, Action::Upstream { server: other, .. }] = &a[..] else { panic!("{a:?}") };
+        assert_eq!((*server, *other), (IpAddr::V4(UP1), IpAddr::V4(UP2)));
+        assert!(r.handle_upstream(61_010, UP2, &answer(q, IP, 60)).is_empty(), "kept");
+        assert_eq!(r.next_deadline(), Some(61_150));
+        assert_eq!(reply(&r.poll(61_150)).0, &client(1));
+        // The preferred server fails: the copy's answer at once.
+        let a = r.handle_query(61_200, client(1), &build_query(1, "y.com", TYPE_A));
+        let [Action::Upstream { data: q, .. }, Action::Upstream { .. }] = &a[..] else { panic!("{a:?}") };
+        assert!(r.handle_upstream(61_210, UP2, &answer(q, IP, 60)).is_empty());
+        assert_eq!(rcode(reply(&r.handle_upstream(61_220, UP1, &error(q, RCODE_SERVFAIL))).1), RCODE_NOERROR);
     }
 }

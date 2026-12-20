@@ -457,6 +457,16 @@ fn shaping_and_dns_checks() {
 }
 
 #[test]
+fn dns_strict_order_is_off_by_default() {
+    let c = parse("version = 2\n").unwrap();
+    assert!(!c.dns.strict_order);
+    assert!(!c.to_toml().contains("strict_order"), "the default is written as nothing");
+    let on = parse("version = 2\n[dns]\nstrict_order = true\n").unwrap();
+    assert!(on.dns.strict_order);
+    assert!(on.to_toml().contains("strict_order = true"));
+}
+
+#[test]
 fn dns_prefetch_is_on_by_default() {
     let c = Config::default();
     assert!(c.dns.prefetch);

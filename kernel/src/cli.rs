@@ -599,6 +599,26 @@ fn status(ctx: &Ctx, wan: &str) {
             "dns-tcp  : upstream: {} truncated answers asked again, {} whole, {} truncated given ({} connections, {} failed, {} not tried)",
             st.tcp_retries, st.tcp_answers, st.tcp_fallbacks, u.queries, u.failures, u.busy
         );
+        let (servers, switches) = svc.dns_servers();
+        println!(
+            "dns-up   : {} asked a second server (slow), {} the next (failed); {} copies to compare, {switches} changes",
+            st.hedged, st.failovers, st.copies
+        );
+        for u in servers {
+            println!(
+                "dns-up   : {}{}: {}, {} asked, {} answered, down {} time(s)",
+                u.ip,
+                if u.preferred { " (preferred)" } else { "" },
+                match (u.down_ms, u.rtt_ms) {
+                    (Some(ms), _) => alloc::format!("down, tried again in {} s", ms.div_ceil(1000)),
+                    (None, Some(ms)) => alloc::format!("{ms} ms"),
+                    (None, None) => String::from("not timed yet"),
+                },
+                u.asked,
+                u.answered,
+                u.failures
+            );
+        }
         for l in svc.dot_status_lines() {
             println!("dns-tls  : {l}");
         }

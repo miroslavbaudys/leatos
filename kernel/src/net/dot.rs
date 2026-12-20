@@ -8,7 +8,7 @@
 //! answers by ID and question as for UDP. A failed handshake (a bad
 //! certificate, no answer) backs that server off for [`BACKOFF_MIN`]
 //! doubling to [`BACKOFF_MAX`]; its queries are dropped meanwhile and the
-//! resolver's retry goes to the next server. Strict: nothing falls back to
+//! resolver is told and asks the next server at once. Strict: nothing falls back to
 //! plain DNS.
 //!
 //! The kernel supplies the TLS layer's randomness (`entropy`), the clock
@@ -94,6 +94,26 @@ pub struct Counters {
     pub dropped: u64,
     pub connects: u64,
     pub failures: u64,
+}
+
+/// What became of a query ([`Dot::send`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sent {
+    Now,
+    /// It waits for the connection to open.
+    Connecting,
+    /// Not sent: the server is backed off, or no connection can be made.
+    Failed,
+}
+
+/// What [`Dot::step`] found.
+#[derive(Default)]
+pub struct Events {
+    /// (server, DNS message).
+    pub answers: Vec<(IpAddr, Vec<u8>)>,
+    /// Connections that ended, with the queries on them: (server, whether
+    /// it failed; else one that was open closed, which is normal).
+    pub ended: Vec<(IpAddr, bool)>,
 }
 
 struct Link {
@@ -252,14 +272,14 @@ impl Dot {
     }
 
     /// Queue `query` for the upstream at `ip`, connecting if needed.
-    pub fn send(&mut self, wan: &mut HostIf, ip: IpAddr, query: &[u8]) {
+    pub fn send(&mut self, wan: &mut HostIf, ip: IpAddr, query: &[u8]) -> Sent {
         let Some(i) = self.links.iter().position(|l| l.up.ip == ip) else {
-            return;
+            return Sent::Failed;
         };
         let now = timer::Instant::now();
         if self.links[i].retry_at.is_some_and(|t| now < t) {
             self.links[i].n.dropped += 1;
-            return;
+            return Sent::Failed;
         }
         if !self.links[i].conn.as_ref().is_some_and(Conn::usable) {
             self.open(i, wan);
@@ -271,6 +291,9 @@ impl Dot {
             c.send(&proto_dns::wire::pad(query, proto_dns::wire::QUERY_PAD_BLOCK));
             l.n.queries += 1;
             l.last_used = now;
+            if *c.state() == State::Open { Sent::Now } else { Sent::Connecting }
+        } else {
+            Sent::Failed
         }
     }
 
@@ -341,9 +364,9 @@ impl Dot {
     }
 
     /// Move bytes between the TCP sockets and the TLS connections; returns
-    /// the answers (server, DNS message).
-    pub fn step(&mut self, wan: &mut HostIf) -> Vec<(IpAddr, Vec<u8>)> {
-        let mut out = Vec::new();
+    /// the answers and the connections that ended.
+    pub fn step(&mut self, wan: &mut HostIf) -> Events {
+        let mut out = Events::default();
         let mut buf = [0u8; 4096];
         let now = timer::Instant::now();
         let clock_known = wallclock::now().is_some();
@@ -370,29 +393,37 @@ impl Dot {
             }
             while let Some(r) = c.pop_response() {
                 l.n.answers += 1;
-                out.push((l.up.ip, r));
+                out.answers.push((l.up.ip, r));
             }
             let peer_gone = matches!(
                 s.state(),
                 TcpState::Closed | TcpState::CloseWait | TcpState::TimeWait | TcpState::Closing | TcpState::LastAck
             );
+            let ip = l.up.ip;
             match c.state().clone() {
                 State::Failed(e) => {
+                    out.ended.push((ip, true));
                     self.drop_conn(i, wan);
                     self.fail(i, alloc::format!("{e}"));
                 }
                 State::Handshaking if peer_gone => {
+                    out.ended.push((ip, true));
                     self.drop_conn(i, wan);
                     self.fail(i, String::from("connection refused or closed during the handshake"));
                 }
                 State::Handshaking if now.saturating_duration_since(l.opened) > CONNECT_TIMEOUT => {
+                    out.ended.push((ip, true));
                     self.drop_conn(i, wan);
                     self.fail(i, String::from("no answer (TCP or TLS handshake timed out)"));
                 }
                 State::Handshaking => {}
-                State::Closed => self.close(i, wan),
+                State::Closed => {
+                    out.ended.push((ip, false));
+                    self.close(i, wan);
+                }
                 State::Open if peer_gone => {
                     // The server closed an idle connection: normal.
+                    out.ended.push((ip, false));
                     c.tcp_closed();
                     self.close(i, wan);
                 }
@@ -414,6 +445,7 @@ impl Dot {
                         );
                     }
                     if now.saturating_duration_since(l.last_used) > IDLE || (clock_known && c.opened_without_time()) {
+                        out.ended.push((ip, false));
                         self.close(i, wan);
                     }
                 }

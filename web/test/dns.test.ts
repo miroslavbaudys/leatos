@@ -48,3 +48,19 @@ test("a refused local name opens by its index", async () => {
   assert.deepEqual(rows("dnshosts").map((tr) => tr.classList.contains("open")), [false, true]);
   assert.equal(field(rows("dnshosts")[1], "ip").dataset.path, "dns.host[1].ip");
 });
+
+test("upstream servers: how each is used, with its TLS connection (IPv4, IPv6, with a port)", async () => {
+  const { renderDnsStatus } = await import("../src/pages/dns");
+  const box = document.getElementById("dnsst") ?? document.body.appendChild(Object.assign(document.createElement("div"), { id: "dnsst" }));
+  const srv = (ip: string, o = {}) => ({ ip, preferred: false, down_ms: null, rtt_ms: 12, asked: 5, answered: 4, failures: 0, ...o });
+  const dot = (server: string, connects: number) => ({ server, port: 853, state: "open", tls: "TLSv1_3", queries: 1, answers: 1, dropped: 0, connects, failures: 0, error: null });
+  renderDnsStatus({ dns: {
+    source: "config", upstreams: [], hedged: 1, failovers: 2, copies: 3, switches: 4,
+    servers: [srv("1.1.1.1", { down_ms: 1500, rtt_ms: null }), srv("2606:4700:4700::1111", { preferred: true }), srv("9.9.9.9")],
+    tls: [dot("1.1.1.1#a.example", 11), dot("[2606:4700:4700::1111]:853#a.example", 22), dot("9.9.9.9:8853#b.example", 33)],
+  } } as any);
+  const trs = [...box.querySelectorAll("table tr")].filter((tr: any) => tr.querySelector("td.mono"));
+  assert.deepEqual(trs.map((tr: any) => tr.querySelector(".pill").textContent), ["down", "preferred", "standby"]);
+  assert.deepEqual(trs.map((tr: any) => tr.querySelectorAll("td")[2].textContent), ["–", "12 ms", "12 ms"]);
+  assert.deepEqual(trs.map((tr: any) => tr.querySelectorAll("td")[7].textContent), ["11", "22", "33"]);
+});

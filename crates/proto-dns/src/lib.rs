@@ -9,6 +9,7 @@
 //! - [`resolver`]: zone → special-use → block → cache → upstream, with retries
 //!   and merging
 //! - [`tcp`]: DNS over TCP framing for one client connection (bounded)
+//! - [`upstream`]: which upstream server to ask (health, speed)
 //!
 //! Design rules (see `docs/architecture.md`): `#![no_std]` + `alloc`,
 //! sans-IO (bytes and `now_ms` in, [`resolver::Action`]s out).
@@ -26,5 +27,6 @@ pub mod resolver;
 mod siphash;
 pub mod special;
 pub mod tcp;
+pub mod upstream;
 pub mod wire;
 pub mod zone;

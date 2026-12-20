@@ -24,7 +24,7 @@ use crate::config;
 use crate::config::schema::{HostName, LocalHost, NameVisibility};
 use crate::net::dns_tcp;
 use crate::net::dns_up_tcp::UpTcp;
-use crate::net::dot::Dot;
+use crate::net::dot::{Dot, Sent};
 use crate::net::mdns::Mdns;
 use crate::net::ntp::{self, Ntp};
 use crate::net::datapath::WAN;
@@ -371,9 +371,9 @@ impl Upstream {
 
     /// A query to `to` from a fresh port (the source address toward it:
     /// `local::source`; none yet, no WAN address: not sent, the resolver
-    /// retries).
-    fn send(&mut self, sh: &Shared, to: SocketAddr, data: &[u8], now: u64) {
-        let Some(src) = local::source(WAN, to.ip()) else { return };
+    /// is told: `false`).
+    fn send(&mut self, sh: &Shared, to: SocketAddr, data: &[u8], now: u64) -> bool {
+        let Some(src) = local::source(WAN, to.ip()) else { return false };
         let i = if self.fixed {
             0
         } else {
@@ -392,6 +392,7 @@ impl Upstream {
         if let Some(e) = ends(src, sl.port, to) {
             local::send(sh, WAN, &e, fwd::udp::TTL, data);
         }
+        true
     }
 
     fn expire(&mut self, now: u64) {
@@ -469,6 +470,8 @@ fn resolver_config(d: &config::Dns) -> resolver::Config {
         max_stale_secs: d.stale_secs,
         special_use: d.special_use,
         fail_cache: d.fail_cache,
+        order: d.order,
+        measure: d.measure,
         // Over TLS the first query after a while also waits for TCP and
         // the TLS handshake (two more round trips).
         timeout_ms: if d.tls { 3000 } else { 1500 },
@@ -757,6 +760,12 @@ impl LanServices {
             let list: Vec<String> = d.upstreams.iter().map(|u| alloc::format!("{u}")).collect();
             println!("  dns upstreams   : {} (plain DNS)", list.join(", "));
         }
+    }
+
+    /// Per upstream server: preferred, down, response time, counters; and
+    /// how often another became the preferred one.
+    pub fn dns_servers(&self) -> (Vec<proto_dns::upstream::ServerStatus>, u64) {
+        (self.dns.server_status(now_ms()), self.dns.switches())
     }
 
     /// Where the upstreams come from (status page, CLI).
@@ -1204,7 +1213,8 @@ impl LanServices {
     /// Send resolver output: answers to clients go out on the socket of
     /// the network the client is on.
     fn send_dns(&mut self, hosts: &mut [HostIf], sh: &Shared, actions: Vec<Action>) {
-        // TCP retries that could not start: their clients' fallbacks.
+        // Queries that could not be sent: the next server, or (a TCP
+        // retry) their clients' fallbacks. Bounded by the tries per query.
         let mut more = Vec::new();
         for a in actions {
             match a {
@@ -1289,14 +1299,19 @@ impl LanServices {
                 }
                 // Strict: with `dns.tls` never UDP, also when TLS is unavailable.
                 Action::Upstream { server, data } if self.tls => {
-                    if let Some(dot) = self.dot.as_mut() {
-                        dot.send(&mut hosts[0], server, &data);
+                    let sent = self.dot.as_mut().map_or(Sent::Failed, |dot| dot.send(&mut hosts[0], server, &data));
+                    match sent {
+                        Sent::Now => {}
+                        Sent::Connecting => self.dns.upstream_connecting(server),
+                        Sent::Failed => more.extend(self.dns.upstream_failed(now_ms(), server, true)),
                     }
                 }
                 Action::Upstream { server, data } => {
                     let to = SocketAddr::new(server, self.udp_port(server));
-                    if let Some(up) = self.upstream.as_mut() {
-                        up.send(sh, to, &data, now_ms());
+                    if let Some(up) = self.upstream.as_mut()
+                        && !up.send(sh, to, &data, now_ms())
+                    {
+                        more.extend(self.dns.upstream_failed(now_ms(), server, true));
                     }
                 }
                 // Same port as over UDP (RFC 7766: a server takes both).
@@ -1465,12 +1480,20 @@ impl LanServices {
             self.send_dns(hosts, sh, actions);
         }
         let wan_changed = self.wan_changed;
+        if wan_changed {
+            self.dns.upstreams_reset();
+        }
         if let Some(dot) = self.dot.as_mut() {
             if core::mem::take(&mut self.wan_changed) {
                 dot.wan_changed(&mut hosts[0]);
             }
-            for (from, answer) in dot.step(&mut hosts[0]) {
+            let events = dot.step(&mut hosts[0]);
+            for (from, answer) in events.answers {
                 let actions = self.dns.handle_upstream_tcp(now_ms(), from, &answer);
+                self.send_dns(hosts, sh, actions);
+            }
+            for (server, failed) in events.ended {
+                let actions = self.dns.upstream_failed(now_ms(), server, failed);
                 self.send_dns(hosts, sh, actions);
             }
         }

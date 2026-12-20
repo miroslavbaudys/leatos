@@ -11,29 +11,43 @@
 # over TCP check. huge.isp.example: about 2 KB (ten strings), more than
 # the router's EDNS 1232: dnsmasq truncates it over UDP, the router asks
 # again over TCP (net::dns_up_tcp).
+#
+# With lab_dns2=1 (LAB_DNS_SERVERS) a second one on 203.0.113.2, with the
+# same answers: second-stop takes that address off the interface (the
+# server is gone without a word), second-start puts it back. Both answer
+# every name below servers.isp.example, so each query can be a new one.
 bb=/usr/bin/busybox
 bx=/usr/bin/busybox-extras
 s=$($bb printf '%0200d' 0)
 big="--txt-record=big.isp.example,$s,$s,$s,$s"
 huge="--txt-record=huge.isp.example,$s,$s,$s,$s,$s,$s,$s,$s,$s,$s"
+any="--address=/servers.isp.example/203.0.113.90"
+second() { $bb grep -q 'lab_dns2=1' /proc/cmdline; }
 case "$1" in
   start)
     $bx dnsd -c /etc/dnsd.conf -i 127.0.0.1 -p 5301 -t 12 >/dev/console 2>&1 </dev/null &
     echo $! >/tmp/dnsd.pid
     /usr/sbin/dnsmasq --conf-file=/dev/null --no-resolv --no-hosts --cache-size=0 --server=127.0.0.1#5301 \
       --listen-address=203.0.113.1 --bind-interfaces --port=53 --user=root --local-ttl=12 "$big" "$huge" \
-      --pid-file=/tmp/dnsmasq-plain.pid --log-facility=/tmp/dnsmasq-plain.log || exit 1
+      "$any" --pid-file=/tmp/dnsmasq-plain.pid --log-facility=/tmp/dnsmasq-plain.log || exit 1
+    if second; then
+      /usr/sbin/dnsmasq --conf-file=/dev/null --no-resolv --no-hosts --cache-size=0 --server=127.0.0.1#5301 \
+        --listen-address=203.0.113.2 --bind-interfaces --port=53 --user=root --local-ttl=12 "$big" "$huge" \
+        "$any" --pid-file=/tmp/dnsmasq-second.pid --log-facility=/tmp/dnsmasq-second.log || exit 1
+    fi
     if [ -f /etc/dot/server.pem ]; then
       /usr/sbin/dnsmasq --conf-file=/dev/null --no-resolv --no-hosts --addn-hosts=/tmp/dot-hosts \
         --listen-address=127.0.0.1 --bind-interfaces --port=5300 --user=root --local-ttl=12 "$big" "$huge" \
-        --pid-file=/tmp/dnsmasq.pid --log-queries --log-facility=/tmp/dot.log || exit 1
+        "$any" --pid-file=/tmp/dnsmasq.pid --log-queries --log-facility=/tmp/dot.log || exit 1
     fi
     ;;
   stop)
-    for f in /tmp/dnsd.pid /tmp/dnsmasq-plain.pid /tmp/dnsmasq.pid; do
+    for f in /tmp/dnsd.pid /tmp/dnsmasq-plain.pid /tmp/dnsmasq-second.pid /tmp/dnsmasq.pid; do
       [ -f "$f" ] && $bb kill "$($bb cat "$f")" 2>/dev/null
       $bb rm -f "$f"
     done
     ;;
-  *) echo "usage: lab-dns start|stop" >&2; exit 2 ;;
+  second-stop) $bb ip addr del 203.0.113.2/24 dev "$($bb cat /tmp/wan-if)" ;;
+  second-start) $bb ip addr add 203.0.113.2/24 dev "$($bb cat /tmp/wan-if)" ;;
+  *) echo "usage: lab-dns start|stop|second-start|second-stop" >&2; exit 2 ;;
 esac

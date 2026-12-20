@@ -15,11 +15,12 @@ use libfuzzer_sys::fuzz_target;
 use proto_dns::block::{BlockSet, HashKey, ListBuilder};
 use proto_dns::resolver::{Action, Config, Resolver};
 use proto_dns::special;
+use proto_dns::upstream::Order;
 use proto_dns::wire::{self, Rdata};
 use proto_dns::zone::{Source, View, Zone};
 use leatos_fuzz::{Addr, damage};
 
-const UP: [Ipv4Addr; 2] = [Ipv4Addr::new(9, 9, 9, 9), Ipv4Addr::new(1, 1, 1, 1)];
+const UP: [Ipv4Addr; 3] = [Ipv4Addr::new(9, 9, 9, 9), Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(8, 8, 4, 4)];
 const NAMES: &[&str] = &[
     "example.com",
     "www.example.com",
@@ -72,6 +73,13 @@ enum Op {
     RawUpstream { server: bool, stream: bool, data: Vec<u8> },
     /// The TCP retry of the last upstream query (or of another ID) failed.
     TcpFailed { server: bool, other_id: Option<u16> },
+    /// Answer an earlier upstream query (a hedge's loser, a copy, late).
+    Earlier { back: u8, rcode: u8 },
+    /// A server's connection failed or closed, or is being opened.
+    Failed { server: u8, down: bool },
+    Connecting(u8),
+    WanChanged,
+    Order(u8),
     Tick(u16),
     WireHelpers(Vec<u8>),
 }
@@ -152,6 +160,8 @@ fuzz_target!(|ops: Vec<Op>| {
     let mut now = 1_000u64;
     let mut last_up: Option<(core::net::IpAddr, Vec<u8>)> = None;
     let mut asked: Vec<SocketAddr> = Vec::new();
+    let mut sent: Vec<(core::net::IpAddr, Vec<u8>)> = Vec::new();
+    let mut replies = 0usize;
     for op in ops.into_iter().take(150) {
         let actions = match op {
             Op::Query { client: c, view, tcp, id, name, qtype, edns, noise, to } => {
@@ -212,6 +222,26 @@ fuzz_target!(|ops: Vec<Op>| {
                 };
                 r.upstream_tcp_failed(now, core::net::IpAddr::V4(UP[usize::from(server)]), id)
             }
+            Op::Earlier { back, rcode } => {
+                let Some((server, q)) = sent.iter().rev().nth(back as usize) else { continue };
+                let Ok((_, _, end)) = wire::parse_query(q) else { continue };
+                let resp = wire::build_response(q, end, rcode % 6, &[(Rdata::A(Ipv4Addr::new(93, 1, 2, 3)), 60)], false);
+                r.handle_upstream(now, *server, &resp)
+            }
+            Op::Failed { server, down } => r.upstream_failed(now, core::net::IpAddr::V4(UP[server as usize % UP.len()]), down),
+            Op::Connecting(server) => {
+                r.upstream_connecting(core::net::IpAddr::V4(UP[server as usize % UP.len()]));
+                continue;
+            }
+            Op::WanChanged => {
+                r.upstreams_reset();
+                continue;
+            }
+            Op::Order(o) => {
+                let order = [Order::Adaptive, Order::Strict, Order::Fixed][o as usize % 3];
+                r.reconfigure(Config { order, ..r_cfg.clone() });
+                continue;
+            }
             Op::Tick(ms) => {
                 now += u64::from(ms) * 10;
                 r.poll(now)
@@ -232,6 +262,7 @@ fuzz_target!(|ops: Vec<Op>| {
             match a {
                 Action::Upstream { server, data } => {
                     assert!(matches!(server, core::net::IpAddr::V4(a) if UP.contains(&a)), "query to a server that is not an upstream: {server}");
+                    sent.push((server, data.clone()));
                     last_up = Some((server, data));
                 }
                 Action::UpstreamTcp { server, data } => {
@@ -239,6 +270,8 @@ fuzz_target!(|ops: Vec<Op>| {
                     last_up = Some((server, data));
                 }
                 Action::Reply { to, data, tcp, from } => {
+                    replies += 1;
+                    assert!(replies <= asked.len(), "more replies than queries");
                     assert!(asked.contains(&to), "reply to {to}, who never asked");
                     assert!(from.is_none_or(|f| ASKED.iter().any(|&a| core::net::IpAddr::V4(a) == f)), "reply from {from:?}, never asked");
                     assert!(tcp || data.len() <= 65_535);
@@ -246,4 +279,12 @@ fuzz_target!(|ops: Vec<Op>| {
             }
         }
     }
+    // Nobody answers any more: every question ends, within the tries.
+    for _ in 0..200 {
+        let Some(t) = r.next_deadline() else { break };
+        now = now.max(t);
+        r.poll(now);
+    }
+    assert_eq!(r.next_deadline(), None, "a question never ended");
+    assert_eq!(r.server_status(now).iter().filter(|s| s.preferred).count(), 1);
 });

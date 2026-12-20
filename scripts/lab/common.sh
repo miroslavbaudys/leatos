@@ -45,11 +45,12 @@ linux_vm() { # initrd mac local_port remote_port log [extra kernel args]
 # With ISP_VLAN=N it serves on VLAN N, with ISP_PPPOE=pap|chap it is a
 # PPPoE access concentrator, with ISP_WG=1 a WireGuard peer (/etc/wg in
 # its initrd; all three need ALPINE_DIR from `fetch-alpine.sh modloop`),
+# with ISP_DNS2=1 a second DNS server on 203.0.113.2,
 # with ISP_STATIC=1 it runs no DHCP server,
 # with /etc/wanonly in its initrd it checks the router itself (lab-wanonly),
 # with ISP_LEASE=N its DHCP leases last N seconds.
 start_isp() { # wan_port log
-  local args="${ISP_DOT_KX:+lab_dot_kx=$ISP_DOT_KX} ${ISP_WG:+lab_wg=$ISP_WG} ${ISP_VLAN:+lab_vlan=$ISP_VLAN} ${ISP_PPPOE:+lab_pppoe=$ISP_PPPOE} ${ISP_PPPOE_IPV6:+lab_pppoe_ipv6=$ISP_PPPOE_IPV6} ${ISP_STATIC:+lab_static=1} ${ISP_LEASE:+lab_lease=$ISP_LEASE} ${ISP_IPV6:+lab_ipv6=$ISP_IPV6 lab_pd=$ISP_PD lab_dns6=$ISP_DNS6 lab_dot6=$ISP_DOT6}"
+  local args="${ISP_DNS2:+lab_dns2=1} ${ISP_DOT_KX:+lab_dot_kx=$ISP_DOT_KX} ${ISP_WG:+lab_wg=$ISP_WG} ${ISP_VLAN:+lab_vlan=$ISP_VLAN} ${ISP_PPPOE:+lab_pppoe=$ISP_PPPOE} ${ISP_PPPOE_IPV6:+lab_pppoe_ipv6=$ISP_PPPOE_IPV6} ${ISP_STATIC:+lab_static=1} ${ISP_LEASE:+lab_lease=$ISP_LEASE} ${ISP_IPV6:+lab_ipv6=$ISP_IPV6 lab_pd=$ISP_PD lab_dns6=$ISP_DNS6 lab_dot6=$ISP_DOT6}"
   if [[ -n "${ISP_VLAN:-}${ISP_PPPOE:-}${ISP_WG:-}" ]]; then
     VM_DISK="$ALPINE_DIR/modloop-virt" linux_vm "$ISP_INITRD" 52:54:00:00:01:01 $(($1 + 1)) "$1" "$2" "$args"
   else

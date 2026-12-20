@@ -564,8 +564,8 @@ at once, a /60 delegated, no RA seen yet), these were added:
   traffic. Many ISPs give no IA_NA.
 - **The ISP's IPv6 DNS servers** (from the delegation's reply) come after
   the lease's IPv4 ones while the WAN has that address. The resolver's
-  upstreams are `IpAddr`; queries start with the first server and rotate
-  on timeouts, so IPv6 is the fallback. `dns.upstreams` and DoT stay
+  upstreams are `IpAddr`; queries start with the first server, so IPv6 is
+  the fallback (unless it is clearly faster, docs/dns-upstreams.md). `dns.upstreams` and DoT stay
   IPv4.
 - **The prefix across reboots:** the lease record (version 2,
   `persist::encode_v2`) keeps the last delegated prefix; the Solicit asks

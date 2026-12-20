@@ -157,6 +157,11 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     names NXDOMAIN (counter `hidden`); overrides of public names.
   - Extended DNS Errors, RFC 8914: stale 3/19, unreachable 22, rebind 15. Rebind protection on A
     and AAAA.
+  - Several upstreams (`upstream::Servers`, docs/dns-upstreams.md): one preferred server; down
+    after misses, refusals or `upstream_failed`; a second server asked early (`hedge_ms`), errors
+    passed on to the next one; copies to compare the speed (`copy_to`). `Pending::asks` = who was
+    asked; `late` = unanswered queries of settled questions. `Config::order` (`Strict`:
+    `dns.strict_order`), `Config::measure`.
   - Answers cut to the client's UDP size with TC, whole over TCP (`handle_query_tcp`,
     `Action::Reply` `tcp`). Upstream queries always EDNS 1232; OPT stripped for clients without
     EDNS. A truncated UDP answer from upstream is asked again over TCP (`Action::UpstreamTcp`,

@@ -85,6 +85,7 @@ Keep them current when you change what they describe; keep this file to the map 
   proxmox (plan: leatos as a KVM / Proxmox guest), install (plan: ISO / USB installer, AHCI),
   uefi-and-pie (plan: position-independent kernel, own UEFI stub, groundwork for aarch64 boards),
   raspberry-pi (M27: the Pi 4 / CM4; runs on the board, also with a PCIe card),
+  dns-upstreams (which upstream DNS server is asked: failover, speed),
   disk-health (plan: SMART for ATA, NVMe health and NVMe storage), redirect-improvement
   (plan: iptables-style redirects to the router, IPv6 redirects),
   realtek-nic (M29: RTL8111H driver, tested on the chip, also in the CM4),
@@ -250,6 +251,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | WireGuard (`net/wg.rs`, `crates/proto-wg`), datapath, `svc` | `LAB_WG=1` (also `LAB_PPPOE=pap`, x86_64 + `QEMU_SMP=4` + igb, TCG) and its controls |
 | `svc`, services, WireGuard, DNS, NTP on a router with one NIC | `wan-only-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) and its controls |
 | DNS, zones, services | `LAB_DNS_VIEWS=1` |
+| upstream DNS servers (`proto_dns::upstream`, `resolver`, `net/dot.rs`) | `LAB_DNS_SERVERS=fail` and `=slow`, `LAB_DOT=1 LAB_DNS_SERVERS=fail`, `LAB_IPV6=1`, and their controls; fuzz `dns` |
 | mDNS, services, multicast | `LAB_MDNS=1` |
 | qdisc, classification | `LAB_ACK=1` |
 | qdisc, queue limits, packet pool | `LAB_SWARM=1` |

@@ -67,6 +67,8 @@ QEMU `-append` via `QEMU_APPEND`. They are parsed in `kernel/src/config.rs` (`ar
 | `dns_tls=0\|1` | `dns.tls` | strict DNS over TLS: fails closed, unnamed servers dropped |
 | `dns_prefetch=0\|1` | `dns.prefetch` | default on: cache hits in the last tenth of the TTL renew the entry |
 | `dns_stale=SECS` | `dns.stale_secs` | serve-stale (RFC 8767), default 86400, `0` = off |
+| `dns_order=strict\|adaptive` | `dns.strict_order` | strict: always the first upstream that works (docs/dns-upstreams.md); `fixed`: always the first, failures forgotten: the lab's negative control |
+| `dns_measure=0` | – | the upstreams' speed is not compared: the lab's negative control |
 | `dns_tcp=0` | – | no DNS over TCP from clients: the lab's negative control |
 | `dns_tcp_evict=0` | – | no DNS-over-TCP connection cut to keep a slot listening: the lab's negative control |
 | `dns_up_tcp=0` | – | a truncated upstream answer is not asked again over TCP: the lab's negative control |

@@ -2445,6 +2445,28 @@ fn status_json(
             tcp,
             up_tcp
         );
+        // Which server is asked (docs/dns-upstreams.md).
+        let (servers, switches) = svc.dns_servers();
+        let _ = write!(
+            s,
+            ",\"hedged\":{},\"failovers\":{},\"copies\":{},\"switches\":{switches},\"servers\":[",
+            st.hedged, st.failovers, st.copies
+        );
+        for (i, u) in servers.iter().enumerate() {
+            let _ = write!(
+                s,
+                "{}{{\"ip\":\"{}\",\"preferred\":{},\"down_ms\":{},\"rtt_ms\":{},\"asked\":{},\"answered\":{},\"failures\":{}}}",
+                if i > 0 { "," } else { "" },
+                u.ip,
+                u.preferred,
+                u.down_ms.map_or(String::from("null"), |v| format!("{v}")),
+                u.rtt_ms.map_or(String::from("null"), |v| format!("{v}")),
+                u.asked,
+                u.answered,
+                u.failures
+            );
+        }
+        s.push(']');
         // Blocked names (docs/dns-blocklists.md): null when off.
         let (set, hits, views) = svc.dns_block();
         let lists = svc.blocklists();

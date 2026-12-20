@@ -29,30 +29,38 @@ function DnsStatus({ st }: { st: Status }) {
     ...(d.hidden ? [["hidden from the asking network", d.hidden] as [string, number]] : []),
     ...(d.cached_failures ? [["recent failures from the cache", d.cached_failures] as [string, number]] : []),
   ];
-  // One row per upstream: the TLS sessions, or (plain DNS) just the addresses.
-  const servers = d.tls?.length ? d.tls : d.upstreams.map((u) => ({ server: u } as Partial<DotServer>));
-  const tls = !!d.tls?.length;
+  // One row per upstream: how the resolver uses it, and its TLS connection.
+  const servers = d.servers ?? [], tls = d.tls ?? [];
+  const dot = (ip: string) => tls.find((t) => t.server.split("#")[0].replace(/^\[(.*)\](:\d+)?$/, "$1").replace(/^([\d.]+):\d+$/, "$1") === ip);
   return <>
     <div class="stats">{tiles.map(([label, v, sub]) => <div><b>{n(v)}</b><span>{label}{sub ? <><br />{sub}</> : null}</span></div>)}</div>
     {d.cache ? <DnsCache d={d} /> : null}
     <h4>Upstream servers <span class="hint">({d.source})</span></h4>
     {servers.length ? <div class="tw"><table>
-      <tr><th>Server</th>{tls ? <><th>State</th><th class="num">Queries</th><th class="num">Answers</th><th class="num">Connects</th><th class="num">Failures</th><th class="num" title="queries dropped while the server was failing">Dropped</th></> : null}</tr>
-      {servers.map((t) => <tr>
-        <td class="mono">{t.server}</td>
-        {tls ? <>
-          {/* One line a row: the cipher and the last error on hover; an error turns the state red. */}
-          <td title={[t.tls, t.error && "last error: " + t.error].filter(Boolean).join("\n") || undefined}>
-            <span class={"pill" + (t.error ? " bad" : t.state === "open" ? " ok" : "")}>{t.state}{t.error ? " !" : ""}</span>{t.tls?.includes("resumed") ? <span class="muted"> resumed</span> : null}</td>
-          <td class="num">{n(t.queries)}</td><td class="num">{n(t.answers)}</td><td class="num">{n(t.connects)}</td>
-          <td class="num">{n(t.failures)}</td><td class="num">{n(t.dropped)}</td>
-        </> : null}
+      <tr><th>Server</th><th>Use</th><th class="num" title="usual time to an answer (median of the last 9)">Response</th><th class="num">Queries</th><th class="num">Answers</th><th class="num" title="times it stopped answering and was skipped for a while">Went down</th>
+        {tls.length ? <><th>TLS</th><th class="num">Connects</th><th class="num" title="connections that failed">Failures</th></> : null}</tr>
+      {servers.map((u) => <tr>
+        <td class="mono">{dot(u.ip)?.server ?? u.ip}</td>
+        <td><span class={"pill" + (u.down_ms !== null ? " bad" : u.preferred ? " ok" : "")} title={u.down_ms !== null ? `tried again in ${Math.ceil(u.down_ms / 1000)} s` : undefined}>{u.down_ms !== null ? "down" : u.preferred ? "preferred" : "standby"}</span></td>
+        <td class="num">{u.rtt_ms === null ? "–" : `${u.rtt_ms} ms`}</td><td class="num">{n(u.asked)}</td><td class="num">{n(u.answered)}</td><td class="num">{n(u.failures)}</td>
+        {tls.length ? <DotCells t={dot(u.ip)} /> : null}
       </tr>)}
     </table></div> : <p class="hint">none{d.source === "WAN lease" ? " (no WAN lease)" : ""}</p>}
+    {servers.length > 1 ? <p class="hint">{n(d.hedged)} question(s) also sent to a second server (the first was slow) · {n(d.failovers)} passed on (a server failed) · {n(d.copies)} copied to compare the speed · preferred server changed {n(d.switches)} time(s)</p> : null}
     <Kv rows={[["Local names", local],
       ["Over TCP", d.tcp ? `${n(d.tcp.queries)} queries · ${n(d.tcp.accepted)} connections (${n(d.tcp.open)} open${d.tcp.evicted ? `, ${n(d.tcp.evicted)} cut to free a slot` : ""})` : "off"],
       ...(d.upstream_tcp ? [["Truncated answers", `${n(d.upstream_tcp.retries)} asked again over TCP · ${n(d.upstream_tcp.answers)} whole`
         + (d.upstream_tcp.fallbacks ? ` · ${n(d.upstream_tcp.fallbacks)} given truncated (TCP failed)` : "")] as [string, string]] : [])]} />
+  </>;
+}
+// A server's TLS connection, one line: the cipher and the last error on hover; an error turns
+// the state red.
+function DotCells({ t }: { t?: DotServer }) {
+  if (!t) return <><td></td><td></td><td></td></>;
+  return <>
+    <td title={[t.tls, t.error && "last error: " + t.error].filter(Boolean).join("\n") || undefined}>
+      <span class={"pill" + (t.error ? " bad" : t.state === "open" ? " ok" : "")}>{t.state}{t.error ? " !" : ""}</span>{t.tls?.includes("resumed") ? <span class="muted"> resumed</span> : null}</td>
+    <td class="num">{n(t.connects)}</td><td class="num">{n(t.failures)}</td>
   </>;
 }
 // The DNS cache's fill: live entries answer, stale ones only when the upstream fails

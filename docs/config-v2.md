@@ -104,6 +104,7 @@ cache_entries = 4096
 rebind_protection = true
 prefetch = true             # default; false needs version 2
 stale_secs = 86400          # serve-stale window (RFC 8767), 0 = off, max a week
+strict_order = false        # true: always the first upstream that works (docs/dns-upstreams.md)
 views = "firewall"          # "all" (default): who resolves which local names
 [dns.block]                 # names to block (docs/dns-blocklists.md)
 reply = "null"              # null (default: 0.0.0.0 / ::, no data) | nxdomain

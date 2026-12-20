@@ -241,6 +241,65 @@ else
   fail "dns cache fill: $cl live (want >= 1), $cs stale (want >= 1), $ce expired, $ct cached (want the sum), $cb bytes"
 fi
 
+# The ISP's DNS servers stopped, started (cgi-bin/dns).
+isp_dns() { $bb wget -q -T 5 -O - "http://$ISP/cgi-bin/dns?$1" 2>/dev/null; }
+
+# Two upstream servers, 203.0.113.2 before 203.0.113.1 (scripts/lab-test.sh
+# LAB_DNS_SERVERS, docs/dns-upstreams.md); before the checks below stop both
+# of them. Every query is for a new name
+# (*.servers.isp.example), so none is answered from the cache.
+# fail: the first server vanishes (its address goes). 12 names, each must
+#   resolve within 1 s, at most 5 of them may go to the dead server, and
+#   the router must report it down. Negative control
+#   LAB_ROUTER_ARGS=dns_order=fixed: every name waits for the timeout.
+# slow: the first server's answers come 60 ms late (the host's relay).
+#   Within 170 s of queries the second one must become the preferred one,
+#   and the first must never have been down. Negative control
+#   LAB_ROUTER_ARGS=dns_measure=0: it stays with the first.
+servers=$($bb sed -n 's/.*lab_dns_servers=\([a-z]*\).*/\1/p' /proc/cmdline)
+if [ -n "$servers" ]; then
+  srv() { echo "$dns_all" | $bb grep -o "{\"ip\":\"$1\",[^}]*}"; }
+  srvc() { srv "$1" | $bb grep -o "\"$2\":[0-9a-z]*" | $bb cut -d: -f2; }
+  newname() { $bb nslookup -type=a "$1.servers.isp.example" 192.168.1.1 2>&1 | $bb grep -q "203.0.113.90"; }
+  ms() { $bb awk '{ print int($1 * 1000) }' /proc/uptime; }
+  newname warm || fail "dns servers: warm.servers.isp.example does not resolve"
+  dnsstat; a0=$(srvc 203.0.113.2 answered); q0=$(srvc 203.0.113.2 asked); p0=$(srvc 203.0.113.2 preferred)
+fi
+if [ "$servers" = fail ]; then
+  gone=$(isp_dns second-stop)
+  worst=0; bad=0; i=0
+  while [ $i -lt 12 ]; do
+    t0=$(ms); newname "f$i" || bad=$((bad + 1)); t=$(($(ms) - t0))
+    [ $t -gt $worst ] && worst=$t
+    i=$((i + 1)); $bb sleep 0.3
+  done
+  dnsstat; q1=$(srvc 203.0.113.2 asked); d=$(srvc 203.0.113.2 failures); p1=$(srvc 203.0.113.1 preferred)
+  isp_dns second-start >/dev/null
+  if [ "$gone" != "second-stop=OK" ] || [ "${a0:-0}" -lt 1 ] || [ "$p0" != true ]; then
+    fail "dns servers: INVALID, 203.0.113.2 was not in use before it went ('$gone', ${a0:-no} answers, preferred: $p0)"
+  elif [ $bad -eq 0 ] && [ $worst -lt 1000 ] && [ $((q1 - q0)) -ge 1 ] && [ $((q1 - q0)) -le 5 ] && [ "${d:-0}" -ge 1 ] && [ "$p1" = true ]; then
+    pass "dns servers: 203.0.113.2 gone: 12 of 12 new names resolved, the slowest in $worst ms, $((q1 - q0)) queries to the dead server"
+  else
+    fail "dns servers: 203.0.113.2 gone: $bad of 12 names failed, the slowest took $worst ms (want < 1000), $((q1 - q0)) queries to the dead server (want 1-5), down ${d:-?} time(s) (want >= 1), 203.0.113.1 preferred: $p1"
+  fi
+elif [ "$servers" = slow ]; then
+  t0=$($bb date +%s); i=0; bad=0
+  while [ $(($($bb date +%s) - t0)) -lt 170 ]; do
+    newname "s$i" || bad=$((bad + 1)); i=$((i + 1)); $bb sleep 0.4
+    [ $((i % 10)) -eq 0 ] && dnsstat && [ "$(srvc 203.0.113.1 preferred)" = true ] && break
+  done
+  took=$(($($bb date +%s) - t0)); dnsstat
+  r2=$(srvc 203.0.113.2 rtt_ms); r1=$(srvc 203.0.113.1 rtt_ms); p1=$(srvc 203.0.113.1 preferred); d=$(srvc 203.0.113.2 failures)
+  c=$(echo "$dns_all" | $bb grep -o '"copies":[0-9]*' | $bb cut -d: -f2)
+  if [ "$p0" != true ] || [ "${r2:-null}" = null ] || [ "$r2" -lt 50 ]; then
+    fail "dns servers: INVALID, 203.0.113.2 not preferred at first ($p0) or not slow (${r2:-?} ms)"
+  elif [ "$p1" = true ] && [ "$d" = 0 ] && [ $bad -eq 0 ]; then
+    pass "dns servers: the faster 203.0.113.1 preferred after $took s ($r1 ms; 203.0.113.2 $r2 ms; $c copied of $i queries)"
+  else
+    fail "dns servers: 203.0.113.1 preferred: $p1 after $took s (${r1:-?} ms; 203.0.113.2 $r2 ms; $c copies, $i queries, $bad failed, 203.0.113.2 down $d time(s))"
+  fi
+fi
+
 # Serve-stale (RFC 8767): the ISP's DNS stopped (cgi-bin/dns), then
 # stale.isp.example (cached before the prefetch loop, TTL 12 s, expired
 # since) asked again: the router answers from its stale entry (within
@@ -249,7 +308,6 @@ fi
 # 00 0f, length 00 02, code 00 03). The ISP's DNS starts again afterwards.
 # Negative control: LAB_ROUTER_ARGS=dns_stale=0 (SERVFAIL once every try
 # has timed out, with EDE 22 instead: both checks fail).
-isp_dns() { $bb wget -q -T 5 -O - "http://$ISP/cgi-bin/dns?$1" 2>/dev/null; }
 stopped=$(isp_dns stop)
 out=$($bb nslookup -type=a stale.isp.example 192.168.1.1 2>&1)
 ede=$($bb printf '\022\064\001\000\000\001\000\000\000\000\000\001\005stale\003isp\007example\000\000\001\000\001\000\000\051\004\320\000\000\000\000\000\000' \

@@ -243,6 +243,9 @@ special-use names) carry a SOA for their zone (RFC 2308 §3; owner the
 local domain, the special-use or RFC 6303 reverse zone, the root for a
 single label; `localhost. nobody.invalid.`, TTL and MINIMUM 60 s), so
 stub resolvers may cache them.
+**Several upstreams**: docs/dns-upstreams.md (failures remembered, a second
+server when the first is slow or fails, the clearly faster one preferred;
+`dns.strict_order`).
 **Failure cache** (RFC 9520, 2026-12-01; boot argument `dns_fail_cache=0`
 turns it off): a question whose resolution failed (every try timed out, or
 SERVFAIL / REFUSED from upstream) and has no stale answer gets SERVFAIL

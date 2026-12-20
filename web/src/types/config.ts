@@ -140,6 +140,7 @@ export interface Dns {
   rebind_protection?: boolean;
   prefetch?: boolean;
   stale_secs?: number;
+  strict_order?: boolean;
   domain?: string;
   views?: "all" | "firewall";
   host?: DnsHost[];

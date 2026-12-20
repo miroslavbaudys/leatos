@@ -716,6 +716,12 @@ pub struct Dns {
     /// 1.8 s; 0 = off. Default one day, RFC 8767's lower bound.
     #[serde(skip_serializing_if = "is_default_stale")]
     pub stale_secs: u32,
+    /// Always ask the first of `upstreams` that works, the next ones only
+    /// when it fails (docs/dns-upstreams.md). Default: keep one server,
+    /// ask a second one early when it is slow, change to a clearly faster
+    /// one.
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    pub strict_order: bool,
     /// Local DNS zone of all networks: DHCP clients become
     /// `<hostname>.<domain>` (version 1: `lan.domain`).
     pub domain: String,
@@ -832,6 +838,7 @@ impl Default for Dns {
             rebind_protection: true,
             prefetch: true,
             stale_secs: DEFAULT_STALE_SECS,
+            strict_order: false,
             domain: "home.arpa".into(),
             views: DnsViews::All,
             hosts: Vec::new(),

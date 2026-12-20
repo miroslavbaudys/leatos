@@ -265,6 +265,18 @@ answered and `local.tcp.challenge_acks` rise (else INVALID: the RSTs missed the 
 too if the relay injected nothing. Negative control `LAB_TCP_RST=exact` (one RST at the exact
 number: the connection ends, the check fails). No shaping phase, ECN or queue checks.
 
+### `LAB_DNS_SERVERS=fail|slow`: two upstream servers (docs/dns-upstreams.md)
+
+Upstreams 203.0.113.2, then 203.0.113.1 (the ISP VM has both addresses); also with `LAB_DOT=1`.
+Every query is for a new name under `servers.isp.example`.
+
+- `fail`: the first server's address goes away. 12 names must each resolve within 1 s, at most 5
+  queries may go to the dead server, and it must be reported down. INVALID if it was not in use
+  before. Negative control `LAB_ROUTER_ARGS=dns_order=fixed`: each name takes 1.5 s.
+- `slow`: `scripts/lab/delay.py` on the WAN link holds the first server's frames for 60 ms. The
+  second must become the preferred one within 170 s (about 110 s). INVALID if the router did not
+  time the first at 50 ms or more. Negative control `LAB_ROUTER_ARGS=dns_measure=0`.
+
 ### `LAB_DOT=1`: DNS over TLS (docs/dns-over-tls.md)
 
 - The router boots from a store with `dns.tls`, upstream the ISP's stunnel + dnsmasq on :853 (a CA
