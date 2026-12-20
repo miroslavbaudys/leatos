@@ -1,6 +1,6 @@
 # Several upstream DNS servers
 
-**Status:** done in QEMU 2026-12-20, not yet on a router.
+**Status:** done 2026-12-20, in use on a CM4.
 
 Until then the resolver sent every query to the first server of the list and the next one only
 after a timeout (1.5 s, 3 s over TLS), and remembered nothing: with the first server down every
@@ -17,6 +17,8 @@ the changes below.
    It is skipped for 2 s, doubling to 60 s while it keeps failing; any answer ends that. The next
    server of the list becomes the preferred one and stays it. The WAN coming back clears all of
    this, and the failure cache.
+   When no server can be reached at all (no WAN address yet), queries wait as long as before
+   (3 timeouts) and go out again as soon as the WAN changes: clients remember a SERVFAIL.
 2. **A failed connection moves its queries at once** (`Resolver::upstream_failed`), no timeout. A
    connection the server closed with queries unanswered: they are sent again.
 3. **SERVFAIL, REFUSED and other errors** are kept while the next server is asked; the first error
@@ -66,4 +68,4 @@ None sends a second query early by default.
 
 - Unit tests in both modules; fuzz target `dns` (late answers, failed connections, every order;
   each question must end).
-- `LAB_DNS_SERVERS=fail` and `=slow` (docs/lab-tests.md), also with `LAB_DOT=1`.
+- `LAB_DNS_SERVERS=fail`, `=slow` and `=outage` (docs/lab-tests.md), also with `LAB_DOT=1`.

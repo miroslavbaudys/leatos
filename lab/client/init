@@ -256,6 +256,9 @@ isp_dns() { $bb wget -q -T 5 -O - "http://$ISP/cgi-bin/dns?$1" 2>/dev/null; }
 #   Within 170 s of queries the second one must become the preferred one,
 #   and the first must never have been down. Negative control
 #   LAB_ROUTER_ARGS=dns_measure=0: it stays with the first.
+# outage: the router loses its WAN address (60 s leases, no DHCP server for
+#   110 s). Until it is back no name may fail within 2 s (clients remember
+#   such an error): the router waits, and asks again when the WAN is back.
 servers=$($bb sed -n 's/.*lab_dns_servers=\([a-z]*\).*/\1/p' /proc/cmdline)
 if [ -n "$servers" ]; then
   srv() { echo "$dns_all" | $bb grep -o "{\"ip\":\"$1\",[^}]*}"; }
@@ -297,6 +300,24 @@ elif [ "$servers" = slow ]; then
     pass "dns servers: the faster 203.0.113.1 preferred after $took s ($r1 ms; 203.0.113.2 $r2 ms; $c copied of $i queries)"
   else
     fail "dns servers: 203.0.113.1 preferred: $p1 after $took s (${r1:-?} ms; 203.0.113.2 $r2 ms; $c copies, $i queries, $bad failed, 203.0.113.2 down $d time(s))"
+  fi
+elif [ "$servers" = outage ]; then
+  bound() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb grep -qE '"wan_dhcp":\{"state":"(bound|renewing|rebinding)"'; }
+  out=$(isp_dns outage); t0=$($bb date +%s); i=0
+  while bound && [ $(($($bb date +%s) - t0)) -lt 90 ]; do $bb sleep 1; done
+  down=$(($($bb date +%s) - t0)); fast=0; first=""; okat=""
+  while [ $(($($bb date +%s) - t0)) -lt 200 ]; do
+    i=$((i + 1)); t1=$(ms)
+    if newname "o$i"; then okat=$(($($bb date +%s) - t0)); break; fi
+    t=$(($(ms) - t1)); [ $t -lt 2000 ] && fast=$((fast + 1)) && first="${first:-$t}"
+    $bb sleep 1
+  done
+  if [ "$out" != "outage=OK" ] || [ $down -ge 90 ] || [ $i -lt 2 ]; then
+    fail "dns servers: INVALID, no WAN outage ('$out', address lost after $down s, $i names)"
+  elif [ $fast -eq 0 ] && [ -n "$okat" ]; then
+    pass "dns servers: WAN lost after $down s, back by $okat s: none of $i names failed within 2 s"
+  else
+    fail "dns servers: WAN lost after $down s: $fast of $i names failed within 2 s (the first in ${first:-?} ms), resolved again at ${okat:-never} s"
   fi
 fi
 

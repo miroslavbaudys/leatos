@@ -233,10 +233,7 @@ fuzz_target!(|ops: Vec<Op>| {
                 r.upstream_connecting(core::net::IpAddr::V4(UP[server as usize % UP.len()]));
                 continue;
             }
-            Op::WanChanged => {
-                r.upstreams_reset();
-                continue;
-            }
+            Op::WanChanged => r.upstreams_reset(now),
             Op::Order(o) => {
                 let order = [Order::Adaptive, Order::Strict, Order::Fixed][o as usize % 3];
                 r.reconfigure(Config { order, ..r_cfg.clone() });

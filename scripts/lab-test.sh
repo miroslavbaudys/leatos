@@ -378,7 +378,7 @@
 #                        record (leatstore data blocklist): both lists with
 #                        their entries. Negative control: LAB_BLOCK_DATA=0
 #                        (no data partition: both checks fail).
-#   LAB_DNS_SERVERS=fail|slow  two upstream DNS servers, 203.0.113.2 first,
+#   LAB_DNS_SERVERS=fail|slow|outage  two upstream DNS servers, 203.0.113.2 first,
 #                        then 203.0.113.1 (docs/dns-upstreams.md; also with
 #                        LAB_DOT=1, not with LAB_PORTS or LAB_IPV6). fail:
 #                        the first vanishes; 12 new names must each resolve
@@ -387,7 +387,9 @@
 #                        slow: the first answers 60 ms late (a relay on the
 #                        WAN link, scripts/lab/delay.py): the router must
 #                        come to prefer the second within 170 s. Negative
-#                        control LAB_ROUTER_ARGS=dns_measure=0.
+#                        control LAB_ROUTER_ARGS=dns_measure=0. outage: the
+#                        router loses its WAN address for a while; no name
+#                        may fail at once (negative control: 16b141c785).
 #   LAB_DOT=1            DNS over TLS, strict (docs/dns-over-tls.md): the
 #                        router boots from a store with dns.tls, upstream
 #                        203.0.113.1#dns.isp.example and a CA made for this
@@ -855,12 +857,13 @@ case "$TCP_RST" in ""|blind|exact) ;; *) echo "LAB_TCP_RST must be blind or exac
 OTHER_PROTO="${LAB_OTHER_PROTO:-253}"
 DOT_NAME="${LAB_DOT_NAME:-dns.isp.example}"
 DNS_SERVERS="${LAB_DNS_SERVERS:-}"
-case "$DNS_SERVERS" in "" | fail | slow) ;; *) echo "LAB_DNS_SERVERS must be fail or slow"; exit 2 ;; esac
+case "$DNS_SERVERS" in "" | fail | slow | outage) ;; *) echo "LAB_DNS_SERVERS must be fail, slow or outage"; exit 2 ;; esac
 if [[ -n "$DNS_SERVERS" ]]; then
   [[ -z "${LAB_PORTS:-}$IPV6" ]] || { echo "LAB_DNS_SERVERS does not go with LAB_PORTS or LAB_IPV6"; exit 2; }
   ISP_DNS2=1
   [[ -n "$DOT" ]] || ROUTER_ARGS="$ROUTER_ARGS dns=203.0.113.2,203.0.113.1"
-  [[ "$DNS_SERVERS" == slow && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 180))
+  [[ "$DNS_SERVERS" == outage ]] && ISP_LEASE=60
+  [[ -n "${DNS_SERVERS#fail}" && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 180))
 fi
 DOT_CA="${LAB_DOT_CA:-1}"
 LAN_PORT="${LAB_LAN_PORT:-10003}"
@@ -1434,7 +1437,7 @@ if [[ -z "$ISP_STATIC" && -z "${ISP_PPPOE:-}" ]]; then
     echo "  LAB FAIL: dhcp wan ip-only: ${arp:-no 'wan arp' pass}; ${wd:-no wan_dhcp from the client}"
     router_fails=$((router_fails + 1))
   fi
-  if [[ -n "$ISP_LEASE" ]]; then
+  if [[ -n "$ISP_LEASE" && "$DNS_SERVERS" != outage ]]; then
     rcv=$(echo "$wd" | sed -n 's/.*"received":\([0-9]*\).*/\1/p')
     lost=$(grep -c "dhcp lease lost" "$RLOG" || true)
     if [[ "${rcv:-0}" -ge 3 && "$lost" -eq 0 ]]; then

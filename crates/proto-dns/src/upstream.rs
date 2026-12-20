@@ -171,6 +171,8 @@ pub struct Servers {
     ips: Vec<IpAddr>,
     list: Vec<Server>,
     preferred: usize,
+    /// The last preferred server that answered ([`Self::reset`]).
+    proven: usize,
     round: Option<Round>,
     /// `None`: [`ROUND_FIRST_MS`] after the next query.
     next_round: Option<u64>,
@@ -227,6 +229,7 @@ impl Servers {
 
     fn prefer_first(&mut self) {
         self.preferred = 0;
+        self.proven = 0;
         self.forget_pairs();
     }
 
@@ -240,9 +243,14 @@ impl Servers {
         }
     }
 
-    /// The WAN came or went: failures said nothing about the servers.
+    /// The WAN came or went: failures said nothing about the servers, nor
+    /// do switches to one that has not answered since.
     pub fn reset(&mut self) {
         self.round = None;
+        if self.preferred != self.proven {
+            self.preferred = self.proven;
+            self.forget_pairs();
+        }
         for s in &mut self.list {
             s.down_until = 0;
             s.hold_ms = 0;
@@ -333,6 +341,9 @@ impl Servers {
         let Some(i) = self.list.iter().position(|s| s.ip == ip) else {
             return;
         };
+        if i == self.preferred && !refused {
+            self.proven = i;
+        }
         let s = &mut self.list[i];
         s.answered += 1;
         s.misses = 0;

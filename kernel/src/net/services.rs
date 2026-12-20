@@ -1481,12 +1481,14 @@ impl LanServices {
         }
         let wan_changed = self.wan_changed;
         if wan_changed {
-            self.dns.upstreams_reset();
-        }
-        if let Some(dot) = self.dot.as_mut() {
-            if core::mem::take(&mut self.wan_changed) {
+            // The connections first: the resolver asks again at once.
+            if let Some(dot) = self.dot.as_mut() {
                 dot.wan_changed(&mut hosts[0]);
             }
+            let actions = self.dns.upstreams_reset(now_ms());
+            self.send_dns(hosts, sh, actions);
+        }
+        if let Some(dot) = self.dot.as_mut() {
             let events = dot.step(&mut hosts[0]);
             for (from, answer) in events.answers {
                 let actions = self.dns.handle_upstream_tcp(now_ms(), from, &answer);

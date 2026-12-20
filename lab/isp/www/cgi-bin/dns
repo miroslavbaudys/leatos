@@ -1,10 +1,15 @@
 #!/usr/bin/busybox sh
 # DNS lab helpers (the client's serve-stale check): ?stop / ?start the
 # ISP's DNS servers (lab-dns), ?second-stop / ?second-start the second one
-# (LAB_DNS_SERVERS).
+# (LAB_DNS_SERVERS). ?outage: no DHCP server for 110 s, so a router with a
+# short lease (LAB_WAN_LEASE) loses its address for a while.
 echo "Content-Type: text/plain"
 echo
 case "$QUERY_STRING" in
   stop | start | second-stop | second-start) /usr/sbin/lab-dns "$QUERY_STRING" >/dev/null 2>&1 </dev/null && echo "$QUERY_STRING=OK" || echo "$QUERY_STRING=FAIL" ;;
+  outage)
+    /usr/bin/busybox pkill -f 'busybox-extras udhcpd' >/dev/null 2>&1 && echo "outage=OK" || echo "outage=FAIL"
+    (/usr/bin/busybox sleep 110; exec /usr/bin/busybox-extras udhcpd -S /tmp/udhcpd.conf) >/dev/null 2>&1 </dev/null &
+    ;;
   *) echo "unknown" ;;
 esac

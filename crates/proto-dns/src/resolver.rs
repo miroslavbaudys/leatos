@@ -338,11 +338,16 @@ struct Pending {
     error: Option<Vec<u8>>,
     /// The answer to a copy, for when the others are late or failed.
     spare: Option<Vec<u8>>,
+    /// When it was first asked.
+    since_ms: Option<u64>,
+    /// No server could be reached at all (the WAN is down): `next_ms` is
+    /// when to start over ([`Resolver::hold`]).
+    held: bool,
 }
 
 impl Pending {
     fn new(key: Key, query: Vec<u8>, waiters: Vec<Waiter>, prefetch: bool) -> Self {
-        Pending { key, query, waiters, asks: Vec::new(), next_ms: 0, prefetch, truncated: None, error: None, spare: None }
+        Pending { key, query, waiters, asks: Vec::new(), next_ms: 0, prefetch, truncated: None, error: None, spare: None, since_ms: None, held: false }
     }
 
     /// Queries sent, without the copies.
@@ -874,6 +879,7 @@ impl Resolver {
             self.schedule(now_ms, id);
             return None;
         }
+        p.since_ms.get_or_insert(now_ms);
         p.asks.push(Ask { server, sent_ms: now_ms, copy, cold: false, done: false });
         let data = p.query.clone();
         self.servers.asked(now_ms, server);
@@ -970,7 +976,9 @@ impl Resolver {
                 None => None,
             };
             if asked.len() >= self.max_asks() {
-                out.extend(self.give_up(now_ms, id));
+                if !self.hold(now_ms, id) {
+                    out.extend(self.give_up(now_ms, id));
+                }
             } else if let Some(next) = next {
                 self.stats.failovers += 1;
                 out.extend(self.ask(now_ms, id, next, false));
@@ -988,11 +996,47 @@ impl Resolver {
         }
     }
 
-    /// The WAN came or went: what failed before says nothing now.
-    pub fn upstreams_reset(&mut self) {
+    /// No server could be reached for `id`, e.g. the WAN is not up yet:
+    /// wait instead of failing at once (clients remember a SERVFAIL), and
+    /// start over after [`Config::timeout_ms`] or [`Self::upstreams_reset`],
+    /// for as long as `max_tries` timeouts. `false`: give up now, as a
+    /// server answered (with an error), nobody waits, or it took too long.
+    fn hold(&mut self, now_ms: u64, id: u16) -> bool {
+        let (timeout, tries) = (self.cfg.timeout_ms, u64::from(self.cfg.max_tries));
+        let Some(p) = self.pending.get_mut(&id) else { return false };
+        let end = p.since_ms.unwrap_or(now_ms) + timeout * tries;
+        if p.error.is_some() || p.waiters.is_empty() || now_ms >= end {
+            return false;
+        }
+        p.held = true;
+        p.next_ms = (now_ms + timeout).min(end);
+        true
+    }
+
+    /// Ask for `id` as if it were new.
+    fn start_over(&mut self, now_ms: u64, id: u16) -> Vec<Action> {
+        let Some(p) = self.pending.get_mut(&id) else { return Vec::new() };
+        p.asks.clear();
+        p.held = false;
+        self.start(now_ms, id)
+    }
+
+    /// The WAN came or went: what failed before says nothing now, and
+    /// queries on the way are lost: asked again.
+    pub fn upstreams_reset(&mut self, now_ms: u64) -> Vec<Action> {
         self.servers.reset();
         self.late.clear();
         self.failures.clear();
+        if self.cfg.order == Order::Fixed {
+            return Vec::new();
+        }
+        let ids: Vec<u16> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| p.truncated.is_none() && p.spare.is_none())
+            .map(|(&id, _)| id)
+            .collect();
+        ids.into_iter().flat_map(|id| self.start_over(now_ms, id)).collect()
     }
 
     /// `id` is settled: its unanswered queries are remembered for a while.
@@ -1307,6 +1351,16 @@ impl Resolver {
             // A TCP retry that took too long: the truncated answer.
             if p.truncated.is_some() {
                 out.extend(self.give_truncated(now_ms, id));
+                continue;
+            }
+            if p.held {
+                let end = p.since_ms.unwrap_or(now_ms) + self.cfg.timeout_ms * u64::from(self.cfg.max_tries);
+                if now_ms < end {
+                    out.extend(self.start_over(now_ms, id));
+                } else {
+                    self.stats.timeouts += 1;
+                    out.extend(self.give_up(now_ms, id));
+                }
                 continue;
             }
             // The preferred server is late, another answered already.
@@ -2671,7 +2725,8 @@ mod tests {
             assert!(r.poll(t - 1).is_empty());
             upstream(&r.poll(t));
         }
-        assert_eq!(rcode(reply(&r.upstream_failed(t, IpAddr::V4(UP1), true)).1), RCODE_SERVFAIL);
+        assert!(r.upstream_failed(t, IpAddr::V4(UP1), true).is_empty());
+        assert_eq!(rcode(reply(&r.poll(t + 1_500)).1), RCODE_SERVFAIL);
         assert_eq!(r.next_deadline(), None);
     }
 
@@ -2708,6 +2763,47 @@ mod tests {
         r.upstream_failed(40, IpAddr::V4(UP1), true);
         let (_, q) = upstream(&r.handle_query(50, client(1), &build_query(1, "b.com", TYPE_A)));
         assert_eq!(rcode(reply(&r.handle_upstream(60, UP2, &error(&q, RCODE_SERVFAIL))).1), RCODE_SERVFAIL);
+    }
+
+    /// Every send fails at once, as without a WAN address.
+    fn unsendable(r: &mut Resolver, now: u64, mut acts: Vec<Action>) -> Vec<Action> {
+        for _ in 0..50 {
+            let Some(i) = acts.iter().position(|a| matches!(a, Action::Upstream { .. })) else { return acts };
+            let Action::Upstream { server, .. } = acts.remove(i) else { unreachable!() };
+            acts.extend(r.upstream_failed(now, server, true));
+        }
+        panic!("asks without end");
+    }
+
+    #[test]
+    fn without_a_wan_queries_wait_and_go_out_when_it_is_up() {
+        let mut r = resolver();
+        let acts = r.handle_query(10, client(1), &build_query(1, "a.com", TYPE_A));
+        assert!(unsendable(&mut r, 10, acts).is_empty(), "no error at once");
+        let up = r.upstreams_reset(400);
+        let (s, q) = upstream(&up);
+        assert_eq!(s, UP1);
+        assert_eq!(rcode(reply(&r.handle_upstream(410, UP1, &answer(&q, IP, 60))).1), RCODE_NOERROR);
+    }
+
+    #[test]
+    fn without_a_wan_the_wait_ends() {
+        let mut r = resolver();
+        let acts = r.handle_query(0, client(1), &build_query(1, "a.com", TYPE_A));
+        assert!(unsendable(&mut r, 0, acts).is_empty());
+        let end = Config::default().timeout_ms * u64::from(Config::default().max_tries);
+        let mut now = 0;
+        let answered = loop {
+            now = r.next_deadline().expect("pending").max(now + 1);
+            let acts = r.poll(now);
+            let acts = unsendable(&mut r, now, acts);
+            if !acts.is_empty() {
+                break acts;
+            }
+            assert!(now <= end, "{now}");
+        };
+        assert_eq!(rcode(reply(&answered).1), RCODE_SERVFAIL);
+        assert_eq!((now, r.pending.len()), (end, 0));
     }
 
     #[test]
