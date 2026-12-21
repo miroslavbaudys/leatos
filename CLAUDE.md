@@ -184,6 +184,8 @@ Keep them current when you change what they describe; keep this file to the map 
 - `scripts/doc-check.sh`: boot arguments and `LAB_*` variables documented.
 - `scripts/web-check.sh`: the committed `mgmt.html` is what `web/src` builds; type check, tests.
 - `scripts/unsafe-report.sh`: the unsafe audit surface.
+- `scripts/target-clean.sh [-n]`: deletes cargo's incremental caches. Never `cargo clean`:
+  `target/{apu4,cm4,proxmox,patches,kept}` hold configs, passwords and backups.
 - Tests, their options and negative controls: **docs/lab-tests.md**.
   `scripts/test-matrix.sh -j N scripts/matrix/<list>.txt` runs a list of cases in parallel
   lanes (own `CARGO_TARGET_DIR` and ports each, `solo` for timing-sensitive cases). `scripts/smoke-test.sh`,
