@@ -115,8 +115,9 @@ fn arp(frame: &[u8], me: &Link<'_>, out: &mut [u8; REPLY_LEN]) -> Outcome {
         o.conflict = Some((IpAddr::V4(my_ip), a.sender_mac));
     }
     // Requests for our address from a neighbor on the subnet, or a probe
-    // (answered: it defends the address).
-    let sender_ok = probe || (a.sender_ip != my_ip && in_subnet((my_ip, len), a.sender_ip));
+    // (answered: it defends the address). With a /32 (a WAN lease from some
+    // hosting providers) every neighbor, the gateway too, is outside it.
+    let sender_ok = probe || (a.sender_ip != my_ip && (len >= 32 || in_subnet((my_ip, len), a.sender_ip)));
     if a.op != 1 || a.target_ip != my_ip || !sender_ok {
         return o;
     }

@@ -222,6 +222,14 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
 - `LAB_WAN_LEASE=N`: the ISP's leases last N s; the router must renew during the run (a third
   reply taken) and never lose the lease. Negative control `LAB_WAN_LEASE_STOP=1` (the ISP's DHCP
   server stopped first: lease lost).
+- `LAB_WAN_MTU=N`: the ISP's lease names the MTU N (option 26) and its link has it. From the
+  client N bytes must pass without loss, and of N + 1 only the first packet be lost
+  ("fragmentation needed"). Negative control `LAB_ROUTER_ARGS=wan_mtu=1500`.
+  With `LAB_WG=1` the tunnel's MTU must be N − 60 the same way, in the status and for packets to
+  the peer; negative control `LAB_WG_MTU=1420` (`wireguard.mtu` in the router's config).
+- `LAB_WAN_LEASE32=1`: the ISP's leases are a `/32`, so the gateway is outside the router's subnet;
+  all checks run over it, and the router's gateway ping must be answered. Negative control: the
+  kernel before 2026-12-21, which ignored the gateway's ARP replies (everything outside fails).
 - `LAB_PPPOE=pap|chap|none`: the ISP is rp-pppoe `pppoe-server` only (user mode). `none` = no
   authentication and no router user name (negative control `LAB_PPPOE=pap LAB_PPPOE_ANON=1`).
   - All checks run through the session, plus a reconnect after the ISP ends it (pppd sends an

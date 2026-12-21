@@ -574,7 +574,24 @@ impl Datapath {
         w.wan_addr.store(addr.map_or(0, |(a, _)| u32::from(a)), Ordering::Relaxed);
         w.wan_prefix.store(addr.map_or(0, |(_, l)| u32::from(l)), Ordering::Relaxed);
         w.wan_gw.store(gateway.map_or(0, u32::from), Ordering::Relaxed);
+        // A lost WAN keeps the tunnel's MTU until the next one is known.
+        if addr.is_some() {
+            w.wan_mtu.store(mtu, Ordering::Relaxed);
+            self.set_tunnel_mtu();
+        }
         self.publish_routes();
+    }
+
+    /// The tunnel's MTU, from `wireguard.mtu` or the WAN's: every shard,
+    /// and the copy for sealing, the router's own TCP and the status.
+    fn set_tunnel_mtu(&self) {
+        let w = &self.sh.wg;
+        let configured = Some(w.mtu_configured.load(Ordering::Relaxed)).filter(|&m| m != 0);
+        let mtu = proto_wg::tunnel_mtu(configured, w.wan_mtu.load(Ordering::Relaxed));
+        for s in &self.shards {
+            s.lock().set_mtu(self.sh.tunnel as IfIndex, mtu);
+        }
+        w.mtu.store(mtu, Ordering::Relaxed);
     }
 
     /// The routing tables for status pages (every shard has the same).
@@ -639,10 +656,9 @@ impl Datapath {
                 others: u.others.clone(),
             }));
             f.set_gua6(t as IfIndex, n.tunnel.and_then(|x| x.addr6));
-            if let Some(x) = n.tunnel {
-                f.set_mtu(t as IfIndex, x.mtu);
-            }
         }
+        self.sh.wg.mtu_configured.store(n.tunnel.and_then(|x| x.mtu).unwrap_or(0), Ordering::Relaxed);
+        self.set_tunnel_mtu();
         *self.addrs[t].lock() = ta;
         self.sh.links[t].set_tunnel_active(n.tunnel.is_some());
         let mut revoked = 0;
@@ -945,7 +961,12 @@ impl Datapath {
             };
             u32::from(arp.sender_ip) & m == u32::from(a) & m && arp.sender_ip != a
         });
-        if !in_subnet {
+        // The WAN's gateway may be outside the subnet (a /32 lease).
+        let gateway = ifx == WAN
+            && addr.is_some_and(|(a, _)| arp.sender_ip != a)
+            && !arp.sender_ip.is_unspecified()
+            && u32::from(arp.sender_ip) == self.sh.wg.wan_gw.load(Ordering::Relaxed);
+        if !in_subnet && !gateway {
             return;
         }
         let released =

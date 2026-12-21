@@ -80,8 +80,8 @@ the router's own web page and DNS over the tunnel.
 
 ## 2. Packet path
 WireGuard is a layer-3 link, `wg0`: a new link (`IfIndex`, `HostIf`)
-after the network slots, `Role::Lan`, its own zone (e.g. `vpn`), MTU =
-WAN MTU − 60 (1440 on Ethernet, 1432 under PPPoE; − 80 with an IPv6 outer
+after the network slots, `Role::Lan`, its own zone (e.g. `vpn`), MTU 1420,
+or WAN MTU − 60 on a smaller WAN (− 80 with an IPv6 outer
 header later). No ARP / ND: the next hop is a peer, chosen by cryptokey
 routing (longest match on the peers' `allowed_ips`, IPv4 and IPv6).
 
@@ -264,7 +264,7 @@ listen_port = 51820
 private_key = "…"           # secret: generated on the router, never shown
 address = "10.99.0.1/24"     # the router on wg0
 zone = "vpn"
-# mtu = 1420                 # default: WAN MTU − 60
+# mtu = 1420                 # default: 1420, or WAN MTU − 60 if less
 
 [[wireguard.peer]]
 name = "phone"
@@ -494,9 +494,9 @@ As built (step 4, 2026-11-29; `kernel/src/net/wg.rs`):
   `no_key`, `no_endpoint`, `tunnel_drops`; refreshed once a second.
 - **Config**: any change to `[wireguard]` restarted every session; since 2026-12-07 only a new
   private key or listen port does (§6, live peer changes). The tunnel's MTU is
-  `wireguard.mtu` or 1420, not WAN MTU − 60: the WAN's MTU is known only once DHCP or PPPoE
-  is up, and 1420 fits both (1440, 1432). The tunnel's subnet counts as inside for the shard
-  hints (found by the lab: replies landed in another shard). The WAN
+  `wireguard.mtu`, else 1420, or the WAN's MTU − 60 where that is less (since 2026-12-21, when
+  the DHCP lease or `wan_mtu=` says so; `proto_wg::tunnel_mtu`). The tunnel's subnet counts as inside for the
+  shard hints (found by the lab: replies landed in another shard). The WAN
   needs no input bit: without `[wireguard]` nothing is taken out of the path and the forwarder
   drops UDP to the port silently, as before.
 - Not yet: an IPv6 outer header. Routes to a peer's other subnets (site-to-site) came with M24
@@ -577,5 +577,7 @@ Before choosing a provider:
 
 - It must boot an own disk image or ISO (`scripts/apu-image.sh`, virtio or NVMe disk, virtio NIC).
 - Seed `[wireguard]` with the first peer (`--config`): the web interface is closed on the WAN.
-- leatos ignores the MTU in the DHCP lease: below 1500, boot with `wan_mtu=`.
-- A `/32` lease with a gateway outside it: not tested.
+- The WAN takes the MTU of the DHCP lease (1280–1500; `wan_mtu=` wins). The tunnel
+  follows a WAN below 1480 with 60 less (1400 for 1460), unless `wireguard.mtu` is set. A peer
+  added on the web page gets that MTU in its config; one made before needs it set by hand.
+- A `/32` lease with a gateway outside it works since 2026-12-21 (QEMU, `LAB_WAN_LEASE32=1`).

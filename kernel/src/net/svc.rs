@@ -207,35 +207,42 @@ fn handle_wan4(name: &str, host: &mut HostIf, pinger: &mut Pinger, events: Vec<p
     let mut change = None;
     for e in events {
         change = Some(match e {
-            Event::Bound(l) => lease_bound(name, host, pinger, (l.address, l.prefix_len), l.router, l.dns),
+            Event::Bound(l) => lease_bound(name, host, pinger, l),
             Event::Lost => lease_lost(name, host, pinger),
         });
     }
     change
 }
 
-/// A DHCP lease: the address and default route on the
+/// The Ethernet WAN's MTU: `wan_mtu=`, else the DHCP lease's (option 26),
+/// else 1500. A lease can only lower it, and not below IPv6's minimum:
+/// some servers send a meaningless 576.
+fn ethernet_mtu(lease: Option<u16>) -> u16 {
+    const MAX: u16 = fwd::forwarder::DEFAULT_MTU;
+    crate::config::wan_mtu().or(lease.filter(|m| (1280..=MAX).contains(m))).unwrap_or(MAX)
+}
+
+/// A DHCP lease: the address, default route and MTU on the
 /// router stack's WAN interface, logged, the gateway pinger aimed.
-fn lease_bound(
-    name: &str,
-    host: &mut HostIf,
-    pinger: &mut Pinger,
-    address: (Ipv4Address, u8),
-    router: Option<Ipv4Address>,
-    dns_servers: Vec<Ipv4Address>,
-) -> LeaseChange {
+fn lease_bound(name: &str, host: &mut HostIf, pinger: &mut Pinger, lease: proto_dhcp::v4::client::Lease) -> LeaseChange {
+    let address = (lease.address, lease.prefix_len);
+    let router = lease.router;
+    let dns_servers = lease.dns;
+    let mtu = ethernet_mtu(lease.mtu);
+    host.tcp.set_mtu(mtu);
     host.set_addr4(Some(address));
     host.set_default4(router);
     let dns: Vec<_> = dns_servers.iter().map(|d| alloc::format!("{d}")).collect();
     println!(
-        "  net {}         : dhcp lease {}/{} gw {} dns [{}]",
+        "  net {}         : dhcp lease {}/{} gw {} dns [{}] mtu {}",
         name,
         address.0,
         address.1,
         router
             .map(|r| alloc::format!("{r}"))
             .unwrap_or_else(|| "-".into()),
-        dns.join(", ")
+        dns.join(", "),
+        mtu
     );
     warn_overlap(address);
     DHCP_OK.store(true, Ordering::Release);
@@ -244,7 +251,7 @@ fn lease_bound(
         addr: Some(address),
         gateway: router,
         dns: dns_servers,
-        mtu: fwd::forwarder::DEFAULT_MTU,
+        mtu,
         via: None,
     }
 }
@@ -288,6 +295,8 @@ fn configure_static(
     let cidr = (s.addr, s.prefix);
     host.set_addr4(Some(cidr));
     host.set_default4(Some(s.gateway));
+    let mtu = ethernet_mtu(None);
+    host.tcp.set_mtu(mtu);
     let dns: Vec<_> = s.dns.iter().map(|d| alloc::format!("{d}")).collect();
     println!(
         "  net {}         : static {}/{} gw {} dns [{}]",
@@ -304,7 +313,7 @@ fn configure_static(
         addr: Some((s.addr, s.prefix)),
         gateway: Some(s.gateway),
         dns: s.dns.clone(),
-        mtu: fwd::forwarder::DEFAULT_MTU,
+        mtu,
         via: Some(String::from("static")),
     }
 }
@@ -601,6 +610,10 @@ fn poll_stacks(hosts: &mut [HostIf], sh: &Shared) {
     use crate::net::{device, local};
     let now = now_ms();
     for (ifx, (host, link)) in hosts.iter_mut().zip(&sh.links).enumerate() {
+        if ifx == sh.tunnel {
+            // It may follow the WAN's (`Datapath::set_tunnel_mtu`).
+            host.tcp.set_mtu(sh.wg.mtu.load(Ordering::Relaxed));
+        }
         let ifx = ifx as fwd::IfIndex;
         loop {
             let Some(pkt) = link.local_rx.lock().pop_front() else { break };

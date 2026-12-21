@@ -26,7 +26,7 @@ QEMU `-append` via `QEMU_APPEND`. They are parsed in `kernel/src/config.rs` (`ar
 | `wan_ip=a.b.c.d/len` | `wan.static.ipv4` | static WAN address; without a stored `[wan.static]` both `wan_ip=` and `wan_gw=` are needed |
 | `wan_gw=a.b.c.d` | `wan.static.gateway` | static WAN gateway |
 | `wan_dns=a,b` | `wan.static.dns` | static WAN DNS servers |
-| `wan_mtu=N` | – | Ethernet WAN MTU, both families |
+| `wan_mtu=N` | – | Ethernet WAN MTU, both families; wins over the DHCP lease's (option 26, taken from 1280 to 1500) |
 | `pppoe_user=` | `wan.pppoe.username` | optional: empty = no authentication |
 | `pppoe_pass=` | `wan.pppoe.password` | masked like `mgmt_pass=` |
 | `pppoe_service=` | `wan.pppoe.service` | service name in discovery |

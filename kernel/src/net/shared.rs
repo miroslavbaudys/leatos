@@ -430,7 +430,8 @@ pub struct TunnelSlot {
     pub addr: (Ipv4Addr, u8),
     pub addr6: Option<(Ipv6Addr, u8)>,
     pub zone: u8,
-    pub mtu: u16,
+    /// `wireguard.mtu`; `None`: what fits the WAN (`Datapath::set_tunnel_mtu`).
+    pub mtu: Option<u16>,
 }
 
 /// Which network each slot holds (`slots[i]` = link `1 + i`), keeping a
@@ -529,8 +530,12 @@ pub struct WgShared {
     /// UDP port on the WAN; 0 = no `[wireguard]` (nothing is taken out of
     /// the normal path).
     pub listen_port: AtomicU16,
-    /// The tunnel's MTU (largest inner packet).
+    /// The tunnel's MTU (largest inner packet), kept by the datapath
+    /// (`Datapath::set_tunnel_mtu`) from the two below.
     pub mtu: AtomicU16,
+    /// `wireguard.mtu` (0 = not set) and the WAN's MTU.
+    pub mtu_configured: AtomicU16,
+    pub wan_mtu: AtomicU16,
     /// The WAN's IPv4 address, prefix and gateway (0 = none), for the
     /// outer headers and their next hop (`Datapath::set_wan`).
     pub wan_addr: AtomicU32,
@@ -617,7 +622,9 @@ impl WgShared {
     fn new(kick: &'static IrqEvent) -> Self {
         WgShared {
             listen_port: AtomicU16::new(0),
-            mtu: AtomicU16::new(1420),
+            mtu: AtomicU16::new(proto_wg::DEFAULT_MTU),
+            mtu_configured: AtomicU16::new(0),
+            wan_mtu: AtomicU16::new(fwd::forwarder::DEFAULT_MTU),
             wan_addr: AtomicU32::new(0),
             wan_prefix: AtomicU32::new(0),
             wan_gw: AtomicU32::new(0),

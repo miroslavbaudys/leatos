@@ -38,8 +38,6 @@ use proto_wg::{wire, Error};
 /// The source MAC of the Ethernet header put on decrypted packets (only
 /// the forwarder sees it).
 const PEER_MAC: [u8; 6] = [0x02, 0, 0, 0, 0x77, 0x68];
-/// The tunnel's MTU without `wireguard.mtu`.
-pub const DEFAULT_MTU: u16 = 1420;
 /// IPv4 + UDP + WireGuard header + tag: what an inner packet gains.
 pub const OVERHEAD: u32 = 20 + 8 + wire::TRANSPORT_OVERHEAD as u32;
 
@@ -469,12 +467,6 @@ impl Wg {
         }
     }
 
-    /// The tunnel's MTU: configured, else 1420 (WireGuard's usual: fits
-    /// an Ethernet WAN's 1500 − 60 and PPPoE's 1492 − 60 alike).
-    pub fn mtu(cfg: &crate::config::Wireguard) -> u16 {
-        cfg.mtu.unwrap_or(DEFAULT_MTU).clamp(1280, 1440)
-    }
-
     /// Follow the config (boot, a saved config). A new private key or
     /// listen port restarts every session; otherwise a peer keeps its
     /// slot and session while its public key stays (`proto_wg::slots`):
@@ -611,7 +603,6 @@ impl Wg {
         {
             wg.peers[s].want_handshake.store(true, Relaxed);
         }
-        wg.mtu.store(Self::mtu(&c), Relaxed);
         if restart {
             println!(
                 "  wireguard       : listening on udp {}, {} peer(s), {}/{} on wg0, public key {}",

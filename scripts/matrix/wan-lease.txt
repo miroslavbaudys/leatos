@@ -1,0 +1,33 @@
+# The WAN's DHCP lease: its MTU, a /32 (docs/lab-tests.md LAB_WAN_MTU, LAB_WAN_LEASE32), and the
+# CRC of the store's records (boot_image::crc32).
+#   scripts/test-matrix.sh -j 5 scripts/matrix/wan-lease.txt
+persist-a64             scripts/persist-test.sh
+persist-x86             LEATOS_ARCH=x86_64 scripts/persist-test.sh
+persist-a64-sd          QEMU_STORE_BUS=sd scripts/persist-test.sh
+store-a64               scripts/store-test.sh
+store-x86               LEATOS_ARCH=x86_64 scripts/store-test.sh
+store-sd                QEMU_STORE_BUS=sd scripts/store-test.sh
+data-a64                scripts/data-test.sh
+backup                  scripts/backup-test.sh
+upgrade-a64             scripts/upgrade-test.sh
+upgrade-x86             LEATOS_ARCH=x86_64 scripts/upgrade-test.sh
+lease-a64               scripts/lease-test.sh
+vlan-a64                scripts/vlan-test.sh
+pppoe-a64               scripts/pppoe-test.sh
+wan-only                scripts/wan-only-test.sh
+smoke-a64               scripts/smoke-test.sh
+smoke-x86               LEATOS_ARCH=x86_64 scripts/smoke-test.sh
+lease32-mtu       solo  LAB_WAN_MTU=1400 LAB_WAN_LEASE32=1 scripts/lab-test.sh
+lease32-x86       solo  LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb LAB_WAN_MTU=1460 LAB_WAN_LEASE32=1 scripts/lab-test.sh
+lab-a64           solo  LAB_WAN_LEASE=60 scripts/lab-test.sh
+lab-a64-tcg       solo  QEMU_ACCEL=tcg scripts/lab-test.sh
+lab-static        solo  LAB_WAN_STATIC=1 scripts/lab-test.sh
+lab-pppoe         solo  LAB_PPPOE=pap scripts/lab-test.sh
+lab-v6            solo  LAB_IPV6=1 scripts/lab-test.sh
+lab-neigh         solo  LAB_NEIGH=1 scripts/lab-test.sh
+control-mtu       solo  fails='wan mtu from the lease' LAB_WAN_MTU=1400 LAB_ROUTER_ARGS=wan_mtu=1500 scripts/lab-test.sh
+wg-mtu            solo  LAB_WG=1 LAB_WAN_MTU=1400 LAB_WAN_LEASE32=1 scripts/lab-test.sh
+wg                solo  LAB_WG=1 scripts/lab-test.sh
+wg-x86            solo  LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb LAB_WG=1 LAB_WAN_MTU=1460 scripts/lab-test.sh
+wg-pppoe          solo  LAB_WG=1 LAB_PPPOE=pap scripts/lab-test.sh
+control-wg-mtu    solo  fails='tunnel mtu not' LAB_WG=1 LAB_WAN_MTU=1400 LAB_WG_MTU=1420 scripts/lab-test.sh

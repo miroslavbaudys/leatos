@@ -152,6 +152,18 @@ fn arp_request_for_another_address_is_not_answered() {
     assert_eq!(o, Outcome::default());
 }
 
+/// A WAN lease with a /32: the gateway asks from outside the "subnet".
+#[test]
+fn arp_request_to_a_slash_32_address_is_answered() {
+    let me = Link { mac: ME, v4: Some((MY_IP, 32)), v6: &[] };
+    let mut out = [0u8; REPLY_LEN];
+    let gw = Ipv4Addr::new(172, 31, 1, 1);
+    let o = answer(&arp_request(CLIENT, gw, MY_IP), &me, Config::default(), &mut out);
+    assert_eq!(o.reply, Some(ARP_REPLY_LEN));
+    let o = answer(&arp_request(CLIENT, gw, CLIENT_IP), &me, Config::default(), &mut out);
+    assert_eq!(o, Outcome::default(), "not our address");
+}
+
 #[test]
 fn arp_request_from_outside_the_subnet_is_not_answered() {
     let (o, _) = run(&arp_request(CLIENT, Ipv4Addr::new(10, 0, 0, 5), MY_IP), Config::default());

@@ -77,6 +77,18 @@ if [ -n "$lease" ]; then
   $bb sed -i "s/^option lease .*/option lease $lease/" /tmp/udhcpd.conf
   echo "LAB isp: DHCP leases of $lease s"
 fi
+# LAB_WAN_MTU=N: the lease names the MTU (option 26), the link has it.
+wan_mtu=$($bb sed -n 's/.*lab_wan_mtu=\([0-9]*\).*/\1/p' /proc/cmdline)
+if [ -n "$wan_mtu" ]; then
+  echo "option mtu $wan_mtu" >>/tmp/udhcpd.conf
+  $bb ip link set "$IF" mtu "$wan_mtu"
+  echo "LAB isp: WAN MTU $wan_mtu in the DHCP lease"
+fi
+# LAB_WAN_LEASE32=1: a /32, the router's gateway outside its subnet.
+if $bb grep -q 'lab_lease32=1' /proc/cmdline; then
+  $bb sed -i "s/^option subnet .*/option subnet 255.255.255.255/" /tmp/udhcpd.conf
+  echo "LAB isp: DHCP leases with a /32"
+fi
 $bb touch /tmp/udhcpd.leases
 $bb dd if=/dev/zero of=/www/5mb bs=1024 count=5120 2>/dev/null   # shaper throughput test
 $bb dd if=/dev/zero of=/www/256k bs=1024 count=256 2>/dev/null   # swarm test: short transfers
@@ -185,6 +197,9 @@ if [ -n "$wg" ]; then
     echo "LAB isp: WireGuard peer wg0 10.99.0.2/24, public key $(/usr/bin/wg pubkey </etc/wg/isp.key)"
     # The tunnel's IPv6 (the router's fd00:99::1/64): DNS over IPv6.
     $bb ip -6 addr add fd00:99::2/64 dev wg0 || echo "LAB isp: no IPv6 on wg0 (fd00:99::2/64)"
+    # LAB_WAN_MTU: this peer's tunnel fits the WAN too, as its config from
+    # the router's web page would say.
+    [ -n "$wan_mtu" ] && $bb ip link set wg0 mtu $((wan_mtu - 60))
     # A server beyond the WAN's subnet (the router reaches it by its
     # default route, which the uplink takes; the WAN subnet stays direct).
     $bb ip addr add 192.0.2.80/32 dev lo

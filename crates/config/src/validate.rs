@@ -947,7 +947,7 @@ fn wireguard(c: &Config, x: &mut Issues) {
     if let Some(m) = w.mtu
         && !(1280..=1440).contains(&m)
     {
-        x.add("wireguard.mtu", "must be 1280–1440 (leave it out for the WAN's MTU − 60)");
+        x.add("wireguard.mtu", "must be 1280–1440 (leave it out for 1420, or less if the WAN needs it)");
     }
     if w.peers.len() > MAX_WG_PEERS {
         x.add("wireguard.peer", format!("at most {MAX_WG_PEERS} peers"));

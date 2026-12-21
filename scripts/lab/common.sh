@@ -50,7 +50,7 @@ linux_vm() { # initrd mac local_port remote_port log [extra kernel args]
 # with /etc/wanonly in its initrd it checks the router itself (lab-wanonly),
 # with ISP_LEASE=N its DHCP leases last N seconds.
 start_isp() { # wan_port log
-  local args="${ISP_DNS2:+lab_dns2=1} ${ISP_DOT_KX:+lab_dot_kx=$ISP_DOT_KX} ${ISP_WG:+lab_wg=$ISP_WG} ${ISP_VLAN:+lab_vlan=$ISP_VLAN} ${ISP_PPPOE:+lab_pppoe=$ISP_PPPOE} ${ISP_PPPOE_IPV6:+lab_pppoe_ipv6=$ISP_PPPOE_IPV6} ${ISP_STATIC:+lab_static=1} ${ISP_LEASE:+lab_lease=$ISP_LEASE} ${ISP_IPV6:+lab_ipv6=$ISP_IPV6 lab_pd=$ISP_PD lab_dns6=$ISP_DNS6 lab_dot6=$ISP_DOT6}"
+  local args="${ISP_WAN_MTU:+lab_wan_mtu=$ISP_WAN_MTU }${ISP_LEASE32:+lab_lease32=1 }${ISP_DNS2:+lab_dns2=1} ${ISP_DOT_KX:+lab_dot_kx=$ISP_DOT_KX} ${ISP_WG:+lab_wg=$ISP_WG} ${ISP_VLAN:+lab_vlan=$ISP_VLAN} ${ISP_PPPOE:+lab_pppoe=$ISP_PPPOE} ${ISP_PPPOE_IPV6:+lab_pppoe_ipv6=$ISP_PPPOE_IPV6} ${ISP_STATIC:+lab_static=1} ${ISP_LEASE:+lab_lease=$ISP_LEASE} ${ISP_IPV6:+lab_ipv6=$ISP_IPV6 lab_pd=$ISP_PD lab_dns6=$ISP_DNS6 lab_dot6=$ISP_DOT6}"
   if [[ -n "${ISP_VLAN:-}${ISP_PPPOE:-}${ISP_WG:-}" ]]; then
     VM_DISK="$ALPINE_DIR/modloop-virt" linux_vm "$ISP_INITRD" 52:54:00:00:01:01 $(($1 + 1)) "$1" "$2" "$args"
   else

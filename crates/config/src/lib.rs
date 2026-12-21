@@ -1328,7 +1328,8 @@ pub struct Wireguard {
     pub address6: Option<Cidr6>,
     /// Firewall zone of the peers (`lan` by default: like a device at home).
     pub zone: String,
-    /// Tunnel MTU (1280–1440); default: the WAN's MTU − 60.
+    /// Tunnel MTU (1280–1440); default: 1420, or the WAN's
+    /// MTU − 60 if that is less.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mtu: Option<u16>,
     #[serde(rename = "peer", skip_serializing_if = "Vec::is_empty")]

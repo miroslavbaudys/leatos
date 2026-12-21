@@ -209,6 +209,14 @@
 #                        is stopped first: no renewal, the lease is lost).
 #   LAB_WAN_LEASE_STOP=1 with LAB_WAN_LEASE: stop the ISP's DHCP server
 #                        before the renewal (the negative control above).
+#   LAB_WAN_MTU=N        the ISP's DHCP lease names the MTU N (option 26,
+#                        1280-1500) and its link has it: the router must
+#                        take N bytes and refuse N + 1 (DF).
+#                        Negative control LAB_ROUTER_ARGS=wan_mtu=1500.
+#   LAB_WAN_LEASE32=1    the ISP's DHCP leases are a /32, the gateway outside
+#                        the subnet; every check runs over it. Negative
+#                        control: a kernel before 2026-12-21 (the gateway's
+#                        ARP replies ignored: nothing gets out).
 #   LAB_WAN_STATIC=1     the ISP runs no DHCP server; the router gets
 #                        wan_mode=static wan_ip=203.0.113.60/24
 #                        wan_gw=203.0.113.1 wan_dns=203.0.113.1 (LAB_ROUTER_ARGS
@@ -436,6 +444,10 @@
 #                        (no handshake)
 #   LAB_WG_ALLOWED=0     the peer's allowed_ips exclude its address (the
 #                        router drops it: wg.src counts)
+#   LAB_WG_MTU=N         wireguard.mtu = N in the router's config. With
+#                        LAB_WAN_MTU the client checks that the tunnel's MTU
+#                        is the WAN's - 60; LAB_WG_MTU=1420 is its negative
+#                        control.
 #   LAB_WG_ZONE=closed   wg0 in a zone without forward_to (the router
 #                        answers, the client does not)
 #   LAB_WG_ZONE=peer-closed  wg0 in lan, the peer alone in that closed zone
@@ -746,6 +758,9 @@ if [[ -n "$ISP_PPPOE" ]]; then
 fi
 ISP_STATIC="${LAB_WAN_STATIC:-}"
 ISP_LEASE="${LAB_WAN_LEASE:-}"
+ISP_WAN_MTU="${LAB_WAN_MTU:-}"
+ISP_LEASE32="${LAB_WAN_LEASE32:-}"
+[[ -n "$ISP_WAN_MTU" ]] && BIG_PING="${LAB_BIG_PING:-$((ISP_WAN_MTU - 28))}"
 WAN_LEASE_STOP="${LAB_WAN_LEASE_STOP:-}"
 [[ -n "$ISP_STATIC" ]] && ROUTER_ARGS="$ROUTER_ARGS wan_mode=static wan_ip=203.0.113.60/24 wan_gw=203.0.113.1 wan_dns=203.0.113.1"
 # 1 (or pd): the ISP delegates a prefix (DHCPv6-PD, docs/ipv6.md step
@@ -939,6 +954,7 @@ fi
 wg_toml() {
   [[ -n "$WG" && "$WG_SECTION" == 1 ]] || return 0
   printf '\n[wireguard]\nprivate_key = "%s"\naddress = "10.99.0.1/24"\naddress6 = "fd00:99::1/64"\n' "$WG_ROUTER_PRIV"
+  [[ -n "${LAB_WG_MTU:-}" ]] && printf 'mtu = %s\n' "$LAB_WG_MTU"
   [[ "$WG_ZONE" == closed || "$WG_ZONE" == peer ]] && printf 'zone = "vpn"\n'
   printf '\n[[wireguard.peer]]\nname = "isp"\npublic_key = "%s"\nallowed_ips = ["%s", "fd00:99::2/128"]\n' \
     "$WG_ISP_PUB" "$([[ "$WG_ALLOWED" == 1 ]] && echo 10.99.0.2 || echo 10.99.0.9)"
@@ -1270,7 +1286,7 @@ echo "== start client"
 VM_DISK="${GUEST:+$ALPINE_DIR/modloop-virt}" \
   VM_NIC2="${PORTS:+52:54:00:00:00:11 $((LAN1_PORT + 1)) $LAN1_PORT}" \
   VM_NIC3="${PORTS:+52:54:00:00:00:12 $((LAN2_PORT + 1)) $LAN2_PORT}" \
-  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA lab_csp_sha=$CSP_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${FLOOD:+ lab_flood=1 lab_flood_kbit=$SHAPE_KBIT lab_flood_load=${LAB_FLOOD_LOAD:-130} lab_flood_secs=${LAB_FLOOD_SECS:-15}}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${LAB_UPLOAD_WG:+ lab_upload_wg=$LAB_UPLOAD_WG}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1}${CT_TIMEOUT:+ lab_ct_timeout=$CT_TIMEOUT} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${DNS_SERVERS:+ lab_dns_servers=$DNS_SERVERS}${WG:+ lab_wg=1 lab_wg_live=$WG_LIVE lab_wg_live_pub=$WG_LIVE_PUB lab_wg_live_psk=$WG_LIVE_PSK lab_wg_uplink=$WG_UPLINK lab_wg_site=$WG_SITE lab_wg_name=$WG_NAME lab_wg_name_pub=$WG_ISP2_PUB}$([[ -n "$WG" && -n "$PCAP_DIR" ]] && echo ' lab_wg_replay=1')${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${BLOCK:+ lab_block=$BLOCK}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
+  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA lab_csp_sha=$CSP_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${FLOOD:+ lab_flood=1 lab_flood_kbit=$SHAPE_KBIT lab_flood_load=${LAB_FLOOD_LOAD:-130} lab_flood_secs=${LAB_FLOOD_SECS:-15}}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${LAB_UPLOAD_WG:+ lab_upload_wg=$LAB_UPLOAD_WG}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_WAN_MTU:+ lab_wan_mtu=$ISP_WAN_MTU}${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1}${CT_TIMEOUT:+ lab_ct_timeout=$CT_TIMEOUT} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${DNS_SERVERS:+ lab_dns_servers=$DNS_SERVERS}${WG:+ lab_wg=1 lab_wg_live=$WG_LIVE lab_wg_live_pub=$WG_LIVE_PUB lab_wg_live_psk=$WG_LIVE_PSK lab_wg_uplink=$WG_UPLINK lab_wg_site=$WG_SITE lab_wg_name=$WG_NAME lab_wg_name_pub=$WG_ISP2_PUB}$([[ -n "$WG" && -n "$PCAP_DIR" ]] && echo ' lab_wg_replay=1')${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${BLOCK:+ lab_block=$BLOCK}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
 # The other-protocol check: the client says when (its counter read first).
 ( wait_for "$WORK/client.log" "LAB other-proto: inject" "$TIMEOUT" \
   && python3 -I scripts/lab/inject.py "$INJECT_PORT" "$OTHER_PROTO" 4 ) &
@@ -1436,6 +1452,15 @@ if [[ -z "$ISP_STATIC" && -z "${ISP_PPPOE:-}" ]]; then
   else
     echo "  LAB FAIL: dhcp wan ip-only: ${arp:-no 'wan arp' pass}; ${wd:-no wan_dhcp from the client}"
     router_fails=$((router_fails + 1))
+  fi
+  if [[ -n "$ISP_LEASE32" ]]; then
+    l=$(tr -d '\r' <"$RLOG" | grep "net wan0 .*dhcp lease [0-9]" | head -1 || true)
+    if echo "$l" | grep -q "dhcp lease 203\.0\.113\.[0-9]*/32 gw 203\.0\.113\.1 " && grep -q "net ping .*203\.0\.113\.1 seq=" "$RLOG"; then
+      echo "  LAB PASS: dhcp wan /32: ${l##*dhcp }, the gateway outside it answers"
+    else
+      echo "  LAB FAIL: dhcp wan /32: ${l:-no lease} (or no answer from the gateway)"
+      router_fails=$((router_fails + 1))
+    fi
   fi
   if [[ -n "$ISP_LEASE" && "$DNS_SERVERS" != outage ]]; then
     rcv=$(echo "$wd" | sed -n 's/.*"received":\([0-9]*\).*/\1/p')

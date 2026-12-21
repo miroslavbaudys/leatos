@@ -578,7 +578,7 @@ private_key = "…"              # secret; left out: generated at save
 address = "10.99.0.1/24"       # the router on wg0 and the tunnel subnet
 address6 = "fd00:99::1/64"     # optional
 zone = "lan"                   # default lan: peers count as devices at home
-# mtu = 1420                   # 1280–1440, default the WAN's MTU − 60
+# mtu = 1420                   # 1280–1440, default 1420, or the WAN's MTU − 60 if less
 
 [[wireguard.peer]]
 name = "phone"

@@ -35,6 +35,38 @@ pub mod tai64n;
 pub mod timers;
 pub mod wire;
 
+/// The tunnel's MTU without a configured one or a smaller WAN:
+/// WireGuard's usual, fits an Ethernet WAN and PPPoE alike.
+pub const DEFAULT_MTU: u16 = 1420;
+
+/// What the tunnel adds to a packet: IPv4 + UDP headers, the transport
+/// message's header and tag.
+pub const OVERHEAD: u16 = 20 + 8 + 16 + 16;
+
+/// The tunnel's MTU: the configured one, else what fits the WAN's (at
+/// most [`DEFAULT_MTU`], at least IPv6's minimum, so below a WAN of 1340
+/// full-size packets do not fit).
+pub fn tunnel_mtu(configured: Option<u16>, wan: u16) -> u16 {
+    configured.unwrap_or(DEFAULT_MTU.min(wan.saturating_sub(OVERHEAD))).clamp(1280, 1440)
+}
+
+#[cfg(test)]
+mod mtu_tests {
+    use super::tunnel_mtu;
+
+    #[test]
+    fn tunnel_mtu_follows_a_small_wan_unless_configured() {
+        assert_eq!(tunnel_mtu(None, 1500), 1420);
+        assert_eq!(tunnel_mtu(None, 1492), 1420);
+        assert_eq!(tunnel_mtu(None, 1480), 1420);
+        assert_eq!(tunnel_mtu(None, 1460), 1400);
+        assert_eq!(tunnel_mtu(None, 1300), 1280);
+        assert_eq!(tunnel_mtu(None, 0), 1280);
+        assert_eq!(tunnel_mtu(Some(1420), 1400), 1420);
+        assert_eq!(tunnel_mtu(Some(9000), 1500), 1440);
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
