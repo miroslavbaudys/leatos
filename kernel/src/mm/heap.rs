@@ -38,7 +38,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use core::alloc::{GlobalAlloc, Layout as AllocLayout};
 use core::ptr::{self, NonNull};
 use linked_list_allocator::Heap;
-use talc::{ErrOnOom, Span, Talc};
+use talc::{DefaultBinning, base::Talc, source::Manual};
 use spin::{Mutex, Once};
 
 /// Staging area size, where the arch supports the in-RAM upgrade and RAM allows.
@@ -50,7 +50,7 @@ static MODULE: Once<(usize, usize)> = Once::new();
 
 #[global_allocator]
 static HEAP: TimedHeap = TimedHeap(Mutex::new(Inner {
-    talc: Talc::new(ErrOnOom),
+    talc: Talc::new(Manual),
     list: Heap::empty(),
     use_list: false,
     alloc: Op::ZERO,
@@ -78,7 +78,7 @@ impl Op {
 }
 
 struct Inner {
-    talc: Talc<ErrOnOom>,
+    talc: Talc<Manual, DefaultBinning>,
     /// `heap=list`: the one claimed at boot; the other stays empty.
     list: Heap,
     use_list: bool,
@@ -104,11 +104,11 @@ unsafe impl GlobalAlloc for TimedHeap {
         let mut g = self.0.lock();
         let t1 = crate::timer::ticks();
         let p = if g.use_list {
-            g.list.allocate_first_fit(layout)
+            g.list.allocate_first_fit(layout).ok()
         } else {
             // SAFETY: `GlobalAlloc::alloc`'s contract: `layout` has a
             // non-zero size (talc's only requirement).
-            unsafe { g.talc.malloc(layout) }
+            unsafe { g.talc.allocate(layout) }
         };
         let p = p.map_or(ptr::null_mut(), |p| p.as_ptr());
         let t2 = crate::timer::ticks();
@@ -131,7 +131,7 @@ unsafe impl GlobalAlloc for TimedHeap {
             unsafe { g.list.deallocate(p, layout) };
         } else {
             // SAFETY: as above, for talc.
-            unsafe { g.talc.free(p, layout) };
+            unsafe { g.talc.deallocate(ptr, layout) };
         }
         let t2 = crate::timer::ticks();
         g.wait.record(t1 - t0);
@@ -169,7 +169,7 @@ pub struct Stats {
 pub fn stats() -> Stats {
     let (alloc, free, wait, live, use_list, fragments) = {
         let g = HEAP.0.lock();
-        let frags = g.talc.get_counters().fragment_count;
+        let frags = g.talc.counters().fragment_count;
         (g.alloc, g.free, g.wait, g.live, g.use_list, frags)
     };
     let ns = |t: u64| crate::timer::ticks_to_duration(t).as_nanos() as u64;
@@ -359,9 +359,8 @@ pub fn init(info: &BootInfo) {
             unsafe { g.list.init(largest.0 as *mut u8, largest.1 - largest.0) };
         } else {
             for &(lo, hi) in gaps.iter() {
-                let span = Span::from_base_size(lo as *mut u8, hi - lo);
                 // SAFETY: as above, for every gap: talc gets sole use of it.
-                let claimed = unsafe { g.talc.claim(span) };
+                let claimed = unsafe { g.talc.claim(lo as *mut u8, hi - lo) };
                 claimed.expect("heap: talc could not claim a gap");
             }
         }
@@ -425,7 +424,7 @@ pub fn usage() -> (usize, usize) {
     if g.use_list {
         (g.list.used(), g.list.free())
     } else {
-        let c = g.talc.get_counters();
+        let c = g.talc.counters();
         (c.allocated_bytes, c.available_bytes)
     }
 }

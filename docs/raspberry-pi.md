@@ -285,7 +285,7 @@ Found on the board:
 - GENET (step 4): the first board boot with it took a DHCP lease and served the web
   interface (`mgmt=wan`, 340 KiB) 20 times byte for byte.
 - Aligned buffers allocated one by one left a 56-byte free fragment below each (8192
-  fragments, about 450 KiB), and talc's debug check (`scan_for_errors`, every free fragment
+  fragments, about 450 KiB), and talc 4's debug check (`scan_for_errors`, every free fragment
   on every allocation) made the debug pool fill quadratic: 8 s under TCG, so the raspi smoke
   case's pstore check timed out. One slab for the whole pool has neither (fill 10 ms).
 - The RTC (step 7), measured under Raspberry Pi OS: the first second after the clock is
