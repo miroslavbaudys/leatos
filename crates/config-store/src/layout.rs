@@ -135,7 +135,7 @@ impl Layout {
         self.id
     }
 
-    /// The layout `scripts/apu-image.sh` formats (partition ≥ 16 MiB):
+    /// The layout `scripts/build-image.sh` formats (partition ≥ 16 MiB):
     /// `config` 2 × 256 KiB at 4 KiB, `leases` 2 × 128 KiB at 1 MiB,
     /// `images` the rest from 2 MiB, split in two.
     pub fn standard(sectors: u64) -> Result<Self, Error> {

@@ -4,7 +4,7 @@ Status (2026-12-03): done. Steps 1–4 in QEMU (module, heap carve-out, image fo
 mode, the installer ISO, `scripts/install-test.sh`; the AHCI driver; the store ID); step 5 on
 the apu4: moved from its SD card to an mSATA with config and leases (§3.6, below). Roadmap M16.
 
-Today leatos is installed by flashing `target/apu4/leatos-apu4.img` (`scripts/apu-image.sh`) to
+Today leatos is installed by flashing `target/apu4/leatos-apu4.img` (`scripts/build-image.sh`) to
 an SD card on the Mac; a Proxmox VM gets the same image with `qm importdisk`
 (docs/proxmox.md §3). Neither works for an mSATA SSD inside the apu4 or for a VM created from
 the Proxmox GUI. The goal: one **hybrid ISO** that boots as a CD-ROM in a VM and, written to a
@@ -118,7 +118,7 @@ The raw image is 80 MiB of mostly zeros; the module is a list of extents instead
   every byte, forge tables with valid hashes; fuzz target `install_image`), `leatstore
   install-image <raw> <out>` (checks that the plan reproduces the raw image). An 80 MiB apu4
   image with a debug kernel: 5 extents.
-- Built by `scripts/apu-image.sh --iso [--install-args "…"]` (done 2026-11-28,
+- Built by `scripts/build-image.sh --iso [--install-args "…"]` (done 2026-11-28,
   `target/apu4/leatos-install.iso`): the normal image (all of its options apply: `--config`,
   `--cmdline`, `--mgmt-pass`, …), converted to the extent format, plus a Limine **hybrid ISO**
   (`xorriso -as mkisofs` with `--protective-msdos-label -partition_offset 16`, so `limine
@@ -175,8 +175,8 @@ Done in QEMU (2026-11-28), with two changes to the plan:
   image's `limine.conf` on the FAT partition, which the installer would have to rewrite. Two
   disks from one ISO in one machine would then share an ID, so the installer **refuses** a
   target when another disk there already holds a store with the image's ID ("build a new ISO").
-  Every `apu-image.sh` run formats a new store, so a new ID.
-- `apu-image.sh` formats the store before writing `limine.conf`; both entries get
+  Every `build-image.sh` run formats a new store, so a new ID.
+- `build-image.sh` formats the store before writing `limine.conf`; both entries get
   `store_id=`. `leatstore id <img>` prints it, `show` and the boot log name it.
 - `store::open` probes every disk now (it stopped at the first store). `store_id=` that no disk
   has, or that is not an ID: no store (defaults), said in the log: a foreign disk's store is
@@ -195,7 +195,7 @@ image carries them (2026-12-03):
 
 1. Power the apu4 off, take the SD card out: `scripts/apu-reflash.sh backup diskN` (also the
    rollback: the card itself is not changed).
-2. `scripts/apu-image.sh --mgmt-pass --iso --carry target/apu4/card-<time>.img`: the image's
+2. `scripts/build-image.sh --mgmt-pass --iso --carry target/apu4/card-<time>.img`: the image's
    store gets the backup's current config (validated by this kernel's schema) and leases (raw,
    with their version), as `apu-reflash.sh carry` does for a card. The ISO then holds secrets
    (mode 600; wipe the stick afterwards). `--mgmt-pass` replaces the carried web password;
@@ -254,7 +254,7 @@ gets an mSATA install.
 ## 6. Open questions
 
 - UEFI: Proxmox `bios: ovmf` and newer boards. **Done** (2026-11-30, docs/uefi-and-pie.md §3.1):
-  `apu-image.sh --iso --uefi` adds a FAT image (`boot/efi.img`: `leatos-efi`, the kernel,
+  `build-image.sh --iso --uefi` adds a FAT image (`boot/efi.img`: `leatos-efi`, the kernel,
   `install=1`, the install image as `\boot\module`) as the ISO's El Torito EFI entry and as a
   partition (USB sticks); the image it installs carries `leatos-efi` too, so the target boots
   on BIOS and UEFI. `LEATOS_BOOT=uefi scripts/install-test.sh` runs every case under OVMF.

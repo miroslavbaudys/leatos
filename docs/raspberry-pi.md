@@ -224,7 +224,7 @@ in between.
 
 ### An image of its own
 
-`scripts/pi-image.sh` (2026-12-18) builds `target/cm4/leatos-cm4.img`, 80 MiB, as `apu-image.sh`
+`scripts/pi-image.sh` (2026-12-18) builds `target/cm4/leatos-cm4.img`, 80 MiB, as `build-image.sh`
 does for the apu4: a FAT32 partition with the Pi's firmware (pinned,
 `scripts/lab/fetch-pi-firmware.sh`), `config.txt`, the arguments in `cmdline.txt` and the kernel as
 a flat Image, then the 16 MiB store. `--config` or `--backup` seed the store. It replaces everything
@@ -232,9 +232,9 @@ on the eMMC, Raspberry Pi OS too. To write it: fit the IO board's jumper that di
 (J2), run `rpiboot` (github.com/raspberrypi/usbboot) so that the eMMC shows up as a USB disk, then
 Raspberry Pi Imager ("Use custom") or `dd`. Without a PCIe card the board has only the WAN port:
 build with `--mgmt-wan` (or `[mgmt] on_wan = true` in the config) to reach the web interface.
-Later kernels: `scripts/apu-upload.sh --pi --host H --persist`. `--mgmt-pass` and `--mgmt-wan` set
+Later kernels: `scripts/upload.sh --pi --host H --persist`. `--mgmt-pass` and `--mgmt-wan` set
 the web password in `target/cm4/mgmt-pass` (stored as a hash, so the System page can change it;
-put a new one into that file too, `apu-upload.sh` reads it).
+put a new one into that file too, `upload.sh` reads it).
 
 Tested: the image's kernel, arguments and store in QEMU (smoke `raspi`, control: another
 `store_id`). QEMU does not run the Pi's firmware, so this part is tested on the board alone.

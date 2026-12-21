@@ -30,7 +30,7 @@
 #   QEMU_ACCEL=tcg       run without hardware acceleration
 #   LEATOS_ARCH=x86_64  run the x86_64 router kernel (QEMU q35, TCG); the
 #                        client and ISP VMs stay aarch64
-#   LEATOS_BOOT=uefi    x86_64 router booted from an apu-image.sh --uefi image under
+#   LEATOS_BOOT=uefi    x86_64 router booted from an build-image.sh --uefi image under
 #                        OVMF (leatos-efi, docs/uefi-and-pie.md), ROUTER_ARGS in its
 #                        \boot\cmdline; the modes that seed a store (LAB_GUEST,
 #                        LAB_DOT, LAB_WG, ...) are refused: the image's own store
@@ -1263,7 +1263,7 @@ if [[ "$BOOT_MODE" == uefi ]]; then
   [[ -z "$ROUTER_STORE" ]] || { echo "LEATOS_BOOT=uefi: this mode seeds a store, which the image's own would replace" >&2; exit 2; }
   # qemu-run.sh adds log=console only to -kernel boots: here the image's command line needs it.
   uefi_args="$ROUTER_ARGS"; [[ " $uefi_args" == *" log="* ]] || uefi_args="log=console $uefi_args"
-  scripts/apu-image.sh --debug --uefi $KERNEL_FEATURES --cmdline "$uefi_args" --out "$WORK/router.img" >/dev/null
+  scripts/build-image.sh --debug --uefi $KERNEL_FEATURES --cmdline "$uefi_args" --out "$WORK/router.img" >/dev/null
   BOOT_WAIT=150 # OVMF under TCG
   QEMU_FIRMWARE=uefi QEMU_DISK="$WORK/router.img" QEMU_NIC_SWAP="${NIC_SWAP:+1}" QEMU_NET=lab LAB_LAN_PORT="$LAN_PORT" LAB_LAN_PEER="$ROUTER_PEER" LAB_WAN_PORT="$WAN_PORT" LAB_LAN_PORTS="${PORTS:+$LAN1_PORT $LAN2_PORT$([[ "$PORTS_EXTRA" == 1 ]] && echo " $EXTRA_PORT")}" QEMU_PCAP_DIR="$PCAP_DIR" QEMU_ACCEL="$QEMU_ACCEL" \
     scripts/qemu-run.sh >"$WORK/router.log" 2>&1 &

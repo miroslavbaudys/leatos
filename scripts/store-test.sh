@@ -369,7 +369,7 @@ stop
 
 echo "== management password in the config, login sessions"
 "$LEATSTORE" create "$IMG" --mib "$STORE_MIB" >/dev/null
-# As apu-image.sh --mgmt-pass makes it: the hash in the config, no mgmt_pass=.
+# As build-image.sh --mgmt-pass makes it: the hash in the config, no mgmt_pass=.
 printf 'version = 2\n\n[mgmt]\non_wan = true\n' >"$WORK/pw.toml"
 "$LEATSTORE" put "$IMG" config "$WORK/pw.toml" >/dev/null
 echo 's3cret-pass' >"$WORK/pass"

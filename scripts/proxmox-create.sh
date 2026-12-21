@@ -9,10 +9,10 @@
 # Options (defaults in brackets):
 #   --vmid N              VM ID (required)
 #   --name NAME           [leatos]
-#   --iso STORAGE:iso/F   install from the installer ISO (apu-image.sh --iso [--uefi]),
+#   --iso STORAGE:iso/F   install from the installer ISO (build-image.sh --iso [--uefi]),
 #                         attached as the CD behind an empty disk: the firmware boots
 #                         the installer while the disk is empty, the disk afterwards
-#   --image PATH          or import a disk image (apu-image.sh [--uefi]) already on the host
+#   --image PATH          or import a disk image (build-image.sh [--uefi]) already on the host
 #   --storage NAME        disk storage [local-lvm]
 #   --disk-gib N          disk size with --iso [1]
 #   --wan BRIDGE          wan0's bridge, no host IP on it [vmbr1]

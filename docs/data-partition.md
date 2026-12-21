@@ -221,7 +221,7 @@ gets a quarter and the ring the rest; under 16 MiB the partition is not used.
   target (from the end of p2, aligned to 1 MiB, to the end of the disk less the 33 sectors it
   already zeroes for a stale GPT backup, at most 2 TiB) and writes the `LEATDATA` header. The
   installer already has the user's confirmation for the whole disk.
-- `apu-image.sh` images (an SD card written with `dd`) do not know the card's size: they come
+- `build-image.sh` images (an SD card written with `dd`) do not know the card's size: they come
   without p3, and the CLI adds it (§5.2). The image tools (`tools/leatstore`) learn to show
   and check a p3 (`leatstore data show`), for tests and inspection.
 

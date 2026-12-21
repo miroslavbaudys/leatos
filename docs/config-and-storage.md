@@ -19,7 +19,7 @@ reboots, and how the management web interface changes it. Part of M8.
   The kernel only moves sectors.
 
 ## 2. Disk layout
-`scripts/apu-image.sh` (and the QEMU scripts) create a second MBR
+`scripts/build-image.sh` (and the QEMU scripts) create a second MBR
 partition next to the boot partition:
 
 ```
@@ -234,7 +234,7 @@ lists them (`overrides`: field path → argument), and the form marks each
 such field. `GET /api/config/effective` returns the config in effect;
 saving it ("Use values in effect" on the page) and then removing the
 arguments leaves the router with the same settings from the store. For a
-new SD image: `scripts/apu-image.sh --mgmt-pass --config FILE` writes
+new SD image: `scripts/build-image.sh --mgmt-pass --config FILE` writes
 FILE (validated) into the store together with the web password's hash
 (`mgmt.password_hash`), and no boot argument is needed. Lab fixtures (the
 `nas` reservation) are added to the defaults on virtual machines only,
@@ -507,4 +507,4 @@ For when the network is not an option: the console prompt `leatos> `.
 | virtio-blk + store partition in QEMU, lab check | ✅ `drivers::virtio_blk`, `store`, `tools/leatstore`, `GET`/`POST /api/config`, `scripts/store-test.sh` (aarch64 + x86_64) |
 | DHCP leases in the `leases` area | ✅ (2026-11-15) `proto_dhcp::v4::persist` + `Server::restore` (host-tested), `net/svc.rs` `LeaseStore`, `scripts/lease-test.sh` (both arches, virtio + SD) |
 | Web interface: config pages, save + reboot, confirm/revert | ✅ form + import/export on the status page, JSON API, trial records (flags), `scripts/store-test.sh` covers confirm, timeout, revert and a kill during the trial (aarch64 + x86_64) |
-| apu4: SD driver, store partition in `apu-image.sh` | ✅ in QEMU (`sdhci-pci`, SDSC + SDHC, both arches, full `store-test.sh`) and SeaBIOS → Limine with the apu4 image as the SD card; on the apu4 ✅ (2026-11-14): image with the store and `--config`, boots from the stored config with only `mgmt_pass=` on the command line; saves write both slots (~0.1 s each including HTTP, applied live) and survive a reboot |
+| apu4: SD driver, store partition in `build-image.sh` | ✅ in QEMU (`sdhci-pci`, SDSC + SDHC, both arches, full `store-test.sh`) and SeaBIOS → Limine with the apu4 image as the SD card; on the apu4 ✅ (2026-11-14): image with the store and `--config`, boots from the stored config with only `mgmt_pass=` on the command line; saves write both slots (~0.1 s each including HTTP, applied live) and survive a reboot |

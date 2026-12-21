@@ -30,7 +30,7 @@
 #   Devices across kexec (docs/upgrades.md §6): each upgraded kernel finds
 #   no endpoint with bus mastering on (and no disk running). Negative
 #   control: UPGRADE_QUIESCE=0 (kexec_quiesce=0) fails it.
-#   LEATOS_BOOT=uefi: the first kernel boots from an apu-image.sh --uefi image
+#   LEATOS_BOOT=uefi: the first kernel boots from an build-image.sh --uefi image
 #   under OVMF (leatos-efi, its default placement: the lowest free place;
 #   efi_base=random can leave too little RAM above the kernel for the
 #   staging area in this 256 MiB VM), so both upgrades run from a
@@ -79,7 +79,7 @@ ARGS="log=console mgmt=wan mgmt_pass=test lan=10.10.0.1/24"
 BOOT_WAIT=90
 if [[ "${LEATOS_BOOT:-kernel}" == uefi ]]; then
   BOOT_WAIT=180 # OVMF under TCG
-  scripts/apu-image.sh --uefi --arch "$ARCH" --cmdline "$ARGS" --out "$WORK/boot.img" >/dev/null
+  scripts/build-image.sh --uefi --arch "$ARCH" --cmdline "$ARGS" --out "$WORK/boot.img" >/dev/null
   # aarch64: AAVMF leaves the DTB mid-RAM; with 256 MiB the gap after it is
   # too small for the upgrade staging area, which needs 128 MiB in the
   # highest gap above the kernel (docs/uefi-and-pie.md §2.4).

@@ -160,7 +160,7 @@ validation, TOML); kernel loads one `Config` at boot ✅; virtio-blk store in QE
 config read at boot, `GET`/`POST /api/config` saves and reboots into it, `tools/leatstore`,
 `scripts/store-test.sh` on both arches; web config pages ✅ (2026-11-14): form, import/export,
 confirm-or-revert trials for LAN/management changes; SD driver ✅ (2026-11-14): `drivers::sdhci`
-(PIO), store partition in `apu-image.sh`, passes the store test in QEMU, reads on the apu4. Saves
+(PIO), store partition in `build-image.sh`, passes the store test in QEMU, reads on the apu4. Saves
 apply live (shaping, DHCP, DNS; trials reboot) ✅; boot arguments movable into the config
 (`--config`, "Use values in effect") ✅. On the apu4 ✅ (2026-11-14): config from the SD store, saves
 written and kept across a reboot. SNTP ✅, watchdog ✅, panic → reboot ✅ (2026-11-14,
@@ -212,16 +212,16 @@ hardware (with a negative control: a guest client must fail to reach main), no h
 
 **Status:** ⏳ in progress: **igb driver ✅ on QEMU (2026-11-10)**: QEMU's 82576 (`QEMU_NIC=igb`)
 passes smoke + full lab on aarch64 (INTx) and x86_64 (MSI-X); i210/i211 IDs wired, untested on
-hardware. Boot image ✅ in QEMU (2026-11-14): `scripts/apu-image.sh` (MBR + FAT32 + Limine BIOS,
+hardware. Boot image ✅ in QEMU (2026-11-14): `scripts/build-image.sh` (MBR + FAT32 + Limine BIOS,
 Multiboot2 entry next to PVH), SeaBIOS → Limine → leatos smoke-tested (`LEATOS_BOOT=limine`).
 **First boot on the apu4 ✅ (2026-11-14)**: coreboot ACPI/MCFG (64 buses), spurious PIC IRQ 7 fixed
 (PICs remapped to 224–239), all four i211 found, wan0 link 1000/full, DHCP lease and gateway ping on
 the real line. **Management web interface + in-RAM upgrade ✅ (QEMU)**: `net::mgmt` (status page/API,
-upload, reboot), `upgrade` + `arch::kexec` (x86_64), `scripts/apu-upload.sh`,
+upload, reboot), `upgrade` + `arch::kexec` (x86_64), `scripts/upload.sh`,
 `scripts/upgrade-test.sh`; `lan=` boot argument. **Persistent upgrades ✅ (QEMU, 2026-11-14)**
 (docs/upgrades.md): kernels stored in the store's `images` area as trials, the boot partition's
 kernel enters them (`upgrade::boot`), confirm or automatic rollback (panic, hang, no confirm, power
-cut), `apu-upload.sh --persist`, `scripts/persist-test.sh` (virtio + SD, 1 and 4 cores, negative
+cut), `upload.sh --persist`, `scripts/persist-test.sh` (virtio + SD, 1 and 4 cores, negative
 control). **Networks + zones ✅ (QEMU, 2026-11-15)** (docs/config-v2.md): router interfaces per VLAN
 on `lan0` (own subnet, DHCP pool), firewall zones (forwarding between them, input policy), all
 behind the one LAN qdisc; web Networks/Firewall pages; `LAB_GUEST=1 scripts/lab-test.sh` with
@@ -426,14 +426,15 @@ controls); a Proxmox VM installed from the GUI; the apu4 installed to mSATA from
 the heap and mapped read-only, `crates/install-image` + `leatstore install-image`, checked at boot
 (controls: flipped byte, `module_carve=0`); step 2 ✅ in QEMU (2026-11-28): `install=1` mode (disk
 list, PCI address typed or `install_target=`, write + read-back, config kept, `install_keep=0`),
-`apu-image.sh --iso` (Limine hybrid ISO), `scripts/install-test.sh` on virtio-blk and SD (controls:
-unlisted address, unconfirmed trial, flipped byte). step 3 ✅ in QEMU (2026-11-28): `drivers::ahci`
-(one disk per port, `<PCI address>/<port>`, polled, driver-owned DMA buffers), `QEMU_STORE_BUS=ahci`
-for store-, lease-, cli-, persist- and install-test, the installer skips its own ISO on a SATA disk.
+`build-image.sh --iso` (Limine hybrid ISO), `scripts/install-test.sh` on virtio-blk and SD
+(controls: unlisted address, unconfirmed trial, flipped byte). step 3 ✅ in QEMU
+(2026-11-28): `drivers::ahci` (one disk per port, `<PCI address>/<port>`, polled, driver-owned DMA
+buffers), `QEMU_STORE_BUS=ahci` for store-, lease-, cli-, persist- and install-test, the installer
+skips its own ISO on a SATA disk.
 step 4 ✅ in QEMU (2026-11-28): store ID in the header (bytes 280..288, no layout bump), `store_id=`
-from `apu-image.sh`'s `limine.conf`, the installer refuses a second disk with the image's ID. Step 5
-(apu4) started 2026-11-28: SeaBIOS boots the hybrid ISO from a USB stick; FCH SATA 00:11.0 (AHCI
-1.3, port 0 = mSATA slot, port 1 = SATA connector) found; the Transcend mSATA is faulty (no
+from `build-image.sh`'s `limine.conf`, the installer refuses a second disk with the image's ID.
+Step 5 (apu4) started 2026-11-28: SeaBIOS boots the hybrid ISO from a USB stick; FCH SATA 00:11.0
+(AHCI 1.3, port 0 = mSATA slot, port 1 = SATA connector) found; the Transcend mSATA is faulty (no
 signature, also under Linux), so AHCI got Linux's recovery steps and register logs (35a8366). Next:
 install to a new mSATA SSD, boot order; the SD card gets a store ID only when reflashed
 
@@ -477,13 +478,13 @@ base under OVMF and AAVMF; each relocation check has its negative control
 **Estimate:** 5–7 wk (+ per aarch64 board)
 
 **Status:** ⏳ steps 1–6 done in QEMU (2026-11-30), step 7 (first aarch64 board) deferred: no board
-chosen; step 6 ✅ in QEMU (2026-11-30): installer ISO boots on UEFI (`apu-image.sh --iso --uefi`: El
-Torito EFI + EFI partition), installs a BIOS + UEFI image, `LEATOS_BOOT=uefi` install-test (all
+chosen; step 6 ✅ in QEMU (2026-11-30): installer ISO boots on UEFI (`build-image.sh --iso --uefi`:
+El Torito EFI + EFI partition), installs a BIOS + UEFI image, `LEATOS_BOOT=uefi` install-test (all
 cases, CD and USB stick); step 5 ✅ in QEMU (2026-11-30): `leatos-efi` on aarch64 (AAVMF), aarch64
 `kexec` (PSCI CPU_OFF, MMU-off trampoline), the kernel takes Multiboot2 info on aarch64, high BARs
 moved into reach; found: SPSel at entry, boot only on affinity 0, active SGIs after CPU_OFF; HVF
 never restarts a core after CPU_OFF (QEMU bug); step 4 ✅ in QEMU (2026-11-30): `leatos-efi` (x86_64
-UEFI loader, `apu-image.sh --uefi`), OVMF smoke, upgrade- and lab-test, Proxmox layout, GOP
+UEFI loader, `build-image.sh --uefi`), OVMF smoke, upgrade- and lab-test, Proxmox layout, GOP
 framebuffer (control `SMOKE_UEFI_FIRMWARE=bios`), kernel at the start of the largest free region (1
 MiB under OVMF has 7 MiB), kexec loads where the old kernel ran, secrets masked; step 3 ✅ in QEMU
 (2026-11-30): aarch64 static PIE (`adr_l`, relocation with the MMU off + stale lines invalidated),

@@ -137,9 +137,9 @@ boot() { # features [extra kernel arguments] [boots to wait for]
   local args="${QEMU_APPEND:-}${2:+ $2}"
   args="${args# }"
   if [[ "$BOOT_MODE" == limine ]]; then
-    scripts/apu-image.sh --debug --features "$1" --cmdline "log=console${args:+ $args}" --out "$IMG" >/dev/null
+    scripts/build-image.sh --debug --features "$1" --cmdline "log=console${args:+ $args}" --out "$IMG" >/dev/null
   elif [[ "$BOOT_MODE" == uefi ]]; then
-    scripts/apu-image.sh --debug --uefi --arch "$ARCH" --features "$1" \
+    scripts/build-image.sh --debug --uefi --arch "$ARCH" --features "$1" \
       --cmdline "log=console${args:+ $args}${EFI_BASE:+ efi_base=$EFI_BASE}" --out "$IMG" >/dev/null
   else
     cargo build -p leatos-kernel --target "$TARGET" --features "$1" --quiet

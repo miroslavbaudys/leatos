@@ -19,7 +19,7 @@ router-local path that UDP already uses: `net::local::take` on receive, `net::lo
 on send, source addresses from `fwd::local::LocalLink`. One stack, one copy of the link state.
 
 **No fallback.** There is no boot argument to select smoltcp again. If a build breaks the
-router, the SD card is reflashed (`scripts/apu-image.sh`) or the previous slot is booted
+router, the SD card is reflashed (`scripts/build-image.sh`) or the previous slot is booted
 (docs/upgrades.md). Each step therefore passes its full lab suite before the next starts, and the
 apu4 gets the result only at the end (§6).
 
@@ -202,11 +202,11 @@ on the same machine (§5): upload time of the kernel image and `svc` CPU during 
 
 ## 6. On the apu4
 
-All steps go at once, after QEMU: `apu-upload.sh` in RAM first (the upload itself still runs on
+All steps go at once, after QEMU: `upload.sh` in RAM first (the upload itself still runs on
 the old build's smoltcp, so it is not at risk), a day against the previous build's
 `/api/status`, uploading the next build over the new TCP (also through the
 SSH tunnel used for remote access), then `--persist` and a 72 h soak. If it breaks: boot the other
-slot or reflash the SD card (`scripts/apu-image.sh`; the config is seeded again with `--config`).
+slot or reflash the SD card (`scripts/build-image.sh`; the config is seeded again with `--config`).
 
 Done (2026-11-27, at the user's request without the day in RAM; the M14 soak was stopped at
 22 h, no FAIL but its two deploy reboots): dcf83e3-dirty in RAM (upload still over smoltcp),

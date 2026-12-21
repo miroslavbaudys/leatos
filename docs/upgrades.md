@@ -6,7 +6,7 @@ and, since M18 step 5, aarch64 — docs/uefi-and-pie.md §3.2):
 | | In RAM | Persistent |
 |---|---|---|
 | Request | `POST /api/upgrade` | `POST /api/upgrade/persist` |
-| Script | `scripts/apu-upload.sh` | `scripts/apu-upload.sh --persist` |
+| Script | `scripts/upload.sh` | `scripts/upload.sh --persist` |
 | Written to the SD card | nothing | the kernel, into the store's `images` area |
 | After a power cycle | the boot partition's kernel | the stored kernel |
 | Bad kernel | a power cycle recovers | rolled back automatically |
@@ -19,7 +19,7 @@ reflashing the SD card for every new kernel.
 - **Boot partition kernel** (`/boot/leatos` on the FAT partition, started
   by Limine, or by `leatos-efi` under UEFI): the **loader** and the last
   fallback. The kernel never writes the FAT partition, so this kernel changes only when the card is
-  reflashed (`scripts/apu-image.sh`). It must already contain the loader
+  reflashed (`scripts/build-image.sh`). It must already contain the loader
   (any kernel from this change on does).
 - **`images` area** of the store (docs/config-and-storage.md §2): two
   slots, A and B, about 7 MiB each on the 16 MiB store partition (a
@@ -81,7 +81,7 @@ trial is marked booted only by the kernel that will run it.
 2. The loader marks the trial booted and enters it. The new kernel shows
    a banner with a countdown (`trial_secs`, default 120 s).
 3. `POST /api/upgrade/confirm` clears the flags: from now on the loader
-   enters this kernel at every boot. `scripts/apu-upload.sh --persist`
+   enters this kernel at every boot. `scripts/upload.sh --persist`
    confirms only once the router runs **the record it just stored** (the
    trial's seq matches the upload's answer) **and that trial has stayed
    up for `--stable-secs`** (default 30 s) with no reboot in between: the
@@ -122,7 +122,7 @@ itself is not possible: only a request confirms.
 ## 5. Recovery
 - Limine menu (serial, 3 s timeout): the second entry adds `image=golden`
   and boots the boot partition's kernel without looking at the store.
-- Reflashing the card (`scripts/apu-image.sh`) wipes the store, stored
+- Reflashing the card (`scripts/build-image.sh`) wipes the store, stored
   kernels included.
 
 ## 6. Hardware watchdog across kernels

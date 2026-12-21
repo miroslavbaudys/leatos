@@ -145,7 +145,7 @@ fn install(pci: Option<&mut Pci>) -> Result<(), Stop> {
                 return Err(abort(format!(
                     "{name} already holds a store with this image's ID {}: a machine with two \
                      such disks cannot tell them apart; build a new ISO \
-                     (scripts/apu-image.sh --iso) for {df}",
+                     (scripts/build-image.sh --iso) for {df}",
                     store::id_text(id)
                 )));
             }
@@ -339,7 +339,7 @@ fn image_store_id(img: &Image) -> Option<u64> {
     Some(layout.id()).filter(|&id| id != 0)
 }
 
-/// Does `disk` hold the installer ISO itself (`apu-image.sh --iso`: an
+/// Does `disk` hold the installer ISO itself (`build-image.sh --iso`: an
 /// ISO 9660 primary volume descriptor at byte 32768, volume ID
 /// `LEATOS_INSTALL`)? An ISO on a SATA disk or SD card is visible to
 /// leatos (a USB stick or a CD is not) and must never be offered.

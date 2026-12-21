@@ -108,7 +108,7 @@ endpoint = "office.example.net:51820"   # a host name (with a dot) and port, or 
 2. ✅ 2026-12-07 Lab check `LAB_WG_SITE` (passes on aarch64 HVF, TCG, `LAB_PPPOE=pap`, x86_64
    `QEMU_SMP=4 QEMU_NIC=igb`; the control fails the first check only: the ISP saw the WAN
    address); web page hint; docs. Fuzz `fwd` (`Op::SetTunnelRoutes`) 10 min, `config` 5 min.
-3. ✅ 2026-12-07 Proxmox (3a17b42, release images by `apu-image.sh --config`): VM 967 site A
+3. ✅ 2026-12-07 Proxmox (3a17b42, release images by `build-image.sh --config`): VM 967 site A
    (WAN 198.51.100.3, LAN 192.168.50.0/24 on vmbr9, tunnel 10.99.0.1), VM 968 site B (WAN .4,
    LAN 192.168.60.0/24 on vmbr10, a test bridge made at runtime, tunnel 10.99.0.2), each the
    other's peer with endpoint, keepalive 25 and the other's LAN in `allowed_ips`; B puts A in a

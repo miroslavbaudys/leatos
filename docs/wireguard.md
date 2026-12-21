@@ -575,7 +575,7 @@ session. IPv6 of the uplink's networks and the home router's own DNS queries sti
 
 Before choosing a provider:
 
-- It must boot an own disk image or ISO (`scripts/apu-image.sh`, virtio or NVMe disk, virtio NIC).
+- It must boot an own disk image or ISO (`scripts/build-image.sh`, virtio or NVMe disk, virtio NIC).
 - Seed `[wireguard]` with the first peer (`--config`): the web interface is closed on the WAN.
 - The WAN takes the MTU of the DHCP lease (1280–1500; `wan_mtu=` wins). The tunnel
   follows a WAN below 1480 with 60 less (1400 for 1460), unless `wireguard.mtu` is set. A peer

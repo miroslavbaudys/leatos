@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the x86_64 kernel and upgrade a running leatos over HTTP
+# Build the kernel (x86_64; --pi: aarch64) and upgrade a running leatos over HTTP
 # (kernel/src/net/mgmt.rs, docs/upgrades.md). By default in RAM (POST
 # /api/upgrade): nothing is written to the store (SD card, mSATA, VM disk), a
 # power cycle boots its kernel again. With --persist the kernel is stored in the
@@ -9,19 +9,19 @@
 # confirms it. A kernel that
 # panics, hangs or is not confirmed within the trial window is rolled back.
 #
-#   scripts/apu-upload.sh                      # release kernel -> $LEATOS_HOST, in RAM
-#   scripts/apu-upload.sh --persist            # store it in the router's store, reboot, confirm
-#   scripts/apu-upload.sh --persist --no-confirm   # leave the trial unconfirmed (rolls back)
-#   scripts/apu-upload.sh --persist --stable-secs 60   # longer stability window before confirming
-#   scripts/apu-upload.sh --confirm | --revert # confirm / roll back the running trial kernel
-#   scripts/apu-upload.sh --host ROUTER_IP --cmdline "mgmt=wan mgmt_pass=... shape_up=20000"
-#   scripts/apu-upload.sh --pi --host H --persist   # a Raspberry Pi CM4: the aarch64 kernel, the
+#   scripts/upload.sh                          # release kernel -> $LEATOS_HOST, in RAM
+#   scripts/upload.sh --persist                # store it in the router's store, reboot, confirm
+#   scripts/upload.sh --persist --no-confirm   # leave the trial unconfirmed (rolls back)
+#   scripts/upload.sh --persist --stable-secs 60  # longer stability window before confirming
+#   scripts/upload.sh --confirm | --revert     # confirm / roll back the running trial kernel
+#   scripts/upload.sh --host ROUTER_IP --cmdline "mgmt=wan mgmt_pass=... shape_up=20000"
+#   scripts/upload.sh --pi --host H --persist  # a Raspberry Pi CM4: the aarch64 kernel, the
 #                                              # password from target/cm4/mgmt-pass
-#   scripts/apu-upload.sh --debug              # debug kernel (bigger, slower)
-#   scripts/apu-upload.sh --reboot             # only reboot the router
-#   scripts/apu-upload.sh --features fault-hang --cmdline "... cores=1"
+#   scripts/upload.sh --debug                  # debug kernel (bigger, slower)
+#   scripts/upload.sh --reboot                 # only reboot the router
+#   scripts/upload.sh --features fault-hang --cmdline "... cores=1"
 #                                              # test kernel (here: the FCH watchdog)
-#   scripts/apu-upload.sh --host 127.0.0.1:18080 --persist \
+#   scripts/upload.sh --host 127.0.0.1:18080 --persist \
 #     --tunnel "ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=60 -f -N -L 18080:192.168.1.1:80 user@jump"
 #                                              # through an SSH tunnel that may drop
 #
@@ -33,7 +33,7 @@
 # confirmed only if it runs the build that was uploaded.
 #
 # Defaults: host from $LEATOS_HOST, password from $LEATOS_PASS or the
-# file target/apu4/mgmt-pass (written by scripts/apu-image.sh --mgmt-pass; a
+# file target/apu4/mgmt-pass (written by scripts/build-image.sh --mgmt-pass; a
 # password changed on the web page must be put there by hand).
 # The command line stays the running kernel's unless --cmdline is given.
 set -euo pipefail

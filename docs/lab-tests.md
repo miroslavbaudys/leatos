@@ -57,7 +57,7 @@ Variables that work with any QEMU-based script:
 live in `scripts/matrix/` (`kexec.txt`: every path into a new kernel, every disk bus, controls).
 
 - Lanes: each has its own cargo output (`CARGO_TARGET_DIR=target/lane-<n>`, which every test
-  script and `apu-image.sh` honour), so one lane's build never replaces the kernel another is
+  script and `build-image.sh` honour), so one lane's build never replaces the kernel another is
   about to boot, and its own ports (20000 + 100 × lane: `LAB_*_PORT`, `*_TEST_PORT`).
 - `solo` cases run alone after the rest: lab-test's shaping and latency phases, `LAB_SWARM`,
   `LAB_FLOOD` and bufferbloat measure time and are wrong under CPU contention.
@@ -105,7 +105,7 @@ live in `scripts/matrix/` (`kexec.txt`: every path into a new kernel, every disk
 - `LEATOS_BOOT=uefi scripts/lab-test.sh`: the router boots from a `--uefi` image under OVMF (its
   command line in `\boot\cmdline`, `log=console` added); fails unless it came up through
   `leatos-efi`. Modes that seed a store are refused.
-- `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64 scripts/smoke-test.sh`: the aarch64 image (`apu-image.sh
+- `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64 scripts/smoke-test.sh`: the aarch64 image (`build-image.sh
   --arch aarch64`) through AAVMF and `leatos-efi`.
 - `LEATOS_BOOT=uefi scripts/smoke-test.sh` boots the same image built with `--uefi` through OVMF
   and `leatos-efi` (`QEMU_FIRMWARE=uefi`), the kernel at `efi_base=$SMOKE_EFI_BASE` (default

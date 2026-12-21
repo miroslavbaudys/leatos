@@ -167,7 +167,7 @@ docs/lan-neighbors.md replaces the hints on the LANs (smoltcp on `Medium::Ip`, t
 |---|---|---|
 | Rust dependencies | 177 crates in `Cargo.lock`; `cargo audit` clean on 2026-11-22 | add `cargo deny` (sources, licenses, duplicates) and `cargo vet`; review unsafe in smoltcp, virtio-drivers, talc, safe-mmio, rustls, RustCrypto crates |
 | Lab downloads | pinned by SHA-256 (`fetch-alpine.sh`) | lab only, not in the image |
-| Image build | `apu-image.sh` (Limine from Homebrew) | the boot loader binary is not pinned |
+| Image build | `build-image.sh` (Limine from Homebrew) | the boot loader binary is not pinned |
 
 ## 5. First hypotheses for phase 2, by priority
 

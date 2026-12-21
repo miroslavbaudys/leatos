@@ -194,7 +194,7 @@ Keep them current when you change what they describe; keep this file to the map 
   `wan-only-test.sh`; `bufferbloat.sh`,
   `soak-test.sh`; fuzzing `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.
 - apu4:
-  - `scripts/apu-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE | --backup FILE]
+  - `scripts/build-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE | --backup FILE]
     [--cmdline "..."]`:
     bootable SD image (`target/apu4/leatos-apu4.img`: MBR + FAT32 + Limine BIOS → Multiboot2, plus
     the 16 MiB store partition p2; needs `brew install limine mtools`). `--config` seeds the store
@@ -205,9 +205,9 @@ Keep them current when you change what they describe; keep this file to the map 
     `brew install xorriso`): boots with `install=1` and writes this image to a chosen disk.
   - `scripts/apu-reflash.sh backup diskN | carry BACKUP | flash IMG diskN`: reflash the SD card
     and keep its config (with secrets) and leases: copy the old card (also the rollback), put its
-    records into a new `apu-image.sh` image, write it (removable leatos cards only); needed when
+    records into a new `build-image.sh` image, write it (removable leatos cards only); needed when
     the boot partition's kernel must change (first PIE kernel).
-  - `scripts/apu-upload.sh [--host H] [--tunnel CMD] [--cmdline "..."] [--debug] [--reboot]
+  - `scripts/upload.sh [--host H] [--tunnel CMD] [--cmdline "..."] [--debug] [--reboot]
     [--persist [--no-confirm]] [--confirm | --revert]`: build + strip the x86_64 kernel and upgrade
     a running leatos over HTTP, in RAM, or with `--persist` stored on the SD card as a trial,
     rebooted into and confirmed once that trial (its seq) has stayed up for `--stable-secs`
@@ -215,9 +215,9 @@ Keep them current when you change what they describe; keep this file to the map 
     re-runs CMD when nothing listens at the host (an SSH tunnel that dropped while the router
     rebooted). An upload cut off mid-way is checked (router kept running: nothing stored;
     restarted: its trial is confirmed only if it runs the uploaded build).
-- Raspberry Pi CM4 (docs/raspberry-pi.md §4): `scripts/pi-image.sh [apu-image.sh's options]` =
-  `apu-image.sh --pi`: `target/cm4/leatos-cm4.img` (firmware + flat Image + store);
-  `scripts/apu-upload.sh --pi --host H --persist` upgrades it (password `target/cm4/mgmt-pass`).
+- Raspberry Pi CM4 (docs/raspberry-pi.md §4): `scripts/pi-image.sh [build-image.sh's options]` =
+  `build-image.sh --pi`: `target/cm4/leatos-cm4.img` (firmware + flat Image + store);
+  `scripts/upload.sh --pi --host H --persist` upgrades it (password `target/cm4/mgmt-pass`).
 - Proxmox: `scripts/proxmox-create.sh --vmid N (--iso STORAGE:iso/F | --image PATH) [--uefi]
   [--machine pc] [--nvme] [--wan BR] [--lan BR]… [--wan-only]` prints the `qm` commands for a
   leatos VM (runs nothing; setup guide: docs/proxmox.md §3).
@@ -265,7 +265,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | VLAN, config apply, `svc` | `vlan-test.sh` (also x86_64), `LAB_VLAN=848 scripts/lab-test.sh` |
 | store, virtio-blk, config loading, mgmt | `store-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`, `=ahci`) |
 | SD / eMMC driver (`drivers/sdhci.rs`) | `QEMU_STORE_BUS=sd scripts/store-test.sh` (and `STORE_MIB=4096`), `QEMU_STORE_BUS=emmc` store- (also `STORE_MIB=4096`), lease-, cli-test; smoke `raspi` (control `SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus`) |
-| `pi-image.sh`, `apu-image.sh`, the Pi's boot files | smoke `raspi` (needs mtools), `LEATOS_BOOT=limine` smoke, `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64` smoke |
+| `pi-image.sh`, `build-image.sh`, the Pi's boot files | smoke `raspi` (needs mtools), `LEATOS_BOOT=limine` smoke, `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64` smoke |
 | AHCI driver | `QEMU_STORE_BUS=ahci` store-, lease-, cli- (also x86_64), persist-, install-test |
 | NVMe driver (`drivers/nvme.rs`, `crates/nvme`) | `QEMU_STORE_BUS=nvme` store- (also x86_64, `QEMU_EXTRA="-global nvme.mdts=1"`), lease-, cli-, persist- (also mdts=1), install-test (also `LEATOS_BOOT=uefi`), `LEATOS_BOOT=uefi` smoke (both arches); fuzz `nvme` |
 | virtio-scsi driver | `QEMU_STORE_BUS=scsi` store- (also `QEMU_SCSI_LUN=3`), lease-, cli-, persist-, install-test (x86_64; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`) |
@@ -281,7 +281,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | console, CLI, config, `svc`, keyboard | `cli-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
 | screen, framebuffer, Multiboot2 header | `LEATOS_BOOT=limine` smoke; `QEMU_PROXMOX=1` + `-device VGA` and a disk image: screendump (docs/proxmox.md §8) |
 | mgmt, upgrade, kexec, store, watchdog, boot, x86 NIC path | `upgrade-test.sh`, `persist-test.sh` (also `QEMU_STORE_BUS=sd`) |
-| installer, boot module, heap layout, store probe, `apu-image.sh` | `install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`, `=nvme`, `LEATOS_BOOT=uefi`) |
+| installer, boot module, heap layout, store probe, `build-image.sh` | `install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`, `=nvme`, `LEATOS_BOOT=uefi`) |
 | `efi/`, `boot-image` (efi, multiboot2, x86), `kexec`, boot | `LEATOS_BOOT=uefi` smoke- and upgrade-test (also `LEATOS_ARCH=aarch64`), `LEATOS_BOOT=limine` smoke, `kclippy-efi[-a64]` |
 | aarch64 kexec, smp, GIC | `LEATOS_ARCH=aarch64 scripts/upgrade-test.sh` (also `QEMU_ACCEL=tcg QEMU_SMP=4`: cores after upgrade) |
 | PCI, bridges, Proxmox / VM layout | `QEMU_PROXMOX=1` install-test (virtio, ahci), lab with `LEATOS_ARCH=x86_64` |

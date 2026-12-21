@@ -110,13 +110,13 @@ data (documentation addresses, made-up devices), not a real network.
 |---|---|
 | QEMU aarch64 `virt` (HVF on Apple Silicon) | `cargo krun` |
 | QEMU x86_64 q35 | `cargo krun-x86` |
-| PC Engines apu4 (4× Intel i211) | `scripts/apu-image.sh` → SD card image (Limine + Multiboot2); `--iso`: the installer, e.g. onto the mSATA disk |
+| PC Engines apu4 (4× Intel i211) | `scripts/build-image.sh` → SD card image (Limine + Multiboot2); `--iso`: the installer, e.g. onto the mSATA disk |
 | Raspberry Pi CM4 on its IO board (WAN: the built-in port; LAN: an Intel i210 or Realtek RTL8111H card in the PCIe slot) | `scripts/pi-image.sh` → eMMC image ([docs/raspberry-pi.md](docs/raspberry-pi.md) §4) |
 | QEMU Raspberry Pi 4B (no network) | `QEMU_MACHINE=raspi4b cargo krun` |
 | Proxmox VE (KVM) | `scripts/proxmox-create.sh` prints the `qm` commands for a VM ([docs/proxmox.md](docs/proxmox.md)) |
-| A Proxmox VE q35 VM's layout (emulated) | `QEMU_PROXMOX=1` with `QEMU_DISK=` an image, or `QEMU_CDROM=` the installer ISO (`scripts/apu-image.sh --iso`) |
-| QEMU x86_64 q35 with UEFI (OVMF) | `scripts/apu-image.sh --uefi` (boots on BIOS and UEFI), then `QEMU_FIRMWARE=uefi QEMU_DISK=` the image; installer ISO: `--iso --uefi` |
-| QEMU aarch64 `virt` with UEFI (AAVMF) | `scripts/apu-image.sh --arch aarch64`, then `LEATOS_ARCH=aarch64 QEMU_FIRMWARE=uefi QEMU_DISK=` the image |
+| A Proxmox VE q35 VM's layout (emulated) | `QEMU_PROXMOX=1` with `QEMU_DISK=` an image, or `QEMU_CDROM=` the installer ISO (`scripts/build-image.sh --iso`) |
+| QEMU x86_64 q35 with UEFI (OVMF) | `scripts/build-image.sh --uefi` (boots on BIOS and UEFI), then `QEMU_FIRMWARE=uefi QEMU_DISK=` the image; installer ISO: `--iso --uefi` |
+| QEMU aarch64 `virt` with UEFI (AAVMF) | `scripts/build-image.sh --arch aarch64`, then `LEATOS_ARCH=aarch64 QEMU_FIRMWARE=uefi QEMU_DISK=` the image |
 
 ## Building
 

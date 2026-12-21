@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Reflash the apu4's SD card and keep its config and DHCP leases: needed
 # when the boot partition's kernel (the loader, docs/upgrades.md §1) must
-# change, which `apu-upload.sh --persist` cannot do, e.g. the first
+# change, which `upload.sh --persist` cannot do, e.g. the first
 # position-independent kernel (docs/uefi-and-pie.md §6). A new image has a
 # new store, so the records are copied from the old card. Stored kernels
 # (the `images` area) are not: the new card boots its own kernel.
 # The config is read from the card, not from GET /api/config, which leaves
 # out secrets (WireGuard private key, mgmt.password_hash).
 #
-#   scripts/apu-image.sh --mgmt-pass            # first: the new image (router still running)
+#   scripts/build-image.sh --mgmt-pass          # first: the new image (router still running)
 #   scripts/apu-reflash.sh backup diskN [OUT]   # copy the old card's MBR, boot partition and
 #                                               # store (default target/apu4/card-<time>.img);
 #                                               # flashing it back is the rollback
@@ -134,7 +134,7 @@ cmd_carry() {
     shift
   done
   [[ -f "$backup" ]] || die "$backup: no such file"
-  [[ -f "$image" ]] || die "$image: no such file (build it: scripts/apu-image.sh --mgmt-pass)"
+  [[ -f "$image" ]] || die "$image: no such file (build it: scripts/build-image.sh --mgmt-pass)"
   [[ -z "$config" || -f "$config" ]] || die "--config: no such file: $config"
   [[ "$(cd "$(dirname "$out")" && pwd)/$(basename "$out")" != "$(cd "$(dirname "$image")" && pwd)/$(basename "$image")" ]] \
     || die "--out must differ from --image"

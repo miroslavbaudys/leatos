@@ -212,7 +212,7 @@ Done for x86_64 (step 4):
 1. The firmware's 5-minute watchdog stays armed: it resets the machine if the stub hangs, and
    `ExitBootServices` disarms it. leatos arms its own hardware watchdog later, as before.
 2. Reads `\boot\leatos` (the same kernel ELF Limine starts: one copy on the partition),
-   `\boot\cmdline` (one line, written by `apu-image.sh --uefi`, including `store_id=`), and
+   `\boot\cmdline` (one line, written by `build-image.sh --uefi`, including `store_id=`), and
    `\boot\module` if present, from the partition it was loaded from. Load options are not used.
 3. Collects the RSDP (configuration table, ACPI 2.0, else 1.0) and the GOP framebuffer (RGB,
    BGR or bitmask; Multiboot2 tag 8, 32 bpp).
@@ -265,10 +265,10 @@ The persistent upgrade keeps working unchanged: `leatos-efi` starts the boot par
   `BOOTAA64.EFI`), so the image layout stays MBR + FAT + store partition (type 0xda):
   `config-store` needs no GPT lookup. The FAT partition gets type 0xef where it is the ESP;
   BIOS images keep their layout.
-- `scripts/apu-image.sh --uefi` (done): Limine BIOS and `leatos-efi` (`\EFI\BOOT\BOOTX64.EFI`,
+- `scripts/build-image.sh --uefi` (done): Limine BIOS and `leatos-efi` (`\EFI\BOOT\BOOTX64.EFI`,
   `\boot\cmdline`) on the same partition, MBR type 0x0c kept (OVMF boots it), so one image
   boots either way.
-- The installer ISO (done, step 6): `apu-image.sh --iso --uefi` builds a FAT image
+- The installer ISO (done, step 6): `build-image.sh --iso --uefi` builds a FAT image
   `boot/efi.img` (OVMF reads FAT, not ISO 9660) with `\EFI\BOOT\BOOTX64.EFI`, the kernel,
   `\boot\cmdline` = `install=1 …` and the install image as `\boot\module`, registered by
   xorriso as the El Torito EFI entry and as a partition (`--efi-boot boot/efi.img
@@ -284,7 +284,7 @@ The persistent upgrade keeps working unchanged: `leatos-efi` starts the boot par
 Done:
 
 - `leatos-efi` builds for `aarch64-unknown-uefi` too (`cargo kbuild-efi-a64`, `kclippy-efi-a64`;
-  `BOOTAA64.EFI`); `apu-image.sh --arch aarch64` writes a UEFI-only image (no Limine);
+  `BOOTAA64.EFI`); `build-image.sh --arch aarch64` writes a UEFI-only image (no Limine);
   `qemu-run.sh` boots it with `LEATOS_ARCH=aarch64 QEMU_FIRMWARE=uefi` (QEMU virt, AAVMF =
   `edk2-aarch64-code.fd` + `edk2-arm-vars.fd`, `acpi=off`: with ACPI the firmware installs no
   device tree). The stub reads the DTB from the configuration table (its GUID), places the
@@ -368,13 +368,13 @@ chosen yet):
 | 1. x86_64 PIE: link, linker script with RELRO, `boot.S` self-relocation, AP trampoline fields | 4–6 days | every current x86_64 test passes with the PIE kernel at 1 MiB (smoke, lab, upgrade, persist, install, `LEATOS_BOOT=limine`); RELRO selftest + its fault control |
 | 2. `boot-image` `ET_DYN` + base, `kexec_base=` | 3–4 days | `upgrade-test.sh` with `kexec_base=random` boots the new kernel elsewhere; control: a `reloc-off` feature build crashes there and the test fails |
 | 3. aarch64 PIE: `adrp`, relocation pass + cache clean, early map from the kernel's GiB, Image header | 1 wk | smoke + lab under HVF and TCG; the flat Image boots with QEMU `-kernel` at another RAM base (`-m` / `virt` memory map) |
-| 4. `leatos-efi` x86_64 + `apu-image.sh --uefi` | 1.5–2 wk | smoke, lab and store tests under OVMF (`QEMU_FIRMWARE=uefi`, `edk2-x86_64-code.fd` from Homebrew's QEMU) with `efi_base=random`; persist-test under OVMF; Proxmox `QEMU_PROXMOX=1` with OVMF |
+| 4. `leatos-efi` x86_64 + `build-image.sh --uefi` | 1.5–2 wk | smoke, lab and store tests under OVMF (`QEMU_FIRMWARE=uefi`, `edk2-x86_64-code.fd` from Homebrew's QEMU) with `efi_base=random`; persist-test under OVMF; Proxmox `QEMU_PROXMOX=1` with OVMF |
 | 5. `leatos-efi` aarch64 + aarch64 `kexec` | 1.5 wk | smoke + lab under AAVMF (`edk2-aarch64-code.fd`) with `efi_base=random`; upgrade-test on aarch64 |
 | 6. Installer ISO with EFI boot | 3–5 days | `install-test.sh` under OVMF |
 | 7. First aarch64 board (the CM4, without UEFI) | per board | §4 for that board; its NIC driver is a milestone of its own |
 
 Steps 1–3 change nothing for the apu4 except the kernel's ELF type and boot code; each is
-checked on it with `apu-upload.sh --persist` (the trial and its rollback keep it safe).
+checked on it with `upload.sh --persist` (the trial and its rollback keep it safe).
 
 Every new check gets its negative control (CLAUDE.md): a kernel that skips the relocation pass
 must fail the off-base boots, and the RELRO check must fault when the region is writable.
@@ -386,7 +386,7 @@ must fail the off-base boots, and the RELRO check must fault when the region is 
   refuses `ET_DYN`, and **the apu4's loader is the kernel on its boot partition** (replaced only
   by reflashing, which also wipes the store): it would erase a stored PIE trial as rejected and
   roll back (safe, but the PIE kernel never stays). Two ways onto the apu4: reflash with
-  `apu-image.sh --config` (store and leases are lost), or patch `e_type` to `ET_EXEC` after
+  `build-image.sh --config` (store and leases are lost), or patch `e_type` to `ET_EXEC` after
   linking (loaders read program headers only; the kernel relocates itself regardless), then
   `boot_image` tells a PIE by its `PT_DYNAMIC` instead. Decided (2026-11-30): the apu4 gets
   the PIE kernel by reflashing / the mSATA install (M16 step 5, after the soak run), which puts

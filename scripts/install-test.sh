@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The installer end to end (docs/install.md): build the installer ISO
-# (scripts/apu-image.sh --iso, seeded with a config), boot it in QEMU q35
+# (scripts/build-image.sh --iso, seeded with a config), boot it in QEMU q35
 # as a CD (as Proxmox attaches it) with a target disk, answer its prompt
 # on the serial console, and check the target. x86_64 only (SeaBIOS +
 # Limine), TCG on Apple Silicon.
@@ -111,7 +111,7 @@ printf 'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "%s"\n' 10.33.0.1/24 >"
 cfg_hash() { "$LEATSTORE" get "$1" config 2>/dev/null | sed -n 's/^password_hash = "\(.*\)"$/\1/p'; }
 echo 'inst-s3cret-pass' >"$WORK/pass"
 cargo build -p leatstore --release --quiet
-scripts/apu-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --config "$WORK/a.toml" --pass-file "$WORK/pass" --out "$WORK/install.iso" 2>/dev/null
+scripts/build-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --config "$WORK/a.toml" --pass-file "$WORK/pass" --out "$WORK/install.iso" 2>/dev/null
 IMG_SECTORS=$((80 << 11))
 TGT_SECTORS=$((128 << 11))
 
@@ -232,7 +232,7 @@ if has "unconfirmed trial.*nothing written"; then pass "refused"; else fail "ref
 check "target unchanged" "$before" "$(sum "$TGT")"
 
 echo "== unattended"
-scripts/apu-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --config "$WORK/a.toml" \
+scripts/build-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --config "$WORK/a.toml" \
   --install-args "install_target=$DF install_keep=0 install_data=0" --out "$WORK/unattended.iso" 2>/dev/null
 run "$WORK/unattended.iso" ""
 if has "install: target $DF (install_target=)"; then pass "no prompt"; else fail "no prompt"; fi
@@ -250,7 +250,7 @@ cp "$TGT" "$WORK/backup.img"
 "$LEATSTORE" put "$WORK/backup.img" config "$WORK/b.toml" >/dev/null
 head -c 900 /dev/urandom >"$WORK/leases"
 "$LEATSTORE" put "$WORK/backup.img" leases "$WORK/leases" --raw --version 2 >/dev/null
-scripts/apu-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --carry "$WORK/backup.img" \
+scripts/build-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --carry "$WORK/backup.img" \
   --out "$WORK/carry.iso" 2>/dev/null
 dd if=/dev/zero of="$TGT" bs=1048576 count=128 2>/dev/null
 run "$WORK/carry.iso" "$DF"

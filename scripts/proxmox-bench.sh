@@ -5,7 +5,7 @@
 # dnsmasq, python3 (perf optional: `forward` then lists the VM's top exits). Uses network
 # namespaces "isp" (203.0.113.1, DHCP for the router's WAN, iperf3 server) and "cli"
 # (192.168.1.50, behind the router's default LAN 192.168.1.1), replacing earlier ones, and
-# VMIDs VMID / VMID+1, destroying what is there. Images: `apu-image.sh --uefi` (copied to the
+# VMIDs VMID / VMID+1, destroying what is there. Images: `build-image.sh --uefi` (copied to the
 # host); the router's shaping comes from the image (`--cmdline "shape_up=… shape_down=…"`).
 #
 #   scripts/proxmox-bench.sh forward LABEL:IMAGE ...

@@ -18,7 +18,7 @@ What already works for a q35 guest (QEMU supplies it all, leatos has the drivers
 
 - `scripts/qemu-run.sh` picks `-accel kvm -cpu host` on an x86_64 Linux host with `/dev/kvm`.
 - Boot: SeaBIOS → Limine BIOS → Multiboot2, the apu4 image path (`LEATOS_BOOT=limine`); OVMF
-  (`bios: ovmf`) → `leatos-efi` (`apu-image.sh --uefi`, `LEATOS_BOOT=uefi`, M18): smoke, lab,
+  (`bios: ovmf`) → `leatos-efi` (`build-image.sh --uefi`, `LEATOS_BOOT=uefi`, M18): smoke, lab,
   upgrade and install tests pass under OVMF; PVH direct boot with `-kernel`.
 - Console: COM1 16550. Store: virtio-blk or SATA (AHCI). NICs: virtio-net (MSI-X), igb for
   passthrough of i210/i211/82576. Watchdog: `i6300esb`. Persistent and in-RAM upgrades over HTTP.
@@ -84,7 +84,7 @@ Host: Proxmox VE 9.3.1 (kernel 7.0.14-30-pve, QEMU 11.1), Intel N100 (4 cores, n
 VT-d), 16 GB, two Realtek RTL8111 (no leatos driver: virtio only, no passthrough). Test
 bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
 
-- **VM per §3** (q35, SeaBIOS, `virtio0` from an `apu-image.sh --uefi` image via `qm
+- **VM per §3** (q35, SeaBIOS, `virtio0` from an `build-image.sh --uefi` image via `qm
   importdisk`, 3 cores pinned, `net0` on `vmbr8`, `net1` on `vmbr9`): boots on the first try.
   Devices two bridges down as §1.1 predicted (virtio-net 06:12.0 / 06:13.0 on MSI-X, the store
   on 06:0a.0, i6300esb 06:04.0, `rng0` 07:1d.0); `net0` = `wan0`, `net1` = `lan0`; 3 cores,
@@ -247,10 +247,10 @@ stopped on `qm shutdown` in 1.2 s.
 ### 3.2 Get leatos
 
 - **Installer ISO** (from the GUI, no host shell needed):
-  `scripts/apu-image.sh --iso --uefi --out leatos-install.iso`, uploaded to the host's ISO
+  `scripts/build-image.sh --iso --uefi --out leatos-install.iso`, uploaded to the host's ISO
   storage (GUI: *local → ISO Images → Upload*, or copy it to `/var/lib/vz/template/iso/`).
   `--config FILE` seeds a config; `--uefi` makes it boot on SeaBIOS and OVMF.
-- **Or a disk image** for `qm`: `scripts/apu-image.sh --uefi --out leatos.img`, copied to the
+- **Or a disk image** for `qm`: `scripts/build-image.sh --uefi --out leatos.img`, copied to the
   host.
 
 ### 3.3 Create the VM
@@ -301,7 +301,7 @@ What it sets, and the same in the GUI:
 5. Checks: *Summary* shows the agent's IP addresses; *Shutdown* stops it cleanly (PPPoE
    PADT, leases saved).
 
-Upgrades as on the apu4: `scripts/apu-upload.sh --host <LAN address> [--persist]`, from a
+Upgrades as on the apu4: `scripts/upload.sh --host <LAN address> [--persist]`, from a
 machine on the LAN. Checked on the host (2026-12-02, the VM from the image, its store on
 `virtio0`): in RAM (`in-RAM upgrade`); `--persist` (trial slot A seq 1, confirmed after 30 s
 stable), then still the stored kernel after `qm stop` / `qm start` and after `qm reboot`; an
@@ -487,7 +487,7 @@ the managed choice. The NVMe disk's PCI address is `00:01.0` on q35 and `00:02.0
 7. ✅ (2026-12-02) **VM image and docs** (small): §3 is the setup guide (bridges, ISO or
    image, every VM setting with its reason, install, first password, port pins, checks).
    `scripts/proxmox-create.sh` prints the `qm` commands (ISO or image, `--uefi`, `--machine
-   pc`, `--affinity`, `--invtsc`, `--screen`, `--wan-tag`). The existing `apu-image.sh` image
+   pc`, `--affinity`, `--invtsc`, `--screen`, `--wan-tag`). The existing `build-image.sh` image
    and ISO serve VMs as they are (`--uefi` boots both firmwares), so no `--target vm`. Followed
    on the real host: ISO on q35 + OVMF and i440fx + SeaBIOS, image on q35 + SeaBIOS: lease,
    NAT, agent, shutdown; password and port pins set on the console, login checked (200, wrong

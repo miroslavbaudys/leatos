@@ -1,7 +1,7 @@
 //! Install images (docs/install.md §3.3): what the installer writes to the
 //! target disk, as the module Limine loads next to the kernel.
 //!
-//! A raw leatos disk image (`scripts/apu-image.sh`) is mostly zeros, so the
+//! A raw leatos disk image (`scripts/build-image.sh`) is mostly zeros, so the
 //! install image keeps only its non-zero sector runs ("extents"). Writing it
 //! is not "write the extents and skip the rest": [`Image::plan`] covers
 //! **every** sector of the image, the gaps as zeros, because a reused disk

@@ -180,10 +180,10 @@ IPv6 privacy addresses); done earlier, together with the WAN (docs/local-stack.m
 
 ## 5. On the apu4
 
-In RAM first (`apu-upload.sh`), for a day; then `--persist`. **Decide on the fallback before
+In RAM first (`upload.sh`), for a day; then `--persist`. **Decide on the fallback before
 persisting:** a stored kernel boots with the boot partition's command line and `--persist` refuses
 `X-Cmdline` (docs/upgrades.md), so `lan_medium=eth` is a quick A/B only while the kernel runs in
-RAM (`apu-upload.sh --cmdline "mgmt_pass=… lan_medium=eth"`); after `--persist` the way back is a
+RAM (`upload.sh --cmdline "mgmt_pass=… lan_medium=eth"`); after `--persist` the way back is a
 rollback or an edit of the SD card's Limine config.
 
 **Baseline** (457cb97, the old path, `/api/status` after 72.3 h, 2026-11-25; saved in
@@ -204,7 +204,7 @@ Over the day (sample `/api/status`, e.g. `scripts/soak-test.sh --hours 24`, and 
 | DHCP, all three networks (VLANs 2, 3) | leases renew; the IoT devices stay online |
 | iPhone / Mac, IPv6 | default route stays (`netstat -rn -f inet6`); DNS at once after waking |
 | mDNS between networks | still works (multicast now through `send_local`) |
-| Web interface, `apu-upload.sh` over the tunnel | still work |
+| Web interface, `upload.sh` over the tunnel | still work |
 | The 2026-11-22 symptom (Twitch pauses) | none (fixed in 457cb97 already: a regression check) |
 
 Anything off: A/B with `lan_medium=eth` (in RAM) for a day before persisting. Step 4 starts a week

@@ -13,10 +13,10 @@
 #   scripts/pi-image.sh --config FILE          # seed the store with FILE (config.toml, validated)
 #   scripts/pi-image.sh --backup FILE          # ... or with a full backup (docs/backup.md)
 #   scripts/pi-image.sh --debug | --cmdline "..." | --mgmt-pass | --carry BACKUP | --out FILE
-#                                              # as scripts/apu-image.sh, which does the work
+#                                              # as scripts/build-image.sh, which does the work
 #
-# Later kernels go over the network: scripts/apu-upload.sh --pi --host H --persist.
+# Later kernels go over the network: scripts/upload.sh --pi --host H --persist.
 # Needs: mtools (brew install mtools). Serial console: GPIO 14/15, 115200 8N1.
 set -euo pipefail
 case "${1:-}" in -h | --help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
-exec "$(dirname "$0")/apu-image.sh" --pi "$@"
+exec "$(dirname "$0")/build-image.sh" --pi "$@"

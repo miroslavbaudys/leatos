@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build a bootable disk image for the PC Engines apu4 (coreboot + SeaBIOS):
+# Build a bootable leatos image: for the apu4 (coreboot + SeaBIOS) by default,
+# also for VMs, UEFI, the installer (--iso) and the CM4 (--pi). The default:
 # MBR + a FAT32 partition holding Limine (BIOS) and the x86_64 kernel,
 # which Limine starts via Multiboot2, and the leatos store (p2, type 0xda,
 # 16 MiB, formatted by tools/leatstore: the config saved from the web
@@ -7,44 +8,44 @@
 # docs/config-and-storage.md, docs/upgrades.md). Write it to the SD card
 # (the kernel reads and writes the store through the SD slot).
 # The boot partition's kernel is the loader and the last fallback: it
-# enters the kernel stored by `scripts/apu-upload.sh --persist` if there is
+# enters the kernel stored by `scripts/upload.sh --persist` if there is
 # one. The second Limine entry ("boot partition kernel") skips that.
 # Both entries pass store_id=<the store's random ID>, so the kernel uses
 # this disk's store even when the machine has another leatos disk.
 #
-#   scripts/apu-image.sh                       # release kernel -> target/apu4/leatos-apu4.img
-#   scripts/apu-image.sh --debug               # debug kernel (slower, more checks)
-#   scripts/apu-image.sh --cmdline "shape_up=20000 shape_down=100000"
-#   scripts/apu-image.sh --mgmt-pass           # web password (upgrades, saves): the one in
+#   scripts/build-image.sh                     # release kernel -> target/apu4/leatos-apu4.img
+#   scripts/build-image.sh --debug             # debug kernel (slower, more checks)
+#   scripts/build-image.sh --cmdline "shape_up=20000 shape_down=100000"
+#   scripts/build-image.sh --mgmt-pass         # web password (upgrades, saves): the one in
 #                                              # target/apu4/mgmt-pass (made if missing), used by
-#                                              # scripts/apu-upload.sh. Its hash goes into the
+#                                              # scripts/upload.sh. Its hash goes into the
 #                                              # store's config, in place of one that --config,
 #                                              # --carry or --backup brings: the System page
 #                                              # can change it later
-#   scripts/apu-image.sh --pass-file FILE      # --mgmt-pass with the password in FILE
-#   scripts/apu-image.sh --mgmt-wan            # --mgmt-pass plus mgmt=wan (web interface on the
+#   scripts/build-image.sh --pass-file FILE    # --mgmt-pass with the password in FILE
+#   scripts/build-image.sh --mgmt-wan          # --mgmt-pass plus mgmt=wan (web interface on the
 #                                              # WAN too; development: the Mac reaches the apu4
 #                                              # via its WAN). Prefer [mgmt] on_wan in --config
-#   scripts/apu-image.sh --config FILE         # seed the store with FILE (config.toml, validated):
+#   scripts/build-image.sh --config FILE       # seed the store with FILE (config.toml, validated):
 #                                              # the router boots with it, no boot arguments needed
-#   scripts/apu-image.sh --carry BACKUP        # the store gets BACKUP's config and DHCP leases (an
+#   scripts/build-image.sh --carry BACKUP      # the store gets BACKUP's config and DHCP leases (an
 #                                              # old card read by `apu-reflash.sh backup`; --config
 #                                              # FILE overrides its config). With --iso: move a
 #                                              # router to another disk (SD card -> mSATA) and keep
 #                                              # them. The output then holds secrets (mode 600)
-#   scripts/apu-image.sh --backup FILE         # the store gets the config and leases of a full
+#   scripts/build-image.sh --backup FILE       # the store gets the config and leases of a full
 #                                              # backup (web interface, docs/backup.md); mode 600
-#   scripts/apu-image.sh --features smoke-test --out FILE   # used by smoke-test.sh
-#   scripts/apu-image.sh --uefi                # also bootable by UEFI firmware: leatos-efi as
+#   scripts/build-image.sh --features smoke-test --out FILE  # used by smoke-test.sh
+#   scripts/build-image.sh --uefi              # also bootable by UEFI firmware: leatos-efi as
 #                                              # \EFI\BOOT\BOOTX64.EFI next to Limine, the kernel
 #                                              # command line in \boot\cmdline (docs/uefi-and-pie.md
 #                                              # §3); BIOS still boots it through Limine
-#   scripts/apu-image.sh --arch aarch64        # the aarch64 kernel, UEFI only (implies --uefi):
+#   scripts/build-image.sh --arch aarch64      # the aarch64 kernel, UEFI only (implies --uefi):
 #                                              # leatos-efi as \EFI\BOOT\BOOTAA64.EFI, no Limine
 #                                              # (QEMU virt + AAVMF: QEMU_FIRMWARE=uefi
 #                                              # LEATOS_ARCH=aarch64 QEMU_DISK=...)
-#   scripts/apu-image.sh --pi                  # for a Raspberry Pi CM4: call scripts/pi-image.sh
-#   scripts/apu-image.sh --iso [--install-args "..."]  # installer ISO -> target/apu4/leatos-install.iso
+#   scripts/build-image.sh --pi                # for a Raspberry Pi CM4: call scripts/pi-image.sh
+#   scripts/build-image.sh --iso [--install-args "..."]  # installer ISO -> target/apu4/leatos-install.iso
 #                                              # (docs/install.md): a CD for a VM, or dd it to a
 #                                              # USB stick; boots leatos with install=1 and this
 #                                              # image (all options above apply to it) as the
@@ -101,7 +102,7 @@ while [[ $# -gt 0 ]]; do
     --config) CONFIG="$2"; shift ;;
     --carry) CARRY="$2"; shift ;;
     --backup) BACKUP="$2"; shift ;;
-    -h | --help) sed -n '2,64p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,65p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -188,7 +189,7 @@ STORE_ID="$("$CARGO_OUT"/release/leatstore id "$IMG")"
 KARGS="${CMDLINE:+$CMDLINE }store_id=$STORE_ID"
 
 if [[ "$ARCH" == x86_64 ]]; then cat >"$WORK/limine.conf" <<EOF
-# leatos on the PC Engines apu4 (generated by scripts/apu-image.sh)
+# leatos on the PC Engines apu4 (generated by scripts/build-image.sh)
 timeout: 3
 serial: yes
 serial_baudrate: 115200
@@ -307,7 +308,7 @@ if [[ "$ISO" == 1 ]]; then
   "$CARGO_OUT"/release/leatstore install-image "$IMG" "$ROOT/boot/install.lin" >/dev/null
   cp "$LIMINE_SHARE/limine-bios.sys" "$LIMINE_SHARE/limine-bios-cd.bin" "$ROOT/boot/limine/"
   cat >"$ROOT/boot/limine/limine.conf" <<EOF
-# leatos installer (generated by scripts/apu-image.sh --iso; docs/install.md)
+# leatos installer (generated by scripts/build-image.sh --iso; docs/install.md)
 timeout: 5
 serial: yes
 serial_baudrate: 115200

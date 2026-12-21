@@ -169,7 +169,7 @@ the rest show as ID + raw.
   first active one).
 - **Sector size**: the store and the installer assume 512-byte sectors. A namespace formatted
   with 4 KiB LBAs is refused at first, as AHCI refuses them now (§5).
-- `Disk::Nvme`, store probe, installer target, `apu-image.sh` / installer docs; booting from
+- `Disk::Nvme`, store probe, installer target, `build-image.sh` / installer docs; booting from
   NVMe is the firmware's job (UEFI: `leatos-efi`, docs/uefi-and-pie.md).
 - **Tests**: QEMU `-device nvme` as `QEMU_STORE_BUS=nvme` in store-, lease-, cli-, persist- and
   install-test (x86_64 and aarch64, also `LEATOS_BOOT=uefi`); fuzz the `nvme` crate's parsing.
@@ -339,7 +339,7 @@ on the System page (attributes on demand). The lab's control is the boot argumen
 instead of a `fault-smart` feature (as the other lab controls). store-test (aarch64 and x86_64,
 ahci and virtio), cli-test (ahci both, virtio), lease-, persist- and install-test (ahci) pass.
 
-**Step 5 (2026-12-03, apu4).** 50906fe persisted (`apu-upload.sh --persist`: slot A, seq 1,
+**Step 5 (2026-12-03, apu4).** 50906fe persisted (`upload.sh --persist`: slot A, seq 1,
 confirmed after 30 s). The card and `/api/status` show the mSATA as passed, 22 attributes, no
 temperature (limit 65 °C), 0 % used, 0 media and link errors, 18 unsafe shutdowns, 22 power
 cycles, 8 h; finding "write counters disagree (attribute 241)". **The write counters settled:**
@@ -358,7 +358,7 @@ and cli-test (both arches), persist-test (both arches, and mdts=1: kexec into a 
 the controller enabled), install-test (x86_64: written, verified, and SeaBIOS boots the NVMe
 disk). **The split is real:** QEMU's `pci_nvme_read` trace of persist-test's last boot shows 691
 reads of 16 blocks (8 KiB) with mdts=1, against 86 of 128 blocks (64 KiB) with the default.
-**Under UEFI (2026-12-04).** OVMF and AAVMF boot an `apu-image.sh --uefi` image from the NVMe
+**Under UEFI (2026-12-04).** OVMF and AAVMF boot an `build-image.sh --uefi` image from the NVMe
 disk (`Boot0001 "UEFI QEMU NVMe Ctrl leatos-nvme 1"`), `leatos-efi` loads the kernel, and the
 driver takes over the controller the firmware used (disable, enable): health passed, the store
 found on p2. `LEATOS_BOOT=uefi QEMU_STORE_BUS=nvme` smoke passes on both arches (panic and

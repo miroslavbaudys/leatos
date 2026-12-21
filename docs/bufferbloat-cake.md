@@ -930,7 +930,7 @@ part because its intervals are large (the sparse-traffic level keeps
 2. Same line, same shaping (90/18, `shape_overhead=20`), same Waveform /
    `scripts/bufferbloat.sh` run per setting, a router-side recorder
    polling `/api/status` every 2 s as in the CPU run above. Settings via
-   `scripts/apu-upload.sh --cmdline "... igb_itr_us=N"` (in RAM, so a
+   `scripts/upload.sh --cmdline "... igb_itr_us=N"` (in RAM, so a
    reboot returns to the stored kernel): `igb_itr_us=0` (baseline, = the
    behaviour before step 5 apart from the bigger ring), `25`, `50`
    (Linux's floor); optionally `100`/`200` to see where latency starts to

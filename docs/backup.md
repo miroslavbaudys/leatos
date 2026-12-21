@@ -10,7 +10,7 @@ image (`pi-image.sh --backup`), with its leases; a restore from the web page not
 router, the config has no WireGuard private key and the router makes a new one: every peer stops
 working. It has no leases either: clients get their addresses back as they renew, but until then
 the server may offer an address somebody still uses, and local names are missing. The disk copies
-(`apu-reflash.sh`, `apu-image.sh --carry`) have all of it, but need the old disk in another
+(`apu-reflash.sh`, `build-image.sh --carry`) have all of it, but need the old disk in another
 computer.
 
 ## 2. The file
@@ -82,7 +82,7 @@ Ports are taken in order: the first network card is `wan0`, the next ones `lan0`
 (docs/dynamic-ports.md).
 
 From disks and images: `leatstore backup IMG OUT`, `leatstore restore IMG FILE` (the derived ULA
-prefix is not known there), and `scripts/apu-image.sh --backup FILE` for a new image or installer.
+prefix is not known there), and `scripts/build-image.sh --backup FILE` for a new image or installer.
 
 ## 5. Tests
 `scripts/backup-test.sh` (docs/lab-tests.md), host tests in `crates/backup` and `leatstore`,
