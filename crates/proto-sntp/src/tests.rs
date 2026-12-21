@@ -297,6 +297,53 @@ fn rate_error_is_learned_without_steps() {
     }
 }
 
+/// A synced client (its counter 200 ppm off, known) moved to server 2 as
+/// the kernel does for a new config; that server is `off` ns ahead.
+fn moved(off: i64) {
+    const PPB: i64 = 200_000;
+    let (mut c, _) = drift_run(PPB, 6, |_| (5 * MS, 5 * MS));
+    let now = 6 * 3600 * S;
+    let (freq, clock) = (c.status().freq_ppb, c.clock().unwrap());
+    c.set_servers(&[]);
+    c.restart(now);
+    assert_eq!((c.poll(now), c.next_deadline()), (None, None), "nobody to ask yet");
+    c.set_servers(&[2]);
+    assert_eq!(c.servers(), [2]);
+    // Unsynced, but the time goes on as it was.
+    let st = c.status();
+    assert_eq!((st.synced, st.server, st.correction), (None, None, None));
+    assert_eq!((c.clock(), st.freq_ppb, st.steps), (Some(clock), freq, 1));
+    // A burst at once, not after the interval it had backed off to.
+    let mut asked = Vec::new();
+    run(&mut c, now, now + 10 * S, |req, t| {
+        assert_eq!(req.server, 2);
+        asked.push((t - now) / S);
+        let t2 = true_unix(t + 5 * MS, PPB) + off;
+        Some((10 * MS, packet::reply(&req.data, 1, t2, t2 + 1000)))
+    });
+    assert_eq!(asked, [0, 2, 4, 6]);
+    let st = c.status();
+    assert_eq!((st.server, st.interval), (Some(2), MIN_INTERVAL));
+    assert!((st.freq_ppb - freq).abs() < 10, "the rate is kept: {} -> {}", freq, st.freq_ppb);
+    let big = off.unsigned_abs() > STEP_THRESHOLD;
+    assert_eq!(st.steps, if big { 2 } else { 1 });
+    assert_eq!(matches!(st.correction, Some(Correction::Slew(_))), !big, "{:?}", st.correction);
+    let late = now + 60 * S;
+    let err = c.clock().unwrap().unix_at(late) - true_unix(late, PPB) - off;
+    assert!(err.abs() < 2 * MS as i64, "{err} ns off the new server");
+}
+
+#[test]
+fn restart_with_a_new_server_keeps_the_clock_and_its_rate() {
+    moved(0);
+    moved(20 * MS as i64);
+}
+
+#[test]
+fn restart_with_a_server_far_off_steps() {
+    moved(3 * S as i64);
+}
+
 #[test]
 fn small_differences_slew_large_ones_step() {
     use crate::discipline::{Discipline, MAX_SLEW_PPB};

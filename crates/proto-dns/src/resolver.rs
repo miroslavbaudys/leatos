@@ -2228,6 +2228,23 @@ mod tests {
     }
 
     #[test]
+    fn a_renewal_whose_tcp_retry_fails_keeps_the_entry() {
+        let mut r = resolver();
+        let q = build_query(7, "big.example", TYPE_A);
+        fill(&mut r, &q, 100);
+        let a = r.handle_query(95_000, client(2), &q);
+        let [Action::Reply { .. }, Action::Upstream { data: up, .. }] = &a[..] else { panic!("{a:?}") };
+        let (cut, _) = truncated_and_whole(up);
+        upstream_tcp(&r.handle_upstream(95_100, UP1, &cut));
+        let id = wire::Header::parse(up).unwrap().id;
+        assert!(r.upstream_tcp_failed(95_200, IpAddr::V4(UP1), id).is_empty(), "nobody waits for it");
+        assert_eq!((r.stats.prefetch_failed, r.stats.tcp_fallbacks), (1, 1));
+        let a = r.handle_query(96_000, client(2), &q);
+        let Action::Reply { data, .. } = &a[0] else { panic!("{a:?}") };
+        assert!(!wire::is_truncated(data) && !wire::records(data).unwrap().is_empty(), "the cached answer");
+    }
+
+    #[test]
     fn prefetch_skips_short_ttls_and_can_be_switched_off() {
         let mut r = resolver();
         let q = build_query(7, "tiny.example", TYPE_A);
@@ -2694,6 +2711,58 @@ mod tests {
         // A forged late answer (nobody was asked) is ignored.
         assert!(r.handle_upstream(401, UP1, &answer(&up, IP, 60)).is_empty());
         assert_eq!(r.stats.ignored_responses, 1);
+    }
+
+    #[test]
+    fn time_spent_opening_a_connection_is_not_the_servers_speed() {
+        // DNS over TLS: the first query waits for the handshake.
+        let mut r = resolver();
+        let (_, up) = upstream(&r.handle_query(0, client(1), &build_query(1, "a.com", TYPE_A)));
+        r.upstream_connecting(IpAddr::V4(UP1));
+        assert_eq!(r.handle_upstream_tcp(140, UP1, &answer(&up, IP, 60)).len(), 1);
+        let st = r.server_status(140);
+        assert_eq!((st[0].answered, st[0].rtt_ms), (1, None));
+        // With the connection open it is.
+        let (_, up) = upstream(&r.handle_query(1000, client(1), &build_query(2, "b.com", TYPE_A)));
+        r.handle_upstream_tcp(1020, UP1, &answer(&up, IP, 60));
+        assert_eq!(r.server_status(1020)[0].rtt_ms, Some(20));
+    }
+
+    #[test]
+    fn a_connection_that_opens_slowly_says_nothing_about_the_other_server() {
+        let mut r = resolver();
+        let (_, up) = upstream(&r.handle_query(0, client(1), &build_query(1, "a.com", TYPE_A)));
+        assert_eq!(upstream(&r.poll(150)).0, IpAddr::V4(UP2));
+        r.upstream_connecting(IpAddr::V4(UP1));
+        assert_eq!(r.handle_upstream_tcp(165, UP2, &answer(&up, IP, 60)).len(), 1);
+        // The first server's answer comes after the question is settled.
+        assert!(r.handle_upstream_tcp(900, UP1, &answer(&up, IP, 60)).is_empty());
+        let st = r.server_status(900);
+        assert_eq!((st[0].answered, st[0].rtt_ms), (1, None));
+        assert_eq!((st[1].answered, st[1].rtt_ms), (1, Some(15)));
+    }
+
+    #[test]
+    fn in_fixed_order_an_error_is_the_answer() {
+        let mut r = resolver();
+        r.reconfigure(Config { order: Order::Fixed, ..no_copies() });
+        let q = build_query(0x1234, "a.com", TYPE_A);
+        let (_, up) = upstream(&r.handle_query(0, client(1), &q));
+        let acts = r.handle_upstream(10, UP1, &error(&up, RCODE_REFUSED));
+        let (to, d) = reply(&acts);
+        let h = wire::Header::parse(d).unwrap();
+        assert_eq!((*to, h.id, h.rcode()), (client(1), 0x1234, RCODE_REFUSED));
+        assert_eq!((r.cache_len(), r.stats.failovers), (0, 0));
+        // To a renewal: counted, the entry stays.
+        let q = build_query(7, "cdn.example", TYPE_A);
+        fill(&mut r, &q, 100);
+        let a = r.handle_query(95_000, client(2), &q);
+        let [Action::Reply { .. }, Action::Upstream { data: up, .. }] = &a[..] else { panic!("{a:?}") };
+        assert!(r.handle_upstream(95_100, UP1, &error(up, RCODE_SERVFAIL)).is_empty());
+        assert_eq!(r.stats.prefetch_failed, 1);
+        let a = r.handle_query(96_000, client(2), &q);
+        let Action::Reply { data, .. } = &a[0] else { panic!("{a:?}") };
+        assert_eq!(rcode(data), RCODE_NOERROR);
     }
 
     #[test]

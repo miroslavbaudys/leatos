@@ -3620,6 +3620,45 @@ mod tests {
     }
 
     #[test]
+    fn shards_route_icmp_errors_about_a_ping_to_it() {
+        // An ICMP traceroute, seen from the outside: time exceeded about
+        // our translated echo request (its identifier is the NAT "port").
+        let mut fws = shards();
+        for id in 1..=20u16 {
+            let (k, nat, out) = out_sharded(&mut fws, PROTO_ICMP, HOST, id, SERVER);
+            assert_ne!(nat, id, "translated");
+            let hop = Ipv4Addr::new(198, 51, 100, 1);
+            let mut e = icmp_about(WAN_MAC, hop, ROUTER_WAN, wire::ICMP_TIME_EXCEEDED, 0, &out);
+            let len = e.len() - 64;
+            assert_eq!(shard_of(Role::Wan, &e[..len], SHARDS, 42, &ShardHints::default()), k, "id {id}");
+            let Verdict::Forward { egress, next_hop, len, .. } = fws[k].process(1, WAN, &mut e, len) else {
+                panic!("error about ping {id} not forwarded")
+            };
+            assert_eq!((egress, next_hop), (LAN, HOST));
+            let e = &e[..len];
+            let inner = view(e).l4 + 8;
+            assert_eq!((wire::get_ip(e, inner + 12), wire::get16(e, inner + 24)), (HOST, id), "as the host sent it");
+            assert!(checksums_ok(e));
+            // About another ping: nobody's.
+            let mut other = out.clone();
+            let at = view(&other).l4 + 4;
+            wire::put16(&mut other, at, nat ^ SHARDS as u16);
+            let mut e = icmp_about(WAN_MAC, hop, ROUTER_WAN, wire::ICMP_TIME_EXCEEDED, 0, &other);
+            let len = e.len() - 64;
+            assert!(!matches!(fws[k].process(1, WAN, &mut e, len), Verdict::Forward { .. }));
+        }
+    }
+
+    #[test]
+    fn drop_reasons_are_listed_by_their_index() {
+        // The status page counts by index and names by this list.
+        let all = DropReason::all();
+        assert!(all.iter().enumerate().all(|(i, r)| r.index() == i), "{all:?}");
+        let names: alloc::collections::BTreeSet<&str> = all.iter().map(|r| r.name()).collect();
+        assert_eq!(names.len(), DROP_REASONS);
+    }
+
+    #[test]
     fn unsharded_is_unchanged() {
         assert_eq!(shard_of(Role::Lan, &[0u8; 60], 1, 42, &ShardHints::default()), 0);
         let mut fw = router();
@@ -4780,6 +4819,71 @@ mod tests {
         let d = udp_datagram(NAS, SERVER, 5002, 53, b"q");
         let mut f = to(LAN_MAC, ipv4_frame(NAS, SERVER, PROTO_UDP, 64, &d));
         assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { .. }));
+    }
+
+    #[test]
+    fn a_full_table_refuses_new_connections_of_both_families() {
+        let mut fw = router6f();
+        fw.set_conn_budget(crate::conntrack::Budget::new(2));
+        let v4 = |fw: &mut Forwarder, now: u64, port: u16| {
+            let d = udp_datagram(HOST, SERVER, port, 53, b"q");
+            run(fw, now, LAN, &mut to(LAN_MAC, ipv4_frame(HOST, SERVER, PROTO_UDP, 64, &d)))
+        };
+        let v6 = |fw: &mut Forwarder, now: u64, port: u16| {
+            run(fw, now, LAN, &mut frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp6(H6, S6, port, 53, b"q")))
+        };
+        // One of each, answered: neither may be dropped for a new one.
+        assert!(matches!(v4(&mut fw, 0, 5000), Verdict::Forward { .. }));
+        assert!(matches!(v6(&mut fw, 0, 5000), Verdict::Forward6 { .. }));
+        let id = fw.ct.iter_ids().next().unwrap().0;
+        fw.ct.update(0, id, crate::conntrack::Dir::Reply, 0, 10);
+        let id = fw.ct6.iter_ids().next().unwrap().0;
+        fw.ct6.update(0, id, crate::conntrack::Dir::Reply, 0, 10);
+        assert_eq!(v4(&mut fw, 1, 5001), dropped(DropReason::TableFull));
+        assert_eq!(v6(&mut fw, 1, 5001), dropped(DropReason::TableFull));
+        // The tracked ones go on, and once they expired there is room.
+        assert!(matches!(v4(&mut fw, 2, 5000), Verdict::Forward { .. }));
+        assert!(matches!(v6(&mut fw, 2, 5000), Verdict::Forward6 { .. }));
+        let later = 2 + crate::conntrack::timeout::UDP_STREAM;
+        assert_eq!(fw.expire(later), 2);
+        assert!(matches!(v4(&mut fw, later, 5001), Verdict::Forward { .. }));
+        assert!(matches!(v6(&mut fw, later, 5001), Verdict::Forward6 { .. }));
+    }
+
+    #[test]
+    fn an_expiry_pass_bounds_both_families_together() {
+        let mut fw = router6f();
+        for port in 5000..5003 {
+            let d = udp_datagram(HOST, SERVER, port, 53, b"q");
+            run(&mut fw, 0, LAN, &mut to(LAN_MAC, ipv4_frame(HOST, SERVER, PROTO_UDP, 64, &d)));
+            run(&mut fw, 0, LAN, &mut frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp6(H6, S6, port, 53, b"q")));
+        }
+        assert_eq!((fw.ct.len(), fw.ct6.len()), (3, 3));
+        let now = crate::conntrack::timeout::UDP_WELL_KNOWN;
+        assert_eq!(fw.expire_some(now - 1, 4), 0, "none is due yet");
+        assert_eq!((fw.expire_some(now, 4), fw.ct.len() + fw.ct6.len()), (4, 2));
+        assert_eq!((fw.expire_some(now, 4), fw.ct.len() + fw.ct6.len()), (2, 0));
+    }
+
+    #[test]
+    fn an_ipv6_host_at_its_limit_is_not_a_full_table() {
+        let mut fw = router6f();
+        fw.set_conn_budget(crate::conntrack::Budget::with_host_limit(100, 2, 7));
+        let out = |fw: &mut Forwarder, ifx: IfIndex, mac: Mac, src: &str| {
+            run(fw, 0, ifx, &mut frame6(mac, src, S6, 64, PROTO_UDP, &udp6(src, S6, 5000, 53, b"q")))
+        };
+        // Two privacy addresses of the LAN's /64 are one host.
+        for src in ["2001:db8:100::a", "2001:db8:100::b"] {
+            assert!(matches!(out(&mut fw, LAN, LAN_MAC, src), Verdict::Forward6 { .. }));
+        }
+        let ids: Vec<_> = fw.ct6.iter_ids().map(|(id, _)| id).collect();
+        for id in ids {
+            fw.ct6.update(0, id, crate::conntrack::Dir::Reply, 0, 10);
+        }
+        assert_eq!(out(&mut fw, LAN, LAN_MAC, "2001:db8:100::c"), dropped(DropReason::HostLimit));
+        assert_eq!((fw.ct6.stats.host_limit, fw.ct6.stats.table_full), (1, 0));
+        // The guest network is another one.
+        assert!(matches!(out(&mut fw, GUEST, GUEST_MAC, G6), Verdict::Forward6 { .. }));
     }
 
     #[test]
@@ -6248,6 +6352,39 @@ mod tests {
         wire::put16(&mut ptb, 2, c);
         let mut e = frame6(WAN_MAC, hop, H6, 60, PROTO_ICMPV6, &ptb);
         assert_eq!(run(&mut fw, 1, WAN, &mut e), dropped(DropReason::Invalid));
+    }
+
+    #[test]
+    fn ipv6_errors_about_a_ping_reach_the_host_on_its_shard() {
+        let mut fw = router6f();
+        let hop = "2001:db8:7::1";
+        // Time exceeded (traceroute -I) quoting an ICMPv6 message of ours.
+        let about = |msg: &[u8]| {
+            let mut e = vec![3u8, 0, 0, 0, 0, 0, 0, 0];
+            let q = frame6(LAN_MAC, H6, S6, 1, PROTO_ICMPV6, msg);
+            e.extend_from_slice(&q[ETH_HDR..q.len() - 64]);
+            let c = wire::icmpv6_checksum(a6(hop), a6(H6), &e);
+            wire::put16(&mut e, 2, c);
+            frame6(WAN_MAC, hop, H6, 60, PROTO_ICMPV6, &e)
+        };
+        let shard = |role: Role, f: &[u8]| shard_of(role, &f[..f.len() - 64], 16, 42, &ShardHints::default());
+        let mut used = alloc::collections::BTreeSet::new();
+        for id in 1..=20u16 {
+            let ping = echo6(H6, S6, wire::ICMPV6_ECHO_REQUEST, id);
+            let mut out = frame6(LAN_MAC, H6, S6, 64, PROTO_ICMPV6, &ping);
+            let mut e = about(&ping);
+            let k = shard(Role::Lan, &out);
+            assert_eq!(shard(Role::Wan, &e), k, "id {id}");
+            used.insert(k);
+            assert_eq!(run(&mut fw, 0, WAN, &mut e.clone()), dropped(DropReason::Invalid), "no such ping yet");
+            assert!(matches!(run(&mut fw, 0, LAN, &mut out), Verdict::Forward6 { .. }));
+            let Verdict::Forward6 { egress, next_hop, .. } = run(&mut fw, 1, WAN, &mut e) else { panic!("id {id}") };
+            assert_eq!((egress, next_hop), (LAN, a6(H6)));
+        }
+        assert!(used.len() > 4, "spread: {used:?}");
+        // About a message that is no ping (an error): never related.
+        let mut e = about(&echo6(H6, S6, 1, 1));
+        assert!(matches!(run(&mut fw, 1, WAN, &mut e), Verdict::Drop(_)));
     }
 
     #[test]
