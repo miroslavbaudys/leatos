@@ -13,7 +13,7 @@ bench = false
 
 [dependencies]
 boot-image = { workspace = true }
-uefi = { version = "0.41", features = ["alloc", "global_allocator", "panic_handler"] }
+uefi = { version = "0.42", features = ["alloc", "global_allocator", "panic_handler"] }
 
 [lints]
 workspace = true
