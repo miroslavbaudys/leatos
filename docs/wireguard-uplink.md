@@ -104,4 +104,4 @@ uplink_networks = ["lan"]         # optional: these networks only; absent = all
 - IPv6 through the uplink (the VPS's routed prefix, or blocked for uplink networks instead of
   leaving directly).
 - The router's DNS upstream through the tunnel (so the ISP sees no names).
-- Site-to-site: subnets behind a peer routed without NAT.
+- Site-to-site: done as M24 (docs/wireguard-site.md).

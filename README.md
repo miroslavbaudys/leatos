@@ -76,7 +76,7 @@ Expect breaking changes.
 - **Hardening:** silent to scans from the WAN (no RST, no port unreachable),
   DNS-rebinding and cross-site request refusals and per-source login backoff
   on the web interface, a security audit
-  ([docs/security-audit.md](docs/security-audit.md)), 34 fuzz targets
+  ([docs/security-audit.md](docs/security-audit.md)), 35 fuzz targets
 
 IPv6 (M7), WireGuard (M12), the installer (M16), DNS blocklists (M21) and the data partition
 (M22) are done and tested on real hardware; leatos also runs as a KVM / Proxmox VE guest (M13,

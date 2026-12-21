@@ -3,8 +3,9 @@
 leatos is a SOHO router OS written in Rust, running **bare metal** as a
 **single-address-space unikernel** on aarch64 and x86_64. Development
 runs on QEMU (`virt` with HVF on Apple Silicon; q35 under TCG for x86_64);
-the hardware target is a PC Engines apu4 (x86_64, 4× Intel i211), which has
-been the developer's home router since 2026-11-15.
+the hardware targets are a PC Engines apu4 (x86_64, 4× Intel i211) and a
+Raspberry Pi CM4 with a PCIe network card (aarch64). It has been the developer's
+home router since 2026-11-15, on the apu4, and since 2026-12-19 on the CM4.
 
 Required features: PPPoE (WAN), DHCP (WAN client, LAN server, DHCPv6-PD,
 RA), DNS (forwarder, cache, local zone), NAT and a firewall, IPv4 and IPv6,

@@ -1,7 +1,8 @@
-# Disk health (SMART) and NVMe storage (plan)
+# Disk health (SMART) and NVMe storage
 
 Status (2026-12-03): ATA disk health done (steps 1–5; on the apu4 since 2026-12-03, 50906fe
-persisted). NVMe health waits for M20 (NVMe storage, planned). Roadmap M19 and M20.
+persisted). NVMe storage and health done in QEMU and Proxmox (2026-12-04); a real NVMe disk is
+left. Roadmap M19 and M20. The next paragraph is the state before this work.
 
 The apu4 runs from an mSATA SSD since 2026-12-03 (docs/install.md §3.6), and nothing in leatos
 tells us how that disk is doing: `drivers::ahci` sends IDENTIFY, READ / WRITE DMA (EXT) and
@@ -313,8 +314,8 @@ What the parser (step 3) must handle, from this disk:
 - **Unsafe shutdowns:** attribute 174 = 18 of 22 power cycles. Some are the factory's; the rest
   are the apu4's resets and power-offs: leatos never tells the disk it goes down. Linux sends
   STANDBY IMMEDIATE only before a power-off, not a reboot; an SSD without power-loss protection
-  may lose its mapping cache in an unsafe power cut. Open: FLUSH CACHE + STANDBY IMMEDIATE in
-  the shutdown path (power button, `reboot`, upgrade, panic), checked by 174 not rising.
+  may lose its mapping cache in an unsafe power cut. Since 2026-12-03 leatos flushes the cache
+  before every orderly stop and sends STANDBY IMMEDIATE before a power-off (§6.1).
 - **Phy counters (since power-on):** 009h (PhyRdy → PhyNRdy) 1, 00Ah (COMRESET signatures) 2,
   every CRC and R_ERR counter 0: the link is clean (the earlier Transcend failed at the link).
 

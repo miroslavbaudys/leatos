@@ -86,7 +86,7 @@ Every dependency is reviewed for `no_std` support and its own unsafe surface bef
 Apple Silicon), the x86_64 kernel passes the same smoke tests and the full
 lab (`LEATOS_ARCH=x86_64 scripts/lab-test.sh`) since M9b (2026-11-09).
 Since M10 it runs on the PC Engines apu4 (booted by Limine through
-Multiboot2), the developer's home router since 2026-11-15.
+Multiboot2), the developer's home router from 2026-11-15 to 2026-12-19.
 
 ### 3.1 What's the same, and what differs
 | Area | aarch64 | x86_64 | Portable? |

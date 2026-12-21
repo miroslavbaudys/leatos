@@ -1,7 +1,7 @@
 # Roadmap
 
-leatos is built for one developer's home network first: the apu4 has been the home router since
-2026-11-15 (PPPoE on VLAN 848, three networks, IPv6, CAKE, WireGuard). The milestone numbers are
+leatos is built for one developer's home network first: it has been the home router since
+2026-11-15, on the apu4, and since 2026-12-19 on a Raspberry Pi CM4. The milestone numbers are
 stable references, not an order. **Bufferbloat mitigation (CAKE) is a core design driver**
 (🎂, `docs/bufferbloat-cake.md`).
 
@@ -33,16 +33,16 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M15 | Own router-local TCP, smoltcp removed | ✅ 2026-12-02 ³ | own-tcp.md |
 | M16 | Installer ISO / USB, AHCI | ✅ 2026-12-03 (apu4 on mSATA) | install.md |
 | M17 | Ports from what is detected (cap 4) | ✅ 2026-11-28 (QEMU) | dynamic-ports.md |
-| M18 | UEFI boot, position-independent kernel | ⏳ steps 1–6 in QEMU | uefi-and-pie.md |
+| M18 | UEFI boot, position-independent kernel | ⏳ steps 1–6 in QEMU; real UEFI hardware open | uefi-and-pie.md |
 | M19 | Disk health: SMART (ATA) now, NVMe health with M20 | ✅ ATA 2026-12-03 (QEMU + apu4); NVMe in QEMU 2026-12-04 | disk-health.md |
 | M20 | NVMe storage: driver, store, installer target | ⏳ QEMU + Proxmox 2026-12-04; real disk open | disk-health.md |
 | M21 | DNS blocklists from URLs (HTTPS), allow / deny, per network | ✅ 2026-12-12 (apu4, OISD big) ⁵ | dns-blocklists.md |
 | M22 | Data partition: rest of the disk for blocklists, logs | ✅ 2026-12-12 (apu4, mSATA p3) ⁵ | data-partition.md |
-| M23 | WireGuard uplink: the networks' internet through a peer (VPS) | ⏳ steps 1–6 2026-12-07 (QEMU, Proxmox); apu4 open | wireguard-uplink.md |
+| M23 | WireGuard uplink: the networks' internet through a peer (VPS) | ⏳ steps 1–6 2026-12-07 (QEMU, Proxmox); a real VPS open | wireguard-uplink.md |
 | M24 | WireGuard site-to-site: a peer's subnets routed without NAT | ✅ 2026-12-07 (QEMU, Proxmox; endpoint by name too) | wireguard-site.md |
-| M25 | Redirect improvement: iptables-style redirects to the router, IPv6 redirects | ⏳ planned 2026-12-12; stage 0 (DNS to the router, per service; IPv6) in QEMU | redirect-improvement.md |
-| M27 | Raspberry Pi 4 / CM4 with an Intel PCIe NIC | ⏳ steps 1–4, 7, 8 done 2026-12-14 (on the CM4: GENET, RTC, RNG, watchdog, eMMC store, upgrades, temperature); PCIe host driver and an RTL8111H card in the slot 2026-12-19 (5, 6: 941 Mbit/s routed, both ways at once); i210 in the same slot, same speeds; leatos alone on the eMMC from `pi-image.sh`, stored upgrade; open: long run | raspberry-pi.md |
-| M28 | Full backup and restore: config with secrets + leases, to another board | ✅ 2026-12-15 (QEMU, x86_64 ⇄ aarch64; open: real hardware) | backup.md |
+| M25 | Redirect improvement: iptables-style redirects to the router, IPv6 redirects | ⏳ stage 0 done 2026-12-12 (DNS to the router, per service; IPv6); steps 1–3 (DNAT to the router) open | redirect-improvement.md |
+| M27 | Raspberry Pi 4 / CM4 with an Intel PCIe NIC | ⏳ steps 1–4, 7, 8 done 2026-12-14 (on the CM4: GENET, RTC, RNG, watchdog, eMMC store, upgrades, temperature); PCIe host driver and an RTL8111H card in the slot 2026-12-19 (5, 6: 941 Mbit/s routed, both ways at once); i210 in the same slot, same speeds; leatos alone on the eMMC from `pi-image.sh`, stored upgrade; the IO board's fan; open: the board checks below | raspberry-pi.md |
+| M28 | Full backup and restore: config with secrets + leases, to another board | ✅ 2026-12-15 (QEMU, x86_64 ⇄ aarch64); an apu4 backup seeded the CM4's image 2026-12-19; open: a restore from the web page on hardware | backup.md |
 | M29 | Realtek PCIe NICs: RTL8111H, later RTL8125 | ✅ 2026-12-19 RTL8111H (real chip in a VM: 940 Mbit/s routed, 1 h full load, upgrades, latency; in the CM4's slot: 941 Mbit/s, CAKE 800 / 800); later: RTL8125 (needs a card) | realtek-nic.md |
 | M30 | MSI-X on aarch64 (GICv2m, the CM4's PCIe controller), no INTx | ✅ 2026-12-19, long run on the CM4 open | msi-x-arm.md |
 | M26 | Web interface from sources: `web/` (modules, types, tests, Preact) built into one page | ✅ 2026-12-12 (apu4; `web/`, esbuild, `web-check.sh`; modules; TypeScript, tests; Preact; gzip; status `?since=`; `/api/events`); redesign ✅ 2026-12-13 (apu4; QEMU, browser) | web-ui.md |
@@ -72,11 +72,23 @@ reboot kept the saved set and the log.
 
 ## Open milestones
 
-**M18 UEFI + PIE**: step 7, a first aarch64 board. **Deferred:** no board chosen (2026-11-30).
+**M27 CM4** (docs/raspberry-pi.md), not yet seen on the board: a run of hours under load (also
+M30's last open item), CAKE on a real internet line, WireGuard from outside, the rollback of a bad
+trial with leatos alone on the eMMC, the fan's curve above 50 °C and its full speed after a hang.
 
-**M19 disk health + M20 NVMe** (docs/disk-health.md): ATA health done 2026-12-03 (QEMU + the
-apu4's mSATA, persisted); open questions in §6 (shutdown STANDBY IMMEDIATE among them). M20
-(NVMe storage, then NVMe health into `crates/disk-health`) planned: newer boxes have only NVMe.
+**M23 WireGuard uplink** (docs/wireguard-uplink.md §4): a home router against a real VPS. Before all
+traffic goes that way: IPv6 of the uplink's networks and the router's own DNS queries still leave
+directly, so the kill switch covers IPv4 only.
+
+**M25 redirects** (docs/redirect-improvement.md §8): steps 1–3, DNAT to the router in `fwd` instead
+of stage 0's code in each service. DNS and NTP redirects work already.
+
+**M20 NVMe** (docs/disk-health.md): driver, store, installer target and health done in QEMU and
+Proxmox; a real disk is left. M19's open questions (poll interval, scheduled self-tests, alarms)
+are in §6 there.
+
+**M18 UEFI + PIE** (docs/uefi-and-pie.md): real UEFI hardware, x86_64 or aarch64. The first aarch64
+board is the CM4 (M27), but the Pi's firmware starts the flat Image there, not `leatos-efi`.
 
 **M9 hardening**, open: CAKE autorate (Later). Measured on the apu4 2026-12-04 (in RAM, release,
 core 3 at 1 GHz): `ct_bench=1` with 16384 connections in one shard: fill 12.0 µs a connection,
@@ -84,14 +96,25 @@ a pass with none expired 688 µs, 32 removals (a shard's share) 100 µs, 256 (a 
 other 16095 42 ms; when full, refuse 1.6 µs, early drop 11.4 µs (about 14× HVF). `auth_bench=1`:
 one PBKDF2 check (20000 iterations) 79 ms (docs/security-audit.md §5 item 6).
 
-### Getting the current kernel onto the apu4
+### Known problems
 
-Every kernel since M18 step 1 (2026-11-30) is a position-independent `ET_DYN`. The apu4's loader
-is the kernel on its boot partition, which refuses `ET_DYN`: a `--persist` trial is rejected and
-rolled back (safe, but the new kernel never stays; docs/uefi-and-pie.md §6). Decided
-(2026-11-30): the apu4 gets it by reflashing (`apu-image.sh --config`, the store is lost) or the
-mSATA install (M16 step 5). Done 2026-12-03: the apu4 runs from its mSATA, whose boot partition
-kernel (85d7344) is position independent, so `apu-upload.sh --persist` works again.
+- **Upload delay with many flows** 🎂: 16 parallel macOS uploads on the real line kept about 500 ms
+  in the queue (apu4, 2026-11-23); simulation and lab settle at about 45 ms. Why the queue
+  does not settle there too is open; `ecn_up=1` and `blue_after=0` not tried
+  (docs/bufferbloat-cake.md, "Queue limit follows the rate"). Not repeated on the CM4.
+- **Stored upgrade under KVM with an SD store**: `persist-test.sh` with `LEATOS_ARCH=x86_64
+  QEMU_STORE_BUS=sd` gets no HTTP reply to the upload in 180 s on the Proxmox host (2026-12-09);
+  it passes under TCG. Not investigated.
+- **Storing a kernel** stops DNS, DHCP and the web interface once for about 260 ms on the CM4
+  (2026-12-18), probably while the slot's CRC is computed.
+- **DHCP on the WAN**: the lease's MTU is ignored (`wan_mtu=` sets it); a `/32` lease with a gateway
+  outside it is not tested (docs/wireguard.md §12).
+
+### Done outside a milestone
+
+- Several upstream DNS servers: failover, the faster one preferred (2026-12-20,
+  docs/dns-upstreams.md).
+- A router with one NIC, for a VPS (2026-12-15, QEMU; docs/wireguard.md §12).
 
 ## Later (not scheduled)
 
@@ -103,6 +126,7 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
   VLAN tag offload.
 - **PPPoE** (from M5): long-run stability with forced daily disconnects (not yet recorded on the
   real line; in the lab both a PADT and a silent loss reconnect, `LAB_PPPOE_KICK=silent`).
+- **WireGuard uplink** (from M23): fallback to the WAN per network while the tunnel is down.
 - **DNS**: DoH, DNSSEC validation (blocklists: M21).
 - **DHCP**: conflict probe, relay; stateful DHCPv6; WAN client options 60/61
   and MAC cloning.
@@ -123,9 +147,7 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
    priority.
 3. **No isolation:** one panic stops routing. Mitigated by the watchdog, reboot on panic and
    upgrade rollback; keep `unsafe` confined to drivers and arch code.
-4. **Security:** a new network stack facing the internet. Fuzzing is mandatory (25 targets);
+4. **Security:** a new network stack facing the internet. Fuzzing is mandatory (35 targets);
    kernel upgrades are not signed yet.
-5. **The apu4's boot loader** refuses position-independent kernels until it is reflashed or
-   installed to mSATA (above).
-6. **New hardware:** each NIC family (i350, igc), aarch64 board or hypervisor needs its own
+5. **New hardware:** each NIC family (i350, igc), aarch64 board or hypervisor needs its own
    driver work and measurements; under KVM, TSCs may not agree across cores (proxmox.md step 2).

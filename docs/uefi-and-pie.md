@@ -3,8 +3,9 @@
 Status (2026-11-30): steps 1 (x86_64 kernel position independent), 2 (`kexec` loads it
 elsewhere: `kexec_base=`), 3 (aarch64 position independent, arm64 Image header), 4
 (`leatos-efi` on x86_64, OVMF), 5 (`leatos-efi` on aarch64, AAVMF; aarch64 `kexec`) and 6
-(installer ISO with EFI boot) done in QEMU; step 7 (a board) deferred: no board chosen yet
-(2026-11-30). Roadmap M18.
+(installer ISO with EFI boot) done in QEMU. Step 7: the first aarch64 board is the Raspberry Pi
+CM4 (2026-12-14, docs/raspberry-pi.md), started by the Pi's firmware from the flat Image, not by
+`leatos-efi`; UEFI on real hardware is still open. Roadmap M18.
 
 leatos is linked and loaded at one fixed physical address: x86_64 at 1 MiB
 (`kernel/linker-x86_64.ld`, `relocation-model=static` in `.cargo/config.toml`), aarch64 at
@@ -370,7 +371,7 @@ chosen yet):
 | 4. `leatos-efi` x86_64 + `apu-image.sh --uefi` | 1.5–2 wk | smoke, lab and store tests under OVMF (`QEMU_FIRMWARE=uefi`, `edk2-x86_64-code.fd` from Homebrew's QEMU) with `efi_base=random`; persist-test under OVMF; Proxmox `QEMU_PROXMOX=1` with OVMF |
 | 5. `leatos-efi` aarch64 + aarch64 `kexec` | 1.5 wk | smoke + lab under AAVMF (`edk2-aarch64-code.fd`) with `efi_base=random`; upgrade-test on aarch64 |
 | 6. Installer ISO with EFI boot | 3–5 days | `install-test.sh` under OVMF |
-| 7. First aarch64 board | per board | §4 for that board; its NIC driver is a milestone of its own |
+| 7. First aarch64 board (the CM4, without UEFI) | per board | §4 for that board; its NIC driver is a milestone of its own |
 
 Steps 1–3 change nothing for the apu4 except the kernel's ELF type and boot code; each is
 checked on it with `apu-upload.sh --persist` (the trial and its rollback keep it safe).
@@ -398,5 +399,6 @@ must fail the off-base boots, and the RELRO check must fault when the region is 
   (`kexec::is_free_ram` exists) and pick a free base otherwise (done: `upgrade::choose_base`, §3).
 - **Secure Boot**: out of scope; `leatos-efi` is unsigned (Proxmox OVMF without the
   pre-enrolled keys, boards with Secure Boot off).
-- **Which aarch64 board first** decides GIC version, UART, NIC driver and whether it has UEFI
-  (EDK2, U-Boot's UEFI) or only U-Boot `booti`; both are covered by the Image header.
+- **Which aarch64 board** (first: the CM4, neither of the two below) decides GIC version,
+  UART, NIC driver and whether it has UEFI (EDK2, U-Boot's UEFI) or only U-Boot
+  `booti`; both are covered by the Image header.

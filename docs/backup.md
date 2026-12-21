@@ -2,7 +2,8 @@
 
 Move a router to other hardware, or bring it back after a lost disk: one file with the
 configuration, its secrets and the DHCP leases. Status: **done in QEMU** (2026-12-15, x86_64 ⇄
-aarch64, `scripts/backup-test.sh`); not yet on real hardware.
+aarch64, `scripts/backup-test.sh`). On real hardware (2026-12-19): an apu4's backup seeded a CM4's
+image (`pi-image.sh --backup`), with its leases; a restore from the web page not yet.
 
 ## 1. Why the config export is not enough
 `GET /api/config` is for editing and sharing, so it leaves out every secret. Imported on a fresh

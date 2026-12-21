@@ -1,7 +1,7 @@
 # Redirect improvement: iptables-style redirects to the router, and IPv6
 
-Status: plan (2026-12-12), roadmap M25. Today's redirects: docs/config-v2.md
-`[[firewall.redirect]]`.
+Status: stage 0 done (2026-12-12, §1), steps 1–3 (§8) planned; roadmap M25.
+Today's redirects: docs/config-v2.md `[[firewall.redirect]]`.
 
 The aim: a redirect to the router (`to = "router"`) that works the way iptables `REDIRECT`
 does, so that no service needs special code to answer as the server the client asked; and
