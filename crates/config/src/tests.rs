@@ -2918,3 +2918,130 @@ fn fan_percent_is_written_only_when_set() {
         assert!(parse(&format!("[system]\nfan_percent = {bad}\n")).is_err(), "{bad}");
     }
 }
+
+/// `max` entries are taken; one more is refused at `path`, saying how many
+/// may be there.
+fn at_most(path: &str, max: usize, doc: impl Fn(usize) -> String) {
+    if let Err(e) = parse(&doc(max)) {
+        panic!("{path}: {max} refused: {e}");
+    }
+    let Err(Error::Invalid(v)) = parse(&doc(max + 1)) else { panic!("{path}: {} taken", max + 1) };
+    let want = format!("at most {max} ");
+    assert!(v.iter().any(|i| i.path == path && i.msg.starts_with(&want)), "{path}: {v:?}");
+}
+
+/// The LAN on 10.10.0.1/24, `head`, then `entry(i)` for each of the entries.
+fn entries(head: &str, entry: impl Fn(usize) -> String) -> impl Fn(usize) -> String {
+    let head = lan_doc("10.10.0.1/24", head);
+    move |n| (0..n).fold(head.clone(), |d, i| d + &entry(i))
+}
+
+#[test]
+fn list_limits() {
+    use crate::validate::*;
+    at_most("network", MAX_NETWORKS, |n| {
+        (0..n).map(|i| format!("[[network]]\nname = \"n{i}\"\nvlan = {i}\nipv4 = \"10.{i}.0.1/24\"\n")).collect()
+    });
+    at_most("zone", MAX_ZONES, entries("", |i| format!("[[zone]]\nname = \"z{i}\"\n")));
+    at_most("firewall.rule", MAX_RULES, entries("", |i| {
+        format!("[[firewall.rule]]\nname = \"r{i}\"\nfrom = \"any\"\nto = \"any\"\naction = \"accept\"\n")
+    }));
+    at_most("firewall.forward", MAX_FORWARDS, entries("", |i| {
+        format!("[[firewall.forward]]\nname = \"f{i}\"\nwan_port = {}\nto = \"10.10.0.10\"\n", 20_000 + i)
+    }));
+    at_most("firewall.redirect", MAX_REDIRECTS, entries("", |i| {
+        format!("[[firewall.redirect]]\nname = \"r{i}\"\nfrom = \"any\"\ndst_port = {}\nto = \"10.10.0.10\"\n", 1_000 + i)
+    }));
+    at_most("route", MAX_ROUTES, entries("", |i| {
+        format!("[[route]]\nname = \"r{i}\"\ndst = \"10.50.{i}.0/24\"\nvia = \"10.10.0.2\"\n")
+    }));
+    at_most("dns.host", MAX_DNS_HOSTS, entries("", |i| format!("[[dns.host]]\nname = \"h{i}\"\nip = \"10.10.0.10\"\n")));
+    at_most("dns.blocklist", MAX_DNS_BLOCKLISTS, entries("", |i| {
+        format!("[[dns.blocklist]]\nurl = \"https://lists.example/{i}\"\n")
+    }));
+}
+
+#[test]
+fn list_limits_within_a_setting() {
+    use crate::validate::*;
+    let list = |n: usize, item: &dyn Fn(usize) -> String| {
+        let v: Vec<String> = (0..n).map(|i| format!("\"{}\"", item(i))).collect();
+        format!("[{}]", v.join(", "))
+    };
+    let addr = |i: usize| format!("192.0.2.{}", 10 + i);
+    for what in ["allow", "deny"] {
+        at_most(&format!("dns.block.{what}"), MAX_DNS_BLOCK_NAMES, |n| {
+            format!("[dns.block]\n{what} = {}\n", list(n, &|i| format!("d{i}.example")))
+        });
+    }
+    at_most("dns.upstreams", MAX_DNS_UPSTREAMS, |n| format!("[dns]\nupstreams = {}\n", list(n, &addr)));
+    at_most("time.ntp_servers", MAX_NTP_SERVERS, |n| format!("[time]\nntp_servers = {}\n", list(n, &addr)));
+    at_most("wan.static.dns", MAX_NTP_SERVERS, |n| {
+        format!("[wan]\nmode = \"static\"\n[wan.static]\nipv4 = \"192.0.2.2/24\"\ngateway = \"192.0.2.1\"\ndns = {}\n", list(n, &addr))
+    });
+}
+
+#[test]
+fn wireguard_limits() {
+    use crate::validate::*;
+    let peer = |i: usize, ips: Vec<String>| WgPeer {
+        name: format!("p{i}"),
+        // Any 32 bytes are a public key.
+        public_key: format!("{i:02}{}=", "A".repeat(41)).parse().unwrap(),
+        allowed_ips: ips.iter().map(|a| a.parse().unwrap()).collect(),
+        ..WgPeer { ..wg(&mut Config::default()).peers[0].clone() }
+    };
+    let doc = |peers: Vec<WgPeer>| {
+        let mut c = Config::default();
+        wg(&mut c).peers = peers;
+        c.to_toml()
+    };
+    let ip = |i: usize| format!("10.99.0.{}", 2 + i);
+    at_most("wireguard.peer", MAX_WG_PEERS, |n| doc((0..n).map(|i| peer(i, vec![ip(i)])).collect()));
+    at_most("wireguard.peer.p0.allowed_ips", MAX_WG_ALLOWED_IPS, |n| doc(vec![peer(0, (0..n).map(ip).collect())]));
+}
+
+#[test]
+fn a_subnet_with_host_bits_set_names_the_right_one() {
+    let msg = |src: &str| {
+        let doc = lan_doc("10.10.0.1/24", &format!(
+            "[[firewall.forward]]\nname = \"nas\"\nwan_port = 8443\nto = \"10.10.0.10:443\"\nsrc = \"{src}\"\n"
+        ));
+        match parse(&doc) {
+            Ok(_) => String::new(),
+            Err(Error::Invalid(v)) => v.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("; "),
+            Err(e) => panic!("{e}"),
+        }
+    };
+    assert_eq!(msg("198.51.100.0/24"), "");
+    assert_eq!(msg("198.51.100.7/32"), "");
+    assert_eq!(msg("198.51.100.7/24"), "firewall.forward.nas.src: host bits set: did you mean 198.51.100.0/24?");
+}
+
+#[test]
+fn wan_values_out_of_range() {
+    let with_static = |ip: &str, gw: core::net::Ipv4Addr| {
+        issues(|c| {
+            c.wan.mode = WanMode::Static;
+            c.wan.static_ip = Some(WanStatic { ipv4: ip.parse().unwrap(), gateway: gw, dns: vec![] });
+        })
+    };
+    let gw = ip(192, 0, 2, 1);
+    assert!(with_static("192.0.2.2/24", gw).is_empty());
+    assert!(with_static("192.0.2.2/30", gw).is_empty());
+    assert_eq!(with_static("192.0.2.2/31", gw), ["wan.static.ipv4"]);
+    assert_eq!(with_static("10.0.0.2/7", gw), ["wan.static.ipv4"]);
+    assert_eq!(with_static("192.0.2.0/24", gw), ["wan.static.ipv4"], "the network's address");
+    assert_eq!(with_static("192.0.2.255/24", gw), ["wan.static.ipv4"], "the broadcast address");
+    assert_eq!(with_static("192.0.2.1/24", gw), ["wan.static.gateway"], "the router itself");
+    assert_eq!(with_static("198.51.100.2/24", gw), ["wan.static.gateway"], "elsewhere");
+    assert_eq!(issues(|c| c.wan.port = "wan 0".into()), ["wan.port"]);
+    let echo = |s: u32| {
+        issues(|c| {
+            c.wan.mode = WanMode::Pppoe;
+            c.wan.pppoe.lcp_echo_interval = s;
+        })
+    };
+    assert!(echo(3600).is_empty());
+    assert_eq!(echo(3601), ["wan.pppoe.lcp_echo_interval"]);
+}

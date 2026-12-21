@@ -13,6 +13,7 @@
 //! - [`Config::with_assignment`], [`Config::without`], [`diff_lines`]: one
 //!   setting at a time (the serial CLI); list entries by name
 //!   (`network.guest.vlan`)
+//! - [`bootargs`]: the kernel's boot arguments on top of a config
 //! - [`Config::default`]: what the router runs without a stored config
 //!
 //! Every section and most fields have a default, so a file may set only
@@ -26,6 +27,7 @@
 
 extern crate alloc;
 
+pub mod bootargs;
 mod edit;
 mod names;
 mod types;

@@ -314,7 +314,7 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
 
 - `src/config.rs`: one `config::Config` (`crates/config`) built at boot by `config::load(store)`
   (after PCI, so it can read the disk): defaults ← stored `config.toml` ← boot arguments
-  (`config=defaults` ignores the store).
+  (`config=defaults` ignores the store; `schema::bootargs::apply`).
   - `lan()`/`dns()`/`qos()`/`mgmt()` are views of it; `base()` is it without boot arguments;
     `overrides()` lists the fields boot arguments set (shown on the form).
   - Without a stored config, on virtual machines only, the lab's `nas` reservation (host .10) is

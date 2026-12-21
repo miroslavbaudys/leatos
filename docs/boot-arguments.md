@@ -2,8 +2,9 @@
 
 Kernel runtime options come from the kernel command line: DTB `/chosen/bootargs` on aarch64 (the
 Multiboot2 one under `leatos-efi` or after kexec), the PVH / Multiboot2 command line on x86_64,
-QEMU `-append` via `QEMU_APPEND`. They are parsed in `kernel/src/config.rs` (`arg`, `arg_u64`,
-`arg_of`), always as `key=value` (`lan=` does not match `lan_x=`).
+QEMU `-append` via `QEMU_APPEND`. Those with a config field are applied by
+`crates/config/src/bootargs.rs` (`apply`), the others read in `kernel/src/config.rs` (`arg`,
+`arg_u64`, `arg_of`), always as `key=value` (`lan=` does not match `lan_x=`).
 
 - **Precedence:** compiled-in defaults ← stored `config.toml` ← boot arguments
   (docs/config-and-storage.md). An argument with a config field overrides it and is listed by

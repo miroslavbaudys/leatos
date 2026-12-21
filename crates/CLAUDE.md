@@ -313,6 +313,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
 - `config`: the `config.toml` schema v2 (docs/config-v2.md) via `toml` + serde; JSON via
   `serde_json` for the web form; defaults, `deny_unknown_fields`, cross-field validation with paths,
   `needs_trial`.
+  - `bootargs`: the kernel's boot arguments that have a config field: `apply` on top of a config,
+    `overrides` (what they set, for the web form), `arg` / `arg_u64`, `Redacted`.
   - Sections: `[[network]]`, `[[zone]]`, `[[firewall.rule]]`, `[[firewall.forward]]`,
     `[[firewall.redirect]]`, `[firewall.timeouts]` (seconds, `Timeouts::seconds`),
     `[[mdns.reflect]]` (from/to networks, service types; zone service
