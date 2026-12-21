@@ -71,6 +71,18 @@ pub fn spawn(core: usize) {
     }
 }
 
+/// Wait for the first log line about the fan's speed (its second round), at
+/// most 5 s: the smoke test powers off after it, else about when it comes.
+#[cfg(feature = "smoke-test")]
+pub async fn first_event() {
+    for _ in 0..50 {
+        if !PRESENT.load(Ordering::Acquire) || EVENTS.load(Ordering::Relaxed) != 0 {
+            return;
+        }
+        timer::sleep(core::time::Duration::from_millis(100)).await;
+    }
+}
+
 async fn run() {
     let mut control = Control::new(CURVE);
     // What the chip was last told; `None`: nothing yet.

@@ -1248,7 +1248,10 @@ pub fn spawn(has_net: bool, ports: usize) {
         late_fault().await;
 
         #[cfg(feature = "smoke-test")]
-        crate::arch::power::off();
+        {
+            crate::fan::first_event().await;
+            crate::arch::power::off();
+        }
 
         #[cfg(not(feature = "smoke-test"))]
         {

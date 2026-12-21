@@ -462,7 +462,8 @@ open(sys.argv[1], "wb").write(b)' "$LOG.rtc" "$flag"
       rm -f "$LOG.rtc"
       # The same EEPROM at 0x2f as the EMC2301 fan controller: 256 registers,
       # at 0x100 for an odd address (as above).
-      # QEMU has no CPU temperature, so the fan must be set to full speed.
+      # QEMU 11.2 emulates the CPU's sensor (25.3 °C: the fan at its lowest, 30 %);
+      # before it there is no temperature, so the fan must be set to full speed.
       # "other": another product ID, which must not be written to.
       for flag in ok other; do
         python3 -I -c '
@@ -480,9 +481,11 @@ b = open(sys.argv[1], "rb").read()[0x100:]
 print("%02x %02x %02x" % (b[0x20], b[0x32], b[0x30]))' "$LOG.fan")"
         ok=0
         if [[ "$flag" == ok ]]; then
-          if has "fan controller  : EMC2301 at 0x2f" && has "fan: turning at 3001 rpm, set to 100 %" \
-            && [[ "$regs" == "60 0b ff" ]]; then ok=1; fi
-          result "  ... the fan controller: speed read, full speed without a temperature, its watchdog on ($regs)" "$ok"
+          percent=100 duty=ff why="full speed without a temperature"
+          if has "cpu temperature : 25.3"; then percent=30 duty=4d why="30 % at 25.3 °C"; fi
+          if has "fan controller  : EMC2301 at 0x2f" && has "fan: turning at 3001 rpm, set to $percent %" \
+            && [[ "$regs" == "60 0b $duty" ]]; then ok=1; fi
+          result "  ... the fan controller: speed read, $why, its watchdog on ($regs)" "$ok"
         else
           if has "fan controller  : none (a chip at 0x2f with IDs 0x36 0x5d" && [[ "$regs" == "40 2b 00" ]]; then ok=1; fi
           result "  ... another chip at its address is not written to ($regs)" "$ok"
@@ -513,7 +516,9 @@ print("%02x %02x %02x" % (b[0x20], b[0x32], b[0x30]))' "$LOG.fan")"
       # trial in the eMMC's store; the boot partition's kernel enters it
       # while the other cores still wait in the firmware's spin table, the
       # stored one starts them. Booted again, the trial (booted, never
-      # confirmed) is rolled back.
+      # confirmed) is rolled back. hw_watchdog=0: loading this debug kernel
+      # (12 MB) under TCG takes longer than the PM watchdog's 15 s, which
+      # QEMU counts since 11.2 (the CM4 needs less than a second).
       rm -f "$LOG.emmc"
       cargo build -p leatos-kernel --target "$TARGET" --features smoke-test --quiet
       host="$(rustc -vV | sed -n 's/^host: //p')"
@@ -521,7 +526,7 @@ print("%02x %02x %02x" % (b[0x20], b[0x32], b[0x30]))' "$LOG.fan")"
       cargo run -q -p leatstore -- create "$LOG.emmc" --mib 64 >/dev/null
       cargo run -q -p leatstore -- put "$LOG.emmc" images "$LOG.elf" --raw --version 1 --trial >/dev/null
       export QEMU_EXTRA="$extra_before -drive if=none,id=emmc,format=raw,file=$LOG.emmc -device emmc,drive=emmc,bus=/generic-sdhci/sd-bus"
-      CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} * 4 )) QEMU_MACHINE=raspi4b boot smoke-test
+      CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} * 4 )) QEMU_MACHINE=raspi4b boot smoke-test hw_watchdog=0
       ok=0
       if has "image           : entering the stored kernel (slot A, seq 1, trial)" \
         && has "image           : trial kernel: confirm within" \
@@ -529,7 +534,7 @@ print("%02x %02x %02x" % (b[0x20], b[0x32], b[0x30]))' "$LOG.fan")"
         && has "leatos: boot ok" && ! has "PANIC" && [[ ! -e "$LOG.killed" ]]; then ok=1; fi
       result "  ... a stored trial kernel entered on one core, it starts the others" "$ok"
       grep -E "image           :" "$LOG" | cut -c1-150 | sed 's/^/        /' || true
-      CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} * 2 )) QEMU_MACHINE=raspi4b boot smoke-test
+      CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} * 2 )) QEMU_MACHINE=raspi4b boot smoke-test hw_watchdog=0
       export QEMU_EXTRA="$extra_before"
       ok=0
       if has "slot A seq 1: trial kernel never confirmed: rolling back" \

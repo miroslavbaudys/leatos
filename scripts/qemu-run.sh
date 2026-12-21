@@ -57,11 +57,11 @@
 #                        installer, scripts/build-image.sh --iso), as Proxmox attaches it
 #   QEMU_FIRMWARE=uefi   x86_64 with QEMU_DISK / QEMU_CDROM: OVMF instead of SeaBIOS
 #                        (Homebrew QEMU's edk2-x86_64-code.fd, its variable store
-#                        edk2-i386-vars.fd in snapshot mode: never written), so the
-#                        disk boots through leatos-efi (build-image.sh --uefi,
+#                        edk2-i386-vars.fd or an empty one, in snapshot mode: never
+#                        written), so the disk boots through leatos-efi (build-image.sh --uefi,
 #                        docs/uefi-and-pie.md); QEMU_OVMF_CODE / QEMU_OVMF_VARS override.
 #                        With LEATOS_ARCH=aarch64 and QEMU_DISK: QEMU virt with AAVMF
-#                        (edk2-aarch64-code.fd + edk2-arm-vars.fd) and acpi=off, so the
+#                        (edk2-aarch64-code.fd + -vars.fd) and acpi=off, so the
 #                        firmware hands over the device tree (build-image.sh --arch aarch64)
 #   QEMU_STORE=img       attach img as a virtio-blk disk (the router's store; create
 #                        one with `cargo run -q -p leatstore -- create img`). Written
@@ -229,8 +229,11 @@ if [[ "$ARCH" == x86_64 ]]; then
       -device ich9-usb-uhci5,id=uhci-5,multifunction=on,bus=pcie.0,addr=1a.1,masterbus=ehci-2.0,firstport=2
       -device ich9-usb-uhci6,id=uhci-6,multifunction=on,bus=pcie.0,addr=1a.2,masterbus=ehci-2.0,firstport=4
       -device ich9-intel-hda,id=audio0,bus=pcie.0,addr=1b.0)
+    # QEMU 11.2 renamed x-speed / x-width.
+    link="speed=16,width=32"
+    if "${QEMU_BIN:-qemu-system-x86_64}" -device pcie-root-port,help | grep x-width >/dev/null; then link="x-speed=16,x-width=32"; fi
     for i in 1 2 3 4; do
-      MACHINE+=(-device "pcie-root-port,id=ich9-pcie-port-$i,x-speed=16,x-width=32,multifunction=on,bus=pcie.0,addr=1c.$((i - 1)),port=$i,chassis=$i")
+      MACHINE+=(-device "pcie-root-port,id=ich9-pcie-port-$i,$link,multifunction=on,bus=pcie.0,addr=1c.$((i - 1)),port=$i,chassis=$i")
     done
     MACHINE+=(-device i82801b11-bridge,id=pcidmi,bus=pcie.0,addr=1e.0)
     for i in 0 1 2 3; do
@@ -242,6 +245,27 @@ if [[ "$ARCH" == x86_64 ]]; then
     share="$(cd "$(dirname "$(command -v qemu-system-x86_64)")/../share/qemu" 2>/dev/null && pwd || true)"
     code="${QEMU_OVMF_CODE:-$share/edk2-x86_64-code.fd}"
     vars="${QEMU_OVMF_VARS:-$share/edk2-i386-vars.fd}"
+    # Homebrew's QEMU 11.2 has no x86 variable store: write the empty one QEMU shipped
+    # until then (edk2-i386-vars.fd, byte for byte): erased flash (0xff) with the headers of the
+    # firmware volume, its variable store and the spare area. Without the headers OVMF hangs
+    # (0xff) or keeps its variables in a file on the boot disk (zeros).
+    if [[ -z "${QEMU_OVMF_VARS:-}" && ! -f "$vars" && -f "$code" ]]; then
+      vars="${CARGO_TARGET_DIR:-target}/ovmf-vars-empty.fd"
+      mkdir -p "$(dirname "$vars")"
+      python3 -I -c '
+import sys
+d = bytearray(b"\xff" * 0x84000)
+for at, h in (
+    (0, "00000000000000000000000000000000" "8d2bf1ff96768b4ca9852747075b4f50"
+        "0040080000000000" "5f465648fffe0400" "4800afb800000002" "8400000000100000" "0000000000000000"
+        "782cf3aa7b949a43a1802e144ec37792" "b8ff03005afe0000" "00000000"),
+    (0x41000, "2b29589e687c7d49a0ce6500fd9f1b95" "2caf2c64feffffff" "e00f000000000000"),
+):
+    b = bytes.fromhex(h)
+    d[at:at + len(b)] = b
+open(sys.argv[1], "wb").write(d)' "$vars.$$"
+      mv "$vars.$$" "$vars"
+    fi
     [[ -f "$code" && -f "$vars" ]] || { echo "QEMU_FIRMWARE=uefi: no OVMF at $code / $vars" >&2; exit 2; }
     MACHINE+=(-drive "if=pflash,format=raw,unit=0,readonly=on,file=$code"
       -drive "if=pflash,format=raw,unit=1,snapshot=on,file=$vars")
@@ -265,7 +289,10 @@ fi
 if [[ "$ARCH" == aarch64 && "${QEMU_FIRMWARE:-}" == uefi ]]; then
   share="$(cd "$(dirname "$(command -v qemu-system-aarch64)")/../share/qemu" 2>/dev/null && pwd || true)"
   code="${QEMU_OVMF_CODE:-$share/edk2-aarch64-code.fd}"
-  vars="${QEMU_OVMF_VARS:-$share/edk2-arm-vars.fd}"
+  # edk2-arm-vars.fd before QEMU 11.2, the same file.
+  vars="$share/edk2-aarch64-vars.fd"
+  [[ -f "$vars" ]] || vars="$share/edk2-arm-vars.fd"
+  vars="${QEMU_OVMF_VARS:-$vars}"
   [[ -f "$code" && -f "$vars" ]] || { echo "QEMU_FIRMWARE=uefi: no AAVMF at $code / $vars" >&2; exit 2; }
   # acpi=off: the firmware then installs the device tree for the loader.
   MACHINE=(-machine virt,gic-version=${QEMU_GIC:-$([[ "$QEMU_ACCEL" == tcg ]] && echo 2 || echo 3)},acpi=off

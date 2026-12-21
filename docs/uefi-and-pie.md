@@ -286,7 +286,7 @@ Done:
 - `leatos-efi` builds for `aarch64-unknown-uefi` too (`cargo kbuild-efi-a64`, `kclippy-efi-a64`;
   `BOOTAA64.EFI`); `build-image.sh --arch aarch64` writes a UEFI-only image (no Limine);
   `qemu-run.sh` boots it with `LEATOS_ARCH=aarch64 QEMU_FIRMWARE=uefi` (QEMU virt, AAVMF =
-  `edk2-aarch64-code.fd` + `edk2-arm-vars.fd`, `acpi=off`: with ACPI the firmware installs no
+  `edk2-aarch64-code.fd` + its variable store, `acpi=off`: with ACPI the firmware installs no
   device tree). The stub reads the DTB from the configuration table (its GUID), places the
   kernel like on x86_64, exits boot services, cleans the kernel, the DTB and the boot
   information to the point of coherency, turns the MMU and the caches off at the current EL and
