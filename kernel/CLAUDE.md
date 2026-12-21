@@ -236,7 +236,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   pool's slab is cache-line aligned, checked against `arch::cpu::dcache_line`); PHY over MDIO
   (BCM54210PE, RGMII delays as Linux sets them; while the link is up its check starts a read and
   the next one collects it, never waiting);
-  RX interrupt level SPI (MBDONE), TX reaped by polling.
+  RX interrupt level SPI (MBDONE), TX reaped by the next flush; while TX is blocked also on RX
+  interrupts and every 1 ms (`Nic::irq_reports_tx`, `Port::tx_blocked`).
 - `bcm2835_i2c.rs`: the BCM2711's BSC I2C master for the CM4 IO board's RTC (`src/rtc.rs`) and fan
   controller (`src/fan.rs`), shared through `src/i2c.rs` (one lock, held per register or block):
   polled, bounded waits, transfers within the 16-byte FIFO (started, then fed; reads drained as

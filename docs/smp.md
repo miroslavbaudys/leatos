@@ -181,6 +181,11 @@ does one 64-bit access. TCG answered either way.
     RX task after its NIC's interrupt (TX completions share the NIC's
     vector, unless igb has its MSI-X TX vector: then vector 1 goes to the
     transmitting core, armed only while it waits for room, `arm_tx_irq`).
+    GENET's interrupt reports no TX completions: there the RX task kicks
+    only while the TX side waits for room (`Port::tx_blocked`, read and
+    written under the NIC lock), which also polls every 1 ms then. Before,
+    each download packet woke `dp_up` for nothing (measured on the CM4:
+    4.9 rounds per uploaded packet).
   - Each NIC's interrupt goes to its RX task's core (`net::stack::layout`):
     x86_64 programs the MSI-X destination APIC at bring-up; aarch64 routes
     the SPI to the core that unmasks it (`GICD_IROUTER`, written with one

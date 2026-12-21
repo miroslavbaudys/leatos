@@ -223,6 +223,15 @@ impl Nic {
         }
     }
 
+    /// The receive interrupt may also mean TX completions (without a TX
+    /// vector: [`Self::arm_tx_irq`]). GENET's never does.
+    pub fn irq_reports_tx(&self) -> bool {
+        match self {
+            Self::Virtio(_) | Self::Igb(_) | Self::Rtl8168(_) => true,
+            Self::Genet(_) => false,
+        }
+    }
+
     /// Re-arm a [`Self::self_masking`] device's interrupt. Returns whether
     /// received packets / TX completions are already waiting that raised no
     /// interrupt (virtio; igb's masked causes fire on the unmask itself).

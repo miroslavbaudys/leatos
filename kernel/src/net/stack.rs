@@ -32,7 +32,7 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::Pin;
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use core::task::{Context, Poll};
 use core::time::Duration;
 use spin::Mutex;
@@ -106,6 +106,10 @@ pub struct Port {
     /// TX completions on their own vector (igb MSI-X), delivered to the
     /// core that transmits on this port and armed only while it is blocked.
     tx_irq: Option<PortIrq>,
+    /// The last flush left packets waiting for room in the NIC. Written and
+    /// read with `dev` locked, so a flush that finds no room and the receive
+    /// side's look at it cannot miss each other.
+    tx_blocked: AtomicBool,
 }
 
 #[derive(Clone, Copy)]
@@ -398,6 +402,7 @@ pub fn bring_up(
             dev: Mutex::new(Some(dev)),
             irq: irq.map(|(i, _)| i),
             tx_irq,
+            tx_blocked: AtomicBool::new(false),
             link: Mutex::new(None),
         });
         shared_ports.push(port);
@@ -1041,17 +1046,9 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
         let mut more = false;
         for (k, &p) in rx_ports.iter().enumerate() {
             let rx = &ports[p];
-            // NAPI step 1: IRQ fired → clear device interrupt status. The
-            // TX side of this NIC (the other direction) may have completions,
-            // unless they have their own interrupt.
-            if let Some(i) = rx.irq
-                && i.ev.take()
-            {
-                masked[k] = true;
-                if !d.tx.has(p) && rx.tx_irq.is_none() {
-                    sh.tx_kick[p].signal();
-                }
-            }
+            // NAPI step 1: IRQ fired → clear device interrupt status.
+            let fired = rx.irq.is_some_and(|i| i.ev.take());
+            masked[k] |= fired;
             // Step 2: take a batch off the NIC (short lock), then forward it.
             let full = {
                 let mut g = lock_nic(&rx.dev, 0);
@@ -1061,6 +1058,18 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
                 };
                 if masked[k] {
                     dev.ack_interrupt();
+                }
+                // The TX side of this NIC (the other direction) may have
+                // completions, unless they have their own interrupt. Where
+                // this one never reports them (GENET), only a blocked TX
+                // side cares: the next flush reaps the rest, and waking it
+                // for every received packet cost its core 3.6 µs each.
+                if fired
+                    && !d.tx.has(p)
+                    && rx.tx_irq.is_none()
+                    && (dev.irq_reports_tx() || rx.tx_blocked.load(Ordering::Relaxed))
+                {
+                    sh.tx_kick[p].signal();
                 }
                 while batch.len() < datapath::RX_BUDGET {
                     match dev.receive() {
@@ -1113,7 +1122,9 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
                     drop(g);
                     park().await
                 };
-                datapath::flush_port(&sh.ports[p], dev, (p == 0).then_some(&sh.wg))
+                let r = datapath::flush_port(&sh.ports[p], dev, (p == 0).then_some(&sh.wg));
+                ports[p].tx_blocked.store(r.ring_full_backlog, Ordering::Relaxed);
+                r
             };
             shaper_wake = match (shaper_wake, tx.shaper_wake_ns) {
                 (Some(a), Some(b)) => Some(a.min(b)),
