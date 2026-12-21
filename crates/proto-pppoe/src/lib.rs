@@ -1350,7 +1350,9 @@ impl Client {
                         }
                     }
                     let our_mru = s.lcp_opts.mru.unwrap_or(MAX_MTU);
-                    let mtu = our_mru.min(s.lcp_opts.peer_mru);
+                    // Our MRU option may have been rejected (then 1492): a
+                    // smaller configured MTU still holds for what we send.
+                    let mtu = our_mru.min(s.lcp_opts.peer_mru).min(self.cfg.mtu);
                     let link = Link {
                         session: sess,
                         local: o.addr,

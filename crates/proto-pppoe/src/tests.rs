@@ -77,6 +77,9 @@ struct Ac {
     /// the client's old one) are dropped and counted, not a test failure.
     drop_foreign: bool,
     foreign: u32,
+    /// (protocol, code, options): how the client's next Configure-Requests
+    /// of that protocol are answered, before the usual answers.
+    scripted: Vec<(u16, u8, Vec<u8>)>,
 }
 
 impl Ac {
@@ -119,6 +122,7 @@ impl Ac {
             padts: 0,
             drop_foreign: false,
             foreign: 0,
+            scripted: Vec::new(),
         }
     }
 
@@ -253,6 +257,13 @@ impl Ac {
         if proto == PPP_IPV6CP {
             self.ipv6cp_frames += 1;
         }
+        if c.code == CONF_REQ
+            && let Some(i) = self.scripted.iter().position(|s| s.0 == proto)
+        {
+            let (_, code, opts) = self.scripted.remove(i);
+            out.push(self.ppp(proto, &ctrl(code, c.id, &opts)));
+            return out;
+        }
         match proto {
             PPP_IPV6CP if self.v6_proto_reject => {
                 let mut d = PPP_IPV6CP.to_be_bytes().to_vec();
@@ -286,10 +297,9 @@ impl Ac {
                 CONF_REQ => {
                     let opts = options(c.data).unwrap();
                     let mru = self.session_mru();
-                    assert!(
-                        opts.iter()
-                            .any(|&(k, v)| k == LCP_MRU && get16(v, 0) <= mru)
-                    );
+                    // Without the option (naked or rejected) it is 1492.
+                    let asked = opts.iter().find(|o| o.0 == LCP_MRU).map_or(1492, |o| get16(o.1, 0));
+                    assert!(asked <= mru);
                     out.push(self.ppp(PPP_LCP, &ctrl(CONF_ACK, c.id, c.data)));
                     self.lcp_theirs_acked = true;
                     self.after_lcp(&mut out);
@@ -1394,4 +1404,221 @@ fn encap_decap_ipv6_roundtrip() {
     decap_ipv6(&mut buf);
     let out = &buf[SESSION_OVERHEAD..SESSION_OVERHEAD + ETH_HDR + len];
     assert_eq!(&out[12..], &plain[12..]);
+}
+
+/// One option, encoded.
+fn opt(kind: u8, value: &[u8]) -> Vec<u8> {
+    let mut o = Vec::new();
+    put_option(&mut o, kind, value);
+    o
+}
+
+/// Option `kind` in each Configure-Request of `proto` the AC got.
+fn asked(ac: &Ac, proto: u16, kind: u8) -> Vec<Option<Vec<u8>>> {
+    let mut out = Vec::new();
+    for f in &ac.got {
+        let p = parse(f).unwrap();
+        if p.ethertype != ETHERTYPE_SESSION || get16(p.payload, 0) != proto {
+            continue;
+        }
+        let c = parse_ctrl(&p.payload[2..]).unwrap();
+        if c.code == CONF_REQ {
+            let opts = options(c.data).unwrap();
+            out.push(opts.iter().find(|o| o.0 == kind).map(|o| o.1.to_vec()));
+        }
+    }
+    out
+}
+
+/// A session with `scripted` answers, 0.5 s: less than the first backoff,
+/// so one that fails is not followed by another yet.
+fn scripted(cfg_v6: bool, script: Vec<(u16, u8, Vec<u8>)>) -> (Run, Ac) {
+    let mut ac = Ac::new(SimAuth::Pap);
+    ac.offer_ipv6cp = cfg_v6;
+    ac.scripted = script;
+    let mut r = if cfg_v6 { v6_run() } else { Run::pap() };
+    r.run(&mut [&mut ac], 500);
+    assert!(ac.scripted.is_empty(), "every scripted answer was used");
+    (r, ac)
+}
+
+#[test]
+fn lcp_nak_with_a_smaller_mru_is_taken() {
+    let (r, ac) = scripted(false, vec![(PPP_LCP, CONF_NAK, opt(LCP_MRU, &1400u16.to_be_bytes()))]);
+    let mru = |m: u16| Some(m.to_be_bytes().to_vec());
+    assert_eq!(asked(&ac, PPP_LCP, LCP_MRU), vec![mru(1492), mru(1400)]);
+    assert_eq!(r.up(), Some(&expected_link(1400)));
+}
+
+#[test]
+fn lcp_nak_with_an_unusable_mru_leaves_the_default() {
+    // Larger than PPPoE carries; below the smallest one accepted.
+    for m in [1500u16, 575] {
+        let (r, ac) = scripted(false, vec![(PPP_LCP, CONF_NAK, opt(LCP_MRU, &m.to_be_bytes()))]);
+        assert_eq!(asked(&ac, PPP_LCP, LCP_MRU)[1..], [None], "{m}: asked without the option");
+        assert_eq!(r.up(), Some(&expected_link(1492)), "{m}");
+    }
+}
+
+#[test]
+fn lcp_nak_of_the_magic_number_asks_with_another() {
+    let (r, ac) = scripted(false, vec![(PPP_LCP, CONF_NAK, opt(LCP_MAGIC, &[1, 2, 3, 4]))]);
+    let m = asked(&ac, PPP_LCP, LCP_MAGIC);
+    assert_eq!(m.len(), 2);
+    assert!(m[0].is_some() && m[1].is_some() && m[0] != m[1], "{m:?}");
+    assert_ne!(m[1], Some(vec![0; 4]));
+    assert!(r.up().is_some());
+}
+
+#[test]
+fn lcp_rejected_mru_is_left_out() {
+    let (r, ac) = scripted(false, vec![(PPP_LCP, CONF_REJ, opt(LCP_MRU, &1492u16.to_be_bytes()))]);
+    assert_eq!(asked(&ac, PPP_LCP, LCP_MRU)[1..], [None]);
+    assert!(asked(&ac, PPP_LCP, LCP_MAGIC)[1].is_some(), "only the rejected option is left out");
+    assert_eq!(r.up(), Some(&expected_link(1492)));
+}
+
+#[test]
+fn configured_mtu_holds_without_the_mru_option() {
+    // Rejected, or naked with an MRU we cannot take.
+    for (code, m) in [(CONF_REJ, 1400u16), (CONF_NAK, 1500)] {
+        let mut ac = Ac::new(SimAuth::Pap);
+        ac.scripted = vec![(PPP_LCP, code, opt(LCP_MRU, &m.to_be_bytes()))];
+        let mut r = Run::new(Config {
+            username: "alice@isp".into(),
+            password: "s3cret".into(),
+            mtu: 1400,
+            ..Config::default()
+        });
+        r.run(&mut [&mut ac], 500);
+        assert_eq!(asked(&ac, PPP_LCP, LCP_MRU)[1..], [None]);
+        assert_eq!(r.up(), Some(&expected_link(1400)), "code {code}");
+    }
+}
+
+#[test]
+fn lcp_rejected_magic_number_is_left_out_and_echo_still_works() {
+    let (mut r, mut ac) = scripted(false, vec![(PPP_LCP, CONF_REJ, opt(LCP_MAGIC, &[0; 4]))]);
+    assert_eq!(asked(&ac, PPP_LCP, LCP_MAGIC)[1..], [None]);
+    // Without one, echo packets carry zero (RFC 1661 §5.8).
+    let echo = ac.ppp(PPP_LCP, &ctrl(ECHO_REQ, 7, &[0x0b, 0xad, 0xca, 0xfe, b'x']));
+    r.c.handle_frame(r.now, &echo);
+    let f = r.c.poll_transmit().unwrap();
+    let c = parse_ctrl(&parse(&f).unwrap().payload[2..]).unwrap();
+    assert_eq!((c.code, c.id, c.data), (ECHO_REPLY, 7, &[0, 0, 0, 0, b'x'][..]));
+    // A peer without a magic number either answers with zero: no loop.
+    r.run(&mut [&mut ac], 120_000);
+    assert!(ac.echo_requests > 0);
+    assert!(r.downs().is_empty());
+}
+
+#[test]
+fn lcp_nak_loop_ends_the_session_and_is_tried_again() {
+    let nak = (PPP_LCP, CONF_NAK, opt(LCP_MRU, &1400u16.to_be_bytes()));
+    let (mut r, mut ac) = scripted(false, vec![nak; fsm::MAX_NAKS as usize + 1]);
+    assert_eq!(r.downs(), vec![&Reason::Negotiation("LCP: nak loop")]);
+    assert_eq!(asked(&ac, PPP_LCP, LCP_MRU).len(), fsm::MAX_NAKS as usize + 1);
+    // The peer came to its senses: the next session is a fresh one.
+    r.run(&mut [&mut ac], 60_000);
+    assert_eq!(r.up(), Some(&expected_link(1492)));
+}
+
+#[test]
+fn ipcp_nak_loop_ends_the_session() {
+    let nak = (PPP_IPCP, CONF_NAK, opt(IPCP_ADDR, &LOCAL.octets()));
+    let (r, _) = scripted(false, vec![nak; fsm::MAX_NAKS as usize + 1]);
+    assert_eq!(r.downs(), vec![&Reason::Negotiation("IPCP: nak loop")]);
+    assert!(r.up().is_none());
+}
+
+#[test]
+fn ipcp_rejected_address_is_no_link() {
+    let no_dns = [opt(IPCP_DNS1, &[0; 4]), opt(IPCP_DNS2, &[0; 4])].concat();
+    let (r, ac) = scripted(false, vec![
+        (PPP_IPCP, CONF_REJ, opt(IPCP_ADDR, &[0; 4])),
+        (PPP_IPCP, CONF_ACK, no_dns),
+    ]);
+    assert_eq!(asked(&ac, PPP_IPCP, IPCP_ADDR), vec![Some(vec![0; 4]), None]);
+    assert_eq!(r.downs(), vec![&Reason::Negotiation("IPCP: no address assigned")]);
+    assert!(r.up().is_none());
+}
+
+#[test]
+fn ipcp_protocol_rejected_ends_the_session() {
+    let mut ac = Ac::new(SimAuth::Pap);
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 1000);
+    let mut d = PPP_IPCP.to_be_bytes().to_vec();
+    d.extend_from_slice(&ctrl(CONF_REQ, 1, b""));
+    r.c.handle_frame(r.now, &ac.ppp(PPP_LCP, &ctrl(PROTO_REJ, 5, &d)));
+    r.run(&mut [], 0);
+    assert_eq!(r.downs(), vec![&Reason::Negotiation("peer rejected IPCP")]);
+}
+
+#[test]
+fn protocol_reject_of_something_else_or_cut_short_is_ignored() {
+    let mut ac = Ac::new(SimAuth::Pap);
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 1000);
+    for d in [&[0x80, 0xfd, 1, 1, 0, 4][..], &[0x80], &[]] {
+        r.c.handle_frame(r.now, &ac.ppp(PPP_LCP, &ctrl(PROTO_REJ, 5, d)));
+    }
+    r.run(&mut [&mut ac], 1000);
+    assert!(r.downs().is_empty());
+    assert_eq!(r.c.state(), State::Up);
+}
+
+#[test]
+fn unknown_lcp_code_is_code_rejected() {
+    let mut ac = Ac::new(SimAuth::Pap);
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 1000);
+    // Identification (RFC 1570), which some peers send.
+    let ident = ctrl(12, 0x21, b"\x0b\xad\xca\xfeMSRASV5.20");
+    r.c.handle_frame(r.now, &ac.ppp(PPP_LCP, &ident));
+    let f = r.c.poll_transmit().unwrap();
+    let p = parse(&f).unwrap();
+    assert_eq!(get16(p.payload, 0), PPP_LCP);
+    let c = parse_ctrl(&p.payload[2..]).unwrap();
+    assert_eq!((c.code, c.data), (CODE_REJ, &ident[..]), "holds the rejected packet");
+    // A Code-Reject itself is never answered.
+    r.c.handle_frame(r.now, &ac.ppp(PPP_LCP, &ctrl(CODE_REJ, 1, &ident)));
+    assert!(r.c.poll_transmit().is_none());
+    r.run(&mut [&mut ac], 1000);
+    assert_eq!(r.c.state(), State::Up);
+    assert!(r.downs().is_empty());
+}
+
+#[test]
+fn lcp_renegotiated_by_the_peer_starts_a_new_session() {
+    let mut ac = Ac::new(SimAuth::Pap);
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 1000);
+    let req = ac.lcp_request();
+    r.c.handle_frame(r.now, &req);
+    r.run(&mut [&mut ac], 0);
+    assert_eq!(r.downs(), vec![&Reason::Negotiation("LCP renegotiated")]);
+    r.events.clear();
+    r.run(&mut [&mut ac], 5_000);
+    assert_eq!(r.up(), Some(&expected_link(1492)));
+}
+
+#[test]
+fn ipv6cp_rejected_identifier_keeps_ours() {
+    let (r, ac) = scripted(true, vec![(PPP_IPV6CP, CONF_REJ, opt(1, &[0, 0, 0, 0xff, 0xfe, 0, 0, 1]))]);
+    assert_eq!(asked(&ac, PPP_IPV6CP, 1)[1..], [None]);
+    // RFC 5072 §4.1: the rejected identifier stays in use.
+    assert_eq!(r.c.ipv6(), Some((ll([0, 0, 0, 0xff, 0xfe, 0, 0, 1]), Some(ll([0, 0, 0, 0, 0, 0, 0, 1])))));
+}
+
+#[test]
+fn ipv6cp_nak_loop_keeps_ipv4() {
+    let nak = (PPP_IPV6CP, CONF_NAK, opt(1, &[0, 0, 0, 0, 0, 0, 0, 9]));
+    let (mut r, mut ac) = scripted(true, vec![nak; fsm::MAX_NAKS as usize + 1]);
+    r.run(&mut [&mut ac], 30_000);
+    assert_eq!(asked(&ac, PPP_IPV6CP, 1).len(), fsm::MAX_NAKS as usize + 1, "gave up");
+    assert_eq!(r.c.ipv6(), None);
+    assert!(ipv6_events(&r).is_empty());
+    assert!(r.up().is_some());
+    assert!(r.downs().is_empty());
 }
