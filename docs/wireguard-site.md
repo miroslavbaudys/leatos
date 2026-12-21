@@ -1,5 +1,7 @@
 # WireGuard site-to-site (M24, plan 2026-12-07)
 
+Status: done 2026-12-07 (QEMU, Proxmox), the endpoint by name too.
+
 Two sites' networks reach each other through a WireGuard peer, without NAT: a host at home
 talks to `192.168.2.5` in the office with its own address, and the office's router sees it.
 The other end is another leatos (the same config there, mirrored) or Linux. Built on M12

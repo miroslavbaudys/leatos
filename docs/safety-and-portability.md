@@ -43,9 +43,16 @@ page-table *construction*, PCI enumeration logic, driver state machines) can be 
     two hand-offs (RX refill, TX post)
   - `drivers::sdhci`, `drivers::i6300esb`: the register window's
     constructor (PIO, no DMA)
-  - `drivers::ahci`: the register windows' constructor (DMA only through
-    driver-owned `DmaRegion`s); `drivers::ccp`: the register window's
-    constructor (read-only TRNG registers)
+  - `drivers::ahci`, `drivers::nvme`: the register windows' constructor
+    (DMA only through driver-owned `DmaRegion`s); `drivers::ccp`: the
+    register window's constructor (read-only TRNG registers)
+  - `drivers::rtl8168`, `drivers::genet`: as igb (register window, the two
+    hand-offs); `drivers::virtio_scsi`, `drivers::virtio_serial`: as
+    virtio_blk (driver-owned buffers)
+  - the Raspberry Pi's blocks, each the register window's constructor:
+    `drivers::bcm2711_pcie`, `bcm2835_i2c`, `rng200`, `rpi_firmware`,
+    `cputemp`
+  - `pstore`: one `Region` over the persistent log's reserved RAM
   - `drivers::screen`: the video memory windows' constructor (the loader's
     framebuffer or the VGA text buffer; no DMA)
   - `selftest`: deliberate faults, feature-gated
@@ -71,7 +78,7 @@ page-table *construction*, PCI enumeration logic, driver state machines) can be 
 
 ### 2.3 Reuse audited crates instead of writing unsafe code
 `virtio-drivers` (virtqueues, PCI transport; used by several Rust OSes),
-`safe-mmio` (Google), `aarch64-cpu`, `fdt`. (smoltcp was one until 2026-11-27; the router's TCP
+`safe-mmio` (Google), `aarch64-cpu`. (smoltcp was one until 2026-11-27; the router's TCP
 is now `crates/proto-tcp`, `#![forbid(unsafe_code)]`, docs/own-tcp.md.)
 Every dependency is reviewed for `no_std` support and its own unsafe surface before it's added.
 
@@ -95,24 +102,25 @@ Multiboot2), the developer's home router from 2026-11-15 to 2026-12-19.
 | HW discovery | DTB | PVH start info or Multiboot2 info (memory map, command line) + ACPI: MADT (LAPIC/IOAPIC), MCFG (ECAM), FADT + DSDT `\_S5` | neutral `BootInfo`, two backends |
 | Console | PL011 MMIO | 16550 UART (port I/O `0x3f8`); the screen (framebuffer or VGA text, `drivers::screen`) and the PS/2 keyboard (i8042) | `arch::console`, `arch::kbd` |
 | Interrupt controller | GICv3 or GICv2; devices via **MSI-X** (GICv2m, BCM2711 PCIe) | local APIC, 8259 PICs remapped (224–239) and masked; devices via **MSI-X**; IOAPIC entries for COM1's ISA IRQ 4, COM2's IRQ 3 and the keyboard's IRQ 1 (from the MADT, no AML) | `arch::irqchip` API |
-| Timer (tickless) | generic timer, CNTV_CVAL | TSC clock (calibrated on the 8254 PIT), **LAPIC one-shot** deadlines. TSC-deadline mode isn't used: the apu4's AMD GX-412TC lacks it | `arch::timer` API |
+| Timer (tickless) | generic timer, CNTV_CVAL | TSC clock (frequency from CPUID or kvmclock when stated, else calibrated on the 8254 PIT), **LAPIC one-shot** deadlines. TSC-deadline mode isn't used: the apu4's AMD GX-412TC lacks it | `arch::timer` API |
 | Page tables | 4 KiB granule, 512-entry levels | 4-level, 4 KiB × 512; NX via EFER.NXE, W^X enforced for ring 0 by CR0.WP | **neutral builder** + per-arch descriptor bits |
 | Exceptions | vector table, ESR decode | IDT, TSS with IST1 (exception stack) for #PF/#DF/NMI/#MC, error codes, CR2 | arch |
-| Power off | PSCI | ACPI S5 (PM1 control ports, `\_S5` SLP_TYP); the ACPI power button (polled) | `arch::power` |
+| Power off | PSCI, or the BCM2711's PM block | ACPI S5 (PM1 control ports, `\_S5` SLP_TYP); the ACPI power button (polled) | `arch::power` |
 | Memory ordering for DMA | weak (`dmb`/`dsb`) | strong (TSO) | handled inside virtio-drivers / fences |
 | PCIe | ECAM, we assign BARs | ECAM via MCFG, else config mechanism #1 ports (QEMU `pc`); firmware assigned the BARs; every BAR is mapped at runtime (`mm::mmu::map_device`) | **neutral** |
 | virtio-net (PCI) | ✔ | ✔ | **neutral**. This is why we use virtio-**pci**, not virtio-mmio |
-| Real NICs | igb, rtl8168 (CM4's slot) | Intel i211 (igb) on the apu4 | neutral driver over `mmio` + `dma` |
-| SMP | PSCI `CPU_ON` | INIT-SIPI-SIPI, trampoline at 0x8000 | `arch::smp` (docs/smp.md) |
-| Watchdog, RTC, kexec | watchdog, RTC: stubs (i6300esb over PCI in QEMU); kexec: in-RAM kernel replacement (MMU off) | AMD FCH watchdog, CMOS RTC, in-RAM kernel replacement | `arch::watchdog`, `arch::rtc`, `arch::kexec` |
+| Real NICs | the CM4's own port (genet); igb, rtl8168 in its slot | Intel i211 (igb) on the apu4; rtl8168 | neutral driver over `mmio` + `dma` |
+| SMP | PSCI `CPU_ON`, or a spin table (the Pi) | INIT-SIPI-SIPI, trampoline at 0x8000 | `arch::smp` (docs/smp.md) |
+| Watchdog, RTC, kexec | the BCM2711's PM watchdog (i6300esb over PCI in QEMU); RTC: a board chip on I2C (`src/rtc.rs`), `arch::rtc` is a stub; in-RAM kernel replacement (MMU off; not on a spin table once cores run) | AMD FCH watchdog, CMOS RTC, in-RAM kernel replacement | `arch::watchdog`, `arch::rtc`, `arch::kexec` |
 
 ### 3.2 Code layout that keeps the port cheap
 ```
 kernel/src/
   main.rs            arch-neutral boot order
   arch/mod.rs        selects the backend; documents the arch API contract
-  arch/aarch64/      boot.S, cpu, exceptions, irqchip (GICv2/3), msi, timer, mmu bits, power (PSCI),
-                     console (PL011), smp, kexec (+ kexec.S); stubs: rtc, watchdog, kbd, serial2
+  arch/aarch64/      boot.S, cpu, exceptions, irqchip (GICv2/3), msi, timer, mmu bits, power (PSCI
+                     or the Pi's PM block), watchdog (the same block), console (PL011), smp,
+                     kexec (+ kexec.S), mem.S (memcpy); stubs: rtc, kbd, serial2, pci
   arch/x86_64/       boot.S (PVH + Multiboot2 entry, AP trampoline), isr.S, cpu, exceptions
                      (IDT/TSS), irqchip (LAPIC, MSI-X, IOAPIC entries for COM1 and the
                      keyboard), timer (TSC + LAPIC), mmu bits, power (ACPI S5), console (16550),
@@ -121,8 +129,8 @@ kernel/src/
   platform/          neutral BootInfo; dtb (aarch64); pvh + multiboot2 + acpi + phys (x86_64)
   mm/                heap, page-table builder, dma, stacks, sym
   irq.rs timer.rs executor.rs smp.rs console.rs pci.rs mmio.rs ...   (neutral)
-  drivers/           Nic and Disk (one interface each), virtio_net, igb, virtio_blk, sdhci,
-                     ahci, ccp, virtio_rng, screen, cputemp, i6300esb, watchdog (neutral)
+  drivers/           Nic and Disk (one interface each) and their drivers, RNGs, the Pi's
+                     blocks, screen, cputemp, watchdog (neutral; list: kernel/CLAUDE.md)
   net/               packet buffers, datapath, router stack glue, services (neutral)
 ```
 **Rule:** nothing outside `arch/` may use `core::arch`, `asm!` or arch-specific
@@ -169,4 +177,4 @@ small API additions:
 - `mmio::Region16`, for virtio's 16-bit registers.
 
 Testing on Apple Silicon runs under TCG emulation only: functional, not
-performance. Performance is measured on the apu4 (M10).
+performance. Performance was measured on the apu4 (M10) and is on the CM4 (M27).

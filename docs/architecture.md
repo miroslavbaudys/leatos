@@ -42,12 +42,14 @@ watchdog backed by a hardware timer resets a stuck one (M8,
 │  shaper · FQ · COBALT · host isolation · ACK filter · ingress  │
 │  stage (later: DiffServ tins)                                  │
 ├───────────────────────────────────────────────────────────────┤
-│ Drivers: virtio-net · igb (i211/82576) · virtio-blk · SDHCI ·  │
-│ AHCI · i6300esb / AMD FCH watchdog · CCP TRNG · virtio-rng ·   │
+│ Drivers: virtio-net · igb (i210/i211/82576) · RTL8111H ·       │
+│ GENET (Pi) · virtio-blk / -scsi · SDHCI / eMMC · AHCI · NVMe · │
+│ watchdogs (i6300esb, AMD FCH, BCM2711) · RNGs (CCP, virtio,    │
+│ rng200) · BCM2711 PCIe, I2C, mailbox · virtio-serial ·         │
 │ PL011 / 16550 · screen (framebuffer / VGA text) · PS/2         │
 ├───────────────────────────────────────────────────────────────┤
 │ Kernel core (kernel/): boot · MMU · heap · exceptions ·        │
-│ GICv3 / LAPIC + MSI-X · tickless timer · PCIe · SMP ·          │
+│ GICv2 / GICv3 / LAPIC, MSI-X · tickless timer · PCIe · SMP ·   │
 │ priority async executor (IRQ → waker)                          │
 └───────────────────────────────────────────────────────────────┘
 ```
@@ -235,12 +237,19 @@ crates/install-image the installer's image format (extents, hash, write plan)
 crates/cli           console line editor + command parser
 crates/text-screen   the console on a screen: text grid, escape handling, glyphs
 crates/ps2-kbd       PS/2 scan codes to console bytes (US layout)
+crates/backup        full backup file: config with secrets + leases
+crates/devtree       device tree reader (aarch64)
+crates/disk-health   one health model for every disk
+crates/ata, crates/nvme  the commands and health logs of SATA and NVMe disks
+crates/rtl8168       RTL8111H registers and descriptors
+crates/bcm2711-pcie  the CM4's PCIe host controller: registers, windows
+crates/pcf85063, crates/emc2301  the CM4 IO board's RTC and fan controller
 kernel/              bare-metal platform that drives the crates
   arch/<target>/     all CPU-specific code (aarch64, x86_64)
   platform/          neutral BootInfo + firmware backends (DTB; PVH/Multiboot2 + ACPI)
   mm/ mmio.rs        memory, page tables, DMA, stacks; the safe MMIO abstraction
   drivers/ net/      NICs, block devices, watchdogs, the screen; packet pool, datapath, services
-tools/leatstore        host tool for store images (std)
+tools/leatstore      host tool for store images (std)
 ```
 
 The benefits: fast iteration and unit tests on the host, fuzzing with
@@ -255,7 +264,7 @@ and dhcproto are out).
 
 | Need | Choice |
 |---|---|
-| DTB parsing | `fdt` |
+| DTB parsing | our own (`crates/devtree`) |
 | Heap | `talc` (`heap=list`: `linked_list_allocator`, the old one); packet buffers come from dedicated pools |
 | Locks | `spin` |
 | virtio drivers + PCI config access | `virtio-drivers` (rcore-os), we implement its `Hal` trait |

@@ -97,8 +97,8 @@ docs/config-v2.md) with its own domain (option 15). Leases persist in the
 store (`persist`, `Server::restore`; docs/config-and-storage.md §4).
 Option 121 (RFC 3442, and 249 for clients asking for it) carries the
 `[[route]]`s through routers on the client's network plus the default
-route (docs/config-v2.md `[[route]]`). Open: conflict probe, option 42
-(no NTP server), relay.
+route (docs/config-v2.md `[[route]]`). Option 42 names the
+router while it serves NTP. Open: conflict probe, relay.
 
 - Pools, static reservations by MAC, lease time, T1/T2, DECLINE, RELEASE, INFORM.
 - Options: 1 subnet mask, 3 router, 6 DNS (= router IP), 15/119 domain, 42 NTP,
@@ -255,8 +255,8 @@ Counter `cached_failures` (also in `servfails`); lab check with the ISP's
 DNS stopped (negative control `LAB_ROUTER_ARGS=dns_fail_cache=0`).
 Queries over TLS are padded to 128-byte blocks (RFC 8467,
 docs/dns-over-tls.md).
-**Open:** retrying truncated upstream answers over TCP, DoH,
-blocklists, DNSSEC validation.
+**Blocklists** ✅ (M21): docs/dns-blocklists.md.
+**Open:** DoH, DNSSEC validation.
 
 | Function | Priority |
 |---|---|
@@ -267,10 +267,10 @@ blocklists, DNSSEC validation.
 | DNS rebind protection (drop public answers that contain private IPs) | recommended |
 | Bounded LRU cache (memory cap) | recommended |
 | DoT upstream | ✅ strict, `dns.tls` (docs/dns-over-tls.md); DoH later |
-| Blocklists (Pi-hole style) | later |
+| Blocklists (Pi-hole style) | ✅ docs/dns-blocklists.md |
 | DNSSEC validation (needs correct time, so NTP) | optional |
 
-Resolution order in the request handler: local zone → (later: blocklist) →
+Resolution order in the request handler: local zone → blocklist →
 cache → forward to the current upstream (the list is replaced when the WAN
 lease changes, unless `dns.upstreams` is set).
 
@@ -328,12 +328,12 @@ lease changes, unless `dns.upstreams` is set).
   that blocks inbound by default, and port forwarding.
 - SNTP client ✅ (`crates/proto-sntp`, `docs/watchdog-and-time.md`): servers
   from `time.ntp_servers` (default `pool.ntp.org`) resolved through the
-  router's DNS forwarder; the RTC (x86_64) is kept within 100 ms of it, its
+  router's DNS forwarder; the RTC (x86_64, the CM4's IO board) is kept within 100 ms of it, its
   seconds aligned to the millisecond, but never trusted as the time (only a hint for DoT
   certificate dates); the clock is rate-corrected and slewed. NTP server for the networks ✅
   (`time.serve`, DHCP option 42).
 - Persistent config storage: raw store partition with A/B record slots
-  (`docs/config-and-storage.md`); virtio-blk in QEMU, SD on the apu4, SATA (AHCI).
+  (`docs/config-and-storage.md`); virtio-blk and -scsi, SD / eMMC, SATA (AHCI), NVMe.
 
 ## Target configuration UX (early sketch)
 The implemented schema differs: see `docs/config-and-storage.md` §5

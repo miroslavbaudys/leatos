@@ -2,7 +2,8 @@
 
 Status (2026-11-29): done (M12), in QEMU and on the apu4 (§10 "On the apu4"). The lab's replay and
 CAKE-in-the-tunnel checks with their controls: docs/lab-tests.md `LAB_WG=1`. DNS over TCP and
-over IPv6 for peers, and their AAAA names, since 2026-12-04 (§7). Later: site-to-site routes, an
+over IPv6 for peers, and their AAAA names, since 2026-12-04 (§7). Site-to-site
+(docs/wireguard-site.md) and the uplink (docs/wireguard-uplink.md) are done since; later: an
 IPv6 outer header. 192.168.1.1 stays silent for peers by design (each link answers only its own
 address); `router.<domain>` gives them 10.99.0.1 (2026-11-30, §7).
 Step 1: `crates/proto-wg` (tests against boringtun, fuzz target `wg`); `wg_bench` on the apu4:

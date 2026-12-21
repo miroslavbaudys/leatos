@@ -124,7 +124,7 @@ Pool size: the packet buffer pools must be able to hold CAKE's memory limit
 **Status (M4):** the egress hook exists. `crates/qdisc` defines the `Qdisc`
 trait, with `BFifo` (bounded tail-drop) as the placeholder. Every port's
 egress, including the router's own traffic, goes through it, and
-the NIC pulls from it (`Datapath::flush_tx`). `PacketMeta` is filled from
+the NIC pulls from it (`net::datapath::flush_port`). `PacketMeta` is filled from
 conntrack: a keyed flow hash of the **pre-NAT** original tuple (identical
 in both directions), pre-NAT host hashes, DSCP, ECN and pure-ACK. The
 only other buffering is the neighbor table's ≤ 3 packets per unresolved
@@ -948,8 +948,8 @@ part because its intervals are large (the sparse-traffic level keeps
    a very large interval (e.g. `igb_itr_us=8000`) under the LAN-to-LAN
    load must make it rise (on the hardware: QEMU's igb probably holds
    packets back in its backend instead of dropping them; not verified).
-6. Then set `config::IGB_ITR_US` from the data (or keep 0 if nothing is
-   saved) and record the numbers here.
+6. Then set the default from the data (or keep 0 if nothing is
+   saved; it stayed 0) and record the numbers here.
 
 *apu4 results (2026-11-28, 4bc7445 + `cpu.dev_irqs` in `/api/status`, in
 RAM per setting, 4 cores; a write-up for readers outside the project:

@@ -1,13 +1,11 @@
 # leatos on the Raspberry Pi 4 / Compute Module 4 (M27)
 
-Status: **steps 1–3 done in QEMU** (2026-12-14), and the same build (46f18ad) **boots on a real
-CM4** (Rev 1.0, 2 GB, eMMC) from the Pi's firmware: GICv2, 4 cores through the spin table,
-console, self-tests ok, a panic resets through the PM watchdog. Its own Ethernet works
-(GENET, step 4: link at 1 Gbit/s, DHCP lease, the web interface served intact). The goal is
-a CM4 on its IO board with an Intel PCIe NIC: a cheap aarch64 board that reuses the aarch64
-backend and the igb driver, and the first real aarch64 hardware (docs/uefi-and-pie.md step 7).
-Reached 2026-12-19: PCIe, an RTL8111H and an i210 in the slot (steps 5, 6), and leatos alone on
-the eMMC from its own image (§4). Open: a run of hours under load.
+Status (2026-12-21): **all steps done, a home router since 2026-12-19** on a real CM4 (Rev 1.0, 2
+GB, eMMC), started by the Pi's firmware. The goal was a CM4 on its IO board with an Intel PCIe NIC:
+a cheap aarch64 board that reuses the aarch64 backend and the igb driver, and the first real aarch64
+hardware (docs/uefi-and-pie.md step 7). Reached 2026-12-19: PCIe, an RTL8111H and an i210 in the
+slot (steps 5, 6), and leatos alone on the eMMC from its own image (§4). Open: a run of hours under
+load.
 
 ## 1. Target hardware
 
@@ -15,8 +13,8 @@ the eMMC from its own image (§4). Open: a run of hours under load.
   PM block (reset and watchdog). RAM from address 0.
 - **PCIe:** one Gen2 x1 lane behind Broadcom's own host controller (`brcm,bcm2711-pcie`, not
   ECAM). The CM4 IO board has an open-ended x1 slot.
-- **NIC:** an Intel 82576 dual-port card (Gigabit ET Dual Port, PCI ID 8086:10c9), which
-  `drivers/igb.rs` drives today in QEMU. The CM4's own Ethernet (BCM GENET v5 + a BCM54210PE
+- **NIC:** an Intel i210 or a Realtek RTL8111H card in the slot (step 6; the plan was an Intel
+  82576, never tried on the board). The CM4's own Ethernet (BCM GENET v5 + a BCM54210PE
   PHY, RGMII) is `drivers/genet.rs`: always `wan0` (unless ports are pinned by MAC), so putting a
   card into the slot or taking it out does not move the WAN; the card's ports are `lan0` and up.
 - **Firmware:** the Pi's own (`config.txt`): no PSCI, cores in a spin table, the device tree
@@ -141,6 +139,10 @@ needs the real board.
 
    With 20 ms of added delay (netem): 18 / 90, 300 / 300 and 800 / 800 add at most 0.9, 0.5 and
    2.1 ms to it. No ping was lost with CAKE.
+   **On a real internet line** (2026-12-21, download shaped to 98 Mbit/s, CAKE, a PC on cable, 20 s
+   full-speed downloads): ping to the internet 9.0 ms idle, 9.2-9.6 median under load; the slowest 5
+   % above 10 ms with nobody else downloading, above 14-25 ms while other devices did. The router
+   itself answered in 0.3 ms throughout.
    - **CPU clock:** the firmware runs the cores at 1500 MHz for the first 60 s, then at 600 unless
      asked. leatos asks for the highest rate at boot since then (`rpi_firmware::full_clock`,
      mailbox tag 0x38002; `cpu_clock=0` = not), or for `system.cpu_mhz` (System page, CPU clock). With it the clock stayed at 1500 for the 5 minutes
@@ -245,7 +247,8 @@ Tested: the image's kernel, arguments and store in QEMU (smoke `raspi`, control:
 cost nothing. Then the image written over the whole eMMC (`rpiboot`, `dd`, read back and
 compared): it boots by itself, with the config seeded by `--config`; DHCP and DNS on the LAN,
 941 Mbit/s routed each way. A stored upgrade after that (`--persist`): trial, 30 s, confirmed;
-the LAN did not answer for about 8 s. A rollback of a bad trial: not tried on this installation.
+the LAN did not answer for about 8 s. Trials not confirmed (timed out or reverted) went
+back to the previous kernel (2026-12-21); a kernel that crashes: not tried on this installation.
 
 Give the image a `--config`: the default LAN is 192.168.1.1/24, which clashes with the WAN if the
 board is first tried behind a home router that uses that network. The data partition is not in the

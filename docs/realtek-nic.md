@@ -1,9 +1,9 @@
 # Realtek NICs: RTL8111H, later RTL8125 (M29)
 
 Status: **works on the chip** (2026-12-19, §10), in a VM with the NIC passed through: 935 Mbit/s
-routed, an hour of full load, upgrades and VM resets under load, latency as with virtio;
-and on aarch64, in the CM4's slot (step 8). **RTL8111H: done**; not run on the CM4: hours of load
-and a stored upgrade with the card in use. Later: the RTL8125 (step 9), which needs a card.
+routed, an hour of full load, upgrades and VM resets under load, latency as with virtio; and on
+aarch64, in the CM4's slot (step 8). **RTL8111H: done**; not run on the CM4: hours of load. Later:
+the RTL8125 (step 9), which needs a card.
 The goal is a driver for the Realtek PCIe NICs found in most cheap mini PCs and many ARM router
 boards, next to `drivers/igb.rs`. First the RTL8111H (also sold as RTL8168H, 1 Gbit/s), because two
 of them are at hand; then the RTL8125 (2.5 Gbit/s), which shares the design but not all registers.

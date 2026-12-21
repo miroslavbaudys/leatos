@@ -143,9 +143,10 @@ On virtual machines, **hybrid idle** arms the comparator 4 ms early and
 spins out the rest of the wait (see bufferbloat-cake.md §3.2).
 
 ## Power off
-`psci::system_off()` uses PSCI `SYSTEM_OFF` (`0x8400_0008`) through the
-conduit named in the DTB (`hvc` on QEMU virt). The `smoke-test` feature uses
-it so automated runs exit.
+`arch::power` uses PSCI `SYSTEM_OFF` (`0x8400_0008`) through the conduit
+named in the DTB (`hvc` on QEMU virt), or without PSCI the BCM2711's PM
+block (docs/raspberry-pi.md). The `smoke-test` feature uses it so automated
+runs exit.
 
 ## Known limits
 - The 64-bit PCIe window (512 GiB) is outside the 39-bit VA: BARs firmware put there move to

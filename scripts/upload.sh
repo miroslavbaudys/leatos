@@ -141,7 +141,7 @@ args=(build -p leatos-kernel --target "$ARCH-unknown-none" --quiet)
 [[ -n "$FEATURES" ]] && args+=(--features "$FEATURES")
 cargo "${args[@]}"
 ELF="target/$ARCH-unknown-none/$PROFILE/leatos"
-# Strip debug info (12 MiB -> < 1 MiB) when llvm-objcopy is available.
+# Strip debug info (aarch64 release: 93 -> 5.9 MB) when llvm-objcopy is available.
 OBJCOPY="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-objcopy"
 UPLOAD="$(mktemp -t leatos-upload.XXXXXX)"
 trap 'rm -f "$UPLOAD" "$TUNSTATE"' EXIT

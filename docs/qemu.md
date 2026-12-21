@@ -11,7 +11,7 @@ Requirements: QEMU ≥ 8 (`brew install qemu`) and the Rust toolchain. The
 | `cargo kbuild --release` | build the kernel (release) |
 | `cargo krun` | build and boot in QEMU (quit with `Ctrl-A X`) |
 | `cargo ksmoke` | boot with the `smoke-test` feature (powers off after boot) |
-| `scripts/smoke-test.sh` | automated boot tests (cases `boot`, `fault-wx`, `fault-relro`, `fault-stack`, `panic`, `wdt-task`, `wdt-hw`, `rng`, `power-button`, `qga`, `image`); non-zero exit on failure |
+| `scripts/smoke-test.sh` | automated boot tests (cases `boot`, `fault-wx`, `fault-relro`, `fault-stack`, `panic`, `wdt-task`, `wdt-hw`, `rng`, `power-button`, `power-disk`, `power-disk-nvme`, `qga`, `qga-virtio`, `image`, `raspi`; some only on one architecture); non-zero exit on failure |
 | `cargo test` | host unit tests for `crates/*` and `tools/*` |
 | `cargo kclippy [--features <f>]` | clippy for the kernel (run for each feature below) |
 | `cargo kcheck-x86` | type-check the kernel for x86_64 |
@@ -20,7 +20,7 @@ Requirements: QEMU ≥ 8 (`brew install qemu`) and the Rust toolchain. The
 | `LEATOS_ARCH=x86_64 scripts/lab-test.sh` | the lab with an x86_64 router (client and ISP VMs stay aarch64) |
 | `scripts/unsafe-report.sh` | list modules allowed to use `unsafe` and count unsafe constructs |
 | `scripts/lab-test.sh` | end-to-end test with client + ISP VMs: DHCP, DNS, NAT, firewall, shaping, … (see below) |
-| `scripts/store-test.sh`, `lease-test.sh`, `cli-test.sh`, `pppoe-test.sh`, `vlan-test.sh`, `upgrade-test.sh`, `persist-test.sh`, `install-test.sh` | feature tests; what each covers: docs/lab-tests.md; when to run it: the table in `CLAUDE.md` |
+| `scripts/store-test.sh`, `lease-test.sh`, `cli-test.sh`, `pppoe-test.sh`, `vlan-test.sh`, `upgrade-test.sh`, `persist-test.sh`, `install-test.sh`, `data-test.sh`, `holdover-test.sh`, `backup-test.sh`, `wan-only-test.sh` | feature tests; what each covers: docs/lab-tests.md; when to run it: the table in `CLAUDE.md` |
 
 `scripts/qemu-run.sh` boots either architecture. It reads the ELF's
 machine type: x86-64 kernels boot on `-machine q35` through PVH (`-kernel`),
@@ -35,14 +35,15 @@ environment variables:
 | `QEMU_SMP` | `1` | number of CPUs |
 | `QEMU_GDB` | `0` | `1` = start paused, with a gdb stub on `:1234` |
 | `QEMU_BIN` | `qemu-system-<arch>` from `PATH` | the QEMU binary; set it under `sudo` (its `PATH` lacks Homebrew) |
-| `QEMU_MACHINE` | `q35` | x86_64: `pc` = i440fx, Proxmox's default type: no ECAM (no ACPI MCFG), PCI through the legacy config ports (docs/proxmox.md step 5); not with `QEMU_PROXMOX=1` |
+| `QEMU_GIC` | 3 with HVF, 2 with TCG | aarch64 `virt`: the interrupt controller. TCG with `3` has no MSI receiver, so NICs are polled (docs/msi-x-arm.md) |
+| `QEMU_MACHINE` | `virt` / `q35` | aarch64: `raspi4b` = QEMU's Raspberry Pi 4B (TCG, no network; docs/raspberry-pi.md). x86_64: `pc` = i440fx, Proxmox's default type: no ECAM (no ACPI MCFG), PCI through the legacy config ports (docs/proxmox.md step 5); not with `QEMU_PROXMOX=1` |
 | `QEMU_PROXMOX` | `0` | x86_64: `1` = the device layout of a Proxmox VE q35 VM (bridges, root ports, `virtio0` / `sata0`, `net0`..`net2`, the CD as `ide2`, boot by bootindex; docs/proxmox.md §1) |
 | `QEMU_NET` | `none` | `user` = two NICs on user-mode networking (WAN `52:54:00:00:00:01`, LAN `…:02`); `lab` = WAN and LAN on UDP socket links to the lab ISP and client VMs; `wan` = the WAN's link alone, one NIC (`scripts/wan-only-test.sh`); `mac` / `mac-internet` = LAN on macOS vmnet-host (`scripts/mac-lab.sh`, `scripts/mac-internet.sh`) |
 | `QEMU_DISK` | unset | x86_64: boot this disk image through SeaBIOS, or OVMF with `QEMU_FIRMWARE=uefi` (aarch64: AAVMF) (e.g. `target/apu4/leatos-apu4.img` from `scripts/build-image.sh`: Limine → Multiboot2, the apu4 boot path) instead of `-kernel`; `QEMU_APPEND` is ignored (the command line is in `limine.conf`). `store` = boot `QEMU_STORE` itself (a disk the installer wrote, virtio or ahci) |
 | `QEMU_CDROM` | unset | x86_64: boot this ISO as a CD (the installer, `scripts/build-image.sh --iso`), as Proxmox attaches it |
 | `QEMU_FIRMWARE` | SeaBIOS | `uefi` with `QEMU_DISK` / `QEMU_CDROM`: OVMF (aarch64: AAVMF, `acpi=off`), so the disk boots through `leatos-efi` (docs/uefi-and-pie.md); `QEMU_OVMF_CODE` / `QEMU_OVMF_VARS` override Homebrew's edk2 files (the variable store in snapshot mode) |
 | `QEMU_STORE` | unset | attach a store image (`cargo run -p leatstore -- create img`), written in place |
-| `QEMU_STORE_BUS` | `virtio` | `sd` = attach `QEMU_STORE` as an SD card behind `sdhci-pci` (the apu4's driver; size a power of two); `ahci` = a SATA disk on an AHCI controller; `scsi` = a scsi-hd on virtio-scsi (Proxmox `scsi0`; at LUN `QEMU_SCSI_LUN`, default 0) |
+| `QEMU_STORE_BUS` | `virtio` | `sd` = attach `QEMU_STORE` as an SD card behind `sdhci-pci` (the apu4's driver; size a power of two); `emmc` = the same controller with an eMMC; `ahci` = a SATA disk on an AHCI controller; `nvme` = an NVMe disk; `scsi` = a scsi-hd on virtio-scsi (Proxmox `scsi0`; at LUN `QEMU_SCSI_LUN`, default 0) |
 | `QEMU_WDT` | `1` | `0` = no i6300esb watchdog device |
 | `QEMU_RNG` | `0` | `1` = a virtio entropy device (Proxmox `rng0`, docs/proxmox.md step 1); with `QEMU_PROXMOX=1` at its address and rate limit (1 KiB/s) |
 | `QEMU_QGA` | unset | x86_64: the guest agent's channel on this Unix socket (an isa-serial on COM2, as Proxmox's `agent: 1,type=isa`; docs/proxmox.md step 4) |
@@ -51,6 +52,7 @@ environment variables:
 | `QEMU_APPEND` | unset | kernel command line (boot arguments); `log=console` is added unless it sets `log=` |
 | `QEMU_NIC` | `virtio` | NIC model for WAN and LAN: `igb` = QEMU's Intel 82576, driven by the igb driver written for the apu4's i211 (pinned to slots 4 and 6, more LAN ports 8, a, c: each igb reserves SR-IOV VF functions at devfn + 0x80) |
 | `QEMU_NIC_SWAP` | `0` | `user` or `lab` mode: `1` = the LAN NIC (MAC `:02`) before the WAN NIC (`:01`) in PCI order, for ports by MAC (the lab's `LAB_NIC_SWAP`) |
+| `QEMU_WAN_MAC` | `52:54:00:00:00:01` | the WAN NIC's MAC address |
 | `QEMU_WAN_HOSTFWD` | unset | with `QEMU_NET=user`: forward a host port to the router's WAN, e.g. `tcp:127.0.0.1:8080-:80` (management interface; boot with `mgmt=wan`). QEMU's forward listens with a queue of 1 (`netstat -Lan`: `0/0/1`): the web page's parallel requests sometimes fail at once in the browser ("Failed to fetch", e.g. "Could not load the configuration") without reaching the router; not a leatos fault (checked 2026-12-04 with a WAN capture) |
 | `QEMU_PCAP_DIR` | unset | with `QEMU_NET=user`, write `wan.pcap` and `lan.pcap` |
 | `QEMU_EXTRA` | unset | extra arguments passed to QEMU |
@@ -136,7 +138,7 @@ negative controls is in docs/lab-tests.md:
 Options: `LAB_VERBOSE=1` (all consoles), `LAB_PCAP_DIR=dir` (router
 WAN/LAN pcaps), `LAB_KEEP_LOGS=1`, `QEMU_ACCEL=tcg`, `LAB_TIMEOUT=120`,
 `LAB_ROUTER_ARGS="..."` (extra boot arguments). Open: flent/irtt load
-tests for CAKE and a second LAN host (M6).
+tests for CAKE.
 
 ## Your Mac on leatos's LAN (`scripts/mac-lab.sh`)
 ```

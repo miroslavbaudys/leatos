@@ -1,9 +1,12 @@
 # WireGuard uplink (M23, plan 2026-12-07)
 
+Status: steps 1–6 done 2026-12-07 (QEMU, Proxmox), a real VPS open; what still leaves directly
+(IPv6, the router's DNS queries): §5.
+
 The router sends its networks' internet traffic through one WireGuard peer (a VPS, another
 leatos or Linux) instead of straight out of the WAN. The peer sees one client: the router's
 tunnel address. Built on M12 (docs/wireguard.md); site-to-site (routes to a peer's subnets
-without NAT) is separate and later.
+without NAT) is separate: docs/wireguard-site.md.
 
 Tried before the work (2026-12-07, Proxmox VMs 965 / 966, set up by hand):
 leatos-to-leatos handshake, keepalives, a VPS with one NIC, a VPS reset (session back in

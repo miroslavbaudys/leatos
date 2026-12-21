@@ -15,7 +15,7 @@ and the software watchdog all end in `fatal::die()`. It:
 5. resets (`arch::power::reset`).
 
 A second fault while dying parks that core. Boot argument `panic=halt`
-keeps today's halt for debugging. Faults before the clock runs (very early
+halts instead, for debugging. Faults before the clock runs (very early
 boot) always halt, because they would only fault again.
 
 ## Watchdog (`kernel/src/watchdog.rs`, `drivers/watchdog.rs`)
@@ -90,7 +90,6 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
 - Names are resolved through the router's own DNS forwarder. `LanServices`
   passes our queries to its resolver as if from the client `127.0.0.1:1`
   and routes the answers back, so they share its cache and upstreams.
-  smoltcp's DNS socket would use source ports in the NAT range.
 - The UDP socket sits on the WAN, at a random port in 60000–60999 (the forwarder lets UDP in only to bound client ports, docs/security-audit.md §5 item 7).
 - Clock discipline (`proto_sntp::discipline`): the counter's rate is
   slightly wrong (x86_64: the TSC, calibrated in 10 ms against the PIT).
@@ -108,10 +107,11 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
 - `wallclock` keeps that `Clock` (Unix ns as a function of the uptime).
   The time is unknown until the first sync. It is shown on the status page and
   in `/api/status` (`time`).
-- RTC (`arch::rtc`: x86_64 CMOS, ports 0x70/0x71; none on aarch64): read
+- RTC (`crate::rtc`: x86_64 CMOS, ports 0x70/0x71; the CM4 IO board's
+  PCF85063A on I2C, docs/raspberry-pi.md step 7; else none): read
   once at boot (`rtc : …` in the log) but never taken as the time; only
   DNS over TLS uses it, as a hint for certificate dates before SNTP
-  (docs/dns-over-tls.md). Only the time registers and the divider bits
+  (docs/dns-over-tls.md). On x86_64 only the time registers and the divider bits
   of status A are written, never the rest of CMOS (coreboot's options);
   the century is taken as 20.
 - Keeping the RTC right (`wallclock::RtcSync`, polled by `net::ntp` from
@@ -124,7 +124,7 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   hint), when SNTP first syncs, then hourly.
 - If the RTC is more than 100 ms off the wall clock (or unreadable), it is
   written at a wall-clock half second (within 2 ms, else at the next one):
-  `arch::rtc::write` holds the divider chain in reset while it sets the
+  `rtc::write` holds the divider chain in reset while it sets the
   time and releases it last, and the first update follows 500 ms later
   (MC146818; QEMU models it), so the RTC's seconds start on true seconds.
   Log: `rtc : was N ms off after H h (±P ppm), set to … (divider released

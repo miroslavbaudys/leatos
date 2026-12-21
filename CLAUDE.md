@@ -218,7 +218,8 @@ Keep them current when you change what they describe; keep this file to the map 
 - Raspberry Pi CM4 (docs/raspberry-pi.md §4): `scripts/pi-image.sh [build-image.sh's options]` =
   `build-image.sh --pi`: `target/cm4/leatos-cm4.img` (firmware + flat Image + store);
   `scripts/upload.sh --pi --host H --persist` upgrades it (password `target/cm4/mgmt-pass`).
-- Proxmox: `scripts/proxmox-create.sh --vmid N (--iso STORAGE:iso/F | --image PATH) [--uefi]
+- Proxmox: `scripts/proxmox-bench.sh` (forwarding between VMs on the test host);
+  `scripts/proxmox-create.sh --vmid N (--iso STORAGE:iso/F | --image PATH) [--uefi]
   [--machine pc] [--nvme] [--wan BR] [--lan BR]… [--wan-only]` prints the `qm` commands for a
   leatos VM (runs nothing; setup guide: docs/proxmox.md §3).
 - Mac:

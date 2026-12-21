@@ -7,13 +7,13 @@ and, since M18 step 5, aarch64 — docs/uefi-and-pie.md §3.2):
 |---|---|---|
 | Request | `POST /api/upgrade` | `POST /api/upgrade/persist` |
 | Script | `scripts/upload.sh` | `scripts/upload.sh --persist` |
-| Written to the SD card | nothing | the kernel, into the store's `images` area |
+| Written to the disk | nothing | the kernel, into the store's `images` area |
 | After a power cycle | the boot partition's kernel | the stored kernel |
 | Bad kernel | a power cycle recovers | rolled back automatically |
 | Command line | the current one, or `X-Cmdline` | the boot partition's (Limine), `X-Cmdline` refused |
 
 The in-RAM upgrade is the development loop. The persistent upgrade replaces
-reflashing the SD card for every new kernel.
+reflashing the disk for every new kernel.
 
 ## 1. Pieces
 - **Boot partition kernel** (`/boot/leatos` on the FAT partition, started
@@ -23,7 +23,7 @@ reflashing the SD card for every new kernel.
   (any kernel from this change on does).
 - **`images` area** of the store (docs/config-and-storage.md §2): two
   slots, A and B, about 7 MiB each on the 16 MiB store partition (a
-  stripped release kernel is about 1.6 MB). A record's payload is the
+  stripped release kernel for aarch64 is 5.9 MB, 2026-12-21). A record's payload is the
   kernel ELF (record schema version 1, `upgrade::IMAGE_FORMAT`), with the
   record's CRC-32 over it. Writes follow the store's rules: the slot
   that is not current, payload first, header last, read back, so a power

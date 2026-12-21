@@ -73,8 +73,9 @@ reboot kept the saved set and the log.
 ## Open milestones
 
 **M27 CM4** (docs/raspberry-pi.md), not yet seen on the board: a run of hours under load (also
-M30's last open item), CAKE on a real internet line, WireGuard from outside, the rollback of a bad
-trial with leatos alone on the eMMC, the fan's curve above 50 °C and its full speed after a hang.
+M30's last open item), upload under CAKE on a real internet line (download: 2026-12-21), WireGuard
+from outside, the rollback of a crashing trial with leatos alone on the eMMC, the fan's curve above
+50 °C and its full speed after a hang.
 
 **M23 WireGuard uplink** (docs/wireguard-uplink.md §5): a home router against a real VPS. Before
 all traffic goes that way: IPv6 of the uplink's networks and the router's DNS queries for them still
