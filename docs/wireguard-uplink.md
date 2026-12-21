@@ -41,7 +41,7 @@ uplink_networks = ["lan"]         # optional: these networks only; absent = all
 - **What stays on the WAN:** the router's own traffic (DNS upstream, NTP, blocklists, the
   WireGuard packets themselves: `fwd::local` picks the link, not the forwarder's routes);
   other peers' traffic (a phone on the tunnel goes out of the WAN as before); networks not in
-  `uplink_networks`; IPv6 (step 1: documented, see §4).
+  `uplink_networks`; IPv6 (a leak, as is the DNS: see §5).
 - **Replies** come out of the tunnel from the uplink peer: the forwarder treats a source on the
   tunnel that no other peer owns as the WAN side (`Forwarder::at4`: role `Wan`, zone `wan`,
   address = the tunnel address), so NAT replies, anti-spoofing and ICMP errors work as on the
@@ -49,7 +49,7 @@ uplink_networks = ["lan"]         # optional: these networks only; absent = all
   the decryption (`PacketMeta::wg_peer`).
 - **Tunnel down = no internet** for the uplink networks (a kill switch): their packets wait for
   nothing (no queue), the first one starts a handshake, the rest are dropped (`no_key`) until
-  the session is up. A fallback to the WAN is a later option (§4).
+  the session is up. A fallback to the WAN is a later option (§5).
 - **Starting:** the router starts the session itself when the config is applied and keeps it
   up (keepalive), not only when traffic comes. It needs the wall clock (the handshake's
   timestamp must grow across reboots): NTP over the WAN, or the RTC once NTP has set it.
@@ -100,8 +100,37 @@ uplink_networks = ["lan"]         # optional: these networks only; absent = all
 
 ## 4. Later
 
-- Fallback to the WAN while the tunnel is down (per network: strict or fallback).
-- IPv6 through the uplink (the VPS's routed prefix, or blocked for uplink networks instead of
-  leaving directly).
-- The router's DNS upstream through the tunnel (so the ISP sees no names).
+- The leaks (IPv6, DNS), a kill switch setting, IPv6 through the VPS: decided, §5.
 - Site-to-site: done as M24 (docs/wireguard-site.md).
+
+## 5. Next: no leaks, kill switch, IPv6 (decided 2026-12-21, not started)
+
+Until step 1 is done, an uplink network's IPv6 and the DNS questions the router asks for it
+leave directly by the WAN. The setting names below are proposals.
+
+1. **Close the leaks.**
+   - DNS: the questions of the uplink's networks are asked through the tunnel only, never on the
+     WAN and never of the WAN lease's servers (the ISP's). Asked are `uplink_dns` of the peer if
+     set, else the servers in `dns.upstreams` (public ones, best over TLS: no setup on the VPS,
+     failover between them, and with TLS the VPS's provider sees no names). With neither, saving
+     the uplink is refused with the reason; a config already stored must still boot.
+   - `uplink_dns = ["10.99.0.1"]`, e.g. a VPS whose DNS has overrides: it replaces the public
+     servers, it does not join them (else an override would count only when that server happens
+     to answer first). No TLS needed to the VPS itself, also with `dns.tls`: the tunnel encrypts.
+   - Rebind protection refuses private addresses for public names, so also such overrides: a
+     list of domains whose answers may be private, not trust in everything the server says.
+   - The resolver keeps the two paths apart: servers and their health, cache, merging, failures.
+   - The router's own lookups (NTP, blocklists, the tunnel's endpoint) stay on the WAN: the
+     tunnel cannot start without them.
+   - IPv6 of the uplink's networks is refused ("destination unreachable", so clients go on with
+     IPv4), and their router advertisements drop the default router and the global prefix.
+2. **Kill switch**, one setting per uplink, on by default. On: tunnel down = no internet and no
+   DNS for its networks (IPv4 today). Off: after about 30 s without the tunnel IPv4 and DNS go
+   by the WAN, and back once it is up (connections restart each time); the status shows it. IPv6
+   stays refused meanwhile: the VPS's addresses do not work on the WAN.
+3. **DNS servers per domain** (`[[dns.forward]]`: `domain`, `servers`): only those names are
+   asked there, the rest as usual; also the domain's exception from rebind protection. Useful
+   without an uplink too (a company's names over a site-to-site tunnel).
+4. **IPv6 through the uplink** with a prefix the VPS's provider *routes* to the VPS: entered at
+   the uplink, a /64 of it per network. No prefix: refused as in step 1. No NAT for IPv6 for now.
+   Needs a real VPS with such a prefix; before that the lab and Proxmox.

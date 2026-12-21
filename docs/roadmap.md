@@ -76,9 +76,11 @@ reboot kept the saved set and the log.
 M30's last open item), CAKE on a real internet line, WireGuard from outside, the rollback of a bad
 trial with leatos alone on the eMMC, the fan's curve above 50 °C and its full speed after a hang.
 
-**M23 WireGuard uplink** (docs/wireguard-uplink.md §4): a home router against a real VPS. Before all
-traffic goes that way: IPv6 of the uplink's networks and the router's own DNS queries still leave
-directly, so the kill switch covers IPv4 only.
+**M23 WireGuard uplink** (docs/wireguard-uplink.md §5): a home router against a real VPS. Before
+all traffic goes that way: IPv6 of the uplink's networks and the router's DNS queries for them still
+leave directly, so the kill switch covers IPv4 only. Decided 2026-12-21, not started: DNS through
+the tunnel (`uplink_dns` or `dns.upstreams`) and IPv6 refused, a kill switch setting, DNS servers
+per domain, IPv6 with a prefix routed by the VPS (no NAT).
 
 **M25 redirects** (docs/redirect-improvement.md §8): steps 1–3, DNAT to the router in `fwd` instead
 of stage 0's code in each service. DNS and NTP redirects work already.
@@ -126,7 +128,8 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
   VLAN tag offload.
 - **PPPoE** (from M5): long-run stability with forced daily disconnects (not yet recorded on the
   real line; in the lab both a PADT and a silent loss reconnect, `LAB_PPPOE_KICK=silent`).
-- **WireGuard uplink** (from M23): fallback to the WAN per network while the tunnel is down.
+- **WireGuard uplink** (from M23): the kill switch setting and the steps after it
+  (docs/wireguard-uplink.md §5).
 - **DNS**: DoH, DNSSEC validation (blocklists: M21).
 - **DHCP**: conflict probe, relay; stateful DHCPv6; WAN client options 60/61
   and MAC cloning.
