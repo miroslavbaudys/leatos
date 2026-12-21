@@ -236,15 +236,55 @@ impl LoadPlan {
     }
 }
 
-/// CRC-32 (IEEE 802.3, as `crc32`/zlib), bitwise; incremental: pass the
-/// previous result as `crc` (start with 0).
-pub fn crc32(crc: u32, data: &[u8]) -> u32 {
-    let mut c = !crc;
-    for &b in data {
-        c ^= b as u32;
-        for _ in 0..8 {
+/// `CRC_TABLES[k][b]`: the CRC state after byte `b` and `k` zero bytes.
+static CRC_TABLES: [[u32; 256]; 8] = crc_tables();
+
+const fn crc_tables() -> [[u32; 256]; 8] {
+    let mut t = [[0u32; 256]; 8];
+    let mut i = 0;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
             c = if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 };
+            bit += 1;
         }
+        t[0][i] = c;
+        i += 1;
+    }
+    let mut k = 1;
+    while k < 8 {
+        let mut i = 0;
+        while i < 256 {
+            let c = t[k - 1][i];
+            t[k][i] = c >> 8 ^ t[0][(c & 0xff) as usize];
+            i += 1;
+        }
+        k += 1;
+    }
+    t
+}
+
+/// CRC-32 (IEEE 802.3, as `crc32`/zlib); incremental: pass the previous
+/// result as `crc` (start with 0). Eight bytes a step from tables: the
+/// store checks whole kernel slots (6 MB) in the services task.
+pub fn crc32(crc: u32, data: &[u8]) -> u32 {
+    let t = &CRC_TABLES;
+    let mut c = !crc;
+    let (words, rest) = data.as_chunks::<8>();
+    for w in words {
+        let [a, b, d, e] = (c ^ u32::from_le_bytes([w[0], w[1], w[2], w[3]])).to_le_bytes();
+        c = t[7][a as usize]
+            ^ t[6][b as usize]
+            ^ t[5][d as usize]
+            ^ t[4][e as usize]
+            ^ t[3][w[4] as usize]
+            ^ t[2][w[5] as usize]
+            ^ t[1][w[6] as usize]
+            ^ t[0][w[7] as usize];
+    }
+    for &b in rest {
+        c = c >> 8 ^ t[0][((c ^ u32::from(b)) & 0xff) as usize];
     }
     !c
 }
@@ -381,5 +421,26 @@ mod tests {
         assert_eq!(crc32(0, b"123456789"), 0xcbf4_3926);
         assert_eq!(crc32(crc32(0, b"12345"), b"6789"), 0xcbf4_3926);
         assert_eq!(crc32(0, b""), 0);
+    }
+
+    /// The tables against the bitwise definition: every length around the
+    /// 8-byte step, and every split point.
+    #[test]
+    fn crc32_matches_the_bitwise_one() {
+        fn bitwise(data: &[u8]) -> u32 {
+            let mut c = !0u32;
+            for &b in data {
+                c ^= u32::from(b);
+                for _ in 0..8 {
+                    c = if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 };
+                }
+            }
+            !c
+        }
+        let data: Vec<u8> = (0..300u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        for n in 0..data.len() {
+            assert_eq!(crc32(0, &data[..n]), bitwise(&data[..n]), "length {n}");
+            assert_eq!(crc32(crc32(0, &data[..n]), &data[n..]), bitwise(&data), "split at {n}");
+        }
     }
 }

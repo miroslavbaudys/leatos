@@ -435,7 +435,12 @@ impl Store {
     async fn state_in(&mut self, part: Part, area: &Area) -> Result<(AreaState, [Vec<u8>; 2]), Error> {
         let a = self.read_slot_in(part, area, Slot::A).await?;
         let b = self.read_slot_in(part, area, Slot::B).await?;
-        Ok((AreaState::from_slots(area, &a, &b), [a, b]))
+        // A kernel slot's CRC takes milliseconds: other work in between.
+        let state_a = config_store::check_slot(area, &a);
+        crate::executor::yield_now().await;
+        let state = AreaState { a: state_a, b: config_store::check_slot(area, &b) };
+        crate::executor::yield_now().await;
+        Ok((state, [a, b]))
     }
 
     /// The current record of `name` (newest valid one with a schema version
