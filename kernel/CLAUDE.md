@@ -14,10 +14,12 @@ Boot arguments: docs/boot-arguments.md.
     reset into the firmware's halt), console = PL011 (nothing written before `init`: `kmain`
     sets it up from the DTB before its first line), smp = PSCI `CPU_ON` (and `CPU_OFF` from
     `park` before a kexec) or a spin table (`cpu-release-addr` ← `_secondary_spin`; then
-    `kexec::unavailable` refuses in-RAM upgrades), kexec (+ kexec.S: MMU off, copy, enter with the DTB + Multiboot2 info); rtc is a stub (a board's RTC chip:
-    `src/rtc.rs`); watchdog = the Pi's PM block, with or without PSCI (15 s at most; `hw_watchdog=0`
-    on QEMU raspi4b before 11.2, which resets at once), none on `virt`. Whichever core enters
-    `boot.S` boots (after a kexec: the services core).
+    `kexec::unavailable` refuses in-RAM upgrades), kexec (+ kexec.S: MMU off, copy,
+    enter with the DTB + Multiboot2 info); mem.S = the kernel's `memcpy` / `memmove` (NEON; the
+    precompiled ones are strict-align); rtc is a stub (a board's RTC chip: `src/rtc.rs`); watchdog =
+    the Pi's PM block, with or without PSCI (15 s at most; `hw_watchdog=0` on QEMU raspi4b before
+    11.2, which resets at once), none on `virt`. Whichever core enters `boot.S` boots (after a
+    kexec: the services core).
   - `x86_64/`: boot.S = PVH + Multiboot2 entry → long mode, AP trampoline; isr.S; exceptions =
     IDT/TSS/IST; irqchip = local APIC + MSI-X (+ IOAPIC entries for ISA IRQs from the MADT only:
     COM1's IRQ 4, the keyboard's IRQ 1);

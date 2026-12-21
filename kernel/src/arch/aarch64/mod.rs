@@ -22,6 +22,8 @@ use crate::platform::BootInfo;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 core::arch::global_asm!(include_str!("boot.S"));
+// memcpy and memmove for the whole kernel.
+core::arch::global_asm!(include_str!("mem.S"));
 
 /// Multiboot2 boot information passed in x1 (with the magic in x2) by
 /// leatos-efi or kexec; 0 = none (QEMU, U-Boot: the DTB only).

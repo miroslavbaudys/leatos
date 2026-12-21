@@ -448,6 +448,37 @@ pub fn heap_bench(holes: usize) {
     );
 }
 
+/// `memcpy` / `memmove` (aarch64: `arch/aarch64/mem.S`) against a copy byte
+/// by byte: every length up to 300 (each size class and the block loops) at
+/// changing alignments, apart and overlapping both ways, and nothing written
+/// next to the destination.
+fn copy_self_test() {
+    const LEN: usize = 1024;
+    let init: Vec<u8> = (0..LEN).map(|i| (i * 167 + i / 256 * 13) as u8).collect();
+    let mut buf = init.clone();
+    let mut want = init.clone();
+    let mut cases = 0;
+    for n in 0..=300usize {
+        for (src, dst) in [
+            (n % 16, 512 + n / 16 % 16),
+            (512 + n % 7, n % 13),
+            (300, 301 + n % 40),
+            (300, 299 - n % 40),
+        ] {
+            buf.copy_from_slice(&init);
+            want.copy_from_slice(&init);
+            for i in 0..n {
+                want[dst + i] = core::hint::black_box(init[src + i]);
+            }
+            buf.copy_within(core::hint::black_box(src..src + n), dst);
+            let same = buf.iter().zip(&want).all(|(a, b)| core::hint::black_box(a) == b);
+            assert!(same, "memmove of {n} bytes from {src} to {dst} is wrong");
+            cases += 1;
+        }
+    }
+    println!("  copy self-test  : ok ({cases} copies)");
+}
+
 /// `fwd_bench=N` (build-flag, offload and queue A/B tests,
 /// docs/boot-arguments.md): the CPU cost per forwarded packet on this
 /// machine, without NICs. 256 NATed TCP flows, full-size frames,
@@ -458,6 +489,8 @@ pub fn heap_bench(holes: usize) {
 ///   raw `timer::ticks()`, per call;
 /// - `move`: a by-value round trip of 64 / 80 bytes (ps; a `PacketBuf` is
 ///   80, which LLVM copies with `rep movsq` without SSE);
+/// - `copy 1514 B`: `memcpy` of a full frame, source and destination 64-byte
+///   aligned, or the source 2 bytes off (an Ethernet header's);
 /// - `fwd`: a pool buffer, the 54-byte header written into it (the NIC's
 ///   DMA; the payload is never read), `Forwarder::process` with the time
 ///   read once per batch, the buffer freed at once (always the same, hot);
@@ -680,6 +713,23 @@ pub async fn forward_bench(rounds: usize) {
         timer::sleep(Duration::from_millis(10)).await;
     }
     let _ = write!(report, "; move (ps) 64 B {}, 80 B {}", stat(r.0), stat(r.1));
+    // `memcpy` of a full frame.
+    let from = PacketBuf::alloc().map(|mut b| (b.set_len(FRAME + 2), b).1).expect("fwd bench: pool");
+    let mut to = PacketBuf::alloc().map(|mut b| (b.set_len(FRAME), b).1).expect("fwd bench: pool");
+    for (name, off) in [("aligned", 0), ("misaligned", 2)] {
+        let mut r = Vec::new();
+        for _ in 0..rounds {
+            let t0 = timer::Instant::now();
+            for _ in 0..PKTS {
+                let src = core::hint::black_box(&from.data()[off..off + FRAME]);
+                core::hint::black_box(&mut to).data_mut().copy_from_slice(src);
+            }
+            r.push(t0.elapsed().as_nanos() as u64 / PKTS as u64);
+            timer::sleep(Duration::from_millis(10)).await;
+        }
+        let _ = write!(report, "; copy {FRAME} B {name} {}", stat(r));
+    }
+    drop((from, to));
     use crate::config::AqmKind;
     use qdisc::cake::Isolation;
     let variants = [
@@ -1020,6 +1070,7 @@ pub fn spawn(has_net: bool, ports: usize) {
             let _ = write!(report, " {}us:+{}", us, over.as_micros());
         }
         println!("  sleep overshoot :{report} (us)");
+        copy_self_test();
         entropy_self_test().await;
 
         // Wait (bounded) for the concurrent sleepers, then check them.

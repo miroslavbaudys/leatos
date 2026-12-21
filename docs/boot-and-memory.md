@@ -75,10 +75,14 @@ Only code running with the MMU off needs that, and here that is assembly (`boot.
 `.cargo/config.toml` turns it off: Rust code runs with the MMU on, RAM is Normal memory (cacheable,
 or non-cacheable for the DMA pool), `SCTLR_EL1.A` is clear. **Device memory still faults on an
 unaligned access**: go through `mmio::Region` (volatile, aligned), never a slice or `memcpy`.
-The precompiled `memcpy` keeps the old code: 8 bytes a step, single bytes when misaligned.
+The precompiled `memcpy` and `memmove` keep the old code (8 bytes a step, single bytes when
+misaligned), so `arch/aarch64/mem.S` replaces them: NEON registers, 64 bytes a step; a frame of
+1514 bytes takes 16 instead of 51 ns aligned, 17-20 instead of 130 misaligned (QEMU / HVF on an
+M-series Mac). The forwarding path hardly copies: no change there. Checked at every boot
+(`copy self-test`).
 
 Release build at 8f5acf7, QEMU / HVF on an M-series Mac, `fwd_bench=10 wg_bench=10`, median of 4
-alternating runs of each run's best round (not measured on the CM4 yet):
+alternating runs of each run's best round:
 
 | | strict (before) | unaligned | |
 |---|---|---|---|
@@ -86,6 +90,16 @@ alternating runs of each run's best round (not measured on the CM4 yet):
 | forwarder + CAKE, sparse | 216 ns | 148 ns | −32 % |
 | VLAN push + pop | 7.5 ns | 3 ns | −60 % |
 | WireGuard seal, 1420 B | 2315 ns | 1784 ns | −23 % |
+
+On the Raspberry Pi CM4 (Cortex-A72, 1500 MHz, 2026-12-21, before `mem.S`), median of 3 passes:
+
+| | strict (before) | unaligned | |
+|---|---|---|---|
+| forwarder | 941 ns | 663 ns | −30 % |
+| forwarder + CAKE, sparse | 1714 ns | 1256 ns | −27 % |
+| forwarder + CAKE, bulk | 1436 ns | 950 ns | −34 % |
+| VLAN push + pop | 50 ns | 12 ns | −76 % |
+| WireGuard seal, 1420 B | 17.7 µs | 12.5 µs | −29 % |
 
 rustc calls the flag unstable and will refuse it in a later release (rust-lang/rust#162235). The
 toolchain is not pinned: the build will fail then, and `rust-toolchain.toml` can name the last
