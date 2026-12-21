@@ -100,7 +100,7 @@ use core::fmt::Write;
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 use config_store::{RecordHeader, Slot};
-use proto_http::{Error as HttpError, Head, Method, Parser, json_str, response};
+use proto_http::{Error as HttpError, Head, Method, Parser, StatusOpts, bearer_token, json_str, query_param, response};
 use qdisc::Qdisc;
 use proto_tcp::{Handle as SocketHandle, Socket, State as TcpState};
 
@@ -836,11 +836,8 @@ impl Mgmt {
             ));
         }
         let now = timer::uptime().as_millis() as u64;
-        if let Some(token) = head
-            .header("authorization")
-            .and_then(|a| a.trim().strip_prefix("Bearer "))
-        {
-            return if self.sessions.check(token.trim(), now) {
+        if let Some(token) = bearer_token(head) {
+            return if self.sessions.check(token, now) {
                 Ok(())
             } else {
                 Err((401, "session expired: log in again"))
@@ -1114,10 +1111,7 @@ impl Mgmt {
                     return;
                 }
                 let head = c.head.as_ref();
-                let token = head
-                    .and_then(|h| h.header("authorization"))
-                    .and_then(|a| a.trim().strip_prefix("Bearer "))
-                    .map(|t| String::from(t.trim()));
+                let token = head.and_then(bearer_token).map(String::from);
                 let now = timer::Instant::now();
                 c.respond_stream(Stream {
                     no_leases: StatusOpts::parse(head.map_or("", |h| h.query.as_str())).no_leases,
@@ -1171,14 +1165,8 @@ impl Mgmt {
                 self.conns[i].respond_json(200, &format!("{{\"ok\":true,\"token\":{}}}", json_str(&token)));
             }
             Route::Logout => {
-                let token = self.conns[i]
-                    .head
-                    .as_ref()
-                    .and_then(|h| h.header("authorization"))
-                    .and_then(|a| a.trim().strip_prefix("Bearer "))
-                    .map(String::from);
-                if let Some(t) = token {
-                    self.sessions.remove(t.trim());
+                if let Some(t) = self.conns[i].head.as_ref().and_then(bearer_token) {
+                    self.sessions.remove(t);
                 }
                 self.conns[i].respond_json(200, "{\"ok\":true}");
             }
@@ -1358,9 +1346,7 @@ impl Mgmt {
         let c = &mut self.conns[i];
         let len = c.upload_len;
         let head = c.head.as_ref().expect("upload without head");
-        let want_crc = head
-            .header("x-image-crc32")
-            .map(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16));
+        let want_crc = proto_http::image_crc32(head);
         // `image=ram`: the new kernel must not act as the loader and enter
         // the store's kernel instead of itself.
         let cmdline = upgrade::with_arg(
@@ -1759,32 +1745,6 @@ fn recent_json(ifs: &[HostIf], time_wait: bool) -> String {
         .join(",")
 }
 
-/// The value of `key` in a query string (`%XX` and `+` decoded).
-fn query_param(q: &str, key: &str) -> Option<String> {
-    let v = q.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))?;
-    let b = v.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = |c: u8| (c as char).to_digit(16);
-        match (b[i], b.get(i + 1).and_then(|&c| hex(c)), b.get(i + 2).and_then(|&c| hex(c))) {
-            (b'%', Some(h), Some(l)) => {
-                out.push((h * 16 + l) as u8);
-                i += 3;
-            }
-            (b'+', ..) => {
-                out.push(b' ');
-                i += 1;
-            }
-            (c, ..) => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
 /// `GET /api/dns/block/test?name=…[&network=…]` (docs/dns-blocklists.md §6).
 fn block_test_json(query: &str, services: Option<&LanServices>) -> String {
     let err = |m: &str| format!("{{\"error\":{}}}", json_str(m));
@@ -1805,36 +1765,6 @@ fn block_test_json(query: &str, services: Option<&LanServices>) -> String {
 struct Seqs {
     tick: u64,
     rate: Option<usize>,
-}
-
-/// What a poll of `/api/status` asks for (its query; docs/web-ui.md §5 A).
-/// Without one: everything, the histories whole (scripts, the lab).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct StatusOpts {
-    /// `since=N`: the CPU, temperature and memory histories only after
-    /// `cpuload` tick N (the last answer's `cpu.seq`).
-    since: Option<u64>,
-    /// `rate_since=N`: the WAN's rate history only after its N-th sample
-    /// (the last answer's `rate_seq`).
-    rate_since: Option<usize>,
-    /// `leases=0`: `dhcp_leases` null (`networks[].leases` still counts the
-    /// bound ones).
-    no_leases: bool,
-}
-
-impl StatusOpts {
-    fn parse(query: &str) -> Self {
-        let mut o = Self::default();
-        for (k, v) in query.split('&').filter_map(|kv| kv.split_once('=')) {
-            match k {
-                "since" => o.since = v.parse().ok(),
-                "rate_since" => o.rate_since = v.parse().ok(),
-                "leases" => o.no_leases = v == "0",
-                _ => {}
-            }
-        }
-        o
-    }
 }
 
 fn status_json(

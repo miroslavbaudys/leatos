@@ -2,13 +2,17 @@
 //! reachable from the LAN before authentication. The same bytes are fed
 //! whole and in fuzzer-chosen pieces. Checks: the body never exceeds the
 //! limit or Content-Length; when both feeds complete, they agree on the
-//! head and the body. Also `basic_auth`, `json_str`, `accepts_gzip` and
+//! head and the body. Also `basic_auth`, `bearer_token`, `image_crc32`,
+//! `query_param`, `StatusOpts`, `json_str`, `accepts_gzip` and
 //! `check_browser_origin` on what was parsed (the Host/Origin parsers run
 //! before auth): a GET with a foreign `Origin` is never refused as cross-site.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use proto_http::{Foreign, Head, Method, Parser, accepts_gzip, basic_auth, check_browser_origin, json_str};
+use proto_http::{
+    Foreign, Head, Method, Parser, StatusOpts, accepts_gzip, basic_auth, bearer_token, check_browser_origin, image_crc32, json_str,
+    query_param,
+};
 
 const MAX_HEAD: usize = 4096;
 const MAX_BODY: usize = 8192;
@@ -69,6 +73,15 @@ fuzz_target!(|input: (Vec<u8>, Vec<u8>)| {
     }
     for r in [whole, split].into_iter().flatten().flatten() {
         let _ = basic_auth(&r.0);
+        assert!(bearer_token(&r.0).is_none() || basic_auth(&r.0).is_none());
+        let _ = image_crc32(&r.0);
+        let _ = StatusOpts::parse(&r.0.query);
+        // Decoding only shortens; a value encoded whole comes back.
+        for key in ["name", "then", "a"] {
+            assert!(query_param(&r.0.query, key).is_none_or(|v| v.len() <= r.0.query.len()));
+        }
+        let all: String = r.0.path.bytes().map(|b| format!("%{b:02x}")).collect();
+        assert_eq!(query_param(&format!("x=1&name={all}&name=2"), "name").as_deref(), Some(r.0.path.as_str()));
         let _ = json_str(&r.0.path);
         let _ = r.0.header("authorization");
         // Accept-Encoding (the page served gzipped): never panics; an explicit gzip;q=0

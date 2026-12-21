@@ -230,7 +230,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   `Event` (no answer); exec / file / ssh / password / set-time refused; requests ≤
   `MAX_REQUEST`; fuzz target `qga`.
 - `proto-http`: incremental HTTP/1.1 parser with streaming bodies (`Head::path` without the
-  query, `Head::query` after the `?`), Basic auth, JSON escaping, `check_browser_origin`.
+  query, `Head::query` after the `?`), Basic auth, `bearer_token`, `image_crc32`, JSON escaping,
+  `check_browser_origin`, `query_param`, `StatusOpts` (what a status poll asks for).
   `csp`: security headers; `page_csp` = the page's policy with its inline scripts by SHA-256
   (a test checks `mgmt.html` against it: one script, no inline handlers, nothing external).
   `json_patch` (the event stream's patches: objects by member, same-length arrays by index;
@@ -238,8 +239,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   `json_patch`), `stream_head` (a response without a length), `accepts_gzip`.
   `client` (docs/dns-blocklists.md §5): `Url` (`https://` only, no user info, `join` for
   redirects), `request` (GET, identity, close, validators only when safe),
-  `Response` (head ≤ 16 KiB, 1xx skipped, 204 / 304 empty, Content-Length / chunked / until a
-  clean close, `max_body`); fuzz target `http_client`.
+  `Head::answer` (what a status means for a download), `Response` (head ≤ 16 KiB, 1xx
+  skipped, 204 / 304 empty, Content-Length / chunked / until a clean close, `max_body`); fuzz
+  target `http_client`.
 
 ## System
 

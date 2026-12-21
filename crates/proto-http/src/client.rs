@@ -207,6 +207,32 @@ impl Head {
     pub fn is_redirect(&self) -> bool {
         matches!(self.status, 301 | 302 | 303 | 307 | 308)
     }
+
+    /// What the answer means for a download.
+    pub fn answer(&self) -> Answer {
+        match self.status {
+            200 => Answer::Content,
+            304 => Answer::NotModified,
+            code if self.is_redirect() => match self.header("location") {
+                Some(l) => Answer::Redirect(l.into()),
+                None => Answer::Failed(format!("HTTP {code} without a Location")),
+            },
+            code => Answer::Failed(format!("HTTP {code}")),
+        }
+    }
+}
+
+/// [`Head::answer`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// 200: the body is the file.
+    Content,
+    /// 304: the copy its validators were sent for is current.
+    NotModified,
+    /// To this `Location` ([`Url::join`]).
+    Redirect(String),
+    /// Anything else, also other 2xx (no whole file); why.
+    Failed(String),
 }
 
 /// What the parser found.
@@ -565,6 +591,25 @@ mod tests {
             assert_eq!(read(data, size, clean, max), whole, "pieces of {size}");
         }
         whole
+    }
+
+    #[test]
+    fn answers_of_a_download() {
+        let of = |status: u16, headers: &[(&str, &str)]| {
+            Head { status, headers: headers.iter().map(|&(n, v)| (n.into(), v.into())).collect() }.answer()
+        };
+        let to = [("location", "/next")];
+        // A Location only counts in a redirect.
+        assert_eq!(of(200, &to), Answer::Content);
+        assert_eq!(of(304, &to), Answer::NotModified);
+        for code in [301, 302, 303, 307, 308] {
+            assert_eq!(of(code, &to), Answer::Redirect("/next".into()), "{code}");
+            assert_eq!(of(code, &[]), Answer::Failed(format!("HTTP {code} without a Location")));
+        }
+        // 206: a part would pass for the whole list.
+        for code in [201, 204, 206, 300, 305, 404, 429, 500, 503] {
+            assert_eq!(of(code, &to), Answer::Failed(format!("HTTP {code}")));
+        }
     }
 
     #[test]

@@ -7,7 +7,10 @@
 //!   copy. `Content-Length` bodies only (no chunked encoding), one request
 //!   per connection (every response says `Connection: close`).
 //! - [`response`]: a complete response with `Content-Length`.
-//! - [`basic_auth`], [`ct_eq`]: HTTP Basic credentials, constant-time compare.
+//! - [`basic_auth`], [`bearer_token`], [`ct_eq`]: HTTP Basic credentials, a session's token,
+//!   constant-time compare.
+//! - [`image_crc32`]: the checksum an upload promises.
+//! - [`query_param`], [`StatusOpts`]: the API's query strings.
 //! - [`check_browser_origin`]: refuse DNS-rebound `Host`s and cross-site
 //!   requests (CSRF) that only a browser sends.
 //! - [`json_str`]: JSON string escaping for status output.
@@ -26,6 +29,9 @@ extern crate alloc;
 pub mod client;
 pub mod csp;
 pub mod json_patch;
+mod query;
+
+pub use query::{StatusOpts, query_param};
 
 use alloc::format;
 use alloc::string::String;
@@ -279,6 +285,20 @@ pub fn basic_auth(head: &Head) -> Option<(String, String)> {
     Some((String::from(u), String::from(p)))
 }
 
+/// The session token from `Authorization: Bearer …`.
+pub fn bearer_token(head: &Head) -> Option<&str> {
+    let v = head.header("authorization")?;
+    v.trim().strip_prefix("Bearer ").map(str::trim)
+}
+
+/// `X-Image-CRC32: [0x]<hex>`: the CRC-32 the uploaded image must have.
+/// `None` without the header, `Err` if it is no hex number (refuse the
+/// upload: it was meant to be checked).
+pub fn image_crc32(head: &Head) -> Option<Result<u32, core::num::ParseIntError>> {
+    head.header("x-image-crc32")
+        .map(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16))
+}
+
 fn base64_decode(s: &str) -> Option<Vec<u8>> {
     let val = |c: u8| -> Option<u32> {
         Some(match c {
@@ -512,6 +532,43 @@ mod tests {
     use alloc::vec;
 
     const UPLOAD: &[u8] = b"POST /api/upgrade?x=1 HTTP/1.1\r\nHost: r\r\nContent-Length: 10\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\n\r\n0123456789TRAILING";
+
+    fn with_header(name: &str, value: &str) -> Head {
+        Head {
+            method: Method::Post,
+            path: "/".into(),
+            query: String::new(),
+            content_length: 0,
+            headers: vec![(name.into(), value.into())],
+        }
+    }
+
+    #[test]
+    fn session_tokens() {
+        let token = |v: &str| bearer_token(&with_header("authorization", v)).map(String::from);
+        assert_eq!(token("Bearer abc123").as_deref(), Some("abc123"));
+        assert_eq!(token(" Bearer   abc123 ").as_deref(), Some("abc123"));
+        // Not a session: the password (Basic) is looked at instead.
+        for none in ["", "Bearer", "Basic YTpi", "abc123", "Bearerabc", "Basic Bearer abc"] {
+            assert_eq!(token(none), None, "{none}");
+        }
+        assert_eq!(bearer_token(&with_header("x-other", "Bearer abc")), None);
+        // One header is one kind of credentials.
+        assert_eq!(basic_auth(&with_header("authorization", "Bearer YTpi")), None);
+    }
+
+    #[test]
+    fn image_checksums() {
+        let crc = |v: &str| image_crc32(&with_header("x-image-crc32", v)).expect("header").ok();
+        assert_eq!(crc("cbf43926"), Some(0xcbf4_3926));
+        assert_eq!(crc("0xCBF43926"), Some(0xcbf4_3926));
+        assert_eq!(crc("0"), Some(0));
+        // Refused, not taken as "no checksum".
+        for bad in ["", "0x", "xyz", "1cbf43926", "-1", "cbf4 3926"] {
+            assert_eq!(crc(bad), None, "{bad}");
+        }
+        assert!(image_crc32(&with_header("x-other", "0")).is_none());
+    }
 
     #[test]
     fn whole_request_in_one_chunk() {

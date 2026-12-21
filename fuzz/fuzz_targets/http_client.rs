@@ -8,7 +8,7 @@
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use proto_http::client::{Event, Head, Response, Url, request};
+use proto_http::client::{Answer, Event, Head, Response, Url, request};
 
 #[derive(Arbitrary, Debug)]
 struct Input {
@@ -61,6 +61,10 @@ fuzz_target!(|i: Input| {
     }
     parts.push(&data[at..]);
     assert_eq!(read(&parts, i.clean, max), whole);
+    for h in &whole.0 {
+        assert_eq!(h.answer() == Answer::Content, h.status == 200);
+        assert!(!matches!(h.answer(), Answer::Redirect(_)) || h.is_redirect());
+    }
 
     if let Ok(u) = Url::parse(&i.url) {
         assert!(u.path.starts_with('/') && !u.host.is_empty() && u.port != 0);

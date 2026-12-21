@@ -49,7 +49,7 @@ use proto_dns::block::{self, BlockSet, HashKey, List, ListBuilder, SetBuilder, V
 use proto_dns::wire;
 use proto_dns::zone::View;
 use proto_dot::{ServerName, State as TlsState, Stream};
-use proto_http::client::{Event, Head, Response, Url};
+use proto_http::client::{Answer, Event, Head, Response, Url};
 use proto_tcp::{Handle as SocketHandle, Socket, State as TcpState};
 
 /// The "client" the router's own lookups come from: `send_dns` hands the
@@ -815,7 +815,7 @@ impl Blocklists {
             let key = self.key;
             let r = resp.feed(&plain, |e| match e {
                 Event::Head(h) => {
-                    if h.status == 200 {
+                    if h.answer() == Answer::Content {
                         *list = Some(ListBuilder::new(key, limit));
                     }
                     *head = Some(h);
@@ -873,8 +873,8 @@ impl Blocklists {
             Outcome::Failed(e)
         } else if t.done {
             let head = t.head.take().expect("a response ends after its head");
-            match head.status {
-                200 => {
+            match head.answer() {
+                Answer::Content => {
                     let list = t.list.take().expect("made at the head");
                     match list.finish() {
                         Ok(l) => Outcome::Loaded(
@@ -886,12 +886,9 @@ impl Blocklists {
                         Err(_) => Outcome::Failed(format!("more than {limit} entries")),
                     }
                 }
-                304 => Outcome::NotModified,
-                _ if head.is_redirect() => match head.header("location") {
-                    Some(l) => Outcome::Redirect(String::from(l)),
-                    None => Outcome::Failed(format!("HTTP {} without a Location", head.status)),
-                },
-                code => Outcome::Failed(format!("HTTP {code}")),
+                Answer::NotModified => Outcome::NotModified,
+                Answer::Redirect(to) => Outcome::Redirect(to),
+                Answer::Failed(why) => Outcome::Failed(why),
             }
         } else {
             return;
