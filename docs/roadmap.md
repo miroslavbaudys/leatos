@@ -105,12 +105,12 @@ one PBKDF2 check (20000 iterations) 79 ms (docs/security-audit.md §5 item 6).
 - **Stored upgrade under KVM with an SD store**: `persist-test.sh` with `LEATOS_ARCH=x86_64
   QEMU_STORE_BUS=sd` gets no HTTP reply to the upload in 180 s on the Proxmox host (2026-12-09);
   it passes under TCG. Not investigated.
-- **Storing a kernel** stopped DNS, DHCP and the web interface once for about 260 ms on the CM4
-  (2026-12-18). Since 2026-12-21 the CRC uses tables (about 5 times faster on the Mac) and the
-  services run between the two slots; not measured on the board yet.
 
 ### Done outside a milestone
 
+- Storing a kernel no longer stops DNS, DHCP and the web interface (about 260 ms on the CM4): the
+  CRC uses tables, the services run between the slots. On the CM4 2026-12-21, a DNS query every
+  5 ms during a stored upgrade: worst answer 12.7 ms, none lost before the reboot.
 - Several upstream DNS servers: failover, the faster one preferred (2026-12-20,
   docs/dns-upstreams.md).
 - A router with one NIC, for a VPS (2026-12-15, QEMU; docs/wireguard.md §12); its DHCP lease may
