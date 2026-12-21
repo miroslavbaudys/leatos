@@ -26,9 +26,19 @@ runner = "scripts/qemu-run.sh"
 # absolute pointers in .rodata (debug builds; release LTO recompiles it);
 # they become R_AARCH64_RELATIVE too. boot.S refuses (parks on) any
 # relocation that would land in .text.
+# `-strict-align`: this target forbids unaligned loads and stores, needed
+# only with the MMU off (all memory is Device then). Rust code runs with it
+# on, from the first instruction (boot.S), RAM is Normal memory and SCTLR.A
+# is clear; Device memory is accessed through `mmio::Region`, always aligned.
+# Left on, every packet header field is read byte by byte (measured:
+# docs/boot-and-memory.md, "Unaligned accesses"). rustc
+# warns that the flag is unstable and will be refused by a later release
+# (rust-lang/rust#162235): if the build fails on it after a Rust update, pin
+# the last good version in rust-toolchain.toml (1.100.1 works).
 rustflags = [
     "-C", "relocation-model=pie", "-C", "link-arg=-pie",
     "-C", "link-arg=-znotext", "-C", "link-arg=-znorelro",
+    "-C", "target-feature=-strict-align",
 ]
 
 [target.x86_64-unknown-none]

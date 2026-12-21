@@ -69,6 +69,30 @@ __kernel_end → heap
 14. `net::stack::bring_up` (NICs, datapath and `svc` tasks), self-tests,
     `watchdog::start`, then `executor::run()`.
 
+## Unaligned accesses (aarch64)
+`aarch64-unknown-none` sets `+strict-align`: rustc then reads a `u32` of a packet as four bytes.
+Only code running with the MMU off needs that, and here that is assembly (`boot.S`, `kexec.S`).
+`.cargo/config.toml` turns it off: Rust code runs with the MMU on, RAM is Normal memory (cacheable,
+or non-cacheable for the DMA pool), `SCTLR_EL1.A` is clear. **Device memory still faults on an
+unaligned access**: go through `mmio::Region` (volatile, aligned), never a slice or `memcpy`.
+The precompiled `memcpy` keeps the old code: 8 bytes a step, single bytes when misaligned.
+
+Release build at 8f5acf7, QEMU / HVF on an M-series Mac, `fwd_bench=10 wg_bench=10`, median of 4
+alternating runs of each run's best round (not measured on the CM4 yet):
+
+| | strict (before) | unaligned | |
+|---|---|---|---|
+| forwarder | 96 ns | 53 ns | −45 % |
+| forwarder + CAKE, sparse | 216 ns | 148 ns | −32 % |
+| VLAN push + pop | 7.5 ns | 3 ns | −60 % |
+| WireGuard seal, 1420 B | 2315 ns | 1784 ns | −23 % |
+
+rustc calls the flag unstable and will refuse it in a later release (rust-lang/rust#162235). The
+toolchain is not pinned: the build will fail then, and `rust-toolchain.toml` can name the last
+good version (1.100.1 works) until there is another way. Never set `target-cpu=cortex-a72`
+instead: it also enables the AES and SHA-2 instructions, which the Raspberry Pi's BCM2711 is not
+known to have.
+
 ## Exceptions and interrupts
 - **Vector table** (`boot.S`): entry 1 (IRQ, current EL, SP0) is the normal
   IRQ path. Every other entry is fatal and goes to `rust_exception`, which decodes

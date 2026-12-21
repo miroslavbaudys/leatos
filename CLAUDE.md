@@ -96,6 +96,9 @@ Keep them current when you change what they describe; keep this file to the map 
 ## Rules
 
 - **Never set `build.target` in `.cargo/config.toml`.** Use the `k*` aliases.
+- aarch64 is built with `-strict-align` (unaligned loads; docs/boot-and-memory.md): Device memory
+  only through `mmio::Region`, never a slice or `memcpy`. No `target-cpu=cortex-a72`. A
+  later Rust will refuse the flag: then pin the last good version in `rust-toolchain.toml`.
 - **Arch boundary:** outside `kernel/src/arch/`, nothing may use `asm!`, `core::arch` or arch
   crates (`aarch64-cpu`). Neutral code calls only the `arch::` API. Keep `cargo kcheck-x86`
   passing.

@@ -1,0 +1,36 @@
+# A change to how the aarch64 kernel is compiled (rustflags in .cargo/config.toml, a new
+# Rust version): every aarch64 boot path, driver family and protocol, on HVF (real alignment
+# rules) and TCG.
+#   scripts/test-matrix.sh -j 6 scripts/matrix/aarch64-codegen.txt
+smoke                   scripts/smoke-test.sh
+smoke-tcg-smp4          QEMU_ACCEL=tcg QEMU_SMP=4 scripts/smoke-test.sh
+smoke-smp4              QEMU_SMP=4 scripts/smoke-test.sh
+smoke-igb-uncached      QEMU_ACCEL=tcg QEMU_NIC=igb QEMU_APPEND=dma_uncached=1 scripts/smoke-test.sh
+smoke-raspi             SMOKE_CASES=raspi scripts/smoke-test.sh
+smoke-uefi              LEATOS_BOOT=uefi LEATOS_ARCH=aarch64 scripts/smoke-test.sh
+upgrade                 scripts/upgrade-test.sh
+upgrade-uefi            LEATOS_BOOT=uefi LEATOS_ARCH=aarch64 scripts/upgrade-test.sh
+upgrade-tcg-smp4        QEMU_ACCEL=tcg QEMU_SMP=4 scripts/upgrade-test.sh
+persist                 scripts/persist-test.sh
+persist-sd              QEMU_STORE_BUS=sd scripts/persist-test.sh
+store                   scripts/store-test.sh
+store-ahci              QEMU_STORE_BUS=ahci scripts/store-test.sh
+store-nvme              QEMU_STORE_BUS=nvme scripts/store-test.sh
+data                    scripts/data-test.sh
+backup                  scripts/backup-test.sh
+lease                   scripts/lease-test.sh
+cli                     scripts/cli-test.sh
+pppoe                   scripts/pppoe-test.sh
+vlan                    scripts/vlan-test.sh
+wan-only                scripts/wan-only-test.sh
+lab               solo  scripts/lab-test.sh
+lab-tcg           solo  QEMU_ACCEL=tcg scripts/lab-test.sh
+lab-smp4          solo  QEMU_SMP=4 scripts/lab-test.sh
+lab-tcg-smp4      solo  QEMU_ACCEL=tcg QEMU_SMP=4 scripts/lab-test.sh
+lab-igb-smp4      solo  QEMU_NIC=igb QEMU_SMP=4 scripts/lab-test.sh
+lab-igb-uncached  solo  QEMU_ACCEL=tcg QEMU_NIC=igb LAB_ROUTER_ARGS=dma_uncached=1 scripts/lab-test.sh
+lab-v6            solo  LAB_IPV6=1 scripts/lab-test.sh
+lab-wg            solo  LAB_WG=1 scripts/lab-test.sh
+lab-wg-pppoe      solo  LAB_WG=1 LAB_PPPOE=pap scripts/lab-test.sh
+lab-dot           solo  LAB_DOT=1 scripts/lab-test.sh
+lab-guest         solo  LAB_GUEST=1 scripts/lab-test.sh
