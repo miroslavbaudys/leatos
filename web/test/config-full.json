@@ -1,0 +1,139 @@
+{
+  "version": 2,
+  "wan": {
+    "vlan": 848,
+    "vlan_pcp": 1,
+    "mode": "pppoe",
+    "pppoe": {
+      "username": "user@isp.example",
+      "service": "internet",
+      "ac_name": "bras1",
+      "mtu": 1480,
+      "lcp_echo_interval": 20,
+      "lcp_echo_failure": 3
+    },
+    "static": {"ipv4":"203.0.113.50/24","gateway":"203.0.113.1","dns":["9.9.9.9"]}
+  },
+  "network": [
+    {
+      "name": "lan",
+      "ports": ["lan0"],
+      "ipv4": "10.10.0.1/24",
+      "zone": "lan",
+      "domain": "lan.example",
+      "dhcp": {
+        "range": ["10.10.0.50","10.10.0.150"],
+        "lease_secs": 3600,
+        "static": [
+          {"mac":"52:54:00:00:00:05","ip":"10.10.0.10","hostname":"nas"},
+          {"mac":"52:54:00:00:00:06","ip":"10.10.0.60"}
+        ]
+      }
+    },
+    {
+      "name": "guest",
+      "ports": ["lan0"],
+      "vlan": 20,
+      "ipv4": "10.20.0.1/24",
+      "ipv6": false,
+      "zone": "guest",
+      "dhcp": {"lease_secs":43200}
+    },
+    {
+      "name": "iot",
+      "ports": ["lan0"],
+      "vlan": 30,
+      "ipv4": "10.30.0.1/24",
+      "zone": "iot",
+      "dhcp": {"enabled":false,"lease_secs":43200}
+    }
+  ],
+  "zone": [
+    {"name":"guest","input":"drop","allow":["dhcp","dns","ping"],"forward_to":["wan"]},
+    {"name":"iot","input":"reject","allow":["dhcp","dns","mdns"],"forward_to":[]}
+  ],
+  "firewall": {
+    "rule": [
+      {
+        "name": "printer",
+        "from": "guest",
+        "to": "lan",
+        "proto": "tcp",
+        "dst": "10.10.0.20",
+        "dst_port": "9100",
+        "action": "accept"
+      },
+      {
+        "name": "no-ssh",
+        "enabled": false,
+        "from": "any",
+        "to": "router",
+        "proto": "tcp",
+        "dst_port": "22",
+        "action": "reject"
+      }
+    ],
+    "forward": [
+      {"name":"nas-https","wan_port":"8443","to":"10.10.0.10:443","src":"198.51.100.0/24"},
+      {
+        "name": "games",
+        "proto": "tcp+udp",
+        "wan_port": "27000-27010",
+        "to": "10.10.0.30",
+        "hairpin": false
+      }
+    ],
+    "redirect": [{"name":"ntp","from":"guest","dst_port":"123","to":"10.10.0.10"}],
+    "timeouts": {"udp":60}
+  },
+  "route": [{"name":"lab","dst":"10.50.0.0/16","via":"10.10.0.2"}],
+  "dns": {
+    "cache_entries": 1000,
+    "rebind_protection": false,
+    "prefetch": false,
+    "stale_secs": 0,
+    "strict_order": true,
+    "domain": "home.example",
+    "views": "firewall",
+    "host": [{"name":"nas.home.example","ip":"10.10.0.10"}],
+    "upstreams": ["9.9.9.9#dns.quad9.net","1.1.1.1#cloudflare-dns.com"],
+    "tls": true,
+    "block": {"refresh_hours":12,"allow":["shop.example.com"],"deny":["ads.example.com"]},
+    "blocklist": [{"url":"https://lists.example/hosts.txt","networks":["guest"]}]
+  },
+  "mdns": {
+    "reflect": [{"name":"cast","from":"iot","to":["lan"],"services":["_googlecast._tcp"]}],
+    "proxy": [{"name":"print","from":"iot","to":["wireguard"],"services":["_ipp._tcp"]}]
+  },
+  "wireguard": {
+    "listen_port": 51821,
+    "address": "10.99.0.1/24",
+    "address6": "fd00:99::1/64",
+    "zone": "lan",
+    "mtu": 1400,
+    "peer": [
+      {
+        "name": "phone",
+        "public_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "allowed_ips": ["10.99.0.2"],
+        "keepalive": 25
+      }
+    ]
+  },
+  "ipv6": {"enabled":false,"ula_prefix":"fd12:3456:789a::/48"},
+  "shaping": {
+    "up_kbit": 18000,
+    "down_kbit": 90000,
+    "overhead": 20,
+    "ecn_up": true,
+    "ecn_down": false,
+    "qdisc": "fq_codel",
+    "isolation": "dual-dsthost",
+    "queue_ms": 50,
+    "ack_filter": true
+  },
+  "port": {"lan0":{"rx_moderation_us":50,"tx_moderation_us":0}},
+  "mgmt": {"on_wan":true},
+  "time": {"ntp_servers":["ntp.isp.example","192.0.2.123"],"serve":false},
+  "system": {"cpu_mhz":1000,"fan_percent":40}
+}

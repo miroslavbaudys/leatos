@@ -1018,6 +1018,7 @@
   var locked = () => document.body.classList.contains("locked");
   var loginWaiters = [];
   function lock(why = "") {
+    if (!why && loginWaiters.length) return new Promise((resolve) => loginWaiters.push(resolve));
     for (const d4 of document.querySelectorAll("dialog[open]")) d4.close();
     document.body.classList.add("locked");
     $("gate").hidden = false;
@@ -6170,17 +6171,23 @@ AllowedIPs = ${allowed}
   };
   $("save").onclick = saveNow;
   $("rsave").onclick = saveNow;
+  var NOTE_AFTER = {
+    "wan.mode": () => $("wanmodehint"),
+    "dns.upstreams": () => $("dnsups").parentElement
+  };
   function showOverrides(ov, password) {
     $("effective").hidden = !Object.keys(ov).length;
     document.querySelectorAll("form.cfg .ovr").forEach((e4) => e4.remove());
     for (const [path, kv] of Object.entries(ov)) {
       const el2 = document.querySelector(`form.cfg [data-path="${path}"]`);
       const label = el2 && el2.closest("label");
-      if (!label) continue;
+      const after = NOTE_AFTER[path]?.();
+      if (!label && !after) continue;
       const note = document.createElement("span");
       note.className = "ovr";
       note.textContent = `In effect: boot argument ${kv} (overrides the saved value)`;
-      label.append(note);
+      if (label) label.append(note);
+      else after.after(note);
     }
     if (password === "boot argument") {
       const note = document.createElement("span");

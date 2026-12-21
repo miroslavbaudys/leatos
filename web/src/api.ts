@@ -25,8 +25,10 @@ export function showLogin() {
 }
 export const locked = () => document.body.classList.contains("locked");
 let loginWaiters = [];
-// Show the login screen; resolves once logged in. Pending changes stay.
+// Show the login screen; resolves once logged in. Pending changes stay. Shown already (two
+// calls refused at once) and no reason to give: it stays as it is, with its message.
 export function lock(why = "") {
+  if (!why && loginWaiters.length) return new Promise((resolve) => loginWaiters.push(resolve));
   for (const d of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) d.close();
   document.body.classList.add("locked");
   $("gate").hidden = false; $("loginform").hidden = false;

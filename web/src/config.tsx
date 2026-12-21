@@ -317,6 +317,11 @@ $("rsave").onclick = saveNow;
 
 // Boot arguments win over the stored config: say so at each field they
 // set (the form shows the stored value).
+// Settings without a label around one field: the note goes after this element.
+const NOTE_AFTER: Record<string, () => Element> = {
+  "wan.mode": () => $("wanmodehint"),
+  "dns.upstreams": () => $("dnsups").parentElement,
+};
 // A boot password does too, but is no config field: its note says what a new one is good for.
 export function showOverrides(ov: Status["overrides"], password?: string) {
   $("effective").hidden = !Object.keys(ov).length;
@@ -324,11 +329,12 @@ export function showOverrides(ov: Status["overrides"], password?: string) {
   for (const [path, kv] of Object.entries(ov)) {
     const el = document.querySelector(`form.cfg [data-path="${path}"]`);
     const label = el && el.closest("label");
-    if (!label) continue;
+    const after = NOTE_AFTER[path]?.();
+    if (!label && !after) continue;
     const note = document.createElement("span");
     note.className = "ovr";
     note.textContent = `In effect: boot argument ${kv} (overrides the saved value)`;
-    label.append(note);
+    if (label) label.append(note); else after.after(note);
   }
   if (password === "boot argument") {
     const note = document.createElement("span");

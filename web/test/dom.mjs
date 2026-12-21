@@ -64,3 +64,15 @@ Object.defineProperty(win.HTMLInputElement.prototype, "checked", {
   get() { return this.hasAttribute("checked"); },
   set(v) { this.toggleAttribute("checked", !!v); },
 });
+// input.defaultValue (linkedom has none): the value until something else is put in, as in a
+// browser.
+const defaults = new WeakMap();
+Object.defineProperty(win.HTMLInputElement.prototype, "defaultValue", {
+  configurable: true,
+  get() { return defaults.get(this) ?? ""; },
+  set(v) {
+    const untouched = this.value === (defaults.get(this) ?? "");
+    defaults.set(this, String(v ?? ""));
+    if (untouched) this.value = String(v ?? "");
+  },
+});

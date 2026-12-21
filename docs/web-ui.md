@@ -73,7 +73,9 @@ web/
                                     networks (also Interfaces), routes, dns, firewall, mdns,
                                     wireguard, disk, system, logs (.tsx: in Preact)
   test/                             *.test.ts (node --test), dom.mjs (linkedom + the page's
-                                    markup), run.mjs (bundles the tests, runs them)
+                                    markup), run.mjs (bundles the tests, runs them),
+                                    router.ts (a fake router and clock), config-full.json (a
+                                    config as the router writes it)
 ```
 
 `build.mjs` bundles `main.ts` with esbuild (one IIFE, not minified, types only stripped),
