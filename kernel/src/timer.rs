@@ -35,8 +35,9 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 const CORES: usize = crate::smp::MAX_CORES;
 /// Per core: the timer interrupt fired (signalled by [`on_irq`]).
 static FIRED: [IrqEvent; CORES] = [const { IrqEvent::new() }; CORES];
-/// Per core: earliest pending deadline (ticks), `u64::MAX` if none.
-/// Lock-free mirror of the `TIMERS` minimum for the executor's idle decisions.
+/// Per core: the deadline the comparator is set for (ticks), `u64::MAX` if
+/// none: the earliest of `TIMERS`, or a dropped sleep's before it, never a
+/// later one. Lock-free, for the executor's idle decisions.
 static NEXT_DEADLINE: [AtomicU64; CORES] = [const { AtomicU64::new(u64::MAX) }; CORES];
 static TIMER_INTID: AtomicU64 = AtomicU64::new(0);
 /// Hybrid-idle spin window in ticks (0 = disabled).
@@ -253,14 +254,13 @@ impl Future for Sleep {
 }
 
 impl Drop for Sleep {
+    /// The comparator keeps the deadline: the datapath tasks drop a sleep
+    /// and start the next one for nearly every packet, and that one programs
+    /// it. If none follows, it fires once for nothing and [`process`] sets it
+    /// to the earliest timer left.
     fn drop(&mut self) {
         if let Some((c, k)) = self.key.take() {
-            let mut timers = TIMERS[c].lock();
-            // Only this core's comparator can be reprogrammed from here; a
-            // stale deadline elsewhere just causes one early wakeup.
-            if timers.remove(&k).is_some() && c == core() {
-                program(c, &timers);
-            }
+            TIMERS[c].lock().remove(&k);
         }
     }
 }

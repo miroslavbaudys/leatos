@@ -9,7 +9,10 @@ use crate::executor::{self, Priority};
 use crate::{irq, net, println, timer};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt::Write as _;
+use core::future::{Future, poll_fn};
+use core::pin::pin;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::task::Poll;
 use core::time::Duration;
 
 static A_TICKS: AtomicU32 = AtomicU32::new(0);
@@ -446,6 +449,39 @@ pub fn heap_bench(holes: usize) {
         after.free.max_ns,
         after.wait.max_ns
     );
+}
+
+/// A dropped sleep leaves the comparator at its deadline (`timer::Sleep`'s
+/// `Drop`): a later sleep already waiting must still end, and on time, and
+/// one started afterwards must not end early.
+async fn dropped_sleep_self_test() {
+    let ms = Duration::from_millis;
+    let mut late = [Duration::ZERO; 2];
+    for (already_waiting, late) in [true, false].into_iter().zip(&mut late) {
+        let t0 = timer::Instant::now();
+        let mut long = pin!(timer::sleep(ms(20)));
+        let mut short = Some(Box::pin(timer::sleep(ms(5))));
+        poll_fn(|cx| {
+            let Some(mut s) = short.take() else { return long.as_mut().poll(cx) };
+            if !already_waiting {
+                assert!(s.as_mut().poll(cx).is_pending());
+                drop(s);
+                return long.as_mut().poll(cx);
+            }
+            // Not polled again after the drop: that would set the comparator.
+            // The dropped sleep's interrupt has to.
+            assert!(long.as_mut().poll(cx).is_pending());
+            assert!(s.as_mut().poll(cx).is_pending());
+            Poll::Pending
+        })
+        .await;
+        let got = t0.elapsed();
+        assert!(got >= ms(20), "a dropped sleep ended another early: {got:?}");
+        *late = got - ms(20);
+        // Only a test build panics: a busy host may just have been slow.
+        assert!(!cfg!(feature = "smoke-test") || *late < ms(50), "a dropped sleep held another up: {got:?}");
+    }
+    println!("  dropped sleeps  : ok, the others +{} / +{} us", late[0].as_micros(), late[1].as_micros());
 }
 
 /// `memcpy` / `memmove` (aarch64: `arch/aarch64/mem.S`) against a copy byte
@@ -1070,6 +1106,7 @@ pub fn spawn(has_net: bool, ports: usize) {
             let _ = write!(report, " {}us:+{}", us, over.as_micros());
         }
         println!("  sleep overshoot :{report} (us)");
+        dropped_sleep_self_test().await;
         copy_self_test();
         entropy_self_test().await;
 
