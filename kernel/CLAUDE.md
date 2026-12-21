@@ -203,7 +203,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
     `RING_EVENT_IDX` is hidden from negotiation, as virtio-drivers 0.13 ignores
     `disable_interrupts` with it.
 - `igb.rs`: i210/i211 + QEMU's 82576, same TX contract.
-  - Own descriptor rings in `mm::dma::DmaRegion`, 256-entry RX ring.
+  - Own descriptor rings in `mm::dma::DmaRegion`, 256-entry RX ring; refills are handed over
+    (`RDT`) 16 at a time, not when the ring is drained (GENET the same: about one packet comes per
+    interrupt, and an i210 register write takes 427 ns on the CM4).
   - MSI-X (self-masking via `EIAM`, no `ICR` read). TX completions on vector 1 to the
     transmitting core, armed only while TX is blocked (`arm_tx_irq`). RX moderation
     per port `port.<name>.rx_moderation_us` / `igb_itr_us=` for all (`set_itr_us`), TX
@@ -228,7 +230,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   use CPU addresses, never `bus_addr`.
 - `genet.rs`: the Pi 4 / CM4's own Ethernet (GENET v5, docs/raspberry-pi.md step 4), from the
   DTB (`BootInfo::genet`), no PCI: `net::stack::bring_up` takes it after the PCI NICs.
-  Descriptors in its registers; one RX / TX ring (16); packet buffers lent with
+  Descriptors in its registers (a write takes 120 ns, so the upper address word is written only
+  when it changes); one RX / TX ring (16); packet buffers lent with
   `arch::cpu::dma_to_device` / `dma_from_device` (non-coherent DMA, on CPU addresses; the
   pool's slab is cache-line aligned, checked against `arch::cpu::dcache_line`); PHY over MDIO
   (BCM54210PE, RGMII delays as Linux sets them; while the link is up its check starts a read and

@@ -53,8 +53,10 @@ const RX_RING: usize = 256;
 /// TX descriptors. In practice the byte limit binds first.
 const TX_RING: usize = 64;
 const DESC: usize = 16;
-/// Write the RX tail register at most every this many refills (each MMIO
-/// write is a VM exit under QEMU); always when the ring is drained.
+/// Write the RX tail register every this many refills, not when the ring is
+/// drained: packets mostly come one per interrupt, and a write takes 427 ns
+/// on the CM4 (a VM exit under QEMU). Up to 15 of the ring's descriptors
+/// wait for it.
 const RX_TAIL_BATCH: usize = 16;
 /// Likewise for the TX tail: [`Igb::transmit`] writes `TDT` every this many
 /// frames, [`Igb::kick_tx`] the rest at the end of a flush. Fewer MMIO writes
@@ -574,7 +576,6 @@ impl Igb {
             let i = self.rx_next;
             let status = self.rx_ring.read32(i * DESC + 8);
             if status & RXD_STAT_DD == 0 {
-                self.flush_rx_tail();
                 return None;
             }
             arch::cpu::dma_barrier(); // DD before the rest of the write-back

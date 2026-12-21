@@ -97,6 +97,7 @@ pub fn dcache_line() -> usize {
 /// `ptr` is the CPU's address, never the device's (`mm::dma::bus_addr`).
 pub fn dma_to_device(ptr: *const u8, len: usize) {
     dcache_op(ptr as usize, len, false);
+    dma_sync();
 }
 
 /// Non-coherent DMA, around a device writing `len` bytes at `ptr` (a
@@ -108,7 +109,22 @@ pub fn dma_to_device(ptr: *const u8, len: usize) {
 /// while the device owns it: buffers aligned to [`dcache_line`]
 /// (`net::packet`'s slab).
 pub fn dma_from_device(ptr: *const u8, len: usize) {
+    dma_from_device_start(ptr, len);
+    dma_sync();
+}
+
+/// [`dma_from_device`] without its barrier: complete, and the bytes fit to
+/// read, only after the next `dma_to_device` / `dma_from_device` on this core.
+/// For several buffers with one barrier.
+pub fn dma_from_device_start(ptr: *const u8, len: usize) {
     dcache_op(ptr as usize, len, true);
+}
+
+/// The cache maintenance started before completes before later accesses
+/// (the descriptor / doorbell writes, or reading the received bytes).
+fn dma_sync() {
+    // SAFETY: a barrier; no other effect.
+    unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
 }
 
 fn dcache_op(addr: usize, len: usize, invalidate: bool) {
@@ -128,9 +144,6 @@ fn dcache_op(addr: usize, len: usize, invalidate: bool) {
         }
         a += line;
     }
-    // SAFETY: a barrier: the maintenance completes before later accesses
-    // (the descriptor / doorbell writes, or reading the received bytes).
-    unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
 }
 
 /// The CPU does not count the time it was awake ([`awake_ticks`]).

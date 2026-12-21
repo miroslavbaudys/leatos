@@ -145,7 +145,9 @@ const MAX_FRAME: u32 = 1536;
 /// Frames in flight on TX (of the 256 descriptors), as igb's ring.
 const TX_LIMIT: u16 = 64;
 const TX_BYTE_LIMIT: usize = 8 * 1514;
-/// Consumed RX descriptors handed back per `RDMA_CONS_INDEX` write.
+/// Consumed RX descriptors handed back per `RDMA_CONS_INDEX` write; up to 15
+/// wait for it, also when the ring is drained (a write takes 120 ns, and
+/// packets mostly come one per interrupt).
 const RX_BATCH: usize = 16;
 /// TX frames queued per `TDMA_PROD_INDEX` write.
 const TX_BATCH: usize = 16;
@@ -218,11 +220,29 @@ fn busy_wait(d: Duration) {
     }
 }
 
+/// Write a buffer's address into the descriptor at `desc`; `hi` = the upper
+/// word that descriptor holds.
+///
+/// # Safety
+/// As `DmaRegion::write_buffer_addr`: the device may use the buffer at
+/// `addr` from now until it reports the descriptor done.
+unsafe fn set_desc_addr(regs: &mut Region, desc: usize, addr: u64, hi: &mut Option<u32>) {
+    regs.write32(desc + 4, addr as u32);
+    let new = (addr >> 32) as u32;
+    if hi.replace(new) != Some(new) {
+        regs.write32(desc + 8, new);
+    }
+}
+
 pub struct Genet {
     regs: Region,
     phy: u8,
     rx_slots: Box<[Option<PacketBuf>; RING]>,
     tx_slots: Box<[Option<PacketBuf>; RING]>,
+    /// The upper address word each descriptor holds (`None`: not written
+    /// yet): written only when it changes, a register write takes 120 ns.
+    rx_hi: [Option<u32>; RING],
+    tx_hi: [Option<u32>; RING],
     /// Next RX frame (the hardware's 16-bit counter).
     rx_cons: u16,
     /// The hardware's RX producer index, last read.
@@ -264,6 +284,8 @@ impl Genet {
             phy: info.phy_addr,
             rx_slots: Box::new(core::array::from_fn(|_| None)),
             tx_slots: Box::new(core::array::from_fn(|_| None)),
+            rx_hi: [None; RING],
+            tx_hi: [None; RING],
             rx_cons: 0,
             rx_prod: 0,
             rx_unflushed: 0,
@@ -570,15 +592,7 @@ impl Genet {
         // SAFETY: the buffer (RX_BUF bytes = `DMA_RING_BUF_SIZE`) now lives
         // in `rx_slots[i]` and is only taken out after the producer index
         // passed descriptor `i` (`receive`), or after `Drop` stopped DMA.
-        unsafe { self.set_desc_addr(RX_DESC + i * DESC, addr) };
-    }
-
-    /// # Safety
-    /// As `DmaRegion::write_buffer_addr`: the device may use the buffer at
-    /// `addr` from now until it reports the descriptor done.
-    unsafe fn set_desc_addr(&mut self, desc: usize, addr: u64) {
-        self.regs.write32(desc + 4, addr as u32);
-        self.regs.write32(desc + 8, (addr >> 32) as u32);
+        unsafe { set_desc_addr(&mut self.regs, RX_DESC + i * DESC, addr, &mut self.rx_hi[i]) };
     }
 
     fn flush_rx(&mut self) {
@@ -594,7 +608,6 @@ impl Genet {
             if self.rx_cons == self.rx_prod {
                 self.rx_prod = self.regs.read32(RDMA_RING + RDMA_PROD_INDEX) as u16;
                 if self.rx_cons == self.rx_prod {
-                    self.flush_rx();
                     return None;
                 }
             }
@@ -619,9 +632,10 @@ impl Genet {
                 }
                 continue;
             };
-            // Lines fetched while the device wrote hold stale bytes.
+            // Lines fetched while the device wrote hold stale bytes. The
+            // barrier is `give_rx`'s, for both buffers.
             let area = buf.rx_area_mut();
-            arch::cpu::dma_from_device(area.as_ptr(), len);
+            arch::cpu::dma_from_device_start(area.as_ptr(), len);
             self.give_rx(i, fresh);
             if self.rx_unflushed >= RX_BATCH {
                 self.flush_rx();
@@ -669,7 +683,7 @@ impl Genet {
         // SAFETY: the frame (`len` bytes at `addr`) now lives in
         // `tx_slots[i]` and is only taken out after the consumer index
         // passed descriptor `i` (`reap_tx`).
-        unsafe { self.set_desc_addr(d, addr) };
+        unsafe { set_desc_addr(&mut self.regs, d, addr, &mut self.tx_hi[i]) };
         self.regs.write32(
             d,
             (len as u32) << DESC_LEN_SHIFT | DESC_SOP | DESC_EOP | DESC_TX_APPEND_CRC | DESC_TX_QTAG,

@@ -67,6 +67,9 @@ pub fn dma_to_device(_ptr: *const u8, _len: usize) {}
 /// DMA is cache-coherent on x86: nothing to do (see aarch64's).
 pub fn dma_from_device(_ptr: *const u8, _len: usize) {}
 
+/// As [`dma_from_device`]: nothing to do.
+pub fn dma_from_device_start(_ptr: *const u8, _len: usize) {}
+
 /// The cache line every x86_64 CPU leatos runs on has (only checked
 /// against the packet buffers' alignment; DMA is coherent here).
 pub fn dcache_line() -> usize {

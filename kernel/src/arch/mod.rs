@@ -11,7 +11,8 @@
 //!   `dma_barrier` (order descriptor accesses against device DMA and MMIO),
 //!   `dma_to_device` / `dma_from_device` (cache maintenance around
 //!   non-coherent DMA on the CPU's address, the Pi's GENET; no-ops on
-//!   x86_64), `dcache_line` (the smallest data cache line),
+//!   x86_64), `dma_from_device_start` (the same without its barrier, for
+//!   several buffers with one), `dcache_line` (the smallest data cache line),
 //!   `cycle_counter_init() -> bool` (start this core's cycle counter, if it
 //!   has one), `cycles`, and with `AWAKE_COUNTER` `awake_ticks` (the timer
 //!   ticks the core was awake, counted by the CPU: x86_64)
