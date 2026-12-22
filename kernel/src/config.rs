@@ -1100,10 +1100,10 @@ pub fn ntp_serve() -> bool {
     get().time.serve
 }
 
-/// The lag monitor's internet addresses (`[lag_monitor]`, boot arguments
-/// `lag_monitor=0|1`, `lag_target=`, `lag_target6=`); `None`: off.
+/// The lag monitor's internet addresses (`[connection_quality]`, boot arguments
+/// `connection_quality=0|1`, `connection_target=`, `connection_target6=`); `None`: off.
 pub fn lag_targets() -> Option<(core::net::Ipv4Addr, Ipv6Addr)> {
-    Some(&get().lag_monitor).filter(|l| l.enabled).map(|l| (l.target, l.target6))
+    Some(&get().connection_quality).filter(|l| l.enabled).map(|l| (l.target, l.target6))
 }
 
 /// Watchdog settings (boot arguments only: platform and debugging knobs).

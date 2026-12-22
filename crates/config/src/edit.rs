@@ -294,7 +294,7 @@ fn optional_known(path: &str) -> bool {
             | "dns.host"
             | "mgmt.password"
             | "mgmt.password_hash"
-            | "lag_monitor"
+            | "connection_quality"
             | "system"
             | "system.cpu_mhz"
             | "system.fan_percent"

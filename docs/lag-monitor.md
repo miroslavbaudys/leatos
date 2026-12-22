@@ -1,13 +1,14 @@
-# Lag monitor
+# Connection quality (the lag monitor)
 
 "I just lagged: whose fault was it?" Once a second the router pings the WAN's gateway and an
 address on the internet, over IPv4 and, while the WAN has a global IPv6 address, over IPv6. When
 an internet ping stays well above its usual time, it notes when, for how long and the likely
 cause. It changes no traffic and recognises no games.
 
-Off by default: `[lag_monitor]` (docs/config-v2.md), Lag monitor page, applied live; boot
-arguments `lag_monitor=0|1`, `lag_target=`, `lag_target6=`. The owner of the targets (default
-Cloudflare's 1.1.1.1 and 2606:4700:4700::1111) sees one ping a second while the line is up.
+Off by default: `[connection_quality]` (docs/config-v2.md), Connection quality page, applied live;
+boot arguments `connection_quality=0|1`, `connection_target=`, `connection_target6=`. The owner of
+the targets (default Cloudflare's 1.1.1.1 and 2606:4700:4700::1111) sees one ping a second while
+the line is up.
 
 ## How it decides (`crates/lag-monitor`, sans-IO)
 
@@ -42,7 +43,7 @@ The first that fits, over the event's slow rounds:
 - `/api/status` `lag` (`null` while off): targets, usual pings, the event under way, the last 50
   events, a 5-minute history (with `?since=`, as the CPU load's). Each ended event is a log line.
   Events are in RAM; the log goes to the data partition if there is one.
-- Web interface: the page "Lag monitor" (pings, chart, events, settings) and a tile on the
+- Web interface: the page "Connection quality" (pings, chart, events, settings) and a tile on the
   Overview while it is on (`web/src/pages/lag.tsx`).
 
 ## What it cannot see

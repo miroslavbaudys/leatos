@@ -436,7 +436,7 @@
   <a href="#/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/></svg>Overview</a>
   <a href="#/interfaces"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H4zM8 15v4M16 15v4M6 19h12M8 9h.01M12 9h.01M16 9h.01"/></svg>Interfaces</a>
   <a href="#/clients"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM8 20h8M12 16v4"/></svg>Clients</a>
-  <a href="#/lag"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Lag monitor</a>
+  <a href="#/connection"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Connection quality</a>
   <div class="grp">Network</div>
   <a href="#/wan"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3.5 3.5 3.5 14.5 0 18M12 3c-3.5 3.5-3.5 14.5 0 18"/></svg>WAN</a>
   <a href="#/networks"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v5H9zM12 8v4M5 12h14M5 12v3M12 12v3M19 12v3M3 15h4v5H3zM10 15h4v5h-4zM17 15h4v5h-4z"/></svg>Networks</a>
@@ -472,7 +472,7 @@
       <div class="tile"><span>Download now</span><b id="t-down">–</b><small id="t-down2">WAN receive</small><svg class="spark" id="sp-down" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="tile"><span>Upload now</span><b id="t-upl">–</b><small id="t-upl2">WAN send</small><svg class="spark" id="sp-up" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="tile"><span>Clients</span><b id="t-clients">–</b><small>DHCP leases</small></div>
-      <a class="tile wantile" id="lagtile" href="#/lag" hidden></a>
+      <a class="tile wantile" id="lagtile" href="#/connection" hidden></a>
       <div class="tile"><span>Connections</span><b id="t-conns">–</b><small id="t-fwd"></small><svg class="spark" id="sp-conns" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="tile" id="timetile"><span>Time (UTC)</span><b id="t-time">–</b><small id="t-time2"></small></div>
     </div></div>
@@ -535,16 +535,16 @@
     </div>
   </section>
 
-  <!-- ================= Lag monitor ================= -->
-  <section class="page" data-page="lag" data-title="Lag monitor" hidden>
-    <h2>Lag monitor</h2>
+  <!-- ================= Connection quality ================= -->
+  <section class="page" data-page="connection" data-title="Connection quality" hidden>
+    <h2>Connection quality</h2>
     <div class="card" id="lagcard"></div>
     <div class="card" id="lagevents" hidden></div>
     <form class="card cfg" autocomplete="off"><h3>Settings</h3>
-      <label class="check"><input data-path="lag_monitor.enabled" type="checkbox"><span>Watch the line for lag</span></label>
+      <label class="check"><input data-path="connection_quality.enabled" type="checkbox"><span>Monitor the connection</span></label>
       <div class="form">
-        <label>Internet address to ping, IPv4<input data-path="lag_monitor.target" data-opt placeholder="1.1.1.1"></label>
-        <label>Internet address to ping, IPv6<input data-path="lag_monitor.target6" data-opt placeholder="2606:4700:4700::1111"></label>
+        <label>Internet address to ping, IPv4<input data-path="connection_quality.target" data-opt placeholder="1.1.1.1"></label>
+        <label>Internet address to ping, IPv6<input data-path="connection_quality.target6" data-opt placeholder="2606:4700:4700::1111"></label>
       </div>
       <p class="hint">One ping a second to each, and to your ISP's gateway; IPv6 only where your ISP gives it. The owner of the addresses can see that your line is up. Applied at once.</p>
     </form>
@@ -2155,7 +2155,7 @@
     const s3 = stateOf(lag), last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null], e4 = lag.events[0];
     return /* @__PURE__ */ a2($2, { children: [
       /* @__PURE__ */ a2("span", { children: [
-        "Lag monitor",
+        "Connection",
         /* @__PURE__ */ a2("b", { children: /* @__PURE__ */ a2("span", { class: s3.cls === "ok" ? "up" : s3.cls === "bad" ? "down" : "", children: s3.short }) })
       ] }),
       /* @__PURE__ */ a2("b", { children: now(lag.targets[1] ? last[1] : last[2]) }),
@@ -2282,12 +2282,12 @@
       drawLine("temp");
       drawLine("mem");
     }
-    if (page === "lag") drawLag();
+    if (page === "connection") drawLag();
     if (page === "logs") loadLog();
     wantLeases(page === "clients");
   }
   window.addEventListener("hashchange", route);
-  var pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", lag_monitor: "lag", route: "routes", time: "system", mgmt: "system", system: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";
+  var pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", connection_quality: "connection", route: "routes", time: "system", mgmt: "system", system: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";
 
   // src/components/dialogs.ts
   function ask(title, text, ok = "OK", danger = false) {
@@ -6250,7 +6250,7 @@ AllowedIPs = ${allowed}
       }
       if (v4 !== void 0 || getp(c4, e4.dataset.path) !== void 0) setp(c4, e4.dataset.path, v4);
     }
-    if (c4.lag_monitor && !c4.lag_monitor.enabled && !c4.lag_monitor.target && !c4.lag_monitor.target6) delete c4.lag_monitor;
+    if (c4.connection_quality && !c4.connection_quality.enabled && !c4.connection_quality.target && !c4.connection_quality.target6) delete c4.connection_quality;
     if (c4.system && !Object.keys(c4.system).length) delete c4.system;
     setp(c4, "time.ntp_servers", $("ntp").value.split(",").map((x4) => x4.trim()).filter((x4) => x4));
     const ups2 = readUpstreams();

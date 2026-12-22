@@ -123,8 +123,8 @@ pub struct Config {
     pub mgmt: Mgmt,
     pub time: Time,
     /// Written only when set: kernels from before it refuse it.
-    #[serde(skip_serializing_if = "LagMonitor::is_default")]
-    pub lag_monitor: LagMonitor,
+    #[serde(skip_serializing_if = "ConnectionQuality::is_default")]
+    pub connection_quality: ConnectionQuality,
     /// Written only when set: kernels from before 2026-12-19 refuse it.
     #[serde(skip_serializing_if = "System::is_default")]
     pub system: System,
@@ -147,7 +147,7 @@ impl Default for Config {
             ports: BTreeMap::new(),
             mgmt: Mgmt::default(),
             time: Time::default(),
-            lag_monitor: LagMonitor::default(),
+            connection_quality: ConnectionQuality::default(),
             system: System::default(),
         }
     }
@@ -1528,13 +1528,13 @@ impl Default for Time {
     }
 }
 
-// ---- lag monitor -----------------------------------------------------------
+// ---- connection quality ----------------------------------------------------
 
 /// Pings once a second to the WAN's gateway and the internet, and a list of
 /// the times they were slow (docs/lag-monitor.md). Applied live.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct LagMonitor {
+pub struct ConnectionQuality {
     /// Off by default: the targets see that the line is up.
     pub enabled: bool,
     /// Addresses on the internet that answer pings; IPv6's while the WAN
@@ -1543,9 +1543,9 @@ pub struct LagMonitor {
     pub target6: Ipv6Addr,
 }
 
-impl Default for LagMonitor {
+impl Default for ConnectionQuality {
     fn default() -> Self {
-        LagMonitor {
+        ConnectionQuality {
             enabled: false,
             target: Ipv4Addr::new(1, 1, 1, 1),
             target6: Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111),
@@ -1553,9 +1553,9 @@ impl Default for LagMonitor {
     }
 }
 
-impl LagMonitor {
+impl ConnectionQuality {
     fn is_default(&self) -> bool {
-        *self == LagMonitor::default()
+        *self == ConnectionQuality::default()
     }
 }
 

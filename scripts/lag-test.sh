@@ -14,7 +14,7 @@
 #   LAG_CONTROL=calm    the ISP delays nothing: every event missing
 #   LAG_CONTROL=gateway the gateway is slow with the internet: "beyond" missing
 #   LAG_CONTROL=v4      the router has no IPv6: every check of it fails
-#   LAG_CONTROL=off     lag_monitor=0: INVALID, no ping was sent
+#   LAG_CONTROL=off     connection_quality=0: INVALID, no ping was sent
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
@@ -49,7 +49,7 @@ echo "== run${CONTROL:+ (control: $CONTROL)}"
 python3 -I scripts/lab/lag-isp.py "$WAN_PORT" "$SCHEDULE" >"$WORK/isp.log" 2>&1 &
 PIDS+=($!)
 QEMU_NET=wan LAB_WAN_PORT="$WAN_PORT" \
-  QEMU_APPEND="wan_mode=static wan_ip=203.0.113.50/24 wan_gw=203.0.113.1 ntp= lag_monitor=$ON lag_target=198.51.100.1 lag_target6=2001:db8:1::1$V6 ${QEMU_APPEND:-}" \
+  QEMU_APPEND="wan_mode=static wan_ip=203.0.113.50/24 wan_gw=203.0.113.1 ntp= connection_quality=$ON connection_target=198.51.100.1 connection_target6=2001:db8:1::1$V6 ${QEMU_APPEND:-}" \
   scripts/qemu-run.sh "$WORK/leatos.elf" </dev/null >"$WORK/router.log" 2>&1 &
 PIDS+=($!)
 

@@ -2920,19 +2920,19 @@ fn fan_percent_is_written_only_when_set() {
 }
 
 #[test]
-fn the_lag_monitor_is_off_and_written_only_when_set() {
+fn connection_quality_is_off_and_written_only_when_set() {
     let c = Config::default();
-    assert!(!c.lag_monitor.enabled && !c.to_toml().contains("lag_monitor"));
-    let on = c.with_assignment("lag_monitor.enabled = true").unwrap();
-    assert!(on.to_toml().contains("[lag_monitor]\nenabled = true\ntarget = \"1.1.1.1\""), "{}", on.to_toml());
+    assert!(!c.connection_quality.enabled && !c.to_toml().contains("connection_quality"));
+    let on = c.with_assignment("connection_quality.enabled = true").unwrap();
+    assert!(on.to_toml().contains("[connection_quality]\nenabled = true\ntarget = \"1.1.1.1\""), "{}", on.to_toml());
     assert_eq!(parse(&on.to_toml()).unwrap(), on);
     assert!(!on.needs_trial(&c) && !on.needs_reboot(&c), "live");
-    assert_eq!(on.without("lag_monitor").unwrap(), c);
+    assert_eq!(on.without("connection_quality").unwrap(), c);
     for bad in ["0.0.0.0", "127.0.0.1", "224.0.0.1", "255.255.255.255", "169.254.0.1", "example.org", "2001:db8::1"] {
-        assert!(parse(&format!("[lag_monitor]\ntarget = \"{bad}\"\n")).is_err(), "{bad}");
+        assert!(parse(&format!("[connection_quality]\ntarget = \"{bad}\"\n")).is_err(), "{bad}");
     }
     for bad in ["::", "::1", "fe80::1", "ff02::1", "fd00::1", "1.1.1.1"] {
-        assert!(parse(&format!("[lag_monitor]\ntarget6 = \"{bad}\"\n")).is_err(), "{bad}");
+        assert!(parse(&format!("[connection_quality]\ntarget6 = \"{bad}\"\n")).is_err(), "{bad}");
     }
 }
 

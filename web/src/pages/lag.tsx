@@ -1,4 +1,4 @@
-// Lag monitor (docs/lag-monitor.md): the pings now, the last 5 minutes, and the times an internet
+// Connection quality (docs/lag-monitor.md): the pings now, the last 5 minutes, and the times an internet
 // ping was slow, with their likely cause; its tile on the Overview.
 import { render } from "preact";
 import { $ } from "../lib/util";
@@ -145,7 +145,7 @@ function Events({ lag, up }: { lag: Lag; up: number }) {
 
 function LagTile({ lag, up }: { lag: Lag; up: number }) {
   const s = stateOf(lag), last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null], e = lag.events[0];
-  return <><span>Lag monitor<b><span class={s.cls === "ok" ? "up" : s.cls === "bad" ? "down" : ""}>{s.short}</span></b></span><b>{now(lag.targets[1] ? last[1] : last[2])}</b>
+  return <><span>Connection<b><span class={s.cls === "ok" ? "up" : s.cls === "bad" ? "down" : ""}>{s.short}</span></b></span><b>{now(lag.targets[1] ? last[1] : last[2])}</b>
     <small>{e ? `last lag ${when(e.at_s, up)}, ${secs(e.secs)}` : "no lag seen"}</small></>;
 }
 

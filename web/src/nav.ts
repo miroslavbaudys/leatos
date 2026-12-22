@@ -22,10 +22,10 @@ export function route() {
   const sec = document.querySelector<HTMLElement>(`.page[data-page="${page}"]`);
   document.title = (page ? sec.dataset.title + " · " : "") + "leatos";
   if (page === "") { cpuCores.forEach((_, c) => drawCpu(c)); drawRate(); drawLine("temp"); drawLine("mem"); }
-  if (page === "lag") drawLag();
+  if (page === "connection") drawLag();
   if (page === "logs") loadLog();
   wantLeases(page === "clients");
 }
 window.addEventListener("hashchange", route);
 // Config path → the page that edits it (validation issues link there).
-export const pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", lag_monitor: "lag", route: "routes", time: "system", mgmt: "system", system: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";
+export const pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", connection_quality: "connection", route: "routes", time: "system", mgmt: "system", system: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";

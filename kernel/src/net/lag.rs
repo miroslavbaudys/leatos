@@ -1,4 +1,4 @@
-//! The lag monitor (`[lag_monitor]`, docs/lag-monitor.md): once a second an
+//! The lag monitor (`[connection_quality]`, docs/lag-monitor.md): once a second an
 //! ICMP echo to the WAN's gateway and one to the internet over IPv4 and,
 //! while the WAN has a global IPv6 address, over IPv6, sent through the WAN's queue like a game's packets; the verdicts are
 //! `lag_monitor`'s. Runs in `svc`, but the replies' times are the

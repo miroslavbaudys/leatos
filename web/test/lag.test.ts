@@ -1,4 +1,4 @@
-// The lag monitor: its page, its tile on the Overview, and its history across polls.
+// Connection quality: its page, its tile on the Overview, and its history across polls.
 import "./dom.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -25,8 +25,8 @@ test("off: what it does, no list, no tile; the switch on its page", () => {
     assert.match(show(off), /Off.*Turn it on below/);
     assert.ok(events().hidden && tile().hidden);
   }
-  assert.ok(document.querySelector('.page[data-page="lag"] [data-path="lag_monitor.enabled"]'));
-  assert.equal(pageOf("lag_monitor.target"), "lag");
+  assert.ok(document.querySelector('.page[data-page="connection"] [data-path="connection_quality.enabled"]'));
+  assert.equal(pageOf("connection_quality.target"), "connection");
 });
 
 test("the Overview's tile: state, ping, the last lag", () => {

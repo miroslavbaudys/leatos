@@ -173,14 +173,14 @@ pub fn apply(c: &mut Config, args: &str, ports: &[&str]) {
     if let Some(v) = arg_u64(args, "ntp_serve") {
         c.time.serve = v != 0;
     }
-    if let Some(v) = arg_u64(args, "lag_monitor") {
-        c.lag_monitor.enabled = v != 0;
+    if let Some(v) = arg_u64(args, "connection_quality") {
+        c.connection_quality.enabled = v != 0;
     }
-    if let Some(t) = arg(args, "lag_target").and_then(|v| v.parse().ok()) {
-        c.lag_monitor.target = t;
+    if let Some(t) = arg(args, "connection_target").and_then(|v| v.parse().ok()) {
+        c.connection_quality.target = t;
     }
-    if let Some(t) = arg(args, "lag_target6").and_then(|v| v.parse().ok()) {
-        c.lag_monitor.target6 = t;
+    if let Some(t) = arg(args, "connection_target6").and_then(|v| v.parse().ok()) {
+        c.connection_quality.target6 = t;
     }
     // `dns=1.1.1.1#cloudflare-dns.com,1.0.0.1#cloudflare-dns.com`; `dns=`
     // alone: the WAN lease's servers again. Entries that do not parse are
@@ -247,9 +247,9 @@ pub fn overrides<'a>(base: &Config, args: &'a str, ports: &[&str]) -> Vec<(Strin
         ("ack_filter", "shaping.ack_filter"),
         ("ntp", "time.ntp_servers"),
         ("ntp_serve", "time.serve"),
-        ("lag_monitor", "lag_monitor.enabled"),
-        ("lag_target", "lag_monitor.target"),
-        ("lag_target6", "lag_monitor.target6"),
+        ("connection_quality", "connection_quality.enabled"),
+        ("connection_target", "connection_quality.target"),
+        ("connection_target6", "connection_quality.target6"),
         ("dns", "dns.upstreams"),
         ("dns_tls", "dns.tls"),
         ("dns_prefetch", "dns.prefetch"),

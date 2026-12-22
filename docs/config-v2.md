@@ -130,7 +130,7 @@ mac = "bc:24:11:00:00:02"   # optional: pin this name to the NIC with this MAC (
 [mgmt]                      # on_wan, password_hash (PBKDF2-SHA256, crates/auth)
 [time]                      # ntp_servers; serve = false turns the router's NTP server
                             # for the networks (and DHCP option 42) off
-[lag_monitor]               # left out while it holds the default (docs/lag-monitor.md)
+[connection_quality]        # left out while it holds the default (docs/lag-monitor.md)
 enabled = true              # pings once a second, a list of lag events; default false; live
 target = "1.1.1.1"          # address on the internet to ping, IPv4
 target6 = "2606:4700:4700::1111" # the same, IPv6; pinged while the WAN has a global address
