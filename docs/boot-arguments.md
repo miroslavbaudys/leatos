@@ -157,7 +157,7 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | `fault_wx=relro` | – | `fault-wx` builds only: write to the relocated constants (vtables, pointers patched by boot.S, docs/uefi-and-pie.md) instead of `.text`; must fault (smoke case `fault-relro`) |
 | `qga=0` | – | no QEMU guest agent (Proxmox `agent: 1`: a virtio-serial port `org.qemu.guest_agent.0`; `agent: 1,type=isa`: COM2; otherwise run on virtual machines with either; the negative control of the smoke `qga` and `qga-virtio` cases) |
 | `cpu_clock=N` | `system.cpu_mhz` | Raspberry Pi: the cores' clock in MHz, kept within the board's range (CM4: 600-1500); without it and the setting: the full rate. `0`: never set it, leave it to the firmware (1500 MHz for the first minute, then 600), whatever the config says (docs/raspberry-pi.md step 6) |
-| `connection_quality=0\|1` | `connection_quality.enabled` | Connection quality: pings once a second and a list of lag events (docs/connection-quality.md); default off |
+| `connection_quality=0\|1` | `connection_quality.enabled` | Connection quality: pings once a second and a list of connection problems (docs/connection-quality.md); default off |
 | `connection_target=a.b.c.d` | `connection_quality.target` | The internet address it pings; default 1.1.1.1 |
 | `connection_target6=ADDR` | `connection_quality.target6` | The same over IPv6, while the WAN has a global address; default 2606:4700:4700::1111 |
 | `fan=0` | – | CM4 IO board: the fan controller (EMC2301) is left alone; its own watchdog then runs the fan at full speed (docs/raspberry-pi.md, "The fan"; the negative control of the smoke `raspi` case's fan check) |

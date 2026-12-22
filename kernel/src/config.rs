@@ -1100,9 +1100,9 @@ pub fn ntp_serve() -> bool {
     get().time.serve
 }
 
-/// The lag monitor's internet addresses (`[connection_quality]`, boot arguments
+/// The internet addresses pinged for it (`[connection_quality]`, boot arguments
 /// `connection_quality=0|1`, `connection_target=`, `connection_target6=`); `None`: off.
-pub fn lag_targets() -> Option<(core::net::Ipv4Addr, Ipv6Addr)> {
+pub fn connection_targets() -> Option<(core::net::Ipv4Addr, Ipv6Addr)> {
     Some(&get().connection_quality).filter(|l| l.enabled).map(|l| (l.target, l.target6))
 }
 

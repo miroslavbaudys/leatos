@@ -147,7 +147,7 @@ fn a_gateway_that_never_answers_blames_nobody() {
 }
 
 #[test]
-fn a_slow_gateway_alone_is_no_lag() {
+fn a_slow_gateway_alone_is_no_problem() {
     let mut l = Line::new();
     l.calm(20).run(10, Us(200_000), Us(10_000), Local::default()).run(10, Lost, Us(10_000), Local::default());
     assert!(l.ended.is_empty());

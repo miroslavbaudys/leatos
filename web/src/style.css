@@ -62,7 +62,7 @@
   .wide { grid-column:1 / -1; }
   /* ---- tiles */
   .tiles { display:grid; gap:var(--gap); grid-template-columns:repeat(2, minmax(0, 1fr)); margin-bottom:var(--gap); }
-  /* Always six (lag.tsx): even rows, none alone on the last. */
+  /* Always six (connection.tsx): even rows, none alone on the last. */
   .tilebox { container-type:inline-size; }
   @container (min-width:560px) { .tiles { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
   @container (min-width:900px) { .tiles { grid-template-columns:repeat(6, minmax(0, 1fr)); } }
@@ -70,8 +70,8 @@
   .tile > span { display:block; color:var(--muted); font-size:12px; font-weight:500; }
   /* WAN: the state on the label's row, the addresses below. */
   /* The Internet tile: its state beside the name. */
-  #lagtile > span { display:flex; justify-content:space-between; gap:8px; }
-  #lagtile > span b { font-size:inherit; font-weight:600; margin:0; letter-spacing:0; }
+  #connectiontile > span { display:flex; justify-content:space-between; gap:8px; }
+  #connectiontile > span b { font-size:inherit; font-weight:600; margin:0; letter-spacing:0; }
   a.tile { color:inherit; text-decoration:none; } a.tile:hover { border-color:var(--accent); }
   .wantile small .line { line-height:1.7; }
   .tile small .line { display:block; overflow-wrap:normal; }
@@ -341,9 +341,9 @@
   .duo > .card:first-child { display:flex; flex-direction:column; }
   .duo > .card:first-child .chart { flex:1; min-height:150px; } .duo > .card:first-child .chart svg { position:absolute; inset:0; height:100%; }
   .duo > .card { margin:0; flex:1 1 300px; } .duo > .card:first-child { flex:2 1 480px; }
-  #lagcard .stat { margin:10px 0; } #lagcard .stat b { font-size:20px; }
-  #lagcard svg .lagspan { fill:var(--warn); opacity:.16; } #lagcard svg .laglost { stroke:var(--bad); stroke-width:2; }
-  #lagevents td.when, #lagevents td.pings { white-space:nowrap; } #lagevents td small { display:block; color:var(--muted); }
+  #connectioncard .stat { margin:10px 0; } #connectioncard .stat b { font-size:20px; }
+  #connectioncard svg .problemspan { fill:var(--warn); opacity:.16; } #connectioncard svg .lostping { stroke:var(--bad); stroke-width:2; }
+  #connectionevents td.when, #connectionevents td.pings { white-space:nowrap; } #connectionevents td small { display:block; color:var(--muted); }
   .qrow + .qrow { margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
   .qhead { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-weight:500; }
   .qrow .fill { max-width:none; }

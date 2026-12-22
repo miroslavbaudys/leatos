@@ -89,9 +89,9 @@ earliest `Tcp::next_deadline`.
   (`take_query`, for `groups.rs`). `send_frame` (UDP, TCP, echo) stamps IPv4 datagrams without DF
   with an identification from `IP_IDS` (`fwd::wire::IpIds`, RFC 6864; keyed in `Datapath::new`,
   also the WireGuard outer header in `wg.rs`); `ip_ids=0` leaves 0 (lab control).
-- `lag.rs`: the lag monitor (docs/connection-quality.md): pings to the gateway and the internet
+- `connection_quality.rs`: pings (docs/connection-quality.md) to the gateway and the internet
   (IPv4, IPv6) once a second, timed by the datapath (`local::Pong::at_ns`), judged by
-  `lag_monitor::Monitor`.
+  `connection_quality::Monitor`.
 - `groups.rs`: the router's multicast memberships per link (solicited-node groups, ff02::2,
   mDNS's 224.0.0.251 / ff02::fb from `mdns.rs`), IGMPv2 / MLDv2 reports on change and to queries
   (`fwd::mcast`), recomputed when `Datapath::local_gen` or the mDNS generation moves; `groups=0`

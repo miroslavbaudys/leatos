@@ -1,11 +1,11 @@
-//! Lag monitor (docs/connection-quality.md): once a second one ping to the WAN's
+//! Connection quality (docs/connection-quality.md): once a second one ping to the WAN's
 //! gateway and one to an address on the internet, over IPv4 and, where the
 //! WAN has it, IPv6. When an internet ping stays well above its usual time,
 //! or its replies stay away, that is a
-//! *lag event*; what the gateway's ping and the router itself did meanwhile
+//! *problem* (an [`Event`]); what the gateway's ping and the router itself did meanwhile
 //! gives its likely [`Cause`].
 //!
-//! Sans-IO: the kernel (`net::lag`) sends what [`Monitor::round`] asks for,
+//! Sans-IO: the kernel (`net::connection_quality`) sends what [`Monitor::round`] asks for,
 //! hands in the replies ([`Monitor::reply`]) and the router's own readings
 //! ([`Local`]), and logs the events that ended.
 

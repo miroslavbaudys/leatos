@@ -143,7 +143,7 @@ pub async fn sampler() {
         let (used, _) = crate::mm::heap::usage();
         MEM.lock().push((used >> 10) as u32, t);
         crate::drivers::cputemp::sample(t);
-        crate::net::lag::sample(t);
+        crate::net::connection_quality::sample(t);
         TICK.store(t, Ordering::Release);
     }
 }

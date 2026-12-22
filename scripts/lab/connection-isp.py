@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The ISP of scripts/lag-test.sh: the far end of QEMU's WAN link (UDP frames),
+"""The ISP of scripts/connection-test.sh: the far end of QEMU's WAN link (UDP frames),
 a gateway (203.0.113.1, 2001:db8:ffff::1) and the internet behind it, answering ARP / ND and
 pings, IPv4 and IPv6, with delays that follow a schedule.
 
-  lag-isp.py PORT SCHEDULE [--jitter]
+  connection-isp.py PORT SCHEDULE [--jitter]
 
 Listens on 127.0.0.1:PORT+1, sends to PORT. SCHEDULE: comma-separated
 SECONDS:GATEWAY_MS:IPV4_MS[:IPV6_MS] steps from the first ping on, x = no reply,

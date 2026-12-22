@@ -1,4 +1,4 @@
-# Connection quality (the lag monitor)
+# Connection quality
 
 "I just lagged: whose fault was it?" Once a second the router pings the WAN's gateway and an
 address on the internet, over IPv4 and, while the WAN has a global IPv6 address, over IPv6. When
@@ -10,7 +10,7 @@ boot arguments `connection_quality=0|1`, `connection_target=`, `connection_targe
 the targets (default Cloudflare's 1.1.1.1 and 2606:4700:4700::1111) sees one ping a second while
 the line is up.
 
-## How it decides (`crates/lag-monitor`, sans-IO)
+## How it decides (`crates/connection-quality`, sans-IO)
 
 - A round is 1 s; a reply later than that is lost. Usual ping = the median of the last 120 calm
   readings, known after 10.
@@ -34,17 +34,18 @@ The first that fits, over the event's slow rounds:
 | `outside` | the gateway never answers pings: the ISP and beyond cannot be told apart |
 | `wan-down` | the WAN's address went away during the event |
 
-## In the kernel (`net::lag`)
+## In the kernel (`net::connection_quality`)
 
 - Runs in `svc`; the requests go through the WAN's CAKE like a game's packets. The replies' times
-  are taken by the datapath (`local::Pong::at_ns`), so a busy `svc` is no lag.
+  are taken by the datapath (`local::Pong::at_ns`), so a busy `svc` does not count.
 - The first ping goes 3 s after the WAN came up: only 3 packets may wait for the gateway's
   address, and the monitor's would push out others.
-- `/api/status` `lag` (`null` while off): targets, usual pings, the event under way, the last 50
+- `/api/status` `connection` (`null` while off): targets, usual pings, the event under way, the
+  last 50
   events, a 5-minute history (with `?since=`, as the CPU load's). Each ended event is a log line.
   Events are in RAM; the log goes to the data partition if there is one.
 - Web interface: the page "Connection quality" (pings, chart, events, settings) and a tile on the
-  Overview while it is on (`web/src/pages/lag.tsx`).
+  Overview while it is on (`web/src/pages/connection.tsx`).
 
 ## What it cannot see
 
@@ -57,5 +58,6 @@ The first that fits, over the event's slow rounds:
 
 ## Tests
 
-Unit tests in the crate; `scripts/lag-test.sh` (QEMU, a scripted ISP with delays) and its controls.
+Unit tests in the crate; `scripts/connection-test.sh` (QEMU, a scripted ISP with delays) and its
+controls.
 Causes `queue`, `cpu` and `line-full` are covered by the unit tests only.

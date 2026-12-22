@@ -51,12 +51,12 @@ export function mergeStatus(prev: Status | null, next: Status): Status {
     const temp = next.temp && prev.temp ? j(prev.temp.history_mc, next.temp.history_mc) : [];
     const mem = next.memory && prev.memory ? j(prev.memory.history_used_kib, next.memory.history_used_kib) : [];
     // Just turned on: nothing before it.
-    const lag = next.lag ? j(prev.lag?.history_us ?? [], next.lag.history_us) : [];
-    if (cores.every((c) => c) && temp && mem && lag) {
+    const connection = next.connection ? j(prev.connection?.history_us ?? [], next.connection.history_us) : [];
+    if (cores.every((c) => c) && temp && mem && connection) {
       out.cpu = { ...nc, since: null, cores };
       if (next.temp && prev.temp) out.temp = { ...next.temp, history_mc: temp };
       if (next.memory && prev.memory) out.memory = { ...next.memory, history_used_kib: mem };
-      if (next.lag) out.lag = { ...next.lag, history_us: lag };
+      if (next.connection) out.connection = { ...next.connection, history_us: connection };
     }
   }
   const [pw, nw] = [prev.interfaces?.[0], next.interfaces?.[0]];

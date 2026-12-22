@@ -57,7 +57,7 @@ export interface Status {
   fan: Fan | null;
   disk_health: DiskHealth[];
   /** null: off. */
-  lag?: Lag | null;
+  connection?: ConnectionQuality | null;
   memory: Memory | null;
   microcode: { cpu: string; levels: (string | null)[] } | null;
   wan_lease: WanLease | null;
@@ -126,23 +126,23 @@ export interface Cpu {
 /** The fan: rpm null while no turn is seen; failed: the controller does not answer, the rest is old. */
 export interface Fan { rpm: number | null; percent: number; stopped: boolean; failed: boolean }
 
-/** One address family in a lag event; worst_us 0: every reply lost. */
-export interface LagPing { usual_us: number; worst_us: number; lost: number }
-/** A time an internet ping was slow (kernel/src/net/lag.rs); at_s: uptime; v4, v6 null: not affected. */
-export interface LagEvent {
-  id: number; at_s: number; secs: number; v4: LagPing | null; v6: LagPing | null;
+/** One address family in a connection problem; worst_us 0: every reply lost. */
+export interface ConnectionPing { usual_us: number; worst_us: number; lost: number }
+/** A time an internet ping was slow (kernel/src/net/connection_quality.rs); at_s: uptime; v4, v6 null: not affected. */
+export interface ConnectionEvent {
+  id: number; at_s: number; secs: number; v4: ConnectionPing | null; v6: ConnectionPing | null;
   cause: "cpu" | "queue" | "line-full" | "isp" | "beyond" | "outside" | "wan-down";
 }
 /** [gateway, internet over IPv4, over IPv6]. */
-type Lag3<T> = [T | null, T | null, T | null];
-/** The lag monitor; µs, null: not asked (IPv6: the WAN has none) or not known, -1: lost. */
-export interface Lag {
-  targets: Lag3<string>;
-  usual_us: Lag3<number>;
-  current: LagEvent | null;
+type Triple<T> = [T | null, T | null, T | null];
+/** Connection quality; µs, null: not asked (IPv6: the WAN has none) or not known, -1: lost. */
+export interface ConnectionQuality {
+  targets: Triple<string>;
+  usual_us: Triple<number>;
+  current: ConnectionEvent | null;
   /** Newest first. */
-  events: LagEvent[];
-  history_us: Lag3<number>[];
+  events: ConnectionEvent[];
+  history_us: Triple<number>[];
 }
 
 /** Milli-°C. */

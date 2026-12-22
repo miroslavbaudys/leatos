@@ -1194,7 +1194,7 @@ impl Datapath {
             Verdict::Local => {
                 let mut q = self.sh.links[ifx as usize].local_rx.lock();
                 if q.len() < LOCAL_RX_MAX {
-                    pkt.meta.enqueue_ts = now_ns(); // a pong's time (`net::lag`)
+                    pkt.meta.enqueue_ts = now_ns(); // a pong's time (`net::connection_quality`)
                     q.push_back(pkt);
                     b.local = true;
                 } else {

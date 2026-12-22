@@ -1,0 +1,11 @@
+[package]
+name = "connection-quality"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Connection quality: pings once a second, connection problems and their likely cause, sans-IO."
+
+[dependencies]
+
+[lints]
+workspace = true

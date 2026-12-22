@@ -23,7 +23,7 @@ export const fullStatus = (uptime_s = 100, more: Record<string, any> = {}): any 
   heap: { used: 1000000, free: 9000000, allocator: "talc", fragments: 3, live: 100, alloc: op, dealloc: op, lock_wait: op },
   cpu: { interval_s: 1, seq: 2, since: null, cores: [[[10, 5, 5], [20, 10, 10]]], mhz: [null], clock: null, tasks: [],
     dp_block_max_us: {}, dp_block_by: {}, dev_irqs: [0] },
-  temp: null, lag: null, fan: null, disk_health: [], microcode: null,
+  temp: null, connection: null, fan: null, disk_health: [], microcode: null,
   memory: { ram: 1 << 30, kernel: 5 << 20, staging: 0, heap: 1 << 28, history_used_kib: [1000, 1010] },
   wan_lease: { addr: "203.0.113.50/24", gateway: "203.0.113.1", dns: ["9.9.9.9"], mtu: 1500, via: null },
   pppoe: null, pppoe_drops: 0, fragments: { forwarded: 0, parked: 0, park_drops: 0, split: 0, split_drops: 0 }, drop_reasons: { firewall: 5 },

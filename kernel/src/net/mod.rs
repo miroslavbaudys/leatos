@@ -9,7 +9,7 @@ pub mod dns_up_tcp;
 pub mod blocklist;
 pub mod dot;
 pub mod groups;
-pub mod lag;
+pub mod connection_quality;
 pub mod local;
 pub mod mdns;
 pub mod mgmt;

@@ -131,7 +131,7 @@ mac = "bc:24:11:00:00:02"   # optional: pin this name to the NIC with this MAC (
 [time]                      # ntp_servers; serve = false turns the router's NTP server
                             # for the networks (and DHCP option 42) off
 [connection_quality]        # left out while it holds the default (docs/connection-quality.md)
-enabled = true              # pings once a second, a list of lag events; default false; live
+enabled = true              # pings once a second, a list of problems; default false; live
 target = "1.1.1.1"          # address on the internet to ping, IPv4
 target6 = "2606:4700:4700::1111" # the same, IPv6; pinged while the WAN has a global address
 [system]                    # left out while it holds the default

@@ -10,7 +10,7 @@ import { blockStatus, renderDnsStatus } from "./pages/dns";
 import { renderMdnsProxyStats, renderMdnsStats } from "./pages/mdns";
 import { refreshPortMenus, renderNetStatus, renderNicPorts } from "./pages/networks";
 import { drawOverview, drawRate, ifRates, setPrevIfs, showCpu, showMem, showTemp, trackOverview, trackRates } from "./pages/overview";
-import { renderLag } from "./pages/lag";
+import { renderConnection } from "./pages/connection";
 import { renderRouteTable } from "./pages/routes";
 import { renderWgStatus } from "./pages/wireguard";
 import { renderStatusCards } from "./pages/statuscards";
@@ -50,7 +50,7 @@ function show(j: Status) {
   showData(st.data);
   showMem(st.memory, st.heap, st.pool);
   if (page === "") { drawRate(); drawOverview(); }
-  renderLag(st);
+  renderConnection(st);
   setAuthAvailable(!!st.mgmt.auth); showLogin();
   $("ver").textContent = `v${st.version} · ${st.build ?? "?"} · ${st.arch}`;
   $("up").textContent = "up " + dur(st.uptime_s);

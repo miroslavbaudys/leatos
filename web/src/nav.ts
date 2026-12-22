@@ -1,6 +1,6 @@
 // The pages: hash routing (#/wan) and the menu.
 import { wantLeases } from "./api";
-import { drawLag } from "./pages/lag";
+import { drawConnection } from "./pages/connection";
 import { loadLog } from "./pages/logs";
 import { cpuCores, drawCpu, drawLine, drawRate } from "./pages/overview";
 
@@ -22,7 +22,7 @@ export function route() {
   const sec = document.querySelector<HTMLElement>(`.page[data-page="${page}"]`);
   document.title = (page ? sec.dataset.title + " · " : "") + "leatos";
   if (page === "") { cpuCores.forEach((_, c) => drawCpu(c)); drawRate(); drawLine("temp"); drawLine("mem"); }
-  if (page === "connection") drawLag();
+  if (page === "connection") drawConnection();
   if (page === "logs") loadLog();
   wantLeases(page === "clients");
 }

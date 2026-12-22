@@ -369,7 +369,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     (bridge), port names past the cap: other than lan0–lan2).
   - CLI paths by name: `network.guest.vlan`; `lan.` = the first network.
 
-## `lag-monitor`
+## `connection-quality`
 
-Rounds of pings (gateway, internet over IPv4 and IPv6) in, lag events with a likely cause out
-(docs/connection-quality.md). The kernel's side: `net::lag`.
+Rounds of pings (gateway, internet over IPv4 and IPv6) in, connection problems with a likely
+cause out
+(docs/connection-quality.md). The kernel's side: `net::connection_quality`.

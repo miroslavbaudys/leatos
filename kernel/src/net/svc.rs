@@ -10,7 +10,7 @@
 //!   multicast reports (`net::groups`), SNTP (`net::ntp`), the leases in
 //!   the store.
 //! - WireGuard's control plane (`net::wg`).
-//! - The lag monitor (`net::lag`).
+//! - Connection quality (`net::connection_quality`).
 //! - Management web interface (`net::mgmt`), the console CLI
 //!   (`crate::cli`), the guest agent (`net::qga`), the power button.
 //!
@@ -898,7 +898,7 @@ pub async fn run(
     mut store: Option<crate::store::Store>,
 ) {
     let mut pinger = Pinger::new();
-    let mut lag = crate::net::lag::Lag::new();
+    let mut connection = crate::net::connection_quality::ConnectionQuality::new();
     // Network slots as bring_up placed them (`stack::place_networks`).
     let (mut slots, links, _) = stack::place_networks(&[]);
     let mut services = LanServices::new(&mut hosts, &links);
@@ -996,7 +996,7 @@ pub async fn run(
             reapply_networks(sh, &mut hosts, &mut services, &mut mgmt, &mut slots, None);
         }
         pinger.step(sh);
-        lag.step(sh, pinger.target);
+        connection.step(sh, pinger.target);
         let wg_next = wg.step(sh);
         if let Some(w) = wan6.as_mut()
             && w.step(&mut hosts[0], sh, now_ms())
@@ -1247,7 +1247,7 @@ pub async fn run(
         if let Some(at) = pinger.deadline() {
             delay = delay.min(at.saturating_duration_since(timer::Instant::now()));
         }
-        if let Some(ns) = lag.next_ns() {
+        if let Some(ns) = connection.next_ns() {
             delay = delay.min(Duration::from_nanos(ns.saturating_sub(crate::net::datapath::now_ns())));
         }
         if let Some(w) = &wan6 {

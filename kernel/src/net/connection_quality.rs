@@ -1,8 +1,8 @@
-//! The lag monitor (`[connection_quality]`, docs/connection-quality.md): once a second an
+//! Connection quality (`[connection_quality]`, docs/connection-quality.md): once a second an
 //! ICMP echo to the WAN's gateway and one to the internet over IPv4 and,
 //! while the WAN has a global IPv6 address, over IPv6, sent through the WAN's queue like a game's packets; the verdicts are
-//! `lag_monitor`'s. Runs in `svc`, but the replies' times are the
-//! datapath's (`local::Pong::at_ns`), so a busy `svc` is no lag.
+//! `connection_quality`'s. Runs in `svc`, but the replies' times are the
+//! datapath's (`local::Pong::at_ns`), so a busy `svc` does not count.
 
 use crate::cpuload::{self, Ring};
 use crate::net::datapath::{WAN, now_ns};
@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use core::sync::atomic::Ordering;
-use lag_monitor::{Event, Family, Local, Monitor, Reading, Sample, TARGETS};
+use connection_quality::{Event, Family, Local, Monitor, Reading, Sample, TARGETS};
 use spin::Mutex;
 
 /// No ping for this long after the WAN came up: few packets may wait for the
@@ -41,7 +41,7 @@ struct State {
     events: Vec<Event>,
 }
 
-pub struct Lag {
+pub struct ConnectionQuality {
     monitor: Monitor,
     /// The setting it runs with.
     internet: Option<(Ipv4Addr, Ipv6Addr)>,
@@ -53,7 +53,7 @@ pub struct Lag {
     delay: (u64, u64),
 }
 
-impl Lag {
+impl ConnectionQuality {
     pub fn new() -> Self {
         IDENTS.into_iter().for_each(local::ping_bind);
         Self { monitor: Monitor::new(), internet: None, targets: [None; 3], start_ns: 0, delay: (0, 0) }
@@ -65,15 +65,15 @@ impl Lag {
     }
 
     pub fn step(&mut self, sh: &Shared, gateway: Option<Ipv4Addr>) {
-        let internet = config::lag_targets();
+        let internet = config::connection_targets();
         if internet != self.internet {
             // Turned on or off, or another address: from the start.
             self.monitor = Monitor::new();
             self.targets = [None; 3];
             self.internet = internet;
             match internet {
-                Some((a, b)) => println!("  lag             : watching the gateway, {a} and, with IPv6, {b}"),
-                None => println!("  lag             : off"),
+                Some((a, b)) => println!("  connection      : watching the gateway, {a} and, with IPv6, {b}"),
+                None => println!("  connection      : off"),
             }
             *STATE.lock() = internet.map(|_| State {
                 targets: [None; 3],
@@ -124,7 +124,7 @@ impl Lag {
             let Some(dst) = self.targets[i] else { continue };
             let Some(src) = local::source(WAN, dst) else { continue };
             let at = now_ns();
-            if local::send_echo(sh, WAN, src, dst, IDENTS[i], seq, b"leatos lag") {
+            if local::send_echo(sh, WAN, src, dst, IDENTS[i], seq, b"leatos ping") {
                 self.monitor.sent(t, seq, at);
             }
         }
@@ -186,7 +186,7 @@ fn log(e: &Event) {
         }
     }
     println!(
-        "  lag             : {} s ago, for {} s: {who}{}",
+        "  connection      : {} s ago, for {} s: {who}{}",
         now_ns().saturating_sub(e.start_ns) / 1_000_000_000,
         e.rounds,
         e.cause.name()
@@ -229,7 +229,7 @@ fn event_json(e: &Event) -> String {
     )
 }
 
-/// `/api/status` `lag`: `null` while off. Triples are [gateway, internet
+/// `/api/status` `connection`: `null` while off. Triples are [gateway, internet
 /// over IPv4, over IPv6]; `history_us` as the CPU load's (`since`,
 /// `upto`); `at_s` is uptime.
 pub fn status_json(since: u64, upto: u64) -> String {

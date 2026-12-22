@@ -431,6 +431,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "connection-quality"
+version = "0.1.0"
+
+[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -997,10 +1001,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lag-monitor"
-version = "0.1.0"
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1028,13 +1028,13 @@ dependencies = [
  "cli",
  "config",
  "config-store",
+ "connection-quality",
  "critical-section",
  "devtree",
  "disk-health",
  "emc2301",
  "fwd",
  "install-image",
- "lag-monitor",
  "linked_list_allocator",
  "miniz_oxide",
  "nvme",

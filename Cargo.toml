@@ -43,7 +43,7 @@ pcf85063 = { path = "crates/pcf85063" }
 emc2301 = { path = "crates/emc2301" }
 bcm2711-pcie = { path = "crates/bcm2711-pcie" }
 rtl8168 = { path = "crates/rtl8168" }
-lag-monitor = { path = "crates/lag-monitor" }
+connection-quality = { path = "crates/connection-quality" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
