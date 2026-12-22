@@ -368,3 +368,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   - `unsupported()` lists what the kernel does not implement yet (today: a network on several ports
     (bridge), port names past the cap: other than lan0–lan2).
   - CLI paths by name: `network.guest.vlan`; `lan.` = the first network.
+
+## `lag-monitor`
+
+Rounds of pings (gateway, internet over IPv4 and IPv6) in, lag events with a likely cause out
+(docs/lag-monitor.md). The kernel's side: `net::lag`.

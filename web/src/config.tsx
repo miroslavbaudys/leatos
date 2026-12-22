@@ -158,6 +158,8 @@ function readForm(): Config {
     // Optional and not there: no empty section for it.
     if (v !== undefined || getp(c, e.dataset.path) !== undefined) setp(c, e.dataset.path, v);
   }
+  // Off and no address of its own = the default: left out, an older kernel refuses the section.
+  if (c.lag_monitor && !c.lag_monitor.enabled && !c.lag_monitor.target && !c.lag_monitor.target6) delete c.lag_monitor;
   if (c.system && !Object.keys(c.system).length) delete c.system;
   setp(c, "time.ntp_servers", $("ntp").value.split(",").map((x) => x.trim()).filter((x) => x));
   const ups = readUpstreams();

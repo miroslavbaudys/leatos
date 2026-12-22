@@ -45,7 +45,8 @@ Keep them current when you change what they describe; keep this file to the map 
   commands, queues, Identify, health logs), `pcf85063` (the CM4 IO board's RTC),
   `emc2301` (its fan controller),
   `bcm2711-pcie` (the CM4's PCIe host controller, docs/raspberry-pi.md step 5), `rtl8168`
-  (RTL8111H registers and descriptors, docs/realtek-nic.md).
+  (RTL8111H registers and descriptors, docs/realtek-nic.md), `lag-monitor` (lag events and their
+  cause, docs/lag-monitor.md).
 - `fuzz/`: cargo-fuzz targets (own workspace, nightly; fuzz/README.md): `fwd`, `pppoe`, `dns`,
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
   `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `data`, `dns_tcp`,
@@ -90,6 +91,7 @@ Keep them current when you change what they describe; keep this file to the map 
   (stage 0 done, rest planned: iptables-style redirects to the router, IPv6 redirects),
   realtek-nic (M29: RTL8111H driver, tested on the chip, also in the CM4),
   web-ui (the web interface from sources in `web/`, built into `mgmt.html`),
+  lag-monitor (whose fault a lag was: pings once a second),
   msi-x-arm (M30: MSI-X on aarch64, its receivers, no INTx),
   …
 
@@ -191,7 +193,7 @@ Keep them current when you change what they describe; keep this file to the map 
   lanes (own `CARGO_TARGET_DIR` and ports each, `solo` for timing-sensitive cases). `scripts/smoke-test.sh`,
   `scripts/lab-test.sh` (+ `LAB_*` modes), feature tests `store-`, `lease-`, `cli-`, `pppoe-`,
   `vlan-`, `upgrade-`, `persist-`, `install-`, `data-`, `holdover-`, `backup-`,
-  `wan-only-test.sh`; `bufferbloat.sh`,
+  `wan-only-test.sh`, `lag-test.sh`; `bufferbloat.sh`,
   `soak-test.sh`; fuzzing `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.
 - apu4:
   - `scripts/build-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE | --backup FILE]
@@ -258,6 +260,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | `svc`, services, WireGuard, DNS, NTP on a router with one NIC | `wan-only-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) and its controls |
 | DNS, zones, services | `LAB_DNS_VIEWS=1` |
 | upstream DNS servers (`proto_dns::upstream`, `resolver`, `net/dot.rs`) | `LAB_DNS_SERVERS=fail`, `=slow` and `=outage`, `LAB_DOT=1 LAB_DNS_SERVERS=fail` and `=outage`, `LAB_IPV6=1`, and their controls; fuzz `dns` |
+| lag monitor (`net/lag.rs`, `crates/lag-monitor`), the router's pings (`net::local`) | `lag-test.sh` (also x86_64, TCG) and its controls |
 | mDNS, services, multicast | `LAB_MDNS=1` |
 | qdisc, classification | `LAB_ACK=1` |
 | qdisc, queue limits, packet pool | `LAB_SWARM=1` |

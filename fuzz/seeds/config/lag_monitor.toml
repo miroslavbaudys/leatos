@@ -1,0 +1,6 @@
+version = 2
+
+[lag_monitor]
+enabled = true
+target = "9.9.9.9"
+target6 = "2620:fe::fe"

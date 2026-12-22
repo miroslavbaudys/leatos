@@ -61,12 +61,18 @@
   .card h3 { margin:0 0 10px; font-size:14px; font-weight:600; color:var(--fg); letter-spacing:-.005em; }
   .wide { grid-column:1 / -1; }
   /* ---- tiles */
-  .tiles { display:grid; gap:var(--gap); grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); margin-bottom:var(--gap); }
+  .tiles { display:grid; gap:var(--gap); grid-template-columns:repeat(2, minmax(0, 1fr)); margin-bottom:var(--gap); }
+  /* Always six (lag.tsx): even rows, none alone on the last. */
+  .tilebox { container-type:inline-size; }
+  @container (min-width:560px) { .tiles { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
+  @container (min-width:900px) { .tiles { grid-template-columns:repeat(6, minmax(0, 1fr)); } }
   .tile { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:14px var(--pad); box-shadow:var(--shadow); min-width:0; }
   .tile > span { display:block; color:var(--muted); font-size:12px; font-weight:500; }
   /* WAN: the state on the label's row, the addresses below. */
   .wantile > span { display:flex; justify-content:space-between; gap:8px; margin-bottom:6px; }
   .wantile > span b { font-size:inherit; font-weight:600; margin:0; letter-spacing:0; }
+  #lagtile > span { margin-bottom:0; }
+  a.tile { color:inherit; text-decoration:none; } a.tile:hover { border-color:var(--accent); }
   .wantile small .line { line-height:1.7; }
   .tile small .line { display:block; overflow-wrap:normal; }
   .tile b { display:block; font-size:26px; line-height:1.25; margin:2px 0; font-weight:650; letter-spacing:-.02em; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
@@ -87,6 +93,7 @@
   .warn { color:var(--bad); font-weight:600; }
   .pill { display:inline-block; padding:1px 9px; border-radius:999px; font-size:12px; font-weight:500; background:var(--raised); color:var(--muted); white-space:nowrap; }
   .pill.ok { color:var(--ok); background:var(--okbg); } .pill.bad { color:var(--bad); background:var(--badbg); }
+  .card h3 .pill { margin-left:6px; vertical-align:1px; }
   .fill { display:flex; height:6px; max-width:320px; margin:5px 0 3px; border-radius:3px; background:var(--raised); overflow:hidden; }
   .fill > i { display:block; height:100%; } .fill .live { background:var(--s3); } .fill .stale { background:var(--s4); } .fill .dead { background:var(--muted); }
   /* Clients: one baseline per row (IPv6 lines continue below), compact
@@ -334,6 +341,9 @@
   .duo > .card:first-child { display:flex; flex-direction:column; }
   .duo > .card:first-child .chart { flex:1; min-height:150px; } .duo > .card:first-child .chart svg { position:absolute; inset:0; height:100%; }
   .duo > .card { margin:0; flex:1 1 300px; } .duo > .card:first-child { flex:2 1 480px; }
+  #lagcard .stat { margin:10px 0; } #lagcard .stat b { font-size:20px; }
+  #lagcard svg .lagspan { fill:var(--warn); opacity:.16; } #lagcard svg .laglost { stroke:var(--bad); stroke-width:2; }
+  #lagevents td.when, #lagevents td.pings { white-space:nowrap; } #lagevents td small { display:block; color:var(--muted); }
   .qrow + .qrow { margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
   .qhead { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-weight:500; }
   .qrow .fill { max-width:none; }

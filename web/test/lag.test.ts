@@ -1,0 +1,114 @@
+// The lag monitor: its page, its tile on the Overview, and its history across polls.
+import "./dom.mjs";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { drawLag, renderLag, when } from "../src/pages/lag";
+import { pageOf } from "../src/nav";
+import { mergeStatus } from "../src/lib/statusmerge";
+import { fullStatus } from "./status-full";
+
+const card = () => document.getElementById("lagcard") as any;
+const ping = (o = {}) => ({ usual_us: 8000, worst_us: 95000, lost: 0, ...o });
+const event = (o = {}) => ({ id: 1, at_s: 50, secs: 6, v4: ping(), v6: null, cause: "isp", ...o });
+const lag = (o = {}) => ({
+  targets: ["203.0.113.1", "1.1.1.1", null], usual_us: [3000, 8000, null], current: null, events: [],
+  history_us: [[3000, 8000, null], [3100, 8200, null]], ...o,
+});
+const events = () => document.getElementById("lagevents") as any;
+const tile = () => document.getElementById("lagtile") as any;
+// The page is not the one in view here: drawn as opening it does.
+const show = (l: any) => { renderLag(fullStatus(100, { lag: l })); drawLag(); return card().textContent + " " + events().textContent; };
+
+test("off: what it does, no list, no tile; the switch on its page", () => {
+  for (const off of [null, undefined /* a router from before it */]) {
+    show(lag());
+    assert.match(show(off), /Off.*Turn it on below/);
+    assert.ok(events().hidden && tile().hidden);
+  }
+  assert.ok(document.querySelector('.page[data-page="lag"] [data-path="lag_monitor.enabled"]'));
+  assert.equal(pageOf("lag_monitor.target"), "lag");
+});
+
+test("the Overview's tile: state, ping, the last lag", () => {
+  show(lag());
+  const shown = () => [...document.querySelectorAll(".tiles > *")].filter((t: any) => !t.hidden).length;
+  assert.ok(!tile().hidden);
+  assert.equal(shown(), 6);
+  show(null);
+  assert.equal(shown(), 6);
+  show(lag());
+  assert.match(tile().textContent, /Good8\.2 msno lag seen/);
+  show(lag({ events: [event()] }));
+  assert.match(tile().textContent, /last lag .*, 6 s$/);
+  show(lag({ current: event() }));
+  assert.equal(tile().querySelector(".down").textContent, "Lag now");
+  show(lag({ targets: ["203.0.113.1", null, "2606:4700:4700::1111"], history_us: [[3000, null, 9100]] }));
+  assert.match(tile().textContent, /9\.1 ms/, "IPv6 only");
+});
+
+test("all 50 events are listed, and where older ones are", () => {
+  const n = (k: number) => Array.from({ length: k }, (_, i) => event({ id: i + 1 }));
+  assert.doesNotMatch(show(lag({ events: n(49) })), /older ones/);
+  assert.match(show(lag({ events: n(50) })), /older ones are in the log/);
+  assert.equal(events().querySelectorAll("tbody tr").length, 50);
+});
+
+test("the pings now, and no events", () => {
+  const t = show(lag());
+  assert.match(t, /Good/);
+  assert.match(t, /8\.2 ms internet, IPv4, usually 8\.0 ms/);
+  assert.match(t, /3\.1 ms ISP's gateway, usually 3\.0 ms/);
+  assert.match(t, /No lag seen/);
+  assert.doesNotMatch(t, /IPv6/, "the WAN has none");
+});
+
+test("states", () => {
+  assert.match(show(lag({ usual_us: [null, null, null] })), /Learning/);
+  assert.match(show(lag({ usual_us: [null, null, null], history_us: [[null, -1, null]] })), /1\.1\.1\.1 does not answer/);
+  assert.match(show(lag({ targets: [null, null, null] })), /No internet connection/);
+  assert.match(show(lag({ current: event() })), /Lag now/);
+});
+
+test("events: ping, losses and cause; lost replies marked and no line through them", () => {
+  const t = show(lag({ events: [event({ id: 2, v4: ping({ lost: 2 }) }), event({ v4: ping({ worst_us: 0, lost: 6 }), cause: "beyond" })],
+    history_us: [[3000, 8000, null], [3000, -1, null], [3000, 9000, null]] }));
+  assert.match(t, /8\.0 ms → 95 ms · 2 lost/);
+  assert.match(t, /no replies/);
+  assert.match(t, /Your line or ISP/);
+  assert.match(t, /Beyond your ISP's gateway/);
+  assert.equal(card().querySelectorAll(".laglost").length, 1);
+  assert.equal(card().querySelectorAll("path")[1].getAttribute("d").match(/M/g).length, 2);
+});
+
+test("with IPv6: its ping and line, and which of the two an event was about", () => {
+  const six = { targets: ["203.0.113.1", "1.1.1.1", "2606:4700:4700::1111"], usual_us: [3000, 8000, 9000], history_us: [[3000, 8000, 9000], [3000, 8000, 9100]] };
+  let t = show(lag(six));
+  assert.match(t, /9\.1 ms internet, IPv6, usually 9\.0 ms/);
+  assert.match(t, /Good/);
+  t = show(lag({ ...six, events: [event({ v4: null, v6: ping({ worst_us: 0, lost: 6 }), cause: "beyond" })] }));
+  assert.match(t, /IPv6 no replies/);
+  assert.match(t, /Only IPv6 was affected/);
+  t = show(lag({ ...six, events: [event({ v6: ping() })] }));
+  assert.doesNotMatch(t, /Only IPv/);
+  assert.match(show(lag({ ...six, usual_us: [3000, 8000, null], history_us: [[3000, 8000, -1]] })), /2606:4700:4700::1111 does not answer/);
+});
+
+test("when: by this clock, the date only for another day", () => {
+  const noon = new Date(2026, 11, 22, 12, 0, 0);
+  assert.equal(when(40, 100, noon), new Date(2026, 11, 22, 11, 59, 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+  assert.match(when(0, 86400, noon), /21/);
+});
+
+test("the history is joined across polls; turned on in between: only the new samples", () => {
+  const at = (seq: number, since: number | null, l: any) => {
+    const s = fullStatus(100 + seq, { lag: l });
+    return { ...s, cpu: { ...s.cpu, seq, since, cores: [Array(since == null ? 2 : seq - since).fill([1, 1, 1])] },
+      memory: { ...s.memory, history_used_kib: Array(since == null ? 2 : seq - since).fill(1) } };
+  };
+  const first = at(2, null, lag());
+  const m = mergeStatus(first, at(3, 2, lag({ history_us: [[1, 2, 3]] })));
+  assert.deepEqual(m.lag!.history_us, [[3000, 8000, null], [3100, 8200, null], [1, 2, 3]]);
+  const on = mergeStatus(at(2, null, null), at(3, 2, lag({ history_us: [[1, 2, 3]] })));
+  assert.deepEqual(on.lag!.history_us, [[1, 2, 3]]);
+  assert.equal(mergeStatus(first, at(3, 2, null)).lag, null);
+});

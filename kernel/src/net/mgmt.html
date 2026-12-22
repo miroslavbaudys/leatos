@@ -68,12 +68,18 @@
   .card h3 { margin:0 0 10px; font-size:14px; font-weight:600; color:var(--fg); letter-spacing:-.005em; }
   .wide { grid-column:1 / -1; }
   /* ---- tiles */
-  .tiles { display:grid; gap:var(--gap); grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); margin-bottom:var(--gap); }
+  .tiles { display:grid; gap:var(--gap); grid-template-columns:repeat(2, minmax(0, 1fr)); margin-bottom:var(--gap); }
+  /* Always six (lag.tsx): even rows, none alone on the last. */
+  .tilebox { container-type:inline-size; }
+  @container (min-width:560px) { .tiles { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
+  @container (min-width:900px) { .tiles { grid-template-columns:repeat(6, minmax(0, 1fr)); } }
   .tile { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:14px var(--pad); box-shadow:var(--shadow); min-width:0; }
   .tile > span { display:block; color:var(--muted); font-size:12px; font-weight:500; }
   /* WAN: the state on the label's row, the addresses below. */
   .wantile > span { display:flex; justify-content:space-between; gap:8px; margin-bottom:6px; }
   .wantile > span b { font-size:inherit; font-weight:600; margin:0; letter-spacing:0; }
+  #lagtile > span { margin-bottom:0; }
+  a.tile { color:inherit; text-decoration:none; } a.tile:hover { border-color:var(--accent); }
   .wantile small .line { line-height:1.7; }
   .tile small .line { display:block; overflow-wrap:normal; }
   .tile b { display:block; font-size:26px; line-height:1.25; margin:2px 0; font-weight:650; letter-spacing:-.02em; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
@@ -94,6 +100,7 @@
   .warn { color:var(--bad); font-weight:600; }
   .pill { display:inline-block; padding:1px 9px; border-radius:999px; font-size:12px; font-weight:500; background:var(--raised); color:var(--muted); white-space:nowrap; }
   .pill.ok { color:var(--ok); background:var(--okbg); } .pill.bad { color:var(--bad); background:var(--badbg); }
+  .card h3 .pill { margin-left:6px; vertical-align:1px; }
   .fill { display:flex; height:6px; max-width:320px; margin:5px 0 3px; border-radius:3px; background:var(--raised); overflow:hidden; }
   .fill > i { display:block; height:100%; } .fill .live { background:var(--s3); } .fill .stale { background:var(--s4); } .fill .dead { background:var(--muted); }
   /* Clients: one baseline per row (IPv6 lines continue below), compact
@@ -341,6 +348,9 @@
   .duo > .card:first-child { display:flex; flex-direction:column; }
   .duo > .card:first-child .chart { flex:1; min-height:150px; } .duo > .card:first-child .chart svg { position:absolute; inset:0; height:100%; }
   .duo > .card { margin:0; flex:1 1 300px; } .duo > .card:first-child { flex:2 1 480px; }
+  #lagcard .stat { margin:10px 0; } #lagcard .stat b { font-size:20px; }
+  #lagcard svg .lagspan { fill:var(--warn); opacity:.16; } #lagcard svg .laglost { stroke:var(--bad); stroke-width:2; }
+  #lagevents td.when, #lagevents td.pings { white-space:nowrap; } #lagevents td small { display:block; color:var(--muted); }
   .qrow + .qrow { margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
   .qhead { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-weight:500; }
   .qrow .fill { max-width:none; }
@@ -426,6 +436,7 @@
   <a href="#/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/></svg>Overview</a>
   <a href="#/interfaces"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H4zM8 15v4M16 15v4M6 19h12M8 9h.01M12 9h.01M16 9h.01"/></svg>Interfaces</a>
   <a href="#/clients"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM8 20h8M12 16v4"/></svg>Clients</a>
+  <a href="#/lag"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Lag monitor</a>
   <div class="grp">Network</div>
   <a href="#/wan"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3.5 3.5 3.5 14.5 0 18M12 3c-3.5 3.5-3.5 14.5 0 18"/></svg>WAN</a>
   <a href="#/networks"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v5H9zM12 8v4M5 12h14M5 12v3M12 12v3M19 12v3M3 15h4v5H3zM10 15h4v5h-4zM17 15h4v5h-4z"/></svg>Networks</a>
@@ -456,14 +467,15 @@
   <!-- ================= Overview ================= -->
   <section class="page" data-page="" data-title="Overview">
     <h2>Overview</h2>
-    <div class="tiles">
+    <div class="tilebox"><div class="tiles">
       <div class="tile wantile"><span>WAN<b id="t-wan">–</b></span><small id="t-wan2"></small></div>
       <div class="tile"><span>Download now</span><b id="t-down">–</b><small id="t-down2">WAN receive</small><svg class="spark" id="sp-down" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="tile"><span>Upload now</span><b id="t-upl">–</b><small id="t-upl2">WAN send</small><svg class="spark" id="sp-up" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="tile"><span>Clients</span><b id="t-clients">–</b><small>DHCP leases</small></div>
+      <a class="tile wantile" id="lagtile" href="#/lag" hidden></a>
       <div class="tile"><span>Connections</span><b id="t-conns">–</b><small id="t-fwd"></small><svg class="spark" id="sp-conns" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
-      <div class="tile"><span>Time (UTC)</span><b id="t-time">–</b><small id="t-time2"></small></div>
-    </div>
+      <div class="tile" id="timetile"><span>Time (UTC)</span><b id="t-time">–</b><small id="t-time2"></small></div>
+    </div></div>
     <div class="duo">
       <div class="card"><h3>WAN throughput</h3>
         <div class="legend"><span><i style="background:var(--s1)"></i>Download</span><span><i style="background:var(--s2)"></i>Upload</span><span>last 5 minutes, every second</span></div>
@@ -521,6 +533,21 @@
       <div class="tw"><table id="leases"></table></div>
       <p class="hint">Click a column heading to sort, again to reverse. ⧉ copies the address. Reserve and × are pending changes until you save.</p>
     </div>
+  </section>
+
+  <!-- ================= Lag monitor ================= -->
+  <section class="page" data-page="lag" data-title="Lag monitor" hidden>
+    <h2>Lag monitor</h2>
+    <div class="card" id="lagcard"></div>
+    <div class="card" id="lagevents" hidden></div>
+    <form class="card cfg" autocomplete="off"><h3>Settings</h3>
+      <label class="check"><input data-path="lag_monitor.enabled" type="checkbox"><span>Watch the line for lag</span></label>
+      <div class="form">
+        <label>Internet address to ping, IPv4<input data-path="lag_monitor.target" data-opt placeholder="1.1.1.1"></label>
+        <label>Internet address to ping, IPv6<input data-path="lag_monitor.target6" data-opt placeholder="2606:4700:4700::1111"></label>
+      </div>
+      <p class="hint">One ping a second to each, and to your ISP's gateway; IPv6 only where your ISP gives it. The owner of the addresses can see that your line is up. Applied at once.</p>
+    </form>
   </section>
 
   <!-- ================= Networks ================= -->
@@ -970,10 +997,12 @@
       const cores = nc.cores.map((c4, i4) => j4(pc.cores[i4], c4));
       const temp = next.temp && prev.temp ? j4(prev.temp.history_mc, next.temp.history_mc) : [];
       const mem = next.memory && prev.memory ? j4(prev.memory.history_used_kib, next.memory.history_used_kib) : [];
-      if (cores.every((c4) => c4) && temp && mem) {
+      const lag = next.lag ? j4(prev.lag?.history_us ?? [], next.lag.history_us) : [];
+      if (cores.every((c4) => c4) && temp && mem && lag) {
         out.cpu = { ...nc, since: null, cores };
         if (next.temp && prev.temp) out.temp = { ...next.temp, history_mc: temp };
         if (next.memory && prev.memory) out.memory = { ...next.memory, history_used_kib: mem };
+        if (next.lag) out.lag = { ...next.lag, history_us: lag };
       }
     }
     const [pw, nw] = [prev.interfaces?.[0], next.interfaces?.[0]];
@@ -1215,83 +1244,6 @@
     openStream();
   }
 
-  // src/pages/logs.ts
-  var logText = "";
-  var logTimer = null;
-  var which = "run";
-  function showLog(keepTop) {
-    const q2 = $("logq").value.trim().toLowerCase();
-    const lines3 = logText.split("\n");
-    const shown = q2 ? lines3.filter((x4) => x4.toLowerCase().includes(q2)) : lines3;
-    const pre = $("logtext"), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
-    const fromEnd = pre.scrollHeight - pre.scrollTop;
-    pre.textContent = shown.join("\n");
-    $("logcount").textContent = q2 ? `${n(shown.length)} of ${n(lines3.length)} lines` : "";
-    if (keepTop) pre.scrollTop = pre.scrollHeight - fromEnd;
-    else if (atEnd || !q2) pre.scrollTop = pre.scrollHeight;
-  }
-  var diskOlder = null;
-  var diskBytes = 0;
-  async function loadDiskLog(older) {
-    const { r: r4, j: j4 } = await api("GET", "/api/log/disk" + (older ? `?before=${diskOlder}` : ""));
-    if (!r4.ok) {
-      $("loginfo").textContent = `Not available (${r4.status}): ${j4.error}`;
-      logText = "";
-      showLog();
-      $("logolder").hidden = true;
-      return;
-    }
-    logText = older ? j4.text + logText : j4.text;
-    diskBytes = older ? diskBytes + j4.text.length : j4.text.length;
-    diskOlder = j4.older;
-    $("logolder").hidden = diskOlder == null;
-    $("loginfo").textContent = `Saved on the data partition: ${n(diskBytes)} bytes shown` + (diskOlder == null ? ", all there is" : "; Older loads more") + ". Times are UTC where the router knew the time when it saved them, else uptime. Saved every 5 minutes (sooner when busy) and before a reboot or an upgrade.";
-    showLog(older);
-  }
-  $("logolder").onclick = async () => {
-    try {
-      await loadDiskLog(true);
-    } catch (e4) {
-      $("loginfo").textContent = "Request failed: " + e4;
-    }
-  };
-  async function loadLog() {
-    clearTimeout(logTimer);
-    if (page !== "logs") return;
-    if (!authAvailable) {
-      $("loginfo").textContent = "The log needs a login, and logins are disabled (boot with mgmt_pass=…).";
-      return;
-    }
-    try {
-      const boot = which === "boot", prev = which === "prev";
-      $("logolder").hidden = true;
-      if (which === "disk") {
-        await loadDiskLog(false);
-        return;
-      }
-      const { r: r4, j: j4 } = await api("GET", boot ? "/api/log/boot" : prev ? "/api/log/prev" : "/api/log");
-      if (r4.ok) {
-        logText = j4.off || prev && j4.state !== "ok" ? "" : j4.text;
-        $("loginfo").textContent = prev ? "Previous boot: " + j4.summary + (j4.fatal ? `. Fatal report: ${j4.fatal}` : "") : boot ? j4.off ? "No boot log (boot argument bootlog=0)." : (j4.took_ms == null ? "Boot log, still booting" : `Boot log: ${(j4.took_ms / 1e3).toFixed(3)} s to the CLI`) + `, ${n(j4.text.length)} bytes` + (j4.dropped ? `; ${n(j4.dropped)} later lines not kept (32 KiB kept)` : "") : `RAM log, ${n(j4.text.length)} bytes` + (j4.dropped ? `; ${n(j4.dropped)} older lines dropped (64 KiB kept)` : "") + (j4.ram ? "" : "; also on the serial console (boot argument log=console)");
-        showLog();
-      } else $("loginfo").textContent = `Refused (${r4.status}): ${j4.error}`;
-    } catch (e4) {
-      $("loginfo").textContent = "Request failed: " + e4;
-    }
-    if ($("logfollow").checked) logTimer = setTimeout(loadLog, 3e3);
-  }
-  $("logq").oninput = showLog;
-  $("logload").onclick = loadLog;
-  $("logfollow").onchange = loadLog;
-  $("logwhich").onclick = (ev) => {
-    const b3 = ev.target.closest("[data-log]");
-    if (!b3 || b3.dataset.log === which) return;
-    which = b3.dataset.log;
-    for (const x4 of $("logwhich").children) x4.setAttribute("aria-pressed", String(x4 === b3));
-    $("logtext").scrollTop = 0;
-    loadLog();
-  };
-
   // node_modules/preact/dist/preact.mjs
   var n2;
   var t;
@@ -1419,14 +1371,14 @@
     };
   }
   function N(t4, r4, i4, f5, u4, o5, e4, l4, c4, a5) {
-    var s3, p3, v4, w4, d4, k4, b3, m5, M, C4, j4, H2, I2, q2, A4, O4, P4, T4, N2 = r4.type;
+    var s3, p3, v4, w4, d4, k4, b3, m5, M, C4, j4, H2, I2, q2, A4, O4, P4, T4, N3 = r4.type;
     if (r4.constructor !== h) return null;
     128 & i4.__u && (c4 = 32 & i4.__u, s3 = i4.__c.__z) && (r4.__u |= c4, p3 = o5 = [], 8 == s3.nodeType ? l4 = V(s3, o5) : o5.push(s3), l4 = o5[0] || l4), (s3 = n2.__b) && s3(r4);
-    n: if ("function" == typeof N2) {
+    n: if ("function" == typeof N3) {
       v4 = e4.length;
       try {
-        if (m5 = r4.props, M = (s3 = N2.prototype) && s3.render, C4 = (s3 = N2.contextType) && f5[s3.__c], j4 = s3 ? C4 ? C4.props.value : s3.__ : f5, (w4 = i4.__c) ? (r4.__c = w4, 2 & w4.__g && (w4.__g |= 1)) : (M ? r4.__c = w4 = new N2(m5, j4) : (r4.__c = w4 = new x(m5, j4), w4.constructor = N2, w4.render = G), C4 && C4.sub(w4), w4.state || (w4.state = {}), w4.__n = f5, w4.__g |= 8, w4.__h = [], w4.__k = []), M && (w4.__s || (w4.__s = w4.state), N2.getDerivedStateFromProps && (w4.__s == w4.state && (w4.__s = _({}, w4.__s)), _(w4.__s, N2.getDerivedStateFromProps(m5, w4.__s)))), d4 = w4.props, k4 = w4.state, w4.__v = r4, i4.__c) {
-          if (m5 !== d4 && M && !N2.getDerivedStateFromProps && w4.componentWillReceiveProps && w4.componentWillReceiveProps(m5, j4), r4.__v == i4.__v && !(8 & w4.__g) || !(4 & w4.__g) && w4.shouldComponentUpdate && false === w4.shouldComponentUpdate(m5, w4.__s, j4)) {
+        if (m5 = r4.props, M = (s3 = N3.prototype) && s3.render, C4 = (s3 = N3.contextType) && f5[s3.__c], j4 = s3 ? C4 ? C4.props.value : s3.__ : f5, (w4 = i4.__c) ? (r4.__c = w4, 2 & w4.__g && (w4.__g |= 1)) : (M ? r4.__c = w4 = new N3(m5, j4) : (r4.__c = w4 = new x(m5, j4), w4.constructor = N3, w4.render = G), C4 && C4.sub(w4), w4.state || (w4.state = {}), w4.__n = f5, w4.__g |= 8, w4.__h = [], w4.__k = []), M && (w4.__s || (w4.__s = w4.state), N3.getDerivedStateFromProps && (w4.__s == w4.state && (w4.__s = _({}, w4.__s)), _(w4.__s, N3.getDerivedStateFromProps(m5, w4.__s)))), d4 = w4.props, k4 = w4.state, w4.__v = r4, i4.__c) {
+          if (m5 !== d4 && M && !N3.getDerivedStateFromProps && w4.componentWillReceiveProps && w4.componentWillReceiveProps(m5, j4), r4.__v == i4.__v && !(8 & w4.__g) || !(4 & w4.__g) && w4.shouldComponentUpdate && false === w4.shouldComponentUpdate(m5, w4.__s, j4)) {
             r4.__v != i4.__v && (w4.props = m5, w4.state = w4.__s, w4.__g &= -9), r4.__e = i4.__e, r4.__k = i4.__k, r4.__k.some(function(n4) {
               n4 && (n4.__ = r4);
             }), y.push.apply(w4.__h, w4.__k), w4.__k = [], w4.__h.length && e4.push(w4), l4 = S(i4);
@@ -1435,7 +1387,7 @@
           w4.componentWillUpdate && w4.componentWillUpdate(m5, w4.__s, j4), M && w4.componentDidUpdate && w4.__h.push(function() {
             w4.componentDidUpdate(d4, k4, b3);
           });
-        } else M && !N2.getDerivedStateFromProps && w4.componentWillMount && w4.componentWillMount(), M && w4.componentDidMount && w4.__h.push(w4.componentDidMount);
+        } else M && !N3.getDerivedStateFromProps && w4.componentWillMount && w4.componentWillMount(), M && w4.componentDidMount && w4.__h.push(w4.componentDidMount);
         w4.context = j4, w4.props = m5, w4.__P = t4, w4.__g &= -5, H2 = n2.__r, I2 = M ? 1 : 25;
         do {
           w4.__g &= -9, H2 && H2(r4), s3 = w4.render(w4.props, w4.state = w4.__s, w4.context);
@@ -1592,6 +1544,304 @@
     return (a5 || i4) && (s3.__source = a5, s3.__self = i4), n2.vnode && n2.vnode(s3), s3;
   }
 
+  // src/pages/lag.tsx
+  var N2 = 300;
+  var CAUSE = {
+    "cpu": ["This router", "Its processor had no time left for packets."],
+    "queue": ["This router's queue", "The pings waited inside the router. Check Traffic shaping."],
+    "line-full": ["Line full", "Your line was nearly full and a queue built up outside the router. A slightly lower shaping rate avoids it."],
+    "isp": ["Your line or ISP", "The ISP's gateway was slow or silent too, while your line had room."],
+    "beyond": ["Beyond your ISP's gateway", "The gateway answered as usual: nothing at home to change."],
+    "outside": ["Outside your home", "The ISP's gateway does not answer pings, so the ISP and the internet cannot be told apart."],
+    "wan-down": ["Connection lost", "The router lost its internet connection."]
+  };
+  var ms = (us) => (us / 1e3).toFixed(us < 1e4 ? 1 : 0) + " ms";
+  var now = (v4) => v4 == null ? "–" : v4 < 0 ? "no reply" : ms(v4);
+  var secs = (s3) => s3 < 60 ? `${s3} s` : `${Math.floor(s3 / 60)} min${s3 % 60 ? ` ${s3 % 60} s` : ""}`;
+  function when(at_s, uptime_s, today = /* @__PURE__ */ new Date()) {
+    const d4 = new Date(today.getTime() - (uptime_s - at_s) * 1e3);
+    const t4 = d4.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return d4.toDateString() === today.toDateString() ? t4 : `${d4.toLocaleDateString([], { day: "numeric", month: "short" })} ${t4}`;
+  }
+  var Ping = ({ name, p: p3 }) => /* @__PURE__ */ a2("div", { children: [
+    /* @__PURE__ */ a2("span", { class: "muted", children: name }),
+    " ",
+    p3.worst_us ? /* @__PURE__ */ a2($2, { children: [
+      ms(p3.usual_us),
+      " → ",
+      /* @__PURE__ */ a2("b", { children: ms(p3.worst_us) })
+    ] }) : /* @__PURE__ */ a2("b", { children: "no replies" }),
+    p3.worst_us && p3.lost ? /* @__PURE__ */ a2("span", { class: "muted", children: [
+      " · ",
+      p3.lost,
+      " lost"
+    ] }) : null
+  ] });
+  function Row({ e: e4, up, both, live }) {
+    const [who, why] = CAUSE[e4.cause] ?? [e4.cause, ""];
+    const only = both && !(e4.v4 && e4.v6) ? ` Only IPv${e4.v4 ? 4 : 6} was affected.` : "";
+    return /* @__PURE__ */ a2("tr", { children: [
+      /* @__PURE__ */ a2("td", { class: "when", children: [
+        when(e4.at_s, up),
+        /* @__PURE__ */ a2("small", { children: [
+          live ? "now, " : "",
+          secs(e4.secs)
+        ] })
+      ] }),
+      /* @__PURE__ */ a2("td", { class: "pings", children: [
+        e4.v4 ? /* @__PURE__ */ a2(Ping, { name: "IPv4", p: e4.v4 }) : null,
+        e4.v6 ? /* @__PURE__ */ a2(Ping, { name: "IPv6", p: e4.v6 }) : null
+      ] }),
+      /* @__PURE__ */ a2("td", { children: [
+        /* @__PURE__ */ a2("b", { children: who }),
+        /* @__PURE__ */ a2("small", { children: [
+          why,
+          only
+        ] })
+      ] })
+    ] });
+  }
+  function Chart({ lag, up }) {
+    const s3 = lag.history_us, W = Math.max($("lagcard").clientWidth - 34, 280), H2 = 220, L2 = 56, R = 6, T4 = 8, B3 = 20;
+    const top = Math.max(2e4, ...s3.flat().filter((v4) => v4 != null)) * 1.1;
+    const e4 = 10 ** Math.floor(Math.log10(top)), max = [1, 2, 5, 10].find((m5) => m5 * e4 >= top) * e4;
+    const x4 = (i4) => L2 + (W - L2 - R) * (N2 - s3.length + i4) / (N2 - 1);
+    const y5 = (v4) => T4 + (H2 - T4 - B3) * (1 - v4 / max);
+    const path = (k4) => s3.map((p3, i4) => {
+      const v4 = p3[k4], prev = i4 ? s3[i4 - 1][k4] : null;
+      return v4 == null || v4 < 0 ? "" : `${prev == null || prev < 0 ? "M" : "L"}${x4(i4).toFixed(1)} ${y5(v4).toFixed(1)}`;
+    }).join("");
+    const spans = [...lag.current ? [lag.current] : [], ...lag.events].map((v4) => ({ id: v4.id, a: s3.length - 1 - (up - v4.at_s), b: s3.length - 1 - (up - v4.at_s) + v4.secs })).filter((v4) => v4.b > 0);
+    return /* @__PURE__ */ a2("div", { class: "chart", children: /* @__PURE__ */ a2("svg", { viewBox: `0 0 ${W} ${H2}`, style: { height: `${H2}px` }, role: "img", "aria-label": "Ping to the gateway and the internet over the last 5 minutes", children: [
+      spans.map((v4) => /* @__PURE__ */ a2("rect", { class: "lagspan", x: x4(Math.max(v4.a, 0)), width: Math.max(x4(v4.b) - x4(Math.max(v4.a, 0)), 2), y: T4, height: H2 - T4 - B3 }, v4.id)),
+      [0, max / 2, max].map((v4) => /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2("line", { class: "grid", x1: L2, x2: W - R, y1: y5(v4), y2: y5(v4) }),
+        /* @__PURE__ */ a2("text", { x: L2 - 6, y: y5(v4) + 4, "text-anchor": "end", children: [
+          v4 / 1e3,
+          " ms"
+        ] })
+      ] })),
+      /* @__PURE__ */ a2("text", { x: L2, y: H2 - 4, children: "5 min ago" }),
+      /* @__PURE__ */ a2("text", { x: W - R, y: H2 - 4, "text-anchor": "end", children: "now" }),
+      /* @__PURE__ */ a2("path", { d: path(0), fill: "none", stroke: "var(--s3)", "stroke-width": "1.6", "stroke-linejoin": "round" }),
+      /* @__PURE__ */ a2("path", { d: path(1), fill: "none", stroke: "var(--s1)", "stroke-width": "2", "stroke-linejoin": "round" }),
+      /* @__PURE__ */ a2("path", { d: path(2), fill: "none", stroke: "var(--s4)", "stroke-width": "2", "stroke-linejoin": "round" }),
+      s3.map((p3, i4) => p3[1] === -1 || p3[2] === -1 ? /* @__PURE__ */ a2("line", { class: "laglost", x1: x4(i4), x2: x4(i4), y1: H2 - B3 - 8, y2: H2 - B3 }, i4) : null)
+    ] }) });
+  }
+  function stateOf(lag) {
+    const last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null];
+    const [, v4, v6] = lag.usual_us, [, t4, t6] = lag.targets;
+    if (!t4 && !t6) return { cls: "bad", text: "No internet connection", short: "Offline" };
+    if (lag.current) return { cls: "bad", text: "Lag now", short: "Lag now" };
+    const silent = [[t4, v4, last[1]], [t6, v6, last[2]]].filter(([t5, u4, l4]) => t5 && u4 == null && l4 === -1).map(([t5]) => t5);
+    if (silent.length) return { cls: "", text: `${silent.join(" and ")} does not answer`, short: "No answer" };
+    if (t4 && v4 == null || t6 && v6 == null) return { cls: "", text: "Learning the usual ping…", short: "Learning…" };
+    return { cls: "ok", text: "Good", short: "Good" };
+  }
+  function Card({ lag, up }) {
+    if (!lag) {
+      return /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2("h3", { children: [
+          "Is it my line? ",
+          /* @__PURE__ */ a2("span", { class: "pill", children: "Off" })
+        ] }),
+        /* @__PURE__ */ a2("p", { class: "hint", children: "When a game or a call lags, this shows whose fault it likely was. Once a second the router pings your ISP and the internet, and lists when the ping rose, for how long and the likely cause. Turn it on below." })
+      ] });
+    }
+    const last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null];
+    const [gw, v4, v6] = lag.usual_us, [, t4, t6] = lag.targets, state = stateOf(lag);
+    const has6 = !!t6 || lag.history_us.some((h4) => h4[2] != null);
+    const usual = (u4) => u4 != null ? `, usually ${ms(u4)}` : "";
+    return /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("h3", { children: [
+        "Ping now ",
+        /* @__PURE__ */ a2("span", { class: `pill ${state.cls}`, children: state.text })
+      ] }),
+      /* @__PURE__ */ a2("div", { class: "stat", children: [
+        /* @__PURE__ */ a2("div", { children: [
+          /* @__PURE__ */ a2("b", { children: now(last[1]) }),
+          " ",
+          /* @__PURE__ */ a2("span", { children: [
+            "internet, IPv4",
+            usual(v4)
+          ] })
+        ] }),
+        has6 ? /* @__PURE__ */ a2("div", { children: [
+          /* @__PURE__ */ a2("b", { children: now(last[2]) }),
+          " ",
+          /* @__PURE__ */ a2("span", { children: [
+            "internet, IPv6",
+            usual(v6)
+          ] })
+        ] }) : null,
+        /* @__PURE__ */ a2("div", { children: [
+          /* @__PURE__ */ a2("b", { children: now(last[0]) }),
+          " ",
+          /* @__PURE__ */ a2("span", { children: [
+            "ISP's gateway",
+            usual(gw)
+          ] })
+        ] })
+      ] }),
+      /* @__PURE__ */ a2("div", { class: "legend", children: [
+        /* @__PURE__ */ a2("span", { children: [
+          /* @__PURE__ */ a2("i", { style: "background:var(--s1)" }),
+          "IPv4 (",
+          t4 ?? "–",
+          ")"
+        ] }),
+        has6 ? /* @__PURE__ */ a2("span", { children: [
+          /* @__PURE__ */ a2("i", { style: "background:var(--s4)" }),
+          "IPv6 (",
+          t6 ?? "–",
+          ")"
+        ] }) : null,
+        /* @__PURE__ */ a2("span", { children: [
+          /* @__PURE__ */ a2("i", { style: "background:var(--s3)" }),
+          "ISP's gateway"
+        ] }),
+        /* @__PURE__ */ a2("span", { children: [
+          /* @__PURE__ */ a2("i", { style: "background:var(--bad)" }),
+          "No reply"
+        ] }),
+        /* @__PURE__ */ a2("span", { children: "shaded: lag" })
+      ] }),
+      /* @__PURE__ */ a2(Chart, { lag, up })
+    ] });
+  }
+  var KEPT = 50;
+  function Events({ lag, up }) {
+    const both = !!lag.targets[1] && (!!lag.targets[2] || lag.history_us.some((h4) => h4[2] != null));
+    return /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("h3", { children: "Lags since the router started" }),
+      lag.events.length || lag.current ? /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { children: [
+        /* @__PURE__ */ a2("thead", { children: /* @__PURE__ */ a2("tr", { children: [
+          /* @__PURE__ */ a2("th", { children: "When" }),
+          /* @__PURE__ */ a2("th", { children: "Ping" }),
+          /* @__PURE__ */ a2("th", { children: "Likely cause" })
+        ] }) }),
+        /* @__PURE__ */ a2("tbody", { children: [
+          lag.current ? /* @__PURE__ */ a2(Row, { e: lag.current, up, both, live: true }) : null,
+          lag.events.map((e4) => /* @__PURE__ */ a2(Row, { e: e4, up, both }, e4.id))
+        ] })
+      ] }) }) : /* @__PURE__ */ a2("p", { class: "hint", children: "No lag seen since the monitor started." }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: [
+        "If a game lags while nothing shows here, look at the game's server or the PC itself.",
+        lag.events.length >= KEPT ? /* @__PURE__ */ a2($2, { children: [
+          " The last ",
+          KEPT,
+          " are listed; older ones are in the ",
+          /* @__PURE__ */ a2("a", { href: "#/logs", children: "log" }),
+          "."
+        ] }) : null
+      ] })
+    ] });
+  }
+  function LagTile({ lag, up }) {
+    const s3 = stateOf(lag), last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null], e4 = lag.events[0];
+    return /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("span", { children: [
+        "Lag monitor",
+        /* @__PURE__ */ a2("b", { children: /* @__PURE__ */ a2("span", { class: s3.cls === "ok" ? "up" : s3.cls === "bad" ? "down" : "", children: s3.short }) })
+      ] }),
+      /* @__PURE__ */ a2("b", { children: now(lag.targets[1] ? last[1] : last[2]) }),
+      /* @__PURE__ */ a2("small", { children: e4 ? `last lag ${when(e4.at_s, up)}, ${secs(e4.secs)}` : "no lag seen" })
+    ] });
+  }
+  var shown = null;
+  function drawLag() {
+    if (!shown) return;
+    const lag = shown.lag, up = shown.uptime_s;
+    J(/* @__PURE__ */ a2(Card, { lag, up }), $("lagcard"));
+    $("lagevents").hidden = !lag;
+    J(lag ? /* @__PURE__ */ a2(Events, { lag, up }) : null, $("lagevents"));
+  }
+  function renderLag(st2) {
+    shown = st2;
+    $("lagtile").hidden = !st2.lag;
+    $("timetile").hidden = !!st2.lag;
+    J(st2.lag ? /* @__PURE__ */ a2(LagTile, { lag: st2.lag, up: st2.uptime_s }) : null, $("lagtile"));
+    if (!$("lagcard").closest(".page").hidden) drawLag();
+  }
+
+  // src/pages/logs.ts
+  var logText = "";
+  var logTimer = null;
+  var which = "run";
+  function showLog(keepTop) {
+    const q2 = $("logq").value.trim().toLowerCase();
+    const lines3 = logText.split("\n");
+    const shown2 = q2 ? lines3.filter((x4) => x4.toLowerCase().includes(q2)) : lines3;
+    const pre = $("logtext"), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+    const fromEnd = pre.scrollHeight - pre.scrollTop;
+    pre.textContent = shown2.join("\n");
+    $("logcount").textContent = q2 ? `${n(shown2.length)} of ${n(lines3.length)} lines` : "";
+    if (keepTop) pre.scrollTop = pre.scrollHeight - fromEnd;
+    else if (atEnd || !q2) pre.scrollTop = pre.scrollHeight;
+  }
+  var diskOlder = null;
+  var diskBytes = 0;
+  async function loadDiskLog(older) {
+    const { r: r4, j: j4 } = await api("GET", "/api/log/disk" + (older ? `?before=${diskOlder}` : ""));
+    if (!r4.ok) {
+      $("loginfo").textContent = `Not available (${r4.status}): ${j4.error}`;
+      logText = "";
+      showLog();
+      $("logolder").hidden = true;
+      return;
+    }
+    logText = older ? j4.text + logText : j4.text;
+    diskBytes = older ? diskBytes + j4.text.length : j4.text.length;
+    diskOlder = j4.older;
+    $("logolder").hidden = diskOlder == null;
+    $("loginfo").textContent = `Saved on the data partition: ${n(diskBytes)} bytes shown` + (diskOlder == null ? ", all there is" : "; Older loads more") + ". Times are UTC where the router knew the time when it saved them, else uptime. Saved every 5 minutes (sooner when busy) and before a reboot or an upgrade.";
+    showLog(older);
+  }
+  $("logolder").onclick = async () => {
+    try {
+      await loadDiskLog(true);
+    } catch (e4) {
+      $("loginfo").textContent = "Request failed: " + e4;
+    }
+  };
+  async function loadLog() {
+    clearTimeout(logTimer);
+    if (page !== "logs") return;
+    if (!authAvailable) {
+      $("loginfo").textContent = "The log needs a login, and logins are disabled (boot with mgmt_pass=…).";
+      return;
+    }
+    try {
+      const boot = which === "boot", prev = which === "prev";
+      $("logolder").hidden = true;
+      if (which === "disk") {
+        await loadDiskLog(false);
+        return;
+      }
+      const { r: r4, j: j4 } = await api("GET", boot ? "/api/log/boot" : prev ? "/api/log/prev" : "/api/log");
+      if (r4.ok) {
+        logText = j4.off || prev && j4.state !== "ok" ? "" : j4.text;
+        $("loginfo").textContent = prev ? "Previous boot: " + j4.summary + (j4.fatal ? `. Fatal report: ${j4.fatal}` : "") : boot ? j4.off ? "No boot log (boot argument bootlog=0)." : (j4.took_ms == null ? "Boot log, still booting" : `Boot log: ${(j4.took_ms / 1e3).toFixed(3)} s to the CLI`) + `, ${n(j4.text.length)} bytes` + (j4.dropped ? `; ${n(j4.dropped)} later lines not kept (32 KiB kept)` : "") : `RAM log, ${n(j4.text.length)} bytes` + (j4.dropped ? `; ${n(j4.dropped)} older lines dropped (64 KiB kept)` : "") + (j4.ram ? "" : "; also on the serial console (boot argument log=console)");
+        showLog();
+      } else $("loginfo").textContent = `Refused (${r4.status}): ${j4.error}`;
+    } catch (e4) {
+      $("loginfo").textContent = "Request failed: " + e4;
+    }
+    if ($("logfollow").checked) logTimer = setTimeout(loadLog, 3e3);
+  }
+  $("logq").oninput = showLog;
+  $("logload").onclick = loadLog;
+  $("logfollow").onchange = loadLog;
+  $("logwhich").onclick = (ev) => {
+    const b3 = ev.target.closest("[data-log]");
+    if (!b3 || b3.dataset.log === which) return;
+    which = b3.dataset.log;
+    for (const x4 of $("logwhich").children) x4.setAttribute("aria-pressed", String(x4 === b3));
+    $("logtext").scrollTop = 0;
+    loadLog();
+  };
+
   // src/pages/overview.tsx
   var cpuCores = [];
   var cpuEv = [];
@@ -1637,11 +1887,11 @@
     return $("cpu" + c4);
   }
   function drawCpu(c4) {
-    const svg = cpuChart(c4), s3 = cpuCores[c4] || [], N2 = 300;
+    const svg = cpuChart(c4), s3 = cpuCores[c4] || [], N3 = 300;
     const W = Math.max(svg.clientWidth, 200), H2 = cpuCores.length > 1 ? 110 : 150, L2 = 40, R = 6, T4 = 8, B3 = 20;
     svg.style.height = H2 + "px";
     svg.setAttribute("viewBox", `0 0 ${W} ${H2}`);
-    const x4 = (i4) => L2 + (W - L2 - R) * (N2 - s3.length + i4) / (N2 - 1);
+    const x4 = (i4) => L2 + (W - L2 - R) * (N3 - s3.length + i4) / (N3 - 1);
     const y5 = (v4) => T4 + (H2 - T4 - B3) * (1 - Math.min(v4, 1e3) / 1e3);
     let g4 = "";
     for (const v4 of [0, 500, 1e3]) {
@@ -1664,7 +1914,7 @@
     }
     g4 += `<line id="hair${c4}" class="hair" y1="${T4}" y2="${H2 - B3}" visibility="hidden"/>`;
     svg.innerHTML = g4;
-    svg.cpuMap = { x: x4, L: L2, R, W, N: N2 };
+    svg.cpuMap = { x: x4, L: L2, R, W, N: N3 };
     if (cpuEv[c4]) cpuHover(c4, cpuEv[c4]);
   }
   function tipLines(tip, lines3) {
@@ -1716,11 +1966,11 @@
   function drawLine(id) {
     const svg = $(id + "chart"), o5 = lines[id];
     if (!o5 || page !== "") return;
-    const s3 = o5.s, N2 = 300, { lo, hi } = o5;
+    const s3 = o5.s, N3 = 300, { lo, hi } = o5;
     const W = Math.max(svg.clientWidth, 200), H2 = cpuCores.length > 1 ? 110 : 150, L2 = 56, R = 6, T4 = 8, B3 = 20;
     svg.style.height = H2 + "px";
     svg.setAttribute("viewBox", `0 0 ${W} ${H2}`);
-    const x4 = (i4) => L2 + (W - L2 - R) * (N2 - s3.length + i4) / (N2 - 1);
+    const x4 = (i4) => L2 + (W - L2 - R) * (N3 - s3.length + i4) / (N3 - 1);
     const y5 = (v4) => T4 + (H2 - T4 - B3) * (1 - (v4 - lo) / (hi - lo));
     let g4 = "";
     for (const v4 of [lo, (lo + hi) / 2, hi]) g4 += `<line class="grid" x1="${L2}" x2="${W - R}" y1="${y5(v4)}" y2="${y5(v4)}"/><text x="${L2 - 6}" y="${y5(v4) + 4}" text-anchor="end">${o5.axis(v4)}</text>`;
@@ -1729,7 +1979,7 @@
     else g4 += `<text x="${(L2 + W) / 2}" y="${H2 / 2}" text-anchor="middle">collecting…</text>`;
     g4 += `<line id="${id}hair" class="hair" y1="${T4}" y2="${H2 - B3}" visibility="hidden"/>`;
     svg.innerHTML = g4;
-    svg.lineMap = { x: x4, L: L2, R, W, N: N2 };
+    svg.lineMap = { x: x4, L: L2, R, W, N: N3 };
     if (lineEv[id]) lineHover(id, lineEv[id]);
   }
   function lineHover(id, ev) {
@@ -1755,8 +2005,8 @@
     });
   }
   var avgLabel = (len) => {
-    const secs = len * cpuInterval;
-    return secs >= 60 ? `average, last ${Math.round(secs / 60)} min` : `average, last ${secs} s`;
+    const secs2 = len * cpuInterval;
+    return secs2 >= 60 ? `average, last ${Math.round(secs2 / 60)} min` : `average, last ${secs2} s`;
   };
   var avg = (s3) => s3.reduce((a5, v4) => a5 + v4, 0) / s3.length;
   var degC = (mc) => (mc / 1e3).toFixed(1) + " °C";
@@ -1802,8 +2052,8 @@
       $("cpumhz" + c4).textContent = mhz ? ` · ${mhz} MHz` : "";
       $("cpunow" + c4).textContent = last ? pct(last[0]) : "–";
       $("cpuavg" + c4).textContent = s3.length ? pct(s3.reduce((a5, d4) => a5 + d4[0], 0) / s3.length) : "–";
-      const secs = s3.length * cpuInterval;
-      $("cpuavgl" + c4).textContent = secs >= 60 ? `average, last ${Math.round(secs / 60)} min` : `average, last ${secs} s`;
+      const secs2 = s3.length * cpuInterval;
+      $("cpuavgl" + c4).textContent = secs2 >= 60 ? `average, last ${Math.round(secs2 / 60)} min` : `average, last ${secs2} s`;
       if (page === "") drawCpu(c4);
     });
     J(/* @__PURE__ */ a2($2, { children: [
@@ -1836,16 +2086,16 @@
   function trackRates(st2) {
     const h4 = st2.interfaces[0] && st2.interfaces[0].rate_history_kbit;
     rateHist = h4 ? h4.slice(-RATE_N).map(([rx, tx]) => [rx * 1e3, tx * 1e3]) : [];
-    const now = performance.now(), cur = {};
+    const now2 = performance.now(), cur = {};
     for (const i4 of st2.interfaces) cur[i4.name] = { rx: i4.rx_bytes, tx: i4.tx_bytes };
-    if (prevIfs && now > prevIfs.t) {
-      const dt = (now - prevIfs.t) / 1e3;
+    if (prevIfs && now2 > prevIfs.t) {
+      const dt = (now2 - prevIfs.t) / 1e3;
       for (const [name, c4] of Object.entries(cur)) {
         const p3 = prevIfs.v[name];
         if (p3 && c4.rx >= p3.rx && c4.tx >= p3.tx) ifRates[name] = { rx: (c4.rx - p3.rx) * 8 / dt, tx: (c4.tx - p3.tx) * 8 / dt };
       }
     }
-    prevIfs = { t: now, v: cur };
+    prevIfs = { t: now2, v: cur };
   }
   function niceMax(v4) {
     if (v4 <= 0) return 1e6;
@@ -1926,27 +2176,27 @@
     qHist.push({ t: t4, down: snap(st2.ingress ?? st2.interfaces[1]?.qdisc ?? null), up: snap(st2.interfaces[0]?.qdisc ?? null) });
     while (qHist.length > 2 && t4 - qHist[1].t >= Q_WINDOW_MS) qHist.shift();
   }
-  var ms = (us) => us < 100 ? "< 0.1 ms" : (us / 1e3).toFixed(us < 1e4 ? 1 : 0) + " ms";
-  function QRow({ name, color, a: a5, b: b3, now }) {
+  var ms2 = (us) => us < 100 ? "< 0.1 ms" : (us / 1e3).toFixed(us < 1e4 ? 1 : 0) + " ms";
+  function QRow({ name, color, a: a5, b: b3, now: now2 }) {
     if (!a5 || !b3 || b3.pkts < a5.pkts) return null;
     const pk = b3.pkts - a5.pkts, ep = b3.epkts - a5.epkts;
-    const fill = b3.kbit && now != null ? Math.min(100, now / (b3.kbit * 10)) : 0;
+    const fill = b3.kbit && now2 != null ? Math.min(100, now2 / (b3.kbit * 10)) : 0;
     return /* @__PURE__ */ a2("div", { class: "qrow", children: [
       /* @__PURE__ */ a2("div", { class: "qhead", children: [
         /* @__PURE__ */ a2("span", { children: name }),
         /* @__PURE__ */ a2("span", { class: "muted", children: [
-          now != null ? bits(now) : "–",
+          now2 != null ? bits(now2) : "–",
           b3.kbit ? " of " + bits(b3.kbit * 1e3) : " · not shaped"
         ] })
       ] }),
       b3.kbit ? /* @__PURE__ */ a2("div", { class: "fill", children: /* @__PURE__ */ a2("i", { style: { width: `${fill.toFixed(1)}%`, background: `var(${color})` } }) }) : null,
       /* @__PURE__ */ a2("div", { class: "qnums", children: [
         /* @__PURE__ */ a2("div", { children: [
-          /* @__PURE__ */ a2("b", { children: ep ? ms((b3.eus - a5.eus) / ep) : "no pings" }),
+          /* @__PURE__ */ a2("b", { children: ep ? ms2((b3.eus - a5.eus) / ep) : "no pings" }),
           /* @__PURE__ */ a2("span", { children: "pings" })
         ] }),
         /* @__PURE__ */ a2("div", { children: [
-          /* @__PURE__ */ a2("b", { children: pk ? ms((b3.us - a5.us) / pk) : "–" }),
+          /* @__PURE__ */ a2("b", { children: pk ? ms2((b3.us - a5.us) / pk) : "–" }),
           /* @__PURE__ */ a2("span", { children: "all packets" })
         ] })
       ] }),
@@ -2001,11 +2251,12 @@
       drawLine("temp");
       drawLine("mem");
     }
+    if (page === "lag") drawLag();
     if (page === "logs") loadLog();
     wantLeases(page === "clients");
   }
   window.addEventListener("hashchange", route);
-  var pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", route: "routes", time: "system", mgmt: "system", system: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";
+  var pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", lag_monitor: "lag", route: "routes", time: "system", mgmt: "system", system: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";
 
   // src/components/dialogs.ts
   function ask(title, text, ok = "OK", danger = false) {
@@ -2868,7 +3119,7 @@
       if (disabled) open(false);
     }, [disabled]);
     const on = list.filter(([v4]) => value.includes(v4)).map(([v4, , short]) => short ?? v4);
-    const shown = on.length ? on.join(", ") : empty;
+    const shown2 = on.length ? on.join(", ") : empty;
     const tick = (v4, yes) => onChange(yes ? list.map(([x4]) => x4).filter((x4) => x4 === v4 || value.includes(x4)) : value.filter((x4) => x4 !== v4));
     const link = (text, fn, title = "") => /* @__PURE__ */ a2("button", { type: "button", class: "msel-link", title, onClick: fn, children: text });
     return /* @__PURE__ */ a2($2, { children: [
@@ -2880,10 +3131,10 @@
           ref: btn,
           "aria-haspopup": "true",
           "aria-expanded": "false",
-          title: shown,
+          title: shown2,
           disabled,
           onClick: () => open(panel2.current.hidden !== false),
-          children: /* @__PURE__ */ a2("span", { class: on.length ? "" : "none", children: shown })
+          children: /* @__PURE__ */ a2("span", { class: on.length ? "" : "none", children: shown2 })
         }
       ),
       /* @__PURE__ */ a2("div", { class: "msel-panel", ref: panel2, hidden: true, children: [
@@ -3395,8 +3646,8 @@
     J(/* @__PURE__ */ a2($2, { children: out.map((m5) => /* @__PURE__ */ a2("p", { class: "hint warn", children: m5 })) }), $("mdnswarn"));
   }
   function MdnsStats() {
-    const ms2 = status.value?.mdns ?? [];
-    if (!ms2.length) return null;
+    const ms3 = status.value?.mdns ?? [];
+    if (!ms3.length) return null;
     return /* @__PURE__ */ a2($2, { children: [
       /* @__PURE__ */ a2("h4", { children: [
         "Counters per network ",
@@ -3404,7 +3655,7 @@
       ] }),
       /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "ctab", children: [
         /* @__PURE__ */ a2("tr", { children: ["Network", "Received", "Sent", "Filtered", "Duplicate", "Rate-limited", "Malformed", "Foreign", "Foreign address"].map((h4, i4) => /* @__PURE__ */ a2("th", { class: i4 ? "num" : void 0, children: h4 })) }),
-        ms2.map((m5) => /* @__PURE__ */ a2("tr", { children: [
+        ms3.map((m5) => /* @__PURE__ */ a2("tr", { children: [
           /* @__PURE__ */ a2("td", { children: m5.network }),
           ["received", "sent", "filtered", "duplicate", "rate_limited", "malformed", "foreign", "foreign_addresses"].map((k4) => /* @__PURE__ */ a2("td", { class: "num", children: n(m5[k4] ?? 0) }))
         ] }))
@@ -3413,9 +3664,9 @@
   }
   var renderMdnsStats = island(() => $("mdnsstats"), () => /* @__PURE__ */ a2(MdnsStats, {}));
   $("addmdns").onclick = () => {
-    const ms2 = readMdns(), nets2 = netNames();
+    const ms3 = readMdns(), nets2 = netNames();
     const from = nets2.find((x4) => x4 !== nets2[0]) ?? nets2[0];
-    reflect.add({ name: ms2.some((m5) => m5.name === "printers") ? "" : "printers", from, to: [nets2[0]].filter((x4) => x4 !== from), services: ["_ipp._tcp", "_ipps._tcp"] }, false);
+    reflect.add({ name: ms3.some((m5) => m5.name === "printers") ? "" : "printers", from, to: [nets2[0]].filter((x4) => x4 !== from), services: ["_ipp._tcp", "_ipps._tcp"] }, false);
     openLast(reflect, "mdns", "name");
     updatePending();
   };
@@ -3529,10 +3780,10 @@
   }
   var renderMdnsProxyStats = island(() => $("mdnsproxystats"), () => /* @__PURE__ */ a2(ProxyStats, {}));
   $("addmdnsproxy").onclick = () => {
-    const ms2 = readMdnsProxy(), nets2 = netNames();
+    const ms3 = readMdnsProxy(), nets2 = netNames();
     const from = nets2.find((x4) => x4 !== nets2[0]) ?? nets2[0];
     const to = [nets2[0], ...$("wgon").checked ? ["wireguard"] : []].filter((x4) => x4 !== from);
-    proxy.add({ name: ms2.some((m5) => m5.name === "printers-dns") ? "" : "printers-dns", from, to, services: ["_ipp._tcp", "_ipps._tcp"] }, false);
+    proxy.add({ name: ms3.some((m5) => m5.name === "printers-dns") ? "" : "printers-dns", from, to, services: ["_ipp._tcp", "_ipps._tcp"] }, false);
     openLast(proxy, "mdnsproxy", "name");
     updatePending();
   };
@@ -4275,6 +4526,7 @@ AllowedIPs = ${allowed}
       drawRate();
       drawOverview();
     }
+    renderLag(st);
     setAuthAvailable(!!st.mgmt.auth);
     showLogin();
     $("ver").textContent = `v${st.version} · ${st.build ?? "?"} · ${st.arch}`;
@@ -5183,9 +5435,9 @@ AllowedIPs = ${allowed}
   function NetEditor({ r: r4, i: i4 }) {
     const f5 = r4.f, p3 = `network.${f5.name.trim()}`, main = i4 === 0;
     const st2 = status.value, missing = st2 && !(st2.interfaces ?? []).some((x4) => x4.name === f5.ports);
-    const now = () => nets.rows.value.find((x4) => x4.id === r4.id)?.f.statics ?? [];
+    const now2 = () => nets.rows.value.find((x4) => x4.id === r4.id)?.f.statics ?? [];
     const statics = (sts) => set(r4, "statics", sts);
-    const editStatic = (i5, k4, v5) => statics(now().map((x4, j4) => j4 === i5 ? { ...x4, [k4]: v5 } : x4));
+    const editStatic = (i5, k4, v5) => statics(now2().map((x4, j4) => j4 === i5 ? { ...x4, [k4]: v5 } : x4));
     const field = (k4, text, path, a5 = {}) => /* @__PURE__ */ a2("label", { children: [
       text,
       /* @__PURE__ */ a2(In, { r: r4, k: k4, p: `${p3}.${path}`, ...a5 })
@@ -5266,7 +5518,7 @@ AllowedIPs = ${allowed}
             }
           ) })),
           /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => {
-            statics(now().filter((_5, m5) => m5 !== j4));
+            statics(now2().filter((_5, m5) => m5 !== j4));
             updatePending();
             showLeases();
           }, children: "Remove" }) })
@@ -5275,7 +5527,7 @@ AllowedIPs = ${allowed}
       ] }) }),
       /* @__PURE__ */ a2("div", { class: "row", children: [
         /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => {
-          statics([...now(), { mac: "", ip: "", hostname: "" }]);
+          statics([...now2(), { mac: "", ip: "", hostname: "" }]);
           updatePending();
         }, children: "Add reservation" }),
         main ? null : /* @__PURE__ */ a2("button", { type: "button", class: "plain dangertext", onClick: () => {
@@ -5873,8 +6125,8 @@ AllowedIPs = ${allowed}
     const k4 = cpu.clock;
     $("clockcard").hidden = !k4 || k4.min === k4.max;
     if (!k4) return;
-    const now = cpu.mhz.filter((m5) => m5 != null);
-    $("clocknow").textContent = now.length ? `Now ${Math.round(Math.max(...now))} MHz. ` : "";
+    const now2 = cpu.mhz.filter((m5) => m5 != null);
+    $("clocknow").textContent = now2.length ? `Now ${Math.round(Math.max(...now2))} MHz. ` : "";
     if (clockRange === `${k4.min}-${k4.max}`) return;
     clockRange = `${k4.min}-${k4.max}`;
     const s3 = $("cpumhz"), v4 = s3.value;
@@ -5967,6 +6219,7 @@ AllowedIPs = ${allowed}
       }
       if (v4 !== void 0 || getp(c4, e4.dataset.path) !== void 0) setp(c4, e4.dataset.path, v4);
     }
+    if (c4.lag_monitor && !c4.lag_monitor.enabled && !c4.lag_monitor.target && !c4.lag_monitor.target6) delete c4.lag_monitor;
     if (c4.system && !Object.keys(c4.system).length) delete c4.system;
     setp(c4, "time.ntp_servers", $("ntp").value.split(",").map((x4) => x4.trim()).filter((x4) => x4));
     const ups2 = readUpstreams();
@@ -6596,11 +6849,11 @@ AllowedIPs = ${allowed}
     const wan = st2.interfaces[0], r4 = wan && ifRates[wan.name];
     if (!wan) return null;
     const down = st2.ingress ?? st2.interfaces[1]?.qdisc;
-    const tile = (q2, now, what) => [
+    const tile = (q2, now2, what) => [
       q2?.shaped_kbit ? bits(q2.shaped_kbit * 1e3) : "unshaped",
       what,
       /* @__PURE__ */ a2($2, { children: [
-        now === void 0 ? "–" : bits(now),
+        now2 === void 0 ? "–" : bits(now2),
         " now · ",
         q2 ? `${n(q2.backlog_packets)} queued` : "–"
       ] })
@@ -6963,9 +7216,9 @@ AllowedIPs = ${allowed}
       draw();
     } else if (k4.length === 1 && !e4.ctrlKey && !e4.metaKey && !e4.altKey) {
       e4.preventDefault();
-      const now = Date.now();
-      typed = (now - typedAt < 1e3 ? typed : "") + k4.toLowerCase();
-      typedAt = now;
+      const now2 = Date.now();
+      typed = (now2 - typedAt < 1e3 ? typed : "") + k4.toLowerCase();
+      typedAt = now2;
       const i4 = opts().findIndex((o5) => !o5.disabled && o5.textContent.trim().toLowerCase().startsWith(typed));
       if (i4 >= 0) {
         active = i4;

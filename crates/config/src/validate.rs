@@ -226,6 +226,15 @@ pub(crate) fn check(c: &Config) -> Result<(), Vec<Issue>> {
             format!("must be 0 (by temperature) or {}-{} %", crate::FAN_PERCENT.start(), crate::FAN_PERCENT.end()),
         );
     }
+    let t = c.lag_monitor.target;
+    if t.is_unspecified() || t.is_loopback() || t.is_multicast() || t.is_broadcast() || t.is_link_local() {
+        x.add("lag_monitor.target", "must be the address of a host on the internet");
+    }
+    let t = c.lag_monitor.target6;
+    // Global unicast (2000::/3).
+    if t.segments()[0] & 0xe000 != 0x2000 {
+        x.add("lag_monitor.target6", "must be the global IPv6 address of a host on the internet");
+    }
     let ntp = &c.time.ntp_servers;
     if ntp.len() > MAX_NTP_SERVERS {
         x.add(

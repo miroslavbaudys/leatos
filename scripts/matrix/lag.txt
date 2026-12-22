@@ -1,0 +1,17 @@
+# The lag monitor (docs/lag-monitor.md) and what it touches (the router's pings, svc, status).
+#   scripts/test-matrix.sh -j 4 scripts/matrix/lag.txt
+lag                     scripts/lag-test.sh
+lag-tcg-smp4            QEMU_ACCEL=tcg QEMU_SMP=4 scripts/lag-test.sh
+lag-x86                 LEATOS_ARCH=x86_64 scripts/lag-test.sh
+lag-igb-smp4            QEMU_NIC=igb QEMU_SMP=4 scripts/lag-test.sh
+lag-control-calm        fails='no event|0 events' LAG_CONTROL=calm scripts/lag-test.sh
+lag-control-gateway     fails='only the internet slow' LAG_CONTROL=gateway scripts/lag-test.sh
+lag-control-v4          fails='internet slow|gateway slow|IPv6 alone|2 events' LAG_CONTROL=v4 scripts/lag-test.sh
+lag-control-off         fails='INVALID: the monitor is off|no event|0 events' LAG_CONTROL=off scripts/lag-test.sh
+smoke                   scripts/smoke-test.sh
+lab               solo  LAB_ROUTER_ARGS=lag_monitor=1 scripts/lab-test.sh
+lab-tcg           solo  QEMU_ACCEL=tcg scripts/lab-test.sh
+lab-smp4          solo  QEMU_SMP=4 scripts/lab-test.sh
+lab-ipv6          solo  LAB_IPV6=1 LAB_ROUTER_ARGS=lag_monitor=1 scripts/lab-test.sh
+lab-pppoe         solo  LAB_PPPOE=pap scripts/lab-test.sh
+wan-only                scripts/wan-only-test.sh

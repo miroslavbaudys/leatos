@@ -91,8 +91,18 @@ fn unbound_drop() -> bool {
     *DROP.call_once(crate::config::udp_unbound_drop)
 }
 
-/// Echo replies for one pinger: its identifier, (from, sequence) each.
-type PingQueue = (u16, VecDeque<(IpAddr, u16)>);
+/// An echo reply for a pinger.
+#[derive(Clone, Copy)]
+pub struct Pong {
+    pub from: IpAddr,
+    pub seq: u16,
+    /// When the datapath received it (`datapath::now_ns`): this task may
+    /// look at it later.
+    pub at_ns: u64,
+}
+
+/// Echo replies for one pinger: its identifier and the replies.
+type PingQueue = (u16, VecDeque<Pong>);
 /// Echo replies waiting for their pinger.
 static PINGS: Mutex<Vec<PingQueue>> = Mutex::new(Vec::new());
 /// Replies kept per identifier.
@@ -106,8 +116,8 @@ pub fn ping_bind(ident: u16) {
     }
 }
 
-/// The next echo reply for `ident`: (from, sequence number).
-pub fn ping_recv(ident: u16) -> Option<(IpAddr, u16)> {
+/// The next echo reply for `ident`.
+pub fn ping_recv(ident: u16) -> Option<Pong> {
     PINGS.lock().iter_mut().find(|(i, _)| *i == ident)?.1.pop_front()
 }
 
@@ -120,8 +130,8 @@ pub fn echo_replies() -> u64 {
 
 /// ICMP echo in a frame for the router: a request to one of its
 /// addresses is answered, a reply for a pinger queued (both `true`);
-/// anything else `false`.
-fn echo(ifx: IfIndex, frame: &[u8]) -> bool {
+/// anything else `false`. `at_ns`: when it was received.
+fn echo(ifx: IfIndex, frame: &[u8], at_ns: u64) -> bool {
     let is_echo = match fwd::wire::ethertype(frame) {
         Some(ETHERTYPE_IPV4) => frame.get(ETH_HDR + 9) == Some(&fwd::wire::PROTO_ICMP),
         Some(ETHERTYPE_IPV6) => frame.get(ETH_HDR + 6) == Some(&fwd::wire::PROTO_ICMPV6)
@@ -137,7 +147,7 @@ fn echo(ifx: IfIndex, frame: &[u8]) -> bool {
         let mut p = PINGS.lock();
         let Some((_, q)) = p.iter_mut().find(|(i, _)| *i == e.ident) else { return false };
         if q.len() < PING_QUEUE {
-            q.push_back((e.src, e.seq));
+            q.push_back(Pong { from: e.src, seq: e.seq, at_ns });
         }
         return true;
     }
@@ -199,9 +209,10 @@ pub fn unbound() -> u64 {
 /// A frame of link `ifx` for the router (Ethernet header, then IP):
 /// `true` if it was UDP (to a bound port: queued, or dropped when the
 /// queue is full or it is malformed; else dropped), ICMP echo or an
-/// IGMP / MLD query; else the caller's (TCP, or [`other`]).
-pub fn take(ifx: IfIndex, frame: &[u8]) -> bool {
-    membership(ifx, frame) || echo(ifx, frame) || UDP.lock().take(ifx, frame)
+/// IGMP / MLD query; else the caller's (TCP, or [`other`]). `at_ns`: when
+/// the datapath received it.
+pub fn take(ifx: IfIndex, frame: &[u8], at_ns: u64) -> bool {
+    membership(ifx, frame) || echo(ifx, frame, at_ns) || UDP.lock().take(ifx, frame)
 }
 
 /// IGMP / MLD queries heard (link, query), for `net::groups`; bounded.

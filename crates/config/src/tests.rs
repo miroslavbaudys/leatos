@@ -2919,6 +2919,23 @@ fn fan_percent_is_written_only_when_set() {
     }
 }
 
+#[test]
+fn the_lag_monitor_is_off_and_written_only_when_set() {
+    let c = Config::default();
+    assert!(!c.lag_monitor.enabled && !c.to_toml().contains("lag_monitor"));
+    let on = c.with_assignment("lag_monitor.enabled = true").unwrap();
+    assert!(on.to_toml().contains("[lag_monitor]\nenabled = true\ntarget = \"1.1.1.1\""), "{}", on.to_toml());
+    assert_eq!(parse(&on.to_toml()).unwrap(), on);
+    assert!(!on.needs_trial(&c) && !on.needs_reboot(&c), "live");
+    assert_eq!(on.without("lag_monitor").unwrap(), c);
+    for bad in ["0.0.0.0", "127.0.0.1", "224.0.0.1", "255.255.255.255", "169.254.0.1", "example.org", "2001:db8::1"] {
+        assert!(parse(&format!("[lag_monitor]\ntarget = \"{bad}\"\n")).is_err(), "{bad}");
+    }
+    for bad in ["::", "::1", "fe80::1", "ff02::1", "fd00::1", "1.1.1.1"] {
+        assert!(parse(&format!("[lag_monitor]\ntarget6 = \"{bad}\"\n")).is_err(), "{bad}");
+    }
+}
+
 /// `max` entries are taken; one more is refused at `path`, saying how many
 /// may be there.
 fn at_most(path: &str, max: usize, doc: impl Fn(usize) -> String) {

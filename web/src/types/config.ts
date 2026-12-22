@@ -21,6 +21,8 @@ export interface Config {
   port?: Record<string, Port>;
   mgmt?: Mgmt;
   time?: Time;
+  /** Left out while it holds the defaults (off, Cloudflare's addresses). */
+  lag_monitor?: { enabled?: boolean; target?: string; target6?: string };
   /** cpu_mhz 0 or left out: the board's full rate; fan_percent: by temperature. */
   system?: { cpu_mhz?: number; fan_percent?: number };
 }

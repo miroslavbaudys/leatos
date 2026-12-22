@@ -10,6 +10,7 @@
 //!   multicast reports (`net::groups`), SNTP (`net::ntp`), the leases in
 //!   the store.
 //! - WireGuard's control plane (`net::wg`).
+//! - The lag monitor (`net::lag`).
 //! - Management web interface (`net::mgmt`), the console CLI
 //!   (`crate::cli`), the guest agent (`net::qga`), the power button.
 //!
@@ -157,7 +158,7 @@ impl Pinger {
             self.seq += 1;
             self.next_send = timer::Instant::now().checked_add(PING_INTERVAL).unwrap();
         }
-        while let Some((from, seq_no)) = local::ping_recv(PING_IDENT) {
+        while let Some(local::Pong { from, seq: seq_no, .. }) = local::ping_recv(PING_IDENT) {
             if from != dst {
                 continue;
             }
@@ -623,7 +624,7 @@ fn poll_stacks(hosts: &mut [HostIf], sh: &Shared) {
                 continue; // ARP / ND were the datapath's
             }
             device::tap(&mut host.tap, link, f);
-            if local::take(ifx, f) {
+            if local::take(ifx, f, pkt.meta.enqueue_ts) {
                 continue;
             }
             match fwd::tcp::parse(f) {
@@ -897,6 +898,7 @@ pub async fn run(
     mut store: Option<crate::store::Store>,
 ) {
     let mut pinger = Pinger::new();
+    let mut lag = crate::net::lag::Lag::new();
     // Network slots as bring_up placed them (`stack::place_networks`).
     let (mut slots, links, _) = stack::place_networks(&[]);
     let mut services = LanServices::new(&mut hosts, &links);
@@ -994,6 +996,7 @@ pub async fn run(
             reapply_networks(sh, &mut hosts, &mut services, &mut mgmt, &mut slots, None);
         }
         pinger.step(sh);
+        lag.step(sh, pinger.target);
         let wg_next = wg.step(sh);
         if let Some(w) = wan6.as_mut()
             && w.step(&mut hosts[0], sh, now_ms())
@@ -1243,6 +1246,9 @@ pub async fn run(
         }
         if let Some(at) = pinger.deadline() {
             delay = delay.min(at.saturating_duration_since(timer::Instant::now()));
+        }
+        if let Some(ns) = lag.next_ns() {
+            delay = delay.min(Duration::from_nanos(ns.saturating_sub(crate::net::datapath::now_ns())));
         }
         if let Some(w) = &wan6 {
             delay = delay.min(Duration::from_millis(w.next_deadline().saturating_sub(now_ms())));

@@ -122,6 +122,9 @@ pub struct Config {
     pub ports: BTreeMap<String, Port>,
     pub mgmt: Mgmt,
     pub time: Time,
+    /// Written only when set: kernels from before it refuse it.
+    #[serde(skip_serializing_if = "LagMonitor::is_default")]
+    pub lag_monitor: LagMonitor,
     /// Written only when set: kernels from before 2026-12-19 refuse it.
     #[serde(skip_serializing_if = "System::is_default")]
     pub system: System,
@@ -144,6 +147,7 @@ impl Default for Config {
             ports: BTreeMap::new(),
             mgmt: Mgmt::default(),
             time: Time::default(),
+            lag_monitor: LagMonitor::default(),
             system: System::default(),
         }
     }
@@ -1521,6 +1525,37 @@ impl Default for Time {
             ntp_servers: alloc::vec!["pool.ntp.org".into()],
             serve: true,
         }
+    }
+}
+
+// ---- lag monitor -----------------------------------------------------------
+
+/// Pings once a second to the WAN's gateway and the internet, and a list of
+/// the times they were slow (docs/lag-monitor.md). Applied live.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LagMonitor {
+    /// Off by default: the targets see that the line is up.
+    pub enabled: bool,
+    /// Addresses on the internet that answer pings; IPv6's while the WAN
+    /// has a global IPv6 address.
+    pub target: Ipv4Addr,
+    pub target6: Ipv6Addr,
+}
+
+impl Default for LagMonitor {
+    fn default() -> Self {
+        LagMonitor {
+            enabled: false,
+            target: Ipv4Addr::new(1, 1, 1, 1),
+            target6: Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111),
+        }
+    }
+}
+
+impl LagMonitor {
+    fn is_default(&self) -> bool {
+        *self == LagMonitor::default()
     }
 }
 

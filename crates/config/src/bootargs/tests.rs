@@ -55,6 +55,9 @@ const EVERY: &[(&str, &[&str])] = &[
     ("ack_filter=1", &["shaping.ack_filter"]),
     ("ntp=a.example", &["time.ntp_servers"]),
     ("ntp_serve=0", &["time.serve"]),
+    ("lag_monitor=1", &["lag_monitor.enabled"]),
+    ("lag_target=9.9.9.9", &["lag_monitor.target"]),
+    ("lag_target6=2620:fe::fe", &["lag_monitor.target6"]),
     ("dns=9.9.9.9", &["dns.upstreams"]),
     ("dns_tls=1", &["dns.tls"]),
     ("dns_prefetch=0", &["dns.prefetch"]),
@@ -80,6 +83,8 @@ fn each_argument_sets_its_field_and_no_other_and_the_form_says_so() {
     for p in &PORT_NAMES[..2] {
         base.ports.entry(p.to_string()).or_default().tx_moderation_us = 5;
     }
+    // The same for this section.
+    base.lag_monitor.target = "8.8.8.8".parse().unwrap();
     for &(a, fields) in EVERY {
         let c = with(&base, a);
         assert_ne!(c, base, "{a} changes nothing");
@@ -121,7 +126,7 @@ fn invalid_values_are_ignored() {
         "wan_vlan=4095", "wan_vlan=x", "wan_pcp=8", "wan_mode=bridge", "wan_mode=",
         "pppoe_mtu=1279", "pppoe_mtu=1501", "pppoe_echo=3601", "shape_up=fast", "shape_down=-1",
         "qdisc=fifo", "isolation=none", "ecn=yes", "dns_order=fixed", "ipv6=on", "igb_itr_us=x",
-        "dns=nonsense,also#bad", "mgmt=yes",
+        "dns=nonsense,also#bad", "mgmt=yes", "lag_monitor=on", "lag_target=example.org",
         // Half a static WAN.
         "wan_ip=192.0.2.2/24", "wan_gw=192.0.2.1", "wan_dns=9.9.9.9",
     ] {

@@ -689,6 +689,12 @@ direction moved under 1 Mbit/s.
   the client gets NTP answers (stratum 4, reference `LOCL`, dispersion ≥ 100 ms, within 5 s of its
   clock) and `time.rtc_hold`. Negative controls `HOLDOVER_TEST_MARK=old` (8 days), `=future` (a
   reset RTC reads before the mark), `=none` (no record).
+- `scripts/lag-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_ACCEL=tcg`, `QEMU_SMP=4`,
+  `QEMU_NIC=igb`): the lag monitor (docs/lag-monitor.md) against `scripts/lab/lag-isp.py`, an ISP
+  that delays pings by a schedule: one slow ping (no event), the internet slow (`beyond`), the
+  gateway too (`isp`), IPv6 alone dead. Controls `LAG_CONTROL=calm`, `=gateway`, `=v4`, `=off`
+  must fail. All
+  of it: `scripts/matrix/lag.txt`.
 - `scripts/wan-only-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_ACCEL=tcg`, `QEMU_SMP=4`,
   `QEMU_NIC=igb`): a router with one NIC, its WAN (`QEMU_NET=wan`), as on a VPS
   (docs/wireguard.md §12). The ISP VM is its WireGuard peer and checks through the tunnel
