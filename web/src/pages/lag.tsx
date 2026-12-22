@@ -145,7 +145,7 @@ function Events({ lag, up }: { lag: Lag; up: number }) {
 
 function LagTile({ lag, up }: { lag: Lag; up: number }) {
   const s = stateOf(lag), last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null], e = lag.events[0];
-  return <><span>Connection<b><span class={s.cls === "ok" ? "up" : s.cls === "bad" ? "down" : ""}>{s.short}</span></b></span><b>{now(lag.targets[1] ? last[1] : last[2])}</b>
+  return <><span>Internet<b><span class={s.cls === "ok" ? "up" : s.cls === "bad" ? "down" : ""}>{s.short}</span></b></span><b>{now(lag.targets[1] ? last[1] : last[2])}</b>
     <small>{e ? `last problem ${when(e.at_s, up)}, ${secs(e.secs)}` : "no problems seen"}</small></>;
 }
 
