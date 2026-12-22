@@ -372,4 +372,4 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
 ## `lag-monitor`
 
 Rounds of pings (gateway, internet over IPv4 and IPv6) in, lag events with a likely cause out
-(docs/lag-monitor.md). The kernel's side: `net::lag`.
+(docs/connection-quality.md). The kernel's side: `net::lag`.

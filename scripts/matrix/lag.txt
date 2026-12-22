@@ -1,4 +1,4 @@
-# The lag monitor (docs/lag-monitor.md) and what it touches (the router's pings, svc, status).
+# The lag monitor (docs/connection-quality.md) and what it touches (the router's pings, svc, status).
 #   scripts/test-matrix.sh -j 4 scripts/matrix/lag.txt
 lag                     scripts/lag-test.sh
 lag-tcg-smp4            QEMU_ACCEL=tcg QEMU_SMP=4 scripts/lag-test.sh

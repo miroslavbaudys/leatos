@@ -1531,7 +1531,7 @@ impl Default for Time {
 // ---- connection quality ----------------------------------------------------
 
 /// Pings once a second to the WAN's gateway and the internet, and a list of
-/// the times they were slow (docs/lag-monitor.md). Applied live.
+/// the times they were slow (docs/connection-quality.md). Applied live.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ConnectionQuality {

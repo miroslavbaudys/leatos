@@ -46,7 +46,7 @@ Keep them current when you change what they describe; keep this file to the map 
   `emc2301` (its fan controller),
   `bcm2711-pcie` (the CM4's PCIe host controller, docs/raspberry-pi.md step 5), `rtl8168`
   (RTL8111H registers and descriptors, docs/realtek-nic.md), `lag-monitor` (lag events and their
-  cause, docs/lag-monitor.md).
+  cause, docs/connection-quality.md).
 - `fuzz/`: cargo-fuzz targets (own workspace, nightly; fuzz/README.md): `fwd`, `pppoe`, `dns`,
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
   `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `data`, `dns_tcp`,
@@ -91,7 +91,7 @@ Keep them current when you change what they describe; keep this file to the map 
   (stage 0 done, rest planned: iptables-style redirects to the router, IPv6 redirects),
   realtek-nic (M29: RTL8111H driver, tested on the chip, also in the CM4),
   web-ui (the web interface from sources in `web/`, built into `mgmt.html`),
-  lag-monitor (whose fault a lag was: pings once a second),
+  connection-quality (the lag monitor: whose fault a lag was, by pings),
   msi-x-arm (M30: MSI-X on aarch64, its receivers, no INTx),
   …
 

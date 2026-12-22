@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The lag monitor (docs/lag-monitor.md) on a line whose pings are delayed on
+# The lag monitor (docs/connection-quality.md) on a line whose pings are delayed on
 # purpose: the router in QEMU with only its WAN, scripts/lab/lag-isp.py as the
 # ISP. Read from the router's log, about 50 s:
 #   - nothing while the line is calm, and nothing for one slow ping

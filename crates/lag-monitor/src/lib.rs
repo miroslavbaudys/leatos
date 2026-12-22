@@ -1,4 +1,4 @@
-//! Lag monitor (docs/lag-monitor.md): once a second one ping to the WAN's
+//! Lag monitor (docs/connection-quality.md): once a second one ping to the WAN's
 //! gateway and one to an address on the internet, over IPv4 and, where the
 //! WAN has it, IPv6. When an internet ping stays well above its usual time,
 //! or its replies stay away, that is a

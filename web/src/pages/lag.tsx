@@ -1,4 +1,4 @@
-// Connection quality (docs/lag-monitor.md): the pings now, the last 5 minutes, and the times an internet
+// Connection quality (docs/connection-quality.md): the pings now, the last 5 minutes, and the times an internet
 // ping was slow, with their likely cause; its tile on the Overview.
 import { render } from "preact";
 import { $ } from "../lib/util";
