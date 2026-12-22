@@ -62,8 +62,12 @@ fuzz_target!(|i: Input| {
     parts.push(&data[at..]);
     assert_eq!(read(&parts, i.clean, max), whole);
     for h in &whole.0 {
-        assert_eq!(h.answer() == Answer::Content, h.status == 200);
-        assert!(!matches!(h.answer(), Answer::Redirect(_)) || h.is_redirect());
+        for have_copy in [false, true] {
+            let a = h.answer(have_copy);
+            assert_eq!(a == Answer::Content, h.status == 200);
+            assert_eq!(a == Answer::NotModified, h.status == 304 && have_copy);
+            assert!(!matches!(a, Answer::Redirect(_)) || h.is_redirect());
+        }
     }
 
     if let Ok(u) = Url::parse(&i.url) {

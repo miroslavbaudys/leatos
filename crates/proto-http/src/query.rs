@@ -5,8 +5,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// The value of `key` in a query string (`%XX` and `+` decoded), the first
-/// one's. `None` also if it is not UTF-8 once decoded; a `%` without two hex
-/// digits after it stands for itself.
+/// one's. What is not UTF-8 once decoded becomes U+FFFD, so that it counts as
+/// a wrong value, never as none; a `%` without two hex digits after it stands
+/// for itself.
 pub fn query_param(q: &str, key: &str) -> Option<String> {
     let v = q.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))?;
     let b = v.as_bytes();
@@ -29,7 +30,7 @@ pub fn query_param(q: &str, key: &str) -> Option<String> {
             }
         }
     }
-    String::from_utf8(out).ok()
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// What a poll of `/api/status` asks for (its query; docs/web-ui.md §5 A).
@@ -107,8 +108,8 @@ mod tests {
             assert_eq!(get(&("v=".to_string() + raw), "v").as_deref(), Some(want), "{raw}");
         }
         // Not UTF-8, also cut in the middle of a character.
-        assert_eq!(get("v=%ff", "v"), None);
-        assert_eq!(get("v=%C5", "v"), None);
+        assert_eq!(get("v=%ff", "v").as_deref(), Some("\u{fffd}"));
+        assert_eq!(get("v=a%C5", "v").as_deref(), Some("a\u{fffd}"));
         // The key is not decoded.
         assert_eq!(get("%76=1", "v"), None);
     }

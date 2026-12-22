@@ -789,6 +789,7 @@ impl Blocklists {
         let others: usize = self.own.as_ref().map_or(0, |l| l.len())
             + self.sources.iter().enumerate().filter(|&(i, _)| i != f.src).filter_map(|(_, s)| s.list.as_ref()).map(|l| l.len()).sum::<usize>();
         let limit = block::MAX_ENTRIES.saturating_sub(others);
+        let have_copy = self.sources[f.src].list.is_some();
         let s = wan.tcp.get_mut(t.sock);
         let mut buf = [0u8; READ];
         loop {
@@ -815,7 +816,7 @@ impl Blocklists {
             let key = self.key;
             let r = resp.feed(&plain, |e| match e {
                 Event::Head(h) => {
-                    if h.answer() == Answer::Content {
+                    if h.answer(have_copy) == Answer::Content {
                         *list = Some(ListBuilder::new(key, limit));
                     }
                     *head = Some(h);
@@ -873,7 +874,7 @@ impl Blocklists {
             Outcome::Failed(e)
         } else if t.done {
             let head = t.head.take().expect("a response ends after its head");
-            match head.answer() {
+            match head.answer(have_copy) {
                 Answer::Content => {
                     let list = t.list.take().expect("made at the head");
                     match list.finish() {

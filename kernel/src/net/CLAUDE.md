@@ -226,6 +226,8 @@ browser whose `Accept-Encoding` takes gzip (`proto_http::accepts_gzip`), with `V
   suppresses `WWW-Authenticate`.
 - **Who may do what:** with a password everything but `/` and `GET /api/info` (`{auth}`) needs auth,
   reads included (scripts: `curl -u admin:…`); without one reads are public and changes refused.
+  Decided per route in `proto_http::api` (`Route::access`); `Mgmt::authorized` checks the
+  credentials.
 - **Origin checks** (before routing, `proto_http::check_browser_origin`): a `Host` that is not an
   address, single label or name in the router's DNS domains gets 421 (DNS rebinding); a non-GET from
   another `Origin` / `Sec-Fetch-Site: cross-site` 403 (CSRF). Counters `/api/status`

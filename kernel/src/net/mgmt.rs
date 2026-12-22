@@ -100,7 +100,8 @@ use core::fmt::Write;
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 use config_store::{RecordHeader, Slot};
-use proto_http::{Error as HttpError, Head, Method, Parser, StatusOpts, bearer_token, json_str, query_param, response};
+use proto_http::api::{self, Route};
+use proto_http::{Error as HttpError, Head, Parser, StatusOpts, bearer_token, json_str, query_param, response};
 use qdisc::Qdisc;
 use proto_tcp::{Handle as SocketHandle, Socket, State as TcpState};
 
@@ -205,60 +206,6 @@ pub enum Action {
     Reboot,
     /// The power button (ACPI): as a reboot, then ACPI S5.
     PowerOff,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Route {
-    Index,
-    /// Public: whether a password exists.
-    Info,
-    Status,
-    /// `GET /api/events[?leases=0]`: the status as a stream of lines (docs/web-ui.md §6 step 7).
-    Events,
-    Upgrade,
-    UpgradePersist,
-    UpgradeConfirm,
-    UpgradeRevert,
-    Reboot,
-    ConfigGet,
-    ConfigJson,
-    /// The config in effect: stored or defaults, plus boot arguments.
-    EffectiveGet,
-    EffectiveJson,
-    ConfigPut,
-    ConfigConfirm,
-    ConfigRevert,
-    /// The full backup (`net::backup`).
-    Backup,
-    RestoreCheck,
-    Restore {
-        power_off: bool,
-    },
-    /// Credentials check for the page's login form.
-    Login,
-    Logout,
-    /// Fetch every DNS blocklist now (`net::blocklist`).
-    BlockUpdate,
-    /// `GET /api/dns/block/test?name=…[&network=…]`: is it blocked.
-    BlockTest,
-    Log,
-    /// The boot log (`console::boot_log`).
-    LogBoot,
-    /// The previous boot's log (`pstore::previous`).
-    LogPrev,
-    /// Every disk's raw health data (docs/disk-health.md); logged in only.
-    DiskRaw,
-    /// Every disk's health, parsed.
-    Disk,
-    /// Start a self-test on the store disk: extended or short.
-    DiskSelfTest(bool),
-    /// `POST /api/storage/data/{create,format}[/confirm]`: the data
-    /// partition (docs/data-partition.md §5.2): the plan, or with
-    /// `/confirm` (within a minute of it) written.
-    Storage(cli::StorageArg),
-    /// `GET /api/log/disk[?before=SEQ]`: a page of the log saved on the
-    /// data partition (a store op: `svc` reads it).
-    LogDisk(Option<u64>),
 }
 
 /// Work for the store, done by the services task (it may take a while and
@@ -890,155 +837,15 @@ impl Mgmt {
         let peer = self.conns[i].peer;
         crate::entropy::mix(head.path.as_bytes());
         self.conns[i].no_prompt = head.header("x-leatos-ui").is_some();
-        let route = check_origin(&head).and(match (head.method, head.path.as_str()) {
-            (Method::Get, "/" | "/index.html") => Ok(Route::Index),
-            (Method::Get, "/api/info") => Ok(Route::Info),
-            (Method::Get, "/api/status") => Ok(Route::Status),
-            (Method::Get, "/api/events") => Ok(Route::Events),
-            (Method::Post, "/api/upgrade") => Ok(Route::Upgrade),
-            (Method::Post, "/api/upgrade/persist") => Ok(Route::UpgradePersist),
-            (Method::Post, "/api/upgrade/confirm") => Ok(Route::UpgradeConfirm),
-            (Method::Post, "/api/upgrade/revert") => Ok(Route::UpgradeRevert),
-            (Method::Post, "/api/reboot") => Ok(Route::Reboot),
-            (Method::Get, "/api/config") => Ok(Route::ConfigGet),
-            (Method::Get, "/api/config.json") => Ok(Route::ConfigJson),
-            (Method::Get, "/api/config/effective") => Ok(Route::EffectiveGet),
-            (Method::Get, "/api/config/effective.json") => Ok(Route::EffectiveJson),
-            (Method::Post, "/api/config") => Ok(Route::ConfigPut),
-            (Method::Post, "/api/config/confirm") => Ok(Route::ConfigConfirm),
-            (Method::Post, "/api/config/revert") => Ok(Route::ConfigRevert),
-            (Method::Get, "/api/backup") => Ok(Route::Backup),
-            (Method::Post, "/api/restore/check") => Ok(Route::RestoreCheck),
-            (Method::Post, "/api/restore") => match query_param(&head.query, "then").as_deref() {
-                None | Some("reboot") => Ok(Route::Restore { power_off: false }),
-                Some("poweroff") => Ok(Route::Restore { power_off: true }),
-                Some(_) => Err((400, "then= must be reboot or poweroff")),
-            },
-            (Method::Post, "/api/login") => Ok(Route::Login),
-            (Method::Post, "/api/logout") => Ok(Route::Logout),
-            (Method::Post, "/api/dns/block/update") => Ok(Route::BlockUpdate),
-            (Method::Get, "/api/dns/block/test") => Ok(Route::BlockTest),
-            (Method::Get, "/api/log") => Ok(Route::Log),
-            (Method::Get, "/api/log/boot") => Ok(Route::LogBoot),
-            (Method::Get, "/api/log/prev") => Ok(Route::LogPrev),
-            (Method::Get, "/api/log/disk") => match query_param(&head.query, "before") {
-                None => Ok(Route::LogDisk(None)),
-                Some(b) => b.parse().map(|b| Route::LogDisk(Some(b))).map_err(|_| (400, "before= must be a batch number")),
-            },
-            (Method::Get, "/api/disk/raw") => Ok(Route::DiskRaw),
-            (Method::Get, "/api/disk") => Ok(Route::Disk),
-            (Method::Post, "/api/disk/selftest/short") => Ok(Route::DiskSelfTest(false)),
-            (Method::Post, "/api/disk/selftest/extended") => Ok(Route::DiskSelfTest(true)),
-            (Method::Post, "/api/storage/data/create") => Ok(Route::Storage(cli::StorageArg::Create { yes: false })),
-            (Method::Post, "/api/storage/data/create/confirm") => Ok(Route::Storage(cli::StorageArg::Create { yes: true })),
-            (Method::Post, "/api/storage/data/format") => Ok(Route::Storage(cli::StorageArg::Format { yes: false })),
-            (Method::Post, "/api/storage/data/format/confirm") => Ok(Route::Storage(cli::StorageArg::Format { yes: true })),
-            (
-                _,
-                "/" | "/index.html" | "/api/info" | "/api/status" | "/api/upgrade" | "/api/upgrade/persist"
-                | "/api/upgrade/confirm" | "/api/upgrade/revert" | "/api/reboot"
-                | "/api/config" | "/api/config.json" | "/api/config/effective"
-                | "/api/config/effective.json" | "/api/config/confirm"
-                | "/api/config/revert" | "/api/backup" | "/api/restore" | "/api/restore/check" | "/api/login" | "/api/logout" | "/api/log" | "/api/log/boot" | "/api/log/prev" | "/api/log/disk"
-                | "/api/disk/raw" | "/api/disk" | "/api/disk/selftest/short"
-                | "/api/disk/selftest/extended" | "/api/dns/block/update" | "/api/dns/block/test"
-                | "/api/storage/data/create" | "/api/storage/data/create/confirm"
-                | "/api/storage/data/format" | "/api/storage/data/format/confirm",
-            ) => {
-                Err((405, "method not allowed"))
-            }
-            _ => Err((404, "not found")),
-        });
-        let route = route.and_then(|r| {
-            let changes_config =
-                matches!(r, Route::ConfigPut | Route::ConfigConfirm | Route::ConfigRevert | Route::Restore { .. });
-            let changes_image =
-                matches!(r, Route::UpgradePersist | Route::UpgradeConfirm | Route::UpgradeRevert);
-            // Reads are public only while there is no password at all.
-            let reads = matches!(
-                r,
-                Route::Status
-                    | Route::Events
-                    | Route::BlockTest
-                    | Route::ConfigGet
-                    | Route::ConfigJson
-                    | Route::EffectiveGet
-                    | Route::EffectiveJson
-            );
-            if reads && self.auth_configured() {
-                self.authorized(&head, peer)?;
-            }
-            // Every secret in the clear: a session token (which the page keeps
-            // in the browser) is not enough, the password is asked again.
-            if r == Route::Backup && proto_http::basic_auth(&head).is_none() && self.auth_configured() {
-                return Err((401, "the full backup holds every secret: give the password itself (Basic auth)"));
-            }
-            if changes_config
-                || changes_image
-                || matches!(
-                    r,
-                    Route::Backup
-                        | Route::RestoreCheck
-                        | Route::Upgrade
-                        | Route::Reboot
-                        | Route::Login
-                        | Route::Log
-                        | Route::LogBoot
-                        | Route::LogPrev
-                        | Route::DiskRaw
-                        | Route::Disk
-                        | Route::DiskSelfTest(_)
-                        | Route::Storage(_)
-                        | Route::LogDisk(_)
-                        | Route::BlockUpdate
-                )
-            {
-                self.authorized(&head, peer)?;
-            }
-            if changes_config && !self.has_store {
-                return Err((501, "no store: the config cannot be saved"));
-            }
-            if changes_image && !self.has_store {
-                return Err((501, "no store: the kernel cannot be stored"));
-            }
-            let self_test = matches!(r, Route::DiskSelfTest(_));
-            if self_test && !self.has_store {
-                return Err((501, "no store: the self-test runs on the store's disk"));
-            }
-            let storage = matches!(r, Route::Storage(_) | Route::LogDisk(_));
-            if storage && !self.has_store {
-                return Err((501, "no store: the data partition goes on the store's disk"));
-            }
-            if (changes_config || changes_image || self_test || storage) && self.op_busy {
-                return Err((409, "another store operation is in progress"));
-            }
-            match r {
-                Route::ConfigPut | Route::Restore { .. } if self.trial.is_some() => {
-                    return Err((409, "a trial config is pending: confirm or revert it first"));
-                }
-                Route::ConfigPut | Route::Restore { .. } if self.image_trial.is_some() => {
-                    return Err((409, "a trial kernel is pending: confirm or revert it first"));
-                }
-                Route::ConfigConfirm | Route::ConfigRevert if self.trial.is_none() => {
-                    return Err((409, "no trial config pending"));
-                }
-                Route::Upgrade | Route::UpgradePersist if self.image_trial.is_some() => {
-                    return Err((409, "a trial kernel is pending: confirm or revert it first"));
-                }
-                Route::UpgradePersist if self.trial.is_some() => {
-                    return Err((409, "a trial config is pending: confirm or revert it first"));
-                }
-                Route::UpgradePersist if head.header("x-cmdline").is_some() => {
-                    return Err((
-                        422,
-                        "X-Cmdline: a stored kernel boots with the boot partition's command line",
-                    ));
-                }
-                Route::UpgradeConfirm | Route::UpgradeRevert if self.image_trial.is_none() => {
-                    return Err((409, "no trial kernel pending"));
-                }
-                _ => {}
-            }
+        let route = check_origin(&head).and_then(|()| api::route(&head)).and_then(|r| {
+            r.admit(&head, self.auth_configured(), || self.authorized(&head, peer))?;
+            let now = api::State {
+                store: self.has_store,
+                busy: self.op_busy,
+                config_trial: self.trial.is_some(),
+                image_trial: self.image_trial.is_some(),
+            };
+            r.ready(&head, &now)?;
             Ok(r)
         });
         let route = route.and_then(|r| {
@@ -1226,7 +1033,8 @@ impl Mgmt {
                 self.op = Some((Some(i), StoreOp::SelfTest(extended)));
                 self.op_busy = true;
             }
-            Route::Storage(arg) => {
+            Route::DataPartition { format, confirm: yes } => {
+                let arg = if format { cli::StorageArg::Format { yes } } else { cli::StorageArg::Create { yes } };
                 self.op = Some((Some(i), StoreOp::Data(arg)));
                 self.op_busy = true;
             }

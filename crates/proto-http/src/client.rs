@@ -208,11 +208,13 @@ impl Head {
         matches!(self.status, 301 | 302 | 303 | 307 | 308)
     }
 
-    /// What the answer means for a download.
-    pub fn answer(&self) -> Answer {
+    /// What the answer means for a download; `have_copy`: an earlier one is
+    /// there, which a 304 can declare current.
+    pub fn answer(&self, have_copy: bool) -> Answer {
         match self.status {
             200 => Answer::Content,
-            304 => Answer::NotModified,
+            304 if have_copy => Answer::NotModified,
+            304 => Answer::Failed("HTTP 304 (not modified), but there is no earlier copy".into()),
             code if self.is_redirect() => match self.header("location") {
                 Some(l) => Answer::Redirect(l.into()),
                 None => Answer::Failed(format!("HTTP {code} without a Location")),
@@ -596,12 +598,16 @@ mod tests {
     #[test]
     fn answers_of_a_download() {
         let of = |status: u16, headers: &[(&str, &str)]| {
-            Head { status, headers: headers.iter().map(|&(n, v)| (n.into(), v.into())).collect() }.answer()
+            let h = Head { status, headers: headers.iter().map(|&(n, v)| (n.into(), v.into())).collect() };
+            // Only a 304 depends on an earlier copy.
+            assert_eq!(h.answer(false) == h.answer(true), status != 304);
+            h.answer(true)
         };
         let to = [("location", "/next")];
         // A Location only counts in a redirect.
         assert_eq!(of(200, &to), Answer::Content);
         assert_eq!(of(304, &to), Answer::NotModified);
+        assert!(matches!(Head { status: 304, headers: Vec::new() }.answer(false), Answer::Failed(_)));
         for code in [301, 302, 303, 307, 308] {
             assert_eq!(of(code, &to), Answer::Redirect("/next".into()), "{code}");
             assert_eq!(of(code, &[]), Answer::Failed(format!("HTTP {code} without a Location")));

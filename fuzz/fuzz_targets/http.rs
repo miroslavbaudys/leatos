@@ -3,13 +3,15 @@
 //! whole and in fuzzer-chosen pieces. Checks: the body never exceeds the
 //! limit or Content-Length; when both feeds complete, they agree on the
 //! head and the body. Also `basic_auth`, `bearer_token`, `image_crc32`,
-//! `query_param`, `StatusOpts`, `json_str`, `accepts_gzip` and
+//! `api::route` (with a password, only the page, `/api/info` and logout pass
+//! without credentials), `query_param`, `StatusOpts`, `json_str`, `accepts_gzip` and
 //! `check_browser_origin` on what was parsed (the Host/Origin parsers run
 //! before auth): a GET with a foreign `Origin` is never refused as cross-site.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use proto_http::{
+    api::{self, Route},
     Foreign, Head, Method, Parser, StatusOpts, accepts_gzip, basic_auth, bearer_token, check_browser_origin, image_crc32, json_str,
     query_param,
 };
@@ -76,6 +78,11 @@ fuzz_target!(|input: (Vec<u8>, Vec<u8>)| {
         assert!(bearer_token(&r.0).is_none() || basic_auth(&r.0).is_none());
         let _ = image_crc32(&r.0);
         let _ = StatusOpts::parse(&r.0.query);
+        if let Ok(route) = api::route(&r.0) {
+            let open = matches!(route, Route::Index | Route::Info | Route::Logout);
+            assert_eq!(route.admit(&r.0, true, || Err((401, ""))).is_ok(), open, "{}", r.0.path);
+            let _ = route.ready(&r.0, &api::State::default());
+        }
         // Decoding only shortens; a value encoded whole comes back.
         for key in ["name", "then", "a"] {
             assert!(query_param(&r.0.query, key).is_none_or(|v| v.len() <= r.0.query.len()));

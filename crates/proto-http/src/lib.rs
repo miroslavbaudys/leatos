@@ -10,6 +10,7 @@
 //! - [`basic_auth`], [`bearer_token`], [`ct_eq`]: HTTP Basic credentials, a session's token,
 //!   constant-time compare.
 //! - [`image_crc32`]: the checksum an upload promises.
+//! - [`api`]: the management API's routes and who may use them.
 //! - [`query_param`], [`StatusOpts`]: the API's query strings.
 //! - [`check_browser_origin`]: refuse DNS-rebound `Host`s and cross-site
 //!   requests (CSRF) that only a browser sends.
@@ -26,6 +27,7 @@
 
 extern crate alloc;
 
+pub mod api;
 pub mod client;
 pub mod csp;
 pub mod json_patch;
