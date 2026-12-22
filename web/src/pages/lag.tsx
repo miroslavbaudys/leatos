@@ -2,6 +2,7 @@
 // ping was slow, with their likely cause; its tile on the Overview.
 import { render } from "preact";
 import { $ } from "../lib/util";
+import { placeTip, tipLines } from "./overview";
 import type { Lag, LagEvent, LagPing, Status } from "../types/status";
 
 const N = 300; // samples, one a second (cpuload::HISTORY)
@@ -44,6 +45,27 @@ function Row({ e, up, both, live }: { e: LagEvent; up: number; both: boolean; li
   </tr>;
 }
 
+// The popup under the mouse, as the Overview's charts have; drawn again with each new sample.
+let map: { x: (i: number) => number; L: number; R: number; W: number; s: Lag["history_us"] } | null = null;
+let ev: PointerEvent | null = null;
+function hover() {
+  if (!ev || !map?.s.length || !$("laghair")) return;
+  const { x, L, R, W, s } = map, r = $("lagchart").getBoundingClientRect(), px = (ev.clientX - r.left) * W / r.width;
+  const i = Math.max(0, Math.min(s.length - 1, Math.round((px - L) / (W - L - R) * (N - 1)) - (N - s.length)));
+  const ago = s.length - 1 - i, [gw, v4, v6] = s[i], h = $("laghair"), lines: [string | null, string][] = [[null, ago ? `${ago} s ago` : "now"]];
+  h.setAttribute("x1", x(i)); h.setAttribute("x2", x(i)); h.setAttribute("visibility", "visible");
+  // Not asked (no IPv6 then): no line.
+  if (v4 != null) lines.push(["var(--s1)", "IPv4: " + now(v4)]);
+  if (v6 != null) lines.push(["var(--s4)", "IPv6: " + now(v6)]);
+  if (gw != null) lines.push(["var(--s3)", "ISP's gateway: " + now(gw)]);
+  if (lines.length === 1) lines.push([null, "no pings"]);
+  tipLines($("lagtip"), lines);
+  placeTip($("lagtip"), x(i), r, W);
+}
+function leave() {
+  ev = null; $("lagtip").hidden = true; $("laghair").setAttribute("visibility", "hidden");
+}
+
 function Chart({ lag, up }: { lag: Lag; up: number }) {
   const s = lag.history_us, W = Math.max($("lagcard").clientWidth - 34, 280), H = 220, L = 56, R = 6, T = 8, B = 20;
   const top = Math.max(20_000, ...s.flat().filter((v) => v != null)) * 1.1;
@@ -51,6 +73,7 @@ function Chart({ lag, up }: { lag: Lag; up: number }) {
   const e = 10 ** Math.floor(Math.log10(top)), max = [1, 2, 5, 10].find((m) => m * e >= top) * e;
   const x = (i: number) => L + (W - L - R) * (N - s.length + i) / (N - 1);
   const y = (v: number) => T + (H - T - B) * (1 - v / max);
+  map = { x, L, R, W, s };
   // A line breaks where a reply is missing.
   const path = (k: 0 | 1 | 2) => s.map((p, i) => {
     const v = p[k], prev = i ? s[i - 1][k] : null;
@@ -59,7 +82,7 @@ function Chart({ lag, up }: { lag: Lag; up: number }) {
   const spans = [...(lag.current ? [lag.current] : []), ...lag.events]
     .map((v) => ({ id: v.id, a: s.length - 1 - (up - v.at_s), b: s.length - 1 - (up - v.at_s) + v.secs }))
     .filter((v) => v.b > 0);
-  return <div class="chart"><svg viewBox={`0 0 ${W} ${H}`} style={{ height: `${H}px` }} role="img" aria-label="Ping to the gateway and the internet over the last 5 minutes">
+  return <div class="chart"><svg id="lagchart" onPointerMove={(e) => { ev = e; hover(); }} onPointerLeave={leave} viewBox={`0 0 ${W} ${H}`} style={{ height: `${H}px` }} role="img" aria-label="Ping to the gateway and the internet over the last 5 minutes">
     {spans.map((v) => <rect key={v.id} class="lagspan" x={x(Math.max(v.a, 0))} width={Math.max(x(v.b) - x(Math.max(v.a, 0)), 2)} y={T} height={H - T - B} />)}
     {[0, max / 2, max].map((v) => <><line class="grid" x1={L} x2={W - R} y1={y(v)} y2={y(v)} /><text x={L - 6} y={y(v) + 4} text-anchor="end">{v / 1000} ms</text></>)}
     <text x={L} y={H - 4}>5 min ago</text><text x={W - R} y={H - 4} text-anchor="end">now</text>
@@ -67,7 +90,8 @@ function Chart({ lag, up }: { lag: Lag; up: number }) {
     <path d={path(1)} fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round" />
     <path d={path(2)} fill="none" stroke="var(--s4)" stroke-width="2" stroke-linejoin="round" />
     {s.map((p, i) => p[1] === -1 || p[2] === -1 ? <line key={i} class="laglost" x1={x(i)} x2={x(i)} y1={H - B - 8} y2={H - B} /> : null)}
-  </svg></div>;
+    <line id="laghair" class="hair" y1={T} y2={H - B} visibility="hidden" />
+  </svg><div id="lagtip" class="tip" hidden></div></div>;
 }
 
 type State = { cls: string; text: string; short: string };
@@ -131,6 +155,7 @@ export function drawLag() {
   if (!shown) return;
   const lag = shown.lag, up = shown.uptime_s;
   render(<Card lag={lag} up={up} />, $("lagcard"));
+  hover();
   $("lagevents").hidden = !lag;
   render(lag ? <Events lag={lag} up={up} /> : null, $("lagevents"));
 }

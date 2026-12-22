@@ -93,6 +93,29 @@ test("with IPv6: its ping and line, and which of the two an event was about", ()
   assert.match(show(lag({ ...six, usual_us: [3000, 8000, null], history_us: [[3000, 8000, -1]] })), /2606:4700:4700::1111 does not answer/);
 });
 
+test("the chart's popup: the sample under the mouse, kept across polls, gone after", () => {
+  const h = [[3000, 8000, null], [3100, -1, 9000], [3200, 8200, 9100]];
+  Object.defineProperty(card(), "clientWidth", { value: 834, configurable: true });
+  show(lag({ history_us: h }));
+  const svg = document.getElementById("lagchart") as any, tip = () => document.getElementById("lagtip") as any;
+  assert.ok(tip().hidden);
+  const W = +svg.getAttribute("viewBox").split(" ")[2];
+  svg.getBoundingClientRect = () => ({ left: 0, width: W });
+  const move = (x: number) => { const e = new window.Event("pointermove") as any; e.clientX = x; svg.dispatchEvent(e); };
+  move(W - 6);
+  assert.equal(tip().textContent, "nowIPv4: 8.2 msIPv6: 9.1 msISP's gateway: 3.2 ms");
+  move(W - 6 - (W - 62) / 299);
+  assert.match(tip().textContent, /1 s ago.*IPv4: no reply/);
+  move(0);
+  assert.equal(tip().textContent, "2 s agoIPv4: 8.0 msISP's gateway: 3.0 ms", "left of the samples: the oldest");
+  move(W - 6);
+  show(lag({ history_us: [...h, [3000, 95000, 9000]] }));
+  assert.match(tip().textContent, /now.*95 ms/);
+  assert.equal(document.getElementById("laghair")!.getAttribute("visibility"), "visible");
+  svg.dispatchEvent(new window.Event("pointerleave"));
+  assert.ok(tip().hidden);
+});
+
 test("when: by this clock, the date only for another day", () => {
   const noon = new Date(2026, 11, 22, 12, 0, 0);
   assert.equal(when(40, 100, noon), new Date(2026, 11, 22, 11, 59, 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));

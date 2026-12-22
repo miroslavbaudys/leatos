@@ -1063,8 +1063,8 @@
     $("gate").hidden = true;
     for (const w4 of loginWaiters.splice(0)) w4(true);
   }
-  $("loginform").onsubmit = async (ev) => {
-    ev.preventDefault();
+  $("loginform").onsubmit = async (ev2) => {
+    ev2.preventDefault();
     const p3 = $("loginpass").value;
     $("loginmsg").textContent = "…";
     try {
@@ -1544,304 +1544,6 @@
     return (a5 || i4) && (s3.__source = a5, s3.__self = i4), n2.vnode && n2.vnode(s3), s3;
   }
 
-  // src/pages/lag.tsx
-  var N2 = 300;
-  var CAUSE = {
-    "cpu": ["This router", "Its processor had no time left for packets."],
-    "queue": ["This router's queue", "The pings waited inside the router. Check Traffic shaping."],
-    "line-full": ["Line full", "Your line was nearly full and a queue built up outside the router. A slightly lower shaping rate avoids it."],
-    "isp": ["Your line or ISP", "The ISP's gateway was slow or silent too, while your line had room."],
-    "beyond": ["Beyond your ISP's gateway", "The gateway answered as usual: nothing at home to change."],
-    "outside": ["Outside your home", "The ISP's gateway does not answer pings, so the ISP and the internet cannot be told apart."],
-    "wan-down": ["Connection lost", "The router lost its internet connection."]
-  };
-  var ms = (us) => (us / 1e3).toFixed(us < 1e4 ? 1 : 0) + " ms";
-  var now = (v4) => v4 == null ? "–" : v4 < 0 ? "no reply" : ms(v4);
-  var secs = (s3) => s3 < 60 ? `${s3} s` : `${Math.floor(s3 / 60)} min${s3 % 60 ? ` ${s3 % 60} s` : ""}`;
-  function when(at_s, uptime_s, today = /* @__PURE__ */ new Date()) {
-    const d4 = new Date(today.getTime() - (uptime_s - at_s) * 1e3);
-    const t4 = d4.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    return d4.toDateString() === today.toDateString() ? t4 : `${d4.toLocaleDateString([], { day: "numeric", month: "short" })} ${t4}`;
-  }
-  var Ping = ({ name, p: p3 }) => /* @__PURE__ */ a2("div", { children: [
-    /* @__PURE__ */ a2("span", { class: "muted", children: name }),
-    " ",
-    p3.worst_us ? /* @__PURE__ */ a2($2, { children: [
-      ms(p3.usual_us),
-      " → ",
-      /* @__PURE__ */ a2("b", { children: ms(p3.worst_us) })
-    ] }) : /* @__PURE__ */ a2("b", { children: "no replies" }),
-    p3.worst_us && p3.lost ? /* @__PURE__ */ a2("span", { class: "muted", children: [
-      " · ",
-      p3.lost,
-      " lost"
-    ] }) : null
-  ] });
-  function Row({ e: e4, up, both, live }) {
-    const [who, why] = CAUSE[e4.cause] ?? [e4.cause, ""];
-    const only = both && !(e4.v4 && e4.v6) ? ` Only IPv${e4.v4 ? 4 : 6} was affected.` : "";
-    return /* @__PURE__ */ a2("tr", { children: [
-      /* @__PURE__ */ a2("td", { class: "when", children: [
-        when(e4.at_s, up),
-        /* @__PURE__ */ a2("small", { children: [
-          live ? "now, " : "",
-          secs(e4.secs)
-        ] })
-      ] }),
-      /* @__PURE__ */ a2("td", { class: "pings", children: [
-        e4.v4 ? /* @__PURE__ */ a2(Ping, { name: "IPv4", p: e4.v4 }) : null,
-        e4.v6 ? /* @__PURE__ */ a2(Ping, { name: "IPv6", p: e4.v6 }) : null
-      ] }),
-      /* @__PURE__ */ a2("td", { children: [
-        /* @__PURE__ */ a2("b", { children: who }),
-        /* @__PURE__ */ a2("small", { children: [
-          why,
-          only
-        ] })
-      ] })
-    ] });
-  }
-  function Chart({ lag, up }) {
-    const s3 = lag.history_us, W = Math.max($("lagcard").clientWidth - 34, 280), H2 = 220, L2 = 56, R = 6, T4 = 8, B3 = 20;
-    const top = Math.max(2e4, ...s3.flat().filter((v4) => v4 != null)) * 1.1;
-    const e4 = 10 ** Math.floor(Math.log10(top)), max = [1, 2, 5, 10].find((m5) => m5 * e4 >= top) * e4;
-    const x4 = (i4) => L2 + (W - L2 - R) * (N2 - s3.length + i4) / (N2 - 1);
-    const y5 = (v4) => T4 + (H2 - T4 - B3) * (1 - v4 / max);
-    const path = (k4) => s3.map((p3, i4) => {
-      const v4 = p3[k4], prev = i4 ? s3[i4 - 1][k4] : null;
-      return v4 == null || v4 < 0 ? "" : `${prev == null || prev < 0 ? "M" : "L"}${x4(i4).toFixed(1)} ${y5(v4).toFixed(1)}`;
-    }).join("");
-    const spans = [...lag.current ? [lag.current] : [], ...lag.events].map((v4) => ({ id: v4.id, a: s3.length - 1 - (up - v4.at_s), b: s3.length - 1 - (up - v4.at_s) + v4.secs })).filter((v4) => v4.b > 0);
-    return /* @__PURE__ */ a2("div", { class: "chart", children: /* @__PURE__ */ a2("svg", { viewBox: `0 0 ${W} ${H2}`, style: { height: `${H2}px` }, role: "img", "aria-label": "Ping to the gateway and the internet over the last 5 minutes", children: [
-      spans.map((v4) => /* @__PURE__ */ a2("rect", { class: "lagspan", x: x4(Math.max(v4.a, 0)), width: Math.max(x4(v4.b) - x4(Math.max(v4.a, 0)), 2), y: T4, height: H2 - T4 - B3 }, v4.id)),
-      [0, max / 2, max].map((v4) => /* @__PURE__ */ a2($2, { children: [
-        /* @__PURE__ */ a2("line", { class: "grid", x1: L2, x2: W - R, y1: y5(v4), y2: y5(v4) }),
-        /* @__PURE__ */ a2("text", { x: L2 - 6, y: y5(v4) + 4, "text-anchor": "end", children: [
-          v4 / 1e3,
-          " ms"
-        ] })
-      ] })),
-      /* @__PURE__ */ a2("text", { x: L2, y: H2 - 4, children: "5 min ago" }),
-      /* @__PURE__ */ a2("text", { x: W - R, y: H2 - 4, "text-anchor": "end", children: "now" }),
-      /* @__PURE__ */ a2("path", { d: path(0), fill: "none", stroke: "var(--s3)", "stroke-width": "1.6", "stroke-linejoin": "round" }),
-      /* @__PURE__ */ a2("path", { d: path(1), fill: "none", stroke: "var(--s1)", "stroke-width": "2", "stroke-linejoin": "round" }),
-      /* @__PURE__ */ a2("path", { d: path(2), fill: "none", stroke: "var(--s4)", "stroke-width": "2", "stroke-linejoin": "round" }),
-      s3.map((p3, i4) => p3[1] === -1 || p3[2] === -1 ? /* @__PURE__ */ a2("line", { class: "laglost", x1: x4(i4), x2: x4(i4), y1: H2 - B3 - 8, y2: H2 - B3 }, i4) : null)
-    ] }) });
-  }
-  function stateOf(lag) {
-    const last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null];
-    const [, v4, v6] = lag.usual_us, [, t4, t6] = lag.targets;
-    if (!t4 && !t6) return { cls: "bad", text: "No internet connection", short: "Offline" };
-    if (lag.current) return { cls: "bad", text: "Lag now", short: "Lag now" };
-    const silent = [[t4, v4, last[1]], [t6, v6, last[2]]].filter(([t5, u4, l4]) => t5 && u4 == null && l4 === -1).map(([t5]) => t5);
-    if (silent.length) return { cls: "", text: `${silent.join(" and ")} does not answer`, short: "No answer" };
-    if (t4 && v4 == null || t6 && v6 == null) return { cls: "", text: "Learning the usual ping…", short: "Learning…" };
-    return { cls: "ok", text: "Good", short: "Good" };
-  }
-  function Card({ lag, up }) {
-    if (!lag) {
-      return /* @__PURE__ */ a2($2, { children: [
-        /* @__PURE__ */ a2("h3", { children: [
-          "Is it my line? ",
-          /* @__PURE__ */ a2("span", { class: "pill", children: "Off" })
-        ] }),
-        /* @__PURE__ */ a2("p", { class: "hint", children: "When a game or a call lags, this shows whose fault it likely was. Once a second the router pings your ISP and the internet, and lists when the ping rose, for how long and the likely cause. Turn it on below." })
-      ] });
-    }
-    const last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null];
-    const [gw, v4, v6] = lag.usual_us, [, t4, t6] = lag.targets, state = stateOf(lag);
-    const has6 = !!t6 || lag.history_us.some((h4) => h4[2] != null);
-    const usual = (u4) => u4 != null ? `, usually ${ms(u4)}` : "";
-    return /* @__PURE__ */ a2($2, { children: [
-      /* @__PURE__ */ a2("h3", { children: [
-        "Ping now ",
-        /* @__PURE__ */ a2("span", { class: `pill ${state.cls}`, children: state.text })
-      ] }),
-      /* @__PURE__ */ a2("div", { class: "stat", children: [
-        /* @__PURE__ */ a2("div", { children: [
-          /* @__PURE__ */ a2("b", { children: now(last[1]) }),
-          " ",
-          /* @__PURE__ */ a2("span", { children: [
-            "internet, IPv4",
-            usual(v4)
-          ] })
-        ] }),
-        has6 ? /* @__PURE__ */ a2("div", { children: [
-          /* @__PURE__ */ a2("b", { children: now(last[2]) }),
-          " ",
-          /* @__PURE__ */ a2("span", { children: [
-            "internet, IPv6",
-            usual(v6)
-          ] })
-        ] }) : null,
-        /* @__PURE__ */ a2("div", { children: [
-          /* @__PURE__ */ a2("b", { children: now(last[0]) }),
-          " ",
-          /* @__PURE__ */ a2("span", { children: [
-            "ISP's gateway",
-            usual(gw)
-          ] })
-        ] })
-      ] }),
-      /* @__PURE__ */ a2("div", { class: "legend", children: [
-        /* @__PURE__ */ a2("span", { children: [
-          /* @__PURE__ */ a2("i", { style: "background:var(--s1)" }),
-          "IPv4 (",
-          t4 ?? "–",
-          ")"
-        ] }),
-        has6 ? /* @__PURE__ */ a2("span", { children: [
-          /* @__PURE__ */ a2("i", { style: "background:var(--s4)" }),
-          "IPv6 (",
-          t6 ?? "–",
-          ")"
-        ] }) : null,
-        /* @__PURE__ */ a2("span", { children: [
-          /* @__PURE__ */ a2("i", { style: "background:var(--s3)" }),
-          "ISP's gateway"
-        ] }),
-        /* @__PURE__ */ a2("span", { children: [
-          /* @__PURE__ */ a2("i", { style: "background:var(--bad)" }),
-          "No reply"
-        ] }),
-        /* @__PURE__ */ a2("span", { children: "shaded: lag" })
-      ] }),
-      /* @__PURE__ */ a2(Chart, { lag, up })
-    ] });
-  }
-  var KEPT = 50;
-  function Events({ lag, up }) {
-    const both = !!lag.targets[1] && (!!lag.targets[2] || lag.history_us.some((h4) => h4[2] != null));
-    return /* @__PURE__ */ a2($2, { children: [
-      /* @__PURE__ */ a2("h3", { children: "Lags since the router started" }),
-      lag.events.length || lag.current ? /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { children: [
-        /* @__PURE__ */ a2("thead", { children: /* @__PURE__ */ a2("tr", { children: [
-          /* @__PURE__ */ a2("th", { children: "When" }),
-          /* @__PURE__ */ a2("th", { children: "Ping" }),
-          /* @__PURE__ */ a2("th", { children: "Likely cause" })
-        ] }) }),
-        /* @__PURE__ */ a2("tbody", { children: [
-          lag.current ? /* @__PURE__ */ a2(Row, { e: lag.current, up, both, live: true }) : null,
-          lag.events.map((e4) => /* @__PURE__ */ a2(Row, { e: e4, up, both }, e4.id))
-        ] })
-      ] }) }) : /* @__PURE__ */ a2("p", { class: "hint", children: "No lag seen since the monitor started." }),
-      /* @__PURE__ */ a2("p", { class: "hint", children: [
-        "If a game lags while nothing shows here, look at the game's server or the PC itself.",
-        lag.events.length >= KEPT ? /* @__PURE__ */ a2($2, { children: [
-          " The last ",
-          KEPT,
-          " are listed; older ones are in the ",
-          /* @__PURE__ */ a2("a", { href: "#/logs", children: "log" }),
-          "."
-        ] }) : null
-      ] })
-    ] });
-  }
-  function LagTile({ lag, up }) {
-    const s3 = stateOf(lag), last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null], e4 = lag.events[0];
-    return /* @__PURE__ */ a2($2, { children: [
-      /* @__PURE__ */ a2("span", { children: [
-        "Lag monitor",
-        /* @__PURE__ */ a2("b", { children: /* @__PURE__ */ a2("span", { class: s3.cls === "ok" ? "up" : s3.cls === "bad" ? "down" : "", children: s3.short }) })
-      ] }),
-      /* @__PURE__ */ a2("b", { children: now(lag.targets[1] ? last[1] : last[2]) }),
-      /* @__PURE__ */ a2("small", { children: e4 ? `last lag ${when(e4.at_s, up)}, ${secs(e4.secs)}` : "no lag seen" })
-    ] });
-  }
-  var shown = null;
-  function drawLag() {
-    if (!shown) return;
-    const lag = shown.lag, up = shown.uptime_s;
-    J(/* @__PURE__ */ a2(Card, { lag, up }), $("lagcard"));
-    $("lagevents").hidden = !lag;
-    J(lag ? /* @__PURE__ */ a2(Events, { lag, up }) : null, $("lagevents"));
-  }
-  function renderLag(st2) {
-    shown = st2;
-    $("lagtile").hidden = !st2.lag;
-    $("timetile").hidden = !!st2.lag;
-    J(st2.lag ? /* @__PURE__ */ a2(LagTile, { lag: st2.lag, up: st2.uptime_s }) : null, $("lagtile"));
-    if (!$("lagcard").closest(".page").hidden) drawLag();
-  }
-
-  // src/pages/logs.ts
-  var logText = "";
-  var logTimer = null;
-  var which = "run";
-  function showLog(keepTop) {
-    const q2 = $("logq").value.trim().toLowerCase();
-    const lines3 = logText.split("\n");
-    const shown2 = q2 ? lines3.filter((x4) => x4.toLowerCase().includes(q2)) : lines3;
-    const pre = $("logtext"), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
-    const fromEnd = pre.scrollHeight - pre.scrollTop;
-    pre.textContent = shown2.join("\n");
-    $("logcount").textContent = q2 ? `${n(shown2.length)} of ${n(lines3.length)} lines` : "";
-    if (keepTop) pre.scrollTop = pre.scrollHeight - fromEnd;
-    else if (atEnd || !q2) pre.scrollTop = pre.scrollHeight;
-  }
-  var diskOlder = null;
-  var diskBytes = 0;
-  async function loadDiskLog(older) {
-    const { r: r4, j: j4 } = await api("GET", "/api/log/disk" + (older ? `?before=${diskOlder}` : ""));
-    if (!r4.ok) {
-      $("loginfo").textContent = `Not available (${r4.status}): ${j4.error}`;
-      logText = "";
-      showLog();
-      $("logolder").hidden = true;
-      return;
-    }
-    logText = older ? j4.text + logText : j4.text;
-    diskBytes = older ? diskBytes + j4.text.length : j4.text.length;
-    diskOlder = j4.older;
-    $("logolder").hidden = diskOlder == null;
-    $("loginfo").textContent = `Saved on the data partition: ${n(diskBytes)} bytes shown` + (diskOlder == null ? ", all there is" : "; Older loads more") + ". Times are UTC where the router knew the time when it saved them, else uptime. Saved every 5 minutes (sooner when busy) and before a reboot or an upgrade.";
-    showLog(older);
-  }
-  $("logolder").onclick = async () => {
-    try {
-      await loadDiskLog(true);
-    } catch (e4) {
-      $("loginfo").textContent = "Request failed: " + e4;
-    }
-  };
-  async function loadLog() {
-    clearTimeout(logTimer);
-    if (page !== "logs") return;
-    if (!authAvailable) {
-      $("loginfo").textContent = "The log needs a login, and logins are disabled (boot with mgmt_pass=…).";
-      return;
-    }
-    try {
-      const boot = which === "boot", prev = which === "prev";
-      $("logolder").hidden = true;
-      if (which === "disk") {
-        await loadDiskLog(false);
-        return;
-      }
-      const { r: r4, j: j4 } = await api("GET", boot ? "/api/log/boot" : prev ? "/api/log/prev" : "/api/log");
-      if (r4.ok) {
-        logText = j4.off || prev && j4.state !== "ok" ? "" : j4.text;
-        $("loginfo").textContent = prev ? "Previous boot: " + j4.summary + (j4.fatal ? `. Fatal report: ${j4.fatal}` : "") : boot ? j4.off ? "No boot log (boot argument bootlog=0)." : (j4.took_ms == null ? "Boot log, still booting" : `Boot log: ${(j4.took_ms / 1e3).toFixed(3)} s to the CLI`) + `, ${n(j4.text.length)} bytes` + (j4.dropped ? `; ${n(j4.dropped)} later lines not kept (32 KiB kept)` : "") : `RAM log, ${n(j4.text.length)} bytes` + (j4.dropped ? `; ${n(j4.dropped)} older lines dropped (64 KiB kept)` : "") + (j4.ram ? "" : "; also on the serial console (boot argument log=console)");
-        showLog();
-      } else $("loginfo").textContent = `Refused (${r4.status}): ${j4.error}`;
-    } catch (e4) {
-      $("loginfo").textContent = "Request failed: " + e4;
-    }
-    if ($("logfollow").checked) logTimer = setTimeout(loadLog, 3e3);
-  }
-  $("logq").oninput = showLog;
-  $("logload").onclick = loadLog;
-  $("logfollow").onchange = loadLog;
-  $("logwhich").onclick = (ev) => {
-    const b3 = ev.target.closest("[data-log]");
-    if (!b3 || b3.dataset.log === which) return;
-    which = b3.dataset.log;
-    for (const x4 of $("logwhich").children) x4.setAttribute("aria-pressed", String(x4 === b3));
-    $("logtext").scrollTop = 0;
-    loadLog();
-  };
-
   // src/pages/overview.tsx
   var cpuCores = [];
   var cpuEv = [];
@@ -1876,7 +1578,7 @@
         ] })
       ] }), box);
       $("cpucharts").append(box);
-      $("cpu" + c4).addEventListener("pointermove", (ev) => cpuHover(c4, ev));
+      $("cpu" + c4).addEventListener("pointermove", (ev2) => cpuHover(c4, ev2));
       $("cpu" + c4).addEventListener("pointerleave", () => {
         cpuEv[c4] = null;
         $("cputip" + c4).hidden = true;
@@ -1934,11 +1636,11 @@
     const left = hx * r4.width / W;
     tip.style.left = (left + 12 + tip.offsetWidth > r4.width ? left - 12 - tip.offsetWidth : left + 12) + "px";
   }
-  function cpuHover(c4, ev) {
-    cpuEv[c4] = ev;
+  function cpuHover(c4, ev2) {
+    cpuEv[c4] = ev2;
     const svg = $("cpu" + c4), m5 = svg.cpuMap, s3 = cpuCores[c4] || [];
     if (!m5 || !s3.length) return;
-    const r4 = svg.getBoundingClientRect(), px = (ev.clientX - r4.left) * m5.W / r4.width;
+    const r4 = svg.getBoundingClientRect(), px = (ev2.clientX - r4.left) * m5.W / r4.width;
     const i4 = Math.max(0, Math.min(s3.length - 1, Math.round((px - m5.L) / (m5.W - m5.L - m5.R) * (m5.N - 1)) - (m5.N - s3.length)));
     const [busy, dp, sv] = s3[i4], hx = m5.x(i4), ago2 = s3.length - 1 - i4;
     const h4 = $("hair" + c4);
@@ -1982,11 +1684,11 @@
     svg.lineMap = { x: x4, L: L2, R, W, N: N3 };
     if (lineEv[id]) lineHover(id, lineEv[id]);
   }
-  function lineHover(id, ev) {
-    lineEv[id] = ev;
+  function lineHover(id, ev2) {
+    lineEv[id] = ev2;
     const svg = $(id + "chart"), m5 = svg.lineMap, o5 = lines[id], s3 = o5?.s || [];
     if (!m5 || !s3.length) return;
-    const r4 = svg.getBoundingClientRect(), px = (ev.clientX - r4.left) * m5.W / r4.width;
+    const r4 = svg.getBoundingClientRect(), px = (ev2.clientX - r4.left) * m5.W / r4.width;
     const i4 = Math.max(0, Math.min(s3.length - 1, Math.round((px - m5.L) / (m5.W - m5.L - m5.R) * (m5.N - 1)) - (m5.N - s3.length)));
     const hx = m5.x(i4), h4 = $(id + "hair"), ago2 = (s3.length - 1 - i4) * cpuInterval;
     h4.setAttribute("x1", hx);
@@ -1996,7 +1698,7 @@
     placeTip($(id + "tip"), hx, r4, m5.W);
   }
   for (const id of ["temp", "mem"]) {
-    $(id + "chart").addEventListener("pointermove", (ev) => lineHover(id, ev));
+    $(id + "chart").addEventListener("pointermove", (ev2) => lineHover(id, ev2));
     $(id + "chart").addEventListener("pointerleave", () => {
       lineEv[id] = null;
       $(id + "tip").hidden = true;
@@ -2122,11 +1824,11 @@
     svg.rateMap = { x: x4, L: L2, R, W };
     if (rateEv) rateHover(rateEv);
   }
-  function rateHover(ev) {
-    rateEv = ev;
+  function rateHover(ev2) {
+    rateEv = ev2;
     const svg = $("ratechart"), m5 = svg.rateMap, s3 = rateHist;
     if (!m5 || !s3.length) return;
-    const r4 = svg.getBoundingClientRect(), px = (ev.clientX - r4.left) * m5.W / r4.width;
+    const r4 = svg.getBoundingClientRect(), px = (ev2.clientX - r4.left) * m5.W / r4.width;
     const i4 = Math.max(0, Math.min(s3.length - 1, Math.round((px - m5.L) / (m5.W - m5.L - m5.R) * (RATE_N - 1)) - (RATE_N - s3.length)));
     const hx = m5.x(i4), h4 = $("ratehair"), ago2 = (s3.length - 1 - i4) * RATE_STEP_S;
     h4.setAttribute("x1", hx);
@@ -2176,7 +1878,7 @@
     qHist.push({ t: t4, down: snap(st2.ingress ?? st2.interfaces[1]?.qdisc ?? null), up: snap(st2.interfaces[0]?.qdisc ?? null) });
     while (qHist.length > 2 && t4 - qHist[1].t >= Q_WINDOW_MS) qHist.shift();
   }
-  var ms2 = (us) => us < 100 ? "< 0.1 ms" : (us / 1e3).toFixed(us < 1e4 ? 1 : 0) + " ms";
+  var ms = (us) => us < 100 ? "< 0.1 ms" : (us / 1e3).toFixed(us < 1e4 ? 1 : 0) + " ms";
   function QRow({ name, color, a: a5, b: b3, now: now2 }) {
     if (!a5 || !b3 || b3.pkts < a5.pkts) return null;
     const pk = b3.pkts - a5.pkts, ep = b3.epkts - a5.epkts;
@@ -2192,11 +1894,11 @@
       b3.kbit ? /* @__PURE__ */ a2("div", { class: "fill", children: /* @__PURE__ */ a2("i", { style: { width: `${fill.toFixed(1)}%`, background: `var(${color})` } }) }) : null,
       /* @__PURE__ */ a2("div", { class: "qnums", children: [
         /* @__PURE__ */ a2("div", { children: [
-          /* @__PURE__ */ a2("b", { children: ep ? ms2((b3.eus - a5.eus) / ep) : "no pings" }),
+          /* @__PURE__ */ a2("b", { children: ep ? ms((b3.eus - a5.eus) / ep) : "no pings" }),
           /* @__PURE__ */ a2("span", { children: "pings" })
         ] }),
         /* @__PURE__ */ a2("div", { children: [
-          /* @__PURE__ */ a2("b", { children: pk ? ms2((b3.us - a5.us) / pk) : "–" }),
+          /* @__PURE__ */ a2("b", { children: pk ? ms((b3.us - a5.us) / pk) : "–" }),
           /* @__PURE__ */ a2("span", { children: "all packets" })
         ] })
       ] }),
@@ -2224,6 +1926,335 @@
       /* @__PURE__ */ a2(QRow, { name: "Upload", color: "--s2", a: a5.up, b: b3.up, now: r4?.tx })
     ] }), $("qrows"));
   }
+
+  // src/pages/lag.tsx
+  var N2 = 300;
+  var CAUSE = {
+    "cpu": ["This router", "Its processor had no time left for packets."],
+    "queue": ["This router's queue", "The pings waited inside the router. Check Traffic shaping."],
+    "line-full": ["Line full", "Your line was nearly full and a queue built up outside the router. A slightly lower shaping rate avoids it."],
+    "isp": ["Your line or ISP", "The ISP's gateway was slow or silent too, while your line had room."],
+    "beyond": ["Beyond your ISP's gateway", "The gateway answered as usual: nothing at home to change."],
+    "outside": ["Outside your home", "The ISP's gateway does not answer pings, so the ISP and the internet cannot be told apart."],
+    "wan-down": ["Connection lost", "The router lost its internet connection."]
+  };
+  var ms2 = (us) => (us / 1e3).toFixed(us < 1e4 ? 1 : 0) + " ms";
+  var now = (v4) => v4 == null ? "–" : v4 < 0 ? "no reply" : ms2(v4);
+  var secs = (s3) => s3 < 60 ? `${s3} s` : `${Math.floor(s3 / 60)} min${s3 % 60 ? ` ${s3 % 60} s` : ""}`;
+  function when(at_s, uptime_s, today = /* @__PURE__ */ new Date()) {
+    const d4 = new Date(today.getTime() - (uptime_s - at_s) * 1e3);
+    const t4 = d4.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return d4.toDateString() === today.toDateString() ? t4 : `${d4.toLocaleDateString([], { day: "numeric", month: "short" })} ${t4}`;
+  }
+  var Ping = ({ name, p: p3 }) => /* @__PURE__ */ a2("div", { children: [
+    /* @__PURE__ */ a2("span", { class: "muted", children: name }),
+    " ",
+    p3.worst_us ? /* @__PURE__ */ a2($2, { children: [
+      ms2(p3.usual_us),
+      " → ",
+      /* @__PURE__ */ a2("b", { children: ms2(p3.worst_us) })
+    ] }) : /* @__PURE__ */ a2("b", { children: "no replies" }),
+    p3.worst_us && p3.lost ? /* @__PURE__ */ a2("span", { class: "muted", children: [
+      " · ",
+      p3.lost,
+      " lost"
+    ] }) : null
+  ] });
+  function Row({ e: e4, up, both, live }) {
+    const [who, why] = CAUSE[e4.cause] ?? [e4.cause, ""];
+    const only = both && !(e4.v4 && e4.v6) ? ` Only IPv${e4.v4 ? 4 : 6} was affected.` : "";
+    return /* @__PURE__ */ a2("tr", { children: [
+      /* @__PURE__ */ a2("td", { class: "when", children: [
+        when(e4.at_s, up),
+        /* @__PURE__ */ a2("small", { children: [
+          live ? "now, " : "",
+          secs(e4.secs)
+        ] })
+      ] }),
+      /* @__PURE__ */ a2("td", { class: "pings", children: [
+        e4.v4 ? /* @__PURE__ */ a2(Ping, { name: "IPv4", p: e4.v4 }) : null,
+        e4.v6 ? /* @__PURE__ */ a2(Ping, { name: "IPv6", p: e4.v6 }) : null
+      ] }),
+      /* @__PURE__ */ a2("td", { children: [
+        /* @__PURE__ */ a2("b", { children: who }),
+        /* @__PURE__ */ a2("small", { children: [
+          why,
+          only
+        ] })
+      ] })
+    ] });
+  }
+  var map = null;
+  var ev = null;
+  function hover() {
+    if (!ev || !map?.s.length || !$("laghair")) return;
+    const { x: x4, L: L2, R, W, s: s3 } = map, r4 = $("lagchart").getBoundingClientRect(), px = (ev.clientX - r4.left) * W / r4.width;
+    const i4 = Math.max(0, Math.min(s3.length - 1, Math.round((px - L2) / (W - L2 - R) * (N2 - 1)) - (N2 - s3.length)));
+    const ago2 = s3.length - 1 - i4, [gw, v4, v6] = s3[i4], h4 = $("laghair"), lines3 = [[null, ago2 ? `${ago2} s ago` : "now"]];
+    h4.setAttribute("x1", x4(i4));
+    h4.setAttribute("x2", x4(i4));
+    h4.setAttribute("visibility", "visible");
+    if (v4 != null) lines3.push(["var(--s1)", "IPv4: " + now(v4)]);
+    if (v6 != null) lines3.push(["var(--s4)", "IPv6: " + now(v6)]);
+    if (gw != null) lines3.push(["var(--s3)", "ISP's gateway: " + now(gw)]);
+    if (lines3.length === 1) lines3.push([null, "no pings"]);
+    tipLines($("lagtip"), lines3);
+    placeTip($("lagtip"), x4(i4), r4, W);
+  }
+  function leave() {
+    ev = null;
+    $("lagtip").hidden = true;
+    $("laghair").setAttribute("visibility", "hidden");
+  }
+  function Chart({ lag, up }) {
+    const s3 = lag.history_us, W = Math.max($("lagcard").clientWidth - 34, 280), H2 = 220, L2 = 56, R = 6, T4 = 8, B3 = 20;
+    const top = Math.max(2e4, ...s3.flat().filter((v4) => v4 != null)) * 1.1;
+    const e4 = 10 ** Math.floor(Math.log10(top)), max = [1, 2, 5, 10].find((m5) => m5 * e4 >= top) * e4;
+    const x4 = (i4) => L2 + (W - L2 - R) * (N2 - s3.length + i4) / (N2 - 1);
+    const y5 = (v4) => T4 + (H2 - T4 - B3) * (1 - v4 / max);
+    map = { x: x4, L: L2, R, W, s: s3 };
+    const path = (k4) => s3.map((p3, i4) => {
+      const v4 = p3[k4], prev = i4 ? s3[i4 - 1][k4] : null;
+      return v4 == null || v4 < 0 ? "" : `${prev == null || prev < 0 ? "M" : "L"}${x4(i4).toFixed(1)} ${y5(v4).toFixed(1)}`;
+    }).join("");
+    const spans = [...lag.current ? [lag.current] : [], ...lag.events].map((v4) => ({ id: v4.id, a: s3.length - 1 - (up - v4.at_s), b: s3.length - 1 - (up - v4.at_s) + v4.secs })).filter((v4) => v4.b > 0);
+    return /* @__PURE__ */ a2("div", { class: "chart", children: [
+      /* @__PURE__ */ a2("svg", { id: "lagchart", onPointerMove: (e5) => {
+        ev = e5;
+        hover();
+      }, onPointerLeave: leave, viewBox: `0 0 ${W} ${H2}`, style: { height: `${H2}px` }, role: "img", "aria-label": "Ping to the gateway and the internet over the last 5 minutes", children: [
+        spans.map((v4) => /* @__PURE__ */ a2("rect", { class: "lagspan", x: x4(Math.max(v4.a, 0)), width: Math.max(x4(v4.b) - x4(Math.max(v4.a, 0)), 2), y: T4, height: H2 - T4 - B3 }, v4.id)),
+        [0, max / 2, max].map((v4) => /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2("line", { class: "grid", x1: L2, x2: W - R, y1: y5(v4), y2: y5(v4) }),
+          /* @__PURE__ */ a2("text", { x: L2 - 6, y: y5(v4) + 4, "text-anchor": "end", children: [
+            v4 / 1e3,
+            " ms"
+          ] })
+        ] })),
+        /* @__PURE__ */ a2("text", { x: L2, y: H2 - 4, children: "5 min ago" }),
+        /* @__PURE__ */ a2("text", { x: W - R, y: H2 - 4, "text-anchor": "end", children: "now" }),
+        /* @__PURE__ */ a2("path", { d: path(0), fill: "none", stroke: "var(--s3)", "stroke-width": "1.6", "stroke-linejoin": "round" }),
+        /* @__PURE__ */ a2("path", { d: path(1), fill: "none", stroke: "var(--s1)", "stroke-width": "2", "stroke-linejoin": "round" }),
+        /* @__PURE__ */ a2("path", { d: path(2), fill: "none", stroke: "var(--s4)", "stroke-width": "2", "stroke-linejoin": "round" }),
+        s3.map((p3, i4) => p3[1] === -1 || p3[2] === -1 ? /* @__PURE__ */ a2("line", { class: "laglost", x1: x4(i4), x2: x4(i4), y1: H2 - B3 - 8, y2: H2 - B3 }, i4) : null),
+        /* @__PURE__ */ a2("line", { id: "laghair", class: "hair", y1: T4, y2: H2 - B3, visibility: "hidden" })
+      ] }),
+      /* @__PURE__ */ a2("div", { id: "lagtip", class: "tip", hidden: true })
+    ] });
+  }
+  function stateOf(lag) {
+    const last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null];
+    const [, v4, v6] = lag.usual_us, [, t4, t6] = lag.targets;
+    if (!t4 && !t6) return { cls: "bad", text: "No internet connection", short: "Offline" };
+    if (lag.current) return { cls: "bad", text: "Lag now", short: "Lag now" };
+    const silent = [[t4, v4, last[1]], [t6, v6, last[2]]].filter(([t5, u4, l4]) => t5 && u4 == null && l4 === -1).map(([t5]) => t5);
+    if (silent.length) return { cls: "", text: `${silent.join(" and ")} does not answer`, short: "No answer" };
+    if (t4 && v4 == null || t6 && v6 == null) return { cls: "", text: "Learning the usual ping…", short: "Learning…" };
+    return { cls: "ok", text: "Good", short: "Good" };
+  }
+  function Card({ lag, up }) {
+    if (!lag) {
+      return /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2("h3", { children: [
+          "Is it my line? ",
+          /* @__PURE__ */ a2("span", { class: "pill", children: "Off" })
+        ] }),
+        /* @__PURE__ */ a2("p", { class: "hint", children: "When a game or a call lags, this shows whose fault it likely was. Once a second the router pings your ISP and the internet, and lists when the ping rose, for how long and the likely cause. Turn it on below." })
+      ] });
+    }
+    const last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null];
+    const [gw, v4, v6] = lag.usual_us, [, t4, t6] = lag.targets, state = stateOf(lag);
+    const has6 = !!t6 || lag.history_us.some((h4) => h4[2] != null);
+    const usual = (u4) => u4 != null ? `, usually ${ms2(u4)}` : "";
+    return /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("h3", { children: [
+        "Ping now ",
+        /* @__PURE__ */ a2("span", { class: `pill ${state.cls}`, children: state.text })
+      ] }),
+      /* @__PURE__ */ a2("div", { class: "stat", children: [
+        /* @__PURE__ */ a2("div", { children: [
+          /* @__PURE__ */ a2("b", { children: now(last[1]) }),
+          " ",
+          /* @__PURE__ */ a2("span", { children: [
+            "internet, IPv4",
+            usual(v4)
+          ] })
+        ] }),
+        has6 ? /* @__PURE__ */ a2("div", { children: [
+          /* @__PURE__ */ a2("b", { children: now(last[2]) }),
+          " ",
+          /* @__PURE__ */ a2("span", { children: [
+            "internet, IPv6",
+            usual(v6)
+          ] })
+        ] }) : null,
+        /* @__PURE__ */ a2("div", { children: [
+          /* @__PURE__ */ a2("b", { children: now(last[0]) }),
+          " ",
+          /* @__PURE__ */ a2("span", { children: [
+            "ISP's gateway",
+            usual(gw)
+          ] })
+        ] })
+      ] }),
+      /* @__PURE__ */ a2("div", { class: "legend", children: [
+        /* @__PURE__ */ a2("span", { children: [
+          /* @__PURE__ */ a2("i", { style: "background:var(--s1)" }),
+          "IPv4 (",
+          t4 ?? "–",
+          ")"
+        ] }),
+        has6 ? /* @__PURE__ */ a2("span", { children: [
+          /* @__PURE__ */ a2("i", { style: "background:var(--s4)" }),
+          "IPv6 (",
+          t6 ?? "–",
+          ")"
+        ] }) : null,
+        /* @__PURE__ */ a2("span", { children: [
+          /* @__PURE__ */ a2("i", { style: "background:var(--s3)" }),
+          "ISP's gateway"
+        ] }),
+        /* @__PURE__ */ a2("span", { children: [
+          /* @__PURE__ */ a2("i", { style: "background:var(--bad)" }),
+          "No reply"
+        ] }),
+        /* @__PURE__ */ a2("span", { children: "shaded: lag" })
+      ] }),
+      /* @__PURE__ */ a2(Chart, { lag, up })
+    ] });
+  }
+  var KEPT = 50;
+  function Events({ lag, up }) {
+    const both = !!lag.targets[1] && (!!lag.targets[2] || lag.history_us.some((h4) => h4[2] != null));
+    return /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("h3", { children: "Lags since the router started" }),
+      lag.events.length || lag.current ? /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { children: [
+        /* @__PURE__ */ a2("thead", { children: /* @__PURE__ */ a2("tr", { children: [
+          /* @__PURE__ */ a2("th", { children: "When" }),
+          /* @__PURE__ */ a2("th", { children: "Ping" }),
+          /* @__PURE__ */ a2("th", { children: "Likely cause" })
+        ] }) }),
+        /* @__PURE__ */ a2("tbody", { children: [
+          lag.current ? /* @__PURE__ */ a2(Row, { e: lag.current, up, both, live: true }) : null,
+          lag.events.map((e4) => /* @__PURE__ */ a2(Row, { e: e4, up, both }, e4.id))
+        ] })
+      ] }) }) : /* @__PURE__ */ a2("p", { class: "hint", children: "No lag seen since the monitor started." }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: [
+        "If a game lags while nothing shows here, look at the game's server or the PC itself.",
+        lag.events.length >= KEPT ? /* @__PURE__ */ a2($2, { children: [
+          " The last ",
+          KEPT,
+          " are listed; older ones are in the ",
+          /* @__PURE__ */ a2("a", { href: "#/logs", children: "log" }),
+          "."
+        ] }) : null
+      ] })
+    ] });
+  }
+  function LagTile({ lag, up }) {
+    const s3 = stateOf(lag), last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null], e4 = lag.events[0];
+    return /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("span", { children: [
+        "Lag monitor",
+        /* @__PURE__ */ a2("b", { children: /* @__PURE__ */ a2("span", { class: s3.cls === "ok" ? "up" : s3.cls === "bad" ? "down" : "", children: s3.short }) })
+      ] }),
+      /* @__PURE__ */ a2("b", { children: now(lag.targets[1] ? last[1] : last[2]) }),
+      /* @__PURE__ */ a2("small", { children: e4 ? `last lag ${when(e4.at_s, up)}, ${secs(e4.secs)}` : "no lag seen" })
+    ] });
+  }
+  var shown = null;
+  function drawLag() {
+    if (!shown) return;
+    const lag = shown.lag, up = shown.uptime_s;
+    J(/* @__PURE__ */ a2(Card, { lag, up }), $("lagcard"));
+    hover();
+    $("lagevents").hidden = !lag;
+    J(lag ? /* @__PURE__ */ a2(Events, { lag, up }) : null, $("lagevents"));
+  }
+  function renderLag(st2) {
+    shown = st2;
+    $("lagtile").hidden = !st2.lag;
+    $("timetile").hidden = !!st2.lag;
+    J(st2.lag ? /* @__PURE__ */ a2(LagTile, { lag: st2.lag, up: st2.uptime_s }) : null, $("lagtile"));
+    if (!$("lagcard").closest(".page").hidden) drawLag();
+  }
+
+  // src/pages/logs.ts
+  var logText = "";
+  var logTimer = null;
+  var which = "run";
+  function showLog(keepTop) {
+    const q2 = $("logq").value.trim().toLowerCase();
+    const lines3 = logText.split("\n");
+    const shown2 = q2 ? lines3.filter((x4) => x4.toLowerCase().includes(q2)) : lines3;
+    const pre = $("logtext"), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+    const fromEnd = pre.scrollHeight - pre.scrollTop;
+    pre.textContent = shown2.join("\n");
+    $("logcount").textContent = q2 ? `${n(shown2.length)} of ${n(lines3.length)} lines` : "";
+    if (keepTop) pre.scrollTop = pre.scrollHeight - fromEnd;
+    else if (atEnd || !q2) pre.scrollTop = pre.scrollHeight;
+  }
+  var diskOlder = null;
+  var diskBytes = 0;
+  async function loadDiskLog(older) {
+    const { r: r4, j: j4 } = await api("GET", "/api/log/disk" + (older ? `?before=${diskOlder}` : ""));
+    if (!r4.ok) {
+      $("loginfo").textContent = `Not available (${r4.status}): ${j4.error}`;
+      logText = "";
+      showLog();
+      $("logolder").hidden = true;
+      return;
+    }
+    logText = older ? j4.text + logText : j4.text;
+    diskBytes = older ? diskBytes + j4.text.length : j4.text.length;
+    diskOlder = j4.older;
+    $("logolder").hidden = diskOlder == null;
+    $("loginfo").textContent = `Saved on the data partition: ${n(diskBytes)} bytes shown` + (diskOlder == null ? ", all there is" : "; Older loads more") + ". Times are UTC where the router knew the time when it saved them, else uptime. Saved every 5 minutes (sooner when busy) and before a reboot or an upgrade.";
+    showLog(older);
+  }
+  $("logolder").onclick = async () => {
+    try {
+      await loadDiskLog(true);
+    } catch (e4) {
+      $("loginfo").textContent = "Request failed: " + e4;
+    }
+  };
+  async function loadLog() {
+    clearTimeout(logTimer);
+    if (page !== "logs") return;
+    if (!authAvailable) {
+      $("loginfo").textContent = "The log needs a login, and logins are disabled (boot with mgmt_pass=…).";
+      return;
+    }
+    try {
+      const boot = which === "boot", prev = which === "prev";
+      $("logolder").hidden = true;
+      if (which === "disk") {
+        await loadDiskLog(false);
+        return;
+      }
+      const { r: r4, j: j4 } = await api("GET", boot ? "/api/log/boot" : prev ? "/api/log/prev" : "/api/log");
+      if (r4.ok) {
+        logText = j4.off || prev && j4.state !== "ok" ? "" : j4.text;
+        $("loginfo").textContent = prev ? "Previous boot: " + j4.summary + (j4.fatal ? `. Fatal report: ${j4.fatal}` : "") : boot ? j4.off ? "No boot log (boot argument bootlog=0)." : (j4.took_ms == null ? "Boot log, still booting" : `Boot log: ${(j4.took_ms / 1e3).toFixed(3)} s to the CLI`) + `, ${n(j4.text.length)} bytes` + (j4.dropped ? `; ${n(j4.dropped)} later lines not kept (32 KiB kept)` : "") : `RAM log, ${n(j4.text.length)} bytes` + (j4.dropped ? `; ${n(j4.dropped)} older lines dropped (64 KiB kept)` : "") + (j4.ram ? "" : "; also on the serial console (boot argument log=console)");
+        showLog();
+      } else $("loginfo").textContent = `Refused (${r4.status}): ${j4.error}`;
+    } catch (e4) {
+      $("loginfo").textContent = "Request failed: " + e4;
+    }
+    if ($("logfollow").checked) logTimer = setTimeout(loadLog, 3e3);
+  }
+  $("logq").oninput = showLog;
+  $("logload").onclick = loadLog;
+  $("logfollow").onchange = loadLog;
+  $("logwhich").onclick = (ev2) => {
+    const b3 = ev2.target.closest("[data-log]");
+    if (!b3 || b3.dataset.log === which) return;
+    which = b3.dataset.log;
+    for (const x4 of $("logwhich").children) x4.setAttribute("aria-pressed", String(x4 === b3));
+    $("logtext").scrollTop = 0;
+    loadLog();
+  };
 
   // src/nav.ts
   var PAGES = [...document.querySelectorAll(".page")].map((p3) => p3.dataset.page);
@@ -3163,8 +3194,8 @@
   document.addEventListener("click", (e4) => {
     for (const m5 of document.querySelectorAll(".msel")) if (!m5.contains(e4.target) && !m5.querySelector(".msel-panel").hidden) m5.msel.open(false);
   });
-  for (const ev of ["scroll", "resize"]) {
-    addEventListener(ev, () => {
+  for (const ev2 of ["scroll", "resize"]) {
+    addEventListener(ev2, () => {
       for (const m5 of document.querySelectorAll(".msel")) if (!m5.querySelector(".msel-panel").hidden) m5.msel.place();
     }, true);
   }
@@ -3445,8 +3476,8 @@
   $("bkdlg").onclose = () => {
     $("bkpass").value = "";
   };
-  $("bkform").onsubmit = async (ev) => {
-    ev.preventDefault();
+  $("bkform").onsubmit = async (ev2) => {
+    ev2.preventDefault();
     $("bkdlgmsg").textContent = "…";
     try {
       const r4 = await fetch("/api/backup", { cache: "no-store", headers: { "X-Leatos-UI": "1", Authorization: "Basic " + b64("admin:" + $("bkpass").value) } });
@@ -4432,8 +4463,8 @@
   };
   $("wgncancel").onclick = () => $("wgdlg").close();
   $("wgdone").onclick = () => $("wgdlg").close();
-  $("wgnew").onsubmit = (ev) => {
-    ev.preventDefault();
+  $("wgnew").onsubmit = (ev2) => {
+    ev2.preventDefault();
     const name = $("wgnname").value.trim(), addr2 = $("wgnaddr").value.trim(), host = $("wgnhost").value.trim();
     const say2 = (t4) => {
       $("wgnmsg").textContent = t4;
@@ -4703,15 +4734,15 @@ AllowedIPs = ${allowed}
     if (focus) $("leases").querySelector(`[data-sort="${focus}"]`)?.focus();
   }
   $("clientq").oninput = showLeases;
-  $("clientnets").onclick = (ev) => {
-    const b3 = ev.target.closest("button[data-net]");
+  $("clientnets").onclick = (ev2) => {
+    const b3 = ev2.target.closest("button[data-net]");
     if (b3) {
       netFilter = b3.dataset.net;
       showLeases();
     }
   };
-  $("leases").onclick = async (ev) => {
-    const s3 = ev.target.closest("[data-sort]");
+  $("leases").onclick = async (ev2) => {
+    const s3 = ev2.target.closest("[data-sort]");
     if (s3) {
       const k4 = s3.dataset.sort;
       leaseSort = k4 === leaseSort.k ? { k: k4, dir: -leaseSort.dir } : { k: k4, dir: LEASE_COLS.find((x4) => x4.k === k4).desc ? -1 : 1 };
@@ -4720,7 +4751,7 @@ AllowedIPs = ${allowed}
       $("leases").querySelector(`[data-sort="${k4}"]`)?.focus();
       return;
     }
-    const cp = ev.target.closest("[data-copy]");
+    const cp = ev2.target.closest("[data-copy]");
     if (cp) {
       if (await copyText(cp.dataset.copy)) {
         leaseCopied = { text: cp.dataset.copy, until: Date.now() + 1500 };
@@ -4729,12 +4760,12 @@ AllowedIPs = ${allowed}
       }
       return;
     }
-    const un = ev.target.closest("[data-unreserve]");
+    const un = ev2.target.closest("[data-unreserve]");
     if (un) {
       reservationRows(un.dataset.unreserve).forEach((tr) => tr.querySelector("button")?.click());
       return;
     }
-    const mac = ev.target.dataset?.reserve;
+    const mac = ev2.target.dataset?.reserve;
     const d4 = mac && st.dhcp_leases.find((x4) => x4.mac === mac);
     if (!d4) return;
     const lease = { mac: d4.mac, ip: d4.ip, hostname: d4.hostname ?? "" };
@@ -4837,8 +4868,8 @@ AllowedIPs = ${allowed}
     openLast(zones, "zones", "name");
     updatePending();
   };
-  $("zones").addEventListener("change", (ev) => {
-    if (ev.target.dataset.key === "name") rezone();
+  $("zones").addEventListener("change", (ev2) => {
+    if (ev2.target.dataset.key === "name") rezone();
   });
   var PROTOS = ["any", "tcp", "udp", "tcp+udp", "icmp"];
   var rules = new List(
@@ -5588,8 +5619,8 @@ AllowedIPs = ${allowed}
     requestAnimationFrame(() => $("nets").querySelector('.netedit:not([hidden]) [data-key="name"]')?.focus());
     updatePending();
   }
-  $("nets").addEventListener("change", (ev) => {
-    if (ev.target.dataset.key === "name") {
+  $("nets").addEventListener("change", (ev2) => {
+    if (ev2.target.dataset.key === "name") {
       renderMdns(readMdns());
       renderMdnsProxy(readMdnsProxy());
       renderBlocklists(readBlocklists());
@@ -6076,8 +6107,8 @@ AllowedIPs = ${allowed}
     $("wanmodehint").textContent = HINT[m5] ?? "";
   }
   $("wanmode").addEventListener("change", pppoeVisibility);
-  $("wanseg").addEventListener("click", (ev) => {
-    const b3 = ev.target.closest("[data-mode]");
+  $("wanseg").addEventListener("click", (ev2) => {
+    const b3 = ev2.target.closest("[data-mode]");
     const s3 = $("wanmode");
     if (!b3 || s3.value === b3.dataset.mode) return;
     s3.value = b3.dataset.mode;
@@ -6302,16 +6333,16 @@ AllowedIPs = ${allowed}
     $("pmsg").className = "msg" + (err ? " err" : "");
     updatePending();
   };
-  document.addEventListener("input", (ev) => {
-    if (ev.target.closest("form.cfg")) {
+  document.addEventListener("input", (ev2) => {
+    if (ev2.target.closest("form.cfg")) {
       if ($("pmsg").className.includes("err")) pSay("");
       updatePending();
     }
   });
-  document.addEventListener("change", (ev) => {
-    if (ev.target.closest("form.cfg")) updatePending();
+  document.addEventListener("change", (ev2) => {
+    if (ev2.target.closest("form.cfg")) updatePending();
   });
-  for (const f5 of document.querySelectorAll("form.cfg")) f5.onsubmit = (ev) => ev.preventDefault();
+  for (const f5 of document.querySelectorAll("form.cfg")) f5.onsubmit = (ev2) => ev2.preventDefault();
   setEdited(updatePending);
   function markIssues(issues) {
     document.querySelectorAll("form.cfg .bad").forEach((e4) => e4.classList.remove("bad"));
@@ -6366,8 +6397,8 @@ AllowedIPs = ${allowed}
     ] }) : /* @__PURE__ */ a2("tr", { children: /* @__PURE__ */ a2("td", { children: "No changes." }) }), $("difftab"));
     if (!$("reviewdlg").open) $("reviewdlg").showModal();
   }
-  $("reviewdlg").onclick = (ev) => {
-    if (ev.target.hasAttribute?.("data-close")) $("reviewdlg").close();
+  $("reviewdlg").onclick = (ev2) => {
+    if (ev2.target.hasAttribute?.("data-close")) $("reviewdlg").close();
   };
   $("review").onclick = () => showReview();
   $("newreload").onclick = () => location.reload();
@@ -6461,8 +6492,8 @@ AllowedIPs = ${allowed}
       $("bkmsg").textContent = "Could not load the values in effect: " + e4;
     }
   };
-  $("export").onclick = async (ev) => {
-    ev.preventDefault();
+  $("export").onclick = async (ev2) => {
+    ev2.preventDefault();
     $("bkmsg").textContent = "";
     try {
       const { r: r4, j: j4 } = await api("GET", "/api/config", { raw: true });
@@ -7229,8 +7260,8 @@ AllowedIPs = ${allowed}
   document.addEventListener("focusout", (e4) => {
     if (e4.target === sel) closeMenu();
   });
-  for (const ev of ["scroll", "resize"]) {
-    addEventListener(ev, (e4) => {
+  for (const ev2 of ["scroll", "resize"]) {
+    addEventListener(ev2, (e4) => {
       if (sel && e4.target !== panel) place();
     }, true);
   }

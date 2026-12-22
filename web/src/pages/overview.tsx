@@ -59,7 +59,7 @@ export function drawCpu(c) {
   svg.cpuMap = { x, L, R, W, N };
   if (cpuEv[c]) cpuHover(c, cpuEv[c]);
 }
-function tipLines(tip, lines) {
+export function tipLines(tip, lines) {
   tip.replaceChildren(...lines.map(([color, text]) => {
     const d = document.createElement("div");
     if (color) { const k = document.createElement("i"); k.style.background = color; d.append(k); }
@@ -68,7 +68,7 @@ function tipLines(tip, lines) {
   }));
   tip.hidden = false;
 }
-function placeTip(tip, hx, r, W) {
+export function placeTip(tip, hx, r, W) {
   const left = hx * r.width / W;
   tip.style.left = (left + 12 + tip.offsetWidth > r.width ? left - 12 - tip.offsetWidth : left + 12) + "px";
 }
