@@ -60,7 +60,7 @@ function show(j: Status) {
   $("wanstate").replaceChildren(el("i", { className: `dot ${wanUp ? "up" : "down"}` }), `WAN ${wanUp ? l.addr : "down"}`);
 
   // Overview tiles
-  $("t-wan").replaceChildren(el("span", { className: wanUp ? "up" : "down", textContent: wanUp ? "Online" : "Offline" }));
+  $("t-wan").replaceChildren(el("span", { className: wanUp ? "" : "down", textContent: wanUp ? "Online" : "Offline" }));
   // One short line each: the IPv4 address (no /32, the gateway on hover and on the WAN page) and
   // IPv6: the prefix from the ISP, else the WAN's own address, else how far it got (none while off).
   const v4 = l ? `${l.addr.replace(/\/32$/, "")}${p ? " · PPPoE" : ""}` : (p ? "PPPoE: " + p.state : "no lease");

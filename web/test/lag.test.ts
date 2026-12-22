@@ -39,7 +39,7 @@ test("the Overview's tile: state, ping, the last problem", () => {
   show(lag());
   assert.match(tile().textContent, /^InternetGood8\.2 msno problems seen/);
   show(lag({ events: [event()] }));
-  assert.match(tile().textContent, /last problem .*, 6 s$/);
+  assert.match(tile().textContent, /last problem \d.*\d/);
   show(lag({ current: event() }));
   assert.equal(tile().querySelector(".down").textContent, "Problem");
   show(lag({ targets: ["203.0.113.1", null, "2606:4700:4700::1111"], history_us: [[3000, null, 9100]] }));
