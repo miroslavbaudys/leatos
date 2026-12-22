@@ -899,6 +899,7 @@ pub async fn run(
 ) {
     let mut pinger = Pinger::new();
     let mut connection = crate::net::connection_quality::ConnectionQuality::new();
+    let mut traffic = crate::net::traffic::Traffic::new();
     // Network slots as bring_up placed them (`stack::place_networks`).
     let (mut slots, links, _) = stack::place_networks(&[]);
     let mut services = LanServices::new(&mut hosts, &links);
@@ -909,6 +910,7 @@ pub async fn run(
     // The saved blocklist set: blocking works before the WAN is up.
     if let Some(st) = store.as_mut() {
         crate::datapart::load_blocklists(st, &mut services).await;
+        crate::datapart::load_traffic(st, true).await;
     }
     let mut mgmt = Mgmt::new(&mut hosts, &links, store.is_some());
     let mut cli = Cli::new(store.is_some());
@@ -997,6 +999,7 @@ pub async fn run(
         }
         pinger.step(sh);
         connection.step(sh, pinger.target);
+        traffic.step(sh, &services);
         let wg_next = wg.step(sh);
         if let Some(w) = wan6.as_mut()
             && w.step(&mut hosts[0], sh, now_ms())
@@ -1015,6 +1018,15 @@ pub async fn run(
         // A data partition made or formatted: the set goes there now.
         if crate::datapart::take_changed() {
             services.blocklist_save_soon();
+            if let Some(st) = store.as_mut() {
+                crate::datapart::load_traffic(st, false).await;
+            }
+        }
+        // The traffic history: saved every hour, or just deleted.
+        if let Some(st) = store.as_mut()
+            && let Some(job) = crate::net::traffic::job(false)
+        {
+            serve_during(crate::datapart::traffic_job(st, job), &mut hosts, &mut services, sh).await;
         }
         // Lists changed: the set goes to the data partition (megabytes:
         // DNS and DHCP are served meanwhile).
@@ -1193,8 +1205,9 @@ pub async fn run(
         if let Some(action) = action {
             // Leases first, so the next boot (or kernel) gets them back.
             leases.save(store.as_mut(), &services).await;
-            // The log so far onto the data partition.
+            // The traffic history and the log so far onto the data partition.
             if let Some(st) = store.as_mut() {
+                crate::datapart::traffic_flush(st).await;
                 crate::datapart::log_flush(st).await;
             }
             // Then the store disk: flushed, and in standby before a power-off
@@ -1247,7 +1260,7 @@ pub async fn run(
         if let Some(at) = pinger.deadline() {
             delay = delay.min(at.saturating_duration_since(timer::Instant::now()));
         }
-        if let Some(ns) = connection.next_ns() {
+        for ns in [connection.next_ns(), traffic.next_ns()].into_iter().flatten() {
             delay = delay.min(Duration::from_nanos(ns.saturating_sub(crate::net::datapath::now_ns())));
         }
         if let Some(w) = &wan6 {

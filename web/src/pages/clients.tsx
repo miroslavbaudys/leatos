@@ -99,6 +99,12 @@ export function showLeases() {
   // Keep keyboard focus on a column heading across the 2 s redraw.
   if (focus) $("leases").querySelector(`[data-sort="${focus}"]`)?.focus();
 }
+/** Only this device (its name, or an address), on any network: the field's × shows all again. */
+export function findClient(q: string) {
+  $("clientq").value = q;
+  netFilter = "";
+  showLeases();
+}
 $("clientq").oninput = showLeases;
 $("clientnets").onclick = (ev) => {
   const b = (ev.target as HTMLElement).closest<HTMLElement>("button[data-net]");

@@ -60,6 +60,10 @@ pub enum Route {
     Disk,
     /// Start a self-test on the store disk: extended or short.
     DiskSelfTest(bool),
+    /// `GET /api/traffic[?range=day|week|month][&tz=MINUTES]`: per device
+    /// (docs/traffic.md).
+    Traffic,
+    TrafficClear,
     /// `POST /api/storage/data/{create,format}[/confirm]`: the data
     /// partition (docs/data-partition.md §5.2): the plan, or with
     /// `/confirm` (within a minute of it) written.
@@ -123,6 +127,8 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/logout" => (Post, Route::Logout),
         "/api/dns/block/update" => (Post, Route::BlockUpdate),
         "/api/dns/block/test" => (Get, Route::BlockTest),
+        "/api/traffic" => (Get, Route::Traffic),
+        "/api/traffic/clear" => (Post, Route::TrafficClear),
         "/api/log" => (Get, Route::Log),
         "/api/log/boot" => (Get, Route::LogBoot),
         "/api/log/prev" => (Get, Route::LogPrev),
@@ -177,6 +183,8 @@ impl Route {
             | Self::Restore { .. }
             | Self::Login
             | Self::BlockUpdate
+            | Self::Traffic
+            | Self::TrafficClear
             | Self::Log
             | Self::LogBoot
             | Self::LogPrev
@@ -285,6 +293,8 @@ mod tests {
         (Post, "/api/restore/check", Route::RestoreCheck, Login),
         (Post, "/api/restore", Route::Restore { power_off: false }, Login),
         (Post, "/api/dns/block/update", Route::BlockUpdate, Login),
+        (Get, "/api/traffic", Route::Traffic, Login),
+        (Post, "/api/traffic/clear", Route::TrafficClear, Login),
         (Get, "/api/log", Route::Log, Login),
         (Get, "/api/log/boot", Route::LogBoot, Login),
         (Get, "/api/log/prev", Route::LogPrev, Login),

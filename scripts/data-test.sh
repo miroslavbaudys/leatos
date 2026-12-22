@@ -120,13 +120,13 @@ IMG="$WORK/a.img"
 "$LEATSTORE" create "$IMG" --data-mib 32 >/dev/null
 ID=$("$LEATSTORE" id "$IMG")
 boot normal "$IMG"
-expect_log "data partition found on the store's disk" "store at LBA .*; data partition p2 at LBA [0-9]*, 32 MiB, areas blocklst (2 x 7 MiB), log (ring 17 MiB)"
+expect_log "data partition found on the store's disk" "store at LBA .*; data partition p2 at LBA [0-9]*, 32 MiB, areas blocklst (2 x 7 MiB), log (ring 13 MiB), traffic (2 x 2 MiB)"
 wait_count 1 "boot recorded as batch" "$T" || true
 expect_log "the boot log is recorded as batch 1" "data            : boot recorded as batch 1 ("
 send "storage data status"
 expect "storage data status names the partition" "^data partition p2: 32 MiB of the 49 MiB disk, header copy 0 generation 1"
 expect "  ... and the blob area" "^  blocklst 2 x 7 MiB, 0 KiB used (0 %); A: empty   B: empty"
-expect "  ... and the log ring with the boot" "^  log      ring 17 MiB, 1 of 17 blocks in use (5 %), next batch 2; newest: batch 1: boot log, "
+expect "  ... and the log ring with the boot" "^  log      ring 13 MiB, 1 of 13 blocks in use (7 %), next batch 2; newest: batch 1: boot log, "
 MARK="mark-before-reboot-$$"
 send "log mark $MARK"
 expect "log mark" "^marked"
@@ -137,7 +137,7 @@ n=$(count "data            : boot recorded as batch")
 printf 'reboot\r' >&3
 wait_count $((n + 1)) "data            : boot recorded as batch" $((T * 2)) || true
 expect_log "after a reboot: batch 2 = the lines before it, batch 3 = the new boot log" "data            : boot recorded as batch 3 ("
-expect_log "  ... found where batch 2 ended" "log ring: 1 of 17 blocks in use, next batch 3 (block 0, sector "
+expect_log "  ... found where batch 2 ended" "log ring: 1 of 13 blocks in use, next batch 3 (block 0, sector "
 send "log mark after-the-reboot"
 send "log disk 400"
 OUT2=$(echo "$OUT" | grep -aoE -- "---- boot [0-9]+|mark-before-reboot-[0-9]+|after-the-reboot" | sed 's/mark-before-reboot-[0-9]*/mark-before/' | tr '\n' ' ' || true)
@@ -220,7 +220,7 @@ send "storage data create yes"
 expect "yes before the plan is shown: refused" "error: no plan shown in the last minute"
 send "storage data create"
 expect "create shows the partition" "^would create p2, type 0xda: 46 MiB from LBA 34816 (17 MiB) to 63 MiB of the 64 MiB disk"
-expect "  ... its areas" "^areas: blocklst (2 x 11 MiB), log (ring 23 MiB)"
+expect "  ... its areas" "^areas: blocklst (2 x 11 MiB), log (ring 19 MiB), traffic (2 x 2 MiB)"
 expect "  ... asks for yes" 'type "storage data create yes" within 60 s'
 if [[ "$(mbr_hash "$IMG")" == "$BEFORE" ]]; then pass "  ... nothing written yet (MBR unchanged)"; else fail "  ... nothing written yet (MBR unchanged)"; fi
 send "storage data create yes"
@@ -231,7 +231,7 @@ expect "create again: refused" "error: p2 is the data partition already"
 n=$(count "data            : boot recorded as batch")
 printf 'reboot\r' >&3
 wait_count $((n + 1)) "data            : boot recorded as batch" $((T * 2)) || true
-expect_log "the next boot finds it" "data partition p2 at LBA 34816, 46 MiB, areas blocklst (2 x 11 MiB), log (ring 23 MiB)"
+expect_log "the next boot finds it" "data partition p2 at LBA 34816, 46 MiB, areas blocklst (2 x 11 MiB), log (ring 19 MiB), traffic (2 x 2 MiB)"
 expect_log "  ... and records its boot log as batch 3 (1: at the create, 2: before the reboot)" "data            : boot recorded as batch 3 ("
 stop
 SHOW=$("$LEATSTORE" data show "$IMG" 2>&1 || true)

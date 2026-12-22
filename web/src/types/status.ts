@@ -58,6 +58,8 @@ export interface Status {
   disk_health: DiskHealth[];
   /** null: off. */
   connection?: ConnectionQuality | null;
+  /** Left out by a router from before it. */
+  traffic?: { on: boolean; disk?: boolean; rows: number; hours: number; report_max_us: number };
   memory: Memory | null;
   microcode: { cpu: string; levels: (string | null)[] } | null;
   wan_lease: WanLease | null;
@@ -143,6 +145,17 @@ export interface ConnectionQuality {
   /** Newest first. */
   events: ConnectionEvent[];
   history_us: Triple<number>[];
+}
+
+/** `GET /api/traffic` (kernel/src/net/traffic.rs): traffic per step and device. */
+export interface TrafficReport {
+  on: boolean; hours_per_step: number; steps: number;
+  /** When step 0 began, seconds since 1970; null: the router has no time yet. */
+  start: number | null;
+  /** [name, network]; network "" = devices that share one line. */
+  devices: [string, string][];
+  /** [step, index into devices, bytes down, bytes up]. */
+  cells: [number, number, number, number][];
 }
 
 /** Milli-°C. */

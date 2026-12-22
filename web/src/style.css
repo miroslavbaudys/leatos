@@ -103,6 +103,8 @@
   label.search { position:relative; display:block; margin:0; flex:1 1 220px; max-width:360px; }
   label.search svg.i { position:absolute; left:10px; top:50%; translate:0 -50%; width:16px; height:16px; color:var(--muted); pointer-events:none; }
   label.search input { width:100%; padding-left:34px; }
+  /* Its × stays while there is text (Chrome shows it only with the focus or the mouse on the field). */
+  .search input:not(:placeholder-shown)::-webkit-search-cancel-button { opacity:1; pointer-events:auto; cursor:pointer; }
   .seg { display:inline-flex; flex-wrap:wrap; gap:2px; padding:3px; border-radius:calc(var(--rs) + 1px); background:var(--raised); }
   .seg[hidden] { display:none; }
   .seg > button { background:transparent; border:0; color:var(--muted); min-height:30px; padding:4px 12px; border-radius:6px; }
@@ -136,7 +138,6 @@
   .msel-btn { width:100%; font-weight:400; display:flex; align-items:center; gap:8px; background:var(--bg); color:var(--fg); border:1px solid var(--line); text-align:left; }
   .msel-btn > span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .msel-btn > span.none { color:var(--muted); }
-  .msel-btn::after { content:"▾"; color:var(--muted); }
   .msel-btn[aria-expanded=true] { border-color:var(--accent); }
   .msel.changed .msel-btn { border-color:var(--warn); }
   .msel-btn:disabled { opacity:.45; }
@@ -175,7 +176,8 @@
   input, button, select, textarea { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:var(--rs); background:var(--bg); color:var(--fg); max-width:100%; min-height:36px; }
   /* Drop-downs: our own arrow, 12 px in from the edge (the browser's sits on it). Drawn with two
      gradients: the CSP allows no data: images. */
-  select:not([multiple]) { appearance:none; padding-right:32px;
+  select:not([multiple]) { appearance:none; }
+  select:not([multiple]), .msel-btn { padding-right:32px;
     background-image:linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
     background-position:calc(100% - 17px) 50%, calc(100% - 12px) 50%; background-size:5px 5px; background-repeat:no-repeat; }
   input:focus-visible, select:focus-visible, textarea:focus-visible { outline:3px solid var(--accentbg); border-color:var(--accent); }
@@ -327,7 +329,7 @@
   /* ---- charts */
   .legend { display:flex; gap:16px; flex-wrap:wrap; color:var(--muted); font-size:12px; margin-bottom:4px; }
   .legend i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align:0; }
-  .stat { display:flex; gap:20px; align-items:baseline; flex-wrap:wrap; margin:6px 0; }
+  .stat { display:flex; gap:2px 20px; align-items:baseline; flex-wrap:wrap; margin:6px 0; }
   .stat b { font-size:22px; font-weight:650; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
   .stat span { color:var(--muted); }
   .chart { position:relative; }
@@ -341,6 +343,23 @@
   .duo > .card:first-child { display:flex; flex-direction:column; }
   .duo > .card:first-child .chart { flex:1; min-height:150px; } .duo > .card:first-child .chart svg { position:absolute; inset:0; height:100%; }
   .duo > .card { margin:0; flex:1 1 300px; } .duo > .card:first-child { flex:2 1 480px; }
+  .trbar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:12px; }
+  .sum { display:flex; flex-wrap:wrap; gap:8px 44px; margin-bottom:14px; }
+  .sum span { display:block; color:var(--muted); font-size:12px; font-weight:500; }
+  .sum i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+  .sum b { font-size:26px; line-height:1.4; font-weight:650; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+  /* Rows of a list: the text and bars line up with the card's title, the highlight reaches 10 px further. */
+  .use { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:4px 12px; width:calc(100% + 20px); max-width:none; margin:0 -10px; padding:9px 10px;
+         text-align:left; background:none; border:0; border-radius:var(--rs); color:var(--fg); font-weight:400; }
+  .use:hover:not(:disabled) { background:var(--raised); filter:none; }
+  .use[aria-expanded=true], .use[aria-expanded=true]:hover:not(:disabled) { background:var(--accentbg); box-shadow:inset 3px 0 0 var(--accent); }
+  .use b { font-weight:600; } .use small { color:var(--muted); font-size:12px; margin-left:8px; }
+  .use .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .use .v { font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .use .v span { display:inline-block; min-width:84px; text-align:right; }
+  .use .track { grid-column:1 / -1; display:flex; height:8px; border-radius:4px; background:var(--raised); overflow:hidden; }
+  .use:hover .track, .use[aria-expanded=true] .track { background:var(--line); }
+  .usemore { padding:8px 0 12px; } .usemore .chart { margin-bottom:6px; }
+  .use .track i { flex:none; min-width:1px; } .use .track .down { background:var(--s1); } .use .track .up { background:var(--s2); }
   #connectioncard .stat { margin:10px 0; } #connectioncard .stat b { font-size:20px; }
   #connectioncard svg .problemspan { fill:var(--warn); opacity:.16; } #connectioncard svg .lostping { stroke:var(--bad); stroke-width:2; }
   #connectionevents td.when, #connectionevents td.pings { white-space:nowrap; } #connectionevents td small { display:block; color:var(--muted); }
@@ -361,8 +380,8 @@
   .dnscache { margin-bottom:14px; } .dnscache .fill { max-width:none; }
   #dnsst h4 { margin:0 0 4px; font-size:13px; font-weight:600; }
   #dnsst .tw td { vertical-align:middle; }
-  /* Overview: the cores side by side, two a row where they fit. */
-  #cpucharts { display:grid; gap:4px 28px; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); }
+  /* Overview: the cores side by side, two a row where they fit (40 %: never three). */
+  #cpucharts { display:grid; gap:4px 28px; grid-template-columns:repeat(auto-fit, minmax(max(340px, 40%), 1fr)); }
   #cpucharts .chart svg { height:auto; }
   #cpucharts .stat b { font-size:18px; }
   #cpucharts .stat { column-gap:14px; } #cpucharts .stat span { font-size:13px; }

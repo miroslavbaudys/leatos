@@ -134,6 +134,10 @@ mac = "bc:24:11:00:00:02"   # optional: pin this name to the NIC with this MAC (
 enabled = true              # pings once a second, a list of problems; default false; live
 target = "1.1.1.1"          # address on the internet to ping, IPv4
 target6 = "2606:4700:4700::1111" # the same, IPv6; pinged while the WAN has a global address
+[traffic]                   # left out while it holds the default (docs/traffic.md)
+enabled = true              # traffic per device; default false; live
+keep_days = 7               # 1-31, default 30
+exclude = ["guest"]         # networks not recorded; "wireguard": the peers
 [system]                    # left out while it holds the default
 cpu_mhz = 1000              # the cores' clock, MHz; 0 = full rate; live (Raspberry Pi)
 fan_percent = 40            # fan speed, 20-100 %; 0 = by the CPU's temperature; live (CM4 IO board)

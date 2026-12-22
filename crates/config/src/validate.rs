@@ -235,6 +235,17 @@ pub(crate) fn check(c: &Config) -> Result<(), Vec<Issue>> {
     if t.segments()[0] & 0xe000 != 0x2000 {
         x.add("connection_quality.target6", "must be the global IPv6 address of a host on the internet");
     }
+    let r = crate::Traffic::KEEP_DAYS;
+    if !r.contains(&c.traffic.keep_days) {
+        x.add("traffic.keep_days", format!("must be {}-{} days", r.start(), r.end()));
+    }
+    for (i, n) in c.traffic.exclude.iter().enumerate() {
+        if c.view_index(n).is_none() {
+            x.add(format!("traffic.exclude[{i}]"), format!("no network \"{n}\""));
+        } else if c.traffic.exclude[..i].contains(n) {
+            x.add(format!("traffic.exclude[{i}]"), format!("\"{n}\" is listed twice"));
+        }
+    }
     let ntp = &c.time.ntp_servers;
     if ntp.len() > MAX_NTP_SERVERS {
         x.add(

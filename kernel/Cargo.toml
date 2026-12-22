@@ -46,6 +46,7 @@ text-screen.workspace = true
 pcf85063.workspace = true
 emc2301.workspace = true
 connection-quality.workspace = true
+traffic.workspace = true
 bcm2711-pcie.workspace = true
 rtl8168.workspace = true
 proto-http.workspace = true

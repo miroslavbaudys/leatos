@@ -358,6 +358,8 @@ pub struct Conn<A = Ipv4Addr> {
     pub expires: u64,
     pub packets: [u64; 2],
     pub bytes: [u64; 2],
+    /// Of `bytes`, what [`Conntrack::count`] has seen.
+    counted: [u64; 2],
     /// Hashes for CAKE (pre-NAT): flow and the two hosts of the original tuple.
     pub flow_hash: u32,
     pub orig_src_hash: u16,
@@ -609,6 +611,7 @@ impl<A: Addr> Conntrack<A> {
             expires: now + self.timeouts.initial(&orig),
             packets: [0; 2],
             bytes: [0; 2],
+            counted: [0; 2],
             flow_hash: A::tuple_hash(self.hash_key, &orig),
             orig_src_hash: A::host_hash(self.hash_key, orig.src),
             orig_dst_hash: A::host_hash(self.hash_key, orig.dst),
@@ -755,6 +758,24 @@ impl<A: Addr> Conntrack<A> {
         }
         self.stats.expired += n as u64;
         n
+    }
+
+    /// Slots in use or free: the ids [`Self::uncounted`] takes.
+    pub(crate) fn slots(&self) -> usize {
+        self.conns.len()
+    }
+
+    /// Connection `id`, if it carried bytes ([`Dir`]) since [`Self::count`].
+    pub(crate) fn uncounted(&self, id: ConnId) -> Option<(&Conn<A>, [u64; 2])> {
+        let c = self.conns.get(id)?.as_ref()?;
+        (c.counted != c.bytes).then(|| (c, [c.bytes[0] - c.counted[0], c.bytes[1] - c.counted[1]]))
+    }
+
+    /// Its bytes so far are counted.
+    pub(crate) fn count(&mut self, id: ConnId) {
+        if let Some(c) = self.conns.get_mut(id).and_then(Option::as_mut) {
+            c.counted = c.bytes;
+        }
     }
 
     /// Drop all NAT state for an external address (e.g. the WAN lease changed).

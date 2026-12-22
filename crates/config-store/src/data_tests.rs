@@ -8,25 +8,49 @@ const MIB: u64 = 2048;
 #[test]
 fn standard_sizes() {
     // (partition, blob slot, ring) in MiB.
-    for (part, slot, ring) in [(16, 3, 9), (100, 24, 51), (255, 63, 128), (256, 64, 127), (512, 64, 383), (30_000, 64, 1024)] {
+    for (part, slot, ring) in [(16, 3, 5), (100, 24, 47), (255, 63, 124), (256, 64, 123), (512, 64, 379), (30_000, 64, 1024)] {
         let l = DataLayout::standard(part * MIB, 7).unwrap();
         let b = l.area("blocklst").unwrap();
         let r = l.area("log").unwrap();
         assert_eq!((b.kind, b.first(), b.sectors()), (AreaKind::Blob, 2048, 2 * slot * MIB), "{part} MiB");
         assert_eq!((r.kind, r.first() as u64, r.sectors()), (AreaKind::Ring, MIB + 2 * slot * MIB, ring * MIB), "{part} MiB");
-        assert!(r.end() <= part * MIB);
+        let t = l.area(TRAFFIC_AREA).unwrap();
+        assert_eq!((t.kind, t.first() as u64, t.sectors()), (AreaKind::Blob, r.end(), 4 * MIB), "{part} MiB");
+        assert!(t.end() <= part * MIB);
         assert_eq!(l.store_id, 7);
         let (p, copy) = DataLayout::parse(&l.encode(), &l.encode(), part * MIB).unwrap();
         assert_eq!((p, copy), (l, 0));
     }
     // A big disk keeps the rest free; past 2 TiB, sector numbers cap it.
     let l = DataLayout::standard(30_000 * MIB, 1).unwrap();
-    assert_eq!(l.free_sectors(), (30_000 - 1 - 128 - 1024) * MIB);
+    assert_eq!(l.free_sectors(), (30_000 - 1 - 128 - 1024 - 4) * MIB);
     assert!(DataLayout::standard(u32::MAX as u64 * 4, 1).is_ok());
     assert_eq!(
         DataLayout::standard(16 * MIB - 1, 1),
         Err(Error::PartitionTooSmall { need: 16 * MIB, have: 16 * MIB - 1 })
     );
+}
+
+#[test]
+fn an_area_is_added_behind_the_others() {
+    // As made before there was a traffic area.
+    let full = DataLayout::standard(2_000 * MIB, 7).unwrap();
+    let mut old = DataLayout::new(full.sectors, &full.areas()[..2], 7).unwrap();
+    old.generation = 5;
+    let new = old.with_blob(TRAFFIC_AREA, TRAFFIC_SLOT_SECTORS).unwrap();
+    assert_eq!(new.areas(), full.areas());
+    // Written over the copy not in use, it wins; torn, the old one stays.
+    let (lba, s) = new.rewrite(0);
+    assert_eq!(lba, 1);
+    let (p, copy) = DataLayout::parse(&old.encode(), &s, full.sectors).unwrap();
+    assert_eq!((p.generation, copy, p.areas()), (6, 1, full.areas()));
+    let (p, _) = DataLayout::parse(&old.encode(), &s[..100], full.sectors).unwrap();
+    assert_eq!(p, old);
+    // Twice, or without room: refused.
+    assert_eq!(new.with_blob(TRAFFIC_AREA, 4096), Err(Error::DuplicateArea));
+    let end = old.sectors - old.free_sectors();
+    let tight = DataLayout::new(end + 4 * MIB - 1, old.areas(), 7).unwrap();
+    assert_eq!(tight.with_blob(TRAFFIC_AREA, TRAFFIC_SLOT_SECTORS), Err(Error::AreaOutOfRange));
 }
 
 #[test]

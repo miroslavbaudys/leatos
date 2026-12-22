@@ -23,6 +23,8 @@ export interface Config {
   time?: Time;
   /** Left out while it holds the defaults (off, Cloudflare's addresses). */
   connection_quality?: { enabled?: boolean; target?: string; target6?: string };
+  /** Left out while it holds the defaults (off, 30 days, every network). */
+  traffic?: { enabled?: boolean; keep_days?: number; exclude?: string[] };
   /** cpu_mhz 0 or left out: the board's full rate; fan_percent: by temperature. */
   system?: { cpu_mhz?: number; fan_percent?: number };
 }

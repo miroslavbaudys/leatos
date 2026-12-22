@@ -13,6 +13,7 @@ config = { workspace = true }
 auth = { workspace = true }
 install-image = { workspace = true }
 proto-dns = { workspace = true }
+traffic = { workspace = true }
 
 [lints]
 workspace = true

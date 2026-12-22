@@ -182,6 +182,9 @@ pub fn apply(c: &mut Config, args: &str, ports: &[&str]) {
     if let Some(t) = arg(args, "connection_target6").and_then(|v| v.parse().ok()) {
         c.connection_quality.target6 = t;
     }
+    if let Some(v) = arg_u64(args, "traffic") {
+        c.traffic.enabled = v != 0;
+    }
     // `dns=1.1.1.1#cloudflare-dns.com,1.0.0.1#cloudflare-dns.com`; `dns=`
     // alone: the WAN lease's servers again. Entries that do not parse are
     // ignored.
@@ -250,6 +253,7 @@ pub fn overrides<'a>(base: &Config, args: &'a str, ports: &[&str]) -> Vec<(Strin
         ("connection_quality", "connection_quality.enabled"),
         ("connection_target", "connection_quality.target"),
         ("connection_target6", "connection_quality.target6"),
+        ("traffic", "traffic.enabled"),
         ("dns", "dns.upstreams"),
         ("dns_tls", "dns.tls"),
         ("dns_prefetch", "dns.prefetch"),

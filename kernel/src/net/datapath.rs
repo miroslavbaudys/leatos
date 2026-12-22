@@ -274,6 +274,7 @@ struct HkScratch {
     fhits: Vec<u64>,
     rhits: Vec<u64>,
     stale: Vec<PacketBuf>,
+    traffic: crate::net::traffic::Collector,
 }
 
 /// The networks as the receive path needs them.
@@ -1544,10 +1545,13 @@ impl Datapath {
         let mut longest = 0;
         let mut removals = EXPIRE_PER_PASS;
         let first = (now / HOUSEKEEPING_MS) as usize % self.shards.len();
+        let pass = sc.traffic.begin();
         for k in 0..self.shards.len() {
             let s = &self.shards[(first + k) % self.shards.len()];
             let mut f = s.lock();
             let held = timer::Instant::now();
+            // First: an expired connection's last bytes count too.
+            sc.traffic.shard(pass, &mut f);
             removals -= f.expire_some(now, removals.min(EXPIRE_PER_SHARD));
             conns += f.ct.len();
             add(&mut sc.hits, &f.rule_hits);
@@ -1560,6 +1564,7 @@ impl Datapath {
             drop(f);
             longest = longest.max(held.elapsed().as_micros() as u64);
         }
+        sc.traffic.hand_over();
         EXPIRE_LAST_US.store(longest, Ordering::Relaxed);
         EXPIRE_MAX_US.fetch_max(longest, Ordering::Relaxed);
         REJECTED.store(rejected, Ordering::Relaxed);

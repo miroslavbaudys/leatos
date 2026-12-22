@@ -597,6 +597,17 @@ rate: INVALID). The ingress queue's `overflow_drops` must stay ≤ `LAB_SWARM_OV
 (`/api/status` `ingress`); invalid unless the queue was pushed and half the rate moved. The usual
 shaping phase is skipped. Negative control `LAB_ROUTER_ARGS=queue_pkts=384`.
 
+### `LAB_TRAFFIC=1`: traffic per device
+
+The router runs with `traffic=1` (docs/traffic.md). The client loads one 5 MB file and 16 short
+ones from the ISP and uploads 1.5 MB. `/api/traffic` must have that as the client's, by its host
+name, with 0 to 6 % more than was sent (headers); after `/api/traffic/clear` it is empty. Invalid
+unless every byte arrived. The router has a data partition from before there was a `traffic` area:
+the client reboots it before the clear, the amounts must still be there, and at the end the host
+finds the area added and all zeros. Negative controls: `LAB_ROUTER_ARGS=traffic=0` (nothing there),
+`LAB_TRAFFIC_DATA=0` (no data partition: gone after the reboot). All of it:
+`scripts/matrix/traffic.txt`.
+
 ### `LAB_FLOOD=1`: a download that ignores drops
 
 The ISP's iperf3 (pinned in `scripts/lab/fetch-alpine.sh`, in both initrds) sends UDP to the

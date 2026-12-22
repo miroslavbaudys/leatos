@@ -58,6 +58,7 @@ const EVERY: &[(&str, &[&str])] = &[
     ("connection_quality=1", &["connection_quality.enabled"]),
     ("connection_target=9.9.9.9", &["connection_quality.target"]),
     ("connection_target6=2620:fe::fe", &["connection_quality.target6"]),
+    ("traffic=1", &["traffic.enabled"]),
     ("dns=9.9.9.9", &["dns.upstreams"]),
     ("dns_tls=1", &["dns.tls"]),
     ("dns_prefetch=0", &["dns.prefetch"]),

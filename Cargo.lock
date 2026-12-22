@@ -1056,6 +1056,7 @@ dependencies = [
  "spin",
  "talc",
  "text-screen",
+ "traffic",
  "virtio-drivers",
  "zerocopy",
 ]
@@ -1071,6 +1072,7 @@ dependencies = [
  "install-image",
  "proto-dhcp",
  "proto-dns",
+ "traffic",
 ]
 
 [[package]]
@@ -2119,6 +2121,10 @@ name = "tracing-core"
 version = "0.1.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
+
+[[package]]
+name = "traffic"
+version = "0.1.0"
 
 [[package]]
 name = "typenum"

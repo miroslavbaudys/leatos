@@ -26,7 +26,10 @@
 //! leatstore hash <password>               a mgmt.password_hash value
 //! leatstore wg-key                        a new WireGuard private key and its public key
 //! leatstore install-image <raw> <out>     installer image of a raw disk image (docs/install.md)
-//! leatstore data format <img> [--force]   format the data partition (docs/data-partition.md)
+//! leatstore data format <img> [--force]   format the data partition (docs/data-partition.md);
+//!                                         --no-traffic: without the traffic area, as before
+//!                                         there was one
+//! leatstore data traffic <img>            the saved traffic history's size (docs/traffic.md)
 //! leatstore data show <img>               its header, areas, blob slots and ring heads
 //! leatstore data blocklist <img>          the saved blocklist set (docs/data-partition.md §6)
 //! leatstore data batches <img> [--text]   the log ring's batches, oldest first (§7): seq,
@@ -185,7 +188,7 @@ fn create(path: &str, mib: u64, data_mib: Option<u64>) -> Result<()> {
     drop(f);
     format(path, false)?;
     if data_mib.is_some() {
-        data_format(path, false)?;
+        data_format(path, false, false)?;
     }
     Ok(())
 }
@@ -193,7 +196,7 @@ fn create(path: &str, mib: u64, data_mib: Option<u64>) -> Result<()> {
 /// Format the data partition: the standard areas, bound to the store's
 /// ID, both header copies; slot headers and every ring block's first
 /// sector cleared, so nothing of an earlier format reappears.
-fn data_format(path: &str, force: bool) -> Result<()> {
+fn data_format(path: &str, force: bool, no_traffic: bool) -> Result<()> {
     use config_store::data::DataLayout;
     let id = Img::open(path)?.layout()?.id();
     let mut img = Img::open_data(path)?;
@@ -202,7 +205,14 @@ fn data_format(path: &str, force: bool) -> Result<()> {
         return Err(format!("{path}: data partition already formatted (use --force to erase it)"));
     }
     let old = DataLayout::parse(&h0, &h1, img.sectors).ok().map(|(l, _)| l);
-    let layout = config_store::data::reformat_layout(img.sectors, id, old.as_ref()).map_err(|e| format!("{e:?}"))?;
+    let mut layout = config_store::data::reformat_layout(img.sectors, id, old.as_ref()).map_err(|e| format!("{e:?}"))?;
+    if no_traffic {
+        let areas: Vec<_> =
+            layout.areas().iter().filter(|a| a.name() != config_store::data::TRAFFIC_AREA).copied().collect();
+        let generation = layout.generation;
+        layout = DataLayout::new(img.sectors, &areas, id).map_err(|e| format!("{e:?}"))?;
+        layout.generation = generation;
+    }
     for lba in config_store::data::format_zero_lbas(&layout) {
         img.write(lba, &[0; SECTOR])?;
     }
@@ -217,16 +227,16 @@ fn data_format(path: &str, force: bool) -> Result<()> {
     Ok(())
 }
 
-/// The data partition and its `blocklst` blob area.
-fn blocklist_area(path: &str) -> Result<(Img, config_store::Area)> {
+/// The data partition and one of its blob areas.
+fn data_blob(path: &str, name: &str) -> Result<(Img, config_store::Area)> {
     use config_store::data::DataLayout;
     let mut img = Img::open_data(path)?;
     let (h0, h1) = (img.read(0, 1)?, img.read(1, 1)?);
     let (layout, _) = DataLayout::parse(&h0, &h1, img.sectors).map_err(|e| format!("data header: {e:?}"))?;
     let a = layout
-        .area("blocklst")
+        .area(name)
         .and_then(|a| a.as_blob().copied())
-        .ok_or("the data partition has no blocklst area")?;
+        .ok_or(format!("the data partition has no {name} area"))?;
     Ok((img, a))
 }
 
@@ -268,7 +278,7 @@ fn data_batches(path: &str, text: bool) -> Result<()> {
 }
 
 fn data_blocklist(path: &str) -> Result<()> {
-    let (mut img, a) = blocklist_area(path)?;
+    let (mut img, a) = data_blob(path, "blocklst")?;
     let [sa, sb] = img.slots(&a)?;
     let st = AreaState::from_slots(&a, &sa, &sb);
     let Some((slot, h)) = st.current(u32::MAX) else {
@@ -297,6 +307,26 @@ fn data_blocklist(path: &str) -> Result<()> {
     Ok(())
 }
 
+fn data_traffic(path: &str) -> Result<()> {
+    let (mut img, a) = data_blob(path, config_store::data::TRAFFIC_AREA)?;
+    let [sa, sb] = img.slots(&a)?;
+    if [&sa, &sb].iter().all(|s| s.iter().all(|&b| b == 0)) {
+        println!("traffic: empty (all zeros)");
+        return Ok(());
+    }
+    let st = AreaState::from_slots(&a, &sa, &sb);
+    let Some((slot, h)) = st.current(traffic::saved::VERSION) else {
+        println!("traffic: no saved history");
+        return Ok(());
+    };
+    let rec = if slot == Slot::A { &sa } else { &sb };
+    let b = traffic::Book::restore(&rec[SECTOR..SECTOR + h.len as usize])
+        .ok_or(format!("traffic: slot {slot:?} seq {} ({} bytes) does not read", h.seq, h.len))?;
+    let (rows, hours) = b.size();
+    println!("traffic: slot {slot:?} seq {}, {} bytes, {hours} hours, {rows} rows", h.seq, h.len);
+    Ok(())
+}
+
 fn data_blocklist_put(path: &str, url: &str, file: &str, etag: Option<&str>) -> Result<()> {
     use proto_dns::block::{HashKey, ListBuilder, MAX_ENTRIES};
     use proto_dns::block_saved::{SaveList, encode};
@@ -315,7 +345,7 @@ fn data_blocklist_put(path: &str, url: &str, file: &str, etag: Option<&str>) -> 
         &key,
         &[SaveList { url, etag, last_modified: None, fetched_unix: 0, bytes: text.len() as u64, list: &list }],
     );
-    let (mut img, a) = blocklist_area(path)?;
+    let (mut img, a) = data_blob(path, "blocklst")?;
     let [sa, sb] = img.slots(&a)?;
     let st = AreaState::from_slots(&a, &sa, &sb);
     let current = st.current(u32::MAX).map(|(s, _)| s);
@@ -792,7 +822,7 @@ fn usage() -> String {
      set-password <img> <file> | \
      corrupt <img> <area> [--slot A|B] | hash <password> | wg-key | install-image <raw img> <out> | \
      data format <img> [--force] | data show <img> | data blocklist <img> | data batches <img> [--text] | \
-     data blocklist-put <img> <url> <file> [--etag E]"
+     data blocklist-put <img> <url> <file> [--etag E] | data traffic <img>"
         .into()
 }
 
@@ -826,8 +856,9 @@ fn run(args: &[String]) -> Result<()> {
     };
     match pos.as_slice() {
         ["create", img] => create(img, num("--mib")?.unwrap_or(17), num("--data-mib")?),
-        ["data", "format", img] => data_format(img, flag("--force")),
+        ["data", "format", img] => data_format(img, flag("--force"), flag("--no-traffic")),
         ["data", "show", img] => data_show(img),
+        ["data", "traffic", img] => data_traffic(img),
         ["data", "blocklist", img] => data_blocklist(img),
         ["data", "batches", img] => data_batches(img, flag("--text")),
         ["data", "blocklist-put", img, url, file] => data_blocklist_put(img, url, file, opt("--etag")),
@@ -1003,8 +1034,11 @@ mod tests {
         assert_eq!(l.store_id, id);
         assert!(l.area("blocklst").is_some() && l.area("log").is_some());
         data_show(&img).unwrap();
-        assert!(data_format(&img, false).is_err(), "refuses to reformat");
-        data_format(&img, true).unwrap();
+        assert!(data_format(&img, false, false).is_err(), "refuses to reformat");
+        data_traffic(&img).unwrap();
+        data_format(&img, true, true).unwrap();
+        assert!(data_traffic(&img).unwrap_err().contains("no traffic area"));
+        data_format(&img, true, false).unwrap();
         // A broken header copy 0: copy 1 still holds it.
         let mut s = d.read(0, 1).unwrap();
         s[40] ^= 1;

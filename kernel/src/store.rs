@@ -577,6 +577,58 @@ impl Store {
         self.write_record_in(Part::Data, &area, version, u32::MAX, payload, 0).await
     }
 
+    /// Blob area `name` is there, or there is room to add it.
+    pub fn data_has_or_fits(&self, name: &str, slot_sectors: u32) -> bool {
+        self.data.as_ref().is_some_and(|d| d.layout.area(name).is_some() || d.layout.with_blob(name, slot_sectors).is_ok())
+    }
+
+    /// Add blob area `name` to the data partition in use, in its free room
+    /// (docs/data-partition.md §3.4): the slots' header sectors zeroed, then
+    /// the header copy not in use written. Nothing else is touched; torn,
+    /// the other copy still says what was there before.
+    pub async fn data_add_blob(&mut self, name: &'static str, slot_sectors: u32) -> Result<(), Error> {
+        let d = self.data.as_ref().ok_or(Error::NoData)?;
+        let new = d.layout.with_blob(name, slot_sectors).map_err(Error::Plan)?;
+        let (lba, header) = new.rewrite(d.copy);
+        let sectors = d.sectors;
+        let area = new.area(name).and_then(|a| a.as_blob().copied()).ok_or(Error::NoArea(name))?;
+        for slot in [Slot::A, Slot::B] {
+            self.write_in(Part::Data, area.slot_lba(slot), &[0; SECTOR]).await?;
+        }
+        self.disk.flush().await?;
+        self.write_in(Part::Data, lba, &header).await?;
+        self.disk.flush().await?;
+        let back = self.read_in(Part::Data, 0, 2).await?;
+        match DataLayout::parse(&back[..SECTOR], &back[SECTOR..], sectors) {
+            Ok((l, copy)) if copy == lba && l.areas() == new.areas() => {
+                if let Some(d) = self.data.as_mut() {
+                    (d.layout, d.copy) = (l, copy);
+                }
+                Ok(())
+            }
+            _ => Err(Error::Verify),
+        }
+    }
+
+    /// Overwrite blob area `name` of the data partition with zeros, both
+    /// slots, headers first: what it held is gone from the disk's sectors.
+    pub async fn data_wipe(&mut self, name: &'static str) -> Result<(), Error> {
+        let area = self.blob(name)?;
+        for slot in [Slot::A, Slot::B] {
+            self.write_in(Part::Data, area.slot_lba(slot), &[0; SECTOR]).await?;
+        }
+        self.disk.flush().await?;
+        const CHUNK: u32 = 128;
+        let zeros = alloc::vec![0; CHUNK as usize * SECTOR];
+        for slot in [Slot::A, Slot::B] {
+            for at in (0..area.slot_sectors).step_by(CHUNK as usize) {
+                let n = CHUNK.min(area.slot_sectors - at);
+                self.write_in(Part::Data, area.slot_lba(slot) + u64::from(at), &zeros[..n as usize * SECTOR]).await?;
+            }
+        }
+        Ok(self.disk.flush().await?)
+    }
+
     /// Scan ring `name`: each block's first sector, then the newest block
     /// (docs/data-partition.md §3.3). Remembers the head for appends.
     pub async fn ring_open(&mut self, name: &'static str) -> Result<RingInfo, Error> {

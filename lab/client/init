@@ -3328,5 +3328,56 @@ if ! $bb grep -q 'lab_pppoe_kick=' /proc/cmdline; then
   echo "LAB INFO: wan_dhcp ${wd:-none}"
 fi
 
+# --- traffic per device (scripts/lab-test.sh LAB_TRAFFIC) -----------------------
+# One long download and short ones (their connections are gone when it is read).
+if $bb grep -q 'lab_traffic=' /proc/cmdline; then
+  trsum() { # "bytes down, bytes up" of the client in /tmp/tr
+    $bb awk '{
+      d = $0; sub(/.*"devices":\[\[?/, "", d); sub(/\]?\],"cells".*/, "", d); split(d, dev, /\],\[/)
+      c = $0; sub(/.*"cells":\[\[?/, "", c); sub(/\]?\]}.*/, "", c); nc = split(c, ce, /\],\[/)
+      for (i = 1; i <= nc; i++) { split(ce[i], f, ",")
+        if (index(dev[f[2] + 1], "\"labclient\"") == 1) { down += f[3]; up += f[4] } }
+      printf "%d %d\n", down, up }' /tmp/tr
+  }
+  trget() { $bb wget -q -T 10 -O /tmp/tr "http://admin:lab-pass@192.168.1.1/api/traffic?range=day&tz=60"; }
+  trclear() { $bb wget -q -T 10 -O - --post-data= "http://admin:lab-pass@192.168.1.1/api/traffic/clear" >/dev/null 2>&1; }
+  # What the checks before this one moved.
+  $bb sleep 3; trclear
+  trgot=0
+  trdl() { n=$($bb wget -q -T 20 -O - "http://$1" 2>/dev/null | $bb wc -c); trgot=$((trgot + n)); }
+  trdl 203.0.113.1/5mb
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do trdl 203.0.113.1/256k; done
+  $bb head -c 1500000 /dev/zero | $bb nc -w 5 203.0.113.1 5001 >/dev/null 2>&1
+  $bb sleep 4
+  trget
+  if [ "$trgot" != $((5242880 + 16 * 262144)) ]; then fail "traffic: INVALID: only $trgot bytes arrived"; fi
+  set -- $((5242880 + 16 * 262144)) 1500000 $(trsum)
+  # Up to 6 % more: headers, and the acknowledgements of the download.
+  if [ "$3" -ge "$1" ] && [ "$3" -le $(($1 * 106 / 100)) ] && [ "$4" -ge "$2" ] && [ "$4" -le $(($2 * 106 / 100 + $1 * 5 / 100)) ]; then
+    pass "traffic: the client's by its name: $3 bytes down (sent $1), $4 up (sent $2)"
+  else fail "traffic: the client's by its name: $3 bytes down (sent $1), $4 up (sent $2)"; fi
+  if $bb grep -q 'lab_traffic_reboot=1' /proc/cmdline; then
+    trbefore=$(trsum)
+    $bb wget -q -T 5 -O /dev/null --post-data= "http://admin:lab-pass@192.168.1.1/api/reboot" 2>/dev/null
+    $bb sleep 5
+    # Back, its clock set (then what was saved goes on): no wait for the amounts themselves.
+    for i in $($bb seq 1 60); do
+      : >/tmp/tr; $bb wget -q -T 3 -O /tmp/tr "http://admin:lab-pass@192.168.1.1/api/traffic?range=day&tz=60" 2>/dev/null
+      $bb grep -q '"start":[0-9]' /tmp/tr && break
+      $bb sleep 1
+    done
+    set -- $trbefore $(trsum)
+    # Saved in KiB, rounded up.
+    if [ "${1:-0}" -gt 0 ] && [ "$3" -ge "$1" ] && [ "$3" -le $(($1 + 1024)) ] && [ "$4" -ge "$2" ] && [ "$4" -le $(($2 + 1024)) ]; then
+      pass "traffic: kept across a reboot ($3 bytes down, $4 up)"
+    else fail "traffic: after a reboot $3 bytes down, $4 up, before it $1 and $2"; fi
+  fi
+  trclear
+  $bb sleep 2
+  trget
+  set -- $(trsum)
+  if $bb grep -q '"cells":' /tmp/tr && [ "$1" = 0 ]; then pass "traffic: deleted"; else fail "traffic: still $1 bytes after clear"; fi
+fi
+
 echo "LAB DONE fails=$fails"
 $bb poweroff -f

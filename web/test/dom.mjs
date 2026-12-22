@@ -15,6 +15,7 @@ for (const k of ["window", "document", "Node", "Element", "HTMLElement", "HTMLIn
 g.addEventListener = win.addEventListener.bind(win);
 g.innerWidth = 1280;
 g.innerHeight = 800;
+g.history = { scrollRestoration: "auto", replaceState() {} };
 const mem = new Map();
 g.localStorage = {
   getItem: (k) => (mem.has(k) ? mem.get(k) : null),

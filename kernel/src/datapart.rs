@@ -69,6 +69,70 @@ pub async fn save_blocklists(st: &mut Store, payload: Vec<u8>) -> String {
     note
 }
 
+// ---- the traffic history (docs/traffic.md) --------------------------------
+
+use config_store::data::{TRAFFIC_AREA, TRAFFIC_SLOT_SECTORS};
+use crate::net::traffic::{self, Job};
+
+const _: () = assert!(::traffic::saved::MAX_BYTES <= (TRAFFIC_SLOT_SECTORS as usize - 1) * config_store::SECTOR);
+
+/// At boot, after [`boot`], and when a data partition was made: whether the
+/// history can be saved; at boot also the saved one.
+pub async fn load_traffic(st: &mut Store, at_boot: bool) {
+    traffic::set_disk(st.data_has_or_fits(TRAFFIC_AREA, TRAFFIC_SLOT_SECTORS));
+    if !at_boot || !st.data().is_some_and(|d| d.layout.area(TRAFFIC_AREA).is_some()) {
+        return;
+    }
+    let t0 = Instant::now();
+    match st.data_read_current(TRAFFIC_AREA, ::traffic::saved::VERSION).await {
+        Ok((Some(rec), _)) => println!(
+            "  traffic         : {} ({} KiB, slot {} seq {}, {} ms)",
+            traffic::restore(&rec.payload),
+            rec.payload.len().div_ceil(1024),
+            crate::store::slot_name(rec.slot),
+            rec.header.seq,
+            t0.elapsed().as_millis()
+        ),
+        Ok((None, _)) => {}
+        Err(e) => println!("  traffic         : reading the saved history: {e}"),
+    }
+}
+
+/// The history to the disk, or off it (deleted).
+pub async fn traffic_job(st: &mut Store, job: Job) {
+    let t0 = Instant::now();
+    let there = |st: &Store| st.data().is_some_and(|d| d.layout.area(TRAFFIC_AREA).is_some());
+    let done = match &job {
+        Job::Wipe if !there(st) => Ok(String::from("deleted")),
+        Job::Wipe => st.data_wipe(TRAFFIC_AREA).await.map(|()| String::from("deleted, on the disk too")),
+        Job::Save(payload) => {
+            let added = if there(st) { Ok(()) } else { st.data_add_blob(TRAFFIC_AREA, TRAFFIC_SLOT_SECTORS).await };
+            match added {
+                Ok(()) => st.data_write_record(TRAFFIC_AREA, ::traffic::saved::VERSION, payload).await.map(|(slot, h)| {
+                    format!("saved {} KiB (slot {} seq {})", payload.len().div_ceil(1024), crate::store::slot_name(slot), h.seq)
+                }),
+                Err(e) => Err(e),
+            }
+        }
+    };
+    match &done {
+        Ok(what) => println!("  traffic         : history {what} in {} ms", t0.elapsed().as_millis()),
+        Err(e) => println!("  traffic         : the history on the disk: {e}"),
+    }
+    traffic::job_done(&job, done.is_ok());
+    refresh(st).await;
+}
+
+/// Before a reboot, an upgrade or a power-off.
+pub async fn traffic_flush(st: &mut Store) {
+    // A deletion that waits, then what was counted since.
+    for _ in 0..2 {
+        if let Some(job) = traffic::job(true) {
+            traffic_job(st, job).await;
+        }
+    }
+}
+
 /// The status as text (CLI) and JSON (`/api/status`); empty until `boot`.
 static STATUS: spin::Mutex<(String, String)> = spin::Mutex::new((String::new(), String::new()));
 
@@ -219,7 +283,7 @@ async fn show_format(st: &mut Store) -> Result<String, String> {
         Some(o) => format!("in use, generation {}", o.generation),
     };
     let text = format!(
-        "would format p{n} ({mib} MiB at LBA {first}; {now}): ERASES what it holds (the blocklist set, the log)\n\
+        "would format p{n} ({mib} MiB at LBA {first}; {now}): ERASES what it holds (the blocklist set, the log, the traffic history)\n\
          areas: {areas}",
         n = p.index + 1,
         mib = p.sectors >> 11,
@@ -511,6 +575,7 @@ pub async fn refresh(st: &mut Store) {
             let n: &'static str = match a.name() {
                 "blocklst" => "blocklst",
                 "log" => "log",
+                "traffic" => "traffic",
                 _ => return None,
             };
             Some((n, a.as_blob().is_some(), a.sectors()))

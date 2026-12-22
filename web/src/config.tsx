@@ -14,6 +14,7 @@ import { openFirewallIssues, readFwds, readRedirs, readRules, readZones, renderF
 import { readMdns, readMdnsProxy, renderMdns, renderMdnsProxy, renderMdnsProxyWarn, renderMdnsWarn } from "./pages/mdns";
 import { readNets, refreshPortMenus, renderNets, setNetIssues, setNetPending } from "./pages/networks";
 import { openRouteIssues, readRoutes, renderRoutes } from "./pages/routes";
+import { readTrafficSkip, renderTrafficSkip } from "./pages/traffic";
 import { pppoeVisibility } from "./pages/wan";
 import { readWg, renderWg } from "./pages/wireguard";
 import { setSavedReboot, st } from "./status";
@@ -115,6 +116,7 @@ function fillForm(c: Config) {
   renderWg(c.wireguard);
   renderBlock(c); // after renderWg: offers "wireguard" when it is on
   renderMdnsProxy(c.mdns?.proxy ?? []); // after renderWg: offers "wireguard" when it is on
+  renderTrafficSkip(c);
   $("dnsdom").textContent = c.dns?.domain ?? "home.arpa";
 }
 function readForm(): Config {
@@ -160,6 +162,7 @@ function readForm(): Config {
   }
   // Off and no address of its own = the default: left out, an older kernel refuses the section.
   if (c.connection_quality && !c.connection_quality.enabled && !c.connection_quality.target && !c.connection_quality.target6) delete c.connection_quality;
+  readTrafficSkip(c);
   if (c.system && !Object.keys(c.system).length) delete c.system;
   setp(c, "time.ntp_servers", $("ntp").value.split(",").map((x) => x.trim()).filter((x) => x));
   const ups = readUpstreams();

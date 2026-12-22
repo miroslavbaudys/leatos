@@ -2936,6 +2936,23 @@ fn connection_quality_is_off_and_written_only_when_set() {
     }
 }
 
+#[test]
+fn traffic_is_off_and_written_only_when_set() {
+    let c = Config::default();
+    assert!(!c.traffic.enabled && !c.to_toml().contains("traffic"));
+    let on = c.with_assignment("traffic.enabled = true").unwrap();
+    assert!(on.to_toml().contains("[traffic]\nenabled = true\n"), "{}", on.to_toml());
+    assert_eq!(parse(&on.to_toml()).unwrap(), on);
+    assert!(!on.needs_trial(&c) && !on.needs_reboot(&c), "live");
+    assert_eq!(on.without("traffic").unwrap(), c);
+    let net = "[[network]]\nname = \"guest\"\nvlan = 20\nipv4 = \"10.20.0.1/24\"\n";
+    let with = |t: &str| parse(&format!("version = 2\n[traffic]\n{t}\n{net}"));
+    assert_eq!(with("exclude = [\"guest\"]").unwrap().traffic.exclude, ["guest"]);
+    for bad in ["exclude = [\"nosuch\"]", "exclude = [\"wireguard\"]", "exclude = [\"guest\", \"guest\"]", "keep_days = 0", "keep_days = 32"] {
+        assert!(with(bad).is_err(), "{bad}");
+    }
+}
+
 /// `max` entries are taken; one more is refused at `path`, saying how many
 /// may be there.
 fn at_most(path: &str, max: usize, doc: impl Fn(usize) -> String) {

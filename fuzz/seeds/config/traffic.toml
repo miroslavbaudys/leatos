@@ -1,0 +1,11 @@
+version = 2
+
+[traffic]
+enabled = true
+keep_days = 7
+exclude = ["guest"]
+
+[[network]]
+name = "guest"
+vlan = 20
+ipv4 = "10.20.0.1/24"

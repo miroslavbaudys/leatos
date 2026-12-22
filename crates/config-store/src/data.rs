@@ -33,6 +33,9 @@ pub const BLOCK_SECTORS: u32 = 2048;
 pub const DATA_MIN_SECTORS: u64 = 16 << 11;
 /// From this size on, [`DataLayout::standard`] uses its full sizes.
 const FULL_SECTORS: u64 = 256 << 11;
+/// The area of the traffic history (docs/traffic.md): two slots of 2 MiB.
+pub const TRAFFIC_AREA: &str = "traffic";
+pub const TRAFFIC_SLOT_SECTORS: u32 = 2 * BLOCK_SECTORS;
 /// The first area starts at 1 MiB; sectors 0 and 1 hold the header.
 const FIRST_AREA: u32 = 2048;
 
@@ -161,8 +164,9 @@ impl DataLayout {
     }
 
     /// The default areas (docs/data-partition.md §3.4): `blocklst`, a blob
-    /// of 2 × 64 MiB, and `log`, a ring of up to 1 GiB; under 256 MiB each
-    /// blob slot gets a quarter and the ring the rest. The rest of a big
+    /// of 2 × 64 MiB, `log`, a ring of up to 1 GiB, and `traffic`, a blob of
+    /// 2 × 2 MiB; under 256 MiB each `blocklst` slot gets a quarter and the
+    /// ring what is left. The rest of a big
     /// partition stays free for later areas.
     pub fn standard(sectors: u64, store_id: u64) -> Result<Self, Error> {
         if sectors < DATA_MIN_SECTORS {
@@ -170,11 +174,12 @@ impl DataLayout {
         }
         // u32 sector numbers: 2 TiB, the MBR's limit anyway.
         let usable = (sectors.min(u32::MAX as u64) - FIRST_AREA as u64) / BLOCK_SECTORS as u64;
+        let traffic = u64::from(2 * TRAFFIC_SLOT_SECTORS / BLOCK_SECTORS);
         let (slot_blocks, ring_blocks) = if sectors >= FULL_SECTORS {
-            (64, (usable - 128).min(1024))
+            (64, (usable - 128 - traffic).min(1024))
         } else {
             let slot = usable / 4;
-            (slot, usable - 2 * slot)
+            (slot, usable - 2 * slot - traffic)
         };
         let slot = slot_blocks as u32 * BLOCK_SECTORS;
         DataLayout::new(
@@ -184,7 +189,20 @@ impl DataLayout {
                 DataArea::ring("log", FIRST_AREA + 2 * slot, ring_blocks as u32 * BLOCK_SECTORS)?,
             ],
             store_id,
-        )
+        )?
+        .with_blob(TRAFFIC_AREA, TRAFFIC_SLOT_SECTORS)
+    }
+
+    /// This layout and one more blob area, in the room after the last one
+    /// (1 MiB aligned); the others stay where they are. For a partition in
+    /// use the new header goes where [`Self::rewrite`] says.
+    pub fn with_blob(&self, name: &str, slot_sectors: u32) -> Result<Self, Error> {
+        let end = self.areas.iter().map(DataArea::end).max().unwrap_or(FIRST_AREA.into());
+        let first = u32::try_from(end.next_multiple_of(BLOCK_SECTORS.into())).map_err(|_| Error::AreaOutOfRange)?;
+        let mut areas = self.areas.clone();
+        areas.push(DataArea::blob(name, first, slot_sectors)?);
+        let new = Self::new(self.sectors, &areas, self.store_id)?;
+        Ok(DataLayout { generation: self.generation, ..new })
     }
 
     pub fn areas(&self) -> &[DataArea] {

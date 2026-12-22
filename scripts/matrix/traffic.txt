@@ -1,0 +1,17 @@
+# Traffic per device (docs/traffic.md) and what it touches (housekeeping, svc).
+#   scripts/test-matrix.sh -j 4 scripts/matrix/traffic.txt
+# The traffic cases measure amounts, not time: unshaped (LAB_SHAPE_KBIT=0), side by side.
+smoke                    scripts/smoke-test.sh
+smoke-tcg-smp4           QEMU_ACCEL=tcg QEMU_SMP=4 scripts/smoke-test.sh
+smoke-x86                LEATOS_ARCH=x86_64 scripts/smoke-test.sh
+traffic                  LAB_SHAPE_KBIT=0 LAB_TRAFFIC=1 scripts/lab-test.sh
+traffic-smp4             LAB_SHAPE_KBIT=0 LAB_TRAFFIC=1 QEMU_SMP=4 scripts/lab-test.sh
+traffic-x86              LAB_SHAPE_KBIT=0 LAB_TRAFFIC=1 LEATOS_ARCH=x86_64 scripts/lab-test.sh
+traffic-pppoe            LAB_SHAPE_KBIT=0 LAB_TRAFFIC=1 LAB_PPPOE=pap scripts/lab-test.sh
+traffic-off              fails='traffic: ' LAB_SHAPE_KBIT=0 LAB_TRAFFIC=1 LAB_ROUTER_ARGS=traffic=0 scripts/lab-test.sh
+traffic-nodata           fails='after a reboot' LAB_SHAPE_KBIT=0 LAB_TRAFFIC=1 LAB_TRAFFIC_DATA=0 scripts/lab-test.sh
+data                     scripts/data-test.sh
+data-x86                 LEATOS_ARCH=x86_64 scripts/data-test.sh
+data-ahci                QEMU_STORE_BUS=ahci scripts/data-test.sh
+store                    scripts/store-test.sh
+lab-off            solo  scripts/lab-test.sh

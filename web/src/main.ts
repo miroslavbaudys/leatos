@@ -19,6 +19,7 @@ import "./components/selectmenu";
 import "./pages/wan";
 import "./pages/system";
 import "./pages/logs";
+import "./pages/traffic";
 import "./lib/x25519";
 import "./lib/qr";
 import "./pages/wireguard";

@@ -937,7 +937,7 @@ impl Mgmt {
                 self.conns[i].respond(200, "application/toml", &[], s.as_bytes());
             }
             Route::RestoreCheck | Route::Restore { .. } => self.check_restore(i, route),
-            Route::Status | Route::BlockTest => {
+            Route::Status | Route::BlockTest | Route::Traffic => {
                 // Built where the services are at hand (`step`).
                 let s = status_json();
                 self.conns[i].respond_json(200, &s);
@@ -975,6 +975,11 @@ impl Mgmt {
                 if let Some(t) = self.conns[i].head.as_ref().and_then(bearer_token) {
                     self.sessions.remove(t);
                 }
+                self.conns[i].respond_json(200, "{\"ok\":true}");
+            }
+            Route::TrafficClear => {
+                crate::net::traffic::clear();
+                println!("  mgmt            : the traffic counted so far deleted");
                 self.conns[i].respond_json(200, "{\"ok\":true}");
             }
             Route::BlockUpdate => {
@@ -1300,6 +1305,7 @@ impl Mgmt {
                     }
                     Some(Route::Backup) => services.map(crate::net::backup::export),
                     Some(Route::BlockTest) => Some(block_test_json(c.head.as_ref().map_or("", |h| h.query.as_str()), services)),
+                    Some(Route::Traffic) => Some(crate::net::traffic::report_json(c.head.as_ref().map_or("", |h| h.query.as_str()))),
                     _ => None,
                 };
                 self.on_done(i, &mut || json.take().unwrap_or_default());
@@ -1740,6 +1746,7 @@ fn status_json(
         }
     };
     let connection = crate::net::connection_quality::status_json(from, tick);
+    let traffic = crate::net::traffic::status_json();
     let microcode = crate::smp::microcode_json();
     let disk_health = crate::disk_health::status_json();
     let fan = crate::fan::status_json();
@@ -1747,7 +1754,7 @@ fn status_json(
         s,
         "{{\"version\":{},\"build\":{},\"page\":\"{PAGE_ID:08x}\",\"image\":{image},\"arch\":{},\"cmdline\":{},\"config\":{},\"overrides\":{{{}}},\"store\":{},\"disks\":[{}],\"data\":{},\"trial\":{},\"uptime_s\":{},\"forwarded\":{},\"dropped\":{},\"tx_failed\":{},\"nic_lock_waits\":{{\"rx\":{},\"tx\":{},\"rx_us\":{},\"tx_us\":{}}},\"vlan_drops\":{},\"conntrack\":{},\"early_drops\":{},\"conntrack_pass_us\":{{\"last\":{},\"max\":{}}},\"housekeeping_us\":{{\"last\":{},\"max\":{}}},\"revoked\":{},\"rejected\":{},\"icmp_errors\":{},\"unreachable6\":{},\"neigh_probes\":{},\"lan_nd\":{{\"arp_replies\":{},\"na_sent\":{},\"conflicts\":{},\"local_no_route\":{},\"local_queued\":{},\"local_dropped\":{}}},\"wan_nd\":{{\"medium\":\"{}\",\"arp_replies\":{},\"na_sent\":{}}},\"wan_dhcp\":{},\"local\":{{\"udp_dropped\":{},\"udp_unbound\":{},\"echo_replies\":{},\"other_dropped\":{},\"tcp\":{}}},\
          \"pool\":{{\"free\":{pool_free},\"capacity\":{pool_cap},\"alloc_failures\":{pool_fail}}},\
-         \"heap\":{{\"used\":{heap_used},\"free\":{heap_free},{heap_ops}}},\"cpu\":{cpu},\"temp\":{temp},\"fan\":{fan},\"disk_health\":{disk_health},\"memory\":{memory},\"connection\":{connection},\"microcode\":{microcode},\"wan_lease\":{wan_lease},\"pppoe\":{},\"pppoe_drops\":{},\
+         \"heap\":{{\"used\":{heap_used},\"free\":{heap_free},{heap_ops}}},\"cpu\":{cpu},\"temp\":{temp},\"fan\":{fan},\"disk_health\":{disk_health},\"memory\":{memory},\"connection\":{connection},\"traffic\":{traffic},\"microcode\":{microcode},\"wan_lease\":{wan_lease},\"pppoe\":{},\"pppoe_drops\":{},\
          \"fragments\":{{\"forwarded\":{},\"parked\":{},\"park_drops\":{},\"split\":{},\"split_drops\":{}}},\"drop_reasons\":{{{}}},\"entropy\":{},\"mgmt\":{{\"on_wan\":{},\"auth\":{},\"password\":{},\"upgrade\":{},\"persist\":{},\"origin_check\":{},\"refused\":{{\"host\":{},\"cross_site\":{}}},\"throttle\":{{\"sources\":{},\"throttled\":{},\"hash_busy\":{},\"evicted\":{}}},\"streams\":{{\"open\":{},\"lines\":{},\"refused\":{},\"stalls\":{}}}}},\"port_names\":[{}],\"interfaces\":[",
         json_str(env!("CARGO_PKG_VERSION")),
         json_str(env!("LEATOS_BUILD")),

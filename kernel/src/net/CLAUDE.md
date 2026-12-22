@@ -92,6 +92,11 @@ earliest `Tcp::next_deadline`.
 - `connection_quality.rs`: pings (docs/connection-quality.md) to the gateway and the internet
   (IPv4, IPv6) once a second, timed by the datapath (`local::Pong::at_ns`), judged by
   `connection_quality::Monitor`.
+- `traffic.rs`: traffic per device (docs/traffic.md): `Collector` in the housekeeping copies
+  each connection's new bytes under the shard's lock (no allocation; buffers swapped with `svc`),
+  `Traffic::step` in `svc` adds them up in `traffic::Book`.
+  `job` = the history to save (every hour, before a restart) or to wipe (deleted), done by
+  `datapart::traffic_job`, never with the `BOOK` lock held across an await.
 - `groups.rs`: the router's multicast memberships per link (solicited-node groups, ff02::2,
   mDNS's 224.0.0.251 / ff02::fb from `mdns.rs`), IGMPv2 / MLDv2 reports on change and to queries
   (`fwd::mcast`), recomputed when `Datapath::local_gen` or the mDNS generation moves; `groups=0`

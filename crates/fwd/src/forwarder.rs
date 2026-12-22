@@ -33,7 +33,7 @@ use crate::wire::{
     Ipv6View, Mac, PROTO_ICMP, PROTO_ICMPV6, PROTO_TCP, PROTO_UDP,
 };
 use alloc::vec::Vec;
-use core::net::{Ipv4Addr, Ipv6Addr};
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -627,6 +627,30 @@ impl ClientPorts {
 impl Default for ClientPorts {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// What a connection between a device inside and the internet carried since
+/// the last [`Forwarder::take_traffic`]: IP packets' bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Traffic {
+    pub inside: IpAddr,
+    pub down: u64,
+    pub up: u64,
+}
+
+impl Traffic {
+    /// `None`: not between inside and outside (`outside` of the two ends).
+    /// The answering end is `reply.src`: behind a port forward the device,
+    /// not the WAN's address.
+    fn new<A: Copy + Into<IpAddr>>(c: &Conn<A>, bytes: [u64; 2], outside: impl Fn(A) -> Option<bool>) -> Option<Self> {
+        let (a, b) = (c.orig.src, c.reply.src);
+        let (inside, [up, down]) = match (outside(a)?, outside(b)?) {
+            (false, true) => (a, bytes),
+            (true, false) => (b, [bytes[1], bytes[0]]),
+            _ => return None,
+        };
+        Some(Self { inside: inside.into(), down, up })
     }
 }
 
@@ -2465,6 +2489,42 @@ impl Forwarder {
     pub fn expire_some(&mut self, now: u64, max: usize) -> usize {
         let n = self.ct.expire_some(now, max);
         n + self.ct6.expire_some(now, max - n)
+    }
+
+    /// Append what each connection with the internet carried since the last
+    /// call, up to `out`'s capacity (it never allocates); what does not fit
+    /// waits for the next call. A connection outlives its last packet by its
+    /// timeout (5 s at least), so a call a second misses only what is
+    /// removed early. O(connections).
+    pub fn take_traffic(&mut self, out: &mut Vec<Traffic>) {
+        for id in 0..self.ct.slots() {
+            let Some((c, n)) = self.ct.uncounted(id) else { continue };
+            let outside = |a| self.routes.lookup(a).map(|r| self.at4(r.egress, a).role == Role::Wan);
+            if let Some(t) = Traffic::new(c, n, outside) {
+                if out.len() == out.capacity() {
+                    return;
+                }
+                out.push(t);
+            }
+            self.ct.count(id);
+        }
+        for id in 0..self.ct6.slots() {
+            let Some((c, n)) = self.ct6.uncounted(id) else { continue };
+            let outside = |a| self.routes6.lookup(a).map(|r| self.at6(r.egress, a).role == Role::Wan);
+            if let Some(t) = Traffic::new(c, n, outside) {
+                if out.len() == out.capacity() {
+                    return;
+                }
+                out.push(t);
+            }
+            self.ct6.count(id);
+        }
+    }
+
+    /// Count from here: what was carried so far is nobody's.
+    pub fn skip_traffic(&mut self) {
+        (0..self.ct.slots()).for_each(|id| self.ct.count(id));
+        (0..self.ct6.slots()).for_each(|id| self.ct6.count(id));
     }
 
     fn drop(&mut self, r: DropReason) -> Verdict {
@@ -5287,6 +5347,65 @@ mod tests {
     fn udp_frame(mac: Mac, src: Ipv4Addr, dst: Ipv4Addr, sport: u16, dport: u16) -> Vec<u8> {
         let d = udp_datagram(src, dst, sport, dport, b"ntp");
         to(mac, ipv4_frame(src, dst, PROTO_UDP, 64, &d))
+    }
+
+    fn taken(fw: &mut Forwarder) -> Vec<Traffic> {
+        let mut out = Vec::with_capacity(8);
+        fw.take_traffic(&mut out);
+        out
+    }
+
+    /// Forward `f`; the IP packet's length.
+    fn pass(fw: &mut Forwarder, ifx: IfIndex, f: &[u8]) -> u64 {
+        let v = run(fw, 0, ifx, &mut f.to_vec());
+        assert!(matches!(v, Verdict::Forward { .. } | Verdict::Forward6 { .. }), "{v:?}");
+        // Not the frame's: it is padded.
+        let field = |i: usize| u64::from(u16::from_be_bytes([f[ETH_HDR + i], f[ETH_HDR + i + 1]]));
+        if f[ETH_HDR] >> 4 == 4 { field(2) } else { 40 + field(4) }
+    }
+
+    #[test]
+    fn traffic_through_nat_is_counted_once_per_device() {
+        let mut fw = router();
+        let host = Ipv4Addr::new(192, 168, 1, 50);
+        let out = udp_frame(LAN_MAC, host, SERVER, 40_000, 443);
+        let back = udp_frame(WAN_MAC, SERVER, ROUTER_WAN, 443, 40_000);
+        let up = pass(&mut fw, LAN, &out);
+        let down = pass(&mut fw, WAN, &back) + pass(&mut fw, WAN, &back);
+        let want = Traffic { inside: host.into(), down, up };
+        assert_eq!(taken(&mut fw), [want]);
+        assert!(taken(&mut fw).is_empty(), "nothing new");
+        pass(&mut fw, WAN, &back);
+        assert_eq!(taken(&mut fw), [Traffic { down: down / 2, up: 0, ..want }]);
+        // No room: it waits, nothing is lost or allocated.
+        pass(&mut fw, WAN, &back);
+        let mut none = Vec::new();
+        fw.take_traffic(&mut none);
+        assert_eq!(none.capacity(), 0);
+        pass(&mut fw, WAN, &back);
+        assert_eq!(taken(&mut fw), [Traffic { down, up: 0, ..want }]);
+        // Switched on later: what was before is skipped.
+        pass(&mut fw, WAN, &back);
+        fw.skip_traffic();
+        assert!(taken(&mut fw).is_empty());
+    }
+
+    #[test]
+    fn traffic_of_a_port_forward_and_over_ipv6() {
+        // Opened from outside: the device is the NAS, what it sends is upload.
+        let mut fw = router();
+        with_forwards(&mut fw, vec![PortForward { protos: proto::UDP, ..fwd(27_015, 27_015, None, None, false) }]);
+        let down = pass(&mut fw, WAN, &udp_frame(WAN_MAC, SERVER, ROUTER_WAN, 5000, 27_015));
+        let reply = udp_frame(LAN_MAC, NAS, SERVER, 27_015, 5000);
+        let up = pass(&mut fw, LAN, &reply) + pass(&mut fw, LAN, &reply);
+        let want = Traffic { inside: NAS.into(), down, up };
+        assert_eq!(taken(&mut fw), [want]);
+
+        let mut fw = router6f();
+        let up = pass(&mut fw, LAN, &frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp6(H6, S6, 40_000, 443, b"input")));
+        let down = pass(&mut fw, WAN, &frame6(WAN_MAC, S6, H6, 64, PROTO_UDP, &udp6(S6, H6, 443, 40_000, b"some state")));
+        let want = Traffic { inside: a6(H6).into(), down, up };
+        assert_eq!(taken(&mut fw), [want]);
     }
 
     #[test]

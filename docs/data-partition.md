@@ -193,10 +193,16 @@ names blocked before any fetch; controls: no set, a URL no longer configured), `
 |---|---|---|---|
 | `blocklst` | blob | 2 × 64 MiB | the blocklist set (§6) |
 | `log` | ring | 1 GiB | the kernel log, in batches (§7) |
+| `traffic` | blob | 2 × 2 MiB | the traffic history (docs/traffic.md), since 2026-12-22 |
 | (free) | | the rest | for later areas; added by rewriting the header (§3.1) |
 
 On a small partition (QEMU test disks) the sizes scale down: under 256 MiB, each blob slot
-gets a quarter and the ring the rest; under 16 MiB the partition is not used.
+gets a quarter, `traffic` its 4 MiB and the ring the rest; under 16 MiB the partition is not used.
+
+A partition made before `traffic` gets it on the first save of a history, if there is room after
+the last area: `Store::data_add_blob` zeroes the new slots' header sectors, then writes the
+header copy not in use, one generation up. The other areas stay as they are; an older kernel
+uses them and ignores the new one. Without room the history stays in memory.
 
 ## 4. Kernel rules
 

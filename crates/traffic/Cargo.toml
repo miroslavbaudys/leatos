@@ -1,0 +1,11 @@
+[package]
+name = "traffic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Traffic per device: hourly totals, sans-IO."
+
+[dependencies]
+
+[lints]
+workspace = true

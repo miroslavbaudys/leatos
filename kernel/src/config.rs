@@ -1106,6 +1106,11 @@ pub fn connection_targets() -> Option<(core::net::Ipv4Addr, Ipv6Addr)> {
     Some(&get().connection_quality).filter(|l| l.enabled).map(|l| (l.target, l.target6))
 }
 
+/// Traffic per device (`[traffic]`, boot argument `traffic=0|1`).
+pub fn traffic() -> schema::Traffic {
+    get().traffic.clone()
+}
+
 /// Watchdog settings (boot arguments only: platform and debugging knobs).
 #[derive(Clone, Copy, Debug)]
 pub struct Watchdog {

@@ -32,6 +32,7 @@
   <a href="#/interfaces"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H4zM8 15v4M16 15v4M6 19h12M8 9h.01M12 9h.01M16 9h.01"/></svg>Interfaces</a>
   <a href="#/clients"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM8 20h8M12 16v4"/></svg>Clients</a>
   <a href="#/connection"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Connection quality</a>
+  <a href="#/traffic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V11M9.3 20V4M14.7 20v-6M20 20V8"/></svg>Traffic</a>
   <div class="grp">Network</div>
   <a href="#/wan"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3.5 3.5 3.5 14.5 0 18M12 3c-3.5 3.5-3.5 14.5 0 18"/></svg>WAN</a>
   <a href="#/networks"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v5H9zM12 8v4M5 12h14M5 12v3M12 12v3M19 12v3M3 15h4v5H3zM10 15h4v5h-4zM17 15h4v5h-4z"/></svg>Networks</a>
@@ -142,6 +143,22 @@
         <label>Internet address to ping, IPv6<input data-path="connection_quality.target6" data-opt placeholder="2606:4700:4700::1111"></label>
       </div>
       <p class="hint">One ping a second to each, and to your ISP's gateway; IPv6 only where your ISP gives it. The owner of the addresses can see that your line is up. Applied at once.</p>
+    </form>
+  </section>
+
+  <!-- ================= Traffic ================= -->
+  <section class="page" data-page="traffic" data-title="Traffic" hidden>
+    <h2>Traffic</h2>
+    <p class="lead">How much each device uses the internet connection.</p>
+    <div id="traffic"></div>
+    <form class="card cfg" autocomplete="off"><h3>Settings</h3>
+      <label class="check"><input data-path="traffic.enabled" type="checkbox"><span>Record traffic per device</span></label>
+      <p class="hint">Only amounts per hour are kept, never the sites or apps used. With a data partition (Disk page) they are saved every hour and before a restart; without one a restart clears them.</p>
+      <div class="form">
+        <label>Keep history for<select data-path="traffic.keep_days" data-num data-opt data-default="30"><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label>
+        <label>Do not record these networks<span id="trafficskip"></span></label>
+      </div>
+      <div class="row"><button type="button" class="danger" id="trafficclear">Delete history</button><span class="hint" id="trafficmsg" role="status"></span></div>
     </form>
   </section>
 

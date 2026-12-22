@@ -45,6 +45,7 @@ use crate::net::blocklist::{self, Blocklists};
 use proto_dns::block::{BlockSet, HashKey};
 use proto_dns::resolver::{self, Action, Resolver};
 use proto_dns::zone::{Source, View, Zone};
+use traffic::{Key, Owner};
 
 const DNS_PORT: u16 = 53;
 /// The NTP server (`net::ntp`), bound with DNS on every network's link.
@@ -595,6 +596,19 @@ fn neighbors6(net: &Net, sh: &Shared, now_ms: u64) -> Vec<(Ipv6Addr, [u8; 6])> {
     seen.into_iter().map(|(ip, mac, _)| (ip, mac)).collect()
 }
 
+/// The WireGuard peer with `ip` in its `allowed_ips` (not one that takes
+/// everything: an uplink).
+fn peer_of(ip: IpAddr) -> Option<String> {
+    let has = |n: &config::schema::AnyNet| match (n, ip) {
+        (config::schema::AnyNet::V4(n), IpAddr::V4(a)) => n.0.prefix > 0 && n.contains(a),
+        (config::schema::AnyNet::V6(n), IpAddr::V6(a)) => {
+            n.prefix > 0 && (u128::from(a) ^ u128::from(n.addr)) >> (128 - u32::from(n.prefix.min(128))) == 0
+        }
+        _ => false,
+    };
+    Some(config::wireguard()?.peers.iter().find(|p| p.allowed.iter().any(has))?.name.clone())
+}
+
 fn now_ms() -> u64 {
     timer::uptime().as_millis() as u64
 }
@@ -1002,6 +1016,57 @@ impl LanServices {
             }
         }
         out
+    }
+
+    /// Who has which address (`net::traffic`): the leases and reservations,
+    /// the IPv6 addresses their MACs were seen at, and others' too.
+    pub fn owners(&self, sh: &Shared, now_ms: u64) -> Vec<(IpAddr, Owner)> {
+        let mut out: Vec<(IpAddr, Owner)> = Vec::new();
+        for n in &self.nets {
+            let owner = |mac: [u8; 6], name: Option<&String>| Owner {
+                key: Key::Mac(mac),
+                name: name.cloned().unwrap_or_default(),
+                network: n.cfg.name.clone(),
+            };
+            let from = out.len();
+            for s in &n.cfg.statics {
+                out.push((s.ip.into(), owner(s.mac, s.hostname.as_ref())));
+            }
+            for l in n.dhcp.iter().flat_map(|s| s.leases()).filter(|l| l.state == dhcp::LeaseState::Bound) {
+                let known = n.cfg.statics.iter().find(|s| s.mac == l.mac).and_then(|s| s.hostname.as_ref());
+                out.push((l.ip.into(), owner(l.mac, known.or(l.hostname.as_ref()))));
+            }
+            for (ip, mac) in neighbors6(n, sh, now_ms) {
+                let same = out[from..].iter().find(|(_, o)| o.key == Key::Mac(mac)).map(|(_, o)| o.clone());
+                out.push((ip.into(), same.unwrap_or_else(|| owner(mac, None))));
+            }
+        }
+        out
+    }
+
+    /// The name of the network `ip` is on or behind (`wireguard`: a peer's).
+    pub fn network_of(&self, ip: IpAddr) -> Option<&str> {
+        let on = |n: &&Net| match ip {
+            IpAddr::V4(a) => n.cfg.contains(a),
+            IpAddr::V6(a) => [n.cfg.ula, n.cfg.gua].into_iter().flatten().any(|p| p.segments()[..4] == a.segments()[..4]),
+        };
+        let behind = |n: &&Net| matches!(ip, IpAddr::V4(a) if n.cfg.reaches(a));
+        let net = self.nets.iter().find(on).map(|n| n.cfg.name.as_str());
+        net.or_else(|| peer_of(ip).map(|_| config::schema::WG_VIEW_NAME))
+            .or_else(|| self.nets.iter().find(behind).map(|n| n.cfg.name.as_str()))
+    }
+
+    /// The owner of an address [`Self::owners`] has not: a WireGuard peer,
+    /// or an IPv4 host without a lease. (An IPv6 one is seen soon; before
+    /// that it would be one more device for each of its addresses.)
+    pub fn owner_of(&self, ip: IpAddr) -> Option<Owner> {
+        let network = String::from(self.network_of(ip)?);
+        let key = match peer_of(ip) {
+            Some(p) if network == config::schema::WG_VIEW_NAME => Key::Peer(p),
+            _ if ip.is_ipv4() => Key::Addr(ip),
+            _ => return None,
+        };
+        Some(Owner { key, name: String::new(), network })
     }
 
     /// The clients' IPv6 addresses as AAAA names: each neighbor seen in

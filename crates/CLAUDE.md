@@ -372,5 +372,11 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
 ## `connection-quality`
 
 Rounds of pings (gateway, internet over IPv4 and IPv6) in, connection problems with a likely
-cause out
-(docs/connection-quality.md). The kernel's side: `net::connection_quality`.
+cause out (docs/connection-quality.md). The kernel's side: `net::connection_quality`.
+
+## `traffic`
+
+Traffic per device (docs/traffic.md): `Book` = who has which address (`set_owners`), hourly totals
+(`add`, `tick`), `report` per period; `saved.rs` = the history as bytes for the data partition
+(`save`, `restore`; fuzz `traffic`). Everything bounded. The kernel's side: `net::traffic`; the
+amounts: `fwd::Forwarder::take_traffic`.

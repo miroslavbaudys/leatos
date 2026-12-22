@@ -125,6 +125,9 @@ pub struct Config {
     /// Written only when set: kernels from before it refuse it.
     #[serde(skip_serializing_if = "ConnectionQuality::is_default")]
     pub connection_quality: ConnectionQuality,
+    /// Written only when set: kernels from before it refuse it.
+    #[serde(skip_serializing_if = "Traffic::is_default")]
+    pub traffic: Traffic,
     /// Written only when set: kernels from before 2026-12-19 refuse it.
     #[serde(skip_serializing_if = "System::is_default")]
     pub system: System,
@@ -148,6 +151,7 @@ impl Default for Config {
             mgmt: Mgmt::default(),
             time: Time::default(),
             connection_quality: ConnectionQuality::default(),
+            traffic: Traffic::default(),
             system: System::default(),
         }
     }
@@ -1556,6 +1560,40 @@ impl Default for ConnectionQuality {
 impl ConnectionQuality {
     fn is_default(&self) -> bool {
         *self == ConnectionQuality::default()
+    }
+}
+
+// ---- traffic ---------------------------------------------------------------
+
+/// Traffic per device (docs/traffic.md). Applied live.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Traffic {
+    /// Off by default: it records how much each device at home uses.
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "is_30")]
+    pub keep_days: u32,
+    /// Networks not recorded (names; `wireguard`: the peers).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
+}
+
+impl Traffic {
+    /// Accepted `keep_days`.
+    pub const KEEP_DAYS: core::ops::RangeInclusive<u32> = 1..=31;
+
+    fn is_default(&self) -> bool {
+        *self == Traffic::default()
+    }
+}
+
+fn is_30(v: &u32) -> bool {
+    *v == 30
+}
+
+impl Default for Traffic {
+    fn default() -> Self {
+        Traffic { enabled: false, keep_days: 30, exclude: Vec::new() }
     }
 }
 
