@@ -100,7 +100,7 @@ function stateOf(lag: Lag): State {
   const last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null];
   const [, v4, v6] = lag.usual_us, [, t4, t6] = lag.targets;
   if (!t4 && !t6) return { cls: "bad", text: "No internet connection", short: "Offline" };
-  if (lag.current) return { cls: "bad", text: "Lag now", short: "Lag now" };
+  if (lag.current) return { cls: "bad", text: "Problem now", short: "Problem" };
   const silent = [[t4, v4, last[1]], [t6, v6, last[2]]].filter(([t, u, l]) => t && u == null && l === -1).map(([t]) => t);
   if (silent.length) return { cls: "", text: `${silent.join(" and ")} does not answer`, short: "No answer" };
   if ((t4 && v4 == null) || (t6 && v6 == null)) return { cls: "", text: "Learning the usual ping…", short: "Learning…" };
@@ -110,7 +110,7 @@ function stateOf(lag: Lag): State {
 function Card({ lag, up }: { lag: Lag | null | undefined; up: number }) {
   if (!lag) {
     return <><h3>Is it my line? <span class="pill">Off</span></h3>
-      <p class="hint">When a game or a call lags, this shows whose fault it likely was. Once a second the router pings your ISP and the internet, and lists when the ping rose, for how long and the likely cause. Turn it on below.</p></>;
+      <p class="hint">When the internet feels slow, this shows where the problem likely was. Once a second the router pings your ISP and the internet, and lists when replies were slow or missing, for how long and the likely cause. Turn it on below.</p></>;
   }
   const last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null];
   const [gw, v4, v6] = lag.usual_us, [, t4, t6] = lag.targets, state = stateOf(lag);
@@ -124,7 +124,7 @@ function Card({ lag, up }: { lag: Lag | null | undefined; up: number }) {
       {has6 ? <div><b>{now(last[2])}</b> <span>internet, IPv6{usual(v6)}</span></div> : null}
       <div><b>{now(last[0])}</b> <span>ISP's gateway{usual(gw)}</span></div>
     </div>
-    <div class="legend"><span><i style="background:var(--s1)"></i>IPv4 ({t4 ?? "–"})</span>{has6 ? <span><i style="background:var(--s4)"></i>IPv6 ({t6 ?? "–"})</span> : null}<span><i style="background:var(--s3)"></i>ISP's gateway</span><span><i style="background:var(--bad)"></i>No reply</span><span>shaded: lag</span></div>
+    <div class="legend"><span><i style="background:var(--s1)"></i>IPv4 ({t4 ?? "–"})</span>{has6 ? <span><i style="background:var(--s4)"></i>IPv6 ({t6 ?? "–"})</span> : null}<span><i style="background:var(--s3)"></i>ISP's gateway</span><span><i style="background:var(--bad)"></i>No reply</span><span>shaded: problem</span></div>
     <Chart lag={lag} up={up} />
   </>;
 }
@@ -134,19 +134,19 @@ const KEPT = 50; // events the router keeps (lag_monitor::EVENTS)
 function Events({ lag, up }: { lag: Lag; up: number }) {
   const both = !!lag.targets[1] && (!!lag.targets[2] || lag.history_us.some((h) => h[2] != null));
   return <>
-    <h3>Lags since the router started</h3>
+    <h3>Connection problems</h3>
     {lag.events.length || lag.current ? <div class="tw"><table>
       <thead><tr><th>When</th><th>Ping</th><th>Likely cause</th></tr></thead>
       <tbody>{lag.current ? <Row e={lag.current} up={up} both={both} live /> : null}{lag.events.map((e) => <Row key={e.id} e={e} up={up} both={both} />)}</tbody>
-    </table></div> : <p class="hint">No lag seen since the monitor started.</p>}
-    <p class="hint">If a game lags while nothing shows here, look at the game's server or the PC itself.{lag.events.length >= KEPT ? <> The last {KEPT} are listed; older ones are in the <a href="#/logs">log</a>.</> : null}</p>
+    </table></div> : <p class="hint">None since the monitor started.</p>}
+    <p class="hint">If something is slow while nothing shows here, look at that service's server or your own device.{lag.events.length >= KEPT ? <> The last {KEPT} are listed; older ones are in the <a href="#/logs">log</a>.</> : null}</p>
   </>;
 }
 
 function LagTile({ lag, up }: { lag: Lag; up: number }) {
   const s = stateOf(lag), last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null], e = lag.events[0];
   return <><span>Connection<b><span class={s.cls === "ok" ? "up" : s.cls === "bad" ? "down" : ""}>{s.short}</span></b></span><b>{now(lag.targets[1] ? last[1] : last[2])}</b>
-    <small>{e ? `last lag ${when(e.at_s, up)}, ${secs(e.secs)}` : "no lag seen"}</small></>;
+    <small>{e ? `last problem ${when(e.at_s, up)}, ${secs(e.secs)}` : "no problems seen"}</small></>;
 }
 
 let shown: Status | null = null;

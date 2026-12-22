@@ -29,7 +29,7 @@ test("off: what it does, no list, no tile; the switch on its page", () => {
   assert.equal(pageOf("connection_quality.target"), "connection");
 });
 
-test("the Overview's tile: state, ping, the last lag", () => {
+test("the Overview's tile: state, ping, the last problem", () => {
   show(lag());
   const shown = () => [...document.querySelectorAll(".tiles > *")].filter((t: any) => !t.hidden).length;
   assert.ok(!tile().hidden);
@@ -37,11 +37,11 @@ test("the Overview's tile: state, ping, the last lag", () => {
   show(null);
   assert.equal(shown(), 6);
   show(lag());
-  assert.match(tile().textContent, /Good8\.2 msno lag seen/);
+  assert.match(tile().textContent, /Good8\.2 msno problems seen/);
   show(lag({ events: [event()] }));
-  assert.match(tile().textContent, /last lag .*, 6 s$/);
+  assert.match(tile().textContent, /last problem .*, 6 s$/);
   show(lag({ current: event() }));
-  assert.equal(tile().querySelector(".down").textContent, "Lag now");
+  assert.equal(tile().querySelector(".down").textContent, "Problem");
   show(lag({ targets: ["203.0.113.1", null, "2606:4700:4700::1111"], history_us: [[3000, null, 9100]] }));
   assert.match(tile().textContent, /9\.1 ms/, "IPv6 only");
 });
@@ -58,7 +58,7 @@ test("the pings now, and no events", () => {
   assert.match(t, /Good/);
   assert.match(t, /8\.2 ms internet, IPv4, usually 8\.0 ms/);
   assert.match(t, /3\.1 ms ISP's gateway, usually 3\.0 ms/);
-  assert.match(t, /No lag seen/);
+  assert.match(t, /None since the monitor started/);
   assert.doesNotMatch(t, /IPv6/, "the WAN has none");
 });
 
@@ -66,7 +66,7 @@ test("states", () => {
   assert.match(show(lag({ usual_us: [null, null, null] })), /Learning/);
   assert.match(show(lag({ usual_us: [null, null, null], history_us: [[null, -1, null]] })), /1\.1\.1\.1 does not answer/);
   assert.match(show(lag({ targets: [null, null, null] })), /No internet connection/);
-  assert.match(show(lag({ current: event() })), /Lag now/);
+  assert.match(show(lag({ current: event() })), /Problem now/);
 });
 
 test("events: ping, losses and cause; lost replies marked and no line through them", () => {

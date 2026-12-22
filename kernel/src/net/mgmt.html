@@ -2046,7 +2046,7 @@
     const last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null];
     const [, v4, v6] = lag.usual_us, [, t4, t6] = lag.targets;
     if (!t4 && !t6) return { cls: "bad", text: "No internet connection", short: "Offline" };
-    if (lag.current) return { cls: "bad", text: "Lag now", short: "Lag now" };
+    if (lag.current) return { cls: "bad", text: "Problem now", short: "Problem" };
     const silent = [[t4, v4, last[1]], [t6, v6, last[2]]].filter(([t5, u4, l4]) => t5 && u4 == null && l4 === -1).map(([t5]) => t5);
     if (silent.length) return { cls: "", text: `${silent.join(" and ")} does not answer`, short: "No answer" };
     if (t4 && v4 == null || t6 && v6 == null) return { cls: "", text: "Learning the usual ping…", short: "Learning…" };
@@ -2059,7 +2059,7 @@
           "Is it my line? ",
           /* @__PURE__ */ a2("span", { class: "pill", children: "Off" })
         ] }),
-        /* @__PURE__ */ a2("p", { class: "hint", children: "When a game or a call lags, this shows whose fault it likely was. Once a second the router pings your ISP and the internet, and lists when the ping rose, for how long and the likely cause. Turn it on below." })
+        /* @__PURE__ */ a2("p", { class: "hint", children: "When the internet feels slow, this shows where the problem likely was. Once a second the router pings your ISP and the internet, and lists when replies were slow or missing, for how long and the likely cause. Turn it on below." })
       ] });
     }
     const last = lag.history_us[lag.history_us.length - 1] ?? [null, null, null];
@@ -2118,7 +2118,7 @@
           /* @__PURE__ */ a2("i", { style: "background:var(--bad)" }),
           "No reply"
         ] }),
-        /* @__PURE__ */ a2("span", { children: "shaded: lag" })
+        /* @__PURE__ */ a2("span", { children: "shaded: problem" })
       ] }),
       /* @__PURE__ */ a2(Chart, { lag, up })
     ] });
@@ -2127,7 +2127,7 @@
   function Events({ lag, up }) {
     const both = !!lag.targets[1] && (!!lag.targets[2] || lag.history_us.some((h4) => h4[2] != null));
     return /* @__PURE__ */ a2($2, { children: [
-      /* @__PURE__ */ a2("h3", { children: "Lags since the router started" }),
+      /* @__PURE__ */ a2("h3", { children: "Connection problems" }),
       lag.events.length || lag.current ? /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { children: [
         /* @__PURE__ */ a2("thead", { children: /* @__PURE__ */ a2("tr", { children: [
           /* @__PURE__ */ a2("th", { children: "When" }),
@@ -2138,9 +2138,9 @@
           lag.current ? /* @__PURE__ */ a2(Row, { e: lag.current, up, both, live: true }) : null,
           lag.events.map((e4) => /* @__PURE__ */ a2(Row, { e: e4, up, both }, e4.id))
         ] })
-      ] }) }) : /* @__PURE__ */ a2("p", { class: "hint", children: "No lag seen since the monitor started." }),
+      ] }) }) : /* @__PURE__ */ a2("p", { class: "hint", children: "None since the monitor started." }),
       /* @__PURE__ */ a2("p", { class: "hint", children: [
-        "If a game lags while nothing shows here, look at the game's server or the PC itself.",
+        "If something is slow while nothing shows here, look at that service's server or your own device.",
         lag.events.length >= KEPT ? /* @__PURE__ */ a2($2, { children: [
           " The last ",
           KEPT,
@@ -2159,7 +2159,7 @@
         /* @__PURE__ */ a2("b", { children: /* @__PURE__ */ a2("span", { class: s3.cls === "ok" ? "up" : s3.cls === "bad" ? "down" : "", children: s3.short }) })
       ] }),
       /* @__PURE__ */ a2("b", { children: now(lag.targets[1] ? last[1] : last[2]) }),
-      /* @__PURE__ */ a2("small", { children: e4 ? `last lag ${when(e4.at_s, up)}, ${secs(e4.secs)}` : "no lag seen" })
+      /* @__PURE__ */ a2("small", { children: e4 ? `last problem ${when(e4.at_s, up)}, ${secs(e4.secs)}` : "no problems seen" })
     ] });
   }
   var shown = null;
