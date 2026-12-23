@@ -1,6 +1,6 @@
 // Unit tests (docs/web-ui.md §6 step 3): bundles each test/*.test.ts with esbuild (the page's
 // modules included, packages left to node_modules) into .test-build/, then runs them with
-// node --test. Exit code = node's.
+// node --test. Arguments go to node (--test-reporter=tap). Exit code = node's.
 import { build } from "esbuild";
 import { readdirSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -27,5 +27,5 @@ await build({
   logLevel: "warning",
 });
 const files = tests.map((f) => join(out, f.replace(/\.tsx?$/, ".mjs")));
-const r = spawnSync(process.execPath, ["--test", ...files], { stdio: "inherit" });
+const r = spawnSync(process.execPath, ["--test", ...process.argv.slice(2), ...files], { stdio: "inherit" });
 process.exit(r.status ?? 1);

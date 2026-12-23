@@ -45,9 +45,15 @@ if ! node web/node_modules/typescript/bin/tsc -p web; then
   exit 1
 fi
 echo "web-check: web/src type-checks"
-if ! node web/test/run.mjs > "$tmp/test.log" 2>&1; then
+# TAP asked for: what node prints by default depends on its version.
+if ! node web/test/run.mjs --test-reporter=tap > "$tmp/test.log" 2>&1; then
   grep -E '^not ok|error:|^# (pass|fail)' "$tmp/test.log" || cat "$tmp/test.log"
   echo "web-check: web/test failed (cd web && npm test)"
   exit 1
 fi
-echo "web-check: web/test $(grep -E '^# pass' "$tmp/test.log" | sed 's/^# //') tests"
+passed=$(sed -n 's/^# pass //p' "$tmp/test.log")
+if [[ ! "$passed" =~ ^[1-9][0-9]*$ ]]; then
+  echo "web-check: web/test reports no passed tests"
+  exit 1
+fi
+echo "web-check: web/test pass $passed tests"
