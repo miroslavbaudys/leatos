@@ -79,6 +79,8 @@ Keep them current when you change what they describe; keep this file to the map 
 - `scripts/`: `qemu-run.sh` (cargo runner), tests (docs/lab-tests.md), apu4 image + upload, Mac
   network helpers, `doc-check.sh`, `unsafe-report.sh`; `scripts/lab/`: fetch (`fetch-alpine.sh`),
   initrd build, `common.sh`.
+- `.claude/skills/`: skills for Claude Code, public like the rest of the repository (no addresses,
+  passwords or details of anyone's own network): `verify-change` (which tests to run, and how).
 - `docs/`: design and reference. Start with architecture.md and roadmap.md;
   **boot-arguments.md** (every kernel option), **lab-tests.md** (every test and its negative
   controls), safety-and-portability, smp, config-and-storage, config-v2, upgrades, ipv6,
@@ -185,7 +187,8 @@ Keep them current when you change what they describe; keep this file to the map 
   `smoke-test`, `idle-poll`, `fault-wx`, `fault-stack`, `fault-hang`, `fault-panic`,
   `wg-replay-off` (the lab's WireGuard replay control; never in a router).
 - `cargo test` (host tests for `crates/*` and `tools/*`), `cargo clippy --all-targets`.
-- `scripts/doc-check.sh`: boot arguments and `LAB_*` variables documented.
+- `scripts/doc-check.sh`: boot arguments and `LAB_*` variables documented; the `verify-change`
+  skill names only what exists, and every test script and fuzz target.
 - `scripts/web-check.sh`: the committed `mgmt.html` is what `web/src` builds; type check, tests.
 - `scripts/unsafe-report.sh`: the unsafe audit surface.
 - `scripts/target-clean.sh [-n]`: deletes cargo's incremental caches. Never `cargo clean`:
@@ -236,66 +239,8 @@ Keep them current when you change what they describe; keep this file to the map 
 
 ## What to run after a change
 
-Every QEMU test also takes `QEMU_ACCEL=tcg`, `QEMU_SMP=4`, `QEMU_NIC=igb`, `LEATOS_ARCH=x86_64`
-where the table asks for them. Always: `cargo kcheck-x86`; for crates you changed, `cargo test`,
-`cargo clippy` and their fuzz targets.
-
-| Change | Run |
-|---|---|
-| any network code | `lab-test.sh`, also with TCG |
-| boot, MMU, IRQ, timer, drivers | `smoke-test.sh`, also with TCG |
-| arch, boot, IRQ, timer, PCI, drivers | smoke + lab with `LEATOS_ARCH=x86_64` |
-| executor, timer, IRQ, smp, arch, datapath | smoke + lab with `QEMU_SMP=4` (HVF and TCG) |
-| aarch64 GIC (`gicv2`, `gicv3`, `irqchip`), IRQ entry | smoke, lab and aarch64 upgrade-test with `QEMU_ACCEL=tcg QEMU_SMP=4` (GICv2), smoke with HVF (GICv3) |
-| MSI receivers (`arch/aarch64/msi.rs`), MSI-X, `pci.rs` | the row above, lab with `QEMU_NIC=igb QEMU_SMP=4`; smoke control `QEMU_ACCEL=tcg QEMU_GIC=3` (no receiver) must fail; the BCM2711's only on the board |
-| device tree (`crates/devtree`, `platform/dtb.rs`), aarch64 boot, spin table, PM power | smoke (HVF; TCG `QEMU_GIC=2`; `SMOKE_CASES=raspi` and its controls), `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64` smoke, aarch64 upgrade-test; fuzz `dtb` |
-| x86 boot, linker scripts | `LEATOS_BOOT=limine scripts/smoke-test.sh` |
-| igb driver, datapath | smoke + lab with `QEMU_NIC=igb` |
-| Realtek driver (`drivers/rtl8168.rs`, `crates/rtl8168`) | no QEMU model: the Proxmox host's free port passed through (docs/realtek-nic.md §7, §10); fuzz `rtl8168` |
-| datapath, VLAN, zones, services | `LAB_GUEST=1` (also `QEMU_SMP=4`, `QEMU_NIC=igb`, x86_64, TCG) |
-| datapath, ports, tasks, NICs | `LAB_PORTS=1` (also `QEMU_SMP=4`, `QEMU_NIC=igb`, x86_64) |
-| neighbors, ARP, device, datapath | `LAB_NEIGH=1` (also `QEMU_SMP=4`, `QEMU_NIC=igb`, x86_64) |
-| routes, DHCP, datapath | `LAB_ROUTES=1` |
-| IPv6, DNS, services, device, datapath, zones | `LAB_IPV6=1` (also `QEMU_NIC=igb`, x86_64, `QEMU_SMP=4`, TCG) |
-| DNS, DoT, TCP, firewall, `svc` | `LAB_DOT=1` (also x86_64, TCG) |
-| WireGuard (`net/wg.rs`, `crates/proto-wg`), datapath, `svc` | `LAB_WG=1` (also `LAB_PPPOE=pap`, x86_64 + `QEMU_SMP=4` + igb, TCG) and its controls |
-| `svc`, services, WireGuard, DNS, NTP on a router with one NIC | `wan-only-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) and its controls |
-| DNS, zones, services | `LAB_DNS_VIEWS=1` |
-| upstream DNS servers (`proto_dns::upstream`, `resolver`, `net/dot.rs`) | `LAB_DNS_SERVERS=fail`, `=slow` and `=outage`, `LAB_DOT=1 LAB_DNS_SERVERS=fail` and `=outage`, `LAB_IPV6=1`, and their controls; fuzz `dns` |
-| connection quality (`net/connection_quality.rs`, `crates/connection-quality`), the router's pings (`net::local`) | `connection-test.sh` (also x86_64, TCG) and its controls |
-| traffic per device (`net/traffic.rs`, `crates/traffic`, `take_traffic`), housekeeping | `LAB_TRAFFIC=1` (also x86_64, `QEMU_SMP=4`, `LAB_PPPOE=pap`) and its controls: `scripts/matrix/traffic.txt`; fuzz `traffic` |
-| mDNS, services, multicast | `LAB_MDNS=1` |
-| qdisc, classification | `LAB_ACK=1` |
-| qdisc, queue limits, packet pool | `LAB_SWARM=1` |
-| ingress shaper (`qdisc::shaper`), datapath ingress | `LAB_FLOOD=1` (control `LAB_ROUTER_ARGS=ingress_failsafe=0`) |
-| PPPoE, config apply, `svc` | `pppoe-test.sh` (also x86_64), `LAB_PPPOE=pap scripts/lab-test.sh` |
-| VLAN, config apply, `svc` | `vlan-test.sh` (also x86_64), `LAB_VLAN=848 scripts/lab-test.sh` |
-| store, virtio-blk, config loading, mgmt | `store-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`, `=ahci`) |
-| SD / eMMC driver (`drivers/sdhci.rs`) | `QEMU_STORE_BUS=sd scripts/store-test.sh` (and `STORE_MIB=4096`), `QEMU_STORE_BUS=emmc` store- (also `STORE_MIB=4096`), lease-, cli-test; smoke `raspi` (control `SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus`) |
-| `pi-image.sh`, `build-image.sh`, the Pi's boot files | smoke `raspi` (needs mtools), `LEATOS_BOOT=limine` smoke, `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64` smoke |
-| AHCI driver | `QEMU_STORE_BUS=ahci` store-, lease-, cli- (also x86_64), persist-, install-test |
-| NVMe driver (`drivers/nvme.rs`, `crates/nvme`) | `QEMU_STORE_BUS=nvme` store- (also x86_64, `QEMU_EXTRA="-global nvme.mdts=1"`), lease-, cli-, persist- (also mdts=1), install-test (also `LEATOS_BOOT=uefi`), `LEATOS_BOOT=uefi` smoke (both arches); fuzz `nvme` |
-| virtio-scsi driver | `QEMU_STORE_BUS=scsi` store- (also `QEMU_SCSI_LUN=3`), lease-, cli-, persist-, install-test (x86_64; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`) |
-| data partition (`config_store::data`, `datapart.rs`, the store probe) | `data-test.sh` (also x86_64, `QEMU_STORE_BUS=ahci`), `store-test.sh`; fuzz `data` |
-| DHCP, store, `svc` | `lease-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
-| full backup (`crates/backup`, `net/backup.rs`), `LeaseStore`, `StoreOp` | `backup-test.sh` (also `BACKUP_TEST_FROM=aarch64 BACKUP_TEST_TO=x86_64`); fuzz `backup` |
-| RTC, `wallclock`, NTP, lease record | `holdover-test.sh` and its controls, `lab-test.sh` (x86_64) |
-| the Pi's RTC (`rtc.rs`, `drivers/bcm2835_i2c.rs`, `crates/pcf85063`) | smoke `raspi` (TCG `QEMU_GIC=2`; control `SMOKE_RTC_BUS=1`), holdover-test; fuzz `rtc` |
-| the Pi's fan and I2C bus (`fan.rs`, `i2c.rs`, `crates/emc2301`) | smoke `raspi` (TCG `QEMU_GIC=2`; controls `SMOKE_FAN_BUS=1`, `QEMU_APPEND=fan=0`); fuzz `fan`; the curve only on the board |
-| the Pi's upgrades, mailbox, temperature (`upgrade.rs`, `smp` start order, `drivers/rpi_firmware.rs`, `cputemp.rs`, `boot-image`) | smoke `raspi` (control `QEMU_APPEND=image=golden`), smoke (HVF, TCG GICv2, x86, both UEFI), upgrade-test (both arches, UEFI), persist-, cli-test; on the board: a trial in the eMMC's store, its rollback, `reboot default` |
-| PCIe host and non-coherent DMA (`drivers/bcm2711_pcie.rs`, `crates/bcm2711-pcie`, `mm/dma.rs`, `pci.rs`) | smoke + lab with `QEMU_ACCEL=tcg QEMU_NIC=igb` and `dma_uncached=1` (`QEMU_APPEND`, `LAB_ROUTER_ARGS`), smoke `raspi`, aarch64 upgrade-test; the controller only on the board |
-| the Pi's watchdog and RNG (`arch/aarch64/watchdog.rs`, `drivers/rng200.rs`) | smoke `raspi` (its hang test needs QEMU ≥ 11.2; before it on the CM4: `fault-hang`, `cores=1 watchdog_secs=10`), smoke (both arches: `wdt-*`); the RNG only on the board |
-| console, CLI, config, `svc`, keyboard | `cli-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
-| screen, framebuffer, Multiboot2 header | `LEATOS_BOOT=limine` smoke; `QEMU_PROXMOX=1` + `-device VGA` and a disk image: screendump (docs/proxmox.md §8) |
-| mgmt, upgrade, kexec, store, watchdog, boot, x86 NIC path | `upgrade-test.sh`, `persist-test.sh` (also `QEMU_STORE_BUS=sd`) |
-| installer, boot module, heap layout, store probe, `build-image.sh` | `install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`, `=nvme`, `LEATOS_BOOT=uefi`) |
-| `efi/`, `boot-image` (efi, multiboot2, x86), `kexec`, boot | `LEATOS_BOOT=uefi` smoke- and upgrade-test (also `LEATOS_ARCH=aarch64`), `LEATOS_BOOT=limine` smoke, `kclippy-efi[-a64]` |
-| aarch64 kexec, smp, GIC | `LEATOS_ARCH=aarch64 scripts/upgrade-test.sh` (also `QEMU_ACCEL=tcg QEMU_SMP=4`: cores after upgrade) |
-| PCI, bridges, Proxmox / VM layout | `QEMU_PROXMOX=1` install-test (virtio, ahci), lab with `LEATOS_ARCH=x86_64` |
-| PCI config access, ACPI MCFG | smoke + lab + store-test with `LEATOS_ARCH=x86_64 QEMU_MACHINE=pc` (control `QEMU_APPEND=pci_ports=0`) |
-| guest agent (`net/qga.rs`, `crates/proto-qga`, COM2) | smoke `qga` (`LEATOS_ARCH=x86_64`, also `QEMU_PROXMOX=1`, `QEMU_MACHINE=pc`, `LEATOS_BOOT=uefi`; control `QEMU_APPEND=qga=0`), fuzz `qga` |
-| power button, ACPI, shutdown path | smoke `power-button` (`LEATOS_ARCH=x86_64`, also `LEATOS_BOOT=uefi`, `QEMU_PROXMOX=1`), `LEATOS_ARCH=x86_64 scripts/pppoe-test.sh` |
-| disk health (`disk_health.rs`, AHCI SMART, `crates/ata`, `crates/nvme`, `crates/disk-health`) | `QEMU_STORE_BUS=ahci` and `=nvme` store-test (their controls run inside) and cli-test (also x86_64), store-test on virtio (the "no health data" control), fuzz `ata`, `nvme` |
-| disk shutdown (`Disk::shutdown`, AHCI standby, NVMe shutdown notification, the action path in `svc`) | `LEATOS_ARCH=x86_64 SMOKE_CASES="power-disk power-disk-nvme"` smoke (control `QEMU_APPEND=disk_shutdown=0`), `QEMU_STORE_BUS=ahci` persist-test |
-| boot arguments, `LAB_*` variables, their docs | `scripts/doc-check.sh` |
-| web interface (`web/`, `mgmt.html`) | `scripts/web-check.sh`, `lab-test.sh` (page and CSP checks), the changed pages in a browser |
+After changing code, scripts or the web interface, **use the `verify-change` skill**
+(`.claude/skills/verify-change/SKILL.md`) before calling the change done. Its table,
+`.claude/skills/verify-change/tests-by-change.md`, says which tests each kind of change needs; a new
+test, driver or feature gets a row there. Always: `cargo kcheck-x86`; for crates you changed,
+`cargo test`, `cargo clippy` and their fuzz targets.

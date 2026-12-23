@@ -3,8 +3,10 @@
 Which test covers what, how to run it, and its negative controls. Every check needs a negative
 control (a setting under which it must fail), and a measurement without proof that the load
 happened is INVALID. The per-variable reference of the lab is the header of `scripts/lab-test.sh`;
-`scripts/doc-check.sh` (CI) fails when a `LAB_*` variable the lab scripts read is missing there.
-Which test to run after which change: the table in CLAUDE.md.
+`scripts/doc-check.sh` (CI) fails when a `LAB_*` variable the lab scripts read is missing there,
+or when a test script or fuzz target is missing from the table of tests per change:
+[tests-by-change.md](../.claude/skills/verify-change/tests-by-change.md), which says what to run
+after which change.
 
 Variables that work with any QEMU-based script:
 

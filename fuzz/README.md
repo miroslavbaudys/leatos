@@ -62,6 +62,10 @@ reveals a bug gets a host regression test in its crate before the fix.
 | `http_client` | `crates/proto-http` `client`: any response in pieces cut anywhere, then a clean or cut close; any URL and redirect `Location` | list servers (M21), redirects | pieces give the same head, body, end and error as the whole; the body never passes the limit; a parsed URL prints as itself; redirects stay HTTPS; validators never add header lines |
 | `wg` | `crates/proto-wg`: two nodes' real messages (initiations, responses, cookie replies, transport) delivered in any order, replayed, damaged or raw; the checker under load; time steps and timers | the WAN: anyone can send to the listen port | a message changed in an authenticated part is never accepted; no transport counter accepted twice; decrypted data is what was sent, zero-padded; ≤ 3 sessions per keyring |
 
+A new target gets a row here and one in the fuzz table of
+[tests-by-change.md](../.claude/skills/verify-change/tests-by-change.md) (`scripts/doc-check.sh`
+fails without the latter).
+
 The stateful targets generate operations rather than bytes: packets built from
 fields over the addresses and ports the configuration knows (with correct
 checksums, so they reach the logic behind the parsers), replies to what the

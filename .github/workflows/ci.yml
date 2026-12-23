@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Boot arguments and LAB_* variables documented (docs/boot-arguments.md,
-      # scripts/lab-test.sh header); cheap, so first.
+      # scripts/lab-test.sh header) and the verify-change skill current; cheap, so first.
       - name: doc check
         run: scripts/doc-check.sh
       # The committed web page is what web/src builds (docs/web-ui.md); the

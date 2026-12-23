@@ -4,11 +4,17 @@
 #   1. every boot argument the kernel parses has a row in docs/boot-arguments.md
 #      (a row starts with "| `name="), and every row names one it still parses;
 #   2. every LAB_* variable the lab scripts read is described in the header
-#      comment of scripts/lab-test.sh.
+#      comment of scripts/lab-test.sh;
+#   3. the verify-change skill (.claude/skills/verify-change) names only scripts,
+#      docs and test variables that exist;
+#   4. its table, tests-by-change.md, names every scripts/*-test.sh (but NO_ROW
+#      below) and every fuzz target.
 #
 # Run from anywhere; exit code 0 = complete. CI runs it (host job).
 # Negative control: delete a row from docs/boot-arguments.md (or a LAB_
-# line from the header): the check names it and fails.
+# line from the header): the check names it and fails. For 3, misspell a script
+# or a LAB_ variable in the skill; for 4, add an empty scripts/new-test.sh or
+# fuzz/fuzz_targets/new.rs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C
@@ -62,8 +68,55 @@ for v in $vars; do
   fi
 done
 
+# The verify-change skill. Names are compared as whole words (grep -x on a list
+# of words), not searched for: `data` would be found in "data partition".
+skill=.claude/skills/verify-change
+table=$skill/tests-by-change.md
+# Test scripts no change asks for: soak-test.sh watches a running router for hours.
+NO_ROW="soak-test"
+
+for f in $(cat "$skill"/*.md | grep -oE '[A-Za-z0-9_./-]+' | grep -E '[.](sh|md)$' | sort -u); do
+  if [[ ! -e "$f" && ! -e "scripts/$f" && ! -e "$skill/$f" ]]; then
+    echo "doc-check: $skill names $f, which does not exist"
+    fail=1
+  fi
+done
+
+# Variables the scripts use, comment lines left out: a name may outlive its use there.
+used=$(cat scripts/*.sh scripts/lab/*.sh | grep -vE '^ *#' | grep -oE '[A-Z0-9_]+' | sort -u)
+for v in $(cat "$skill"/*.md | grep -oE '[A-Z][A-Z0-9]*_[A-Z0-9_]+' | sort -u); do
+  if ! grep -qx "$v" <<<"$used"; then
+    echo "doc-check: $skill names the variable $v, which no script uses"
+    fail=1
+  fi
+done
+
+words=$(grep -oE '[a-z0-9-]+' "$table" | sort -u)
+tests=0
+for f in scripts/*-test.sh; do
+  t=$(basename "$f" .sh)
+  case " $NO_ROW " in *" $t "*) continue ;; esac
+  tests=$((tests + 1))
+  if ! grep -qx -e "$t" <<<"$words"; then
+    echo "doc-check: $f is not in $table: which changes need it?"
+    fail=1
+  fi
+done
+
+quoted=$(sed -n '/^## Fuzz targets/,$p' "$table" | grep -oE '`[a-z0-9_]+`' | tr -d '`' | sort -u)
+targets=0
+for f in fuzz/fuzz_targets/*.rs; do
+  t=$(basename "$f" .rs)
+  targets=$((targets + 1))
+  if ! grep -qx "$t" <<<"$quoted"; then
+    echo "doc-check: fuzz target '$t' is not in $table (Fuzz targets)"
+    fail=1
+  fi
+done
+
 if [[ "$fail" == 0 ]]; then
   echo "doc-check: $(printf '%s\n' "$parsed" | wc -l | tr -d ' ') boot arguments," \
     "$(printf '%s\n' "$vars" | wc -l | tr -d ' ') LAB_ variables: all documented"
+  echo "doc-check: $tests test scripts, $targets fuzz targets: all in $table"
 fi
 exit "$fail"
