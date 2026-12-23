@@ -45,7 +45,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M28 | Full backup and restore: config with secrets + leases, to another board | ✅ 2026-12-15 (QEMU, x86_64 ⇄ aarch64); an apu4 backup seeded the CM4's image 2026-12-19; open: a restore from the web page on hardware | backup.md |
 | M29 | Realtek PCIe NICs: RTL8111H, later RTL8125 | ✅ 2026-12-19 RTL8111H (real chip in a VM: 940 Mbit/s routed, 1 h full load, upgrades, latency; in the CM4's slot: 941 Mbit/s, CAKE 800 / 800); later: RTL8125 (needs a card) | realtek-nic.md |
 | M30 | MSI-X on aarch64 (GICv2m, the CM4's PCIe controller), no INTx | ✅ 2026-12-19, long run on the CM4 open | msi-x-arm.md |
-| M31 | Traffic per device: conntrack bytes, page | 2026-12-22 in QEMU, history on the data partition; open: on the CM4, ping under full load | traffic.md |
+| M31 | Traffic per device: conntrack bytes, page | ⏳ 2026-12-22 (QEMU, the CM4), history on the data partition; open: ping under full load | traffic.md |
 | M26 | Web interface from sources: `web/` (modules, types, tests, Preact) built into one page | ✅ 2026-12-12 (apu4; `web/`, esbuild, `web-check.sh`; modules; TypeScript, tests; Preact; gzip; status `?since=`; `/api/events`); redesign ✅ 2026-12-13 (apu4; QEMU, browser) | web-ui.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 

@@ -36,7 +36,14 @@ Expect breaking changes.
 - **One network port is enough** for a WireGuard gateway, e.g. on a VPS (tested in QEMU,
   not yet at a provider)
 - **Queueing:** CAKE (default), FQ-CoDel or CoDel; shaped upload and a shaped
-  download stage, ECN
+  download stage, ECN; short waits also with many uploads at once
+  ([docs/bufferbloat-cake.md](docs/bufferbloat-cake.md))
+- **Connection quality** (off by default): notes when the internet was slow or lost,
+  and the likely cause: the router, a full line, the ISP or beyond
+  ([docs/connection-quality.md](docs/connection-quality.md))
+- **Traffic per device** (off by default): how much each device used over 24 hours, 7 or
+  30 days; no packet inspection, and never with whom
+  ([docs/traffic.md](docs/traffic.md))
 - **DNS:** caching forwarder with prefetch and serve-stale, DNS over TCP,
   DNS over TLS upstream, a fresh random upstream port per query, local names
   under `home.arpa` with split-horizon views; mDNS reflector and DNS-SD
@@ -76,7 +83,7 @@ Expect breaking changes.
 - **Hardening:** silent to scans from the WAN (no RST, no port unreachable),
   DNS-rebinding and cross-site request refusals and per-source login backoff
   on the web interface, a security audit
-  ([docs/security-audit.md](docs/security-audit.md)), 35 fuzz targets
+  ([docs/security-audit.md](docs/security-audit.md)), 36 fuzz targets
 
 IPv6 (M7), WireGuard (M12), the installer (M16), DNS blocklists (M21) and the data partition
 (M22) are done and tested on real hardware; leatos also runs as a KVM / Proxmox VE guest (M13,
@@ -132,6 +139,17 @@ scripts/smoke-test.sh   # boot, faults, panic, watchdogs in QEMU
 scripts/lab-test.sh     # client VM + router + ISP VM: DHCP, DNS, NAT, firewall, …
 ```
 
+## Testing a change
+
+Which tests a change needs is listed in
+[tests-by-change.md](.claude/skills/verify-change/tests-by-change.md), how each one works in
+[docs/lab-tests.md](docs/lab-tests.md). CI runs the host tests, clippy and the builds; the QEMU
+tests are run by hand, several at once with `scripts/test-matrix.sh`.
+
+With [Claude Code](https://claude.com/claude-code), the repository's `verify-change` skill does
+this: it picks the tests from the diff, runs them and reports what was not covered. It loads by
+itself when Claude Code is opened here, or type `/verify-change`.
+
 ## Layout
 
 - `kernel/`: the unikernel (`arch/` holds all CPU-specific code; `unsafe` is
@@ -141,6 +159,9 @@ scripts/lab-test.sh     # client VM + router + ISP VM: DHCP, DNS, NAT, firewall,
   forwarding, CAKE and other qdiscs, config, store, …), `forbid(unsafe_code)`
 - `tools/leatstore`: host tool for store and data partition images
 - `fuzz/`: cargo-fuzz targets
+- `web/`: the web interface's sources, built into one page
+- `scripts/`: running, testing, images and upgrades
+- `.claude/skills/`: skills for Claude Code
 - `docs/`: design notes ([architecture](docs/architecture.md),
   [bufferbloat and CAKE](docs/bufferbloat-cake.md),
   [NIC interrupt moderation measured on the apu4](docs/igb-interrupt-moderation.md),
