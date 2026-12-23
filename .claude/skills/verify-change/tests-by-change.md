@@ -64,6 +64,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | installer, boot module, heap layout, store probe, `build-image.sh` | `install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`, `=nvme`, `LEATOS_BOOT=uefi`) |
 | `efi/`, `boot-image` (efi, multiboot2, x86), `kexec`, boot | `LEATOS_BOOT=uefi` smoke- and upgrade-test (also `LEATOS_ARCH=aarch64`), `LEATOS_BOOT=limine` smoke, `kclippy-efi[-a64]` |
 | aarch64 kexec, smp, GIC | `LEATOS_ARCH=aarch64 scripts/upgrade-test.sh` (also `QEMU_ACCEL=tcg QEMU_SMP=4`: cores after upgrade) |
+| `virtio-drivers` version, `mm/dma.rs` | `scripts/matrix/virtio.txt`; speed under KVM: `proxmox-bench.sh forward`, old kernel against new |
 | PCI, bridges, Proxmox / VM layout | `QEMU_PROXMOX=1` install-test (virtio, ahci), lab with `LEATOS_ARCH=x86_64` |
 | PCI config access, ACPI MCFG | smoke + lab + store-test with `LEATOS_ARCH=x86_64 QEMU_MACHINE=pc` (control `QEMU_APPEND=pci_ports=0`) |
 | guest agent (`net/qga.rs`, `crates/proto-qga`, COM2) | smoke `qga` (`LEATOS_ARCH=x86_64`, also `QEMU_PROXMOX=1`, `QEMU_MACHINE=pc`, `LEATOS_BOOT=uefi`; control `QEMU_APPEND=qga=0`), fuzz `qga` |

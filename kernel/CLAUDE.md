@@ -257,6 +257,10 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   UNIT ATTENTION retried; one disk per direct-access LUN with 512-byte blocks, named
   `<address>/<lun>` (qemu-server numbers `scsiN` by LUN at target 0); a controller's disks share
   it behind an `Arc<spin::Mutex>`, one request in flight, driver-owned buffers; polled, yields.
+  **Keeps `virtio-drivers` at 0.13** (tried 2026-12-23): 0.14's `pop_used` refuses a used length
+  above the device-writable bytes and leaves the entry in the ring, but QEMU's virtio-scsi counts
+  the data of a write too (`virtio_scsi_complete_req`), so the first write fails and the disk
+  hangs. Before a newer version: `scripts/matrix/virtio.txt`.
 - `ahci.rs`: SATA disks on AHCI ports (apu4 mSATA, Proxmox `sata0`, QEMU `-device ahci`): BIOS
   hand-off, one `Ahci` per port with an ATA disk (ATAPI reported, not used), IDENTIFY, READ /
   WRITE DMA (EXT), FLUSH CACHE (EXT); polled, slot 0, yields; DMA only through driver-owned

@@ -1,0 +1,48 @@
+# The virtio drivers and the PCI access under them (virtio-drivers, mm/dma.rs): network, disks,
+# RNG, the guest agent, on every machine layout; other cards and disks through the same PCI code.
+#   scripts/test-matrix.sh -j 5 scripts/matrix/virtio.txt
+# Speed under KVM: scripts/proxmox-bench.sh forward, the old kernel against the new one.
+smoke                  scripts/smoke-test.sh
+smoke-smp4             QEMU_SMP=4 scripts/smoke-test.sh
+smoke-tcg-smp4         QEMU_ACCEL=tcg QEMU_SMP=4 scripts/smoke-test.sh
+smoke-x86              LEATOS_ARCH=x86_64 scripts/smoke-test.sh
+smoke-x86-pc           LEATOS_ARCH=x86_64 QEMU_MACHINE=pc scripts/smoke-test.sh
+smoke-uefi             LEATOS_BOOT=uefi scripts/smoke-test.sh
+smoke-uefi-a64         LEATOS_BOOT=uefi LEATOS_ARCH=aarch64 scripts/smoke-test.sh
+smoke-igb              QEMU_NIC=igb scripts/smoke-test.sh
+guest                  LAB_SHAPE_KBIT=0 LAB_GUEST=1 QEMU_SMP=4 scripts/lab-test.sh
+guest-x86              LAB_SHAPE_KBIT=0 LAB_GUEST=1 LEATOS_ARCH=x86_64 scripts/lab-test.sh
+ports                  LAB_SHAPE_KBIT=0 LAB_PORTS=1 scripts/lab-test.sh
+ports-x86              LAB_SHAPE_KBIT=0 LAB_PORTS=1 LEATOS_ARCH=x86_64 scripts/lab-test.sh
+neigh                  LAB_SHAPE_KBIT=0 LAB_NEIGH=1 QEMU_SMP=4 scripts/lab-test.sh
+ipv6                   LAB_SHAPE_KBIT=0 LAB_IPV6=1 scripts/lab-test.sh
+ipv6-x86               LAB_SHAPE_KBIT=0 LAB_IPV6=1 LEATOS_ARCH=x86_64 scripts/lab-test.sh
+wg                     LAB_SHAPE_KBIT=0 LAB_WG=1 scripts/lab-test.sh
+dot                    LAB_SHAPE_KBIT=0 LAB_DOT=1 scripts/lab-test.sh
+store                  scripts/store-test.sh
+store-x86              LEATOS_ARCH=x86_64 scripts/store-test.sh
+store-pc               LEATOS_ARCH=x86_64 QEMU_MACHINE=pc scripts/store-test.sh
+store-scsi             QEMU_STORE_BUS=scsi scripts/store-test.sh
+store-scsi-lun3        QEMU_STORE_BUS=scsi QEMU_SCSI_LUN=3 scripts/store-test.sh
+store-scsi-x86         QEMU_STORE_BUS=scsi LEATOS_ARCH=x86_64 scripts/store-test.sh
+store-ahci             QEMU_STORE_BUS=ahci scripts/store-test.sh
+store-nvme             QEMU_STORE_BUS=nvme scripts/store-test.sh
+data                   scripts/data-test.sh
+data-x86               LEATOS_ARCH=x86_64 scripts/data-test.sh
+lease-scsi             QEMU_STORE_BUS=scsi scripts/lease-test.sh
+cli                    scripts/cli-test.sh
+cli-scsi               QEMU_STORE_BUS=scsi scripts/cli-test.sh
+persist                scripts/persist-test.sh
+persist-scsi           QEMU_STORE_BUS=scsi scripts/persist-test.sh
+upgrade                scripts/upgrade-test.sh
+upgrade-a64            LEATOS_ARCH=aarch64 scripts/upgrade-test.sh
+install                scripts/install-test.sh
+install-scsi           QEMU_STORE_BUS=scsi QEMU_PROXMOX=1 scripts/install-test.sh
+lab              solo  scripts/lab-test.sh
+lab-tcg          solo  QEMU_ACCEL=tcg scripts/lab-test.sh
+lab-smp4         solo  QEMU_SMP=4 scripts/lab-test.sh
+lab-x86          solo  LEATOS_ARCH=x86_64 scripts/lab-test.sh
+lab-pc           solo  LEATOS_ARCH=x86_64 QEMU_MACHINE=pc scripts/lab-test.sh
+lab-igb          solo  QEMU_NIC=igb scripts/lab-test.sh
+swarm            solo  LAB_SWARM=1 scripts/lab-test.sh
+flood            solo  LAB_FLOOD=1 scripts/lab-test.sh
