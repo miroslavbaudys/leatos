@@ -95,7 +95,7 @@ before the fix.
 
 - Rust through rustup (`rust-toolchain.toml` picks the toolchain and targets) and QEMU with
   `qemu-system-aarch64` and `qemu-system-x86_64`. Without them only step 2 is possible: say so.
-- Image, installer and `raspi` tests: `limine`, `mtools`, `xorriso`. Web: Node >= 18 and
+- Image, installer and `raspi` tests: `limine`, `mtools`, `xorriso`. Web: Node >= 20.19 and
   `cd web && npm ci`. Fuzzing: nightly Rust and `cargo-fuzz`.
 - The first lab run downloads pinned Alpine files into `lab/cache/`. On a hash mismatch, stop and
   report it; never unpin.

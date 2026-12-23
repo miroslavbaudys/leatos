@@ -8,7 +8,7 @@
 #      types in web/src/types);
 #   3. the unit tests pass (web/test, node --test with a linkedom DOM).
 #
-# Needs Node >= 18 and web/'s packages (`cd web && npm ci`). Run from
+# Needs Node >= 20.19 and web/'s packages (`cd web && npm ci`). Run from
 # anywhere; exit code 0 = all three hold. CI runs it (host job).
 # Negative controls: edit kernel/src/net/mgmt.html (or web/src without
 # rebuilding): 1 names the difference; rename a field in
@@ -20,7 +20,7 @@ export LC_ALL=C
 
 page=kernel/src/net/mgmt.html
 if ! command -v node >/dev/null; then
-  echo "web-check: node not found (Node >= 18 builds web/)"
+  echo "web-check: node not found (Node >= 20.19 builds web/)"
   exit 1
 fi
 if [[ ! -d web/node_modules/esbuild || ! -d web/node_modules/typescript || ! -d web/node_modules/linkedom ]]; then

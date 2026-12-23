@@ -290,7 +290,7 @@ script excluded), no console errors with the router's CSP, a multi-select and th
 changes work; `lab-test.sh`, `cli-test.sh`. 216.6 KB, 60 KB gzipped.
 
 As built, step 3 (2026-12-12): the modules renamed to `.ts`; TypeScript 6.0.3 (7.0's launcher
-does not run on Node 18), `tsc --noEmit` clean. Type-only changes where the checker needed
+does not run on Node 18; 7.1.2 since 2026-12-23, with Node >= 20.19), `tsc --noEmit` clean. Type-only changes where the checker needed
 them (element generics on `querySelectorAll`, casts on `ev.target`, `?` on optional
 parameters); one dead local removed (`ago` in `renderWgStatus`), `changes()` split into a pure
 `diff(base, current)`. Tests (16): `multiSelect` (button text, gone values, select all / clear,

@@ -4,7 +4,7 @@
   "description": "leatos web interface: sources built into kernel/src/net/mgmt.html (docs/web-ui.md)",
   "type": "module",
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19"
   },
   "scripts": {
     "build": "node build.mjs",
@@ -14,7 +14,7 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "linkedom": "0.18.15",
-    "typescript": "6.0.3"
+    "typescript": "7.1.2"
   },
   "overrides": {
     "htmlparser2": {

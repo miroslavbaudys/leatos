@@ -62,7 +62,7 @@ Keep them current when you change what they describe; keep this file to the map 
 - `web/`: the web interface's sources (docs/web-ui.md §3): `src/index.html` (the shell),
   `style.css`, `main.ts` + TypeScript modules (`api`, `nav`, `status`, `config`, `types/` =
   `/api/status` and config types, `lib/`, `components/`, `pages/`), bundled by esbuild
-  (`build.mjs`, Node >= 18, `npm ci` once) into `kernel/src/net/mgmt.html`, which stays committed
+  (`build.mjs`, Node >= 20.19, `npm ci` once) into `kernel/src/net/mgmt.html`, which stays committed
   so the kernel builds without Node. Edit `web/src`, never `mgmt.html`; then `cd web && npm run
   build` and `npm run check` (tsc + `test/`, node --test). A status or config field renamed in
   the router: rename it in `web/src/types`. Modules change each other's variables only through
