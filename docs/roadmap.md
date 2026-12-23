@@ -102,13 +102,11 @@ one PBKDF2 check (20000 iterations) 79 ms (docs/security-audit.md §5 item 6).
 
 ### Known problems
 
-- **Upload delay with many flows** 🎂: 16 parallel macOS uploads on the real line kept about 500 ms
-  in the queue (apu4 2026-11-23, CM4 2026-12-22). Cause: CoDel's fixed target is shorter than a
-  round of 16 packets, and macOS answers the loss by resending its whole send buffer. CAKE's
-  target now follows the bulk flows on the upload: real macOS on the CM4 resends 23–28 % instead of
-  41–44 %. With a limit per flow as well (2026-12-23, CM4) the longest wait falls from ~500 to
-  115–161 ms at the same speed, but 40–45 % is resent instead of 33–35 %
-  (docs/bufferbloat-cake.md, "Many uploads"). Open: the resends.
+- **Upload delay with many flows** 🎂: 16 parallel macOS uploads kept about 500 ms in the queue
+  (apu4 2026-11-23, CM4 2026-12-22): macOS answers a loss by resending its whole send buffer into
+  one flow's queue. Now CoDel's target follows the bulk flows and each flow is limited to its share of
+  the queue: 121–147 ms on the CM4, 26 % resent instead of 34 %, 10 % more new data (2026-12-23,
+  docs/bufferbloat-cake.md, "Many uploads"). Left: the resends that remain.
 - **Stored upgrade under KVM with an SD store**: `persist-test.sh` with `LEATOS_ARCH=x86_64
   QEMU_STORE_BUS=sd` gets no HTTP reply to the upload in 180 s on the Proxmox host (2026-12-09);
   it passes under TCG. Not investigated.

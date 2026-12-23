@@ -636,12 +636,14 @@ its own flow's queue.
 at `1/n` of the rate, waited up to `n` times the limit's 100 ms. On the shaped upload a flow now
 gets its share of the limit (`Cake::flow_limit`): the limit divided by its host's bulk flows and by the
 hosts with bulk flows, as DRR divides the rate; at least 4 full packets, 10 for a flow that is not
-bulk yet (a new connection's first window). Over it, the flow's oldest packet is dropped, one per
-enqueue; BLUE counts it like an overflow. Boot argument `cake_flow_limit=0` = off (the control);
+bulk yet (a new connection's first window). Over it, the new packet is refused (at first
+the oldest was dropped: see below); BLUE counts it like an overflow.
+Boot argument `cake_flow_limit=0` = off (the control);
 counter `flow limit drops` in the `qdisc wan0` log line (part of "overflow" in `/api/status`).
 Linux CAKE has no such limit.
 
-Neither part is enough alone. Proxmox as above, 16 flows, RTT 10 ms, bursting senders:
+Neither part is enough alone. Proxmox as above, 16 flows, RTT 10 ms, bursting senders, dropping the
+oldest:
 
 | | resent | goodput | mean wait | longest wait per 10 s |
 |---|---|---|---|---|
@@ -668,9 +670,32 @@ trial just after its boot):
 
 The wait is as on Proxmox, the resends are not: the imitated sender does not predict them. The
 uploads are as fast as before, so the extra copies are dropped in the router and cost only LAN
-bandwidth. The goal was at most 28 % resent and 150 ms: missed. Not separated: whether the limit
-drops the wrong end of a burst (its oldest packets may be the ones the server lacks). **Open:**
-dropping the newest instead.
+bandwidth. The goal was at most 28 % resent and 150 ms: missed, so the limit now refuses the
+newest packet: the front of a burst is what the server lacks.
+
+**Real macOS through a test line** (2026-12-23): the Mac mini uploads by TCP through a leatos VM on
+the Proxmox host (KVM, 98/18, overhead 20, netem 8 ms, the server's MSS 1400), WAN by PPPoE on VLAN
+848 or plain Ethernet; 16 flows, 18 s. It gives the CM4's numbers, which the imitated sender did not
+(for that one, dropping the newest was the worse choice: 45 % against 11 %):
+
+| | WAN | resent | new data | longest wait |
+|---|---|---|---|---|
+| neither | PPPoE | 34 % | 31.6 MB | 330–381 ms |
+| neither | Ethernet | 30 % | 32.9 MB | 322–469 ms |
+| target by flows only | PPPoE | 29 % | 33.2 MB | 331–558 ms |
+| both, oldest dropped (2 runs) | PPPoE | 39 %, 47 % | 32.9, 30.9 MB | 107–121 ms |
+| both, oldest dropped | Ethernet | 48 % | 31.5 MB | 106–112 ms |
+| limit only, newest refused | PPPoE | 32 % | 35.0 MB | 129–178 ms |
+| **both, newest refused** (2 runs) | PPPoE | **24 %, 20 %** | 36.5, 36.8 MB | 103–188 ms |
+| **both, newest refused** | Ethernet | 26 % | 36.3 MB | 107–132 ms |
+
+PPPoE and its MTU matter little. After repeated losses macOS suspects a path MTU black hole and
+lowers its MSS from 1388 to 1188 (`net.inet.tcp.pmtud_blackhole_mss`), even 500; with the newest
+refused it hardly ever does.
+
+**CM4 again, real line** (the same day, an unconfirmed trial): resent **27 %, 26 %** (the old kernel
+just before: 34 %), longest wait per 10 s **121–147 ms** (476), new data 34.1, 35.2 MB (30.9), ping
+median 9.0 → 9.5 ms as before. Both goals met.
 
 ### ACK filter (2026-11-19)
 On an asymmetric line the download's ACKs take a real share of the
