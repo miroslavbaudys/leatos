@@ -653,7 +653,24 @@ Neither part is enough alone. Proxmox as above, 16 flows, RTT 10 ms, bursting se
 32 flows: 76 % → 14 % resent, 517 → 115 ms; 8 flows: 6.3 → 4.3 %, 497 → 138 ms; 16 flows at
 RTT 28 ms: 6.3 → 4.3 %, 943 → 103 ms. Linux senders (cubic) with both: 16 flows resend 4.7 %
 instead of 5.6 % and wait 27–28 instead of 17 ms, at the same goodput. The ping stayed at the RTT
-+ 0.8 ms in every run. **Open:** real macOS on the CM4.
++ 0.8 ms in every run.
+
+**CM4, real macOS** (2026-12-23, as the day before; two runs each, both parts as an unconfirmed
+trial just after its boot):
+
+| | neither | both |
+|---|---|---|
+| longest wait per 10 s | 428–524 ms | **115–161 ms** |
+| mean wait, 2 s samples | 38–54 ms | 28–40 ms |
+| resent | 33 %, 35 % | **45 %, 40 %** |
+| new data sent in 18 s | 31.3, 30.8 MB | 30.4, 31.3 MB |
+| ping median, idle → loaded | 9.0 → 9.5 ms | 9.0 → 9.5 ms |
+
+The wait is as on Proxmox, the resends are not: the imitated sender does not predict them. The
+uploads are as fast as before, so the extra copies are dropped in the router and cost only LAN
+bandwidth. The goal was at most 28 % resent and 150 ms: missed. Not separated: whether the limit
+drops the wrong end of a burst (its oldest packets may be the ones the server lacks). **Open:**
+dropping the newest instead.
 
 ### ACK filter (2026-11-19)
 On an asymmetric line the download's ACKs take a real share of the
