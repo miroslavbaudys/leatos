@@ -397,21 +397,20 @@ impl<P: Packet> Cake<P> {
         share.max(if f.bulk { FLOW_MIN_BULK } else { FLOW_MIN_NEW })
     }
 
-    /// Head-drop one packet of `fi` if it is over [`Cake::flow_limit`]. One
-    /// per enqueue: the flow cannot grow, and a limit that shrank because
-    /// others joined does not cost it many packets at once. BLUE as in
-    /// [`Cake::drop_from_fattest`].
-    fn trim_flow(&mut self, fi: usize, now: u64) {
-        if self.flows[fi].q.bytes <= self.flow_limit(fi) {
-            return;
+    /// Whether `n` more bytes take flow `fi` over [`Cake::flow_limit`]: the
+    /// new packet is then refused, not the oldest dropped. The front of a
+    /// burst is what the receiver lacks (macOS in loss recovery resends from
+    /// the first missing byte on). BLUE as in [`Cake::drop_from_fattest`].
+    fn flow_full(&mut self, fi: usize, n: usize, now: u64) -> bool {
+        let f = &self.flows[fi];
+        // An idle flow has nothing queued, and no hosts to share with yet.
+        if !self.p.flow_limit || f.list == List::None || f.q.bytes + n <= self.flow_limit(fi) {
+            return false;
         }
-        if let Some((p, _)) = self.flows[fi].q.pop(&mut self.slab) {
-            self.note_overflow(fi, now);
-            self.packets -= 1;
-            self.bytes -= p.len_bytes();
-            self.stats.dropped += 1;
-            self.flow_limit_drops += 1;
-        }
+        self.note_overflow(fi, now);
+        self.stats.dropped += 1;
+        self.flow_limit_drops += 1;
+        true
     }
 
     /// Tell BLUE that flow `fi` overflowed ([`Cake::drop_from_fattest`]).
@@ -612,6 +611,10 @@ impl<P: Packet> Qdisc<P> for Cake<P> {
             self.stats.dropped += 1;
             return Err(p);
         }
+        let fi = self.flow_slot(p.flow_hash());
+        if self.flow_full(fi, n, now_ns) {
+            return Err(p);
+        }
         let mut rejected = None;
         while self.packets >= max_packets || self.bytes + n > limit_bytes {
             match self.drop_from_fattest(now_ns) {
@@ -620,7 +623,6 @@ impl<P: Packet> Qdisc<P> for Cake<P> {
             }
         }
         let hashes = p.host_hashes();
-        let fi = self.flow_slot(p.flow_hash());
         let slot = match self.slab.alloc(p, now_ns) {
             Ok(slot) => slot,
             Err(p) => {
@@ -637,9 +639,6 @@ impl<P: Packet> Qdisc<P> for Cake<P> {
         }
         if self.flows[fi].list == List::None {
             self.activate(fi, hashes);
-        }
-        if self.p.flow_limit {
-            self.trim_flow(fi, now_ns);
         }
         match rejected {
             Some(d) => Err(d),
@@ -865,7 +864,8 @@ mod tests {
             q.enqueue(host_pkt(99, 1, 999, i), 0).unwrap();
         }
         assert_eq!(q.flow_limit_drops, 0);
-        q.enqueue(host_pkt(99, 1, 999, 10), 0).unwrap();
+        // The next one is refused itself, not the oldest dropped.
+        assert_eq!(q.enqueue(host_pkt(99, 1, 999, 10), 0).unwrap_err().seq, 10);
         assert_eq!(q.flow_limit_drops, 1);
     }
 
