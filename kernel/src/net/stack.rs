@@ -280,7 +280,7 @@ pub fn bring_up(
         let rate = qos.port_rate(i == 0);
         let ecn = if i == 0 { qos.ecn_up } else { qos.ecn_down };
         let limit = queue_bytes(qos, rate);
-        let aqm = Aqm::new(
+        let mut aqm = Aqm::new(
             qos,
             ecn,
             i == 0 && qos.ack_filter,
@@ -288,6 +288,8 @@ pub fn bring_up(
             limit,
             timer::ticks() ^ mac_seed(&mac),
         );
+        aqm.set_packet_time_ns(qos.packet_time_ns(i == 0));
+        aqm.set_flow_limit(qos.limits_flows(i == 0));
         let desc = aqm.describe(ecn);
         let qdisc = PortQdisc::new(aqm, rate);
         let lim = describe_limit(limit, rate);
@@ -589,7 +591,7 @@ pub fn apply_qos(sh: &Shared, old: &crate::config::Qos, new: &crate::config::Qos
         let rebuild = old.aqm != new.aqm || old.isolation != new.isolation || ecn_old != ecn_new;
         let limit = queue_bytes(new, rate);
         let what = if rebuild {
-            let aqm = Aqm::new(
+            let mut aqm = Aqm::new(
                 new,
                 ecn_new,
                 up && new.ack_filter,
@@ -597,6 +599,8 @@ pub fn apply_qos(sh: &Shared, old: &crate::config::Qos, new: &crate::config::Qos
                 limit,
                 timer::ticks() ^ mac_seed(&port.mac),
             );
+            aqm.set_packet_time_ns(new.packet_time_ns(up));
+            aqm.set_flow_limit(new.limits_flows(up));
             let desc = aqm.describe(ecn_new);
             // The old qdisc and its packets drop here, under the lock.
             *port.qdisc.lock() = PortQdisc::new(aqm, rate);
@@ -606,6 +610,8 @@ pub fn apply_qos(sh: &Shared, old: &crate::config::Qos, new: &crate::config::Qos
             q.set_rate(rate);
             q.inner_mut().set_limit_bytes(limit);
             q.inner_mut().set_ack_filter(up && new.ack_filter);
+            q.inner_mut().set_packet_time_ns(new.packet_time_ns(up));
+            q.inner_mut().set_flow_limit(new.limits_flows(up));
             alloc::string::String::from(if up && new.ack_filter {
                 "queue kept, ACK filter on"
             } else {

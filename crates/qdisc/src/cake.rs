@@ -72,6 +72,11 @@ pub struct CakeParams {
     pub isolation: Isolation,
     /// BLUE for unresponsive flows (COBALT). `false` = CoDel only.
     pub blue: bool,
+    /// Transmission time of a full-size packet at the shaped rate, for the
+    /// flow-scaled CoDel target ([`Cake::target_ns`]); 0 = the fixed target.
+    pub packet_time_ns: u64,
+    /// Limit each flow to its share of the byte limit ([`Cake::flow_limit`]).
+    pub flow_limit: bool,
     /// Seed for BLUE's random drops.
     pub seed: u64,
     /// CoDel intervals a flow must have been signalled (CoDel's dropping
@@ -97,6 +102,8 @@ impl Default for CakeParams {
             quantum: MAX_PACKET as u32,
             isolation: Isolation::Triple,
             blue: true,
+            packet_time_ns: 0,
+            flow_limit: false,
             seed: 0x2545_f491_4f6c_dd1d,
             blue_after: 2,
             ack_filter: false,
@@ -113,6 +120,12 @@ const BLUE_DEC: u32 = 1 << 20;
 /// Packets of a flow the ACK filter looks at per enqueue (bounds the work;
 /// a backlogged ACK flow stays far shorter than this when filtered).
 const ACK_SCAN: usize = 64;
+
+/// The least [`Cake::flow_limit`] leaves a bulk flow (three packets behind a
+/// lost one trigger a fast retransmit) and any other flow (a new TCP
+/// connection's first window, RFC 6928).
+const FLOW_MIN_BULK: usize = 4 * MAX_PACKET;
+const FLOW_MIN_NEW: usize = 10 * MAX_PACKET;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Blue {
@@ -210,6 +223,10 @@ pub struct Cake<P> {
     old_flows: VecDeque<u32>,
     packets: usize,
     bytes: usize,
+    /// Bulk flows (`Flow::bulk`) of all hosts.
+    bulk_flows: u32,
+    /// Hosts with bulk flows (source, destination).
+    bulk_hosts: [u32; 2],
     stats: Stats,
     soj: Sojourn,
     rng: u64,
@@ -217,6 +234,8 @@ pub struct Cake<P> {
     pub new_flow_count: u64,
     /// Overflow drops taken from the fattest flow (subset of `dropped`).
     pub overflow_drops: u64,
+    /// Drops at a flow's own limit (subset of `dropped`).
+    pub flow_limit_drops: u64,
     /// Drops by BLUE (subset of `dropped` and `aqm_actions`).
     pub blue_drops: u64,
     /// Flows that had to share a queue because their set was full.
@@ -252,11 +271,14 @@ impl<P: Packet> Cake<P> {
             old_flows: VecDeque::with_capacity(flows),
             packets: 0,
             bytes: 0,
+            bulk_flows: 0,
+            bulk_hosts: [0; 2],
             stats: Stats::default(),
             soj: Sojourn::default(),
             rng: p.seed | 1,
             new_flow_count: 0,
             overflow_drops: 0,
+            flow_limit_drops: 0,
             blue_drops: 0,
             way_collisions: 0,
             ack_drops: 0,
@@ -321,6 +343,85 @@ impl<P: Packet> Cake<P> {
     /// fattest flow as on any overflow.
     pub fn set_limit_bytes(&mut self, bytes: usize) {
         self.p.codel.limit_bytes = bytes;
+    }
+
+    /// Set [`CakeParams::packet_time_ns`] (the shaped rate changed).
+    pub fn set_packet_time_ns(&mut self, ns: u64) {
+        self.p.packet_time_ns = ns;
+    }
+
+    /// CoDel's target now: the configured one, or two full-size packets
+    /// per bulk flow (and one more) if that takes longer at the shaped
+    /// rate, up to half of the byte limit's time (above it overflow would
+    /// decide instead of CoDel). With `n` bulk flows a flow sends one
+    /// packet per round of `n`, so at 18 Mbit/s and 16 flows its second
+    /// queued packet waits 11 ms however little it sends: against a fixed
+    /// 5 ms target CoDel then drops from flows already at their smallest
+    /// window, and that loss makes macOS resend its whole send buffer
+    /// (docs/bufferbloat-cake.md). Linux scales the target by the bulk
+    /// flows in ingress mode only.
+    pub fn target_ns(&self) -> u64 {
+        let c = &self.p.codel;
+        let packets = (2 * self.bulk_flows as u64 + 1).min((c.limit_bytes / MAX_PACKET / 2) as u64);
+        c.target_ns.max(self.p.packet_time_ns.saturating_mul(packets))
+    }
+
+    /// Switch [`CakeParams::flow_limit`] (a live shaping change).
+    pub fn set_flow_limit(&mut self, on: bool) {
+        self.p.flow_limit = on;
+    }
+
+    /// The most bytes active flow `fi` may have queued: its share of the
+    /// byte limit. Then no flow waits longer than the limit's time,
+    /// however much it sends at once; without it a burst into one of `n`
+    /// flows waits up to `n` times that, as the flow gets only `1/n` of
+    /// the rate (docs/bufferbloat-cake.md, "Many uploads").
+    ///
+    /// The share is DRR's: a flow weighs `1 / load` (`load`: the bulk flows
+    /// of its busier host, [`Cake::quantum_for`]), and all weights together
+    /// are at most the bulk hosts of either isolated side.
+    fn flow_limit(&self, fi: usize) -> usize {
+        let f = &self.flows[fi];
+        let extra = u32::from(!f.bulk); // it counts as a bulk flow here
+        let (mut load, mut weights) = (1, self.bulk_flows + extra);
+        for (t, i, hosts) in [
+            (&self.src_hosts, f.src, self.bulk_hosts[0]),
+            (&self.dst_hosts, f.dst, self.bulk_hosts[1]),
+        ] {
+            if let Some(h) = t.get(i as usize) {
+                load = load.max(h.bulk + extra);
+                weights = weights.min(hosts + u32::from(h.bulk == 0));
+            }
+        }
+        let share = self.p.codel.limit_bytes / (load as usize * weights.max(1) as usize);
+        share.max(if f.bulk { FLOW_MIN_BULK } else { FLOW_MIN_NEW })
+    }
+
+    /// Head-drop one packet of `fi` if it is over [`Cake::flow_limit`]. One
+    /// per enqueue: the flow cannot grow, and a limit that shrank because
+    /// others joined does not cost it many packets at once. BLUE as in
+    /// [`Cake::drop_from_fattest`].
+    fn trim_flow(&mut self, fi: usize, now: u64) {
+        if self.flows[fi].q.bytes <= self.flow_limit(fi) {
+            return;
+        }
+        if let Some((p, _)) = self.flows[fi].q.pop(&mut self.slab) {
+            self.note_overflow(fi, now);
+            self.packets -= 1;
+            self.bytes -= p.len_bytes();
+            self.stats.dropped += 1;
+            self.flow_limit_drops += 1;
+        }
+    }
+
+    /// Tell BLUE that flow `fi` overflowed ([`Cake::drop_from_fattest`]).
+    fn note_overflow(&mut self, fi: usize, now: u64) {
+        let target = self.p.codel.target_ns;
+        let after = self.p.blue_after as u64 * self.p.codel.interval_ns;
+        let f = &mut self.flows[fi];
+        if self.p.blue && (after == 0 || f.vars.signalling_for(now).is_some_and(|d| d >= after)) {
+            f.blue.queue_full(now, target);
+        }
     }
 
     /// Sojourn time of the last dequeued packet (diagnostics).
@@ -439,9 +540,17 @@ impl<P: Packet> Cake<P> {
             return;
         }
         f.bulk = bulk;
-        for (t, i) in [(&mut self.src_hosts, f.src), (&mut self.dst_hosts, f.dst)] {
+        self.bulk_flows = if bulk { self.bulk_flows + 1 } else { self.bulk_flows - 1 };
+        let [src, dst] = &mut self.bulk_hosts;
+        for (t, i, hosts) in [(&mut self.src_hosts, f.src, src), (&mut self.dst_hosts, f.dst, dst)] {
             if let Some(h) = t.get_mut(i as usize) {
-                h.bulk = if bulk { h.bulk + 1 } else { h.bulk - 1 };
+                if bulk {
+                    *hosts += u32::from(h.bulk == 0);
+                    h.bulk += 1;
+                } else {
+                    h.bulk -= 1;
+                    *hosts -= u32::from(h.bulk == 0);
+                }
             }
         }
     }
@@ -470,13 +579,9 @@ impl<P: Packet> Cake<P> {
     /// overflow, but its default buffer is large enough that slow start
     /// rarely overflows it).
     fn drop_from_fattest(&mut self, now: u64) -> Option<P> {
-        let target = self.p.codel.target_ns;
-        let after = self.p.blue_after as u64 * self.p.codel.interval_ns;
-        let fat = self.flows.iter_mut().max_by_key(|f| f.q.bytes)?;
+        let (fi, fat) = self.flows.iter_mut().enumerate().max_by_key(|(_, f)| f.q.bytes)?;
         let (p, _) = fat.q.pop(&mut self.slab)?;
-        if self.p.blue && (after == 0 || fat.vars.signalling_for(now).is_some_and(|d| d >= after)) {
-            fat.blue.queue_full(now, target);
-        }
+        self.note_overflow(fi, now);
         self.packets -= 1;
         self.bytes -= p.len_bytes();
         self.stats.dropped += 1;
@@ -486,6 +591,7 @@ impl<P: Packet> Cake<P> {
 
     /// CoDel-dequeue from flow `fi` (drops/marks counted in the stats).
     fn codel_dequeue(&mut self, fi: usize, now: u64) -> Option<P> {
+        let codel = Params { target_ns: self.target_ns(), ..self.p.codel };
         let f = &mut self.flows[fi];
         let mut src = FlowSource {
             slab: &mut self.slab,
@@ -494,7 +600,7 @@ impl<P: Packet> Cake<P> {
             bytes: &mut self.bytes,
         };
         f.vars
-            .dequeue(&mut src, &self.p.codel, &mut self.stats, &mut self.soj, now)
+            .dequeue(&mut src, &codel, &mut self.stats, &mut self.soj, now)
     }
 }
 
@@ -531,6 +637,9 @@ impl<P: Packet> Qdisc<P> for Cake<P> {
         }
         if self.flows[fi].list == List::None {
             self.activate(fi, hashes);
+        }
+        if self.p.flow_limit {
+            self.trim_flow(fi, now_ns);
         }
         match rejected {
             Some(d) => Err(d),
@@ -641,6 +750,125 @@ mod tests {
         p
     }
 
+    /// `flows` flows, each keeping `depth` packets queued, over an 18 Mbit/s
+    /// link for 2 s: (AQM drops, longest wait in ms).
+    fn standing(flows: u32, depth: usize, scaled: bool) -> (u64, u64) {
+        let t = 681_778; // 1534 bytes at 18 Mbit/s
+        let mut q = Cake::new(CakeParams {
+            packet_time_ns: if scaled { t } else { 0 },
+            codel: big(),
+            ..CakeParams::default()
+        });
+        let mk = |f| host_pkt(f, 1, 100 + f, 0);
+        for _ in 0..depth {
+            for f in 0..flows {
+                q.enqueue(mk(f), 0).unwrap();
+            }
+        }
+        let mut now = 0;
+        while now < 2000 * MS {
+            now += t;
+            let before = q.stats().dropped;
+            let p = take(&mut q, now).unwrap();
+            q.enqueue(mk(p.flow), now).unwrap();
+            // The sender replaces what was dropped (from some flow).
+            for _ in before..q.stats().dropped {
+                q.enqueue(mk(p.flow), now).unwrap();
+            }
+        }
+        (q.stats().aqm_actions, q.take_max_sojourn_ns() / MS)
+    }
+
+    #[test]
+    fn target_follows_the_bulk_flows() {
+        // Two packets per flow is the least TCP keeps in flight: 16 flows
+        // then wait 22 ms (32 at the start), which is not a queue CoDel can shorten.
+        let (drops, wait) = standing(16, 2, true);
+        assert!(drops == 0 && wait < 40, "{drops} drops, {wait} ms");
+        // Control: the fixed target drops from them all the time.
+        let (drops, _) = standing(16, 2, false);
+        assert!(drops > 100, "fixed target: {drops} drops");
+        // A real standing queue is still signalled, with few flows as before.
+        assert!(standing(16, 8, true).0 > 50);
+        assert_eq!(standing(2, 12, true), standing(2, 12, false));
+    }
+
+    /// 16 uploads at 18 Mbit/s with a 100 ms limit, 3 packets queued each;
+    /// then flow 15 sends 118 packets at once (macOS in loss recovery).
+    /// Flow `f` belongs to LAN host `host(f)`. Returns the longest wait in ms.
+    fn burst_wait(flow_limit: bool, isolation: Isolation, host: impl Fn(u32) -> u32) -> u64 {
+        let t = 681_778; // 1534 bytes at 18 Mbit/s
+        let codel = Params {
+            max_packets: 2048,
+            limit_bytes: 145 * MAX_PACKET,
+            ecn: false,
+            ..Params::default()
+        };
+        let mut q = Cake::new(CakeParams { flow_limit, packet_time_ns: t, codel, isolation, ..CakeParams::default() });
+        let mk = |f| host_pkt(f, host(f), 100 + f, 0);
+        for _ in 0..3 {
+            for f in 0..16 {
+                q.enqueue(mk(f), 0).unwrap();
+            }
+        }
+        let mut max = 0;
+        for i in 1..2000u64 {
+            let p = take(&mut q, i * t).unwrap();
+            let _ = q.enqueue(mk(p.flow), i * t);
+            if i == 200 {
+                q.take_max_sojourn_ns();
+                for _ in 0..118 {
+                    let _ = q.enqueue(mk(15), i * t);
+                }
+            }
+            max = max.max(if i > 200 { q.take_max_sojourn_ns() } else { 0 });
+        }
+        assert_eq!(q.flow_limit_drops > 0, flow_limit);
+        max / MS
+    }
+
+    #[test]
+    fn a_burst_waits_no_longer_than_the_limit() {
+        // One host; four hosts of 4; the burst from the host with 15 of the
+        // 16 flows (it gets half the rate), and from the one with 1.
+        let hosts: [fn(u32) -> u32; 4] = [|_| 1, |f| f % 4, |f| u32::from(f > 0), |f| u32::from(f == 15)];
+        for (i, host) in hosts.into_iter().enumerate() {
+            let w = burst_wait(true, Isolation::Triple, host);
+            assert!(w <= 125, "hosts {i}: {w} ms");
+        }
+        assert!(burst_wait(true, Isolation::Flows, |_| 1) <= 125);
+        // Control: without the limit the burst waits for its 1/16 share.
+        let w = burst_wait(false, Isolation::Triple, |_| 1);
+        assert!(w > 400, "without the limit {w} ms");
+    }
+
+    #[test]
+    fn the_flow_limit_leaves_room_to_start() {
+        let codel = Params { max_packets: 2048, limit_bytes: 145 * MAX_PACKET, ..Params::default() };
+        let mut q = Cake::new(CakeParams { flow_limit: true, codel, ..CakeParams::default() });
+        // A single flow may use the whole limit.
+        for i in 0..140 {
+            q.enqueue(host_pkt(0, 1, 100, i), 0).unwrap();
+        }
+        assert_eq!(q.flow_limit_drops, 0);
+        while take(&mut q, 0).is_some() {}
+        // 30 busy flows: a new one still gets its first window in.
+        for i in 0..4 {
+            for f in 0..30 {
+                q.enqueue(host_pkt(f, 1, 100 + f, i), 0).unwrap();
+            }
+        }
+        for _ in 0..60 {
+            take(&mut q, 0).unwrap();
+        }
+        for i in 0..10 {
+            q.enqueue(host_pkt(99, 1, 999, i), 0).unwrap();
+        }
+        assert_eq!(q.flow_limit_drops, 0);
+        q.enqueue(host_pkt(99, 1, 999, 10), 0).unwrap();
+        assert_eq!(q.flow_limit_drops, 1);
+    }
+
     /// Host A runs 1 bulk flow, host B runs 8; all backlogged. Returns
     /// A's share / B's share of the dequeued bytes. `download`: the hosts
     /// are destinations (LAN egress) instead of sources (WAN egress).
@@ -719,6 +947,7 @@ mod tests {
                 .chain(&q.dst_hosts)
                 .all(|h| h.bulk == 0 && h.refs == 0)
         );
+        assert_eq!((q.bulk_flows, q.bulk_hosts), (0, [0, 0]));
         assert_eq!(q.active_flows(), (0, 0));
     }
 

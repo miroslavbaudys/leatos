@@ -49,6 +49,8 @@ QEMU `-append` via `QEMU_APPEND`. Those with a config field are applied by
 | `shape_down=N` | `shaping.down_kbit` | download rate in kbit/s (the WAN ingress stage) |
 | `shape_overhead=N` | `shaping.overhead` | bytes added per packet, default 0 |
 | `shape_ingress=0` | – | download shaped on LAN egress instead of the ingress stage (the pre-M10 design), which also caps traffic between networks: the lab's negative control for its LAN-to-guest check |
+| `cake_flow_target=0` | – | CAKE's fixed 5 ms CoDel target on the upload, instead of at least two full packets per bulk flow at the shaped rate: the negative control for many parallel uploads |
+| `cake_flow_limit=0` | – | CAKE without the limit per flow on the upload (each flow's share of the queue limit): a sender's burst waits behind itself for up to the number of flows × `queue_ms`; the negative control |
 | `ingress_failsafe=0` | – | the ingress shaper without its failsafe and charge cap (before 2026-12-05: delivery collapses when traffic that ignores drops arrives faster than the rate): the lab's negative control for `LAB_FLOOD=1` |
 | `ecn_up=0\|1` | `shaping.ecn_up` | ECN marking on upload, default 0 = drop |
 | `ecn_down=0\|1` | `shaping.ecn_down` | ECN marking on download, default 1 = mark |

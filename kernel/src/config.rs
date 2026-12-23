@@ -1758,7 +1758,9 @@ pub fn dns_up_tcp() -> bool {
 /// limit as time at its rate, default 100; `0` = the fixed limit) and
 /// `ack_filter=0|1` (CAKE's ACK filter on the upload, default off) and
 /// `queue_pkts=` (every queue's packet limit, boot argument only, default
-/// [`QUEUE_PACKETS`]: the lab's negative control is the old `384`).
+/// [`QUEUE_PACKETS`]: the lab's negative control is the old `384`) and
+/// `cake_flow_target=0`, `cake_flow_limit=0` (boot arguments only: CAKE's
+/// fixed CoDel target, no limit per flow).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AqmKind {
     Cake,
@@ -1805,6 +1807,14 @@ pub struct Qos {
     /// boot; default [`QUEUE_PACKETS`]). The byte limits' ceiling is this
     /// many full frames.
     pub queue_pkts: usize,
+    /// CAKE's CoDel target on the upload grows with the bulk flows
+    /// (`qdisc::cake::Cake::target_ns`); off with the boot argument
+    /// `cake_flow_target=0`, the negative control.
+    pub flow_target: bool,
+    /// Each upload flow is limited to its share of the queue
+    /// (`CakeParams::flow_limit`); off with `cake_flow_limit=0`, the
+    /// negative control.
+    pub flow_limit: bool,
 }
 
 /// A queue's packet limit unless `queue_pkts=` says otherwise. Large
@@ -1842,6 +1852,8 @@ pub fn qos() -> Qos {
         queue_ms: s.queue_ms,
         ack_filter: s.ack_filter,
         queue_pkts: arg_u64(bootargs(), "queue_pkts").map_or(QUEUE_PACKETS, |n| (n as usize).clamp(16, QUEUE_PACKETS)),
+        flow_target: arg_u64(bootargs(), "cake_flow_target") != Some(0),
+        flow_limit: arg_u64(bootargs(), "cake_flow_limit") != Some(0),
     }
 }
 
@@ -1856,6 +1868,20 @@ impl Qos {
             None
         } else {
             self.rate(self.down_kbit, 0)
+        }
+    }
+
+    /// `CakeParams::flow_limit` of a port's egress: the shaped upload only.
+    pub fn limits_flows(&self, up: bool) -> bool {
+        up && self.flow_limit && self.port_rate(up).is_some()
+    }
+
+    /// `CakeParams::packet_time_ns` of a port's egress: the shaped upload
+    /// only (0 = the fixed target).
+    pub fn packet_time_ns(&self, up: bool) -> u64 {
+        match self.port_rate(up) {
+            Some(r) if up && self.flow_target => r.tx_time_ns(1514),
+            _ => 0,
         }
     }
 

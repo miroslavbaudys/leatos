@@ -98,11 +98,13 @@ impl Aqm {
             AqmQ::Cake(c) => {
                 let p = c.params();
                 format!(
-                    "CAKE ({:?}, {} flows, {}-way, COBALT{})",
+                    "CAKE ({:?}, {} flows, {}-way, COBALT{}{}{})",
                     p.isolation,
                     p.flows,
                     p.ways,
-                    if p.ack_filter { ", ACK filter" } else { "" }
+                    if p.ack_filter { ", ACK filter" } else { "" },
+                    if p.packet_time_ns > 0 { ", target by flows" } else { "" },
+                    if p.flow_limit { ", limit per flow" } else { "" }
                 )
             }
             AqmQ::FqCodel(f) if f.flows() == 1 => String::from("CoDel (single queue)"),
@@ -126,6 +128,21 @@ impl Aqm {
         }
     }
 
+    /// The shaped rate's packet time for CAKE's flow-scaled target
+    /// (`Cake::target_ns`; 0 = the fixed target).
+    pub fn set_packet_time_ns(&mut self, ns: u64) {
+        if let AqmQ::Cake(c) = &mut self.q {
+            c.set_packet_time_ns(ns);
+        }
+    }
+
+    /// CAKE's limit per flow (`CakeParams::flow_limit`).
+    pub fn set_flow_limit(&mut self, on: bool) {
+        if let AqmQ::Cake(c) = &mut self.q {
+            c.set_flow_limit(on);
+        }
+    }
+
     /// Redundant ACKs the ACK filter dropped (part of `stats().dropped`).
     pub fn ack_drops(&self) -> u64 {
         match &self.q {
@@ -143,7 +160,7 @@ impl Aqm {
     }
 
     /// The drops by cause, for `/api/status`: (AQM incl. BLUE, BLUE,
-    /// overflow = the queue full). ACK filter drops are the rest.
+    /// overflow = the queue or the flow's share of it full). ACK filter drops are the rest.
     pub fn drop_split(&self) -> (u64, u64, u64) {
         let s = self.stats();
         let aqm = s.aqm_actions - s.marked;
@@ -172,8 +189,8 @@ impl Aqm {
                 let (n, o) = c.active_flows();
                 let (sh, dh) = c.active_hosts();
                 format!(
-                    "flows {n} new + {o} old (activations {}, collisions {}), hosts {sh} src / {dh} dst, blue drops {}, ack drops {}, ",
-                    c.new_flow_count, c.way_collisions, c.blue_drops, c.ack_drops
+                    "flows {n} new + {o} old (activations {}, collisions {}), hosts {sh} src / {dh} dst, blue drops {}, ack drops {}, flow limit drops {}, ",
+                    c.new_flow_count, c.way_collisions, c.blue_drops, c.ack_drops, c.flow_limit_drops
                 )
             }
             AqmQ::FqCodel(f) => {

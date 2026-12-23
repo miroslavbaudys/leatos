@@ -63,6 +63,7 @@ struct Input {
     rate_kbit: Option<u16>,
     small_limits: bool,
     ack_filter: bool,
+    flow_limit: bool,
     ops: Vec<Op>,
 }
 
@@ -150,7 +151,7 @@ fuzz_target!(|i: Input| {
     match i.kind % 4 {
         0 | 1 => {
             let isolation = [Isolation::Flows, Isolation::DualSrcHost, Isolation::DualDstHost, Isolation::Triple][i.isolation as usize % 4];
-            let p = CakeParams { codel, isolation, flows: 64, hosts: 16, ways: 8, ack_filter: i.ack_filter, ..CakeParams::default() };
+            let p = CakeParams { codel, isolation, flows: 64, hosts: 16, ways: 8, ack_filter: i.ack_filter, flow_limit: i.flow_limit, packet_time_ns: rate.map_or(0, |r| r.tx_time_ns(1514)), ..CakeParams::default() };
             let q = Cake::new(p);
             if i.kind % 4 == 0 {
                 run(Shaper::new(q, rate), i.ops, mp, lb)

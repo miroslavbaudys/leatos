@@ -574,6 +574,87 @@ queue settles. Not separated yet: the line's ~28 ms RTT (the lab has almost none
 the soak: `ecn_up=1` (marks instead of drops; macOS supports ECN) and `blue_after=0`
 (overflows count toward BLUE at once).
 
+### Many uploads: the target follows the flows (2026-12-22)
+**Cause**, measured on the CM4 (home line, 98/18, uploads to speed.cloudflare.com, RTT ~10 ms):
+
+| Sender | resent | mean wait | longest wait |
+|---|---|---|---|
+| Mac mini, 4 uploads | 3.6 % | 10–16 ms | – |
+| Mac mini, 8 | 17 % | 14–53 ms, falling | 350–420 ms |
+| Mac mini, 16 | 34–41 % | ~50 ms | 380–530 ms |
+| Linux (cubic), 16 | 7.8 % | ~18 ms | ~89 ms |
+
+A ping during the Mac's runs rose by 0.3–0.6 ms, none lost: only the uploads suffer. Two things
+meet:
+- With `n` bulk flows a flow sends one packet per round of `n`: 11 ms at 18 Mbit/s and 16 flows,
+  above CoDel's fixed 5 ms target. It drops from flows already at their smallest window.
+- macOS in loss recovery resends about its whole send buffer (up to 118 packets in 50 ms with a
+  window of 2, `TCP_CONNECTION_INFO` every 50 ms; 76 % of what it resent came in such bursts), which
+  overflows the queue and causes the next loss.
+
+`ecn_up=1` cannot help (the Mac's connections did not negotiate ECN), `blue_after=0` changed nothing
+in simulation.
+
+**Change:** on the shaped upload CAKE's target is at least the time of `2 n + 1` full packets, up to
+half of the queue limit (`Cake::target_ns`; boot argument `cake_flow_target=0` = the fixed target).
+Linux scales its target by the bulk flows in ingress mode only (`cobalt_should_drop`), so on the
+upload this is our own choice. Bulk flows wait longer for it; sparse flows (a ping) do not.
+
+**Proxmox** (x86_64 KVM, 18 Mbit/s, netem RTT, 17 s a run, both kernels at the same time; "bursts" =
+a UDP sender with TCP's window rules that resends 110 packets when a retransmission is lost, an
+imitation of macOS, not macOS): resent / goodput in Mbit/s / mean wait.
+
+| flows, RTT | sender | fixed target (control) | by flows |
+|---|---|---|---|
+| 8, 10 ms | Linux | 4.2 % / 16.8 / 11 ms | 2.8 % / 16.8 / 17 ms |
+| 8, 10 ms | bursts | 11.0 % / 17.0 / 24 ms | 4.8 % / 17.6 / 25 ms |
+| 16, 10 ms (2 runs) | Linux | 5.6–5.7 % / 16.8 / 17 ms | 4.6–4.7 % / 16.8 / 30–31 ms |
+| 16, 10 ms (2 runs) | bursts | **70–71 %** / 11.8–11.9 / 55–56 ms | **25–29 %** / 16.2–16.3 / 51 ms |
+| 16, 28 ms | Linux | 4.5 % / 16.7 / 15 ms | 2.8 % / 16.7 / 25 ms |
+| 16, 28 ms | bursts | 6.9 % / 17.6 / 25 ms | 4.3 % / 17.7 / 30 ms |
+| 32, 10 ms | Linux | 24.2 % / 15.9 / 22 ms | 7.6 % / 15.8 / 50 ms |
+| 32, 10 ms | bursts | **74.4 %** / 13.0 / 54 ms | **12.5 %** / 17.8 / 59 ms |
+
+The ping's median stayed at the RTT + 0.8 ms in every run. The longest wait is not cured: a burst
+still fills its own flow's queue (8 flows: 296 against 552 ms; 32 flows: 708 against 524 ms). In
+simulation 100 and more bursting flows are worse with it than without.
+
+**CM4, real macOS** (2026-12-22, Mac mini, 16 uploads, 18 s a run, 98/18, the same hour; the new
+kernel as an unconfirmed trial just after its boot):
+
+| | fixed target | by flows |
+|---|---|---|
+| resent | 41 %, 44 % | 28 %, 23 % |
+| mean wait, 2 s samples | 40–52 ms | 35–61 ms |
+| longest wait per 10 s | 420–492 ms | 523–587 ms (298 at the start) |
+| ping median, idle → loaded | 9.3 → 9.5 ms | 9.1 → 9.5 ms |
+
+Fewer retransmissions, but the longest wait is no better: macOS's bursts still happen, and one fills
+its own flow's queue.
+
+**Limit per flow (2026-12-23):** the byte limit is shared, so a burst into one of `n` flows, served
+at `1/n` of the rate, waited up to `n` times the limit's 100 ms. On the shaped upload a flow now
+gets its share of the limit (`Cake::flow_limit`): the limit divided by its host's bulk flows and by the
+hosts with bulk flows, as DRR divides the rate; at least 4 full packets, 10 for a flow that is not
+bulk yet (a new connection's first window). Over it, the flow's oldest packet is dropped, one per
+enqueue; BLUE counts it like an overflow. Boot argument `cake_flow_limit=0` = off (the control);
+counter `flow limit drops` in the `qdisc wan0` log line (part of "overflow" in `/api/status`).
+Linux CAKE has no such limit.
+
+Neither part is enough alone. Proxmox as above, 16 flows, RTT 10 ms, bursting senders:
+
+| | resent | goodput | mean wait | longest wait per 10 s |
+|---|---|---|---|---|
+| neither (2 runs) | 71–72 % | 11.7–11.8 Mbit/s | 56–58 ms | 467–514 ms |
+| target by flows only | 14 % (25–29 % the day before) | 16.8 | 53 ms | 797 ms |
+| limit per flow only | 73 % | 14.8 | 23 ms | 116 ms |
+| **both** (2 runs) | **11–13 %** | 17.6–17.7 | 36–37 ms | **98–128 ms** |
+
+32 flows: 76 % → 14 % resent, 517 → 115 ms; 8 flows: 6.3 → 4.3 %, 497 → 138 ms; 16 flows at
+RTT 28 ms: 6.3 → 4.3 %, 943 → 103 ms. Linux senders (cubic) with both: 16 flows resend 4.7 %
+instead of 5.6 % and wait 27–28 instead of 17 ms, at the same goodput. The ping stayed at the RTT
++ 0.8 ms in every run. **Open:** real macOS on the CM4.
+
 ### ACK filter (2026-11-19)
 On an asymmetric line the download's ACKs take a real share of the
 upload: at 90 Mbit/s with delayed ACKs about 3,900 ACKs/s, ~3 Mbit/s with
