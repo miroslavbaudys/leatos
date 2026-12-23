@@ -3105,6 +3105,11 @@ if [ -n "$wgm" ]; then
   # from the WAN address once the uplink is off. Control
   # lab_wg_uplink=control: the same post without `uplink = true` (the
   # server keeps seeing the WAN address).
+  # Meanwhile the uplink pings the router from 10.99.0.77, an address of the
+  # tunnel's subnet no peer has: that is the internet's side (zone wan), so
+  # silence, while its own 10.99.0.2 (zone lan) is answered. Control
+  # lab_wg_uplink=wide: its allowed_ips take in 10.99.0.64/26, so the
+  # address is its own and the ping is answered (the check fails).
   wum=$($bb sed -n 's/.*lab_wg_uplink=\([a-z0-9]*\).*/\1/p' /proc/cmdline)
   if [ -n "$wum" ] && [ "$wum" != 0 ]; then
     seen() { $bb wget -q -T 5 -O - "http://192.0.2.80/cgi-bin/ip" 2>&1 | $bb tr -d '\n'; }
@@ -3114,6 +3119,11 @@ if [ -n "$wgm" ]; then
     if [ "$wum" = control ]; then ul=''; else ul='uplink = true'; fi
     $bb awk -v ul="$ul" -v ep="$ISP:51820" '{ print } $0 == "name = \"isp\"" { print "endpoint = \"" ep "\""; if (ul != "") print ul }' \
       /tmp/wup-orig.toml >/tmp/wup-on.toml
+    if [ "$wum" = wide ]; then
+      $bb awk '$0 == "name = \"isp\"" { p = 1 } /^\[/ { p = 0 }
+        p && /^allowed_ips = \[/ { sub(/\]$/, ", \"10.99.0.64/26\"]") } { print }' /tmp/wup-on.toml >/tmp/wup-wide.toml
+      $bb mv /tmp/wup-wide.toml /tmp/wup-on.toml
+    fi
     a0=$(seen)
     r=$(wpost /tmp/wup-on.toml)
     a1=''
@@ -3124,6 +3134,15 @@ if [ -n "$wgm" ]; then
         pass "wg uplink: this client's internet leaves through the tunnel (the ISP saw $a0, now $a1)" ;;
       *) fail "wg uplink: the ISP sees '$a1' with the uplink on (before: $a0; $r)"; echo "$st" | $bb sed 's/^/    | /' ;;
     esac
+    if [ "$wum" != control ]; then
+      p0=$(wgw ping=10.99.0.1)
+      p1=$(wgw pose=10.99.0.77)
+      case "$p0:$p1" in
+        *ping=REPLY*:*pose=SILENT*"3 packets transmitted"*) pass "wg uplink pose: the uplink from the free tunnel address 10.99.0.77 gets no answer from the router, from its own it does" ;;
+        *ping=REPLY*:*pose=REPLY*) fail "wg uplink pose: the uplink from the free tunnel address 10.99.0.77 reaches the router as a tunnel peer" ;;
+        *) fail "wg uplink pose: INVALID, own address: $p0; 10.99.0.77: $p1" ;;
+      esac
+    fi
     r=$(wpost /tmp/wup-orig.toml)
     a2=$(seen)
     if [ "$a2" = "$a0" ] && [ "$a2" != 10.99.0.1 ]; then

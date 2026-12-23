@@ -755,7 +755,7 @@ pub fn place_networks(
             }
         }
     }
-    // The uplink: the links of its networks, the other peers' prefixes.
+    // The uplink: the links of its networks, the other peers' prefixes and its own.
     let uplink = wg.as_ref().and_then(|w| {
         let u = w.peers.iter().find(|p| p.uplink)?;
         let from = nets
@@ -764,17 +764,18 @@ pub fn place_networks(
             .filter(|(n, _)| u.uplink_networks.is_empty() || u.uplink_networks.contains(&n.name))
             .map(|(_, &l)| l)
             .collect();
-        let others = w
-            .peers
-            .iter()
-            .filter(|p| !p.uplink)
-            .flat_map(|p| p.allowed.iter())
-            .filter_map(|n| match n {
-                crate::config::schema::AnyNet::V4(n) => Some((n.0.addr, n.0.prefix)),
-                crate::config::schema::AnyNet::V6(_) => None,
-            })
-            .collect();
-        Some(shared::UplinkSlot { from, others })
+        let prefixes = |uplink: bool| {
+            w.peers
+                .iter()
+                .filter(|p| p.uplink == uplink)
+                .flat_map(|p| p.allowed.iter())
+                .filter_map(|n| match n {
+                    crate::config::schema::AnyNet::V4(n) => Some((n.0.addr, n.0.prefix)),
+                    crate::config::schema::AnyNet::V6(_) => None,
+                })
+                .collect()
+        };
+        Some(shared::UplinkSlot { from, others: prefixes(false), own: prefixes(true) })
     });
     let msg = shared::Networks {
         nets: nets

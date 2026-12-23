@@ -3,6 +3,8 @@
 #   ?up        the router (the caller: its WAN address after NAT) becomes
 #              the peer at port 51820, allowed IPs its tunnel subnet and LAN
 #   ?ping=A    ping A through the tunnel: REPLY or SILENT
+#   ?pose=S    ping 10.99.0.1 through the tunnel from S, an address this peer
+#              takes for it: REPLY or SILENT
 #   ?fetch=U   http://U through the tunnel (the body, or the error)
 #   ?dns=NAME  NAME's address from the router's DNS through the tunnel
 #   ?dns6=NAME the same, asking the router's tunnel IPv6 address fd00:99::1
@@ -31,6 +33,13 @@ case "$QUERY_STRING" in
     if $bb ping -c 3 -W 2 "$t" >/tmp/wg-ping 2>&1; then echo "ping=REPLY"; else echo "ping=SILENT"; fi
     $bb tr '\n' ' ' </tmp/wg-ping; echo
     ;;
+  pose=*)
+    s=${QUERY_STRING#pose=}
+    $bb ip addr add "$s/32" dev wg0 2>/dev/null
+    if $bb ping -c 3 -W 2 -I "$s" 10.99.0.1 >/tmp/wg-pose 2>&1; then echo "pose=REPLY"; else echo "pose=SILENT"; fi
+    $bb ip addr del "$s/32" dev wg0 2>/dev/null
+    $bb tr '\n' ' ' </tmp/wg-pose; echo
+    ;;
   fetch=*)
     out=$($bb wget -q -T 5 -O - "http://${QUERY_STRING#fetch=}" 2>&1)
     echo "fetch=$out"
@@ -50,5 +59,5 @@ case "$QUERY_STRING" in
     ;;
   show) /usr/bin/wg show wg0 dump; $bb ip route; $bb ip addr show wg0 ;;
   show2) /usr/bin/wg show wg1 latest-handshakes ;;
-  *) echo "usage: up | ping=ADDR | fetch=HOST:PORT/PATH | dns=NAME | dns6=NAME | dnstcp | show | show2" ;;
+  *) echo "usage: up | ping=ADDR | pose=ADDR | fetch=HOST:PORT/PATH | dns=NAME | dns6=NAME | dnstcp | show | show2" ;;
 esac

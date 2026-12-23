@@ -124,7 +124,8 @@ pub struct PortForward {
     pub hi: u16,
     pub to: Ipv4Addr,
     pub to_port: Option<u16>,
-    /// Only from this prefix (WAN side); `None` = anyone.
+    /// Only from this prefix; `None` = anyone. An inside client outside it
+    /// may still connect when its zone may reach the target directly.
     pub src: Option<(Ipv4Addr, u8)>,
     /// Also for internal clients, through the WAN address (the source is
     /// translated to the router so the target answers through it).
@@ -753,8 +754,8 @@ pub struct Forwarder {
 /// The networks' internet through a WireGuard peer (docs/wireguard-uplink.md):
 /// the default route of the interfaces in `from` leaves through `ifx`,
 /// masqueraded to its address, and an address on `ifx` that is neither in
-/// its subnet nor in `others` is the uplink's side: the WAN, as seen by NAT,
-/// the firewall (zone of the WAN) and anti-spoofing.
+/// `others` nor, inside its subnet, in `own` is the uplink's side: the WAN,
+/// as seen by NAT, the firewall (zone of the WAN) and anti-spoofing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Uplink {
     /// The tunnel's interface.
@@ -763,6 +764,12 @@ pub struct Uplink {
     pub from: u64,
     /// Prefixes on `ifx` that belong to other peers (not the uplink's).
     pub others: Vec<(Ipv4Addr, u8)>,
+    /// The uplink peer's own prefixes (its `allowed_ips`): those in the
+    /// tunnel's subnet are the peer itself, in its zone. The tunnel lets the
+    /// uplink send from every address no other peer has, so the rest of the
+    /// subnet is the uplink's side, else it could pick a free address there
+    /// and be in the tunnel's zone.
+    pub own: Vec<(Ipv4Addr, u8)>,
 }
 
 /// Zones by address on one interface: the WireGuard tunnel, whose peers
@@ -1472,7 +1479,7 @@ impl Forwarder {
     pub fn set_uplink(&mut self, u: Option<Uplink>) {
         use crate::route::RouteAddr;
         self.uplink = u.map(|mut u| {
-            for p in &mut u.others {
+            for p in u.others.iter_mut().chain(&mut u.own) {
                 *p = (p.0.masked(p.1), p.1.min(32));
             }
             u
@@ -1480,11 +1487,13 @@ impl Forwarder {
     }
 
     /// `a` on `ifx` is the uplink's side ([`Uplink`]): the tunnel has an
-    /// address, and `a` is outside its subnet and every other peer's prefix.
+    /// address, and `a` is in no other peer's prefix, nor the uplink peer's
+    /// own address in the tunnel's subnet.
     fn uplink_side(&self, ifx: IfIndex, a: Ipv4Addr) -> bool {
         let Some(u) = &self.uplink else { return false };
         let addr = self.ifs[ifx as usize].addr;
-        u.ifx == ifx && addr.is_some() && !in_net(a, addr) && !u.others.iter().any(|&n| in_net(a, Some(n)))
+        let among = |nets: &[(Ipv4Addr, u8)]| nets.iter().any(|&n| in_net(a, Some(n)));
+        u.ifx == ifx && addr.is_some() && !among(&u.others) && !(in_net(a, addr) && among(&u.own))
     }
 
     /// The route of a forwarded IPv4 packet from `ingress` to `dst`: the
@@ -1791,19 +1800,33 @@ impl Forwarder {
 
     /// A port forward for a new connection `t` arriving on `iface` for the
     /// WAN address: (forward index, target). From the WAN when `src`
-    /// allows it; from inside only with hairpin.
+    /// allows it; from inside only with hairpin, and with a `src` that does
+    /// not hold the client only if the firewall lets it reach the target
+    /// without the forward (else a forward limited to some addresses would
+    /// open its target to every zone inside).
     fn forward_for(&self, iface: &Interface, t: &Tuple) -> Option<(usize, (Ipv4Addr, u16))> {
         if !matches!(t.proto, PROTO_TCP | PROTO_UDP) || Some(t.dst) != self.wan_addr() {
             return None;
         }
         let fwds = &self.policy.as_ref()?.forwards;
         fwds.iter().enumerate().find_map(|(i, f)| {
+            let to = f.target(t.proto, t.dport)?;
             let ok = match iface.role {
                 Role::Wan => in_net(t.src, f.src),
-                Role::Lan => f.hairpin,
+                Role::Lan => f.hairpin && (in_net(t.src, f.src) || self.may_reach(iface, t, to)),
             };
-            ok.then(|| f.target(t.proto, t.dport)).flatten().map(|to| (i, to))
+            ok.then_some((i, to))
         })
+    }
+
+    /// The firewall lets a flow like `t` from `iface` go to `to` itself.
+    fn may_reach(&self, iface: &Interface, t: &Tuple, to: (Ipv4Addr, u16)) -> bool {
+        let (Some(p), Some(r)) = (&self.policy, self.routes.lookup(to.0)) else { return false };
+        let zone = self.at4(r.egress, to.0).zone;
+        match p.rule(iface.zone, RuleTo::Zone(zone), t.proto, t.src, to.0, Some(to.1)) {
+            Some((_, a)) => a == Action::Accept,
+            None => p.may_forward(iface.zone, zone),
+        }
     }
 
     /// A redirect for a new connection `t` from a network on `iface`:
@@ -1915,6 +1938,11 @@ impl Forwarder {
         } else if !self.is_mine6_from(ingress, dst) {
             return self.forward6(now, ingress, buf, len, &v);
         }
+        // To the router: from the WAN not with a source in our networks, as
+        // IPv4 (`process`); forwarded packets are checked in `forward6`.
+        if iface.role == Role::Wan && self.spoofed6(ingress, v.src(f)) {
+            return self.drop(DropReason::Spoofed);
+        }
         self.input6(now, ingress, buf, len, &v)
     }
 
@@ -1933,9 +1961,12 @@ impl Forwarder {
             return self.drop(DropReason::Invalid);
         }
         // Never on the wire (RFC 4291 §2.5.2, §2.5.5.2, RFC 5156): the
-        // unspecified destination, IPv4-mapped addresses.
+        // unspecified destination, IPv4-mapped addresses. Nor a unicast
+        // packet in a multicast frame: the sender meant everyone on the
+        // link, not a route (as IPv4, RFC 1812 §5.3.4).
         let mapped = |a: Ipv6Addr| a.to_ipv4_mapped().is_some();
-        if self.martians && (dst.is_unspecified() || mapped(src) || mapped(dst)) {
+        let group_frame = wire::dst_mac(f) != self.ifs[ingress as usize].mac;
+        if self.martians && (group_frame || dst.is_unspecified() || mapped(src) || mapped(dst)) {
             return self.drop(DropReason::Martian);
         }
         if self.spoofed6(ingress, src) {
@@ -2013,7 +2044,9 @@ impl Forwarder {
         let egress_if = self.at6(route.egress, dst);
         let hit = match &key {
             Key6::Flow(t, _) => self.ct6.lookup_live(now, t),
-            Key6::Related(inner) => self.ct6.lookup_live(now, &inner.inverse()),
+            // As IPv4 (`process`): addressed to the quoted packet's sender.
+            Key6::Related(inner) if inner.src == dst => self.ct6.lookup_live(now, &inner.inverse()),
+            Key6::Related(_) => None,
             Key6::Other => None,
         };
         let (id, dir) = match hit {
@@ -2094,6 +2127,7 @@ impl Forwarder {
                 conn: id,
                 dir,
                 orig: conn.orig,
+                first_len: v.frag_len,
                 egress: route.egress,
                 next_hop,
                 class: Classification { is_pure_ack: false, ..class },
@@ -2261,7 +2295,15 @@ impl Forwarder {
                         self.drop(DropReason::Invalid)
                     };
                 }
-                wire::ICMPV6_MLD_QUERY => return self.local(),
+                // Only from a router on the link (RFC 3810 §5.1.14, §6.2: a
+                // link-local source, hop limit 1), not from the internet.
+                wire::ICMPV6_MLD_QUERY => {
+                    return if v.src(f).segments()[0] & 0xffc0 == 0xfe80 && v.hop_limit(f) == 1 {
+                        self.local()
+                    } else {
+                        self.drop(DropReason::Invalid)
+                    };
+                }
                 wire::ICMPV6_MLD_REPORT | wire::ICMPV6_MLD_DONE | wire::ICMPV6_MLD2_REPORT => {
                     return self.drop(DropReason::NotForUs);
                 }
@@ -2606,7 +2648,12 @@ impl Forwarder {
         let key = extract_key(f, &v);
         let hit = match &key {
             Key::Flow(t, _) => self.ct.lookup_live(now, t),
-            Key::Related { inner, .. } => self.ct.lookup_live(now, &inner.inverse()),
+            // An error goes to the sender of the packet it quotes (RFC 1122
+            // §3.2.2). One to anybody else is no part of that flow: whoever
+            // has a flow of its own could else send ICMP to any host, past
+            // the zones (docs/security-audit.md §5 item 15).
+            Key::Related { inner, .. } if inner.src == dst => self.ct.lookup_live(now, &inner.inverse()),
+            Key::Related { .. } => None,
             Key::Other => None,
         };
 
@@ -2912,6 +2959,10 @@ impl Forwarder {
             return self.drop(DropReason::Spoofed);
         }
         if !self.fragments || v.frag_offset == 0 || (v.proto == PROTO_TCP && v.frag_offset == 1) {
+            return self.drop(DropReason::Fragment);
+        }
+        // Overlapping the first fragment ([`frag::Decision6`]).
+        if usize::from(v.frag_offset) * 8 < d.first_len {
             return self.drop(DropReason::Fragment);
         }
         if self.ct6.get(d.conn).is_none_or(|c| c.orig != d.orig) || v.hop_limit(f) <= 1 {
@@ -3992,6 +4043,9 @@ mod tests {
     const SITE: Ipv4Addr = Ipv4Addr::new(172, 16, 5, 9);
     const TUN: IfIndex = 3;
 
+    /// The uplink peer's own address.
+    const VPS: Ipv4Addr = Ipv4Addr::new(10, 99, 0, 1);
+
     /// `zoned` plus the tunnel (zone 1, like the LAN) at 10.99.0.2/24; a
     /// phone peer at 10.99.0.3 and another peer's site 172.16.5.0/24.
     fn tunneled() -> Forwarder {
@@ -4010,7 +4064,8 @@ mod tests {
         Some(Uplink {
             ifx: TUN,
             from: from.iter().fold(0, |m, &i| m | 1 << i),
-            others: vec![(SITE, 24)],
+            others: vec![(SITE, 24), (PHONE, 32)],
+            own: vec![(VPS, 32)],
         })
     }
 
@@ -4134,6 +4189,53 @@ mod tests {
         // Another peer's prefix is not the uplink's side (its zone, lan).
         assert!(!fw.uplink_side(TUN, SITE) && !fw.uplink_side(TUN, PHONE) && fw.uplink_side(TUN, SERVER));
         assert!(!fw.uplink_side(LAN, SERVER), "only on the tunnel");
+    }
+
+    /// The tunnel lets the uplink peer send from every address no other
+    /// peer claims: a free one in the tunnel's subnet must not put it in the
+    /// tunnel's zone (docs/security-audit.md §5 item 16).
+    #[test]
+    fn uplink_cannot_pose_as_a_free_tunnel_address() {
+        let mut fw = tunneled();
+        fw.set_policy(Some(Policy {
+            forward: vec![0, 0b111, 0b001],
+            input: vec![Some(0), None, Some(0)],
+            ..Policy::default()
+        }));
+        // The uplink peer confined to zone 2, the tunnel in zone 1 (lan).
+        fw.set_addr_zones(TUN, &[(VPS, 32, 2)], &[]);
+        let free = Ipv4Addr::new(10, 99, 0, 77);
+        let syn = |fw: &mut Forwarder, src, dst, dport| run(fw, 0, TUN, &mut tcp_frame(TUN_MAC, src, dst, 5000, dport, TCP_SYN));
+        let mut sport = 6000;
+        for own in [vec![(VPS, 32)], vec![]] {
+            fw.set_uplink(uplink_for(&[LAN]).map(|u| Uplink { own, ..u }));
+            for src in [free, ROUTER_TUN, SERVER] {
+                assert_eq!(syn(&mut fw, src, HOST, 22), Verdict::Drop(DropReason::Firewall), "{src} to the LAN");
+                assert_eq!(syn(&mut fw, src, ROUTER_TUN, 80), Verdict::Drop(DropReason::Input), "{src} to the router");
+            }
+            // The LAN to such an address: as to the internet, masqueraded,
+            // and the answer comes back.
+            sport += 1;
+            let mut f = tcp_frame(LAN_MAC, HOST, free, sport, 80, TCP_SYN);
+            let Verdict::Forward { egress: TUN, len, .. } = run(&mut fw, 0, LAN, &mut f) else { panic!("to {free}") };
+            let (src, nat) = (view(&f[..len]).src(&f[..len]), wire::get16(&f, view(&f[..len]).l4));
+            assert_eq!(src, ROUTER_TUN);
+            let mut r = tcp_frame(TUN_MAC, free, ROUTER_TUN, 80, nat, TCP_SYN | TCP_ACK);
+            assert!(matches!(run(&mut fw, 1, TUN, &mut r), Verdict::Forward { egress: LAN, .. }));
+        }
+        // Its own address: the peer's zone (2: not the LAN, not the router),
+        // or the tunnel's (1) when it has none.
+        fw.set_uplink(uplink_for(&[LAN]));
+        assert_eq!(syn(&mut fw, VPS, HOST, 22), Verdict::Drop(DropReason::Firewall));
+        assert_eq!(syn(&mut fw, VPS, ROUTER_TUN, 80), Verdict::Drop(DropReason::Input));
+        fw.set_addr_zones(TUN, &[], &[]);
+        assert!(matches!(syn(&mut fw, VPS, HOST, 22), Verdict::Forward { egress: LAN, .. }));
+        assert_eq!(syn(&mut fw, VPS, ROUTER_TUN, 80), Verdict::Local);
+        // Another peer keeps its zone.
+        assert!(matches!(syn(&mut fw, PHONE, HOST, 22), Verdict::Forward { egress: LAN, .. }));
+        // Control: were the address the uplink's own, it would be let in.
+        fw.set_uplink(uplink_for(&[LAN]).map(|u| Uplink { own: vec![(VPS, 24)], ..u }));
+        assert!(matches!(syn(&mut fw, free, HOST, 23), Verdict::Forward { egress: LAN, .. }));
     }
 
     #[test]
@@ -4787,6 +4889,48 @@ mod tests {
         assert_eq!(ports(&f[..len]).1, 20_005);
     }
 
+    /// A forward limited by `src` is no way into its target for a zone the
+    /// firewall keeps out; hosts that may reach the target keep hairpin.
+    #[test]
+    fn hairpin_with_src_needs_the_zone_or_the_address() {
+        let mut fw = router();
+        zoned(&mut fw);
+        fw.set_zone(GUEST, 2);
+        let office = Some((Ipv4Addr::new(198, 51, 100, 0), 24));
+        let guests = Some((Ipv4Addr::new(10, 20, 0, 0), 24));
+        let policy = |src, rules| Policy {
+            forward: vec![0, 0b101, 0b001],
+            input: vec![Some(0), None, Some(0)],
+            forwards: vec![fwd(8443, 8443, Some(443), src, true)],
+            rules,
+            ..Policy::default()
+        };
+        let syn = |fw: &mut Forwarder, ifx, mac, src| {
+            let v = run(fw, 0, ifx, &mut tcp_frame(mac, src, ROUTER_WAN, 5000, 8443, TCP_SYN));
+            matches!(v, Verdict::Forward { egress: LAN, next_hop: NAS, .. })
+        };
+        let accept = |port| Rule { dport: Some((port, port)), action: Action::Accept, ..rule(Some(2), RuleTo::Zone(1), proto::TCP, true) };
+        // (src, rules, guest gets in)
+        for (src, rules, guest) in [
+            (None, vec![], true), // open to the internet: to the guests too
+            (office, vec![], false),
+            (guests, vec![], true),
+            (office, vec![accept(443)], true), // the target's port
+            (office, vec![accept(8443)], false),
+        ] {
+            fw.set_policy(Some(policy(src, rules)));
+            fw.recheck();
+            assert!(syn(&mut fw, LAN, LAN_MAC, HOST), "the target's own zone, {src:?}");
+            assert_eq!(syn(&mut fw, GUEST, GUEST_MAC, GUEST_HOST), guest, "guest, {src:?}");
+            assert!(src != office || !syn(&mut fw, WAN, WAN_MAC, Ipv4Addr::new(192, 0, 2, 5)), "outside src");
+        }
+        // A tracked guest connection ends when the forward gets a src.
+        fw.set_policy(Some(policy(None, vec![])));
+        assert!(syn(&mut fw, GUEST, GUEST_MAC, GUEST_HOST));
+        fw.set_policy(Some(policy(office, vec![])));
+        assert_eq!(fw.recheck(), 1);
+    }
+
     #[test]
     fn forwarded_and_hairpin_connections_keep_one_shard() {
         let forwards = [fwd(8443, 8443, Some(443), None, true)];
@@ -4985,6 +5129,37 @@ mod tests {
         to(mac, ipv4_frame(src, dst, PROTO_ICMP, 50, &icmp))
     }
 
+    /// An ICMP error quoting a tracked flow passes only to that flow's end:
+    /// a guest the LAN talks to must not reach other LAN hosts with it.
+    #[test]
+    fn icmp_error_to_a_host_outside_its_flow_is_invalid() {
+        let mut fw = router();
+        zoned(&mut fw);
+        let other = Ipv4Addr::new(192, 168, 1, 50);
+        let quote = |src, dst, sport| ipv4_frame(src, dst, PROTO_UDP, 63, &udp_datagram(src, dst, sport, 80, b"q"));
+        let mut f = to(LAN_MAC, quote(HOST, GUEST_HOST, 5000));
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward { egress: GUEST, .. }));
+        for kind in [ICMP_DEST_UNREACH, ICMP_TIME_EXCEEDED, wire::ICMP_PARAM_PROBLEM] {
+            // To the flow's end (control), to another LAN host, and to the
+            // flow's end about a flow nobody has.
+            let mut e = icmp_about(GUEST_MAC, GUEST_HOST, HOST, kind, 0, &quote(HOST, GUEST_HOST, 5000));
+            assert!(matches!(run(&mut fw, 1, GUEST, &mut e), Verdict::Forward { egress: LAN, next_hop: HOST, .. }));
+            let mut e = icmp_about(GUEST_MAC, GUEST_HOST, other, kind, 0, &quote(HOST, GUEST_HOST, 5000));
+            assert_eq!(run(&mut fw, 1, GUEST, &mut e), Verdict::Drop(DropReason::Invalid));
+            let mut e = icmp_about(GUEST_MAC, GUEST_HOST, HOST, kind, 0, &quote(HOST, GUEST_HOST, 5001));
+            assert_eq!(run(&mut fw, 1, GUEST, &mut e), Verdict::Drop(DropReason::Invalid));
+        }
+        // From the WAN about a masqueraded flow: to the WAN address only.
+        syn_out(&mut fw);
+        let mut f = tcp_frame(LAN_MAC, HOST, SERVER, 40001, 80, TCP_SYN);
+        let Verdict::Forward { len, .. } = run(&mut fw, 1, LAN, &mut f) else { panic!() };
+        let sent = f[..len].to_vec();
+        let mut e = icmp_about(WAN_MAC, GW, ROUTER_WAN, ICMP_DEST_UNREACH, 4, &sent);
+        assert!(matches!(run(&mut fw, 2, WAN, &mut e), Verdict::Forward { egress: LAN, next_hop: HOST, .. }));
+        let mut e = icmp_about(WAN_MAC, GW, other, ICMP_DEST_UNREACH, 4, &sent);
+        assert_eq!(run(&mut fw, 2, WAN, &mut e), Verdict::Drop(DropReason::Invalid));
+    }
+
     #[test]
     fn icmp_errors_about_forwarded_and_hairpin_connections_find_their_shard() {
         // Target port 444: even, the forwarded 8443 odd, so the blind control's
@@ -5035,7 +5210,7 @@ mod tests {
             let mut r = tcp_frame(LAN_MAC, NAS, ROUTER_LAN, 444, natport, TCP_SYN | TCP_ACK);
             let len = r.len() - 64;
             let Verdict::Forward { len, .. } = fws[k].process(1, LAN, &mut r, len) else { panic!("hairpin reply {i}") };
-            let mut e = icmp_about(LAN_MAC, host, ROUTER_LAN, ICMP_DEST_UNREACH, 3, &r[..len]);
+            let mut e = icmp_about(LAN_MAC, host, ROUTER_WAN, ICMP_DEST_UNREACH, 3, &r[..len]);
             let len = e.len() - 64;
             missed[1] += (shard_of(Role::Lan, &e[..len], SHARDS, 42, &blind) != k) as usize;
             assert_eq!(shard_of(Role::Lan, &e[..len], SHARDS, 42, &hints), k, "hairpin client error {i}");
@@ -6463,6 +6638,14 @@ mod tests {
         wire::put16(&mut ptb, 2, c);
         let mut e = frame6(WAN_MAC, hop, H6, 60, PROTO_ICMPV6, &ptb);
         assert!(matches!(run(&mut fw, 1, WAN, &mut e), Verdict::Forward6 { egress: LAN, .. }));
+        // The same to another host of the network: not its flow, invalid
+        // (else any server a host here talks to reaches all the others).
+        let victim = "2001:db8:100::50";
+        wire::put16(&mut ptb, 2, 0);
+        let c = wire::icmpv6_checksum(a6(hop), a6(victim), &ptb);
+        wire::put16(&mut ptb, 2, c);
+        let mut e = frame6(WAN_MAC, hop, victim, 60, PROTO_ICMPV6, &ptb);
+        assert_eq!(run(&mut fw, 1, WAN, &mut e), dropped(DropReason::Invalid));
         // About a flow we never saw: invalid.
         let other = &frame6(LAN_MAC, H6, S6, 63, PROTO_TCP, &tcp6(H6, S6, 40001, 443, wire::TCP_SYN, None))[ETH_HDR..ETH_HDR + 60];
         let mut ptb = vec![2u8, 0, 0, 0, 0, 0, 0x05, 0x00];
@@ -6698,6 +6881,60 @@ mod tests {
             .map(|i| shard_of(Role::Lan, &frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp6(H6, S6, 1000 + i, 53, b"")), 16, 42, &hints))
             .collect();
         assert!(spread.len() > 8, "spread over the shards: {spread:?}");
+    }
+
+    /// Behind destination options a later fragment's Next Header is not
+    /// TCP: the first fragment's length says whether it overlaps.
+    #[test]
+    fn ipv6_fragments_must_not_overlap_the_first() {
+        let mut fw = router6f();
+        // Fragment header (next: destination options), `body` at `off` * 8.
+        let frag = |off: u16, more: u16, body: &[u8]| {
+            let mut x = vec![60u8, 0, 0, 0, 0, 0, 0, 9];
+            wire::put16(&mut x, 2, off << 3 | more);
+            x.extend_from_slice(body);
+            frame6(LAN_MAC, H6, S6, 64, 44, &x)
+        };
+        let mut first = vec![PROTO_TCP, 0, 1, 4, 0, 0, 0, 0]; // PadN
+        first.extend_from_slice(&tcp6(H6, S6, 40000, 443, TCP_SYN, None));
+        first.extend_from_slice(&[0; 4]); // 32 bytes: offset 4 comes next
+        let mut f = frag(0, 1, &first);
+        assert!(matches!(crate::frag::classify(&f), crate::frag::Kind::First(_)));
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward6 { egress: WAN, .. }));
+        let d = fw.take_fragment().unwrap();
+        for off in 1..=5u16 {
+            let mut l = frag(off, 0, &[0; 24]);
+            let n = l.len() - 64;
+            assert!(matches!(crate::frag::classify(&l[..n]), crate::frag::Kind::Later(_)), "{off}");
+            let v = fw.forward_fragment(1, LAN, &mut l, n, &d);
+            if off < 4 {
+                assert_eq!(v, dropped(DropReason::Fragment), "{off} overlaps");
+            } else {
+                assert!(matches!(v, Verdict::Forward6 { egress: WAN, .. }), "{off} follows");
+            }
+        }
+    }
+
+    /// What IPv4 refuses too: our networks' sources from the WAN (to the
+    /// router), unicast in a multicast frame, MLD queries from afar.
+    #[test]
+    fn ipv6_wan_sources_group_frames_and_mld_queries() {
+        let mut fw = router6f();
+        let ping = |src: &str| frame6(WAN_MAC, src, "2001:db8:ffff::2", 64, PROTO_ICMPV6, &echo6(src, "2001:db8:ffff::2", 129, 7));
+        assert_eq!(run(&mut fw, 0, WAN, &mut ping(S6)), LOCAL);
+        assert_eq!(run(&mut fw, 0, WAN, &mut ping(GW6)), LOCAL, "the WAN's own prefix");
+        assert_eq!(run(&mut fw, 0, WAN, &mut ping("fe80::99")), LOCAL);
+        for ours in [H6, G6] {
+            assert_eq!(run(&mut fw, 0, WAN, &mut ping(ours)), dropped(DropReason::Spoofed), "{ours}");
+        }
+        let out = |mac| frame6(mac, H6, S6, 64, PROTO_UDP, &udp6(H6, S6, 4000, 443, b"q"));
+        assert!(matches!(run(&mut fw, 0, LAN, &mut out(LAN_MAC)), Verdict::Forward6 { egress: WAN, .. }));
+        assert_eq!(run(&mut fw, 0, LAN, &mut out([0x33, 0x33, 0, 0, 0, 1])), dropped(DropReason::Martian));
+        let query = |src: &str, dst: &str, hop| frame6(WAN_MAC, src, dst, hop, PROTO_ICMPV6, &icmp6(wire::ICMPV6_MLD_QUERY));
+        assert_eq!(run(&mut fw, 0, WAN, &mut query("fe80::99", "ff02::1", 1)), LOCAL);
+        for (src, dst, hop) in [(S6, "2001:db8:ffff::2", 1), (S6, "ff02::1", 1), ("fe80::99", "ff02::1", 64), ("::", "ff02::1", 1)] {
+            assert_eq!(run(&mut fw, 0, WAN, &mut query(src, dst, hop)), dropped(DropReason::Invalid), "{src} {dst} {hop}");
+        }
     }
 
     #[test]

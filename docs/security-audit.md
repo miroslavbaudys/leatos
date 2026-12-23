@@ -628,6 +628,43 @@ the LAN side), the rest later that day; every item below has its verdict.
     (`/api/status`, CLI, DNS page). Host tests in `proto_dns::tcp` (a flooding source
     reconnecting as slots free never takes the owner's); lab `dns tcp slots`, negative control
     `dns_tcp_evict=0`.
+15. **FIXED (2026-12-23): ICMP errors past the zones** (A1, A4). An ICMP error passed when the
+    packet it quotes belongs to a tracked flow; its own destination was not compared with that
+    flow. So a guest or IoT device could send ICMP errors, with any payload after the quote, to
+    every LAN host: over IPv6 by quoting its own connection to the internet, over IPv4 by quoting
+    a flow a LAN host has with it. Over IPv6 an internet server could reach the other hosts of a
+    network by quoting the flow one of them has with it. One way only: no connection, no answer.
+    Fix (`Forwarder::process`, `forward6`): the error must be addressed to the sender of the
+    packet it quotes, else it is `invalid`. Host tests
+    `icmp_error_to_a_host_outside_its_flow_is_invalid`, `ipv6_related_error_reaches_the_host`
+    (each fails without its check). No lab check: the lab VMs have nothing to forge one with.
+16. **FIXED (2026-12-23): the WireGuard uplink posing as a tunnel address** (the uplink's
+    operator, e.g. a VPN provider). The uplink may send from every IPv4 address no other peer
+    has, also a free one in the tunnel's subnet; those counted as the tunnel's zone (`lan` by
+    default), not as the internet, whatever zone the uplink peer itself was in: new connections
+    into the LAN and to the router's services. Fix: `Uplink::own` (the uplink peer's
+    `allowed_ips`); the rest of the subnet no other peer has is the uplink's side, zone `wan`.
+    Host test `uplink_cannot_pose_as_a_free_tunnel_address` (fails without it); lab `wg uplink
+    pose` (`LAB_WG=1`), control `LAB_WG_UPLINK=wide`. Still so by design: the uplink peer's own
+    address is in its `zone`, or `wireguard.zone` (`lan`) without one: give an uplink that is not
+    yours a zone of its own.
+17. **FIXED (2026-12-23): five smaller gaps**, found with 15 and 16. Host tests only, each fails
+    without its fix:
+    - A port forward's `src` did not limit clients inside, who reach the target through `hairpin`
+      (on by default) from any zone: a guest got to a LAN target meant for one address outside.
+      With a `src` that does not hold the client, hairpin now works only if the firewall lets the
+      client reach the target directly (`Forwarder::may_reach`). A forward without `src` is open
+      to the internet, so to every zone too, as before.
+      `hairpin_with_src_needs_the_zone_or_the_address`.
+    - An IPv6 fragment at offset 1 to 3 behind destination options could overlap the TCP ports and
+      flags the firewall checked, for a receiver that takes overlaps (RFC 5722 forbids it). Later
+      fragments must now start behind the first one (`Decision6::first_len`).
+      `ipv6_fragments_must_not_overlap_the_first`.
+    - IPv6 to the router from the WAN with a source in our networks was not `spoofed`, as it is in
+      IPv4 (no service was found that this exposed).
+    - IPv6 unicast in a multicast frame was forwarded; now `martian`, as in IPv4.
+    - MLD queries came in from any source: now only link-local with hop limit 1 (RFC 3810 §6.2),
+      from the networks too. These three: `ipv6_wan_sources_group_frames_and_mld_queries`.
 
 ## 6. Next steps
 

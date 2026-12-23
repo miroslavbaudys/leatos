@@ -422,6 +422,8 @@ pub struct UplinkSlot {
     pub from: Vec<usize>,
     /// The other peers' IPv4 prefixes (not the uplink's side).
     pub others: Vec<(Ipv4Addr, u8)>,
+    /// The uplink peer's own (`fwd::forwarder::Uplink::own`).
+    pub own: Vec<(Ipv4Addr, u8)>,
 }
 
 /// The tunnel's link as the datapath applies it.

@@ -655,6 +655,7 @@ impl Datapath {
                 ifx: t as IfIndex,
                 from: u.from.iter().filter(|&&l| l < 64).fold(0, |m, &l| m | 1 << l),
                 others: u.others.clone(),
+                own: u.own.clone(),
             }));
             f.set_gua6(t as IfIndex, n.tunnel.and_then(|x| x.addr6));
         }

@@ -12,7 +12,9 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
   set DF instead.
 - IPv6: `process6`/`input6` (the zone input policy, ND hop limit 255, rules without addresses;
   `reject` answered by `refuse6`: RST / port unreachable; a router address on any network is
-  input, `is_mine6_from`; at the WAN no ULA crosses and `::` / IPv4-mapped never pass: `martian`);
+  input, `is_mine6_from`; at the WAN no ULA crosses; `::`, IPv4-mapped and unicast in a multicast
+  frame never pass: `martian`; our networks' sources from the WAN are `spoofed`, to the router too;
+  MLD queries only link-local with hop limit 1);
   `forward6`: untranslated, `ct6`, zones and rules without addresses for new flows, anti-spoofing
   both ways, ICMPv6 Time Exceeded / Packet Too Big, MSS clamp, `Verdict::Forward6`; fragments via
   `frag` like IPv4 (`Decision6`, no rewrite); `ipv6` off = dropped.
@@ -60,15 +62,16 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
 - `frag`: IP fragments without reassembly, IPv4 and IPv6 (`Key`/`Decision` enums): the first
   fragment's decision per datagram in a `Table` per ingress port, later fragments via
   `Forwarder::forward_fragment`, early ones held ≤ 16 / 250 ms; tiny and offset-1 TCP fragments
-  refused.
+  refused, IPv6 ones overlapping the first too (`Decision6::first_len`).
 - `forwarder` pipeline, shardable (`shard_of`, `Forwarder::new_shard`):
   - A LAN endpoint's shard (`endpoint_shard`): its port % shards when in `NAT_PORTS`
     (10000–59999; the port is then kept when free, parity always), else a keyed hash of the
     port's parity; `ShardHints::hashed_ports` = hash only (lab control `nat_keep_ports=0`).
     `Policy::router_udp` (WireGuard's listen port) is never allocated.
   - WireGuard uplink (`set_uplink`, `Uplink`, docs/wireguard-uplink.md): the default route of
-    the interfaces in `from` leaves through the tunnel (`route4`); an address on the tunnel in
-    neither its subnet nor `others` is the WAN side (`at4`: role `Wan`, the WAN's zone, NAT to
+    the interfaces in `from` leaves through the tunnel (`route4`); an address on the tunnel
+    neither in `others` nor, inside its subnet, in `own` (the uplink peer's `allowed_ips`) is
+    the WAN side (`at4`: role `Wan`, the WAN's zone, NAT to
     the tunnel address; anti-spoofing as on the WAN); `recheck` drops masqueraded flows whose
     NAT address would change, and unmasqueraded ones that would now need NAT.
   - WireGuard site-to-site (`set_tunnel_routes`, docs/wireguard-site.md): peers' subnets as
@@ -80,6 +83,8 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
     rate-limited).
   - `Forwarder::recheck` after a new policy: tracked connections it refuses are removed
     (`revoked`).
+  - ICMP errors pass by the flow they quote (`Key::Related`), only when addressed to the quoted
+    packet's sender; else `invalid`.
   - Anti-spoofing: from the WAN sources in our networks or loopback, from a network (forwarded)
     sources outside it are `DropReason::Spoofed`. Forwarded IPv4 martians (`martian4`: 0/8,
     127/8, 169.254/16, 240/4; multicast sources; unicast in a broadcast frame) are
@@ -88,7 +93,8 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
   - Replies to the router's own clients (ports ≥ 60000, UDP 68, ICMP non-echo) always pass
     (`ROUTER_CLIENT_PORTS`, `ClientPorts`); TCP only from `Policy::router_tcp_peers` or to a port
     open in `set_tcp_client_ports` (upstream DNS over TCP).
-  - Port forwards (`PortForward`, DNAT via `Conntrack::create_dnat`, hairpin, `forward_hits`,
+  - Port forwards (`PortForward`, DNAT via `Conntrack::create_dnat`, hairpin (a client outside
+    `src` only where the zones let it: `may_reach`), `forward_hits`,
     `ShardHints`); the target's own connections out keep the forwarded WAN port
     (`Conntrack::create_from`); tuple collisions are drop reason `clash`.
   - Redirects (`Redirect`): the networks' connections to outside servers or to router ports it does

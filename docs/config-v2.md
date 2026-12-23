@@ -248,8 +248,8 @@ Port forwarding (DNAT) from the WAN address.
 | `proto` | `"tcp"` | `tcp`, `udp`, `tcp+udp` |
 | `wan_port` | required | port or range |
 | `to` | required | `ip` or `ip:port`; `ip` must be inside a network's subnet (not the router itself) |
-| `src` | any | CIDR allowed to connect |
-| `hairpin` | `true` | LAN clients reach the forward through the WAN address (DNAT plus SNAT to the router's address on that network) |
+| `src` | any | CIDR allowed to connect; for clients inside see `hairpin` |
+| `hairpin` | `true` | LAN clients reach the forward through the WAN address (DNAT plus SNAT to the router's address on that network); with a `src` that does not hold the client, only if the firewall lets it reach `to` directly |
 
 A forward also lets the flow through the firewall: no separate rule is
 needed (like OpenWrt redirects). Port interactions with the router's own

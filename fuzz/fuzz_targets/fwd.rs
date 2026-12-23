@@ -62,7 +62,7 @@ enum Op {
     SetAddrZones { ifx: u8, v4: Vec<(Addr, u8, u8)>, v6: Vec<(u8, u8, u8, u8)> },
     /// The networks' internet through a peer on interface `ifx`
     /// (docs/wireguard-uplink.md), or none.
-    SetUplink(Option<(u8, u8, Vec<(Addr, u8)>)>),
+    SetUplink(Option<(u8, u8, Vec<(Addr, u8)>, Vec<(Addr, u8)>)>),
     /// Subnets behind a tunnel peer (site-to-site): IPv4 prefixes on an
     /// interface; IPv6 ones as raw 128-bit addresses.
     SetTunnelRoutes(u8, Vec<(Addr, u8)>, Vec<(u128, u8)>),
@@ -767,10 +767,11 @@ fuzz_target!(|ops: Vec<Op>| {
                 continue;
             }
             Op::SetUplink(u) => {
-                fw.set_uplink(u.map(|(ifx, from, others)| fwd::forwarder::Uplink {
+                fw.set_uplink(u.map(|(ifx, from, others, own)| fwd::forwarder::Uplink {
                     ifx: (ifx % 3).into(),
                     from: u64::from(from & 7),
                     others: others.iter().take(8).map(|&(a, l)| (a.get(), l % 33)).collect(),
+                    own: own.iter().take(8).map(|&(a, l)| (a.get(), l % 33)).collect(),
                 }));
                 fw.recheck();
                 continue;

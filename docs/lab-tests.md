@@ -343,6 +343,9 @@ Every query is for a new name under `servers.isp.example`.
   router's tunnel address 10.99.0.1, `/api/status` must mark the peer `uplink`, and with the
   original config back the fetch comes from the WAN address again. Control
   `LAB_WG_UPLINK=control` (posted without `uplink = true`): the first check fails.
+  Meanwhile the ISP pings the router from 10.99.0.77, a tunnel address no peer has: silence, as
+  that is the WAN's side, while its own 10.99.0.2 is answered (`wg uplink pose`). Control
+  `LAB_WG_UPLINK=wide` (the peer also gets 10.99.0.64/26): answered, only that check fails.
   2026-12-07: passes on aarch64 HVF, TCG, `LAB_PPPOE=pap`, x86_64 `QEMU_SMP=4 QEMU_NIC=igb`; the
   control fails the first check only.
 - Site-to-site (docs/wireguard-site.md, `LAB_WG_SITE=on`, the default with `LAB_WG=1`): the

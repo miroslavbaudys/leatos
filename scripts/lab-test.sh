@@ -479,7 +479,11 @@
 #                        ISP's web server must come from 10.99.0.1, and from
 #                        the WAN address again once it is off (default on;
 #                        =control posts it without `uplink = true`: fails;
-#                        =0 skips).
+#                        =0 skips). While it is on, the ISP pings the router
+#                        from 10.99.0.77, a tunnel address no peer has: no
+#                        answer (it counts as the WAN's side); =wide gives the
+#                        peer 10.99.0.64/26, so it is answered: that check
+#                        fails.
 #   LAB_WG_SITE=on       site-to-site (docs/wireguard-site.md), live: the
 #                        ISP's peer gets 10.77.0.0/24 in its allowed IPs; the
 #                        client's fetch from 10.77.0.1 must come with its own

@@ -156,11 +156,17 @@ pub enum Decision {
 }
 
 /// An IPv6 first fragment's decision: no translation.
+///
+/// `first_len`: the bytes the first fragment holds of the datagram. A later
+/// one that starts inside them could overwrite the ports and flags the
+/// firewall checked, also behind extension headers, where its own Next
+/// Header does not say TCP; no node may send overlaps (RFC 5722).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Decision6 {
     pub(crate) conn: ConnId,
     pub(crate) dir: Dir,
     pub(crate) orig: Tuple<Ipv6Addr>,
+    pub(crate) first_len: usize,
     pub egress: IfIndex,
     pub next_hop: Ipv6Addr,
     pub class: Classification,
@@ -508,6 +514,7 @@ mod tests {
             conn: 0,
             dir: Dir::Original,
             orig: Tuple { proto: PROTO_UDP, src: "2001:db8:100::10".parse().unwrap(), sport: 1, dst: "2001:db8:9::1".parse().unwrap(), dport: 2 },
+            first_len: 0,
             egress: 0,
             next_hop: "fe80::1".parse().unwrap(),
             class: Classification::default(),

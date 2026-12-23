@@ -46,7 +46,8 @@ uplink_networks = ["lan"]         # optional: these networks only; absent = all
   other peers' traffic (a phone on the tunnel goes out of the WAN as before); networks not in
   `uplink_networks`; IPv6 (a leak, as is the DNS: see §5).
 - **Replies** come out of the tunnel from the uplink peer: the forwarder treats a source on the
-  tunnel that no other peer owns as the WAN side (`Forwarder::at4`: role `Wan`, zone `wan`,
+  tunnel that no other peer owns, nor the uplink peer itself in the tunnel's subnet (its
+  `allowed_ips`: in its zone), as the WAN side (`Forwarder::at4`: role `Wan`, zone `wan`,
   address = the tunnel address), so NAT replies, anti-spoofing and ICMP errors work as on the
   WAN. The datapath shards them like WAN traffic (NAT port % shards), knowing the peer from
   the decryption (`PacketMeta::wg_peer`).
@@ -66,7 +67,7 @@ uplink_networks = ["lan"]         # optional: these networks only; absent = all
 
 1. ✅ 2026-12-07 Config: `uplink`, `uplink_networks`, checks, `WgPeer::uplinks`,
    `keepalive_secs`; test `wg_uplink`, fuzz seed `wireguard-uplink.toml`.
-2. ✅ 2026-12-07 `fwd`: `Forwarder::set_uplink(Uplink { ifx, from, others })`, `route4` (an
+2. ✅ 2026-12-07 `fwd`: `Forwarder::set_uplink(Uplink { ifx, from, others, own })`, `route4` (an
    uplink network's default route into the tunnel), `at4` / `uplink_side` (the WAN's role and
    zone, NAT to the tunnel address), anti-spoofing as on the WAN, `recheck` removes
    masqueraded flows whose NAT address would change; tests `uplink_*` (each fails with the
