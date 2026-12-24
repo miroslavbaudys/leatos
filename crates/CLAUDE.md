@@ -241,6 +241,11 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   untrusted, so wrong types count as missing and lists are bounded, `lax.rs`), `reply` (`Reply`,
   `MgmtCfg`), `cfg` (`system_cfg` as `key=value` lines, unknown lines kept), `discovery` (UDP
   10001); fuzz target `unifi_proto`.
+- `unifi-control`: which device is ours, with which key, and the answer to each report
+  (`Control::inform`; a key is saved before it is sent, the factory key never gets a
+  configuration, an unconfirmed configuration is sent 3 times), `switch` (`Profile::config`: a
+  switch's `system_cfg` from port VLANs, only for models in `profiles/`; the uplink port cannot be
+  changed); fuzz target `unifi_control`; tried on devices with `tools/unifi-tool`.
 - `proto-http`: incremental HTTP/1.1 parser with streaming bodies (`Head::path` without the
   query, `Head::query` after the `?`), Basic auth, `bearer_token`, `image_crc32`, JSON escaping,
   `check_browser_origin`, `query_param`, `StatusOpts` (what a status poll asks for).

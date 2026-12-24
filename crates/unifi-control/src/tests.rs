@@ -1,0 +1,368 @@
+use alloc::collections::BTreeSet;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+use unifi_proto::cfg::Cfg;
+use unifi_proto::packet::seal_report;
+use unifi_proto::{Key, Mac, Packet, Reply, Report, discovery};
+
+use crate::switch::{self, Login, Port, SwitchError, Tagged};
+use crate::*;
+
+const MAC: Mac = [2, 0, 0, 0, 0, 8];
+const LOGIN: Login<'_> = Login { name: "admin", password_hash: "$6$salt$hash" };
+const URL: &str = "http://192.0.2.1:8080/inform";
+
+fn at(secs: u64) -> Now {
+    Now { mono_ms: secs * 1000, unix_ms: 1_700_000_000_000 + secs * 1000 }
+}
+
+/// A device as the firmware behaves: applies what opens with its key.
+struct Dev {
+    mac: Mac,
+    key: Key,
+    version: String,
+    system: Option<String>,
+    /// Refuses configurations, as for a missing line.
+    refuses: bool,
+}
+
+impl Dev {
+    fn new() -> Dev {
+        Dev { mac: MAC, key: Key::FACTORY, version: "?".into(), system: None, refuses: false }
+    }
+
+    fn report(&self) -> Vec<u8> {
+        let m = self.mac;
+        let json = format!(
+            r#"{{"mac":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","model":"USC8","version":"7.6.11.1","cfgversion":"{}"}}"#,
+            m[0], m[1], m[2], m[3], m[4], m[5], self.version
+        );
+        seal_report(self.mac, &self.key, !self.key.is_factory(), [1; 16], json.as_bytes())
+    }
+
+    /// The type of the answer it got, or 404.
+    fn take(&mut self, a: &Answer) -> &'static str {
+        let Some(b) = &a.body else { return "404" };
+        let json = Packet::parse(b).unwrap().open(&self.key).expect("an answer with the device's key");
+        let json = String::from_utf8(json).unwrap();
+        // Good enough for our own JSON: \n stays escaped.
+        let field = |name: &str| {
+            let (_, rest) = json.split_once(&format!("\"{name}\":\""))?;
+            Some(rest.split_once('"')?.0.replace("\\n", "\n"))
+        };
+        match field("_type").unwrap().as_str() {
+            "noop" => "noop",
+            "setdefault" => {
+                *self = Dev { mac: self.mac, ..Dev::new() };
+                "reset"
+            }
+            "setparam" => {
+                let mgmt = Cfg::parse(&field("mgmt_cfg").unwrap()).unwrap();
+                assert_eq!(mgmt.get("inform_url"), Some(URL));
+                if let Some(k) = mgmt.get("authkey") {
+                    self.key = Key::from_hex(k).unwrap();
+                }
+                match field("system_cfg") {
+                    None => {
+                        self.version = mgmt.get("cfgversion").unwrap().to_string();
+                        "manage"
+                    }
+                    Some(s) => {
+                        if !self.refuses {
+                            (self.system, self.version) = (Some(s), mgmt.get("cfgversion").unwrap().to_string());
+                        }
+                        "configure"
+                    }
+                }
+            }
+            t => panic!("{t}"),
+        }
+    }
+
+    fn inform(&mut self, c: &mut Control, secs: u64) -> &'static str {
+        let a = c.inform(&self.report(), [secs as u8; 16], at(secs));
+        self.take(&a)
+    }
+}
+
+fn control() -> Control {
+    Control::new(URL, vec![]).unwrap()
+}
+
+fn restart(c: &Control) -> Control {
+    Control::new(URL, c.saved().cloned().collect()).unwrap()
+}
+
+fn cfg(line: &str) -> Cfg {
+    Cfg::parse(line).unwrap()
+}
+
+/// Adopted at second 2.
+fn adopted() -> (Control, Dev) {
+    let (mut c, mut d) = (control(), Dev::new());
+    assert_eq!(d.inform(&mut c, 0), "404");
+    c.adopt(MAC, [7; 16], at(1)).unwrap();
+    assert_eq!(d.inform(&mut c, 1), "manage");
+    assert!(!c.device(MAC).unwrap().adopted());
+    assert_eq!(d.inform(&mut c, 2), "noop");
+    assert!(c.device(MAC).unwrap().adopted());
+    (c, d)
+}
+
+#[test]
+fn nothing_is_adopted_by_itself() {
+    let (mut c, mut d) = (control(), Dev::new());
+    for s in 0..5 {
+        assert_eq!(d.inform(&mut c, s), "404");
+    }
+    assert_eq!(c.saved().count(), 0);
+    let o: Vec<_> = c.others(at(5)).collect();
+    assert_eq!((o.len(), o[0].mac, o[0].model.as_str(), o[0].factory), (1, MAC, "USC8", true));
+    assert_eq!(c.others(at(4 + 120)).count(), 0);
+    assert_eq!(c.adopt(MAC, [7; 16], at(4 + 120)), Err(ControlError::NotWaiting));
+    assert_eq!(c.adopt([2, 0, 0, 0, 0, 9], [7; 16], at(5)), Err(ControlError::NotWaiting));
+}
+
+#[test]
+fn adopted_configured_confirmed() {
+    let (mut c, mut d) = adopted();
+    c.configure(MAC, cfg("a=1\n")).unwrap();
+    assert_eq!(c.device(MAC).unwrap().delivery(), Some(Delivery::Waiting));
+    assert_eq!(d.inform(&mut c, 10), "configure");
+    assert_eq!(c.device(MAC).unwrap().delivery(), Some(Delivery::Sent(1)));
+    assert_eq!(d.inform(&mut c, 20), "noop");
+    assert_eq!(c.device(MAC).unwrap().delivery(), Some(Delivery::Applied));
+    assert_eq!(d.system.as_deref(), Some("a=1\n"));
+    // The router restarts: nothing is sent again.
+    c = restart(&c);
+    c.configure(MAC, cfg("a=1\n")).unwrap();
+    assert_eq!(d.inform(&mut c, 25), "noop");
+    assert_eq!(c.device(MAC).unwrap().delivery(), Some(Delivery::Applied));
+    // Changed behind our back (a factory reset has its own path): set again.
+    d.version = "other".into();
+    assert_eq!(d.inform(&mut c, 30), "configure");
+}
+
+#[test]
+fn an_answer_that_is_lost_is_repeated() {
+    let (mut c, mut d) = (control(), Dev::new());
+    d.inform(&mut c, 0);
+    c.adopt(MAC, [7; 16], at(1)).unwrap();
+    // The key does not arrive, then the router restarts, twice.
+    assert!(c.inform(&d.report(), [0; 16], at(2)).body.is_some());
+    c = restart(&c);
+    assert_eq!(d.inform(&mut c, 3), "manage");
+    c = restart(&c);
+    let a = c.inform(&d.report(), [0; 16], at(4));
+    assert!(a.save && a.body.is_some());
+    assert!(c.device(MAC).unwrap().adopted());
+    assert!(restart(&c).device(MAC).unwrap().adopted());
+}
+
+#[test]
+fn a_refused_configuration_is_not_sent_for_ever() {
+    let (mut c, mut d) = adopted();
+    d.refuses = true;
+    c.configure(MAC, cfg("a=1\n")).unwrap();
+    let sent = (10..600).step_by(10).filter(|&s| d.inform(&mut c, s) == "configure").count();
+    assert_eq!(sent, usize::from(MAX_SENDS));
+    assert_eq!(c.device(MAC).unwrap().delivery(), Some(Delivery::Failed));
+    // A new one gets its own chance.
+    d.refuses = false;
+    c.configure(MAC, cfg("a=2\n")).unwrap();
+    assert_eq!((d.inform(&mut c, 600), d.inform(&mut c, 610)), ("configure", "noop"));
+    assert_eq!(c.device(MAC).unwrap().delivery(), Some(Delivery::Applied));
+}
+
+#[test]
+fn the_factory_key_never_gets_a_configuration() {
+    let (mut c, mut d) = adopted();
+    c.configure(MAC, cfg("secret=1\n")).unwrap();
+    // Someone with the device's address and the public key.
+    let mut thief = Dev::new();
+    for s in 10..20 {
+        assert_eq!(thief.inform(&mut c, s), "404");
+    }
+    assert!(c.device(MAC).unwrap().reset);
+    // The device itself goes on, and the mark goes away.
+    assert_eq!(d.inform(&mut c, 20), "configure");
+    assert!(!c.device(MAC).unwrap().reset);
+    assert_eq!(c.adopt(MAC, [8; 16], at(21)), Err(ControlError::NotWaiting));
+}
+
+#[test]
+fn a_device_that_was_reset_is_adopted_again() {
+    let (mut c, mut d) = adopted();
+    c.configure(MAC, cfg("a=1\n")).unwrap();
+    d.inform(&mut c, 10);
+    d.inform(&mut c, 20);
+    d = Dev::new();
+    assert_eq!(d.inform(&mut c, 30), "404");
+    c.adopt(MAC, [8; 16], at(31)).unwrap();
+    let steps: Vec<_> = [32, 33, 43].map(|s| d.inform(&mut c, s)).into();
+    assert_eq!(steps, ["manage", "configure", "noop"]);
+    assert!(d.key == Key::new([8; 16]) && d.system.is_some());
+}
+
+#[test]
+fn adopting_an_impostor_does_not_lose_the_device() {
+    let (mut c, mut d) = adopted();
+    let mut thief = Dev::new();
+    thief.inform(&mut c, 10);
+    c.adopt(MAC, [8; 16], at(11)).unwrap();
+    c = restart(&c);
+    // The real one, still with its own key, is recognised.
+    let a = c.inform(&d.report(), [0; 16], at(12));
+    assert!(a.save);
+    assert_eq!(d.take(&a), "noop");
+    assert_eq!(c.saved().next().unwrap().key, Key::new([7; 16]));
+    assert_eq!(thief.inform(&mut c, 13), "404");
+}
+
+#[test]
+fn another_controllers_device_is_listed_but_not_adopted() {
+    let (mut c, mut d) = (control(), Dev::new());
+    d.key = Key::new([9; 16]);
+    assert_eq!(d.inform(&mut c, 0), "404");
+    assert!(c.others(at(1)).all(|o| !o.factory && o.mac == MAC));
+    assert_eq!(c.adopt(MAC, [7; 16], at(1)), Err(ControlError::NotWaiting));
+}
+
+#[test]
+fn actions_happen_once() {
+    let (mut c, mut d) = adopted();
+    c.act(MAC, Reply::FactoryReset).unwrap();
+    assert_eq!(d.inform(&mut c, 10), "reset");
+    assert_eq!(d.inform(&mut c, 20), "404");
+    assert!(c.device(MAC).unwrap().reset);
+    assert!(c.forget(MAC) && !c.forget(MAC));
+    assert_eq!(c.act(MAC, Reply::Reboot), Err(ControlError::Unknown));
+    assert_eq!(c.configure(MAC, Cfg::new()), Err(ControlError::Unknown));
+}
+
+#[test]
+fn the_list_of_others_is_bounded() {
+    let mut c = control();
+    for n in 0..=255u8 {
+        let mut d = Dev::new();
+        d.mac[5] = n;
+        d.inform(&mut c, u64::from(n) / 10);
+    }
+    let macs: Vec<_> = c.others(at(26)).map(|o| o.mac[5]).collect();
+    assert_eq!((macs.len(), macs.contains(&255), macs.contains(&0)), (MAX_OTHERS, true, false));
+    // No device: a group address, no MAC, no packet.
+    for mac in [[0xff; 6], [0; 6]] {
+        let b = seal_report(mac, &Key::FACTORY, false, [0; 16], b"{}");
+        assert_eq!(c.inform(&b, [0; 16], at(26)), NOT_FOUND);
+        assert!(c.others(at(26)).all(|o| o.mac != mac));
+    }
+    assert_eq!(c.inform(b"x", [0; 16], at(26)), NOT_FOUND);
+}
+
+#[test]
+fn announced_devices_are_listed() {
+    let mut c = control();
+    let a = discovery::parse(&[2, 6, 0, 13, 1, 0, 6, 2, 0, 0, 0, 0, 8, 0x17, 0, 1, 1]).unwrap();
+    c.announced(a.clone(), at(0));
+    assert!(c.others(at(1)).all(|o| o.factory && !o.informs));
+    Dev::new().inform(&mut c, 2);
+    c.announced(a.clone(), at(3));
+    let o = c.others(at(4)).next().unwrap();
+    assert!(o.informs && o.model == "USC8");
+    c.adopt(MAC, [7; 16], at(4)).unwrap();
+    c.announced(a, at(5));
+    assert_eq!(c.others(at(5)).count(), 0);
+}
+
+#[test]
+fn an_inform_address_that_breaks_the_line_is_refused() {
+    assert!(matches!(Control::new("http://a/\nb=c", vec![]), Err(ControlError::Address)));
+}
+
+fn usc8() -> &'static switch::Profile {
+    let r = Report { model: "USC8".into(), version: "7.6.11.17272".into(), ..Report::default() };
+    switch::profile(&r).unwrap()
+}
+
+fn port(idx: u8, untagged: u16, tagged: Tagged) -> Port {
+    Port { idx, name: String::new(), untagged, tagged }
+}
+
+fn these(v: &[u16]) -> Tagged {
+    Tagged::These(v.iter().copied().collect::<BTreeSet<_>>())
+}
+
+#[test]
+fn unknown_models_and_firmware_have_no_profile() {
+    for (model, version) in [("USC8", "7.6.1.1"), ("USC8", "8.0.0.1"), ("US8", "7.6.11.17272"), ("", "")] {
+        let r = Report { model: model.into(), version: version.into(), ..Report::default() };
+        assert!(switch::profile(&r).is_none(), "{model} {version}");
+    }
+}
+
+/// The lines tried by hand on the switch (docs/unifi-devices.md §5).
+#[test]
+fn the_configuration_tried_by_hand() {
+    let c = usc8().config(LOGIN, &[2], &[port(3, 2, these(&[]))], &[1]).unwrap();
+    for (k, v) in [
+        ("switch.managementvlan", "1"),
+        ("switch.vlan.1.id", "1"),
+        ("switch.vlan.1.mode", "untagged"),
+        ("switch.vlan.2.id", "2"),
+        ("switch.vlan.2.mode", "tagged"),
+        ("switch.vlan.2.status", "enabled"),
+        ("switch.port.8.name", "Port 8"),
+        ("switch.port.3.pvid", "2"),
+        ("switch.vlan.1.port.3.mode", "exclude"),
+        ("switch.vlan.2.port.3.mode", "untagged"),
+        // The firmware refuses a configuration without these three.
+        ("users.1.status", "enabled"),
+        ("netconf.1.status", "enabled"),
+        ("sshd.status", "enabled"),
+    ] {
+        assert_eq!(c.get(k), Some(v), "{k}");
+    }
+    assert_eq!(c.get("switch.port.1.pvid"), None);
+    assert_eq!(c.get("mgmt.is_default"), None);
+    // Ours is the only login.
+    assert_eq!(c.get("users.1.password"), Some("$6$salt$hash"));
+    assert_eq!(c.iter().filter(|(k, _)| k.starts_with("users.") && k.ends_with(".name")).count(), 1);
+    for (name, password_hash) in [("", "$6$x"), ("a b", "$6$x"), ("admin", "plain"), ("admin", "$6$\n")] {
+        let login = Login { name, password_hash };
+        assert_eq!(usc8().config(login, &[], &[], &[]), Err(SwitchError::Login));
+    }
+}
+
+#[test]
+fn port_vlans() {
+    let mut p = port(4, 1, these(&[20]));
+    p.name = "AP office".into();
+    let c = usc8().config(LOGIN, &[10, 20], &[p, port(5, 20, Tagged::All)], &[1]).unwrap();
+    let mode = |n: u8, port: u8| c.get(&format!("switch.vlan.{n}.port.{port}.mode")).unwrap_or("-").to_string();
+    assert_eq!([mode(1, 4), mode(2, 4), mode(3, 4)], ["untagged", "exclude", "tagged"]);
+    assert_eq!([mode(1, 5), mode(2, 5), mode(3, 5)], ["tagged", "tagged", "untagged"]);
+    assert_eq!(c.get("switch.port.4.name"), Some("AP office"));
+}
+
+#[test]
+fn what_would_cut_off_the_switch_is_refused() {
+    let err = |vlans: &[u16], ports: &[Port]| usc8().config(LOGIN, vlans, ports, &[1]).unwrap_err();
+    assert_eq!(err(&[2], &[port(1, 2, Tagged::All)]), SwitchError::Uplink(1));
+    assert_eq!(err(&[2], &[port(1, 1, these(&[]))]), SwitchError::Uplink(1));
+    assert!(usc8().config(LOGIN, &[2], &[port(1, 1, Tagged::All)], &[1]).is_ok());
+    assert_eq!(err(&[2], &[port(9, 1, Tagged::All)]), SwitchError::Port(9));
+    assert_eq!(err(&[2], &[port(0, 1, Tagged::All)]), SwitchError::Port(0));
+    assert_eq!(err(&[2], &[port(3, 1, Tagged::All), port(3, 2, Tagged::All)]), SwitchError::Port(3));
+    for v in [0, 1, 4095] {
+        assert_eq!(err(&[v], &[]), SwitchError::Vlan(v));
+    }
+    assert_eq!(err(&[2, 2], &[]), SwitchError::Vlan(2));
+    assert_eq!(err(&[2], &[port(3, 5, Tagged::All)]), SwitchError::Vlan(5));
+    assert_eq!(err(&[2], &[port(3, 1, these(&[5]))]), SwitchError::Vlan(5));
+    assert_eq!(err(&[2], &[port(3, 2, these(&[2]))]), SwitchError::Vlan(2));
+    let mut p = port(3, 1, Tagged::All);
+    p.name = "a\nb".into();
+    assert_eq!(err(&[2], &[p]), SwitchError::Name(3));
+}

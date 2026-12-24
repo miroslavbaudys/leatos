@@ -154,7 +154,7 @@ From closed milestones and the feature lists (docs/soho-features.md, the design 
    priority.
 3. **No isolation:** one panic stops routing. Mitigated by the watchdog, reboot on panic and
    upgrade rollback; keep `unsafe` confined to drivers and arch code.
-4. **Security:** a new network stack facing the internet. Fuzzing is mandatory (37 targets);
+4. **Security:** a new network stack facing the internet. Fuzzing is mandatory (38 targets);
    kernel upgrades are not signed yet.
 5. **New hardware:** each NIC family (i350, igc), aarch64 board or hypervisor needs its own
    driver work and measurements; under KVM, TSCs may not agree across cores (proxmox.md step 2).

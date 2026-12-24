@@ -41,6 +41,7 @@ auth = { path = "../crates/auth" }
 proto-wg = { path = "../crates/proto-wg" }
 proto-qga = { path = "../crates/proto-qga" }
 unifi-proto = { path = "../crates/unifi-proto" }
+unifi-control = { path = "../crates/unifi-control" }
 ata = { path = "../crates/ata" }
 nvme = { path = "../crates/nvme" }
 devtree = { path = "../crates/devtree" }
@@ -240,6 +241,13 @@ bench = false
 [[bin]]
 name = "unifi_proto"
 path = "fuzz_targets/unifi_proto.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "unifi_control"
+path = "fuzz_targets/unifi_control.rs"
 test = false
 doc = false
 bench = false

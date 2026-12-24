@@ -1,0 +1,12 @@
+[package]
+name = "unifi-control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Adopts and configures UniFi devices: which key, which answer, which configuration (docs/unifi-devices.md), sans-IO."
+
+[dependencies]
+unifi-proto.workspace = true
+
+[lints]
+workspace = true

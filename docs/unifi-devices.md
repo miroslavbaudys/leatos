@@ -1,7 +1,9 @@
 # UniFi switches and access points, managed by leatos
 
 Status: step 1 done 2026-12-24 (roadmap M32): a USC-8 takes port VLANs from `system.cfg` and keeps
-them (§5). Step 2 done the same day: `crates/unifi-proto`. Next is step 3. Every crate of this
+them (§5). Step 2 done the same day: `crates/unifi-proto`. Step 3 is
+built (`crates/unifi-control`, `tools/unifi-tool`) and works with its own fake device; the real
+switch is next. Every crate of this
 work is named `unifi-*`.
 
 The aim: leatos finds UniFi devices on the LAN, adopts them after a click, and sets their VLANs
