@@ -7,7 +7,7 @@ use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::seal_report;
 use unifi_proto::{Key, Mac, Packet, Reply, Report, discovery};
 
-use crate::ap;
+use crate::{ap, import_ap};
 use crate::switch::{self, Login, Port, SwitchError, Tagged};
 use crate::*;
 
@@ -1340,4 +1340,70 @@ fn an_access_point_is_not_sent_what_cuts_it_off() {
     let site = |foreign| ap::Site { here: "iot", foreign, ..AP_SITE };
     assert_eq!(ap::plan(&r, site(true), &ok, LOGIN), Err(Unclear));
     assert!(ap::plan(&r, site(false), &ok, LOGIN).is_ok());
+}
+
+/// What we write comes back the same, with nothing to note.
+#[test]
+fn an_access_points_settings_come_back() {
+    let mut r = ap_report();
+    r.wifis = Vec::new();
+    let wifis = [wifi("Home", None, true, true), ap::Wifi { iot: true, isolated: true, ..wifi("Things", Some("iot"), true, false) }, ap::Wifi { hidden: true, ..wifi("Guests", Some("guest"), false, true) }];
+    let radios = [ap::Radio { band: ap::Band::Ghz5, channel: Some(100), width: Some(80), power: ap::Power::High }];
+    let mesh = Some(ap::Mesh { ssid: "link", password: Some("battery staple") });
+    let c = ap::plan(&r, AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh }, LOGIN).unwrap();
+    let i = import_ap::import(&c.to_text(), &r, AP_SITE).unwrap();
+    assert_eq!(i.notes, [""; 0]);
+    assert_eq!((i.country, i.mesh), (Some(203), Some(("link".into(), "battery staple".into()))));
+    let got: Vec<_> = i.wifis.iter().map(|w| (w.ssid.as_str(), w.password.as_str(), w.network.as_deref(), w.ghz2, w.ghz5, (w.hidden, w.isolated, w.iot))).collect();
+    let want: Vec<_> = wifis.iter().map(|w| (w.ssid, SECRET, w.network, w.ghz2, w.ghz5, (w.hidden, w.isolated, w.iot))).collect();
+    assert_eq!(got, want);
+    assert_eq!(i.radios.iter().map(|r| (r.band, r.channel, r.width, r.power)).collect::<Vec<_>>(), [(ap::Band::Ghz5, Some(100), Some(80), ap::Power::High)]);
+    // Automatic radios are left out.
+    let c = ap::plan(&r, AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh: None }, LOGIN).unwrap();
+    let i = import_ap::import(&c.to_text(), &r, AP_SITE).unwrap();
+    assert!(i.radios.is_empty() && i.mesh.is_none() && i.notes.is_empty());
+}
+
+/// Whatever cannot be said here is left out or named, never made weaker.
+#[test]
+fn an_access_points_settings_that_cannot_be_taken_over() {
+    let r = ap_report();
+    let wifis = [wifi("Home", None, true, true), wifi("Things", Some("iot"), true, false)];
+    let ours = ap::plan(&r, AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh: None }, LOGIN).unwrap();
+    // Home is 1 and 3, Things 2.
+    let with = |lines: &[(&str, &str)]| {
+        let mut c = ours.clone();
+        for (k, v) in lines {
+            c.set(k, v).unwrap();
+        }
+        let i = import_ap::import(&c.to_text(), &r, AP_SITE).unwrap();
+        (i.wifis.iter().map(|w| format!("{}{}{}", w.ssid, if w.ghz2 { " 2" } else { "" }, if w.ghz5 { " 5" } else { "" })).collect::<Vec<_>>().join(", "), i.notes.join("; "))
+    };
+    for (line, left, note) in [
+        (("aaa.2.wpa.key.1.mgmt", "SAE"), "Home 2 5", "Things on 2.4 GHz is left out: it does not use plain WPA2"),
+        (("aaa.2.wpa.key.2.mgmt", "SAE"), "Home 2 5", "plain WPA2"),
+        (("aaa.2.wpa", "0"), "Home 2 5", "plain WPA2"),
+        (("aaa.2.wpa.psk", "short"), "Home 2 5", "its password"),
+        (("aaa.2.is_guest", "true"), "Home 2 5", "guest network"),
+        (("bridge.2.port.2.devname", "eth0.7"), "Home 2 5", "no network on this router port"),
+        (("aaa.2.br.devname", "br9"), "Home 2 5", "its VLAN is not understood"),
+        (("wireless.2.parent", "wifi2"), "Home 2 5", "on a radio this router does not know"),
+        (("aaa.3.wpa.psk", "another password"), "Home 2, Things 2", "Home on 5 GHz is left out: it is set differently"),
+        (("wireless.2.status", "disabled"), "Home 2 5", ""),
+        (("wireless.2.minrate_data", "6000"), "Home 2 5, Things 2", "Things on 2.4 GHz: minrate_data not carried over"),
+        (("wireless.2.mac_acl.1.mac", "02:00:00:00:00:01"), "Home 2 5, Things 2", "mac_acl.1.mac not carried over"),
+        (("radio.1.txpower_mode", "custom"), "Home 2 5, Things 2", "2.4 GHz: its power cannot be set here"),
+        (("radio.2.ieee_mode", "11acvht160"), "Home 2 5, Things 2", "5 GHz: its channel width"),
+        (("radio.2.channel", "149"), "Home 2 5, Things 2", "5 GHz: its channel cannot"),
+        (("radio.2.bgscan.status", "enabled"), "Home 2 5, Things 2", "5 GHz: bgscan.status not carried over"),
+    ] {
+        let (wifis, notes) = with(&[line]);
+        assert_eq!(wifis, left, "{line:?}");
+        assert!(notes.contains(note) && notes.is_empty() == note.is_empty(), "{line:?}: {notes}");
+        assert!(!notes.contains(SECRET) && !notes.contains("another password"));
+    }
+    use import::ImportError::*;
+    let e = |t: &str, r: &Report| import_ap::import(t, r, AP_SITE).err();
+    assert_eq!((e("hello", &r), e("aaa.1.ssid", &r), e("switch.vlan.1.id=1", &r)), (Some(NoWifi), Some(NoWifi), Some(NoWifi)));
+    assert_eq!((e(&ours.to_text(), &Report::default()), e("aaa.1.a b=c", &r)), (Some(Unknown), Some(Text)));
 }

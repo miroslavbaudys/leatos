@@ -4370,10 +4370,42 @@
     }
     came(mac, { notes: s4.notes });
   }
+  function fillInWifi(mac, s4) {
+    const notes = [...s4.notes];
+    for (const w4 of s4.wifis) {
+      const r4 = wifis.rows.value.find((x4) => x4.f.ssid.trim() === w4.ssid), bands = w4.bands.length === 1 ? w4.bands[0] : "";
+      if (!r4) {
+        wifis.add({ ssid: w4.ssid, devices: [mac] }, false);
+        const id = wifis.rows.value.at(-1).id;
+        for (const [k4, v4] of Object.entries({ password: w4.password, network: w4.network, bands, hidden: w4.hidden, isolated: w4.isolated, iot: w4.iot })) wifis.update(id, k4, v4);
+        continue;
+      }
+      const f5 = r4.f;
+      if (f5.network !== w4.network || f5.bands !== bands || ["hidden", "isolated", "iot"].some((k4) => f5[k4] !== w4[k4]))
+        notes.push(`Wi-Fi ${w4.ssid} is in the list already, set differently: it stays as it is there`);
+      if (f5.devices.length && !f5.devices.includes(mac)) wifis.update(r4.id, "devices", [...f5.devices, mac]);
+      if (!f5.enabled) notes.push(`Wi-Fi ${w4.ssid} is turned off in the list`);
+      if (needsPassword(r4)) wifis.update(r4.id, "password", w4.password);
+    }
+    for (const x4 of s4.radios) {
+      const r4 = radios.rows.value.find((y5) => y5.orig.mac === mac && y5.orig.band === x4.band);
+      if (r4) for (const k4 of ["channel", "width", "power"]) radios.update(r4.id, k4, String(x4[k4] ?? ""));
+    }
+    const field = (path) => $("unifiwificard").querySelector(`[data-path="${path}"]`);
+    const country = field("unifi.country"), ssid = field("unifi.mesh.ssid");
+    if (s4.country && !country.value) country.value = s4.country;
+    else if (s4.country && country.value !== s4.country) notes.push(`its country is ${s4.country}, here another one is set`);
+    if (!s4.country) notes.push("its country cannot be set here");
+    if (s4.mesh && !ssid.value.trim()) {
+      ssid.value = s4.mesh.ssid;
+      field("unifi.mesh.password").value = s4.mesh.password;
+    } else if (s4.mesh && ssid.value.trim() !== s4.mesh.ssid) notes.push("it has another mesh link than the one that is set here");
+    came(mac, { notes });
+  }
   async function importText(d4, text) {
     try {
       const { r: r4, j: j4 } = await api("POST", `/api/unifi/settings?mac=${encodeURIComponent(d4.mac)}`, { body: text, type: "text/plain" });
-      if (r4.ok) fillIn(d4.mac, j4);
+      if (r4.ok) (isAp(d4) ? fillInWifi : fillIn)(d4.mac, j4);
       else came(d4.mac, { error: j4.error });
     } catch {
       came(d4.mac, { error: "The router does not answer." });
@@ -4383,24 +4415,29 @@
     return !imported.value[d4.mac]?.error;
   }
   function Import({ d: d4 }) {
-    const res = imported.value[d4.mac];
+    const res = imported.value[d4.mac], ap = isAp(d4);
     return /* @__PURE__ */ a2("div", { class: "import", children: [
       /* @__PURE__ */ a2("label", { children: [
-        "Its settings, from the switch itself",
-        /* @__PURE__ */ a2("textarea", { "data-x": true, rows: 4, spellcheck: false, placeholder: "switch.vlan.1.id=1 …" })
+        "Its settings, from the ",
+        ap ? "access point" : "switch",
+        " itself",
+        /* @__PURE__ */ a2("textarea", { "data-x": true, rows: 4, spellcheck: false, placeholder: ap ? "aaa.1.ssid=… …" : "switch.vlan.1.id=1 …" })
       ] }),
       /* @__PURE__ */ a2("p", { class: "hint", children: [
         "Log in to it over SSH, run ",
-        /* @__PURE__ */ a2("code", { children: "grep '^switch' /tmp/system.cfg" }),
-        " and paste all it prints. Nothing is sent to the switch yet."
+        /* @__PURE__ */ a2("code", { children: ap ? "grep -E '^(aaa|bridge|mesh|radio|wireless)' /tmp/system.cfg" : "grep '^switch' /tmp/system.cfg" }),
+        " and paste all it prints. Nothing is sent to the ",
+        ap ? "access point" : "switch",
+        " yet.",
+        ap && " It holds the Wi-Fi passwords: paste it nowhere else."
       ] }),
       /* @__PURE__ */ a2("div", { class: "row", children: /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: async (e4) => {
         const area = e4.currentTarget.closest(".import").querySelector("textarea");
         if (await importText(d4, area.value)) area.value = "";
-      }, children: "Fill in the ports" }) }),
+      }, children: ap ? "Fill in the Wi-Fi" : "Fill in the ports" }) }),
       res?.error && /* @__PURE__ */ a2("p", { class: "warn", children: res.error }),
       res?.notes && /* @__PURE__ */ a2("p", { class: res.notes.length ? "warn" : "hint", children: [
-        "Filled in below: look at every port, then save.",
+        ap ? "Filled in here and in the next card: look at every network, then save." : "Filled in below: look at every port, then save.",
         res.notes.length > 0 && /* @__PURE__ */ a2($2, { children: [
           " Not taken over:",
           /* @__PURE__ */ a2("ul", { children: res.notes.map((n4) => /* @__PURE__ */ a2("li", { children: n4 })) })
@@ -4788,7 +4825,8 @@
           away.join(", "),
           ". After a change this can take a minute, on channels 52 to 140 up to ten."
         ] }),
-        d4.foreign && /* @__PURE__ */ a2("p", { class: "warn", children: "It still runs the settings of its old controller. Enter every Wi-Fi network it has now in the next card before you save, with the same names and passwords: its clients then find them again." }),
+        d4.foreign && /* @__PURE__ */ a2("p", { class: "warn", children: "It still runs the settings of its old controller. Fill in its Wi-Fi from them, or enter every network in the next card before you save, with the same names and passwords: its clients then find them again." }),
+        d4.foreign && /* @__PURE__ */ a2(Import, { d: d4 }),
         d4.support === "untested" && /* @__PURE__ */ a2(Rows, { list: only(row), path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2($2, { children: [
           /* @__PURE__ */ a2("label", { class: "check", children: [
             /* @__PURE__ */ a2(Check, { k: "untested" }),

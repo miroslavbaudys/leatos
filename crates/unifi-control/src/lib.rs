@@ -5,7 +5,7 @@
 //! - [`switch`]: a switch's configuration from its ports' VLANs, for the
 //!   models it knows ([`switch::support`]).
 //! - [`ap`]: an access point's, from its Wi-Fi networks.
-//! - [`import`]: the way back, from what another controller gave it.
+//! - [`import`], [`import_ap`]: the way back, from what another controller gave it.
 //!
 //! What it guarantees:
 //! - Nothing is adopted by itself, only by [`Control::adopt`].
@@ -35,6 +35,7 @@ extern crate alloc;
 
 pub mod ap;
 pub mod import;
+pub mod import_ap;
 pub mod saved;
 pub mod switch;
 #[cfg(test)]

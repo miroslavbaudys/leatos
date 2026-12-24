@@ -132,7 +132,7 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
 | 6 | ✅ **Config page, switch ports** | port VLANs set from the page, on the spare switch |
 | 7a | ✅ **Access points, watched**: radios, Wi-Fi networks and clients on the page (§13) | in QEMU with an emulated one; a real one's report reads |
 | 7b | ✅ Wi-Fi settings in the config, and the access point's configuration made from them | the emulated one gets each network in its VLAN; passwords in no status or log (§14) |
-| 7c | Import from another controller's settings, as for switches (§12) | a real one's settings give the same networks |
+| 7c | ✅ Import from another controller's settings, as for switches (§12) | a real one's settings give the same networks |
 | 7d | Wi-Fi on one real access point, then the rest | an SSID on a VLAN set from the page; clients get that network's address |
 | 8 | More models: ⏳ one configuration for all switches, with PoE (§10), done in QEMU | on a real switch with PoE |
 
@@ -469,3 +469,21 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
   gone, automatic channels, 80 MHz, power, the mesh link, `iot`, a wrong setting.
 - **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh`, unit tests, fuzz
   `unifi_control`, `web/test/unifi.test.ts`.
+
+## 15. An access point's old Wi-Fi: as built in QEMU (step 7c)
+
+As §12 for one that was taken over: the page fills in its Wi-Fi networks, radios, country and mesh
+link from `grep -E '^(aaa|bridge|mesh|radio|wireless)' /tmp/system.cfg` on it, pasted.
+
+- **`unifi_control::import_ap`**, by the same `POST /api/unifi/settings?mac=...`. It changes and
+  sends nothing: a person looks and saves. The text and the answer hold the Wi-Fi passwords; they
+  are in no log.
+- **Never weaker**: a network that is not plain WPA2, a guest network, one in a VLAN the router
+  does not have or set differently per band is left out, with a note.
+- **Every other difference is named**: it makes our configuration of what it read and compares the
+  two, so a setting nobody thought of is not lost silently. Only names of settings are shown.
+- **A second access point** joins the networks of the same name in the list; what is set there
+  stays, a difference is named.
+- Read from the real U6 Pro's file: all its networks, the radios and the mesh link, no notes.
+- **Tests**: what leatos writes comes back the same (unit test, fuzz `unifi_control`),
+  `UNIFI_TEST_TAKE=1 UNIFI_TEST_MODEL="UAP6MP 0 0"`, `web/test/unifi.test.ts`.

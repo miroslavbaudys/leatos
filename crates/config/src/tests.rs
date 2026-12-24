@@ -3255,4 +3255,5 @@ fn unifi_wifi() {
     assert!(e.contains("unifi.country"), "{e}");
     assert!(parse(&good.replace("CZ", "US")).is_err());
     assert_eq!((country_number("CZ"), country_number("cz")), (Some(203), None));
+    assert_eq!((country_code(203), country_code(840)), (Some("CZ"), None));
 }

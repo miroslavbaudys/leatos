@@ -256,6 +256,7 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   configuration from its report and the router's networks (`Site`, and the management network: moved
   only once the switch hears the router there, docs/unifi-devices.md §9);
   `ap::plan`: an access point's from its Wi-Fi networks, radios and mesh link (§14).
+  `import_ap`: the way back, from another controller's settings (§15).
   A device confirms anything (even what
   it does not apply), so try each new kind of line on a real one.
 - `proto-http`: incremental HTTP/1.1 parser with streaming bodies (`Head::path` without the

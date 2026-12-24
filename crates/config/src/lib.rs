@@ -1719,6 +1719,11 @@ const COUNTRIES: &[(&str, u16)] = &[
     ("NL", 528), ("NO", 578), ("PL", 616), ("PT", 620), ("RO", 642), ("SE", 752), ("SI", 705), ("SK", 703),
 ];
 
+/// 203 = `CZ`.
+pub fn country_code(number: u16) -> Option<&'static str> {
+    COUNTRIES.iter().find(|c| c.1 == number).map(|c| c.0)
+}
+
 /// `CZ` = 203.
 pub fn country_number(code: &str) -> Option<u16> {
     COUNTRIES.iter().find(|c| c.0 == code).map(|c| c.1)

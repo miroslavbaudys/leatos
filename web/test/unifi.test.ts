@@ -2,7 +2,7 @@
 import "./dom.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fillIn, keyIn, mismatch, missing, readUnifi, readWifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
+import { fillIn, fillInWifi, keyIn, mismatch, missing, readUnifi, readWifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
 import { renderNets } from "../src/pages/networks";
 import { pageOf } from "../src/nav";
 import { fullStatus } from "./status-full";
@@ -293,4 +293,32 @@ test("saved networks an access point does not send are named", () => {
   assert.deepEqual(missing(d(), list), ["Home on 5 GHz"]);
   assert.deepEqual(missing(d({ config: "sent" }), list), []);
   assert.deepEqual(missing(d({ wifis: [air("Home", "ng"), air("Home", "na")] }), list), []);
+});
+
+test("an old controller's Wi-Fi fills in the list, and a second access point joins it", async () => {
+  const a = "02:00:00:00:00:0c", b = "02:00:00:00:00:0d";
+  const ap = (mac: string) => ours({ mac, model: "UAP6MP", support: "untested", foreign: true, ports: [], radios: [{ band: "ng", busy: 1 }, { band: "na", busy: 1 }], wifis: [] });
+  const field = (p: string) => document.querySelector(`#unifiwificard [data-path="${p}"]`) as any;
+  const w = (ssid: string, o = {}) => ({ ssid, password: "correct horse", network: "", bands: ["2.4", "5"] as any, hidden: false, isolated: false, iot: false, ...o });
+  renderUnifiConfig([{ mac: a }, { mac: b }], [{ ssid: "Kept", devices: [b] }]);
+  show({ ...on(), devices: [ap(a), ap(b)] });
+  [...adopted().querySelectorAll("button")].filter((x: any) => x.textContent === "Wi-Fi").forEach((x: any) => x.click());
+  assert.match(adopted().textContent, /Fill in the Wi-Fi/);
+  assert.match(adopted().textContent, /paste it nowhere else/);
+  fillInWifi(a, { country: "CZ", mesh: { ssid: "link", password: "mesh secret" }, notes: ["a <b>note</b>"], radios: [{ band: "2.4", channel: null, width: null, power: "low" }],
+    wifis: [w("Home"), w("Lamps", { network: "iot", bands: ["2.4"], iot: true }), w("Kept")] });
+  await new Promise((done) => setTimeout(done, 20));
+  const lamps = { ssid: "Lamps", password: "correct horse", network: "iot", bands: ["2.4"], iot: true };
+  // Kept: its stored password is not touched.
+  assert.deepEqual(readWifi(), [{ ssid: "Kept", devices: [b, a] }, { ssid: "Home", password: "correct horse", devices: [a] }, { ...lamps, devices: [a] }]);
+  assert.deepEqual(readUnifi()[0].radio, [{ band: "2.4", power: "low" }]);
+  assert.deepEqual(["unifi.country", "unifi.mesh.ssid", "unifi.mesh.password"].map((p) => field(p).value), ["CZ", "link", "mesh secret"]);
+  assert.match(adopted().textContent, /look at every network.*Not taken over:a <b>note<\/b>/);
+  fillInWifi(b, { country: "DE", mesh: { ssid: "other", password: "x" }, notes: [], radios: [], wifis: [w("Home"), w("Lamps", { bands: ["2.4"], iot: true })] });
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual(readWifi().slice(1).map((x) => [x.ssid, x.network, x.devices]), [["Home", undefined, [a, b]], ["Lamps", "iot", [a, b]]]);
+  assert.match(adopted().textContent, /Lamps is in the list already, set differently.*its country is DE.*another mesh link/);
+  assert.equal(field("unifi.mesh.password").value, "mesh secret");
+  for (const p of ["unifi.country", "unifi.mesh.ssid", "unifi.mesh.password"]) field(p).value = "";
+  renderUnifiConfig([]);
 });

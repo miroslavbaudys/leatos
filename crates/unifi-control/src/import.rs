@@ -17,7 +17,15 @@ use unifi_proto::cfg::Cfg;
 use crate::switch::{DEFAULT_VLAN, MAX_VLANS, Site, Wish, switch, uplinks};
 
 /// Most notes; how many more there are is the last one.
-const MAX_NOTES: usize = 40;
+pub(crate) const MAX_NOTES: usize = 40;
+
+pub(crate) fn cut_notes(notes: &mut Vec<String>, most: usize) {
+    if notes.len() > most {
+        let more = notes.len() - most;
+        notes.truncate(most);
+        notes.push(format!("and {more} more"));
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Imported {
@@ -31,11 +39,13 @@ pub struct Imported {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImportError {
-    /// Not a switch that can be configured, or it is not known yet where it
+    /// Not a device that can be configured, or it is not known yet where it
     /// is ([`Site::base`]).
     Unknown,
     /// No VLANs in the text.
     Empty,
+    /// No Wi-Fi networks in it ([`crate::import_ap`]).
+    NoWifi,
     /// Not such lines, or longer than a configuration can be.
     Text,
     /// A VLAN that is not understood: the ports cannot be either.
@@ -45,9 +55,10 @@ pub enum ImportError {
 impl fmt::Display for ImportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unknown => f.write_str("this router does not know enough about the switch yet: wait for its next report"),
+            Self::Unknown => f.write_str("this router does not know enough about the device yet: wait for its next report"),
             Self::Empty => f.write_str("there are no VLAN settings in this text (lines that start with switch.vlan.)"),
-            Self::Text => f.write_str("this text is not a switch's configuration, or too long"),
+            Self::NoWifi => f.write_str("there are no Wi-Fi networks in this text (lines that start with aaa.)"),
+            Self::Text => f.write_str("this text is not a device's configuration, or too long"),
             Self::Vlan(n) => write!(f, "switch.vlan.{n} is not understood: set the ports by hand"),
         }
     }
@@ -216,10 +227,6 @@ pub fn import(text: &str, r: &Report, site: Site<'_>) -> Result<Imported, Import
             notes.push(format!("{k} is not carried over"));
         }
     }
-    if notes.len() > MAX_NOTES {
-        let more = notes.len() - MAX_NOTES;
-        notes.truncate(MAX_NOTES);
-        notes.push(format!("and {more} more"));
-    }
+    cut_notes(&mut notes, MAX_NOTES);
     Ok(Imported { management: own.filter(|n| *n != base).map(Into::into), ports, notes })
 }

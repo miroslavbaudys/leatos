@@ -42,6 +42,8 @@
 #   port that does not come back is named; a USW Flex (UNIFI_TEST_MODEL="USF5P
 #   5 4") is sent no spanning tree (control: any other is);
 #   its key is in no status or log.
+#   An access point (UNIFI_TEST_MODEL="UAP6MP 0 0"): its old Wi-Fi settings
+#   read (one with another encryption left out, with a note), saved and sent.
 # Control (run here): with the stored keys destroyed the same device is not
 #   ours after the restart.
 set -euo pipefail
@@ -199,6 +201,64 @@ print(json.load(open(sys.argv[1]))["unifi"]["devices"][0]["foreign"])' "$WORK/st
   code -u "$AUTH" "$URL/api/log" >/dev/null
   check "the key is in no status, log or console" "0 0 0" \
     "$(grep -ci "$KEY" "$WORK/status" || true) $(grep -ci "$KEY" "$WORK/resp" || true) $(grep -aci "$KEY" "$LOG" || true)"
+  if [[ "$MODEL" == UAP* ]]; then
+    settings() { code -u "$AUTH" -X POST -H 'Content-Type: text/plain' --data-binary @"$1" "$URL/api/unifi/settings?mac=$MAC"; }
+    # What a controller had given it, and one network with another encryption.
+    cat >"$WORK/old.cfg" <<'CFG'
+radio.countrycode=203
+radio.1.channel=auto
+radio.1.ieee_mode=11nght20
+radio.1.txpower_mode=low
+radio.2.channel=48
+radio.2.ieee_mode=11naht40
+radio.2.txpower_mode=auto
+bridge.1.devname=br0
+bridge.1.port.1.devname=eth0
+bridge.2.devname=br0.20
+bridge.2.port.1.devname=eth0.20
+mesh.psk=mesh secret
+CFG
+    net() { # NUMBER NAME PASSWORD BRIDGE RADIO KEYS USAGE
+      printf 'aaa.%s.%s\n' "$1" "ssid=$2" "$1" "wpa.psk=$3" "$1" "br.devname=$4" "$1" "wpa=2" "$1" "wpa.1.pairwise=CCMP" "$1" "wpa.key.1.mgmt=$6"
+      printf 'wireless.%s.%s\n' "$1" "parent=$5" "$1" "usage=$7"
+    }
+    { net 1 Home "correct horse" br0 wifi0 WPA-PSK user; net 2 Lamps "battery staple" br0.20 wifi0 WPA-PSK user
+      net 3 Home "correct horse" br0 wifi1 WPA-PSK user; net 4 vwire-1 "mesh secret" br0 wifi1 WPA-PSK downlink
+      net 5 Secure "correct horse" br0 wifi1 SAE user; } >>"$WORK/old.cfg"
+    for _ in $(seq 1 10); do [[ "$(settings "$WORK/old.cfg")" == 200 ]] && break; sleep 1; done
+    check "a network whose VLAN the router does not have is left out (control)" "200 1" \
+      "$(settings "$WORK/old.cfg") $(grep -c 'Wi-Fi Lamps on 2.4 GHz is left out: its VLAN is no network' "$WORK/resp" || true)"
+    check "the router gets that network; a model never tried -> sent nothing" "200 refused 0" "$(save '' '') $(wait_config 10 refused) $(sent)"
+    check "its settings are read: networks, radios, country, mesh link" "200 CZ Home//2.4,5 Lamps/iot/2.4 | 2.4:None:low 5:48:None | vwire-1" \
+      "$(settings "$WORK/old.cfg") $(python3 -I -c 'import json,sys
+s = json.load(open(sys.argv[1]))
+print(s["country"], *["%s/%s/%s" % (w["ssid"], w["network"], ",".join(w["bands"])) for w in s["wifis"]], "|", *["%s:%s:%s" % (r["band"], r["channel"], r["power"]) for r in s["radios"]], "|", s["mesh"]["ssid"])' "$WORK/resp")"
+    check "  ... the one with another encryption is left out, and said" 1 "$(grep -c 'Wi-Fi Secure on 5 GHz is left out' "$WORK/resp" || true)"
+    # Into a config, as the page does.
+    python3 -I - "$WORK/resp" >"$WORK/wifi.toml" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1])); q = json.dumps
+print("untested = true")
+for r in s["radios"]:
+    print("[[unifi.device.radio]]", *["%s = %s" % (k, q(v)) for k, v in r.items() if v is not None], sep="\n")
+for w in s["wifis"]:
+    print("[[unifi.wifi]]", *["%s = %s" % (k, q(v)) for k, v in w.items() if v not in ("", False)], sep="\n")
+print("[unifi.mesh]", *["%s = %s" % (k, q(v)) for k, v in s["mesh"].items()], sep="\n")
+PY
+    check "reading them sent nothing, and changed nothing" "refused 0" "$(sleep 3; config state) $(sent)"
+    check "no Wi-Fi in the text, no login -> 422 401" "422 401" \
+      "$(echo hello >"$WORK/hello"; settings "$WORK/hello") $(code -X POST --data-binary @"$WORK/old.cfg" "$URL/api/unifi/settings?mac=$MAC")"
+    check "saved: sent at once, not the defaults first" "200 applied 1" "$(save "$(cat "$WORK/wifi.toml")" 'country = "CZ"') $(wait_config 30 applied) $(sent)"
+    check "  ... each network with its password in its VLAN, the mesh link kept" "2 1 1 1" \
+      "$(grep -c '^aaa.[0-9]*.wpa.psk=correct horse$' "$WORK/fake.log" || true) $(has 'aaa.2.wpa.psk=battery staple') $(has 'aaa.2.br.devname=br0.20') $(has 'mesh.psk=mesh secret')"
+    where >/dev/null; code -u "$AUTH" "$URL/api/log" >/dev/null
+    check "  ... whose passwords are in no status, log or console" 0 "$(cat "$WORK/status" "$WORK/resp" "$LOG" | grep -ac 'correct horse\|battery staple\|mesh secret' || true)"
+    sleep 3
+    check "  ... now as any other of ours" False "$(foreign)"
+    stop
+    [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, $MODEL, taken over): PASS" || { echo "UNIFI TEST ($ARCH, $MODEL, taken over): FAIL"; exit 1; }
+    exit 0
+  fi
   P="[[unifi.device.port]]
 port = $PORTS
 network = \"iot\"

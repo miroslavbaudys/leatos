@@ -15,6 +15,7 @@ ap                       UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh
 ap-x86-smp4              LEATOS_ARCH=x86_64 QEMU_SMP=4 UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh
 take                     UNIFI_TEST_TAKE=1 scripts/unifi-test.sh
 take-flex                UNIFI_TEST_TAKE=1 UNIFI_TEST_MODEL="USF5P 5 4" scripts/unifi-test.sh
+take-ap                  UNIFI_TEST_TAKE=1 UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh
 take-x86-smp4            UNIFI_TEST_TAKE=1 LEATOS_ARCH=x86_64 QEMU_SMP=4 scripts/unifi-test.sh
 backup                   scripts/backup-test.sh
 install                  scripts/install-test.sh

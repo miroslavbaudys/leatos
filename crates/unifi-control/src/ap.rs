@@ -176,7 +176,7 @@ pub fn channel_ok(band: Band, channel: u8, width: u8) -> bool {
     }
 }
 
-fn text_ok(s: &str, len: core::ops::RangeInclusive<usize>) -> bool {
+pub(crate) fn text_ok(s: &str, len: core::ops::RangeInclusive<usize>) -> bool {
     len.contains(&s.len()) && s.bytes().all(|c| (b' '..=b'~').contains(&c)) && s.trim() == s
 }
 
@@ -206,14 +206,22 @@ struct Iface<'a> {
     wifi: Option<(usize, &'a Wifi<'a>)>,
 }
 
+/// The radios of one that can be configured, as they are numbered: `radio.1`
+/// is wifi0.
+pub(crate) fn radios(r: &Report) -> Option<[(Band, &unifi_proto::report::Radio); 2]> {
+    support(&r.model, &r.version)?;
+    let radio = |band: Band, name: &str| r.radios.iter().find(|x| x.band == band.code() && x.name == name).map(|x| (band, x));
+    (r.radios.len() == 2).then_some([radio(Band::Ghz2, "wifi0")?, radio(Band::Ghz5, "wifi1")?])
+}
+
+/// MHz, unless another is set.
+pub(crate) fn usual_width(band: Band) -> u8 {
+    if band == Band::Ghz2 { 20 } else { 40 }
+}
+
 /// The configuration of an access point from its last report.
 pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Result<Cfg, ApError> {
-    support(&r.model, &r.version).ok_or(ApError::Unknown)?;
-    // As they come: `radio.1` is wifi0.
-    let radio = |band: Band, name: &str| r.radios.iter().find(|x| x.band == band.code() && x.name == name);
-    let (Some(ghz2), Some(ghz5), 2) = (radio(Band::Ghz2, "wifi0"), radio(Band::Ghz5, "wifi1"), r.radios.len()) else {
-        return Err(ApError::Unknown);
-    };
+    let bands = radios(r).ok_or(ApError::Unknown)?;
     if r.uplink != "eth0" {
         return Err(ApError::Wireless);
     }
@@ -233,7 +241,6 @@ pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Res
         Some(n) => site.nets.iter().find(|x| x.name == n && x.vlan != 0).map(|x| x.vlan).ok_or_else(|| ApError::NotHere(n.into())),
     };
 
-    let bands = [(Band::Ghz2, ghz2), (Band::Ghz5, ghz5)];
     let mut ifaces: Vec<Iface<'_>> = Vec::new();
     for (i, (band, info)) in bands.iter().enumerate() {
         let on = |x: &Wifi<'_>| x.here && if *band == Band::Ghz2 { x.ghz2 } else { x.ghz5 };
@@ -272,7 +279,7 @@ pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Res
         let n = i + 1;
         let own: Vec<_> = ifaces.iter().filter(|x| x.radio == i).collect();
         let set = w.radios.iter().find(|x| x.band == *band);
-        let width = set.and_then(|s| s.width).unwrap_or(if *band == Band::Ghz2 { 20 } else { 40 });
+        let width = set.and_then(|s| s.width).unwrap_or(usual_width(*band));
         let channel = set.and_then(|s| s.channel);
         let any = if *band == Band::Ghz2 { 1 } else { 36 };
         if !channel_ok(*band, channel.unwrap_or(any), width) {

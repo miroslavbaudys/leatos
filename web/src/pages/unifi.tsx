@@ -70,26 +70,65 @@ export function fillIn(mac: string, s: Settings) {
   came(mac, { notes: s.notes });
 }
 
+type WifiSettings = { country: string | null; mesh: { ssid: string; password: string } | null; notes: string[];
+  wifis: Required<Pick<UnifiWifiCfg, "ssid" | "password" | "network" | "bands" | "hidden" | "isolated" | "iot">>[];
+  radios: { band: WifiBand; channel: number | null; width: number | null; power: UnifiRadioCfg["power"] | null }[] };
+
+/** The same of an access point: its Wi-Fi networks into the list, only for it. One of that name that is there already
+    also gets this access point, if it is set the same; its password stays, unless it has none. */
+export function fillInWifi(mac: string, s: WifiSettings) {
+  const notes = [...s.notes];
+  for (const w of s.wifis) {
+    const r = wifis.rows.value.find((x) => x.f.ssid.trim() === w.ssid), bands = w.bands.length === 1 ? w.bands[0] : "";
+    if (!r) {
+      wifis.add({ ssid: w.ssid, devices: [mac] }, false);
+      const id = wifis.rows.value.at(-1).id;
+      for (const [k, v] of Object.entries({ password: w.password, network: w.network, bands, hidden: w.hidden, isolated: w.isolated, iot: w.iot })) wifis.update(id, k, v);
+      continue;
+    }
+    const f = r.f;
+    if (f.network !== w.network || f.bands !== bands || (["hidden", "isolated", "iot"] as const).some((k) => f[k] !== w[k]))
+      notes.push(`Wi-Fi ${w.ssid} is in the list already, set differently: it stays as it is there`);
+    if (f.devices.length && !f.devices.includes(mac)) wifis.update(r.id, "devices", [...f.devices, mac]);
+    if (!f.enabled) notes.push(`Wi-Fi ${w.ssid} is turned off in the list`);
+    if (needsPassword(r)) wifis.update(r.id, "password", w.password);
+  }
+  for (const x of s.radios) {
+    const r = radios.rows.value.find((y) => y.orig.mac === mac && y.orig.band === x.band);
+    if (r) for (const k of ["channel", "width", "power"] as const) radios.update(r.id, k, String(x[k] ?? ""));
+  }
+  const field = (path: string) => $("unifiwificard").querySelector(`[data-path="${path}"]`) as HTMLInputElement;
+  const country = field("unifi.country"), ssid = field("unifi.mesh.ssid");
+  if (s.country && !country.value) country.value = s.country;
+  else if (s.country && country.value !== s.country) notes.push(`its country is ${s.country}, here another one is set`);
+  if (!s.country) notes.push("its country cannot be set here");
+  if (s.mesh && !ssid.value.trim()) {
+    ssid.value = s.mesh.ssid;
+    field("unifi.mesh.password").value = s.mesh.password;
+  } else if (s.mesh && ssid.value.trim() !== s.mesh.ssid) notes.push("it has another mesh link than the one that is set here");
+  came(mac, { notes });
+}
+
 async function importText(d: UnifiDevice, text: string) {
   try {
     const { r, j } = await api("POST", `/api/unifi/settings?mac=${encodeURIComponent(d.mac)}`, { body: text, type: "text/plain" });
-    if (r.ok) fillIn(d.mac, j); else came(d.mac, { error: j.error });
+    if (r.ok) (isAp(d) ? fillInWifi : fillIn)(d.mac, j); else came(d.mac, { error: j.error });
   } catch { came(d.mac, { error: "The router does not answer." }); }
   draw(); updatePending();
   return !imported.value[d.mac]?.error;
 }
 
 function Import({ d }: { d: UnifiDevice }) {
-  const res = imported.value[d.mac];
+  const res = imported.value[d.mac], ap = isAp(d);
   return <div class="import">
-    <label>Its settings, from the switch itself<textarea data-x rows={4} spellcheck={false} placeholder="switch.vlan.1.id=1 …" /></label>
-    <p class="hint">Log in to it over SSH, run <code>grep '^switch' /tmp/system.cfg</code> and paste all it prints. Nothing is sent to the switch yet.</p>
+    <label>Its settings, from the {ap ? "access point" : "switch"} itself<textarea data-x rows={4} spellcheck={false} placeholder={ap ? "aaa.1.ssid=… …" : "switch.vlan.1.id=1 …"} /></label>
+    <p class="hint">Log in to it over SSH, run <code>{ap ? "grep -E '^(aaa|bridge|mesh|radio|wireless)' /tmp/system.cfg" : "grep '^switch' /tmp/system.cfg"}</code> and paste all it prints. Nothing is sent to the {ap ? "access point" : "switch"} yet.{ap && " It holds the Wi-Fi passwords: paste it nowhere else."}</p>
     <div class="row"><button type="button" class="plain" onClick={async (e) => {
       const area = (e.currentTarget as HTMLElement).closest(".import")!.querySelector("textarea")!;
       if (await importText(d, area.value)) area.value = "";
-    }}>Fill in the ports</button></div>
+    }}>{ap ? "Fill in the Wi-Fi" : "Fill in the ports"}</button></div>
     {res?.error && <p class="warn">{res.error}</p>}
-    {res?.notes && <p class={res.notes.length ? "warn" : "hint"}>Filled in below: look at every port, then save.{res.notes.length > 0 && <> Not taken over:<ul>{res.notes.map((n) => <li>{n}</li>)}</ul></>}</p>}
+    {res?.notes && <p class={res.notes.length ? "warn" : "hint"}>{ap ? "Filled in here and in the next card: look at every network, then save." : "Filled in below: look at every port, then save."}{res.notes.length > 0 && <> Not taken over:<ul>{res.notes.map((n) => <li>{n}</li>)}</ul></>}</p>}
   </div>;
 }
 
@@ -366,7 +405,8 @@ function ApSettings({ d }: { d: UnifiDevice }) {
     {!row ? <p class="hint">Off: it keeps the configuration it has{d.foreign && ", from its old controller"}, and is only watched. Turning this on replaces its whole configuration with the Wi-Fi networks of the next card.</p> : <>
       <Delivery d={d} />
       {away.length > 0 && <p class="warn">Not on the air: {away.join(", ")}. After a change this can take a minute, on channels 52 to 140 up to ten.</p>}
-      {d.foreign && <p class="warn">It still runs the settings of its old controller. Enter every Wi-Fi network it has now in the next card before you save, with the same names and passwords: its clients then find them again.</p>}
+      {d.foreign && <p class="warn">It still runs the settings of its old controller. Fill in its Wi-Fi from them, or enter every network in the next card before you save, with the same names and passwords: its clients then find them again.</p>}
+      {d.foreign && <Import d={d} />}
       {d.support === "untested" && <Rows list={only(row)} path={() => devPath(d.mac)}>{() => <>
         <label class="check"><Check k="untested" /><span>Use this model though leatos was never tried with it</span></label>
         {!row.f.untested && <p class="warn">What it is sent follows the settings of one of this model, but none was ever sent it. If it goes wrong, its Wi-Fi is gone until its reset button is pressed.</p>}</>}</Rows>}

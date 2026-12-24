@@ -727,6 +727,8 @@ direction moved under 1 Mbit/s.
   nothing until its model is allowed and the mesh link another one hangs on is given (controls),
   first without a network, then each in its VLAN, which it reports; the passwords in no status,
   config, log or console, kept by a save without them; a renamed network without one is not sent.
+  With `UNIFI_TEST_TAKE=1` too: its old Wi-Fi read (§15), one with another encryption or an unknown
+  VLAN left out (controls), then saved and sent.
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
   servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its
   RTC was checked against a stratum 2 source an hour ago; it logs that it holds the RTC's time and

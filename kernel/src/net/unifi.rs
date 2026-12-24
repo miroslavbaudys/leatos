@@ -40,7 +40,7 @@ use proto_dns::tcp::Slot;
 use proto_http::api::UnifiAct;
 use proto_http::{Method, Parser, json_str};
 use proto_tcp::{Handle, Socket, State, Tcp};
-use unifi_control::{ap, import};
+use unifi_control::{ap, import, import_ap};
 use unifi_control::switch::{self, Login, Support};
 use unifi_control::{Check, Control, ControlError, Delivery, Now, Place, Saved, saved};
 use unifi_proto::report::Wifi;
@@ -702,9 +702,75 @@ impl Unifi {
         site.base(report).map(Into::into)
     }
 
+    /// The same of an access point, as `[unifi]` has them. With the passwords:
+    /// whoever asks has just sent them.
+    fn wifi_settings_json(&self, mac: Mac, text: &[u8]) -> String {
+        let read = || {
+            let unknown = import::ImportError::Unknown;
+            let d = self.control.device(mac).ok_or(unknown.clone())?;
+            let (report, place) = d.report.as_ref().zip(d.place.as_ref()).ok_or(unknown.clone())?;
+            let lans = config::networks();
+            let here = lans.iter().find(|n| n.name == place.network).ok_or(unknown)?;
+            let nets = on_port(&lans, here.port);
+            let site = ap::Site { here: &here.name, nets: &nets, foreign: d.foreign() };
+            import_ap::import(core::str::from_utf8(text).map_err(|_| import::ImportError::Text)?, report, site)
+        };
+        let i = match read() {
+            Ok(i) => i,
+            Err(e) => return format!("{{\"ok\":false,\"error\":{}}}", json_str(&format!("{e}"))),
+        };
+        let wifis: Vec<String> = i
+            .wifis
+            .iter()
+            .map(|w| {
+                format!(
+                    "{{\"ssid\":{},\"password\":{},\"network\":{},\"bands\":[{}],\"hidden\":{},\"isolated\":{},\"iot\":{}}}",
+                    json_str(&w.ssid),
+                    json_str(&w.password),
+                    json_str(w.network.as_deref().unwrap_or("")),
+                    [(w.ghz2, "\"2.4\""), (w.ghz5, "\"5\"")].iter().filter(|b| b.0).map(|b| b.1).collect::<Vec<_>>().join(","),
+                    w.hidden,
+                    w.isolated,
+                    w.iot
+                )
+            })
+            .collect();
+        let number = |n: Option<u8>| n.map_or("null".into(), |n| format!("{n}"));
+        let radios: Vec<String> = i
+            .radios
+            .iter()
+            .map(|r| {
+                format!(
+                    "{{\"band\":\"{}\",\"channel\":{},\"width\":{},\"power\":{}}}",
+                    if r.band == ap::Band::Ghz2 { "2.4" } else { "5" },
+                    number(r.channel),
+                    number(r.width),
+                    match r.power {
+                        ap::Power::Auto => "null",
+                        ap::Power::Low => "\"low\"",
+                        ap::Power::Medium => "\"medium\"",
+                        ap::Power::High => "\"high\"",
+                    }
+                )
+            })
+            .collect();
+        format!(
+            "{{\"ok\":true,\"country\":{},\"wifis\":[{}],\"radios\":[{}],\"mesh\":{},\"notes\":[{}]}}",
+            i.country.and_then(::config::country_code).map_or("null".into(), json_str),
+            wifis.join(","),
+            radios.join(","),
+            i.mesh.map_or("null".into(), |(s, p)| format!("{{\"ssid\":{},\"password\":{}}}", json_str(&s), json_str(&p))),
+            i.notes.iter().map(|n| json_str(n)).collect::<Vec<_>>().join(",")
+        )
+    }
+
     /// The settings another controller gave a switch of ours, from its
     /// configuration file, as `[[unifi.device]]` has them.
     pub fn settings_json(&self, mac: Mac, text: &[u8]) -> String {
+        let is_ap = |r: &unifi_proto::Report| ap::support(&r.model, &r.version).is_some();
+        if self.control.device(mac).and_then(|d| d.report.as_ref()).is_some_and(is_ap) {
+            return self.wifi_settings_json(mac, text);
+        }
         let read = || {
             let unknown = import::ImportError::Unknown;
             let d = self.control.device(mac).ok_or(unknown.clone())?;

@@ -9,7 +9,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use unifi_control::ap;
+use unifi_control::{ap, import_ap};
 use unifi_control::import::import;
 use unifi_control::switch::{self, Login, Net, Site, Wish};
 use unifi_control::{Control, Delivery, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, saved};
@@ -153,6 +153,45 @@ fn wifi(data: &[u8]) {
         assert_eq!(get("br.devname"), vlan.map_or("br0".into(), |v| format!("br0.{v}")));
     }
     assert_eq!(n, want + usize::from(mesh.is_some()));
+    // The way back: the same networks, and nothing left out.
+    let i = match import_ap::import(&c.to_text(), &r, ap::Site { here: "a", nets: &nets, foreign: false }) {
+        Ok(i) => i,
+        Err(e) => return assert!(n == 0, "{e}"),
+    };
+    // Two networks of one name are the config's to refuse.
+    let mut names: Vec<_> = wifis.iter().map(|w| w.ssid).collect();
+    names.sort_unstable();
+    if names.windows(2).all(|w| w[0] != w[1]) && nets[1].vlan != nets[2].vlan {
+        assert!(i.notes.is_empty(), "{:?}", i.notes);
+        assert_eq!(i.wifis.len(), wifis.iter().filter(|w| w.here && (w.ghz2 || w.ghz5)).count());
+        for w in &i.wifis {
+            let o = wifis.iter().find(|o| o.ssid == w.ssid).unwrap();
+            assert!(Some(w.password.as_str()) == o.password && (w.ghz2, w.ghz5, w.hidden, w.isolated, w.iot) == (o.ghz2, o.ghz5, o.hidden, o.isolated, o.iot));
+            assert_eq!(w.network.as_deref(), o.network.filter(|n| *n != "a"));
+        }
+        assert_eq!(i.mesh.is_some(), mesh.is_some());
+    }
+}
+
+/// Any text as an access point's settings: refused, or networks that are
+/// encrypted as they were.
+fn wifi_text(data: &[u8]) {
+    use unifi_proto::report::Radio;
+    let radio = |name: &str, band: &str| Radio { name: name.into(), band: band.into(), ..Radio::default() };
+    let r = Report { model: "UAP6MP".into(), version: "8.8.1".into(), uplink: "eth0".into(), radios: vec![radio("wifi0", "ng"), radio("wifi1", "na")], ..Report::default() };
+    let nets = [Net { name: "a", vlan: 0 }, Net { name: "b", vlan: 2 }];
+    const PARTS: [&str; 28] = ["aaa.", "wireless.", "radio.", "bridge.", "1", "2", "3", ".ssid=", "x", "y\n", ".wpa.psk=password", "\n", ".wpa=2\n", ".wpa.key.1.mgmt=WPA-PSK\n",
+        ".wpa.1.pairwise=CCMP\n", ".parent=wifi0\n", ".parent=wifi1\n", ".br.devname=br0", ".2", ".devname=br0", ".port.", ".devname=eth0", ".usage=downlink\n", ".channel=", ".ieee_mode=11nght", "0", ".txpower_mode=low\n", ".status=disabled\n"];
+    let made: String = data.iter().map(|b| PARTS[usize::from(b % 28)]).collect();
+    // A network to change.
+    let whole = "aaa.1.ssid=x\naaa.1.wpa=2\naaa.1.wpa.key.1.mgmt=WPA-PSK\naaa.1.wpa.1.pairwise=CCMP\naaa.1.wpa.psk=password\naaa.1.br.devname=br0\nwireless.1.parent=wifi0\nbridge.1.devname=br0\nbridge.1.port.1.devname=eth0\n";
+    for t in [made.as_str(), &format!("{whole}{made}"), &String::from_utf8_lossy(data)] {
+        let Ok(i) = import_ap::import(t, &r, ap::Site { here: "a", nets: &nets, foreign: false }) else { continue };
+        assert!(i.notes.len() <= 41 && i.notes.iter().all(|n| n.len() < 600));
+        for w in &i.wifis {
+            assert!((8..=63).contains(&w.password.len()) && t.contains(&w.password) && (w.ghz2 || w.ghz5));
+        }
+    }
 }
 
 /// Any text as another controller's settings: refused, or such as can be
@@ -194,6 +233,7 @@ fuzz_target!(|data: &[u8]| {
     plan(data);
     text(data);
     wifi(data);
+    wifi_text(data);
     let mut c = Control::new(Vec::new());
     // What each real device has, and what was last written to the store.
     let mut keys = [Key::FACTORY; 3];
