@@ -256,6 +256,14 @@ PY
 print(hashlib.pbkdf2_hmac("sha256", sys.argv[2].encode(), b"leatos roaming\0" + sys.argv[1].encode(), 4096, 16).hex())' "$1" "$2"; }
     check "  ... the key to tell others who moved: by network, on both bands, not for the mesh link" "1 1 1 3" \
       "$(has "aaa.1.iapp_key=$(roam Home "correct horse")") $(has "aaa.2.iapp_key=$(roam Lamps "battery staple")") $(has "aaa.3.iapp_key=$(roam Home "correct horse")") $(grep -c '^aaa.[0-9]*.iapp_key=' "$WORK/fake.log" || true)"
+    check "  ... what access points talk to each other with, made from all networks" "1 1" \
+      "$(python3 -I - "$WORK/fake.log" <<'PY'
+import hashlib, sys
+k = hashlib.pbkdf2_hmac("sha256", b"Home\0correct horse\0Lamps\0battery staple\0vwire-1\0mesh secret\0", b"leatos access points", 4096, 18)
+t = open(sys.argv[1]).read().split("\n")
+print(t.count("unifi.key=" + k[:16].hex()), t.count("unifi.mcip=239.254.%d.%d" % (1 + k[16] % 254, 1 + k[17] % 254)))
+PY
+)"
     where >/dev/null; code -u "$AUTH" "$URL/api/log" >/dev/null
     check "  ... whose passwords are in no status, log or console" 0 "$(cat "$WORK/status" "$WORK/resp" "$LOG" | grep -ac 'correct horse\|battery staple\|mesh secret' || true)"
     sleep 3

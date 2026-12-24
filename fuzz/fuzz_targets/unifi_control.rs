@@ -131,7 +131,7 @@ fn wifi(data: &[u8]) {
     let band = if next() % 2 == 0 { ap::Band::Ghz2 } else { ap::Band::Ghz5 };
     let radios = [ap::Radio { band, channel: Some(next()).filter(|c| *c != 0), width: [None, Some(20), Some(40), Some(80), Some(next())][usize::from(next() % 5)], power: ap::Power::High }];
     let mesh = (next() % 2 == 0).then_some(ap::Mesh { ssid: "link", password: Some("mesh password") });
-    let wishes = ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh };
+    let wishes = ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh, group: ap::Group { key: [7; 16], address: [next(), next()] } };
     let login = Login { name: "leatos", password_hash: "$6$a$b" };
     let Ok(c) = ap::plan(&r, ap::Site { here: "a", nets: &nets, foreign: next() % 2 == 0 }, &wishes, login) else { return };
     assert!(!behind || mesh.is_some());

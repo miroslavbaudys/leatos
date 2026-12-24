@@ -101,6 +101,15 @@ pub struct Mesh<'a> {
     pub password: Option<&'a str>,
 }
 
+/// How the access points of this router talk to each other: the same on all.
+/// Without it their `wevent` ends as soon as it starts, 90 times a minute.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Group {
+    pub key: [u8; 16],
+    /// Any two bytes: their multicast group is made from them.
+    pub address: [u8; 2],
+}
+
 /// What an access point shall do.
 #[derive(Clone, Copy, Debug)]
 pub struct Wishes<'a> {
@@ -109,6 +118,7 @@ pub struct Wishes<'a> {
     pub wifis: &'a [Wifi<'a>],
     pub radios: &'a [Radio],
     pub mesh: Option<Mesh<'a>>,
+    pub group: Group,
 }
 
 /// Where it is.
@@ -275,6 +285,10 @@ pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Res
     out.set("users.1.status", "enabled");
     out.set("users.1.name", login.name);
     out.set("users.1.password", login.password_hash);
+    out.set("unifi.key", &hex(w.group.key));
+    // Of those for use inside a site.
+    let [a, b] = w.group.address.map(|b| 1 + b % 254);
+    out.set("unifi.mcip", &format!("239.254.{a}.{b}"));
 
     let country = w.country.to_string();
     out.set("radio.status", "enabled");
@@ -352,6 +366,10 @@ pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Res
     Cfg::parse(&out.text).map_err(|_| ApError::Size)
 }
 
+fn hex(key: [u8; 16]) -> String {
+    format!("{:032x}", u128::from_be_bytes(key))
+}
+
 /// The text so far, and the numbers used in its lists.
 struct Out {
     text: String,
@@ -420,7 +438,7 @@ impl Out {
             // The same on both radios.
             self.set(&format!("aaa.{n}.id"), &id.to_string());
             self.set(&format!("wireless.{n}.id"), &id.to_string());
-            self.set(&format!("aaa.{n}.iapp_key"), &format!("{:032x}", u128::from_be_bytes(w.roaming_key)));
+            self.set(&format!("aaa.{n}.iapp_key"), &hex(w.roaming_key));
         }
     }
 

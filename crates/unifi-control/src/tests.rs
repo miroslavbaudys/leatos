@@ -1232,6 +1232,7 @@ fn wifi<'a>(ssid: &'a str, network: Option<&'a str>, ghz2: bool, ghz5: bool) -> 
 
 const AP_NETS: [switch::Net<'_>; 4] =
     [switch::Net { name: "lan", vlan: 0 }, switch::Net { name: "iot", vlan: 20 }, switch::Net { name: "guest", vlan: 30 }, switch::Net { name: "other", vlan: 0 }];
+const GROUP: ap::Group = ap::Group { key: [0x0b; 16], address: [0, 255] };
 const AP_SITE: ap::Site<'_> = ap::Site { here: "lan", nets: &AP_NETS, foreign: false };
 
 /// What is bridged with what: `br0: eth0 wifi0ap0 ...`.
@@ -1248,7 +1249,7 @@ fn bridges(c: &Cfg) -> Vec<String> {
 fn an_access_points_wifi() {
     let wifis = [wifi("Home", None, true, true), ap::Wifi { iot: true, isolated: true, ..wifi("Things", Some("iot"), true, false) }, ap::Wifi { hidden: true, ..wifi("Guests", Some("guest"), false, true) }];
     let radios = [ap::Radio { band: ap::Band::Ghz5, channel: Some(100), width: Some(80), power: ap::Power::High }];
-    let w = ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh: None };
+    let w = ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh: None, group: GROUP };
     let c = ap::plan(&ap_report(), AP_SITE, &w, LOGIN).unwrap();
     assert_eq!(bridges(&c), ["br0: eth0 wifi0ap0 wifi1ap2", "br0.20: wifi0ap1 eth0.20", "br0.30: wifi1ap3 eth0.30"]);
     let has = |lines: &[&str]| {
@@ -1278,7 +1279,7 @@ fn an_access_points_wifi() {
 /// Without networks (the first one sent): both radios off, still reachable.
 #[test]
 fn an_access_point_without_wifi() {
-    let c = ap::plan(&ap_report(), AP_SITE, &ap::Wishes { country: 203, wifis: &[], radios: &[], mesh: None }, LOGIN).unwrap();
+    let c = ap::plan(&ap_report(), AP_SITE, &ap::Wishes { country: 203, wifis: &[], radios: &[], mesh: None, group: GROUP }, LOGIN).unwrap();
     assert_eq!((c.get("radio.1.status"), c.get("radio.2.status"), c.get("aaa.1.ssid")), (Some("disabled"), Some("disabled"), None));
     assert_eq!(bridges(&c), ["br0: eth0"]);
 }
@@ -1291,7 +1292,7 @@ fn a_mesh_link() {
     let mut r = ap_report();
     r.wifis = vec![Wifi { usage: "downlink".into(), clients: vec![Client::default()], ..Default::default() }];
     let wifis = [wifi("Home", None, true, true), ap::Wifi { here: false, ..wifi("Things", Some("iot"), true, false) }];
-    let mut w = ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh: None };
+    let mut w = ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh: None, group: GROUP };
     assert_eq!(ap::plan(&r, AP_SITE, &w, LOGIN), Err(ap::ApError::Mesh));
     w.mesh = Some(ap::Mesh { ssid: "link", password: None });
     assert_eq!(ap::plan(&r, AP_SITE, &w, LOGIN), Err(ap::ApError::Password("".into())));
@@ -1310,7 +1311,7 @@ fn an_access_point_is_not_sent_what_cuts_it_off() {
     use ap::ApError::*;
     let r = ap_report();
     let home = [wifi("Home", None, true, true)];
-    let ok = ap::Wishes { country: 203, wifis: &home, radios: &[], mesh: None };
+    let ok = ap::Wishes { country: 203, wifis: &home, radios: &[], mesh: None, group: GROUP };
     let with = |w: &[ap::Wifi<'_>]| ap::plan(&r, AP_SITE, &ap::Wishes { wifis: w, ..ok }, LOGIN).map(|_| ());
     assert_eq!(with(&home), Ok(()));
     // Never as an open network.
@@ -1350,7 +1351,7 @@ fn an_access_points_settings_come_back() {
     let wifis = [wifi("Home", None, true, true), ap::Wifi { iot: true, isolated: true, ..wifi("Things", Some("iot"), true, false) }, ap::Wifi { hidden: true, ..wifi("Guests", Some("guest"), false, true) }];
     let radios = [ap::Radio { band: ap::Band::Ghz5, channel: Some(100), width: Some(80), power: ap::Power::High }];
     let mesh = Some(ap::Mesh { ssid: "link", password: Some("battery staple") });
-    let c = ap::plan(&r, AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh }, LOGIN).unwrap();
+    let c = ap::plan(&r, AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh, group: GROUP }, LOGIN).unwrap();
     let i = import_ap::import(&c.to_text(), &r, AP_SITE).unwrap();
     assert_eq!(i.notes, [""; 0]);
     assert_eq!((i.country, i.mesh), (Some(203), Some(("link".into(), "battery staple".into()))));
@@ -1359,7 +1360,7 @@ fn an_access_points_settings_come_back() {
     assert_eq!(got, want);
     assert_eq!(i.radios.iter().map(|r| (r.band, r.channel, r.width, r.power)).collect::<Vec<_>>(), [(ap::Band::Ghz5, Some(100), Some(80), ap::Power::High)]);
     // Automatic radios are left out.
-    let c = ap::plan(&r, AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh: None }, LOGIN).unwrap();
+    let c = ap::plan(&r, AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh: None, group: GROUP }, LOGIN).unwrap();
     let i = import_ap::import(&c.to_text(), &r, AP_SITE).unwrap();
     assert!(i.radios.is_empty() && i.mesh.is_none() && i.notes.is_empty());
 }
@@ -1369,7 +1370,7 @@ fn an_access_points_settings_come_back() {
 fn an_access_points_settings_that_cannot_be_taken_over() {
     let r = ap_report();
     let wifis = [wifi("Home", None, true, true), wifi("Things", Some("iot"), true, false)];
-    let ours = ap::plan(&r, AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh: None }, LOGIN).unwrap();
+    let ours = ap::plan(&r, AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh: None, group: GROUP }, LOGIN).unwrap();
     // Home is 1 and 3, Things 2.
     let with = |lines: &[(&str, &str)]| {
         let mut c = ours.clone();
@@ -1413,8 +1414,9 @@ fn an_access_points_settings_that_cannot_be_taken_over() {
 fn access_points_tell_each_other_who_moved() {
     let wifis = [wifi("Home", None, true, true), ap::Wifi { roaming_key: [0x0a; 16], ..wifi("Things", Some("iot"), true, false) }];
     let mesh = Some(ap::Mesh { ssid: "link", password: Some("battery staple") });
-    let c = ap::plan(&ap_report(), AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh }, LOGIN).unwrap();
+    let c = ap::plan(&ap_report(), AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh, group: GROUP }, LOGIN).unwrap();
     let keys: Vec<_> = (1..5).map(|n| (c.get(&format!("aaa.{n}.ssid")).unwrap(), c.get(&format!("aaa.{n}.iapp_key")))).collect();
+    assert_eq!((c.get("unifi.key"), c.get("unifi.mcip")), (Some("0b".repeat(16).as_str()), Some("239.254.1.2")));
     let (home, things) = ("07".repeat(16), "0a".repeat(16));
     assert_eq!(keys, [("Home", Some(home.as_str())), ("Things", Some(things.as_str())), ("Home", Some(home.as_str())), ("link", None)]);
 }

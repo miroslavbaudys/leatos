@@ -80,9 +80,21 @@ fn derive(password: &str, salt: &[u8], iterations: u32) -> [u8; HASH] {
 /// a client that joins.
 pub fn roaming_key(ssid: &str, password: &str) -> [u8; 16] {
     let salt = [b"leatos roaming\0", ssid.as_bytes()].concat();
-    let mut out = [0; 16];
-    pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), &salt, 4096, &mut out);
+    slow(password, &salt)
+}
+
+fn slow<const N: usize>(secret: &str, salt: &[u8]) -> [u8; N] {
+    let mut out = [0; N];
+    pbkdf2::pbkdf2_hmac::<Sha256>(secret.as_bytes(), salt, 4096, &mut out);
     out
+}
+
+/// The key access points of one router talk to each other with, and two bytes
+/// to choose their multicast group by, from what all of them know. As slow as
+/// [`roaming_key`], for the same reason.
+pub fn group_key(secret: &str) -> ([u8; 16], [u8; 2]) {
+    let k: [u8; 18] = slow(secret, b"leatos access points");
+    (core::array::from_fn(|i| k[i]), [k[16], k[17]])
 }
 
 /// A stored hash of `password` with a fresh salt from `pool`.
@@ -412,6 +424,8 @@ mod tests {
     fn roaming_keys() {
         let hex = |k: [u8; 16]| k.iter().map(|b| alloc::format!("{b:02x}")).collect::<String>();
         assert_eq!(hex(roaming_key("Home", "correct horse")), "62c393f61f38048fae4dfe6a7a16d43f");
+        let (key, group) = group_key("Home\0correct horse\0");
+        assert_eq!((hex(key).as_str(), group), ("97d1d72a874e28fd17651acbff0d713a", [211, 138]));
         assert_ne!(roaming_key("Home2", "correct horse"), roaming_key("Home", "correct horse"));
         assert_ne!(roaming_key("Home", "correct horsf"), roaming_key("Home", "correct horse"));
     }

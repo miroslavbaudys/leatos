@@ -246,7 +246,7 @@ pub fn import(text: &str, r: &Report, site: Site<'_>) -> Result<Imported, Import
     // What else is different.
     let wishes: Vec<Wifi<'_>> = wifis.iter().map(Network::wish).collect();
     let link = mesh.as_ref().map(|(ssid, password): &(String, String)| Mesh { ssid, password: Some(password) });
-    let wishes = Wishes { country: country.unwrap_or(0), wifis: &wishes, radios: &radios, mesh: link };
+    let wishes = Wishes { country: country.unwrap_or(0), wifis: &wishes, radios: &radios, mesh: link, group: ap::Group::default() };
     match ap::plan(r, site, &wishes, Login { name: "x", password_hash: "$6$" }) {
         Err(e) => notes.push(format!("this cannot be sent as it is: {e}")),
         Ok(ours) => {

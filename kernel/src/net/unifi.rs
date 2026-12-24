@@ -302,7 +302,7 @@ pub struct Unifi {
     /// Since when a device names no uplink port, or (taken over) does not
     /// hear the router.
     no_uplink: BTreeMap<Mac, u64>,
-    roaming_keys: RoamingKeys,
+    ap_keys: ApKeys,
     reports: u64,
     announcements: u64,
 }
@@ -316,6 +316,41 @@ fn support(r: &unifi_proto::Report) -> Option<Support> {
 /// [`auth::roaming_key`] by name and password of a Wi-Fi network: slow to make.
 type RoamingKeys = BTreeMap<(String, String), [u8; 16]>;
 
+/// What access points of this router talk to each other with, and what it was
+/// made from.
+#[derive(Default)]
+struct ApKeys {
+    roaming: RoamingKeys,
+    group: Option<(String, ap::Group)>,
+}
+
+impl ApKeys {
+    /// From all Wi-Fi networks and the mesh link, also those that are off: one
+    /// key for all access points. Without any there is nobody to talk to, so
+    /// from `own`, the device's key.
+    fn group(&mut self, u: &::config::Unifi, own: &[u8]) -> ap::Group {
+        let wifis = u.wifis.iter().map(|w| (&w.ssid, &w.password));
+        let mut secret = String::new();
+        for (ssid, password) in wifis.chain(u.mesh.iter().map(|m| (&m.ssid, &m.password))) {
+            if let Some(p) = password {
+                secret.extend([ssid.as_str(), "\0", p, "\0"]);
+            }
+        }
+        if secret.is_empty() {
+            secret = own.iter().map(|b| format!("{b:02x}")).collect();
+        }
+        match &self.group {
+            Some((from, g)) if *from == secret => *g,
+            _ => {
+                let (key, address) = auth::group_key(&secret);
+                let g = ap::Group { key, address };
+                self.group = Some((secret, g));
+                g
+            }
+        }
+    }
+}
+
 /// An access point's configuration from the config.
 fn ap_plan(
     u: &::config::Unifi,
@@ -323,7 +358,9 @@ fn ap_plan(
     report: &unifi_proto::Report,
     site: ap::Site<'_>,
     login: Login<'_>,
-    only_defaults: bool, keys: &mut RoamingKeys) -> Result<unifi_proto::cfg::Cfg, String> {
+    only_defaults: bool,
+    (keys, group): (&mut RoamingKeys, ap::Group),
+) -> Result<unifi_proto::cfg::Cfg, String> {
     use ::config::{WifiBand, WifiPower};
     let country = u.country.as_deref().and_then(::config::country_number).ok_or("the country is not set (Wi-Fi networks, below)")?;
     keys.retain(|(ssid, password), _| u.wifis.iter().any(|w| w.ssid == *ssid && w.password.as_ref() == Some(password)));
@@ -361,7 +398,7 @@ fn ap_plan(
         })
         .collect();
     let mesh = u.mesh.as_ref().map(|m| ap::Mesh { ssid: &m.ssid, password: m.password.as_deref() });
-    ap::plan(report, site, &ap::Wishes { country, wifis: &wifis, radios: &radios, mesh }, login).map_err(|e| format!("{e}"))
+    ap::plan(report, site, &ap::Wishes { country, wifis: &wifis, radios: &radios, mesh, group }, login).map_err(|e| format!("{e}"))
 }
 
 fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
@@ -370,7 +407,7 @@ fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), roaming_keys: BTreeMap::new(), reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), reports: 0, announcements: 0 };
         me.reconfigure(hosts, links);
         me
     }
@@ -520,7 +557,8 @@ impl Unifi {
             let plan = if dev.management.is_some() {
                 Err("a management network cannot be set for an access point yet".into())
             } else {
-                ap_plan(&c.unifi, dev, report, site, login, only_defaults, &mut self.roaming_keys)
+                let group = self.ap_keys.group(&c.unifi, key.bytes());
+                ap_plan(&c.unifi, dev, report, site, login, only_defaults, (&mut self.ap_keys.roaming, group))
             };
             match plan {
                 // Known: it is in `devices`.

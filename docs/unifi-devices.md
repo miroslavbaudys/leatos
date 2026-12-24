@@ -448,7 +448,7 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
   (`iot`) work through it. Its SSH login is `leatos` from then on.
 - `unifi_control::ap` makes the lines a UniFi
   controller gave a U6 Pro (fixed parts in `profiles/ap*.cfg`). For the same networks, all but the
-  following is the same, line by line: another `iapp_key`, other
+  following is the same, line by line: other keys, other
   numbers in `aaa.N.id`, none of the controller's own lines (its log, time zone, monitoring).
 - **Which**: `UAP6MP` with firmware 8.8, as *untested*: it has to be allowed, and one adopted from
   factory state starts without any network. Others are only watched until their settings were read.
@@ -460,6 +460,11 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
   decrypt`), as the first configuration sent to a real one had none. `auth::roaming_key` makes it
   from the network's name and password, so it is the same on all of ours; not on those that still
   belong to another controller.
+- **What access points talk to each other with**: `unifi.key` and `unifi.mcip` (a multicast group),
+  the same on all of a controller's. Without them `wevent` on the U6 Pro ended and started again 90
+  times a minute; its Wi-Fi went on. `auth::group_key` makes them from all networks and the mesh
+  link, before there are any from the device's key. Not tried on a real one yet.
+- **A change of keys only** is taken without stopping the Wi-Fi (*fast apply*, 5 s).
 - **Radios**: automatic (2.4 GHz on channel 1, 6 or 11 with 20 MHz, 5 GHz with 40 MHz) or as set.
   Channels are checked against the rules in Europe, so `country` takes only those countries. The
   modes for 80 MHz and for medium and high power were not seen on a U6 Pro.
