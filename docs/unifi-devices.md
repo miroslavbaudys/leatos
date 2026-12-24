@@ -16,7 +16,7 @@ UniFi products.
 ## 1. How the devices talk
 
 - **Inform**: the device POSTs to `http://<controller>:8080/inform` every few seconds. A 40-byte
-  header (`TNBU`, MAC, flags, IV), then JSON, zlib-compressed and AES-128 encrypted: CBC or
+  header (`TNBU`, MAC, flags, IV), then JSON, zlib-compressed (or Snappy, §10) and AES-128 encrypted: CBC or
   GCM, also with the factory key (16-byte nonce, the header as additional data); the answer uses
   the cipher of the report. The reply has the same form:
   `noop` (with the next interval), `setparam` (settings), `cmd`, `reboot`, `setdefault`, `upgrade`.
@@ -322,8 +322,9 @@ pins it).
   restart of the router ends it too.
 - **No spanning tree** (`switch::NO_STP`): the USW Flex (`USF5P`). Its reports have no
   `stp_priority` and every port's `stp_state` is `disabled`, also with a link; its UniFi controller
-  sends it no `switch.stp.*` (read only, 2026-12-24). So it is sent none. The rest of its
-  configuration is like the others', one port that takes PoE (1) and four that can give it.
+  sends it no `switch.stp.*` (read only, 2026-12-24). So it is sent none. It is also the only one so
+  far that compresses its reports with Snappy (`unifi_proto::snappy`; the others: zlib). The rest of
+  its configuration is like the others', one port that takes PoE (1) and four that can give it.
 - **Limits**: 64 ports, 64 VLANs, 64 KiB of text; 51 ports with settings of their own fit with 15
   VLANs, more is refused with the reason.
 - **To make a model tested**: try VLANs, a port off, PoE off and the management network on it with
@@ -343,8 +344,9 @@ its own settings (§12); what came of it is in §10.
 
 - **Page and API**: *Take over*; `POST /api/unifi/take?mac=...`, the key as the body, never in the
   URL. It is on the device: `grep authkey /etc/persistent/cfg/mgmt`. Tried on its next report:
-  *Wrong key* changes nothing, and a later report that opens still counts. The factory key is
-  refused. The key is kept as it is, so the old controller can have the device back.
+  *Wrong key* (or a report that cannot be read for another reason) changes nothing, and a later
+  report that opens still counts. The factory key is refused. The key is kept as it is, so the old
+  controller can have the device back.
 - **Nothing is sent** until its ports are set here (`[[unifi.device]]`). Its reports do
   not hold its settings: every port has to be as it was before the first save, by hand or
   filled in from its configuration file (§12).

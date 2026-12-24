@@ -6,8 +6,9 @@
 
 use libfuzzer_sys::fuzz_target;
 use unifi_proto::cfg::Cfg;
-use unifi_proto::packet::{MAX_JSON, seal, seal_report};
+use unifi_proto::packet::{MAX_JSON, seal, seal_report, seal_report_snappy};
 use unifi_proto::report::{MAX_HOSTS, MAX_PORTS};
+use unifi_proto::snappy;
 use unifi_proto::{Key, Mac, MgmtCfg, Packet, Reply, Report, discovery};
 
 const MAC: Mac = [2, 0, 0, 0, 0, 8];
@@ -40,6 +41,10 @@ fuzz_target!(|data: &[u8]| {
         // Any JSON, as a report from MAC.
         1 => {
             check(rest, MAC);
+            // Any bytes as compressed ones.
+            if let Ok(d) = snappy::decompress(rest, 5000) {
+                assert!(d.len() <= 5000);
+            }
             let mut json = br#"{"mac":"02:00:00:00:00:08","#.to_vec();
             json.extend_from_slice(rest);
             check(&json, MAC);
@@ -49,7 +54,7 @@ fuzz_target!(|data: &[u8]| {
             let Some((&[at1, at2, flip], text)) = rest.split_first_chunk::<3>() else { return };
             let (key, iv) = (Key::new([flip; 16]), [at1; 16]);
             for gcm in [false, true] {
-                for mut b in [seal(MAC, &key, gcm, iv, text), seal_report(MAC, &key, gcm, iv, text)] {
+                for mut b in [seal(MAC, &key, gcm, iv, text), seal_report(MAC, &key, gcm, iv, text), seal_report_snappy(MAC, &key, gcm, iv, text)] {
                     assert_eq!(Packet::parse(&b).unwrap().open(&key).unwrap(), text);
                     let at = usize::from(u16::from_be_bytes([at1, at2])) % b.len();
                     if flip == 0 {

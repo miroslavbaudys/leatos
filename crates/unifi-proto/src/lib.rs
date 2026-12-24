@@ -29,6 +29,7 @@ mod lax;
 pub mod packet;
 pub mod reply;
 pub mod report;
+pub mod snappy;
 
 #[cfg(test)]
 mod tests;

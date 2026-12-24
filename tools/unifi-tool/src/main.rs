@@ -40,7 +40,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use unifi_control::switch::{self, Login, Port, Tagged};
 use unifi_control::{Control, Delivery, Now, Place, Saved};
 use unifi_proto::cfg::Cfg;
-use unifi_proto::packet::{MAX_PACKET, seal_report};
+use unifi_proto::packet::{MAX_PACKET, seal_report, seal_report_snappy};
 use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Key, Mac, Packet, Reply, Report, discovery, parse_mac};
 
 type Res<T> = Result<T, String>;
@@ -488,7 +488,9 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             poe > 0
         );
         busy = u32::saturating_sub(busy, 1);
-        let body = seal_report(mac, &key, !key.is_factory(), random()?, json.as_bytes());
+        // As the real ones do.
+        let seal = if model == "USF5P" { seal_report_snappy } else { seal_report };
+        let body = seal(mac, &key, !key.is_factory(), random()?, json.as_bytes());
         let Ok(mut s) = TcpStream::connect(&to) else { continue };
         let head = format!("POST {INFORM_PATH} HTTP/1.1\r\nHost: {to}\r\nContent-Length: {}\r\n\r\n", body.len());
         if s.write_all(&[head.as_bytes(), &body].concat()).is_err() {

@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use serde_json::{Value, json};
 
 use crate::cfg::{Cfg, CfgError, MAX_CFG};
-use crate::packet::{HEADER, MAX_JSON, MAX_PACKET, seal, seal_report};
+use crate::packet::{HEADER, MAX_JSON, MAX_PACKET, seal, seal_report, seal_report_snappy};
 use crate::report::{MAX_HOSTS, MAX_PORTS};
 use crate::*;
 
@@ -94,7 +94,8 @@ fn what_is_no_packet_is_refused() {
     };
     assert_eq!(flags(0), Err(Error::Plaintext));
     assert_eq!(flags(8), Err(Error::Plaintext));
-    assert_eq!(flags(5), Err(Error::Snappy));
+    assert_eq!(flags(5), Err(Error::Key), "CBC with Snappy: the wrong cipher");
+    assert_eq!(flags(13), Err(Error::Key), "the flags are authenticated");
     // A CBC payload that is empty or no whole number of blocks.
     let mut b = seal(MAC, &key(), false, IV, b"{}");
     b.truncate(HEADER);
@@ -109,6 +110,47 @@ fn a_small_packet_cannot_become_a_huge_report() {
     let bomb = seal_report(MAC, &key(), true, IV, &vec![b' '; 40 * MAX_JSON]);
     assert!(bomb.len() < MAX_PACKET);
     assert_eq!(Packet::parse(&bomb).unwrap().open(&key()), Err(Error::TooLarge));
+    let fits = seal_report_snappy(MAC, &key(), true, IV, &vec![b' '; MAX_JSON]);
+    assert_eq!(Packet::parse(&fits).unwrap().open(&key()).unwrap().len(), MAX_JSON);
+    let bomb = seal_report_snappy(MAC, &key(), true, IV, &vec![b' '; MAX_JSON + 1]);
+    assert_eq!(Packet::parse(&bomb).unwrap().open(&key()), Err(Error::TooLarge));
+}
+
+/// By the format's description, not by our own `compress`.
+#[test]
+fn snappy() {
+    let d = |b: &[u8]| crate::snappy::decompress(b, 100);
+    assert_eq!(d(b"\0").unwrap(), b"");
+    assert_eq!(d(b"\x03\x08abc").unwrap(), b"abc");
+    // Literals with a length of one and of two bytes.
+    assert_eq!(d(b"\x03\xf0\x02abc").unwrap(), b"abc");
+    assert_eq!(d(b"\x03\xf4\x02\0abc").unwrap(), b"abc");
+    // Copies with an offset of 1, 2 and 4 bytes; they may overlap.
+    assert_eq!(d(b"\x09\x08abc\x09\x03").unwrap(), b"abcabcabc");
+    assert_eq!(d(b"\x09\x08abc\x16\x03\0").unwrap(), b"abcabcabc");
+    assert_eq!(d(b"\x09\x08abc\x17\x03\0\0\0").unwrap(), b"abcabcabc");
+    assert_eq!(d(b"\x41\0a\xfe\x01\0").unwrap(), vec![b'a'; 65]);
+    for bad in [
+        &b""[..], b"\x03", b"\x03\x08ab", b"\x04\x08abc", b"\x02\x08abc", b"\x80", b"\x80\x80\x80\x80\x80\x01",
+        b"\x09\x08abc\x09\x04", b"\x09\x08abc\x09\0", b"\x08\x08abc\x09\x03", b"\x09\x08abc\x16\x03", b"\x03\xf0", b"\x40\0",
+    ] {
+        assert_eq!(d(bad), Err(Error::Malformed), "{bad:?}");
+    }
+    assert_eq!(d(b"\x65\0"), Err(Error::TooLarge));
+    assert_eq!(d(b"\xff\xff\xff\xff\x0f"), Err(Error::TooLarge));
+}
+
+/// A USW Flex's report, before and after adoption.
+#[test]
+fn a_report_with_snappy() {
+    let json = format!(r#"{{"port_table":[{}]}}"#, r#"{"port_idx":1,"mac_table":[]},"#.repeat(300));
+    for gcm in [false, true] {
+        let b = seal_report_snappy(MAC, &key(), gcm, IV, json.as_bytes());
+        assert!(b.len() < json.len() / 5);
+        let p = Packet::parse(&b).unwrap();
+        assert_eq!(p.open(&key()).unwrap(), json.as_bytes());
+        assert_eq!(p.open(&Key::FACTORY), Err(Error::Key));
+    }
 }
 
 #[test]

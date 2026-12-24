@@ -7,7 +7,7 @@
 //! 14  flags             40  payload
 //! ```
 //!
-//! The payload is JSON, compressed (zlib), then encrypted: AES-128-CBC with
+//! The payload is JSON, compressed (zlib; a USW Flex: Snappy), then encrypted: AES-128-CBC with
 //! PKCS#7 padding before adoption, AES-128-GCM after it, with the 40 header
 //! bytes as additional data and the tag at the end. CBC has no
 //! authentication: a changed packet can decrypt to other data.
@@ -22,7 +22,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::Mac;
+use crate::{Mac, snappy};
 
 /// Header bytes before the payload.
 pub const HEADER: usize = 40;
@@ -49,8 +49,6 @@ pub enum Error {
     TooLarge,
     /// Not encrypted: refused, as by the UniFi controller.
     Plaintext,
-    /// Snappy (firmware of about 2018 and older).
-    Snappy,
     /// The key does not fit (or, with GCM, the packet was changed).
     Key,
 }
@@ -145,9 +143,6 @@ impl<'a> Packet<'a> {
         if self.flags & ENCRYPTED == 0 {
             return Err(Error::Plaintext);
         }
-        if self.flags & SNAPPY != 0 {
-            return Err(Error::Snappy);
-        }
         let iv = iv(self.header);
         let data = if self.is_gcm() {
             Gcm::new(&key.0.into())
@@ -158,6 +153,12 @@ impl<'a> Packet<'a> {
                 .decrypt_padded_vec::<Pkcs7>(self.payload)
                 .map_err(|_| Error::Key)?
         };
+        if self.flags & SNAPPY != 0 {
+            return snappy::decompress(&data, MAX_JSON).map_err(|e| match e {
+                Error::Malformed if !self.is_gcm() => Error::Key,
+                e => e,
+            });
+        }
         if self.flags & ZLIB == 0 {
             return Ok(data);
         }
@@ -193,6 +194,11 @@ pub fn seal(mac: Mac, key: &Key, gcm: bool, iv: [u8; 16], json: &[u8]) -> Vec<u8
 pub fn seal_report(mac: Mac, key: &Key, gcm: bool, iv: [u8; 16], json: &[u8]) -> Vec<u8> {
     let data = miniz_oxide::deflate::compress_to_vec_zlib(json, 6);
     seal_raw(mac, key, ENCRYPTED | ZLIB | if gcm { GCM } else { 0 }, iv, &data)
+}
+
+/// The same, as a USW Flex sends it.
+pub fn seal_report_snappy(mac: Mac, key: &Key, gcm: bool, iv: [u8; 16], json: &[u8]) -> Vec<u8> {
+    seal_raw(mac, key, ENCRYPTED | SNAPPY | if gcm { GCM } else { 0 }, iv, &snappy::compress(json))
 }
 
 fn seal_raw(mac: Mac, key: &Key, flags: u16, iv: [u8; 16], data: &[u8]) -> Vec<u8> {

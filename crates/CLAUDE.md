@@ -237,7 +237,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   `MAX_REQUEST`; fuzz target `qga`.
 - `unifi-proto`: UniFi switches and access points, the controller's side (M32,
   docs/unifi-devices.md): `packet` (`TNBU` header, AES-128-CBC / GCM,
-  zlib; `Packet::parse` → `open(key)` → `answer`), `report` (`Report::parse`: device, ports, hosts;
+  zlib or `snappy` (USW Flex);
+  `Packet::parse` → `open(key)` → `answer`), `report` (`Report::parse`: device, ports, hosts;
   untrusted, so wrong types count as missing and lists are bounded, `lax.rs`), `reply` (`Reply`,
   `MgmtCfg`), `cfg` (`system_cfg` as `key=value` lines, unknown lines kept), `discovery` (UDP
   10001); fuzz target `unifi_proto`.
