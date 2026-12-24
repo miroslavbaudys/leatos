@@ -746,8 +746,9 @@ async fn unifi_op(
     services: &mut LanServices,
     act: proto_http::api::UnifiAct,
     mac: [u8; 6],
+    key: Option<unifi_proto::Key>,
 ) -> Result<(), String> {
-    let c = services.unifi().plan(act, mac)?;
+    let c = services.unifi().plan(act, mac, key)?;
     let keys: Vec<_> = c.saved().cloned().collect();
     if keys != services.unifi_saved() {
         crate::net::unifi::store_keys(st, &keys).await?;
@@ -1106,7 +1107,7 @@ pub async fn run(
                     }
                     Err(e) => Err(e),
                 },
-                StoreOp::Unifi(act, mac) => unifi_op(st, &mut services, *act, *mac).await.map(|()| (String::new(), None)),
+                StoreOp::Unifi(act, mac, key) => unifi_op(st, &mut services, *act, *mac, *key).await.map(|()| (String::new(), None)),
                 // Long ones: DNS and DHCP are served meanwhile.
                 StoreOp::SaveImage(_) | StoreOp::LogRead(_) => serve_during(store_op(st, &op), &mut hosts, &mut services, sh).await,
                 _ => store_op(st, &op).await,

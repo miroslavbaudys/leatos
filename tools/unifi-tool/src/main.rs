@@ -16,7 +16,7 @@
 //!   --raw FILE                            this system.cfg instead, unchecked
 //!   --action locate|unlocate|reboot|reset once, with the next report
 //!   --until adopted|applied|failed|reset  exit 0 as soon as it is so, 1 if it never was
-//! unifi-tool fake --to A:8080 [--mac MAC] [--key HEX] [--refuse] [--sees FILE] [--secs N]
+//! unifi-tool fake --to A:8080 [--mac MAC] [--key HEX (another controller's)] [--refuse] [--sees FILE] [--secs N]
 //!                 [--model M] [--ports N] [--poe N] [--down FILE]
 //!                                         a device for tests: takes a key and configurations;
 //!                                         --sees: lines of MAC VLAN, heard on port 1;
@@ -152,6 +152,8 @@ impl State {
                 key: Key::from_hex(key)?,
                 confirmed: confirmed.parse().ok()?,
                 old_key: if old == "-" { None } else { Some(Key::from_hex(old)?) },
+                // This tool takes none over.
+                foreign: false,
             })
         };
         // Never started without the keys it had.
@@ -457,9 +459,11 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
         }
     }
     let to = to.ok_or("--to missing")?;
+    // With a key: another controller's device, with a version of that one.
+    let had = if key.is_factory() { "?" } else { "f123456789abcdef" };
     // As a USC-8: after a key or a configuration it names no uplink for a while.
     let mut busy = 0;
-    let (start, mut version) = (Instant::now(), String::from("?"));
+    let (start, mut version) = (Instant::now(), String::from(had));
     while start.elapsed() < Duration::from_secs(secs) {
         std::thread::sleep(Duration::from_millis(500));
         // Read each time: a test changes it.

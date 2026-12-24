@@ -377,6 +377,7 @@ fn ports_and_poe_come_from_the_report() {
 /// The defaults first, and nothing else until every port is back.
 #[test]
 fn a_model_never_tried_starts_with_the_defaults() {
+    let only = |lost: &[u8]| Check { defaults_only: true, lost: lost.to_vec() };
     let full = other_switch(8, 4);
     let (mut c, mut d) = adopted();
     let set = |c: &mut Control, f: &dyn Fn(&mut Report)| {
@@ -385,27 +386,27 @@ fn a_model_never_tried_starts_with_the_defaults() {
         f(r);
     };
     set(&mut c, &|_| ());
-    assert_eq!(c.first(MAC, at(3)), Some(vec![]));
+    assert_eq!(c.first(MAC, true, at(3)), Some(only(&[])));
     c.configure(MAC, cfg("a=1\n"), place().router).unwrap();
     assert_eq!(d.inform(&mut c, 10), "configure");
     // Confirmed, but port 2 lost its link, then only its power.
     assert_eq!(d.inform(&mut c, 20), "noop");
     set(&mut c, &|r| (r.ports[1].up, r.ports[1].poe_good) = (false, false));
-    assert_eq!(c.first(MAC, at(20)), Some(vec![2]));
+    assert_eq!(c.first(MAC, true, at(20)), Some(only(&[2])));
     set(&mut c, &|r| r.ports[1].poe_good = false);
-    assert_eq!(c.first(MAC, at(100)), Some(vec![2]));
+    assert_eq!(c.first(MAC, true, at(100)), Some(only(&[2])));
     let mut other = c.clone();
     // Back, for long enough.
     set(&mut c, &|_| ());
-    assert_eq!((c.first(MAC, at(110)), c.first(MAC, at(139)), c.first(MAC, at(140))), (Some(vec![]), Some(vec![]), None));
-    assert_eq!(c.first(MAC, at(141)), None);
+    assert_eq!((c.first(MAC, true, at(110)), c.first(MAC, true, at(139)), c.first(MAC, true, at(140))), (Some(only(&[])), Some(only(&[])), None));
+    assert_eq!(c.first(MAC, true, at(141)), None);
     // Or the user says to go on.
     other.retry(MAC).unwrap();
-    assert_eq!(other.first(MAC, at(110)), None);
+    assert_eq!(other.first(MAC, true, at(110)), None);
     // One that has a configuration, after a restart: not again.
     let mut c = restart(&c);
     d.inform(&mut c, 1);
-    assert_eq!(c.first(MAC, at(1)), None);
+    assert_eq!(c.first(MAC, true, at(1)), None);
 }
 
 /// Without the capability a change stops a switch's ports for 40 s.
@@ -587,6 +588,7 @@ fn saved_record() {
         key: Key::new([n; 16]),
         confirmed: old.is_none(),
         old_key: old.map(|k| Key::new([k; 16])),
+        foreign: n == 3,
     };
     let all = vec![s(1, None), s(2, Some(9)), s(3, None)];
     let data = saved::encode(&all);
@@ -610,7 +612,7 @@ fn saved_record() {
 fn a_backups_devices_are_added_and_replace_none() {
     let (mut c, _) = adopted();
     let own: Vec<Saved> = c.saved().cloned().collect();
-    let other = Saved { mac: [2, 0, 0, 0, 0, 9], key: Key::new([5; 16]), confirmed: true, old_key: None };
+    let other = Saved { mac: [2, 0, 0, 0, 0, 9], key: Key::new([5; 16]), confirmed: true, old_key: None, foreign: false };
     let stale = Saved { key: Key::new([6; 16]), ..own[0].clone() };
     c.merge(&[stale, other.clone()]).unwrap();
     assert_eq!(c.saved().cloned().collect::<Vec<_>>(), [own[0].clone(), other]);
@@ -634,7 +636,7 @@ const NETS: &[switch::Net<'_>] = &[
 const ROUTER: Mac = [2, 0, 0, 0, 1, 1];
 
 fn splan(r: &Report, here: &str, management: Option<&str>, w: &[switch::Wish]) -> Result<switch::Plan, switch::PlanError> {
-    switch::plan(r, switch::Site { here, nets: NETS, router: ROUTER, tagged: tagged_management(r) }, management, w, LOGIN)
+    switch::plan(r, switch::Site { here, nets: NETS, router: ROUTER, tagged: tagged_management(r), foreign: false }, management, w, LOGIN)
 }
 
 fn wish(idx: u8, network: Option<&str>, tagged: Option<&[&str]>) -> switch::Wish {
@@ -708,7 +710,7 @@ fn no_configuration_where_it_could_cut_the_switch_off() {
     assert_eq!(plan(&r, &[wish(9, None, None)]), Switch(SwitchError::Port(9)));
     assert_eq!(plan(&Report { model: "USMINI".into(), ..r.clone() }, &[]), Unknown);
     let clash = [switch::Net { name: "lan", vlan: 0 }, switch::Net { name: "x", vlan: 1 }];
-    assert_eq!(switch::plan(&r, switch::Site { here: "lan", nets: &clash, router: ROUTER, tagged: false }, None, &[], LOGIN), Err(Switch(SwitchError::Vlan(1))));
+    assert_eq!(switch::plan(&r, switch::Site { here: "lan", nets: &clash, router: ROUTER, tagged: false, foreign: false }, None, &[], LOGIN), Err(Switch(SwitchError::Vlan(1))));
 }
 
 /// Two devices of ours, adopted.
@@ -856,7 +858,7 @@ fn a_switch_that_just_moved_is_not_taken_for_untagged_there() {
     let mut c = restart(&c);
     c.inform(&d.report(), there, [1; 16], at(1));
     assert!(!c.device(MAC).unwrap().tagged());
-    let base = |r: &Report| switch::Site { here: "iot", nets: NETS, router: ROUTER, tagged: false }.base(r).map(String::from);
+    let base = |r: &Report| switch::Site { here: "iot", nets: NETS, router: ROUTER, tagged: false, foreign: false }.base(r).map(String::from);
     assert_eq!(base(&hears(1, &[1, 20], 5)).as_deref(), Some("lan"));
     assert_eq!(base(&hears(1, &[1], 5)).as_deref(), Some("iot"), "adopted there, untagged");
 }
@@ -869,4 +871,87 @@ fn the_usc8_configuration_is_the_tested_one() {
     let ports = [tv, port(5, 20, Tagged::All)];
     let c = usc8().config(LOGIN, &[10, 20], &ports, &[1], 20).unwrap();
     assert_eq!((c.to_text().len(), version("", &c).as_str()), (1868, "b1297527d9463287"));
+}
+
+/// Another controller's device: listed, then ours with its key, its settings
+/// untouched until it is configured, and then told apart from the controller's.
+#[test]
+fn a_device_is_taken_over_with_its_key() {
+    let theirs = Key::new([9; 16]);
+    // A version that would mean "tagged management" if it were ours.
+    let mut d = Dev { key: theirs, version: "f123456789abcdef".into(), ..Dev::new() };
+    let mut c = control();
+    assert_eq!(c.take(MAC, theirs, at(0)), Err(ControlError::NotForeign), "not seen yet");
+    assert_eq!(d.inform(&mut c, 1), "404");
+    assert_eq!(c.take(MAC, Key::FACTORY, at(1)), Err(ControlError::FactoryKey));
+    assert_eq!(c.adopt(MAC, [7; 16], at(1)), Err(ControlError::NotWaiting));
+    // A wrong key: said so, and nothing taken.
+    c.take(MAC, Key::new([8; 16]), at(1)).unwrap();
+    assert_eq!((d.inform(&mut c, 2), c.saved().count()), ("404", 0));
+    assert_eq!(c.others(at(2)).next().unwrap().key, Some((Key::new([8; 16]), true)));
+    c.take(MAC, theirs, at(3)).unwrap();
+    let a = c.inform(&d.report(), place(), [4; 16], at(4));
+    assert!(a.save);
+    assert_eq!((d.take(&a), d.system.clone(), d.key), ("noop", None, theirs));
+    let own = Saved { mac: MAC, key: theirs, confirmed: true, old_key: None, foreign: true };
+    assert_eq!((c.saved().cloned().collect::<Vec<_>>(), c.others(at(4)).count()), (vec![own.clone()], 0));
+    let dev = c.device(MAC).unwrap();
+    assert!(dev.adopted() && dev.foreign() && !dev.tagged());
+    // Still so after a restart.
+    let mut c = restart(&c);
+    assert_eq!(d.inform(&mut c, 1), "noop");
+    assert!(!c.device(MAC).unwrap().tagged());
+    assert_eq!(c.first(MAC, true, at(1)), None, "never the defaults first");
+    // Its ports are watched over its first configuration.
+    c.configure(MAC, cfg("a=1\n"), place().router).unwrap();
+    let json = |ver: &str, up: bool| {
+        let j = format!(r#"{{"mac":"02:00:00:00:00:08","model":"USL8LPB","version":"7.6.11.1","cfgversion":"{ver}","port_table":[{{"port_idx":1,"up":true}},{{"port_idx":2,"up":{up}}},{{"port_idx":3}}]}}"#);
+        seal_report(MAC, &theirs, true, [1; 16], j.as_bytes())
+    };
+    let a = c.inform(&json(&d.version, true), place(), [2; 16], at(10));
+    assert_eq!(d.take(&a), "configure");
+    assert!(c.device(MAC).unwrap().foreign(), "until it has it");
+    let a = c.inform(&json(&d.version, false), place(), [3; 16], at(20));
+    assert!(a.save && !c.device(MAC).unwrap().foreign());
+    let check = |lost: &[u8]| Some(Check { defaults_only: false, lost: lost.to_vec() });
+    assert_eq!(c.first(MAC, true, at(20)), check(&[2]));
+    c.inform(&json(&d.version, true), place(), [4; 16], at(30));
+    assert_eq!((c.first(MAC, false, at(30)), c.first(MAC, false, at(60))), (check(&[]), None));
+    // Later ones are not watched.
+    c.configure(MAC, cfg("a=2\n"), place().router).unwrap();
+    assert_eq!(d.take(&c.inform(&json(&d.version, true), place(), [5; 16], at(70))), "configure");
+    assert_eq!(c.first(MAC, true, at(70)), None);
+}
+
+/// Reset before its key was used: the factory key takes nothing over.
+#[test]
+fn a_device_reset_before_it_is_taken_over() {
+    let mut d = Dev { key: Key::new([9; 16]), ..Dev::new() };
+    let mut c = control();
+    d.inform(&mut c, 0);
+    c.take(MAC, d.key, at(1)).unwrap();
+    let old = d.key;
+    d = Dev::new();
+    assert_eq!((d.inform(&mut c, 2), c.saved().count()), ("404", 0));
+    assert_eq!(c.others(at(2)).next().map(|o| (o.factory, o.key)), Some((true, None)));
+    assert_eq!(c.take(MAC, old, at(3)), Err(ControlError::NotForeign));
+    c.adopt(MAC, [7; 16], at(3)).unwrap();
+    assert!(!c.device(MAC).unwrap().foreign());
+}
+
+/// Nothing but where it hears the router says which VLAN is its own.
+#[test]
+fn one_taken_over_must_hear_the_router() {
+    let plan = |r: &Report, here| {
+        let site = switch::Site { here, nets: NETS, router: ROUTER, tagged: false, foreign: true };
+        switch::plan(r, site, None, &[], LOGIN).map(|p| p.network)
+    };
+    let unclear = Err(switch::PlanError::Unclear);
+    assert_eq!(plan(&switch_report(Some(1)), "lan"), unclear);
+    assert_eq!(plan(&hears(1, &[20], 1), "lan"), unclear, "tagged, and reporting from the untagged one");
+    assert_eq!(plan(&hears(1, &[1], 90), "lan"), unclear, "too long ago");
+    assert_eq!(plan(&hears(1, &[1], 1), "lan"), Ok("lan".into()));
+    // Another switch untags iot towards it, or its own address is in iot.
+    assert_eq!(plan(&hears(1, &[1], 1), "iot"), Ok("iot".into()));
+    assert_eq!(plan(&hears(1, &[1, 20], 1), "iot"), Ok("lan".into()));
 }

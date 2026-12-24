@@ -979,6 +979,17 @@
   <div id="rstbody"></div>
   <div class="row"><button id="rstgo" class="danger">Restore and reboot</button><button type="button" id="rstoff" class="danger">Restore and power off</button><button type="button" class="plain" id="rstcancel">Cancel</button></div>
 </dialog>
+<dialog id="keydlg">
+  <h3>Take over this device?</h3>
+  <form id="keyform" autocomplete="off">
+    <p class="msg">This router becomes the controller of <b id="keyname"></b>. The device is not reset: it keeps its settings until you set its ports here.</p>
+    <label>Its key<input id="keyval" type="password" required autocomplete="off" spellcheck="false" placeholder="32 characters"></label>
+    <p class="hint">The key its controller gave it. Log in to the device over SSH and run <code>grep authkey /etc/persistent/cfg/mgmt</code>. It is as secret as a password.</p>
+    <p class="hint">Do not press Forget in the old controller while the device still reports there: that resets it.</p>
+    <div id="keymsg" class="msg err"></div>
+    <div class="row"><button>Take over</button><button type="button" class="plain" id="keycancel">Cancel</button></div>
+  </form>
+</dialog>
 <dialog id="askdlg">
   <h3 id="asktitle"></h3>
   <p id="asktext" class="msg"></p>
@@ -4295,21 +4306,48 @@
   var renderRouteTable = island(() => $("rtab"), () => /* @__PURE__ */ a2(RouteTable, {}));
 
   // src/pages/unifi.tsx
-  async function act(what, d4) {
+  async function act(what, d4, key) {
     let text = "The router does not answer.";
     try {
-      const { r: r4, j: j4 } = await api("POST", `/api/unifi/${what}?mac=${encodeURIComponent(d4.mac)}`);
+      const { r: r4, j: j4 } = await api("POST", `/api/unifi/${what}?mac=${encodeURIComponent(d4.mac)}`, key ? { body: key, type: "text/plain" } : {});
       text = r4.ok ? "" : j4.error;
     } catch {
     }
     $("unifimsg").textContent = text;
+    return text;
   }
   var name = (d4) => d4.hostname || d4.mac;
   async function adopt(d4) {
     if (await ask("Adopt this device?", `This router becomes the controller of ${name(d4)}. The device's new key is sent under the public factory key: adopt only on a network you trust.`, "Adopt")) await act("adopt", d4);
   }
+  var keyIn = (s4) => /^(?:[\w.]*authkey=)?([0-9a-f]{32})$/i.exec(s4.trim())?.[1] ?? null;
+  function take(d4) {
+    const dlg = $("keydlg"), val = $("keyval"), msg = $("keymsg");
+    const close = () => {
+      val.value = msg.textContent = "";
+      dlg.close();
+    };
+    $("keyname").textContent = name(d4);
+    val.value = msg.textContent = "";
+    $("keycancel").onclick = close;
+    dlg.oncancel = close;
+    $("keyform").onsubmit = async (e4) => {
+      e4.preventDefault();
+      const key = keyIn(val.value);
+      if (!key) {
+        msg.textContent = "That is not a key: 32 digits and letters from a to f.";
+        return;
+      }
+      const err = await act("take", d4, key);
+      if (err) msg.textContent = err;
+      else close();
+    };
+    dlg.showModal();
+  }
   async function forget(d4) {
-    if (d4.state === "leaving") {
+    if (d4.foreign && d4.state === "adopted") {
+      if (await ask("Let this device go?", `${name(d4)} is not reset: it keeps its settings and its key. Send it back to its old controller with set-inform; until then it is listed as managed elsewhere.`, "Let go")) await act("drop", d4);
+    } else if (d4.state === "leaving") {
       if (await ask("Remove it now?", `${name(d4)} has not been seen in factory state. If it still has this router's key, only its reset button frees it.`, "Remove", true)) await act("drop", d4);
     } else if (await ask("Forget this device?", `${name(d4)} is reset to factory settings: its configuration is gone and its network stops for a minute or two.`, "Reset and forget", true)) await act("forget", d4);
   }
@@ -4319,10 +4357,13 @@
     if (d4.state === "reset") return ["Was reset", "It is in factory state again: adopt it again, or forget it."];
     if (d4.seen_s === null) return ["Not seen yet", "It has not reported since the router started."];
     if (d4.support === null && d4.seen_s <= 60) return ["Watched", "It reports to this router, which cannot configure this model or firmware."];
+    if (d4.foreign && d4.seen_s <= 60) return ["Taken over", "It takes orders from this router, and runs the settings of its old controller until you set its ports here."];
     return d4.seen_s > 60 ? ["Not reporting", "Off, or not reachable."] : ["Connected", "It takes orders from this router."];
   }
   function waitingState(d4) {
-    if (!d4.factory) return ["Managed elsewhere", "It has another controller's key. Reset it to factory settings to use it here."];
+    if (!d4.factory && d4.key === "checking") return ["Checking the key", "With its next report, within a minute."];
+    if (!d4.factory && d4.key === "wrong") return ["Wrong key", "Its reports do not open with that key. Nothing was changed."];
+    if (!d4.factory) return ["Managed elsewhere", d4.reports ? "It has another controller's key, and it calls this router: take it over with that key, or reset it." : "It has another controller's key. Reset it to factory settings, or point it here with set-inform to take it over."];
     return d4.reports ? ["Ready", "In factory state, and it calls this router."] : ["Found", "In factory state. It has not called this router yet."];
   }
   var seen = (s4) => s4 === null ? "–" : s4 < 15 ? "now" : `${dur(s4)} ago`;
@@ -4382,7 +4423,7 @@
   }
   var speed = (p4) => !p4.up ? "no link" : p4.speed >= 1e3 ? `${p4.speed / 1e3} Gbit/s` : `${p4.speed} Mbit/s`;
   function mismatch(d4, p4, want, nets2) {
-    if (d4.config !== "applied" && d4.config !== "checking" || p4.uplink) return "";
+    if (d4.config !== "applied" && d4.config !== "checking" && d4.config !== "lost" || p4.uplink) return "";
     if (want?.enabled === false) return p4.up ? "still on" : "";
     if (want?.poe === false && p4.poe) return "still supplies power";
     const vlan = (n4) => !n4 || n4 === base(d4) ? 1 : nets2.find((x4) => x4.name === n4)?.vlan;
@@ -4395,6 +4436,7 @@
     waiting: ["Waiting", "The switch gets this with its next report, within about 10 s, after any other device that is being changed."],
     sent: ["Sent", "Waiting for the switch to confirm it. The first configuration can stop its ports for a minute."],
     first: ["First configuration", "With the defaults only, as this model was never tried. Your settings follow once every port has been back for half a minute."],
+    lost: ["Look at the ports", ""],
     checking: ["Not moved yet", ""],
     applied: ["Applied", "The switch has this configuration."],
     failed: ["Failed", "The switch did not confirm it within 3 minutes. It is not sent again by itself."],
@@ -4421,8 +4463,12 @@
         /* @__PURE__ */ a2("input", { type: "checkbox", "data-x": true, checked: !!row, onChange: (e4) => manage(e4.currentTarget.checked) }),
         /* @__PURE__ */ a2("span", { children: "Set this switch's ports from here" })
       ] }),
-      !row ? /* @__PURE__ */ a2("p", { class: "hint", children: "Off: it keeps the configuration it has, and is only watched. Turning this on replaces its whole configuration with the one below." }) : /* @__PURE__ */ a2($2, { children: [
-        text && /* @__PURE__ */ a2("p", { class: d4.config === "failed" || d4.config === "refused" ? "warn" : "hint", "data-state": d4.config, children: [
+      !row ? /* @__PURE__ */ a2("p", { class: "hint", children: [
+        "Off: it keeps the configuration it has",
+        d4.foreign && ", from its old controller",
+        ", and is only watched. Turning this on replaces its whole configuration with the one below."
+      ] }) : /* @__PURE__ */ a2($2, { children: [
+        text && /* @__PURE__ */ a2("p", { class: ["failed", "refused", "lost"].includes(d4.config) ? "warn" : "hint", "data-state": d4.config, children: [
           /* @__PURE__ */ a2("b", { children: [
             text,
             "."
@@ -4431,14 +4477,19 @@
           d4.problem ?? why,
           " ",
           d4.config === "failed" && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "Send again" }),
-          d4.config === "first" && d4.problem && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "Go on anyway" })
+          d4.config === "first" && d4.problem && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "Go on anyway" }),
+          d4.config === "lost" && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "That is fine" })
         ] }),
+        d4.foreign && /* @__PURE__ */ a2("p", { class: "warn", children: "It still runs the settings of its old controller, which this router cannot read. Set every port below as it is there before you save: all of it is sent at once. A port left as it is here gets every network." }),
         d4.support === "untested" && /* @__PURE__ */ a2(Rows, { list: one, path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2($2, { children: [
           /* @__PURE__ */ a2("label", { class: "check", children: [
             /* @__PURE__ */ a2(Check, { k: "untested" }),
             /* @__PURE__ */ a2("span", { children: "Use this model though leatos was never tried with it" })
           ] }),
-          !row.f.untested && /* @__PURE__ */ a2("p", { class: "warn", children: "Switches of this family take the same configuration as far as is known, but nobody tried this one. If it goes wrong, only its reset button helps, and its ports are down until then. leatos sends the defaults first and waits for every port to come back." })
+          !row.f.untested && /* @__PURE__ */ a2("p", { class: "warn", children: [
+            "Switches of this family take the same configuration as far as is known, but nobody tried this one. If it goes wrong, only its reset button helps, and its ports are down until then. ",
+            d4.foreign ? "leatos watches that every port comes back." : "leatos sends the defaults first and waits for every port to come back."
+          ] })
         ] }) }),
         /* @__PURE__ */ a2(Rows, { list: one, path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2($2, { children: [
           /* @__PURE__ */ a2("label", { children: [
@@ -4549,16 +4600,18 @@
         if (!openMacs.delete(d4.mac)) openMacs.add(d4.mac);
         draw();
       }]] : [],
-      [d4.state === "leaving" ? "Remove now" : "Forget", () => forget(d4)]
+      [d4.state === "leaving" ? "Remove now" : d4.foreign && d4.state === "adopted" ? "Let go" : "Forget", () => forget(d4)]
     ], below: (d4) => openMacs.has(d4.mac) && d4.ports?.length ? /* @__PURE__ */ a2("tr", { class: "oedit", children: /* @__PURE__ */ a2("td", { colSpan: 8, children: /* @__PURE__ */ a2(Ports, { d: d4 }) }) }) : null }), $("unifiadopted"));
     J(
       !u4 ? /* @__PURE__ */ a2("p", { class: "hint", children: "Off. Turn it on below to look for UniFi switches and access points." }) : /* @__PURE__ */ a2($2, { children: [
-        list.length ? /* @__PURE__ */ a2(Table, { list, state: waitingState, buttons: (d4) => d4.factory && can ? [["Adopt", () => adopt(d4)]] : [] }) : /* @__PURE__ */ a2("p", { class: "hint", children: [
+        list.length ? /* @__PURE__ */ a2(Table, { list, state: waitingState, buttons: (d4) => !can ? [] : d4.factory ? [["Adopt", () => adopt(d4)]] : d4.reports ? [["Take over", () => take(d4)]] : [] }) : /* @__PURE__ */ a2("p", { class: "hint", children: [
           "No ",
           ours2.length ? "other " : "",
           "devices seen on ",
           u4.networks.join(", "),
-          " yet. A device in factory state shows up within a minute; one that another controller manages has to be reset first."
+          " yet. A device in factory state shows up within a minute; one that another controller manages has to be reset, or sent here with ",
+          /* @__PURE__ */ a2("code", { children: "set-inform http://ROUTER:8080/inform" }),
+          " on the device."
         ] }),
         u4.can_adopt === false && /* @__PURE__ */ a2("p", { class: "hint", children: "Devices cannot be adopted: this router has nowhere to keep their keys." })
       ] }),
@@ -6013,7 +6066,7 @@ AllowedIPs = ${allowed}
     };
     const pin = (name2) => {
       const i4 = byName[name2];
-      const take = (e4) => {
+      const take2 = (e4) => {
         const inp = e4.currentTarget.closest("label").querySelector("input");
         inp.value = i4?.mac ?? "";
         inp.dispatchEvent(new Event("change", { bubbles: true }));
@@ -6032,7 +6085,7 @@ AllowedIPs = ${allowed}
               defaultValue: saved2(`port.${name2}.mac`)
             }
           ),
-          /* @__PURE__ */ a2("button", { type: "button", class: "plain", title: "Pin this port to the NIC it is on now", disabled: !i4, onClick: take, children: "Use this NIC's" })
+          /* @__PURE__ */ a2("button", { type: "button", class: "plain", title: "Pin this port to the NIC it is on now", disabled: !i4, onClick: take2, children: "Use this NIC's" })
         ] }),
         /* @__PURE__ */ a2("span", { class: "hint", children: pinState(name2) })
       ] });

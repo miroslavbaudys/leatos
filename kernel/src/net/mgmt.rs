@@ -42,6 +42,7 @@
 //!
 //! - `POST /api/unifi/{adopt,forget,drop,retry}?mac=…`: a UniFi device
 //!   (docs/unifi-devices.md §7); 409 with the reason if it cannot be.
+//!   `POST /api/unifi/take?mac=…`: another controller's; body = its key (§11).
 //! - `GET /api/backup` (Basic auth only: the password, not a session): the
 //!   full backup, config with secrets + DHCP leases + UniFi devices' keys (docs/backup.md).
 //!   `POST /api/restore/check`: what restoring the body would do;
@@ -244,7 +245,7 @@ pub enum StoreOp {
     /// Create or format the data partition (`datapart::run`).
     Data(cli::StorageArg),
     /// Adopt or let go a UniFi device (`net::unifi`).
-    Unifi(api::UnifiAct, [u8; 6]),
+    Unifi(api::UnifiAct, [u8; 6], Option<unifi_proto::Key>),
     /// Read a page of the saved log (`datapart::log_disk_json`): the
     /// result is the response's JSON.
     LogRead(Option<u64>),
@@ -685,7 +686,7 @@ impl Mgmt {
                     false,
                 )
             }
-            (StoreOp::Unifi(act, m), Ok(_)) => {
+            (StoreOp::Unifi(act, m, _), Ok(_)) => {
                 println!(
                     "  mgmt            : unifi {act:?} {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
                     m[0], m[1], m[2], m[3], m[4], m[5]
@@ -999,7 +1000,14 @@ impl Mgmt {
                 self.conns[i].respond_json(200, "{\"ok\":true}");
             }
             Route::Unifi(act, mac) => {
-                self.op = Some((Some(i), StoreOp::Unifi(act, mac)));
+                // In the body, not the URL: it is a secret.
+                let body = core::mem::take(&mut self.conns[i].body);
+                let key = core::str::from_utf8(&body).ok().and_then(|t| unifi_proto::Key::from_hex(t.trim()));
+                if act == api::UnifiAct::Take && key.is_none() {
+                    self.conns[i].error(422, "that is not a device's key: 32 hex digits");
+                    return;
+                }
+                self.op = Some((Some(i), StoreOp::Unifi(act, mac, key)));
                 self.op_busy = true;
             }
             Route::Log => {
@@ -1264,7 +1272,7 @@ impl Mgmt {
             st[c.upload_len..end].copy_from_slice(step.body);
             c.crc = boot_image::crc32(c.crc, step.body);
             c.upload_len = end;
-        } else if matches!(c.route, Some(Route::ConfigPut | Route::RestoreCheck | Route::Restore { .. }))
+        } else if matches!(c.route, Some(Route::ConfigPut | Route::RestoreCheck | Route::Restore { .. } | Route::Unifi(..)))
             && c.responded_at.is_none()
         {
             c.body.extend_from_slice(step.body);

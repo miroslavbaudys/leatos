@@ -47,9 +47,12 @@ fn plan(data: &[u8]) {
         .collect();
     let (here, management) = (NAMES[usize::from(next() % 4)], NAMES.get(usize::from(next() % 5)).copied());
     let login = Login { name: "leatos", password_hash: "$6$a$b" };
-    let site = Site { here, nets: &nets, router: ROUTER, tagged: next() % 2 == 1 };
+    let site = Site { here, nets: &nets, router: ROUTER, tagged: next() % 2 == 1, foreign: next() % 2 == 1 };
     let Ok(p) = switch::plan(&r, site, management, &wishes, login) else { return };
     let c = p.cfg;
+    // One taken over: only when its own VLAN is known.
+    let own = nets.iter().find(|n| n.name == here).map_or(0, |n| n.vlan);
+    assert!(!site.foreign || heard.2 < 60 && (1..=8).contains(&heard.0) && (host.vlan == 1 || own > 1 && host.vlan == own));
     // Never to a network where the router was not just heard.
     if p.network != here {
         let to = nets.iter().find(|n| n.name == p.network).unwrap().vlan;
@@ -99,6 +102,8 @@ fuzz_target!(|data: &[u8]| {
     let mut store: Vec<Saved> = Vec::new();
     // When each was last heard with a key of its own (or the start).
     let mut heard = [0u64; 3];
+    // It has a key that is not ours: dropped here while it kept it.
+    let mut theirs = [false; 3];
     let mut now = Now { mono_ms: 0, unix_ms: 0 };
     let mut n = 0u8;
     for op in data.as_chunks::<2>().0.iter().take(300) {
@@ -125,7 +130,7 @@ fuzz_target!(|data: &[u8]| {
                 // its key: its reset button, as for one removed.
                 if a.save && a.body.is_none() {
                     assert!(now.mono_ms - heard[i] >= 60_000, "dropped while it reports");
-                    keys[i] = Key::FACTORY;
+                    (keys[i], theirs[i]) = (Key::FACTORY, false);
                 }
                 if real && !key.is_factory() && a.body.is_some() {
                     heard[i] = now.mono_ms;
@@ -136,7 +141,7 @@ fuzz_target!(|data: &[u8]| {
                 let managed = store.iter().find(|s| s.mac == m);
                 let Some(b) = a.body else {
                     // A device of ours with a key of its own is always heard.
-                    assert!(!real || key.is_factory() || managed.is_none(), "locked out");
+                    assert!(!real || key.is_factory() || managed.is_none() || theirs[i], "locked out");
                     continue;
                 };
                 let text = Packet::parse(&b).unwrap().open(&key).expect("sealed with the sender's key");
@@ -149,12 +154,22 @@ fuzz_target!(|data: &[u8]| {
                         keys[i] = s.key;
                     }
                 } else {
+                    theirs[i] = false;
                     assert!(!text.contains("authkey"));
                     assert!(real, "a guessed key");
                     if real && arg < 128 && text.contains("setdefault") {
                         keys[i] = Key::FACTORY;
                     }
                 }
+            }
+            // Taken over with the key it has, or a wrong one.
+            5 if op & 8 != 0 => {
+                let right = arg < 128;
+                let key = if right { keys[i] } else { Key::new(random(n)) };
+                let known = c.device(m).is_some();
+                let r = c.take(m, key, now);
+                assert!(r.is_err() || !known && !key.is_factory());
+                assert!(c.device(m).is_some() == known, "ours before it reported with the key");
             }
             5 => {
                 if c.adopt(m, random(n), now).is_ok() {
@@ -168,12 +183,16 @@ fuzz_target!(|data: &[u8]| {
                     1 => drop(c.leave(m)),
                     // Only when it is gone: its key goes too.
                     2 if c.forget(m) => {
-                        keys[i] = Key::FACTORY;
+                        if op & 8 != 0 {
+                            theirs[i] = !keys[i].is_factory();
+                        } else {
+                            (keys[i], theirs[i]) = (Key::FACTORY, false);
+                        }
                         store = c.saved().cloned().collect();
                     }
                     3 if op & 8 != 0 => drop(c.retry(m)),
                     3 => c.unconfigure(m),
-                    0 => drop(c.first(m, now)),
+                    0 => drop(c.first(m, op & 8 != 0, now)),
                     _ => c.expire(now),
                 }
                 if op & 32 != 0 {

@@ -14,6 +14,9 @@
 //!   device is being adopted, and never a configuration (it holds
 //!   passwords): a device that comes back with it is listed as reset, for a
 //!   person to adopt again.
+//! - A device of another controller is taken over with that controller's key
+//!   ([`Control::take`]), given by a person, and only once a report opens
+//!   with it. It keeps running what it has until it is configured.
 //! - A device let go ([`Control::leave`]) keeps its key here until it is seen
 //!   without it: nobody has to press a reset button for a lost answer.
 //! - A configuration that a device does not confirm is sent
@@ -108,6 +111,10 @@ pub struct Saved {
     pub confirmed: bool,
     /// The key before, while the new one is not confirmed.
     pub old_key: Option<Key>,
+    /// Taken over ([`Control::take`]), and no configuration of ours applied
+    /// yet: it runs the one of the controller before, whose version says
+    /// nothing here.
+    pub foreign: bool,
 }
 
 impl Saved {
@@ -134,8 +141,8 @@ pub enum Delivery {
     Failed,
 }
 
-/// A switch never tried before must have its links back for this long after
-/// its first configuration, before it gets another one.
+/// After its first configuration a switch must have its links back for this
+/// long: only then one never tried before gets another one.
 const SETTLE_MS: u64 = 30_000;
 
 /// A switch's first configuration under way ([`Control::first`]).
@@ -145,12 +152,23 @@ struct First {
     before: Vec<(u8, bool, bool)>,
     /// All of them are back since then.
     good_ms: Option<u64>,
+    /// [`Check::defaults_only`].
+    defaults: bool,
+}
+
+/// How a first configuration goes ([`Control::first`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Check {
+    /// It may only be sent the defaults yet.
+    pub defaults_only: bool,
+    /// Ports that lost their link or their power since.
+    pub lost: Vec<u8>,
 }
 
 impl First {
-    fn of(r: &Report) -> First {
+    fn of(r: &Report, defaults: bool) -> First {
         let state = |p: &unifi_proto::report::Port| (p.idx, p.up, p.poe_good);
-        First { before: r.ports.iter().map(state).filter(|p| p.1 || p.2).collect(), good_ms: None }
+        First { before: r.ports.iter().map(state).filter(|p| p.1 || p.2).collect(), good_ms: None, defaults }
     }
 
     fn lost(&self, r: &Report) -> Vec<u8> {
@@ -234,7 +252,13 @@ impl Device {
     /// report from there can still name the version before.
     pub fn tagged(&self) -> bool {
         let sent = |w: &Wanted| in_tagged(&w.system) && self.place.as_ref().is_some_and(|p| p.router == w.router);
-        self.report.as_ref().is_some_and(tagged_management) || self.wanted.as_ref().is_some_and(sent)
+        let ours = !self.saved.foreign;
+        ours && self.report.as_ref().is_some_and(tagged_management) || self.wanted.as_ref().is_some_and(sent)
+    }
+
+    /// It still runs another controller's configuration ([`Saved::foreign`]).
+    pub fn foreign(&self) -> bool {
+        self.saved.foreign
     }
 
     /// `None`: no configuration set.
@@ -251,12 +275,15 @@ pub struct Other {
     pub version: String,
     pub hostname: String,
     /// In factory state: can be adopted. If not, it has another
-    /// controller's key and must be reset first.
+    /// controller's key: it must be reset first, or taken over with that key.
     pub factory: bool,
     /// It reports to this router, not only announces itself.
     pub informs: bool,
     pub place: Place,
     pub seen_ms: u64,
+    /// The key to take it over with, and whether a report since did not open
+    /// with it ([`Control::take`]).
+    pub key: Option<(Key, bool)>,
 }
 
 /// What to do with a report.
@@ -278,6 +305,10 @@ pub enum ControlError {
     Unknown,
     /// Not listed as a device in factory state.
     NotWaiting,
+    /// Not listed as another controller's device that reports here.
+    NotForeign,
+    /// The factory key takes nothing over: [`Control::adopt`].
+    FactoryKey,
 }
 
 /// All devices.
@@ -341,6 +372,7 @@ impl Control {
             if d.saved.confirmed {
                 d.saved.old_key = Some(d.saved.key);
             }
+            d.saved.foreign = false;
             (d.saved.key, d.saved.confirmed, d.reset) = (key, false, false);
             (d.leaving, d.given_ms) = (false, None);
             // All for the network it was in before the reset.
@@ -353,9 +385,28 @@ impl Control {
         if self.devices.len() >= MAX_DEVICES {
             return Err(ControlError::Full);
         }
-        let saved = Saved { mac, key, confirmed: false, old_key: None };
+        let saved = Saved { mac, key, confirmed: false, old_key: None, foreign: false };
         self.devices.insert(mac, Device::new(saved, None));
         self.others.retain(|o| o.mac != mac);
+        Ok(())
+    }
+
+    /// Takes over a device that another controller manages, with the key it
+    /// has from there: from its next report that opens with it, it is ours
+    /// ([`Answer::save`]). Until then nothing changes, for the device neither.
+    pub fn take(&mut self, mac: Mac, key: Key, now: Now) -> Result<(), ControlError> {
+        if key.is_factory() {
+            return Err(ControlError::FactoryKey);
+        }
+        if !self.others(now).any(|o| o.mac == mac && o.informs && !o.factory) {
+            return Err(ControlError::NotForeign);
+        }
+        if self.devices.len() >= MAX_DEVICES {
+            return Err(ControlError::Full);
+        }
+        if let Some(o) = self.others.iter_mut().find(|o| o.mac == mac) {
+            o.key = Some((key, false));
+        }
         Ok(())
     }
 
@@ -386,18 +437,20 @@ impl Control {
         Ok(())
     }
 
-    /// For a model that was not tried: `Some` while it may only be sent the
-    /// defaults, with the ports that lost their link or their power since.
-    /// From its first report until the defaults are applied and every port
-    /// is back for [`SETTLE_MS`]; [`Control::retry`] ends it too. Not known
-    /// any more after a restart: then `None`, it has a configuration.
-    pub fn first(&mut self, mac: Mac, now: Now) -> Option<Vec<u8>> {
+    /// `Some` while a device's first configuration is not known to be good:
+    /// until it is applied and every port is back for [`SETTLE_MS`], or
+    /// [`Control::retry`]. For a model that was not tried (`untested`), from
+    /// its first report, and it may only be sent the defaults. For one taken
+    /// over, from when that is sent: all at once, as it has settings already,
+    /// which the defaults would open. Not known any more after a restart:
+    /// then `None`, it has a configuration.
+    pub fn first(&mut self, mac: Mac, untested: bool, now: Now) -> Option<Check> {
         let d = self.devices.get_mut(&mac)?;
         let r = d.report.as_ref()?;
         // What it was given with its key.
-        if r.cfgversion == cfgversion([0; 8]) {
-            d.first.get_or_insert_with(|| First::of(r));
-            return Some(Vec::new());
+        if untested && !d.saved.foreign && r.cfgversion == cfgversion([0; 8]) {
+            d.first.get_or_insert_with(|| First::of(r, true));
+            return Some(Check { defaults_only: true, lost: Vec::new() });
         }
         let applied = d.delivery() == Some(Delivery::Applied);
         let f = d.first.as_mut()?;
@@ -408,7 +461,7 @@ impl Control {
             d.first = None;
             return None;
         }
-        Some(lost)
+        Some(Check { defaults_only: f.defaults, lost })
     }
 
     /// Send the device nothing (more): it keeps what it has.
@@ -466,6 +519,7 @@ impl Control {
             informs: false,
             place,
             seen_ms: now.mono_ms,
+            key: None,
         });
     }
 
@@ -494,6 +548,17 @@ impl Control {
             let r = read(&Key::FACTORY);
             let factory = r.is_some();
             let r = r.unwrap_or_default();
+            // Reset meanwhile: no key to try any more.
+            let key = self.others(now).find(|o| o.mac == mac).and_then(|o| o.key).filter(|_| !factory);
+            if let Some((key, _)) = key
+                && read(&key).is_some()
+                && self.devices.len() < MAX_DEVICES
+            {
+                let saved = Saved { mac, key, confirmed: true, old_key: None, foreign: true };
+                self.devices.insert(mac, Device::new(saved, None));
+                self.others.retain(|o| o.mac != mac);
+                return Answer { save: true, ..self.inform(body, place, iv, now) };
+            }
             self.other(Other {
                 mac,
                 model: r.model,
@@ -503,6 +568,7 @@ impl Control {
                 informs: true,
                 place,
                 seen_ms: now.mono_ms,
+                key: key.map(|(k, _)| (k, true)),
             });
             return NOT_FOUND;
         };
@@ -536,6 +602,7 @@ impl Control {
                     informs: true,
                     place,
                     seen_ms: now.mono_ms,
+                    key: None,
                 });
                 return Answer { body: None, save: true };
             }
@@ -574,6 +641,7 @@ impl Control {
             let version = version(&inform_url, &w.system);
             if running == version && router == w.router {
                 w.delivery = Delivery::Applied;
+                save |= core::mem::take(&mut d.saved.foreign);
             } else {
                 let sent = match w.delivery {
                     // Applied, but not any more: from the start.
@@ -585,6 +653,9 @@ impl Control {
                     if n >= MAX_SENDS {
                         w.delivery = Delivery::Failed;
                     } else {
+                        if d.saved.foreign && n == 0 {
+                            d.first = d.report.as_ref().map(|r| First::of(r, false));
+                        }
                         (w.delivery, w.sent_ms) = (Delivery::Sent(n + 1), now.mono_ms);
                         let mgmt = mgmt(inform_url, version, None, switch);
                         return answer(&key, &Reply::Configure { mgmt, system: w.system.clone() }, save);

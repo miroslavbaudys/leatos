@@ -312,3 +312,31 @@ their reports, so there is one configuration for all (`unifi_control::switch`, f
   real traffic (it confirms anything), then add it to `TESTED`.
 - **Tests**: `UNIFI_TEST_MODEL="USL16LPB 16 8" scripts/unifi-test.sh` (model, ports, PoE ports),
   `web/test/unifi.test.ts`.
+
+## 11. Taking over a device without a reset: as built
+
+Another controller's device keeps its key when it is sent here (`set-inform
+http://ROUTER:8080/inform` on it), so its reports do not open and it is *Managed elsewhere*. With
+that key it becomes ours and keeps running what it has. Done in QEMU (2026-12-24); **not tried on
+a real device yet**, neither that its firmware takes a new address and another controller's answers
+with its old key.
+
+- **Page and API**: *Take over*; `POST /api/unifi/take?mac=...`, the key as the body, never in the
+  URL. It is on the device: `grep authkey /etc/persistent/cfg/mgmt`. Tried on its next report:
+  *Wrong key* changes nothing, and a later report that opens still counts. The factory key is
+  refused. The key is kept as it is, so the old controller can have the device back.
+- **Nothing is sent** until its ports are set here (`[[unifi.device]]`). leatos cannot read its
+  settings: every port has to be entered as it was before the first save.
+- **`foreign`** (flag 4 of the stored key, `foreign = true` in a backup): from then until our first
+  configuration is applied. Its version is another controller's, so it does not say whether the
+  switch's own address is in a tagged VLAN (§9). Only where it hears the router does; until it
+  hears it nothing is sent. A kernel from before this refuses a stored record with the flag.
+- **First configuration**: with the port settings at once, also for an untested model (§10): the
+  defaults first would open its ports to every network. A port whose link or power does not come
+  back is named (`config` = `lost`); *That is fine* ends that.
+- **Going back**: before our configuration *Let go* (it is not reset), and `set-inform` to the old
+  controller. After it the switch has the login of `[unifi]` instead of the old one, so set an SSH
+  password first, or only a reset is left. *Forget* in the old controller while the device reports
+  there resets it.
+- **Tests**: `UNIFI_TEST_TAKE=1 scripts/unifi-test.sh`, `web/test/unifi.test.ts`, fuzz
+  `unifi_control`.

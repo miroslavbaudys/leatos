@@ -555,6 +555,17 @@
   <div id="rstbody"></div>
   <div class="row"><button id="rstgo" class="danger">Restore and reboot</button><button type="button" id="rstoff" class="danger">Restore and power off</button><button type="button" class="plain" id="rstcancel">Cancel</button></div>
 </dialog>
+<dialog id="keydlg">
+  <h3>Take over this device?</h3>
+  <form id="keyform" autocomplete="off">
+    <p class="msg">This router becomes the controller of <b id="keyname"></b>. The device is not reset: it keeps its settings until you set its ports here.</p>
+    <label>Its key<input id="keyval" type="password" required autocomplete="off" spellcheck="false" placeholder="32 characters"></label>
+    <p class="hint">The key its controller gave it. Log in to the device over SSH and run <code>grep authkey /etc/persistent/cfg/mgmt</code>. It is as secret as a password.</p>
+    <p class="hint">Do not press Forget in the old controller while the device still reports there: that resets it.</p>
+    <div id="keymsg" class="msg err"></div>
+    <div class="row"><button>Take over</button><button type="button" class="plain" id="keycancel">Cancel</button></div>
+  </form>
+</dialog>
 <dialog id="askdlg">
   <h3 id="asktitle"></h3>
   <p id="asktext" class="msg"></p>

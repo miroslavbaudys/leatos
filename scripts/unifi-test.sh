@@ -5,6 +5,7 @@
 #   scripts/unifi-test.sh
 #   LAB_VERBOSE=1 ...              print the consoles
 #   UNIFI_TEST_MODEL="USL16LPB 16 8" ...   another model instead: code, ports, ports with PoE
+#   UNIFI_TEST_TAKE=1 ...          a switch of another controller, taken over with its key
 #   LEATOS_ARCH, QEMU_STORE_BUS, QEMU_NIC, QEMU_SMP, QEMU_ACCEL as scripts/qemu-run.sh
 #
 # Adopt: nothing is adopted by itself; needs a login; only a device seen in
@@ -25,6 +26,10 @@
 # Another model (UNIFI_TEST_MODEL): sent nothing until it is allowed; then the
 #   defaults first, for every port it has, and the port settings only once
 #   every port is back (control: a port without its link holds them up); PoE off.
+# Take over (UNIFI_TEST_TAKE): nothing without its key, or with a wrong one
+#   (control); then ours, and sent nothing until the config names it; the port
+#   settings at once, only when it hears the router (control: not before); a
+#   port that does not come back is named; its key is in no status or log.
 # Control (run here): with the stored keys destroyed the same device is not
 #   ours after the restart.
 set -euo pipefail
@@ -35,6 +40,8 @@ ARCH="${LEATOS_ARCH:-aarch64}"
 PORT="${STORE_TEST_PORT:-18081}"
 INFORM="${UNIFI_TEST_PORT:-18084}"
 read -r MODEL PORTS POE <<<"${UNIFI_TEST_MODEL:-USC8 8 0}"
+TAKE="${UNIFI_TEST_TAKE:-0}"
+[[ "$TAKE" == 0 ]] || read -r MODEL PORTS POE <<<"${UNIFI_TEST_MODEL:-USL8LPB 8 4}"
 URL="http://127.0.0.1:$PORT"
 MAC=02:00:00:00:00:08
 WORK="$(mktemp -d -t leatos-unifi.XXXXXX)"
@@ -115,32 +122,6 @@ TOML
 "$LEATSTORE" put "$WORK/a.img" config "$WORK/config.toml" >/dev/null
 "$LEATSTORE" create "$WORK/b.img" --mib 32 >/dev/null
 
-echo "== adopt"
-boot "$WORK/a.img" adopt
-"$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" --sees "$WORK/sees" --model "$MODEL" --ports "$PORTS" --poe "$POE" --down "$WORK/down" --secs 1200 >"$WORK/fake.log" 2>&1 &
-FPID=$!
-check "the device is found" "waiting factory=true" "$(wait_where 30 "waiting factory=true")"
-sleep 3
-check "it is not adopted by itself, and nothing is stored" "waiting factory=true / " "$(where) / $(record "$WORK/a.img")"
-check "without a login -> 401" 401 "$(code -X POST "$URL/api/unifi/adopt?mac=$MAC")"
-check "a device never seen -> 409" 409 "$(act adopt 02:00:00:00:00:77)"
-check "no MAC -> 400" 400 "$(act adopt "")"
-check "adopt -> 200" 200 "$(act adopt "$MAC")"
-REC="$(record "$WORK/a.img")"
-KEY="${REC:16:32}"
-check "its key is in the store with the answer" "01020000000008 32" "${REC:0:14} ${#KEY}"
-check "it takes the key" adopted "$(wait_where 30 adopted)"
-check "  ... sent once" 1 "$(grep -c 'fake: a key' "$WORK/fake.log" || true)"
-sleep 3
-check "  ... stored as taken, the same" "0102000000000801$KEY" "$(record "$WORK/a.img")"
-check "adopting it again -> 409" 409 "$(act adopt "$MAC")"
-code -u "$AUTH" "$URL/api/log" >/dev/null
-check "the key is in no status, log or console" "0 0 0" \
-  "$(grep -ci "$KEY" "$WORK/status" || true) $(grep -ci "$KEY" "$WORK/resp" || true) $(grep -aci "$KEY" "$LOG" || true)"
-check "the backup has it" "200 1" "$(code -u "$AUTH" "$URL/api/backup") $(grep -c "^key = \"$KEY\"" "$WORK/resp" || true)"
-cp "$WORK/resp" "$WORK/backup.toml"
-
-echo "== configure"
 # The configuration's state and why, or the ports.
 config() {
   curl -s -m 5 -u "$AUTH" -o "$WORK/status" "$URL/api/status" || true
@@ -176,6 +157,89 @@ TOML
   [[ -z "${3:-}" ]] || sed -i.bak "s/^mac = .*/&\\"$'\n'"management = \"$3\"/" "$WORK/new.toml"
   code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/new.toml" "$URL/api/config"
 }
+
+if [[ "$TAKE" == 1 ]]; then
+  echo "== take over"
+  KEY=00112233445566778899aabbccddeeff
+  take() { code -u "$AUTH" -X POST -H 'Content-Type: text/plain' --data-binary "$1" "$URL/api/unifi/take?mac=${2:-$MAC}"; }
+  # What became of the key given: checking, wrong or None.
+  key_state() {
+    where >/dev/null
+    python3 -I -c 'import json,sys
+print(next((w["key"] for w in json.load(open(sys.argv[1]))["unifi"]["waiting"] if w["mac"] == sys.argv[2]), "-"))' "$WORK/status" "$MAC"
+  }
+  foreign() { where >/dev/null; python3 -I -c 'import json,sys
+print(json.load(open(sys.argv[1]))["unifi"]["devices"][0]["foreign"])' "$WORK/status"; }
+  boot "$WORK/a.img" take
+  "$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" --key "$KEY" --sees "$WORK/sees" --model "$MODEL" --ports "$PORTS" --poe "$POE" --down "$WORK/down" --secs 1200 >"$WORK/fake.log" 2>&1 &
+  FPID=$!
+  check "it is found, as another controller's" "waiting factory=false" "$(wait_where 30 "waiting factory=false")"
+  check "it cannot be adopted -> 409" 409 "$(act adopt "$MAC")"
+  check "without a login -> 401" 401 "$(code -X POST --data-binary "$KEY" "$URL/api/unifi/take?mac=$MAC")"
+  check "no key, half a key -> 422; the factory key, a device never seen -> 409" "422 422 409 409" \
+    "$(take "") $(take "${KEY:0:31}") $(take ba86f2bbe107c7c57eb5f2690775c712) $(take "$KEY" 02:00:00:00:00:77)"
+  check "a wrong key: said, nothing taken or stored (control)" "200 wrong waiting factory=false / " \
+    "$(take "${KEY:0:31}0") $(sleep 3; key_state) $(where) / $(record "$WORK/a.img")"
+  check "its key: ours" "200 adopted True" "$(take "$KEY") $(wait_where 30 adopted) $(foreign)"
+  sleep 3
+  check "  ... stored, as taken over" "0102000000000805$KEY" "$(record "$WORK/a.img")"
+  check "  ... and sent nothing: no key, no configuration" 0 "$(grep -c '^fake: ' "$WORK/fake.log" || true)"
+  code -u "$AUTH" "$URL/api/log" >/dev/null
+  check "the key is in no status, log or console" "0 0 0" \
+    "$(grep -ci "$KEY" "$WORK/status" || true) $(grep -ci "$KEY" "$WORK/resp" || true) $(grep -aci "$KEY" "$LOG" || true)"
+  P="[[unifi.device.port]]
+port = $PORTS
+network = \"iot\"
+tagged = []"
+  check "a model never tried -> sent nothing" "200 refused 0" "$(save "$P" '') $(wait_config 10 refused) $(sent)"
+  check "allowed, but it does not hear the router: its VLAN is not known, nothing sent (control)" "200 waiting 0" \
+    "$(save "untested = true
+$P" '') $(sleep 5; config state) $(sent)"
+  LANMAC="$(python3 -I -c 'import json,sys
+print(next(i["mac"] for i in json.load(open(sys.argv[1]))["interfaces"] if i["name"] == "lan0"))' "$WORK/status")"
+  echo "$LANMAC 1" >"$WORK/sees"
+  check "it hears it: its port settings at once, not the defaults first" "1 1 1" \
+    "$(for _ in $(seq 1 30); do [[ "$(sent)" == 1 ]] && break; sleep 1; done; echo 2 >"$WORK/down"; sent) $(has "switch.port.$PORTS.pvid=20") $(has "switch.vlan.1.port.$PORTS.mode=exclude")"
+  check "a port that does not come back is named" "lost yes" \
+    "$(wait_config 30 lost) $([[ "$(config why)" == *"port 2" ]] && echo yes || config why)"
+  : >"$WORK/down"
+  check "back: applied, sent once" "applied 1" "$(wait_config 30 applied) $(sent)"
+  sleep 3
+  check "  ... now as any other of ours" "False 0102000000000801$KEY" "$(foreign) $(record "$WORK/a.img")"
+  stop
+  boot "$WORK/a.img" restart
+  check "after a restart: ours, not sent again" "adopted applied 1" "$(wait_where 30 adopted) $(wait_config 30 applied) $(sleep 3; sent)"
+  stop
+  [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, taken over): PASS" || { echo "UNIFI TEST ($ARCH, taken over): FAIL"; exit 1; }
+  exit 0
+fi
+
+echo "== adopt"
+boot "$WORK/a.img" adopt
+"$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" --sees "$WORK/sees" --model "$MODEL" --ports "$PORTS" --poe "$POE" --down "$WORK/down" --secs 1200 >"$WORK/fake.log" 2>&1 &
+FPID=$!
+check "the device is found" "waiting factory=true" "$(wait_where 30 "waiting factory=true")"
+sleep 3
+check "it is not adopted by itself, and nothing is stored" "waiting factory=true / " "$(where) / $(record "$WORK/a.img")"
+check "without a login -> 401" 401 "$(code -X POST "$URL/api/unifi/adopt?mac=$MAC")"
+check "a device never seen -> 409" 409 "$(act adopt 02:00:00:00:00:77)"
+check "no MAC -> 400" 400 "$(act adopt "")"
+check "adopt -> 200" 200 "$(act adopt "$MAC")"
+REC="$(record "$WORK/a.img")"
+KEY="${REC:16:32}"
+check "its key is in the store with the answer" "01020000000008 32" "${REC:0:14} ${#KEY}"
+check "it takes the key" adopted "$(wait_where 30 adopted)"
+check "  ... sent once" 1 "$(grep -c 'fake: a key' "$WORK/fake.log" || true)"
+sleep 3
+check "  ... stored as taken, the same" "0102000000000801$KEY" "$(record "$WORK/a.img")"
+check "adopting it again -> 409" 409 "$(act adopt "$MAC")"
+code -u "$AUTH" "$URL/api/log" >/dev/null
+check "the key is in no status, log or console" "0 0 0" \
+  "$(grep -ci "$KEY" "$WORK/status" || true) $(grep -ci "$KEY" "$WORK/resp" || true) $(grep -aci "$KEY" "$LOG" || true)"
+check "the backup has it" "200 1" "$(code -u "$AUTH" "$URL/api/backup") $(grep -c "^key = \"$KEY\"" "$WORK/resp" || true)"
+cp "$WORK/resp" "$WORK/backup.toml"
+
+echo "== configure"
 check "a device the config does not name is sent nothing" "none 0 $PORTS" "$(config state) $(sent) $(config ports)"
 if [[ -n "${UNIFI_TEST_MODEL:-}" ]]; then
   P="[[unifi.device.port]]

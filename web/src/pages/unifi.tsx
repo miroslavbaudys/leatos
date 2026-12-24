@@ -15,15 +15,16 @@ import { readNets } from "./networks";
 import type { UnifiDeviceCfg, UnifiPortCfg } from "../types/config";
 import type { Status, UnifiDevice, UnifiPort, UnifiWaiting } from "../types/status";
 
-type Act = "adopt" | "forget" | "drop" | "retry";
+type Act = "adopt" | "take" | "forget" | "drop" | "retry";
 
-async function act(what: Act, d: { mac: string }) {
+async function act(what: Act, d: { mac: string }, key?: string) {
   let text = "The router does not answer.";
   try {
-    const { r, j } = await api("POST", `/api/unifi/${what}?mac=${encodeURIComponent(d.mac)}`);
+    const { r, j } = await api("POST", `/api/unifi/${what}?mac=${encodeURIComponent(d.mac)}`, key ? { body: key, type: "text/plain" } : {});
     text = r.ok ? "" : j.error;
   } catch { /* said above */ }
   $("unifimsg").textContent = text;
+  return text;
 }
 
 const name = (d: { hostname: string; mac: string }) => d.hostname || d.mac;
@@ -32,8 +33,28 @@ async function adopt(d: { hostname: string; mac: string }) {
   if (await ask("Adopt this device?", `This router becomes the controller of ${name(d)}. The device's new key is sent under the public factory key: adopt only on a network you trust.`, "Adopt")) await act("adopt", d);
 }
 
+/** The key in what was typed: also the whole line of the device's file. */
+export const keyIn = (s: string) => /^(?:[\w.]*authkey=)?([0-9a-f]{32})$/i.exec(s.trim())?.[1] ?? null;
+
+function take(d: UnifiWaiting) {
+  const dlg = $("keydlg"), val = $("keyval"), msg = $("keymsg");
+  const close = () => { val.value = msg.textContent = ""; dlg.close(); };
+  $("keyname").textContent = name(d); val.value = msg.textContent = "";
+  $("keycancel").onclick = close; dlg.oncancel = close;
+  $("keyform").onsubmit = async (e: Event) => {
+    e.preventDefault();
+    const key = keyIn(val.value);
+    if (!key) { msg.textContent = "That is not a key: 32 digits and letters from a to f."; return; }
+    const err = await act("take", d, key);
+    if (err) msg.textContent = err; else close();
+  };
+  dlg.showModal();
+}
+
 async function forget(d: UnifiDevice) {
-  if (d.state === "leaving") {
+  if (d.foreign && d.state === "adopted") {
+    if (await ask("Let this device go?", `${name(d)} is not reset: it keeps its settings and its key. Send it back to its old controller with set-inform; until then it is listed as managed elsewhere.`, "Let go")) await act("drop", d);
+  } else if (d.state === "leaving") {
     if (await ask("Remove it now?", `${name(d)} has not been seen in factory state. If it still has this router's key, only its reset button frees it.`, "Remove", true)) await act("drop", d);
   } else if (await ask("Forget this device?", `${name(d)} is reset to factory settings: its configuration is gone and its network stops for a minute or two.`, "Reset and forget", true)) await act("forget", d);
 }
@@ -45,12 +66,16 @@ function adoptedState(d: UnifiDevice): [string, string] {
   if (d.state === "reset") return ["Was reset", "It is in factory state again: adopt it again, or forget it."];
   if (d.seen_s === null) return ["Not seen yet", "It has not reported since the router started."];
   if (d.support === null && d.seen_s <= 60) return ["Watched", "It reports to this router, which cannot configure this model or firmware."];
+  if (d.foreign && d.seen_s <= 60) return ["Taken over", "It takes orders from this router, and runs the settings of its old controller until you set its ports here."];
   return d.seen_s > 60 ? ["Not reporting", "Off, or not reachable."] : ["Connected", "It takes orders from this router."];
 }
 
 /** What can be done with one that is not ours. `reports`: it calls this router, not only announces itself. */
 function waitingState(d: UnifiWaiting): [string, string] {
-  if (!d.factory) return ["Managed elsewhere", "It has another controller's key. Reset it to factory settings to use it here."];
+  if (!d.factory && d.key === "checking") return ["Checking the key", "With its next report, within a minute."];
+  if (!d.factory && d.key === "wrong") return ["Wrong key", "Its reports do not open with that key. Nothing was changed."];
+  if (!d.factory) return ["Managed elsewhere", d.reports ? "It has another controller's key, and it calls this router: take it over with that key, or reset it."
+    : "It has another controller's key. Reset it to factory settings, or point it here with set-inform to take it over."];
   return d.reports ? ["Ready", "In factory state, and it calls this router."]
     : ["Found", "In factory state. It has not called this router yet."];
 }
@@ -116,7 +141,7 @@ const speed = (p: { up: boolean; speed: number }) => !p.up ? "no link" : p.speed
 
 /** What the switch really does with a port, against what it says it applied (it confirms anything). */
 export function mismatch(d: UnifiDevice, p: UnifiPort, want: UnifiPortCfg | undefined, nets: { name: string; vlan?: number }[]): string {
-  if ((d.config !== "applied" && d.config !== "checking") || p.uplink) return "";
+  if ((d.config !== "applied" && d.config !== "checking" && d.config !== "lost") || p.uplink) return "";
   if (want?.enabled === false) return p.up ? "still on" : "";
   if (want?.poe === false && p.poe) return "still supplies power";
   const vlan = (n: string | undefined) => !n || n === base(d) ? 1 : nets.find((x) => x.name === n)?.vlan;
@@ -130,6 +155,7 @@ const CONFIG: Record<string, [string, string]> = {
   waiting: ["Waiting", "The switch gets this with its next report, within about 10 s, after any other device that is being changed."],
   sent: ["Sent", "Waiting for the switch to confirm it. The first configuration can stop its ports for a minute."],
   first: ["First configuration", "With the defaults only, as this model was never tried. Your settings follow once every port has been back for half a minute."],
+  lost: ["Look at the ports", ""],
   checking: ["Not moved yet", ""],
   applied: ["Applied", "The switch has this configuration."],
   failed: ["Failed", "The switch did not confirm it within 3 minutes. It is not sent again by itself."],
@@ -149,13 +175,15 @@ function Ports({ d }: { d: UnifiDevice }) {
   const state = (r: Row<PortOf>) => d.ports.find((p) => p.port === r.orig.port);
   return <>
     <label class="check"><input type="checkbox" data-x checked={!!row} onChange={(e) => manage((e.currentTarget as HTMLInputElement).checked)} /><span>Set this switch's ports from here</span></label>
-    {!row ? <p class="hint">Off: it keeps the configuration it has, and is only watched. Turning this on replaces its whole configuration with the one below.</p> : <>
-      {text && <p class={d.config === "failed" || d.config === "refused" ? "warn" : "hint"} data-state={d.config}><b>{text}.</b> {d.problem ?? why}{" "}
+    {!row ? <p class="hint">Off: it keeps the configuration it has{d.foreign && ", from its old controller"}, and is only watched. Turning this on replaces its whole configuration with the one below.</p> : <>
+      {text && <p class={["failed", "refused", "lost"].includes(d.config) ? "warn" : "hint"} data-state={d.config}><b>{text}.</b> {d.problem ?? why}{" "}
         {d.config === "failed" && <button type="button" class="plain" onClick={() => act("retry", d)}>Send again</button>}
-        {d.config === "first" && d.problem && <button type="button" class="plain" onClick={() => act("retry", d)}>Go on anyway</button>}</p>}
+        {d.config === "first" && d.problem && <button type="button" class="plain" onClick={() => act("retry", d)}>Go on anyway</button>}
+        {d.config === "lost" && <button type="button" class="plain" onClick={() => act("retry", d)}>That is fine</button>}</p>}
+      {d.foreign && <p class="warn">It still runs the settings of its old controller, which this router cannot read. Set every port below as it is there before you save: all of it is sent at once. A port left as it is here gets every network.</p>}
       {d.support === "untested" && <Rows list={one} path={() => devPath(d.mac)}>{() => <>
         <label class="check"><Check k="untested" /><span>Use this model though leatos was never tried with it</span></label>
-        {!row.f.untested && <p class="warn">Switches of this family take the same configuration as far as is known, but nobody tried this one. If it goes wrong, only its reset button helps, and its ports are down until then. leatos sends the defaults first and waits for every port to come back.</p>}</>}</Rows>}
+        {!row.f.untested && <p class="warn">Switches of this family take the same configuration as far as is known, but nobody tried this one. If it goes wrong, only its reset button helps, and its ports are down until then. {d.foreign ? "leatos watches that every port comes back." : "leatos sends the defaults first and waits for every port to come back."}</p>}</>}</Rows>}
       <Rows list={one} path={() => devPath(d.mac)}>{() =>
         <><label>Name<Text k="name" placeholder={d.hostname} /></label>
           <label>Management network<Choice k="management" opts={[["", `${base(d)} (untagged)`], ...names]} /></label>
@@ -215,12 +243,12 @@ function draw() {
       if (!openMacs.delete(d.mac)) openMacs.add(d.mac);
       draw();
     }] as [string, () => void]] : []),
-    [d.state === "leaving" ? "Remove now" : "Forget", () => forget(d)],
+    [d.state === "leaving" ? "Remove now" : d.foreign && d.state === "adopted" ? "Let go" : "Forget", () => forget(d)],
   ]} below={(d) => openMacs.has(d.mac) && d.ports?.length ? <tr class="oedit"><td colSpan={8}><Ports d={d} /></td></tr> : null} />, $("unifiadopted"));
   render(!u ? <p class="hint">Off. Turn it on below to look for UniFi switches and access points.</p>
     : <>
-      {list.length ? <Table list={list} state={waitingState} buttons={(d) => d.factory && can ? [["Adopt", () => adopt(d)]] : []} />
-        : <p class="hint">No {ours.length ? "other " : ""}devices seen on {u.networks.join(", ")} yet. A device in factory state shows up within a minute; one that another controller manages has to be reset first.</p>}
+      {list.length ? <Table list={list} state={waitingState} buttons={(d) => !can ? [] : d.factory ? [["Adopt", () => adopt(d)]] : d.reports ? [["Take over", () => take(d)]] : []} />
+        : <p class="hint">No {ours.length ? "other " : ""}devices seen on {u.networks.join(", ")} yet. A device in factory state shows up within a minute; one that another controller manages has to be reset, or sent here with <code>set-inform http://ROUTER:8080/inform</code> on the device.</p>}
       {u.can_adopt === false && <p class="hint">Devices cannot be adopted: this router has nowhere to keep their keys.</p>}
     </>,
   $("unifidevices"));

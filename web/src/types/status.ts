@@ -107,9 +107,11 @@ export interface Status {
 
 /** A UniFi device of ours; empty texts until it has reported since the start. */
 export interface UnifiDevice {
+  /** Taken over: it still runs the settings of its controller before. */
+  foreign?: boolean;
   mac: string; state: "adopting" | "adopted" | "reset" | "leaving"; support?: UnifiSupport;
   /** Its configuration ([[unifi.device]]); none: not configured from here; problem: why it is refused. */
-  config?: "none" | "refused" | "waiting" | "sent" | "first" | "checking" | "applied" | "failed"; problem?: string | null;
+  config?: "none" | "refused" | "waiting" | "sent" | "first" | "lost" | "checking" | "applied" | "failed"; problem?: string | null;
   /** The network that is untagged for it; not the one it is in after a move to a tagged one. */
   base?: string | null;
   /** Of a switch whose ports can be set; hosts: devices seen on it. */
@@ -131,6 +133,8 @@ export interface UnifiWaiting {
   factory: boolean;
   /** It reports to this router. */
   reports: boolean;
+  /** One given to take it over with: not tried yet, or it did not fit. */
+  key?: "checking" | "wrong" | null;
   seen_s: number;
 }
 export interface Trial { seq: number; remaining_s: number }

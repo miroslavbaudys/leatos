@@ -247,8 +247,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   switch's `system_cfg` from port VLANs and PoE, one for all models, ports from the report;
   `support`: tested, untested or only watched; `Control::first`: an untested one starts with the
   defaults, docs/unifi-devices.md §10; the uplink port cannot be changed),
-  `saved` (the store's record of the keys); `leave` drops a device only once it is seen in factory
-  state and was silent with its key; fuzz target `unifi_control`;
+  `saved` (the store's record of the keys); `Control::take`: another controller's device with its
+  key, `foreign` until our first configuration (§11); `leave` drops a device only once it is
+  seen in factory state and was silent with its key; fuzz target `unifi_control`;
   tried on devices with `tools/unifi-tool`; `switch::plan`: a switch's
   configuration from its report and the router's networks (`Site`, and the management network: moved
   only once the switch hears the router there, docs/unifi-devices.md §9).

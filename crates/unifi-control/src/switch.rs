@@ -261,6 +261,8 @@ pub struct Site<'a> {
     pub router: Mac,
     /// [`crate::Device::tagged`].
     pub tagged: bool,
+    /// [`crate::Device::foreign`].
+    pub foreign: bool,
 }
 
 impl<'a> Site<'a> {
@@ -270,10 +272,22 @@ impl<'a> Site<'a> {
         let vlan = self.nets.iter().find(|n| n.name == self.here).map_or(0, |n| n.vlan);
         // It hears the router tagged there: only untagged frames of its
         // untagged network would reach it, as VLAN 1.
-        if self.tagged || vlan > DEFAULT_VLAN && r.ports.iter().any(|p| hears(p, self.router, Some(vlan))) {
+        if self.tagged || vlan > DEFAULT_VLAN && self.heard(r, vlan) {
             return self.nets.iter().find(|n| n.vlan == 0).map(|n| n.name);
         }
         Some(self.here)
+    }
+
+    fn heard(&self, r: &Report, vlan: u16) -> bool {
+        r.ports.iter().any(|p| hears(p, self.router, Some(vlan)))
+    }
+
+    /// It is known which VLAN the switch's own address is in. No version of
+    /// ours says so for one taken over, so it must hear the router: a wrong
+    /// guess would cut it off.
+    fn clear(&self, r: &Report) -> bool {
+        let vlan = self.nets.iter().find(|n| n.name == self.here).map_or(0, |n| n.vlan);
+        !self.foreign || self.heard(r, DEFAULT_VLAN) || vlan > DEFAULT_VLAN && self.heard(r, vlan)
     }
 }
 
@@ -298,6 +312,8 @@ pub enum PlanError {
     Unknown,
     /// It reports no port towards the router, so none could be protected.
     NoUplink,
+    /// Taken over, and not known yet which VLAN its own address is in.
+    Unclear,
     /// This network does not reach it.
     NotHere(String),
     /// The switch's untagged network must be the router's untagged one to
@@ -311,6 +327,7 @@ impl fmt::Display for PlanError {
         match self {
             Self::Unknown => f.write_str("this model or firmware cannot be configured from here"),
             Self::NoUplink => f.write_str("the switch does not say which port leads to this router"),
+            Self::Unclear => f.write_str("the switch does not hear this router in its own VLAN, so that is not known"),
             Self::NotHere(n) => write!(f, "network {n} is not on the router port this switch is connected to"),
             Self::TaggedBase(n) => {
                 write!(f, "the switch can only move to {n} from the untagged network of the router's port")
@@ -355,6 +372,9 @@ pub fn plan(
     let uplinks = uplinks(r, site.router);
     if uplinks.is_empty() {
         return Err(PlanError::NoUplink);
+    }
+    if !site.clear(r) {
+        return Err(PlanError::Unclear);
     }
     let nets = site.nets;
     let Some(base) = site.base(r) else { return Err(PlanError::TaggedBase(site.here.into())) };

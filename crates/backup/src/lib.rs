@@ -137,6 +137,9 @@ struct UnifiDevice {
     confirmed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     old_key: Option<String>,
+    /// Taken over, not configured by this router yet.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    foreign: bool,
 }
 
 #[derive(Serialize)]
@@ -207,6 +210,7 @@ impl Backup {
                     key: d.key.to_hex(),
                     confirmed: d.confirmed,
                     old_key: d.old_key.map(|k| k.to_hex()),
+                    foreign: d.foreign,
                 })
                 .collect(),
             config: &self.config,
@@ -266,7 +270,7 @@ impl Backup {
             let (Some(key), false) = (Key::from_hex(&d.key), old_key == Some(None)) else {
                 return bad("key: 32 hex digits");
             };
-            let new = Unifi { mac: d.mac.0, key, confirmed: d.confirmed, old_key: old_key.flatten() };
+            let new = Unifi { mac: d.mac.0, key, confirmed: d.confirmed, old_key: old_key.flatten(), foreign: d.foreign };
             if !new.valid() || unifi.iter().any(|o| o.mac == new.mac) {
                 return bad("not a device's address, the factory key, or listed twice");
             }
@@ -349,8 +353,8 @@ mod tests {
                 Network { name: "iot".into(), leases: vec![lease(3, Some("boiler"))] },
             ],
             unifi: vec![
-                Unifi { mac: [2, 0, 0, 0, 0, 8], key: Key::new([7; 16]), confirmed: true, old_key: None },
-                Unifi { mac: [2, 0, 0, 0, 0, 9], key: Key::new([8; 16]), confirmed: false, old_key: Some(Key::new([9; 16])) },
+                Unifi { mac: [2, 0, 0, 0, 0, 8], key: Key::new([7; 16]), confirmed: true, old_key: None, foreign: true },
+                Unifi { mac: [2, 0, 0, 0, 0, 9], key: Key::new([8; 16]), confirmed: false, old_key: Some(Key::new([9; 16])), foreign: false },
             ],
             config: config::parse(&toml).unwrap(),
         }

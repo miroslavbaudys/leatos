@@ -20,6 +20,9 @@
 //! adoption: `net::svc` writes a new key before the device can get it
 //! ([`Unifi::plan`], [`Unifi::commit`]). Without a store nothing is adopted.
 //!
+//! A device of another controller is taken over with the key it has from
+//! there (`UnifiAct::Take`, docs/unifi-devices.md §11).
+//!
 //! `[[unifi.device]]`: a switch's configuration is made from its last report
 //! and the networks on its port of the router ([`Unifi::configure`]), after
 //! each report and each save. One whose own address shall move to a tagged
@@ -38,9 +41,9 @@ use proto_http::api::UnifiAct;
 use proto_http::{Method, Parser, json_str};
 use proto_tcp::{Handle, Socket, State, Tcp};
 use unifi_control::switch::{self, Login, Support};
-use unifi_control::{Control, ControlError, Delivery, Now, Place, Saved, saved};
+use unifi_control::{Check, Control, ControlError, Delivery, Now, Place, Saved, saved};
 use unifi_proto::packet::MAX_PACKET;
-use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Mac, Packet, discovery};
+use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Key, Mac, Packet, discovery};
 
 use crate::net::local::{self, Ends};
 use crate::net::shared::Shared;
@@ -260,10 +263,11 @@ pub struct Unifi {
     /// Devices to be moved to another network: which, and its VLAN if it
     /// does not reach them yet.
     moves: BTreeMap<Mac, (String, Option<u16>)>,
-    /// Devices of a model never tried that are only sent the defaults yet,
-    /// with the ports not back since ([`Control::first`]).
-    firsts: BTreeMap<Mac, Vec<u8>>,
-    /// Since when a device names no uplink port.
+    /// Devices whose first configuration is not known to be good yet
+    /// ([`Control::first`]).
+    firsts: BTreeMap<Mac, Check>,
+    /// Since when a device names no uplink port, or (taken over) does not
+    /// hear the router.
     no_uplink: BTreeMap<Mac, u64>,
     reports: u64,
     announcements: u64,
@@ -304,7 +308,7 @@ impl Unifi {
     /// What `act` on a device makes of the devices: store its keys, then
     /// [`Self::commit`] it. Nothing changes here, so a key that could not be
     /// stored is never sent.
-    pub fn plan(&self, act: UnifiAct, mac: Mac) -> Result<Control, String> {
+    pub fn plan(&self, act: UnifiAct, mac: Mac, key: Option<Key>) -> Result<Control, String> {
         if let Some(why) = &self.no_keys {
             return Err(format!("the devices' keys cannot be stored: {why}"));
         }
@@ -312,6 +316,8 @@ impl Unifi {
         let r = match act {
             UnifiAct::Adopt if self.nets.is_empty() => return Err("UniFi devices are off".into()),
             UnifiAct::Adopt => c.adopt(mac, random(), now()),
+            // Without a key: refused before.
+            UnifiAct::Take => key.map_or(Err(ControlError::FactoryKey), |k| c.take(mac, k, now())),
             UnifiAct::Forget => c.leave(mac),
             UnifiAct::Drop if c.forget(mac) => Ok(()),
             UnifiAct::Drop => Err(ControlError::Unknown),
@@ -320,6 +326,10 @@ impl Unifi {
         r.map(|()| c).map_err(|e| match e {
             ControlError::Full => format!("at most {} devices", unifi_control::MAX_DEVICES),
             ControlError::Unknown => format!("{}: not one of this router's devices", mac_text(mac)),
+            ControlError::NotForeign => {
+                format!("{}: no device of another controller that reported here in the last 2 minutes", mac_text(mac))
+            }
+            ControlError::FactoryKey => "that is the key of every device in factory state".into(),
             ControlError::NotWaiting => {
                 format!("{}: not seen in factory state in the last 2 minutes", mac_text(mac))
             }
@@ -397,10 +407,10 @@ impl Unifi {
             self.problems.insert(mac, "leatos was never tried with this model".into());
             return;
         }
-        let first = if untested { self.control.first(mac, now()) } else { None };
-        let only_defaults = first.is_some();
-        if let Some(lost) = first {
-            self.firsts.insert(mac, lost);
+        let check = self.control.first(mac, untested, now());
+        let only_defaults = check.as_ref().is_some_and(|c| c.defaults_only);
+        if let Some(check) = check {
+            self.firsts.insert(mac, check);
         }
         let Some(d) = self.control.device(mac) else { return };
         let (Some(report), Some(place), tagged) = (&d.report, &d.place, d.tagged()) else { return };
@@ -426,9 +436,9 @@ impl Unifi {
         let locked = auth::crypt::locked(key.bytes());
         let login = Login { name: USER, password_hash: hash.unwrap_or(&locked) };
         let Some(router) = self.nets.iter().find(|n| n.name == here.name).map(|n| n.mac) else { return };
-        let site = switch::Site { here: &here.name, nets: &nets, router, tagged };
+        let site = switch::Site { here: &here.name, nets: &nets, router, tagged, foreign: d.foreign() };
         let plan = switch::plan(report, site, dev.management.as_deref().filter(|_| !only_defaults), &wishes, login);
-        if plan == Err(switch::PlanError::NoUplink) {
+        if matches!(plan, Err(switch::PlanError::NoUplink | switch::PlanError::Unclear)) {
             let since = *self.no_uplink.entry(mac).or_insert_with(now_ms);
             if now_ms().saturating_sub(since) < UPLINK_MS {
                 return; // what it was given before stays
@@ -550,9 +560,11 @@ impl Unifi {
             Some(Delivery::Applied) => "applied",
             Some(Delivery::Failed) => "failed",
         };
-        if let (Some(Delivery::Applied), Some(lost)) = (d.delivery(), self.firsts.get(&d.mac())) {
-            let list = lost.iter().map(|p| format!("{p}")).collect::<Vec<_>>().join(", ");
-            return ("first", (!lost.is_empty()).then(|| format!("not back since the first configuration (link or power): port {list}")));
+        if let (Some(Delivery::Applied), Some(c)) = (d.delivery(), self.firsts.get(&d.mac()))
+            && (c.defaults_only || !c.lost.is_empty())
+        {
+            let list = c.lost.iter().map(|p| format!("{p}")).collect::<Vec<_>>().join(", ");
+            return (if c.defaults_only { "first" } else { "lost" }, (!c.lost.is_empty()).then(|| format!("not back since the first configuration (link or power): port {list}")));
         }
         match (d.delivery(), self.moves.get(&d.mac())) {
             // It has all but the move.
@@ -573,7 +585,7 @@ impl Unifi {
         let here = lans.iter().find(|n| n.name == place.network)?;
         let nets = on_port(&lans, here.port);
         let router = self.nets.iter().find(|n| n.name == here.name)?.mac;
-        let site = switch::Site { here: &here.name, nets: &nets, router, tagged: d.tagged() };
+        let site = switch::Site { here: &here.name, nets: &nets, router, tagged: d.tagged(), foreign: d.foreign() };
         site.base(report).map(Into::into)
     }
 
@@ -594,7 +606,7 @@ impl Unifi {
             .others(now)
             .map(|o| {
                 format!(
-                    "{{\"mac\":\"{}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":\"{}\",\"network\":{},\"factory\":{},\"reports\":{},\"seen_s\":{},\"support\":{}}}",
+                    "{{\"mac\":\"{}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":\"{}\",\"network\":{},\"factory\":{},\"reports\":{},\"seen_s\":{},\"key\":{},\"support\":{}}}",
                     mac_text(o.mac),
                     json_str(&o.model),
                     json_str(&o.version),
@@ -604,6 +616,12 @@ impl Unifi {
                     o.factory,
                     o.informs,
                     now.mono_ms.saturating_sub(o.seen_ms) / 1000,
+                    // One given to take it over with.
+                    match o.key {
+                        None => "null",
+                        Some((_, false)) => "\"checking\"",
+                        Some((_, true)) => "\"wrong\"",
+                    },
                     support_json(switch::support(&o.model, &o.version))
                 )
             })
@@ -649,12 +667,13 @@ impl Unifi {
                     .collect();
                 let (config, problem) = self.config_state(d);
                 format!(
-                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"ports\":[{}],\"state\":\"{state}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
+                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"ports\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
                     mac_text(d.mac()),
                     support_json(kind.as_ref().map(|k| k.support)),
                     problem.map_or("null".into(), |p| json_str(&p)),
                     base.map_or("null".into(), |b| json_str(&b)),
                     ports.join(","),
+                    d.foreign(),
                     text(|r| &r.model),
                     text(|r| &r.version),
                     text(|r| &r.hostname),

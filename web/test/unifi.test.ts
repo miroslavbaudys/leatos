@@ -2,7 +2,7 @@
 import "./dom.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mismatch, readUnifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
+import { keyIn, mismatch, readUnifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
 import { renderNets } from "../src/pages/networks";
 import { pageOf } from "../src/nav";
 import { fullStatus } from "./status-full";
@@ -41,7 +41,7 @@ const labels = (e: any) => [...e.querySelectorAll("button")].map((b: any) => b.t
 
 test("Adopt only for a device in factory state, and only where its key can be kept", () => {
   show(on(dev(), dev({ mac: "02:00:00:00:00:09", factory: false })));
-  assert.deepEqual(labels(box()), ["Adopt"]);
+  assert.deepEqual(labels(box()), ["Adopt", "Take over"]);
   assert.match(show({ ...on(dev()), can_adopt: false }), /nowhere to keep their keys/);
   assert.deepEqual(labels(box()), []);
 });
@@ -179,4 +179,26 @@ test("a model never tried: said, to be allowed, the first configuration and PoE"
   assert.match(box().textContent, /USMINI only watched/);
   show({ ...on(), devices: [ours({ support: null, ports: [] })] });
   assert.match(adopted().textContent, /Watched/);
+});
+
+test("another controller's device: taken over with its key", () => {
+  // One that only announces itself has to be sent here first.
+  show(on(dev({ factory: false, reports: false })));
+  assert.deepEqual(labels(box()), []);
+  for (const [key, state] of [["checking", /Checking the key/], ["wrong", /Wrong key/], [null, /Managed elsewhere/]] as [any, RegExp][]) {
+    show(on(dev({ factory: false, key })));
+    assert.match(box().textContent, state);
+    assert.deepEqual(labels(box()), ["Take over"]);
+  }
+  show({ ...on(), devices: [ours({ foreign: true })] });
+  assert.match(adopted().textContent, /Taken over/);
+  assert.deepEqual(labels(adopted()), ["Let go"], "never a reset by mistake");
+  show({ ...on(), devices: [ours({ foreign: true, state: "reset" })] });
+  assert.deepEqual(labels(adopted()), ["Adopt again", "Forget"]);
+});
+
+test("a key as typed or pasted", () => {
+  const key = "0123456789abcdef0123456789ABCDEF";
+  for (const s of [key, ` ${key}\n`, `mgmt.authkey=${key}`, `authkey=${key}`]) assert.equal(keyIn(s), key, s);
+  for (const s of ["", key.slice(1), key + "0", key.replace("0", "g"), `x=${key}`, `${key} ${key}`]) assert.equal(keyIn(s), null, s);
 });

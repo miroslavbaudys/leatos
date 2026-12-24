@@ -2,8 +2,9 @@
 //! docs/unifi-devices.md §7). Secret.
 //!
 //! Format (version [`FORMAT`]): `u8 devices`, then per device `mac[6],
-//! u8 flags (1 = confirmed, 2 = has an old key), key[16]` and, if it has
-//! one, `old_key[16]`.
+//! u8 flags (1 = confirmed, 2 = has an old key, 4 = foreign), key[16]` and, if
+//! it has one, `old_key[16]`. A kernel from before flag 4 refuses a record
+//! with it, so it changes nothing there.
 
 use crate::{MAX_DEVICES, Saved};
 use alloc::vec::Vec;
@@ -19,7 +20,7 @@ pub fn encode<'a>(devices: impl IntoIterator<Item = &'a Saved>) -> Vec<u8> {
     for s in devices.into_iter().take(MAX_DEVICES) {
         out[0] += 1;
         out.extend(s.mac);
-        out.push(u8::from(s.confirmed) | u8::from(s.old_key.is_some()) << 1);
+        out.push(u8::from(s.confirmed) | u8::from(s.old_key.is_some()) << 1 | u8::from(s.foreign) << 2);
         out.extend(s.key.bytes());
         out.extend(s.old_key.iter().flat_map(|k| *k.bytes()));
     }
@@ -46,8 +47,8 @@ pub fn decode(version: u32, data: &[u8]) -> Option<Vec<Saved>> {
             let (k, after) = r.split_first_chunk::<16>()?;
             (old_key, r) = (Some(Key::new(*k)), after);
         }
-        let s = Saved { mac: *mac, key: Key::new(*key), confirmed: flags & 1 != 0, old_key };
-        if flags > 3 || !s.valid() || out.iter().any(|o| o.mac == s.mac) {
+        let s = Saved { mac: *mac, key: Key::new(*key), confirmed: flags & 1 != 0, old_key, foreign: flags & 4 != 0 };
+        if flags > 7 || !s.valid() || out.iter().any(|o| o.mac == s.mac) {
             return None;
         }
         out.push(s);
