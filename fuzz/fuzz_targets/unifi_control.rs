@@ -133,7 +133,17 @@ fn wifi(data: &[u8]) {
     let mesh = (next() % 2 == 0).then_some(ap::Mesh { ssid: "link", password: Some("mesh password") });
     let wishes = ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh, group: ap::Group { key: [7; 16], address: [next(), next()] } };
     let login = Login { name: "leatos", password_hash: "$6$a$b" };
-    let Ok(c) = ap::plan(&r, ap::Site { here: "a", nets: &nets, foreign: next() % 2 == 0 }, &wishes, login) else { return };
+    let (f, tagged) = (next(), next() % 4 == 0);
+    let here = if tagged { "b" } else { "a" };
+    let site = ap::Site { here, nets: &nets, foreign: f & 1 != 0, tagged, management: [None, Some("a"), Some("b"), Some("c")][usize::from(f >> 1 & 3)], reached: f & 8 != 0 };
+    let Ok(p) = ap::plan(&r, site, &wishes, login) else { return };
+    // One address where it says, a second one only while it waits; both on
+    // bridges it has.
+    let c = p.cfg;
+    let has = |d: &str| (1..).map_while(|n| c.get(&format!("bridge.{n}.devname"))).any(|b| b == d);
+    assert!(has(c.get("dhcpc.1.devname").unwrap()) && c.get("dhcpc.2.devname").is_none_or(has));
+    assert_eq!(c.get("dhcpc.2.devname").is_some(), p.waits_for.is_some());
+    assert_eq!(p.network == here, p.waits_for.is_some() || site.management.unwrap_or("a") == here);
     assert!(!behind || mesh.is_some());
     assert_eq!(Cfg::parse(&c.to_text()).unwrap(), c);
     assert_eq!((c.get("users.1.password"), c.get("sshd.status"), c.get("bridge.1.port.1.devname")), (Some("$6$a$b"), Some("enabled"), Some("eth0")));
@@ -154,7 +164,7 @@ fn wifi(data: &[u8]) {
     }
     assert_eq!(n, want + usize::from(mesh.is_some()));
     // The way back: the same networks, and nothing left out.
-    let i = match import_ap::import(&c.to_text(), &r, ap::Site { here: "a", nets: &nets, foreign: false }) {
+    let i = match import_ap::import(&c.to_text(), &r, ap::Site { here: "a", nets: &nets, foreign: false, tagged: false, management: None, reached: false }) {
         Ok(i) => i,
         Err(e) => return assert!(n == 0, "{e}"),
     };
@@ -186,7 +196,7 @@ fn wifi_text(data: &[u8]) {
     // A network to change.
     let whole = "aaa.1.ssid=x\naaa.1.wpa=2\naaa.1.wpa.key.1.mgmt=WPA-PSK\naaa.1.wpa.1.pairwise=CCMP\naaa.1.wpa.psk=password\naaa.1.br.devname=br0\nwireless.1.parent=wifi0\nbridge.1.devname=br0\nbridge.1.port.1.devname=eth0\n";
     for t in [made.as_str(), &format!("{whole}{made}"), &String::from_utf8_lossy(data)] {
-        let Ok(i) = import_ap::import(t, &r, ap::Site { here: "a", nets: &nets, foreign: false }) else { continue };
+        let Ok(i) = import_ap::import(t, &r, ap::Site { here: "a", nets: &nets, foreign: false, tagged: false, management: None, reached: false }) else { continue };
         assert!(i.notes.len() <= 41 && i.notes.iter().all(|n| n.len() < 600));
         for w in &i.wifis {
             assert!((8..=63).contains(&w.password.len()) && t.contains(&w.password) && (w.ghz2 || w.ghz5));

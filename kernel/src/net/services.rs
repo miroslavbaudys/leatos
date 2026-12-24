@@ -1660,7 +1660,12 @@ impl LanServices {
             l.step(&mut hosts[t.host].tcp, now_ms());
         }
 
-        self.unifi.step(hosts, sh);
+        let nets = &self.nets;
+        let lease = |mac: [u8; 6], network: &str| {
+            let server = nets.iter().find(|n| n.cfg.name == network)?.dhcp.as_ref()?;
+            server.leases().find(|l| l.mac == mac && l.state == dhcp::LeaseState::Bound).map(|l| l.ip)
+        };
+        self.unifi.step(hosts, sh, &lease);
         let replies = self.mdns.step(sh);
         self.send_dns(hosts, sh, proxy_actions(replies));
     }

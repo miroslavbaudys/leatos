@@ -47,6 +47,8 @@
 #   QEMU_WAN_MAC=52:54:00:00:00:01
 #                        with QEMU_NET=user: the WAN NIC's MAC (another board's, backup-test.sh)
 #   QEMU_LAN_USER=opts   with QEMU_NET=user: more options of the LAN's netdev (unifi-test.sh)
+#   QEMU_LAN_HUB=port    with QEMU_NET=user: raw frames by UDP on the LAN as well: QEMU has this
+#                        port on 127.0.0.1, the other side (scripts/lab/vlan-client.py) the next one
 #   QEMU_PCAP_DIR=dir    with QEMU_NET=user: dump WAN/LAN traffic to pcap files
 #   QEMU_DISK=img        boot a disk image via SeaBIOS + Limine instead of -kernel
 #                        (x86_64; scripts/build-image.sh); QEMU_APPEND is ignored
@@ -335,6 +337,14 @@ if [[ "${QEMU_NET:-none}" == "user" ]]; then
     -netdev "user,id=wan${QEMU_WAN_HOSTFWD:+,hostfwd=$QEMU_WAN_HOSTFWD}" -device "$NIC,netdev=wan,mac=${QEMU_WAN_MAC:-52:54:00:00:00:01}$WAN_ADDR"
     -netdev "user,id=lan${QEMU_LAN_USER:+,$QEMU_LAN_USER}" -device "$NIC,netdev=lan,mac=52:54:00:00:00:02$LAN_ADDR"
   )
+  # The user mode network and raw frames of a script on one wire.
+  if [[ -n "${QEMU_LAN_HUB:-}" ]]; then
+    NET[5]="user,id=lanuser${QEMU_LAN_USER:+,$QEMU_LAN_USER}"
+    NET=("${NET[@]:0:6}"
+      -netdev "dgram,id=lanraw,local.type=inet,local.host=127.0.0.1,local.port=$QEMU_LAN_HUB,remote.type=inet,remote.host=127.0.0.1,remote.port=$((QEMU_LAN_HUB + 1))"
+      -netdev "hubport,id=lanhub1,hubid=1,netdev=lanuser" -netdev "hubport,id=lanhub2,hubid=1,netdev=lanraw" -netdev "hubport,id=lan,hubid=1"
+      "${NET[@]:6}")
+  fi
 fi
 if [[ "${QEMU_NET:-none}" == "lab" ]]; then
   lp="${LAB_LAN_PORT:-10003}"

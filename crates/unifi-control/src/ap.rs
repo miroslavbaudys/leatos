@@ -15,7 +15,7 @@ use core::fmt;
 use unifi_proto::Report;
 use unifi_proto::cfg::{Cfg, MAX_CFG};
 
-use crate::switch::{Login, Net, Support};
+use crate::switch::{Login, Net, Plan, Support};
 
 /// Most networks on a radio, without the mesh link.
 pub const MAX_PER_RADIO: usize = 4;
@@ -130,6 +130,17 @@ pub struct Site<'a> {
     pub nets: &'a [Net<'a>],
     /// [`crate::Device::foreign`].
     pub foreign: bool,
+    /// [`crate::Device::tagged`].
+    pub tagged: bool,
+    /// The network for its own address; `None`: the untagged one.
+    pub management: Option<&'a str>,
+    /// It answered from an address in that one: it can be moved there.
+    pub reached: bool,
+}
+
+/// The bridge of a VLAN (0: untagged), which has its address there.
+fn bridge_of(vlan: u16) -> String {
+    if vlan == 0 { "br0".into() } else { format!("br0.{vlan}") }
 }
 
 /// Why an access point gets no configuration.
@@ -144,6 +155,9 @@ pub enum ApError {
     /// Taken over in a tagged network: not known if its own address is
     /// tagged.
     Unclear,
+    /// Its own address cannot be moved to this network, or from it: its
+    /// untagged network is no untagged one at the router.
+    TaggedBase(String),
     /// This network does not reach it.
     NotHere(String),
     /// Of this Wi-Fi network (empty: the mesh link).
@@ -164,6 +178,7 @@ impl fmt::Display for ApError {
             Self::Wireless => f.write_str("it is not connected by cable: a mistake would cut it off"),
             Self::Mesh => f.write_str("another access point hangs on this one by radio: enter the mesh link's name and password, or it is cut off"),
             Self::Unclear => f.write_str("it was taken over in a network with a VLAN: whether its own address is tagged is not known"),
+            Self::TaggedBase(n) => write!(f, "its own address cannot be moved to {n}: the untagged network it is in has a VLAN at the router"),
             Self::NotHere(n) => write!(f, "network {n} is not on the router port this access point is connected to"),
             Self::Password(s) if s.is_empty() => f.write_str("the mesh link has no password (8 to 63 characters)"),
             Self::Password(s) => write!(f, "Wi-Fi {s} has no password (8 to 63 characters)"),
@@ -234,7 +249,12 @@ pub(crate) fn usual_width(band: Band) -> u8 {
 }
 
 /// The configuration of an access point from its last report.
-pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Result<Cfg, ApError> {
+///
+/// Its reports do not say which networks reach it, as a switch's do. So before
+/// its own address moves it gets a second one in the new network, beside the
+/// old one and without a route: once the router gets an answer from there
+/// ([`Site::reached`]) it is moved.
+pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Result<Plan, ApError> {
     let bands = radios(r).ok_or(ApError::Unknown)?;
     if r.uplink != "eth0" {
         return Err(ApError::Wireless);
@@ -249,11 +269,23 @@ pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Res
     if !login.ok() {
         return Err(ApError::Login);
     }
+    // Its untagged network: the one it reports from, unless its own address
+    // is in a tagged one.
+    let untagged = site.nets.iter().find(|n| n.vlan == 0).map(|n| n.name);
+    let base = if site.tagged { untagged.ok_or_else(|| ApError::TaggedBase(site.here.into()))? } else { site.here };
     let vlan = |name: Option<&str>| match name {
         None => Ok(0),
-        Some(n) if n == site.here => Ok(0),
+        Some(n) if n == base => Ok(0),
         Some(n) => site.nets.iter().find(|x| x.name == n && x.vlan != 0).map(|x| x.vlan).ok_or_else(|| ApError::NotHere(n.into())),
     };
+
+    let target = site.management.unwrap_or(base);
+    if target != base && untagged != Some(base) {
+        return Err(ApError::TaggedBase(target.into()));
+    }
+    let to = vlan(Some(target))?;
+    let ready = target == site.here || site.reached;
+    let own = if ready { target } else { site.here };
 
     let mut ifaces: Vec<Iface<'_>> = Vec::new();
     for (i, (band, info)) in bands.iter().enumerate() {
@@ -271,6 +303,7 @@ pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Res
         }
     }
     let mut vlans: BTreeSet<u16> = ifaces.iter().map(|i| i.vlan).filter(|v| *v != 0).collect();
+    vlans.extend([vlan(Some(own))?, to].into_iter().filter(|v| *v != 0));
     if let Some(m) = w.mesh {
         if !text_ok(m.ssid, 1..=32) {
             return Err(ApError::Name(m.ssid.into()));
@@ -357,13 +390,26 @@ pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Res
     }
     out.set("connectivity.status", if w.mesh.is_some() { "enabled" } else { "disabled" });
     out.set("connectivity.uplink_eth", "eth0");
-    out.set("connectivity.uplink_bridge", "br0");
+    let bridge = bridge_of(vlan(Some(own))?);
+    out.set("connectivity.uplink_bridge", &bridge);
+    out.set("dhcpc.1.devname", &bridge);
+    out.set("sshd.1.ifname", &bridge);
+    if !ready {
+        out.set("dhcpc.2.status", "enabled");
+        out.set("dhcpc.2.devname", &bridge_of(to));
+        // No route and no name server. Without an answer none: what it takes
+        // otherwise, 192.168.1.20, may be in a network that is in use.
+        out.set("dhcpc.2.ip_only", "enabled");
+        out.set("dhcpc.2.fallback", "0.0.0.0");
+        out.set("dhcpc.2.fallback_netmask", "0.0.0.0");
+    }
     out.network(&ifaces, &vlans);
 
     if out.text.len() > MAX_CFG {
         return Err(ApError::Size);
     }
-    Cfg::parse(&out.text).map_err(|_| ApError::Size)
+    let cfg = Cfg::parse(&out.text).map_err(|_| ApError::Size)?;
+    Ok(Plan { cfg, network: own.into(), waits_for: (!ready).then(|| (target.into(), to)) })
 }
 
 fn hex(key: [u8; 16]) -> String {
@@ -391,7 +437,7 @@ impl Out {
         let wifi = x.wifi.map(|w| w.1);
         let iot = wifi.is_some_and(|w| w.iot);
         let hidden = yes(wifi.is_none_or(|w| w.hidden));
-        let bridge = if x.vlan == 0 { "br0".into() } else { format!("br0.{}", x.vlan) };
+        let bridge = bridge_of(x.vlan);
         for (k, v) in [
             ("br.devname", bridge.as_str()),
             ("devname", &x.dev),

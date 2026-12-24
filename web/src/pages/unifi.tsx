@@ -410,7 +410,9 @@ function ApSettings({ d }: { d: UnifiDevice }) {
       {d.support === "untested" && <Rows list={only(row)} path={() => devPath(d.mac)}>{() => <>
         <label class="check"><Check k="untested" /><span>Use this model though leatos was never tried with it</span></label>
         {!row.f.untested && <p class="warn">What it is sent follows the settings of one of this model, but none was ever sent it. If it goes wrong, its Wi-Fi is gone until its reset button is pressed.</p>}</>}</Rows>}
-      <Rows list={only(row)} path={() => devPath(d.mac)}>{() => <label>Name<Text k="name" placeholder={d.hostname} /></label>}</Rows>
+      <Rows list={only(row)} path={() => devPath(d.mac)}>{() => <><label>Name<Text k="name" placeholder={d.hostname} /></label>
+        <label>Management network<Choice k="management" opts={[["", `${base(d)} (untagged)`], ...netsFor(d).map((n) => n.name)]} /></label>
+        {row.f.management && row.f.management !== d.network && <p class="hint">The network of the access point's own address; its Wi-Fi networks stay where they are. It first gets a second address there and moves once this router reaches it at that one; until then it stays in {d.network}. Every switch port on the way must carry the network. If it is lost afterwards, only its reset button brings it back.</p>}</>}</Rows>
       <div class="tw"><table class="etab">
         <tr>{["Band", "Channel", "Width", "Power"].map((h) => <th>{h}</th>)}</tr>
         <Rows list={{ rows: { value: mine }, update: (id: number, k: string, v: any) => radios.update(id, k, v) } as unknown as List<RadioOf>} path={path}>{(r) => {

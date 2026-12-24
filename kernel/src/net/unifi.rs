@@ -57,6 +57,10 @@ use crate::{config, println, timer};
 const CONNS: usize = 4;
 /// The SSH login of configured devices.
 const USER: &str = "leatos";
+/// Of the pings to access points ([`Unifi::ping`]).
+const PING_IDENT: u16 = 0x22f;
+/// How long an answer to one counts: some of its reports.
+const REACHED_MS: u64 = 60_000;
 /// A device on a switch port counts as being in its VLAN this long after it
 /// was last heard there.
 const FRESH_SECS: u32 = 30;
@@ -296,6 +300,9 @@ pub struct Unifi {
     /// Devices to be moved to another network: which, and its VLAN if it
     /// does not reach them yet.
     moves: BTreeMap<Mac, (String, Option<u16>)>,
+    /// The second address an access point was pinged at, to move it there
+    /// ([`ap::Site::reached`]): the network, the address, when it answered.
+    second: BTreeMap<Mac, (String, IpAddr, Option<u64>)>,
     /// Devices whose first configuration is not known to be good yet
     /// ([`Control::first`]).
     firsts: BTreeMap<Mac, Check>,
@@ -360,7 +367,7 @@ fn ap_plan(
     login: Login<'_>,
     only_defaults: bool,
     (keys, group): (&mut RoamingKeys, ap::Group),
-) -> Result<unifi_proto::cfg::Cfg, String> {
+) -> Result<switch::Plan, String> {
     use ::config::{WifiBand, WifiPower};
     let country = u.country.as_deref().and_then(::config::country_number).ok_or("the country is not set (Wi-Fi networks, below)")?;
     keys.retain(|(ssid, password), _| u.wifis.iter().any(|w| w.ssid == *ssid && w.password.as_ref() == Some(password)));
@@ -407,7 +414,8 @@ fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), reports: 0, announcements: 0 };
+        local::ping_bind(PING_IDENT);
         me.reconfigure(hosts, links);
         me
     }
@@ -550,19 +558,17 @@ impl Unifi {
         let nets = on_port(&lans, here.port);
         if is_ap {
             let hash = c.unifi.ssh_password_hash.as_deref().filter(|h| !h.is_empty());
-            let site = ap::Site { here: &here.name, nets: &nets, foreign: d.foreign() };
+            let management = dev.management.as_deref().filter(|_| !only_defaults);
+            // Asked again after each report, so it is not old.
+            let target = management.or_else(|| nets.iter().find(|n| n.vlan == 0).map(|n| n.name));
+            let reached = self.second.get(&mac).is_some_and(|(net, _, at)| Some(net.as_str()) == target && at.is_some_and(|t| now_ms().saturating_sub(t) < REACHED_MS));
+            let site = ap::Site { here: &here.name, nets: &nets, foreign: d.foreign(), tagged, management, reached };
             let Some(key) = self.control.saved().find(|s| s.mac == mac).map(|s| s.key) else { return };
             let locked = auth::crypt::locked(key.bytes());
             let login = Login { name: USER, password_hash: hash.unwrap_or(&locked) };
-            let plan = if dev.management.is_some() {
-                Err("a management network cannot be set for an access point yet".into())
-            } else {
-                let group = self.ap_keys.group(&c.unifi, key.bytes());
-                ap_plan(&c.unifi, dev, report, site, login, only_defaults, (&mut self.ap_keys.roaming, group))
-            };
-            match plan {
-                // Known: it is in `devices`.
-                Ok(cfg) => drop(self.control.configure(mac, cfg, IpAddr::V4(here.addr))),
+            let group = self.ap_keys.group(&c.unifi, key.bytes());
+            match ap_plan(&c.unifi, dev, report, site, login, only_defaults, (&mut self.ap_keys.roaming, group)) {
+                Ok(plan) => self.send(mac, plan, &here.name, &lans),
                 Err(why) => {
                     self.control.unconfigure(mac);
                     self.problems.insert(mac, why);
@@ -600,26 +606,44 @@ impl Unifi {
             self.no_uplink.remove(&mac);
         }
         match plan {
-            Ok(plan) => {
-                // Where it shall report: only if it can.
-                let Some(to) = lans.iter().find(|n| n.name == plan.network && n.unifi) else {
-                    self.control.unconfigure(mac);
-                    self.problems.insert(mac, format!("the zone of {} does not allow \"unifi\"", plan.network));
-                    return;
-                };
-                if let Some((name, vlan)) = plan.waits_for {
-                    self.moves.insert(mac, (name, Some(vlan)));
-                } else if plan.network != here.name {
-                    self.moves.insert(mac, (plan.network, None));
-                }
-                // Known: it is in `devices`.
-                let _ = self.control.configure(mac, plan.cfg, IpAddr::V4(to.addr));
-            }
+            Ok(plan) => self.send(mac, plan, &here.name, &lans),
             Err(e) => {
                 self.control.unconfigure(mac);
                 self.problems.insert(mac, format!("{e}"));
             }
         }
+    }
+
+    /// A plan for a device that reports from `here`, for its next report.
+    fn send(&mut self, mac: Mac, plan: switch::Plan, here: &str, lans: &[config::Lan]) {
+        // Where it shall report: only if it can.
+        let Some(to) = lans.iter().find(|n| n.name == plan.network && n.unifi) else {
+            self.control.unconfigure(mac);
+            self.problems.insert(mac, format!("the zone of {} does not allow \"unifi\"", plan.network));
+            return;
+        };
+        if let Some((name, vlan)) = plan.waits_for {
+            self.moves.insert(mac, (name, Some(vlan)));
+        } else if plan.network != here {
+            self.moves.insert(mac, (plan.network, None));
+        }
+        // Known: it is in `devices`.
+        let _ = self.control.configure(mac, plan.cfg, IpAddr::V4(to.addr));
+    }
+
+    /// Asks an access point at its second address in `network`, once it has
+    /// one ([`ap::plan`]).
+    fn ping(&mut self, sh: &Shared, mac: Mac, network: &str, address: Option<Ipv4Addr>) {
+        let net = self.nets.iter().find(|n| n.name == network);
+        let (Some(n), Some(a)) = (net, address.map(IpAddr::V4)) else {
+            self.second.remove(&mac);
+            return;
+        };
+        let e = self.second.entry(mac).or_insert_with(|| (network.into(), a, None));
+        if (e.0.as_str(), e.1) != (network, a) {
+            *e = (network.into(), a, None);
+        }
+        local::send_echo(sh, n.host as fwd::IfIndex, n.router, a, PING_IDENT, 0, b"leatos unifi");
     }
 
     /// Broadcasts on a network: a switch there hears the router's address. An
@@ -634,8 +658,14 @@ impl Unifi {
         local::announce(sh, n.host as fwd::IfIndex);
     }
 
-    pub fn step(&mut self, hosts: &mut [HostIf], sh: &Shared) {
+    /// `lease`: the address a device has by DHCP in a network.
+    pub fn step(&mut self, hosts: &mut [HostIf], sh: &Shared, lease: &dyn Fn(Mac, &str) -> Option<Ipv4Addr>) {
         self.control.expire(now());
+        while let Some(p) = local::ping_recv(PING_IDENT) {
+            for s in self.second.values_mut().filter(|s| s.1 == p.from) {
+                s.2 = Some(now_ms());
+            }
+        }
         let mut reported = Vec::new();
         for net in &mut self.nets {
             net.mac = hosts[net.host].mac;
@@ -696,8 +726,13 @@ impl Unifi {
             if self.control.device(mac).is_some() {
                 self.configure(mac);
             }
-            if let Some((name, Some(_))) = self.moves.get(&mac) {
-                self.probe(sh, name);
+            let is_ap = |r: &unifi_proto::Report| ap::support(&r.model, &r.version).is_some();
+            match self.moves.get(&mac).cloned() {
+                Some((name, Some(_))) if self.control.device(mac).and_then(|d| d.report.as_ref()).is_some_and(is_ap) => {
+                    self.ping(sh, mac, &name, lease(mac, &name));
+                }
+                Some((name, Some(_))) => self.probe(sh, &name),
+                _ => {}
             }
         }
     }
@@ -726,7 +761,7 @@ impl Unifi {
             // It has all but the move.
             (Some(Delivery::Applied), Some((name, Some(vlan)))) => (
                 "checking",
-                Some(format!("{name} (VLAN {vlan}) does not reach the switch yet: every port on the way must carry it")),
+                Some(format!("{name} (VLAN {vlan}) does not reach this device yet: every port on the way must carry it")),
             ),
             (Some(Delivery::Sent(_)), Some((name, None))) => (state, Some(format!("it is moving to {name}"))),
             (Some(Delivery::Failed), Some((name, None))) => (state, Some(format!("it did not report from {name} within 3 minutes"))),
@@ -755,7 +790,7 @@ impl Unifi {
             let lans = config::networks();
             let here = lans.iter().find(|n| n.name == place.network).ok_or(unknown)?;
             let nets = on_port(&lans, here.port);
-            let site = ap::Site { here: &here.name, nets: &nets, foreign: d.foreign() };
+            let site = ap::Site { here: &here.name, nets: &nets, foreign: d.foreign(), tagged: d.tagged(), management: None, reached: false };
             import_ap::import(core::str::from_utf8(text).map_err(|_| import::ImportError::Text)?, report, site)
         };
         let i = match read() {

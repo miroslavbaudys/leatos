@@ -4834,9 +4834,20 @@
           ] }),
           !row.f.untested && /* @__PURE__ */ a2("p", { class: "warn", children: "What it is sent follows the settings of one of this model, but none was ever sent it. If it goes wrong, its Wi-Fi is gone until its reset button is pressed." })
         ] }) }),
-        /* @__PURE__ */ a2(Rows, { list: only(row), path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2("label", { children: [
-          "Name",
-          /* @__PURE__ */ a2(Text, { k: "name", placeholder: d4.hostname })
+        /* @__PURE__ */ a2(Rows, { list: only(row), path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2("label", { children: [
+            "Name",
+            /* @__PURE__ */ a2(Text, { k: "name", placeholder: d4.hostname })
+          ] }),
+          /* @__PURE__ */ a2("label", { children: [
+            "Management network",
+            /* @__PURE__ */ a2(Choice, { k: "management", opts: [["", `${base(d4)} (untagged)`], ...netsFor(d4).map((n4) => n4.name)] })
+          ] }),
+          row.f.management && row.f.management !== d4.network && /* @__PURE__ */ a2("p", { class: "hint", children: [
+            "The network of the access point's own address; its Wi-Fi networks stay where they are. It first gets a second address there and moves once this router reaches it at that one; until then it stays in ",
+            d4.network,
+            ". Every switch port on the way must carry the network. If it is lost afterwards, only its reset button brings it back."
+          ] })
         ] }) }),
         /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
           /* @__PURE__ */ a2("tr", { children: ["Band", "Channel", "Width", "Power"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),

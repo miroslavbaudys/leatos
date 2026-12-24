@@ -463,7 +463,7 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
 - **What access points talk to each other with**: `unifi.key` and `unifi.mcip` (a multicast group),
   the same on all of a controller's. Without them `wevent` on the U6 Pro ended and started again 90
   times a minute; its Wi-Fi went on. `auth::group_key` makes them from all networks and the mesh
-  link, before there are any from the device's key. Not tried on a real one yet.
+  link, before there are any from the device's key. With them it stays up (2026-12-24).
 - **A change of keys only** is taken without stopping the Wi-Fi (*fast apply*, 5 s).
 - **Radios**: automatic (2.4 GHz on channel 1, 6 or 11 with 20 MHz, 5 GHz with 40 MHz) or as set.
   Channels are checked against the rules in Europe, so `country` takes only those countries. The
@@ -472,7 +472,7 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
   the config. While another access point hangs on this one, nothing is sent without it.
 - **Not sent either**: to one that is not connected by cable; a network without a password (never an
   open one instead: it holds up the whole configuration); to one taken over in a network with a
-  VLAN, or with a management network of its own (not built).
+  VLAN.
 - **Passwords** are secrets: no status, config, log or console shows them, a save without them
   keeps them **by the network's name**, so a renamed network needs its password again.
 - **Applied means that it confirmed**, not that it works: the page names saved networks that it does
@@ -501,3 +501,25 @@ link from `grep -E '^(aaa|bridge|mesh|radio|wireless)' /tmp/system.cfg` on it, p
 - Read from the real U6 Pro's file: all its networks, the radios and the mesh link, no notes.
 - **Tests**: what leatos writes comes back the same (unit test, fuzz `unifi_control`),
   `UNIFI_TEST_TAKE=1 UNIFI_TEST_MODEL="UAP6MP 0 0"`, `web/test/unifi.test.ts`.
+
+## 16. An access point's own address in a management network: as built in QEMU
+
+`management` works for access points too. Not tried on a real one yet.
+
+- **What is sent**: its address is on the bridge of that VLAN: `dhcpc.1.devname`, `sshd.1.ifname` and
+  `connectivity.uplink_bridge` are `br0.V`. A U6 Pro's setup program (`ubntconf`) knows all three;
+  no controller's configuration with a management VLAN was seen. Its Wi-Fi networks stay where they
+  are, the mesh link carries the VLAN too.
+- **Moved only if it can come back**: its reports do not say which networks reach it, as a switch's
+  do (§9), and it answers no ARP request where it has no address. So first it gets a second address
+  there and keeps the old one (`dhcpc.2` with `ip_only`: no route, no name server). After each
+  report the router pings the address it gave out. Once an answer comes, both ways and DHCP work, and
+  the next configuration moves it. Until then `config` is `checking`.
+- **Without an answer to DHCP** a U6 Pro takes 192.168.1.20, which may be in a network in use. With
+  `ip_only` it takes none; `dhcpc.2.fallback=0.0.0.0` says the same should that be ignored.
+- **The way back** is the same, with the second address in the untagged network.
+- **Every port on the way** has to carry the VLAN: nothing changes those of a switch by itself.
+- **Not covered**: as in §9, the VLAN lost after the move.
+- **To try on a real one**: whether it takes a second address, whether the Wi-Fi goes on, SSH there.
+- **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh` with `scripts/lab/vlan-client.py`
+  as the second address: raw frames with a VLAN tag, in a zone that allows no pings.

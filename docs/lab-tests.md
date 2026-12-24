@@ -727,6 +727,8 @@ direction moved under 1 Mbit/s.
   nothing until its model is allowed and the mesh link another one hangs on is given (controls),
   first without a network, then each in its VLAN, which it reports; the passwords in no status,
   config, log or console, kept by a save without them; a renamed network without one is not sent.
+  Then its own address to a tagged network (§16), not before it has an address there and answers
+  (controls).
   With `UNIFI_TEST_TAKE=1` too: its old Wi-Fi read (§15), one with another encryption or an unknown
   VLAN left out (controls), then saved and sent.
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP

@@ -721,7 +721,8 @@ fn version(inform_url: &str, system: &Cfg) -> String {
 
 /// This configuration puts the device's own address in a tagged VLAN.
 fn in_tagged(system: &Cfg) -> bool {
-    system.get("switch.managementvlan").is_some_and(|v| v != "1")
+    let access_point = system.get("dhcpc.1.devname").is_some_and(|d| d.starts_with("br0."));
+    access_point || system.get("switch.managementvlan").is_some_and(|v| v != "1")
 }
 
 /// The device runs a configuration of ours that puts its own address in a

@@ -322,3 +322,16 @@ test("an old controller's Wi-Fi fills in the list, and a second access point joi
   for (const p of ["unifi.country", "unifi.mesh.ssid", "unifi.mesh.password"]) field(p).value = "";
   renderUnifiConfig([]);
 });
+
+test("an access point's own address can move to another network", () => {
+  const mac = "02:00:00:00:00:0e";
+  renderUnifiConfig([{ mac, management: "iot" }]);
+  show({ ...on(), devices: [ours({ mac, model: "UAP6MP", support: "untested", base: "lan", network: "lan", ports: [], radios: [{ band: "ng", busy: 1 }], wifis: [], config: "checking", problem: "iot (VLAN 20) does not reach this device yet" })] });
+  const open = [...adopted().querySelectorAll("button")].find((b: any) => b.textContent === "Wi-Fi") as any;
+  open?.click();
+  assert.match(adopted().textContent, /Management network/);
+  assert.match(adopted().textContent, /second address there and moves once this router reaches it/);
+  assert.match(adopted().textContent, /does not reach this device yet/);
+  assert.equal(readUnifi()[0].management, "iot");
+  renderUnifiConfig([]);
+});

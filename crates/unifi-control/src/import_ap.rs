@@ -250,7 +250,7 @@ pub fn import(text: &str, r: &Report, site: Site<'_>) -> Result<Imported, Import
     match ap::plan(r, site, &wishes, Login { name: "x", password_hash: "$6$" }) {
         Err(e) => notes.push(format!("this cannot be sent as it is: {e}")),
         Ok(ours) => {
-            let ours: Lines<'_> = ours.iter().collect();
+            let ours: Lines<'_> = ours.cfg.iter().collect();
             let number = |i: usize, band: Band| {
                 let parent = bands.iter().find(|b| b.0 == band)?.1.name.as_str();
                 (1..=MAX_IFACES).find(|m| {

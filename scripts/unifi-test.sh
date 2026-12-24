@@ -53,6 +53,8 @@ CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh
 ARCH="${LEATOS_ARCH:-aarch64}"
 PORT="${STORE_TEST_PORT:-18081}"
 INFORM="${UNIFI_TEST_PORT:-18084}"
+# Raw frames on the LAN, for an access point's second address.
+HUB=$((INFORM + 20000))
 read -r MODEL PORTS POE <<<"${UNIFI_TEST_MODEL:-USC8 8 0}"
 TAKE="${UNIFI_TEST_TAKE:-0}"
 [[ "$TAKE" == 0 ]] || read -r MODEL PORTS POE <<<"${UNIFI_TEST_MODEL:-US8P60 8 4}"
@@ -62,6 +64,7 @@ WORK="$(mktemp -d -t leatos-unifi.XXXXXX)"
 LOG=
 QPID=
 FPID=
+VPID=
 stop() {
   if [[ -n "$QPID" ]]; then kill "$QPID" 2>/dev/null || true; wait "$QPID" 2>/dev/null || true; fi
   QPID=
@@ -69,6 +72,7 @@ stop() {
 }
 cleanup() {
   stop
+  if [[ -n "$VPID" ]]; then kill "$VPID" 2>/dev/null || true; wait "$VPID" 2>/dev/null || true; fi
   if [[ -n "$FPID" ]]; then kill "$FPID" 2>/dev/null || true; wait "$FPID" 2>/dev/null || true; fi
   rm -rf "$WORK"
 }
@@ -88,7 +92,7 @@ LEATSTORE="$CARGO_OUT"/release/leatstore
 # QEMU: 127.0.0.1:$INFORM is the router's 192.168.1.1:8080.
 boot() {
   LOG="$WORK/$2.log"
-  env QEMU_STORE="$1" QEMU_NET=user QEMU_PCAP_DIR="$WORK/pcap" QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" \
+  env QEMU_STORE="$1" QEMU_NET=user QEMU_LAN_HUB="$HUB" QEMU_PCAP_DIR="$WORK/pcap" QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" \
     QEMU_LAN_USER="net=192.168.1.0/24,host=192.168.1.2,hostfwd=tcp:127.0.0.1:$INFORM-192.168.1.1:8080" \
     QEMU_APPEND="mgmt=wan mgmt_pass=test" scripts/qemu-run.sh "$WORK/leatos.elf" >"$LOG" 2>&1 &
   QPID=$!
@@ -161,6 +165,11 @@ ipv4 = "192.168.1.1/24"
 name = "iot"
 vlan = 20
 ipv4 = "192.168.20.1/24"
+zone = "devices"
+[[zone]]
+name = "devices"
+input = "drop"
+allow = ["dhcp", "dns", "unifi"]
 [unifi]
 enabled = true
 $2
@@ -410,6 +419,23 @@ print(*[w["ssid"] + ":" + w["band"] + ("" if w["up"] else ":down") + (":mesh%d" 
   sed 's/"Lamps"/"Lights"/' "$WORK/shown.toml" >"$WORK/renamed.toml"
   check "renamed without a password -> not sent, never open" "200 refused 2 yes" \
     "$(code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/renamed.toml" "$URL/api/config") $(wait_config 10 refused) $(sleep 2; sent) $(why "Wi-Fi Lights has no password")"
+  echo "== its own address to a tagged network, whose zone allows no pings"
+  W="$W$M
+password = \"mesh secret\""
+  python3 -I scripts/lab/vlan-client.py "$HUB" "$MAC" 20 "$WORK/second" >"$WORK/vlan.log" 2>&1 &
+  VPID=$!
+  check "that network does not reach it: a second address asked for, not moved (control)" "200 checking 3 1 0 yes" \
+    "$(save "$W" "$CZ" iot) $(wait_config 30 checking) $(sleep 3; sent) $(has 'dhcpc.2.devname=br0.20') $(has 'dhcpc.1.devname=br0.20') $(why "iot (VLAN 20) does not reach")"
+  echo dhcp >"$WORK/second"
+  for _ in $(seq 1 20); do grep -q address "$WORK/vlan.log" && break; sleep 1; done
+  check "it has an address there, but does not answer: not moved (control)" "1 checking 3" "$(grep -c 'address 192.168.20' "$WORK/vlan.log" || true) $(sleep 6; config state) $(sent)"
+  echo on >"$WORK/second"
+  check "it answers from there: moved, to report to the router's address there" "sent 4 1 1" \
+    "$(wait_config 20 sent) $(sent) $(has 'dhcpc.1.devname=br0.20') $(has 'fake: reports to http:..192.168.20.1:8080.inform')"
+  sleep 4
+  check "confirmed from the old network: not applied" "sent it is moving to iot" "$(config state) $(config why)"
+  check "  ... its Wi-Fi networks stay where they were" "Home:ng Lamps:ng Home:na vwire-1:na:mesh1 0" "$(now) $(has 'aaa.1.br.devname=br0.20')"
+  check "back to the untagged one: sent and taken" "200 applied" "$(save "$W" "$CZ") $(wait_config 40 applied)"
   stop
   boot "$WORK/a.img" restart
   check "after a restart: known" adopted "$(wait_where 30 adopted)"
