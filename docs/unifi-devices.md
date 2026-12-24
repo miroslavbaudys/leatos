@@ -252,7 +252,9 @@ for example one without internet whose zone allows only `dhcp`, `dns`, `ntp` and
 - **Moved only if it can come back**: the switch first gets everything but the move, so it carries
   the network. It is moved when one of its reports lists the router's MAC address in that VLAN,
   heard in the last 60 s. The router broadcasts there after each report, so that there is something
-  to hear. Until then `/api/status` has `config` = `checking` and says which VLAN is missing.
+  to hear: a UniFi discovery and an ARP request (for the last address of the subnet). A USW Lite 8
+  PoE refreshes what it reports of a host on ARP, not on the other (tried 2026-12-24). Until then
+  `/api/status` has `config` = `checking` and says which VLAN is missing.
 - **One configuration** changes `switch.managementvlan` and the inform address to the router's
   address in the new network. It counts as applied only once the switch reports **from there**.
 - **The way back** (or on to another network) is the same: `management` left out is the untagged
@@ -275,6 +277,9 @@ for example one without internet whose zone allows only `dhcp`, `dns`, `ntp` and
   address; 15 to 80 s from the save to *applied*. No ping lost through it on the way there and
   back (330 pings), a port in another VLAN kept working. A VLAN dropped on the way: it stayed, from
   both networks. Known after a restart of the router; Forget from there resets it as usual.
+- **On the USW Lite 8 PoE** (a CM4, 2026-12-24): `checking` for 3 minutes, though the VLAN reached
+  it, as leatos sent only the UDP broadcast then. Once ARP was seen there it was moved: 20 s from
+  hearing the router to *applied*, no restart, no ping through it lost.
 - **Tests**: `scripts/unifi-test.sh` (*move*), `web/test/unifi.test.ts`.
 
 ## 10. All switch models: as built
@@ -296,9 +301,9 @@ pins it).
   devices it feeds kept their power at every look (once a second, from its reports). Pings through
   it from a computer on Wi-Fi stopped for 6 to 8 s about 10 s after that. They did so again three
   minutes later with nothing sent, so whether the switch or the Wi-Fi caused it is open. Access
-  points on it carry tagged networks. Marked as tested by the owner's decision, though not all of
-  the list below was tried: **open** are a port off, PoE off, its own address in a management
-  network, and an adoption from factory state.
+  points on it carry tagged networks. Its own address in a management network was tried too (§9).
+  Marked as tested by the owner's decision, though not all of the list below was tried: **open** are
+  a port off, PoE off, and an adoption from factory state.
 - **Compared before that**: its configuration under the UniFi controller (read only). Its
   `system.cfg` has the same `switch.vlan.*`, `switch.port.N.{name,opmode}` and `poe=auto` lines (72
   of our 92 lines are there with the same value; the others are fixed lines it does not have,

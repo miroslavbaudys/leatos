@@ -904,6 +904,15 @@ impl Datapath {
         self.enqueue(egress, pkt, touched);
     }
 
+    /// A broadcast ARP request on a link, for the switches on it to hear the
+    /// router there ([`fwd::local::other_host4`]).
+    pub fn announce(&self, ifx: IfIndex, touched: &mut Touched) {
+        let addr = self.addrs.get(ifx as usize).and_then(|a| *a.lock());
+        if let Some(a) = addr.and_then(fwd::local::other_host4) {
+            self.send_arp_request(ifx, a, touched);
+        }
+    }
+
     fn send_arp_request(&self, ifx: IfIndex, target: Ipv4Addr, touched: &mut Touched) {
         let addr = *self.addrs[ifx as usize].lock();
         let Some(port) = self.sh.links[ifx as usize].port() else { return };

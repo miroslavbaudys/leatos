@@ -49,6 +49,13 @@ fn in6((a, len): (Ipv6Addr, u8), ip: Ipv6Addr) -> bool {
     u128::from(a) & m == u128::from(ip) & m
 }
 
+/// An address to ask for (ARP) only so that the link hears us: the last one
+/// of our subnet, or the one before if that is ours. Somebody may have it.
+pub fn other_host4((me, len): (Ipv4Addr, u8)) -> Option<Ipv4Addr> {
+    let last = u32::from(me) | !mask4(len);
+    (len <= 30).then(|| Ipv4Addr::from(if last - 1 == u32::from(me) { last - 2 } else { last - 1 }))
+}
+
 /// The Ethernet multicast address of an IPv4 group (RFC 1112 §6.4).
 pub fn multicast_mac4(a: Ipv4Addr) -> Mac {
     let o = a.octets();
@@ -166,6 +173,16 @@ impl LocalLink {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn another_host_of_the_subnet() {
+        let of = |a: [u8; 4], len| super::other_host4((a.into(), len)).map(|a| a.octets());
+        assert_eq!(of([192, 0, 2, 1], 24), Some([192, 0, 2, 254]));
+        assert_eq!(of([192, 0, 2, 254], 24), Some([192, 0, 2, 253]));
+        assert_eq!(of([10, 1, 2, 3], 8), Some([10, 255, 255, 254]));
+        assert_eq!((of([192, 0, 2, 5], 30), of([192, 0, 2, 6], 30)), (Some([192, 0, 2, 6]), Some([192, 0, 2, 5])));
+        assert_eq!((of([192, 0, 2, 5], 31), of([192, 0, 2, 5], 32), of([1, 2, 3, 4], 0)), (None, None, Some([255, 255, 255, 254])));
+    }
+
     use super::*;
     use alloc::vec;
 

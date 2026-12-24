@@ -712,7 +712,8 @@ direction moved under 1 Mbit/s.
   until the config names the device, then VLANs, a port off and the login; a changed uplink port is
   refused; not sent again after a restart. Management network (§9): the fake switch is moved only
   once it hears the router's MAC address in the new VLAN (control: nothing is sent before, nor for
-  another host there), and a confirmation from the old network is not enough. Control, run inside:
+  another host there), which it does once the router's ARP requests are on the wire (control: none
+  before), and a confirmation from the old network is not enough. Control, run inside:
   with the
   stored keys destroyed the device is not ours. `UNIFI_TEST_MODEL="CODE PORTS POE"` is another
   switch instead (§10): sent nothing until it is allowed, the defaults first, its settings only

@@ -26,7 +26,7 @@
 //! `[[unifi.device]]`: a switch's configuration is made from its last report
 //! and the networks on its port of the router ([`Unifi::configure`]), after
 //! each report and each save. One whose own address shall move to a tagged
-//! network is moved only once it hears the router there: a broadcast after
+//! network is moved only once it hears the router there: broadcasts after
 //! each of its reports ([`Unifi::probe`]) makes sure that there is something
 //! to hear.
 
@@ -472,13 +472,16 @@ impl Unifi {
         }
     }
 
-    /// A broadcast on a network: a switch there hears the router's address.
+    /// Broadcasts on a network: a switch there hears the router's address. An
+    /// ARP request too: a USW Lite 8 PoE learns from the other one as well, but
+    /// its reports go on saying that it heard the router long ago.
     fn probe(&self, sh: &Shared, network: &str) {
         let Some(n) = self.nets.iter().find(|n| n.name == network) else { return };
         let IpAddr::V4(src) = n.router else { return };
         let e = Ends::V4(fwd::udp::Ends { src, dst: Ipv4Addr::BROADCAST, sport: discovery::PORT, dport: discovery::PORT });
         // The question for UniFi devices, which they answer with an announcement.
         local::send(sh, n.host as fwd::IfIndex, &e, fwd::udp::TTL, &[1, 0, 0, 0]);
+        local::announce(sh, n.host as fwd::IfIndex);
     }
 
     pub fn step(&mut self, hosts: &mut [HostIf], sh: &Shared) {

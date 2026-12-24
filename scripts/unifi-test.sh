@@ -20,8 +20,9 @@
 #   failed one is not sent again. Controls: a port without its own setting has
 #   none in what is sent, and the refused configuration never arrives.
 # Move: a switch gets its own address in a tagged network only once it hears
-#   the router there (control: nothing sent before that), and a confirmation
-#   from the old network does not count.
+#   the router there (control: nothing sent before that), for which the
+#   router sends ARP requests (read from the wire; control: none before), and
+#   a confirmation from the old network does not count.
 # Forget: the device goes back to factory state, then leaves the list and the
 #   store.
 # Another model (UNIFI_TEST_MODEL): sent nothing until it is allowed; then the
@@ -76,7 +77,7 @@ LEATSTORE="$CARGO_OUT"/release/leatstore
 # QEMU: 127.0.0.1:$INFORM is the router's 192.168.1.1:8080.
 boot() {
   LOG="$WORK/$2.log"
-  env QEMU_STORE="$1" QEMU_NET=user QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" \
+  env QEMU_STORE="$1" QEMU_NET=user QEMU_PCAP_DIR="$WORK/pcap" QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" \
     QEMU_LAN_USER="net=192.168.1.0/24,host=192.168.1.2,hostfwd=tcp:127.0.0.1:$INFORM-192.168.1.1:8080" \
     QEMU_APPEND="mgmt=wan mgmt_pass=test" scripts/qemu-run.sh "$WORK/leatos.elf" >"$LOG" 2>&1 &
   QPID=$!
@@ -318,15 +319,35 @@ network = "iot"' '') $(wait_config 10 refused) $(sleep 2; sent) $([[ "$(config w
 check "back to the defaults: sent and taken, the login kept" "200 applied 2 2" \
   "$(save '' '') $(wait_config 30 applied) $(sent) $(has 'users.1.name=leatos')"
 
+# arps VLAN: the router's ARP requests by broadcast there, for another host
+# than itself, on the wire so far.
+arps() {
+  python3 -I - "$WORK/pcap/lan.pcap" "$LANMAC" "$1" <<'PY'
+import struct, sys
+b, mac, vlan, n, i = open(sys.argv[1], "rb").read(), bytes.fromhex(sys.argv[2].replace(":", "")), int(sys.argv[3]), 0, 24
+assert b[:4] == bytes.fromhex("d4c3b2a1")
+while i + 16 <= len(b):
+    size = struct.unpack_from("<I", b, i + 8)[0]
+    f, i = b[i + 16:i + 16 + size], i + 16 + size
+    if f[:14] == b"\xff" * 6 + mac + b"\x81\x00" and f[14] % 16 * 256 + f[15] == vlan and f[16:18] == b"\x08\x06":
+        a = f[18:46]
+        n += a[6:8] == b"\0\1" and a[8:14] == mac and a[14:17] == a[24:27] and a[17] != a[27]
+print(n)
+PY
+}
+
 echo "== move to a tagged network"
 LANMAC="$(python3 -I -c 'import json,sys
 print(next(i["mac"] for i in json.load(open(sys.argv[1]))["interfaces"] if i["name"] == "lan0"))' "$WORK/status")"
+check "no ARP request in that network before (control)" 0 "$(arps 20)"
 check "not while it does not hear the router there -> stays, nothing sent (control)" "200 checking 2 0" \
   "$(save '' '' iot) $(wait_config 10 checking) $(sleep 2; sent) $(has 'switch.managementvlan=20')"
 check "  ... and says so" yes "$([[ "$(config why)" == "iot (VLAN 20) does not reach"* ]] && echo yes || config why)"
 echo "02:00:00:00:00:99 20" >"$WORK/sees"; sleep 3
 check "another host there does not count" "checking 2" "$(config state) $(sent)"
-echo "$LANMAC 20" >"$WORK/sees"
+# A USW Lite 8 PoE says that it hears the router only after an ARP request.
+for _ in $(seq 1 25); do [[ "$(arps 20)" -ge 2 ]] && { echo "$LANMAC 20" >"$WORK/sees"; break; }; sleep 1; done
+check "the router asks by ARP there, after each report" yes "$([[ "$(arps 20)" -ge 2 ]] && echo yes || arps 20)"
 check "it hears the router: sent, to report to its address there" "sent 1 1" \
   "$(wait_config 10 sent) $(has 'switch.managementvlan=20') $(has 'fake: reports to http:..192.168.20.1:8080.inform')"
 sleep 4

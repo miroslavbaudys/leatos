@@ -451,10 +451,23 @@ pub fn send_frame(sh: &Shared, ifx: IfIndex, mut pkt: PacketBuf) -> bool {
     }
     let mut touched: Touched = [false; MAX_PORTS];
     let sent = dp.send_local(ifx, pkt, &mut touched);
+    kick(sh, &touched);
+    sent
+}
+
+/// [`crate::net::datapath::Datapath::announce`] on link `ifx`.
+pub fn announce(sh: &Shared, ifx: IfIndex) {
+    let Some(dp) = crate::net::stack::datapath() else { return };
+    let mut touched: Touched = [false; MAX_PORTS];
+    dp.announce(ifx, &mut touched);
+    kick(sh, &touched);
+}
+
+/// Wake the transmit side of the ports that got something to send.
+fn kick(sh: &Shared, touched: &Touched) {
     for (i, t) in touched.iter().enumerate() {
         if *t && let Some(k) = sh.tx_kick.get(i) {
             k.signal();
         }
     }
-    sent
 }
