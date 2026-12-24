@@ -317,9 +317,10 @@ their reports, so there is one configuration for all (`unifi_control::switch`, f
 
 Another controller's device keeps its key when it is sent here (`set-inform
 http://ROUTER:8080/inform` on it), so its reports do not open and it is *Managed elsewhere*. With
-that key it becomes ours and keeps running what it has. Done in QEMU (2026-12-24); **not tried on
-a real device yet**, neither that its firmware takes a new address and another controller's answers
-with its old key.
+that key it becomes ours and keeps running what it has. Tried on the
+USC-8 (2026-12-24): from one leatos to another and back, no reset or restart, no ping through it
+lost at the takeover, its first configuration and a move from a tagged network to the untagged one.
+Not tried yet: a device from a real UniFi controller.
 
 - **Page and API**: *Take over*; `POST /api/unifi/take?mac=...`, the key as the body, never in the
   URL. It is on the device: `grep authkey /etc/persistent/cfg/mgmt`. Tried on its next report:
@@ -334,6 +335,11 @@ with its old key.
 - **First configuration**: with the port settings at once, also for an untested model (§10): the
   defaults first would open its ports to every network. A port whose link or power does not come
   back is named (`config` = `lost`); *That is fine* ends that.
+- **Coming back** to a router that still has its key needs no takeover: it is configured again. If
+  it reports from another network than last time, a new plan is made from that report first; what
+  was planned for the old place sent the USC-8 back and forth once.
+- **It has to reach the router**: one in a management network without access to others needs the
+  router's address in that network for `set-inform` (`mca-cli-op set-inform` on the USC-8).
 - **Going back**: before our configuration *Let go* (it is not reset), and `set-inform` to the old
   controller. After it the switch has the login of `[unifi]` instead of the old one, so set an SSH
   password first, or only a reset is left. *Forget* in the old controller while the device reports

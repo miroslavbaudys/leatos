@@ -628,6 +628,9 @@ impl Control {
         }
         d.report = Some(report);
         let router = place.router;
+        // What it shall have was made for where it was ([`Control::configure`]
+        // follows each report): not sent to it here.
+        let moved = d.place.as_ref().is_some_and(|p| p.router != router);
         d.place = Some(place);
         if d.leaving {
             return answer(&key, &Reply::FactoryReset, save);
@@ -642,6 +645,10 @@ impl Control {
             if running == version && router == w.router {
                 w.delivery = Delivery::Applied;
                 save |= core::mem::take(&mut d.saved.foreign);
+            } else if moved {
+                if w.delivery == Delivery::Applied {
+                    w.delivery = Delivery::Waiting;
+                }
             } else {
                 let sent = match w.delivery {
                     // Applied, but not any more: from the start.

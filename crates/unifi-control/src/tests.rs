@@ -64,7 +64,8 @@ impl Dev {
             }
             "setparam" => {
                 let mgmt = Cfg::parse(&field("mgmt_cfg").unwrap()).unwrap();
-                assert_eq!(mgmt.get("inform_url"), Some(URL));
+                let here = mgmt.get("inform_url") == Some(URL);
+                assert!(here || mgmt.get("inform_url") == Some("http://192.0.3.1:8080/inform"));
                 if let Some(k) = mgmt.get("authkey") {
                     self.key = Key::from_hex(k).unwrap();
                 }
@@ -77,7 +78,7 @@ impl Dev {
                         if !self.refuses {
                             (self.system, self.version) = (Some(s), mgmt.get("cfgversion").unwrap().to_string());
                         }
-                        "configure"
+                        if here { "configure" } else { "configure_there" }
                     }
                 }
             }
@@ -570,14 +571,17 @@ fn the_inform_address_is_the_one_of_the_devices_network() {
     let a = c.inform(&d.report(), there, [2; 16], at(1)).body.unwrap();
     let json = String::from_utf8(Packet::parse(&a).unwrap().open(&Key::FACTORY).unwrap()).unwrap();
     assert!(json.contains("http://198.51.100.1:8080/inform"), "{json}");
-    // Moved to another network with a configuration: sent again, for there.
+    // Moved to another network with a configuration: sent again, for there, with
+    // the report after the one that says so.
     let (mut c2, d2) = adopted();
     d = d2;
     c2.configure(MAC, cfg("a=b"), place().router).unwrap();
     assert_eq!(d.inform(&mut c2, 10), "configure");
     assert_eq!(d.inform(&mut c2, 20), "noop");
     let there = Place { ip: [198, 51, 100, 9].into(), network: "iot".into(), router: [198, 51, 100, 1].into() };
-    c2.inform(&d.report(), there, [2; 16], at(30));
+    c2.inform(&d.report(), there.clone(), [2; 16], at(30));
+    assert_eq!(c2.device(MAC).unwrap().delivery(), Some(Delivery::Waiting));
+    c2.inform(&d.report(), there, [3; 16], at(40));
     assert_eq!(c2.device(MAC).unwrap().delivery(), Some(Delivery::Sent(1)));
 }
 
@@ -954,4 +958,29 @@ fn one_taken_over_must_hear_the_router() {
     // Another switch untags iot towards it, or its own address is in iot.
     assert_eq!(plan(&hears(1, &[1], 1), "iot"), Ok("iot".into()));
     assert_eq!(plan(&hears(1, &[1, 20], 1), "iot"), Ok("lan".into()));
+}
+
+/// One that was away (another controller had it, or a reset network) comes
+/// back somewhere else: what was made for where it was is not sent there.
+#[test]
+fn one_that_comes_back_is_not_sent_what_was_made_before() {
+    let (mut c, mut d) = adopted();
+    let there = Place { network: "iot".into(), router: [192, 0, 3, 1].into(), ..place() };
+    let went = |c: &mut Control, d: &Dev, p: &Place, secs| c.inform(&d.report(), p.clone(), [secs as u8; 16], at(secs));
+    // It lives in `iot`, by our configuration.
+    c.configure(MAC, cfg("in=iot\n"), there.router).unwrap();
+    assert_eq!(d.inform(&mut c, 10), "configure_there");
+    went(&mut c, &d, &there, 20);
+    assert_eq!(c.device(MAC).unwrap().delivery(), Some(Delivery::Applied));
+    // Back in `lan` with another configuration.
+    d.version = "0123456789abcdef".into();
+    assert_eq!(d.inform(&mut c, 500), "noop", "first a new plan, from this report");
+    assert_eq!(c.device(MAC).unwrap().delivery(), Some(Delivery::Waiting));
+    c.configure(MAC, cfg("in=lan\n"), place().router).unwrap();
+    // Somewhere else again before that was sent.
+    let a = went(&mut c, &d, &there, 510);
+    assert_eq!(d.take(&a), "noop");
+    // Where it was planned for: sent.
+    d.inform(&mut c, 520);
+    assert_eq!(d.inform(&mut c, 530), "configure");
 }
