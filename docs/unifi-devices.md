@@ -290,6 +290,12 @@ their reports, so there is one configuration for all (`unifi_control::switch`, f
 - **What others found**: https://github.com/bprochazka-bit/unicli reports a USW Lite 8 PoE
   (`USL8LPB`, firmware 7.1.26 and 7.6.11) with the same VLAN lines, and `switch.port.N.poe` =
   `auto` or `shutdown`, where anything else means `auto`. Not tried by us: no switch with PoE yet.
+- **Compared, not tried**: a USW Lite 8 PoE (7.6.11) under a UniFi controller (2026-12-24, read
+  only). Its `system.cfg` has the same `switch.vlan.*`, `switch.port.N.{name,opmode}` and
+  `poe=auto` lines (72 of our 92 lines are there with the same value; the others are fixed lines it
+  does not have, `pvid=1` said explicitly, and the STP priority: 4096 there). An access port has no
+  `pvid` line. Its report names ports, PoE, watts and uplink as `Control::first` needs them. The
+  controller's extra lines are options at their defaults (EEE, LLDP-MED, BPDU guard, ...).
 - **PoE** is said for every port that has it (`port_poe`), on unless `poe = false`. Refused on a
   port without it, and on the one to the router: it may feed the router. The page shows the watts,
   and *Not as set* when a port that is off still feeds something. A port switched off has no link;
