@@ -26,7 +26,9 @@ export interface Config {
   /** Left out while it holds the defaults (off, 30 days, every network). */
   traffic?: { enabled?: boolean; keep_days?: number; exclude?: string[] };
   /** Left out while off. */
-  unifi?: { enabled?: boolean; ssh_password?: string; device?: UnifiDeviceCfg[] };
+  unifi?: { enabled?: boolean; ssh_password?: string; device?: UnifiDeviceCfg[];
+    /** Two letters; decides channels and power. */
+    country?: string; wifi?: UnifiWifiCfg[]; mesh?: { ssid: string; password?: string } };
   /** cpu_mhz 0 or left out: the board's full rate; fan_percent: by temperature. */
   system?: { cpu_mhz?: number; fan_percent?: number };
 }
@@ -36,7 +38,16 @@ export interface UnifiDeviceCfg { mac: string; name?: string;
   /** The network of its own address; left out: the untagged one. */
   management?: string;
   /** Configure it though its model was never tried. */
-  untested?: boolean; port?: UnifiPortCfg[] }
+  untested?: boolean; port?: UnifiPortCfg[];
+  /** Of an access point; a band left out is automatic. */
+  radio?: UnifiRadioCfg[] }
+export type WifiBand = "2.4" | "5";
+export interface UnifiRadioCfg { band: WifiBand; channel?: number; width?: number; power?: "low" | "medium" | "high" }
+/** A Wi-Fi network; network left out: the access point's untagged one; bands, devices left out: all. */
+export interface UnifiWifiCfg { ssid: string; enabled?: boolean;
+  /** A secret: never sent by the router; left out = keep the stored one, by the name. */
+  password?: string;
+  network?: string; bands?: WifiBand[]; devices?: string[]; hidden?: boolean; isolated?: boolean; iot?: boolean }
 /** network left out: the switch's untagged one; tagged left out: all others. */
 export interface UnifiPortCfg { port: number; name?: string; enabled?: boolean; network?: string; tagged?: string[];
   /** false: feeds no device; only on a port with PoE. */

@@ -1627,6 +1627,101 @@ pub struct Unifi {
     /// only watched.
     #[serde(rename = "device", skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<UnifiDevice>,
+    /// Two letters (`CZ`, [`country_number`]): the rules the radios keep.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    /// Wi-Fi networks of the configured access points.
+    #[serde(rename = "wifi", skip_serializing_if = "Vec::is_empty")]
+    pub wifis: Vec<UnifiWifi>,
+    /// The hidden network access points without a cable use.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<UnifiMesh>,
+}
+
+/// A Wi-Fi network.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnifiWifi {
+    pub ssid: String,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub enabled: bool,
+    /// WPA2. A secret like the PPPoE password; without one the network is
+    /// not sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    /// Without: the access point's untagged one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    /// Without: every one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bands: Option<Vec<WifiBand>>,
+    /// Access points; without: all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devices: Option<Vec<Mac>>,
+    /// Its name is not announced.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
+    /// Clients of one access point do not reach each other.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub isolated: bool,
+    /// For simple devices (lamps, plugs, ...).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub iot: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WifiBand {
+    #[serde(rename = "2.4")]
+    Ghz2,
+    #[serde(rename = "5")]
+    Ghz5,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnifiMesh {
+    pub ssid: String,
+    /// A secret, as [`UnifiWifi::password`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+}
+
+/// How a radio of an access point is set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnifiRadio {
+    pub band: WifiBand,
+    /// Without: the access point chooses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<u8>,
+    /// MHz: 20 or 40, on 5 GHz also 80. Without: 20 and 40.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<WifiPower>,
+}
+
+/// Without: the access point chooses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WifiPower {
+    Low,
+    Medium,
+    High,
+}
+
+/// Countries with the same rules for Wi-Fi (ETSI), which is what the
+/// channels are checked against, and their ISO 3166 numbers.
+const COUNTRIES: &[(&str, u16)] = &[
+    ("AT", 40), ("BE", 56), ("BG", 100), ("CH", 756), ("CY", 196), ("CZ", 203), ("DE", 276), ("DK", 208),
+    ("EE", 233), ("ES", 724), ("FI", 246), ("FR", 250), ("GB", 826), ("GR", 300), ("HR", 191), ("HU", 348),
+    ("IE", 372), ("IS", 352), ("IT", 380), ("LI", 438), ("LT", 440), ("LU", 442), ("LV", 428), ("MT", 470),
+    ("NL", 528), ("NO", 578), ("PL", 616), ("PT", 620), ("RO", 642), ("SE", 752), ("SI", 705), ("SK", 703),
+];
+
+/// `CZ` = 203.
+pub fn country_number(code: &str) -> Option<u16> {
+    COUNTRIES.iter().find(|c| c.0 == code).map(|c| c.1)
 }
 
 /// A UniFi device's settings.
@@ -1648,6 +1743,9 @@ pub struct UnifiDevice {
     /// others tagged.
     #[serde(rename = "port", default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<UnifiPort>,
+    /// Of an access point; bands not listed are automatic.
+    #[serde(rename = "radio", default, skip_serializing_if = "Vec::is_empty")]
+    pub radios: Vec<UnifiRadio>,
 }
 
 /// A switch port.
@@ -1945,6 +2043,10 @@ impl Config {
         c.mgmt.password = None;
         c.unifi.ssh_password_hash = None;
         c.unifi.ssh_password = None;
+        c.unifi.wifis.iter_mut().for_each(|w| w.password = None);
+        if let Some(m) = c.unifi.mesh.as_mut() {
+            m.password = None;
+        }
         if let Some(w) = c.wireguard.as_mut() {
             w.private_key = None;
             for p in &mut w.peers {
@@ -2016,6 +2118,16 @@ impl Config {
         }
         if self.unifi.ssh_password_hash.is_none() {
             self.unifi.ssh_password_hash = current.unifi.ssh_password_hash.clone();
+        }
+        // By name: a network that is renamed needs its password again.
+        for w in self.unifi.wifis.iter_mut().filter(|w| w.password.is_none()) {
+            w.password = current.unifi.wifis.iter().find(|c| c.ssid == w.ssid).and_then(|c| c.password.clone());
+        }
+        if let (Some(m), Some(cur)) = (self.unifi.mesh.as_mut(), current.unifi.mesh.as_ref())
+            && m.password.is_none()
+            && m.ssid == cur.ssid
+        {
+            m.password = cur.password.clone();
         }
         if let (Some(w), Some(cur)) = (self.wireguard.as_mut(), current.wireguard.as_ref()) {
             if w.private_key.is_none() {

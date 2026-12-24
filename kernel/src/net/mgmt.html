@@ -135,7 +135,7 @@
      a line); the last line is the state, Remove on its right. */
   #wgpeers input[data-key="public_key"] { font-family:ui-monospace, monospace; font-size:12px; }
   #wgpeers .form > label.wide { grid-column:span 2; }
-  #wgpeers .form > .f-upn { display:grid; gap:5px; margin:6px 0; color:var(--muted); font-size:12px; font-weight:500; }
+  #wgpeers .form > .f-upn, #unifiwifi .form > .f-aps { display:grid; gap:5px; margin:6px 0; color:var(--muted); font-size:12px; font-weight:500; }
   #wgpeers p.pstate { margin:10px 0 0; font-size:13px; color:var(--muted); }
   #wgpeers p.pstate b { color:var(--fg); font-weight:600; }
   /* A drop-down of check boxes (multiSelect: networks, zones, services): a select-like
@@ -814,6 +814,17 @@
     <h2>UniFi devices</h2>
     <p class="lead">UniFi switches and access points on your networks, without a UniFi controller.</p>
     <form class="card cfg" id="unificard" autocomplete="off" hidden><h3>Adopted</h3><div id="unifiadopted"></div></form>
+    <form class="card cfg" id="unifiwificard" autocomplete="off" hidden><h3>Wi-Fi networks</h3>
+      <p class="hint">For the access points whose Wi-Fi is set from here (above). Encrypted with WPA2. Saving stops the Wi-Fi for some seconds.</p>
+      <div class="tw"><table id="unifiwifi"></table></div>
+      <div class="row"><button type="button" class="plain" id="addwifi">Add network…</button></div>
+      <div class="form">
+        <label>Country<select id="unificountry" data-path="unifi.country" data-opt></select></label>
+        <label>Mesh link: name<input data-path="unifi.mesh.ssid" data-opt maxlength="32" spellcheck="false" placeholder="none"></label>
+        <label>Mesh link: password<input id="unifimesh" data-path="unifi.mesh.password" data-secret data-opt type="password" autocomplete="new-password" placeholder="empty = keep"></label>
+      </div>
+      <p class="hint">The country decides which channels and power are allowed. The mesh link is the hidden network through which an access point without a cable reaches another one; without such access points leave it empty.</p>
+    </form>
     <div class="card"><h3>Found</h3><div id="unifidevices"></div><p id="unifimsg" class="msg"></p></div>
     <form class="card cfg" autocomplete="off"><h3>Settings</h3>
       <label class="check"><input data-path="unifi.enabled" type="checkbox"><span>Look for UniFi devices</span></label>
@@ -2023,7 +2034,7 @@
   ] });
   function Row({ e: e4, up, both, live }) {
     const [who, why] = CAUSE[e4.cause] ?? [e4.cause, ""];
-    const only = both && !(e4.v4 && e4.v6) ? ` Only IPv${e4.v4 ? 4 : 6} was affected.` : "";
+    const only2 = both && !(e4.v4 && e4.v6) ? ` Only IPv${e4.v4 ? 4 : 6} was affected.` : "";
     return /* @__PURE__ */ a2("tr", { children: [
       /* @__PURE__ */ a2("td", { class: "when", children: [
         when(e4.at_s, up),
@@ -2040,7 +2051,7 @@
         /* @__PURE__ */ a2("b", { children: who }),
         /* @__PURE__ */ a2("small", { children: [
           why,
-          only
+          only2
         ] })
       ] })
     ] });
@@ -3415,7 +3426,7 @@
       empty && !list.rows.value.length ? /* @__PURE__ */ a2("tr", { children: /* @__PURE__ */ a2("td", { colSpan: head.length + 2, class: "muted", children: empty }) }) : null
     ] });
   }
-  var rowLabel = (r4) => String(r4.f.name ?? r4.f.url ?? r4.f.dst ?? "").trim() || "new entry";
+  var rowLabel = (r4) => String(r4.f.name ?? r4.f.ssid ?? r4.f.url ?? r4.f.dst ?? "").trim() || "new entry";
   function Chevron({ open, label, onClick }) {
     return /* @__PURE__ */ a2(
       "button",
@@ -4449,7 +4460,134 @@
   );
   var isDefault = (p4) => !p4.name && p4.enabled !== false && p4.poe !== false && !p4.network && !p4.tagged;
   var saved = (mac) => ports.rows.value.map((r4) => ({ r: r4, p: ports.out(r4.f, structuredClone(r4.orig)) })).filter(({ p: p4 }) => p4.mac === mac && !isDefault(p4)).sort((a5, b3) => a5.p.port - b3.p.port);
-  function renderUnifiConfig(list) {
+  var radios = new List((r4) => ({ channel: String(r4.channel ?? ""), width: String(r4.width ?? ""), power: r4.power ?? "" }), (f5, o5) => {
+    if (f5.channel) o5.channel = Number(f5.channel);
+    else delete o5.channel;
+    if (f5.width) o5.width = Number(f5.width);
+    else delete o5.width;
+    if (f5.power) o5.power = f5.power;
+    else delete o5.power;
+    return o5;
+  });
+  var savedRadios = (mac) => radios.rows.value.map((r4) => ({ r: r4, p: radios.out(r4.f, structuredClone(r4.orig)) })).filter(({ p: p4 }) => p4.mac === mac && (p4.channel || p4.width || p4.power)).sort((a5, b3) => Number(a5.p.band) - Number(b3.p.band));
+  var wifis = new List(
+    (w4) => ({
+      ssid: w4.ssid ?? "",
+      enabled: w4.enabled !== false,
+      password: "",
+      network: w4.network ?? "",
+      bands: w4.bands?.length === 1 ? w4.bands[0] : "",
+      devices: w4.devices ?? [],
+      hidden: !!w4.hidden,
+      isolated: !!w4.isolated,
+      iot: !!w4.iot
+    }),
+    (f5, o5) => {
+      o5.ssid = f5.ssid.trim();
+      if (f5.enabled) delete o5.enabled;
+      else o5.enabled = false;
+      if (f5.password) o5.password = f5.password;
+      else delete o5.password;
+      if (f5.network) o5.network = f5.network;
+      else delete o5.network;
+      if (f5.bands) o5.bands = [f5.bands];
+      else delete o5.bands;
+      if (f5.devices.length) o5.devices = f5.devices;
+      else delete o5.devices;
+      for (const k4 of ["hidden", "isolated", "iot"]) if (f5[k4]) o5[k4] = true;
+      else delete o5[k4];
+      return o5;
+    }
+  );
+  var readWifi = () => wifis.values();
+  var wifiPath = (r4) => `unifi.wifi[${wifis.rows.value.findIndex((x4) => x4.id === r4.id)}]`;
+  var needsPassword = (r4) => !r4.f.password && r4.orig?.ssid !== r4.f.ssid.trim();
+  wifis.draw = island(() => $("unifiwifi"), () => {
+    const nets2 = (readNets() ?? cfgOrig?.network ?? []).map((n4) => n4.name).filter(Boolean);
+    const aps = (last?.unifi?.devices ?? []).filter(isAp).map((d4) => [d4.mac, devRow(d4.mac)?.f.name || d4.hostname || d4.mac]);
+    const apName = (mac) => aps.find(([m5]) => m5 === mac)?.[1] ?? mac;
+    const picks = (r4) => [...aps, ...r4.f.devices.filter((m5) => !aps.some(([x4]) => x4 === m5)).map((m5) => [m5, m5])];
+    return /* @__PURE__ */ a2(
+      OpenTable,
+      {
+        list: wifis,
+        head: ["On", "Name", "Network", "Bands", "Access points"],
+        path: wifiPath,
+        empty: "No Wi-Fi networks yet.",
+        summary: (r4) => /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Switch, { k: "enabled" }) }),
+          /* @__PURE__ */ a2("td", { class: "oname", children: [
+            r4.f.ssid.trim() || /* @__PURE__ */ a2("i", { class: "muted", children: "new network" }),
+            needsPassword(r4) ? /* @__PURE__ */ a2($2, { children: [
+              " ",
+              /* @__PURE__ */ a2("span", { class: "pill", children: "needs a password" })
+            ] }) : null
+          ] }),
+          /* @__PURE__ */ a2("td", { children: r4.f.network || "untagged" }),
+          /* @__PURE__ */ a2("td", { children: r4.f.bands ? `${r4.f.bands} GHz` : "2.4 and 5 GHz" }),
+          /* @__PURE__ */ a2("td", { children: r4.f.devices.length ? r4.f.devices.map(apName).join(", ") : "all" })
+        ] }),
+        form: (r4) => /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2("div", { class: "form", children: [
+            /* @__PURE__ */ a2("label", { children: [
+              "Name (SSID)",
+              /* @__PURE__ */ a2(Text, { k: "ssid", spellcheck: false })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "Password (8–63 characters)",
+              /* @__PURE__ */ a2(Text, { k: "password", type: "password", autocomplete: "new-password", placeholder: needsPassword(r4) ? "" : "empty = keep" })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "Network",
+              /* @__PURE__ */ a2(Choice, { k: "network", opts: [["", "The access point's own (untagged)"], ...nets2] })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "Bands",
+              /* @__PURE__ */ a2(Choice, { k: "bands", opts: [["", "2.4 and 5 GHz"], ["2.4", "2.4 GHz only"], ["5", "5 GHz only"]] })
+            ] }),
+            /* @__PURE__ */ a2("div", { class: "f-aps", children: [
+              "Access points",
+              /* @__PURE__ */ a2(Picks, { k: "devices", items: picks(r4), empty: "All", all: "All" })
+            ] }),
+            /* @__PURE__ */ a2("label", { class: "check", children: [
+              /* @__PURE__ */ a2(Check, { k: "iot" }),
+              "For simple devices (lamps, plugs)"
+            ] }),
+            /* @__PURE__ */ a2("label", { class: "check", children: [
+              /* @__PURE__ */ a2(Check, { k: "isolated" }),
+              "Clients cannot reach each other"
+            ] }),
+            /* @__PURE__ */ a2("label", { class: "check", children: [
+              /* @__PURE__ */ a2(Check, { k: "hidden" }),
+              "Hide the name"
+            ] })
+          ] }),
+          needsPassword(r4) && /* @__PURE__ */ a2("p", { class: "warn", children: [
+            r4.orig ? "With a new name it needs its password again" : "It needs a password",
+            ": without one the access points are sent nothing."
+          ] }),
+          /* @__PURE__ */ a2("p", { class: "hint", children: "For simple devices: leaves out the hints to change band or access point, which some of them cannot handle. Clients on different access points can still reach each other." }),
+          /* @__PURE__ */ a2(FormFoot, { what: "network" })
+        ] })
+      }
+    );
+  });
+  $("addwifi").addEventListener("click", () => {
+    wifis.add({ ssid: "" }, false);
+    openLast(wifis, "unifiwifi", "ssid");
+    updatePending();
+  });
+  var COUNTRIES = ["AT", "BE", "BG", "CH", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GB", "GR", "HR", "HU", "IE", "IS", "IT", "LI", "LT", "LU", "LV", "MT", "NL", "NO", "PL", "PT", "RO", "SE", "SI", "SK"];
+  {
+    const name2 = new Intl.DisplayNames(["en"], { type: "region" });
+    $("unificountry").replaceChildren(
+      el("option", { value: "", textContent: "not set" }),
+      ...COUNTRIES.map((c4) => [c4, name2.of(c4)]).sort((a5, b3) => a5[1].localeCompare(b3[1])).map(([value, textContent]) => el("option", { value, textContent }))
+    );
+  }
+  function renderUnifiConfig(list, wifi = []) {
+    radios.set(list.flatMap((d4) => (d4.radio ?? []).map((r4) => ({ ...r4, mac: d4.mac }))));
+    wifis.set(wifi);
     ports.set(list.flatMap((d4) => (d4.port ?? []).map((p4) => ({ ...p4, mac: d4.mac }))));
     devs.set(list);
   }
@@ -4457,6 +4595,9 @@
     const list = saved(d4.mac).map(({ p: { mac: _5, ...p4 } }) => p4);
     if (list.length) d4.port = list;
     else delete d4.port;
+    const rs = savedRadios(d4.mac).map(({ p: { mac: _5, ...p4 } }) => p4);
+    if (rs.length) d4.radio = rs;
+    else delete d4.radio;
     return d4;
   });
   var devRow = (mac) => devs.rows.value.find((r4) => r4.f.mac === mac);
@@ -4486,34 +4627,50 @@
   }
   var CONFIG = {
     none: ["", ""],
-    waiting: ["Waiting", "The switch gets this with its next report, within about 10 s, after any other device that is being changed."],
-    sent: ["Sent", "Waiting for the switch to confirm it. The first configuration can stop its ports for a minute."],
-    first: ["First configuration", "With the defaults only, as this model was never tried. Your settings follow once every port has been back for half a minute."],
+    waiting: ["Waiting", "The device gets this with its next report, within about 10 s, after any other device that is being changed."],
+    sent: ["Sent", "Waiting for the device to confirm it. The first configuration can stop its ports or its Wi-Fi for a minute."],
+    first: ["First configuration", "With the defaults only, as this model was never tried. Your settings follow half a minute after it has it, with every port back."],
     lost: ["Look at the ports", ""],
     checking: ["Not moved yet", ""],
-    applied: ["Applied", "The switch has this configuration."],
-    failed: ["Failed", "The switch did not confirm it within 3 minutes. It is not sent again by itself."],
+    applied: ["Applied", "The device has this configuration."],
+    failed: ["Failed", "The device did not confirm it within 3 minutes. It is not sent again by itself."],
     refused: ["Not sent", ""]
   };
+  function Delivery({ d: d4 }) {
+    const [text, why] = CONFIG[d4.config ?? "none"];
+    return text ? /* @__PURE__ */ a2("p", { class: ["failed", "refused", "lost"].includes(d4.config) ? "warn" : "hint", "data-state": d4.config, children: [
+      /* @__PURE__ */ a2("b", { children: [
+        text,
+        "."
+      ] }),
+      " ",
+      d4.problem ?? why,
+      " ",
+      d4.config === "failed" && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "Send again" }),
+      d4.config === "first" && d4.problem && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "Go on anyway" }),
+      d4.config === "lost" && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "That is fine" })
+    ] }) : null;
+  }
+  var manage = (d4, on) => {
+    const row = devRow(d4.mac);
+    if (on) devs.add({ mac: d4.mac }, false);
+    else if (row) devs.remove(row.id);
+    openMacs.add(d4.mac);
+    draw();
+    updatePending();
+  };
+  var only = (row) => ({ rows: { value: [row] }, update: (id, k4, v4) => devs.update(id, k4, v4) });
   function Ports({ d: d4 }) {
     const row = devRow(d4.mac), nets2 = netsFor(d4), names = nets2.map((n4) => n4.name);
     const sentPorts = cfgOrig?.unifi?.device?.find((x4) => x4.mac === d4.mac)?.port ?? [];
-    const manage = (on) => {
-      if (on) devs.add({ mac: d4.mac }, false);
-      else devs.remove(row.id);
-      openMacs.add(d4.mac);
-      draw();
-      updatePending();
-    };
-    const [text, why] = CONFIG[d4.config ?? "none"];
     const mine = ports.rows.value.filter((r4) => r4.orig.mac === d4.mac).sort((a5, b3) => a5.orig.port - b3.orig.port);
-    const one = { rows: { value: [row] }, update: (id, k4, v4) => devs.update(id, k4, v4) };
+    const one = only(row);
     const anyPoe = d4.ports.some((p4) => p4.poe != null);
     const path = (r4) => `${devPath(d4.mac)}.port[${saved(d4.mac).findIndex((s4) => s4.r.id === r4.id)}]`;
     const state = (r4) => d4.ports.find((p4) => p4.port === r4.orig.port);
     return /* @__PURE__ */ a2($2, { children: [
       /* @__PURE__ */ a2("label", { class: "check", children: [
-        /* @__PURE__ */ a2("input", { type: "checkbox", "data-x": true, checked: !!row, onChange: (e4) => manage(e4.currentTarget.checked) }),
+        /* @__PURE__ */ a2("input", { type: "checkbox", "data-x": true, checked: !!row, onChange: (e4) => manage(d4, e4.currentTarget.checked) }),
         /* @__PURE__ */ a2("span", { children: "Set this switch's ports from here" })
       ] }),
       !row ? /* @__PURE__ */ a2("p", { class: "hint", children: [
@@ -4521,18 +4678,7 @@
         d4.foreign && ", from its old controller",
         ", and is only watched. Turning this on replaces its whole configuration with the one below."
       ] }) : /* @__PURE__ */ a2($2, { children: [
-        text && /* @__PURE__ */ a2("p", { class: ["failed", "refused", "lost"].includes(d4.config) ? "warn" : "hint", "data-state": d4.config, children: [
-          /* @__PURE__ */ a2("b", { children: [
-            text,
-            "."
-          ] }),
-          " ",
-          d4.problem ?? why,
-          " ",
-          d4.config === "failed" && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "Send again" }),
-          d4.config === "first" && d4.problem && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "Go on anyway" }),
-          d4.config === "lost" && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "That is fine" })
-        ] }),
+        /* @__PURE__ */ a2(Delivery, { d: d4 }),
         d4.foreign && /* @__PURE__ */ a2("p", { class: "warn", children: "It still runs the settings of its old controller, which its reports do not tell. Set every port below as it is there before you save, or fill them in from its settings: all of it is sent at once, and a port left as it is here gets every network." }),
         d4.foreign && /* @__PURE__ */ a2(Import, { d: d4 }),
         d4.support === "untested" && /* @__PURE__ */ a2(Rows, { list: one, path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2($2, { children: [
@@ -4607,10 +4753,75 @@
   var BANDS = { ng: "2.4 GHz", na: "5 GHz", "6e": "6 GHz" };
   var band = (b3) => BANDS[b3] ?? (b3 || "–");
   var isAp = (d4) => !!(d4.radios?.length || d4.wifis?.length);
+  var cfgBand = (b3) => b3 === "ng" ? "2.4" : b3 === "na" ? "5" : void 0;
+  var CHANNELS = {
+    "2.4": () => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+    "5": (w4) => [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140].filter((c4) => c4 <= (w4 === 80 ? 128 : w4 === 20 ? 140 : 136))
+  };
+  function missing(d4, list) {
+    if (d4.config !== "applied") return [];
+    return list.filter((w4) => w4.enabled !== false && (!w4.devices || w4.devices.includes(d4.mac))).flatMap((w4) => (w4.bands ?? ["2.4", "5"]).filter((b3) => !d4.wifis?.some((x4) => x4.up && x4.ssid === w4.ssid && cfgBand(x4.band) === b3)).map((b3) => `${w4.ssid} on ${b3} GHz`));
+  }
+  function fillRadios(d4) {
+    const have = radios.rows.value.filter((r4) => r4.orig.mac === d4.mac).map((r4) => r4.orig.band);
+    const more = (d4.radios ?? []).map((r4) => cfgBand(r4.band)).filter((b3) => b3 && !have.includes(b3));
+    if (more.length) radios.rows.value = [...radios.rows.value, ...more.map((b3) => radios.row({ band: b3, mac: d4.mac }))];
+  }
+  function ApSettings({ d: d4 }) {
+    const row = devRow(d4.mac), away = missing(d4, cfgOrig?.unifi?.wifi ?? []);
+    if (!d4.support) return /* @__PURE__ */ a2("p", { class: "hint", children: "Only watched: this router cannot set up this model or firmware." });
+    const mine = radios.rows.value.filter((r4) => r4.orig.mac === d4.mac).sort((a5, b3) => Number(a5.orig.band) - Number(b3.orig.band));
+    const path = (r4) => `${devPath(d4.mac)}.radio[${savedRadios(d4.mac).findIndex((s4) => s4.r.id === r4.id)}]`;
+    return /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("label", { class: "check", children: [
+        /* @__PURE__ */ a2("input", { type: "checkbox", "data-x": true, checked: !!row, onChange: (e4) => manage(d4, e4.currentTarget.checked) }),
+        /* @__PURE__ */ a2("span", { children: "Set this access point's Wi-Fi from here" })
+      ] }),
+      !row ? /* @__PURE__ */ a2("p", { class: "hint", children: [
+        "Off: it keeps the configuration it has",
+        d4.foreign && ", from its old controller",
+        ", and is only watched. Turning this on replaces its whole configuration with the Wi-Fi networks of the next card."
+      ] }) : /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2(Delivery, { d: d4 }),
+        away.length > 0 && /* @__PURE__ */ a2("p", { class: "warn", children: [
+          "Not on the air: ",
+          away.join(", "),
+          ". After a change this can take a minute, on channels 52 to 140 up to ten."
+        ] }),
+        d4.foreign && /* @__PURE__ */ a2("p", { class: "warn", children: "It still runs the settings of its old controller. Enter every Wi-Fi network it has now in the next card before you save, with the same names and passwords: its clients then find them again." }),
+        d4.support === "untested" && /* @__PURE__ */ a2(Rows, { list: only(row), path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2("label", { class: "check", children: [
+            /* @__PURE__ */ a2(Check, { k: "untested" }),
+            /* @__PURE__ */ a2("span", { children: "Use this model though leatos was never tried with it" })
+          ] }),
+          !row.f.untested && /* @__PURE__ */ a2("p", { class: "warn", children: "What it is sent follows the settings of one of this model, but none was ever sent it. If it goes wrong, its Wi-Fi is gone until its reset button is pressed." })
+        ] }) }),
+        /* @__PURE__ */ a2(Rows, { list: only(row), path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2("label", { children: [
+          "Name",
+          /* @__PURE__ */ a2(Text, { k: "name", placeholder: d4.hostname })
+        ] }) }),
+        /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
+          /* @__PURE__ */ a2("tr", { children: ["Band", "Channel", "Width", "Power"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+          /* @__PURE__ */ a2(Rows, { list: { rows: { value: mine }, update: (id, k4, v4) => radios.update(id, k4, v4) }, path, children: (r4) => {
+            const b3 = r4.orig.band;
+            return /* @__PURE__ */ a2("tr", { children: [
+              /* @__PURE__ */ a2("td", { children: [
+                b3,
+                " GHz"
+              ] }),
+              /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Choice, { k: "channel", opts: [["", "automatic"], ...CHANNELS[b3](Number(r4.f.width)).map(String)] }) }),
+              /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Choice, { k: "width", opts: [["", b3 === "5" ? "40 MHz (default)" : "20 MHz (default)"], ["20", "20 MHz"], ["40", "40 MHz"], ...b3 === "5" ? [["80", "80 MHz"]] : []] }) }),
+              /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Choice, { k: "power", opts: [["", "automatic"], "low", "medium", "high"] }) })
+            ] });
+          } })
+        ] }) })
+      ] })
+    ] });
+  }
   function Wifi({ d: d4 }) {
-    const wifis = [...d4.wifis ?? []].sort((a5, b3) => Number(a5.mesh) - Number(b3.mesh) || a5.ssid.localeCompare(b3.ssid) || a5.band.localeCompare(b3.band));
+    const wifis2 = [...d4.wifis ?? []].sort((a5, b3) => Number(a5.mesh) - Number(b3.mesh) || a5.ssid.localeCompare(b3.ssid) || a5.band.localeCompare(b3.band));
     const label = (w4) => w4.mesh ? "Mesh link" : w4.ssid || "no name";
-    const clients = wifis.flatMap((w4) => w4.clients.map((c4) => ({ w: w4, c: c4, lease: last?.dhcp_leases?.find((l4) => l4.mac === c4.mac) })));
+    const clients = wifis2.flatMap((w4) => w4.clients.map((c4) => ({ w: w4, c: c4, lease: last?.dhcp_leases?.find((l4) => l4.mac === c4.mac) })));
     const linked = clients.filter(({ w: w4 }) => w4.mesh).length;
     return /* @__PURE__ */ a2($2, { children: [
       linked > 0 && /* @__PURE__ */ a2("p", { class: "warn", children: [
@@ -4619,22 +4830,19 @@
       ] }),
       /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
         /* @__PURE__ */ a2("tr", { children: ["Wi-Fi", "Band", "Channel", "Power", "Channel busy", "Clients"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
-        wifis.map((w4) => /* @__PURE__ */ a2("tr", { children: [
+        wifis2.map((w4) => /* @__PURE__ */ a2("tr", { children: [
           /* @__PURE__ */ a2("td", { children: label(w4) }),
           /* @__PURE__ */ a2("td", { children: band(w4.band) }),
           w4.up ? /* @__PURE__ */ a2($2, { children: [
             /* @__PURE__ */ a2("td", { children: [
               w4.channel,
-              /* @__PURE__ */ a2("small", { children: [
+              w4.width ? /* @__PURE__ */ a2("small", { children: [
                 " ",
                 w4.width,
                 " MHz"
-              ] })
+              ] }) : null
             ] }),
-            /* @__PURE__ */ a2("td", { children: [
-              w4.power,
-              " dBm"
-            ] })
+            /* @__PURE__ */ a2("td", { children: w4.power ? `${w4.power} dBm` : "–" })
           ] }) : /* @__PURE__ */ a2("td", { colSpan: 2, class: "muted", children: "off" }),
           /* @__PURE__ */ a2("td", { children: (() => {
             const r4 = d4.radios?.find((r5) => r5.band === w4.band);
@@ -4666,7 +4874,7 @@
           /* @__PURE__ */ a2("td", { children: seen(c4.idle_s) })
         ] }))
       ] }) }),
-      /* @__PURE__ */ a2("p", { class: "hint", children: "Only watched: this router cannot set up Wi-Fi yet." })
+      /* @__PURE__ */ a2(ApSettings, { d: d4 })
     ] });
   }
   function Table({ list, state, buttons, below }) {
@@ -4711,7 +4919,12 @@
     const st2 = last;
     if (!st2) return;
     const u4 = st2.unifi, list = u4?.waiting ?? [], ours2 = u4?.devices ?? [], can = !!u4?.can_adopt;
-    for (const d4 of ours2) if (openMacs.has(d4.mac) && d4.ports?.length) fillPorts(d4);
+    for (const d4 of ours2) if (openMacs.has(d4.mac)) {
+      if (isAp(d4)) fillRadios(d4);
+      else if (d4.ports?.length) fillPorts(d4);
+    }
+    $("unifiwificard").hidden = !ours2.some(isAp) && !wifis.rows.value.length;
+    wifis.draw();
     $("unificard").hidden = !ours2.length;
     J(/* @__PURE__ */ a2(Table, { list: ours2, state: adoptedState, buttons: (d4) => [
       ...d4.state === "reset" && can ? [["Adopt again", () => adopt(d4)]] : [],
@@ -4737,7 +4950,7 @@
       $("unifidevices")
     );
   }
-  devs.draw = ports.draw = draw;
+  devs.draw = ports.draw = radios.draw = draw;
 
   // src/lib/qr.ts
   var QR_ECC_M = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28];
@@ -6415,7 +6628,7 @@ AllowedIPs = ${allowed}
   }
   function NetEditor({ r: r4, i: i4 }) {
     const f5 = r4.f, p4 = `network.${f5.name.trim()}`, main = i4 === 0;
-    const st2 = status.value, missing = st2 && !(st2.interfaces ?? []).some((x4) => x4.name === f5.ports);
+    const st2 = status.value, missing2 = st2 && !(st2.interfaces ?? []).some((x4) => x4.name === f5.ports);
     const now2 = () => nets.rows.value.find((x4) => x4.id === r4.id)?.f.statics ?? [];
     const statics = (sts) => set(r4, "statics", sts);
     const editStatic = (i5, k4, v5) => statics(now2().map((x4, j4) => j4 === i5 ? { ...x4, [k4]: v5 } : x4));
@@ -6444,7 +6657,7 @@ AllowedIPs = ${allowed}
         /* @__PURE__ */ a2("label", { children: [
           "Port",
           /* @__PURE__ */ a2(Sel, { r: r4, k: "ports", p: `${p4}.ports`, opts: lanPorts(f5.ports), title: "The LAN port this network is on (tagged with its VLAN, or untagged)" }),
-          missing ? /* @__PURE__ */ a2("span", { class: "warn", children: [
+          missing2 ? /* @__PURE__ */ a2("span", { class: "warn", children: [
             "no ",
             f5.ports,
             " on this router: not in use"
@@ -7151,7 +7364,7 @@ AllowedIPs = ${allowed}
     renderBlock(c4);
     renderMdnsProxy(c4.mdns?.proxy ?? []);
     renderTrafficSkip(c4);
-    renderUnifiConfig(c4.unifi?.device ?? []);
+    renderUnifiConfig(c4.unifi?.device ?? [], c4.unifi?.wifi ?? []);
     $("dnsdom").textContent = c4.dns?.domain ?? "home.arpa";
   }
   function readForm() {
@@ -7206,7 +7419,11 @@ AllowedIPs = ${allowed}
     const ud = readUnifi();
     if (ud.length) setp(c4, "unifi.device", ud);
     else if (c4.unifi) delete c4.unifi.device;
-    if (c4.unifi && !c4.unifi.enabled && !c4.unifi.device && !c4.unifi.ssh_password) delete c4.unifi;
+    const wf = readWifi();
+    if (wf.length) setp(c4, "unifi.wifi", wf);
+    else if (c4.unifi) delete c4.unifi.wifi;
+    if (c4.unifi?.mesh && !c4.unifi.mesh.ssid) delete c4.unifi.mesh;
+    if (c4.unifi && !c4.unifi.enabled && !c4.unifi.device && !c4.unifi.ssh_password && !c4.unifi.country && !c4.unifi.wifi && !c4.unifi.mesh) delete c4.unifi;
     readTrafficSkip(c4);
     if (c4.system && !Object.keys(c4.system).length) delete c4.system;
     setp(c4, "time.ntp_servers", $("ntp").value.split(",").map((x4) => x4.trim()).filter((x4) => x4));

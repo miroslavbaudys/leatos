@@ -17,7 +17,7 @@ import { openRouteIssues, readRoutes, renderRoutes } from "./pages/routes";
 import { readTrafficSkip, renderTrafficSkip } from "./pages/traffic";
 import { pppoeVisibility } from "./pages/wan";
 import { readWg, renderWg } from "./pages/wireguard";
-import { readUnifi, renderUnifiConfig } from "./pages/unifi";
+import { readUnifi, readWifi, renderUnifiConfig } from "./pages/unifi";
 import { setSavedReboot, st } from "./status";
 
 // ================= Configuration: forms ↔ /api/config.json =================
@@ -118,7 +118,7 @@ function fillForm(c: Config) {
   renderBlock(c); // after renderWg: offers "wireguard" when it is on
   renderMdnsProxy(c.mdns?.proxy ?? []); // after renderWg: offers "wireguard" when it is on
   renderTrafficSkip(c);
-  renderUnifiConfig(c.unifi?.device ?? []);
+  renderUnifiConfig(c.unifi?.device ?? [], c.unifi?.wifi ?? []);
   $("dnsdom").textContent = c.dns?.domain ?? "home.arpa";
 }
 function readForm(): Config {
@@ -166,8 +166,11 @@ function readForm(): Config {
   if (c.connection_quality && !c.connection_quality.enabled && !c.connection_quality.target && !c.connection_quality.target6) delete c.connection_quality;
   const ud = readUnifi();
   if (ud.length) setp(c, "unifi.device", ud); else if (c.unifi) delete c.unifi.device;
+  const wf = readWifi();
+  if (wf.length) setp(c, "unifi.wifi", wf); else if (c.unifi) delete c.unifi.wifi;
+  if (c.unifi?.mesh && !c.unifi.mesh.ssid) delete c.unifi.mesh;
   // Off and nothing set = the default: an older kernel refuses the section.
-  if (c.unifi && !c.unifi.enabled && !c.unifi.device && !c.unifi.ssh_password) delete c.unifi;
+  if (c.unifi && !c.unifi.enabled && !c.unifi.device && !c.unifi.ssh_password && !c.unifi.country && !c.unifi.wifi && !c.unifi.mesh) delete c.unifi;
   readTrafficSkip(c);
   if (c.system && !Object.keys(c.system).length) delete c.system;
   setp(c, "time.ntp_servers", $("ntp").value.split(",").map((x) => x.trim()).filter((x) => x));

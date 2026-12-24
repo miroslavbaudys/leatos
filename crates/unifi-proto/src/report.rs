@@ -37,6 +37,9 @@ pub struct Report {
     pub uptime_secs: u64,
     pub inform_url: String,
     pub ports: Vec<Port>,
+    /// Of an access point, the interface it reaches the router through:
+    /// `eth0` by cable.
+    pub uplink: String,
     /// Of an access point; none in the short reports it sends about an event.
     pub radios: Vec<Radio>,
     pub wifis: Vec<Wifi>,
@@ -44,8 +47,15 @@ pub struct Report {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Radio {
+    /// `wifi0`, ...
+    pub name: String,
     /// `ng` = 2.4 GHz, `na` = 5 GHz, `6e` = 6 GHz.
     pub band: String,
+    /// Of the built-in antenna, dBi.
+    pub gain: u8,
+    /// What it can send with, dBm.
+    pub min_power: u8,
+    pub max_power: u8,
     pub air: Air,
 }
 
@@ -160,6 +170,7 @@ impl Record for Report {
             "uptime" => self.uptime_secs = m.next_value::<Scalar>()?.u64(),
             "inform_url" => self.inform_url = m.next_value::<Scalar>()?.text(),
             "port_table" => self.ports = m.next_value::<List<Port, MAX_PORTS>>()?.0,
+            "uplink" => self.uplink = m.next_value::<Scalar>()?.text(),
             "radio_table" => self.radios = m.next_value::<List<Radio, MAX_RADIOS>>()?.0,
             "vap_table" => self.wifis = m.next_value::<List<Wifi, MAX_WIFIS>>()?.0,
             _ => drop(m.next_value::<IgnoredAny>()?),
@@ -209,6 +220,10 @@ impl Record for Radio {
     fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, m: &mut A) -> Result<(), A::Error> {
         match key {
             "radio" => self.band = m.next_value::<Scalar>()?.text(),
+            "name" => self.name = m.next_value::<Scalar>()?.text(),
+            "builtin_ant_gain" => self.gain = m.next_value::<Scalar>()?.num(),
+            "min_txpower" => self.min_power = m.next_value::<Scalar>()?.num(),
+            "max_txpower" => self.max_power = m.next_value::<Scalar>()?.num(),
             "athstats" => self.air = m.next_value::<Object<Air>>()?.0.unwrap_or_default(),
             _ => drop(m.next_value::<IgnoredAny>()?),
         }

@@ -3199,3 +3199,60 @@ fn unifi_management_network() {
         assert!(e.contains("unifi.device[0].management") && e.contains(why), "{m} {more}: {e}");
     }
 }
+
+#[test]
+fn unifi_wifi() {
+    let text = |more: &str| {
+        format!(
+            "version = 2\n[[network]]\nname = \"lan\"\nipv4 = \"10.0.0.1/24\"\n[[network]]\nname = \"iot\"\nvlan = 20\nipv4 = \"10.0.1.1/24\"\n\
+             [unifi]\nenabled = true\ncountry = \"CZ\"\n[[unifi.device]]\nmac = \"02:00:00:00:00:0c\"\n{more}"
+        )
+    };
+    let wifi = "[[unifi.wifi]]\nssid = \"Things\"\npassword = \"correct horse\"\n";
+    let good = text(&format!(
+        "[[unifi.device.radio]]\nband = \"5\"\nchannel = 100\nwidth = 80\npower = \"low\"\n{wifi}network = \"iot\"\nbands = [\"2.4\"]\niot = true\n\
+         devices = [\"02:00:00:00:00:0c\"]\n[unifi.mesh]\nssid = \"link\"\npassword = \"battery staple\"\n"
+    ));
+    let c = parse(&good).unwrap();
+    assert_eq!(parse(&c.to_toml()).unwrap(), c, "{}", c.to_toml());
+    // Shown to nobody, kept by a save that leaves them out, but not for another name.
+    let mut shown = c.without_secrets();
+    assert!(!shown.to_toml().contains("horse") && !shown.to_toml().contains("staple"));
+    let mut renamed = parse(&shown.to_toml()).unwrap();
+    shown.keep_secrets(&c);
+    assert_eq!(shown, c);
+    renamed.unifi.wifis[0].ssid = "Other".into();
+    renamed.unifi.mesh.as_mut().unwrap().ssid = "other".into();
+    renamed.keep_secrets(&c);
+    assert_eq!((&renamed.unifi.wifis[0].password, &renamed.unifi.mesh.as_ref().unwrap().password), (&None, &None));
+    // Every line that holds one is masked.
+    let secret: Vec<String> = flat_lines(&c).into_iter().filter(|l| l.contains("horse") || l.contains("staple")).collect();
+    assert_eq!(secret.len(), 2);
+    assert!(secret.iter().all(|l| is_secret_path(l.split(" = ").next().unwrap())), "{secret:?}");
+    assert!(!is_secret_path("unifi.wifi[0].ssid"));
+    for (more, path) in [
+        (format!("{wifi}{wifi}"), "wifi[1].ssid"),
+        (wifi.replace("Things", ""), "wifi[0].ssid"),
+        (wifi.replace("Things", "a\\nb"), "wifi[0].ssid"),
+        (wifi.replace("correct horse", "short"), "wifi[0].password"),
+        (wifi.replace("correct horse", ""), "wifi[0].password"),
+        (wifi.replace("correct horse", &"x".repeat(64)), "wifi[0].password"),
+        (format!("{wifi}network = \"nope\""), "wifi[0].network"),
+        (format!("{wifi}bands = []"), "wifi[0].bands"),
+        (format!("{wifi}bands = [\"5\", \"5\"]"), "wifi[0].bands"),
+        ("[unifi.mesh]\nssid = \"\"".into(), "unifi.mesh.ssid"),
+        (format!("{wifi}[unifi.mesh]\nssid = \"Things\""), "unifi.mesh.ssid"),
+        ("[[unifi.device.radio]]\nband = \"5\"\nchannel = 140".into(), "radio[0].channel"),
+        ("[[unifi.device.radio]]\nband = \"5\"\nchannel = 149\nwidth = 20".into(), "radio[0].channel"),
+        ("[[unifi.device.radio]]\nband = \"2.4\"\nchannel = 14".into(), "radio[0].channel"),
+        ("[[unifi.device.radio]]\nband = \"2.4\"\nwidth = 80".into(), "radio[0].width"),
+        ("[[unifi.device.radio]]\nband = \"5\"\n[[unifi.device.radio]]\nband = \"5\"".into(), "radio[1].band"),
+    ] {
+        let e = parse(&text(&more)).unwrap_err().to_string();
+        assert!(e.contains(path), "{more}: {e}");
+    }
+    let e = parse(&good.replace("country = \"CZ\"\n", "")).unwrap_err().to_string();
+    assert!(e.contains("unifi.country"), "{e}");
+    assert!(parse(&good.replace("CZ", "US")).is_err());
+    assert_eq!((country_number("CZ"), country_number("cz")), (Some(203), None));
+}

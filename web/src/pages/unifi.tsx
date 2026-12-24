@@ -8,12 +8,12 @@ import type { ComponentChildren } from "preact";
 import { signal } from "@preact/signals";
 import { api } from "../api";
 import { ask } from "../components/dialogs";
-import { Check, Choice, List, Picks, Rows, Text, issuePaths } from "../components/edittable";
+import { Check, Choice, FormFoot, List, OpenTable, Picks, Rows, Switch, Text, island, issuePaths, openLast } from "../components/edittable";
 import type { Row } from "../components/edittable";
 import { cfgOrig, updatePending } from "../config";
-import { $, dur } from "../lib/util";
+import { $, dur, el } from "../lib/util";
 import { readNets } from "./networks";
-import type { UnifiDeviceCfg, UnifiPortCfg } from "../types/config";
+import type { UnifiDeviceCfg, UnifiPortCfg, UnifiRadioCfg, UnifiWifiCfg, WifiBand } from "../types/config";
 import type { Status, UnifiDevice, UnifiPort, UnifiWaiting, UnifiWifi } from "../types/status";
 
 type Act = "adopt" | "take" | "forget" | "drop" | "retry";
@@ -150,13 +150,82 @@ const isDefault = (p: UnifiPortCfg) => !p.name && p.enabled !== false && p.poe !
 const saved = (mac: string) => ports.rows.value.map((r) => ({ r, p: ports.out(r.f, structuredClone(r.orig)) }))
   .filter(({ p }) => p.mac === mac && !isDefault(p)).sort((a, b) => a.p.port - b.p.port);
 
-export function renderUnifiConfig(list: UnifiDeviceCfg[]) {
+// ---- Radios of access points: as the ports.
+type RadioOf = UnifiRadioCfg & { mac: string };
+const radios = new List<RadioOf>((r) => ({ channel: String(r.channel ?? ""), width: String(r.width ?? ""), power: r.power ?? "" }), (f, o) => {
+  if (f.channel) o.channel = Number(f.channel); else delete o.channel;
+  if (f.width) o.width = Number(f.width); else delete o.width;
+  if (f.power) o.power = f.power; else delete o.power;
+  return o;
+});
+const savedRadios = (mac: string) => radios.rows.value.map((r) => ({ r, p: radios.out(r.f, structuredClone(r.orig)) }))
+  .filter(({ p }) => p.mac === mac && (p.channel || p.width || p.power)).sort((a, b) => Number(a.p.band) - Number(b.p.band));
+
+// ---- Wi-Fi networks
+const wifis = new List<UnifiWifiCfg>(
+  (w) => ({ ssid: w.ssid ?? "", enabled: w.enabled !== false, password: "", network: w.network ?? "", bands: w.bands?.length === 1 ? w.bands[0] : "",
+    devices: w.devices ?? [], hidden: !!w.hidden, isolated: !!w.isolated, iot: !!w.iot }),
+  (f, o) => {
+    o.ssid = f.ssid.trim();
+    if (f.enabled) delete o.enabled; else o.enabled = false;
+    if (f.password) o.password = f.password; else delete o.password; // left out: the router keeps it
+    if (f.network) o.network = f.network; else delete o.network;
+    if (f.bands) o.bands = [f.bands]; else delete o.bands;
+    if (f.devices.length) o.devices = f.devices; else delete o.devices;
+    for (const k of ["hidden", "isolated", "iot"] as const) if (f[k]) o[k] = true; else delete o[k];
+    return o;
+  });
+export const readWifi = (): UnifiWifiCfg[] => wifis.values();
+const wifiPath = (r: Row<UnifiWifiCfg>) => `unifi.wifi[${wifis.rows.value.findIndex((x) => x.id === r.id)}]`;
+/** The router has no password for it: a new network, or a new name. */
+const needsPassword = (r: Row<UnifiWifiCfg>) => !r.f.password && r.orig?.ssid !== r.f.ssid.trim();
+wifis.draw = island(() => $("unifiwifi"), () => {
+  const nets = (readNets() ?? cfgOrig?.network ?? []).map((n) => n.name).filter(Boolean);
+  const aps = (last?.unifi?.devices ?? []).filter(isAp).map((d): [string, string] => [d.mac, devRow(d.mac)?.f.name || d.hostname || d.mac]);
+  const apName = (mac: string) => aps.find(([m]) => m === mac)?.[1] ?? mac;
+  const picks = (r: Row<UnifiWifiCfg>) => [...aps, ...r.f.devices.filter((m: string) => !aps.some(([x]) => x === m)).map((m: string): [string, string] => [m, m])];
+  return <OpenTable list={wifis} head={["On", "Name", "Network", "Bands", "Access points"]} path={wifiPath} empty="No Wi-Fi networks yet."
+    summary={(r) => <>
+      <td><Switch k="enabled" /></td>
+      <td class="oname">{r.f.ssid.trim() || <i class="muted">new network</i>}{needsPassword(r) ? <> <span class="pill">needs a password</span></> : null}</td>
+      <td>{r.f.network || "untagged"}</td><td>{r.f.bands ? `${r.f.bands} GHz` : "2.4 and 5 GHz"}</td>
+      <td>{r.f.devices.length ? r.f.devices.map(apName).join(", ") : "all"}</td>
+    </>}
+    form={(r) => <>
+      <div class="form">
+        <label>Name (SSID)<Text k="ssid" spellcheck={false} /></label>
+        <label>Password (8–63 characters)<Text k="password" type="password" autocomplete="new-password" placeholder={needsPassword(r) ? "" : "empty = keep"} /></label>
+        <label>Network<Choice k="network" opts={[["", "The access point's own (untagged)"], ...nets]} /></label>
+        <label>Bands<Choice k="bands" opts={[["", "2.4 and 5 GHz"], ["2.4", "2.4 GHz only"], ["5", "5 GHz only"]]} /></label>
+        <div class="f-aps">Access points<Picks k="devices" items={picks(r)} empty="All" all="All" /></div>
+        <label class="check"><Check k="iot" />For simple devices (lamps, plugs)</label>
+        <label class="check"><Check k="isolated" />Clients cannot reach each other</label>
+        <label class="check"><Check k="hidden" />Hide the name</label>
+      </div>
+      {needsPassword(r) && <p class="warn">{r.orig ? "With a new name it needs its password again" : "It needs a password"}: without one the access points are sent nothing.</p>}
+      <p class="hint">For simple devices: leaves out the hints to change band or access point, which some of them cannot handle. Clients on different access points can still reach each other.</p>
+      <FormFoot what="network" />
+    </>} />;
+});
+$("addwifi").addEventListener("click", () => { wifis.add({ ssid: "" }, false); openLast(wifis, "unifiwifi", "ssid"); updatePending(); });
+const COUNTRIES = ["AT", "BE", "BG", "CH", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GB", "GR", "HR", "HU", "IE", "IS", "IT", "LI", "LT", "LU", "LV", "MT", "NL", "NO", "PL", "PT", "RO", "SE", "SI", "SK"];
+{
+  const name = new Intl.DisplayNames(["en"], { type: "region" });
+  $("unificountry").replaceChildren(el("option", { value: "", textContent: "not set" }),
+    ...COUNTRIES.map((c): [string, string] => [c, name.of(c)]).sort((a, b) => a[1].localeCompare(b[1])).map(([value, textContent]) => el("option", { value, textContent })));
+}
+
+export function renderUnifiConfig(list: UnifiDeviceCfg[], wifi: UnifiWifiCfg[] = []) {
+  radios.set(list.flatMap((d) => (d.radio ?? []).map((r) => ({ ...r, mac: d.mac }))));
+  wifis.set(wifi);
   ports.set(list.flatMap((d) => (d.port ?? []).map((p) => ({ ...p, mac: d.mac }))));
   devs.set(list);
 }
 export const readUnifi = (): UnifiDeviceCfg[] => devs.values().map((d) => {
   const list = saved(d.mac).map(({ p: { mac: _, ...p } }) => p);
   if (list.length) d.port = list; else delete d.port;
+  const rs = savedRadios(d.mac).map(({ p: { mac: _, ...p } }) => p);
+  if (rs.length) d.radio = rs; else delete d.radio;
   return d;
 });
 const devRow = (mac: string) => devs.rows.value.find((r) => r.f.mac === mac);
@@ -194,34 +263,44 @@ export function mismatch(d: UnifiDevice, p: UnifiPort, want: UnifiPortCfg | unde
 
 const CONFIG: Record<string, [string, string]> = {
   none: ["", ""],
-  waiting: ["Waiting", "The switch gets this with its next report, within about 10 s, after any other device that is being changed."],
-  sent: ["Sent", "Waiting for the switch to confirm it. The first configuration can stop its ports for a minute."],
-  first: ["First configuration", "With the defaults only, as this model was never tried. Your settings follow once every port has been back for half a minute."],
+  waiting: ["Waiting", "The device gets this with its next report, within about 10 s, after any other device that is being changed."],
+  sent: ["Sent", "Waiting for the device to confirm it. The first configuration can stop its ports or its Wi-Fi for a minute."],
+  first: ["First configuration", "With the defaults only, as this model was never tried. Your settings follow half a minute after it has it, with every port back."],
   lost: ["Look at the ports", ""],
   checking: ["Not moved yet", ""],
-  applied: ["Applied", "The switch has this configuration."],
-  failed: ["Failed", "The switch did not confirm it within 3 minutes. It is not sent again by itself."],
+  applied: ["Applied", "The device has this configuration."],
+  failed: ["Failed", "The device did not confirm it within 3 minutes. It is not sent again by itself."],
   refused: ["Not sent", ""],
 };
+
+/** What is sent, how far it is, and why not. */
+function Delivery({ d }: { d: UnifiDevice }) {
+  const [text, why] = CONFIG[d.config ?? "none"];
+  return text ? <p class={["failed", "refused", "lost"].includes(d.config) ? "warn" : "hint"} data-state={d.config}><b>{text}.</b> {d.problem ?? why}{" "}
+    {d.config === "failed" && <button type="button" class="plain" onClick={() => act("retry", d)}>Send again</button>}
+    {d.config === "first" && d.problem && <button type="button" class="plain" onClick={() => act("retry", d)}>Go on anyway</button>}
+    {d.config === "lost" && <button type="button" class="plain" onClick={() => act("retry", d)}>That is fine</button>}</p> : null;
+}
+const manage = (d: UnifiDevice, on: boolean) => {
+  const row = devRow(d.mac);
+  if (on) devs.add({ mac: d.mac }, false); else if (row) devs.remove(row.id);
+  openMacs.add(d.mac); draw(); updatePending();
+};
+const only = (row: Row<UnifiDeviceCfg>) => ({ rows: { value: [row] }, update: (id: number, k: string, v: any) => devs.update(id, k, v) }) as unknown as List<UnifiDeviceCfg>;
 
 function Ports({ d }: { d: UnifiDevice }) {
   const row = devRow(d.mac), nets = netsFor(d), names = nets.map((n) => n.name);
   // As saved: that is what the switch was sent.
   const sentPorts = cfgOrig?.unifi?.device?.find((x) => x.mac === d.mac)?.port ?? [];
-  const manage = (on: boolean) => { if (on) devs.add({ mac: d.mac }, false); else devs.remove(row.id); openMacs.add(d.mac); draw(); updatePending(); };
-  const [text, why] = CONFIG[d.config ?? "none"];
   const mine: Row<PortOf>[] = ports.rows.value.filter((r) => r.orig.mac === d.mac).sort((a, b) => a.orig.port - b.orig.port);
-  const one = { rows: { value: [row] }, update: (id: number, k: string, v: any) => devs.update(id, k, v) } as unknown as List<UnifiDeviceCfg>;
+  const one = only(row);
   const anyPoe = d.ports.some((p) => p.poe != null);
   const path = (r: Row<PortOf>) => `${devPath(d.mac)}.port[${saved(d.mac).findIndex((s) => s.r.id === r.id)}]`;
   const state = (r: Row<PortOf>) => d.ports.find((p) => p.port === r.orig.port);
   return <>
-    <label class="check"><input type="checkbox" data-x checked={!!row} onChange={(e) => manage((e.currentTarget as HTMLInputElement).checked)} /><span>Set this switch's ports from here</span></label>
+    <label class="check"><input type="checkbox" data-x checked={!!row} onChange={(e) => manage(d, (e.currentTarget as HTMLInputElement).checked)} /><span>Set this switch's ports from here</span></label>
     {!row ? <p class="hint">Off: it keeps the configuration it has{d.foreign && ", from its old controller"}, and is only watched. Turning this on replaces its whole configuration with the one below.</p> : <>
-      {text && <p class={["failed", "refused", "lost"].includes(d.config) ? "warn" : "hint"} data-state={d.config}><b>{text}.</b> {d.problem ?? why}{" "}
-        {d.config === "failed" && <button type="button" class="plain" onClick={() => act("retry", d)}>Send again</button>}
-        {d.config === "first" && d.problem && <button type="button" class="plain" onClick={() => act("retry", d)}>Go on anyway</button>}
-        {d.config === "lost" && <button type="button" class="plain" onClick={() => act("retry", d)}>That is fine</button>}</p>}
+      <Delivery d={d} />
       {d.foreign && <p class="warn">It still runs the settings of its old controller, which its reports do not tell. Set every port below as it is there before you save, or fill them in from its settings: all of it is sent at once, and a port left as it is here gets every network.</p>}
       {d.foreign && <Import d={d} />}
       {d.support === "untested" && <Rows list={one} path={() => devPath(d.mac)}>{() => <>
@@ -258,6 +337,54 @@ const BANDS: Record<string, string> = { ng: "2.4 GHz", na: "5 GHz", "6e": "6 GHz
 const band = (b: string) => BANDS[b] ?? (b || "–");
 const isAp = (d: UnifiDevice) => !!(d.radios?.length || d.wifis?.length);
 
+const cfgBand = (b: string): WifiBand | undefined => b === "ng" ? "2.4" : b === "na" ? "5" : undefined;
+const CHANNELS: Record<WifiBand, (width: number) => number[]> = {
+  "2.4": () => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+  "5": (w) => [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140].filter((c) => c <= (w === 80 ? 128 : w === 20 ? 140 : 136)),
+};
+
+/** Saved networks that an access point does not send, though it says it applied them (it confirms anything). */
+export function missing(d: UnifiDevice, list: UnifiWifiCfg[]): string[] {
+  if (d.config !== "applied") return [];
+  return list.filter((w) => w.enabled !== false && (!w.devices || w.devices.includes(d.mac)))
+    .flatMap((w) => (w.bands ?? ["2.4", "5"] as WifiBand[]).filter((b) => !d.wifis?.some((x) => x.up && x.ssid === w.ssid && cfgBand(x.band) === b)).map((b) => `${w.ssid} on ${b} GHz`));
+}
+
+function fillRadios(d: UnifiDevice) {
+  const have = radios.rows.value.filter((r) => r.orig.mac === d.mac).map((r) => r.orig.band);
+  const more = (d.radios ?? []).map((r) => cfgBand(r.band)).filter((b) => b && !have.includes(b));
+  if (more.length) radios.rows.value = [...radios.rows.value, ...more.map((b) => radios.row({ band: b, mac: d.mac }))];
+}
+
+function ApSettings({ d }: { d: UnifiDevice }) {
+  const row = devRow(d.mac), away = missing(d, cfgOrig?.unifi?.wifi ?? []);
+  if (!d.support) return <p class="hint">Only watched: this router cannot set up this model or firmware.</p>;
+  const mine = radios.rows.value.filter((r) => r.orig.mac === d.mac).sort((a, b) => Number(a.orig.band) - Number(b.orig.band));
+  const path = (r: Row<RadioOf>) => `${devPath(d.mac)}.radio[${savedRadios(d.mac).findIndex((s) => s.r.id === r.id)}]`;
+  return <>
+    <label class="check"><input type="checkbox" data-x checked={!!row} onChange={(e) => manage(d, (e.currentTarget as HTMLInputElement).checked)} /><span>Set this access point's Wi-Fi from here</span></label>
+    {!row ? <p class="hint">Off: it keeps the configuration it has{d.foreign && ", from its old controller"}, and is only watched. Turning this on replaces its whole configuration with the Wi-Fi networks of the next card.</p> : <>
+      <Delivery d={d} />
+      {away.length > 0 && <p class="warn">Not on the air: {away.join(", ")}. After a change this can take a minute, on channels 52 to 140 up to ten.</p>}
+      {d.foreign && <p class="warn">It still runs the settings of its old controller. Enter every Wi-Fi network it has now in the next card before you save, with the same names and passwords: its clients then find them again.</p>}
+      {d.support === "untested" && <Rows list={only(row)} path={() => devPath(d.mac)}>{() => <>
+        <label class="check"><Check k="untested" /><span>Use this model though leatos was never tried with it</span></label>
+        {!row.f.untested && <p class="warn">What it is sent follows the settings of one of this model, but none was ever sent it. If it goes wrong, its Wi-Fi is gone until its reset button is pressed.</p>}</>}</Rows>}
+      <Rows list={only(row)} path={() => devPath(d.mac)}>{() => <label>Name<Text k="name" placeholder={d.hostname} /></label>}</Rows>
+      <div class="tw"><table class="etab">
+        <tr>{["Band", "Channel", "Width", "Power"].map((h) => <th>{h}</th>)}</tr>
+        <Rows list={{ rows: { value: mine }, update: (id: number, k: string, v: any) => radios.update(id, k, v) } as unknown as List<RadioOf>} path={path}>{(r) => {
+          const b = r.orig.band;
+          return <tr><td>{b} GHz</td>
+            <td><Choice k="channel" opts={[["", "automatic"], ...CHANNELS[b](Number(r.f.width)).map(String)]} /></td>
+            <td><Choice k="width" opts={[["", b === "5" ? "40 MHz (default)" : "20 MHz (default)"], ["20", "20 MHz"], ["40", "40 MHz"], ...(b === "5" ? [["80", "80 MHz"] as [string, string]] : [])]} /></td>
+            <td><Choice k="power" opts={[["", "automatic"], "low", "medium", "high"]} /></td></tr>;
+        }}</Rows>
+      </table></div>
+    </>}
+  </>;
+}
+
 function Wifi({ d }: { d: UnifiDevice }) {
   const wifis = [...d.wifis ?? []].sort((a, b) => Number(a.mesh) - Number(b.mesh) || a.ssid.localeCompare(b.ssid) || a.band.localeCompare(b.band));
   const label = (w: UnifiWifi) => w.mesh ? "Mesh link" : w.ssid || "no name";
@@ -268,7 +395,7 @@ function Wifi({ d }: { d: UnifiDevice }) {
     <div class="tw"><table class="etab">
       <tr>{["Wi-Fi", "Band", "Channel", "Power", "Channel busy", "Clients"].map((h) => <th>{h}</th>)}</tr>
       {wifis.map((w) => <tr><td>{label(w)}</td><td>{band(w.band)}</td>
-        {w.up ? <><td>{w.channel}<small> {w.width} MHz</small></td><td>{w.power} dBm</td></> : <td colSpan={2} class="muted">off</td>}
+        {w.up ? <><td>{w.channel}{w.width ? <small> {w.width} MHz</small> : null}</td><td>{w.power ? `${w.power} dBm` : "–"}</td></> : <td colSpan={2} class="muted">off</td>}
         <td>{(() => { const r = d.radios?.find((r) => r.band === w.band); return r ? `${r.busy} %` : "–"; })()}</td><td>{w.clients.length}</td></tr>)}
     </table></div>
     {clients.length > 0 && <div class="tw"><table class="etab">
@@ -279,7 +406,7 @@ function Wifi({ d }: { d: UnifiDevice }) {
         <td class={c.signal < -75 ? "warn" : undefined} title="Closer to 0 is better; below −75 dBm is weak.">{c.signal ? `${c.signal} dBm` : "–"}</td>
         <td>{c.rate ? `${Math.round(c.rate / 1000)} Mbit/s` : "–"}</td><td>{seen(c.idle_s)}</td></tr>)}
     </table></div>}
-    <p class="hint">Only watched: this router cannot set up Wi-Fi yet.</p>
+    <ApSettings d={d} />
   </>;
 }
 
@@ -308,7 +435,9 @@ function draw() {
   if (!st) return;
   const u = st.unifi, list = u?.waiting ?? [], ours = u?.devices ?? [], can = !!u?.can_adopt;
   // Also after a save, which reads the config again.
-  for (const d of ours) if (openMacs.has(d.mac) && d.ports?.length) fillPorts(d);
+  for (const d of ours) if (openMacs.has(d.mac)) if (isAp(d)) fillRadios(d); else if (d.ports?.length) fillPorts(d);
+  $("unifiwificard").hidden = !ours.some(isAp) && !wifis.rows.value.length;
+  wifis.draw();
   $("unificard").hidden = !ours.length;
   render(<Table list={ours} state={adoptedState} buttons={(d) => [
     ...(d.state === "reset" && can ? [["Adopt again", () => adopt(d)] as [string, () => void]] : []),
@@ -326,4 +455,4 @@ function draw() {
     </>,
   $("unifidevices"));
 }
-devs.draw = ports.draw = draw;
+devs.draw = ports.draw = radios.draw = draw;

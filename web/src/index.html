@@ -390,6 +390,17 @@
     <h2>UniFi devices</h2>
     <p class="lead">UniFi switches and access points on your networks, without a UniFi controller.</p>
     <form class="card cfg" id="unificard" autocomplete="off" hidden><h3>Adopted</h3><div id="unifiadopted"></div></form>
+    <form class="card cfg" id="unifiwificard" autocomplete="off" hidden><h3>Wi-Fi networks</h3>
+      <p class="hint">For the access points whose Wi-Fi is set from here (above). Encrypted with WPA2. Saving stops the Wi-Fi for some seconds.</p>
+      <div class="tw"><table id="unifiwifi"></table></div>
+      <div class="row"><button type="button" class="plain" id="addwifi">Add network…</button></div>
+      <div class="form">
+        <label>Country<select id="unificountry" data-path="unifi.country" data-opt></select></label>
+        <label>Mesh link: name<input data-path="unifi.mesh.ssid" data-opt maxlength="32" spellcheck="false" placeholder="none"></label>
+        <label>Mesh link: password<input id="unifimesh" data-path="unifi.mesh.password" data-secret data-opt type="password" autocomplete="new-password" placeholder="empty = keep"></label>
+      </div>
+      <p class="hint">The country decides which channels and power are allowed. The mesh link is the hidden network through which an access point without a cable reaches another one; without such access points leave it empty.</p>
+    </form>
     <div class="card"><h3>Found</h3><div id="unifidevices"></div><p id="unifimsg" class="msg"></p></div>
     <form class="card cfg" autocomplete="off"><h3>Settings</h3>
       <label class="check"><input data-path="unifi.enabled" type="checkbox"><span>Look for UniFi devices</span></label>

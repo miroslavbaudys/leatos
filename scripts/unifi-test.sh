@@ -29,8 +29,12 @@
 #   defaults first, for every port it has, and the port settings only once
 #   every port is back (control: a port without its link holds them up); PoE off.
 # Access point (UNIFI_TEST_MODEL="UAP6MP 0 0"): its Wi-Fi in the status, also
-#   after a report about an event, which names none; it is sent nothing.
-#   Control, by hand: `Control::inform` that keeps nothing fails it.
+#   after a report about an event, which names none (control, by hand:
+#   `Control::inform` that keeps nothing fails it). Sent nothing until its
+#   model is allowed and, as another one hangs on it by radio, the mesh link is
+#   given (controls); then the defaults, then its networks, each in its VLAN,
+#   which it reports; passwords in no status, config, log or console, kept by
+#   a save without them, and a network without one never sent.
 # Take over (UNIFI_TEST_TAKE): nothing without its key, or with a wrong one
 #   (control); then ours, its old settings read into ports (changes
 #   nothing), and sent nothing until the config names it; the port
@@ -288,7 +292,54 @@ print(len(d["wifis"]), *[(c["mac"], c["signal"], c["rate"]) for w in d["wifis"][
   check "an access point: its Wi-Fi networks, clients and radios" "$WANT" "$(wifi)"
   # Every second report is about an event and names no Wi-Fi.
   check "  ... still there after reports about events" "12 $WANT" "$(for _ in $(seq 1 12); do wifi; sleep 0.7; done | sort | uniq -c | sed 's/^ *//')"
-  check "  ... named in the config: sent nothing" "200 refused 0" "$(save '' '') $(wait_config 10 refused) $(sent)"
+  check "  ... named in the config, but never tried: sent nothing" "200 refused 0" "$(save '' '') $(wait_config 10 refused) $(sent)"
+  why() { [[ "$(config why)" == *"$1"* ]] && echo yes || config why; }
+  # WIFI [NETWORK OF THE MESH LINK...]: the device allowed, with these.
+  W='untested = true
+[[unifi.device.radio]]
+band = "5"
+channel = 100
+width = 80
+[[unifi.wifi]]
+ssid = "Home"
+password = "correct horse"
+[[unifi.wifi]]
+ssid = "Lamps"
+password = "battery staple"
+network = "iot"
+bands = ["2.4"]
+iot = true'
+  M='
+[unifi.mesh]
+ssid = "vwire-1"'
+  CZ='country = "CZ"'
+  check "Wi-Fi without a country -> refused by the config" 422 "$(save "$W" '')"
+  check "another access point hangs on it: not sent without the mesh link (control)" "200 refused 0 yes" \
+    "$(save "$W" "$CZ") $(wait_config 10 refused) $(sleep 2; sent) $(why "hangs on this one by radio")"
+  check "  ... nor with a link that has no password" "200 refused 0 yes" "$(save "$W$M" "$CZ") $(wait_config 10 refused) $(sleep 2; sent) $(why "no password")"
+  check "with it: first without any network" "200 first 1 0 1" "$(save "$W$M
+password = \"mesh secret\"" "$CZ") $(wait_config 30 first) $(sent) $(has 'aaa.1.ssid=Home') $(has 'mesh.essid=vwire-1')"
+  check "then its networks, after half a minute" "2 applied" "$(for _ in $(seq 1 60); do [[ "$(sent)" == 2 ]] && break; sleep 1; done; sent) $(wait_config 30 applied)"
+  # The status: name, band, up; what it reports from what it was sent.
+  now() { where >/dev/null; python3 -I -c 'import json,sys
+print(*[w["ssid"] + ":" + w["band"] + ("" if w["up"] else ":down") + (":mesh%d" % len(w["clients"]) if w["mesh"] else "") for w in json.load(open(sys.argv[1]))["unifi"]["devices"][0]["wifis"]])' "$WORK/status"; }
+  for _ in 1 2 3 4 5; do [[ "$(now)" == Home* ]] && break; sleep 1; done
+  check "  ... which it has, the mesh link too, with the other one still on it" "Home:ng Lamps:ng Home:na vwire-1:na:mesh1" "$(now)"
+  check "  ... Lamps in iot, Home not, 5 GHz as set (both times)" "1 1 0 2 2" \
+    "$(has 'aaa.2.br.devname=br0.20') $(has 'bridge.2.port.1.devname=wifi0ap1') $(has 'aaa.1.br.devname=br0.20') $(has 'radio.2.channel=100') $(has 'radio.2.ieee_mode=11acvht80')"
+  code -u "$AUTH" "$URL/api/config" >/dev/null; cp "$WORK/resp" "$WORK/shown.toml"
+  code -u "$AUTH" "$URL/api/log" >/dev/null
+  secrets() { cat "$@" | grep -ac 'correct horse\|battery staple\|mesh secret' || true; }
+  check "the passwords are in the store and the backup, and in no status, config, log or console" "3 3 0" \
+    "$("$LEATSTORE" get "$WORK/a.img" config | secrets) $(code -u "$AUTH" "$URL/api/backup" >/dev/null; secrets "$WORK/resp") $(where >/dev/null; code -u "$AUTH" "$URL/api/log" >/dev/null; secrets "$WORK/status" "$WORK/shown.toml" "$WORK/resp" "$LOG")"
+  check "saved as shown, without them: nothing changes" "200 applied 2" \
+    "$(code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/shown.toml" "$URL/api/config") $(sleep 12; config state) $(sent)"
+  sed 's/"Lamps"/"Lights"/' "$WORK/shown.toml" >"$WORK/renamed.toml"
+  check "renamed without a password -> not sent, never open" "200 refused 2 yes" \
+    "$(code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/renamed.toml" "$URL/api/config") $(wait_config 10 refused) $(sleep 2; sent) $(why "Wi-Fi Lights has no password")"
+  stop
+  boot "$WORK/a.img" restart
+  check "after a restart: known" adopted "$(wait_where 30 adopted)"
   check "forget -> 200, and it is told to reset" "200 1" "$(act forget "$MAC") $(for _ in $(seq 1 20); do grep -q 'fake: reset' "$WORK/fake.log" && break; sleep 1; done; grep -c 'fake: reset' "$WORK/fake.log" || true)"
   stop
   [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, $MODEL): PASS" || { echo "UNIFI TEST ($ARCH, $MODEL): FAIL"; exit 1; }

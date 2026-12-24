@@ -4,10 +4,12 @@
 //! gets a key only between a click and the device's use of it; an answer
 //! never carries a key that is not saved; the real device is never locked
 //! out; lists stay within their bounds. A configuration made here is
-//! imported as what made it; any other text gives settings that can be sent.
+//! imported as what made it; an access point's has every network in its own
+//! bridge with its password; any other text gives settings that can be sent.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use unifi_control::ap;
 use unifi_control::import::import;
 use unifi_control::switch::{self, Login, Net, Site, Wish};
 use unifi_control::{Control, Delivery, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, saved};
@@ -97,6 +99,62 @@ fn plan(data: &[u8]) {
     assert_eq!(Cfg::parse(&c.to_text()).unwrap(), c);
 }
 
+/// An access point's from any wishes: refused, or every network with its
+/// password and in one bridge, with the wired port and a login.
+fn wifi(data: &[u8]) {
+    use unifi_proto::report::{Client, Radio, Wifi};
+    let mut b = data.iter().copied();
+    let mut next = || b.next().unwrap_or(0);
+    let radio = |name: &str, band: &str| Radio { name: name.into(), band: band.into(), min_power: 6, max_power: 22, ..Radio::default() };
+    let behind = next() % 4 == 0;
+    let link = Wifi { usage: "downlink".into(), clients: behind.then(Client::default).into_iter().collect(), ..Wifi::default() };
+    let r = Report { model: "UAP6MP".into(), version: "8.8.1".into(), uplink: "eth0".into(), radios: vec![radio("wifi0", "ng"), radio("wifi1", "na")], wifis: vec![link], ..Report::default() };
+    let nets = [Net { name: "a", vlan: 0 }, Net { name: "b", vlan: 1 + u16::from(next()) }, Net { name: "c", vlan: 300 }];
+    let texts: Vec<[String; 2]> = (0..next() % 12)
+        .map(|i| {
+            let odd = next();
+            let mut ssid = format!("n{i}");
+            if odd > 200 {
+                ssid.push(char::from(next()));
+            }
+            [ssid, if odd & 7 == 7 { String::from_utf8_lossy(&[odd, next(), next()]).into_owned() } else { format!("password{i}") }]
+        })
+        .collect();
+    let wifis: Vec<ap::Wifi<'_>> = texts
+        .iter()
+        .map(|[ssid, password]| {
+            let f = next();
+            let network = [None, Some("a"), Some("b"), Some("c"), Some("gone"), None, None, Some("b")][usize::from(next() % 8)];
+            ap::Wifi { ssid, password: (f != 0).then_some(password), network, ghz2: f & 1 != 0, ghz5: f & 2 != 0, hidden: f & 4 != 0, isolated: f & 8 != 0, iot: f & 16 != 0, here: f & 96 != 0 }
+        })
+        .collect();
+    let band = if next() % 2 == 0 { ap::Band::Ghz2 } else { ap::Band::Ghz5 };
+    let radios = [ap::Radio { band, channel: Some(next()).filter(|c| *c != 0), width: [None, Some(20), Some(40), Some(80), Some(next())][usize::from(next() % 5)], power: ap::Power::High }];
+    let mesh = (next() % 2 == 0).then_some(ap::Mesh { ssid: "link", password: Some("mesh password") });
+    let wishes = ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh };
+    let login = Login { name: "leatos", password_hash: "$6$a$b" };
+    let Ok(c) = ap::plan(&r, ap::Site { here: "a", nets: &nets, foreign: next() % 2 == 0 }, &wishes, login) else { return };
+    assert!(!behind || mesh.is_some());
+    assert_eq!(Cfg::parse(&c.to_text()).unwrap(), c);
+    assert_eq!((c.get("users.1.password"), c.get("sshd.status"), c.get("bridge.1.port.1.devname")), (Some("$6$a$b"), Some("enabled"), Some("eth0")));
+    let want: usize = wifis.iter().filter(|w| w.here).map(|w| usize::from(w.ghz2) + usize::from(w.ghz5)).sum();
+    let mut n = 0;
+    while let Some(ssid) = c.get(&format!("aaa.{}.ssid", n + 1)) {
+        n += 1;
+        let get = |k: &str| c.get(&format!("aaa.{n}.{k}")).unwrap();
+        assert!((8..=63).contains(&get("wpa.psk").len()) && get("wpa") == "2" && get("wpa.key.1.mgmt") == "WPA-PSK");
+        // In its own bridge and no other.
+        let dev = get("devname");
+        let into: Vec<_> = c.iter().filter(|(k, v)| k.starts_with("bridge.") && k.contains(".port.") && *v == dev).collect();
+        let bridge = into[0].0.split(".port.").next().unwrap();
+        assert!(into.len() == 1 && c.get(&format!("{bridge}.devname")) == Some(get("br.devname")));
+        let w = wifis.iter().find(|w| w.ssid == ssid);
+        let vlan = w.and_then(|w| w.network).filter(|n| *n != "a").map(|n| nets.iter().find(|x| x.name == n).unwrap().vlan);
+        assert_eq!(get("br.devname"), vlan.map_or("br0".into(), |v| format!("br0.{v}")));
+    }
+    assert_eq!(n, want + usize::from(mesh.is_some()));
+}
+
 /// Any text as another controller's settings: refused, or such as can be
 /// sent, and none opens a port it does not say anything of.
 fn text(data: &[u8]) {
@@ -135,6 +193,7 @@ fuzz_target!(|data: &[u8]| {
     }
     plan(data);
     text(data);
+    wifi(data);
     let mut c = Control::new(Vec::new());
     // What each real device has, and what was last written to the store.
     let mut keys = [Key::FACTORY; 3];

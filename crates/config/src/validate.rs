@@ -819,6 +819,24 @@ fn unifi_devices(c: &Config, x: &mut Issues) {
                 x.add(format!("{at}.management"), why);
             }
         }
+        for (k, r) in d.radios.iter().enumerate() {
+            let at = format!("{at}.radio[{k}]");
+            if d.radios[..k].iter().any(|o| o.band == r.band) {
+                x.add(format!("{at}.band"), "is listed twice");
+            }
+            let ghz5 = r.band == crate::WifiBand::Ghz5;
+            let width = r.width.unwrap_or(if ghz5 { 40 } else { 20 });
+            if !matches!((ghz5, width), (_, 20 | 40) | (true, 80)) {
+                x.add(format!("{at}.width"), "must be 20 or 40, on 5 GHz also 80");
+            } else if let Some(c) = r.channel {
+                // 5 GHz: whole blocks within 36-64 and 100-140.
+                let last = [140, 136, 128][usize::from(width / 40)];
+                let fits = if ghz5 { ((36..=64).contains(&c) || (100..=last).contains(&c)) && c % 4 == 0 } else { (1..=13).contains(&c) };
+                if !fits {
+                    x.add(format!("{at}.channel"), format!("channel {c} cannot be used here with {width} MHz"));
+                }
+            }
+        }
         for (k, p) in d.ports.iter().enumerate() {
             let at = format!("{at}.port[{k}]");
             if p.port == 0 || usize::from(p.port) > MAX_UNIFI {
@@ -846,8 +864,57 @@ fn unifi_devices(c: &Config, x: &mut Issues) {
     }
 }
 
+/// Most Wi-Fi networks.
+const MAX_WIFIS: usize = 16;
+
+fn unifi_wifi(c: &Config, x: &mut Issues) {
+    let u = &c.unifi;
+    let ascii = |s: &str| s.bytes().all(|b| (b' '..=b'~').contains(&b)) && s.trim() == s;
+    let name = |x: &mut Issues, at: &str, s: &str| {
+        if !(1..=32).contains(&s.len()) || !ascii(s) {
+            x.add(format!("{at}.ssid"), "must be 1–32 letters, digits, spaces and signs (ASCII)");
+        }
+    };
+    // Missing: said where it is needed (a config without secrets is read, too).
+    let password = |x: &mut Issues, at: &str, p: &Option<String>| {
+        if p.as_deref().is_some_and(|p| !(8..=63).contains(&p.len()) || !ascii(p)) {
+            x.add(format!("{at}.password"), "must be 8–63 letters, digits, spaces and signs (ASCII), without a space at either end");
+        }
+    };
+    match u.country.as_deref() {
+        Some(k) if crate::country_number(k).is_none() => x.add("unifi.country", "must be two capital letters of a European country (CZ)"),
+        None if !u.wifis.is_empty() || u.mesh.is_some() => x.add("unifi.country", "is needed for Wi-Fi: it decides the channels and power allowed"),
+        _ => {}
+    }
+    if u.wifis.len() > MAX_WIFIS {
+        x.add("unifi.wifi", format!("at most {MAX_WIFIS} networks"));
+    }
+    for (i, w) in u.wifis.iter().enumerate() {
+        let at = format!("unifi.wifi[{i}]");
+        name(x, &at, &w.ssid);
+        if u.wifis[..i].iter().any(|o| o.ssid == w.ssid) {
+            x.add(format!("{at}.ssid"), format!("{} is listed twice", w.ssid));
+        }
+        password(x, &at, &w.password);
+        if let Some(n) = w.network.as_deref().filter(|n| c.network(n).is_none()) {
+            x.add(format!("{at}.network"), format!("there is no network \"{n}\""));
+        }
+        if w.bands.as_ref().is_some_and(|b| b.is_empty() || b.len() > 2 || b.len() == 2 && b[0] == b[1]) {
+            x.add(format!("{at}.bands"), "must be \"2.4\", \"5\" or both; leave it out for every band");
+        }
+    }
+    if let Some(m) = &u.mesh {
+        name(x, "unifi.mesh", &m.ssid);
+        password(x, "unifi.mesh", &m.password);
+        if u.wifis.iter().any(|w| w.ssid == m.ssid) {
+            x.add("unifi.mesh.ssid", "is also a Wi-Fi network");
+        }
+    }
+}
+
 fn unifi(c: &Config, x: &mut Issues) {
     unifi_devices(c, x);
+    unifi_wifi(c, x);
     if !c.unifi.enabled {
         return;
     }

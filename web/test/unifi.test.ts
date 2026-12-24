@@ -2,7 +2,7 @@
 import "./dom.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fillIn, keyIn, mismatch, readUnifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
+import { fillIn, keyIn, mismatch, missing, readUnifi, readWifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
 import { renderNets } from "../src/pages/networks";
 import { pageOf } from "../src/nav";
 import { fullStatus } from "./status-full";
@@ -241,4 +241,56 @@ test("an access point: its Wi-Fi and clients, only watched", () => {
   show(ap([w()]));
   assert.doesNotMatch(adopted().textContent, /by radio/);
   adopted().querySelector("button").click();
+});
+
+test("an access point set from here: its radios, untouched ones left out", () => {
+  const mac = "02:00:00:00:00:0c", radio = [{ band: "5" as const, channel: 100, width: 80 }];
+  renderUnifiConfig([{ mac, radio }]);
+  const ap = (o = {}) => show({ ...on(), devices: [ours({ mac, model: "UAP6MP", support: "untested", config: "refused", problem: "never tried", ports: [], radios: [{ band: "ng", busy: 1 }, { band: "na", busy: 1 }], wifis: [], ...o })] });
+  ap();
+  adopted().querySelector("button").click();
+  const sel = (band: number, key: string) => adopted().querySelectorAll(`[data-key="${key}"]`)[band] as any;
+  assert.match(adopted().textContent, /Not sent\. never tried/);
+  assert.deepEqual([sel(0, "channel").value, sel(1, "channel").value, sel(1, "width").value], ["", "100", "80"]);
+  assert.equal(sel(1, "channel").dataset.path, "unifi.device[0].radio[0].channel");
+  assert.deepEqual(readUnifi(), [{ mac, radio }]);
+  // With 80 MHz no block starts above 128.
+  assert.ok(![...sel(1, "channel").options].some((o: any) => o.value === "136"));
+  sel(0, "power").value = "low";
+  sel(0, "power").dispatchEvent(new Event("change", { bubbles: true }));
+  assert.deepEqual(readUnifi()[0].radio, [{ band: "2.4", power: "low" }, ...radio]);
+  adopted().querySelector("button").click();
+  renderUnifiConfig([]);
+});
+
+test("Wi-Fi networks: what is left out, and when the password is needed", () => {
+  const table = document.getElementById("unifiwifi") as any;
+  const w = { ssid: "Lamps", network: "iot", bands: ["2.4" as const], iot: true };
+  renderUnifiConfig([], [{ ssid: "Home" }, w]);
+  show(on());
+  assert.ok(!(document.getElementById("unifiwificard") as any).hidden);
+  assert.deepEqual(readWifi(), [{ ssid: "Home" }, w]);
+  assert.match(table.textContent, /Homeuntagged2\.4 and 5 GHzall.*Lampsiot2\.4 GHzall/);
+  assert.doesNotMatch(table.textContent, /needs a password/);
+  table.querySelectorAll("button.chev")[1].click();
+  const set = (k: string, v: string) => { const e = table.querySelector(`input[data-key="${k}"]:not([type=checkbox])`); e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); };
+  set("ssid", "Lights");
+  assert.match(table.textContent, /needs a password.*With a new name it needs its password again/);
+  set("password", "correct horse");
+  assert.doesNotMatch(table.textContent, /needs a password/);
+  assert.deepEqual(readWifi()[1], { ...w, ssid: "Lights", password: "correct horse" });
+  assert.equal(table.querySelector('[data-key="password"]').type, "password");
+  renderUnifiConfig([]);
+  show(on());
+  assert.ok((document.getElementById("unifiwificard") as any).hidden);
+  assert.deepEqual(readWifi(), []);
+});
+
+test("saved networks an access point does not send are named", () => {
+  const mac = "02:00:00:00:00:0c", air = (ssid: string, band: string, up = true) => ({ ssid, band, up, channel: 1, width: 20, power: 6, mesh: false, clients: [] });
+  const d = (o = {}) => ours({ mac, config: "applied", wifis: [air("Home", "ng"), air("Home", "na", false)], ...o }) as any;
+  const list = [{ ssid: "Home" }, { ssid: "Off", enabled: false }, { ssid: "There", devices: ["02:00:00:00:00:0d"] }];
+  assert.deepEqual(missing(d(), list), ["Home on 5 GHz"]);
+  assert.deepEqual(missing(d({ config: "sent" }), list), []);
+  assert.deepEqual(missing(d({ wifis: [air("Home", "ng"), air("Home", "na")] }), list), []);
 });

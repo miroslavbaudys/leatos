@@ -52,11 +52,12 @@ our own code from the protocol's facts and copy no code from the GPL / AGPL proj
 A device that has another controller's key cannot be read: it is listed as "managed elsewhere", with
 the hint to reset it.
 
-### Config (devices as built, Wi-Fi a draft)
+### Config
 
 ```toml
 [unifi]
 enabled = true
+country = "CZ"           # for Wi-Fi: channels and power (European countries)
 
 [[unifi.device]]
 mac = "02:00:00:00:00:01"
@@ -73,16 +74,24 @@ poe = false              # feeds no device; left out: on (only ports with PoE)
 
 [[unifi.wifi]]
 ssid = "Home-IoT"
-network = "iot"
+network = "iot"          # left out: the access point's untagged network
 password = "..."
-bands = ["2.4"]          # left out: every band the access point has
+bands = ["2.4"]          # left out: both
 devices = ["02:00:00:00:00:02"] # left out: every access point
+iot = true               # for simple devices (§14); also: hidden, isolated, enabled
 
-[[unifi.device.radio]]   # of an access point; left out: automatic
+[unifi.mesh]             # the link for access points without a cable
+ssid = "link"
+password = "..."
+
+[[unifi.device]]
+mac = "02:00:00:00:00:02"
+
+[[unifi.device.radio]]   # of an access point; a band left out is automatic
 band = "5"
 channel = 48
 width = 40               # MHz
-power = "low"
+power = "low"            # medium, high
 ```
 
 Device keys are not in `config.toml`: they go into the store as their own record and into the
@@ -122,7 +131,7 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
 | 5 | ✅ **Adoption in leatos**: keys in the store and backup, Adopt / Forget, status | adopted by a click, still adopted after a router restart |
 | 6 | ✅ **Config page, switch ports** | port VLANs set from the page, on the spare switch |
 | 7a | ✅ **Access points, watched**: radios, Wi-Fi networks and clients on the page (§13) | in QEMU with an emulated one; a real one's report reads |
-| 7b | Wi-Fi settings in the config, and the access point's configuration made from them | the emulated one gets each network in its VLAN; passwords in no status or log |
+| 7b | ✅ Wi-Fi settings in the config, and the access point's configuration made from them | the emulated one gets each network in its VLAN; passwords in no status or log (§14) |
 | 7c | Import from another controller's settings, as for switches (§12) | a real one's settings give the same networks |
 | 7d | Wi-Fi on one real access point, then the rest | an SSID on a VLAN set from the page; clients get that network's address |
 | 8 | More models: ⏳ one configuration for all switches, with PoE (§10), done in QEMU | on a real switch with PoE |
@@ -412,8 +421,8 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
 
 - **What is shown**: per Wi-Fi network and radio the band, channel, width, power, how busy the
   channel is and the clients with signal and speed; names and addresses from the DHCP leases,
-  otherwise as the access point says. Nothing can be set yet: an adopted or taken over access point
-  is sent its key and no configuration.
+  otherwise as the access point says. An adopted or taken over access point is sent its key and no
+  configuration until its Wi-Fi is set from here (§14).
 - **From the reports**: `radio_table` and `vap_table` with `sta_table` (`unifi_proto::report`), at
   most 4 radios, 16 networks and 128 clients on each.
 - **Reports about an event** (`inform_as_notif`) come in between and have neither table: the router
@@ -424,11 +433,39 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
 - **Seen on a U6 Pro** (`UAP6MP`, 8.8.16, 2026-12-24, read only, under a UniFi controller): reports
   are zlib and AES-GCM, about 12 KB, and open with its key. Every second there, because that
   controller asks for it; here every 10 s. No ports in them.
-- **Its configuration**, for step 7b (580 lines): `radio.N` (channel, mode, power), `aaa.N` and
+- **Its configuration** (580 lines): `radio.N` (channel, mode, power), `aaa.N` and
   `wireless.N` for each network on each radio, one bridge per VLAN (`br0.V` with `eth0.V` and the
   networks' interfaces), `vlan.N`, `netconf.N`, `ebtables` rules that drop tagged frames from
   clients, the mesh as one more hidden network. Wi-Fi passwords are in it in clear.
-- **Open**: which of those lines it needs; whether it takes a configuration without a restart; what
-  it does with a wrong one. To be tried on one that nothing hangs on.
 - **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh`, unit tests, fuzz `unifi_proto`,
   `web/test/unifi.test.ts`.
+
+## 14. Wi-Fi from the config: as built in QEMU (step 7b)
+
+- **Nothing was sent to a real access point yet.** `unifi_control::ap` makes the lines a UniFi
+  controller gave a U6 Pro (fixed parts in `profiles/ap*.cfg`). For the same networks, all but the
+  following is the same, line by line: no `iapp_key` (for fast roaming, which is off there), other
+  numbers in `aaa.N.id`, none of the controller's own lines (its log, time zone, monitoring).
+- **Which**: `UAP6MP` with firmware 8.8, as *untested*: it has to be allowed, and one adopted from
+  factory state starts without any network. Others are only watched until their settings were read.
+- **Networks**: WPA2 only. Each is in the VLAN of its network at the router, at most four per radio.
+  Clients cannot send tagged frames. `iot` leaves out the hints to change band or access point and
+  sets what that controller sets for such networks.
+- **Radios**: automatic (2.4 GHz on channel 1, 6 or 11 with 20 MHz, 5 GHz with 40 MHz) or as set.
+  Channels are checked against the rules in Europe, so `country` takes only those countries. The
+  modes for 80 MHz and for medium and high power were not seen on a U6 Pro.
+- **Mesh**: the link is one more hidden network on 5 GHz that carries every VLAN of the networks in
+  the config. While another access point hangs on this one, nothing is sent without it.
+- **Not sent either**: to one that is not connected by cable; a network without a password (never an
+  open one instead: it holds up the whole configuration); to one taken over in a network with a
+  VLAN, or with a management network of its own (not built).
+- **Passwords** are secrets: no status, config, log or console shows them, a save without them
+  keeps them **by the network's name**, so a renamed network needs its password again.
+- **Applied means that it confirmed**, not that it works: the page names saved networks that it does
+  not report as up.
+- **Reports about an event** do not say how the access point is connected: kept from the last full
+  one, otherwise it is taken for one without a cable every other time.
+- **To try on a real one** (step 7d): whether it takes it without a restart, how long the Wi-Fi is
+  gone, automatic channels, 80 MHz, power, the mesh link, `iot`, a wrong setting.
+- **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh`, unit tests, fuzz
+  `unifi_control`, `web/test/unifi.test.ts`.

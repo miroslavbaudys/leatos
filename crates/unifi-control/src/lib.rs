@@ -4,6 +4,7 @@
 //! - [`Control`]: the devices; [`Control::inform`] answers a report.
 //! - [`switch`]: a switch's configuration from its ports' VLANs, for the
 //!   models it knows ([`switch::support`]).
+//! - [`ap`]: an access point's, from its Wi-Fi networks.
 //! - [`import`]: the way back, from what another controller gave it.
 //!
 //! What it guarantees:
@@ -32,6 +33,7 @@
 
 extern crate alloc;
 
+pub mod ap;
 pub mod import;
 pub mod saved;
 pub mod switch;
@@ -638,9 +640,9 @@ impl Control {
             if report.ports.is_empty() {
                 report.ports = old.ports;
             }
-            // An access point's reports about an event have neither.
+            // An access point's reports about an event have none of these.
             if report.radios.is_empty() && report.wifis.is_empty() {
-                (report.radios, report.wifis) = (old.radios, old.wifis);
+                (report.radios, report.wifis, report.uplink) = (old.radios, old.wifis, old.uplink);
             }
         }
         d.report = Some(report);

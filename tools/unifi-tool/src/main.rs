@@ -441,11 +441,31 @@ fn respond(s: &mut TcpStream, body: Option<&[u8]>) -> Res<()> {
     s.write_all(&[head.as_bytes(), body].concat()).map_err(|e| format!("answering: {e}"))
 }
 
-/// What an access point says of its Wi-Fi: two networks and a mesh link.
-const FAKE_WIFI: &str = r#","radio_table":[{"radio":"ng","athstats":{"cu_total":41}},{"radio":"na","athstats":{"cu_total":2}}],"vap_table":[
+/// What an access point says of its Wi-Fi before it is sent any: two networks
+/// and a mesh link with another access point on it.
+const FAKE_WIFI: &str = r#"
 {"essid":"Home","radio":"na","up":true,"channel":48,"bw":40,"tx_power":17,"usage":"user","sta_table":[{"mac":"02:00:00:00:01:01","hostname":"phone","ip":"192.168.1.50","signal":-56,"tx_rate":455800,"idletime":8}]},
 {"essid":"Things","radio":"ng","up":true,"channel":11,"bw":20,"tx_power":6,"usage":"user","sta_table":[]},
-{"essid":"vwire-1","radio":"na","up":true,"channel":48,"bw":40,"tx_power":17,"usage":"downlink","sta_table":[{"mac":"02:00:00:00:01:02","signal":-61}]}]}"#;
+{"essid":"vwire-1","radio":"na","up":true,"channel":48,"bw":40,"tx_power":17,"usage":"downlink","sta_table":[{"mac":"02:00:00:00:01:02","signal":-61}]}"#;
+
+/// Then: the networks of its configuration, as far as an interface is on a
+/// radio and in a bridge; the other access point stays with its link.
+fn fake_wifi(system: &Cfg) -> String {
+    if system.get("wireless.status").is_none() {
+        return FAKE_WIFI.into();
+    }
+    let has = |v: &str, what: &str| system.iter().any(|(k, x)| x == v && k.starts_with(what) && k.ends_with(".devname"));
+    let on = (1..).map_while(|n| {
+        let get = |k: &str| system.get(&format!("{k}.devname"));
+        let dev = get(&format!("wireless.{n}"))?;
+        let set = |k: &str| system.get(&format!("wireless.{n}.{k}")).unwrap_or("");
+        let up = get(&format!("aaa.{n}")) == Some(dev) && system.get(&format!("aaa.{n}.wpa.psk")).is_some() && has(dev, "radio.") && has(dev, "bridge.");
+        let (band, channel) = if set("parent") == "wifi0" { ("ng", 11) } else { ("na", 48) };
+        let there = if set("ssid") == "vwire-1" { r#"{"mac":"02:00:00:00:01:02","signal":-61}"# } else { "" };
+        Some(format!(r#"{{"essid":"{}","radio":"{band}","up":{up},"channel":{channel},"usage":"{}","sta_table":[{there}]}}"#, set("ssid"), set("usage")))
+    });
+    on.collect::<Vec<_>>().join(",")
+}
 
 fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     let (mut to, mut mac, mut key, mut refuse, mut sees, mut secs) = (None, [2, 0, 0, 0, 0, 8], Key::FACTORY, false, None, 60);
@@ -500,7 +520,10 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
         if ap {
             let own = json.find(r#","port_table""#).unwrap_or(json.len());
             json.truncate(own);
-            json.push_str(if event { r#","inform_as_notif":true}"# } else { FAKE_WIFI });
+            json = json.replace("7.6.11.17272", "8.8.16.20189");
+            let radio = |n: u8, band: &str, busy: u8| format!(r#"{{"name":"wifi{n}","radio":"{band}","builtin_ant_gain":4,"min_txpower":6,"max_txpower":22,"athstats":{{"cu_total":{busy}}}}}"#);
+            let wifi = format!(r#","uplink":"eth0","radio_table":[{},{}],"vap_table":[{}]}}"#, radio(0, "ng", 41), radio(1, "na", 2), fake_wifi(&system));
+            json.push_str(if event { r#","inform_as_notif":true}"# } else { &wifi });
         }
         busy = u32::saturating_sub(busy, 1);
         // As the real ones do.

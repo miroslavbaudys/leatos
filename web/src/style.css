@@ -128,7 +128,7 @@
      a line); the last line is the state, Remove on its right. */
   #wgpeers input[data-key="public_key"] { font-family:ui-monospace, monospace; font-size:12px; }
   #wgpeers .form > label.wide { grid-column:span 2; }
-  #wgpeers .form > .f-upn { display:grid; gap:5px; margin:6px 0; color:var(--muted); font-size:12px; font-weight:500; }
+  #wgpeers .form > .f-upn, #unifiwifi .form > .f-aps { display:grid; gap:5px; margin:6px 0; color:var(--muted); font-size:12px; font-weight:500; }
   #wgpeers p.pstate { margin:10px 0 0; font-size:13px; color:var(--muted); }
   #wgpeers p.pstate b { color:var(--fg); font-weight:600; }
   /* A drop-down of check boxes (multiSelect: networks, zones, services): a select-like

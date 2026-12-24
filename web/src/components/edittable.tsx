@@ -185,7 +185,7 @@ export function OpenTable<T>({ list, head, path, summary, form, empty, num = [] 
   </>;
 }
 // What a row's chevron says to a screen reader: the entry's name (or address), and the action.
-const rowLabel = (r: Row<any>) => String(r.f.name ?? r.f.url ?? r.f.dst ?? "").trim() || "new entry";
+const rowLabel = (r: Row<any>) => String(r.f.name ?? r.f.ssid ?? r.f.url ?? r.f.dst ?? "").trim() || "new entry";
 // The end of a row that opens: a chevron, down while closed, up while open. A real button (the
 // row's click is for the mouse; Tab and screen readers reach this one), aria-expanded.
 export function Chevron({ open, label, onClick }: { open: boolean; label: string; onClick: () => void }) {

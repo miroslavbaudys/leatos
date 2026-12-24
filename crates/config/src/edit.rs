@@ -299,6 +299,10 @@ fn optional_known(path: &str) -> bool {
             | "traffic.exclude"
             | "unifi"
             | "unifi.device"
+            | "unifi.country"
+            | "unifi.wifi"
+            | "unifi.mesh"
+            | "unifi.mesh.password"
             | "unifi.ssh_password"
             | "unifi.ssh_password_hash"
             | "system"
@@ -348,7 +352,9 @@ pub fn is_secret_path(path: &str) -> bool {
             | "wireguard.private_key"
             | "unifi.ssh_password"
             | "unifi.ssh_password_hash"
-    ) || path
+            | "unifi.mesh.password"
+    ) || path.starts_with("unifi.wifi") && path.ends_with(".password")
+        || path
         .strip_prefix("wireguard.peer.")
         .is_some_and(|rest| rest.ends_with(".preshared_key"))
 }

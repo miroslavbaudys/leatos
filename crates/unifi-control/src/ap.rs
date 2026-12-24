@@ -1,0 +1,486 @@
+//! An access point's configuration from the Wi-Fi networks it shall have
+//! (docs/unifi-devices.md §14).
+//!
+//! The lines are those a UniFi controller gave a U6 Pro. Per network and
+//! radio one interface (`wifi0ap0`, ...), numbered over all radios; one
+//! bridge per VLAN (`br0` untagged, `br0.V`) with the interfaces of its
+//! networks and `eth0.V`. A mesh link is one more hidden network on 5 GHz
+//! (`vwireapN`) that carries every VLAN.
+
+use alloc::collections::BTreeSet;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt;
+use unifi_proto::Report;
+use unifi_proto::cfg::{Cfg, MAX_CFG};
+
+use crate::switch::{Login, Net, Support};
+
+/// Most networks on a radio, without the mesh link.
+pub const MAX_PER_RADIO: usize = 4;
+
+const BASE: &str = include_str!("../profiles/ap.cfg");
+const RADIO: &str = include_str!("../profiles/ap-radio.cfg");
+const WIFI: &str = include_str!("../profiles/ap-wifi.cfg");
+
+/// Access points whose own settings were read, which is what this is made
+/// from: model, and how the firmware's version starts. None was sent any yet.
+const KNOWN: &[(&str, &str)] = &[("UAP6MP", "8.8.")];
+
+/// `None`: only watched.
+pub fn support(model: &str, version: &str) -> Option<Support> {
+    KNOWN.iter().any(|(m, v)| *m == model && version.starts_with(v)).then_some(Support::Untested)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Band {
+    Ghz2,
+    Ghz5,
+}
+
+impl Band {
+    /// As reports name it.
+    fn code(self) -> &'static str {
+        match self {
+            Band::Ghz2 => "ng",
+            Band::Ghz5 => "na",
+        }
+    }
+}
+
+/// A Wi-Fi network.
+#[derive(Clone, Copy, Debug)]
+pub struct Wifi<'a> {
+    pub ssid: &'a str,
+    /// `None`: not known, and never sent as an open network.
+    pub password: Option<&'a str>,
+    /// `None`: the access point's own, untagged.
+    pub network: Option<&'a str>,
+    pub ghz2: bool,
+    pub ghz5: bool,
+    /// Its name is not announced.
+    pub hidden: bool,
+    /// Its clients do not reach each other on this access point.
+    pub isolated: bool,
+    /// For simple devices: without hints to change the band or the access
+    /// point, which some of them do not take well.
+    pub iot: bool,
+    /// On this access point; others only pass through a mesh link.
+    pub here: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Power {
+    #[default]
+    Auto,
+    Low,
+    Medium,
+    High,
+}
+
+/// How a radio is set; one without is automatic.
+#[derive(Clone, Copy, Debug)]
+pub struct Radio {
+    pub band: Band,
+    /// `None`: the access point chooses.
+    pub channel: Option<u8>,
+    /// MHz; `None`: 20 on 2.4 GHz, 40 on 5 GHz.
+    pub width: Option<u8>,
+    pub power: Power,
+}
+
+/// The hidden network other access points reach this one through.
+#[derive(Clone, Copy, Debug)]
+pub struct Mesh<'a> {
+    pub ssid: &'a str,
+    pub password: Option<&'a str>,
+}
+
+/// What an access point shall do.
+#[derive(Clone, Copy, Debug)]
+pub struct Wishes<'a> {
+    /// ISO 3166 number: which channels and power are allowed.
+    pub country: u16,
+    pub wifis: &'a [Wifi<'a>],
+    pub radios: &'a [Radio],
+    pub mesh: Option<Mesh<'a>>,
+}
+
+/// Where it is.
+#[derive(Clone, Copy, Debug)]
+pub struct Site<'a> {
+    /// The network it reports from.
+    pub here: &'a str,
+    /// Those on the same port of the router, `here` too.
+    pub nets: &'a [Net<'a>],
+    /// [`crate::Device::foreign`].
+    pub foreign: bool,
+}
+
+/// Why an access point gets no configuration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ApError {
+    /// Not one that is known, or without the two radios it has.
+    Unknown,
+    /// It reaches the router by radio, or does not say how.
+    Wireless,
+    /// Others hang on it by radio, and there is no mesh link for them.
+    Mesh,
+    /// Taken over in a tagged network: not known if its own address is
+    /// tagged.
+    Unclear,
+    /// This network does not reach it.
+    NotHere(String),
+    /// Of this Wi-Fi network (empty: the mesh link).
+    Password(String),
+    /// A name that cannot be sent.
+    Name(String),
+    TooMany(Band),
+    Channel(Band),
+    Login,
+    Size,
+}
+
+impl fmt::Display for ApError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let band = |b: &Band| if *b == Band::Ghz2 { "2.4 GHz" } else { "5 GHz" };
+        match self {
+            Self::Unknown => f.write_str("this model or firmware cannot be configured from here"),
+            Self::Wireless => f.write_str("it is not connected by cable: a mistake would cut it off"),
+            Self::Mesh => f.write_str("another access point hangs on this one by radio: enter the mesh link's name and password, or it is cut off"),
+            Self::Unclear => f.write_str("it was taken over in a network with a VLAN: whether its own address is tagged is not known"),
+            Self::NotHere(n) => write!(f, "network {n} is not on the router port this access point is connected to"),
+            Self::Password(s) if s.is_empty() => f.write_str("the mesh link has no password (8 to 63 characters)"),
+            Self::Password(s) => write!(f, "Wi-Fi {s} has no password (8 to 63 characters)"),
+            Self::Name(s) => write!(f, "the name {s} cannot be used"),
+            Self::TooMany(b) => write!(f, "more than {MAX_PER_RADIO} Wi-Fi networks on {}", band(b)),
+            Self::Channel(b) => write!(f, "{}: this channel cannot be used, or not with this width", band(b)),
+            Self::Login => f.write_str("the SSH password's hash cannot be used"),
+            Self::Size => f.write_str("too much for one configuration"),
+        }
+    }
+}
+
+/// The channels of a band that may be set, in Europe (`config` allows only
+/// countries with these rules), for a width in MHz.
+pub fn channel_ok(band: Band, channel: u8, width: u8) -> bool {
+    // 5 GHz: whole blocks within 36-64 and 100-140.
+    let fits = |last: u8| channel.is_multiple_of(4) && ((36..=64).contains(&channel) || (100..=last).contains(&channel));
+    match (band, width) {
+        (Band::Ghz2, 20 | 40) => (1..=13).contains(&channel),
+        (Band::Ghz5, 20) => fits(140),
+        (Band::Ghz5, 40) => fits(136),
+        (Band::Ghz5, 80) => fits(128),
+        _ => false,
+    }
+}
+
+fn text_ok(s: &str, len: core::ops::RangeInclusive<usize>) -> bool {
+    len.contains(&s.len()) && s.bytes().all(|c| (b' '..=b'~').contains(&c)) && s.trim() == s
+}
+
+fn password<'a>(p: Option<&'a str>, of: &str) -> Result<&'a str, ApError> {
+    p.filter(|p| text_ok(p, 8..=63)).ok_or_else(|| ApError::Password(of.into()))
+}
+
+/// Lines of a template for number `n`, in place of `what`.
+fn fill(text: &mut String, template: &str, what: &str, n: usize) {
+    let n = n.to_string();
+    for l in template.lines().filter(|l| !l.starts_with('#')) {
+        text.push_str(&l.replacen(what, &format!(".{n}."), 1));
+        text.push('\n');
+    }
+}
+
+/// An interface for clients or for a mesh link.
+struct Iface<'a> {
+    dev: String,
+    /// Index into the radios.
+    radio: usize,
+    ssid: &'a str,
+    password: &'a str,
+    /// 0: untagged.
+    vlan: u16,
+    /// `None`: the mesh link. Its number from 1.
+    wifi: Option<(usize, &'a Wifi<'a>)>,
+}
+
+/// The configuration of an access point from its last report.
+pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Result<Cfg, ApError> {
+    support(&r.model, &r.version).ok_or(ApError::Unknown)?;
+    // As they come: `radio.1` is wifi0.
+    let radio = |band: Band, name: &str| r.radios.iter().find(|x| x.band == band.code() && x.name == name);
+    let (Some(ghz2), Some(ghz5), 2) = (radio(Band::Ghz2, "wifi0"), radio(Band::Ghz5, "wifi1"), r.radios.len()) else {
+        return Err(ApError::Unknown);
+    };
+    if r.uplink != "eth0" {
+        return Err(ApError::Wireless);
+    }
+    if w.mesh.is_none() && r.wifis.iter().any(|v| v.usage == "downlink" && !v.clients.is_empty()) {
+        return Err(ApError::Mesh);
+    }
+    let own_vlan = site.nets.iter().find(|n| n.name == site.here).map_or(0, |n| n.vlan);
+    if site.foreign && own_vlan != 0 {
+        return Err(ApError::Unclear);
+    }
+    if !login.ok() {
+        return Err(ApError::Login);
+    }
+    let vlan = |name: Option<&str>| match name {
+        None => Ok(0),
+        Some(n) if n == site.here => Ok(0),
+        Some(n) => site.nets.iter().find(|x| x.name == n && x.vlan != 0).map(|x| x.vlan).ok_or_else(|| ApError::NotHere(n.into())),
+    };
+
+    let bands = [(Band::Ghz2, ghz2), (Band::Ghz5, ghz5)];
+    let mut ifaces: Vec<Iface<'_>> = Vec::new();
+    for (i, (band, info)) in bands.iter().enumerate() {
+        let on = |x: &Wifi<'_>| x.here && if *band == Band::Ghz2 { x.ghz2 } else { x.ghz5 };
+        for (id, wifi) in (1..).zip(w.wifis).filter(|(_, x)| on(x)) {
+            if !text_ok(wifi.ssid, 1..=32) {
+                return Err(ApError::Name(wifi.ssid.into()));
+            }
+            let password = password(wifi.password, wifi.ssid)?;
+            let dev = format!("{}ap{}", info.name, ifaces.len());
+            ifaces.push(Iface { dev, radio: i, ssid: wifi.ssid, password, vlan: vlan(wifi.network)?, wifi: Some((id, wifi)) });
+        }
+        if ifaces.iter().filter(|x| x.radio == i).count() > MAX_PER_RADIO {
+            return Err(ApError::TooMany(*band));
+        }
+    }
+    let mut vlans: BTreeSet<u16> = ifaces.iter().map(|i| i.vlan).filter(|v| *v != 0).collect();
+    if let Some(m) = w.mesh {
+        if !text_ok(m.ssid, 1..=32) {
+            return Err(ApError::Name(m.ssid.into()));
+        }
+        ifaces.push(Iface { dev: format!("vwireap{}", ifaces.len()), radio: 1, ssid: m.ssid, password: password(m.password, "")?, vlan: 0, wifi: None });
+        // Those behind it may have networks this one has not.
+        vlans.extend(w.wifis.iter().filter_map(|x| vlan(x.network).ok()).filter(|v| *v != 0));
+    }
+
+    let mut out = Out { text: BASE.into(), netconf: 0, rules: 0, vlans: 0 };
+    out.set("users.status", "enabled");
+    out.set("users.1.status", "enabled");
+    out.set("users.1.name", login.name);
+    out.set("users.1.password", login.password_hash);
+
+    let country = w.country.to_string();
+    out.set("radio.status", "enabled");
+    out.set("radio.countrycode", &country);
+    for (i, (band, info)) in bands.iter().enumerate() {
+        let n = i + 1;
+        let own: Vec<_> = ifaces.iter().filter(|x| x.radio == i).collect();
+        let set = w.radios.iter().find(|x| x.band == *band);
+        let width = set.and_then(|s| s.width).unwrap_or(if *band == Band::Ghz2 { 20 } else { 40 });
+        let channel = set.and_then(|s| s.channel);
+        let any = if *band == Band::Ghz2 { 1 } else { 36 };
+        if !channel_ok(*band, channel.unwrap_or(any), width) {
+            return Err(ApError::Channel(*band));
+        }
+        let key = |k: &str| format!("radio.{n}.{k}");
+        out.set(&key("phyname"), &info.name);
+        out.set(&key("countrycode"), &country);
+        let Some((first, more)) = own.split_first() else {
+            out.set(&key("status"), "disabled");
+            continue;
+        };
+        fill(&mut out.text, RADIO, ".R.", n);
+        out.set(&key("devname"), &first.dev);
+        for (k, x) in (1..).zip(more) {
+            out.set(&key(&format!("virtual.{k}.devname")), &x.dev);
+            out.set(&key(&format!("virtual.{k}.status")), "enabled");
+            out.set(&key(&format!("virtual.{k}.mode")), "master");
+        }
+        out.set(&key("channel"), &channel.map_or("auto".into(), |c| c.to_string()));
+        let mode = match (band, width) {
+            (Band::Ghz2, w) => format!("11nght{w}"),
+            (Band::Ghz5, 80) => "11acvht80".into(),
+            (Band::Ghz5, w) => format!("11naht{w}"),
+        };
+        out.set(&key("ieee_mode"), &mode);
+        if *band == Band::Ghz2 {
+            // Automatic: 1, 6 or 11.
+            out.set(&key("blklst"), "12,2,13,3,14,4,5,7,8,9,10");
+        } else {
+            out.set(&key("acsdfs"), "disabled");
+        }
+        out.set(&key("antenna.gain"), &info.gain.to_string());
+        let (low, high) = (info.min_power, info.max_power.max(info.min_power));
+        let (mode, power) = match set.map_or(Power::Auto, |s| s.power) {
+            // The number says nothing then; a UniFi controller sends the lowest.
+            Power::Auto => ("auto", low),
+            Power::Low => ("low", low),
+            Power::Medium => ("medium", low.midpoint(high)),
+            Power::High => ("high", high),
+        };
+        out.set(&key("txpower_mode"), mode);
+        out.set(&key("txpower"), &power.to_string());
+    }
+
+    out.set("aaa.status", "enabled");
+    out.set("wireless.status", "enabled");
+    for (n, x) in (1..).zip(&ifaces) {
+        fill(&mut out.text, WIFI, ".N.", n);
+        out.iface(n, x, bands[x.radio].1.name.as_str(), bands[x.radio].0);
+    }
+    out.set("mesh.status", if w.mesh.is_some() { "enabled" } else { "disabled" });
+    if let Some(x) = ifaces.iter().find(|x| x.wifi.is_none()) {
+        out.set("mesh.version", "3");
+        out.set("mesh.essid", x.ssid);
+        out.set("mesh.psk", x.password);
+    }
+    out.set("connectivity.status", if w.mesh.is_some() { "enabled" } else { "disabled" });
+    out.set("connectivity.uplink_eth", "eth0");
+    out.set("connectivity.uplink_bridge", "br0");
+    out.network(&ifaces, &vlans);
+
+    if out.text.len() > MAX_CFG {
+        return Err(ApError::Size);
+    }
+    Cfg::parse(&out.text).map_err(|_| ApError::Size)
+}
+
+/// The text so far, and the numbers used in its lists.
+struct Out {
+    text: String,
+    netconf: usize,
+    rules: usize,
+    vlans: usize,
+}
+
+impl Out {
+    fn set(&mut self, k: &str, v: &str) {
+        self.text.extend([k, "=", v, "\n"]);
+    }
+
+    /// What differs from one Wi-Fi interface to the next.
+    fn iface(&mut self, n: usize, x: &Iface<'_>, parent: &str, band: Band) {
+        let on = |b: bool| if b { "enabled" } else { "disabled" };
+        let yes = |b: bool| if b { "true" } else { "false" };
+        let mesh = x.wifi.is_none();
+        let wifi = x.wifi.map(|w| w.1);
+        let iot = wifi.is_some_and(|w| w.iot);
+        let hidden = yes(wifi.is_none_or(|w| w.hidden));
+        let bridge = if x.vlan == 0 { "br0".into() } else { format!("br0.{}", x.vlan) };
+        for (k, v) in [
+            ("br.devname", bridge.as_str()),
+            ("devname", &x.dev),
+            ("ssid", x.ssid),
+            ("wpa.psk", x.password),
+            ("hide_ssid", hidden),
+            ("bss_transition", on(!iot)),
+        ] {
+            self.set(&format!("aaa.{n}.{k}"), v);
+        }
+        let ghz2 = band == Band::Ghz2;
+        let mut lines = Vec::from([
+            ("devname", x.dev.as_str()),
+            ("ssid", x.ssid),
+            ("parent", parent),
+            ("hide_ssid", hidden),
+            ("l2_isolation", on(wifi.is_some_and(|w| w.isolated))),
+            ("no2ghz_oui", on(ghz2 && !iot && !mesh)),
+            ("pureg", if ghz2 { "0" } else { "1" }),
+            ("usage", if mesh { "downlink" } else { "user" }),
+            ("wds", on(mesh)),
+            ("vwire", on(mesh)),
+            ("multicast.inspect", yes(!mesh)),
+            ("bga_filter", on(!mesh)),
+        ]);
+        if iot {
+            lines.extend([("iot", "enabled"), ("qbssload", "disabled")]);
+        }
+        if ghz2 {
+            lines.extend([
+                ("dtim_period", "1"),
+                ("minrate_data", "1000"),
+                ("beacon_rate", "1000"),
+                ("mgmt_rate", "1000"),
+                ("minrate_cck_rates.status", "true"),
+            ]);
+        } else if !mesh {
+            lines.extend([("dtim_period", "3"), ("btm_disassoc.status", "disabled")]);
+        }
+        for (k, v) in lines {
+            self.set(&format!("wireless.{n}.{k}"), v);
+        }
+        if let Some((id, _)) = x.wifi {
+            // The same on both radios.
+            self.set(&format!("aaa.{n}.id"), &id.to_string());
+            self.set(&format!("wireless.{n}.id"), &id.to_string());
+        }
+    }
+
+    /// An interface that gets no address of its own here.
+    fn net(&mut self, dev: &str, promisc: bool, up: bool) {
+        self.netconf += 1;
+        let n = self.netconf;
+        self.set(&format!("netconf.{n}.status"), "enabled");
+        self.set(&format!("netconf.{n}.devname"), dev);
+        self.set(&format!("netconf.{n}.ip"), "0.0.0.0");
+        self.set(&format!("netconf.{n}.autoip.status"), "disabled");
+        if promisc {
+            self.set(&format!("netconf.{n}.promisc"), "enabled");
+        }
+        self.set(&format!("netconf.{n}.up"), if up { "enabled" } else { "disabled" });
+    }
+
+    fn bridge(&mut self, n: usize, name: &str, ports: &[String]) {
+        self.set(&format!("bridge.{n}.devname"), name);
+        self.set(&format!("bridge.{n}.fd"), "1");
+        self.set(&format!("bridge.{n}.stp.status"), "disabled");
+        for (k, p) in (1..).zip(ports) {
+            self.set(&format!("bridge.{n}.port.{k}.devname"), p);
+        }
+    }
+
+    fn vlan(&mut self, dev: &str, vlan: u16) {
+        self.vlans += 1;
+        let n = self.vlans;
+        self.set(&format!("vlan.{n}.devname"), dev);
+        self.set(&format!("vlan.{n}.id"), &vlan.to_string());
+    }
+
+    fn rule(&mut self, what: &str) {
+        self.rules += 1;
+        let n = self.rules;
+        self.set(&format!("ebtables.{n}.cmd"), &format!("-t broute -A BROUTING {what} -p 802_1Q -j DROP"));
+    }
+
+    /// Bridges and VLANs: who is connected with whom.
+    fn network(&mut self, ifaces: &[Iface<'_>], vlans: &BTreeSet<u16>) {
+        let mesh = ifaces.iter().find(|x| x.wifi.is_none()).map(|x| x.dev.as_str());
+        let devs = |vlan: u16| ifaces.iter().filter(move |x| x.vlan == vlan).map(|x| x.dev.clone());
+        let mut ports = Vec::from(["eth0".to_string()]);
+        ports.extend(devs(0));
+        self.bridge(1, "br0", &ports);
+        self.net("br0", false, true);
+        self.net("eth0", true, true);
+        for x in ifaces {
+            // Up once its radio is.
+            self.net(&x.dev, true, false);
+        }
+        self.set("vlan.status", if vlans.is_empty() { "disabled" } else { "enabled" });
+        for (n, &v) in (2..).zip(vlans) {
+            let mut ports: Vec<String> = devs(v).collect();
+            for dev in ["eth0"].into_iter().chain(mesh) {
+                self.vlan(dev, v);
+                let tagged = format!("{dev}.{v}");
+                self.net(&tagged, false, true);
+                ports.push(tagged);
+            }
+            let name = format!("br0.{v}");
+            self.bridge(n, &name, &ports);
+            self.net(&name, false, true);
+        }
+        // A client of a tagged network cannot send tagged frames, and tagged
+        // frames of these VLANs do not pass the untagged bridge.
+        for x in ifaces.iter().filter(|x| x.vlan != 0) {
+            self.rule(&format!("-i {}", x.dev));
+        }
+        for v in vlans {
+            self.rule(&format!("--vlan-id {v}"));
+        }
+    }
+}

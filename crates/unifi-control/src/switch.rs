@@ -105,6 +105,16 @@ pub struct Login<'a> {
     pub password_hash: &'a str,
 }
 
+impl Login<'_> {
+    pub(crate) fn ok(&self) -> bool {
+        let name_ok = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+        (1..=32).contains(&self.name.len())
+            && self.name.bytes().all(name_ok)
+            && self.password_hash.starts_with("$6$")
+            && !self.password_hash.chars().any(char::is_control)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwitchError {
     /// The name is not 1-32 small letters and digits, or the password is
@@ -141,12 +151,7 @@ impl Switch {
         uplinks: &[u8],
         management: u16,
     ) -> Result<Cfg, SwitchError> {
-        let name_ok = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
-        if !(1..=32).contains(&login.name.len())
-            || !login.name.bytes().all(name_ok)
-            || !login.password_hash.starts_with("$6$")
-            || login.password_hash.chars().any(char::is_control)
-        {
+        if !login.ok() {
             return Err(SwitchError::Login);
         }
         let mut all = Vec::with_capacity(vlans.len() + 1);

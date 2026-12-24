@@ -28,7 +28,7 @@
 //! each report and each save. One whose own address shall move to a tagged
 //! network is moved only once it hears the router there: broadcasts after
 //! each of its reports ([`Unifi::probe`]) makes sure that there is something
-//! to hear.
+//! to hear. An access point's is made from `[[unifi.wifi]]` ([`ap::plan`]).
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -40,7 +40,7 @@ use proto_dns::tcp::Slot;
 use proto_http::api::UnifiAct;
 use proto_http::{Method, Parser, json_str};
 use proto_tcp::{Handle, Socket, State, Tcp};
-use unifi_control::import;
+use unifi_control::{ap, import};
 use unifi_control::switch::{self, Login, Support};
 use unifi_control::{Check, Control, ControlError, Delivery, Now, Place, Saved, saved};
 use unifi_proto::report::Wifi;
@@ -307,6 +307,58 @@ pub struct Unifi {
 }
 
 /// The networks on this port of the router.
+/// How well a device is known that can be configured.
+fn support(r: &unifi_proto::Report) -> Option<Support> {
+    switch::switch(r).map(|s| s.support).or_else(|| ap::support(&r.model, &r.version))
+}
+
+/// An access point's configuration from the config.
+fn ap_plan(
+    u: &::config::Unifi,
+    dev: &::config::UnifiDevice,
+    report: &unifi_proto::Report,
+    site: ap::Site<'_>,
+    login: Login<'_>,
+    only_defaults: bool,
+) -> Result<unifi_proto::cfg::Cfg, String> {
+    use ::config::{WifiBand, WifiPower};
+    let country = u.country.as_deref().and_then(::config::country_number).ok_or("the country is not set (Wi-Fi networks, below)")?;
+    let on = |w: &::config::UnifiWifi, b| w.bands.as_ref().is_none_or(|l| l.contains(&b));
+    let wifis: Vec<ap::Wifi<'_>> = u
+        .wifis
+        .iter()
+        .filter(|w| w.enabled && !only_defaults)
+        .map(|w| ap::Wifi {
+            ssid: &w.ssid,
+            password: w.password.as_deref(),
+            network: w.network.as_deref(),
+            ghz2: on(w, WifiBand::Ghz2),
+            ghz5: on(w, WifiBand::Ghz5),
+            hidden: w.hidden,
+            isolated: w.isolated,
+            iot: w.iot,
+            here: w.devices.as_ref().is_none_or(|l| l.contains(&dev.mac)),
+        })
+        .collect();
+    let radios: Vec<ap::Radio> = dev
+        .radios
+        .iter()
+        .map(|r| ap::Radio {
+            band: if r.band == WifiBand::Ghz2 { ap::Band::Ghz2 } else { ap::Band::Ghz5 },
+            channel: r.channel,
+            width: r.width,
+            power: match r.power {
+                None => ap::Power::Auto,
+                Some(WifiPower::Low) => ap::Power::Low,
+                Some(WifiPower::Medium) => ap::Power::Medium,
+                Some(WifiPower::High) => ap::Power::High,
+            },
+        })
+        .collect();
+    let mesh = u.mesh.as_ref().map(|m| ap::Mesh { ssid: &m.ssid, password: m.password.as_deref() });
+    ap::plan(report, site, &ap::Wishes { country, wifis: &wifis, radios: &radios, mesh }, login).map_err(|e| format!("{e}"))
+}
+
 fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
     lans.iter().filter(|n| n.port == port).map(|n| switch::Net { name: &n.name, vlan: n.vid }).collect()
 }
@@ -436,7 +488,9 @@ impl Unifi {
         let Some(dev) = c.unifi.devices.iter().find(|d| d.mac.0 == mac) else {
             return self.control.unconfigure(mac);
         };
-        let untested = self.control.device(mac).and_then(|d| d.report.as_ref()).and_then(switch::switch).is_some_and(|s| s.support == Support::Untested);
+        let report = self.control.device(mac).and_then(|d| d.report.as_ref());
+        let is_ap = report.is_some_and(|r| ap::support(&r.model, &r.version).is_some());
+        let untested = report.and_then(support).is_some_and(|s| s == Support::Untested);
         if untested && !dev.untested {
             self.control.unconfigure(mac);
             self.problems.insert(mac, "leatos was never tried with this model".into());
@@ -452,6 +506,27 @@ impl Unifi {
         let lans = config::networks();
         let Some(here) = lans.iter().find(|n| n.name == place.network) else { return };
         let nets = on_port(&lans, here.port);
+        if is_ap {
+            let hash = c.unifi.ssh_password_hash.as_deref().filter(|h| !h.is_empty());
+            let site = ap::Site { here: &here.name, nets: &nets, foreign: d.foreign() };
+            let Some(key) = self.control.saved().find(|s| s.mac == mac).map(|s| s.key) else { return };
+            let locked = auth::crypt::locked(key.bytes());
+            let login = Login { name: USER, password_hash: hash.unwrap_or(&locked) };
+            let plan = if dev.management.is_some() {
+                Err("a management network cannot be set for an access point yet".into())
+            } else {
+                ap_plan(&c.unifi, dev, report, site, login, only_defaults)
+            };
+            match plan {
+                // Known: it is in `devices`.
+                Ok(cfg) => drop(self.control.configure(mac, cfg, IpAddr::V4(here.addr))),
+                Err(why) => {
+                    self.control.unconfigure(mac);
+                    self.problems.insert(mac, why);
+                }
+            }
+            return;
+        }
         let wishes: Vec<switch::Wish> = dev
             .ports
             .iter()
@@ -702,7 +777,7 @@ impl Unifi {
                         Some((_, false)) => "\"checking\"",
                         Some((_, true)) => "\"wrong\"",
                     },
-                    support_json(switch::support(&o.model, &o.version))
+                    support_json(switch::support(&o.model, &o.version).or_else(|| ap::support(&o.model, &o.version)))
                 )
             })
             .collect();
@@ -752,7 +827,7 @@ impl Unifi {
                 format!(
                     "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
                     mac_text(d.mac()),
-                    support_json(kind.as_ref().map(|k| k.support)),
+                    support_json(r.and_then(support)),
                     problem.map_or("null".into(), |p| json_str(&p)),
                     base.map_or("null".into(), |b| json_str(&b)),
                     ports.join(","),
