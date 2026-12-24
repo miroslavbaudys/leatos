@@ -51,6 +51,8 @@ impl Network {
             hidden: self.hidden,
             isolated: self.isolated,
             iot: self.iot,
+            // Ours is another one, and not compared.
+            roaming_key: [0; 16],
             here: true,
         }
     }

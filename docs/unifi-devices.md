@@ -440,17 +440,26 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
 - **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh`, unit tests, fuzz `unifi_proto`,
   `web/test/unifi.test.ts`.
 
-## 14. Wi-Fi from the config: as built in QEMU (step 7b)
+## 14. Wi-Fi from the config: as built (step 7b, 7d)
 
-- **Nothing was sent to a real access point yet.** `unifi_control::ap` makes the lines a UniFi
+- **On a real U6 Pro** (8.8.16, 2026-12-24), taken over from a UniFi controller with its Wi-Fi
+  filled in (§15): confirmed after 44 s, no restart or reset, 35 s without an answer to pings, every
+  network up with the channels and power it had. Clients in the untagged network and in a VLAN
+  (`iot`) work through it. Its SSH login is `leatos` from then on.
+- `unifi_control::ap` makes the lines a UniFi
   controller gave a U6 Pro (fixed parts in `profiles/ap*.cfg`). For the same networks, all but the
-  following is the same, line by line: no `iapp_key` (for fast roaming, which is off there), other
+  following is the same, line by line: another `iapp_key`, other
   numbers in `aaa.N.id`, none of the controller's own lines (its log, time zone, monitoring).
 - **Which**: `UAP6MP` with firmware 8.8, as *untested*: it has to be allowed, and one adopted from
   factory state starts without any network. Others are only watched until their settings were read.
 - **Networks**: WPA2 only. Each is in the VLAN of its network at the router, at most four per radio.
   Clients cannot send tagged frames. `iot` leaves out the hints to change band or access point and
   sets what that controller sets for such networks.
+- **Roaming**: `iapp_key` is by what access points tell each other that a client moved. Without the
+  same one on both, the one it left kept it in its list for minutes (hostapd: `FT(RRB): Failed to
+  decrypt`), as the first configuration sent to a real one had none. `auth::roaming_key` makes it
+  from the network's name and password, so it is the same on all of ours; not on those that still
+  belong to another controller.
 - **Radios**: automatic (2.4 GHz on channel 1, 6 or 11 with 20 MHz, 5 GHz with 40 MHz) or as set.
   Channels are checked against the rules in Europe, so `country` takes only those countries. The
   modes for 80 MHz and for medium and high power were not seen on a U6 Pro.
@@ -465,8 +474,8 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
   not report as up.
 - **Reports about an event** do not say how the access point is connected: kept from the last full
   one, otherwise it is taken for one without a cable every other time.
-- **To try on a real one** (step 7d): whether it takes it without a restart, how long the Wi-Fi is
-  gone, automatic channels, 80 MHz, power, the mesh link, `iot`, a wrong setting.
+- **Not tried on a real one**: automatic channels, 80 MHz, medium and high power, an access point on
+  the mesh link, a wrong setting, one adopted from factory state.
 - **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh`, unit tests, fuzz
   `unifi_control`, `web/test/unifi.test.ts`.
 

@@ -302,6 +302,7 @@ pub struct Unifi {
     /// Since when a device names no uplink port, or (taken over) does not
     /// hear the router.
     no_uplink: BTreeMap<Mac, u64>,
+    roaming_keys: RoamingKeys,
     reports: u64,
     announcements: u64,
 }
@@ -312,6 +313,9 @@ fn support(r: &unifi_proto::Report) -> Option<Support> {
     switch::switch(r).map(|s| s.support).or_else(|| ap::support(&r.model, &r.version))
 }
 
+/// [`auth::roaming_key`] by name and password of a Wi-Fi network: slow to make.
+type RoamingKeys = BTreeMap<(String, String), [u8; 16]>;
+
 /// An access point's configuration from the config.
 fn ap_plan(
     u: &::config::Unifi,
@@ -319,10 +323,10 @@ fn ap_plan(
     report: &unifi_proto::Report,
     site: ap::Site<'_>,
     login: Login<'_>,
-    only_defaults: bool,
-) -> Result<unifi_proto::cfg::Cfg, String> {
+    only_defaults: bool, keys: &mut RoamingKeys) -> Result<unifi_proto::cfg::Cfg, String> {
     use ::config::{WifiBand, WifiPower};
     let country = u.country.as_deref().and_then(::config::country_number).ok_or("the country is not set (Wi-Fi networks, below)")?;
+    keys.retain(|(ssid, password), _| u.wifis.iter().any(|w| w.ssid == *ssid && w.password.as_ref() == Some(password)));
     let on = |w: &::config::UnifiWifi, b| w.bands.as_ref().is_none_or(|l| l.contains(&b));
     let wifis: Vec<ap::Wifi<'_>> = u
         .wifis
@@ -337,6 +341,7 @@ fn ap_plan(
             hidden: w.hidden,
             isolated: w.isolated,
             iot: w.iot,
+            roaming_key: w.password.as_ref().map_or([0; 16], |p| *keys.entry((w.ssid.clone(), p.clone())).or_insert_with(|| auth::roaming_key(&w.ssid, p))),
             here: w.devices.as_ref().is_none_or(|l| l.contains(&dev.mac)),
         })
         .collect();
@@ -365,7 +370,7 @@ fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), roaming_keys: BTreeMap::new(), reports: 0, announcements: 0 };
         me.reconfigure(hosts, links);
         me
     }
@@ -515,7 +520,7 @@ impl Unifi {
             let plan = if dev.management.is_some() {
                 Err("a management network cannot be set for an access point yet".into())
             } else {
-                ap_plan(&c.unifi, dev, report, site, login, only_defaults)
+                ap_plan(&c.unifi, dev, report, site, login, only_defaults, &mut self.roaming_keys)
             };
             match plan {
                 // Known: it is in `devices`.

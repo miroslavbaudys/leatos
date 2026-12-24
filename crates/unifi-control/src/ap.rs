@@ -66,6 +66,10 @@ pub struct Wifi<'a> {
     /// For simple devices: without hints to change the band or the access
     /// point, which some of them do not take well.
     pub iot: bool,
+    /// By which access points tell each other that a client moved
+    /// (`iapp_key`): without the same one on both, the one it left keeps it
+    /// in its list for minutes.
+    pub roaming_key: [u8; 16],
     /// On this access point; others only pass through a mesh link.
     pub here: bool,
 }
@@ -412,10 +416,11 @@ impl Out {
         for (k, v) in lines {
             self.set(&format!("wireless.{n}.{k}"), v);
         }
-        if let Some((id, _)) = x.wifi {
+        if let Some((id, w)) = x.wifi {
             // The same on both radios.
             self.set(&format!("aaa.{n}.id"), &id.to_string());
             self.set(&format!("wireless.{n}.id"), &id.to_string());
+            self.set(&format!("aaa.{n}.iapp_key"), &format!("{:032x}", u128::from_be_bytes(w.roaming_key)));
         }
     }
 

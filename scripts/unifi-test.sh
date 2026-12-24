@@ -251,6 +251,11 @@ PY
     check "saved: sent at once, not the defaults first" "200 applied 1" "$(save "$(cat "$WORK/wifi.toml")" 'country = "CZ"') $(wait_config 30 applied) $(sent)"
     check "  ... each network with its password in its VLAN, the mesh link kept" "2 1 1 1" \
       "$(grep -c '^aaa.[0-9]*.wpa.psk=correct horse$' "$WORK/fake.log" || true) $(has 'aaa.2.wpa.psk=battery staple') $(has 'aaa.2.br.devname=br0.20') $(has 'mesh.psk=mesh secret')"
+    # As the router makes it, made here again.
+    roam() { python3 -I -c 'import hashlib,sys
+print(hashlib.pbkdf2_hmac("sha256", sys.argv[2].encode(), b"leatos roaming\0" + sys.argv[1].encode(), 4096, 16).hex())' "$1" "$2"; }
+    check "  ... the key to tell others who moved: by network, on both bands, not for the mesh link" "1 1 1 3" \
+      "$(has "aaa.1.iapp_key=$(roam Home "correct horse")") $(has "aaa.2.iapp_key=$(roam Lamps "battery staple")") $(has "aaa.3.iapp_key=$(roam Home "correct horse")") $(grep -c '^aaa.[0-9]*.iapp_key=' "$WORK/fake.log" || true)"
     where >/dev/null; code -u "$AUTH" "$URL/api/log" >/dev/null
     check "  ... whose passwords are in no status, log or console" 0 "$(cat "$WORK/status" "$WORK/resp" "$LOG" | grep -ac 'correct horse\|battery staple\|mesh secret' || true)"
     sleep 3

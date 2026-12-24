@@ -125,7 +125,7 @@ fn wifi(data: &[u8]) {
         .map(|[ssid, password]| {
             let f = next();
             let network = [None, Some("a"), Some("b"), Some("c"), Some("gone"), None, None, Some("b")][usize::from(next() % 8)];
-            ap::Wifi { ssid, password: (f != 0).then_some(password), network, ghz2: f & 1 != 0, ghz5: f & 2 != 0, hidden: f & 4 != 0, isolated: f & 8 != 0, iot: f & 16 != 0, here: f & 96 != 0 }
+            ap::Wifi { ssid, password: (f != 0).then_some(password), network, ghz2: f & 1 != 0, ghz5: f & 2 != 0, hidden: f & 4 != 0, isolated: f & 8 != 0, iot: f & 16 != 0, roaming_key: [f; 16], here: f & 96 != 0 }
         })
         .collect();
     let band = if next() % 2 == 0 { ap::Band::Ghz2 } else { ap::Band::Ghz5 };

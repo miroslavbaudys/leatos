@@ -74,6 +74,17 @@ fn derive(password: &str, salt: &[u8], iterations: u32) -> [u8; HASH] {
     out
 }
 
+/// The key by which access points tell each other that a client of a Wi-Fi
+/// network moved: the same on all of them. As slow to make as WPA2's own key,
+/// so whoever sees what it encrypts guesses the password no faster than from
+/// a client that joins.
+pub fn roaming_key(ssid: &str, password: &str) -> [u8; 16] {
+    let salt = [b"leatos roaming\0", ssid.as_bytes()].concat();
+    let mut out = [0; 16];
+    pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), &salt, 4096, &mut out);
+    out
+}
+
 /// A stored hash of `password` with a fresh salt from `pool`.
 pub fn hash_password(password: &str, pool: &mut Pool, iterations: u32) -> String {
     let mut salt = [0u8; SALT];
@@ -395,6 +406,15 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Checked with Python's hashlib.
+    #[test]
+    fn roaming_keys() {
+        let hex = |k: [u8; 16]| k.iter().map(|b| alloc::format!("{b:02x}")).collect::<String>();
+        assert_eq!(hex(roaming_key("Home", "correct horse")), "62c393f61f38048fae4dfe6a7a16d43f");
+        assert_ne!(roaming_key("Home2", "correct horse"), roaming_key("Home", "correct horse"));
+        assert_ne!(roaming_key("Home", "correct horsf"), roaming_key("Home", "correct horse"));
+    }
 
     #[test]
     fn pbkdf2_matches_rfc7914() {

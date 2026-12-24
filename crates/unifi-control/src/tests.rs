@@ -1227,7 +1227,7 @@ fn ap_report() -> Report {
 }
 
 fn wifi<'a>(ssid: &'a str, network: Option<&'a str>, ghz2: bool, ghz5: bool) -> ap::Wifi<'a> {
-    ap::Wifi { ssid, password: Some(SECRET), network, ghz2, ghz5, hidden: false, isolated: false, iot: false, here: true }
+    ap::Wifi { ssid, password: Some(SECRET), network, ghz2, ghz5, hidden: false, isolated: false, iot: false, roaming_key: [7; 16], here: true }
 }
 
 const AP_NETS: [switch::Net<'_>; 4] =
@@ -1406,4 +1406,15 @@ fn an_access_points_settings_that_cannot_be_taken_over() {
     let e = |t: &str, r: &Report| import_ap::import(t, r, AP_SITE).err();
     assert_eq!((e("hello", &r), e("aaa.1.ssid", &r), e("switch.vlan.1.id=1", &r)), (Some(NoWifi), Some(NoWifi), Some(NoWifi)));
     assert_eq!((e(&ours.to_text(), &Report::default()), e("aaa.1.a b=c", &r)), (Some(Unknown), Some(Text)));
+}
+
+/// Both bands of a network, not the mesh link: as a UniFi controller does.
+#[test]
+fn access_points_tell_each_other_who_moved() {
+    let wifis = [wifi("Home", None, true, true), ap::Wifi { roaming_key: [0x0a; 16], ..wifi("Things", Some("iot"), true, false) }];
+    let mesh = Some(ap::Mesh { ssid: "link", password: Some("battery staple") });
+    let c = ap::plan(&ap_report(), AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh }, LOGIN).unwrap();
+    let keys: Vec<_> = (1..5).map(|n| (c.get(&format!("aaa.{n}.ssid")).unwrap(), c.get(&format!("aaa.{n}.iapp_key")))).collect();
+    let (home, things) = ("07".repeat(16), "0a".repeat(16));
+    assert_eq!(keys, [("Home", Some(home.as_str())), ("Things", Some(things.as_str())), ("Home", Some(home.as_str())), ("link", None)]);
 }
