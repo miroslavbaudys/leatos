@@ -407,6 +407,14 @@ pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Res
     out.set("connectivity.status", if w.mesh.is_some() { "enabled" } else { "disabled" });
     out.set("connectivity.uplink_eth", "eth0");
     out.set("connectivity.uplink_bridge", "br0");
+    if at != 0 {
+        // Off; it differs with each move, and any change to its SSH server
+        // makes a U6 Pro set up everything anew. Its quick way deletes the
+        // bridge the VLAN was in with the VLAN's part of the cable, so `br0`
+        // would be left without one.
+        out.set("sshd.2.status", "disabled");
+        out.set("sshd.2.port", &at.to_string());
+    }
     if !ready {
         out.set("dhcpc.2.status", "enabled");
         out.set("dhcpc.2.devname", &bridge_of(to, at));

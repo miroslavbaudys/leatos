@@ -514,6 +514,11 @@ tried on a U6 Pro (2026-12-24, about 45 s); the layout below was not yet.
   what reports to the router (`mcad`) logged "Waiting for IP" until `/var/run/ipready.br0` was
   there. That file is written for the interface with the address. Creating it by hand made it report
   within seconds; the way back by the page worked.
+- **Everything set up anew at each move**: a U6 Pro applies small changes the quick way. That one
+  deletes a bridge that goes together with its VLAN interfaces (`del_bridge_vlans`), then adds
+  `eth0.V` to `br0`, which is gone: no cable until a restart. Any change to its SSH server makes it
+  take the full way, so a second one, disabled, has the VLAN's number as its port. Found with the
+  dry run below on a real one (2026-12-24): each move full, Wi-Fi changes there still quick.
 - **Moved only if it can come back**: its reports do not say which networks reach it, as a switch's
   do (§9), and it answers no ARP request where it has no address. So first it gets a second address
   there and keeps the old one (`dhcpc.2` with `ip_only`: no route, no name server). After each
@@ -524,8 +529,9 @@ tried on a U6 Pro (2026-12-24, about 45 s); the layout below was not yet.
 - **The way back** is the same, with the second address in the untagged network.
 - **Every port on the way** has to carry the VLAN: nothing changes those of a switch by itself.
 - **Not covered**: as in §9, the VLAN lost after the move.
-- **To try on a real one**: `br1`, and whether it asks for a new address when the ports of `br0`
-  change. `ubntconf -c NEW -p /tmp/running.cfg -d FILE` writes what it would do, without doing it.
+- **To try on a real one**: the move with `br1`. What a configuration would do, without doing it:
+  `ubntconf -c NEW -p /tmp/running.cfg -d FILE -o DIR -s DIR/startup`: 0 = the quick way, by the
+  script in FILE, else the full one. It leaves files in `/var/run/fast_apply` and `/tmp/diff.cfg`.
 - **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh` with `scripts/lab/vlan-client.py`
   as the second address: raw frames with a VLAN tag, in a zone that allows no pings. The emulated
   one reports nothing without an address on `br0` either; the layout of before fails there.

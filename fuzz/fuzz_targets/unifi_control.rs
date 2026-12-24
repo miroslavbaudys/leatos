@@ -144,6 +144,8 @@ fn wifi(data: &[u8]) {
     assert!(has(c.get("dhcpc.1.devname").unwrap()) && c.get("dhcpc.1.devname") == Some("br0") && c.get("dhcpc.2.devname").is_none_or(has));
     assert_eq!(c.get("dhcpc.2.devname").is_some(), p.waits_for.is_some());
     assert_eq!(p.network == here, p.waits_for.is_some() || site.management.unwrap_or("a") == here);
+    let own = nets.iter().find(|x| x.name == p.network && p.network != "a").map_or(0, |x| x.vlan);
+    assert_eq!(c.get("sshd.2.port"), Some(own.to_string()).filter(|_| own != 0).as_deref());
     assert!(!behind || mesh.is_some());
     assert_eq!(Cfg::parse(&c.to_text()).unwrap(), c);
     assert_eq!((c.get("users.1.password"), c.get("sshd.status"), c.get("bridge.1.port.1.devname")), (Some("$6$a$b"), Some("enabled"), Some("eth0")));

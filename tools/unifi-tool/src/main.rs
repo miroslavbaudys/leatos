@@ -480,6 +480,19 @@ fn fake_uplink(system: &Cfg) -> Option<&str> {
     port.filter(|_| client)
 }
 
+/// It would cut itself off: without a change to its SSH server a real one takes
+/// its quick way, where a bridge that goes takes its parts of the cable along,
+/// also those another bridge is to get.
+fn fake_cut_off(old: &Cfg, new: &Cfg) -> bool {
+    let ssh = |c: &Cfg| c.iter().filter(|(k, _)| k.starts_with("sshd.")).map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>();
+    let ports = |c: &Cfg| -> Vec<(String, String)> {
+        let port = |(k, v): (&str, &str)| Some((c.get(&format!("{}.devname", k.split_once(".port.")?.0))?.to_string(), v.to_string()));
+        c.iter().filter(|(k, v)| k.starts_with("bridge.") && v.starts_with("eth0.")).filter_map(port).collect()
+    };
+    let (was, is) = (ports(old), ports(new));
+    ssh(old) == ssh(new) && was.iter().any(|(b, d)| !is.iter().any(|(x, _)| x == b) && is.iter().any(|(_, x)| x == d))
+}
+
 fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     let (mut to, mut mac, mut key, mut refuse, mut sees, mut secs) = (None, [2, 0, 0, 0, 0, 8], Key::FACTORY, false, None, 60);
     let (mut model, mut count, mut poe, mut down) = (String::from("USC8"), 8u8, 0u8, None);
@@ -503,7 +516,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     // With a key: another controller's device, with a version of that one.
     let had = if key.is_factory() { "?" } else { "f123456789abcdef" };
     // As a USC-8: after a key or a configuration it names no uplink for a while.
-    let (mut busy, mut event) = (0, true);
+    let (mut busy, mut event, mut cut_off) = (0, true, false);
     let (start, mut version) = (Instant::now(), String::from(had));
     while start.elapsed() < Duration::from_secs(secs) {
         std::thread::sleep(Duration::from_millis(500));
@@ -523,7 +536,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
         let ports = ports.collect::<Vec<_>>().join(",");
         event = !event;
         let ap = model.starts_with("UAP");
-        let uplink = if ap { fake_uplink(&system) } else { Some("eth0") };
+        let uplink = if cut_off { None } else if ap { fake_uplink(&system) } else { Some("eth0") };
         let Some(uplink) = uplink else {
             println!("fake: Waiting for IP on br0");
             continue;
@@ -573,7 +586,9 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
                 let sent = json["system_cfg"].as_str();
                 println!("fake: {}", if sent.is_some() { "a configuration" } else { "a key" });
                 if let Some(s) = sent {
-                    system = Cfg::parse(s).map_err(|e| format!("{e:?}"))?;
+                    let new = Cfg::parse(s).map_err(|e| format!("{e:?}"))?;
+                    cut_off = model.starts_with("UAP") && fake_cut_off(&system, &new);
+                    system = new;
                     print!("{s}");
                     println!("fake: reports to {}", mgmt.get("inform_url").unwrap_or("?"));
                 }

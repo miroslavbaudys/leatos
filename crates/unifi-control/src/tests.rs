@@ -1437,6 +1437,10 @@ fn an_access_points_own_address_moves() {
         let get = |k: &str| p.cfg.get(k).unwrap_or("-").to_string();
         // Its address is on br0 wherever it is: it reports from no other.
         assert_eq!([get("dhcpc.1.devname"), get("sshd.1.ifname"), get("connectivity.uplink_bridge")], ["br0", "br0", "br0"]);
+        // A move changes something at its SSH server, and nothing else does.
+        let cable = p.cfg.get("sshd.2.port").map_or("eth0".into(), |v| format!("eth0.{v}"));
+        assert!(bridges(&p.cfg).iter().any(|b| b.starts_with("br0: ") && b.split(' ').any(|d| d == cable)));
+        assert_ne!(p.cfg.get("sshd.2.status"), Some("enabled"));
         // Its Wi-Fi networks stay where they are.
         let b = bridges(&p.cfg);
         for (n, cable) in [(1, "eth0"), (2, "eth0.20"), (3, "eth0")] {
