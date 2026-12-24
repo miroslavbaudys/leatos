@@ -138,9 +138,23 @@ pub struct Site<'a> {
     pub reached: bool,
 }
 
-/// The bridge of a VLAN (0: untagged), which has its address there.
-fn bridge_of(vlan: u16) -> String {
-    if vlan == 0 { "br0".into() } else { format!("br0.{vlan}") }
+/// The bridge of a VLAN (0: untagged), with its own address in `own`.
+///
+/// That one is always `br0`: what reports to the router waits for an address
+/// on it and on no other. The untagged one is `br1` then.
+fn bridge_of(vlan: u16, own: u16) -> String {
+    match vlan {
+        v if v == own => "br0".into(),
+        0 => "br1".into(),
+        v => format!("br0.{v}"),
+    }
+}
+
+/// This configuration has the device's own address in a tagged VLAN.
+pub(crate) fn in_tagged(system: &Cfg) -> bool {
+    let bridges = system.iter().filter(|(k, v)| *v == "br0" && k.starts_with("bridge."));
+    let mut ports = bridges.filter_map(|(k, _)| k.strip_suffix(".devname")).map(|b| format!("{b}.port."));
+    ports.any(|p| system.iter().any(|(k, v)| k.starts_with(&p) && v.starts_with("eth0.")))
 }
 
 /// Why an access point gets no configuration.
@@ -256,7 +270,8 @@ pub(crate) fn usual_width(band: Band) -> u8 {
 /// ([`Site::reached`]) it is moved.
 pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Result<Plan, ApError> {
     let bands = radios(r).ok_or(ApError::Unknown)?;
-    if r.uplink != "eth0" {
+    // With its address in a VLAN it may name that part of the cable.
+    if r.uplink.split('.').next() != Some("eth0") {
         return Err(ApError::Wireless);
     }
     if w.mesh.is_none() && r.wifis.iter().any(|v| v.usage == "downlink" && !v.clients.is_empty()) {
@@ -286,6 +301,7 @@ pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Res
     let to = vlan(Some(target))?;
     let ready = target == site.here || site.reached;
     let own = if ready { target } else { site.here };
+    let at = vlan(Some(own))?;
 
     let mut ifaces: Vec<Iface<'_>> = Vec::new();
     for (i, (band, info)) in bands.iter().enumerate() {
@@ -303,7 +319,7 @@ pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Res
         }
     }
     let mut vlans: BTreeSet<u16> = ifaces.iter().map(|i| i.vlan).filter(|v| *v != 0).collect();
-    vlans.extend([vlan(Some(own))?, to].into_iter().filter(|v| *v != 0));
+    vlans.extend([at, to].into_iter().filter(|v| *v != 0));
     if let Some(m) = w.mesh {
         if !text_ok(m.ssid, 1..=32) {
             return Err(ApError::Name(m.ssid.into()));
@@ -313,7 +329,7 @@ pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Res
         vlans.extend(w.wifis.iter().filter_map(|x| vlan(x.network).ok()).filter(|v| *v != 0));
     }
 
-    let mut out = Out { text: BASE.into(), netconf: 0, rules: 0, vlans: 0 };
+    let mut out = Out { text: BASE.into(), own: at, netconf: 0, rules: 0, vlans: 0 };
     out.set("users.status", "enabled");
     out.set("users.1.status", "enabled");
     out.set("users.1.name", login.name);
@@ -390,13 +406,10 @@ pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Res
     }
     out.set("connectivity.status", if w.mesh.is_some() { "enabled" } else { "disabled" });
     out.set("connectivity.uplink_eth", "eth0");
-    let bridge = bridge_of(vlan(Some(own))?);
-    out.set("connectivity.uplink_bridge", &bridge);
-    out.set("dhcpc.1.devname", &bridge);
-    out.set("sshd.1.ifname", &bridge);
+    out.set("connectivity.uplink_bridge", "br0");
     if !ready {
         out.set("dhcpc.2.status", "enabled");
-        out.set("dhcpc.2.devname", &bridge_of(to));
+        out.set("dhcpc.2.devname", &bridge_of(to, at));
         // No route and no name server. Without an answer none: what it takes
         // otherwise, 192.168.1.20, may be in a network that is in use.
         out.set("dhcpc.2.ip_only", "enabled");
@@ -419,6 +432,8 @@ fn hex(key: [u8; 16]) -> String {
 /// The text so far, and the numbers used in its lists.
 struct Out {
     text: String,
+    /// The VLAN of its own address.
+    own: u16,
     netconf: usize,
     rules: usize,
     vlans: usize,
@@ -437,7 +452,7 @@ impl Out {
         let wifi = x.wifi.map(|w| w.1);
         let iot = wifi.is_some_and(|w| w.iot);
         let hidden = yes(wifi.is_none_or(|w| w.hidden));
-        let bridge = bridge_of(x.vlan);
+        let bridge = bridge_of(x.vlan, self.own);
         for (k, v) in [
             ("br.devname", bridge.as_str()),
             ("devname", &x.dev),
@@ -530,8 +545,9 @@ impl Out {
         let devs = |vlan: u16| ifaces.iter().filter(move |x| x.vlan == vlan).map(|x| x.dev.clone());
         let mut ports = Vec::from(["eth0".to_string()]);
         ports.extend(devs(0));
-        self.bridge(1, "br0", &ports);
-        self.net("br0", false, true);
+        let name = bridge_of(0, self.own);
+        self.bridge(1, &name, &ports);
+        self.net(&name, false, true);
         self.net("eth0", true, true);
         for x in ifaces {
             // Up once its radio is.
@@ -546,7 +562,7 @@ impl Out {
                 self.net(&tagged, false, true);
                 ports.push(tagged);
             }
-            let name = format!("br0.{v}");
+            let name = bridge_of(v, self.own);
             self.bridge(n, &name, &ports);
             self.net(&name, false, true);
         }

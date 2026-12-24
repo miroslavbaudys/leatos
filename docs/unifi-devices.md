@@ -504,12 +504,16 @@ link from `grep -E '^(aaa|bridge|mesh|radio|wireless)' /tmp/system.cfg` on it, p
 
 ## 16. An access point's own address in a management network: as built in QEMU
 
-`management` works for access points too. Not tried on a real one yet.
+`management` works for access points too. The second address, the check and the move were
+tried on a U6 Pro (2026-12-24, about 45 s); the layout below was not yet.
 
-- **What is sent**: its address is on the bridge of that VLAN: `dhcpc.1.devname`, `sshd.1.ifname` and
-  `connectivity.uplink_bridge` are `br0.V`. A U6 Pro's setup program (`ubntconf`) knows all three;
-  no controller's configuration with a management VLAN was seen. Its Wi-Fi networks stay where they
-  are, the mesh link carries the VLAN too.
+- **Its address stays on `br0`**: the untagged cable `eth0` moves to a bridge `br1` with the Wi-Fi
+  networks that belong there, and `br0` gets `eth0.V`. The mesh link follows the cable. Which VLAN
+  the address is in is read from the ports of `br0`.
+- **Not on `br0.V`**, as first built: its setup program accepts that, and it moved (2026-12-24), but
+  what reports to the router (`mcad`) logged "Waiting for IP" until `/var/run/ipready.br0` was
+  there. That file is written for the interface with the address. Creating it by hand made it report
+  within seconds; the way back by the page worked.
 - **Moved only if it can come back**: its reports do not say which networks reach it, as a switch's
   do (§9), and it answers no ARP request where it has no address. So first it gets a second address
   there and keeps the old one (`dhcpc.2` with `ip_only`: no route, no name server). After each
@@ -520,6 +524,8 @@ link from `grep -E '^(aaa|bridge|mesh|radio|wireless)' /tmp/system.cfg` on it, p
 - **The way back** is the same, with the second address in the untagged network.
 - **Every port on the way** has to carry the VLAN: nothing changes those of a switch by itself.
 - **Not covered**: as in §9, the VLAN lost after the move.
-- **To try on a real one**: whether it takes a second address, whether the Wi-Fi goes on, SSH there.
+- **To try on a real one**: `br1`, and whether it asks for a new address when the ports of `br0`
+  change. `ubntconf -c NEW -p /tmp/running.cfg -d FILE` writes what it would do, without doing it.
 - **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh` with `scripts/lab/vlan-client.py`
-  as the second address: raw frames with a VLAN tag, in a zone that allows no pings.
+  as the second address: raw frames with a VLAN tag, in a zone that allows no pings. The emulated
+  one reports nothing without an address on `br0` either; the layout of before fails there.

@@ -467,6 +467,19 @@ fn fake_wifi(system: &Cfg) -> String {
     on.collect::<Vec<_>>().join(",")
 }
 
+/// Which part of its cable is in `br0`, where an access point's address must
+/// be: a real one (U6 Pro, 8.8.16) reports nothing until it has one there.
+fn fake_uplink(system: &Cfg) -> Option<&str> {
+    if system.get("dhcpc.1.status").is_none() {
+        return Some("eth0");
+    }
+    let value = |k: String| system.get(&k);
+    let client = (1..9).any(|n| value(format!("dhcpc.{n}.devname")) == Some("br0") && value(format!("dhcpc.{n}.status")) == Some("enabled"));
+    let bridge = (1..99).find(|n| value(format!("bridge.{n}.devname")) == Some("br0"))?;
+    let port = (1..99).filter_map(|k| value(format!("bridge.{bridge}.port.{k}.devname"))).find(|d| d.starts_with("eth0"));
+    port.filter(|_| client)
+}
+
 fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     let (mut to, mut mac, mut key, mut refuse, mut sees, mut secs) = (None, [2, 0, 0, 0, 0, 8], Key::FACTORY, false, None, 60);
     let (mut model, mut count, mut poe, mut down) = (String::from("USC8"), 8u8, 0u8, None);
@@ -510,6 +523,11 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
         let ports = ports.collect::<Vec<_>>().join(",");
         event = !event;
         let ap = model.starts_with("UAP");
+        let uplink = if ap { fake_uplink(&system) } else { Some("eth0") };
+        let Some(uplink) = uplink else {
+            println!("fake: Waiting for IP on br0");
+            continue;
+        };
         let mut json = format!(
             r#"{{"mac":"{}","model":"{model}","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":{},"port_poe":{},"mac_table":[{hosts}]}},{ports}]}}"#,
             mac_text(mac),
@@ -522,7 +540,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             json.truncate(own);
             json = json.replace("7.6.11.17272", "8.8.16.20189");
             let radio = |n: u8, band: &str, busy: u8| format!(r#"{{"name":"wifi{n}","radio":"{band}","builtin_ant_gain":4,"min_txpower":6,"max_txpower":22,"athstats":{{"cu_total":{busy}}}}}"#);
-            let wifi = format!(r#","uplink":"eth0","radio_table":[{},{}],"vap_table":[{}]}}"#, radio(0, "ng", 41), radio(1, "na", 2), fake_wifi(&system));
+            let wifi = format!(r#","uplink":"{uplink}","radio_table":[{},{}],"vap_table":[{}]}}"#, radio(0, "ng", 41), radio(1, "na", 2), fake_wifi(&system));
             json.push_str(if event { r#","inform_as_notif":true}"# } else { &wifi });
         }
         busy = u32::saturating_sub(busy, 1);

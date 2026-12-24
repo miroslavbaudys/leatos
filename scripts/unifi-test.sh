@@ -425,16 +425,19 @@ password = \"mesh secret\""
   python3 -I scripts/lab/vlan-client.py "$HUB" "$MAC" 20 "$WORK/second" >"$WORK/vlan.log" 2>&1 &
   VPID=$!
   check "that network does not reach it: a second address asked for, not moved (control)" "200 checking 3 1 0 yes" \
-    "$(save "$W" "$CZ" iot) $(wait_config 30 checking) $(sleep 3; sent) $(has 'dhcpc.2.devname=br0.20') $(has 'dhcpc.1.devname=br0.20') $(why "iot (VLAN 20) does not reach")"
+    "$(save "$W" "$CZ" iot) $(wait_config 30 checking) $(sleep 3; sent) $(has 'dhcpc.2.devname=br0.20') $(has 'aaa.1.br.devname=br1') $(why "iot (VLAN 20) does not reach")"
   echo dhcp >"$WORK/second"
   for _ in $(seq 1 20); do grep -q address "$WORK/vlan.log" && break; sleep 1; done
   check "it has an address there, but does not answer: not moved (control)" "1 checking 3" "$(grep -c 'address 192.168.20' "$WORK/vlan.log" || true) $(sleep 6; config state) $(sent)"
   echo on >"$WORK/second"
-  check "it answers from there: moved, to report to the router's address there" "sent 4 1 1" \
-    "$(wait_config 20 sent) $(sent) $(has 'dhcpc.1.devname=br0.20') $(has 'fake: reports to http:..192.168.20.1:8080.inform')"
+  check "it answers from there: moved, with its address on br0 still, Home on br1" "sent 4 1 1 1" \
+    "$(wait_config 20 sent) $(sent) $(has 'bridge.2.devname=br0') $(has 'aaa.1.br.devname=br1') $(has 'fake: reports to http:..192.168.20.1:8080.inform')"
   sleep 4
+  heard() { python3 -I -c 'import json,sys
+print("heard" if json.load(open(sys.argv[1]))["unifi"]["devices"][0]["seen_s"] < 4 else "silent")' "$WORK/status"; }
+  check "it goes on reporting" "heard 0" "$(where >/dev/null; heard) $(has 'fake: Waiting for IP on br0')"
   check "confirmed from the old network: not applied" "sent it is moving to iot" "$(config state) $(config why)"
-  check "  ... its Wi-Fi networks stay where they were" "Home:ng Lamps:ng Home:na vwire-1:na:mesh1 0" "$(now) $(has 'aaa.1.br.devname=br0.20')"
+  check "  ... its Wi-Fi networks stay where they were" "Home:ng Lamps:ng Home:na vwire-1:na:mesh1 1" "$(now) $(has 'bridge.1.port.1.devname=eth0' | sed "s/^[1-9].*/1/")"
   check "back to the untagged one: sent and taken" "200 applied" "$(save "$W" "$CZ") $(wait_config 40 applied)"
   stop
   boot "$WORK/a.img" restart

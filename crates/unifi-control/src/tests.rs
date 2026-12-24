@@ -1435,29 +1435,42 @@ fn an_access_points_own_address_moves() {
     let there = format!("br0.{guest}");
     let own = |p: &switch::Plan| {
         let get = |k: &str| p.cfg.get(k).unwrap_or("-").to_string();
-        assert!(get("dhcpc.1.devname") == get("sshd.1.ifname") && get("dhcpc.1.devname") == get("connectivity.uplink_bridge"));
+        // Its address is on br0 wherever it is: it reports from no other.
+        assert_eq!([get("dhcpc.1.devname"), get("sshd.1.ifname"), get("connectivity.uplink_bridge")], ["br0", "br0", "br0"]);
         // Its Wi-Fi networks stay where they are.
-        assert_eq!((get("aaa.1.br.devname"), get("aaa.3.br.devname")), ("br0".into(), "br0".into()));
-        assert_ne!(get("aaa.2.br.devname"), "br0");
-        (get("dhcpc.1.devname"), get("dhcpc.2.devname"), p.network.clone(), p.waits_for.clone())
+        let b = bridges(&p.cfg);
+        for (n, cable) in [(1, "eth0"), (2, "eth0.20"), (3, "eth0")] {
+            let (br, dev) = (get(&format!("aaa.{n}.br.devname")), get(&format!("aaa.{n}.devname")));
+            let ports = b.iter().find_map(|x| x.strip_prefix(&format!("{br}: "))).unwrap();
+            assert!([dev.as_str(), cable].iter().all(|d| ports.split(' ').any(|p| p == *d)), "{n}: {b:?}");
+        }
+        let br0 = b.iter().find_map(|x| x.strip_prefix("br0: ")).unwrap().split(' ').find(|d| d.starts_with("eth0")).unwrap().to_string();
+        (br0, get("dhcpc.2.devname"), p.network.clone(), p.waits_for.clone())
     };
     let plan = |site: ap::Site<'_>| ap::plan(&r, site, &w, LOGIN).unwrap();
     let to = ap::Site { management: Some("guest"), ..AP_SITE };
     let p = plan(to);
-    assert_eq!(own(&p), ("br0".into(), there.clone(), "lan".into(), Some(("guest".into(), guest))));
+    assert_eq!(own(&p), ("eth0".into(), there.clone(), "lan".into(), Some(("guest".into(), guest))));
     assert_eq!((p.cfg.get("dhcpc.2.ip_only"), p.cfg.get("dhcpc.2.fallback")), (Some("enabled"), Some("0.0.0.0")));
     // By cable, and through the mesh link for the next one.
     assert!(bridges(&p.cfg).contains(&format!("{there}: eth0.{guest} vwireap3.{guest}")), "{:?}", bridges(&p.cfg));
     assert!(!in_tagged(&p.cfg));
     let p = plan(ap::Site { reached: true, ..to });
-    assert_eq!(own(&p), (there.clone(), "-".into(), "guest".into(), None));
+    assert_eq!(own(&p), (format!("eth0.{guest}"), "-".into(), "guest".into(), None));
     assert!(in_tagged(&p.cfg));
-    // There: it stays. A network with a VLAN of its own keeps it.
+    assert!(bridges(&p.cfg).contains(&"br1: eth0 wifi0ap0 wifi1ap2 vwireap3".to_string()), "{:?}", bridges(&p.cfg));
+    // One of its Wi-Fi networks there: in the same bridge.
+    let same = plan(ap::Site { management: Some("iot"), reached: true, ..AP_SITE });
+    assert!(own(&same).0 == "eth0.20" && same.cfg.get("aaa.2.br.devname") == Some("br0"));
+    // It may name the VLAN's part of its cable from there.
+    let named = Report { uplink: format!("eth0.{guest}"), ..r.clone() };
+    assert_eq!(ap::plan(&named, ap::Site { here: "guest", tagged: true, ..to }, &w, LOGIN).as_ref(), Ok(&p));
+    // There: it stays.
     let here = ap::Site { here: "guest", tagged: true, ..to };
     assert_eq!(plan(here), p);
     // Back the same way.
     let back = ap::Site { management: None, ..here };
-    assert_eq!(own(&plan(back)), (there, "br0".into(), "guest".into(), Some(("lan".into(), 0))));
+    assert_eq!(own(&plan(back)), (format!("eth0.{guest}"), "br1".into(), "guest".into(), Some(("lan".into(), 0))));
     assert_eq!(plan(ap::Site { reached: true, ..back }).cfg, ap_cfg(&r, AP_SITE, &w, LOGIN).unwrap());
     // Its untagged network has a VLAN at the router: not known what tagged is there.
     let e = ap::plan(&r, ap::Site { here: "iot", ..to }, &w, LOGIN);

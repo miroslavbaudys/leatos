@@ -141,7 +141,7 @@ fn wifi(data: &[u8]) {
     // bridges it has.
     let c = p.cfg;
     let has = |d: &str| (1..).map_while(|n| c.get(&format!("bridge.{n}.devname"))).any(|b| b == d);
-    assert!(has(c.get("dhcpc.1.devname").unwrap()) && c.get("dhcpc.2.devname").is_none_or(has));
+    assert!(has(c.get("dhcpc.1.devname").unwrap()) && c.get("dhcpc.1.devname") == Some("br0") && c.get("dhcpc.2.devname").is_none_or(has));
     assert_eq!(c.get("dhcpc.2.devname").is_some(), p.waits_for.is_some());
     assert_eq!(p.network == here, p.waits_for.is_some() || site.management.unwrap_or("a") == here);
     assert!(!behind || mesh.is_some());
@@ -160,7 +160,9 @@ fn wifi(data: &[u8]) {
         assert!(into.len() == 1 && c.get(&format!("{bridge}.devname")) == Some(get("br.devname")));
         let w = wifis.iter().find(|w| w.ssid == ssid);
         let vlan = w.and_then(|w| w.network).filter(|n| *n != "a").map(|n| nets.iter().find(|x| x.name == n).unwrap().vlan);
-        assert_eq!(get("br.devname"), vlan.map_or("br0".into(), |v| format!("br0.{v}")));
+        let own = nets.iter().find(|x| x.name == p.network).map_or(0, |x| x.vlan);
+        let own = if p.network == "a" { 0 } else { own };
+        assert_eq!(get("br.devname"), match vlan.unwrap_or(0) { v if v == own => "br0".into(), 0 => "br1".into(), v => format!("br0.{v}") });
     }
     assert_eq!(n, want + usize::from(mesh.is_some()));
     // The way back: the same networks, and nothing left out.
