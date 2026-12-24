@@ -502,10 +502,11 @@ link from `grep -E '^(aaa|bridge|mesh|radio|wireless)' /tmp/system.cfg` on it, p
 - **Tests**: what leatos writes comes back the same (unit test, fuzz `unifi_control`),
   `UNIFI_TEST_TAKE=1 UNIFI_TEST_MODEL="UAP6MP 0 0"`, `web/test/unifi.test.ts`.
 
-## 16. An access point's own address in a management network: as built in QEMU
+## 16. An access point's own address in a management network
 
-`management` works for access points too. The second address, the check and the move were
-tried on a U6 Pro (2026-12-24, about 45 s); the layout below was not yet.
+`management` works for access points too. Tried on a U6 Pro (2026-12-24): applied from there 81 s
+after saving, one of its clients without an answer to pings for 7 s, clients of the untagged network
+and of a tagged one with an address of theirs. A restart in this layout was not tried yet.
 
 - **Its address stays on `br0`**: the untagged cable `eth0` moves to a bridge `br1` with the Wi-Fi
   networks that belong there, and `br0` gets `eth0.V`. The mesh link follows the cable. Which VLAN
@@ -529,7 +530,7 @@ tried on a U6 Pro (2026-12-24, about 45 s); the layout below was not yet.
 - **The way back** is the same, with the second address in the untagged network.
 - **Every port on the way** has to carry the VLAN: nothing changes those of a switch by itself.
 - **Not covered**: as in §9, the VLAN lost after the move.
-- **To try on a real one**: the move with `br1`. What a configuration would do, without doing it:
+- **What a configuration would do**, without doing it:
   `ubntconf -c NEW -p /tmp/running.cfg -d FILE -o DIR -s DIR/startup`: 0 = the quick way, by the
   script in FILE, else the full one. It leaves files in `/var/run/fast_apply` and `/tmp/diff.cfg`.
 - **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh` with `scripts/lab/vlan-client.py`
