@@ -235,6 +235,12 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   network-get-interfaces (from a `Guest` trait), fsfreeze (thawed, 0), `guest-shutdown` as an
   `Event` (no answer); exec / file / ssh / password / set-time refused; requests ≤
   `MAX_REQUEST`; fuzz target `qga`.
+- `unifi-proto`: UniFi switches and access points, the controller's side (M32,
+  docs/unifi-devices.md; not used by the kernel yet): `packet` (`TNBU` header, AES-128-CBC / GCM,
+  zlib; `Packet::parse` → `open(key)` → `answer`), `report` (`Report::parse`: device, ports, hosts;
+  untrusted, so wrong types count as missing and lists are bounded, `lax.rs`), `reply` (`Reply`,
+  `MgmtCfg`), `cfg` (`system_cfg` as `key=value` lines, unknown lines kept), `discovery` (UDP
+  10001); fuzz target `unifi_proto`.
 - `proto-http`: incremental HTTP/1.1 parser with streaming bodies (`Head::path` without the
   query, `Head::query` after the `?`), Basic auth, `bearer_token`, `image_crc32`, JSON escaping,
   `check_browser_origin`, `query_param`, `StatusOpts` (what a status poll asks for).

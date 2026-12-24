@@ -1,7 +1,8 @@
 # UniFi switches and access points, managed by leatos
 
 Status: step 1 done 2026-12-24 (roadmap M32): a USC-8 takes port VLANs from `system.cfg` and keeps
-them (§5). Nothing is built yet; next is step 2.
+them (§5). Step 2 done the same day: `crates/unifi-proto`. Next is step 3. Every crate of this
+work is named `unifi-*`.
 
 The aim: leatos finds UniFi devices on the LAN, adopts them after a click, and sets their VLANs
 and Wi-Fi from its own web page. No UniFi controller anywhere: the devices keep their stock
@@ -97,7 +98,7 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
 | # | Step | Done when |
 |---|---|---|
 | 1 | Trial by hand on a spare switch: VLAN lines in `system.cfg`, applied over SSH | VLAN passes, access port works, survives a reboot; it failed before the change |
-| 2 | `crates/proto-inform`: packets, both ciphers, inflate, replies, discovery; fuzz target | known packets decode; fuzzing clean |
+| 2 | ✅ `crates/unifi-proto`: packets, both ciphers, inflate, replies, discovery; fuzz target | known packets decode; fuzzing clean |
 | 3 | Host tool: adopt and configure the spare switch from a computer | adopted, VLAN set, confirmed; a bad configuration is recovered from |
 | 4 | **Discovery in leatos**: UDP 10001, port 8080, `unifi` in DNS, the waiting list | the switch appears by itself on the page, in QEMU with an emulated device |
 | 5 | **Adoption in leatos**: keys in the store and backup, Adopt / Forget, status | adopted by a click, still adopted after a router restart |

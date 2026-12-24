@@ -108,3 +108,4 @@ By the crate in `crates/` that changed; what each target checks: `fuzz/README.md
 | `rtl8168` | `rtl8168` |
 | `text-screen` | `text_screen` |
 | `traffic` | `traffic` |
+| `unifi-proto` | `unifi_proto` |

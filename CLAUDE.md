@@ -47,13 +47,14 @@ Keep them current when you change what they describe; keep this file to the map 
   `bcm2711-pcie` (the CM4's PCIe host controller, docs/raspberry-pi.md step 5), `rtl8168`
   (RTL8111H registers and descriptors, docs/realtek-nic.md), `connection-quality`
   (connection problems and their cause, docs/connection-quality.md), `traffic` (traffic per
-  device, docs/traffic.md).
+  device, docs/traffic.md), `unifi-*` (UniFi devices without a controller, docs/unifi-devices.md:
+  `unifi-proto` = inform and discovery).
 - `fuzz/`: cargo-fuzz targets (own workspace, nightly; fuzz/README.md): `fwd`, `pppoe`, `dns`,
   `dhcp6`, `sntp`, `http`, `dhcp`, `dhcp_client`, `mdns`, `qdisc`, `ack_filter`, `boot_image`,
   `install_image`, `cli`, `config` (seeds in `fuzz/seeds/config`), `store`, `data`, `dns_tcp`,
-  `auth`, `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`, `ata`, `nvme`, `blocklist`,
-  `http_client`, `json_patch` (seeds in `fuzz/seeds/json_patch`), `dtb`, `rtc`, `fan`, `rtl8168`,
-  `traffic`, `backup` (seeds in `fuzz/seeds/backup`);
+  `auth`, `dot`, `tcp`, `text_screen`, `ps2_kbd`, `wg`, `qga`, `unifi_proto`, `ata`, `nvme`,
+  `blocklist`, `http_client`, `json_patch` (seeds in `fuzz/seeds/json_patch`), `dtb`, `rtc`, `fan`,
+  `rtl8168`, `traffic`, `backup` (seeds in `fuzz/seeds/backup`);
   shared builders in `fuzz/src/lib.rs`.
 - `efi/`: `leatos-efi`, the UEFI loader for x86_64 and aarch64 (docs/uefi-and-pie.md §3): reads
   `\boot\leatos` + `\boot\cmdline`, places the kernel (`boot_image::efi`), exits boot services,
