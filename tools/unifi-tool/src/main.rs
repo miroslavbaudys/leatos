@@ -443,15 +443,19 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
         }
     }
     let to = to.ok_or("--to missing")?;
+    // As a USC-8: after a key or a configuration it names no uplink for a while.
+    let mut busy = 0;
     let (start, mut version) = (Instant::now(), String::from("?"));
     while start.elapsed() < Duration::from_secs(secs) {
         std::thread::sleep(Duration::from_millis(500));
         let ports = (2..=8).map(|n| format!(r#"{{"port_idx":{n},"enable":true}}"#)).collect::<Vec<_>>().join(",");
         let json = format!(
-            r#"{{"mac":"{}","model":"USC8","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":true}},{ports}]}}"#,
+            r#"{{"mac":"{}","model":"USC8","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":{}}},{ports}]}}"#,
             mac_text(mac),
-            key.is_factory()
+            key.is_factory(),
+            busy == 0
         );
+        busy = u32::saturating_sub(busy, 1);
         let body = seal_report(mac, &key, !key.is_factory(), random()?, json.as_bytes());
         let Ok(mut s) = TcpStream::connect(&to) else { continue };
         let head = format!("POST {INFORM_PATH} HTTP/1.1\r\nHost: {to}\r\nContent-Length: {}\r\n\r\n", body.len());
@@ -471,6 +475,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
                 (key, version) = (Key::FACTORY, "?".into());
             }
             Some("setparam") => {
+                busy = 6;
                 let mgmt = Cfg::parse(json["mgmt_cfg"].as_str().unwrap_or("")).map_err(|e| format!("{e:?}"))?;
                 if let Some(k) = mgmt.get("authkey") {
                     key = Key::from_hex(k).ok_or("a bad key")?;

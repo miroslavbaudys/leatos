@@ -4,7 +4,7 @@ Status: step 1 done 2026-12-24 (roadmap M32): a USC-8 takes port VLANs from `sys
 them (§5). Steps 2 and 3 done the same day: `crates/unifi-proto`, `crates/unifi-control` and
 `tools/unifi-tool` adopted that switch from a computer and set its port VLANs. Step 4 (§6): the
 router finds devices and lists them; step 5 (§7): it adopts them and keeps their keys; step 6
-(§8): it sets switch ports, also on the real USC-8. Not tried on it: an adoption from the page.
+(§8): it sets switch ports, also on the real USC-8.
 Every crate of this work is named `unifi-*`.
 
 The aim: leatos finds UniFi devices on the LAN, adopts them after a click, and sets their VLANs
@@ -206,8 +206,12 @@ without the VLAN lines the VLAN test must fail.
   take the keys along. A leatos from before refuses a backup that has devices in it.
 - **Tests**: `scripts/unifi-test.sh` (with `unifi-tool fake` as the device; control: the stored
   keys destroyed), `install-test.sh`, fuzz `unifi_control`.
-- **Not tried**: adopting the real USC-8 from the page. Its key came from `unifi-tool` by a backup
-  file, and `unifi-tool run --router A` told it to report to the router.
+- **On the real USC-8** (2026-12-24): first with its key from `unifi-tool`, by a backup file
+  (`unifi-tool run --router A` told it to report to the router). Then Forget: reset, the network
+  behind it gone for about 75 s, *leaving* until it reported again. That took `set-inform` over
+  SSH, as nothing answered to `unifi` on that network. Adopted again: its new key in use after
+  10 s, its first configuration confirmed after 36 s, 233 of 233 pings through it. The switch
+  itself then did not answer for up to a minute, and the port VLAN worked only after that.
 
 ## 8. Switch ports: as built (step 6)
 
@@ -220,7 +224,8 @@ without the VLAN lines the VLAN test must fail.
   does not get there: refused. Made again after each report and each save, so a network that
   changes its VLAN changes the switches too.
 - **Refused** with a reason, and nothing sent: a changed or disabled uplink port, no uplink in the
-  report, an unknown model or firmware.
+  reports for 2 minutes (a USC-8 names none for a minute after its first configuration), an
+  unknown model or firmware.
 - **One device at a time**; not confirmed 3 minutes after the first of 3 sends means *failed*. It is
   not sent again until *Send again* (`POST /api/unifi/retry`), a changed setting or a restart.
 - **`/api/status`**: per device `config` (`none`, `refused`, `waiting`, `sent`, `applied`,

@@ -140,7 +140,11 @@ config() {
 d = json.load(open(sys.argv[1]))["unifi"]["devices"][0]
 print(d["config"] if sys.argv[2] == "state" else d["problem"] if sys.argv[2] == "why" else len(d["ports"]))' "$WORK/status" "$1" 2>/dev/null || echo "no status"
 }
-wait_config() { local i; for i in $(seq 1 "$1"); do [[ "$(config state)" == "$2" ]] && break; sleep 1; done; config state; }
+wait_config() {
+  local i s=
+  for i in $(seq 1 "$1"); do s="$(config state)"; echo "$s" >>"$WORK/states"; [[ "$s" == "$2" ]] && break; sleep 1; done
+  echo "$s"
+}
 sent() { grep -c '^fake: a configuration' "$WORK/fake.log" || true; }
 has() { grep -c "^$1\$" "$WORK/fake.log" || true; }
 # PORTS (TOML) [more of [unifi]]: saves it, prints the status.
@@ -174,6 +178,9 @@ port = 4
 enabled = false' 'ssh_password = "correct horse"')"
 check "the device has it" applied "$(wait_config 30 applied)"
 check "  ... sent once" 1 "$(sent)"
+sleep 1 # the fake names no uplink port for 3 s after a configuration, as a USC-8 for a minute
+for _ in 1 2 3; do config state >>"$WORK/states"; sleep 1; done
+check "  ... never called refused while the switch is busy" 0 "$(grep -c refused "$WORK/states" || true)"
 check "  ... port 3 is in iot only, port 4 is off, port 5 has no setting (control)" "1 1 1 1 0" \
   "$(has 'switch.port.3.pvid=20') $(has 'switch.vlan.2.port.3.mode=untagged') $(has 'switch.vlan.1.port.3.mode=exclude') $(has 'switch.port.4.status=disabled') $(grep -c '^switch.port.5.pvid\|^switch.port.5.status' "$WORK/fake.log" || true)"
 check "  ... with a login, whose password is nowhere in clear" "1 1 0 0" \

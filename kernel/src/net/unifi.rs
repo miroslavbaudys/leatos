@@ -51,6 +51,10 @@ const USER: &str = "leatos";
 /// A device on a switch port counts as being in its VLAN this long after it
 /// was last heard there.
 const FRESH_SECS: u32 = 30;
+/// A switch that names no uplink port for this long is refused a
+/// configuration. A USC-8 names none for a minute after its first one, and
+/// lists no ports just after its adoption.
+const UPLINK_MS: u64 = 120_000;
 const RX_BUF: usize = 8 * 1024;
 const TX_BUF: usize = 8 * 1024;
 const MAX_HEAD: usize = 2 * 1024;
@@ -238,13 +242,15 @@ pub struct Unifi {
     nets: Vec<Net>,
     /// Why a device in the config gets no configuration.
     problems: BTreeMap<Mac, String>,
+    /// Since when a device names no uplink port.
+    no_uplink: BTreeMap<Mac, u64>,
     reports: u64,
     announcements: u64,
 }
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), no_uplink: BTreeMap::new(), reports: 0, announcements: 0 };
         me.reconfigure(hosts, links);
         me
     }
@@ -383,7 +389,16 @@ impl Unifi {
         let Some(key) = self.control.saved().find(|s| s.mac == mac).map(|s| s.key) else { return };
         let locked = auth::crypt::locked(key.bytes());
         let login = Login { name: USER, password_hash: hash.unwrap_or(&locked) };
-        match switch::plan(report, &here.name, &nets, &wishes, login) {
+        let plan = switch::plan(report, &here.name, &nets, &wishes, login);
+        if plan == Err(switch::PlanError::NoUplink) {
+            let since = *self.no_uplink.entry(mac).or_insert_with(now_ms);
+            if now_ms().saturating_sub(since) < UPLINK_MS {
+                return; // what it was given before stays
+            }
+        } else {
+            self.no_uplink.remove(&mac);
+        }
+        match plan {
             // Known: it is in `devices`.
             Ok(cfg) => drop(self.control.configure(mac, cfg)),
             Err(e) => {
@@ -463,6 +478,8 @@ impl Unifi {
             return ("refused", Some(why));
         }
         let state = match d.delivery() {
+            // In the config, but not reported enough yet.
+            None if config::get().unifi.devices.iter().any(|c| c.mac.0 == d.mac()) => "waiting",
             None => "none",
             Some(Delivery::Waiting) => "waiting",
             Some(Delivery::Sent(_)) => "sent",
