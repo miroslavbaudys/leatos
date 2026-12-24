@@ -40,7 +40,7 @@
 //!   erases it and reboots into the previous record. No save while a trial
 //!   is pending (it would overwrite the only confirmed record).
 //!
-//! - `POST /api/unifi/{adopt,forget,drop}?mac=…`: a UniFi device
+//! - `POST /api/unifi/{adopt,forget,drop,retry}?mac=…`: a UniFi device
 //!   (docs/unifi-devices.md §7); 409 with the reason if it cannot be.
 //! - `GET /api/backup` (Basic auth only: the password, not a session): the
 //!   full backup, config with secrets + DHCP leases + UniFi devices' keys (docs/backup.md).

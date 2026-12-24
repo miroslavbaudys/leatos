@@ -300,17 +300,13 @@ fn announced_devices_are_listed() {
     assert_eq!(c.others(at(5)).count(), 0);
 }
 
-#[test]
-fn an_inform_address_that_breaks_the_line_is_refused() {
-}
-
 fn usc8() -> &'static switch::Profile {
     let r = Report { model: "USC8".into(), version: "7.6.11.17272".into(), ..Report::default() };
     switch::profile(&r).unwrap()
 }
 
 fn port(idx: u8, untagged: u16, tagged: Tagged) -> Port {
-    Port { idx, name: String::new(), untagged, tagged }
+    Port { idx, name: String::new(), enabled: true, untagged, tagged }
 }
 
 fn these(v: &[u16]) -> Tagged {
@@ -535,4 +531,134 @@ fn a_backups_devices_are_added_and_replace_none() {
         (0..MAX_DEVICES as u8).map(|n| Saved { mac: [2, 0, 0, 0, 1, n], ..own[0].clone() }).collect();
     assert_eq!(c.merge(&many), Err(ControlError::Full));
     assert_eq!(c.saved().count(), 2);
+}
+
+fn switch_report(uplink: Option<u8>) -> Report {
+    let port = |idx| unifi_proto::report::Port { idx, uplink: Some(idx) == uplink, ..Default::default() };
+    Report { model: "USC8".into(), version: "7.6.11.17272".into(), ports: (1..=8).map(port).collect(), ..Report::default() }
+}
+
+const NETS: &[switch::Net<'_>] = &[
+    switch::Net { name: "lan", vlan: 0 },
+    switch::Net { name: "iot", vlan: 20 },
+    switch::Net { name: "guest", vlan: 30 },
+];
+
+fn wish(idx: u8, network: Option<&str>, tagged: Option<&[&str]>) -> switch::Wish {
+    switch::Wish {
+        idx,
+        name: String::new(),
+        enabled: true,
+        network: network.map(String::from),
+        tagged: tagged.map(|t| t.iter().map(|n| n.to_string()).collect()),
+    }
+}
+
+/// A USC-8's first report after its inform address changed.
+#[test]
+fn a_report_without_ports_keeps_the_last_ones() {
+    let (mut c, d) = adopted();
+    let mut send = |ports: &str, secs| {
+        let json = format!(r#"{{"mac":"02:00:00:00:00:08","model":"USC8","port_table":[{ports}]}}"#);
+        c.inform(&seal_report(d.mac, &d.key, true, [0; 16], json.as_bytes()), place(), [0; 16], at(secs));
+        c.device(d.mac).unwrap().report.as_ref().unwrap().ports.len()
+    };
+    let (two, one) = (r#"{"port_idx":1},{"port_idx":2}"#, r#"{"port_idx":1}"#);
+    assert_eq!([send(two, 10), send("", 20), send(one, 30)], [2, 2, 1]);
+}
+
+#[test]
+fn ports_in_the_routers_networks() {
+    let r = switch_report(Some(1));
+    let wishes = [wish(3, Some("iot"), Some(&[])), wish(4, None, Some(&["guest"])), wish(5, Some("guest"), None)];
+    let c = switch::plan(&r, "lan", NETS, &wishes, LOGIN).unwrap();
+    let mode = |vlan: &str, port: u8| {
+        let n = (1..=3).find(|n| c.get(&format!("switch.vlan.{n}.id")) == Some(vlan)).unwrap();
+        let own = c.get(&format!("switch.vlan.{n}.port.{port}.mode"));
+        own.or(c.get(&format!("switch.vlan.{n}.mode"))).unwrap().to_string()
+    };
+    let modes = |port| [mode("1", port), mode("20", port), mode("30", port)];
+    assert_eq!(modes(1), ["untagged", "tagged", "tagged"], "the uplink carries all");
+    assert_eq!(modes(3), ["exclude", "untagged", "exclude"]);
+    assert_eq!(modes(4), ["untagged", "exclude", "tagged"]);
+    assert_eq!(modes(5), ["tagged", "tagged", "untagged"]);
+    assert_eq!(c.get("switch.port.3.pvid"), Some("20"));
+    // Never without a login (switch::Login).
+    assert_eq!((c.get("sshd.status"), c.get("users.1.name")), (Some("enabled"), Some("admin")));
+}
+
+/// Another switch untags `iot` towards this one: that is its VLAN 1.
+#[test]
+fn a_switch_that_lives_in_a_tagged_network() {
+    let r = switch_report(Some(1));
+    let c = switch::plan(&r, "iot", NETS, &[wish(3, Some("guest"), Some(&["iot"]))], LOGIN).unwrap();
+    assert_eq!(c.get("switch.vlan.1.port.3.mode"), Some("tagged"));
+    assert_eq!((c.get("switch.vlan.2.id"), c.get("switch.vlan.3.id")), (Some("30"), None));
+    let e = switch::plan(&r, "iot", NETS, &[wish(3, Some("lan"), None)], LOGIN);
+    assert_eq!(e, Err(switch::PlanError::NotHere("lan".into())));
+}
+
+#[test]
+fn no_configuration_where_it_could_cut_the_switch_off() {
+    use switch::PlanError::*;
+    let plan = |r: &Report, w: &[switch::Wish]| switch::plan(r, "lan", NETS, w, LOGIN).unwrap_err();
+    assert_eq!(plan(&switch_report(None), &[]), NoUplink);
+    let r = switch_report(Some(1));
+    assert_eq!(plan(&r, &[wish(1, Some("iot"), None)]), Switch(SwitchError::Uplink(1)));
+    assert_eq!(plan(&r, &[wish(1, None, Some(&[]))]), Switch(SwitchError::Uplink(1)));
+    let off = |idx| switch::Wish { enabled: false, ..wish(idx, None, None) };
+    assert_eq!(plan(&r, &[off(1)]), Switch(SwitchError::Uplink(1)));
+    let c = switch::plan(&r, "lan", NETS, &[off(2)], LOGIN).unwrap();
+    assert_eq!((c.get("switch.port.2.status"), c.get("switch.port.1.status")), (Some("disabled"), None));
+    assert_eq!(plan(&r, &[wish(2, Some("nope"), None)]), NotHere("nope".into()));
+    assert_eq!(plan(&r, &[wish(9, None, None)]), Switch(SwitchError::Port(9)));
+    assert_eq!(plan(&Report { model: "US48".into(), ..r.clone() }, &[]), Unknown);
+    let clash = [switch::Net { name: "lan", vlan: 0 }, switch::Net { name: "x", vlan: 1 }];
+    assert_eq!(switch::plan(&r, "lan", &clash, &[], LOGIN), Err(Switch(SwitchError::Vlan(1))));
+}
+
+/// Two devices of ours, adopted.
+fn two() -> (Control, Dev, Dev) {
+    let (mut c, a) = adopted();
+    let mut b = Dev::new();
+    b.mac[5] = 9;
+    b.inform(&mut c, 3);
+    c.adopt(b.mac, [8; 16], at(3)).unwrap();
+    b.inform(&mut c, 4);
+    b.inform(&mut c, 5);
+    assert!(c.device(b.mac).unwrap().adopted());
+    (c, a, b)
+}
+
+#[test]
+fn one_device_at_a_time_is_configured() {
+    let (mut c, mut a, mut b) = two();
+    c.configure(a.mac, cfg("x=1")).unwrap();
+    c.configure(b.mac, cfg("x=1")).unwrap();
+    assert_eq!(a.inform(&mut c, 10), "configure");
+    assert_eq!(b.inform(&mut c, 10), "noop", "the first has not confirmed");
+    assert_eq!(c.device(b.mac).unwrap().delivery(), Some(Delivery::Waiting));
+    assert_eq!(a.inform(&mut c, 20), "noop");
+    assert_eq!(b.inform(&mut c, 20), "configure");
+}
+
+#[test]
+fn one_cut_off_by_its_configuration_fails_and_lets_the_next_go() {
+    let (mut c, mut a, mut b) = two();
+    c.configure(a.mac, cfg("x=1")).unwrap();
+    c.configure(b.mac, cfg("x=1")).unwrap();
+    a.refuses = true;
+    assert_eq!(a.inform(&mut c, 10), "configure");
+    assert_eq!(b.inform(&mut c, 189), "noop");
+    assert_eq!(b.inform(&mut c, 190), "configure");
+    assert_eq!(c.device(a.mac).unwrap().delivery(), Some(Delivery::Failed));
+    // Back again: nothing is sent by itself, nor for the same setting.
+    assert_eq!(a.inform(&mut c, 300), "noop");
+    c.configure(a.mac, cfg("x=1")).unwrap();
+    assert_eq!(a.inform(&mut c, 310), "noop");
+    b.inform(&mut c, 310);
+    c.retry(a.mac).unwrap();
+    assert_eq!(a.inform(&mut c, 320), "configure");
+    c.unconfigure(a.mac);
+    assert_eq!((a.inform(&mut c, 400), c.device(a.mac).unwrap().delivery()), ("noop", None));
 }

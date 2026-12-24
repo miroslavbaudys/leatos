@@ -3,8 +3,8 @@
 Status: step 1 done 2026-12-24 (roadmap M32): a USC-8 takes port VLANs from `system.cfg` and keeps
 them (§5). Steps 2 and 3 done the same day: `crates/unifi-proto`, `crates/unifi-control` and
 `tools/unifi-tool` adopted that switch from a computer and set its port VLANs. Step 4 (§6): the
-router finds devices and lists them; step 5 (§7): it adopts them and keeps their keys. Both in
-QEMU, not yet with the real switch. Next is step 6.
+router finds devices and lists them; step 5 (§7): it adopts them and keeps their keys; step 6
+(§8): it sets switch ports, also on the real USC-8. Not tried on it: an adoption from the page.
 Every crate of this work is named `unifi-*`.
 
 The aim: leatos finds UniFi devices on the LAN, adopts them after a click, and sets their VLANs
@@ -52,7 +52,7 @@ our own code from the protocol's facts and copy no code from the GPL / AGPL proj
 A device that has another controller's key cannot be read: it is listed as "managed elsewhere", with
 the hint to reset it.
 
-### Config (draft)
+### Config (devices as built, Wi-Fi a draft)
 
 ```toml
 [unifi]
@@ -60,13 +60,14 @@ enabled = true
 
 [[unifi.device]]
 mac = "02:00:00:00:00:01"
-name = "switch-office"
+name = "Office switch"
 
 [[unifi.device.port]]
 port = 3
-network = "iot"          # untagged
-tagged = []              # other networks, tagged; "all" is the default without a port entry
-poe = "auto"
+name = "TV"
+enabled = true           # false: no link
+network = "iot"          # untagged; left out: the network the switch itself is in
+tagged = []              # other networks, tagged; left out: all of them
 
 [[unifi.wifi]]
 ssid = "Home-IoT"
@@ -109,7 +110,7 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
 | 3 | ✅ Host tool: adopt and configure the spare switch from a computer | adopted, VLAN set, confirmed; a bad configuration is recovered from |
 | 4 | ✅ **Discovery in leatos**: UDP 10001, port 8080, `unifi` in DNS, the waiting list | the switch appears by itself on the page, in QEMU with an emulated device |
 | 5 | ✅ **Adoption in leatos**: keys in the store and backup, Adopt / Forget, status | adopted by a click, still adopted after a router restart |
-| 6 | **Config page, switch ports** | port VLANs set from the page, on the spare switch |
+| 6 | ✅ **Config page, switch ports** | port VLANs set from the page, on the spare switch |
 | 7 | Access points: Wi-Fi on one, then the rest | an SSID on a VLAN set from the page; clients get that network's address |
 | 8 | More models, each from its own configuration first | per model |
 
@@ -139,6 +140,13 @@ without the VLAN lines the VLAN test must fail.
   `capability`. With it, a changed port VLAN is confirmed in 3-4 s and no ping is lost (0 of 39,
   each of 6 changes). Not tried: a first configuration after an adoption with the capability,
   and a reboot after a configuration by inform.
+- **`sshd.status=disabled` without `users.*`**: the USC-8 confirmed three such configurations and
+  applied nothing of them (port 3 stayed in its old VLAN); the same with a login worked. So a login
+  is always sent (§8).
+- **A port off**: `switch.port.N.status=disabled` takes its link down within 5 s, and up again
+  without the line. `switch.port.N.enable=false` is confirmed and does nothing. PoE: not tried, this
+  switch supplies none.
+- Its first report after the inform address changed has an empty `port_table`.
 - **It checks nothing**: VLAN 9999, port VLAN 99999 and the mode `bogus` were confirmed like any
   other configuration, and port 3 was dead (0 of 20 pings). One without `users.*` and `sshd.*`
   was confirmed too, with its port VLANs working. The next good configuration repaired both within
@@ -198,5 +206,30 @@ without the VLAN lines the VLAN test must fail.
   take the keys along. A leatos from before refuses a backup that has devices in it.
 - **Tests**: `scripts/unifi-test.sh` (with `unifi-tool fake` as the device; control: the stored
   keys destroyed), `install-test.sh`, fuzz `unifi_control`.
-- **Not tried**: the real USC-8 with the router (it is adopted by `unifi-tool`, whose key the
-  router does not have).
+- **Not tried**: adopting the real USC-8 from the page. Its key came from `unifi-tool` by a backup
+  file, and `unifi-tool run --router A` told it to report to the router.
+
+## 8. Switch ports: as built (step 6)
+
+- **Config**: `[[unifi.device]]` with `[[unifi.device.port]]` (§2). A device that is not there is
+  only watched. Taken out again, it keeps what it was last sent. `unifi.ssh_password` (user
+  `leatos`) is kept as a SHA-512 crypt hash (`auth::crypt`), a secret like the web password.
+  Without one the devices get a hash no password is known for.
+- **From networks to VLANs** (`unifi_control::switch::plan`): the network a switch reports from
+  is its VLAN 1; the others on the same port of the router keep their VLAN. A network elsewhere
+  does not get there: refused. Made again after each report and each save, so a network that
+  changes its VLAN changes the switches too.
+- **Refused** with a reason, and nothing sent: a changed or disabled uplink port, no uplink in the
+  report, an unknown model or firmware.
+- **One device at a time**; not confirmed 3 minutes after the first of 3 sends means *failed*. It is
+  not sent again until *Send again* (`POST /api/unifi/retry`), a changed setting or a restart.
+- **`/api/status`**: per device `config` (`none`, `refused`, `waiting`, `sent`, `applied`,
+  `failed`), `problem` and `ports` (port, up, speed, uplink, hosts, vlans).
+- **Confirmed is not applied**, so the page compares: a port that is on though switched off, or
+  whose devices were heard in the last 30 s in a VLAN it should not carry, is *Not as set*. An idle
+  port shows nothing.
+- **Not built**: going back to the last confirmed configuration (§3), PoE.
+- **On the USC-8** (leatos in a VM, 2026-12-24): port 3 in a VLAN: DHCP address and 10 of 10 pings
+  there, 0 of 10 in another VLAN; off and on again; 0 of 169 pings lost through the switch and to
+  it over three saves. Confirmed after 5 to 31 s (it reports every 10 to 15 s).
+- **Tests**: `scripts/unifi-test.sh` (*configure*), `web/test/unifi.test.ts`.

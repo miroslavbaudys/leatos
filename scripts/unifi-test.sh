@@ -12,6 +12,10 @@
 # Restart (power cut): still adopted, with the same key.
 # Backup: restored on another router with an empty store, the device is that
 #   one's.
+# Configure: a device is sent nothing until the config names it; then its
+#   ports in the router's networks, and a login; the uplink port is refused; a
+#   failed one is not sent again. Controls: a port without its own setting has
+#   none in what is sent, and the refused configuration never arrives.
 # Forget: the device goes back to factory state, then leaves the list and the
 #   store.
 # Control (run here): with the stored keys destroyed the same device is not
@@ -128,11 +132,65 @@ check "the key is in no status, log or console" "0 0 0" \
 check "the backup has it" "200 1" "$(code -u "$AUTH" "$URL/api/backup") $(grep -c "^key = \"$KEY\"" "$WORK/resp" || true)"
 cp "$WORK/resp" "$WORK/backup.toml"
 
+echo "== configure"
+# The configuration's state and why, or the ports.
+config() {
+  curl -s -m 5 -u "$AUTH" -o "$WORK/status" "$URL/api/status" || true
+  python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1]))["unifi"]["devices"][0]
+print(d["config"] if sys.argv[2] == "state" else d["problem"] if sys.argv[2] == "why" else len(d["ports"]))' "$WORK/status" "$1" 2>/dev/null || echo "no status"
+}
+wait_config() { local i; for i in $(seq 1 "$1"); do [[ "$(config state)" == "$2" ]] && break; sleep 1; done; config state; }
+sent() { grep -c '^fake: a configuration' "$WORK/fake.log" || true; }
+has() { grep -c "^$1\$" "$WORK/fake.log" || true; }
+# PORTS (TOML) [more of [unifi]]: saves it, prints the status.
+save() {
+  cat >"$WORK/new.toml" <<TOML
+version = 2
+[[network]]
+name = "lan"
+ipv4 = "192.168.1.1/24"
+[[network]]
+name = "iot"
+vlan = 20
+ipv4 = "192.168.20.1/24"
+[unifi]
+enabled = true
+$2
+[[unifi.device]]
+mac = "$MAC"
+$1
+TOML
+  code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/new.toml" "$URL/api/config"
+}
+check "a device the config does not name is sent nothing" "none 0 8" "$(config state) $(sent) $(config ports)"
+check "ports saved -> 200" 200 "$(save '[[unifi.device.port]]
+port = 3
+name = "TV"
+network = "iot"
+tagged = []
+[[unifi.device.port]]
+port = 4
+enabled = false' 'ssh_password = "correct horse"')"
+check "the device has it" applied "$(wait_config 30 applied)"
+check "  ... sent once" 1 "$(sent)"
+check "  ... port 3 is in iot only, port 4 is off, port 5 has no setting (control)" "1 1 1 1 0" \
+  "$(has 'switch.port.3.pvid=20') $(has 'switch.vlan.2.port.3.mode=untagged') $(has 'switch.vlan.1.port.3.mode=exclude') $(has 'switch.port.4.status=disabled') $(grep -c '^switch.port.5.pvid\|^switch.port.5.status' "$WORK/fake.log" || true)"
+check "  ... with a login, whose password is nowhere in clear" "1 1 0 0" \
+  "$(has 'users.1.name=leatos') $(grep -c '^users.1.password=\$6\$' "$WORK/fake.log" || true) $("$LEATSTORE" get "$WORK/a.img" config | grep -c 'correct horse' || true) $(grep -ac 'correct horse' "$LOG" || true)"
+check "the port to the router changed -> not sent, with the reason" "200 refused 1 yes" \
+  "$(save '[[unifi.device.port]]
+port = 1
+network = "iot"' '') $(wait_config 10 refused) $(sleep 2; sent) $([[ "$(config why)" == *"port 1 leads to this router"* ]] && echo yes || config why)"
+check "back to the defaults: sent and taken, the login kept" "200 applied 2 2" \
+  "$(save '' '') $(wait_config 30 applied) $(sent) $(has 'users.1.name=leatos')"
+
 echo "== restart (power cut)"
 stop
 boot "$WORK/a.img" restart
 check "still adopted" adopted "$(wait_where 30 adopted)"
 check "  ... with the key it had" "1 0102000000000801$KEY" "$(grep -c 'fake: a key' "$WORK/fake.log" || true) $(record "$WORK/a.img")"
+check "  ... and its configuration is not sent again" "applied 2" "$(wait_config 30 applied) $(sent)"
 stop
 
 echo "== backup on another router"

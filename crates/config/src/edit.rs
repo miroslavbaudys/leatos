@@ -298,6 +298,9 @@ fn optional_known(path: &str) -> bool {
             | "traffic"
             | "traffic.exclude"
             | "unifi"
+            | "unifi.device"
+            | "unifi.ssh_password"
+            | "unifi.ssh_password_hash"
             | "system"
             | "system.cpu_mhz"
             | "system.fan_percent"
@@ -339,7 +342,12 @@ fn optional_known(path: &str) -> bool {
 pub fn is_secret_path(path: &str) -> bool {
     matches!(
         path,
-        "wan.pppoe.password" | "mgmt.password_hash" | "mgmt.password" | "wireguard.private_key"
+        "wan.pppoe.password"
+            | "mgmt.password_hash"
+            | "mgmt.password"
+            | "wireguard.private_key"
+            | "unifi.ssh_password"
+            | "unifi.ssh_password_hash"
     ) || path
         .strip_prefix("wireguard.peer.")
         .is_some_and(|rest| rest.ends_with(".preshared_key"))

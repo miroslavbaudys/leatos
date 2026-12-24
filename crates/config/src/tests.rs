@@ -3118,3 +3118,60 @@ fn unifi_only_where_the_zone_allows_it() {
     // Another protocol's port.
     assert!(parse(&redirect("10001", "")).is_ok());
 }
+
+#[test]
+fn unifi_switch_ports() {
+    let text = |ports: &str| {
+        format!(
+            "version = 2\n[[network]]\nname = \"lan\"\nipv4 = \"10.0.0.1/24\"\n[[network]]\nname = \"iot\"\nvlan = 20\nipv4 = \"10.0.1.1/24\"\n\
+             [unifi]\nenabled = true\n[[unifi.device]]\nmac = \"02:00:00:00:00:08\"\nname = \"Office switch\"\n{ports}"
+        )
+    };
+    let port = |l: &str| format!("[[unifi.device.port]]\n{l}\n");
+    let good = text(&(port("port = 3\nname = \"TV (left)\"\nnetwork = \"iot\"\ntagged = []\nenabled = false") + &port("port = 4\ntagged = [\"iot\"]")));
+    let c = parse(&good).unwrap();
+    assert_eq!(parse(&c.to_toml()).unwrap(), c, "{}", c.to_toml());
+    let p = &c.unifi.devices[0].ports;
+    assert_eq!((p[0].network.as_deref(), p[0].tagged.as_deref()), (Some("iot"), Some(&[][..])));
+    assert!(!p[0].enabled && p[1].enabled);
+    assert_eq!((p[1].network.as_deref(), p[1].tagged.as_ref().unwrap().len()), (None, 1));
+    for (l, path) in [
+        ("port = 0", "port[0].port"),
+        ("port = 65", "port[0].port"),
+        ("port = 3\nnetwork = \"nope\"", "port[0].network"),
+        ("port = 3\ntagged = [\"nope\"]", "port[0].tagged"),
+        ("port = 3\ntagged = [\"iot\", \"iot\"]", "port[0].tagged"),
+        ("port = 3\nnetwork = \"iot\"\ntagged = [\"iot\"]", "port[0].tagged"),
+        ("port = 3\nname = \"a\\nswitch.status=disabled\"", "port[0].name"),
+        ("port = 3\n[[unifi.device.port]]\nport = 3", "port[1].port"),
+        ("[[unifi.device]]\nmac = \"02:00:00:00:00:08\"", "unifi.device[1].mac"),
+        ("[[unifi.device]]\nmac = \"ff:ff:ff:ff:ff:ff\"", "unifi.device[1].mac"),
+    ] {
+        let t = if l.starts_with('[') { text(l) } else { text(&port(l)) };
+        let e = parse(&t).unwrap_err().to_string();
+        assert!(e.contains(path), "{l}: {e}");
+    }
+}
+
+#[test]
+fn unifi_ssh_password_is_a_secret() {
+    let mut pool = auth::Pool::new(b"x");
+    let old = Config::default();
+    let mut c = old.with_assignment("unifi.ssh_password = \"correct horse\"").unwrap();
+    assert!(!c.hash_new_password(&mut pool), "no session ends for it");
+    let hash = c.unifi.ssh_password_hash.clone().unwrap();
+    assert!(hash.starts_with("$6$") && c.unifi.ssh_password.is_none() && !c.to_toml().contains("horse"));
+    c.validate().unwrap();
+    // Shown to nobody, and kept by a save that leaves it out.
+    let mut shown = c.without_secrets();
+    assert!(!shown.to_toml().contains("$6$"));
+    shown.keep_secrets(&c);
+    assert_eq!(shown, c);
+    shown.unifi.ssh_password = Some(String::new());
+    shown.hash_new_password(&mut pool);
+    assert_eq!(shown.unifi.ssh_password_hash, None);
+    assert!(is_secret_path("unifi.ssh_password") && is_secret_path("unifi.ssh_password_hash"));
+    for bad in ["ssh_password = \"short\"", "ssh_password_hash = \"plain\"", "ssh_password_hash = \"$6$a$b\\nc\""] {
+        assert!(parse(&format!("version = 2\n[unifi]\n{bad}\n")).is_err(), "{bad}");
+    }
+}

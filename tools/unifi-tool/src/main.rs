@@ -9,6 +9,9 @@
 //!   --device MAC                          what the options below are for (default: --adopt's)
 //!   --vlan V                              a VLAN (repeat)
 //!   --port N:U[:T,T..|:all]               port N: VLAN U untagged, T tagged (default: none)
+//!   --set KEY=VALUE                       one more line in that configuration, unchecked (repeat)
+//!   --router A                            it shall report to http://A:8080 from now on (with a
+//!                                         configuration): handing it to a router with its key
 //!   --raw FILE                            this system.cfg instead, unchecked
 //!   --action locate|unlocate|reboot|reset once, with the next report
 //!   --until adopted|applied|failed|reset  exit 0 as soon as it is so, 1 if it never was
@@ -191,7 +194,7 @@ fn port_arg(s: &str) -> Res<Port> {
         Ok("all") => Tagged::All,
         Ok(t) => Tagged::These(t.split(',').map(num).collect::<Res<_>>()?),
     };
-    Ok(Port { idx, name: String::new(), untagged, tagged })
+    Ok(Port { idx, name: String::new(), enabled: true, untagged, tagged })
 }
 
 #[derive(Default)]
@@ -200,6 +203,8 @@ struct Options {
     device: Option<Mac>,
     vlans: Vec<u16>,
     ports: Vec<Port>,
+    set: Vec<(String, String)>,
+    router: Option<IpAddr>,
     raw: Option<Cfg>,
     action: Option<Reply>,
     until: Option<String>,
@@ -217,6 +222,11 @@ fn run(mut args: impl Iterator<Item = String>) -> Res<bool> {
             "--device" => o.device = Some(mac_arg(&v)?),
             "--vlan" => o.vlans.push(num(&v)?),
             "--port" => o.ports.push(port_arg(&v)?),
+            "--router" => o.router = Some(v.parse().map_err(|e| format!("{v}: {e}"))?),
+            "--set" => {
+                let (k, v) = v.split_once('=').ok_or(format!("{v}: not KEY=VALUE"))?;
+                o.set.push((k.into(), v.into()));
+            }
             "--raw" => {
                 let text = fs::read_to_string(&v).map_err(|e| format!("{v}: {e}"))?;
                 o.raw = Some(Cfg::parse(&text).map_err(|e| format!("{v}: {e:?}"))?);
@@ -311,7 +321,8 @@ fn serve(s: &mut TcpStream, ip: IpAddr, c: &mut Control, state: &State, o: &mut 
     };
     let mac = p.mac();
     let was = c.device(mac).map(|d| (d.adopted(), d.delivery()));
-    let a = c.inform(&body, Place { ip, network: String::new(), router: s.local_addr().map_err(|e| e.to_string())?.ip() }, random()?, now);
+    let router = o.router.map_or_else(|| s.local_addr().map(|a| a.ip()), Ok).map_err(|e| e.to_string())?;
+    let a = c.inform(&body, Place { ip, network: String::new(), router }, random()?, now);
     // Before the answer leaves.
     if a.save {
         state.save(c)?;
@@ -335,9 +346,12 @@ fn serve(s: &mut TcpStream, ip: IpAddr, c: &mut Control, state: &State, o: &mut 
             let profile = switch::profile(&r).ok_or(format!("no profile for {} {}", r.model, r.version))?;
             let hash = state.login()?;
             let login = Login { name: USER, password_hash: &hash };
-            let cfg = profile
+            let mut cfg = profile
                 .config(login, &o.vlans, &o.ports, &switch::uplinks(&r))
                 .map_err(|e| format!("configuration: {e:?}"))?;
+            for (k, v) in o.set.drain(..) {
+                cfg.set(&k, &v).map_err(|e| format!("--set {k}: {e:?}"))?;
+            }
             c.configure(mac, cfg).map_err(|e| format!("{e:?}"))?;
             (o.vlans, o.ports) = (Vec::new(), Vec::new());
         }
@@ -432,8 +446,9 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     let (start, mut version) = (Instant::now(), String::from("?"));
     while start.elapsed() < Duration::from_secs(secs) {
         std::thread::sleep(Duration::from_millis(500));
+        let ports = (2..=8).map(|n| format!(r#"{{"port_idx":{n},"enable":true}}"#)).collect::<Vec<_>>().join(",");
         let json = format!(
-            r#"{{"mac":"{}","model":"USC8","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"port_table":[{{"port_idx":1,"up":true,"is_uplink":true}},{{"port_idx":2}}]}}"#,
+            r#"{{"mac":"{}","model":"USC8","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":true}},{ports}]}}"#,
             mac_text(mac),
             key.is_factory()
         );

@@ -247,7 +247,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   switch's `system_cfg` from port VLANs, only for models in `profiles/`; the uplink port cannot be
   changed), `saved` (the store's record of the keys); `leave` drops a device only once it is seen in
   factory state and was silent with its key; fuzz target `unifi_control`;
-  tried on devices with `tools/unifi-tool`.
+  tried on devices with `tools/unifi-tool`; `switch::plan`: a switch's
+  configuration from its report and the router's networks. A device confirms anything (even what
+  it does not apply), so try each new kind of line on a real one.
 - `proto-http`: incremental HTTP/1.1 parser with streaming bodies (`Head::path` without the
   query, `Head::query` after the `?`), Basic auth, `bearer_token`, `image_crc32`, JSON escaping,
   `check_browser_origin`, `query_param`, `StatusOpts` (what a status poll asks for).
@@ -267,7 +269,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
 
 ## System
 
-- `auth`: PBKDF2-SHA256 password hashes (stored ones ≤ `MAX_ITERATIONS` = 100000), SHA-256 entropy
+- `auth`: `crypt` = SHA-512 crypt hashes for UniFi devices' logins; PBKDF2-SHA256
+  password hashes (stored ones ≤ `MAX_ITERATIONS` = 100000), SHA-256 entropy
   `Pool`, login `Sessions`, verify `Cache`, login `Throttle` per source + PBKDF2 budget.
 - `boot-image`: ELF64 validation/flattening, Multiboot2 header check + boot-info builder
   (framebuffer tag 8: `Framebuffer::parse`, passed on by kexec), CRC-32.

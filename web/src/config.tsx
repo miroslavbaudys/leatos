@@ -17,6 +17,7 @@ import { openRouteIssues, readRoutes, renderRoutes } from "./pages/routes";
 import { readTrafficSkip, renderTrafficSkip } from "./pages/traffic";
 import { pppoeVisibility } from "./pages/wan";
 import { readWg, renderWg } from "./pages/wireguard";
+import { readUnifi, renderUnifiConfig } from "./pages/unifi";
 import { setSavedReboot, st } from "./status";
 
 // ================= Configuration: forms ↔ /api/config.json =================
@@ -117,6 +118,7 @@ function fillForm(c: Config) {
   renderBlock(c); // after renderWg: offers "wireguard" when it is on
   renderMdnsProxy(c.mdns?.proxy ?? []); // after renderWg: offers "wireguard" when it is on
   renderTrafficSkip(c);
+  renderUnifiConfig(c.unifi?.device ?? []);
   $("dnsdom").textContent = c.dns?.domain ?? "home.arpa";
 }
 function readForm(): Config {
@@ -162,7 +164,10 @@ function readForm(): Config {
   }
   // Off and no address of its own = the default: left out, an older kernel refuses the section.
   if (c.connection_quality && !c.connection_quality.enabled && !c.connection_quality.target && !c.connection_quality.target6) delete c.connection_quality;
-  if (c.unifi && !c.unifi.enabled) delete c.unifi; // off = the default: an older kernel refuses the section
+  const ud = readUnifi();
+  if (ud.length) setp(c, "unifi.device", ud); else if (c.unifi) delete c.unifi.device;
+  // Off and nothing set = the default: an older kernel refuses the section.
+  if (c.unifi && !c.unifi.enabled && !c.unifi.device && !c.unifi.ssh_password) delete c.unifi;
   readTrafficSkip(c);
   if (c.system && !Object.keys(c.system).length) delete c.system;
   setp(c, "time.ntp_servers", $("ntp").value.split(",").map((x) => x.trim()).filter((x) => x));
@@ -206,7 +211,7 @@ export function diff(base: Config, cur: Config): Change[] {
   const a = flatten(base), b = flatten(cur), out = [];
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
     if (k === "version" || a[k] === b[k]) continue;
-    out.push({ path: k, old: a[k], new: k === "wan.pppoe.password" || k === "mgmt.password" ? "(new password)" : b[k] });
+    out.push({ path: k, old: a[k], new: ["wan.pppoe.password", "mgmt.password", "unifi.ssh_password"].includes(k) ? "(new password)" : b[k] });
   }
   return out;
 }

@@ -44,7 +44,7 @@ pub enum Route {
     Logout,
     /// Fetch every DNS blocklist now.
     BlockUpdate,
-    /// `POST /api/unifi/{adopt,forget,drop}?mac=…`: a UniFi device
+    /// `POST /api/unifi/{adopt,forget,drop,retry}?mac=…`: a UniFi device
     /// (docs/unifi-devices.md).
     Unifi(UnifiAct, [u8; 6]),
     /// `GET /api/dns/block/test?name=…[&network=…]`: is it blocked.
@@ -85,6 +85,8 @@ pub enum UnifiAct {
     Forget,
     /// Drop it without telling it (it is gone).
     Drop,
+    /// Send a configuration that failed again.
+    Retry,
 }
 
 fn mac(s: &str) -> Option<[u8; 6]> {
@@ -154,6 +156,7 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/unifi/adopt" => (Post, Route::Unifi(UnifiAct::Adopt, [0; 6])),
         "/api/unifi/forget" => (Post, Route::Unifi(UnifiAct::Forget, [0; 6])),
         "/api/unifi/drop" => (Post, Route::Unifi(UnifiAct::Drop, [0; 6])),
+        "/api/unifi/retry" => (Post, Route::Unifi(UnifiAct::Retry, [0; 6])),
         "/api/traffic" => (Get, Route::Traffic),
         "/api/traffic/clear" => (Post, Route::TrafficClear),
         "/api/log" => (Get, Route::Log),
@@ -356,6 +359,7 @@ mod tests {
         ("/api/unifi/adopt", UnifiAct::Adopt),
         ("/api/unifi/forget", UnifiAct::Forget),
         ("/api/unifi/drop", UnifiAct::Drop),
+        ("/api/unifi/retry", UnifiAct::Retry),
     ];
 
     /// The routes that need a parameter: as [`API`]'s tests.

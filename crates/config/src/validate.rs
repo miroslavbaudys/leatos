@@ -777,7 +777,65 @@ fn redirects(c: &Config, x: &mut Issues) {
 }
 
 /// The ports UniFi devices report to must reach the router.
+/// Most UniFi devices configured (`unifi_control::MAX_DEVICES`), and the
+/// highest port number.
+const MAX_UNIFI: usize = 64;
+
+fn unifi_devices(c: &Config, x: &mut Issues) {
+    let u = &c.unifi;
+    if u.ssh_password_hash.as_deref().is_some_and(|h| !h.is_empty() && !auth::crypt::is_sha512_crypt(h)) {
+        x.add("unifi.ssh_password_hash", "must be a SHA-512 crypt hash ($6$...)");
+    }
+    if let Some(p) = u.ssh_password.as_deref().filter(|p| !p.is_empty())
+        && (!(8..=auth::crypt::MAX_PASSWORD).contains(&p.len()) || p.chars().any(char::is_control))
+    {
+        x.add("unifi.ssh_password", format!("must be 8–{} characters", auth::crypt::MAX_PASSWORD));
+    }
+    if u.devices.len() > MAX_UNIFI {
+        x.add("unifi.device", format!("at most {MAX_UNIFI} devices"));
+    }
+    let name = |x: &mut Issues, p: String, n: &str| {
+        if n.len() > 32 || n.chars().any(|c| !(' '..='~').contains(&c)) || n.trim() != n {
+            x.add(p, "at most 32 letters, digits, spaces and signs (ASCII)");
+        }
+    };
+    for (i, d) in u.devices.iter().enumerate() {
+        let at = format!("unifi.device[{i}]");
+        if d.mac.is_multicast() || d.mac.is_zero() {
+            x.add(format!("{at}.mac"), "not a device's address");
+        } else if u.devices[..i].iter().any(|o| o.mac == d.mac) {
+            x.add(format!("{at}.mac"), format!("{} is listed twice", d.mac));
+        }
+        name(x, format!("{at}.name"), &d.name);
+        for (k, p) in d.ports.iter().enumerate() {
+            let at = format!("{at}.port[{k}]");
+            if p.port == 0 || usize::from(p.port) > MAX_UNIFI {
+                x.add(format!("{at}.port"), format!("must be 1–{MAX_UNIFI}"));
+            } else if d.ports[..k].iter().any(|o| o.port == p.port) {
+                x.add(format!("{at}.port"), format!("port {} is listed twice", p.port));
+            }
+            name(x, format!("{at}.name"), &p.name);
+            if let Some(n) = p.network.as_deref().filter(|n| c.network(n).is_none()) {
+                x.add(format!("{at}.network"), format!("there is no network \"{n}\""));
+            }
+            for (j, n) in p.tagged.iter().flatten().enumerate() {
+                let msg = if c.network(n).is_none() {
+                    format!("there is no network \"{n}\"")
+                } else if p.network.as_ref() == Some(n) {
+                    format!("\"{n}\" is this port's untagged network")
+                } else if p.tagged.iter().flatten().take(j).any(|o| o == n) {
+                    format!("\"{n}\" is listed twice")
+                } else {
+                    continue;
+                };
+                x.add(format!("{at}.tagged"), msg);
+            }
+        }
+    }
+}
+
 fn unifi(c: &Config, x: &mut Issues) {
+    unifi_devices(c, x);
     if !c.unifi.enabled {
         return;
     }

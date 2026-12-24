@@ -19,7 +19,12 @@
 //! [`store_keys`]; format in `unifi_control::saved`), made with the first
 //! adoption: `net::svc` writes a new key before the device can get it
 //! ([`Unifi::plan`], [`Unifi::commit`]). Without a store nothing is adopted.
+//!
+//! `[[unifi.device]]`: a switch's configuration is made from its last report
+//! and the networks on its port of the router ([`Unifi::configure`]), after
+//! each report and each save.
 
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -29,9 +34,10 @@ use proto_dns::tcp::Slot;
 use proto_http::api::UnifiAct;
 use proto_http::{Method, Parser, json_str};
 use proto_tcp::{Handle, Socket, State, Tcp};
-use unifi_control::{Control, ControlError, Now, Place, Saved, saved};
+use unifi_control::switch::{self, Login};
+use unifi_control::{Control, ControlError, Delivery, Now, Place, Saved, saved};
 use unifi_proto::packet::MAX_PACKET;
-use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Mac, discovery};
+use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Mac, Packet, discovery};
 
 use crate::net::local::{self, Ends};
 use crate::net::svc::HostIf;
@@ -40,6 +46,11 @@ use crate::{config, println, timer};
 
 /// Connections per network. A device opens one for each report.
 const CONNS: usize = 4;
+/// The SSH login of configured devices.
+const USER: &str = "leatos";
+/// A device on a switch port counts as being in its VLAN this long after it
+/// was last heard there.
+const FRESH_SECS: u32 = 30;
 const RX_BUF: usize = 8 * 1024;
 const TX_BUF: usize = 8 * 1024;
 const MAX_HEAD: usize = 2 * 1024;
@@ -225,13 +236,15 @@ pub struct Unifi {
     /// The keys changed: store them then ([`Self::unsaved`]).
     save_at: Option<u64>,
     nets: Vec<Net>,
+    /// Why a device in the config gets no configuration.
+    problems: BTreeMap<Mac, String>,
     reports: u64,
     announcements: u64,
 }
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), reports: 0, announcements: 0 };
         me.reconfigure(hosts, links);
         me
     }
@@ -270,6 +283,7 @@ impl Unifi {
             UnifiAct::Forget => c.leave(mac),
             UnifiAct::Drop if c.forget(mac) => Ok(()),
             UnifiAct::Drop => Err(ControlError::Unknown),
+            UnifiAct::Retry => c.retry(mac),
         };
         r.map(|()| c).map_err(|e| match e {
             ControlError::Full => format!("at most {} devices", unifi_control::MAX_DEVICES),
@@ -330,9 +344,58 @@ impl Unifi {
                 self.nets.push(Net::open(name, *router, *link, &mut hosts[*link].tcp));
             }
         }
+        let macs: Vec<Mac> = self.control.devices().map(|d| d.mac()).collect();
+        for mac in macs {
+            self.configure(mac);
+        }
+    }
+
+    /// What the config says for this device, for its next report.
+    fn configure(&mut self, mac: Mac) {
+        self.problems.remove(&mac);
+        let c = config::get();
+        let Some(dev) = c.unifi.devices.iter().find(|d| d.mac.0 == mac) else {
+            return self.control.unconfigure(mac);
+        };
+        let Some((report, place)) = self.control.device(mac).and_then(|d| d.report.as_ref().zip(d.place.as_ref())) else {
+            return;
+        };
+        let lans = config::networks();
+        let Some(here) = lans.iter().find(|n| n.name == place.network) else { return };
+        let nets: Vec<switch::Net<'_>> = lans
+            .iter()
+            .filter(|n| n.port == here.port)
+            .map(|n| switch::Net { name: &n.name, vlan: n.vid })
+            .collect();
+        let wishes: Vec<switch::Wish> = dev
+            .ports
+            .iter()
+            .map(|p| switch::Wish {
+                idx: p.port,
+                name: p.name.clone(),
+                enabled: p.enabled,
+                network: p.network.clone(),
+                tagged: p.tagged.clone(),
+            })
+            .collect();
+        let hash = c.unifi.ssh_password_hash.as_deref().filter(|h| !h.is_empty());
+        // Without a password: a login nobody can use ([`Login`]).
+        let Some(key) = self.control.saved().find(|s| s.mac == mac).map(|s| s.key) else { return };
+        let locked = auth::crypt::locked(key.bytes());
+        let login = Login { name: USER, password_hash: hash.unwrap_or(&locked) };
+        match switch::plan(report, &here.name, &nets, &wishes, login) {
+            // Known: it is in `devices`.
+            Ok(cfg) => drop(self.control.configure(mac, cfg)),
+            Err(e) => {
+                self.control.unconfigure(mac);
+                self.problems.insert(mac, format!("{e}"));
+            }
+        }
     }
 
     pub fn step(&mut self, hosts: &mut [HostIf]) {
+        self.control.expire(now());
+        let mut reported = Vec::new();
         for net in &mut self.nets {
             while let Some(d) = local::recv(net.host as fwd::IfIndex, discovery::PORT) {
                 let ip = match d.ends {
@@ -371,6 +434,9 @@ impl Unifi {
                     if a.save && self.no_keys.is_none() {
                         self.save_at = Some(0);
                     }
+                    if let Ok(p) = Packet::parse(&report) {
+                        reported.push(p.mac());
+                    }
                     match a.body {
                         Some(b) => c.answer(200, &b),
                         None => c.answer(404, b""),
@@ -384,6 +450,26 @@ impl Unifi {
             }
             net.keep_one_listening(sockets);
         }
+        for mac in reported {
+            if self.control.device(mac).is_some() {
+                self.configure(mac);
+            }
+        }
+    }
+
+    /// (state, why) of a device's configuration.
+    fn config_state(&self, d: &unifi_control::Device) -> (&'static str, Option<&str>) {
+        if let Some(why) = self.problems.get(&d.mac()) {
+            return ("refused", Some(why));
+        }
+        let state = match d.delivery() {
+            None => "none",
+            Some(Delivery::Waiting) => "waiting",
+            Some(Delivery::Sent(_)) => "sent",
+            Some(Delivery::Applied) => "applied",
+            Some(Delivery::Failed) => "failed",
+        };
+        (state, None)
     }
 
     /// When [`Self::step`] must run without traffic (ms since boot).
@@ -428,9 +514,32 @@ impl Unifi {
                     (.., true) => "adopted",
                     _ => "adopting",
                 };
+                // Only what can be set, so at most a profile's ports.
+                let ports: Vec<String> = r
+                    .filter(|r| switch::profile(r).is_some())
+                    .map_or(&[][..], |r| &r.ports)
+                    .iter()
+                    .map(|p| {
+                        // Where its devices are now: what the switch really does.
+                        let mut vlans: Vec<u16> = p.hosts.iter().filter(|h| h.age_secs < FRESH_SECS).map(|h| h.vlan).collect();
+                        vlans.sort_unstable();
+                        vlans.dedup();
+                        format!(
+                            "{{\"port\":{},\"up\":{},\"speed\":{},\"uplink\":{},\"hosts\":{},\"vlans\":{vlans:?}}}",
+                            p.idx,
+                            p.up,
+                            p.speed,
+                            p.uplink,
+                            p.hosts.len()
+                        )
+                    })
+                    .collect();
+                let (config, problem) = self.config_state(d);
                 format!(
-                    "{{\"mac\":\"{}\",\"state\":\"{state}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
+                    "{{\"mac\":\"{}\",\"config\":\"{config}\",\"problem\":{},\"ports\":[{}],\"state\":\"{state}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
                     mac_text(d.mac()),
+                    problem.map_or("null".into(), json_str),
+                    ports.join(","),
                     text(|r| &r.model),
                     text(|r| &r.version),
                     text(|r| &r.hostname),
@@ -442,9 +551,10 @@ impl Unifi {
             })
             .collect();
         format!(
-            "{{\"networks\":[{}],\"can_adopt\":{},\"devices\":[{}],\"reports\":{},\"announcements\":{},\"waiting\":[{}]}}",
+            "{{\"networks\":[{}],\"can_adopt\":{},\"ssh\":{},\"devices\":[{}],\"reports\":{},\"announcements\":{},\"waiting\":[{}]}}",
             nets.join(","),
             self.no_keys.is_none(),
+            config::get().unifi.ssh_password_hash.is_some(),
             devices.join(","),
             self.reports,
             self.announcements,

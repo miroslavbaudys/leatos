@@ -32,9 +32,10 @@ export class List<T> {
   form: (x: T) => Form;
   out: (f: Form, o: T) => T;
   constructor(form: (x: T) => Form, out: (f: Form, o: T) => T) { this.form = form; this.out = out; }
+  row = (x: T): Row<T> => ({ id: ++nextId, orig: structuredClone(x), f: this.form(x) });
   set(list: T[]) {
     this.loaded = true;
-    this.rows.value = list.map((x) => ({ id: ++nextId, orig: structuredClone(x), f: this.form(x) }));
+    this.rows.value = list.map(this.row);
     this.draw();
   }
   // A new entry; orig = false: not loaded (nothing to keep, e.g. a peer's pre-shared key).

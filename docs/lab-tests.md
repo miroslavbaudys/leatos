@@ -708,7 +708,9 @@ direction moved under 1 Mbit/s.
   UniFi devices (docs/unifi-devices.md §7). `unifi-tool fake` reaches the router's LAN port 8080
   through QEMU (`QEMU_LAN_USER`). Not adopted by itself; login needed; the key is in the store with
   the answer and in no status, log or console; still adopted after a power cut, and on another
-  router after a restore; Forget resets it and removes its key. Control, run inside: with the
+  router after a restore; Forget resets it and removes its key. Switch ports (§8): nothing sent
+  until the config names the device, then VLANs, a port off and the login; a changed uplink port is
+  refused; not sent again after a restart. Control, run inside: with the
   stored keys destroyed the device is not ours.
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
   servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its

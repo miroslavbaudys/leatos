@@ -136,6 +136,14 @@ target = "1.1.1.1"          # address on the internet to ping, IPv4
 target6 = "2606:4700:4700::1111" # the same, IPv6; pinged while the WAN has a global address
 [unifi]                     # left out while off (docs/unifi-devices.md)
 enabled = true              # look for UniFi devices; default false; live
+# ssh_password = "..."      # of configured devices (user leatos); only its hash is kept
+
+# [[unifi.device]]          # a switch whose ports are set from here (unifi-devices.md §2, §8)
+# mac = "02:00:00:00:00:08"
+# [[unifi.device.port]]
+# port = 3
+# network = "iot"
+# tagged = []
 
 [traffic]                   # left out while it holds the default (docs/traffic.md)
 enabled = true              # traffic per device; default false; live

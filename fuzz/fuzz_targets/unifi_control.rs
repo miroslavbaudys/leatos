@@ -7,10 +7,48 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use unifi_control::{Control, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, saved};
+use unifi_control::switch::{self, Login, Net, Wish};
+use unifi_control::{Control, Delivery, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, saved};
 use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::seal_report;
-use unifi_proto::{Key, Mac, Packet, Reply};
+use unifi_proto::report::Port;
+use unifi_proto::{Key, Mac, Packet, Reply, Report};
+
+/// A switch's configuration from any wishes: refused, or its uplink as it
+/// comes, with a login.
+fn plan(data: &[u8]) {
+    let mut b = data.iter().copied();
+    let mut next = || b.next().unwrap_or(0);
+    let uplink = next() % 10;
+    let ports = (1..=8).map(|idx| Port { idx, uplink: idx == uplink, ..Port::default() }).collect();
+    let r = Report { model: "USC8".into(), version: "7.6.11.1".into(), ports, ..Report::default() };
+    const NAMES: [&str; 4] = ["a", "b", "c", "gone"];
+    let nets: Vec<Net<'_>> = NAMES[..3].iter().map(|name| Net { name, vlan: u16::from(next()) * 20 }).collect();
+    let wishes: Vec<Wish> = (0..next() % 10)
+        .map(|_| {
+            let (idx, net, tagged) = (next() % 10, next(), next());
+            Wish {
+                idx,
+                name: String::from_utf8_lossy(&[next(), next()]).into_owned(),
+                enabled: net & 128 == 0,
+                network: NAMES.get(usize::from(net % 5)).map(|n| n.to_string()),
+                tagged: (tagged & 128 != 0)
+                    .then(|| (0..4).filter(|i| tagged >> i & 1 != 0).map(|i| NAMES[i].to_string()).collect()),
+            }
+        })
+        .collect();
+    let login = Login { name: "leatos", password_hash: "$6$a$b" };
+    let Ok(c) = switch::plan(&r, "a", &nets, &wishes, login) else { return };
+    assert!((1..=8).contains(&uplink));
+    assert_eq!((c.get("users.1.password"), c.get("sshd.status")), (Some("$6$a$b"), Some("enabled")));
+    assert_eq!(c.get(&format!("switch.port.{uplink}.status")), None);
+    for n in 1..=4 {
+        let mode = c.get(&format!("switch.vlan.{n}.port.{uplink}.mode"));
+        assert!(mode.is_none_or(|m| m == if n == 1 { "untagged" } else { "tagged" }));
+    }
+    // What is sent is what was made: no line of a name's own.
+    assert_eq!(Cfg::parse(&c.to_text()).unwrap(), c);
+}
 
 fn mac(n: u8) -> Mac {
     [2, 0, 0, 0, 0, n % 3]
@@ -22,6 +60,7 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(saved::encode(&d).len(), data.len());
         let _ = Control::new(d);
     }
+    plan(data);
     let mut c = Control::new(Vec::new());
     // What each real device has, and what was last written to the store.
     let mut keys = [Key::FACTORY; 3];
@@ -99,7 +138,9 @@ fuzz_target!(|data: &[u8]| {
                         keys[i] = Key::FACTORY;
                         store = c.saved().cloned().collect();
                     }
-                    _ => {}
+                    3 if op & 8 != 0 => drop(c.retry(m)),
+                    3 => c.unconfigure(m),
+                    _ => c.expire(now),
                 }
                 if op & 32 != 0 {
                     let _ = c.act(m, Reply::FactoryReset);
@@ -110,6 +151,7 @@ fuzz_target!(|data: &[u8]| {
                 (now.mono_ms, heard) = (0, [0; 3]);
             }
         }
+        assert!(c.devices().filter(|d| matches!(d.delivery(), Some(Delivery::Sent(_)))).count() <= 1);
         assert!(c.saved().count() <= MAX_DEVICES && c.others(now).count() <= MAX_OTHERS);
     }
 });

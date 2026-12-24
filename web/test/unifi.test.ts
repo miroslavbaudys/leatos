@@ -2,7 +2,8 @@
 import "./dom.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { renderUnifi } from "../src/pages/unifi";
+import { mismatch, readUnifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
+import { renderNets } from "../src/pages/networks";
 import { pageOf } from "../src/nav";
 import { fullStatus } from "./status-full";
 
@@ -61,4 +62,72 @@ test("adopted devices: state and buttons", () => {
     // Forget comes up where Adopt was clicked: it must not look like it.
     assert.equal(adopted().querySelectorAll("button.plain").length, 1);
   }
+});
+
+// ---- Switch ports
+const sw = (o = {}) => ours({ config: "none", problem: null, ports: [{ port: 1, up: true, speed: 1000, uplink: true, hosts: 9 },
+  { port: 2, up: false, speed: 0, uplink: false, hosts: 0 }, { port: 3, up: true, speed: 100, uplink: false, hosts: 1 }], ...o });
+const MAC = "02:00:00:00:00:08";
+const click = (text: string) => [...adopted().querySelectorAll("button")].find((b: any) => b.textContent === text).click();
+const field = (k: string, port: number) => adopted().querySelectorAll("table table tr")[port].querySelector(`[data-key="${k}"]`) as any;
+const pick = (k: string, port: number, v: any) => {
+  const e = field(k, port);
+  if (e.type === "checkbox") { e.checked = v; e.dispatchEvent(new Event("change", { bubbles: true })); }
+  else { e.value = v; e.dispatchEvent(new Event(e.tagName === "SELECT" ? "change" : "input", { bubbles: true })); }
+};
+
+test("switch ports: only what differs from the defaults is saved", () => {
+  renderNets([{ name: "lan", ports: ["lan0"], ipv4: "10.0.0.1/24" }, { name: "iot", ports: ["lan0"], vlan: 20 },
+    { name: "guest", ports: ["lan0"], vlan: 30 }, { name: "lab", ports: ["lan1"], vlan: 40 }] as any);
+  renderUnifiConfig([]);
+  show({ ...on(), devices: [sw()] });
+  assert.deepEqual(labels(adopted()), ["Ports", "Forget"]);
+  click("Ports");
+  assert.match(adopted().textContent, /only watched/);
+  assert.deepEqual(readUnifi(), []);
+  const box = adopted().querySelector("input[type=checkbox]");
+  box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true }));
+  assert.deepEqual(readUnifi(), [{ mac: MAC }], "managed, all defaults");
+  // The port to the router: a name, nothing else.
+  assert.match(adopted().querySelectorAll("table table tr")[1].textContent, /Leads to this router/);
+  assert.equal(field("network", 1), null);
+  // Networks that get to the switch: not one on another port of the router.
+  assert.deepEqual([...field("network", 3).options].map((o: any) => o.value), ["", "iot", "guest"]);
+  pick("network", 3, "iot"); pick("tagged", 3, "none"); pick("name", 3, "TV");
+  pick("enabled", 2, false);
+  assert.deepEqual(readUnifi(), [{ mac: MAC, port: [{ port: 2, enabled: false }, { port: 3, name: "TV", network: "iot", tagged: [] }] }]);
+  assert.equal(field("name", 3).dataset.path, "unifi.device[0].port[1].name", "as the router names it");
+  pick("enabled", 2, true); pick("network", 3, ""); pick("tagged", 3, "all"); pick("name", 3, "");
+  assert.deepEqual(readUnifi(), [{ mac: MAC }], "stays managed: the switch must get the defaults");
+});
+
+test("switch ports: a saved configuration comes back as it was, also while the switch is away", () => {
+  const list = [{ mac: MAC, name: "Office", port: [{ port: 2, tagged: ["guest"] }, { port: 7, network: "iot" }] }, { mac: "02:00:00:00:00:09" }];
+  renderUnifiConfig(structuredClone(list));
+  assert.deepEqual(readUnifi(), list);
+  show({ ...on(), devices: [sw({ config: "applied" })] });
+  assert.deepEqual(readUnifi(), list);
+  assert.match(adopted().textContent, /Office/);
+  assert.match(adopted().textContent, /Applied\./);
+  assert.equal(field("tagged", 2).value, "some");
+});
+
+test("switch ports: what became of the configuration", () => {
+  show({ ...on(), devices: [sw({ config: "failed" })] });
+  assert.ok(labels(adopted()).includes("Send again"));
+  show({ ...on(), devices: [sw({ config: "refused", problem: "network <b>x</b> is not here" })] });
+  assert.match(adopted().textContent, /Not sent\. network <b>x<\/b> is not here/);
+});
+
+test("switch ports: a switch that confirms but does something else is noticed", () => {
+  const nets = [{ name: "iot", vlan: 20 }, { name: "guest", vlan: 30 }], d = sw({ config: "applied" }) as any;
+  const p = (o = {}) => ({ port: 3, up: true, speed: 1000, uplink: false, hosts: 1, vlans: [20], ...o });
+  const iot = { port: 3, network: "iot", tagged: [] as string[] };
+  assert.equal(mismatch(d, p(), iot, nets), "");
+  assert.equal(mismatch(d, p({ vlans: [1, 20] }), iot, nets), "devices in lan");
+  assert.equal(mismatch(d, p({ vlans: [2] }), iot, nets), "devices in VLAN 2");
+  assert.equal(mismatch(d, p({ vlans: [1, 20, 30] }), undefined, nets), "", "the default carries all");
+  assert.equal(mismatch(d, p({ vlans: [30] }), { port: 3, tagged: ["guest"] }, nets), "");
+  assert.equal(mismatch(d, p(), { port: 3, enabled: false }, nets), "still on");
+  assert.equal(mismatch({ ...d, config: "sent" }, p({ vlans: [2] }), iot, nets), "", "not before it confirmed");
 });

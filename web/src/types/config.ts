@@ -26,10 +26,15 @@ export interface Config {
   /** Left out while it holds the defaults (off, 30 days, every network). */
   traffic?: { enabled?: boolean; keep_days?: number; exclude?: string[] };
   /** Left out while off. */
-  unifi?: { enabled?: boolean };
+  unifi?: { enabled?: boolean; ssh_password?: string; device?: UnifiDeviceCfg[] };
   /** cpu_mhz 0 or left out: the board's full rate; fan_percent: by temperature. */
   system?: { cpu_mhz?: number; fan_percent?: number };
 }
+
+/** A UniFi switch configured from here; ports left out hold the defaults. */
+export interface UnifiDeviceCfg { mac: string; name?: string; port?: UnifiPortCfg[] }
+/** network left out: the switch's own; tagged left out: all others. */
+export interface UnifiPortCfg { port: number; name?: string; enabled?: boolean; network?: string; tagged?: string[] }
 
 export interface Wan {
   port?: string;

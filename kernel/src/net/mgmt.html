@@ -813,11 +813,13 @@
   <section class="page" data-page="unifi" data-title="UniFi devices" hidden>
     <h2>UniFi devices</h2>
     <p class="lead">UniFi switches and access points on your networks, without a UniFi controller.</p>
-    <div class="card" id="unificard" hidden><h3>Adopted</h3><div id="unifiadopted"></div></div>
+    <form class="card cfg" id="unificard" autocomplete="off" hidden><h3>Adopted</h3><div id="unifiadopted"></div></form>
     <div class="card"><h3>Found</h3><div id="unifidevices"></div><p id="unifimsg" class="msg"></p></div>
     <form class="card cfg" autocomplete="off"><h3>Settings</h3>
       <label class="check"><input data-path="unifi.enabled" type="checkbox"><span>Look for UniFi devices</span></label>
-      <p class="hint">The router listens for them on every network whose zone accepts everything or allows <b>unifi</b> (<a href="#/firewall">Firewall</a>, Zones), and answers to the name <i>unifi</i> there, where new devices report. Leave it off if you run a UniFi controller. An adopted device takes orders from this router only; its ports and Wi-Fi are not set from here yet. Applied at once.</p>
+      <p class="hint">The router listens for them on every network whose zone accepts everything or allows <b>unifi</b> (<a href="#/firewall">Firewall</a>, Zones), and answers to the name <i>unifi</i> there, where new devices report. Leave it off if you run a UniFi controller. An adopted device takes orders from this router only. Applied at once.</p>
+      <label>SSH password of configured switches (user leatos; 8–128 characters)<input id="unifissh" data-path="unifi.ssh_password" data-secret data-opt type="password" autocomplete="new-password" placeholder="unchanged"></label>
+      <p class="hint">Only a hash is kept and sent. Without a password nobody can log in to them. The console command <code>config set unifi.ssh_password = ""</code> removes it.</p>
     </form>
   </section>
 
@@ -1798,9 +1800,9 @@
     cpuInterval = cpu.interval_s;
     cpuCores.forEach((s4, c4) => {
       cpuChart(c4);
-      const last = s4[s4.length - 1], mhz = cpu.mhz?.[c4];
+      const last2 = s4[s4.length - 1], mhz = cpu.mhz?.[c4];
       $("cpumhz" + c4).textContent = mhz ? ` · ${mhz} MHz` : "";
-      $("cpunow" + c4).textContent = last ? pct(last[0]) : "–";
+      $("cpunow" + c4).textContent = last2 ? pct(last2[0]) : "–";
       $("cpuavg" + c4).textContent = s4.length ? pct(s4.reduce((a5, d4) => a5 + d4[0], 0) / s4.length) : "–";
       const secs2 = s4.length * cpuInterval;
       $("cpuavgl" + c4).textContent = secs2 >= 60 ? `average, last ${Math.round(secs2 / 60)} min` : `average, last ${secs2} s`;
@@ -2091,11 +2093,11 @@
     ] });
   }
   function stateOf(quality) {
-    const last = quality.history_us[quality.history_us.length - 1] ?? [null, null, null];
+    const last2 = quality.history_us[quality.history_us.length - 1] ?? [null, null, null];
     const [, v4, v6] = quality.usual_us, [, t4, t6] = quality.targets;
     if (!t4 && !t6) return { cls: "bad", text: "No internet connection", short: "Offline" };
     if (quality.current) return { cls: "bad", text: "Problem now", short: "Problem" };
-    const silent = [[t4, v4, last[1]], [t6, v6, last[2]]].filter(([t5, u4, l4]) => t5 && u4 == null && l4 === -1).map(([t5]) => t5);
+    const silent = [[t4, v4, last2[1]], [t6, v6, last2[2]]].filter(([t5, u4, l4]) => t5 && u4 == null && l4 === -1).map(([t5]) => t5);
     if (silent.length) return { cls: "", text: `${silent.join(" and ")} does not answer`, short: "No answer" };
     if (t4 && v4 == null || t6 && v6 == null) return { cls: "", text: "Learning the usual ping…", short: "Learning…" };
     return { cls: "ok", text: "Good", short: "Good" };
@@ -2110,7 +2112,7 @@
         /* @__PURE__ */ a2("p", { class: "hint", children: "When the internet feels slow, this shows where the problem likely was. Once a second the router pings your ISP and the internet, and lists when replies were slow or missing, for how long and the likely cause. Turn it on below." })
       ] });
     }
-    const last = quality.history_us[quality.history_us.length - 1] ?? [null, null, null];
+    const last2 = quality.history_us[quality.history_us.length - 1] ?? [null, null, null];
     const [gw, v4, v6] = quality.usual_us, [, t4, t6] = quality.targets, state = stateOf(quality);
     const has6 = !!t6 || quality.history_us.some((h4) => h4[2] != null);
     const usual = (u4) => u4 != null ? `, usually ${ms2(u4)}` : "";
@@ -2121,7 +2123,7 @@
       ] }),
       /* @__PURE__ */ a2("div", { class: "stat", children: [
         /* @__PURE__ */ a2("div", { children: [
-          /* @__PURE__ */ a2("b", { children: now(last[1]) }),
+          /* @__PURE__ */ a2("b", { children: now(last2[1]) }),
           " ",
           /* @__PURE__ */ a2("span", { children: [
             "internet, IPv4",
@@ -2129,7 +2131,7 @@
           ] })
         ] }),
         has6 ? /* @__PURE__ */ a2("div", { children: [
-          /* @__PURE__ */ a2("b", { children: now(last[2]) }),
+          /* @__PURE__ */ a2("b", { children: now(last2[2]) }),
           " ",
           /* @__PURE__ */ a2("span", { children: [
             "internet, IPv6",
@@ -2137,7 +2139,7 @@
           ] })
         ] }) : null,
         /* @__PURE__ */ a2("div", { children: [
-          /* @__PURE__ */ a2("b", { children: now(last[0]) }),
+          /* @__PURE__ */ a2("b", { children: now(last2[0]) }),
           " ",
           /* @__PURE__ */ a2("span", { children: [
             "ISP's gateway",
@@ -2200,13 +2202,13 @@
     ] });
   }
   function ConnectionTile({ quality, up }) {
-    const s4 = stateOf(quality), last = quality.history_us[quality.history_us.length - 1] ?? [null, null, null], e4 = quality.events[0];
+    const s4 = stateOf(quality), last2 = quality.history_us[quality.history_us.length - 1] ?? [null, null, null], e4 = quality.events[0];
     return /* @__PURE__ */ a2($2, { children: [
       /* @__PURE__ */ a2("span", { children: [
         "Internet",
         /* @__PURE__ */ a2("b", { children: /* @__PURE__ */ a2("span", { class: s4.cls === "ok" ? "up" : s4.cls === "bad" ? "down" : "", children: s4.short }) })
       ] }),
-      /* @__PURE__ */ a2("b", { children: now(quality.targets[1] ? last[1] : last[2]) }),
+      /* @__PURE__ */ a2("b", { children: now(quality.targets[1] ? last2[1] : last2[2]) }),
       /* @__PURE__ */ a2("small", { children: e4 ? `last problem ${when(e4.at_s, up)}` : "no problems seen" })
     ] });
   }
@@ -2586,11 +2588,11 @@
     host.className = "msel";
     host.dataset.key = key;
     let value = chosen;
-    const draw3 = () => J(/* @__PURE__ */ a2(MselBody, { items, value, empty, all, onChange: (v4) => {
+    const draw4 = () => J(/* @__PURE__ */ a2(MselBody, { items, value, empty, all, onChange: (v4) => {
       value = v4;
-      draw3();
+      draw4();
     } }), host);
-    draw3();
+    draw4();
     return host;
   }
   document.addEventListener("click", (e4) => {
@@ -3249,9 +3251,10 @@
       this.form = form;
       this.out = out;
     }
+    row = (x4) => ({ id: ++nextId, orig: structuredClone(x4), f: this.form(x4) });
     set(list) {
       this.loaded = true;
-      this.rows.value = list.map((x4) => ({ id: ++nextId, orig: structuredClone(x4), f: this.form(x4) }));
+      this.rows.value = list.map(this.row);
       this.draw();
     }
     // A new entry; orig = false: not loaded (nothing to keep, e.g. a peer's pre-shared key).
@@ -4323,37 +4326,187 @@
   }
   var seen = (s4) => s4 === null ? "–" : s4 < 15 ? "now" : `${dur(s4)} ago`;
   var byMac = (a5, b3) => a5.mac < b3.mac ? -1 : 1;
-  function Table({ list, state, buttons }) {
+  var devs = new List((d4) => ({ mac: d4.mac, name: d4.name ?? "" }), (f5, o5) => {
+    o5.mac = f5.mac;
+    if (f5.name.trim()) o5.name = f5.name.trim();
+    else delete o5.name;
+    return o5;
+  });
+  var ports = new List(
+    (p4) => ({ name: p4.name ?? "", enabled: p4.enabled !== false, network: p4.network ?? "", tagged: !p4.tagged ? "all" : p4.tagged.length ? "some" : "none", nets: p4.tagged ?? [] }),
+    (f5, o5) => {
+      if (f5.name.trim()) o5.name = f5.name.trim();
+      else delete o5.name;
+      if (f5.enabled) delete o5.enabled;
+      else o5.enabled = false;
+      if (f5.network) o5.network = f5.network;
+      else delete o5.network;
+      if (f5.tagged === "all") delete o5.tagged;
+      else o5.tagged = f5.tagged === "none" ? [] : f5.nets.filter((n4) => n4 !== f5.network);
+      return o5;
+    }
+  );
+  var isDefault = (p4) => !p4.name && p4.enabled !== false && !p4.network && !p4.tagged;
+  var saved = (mac) => ports.rows.value.map((r4) => ({ r: r4, p: ports.out(r4.f, structuredClone(r4.orig)) })).filter(({ p: p4 }) => p4.mac === mac && !isDefault(p4)).sort((a5, b3) => a5.p.port - b3.p.port);
+  function renderUnifiConfig(list) {
+    ports.set(list.flatMap((d4) => (d4.port ?? []).map((p4) => ({ ...p4, mac: d4.mac }))));
+    devs.set(list);
+  }
+  var readUnifi = () => devs.values().map((d4) => {
+    const list = saved(d4.mac).map(({ p: { mac: _5, ...p4 } }) => p4);
+    if (list.length) d4.port = list;
+    else delete d4.port;
+    return d4;
+  });
+  var devRow = (mac) => devs.rows.value.find((r4) => r4.f.mac === mac);
+  var devPath = (mac) => `unifi.device[${devs.rows.value.findIndex((r4) => r4.f.mac === mac)}]`;
+  var last = null;
+  var openMacs = /* @__PURE__ */ new Set();
+  function fillPorts(d4) {
+    const have = new Set(ports.rows.value.filter((r4) => r4.orig.mac === d4.mac).map((r4) => r4.orig.port));
+    const more = d4.ports.filter((p4) => !have.has(p4.port)).map((p4) => ({ port: p4.port, mac: d4.mac }));
+    if (more.length) ports.rows.value = [...ports.rows.value, ...more.map(ports.row)];
+  }
+  function netsFor(d4) {
+    const all = readNets() ?? cfgOrig?.network ?? [], port = (n4) => n4?.ports?.[0] ?? "lan0";
+    const here = all.find((n4) => n4.name === d4.network);
+    return all.filter((n4) => n4.name && n4.name !== d4.network && n4.vlan && port(n4) === port(here));
+  }
+  var speed = (p4) => !p4.up ? "no link" : p4.speed >= 1e3 ? `${p4.speed / 1e3} Gbit/s` : `${p4.speed} Mbit/s`;
+  function mismatch(d4, p4, want, nets2) {
+    if (d4.config !== "applied" || p4.uplink) return "";
+    if (want?.enabled === false) return p4.up ? "still on" : "";
+    const vlan = (n4) => !n4 || n4 === d4.network ? 1 : nets2.find((x4) => x4.name === n4)?.vlan;
+    const may = want?.tagged ? [want.network, ...want.tagged].map(vlan) : [1, ...nets2.map((n4) => n4.vlan)];
+    const odd = (p4.vlans ?? []).filter((v4) => !may.includes(v4));
+    return odd.length ? `devices in ${odd.map((v4) => v4 === 1 ? d4.network : nets2.find((n4) => n4.vlan === v4)?.name ?? `VLAN ${v4}`).join(", ")}` : "";
+  }
+  var CONFIG = {
+    none: ["", ""],
+    waiting: ["Waiting", "The switch gets this with its next report, within about 10 s, after any other device that is being changed."],
+    sent: ["Sent", "Waiting for the switch to confirm it. The first configuration can stop its ports for a minute."],
+    applied: ["Applied", "The switch has this configuration."],
+    failed: ["Failed", "The switch did not confirm it within 3 minutes. It is not sent again by itself."],
+    refused: ["Not sent", ""]
+  };
+  function Ports({ d: d4 }) {
+    const row = devRow(d4.mac), nets2 = netsFor(d4), names = nets2.map((n4) => n4.name);
+    const sentPorts = cfgOrig?.unifi?.device?.find((x4) => x4.mac === d4.mac)?.port ?? [];
+    const manage = (on) => {
+      if (on) devs.add({ mac: d4.mac }, false);
+      else devs.remove(row.id);
+      openMacs.add(d4.mac);
+      draw();
+      updatePending();
+    };
+    const [text, why] = CONFIG[d4.config ?? "none"];
+    const mine = ports.rows.value.filter((r4) => r4.orig.mac === d4.mac).sort((a5, b3) => a5.orig.port - b3.orig.port);
+    const path = (r4) => `${devPath(d4.mac)}.port[${saved(d4.mac).findIndex((s4) => s4.r.id === r4.id)}]`;
+    const state = (r4) => d4.ports.find((p4) => p4.port === r4.orig.port);
+    return /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("label", { class: "check", children: [
+        /* @__PURE__ */ a2("input", { type: "checkbox", "data-x": true, checked: !!row, onChange: (e4) => manage(e4.currentTarget.checked) }),
+        /* @__PURE__ */ a2("span", { children: "Set this switch's ports from here" })
+      ] }),
+      !row ? /* @__PURE__ */ a2("p", { class: "hint", children: "Off: it keeps the configuration it has, and is only watched. Turning this on replaces its whole configuration with the one below." }) : /* @__PURE__ */ a2($2, { children: [
+        text && /* @__PURE__ */ a2("p", { class: d4.config === "failed" || d4.config === "refused" ? "warn" : "hint", "data-state": d4.config, children: [
+          /* @__PURE__ */ a2("b", { children: [
+            text,
+            "."
+          ] }),
+          " ",
+          d4.problem ?? why,
+          " ",
+          d4.config === "failed" && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "Send again" })
+        ] }),
+        /* @__PURE__ */ a2(Rows, { list: { rows: { value: [row] }, update: (id, k4, v4) => devs.update(id, k4, v4) }, path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2("label", { children: [
+          "Name",
+          /* @__PURE__ */ a2(Text, { k: "name", placeholder: d4.hostname })
+        ] }) }),
+        /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
+          /* @__PURE__ */ a2("tr", { children: ["Port", "Link", "Name", "On", "Network", "Tagged networks"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+          /* @__PURE__ */ a2(Rows, { list: { rows: { value: mine }, update: (id, k4, v4) => ports.update(id, k4, v4) }, path, children: (r4) => {
+            const p4 = state(r4), odd = p4 ? mismatch(d4, p4, sentPorts.find((x4) => x4.port === r4.orig.port), nets2) : "", bad = issuePaths.value.some((x4) => x4.startsWith(path(r4) + "."));
+            const own = `${d4.network || "the switch's own"}${d4.network ? " (the switch's own)" : ""}`;
+            return /* @__PURE__ */ a2("tr", { class: bad ? "bad" : void 0, children: [
+              /* @__PURE__ */ a2("td", { children: r4.orig.port }),
+              /* @__PURE__ */ a2("td", { children: [
+                p4 ? speed(p4) : "–",
+                p4?.hosts ? /* @__PURE__ */ a2("small", { children: [
+                  " ",
+                  p4.hosts,
+                  " device",
+                  p4.hosts > 1 ? "s" : ""
+                ] }) : null,
+                odd && /* @__PURE__ */ a2("p", { class: "warn", title: "The switch confirmed the configuration, but does something else.", children: [
+                  "Not as set: ",
+                  odd
+                ] })
+              ] }),
+              /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "name", placeholder: `Port ${r4.orig.port}` }) }),
+              p4?.uplink ? /* @__PURE__ */ a2("td", { colSpan: 3, class: "muted", children: "Leads to this router: carries every network and stays on." }) : /* @__PURE__ */ a2($2, { children: [
+                /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Check, { k: "enabled" }) }),
+                /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Choice, { k: "network", opts: [["", own], ...names] }) }),
+                /* @__PURE__ */ a2("td", { children: [
+                  /* @__PURE__ */ a2(Choice, { k: "tagged", opts: [["all", "all others"], ["none", "none"], ["some", "only…"]] }),
+                  r4.f.tagged === "some" && /* @__PURE__ */ a2(Picks, { k: "nets", items: [...r4.f.network ? [[d4.network, d4.network]] : [], ...names.filter((n4) => n4 !== r4.f.network).map((n4) => [n4, n4])] })
+                ] })
+              ] })
+            ] });
+          } })
+        ] }) }),
+        /* @__PURE__ */ a2("p", { class: "hint", children: "Network: for a device that knows nothing of VLANs. Tagged: for access points, servers and other switches. Only networks on the same port of this router can be chosen." })
+      ] })
+    ] });
+  }
+  function Table({ list, state, buttons, below }) {
     return /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "ctab", children: [
       /* @__PURE__ */ a2("tr", { children: ["Device", "Model", "Address", "Network", "Firmware", "State", "Seen", ""].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
       [...list].sort(byMac).map((d4) => {
         const [text, why] = state(d4);
-        return /* @__PURE__ */ a2("tr", { children: [
-          /* @__PURE__ */ a2("td", { children: [
-            d4.hostname || /* @__PURE__ */ a2("span", { class: "muted", children: "no name" }),
-            /* @__PURE__ */ a2("small", { class: "mono", children: [
-              " ",
-              d4.mac
-            ] })
+        return /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2("tr", { children: [
+            /* @__PURE__ */ a2("td", { children: [
+              devRow(d4.mac)?.f.name || d4.hostname || /* @__PURE__ */ a2("span", { class: "muted", children: "no name" }),
+              /* @__PURE__ */ a2("small", { class: "mono", children: [
+                " ",
+                d4.mac
+              ] })
+            ] }),
+            /* @__PURE__ */ a2("td", { children: d4.model || "–" }),
+            /* @__PURE__ */ a2("td", { class: "mono", children: d4.ip ?? "–" }),
+            /* @__PURE__ */ a2("td", { children: d4.network || "–" }),
+            /* @__PURE__ */ a2("td", { children: d4.version || "–" }),
+            /* @__PURE__ */ a2("td", { title: why, children: /* @__PURE__ */ a2("b", { children: text }) }),
+            /* @__PURE__ */ a2("td", { children: seen(d4.seen_s) }),
+            /* @__PURE__ */ a2("td", { children: buttons(d4).map(([label, run]) => /* @__PURE__ */ a2($2, { children: [
+              /* @__PURE__ */ a2("button", { type: "button", class: label.startsWith("Adopt") ? "" : "plain", onClick: run, children: label }),
+              " "
+            ] })) })
           ] }),
-          /* @__PURE__ */ a2("td", { children: d4.model || "–" }),
-          /* @__PURE__ */ a2("td", { class: "mono", children: d4.ip ?? "–" }),
-          /* @__PURE__ */ a2("td", { children: d4.network || "–" }),
-          /* @__PURE__ */ a2("td", { children: d4.version || "–" }),
-          /* @__PURE__ */ a2("td", { title: why, children: /* @__PURE__ */ a2("b", { children: text }) }),
-          /* @__PURE__ */ a2("td", { children: seen(d4.seen_s) }),
-          /* @__PURE__ */ a2("td", { children: buttons(d4).map(([label, run]) => /* @__PURE__ */ a2("button", { type: "button", class: label.startsWith("Adopt") ? "" : "plain", onClick: run, children: label })) })
+          below?.(d4)
         ] }, d4.mac);
       })
     ] }) });
   }
   function renderUnifi(st2) {
+    last = st2;
+    draw();
+  }
+  function draw() {
+    const st2 = last;
+    if (!st2) return;
     const u4 = st2.unifi, list = u4?.waiting ?? [], ours2 = u4?.devices ?? [], can = !!u4?.can_adopt;
+    for (const d4 of ours2) if (openMacs.has(d4.mac) && d4.ports?.length) fillPorts(d4);
     $("unificard").hidden = !ours2.length;
     J(/* @__PURE__ */ a2(Table, { list: ours2, state: adoptedState, buttons: (d4) => [
       ...d4.state === "reset" && can ? [["Adopt again", () => adopt(d4)]] : [],
+      ...d4.ports?.length ? [[openMacs.has(d4.mac) ? "Close" : "Ports", () => {
+        if (!openMacs.delete(d4.mac)) openMacs.add(d4.mac);
+        draw();
+      }]] : [],
       [d4.state === "leaving" ? "Remove now" : "Forget", () => forget(d4)]
-    ] }), $("unifiadopted"));
+    ], below: (d4) => openMacs.has(d4.mac) && d4.ports?.length ? /* @__PURE__ */ a2("tr", { class: "oedit", children: /* @__PURE__ */ a2("td", { colSpan: 8, children: /* @__PURE__ */ a2(Ports, { d: d4 }) }) }) : null }), $("unifiadopted"));
     J(
       !u4 ? /* @__PURE__ */ a2("p", { class: "hint", children: "Off. Turn it on below to look for UniFi switches and access points." }) : /* @__PURE__ */ a2($2, { children: [
         list.length ? /* @__PURE__ */ a2(Table, { list, state: waitingState, buttons: (d4) => d4.factory && can ? [["Adopt", () => adopt(d4)]] : [] }) : /* @__PURE__ */ a2("p", { class: "hint", children: [
@@ -4368,6 +4521,7 @@
       $("unifidevices")
     );
   }
+  devs.draw = ports.draw = draw;
 
   // src/lib/qr.ts
   var QR_ECC_M = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28];
@@ -5788,7 +5942,7 @@ AllowedIPs = ${allowed}
     const ifs = st2.interfaces ?? [];
     const names = [.../* @__PURE__ */ new Set([...st2.port_names ?? [], ...ifs.map((i4) => i4.name)])];
     const byName = Object.fromEntries(ifs.map((i4) => [i4.name, i4]));
-    const saved = (path) => (cfgOrig ? getp(cfgOrig, path) : void 0) ?? "";
+    const saved2 = (path) => (cfgOrig ? getp(cfgOrig, path) : void 0) ?? "";
     const inEffect = (name2, dir) => {
       const i4 = byName[name2], us = i4?.[`${dir}_moderation_us`];
       return !i4 ? "applies when a NIC appears" : us == null ? dir === "rx" ? "not on this NIC: ignored" : "no own TX interrupt here: ignored" : `in effect: ${us ? us + " µs" : "off"}`;
@@ -5804,13 +5958,13 @@ AllowedIPs = ${allowed}
           placeholder: "0",
           "data-path": `port.${name2}.${dir}_moderation_us`,
           "data-opt": "",
-          defaultValue: saved(`port.${name2}.${dir}_moderation_us`)
+          defaultValue: saved2(`port.${name2}.${dir}_moderation_us`)
         }
       ),
       /* @__PURE__ */ a2("span", { class: "hint", children: inEffect(name2, dir) })
     ] });
     const pinState = (name2) => {
-      const i4 = byName[name2], pinned = saved(`port.${name2}.mac`);
+      const i4 = byName[name2], pinned = saved2(`port.${name2}.mac`);
       return !pinned ? "PCI order" : i4?.mac === pinned ? "pinned to its NIC" : `pinned to ${pinned}: no NIC has it, so ${name2} took the next NIC in PCI order (pins apply at boot)`;
     };
     const pin = (name2) => {
@@ -5831,7 +5985,7 @@ AllowedIPs = ${allowed}
               spellcheck: false,
               "data-path": `port.${name2}.mac`,
               "data-opt": "",
-              defaultValue: saved(`port.${name2}.mac`)
+              defaultValue: saved2(`port.${name2}.mac`)
             }
           ),
           /* @__PURE__ */ a2("button", { type: "button", class: "plain", title: "Pin this port to the NIC it is on now", disabled: !i4, onClick: take, children: "Use this NIC's" })
@@ -5886,7 +6040,7 @@ AllowedIPs = ${allowed}
                   " ",
                   /* @__PURE__ */ a2("span", { class: "muted mono", children: i4.mac })
                 ] }) : /* @__PURE__ */ a2("span", { class: "muted", children: "none on this port now" }) }),
-                /* @__PURE__ */ a2("td", { class: saved(`port.${name2}.mac`) && i4?.mac !== saved(`port.${name2}.mac`) ? "warn" : "muted", children: pinState(name2).split(":")[0] }),
+                /* @__PURE__ */ a2("td", { class: saved2(`port.${name2}.mac`) && i4?.mac !== saved2(`port.${name2}.mac`) ? "warn" : "muted", children: pinState(name2).split(":")[0] }),
                 /* @__PURE__ */ a2("td", { children: effect(name2) }),
                 /* @__PURE__ */ a2("td", { class: "mkc", children: mk }),
                 /* @__PURE__ */ a2("td", { class: "chevc", children: /* @__PURE__ */ a2(Chevron, { open: on, label: name2, onClick: () => toggle(name2) }) })
@@ -6704,7 +6858,7 @@ AllowedIPs = ${allowed}
   var step = (x4, k4) => Array.isArray(x4) && !isIdx(k4) ? x4.find((e4) => e4?.name === k4) : x4?.[k4];
   var getp = (o5, path) => segs(path).reduce((x4, k4) => x4 == null ? x4 : step(x4, k4), o5);
   var setp = (o5, path, v4) => {
-    const ks = segs(path), last = ks.pop();
+    const ks = segs(path), last2 = ks.pop();
     let t4 = o5;
     for (const k4 of ks) {
       let next = step(t4, k4);
@@ -6717,8 +6871,8 @@ AllowedIPs = ${allowed}
       }
       t4 = next;
     }
-    if (v4 === void 0) delete t4[last];
-    else t4[last] = v4;
+    if (v4 === void 0) delete t4[last2];
+    else t4[last2] = v4;
   };
   var cfgFields = () => [...document.querySelectorAll("form.cfg [data-path]")];
   var fields = () => cfgFields().filter((e4) => !e4.hasAttribute("data-x") && !e4.dataset.key && !e4.dataset.dkey && !e4.dataset.skey);
@@ -6781,6 +6935,7 @@ AllowedIPs = ${allowed}
     renderBlock(c4);
     renderMdnsProxy(c4.mdns?.proxy ?? []);
     renderTrafficSkip(c4);
+    renderUnifiConfig(c4.unifi?.device ?? []);
     $("dnsdom").textContent = c4.dns?.domain ?? "home.arpa";
   }
   function readForm() {
@@ -6832,7 +6987,10 @@ AllowedIPs = ${allowed}
       if (v4 !== void 0 || getp(c4, e4.dataset.path) !== void 0) setp(c4, e4.dataset.path, v4);
     }
     if (c4.connection_quality && !c4.connection_quality.enabled && !c4.connection_quality.target && !c4.connection_quality.target6) delete c4.connection_quality;
-    if (c4.unifi && !c4.unifi.enabled) delete c4.unifi;
+    const ud = readUnifi();
+    if (ud.length) setp(c4, "unifi.device", ud);
+    else if (c4.unifi) delete c4.unifi.device;
+    if (c4.unifi && !c4.unifi.enabled && !c4.unifi.device && !c4.unifi.ssh_password) delete c4.unifi;
     readTrafficSkip(c4);
     if (c4.system && !Object.keys(c4.system).length) delete c4.system;
     setp(c4, "time.ntp_servers", $("ntp").value.split(",").map((x4) => x4.trim()).filter((x4) => x4));
@@ -6867,7 +7025,7 @@ AllowedIPs = ${allowed}
     const a5 = flatten(base), b3 = flatten(cur), out = [];
     for (const k4 of /* @__PURE__ */ new Set([...Object.keys(a5), ...Object.keys(b3)])) {
       if (k4 === "version" || a5[k4] === b3[k4]) continue;
-      out.push({ path: k4, old: a5[k4], new: k4 === "wan.pppoe.password" || k4 === "mgmt.password" ? "(new password)" : b3[k4] });
+      out.push({ path: k4, old: a5[k4], new: ["wan.pppoe.password", "mgmt.password", "unifi.ssh_password"].includes(k4) ? "(new password)" : b3[k4] });
     }
     return out;
   }
@@ -7312,7 +7470,7 @@ AllowedIPs = ${allowed}
   }
   function set2(f5) {
     Object.assign(shown2, f5);
-    draw();
+    draw2();
   }
   function Seg2({ label, opts: opts2, value, pick: pick2 }) {
     return /* @__PURE__ */ a2("div", { class: "seg", role: "group", "aria-label": label, children: opts2.map(([v4, t4]) => /* @__PURE__ */ a2("button", { type: "button", "aria-pressed": v4 === value, onClick: () => pick2(v4), children: t4 }, v4)) });
@@ -7457,7 +7615,7 @@ AllowedIPs = ${allowed}
     ] });
   }
   var netName = (x4) => x4 === "wireguard" ? "WireGuard" : x4;
-  function draw() {
+  function draw2() {
     const r4 = report;
     J(!r4 ? /* @__PURE__ */ a2("div", { class: "card", children: /* @__PURE__ */ a2("p", { class: "hint", children: failed || "Loading…" }) }) : !r4.on && !r4.cells.length ? /* @__PURE__ */ a2("div", { class: "card", children: [
       /* @__PURE__ */ a2("h3", { children: [
@@ -7480,7 +7638,7 @@ AllowedIPs = ${allowed}
     const mine = ++asking;
     asked = Date.now();
     busy = true;
-    draw();
+    draw2();
     try {
       const { r: r4, j: j4 } = await api("GET", `/api/traffic?range=${shown2.range}&tz=${-(/* @__PURE__ */ new Date()).getTimezoneOffset()}`);
       if (mine !== asking) return;
@@ -7492,7 +7650,7 @@ AllowedIPs = ${allowed}
       failed = "The router does not answer.";
     }
     if (mine === asking) busy = false;
-    draw();
+    draw2();
   }
   subscribe("status", (s4) => {
     if (!visible || busy || !report || !s4.traffic) return;
@@ -7507,7 +7665,7 @@ AllowedIPs = ${allowed}
     if (on) load();
   }
   window.addEventListener("resize", () => {
-    if (visible && report) draw();
+    if (visible && report) draw2();
   });
   $("trafficclear").onclick = async () => {
     if (!await ask("Delete the traffic history?", "Everything recorded so far is deleted. This cannot be undone.", "Delete", true)) return;
@@ -7524,7 +7682,7 @@ AllowedIPs = ${allowed}
     const names = [...(c4.network ?? []).map((n4) => n4.name), ...c4.wireguard ? ["wireguard"] : []];
     const chosen = c4.traffic?.exclude ?? [];
     recorded = names.filter((n4) => !chosen.includes(n4));
-    if (visible) draw();
+    if (visible) draw2();
     const items = [.../* @__PURE__ */ new Set([...names, ...chosen])].map((n4) => [n4, netName(n4)]);
     const m5 = multiSelect({ key: "exclude", items, chosen });
     m5.dataset.path = "traffic.exclude";
@@ -7599,7 +7757,7 @@ AllowedIPs = ${allowed}
     panel.style.left = `${Math.max(8, Math.min(r4.left, innerWidth - w4 - 8))}px`;
     panel.style.top = `${innerHeight - r4.bottom < h4 + 8 && r4.top > h4 + 8 ? r4.top - h4 - 4 : r4.bottom + 4}px`;
   }
-  function draw2() {
+  function draw3() {
     const chosen = current(sel);
     panel.replaceChildren(...opts().map((o5, i4) => {
       const b3 = document.createElement("div");
@@ -7620,7 +7778,7 @@ AllowedIPs = ${allowed}
     active = Math.max(0, current(s4));
     panel.hidden = false;
     s4.setAttribute("aria-expanded", "true");
-    draw2();
+    draw3();
     place();
   }
   function closeMenu() {
@@ -7664,7 +7822,7 @@ AllowedIPs = ${allowed}
     const b3 = e4.target.closest(".smenu-opt");
     if (b3 && Number(b3.dataset.i) !== active) {
       active = Number(b3.dataset.i);
-      draw2();
+      draw3();
     }
   });
   document.addEventListener("keydown", (e4) => {
@@ -7689,11 +7847,11 @@ AllowedIPs = ${allowed}
     } else if (k4 === "ArrowDown" || k4 === "ArrowUp") {
       e4.preventDefault();
       active = step2(active, k4 === "ArrowDown" ? 1 : -1);
-      draw2();
+      draw3();
     } else if (k4 === "Home" || k4 === "End") {
       e4.preventDefault();
       active = k4 === "Home" ? step2(-1, 1) : step2(opts().length, -1);
-      draw2();
+      draw3();
     } else if (k4.length === 1 && !e4.ctrlKey && !e4.metaKey && !e4.altKey) {
       e4.preventDefault();
       const now2 = Date.now();
@@ -7702,7 +7860,7 @@ AllowedIPs = ${allowed}
       const i4 = opts().findIndex((o5) => !o5.disabled && o5.textContent.trim().toLowerCase().startsWith(typed));
       if (i4 >= 0) {
         active = i4;
-        draw2();
+        draw3();
       }
     }
   }, true);

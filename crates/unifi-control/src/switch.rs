@@ -7,6 +7,7 @@ use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 use unifi_proto::Report;
 use unifi_proto::cfg::Cfg;
 
@@ -49,11 +50,15 @@ pub struct Port {
     pub idx: u8,
     /// Empty: `Port N`.
     pub name: String,
+    /// Off: no link.
+    pub enabled: bool,
     pub untagged: u16,
     pub tagged: Tagged,
 }
 
 /// The device's SSH login. The factory's (`ubnt` / `ubnt`) is not kept.
+/// Never without one: a USC-8 sent no users and `sshd.status=disabled`
+/// confirms the configuration and applies nothing of it.
 #[derive(Clone, Copy)]
 pub struct Login<'a> {
     pub name: &'a str,
@@ -106,7 +111,7 @@ impl Profile {
             if p.idx == 0 || p.idx > self.ports || ports[..i].iter().any(|q| q.idx == p.idx) {
                 return Err(SwitchError::Port(p.idx));
             }
-            if uplinks.contains(&p.idx) && (p.untagged != DEFAULT_VLAN || p.tagged != Tagged::All) {
+            if uplinks.contains(&p.idx) && (!p.enabled || p.untagged != DEFAULT_VLAN || p.tagged != Tagged::All) {
                 return Err(SwitchError::Uplink(p.idx));
             }
             let tagged = match &p.tagged {
@@ -147,6 +152,9 @@ impl Profile {
             set(&format!("switch.port.{idx}.name"), &name, idx)?;
             set(&format!("switch.port.{idx}.opmode"), "switch", idx)?;
             let Some(p) = port else { continue };
+            if !p.enabled {
+                set(&format!("switch.port.{idx}.status"), "disabled", idx)?;
+            }
             set(&format!("switch.port.{idx}.pvid"), &p.untagged.to_string(), idx)?;
             for (n, v) in (1..).zip(&all) {
                 let mode = match &p.tagged {
@@ -165,4 +173,92 @@ impl Profile {
 /// The ports a switch reaches the router through, by its own report.
 pub fn uplinks(r: &Report) -> Vec<u8> {
     r.ports.iter().filter(|p| p.uplink).map(|p| p.idx).collect()
+}
+
+/// A network of the router that can reach the switch: those on the same
+/// port of the router.
+#[derive(Clone, Copy, Debug)]
+pub struct Net<'a> {
+    pub name: &'a str,
+    /// 0: untagged.
+    pub vlan: u16,
+}
+
+/// What a port shall be, in the router's networks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wish {
+    pub idx: u8,
+    pub name: String,
+    pub enabled: bool,
+    /// Untagged; `None`: the switch's own network.
+    pub network: Option<String>,
+    /// `None`: all the others.
+    pub tagged: Option<Vec<String>>,
+}
+
+/// Why a switch gets no configuration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlanError {
+    /// No [`profile`].
+    Unknown,
+    /// It reports no port towards the router, so none could be protected.
+    NoUplink,
+    /// This network does not reach it.
+    NotHere(String),
+    Switch(SwitchError),
+}
+
+impl fmt::Display for PlanError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unknown => f.write_str("this model or firmware is not known well enough to configure it"),
+            Self::NoUplink => f.write_str("the switch does not say which port leads to this router"),
+            Self::NotHere(n) => write!(f, "network {n} is not on the router port this switch is connected to"),
+            Self::Switch(SwitchError::Uplink(p)) => {
+                write!(f, "port {p} leads to this router: it cannot be changed or switched off")
+            }
+            Self::Switch(SwitchError::Port(p)) => write!(f, "there is no port {p}, or it is listed twice"),
+            Self::Switch(SwitchError::Vlan(1)) => f.write_str("VLAN 1 is the switch's own network"),
+            Self::Switch(SwitchError::Vlan(v)) => write!(f, "VLAN {v} cannot be used here (twice, or too many)"),
+            Self::Switch(SwitchError::Name(p)) => write!(f, "port {p}: the name cannot be used"),
+            Self::Switch(SwitchError::Login) => f.write_str("the SSH password's hash cannot be used"),
+        }
+    }
+}
+
+/// The configuration of a switch from its last report. `here`: the network
+/// it reports from: untagged at the switch, so its VLAN 1, whatever it is
+/// at the router. All of `nets` are carried, so that a port with all of
+/// them has all of them.
+pub fn plan(
+    r: &Report,
+    here: &str,
+    nets: &[Net<'_>],
+    wishes: &[Wish],
+    login: Login<'_>,
+) -> Result<Cfg, PlanError> {
+    let profile = profile(r).ok_or(PlanError::Unknown)?;
+    let uplinks = uplinks(r);
+    if uplinks.is_empty() {
+        return Err(PlanError::NoUplink);
+    }
+    let vlan = |name: &str| {
+        if name == here {
+            return Ok(DEFAULT_VLAN);
+        }
+        // Untagged at the router, but not the switch's: it cannot get here.
+        let n = nets.iter().find(|n| n.name == name && n.vlan != 0);
+        n.map(|n| n.vlan).ok_or_else(|| PlanError::NotHere(name.into()))
+    };
+    let vlans: Vec<u16> = nets.iter().filter(|n| n.name != here && n.vlan != 0).map(|n| n.vlan).collect();
+    let mut ports = Vec::with_capacity(wishes.len());
+    for w in wishes {
+        let tagged = match &w.tagged {
+            None => Tagged::All,
+            Some(t) => Tagged::These(t.iter().map(|n| vlan(n)).collect::<Result<_, _>>()?),
+        };
+        let untagged = w.network.as_deref().map_or(Ok(DEFAULT_VLAN), vlan)?;
+        ports.push(Port { idx: w.idx, name: w.name.clone(), enabled: w.enabled, untagged, tagged });
+    }
+    profile.config(login, &vlans, &ports, &uplinks).map_err(PlanError::Switch)
 }

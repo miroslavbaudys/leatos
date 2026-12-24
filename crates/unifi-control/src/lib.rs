@@ -17,7 +17,9 @@
 //! - A device let go ([`Control::leave`]) keeps its key here until it is seen
 //!   without it: nobody has to press a reset button for a lost answer.
 //! - A configuration that a device does not confirm is sent
-//!   [`MAX_SENDS`] times, then no more.
+//!   [`MAX_SENDS`] times, then no more; nor to one that went silent.
+//! - One device at a time gets a configuration: a mistake that cuts
+//!   devices off stops at the first.
 //!
 //! Sans-IO; `#![no_std]` + `alloc`, no unsafe.
 
@@ -64,6 +66,9 @@ pub const TAKES_KEY_MS: u64 = 180_000;
 /// One silent for this long with its key, but reporting with the factory
 /// key, was reset. Six reports.
 const SILENT_MS: u64 = 60_000;
+
+/// A device silent for this long after a configuration has failed.
+pub const GIVE_UP_MS: u64 = RESEND_MS * MAX_SENDS as u64;
 
 /// The current time.
 #[derive(Clone, Copy, Debug)]
@@ -331,9 +336,37 @@ impl Control {
     /// it is left alone.
     pub fn configure(&mut self, mac: Mac, system: Cfg) -> Result<(), ControlError> {
         let d = self.devices.get_mut(&mac).ok_or(ControlError::Unknown)?;
-        d.wanted =
-            Some(Wanted { system, delivery: Delivery::Waiting, sent_ms: 0 });
+        // The same again changes nothing, or a failed one would be retried.
+        if d.wanted.as_ref().is_none_or(|w| w.system != system) {
+            d.wanted = Some(Wanted { system, delivery: Delivery::Waiting, sent_ms: 0 });
+        }
         Ok(())
+    }
+
+    /// Send the device nothing (more): it keeps what it has.
+    pub fn unconfigure(&mut self, mac: Mac) {
+        if let Some(d) = self.devices.get_mut(&mac) {
+            d.wanted = None;
+        }
+    }
+
+    /// Send a failed configuration again.
+    pub fn retry(&mut self, mac: Mac) -> Result<(), ControlError> {
+        let d = self.devices.get_mut(&mac).ok_or(ControlError::Unknown)?;
+        if let Some(w) = d.wanted.as_mut().filter(|w| w.delivery == Delivery::Failed) {
+            w.delivery = Delivery::Waiting;
+        }
+        Ok(())
+    }
+
+    /// Fails what was sent to devices that went silent. Call it now and
+    /// then; [`Control::inform`] does too.
+    pub fn expire(&mut self, now: Now) {
+        for w in self.devices.values_mut().filter_map(|d| d.wanted.as_mut()) {
+            if matches!(w.delivery, Delivery::Sent(_)) && now.mono_ms.saturating_sub(w.sent_ms) >= GIVE_UP_MS {
+                w.delivery = Delivery::Failed;
+            }
+        }
     }
 
     /// Something to do once, with its next report: locate, reboot, reset.
@@ -372,6 +405,11 @@ impl Control {
         if mac[0] & 1 != 0 || mac == [0; 6] {
             return NOT_FOUND;
         }
+        self.expire(now);
+        let busy = self
+            .devices
+            .values()
+            .any(|d| d.saved.mac != mac && matches!(d.delivery(), Some(Delivery::Sent(_))));
         let read = |key: &Key| p.open(key).ok().and_then(|json| Report::parse(&json, mac).ok());
         let Some(d) = self.devices.get_mut(&mac) else {
             if now.mono_ms.saturating_sub(self.opened.0) >= 1000 {
@@ -402,7 +440,7 @@ impl Control {
             save,
         };
         let mut save = false;
-        let report = if let Some(r) = read(&d.saved.key) {
+        let mut report = if let Some(r) = read(&d.saved.key) {
             if !d.saved.confirmed {
                 (d.saved.confirmed, d.saved.old_key, save) = (true, None, true);
             }
@@ -445,6 +483,10 @@ impl Control {
         d.seen_ms = Some(now.mono_ms);
         let running = report.cfgversion.clone();
         let switch = is_switch(&report);
+        // A USC-8's first report after its inform address changed lists none.
+        if report.ports.is_empty() && let Some(old) = d.report.take() {
+            report.ports = old.ports;
+        }
         d.report = Some(report);
         let inform_url = place.inform_url();
         d.place = Some(place);
@@ -462,7 +504,7 @@ impl Control {
             } else {
                 let sent = match w.delivery {
                     // Applied, but not any more: from the start.
-                    Delivery::Waiting | Delivery::Applied => Some(0),
+                    Delivery::Waiting | Delivery::Applied => (!busy).then_some(0),
                     Delivery::Sent(n) if now.mono_ms.saturating_sub(w.sent_ms) >= RESEND_MS => Some(n),
                     Delivery::Sent(_) | Delivery::Failed => None,
                 };

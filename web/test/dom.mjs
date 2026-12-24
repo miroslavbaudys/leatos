@@ -47,6 +47,12 @@ if (!("rows" in proto)) {
 const sel = win.HTMLSelectElement.prototype;
 const opts = (s) => [...s.querySelectorAll("option")];
 const optValue = (o) => (o.hasAttribute("value") ? o.getAttribute("value") : o.textContent);
+// option.value = "" stays an empty value (linkedom drops the attribute: the text would count).
+Object.defineProperty(Object.getPrototypeOf(win.document.createElement("option")), "value", {
+  configurable: true,
+  get() { return optValue(this); },
+  set(v) { this.setAttribute("value", String(v)); },
+});
 Object.defineProperty(sel, "value", {
   configurable: true,
   get() {

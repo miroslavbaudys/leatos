@@ -29,6 +29,8 @@
 
 extern crate alloc;
 
+pub mod crypt;
+
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;

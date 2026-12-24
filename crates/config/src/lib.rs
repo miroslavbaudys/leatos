@@ -1614,6 +1614,52 @@ pub struct Unifi {
     /// Off by default: the router then takes reports on TCP 8080 and is
     /// `unifi` in the DNS of its networks.
     pub enabled: bool,
+    /// The SSH password of the configured devices (user `leatos`) as a
+    /// SHA-512 crypt hash. A secret like `mgmt.password_hash`. Without one
+    /// nobody can log in to them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_password_hash: Option<String>,
+    /// A new one in clear, only on the way in, as `mgmt.password`; empty:
+    /// none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_password: Option<String>,
+    /// Devices this router configures. An adopted one that is not here is
+    /// only watched.
+    #[serde(rename = "device", skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<UnifiDevice>,
+}
+
+/// A UniFi device's settings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnifiDevice {
+    pub mac: Mac,
+    /// Shown instead of its own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Ports not listed are in the switch's own network and carry all
+    /// others tagged.
+    #[serde(rename = "port", default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<UnifiPort>,
+}
+
+/// A switch port.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnifiPort {
+    /// From 1, as on the switch.
+    pub port: u8,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// `false`: switched off, no link.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub enabled: bool,
+    /// The untagged network; without: the one the switch itself is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    /// Networks carried tagged; without: all others, `[]`: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tagged: Option<Vec<String>>,
 }
 
 impl Unifi {
@@ -1887,6 +1933,8 @@ impl Config {
         c.wan.pppoe.password = None;
         c.mgmt.password_hash = None;
         c.mgmt.password = None;
+        c.unifi.ssh_password_hash = None;
+        c.unifi.ssh_password = None;
         if let Some(w) = c.wireguard.as_mut() {
             w.private_key = None;
             for p in &mut w.peers {
@@ -1926,6 +1974,13 @@ impl Config {
     /// (fresh salt from `pool`); an empty `password_hash` means none.
     /// Returns whether the password changed (sessions should end).
     pub fn hash_new_password(&mut self, pool: &mut auth::Pool) -> bool {
+        let u = &mut self.unifi;
+        match u.ssh_password.take().as_deref() {
+            Some("") => u.ssh_password_hash = None,
+            Some(p) => u.ssh_password_hash = Some(auth::crypt::sha512_crypt(p, pool)),
+            None if u.ssh_password_hash.as_deref() == Some("") => u.ssh_password_hash = None,
+            None => {}
+        }
         let m = &mut self.mgmt;
         if m.password_hash.as_deref() == Some("") {
             m.password_hash = None;
@@ -1948,6 +2003,9 @@ impl Config {
         }
         if self.mgmt.password_hash.is_none() {
             self.mgmt.password_hash = current.mgmt.password_hash.clone();
+        }
+        if self.unifi.ssh_password_hash.is_none() {
+            self.unifi.ssh_password_hash = current.unifi.ssh_password_hash.clone();
         }
         if let (Some(w), Some(cur)) = (self.wireguard.as_mut(), current.wireguard.as_ref()) {
             if w.private_key.is_none() {

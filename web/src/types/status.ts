@@ -92,7 +92,7 @@ export interface Status {
   redirects: Hits[];
   mdns: MdnsStats[];
   /** UniFi devices seen; null: off, missing: a router from before it. */
-  unifi?: { networks: string[]; can_adopt?: boolean; devices?: UnifiDevice[]; reports: number; announcements: number; waiting: UnifiWaiting[] } | null;
+  unifi?: { networks: string[]; can_adopt?: boolean; ssh?: boolean; devices?: UnifiDevice[]; reports: number; announcements: number; waiting: UnifiWaiting[] } | null;
   /** Only with the DNS-SD proxy on. */
   mdns_proxy?: {
     queries: number; answered: number; no_data: number; held: number; mdns_queries: number;
@@ -108,9 +108,16 @@ export interface Status {
 /** A UniFi device of ours; empty texts until it has reported since the start. */
 export interface UnifiDevice {
   mac: string; state: "adopting" | "adopted" | "reset" | "leaving";
+  /** Its configuration ([[unifi.device]]); none: not configured from here; problem: why it is refused. */
+  config?: "none" | "refused" | "waiting" | "sent" | "applied" | "failed"; problem?: string | null;
+  /** Of a switch whose ports can be set; hosts: devices seen on it. */
+  ports?: UnifiPort[];
   model: string; version: string; hostname: string; ip: string | null; network: string;
   uptime_s: number; seen_s: number | null;
 }
+export interface UnifiPort { port: number; up: boolean; speed: number; uplink: boolean; hosts: number;
+  /** VLANs its devices were heard in within 30 s; 1: the switch's own network. */
+  vlans?: number[] }
 /** A UniFi device that is not ours (kernel/src/net/unifi.rs); its texts come from the device. */
 export interface UnifiWaiting {
   mac: string; model: string; version: string; hostname: string; ip: string; network: string;
