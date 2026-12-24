@@ -21,7 +21,9 @@
 //!                                         a device for tests: takes a key and configurations;
 //!                                         --sees: lines of MAC VLAN, heard on port 1;
 //!                                         --poe: the first N ports can, 2 feeds a device;
-//!                                         --down: numbers of ports without a link
+//!                                         --down: numbers of ports without a link;
+//!                                         a model UAP...: an access point, every second report
+//!                                         about an event, without its Wi-Fi
 //! ```
 //!
 //! DIR (mode 700) holds `devices` (the keys: without them a device must be
@@ -439,6 +441,12 @@ fn respond(s: &mut TcpStream, body: Option<&[u8]>) -> Res<()> {
     s.write_all(&[head.as_bytes(), body].concat()).map_err(|e| format!("answering: {e}"))
 }
 
+/// What an access point says of its Wi-Fi: two networks and a mesh link.
+const FAKE_WIFI: &str = r#","radio_table":[{"radio":"ng","athstats":{"cu_total":41}},{"radio":"na","athstats":{"cu_total":2}}],"vap_table":[
+{"essid":"Home","radio":"na","up":true,"channel":48,"bw":40,"tx_power":17,"usage":"user","sta_table":[{"mac":"02:00:00:00:01:01","hostname":"phone","ip":"192.168.1.50","signal":-56,"tx_rate":455800,"idletime":8}]},
+{"essid":"Things","radio":"ng","up":true,"channel":11,"bw":20,"tx_power":6,"usage":"user","sta_table":[]},
+{"essid":"vwire-1","radio":"na","up":true,"channel":48,"bw":40,"tx_power":17,"usage":"downlink","sta_table":[{"mac":"02:00:00:00:01:02","signal":-61}]}]}"#;
+
 fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     let (mut to, mut mac, mut key, mut refuse, mut sees, mut secs) = (None, [2, 0, 0, 0, 0, 8], Key::FACTORY, false, None, 60);
     let (mut model, mut count, mut poe, mut down) = (String::from("USC8"), 8u8, 0u8, None);
@@ -462,7 +470,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     // With a key: another controller's device, with a version of that one.
     let had = if key.is_factory() { "?" } else { "f123456789abcdef" };
     // As a USC-8: after a key or a configuration it names no uplink for a while.
-    let mut busy = 0;
+    let (mut busy, mut event) = (0, true);
     let (start, mut version) = (Instant::now(), String::from(had));
     while start.elapsed() < Duration::from_secs(secs) {
         std::thread::sleep(Duration::from_millis(500));
@@ -480,13 +488,20 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             format!(r#"{{"port_idx":{n},"enable":true,"up":{up},"port_poe":{},"poe_good":{fed},"poe_power":"{watts}"}}"#, n <= poe)
         });
         let ports = ports.collect::<Vec<_>>().join(",");
-        let json = format!(
+        event = !event;
+        let ap = model.starts_with("UAP");
+        let mut json = format!(
             r#"{{"mac":"{}","model":"{model}","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":{},"port_poe":{},"mac_table":[{hosts}]}},{ports}]}}"#,
             mac_text(mac),
             key.is_factory(),
             busy == 0,
             poe > 0
         );
+        if ap {
+            let own = json.find(r#","port_table""#).unwrap_or(json.len());
+            json.truncate(own);
+            json.push_str(if event { r#","inform_as_notif":true}"# } else { FAKE_WIFI });
+        }
         busy = u32::saturating_sub(busy, 1);
         // As the real ones do.
         let seal = if model == "USF5P" { seal_report_snappy } else { seal_report };

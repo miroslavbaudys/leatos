@@ -75,7 +75,14 @@ poe = false              # feeds no device; left out: on (only ports with PoE)
 ssid = "Home-IoT"
 network = "iot"
 password = "..."
-devices = ["ap-office"]  # empty = every access point
+bands = ["2.4"]          # left out: every band the access point has
+devices = ["02:00:00:00:00:02"] # left out: every access point
+
+[[unifi.device.radio]]   # of an access point; left out: automatic
+band = "5"
+channel = 48
+width = 40               # MHz
+power = "low"
 ```
 
 Device keys are not in `config.toml`: they go into the store as their own record and into the
@@ -114,7 +121,10 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
 | 4 | ✅ **Discovery in leatos**: UDP 10001, port 8080, `unifi` in DNS, the waiting list | the switch appears by itself on the page, in QEMU with an emulated device |
 | 5 | ✅ **Adoption in leatos**: keys in the store and backup, Adopt / Forget, status | adopted by a click, still adopted after a router restart |
 | 6 | ✅ **Config page, switch ports** | port VLANs set from the page, on the spare switch |
-| 7 | Access points: Wi-Fi on one, then the rest | an SSID on a VLAN set from the page; clients get that network's address |
+| 7a | ✅ **Access points, watched**: radios, Wi-Fi networks and clients on the page (§13) | in QEMU with an emulated one; a real one's report reads |
+| 7b | Wi-Fi settings in the config, and the access point's configuration made from them | the emulated one gets each network in its VLAN; passwords in no status or log |
+| 7c | Import from another controller's settings, as for switches (§12) | a real one's settings give the same networks |
+| 7d | Wi-Fi on one real access point, then the rest | an SSID on a VLAN set from the page; clients get that network's address |
 | 8 | More models: ⏳ one configuration for all switches, with PoE (§10), done in QEMU | on a real switch with PoE |
 
 Negative controls: a wrong key, a replayed packet and an unadopted device get no configuration;
@@ -397,3 +407,28 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
   whose own VLAN is not known yet (§11).
 - **Tests**: what leatos writes comes back the same (unit test, fuzz `unifi_control`), any text
   gives settings that can be sent (fuzz), `UNIFI_TEST_TAKE=1`, `web/test/unifi.test.ts`.
+
+## 13. Access points: watched, as built (step 7a)
+
+- **What is shown**: per Wi-Fi network and radio the band, channel, width, power, how busy the
+  channel is and the clients with signal and speed; names and addresses from the DHCP leases,
+  otherwise as the access point says. Nothing can be set yet: an adopted or taken over access point
+  is sent its key and no configuration.
+- **From the reports**: `radio_table` and `vap_table` with `sta_table` (`unifi_proto::report`), at
+  most 4 radios, 16 networks and 128 clients on each.
+- **Reports about an event** (`inform_as_notif`) come in between and have neither table: the router
+  keeps what the last full one said.
+- **Mesh**: an access point can carry others by radio, over a hidden network (`usage` =
+  `downlink`). The page warns when one hangs on it: a configuration without that network cuts it
+  off.
+- **Seen on a U6 Pro** (`UAP6MP`, 8.8.16, 2026-12-24, read only, under a UniFi controller): reports
+  are zlib and AES-GCM, about 12 KB, and open with its key. Every second there, because that
+  controller asks for it; here every 10 s. No ports in them.
+- **Its configuration**, for step 7b (580 lines): `radio.N` (channel, mode, power), `aaa.N` and
+  `wireless.N` for each network on each radio, one bridge per VLAN (`br0.V` with `eth0.V` and the
+  networks' interfaces), `vlan.N`, `netconf.N`, `ebtables` rules that drop tagged frames from
+  clients, the mesh as one more hidden network. Wi-Fi passwords are in it in clear.
+- **Open**: which of those lines it needs; whether it takes a configuration without a restart; what
+  it does with a wrong one. To be tried on one that nothing hangs on.
+- **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh`, unit tests, fuzz `unifi_proto`,
+  `web/test/unifi.test.ts`.

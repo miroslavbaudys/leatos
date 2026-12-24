@@ -28,6 +28,9 @@
 # Another model (UNIFI_TEST_MODEL): sent nothing until it is allowed; then the
 #   defaults first, for every port it has, and the port settings only once
 #   every port is back (control: a port without its link holds them up); PoE off.
+# Access point (UNIFI_TEST_MODEL="UAP6MP 0 0"): its Wi-Fi in the status, also
+#   after a report about an event, which names none; it is sent nothing.
+#   Control, by hand: `Control::inform` that keeps nothing fails it.
 # Take over (UNIFI_TEST_TAKE): nothing without its key, or with a wrong one
 #   (control); then ours, its old settings read into ports (changes
 #   nothing), and sent nothing until the config names it; the port
@@ -272,6 +275,25 @@ cp "$WORK/resp" "$WORK/backup.toml"
 
 echo "== configure"
 check "a device the config does not name is sent nothing" "none 0 $PORTS" "$(config state) $(sent) $(config ports)"
+if [[ "$MODEL" == UAP* ]]; then
+  # What the page shows of it: networks, clients on the first, mesh links, how busy.
+  wifi() {
+    curl -s -m 5 -u "$AUTH" -o "$WORK/status" "$URL/api/status" || true
+    python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1]))["unifi"]["devices"][0]
+print(len(d["wifis"]), *[(c["mac"], c["signal"], c["rate"]) for w in d["wifis"][:1] for c in w["clients"]], sum(w["mesh"] for w in d["wifis"]), [r["busy"] for r in d["radios"]])' "$WORK/status" 2>/dev/null || echo "no status"
+  }
+  WANT="3 ('02:00:00:00:01:01', -56, 455800) 1 [41, 2]"
+  for _ in $(seq 1 10); do [[ "$(wifi)" == "$WANT" ]] && break; sleep 1; done
+  check "an access point: its Wi-Fi networks, clients and radios" "$WANT" "$(wifi)"
+  # Every second report is about an event and names no Wi-Fi.
+  check "  ... still there after reports about events" "12 $WANT" "$(for _ in $(seq 1 12); do wifi; sleep 0.7; done | sort | uniq -c | sed 's/^ *//')"
+  check "  ... named in the config: sent nothing" "200 refused 0" "$(save '' '') $(wait_config 10 refused) $(sent)"
+  check "forget -> 200, and it is told to reset" "200 1" "$(act forget "$MAC") $(for _ in $(seq 1 20); do grep -q 'fake: reset' "$WORK/fake.log" && break; sleep 1; done; grep -c 'fake: reset' "$WORK/fake.log" || true)"
+  stop
+  [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, $MODEL): PASS" || { echo "UNIFI TEST ($ARCH, $MODEL): FAIL"; exit 1; }
+  exit 0
+fi
 if [[ -n "${UNIFI_TEST_MODEL:-}" ]]; then
   P="[[unifi.device.port]]
 port = 2

@@ -116,9 +116,17 @@ export interface UnifiDevice {
   base?: string | null;
   /** Of a switch whose ports can be set; hosts: devices seen on it. */
   ports?: UnifiPort[];
+  /** Of an access point. */
+  radios?: UnifiRadio[]; wifis?: UnifiWifi[];
   model: string; version: string; hostname: string; ip: string | null; network: string;
   uptime_s: number; seen_s: number | null;
 }
+/** band: ng (2.4 GHz), na (5 GHz), 6e; busy: its channel, by anyone, percent. */
+export interface UnifiRadio { band: string; busy: number }
+/** One Wi-Fi network on one radio; mesh: for access points that hang on this one by radio. width MHz, power dBm. */
+export interface UnifiWifi { ssid: string; band: string; up: boolean; channel: number; width: number; power: number; mesh: boolean; clients: UnifiClient[] }
+/** signal dBm; rate kbit/s, to the client. */
+export interface UnifiClient { mac: string; hostname: string; ip: string; signal: number; rate: number; idle_s: number }
 export interface UnifiPort { port: number; up: boolean; speed: number; uplink: boolean; hosts: number;
   /** VLANs its devices were heard in within 30 s; 1: the switch's own network. */
   vlans?: number[];

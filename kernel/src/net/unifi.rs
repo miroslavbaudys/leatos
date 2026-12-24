@@ -43,6 +43,7 @@ use proto_tcp::{Handle, Socket, State, Tcp};
 use unifi_control::import;
 use unifi_control::switch::{self, Login, Support};
 use unifi_control::{Check, Control, ControlError, Delivery, Now, Place, Saved, saved};
+use unifi_proto::report::Wifi;
 use unifi_proto::packet::MAX_PACKET;
 use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Key, Mac, Packet, discovery};
 
@@ -104,6 +105,37 @@ fn support_json(s: Option<Support>) -> &'static str {
         Some(Support::Untested) => "\"untested\"",
         None => "null",
     }
+}
+
+/// A Wi-Fi network of an access point, as it is now.
+fn wifi_json(w: &Wifi) -> String {
+    let clients: Vec<String> = w
+        .clients
+        .iter()
+        .filter(|c| c.mac != [0; 6])
+        .map(|c| {
+            format!(
+                "{{\"mac\":\"{}\",\"hostname\":{},\"ip\":{},\"signal\":{},\"rate\":{},\"idle_s\":{}}}",
+                mac_text(c.mac),
+                json_str(&c.hostname),
+                json_str(&c.ip),
+                c.signal,
+                c.tx_rate,
+                c.idle_secs
+            )
+        })
+        .collect();
+    format!(
+        "{{\"ssid\":{},\"band\":{},\"up\":{},\"channel\":{},\"width\":{},\"power\":{},\"mesh\":{},\"clients\":[{}]}}",
+        json_str(&w.ssid),
+        json_str(&w.band),
+        w.up,
+        w.channel,
+        w.width,
+        w.power,
+        w.usage == "downlink",
+        clients.join(",")
+    )
 }
 
 fn random() -> [u8; 16] {
@@ -713,14 +745,19 @@ impl Unifi {
                         )
                     })
                     .collect();
+                let radios: Vec<String> =
+                    r.map_or(&[][..], |r| &r.radios).iter().map(|r| format!("{{\"band\":{},\"busy\":{}}}", json_str(&r.band), r.air.busy)).collect();
+                let wifis: Vec<String> = r.map_or(&[][..], |r| &r.wifis).iter().map(wifi_json).collect();
                 let (config, problem) = self.config_state(d);
                 format!(
-                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"ports\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
+                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
                     mac_text(d.mac()),
                     support_json(kind.as_ref().map(|k| k.support)),
                     problem.map_or("null".into(), |p| json_str(&p)),
                     base.map_or("null".into(), |b| json_str(&b)),
                     ports.join(","),
+                    radios.join(","),
+                    wifis.join(","),
                     d.foreign(),
                     text(|r| &r.model),
                     text(|r| &r.version),

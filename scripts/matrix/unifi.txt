@@ -11,6 +11,8 @@ adopt-8-poe              UNIFI_TEST_MODEL="US8P60 8 4" scripts/unifi-test.sh
 adopt-16-poe-x86         LEATOS_ARCH=x86_64 UNIFI_TEST_MODEL="USL16LPB 16 8" scripts/unifi-test.sh
 adopt-24                 UNIFI_TEST_MODEL="USL24PB 24 16" scripts/unifi-test.sh
 adopt-52-poe             UNIFI_TEST_MODEL="US48PRO 52 48" scripts/unifi-test.sh
+ap                       UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh
+ap-x86-smp4              LEATOS_ARCH=x86_64 QEMU_SMP=4 UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh
 take                     UNIFI_TEST_TAKE=1 scripts/unifi-test.sh
 take-flex                UNIFI_TEST_TAKE=1 UNIFI_TEST_MODEL="USF5P 5 4" scripts/unifi-test.sh
 take-x86-smp4            UNIFI_TEST_TAKE=1 LEATOS_ARCH=x86_64 QEMU_SMP=4 scripts/unifi-test.sh

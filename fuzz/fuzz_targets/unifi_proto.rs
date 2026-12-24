@@ -7,7 +7,7 @@
 use libfuzzer_sys::fuzz_target;
 use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::{MAX_JSON, seal, seal_report, seal_report_snappy};
-use unifi_proto::report::{MAX_HOSTS, MAX_PORTS};
+use unifi_proto::report::{MAX_CLIENTS, MAX_HOSTS, MAX_PORTS, MAX_RADIOS, MAX_WIFIS};
 use unifi_proto::snappy;
 use unifi_proto::{Key, Mac, MgmtCfg, Packet, Reply, Report, discovery};
 
@@ -23,6 +23,12 @@ fn check(json: &[u8], mac: Mac) {
     }
     for p in &r.ports {
         assert!(p.hosts.len() <= MAX_HOSTS && p.name.len() <= TEXT);
+    }
+    assert!(r.radios.len() <= MAX_RADIOS && r.wifis.len() <= MAX_WIFIS);
+    assert!(r.radios.iter().all(|r| r.air.busy <= 100));
+    for w in &r.wifis {
+        assert!(w.clients.len() <= MAX_CLIENTS && w.ssid.len() <= TEXT);
+        assert!(w.clients.iter().all(|c| c.hostname.len() <= TEXT && c.ip.len() <= TEXT));
     }
 }
 

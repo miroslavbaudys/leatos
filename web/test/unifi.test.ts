@@ -224,3 +224,21 @@ test("the old controller's settings fill in the form, and only that", async () =
   show({ ...on(), devices: [ours({ base: "lan", ports: [1, 2, 3, 8].map(port) })] });
   assert.doesNotMatch(adopted().textContent, /Fill in the ports/, "only for one taken over");
 });
+
+test("an access point: its Wi-Fi and clients, only watched", () => {
+  const mac = "02:00:00:00:00:0c", c = (o = {}) => ({ mac: "02:00:00:00:01:01", hostname: "<b>x</b>", ip: "", signal: -56, rate: 455800, idle_s: 2, ...o });
+  const w = (o = {}) => ({ ssid: "Home", band: "na", up: true, channel: 48, width: 40, power: 17, mesh: false, clients: [] as any[], ...o });
+  const ap = (wifis: any[]) => ({ ...on(), devices: [ours({ mac, model: "UAP6MP", support: null, ports: [], radios: [{ band: "na", busy: 7 }], wifis })] });
+  show(ap([w({ ssid: "vwire-1", mesh: true, clients: [c({ mac: "02:00:00:00:01:02", signal: -80 })] }), w({ clients: [c()] }), w({ ssid: "Off", band: "ng", up: false })]));
+  assert.deepEqual(labels(adopted()), ["Wi-Fi", "Forget"]);
+  adopted().querySelector("button").click();
+  const text = adopted().textContent;
+  assert.match(text, /Another access point hangs on this one by radio/);
+  assert.match(text, /Home5 GHz48 40 MHz17 dBm7 %1Off2\.4 GHzoff–0Mesh link5 GHz/);
+  assert.match(text, /<b>x<\/b> 02:00:00:00:01:01.*-56 dBm456 Mbit\/s/);
+  assert.equal(adopted().querySelectorAll("td.warn").length, 1); // the weak one
+  assert.equal(adopted().querySelector("input"), null);
+  show(ap([w()]));
+  assert.doesNotMatch(adopted().textContent, /by radio/);
+  adopted().querySelector("button").click();
+});

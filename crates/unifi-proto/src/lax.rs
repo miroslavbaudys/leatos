@@ -43,6 +43,15 @@ impl Scalar {
         self.u64().try_into().unwrap_or_default()
     }
 
+    /// One that may be below zero; one that does not fit counts as missing.
+    pub fn signed(&self) -> i32 {
+        match self {
+            Scalar::Int(n) => (*n).try_into().unwrap_or(0),
+            Scalar::Text(s) => s.parse().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
     pub fn bool(&self) -> bool {
         match self {
             Scalar::Bool(b) => *b,

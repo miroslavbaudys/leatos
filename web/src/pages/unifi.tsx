@@ -14,7 +14,7 @@ import { cfgOrig, updatePending } from "../config";
 import { $, dur } from "../lib/util";
 import { readNets } from "./networks";
 import type { UnifiDeviceCfg, UnifiPortCfg } from "../types/config";
-import type { Status, UnifiDevice, UnifiPort, UnifiWaiting } from "../types/status";
+import type { Status, UnifiDevice, UnifiPort, UnifiWaiting, UnifiWifi } from "../types/status";
 
 type Act = "adopt" | "take" | "forget" | "drop" | "retry";
 
@@ -253,6 +253,36 @@ function Ports({ d }: { d: UnifiDevice }) {
   </>;
 }
 
+// ---- Access points
+const BANDS: Record<string, string> = { ng: "2.4 GHz", na: "5 GHz", "6e": "6 GHz" };
+const band = (b: string) => BANDS[b] ?? (b || "–");
+const isAp = (d: UnifiDevice) => !!(d.radios?.length || d.wifis?.length);
+
+function Wifi({ d }: { d: UnifiDevice }) {
+  const wifis = [...d.wifis ?? []].sort((a, b) => Number(a.mesh) - Number(b.mesh) || a.ssid.localeCompare(b.ssid) || a.band.localeCompare(b.band));
+  const label = (w: UnifiWifi) => w.mesh ? "Mesh link" : w.ssid || "no name";
+  const clients = wifis.flatMap((w) => w.clients.map((c) => ({ w, c, lease: last?.dhcp_leases?.find((l) => l.mac === c.mac) })));
+  const linked = clients.filter(({ w }) => w.mesh).length;
+  return <>
+    {linked > 0 && <p class="warn">{linked === 1 ? "Another access point hangs" : `${linked} other access points hang`} on this one by radio: it is offline whenever this one is.</p>}
+    <div class="tw"><table class="etab">
+      <tr>{["Wi-Fi", "Band", "Channel", "Power", "Channel busy", "Clients"].map((h) => <th>{h}</th>)}</tr>
+      {wifis.map((w) => <tr><td>{label(w)}</td><td>{band(w.band)}</td>
+        {w.up ? <><td>{w.channel}<small> {w.width} MHz</small></td><td>{w.power} dBm</td></> : <td colSpan={2} class="muted">off</td>}
+        <td>{(() => { const r = d.radios?.find((r) => r.band === w.band); return r ? `${r.busy} %` : "–"; })()}</td><td>{w.clients.length}</td></tr>)}
+    </table></div>
+    {clients.length > 0 && <div class="tw"><table class="etab">
+      <tr>{["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard"].map((h) => <th>{h}</th>)}</tr>
+      {clients.map(({ w, c, lease }) => <tr>
+        <td>{lease?.hostname || c.hostname || <span class="muted">no name</span>}<small class="mono"> {c.mac}</small></td>
+        <td class="mono">{lease?.ip || c.ip || "–"}</td><td>{label(w)}<small> {band(w.band)}</small></td>
+        <td class={c.signal < -75 ? "warn" : undefined} title="Closer to 0 is better; below −75 dBm is weak.">{c.signal ? `${c.signal} dBm` : "–"}</td>
+        <td>{c.rate ? `${Math.round(c.rate / 1000)} Mbit/s` : "–"}</td><td>{seen(c.idle_s)}</td></tr>)}
+    </table></div>}
+    <p class="hint">Only watched: this router cannot set up Wi-Fi yet.</p>
+  </>;
+}
+
 function Table<D extends UnifiDevice | UnifiWaiting>({ list, state, buttons, below }:
   { list: D[]; state: (d: D) => [string, string]; buttons: (d: D) => [string, () => void][]; below?: (d: D) => ComponentChildren }) {
   return <div class="tw"><table class="ctab">
@@ -282,12 +312,12 @@ function draw() {
   $("unificard").hidden = !ours.length;
   render(<Table list={ours} state={adoptedState} buttons={(d) => [
     ...(d.state === "reset" && can ? [["Adopt again", () => adopt(d)] as [string, () => void]] : []),
-    ...(d.ports?.length ? [[openMacs.has(d.mac) ? "Close" : "Ports", () => {
+    ...(d.ports?.length || isAp(d) ? [[openMacs.has(d.mac) ? "Close" : isAp(d) ? "Wi-Fi" : "Ports", () => {
       if (!openMacs.delete(d.mac)) openMacs.add(d.mac);
       draw();
     }] as [string, () => void]] : []),
     [d.state === "leaving" ? "Remove now" : d.foreign && d.state === "adopted" ? "Let go" : "Forget", () => forget(d)],
-  ]} below={(d) => openMacs.has(d.mac) && d.ports?.length ? <tr class="oedit"><td colSpan={8}><Ports d={d} /></td></tr> : null} />, $("unifiadopted"));
+  ]} below={(d) => openMacs.has(d.mac) && (isAp(d) || d.ports?.length) ? <tr class="oedit"><td colSpan={8}>{isAp(d) ? <Wifi d={d} /> : <Ports d={d} />}</td></tr> : null} />, $("unifiadopted"));
   render(!u ? <p class="hint">Off. Turn it on below to look for UniFi switches and access points.</p>
     : <>
       {list.length ? <Table list={list} state={waitingState} buttons={(d) => !can ? [] : d.factory ? [["Adopt", () => adopt(d)]] : d.reports ? [["Take over", () => take(d)]] : []} />

@@ -634,8 +634,14 @@ impl Control {
         let running = report.cfgversion.clone();
         let switch = is_switch(&report);
         // A USC-8's first report after its inform address changed lists none.
-        if report.ports.is_empty() && let Some(old) = d.report.take() {
-            report.ports = old.ports;
+        if let Some(old) = d.report.take() {
+            if report.ports.is_empty() {
+                report.ports = old.ports;
+            }
+            // An access point's reports about an event have neither.
+            if report.radios.is_empty() && report.wifis.is_empty() {
+                (report.radios, report.wifis) = (old.radios, old.wifis);
+            }
         }
         d.report = Some(report);
         let router = place.router;

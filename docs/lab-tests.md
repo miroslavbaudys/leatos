@@ -721,6 +721,9 @@ direction moved under 1 Mbit/s.
   restart. `UNIFI_TEST_TAKE=1`: another controller's switch taken over with its key (§11): nothing
   with a wrong one or before it hears the router (controls), then its port settings at once; a USW
   Flex (`UNIFI_TEST_MODEL="USF5P 5 4"`) without spanning tree settings.
+  `UNIFI_TEST_MODEL="UAP6MP 0 0"`: an access point (§13), its Wi-Fi networks and clients in the
+  status, also after reports about events, which name none; it is sent nothing. Control, by hand: a
+  `Control::inform` that keeps nothing of the last report fails it.
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
   servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its
   RTC was checked against a stratum 2 source an hour ago; it logs that it holds the RTC's time and

@@ -930,6 +930,25 @@ fn a_device_is_taken_over_with_its_key() {
     assert_eq!(c.first(MAC, true, at(70)), None);
 }
 
+/// An access point's report about an event names no Wi-Fi: what it said before stays.
+#[test]
+fn an_event_keeps_the_wifi() {
+    let (mut c, mut d) = adopted();
+    let said = |c: &Control| c.device(MAC).unwrap().report.as_ref().map(|r| (r.radios.len(), r.wifis.len()));
+    let mut send = |c: &mut Control, more: &str, n: u8| {
+        let j = format!(r#"{{"mac":"02:00:00:00:00:08","model":"UAP6MP","cfgversion":"{}"{more}}}"#, d.version);
+        let a = c.inform(&seal_report(MAC, &d.key, true, [n; 16], j.as_bytes()), place(), [n; 16], at(n.into()));
+        d.take(&a);
+    };
+    send(&mut c, r#","radio_table":[{"radio":"ng"}],"vap_table":[{"essid":"a"},{"essid":"b"}]"#, 1);
+    assert_eq!(said(&c), Some((1, 2)));
+    send(&mut c, r#","inform_as_notif":true"#, 2);
+    assert_eq!(said(&c), Some((1, 2)));
+    // The last network was turned off: that is no event.
+    send(&mut c, r#","radio_table":[{"radio":"ng"}],"vap_table":[]"#, 3);
+    assert_eq!(said(&c), Some((1, 0)));
+}
+
 /// Reset before its key was used: the factory key takes nothing over.
 #[test]
 fn a_device_reset_before_it_is_taken_over() {

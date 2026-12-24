@@ -1665,10 +1665,10 @@
       const pts = (f5) => s4.map((d4, i4) => `${x4(i4).toFixed(1)},${y5(f5(d4)).toFixed(1)}`);
       const dp = pts((d4) => d4[1]), sv = pts((d4) => d4[1] + d4[2]), tot = pts((d4) => Math.max(d4[0], d4[1] + d4[2]));
       const x0 = x4(0).toFixed(1), xn = x4(s4.length - 1).toFixed(1), y0 = y5(0);
-      const band = (top, bottom) => `M${top.join("L")}L${bottom.slice().reverse().join("L")}Z`;
+      const band2 = (top, bottom) => `M${top.join("L")}L${bottom.slice().reverse().join("L")}Z`;
       g4 += `<path d="M${x0},${y0}L${dp.join("L")}L${xn},${y0}Z" fill="var(--s1)" fill-opacity=".16"/>`;
-      g4 += `<path d="${band(sv, dp)}" fill="var(--s2)" fill-opacity=".16"/>`;
-      g4 += `<path d="${band(tot, sv)}" fill="var(--s3)" fill-opacity=".16"/>`;
+      g4 += `<path d="${band2(sv, dp)}" fill="var(--s2)" fill-opacity=".16"/>`;
+      g4 += `<path d="${band2(tot, sv)}" fill="var(--s3)" fill-opacity=".16"/>`;
       for (const [p4, col] of [[tot, "--s3"], [sv, "--s2"], [dp, "--s1"]]) {
         g4 += `<polyline points="${p4.join(" ")}" fill="none" stroke="var(${col})" stroke-width="2" stroke-linejoin="round"/>`;
       }
@@ -4604,6 +4604,71 @@
       ] })
     ] });
   }
+  var BANDS = { ng: "2.4 GHz", na: "5 GHz", "6e": "6 GHz" };
+  var band = (b3) => BANDS[b3] ?? (b3 || "–");
+  var isAp = (d4) => !!(d4.radios?.length || d4.wifis?.length);
+  function Wifi({ d: d4 }) {
+    const wifis = [...d4.wifis ?? []].sort((a5, b3) => Number(a5.mesh) - Number(b3.mesh) || a5.ssid.localeCompare(b3.ssid) || a5.band.localeCompare(b3.band));
+    const label = (w4) => w4.mesh ? "Mesh link" : w4.ssid || "no name";
+    const clients = wifis.flatMap((w4) => w4.clients.map((c4) => ({ w: w4, c: c4, lease: last?.dhcp_leases?.find((l4) => l4.mac === c4.mac) })));
+    const linked = clients.filter(({ w: w4 }) => w4.mesh).length;
+    return /* @__PURE__ */ a2($2, { children: [
+      linked > 0 && /* @__PURE__ */ a2("p", { class: "warn", children: [
+        linked === 1 ? "Another access point hangs" : `${linked} other access points hang`,
+        " on this one by radio: it is offline whenever this one is."
+      ] }),
+      /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
+        /* @__PURE__ */ a2("tr", { children: ["Wi-Fi", "Band", "Channel", "Power", "Channel busy", "Clients"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+        wifis.map((w4) => /* @__PURE__ */ a2("tr", { children: [
+          /* @__PURE__ */ a2("td", { children: label(w4) }),
+          /* @__PURE__ */ a2("td", { children: band(w4.band) }),
+          w4.up ? /* @__PURE__ */ a2($2, { children: [
+            /* @__PURE__ */ a2("td", { children: [
+              w4.channel,
+              /* @__PURE__ */ a2("small", { children: [
+                " ",
+                w4.width,
+                " MHz"
+              ] })
+            ] }),
+            /* @__PURE__ */ a2("td", { children: [
+              w4.power,
+              " dBm"
+            ] })
+          ] }) : /* @__PURE__ */ a2("td", { colSpan: 2, class: "muted", children: "off" }),
+          /* @__PURE__ */ a2("td", { children: (() => {
+            const r4 = d4.radios?.find((r5) => r5.band === w4.band);
+            return r4 ? `${r4.busy} %` : "–";
+          })() }),
+          /* @__PURE__ */ a2("td", { children: w4.clients.length })
+        ] }))
+      ] }) }),
+      clients.length > 0 && /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
+        /* @__PURE__ */ a2("tr", { children: ["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+        clients.map(({ w: w4, c: c4, lease }) => /* @__PURE__ */ a2("tr", { children: [
+          /* @__PURE__ */ a2("td", { children: [
+            lease?.hostname || c4.hostname || /* @__PURE__ */ a2("span", { class: "muted", children: "no name" }),
+            /* @__PURE__ */ a2("small", { class: "mono", children: [
+              " ",
+              c4.mac
+            ] })
+          ] }),
+          /* @__PURE__ */ a2("td", { class: "mono", children: lease?.ip || c4.ip || "–" }),
+          /* @__PURE__ */ a2("td", { children: [
+            label(w4),
+            /* @__PURE__ */ a2("small", { children: [
+              " ",
+              band(w4.band)
+            ] })
+          ] }),
+          /* @__PURE__ */ a2("td", { class: c4.signal < -75 ? "warn" : void 0, title: "Closer to 0 is better; below −75 dBm is weak.", children: c4.signal ? `${c4.signal} dBm` : "–" }),
+          /* @__PURE__ */ a2("td", { children: c4.rate ? `${Math.round(c4.rate / 1e3)} Mbit/s` : "–" }),
+          /* @__PURE__ */ a2("td", { children: seen(c4.idle_s) })
+        ] }))
+      ] }) }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: "Only watched: this router cannot set up Wi-Fi yet." })
+    ] });
+  }
   function Table({ list, state, buttons, below }) {
     return /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "ctab", children: [
       /* @__PURE__ */ a2("tr", { children: ["Device", "Model", "Address", "Network", "Firmware", "State", "Seen", ""].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
@@ -4650,12 +4715,12 @@
     $("unificard").hidden = !ours2.length;
     J(/* @__PURE__ */ a2(Table, { list: ours2, state: adoptedState, buttons: (d4) => [
       ...d4.state === "reset" && can ? [["Adopt again", () => adopt(d4)]] : [],
-      ...d4.ports?.length ? [[openMacs.has(d4.mac) ? "Close" : "Ports", () => {
+      ...d4.ports?.length || isAp(d4) ? [[openMacs.has(d4.mac) ? "Close" : isAp(d4) ? "Wi-Fi" : "Ports", () => {
         if (!openMacs.delete(d4.mac)) openMacs.add(d4.mac);
         draw();
       }]] : [],
       [d4.state === "leaving" ? "Remove now" : d4.foreign && d4.state === "adopted" ? "Let go" : "Forget", () => forget(d4)]
-    ], below: (d4) => openMacs.has(d4.mac) && d4.ports?.length ? /* @__PURE__ */ a2("tr", { class: "oedit", children: /* @__PURE__ */ a2("td", { colSpan: 8, children: /* @__PURE__ */ a2(Ports, { d: d4 }) }) }) : null }), $("unifiadopted"));
+    ], below: (d4) => openMacs.has(d4.mac) && (isAp(d4) || d4.ports?.length) ? /* @__PURE__ */ a2("tr", { class: "oedit", children: /* @__PURE__ */ a2("td", { colSpan: 8, children: isAp(d4) ? /* @__PURE__ */ a2(Wifi, { d: d4 }) : /* @__PURE__ */ a2(Ports, { d: d4 }) }) }) : null }), $("unifiadopted"));
     J(
       !u4 ? /* @__PURE__ */ a2("p", { class: "hint", children: "Off. Turn it on below to look for UniFi switches and access points." }) : /* @__PURE__ */ a2($2, { children: [
         list.length ? /* @__PURE__ */ a2(Table, { list, state: waitingState, buttons: (d4) => !can ? [] : d4.factory ? [["Adopt", () => adopt(d4)]] : d4.reports ? [["Take over", () => take(d4)]] : [] }) : /* @__PURE__ */ a2("p", { class: "hint", children: [

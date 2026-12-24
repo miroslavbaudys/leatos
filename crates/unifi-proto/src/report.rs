@@ -1,4 +1,5 @@
-//! What a device reports: itself, its ports, and the hosts seen on them.
+//! What a device reports: itself, its ports and the hosts seen on them; an
+//! access point its radios, its Wi-Fi networks and their clients.
 //! Only what the router uses is kept; the rest (statistics of the firmware,
 //! mostly) is skipped. Every field may be missing.
 
@@ -13,6 +14,10 @@ use crate::{Error, Mac, parse_mac};
 pub const MAX_PORTS: usize = 64;
 /// Most hosts kept per port.
 pub const MAX_HOSTS: usize = 256;
+/// Most radios and Wi-Fi networks kept (one per name and radio), and clients per network.
+pub const MAX_RADIOS: usize = 4;
+pub const MAX_WIFIS: usize = 16;
+pub const MAX_CLIENTS: usize = 128;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
@@ -32,6 +37,52 @@ pub struct Report {
     pub uptime_secs: u64,
     pub inform_url: String,
     pub ports: Vec<Port>,
+    /// Of an access point; none in the short reports it sends about an event.
+    pub radios: Vec<Radio>,
+    pub wifis: Vec<Wifi>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Radio {
+    /// `ng` = 2.4 GHz, `na` = 5 GHz, `6e` = 6 GHz.
+    pub band: String,
+    pub air: Air,
+}
+
+/// How busy a radio's channel is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Air {
+    /// By anyone, in percent.
+    pub busy: u8,
+}
+
+/// One Wi-Fi network on one radio.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wifi {
+    pub ssid: String,
+    /// As [`Radio::band`].
+    pub band: String,
+    pub up: bool,
+    pub channel: u16,
+    /// MHz.
+    pub width: u16,
+    /// dBm.
+    pub power: i32,
+    /// `user`, or `downlink`: for access points that hang on this one by radio.
+    pub usage: String,
+    pub clients: Vec<Client>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Client {
+    pub mac: Mac,
+    pub hostname: String,
+    pub ip: String,
+    /// dBm.
+    pub signal: i32,
+    /// To the client, kbit/s.
+    pub tx_rate: u32,
+    pub idle_secs: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -109,6 +160,8 @@ impl Record for Report {
             "uptime" => self.uptime_secs = m.next_value::<Scalar>()?.u64(),
             "inform_url" => self.inform_url = m.next_value::<Scalar>()?.text(),
             "port_table" => self.ports = m.next_value::<List<Port, MAX_PORTS>>()?.0,
+            "radio_table" => self.radios = m.next_value::<List<Radio, MAX_RADIOS>>()?.0,
+            "vap_table" => self.wifis = m.next_value::<List<Wifi, MAX_WIFIS>>()?.0,
             _ => drop(m.next_value::<IgnoredAny>()?),
         }
         Ok(())
@@ -146,6 +199,59 @@ impl Record for Host {
             "vlan" => self.vlan = m.next_value::<Scalar>()?.num(),
             "ip" => self.ip = m.next_value::<Scalar>()?.text(),
             "age" => self.age_secs = m.next_value::<Scalar>()?.num(),
+            _ => drop(m.next_value::<IgnoredAny>()?),
+        }
+        Ok(())
+    }
+}
+
+impl Record for Radio {
+    fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, m: &mut A) -> Result<(), A::Error> {
+        match key {
+            "radio" => self.band = m.next_value::<Scalar>()?.text(),
+            "athstats" => self.air = m.next_value::<Object<Air>>()?.0.unwrap_or_default(),
+            _ => drop(m.next_value::<IgnoredAny>()?),
+        }
+        Ok(())
+    }
+}
+
+impl Record for Air {
+    fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, m: &mut A) -> Result<(), A::Error> {
+        match key {
+            "cu_total" => self.busy = m.next_value::<Scalar>()?.num::<u8>().min(100),
+            _ => drop(m.next_value::<IgnoredAny>()?),
+        }
+        Ok(())
+    }
+}
+
+impl Record for Wifi {
+    fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, m: &mut A) -> Result<(), A::Error> {
+        match key {
+            "essid" => self.ssid = m.next_value::<Scalar>()?.text(),
+            "radio" => self.band = m.next_value::<Scalar>()?.text(),
+            "up" => self.up = m.next_value::<Scalar>()?.bool(),
+            "channel" => self.channel = m.next_value::<Scalar>()?.num(),
+            "bw" => self.width = m.next_value::<Scalar>()?.num(),
+            "tx_power" => self.power = m.next_value::<Scalar>()?.signed(),
+            "usage" => self.usage = m.next_value::<Scalar>()?.text(),
+            "sta_table" => self.clients = m.next_value::<List<Client, MAX_CLIENTS>>()?.0,
+            _ => drop(m.next_value::<IgnoredAny>()?),
+        }
+        Ok(())
+    }
+}
+
+impl Record for Client {
+    fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, m: &mut A) -> Result<(), A::Error> {
+        match key {
+            "mac" => self.mac = mac(m)?,
+            "hostname" => self.hostname = m.next_value::<Scalar>()?.text(),
+            "ip" => self.ip = m.next_value::<Scalar>()?.text(),
+            "signal" => self.signal = m.next_value::<Scalar>()?.signed(),
+            "tx_rate" => self.tx_rate = m.next_value::<Scalar>()?.num(),
+            "idletime" => self.idle_secs = m.next_value::<Scalar>()?.num(),
             _ => drop(m.next_value::<IgnoredAny>()?),
         }
         Ok(())
