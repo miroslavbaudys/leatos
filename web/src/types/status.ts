@@ -109,7 +109,9 @@ export interface Status {
 export interface UnifiDevice {
   mac: string; state: "adopting" | "adopted" | "reset" | "leaving";
   /** Its configuration ([[unifi.device]]); none: not configured from here; problem: why it is refused. */
-  config?: "none" | "refused" | "waiting" | "sent" | "applied" | "failed"; problem?: string | null;
+  config?: "none" | "refused" | "waiting" | "sent" | "checking" | "applied" | "failed"; problem?: string | null;
+  /** The network that is untagged for it; not the one it is in after a move to a tagged one. */
+  base?: string | null;
   /** Of a switch whose ports can be set; hosts: devices seen on it. */
   ports?: UnifiPort[];
   model: string; version: string; hostname: string; ip: string | null; network: string;

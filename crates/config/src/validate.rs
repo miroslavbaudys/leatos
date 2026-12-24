@@ -807,6 +807,18 @@ fn unifi_devices(c: &Config, x: &mut Issues) {
             x.add(format!("{at}.mac"), format!("{} is listed twice", d.mac));
         }
         name(x, format!("{at}.name"), &d.name);
+        if let Some(m) = &d.management {
+            let why = match c.network(m) {
+                None => Some(format!("there is no network \"{m}\"")),
+                Some(n) if n.vlan == 0 => Some("must be a network with a VLAN; leave it out for the untagged one".into()),
+                Some(n) if !n.dhcp.enabled => Some(format!("\"{m}\" has no DHCP: the device would have no address")),
+                Some(n) if u.enabled && !c.unifi_on(n) => Some(format!("the zone of \"{m}\" does not allow \"unifi\"")),
+                Some(_) => None,
+            };
+            if let Some(why) = why {
+                x.add(format!("{at}.management"), why);
+            }
+        }
         for (k, p) in d.ports.iter().enumerate() {
             let at = format!("{at}.port[{k}]");
             if p.port == 0 || usize::from(p.port) > MAX_UNIFI {

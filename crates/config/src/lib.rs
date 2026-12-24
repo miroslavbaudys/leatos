@@ -1637,7 +1637,11 @@ pub struct UnifiDevice {
     /// Shown instead of its own.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
-    /// Ports not listed are in the switch's own network and carry all
+    /// The network of its own address, with a VLAN; without: the untagged
+    /// one, where it is adopted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub management: Option<String>,
+    /// Ports not listed are in the switch's untagged network and carry all
     /// others tagged.
     #[serde(rename = "port", default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<UnifiPort>,
@@ -1654,7 +1658,7 @@ pub struct UnifiPort {
     /// `false`: switched off, no link.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub enabled: bool,
-    /// The untagged network; without: the one the switch itself is in.
+    /// The untagged network; without: the switch's untagged one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<String>,
     /// Networks carried tagged; without: all others, `[]`: none.

@@ -61,12 +61,13 @@ enabled = true
 [[unifi.device]]
 mac = "02:00:00:00:00:01"
 name = "Office switch"
+management = "mgmt"      # the network of its own address (§9); left out: the untagged one
 
 [[unifi.device.port]]
 port = 3
 name = "TV"
 enabled = true           # false: no link
-network = "iot"          # untagged; left out: the network the switch itself is in
+network = "iot"          # untagged; left out: the switch's untagged network
 tagged = []              # other networks, tagged; left out: all of them
 
 [[unifi.wifi]]
@@ -240,3 +241,36 @@ without the VLAN lines the VLAN test must fail.
   there, 0 of 10 in another VLAN; off and on again; 0 of 169 pings lost through the switch and to
   it over three saves. Confirmed after 5 to 31 s (it reports every 10 to 15 s).
 - **Tests**: `scripts/unifi-test.sh` (*configure*), `web/test/unifi.test.ts`.
+
+## 9. Management network: as built
+
+A switch is adopted in its untagged network. `management` puts its own address into a tagged one,
+for example one without internet whose zone allows only `dhcp`, `dns`, `ntp` and `unifi`.
+
+- **Moved only if it can come back**: the switch first gets everything but the move, so it carries
+  the network. It is moved when one of its reports lists the router's MAC address in that VLAN,
+  heard in the last 60 s. The router broadcasts there after each report, so that there is something
+  to hear. Until then `/api/status` has `config` = `checking` and says which VLAN is missing.
+- **One configuration** changes `switch.managementvlan` and the inform address to the router's
+  address in the new network. It counts as applied only once the switch reports **from there**.
+- **The way back** (or on to another network) is the same: `management` left out is the untagged
+  network, and it is checked as well.
+- **The untagged network** (VLAN 1 at the switch) stays the router port's untagged one; ports keep
+  their settings. A switch adopted in a tagged network cannot be moved (refused, with the reason).
+  That a switch was moved is in the first bit of its configuration's version, so a restarted
+  router, or another one after a restore, knows it from its reports. A USC-8's first report from the
+  new network can still name the old version; then it counts as moved because it was just sent
+  there, or because it hears the router tagged in that VLAN.
+- **Refused in the config**: no such network, one without a VLAN or without DHCP, a zone that does
+  not allow `unifi`.
+- **Uplink**: besides the port the switch names (its way to the internet), any port where it hears
+  the router's MAC address is protected (§3).
+- **Not covered**: the VLAN is lost later, or DHCP fails after the move. Then the switch does not
+  report; leatos cannot reach it, and only its reset button helps. After a reset it is adopted
+  again in the untagged network, and moved again if `management` is still set.
+- **On the USC-8** (leatos in a VM, 2026-12-24): `switch.managementvlan` is obeyed. Moved to a
+  VLAN without internet, it took an address there, reported tagged only and was gone from its old
+  address; 15 to 80 s from the save to *applied*. No ping lost through it on the way there and
+  back (330 pings), a port in another VLAN kept working. A VLAN dropped on the way: it stayed, from
+  both networks. Known after a restart of the router; Forget from there resets it as usual.
+- **Tests**: `scripts/unifi-test.sh` (*move*), `web/test/unifi.test.ts`.

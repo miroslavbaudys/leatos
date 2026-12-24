@@ -131,3 +131,18 @@ test("switch ports: a switch that confirms but does something else is noticed", 
   assert.equal(mismatch(d, p(), { port: 3, enabled: false }, nets), "still on");
   assert.equal(mismatch({ ...d, config: "sent" }, p({ vlans: [2] }), iot, nets), "", "not before it confirmed");
 });
+
+test("the management network: kept in the config, and what is untagged stays so after the move", () => {
+  renderUnifiConfig([{ mac: MAC, management: "guest", port: [{ port: 3, network: "iot" }] }]);
+  show({ ...on(), devices: [sw({ config: "checking", problem: "guest (VLAN 30) does not reach the switch yet", base: "lan" })] });
+  assert.match(adopted().textContent, /Not moved yet\. guest \(VLAN 30\)/);
+  const menu = () => adopted().querySelector('[data-key="management"]') as any;
+  assert.equal(menu().dataset.path, "unifi.device[0].management");
+  assert.match(adopted().textContent, /only its reset button/);
+  show({ ...on(), devices: [sw({ config: "applied", base: "lan", network: "guest" })] });
+  assert.deepEqual([...menu().options].map((o: any) => o.textContent), ["lan (untagged)", "iot", "guest"]);
+  assert.equal(field("network", 2).options[0].textContent, "lan (untagged)");
+  assert.doesNotMatch(adopted().textContent, /reset button/);
+  menu().value = ""; menu().dispatchEvent(new Event("change", { bubbles: true }));
+  assert.deepEqual(readUnifi(), [{ mac: MAC, port: [{ port: 3, network: "iot" }] }]);
+});

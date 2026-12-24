@@ -10,13 +10,15 @@
 //!   --vlan V                              a VLAN (repeat)
 //!   --port N:U[:T,T..|:all]               port N: VLAN U untagged, T tagged (default: none)
 //!   --set KEY=VALUE                       one more line in that configuration, unchecked (repeat)
+//!   --management V                        its own address in VLAN V (default: untagged); needs --router
 //!   --router A                            it shall report to http://A:8080 from now on (with a
 //!                                         configuration): handing it to a router with its key
 //!   --raw FILE                            this system.cfg instead, unchecked
 //!   --action locate|unlocate|reboot|reset once, with the next report
 //!   --until adopted|applied|failed|reset  exit 0 as soon as it is so, 1 if it never was
-//! unifi-tool fake --to A:8080 [--mac MAC] [--key HEX] [--refuse] [--secs N]
-//!                                         a device for tests: takes a key and configurations
+//! unifi-tool fake --to A:8080 [--mac MAC] [--key HEX] [--refuse] [--sees FILE] [--secs N]
+//!                                         a device for tests: takes a key and configurations;
+//!                                         FILE: lines of MAC VLAN, heard on port 1
 //! ```
 //!
 //! DIR (mode 700) holds `devices` (the keys: without them a device must be
@@ -205,6 +207,7 @@ struct Options {
     ports: Vec<Port>,
     set: Vec<(String, String)>,
     router: Option<IpAddr>,
+    management: Option<u16>,
     raw: Option<Cfg>,
     action: Option<Reply>,
     until: Option<String>,
@@ -222,6 +225,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Res<bool> {
             "--device" => o.device = Some(mac_arg(&v)?),
             "--vlan" => o.vlans.push(num(&v)?),
             "--port" => o.ports.push(port_arg(&v)?),
+            "--management" => o.management = Some(num(&v)?),
             "--router" => o.router = Some(v.parse().map_err(|e| format!("{v}: {e}"))?),
             "--set" => {
                 let (k, v) = v.split_once('=').ok_or(format!("{v}: not KEY=VALUE"))?;
@@ -341,18 +345,18 @@ fn serve(s: &mut TcpStream, ip: IpAddr, c: &mut Control, state: &State, o: &mut 
         && let Some(r) = c.device(mac).and_then(|d| d.report.clone())
     {
         if let Some(raw) = o.raw.take() {
-            c.configure(mac, raw).map_err(|e| format!("{e:?}"))?;
+            c.configure(mac, raw, router).map_err(|e| format!("{e:?}"))?;
         } else if !o.vlans.is_empty() || !o.ports.is_empty() {
             let profile = switch::profile(&r).ok_or(format!("no profile for {} {}", r.model, r.version))?;
             let hash = state.login()?;
             let login = Login { name: USER, password_hash: &hash };
             let mut cfg = profile
-                .config(login, &o.vlans, &o.ports, &switch::uplinks(&r))
+                .config(login, &o.vlans, &o.ports, &switch::uplinks(&r, [0; 6]), o.management.unwrap_or(switch::DEFAULT_VLAN))
                 .map_err(|e| format!("configuration: {e:?}"))?;
             for (k, v) in o.set.drain(..) {
                 cfg.set(&k, &v).map_err(|e| format!("--set {k}: {e:?}"))?;
             }
-            c.configure(mac, cfg).map_err(|e| format!("{e:?}"))?;
+            c.configure(mac, cfg, router).map_err(|e| format!("{e:?}"))?;
             (o.vlans, o.ports) = (Vec::new(), Vec::new());
         }
         if let Some(action) = o.action.take() {
@@ -431,13 +435,14 @@ fn respond(s: &mut TcpStream, body: Option<&[u8]>) -> Res<()> {
 }
 
 fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
-    let (mut to, mut mac, mut key, mut refuse, mut secs) = (None, [2, 0, 0, 0, 0, 8], Key::FACTORY, false, 60);
+    let (mut to, mut mac, mut key, mut refuse, mut sees, mut secs) = (None, [2, 0, 0, 0, 0, 8], Key::FACTORY, false, None, 60);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--to" => to = Some(value(&mut args, &a)?),
             "--mac" => mac = mac_arg(&value(&mut args, &a)?)?,
             "--key" => key = Key::from_hex(&value(&mut args, &a)?).ok_or("--key: 32 hex digits")?,
             "--refuse" => refuse = true,
+            "--sees" => sees = Some(value(&mut args, &a)?),
             "--secs" => secs = num(&value(&mut args, &a)?)?,
             _ => return Err(format!("{a}: unknown option")),
         }
@@ -448,9 +453,13 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     let (start, mut version) = (Instant::now(), String::from("?"));
     while start.elapsed() < Duration::from_secs(secs) {
         std::thread::sleep(Duration::from_millis(500));
+        // Read each time: a test changes it.
+        let hosts = sees.as_ref().and_then(|f| fs::read_to_string(f).ok()).unwrap_or_default();
+        let host = |l: &str| l.split_once(' ').map(|(m, v)| format!(r#"{{"mac":"{m}","vlan":{v},"age":1}}"#));
+        let hosts = hosts.lines().filter_map(host).collect::<Vec<_>>().join(",");
         let ports = (2..=8).map(|n| format!(r#"{{"port_idx":{n},"enable":true}}"#)).collect::<Vec<_>>().join(",");
         let json = format!(
-            r#"{{"mac":"{}","model":"USC8","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":{}}},{ports}]}}"#,
+            r#"{{"mac":"{}","model":"USC8","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":{},"mac_table":[{hosts}]}},{ports}]}}"#,
             mac_text(mac),
             key.is_factory(),
             busy == 0
@@ -484,6 +493,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
                 println!("fake: {}", if system.is_some() { "a configuration" } else { "a key" });
                 if let Some(s) = system {
                     print!("{s}");
+                    println!("fake: reports to {}", mgmt.get("inform_url").unwrap_or("?"));
                 }
                 if system.is_none() || !refuse {
                     version = mgmt.get("cfgversion").unwrap_or("?").into();

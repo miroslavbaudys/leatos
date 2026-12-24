@@ -91,8 +91,12 @@ pub struct Place {
 
 impl Place {
     fn inform_url(&self) -> String {
-        format!("http://{}{INFORM_PATH}", SocketAddr::new(self.router, INFORM_PORT))
+        inform_url(self.router)
     }
+}
+
+fn inform_url(router: IpAddr) -> String {
+    format!("http://{}{INFORM_PATH}", SocketAddr::new(router, INFORM_PORT))
 }
 
 /// What must survive a restart, per device: secret.
@@ -133,6 +137,8 @@ pub enum Delivery {
 #[derive(Clone, Debug)]
 struct Wanted {
     system: Cfg,
+    /// Where it shall report with it.
+    router: IpAddr,
     delivery: Delivery,
     sent_ms: u64,
 }
@@ -192,6 +198,14 @@ impl Device {
     /// It uses the key it was given.
     pub fn adopted(&self) -> bool {
         self.saved.confirmed
+    }
+
+    /// Its own address is in a tagged VLAN, by the version it runs, or
+    /// because it reports from where it was just sent: a USC-8's first
+    /// report from there can still name the version before.
+    pub fn tagged(&self) -> bool {
+        let sent = |w: &Wanted| in_tagged(&w.system) && self.place.as_ref().is_some_and(|p| p.router == w.router);
+        self.report.as_ref().is_some_and(tagged_management) || self.wanted.as_ref().is_some_and(sent)
     }
 
     /// `None`: no configuration set.
@@ -300,9 +314,8 @@ impl Control {
             }
             (d.saved.key, d.saved.confirmed, d.reset) = (key, false, false);
             (d.leaving, d.given_ms) = (false, None);
-            if let Some(w) = &mut d.wanted {
-                w.delivery = Delivery::Waiting;
-            }
+            // All for the network it was in before the reset.
+            (d.wanted, d.report, d.place) = (None, None, None);
             return Ok(());
         }
         if !self.others(now).any(|o| o.mac == mac && o.factory) {
@@ -333,12 +346,13 @@ impl Control {
 
     /// The configuration the device shall have. Its version comes from its
     /// text and the router's address, so after a restart a device that runs
-    /// it is left alone.
-    pub fn configure(&mut self, mac: Mac, system: Cfg) -> Result<(), ControlError> {
+    /// it is left alone. `router`: this router's address in the network the
+    /// device is in with it; applied only once it reports from there.
+    pub fn configure(&mut self, mac: Mac, system: Cfg, router: IpAddr) -> Result<(), ControlError> {
         let d = self.devices.get_mut(&mac).ok_or(ControlError::Unknown)?;
         // The same again changes nothing, or a failed one would be retried.
-        if d.wanted.as_ref().is_none_or(|w| w.system != system) {
-            d.wanted = Some(Wanted { system, delivery: Delivery::Waiting, sent_ms: 0 });
+        if d.wanted.as_ref().is_none_or(|w| w.system != system || w.router != router) {
+            d.wanted = Some(Wanted { system, router, delivery: Delivery::Waiting, sent_ms: 0 });
         }
         Ok(())
     }
@@ -488,7 +502,7 @@ impl Control {
             report.ports = old.ports;
         }
         d.report = Some(report);
-        let inform_url = place.inform_url();
+        let router = place.router;
         d.place = Some(place);
         if d.leaving {
             return answer(&key, &Reply::FactoryReset, save);
@@ -498,8 +512,9 @@ impl Control {
             return answer(&key, &action, save);
         }
         if let Some(w) = &mut d.wanted {
+            let inform_url = inform_url(w.router);
             let version = version(&inform_url, &w.system);
-            if running == version {
+            if running == version && router == w.router {
                 w.delivery = Delivery::Applied;
             } else {
                 let sent = match w.delivery {
@@ -533,13 +548,26 @@ impl Control {
     }
 }
 
-/// FNV-1a over the text: tells configurations apart, no more.
+/// FNV-1a over the text: tells configurations apart. The first bit: the
+/// device's own address is in a tagged VLAN ([`tagged_management`]).
 fn version(inform_url: &str, system: &Cfg) -> String {
     let text = system.to_text();
     let hash = inform_url.bytes().chain([0]).chain(text.bytes()).fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     });
-    cfgversion(hash.to_be_bytes())
+    cfgversion((hash >> 1 | u64::from(in_tagged(system)) << 63).to_be_bytes())
+}
+
+/// This configuration puts the device's own address in a tagged VLAN.
+fn in_tagged(system: &Cfg) -> bool {
+    system.get("switch.managementvlan").is_some_and(|v| v != "1")
+}
+
+/// The device runs a configuration of ours that puts its own address in a
+/// tagged VLAN: the network it reports from is not its untagged one. In the
+/// version, so it is known after a restart and on another router.
+fn tagged_management(r: &Report) -> bool {
+    r.cfgversion.len() == 16 && r.cfgversion.starts_with(['8', '9', 'a', 'b', 'c', 'd', 'e', 'f'])
 }
 
 /// By its ports: an access point has one or two.

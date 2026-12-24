@@ -7,11 +7,11 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use unifi_control::switch::{self, Login, Net, Wish};
+use unifi_control::switch::{self, Login, Net, Site, Wish};
 use unifi_control::{Control, Delivery, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, saved};
 use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::seal_report;
-use unifi_proto::report::Port;
+use unifi_proto::report::{Host, Port};
 use unifi_proto::{Key, Mac, Packet, Reply, Report};
 
 /// A switch's configuration from any wishes: refused, or its uplink as it
@@ -20,8 +20,14 @@ fn plan(data: &[u8]) {
     let mut b = data.iter().copied();
     let mut next = || b.next().unwrap_or(0);
     let uplink = next() % 10;
-    let ports = (1..=8).map(|idx| Port { idx, uplink: idx == uplink, ..Port::default() }).collect();
-    let r = Report { model: "USC8".into(), version: "7.6.11.1".into(), ports, ..Report::default() };
+    const ROUTER: Mac = [2, 0, 0, 0, 1, 1];
+    let heard = (next() % 10, next(), next());
+    let host = Host { mac: ROUTER, vlan: u16::from(heard.1) * 20, age_secs: u32::from(heard.2), ..Host::default() };
+    let ports: Vec<Port> = (1..=8)
+        .map(|idx| Port { idx, uplink: idx == uplink, hosts: (idx == heard.0).then(|| host.clone()).into_iter().collect(), ..Port::default() })
+        .collect();
+    let cfgversion = format!("{:x}000000000000000", next() % 16);
+    let r = Report { cfgversion, model: "USC8".into(), version: "7.6.11.1".into(), ports, ..Report::default() };
     const NAMES: [&str; 4] = ["a", "b", "c", "gone"];
     let nets: Vec<Net<'_>> = NAMES[..3].iter().map(|name| Net { name, vlan: u16::from(next()) * 20 }).collect();
     let wishes: Vec<Wish> = (0..next() % 10)
@@ -37,8 +43,20 @@ fn plan(data: &[u8]) {
             }
         })
         .collect();
+    let (here, management) = (NAMES[usize::from(next() % 4)], NAMES.get(usize::from(next() % 5)).copied());
     let login = Login { name: "leatos", password_hash: "$6$a$b" };
-    let Ok(c) = switch::plan(&r, "a", &nets, &wishes, login) else { return };
+    let site = Site { here, nets: &nets, router: ROUTER, tagged: next() % 2 == 1 };
+    let Ok(p) = switch::plan(&r, site, management, &wishes, login) else { return };
+    let c = p.cfg;
+    // Never to a network where the router was not just heard.
+    if p.network != here {
+        let to = nets.iter().find(|n| n.name == p.network).unwrap().vlan;
+        let to = if site.base(&r) == Some(p.network.as_str()) { 1 } else { to };
+        assert!(host.vlan == to && heard.2 < 60 && (1..=8).contains(&heard.0));
+    }
+    let vlan = c.get("switch.managementvlan").unwrap();
+    assert!((1..=4).any(|n| c.get(&format!("switch.vlan.{n}.id")) == Some(vlan)));
+    let uplink = if (1..=8).contains(&uplink) { uplink } else { heard.0 };
     assert!((1..=8).contains(&uplink));
     assert_eq!((c.get("users.1.password"), c.get("sshd.status")), (Some("$6$a$b"), Some("enabled")));
     assert_eq!(c.get(&format!("switch.port.{uplink}.status")), None);
@@ -48,6 +66,13 @@ fn plan(data: &[u8]) {
     }
     // What is sent is what was made: no line of a name's own.
     assert_eq!(Cfg::parse(&c.to_text()).unwrap(), c);
+}
+
+/// A device's new key.
+fn random(n: u8) -> [u8; 16] {
+    let mut k = [n; 16];
+    k[15] = !n;
+    k
 }
 
 fn mac(n: u8) -> Mac {
@@ -83,6 +108,7 @@ fuzz_target!(|data: &[u8]| {
                 let key = match who {
                     0..=2 => keys[i],
                     3 => Key::FACTORY,
+                    // Not one that was given out ([`random`]): nobody guesses those.
                     _ => Key::new([arg; 16]),
                 };
                 let json = format!(r#"{{"mac":"02:00:00:00:00:0{i}","cfgversion":"{}"}}"#, op / 8);
@@ -117,20 +143,20 @@ fuzz_target!(|data: &[u8]| {
                     }
                 } else {
                     assert!(!text.contains("authkey"));
-                    assert!(real || keys[i] == key || managed.is_some_and(|s| s.key == key));
+                    assert!(real, "a guessed key");
                     if real && arg < 128 && text.contains("setdefault") {
                         keys[i] = Key::FACTORY;
                     }
                 }
             }
             5 => {
-                if c.adopt(m, [n; 16], now).is_ok() {
+                if c.adopt(m, random(n), now).is_ok() {
                     store = c.saved().cloned().collect();
                 }
             }
             6 => {
                 let cfg = Cfg::parse(&format!("secret={arg}")).unwrap();
-                let _ = c.configure(m, cfg);
+                let _ = c.configure(m, cfg, [192, 0, 2, 1 + (arg >> 7)].into());
                 match op >> 6 {
                     1 => drop(c.leave(m)),
                     // Only when it is gone: its key goes too.

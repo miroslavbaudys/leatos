@@ -8,10 +8,10 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
-use unifi_proto::Report;
+use unifi_proto::{Mac, Report};
 use unifi_proto::cfg::Cfg;
 
-/// The untagged network, also the switch's own.
+/// The untagged network, also the switch's own without a management VLAN.
 pub const DEFAULT_VLAN: u16 = 1;
 /// Most VLANs.
 pub const MAX_VLANS: usize = 64;
@@ -83,13 +83,15 @@ pub enum SwitchError {
 
 impl Profile {
     /// The whole configuration. `vlans`: all but [`DEFAULT_VLAN`].
-    /// `uplinks`: the ports towards the router ([`uplinks`]).
+    /// `uplinks`: the ports towards the router ([`uplinks`]). `management`:
+    /// the VLAN of the switch's own address.
     pub fn config(
         &self,
         login: Login<'_>,
         vlans: &[u16],
         ports: &[Port],
         uplinks: &[u8],
+        management: u16,
     ) -> Result<Cfg, SwitchError> {
         let name_ok = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
         if !(1..=32).contains(&login.name.len())
@@ -106,6 +108,9 @@ impl Profile {
                 return Err(SwitchError::Vlan(v));
             }
             all.push(v);
+        }
+        if !all.contains(&management) {
+            return Err(SwitchError::Vlan(management));
         }
         for (i, p) in ports.iter().enumerate() {
             if p.idx == 0 || p.idx > self.ports || ports[..i].iter().any(|q| q.idx == p.idx) {
@@ -132,7 +137,7 @@ impl Profile {
         set("users.1.status", "enabled", 0)?;
         set("users.1.name", login.name, 0)?;
         set("users.1.password", login.password_hash, 0)?;
-        set("switch.managementvlan", &DEFAULT_VLAN.to_string(), 0)?;
+        set("switch.managementvlan", &management.to_string(), 0)?;
         set("switch.stp.version", "rstp", 0)?;
         set("switch.stp.priority", "32768", 0)?;
         set("switch.stp.status", "enabled", 0)?;
@@ -170,9 +175,19 @@ impl Profile {
     }
 }
 
-/// The ports a switch reaches the router through, by its own report.
-pub fn uplinks(r: &Report) -> Vec<u8> {
-    r.ports.iter().filter(|p| p.uplink).map(|p| p.idx).collect()
+/// A host heard at most this long ago is there.
+const HEARD_SECS: u32 = 60;
+
+/// `router` (its MAC address) was just heard on this port, in this VLAN if
+/// one is given.
+fn hears(p: &unifi_proto::report::Port, router: Mac, vlan: Option<u16>) -> bool {
+    p.hosts.iter().any(|h| h.mac == router && h.age_secs < HEARD_SECS && vlan.is_none_or(|v| h.vlan == v))
+}
+
+/// The ports a switch reaches the router through: by its own report, which
+/// means its way to the internet, and where it hears `router`.
+pub fn uplinks(r: &Report, router: Mac) -> Vec<u8> {
+    r.ports.iter().filter(|p| p.uplink || hears(p, router, None)).map(|p| p.idx).collect()
 }
 
 /// A network of the router that can reach the switch: those on the same
@@ -182,6 +197,33 @@ pub struct Net<'a> {
     pub name: &'a str,
     /// 0: untagged.
     pub vlan: u16,
+}
+
+/// Where a switch is.
+#[derive(Clone, Copy, Debug)]
+pub struct Site<'a> {
+    /// The network it reports from.
+    pub here: &'a str,
+    /// Those on the same port of the router, `here` too.
+    pub nets: &'a [Net<'a>],
+    /// The router's MAC address on that port.
+    pub router: Mac,
+    /// [`crate::Device::tagged`].
+    pub tagged: bool,
+}
+
+impl<'a> Site<'a> {
+    /// The switch's untagged network (its VLAN 1): the one it reports from,
+    /// unless its own address is in a tagged one.
+    pub fn base(&self, r: &Report) -> Option<&'a str> {
+        let vlan = self.nets.iter().find(|n| n.name == self.here).map_or(0, |n| n.vlan);
+        // It hears the router tagged there: only untagged frames of its
+        // untagged network would reach it, as VLAN 1.
+        if self.tagged || vlan > DEFAULT_VLAN && r.ports.iter().any(|p| hears(p, self.router, Some(vlan))) {
+            return self.nets.iter().find(|n| n.vlan == 0).map(|n| n.name);
+        }
+        Some(self.here)
+    }
 }
 
 /// What a port shall be, in the router's networks.
@@ -205,6 +247,9 @@ pub enum PlanError {
     NoUplink,
     /// This network does not reach it.
     NotHere(String),
+    /// The switch's untagged network must be the router's untagged one to
+    /// put its own address into this one: it could not be told later.
+    TaggedBase(String),
     Switch(SwitchError),
 }
 
@@ -214,11 +259,14 @@ impl fmt::Display for PlanError {
             Self::Unknown => f.write_str("this model or firmware is not known well enough to configure it"),
             Self::NoUplink => f.write_str("the switch does not say which port leads to this router"),
             Self::NotHere(n) => write!(f, "network {n} is not on the router port this switch is connected to"),
+            Self::TaggedBase(n) => {
+                write!(f, "the switch can only move to {n} from the untagged network of the router's port")
+            }
             Self::Switch(SwitchError::Uplink(p)) => {
                 write!(f, "port {p} leads to this router: it cannot be changed or switched off")
             }
             Self::Switch(SwitchError::Port(p)) => write!(f, "there is no port {p}, or it is listed twice"),
-            Self::Switch(SwitchError::Vlan(1)) => f.write_str("VLAN 1 is the switch's own network"),
+            Self::Switch(SwitchError::Vlan(1)) => f.write_str("VLAN 1 is the switch's untagged network"),
             Self::Switch(SwitchError::Vlan(v)) => write!(f, "VLAN {v} cannot be used here (twice, or too many)"),
             Self::Switch(SwitchError::Name(p)) => write!(f, "port {p}: the name cannot be used"),
             Self::Switch(SwitchError::Login) => f.write_str("the SSH password's hash cannot be used"),
@@ -226,31 +274,52 @@ impl fmt::Display for PlanError {
     }
 }
 
-/// The configuration of a switch from its last report. `here`: the network
-/// it reports from: untagged at the switch, so its VLAN 1, whatever it is
-/// at the router. All of `nets` are carried, so that a port with all of
-/// them has all of them.
+/// A switch's configuration, and where it is with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub cfg: Cfg,
+    /// The network of its own address.
+    pub network: String,
+    /// It shall move to this network (and VLAN) but does not hear the router
+    /// there, so it would be cut off: it stays until it does.
+    pub waits_for: Option<(String, u16)>,
+}
+
+/// The configuration of a switch from its last report. Its untagged network
+/// ([`Site::base`]) is its VLAN 1, whatever it is at the router. All of the
+/// networks are carried, so that a port with all of them has all of them.
+/// `management`: the network for its own address; `None`: the untagged one.
 pub fn plan(
     r: &Report,
-    here: &str,
-    nets: &[Net<'_>],
+    site: Site<'_>,
+    management: Option<&str>,
     wishes: &[Wish],
     login: Login<'_>,
-) -> Result<Cfg, PlanError> {
+) -> Result<Plan, PlanError> {
     let profile = profile(r).ok_or(PlanError::Unknown)?;
-    let uplinks = uplinks(r);
+    let uplinks = uplinks(r, site.router);
     if uplinks.is_empty() {
         return Err(PlanError::NoUplink);
     }
+    let nets = site.nets;
+    let Some(base) = site.base(r) else { return Err(PlanError::TaggedBase(site.here.into())) };
     let vlan = |name: &str| {
-        if name == here {
+        if name == base {
             return Ok(DEFAULT_VLAN);
         }
         // Untagged at the router, but not the switch's: it cannot get here.
         let n = nets.iter().find(|n| n.name == name && n.vlan != 0);
         n.map(|n| n.vlan).ok_or_else(|| PlanError::NotHere(name.into()))
     };
-    let vlans: Vec<u16> = nets.iter().filter(|n| n.name != here && n.vlan != 0).map(|n| n.vlan).collect();
+    let target = management.unwrap_or(base);
+    if target != base && !nets.iter().any(|n| n.name == base && n.vlan == 0) {
+        return Err(PlanError::TaggedBase(target.into()));
+    }
+    let to = vlan(target)?;
+    let ready = target == site.here || r.ports.iter().any(|p| hears(p, site.router, Some(to)));
+    let own = if ready { target } else { site.here };
+
+    let vlans: Vec<u16> = nets.iter().filter(|n| n.name != base && n.vlan != 0).map(|n| n.vlan).collect();
     let mut ports = Vec::with_capacity(wishes.len());
     for w in wishes {
         let tagged = match &w.tagged {
@@ -260,5 +329,6 @@ pub fn plan(
         let untagged = w.network.as_deref().map_or(Ok(DEFAULT_VLAN), vlan)?;
         ports.push(Port { idx: w.idx, name: w.name.clone(), enabled: w.enabled, untagged, tagged });
     }
-    profile.config(login, &vlans, &ports, &uplinks).map_err(PlanError::Switch)
+    let cfg = profile.config(login, &vlans, &ports, &uplinks, vlan(own)?).map_err(PlanError::Switch)?;
+    Ok(Plan { cfg, network: own.into(), waits_for: (!ready).then(|| (target.into(), to)) })
 }

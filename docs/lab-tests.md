@@ -710,7 +710,10 @@ direction moved under 1 Mbit/s.
   the answer and in no status, log or console; still adopted after a power cut, and on another
   router after a restore; Forget resets it and removes its key. Switch ports (§8): nothing sent
   until the config names the device, then VLANs, a port off and the login; a changed uplink port is
-  refused; not sent again after a restart. Control, run inside: with the
+  refused; not sent again after a restart. Management network (§9): the fake switch is moved only
+  once it hears the router's MAC address in the new VLAN (control: nothing is sent before, nor for
+  another host there), and a confirmation from the old network is not enough. Control, run inside:
+  with the
   stored keys destroyed the device is not ours.
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
   servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its

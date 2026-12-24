@@ -1655,7 +1655,7 @@ impl LanServices {
             l.step(&mut hosts[t.host].tcp, now_ms());
         }
 
-        self.unifi.step(hosts);
+        self.unifi.step(hosts, sh);
         let replies = self.mdns.step(sh);
         self.send_dns(hosts, sh, proxy_actions(replies));
     }

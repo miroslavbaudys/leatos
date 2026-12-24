@@ -32,8 +32,10 @@ export interface Config {
 }
 
 /** A UniFi switch configured from here; ports left out hold the defaults. */
-export interface UnifiDeviceCfg { mac: string; name?: string; port?: UnifiPortCfg[] }
-/** network left out: the switch's own; tagged left out: all others. */
+export interface UnifiDeviceCfg { mac: string; name?: string;
+  /** The network of its own address; left out: the untagged one. */
+  management?: string; port?: UnifiPortCfg[] }
+/** network left out: the switch's untagged one; tagged left out: all others. */
 export interface UnifiPortCfg { port: number; name?: string; enabled?: boolean; network?: string; tagged?: string[] }
 
 export interface Wan {

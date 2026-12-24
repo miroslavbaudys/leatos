@@ -177,7 +177,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   network), announcements on UDP 10001, answered by `unifi_control::Control`; the name `unifi` in
   `services::build_zone`; `/api/status` `unifi`. Adopt / forget (§7): `Unifi::plan` on a copy, `svc`
   stores the keys (store area `unifi`), then `commit`; never send a key that is not stored.
-  Switch ports (§8): `Unifi::configure` after each report and save.
+  Switch ports (§8): `Unifi::configure` after each report and save. A switch to be moved to
+  another network hears the router there by `Unifi::probe`'s broadcast (§9).
 - `dot.rs`: DNS over TLS (docs/dns-over-tls.md): one `proto_dot::Conn` per `dns.upstreams` server
   over a `proto_tcp` socket on the WAN (local ports 61000–64999, source address from the WAN's
   `LocalLink`), opened on demand, 30 s idle close, backoff on failure, reconnect once SNTP sets the

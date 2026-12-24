@@ -59,9 +59,10 @@ const byMac = (a: { mac: string }, b: { mac: string }) => a.mac < b.mac ? -1 : 1
 
 // ---- Ports
 type PortOf = UnifiPortCfg & { mac: string };
-const devs = new List<UnifiDeviceCfg>((d) => ({ mac: d.mac, name: d.name ?? "" }), (f, o) => {
+const devs = new List<UnifiDeviceCfg>((d) => ({ mac: d.mac, name: d.name ?? "", management: d.management ?? "" }), (f, o) => {
   o.mac = f.mac;
   if (f.name.trim()) o.name = f.name.trim(); else delete o.name;
+  if (f.management) o.management = f.management; else delete o.management;
   return o;
 });
 // tagged: "all", "none" or "some" (then `nets`).
@@ -100,28 +101,31 @@ function fillPorts(d: UnifiDevice) {
   const more = d.ports.filter((p) => !have.has(p.port)).map((p): PortOf => ({ port: p.port, mac: d.mac }));
   if (more.length) ports.rows.value = [...ports.rows.value, ...more.map(ports.row)];
 }
+/** The network that is untagged for it. */
+const base = (d: UnifiDevice) => d.base ?? d.network;
 /** The networks on the router's port that leads to the switch: only those get there. */
 function netsFor(d: UnifiDevice) {
   const all = readNets() ?? cfgOrig?.network ?? [], port = (n: { ports?: string[] }) => n?.ports?.[0] ?? "lan0";
   const here = all.find((n) => n.name === d.network);
-  return all.filter((n) => n.name && n.name !== d.network && n.vlan && port(n) === port(here));
+  return all.filter((n) => n.name && n.name !== base(d) && n.vlan && port(n) === port(here));
 }
 const speed = (p: { up: boolean; speed: number }) => !p.up ? "no link" : p.speed >= 1000 ? `${p.speed / 1000} Gbit/s` : `${p.speed} Mbit/s`;
 
 /** What the switch really does with a port, against what it says it applied (it confirms anything). */
 export function mismatch(d: UnifiDevice, p: UnifiPort, want: UnifiPortCfg | undefined, nets: { name: string; vlan?: number }[]): string {
-  if (d.config !== "applied" || p.uplink) return "";
+  if ((d.config !== "applied" && d.config !== "checking") || p.uplink) return "";
   if (want?.enabled === false) return p.up ? "still on" : "";
-  const vlan = (n: string | undefined) => !n || n === d.network ? 1 : nets.find((x) => x.name === n)?.vlan;
+  const vlan = (n: string | undefined) => !n || n === base(d) ? 1 : nets.find((x) => x.name === n)?.vlan;
   const may = want?.tagged ? [want.network, ...want.tagged].map(vlan) : [1, ...nets.map((n) => n.vlan)];
   const odd = (p.vlans ?? []).filter((v) => !may.includes(v));
-  return odd.length ? `devices in ${odd.map((v) => v === 1 ? d.network : nets.find((n) => n.vlan === v)?.name ?? `VLAN ${v}`).join(", ")}` : "";
+  return odd.length ? `devices in ${odd.map((v) => v === 1 ? base(d) : nets.find((n) => n.vlan === v)?.name ?? `VLAN ${v}`).join(", ")}` : "";
 }
 
 const CONFIG: Record<string, [string, string]> = {
   none: ["", ""],
   waiting: ["Waiting", "The switch gets this with its next report, within about 10 s, after any other device that is being changed."],
   sent: ["Sent", "Waiting for the switch to confirm it. The first configuration can stop its ports for a minute."],
+  checking: ["Not moved yet", ""],
   applied: ["Applied", "The switch has this configuration."],
   failed: ["Failed", "The switch did not confirm it within 3 minutes. It is not sent again by itself."],
   refused: ["Not sent", ""],
@@ -142,12 +146,14 @@ function Ports({ d }: { d: UnifiDevice }) {
       {text && <p class={d.config === "failed" || d.config === "refused" ? "warn" : "hint"} data-state={d.config}><b>{text}.</b> {d.problem ?? why}{" "}
         {d.config === "failed" && <button type="button" class="plain" onClick={() => act("retry", d)}>Send again</button>}</p>}
       <Rows list={{ rows: { value: [row] }, update: (id: number, k: string, v: any) => devs.update(id, k, v) } as unknown as List<UnifiDeviceCfg>} path={() => devPath(d.mac)}>{() =>
-        <label>Name<Text k="name" placeholder={d.hostname} /></label>}</Rows>
+        <><label>Name<Text k="name" placeholder={d.hostname} /></label>
+          <label>Management network<Choice k="management" opts={[["", `${base(d)} (untagged)`], ...names]} /></label>
+          {row.f.management && row.f.management !== d.network && <p class="hint">The network of the switch's own address. It moves once it hears this router there; until then it stays in {d.network}. If it is lost on the way, only its reset button brings it back.</p>}</>}</Rows>
       <div class="tw"><table class="etab">
         <tr>{["Port", "Link", "Name", "On", "Network", "Tagged networks"].map((h) => <th>{h}</th>)}</tr>
         <Rows list={{ rows: { value: mine }, update: (id: number, k: string, v: any) => ports.update(id, k, v) } as unknown as List<PortOf>} path={path}>{(r) => {
           const p = state(r), odd = p ? mismatch(d, p, sentPorts.find((x) => x.port === r.orig.port), nets) : "", bad = issuePaths.value.some((x) => x.startsWith(path(r) + "."));
-          const own = `${d.network || "the switch's own"}${d.network ? " (the switch's own)" : ""}`;
+          const own = `${base(d)} (untagged)`;
           return <tr class={bad ? "bad" : undefined}><td>{r.orig.port}</td>
             <td>{p ? speed(p) : "–"}{p?.hosts ? <small> {p.hosts} device{p.hosts > 1 ? "s" : ""}</small> : null}{odd && <p class="warn" title="The switch confirmed the configuration, but does something else.">Not as set: {odd}</p>}</td>
             <td><Text k="name" placeholder={`Port ${r.orig.port}`} /></td>
@@ -155,7 +161,7 @@ function Ports({ d }: { d: UnifiDevice }) {
               <td><Check k="enabled" /></td>
               <td><Choice k="network" opts={[["", own], ...names]} /></td>
               <td><Choice k="tagged" opts={[["all", "all others"], ["none", "none"], ["some", "only…"]]} />
-                {r.f.tagged === "some" && <Picks k="nets" items={[...(r.f.network ? [[d.network, d.network] as [string, string]] : []), ...names.filter((n) => n !== r.f.network).map((n): [string, string] => [n, n])]} />}</td>
+                {r.f.tagged === "some" && <Picks k="nets" items={[...(r.f.network ? [[base(d), base(d)] as [string, string]] : []), ...names.filter((n) => n !== r.f.network).map((n): [string, string] => [n, n])]} />}</td>
             </>}</tr>;
         }}</Rows>
       </table></div>

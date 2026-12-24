@@ -16,6 +16,9 @@
 #   ports in the router's networks, and a login; the uplink port is refused; a
 #   failed one is not sent again. Controls: a port without its own setting has
 #   none in what is sent, and the refused configuration never arrives.
+# Move: a switch gets its own address in a tagged network only once it hears
+#   the router there (control: nothing sent before that), and a confirmation
+#   from the old network does not count.
 # Forget: the device goes back to factory state, then leaves the list and the
 #   store.
 # Control (run here): with the stored keys destroyed the same device is not
@@ -109,7 +112,7 @@ TOML
 
 echo "== adopt"
 boot "$WORK/a.img" adopt
-"$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" --secs 1200 >"$WORK/fake.log" 2>&1 &
+"$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" --sees "$WORK/sees" --secs 1200 >"$WORK/fake.log" 2>&1 &
 FPID=$!
 check "the device is found" "waiting factory=true" "$(wait_where 30 "waiting factory=true")"
 sleep 3
@@ -165,6 +168,7 @@ $2
 mac = "$MAC"
 $1
 TOML
+  [[ -z "${3:-}" ]] || sed -i.bak "s/^mac = .*/&\\"$'\n'"management = \"$3\"/" "$WORK/new.toml"
   code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/new.toml" "$URL/api/config"
 }
 check "a device the config does not name is sent nothing" "none 0 8" "$(config state) $(sent) $(config ports)"
@@ -192,12 +196,27 @@ network = "iot"' '') $(wait_config 10 refused) $(sleep 2; sent) $([[ "$(config w
 check "back to the defaults: sent and taken, the login kept" "200 applied 2 2" \
   "$(save '' '') $(wait_config 30 applied) $(sent) $(has 'users.1.name=leatos')"
 
+echo "== move to a tagged network"
+LANMAC="$(python3 -I -c 'import json,sys
+print(next(i["mac"] for i in json.load(open(sys.argv[1]))["interfaces"] if i["name"] == "lan0"))' "$WORK/status")"
+check "not while it does not hear the router there -> stays, nothing sent (control)" "200 checking 2 0" \
+  "$(save '' '' iot) $(wait_config 10 checking) $(sleep 2; sent) $(has 'switch.managementvlan=20')"
+check "  ... and says so" yes "$([[ "$(config why)" == "iot (VLAN 20) does not reach"* ]] && echo yes || config why)"
+echo "02:00:00:00:00:99 20" >"$WORK/sees"; sleep 3
+check "another host there does not count" "checking 2" "$(config state) $(sent)"
+echo "$LANMAC 20" >"$WORK/sees"
+check "it hears the router: sent, to report to its address there" "sent 1 1" \
+  "$(wait_config 10 sent) $(has 'switch.managementvlan=20') $(has 'fake: reports to http:..192.168.20.1:8080.inform')"
+sleep 4
+check "confirmed from the old network: not applied" "sent 3 it is moving to iot" "$(config state) $(sent) $(config why)"
+check "back to the untagged one: sent and taken" "200 applied 4" "$(save '' '') $(wait_config 30 applied) $(sent)"
+
 echo "== restart (power cut)"
 stop
 boot "$WORK/a.img" restart
 check "still adopted" adopted "$(wait_where 30 adopted)"
 check "  ... with the key it had" "1 0102000000000801$KEY" "$(grep -c 'fake: a key' "$WORK/fake.log" || true) $(record "$WORK/a.img")"
-check "  ... and its configuration is not sent again" "applied 2" "$(wait_config 30 applied) $(sent)"
+check "  ... and its configuration is not sent again" "applied 4" "$(wait_config 30 applied) $(sent)"
 stop
 
 echo "== backup on another router"

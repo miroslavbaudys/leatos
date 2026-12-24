@@ -4326,10 +4326,12 @@
   }
   var seen = (s4) => s4 === null ? "–" : s4 < 15 ? "now" : `${dur(s4)} ago`;
   var byMac = (a5, b3) => a5.mac < b3.mac ? -1 : 1;
-  var devs = new List((d4) => ({ mac: d4.mac, name: d4.name ?? "" }), (f5, o5) => {
+  var devs = new List((d4) => ({ mac: d4.mac, name: d4.name ?? "", management: d4.management ?? "" }), (f5, o5) => {
     o5.mac = f5.mac;
     if (f5.name.trim()) o5.name = f5.name.trim();
     else delete o5.name;
+    if (f5.management) o5.management = f5.management;
+    else delete o5.management;
     return o5;
   });
   var ports = new List(
@@ -4367,24 +4369,26 @@
     const more = d4.ports.filter((p4) => !have.has(p4.port)).map((p4) => ({ port: p4.port, mac: d4.mac }));
     if (more.length) ports.rows.value = [...ports.rows.value, ...more.map(ports.row)];
   }
+  var base = (d4) => d4.base ?? d4.network;
   function netsFor(d4) {
     const all = readNets() ?? cfgOrig?.network ?? [], port = (n4) => n4?.ports?.[0] ?? "lan0";
     const here = all.find((n4) => n4.name === d4.network);
-    return all.filter((n4) => n4.name && n4.name !== d4.network && n4.vlan && port(n4) === port(here));
+    return all.filter((n4) => n4.name && n4.name !== base(d4) && n4.vlan && port(n4) === port(here));
   }
   var speed = (p4) => !p4.up ? "no link" : p4.speed >= 1e3 ? `${p4.speed / 1e3} Gbit/s` : `${p4.speed} Mbit/s`;
   function mismatch(d4, p4, want, nets2) {
-    if (d4.config !== "applied" || p4.uplink) return "";
+    if (d4.config !== "applied" && d4.config !== "checking" || p4.uplink) return "";
     if (want?.enabled === false) return p4.up ? "still on" : "";
-    const vlan = (n4) => !n4 || n4 === d4.network ? 1 : nets2.find((x4) => x4.name === n4)?.vlan;
+    const vlan = (n4) => !n4 || n4 === base(d4) ? 1 : nets2.find((x4) => x4.name === n4)?.vlan;
     const may = want?.tagged ? [want.network, ...want.tagged].map(vlan) : [1, ...nets2.map((n4) => n4.vlan)];
     const odd = (p4.vlans ?? []).filter((v4) => !may.includes(v4));
-    return odd.length ? `devices in ${odd.map((v4) => v4 === 1 ? d4.network : nets2.find((n4) => n4.vlan === v4)?.name ?? `VLAN ${v4}`).join(", ")}` : "";
+    return odd.length ? `devices in ${odd.map((v4) => v4 === 1 ? base(d4) : nets2.find((n4) => n4.vlan === v4)?.name ?? `VLAN ${v4}`).join(", ")}` : "";
   }
   var CONFIG = {
     none: ["", ""],
     waiting: ["Waiting", "The switch gets this with its next report, within about 10 s, after any other device that is being changed."],
     sent: ["Sent", "Waiting for the switch to confirm it. The first configuration can stop its ports for a minute."],
+    checking: ["Not moved yet", ""],
     applied: ["Applied", "The switch has this configuration."],
     failed: ["Failed", "The switch did not confirm it within 3 minutes. It is not sent again by itself."],
     refused: ["Not sent", ""]
@@ -4419,15 +4423,26 @@
           " ",
           d4.config === "failed" && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "Send again" })
         ] }),
-        /* @__PURE__ */ a2(Rows, { list: { rows: { value: [row] }, update: (id, k4, v4) => devs.update(id, k4, v4) }, path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2("label", { children: [
-          "Name",
-          /* @__PURE__ */ a2(Text, { k: "name", placeholder: d4.hostname })
+        /* @__PURE__ */ a2(Rows, { list: { rows: { value: [row] }, update: (id, k4, v4) => devs.update(id, k4, v4) }, path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2("label", { children: [
+            "Name",
+            /* @__PURE__ */ a2(Text, { k: "name", placeholder: d4.hostname })
+          ] }),
+          /* @__PURE__ */ a2("label", { children: [
+            "Management network",
+            /* @__PURE__ */ a2(Choice, { k: "management", opts: [["", `${base(d4)} (untagged)`], ...names] })
+          ] }),
+          row.f.management && row.f.management !== d4.network && /* @__PURE__ */ a2("p", { class: "hint", children: [
+            "The network of the switch's own address. It moves once it hears this router there; until then it stays in ",
+            d4.network,
+            ". If it is lost on the way, only its reset button brings it back."
+          ] })
         ] }) }),
         /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
           /* @__PURE__ */ a2("tr", { children: ["Port", "Link", "Name", "On", "Network", "Tagged networks"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
           /* @__PURE__ */ a2(Rows, { list: { rows: { value: mine }, update: (id, k4, v4) => ports.update(id, k4, v4) }, path, children: (r4) => {
             const p4 = state(r4), odd = p4 ? mismatch(d4, p4, sentPorts.find((x4) => x4.port === r4.orig.port), nets2) : "", bad = issuePaths.value.some((x4) => x4.startsWith(path(r4) + "."));
-            const own = `${d4.network || "the switch's own"}${d4.network ? " (the switch's own)" : ""}`;
+            const own = `${base(d4)} (untagged)`;
             return /* @__PURE__ */ a2("tr", { class: bad ? "bad" : void 0, children: [
               /* @__PURE__ */ a2("td", { children: r4.orig.port }),
               /* @__PURE__ */ a2("td", { children: [
@@ -4449,7 +4464,7 @@
                 /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Choice, { k: "network", opts: [["", own], ...names] }) }),
                 /* @__PURE__ */ a2("td", { children: [
                   /* @__PURE__ */ a2(Choice, { k: "tagged", opts: [["all", "all others"], ["none", "none"], ["some", "only…"]] }),
-                  r4.f.tagged === "some" && /* @__PURE__ */ a2(Picks, { k: "nets", items: [...r4.f.network ? [[d4.network, d4.network]] : [], ...names.filter((n4) => n4 !== r4.f.network).map((n4) => [n4, n4])] })
+                  r4.f.tagged === "some" && /* @__PURE__ */ a2(Picks, { k: "nets", items: [...r4.f.network ? [[base(d4), base(d4)]] : [], ...names.filter((n4) => n4 !== r4.f.network).map((n4) => [n4, n4])] })
                 ] })
               ] })
             ] });
@@ -7021,8 +7036,8 @@ AllowedIPs = ${allowed}
     } else if (o5 !== void 0) out[pre] = Array.isArray(o5) ? o5.join(", ") : String(o5);
     return out;
   }
-  function diff(base, cur) {
-    const a5 = flatten(base), b3 = flatten(cur), out = [];
+  function diff(base2, cur) {
+    const a5 = flatten(base2), b3 = flatten(cur), out = [];
     for (const k4 of /* @__PURE__ */ new Set([...Object.keys(a5), ...Object.keys(b3)])) {
       if (k4 === "version" || a5[k4] === b3[k4]) continue;
       out.push({ path: k4, old: a5[k4], new: ["wan.pppoe.password", "mgmt.password", "unifi.ssh_password"].includes(k4) ? "(new password)" : b3[k4] });
@@ -7874,11 +7889,11 @@ AllowedIPs = ${allowed}
   }
 
   // src/pages/system.ts
-  async function trialOp(what, base, msg) {
+  async function trialOp(what, base2, msg) {
     if (!await ensureLogin()) return;
     $(msg).textContent = "…";
     try {
-      const { r: r4, j: j4 } = await api("POST", base + what);
+      const { r: r4, j: j4 } = await api("POST", base2 + what);
       $(msg).textContent = j4.ok ? j4.detail : `Refused (${r4.status}): ${j4.error}`;
       poll();
     } catch (e4) {

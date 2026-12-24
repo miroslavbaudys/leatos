@@ -3175,3 +3175,27 @@ fn unifi_ssh_password_is_a_secret() {
         assert!(parse(&format!("version = 2\n[unifi]\n{bad}\n")).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn unifi_management_network() {
+    let text = |m: &str, more: &str| {
+        format!(
+            "version = 2\n[[network]]\nname = \"lan\"\nipv4 = \"10.0.0.1/24\"\n[[network]]\nname = \"mgmt\"\nvlan = 20\nipv4 = \"10.0.1.1/24\"\n{more}\n\
+             [unifi]\nenabled = true\n[[unifi.device]]\nmac = \"02:00:00:00:00:08\"\nmanagement = \"{m}\"\n"
+        )
+    };
+    let c = parse(&text("mgmt", "")).unwrap();
+    assert_eq!(parse(&c.to_toml()).unwrap(), c);
+    // Its own zone, without the internet.
+    let zone = |allow: &str| format!("zone = \"mgmt\"\n[[zone]]\nname = \"mgmt\"\ninput = \"drop\"\nallow = [{allow}]\nforward_to = []");
+    parse(&text("mgmt", &zone("\"dhcp\", \"dns\", \"unifi\""))).unwrap();
+    for (m, more, why) in [
+        ("nope", String::new(), "there is no network"),
+        ("lan", String::new(), "with a VLAN"),
+        ("mgmt", "[network.dhcp]\nenabled = false".into(), "no DHCP"),
+        ("mgmt", zone("\"dhcp\""), "does not allow"),
+    ] {
+        let e = parse(&text(m, &more)).unwrap_err().to_string();
+        assert!(e.contains("unifi.device[0].management") && e.contains(why), "{m} {more}: {e}");
+    }
+}

@@ -248,7 +248,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   changed), `saved` (the store's record of the keys); `leave` drops a device only once it is seen in
   factory state and was silent with its key; fuzz target `unifi_control`;
   tried on devices with `tools/unifi-tool`; `switch::plan`: a switch's
-  configuration from its report and the router's networks. A device confirms anything (even what
+  configuration from its report and the router's networks (`Site`, and the management network: moved
+  only once the switch hears the router there, docs/unifi-devices.md §9).
+  A device confirms anything (even what
   it does not apply), so try each new kind of line on a real one.
 - `proto-http`: incremental HTTP/1.1 parser with streaming bodies (`Head::path` without the
   query, `Head::query` after the `?`), Basic auth, `bearer_token`, `image_crc32`, JSON escaping,

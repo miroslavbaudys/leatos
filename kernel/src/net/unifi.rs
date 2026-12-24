@@ -22,13 +22,16 @@
 //!
 //! `[[unifi.device]]`: a switch's configuration is made from its last report
 //! and the networks on its port of the router ([`Unifi::configure`]), after
-//! each report and each save.
+//! each report and each save. One whose own address shall move to a tagged
+//! network is moved only once it hears the router there: a broadcast after
+//! each of its reports ([`Unifi::probe`]) makes sure that there is something
+//! to hear.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::net::IpAddr;
+use core::net::{IpAddr, Ipv4Addr};
 
 use proto_dns::tcp::Slot;
 use proto_http::api::UnifiAct;
@@ -40,6 +43,7 @@ use unifi_proto::packet::MAX_PACKET;
 use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Mac, Packet, discovery};
 
 use crate::net::local::{self, Ends};
+use crate::net::shared::Shared;
 use crate::net::svc::HostIf;
 use crate::store::Store;
 use crate::{config, println, timer};
@@ -192,17 +196,20 @@ struct Net {
     name: String,
     /// The router's address there.
     router: IpAddr,
+    /// Its MAC address there.
+    mac: Mac,
     /// Its link: the index in `HostIf`s.
     host: usize,
     conns: Vec<Conn>,
 }
 
 impl Net {
-    fn open(name: &str, router: IpAddr, host: usize, sockets: &mut Tcp) -> Net {
+    fn open(name: &str, router: IpAddr, host: usize, h: &mut HostIf) -> Net {
+        let (mac, sockets) = (h.mac, &mut h.tcp);
         local::bind(host as fwd::IfIndex, discovery::PORT);
         println!("  unifi           : {name}: devices on tcp {INFORM_PORT}, udp {}", discovery::PORT);
         let conns = (0..CONNS).map(|_| Conn::new(sockets.add(socket()))).collect();
-        Net { name: name.into(), router, host, conns }
+        Net { name: name.into(), router, mac, host, conns }
     }
 
     fn close(self, sockets: &mut Tcp) {
@@ -242,15 +249,23 @@ pub struct Unifi {
     nets: Vec<Net>,
     /// Why a device in the config gets no configuration.
     problems: BTreeMap<Mac, String>,
+    /// Devices to be moved to another network: which, and its VLAN if it
+    /// does not reach them yet.
+    moves: BTreeMap<Mac, (String, Option<u16>)>,
     /// Since when a device names no uplink port.
     no_uplink: BTreeMap<Mac, u64>,
     reports: u64,
     announcements: u64,
 }
 
+/// The networks on this port of the router.
+fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
+    lans.iter().filter(|n| n.port == port).map(|n| switch::Net { name: &n.name, vlan: n.vid }).collect()
+}
+
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), no_uplink: BTreeMap::new(), reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), no_uplink: BTreeMap::new(), reports: 0, announcements: 0 };
         me.reconfigure(hosts, links);
         me
     }
@@ -347,7 +362,7 @@ impl Unifi {
         }
         for (name, router, link) in &want {
             if !self.nets.iter().any(|n| n.host == *link) {
-                self.nets.push(Net::open(name, *router, *link, &mut hosts[*link].tcp));
+                self.nets.push(Net::open(name, *router, *link, &mut hosts[*link]));
             }
         }
         let macs: Vec<Mac> = self.control.devices().map(|d| d.mac()).collect();
@@ -359,20 +374,16 @@ impl Unifi {
     /// What the config says for this device, for its next report.
     fn configure(&mut self, mac: Mac) {
         self.problems.remove(&mac);
+        self.moves.remove(&mac);
         let c = config::get();
         let Some(dev) = c.unifi.devices.iter().find(|d| d.mac.0 == mac) else {
             return self.control.unconfigure(mac);
         };
-        let Some((report, place)) = self.control.device(mac).and_then(|d| d.report.as_ref().zip(d.place.as_ref())) else {
-            return;
-        };
+        let Some(d) = self.control.device(mac) else { return };
+        let (Some(report), Some(place), tagged) = (&d.report, &d.place, d.tagged()) else { return };
         let lans = config::networks();
         let Some(here) = lans.iter().find(|n| n.name == place.network) else { return };
-        let nets: Vec<switch::Net<'_>> = lans
-            .iter()
-            .filter(|n| n.port == here.port)
-            .map(|n| switch::Net { name: &n.name, vlan: n.vid })
-            .collect();
+        let nets = on_port(&lans, here.port);
         let wishes: Vec<switch::Wish> = dev
             .ports
             .iter()
@@ -389,7 +400,9 @@ impl Unifi {
         let Some(key) = self.control.saved().find(|s| s.mac == mac).map(|s| s.key) else { return };
         let locked = auth::crypt::locked(key.bytes());
         let login = Login { name: USER, password_hash: hash.unwrap_or(&locked) };
-        let plan = switch::plan(report, &here.name, &nets, &wishes, login);
+        let Some(router) = self.nets.iter().find(|n| n.name == here.name).map(|n| n.mac) else { return };
+        let site = switch::Site { here: &here.name, nets: &nets, router, tagged };
+        let plan = switch::plan(report, site, dev.management.as_deref(), &wishes, login);
         if plan == Err(switch::PlanError::NoUplink) {
             let since = *self.no_uplink.entry(mac).or_insert_with(now_ms);
             if now_ms().saturating_sub(since) < UPLINK_MS {
@@ -399,8 +412,21 @@ impl Unifi {
             self.no_uplink.remove(&mac);
         }
         match plan {
-            // Known: it is in `devices`.
-            Ok(cfg) => drop(self.control.configure(mac, cfg)),
+            Ok(plan) => {
+                // Where it shall report: only if it can.
+                let Some(to) = lans.iter().find(|n| n.name == plan.network && n.unifi) else {
+                    self.control.unconfigure(mac);
+                    self.problems.insert(mac, format!("the zone of {} does not allow \"unifi\"", plan.network));
+                    return;
+                };
+                if let Some((name, vlan)) = plan.waits_for {
+                    self.moves.insert(mac, (name, Some(vlan)));
+                } else if plan.network != here.name {
+                    self.moves.insert(mac, (plan.network, None));
+                }
+                // Known: it is in `devices`.
+                let _ = self.control.configure(mac, plan.cfg, IpAddr::V4(to.addr));
+            }
             Err(e) => {
                 self.control.unconfigure(mac);
                 self.problems.insert(mac, format!("{e}"));
@@ -408,10 +434,20 @@ impl Unifi {
         }
     }
 
-    pub fn step(&mut self, hosts: &mut [HostIf]) {
+    /// A broadcast on a network: a switch there hears the router's address.
+    fn probe(&self, sh: &Shared, network: &str) {
+        let Some(n) = self.nets.iter().find(|n| n.name == network) else { return };
+        let IpAddr::V4(src) = n.router else { return };
+        let e = Ends::V4(fwd::udp::Ends { src, dst: Ipv4Addr::BROADCAST, sport: discovery::PORT, dport: discovery::PORT });
+        // The question for UniFi devices, which they answer with an announcement.
+        local::send(sh, n.host as fwd::IfIndex, &e, fwd::udp::TTL, &[1, 0, 0, 0]);
+    }
+
+    pub fn step(&mut self, hosts: &mut [HostIf], sh: &Shared) {
         self.control.expire(now());
         let mut reported = Vec::new();
         for net in &mut self.nets {
+            net.mac = hosts[net.host].mac;
             while let Some(d) = local::recv(net.host as fwd::IfIndex, discovery::PORT) {
                 let ip = match d.ends {
                     Ends::V4(e) => IpAddr::V4(e.src),
@@ -469,13 +505,16 @@ impl Unifi {
             if self.control.device(mac).is_some() {
                 self.configure(mac);
             }
+            if let Some((name, Some(_))) = self.moves.get(&mac) {
+                self.probe(sh, name);
+            }
         }
     }
 
     /// (state, why) of a device's configuration.
-    fn config_state(&self, d: &unifi_control::Device) -> (&'static str, Option<&str>) {
+    fn config_state(&self, d: &unifi_control::Device) -> (&'static str, Option<String>) {
         if let Some(why) = self.problems.get(&d.mac()) {
-            return ("refused", Some(why));
+            return ("refused", Some(why.clone()));
         }
         let state = match d.delivery() {
             // In the config, but not reported enough yet.
@@ -486,7 +525,27 @@ impl Unifi {
             Some(Delivery::Applied) => "applied",
             Some(Delivery::Failed) => "failed",
         };
-        (state, None)
+        match (d.delivery(), self.moves.get(&d.mac())) {
+            // It has all but the move.
+            (Some(Delivery::Applied), Some((name, Some(vlan)))) => (
+                "checking",
+                Some(format!("{name} (VLAN {vlan}) does not reach the switch yet: every port on the way must carry it")),
+            ),
+            (Some(Delivery::Sent(_)), Some((name, None))) => (state, Some(format!("it is moving to {name}"))),
+            (Some(Delivery::Failed), Some((name, None))) => (state, Some(format!("it did not report from {name} within 3 minutes"))),
+            _ => (state, None),
+        }
+    }
+
+    /// The untagged network of a switch, which it may not report from.
+    fn base(&self, d: &unifi_control::Device) -> Option<String> {
+        let (report, place) = d.report.as_ref().zip(d.place.as_ref())?;
+        let lans = config::networks();
+        let here = lans.iter().find(|n| n.name == place.network)?;
+        let nets = on_port(&lans, here.port);
+        let router = self.nets.iter().find(|n| n.name == here.name)?.mac;
+        let site = switch::Site { here: &here.name, nets: &nets, router, tagged: d.tagged() };
+        site.base(report).map(Into::into)
     }
 
     /// When [`Self::step`] must run without traffic (ms since boot).
@@ -531,6 +590,10 @@ impl Unifi {
                     (.., true) => "adopted",
                     _ => "adopting",
                 };
+                // Its untagged network.
+                let base = self.base(d);
+                let router = d.place.as_ref().and_then(|p| self.nets.iter().find(|n| n.name == p.network)).map_or([0; 6], |n| n.mac);
+                let uplinks = r.map(|r| switch::uplinks(r, router)).unwrap_or_default();
                 // Only what can be set, so at most a profile's ports.
                 let ports: Vec<String> = r
                     .filter(|r| switch::profile(r).is_some())
@@ -546,16 +609,17 @@ impl Unifi {
                             p.idx,
                             p.up,
                             p.speed,
-                            p.uplink,
+                            uplinks.contains(&p.idx),
                             p.hosts.len()
                         )
                     })
                     .collect();
                 let (config, problem) = self.config_state(d);
                 format!(
-                    "{{\"mac\":\"{}\",\"config\":\"{config}\",\"problem\":{},\"ports\":[{}],\"state\":\"{state}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
+                    "{{\"mac\":\"{}\",\"config\":\"{config}\",\"problem\":{},\"base\":{},\"ports\":[{}],\"state\":\"{state}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
                     mac_text(d.mac()),
-                    problem.map_or("null".into(), json_str),
+                    problem.map_or("null".into(), |p| json_str(&p)),
+                    base.map_or("null".into(), |b| json_str(&b)),
                     ports.join(","),
                     text(|r| &r.model),
                     text(|r| &r.version),
