@@ -5,6 +5,7 @@
 // defaults is not in the config; a device stays in it until it is let go or turned off.
 import { Fragment, render } from "preact";
 import type { ComponentChildren } from "preact";
+import { signal } from "@preact/signals";
 import { api } from "../api";
 import { ask } from "../components/dialogs";
 import { Check, Choice, List, Picks, Rows, Text, issuePaths } from "../components/edittable";
@@ -49,6 +50,47 @@ function take(d: UnifiWaiting) {
     if (err) msg.textContent = err; else close();
   };
   dlg.showModal();
+}
+
+/** What came of the settings pasted for a device: notes, or why not. */
+const imported = signal<Record<string, { error?: string; notes?: string[] }>>({});
+const came = (mac: string, what: { error?: string; notes?: string[] }) => { imported.value = { ...imported.value, [mac]: what }; };
+type Settings = { management: string; ports: (UnifiPortCfg & { tagged: string[] | null })[]; notes: string[] };
+
+/** The old controller's settings into the form; the router reads them (docs/unifi-devices.md §12). */
+export function fillIn(mac: string, s: Settings) {
+  const row = devRow(mac);
+  if (row) devs.update(row.id, "management", s.management);
+  for (const p of s.ports) {
+    const r = ports.rows.value.find((x) => x.orig.mac === mac && x.orig.port === p.port);
+    if (!r) continue;
+    const f = ports.form({ ...p, tagged: p.tagged ?? undefined, mac });
+    for (const k of Object.keys(f)) ports.update(r.id, k, f[k]);
+  }
+  came(mac, { notes: s.notes });
+}
+
+async function importText(d: UnifiDevice, text: string) {
+  try {
+    const { r, j } = await api("POST", `/api/unifi/settings?mac=${encodeURIComponent(d.mac)}`, { body: text, type: "text/plain" });
+    if (r.ok) fillIn(d.mac, j); else came(d.mac, { error: j.error });
+  } catch { came(d.mac, { error: "The router does not answer." }); }
+  draw(); updatePending();
+  return !imported.value[d.mac]?.error;
+}
+
+function Import({ d }: { d: UnifiDevice }) {
+  const res = imported.value[d.mac];
+  return <div class="import">
+    <label>Its settings, from the switch itself<textarea data-x rows={4} spellcheck={false} placeholder="switch.vlan.1.id=1 …" /></label>
+    <p class="hint">Log in to it over SSH, run <code>grep '^switch' /tmp/system.cfg</code> and paste all it prints. Nothing is sent to the switch yet.</p>
+    <div class="row"><button type="button" class="plain" onClick={async (e) => {
+      const area = (e.currentTarget as HTMLElement).closest(".import")!.querySelector("textarea")!;
+      if (await importText(d, area.value)) area.value = "";
+    }}>Fill in the ports</button></div>
+    {res?.error && <p class="warn">{res.error}</p>}
+    {res?.notes && <p class={res.notes.length ? "warn" : "hint"}>Filled in below: look at every port, then save.{res.notes.length > 0 && <> Not taken over:<ul>{res.notes.map((n) => <li>{n}</li>)}</ul></>}</p>}
+  </div>;
 }
 
 async function forget(d: UnifiDevice) {
@@ -180,7 +222,8 @@ function Ports({ d }: { d: UnifiDevice }) {
         {d.config === "failed" && <button type="button" class="plain" onClick={() => act("retry", d)}>Send again</button>}
         {d.config === "first" && d.problem && <button type="button" class="plain" onClick={() => act("retry", d)}>Go on anyway</button>}
         {d.config === "lost" && <button type="button" class="plain" onClick={() => act("retry", d)}>That is fine</button>}</p>}
-      {d.foreign && <p class="warn">It still runs the settings of its old controller, which this router cannot read. Set every port below as it is there before you save: all of it is sent at once. A port left as it is here gets every network.</p>}
+      {d.foreign && <p class="warn">It still runs the settings of its old controller, which its reports do not tell. Set every port below as it is there before you save, or fill them in from its settings: all of it is sent at once, and a port left as it is here gets every network.</p>}
+      {d.foreign && <Import d={d} />}
       {d.support === "untested" && <Rows list={one} path={() => devPath(d.mac)}>{() => <>
         <label class="check"><Check k="untested" /><span>Use this model though leatos was never tried with it</span></label>
         {!row.f.untested && <p class="warn">Switches of this family take the same configuration as far as is known, but nobody tried this one. If it goes wrong, only its reset button helps, and its ports are down until then. {d.foreign ? "leatos watches that every port comes back." : "leatos sends the defaults first and waits for every port to come back."}</p>}</>}</Rows>}

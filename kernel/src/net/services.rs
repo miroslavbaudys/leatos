@@ -1278,6 +1278,11 @@ impl LanServices {
         self.unifi.saved()
     }
 
+    /// `POST /api/unifi/settings`.
+    pub fn unifi_settings_json(&self, mac: [u8; 6], text: &[u8]) -> String {
+        self.unifi.settings_json(mac, text)
+    }
+
     /// `/api/status` `unifi`.
     pub fn unifi_status_json(&self) -> String {
         self.unifi.status_json()

@@ -2,7 +2,7 @@
 import "./dom.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { keyIn, mismatch, readUnifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
+import { fillIn, keyIn, mismatch, readUnifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
 import { renderNets } from "../src/pages/networks";
 import { pageOf } from "../src/nav";
 import { fullStatus } from "./status-full";
@@ -201,4 +201,26 @@ test("a key as typed or pasted", () => {
   const key = "0123456789abcdef0123456789ABCDEF";
   for (const s of [key, ` ${key}\n`, `mgmt.authkey=${key}`, `authkey=${key}`]) assert.equal(keyIn(s), key, s);
   for (const s of ["", key.slice(1), key + "0", key.replace("0", "g"), `x=${key}`, `${key} ${key}`]) assert.equal(keyIn(s), null, s);
+});
+
+test("the old controller's settings fill in the form, and only that", async () => {
+  const mac = "02:00:00:00:00:08", port = (n: number) => ({ port: n, up: true, speed: 1000, uplink: n === 8, hosts: 0, poe: n < 5 ? 0 : null });
+  renderUnifiConfig([{ mac }]);
+  show({ ...on(), devices: [ours({ foreign: true, base: "lan", ports: [1, 2, 3, 8].map(port) })] });
+  // An earlier test may have left them open.
+  [...adopted().querySelectorAll("button")].find((b: any) => b.textContent === "Ports")?.click();
+  assert.match(adopted().textContent, /Fill in the ports/);
+  assert.deepEqual(readUnifi(), [{ mac }]);
+  fillIn(mac, { management: "", notes: ["port 3: <b>x</b>"], ports: [
+    { port: 1, name: "TV", enabled: true, poe: false, network: "iot", tagged: [] },
+    { port: 2, name: "", enabled: true, poe: true, network: "", tagged: null },
+    { port: 3, name: "", enabled: false, poe: true, network: "", tagged: [] },
+    { port: 77, name: "", enabled: false, poe: true, network: "", tagged: [] }] });
+  assert.deepEqual(readUnifi(), [{ mac, port: [
+    { port: 1, name: "TV", poe: false, network: "iot", tagged: [] }, { port: 3, enabled: false, tagged: [] }] }]);
+  // Without a new status: what came of it is there at once.
+  await new Promise((done) => setTimeout(done, 20));
+  assert.match(adopted().textContent, /Not taken over:port 3: <b>x<\/b>/);
+  show({ ...on(), devices: [ours({ base: "lan", ports: [1, 2, 3, 8].map(port) })] });
+  assert.doesNotMatch(adopted().textContent, /Fill in the ports/, "only for one taken over");
 });

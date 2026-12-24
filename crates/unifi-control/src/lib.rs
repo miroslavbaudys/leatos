@@ -3,7 +3,8 @@
 //!
 //! - [`Control`]: the devices; [`Control::inform`] answers a report.
 //! - [`switch`]: a switch's configuration from its ports' VLANs, for the
-//!   models it knows ([`switch::profile`]).
+//!   models it knows ([`switch::support`]).
+//! - [`import`]: the way back, from what another controller gave it.
 //!
 //! What it guarantees:
 //! - Nothing is adopted by itself, only by [`Control::adopt`].
@@ -31,6 +32,7 @@
 
 extern crate alloc;
 
+pub mod import;
 pub mod saved;
 pub mod switch;
 #[cfg(test)]
@@ -193,6 +195,9 @@ struct Wanted {
 pub struct Device {
     saved: Saved,
     wanted: Option<Wanted>,
+    /// The version last sent and when, until the device has it: it works
+    /// through all it gets, so nothing else is sent on top ([`RESEND_MS`]).
+    flying: Option<(String, u64)>,
     first: Option<First>,
     action: Option<Reply>,
     /// Being let go ([`Control::leave`]).
@@ -213,6 +218,7 @@ impl Device {
         Device {
             saved,
             wanted: None,
+            flying: None,
             first: None,
             action: None,
             leaving: false,
@@ -235,6 +241,11 @@ impl Device {
 
     pub fn mac(&self) -> Mac {
         self.saved.mac
+    }
+
+    /// Something sent to it may still be on its way.
+    fn flying(&self, now: Now) -> bool {
+        self.flying.as_ref().is_some_and(|f| now.mono_ms.saturating_sub(f.1) < RESEND_MS)
     }
 
     /// [`Control::leave`] was called, it has not gone yet.
@@ -376,7 +387,7 @@ impl Control {
             (d.saved.key, d.saved.confirmed, d.reset) = (key, false, false);
             (d.leaving, d.given_ms) = (false, None);
             // All for the network it was in before the reset.
-            (d.wanted, d.report, d.place, d.first) = (None, None, None, None);
+            (d.wanted, d.report, d.place, d.first, d.flying) = (None, None, None, None, None);
             return Ok(());
         }
         if !self.others(now).any(|o| o.mac == mac && o.factory) {
@@ -535,7 +546,7 @@ impl Control {
         let busy = self
             .devices
             .values()
-            .any(|d| d.saved.mac != mac && matches!(d.delivery(), Some(Delivery::Sent(_))));
+            .any(|d| d.saved.mac != mac && (matches!(d.delivery(), Some(Delivery::Sent(_))) || d.flying(now)));
         let read = |key: &Key| p.open(key).ok().and_then(|json| Report::parse(&json, mac).ok());
         let Some(d) = self.devices.get_mut(&mac) else {
             if now.mono_ms.saturating_sub(self.opened.0) >= 1000 {
@@ -639,6 +650,10 @@ impl Control {
         if let Some(action) = d.action.take() {
             return answer(&key, &action, save);
         }
+        if d.flying.as_ref().is_some_and(|f| f.0 == running) {
+            d.flying = None;
+        }
+        let flying = d.flying(now);
         if let Some(w) = &mut d.wanted {
             let inform_url = inform_url(w.router);
             let version = version(&inform_url, &w.system);
@@ -652,7 +667,7 @@ impl Control {
             } else {
                 let sent = match w.delivery {
                     // Applied, but not any more: from the start.
-                    Delivery::Waiting | Delivery::Applied => (!busy).then_some(0),
+                    Delivery::Waiting | Delivery::Applied => (!busy && !flying).then_some(0),
                     Delivery::Sent(n) if now.mono_ms.saturating_sub(w.sent_ms) >= RESEND_MS => Some(n),
                     Delivery::Sent(_) | Delivery::Failed => None,
                 };
@@ -664,6 +679,7 @@ impl Control {
                             d.first = d.report.as_ref().map(|r| First::of(r, false));
                         }
                         (w.delivery, w.sent_ms) = (Delivery::Sent(n + 1), now.mono_ms);
+                        d.flying = Some((version.clone(), now.mono_ms));
                         let mgmt = mgmt(inform_url, version, None, switch);
                         return answer(&key, &Reply::Configure { mgmt, system: w.system.clone() }, save);
                     }

@@ -27,8 +27,8 @@
 #   defaults first, for every port it has, and the port settings only once
 #   every port is back (control: a port without its link holds them up); PoE off.
 # Take over (UNIFI_TEST_TAKE): nothing without its key, or with a wrong one
-#   (control); then ours, and sent nothing until the config names it; the port
-#   settings at once, only when it hears the router (control: not before); a
+#   (control); then ours, its old settings read into ports (changes
+#   nothing), and sent nothing until the config names it; the port settings at once, only when it hears the router (control: not before); a
 #   port that does not come back is named; its key is in no status or log.
 # Control (run here): with the stored keys destroyed the same device is not
 #   ours after the restart.
@@ -191,6 +191,23 @@ print(json.load(open(sys.argv[1]))["unifi"]["devices"][0]["foreign"])' "$WORK/st
 port = $PORTS
 network = \"iot\"
 tagged = []"
+  # Its old settings, as on the switch: read into what the page fills in.
+  settings() { code -u "$AUTH" -X POST -H 'Content-Type: text/plain' --data-binary "$1" "$URL/api/unifi/settings?mac=${2:-$MAC}"; }
+  OLD="switch.managementvlan=1
+switch.port.2.poe=shutdown
+switch.port.3.name=TV
+switch.vlan.1.id=1
+switch.vlan.1.mode=untagged
+switch.vlan.1.port.3.mode=exclude
+switch.vlan.2.id=20
+switch.vlan.2.mode=exclude
+switch.vlan.2.port.3.mode=untagged
+switch.vlan.3.id=7
+switch.vlan.3.mode=exclude
+switch.vlan.3.port.4.mode=tagged"
+  port() { python3 -I -c 'import json,sys
+p = next(p for p in json.load(open(sys.argv[1]))["ports"] if p["port"] == int(sys.argv[2])); print(p["name"], p["enabled"], p["poe"], p["network"], p["tagged"])' "$WORK/resp" "$1"; }
+  check "its settings before it hears the router: its own VLAN is not known -> 422 (control)" 422 "$(settings "$OLD")"
   check "a model never tried -> sent nothing" "200 refused 0" "$(save "$P" '') $(wait_config 10 refused) $(sent)"
   check "allowed, but it does not hear the router: its VLAN is not known, nothing sent (control)" "200 waiting 0" \
     "$(save "untested = true
@@ -198,6 +215,12 @@ $P" '') $(sleep 5; config state) $(sent)"
   LANMAC="$(python3 -I -c 'import json,sys
 print(next(i["mac"] for i in json.load(open(sys.argv[1]))["interfaces"] if i["name"] == "lan0"))' "$WORK/status")"
   echo "$LANMAC 1" >"$WORK/sees"
+  for _ in $(seq 1 10); do [[ "$(settings "$OLD")" == 200 ]] && break; sleep 1; done
+  check "it hears it: its settings are read" "200 / True False  [] / TV True True iot [] / True True  []" \
+    "$(settings "$OLD") /$(port 2) / $(port 3) /$(port 4)"
+  check "  ... with what cannot be taken over" "port 4: VLAN 7" "$(python3 -I -c 'import json,sys
+print(*(n[:14] for n in json.load(open(sys.argv[1]))["notes"]))' "$WORK/resp")"
+  check "  ... no settings, no login -> 422 401" "422 401" "$(settings "hello") $(code -X POST --data-binary "$OLD" "$URL/api/unifi/settings?mac=$MAC")"
   check "it hears it: its port settings at once, not the defaults first" "1 1 1" \
     "$(for _ in $(seq 1 30); do [[ "$(sent)" == 1 ]] && break; sleep 1; done; echo 2 >"$WORK/down"; sent) $(has "switch.port.$PORTS.pvid=20") $(has "switch.vlan.1.port.$PORTS.mode=exclude")"
   check "a port that does not come back is named" "lost yes" \

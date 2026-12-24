@@ -43,6 +43,8 @@
 //! - `POST /api/unifi/{adopt,forget,drop,retry}?mac=…`: a UniFi device
 //!   (docs/unifi-devices.md §7); 409 with the reason if it cannot be.
 //!   `POST /api/unifi/take?mac=…`: another controller's; body = its key (§11).
+//!   `POST /api/unifi/settings?mac=…`: body = `/tmp/system.cfg` of a switch;
+//!   its ports as `[[unifi.device.port]]` would have them. Changes nothing.
 //! - `GET /api/backup` (Basic auth only: the password, not a session): the
 //!   full backup, config with secrets + DHCP leases + UniFi devices' keys (docs/backup.md).
 //!   `POST /api/restore/check`: what restoring the body would do;
@@ -999,6 +1001,11 @@ impl Mgmt {
                 crate::net::blocklist::request_update();
                 self.conns[i].respond_json(200, "{\"ok\":true}");
             }
+            Route::Unifi(api::UnifiAct::Settings, _) => {
+                let s = status_json();
+                self.conns[i].body = Vec::new();
+                self.conns[i].respond_json(if s.starts_with("{\"ok\":true") { 200 } else { 422 }, &s);
+            }
             Route::Unifi(act, mac) => {
                 // In the body, not the URL: it is a secret.
                 let body = core::mem::take(&mut self.conns[i].body);
@@ -1329,6 +1336,7 @@ impl Mgmt {
                     }
                     Some(Route::Backup) => services.map(crate::net::backup::export),
                     Some(Route::BlockTest) => Some(block_test_json(c.head.as_ref().map_or("", |h| h.query.as_str()), services)),
+                    Some(Route::Unifi(api::UnifiAct::Settings, mac)) => services.map(|s| s.unifi_settings_json(mac, &c.body)),
                     Some(Route::Traffic) => Some(crate::net::traffic::report_json(c.head.as_ref().map_or("", |h| h.query.as_str()))),
                     _ => None,
                 };

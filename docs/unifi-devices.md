@@ -326,8 +326,9 @@ Not tried yet: a device from a real UniFi controller.
   URL. It is on the device: `grep authkey /etc/persistent/cfg/mgmt`. Tried on its next report:
   *Wrong key* changes nothing, and a later report that opens still counts. The factory key is
   refused. The key is kept as it is, so the old controller can have the device back.
-- **Nothing is sent** until its ports are set here (`[[unifi.device]]`). leatos cannot read its
-  settings: every port has to be entered as it was before the first save.
+- **Nothing is sent** until its ports are set here (`[[unifi.device]]`). Its reports do
+  not hold its settings: every port has to be as it was before the first save, by hand or
+  filled in from its configuration file (§12).
 - **`foreign`** (flag 4 of the stored key, `foreign = true` in a backup): from then until our first
   configuration is applied. Its version is another controller's, so it does not say whether the
   switch's own address is in a tagged VLAN (§9). Only where it hears the router does; until it
@@ -337,7 +338,8 @@ Not tried yet: a device from a real UniFi controller.
   back is named (`config` = `lost`); *That is fine* ends that.
 - **Coming back** to a router that still has its key needs no takeover: it is configured again. If
   it reports from another network than last time, a new plan is made from that report first; what
-  was planned for the old place sent the USC-8 back and forth once.
+  was planned for the old place sent the USC-8 back and forth. Nor is a changed configuration sent
+  while one is on its way (until it is confirmed, or 60 s): the switch works through both.
 - **It has to reach the router**: one in a management network without access to others needs the
   router's address in that network for `set-inform` (`mca-cli-op set-inform` on the USC-8).
 - **Going back**: before our configuration *Let go* (it is not reset), and `set-inform` to the old
@@ -346,3 +348,22 @@ Not tried yet: a device from a real UniFi controller.
   there resets it.
 - **Tests**: `UNIFI_TEST_TAKE=1 scripts/unifi-test.sh`, `web/test/unifi.test.ts`, fuzz
   `unifi_control`.
+
+## 12. Another controller's settings: as built
+
+A device's reports hold no VLAN settings, but the switch keeps its whole configuration in
+`/tmp/system.cfg`, in the lines leatos writes too. For a switch that was taken over (§11) the page
+fills in its ports from them: `grep '^switch' /tmp/system.cfg` on it, pasted (2026-12-24, in QEMU,
+and read right for a USW Lite 8 PoE's file).
+
+- **`unifi_control::import`** makes the port settings from it; `POST /api/unifi/settings?mac=...`,
+  the text as the body. It changes nothing: the page shows them, a person saves. Only lines that
+  start with `switch.` are read.
+- **Nothing is opened.** VLAN 1 is the switch's untagged network, others go by their VLAN ID. A
+  port that cannot be said here (untagged VLAN unknown to the router, none or several, a mirror
+  or an aggregate) is filled in as off, with a note. A tagged VLAN the router does not have is
+  left out, other settings that are not at their defaults are named.
+- Refused with the reason: no VLANs in the text, a VLAN line that is not understood, or a switch
+  whose own VLAN is not known yet (§11).
+- **Tests**: what leatos writes comes back the same (unit test, fuzz `unifi_control`), any text
+  gives settings that can be sent (fuzz), `UNIFI_TEST_TAKE=1`, `web/test/unifi.test.ts`.

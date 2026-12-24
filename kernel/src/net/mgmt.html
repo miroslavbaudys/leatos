@@ -4344,6 +4344,59 @@
     };
     dlg.showModal();
   }
+  var imported = y2({});
+  var came = (mac, what) => {
+    imported.value = { ...imported.value, [mac]: what };
+  };
+  function fillIn(mac, s4) {
+    const row = devRow(mac);
+    if (row) devs.update(row.id, "management", s4.management);
+    for (const p4 of s4.ports) {
+      const r4 = ports.rows.value.find((x4) => x4.orig.mac === mac && x4.orig.port === p4.port);
+      if (!r4) continue;
+      const f5 = ports.form({ ...p4, tagged: p4.tagged ?? void 0, mac });
+      for (const k4 of Object.keys(f5)) ports.update(r4.id, k4, f5[k4]);
+    }
+    came(mac, { notes: s4.notes });
+  }
+  async function importText(d4, text) {
+    try {
+      const { r: r4, j: j4 } = await api("POST", `/api/unifi/settings?mac=${encodeURIComponent(d4.mac)}`, { body: text, type: "text/plain" });
+      if (r4.ok) fillIn(d4.mac, j4);
+      else came(d4.mac, { error: j4.error });
+    } catch {
+      came(d4.mac, { error: "The router does not answer." });
+    }
+    draw();
+    updatePending();
+    return !imported.value[d4.mac]?.error;
+  }
+  function Import({ d: d4 }) {
+    const res = imported.value[d4.mac];
+    return /* @__PURE__ */ a2("div", { class: "import", children: [
+      /* @__PURE__ */ a2("label", { children: [
+        "Its settings, from the switch itself",
+        /* @__PURE__ */ a2("textarea", { "data-x": true, rows: 4, spellcheck: false, placeholder: "switch.vlan.1.id=1 …" })
+      ] }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: [
+        "Log in to it over SSH, run ",
+        /* @__PURE__ */ a2("code", { children: "grep '^switch' /tmp/system.cfg" }),
+        " and paste all it prints. Nothing is sent to the switch yet."
+      ] }),
+      /* @__PURE__ */ a2("div", { class: "row", children: /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: async (e4) => {
+        const area = e4.currentTarget.closest(".import").querySelector("textarea");
+        if (await importText(d4, area.value)) area.value = "";
+      }, children: "Fill in the ports" }) }),
+      res?.error && /* @__PURE__ */ a2("p", { class: "warn", children: res.error }),
+      res?.notes && /* @__PURE__ */ a2("p", { class: res.notes.length ? "warn" : "hint", children: [
+        "Filled in below: look at every port, then save.",
+        res.notes.length > 0 && /* @__PURE__ */ a2($2, { children: [
+          " Not taken over:",
+          /* @__PURE__ */ a2("ul", { children: res.notes.map((n4) => /* @__PURE__ */ a2("li", { children: n4 })) })
+        ] })
+      ] })
+    ] });
+  }
   async function forget(d4) {
     if (d4.foreign && d4.state === "adopted") {
       if (await ask("Let this device go?", `${name(d4)} is not reset: it keeps its settings and its key. Send it back to its old controller with set-inform; until then it is listed as managed elsewhere.`, "Let go")) await act("drop", d4);
@@ -4480,7 +4533,8 @@
           d4.config === "first" && d4.problem && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "Go on anyway" }),
           d4.config === "lost" && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "That is fine" })
         ] }),
-        d4.foreign && /* @__PURE__ */ a2("p", { class: "warn", children: "It still runs the settings of its old controller, which this router cannot read. Set every port below as it is there before you save: all of it is sent at once. A port left as it is here gets every network." }),
+        d4.foreign && /* @__PURE__ */ a2("p", { class: "warn", children: "It still runs the settings of its old controller, which its reports do not tell. Set every port below as it is there before you save, or fill them in from its settings: all of it is sent at once, and a port left as it is here gets every network." }),
+        d4.foreign && /* @__PURE__ */ a2(Import, { d: d4 }),
         d4.support === "untested" && /* @__PURE__ */ a2(Rows, { list: one, path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2($2, { children: [
           /* @__PURE__ */ a2("label", { class: "check", children: [
             /* @__PURE__ */ a2(Check, { k: "untested" }),

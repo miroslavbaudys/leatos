@@ -83,6 +83,9 @@ pub enum UnifiAct {
     Adopt,
     /// Take one over from another controller; the body is its key.
     Take,
+    /// What the settings in the body, from another controller, are here.
+    /// Changes nothing.
+    Settings,
     /// Reset it to factory state, then drop it.
     Forget,
     /// Drop it without telling it (it is gone).
@@ -157,6 +160,7 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/dns/block/test" => (Get, Route::BlockTest),
         "/api/unifi/adopt" => (Post, Route::Unifi(UnifiAct::Adopt, [0; 6])),
         "/api/unifi/take" => (Post, Route::Unifi(UnifiAct::Take, [0; 6])),
+        "/api/unifi/settings" => (Post, Route::Unifi(UnifiAct::Settings, [0; 6])),
         "/api/unifi/forget" => (Post, Route::Unifi(UnifiAct::Forget, [0; 6])),
         "/api/unifi/drop" => (Post, Route::Unifi(UnifiAct::Drop, [0; 6])),
         "/api/unifi/retry" => (Post, Route::Unifi(UnifiAct::Retry, [0; 6])),
@@ -361,6 +365,7 @@ mod tests {
     const UNIFI_API: &[(&str, UnifiAct)] = &[
         ("/api/unifi/adopt", UnifiAct::Adopt),
         ("/api/unifi/take", UnifiAct::Take),
+        ("/api/unifi/settings", UnifiAct::Settings),
         ("/api/unifi/forget", UnifiAct::Forget),
         ("/api/unifi/drop", UnifiAct::Drop),
         ("/api/unifi/retry", UnifiAct::Retry),

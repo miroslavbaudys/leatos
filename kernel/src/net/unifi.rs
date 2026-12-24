@@ -40,6 +40,7 @@ use proto_dns::tcp::Slot;
 use proto_http::api::UnifiAct;
 use proto_http::{Method, Parser, json_str};
 use proto_tcp::{Handle, Socket, State, Tcp};
+use unifi_control::import;
 use unifi_control::switch::{self, Login, Support};
 use unifi_control::{Check, Control, ControlError, Delivery, Now, Place, Saved, saved};
 use unifi_proto::packet::MAX_PACKET;
@@ -318,6 +319,8 @@ impl Unifi {
             UnifiAct::Adopt => c.adopt(mac, random(), now()),
             // Without a key: refused before.
             UnifiAct::Take => key.map_or(Err(ControlError::FactoryKey), |k| c.take(mac, k, now())),
+            // Answered without a change (`Self::settings_json`).
+            UnifiAct::Settings => Ok(()),
             UnifiAct::Forget => c.leave(mac),
             UnifiAct::Drop if c.forget(mac) => Ok(()),
             UnifiAct::Drop => Err(ControlError::Unknown),
@@ -587,6 +590,48 @@ impl Unifi {
         let router = self.nets.iter().find(|n| n.name == here.name)?.mac;
         let site = switch::Site { here: &here.name, nets: &nets, router, tagged: d.tagged(), foreign: d.foreign() };
         site.base(report).map(Into::into)
+    }
+
+    /// The settings another controller gave a switch of ours, from its
+    /// configuration file, as `[[unifi.device]]` has them.
+    pub fn settings_json(&self, mac: Mac, text: &[u8]) -> String {
+        let read = || {
+            let unknown = import::ImportError::Unknown;
+            let d = self.control.device(mac).ok_or(unknown.clone())?;
+            let (report, place) = d.report.as_ref().zip(d.place.as_ref()).ok_or(unknown.clone())?;
+            let lans = config::networks();
+            let here = lans.iter().find(|n| n.name == place.network).ok_or(unknown.clone())?;
+            let nets = on_port(&lans, here.port);
+            let router = self.nets.iter().find(|n| n.name == here.name).ok_or(unknown)?.mac;
+            let site = switch::Site { here: &here.name, nets: &nets, router, tagged: d.tagged(), foreign: d.foreign() };
+            import::import(core::str::from_utf8(text).map_err(|_| import::ImportError::Text)?, report, site)
+        };
+        let i = match read() {
+            Ok(i) => i,
+            Err(e) => return format!("{{\"ok\":false,\"error\":{}}}", json_str(&format!("{e}"))),
+        };
+        let list = |l: &[String]| l.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(",");
+        let ports: Vec<String> = i
+            .ports
+            .iter()
+            .map(|p| {
+                format!(
+                    "{{\"port\":{},\"name\":{},\"enabled\":{},\"poe\":{},\"network\":{},\"tagged\":{}}}",
+                    p.idx,
+                    json_str(&p.name),
+                    p.enabled,
+                    p.poe,
+                    json_str(p.network.as_deref().unwrap_or("")),
+                    p.tagged.as_ref().map_or("null".into(), |t| format!("[{}]", list(t)))
+                )
+            })
+            .collect();
+        format!(
+            "{{\"ok\":true,\"management\":{},\"ports\":[{}],\"notes\":[{}]}}",
+            json_str(i.management.as_deref().unwrap_or("")),
+            ports.join(","),
+            list(&i.notes)
+        )
     }
 
     /// When [`Self::step`] must run without traffic (ms since boot).

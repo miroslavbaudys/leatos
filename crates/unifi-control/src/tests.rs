@@ -984,3 +984,196 @@ fn one_that_comes_back_is_not_sent_what_was_made_before() {
     d.inform(&mut c, 520);
     assert_eq!(d.inform(&mut c, 530), "configure");
 }
+
+/// As a UniFi controller writes it (a USW Lite 8 PoE, 7.6.11), with one port of each kind.
+const THEIRS: &str = "\
+USW# grep '^switch' /tmp/system.cfg\r
+switch.managementvlan=1\r
+switch.stp.priority=4096
+switch.stp.status=enabled
+switch.stp.version=rstp
+switch.jumboframes=enabled
+switch.wevent.key=0123456789abcdef
+switch.port.1.name=Port 1
+switch.port.1.opmode=switch
+switch.port.1.poe=auto
+switch.port.1.eee=disabled
+switch.port.2.name=TV
+switch.port.2.poe=shutdown
+switch.port.2.pvid=20
+switch.port.3.poe=passive24v
+switch.port.3.port-security=enabled
+switch.port.4.opmode=mirror
+switch.port.5.status=disabled
+switch.port.12.opmode=switch
+switch.vlan.1.id=1
+switch.vlan.1.mode=untagged
+switch.vlan.1.port.2.mode=exclude
+switch.vlan.1.port.7.mode=exclude
+switch.vlan.1.port.6.mode=exclude
+switch.vlan.1.status=enabled
+switch.vlan.2.id=20
+switch.vlan.2.mode=tagged
+switch.vlan.2.port.2.mode=untagged
+switch.vlan.2.port.3.mode=exclude
+switch.vlan.2.status=enabled
+switch.vlan.3.id=30
+switch.vlan.3.mode=tagged
+switch.vlan.3.port.2.mode=exclude
+switch.vlan.3.port.3.mode=exclude
+switch.vlan.4.id=7
+switch.vlan.4.mode=exclude
+switch.vlan.4.port.1.mode=tagged
+switch.vlan.4.port.7.mode=untagged
+switch.vlan.5.id=99
+switch.vlan.5.mode=tagged
+switch.vlan.5.status=disabled
+users.1.password=$6$secret
+";
+
+fn site(r: &Report) -> switch::Site<'static> {
+    switch::Site { here: "lan", nets: NETS, router: ROUTER, tagged: tagged_management(r), foreign: false }
+}
+
+#[test]
+fn another_controllers_settings_are_read() {
+    let r = other_switch(8, 4);
+    let i = import::import(THEIRS, &r, site(&r)).unwrap();
+    assert_eq!(i.management, None);
+    let off = |idx| switch::Wish { enabled: false, ..wish(idx, None, Some(&[])) };
+    assert_eq!(i.ports, [
+        wish(1, None, None),
+        switch::Wish { name: "TV".into(), poe: false, ..wish(2, Some("iot"), Some(&[])) },
+        switch::Wish { poe: false, ..wish(3, None, Some(&[])) },
+        off(4),
+        switch::Wish { enabled: false, ..wish(5, None, None) },
+        off(6),
+        off(7),
+    ], "8 leads to the router");
+    let notes = i.notes.join("\n");
+    for n in ["port 1: VLAN 7 is no network", "port 3: PoE switched off", "port 3: port-security", "port 4: switched off here, as it is no plain port",
+        "port 6: switched off here, as it has no untagged", "port 7: switched off here, as its untagged VLAN 7", "port 12:", "jumboframes is not"] {
+        assert!(notes.contains(n), "{n}: {notes}");
+    }
+    assert_eq!(i.notes.len(), 8, "{notes}");
+    assert!(!notes.contains("0123456789abcdef") && !notes.contains("secret"));
+    // What it says can be sent.
+    splan(&r, "lan", None, &i.ports).unwrap();
+}
+
+#[test]
+fn what_is_no_configuration_is_not_imported() {
+    use import::ImportError::*;
+    let r = other_switch(8, 4);
+    let e = |t: &str| import::import(t, &r, site(&r)).unwrap_err();
+    assert_eq!((e(""), e("hello\nswitch.port.1.name=a")), (Empty, Empty));
+    assert_eq!(e("switch.vlan.1.id=1"), Vlan("1".into()), "no mode");
+    assert_eq!(e("switch.vlan.1.id=0\nswitch.vlan.1.mode=tagged"), Vlan("1".into()));
+    assert_eq!(e("switch.vlan.1.id=5\nswitch.vlan.1.mode=tagged\nswitch.vlan.2.id=5\nswitch.vlan.2.mode=tagged"), Vlan("2".into()));
+    assert_eq!(e(&"switch.port.1.name=a\n".repeat(4000)), Text);
+    // Its own VLAN is not known: VLAN 1 could be any network.
+    let foreign = switch::Site { foreign: true, ..site(&r) };
+    assert_eq!(import::import(THEIRS, &r, foreign), Err(Unknown));
+}
+
+/// What leatos writes comes back as the same configuration.
+#[test]
+fn an_import_is_the_way_back() {
+    let r = Report { ports: hears(1, &[1, 20], 1).ports, ..other_switch(8, 0) };
+    let off = |w| switch::Wish { enabled: false, name: "a = b".into(), ..w };
+    let wishes = [wish(2, Some("iot"), None), wish(3, None, Some(&[])), wish(4, Some("guest"), Some(&["lan"])), off(wish(5, None, None)), wish(6, None, Some(&["iot"]))];
+    for management in [None, Some("iot")] {
+        let there = splan(&r, "lan", management, &wishes).unwrap().cfg;
+        let i = import::import(&there.to_text(), &r, site(&r)).unwrap();
+        assert_eq!((i.management.as_deref(), &i.notes[..]), (management, &[][..]));
+        // Every port says its networks now: the same for the switch.
+        let again = splan(&r, "lan", i.management.as_deref(), &i.ports).unwrap().cfg;
+        assert_eq!(import::import(&again.to_text(), &r, site(&r)).unwrap(), i);
+        for p in &wishes {
+            assert!(i.ports.contains(p), "{p:?}");
+        }
+    }
+}
+
+/// One that returns to `lan` though it shall live in `iot`: whatever its
+/// timing, it is configured at most twice (for `lan`, then to move), and
+/// stays. As the router does it: a plan after each report.
+#[test]
+fn one_that_returns_moves_once() {
+    let mut most = 0;
+    // Seconds until a configuration works; reports before that; how long the
+    // router is heard in `iot` after a broadcast; the first report names the
+    // version before.
+    for (delay, before, heard, stale) in
+        (1..=9).flat_map(|d| (0..3).flat_map(move |b| [15, 45, 200].into_iter().flat_map(move |h| [false, true].map(|s| (d * 10, b, h, s)))))
+    {
+        let (mut c, _) = adopted();
+        let key = c.saved().next().unwrap().key;
+        let there = Place { network: "iot".into(), router: [192, 0, 3, 1].into(), ..place() };
+        let shown = |version: &str, iot: bool, hears: bool| {
+            let vlan = if iot || hears { r#"{"mac":"02:00:00:00:01:01","vlan":20,"age":1},"# } else { "" };
+            let ports: Vec<String> = (2..=8).map(|n| format!(r#"{{"port_idx":{n}}}"#)).collect();
+            format!(r#"{{"mac":"02:00:00:00:00:08","model":"USC8","version":"7.6.11.1","cfgversion":"{version}","port_table":[{{"port_idx":1,"is_uplink":true,"mac_table":[{vlan}{{"mac":"02:00:00:00:01:01","vlan":1,"age":1}}]}},{}]}}"#, ports.join(","))
+        };
+        let plan = |c: &mut Control| {
+            let d = c.device(MAC).unwrap();
+            let (r, at) = (d.report.clone().unwrap(), d.place.clone().unwrap());
+            let site = switch::Site { here: &at.network, nets: NETS, router: ROUTER, tagged: d.tagged(), foreign: d.foreign() };
+            let p = switch::plan(&r, site, Some("iot"), &[], LOGIN).unwrap();
+            let to = if p.network == "iot" { there.router } else { place().router };
+            c.configure(MAC, p.cfg, to).unwrap();
+            p.waits_for.is_some()
+        };
+        // It ran there before it went away.
+        let mut t = 10;
+        let send = |c: &mut Control, version: &str, iot: bool, hears: bool, t: u64| {
+            let at = if iot { there.clone() } else { place() };
+            let a = c.inform(&seal_report(MAC, &key, true, [1; 16], shown(version, iot, hears).as_bytes()), at, [t as u8; 16], super::tests::at(t));
+            let json = String::from_utf8(Packet::parse(&a.body.unwrap()).unwrap().open(&key).unwrap()).unwrap();
+            json.contains("system_cfg").then(|| {
+                let (_, v) = json.split_once("cfgversion=").unwrap();
+                (v[..16].to_string(), !json.contains("switch.managementvlan=1\\n"))
+            })
+        };
+        send(&mut c, "8000000000000001", true, true, t);
+        plan(&mut c);
+        let (v, iot) = send(&mut c, "8000000000000001", true, true, t + 10).unwrap();
+        assert!(iot);
+        send(&mut c, &v, true, true, t + 20);
+        assert_eq!(c.device(MAC).unwrap().delivery(), Some(Delivery::Applied));
+        // Back with another router's configuration, in `lan`.
+        let (mut version, mut iot, mut hears_until, mut sent) = (String::from("0000000000000009"), false, 0, 0);
+        t = 1000;
+        for _ in 0..60 {
+            let got = send(&mut c, &version, iot, t < hears_until, t);
+            if plan(&mut c) {
+                hears_until = t + heard;
+            }
+            t += 10;
+            let Some((v, to)) = got else { continue };
+            sent += 1;
+            for _ in 0..before {
+                assert_eq!(send(&mut c, &version, iot, t < hears_until, t), None, "one at a time");
+                plan(&mut c);
+                t += 10;
+            }
+            t += delay;
+            if stale && to != iot {
+                // Its first report from there.
+                if let Some((v, to)) = send(&mut c, &version, to, t < hears_until, t) {
+                    sent += 1;
+                    (version, iot) = (v, to);
+                    plan(&mut c);
+                    continue;
+                }
+                plan(&mut c);
+                t += 10;
+            }
+            (version, iot) = (v, to);
+        }
+        let state = (iot, c.device(MAC).unwrap().delivery());
+        most = most.max(sent);
+        assert!(state == (true, Some(Delivery::Applied)) && sent <= 2, "delay {delay}, {before} before, heard {heard}, stale {stale}: {state:?} after {sent}");
+    }
+    assert_eq!(most, 2);
+}

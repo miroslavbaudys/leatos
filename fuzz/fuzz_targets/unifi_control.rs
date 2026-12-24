@@ -3,10 +3,12 @@
 //! Checks: only a device's own key opens a configuration; the factory key
 //! gets a key only between a click and the device's use of it; an answer
 //! never carries a key that is not saved; the real device is never locked
-//! out; lists stay within their bounds.
+//! out; lists stay within their bounds. A configuration made here is
+//! imported as what made it; any other text gives settings that can be sent.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use unifi_control::import::import;
 use unifi_control::switch::{self, Login, Net, Site, Wish};
 use unifi_control::{Control, Delivery, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, saved};
 use unifi_proto::cfg::Cfg;
@@ -74,8 +76,44 @@ fn plan(data: &[u8]) {
         let mode = c.get(&format!("switch.vlan.{n}.port.{uplink}.mode"));
         assert!(mode.is_none_or(|m| m == if n == 1 { "untagged" } else { "tagged" }));
     }
+    // The way back: the same ports, and nothing left out.
+    let own = |w: &Wish| Wish { name: w.name.clone(), ..w.clone() };
+    // From where it runs it: its own VLAN is known then.
+    let at = Site { here: &p.network, tagged: vlan != "1", foreign: false, ..site };
+    if at.base(&r) == site.base(&r) {
+        let i = import(&c.to_text(), &r, at).expect("our own configuration");
+        // Spaces at the end of a name go, as of any pasted line.
+        let clean = wishes.iter().all(|w| w.name.trim_end() == w.name && w.name != format!("Port {}", w.idx));
+        assert!(i.notes.is_empty(), "{:?}", i.notes);
+        let again = switch::plan(&r, at, i.management.as_deref(), &i.ports.iter().map(own).collect::<Vec<_>>(), login).expect("it was sent before");
+        let twice = import(&again.cfg.to_text(), &r, at).unwrap();
+        assert!(twice == i && again.cfg.get("switch.managementvlan") == Some(vlan));
+        for w in wishes.iter().filter(|w| clean && w.idx != uplink) {
+            let j = i.ports.iter().find(|j| j.idx == w.idx).expect("every port");
+            assert!((j.enabled, &j.name) == (w.enabled, &w.name) && (j.poe == w.poe || !r.ports.iter().any(|p| p.idx == w.idx && p.poe)));
+        }
+    }
     // What is sent is what was made: no line of a name's own.
     assert_eq!(Cfg::parse(&c.to_text()).unwrap(), c);
+}
+
+/// Any text as another controller's settings: refused, or such as can be
+/// sent, and none opens a port it does not say anything of.
+fn text(data: &[u8]) {
+    let ports: Vec<Port> = (1..=8).map(|idx| Port { idx, uplink: idx == 8, poe: idx <= 4, ..Port::default() }).collect();
+    let r = Report { model: "USL8LPB".into(), version: "7.6.11.1".into(), ports, ..Report::default() };
+    let nets = [Net { name: "a", vlan: 0 }, Net { name: "b", vlan: 2 }, Net { name: "c", vlan: 3 }];
+    let site = Site { here: "a", nets: &nets, router: [2; 6], tagged: false, foreign: false };
+    // Bytes as pieces of such lines, or the text itself.
+    const PARTS: [&str; 24] = ["switch.", "vlan.", "port.", "1", "2", "3", "4", ".id=", ".mode=", ".port.", "untagged\n", "tagged\n", "exclude\n",
+        ".pvid=", "\n", ".poe=", "auto", "shutdown\n", ".status=disabled\n", ".opmode=", "switch\n", "managementvlan=", ".name=", "x"];
+    let made: String = data.iter().map(|b| PARTS[usize::from(b % 24)]).collect();
+    for t in [made.as_str(), &String::from_utf8_lossy(data)] {
+        let Ok(i) = import(t, &r, site) else { continue };
+        assert!(i.notes.len() <= 41 && i.ports.iter().all(|p| p.idx != 8 || p.network.is_none() && p.enabled));
+        let login = Login { name: "leatos", password_hash: "$6$a$b" };
+        switch::plan(&r, site, None, &i.ports, login).expect("can be sent");
+    }
 }
 
 /// A device's new key.
@@ -96,6 +134,7 @@ fuzz_target!(|data: &[u8]| {
         let _ = Control::new(d);
     }
     plan(data);
+    text(data);
     let mut c = Control::new(Vec::new());
     // What each real device has, and what was last written to the store.
     let mut keys = [Key::FACTORY; 3];

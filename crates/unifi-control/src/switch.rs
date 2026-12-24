@@ -118,6 +118,11 @@ pub enum SwitchError {
 }
 
 impl Switch {
+    /// Number, and whether it can feed a device; sorted.
+    pub fn ports(&self) -> &[(u8, bool)] {
+        &self.ports
+    }
+
     /// The whole configuration. `vlans`: all but [`DEFAULT_VLAN`].
     /// `uplinks`: the ports towards the router ([`uplinks`]). `management`:
     /// the VLAN of the switch's own address.
@@ -285,7 +290,7 @@ impl<'a> Site<'a> {
     /// It is known which VLAN the switch's own address is in. No version of
     /// ours says so for one taken over, so it must hear the router: a wrong
     /// guess would cut it off.
-    fn clear(&self, r: &Report) -> bool {
+    pub(crate) fn clear(&self, r: &Report) -> bool {
         let vlan = self.nets.iter().find(|n| n.name == self.here).map_or(0, |n| n.vlan);
         !self.foreign || self.heard(r, DEFAULT_VLAN) || vlan > DEFAULT_VLAN && self.heard(r, vlan)
     }
