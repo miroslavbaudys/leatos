@@ -28,6 +28,11 @@ const TESTED: &[(&str, &str)] = &[("USC8", "7.6.11."), ("USL8LPB", "7.6.11.")];
 /// a firmware of its own, the others are power units.
 const OTHERS: &[&str] = &["USMINI", "USPRPS", "USPPDU"];
 
+/// Switches without a spanning tree: they are sent nothing about it. By
+/// model, not by what a report leaves out (`stp_priority`): that could change
+/// from one report to the next, and each change would be sent.
+const NO_STP: &[&str] = &["USF5P"];
+
 /// How well a model is known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Support {
@@ -51,6 +56,8 @@ pub fn support(model: &str, version: &str) -> Option<Support> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Switch {
     pub support: Support,
+    /// It has a spanning tree ([`NO_STP`]).
+    stp: bool,
     /// Number, and whether it can feed a device; sorted.
     ports: Vec<(u8, bool)>,
 }
@@ -61,7 +68,7 @@ pub fn switch(r: &Report) -> Option<Switch> {
     let mut ports: Vec<_> = r.ports.iter().map(|p| (p.idx, p.poe)).collect();
     ports.sort_unstable();
     let twice = ports.windows(2).any(|w| w[0].0 == w[1].0);
-    (ports.first().is_some_and(|p| p.0 != 0) && !twice).then_some(Switch { support, ports })
+    (ports.first().is_some_and(|p| p.0 != 0) && !twice).then_some(Switch { support, stp: !NO_STP.contains(&r.model.as_str()), ports })
 }
 
 /// Which tagged VLANs a port carries.
@@ -186,9 +193,11 @@ impl Switch {
         set("users.1.name", login.name);
         set("users.1.password", login.password_hash);
         set("switch.managementvlan", &management.to_string());
-        set("switch.stp.version", "rstp");
-        set("switch.stp.priority", "32768");
-        set("switch.stp.status", "enabled");
+        if self.stp {
+            set("switch.stp.version", "rstp");
+            set("switch.stp.priority", "32768");
+            set("switch.stp.status", "enabled");
+        }
         for (n, v) in (1..).zip(&all) {
             set(&format!("switch.vlan.{n}.id"), &v.to_string());
             // For every port without a line of its own.

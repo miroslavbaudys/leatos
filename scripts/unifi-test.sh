@@ -32,7 +32,9 @@
 #   (control); then ours, its old settings read into ports (changes
 #   nothing), and sent nothing until the config names it; the port
 #   settings at once, only when it hears the router (control: not before); a
-#   port that does not come back is named; its key is in no status or log.
+#   port that does not come back is named; a USW Flex (UNIFI_TEST_MODEL="USF5P
+#   5 4") is sent no spanning tree (control: any other is);
+#   its key is in no status or log.
 # Control (run here): with the stored keys destroyed the same device is not
 #   ours after the restart.
 set -euo pipefail
@@ -226,6 +228,8 @@ print(*(n[:14] for n in json.load(open(sys.argv[1]))["notes"]))' "$WORK/resp")"
   check "  ... no settings, no login -> 422 401" "422 401" "$(settings "hello") $(code -X POST --data-binary "$OLD" "$URL/api/unifi/settings?mac=$MAC")"
   check "it hears it: its port settings at once, not the defaults first" "1 1 1" \
     "$(for _ in $(seq 1 30); do [[ "$(sent)" == 1 ]] && break; sleep 1; done; echo 2 >"$WORK/down"; sent) $(has "switch.port.$PORTS.pvid=20") $(has "switch.vlan.1.port.$PORTS.mode=exclude")"
+  check "  ... with a spanning tree, but for the USW Flex, which has none" "$([[ "$MODEL" == USF5P ]] && echo 0 || echo 3)" \
+    "$(grep -c '^switch\.stp\.' "$WORK/fake.log" || true)"
   check "a port that does not come back is named" "lost yes" \
     "$(wait_config 30 lost) $([[ "$(config why)" == *"port 2" ]] && echo yes || config why)"
   : >"$WORK/down"

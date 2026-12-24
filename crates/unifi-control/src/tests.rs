@@ -1179,3 +1179,17 @@ fn one_that_returns_moves_once() {
     }
     assert_eq!(most, 2);
 }
+
+/// A USW Flex has no spanning tree: the same configuration without it.
+#[test]
+fn no_spanning_tree_for_a_switch_without_one() {
+    let text = |model: &str| {
+        let r = Report { model: model.into(), ..switch_report(Some(1)) };
+        switch::switch(&r).unwrap().config(LOGIN, &[20], &[], &[1], 1).unwrap().to_text()
+    };
+    let (flex, other) = (text("USF5P"), text("USC8"));
+    let stp = |t: &str| t.lines().filter(|l| l.contains("stp")).count();
+    assert_eq!((stp(&flex), stp(&other), stp(&text("USL8LPB"))), (0, 3, 3));
+    let rest: Vec<_> = other.lines().filter(|l| !l.contains("stp")).collect();
+    assert_eq!(flex.lines().collect::<Vec<_>>(), rest);
+}

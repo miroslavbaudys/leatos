@@ -719,7 +719,8 @@ direction moved under 1 Mbit/s.
   switch instead (§10): sent nothing until it is allowed, the defaults first, its settings only
   once every port is back (control: one without its link holds them up), PoE off, known after a
   restart. `UNIFI_TEST_TAKE=1`: another controller's switch taken over with its key (§11): nothing
-  with a wrong one or before it hears the router (controls), then its port settings at once.
+  with a wrong one or before it hears the router (controls), then its port settings at once; a USW
+  Flex (`UNIFI_TEST_MODEL="USF5P 5 4"`) without spanning tree settings.
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
   servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its
   RTC was checked against a stratum 2 source an hour ago; it logs that it holds the RTC's time and

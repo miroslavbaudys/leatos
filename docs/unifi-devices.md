@@ -320,6 +320,10 @@ pins it).
   30 s; until then `config` is `first`, with the missing ports. *Go on anyway*
   (`POST /api/unifi/retry`) ends the wait, for example when a device was unplugged meanwhile. A
   restart of the router ends it too.
+- **No spanning tree** (`switch::NO_STP`): the USW Flex (`USF5P`). Its reports have no
+  `stp_priority` and every port's `stp_state` is `disabled`, also with a link; its UniFi controller
+  sends it no `switch.stp.*` (read only, 2026-12-24). So it is sent none. The rest of its
+  configuration is like the others', one port that takes PoE (1) and four that can give it.
 - **Limits**: 64 ports, 64 VLANs, 64 KiB of text; 51 ports with settings of their own fit with 15
   VLANs, more is refused with the reason.
 - **To make a model tested**: try VLANs, a port off, PoE off and the management network on it with
