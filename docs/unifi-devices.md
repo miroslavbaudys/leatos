@@ -16,10 +16,10 @@ UniFi products.
 ## 1. How the devices talk
 
 - **Inform**: the device POSTs to `http://<controller>:8080/inform` every few seconds. A 40-byte
-  header (`TNBU`, MAC, flags, IV), then JSON, zlib-compressed (or Snappy, §10) and AES-128 encrypted: CBC or
-  GCM, also with the factory key (16-byte nonce, the header as additional data); the answer uses
-  the cipher of the report. The reply has the same form:
-  `noop` (with the next interval), `setparam` (settings), `cmd`, `reboot`, `setdefault`, `upgrade`.
+  header (`TNBU`, MAC, flags, IV), then JSON, zlib-compressed (or Snappy, §10) and AES-128
+  encrypted: CBC or GCM, also with the factory key (16-byte nonce, the header as additional data);
+  the answer uses the cipher of the report. The reply has the same form: `noop` (with the next
+  interval), `setparam` (settings), `cmd`, `reboot`, `setdefault`, `upgrade`.
 - **Key**: 16 bytes per device. A factory device uses the public default key (MD5 of `ubnt`);
   adoption gives it its own.
 - **Configuration**: `setparam` carries `mgmt_cfg` (key, inform address, `cfgversion`) and
@@ -280,30 +280,33 @@ for example one without internet whose zone allows only `dhcp`, `dns`, `ntp` and
 - **On the USW Lite 8 PoE** (a CM4, 2026-12-24): `checking` for 3 minutes, though the VLAN reached
   it, as leatos sent only the UDP broadcast then. Once ARP was seen there it was moved: 20 s from
   hearing the router to *applied*, no restart, no ping through it lost.
+- **On the USW Flex** (the same day, with ARP sent by leatos): 39 s from the save to *applied*, 15 s
+  of them until it heard the router, no restart. Nothing passed the switch for 7 s.
 - **Tests**: `scripts/unifi-test.sh` (*move*), `web/test/unifi.test.ts`.
 
 ## 10. All switch models: as built
 
-Tried on two models, the USC-8 and the USW Lite 8 PoE. Others differ in their number of ports and in
-PoE, and both are in their reports, so there is one configuration for all (`unifi_control::switch`,
-fixed part in `profiles/switch.cfg`). For the USC-8 it is to the letter what was tried on it (a test
-pins it).
+Tried on three models, the USC-8, the USW Lite 8 PoE and the USW Flex. Others differ in their number
+of ports and in PoE, and both are in their reports, so there is one configuration for all
+(`unifi_control::switch`, fixed part in `profiles/switch.cfg`). For the USC-8 it is to the letter
+what was tried on it (a test pins it).
 
 - **Which** (`switch::support`, by model code and firmware, so also for a switch that another
-  controller still manages): *tested* (`USC8` and `USL8LPB` with 7.6.11); *untested* (other codes
-  that start with `US`, firmware 7); everything else is only watched, also the Flex Mini (`USMINI`),
-  power units, gateways and access points.
+  controller still manages): *tested* (`USC8`, `USL8LPB` and `USF5P` with 7.6.11); *untested* (other
+  codes that start with `US`, firmware 7); everything else is only watched, also the Flex Mini
+  (`USMINI`), power units, gateways and access points.
 - **What others found**: https://github.com/bprochazka-bit/unicli reports a USW Lite 8 PoE
   (`USL8LPB`, firmware 7.1.26 and 7.6.11) with the same VLAN lines, and `switch.port.N.poe` =
   `auto` or `shutdown`, where anything else means `auto`.
 - **Tried on a USW Lite 8 PoE** (7.6.11.17272, 2026-12-24), a home's main switch taken over from a
   UniFi controller (§11): applied 2 s after it was sent, no restart, every link back, and the three
   devices it feeds kept their power at every look (once a second, from its reports). Pings through
-  it from a computer on Wi-Fi stopped for 6 to 8 s about 10 s after that. They did so again three
-  minutes later with nothing sent, so whether the switch or the Wi-Fi caused it is open. Access
-  points on it carry tagged networks. Its own address in a management network was tried too (§9).
-  Marked as tested by the owner's decision, though not all of the list below was tried: **open** are
-  a port off, PoE off, and an adoption from factory state.
+  it from a computer on Wi-Fi stopped for 6 to 8 s about 10 s after that. Most likely the switch,
+  over its first configuration from here: the USW Flex did the same (below). Its move to the
+  management network later stopped nothing. Access points on it carry tagged networks. Its own
+  address in a management network was tried too (§9). Marked as tested by the owner's decision,
+  though not all of the list below was tried: **open** are a port off, PoE off, and an adoption from
+  factory state.
 - **Compared before that**: its configuration under the UniFi controller (read only). Its
   `system.cfg` has the same `switch.vlan.*`, `switch.port.N.{name,opmode}` and `poe=auto` lines (72
   of our 92 lines are there with the same value; the others are fixed lines it does not have,
@@ -320,6 +323,12 @@ pins it).
   30 s; until then `config` is `first`, with the missing ports. *Go on anyway*
   (`POST /api/unifi/retry`) ends the wait, for example when a device was unplugged meanwhile. A
   restart of the router ends it too.
+- **Tried on a USW Flex** (7.6.11.17272, 2026-12-24), fed by the USW Lite 8 PoE and feeding an
+  access point, taken over from a UniFi controller with its ports filled in: applied 2 s after it
+  was sent, no restart, every link back, the access point kept its power. 9 s after that nothing
+  passed the switch for 7 s; the access point behind it answered all the time, so it was not the
+  Wi-Fi. Its own address in a management network was tried too (§9). Marked as tested by the owner's
+  decision: **open** are a port off, PoE off, and an adoption from factory state.
 - **No spanning tree** (`switch::NO_STP`): the USW Flex (`USF5P`). Its reports have no
   `stp_priority` and every port's `stp_state` is `disabled`, also with a link; its UniFi controller
   sends it no `switch.stp.*` (read only, 2026-12-24). So it is sent none. It is also the only one so

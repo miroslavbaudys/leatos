@@ -213,7 +213,8 @@ switch.vlan.3.port.4.mode=tagged"
   port() { python3 -I -c 'import json,sys
 p = next(p for p in json.load(open(sys.argv[1]))["ports"] if p["port"] == int(sys.argv[2])); print(p["name"], p["enabled"], p["poe"], p["network"], p["tagged"])' "$WORK/resp" "$1"; }
   check "its settings before it hears the router: its own VLAN is not known -> 422 (control)" 422 "$(settings "$OLD")"
-  check "a model never tried -> sent nothing" "200 refused 0" "$(save "$P" '') $(wait_config 10 refused) $(sent)"
+  # The USW Flex is one that was tried: only what it does not hear holds it up.
+  check "a model never tried -> sent nothing" "200 $([[ "$MODEL" == USF5P ]] && echo waiting || echo refused) 0" "$(save "$P" '') $(wait_config 10 refused) $(sent)"
   check "allowed, but it does not hear the router: its VLAN is not known, nothing sent (control)" "200 waiting 0" \
     "$(save "untested = true
 $P" '') $(sleep 5; config state) $(sent)"
