@@ -704,6 +704,12 @@ direction moved under 1 Mbit/s.
   moved, the same backup out again; a reboot restore as a trial, reverted and confirmed. Negative
   controls run inside: the machine's own ULA differs, a `config.toml` import makes another
   WireGuard key, `restore_hold=0` loses the restored leases.
+- `scripts/unifi-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`, `QEMU_STORE_BUS`): adopting
+  UniFi devices (docs/unifi-devices.md §7). `unifi-tool fake` reaches the router's LAN port 8080
+  through QEMU (`QEMU_LAN_USER`). Not adopted by itself; login needed; the key is in the store with
+  the answer and in no status, log or console; still adopted after a power cut, and on another
+  router after a restore; Forget resets it and removes its key. Control, run inside: with the
+  stored keys destroyed the device is not ours.
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
   servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its
   RTC was checked against a stratum 2 source an hour ago; it logs that it holds the RTC's time and

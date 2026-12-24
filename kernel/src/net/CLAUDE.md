@@ -175,7 +175,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
 - `unifi.rs`: UniFi devices (docs/unifi-devices.md §6), with `[unifi]` on the networks whose zone
   allows `unifi` (`config::Lan::unifi`): reports on TCP 8080 (`POST /inform`, 4 connections per
   network), announcements on UDP 10001, answered by `unifi_control::Control`; the name `unifi` in
-  `services::build_zone`; `/api/status` `unifi`. Lists devices only, adopts none yet.
+  `services::build_zone`; `/api/status` `unifi`. Adopt / forget (§7): `Unifi::plan` on a copy, `svc`
+  stores the keys (store area `unifi`), then `commit`; never send a key that is not stored.
 - `dot.rs`: DNS over TLS (docs/dns-over-tls.md): one `proto_dot::Conn` per `dns.upstreams` server
   over a `proto_tcp` socket on the WAN (local ports 61000–64999, source address from the WAN's
   `LocalLink`), opened on demand, 30 s idle close, backoff on failure, reconnect once SNTP sets the

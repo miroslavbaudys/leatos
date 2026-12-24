@@ -7,22 +7,27 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use unifi_control::{Control, MAX_DEVICES, MAX_OTHERS, Now, Place};
+use unifi_control::{Control, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, saved};
 use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::seal_report;
 use unifi_proto::{Key, Mac, Packet, Reply};
-
-const URL: &str = "http://192.0.2.1:8080/inform";
 
 fn mac(n: u8) -> Mac {
     [2, 0, 0, 0, 0, n % 3]
 }
 
 fuzz_target!(|data: &[u8]| {
-    let mut c = Control::new(URL, Vec::new()).unwrap();
+    // The store's record: any bytes.
+    if let Some(d) = saved::decode(saved::FORMAT, data) {
+        assert_eq!(saved::encode(&d).len(), data.len());
+        let _ = Control::new(d);
+    }
+    let mut c = Control::new(Vec::new());
     // What each real device has, and what was last written to the store.
     let mut keys = [Key::FACTORY; 3];
-    let mut store = Vec::new();
+    let mut store: Vec<Saved> = Vec::new();
+    // When each was last heard with a key of its own (or the start).
+    let mut heard = [0u64; 3];
     let mut now = Now { mono_ms: 0, unix_ms: 0 };
     let mut n = 0u8;
     for op in data.as_chunks::<2>().0.iter().take(300) {
@@ -43,7 +48,16 @@ fuzz_target!(|data: &[u8]| {
                 };
                 let json = format!(r#"{{"mac":"02:00:00:00:00:0{i}","cfgversion":"{}"}}"#, op / 8);
                 let body = seal_report(m, &key, arg & 64 != 0, [n; 16], json.as_bytes());
-                let a = c.inform(&body, Place { ip: [192, 0, 2, 9].into(), network: String::new() }, [n; 16], now);
+                let a = c.inform(&body, Place { ip: [192, 0, 2, 9].into(), network: String::new(), router: [192, 0, 2, 1].into() }, [n; 16], now);
+                // Let go: only one that was silent. It may have been off with
+                // its key: its reset button, as for one removed.
+                if a.save && a.body.is_none() {
+                    assert!(now.mono_ms - heard[i] >= 60_000, "dropped while it reports");
+                    keys[i] = Key::FACTORY;
+                }
+                if real && !key.is_factory() && a.body.is_some() {
+                    heard[i] = now.mono_ms;
+                }
                 if a.save {
                     store = c.saved().cloned().collect();
                 }
@@ -78,11 +92,23 @@ fuzz_target!(|data: &[u8]| {
             6 => {
                 let cfg = Cfg::parse(&format!("secret={arg}")).unwrap();
                 let _ = c.configure(m, cfg);
-                if op & 64 != 0 {
+                match op >> 6 {
+                    1 => drop(c.leave(m)),
+                    // Only when it is gone: its key goes too.
+                    2 if c.forget(m) => {
+                        keys[i] = Key::FACTORY;
+                        store = c.saved().cloned().collect();
+                    }
+                    _ => {}
+                }
+                if op & 32 != 0 {
                     let _ = c.act(m, Reply::FactoryReset);
                 }
             }
-            _ => c = Control::new(URL, store.clone()).unwrap(),
+            _ => {
+                c = Control::new(store.clone());
+                (now.mono_ms, heard) = (0, [0; 3]);
+            }
         }
         assert!(c.saved().count() <= MAX_DEVICES && c.others(now).count() <= MAX_OTHERS);
     }

@@ -15,7 +15,10 @@
 //! [`HARD_MS`], a body of at most `MAX_PACKET`; reports of unknown devices
 //! are opened at a bounded rate (`unifi_control::OTHERS_PER_SEC`).
 //!
-//! Finding only (step 4): nothing adopts a device yet.
+//! The devices' keys are in the store's area `unifi` ([`load_keys`],
+//! [`store_keys`]; format in `unifi_control::saved`), made with the first
+//! adoption: `net::svc` writes a new key before the device can get it
+//! ([`Unifi::plan`], [`Unifi::commit`]). Without a store nothing is adopted.
 
 use alloc::format;
 use alloc::string::String;
@@ -23,14 +26,16 @@ use alloc::vec::Vec;
 use core::net::IpAddr;
 
 use proto_dns::tcp::Slot;
+use proto_http::api::UnifiAct;
 use proto_http::{Method, Parser, json_str};
 use proto_tcp::{Handle, Socket, State, Tcp};
-use unifi_control::{Control, Now, Place};
+use unifi_control::{Control, ControlError, Now, Place, Saved, saved};
 use unifi_proto::packet::MAX_PACKET;
-use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, discovery};
+use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Mac, discovery};
 
 use crate::net::local::{self, Ends};
 use crate::net::svc::HostIf;
+use crate::store::Store;
 use crate::{config, println, timer};
 
 /// Connections per network. A device opens one for each report.
@@ -40,6 +45,42 @@ const TX_BUF: usize = 8 * 1024;
 const MAX_HEAD: usize = 2 * 1024;
 /// A connection ends after this long, finished or not.
 const HARD_MS: u64 = 15_000;
+
+/// A change of the keys that can wait (a device used its new one, or is
+/// gone) is tried again after this when the store fails.
+const SAVE_AGAIN_MS: u64 = 60_000;
+
+/// The devices stored; none without the area.
+pub async fn load_keys(st: &mut Store) -> Result<Vec<Saved>, String> {
+    if !st.has_area(saved::AREA) {
+        return Ok(Vec::new());
+    }
+    // Any version: one that is not ours must be noticed, not written over.
+    match st.read_current(saved::AREA, u32::MAX).await {
+        Err(e) => Err(format!("{e}")),
+        Ok((None, _)) => Ok(Vec::new()),
+        Ok((Some(r), _)) => saved::decode(r.header.version, &r.payload)
+            .ok_or_else(|| format!("a record of version {} this kernel cannot read", r.header.version)),
+    }
+}
+
+pub async fn store_keys(st: &mut Store, devices: &[Saved]) -> Result<(), String> {
+    let e = |e: crate::store::Error| format!("{e}");
+    st.add_area(saved::AREA, saved::SLOT_SECTORS).await.map_err(e)?;
+    st.write_record(saved::AREA, saved::FORMAT, saved::FORMAT, &saved::encode(devices), 0).await.map_err(e)?;
+    Ok(())
+}
+
+fn mac_text(m: Mac) -> String {
+    format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5])
+}
+
+fn random() -> [u8; 16] {
+    let mut b = [0; 16];
+    b[..8].copy_from_slice(&crate::entropy::u64().to_le_bytes());
+    b[8..].copy_from_slice(&crate::entropy::u64().to_le_bytes());
+    b
+}
 
 fn now_ms() -> u64 {
     timer::uptime().as_millis() as u64
@@ -134,17 +175,19 @@ impl Conn {
 /// One network's ports.
 struct Net {
     name: String,
+    /// The router's address there.
+    router: IpAddr,
     /// Its link: the index in `HostIf`s.
     host: usize,
     conns: Vec<Conn>,
 }
 
 impl Net {
-    fn open(name: &str, host: usize, sockets: &mut Tcp) -> Net {
+    fn open(name: &str, router: IpAddr, host: usize, sockets: &mut Tcp) -> Net {
         local::bind(host as fwd::IfIndex, discovery::PORT);
         println!("  unifi           : {name}: devices on tcp {INFORM_PORT}, udp {}", discovery::PORT);
         let conns = (0..CONNS).map(|_| Conn::new(sockets.add(socket()))).collect();
-        Net { name: name.into(), host, conns }
+        Net { name: name.into(), router, host, conns }
     }
 
     fn close(self, sockets: &mut Tcp) {
@@ -177,6 +220,10 @@ impl Net {
 
 pub struct Unifi {
     control: Control,
+    /// Why no key can be stored.
+    no_keys: Option<String>,
+    /// The keys changed: store them then ([`Self::unsaved`]).
+    save_at: Option<u64>,
     nets: Vec<Net>,
     reports: u64,
     announcements: u64,
@@ -184,22 +231,93 @@ pub struct Unifi {
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        // Where devices report: sent to adopted ones only, and there are
-        // none yet.
-        let control = Control::new(INFORM_PATH, Vec::new()).expect("a plain address");
-        let mut me = Unifi { control, nets: Vec::new(), reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), reports: 0, announcements: 0 };
         me.reconfigure(hosts, links);
         me
+    }
+
+    /// The devices from before the restart, before the first [`Self::step`].
+    pub fn restore(&mut self, keys: Result<Vec<Saved>, String>) {
+        match keys {
+            Ok(d) => {
+                if !d.is_empty() {
+                    println!("  unifi           : {} devices adopted", d.len());
+                }
+                (self.control, self.no_keys) = (Control::new(d), None);
+            }
+            Err(e) => {
+                println!("  unifi           : the devices' keys are not readable ({e}): nothing is adopted or changed");
+                self.no_keys = Some(e);
+            }
+        }
+    }
+
+    pub fn saved(&self) -> Vec<Saved> {
+        self.control.saved().cloned().collect()
+    }
+
+    /// What `act` on a device makes of the devices: store its keys, then
+    /// [`Self::commit`] it. Nothing changes here, so a key that could not be
+    /// stored is never sent.
+    pub fn plan(&self, act: UnifiAct, mac: Mac) -> Result<Control, String> {
+        if let Some(why) = &self.no_keys {
+            return Err(format!("the devices' keys cannot be stored: {why}"));
+        }
+        let mut c = self.control.clone();
+        let r = match act {
+            UnifiAct::Adopt if self.nets.is_empty() => return Err("UniFi devices are off".into()),
+            UnifiAct::Adopt => c.adopt(mac, random(), now()),
+            UnifiAct::Forget => c.leave(mac),
+            UnifiAct::Drop if c.forget(mac) => Ok(()),
+            UnifiAct::Drop => Err(ControlError::Unknown),
+        };
+        r.map(|()| c).map_err(|e| match e {
+            ControlError::Full => format!("at most {} devices", unifi_control::MAX_DEVICES),
+            ControlError::Unknown => format!("{}: not one of this router's devices", mac_text(mac)),
+            ControlError::NotWaiting => {
+                format!("{}: not seen in factory state in the last 2 minutes", mac_text(mac))
+            }
+        })
+    }
+
+    /// With a backup's devices ([`Control::merge`]).
+    pub fn plan_restore(&self, devices: &[Saved]) -> Result<Control, String> {
+        if let Some(why) = &self.no_keys {
+            return Err(format!("the UniFi devices' keys cannot be stored: {why}"));
+        }
+        let mut c = self.control.clone();
+        c.merge(devices).map_err(|_| format!("more than {} UniFi devices", unifi_control::MAX_DEVICES))?;
+        Ok(c)
+    }
+
+    pub fn commit(&mut self, c: Control) {
+        self.control = c;
+    }
+
+    /// Keys to store now; answer with [`Self::stored`].
+    pub fn unsaved(&self) -> Option<Vec<Saved>> {
+        self.save_at.filter(|&t| now_ms() >= t).map(|_| self.saved())
+    }
+
+    pub fn stored(&mut self, r: Result<(), String>) {
+        self.save_at = r.err().map(|e| {
+            println!("  unifi           : storing the devices' keys: {e}");
+            now_ms() + SAVE_AGAIN_MS
+        });
     }
 
     /// Follows the config; network `k` of `config::networks` is on
     /// `hosts[links[k]]`.
     pub fn reconfigure(&mut self, hosts: &mut [HostIf], links: &[usize]) {
-        let want: Vec<(String, usize)> =
-            config::networks().into_iter().zip(links).filter(|(n, _)| n.unifi).map(|(n, &l)| (n.name, l)).collect();
+        let want: Vec<(String, IpAddr, usize)> = config::networks()
+            .into_iter()
+            .zip(links)
+            .filter(|(n, _)| n.unifi)
+            .map(|(n, &l)| (n.name, IpAddr::V4(n.addr), l))
+            .collect();
         // Closed first: a link may change its network.
         for net in core::mem::take(&mut self.nets) {
-            if want.iter().any(|(n, l)| *n == net.name && *l == net.host) {
+            if want.iter().any(|(n, r, l)| *n == net.name && *r == net.router && *l == net.host) {
                 self.nets.push(net);
             } else {
                 println!("  unifi           : {}: off", net.name);
@@ -207,9 +325,9 @@ impl Unifi {
                 net.close(sockets);
             }
         }
-        for (name, link) in &want {
+        for (name, router, link) in &want {
             if !self.nets.iter().any(|n| n.host == *link) {
-                self.nets.push(Net::open(name, *link, &mut hosts[*link].tcp));
+                self.nets.push(Net::open(name, *router, *link, &mut hosts[*link].tcp));
             }
         }
     }
@@ -223,7 +341,8 @@ impl Unifi {
                 };
                 if let Some(a) = discovery::parse(&d.payload) {
                     self.announcements += 1;
-                    self.control.announced(a, Place { ip, network: net.name.clone() }, now());
+                    let place = Place { ip, network: net.name.clone(), router: net.router };
+                    self.control.announced(a, place, now());
                 }
             }
             let sockets = &mut hosts[net.host].tcp;
@@ -245,10 +364,13 @@ impl Unifi {
                 c.source = s.remote_endpoint().map(|r| r.ip());
                 if let (Some(report), Some(ip)) = (c.read(s), c.source) {
                     self.reports += 1;
-                    let mut iv = [0; 16];
-                    iv[..8].copy_from_slice(&crate::entropy::u64().to_le_bytes());
-                    iv[8..].copy_from_slice(&crate::entropy::u64().to_le_bytes());
-                    let a = self.control.inform(&report, Place { ip, network: net.name.clone() }, iv, now());
+                    let place = Place { ip, network: net.name.clone(), router: net.router };
+                    let a = self.control.inform(&report, place, random(), now());
+                    // What changes here is safe to lose: the device's next
+                    // report after a restart says it again.
+                    if a.save && self.no_keys.is_none() {
+                        self.save_at = Some(0);
+                    }
                     match a.body {
                         Some(b) => c.answer(200, &b),
                         None => c.answer(404, b""),
@@ -280,10 +402,9 @@ impl Unifi {
             .control
             .others(now)
             .map(|o| {
-                let m = o.mac;
                 format!(
-                    "{{\"mac\":\"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":\"{}\",\"network\":{},\"factory\":{},\"reports\":{},\"seen_s\":{}}}",
-                    m[0], m[1], m[2], m[3], m[4], m[5],
+                    "{{\"mac\":\"{}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":\"{}\",\"network\":{},\"factory\":{},\"reports\":{},\"seen_s\":{}}}",
+                    mac_text(o.mac),
                     json_str(&o.model),
                     json_str(&o.version),
                     json_str(&o.hostname),
@@ -295,9 +416,36 @@ impl Unifi {
                 )
             })
             .collect();
+        let devices: Vec<String> = self
+            .control
+            .devices()
+            .map(|d| {
+                let r = d.report.as_ref();
+                let text = |f: fn(&unifi_proto::Report) -> &str| json_str(r.map_or("", f));
+                let state = match (d.leaving(), d.reset, d.adopted()) {
+                    (true, ..) => "leaving",
+                    (_, true, _) => "reset",
+                    (.., true) => "adopted",
+                    _ => "adopting",
+                };
+                format!(
+                    "{{\"mac\":\"{}\",\"state\":\"{state}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
+                    mac_text(d.mac()),
+                    text(|r| &r.model),
+                    text(|r| &r.version),
+                    text(|r| &r.hostname),
+                    d.place.as_ref().map_or("null".into(), |p| format!("\"{}\"", p.ip)),
+                    json_str(d.place.as_ref().map_or("", |p| &p.network)),
+                    r.map_or(0, |r| r.uptime_secs),
+                    d.seen_ms.map_or("null".into(), |t| format!("{}", now.mono_ms.saturating_sub(t) / 1000))
+                )
+            })
+            .collect();
         format!(
-            "{{\"networks\":[{}],\"reports\":{},\"announcements\":{},\"waiting\":[{}]}}",
+            "{{\"networks\":[{}],\"can_adopt\":{},\"devices\":[{}],\"reports\":{},\"announcements\":{},\"waiting\":[{}]}}",
             nets.join(","),
+            self.no_keys.is_none(),
+            devices.join(","),
             self.reports,
             self.announcements,
             waiting.join(",")

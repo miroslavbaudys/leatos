@@ -15,6 +15,11 @@
 //! ip = "192.168.1.100"
 //! hostname = "laptop"
 //!
+//! [[unifi_device]]                   # a UniFi device of ours and its key
+//! mac = "02:00:00:00:00:08"
+//! key = "000102030405060708090a0b0c0d0e0f"
+//! confirmed = true
+//!
 //! [config]                           # config.toml, secrets included
 //! version = 2
 //! ```
@@ -39,6 +44,8 @@ use core::net::{Ipv4Addr, Ipv6Addr};
 use proto_dhcp::v4::persist::{MAX_LEASES, MAX_NETWORKS, Network, Saved};
 use proto_dhcp::v4::server::{self, Server, StaticLease, sanitize_hostname};
 use serde::{Deserialize, Serialize};
+use unifi_control::{MAX_DEVICES, Saved as Unifi};
+use unifi_proto::Key;
 
 /// The file's format. A newer one is refused.
 pub const FORMAT: u32 = 1;
@@ -58,6 +65,8 @@ pub struct Backup {
     /// The WAN's last delegated IPv6 prefix: asked for again.
     pub wan_prefix: Option<(Ipv6Addr, u8)>,
     pub leases: Vec<Network>,
+    /// The keys of the UniFi devices: without them each must be reset by hand.
+    pub unifi: Vec<Unifi>,
     /// With its secrets.
     pub config: Config,
 }
@@ -71,6 +80,8 @@ pub enum Error {
     Syntax(String),
     /// Entry `index` of the `[[lease]]` list, or a limit.
     Lease { index: usize, msg: &'static str },
+    /// Entry `index` of the `[[unifi_device]]` list.
+    Unifi { index: usize, msg: &'static str },
     Config(config::Error),
 }
 
@@ -86,6 +97,7 @@ impl core::fmt::Display for Error {
             }
             Error::Syntax(e) => f.write_str(e),
             Error::Lease { index, msg } => write!(f, "lease[{index}]: {msg}"),
+            Error::Unifi { index, msg } => write!(f, "unifi_device[{index}]: {msg}"),
             Error::Config(e) => write!(f, "config: {e}"),
         }
     }
@@ -115,11 +127,25 @@ struct Lease {
     hostname: Option<String>,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnifiDevice {
+    mac: Mac,
+    key: String,
+    /// It has used the key.
+    #[serde(default)]
+    confirmed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    old_key: Option<String>,
+}
+
 #[derive(Serialize)]
 struct Writer<'a> {
     backup: Meta,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     lease: Vec<Lease>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unifi_device: Vec<UnifiDevice>,
     config: &'a Config,
 }
 
@@ -129,6 +155,8 @@ struct Reader {
     backup: Meta,
     #[serde(default)]
     lease: Vec<Lease>,
+    #[serde(default)]
+    unifi_device: Vec<UnifiDevice>,
     config: toml::Table,
 }
 
@@ -169,6 +197,16 @@ impl Backup {
                         ip: l.ip,
                         hostname: l.hostname.clone(),
                     })
+                })
+                .collect(),
+            unifi_device: self
+                .unifi
+                .iter()
+                .map(|d| UnifiDevice {
+                    mac: Mac(d.mac),
+                    key: d.key.to_hex(),
+                    confirmed: d.confirmed,
+                    old_key: d.old_key.map(|k| k.to_hex()),
                 })
                 .collect(),
             config: &self.config,
@@ -218,6 +256,22 @@ impl Backup {
                 None => leases.push(Network { name: l.network, leases: Vec::from([saved]) }),
             }
         }
+        let mut unifi: Vec<Unifi> = Vec::new();
+        for (index, d) in r.unifi_device.into_iter().enumerate() {
+            let bad = |msg| Err(Error::Unifi { index, msg });
+            if index >= MAX_DEVICES {
+                return bad("too many devices");
+            }
+            let old_key = d.old_key.as_deref().map(Key::from_hex);
+            let (Some(key), false) = (Key::from_hex(&d.key), old_key == Some(None)) else {
+                return bad("key: 32 hex digits");
+            };
+            let new = Unifi { mac: d.mac.0, key, confirmed: d.confirmed, old_key: old_key.flatten() };
+            if !new.valid() || unifi.iter().any(|o| o.mac == new.mac) {
+                return bad("not a device's address, the factory key, or listed twice");
+            }
+            unifi.push(new);
+        }
         // The config's own parser: versions, unknown fields, every check.
         let text = toml::to_string(&r.config).map_err(|e| Error::Syntax(e.to_string()))?;
         let config = config::parse(&text).map_err(Error::Config)?;
@@ -227,6 +281,7 @@ impl Backup {
             created: r.backup.created,
             wan_prefix,
             leases,
+            unifi,
             config,
         })
     }
@@ -293,6 +348,10 @@ mod tests {
                 Network { name: "lan".into(), leases: vec![lease(1, Some("laptop")), lease(2, None)] },
                 Network { name: "iot".into(), leases: vec![lease(3, Some("boiler"))] },
             ],
+            unifi: vec![
+                Unifi { mac: [2, 0, 0, 0, 0, 8], key: Key::new([7; 16]), confirmed: true, old_key: None },
+                Unifi { mac: [2, 0, 0, 0, 0, 9], key: Key::new([8; 16]), confirmed: false, old_key: Some(Key::new([9; 16])) },
+            ],
             config: config::parse(&toml).unwrap(),
         }
     }
@@ -316,6 +375,7 @@ mod tests {
             created: None,
             wan_prefix: None,
             leases: vec![],
+            unifi: vec![],
             config: Config::default(),
         };
         assert_eq!(Backup::parse(&b.to_toml()).unwrap(), b);
@@ -356,6 +416,26 @@ mod tests {
         // A name is reduced to what the DHCP server would have kept.
         let b = with("\"laptop\"", "\"My_Laptop.evil.example\"").unwrap();
         assert_eq!(b.leases[0].leases[0].hostname.as_deref(), Some("mylaptop"));
+    }
+
+    #[test]
+    fn unifi_devices_are_checked() {
+        let text = sample().to_toml();
+        let with = |from: &str, to: &str| {
+            let t = text.replace(from, to);
+            assert_ne!(t, text);
+            Backup::parse(&t)
+        };
+        let bad = |r| assert!(matches!(r, Err(Error::Unifi { index: 1, .. })), "{r:?}");
+        bad(with("02:00:00:00:00:09", "02:00:00:00:00:08"));
+        bad(with("02:00:00:00:00:09", "ff:ff:ff:ff:ff:ff"));
+        bad(with(&"08".repeat(16), &Key::FACTORY.to_hex()));
+        bad(with(&"08".repeat(16), "08"));
+        bad(with(&"09".repeat(16), "xyz"));
+        // A backup from before there were any.
+        let mut old = sample();
+        old.unifi.clear();
+        assert!(!old.to_toml().contains("unifi_device"));
     }
 
     #[test]

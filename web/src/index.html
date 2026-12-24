@@ -389,10 +389,11 @@
   <section class="page" data-page="unifi" data-title="UniFi devices" hidden>
     <h2>UniFi devices</h2>
     <p class="lead">UniFi switches and access points on your networks, without a UniFi controller.</p>
-    <div class="card"><h3>Found</h3><div id="unifidevices"></div></div>
+    <div class="card" id="unificard" hidden><h3>Adopted</h3><div id="unifiadopted"></div></div>
+    <div class="card"><h3>Found</h3><div id="unifidevices"></div><p id="unifimsg" class="msg"></p></div>
     <form class="card cfg" autocomplete="off"><h3>Settings</h3>
       <label class="check"><input data-path="unifi.enabled" type="checkbox"><span>Look for UniFi devices</span></label>
-      <p class="hint">The router listens for them on every network whose zone accepts everything or allows <b>unifi</b> (<a href="#/firewall">Firewall</a>, Zones), and answers to the name <i>unifi</i> there, where new devices report. Leave it off if you run a UniFi controller. For now devices are only listed; adopting them comes later. Applied at once.</p>
+      <p class="hint">The router listens for them on every network whose zone accepts everything or allows <b>unifi</b> (<a href="#/firewall">Firewall</a>, Zones), and answers to the name <i>unifi</i> there, where new devices report. Leave it off if you run a UniFi controller. An adopted device takes orders from this router only; its ports and Wi-Fi are not set from here yet. Applied at once.</p>
     </form>
   </section>
 

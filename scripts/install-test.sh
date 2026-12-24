@@ -210,11 +210,17 @@ echo "== keep"
 "$LEATSTORE" put "$TGT" config "$WORK/b.toml" >/dev/null
 head -c 3000 /dev/urandom >"$WORK/junk"
 "$LEATSTORE" put "$TGT" leases "$WORK/junk" --raw >/dev/null
+# A UniFi device's key (docs/unifi-devices.md): count, MAC, confirmed, key.
+printf '\001\002\000\000\000\000\010\001ABCDEFGHIJKLMNOP' >"$WORK/unifi"
+unifi_key() { "$LEATSTORE" get "$1" unifi 2>/dev/null | cmp -s - "$WORK/unifi" && echo kept || echo none; }
+"$LEATSTORE" put "$TGT" unifi "$WORK/unifi" --raw --version 1 >/dev/null
 check "stale leases record planted" "1" "$("$LEATSTORE" show "$TGT" | grep -c '^  leases .*A: seq')"
 run "$WORK/install.iso" "$DF"
 if has "config carried over"; then pass "config carried over"; else fail "config carried over"; fi
 check "the target's config kept" "10.32.0.1/24" "$(cfg_ip)"
 check "  ... with the image's web password added" "$HASH" "$(cfg_hash "$TGT")"
+if has "the keys of 1 devices carried over"; then pass "UniFi keys carried over"; else fail "UniFi keys carried over"; fi
+check "  ... the same" kept "$(unifi_key "$TGT")"
 check "stale leases record gone" "0" "$("$LEATSTORE" show "$TGT" | grep -c '^  leases .*seq')"
 
 echo "== keep, with a password of its own (control)"
@@ -238,6 +244,7 @@ run "$WORK/unattended.iso" ""
 if has "install: target $DF (install_target=)"; then pass "no prompt"; else fail "no prompt"; fi
 if has "not kept (install_keep=0)"; then pass "config not kept"; else fail "config not kept"; fi
 if has "install: done"; then pass "installer done"; else fail "installer done"; fi
+check "install_keep=0: no UniFi keys (control)" none "$(unifi_key "$TGT")"
 check "the image's config wins" "10.31.0.1/24" "$(cfg_ip)"
 if has "data partition: not made (install_data=0)"; then pass "install_data=0: no data partition"; else fail "install_data=0: no data partition"; fi
 DATA_SHOW="$("$LEATSTORE" data show "$TGT" 2>&1 || true)"
@@ -250,6 +257,7 @@ cp "$TGT" "$WORK/backup.img"
 "$LEATSTORE" put "$WORK/backup.img" config "$WORK/b.toml" >/dev/null
 head -c 900 /dev/urandom >"$WORK/leases"
 "$LEATSTORE" put "$WORK/backup.img" leases "$WORK/leases" --raw --version 2 >/dev/null
+"$LEATSTORE" put "$WORK/backup.img" unifi "$WORK/unifi" --raw --version 1 >/dev/null
 scripts/build-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --carry "$WORK/backup.img" \
   --out "$WORK/carry.iso" 2>/dev/null
 dd if=/dev/zero of="$TGT" bs=1048576 count=128 2>/dev/null
@@ -257,6 +265,7 @@ run "$WORK/carry.iso" "$DF"
 if has "config: none to keep" && has "install: done"; then pass "blank target installed"; else fail "blank target installed"; fi
 check "the backup's config installed" "10.32.0.1/24" "$(cfg_ip)"
 "$LEATSTORE" get "$TGT" leases >"$WORK/leases.got" 2>"$WORK/leases.meta" || true
+check "the backup's UniFi keys installed" kept "$(unifi_key "$TGT")"
 check "the backup's leases installed" "$(sum "$WORK/leases")" "$(sum "$WORK/leases.got")"
 if grep -q 'version 2' "$WORK/leases.meta"; then pass "  ... with their version"; else fail "  ... with their version ($(cat "$WORK/leases.meta"))"; fi
 

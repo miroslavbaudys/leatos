@@ -70,6 +70,11 @@ impl Key {
         Key(random)
     }
 
+    /// Secret, unless it is [`Key::FACTORY`].
+    pub fn bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
+
     /// 32 hex digits.
     pub fn from_hex(s: &str) -> Option<Key> {
         let s = s.as_bytes();

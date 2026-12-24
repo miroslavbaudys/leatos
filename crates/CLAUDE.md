@@ -236,7 +236,7 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   `Event` (no answer); exec / file / ssh / password / set-time refused; requests ≤
   `MAX_REQUEST`; fuzz target `qga`.
 - `unifi-proto`: UniFi switches and access points, the controller's side (M32,
-  docs/unifi-devices.md; not used by the kernel yet): `packet` (`TNBU` header, AES-128-CBC / GCM,
+  docs/unifi-devices.md): `packet` (`TNBU` header, AES-128-CBC / GCM,
   zlib; `Packet::parse` → `open(key)` → `answer`), `report` (`Report::parse`: device, ports, hosts;
   untrusted, so wrong types count as missing and lists are bounded, `lax.rs`), `reply` (`Reply`,
   `MgmtCfg`), `cfg` (`system_cfg` as `key=value` lines, unknown lines kept), `discovery` (UDP
@@ -245,7 +245,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   (`Control::inform`; a key is saved before it is sent, the factory key never gets a
   configuration, an unconfirmed configuration is sent 3 times), `switch` (`Profile::config`: a
   switch's `system_cfg` from port VLANs, only for models in `profiles/`; the uplink port cannot be
-  changed); fuzz target `unifi_control`; tried on devices with `tools/unifi-tool`.
+  changed), `saved` (the store's record of the keys); `leave` drops a device only once it is seen in
+  factory state and was silent with its key; fuzz target `unifi_control`;
+  tried on devices with `tools/unifi-tool`.
 - `proto-http`: incremental HTTP/1.1 parser with streaming bodies (`Head::path` without the
   query, `Head::query` after the `?`), Basic auth, `bearer_token`, `image_crc32`, JSON escaping,
   `check_browser_origin`, `query_param`, `StatusOpts` (what a status poll asks for).
@@ -322,11 +324,11 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   Mono (`noto-sans-mono-bitmap`, 8-bit intensities) for framebuffers. The kernel's
   `drivers::screen`; fuzz target `text_screen`.
 - `backup`: the full backup file (docs/backup.md): `Backup::{to_toml, parse}` around
-  `config::Config` with secrets and `proto_dhcp::v4::persist` leases; `fitting` = leases its own
-  config still allows. Used by the kernel (`net/backup.rs`) and `leatstore backup` / `restore`.
+  `config::Config` with secrets and `proto_dhcp::v4::persist` leases and the UniFi devices' keys;
+  `fitting` = leases its own config still allows. Used by the kernel (`net/backup.rs`) and `leatstore backup` / `restore`.
 - `config-store`: the power-fail-safe store partition: MBR lookup, store header with areas and a
-  store ID (`Layout::id`, bytes 280..288, 0 = none; no layout version bump), A/B
-  record slots, write plans, trial flags (docs/config-and-storage.md). Magics `RRSTORE1`/`RREC` keep
+  store ID (`Layout::with_area` adds one to a store in use; `Layout::id`, bytes 280..288, 0 = none;
+  no layout version bump), A/B record slots, write plans, trial flags (docs/config-and-storage.md). Magics `RRSTORE1`/`RREC` keep
   the old name. `data` (docs/data-partition.md, M22): the data partition p3, header `LEATDATA`
   in two copies (generation), blob areas (the store's records) and ring areas (`RLOG` batches in
   1 MiB blocks: `RingScan`, `walk_block`, `RingHead`, `RingRead` (`skip` for pages));

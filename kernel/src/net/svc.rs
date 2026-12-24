@@ -690,7 +690,7 @@ async fn store_op(
     let e = |e: crate::store::Error| alloc::format!("{e}");
     match op {
         StoreOp::Save { toml, flags, .. } => save_config(st, toml, *flags).await,
-        StoreOp::Restore { .. } => Err(String::from("restored by the services task")),
+        StoreOp::Restore { .. } | StoreOp::Unifi(..) => Err(String::from("done by the services task")),
         StoreOp::SaveImage(image) => {
             use crate::upgrade::{AREA, IMAGE_FORMAT};
             let (slot, h) = st
@@ -721,6 +721,39 @@ async fn store_op(
         StoreOp::Data(arg) => crate::datapart::run(st, *arg).await.map(|t| (t, None)),
         StoreOp::LogRead(before) => crate::datapart::log_disk_json(st, *before).await.map(|t| (t, None)),
     }
+}
+
+/// A backup's UniFi devices, then its leases, into the store.
+async fn restore_first(
+    st: &mut crate::store::Store,
+    services: &mut LanServices,
+    leases: &mut LeaseStore,
+    b: &backup::Backup,
+) -> Result<String, String> {
+    if !b.unifi.is_empty() {
+        let c = services.unifi().plan_restore(&b.unifi)?;
+        let keys: Vec<_> = c.saved().cloned().collect();
+        crate::net::unifi::store_keys(st, &keys).await?;
+        services.unifi().commit(c);
+    }
+    leases.replace(st, b).await
+}
+
+/// Adopt or let go a UniFi device. Its key is in the store before the
+/// services run again, so before it can be sent.
+async fn unifi_op(
+    st: &mut crate::store::Store,
+    services: &mut LanServices,
+    act: proto_http::api::UnifiAct,
+    mac: [u8; 6],
+) -> Result<(), String> {
+    let c = services.unifi().plan(act, mac)?;
+    let keys: Vec<_> = c.saved().cloned().collect();
+    if keys != services.unifi_saved() {
+        crate::net::unifi::store_keys(st, &keys).await?;
+    }
+    services.unifi().commit(c);
+    Ok(())
 }
 
 /// How often the bound DHCP leases are compared with the stored ones.
@@ -904,6 +937,10 @@ pub async fn run(
     let (mut slots, links, _) = stack::place_networks(&[]);
     let mut services = LanServices::new(&mut hosts, &links);
     let mut leases = LeaseStore::load(store.as_mut(), &mut services).await;
+    if let Some(st) = store.as_mut() {
+        let keys = crate::net::unifi::load_keys(st).await;
+        services.unifi().restore(keys);
+    }
     // The data partition (docs/data-partition.md): rings scanned, the boot
     // recorded, the status set.
     crate::datapart::boot(store.as_mut()).await;
@@ -1057,8 +1094,9 @@ pub async fn run(
             // Yields while the disk works: the datapath keeps running.
             let r = match &op {
                 // Leases first: a power cut in between leaves this router's
-                // config, which keeps only the leases that fit it.
-                StoreOp::Restore { backup, flags, .. } => match leases.replace(st, backup).await {
+                // config, which keeps only the leases that fit it. Before
+                // them the UniFi devices, only ever added to.
+                StoreOp::Restore { backup, flags, .. } => match restore_first(st, &mut services, &mut leases, backup).await {
                     Ok(kept) => {
                         let r = save_config(st, &backup.config.to_toml(), *flags).await;
                         if r.is_ok() {
@@ -1068,6 +1106,7 @@ pub async fn run(
                     }
                     Err(e) => Err(e),
                 },
+                StoreOp::Unifi(act, mac) => unifi_op(st, &mut services, *act, *mac).await.map(|()| (String::new(), None)),
                 // Long ones: DNS and DHCP are served meanwhile.
                 StoreOp::SaveImage(_) | StoreOp::LogRead(_) => serve_during(store_op(st, &op), &mut hosts, &mut services, sh).await,
                 _ => store_op(st, &op).await,
@@ -1101,6 +1140,13 @@ pub async fn run(
             if changed && let Some(st) = store.as_mut() {
                 crate::datapart::refresh(st).await;
             }
+        }
+        // A UniFi device took its key or is gone.
+        if let Some(st) = store.as_mut()
+            && let Some(keys) = services.unifi().unsaved()
+        {
+            let r = crate::net::unifi::store_keys(st, &keys).await;
+            services.unifi().stored(r);
         }
         if leases.due() {
             leases.save(store.as_mut(), &services).await;

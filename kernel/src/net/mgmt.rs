@@ -40,8 +40,10 @@
 //!   erases it and reboots into the previous record. No save while a trial
 //!   is pending (it would overwrite the only confirmed record).
 //!
+//! - `POST /api/unifi/{adopt,forget,drop}?mac=…`: a UniFi device
+//!   (docs/unifi-devices.md §7); 409 with the reason if it cannot be.
 //! - `GET /api/backup` (Basic auth only: the password, not a session): the
-//!   full backup, config with secrets + DHCP leases (docs/backup.md).
+//!   full backup, config with secrets + DHCP leases + UniFi devices' keys (docs/backup.md).
 //!   `POST /api/restore/check`: what restoring the body would do;
 //!   `POST /api/restore[?then=poweroff]`: store it, then reboot into it (a
 //!   trial like `POST /api/config`), or stored for good and powered off.
@@ -241,6 +243,8 @@ pub enum StoreOp {
     SelfTest(bool),
     /// Create or format the data partition (`datapart::run`).
     Data(cli::StorageArg),
+    /// Adopt or let go a UniFi device (`net::unifi`).
+    Unifi(api::UnifiAct, [u8; 6]),
     /// Read a page of the saved log (`datapart::log_disk_json`): the
     /// result is the response's JSON.
     LogRead(Option<u64>),
@@ -681,6 +685,14 @@ impl Mgmt {
                     false,
                 )
             }
+            (StoreOp::Unifi(act, m), Ok(_)) => {
+                println!(
+                    "  mgmt            : unifi {act:?} {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+                    m[0], m[1], m[2], m[3], m[4], m[5]
+                );
+                (200, String::from("{\"ok\":true}"), false)
+            }
+            (StoreOp::Unifi(..), Err(e)) => (409, format!("{{\"ok\":false,\"error\":{}}}", json_str(&e)), false),
             (StoreOp::LogRead(_), Ok(json)) => (200, json, false),
             (StoreOp::LogRead(_), Err(e)) => (409, format!("{{\"ok\":false,\"error\":{}}}", json_str(&e)), false),
             (StoreOp::Data(_), Err(e)) => (409, format!("{{\"ok\":false,\"error\":{}}}", json_str(&e)), false),
@@ -985,6 +997,10 @@ impl Mgmt {
             Route::BlockUpdate => {
                 crate::net::blocklist::request_update();
                 self.conns[i].respond_json(200, "{\"ok\":true}");
+            }
+            Route::Unifi(act, mac) => {
+                self.op = Some((Some(i), StoreOp::Unifi(act, mac)));
+                self.op_busy = true;
             }
             Route::Log => {
                 let ram = crate::console::logging_to_ram();

@@ -9,6 +9,8 @@ description = "The router's full backup file: config with secrets, DHCP leases, 
 config = { workspace = true }
 proto-dhcp = { workspace = true }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+unifi-control = { workspace = true }
+unifi-proto = { workspace = true }
 toml = { version = "1.2", default-features = false, features = ["serde", "parse", "display"] }
 
 [lints]

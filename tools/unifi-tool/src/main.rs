@@ -237,7 +237,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Res<bool> {
     o.device = o.device.or(o.adopt);
     let (ip, state) = (ip.ok_or("--ip missing")?, State::open(&dir.ok_or("--state missing")?)?);
     let addr = SocketAddr::new(ip, INFORM_PORT);
-    let mut control = Control::new(&format!("http://{addr}{INFORM_PATH}"), state.devices()?).map_err(|e| format!("{e:?}"))?;
+    let mut control = Control::new(state.devices()?);
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let start = Instant::now();
@@ -311,7 +311,7 @@ fn serve(s: &mut TcpStream, ip: IpAddr, c: &mut Control, state: &State, o: &mut 
     };
     let mac = p.mac();
     let was = c.device(mac).map(|d| (d.adopted(), d.delivery()));
-    let a = c.inform(&body, Place { ip, network: String::new() }, random()?, now);
+    let a = c.inform(&body, Place { ip, network: String::new(), router: s.local_addr().map_err(|e| e.to_string())?.ip() }, random()?, now);
     // Before the answer leaves.
     if a.save {
         state.save(c)?;
@@ -451,7 +451,10 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
         let json: serde_json::Value = serde_json::from_slice(&json).map_err(|e| e.to_string())?;
         match json["_type"].as_str() {
             Some("noop") => {}
-            Some("setdefault") => (key, version) = (Key::FACTORY, "?".into()),
+            Some("setdefault") => {
+                println!("fake: reset");
+                (key, version) = (Key::FACTORY, "?".into());
+            }
             Some("setparam") => {
                 let mgmt = Cfg::parse(json["mgmt_cfg"].as_str().unwrap_or("")).map_err(|e| format!("{e:?}"))?;
                 if let Some(k) = mgmt.get("authkey") {

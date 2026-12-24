@@ -166,6 +166,8 @@ dependencies = [
  "proto-dhcp",
  "serde",
  "toml",
+ "unifi-control",
+ "unifi-proto",
 ]
 
 [[package]]
@@ -1094,6 +1096,7 @@ dependencies = [
  "proto-dhcp",
  "proto-dns",
  "traffic",
+ "unifi-control",
 ]
 
 [[package]]

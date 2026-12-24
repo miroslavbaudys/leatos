@@ -1,8 +1,14 @@
-# UniFi devices found by the router (docs/unifi-devices.md step 4), and what shares its services.
+# UniFi devices found and adopted by the router (docs/unifi-devices.md §6, §7), and what shares its services.
 #   scripts/test-matrix.sh -j 4 scripts/matrix/unifi.txt
 unifi                    LAB_SHAPE_KBIT=0 LAB_UNIFI=1 scripts/lab-test.sh
 unifi-off                fails='unifi: (unifi|a device|announcement)' LAB_SHAPE_KBIT=0 LAB_UNIFI=0 scripts/lab-test.sh
 unifi-x86                LAB_SHAPE_KBIT=0 LAB_UNIFI=1 LEATOS_ARCH=x86_64 QEMU_SMP=4 scripts/lab-test.sh
+unifi-tcg                LAB_SHAPE_KBIT=0 LAB_UNIFI=1 QEMU_ACCEL=tcg scripts/lab-test.sh
+adopt                    scripts/unifi-test.sh
+adopt-x86-ahci           LEATOS_ARCH=x86_64 QEMU_STORE_BUS=ahci scripts/unifi-test.sh
+adopt-smp4-igb           QEMU_SMP=4 QEMU_NIC=igb scripts/unifi-test.sh
+backup                   scripts/backup-test.sh
+install                  scripts/install-test.sh
 mdns                     LAB_SHAPE_KBIT=0 LAB_MDNS=1 scripts/lab-test.sh
 dns-views                LAB_SHAPE_KBIT=0 LAB_DNS_VIEWS=1 scripts/lab-test.sh
 wan-only                 scripts/wan-only-test.sh

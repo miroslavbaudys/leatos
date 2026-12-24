@@ -18,7 +18,8 @@
 #     no incremental caches, which only grow: scripts/target-clean.sh),
 #   - its own ports, 20000 + 100 * lane + : LAB_LAN_PORT 10 (lab-test uses up to +12),
 #     LAB_WAN_PORT 30, LAB_LAN1_PORT 40 (up to +5), UPGRADE_TEST_PORT 80,
-#     STORE_TEST_PORT 81, PERSIST_TEST_PORT 82, DATA_TEST_PORT 83.
+#     STORE_TEST_PORT 81, PERSIST_TEST_PORT 82, DATA_TEST_PORT 83,
+#     UNIFI_TEST_PORT 84.
 # A case's own VAR=value wins over the lane's.
 #
 # solo: runs after the others, alone (lane 0): timing-sensitive cases (lab-test's shaping and
@@ -59,7 +60,7 @@ lane_env() { # lane -> VAR=value words
   local b=$((20000 + 100 * $1))
   echo "CARGO_TARGET_DIR=$ROOT/target/lane-$1 CARGO_INCREMENTAL=0 LAB_LAN_PORT=$((b + 10)) LAB_WAN_PORT=$((b + 30))" \
     "LAB_LAN1_PORT=$((b + 40)) UPGRADE_TEST_PORT=$((b + 80)) STORE_TEST_PORT=$((b + 81))" \
-    "PERSIST_TEST_PORT=$((b + 82)) DATA_TEST_PORT=$((b + 83))"
+    "PERSIST_TEST_PORT=$((b + 82)) DATA_TEST_PORT=$((b + 83)) UNIFI_TEST_PORT=$((b + 84))"
 }
 
 # Parse one case line into NAME SOLO FAILS ENVS[] CMD[]; returns 1 on a malformed line.

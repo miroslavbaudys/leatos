@@ -557,3 +557,17 @@ fn a_record_with_the_last_sequence_number_is_not_current() {
     let cur = st.current(1).map(|c| c.0);
     assert_eq!(st.plan_write(&area, cur, 1, b"fourth"), Err(Error::LastSequence));
 }
+
+#[test]
+fn an_area_added_to_a_store_in_use() {
+    let old = Layout::standard(STANDARD_MIN_SECTORS).unwrap().with_id(7);
+    let new = old.with_area("unifi", 64).unwrap();
+    assert_eq!(new.areas()[..3], *old.areas(), "the others stay");
+    let a = *new.area("unifi").unwrap();
+    // Between config and leases: room that every store has.
+    assert_eq!((a.first, a.slot_sectors, new.id()), (1032, 64, 7));
+    assert_eq!(Layout::parse(&new.encode(), STANDARD_MIN_SECTORS), Ok(new.clone()));
+    assert_eq!(new.with_area("unifi", 64), Err(Error::DuplicateArea));
+    assert_eq!(old.with_area("big", 4096), Err(Error::AreaOutOfRange));
+    assert_eq!(old.with_area("no", 1), Err(Error::SlotTooSmall));
+}

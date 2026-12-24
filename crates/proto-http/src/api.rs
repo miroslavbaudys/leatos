@@ -44,6 +44,9 @@ pub enum Route {
     Logout,
     /// Fetch every DNS blocklist now.
     BlockUpdate,
+    /// `POST /api/unifi/{adopt,forget,drop}?mac=…`: a UniFi device
+    /// (docs/unifi-devices.md).
+    Unifi(UnifiAct, [u8; 6]),
     /// `GET /api/dns/block/test?name=…[&network=…]`: is it blocked.
     BlockTest,
     Log,
@@ -71,6 +74,27 @@ pub enum Route {
         format: bool,
         confirm: bool,
     },
+}
+
+/// What to do with a UniFi device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnifiAct {
+    /// Take one in factory state.
+    Adopt,
+    /// Reset it to factory state, then drop it.
+    Forget,
+    /// Drop it without telling it (it is gone).
+    Drop,
+}
+
+fn mac(s: &str) -> Option<[u8; 6]> {
+    let mut out = [0; 6];
+    let mut parts = s.split(':');
+    for b in &mut out {
+        let p = parts.next().filter(|p| p.len() == 2 && p.bytes().all(|c| c.is_ascii_hexdigit()))?;
+        *b = u8::from_str_radix(p, 16).ok()?;
+    }
+    parts.next().is_none().then_some(out)
 }
 
 /// Who may make a request.
@@ -127,6 +151,9 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/logout" => (Post, Route::Logout),
         "/api/dns/block/update" => (Post, Route::BlockUpdate),
         "/api/dns/block/test" => (Get, Route::BlockTest),
+        "/api/unifi/adopt" => (Post, Route::Unifi(UnifiAct::Adopt, [0; 6])),
+        "/api/unifi/forget" => (Post, Route::Unifi(UnifiAct::Forget, [0; 6])),
+        "/api/unifi/drop" => (Post, Route::Unifi(UnifiAct::Drop, [0; 6])),
         "/api/traffic" => (Get, Route::Traffic),
         "/api/traffic/clear" => (Post, Route::TrafficClear),
         "/api/log" => (Get, Route::Log),
@@ -151,6 +178,10 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
             None | Some("reboot") => Ok(Route::Restore { power_off: false }),
             Some("poweroff") => Ok(Route::Restore { power_off: true }),
             Some(_) => Err((400, "then= must be reboot or poweroff")),
+        },
+        Route::Unifi(act, _) => match query_param(&head.query, "mac").as_deref().and_then(mac) {
+            Some(mac) => Ok(Route::Unifi(act, mac)),
+            None => Err((400, "mac= must be a device's MAC address")),
         },
         Route::LogDisk(_) => match query_param(&head.query, "before") {
             None => Ok(route),
@@ -183,6 +214,7 @@ impl Route {
             | Self::Restore { .. }
             | Self::Login
             | Self::BlockUpdate
+            | Self::Unifi(..)
             | Self::Traffic
             | Self::TrafficClear
             | Self::Log
@@ -229,6 +261,7 @@ impl Route {
             Self::UpgradePersist | Self::UpgradeConfirm | Self::UpgradeRevert => {
                 Some("no store: the kernel cannot be stored")
             }
+            Self::Unifi(..) => Some("no store: the devices' keys cannot be saved"),
             Self::DiskSelfTest(_) => Some("no store: the self-test runs on the store's disk"),
             Self::DataPartition { .. } | Self::LogDisk(_) => {
                 Some("no store: the data partition goes on the store's disk")
@@ -308,6 +341,38 @@ mod tests {
         (Post, "/api/storage/data/format", Route::DataPartition { format: true, confirm: false }, Login),
         (Post, "/api/storage/data/format/confirm", Route::DataPartition { format: true, confirm: true }, Login),
     ];
+
+    const UNIFI: [u8; 6] = [2, 0, 0, 0, 0, 8];
+
+    #[test]
+    fn a_unifi_device_is_named_by_its_mac() {
+        for q in ["", "mac=", "mac=02:00:00:00:00", "mac=02:00:00:00:00:08:09", "mac=2:0:0:0:0:8", "mac=+2:00:00:00:00:08"] {
+            let r = route(&head(Post, &alloc::format!("/api/unifi/adopt?{q}"), &[]));
+            assert_eq!(r, Err((400, "mac= must be a device's MAC address")), "{q}");
+        }
+    }
+
+    const UNIFI_API: &[(&str, UnifiAct)] = &[
+        ("/api/unifi/adopt", UnifiAct::Adopt),
+        ("/api/unifi/forget", UnifiAct::Forget),
+        ("/api/unifi/drop", UnifiAct::Drop),
+    ];
+
+    /// The routes that need a parameter: as [`API`]'s tests.
+    #[test]
+    fn unifi_routes_and_who_may_use_them() {
+        for &(path, act) in UNIFI_API {
+            let target = String::from(path) + "?mac=02:00:00:00:00:08";
+            let h = head(Post, &target, &[]);
+            let r = route(&h).unwrap();
+            assert_eq!((r, r.access()), (Route::Unifi(act, UNIFI), Login));
+            assert_eq!(route(&head(Get, &target, &[])), Err((405, "method not allowed")));
+            assert_eq!(route(&head(Post, &target.replace('?', "/?"), &[])), Err((404, "not found")));
+            let at = |s: State| status(r.ready(&h, &s));
+            let fine = State { store: true, ..State::default() };
+            assert_eq!([at(State::default()), at(State { busy: true, ..fine }), at(fine)], [501, 409, 200]);
+        }
+    }
 
     const DENIED: Refusal = (401, "denied");
 

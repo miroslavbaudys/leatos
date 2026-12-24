@@ -474,6 +474,33 @@ impl Store {
         Ok((rec, state))
     }
 
+    pub fn has_area(&self, name: &str) -> bool {
+        self.layout.area(name).is_some()
+    }
+
+    /// Add area `name` in the store's free room, if it is not there
+    /// (`Layout::with_area`): its slots' first sectors zeroed, then the
+    /// store header rewritten, one sector, and read back.
+    pub async fn add_area(&mut self, name: &'static str, slot_sectors: u32) -> Result<(), Error> {
+        if self.has_area(name) {
+            return Ok(());
+        }
+        let new = self.layout.with_area(name, slot_sectors).map_err(Error::Plan)?;
+        let area = new.area(name).copied().ok_or(Error::NoArea(name))?;
+        for slot in [Slot::A, Slot::B] {
+            self.write(area.slot_lba(slot), &[0; SECTOR]).await?;
+        }
+        self.disk.flush().await?;
+        self.write(0, &new.encode()).await?;
+        self.disk.flush().await?;
+        let back = self.read(0, 1).await?;
+        if Layout::parse(&back, self.sectors).as_ref() != Ok(&new) {
+            return Err(Error::Verify);
+        }
+        self.layout = new;
+        Ok(())
+    }
+
     /// The record header in `slot` of `name`, read alone (one sector; the
     /// payload's CRC is not checked): `None` if it is not a valid header.
     pub async fn header(

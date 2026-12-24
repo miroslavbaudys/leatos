@@ -82,6 +82,8 @@ dependencies = [
  "proto-dhcp",
  "serde",
  "toml",
+ "unifi-control",
+ "unifi-proto",
 ]
 
 [[package]]

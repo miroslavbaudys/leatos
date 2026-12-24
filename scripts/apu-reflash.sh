@@ -152,6 +152,12 @@ cmd_carry() {
   else
     echo "  warning: no leases record on the old card: the new one starts without leases" >&2
   fi
+  # The UniFi devices' keys (docs/unifi-devices.md); most cards have none.
+  if leatstore show "$backup" | grep -q '^  unifi .*seq'; then
+    (umask 077; : >"$backup.unifi.bin")
+    v="$(extract "$backup" unifi "$backup.unifi.bin")" || die "$backup: the UniFi devices' keys do not read back"
+    leatstore put "$TMP/new.img" unifi "$backup.unifi.bin" --raw --version "$v"
+  fi
   mv "$TMP/new.img" "$out"
   chmod 600 "$out"
   leatstore show "$out"

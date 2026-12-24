@@ -65,6 +65,9 @@ WireGuard, and keep the file private.
 `[wireguard]` section without its private key is refused: a new key is never made here. A backup
 without a web password keeps the password this router has.
 
+**UniFi devices** (`[[unifi_device]]`, docs/unifi-devices.md §7): their keys are added to the ones
+this router has, never in place of one. They are written before the leases.
+
 **Order:** the leases are written first, then the config. After a power cut in between, the old
 config runs and keeps only the leases that fit it. The leases of the running router are then held
 back (`LeaseStore::hold`): saving them on the way down would overwrite the restored ones. After a

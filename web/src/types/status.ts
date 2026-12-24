@@ -92,7 +92,7 @@ export interface Status {
   redirects: Hits[];
   mdns: MdnsStats[];
   /** UniFi devices seen; null: off, missing: a router from before it. */
-  unifi?: { networks: string[]; reports: number; announcements: number; waiting: UnifiWaiting[] } | null;
+  unifi?: { networks: string[]; can_adopt?: boolean; devices?: UnifiDevice[]; reports: number; announcements: number; waiting: UnifiWaiting[] } | null;
   /** Only with the DNS-SD proxy on. */
   mdns_proxy?: {
     queries: number; answered: number; no_data: number; held: number; mdns_queries: number;
@@ -105,6 +105,12 @@ export interface Status {
   watchdog: { enabled: boolean; hardware: string | null; hw_secs: number; last_reset_by_watchdog: boolean } | null;
 }
 
+/** A UniFi device of ours; empty texts until it has reported since the start. */
+export interface UnifiDevice {
+  mac: string; state: "adopting" | "adopted" | "reset" | "leaving";
+  model: string; version: string; hostname: string; ip: string | null; network: string;
+  uptime_s: number; seen_s: number | null;
+}
 /** A UniFi device that is not ours (kernel/src/net/unifi.rs); its texts come from the device. */
 export interface UnifiWaiting {
   mac: string; model: string; version: string; hostname: string; ip: string; network: string;

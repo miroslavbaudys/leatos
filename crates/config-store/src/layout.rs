@@ -159,6 +159,25 @@ impl Layout {
         )
     }
 
+    /// This layout with another area in the first gap that holds it, 4 KiB
+    /// aligned. The others stay where they are, and a kernel that does not
+    /// know the new one leaves it alone. Its slots must not hold old records:
+    /// zero their first sectors before this layout is written.
+    pub fn with_area(&self, name: &str, slot_sectors: u32) -> Result<Self, Error> {
+        let len = 2 * u64::from(slot_sectors);
+        let first = core::iter::once(8)
+            .chain(self.areas.iter().map(|a| a.end().next_multiple_of(8)))
+            .filter(|&at| {
+                at + len <= self.sectors && self.areas.iter().all(|a| at >= a.end() || at + len <= u64::from(a.first))
+            })
+            .min()
+            .and_then(|at| u32::try_from(at).ok())
+            .ok_or(Error::AreaOutOfRange)?;
+        let mut areas = self.areas.clone();
+        areas.push(Area::new(name, first, slot_sectors)?);
+        Ok(Layout::new(self.sectors, &areas)?.with_id(self.id))
+    }
+
     pub fn areas(&self) -> &[Area] {
         &self.areas
     }

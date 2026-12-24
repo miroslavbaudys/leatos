@@ -835,6 +835,7 @@ UNIFI="${LAB_UNIFI:-}"
 [[ -n "$UNIFI" ]] && GUEST=1
 [[ -n "$MDNS" ]] && GUEST=1
 # Its checks wait about 15 s (duplicate windows, TTLs running out).
+[[ -n "$UNIFI" && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 60))
 [[ -n "$MDNS" && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 30))
 WAN_OPEN="${LAB_WAN_OPEN:-}"
 DNS_VIEWS="${LAB_DNS_VIEWS:-}"

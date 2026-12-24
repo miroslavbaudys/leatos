@@ -514,6 +514,23 @@ fn show(path: &str) -> Result<()> {
     Ok(())
 }
 
+/// The area `name`, made in the store's free room if it is one of those
+/// that come with their first record (the UniFi devices' keys).
+fn area_or_new(img: &mut Img, name: &str) -> Result<config_store::Area> {
+    use unifi_control::saved;
+    let layout = img.layout()?;
+    if name != saved::AREA || layout.area(name).is_some() {
+        return area_of(&layout, name);
+    }
+    let new = layout.with_area(name, saved::SLOT_SECTORS).map_err(|e| format!("{name}: {e:?}"))?;
+    let a = area_of(&new, name)?;
+    for slot in [Slot::A, Slot::B] {
+        img.write(a.slot_lba(slot), &[0; SECTOR])?;
+    }
+    img.write(0, &new.encode())?;
+    Ok(a)
+}
+
 fn put(path: &str, area: &str, file: &str, raw: bool, version: Option<u32>, trial: bool) -> Result<()> {
     let payload = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     put_bytes(path, area, file, payload, raw, version, trial)
@@ -558,8 +575,7 @@ fn put_bytes(
     }
     let version = version.unwrap_or(doc_version);
     let mut img = Img::open(path)?;
-    let layout = img.layout()?;
-    let a = area_of(&layout, area)?;
+    let a = area_or_new(&mut img, area)?;
     let [sa, sb] = img.slots(&a)?;
     let st = AreaState::from_slots(&a, &sa, &sb);
     let current = st.current(u32::MAX).map(|(s, _)| s);
@@ -658,12 +674,21 @@ fn backup_image(path: &str, out: &str) -> Result<()> {
         Some((v, data)) => persist::decode_version(v, &data).map_err(|e| format!("leases: {e}"))?,
         None => (Vec::new(), None),
     };
+    let unifi = match layout.area(unifi_control::saved::AREA) {
+        Some(_) => current_record(&mut img, &layout, unifi_control::saved::AREA)?,
+        None => None,
+    };
+    let unifi = match unifi {
+        Some((v, data)) => unifi_control::saved::decode(v, &data).ok_or("unifi: an unreadable record")?,
+        None => Vec::new(),
+    };
     let b = backup::Backup {
         build: "leatstore".into(),
         arch: String::new(),
         created: None,
         wan_prefix,
         leases,
+        unifi,
         config,
     };
     OpenOptions::new()
@@ -705,6 +730,10 @@ fn restore_image(path: &str, file: &str) -> Result<()> {
     let r = put(path, "leases", &l, true, Some(persist::FORMAT_V3), false);
     let _ = std::fs::remove_file(&l);
     r?;
+    if !b.unifi.is_empty() {
+        use unifi_control::saved;
+        put_bytes(path, saved::AREA, file, saved::encode(&b.unifi), true, Some(saved::FORMAT), false)?;
+    }
     if b.fitting() < b.lease_count() {
         println!("warning: {} of {} leases do not fit the config", b.lease_count() - b.fitting(), b.lease_count());
     }
@@ -998,6 +1027,7 @@ mod tests {
             let _ = std::fs::remove_file(p);
         }
         let text = "[backup]\nformat = 1\nwan_prefix = \"2001:db8::/60\"\n\
+            [[unifi_device]]\nmac = \"02:00:00:00:00:08\"\nkey = \"000102030405060708090a0b0c0d0e0f\"\nconfirmed = true\n\
             [[lease]]\nnetwork = \"lan\"\nmac = \"52:54:00:00:00:10\"\nip = \"10.20.0.120\"\nhostname = \"pc\"\n\
             [config]\nversion = 2\n[[config.network]]\nname = \"lan\"\nipv4 = \"10.20.0.1/24\"\n";
         std::fs::write(&f, text).unwrap();
@@ -1007,7 +1037,11 @@ mod tests {
         backup_image(&a, &g).unwrap();
         let out = backup::Backup::parse(&std::fs::read_to_string(&g).unwrap()).unwrap();
         let want = backup::Backup::parse(text).unwrap();
-        assert_eq!((&out.config, &out.leases, out.wan_prefix), (&want.config, &want.leases, want.wan_prefix));
+        assert_eq!(
+            (&out.config, &out.leases, &out.unifi, out.wan_prefix),
+            (&want.config, &want.leases, &want.unifi, want.wan_prefix)
+        );
+        assert_eq!(out.unifi.len(), 1);
         assert!(backup_image(&a, &g).is_err(), "never overwrites a backup");
         // A refused config changes nothing.
         create(&b, 17, None).unwrap();

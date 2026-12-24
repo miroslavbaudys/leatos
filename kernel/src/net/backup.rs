@@ -31,6 +31,7 @@ pub fn export(services: &LanServices) -> String {
         created: wallclock::now().map(|t| format!("{t}")),
         wan_prefix: crate::net::wan6::last(),
         leases: services.lease_snapshot(),
+        unifi: services.unifi_saved(),
         config,
     }
     .to_toml()
@@ -107,6 +108,9 @@ pub fn plan(body: &[u8]) -> Result<Plan, (String, String)> {
     if !over.is_empty() {
         notes.push(format!("boot arguments here still override the config: {}", config::Redacted(&over.join(" "))));
     }
+    if !b.unifi.is_empty() {
+        notes.push(format!("{} adopted UniFi devices come with it", b.unifi.len()));
+    }
     let trial = b.config.needs_trial(&base);
     Ok(Plan { backup: Box::new(b), trial, notes })
 }
@@ -124,8 +128,9 @@ impl Plan {
             .collect();
         let notes: Vec<String> = self.notes.iter().map(|n| text(n)).collect();
         format!(
-            "{{\"ok\":true,\"build\":{},\"arch\":{},\"created\":{},\"networks\":[{}],\"leases\":{},\"leases_fit\":{},\
+            "{{\"ok\":true,\"unifi\":{},\"build\":{},\"arch\":{},\"created\":{},\"networks\":[{}],\"leases\":{},\"leases_fit\":{},\
              \"wireguard_key\":{},\"lan\":{},\"trial\":{},\"confirm_within_s\":{},\"notes\":[{}]}}",
+            b.unifi.len(),
             text(&b.build),
             text(&b.arch),
             b.created.as_deref().map_or(String::from("null"), text),

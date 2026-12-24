@@ -276,6 +276,13 @@ if [[ -n "$CARRY" ]]; then
   else
     echo "warning: $CARRY: no leases record: the new disk starts without leases" >&2
   fi
+  # The UniFi devices' keys (docs/unifi-devices.md); most stores have none.
+  if "$CARGO_OUT"/release/leatstore show "$CARRY" | grep -q '^  unifi .*seq'; then
+    (umask 077; : >"$WORK/carry.unifi")
+    v="$(carry_get unifi "$WORK/carry.unifi")" || { echo "$CARRY: the UniFi devices' keys do not read back" >&2; exit 1; }
+    "$CARGO_OUT"/release/leatstore put "$IMG" unifi "$WORK/carry.unifi" --raw --version "$v" >/dev/null
+    STORE_DESC="$STORE_DESC + the UniFi keys"
+  fi
   STORE_DESC="$STORE_DESC of $CARRY"
 fi
 if [[ -n "$BACKUP" ]]; then

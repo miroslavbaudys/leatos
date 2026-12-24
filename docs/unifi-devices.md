@@ -3,7 +3,8 @@
 Status: step 1 done 2026-12-24 (roadmap M32): a USC-8 takes port VLANs from `system.cfg` and keeps
 them (§5). Steps 2 and 3 done the same day: `crates/unifi-proto`, `crates/unifi-control` and
 `tools/unifi-tool` adopted that switch from a computer and set its port VLANs. Step 4 (§6): the
-router finds devices and lists them, in QEMU. Next is step 5.
+router finds devices and lists them; step 5 (§7): it adopts them and keeps their keys. Both in
+QEMU, not yet with the real switch. Next is step 6.
 Every crate of this work is named `unifi-*`.
 
 The aim: leatos finds UniFi devices on the LAN, adopts them after a click, and sets their VLANs
@@ -107,7 +108,7 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
 | 2 | ✅ `crates/unifi-proto`: packets, both ciphers, inflate, replies, discovery; fuzz target | known packets decode; fuzzing clean |
 | 3 | ✅ Host tool: adopt and configure the spare switch from a computer | adopted, VLAN set, confirmed; a bad configuration is recovered from |
 | 4 | ✅ **Discovery in leatos**: UDP 10001, port 8080, `unifi` in DNS, the waiting list | the switch appears by itself on the page, in QEMU with an emulated device |
-| 5 | **Adoption in leatos**: keys in the store and backup, Adopt / Forget, status | adopted by a click, still adopted after a router restart |
+| 5 | ✅ **Adoption in leatos**: keys in the store and backup, Adopt / Forget, status | adopted by a click, still adopted after a router restart |
 | 6 | **Config page, switch ports** | port VLANs set from the page, on the spare switch |
 | 7 | Access points: Wi-Fi on one, then the rest | an SSID on a VLAN set from the page; clients get that network's address |
 | 8 | More models, each from its own configuration first | per model |
@@ -161,8 +162,8 @@ without the VLAN lines the VLAN test must fail.
   refuses it if no network's zone does, and a redirect that would take one of the two ports.
 - **`kernel/src/net/unifi.rs`**, in the services task: per network 4 connections on TCP 8080, one
   always listening, each at most 15 s and 128 KiB; announcements on UDP 10001 by broadcast (their
-  multicast group is not joined). `unifi_control::Control` decides, nothing is adopted yet: every
-  report gets a 404. At most 10 reports per second of unknown devices are opened.
+  multicast group is not joined). `unifi_control::Control` decides; a device that is not ours gets
+  a 404. At most 10 reports per second of unknown devices are opened.
 - **DNS**: `unifi` and `unifi.<domain>` are the router's address on the network that asks, unless
   a reservation or `[[dns.host]]` has that name (somebody's own controller). A DHCP client that
   calls itself `unifi` does not get the name.
@@ -170,5 +171,32 @@ without the VLAN lines the VLAN test must fail.
   `waiting` (mac, model, version, hostname, ip, network, factory, reports, seen_s). The page
   *UniFi devices* shows it.
 - **Test**: `LAB_UNIFI=1`, control `LAB_UNIFI=0`; `scripts/matrix/unifi.txt`.
-- For step 5: the inform address given to a device must be the router's on that device's network
-  (`Control` holds one address for all now).
+
+## 7. Adopting devices: as built (step 5)
+
+- **Page and API**: Adopt, Forget and Remove now on *UniFi devices*; `POST /api/unifi/adopt`,
+  `forget`, `drop` with `?mac=` (login). `/api/status` `unifi` has `devices` (mac, state =
+  `adopting`, `adopted`, `reset`, `leaving`, model, version, hostname, ip, network, uptime_s,
+  seen_s) and `can_adopt`, false when no key can be stored.
+- **Keys** are in their own store area `unifi` (2 × 32 KiB, `unifi_control::saved`), made in the
+  gap after `config` with the first adoption: the store header's one sector is rewritten
+  (`Layout::with_area`). A router without devices keeps its store as it was. A kernel from before
+  leaves the area alone, so going back to one loses no key; in the lease record it would have.
+- **Stored before it is sent**: the change is made on a copy, its keys are written, and only then
+  does the copy count (`svc::unifi_op`). If the write fails nothing has happened. A record this
+  kernel cannot read is never written over: nothing can be adopted then.
+- **Inform address**: the router's address on the network the device reports from. If that address
+  changes, adopted devices still report to the old one: not handled, not tried.
+- **Forget**: each report is answered with `setdefault`. The device leaves the list, and its key
+  the store, once it reports with the factory key **after 60 s without a report with its own**:
+  the factory key is public, and a forged report must not make the router drop the key of a
+  device that is still there. One that is given a key gets 3 minutes to use it (a USC-8 took
+  78 s). *Remove now* drops one that is gone; if it still has its key, only its reset button
+  helps. That also holds for one that was switched off while somebody posed as it.
+- **Backup** (docs/backup.md): `[[unifi_device]]`; restoring adds the backup's devices and never
+  replaces one the router has. The installer, `build-image.sh --carry` and `apu-reflash.sh carry`
+  take the keys along. A leatos from before refuses a backup that has devices in it.
+- **Tests**: `scripts/unifi-test.sh` (with `unifi-tool fake` as the device; control: the stored
+  keys destroyed), `install-test.sh`, fuzz `unifi_control`.
+- **Not tried**: the real USC-8 with the router (it is adopted by `unifi-tool`, whose key the
+  router does not have).

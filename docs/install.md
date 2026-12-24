@@ -138,7 +138,8 @@ The raw image is 80 MiB of mostly zeros; the module is a list of extents instead
   image is written, stored with `Store::write_record` in the new store (a newer seq than the
   image's seeded config). An **unconfirmed trial** stops the install (nothing written): which
   of the two the user wants is not the installer's to guess; confirm or revert it, or
-  `install_keep=0`. Leases, trials and stored kernels are not kept: the new boot partition
+  `install_keep=0`. The UniFi devices' keys are kept as well
+  (docs/unifi-devices.md §7). Leases, trials and stored kernels are not kept: the new boot partition
   kernel is the installed version. `install_keep=0` installs with the image's config (or
   defaults). A blank target keeps nothing: moving a router to a new disk carries its records
   in the ISO instead (§3.6).

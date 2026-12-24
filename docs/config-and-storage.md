@@ -34,6 +34,7 @@ The store starts with a **store header** (sector 0) that lists the
 |---|---|---|---|---|
 | `config` | 4 KiB | 256 KiB | `config.toml` (UTF-8 TOML) | on Save |
 | `leases` | 1 MiB | 128 KiB | bound DHCP leases of every network (binary, `proto_dhcp::v4::persist`) | when the set of leases changed (checked every 60 s) and before a reboot or upgrade |
+| `unifi` | 516 KiB | 32 KiB | UniFi devices' keys (docs/unifi-devices.md §7); only there once one was adopted | on adoption, and when a device takes its key or leaves |
 | `images` | 2 MiB | rest / 2 | kernels from persistent upgrades (docs/upgrades.md) | on persistent upgrade |
 
 The slot size is stored in the header, so areas can grow in a later

@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Adopting a UniFi device and keeping it (docs/unifi-devices.md §7): a leatos
+# with a store, and `unifi-tool fake` on its LAN as a USC-8 that takes a key.
+#
+#   scripts/unifi-test.sh
+#   LAB_VERBOSE=1 ...              print the consoles
+#   LEATOS_ARCH, QEMU_STORE_BUS, QEMU_NIC, QEMU_SMP, QEMU_ACCEL as scripts/qemu-run.sh
+#
+# Adopt: nothing is adopted by itself; needs a login; only a device seen in
+#   factory state; its key is in the store with the answer, and in no status,
+#   log or console.
+# Restart (power cut): still adopted, with the same key.
+# Backup: restored on another router with an empty store, the device is that
+#   one's.
+# Forget: the device goes back to factory state, then leaves the list and the
+#   store.
+# Control (run here): with the stored keys destroyed the same device is not
+#   ours after the restart.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
+
+ARCH="${LEATOS_ARCH:-aarch64}"
+PORT="${STORE_TEST_PORT:-18081}"
+INFORM="${UNIFI_TEST_PORT:-18084}"
+URL="http://127.0.0.1:$PORT"
+MAC=02:00:00:00:00:08
+WORK="$(mktemp -d -t leatos-unifi.XXXXXX)"
+LOG=
+QPID=
+FPID=
+stop() {
+  if [[ -n "$QPID" ]]; then kill "$QPID" 2>/dev/null || true; wait "$QPID" 2>/dev/null || true; fi
+  QPID=
+  if [[ "${LAB_VERBOSE:-0}" == 1 && -n "$LOG" && -f "$LOG" ]]; then sed 's/^/  | /' "$LOG" >&2; fi
+}
+cleanup() {
+  stop
+  if [[ -n "$FPID" ]]; then kill "$FPID" 2>/dev/null || true; wait "$FPID" 2>/dev/null || true; fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+FAILED=0
+check() { # name expected actual
+  if [[ "$2" == "$3" ]]; then echo "  [PASS] $1"; else echo "  [FAIL] $1: expected '$2', got '$3'"; FAILED=1; fi
+}
+
+echo "== build ($ARCH)"
+cargo build -p leatos-kernel --target "$ARCH-unknown-none" --release --quiet
+cp "$CARGO_OUT/$ARCH-unknown-none/release/leatos" "$WORK/leatos.elf"
+cargo build -p leatstore -p unifi-tool --release --quiet
+LEATSTORE="$CARGO_OUT"/release/leatstore
+
+# boot IMG NAME: start, wait for the API. The device reaches lan0 through
+# QEMU: 127.0.0.1:$INFORM is the router's 192.168.1.1:8080.
+boot() {
+  LOG="$WORK/$2.log"
+  env QEMU_STORE="$1" QEMU_NET=user QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" \
+    QEMU_LAN_USER="net=192.168.1.0/24,host=192.168.1.2,hostfwd=tcp:127.0.0.1:$INFORM-192.168.1.1:8080" \
+    QEMU_APPEND="mgmt=wan mgmt_pass=test" scripts/qemu-run.sh "$WORK/leatos.elf" >"$LOG" 2>&1 &
+  QPID=$!
+  local i
+  for i in $(seq 1 120); do
+    curl -s -m 2 -u "$AUTH" -o /dev/null "$URL/api/status" && return 0
+    sleep 1
+  done
+  echo "  [FAIL] $2: no web interface"; tail -20 "$LOG"; exit 1
+}
+AUTH=admin:test
+code() { curl -s -m 30 -o "$WORK/resp" -w '%{http_code}' "$@" || true; }
+act() { code -u "$AUTH" -X POST "$URL/api/unifi/$1?mac=$2"; }
+# Where the device is: "waiting factory=true", "adopted", ..., or "-".
+where() {
+  curl -s -m 5 -u "$AUTH" -o "$WORK/status" "$URL/api/status" || true
+  python3 -I - "$WORK/status" "$MAC" <<'PY' 2>/dev/null || echo "no status"
+import json, sys
+u = json.load(open(sys.argv[1]))["unifi"]
+out = [d["state"] + ("" if d["seen_s"] is not None else " unseen") for d in u["devices"] if d["mac"] == sys.argv[2]]
+out += ["waiting factory=" + str(d["factory"]).lower() for d in u["waiting"] if d["mac"] == sys.argv[2]]
+print("; ".join(out) or "-")
+PY
+}
+# wait_where SECONDS STATE: prints STATE, or where it is instead at the end.
+wait_where() {
+  local i w=
+  for i in $(seq 1 "$1"); do
+    w="$(where)"
+    [[ "$w" == "$2" ]] && break
+    sleep 1
+  done
+  echo "$w"
+}
+# The stored record as hex: a count, then MAC, flags, key per device.
+record() { "$LEATSTORE" get "$1" unifi 2>/dev/null | xxd -p | tr -d '\n' || true; }
+
+cat >"$WORK/config.toml" <<TOML
+version = 2
+
+[unifi]
+enabled = true
+TOML
+"$LEATSTORE" create "$WORK/a.img" --mib 32 >/dev/null
+"$LEATSTORE" put "$WORK/a.img" config "$WORK/config.toml" >/dev/null
+"$LEATSTORE" create "$WORK/b.img" --mib 32 >/dev/null
+
+echo "== adopt"
+boot "$WORK/a.img" adopt
+"$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" --secs 1200 >"$WORK/fake.log" 2>&1 &
+FPID=$!
+check "the device is found" "waiting factory=true" "$(wait_where 30 "waiting factory=true")"
+sleep 3
+check "it is not adopted by itself, and nothing is stored" "waiting factory=true / " "$(where) / $(record "$WORK/a.img")"
+check "without a login -> 401" 401 "$(code -X POST "$URL/api/unifi/adopt?mac=$MAC")"
+check "a device never seen -> 409" 409 "$(act adopt 02:00:00:00:00:77)"
+check "no MAC -> 400" 400 "$(act adopt "")"
+check "adopt -> 200" 200 "$(act adopt "$MAC")"
+REC="$(record "$WORK/a.img")"
+KEY="${REC:16:32}"
+check "its key is in the store with the answer" "01020000000008 32" "${REC:0:14} ${#KEY}"
+check "it takes the key" adopted "$(wait_where 30 adopted)"
+check "  ... sent once" 1 "$(grep -c 'fake: a key' "$WORK/fake.log" || true)"
+sleep 3
+check "  ... stored as taken, the same" "0102000000000801$KEY" "$(record "$WORK/a.img")"
+check "adopting it again -> 409" 409 "$(act adopt "$MAC")"
+code -u "$AUTH" "$URL/api/log" >/dev/null
+check "the key is in no status, log or console" "0 0 0" \
+  "$(grep -ci "$KEY" "$WORK/status" || true) $(grep -ci "$KEY" "$WORK/resp" || true) $(grep -aci "$KEY" "$LOG" || true)"
+check "the backup has it" "200 1" "$(code -u "$AUTH" "$URL/api/backup") $(grep -c "^key = \"$KEY\"" "$WORK/resp" || true)"
+cp "$WORK/resp" "$WORK/backup.toml"
+
+echo "== restart (power cut)"
+stop
+boot "$WORK/a.img" restart
+check "still adopted" adopted "$(wait_where 30 adopted)"
+check "  ... with the key it had" "1 0102000000000801$KEY" "$(grep -c 'fake: a key' "$WORK/fake.log" || true) $(record "$WORK/a.img")"
+stop
+
+echo "== backup on another router"
+boot "$WORK/b.img" empty
+check "restore -> 200" 200 "$(code -u "$AUTH" -X POST --data-binary @"$WORK/backup.toml" "$URL/api/restore?then=poweroff")"
+for _ in $(seq 1 30); do kill -0 "$QPID" 2>/dev/null || break; sleep 1; done
+stop
+boot "$WORK/b.img" moved
+check "the device is that router's" adopted "$(wait_where 30 adopted)"
+
+echo "== forget"
+check "forget -> 200" 200 "$(act forget "$MAC")"
+check "it is told to reset, and leaves the list for the waiting ones" "waiting factory=true" "$(wait_where 100 "waiting factory=true")"
+check "  ... told" 1 "$(grep -c 'fake: reset' "$WORK/fake.log" || true)"
+sleep 3
+check "  ... and its key is out of the store" 00 "$(record "$WORK/b.img")"
+check "it can be adopted again" "200 adopted" "$(act adopt "$MAC") $(wait_where 30 adopted)"
+check "  ... with a new key" yes "$([[ "$(record "$WORK/b.img")" != *"$KEY"* ]] && echo yes || echo no)"
+sleep 3
+stop
+
+echo "== control: the stored keys destroyed"
+"$LEATSTORE" corrupt "$WORK/b.img" unifi --slot A >/dev/null
+"$LEATSTORE" corrupt "$WORK/b.img" unifi --slot B >/dev/null
+boot "$WORK/b.img" lost
+check "control: the device is not ours, and cannot be adopted" "waiting factory=false 409" \
+  "$(wait_where 30 "waiting factory=false") $(act adopt "$MAC")"
+stop
+
+if [[ "$FAILED" == 0 ]]; then echo "UNIFI TEST ($ARCH): PASS"; else echo "UNIFI TEST ($ARCH): FAIL"; exit 1; fi

@@ -1269,6 +1269,15 @@ impl LanServices {
         core::mem::take(&mut self.wg_answers)
     }
 
+    /// The UniFi devices (`net::unifi`), for `svc`, which stores their keys.
+    pub fn unifi(&mut self) -> &mut Unifi {
+        &mut self.unifi
+    }
+
+    pub fn unifi_saved(&self) -> Vec<unifi_control::Saved> {
+        self.unifi.saved()
+    }
+
     /// `/api/status` `unifi`.
     pub fn unifi_status_json(&self) -> String {
         self.unifi.status_json()

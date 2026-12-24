@@ -15,7 +15,7 @@ const LOGIN: Login<'_> = Login { name: "admin", password_hash: "$6$salt$hash" };
 const URL: &str = "http://192.0.2.1:8080/inform";
 
 fn place() -> Place {
-    Place { ip: [192, 0, 2, 61].into(), network: "lan".into() }
+    Place { ip: [192, 0, 2, 61].into(), network: "lan".into(), router: [192, 0, 2, 1].into() }
 }
 
 fn at(secs: u64) -> Now {
@@ -92,11 +92,11 @@ impl Dev {
 }
 
 fn control() -> Control {
-    Control::new(URL, vec![]).unwrap()
+    Control::new(vec![])
 }
 
 fn restart(c: &Control) -> Control {
-    Control::new(URL, c.saved().cloned().collect()).unwrap()
+    Control::new(c.saved().cloned().collect())
 }
 
 fn cfg(line: &str) -> Cfg {
@@ -302,7 +302,6 @@ fn announced_devices_are_listed() {
 
 #[test]
 fn an_inform_address_that_breaks_the_line_is_refused() {
-    assert!(matches!(Control::new("http://a/\nb=c", vec![]), Err(ControlError::Address)));
 }
 
 fn usc8() -> &'static switch::Profile {
@@ -409,4 +408,131 @@ fn what_would_cut_off_the_switch_is_refused() {
     let mut p = port(3, 1, Tagged::All);
     p.name = "a\nb".into();
     assert_eq!(err(&[2], &[p]), SwitchError::Name(3));
+}
+
+/// Told at every report until it is seen in factory state; its key stays.
+#[test]
+fn a_device_let_go_keeps_its_key_until_it_is_reset() {
+    let (mut c, mut d) = adopted();
+    c.leave(MAC).unwrap();
+    // Somebody with the public key cannot make us drop it.
+    assert_eq!(Dev::new().inform(&mut c, 5), "404");
+    assert!(c.device(MAC).is_some());
+    // The first answer is lost.
+    let a = c.inform(&d.report(), place(), [3; 16], at(12));
+    assert!(a.body.is_some() && !a.save);
+    assert_eq!(d.inform(&mut c, 22), "reset");
+    assert_eq!(d.inform(&mut c, 50), "404");
+    assert!(c.device(MAC).unwrap().leaving(), "it could be somebody else: too soon");
+    let a = c.inform(&d.report(), place(), [4; 16], at(100));
+    assert_eq!(a, Answer { body: None, save: true });
+    assert!(c.device(MAC).is_none() && c.saved().next().is_none());
+    assert!(c.others(at(100)).any(|o| o.mac == MAC && o.factory));
+    assert_eq!(c.leave(MAC), Err(ControlError::Unknown));
+}
+
+#[test]
+fn let_go_while_it_takes_its_key() {
+    let (mut c, mut d) = (control(), Dev::new());
+    d.inform(&mut c, 0);
+    c.adopt(MAC, [7; 16], at(1)).unwrap();
+    let mut late = Dev { mac: MAC, key: Key::FACTORY, ..Dev::new() };
+    assert_eq!(late.inform(&mut c, 1), "manage"); // has the key, uses it later
+    c.leave(MAC).unwrap();
+    assert_eq!(d.inform(&mut c, 60), "404");
+    assert!(c.device(MAC).is_some(), "it may still use the key");
+    assert_eq!(late.inform(&mut c, 80), "reset");
+    // Never given one: gone with its next report.
+    let (mut c, mut d) = (control(), Dev::new());
+    d.inform(&mut c, 0);
+    c.adopt(MAC, [7; 16], at(1)).unwrap();
+    c.leave(MAC).unwrap();
+    d.inform(&mut c, 70);
+    assert!(c.device(MAC).is_none());
+}
+
+#[test]
+fn one_reset_by_hand_can_be_let_go_or_adopted() {
+    let (mut c, _) = adopted();
+    let mut d = Dev::new();
+    d.inform(&mut c, 10);
+    assert!(c.device(MAC).unwrap().reset);
+    c.leave(MAC).unwrap();
+    d.inform(&mut c, 20);
+    assert!(c.device(MAC).is_some(), "the real one reported seconds ago");
+    c.adopt(MAC, [8; 16], at(21)).unwrap();
+    assert!(!c.device(MAC).unwrap().leaving());
+    c.leave(MAC).unwrap();
+    c.adopt(MAC, [9; 16], at(22)).unwrap_err();
+    // The one that reported at 2 s with the old key may still be there.
+    d.inform(&mut c, 23);
+    assert!(c.device(MAC).is_some());
+    d.inform(&mut c, 70);
+    assert!(c.device(MAC).is_none(), "never got the new key");
+    // After a restart nobody has reported yet.
+    let (c, _) = adopted();
+    let mut c = restart(&c);
+    c.leave(MAC).unwrap();
+    d.inform(&mut c, 5);
+    assert!(c.device(MAC).is_some());
+}
+
+#[test]
+fn the_inform_address_is_the_one_of_the_devices_network() {
+    let (mut c, mut d) = (control(), Dev::new());
+    let there = Place { ip: [198, 51, 100, 9].into(), network: "iot".into(), router: [198, 51, 100, 1].into() };
+    c.inform(&d.report(), there.clone(), [1; 16], at(0));
+    c.adopt(MAC, [7; 16], at(1)).unwrap();
+    let a = c.inform(&d.report(), there, [2; 16], at(1)).body.unwrap();
+    let json = String::from_utf8(Packet::parse(&a).unwrap().open(&Key::FACTORY).unwrap()).unwrap();
+    assert!(json.contains("http://198.51.100.1:8080/inform"), "{json}");
+    // Moved to another network with a configuration: sent again, for there.
+    let (mut c2, d2) = adopted();
+    d = d2;
+    c2.configure(MAC, cfg("a=b")).unwrap();
+    assert_eq!(d.inform(&mut c2, 10), "configure");
+    assert_eq!(d.inform(&mut c2, 20), "noop");
+    let there = Place { ip: [198, 51, 100, 9].into(), network: "iot".into(), router: [198, 51, 100, 1].into() };
+    c2.inform(&d.report(), there, [2; 16], at(30));
+    assert_eq!(c2.device(MAC).unwrap().delivery(), Some(Delivery::Sent(1)));
+}
+
+#[test]
+fn saved_record() {
+    let s = |n, old: Option<u8>| Saved {
+        mac: [2, 0, 0, 0, 0, n],
+        key: Key::new([n; 16]),
+        confirmed: old.is_none(),
+        old_key: old.map(|k| Key::new([k; 16])),
+    };
+    let all = vec![s(1, None), s(2, Some(9)), s(3, None)];
+    let data = saved::encode(&all);
+    assert_eq!(saved::decode(saved::FORMAT, &data), Some(all.clone()));
+    assert_eq!(saved::decode(saved::FORMAT, &saved::encode([])), Some(vec![]));
+    assert_eq!(saved::decode(saved::FORMAT + 1, &data), None);
+    for n in 0..data.len() {
+        assert_eq!(saved::decode(saved::FORMAT, &data[..n]), None, "{n}");
+    }
+    let bad = |s: Saved| assert_eq!(saved::decode(saved::FORMAT, &saved::encode(&[all[0].clone(), s])), None);
+    bad(all[0].clone());
+    bad(Saved { key: Key::FACTORY, ..s(4, None) });
+    bad(Saved { mac: [0xff; 6], ..s(4, None) });
+    let most: Vec<Saved> = (0..MAX_DEVICES as u8).map(|n| s(n, Some(1))).collect();
+    let data = saved::encode(&most);
+    assert!(data.len() <= (saved::SLOT_SECTORS as usize - 1) * 512);
+    assert_eq!(saved::decode(saved::FORMAT, &data).unwrap().len(), MAX_DEVICES);
+}
+
+#[test]
+fn a_backups_devices_are_added_and_replace_none() {
+    let (mut c, _) = adopted();
+    let own: Vec<Saved> = c.saved().cloned().collect();
+    let other = Saved { mac: [2, 0, 0, 0, 0, 9], key: Key::new([5; 16]), confirmed: true, old_key: None };
+    let stale = Saved { key: Key::new([6; 16]), ..own[0].clone() };
+    c.merge(&[stale, other.clone()]).unwrap();
+    assert_eq!(c.saved().cloned().collect::<Vec<_>>(), [own[0].clone(), other]);
+    let many: Vec<Saved> =
+        (0..MAX_DEVICES as u8).map(|n| Saved { mac: [2, 0, 0, 0, 1, n], ..own[0].clone() }).collect();
+    assert_eq!(c.merge(&many), Err(ControlError::Full));
+    assert_eq!(c.saved().count(), 2);
 }

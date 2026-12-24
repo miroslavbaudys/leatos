@@ -14,6 +14,8 @@
 //!   device is being adopted, and never a configuration (it holds
 //!   passwords): a device that comes back with it is listed as reset, for a
 //!   person to adopt again.
+//! - A device let go ([`Control::leave`]) keeps its key here until it is seen
+//!   without it: nobody has to press a reset button for a lost answer.
 //! - A configuration that a device does not confirm is sent
 //!   [`MAX_SENDS`] times, then no more.
 //!
@@ -24,18 +26,20 @@
 
 extern crate alloc;
 
+pub mod saved;
 pub mod switch;
 #[cfg(test)]
 mod tests;
 
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::net::IpAddr;
-use unifi_proto::cfg::{Cfg, CfgError};
+use core::net::{IpAddr, SocketAddr};
+use unifi_proto::cfg::Cfg;
 use unifi_proto::discovery::Announcement;
 use unifi_proto::reply::cfgversion;
-use unifi_proto::{Key, Mac, MgmtCfg, Packet, Reply, Report};
+use unifi_proto::{INFORM_PATH, INFORM_PORT, Key, Mac, MgmtCfg, Packet, Reply, Report};
 
 /// Most devices managed.
 pub const MAX_DEVICES: usize = 64;
@@ -54,11 +58,17 @@ pub const INTERVAL_SECS: u32 = 10;
 pub const RESEND_MS: u64 = 60_000;
 /// How often a configuration is sent before the device counts as failed.
 pub const MAX_SENDS: u8 = 3;
+/// A device given a key may use it only this much later (a USC-8: 78 s), and
+/// reports with the factory key until then.
+pub const TAKES_KEY_MS: u64 = 180_000;
+/// One silent for this long with its key, but reporting with the factory
+/// key, was reset. Six reports.
+const SILENT_MS: u64 = 60_000;
 
 /// The current time.
 #[derive(Clone, Copy, Debug)]
 pub struct Now {
-    /// Milliseconds, never going back.
+    /// Milliseconds since the start, never going back.
     pub mono_ms: u64,
     /// Unix time in milliseconds, for the device's log.
     pub unix_ms: u64,
@@ -70,6 +80,14 @@ pub struct Place {
     pub ip: IpAddr,
     /// The network's name.
     pub network: String,
+    /// This router's address there: where a device of ours reports.
+    pub router: IpAddr,
+}
+
+impl Place {
+    fn inform_url(&self) -> String {
+        format!("http://{}{INFORM_PATH}", SocketAddr::new(self.router, INFORM_PORT))
+    }
 }
 
 /// What must survive a restart, per device: secret.
@@ -81,6 +99,16 @@ pub struct Saved {
     pub confirmed: bool,
     /// The key before, while the new one is not confirmed.
     pub old_key: Option<Key>,
+}
+
+impl Saved {
+    /// A device's address, and no factory key: everybody has that one.
+    pub fn valid(&self) -> bool {
+        self.mac[0] & 1 == 0
+            && self.mac != [0; 6]
+            && !self.key.is_factory()
+            && !self.old_key.is_some_and(|k| k.is_factory())
+    }
 }
 
 /// Where a configuration is on its way.
@@ -99,7 +127,6 @@ pub enum Delivery {
 
 #[derive(Clone, Debug)]
 struct Wanted {
-    version: String,
     system: Cfg,
     delivery: Delivery,
     sent_ms: u64,
@@ -111,14 +138,52 @@ pub struct Device {
     saved: Saved,
     wanted: Option<Wanted>,
     action: Option<Reply>,
+    /// Being let go ([`Control::leave`]).
+    leaving: bool,
+    /// When it was last sent its key; 0 for one from before the restart.
+    given_ms: Option<u64>,
     /// Seen with the factory key since it was adopted.
     pub reset: bool,
     /// Its last report, and when.
     pub report: Option<Report>,
     pub seen_ms: Option<u64>,
+    /// Where that report came from.
+    pub place: Option<Place>,
 }
 
 impl Device {
+    fn new(saved: Saved, given_ms: Option<u64>) -> Device {
+        Device {
+            saved,
+            wanted: None,
+            action: None,
+            leaving: false,
+            given_ms,
+            reset: false,
+            report: None,
+            seen_ms: None,
+            place: None,
+        }
+    }
+
+    /// A report with the factory key means that it does not have ours. That
+    /// key is public, so only once the device has been silent with its own
+    /// (after a restart: since then), and could not still be taking one.
+    fn gone(&self, now: Now) -> bool {
+        let past = |t: u64, ms| now.mono_ms.saturating_sub(t) >= ms;
+        past(self.seen_ms.unwrap_or(0), SILENT_MS)
+            && (self.saved.confirmed || self.given_ms.is_none_or(|t| past(t, TAKES_KEY_MS)))
+    }
+
+    pub fn mac(&self) -> Mac {
+        self.saved.mac
+    }
+
+    /// [`Control::leave`] was called, it has not gone yet.
+    pub fn leaving(&self) -> bool {
+        self.leaving
+    }
+
     /// It uses the key it was given.
     pub fn adopted(&self) -> bool {
         self.saved.confirmed
@@ -165,14 +230,11 @@ pub enum ControlError {
     Unknown,
     /// Not listed as a device in factory state.
     NotWaiting,
-    /// The inform address cannot be sent.
-    Address,
 }
 
 /// All devices.
 #[derive(Clone, Debug)]
 pub struct Control {
-    inform_url: String,
     devices: BTreeMap<Mac, Device>,
     others: Vec<Other>,
     /// Unknown devices' reports opened since this time.
@@ -180,20 +242,32 @@ pub struct Control {
 }
 
 impl Control {
-    /// `inform_url`: where devices report, with this router's IP address.
     /// `saved`: the devices from before the restart.
-    pub fn new(inform_url: &str, saved: Vec<Saved>) -> Result<Control, ControlError> {
-        // Checked once, so that no answer can fail for it.
-        mgmt(inform_url, String::new(), None, false).to_text().map_err(|_: CfgError| ControlError::Address)?;
-        let device =
-            |saved: Saved| Device { saved, wanted: None, action: None, reset: false, report: None, seen_ms: None };
-        let devices = saved.into_iter().take(MAX_DEVICES).map(|s| (s.mac, device(s))).collect();
-        Ok(Control { inform_url: inform_url.into(), devices, others: Vec::new(), opened: (0, 0) })
+    pub fn new(saved: Vec<Saved>) -> Control {
+        let devices = saved.into_iter().take(MAX_DEVICES).map(|s| (s.mac, Device::new(s, Some(0)))).collect();
+        Control { devices, others: Vec::new(), opened: (0, 0) }
+    }
+
+    /// Adds a backup's devices. One that is here already stays as it is:
+    /// its key is the newer one.
+    pub fn merge(&mut self, saved: &[Saved]) -> Result<(), ControlError> {
+        let new = saved.iter().filter(|s| !self.devices.contains_key(&s.mac));
+        if self.devices.len() + new.clone().count() > MAX_DEVICES {
+            return Err(ControlError::Full);
+        }
+        let new: Vec<_> = new.map(|s| (s.mac, Device::new(s.clone(), Some(0)))).collect();
+        self.others.retain(|o| !new.iter().any(|(mac, _)| *mac == o.mac));
+        self.devices.extend(new);
+        Ok(())
     }
 
     /// What to save when an [`Answer`] or a change asks for it.
     pub fn saved(&self) -> impl Iterator<Item = &Saved> {
         self.devices.values().map(|d| &d.saved)
+    }
+
+    pub fn devices(&self) -> impl Iterator<Item = &Device> {
+        self.devices.values()
     }
 
     pub fn device(&self, mac: Mac) -> Option<&Device> {
@@ -220,6 +294,7 @@ impl Control {
                 d.saved.old_key = Some(d.saved.key);
             }
             (d.saved.key, d.saved.confirmed, d.reset) = (key, false, false);
+            (d.leaving, d.given_ms) = (false, None);
             if let Some(w) = &mut d.wanted {
                 w.delivery = Delivery::Waiting;
             }
@@ -232,27 +307,32 @@ impl Control {
             return Err(ControlError::Full);
         }
         let saved = Saved { mac, key, confirmed: false, old_key: None };
-        self.devices.insert(
-            mac,
-            Device { saved, wanted: None, action: None, reset: false, report: None, seen_ms: None },
-        );
+        self.devices.insert(mac, Device::new(saved, None));
         self.others.retain(|o| o.mac != mac);
         Ok(())
     }
 
-    /// Drops a device without telling it: it keeps its key and must be
-    /// reset by hand. To let it go properly: [`Reply::FactoryReset`] first.
+    /// Lets a device go: told to go back to factory state at each of its
+    /// reports, and dropped once it is there. Not saved: after a restart it
+    /// is ours again, or listed as reset.
+    pub fn leave(&mut self, mac: Mac) -> Result<(), ControlError> {
+        self.devices.get_mut(&mac).ok_or(ControlError::Unknown)?.leaving = true;
+        Ok(())
+    }
+
+    /// Drops a device without telling it: if it still has its key, it must
+    /// be reset by hand. For one that is not there any more.
     pub fn forget(&mut self, mac: Mac) -> bool {
         self.devices.remove(&mac).is_some()
     }
 
-    /// The configuration the device shall have. Its name comes from its
-    /// text, so after a restart a device that runs it is left alone.
+    /// The configuration the device shall have. Its version comes from its
+    /// text and the router's address, so after a restart a device that runs
+    /// it is left alone.
     pub fn configure(&mut self, mac: Mac, system: Cfg) -> Result<(), ControlError> {
-        let version = version(&self.inform_url, &system);
         let d = self.devices.get_mut(&mac).ok_or(ControlError::Unknown)?;
         d.wanted =
-            Some(Wanted { version, system, delivery: Delivery::Waiting, sent_ms: 0 });
+            Some(Wanted { system, delivery: Delivery::Waiting, sent_ms: 0 });
         Ok(())
     }
 
@@ -332,12 +412,30 @@ impl Control {
             (d.saved.key, d.saved.confirmed, d.saved.old_key, save) = (old, true, None, true);
             r
         } else if let Some(r) = read(&Key::FACTORY) {
+            if d.leaving {
+                if !d.gone(now) {
+                    return NOT_FOUND;
+                }
+                self.devices.remove(&mac);
+                self.other(Other {
+                    mac,
+                    model: r.model,
+                    version: r.version,
+                    hostname: r.hostname,
+                    factory: true,
+                    informs: true,
+                    place,
+                    seen_ms: now.mono_ms,
+                });
+                return Answer { body: None, save: true };
+            }
             if d.saved.confirmed {
                 d.reset = true;
                 return NOT_FOUND;
             }
+            d.given_ms = Some(now.mono_ms);
             let version = cfgversion([0; 8]);
-            let give = Reply::Manage(mgmt(&self.inform_url, version, Some(d.saved.key), is_switch(&r)));
+            let give = Reply::Manage(mgmt(place.inform_url(), version, Some(d.saved.key), is_switch(&r)));
             return answer(&Key::FACTORY, &give, false);
         } else {
             return NOT_FOUND;
@@ -348,12 +446,18 @@ impl Control {
         let running = report.cfgversion.clone();
         let switch = is_switch(&report);
         d.report = Some(report);
+        let inform_url = place.inform_url();
+        d.place = Some(place);
+        if d.leaving {
+            return answer(&key, &Reply::FactoryReset, save);
+        }
 
         if let Some(action) = d.action.take() {
             return answer(&key, &action, save);
         }
         if let Some(w) = &mut d.wanted {
-            if running == w.version {
+            let version = version(&inform_url, &w.system);
+            if running == version {
                 w.delivery = Delivery::Applied;
             } else {
                 let sent = match w.delivery {
@@ -367,7 +471,7 @@ impl Control {
                         w.delivery = Delivery::Failed;
                     } else {
                         (w.delivery, w.sent_ms) = (Delivery::Sent(n + 1), now.mono_ms);
-                        let mgmt = mgmt(&self.inform_url, w.version.clone(), None, switch);
+                        let mgmt = mgmt(inform_url, version, None, switch);
                         return answer(&key, &Reply::Configure { mgmt, system: w.system.clone() }, save);
                     }
                 }
@@ -401,6 +505,6 @@ fn is_switch(r: &Report) -> bool {
     r.ports.len() > 2
 }
 
-fn mgmt(inform_url: &str, cfgversion: String, key: Option<Key>, fast_apply: bool) -> MgmtCfg {
-    MgmtCfg { cfgversion, key, inform_url: inform_url.into(), fast_apply }
+fn mgmt(inform_url: String, cfgversion: String, key: Option<Key>, fast_apply: bool) -> MgmtCfg {
+    MgmtCfg { cfgversion, key, inform_url, fast_apply }
 }

@@ -167,10 +167,12 @@ fn install(pci: Option<&mut Pci>) -> Result<(), Stop> {
 
     // The target's config, carried over to the new store.
     let mut kept = None;
+    let mut kept_unifi = None;
     if config::install_keep() {
         disk = match store::probe(disk) {
             Ok((mut st, _)) => {
                 kept = keep_config(&mut st)?;
+                kept_unifi = keep_unifi(&mut st)?;
                 st.into_disk()
             }
             Err((why, d)) => {
@@ -218,7 +220,7 @@ fn install(pci: Option<&mut Pci>) -> Result<(), Stop> {
 
     let mut st = match store::probe(disk) {
         Ok((st, _)) => st,
-        Err((why, _)) if kept.is_some() => {
+        Err((why, _)) if kept.is_some() || kept_unifi.is_some() => {
             return Err(Stop::Failed(format!("the installed image has no store ({why})")));
         }
         Err((why, _)) => {
@@ -236,6 +238,11 @@ fn install(pci: Option<&mut Pci>) -> Result<(), Stop> {
             h.seq,
             payload.len()
         );
+    }
+    if let Some(devices) = kept_unifi {
+        block_on(crate::net::unifi::store_keys(&mut st, &devices))
+            .map_err(|e| Stop::Failed(format!("storing the UniFi devices' keys: {e}")))?;
+        println!("install: UniFi: the keys of {} devices carried over", devices.len());
     }
     data_partition(&mut st);
     Ok(())
@@ -309,6 +316,17 @@ fn keep_config(st: &mut store::Store) -> Result<Option<(u32, Vec<u8>)>, Stop> {
         rec.payload.len()
     );
     Ok(Some((rec.header.version, rec.payload)))
+}
+
+/// The target's UniFi devices (docs/unifi-devices.md): without their keys each
+/// would have to be reset by hand, so one that does not read stops here.
+fn keep_unifi(st: &mut store::Store) -> Result<Option<Vec<unifi_control::Saved>>, Stop> {
+    match block_on(crate::net::unifi::load_keys(st)) {
+        Ok(d) => Ok((!d.is_empty()).then_some(d)),
+        Err(e) => Err(Stop::Abort(format!(
+            "the target's UniFi devices cannot be kept ({e}); install_keep=0 installs without them and the config"
+        ))),
+    }
 }
 
 /// A kept config without a web password (its router had `mgmt_pass=` on the
