@@ -209,6 +209,7 @@ fn mgmt(key: Option<Key>) -> MgmtCfg {
         cfgversion: reply::cfgversion([0, 1, 2, 3, 4, 5, 6, 7]),
         key,
         inform_url: "http://192.0.2.1:8080/inform".into(),
+        fast_apply: false,
     }
 }
 

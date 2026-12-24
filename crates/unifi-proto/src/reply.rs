@@ -35,6 +35,9 @@ pub struct MgmtCfg {
     /// Where to report from now on, with an IP address: a device may not
     /// be able to resolve a name.
     pub inform_url: String,
+    /// Switches: change what differs. Without it a USC-8 stops all its
+    /// ports for about 40 s at every change.
+    pub fast_apply: bool,
 }
 
 /// A name for a configuration from 8 random bytes.
@@ -45,7 +48,9 @@ pub fn cfgversion(random: [u8; 8]) -> String {
 impl MgmtCfg {
     pub fn to_text(&self) -> Result<String, CfgError> {
         let mut c = Cfg::new();
-        c.set("capability", "notif,notif-assoc-stat")?;
+        let capability =
+            if self.fast_apply { "notif,fastapply-bg,notif-assoc-stat" } else { "notif,notif-assoc-stat" };
+        c.set("capability", capability)?;
         // Guests stay online while the router is away.
         c.set("selfrun_guest_mode", "pass")?;
         c.set("cfgversion", &self.cfgversion)?;

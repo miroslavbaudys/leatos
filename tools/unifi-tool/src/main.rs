@@ -20,6 +20,7 @@
 //! reset by hand) and `ssh-password` (the login given to configured
 //! devices, user `leatos`; needs an `openssl` with `passwd -6`).
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -32,7 +33,7 @@ use unifi_control::switch::{self, Login, Port, Tagged};
 use unifi_control::{Control, Delivery, Now, Saved};
 use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::{MAX_PACKET, seal_report};
-use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Key, Mac, Packet, Reply, discovery, parse_mac};
+use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Key, Mac, Packet, Reply, Report, discovery, parse_mac};
 
 type Res<T> = Result<T, String>;
 
@@ -266,10 +267,30 @@ fn run(mut args: impl Iterator<Item = String>) -> Res<bool> {
         };
         if d.is_some_and(done) {
             println!("{:4} s  {}", start.elapsed().as_secs(), o.until.unwrap_or_default());
+            if let Some(r) = d.and_then(|d| d.report.as_ref()) {
+                show(r);
+            }
             return Ok(true);
         }
     }
     Ok(o.until.is_none())
+}
+
+/// The device's last report.
+fn show(r: &Report) {
+    println!("up {} s, address {}, factory={}, reports to {}", r.uptime_secs, r.ip, r.factory, r.inform_url);
+    for p in r.ports.iter().filter(|p| p.up) {
+        let vlans: BTreeSet<u16> = p.hosts.iter().map(|h| h.vlan).collect();
+        println!(
+            "port {} {:?}: {} Mbit/s, {}{}, {} hosts in VLANs {vlans:?}",
+            p.idx,
+            p.name,
+            p.speed,
+            p.stp_state,
+            if p.uplink { ", uplink" } else { "" },
+            p.hosts.len()
+        );
+    }
 }
 
 /// One POST; returns what happened.

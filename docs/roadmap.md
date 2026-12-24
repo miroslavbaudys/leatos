@@ -46,7 +46,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M29 | Realtek PCIe NICs: RTL8111H, later RTL8125 | ✅ 2026-12-19 RTL8111H (real chip in a VM: 940 Mbit/s routed, 1 h full load, upgrades, latency; in the CM4's slot: 941 Mbit/s, CAKE 800 / 800); later: RTL8125 (needs a card) | realtek-nic.md |
 | M30 | MSI-X on aarch64 (GICv2m, the CM4's PCIe controller), no INTx | ✅ 2026-12-19, long run on the CM4 open | msi-x-arm.md |
 | M31 | Traffic per device: conntrack bytes, page | ⏳ 2026-12-22 (QEMU, the CM4), history on the data partition; open: ping under full load | traffic.md |
-| M32 | UniFi switches and access points: discovery, adoption, VLANs and Wi-Fi from the web page, no controller | ⏳ step 1 done 2026-12-24 (by hand: a USC-8 takes port VLANs from its configuration file and keeps them), step 2 done (`unifi-proto`); steps 3–8 open | unifi-devices.md |
+| M32 | UniFi switches and access points: discovery, adoption, VLANs and Wi-Fi from the web page, no controller | ⏳ step 1 done 2026-12-24 (by hand: a USC-8 takes port VLANs from its configuration file and keeps them), steps 2 and 3 done (`unifi-proto`, `unifi-control`; adopted and configured by `tools/unifi-tool`); steps 4–8 open | unifi-devices.md |
 | M26 | Web interface from sources: `web/` (modules, types, tests, Preact) built into one page | ✅ 2026-12-12 (apu4; `web/`, esbuild, `web-check.sh`; modules; TypeScript, tests; Preact; gzip; status `?since=`; `/api/events`); redesign ✅ 2026-12-13 (apu4; QEMU, browser) | web-ui.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 

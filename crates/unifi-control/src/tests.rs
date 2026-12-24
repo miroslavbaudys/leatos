@@ -302,6 +302,26 @@ fn unknown_models_and_firmware_have_no_profile() {
     }
 }
 
+/// Without the capability a change stops a switch's ports for 40 s.
+#[test]
+fn switches_are_asked_to_change_only_what_differs() {
+    let mgmt = |ports: &str, key: &Key| {
+        let mut c = control();
+        let json = format!(r#"{{"mac":"02:00:00:00:00:08","port_table":[{ports}]}}"#);
+        c.inform(&seal_report(MAC, &Key::FACTORY, true, [1; 16], json.as_bytes()), [2; 16], at(0));
+        c.adopt(MAC, [7; 16], at(1)).unwrap();
+        c.configure(MAC, cfg("a=1\n")).unwrap();
+        let give = c.inform(&seal_report(MAC, &Key::FACTORY, true, [1; 16], json.as_bytes()), [2; 16], at(2));
+        let own = c.inform(&seal_report(MAC, &Key::new([7; 16]), true, [1; 16], json.as_bytes()), [3; 16], at(3));
+        let b = if key.is_factory() { give } else { own }.body.unwrap();
+        String::from_utf8(Packet::parse(&b).unwrap().open(key).unwrap()).unwrap()
+    };
+    for key in [Key::FACTORY, Key::new([7; 16])] {
+        assert!(mgmt("{},{},{},{},{}", &key).contains("capability=notif,fastapply-bg,"));
+        assert!(mgmt("{},{}", &key).contains("capability=notif,notif-assoc-stat"));
+    }
+}
+
 /// The lines tried by hand on the switch (docs/unifi-devices.md §5).
 #[test]
 fn the_configuration_tried_by_hand() {

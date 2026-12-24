@@ -1,10 +1,9 @@
 # UniFi switches and access points, managed by leatos
 
 Status: step 1 done 2026-12-24 (roadmap M32): a USC-8 takes port VLANs from `system.cfg` and keeps
-them (§5). Step 2 done the same day: `crates/unifi-proto`. Step 3 is
-built (`crates/unifi-control`, `tools/unifi-tool`) and works with its own fake device; the real
-switch is next. Every crate of this
-work is named `unifi-*`.
+them (§5). Steps 2 and 3 done the same day: `crates/unifi-proto`, `crates/unifi-control` and
+`tools/unifi-tool` adopted that switch from a computer and set its port VLANs. Next is step 4.
+Every crate of this work is named `unifi-*`.
 
 The aim: leatos finds UniFi devices on the LAN, adopts them after a click, and sets their VLANs
 and Wi-Fi from its own web page. No UniFi controller anywhere: the devices keep their stock
@@ -15,14 +14,15 @@ UniFi products.
 ## 1. How the devices talk
 
 - **Inform**: the device POSTs to `http://<controller>:8080/inform` every few seconds. A 40-byte
-  header (`TNBU`, MAC, flags, IV), then JSON, zlib-compressed and AES-128 encrypted: CBC before
-  adoption, GCM after (16-byte nonce, the header as additional data). The reply has the same form:
+  header (`TNBU`, MAC, flags, IV), then JSON, zlib-compressed and AES-128 encrypted: CBC or
+  GCM, also with the factory key: the answer uses the cipher of the report (16-byte nonce, the header as additional data). The reply has the same form:
   `noop` (with the next interval), `setparam` (settings), `cmd`, `reboot`, `setdefault`, `upgrade`.
 - **Key**: 16 bytes per device. A factory device uses the public default key (MD5 of `ubnt`);
   adoption gives it its own.
 - **Configuration**: `setparam` carries `mgmt_cfg` (key, inform address, `cfgversion`) and
   `system_cfg`, a text of `key=value` lines that **replaces the whole configuration**. The device
-  reports the `cfgversion` it runs: that confirms the change.
+  reports the `cfgversion` it has: that confirms that the text arrived, **not that it works**
+  (§5).
 - **Discovery**: a factory device announces itself on UDP 10001 (broadcast and 233.89.188.1)
   about every 10 s with MAC, address, model and firmware, and tries to resolve `unifi` for its
   inform address.
@@ -88,6 +88,8 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
 - **Profile per model and firmware.** An unknown one can be adopted and watched, never configured.
 - **The uplink stays**: the port a switch reports as its uplink and VLAN 1 on it cannot be
   changed from the page; a mistake there cuts off everything behind the switch.
+- **leatos checks, the device does not** (§5): only complete configurations made from a profile
+  are sent, and the page compares the ports' reported state with what was asked for.
 - **One device at a time**, the next only after the first confirmed. One that does not come back
   within 3 minutes is shown as failed and nothing more is sent to it by itself.
 - **The last confirmed configuration is kept** per device, to go back to.
@@ -101,7 +103,7 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
 |---|---|---|
 | 1 | Trial by hand on a spare switch: VLAN lines in `system.cfg`, applied over SSH | VLAN passes, access port works, survives a reboot; it failed before the change |
 | 2 | ✅ `crates/unifi-proto`: packets, both ciphers, inflate, replies, discovery; fuzz target | known packets decode; fuzzing clean |
-| 3 | Host tool: adopt and configure the spare switch from a computer | adopted, VLAN set, confirmed; a bad configuration is recovered from |
+| 3 | ✅ Host tool: adopt and configure the spare switch from a computer | adopted, VLAN set, confirmed; a bad configuration is recovered from |
 | 4 | **Discovery in leatos**: UDP 10001, port 8080, `unifi` in DNS, the waiting list | the switch appears by itself on the page, in QEMU with an emulated device |
 | 5 | **Adoption in leatos**: keys in the store and backup, Adopt / Forget, status | adopted by a click, still adopted after a router restart |
 | 6 | **Config page, switch ports** | port VLANs set from the page, on the spare switch |
@@ -127,6 +129,18 @@ without the VLAN lines the VLAN test must fail.
   not. Access port: 20 of 20 pings between a tagged VLAN 2 host on port 2 and an untagged one on
   port 3, no tagged frame and no VLAN 1 or 3 test frame out of port 3; the same after a reboot
   (about 100 s until the switch and the host behind it were back).
+- **The same switch by inform** (`unifi-tool`, 2026-12-24): adopted 129 s after the tool started,
+  78 s of it between sending the key and its first use, so the page must say *adopting* for a
+  minute or two. Its first configuration took 125 s and stopped its ports: 39 s without pings
+  through it, 52 s to it, no reboot. That was sent without `fastapply-bg` in `mgmt_cfg`'s
+  `capability`. With it, a changed port VLAN is confirmed in 3-4 s and no ping is lost (0 of 39,
+  each of 6 changes). Not tried: a first configuration after an adoption with the capability,
+  and a reboot after a configuration by inform.
+- **It checks nothing**: VLAN 9999, port VLAN 99999 and the mode `bogus` were confirmed like any
+  other configuration, and port 3 was dead (0 of 20 pings). One without `users.*` and `sshd.*`
+  was confirmed too, with its port VLANs working. The next good configuration repaired both within
+  15 s. Not tried: a configuration that cuts the switch off from leatos (management VLAN, address);
+  nothing seen so far suggests that it would go back by itself.
 - **Saving** on it: `apply-config` writes to flash only when `/etc/persistent/cfg/mgmt` exists,
   so only on an adopted device; without it the change is silently lost at a reboot. For the trial:
   `cfgmtd -w -p /etc /tmp/system.cfg`. With inform, adoption (`mgmt_cfg`) must come first.

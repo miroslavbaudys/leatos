@@ -77,7 +77,8 @@ pub enum Delivery {
     Waiting,
     /// Sent so many times, not confirmed yet.
     Sent(u8),
-    /// The device runs it.
+    /// The device has it. It does not check what it gets (a USC-8 confirms
+    /// VLAN 9999), so this does not mean that it works.
     Applied,
     /// Not confirmed after [`MAX_SENDS`]: refused, or the device is cut off.
     Failed,
@@ -167,7 +168,7 @@ impl Control {
     /// `saved`: the devices from before the restart.
     pub fn new(inform_url: &str, saved: Vec<Saved>) -> Result<Control, ControlError> {
         // Checked once, so that no answer can fail for it.
-        mgmt(inform_url, String::new(), None).to_text().map_err(|_: CfgError| ControlError::Address)?;
+        mgmt(inform_url, String::new(), None, false).to_text().map_err(|_: CfgError| ControlError::Address)?;
         let device =
             |saved: Saved| Device { saved, wanted: None, action: None, reset: false, report: None, seen_ms: None };
         let devices = saved.into_iter().take(MAX_DEVICES).map(|s| (s.mac, device(s))).collect();
@@ -305,13 +306,13 @@ impl Control {
             // It was never reset: someone else used its address.
             (d.saved.key, d.saved.confirmed, d.saved.old_key, save) = (old, true, None, true);
             r
-        } else if read(&Key::FACTORY).is_some() {
+        } else if let Some(r) = read(&Key::FACTORY) {
             if d.saved.confirmed {
                 d.reset = true;
                 return NOT_FOUND;
             }
             let version = cfgversion([0; 8]);
-            let give = Reply::Manage(mgmt(&self.inform_url, version, Some(d.saved.key)));
+            let give = Reply::Manage(mgmt(&self.inform_url, version, Some(d.saved.key), is_switch(&r)));
             return answer(&Key::FACTORY, &give, false);
         } else {
             return NOT_FOUND;
@@ -320,6 +321,7 @@ impl Control {
         d.reset = false;
         d.seen_ms = Some(now.mono_ms);
         let running = report.cfgversion.clone();
+        let switch = is_switch(&report);
         d.report = Some(report);
 
         if let Some(action) = d.action.take() {
@@ -340,7 +342,7 @@ impl Control {
                         w.delivery = Delivery::Failed;
                     } else {
                         (w.delivery, w.sent_ms) = (Delivery::Sent(n + 1), now.mono_ms);
-                        let mgmt = mgmt(&self.inform_url, w.version.clone(), None);
+                        let mgmt = mgmt(&self.inform_url, w.version.clone(), None, switch);
                         return answer(&key, &Reply::Configure { mgmt, system: w.system.clone() }, save);
                     }
                 }
@@ -369,6 +371,11 @@ fn version(inform_url: &str, system: &Cfg) -> String {
     cfgversion(hash.to_be_bytes())
 }
 
-fn mgmt(inform_url: &str, cfgversion: String, key: Option<Key>) -> MgmtCfg {
-    MgmtCfg { cfgversion, key, inform_url: inform_url.into() }
+/// By its ports: an access point has one or two.
+fn is_switch(r: &Report) -> bool {
+    r.ports.len() > 2
+}
+
+fn mgmt(inform_url: &str, cfgversion: String, key: Option<Key>, fast_apply: bool) -> MgmtCfg {
+    MgmtCfg { cfgversion, key, inform_url: inform_url.into(), fast_apply }
 }
