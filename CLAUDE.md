@@ -97,6 +97,7 @@ Keep them current when you change what they describe; keep this file to the map 
   connection-quality (whose fault a slow or lost connection was, by pings),
   traffic (per device, from conntrack; done in QEMU),
   msi-x-arm (M30: MSI-X on aarch64, its receivers, no INTx),
+  unifi-devices (M32, planned: UniFi switches and APs without a controller),
   …
 
 ## Rules
