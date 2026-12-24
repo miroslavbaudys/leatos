@@ -212,6 +212,8 @@ without the VLAN lines the VLAN test must fail.
   SSH, as nothing answered to `unifi` on that network. Adopted again: its new key in use after
   10 s, its first configuration confirmed after 36 s, 233 of 233 pings through it. The switch
   itself then did not answer for up to a minute, and the port VLAN worked only after that.
+- **On the CM4** (2026-12-24): with `unifi` answered by the network's own router, the reset switch
+  was in the waiting list 136 s after Forget, with nothing typed on it.
 
 ## 8. Switch ports: as built (step 6)
 
