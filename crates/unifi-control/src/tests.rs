@@ -323,7 +323,9 @@ fn support_by_model_and_firmware() {
     for (model, version, want) in [
         ("USC8", "7.6.11.17272", Some(Tested)),
         ("USC8", "7.6.1.1", Some(Untested)),
-        ("USL8LPB", "7.6.11.1", Some(Untested)),
+        ("USL8LPB", "7.6.11.17272", Some(Tested)),
+        ("USL8LPB", "7.1.26.15869", Some(Untested)),
+        ("USL16LPB", "7.6.11.1", Some(Untested)),
         ("US48", "7.1.26.15869", Some(Untested)),
         ("USC8", "8.0.0.1", None),
         ("USC8", "70.1", None),

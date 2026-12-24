@@ -22,7 +22,7 @@ const BASE: &str = include_str!("../profiles/switch.cfg");
 
 /// Switches tried with what is made here: model, and how the firmware's
 /// version starts.
-const TESTED: &[(&str, &str)] = &[("USC8", "7.6.11.")];
+const TESTED: &[(&str, &str)] = &[("USC8", "7.6.11."), ("USL8LPB", "7.6.11.")];
 
 /// Same family by name, but not switches of this kind: the Flex Mini has
 /// a firmware of its own, the others are power units.

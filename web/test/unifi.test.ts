@@ -151,9 +151,9 @@ test("a model never tried: said, to be allowed, the first configuration and PoE"
   renderUnifiConfig([{ mac: MAC }]);
   const ports = (mw: number) => [{ port: 1, up: true, speed: 1000, uplink: true, hosts: 9, poe: 0 },
     { port: 2, up: true, speed: 1000, uplink: false, hosts: 0, poe: mw }, { port: 3, up: true, speed: 100, uplink: false, hosts: 1, poe: null }];
-  const lite = (o = {}) => show({ ...on(), devices: [sw({ model: "USL8LPB", support: "untested", ports: ports(4200), ...o })] });
+  const lite = (o = {}) => show({ ...on(), devices: [sw({ model: "US8P60", support: "untested", ports: ports(4200), ...o })] });
   lite({ config: "refused", problem: "never tried" });
-  assert.match(adopted().textContent, /USL8LPB not tried/);
+  assert.match(adopted().textContent, /US8P60 not tried/);
   assert.match(adopted().textContent, /only its reset button helps/);
   const allow = adopted().querySelector('[data-key="untested"]') as any;
   allow.checked = true; allow.dispatchEvent(new Event("change", { bubbles: true }));

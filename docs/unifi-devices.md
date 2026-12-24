@@ -279,23 +279,32 @@ for example one without internet whose zone allows only `dhcp`, `dns`, `ntp` and
 
 ## 10. All switch models: as built
 
-Tried on one model, the USC-8. Others differ in their number of ports and in PoE, and both are in
-their reports, so there is one configuration for all (`unifi_control::switch`, fixed part in
-`profiles/switch.cfg`). For the USC-8 it is to the letter what was tried on it (a test pins it).
+Tried on two models, the USC-8 and the USW Lite 8 PoE. Others differ in their number of ports and in
+PoE, and both are in their reports, so there is one configuration for all (`unifi_control::switch`,
+fixed part in `profiles/switch.cfg`). For the USC-8 it is to the letter what was tried on it (a test
+pins it).
 
 - **Which** (`switch::support`, by model code and firmware, so also for a switch that another
-  controller still manages): *tested* (`USC8` with 7.6.11); *untested* (other codes that start with
-  `US`, firmware 7); everything else is only watched, also the Flex Mini (`USMINI`), power units,
-  gateways and access points.
+  controller still manages): *tested* (`USC8` and `USL8LPB` with 7.6.11); *untested* (other codes
+  that start with `US`, firmware 7); everything else is only watched, also the Flex Mini (`USMINI`),
+  power units, gateways and access points.
 - **What others found**: https://github.com/bprochazka-bit/unicli reports a USW Lite 8 PoE
   (`USL8LPB`, firmware 7.1.26 and 7.6.11) with the same VLAN lines, and `switch.port.N.poe` =
-  `auto` or `shutdown`, where anything else means `auto`. Not tried by us: no switch with PoE yet.
-- **Compared, not tried**: a USW Lite 8 PoE (7.6.11) under a UniFi controller (2026-12-24, read
-  only). Its `system.cfg` has the same `switch.vlan.*`, `switch.port.N.{name,opmode}` and
-  `poe=auto` lines (72 of our 92 lines are there with the same value; the others are fixed lines it
-  does not have, `pvid=1` said explicitly, and the STP priority: 4096 there). An access port has no
-  `pvid` line. Its report names ports, PoE, watts and uplink as `Control::first` needs them. The
-  controller's extra lines are options at their defaults (EEE, LLDP-MED, BPDU guard, ...).
+  `auto` or `shutdown`, where anything else means `auto`.
+- **Tried on a USW Lite 8 PoE** (7.6.11.17272, 2026-12-24), a home's main switch taken over from a
+  UniFi controller (§11): applied 2 s after it was sent, no restart, every link back, and the three
+  devices it feeds kept their power at every look (once a second, from its reports). Pings through
+  it from a computer on Wi-Fi stopped for 6 to 8 s about 10 s after that. They did so again three
+  minutes later with nothing sent, so whether the switch or the Wi-Fi caused it is open. Access
+  points on it carry tagged networks. Marked as tested by the owner's decision, though not all of
+  the list below was tried: **open** are a port off, PoE off, its own address in a management
+  network, and an adoption from factory state.
+- **Compared before that**: its configuration under the UniFi controller (read only). Its
+  `system.cfg` has the same `switch.vlan.*`, `switch.port.N.{name,opmode}` and `poe=auto` lines (72
+  of our 92 lines are there with the same value; the others are fixed lines it does not have,
+  `pvid=1` said explicitly, and the STP priority: 4096 there). An access port has no `pvid` line.
+  Its report names ports, PoE, watts and uplink as `Control::first` needs them. The controller's
+  extra lines are options at their defaults (EEE, LLDP-MED, BPDU guard, ...).
 - **PoE** is said for every port that has it (`port_poe`), on unless `poe = false`. Refused on a
   port without it, and on the one to the router: it may feed the router. The page shows the watts,
   and *Not as set* when a port that is off still feeds something. A port switched off has no link;
@@ -320,7 +329,8 @@ http://ROUTER:8080/inform` on it), so its reports do not open and it is *Managed
 that key it becomes ours and keeps running what it has. Tried on the
 USC-8 (2026-12-24): from one leatos to another and back, no reset or restart, no ping through it
 lost at the takeover, its first configuration and a move from a tagged network to the untagged one.
-Not tried yet: a device from a real UniFi controller.
+The same day a USW Lite 8 PoE from a real UniFi controller (11.1), with its ports filled in from
+its own settings (§12); what came of it is in §10.
 
 - **Page and API**: *Take over*; `POST /api/unifi/take?mac=...`, the key as the body, never in the
   URL. It is on the device: `grep authkey /etc/persistent/cfg/mgmt`. Tried on its next report:
@@ -354,7 +364,7 @@ Not tried yet: a device from a real UniFi controller.
 A device's reports hold no VLAN settings, but the switch keeps its whole configuration in
 `/tmp/system.cfg`, in the lines leatos writes too. For a switch that was taken over (§11) the page
 fills in its ports from them: `grep '^switch' /tmp/system.cfg` on it, pasted (2026-12-24, in QEMU,
-and read right for a USW Lite 8 PoE's file).
+and for a real USW Lite 8 PoE: every port right, nothing left out).
 
 - **`unifi_control::import`** makes the port settings from it; `POST /api/unifi/settings?mac=...`,
   the text as the body. It changes nothing: the page shows them, a person saves. Only lines that

@@ -5,6 +5,7 @@
 #   scripts/unifi-test.sh
 #   LAB_VERBOSE=1 ...              print the consoles
 #   UNIFI_TEST_MODEL="USL16LPB 16 8" ...   another model instead: code, ports, ports with PoE
+#                                  (one leatos was never tried with: `TESTED` in unifi-control)
 #   UNIFI_TEST_TAKE=1 ...          a switch of another controller, taken over with its key
 #   LEATOS_ARCH, QEMU_STORE_BUS, QEMU_NIC, QEMU_SMP, QEMU_ACCEL as scripts/qemu-run.sh
 #
@@ -28,7 +29,8 @@
 #   every port is back (control: a port without its link holds them up); PoE off.
 # Take over (UNIFI_TEST_TAKE): nothing without its key, or with a wrong one
 #   (control); then ours, its old settings read into ports (changes
-#   nothing), and sent nothing until the config names it; the port settings at once, only when it hears the router (control: not before); a
+#   nothing), and sent nothing until the config names it; the port
+#   settings at once, only when it hears the router (control: not before); a
 #   port that does not come back is named; its key is in no status or log.
 # Control (run here): with the stored keys destroyed the same device is not
 #   ours after the restart.
@@ -41,7 +43,7 @@ PORT="${STORE_TEST_PORT:-18081}"
 INFORM="${UNIFI_TEST_PORT:-18084}"
 read -r MODEL PORTS POE <<<"${UNIFI_TEST_MODEL:-USC8 8 0}"
 TAKE="${UNIFI_TEST_TAKE:-0}"
-[[ "$TAKE" == 0 ]] || read -r MODEL PORTS POE <<<"${UNIFI_TEST_MODEL:-USL8LPB 8 4}"
+[[ "$TAKE" == 0 ]] || read -r MODEL PORTS POE <<<"${UNIFI_TEST_MODEL:-US8P60 8 4}"
 URL="http://127.0.0.1:$PORT"
 MAC=02:00:00:00:00:08
 WORK="$(mktemp -d -t leatos-unifi.XXXXXX)"
