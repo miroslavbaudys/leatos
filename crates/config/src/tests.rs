@@ -3079,3 +3079,42 @@ fn wan_values_out_of_range() {
     assert!(echo(3600).is_empty());
     assert_eq!(echo(3601), ["wan.pppoe.lcp_echo_interval"]);
 }
+
+#[test]
+fn unifi_is_off_and_written_only_when_set() {
+    let c = Config::default();
+    assert!(!c.unifi.enabled && !c.to_toml().contains("unifi"));
+    let on = c.with_assignment("unifi.enabled = true").unwrap();
+    assert!(on.to_toml().contains("[unifi]\nenabled = true\n"), "{}", on.to_toml());
+    assert_eq!(parse(&on.to_toml()).unwrap(), on);
+    assert_eq!(on.without("unifi").unwrap(), c);
+    assert!(on.unifi_on(&on.networks[0]) && !c.unifi_on(&c.networks[0]));
+}
+
+#[test]
+fn unifi_only_where_the_zone_allows_it() {
+    let text = |allow: &str, more: &str| {
+        format!(
+            "version = 2\n[unifi]\nenabled = true\n[[network]]\nname = \"lan\"\nzone = \"iot\"\nipv4 = \"10.0.0.1/24\"\n\
+             [[zone]]\nname = \"iot\"\ninput = \"drop\"\nallow = [{allow}]\n{more}"
+        )
+    };
+    let c = parse(&text("\"dns\", \"unifi\"", "")).unwrap();
+    assert!(c.unifi_on(&c.networks[0]));
+    let e = format!("{:?}", parse(&text("\"dns\"", "")).unwrap_err());
+    assert!(e.contains("unifi.enabled"), "{e}");
+    // A redirect that would take the devices' reports away.
+    let redirect = |ports: &str, more: &str| {
+        text(
+            "\"unifi\"",
+            &format!(
+                "[[firewall.redirect]]\nname = \"proxy\"\nfrom = \"any\"\nproto = \"tcp\"\ndst_port = {ports}\nto = \"10.0.0.5\"\n{more}"
+            ),
+        )
+    };
+    let e = format!("{:?}", parse(&redirect("\"8000-8100\"", "")).unwrap_err());
+    assert!(e.contains("firewall.redirect.proxy.dst_port"), "{e}");
+    assert!(parse(&redirect("\"8000-8100\"", "enabled = false\n")).is_ok());
+    // Another protocol's port.
+    assert!(parse(&redirect("10001", "")).is_ok());
+}

@@ -157,6 +157,7 @@ pub(crate) fn check(c: &Config) -> Result<(), Vec<Issue>> {
     rules(c, &mut x);
     forwards(c, &mut x);
     redirects(c, &mut x);
+    unifi(c, &mut x);
     timeouts(c, &mut x);
     routes(c, &mut x);
     dns(c, &mut x);
@@ -770,6 +771,25 @@ fn redirects(c: &Config, x: &mut Issues) {
             let zones = rd.from == "any" || other.from == "any" || rd.from == other.from;
             if zones && rd.proto.overlaps(&other.proto) && rd.dst_port.overlaps(&other.dst_port) {
                 x.add(format!("{p}.dst_port"), format!("overlaps {}", paths[j]));
+            }
+        }
+    }
+}
+
+/// The ports UniFi devices report to must reach the router.
+fn unifi(c: &Config, x: &mut Issues) {
+    if !c.unifi.enabled {
+        return;
+    }
+    if !c.networks.is_empty() && !c.networks.iter().any(|n| c.unifi_on(n)) {
+        x.add("unifi.enabled", "no network's zone allows \"unifi\" (zone.<name>.allow)");
+    }
+    let r = &c.firewall.redirects;
+    let paths = entry_paths("firewall.redirect", r.iter().map(|r| r.name.as_str()), 32);
+    for (rd, p) in r.iter().zip(&paths).filter(|(rd, _)| rd.enabled) {
+        for (proto, port) in [(crate::Proto::Tcp, 8080), (crate::Proto::Udp, 10001)] {
+            if rd.proto.overlaps(&proto) && rd.dst_port.overlaps(&crate::PortRange::one(port)) {
+                x.add(format!("{p}.dst_port"), format!("takes port {port}, which UniFi devices need (unifi.enabled)"));
             }
         }
     }

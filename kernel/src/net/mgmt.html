@@ -464,6 +464,7 @@
   <a href="#/dns"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"/></svg>DNS</a>
   <a href="#/firewall"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>Firewall</a>
   <a href="#/wireguard"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4"/></svg>WireGuard</a>
+  <a href="#/unifi"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h18v6H3zM7 16h.01M11 16h.01M15 16h2M8 9a5.5 5.5 0 0 1 8 0M5.5 6.5a9 9 0 0 1 13 0"/></svg>UniFi devices</a>
   <a href="#/shaping"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18a8 8 0 1 1 16 0M12 18l4-6"/></svg>Traffic shaping</a>
   <div class="grp">System</div>
   <a href="#/system"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>System</a>
@@ -809,6 +810,16 @@
   </section>
 
   <!-- ================= Shaping ================= -->
+  <section class="page" data-page="unifi" data-title="UniFi devices" hidden>
+    <h2>UniFi devices</h2>
+    <p class="lead">UniFi switches and access points on your networks, without a UniFi controller.</p>
+    <div class="card"><h3>Found</h3><div id="unifidevices"></div></div>
+    <form class="card cfg" autocomplete="off"><h3>Settings</h3>
+      <label class="check"><input data-path="unifi.enabled" type="checkbox"><span>Look for UniFi devices</span></label>
+      <p class="hint">The router listens for them on every network whose zone accepts everything or allows <b>unifi</b> (<a href="#/firewall">Firewall</a>, Zones), and answers to the name <i>unifi</i> there, where new devices report. Leave it off if you run a UniFi controller. For now devices are only listed; adopting them comes later. Applied at once.</p>
+    </form>
+  </section>
+
   <section class="page" data-page="shaping" data-title="Traffic shaping" hidden>
     <h2>Traffic shaping</h2>
     <p class="lead">Set the rates a little below the line's real speed, so the queue builds in the router (where CAKE keeps latency low) instead of in the modem.</p>
@@ -2099,13 +2110,13 @@
       ] });
     }
     const last = quality.history_us[quality.history_us.length - 1] ?? [null, null, null];
-    const [gw, v4, v6] = quality.usual_us, [, t4, t6] = quality.targets, state = stateOf(quality);
+    const [gw, v4, v6] = quality.usual_us, [, t4, t6] = quality.targets, state2 = stateOf(quality);
     const has6 = !!t6 || quality.history_us.some((h4) => h4[2] != null);
     const usual = (u4) => u4 != null ? `, usually ${ms2(u4)}` : "";
     return /* @__PURE__ */ a2($2, { children: [
       /* @__PURE__ */ a2("h3", { children: [
         "Ping now ",
-        /* @__PURE__ */ a2("span", { class: `pill ${state.cls}`, children: state.text })
+        /* @__PURE__ */ a2("span", { class: `pill ${state2.cls}`, children: state2.text })
       ] }),
       /* @__PURE__ */ a2("div", { class: "stat", children: [
         /* @__PURE__ */ a2("div", { children: [
@@ -4279,6 +4290,46 @@
   }
   var renderRouteTable = island(() => $("rtab"), () => /* @__PURE__ */ a2(RouteTable, {}));
 
+  // src/pages/unifi.tsx
+  function state(d4) {
+    if (!d4.factory) return ["Managed elsewhere", "It has another controller's key. Reset it to factory settings to use it here."];
+    return d4.reports ? ["Ready", "In factory state, and it calls this router."] : ["Found", "In factory state. It has not called this router yet."];
+  }
+  function Waiting({ list }) {
+    return /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "ctab", children: [
+      /* @__PURE__ */ a2("tr", { children: ["Device", "Model", "Address", "Network", "Firmware", "State", "Seen"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+      [...list].sort((a5, b3) => a5.mac < b3.mac ? -1 : 1).map((d4) => {
+        const [name, why] = state(d4);
+        return /* @__PURE__ */ a2("tr", { children: [
+          /* @__PURE__ */ a2("td", { children: [
+            d4.hostname || /* @__PURE__ */ a2("span", { class: "muted", children: "no name" }),
+            /* @__PURE__ */ a2("small", { class: "mono", children: [
+              " ",
+              d4.mac
+            ] })
+          ] }),
+          /* @__PURE__ */ a2("td", { children: d4.model || "–" }),
+          /* @__PURE__ */ a2("td", { class: "mono", children: d4.ip }),
+          /* @__PURE__ */ a2("td", { children: d4.network }),
+          /* @__PURE__ */ a2("td", { children: d4.version || "–" }),
+          /* @__PURE__ */ a2("td", { title: why, children: /* @__PURE__ */ a2("b", { children: name }) }),
+          /* @__PURE__ */ a2("td", { children: d4.seen_s < 5 ? "now" : `${dur(d4.seen_s)} ago` })
+        ] }, d4.mac);
+      })
+    ] }) });
+  }
+  function renderUnifi(st2) {
+    const u4 = st2.unifi, list = u4?.waiting ?? [];
+    J(
+      !u4 ? /* @__PURE__ */ a2("p", { class: "hint", children: "Off. Turn it on below to look for UniFi switches and access points." }) : list.length ? /* @__PURE__ */ a2(Waiting, { list }) : /* @__PURE__ */ a2("p", { class: "hint", children: [
+        "No devices seen on ",
+        u4.networks.join(", "),
+        " yet. A device in factory state shows up within a minute; one that another controller manages has to be reset first."
+      ] }),
+      $("unifidevices")
+    );
+  }
+
   // src/lib/qr.ts
   var QR_ECC_M = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28];
   var QR_BLOCKS_M = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49];
@@ -4983,6 +5034,7 @@ AllowedIPs = ${allowed}
     renderNetStatus();
     renderRouteTable();
     renderWgStatus();
+    renderUnifi(st);
     renderMdnsStats();
     renderMdnsProxyStats();
   }
@@ -5826,7 +5878,7 @@ AllowedIPs = ${allowed}
     }
     J(/* @__PURE__ */ a2(NicPorts, { st: st2 }), $("nicports"));
   }
-  var SERVICES = ["dhcp", "dns", "ntp", "ping", "mgmt", "mdns"];
+  var SERVICES = ["dhcp", "dns", "ntp", "ping", "mgmt", "mdns", "unifi"];
   function zoneNames(zones2 = readZones()) {
     return ["lan", ...zones2.map((z3) => z3.name).filter((n4) => n4 && n4 !== "lan")];
   }
@@ -6741,6 +6793,7 @@ AllowedIPs = ${allowed}
       if (v4 !== void 0 || getp(c4, e4.dataset.path) !== void 0) setp(c4, e4.dataset.path, v4);
     }
     if (c4.connection_quality && !c4.connection_quality.enabled && !c4.connection_quality.target && !c4.connection_quality.target6) delete c4.connection_quality;
+    if (c4.unifi && !c4.unifi.enabled) delete c4.unifi;
     readTrafficSkip(c4);
     if (c4.system && !Object.keys(c4.system).length) delete c4.system;
     setp(c4, "time.ntp_servers", $("ntp").value.split(",").map((x4) => x4.trim()).filter((x4) => x4));
@@ -7484,7 +7537,7 @@ AllowedIPs = ${allowed}
     if (page === "traffic" && page !== was) window.scrollTo(0, trafficTop);
   }
   window.addEventListener("hashchange", route);
-  var pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", connection_quality: "connection", traffic: "traffic", route: "routes", time: "system", mgmt: "system", system: "system", wireguard: "wireguard" })[path.split(/[.[]/)[0]] ?? "";
+  var pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", connection_quality: "connection", traffic: "traffic", route: "routes", time: "system", mgmt: "system", system: "system", wireguard: "wireguard", unifi: "unifi" })[path.split(/[.[]/)[0]] ?? "";
 
   // src/components/selectmenu.ts
   var sel = null;

@@ -463,6 +463,11 @@ Modes that imply `LAB_GUEST=1`:
   partition; once both lists load, `/api/status` `dns.block.stored` says "saved … (slot A
   seq 1)", and after the run the host decodes the record (`leatstore data blocklist`): both
   lists with entries. Control `LAB_BLOCK_DATA=0` (no data partition): both checks fail.
+- `LAB_UNIFI=1` (docs/unifi-devices.md §6): `[unifi]` on, the guest zone without `unifi`. `unifi`
+  and `unifi.home.arpa` are the router in the LAN's DNS and do not exist for the guest; a USC-8's
+  factory report on TCP 8080 gets a 404 and is listed in `/api/status`, one from the guest gets no
+  answer; an announcement by broadcast on UDP 10001 is listed. Control `LAB_UNIFI=0` (`[unifi]`
+  off): names, report and announcement fail. `scripts/matrix/unifi.txt`.
 - `LAB_MDNS=1` (docs/mdns.md): rule guest-printers reflects `_ipp._tcp` guest → lan. The client
   announces on VLAN 20 (crafted, `nc -u`), checked by the router's counters and on the LAN capture
   (copy from 192.168.1.1, TTL 255, `_ipp` only; IGMP joins on both networks, with `LAB_IPV6=1`

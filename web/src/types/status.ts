@@ -91,6 +91,8 @@ export interface Status {
   forwards: Hits[];
   redirects: Hits[];
   mdns: MdnsStats[];
+  /** UniFi devices seen; null: off, missing: a router from before it. */
+  unifi?: { networks: string[]; reports: number; announcements: number; waiting: UnifiWaiting[] } | null;
   /** Only with the DNS-SD proxy on. */
   mdns_proxy?: {
     queries: number; answered: number; no_data: number; held: number; mdns_queries: number;
@@ -103,6 +105,15 @@ export interface Status {
   watchdog: { enabled: boolean; hardware: string | null; hw_secs: number; last_reset_by_watchdog: boolean } | null;
 }
 
+/** A UniFi device that is not ours (kernel/src/net/unifi.rs); its texts come from the device. */
+export interface UnifiWaiting {
+  mac: string; model: string; version: string; hostname: string; ip: string; network: string;
+  /** In factory state. */
+  factory: boolean;
+  /** It reports to this router. */
+  reports: boolean;
+  seen_s: number;
+}
 export interface Trial { seq: number; remaining_s: number }
 export interface LastMax { last: number; max: number }
 export interface OpTimes { count: number; avg_ns: number; max_ns: number }

@@ -27,6 +27,7 @@ use crate::net::dns_up_tcp::UpTcp;
 use crate::net::dot::{Dot, Sent};
 use crate::net::mdns::Mdns;
 use crate::net::ntp::{self, Ntp};
+use crate::net::unifi::Unifi;
 use crate::net::datapath::WAN;
 use crate::net::local;
 use crate::net::shared::CLIENT_PORTS;
@@ -241,6 +242,8 @@ pub struct LanServices {
     ntp: Option<Ntp>,
     /// mDNS across networks.
     mdns: Mdns,
+    /// UniFi devices on the networks.
+    unifi: Unifi,
     /// Advertisers sending their last RA (network or IPv6 gone): (link,
     /// advertiser).
     retiring: Vec<(usize, Advertiser)>,
@@ -500,6 +503,13 @@ fn seen_by(names: &NameVisibility, ip: Ipv4Addr) -> View {
     View(names.seen_by(ip)).union(View::ROUTER)
 }
 
+/// The name a UniFi device in factory state reports to.
+const UNIFI_NAME: &str = "unifi";
+
+fn is_unifi(name: &str) -> bool {
+    name.eq_ignore_ascii_case(UNIFI_NAME)
+}
+
 /// The local zone: every network's domain with `router.<domain>` (the
 /// address of the first network using that domain), reservations with a
 /// hostname, and bound DHCP leases with a hostname, each in its network's
@@ -547,6 +557,18 @@ fn build_zone<'a>(
         // The peers' `router.<domain>`: the tunnel address, not the LAN's
         // (the tunnel's link does not answer on that).
         zone.set_router_for(t.all_views, t.addr, t.addr6);
+    }
+    // Where a UniFi device in factory state looks for its controller
+    // (`net::unifi`), unless the name is taken: a reservation or a
+    // `[[dns.host]]` of that name is another controller.
+    let taken = nets.iter().flat_map(|n| &n.statics).any(|s| s.hostname.as_deref().is_some_and(is_unifi))
+        || hosts.iter().any(|h| match &h.name {
+            HostName::Local { label, .. } => is_unifi(label),
+            HostName::Override(name) => is_unifi(name),
+        });
+    for (k, n) in nets.iter().enumerate().filter(|(_, n)| n.unifi && !taken) {
+        zone.add_in(&n.domain, UNIFI_NAME, n.addr, Source::Static, View::network(k));
+        zone.add_override(UNIFI_NAME, n.addr, View::network(k));
     }
     for n in nets {
         for s in &n.statics {
@@ -719,6 +741,7 @@ impl LanServices {
         let ntp = Some(Ntp::new());
         println!("  lan services    : dns cache {}", dns_cfg.cache_entries);
         let mdns = Mdns::new(hosts, links);
+        let unifi = Unifi::new(hosts, links);
         let mut me = Self {
             nets,
             tunnel,
@@ -739,6 +762,7 @@ impl LanServices {
             next_expire: 0,
             ntp,
             mdns,
+            unifi,
             retiring: Vec::new(),
             aaaa: Vec::new(),
             next_aaaa: 0,
@@ -938,6 +962,7 @@ impl LanServices {
             n.reconfigure();
         }
         self.mdns.reconfigure(hosts, links);
+        self.unifi.reconfigure(hosts, links);
         let Some(first) = cfgs.first() else {
             println!("  lan services    : reconfigured: no networks, cache {}", dns_cfg.cache_entries);
             return;
@@ -1242,6 +1267,11 @@ impl LanServices {
 
     pub fn take_wg_answers(&mut self) -> Vec<Vec<u8>> {
         core::mem::take(&mut self.wg_answers)
+    }
+
+    /// `/api/status` `unifi`.
+    pub fn unifi_status_json(&self) -> String {
+        self.unifi.status_json()
     }
 
     pub fn mdns_status(&self) -> Vec<(&str, proto_mdns::Stats)> {
@@ -1616,6 +1646,7 @@ impl LanServices {
             l.step(&mut hosts[t.host].tcp, now_ms());
         }
 
+        self.unifi.step(hosts);
         let replies = self.mdns.step(sh);
         self.send_dns(hosts, sh, proxy_actions(replies));
     }
@@ -1747,6 +1778,9 @@ impl LanServices {
             wait_ms = wait_ms.min(MDNS_RECHECK_MS);
         }
         if let Some(at) = self.mdns.next_deadline_ms() {
+            wait_ms = wait_ms.min(at.saturating_sub(ms_now));
+        }
+        if let Some(at) = self.unifi.next_deadline_ms() {
             wait_ms = wait_ms.min(at.saturating_sub(ms_now));
         }
         if let Some(at) = self.blocklists.next_deadline() {

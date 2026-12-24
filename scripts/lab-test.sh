@@ -319,6 +319,15 @@
 #                        LAN's IPv6 checks still pass. Negative control:
 #                        LAB_GUEST_IPV6_CONTROL=1 (the store keeps IPv6 on:
 #                        all three fail).
+#   LAB_UNIFI=1          (implies LAB_GUEST=1) UniFi devices
+#                        (docs/unifi-devices.md): [unifi] on, the guest zone
+#                        without "unifi". The client reports as a USC-8 in
+#                        factory state (TCP 8080: answered 404, listed) and
+#                        announces another (UDP 10001, broadcast: listed);
+#                        "unifi" is the router in the LAN's DNS, not in the
+#                        guest's; a report from the guest is not answered.
+#                        Negative control: LAB_UNIFI=0 ([unifi] off: name,
+#                        report and announcement fail).
 #   LAB_MDNS=1           (implies LAB_GUEST=1) mDNS across networks
 #                        (docs/mdns.md): the guest zone allows "mdns" and
 #                        the rule guest-printers reflects _ipp._tcp from
@@ -822,6 +831,8 @@ GUEST_LIVE="${LAB_GUEST_LIVE:-}"
 [[ -n "$GUEST_LIVE" ]] && GUEST=1
 MDNS="${LAB_MDNS:-}"
 MDNS_RULES="${LAB_MDNS_RULES:-1}"
+UNIFI="${LAB_UNIFI:-}"
+[[ -n "$UNIFI" ]] && GUEST=1
 [[ -n "$MDNS" ]] && GUEST=1
 # Its checks wait about 15 s (duplicate windows, TTLs running out).
 [[ -n "$MDNS" && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 30))
@@ -1093,6 +1104,11 @@ to = ["lan"]
 services = ["_ipp._tcp"]
 domain = "guest.home.arpa"
 CFG
+  [[ -n "$UNIFI" ]] && cat >>"$WORK/config.toml" <<CFG
+
+[unifi]
+enabled = $([[ "$UNIFI" == 1 ]] && echo true || echo false)
+CFG
   [[ "$GUEST_RULES" == 1 ]] && cat >>"$WORK/config.toml" <<CFG
 
 [[firewall.rule]]
@@ -1317,7 +1333,7 @@ echo "== start client"
 VM_DISK="${GUEST:+$ALPINE_DIR/modloop-virt}" \
   VM_NIC2="${PORTS:+52:54:00:00:00:11 $((LAN1_PORT + 1)) $LAN1_PORT}" \
   VM_NIC3="${PORTS:+52:54:00:00:00:12 $((LAN2_PORT + 1)) $LAN2_PORT}" \
-  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA lab_csp_sha=$CSP_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${TRAFFIC:+ lab_traffic=$TRAFFIC}${TRAFFIC_REBOOT:+ lab_traffic_reboot=1}${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${FLOOD:+ lab_flood=1 lab_flood_kbit=$SHAPE_KBIT lab_flood_load=${LAB_FLOOD_LOAD:-130} lab_flood_secs=${LAB_FLOOD_SECS:-15}}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${LAB_UPLOAD_WG:+ lab_upload_wg=$LAB_UPLOAD_WG}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_WAN_MTU:+ lab_wan_mtu=$ISP_WAN_MTU}${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1}${CT_TIMEOUT:+ lab_ct_timeout=$CT_TIMEOUT} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${DOT:+ lab_dot=1}${DNS_SERVERS:+ lab_dns_servers=$DNS_SERVERS}${WG:+ lab_wg=1 lab_wg_live=$WG_LIVE lab_wg_live_pub=$WG_LIVE_PUB lab_wg_live_psk=$WG_LIVE_PSK lab_wg_uplink=$WG_UPLINK lab_wg_site=$WG_SITE lab_wg_name=$WG_NAME lab_wg_name_pub=$WG_ISP2_PUB}$([[ -n "$WG" && -n "$PCAP_DIR" ]] && echo ' lab_wg_replay=1')${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${BLOCK:+ lab_block=$BLOCK}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
+  linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$CLIENT_PEER" "$WORK/client.log" "lab_page_sha=$PAGE_SHA lab_csp_sha=$CSP_SHA${TCP_LOSS:+ lab_tcp_loss=$TCP_LOSS}${TCP_RST:+ lab_tcp_rst=$TCP_RST} lab_shape_kbit=$EXPECT_KBIT${TRAFFIC:+ lab_traffic=$TRAFFIC}${TRAFFIC_REBOOT:+ lab_traffic_reboot=1}${NEIGH:+ lab_neigh=1 lab_neigh_hosts=$NEIGH_HOSTS lab_neigh_secs=$NEIGH_SECS}${ACK:+ lab_ack=1}${FLOOD:+ lab_flood=1 lab_flood_kbit=$SHAPE_KBIT lab_flood_load=${LAB_FLOOD_LOAD:-130} lab_flood_secs=${LAB_FLOOD_SECS:-15}}${SWARM:+ lab_swarm=$SWARM lab_swarm_kbit=$SWARM_KBIT lab_swarm_secs=${LAB_SWARM_SECS:-15} lab_swarm_mtu=${LAB_SWARM_MTU:-680} lab_swarm_ovf=${LAB_SWARM_OVF:-10}}${UPLOAD:+ lab_upload=$UPLOAD lab_upload_secs=${LAB_UPLOAD_SECS:-30}}${LAB_UPLOAD_WG:+ lab_upload_wg=$LAB_UPLOAD_WG}${BIDIR:+ lab_bidir=$BIDIR lab_bidir_secs=${LAB_BIDIR_SECS:-20}} lab_big_ping=$BIG_PING${ISP_WAN_MTU:+ lab_wan_mtu=$ISP_WAN_MTU}${ISP_PPPOE:+ lab_pppoe_kick=${LAB_PPPOE_KICK:-kick}}${ISP_LEASE:+ lab_wan_lease=$ISP_LEASE}${WAN_LEASE_STOP:+ lab_wan_lease_stop=1}${GUEST:+ lab_guest=$GUEST_ZONE lab_guest_rules=$GUEST_RULES lab_forward=$FORWARD${FWD_CUT:+ lab_fwd_cut=1}${CT_TIMEOUT:+ lab_ct_timeout=$CT_TIMEOUT} lab_redirect=$REDIRECT lab_guest_domain=$GUEST_DOMAIN lab_guest_v6=$GUEST_IPV6}${GUEST_LIVE:+ lab_guest_live=1}${LAB_MGMT_SAME_SOURCE:+ lab_mgmt_same=1}${MDNS:+ lab_mdns=$MDNS_RULES}${UNIFI:+ lab_unifi=1}${DOT:+ lab_dot=1}${DNS_SERVERS:+ lab_dns_servers=$DNS_SERVERS}${WG:+ lab_wg=1 lab_wg_live=$WG_LIVE lab_wg_live_pub=$WG_LIVE_PUB lab_wg_live_psk=$WG_LIVE_PSK lab_wg_uplink=$WG_UPLINK lab_wg_site=$WG_SITE lab_wg_name=$WG_NAME lab_wg_name_pub=$WG_ISP2_PUB}$([[ -n "$WG" && -n "$PCAP_DIR" ]] && echo ' lab_wg_replay=1')${DNS_VIEWS:+ lab_dns_views=$DNS_VIEWS lab_dns_hosts=$DNS_HOSTS}${BLOCK:+ lab_block=$BLOCK}${ROUTES:+ lab_routes=$ROUTES}${PORTS:+ lab_ports=$PORTS_NET}${IPV6:+ lab_ipv6=$IPV6}${ND_FLOOD:+ lab_nd_flood=1}$([[ "$IPV6" == pd && -n "$ROUTER_STORE" ]] && echo ' lab_pd_keep=1')"
 # The other-protocol check: the client says when (its counter read first).
 ( wait_for "$WORK/client.log" "LAB other-proto: inject" "$TIMEOUT" \
   && python3 -I scripts/lab/inject.py "$INJECT_PORT" "$OTHER_PROTO" 4 ) &

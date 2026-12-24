@@ -30,7 +30,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use unifi_control::switch::{self, Login, Port, Tagged};
-use unifi_control::{Control, Delivery, Now, Saved};
+use unifi_control::{Control, Delivery, Now, Place, Saved};
 use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::{MAX_PACKET, seal_report};
 use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Key, Mac, Packet, Reply, Report, discovery, parse_mac};
@@ -248,7 +248,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Res<bool> {
             std::thread::sleep(Duration::from_millis(20));
             continue;
         };
-        let line = match serve(&mut s, &mut control, &state, &mut o, start) {
+        let line = match serve(&mut s, from.ip(), &mut control, &state, &mut o, start) {
             Ok(l) => l,
             Err(e) => format!("error: {e}"),
         };
@@ -294,7 +294,7 @@ fn show(r: &Report) {
 }
 
 /// One POST; returns what happened.
-fn serve(s: &mut TcpStream, c: &mut Control, state: &State, o: &mut Options, start: Instant) -> Res<String> {
+fn serve(s: &mut TcpStream, ip: IpAddr, c: &mut Control, state: &State, o: &mut Options, start: Instant) -> Res<String> {
     s.set_nonblocking(false).map_err(|e| e.to_string())?;
     let (first, body) = read_http(s)?;
     if first.split(' ').nth(1) != Some(INFORM_PATH) {
@@ -311,7 +311,7 @@ fn serve(s: &mut TcpStream, c: &mut Control, state: &State, o: &mut Options, sta
     };
     let mac = p.mac();
     let was = c.device(mac).map(|d| (d.adopted(), d.delivery()));
-    let a = c.inform(&body, random()?, now);
+    let a = c.inform(&body, Place { ip, network: String::new() }, random()?, now);
     // Before the answer leaves.
     if a.save {
         state.save(c)?;

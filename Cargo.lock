@@ -1076,6 +1076,8 @@ dependencies = [
  "talc",
  "text-screen",
  "traffic",
+ "unifi-control",
+ "unifi-proto",
  "virtio-drivers",
  "zerocopy",
 ]

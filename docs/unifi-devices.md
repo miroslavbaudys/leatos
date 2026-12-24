@@ -2,7 +2,8 @@
 
 Status: step 1 done 2026-12-24 (roadmap M32): a USC-8 takes port VLANs from `system.cfg` and keeps
 them (§5). Steps 2 and 3 done the same day: `crates/unifi-proto`, `crates/unifi-control` and
-`tools/unifi-tool` adopted that switch from a computer and set its port VLANs. Next is step 4.
+`tools/unifi-tool` adopted that switch from a computer and set its port VLANs. Step 4 (§6): the
+router finds devices and lists them, in QEMU. Next is step 5.
 Every crate of this work is named `unifi-*`.
 
 The aim: leatos finds UniFi devices on the LAN, adopts them after a click, and sets their VLANs
@@ -15,7 +16,8 @@ UniFi products.
 
 - **Inform**: the device POSTs to `http://<controller>:8080/inform` every few seconds. A 40-byte
   header (`TNBU`, MAC, flags, IV), then JSON, zlib-compressed and AES-128 encrypted: CBC or
-  GCM, also with the factory key: the answer uses the cipher of the report (16-byte nonce, the header as additional data). The reply has the same form:
+  GCM, also with the factory key (16-byte nonce, the header as additional data); the answer uses
+  the cipher of the report. The reply has the same form:
   `noop` (with the next interval), `setparam` (settings), `cmd`, `reboot`, `setdefault`, `upgrade`.
 - **Key**: 16 bytes per device. A factory device uses the public default key (MD5 of `ubnt`);
   adoption gives it its own.
@@ -104,7 +106,7 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
 | 1 | Trial by hand on a spare switch: VLAN lines in `system.cfg`, applied over SSH | VLAN passes, access port works, survives a reboot; it failed before the change |
 | 2 | ✅ `crates/unifi-proto`: packets, both ciphers, inflate, replies, discovery; fuzz target | known packets decode; fuzzing clean |
 | 3 | ✅ Host tool: adopt and configure the spare switch from a computer | adopted, VLAN set, confirmed; a bad configuration is recovered from |
-| 4 | **Discovery in leatos**: UDP 10001, port 8080, `unifi` in DNS, the waiting list | the switch appears by itself on the page, in QEMU with an emulated device |
+| 4 | ✅ **Discovery in leatos**: UDP 10001, port 8080, `unifi` in DNS, the waiting list | the switch appears by itself on the page, in QEMU with an emulated device |
 | 5 | **Adoption in leatos**: keys in the store and backup, Adopt / Forget, status | adopted by a click, still adopted after a router restart |
 | 6 | **Config page, switch ports** | port VLANs set from the page, on the spare switch |
 | 7 | Access points: Wi-Fi on one, then the rest | an SSID on a VLAN set from the page; clients get that network's address |
@@ -151,3 +153,22 @@ without the VLAN lines the VLAN test must fail.
 - `mgmt.is_default=true` in `system.cfg` restores the factory configuration at every boot (in the
   USC-8's boot script; on access points: open-unifi): it must not be in what we send.
 - Firmware upgrades through leatos: left out for now.
+
+## 6. Finding devices: as built (step 4)
+
+- **Config** `[unifi] enabled`, off by default, applied live. The zone service `unifi` (TCP 8080,
+  UDP 10001) says on which networks: those whose zone accepts everything or allows it. Validation
+  refuses it if no network's zone does, and a redirect that would take one of the two ports.
+- **`kernel/src/net/unifi.rs`**, in the services task: per network 4 connections on TCP 8080, one
+  always listening, each at most 15 s and 128 KiB; announcements on UDP 10001 by broadcast (their
+  multicast group is not joined). `unifi_control::Control` decides, nothing is adopted yet: every
+  report gets a 404. At most 10 reports per second of unknown devices are opened.
+- **DNS**: `unifi` and `unifi.<domain>` are the router's address on the network that asks, unless
+  a reservation or `[[dns.host]]` has that name (somebody's own controller). A DHCP client that
+  calls itself `unifi` does not get the name.
+- **`/api/status` `unifi`**: `null` while off, else `networks`, `reports`, `announcements`,
+  `waiting` (mac, model, version, hostname, ip, network, factory, reports, seen_s). The page
+  *UniFi devices* shows it.
+- **Test**: `LAB_UNIFI=1`, control `LAB_UNIFI=0`; `scripts/matrix/unifi.txt`.
+- For step 5: the inform address given to a device must be the router's on that device's network
+  (`Control` holds one address for all now).

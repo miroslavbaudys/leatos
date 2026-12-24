@@ -7,7 +7,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use unifi_control::{Control, MAX_DEVICES, MAX_OTHERS, Now};
+use unifi_control::{Control, MAX_DEVICES, MAX_OTHERS, Now, Place};
 use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::seal_report;
 use unifi_proto::{Key, Mac, Packet, Reply};
@@ -43,7 +43,7 @@ fuzz_target!(|data: &[u8]| {
                 };
                 let json = format!(r#"{{"mac":"02:00:00:00:00:0{i}","cfgversion":"{}"}}"#, op / 8);
                 let body = seal_report(m, &key, arg & 64 != 0, [n; 16], json.as_bytes());
-                let a = c.inform(&body, [n; 16], now);
+                let a = c.inform(&body, Place { ip: [192, 0, 2, 9].into(), network: String::new() }, [n; 16], now);
                 if a.save {
                     store = c.saved().cloned().collect();
                 }

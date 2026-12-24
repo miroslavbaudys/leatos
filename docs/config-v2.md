@@ -134,6 +134,9 @@ mac = "bc:24:11:00:00:02"   # optional: pin this name to the NIC with this MAC (
 enabled = true              # pings once a second, a list of problems; default false; live
 target = "1.1.1.1"          # address on the internet to ping, IPv4
 target6 = "2606:4700:4700::1111" # the same, IPv6; pinged while the WAN has a global address
+[unifi]                     # left out while off (docs/unifi-devices.md)
+enabled = true              # look for UniFi devices; default false; live
+
 [traffic]                   # left out while it holds the default (docs/traffic.md)
 enabled = true              # traffic per device; default false; live
 keep_days = 7               # 1-31, default 30

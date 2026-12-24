@@ -2108,6 +2108,8 @@ fn status_json(
         );
     }
     s.push(']');
+    // UniFi devices seen (docs/unifi-devices.md), null while it is off.
+    let _ = write!(s, ",\"unifi\":{}", services.map_or_else(|| "null".into(), LanServices::unifi_status_json));
     // mDNS reflector, per network taking part.
     s.push_str(",\"mdns\":[");
     for (n, (name, m)) in services.map(LanServices::mdns_status).unwrap_or_default().iter().enumerate() {

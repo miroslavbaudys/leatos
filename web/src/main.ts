@@ -20,6 +20,7 @@ import "./pages/wan";
 import "./pages/system";
 import "./pages/logs";
 import "./pages/traffic";
+import "./pages/unifi";
 import "./lib/x25519";
 import "./lib/qr";
 import "./pages/wireguard";

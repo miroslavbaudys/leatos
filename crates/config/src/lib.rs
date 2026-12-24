@@ -128,6 +128,9 @@ pub struct Config {
     /// Written only when set: kernels from before it refuse it.
     #[serde(skip_serializing_if = "Traffic::is_default")]
     pub traffic: Traffic,
+    /// Written only when set: kernels from before it refuse it.
+    #[serde(skip_serializing_if = "Unifi::is_default")]
+    pub unifi: Unifi,
     /// Written only when set: kernels from before 2026-12-19 refuse it.
     #[serde(skip_serializing_if = "System::is_default")]
     pub system: System,
@@ -152,6 +155,7 @@ impl Default for Config {
             time: Time::default(),
             connection_quality: ConnectionQuality::default(),
             traffic: Traffic::default(),
+            unifi: Unifi::default(),
             system: System::default(),
         }
     }
@@ -314,6 +318,9 @@ pub enum Service {
     /// mDNS (UDP 5353): networks of the zone take part in
     /// `[[mdns.reflect]]`.
     Mdns,
+    /// UniFi devices (TCP 8080, UDP 10001): `[unifi]` finds them on the
+    /// zone's networks.
+    Unifi,
 }
 
 /// A firewall zone (docs/config-v2.md §3).
@@ -1594,6 +1601,33 @@ fn is_30(v: &u32) -> bool {
 impl Default for Traffic {
     fn default() -> Self {
         Traffic { enabled: false, keep_days: 30, exclude: Vec::new() }
+    }
+}
+
+// ---- UniFi devices ---------------------------------------------------------
+
+/// UniFi switches and access points without a UniFi controller
+/// (docs/unifi-devices.md). Applied live.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Unifi {
+    /// Off by default: the router then takes reports on TCP 8080 and is
+    /// `unifi` in the DNS of its networks.
+    pub enabled: bool,
+}
+
+impl Unifi {
+    fn is_default(&self) -> bool {
+        *self == Unifi::default()
+    }
+}
+
+impl Config {
+    /// UniFi devices are looked for on this network: on, and its zone lets
+    /// them reach the router.
+    pub fn unifi_on(&self, n: &Network) -> bool {
+        self.unifi.enabled
+            && self.zone(&n.zone).is_none_or(|z| z.input == Policy::Accept || z.allow.contains(&Service::Unifi))
     }
 }
 

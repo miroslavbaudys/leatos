@@ -25,6 +25,8 @@ export interface Config {
   connection_quality?: { enabled?: boolean; target?: string; target6?: string };
   /** Left out while it holds the defaults (off, 30 days, every network). */
   traffic?: { enabled?: boolean; keep_days?: number; exclude?: string[] };
+  /** Left out while off. */
+  unifi?: { enabled?: boolean };
   /** cpu_mhz 0 or left out: the board's full rate; fan_percent: by temperature. */
   system?: { cpu_mhz?: number; fan_percent?: number };
 }
@@ -67,7 +69,7 @@ export interface Dhcp {
 
 export interface StaticLease { mac: string; ip: string; hostname?: string }
 
-export type Service = "dhcp" | "dns" | "ntp" | "ping" | "mgmt" | "mdns";
+export type Service = "dhcp" | "dns" | "ntp" | "ping" | "mgmt" | "mdns" | "unifi";
 export type Proto = "tcp" | "udp" | "tcp+udp" | "icmp" | "any";
 export type Action = "accept" | "drop" | "reject";
 

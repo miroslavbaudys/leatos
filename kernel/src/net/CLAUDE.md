@@ -172,6 +172,10 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
 - `ntp.rs`: SNTP client on the WAN (a port in 60000–60999 on `net::local`, from the WAN's source
   address); names resolved through the forwarder as client `127.0.0.1:1`. The NTP server for the
   networks (`Ntp::answer`, `time.serve`): UDP 123 bound with DNS by `services.rs`, DHCP option 42.
+- `unifi.rs`: UniFi devices (docs/unifi-devices.md §6), with `[unifi]` on the networks whose zone
+  allows `unifi` (`config::Lan::unifi`): reports on TCP 8080 (`POST /inform`, 4 connections per
+  network), announcements on UDP 10001, answered by `unifi_control::Control`; the name `unifi` in
+  `services::build_zone`; `/api/status` `unifi`. Lists devices only, adopts none yet.
 - `dot.rs`: DNS over TLS (docs/dns-over-tls.md): one `proto_dot::Conn` per `dns.upstreams` server
   over a `proto_tcp` socket on the WAN (local ports 61000–64999, source address from the WAN's
   `LocalLink`), opened on demand, 30 s idle close, backoff on failure, reconnect once SNTP sets the

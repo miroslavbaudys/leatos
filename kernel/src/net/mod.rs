@@ -11,6 +11,7 @@ pub mod dot;
 pub mod groups;
 pub mod connection_quality;
 pub mod traffic;
+pub mod unifi;
 pub mod local;
 pub mod mdns;
 pub mod mgmt;

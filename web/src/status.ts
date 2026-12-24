@@ -12,6 +12,7 @@ import { refreshPortMenus, renderNetStatus, renderNicPorts } from "./pages/netwo
 import { drawOverview, drawRate, ifRates, setPrevIfs, showCpu, showMem, showTemp, trackOverview, trackRates } from "./pages/overview";
 import { renderConnection } from "./pages/connection";
 import { renderRouteTable } from "./pages/routes";
+import { renderUnifi } from "./pages/unifi";
 import { renderWgStatus } from "./pages/wireguard";
 import { renderStatusCards } from "./pages/statuscards";
 import type { Status } from "./types/status";
@@ -114,6 +115,7 @@ function show(j: Status) {
   renderNetStatus();
   renderRouteTable();
   renderWgStatus();
+  renderUnifi(st);
   renderMdnsStats();
   renderMdnsProxyStats();
 }

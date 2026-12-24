@@ -2625,6 +2625,50 @@ if [ -n "$guest" ]; then
       $bb ip rule add pref 0 table 255 && $bb ip rule del pref 10 table 255
       $bb ip addr del 192.168.1.101/24 dev eth0
     fi
+    # UniFi devices (docs/unifi-devices.md, scripts/lab-test.sh LAB_UNIFI=1):
+    # a USC-8 in factory state, 02:00:00:00:00:08, reports (packet made with
+    # openssl, the one in crates/unifi-proto/src/tests.rs); another,
+    # ..:09, only announces itself.
+    if $bb grep -q 'lab_unifi=1' /proc/cmdline; then
+      ustat() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb sed -n 's/.*"unifi":\({"networks.*\),"mdns".*/\1/p'; }
+      ureport() {
+        { $bb printf 'POST /inform HTTP/1.1\r\nHost: unifi:8080\r\nContent-Type: application/x-binary\r\nContent-Length: 104\r\n\r\n'
+          $bb printf '\124\116\102\125\000\000\000\000\002\000\000\000\000\010\000\003\000\001\002\003\004\005\006\007\010\011\012\013\014\015\016\017\000\000\000\001\000\000\000\100\343\356\302\152\165\162\107\177\000\032\012\041\011\212\235\107\242\324\052\335\353\100\100\066\111\030\041\227\205\362\364\223\104\276\305\361\250\230\221\253\202\003\172\362\175\163\031\247\345\363\370\032\336\062\103\331\325\076\231\040\262\116\144\002'
+          $bb sleep 2; } | $bb nc -w 4 "$1" 8080 2>/dev/null | $bb head -1 | $bb tr -d '\r'
+      }
+      for u in unifi unifi.home.arpa; do
+        out=$($bb nslookup -type=a $u 192.168.1.1 2>&1)
+        if echo "$out" | $bb grep -q 'Address: 192.168.1.1$'; then
+          pass "unifi: $u is the router on the LAN"
+        else
+          fail "unifi: $u on the LAN: $(echo "$out" | $bb tr '\n' ' ' | $bb cut -c1-160)"
+        fi
+      done
+      if $bb nslookup -type=a unifi 10.20.0.1 2>&1 | $bb grep -qE 'Address: (10\.20\.0\.1|192\.168\.1\.1)$'; then
+        fail "unifi: the guest network, whose zone does not allow it, has the name"
+      else
+        pass "unifi: no such name on the guest network"
+      fi
+      r=$(ureport 10.20.0.1)
+      if [ -z "$r" ] && ! ustat | $bb grep -q '"mac"'; then
+        pass "unifi: a report from the guest network is not answered"
+      else
+        fail "unifi: a report from the guest network: [$r] $(ustat)"
+      fi
+      r=$(ureport 192.168.1.1); s=$(ustat)
+      if [ "$r" = "HTTP/1.1 404 Not Found" ] && echo "$s" | $bb grep -q '"mac":"02:00:00:00:00:08","model":"USC8",.*"ip":"192.168.1.100","network":"lan","factory":true,"reports":true'; then
+        pass "unifi: a device in factory state reports, is not adopted, and is listed"
+      else
+        fail "unifi: a device's report: [$r] status [$s]"
+      fi
+      $bb printf '\002\006\000\060\001\000\006\002\000\000\000\000\011\002\000\012\002\000\000\000\000\011\300\250\001\144\025\000\004\125\123\103\070\026\000\014\067\056\066\056\061\061\056\061\067\062\067\062\027\000\001\001' | $bb nc -u -b -w 1 192.168.1.255 10001 2>/tmp/unifi-nc
+      $bb sleep 1; s=$(ustat)
+      if echo "$s" | $bb grep -q '"mac":"02:00:00:00:00:09","model":"USC8","version":"7.6.11.17272","hostname":"","ip":"192.168.1.100","network":"lan","factory":true,"reports":false'; then
+        pass "unifi: an announced device is listed"
+      else
+        fail "unifi: announcement not listed: status [$s] $($bb cat /tmp/unifi-nc)"
+      fi
+    fi
     # mDNS (docs/mdns.md, scripts/lab-test.sh LAB_MDNS=1): a printer
     # announced on the guest VLAN (_ipp._tcp, reflected to the main LAN by
     # the rule guest-printers, and _ssh._tcp, which no rule allows). The

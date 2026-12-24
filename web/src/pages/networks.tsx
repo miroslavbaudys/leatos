@@ -104,7 +104,7 @@ export function renderNicPorts(st: Status) {
 // messages find their fields). Fields carry data-key (or data-skey: reservations, which Clients
 // finds) and their config path. Networks keep their order: network i's unique local /64 is
 // <ula>:<i>::/64.
-export const SERVICES = ["dhcp", "dns", "ntp", "ping", "mgmt", "mdns"];
+export const SERVICES = ["dhcp", "dns", "ntp", "ping", "mgmt", "mdns", "unifi"];
 export function zoneNames(zones = readZones()) {
   return ["lan", ...zones.map((z) => z.name).filter((n) => n && n !== "lan")];
 }

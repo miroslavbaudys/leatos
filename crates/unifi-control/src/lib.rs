@@ -31,6 +31,7 @@ mod tests;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::net::IpAddr;
 use unifi_proto::cfg::{Cfg, CfgError};
 use unifi_proto::discovery::Announcement;
 use unifi_proto::reply::cfgversion;
@@ -42,6 +43,10 @@ pub const MAX_DEVICES: usize = 64;
 pub const MAX_OTHERS: usize = 32;
 /// A device not heard of for this long leaves the list of others.
 pub const OTHERS_MS: u64 = 120_000;
+/// Reports of devices that are not ours that are opened per second: the
+/// factory key is public, so anyone can send them, and unpacking one takes
+/// up to some milliseconds. More are answered like the others, unread.
+pub const OTHERS_PER_SEC: u32 = 10;
 /// Seconds between a device's reports.
 pub const INTERVAL_SECS: u32 = 10;
 /// A configuration not confirmed after this is sent again. Devices report
@@ -57,6 +62,14 @@ pub struct Now {
     pub mono_ms: u64,
     /// Unix time in milliseconds, for the device's log.
     pub unix_ms: u64,
+}
+
+/// Where a report or an announcement came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub ip: IpAddr,
+    /// The network's name.
+    pub network: String,
 }
 
 /// What must survive a restart, per device: secret.
@@ -129,6 +142,7 @@ pub struct Other {
     pub factory: bool,
     /// It reports to this router, not only announces itself.
     pub informs: bool,
+    pub place: Place,
     pub seen_ms: u64,
 }
 
@@ -161,6 +175,8 @@ pub struct Control {
     inform_url: String,
     devices: BTreeMap<Mac, Device>,
     others: Vec<Other>,
+    /// Unknown devices' reports opened since this time.
+    opened: (u64, u32),
 }
 
 impl Control {
@@ -172,7 +188,7 @@ impl Control {
         let device =
             |saved: Saved| Device { saved, wanted: None, action: None, reset: false, report: None, seen_ms: None };
         let devices = saved.into_iter().take(MAX_DEVICES).map(|s| (s.mac, device(s))).collect();
-        Ok(Control { inform_url: inform_url.into(), devices, others: Vec::new() })
+        Ok(Control { inform_url: inform_url.into(), devices, others: Vec::new(), opened: (0, 0) })
     }
 
     /// What to save when an [`Answer`] or a change asks for it.
@@ -248,7 +264,7 @@ impl Control {
     }
 
     /// An announcement on UDP 10001.
-    pub fn announced(&mut self, a: Announcement, now: Now) {
+    pub fn announced(&mut self, a: Announcement, place: Place, now: Now) {
         if self.devices.contains_key(&a.mac) {
             return;
         }
@@ -263,12 +279,13 @@ impl Control {
             hostname: a.hostname,
             factory: a.factory,
             informs: false,
+            place,
             seen_ms: now.mono_ms,
         });
     }
 
     /// Answers a report. `iv`: 16 random bytes, new for every call.
-    pub fn inform(&mut self, body: &[u8], iv: [u8; 16], now: Now) -> Answer {
+    pub fn inform(&mut self, body: &[u8], place: Place, iv: [u8; 16], now: Now) -> Answer {
         let Ok(p) = Packet::parse(body) else { return NOT_FOUND };
         let mac = p.mac();
         // A group address or none: no device.
@@ -277,6 +294,13 @@ impl Control {
         }
         let read = |key: &Key| p.open(key).ok().and_then(|json| Report::parse(&json, mac).ok());
         let Some(d) = self.devices.get_mut(&mac) else {
+            if now.mono_ms.saturating_sub(self.opened.0) >= 1000 {
+                self.opened = (now.mono_ms, 0);
+            }
+            self.opened.1 += 1;
+            if self.opened.1 > OTHERS_PER_SEC {
+                return NOT_FOUND;
+            }
             let r = read(&Key::FACTORY);
             let factory = r.is_some();
             let r = r.unwrap_or_default();
@@ -287,6 +311,7 @@ impl Control {
                 hostname: r.hostname,
                 factory,
                 informs: true,
+                place,
                 seen_ms: now.mono_ms,
             });
             return NOT_FOUND;

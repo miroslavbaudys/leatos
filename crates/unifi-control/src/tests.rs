@@ -14,6 +14,10 @@ const MAC: Mac = [2, 0, 0, 0, 0, 8];
 const LOGIN: Login<'_> = Login { name: "admin", password_hash: "$6$salt$hash" };
 const URL: &str = "http://192.0.2.1:8080/inform";
 
+fn place() -> Place {
+    Place { ip: [192, 0, 2, 61].into(), network: "lan".into() }
+}
+
 fn at(secs: u64) -> Now {
     Now { mono_ms: secs * 1000, unix_ms: 1_700_000_000_000 + secs * 1000 }
 }
@@ -82,7 +86,7 @@ impl Dev {
     }
 
     fn inform(&mut self, c: &mut Control, secs: u64) -> &'static str {
-        let a = c.inform(&self.report(), [secs as u8; 16], at(secs));
+        let a = c.inform(&self.report(), place(), [secs as u8; 16], at(secs));
         self.take(&a)
     }
 }
@@ -151,11 +155,11 @@ fn an_answer_that_is_lost_is_repeated() {
     d.inform(&mut c, 0);
     c.adopt(MAC, [7; 16], at(1)).unwrap();
     // The key does not arrive, then the router restarts, twice.
-    assert!(c.inform(&d.report(), [0; 16], at(2)).body.is_some());
+    assert!(c.inform(&d.report(), place(), [0; 16], at(2)).body.is_some());
     c = restart(&c);
     assert_eq!(d.inform(&mut c, 3), "manage");
     c = restart(&c);
-    let a = c.inform(&d.report(), [0; 16], at(4));
+    let a = c.inform(&d.report(), place(), [0; 16], at(4));
     assert!(a.save && a.body.is_some());
     assert!(c.device(MAC).unwrap().adopted());
     assert!(restart(&c).device(MAC).unwrap().adopted());
@@ -214,7 +218,7 @@ fn adopting_an_impostor_does_not_lose_the_device() {
     c.adopt(MAC, [8; 16], at(11)).unwrap();
     c = restart(&c);
     // The real one, still with its own key, is recognised.
-    let a = c.inform(&d.report(), [0; 16], at(12));
+    let a = c.inform(&d.report(), place(), [0; 16], at(12));
     assert!(a.save);
     assert_eq!(d.take(&a), "noop");
     assert_eq!(c.saved().next().unwrap().key, Key::new([7; 16]));
@@ -250,29 +254,49 @@ fn the_list_of_others_is_bounded() {
         d.mac[5] = n;
         d.inform(&mut c, u64::from(n) / 10);
     }
+    assert!(c.others(at(26)).all(|o| o.place == place()));
     let macs: Vec<_> = c.others(at(26)).map(|o| o.mac[5]).collect();
     assert_eq!((macs.len(), macs.contains(&255), macs.contains(&0)), (MAX_OTHERS, true, false));
     // No device: a group address, no MAC, no packet.
     for mac in [[0xff; 6], [0; 6]] {
         let b = seal_report(mac, &Key::FACTORY, false, [0; 16], b"{}");
-        assert_eq!(c.inform(&b, [0; 16], at(26)), NOT_FOUND);
+        assert_eq!(c.inform(&b, place(), [0; 16], at(26)), NOT_FOUND);
         assert!(c.others(at(26)).all(|o| o.mac != mac));
     }
-    assert_eq!(c.inform(b"x", [0; 16], at(26)), NOT_FOUND);
+    assert_eq!(c.inform(b"x", place(), [0; 16], at(26)), NOT_FOUND);
+}
+
+/// A flood of strangers costs no more than OTHERS_PER_SEC, and nothing to
+/// our own devices.
+#[test]
+fn strangers_reports_are_opened_at_a_bounded_rate() {
+    let (mut c, mut d) = adopted();
+    let send = |c: &mut Control, n: u8, secs| {
+        let mut s = Dev::new();
+        s.mac[5] = n;
+        s.inform(c, secs);
+    };
+    for n in 100..200 {
+        send(&mut c, n, 10);
+    }
+    assert_eq!(c.others(at(10)).count(), OTHERS_PER_SEC as usize);
+    assert_eq!(d.inform(&mut c, 10), "noop");
+    send(&mut c, 200, 11);
+    assert!(c.others(at(11)).any(|o| o.mac[5] == 200));
 }
 
 #[test]
 fn announced_devices_are_listed() {
     let mut c = control();
     let a = discovery::parse(&[2, 6, 0, 13, 1, 0, 6, 2, 0, 0, 0, 0, 8, 0x17, 0, 1, 1]).unwrap();
-    c.announced(a.clone(), at(0));
+    c.announced(a.clone(), place(), at(0));
     assert!(c.others(at(1)).all(|o| o.factory && !o.informs));
     Dev::new().inform(&mut c, 2);
-    c.announced(a.clone(), at(3));
+    c.announced(a.clone(), place(), at(3));
     let o = c.others(at(4)).next().unwrap();
     assert!(o.informs && o.model == "USC8");
     c.adopt(MAC, [7; 16], at(4)).unwrap();
-    c.announced(a, at(5));
+    c.announced(a, place(), at(5));
     assert_eq!(c.others(at(5)).count(), 0);
 }
 
@@ -308,11 +332,11 @@ fn switches_are_asked_to_change_only_what_differs() {
     let mgmt = |ports: &str, key: &Key| {
         let mut c = control();
         let json = format!(r#"{{"mac":"02:00:00:00:00:08","port_table":[{ports}]}}"#);
-        c.inform(&seal_report(MAC, &Key::FACTORY, true, [1; 16], json.as_bytes()), [2; 16], at(0));
+        c.inform(&seal_report(MAC, &Key::FACTORY, true, [1; 16], json.as_bytes()), place(), [2; 16], at(0));
         c.adopt(MAC, [7; 16], at(1)).unwrap();
         c.configure(MAC, cfg("a=1\n")).unwrap();
-        let give = c.inform(&seal_report(MAC, &Key::FACTORY, true, [1; 16], json.as_bytes()), [2; 16], at(2));
-        let own = c.inform(&seal_report(MAC, &Key::new([7; 16]), true, [1; 16], json.as_bytes()), [3; 16], at(3));
+        let give = c.inform(&seal_report(MAC, &Key::FACTORY, true, [1; 16], json.as_bytes()), place(), [2; 16], at(2));
+        let own = c.inform(&seal_report(MAC, &Key::new([7; 16]), true, [1; 16], json.as_bytes()), place(), [3; 16], at(3));
         let b = if key.is_factory() { give } else { own }.body.unwrap();
         String::from_utf8(Packet::parse(&b).unwrap().open(key).unwrap()).unwrap()
     };

@@ -73,6 +73,9 @@ pub mod svc {
     pub const MGMT: u8 = 16;
     /// mDNS (UDP 5353), for the reflector (docs/mdns.md).
     pub const MDNS: u8 = 32;
+    /// UniFi devices: reports (TCP 8080) and announcements (UDP 10001,
+    /// docs/unifi-devices.md).
+    pub const UNIFI: u8 = 64;
 }
 
 /// The zone firewall (docs/config-v2.md §6), checked for new flows only.
@@ -2347,6 +2350,7 @@ impl Forwarder {
             (PROTO_UDP, Some(123)) => svc::NTP,
             (PROTO_UDP, Some(5353)) => svc::MDNS,
             (PROTO_TCP, Some(80)) => svc::MGMT,
+            (PROTO_TCP, Some(8080)) | (PROTO_UDP, Some(10001)) => svc::UNIFI,
             (PROTO_ICMPV6, _) if l4(1) && f[v.l4] == wire::ICMPV6_ECHO_REQUEST => svc::PING,
             _ => 0,
         };
@@ -2409,6 +2413,7 @@ impl Forwarder {
             (PROTO_UDP, Some(123)) => svc::NTP,
             (PROTO_UDP, Some(5353)) => svc::MDNS,
             (PROTO_TCP, Some(80)) => svc::MGMT,
+            (PROTO_TCP, Some(8080)) | (PROTO_UDP, Some(10001)) => svc::UNIFI,
             (PROTO_ICMP, _) if v.l4_len >= 1 && f[v.l4] == wire::ICMP_ECHO_REQUEST => svc::PING,
             _ => 0,
         };
@@ -4285,6 +4290,21 @@ mod tests {
         let d = udp_datagram(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, 68, 67, b"discover");
         let mut f = to([0xff; 6], ipv4_frame(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, PROTO_UDP, 64, &d));
         assert_eq!(run(&mut fw, 0, GUEST, &mut f), Verdict::Local, "DHCP allowed");
+        // UniFi devices: reports and announcements, only if allowed.
+        for allow in [false, true] {
+            let mut p = fw.policy.clone().unwrap();
+            p.input[2] = p.input[2].map(|m| if allow { m | svc::UNIFI } else { m & !svc::UNIFI });
+            fw.set_policy(Some(p));
+            let want = if allow { Verdict::Local } else { Verdict::Drop(DropReason::Input) };
+            let mut f = tcp_frame(GUEST_MAC, GUEST_HOST, ROUTER_GUEST, 5000, 8080, TCP_SYN);
+            assert_eq!(run(&mut fw, 0, GUEST, &mut f), want, "report, allowed: {allow}");
+            let d = udp_datagram(GUEST_HOST, Ipv4Addr::BROADCAST, 5000, 10001, b"a");
+            let mut f = to([0xff; 6], ipv4_frame(GUEST_HOST, Ipv4Addr::BROADCAST, PROTO_UDP, 64, &d));
+            assert_eq!(run(&mut fw, 0, GUEST, &mut f), want, "announcement, allowed: {allow}");
+        }
+        let mut p = fw.policy.clone().unwrap();
+        p.input[2] = p.input[2].map(|m| m & !svc::UNIFI);
+        fw.set_policy(Some(p));
         // The web interface, on the guest address or on the LAN address.
         for dst in [ROUTER_GUEST, ROUTER_LAN] {
             let mut f = tcp_frame(GUEST_MAC, GUEST_HOST, dst, 5000, 80, TCP_SYN);
@@ -4293,7 +4313,7 @@ mod tests {
         let echo = icmp_echo(ICMP_ECHO_REQUEST, 7, 1);
         let mut f = to(GUEST_MAC, ipv4_frame(GUEST_HOST, ROUTER_GUEST, PROTO_ICMP, 64, &echo));
         assert_eq!(run(&mut fw, 0, GUEST, &mut f), Verdict::Drop(DropReason::Input), "ping");
-        assert_eq!(fw.stats.drops[DropReason::Input.index()], 5, "NTP, mDNS, web ×2, ping");
+        assert_eq!(fw.stats.drops[DropReason::Input.index()], 7, "NTP, mDNS, UniFi ×2, web ×2, ping");
         // The LAN zone accepts everything.
         let mut f = tcp_frame(LAN_MAC, HOST, ROUTER_LAN, 5000, 80, TCP_SYN);
         assert_eq!(run(&mut fw, 0, LAN, &mut f), Verdict::Local);

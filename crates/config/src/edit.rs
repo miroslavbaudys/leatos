@@ -297,6 +297,7 @@ fn optional_known(path: &str) -> bool {
             | "connection_quality"
             | "traffic"
             | "traffic.exclude"
+            | "unifi"
             | "system"
             | "system.cpu_mhz"
             | "system.fan_percent"

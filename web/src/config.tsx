@@ -162,6 +162,7 @@ function readForm(): Config {
   }
   // Off and no address of its own = the default: left out, an older kernel refuses the section.
   if (c.connection_quality && !c.connection_quality.enabled && !c.connection_quality.target && !c.connection_quality.target6) delete c.connection_quality;
+  if (c.unifi && !c.unifi.enabled) delete c.unifi; // off = the default: an older kernel refuses the section
   readTrafficSkip(c);
   if (c.system && !Object.keys(c.system).length) delete c.system;
   setp(c, "time.ntp_servers", $("ntp").value.split(",").map((x) => x.trim()).filter((x) => x));

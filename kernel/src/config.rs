@@ -381,6 +381,8 @@ pub struct Lan {
     pub zone_name: String,
     /// The web interface is reachable from this network's zone.
     pub mgmt: bool,
+    /// UniFi devices are looked for here (`[unifi]`, `net::unifi`).
+    pub unifi: bool,
     /// Enabled `[[route]]`s through a router on this network: (subnet,
     /// prefix length, router), for DHCP option 121 and the router stack.
     pub routes: Vec<(Ipv4Addr, u8, Ipv4Addr)>,
@@ -540,6 +542,7 @@ pub fn networks() -> Vec<Lan> {
             zone: zone_index(&names, &n.zone),
             zone_name: n.zone.clone(),
             mgmt: c.zone(&n.zone).is_some_and(|z| z.reaches_mgmt()),
+            unifi: c.unifi_on(n),
             routes: c.network_routes(&n.name),
         })
         .collect()
@@ -661,6 +664,7 @@ pub fn firewall() -> fwd::forwarder::Policy {
                         schema::Service::Ping => svc::PING,
                         schema::Service::Mgmt => svc::MGMT,
                         schema::Service::Mdns => svc::MDNS,
+                        schema::Service::Unifi => svc::UNIFI,
                     })
                     .fold(0, |a, b| a | b),
             ),
