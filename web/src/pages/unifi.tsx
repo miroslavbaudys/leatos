@@ -44,6 +44,7 @@ function adoptedState(d: UnifiDevice): [string, string] {
   if (d.state === "leaving") return ["Leaving", "It is told to reset with its next report, and leaves this list once it is back in factory state."];
   if (d.state === "reset") return ["Was reset", "It is in factory state again: adopt it again, or forget it."];
   if (d.seen_s === null) return ["Not seen yet", "It has not reported since the router started."];
+  if (d.support === null && d.seen_s <= 60) return ["Watched", "It reports to this router, which cannot configure this model or firmware."];
   return d.seen_s > 60 ? ["Not reporting", "Off, or not reachable."] : ["Connected", "It takes orders from this router."];
 }
 
@@ -59,23 +60,25 @@ const byMac = (a: { mac: string }, b: { mac: string }) => a.mac < b.mac ? -1 : 1
 
 // ---- Ports
 type PortOf = UnifiPortCfg & { mac: string };
-const devs = new List<UnifiDeviceCfg>((d) => ({ mac: d.mac, name: d.name ?? "", management: d.management ?? "" }), (f, o) => {
+const devs = new List<UnifiDeviceCfg>((d) => ({ mac: d.mac, name: d.name ?? "", management: d.management ?? "", untested: d.untested === true }), (f, o) => {
   o.mac = f.mac;
   if (f.name.trim()) o.name = f.name.trim(); else delete o.name;
   if (f.management) o.management = f.management; else delete o.management;
+  if (f.untested) o.untested = true; else delete o.untested;
   return o;
 });
 // tagged: "all", "none" or "some" (then `nets`).
 const ports = new List<PortOf>(
-  (p) => ({ name: p.name ?? "", enabled: p.enabled !== false, network: p.network ?? "", tagged: !p.tagged ? "all" : p.tagged.length ? "some" : "none", nets: p.tagged ?? [] }),
+  (p) => ({ name: p.name ?? "", enabled: p.enabled !== false, poe: p.poe !== false, network: p.network ?? "", tagged: !p.tagged ? "all" : p.tagged.length ? "some" : "none", nets: p.tagged ?? [] }),
   (f, o) => {
     if (f.name.trim()) o.name = f.name.trim(); else delete o.name;
     if (f.enabled) delete o.enabled; else o.enabled = false;
+    if (f.poe) delete o.poe; else o.poe = false;
     if (f.network) o.network = f.network; else delete o.network;
     if (f.tagged === "all") delete o.tagged; else o.tagged = f.tagged === "none" ? [] : f.nets.filter((n: string) => n !== f.network);
     return o;
   });
-const isDefault = (p: UnifiPortCfg) => !p.name && p.enabled !== false && !p.network && !p.tagged;
+const isDefault = (p: UnifiPortCfg) => !p.name && p.enabled !== false && p.poe !== false && !p.network && !p.tagged;
 /** A device's ports that go into the config, with their rows. */
 const saved = (mac: string) => ports.rows.value.map((r) => ({ r, p: ports.out(r.f, structuredClone(r.orig)) }))
   .filter(({ p }) => p.mac === mac && !isDefault(p)).sort((a, b) => a.p.port - b.p.port);
@@ -115,6 +118,7 @@ const speed = (p: { up: boolean; speed: number }) => !p.up ? "no link" : p.speed
 export function mismatch(d: UnifiDevice, p: UnifiPort, want: UnifiPortCfg | undefined, nets: { name: string; vlan?: number }[]): string {
   if ((d.config !== "applied" && d.config !== "checking") || p.uplink) return "";
   if (want?.enabled === false) return p.up ? "still on" : "";
+  if (want?.poe === false && p.poe) return "still supplies power";
   const vlan = (n: string | undefined) => !n || n === base(d) ? 1 : nets.find((x) => x.name === n)?.vlan;
   const may = want?.tagged ? [want.network, ...want.tagged].map(vlan) : [1, ...nets.map((n) => n.vlan)];
   const odd = (p.vlans ?? []).filter((v) => !may.includes(v));
@@ -125,6 +129,7 @@ const CONFIG: Record<string, [string, string]> = {
   none: ["", ""],
   waiting: ["Waiting", "The switch gets this with its next report, within about 10 s, after any other device that is being changed."],
   sent: ["Sent", "Waiting for the switch to confirm it. The first configuration can stop its ports for a minute."],
+  first: ["First configuration", "With the defaults only, as this model was never tried. Your settings follow once every port has been back for half a minute."],
   checking: ["Not moved yet", ""],
   applied: ["Applied", "The switch has this configuration."],
   failed: ["Failed", "The switch did not confirm it within 3 minutes. It is not sent again by itself."],
@@ -138,27 +143,34 @@ function Ports({ d }: { d: UnifiDevice }) {
   const manage = (on: boolean) => { if (on) devs.add({ mac: d.mac }, false); else devs.remove(row.id); openMacs.add(d.mac); draw(); updatePending(); };
   const [text, why] = CONFIG[d.config ?? "none"];
   const mine: Row<PortOf>[] = ports.rows.value.filter((r) => r.orig.mac === d.mac).sort((a, b) => a.orig.port - b.orig.port);
+  const one = { rows: { value: [row] }, update: (id: number, k: string, v: any) => devs.update(id, k, v) } as unknown as List<UnifiDeviceCfg>;
+  const anyPoe = d.ports.some((p) => p.poe != null);
   const path = (r: Row<PortOf>) => `${devPath(d.mac)}.port[${saved(d.mac).findIndex((s) => s.r.id === r.id)}]`;
   const state = (r: Row<PortOf>) => d.ports.find((p) => p.port === r.orig.port);
   return <>
     <label class="check"><input type="checkbox" data-x checked={!!row} onChange={(e) => manage((e.currentTarget as HTMLInputElement).checked)} /><span>Set this switch's ports from here</span></label>
     {!row ? <p class="hint">Off: it keeps the configuration it has, and is only watched. Turning this on replaces its whole configuration with the one below.</p> : <>
       {text && <p class={d.config === "failed" || d.config === "refused" ? "warn" : "hint"} data-state={d.config}><b>{text}.</b> {d.problem ?? why}{" "}
-        {d.config === "failed" && <button type="button" class="plain" onClick={() => act("retry", d)}>Send again</button>}</p>}
-      <Rows list={{ rows: { value: [row] }, update: (id: number, k: string, v: any) => devs.update(id, k, v) } as unknown as List<UnifiDeviceCfg>} path={() => devPath(d.mac)}>{() =>
+        {d.config === "failed" && <button type="button" class="plain" onClick={() => act("retry", d)}>Send again</button>}
+        {d.config === "first" && d.problem && <button type="button" class="plain" onClick={() => act("retry", d)}>Go on anyway</button>}</p>}
+      {d.support === "untested" && <Rows list={one} path={() => devPath(d.mac)}>{() => <>
+        <label class="check"><Check k="untested" /><span>Use this model though leatos was never tried with it</span></label>
+        {!row.f.untested && <p class="warn">Switches of this family take the same configuration as far as is known, but nobody tried this one. If it goes wrong, only its reset button helps, and its ports are down until then. leatos sends the defaults first and waits for every port to come back.</p>}</>}</Rows>}
+      <Rows list={one} path={() => devPath(d.mac)}>{() =>
         <><label>Name<Text k="name" placeholder={d.hostname} /></label>
           <label>Management network<Choice k="management" opts={[["", `${base(d)} (untagged)`], ...names]} /></label>
           {row.f.management && row.f.management !== d.network && <p class="hint">The network of the switch's own address. It moves once it hears this router there; until then it stays in {d.network}. If it is lost on the way, only its reset button brings it back.</p>}</>}</Rows>
       <div class="tw"><table class="etab">
-        <tr>{["Port", "Link", "Name", "On", "Network", "Tagged networks"].map((h) => <th>{h}</th>)}</tr>
+        <tr>{["Port", "Link", "Name", "On", ...(anyPoe ? ["PoE"] : []), "Network", "Tagged networks"].map((h) => <th>{h}</th>)}</tr>
         <Rows list={{ rows: { value: mine }, update: (id: number, k: string, v: any) => ports.update(id, k, v) } as unknown as List<PortOf>} path={path}>{(r) => {
           const p = state(r), odd = p ? mismatch(d, p, sentPorts.find((x) => x.port === r.orig.port), nets) : "", bad = issuePaths.value.some((x) => x.startsWith(path(r) + "."));
           const own = `${base(d)} (untagged)`;
           return <tr class={bad ? "bad" : undefined}><td>{r.orig.port}</td>
             <td>{p ? speed(p) : "–"}{p?.hosts ? <small> {p.hosts} device{p.hosts > 1 ? "s" : ""}</small> : null}{odd && <p class="warn" title="The switch confirmed the configuration, but does something else.">Not as set: {odd}</p>}</td>
             <td><Text k="name" placeholder={`Port ${r.orig.port}`} /></td>
-            {p?.uplink ? <td colSpan={3} class="muted">Leads to this router: carries every network and stays on.</td> : <>
+            {p?.uplink ? <td colSpan={anyPoe ? 4 : 3} class="muted">Leads to this router: carries every network and stays on.</td> : <>
               <td><Check k="enabled" /></td>
+              {anyPoe && <td>{p?.poe != null ? <><Check k="poe" />{p.poe > 0 && <small> {(p.poe / 1000).toFixed(1)} W</small>}</> : "–"}</td>}
               <td><Choice k="network" opts={[["", own], ...names]} /></td>
               <td><Choice k="tagged" opts={[["all", "all others"], ["none", "none"], ["some", "only…"]]} />
                 {r.f.tagged === "some" && <Picks k="nets" items={[...(r.f.network ? [[base(d), base(d)] as [string, string]] : []), ...names.filter((n) => n !== r.f.network).map((n): [string, string] => [n, n])]} />}</td>
@@ -178,7 +190,7 @@ function Table<D extends UnifiDevice | UnifiWaiting>({ list, state, buttons, bel
       const [text, why] = state(d);
       return <Fragment key={d.mac}><tr>
         <td>{devRow(d.mac)?.f.name || d.hostname || <span class="muted">no name</span>}<small class="mono"> {d.mac}</small></td>
-        <td>{d.model || "–"}</td><td class="mono">{d.ip ?? "–"}</td><td>{d.network || "–"}</td><td>{d.version || "–"}</td>
+        <td>{d.model || "–"}{d.model && d.support === "untested" && <small title="Same family as switches that work, but leatos was never tried with it."> not tried</small>}{d.model && d.support === null && <small title="This router can watch it, not configure it."> only watched</small>}</td><td class="mono">{d.ip ?? "–"}</td><td>{d.network || "–"}</td><td>{d.version || "–"}</td>
         <td title={why}><b>{text}</b></td><td>{seen(d.seen_s)}</td>
         <td>{buttons(d).map(([label, run]) => <><button type="button" class={label.startsWith("Adopt") ? "" : "plain"} onClick={run}>{label}</button>{" "}</>)}</td>
       </tr>{below?.(d)}</Fragment>;

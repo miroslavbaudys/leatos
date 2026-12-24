@@ -304,13 +304,12 @@ fn announced_devices_are_listed() {
     assert_eq!(c.others(at(5)).count(), 0);
 }
 
-fn usc8() -> &'static switch::Profile {
-    let r = Report { model: "USC8".into(), version: "7.6.11.17272".into(), ..Report::default() };
-    switch::profile(&r).unwrap()
+fn usc8() -> switch::Switch {
+    switch::switch(&switch_report(None)).unwrap()
 }
 
 fn port(idx: u8, untagged: u16, tagged: Tagged) -> Port {
-    Port { idx, name: String::new(), enabled: true, untagged, tagged }
+    Port { idx, name: String::new(), enabled: true, untagged, tagged, poe: true }
 }
 
 fn these(v: &[u16]) -> Tagged {
@@ -318,11 +317,95 @@ fn these(v: &[u16]) -> Tagged {
 }
 
 #[test]
-fn unknown_models_and_firmware_have_no_profile() {
-    for (model, version) in [("USC8", "7.6.1.1"), ("USC8", "8.0.0.1"), ("US8", "7.6.11.17272"), ("", "")] {
-        let r = Report { model: model.into(), version: version.into(), ..Report::default() };
-        assert!(switch::profile(&r).is_none(), "{model} {version}");
+fn support_by_model_and_firmware() {
+    use switch::Support::*;
+    for (model, version, want) in [
+        ("USC8", "7.6.11.17272", Some(Tested)),
+        ("USC8", "7.6.1.1", Some(Untested)),
+        ("USL8LPB", "7.6.11.1", Some(Untested)),
+        ("US48", "7.1.26.15869", Some(Untested)),
+        ("USC8", "8.0.0.1", None),
+        ("USC8", "70.1", None),
+        ("USMINI", "7.0.0", None),
+        ("USPRPS", "7.0.0", None),
+        ("U7PG2", "7.0.0", None),
+        ("UDM", "7.0.0", None),
+        ("", "", None),
+    ] {
+        assert_eq!(switch::support(model, version), want, "{model} {version}");
     }
+    // Ports that make no sense: never configured.
+    for idx in [&[][..], &[0, 1, 2], &[1, 2, 2]] {
+        let mut r = switch_report(None);
+        r.ports = idx.iter().map(|&idx| unifi_proto::report::Port { idx, ..Default::default() }).collect();
+        assert_eq!(switch::switch(&r), None, "{idx:?}");
+    }
+}
+
+/// A switch of any size; the first `poe` ports feed devices.
+fn other_switch(ports: u8, poe: u8) -> Report {
+    let port = |idx| unifi_proto::report::Port { idx, uplink: idx == ports, up: idx <= 2, poe: idx <= poe, poe_good: idx == 2, ..Default::default() };
+    Report { model: "USL16LPB".into(), version: "7.6.11.1".into(), ports: (1..=ports).map(port).collect(), ..Report::default() }
+}
+
+#[test]
+fn ports_and_poe_come_from_the_report() {
+    for (n, poe) in [(8, 4), (16, 8), (24, 16), (52, 48)] {
+        let r = other_switch(n, poe);
+        let off = switch::Wish { poe: false, ..wish(2, Some("iot"), None) };
+        let c = splan(&r, "lan", None, core::slice::from_ref(&off)).unwrap().cfg;
+        let get = |p: u8, k: &str| c.get(&format!("switch.port.{p}.{k}")).unwrap_or("-").to_string();
+        assert_eq!([get(1, "poe"), get(2, "poe"), get(poe, "poe"), get(poe + 1, "poe")], ["auto", "shutdown", "auto", "-"]);
+        assert_eq!([get(n, "opmode"), get(n + 1, "opmode"), get(2, "pvid")], ["switch", "-", "20"]);
+        let e = |w: switch::Wish| splan(&r, "lan", None, &[w]).unwrap_err();
+        assert_eq!(e(wish(n + 1, None, None)), switch::PlanError::Switch(SwitchError::Port(n + 1)));
+        assert_eq!(e(switch::Wish { idx: poe + 1, ..off.clone() }), switch::PlanError::Switch(SwitchError::Poe(poe + 1)));
+    }
+    // Power off towards the router could switch the router off.
+    let mut r = other_switch(8, 4);
+    r.ports[0].uplink = true;
+    let off = switch::Wish { poe: false, ..wish(1, None, None) };
+    assert_eq!(splan(&r, "lan", None, &[off]).unwrap_err(), switch::PlanError::Switch(SwitchError::Uplink(1)));
+    // Every port with a setting and as many VLANs as there can be.
+    let sw = switch::switch(&other_switch(52, 48)).unwrap();
+    let vlans: Vec<u16> = (2..=64).collect();
+    let ports: Vec<Port> = (1..=51).map(|i| port(i, 2, these(&[]))).collect();
+    assert_eq!(sw.config(LOGIN, &vlans, &ports, &[52], 1), Err(SwitchError::Size));
+    assert!(sw.config(LOGIN, &vlans[..15], &ports, &[52], 1).unwrap().to_text().len() < 64 * 1024);
+}
+
+/// The defaults first, and nothing else until every port is back.
+#[test]
+fn a_model_never_tried_starts_with_the_defaults() {
+    let full = other_switch(8, 4);
+    let (mut c, mut d) = adopted();
+    let set = |c: &mut Control, f: &dyn Fn(&mut Report)| {
+        let r = c.devices.get_mut(&MAC).unwrap().report.as_mut().unwrap();
+        r.ports = full.ports.clone();
+        f(r);
+    };
+    set(&mut c, &|_| ());
+    assert_eq!(c.first(MAC, at(3)), Some(vec![]));
+    c.configure(MAC, cfg("a=1\n"), place().router).unwrap();
+    assert_eq!(d.inform(&mut c, 10), "configure");
+    // Confirmed, but port 2 lost its link, then only its power.
+    assert_eq!(d.inform(&mut c, 20), "noop");
+    set(&mut c, &|r| (r.ports[1].up, r.ports[1].poe_good) = (false, false));
+    assert_eq!(c.first(MAC, at(20)), Some(vec![2]));
+    set(&mut c, &|r| r.ports[1].poe_good = false);
+    assert_eq!(c.first(MAC, at(100)), Some(vec![2]));
+    let mut other = c.clone();
+    // Back, for long enough.
+    set(&mut c, &|_| ());
+    assert_eq!((c.first(MAC, at(110)), c.first(MAC, at(139)), c.first(MAC, at(140))), (Some(vec![]), Some(vec![]), None));
+    assert_eq!(c.first(MAC, at(141)), None);
+    // Or the user says to go on.
+    other.retry(MAC).unwrap();
+    assert_eq!(other.first(MAC, at(110)), None);
+    // One that has a configuration, after a restart: not again.
+    let mut c = restart(&c);
+    d.inform(&mut c, 1);
+    assert_eq!(c.first(MAC, at(1)), None);
 }
 
 /// Without the capability a change stops a switch's ports for 40 s.
@@ -561,6 +644,7 @@ fn wish(idx: u8, network: Option<&str>, tagged: Option<&[&str]>) -> switch::Wish
         enabled: true,
         network: network.map(String::from),
         tagged: tagged.map(|t| t.iter().map(|n| n.to_string()).collect()),
+        poe: true,
     }
 }
 
@@ -622,7 +706,7 @@ fn no_configuration_where_it_could_cut_the_switch_off() {
     assert_eq!((c.get("switch.port.2.status"), c.get("switch.port.1.status")), (Some("disabled"), None));
     assert_eq!(plan(&r, &[wish(2, Some("nope"), None)]), NotHere("nope".into()));
     assert_eq!(plan(&r, &[wish(9, None, None)]), Switch(SwitchError::Port(9)));
-    assert_eq!(plan(&Report { model: "US48".into(), ..r.clone() }, &[]), Unknown);
+    assert_eq!(plan(&Report { model: "USMINI".into(), ..r.clone() }, &[]), Unknown);
     let clash = [switch::Net { name: "lan", vlan: 0 }, switch::Net { name: "x", vlan: 1 }];
     assert_eq!(switch::plan(&r, switch::Site { here: "lan", nets: &clash, router: ROUTER, tagged: false }, None, &[], LOGIN), Err(Switch(SwitchError::Vlan(1))));
 }
@@ -775,4 +859,14 @@ fn a_switch_that_just_moved_is_not_taken_for_untagged_there() {
     let base = |r: &Report| switch::Site { here: "iot", nets: NETS, router: ROUTER, tagged: false }.base(r).map(String::from);
     assert_eq!(base(&hears(1, &[1, 20], 5)).as_deref(), Some("lan"));
     assert_eq!(base(&hears(1, &[1], 5)).as_deref(), Some("iot"), "adopted there, untagged");
+}
+
+/// A tested switch gets exactly what it was tested with.
+#[test]
+fn the_usc8_configuration_is_the_tested_one() {
+    let mut tv = port(4, 1, these(&[20]));
+    (tv.name, tv.enabled) = ("AP office".into(), false);
+    let ports = [tv, port(5, 20, Tagged::All)];
+    let c = usc8().config(LOGIN, &[10, 20], &ports, &[1], 20).unwrap();
+    assert_eq!((c.to_text().len(), version("", &c).as_str()), (1868, "b1297527d9463287"));
 }

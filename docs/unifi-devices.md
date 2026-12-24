@@ -69,6 +69,7 @@ name = "TV"
 enabled = true           # false: no link
 network = "iot"          # untagged; left out: the switch's untagged network
 tagged = []              # other networks, tagged; left out: all of them
+poe = false              # feeds no device; left out: on (only ports with PoE)
 
 [[unifi.wifi]]
 ssid = "Home-IoT"
@@ -90,10 +91,11 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
 
 ## 3. Safety
 
-- **Profile per model and firmware.** An unknown one can be adopted and watched, never configured.
+- **One configuration for all switches**, from what each reports (§10). A model that was never
+  tried has to be allowed and starts with the defaults; what is no such switch is only watched.
 - **The uplink stays**: the port a switch reports as its uplink and VLAN 1 on it cannot be
   changed from the page; a mistake there cuts off everything behind the switch.
-- **leatos checks, the device does not** (§5): only complete configurations made from a profile
+- **leatos checks, the device does not** (§5): only complete configurations made by leatos
   are sent, and the page compares the ports' reported state with what was asked for.
 - **One device at a time**, the next only after the first confirmed. One that does not come back
   within 3 minutes is shown as failed and nothing more is sent to it by itself.
@@ -113,7 +115,7 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
 | 5 | ✅ **Adoption in leatos**: keys in the store and backup, Adopt / Forget, status | adopted by a click, still adopted after a router restart |
 | 6 | ✅ **Config page, switch ports** | port VLANs set from the page, on the spare switch |
 | 7 | Access points: Wi-Fi on one, then the rest | an SSID on a VLAN set from the page; clients get that network's address |
-| 8 | More models, each from its own configuration first | per model |
+| 8 | More models: ⏳ one configuration for all switches, with PoE (§10), done in QEMU | on a real switch with PoE |
 
 Negative controls: a wrong key, a replayed packet and an unadopted device get no configuration;
 without the VLAN lines the VLAN test must fail.
@@ -236,7 +238,7 @@ without the VLAN lines the VLAN test must fail.
 - **Confirmed is not applied**, so the page compares: a port that is on though switched off, or
   whose devices were heard in the last 30 s in a VLAN it should not carry, is *Not as set*. An idle
   port shows nothing.
-- **Not built**: going back to the last confirmed configuration (§3), PoE.
+- **Not built**: going back to the last confirmed configuration (§3).
 - **On the USC-8** (leatos in a VM, 2026-12-24): port 3 in a VLAN: DHCP address and 10 of 10 pings
   there, 0 of 10 in another VLAN; off and on again; 0 of 169 pings lost through the switch and to
   it over three saves. Confirmed after 5 to 31 s (it reports every 10 to 15 s).
@@ -274,3 +276,33 @@ for example one without internet whose zone allows only `dhcp`, `dns`, `ntp` and
   back (330 pings), a port in another VLAN kept working. A VLAN dropped on the way: it stayed, from
   both networks. Known after a restart of the router; Forget from there resets it as usual.
 - **Tests**: `scripts/unifi-test.sh` (*move*), `web/test/unifi.test.ts`.
+
+## 10. All switch models: as built
+
+Tried on one model, the USC-8. Others differ in their number of ports and in PoE, and both are in
+their reports, so there is one configuration for all (`unifi_control::switch`, fixed part in
+`profiles/switch.cfg`). For the USC-8 it is to the letter what was tried on it (a test pins it).
+
+- **Which** (`switch::support`, by model code and firmware, so also for a switch that another
+  controller still manages): *tested* (`USC8` with 7.6.11); *untested* (other codes that start with
+  `US`, firmware 7); everything else is only watched, also the Flex Mini (`USMINI`), power units,
+  gateways and access points.
+- **What others found**: https://github.com/bprochazka-bit/unicli reports a USW Lite 8 PoE
+  (`USL8LPB`, firmware 7.1.26 and 7.6.11) with the same VLAN lines, and `switch.port.N.poe` =
+  `auto` or `shutdown`, where anything else means `auto`. Not tried by us: no switch with PoE yet.
+- **PoE** is said for every port that has it (`port_poe`), on unless `poe = false`. Refused on a
+  port without it, and on the one to the router: it may feed the router. The page shows the watts,
+  and *Not as set* when a port that is off still feeds something. A port switched off has no link;
+  that alone does not switch off its power.
+- **An untested model** is sent nothing until `untested = true` (a check box on the page). Then its
+  first configuration is the defaults: every network on every port, PoE on. The port settings and
+  the management network follow once every port that had a link or fed a device has it back for
+  30 s; until then `config` is `first`, with the missing ports. *Go on anyway*
+  (`POST /api/unifi/retry`) ends the wait, for example when a device was unplugged meanwhile. A
+  restart of the router ends it too.
+- **Limits**: 64 ports, 64 VLANs, 64 KiB of text; 51 ports with settings of their own fit with 15
+  VLANs, more is refused with the reason.
+- **To make a model tested**: try VLANs, a port off, PoE off and the management network on it with
+  real traffic (it confirms anything), then add it to `TESTED`.
+- **Tests**: `UNIFI_TEST_MODEL="USL16LPB 16 8" scripts/unifi-test.sh` (model, ports, PoE ports),
+  `web/test/unifi.test.ts`.

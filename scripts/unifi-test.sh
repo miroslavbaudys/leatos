@@ -4,6 +4,7 @@
 #
 #   scripts/unifi-test.sh
 #   LAB_VERBOSE=1 ...              print the consoles
+#   UNIFI_TEST_MODEL="USL16LPB 16 8" ...   another model instead: code, ports, ports with PoE
 #   LEATOS_ARCH, QEMU_STORE_BUS, QEMU_NIC, QEMU_SMP, QEMU_ACCEL as scripts/qemu-run.sh
 #
 # Adopt: nothing is adopted by itself; needs a login; only a device seen in
@@ -21,6 +22,9 @@
 #   from the old network does not count.
 # Forget: the device goes back to factory state, then leaves the list and the
 #   store.
+# Another model (UNIFI_TEST_MODEL): sent nothing until it is allowed; then the
+#   defaults first, for every port it has, and the port settings only once
+#   every port is back (control: a port without its link holds them up); PoE off.
 # Control (run here): with the stored keys destroyed the same device is not
 #   ours after the restart.
 set -euo pipefail
@@ -30,6 +34,7 @@ CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh
 ARCH="${LEATOS_ARCH:-aarch64}"
 PORT="${STORE_TEST_PORT:-18081}"
 INFORM="${UNIFI_TEST_PORT:-18084}"
+read -r MODEL PORTS POE <<<"${UNIFI_TEST_MODEL:-USC8 8 0}"
 URL="http://127.0.0.1:$PORT"
 MAC=02:00:00:00:00:08
 WORK="$(mktemp -d -t leatos-unifi.XXXXXX)"
@@ -112,7 +117,7 @@ TOML
 
 echo "== adopt"
 boot "$WORK/a.img" adopt
-"$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" --sees "$WORK/sees" --secs 1200 >"$WORK/fake.log" 2>&1 &
+"$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" --sees "$WORK/sees" --model "$MODEL" --ports "$PORTS" --poe "$POE" --down "$WORK/down" --secs 1200 >"$WORK/fake.log" 2>&1 &
 FPID=$!
 check "the device is found" "waiting factory=true" "$(wait_where 30 "waiting factory=true")"
 sleep 3
@@ -171,7 +176,35 @@ TOML
   [[ -z "${3:-}" ]] || sed -i.bak "s/^mac = .*/&\\"$'\n'"management = \"$3\"/" "$WORK/new.toml"
   code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/new.toml" "$URL/api/config"
 }
-check "a device the config does not name is sent nothing" "none 0 8" "$(config state) $(sent) $(config ports)"
+check "a device the config does not name is sent nothing" "none 0 $PORTS" "$(config state) $(sent) $(config ports)"
+if [[ -n "${UNIFI_TEST_MODEL:-}" ]]; then
+  P="[[unifi.device.port]]
+port = 2
+poe = false
+[[unifi.device.port]]
+port = $PORTS
+network = \"iot\""
+  check "a model never tried -> sent nothing, with the reason" "200 refused 0 yes" \
+    "$(save "$P" '') $(wait_config 10 refused) $(sent) $([[ "$(config why)" == *"never tried"* ]] && echo yes || config why)"
+  check "allowed: the defaults first" "200 first 1" "$(save "untested = true
+$P" '') $(wait_config 30 first) $(sent)"
+  echo 2 >"$WORK/down" # its link does not come back
+  check "  ... for every port, PoE on where there is any, no setting of a port" "$PORTS $POE 0" \
+    "$(grep -c '^switch.port.[0-9]*.opmode=switch' "$WORK/fake.log" || true) $(grep -c '^switch.port.[0-9]*.poe=auto' "$WORK/fake.log" || true) $(grep -c '^switch.port.[0-9]*.\(pvid\|poe=shutdown\)' "$WORK/fake.log" || true)"
+  sleep 40
+  check "a port that is not back holds up the rest (control)" "first 1 yes" \
+    "$(config state) $(sent) $([[ "$(config why)" == *"port 2" ]] && echo yes || config why)"
+  : >"$WORK/down"
+  check "back: its settings follow, after half a minute" "2 applied" "$(for _ in $(seq 1 50); do [[ "$(sent)" == 2 ]] && break; sleep 1; done; sent) $(wait_config 30 applied)"
+  check "  ... PoE off on port 2, port $PORTS in iot, nothing else" "1 1 1" \
+    "$(has 'switch.port.2.poe=shutdown') $(has "switch.port.$PORTS.pvid=20") $(grep -c 'pvid=20\|=shutdown$' "$WORK/fake.log" | awk '{print ($1 == 2)}')"
+  stop
+  boot "$WORK/a.img" restart
+  check "after a restart: known, not sent again" "applied 2" "$(wait_config 30 applied) $(sleep 3; sent)"
+  stop
+  [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, $MODEL): PASS" || { echo "UNIFI TEST ($ARCH, $MODEL): FAIL"; exit 1; }
+  exit 0
+fi
 check "ports saved -> 200" 200 "$(save '[[unifi.device.port]]
 port = 3
 name = "TV"

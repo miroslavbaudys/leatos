@@ -714,7 +714,10 @@ direction moved under 1 Mbit/s.
   once it hears the router's MAC address in the new VLAN (control: nothing is sent before, nor for
   another host there), and a confirmation from the old network is not enough. Control, run inside:
   with the
-  stored keys destroyed the device is not ours.
+  stored keys destroyed the device is not ours. `UNIFI_TEST_MODEL="CODE PORTS POE"` is another
+  switch instead (§10): sent nothing until it is allowed, the defaults first, its settings only
+  once every port is back (control: one without its link holds them up), PoE off, known after a
+  restart.
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
   servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its
   RTC was checked against a stratum 2 source an hour ago; it logs that it holds the RTC's time and

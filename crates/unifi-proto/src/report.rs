@@ -52,6 +52,9 @@ pub struct Port {
     pub poe: bool,
     /// `auto`, `off`, ...
     pub poe_mode: String,
+    /// It feeds one now, with so many milliwatts.
+    pub poe_good: bool,
+    pub poe_mw: u32,
     /// `forwarding`, `discarding`, ...
     pub stp_state: String,
     pub hosts: Vec<Host>,
@@ -80,6 +83,16 @@ impl Report {
 
 fn mac<'de, A: MapAccess<'de>>(m: &mut A) -> Result<Mac, A::Error> {
     Ok(parse_mac(&m.next_value::<Scalar>()?.text()).unwrap_or_default())
+}
+
+/// `3.52` (watts) in thousandths; 0 for anything else.
+fn milli(s: &str) -> u32 {
+    let (whole, part) = s.split_once('.').unwrap_or((s, ""));
+    if part.len() > 6 || !part.bytes().all(|c| c.is_ascii_digit()) {
+        return 0;
+    }
+    let part = part.bytes().chain(*b"000").take(3).fold(0, |n, c| n * 10 + u32::from(c - b'0'));
+    whole.parse::<u32>().ok().and_then(|w| w.checked_mul(1000)?.checked_add(part)).unwrap_or(0)
 }
 
 impl Record for Report {
@@ -116,6 +129,8 @@ impl Record for Port {
             "tx_bytes" => self.tx_bytes = m.next_value::<Scalar>()?.u64(),
             "port_poe" => self.poe = m.next_value::<Scalar>()?.bool(),
             "poe_mode" => self.poe_mode = m.next_value::<Scalar>()?.text(),
+            "poe_good" => self.poe_good = m.next_value::<Scalar>()?.bool(),
+            "poe_power" => self.poe_mw = milli(&m.next_value::<Scalar>()?.text()),
             "stp_state" => self.stp_state = m.next_value::<Scalar>()?.text(),
             "mac_table" => self.hosts = m.next_value::<List<Host, MAX_HOSTS>>()?.0,
             _ => drop(m.next_value::<IgnoredAny>()?),
@@ -134,5 +149,15 @@ impl Record for Host {
             _ => drop(m.next_value::<IgnoredAny>()?),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn watts() {
+        for (s, mw) in [("3.52", 3520), ("0.00", 0), ("12", 12_000), ("4.1239", 4123), ("", 0), ("-1", 0), ("1.x", 0), ("9999999.0", 0), ("1e3", 0)] {
+            assert_eq!(super::milli(s), mw, "{s}");
+        }
     }
 }

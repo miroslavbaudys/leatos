@@ -1641,6 +1641,9 @@ pub struct UnifiDevice {
     /// one, where it is adopted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub management: Option<String>,
+    /// Configure it though its model was never tried with leatos.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub untested: bool,
     /// Ports not listed are in the switch's untagged network and carry all
     /// others tagged.
     #[serde(rename = "port", default, skip_serializing_if = "Vec::is_empty")]
@@ -1664,6 +1667,9 @@ pub struct UnifiPort {
     /// Networks carried tagged; without: all others, `[]`: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tagged: Option<Vec<String>>,
+    /// `false`: feeds no device. Only on a port with PoE.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub poe: bool,
 }
 
 impl Unifi {

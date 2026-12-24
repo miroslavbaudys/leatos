@@ -17,8 +17,11 @@
 //!   --action locate|unlocate|reboot|reset once, with the next report
 //!   --until adopted|applied|failed|reset  exit 0 as soon as it is so, 1 if it never was
 //! unifi-tool fake --to A:8080 [--mac MAC] [--key HEX] [--refuse] [--sees FILE] [--secs N]
+//!                 [--model M] [--ports N] [--poe N] [--down FILE]
 //!                                         a device for tests: takes a key and configurations;
-//!                                         FILE: lines of MAC VLAN, heard on port 1
+//!                                         --sees: lines of MAC VLAN, heard on port 1;
+//!                                         --poe: the first N ports can, 2 feeds a device;
+//!                                         --down: numbers of ports without a link
 //! ```
 //!
 //! DIR (mode 700) holds `devices` (the keys: without them a device must be
@@ -196,7 +199,7 @@ fn port_arg(s: &str) -> Res<Port> {
         Ok("all") => Tagged::All,
         Ok(t) => Tagged::These(t.split(',').map(num).collect::<Res<_>>()?),
     };
-    Ok(Port { idx, name: String::new(), enabled: true, untagged, tagged })
+    Ok(Port { idx, name: String::new(), enabled: true, untagged, tagged, poe: true })
 }
 
 #[derive(Default)]
@@ -347,10 +350,10 @@ fn serve(s: &mut TcpStream, ip: IpAddr, c: &mut Control, state: &State, o: &mut 
         if let Some(raw) = o.raw.take() {
             c.configure(mac, raw, router).map_err(|e| format!("{e:?}"))?;
         } else if !o.vlans.is_empty() || !o.ports.is_empty() {
-            let profile = switch::profile(&r).ok_or(format!("no profile for {} {}", r.model, r.version))?;
+            let switch = switch::switch(&r).ok_or(format!("cannot configure {} {}", r.model, r.version))?;
             let hash = state.login()?;
             let login = Login { name: USER, password_hash: &hash };
-            let mut cfg = profile
+            let mut cfg = switch
                 .config(login, &o.vlans, &o.ports, &switch::uplinks(&r, [0; 6]), o.management.unwrap_or(switch::DEFAULT_VLAN))
                 .map_err(|e| format!("configuration: {e:?}"))?;
             for (k, v) in o.set.drain(..) {
@@ -436,6 +439,8 @@ fn respond(s: &mut TcpStream, body: Option<&[u8]>) -> Res<()> {
 
 fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     let (mut to, mut mac, mut key, mut refuse, mut sees, mut secs) = (None, [2, 0, 0, 0, 0, 8], Key::FACTORY, false, None, 60);
+    let (mut model, mut count, mut poe, mut down) = (String::from("USC8"), 8u8, 0u8, None);
+    let mut system = Cfg::new();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--to" => to = Some(value(&mut args, &a)?),
@@ -443,6 +448,10 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             "--key" => key = Key::from_hex(&value(&mut args, &a)?).ok_or("--key: 32 hex digits")?,
             "--refuse" => refuse = true,
             "--sees" => sees = Some(value(&mut args, &a)?),
+            "--model" => model = value(&mut args, &a)?,
+            "--ports" => count = num(&value(&mut args, &a)?)?,
+            "--poe" => poe = num(&value(&mut args, &a)?)?,
+            "--down" => down = Some(value(&mut args, &a)?),
             "--secs" => secs = num(&value(&mut args, &a)?)?,
             _ => return Err(format!("{a}: unknown option")),
         }
@@ -457,12 +466,22 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
         let hosts = sees.as_ref().and_then(|f| fs::read_to_string(f).ok()).unwrap_or_default();
         let host = |l: &str| l.split_once(' ').map(|(m, v)| format!(r#"{{"mac":"{m}","vlan":{v},"age":1}}"#));
         let hosts = hosts.lines().filter_map(host).collect::<Vec<_>>().join(",");
-        let ports = (2..=8).map(|n| format!(r#"{{"port_idx":{n},"enable":true}}"#)).collect::<Vec<_>>().join(",");
+        let off = down.as_ref().and_then(|f| fs::read_to_string(f).ok()).unwrap_or_default();
+        let off: Vec<u8> = off.split_whitespace().filter_map(|p| p.parse().ok()).collect();
+        let said = |n: u8, k: &str, v: &str| system.get(&format!("switch.port.{n}.{k}")) == Some(v);
+        let ports = (2..=count).map(|n| {
+            let up = n == 2 && poe > 0 && !off.contains(&n) && !said(n, "status", "disabled");
+            let fed = up && !said(n, "poe", "shutdown");
+            let watts = if fed { "4.20" } else { "0.00" };
+            format!(r#"{{"port_idx":{n},"enable":true,"up":{up},"port_poe":{},"poe_good":{fed},"poe_power":"{watts}"}}"#, n <= poe)
+        });
+        let ports = ports.collect::<Vec<_>>().join(",");
         let json = format!(
-            r#"{{"mac":"{}","model":"USC8","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":{},"mac_table":[{hosts}]}},{ports}]}}"#,
+            r#"{{"mac":"{}","model":"{model}","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":{},"port_poe":{},"mac_table":[{hosts}]}},{ports}]}}"#,
             mac_text(mac),
             key.is_factory(),
-            busy == 0
+            busy == 0,
+            poe > 0
         );
         busy = u32::saturating_sub(busy, 1);
         let body = seal_report(mac, &key, !key.is_factory(), random()?, json.as_bytes());
@@ -481,7 +500,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             Some("noop") => {}
             Some("setdefault") => {
                 println!("fake: reset");
-                (key, version) = (Key::FACTORY, "?".into());
+                (key, version, system) = (Key::FACTORY, "?".into(), Cfg::new());
             }
             Some("setparam") => {
                 busy = 6;
@@ -489,13 +508,14 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
                 if let Some(k) = mgmt.get("authkey") {
                     key = Key::from_hex(k).ok_or("a bad key")?;
                 }
-                let system = json["system_cfg"].as_str();
-                println!("fake: {}", if system.is_some() { "a configuration" } else { "a key" });
-                if let Some(s) = system {
+                let sent = json["system_cfg"].as_str();
+                println!("fake: {}", if sent.is_some() { "a configuration" } else { "a key" });
+                if let Some(s) = sent {
+                    system = Cfg::parse(s).map_err(|e| format!("{e:?}"))?;
                     print!("{s}");
                     println!("fake: reports to {}", mgmt.get("inform_url").unwrap_or("?"));
                 }
-                if system.is_none() || !refuse {
+                if sent.is_none() || !refuse {
                     version = mgmt.get("cfgversion").unwrap_or("?").into();
                 }
             }

@@ -7,6 +7,10 @@ unifi-tcg                LAB_SHAPE_KBIT=0 LAB_UNIFI=1 QEMU_ACCEL=tcg scripts/lab
 adopt                    scripts/unifi-test.sh
 adopt-x86-ahci           LEATOS_ARCH=x86_64 QEMU_STORE_BUS=ahci scripts/unifi-test.sh
 adopt-smp4-igb           QEMU_SMP=4 QEMU_NIC=igb scripts/unifi-test.sh
+adopt-8-poe              UNIFI_TEST_MODEL="USL8LPB 8 4" scripts/unifi-test.sh
+adopt-16-poe-x86         LEATOS_ARCH=x86_64 UNIFI_TEST_MODEL="USL16LPB 16 8" scripts/unifi-test.sh
+adopt-24                 UNIFI_TEST_MODEL="USL24PB 24 16" scripts/unifi-test.sh
+adopt-52-poe             UNIFI_TEST_MODEL="US48PRO 52 48" scripts/unifi-test.sh
 backup                   scripts/backup-test.sh
 install                  scripts/install-test.sh
 mdns                     LAB_SHAPE_KBIT=0 LAB_MDNS=1 scripts/lab-test.sh

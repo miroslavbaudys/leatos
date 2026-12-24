@@ -1,7 +1,8 @@
 //! A switch's configuration from its ports' VLANs.
 //!
-//! Only for models whose own configuration was seen ([`profile`]): a device
-//! replaces everything with what it is sent, so a guess could cut it off.
+//! One for all switches: ports and PoE come from the switch's own report. A
+//! device replaces everything with what it is sent, so a model that was not
+//! tried ([`Support`]) starts with the defaults.
 
 use alloc::collections::BTreeSet;
 use alloc::format;
@@ -9,29 +10,58 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 use unifi_proto::{Mac, Report};
-use unifi_proto::cfg::Cfg;
+use unifi_proto::cfg::{Cfg, MAX_CFG};
 
 /// The untagged network, also the switch's own without a management VLAN.
 pub const DEFAULT_VLAN: u16 = 1;
 /// Most VLANs.
 pub const MAX_VLANS: usize = 64;
 
-/// What is known of a model.
-#[derive(Debug)]
-pub struct Profile {
-    pub model: &'static str,
-    pub ports: u8,
-    /// Firmware its configuration was tried with (`7.6.11.17272` starts so).
-    firmware: &'static str,
-    base: &'static str,
+/// The fixed part, the same for all switches ([`Support`]).
+const BASE: &str = include_str!("../profiles/switch.cfg");
+
+/// Switches tried with what is made here: model, and how the firmware's
+/// version starts.
+const TESTED: &[(&str, &str)] = &[("USC8", "7.6.11.")];
+
+/// Same family by name, but not switches of this kind: the Flex Mini has
+/// a firmware of its own, the others are power units.
+const OTHERS: &[&str] = &["USMINI", "USPRPS", "USPPDU"];
+
+/// How well a model is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Support {
+    Tested,
+    /// Takes the same configuration as far as is known. Only when the user
+    /// says so, and its first one is the defaults ([`crate::Control::first`]).
+    Untested,
 }
 
-static PROFILES: &[Profile] =
-    &[Profile { model: "USC8", ports: 8, firmware: "7.6.11.", base: include_str!("../profiles/USC8.cfg") }];
+/// `None`: no switch, or one that is only watched. By its model code
+/// (`US...`), so also for one that only announces itself.
+pub fn support(model: &str, version: &str) -> Option<Support> {
+    if TESTED.iter().any(|(m, v)| *m == model && version.starts_with(v)) {
+        return Some(Support::Tested);
+    }
+    let family = model.starts_with("US") && !OTHERS.iter().any(|o| model.starts_with(o));
+    (family && version.starts_with("7.")).then_some(Support::Untested)
+}
 
-/// The profile for a device; `None`: watch it, never configure it.
-pub fn profile(r: &Report) -> Option<&'static Profile> {
-    PROFILES.iter().find(|p| p.model == r.model && r.version.starts_with(p.firmware))
+/// A switch that can be configured: its ports as it reports them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Switch {
+    pub support: Support,
+    /// Number, and whether it can feed a device; sorted.
+    ports: Vec<(u8, bool)>,
+}
+
+/// `None`: watch it, never configure it.
+pub fn switch(r: &Report) -> Option<Switch> {
+    let support = support(&r.model, &r.version)?;
+    let mut ports: Vec<_> = r.ports.iter().map(|p| (p.idx, p.poe)).collect();
+    ports.sort_unstable();
+    let twice = ports.windows(2).any(|w| w[0].0 == w[1].0);
+    (ports.first().is_some_and(|p| p.0 != 0) && !twice).then_some(Switch { support, ports })
 }
 
 /// Which tagged VLANs a port carries.
@@ -54,6 +84,8 @@ pub struct Port {
     pub enabled: bool,
     pub untagged: u16,
     pub tagged: Tagged,
+    /// Feeds a device that asks for power, if the port can.
+    pub poe: bool,
 }
 
 /// The device's SSH login. The factory's (`ubnt` / `ubnt`) is not kept.
@@ -79,9 +111,13 @@ pub enum SwitchError {
     Uplink(u8),
     /// A name with a control character.
     Name(u8),
+    /// No PoE to switch off there.
+    Poe(u8),
+    /// Longer than a device is sent ([`MAX_CFG`]).
+    Size,
 }
 
-impl Profile {
+impl Switch {
     /// The whole configuration. `vlans`: all but [`DEFAULT_VLAN`].
     /// `uplinks`: the ports towards the router ([`uplinks`]). `management`:
     /// the VLAN of the switch's own address.
@@ -113,10 +149,18 @@ impl Profile {
             return Err(SwitchError::Vlan(management));
         }
         for (i, p) in ports.iter().enumerate() {
-            if p.idx == 0 || p.idx > self.ports || ports[..i].iter().any(|q| q.idx == p.idx) {
+            let own = self.ports.iter().find(|q| q.0 == p.idx);
+            let Some(own) = own.filter(|_| ports[..i].iter().all(|q| q.idx != p.idx)) else {
                 return Err(SwitchError::Port(p.idx));
+            };
+            // A line of its own in the text below.
+            if p.name.chars().any(char::is_control) {
+                return Err(SwitchError::Name(p.idx));
             }
-            if uplinks.contains(&p.idx) && (!p.enabled || p.untagged != DEFAULT_VLAN || p.tagged != Tagged::All) {
+            if !p.poe && !own.1 {
+                return Err(SwitchError::Poe(p.idx));
+            }
+            if uplinks.contains(&p.idx) && (!p.enabled || !p.poe || p.untagged != DEFAULT_VLAN || p.tagged != Tagged::All) {
                 return Err(SwitchError::Uplink(p.idx));
             }
             let tagged = match &p.tagged {
@@ -128,39 +172,43 @@ impl Profile {
             }
         }
 
-        let mut c = Cfg::parse(self.base).unwrap_or_default();
-        c.remove("switch.vlan");
-        c.remove("switch.port");
-        c.remove("users");
-        let mut set = |k: &str, v: &str, port| c.set(k, v).map_err(|_| SwitchError::Name(port));
-        set("users.status", "enabled", 0)?;
-        set("users.1.status", "enabled", 0)?;
-        set("users.1.name", login.name, 0)?;
-        set("users.1.password", login.password_hash, 0)?;
-        set("switch.managementvlan", &management.to_string(), 0)?;
-        set("switch.stp.version", "rstp", 0)?;
-        set("switch.stp.priority", "32768", 0)?;
-        set("switch.stp.status", "enabled", 0)?;
+        // As text, read once at the end: looking up each of some thousand
+        // lines would take long.
+        let mut text = String::from(BASE);
+        let mut set = |k: &str, v: &str| text.extend([k, "=", v, "\n"]);
+        set("users.status", "enabled");
+        set("users.1.status", "enabled");
+        set("users.1.name", login.name);
+        set("users.1.password", login.password_hash);
+        set("switch.managementvlan", &management.to_string());
+        set("switch.stp.version", "rstp");
+        set("switch.stp.priority", "32768");
+        set("switch.stp.status", "enabled");
         for (n, v) in (1..).zip(&all) {
-            set(&format!("switch.vlan.{n}.id"), &v.to_string(), 0)?;
+            set(&format!("switch.vlan.{n}.id"), &v.to_string());
             // For every port without a line of its own.
             let mode = if *v == DEFAULT_VLAN { "untagged" } else { "tagged" };
-            set(&format!("switch.vlan.{n}.mode"), mode, 0)?;
-            set(&format!("switch.vlan.{n}.status"), "enabled", 0)?;
+            set(&format!("switch.vlan.{n}.mode"), mode);
+            set(&format!("switch.vlan.{n}.status"), "enabled");
         }
-        for idx in 1..=self.ports {
+        for &(idx, poe) in &self.ports {
             let port = ports.iter().find(|p| p.idx == idx);
             let name = match port {
                 Some(p) if !p.name.is_empty() => p.name.clone(),
                 _ => format!("Port {idx}"),
             };
-            set(&format!("switch.port.{idx}.name"), &name, idx)?;
-            set(&format!("switch.port.{idx}.opmode"), "switch", idx)?;
+            set(&format!("switch.port.{idx}.name"), &name);
+            set(&format!("switch.port.{idx}.opmode"), "switch");
+            // Always said: left out, it is up to the firmware. `shutdown` is off.
+            if poe {
+                let on = port.is_none_or(|p| p.poe);
+                set(&format!("switch.port.{idx}.poe"), if on { "auto" } else { "shutdown" });
+            }
             let Some(p) = port else { continue };
             if !p.enabled {
-                set(&format!("switch.port.{idx}.status"), "disabled", idx)?;
+                set(&format!("switch.port.{idx}.status"), "disabled");
             }
-            set(&format!("switch.port.{idx}.pvid"), &p.untagged.to_string(), idx)?;
+            set(&format!("switch.port.{idx}.pvid"), &p.untagged.to_string());
             for (n, v) in (1..).zip(&all) {
                 let mode = match &p.tagged {
                     _ if *v == p.untagged => "untagged",
@@ -168,10 +216,13 @@ impl Profile {
                     Tagged::These(t) if t.contains(v) => "tagged",
                     Tagged::These(_) => "exclude",
                 };
-                set(&format!("switch.vlan.{n}.port.{idx}.mode"), mode, idx)?;
+                set(&format!("switch.vlan.{n}.port.{idx}.mode"), mode);
             }
         }
-        Ok(c)
+        if text.len() > MAX_CFG {
+            return Err(SwitchError::Size);
+        }
+        Cfg::parse(&text).map_err(|_| SwitchError::Size)
     }
 }
 
@@ -236,12 +287,14 @@ pub struct Wish {
     pub network: Option<String>,
     /// `None`: all the others.
     pub tagged: Option<Vec<String>>,
+    /// `false`: feeds nothing.
+    pub poe: bool,
 }
 
 /// Why a switch gets no configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlanError {
-    /// No [`profile`].
+    /// Not a [`switch`] that is known.
     Unknown,
     /// It reports no port towards the router, so none could be protected.
     NoUplink,
@@ -256,7 +309,7 @@ pub enum PlanError {
 impl fmt::Display for PlanError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unknown => f.write_str("this model or firmware is not known well enough to configure it"),
+            Self::Unknown => f.write_str("this model or firmware cannot be configured from here"),
             Self::NoUplink => f.write_str("the switch does not say which port leads to this router"),
             Self::NotHere(n) => write!(f, "network {n} is not on the router port this switch is connected to"),
             Self::TaggedBase(n) => {
@@ -269,6 +322,8 @@ impl fmt::Display for PlanError {
             Self::Switch(SwitchError::Vlan(1)) => f.write_str("VLAN 1 is the switch's untagged network"),
             Self::Switch(SwitchError::Vlan(v)) => write!(f, "VLAN {v} cannot be used here (twice, or too many)"),
             Self::Switch(SwitchError::Name(p)) => write!(f, "port {p}: the name cannot be used"),
+            Self::Switch(SwitchError::Poe(p)) => write!(f, "port {p} supplies no PoE"),
+            Self::Switch(SwitchError::Size) => f.write_str("too many ports and VLANs for one configuration"),
             Self::Switch(SwitchError::Login) => f.write_str("the SSH password's hash cannot be used"),
         }
     }
@@ -296,7 +351,7 @@ pub fn plan(
     wishes: &[Wish],
     login: Login<'_>,
 ) -> Result<Plan, PlanError> {
-    let profile = profile(r).ok_or(PlanError::Unknown)?;
+    let switch = switch(r).ok_or(PlanError::Unknown)?;
     let uplinks = uplinks(r, site.router);
     if uplinks.is_empty() {
         return Err(PlanError::NoUplink);
@@ -327,8 +382,8 @@ pub fn plan(
             Some(t) => Tagged::These(t.iter().map(|n| vlan(n)).collect::<Result<_, _>>()?),
         };
         let untagged = w.network.as_deref().map_or(Ok(DEFAULT_VLAN), vlan)?;
-        ports.push(Port { idx: w.idx, name: w.name.clone(), enabled: w.enabled, untagged, tagged });
+        ports.push(Port { idx: w.idx, name: w.name.clone(), enabled: w.enabled, untagged, tagged, poe: w.poe });
     }
-    let cfg = profile.config(login, &vlans, &ports, &uplinks, vlan(own)?).map_err(PlanError::Switch)?;
+    let cfg = switch.config(login, &vlans, &ports, &uplinks, vlan(own)?).map_err(PlanError::Switch)?;
     Ok(Plan { cfg, network: own.into(), waits_for: (!ready).then(|| (target.into(), to)) })
 }

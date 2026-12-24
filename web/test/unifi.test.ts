@@ -146,3 +146,37 @@ test("the management network: kept in the config, and what is untagged stays so 
   menu().value = ""; menu().dispatchEvent(new Event("change", { bubbles: true }));
   assert.deepEqual(readUnifi(), [{ mac: MAC, port: [{ port: 3, network: "iot" }] }]);
 });
+
+test("a model never tried: said, to be allowed, the first configuration and PoE", () => {
+  renderUnifiConfig([{ mac: MAC }]);
+  const ports = (mw: number) => [{ port: 1, up: true, speed: 1000, uplink: true, hosts: 9, poe: 0 },
+    { port: 2, up: true, speed: 1000, uplink: false, hosts: 0, poe: mw }, { port: 3, up: true, speed: 100, uplink: false, hosts: 1, poe: null }];
+  const lite = (o = {}) => show({ ...on(), devices: [sw({ model: "USL8LPB", support: "untested", ports: ports(4200), ...o })] });
+  lite({ config: "refused", problem: "never tried" });
+  assert.match(adopted().textContent, /USL8LPB not tried/);
+  assert.match(adopted().textContent, /only its reset button helps/);
+  const allow = adopted().querySelector('[data-key="untested"]') as any;
+  allow.checked = true; allow.dispatchEvent(new Event("change", { bubbles: true }));
+  assert.deepEqual(readUnifi(), [{ mac: MAC, untested: true }]);
+  assert.doesNotMatch(adopted().textContent, /only its reset button helps/);
+  lite({ config: "first" });
+  assert.match(adopted().textContent, /First configuration\. With the defaults only/);
+  assert.ok(!labels(adopted()).includes("Go on anyway"));
+  lite({ config: "first", problem: "not back since the first configuration (link or power): port 2" });
+  assert.ok(labels(adopted()).includes("Go on anyway"));
+  // PoE: only where the port can, never towards the router.
+  assert.equal(field("poe", 1), null);
+  assert.equal(field("poe", 3), null);
+  assert.match(adopted().querySelectorAll("table table tr")[2].textContent, /4\.2 W/);
+  pick("poe", 2, false);
+  assert.deepEqual(readUnifi(), [{ mac: MAC, untested: true, port: [{ port: 2, poe: false }] }]);
+  const want = { port: 2, poe: false }, d = (mw: number) => sw({ config: "applied", ports: ports(mw) }) as any;
+  assert.equal(mismatch(d(4200), d(4200).ports[1], want, []), "still supplies power");
+  assert.equal(mismatch(d(0), d(0).ports[1], want, []), "");
+  // No PoE at all: no column. Not to be configured: said.
+  show({ ...on(dev({ support: null, model: "USMINI" })), devices: [sw({ support: "tested" })] });
+  assert.equal(field("poe", 2), null);
+  assert.match(box().textContent, /USMINI only watched/);
+  show({ ...on(), devices: [ours({ support: null, ports: [] })] });
+  assert.match(adopted().textContent, /Watched/);
+});

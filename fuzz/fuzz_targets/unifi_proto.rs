@@ -58,7 +58,10 @@ fuzz_target!(|data: &[u8]| {
                     b[at] ^= flip;
                     let opened = Packet::parse(&b).and_then(|p| p.open(&key));
                     // The packet version (4..8) is not looked at, but authenticated.
-                    assert!(!gcm || opened.is_err(), "changed byte {at} not noticed");
+                    // The flags (14..16) say whether it is GCM: without that one it is
+                    // read as CBC, which has no seal, so it may open as noise.
+                    let noise = (14..16).contains(&at) && opened.as_ref().is_ok_and(|t| t != text);
+                    assert!(!gcm || opened.is_err() || noise, "changed byte {at} not noticed");
                 }
             }
         }

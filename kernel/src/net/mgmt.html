@@ -4318,6 +4318,7 @@
     if (d4.state === "leaving") return ["Leaving", "It is told to reset with its next report, and leaves this list once it is back in factory state."];
     if (d4.state === "reset") return ["Was reset", "It is in factory state again: adopt it again, or forget it."];
     if (d4.seen_s === null) return ["Not seen yet", "It has not reported since the router started."];
+    if (d4.support === null && d4.seen_s <= 60) return ["Watched", "It reports to this router, which cannot configure this model or firmware."];
     return d4.seen_s > 60 ? ["Not reporting", "Off, or not reachable."] : ["Connected", "It takes orders from this router."];
   }
   function waitingState(d4) {
@@ -4326,21 +4327,25 @@
   }
   var seen = (s4) => s4 === null ? "–" : s4 < 15 ? "now" : `${dur(s4)} ago`;
   var byMac = (a5, b3) => a5.mac < b3.mac ? -1 : 1;
-  var devs = new List((d4) => ({ mac: d4.mac, name: d4.name ?? "", management: d4.management ?? "" }), (f5, o5) => {
+  var devs = new List((d4) => ({ mac: d4.mac, name: d4.name ?? "", management: d4.management ?? "", untested: d4.untested === true }), (f5, o5) => {
     o5.mac = f5.mac;
     if (f5.name.trim()) o5.name = f5.name.trim();
     else delete o5.name;
     if (f5.management) o5.management = f5.management;
     else delete o5.management;
+    if (f5.untested) o5.untested = true;
+    else delete o5.untested;
     return o5;
   });
   var ports = new List(
-    (p4) => ({ name: p4.name ?? "", enabled: p4.enabled !== false, network: p4.network ?? "", tagged: !p4.tagged ? "all" : p4.tagged.length ? "some" : "none", nets: p4.tagged ?? [] }),
+    (p4) => ({ name: p4.name ?? "", enabled: p4.enabled !== false, poe: p4.poe !== false, network: p4.network ?? "", tagged: !p4.tagged ? "all" : p4.tagged.length ? "some" : "none", nets: p4.tagged ?? [] }),
     (f5, o5) => {
       if (f5.name.trim()) o5.name = f5.name.trim();
       else delete o5.name;
       if (f5.enabled) delete o5.enabled;
       else o5.enabled = false;
+      if (f5.poe) delete o5.poe;
+      else o5.poe = false;
       if (f5.network) o5.network = f5.network;
       else delete o5.network;
       if (f5.tagged === "all") delete o5.tagged;
@@ -4348,7 +4353,7 @@
       return o5;
     }
   );
-  var isDefault = (p4) => !p4.name && p4.enabled !== false && !p4.network && !p4.tagged;
+  var isDefault = (p4) => !p4.name && p4.enabled !== false && p4.poe !== false && !p4.network && !p4.tagged;
   var saved = (mac) => ports.rows.value.map((r4) => ({ r: r4, p: ports.out(r4.f, structuredClone(r4.orig)) })).filter(({ p: p4 }) => p4.mac === mac && !isDefault(p4)).sort((a5, b3) => a5.p.port - b3.p.port);
   function renderUnifiConfig(list) {
     ports.set(list.flatMap((d4) => (d4.port ?? []).map((p4) => ({ ...p4, mac: d4.mac }))));
@@ -4379,6 +4384,7 @@
   function mismatch(d4, p4, want, nets2) {
     if (d4.config !== "applied" && d4.config !== "checking" || p4.uplink) return "";
     if (want?.enabled === false) return p4.up ? "still on" : "";
+    if (want?.poe === false && p4.poe) return "still supplies power";
     const vlan = (n4) => !n4 || n4 === base(d4) ? 1 : nets2.find((x4) => x4.name === n4)?.vlan;
     const may = want?.tagged ? [want.network, ...want.tagged].map(vlan) : [1, ...nets2.map((n4) => n4.vlan)];
     const odd = (p4.vlans ?? []).filter((v4) => !may.includes(v4));
@@ -4388,6 +4394,7 @@
     none: ["", ""],
     waiting: ["Waiting", "The switch gets this with its next report, within about 10 s, after any other device that is being changed."],
     sent: ["Sent", "Waiting for the switch to confirm it. The first configuration can stop its ports for a minute."],
+    first: ["First configuration", "With the defaults only, as this model was never tried. Your settings follow once every port has been back for half a minute."],
     checking: ["Not moved yet", ""],
     applied: ["Applied", "The switch has this configuration."],
     failed: ["Failed", "The switch did not confirm it within 3 minutes. It is not sent again by itself."],
@@ -4405,6 +4412,8 @@
     };
     const [text, why] = CONFIG[d4.config ?? "none"];
     const mine = ports.rows.value.filter((r4) => r4.orig.mac === d4.mac).sort((a5, b3) => a5.orig.port - b3.orig.port);
+    const one = { rows: { value: [row] }, update: (id, k4, v4) => devs.update(id, k4, v4) };
+    const anyPoe = d4.ports.some((p4) => p4.poe != null);
     const path = (r4) => `${devPath(d4.mac)}.port[${saved(d4.mac).findIndex((s4) => s4.r.id === r4.id)}]`;
     const state = (r4) => d4.ports.find((p4) => p4.port === r4.orig.port);
     return /* @__PURE__ */ a2($2, { children: [
@@ -4421,9 +4430,17 @@
           " ",
           d4.problem ?? why,
           " ",
-          d4.config === "failed" && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "Send again" })
+          d4.config === "failed" && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "Send again" }),
+          d4.config === "first" && d4.problem && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => act("retry", d4), children: "Go on anyway" })
         ] }),
-        /* @__PURE__ */ a2(Rows, { list: { rows: { value: [row] }, update: (id, k4, v4) => devs.update(id, k4, v4) }, path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2($2, { children: [
+        d4.support === "untested" && /* @__PURE__ */ a2(Rows, { list: one, path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2("label", { class: "check", children: [
+            /* @__PURE__ */ a2(Check, { k: "untested" }),
+            /* @__PURE__ */ a2("span", { children: "Use this model though leatos was never tried with it" })
+          ] }),
+          !row.f.untested && /* @__PURE__ */ a2("p", { class: "warn", children: "Switches of this family take the same configuration as far as is known, but nobody tried this one. If it goes wrong, only its reset button helps, and its ports are down until then. leatos sends the defaults first and waits for every port to come back." })
+        ] }) }),
+        /* @__PURE__ */ a2(Rows, { list: one, path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2($2, { children: [
           /* @__PURE__ */ a2("label", { children: [
             "Name",
             /* @__PURE__ */ a2(Text, { k: "name", placeholder: d4.hostname })
@@ -4439,7 +4456,7 @@
           ] })
         ] }) }),
         /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
-          /* @__PURE__ */ a2("tr", { children: ["Port", "Link", "Name", "On", "Network", "Tagged networks"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+          /* @__PURE__ */ a2("tr", { children: ["Port", "Link", "Name", "On", ...anyPoe ? ["PoE"] : [], "Network", "Tagged networks"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
           /* @__PURE__ */ a2(Rows, { list: { rows: { value: mine }, update: (id, k4, v4) => ports.update(id, k4, v4) }, path, children: (r4) => {
             const p4 = state(r4), odd = p4 ? mismatch(d4, p4, sentPorts.find((x4) => x4.port === r4.orig.port), nets2) : "", bad = issuePaths.value.some((x4) => x4.startsWith(path(r4) + "."));
             const own = `${base(d4)} (untagged)`;
@@ -4459,8 +4476,16 @@
                 ] })
               ] }),
               /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Text, { k: "name", placeholder: `Port ${r4.orig.port}` }) }),
-              p4?.uplink ? /* @__PURE__ */ a2("td", { colSpan: 3, class: "muted", children: "Leads to this router: carries every network and stays on." }) : /* @__PURE__ */ a2($2, { children: [
+              p4?.uplink ? /* @__PURE__ */ a2("td", { colSpan: anyPoe ? 4 : 3, class: "muted", children: "Leads to this router: carries every network and stays on." }) : /* @__PURE__ */ a2($2, { children: [
                 /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Check, { k: "enabled" }) }),
+                anyPoe && /* @__PURE__ */ a2("td", { children: p4?.poe != null ? /* @__PURE__ */ a2($2, { children: [
+                  /* @__PURE__ */ a2(Check, { k: "poe" }),
+                  p4.poe > 0 && /* @__PURE__ */ a2("small", { children: [
+                    " ",
+                    (p4.poe / 1e3).toFixed(1),
+                    " W"
+                  ] })
+                ] }) : "–" }),
                 /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(Choice, { k: "network", opts: [["", own], ...names] }) }),
                 /* @__PURE__ */ a2("td", { children: [
                   /* @__PURE__ */ a2(Choice, { k: "tagged", opts: [["all", "all others"], ["none", "none"], ["some", "only…"]] }),
@@ -4488,7 +4513,11 @@
                 d4.mac
               ] })
             ] }),
-            /* @__PURE__ */ a2("td", { children: d4.model || "–" }),
+            /* @__PURE__ */ a2("td", { children: [
+              d4.model || "–",
+              d4.model && d4.support === "untested" && /* @__PURE__ */ a2("small", { title: "Same family as switches that work, but leatos was never tried with it.", children: " not tried" }),
+              d4.model && d4.support === null && /* @__PURE__ */ a2("small", { title: "This router can watch it, not configure it.", children: " only watched" })
+            ] }),
             /* @__PURE__ */ a2("td", { class: "mono", children: d4.ip ?? "–" }),
             /* @__PURE__ */ a2("td", { children: d4.network || "–" }),
             /* @__PURE__ */ a2("td", { children: d4.version || "–" }),

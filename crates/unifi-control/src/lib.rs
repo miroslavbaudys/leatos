@@ -134,6 +134,33 @@ pub enum Delivery {
     Failed,
 }
 
+/// A switch never tried before must have its links back for this long after
+/// its first configuration, before it gets another one.
+const SETTLE_MS: u64 = 30_000;
+
+/// A switch's first configuration under way ([`Control::first`]).
+#[derive(Clone, Debug)]
+struct First {
+    /// Ports with a link, and those feeding a device, before it.
+    before: Vec<(u8, bool, bool)>,
+    /// All of them are back since then.
+    good_ms: Option<u64>,
+}
+
+impl First {
+    fn of(r: &Report) -> First {
+        let state = |p: &unifi_proto::report::Port| (p.idx, p.up, p.poe_good);
+        First { before: r.ports.iter().map(state).filter(|p| p.1 || p.2).collect(), good_ms: None }
+    }
+
+    fn lost(&self, r: &Report) -> Vec<u8> {
+        let back = |&&(idx, up, fed): &&(u8, bool, bool)| {
+            r.ports.iter().any(|p| p.idx == idx && (p.up || !up) && (p.poe_good || !fed))
+        };
+        self.before.iter().filter(|p| !back(p)).map(|p| p.0).collect()
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Wanted {
     system: Cfg,
@@ -148,6 +175,7 @@ struct Wanted {
 pub struct Device {
     saved: Saved,
     wanted: Option<Wanted>,
+    first: Option<First>,
     action: Option<Reply>,
     /// Being let go ([`Control::leave`]).
     leaving: bool,
@@ -167,6 +195,7 @@ impl Device {
         Device {
             saved,
             wanted: None,
+            first: None,
             action: None,
             leaving: false,
             given_ms,
@@ -315,7 +344,7 @@ impl Control {
             (d.saved.key, d.saved.confirmed, d.reset) = (key, false, false);
             (d.leaving, d.given_ms) = (false, None);
             // All for the network it was in before the reset.
-            (d.wanted, d.report, d.place) = (None, None, None);
+            (d.wanted, d.report, d.place, d.first) = (None, None, None, None);
             return Ok(());
         }
         if !self.others(now).any(|o| o.mac == mac && o.factory) {
@@ -357,6 +386,31 @@ impl Control {
         Ok(())
     }
 
+    /// For a model that was not tried: `Some` while it may only be sent the
+    /// defaults, with the ports that lost their link or their power since.
+    /// From its first report until the defaults are applied and every port
+    /// is back for [`SETTLE_MS`]; [`Control::retry`] ends it too. Not known
+    /// any more after a restart: then `None`, it has a configuration.
+    pub fn first(&mut self, mac: Mac, now: Now) -> Option<Vec<u8>> {
+        let d = self.devices.get_mut(&mac)?;
+        let r = d.report.as_ref()?;
+        // What it was given with its key.
+        if r.cfgversion == cfgversion([0; 8]) {
+            d.first.get_or_insert_with(|| First::of(r));
+            return Some(Vec::new());
+        }
+        let applied = d.delivery() == Some(Delivery::Applied);
+        let f = d.first.as_mut()?;
+        let lost = f.lost(r);
+        if !applied || !lost.is_empty() {
+            f.good_ms = None;
+        } else if now.mono_ms.saturating_sub(*f.good_ms.get_or_insert(now.mono_ms)) >= SETTLE_MS {
+            d.first = None;
+            return None;
+        }
+        Some(lost)
+    }
+
     /// Send the device nothing (more): it keeps what it has.
     pub fn unconfigure(&mut self, mac: Mac) {
         if let Some(d) = self.devices.get_mut(&mac) {
@@ -364,9 +418,13 @@ impl Control {
         }
     }
 
-    /// Send a failed configuration again.
+    /// Send a failed configuration again, or go on after the first one
+    /// though a port is not back ([`Control::first`]).
     pub fn retry(&mut self, mac: Mac) -> Result<(), ControlError> {
         let d = self.devices.get_mut(&mac).ok_or(ControlError::Unknown)?;
+        if d.delivery() == Some(Delivery::Applied) {
+            d.first = None;
+        }
         if let Some(w) = d.wanted.as_mut().filter(|w| w.delivery == Delivery::Failed) {
             w.delivery = Delivery::Waiting;
         }

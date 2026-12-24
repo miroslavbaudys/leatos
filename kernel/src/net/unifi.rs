@@ -37,7 +37,7 @@ use proto_dns::tcp::Slot;
 use proto_http::api::UnifiAct;
 use proto_http::{Method, Parser, json_str};
 use proto_tcp::{Handle, Socket, State, Tcp};
-use unifi_control::switch::{self, Login};
+use unifi_control::switch::{self, Login, Support};
 use unifi_control::{Control, ControlError, Delivery, Now, Place, Saved, saved};
 use unifi_proto::packet::MAX_PACKET;
 use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Mac, Packet, discovery};
@@ -92,6 +92,14 @@ pub async fn store_keys(st: &mut Store, devices: &[Saved]) -> Result<(), String>
 
 fn mac_text(m: Mac) -> String {
     format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5])
+}
+
+fn support_json(s: Option<Support>) -> &'static str {
+    match s {
+        Some(Support::Tested) => "\"tested\"",
+        Some(Support::Untested) => "\"untested\"",
+        None => "null",
+    }
 }
 
 fn random() -> [u8; 16] {
@@ -252,6 +260,9 @@ pub struct Unifi {
     /// Devices to be moved to another network: which, and its VLAN if it
     /// does not reach them yet.
     moves: BTreeMap<Mac, (String, Option<u16>)>,
+    /// Devices of a model never tried that are only sent the defaults yet,
+    /// with the ports not back since ([`Control::first`]).
+    firsts: BTreeMap<Mac, Vec<u8>>,
     /// Since when a device names no uplink port.
     no_uplink: BTreeMap<Mac, u64>,
     reports: u64,
@@ -265,7 +276,7 @@ fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), no_uplink: BTreeMap::new(), reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), reports: 0, announcements: 0 };
         me.reconfigure(hosts, links);
         me
     }
@@ -375,10 +386,22 @@ impl Unifi {
     fn configure(&mut self, mac: Mac) {
         self.problems.remove(&mac);
         self.moves.remove(&mac);
+        self.firsts.remove(&mac);
         let c = config::get();
         let Some(dev) = c.unifi.devices.iter().find(|d| d.mac.0 == mac) else {
             return self.control.unconfigure(mac);
         };
+        let untested = self.control.device(mac).and_then(|d| d.report.as_ref()).and_then(switch::switch).is_some_and(|s| s.support == Support::Untested);
+        if untested && !dev.untested {
+            self.control.unconfigure(mac);
+            self.problems.insert(mac, "leatos was never tried with this model".into());
+            return;
+        }
+        let first = if untested { self.control.first(mac, now()) } else { None };
+        let only_defaults = first.is_some();
+        if let Some(lost) = first {
+            self.firsts.insert(mac, lost);
+        }
         let Some(d) = self.control.device(mac) else { return };
         let (Some(report), Some(place), tagged) = (&d.report, &d.place, d.tagged()) else { return };
         let lans = config::networks();
@@ -387,12 +410,14 @@ impl Unifi {
         let wishes: Vec<switch::Wish> = dev
             .ports
             .iter()
+            .filter(|_| !only_defaults)
             .map(|p| switch::Wish {
                 idx: p.port,
                 name: p.name.clone(),
                 enabled: p.enabled,
                 network: p.network.clone(),
                 tagged: p.tagged.clone(),
+                poe: p.poe,
             })
             .collect();
         let hash = c.unifi.ssh_password_hash.as_deref().filter(|h| !h.is_empty());
@@ -402,7 +427,7 @@ impl Unifi {
         let login = Login { name: USER, password_hash: hash.unwrap_or(&locked) };
         let Some(router) = self.nets.iter().find(|n| n.name == here.name).map(|n| n.mac) else { return };
         let site = switch::Site { here: &here.name, nets: &nets, router, tagged };
-        let plan = switch::plan(report, site, dev.management.as_deref(), &wishes, login);
+        let plan = switch::plan(report, site, dev.management.as_deref().filter(|_| !only_defaults), &wishes, login);
         if plan == Err(switch::PlanError::NoUplink) {
             let since = *self.no_uplink.entry(mac).or_insert_with(now_ms);
             if now_ms().saturating_sub(since) < UPLINK_MS {
@@ -525,6 +550,10 @@ impl Unifi {
             Some(Delivery::Applied) => "applied",
             Some(Delivery::Failed) => "failed",
         };
+        if let (Some(Delivery::Applied), Some(lost)) = (d.delivery(), self.firsts.get(&d.mac())) {
+            let list = lost.iter().map(|p| format!("{p}")).collect::<Vec<_>>().join(", ");
+            return ("first", (!lost.is_empty()).then(|| format!("not back since the first configuration (link or power): port {list}")));
+        }
         match (d.delivery(), self.moves.get(&d.mac())) {
             // It has all but the move.
             (Some(Delivery::Applied), Some((name, Some(vlan)))) => (
@@ -565,7 +594,7 @@ impl Unifi {
             .others(now)
             .map(|o| {
                 format!(
-                    "{{\"mac\":\"{}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":\"{}\",\"network\":{},\"factory\":{},\"reports\":{},\"seen_s\":{}}}",
+                    "{{\"mac\":\"{}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":\"{}\",\"network\":{},\"factory\":{},\"reports\":{},\"seen_s\":{},\"support\":{}}}",
                     mac_text(o.mac),
                     json_str(&o.model),
                     json_str(&o.version),
@@ -574,7 +603,8 @@ impl Unifi {
                     json_str(&o.place.network),
                     o.factory,
                     o.informs,
-                    now.mono_ms.saturating_sub(o.seen_ms) / 1000
+                    now.mono_ms.saturating_sub(o.seen_ms) / 1000,
+                    support_json(switch::support(&o.model, &o.version))
                 )
             })
             .collect();
@@ -590,13 +620,14 @@ impl Unifi {
                     (.., true) => "adopted",
                     _ => "adopting",
                 };
+                let kind = r.and_then(switch::switch);
                 // Its untagged network.
                 let base = self.base(d);
                 let router = d.place.as_ref().and_then(|p| self.nets.iter().find(|n| n.name == p.network)).map_or([0; 6], |n| n.mac);
                 let uplinks = r.map(|r| switch::uplinks(r, router)).unwrap_or_default();
-                // Only what can be set, so at most a profile's ports.
+                // Only what can be set, so of a switch.
                 let ports: Vec<String> = r
-                    .filter(|r| switch::profile(r).is_some())
+                    .filter(|_| kind.is_some())
                     .map_or(&[][..], |r| &r.ports)
                     .iter()
                     .map(|p| {
@@ -605,19 +636,22 @@ impl Unifi {
                         vlans.sort_unstable();
                         vlans.dedup();
                         format!(
-                            "{{\"port\":{},\"up\":{},\"speed\":{},\"uplink\":{},\"hosts\":{},\"vlans\":{vlans:?}}}",
+                            "{{\"port\":{},\"up\":{},\"speed\":{},\"uplink\":{},\"hosts\":{},\"vlans\":{vlans:?},\"poe\":{}}}",
                             p.idx,
                             p.up,
                             p.speed,
                             uplinks.contains(&p.idx),
-                            p.hosts.len()
+                            p.hosts.len(),
+                            // Milliwatts it feeds a device; null: it cannot.
+                            if p.poe { format!("{}", p.poe_mw) } else { "null".into() }
                         )
                     })
                     .collect();
                 let (config, problem) = self.config_state(d);
                 format!(
-                    "{{\"mac\":\"{}\",\"config\":\"{config}\",\"problem\":{},\"base\":{},\"ports\":[{}],\"state\":\"{state}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
+                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"ports\":[{}],\"state\":\"{state}\",\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
                     mac_text(d.mac()),
+                    support_json(kind.as_ref().map(|k| k.support)),
                     problem.map_or("null".into(), |p| json_str(&p)),
                     base.map_or("null".into(), |b| json_str(&b)),
                     ports.join(","),

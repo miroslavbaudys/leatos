@@ -243,10 +243,12 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   10001); fuzz target `unifi_proto`.
 - `unifi-control`: which device is ours, with which key, and the answer to each report
   (`Control::inform`; a key is saved before it is sent, the factory key never gets a
-  configuration, an unconfirmed configuration is sent 3 times), `switch` (`Profile::config`: a
-  switch's `system_cfg` from port VLANs, only for models in `profiles/`; the uplink port cannot be
-  changed), `saved` (the store's record of the keys); `leave` drops a device only once it is seen in
-  factory state and was silent with its key; fuzz target `unifi_control`;
+  configuration, an unconfirmed configuration is sent 3 times), `switch` (`Switch::config`: a
+  switch's `system_cfg` from port VLANs and PoE, one for all models, ports from the report;
+  `support`: tested, untested or only watched; `Control::first`: an untested one starts with the
+  defaults, docs/unifi-devices.md §10; the uplink port cannot be changed),
+  `saved` (the store's record of the keys); `leave` drops a device only once it is seen in factory
+  state and was silent with its key; fuzz target `unifi_control`;
   tried on devices with `tools/unifi-tool`; `switch::plan`: a switch's
   configuration from its report and the router's networks (`Site`, and the management network: moved
   only once the switch hears the router there, docs/unifi-devices.md §9).

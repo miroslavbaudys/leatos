@@ -24,17 +24,19 @@ fn plan(data: &[u8]) {
     let heard = (next() % 10, next(), next());
     let host = Host { mac: ROUTER, vlan: u16::from(heard.1) * 20, age_secs: u32::from(heard.2), ..Host::default() };
     let ports: Vec<Port> = (1..=8)
-        .map(|idx| Port { idx, uplink: idx == uplink, hosts: (idx == heard.0).then(|| host.clone()).into_iter().collect(), ..Port::default() })
+        .map(|idx| Port { idx, uplink: idx == uplink, poe: idx <= heard.2 % 9, hosts: (idx == heard.0).then(|| host.clone()).into_iter().collect(), ..Port::default() })
         .collect();
     let cfgversion = format!("{:x}000000000000000", next() % 16);
-    let r = Report { cfgversion, model: "USC8".into(), version: "7.6.11.1".into(), ports, ..Report::default() };
+    let r = Report { cfgversion, model: "USL8LPB".into(), version: "7.6.11.1".into(), ports, ..Report::default() };
     const NAMES: [&str; 4] = ["a", "b", "c", "gone"];
     let nets: Vec<Net<'_>> = NAMES[..3].iter().map(|name| Net { name, vlan: u16::from(next()) * 20 }).collect();
     let wishes: Vec<Wish> = (0..next() % 10)
         .map(|_| {
             let (idx, net, tagged) = (next() % 10, next(), next());
+            let poe = tagged & 64 == 0;
             Wish {
                 idx,
+                poe,
                 name: String::from_utf8_lossy(&[next(), next()]).into_owned(),
                 enabled: net & 128 == 0,
                 network: NAMES.get(usize::from(net % 5)).map(|n| n.to_string()),
@@ -60,6 +62,11 @@ fn plan(data: &[u8]) {
     assert!((1..=8).contains(&uplink));
     assert_eq!((c.get("users.1.password"), c.get("sshd.status")), (Some("$6$a$b"), Some("enabled")));
     assert_eq!(c.get(&format!("switch.port.{uplink}.status")), None);
+    // Said for every port that can, never off towards the router.
+    for p in &r.ports {
+        let poe = c.get(&format!("switch.port.{}.poe", p.idx));
+        assert!(poe.is_some() == p.poe && (p.idx != uplink || poe != Some("shutdown")));
+    }
     for n in 1..=4 {
         let mode = c.get(&format!("switch.vlan.{n}.port.{uplink}.mode"));
         assert!(mode.is_none_or(|m| m == if n == 1 { "untagged" } else { "tagged" }));
@@ -166,6 +173,7 @@ fuzz_target!(|data: &[u8]| {
                     }
                     3 if op & 8 != 0 => drop(c.retry(m)),
                     3 => c.unconfigure(m),
+                    0 => drop(c.first(m, now)),
                     _ => c.expire(now),
                 }
                 if op & 32 != 0 {

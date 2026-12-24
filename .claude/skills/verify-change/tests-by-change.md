@@ -38,7 +38,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | connection quality (`net/connection_quality.rs`, `crates/connection-quality`), the router's pings (`net::local`) | `connection-test.sh` (also x86_64, TCG) and its controls |
 | traffic per device (`net/traffic.rs`, `crates/traffic`, `take_traffic`), housekeeping | `LAB_TRAFFIC=1` (also x86_64, `QEMU_SMP=4`, `LAB_PPPOE=pap`) and its controls: `scripts/matrix/traffic.txt`; fuzz `traffic` |
 | mDNS, services, multicast | `LAB_MDNS=1` |
-| UniFi devices and switch ports (`net/unifi.rs`, `crates/unifi-*`), DNS names of the router, zone services | `LAB_UNIFI=1` (also x86_64, TCG) and its control, `unifi-test.sh` (also x86_64, `QEMU_SMP=4`, igb): `scripts/matrix/unifi.txt`; fuzz `unifi_proto`, `unifi_control` |
+| UniFi devices and switch ports (`net/unifi.rs`, `crates/unifi-*`), DNS names of the router, zone services | `LAB_UNIFI=1` (also x86_64, TCG) and its control, `unifi-test.sh` (also x86_64, `QEMU_SMP=4`, igb, `UNIFI_TEST_MODEL`): `scripts/matrix/unifi.txt`; fuzz `unifi_proto`, `unifi_control` |
 | qdisc, classification | `LAB_ACK=1` |
 | qdisc, queue limits, packet pool | `LAB_SWARM=1` |
 | ingress shaper (`qdisc::shaper`), datapath ingress | `LAB_FLOOD=1` (control `LAB_ROUTER_ARGS=ingress_failsafe=0`) |

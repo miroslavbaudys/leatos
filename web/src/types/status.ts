@@ -107,9 +107,9 @@ export interface Status {
 
 /** A UniFi device of ours; empty texts until it has reported since the start. */
 export interface UnifiDevice {
-  mac: string; state: "adopting" | "adopted" | "reset" | "leaving";
+  mac: string; state: "adopting" | "adopted" | "reset" | "leaving"; support?: UnifiSupport;
   /** Its configuration ([[unifi.device]]); none: not configured from here; problem: why it is refused. */
-  config?: "none" | "refused" | "waiting" | "sent" | "checking" | "applied" | "failed"; problem?: string | null;
+  config?: "none" | "refused" | "waiting" | "sent" | "first" | "checking" | "applied" | "failed"; problem?: string | null;
   /** The network that is untagged for it; not the one it is in after a move to a tagged one. */
   base?: string | null;
   /** Of a switch whose ports can be set; hosts: devices seen on it. */
@@ -119,10 +119,14 @@ export interface UnifiDevice {
 }
 export interface UnifiPort { port: number; up: boolean; speed: number; uplink: boolean; hosts: number;
   /** VLANs its devices were heard in within 30 s; 1: the switch's own network. */
-  vlans?: number[] }
+  vlans?: number[];
+  /** Milliwatts it feeds a device; null: it cannot. */
+  poe?: number | null }
+/** Can leatos configure it: tried, same family but never tried, or null: only watched. */
+export type UnifiSupport = "tested" | "untested" | null;
 /** A UniFi device that is not ours (kernel/src/net/unifi.rs); its texts come from the device. */
 export interface UnifiWaiting {
-  mac: string; model: string; version: string; hostname: string; ip: string; network: string;
+  mac: string; support?: UnifiSupport; model: string; version: string; hostname: string; ip: string; network: string;
   /** In factory state. */
   factory: boolean;
   /** It reports to this router. */

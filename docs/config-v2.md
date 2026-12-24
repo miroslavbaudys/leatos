@@ -141,10 +141,12 @@ enabled = true              # look for UniFi devices; default false; live
 # [[unifi.device]]          # a switch whose ports are set from here (unifi-devices.md §2, §8)
 # mac = "02:00:00:00:00:08"
 # management = "mgmt"       # its own address in this network (VLAN); default untagged (§9)
+# untested = true           # a model never tried with leatos: use it anyway (§10)
 # [[unifi.device.port]]
 # port = 3
 # network = "iot"
 # tagged = []
+# poe = false               # feeds no device; default true; only on a port with PoE
 
 [traffic]                   # left out while it holds the default (docs/traffic.md)
 enabled = true              # traffic per device; default false; live
