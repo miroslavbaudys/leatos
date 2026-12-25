@@ -42,7 +42,7 @@
 //!   erases it and reboots into the previous record. No save while a trial
 //!   is pending (it would overwrite the only confirmed record).
 //!
-//! - `POST /api/unifi/{adopt,forget,drop,retry}?mac=…`: a UniFi device
+//! - `POST /api/unifi/{adopt,forget,drop,retry,restart}?mac=…`: a UniFi device
 //!   (docs/unifi-devices.md §7); 409 with the reason if it cannot be.
 //!   `POST /api/unifi/take?mac=…`: another controller's; body = its key (§11).
 //!   `POST /api/unifi/settings?mac=…`: body = `/tmp/system.cfg` of a switch;

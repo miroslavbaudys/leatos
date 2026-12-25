@@ -4524,6 +4524,29 @@
       if (await ask("Remove it now?", `${name(d4)} has not been seen in factory state. If it still has this router's key, only its reset button frees it.`, "Remove", true)) await act("drop", d4);
     } else if (await ask("Forget this device?", `${name(d4)} is reset to factory settings: its configuration is gone and its network stops for a minute or two.`, "Reset and forget", true)) await act("forget", d4);
   }
+  var restarts = y2({});
+  var restarting2 = (d4) => {
+    const ago2 = (Date.now() - (restarts.value[d4.mac] ?? 0)) / 1e3;
+    return ago2 < 300 && !(d4.seen_s !== null && d4.uptime_s + d4.seen_s < ago2);
+  };
+  function behind(d4, all) {
+    const found = /* @__PURE__ */ new Set(), todo = [d4];
+    for (let x4 = todo.pop(); x4; x4 = todo.pop()) {
+      const macs = (x4.ports ?? []).filter((p4) => !p4.uplink).flatMap((p4) => pluggedIn(p4, all));
+      for (const o5 of all) if (o5 !== d4 && !found.has(o5) && (macs.includes(o5.mac) || parentOf(o5) === x4)) {
+        found.add(o5);
+        todo.push(o5);
+      }
+    }
+    return [...found];
+  }
+  async function restart(d4) {
+    const also = behind(d4, last?.unifi?.devices ?? []).map(shown2).sort();
+    const text = `${shown2(d4)} and everything connected through it is offline for a few minutes. It keeps its settings.` + (also.length ? ` These UniFi devices are behind it: ${also.join(", ")}.` : "") + (d4.ports?.some((p4) => p4.poe) ? " Devices it powers over the cable restart, too." : "");
+    if (!await ask("Restart this device?", text, "Restart", true)) return;
+    restarts.value = { ...restarts.value, [d4.mac]: Date.now() };
+    if (await act("restart", d4)) restarts.value = { ...restarts.value, [d4.mac]: 0 };
+  }
   function adoptedState(d4) {
     if (d4.state === "adopting") return ["Adopting", "Taking its key: a minute or two."];
     if (d4.state === "leaving") return ["Leaving", "It is told to reset with its next report, and leaves this list once it is back in factory state."];
@@ -5175,6 +5198,7 @@
   var shown2 = (d4) => devRow(d4.mac)?.f.name.trim() || d4.hostname || d4.mac;
   var away = (d4) => d4.seen_s === null || d4.seen_s > 60;
   function State({ d: d4 }) {
+    if (restarting2(d4)) return /* @__PURE__ */ a2("span", { class: "pill acc", title: "It was told to restart. It is back in a few minutes.", children: "Restarting" });
     const [text, why] = adoptedState(d4), c4 = devRow(d4.mac) && d4.state === "adopted" && !away(d4) ? d4.config : void 0;
     if (["failed", "refused", "lost"].includes(c4)) return /* @__PURE__ */ a2("span", { class: "pill bad", title: d4.problem ?? CONFIG[c4][1], children: "Needs a look" });
     if (["waiting", "sent", "first", "checking"].includes(c4)) return /* @__PURE__ */ a2("span", { class: "pill acc", title: d4.problem ?? CONFIG[c4][1], children: c4 === "checking" ? CONFIG[c4][0] : "Updating" });
@@ -5256,6 +5280,7 @@
       ] }),
       /* @__PURE__ */ a2("div", { class: "row ofoot", children: [
         /* @__PURE__ */ a2("span", { class: "grow" }),
+        d4.state === "adopted" && !away(d4) && /* @__PURE__ */ a2("button", { type: "button", class: "plain", disabled: restarting2(d4), onClick: () => restart(d4), children: "Restart" }),
         d4.state === "adopted" && !d4.foreign && away(d4) && /* @__PURE__ */ a2("button", { type: "button", class: "plain dangertext", onClick: () => removeAway(d4), children: "Remove from the list" }),
         /* @__PURE__ */ a2("button", { type: "button", class: "plain dangertext", onClick: () => forget(d4), children: forgetText(d4) })
       ] })

@@ -96,6 +96,8 @@ pub enum UnifiAct {
     Retry,
     /// Disconnect this client of an access point, so that it connects again.
     Kick([u8; 6]),
+    /// Restart it.
+    Restart,
 }
 
 fn mac(s: &str) -> Option<[u8; 6]> {
@@ -168,6 +170,7 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/unifi/forget" => (Post, Route::Unifi(UnifiAct::Forget, [0; 6])),
         "/api/unifi/drop" => (Post, Route::Unifi(UnifiAct::Drop, [0; 6])),
         "/api/unifi/retry" => (Post, Route::Unifi(UnifiAct::Retry, [0; 6])),
+        "/api/unifi/restart" => (Post, Route::Unifi(UnifiAct::Restart, [0; 6])),
         "/api/unifi/kick" => (Post, Route::Unifi(UnifiAct::Kick([0; 6]), [0; 6])),
         "/api/unifi/ssh" => (Get, Route::UnifiSsh),
         "/api/traffic" => (Get, Route::Traffic),
@@ -391,6 +394,7 @@ mod tests {
         ("/api/unifi/forget", UnifiAct::Forget),
         ("/api/unifi/drop", UnifiAct::Drop),
         ("/api/unifi/retry", UnifiAct::Retry),
+        ("/api/unifi/restart", UnifiAct::Restart),
     ];
 
     /// The routes that need a parameter: as [`API`]'s tests.

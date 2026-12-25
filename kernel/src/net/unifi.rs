@@ -464,6 +464,7 @@ impl Unifi {
             UnifiAct::Retry => c.retry(mac),
             // No key changes, so nothing is stored for it.
             UnifiAct::Kick(client) => c.kick(mac, client),
+            UnifiAct::Restart => c.restart(mac, now()),
         };
         r.map(|()| c).map_err(|e| match e {
             ControlError::Full => format!("at most {} devices", unifi_control::MAX_DEVICES),
@@ -472,6 +473,8 @@ impl Unifi {
                 format!("{}: no device of another controller that reported here in the last 2 minutes", mac_text(mac))
             }
             ControlError::NoClient => "that client is not connected to this access point any more".into(),
+            ControlError::Away => "it does not report to this router now, so it cannot be told to restart".into(),
+            ControlError::Updating => "it is being changed right now: restart it once that is done".into(),
             ControlError::Busy => "too many clients at once: try again in a minute".into(),
             ControlError::FactoryKey => "that is the key of every device in factory state".into(),
             ControlError::NotWaiting => {

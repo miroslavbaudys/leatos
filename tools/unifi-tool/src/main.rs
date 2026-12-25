@@ -593,6 +593,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
         let json: serde_json::Value = serde_json::from_slice(&json).map_err(|e| e.to_string())?;
         match json["_type"].as_str() {
             Some("noop") => {}
+            Some("reboot") => println!("fake: restart"),
             Some("setdefault") => {
                 println!("fake: reset");
                 (key, version, system) = (Key::FACTORY, "?".into(), Cfg::new());

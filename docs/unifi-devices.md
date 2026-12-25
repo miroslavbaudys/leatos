@@ -610,3 +610,42 @@ connects to a parent; others can connect to it, too.
   weak signal; the client joined the nearer UK Ultra within half a minute.
 - **Tests**: unit tests, fuzz `unifi_control`, `UNIFI_TEST_MODEL="U7UKU 0 0"
   scripts/unifi-test.sh`, `web/test/unifi.test.ts`.
+
+## 20. Restarting a device: as built in QEMU (2026-12-25)
+
+- *Restart* in a device's details: `POST /api/unifi/restart?mac=...` (login), sent as `reboot`
+  (`reboot_type` = `soft`) with its next report. The page asks first and names the UniFi devices
+  behind it, by cable or mesh.
+- Refused (409) for one that does not report, and while it takes a key or settings. If it falls
+  silent right after it was asked, it is not restarted when it comes back later.
+- Not seen on a real device by this command yet, nor a restart of one in a management network.
+- **Tests**: unit tests, fuzz `unifi_control`, `scripts/unifi-test.sh`, `web/test/unifi.test.ts`.
+
+## 21. Next features: analysis (2026-12-25)
+
+From reports of real devices (U6 Pro 8.8.16, UK Ultra 6.8.2, USW-Lite-8-PoE and USW Flex 7.6.11).
+Order of work: A = 4, 2; B = 5, 1; C = 3, 7; D = 8, 6 once their settings are known.
+
+1. **A client with a weak signal connects again by itself**: `kick-sta` works (§19). An access point
+   does not report how well *another* one hears a client, so the only proof that it can do better is
+   that it did: the history (5). Kicked only when weak for minutes, heard clearly better at another
+   access point that is up and has its network, and with a wait that doubles when it comes back to
+   the same one. Never one on the mesh link.
+2. **PoE off and on**: no command needed. The configuration already has `switch.port.N.poe`; leatos
+   sends it off, waits until the report says so, and sends the normal one again. The wish is in
+   memory only, so a router that restarts in between makes the normal configuration: the port cannot
+   stay off. Not for a port that leads to the router.
+3. **Warnings**: a device silent, a port with new `rx_errors` / `tx_errors` or whose
+   `link_down_count` keeps growing, a link slower than before, an access point with a cable that
+   reports `vwirestaN` as its uplink. On the overview, with a time; messages to a phone later.
+4. **Blink**: `set-locate` / `unset-locate`; the report has `locating`, so the page shows what the
+   device does. Off by itself after some minutes.
+5. **History of clients**: from `sta_table` (`uptime`, `signal`, `tx_retries`): which access point,
+   since when, signal over time; bounded, in memory, later on the data partition as traffic is.
+6. **Choice of the mesh parent**: the lines for it are not known. A UniFi access point takes it as a
+   preference.
+7. **Channels**: `scan_table` (neighbors: channel, width, signal, age) and `athstats` (`cu_interf` =
+   others) on all; `spectrum_table` (use per channel) on the U6 Pro only, and as old as its last
+   scan. A suggestion, never changed by itself.
+8. **Block a client**: every network has `mac_acl` with `policy=deny` and an empty list; how an entry
+   is written is not known. A device that makes up its MAC address comes back with another one.

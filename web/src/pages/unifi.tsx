@@ -18,7 +18,7 @@ import { readNets } from "./networks";
 import type { UnifiDeviceCfg, UnifiPortCfg, UnifiRadioCfg, UnifiWifiCfg, WifiBand } from "../types/config";
 import type { Status, UnifiDevice, UnifiPort, UnifiWaiting, UnifiWifi } from "../types/status";
 
-type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick";
+type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick" | "restart";
 
 async function act(what: Act, d: { mac: string }, key?: string, client?: string) {
   let text = "The router does not answer.";
@@ -145,6 +145,31 @@ async function forget(d: UnifiDevice) {
   } else if (d.state === "leaving") {
     if (await ask("Remove it now?", `${name(d)} has not been seen in factory state. If it still has this router's key, only its reset button frees it.`, "Remove", true)) await act("drop", d);
   } else if (await ask("Forget this device?", `${name(d)} is reset to factory settings: its configuration is gone and its network stops for a minute or two.`, "Reset and forget", true)) await act("forget", d);
+}
+
+/** Asked to restart, and when: until it reports that it has started since, five minutes at most. */
+const restarts = signal<Record<string, number>>({});
+const restarting = (d: UnifiDevice) => {
+  const ago = (Date.now() - (restarts.value[d.mac] ?? 0)) / 1000;
+  return ago < 300 && !(d.seen_s !== null && d.uptime_s + d.seen_s < ago);
+};
+/** The other devices that reach the router through this one, by cable or mesh. */
+export function behind(d: UnifiDevice, all: UnifiDevice[]): UnifiDevice[] {
+  const found = new Set<UnifiDevice>(), todo = [d];
+  for (let x = todo.pop(); x; x = todo.pop()) {
+    const macs = (x.ports ?? []).filter((p) => !p.uplink).flatMap((p) => pluggedIn(p, all));
+    for (const o of all) if (o !== d && !found.has(o) && (macs.includes(o.mac) || parentOf(o) === x)) { found.add(o); todo.push(o); }
+  }
+  return [...found];
+}
+async function restart(d: UnifiDevice) {
+  const also = behind(d, last?.unifi?.devices ?? []).map(shown).sort();
+  const text = `${shown(d)} and everything connected through it is offline for a few minutes. It keeps its settings.`
+    + (also.length ? ` These UniFi devices are behind it: ${also.join(", ")}.` : "")
+    + (d.ports?.some((p) => p.poe) ? " Devices it powers over the cable restart, too." : "");
+  if (!await ask("Restart this device?", text, "Restart", true)) return;
+  restarts.value = { ...restarts.value, [d.mac]: Date.now() };
+  if (await act("restart", d)) restarts.value = { ...restarts.value, [d.mac]: 0 };
 }
 
 /** State, and what it means. A device reports about every 10 s. */
@@ -588,6 +613,7 @@ const shown = (d: UnifiDevice) => devRow(d.mac)?.f.name.trim() || d.hostname || 
 const away = (d: UnifiDevice) => d.seen_s === null || d.seen_s > 60;
 /** Its state as a coloured word; a configuration on its way, or one that needs a look, comes first. */
 function State({ d }: { d: UnifiDevice }) {
+  if (restarting(d)) return <span class="pill acc" title="It was told to restart. It is back in a few minutes.">Restarting</span>;
   const [text, why] = adoptedState(d), c = devRow(d.mac) && d.state === "adopted" && !away(d) ? d.config : undefined;
   if (["failed", "refused", "lost"].includes(c)) return <span class="pill bad" title={d.problem ?? CONFIG[c][1]}>Needs a look</span>;
   if (["waiting", "sent", "first", "checking"].includes(c)) return <span class="pill acc" title={d.problem ?? CONFIG[c][1]}>{c === "checking" ? CONFIG[c][0] : "Updating"}</span>;
@@ -628,6 +654,7 @@ function Details({ d }: { d: UnifiDevice }) {
       {ssh && line("SSH", <><code>ssh leatos@{d.ip}</code> <a href="#/unifi/settings">password</a></>)}
     </table>
     <div class="row ofoot"><span class="grow"></span>
+      {d.state === "adopted" && !away(d) && <button type="button" class="plain" disabled={restarting(d)} onClick={() => restart(d)}>Restart</button>}
       {d.state === "adopted" && !d.foreign && away(d) && <button type="button" class="plain dangertext" onClick={() => removeAway(d)}>Remove from the list</button>}
       <button type="button" class="plain dangertext" onClick={() => forget(d)}>{forgetText(d)}</button></div>
   </div>;

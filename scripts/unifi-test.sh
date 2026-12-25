@@ -381,6 +381,8 @@ cp "$WORK/resp" "$WORK/backup.toml"
 
 echo "== configure"
 check "a device the config does not name is sent nothing" "none 0 $PORTS" "$(config state) $(sent) $(config ports)"
+check "restarted on request, once; not an unknown one, not without a login" "200 409 401 1" \
+  "$(act restart "$MAC") $(act restart 02:00:00:00:00:77) $(code -X POST "$URL/api/unifi/restart?mac=$MAC") $(for _ in $(seq 1 8); do grep -q '^fake: restart' "$WORK/fake.log" && break; sleep 1; done; sleep 3; grep -c '^fake: restart' "$WORK/fake.log" || true)"
 if [[ "$MODEL" != U[A7]* ]]; then
   check "  ... what says it is plugged into port 1, and nothing at port 2 (control)" "['02:00:00:00:00:98'] []" \
     "$(python3 -I -c 'import json,sys; print(*[p["connected"] for p in json.load(open(sys.argv[1]))["unifi"]["devices"][0]["ports"][:2]])' "$WORK/status" 2>&1 | tail -1)"

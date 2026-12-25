@@ -2,7 +2,7 @@
 import "./dom.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fillIn, fillInWifi, goTo, keyIn, placeOf, pluggedIn, showLogin, mismatch, missing, readUnifi, readWifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
+import { behind, fillIn, fillInWifi, goTo, keyIn, placeOf, pluggedIn, showLogin, mismatch, missing, readUnifi, readWifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
 import { renderNets } from "../src/pages/networks";
 import { pageOf } from "../src/nav";
 import { fullStatus } from "./status-full";
@@ -60,7 +60,7 @@ test("adopted devices: state and buttons", () => {
   show(on());
   assert.ok((document.getElementById("unificard") as any).hidden);
   for (const [o, state, buttons] of [
-    [{}, /Connected/, ["Forget"]], [{ seen_s: 90 }, /Not reporting/, ["Remove from the list", "Forget"]],
+    [{}, /Connected/, ["Restart", "Forget"]], [{ seen_s: 90 }, /Not reporting/, ["Remove from the list", "Forget"]],
     [{ seen_s: null, model: "", hostname: "", ip: null, network: "" }, /Not seen yet/, ["Remove from the list", "Forget"]],
     [{ state: "adopting" }, /Adopting/, ["Forget"]], [{ state: "reset" }, /Was reset/, ["Adopt again", "Forget"]],
     [{ state: "leaving" }, /Leaving/, ["Remove now"]],
@@ -73,7 +73,7 @@ test("adopted devices: state and buttons", () => {
     assert.match(adopted().textContent, state);
     assert.deepEqual(labels(adopted()), buttons);
     // What removes a device never looks like the main action.
-    assert.equal(adopted().querySelectorAll("button.plain.dangertext").length, buttons.filter((b) => b !== "Adopt again").length);
+    assert.equal(adopted().querySelectorAll("button.plain.dangertext").length, buttons.filter((b) => b !== "Adopt again" && b !== "Restart").length);
     goTo("");
   }
 });
@@ -213,7 +213,7 @@ test("another controller's device: taken over with its key", () => {
   }
   show({ ...on(), devices: [ours({ foreign: true })] });
   assert.match(adopted().textContent, /Taken over/);
-  assert.deepEqual(labels(adopted()), ["Let go"], "never a reset by mistake");
+  assert.deepEqual(labels(adopted()), ["Restart", "Let go"], "never a reset by mistake");
   show({ ...on(), devices: [ours({ foreign: true, state: "reset" })] });
   assert.deepEqual(labels(adopted()), ["Adopt again", "Forget"]);
 });
@@ -330,6 +330,45 @@ test("no management network for one with Mesh Connect, but a way back", () => {
   assert.deepEqual([...back.options].map((o: any) => o.value), ["", "iot"]);
   assert.match(adopted().textContent, /has to be in lan: choose that/);
   renderUnifiConfig([]);
+});
+
+test("Restart names what is behind the device and says so until it is back", async () => {
+  const [sw1, sw2, ap, child] = ["01", "02", "03", "04"].map((n) => `02:00:00:00:00:${n}`), g = globalThis as any, was = g.fetch, now = Date.now, asked: string[] = [];
+  const p = (port: number, o = {}) => ({ port, up: true, speed: 1000, uplink: false, hosts: 1, vlans: [1], connected: [] as string[], poe: null as number | null, ...o });
+  const w = { ssid: "vwire-1", band: "na", up: true, channel: 48, width: 40, power: 17, mesh: true, bssid: "ea:00:00:00:02:01", clients: [] as any[] };
+  const devices = (o = {}) => [
+    ours({ mac: sw1, hostname: "Main", uptime_s: 9000, seen_s: 1, ports: [p(1, { uplink: true }), p(2, { connected: [sw2], poe: 4000 })], ...o }),
+    ours({ mac: sw2, hostname: "Flex", ports: [p(1, { uplink: true, connected: [sw1] }), p(5, { connected: [ap] })] }),
+    ours({ mac: ap, hostname: "Office", model: "UAP6MP", ports: [], wifis: [w] }),
+    ours({ mac: child, hostname: "Garden", model: "U7UKU", ports: [], by_radio: true, joined: w.bssid, wifis: [] })];
+  const page = (o = {}) => { const list = devices(o); show({ ...on(), devices: list }); return list; };
+  const button = () => [...adopted().querySelectorAll("button")].find((b: any) => b.textContent === "Restart") as any;
+  renderUnifiConfig([]);
+  const all = page(), names = (i: number) => behind(all[i], all).map((d) => d.hostname).sort();
+  assert.deepEqual([names(0), names(1), names(2), names(3)], [["Flex", "Garden", "Office"], ["Garden", "Office"], ["Garden"], []]);
+  open(sw1);
+  g.fetch = async (path: string, o: any) => { asked.push(`${o.method} ${path}`); return { ok: true, status: 200, headers: new Headers(), text: async () => "", json: async () => ({}) }; };
+  const proto = g.HTMLElement.prototype, modal = proto.showModal;
+  proto.showModal = function () { this.setAttribute("open", ""); };
+  try {
+    button().click();
+    await new Promise((r) => setTimeout(r, 20));
+    const dialog = document.querySelector("dialog[open]") as any;
+    assert.match(dialog.textContent, /behind it: Flex, Garden, Office\..*powers over the cable restart/);
+    assert.deepEqual(asked, [], "asks first");
+    dialog.close ??= () => {};
+    ([...dialog.querySelectorAll("button")].find((b: any) => b.textContent === "Restart") as any).click();
+    await new Promise((r) => setTimeout(r, 20));
+    if (asked.length) {
+      assert.deepEqual(asked, [`POST /api/unifi/restart?mac=${encodeURIComponent(sw1)}`]);
+      page(); assert.match(adopted().textContent, /Restarting/); assert.ok(button().disabled);
+      const t = now(); Date.now = () => t + 90000;
+      page({ seen_s: 80 }); assert.match(adopted().textContent, /Restarting/, "silent: still");
+      page({ uptime_s: 30, seen_s: 2 }); assert.doesNotMatch(adopted().textContent, /Restarting/);
+    } else assert.fail("not sent");
+  } finally { g.fetch = was; Date.now = now; proto.showModal = modal; }
+  page({ seen_s: 4000 });
+  assert.equal(button(), undefined, "not for one that does not report");
 });
 
 test("an access point set from here: its radios, untouched ones left out", () => {

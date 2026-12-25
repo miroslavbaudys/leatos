@@ -62,6 +62,7 @@ impl Dev {
         };
         match field("_type").unwrap().as_str() {
             "noop" => "noop",
+            "reboot" => "reboot",
             "cmd" => {
                 assert_eq!(field("cmd").unwrap(), "kick-sta");
                 self.kicked.push(field("mac").unwrap());
@@ -278,6 +279,28 @@ fn a_client_is_kicked_once_and_never_another_access_point() {
     assert_eq!([20, 30, 40].map(|t| d.inform(&mut c, t)), ["kick", "kick", "noop"]);
     assert_eq!(d.kicked, ["02:00:00:00:01:01", "02:00:00:00:01:02"]);
     assert_eq!(c.kick([9; 6], phone), Err(ControlError::Unknown));
+}
+
+#[test]
+fn a_restart_once_and_only_for_a_device_that_reports_and_is_settled() {
+    let (mut c, mut d) = adopted();
+    d.inform(&mut c, 100);
+    c.restart(MAC, at(105)).unwrap();
+    assert_eq!([110, 120].map(|t| d.inform(&mut c, t)), ["reboot", "noop"]);
+    // Silent: refused; silent right after it was asked: not restarted hours later.
+    assert_eq!(c.restart(MAC, at(181)), Err(ControlError::Away));
+    c.restart(MAC, at(125)).unwrap();
+    assert_eq!(d.inform(&mut c, 9000), "noop");
+    // Not while it takes settings.
+    c.configure(MAC, cfg("a.b=1\n"), place().router).unwrap();
+    assert_eq!(c.restart(MAC, at(9001)), Err(ControlError::Updating));
+    assert_eq!(d.inform(&mut c, 9010), "configure");
+    assert_eq!(c.restart(MAC, at(9011)), Err(ControlError::Updating));
+    d.inform(&mut c, 9020);
+    c.restart(MAC, at(9021)).unwrap();
+    c.leave(MAC).unwrap();
+    assert_eq!(c.restart(MAC, at(9022)), Err(ControlError::Updating));
+    assert_eq!(c.restart([9; 6], at(9022)), Err(ControlError::Unknown));
 }
 
 #[test]

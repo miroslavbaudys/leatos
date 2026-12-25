@@ -205,6 +205,8 @@ pub struct Device {
     action: Option<Reply>,
     /// Clients to disconnect, one with each report ([`Control::kick`]).
     kicks: Vec<Mac>,
+    /// When it was asked to restart ([`Control::restart`]).
+    restart_ms: Option<u64>,
     /// Being let go ([`Control::leave`]).
     leaving: bool,
     /// When it was last sent its key; 0 for one from before the restart.
@@ -227,6 +229,7 @@ impl Device {
             first: None,
             action: None,
             kicks: Vec::new(),
+            restart_ms: None,
             leaving: false,
             given_ms,
             reset: false,
@@ -330,7 +333,15 @@ pub enum ControlError {
     NoClient,
     /// [`MAX_KICKS`] wait already.
     Busy,
+    /// It does not report now.
+    Away,
+    /// It is taking other settings, or a key, or is being let go.
+    Updating,
 }
+
+/// A restart is for a device that reports, with a report within this time:
+/// not for one that comes back hours later.
+const RESTART_MS: u64 = 60_000;
 
 /// Clients of one access point waiting to be disconnected.
 const MAX_KICKS: usize = 16;
@@ -543,6 +554,20 @@ impl Control {
         Ok(())
     }
 
+    /// Restart a device with its next report. Not while it takes settings:
+    /// it could come back with half of them.
+    pub fn restart(&mut self, mac: Mac, now: Now) -> Result<(), ControlError> {
+        let d = self.devices.get_mut(&mac).ok_or(ControlError::Unknown)?;
+        if d.seen_ms.is_none_or(|t| now.mono_ms.saturating_sub(t) > RESTART_MS) {
+            return Err(ControlError::Away);
+        }
+        if d.leaving || d.reset || !d.saved.confirmed || d.flying(now) || matches!(d.delivery(), Some(Delivery::Waiting | Delivery::Sent(_))) {
+            return Err(ControlError::Updating);
+        }
+        d.restart_ms = Some(now.mono_ms);
+        Ok(())
+    }
+
     /// An announcement on UDP 10001.
     pub fn announced(&mut self, a: Announcement, place: Place, now: Now) {
         if self.devices.contains_key(&a.mac) {
@@ -686,6 +711,9 @@ impl Control {
 
         if let Some(action) = d.action.take() {
             return answer(&key, &action, save);
+        }
+        if d.restart_ms.take().is_some_and(|t| now.mono_ms.saturating_sub(t) <= RESTART_MS) {
+            return answer(&key, &Reply::Reboot, save);
         }
         if !d.kicks.is_empty() {
             return answer(&key, &Reply::Kick(d.kicks.remove(0)), save);

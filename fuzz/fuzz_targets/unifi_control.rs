@@ -355,6 +355,7 @@ fuzz_target!(|data: &[u8]| {
                 if op & 32 != 0 {
                     let _ = c.act(m, Reply::FactoryReset);
                 }
+                let _ = c.restart(m, now);
                 let _ = c.kick(m, [2, 0, 0, 0, 1, op % 4]);
             }
             _ => {
