@@ -292,6 +292,28 @@ test("Wi-Fi clients by the names of the Clients page", () => {
   assert.match(text, /feeder 02:00:00:00:01:03192\.0\.2\.9.*\nits-own.*\nlamp.*192\.0\.2\.10.*\nno name 02:00:00:00:01:01/);
 });
 
+test("Reconnect asks the access point for that client, and says when it cannot", async () => {
+  const mac = "02:00:00:00:00:0c", client = "02:00:00:00:01:01", asked: string[] = [], g = globalThis as any, was = g.fetch;
+  const w = (o: any) => ({ ssid: "Home", band: "ng", up: true, channel: 1, width: 20, power: 6, mesh: false, clients: [{ mac: client, hostname: "lamp", ip: "", signal: -77, rate: 1000, idle_s: 1 }], ...o });
+  const page = (state = "adopted") => show({ ...on(), devices: [ours({ mac, state, model: "UAP6MP", ports: [], wifis: [w({}), w({ ssid: "vwire-1", mesh: true })] })] });
+  const buttons = () => [...adopted().querySelectorAll("button")].filter((b: any) => /^(Reconnect|Asked)$/.test(b.textContent)) as any[];
+  let status = 200;
+  g.fetch = async (path: string, o: any) => { asked.push(`${o.method} ${path}`); return { ok: status === 200, status, headers: new Headers(), text: async () => "", json: async () => ({ error: "not connected" }) }; };
+  try {
+    page(); open(mac);
+    assert.equal(buttons().length, 1, "not for the access point on the mesh link");
+    status = 409; buttons()[0].click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual([buttons()[0].textContent, document.getElementById("unifimsg").textContent], ["Reconnect", "not connected"]);
+    status = 200; buttons()[0].click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual([buttons()[0].textContent, buttons()[0].disabled, document.getElementById("unifimsg").textContent], ["Asked", true, ""]);
+    assert.deepEqual([...new Set(asked)], ["POST /api/unifi/kick?mac=02%3A00%3A00%3A00%3A00%3A0c&client=02%3A00%3A00%3A00%3A01%3A01"]);
+  } finally { g.fetch = was; }
+  page("leaving");
+  assert.equal(buttons().length, 0);
+});
+
 test("an access point set from here: its radios, untouched ones left out", () => {
   const mac = "02:00:00:00:00:0c", radio = [{ band: "5" as const, channel: 100, width: 80 }];
   renderUnifiConfig([{ mac, radio }]);

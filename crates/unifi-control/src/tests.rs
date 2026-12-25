@@ -31,18 +31,21 @@ struct Dev {
     system: Option<String>,
     /// Refuses configurations, as for a missing line.
     refuses: bool,
+    /// More of its report, and the clients it was told to disconnect.
+    wifi: &'static str,
+    kicked: Vec<String>,
 }
 
 impl Dev {
     fn new() -> Dev {
-        Dev { mac: MAC, key: Key::FACTORY, version: "?".into(), system: None, refuses: false }
+        Dev { mac: MAC, key: Key::FACTORY, version: "?".into(), system: None, refuses: false, wifi: "", kicked: Vec::new() }
     }
 
     fn report(&self) -> Vec<u8> {
         let m = self.mac;
         let json = format!(
-            r#"{{"mac":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","model":"USC8","version":"7.6.11.1","cfgversion":"{}"}}"#,
-            m[0], m[1], m[2], m[3], m[4], m[5], self.version
+            r#"{{"mac":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","model":"USC8","version":"7.6.11.1","cfgversion":"{}"{}}}"#,
+            m[0], m[1], m[2], m[3], m[4], m[5], self.version, self.wifi
         );
         seal_report(self.mac, &self.key, !self.key.is_factory(), [1; 16], json.as_bytes())
     }
@@ -59,6 +62,11 @@ impl Dev {
         };
         match field("_type").unwrap().as_str() {
             "noop" => "noop",
+            "cmd" => {
+                assert_eq!(field("cmd").unwrap(), "kick-sta");
+                self.kicked.push(field("mac").unwrap());
+                "kick"
+            }
             "setdefault" => {
                 *self = Dev { mac: self.mac, ..Dev::new() };
                 "reset"
@@ -250,6 +258,26 @@ fn actions_happen_once() {
     assert!(c.forget(MAC) && !c.forget(MAC));
     assert_eq!(c.act(MAC, Reply::Reboot), Err(ControlError::Unknown));
     assert_eq!(c.configure(MAC, Cfg::new(), place().router), Err(ControlError::Unknown));
+}
+
+#[test]
+fn a_client_is_kicked_once_and_never_another_access_point() {
+    let (mut c, mut d) = adopted();
+    let [phone, lamp, ap] = [1, 2, 3].map(|n| [2, 0, 0, 0, 1, n]);
+    assert_eq!(c.kick(MAC, phone), Err(ControlError::NoClient));
+    d.wifi = r#","vap_table":[{"usage":"user","sta_table":[{"mac":"02:00:00:00:01:01"},{"mac":"02:00:00:00:01:02"},{"mac":"?"}]},
+        {"usage":"downlink","sta_table":[{"mac":"02:00:00:00:01:03"}]}]"#;
+    d.inform(&mut c, 10);
+    for no in [ap, [2, 0, 0, 0, 1, 9], [0; 6]] {
+        assert_eq!(c.kick(MAC, no), Err(ControlError::NoClient));
+    }
+    // Two at once: both, one after the other; asked twice: once.
+    for m in [phone, lamp, phone] {
+        c.kick(MAC, m).unwrap();
+    }
+    assert_eq!([20, 30, 40].map(|t| d.inform(&mut c, t)), ["kick", "kick", "noop"]);
+    assert_eq!(d.kicked, ["02:00:00:00:01:01", "02:00:00:00:01:02"]);
+    assert_eq!(c.kick([9; 6], phone), Err(ControlError::Unknown));
 }
 
 #[test]

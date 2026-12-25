@@ -4,7 +4,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use serde_json::{Map, Value};
 
-use crate::Key;
+use crate::{Key, Mac};
 use crate::cfg::{Cfg, CfgError};
 
 /// The answer to one report. One is due for every report: a device without
@@ -20,6 +20,9 @@ pub enum Reply {
     Configure { mgmt: MgmtCfg, system: Cfg },
     /// Blink, to find the device; or stop.
     Locate(bool),
+    /// Disconnect this Wi-Fi client; it connects again by itself, here or
+    /// at another access point.
+    Kick(Mac),
     Reboot,
     /// Back to factory state, key included.
     FactoryReset,
@@ -90,6 +93,11 @@ impl Reply {
             Reply::Locate(on) => {
                 put("_type", "cmd".into());
                 put("cmd", if *on { "set-locate" } else { "unset-locate" }.into());
+            }
+            Reply::Kick(m) => {
+                put("_type", "cmd".into());
+                put("cmd", "kick-sta".into());
+                put("mac", alloc::format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5]).into());
             }
             Reply::Reboot => {
                 put("_type", "reboot".into());

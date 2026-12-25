@@ -616,6 +616,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
                     version = mgmt.get("cfgversion").unwrap_or("?").into();
                 }
             }
+            Some("cmd") => println!("fake: {} {}", json["cmd"].as_str().unwrap_or("?"), json["mac"].as_str().unwrap_or("")),
             t => println!("fake: {t:?}"),
         }
     }

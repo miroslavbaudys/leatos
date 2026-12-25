@@ -4386,10 +4386,10 @@
   var renderRouteTable = island(() => $("rtab"), () => /* @__PURE__ */ a2(RouteTable, {}));
 
   // src/pages/unifi.tsx
-  async function act(what, d4, key) {
+  async function act(what, d4, key, client) {
     let text = "The router does not answer.";
     try {
-      const { r: r4, j: j4 } = await api("POST", `/api/unifi/${what}?mac=${encodeURIComponent(d4.mac)}`, key ? { body: key, type: "text/plain" } : {});
+      const { r: r4, j: j4 } = await api("POST", `/api/unifi/${what}?mac=${encodeURIComponent(d4.mac)}${client ? `&client=${encodeURIComponent(client)}` : ""}`, key ? { body: key, type: "text/plain" } : {});
       text = r4.ok ? "" : j4.error;
     } catch {
     }
@@ -5120,6 +5120,25 @@
       ] }) })
     ] });
   }
+  var kicked = y2({});
+  async function reconnect(d4, mac) {
+    kicked.value = { ...kicked.value, [mac]: Date.now() + 15e3 };
+    if (await act("kick", d4, void 0, mac)) kicked.value = { ...kicked.value, [mac]: 0 };
+  }
+  function Reconnect({ d: d4, mac }) {
+    const asked2 = kicked.value[mac] > Date.now();
+    return /* @__PURE__ */ a2(
+      "button",
+      {
+        type: "button",
+        class: "plain",
+        disabled: asked2,
+        onClick: () => reconnect(d4, mac),
+        title: "Disconnects it for a moment. It then connects again by itself and chooses the access point anew, which can be this one.",
+        children: asked2 ? "Asked" : "Reconnect"
+      }
+    );
+  }
   function Clients({ d: d4 }) {
     const list = (d4.wifis ?? []).filter((w4) => !w4.mesh).flatMap((w4) => w4.clients.map((c4) => ({ w: w4, c: c4, name: clientName(c4.mac) || c4.hostname, ip: leaseOf(c4.mac)?.ip || c4.ip }))).sort((a5, b3) => a5.w.ssid.localeCompare(b3.w.ssid) || Number(!a5.name) - Number(!b3.name) || (a5.name ?? "").localeCompare(b3.name ?? "") || byMac(a5.c, b3.c));
     return /* @__PURE__ */ a2("div", { class: "card", children: [
@@ -5128,7 +5147,7 @@
         /* @__PURE__ */ a2("span", { class: "pill", children: list.length })
       ] }),
       !list.length ? /* @__PURE__ */ a2("p", { class: "hint", children: "Nobody is connected." }) : /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
-        /* @__PURE__ */ a2("tr", { children: ["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+        /* @__PURE__ */ a2("tr", { children: ["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard", ""].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
         list.map(({ w: w4, c: c4, name: name2, ip }) => /* @__PURE__ */ a2("tr", { children: [
           /* @__PURE__ */ a2("td", { children: [
             name2 || /* @__PURE__ */ a2("span", { class: "muted", children: "no name" }),
@@ -5147,7 +5166,8 @@
           ] }),
           /* @__PURE__ */ a2(Signal, { dbm: c4.signal }),
           /* @__PURE__ */ a2("td", { children: rateText(c4) }),
-          /* @__PURE__ */ a2("td", { children: seen(c4.idle_s) })
+          /* @__PURE__ */ a2("td", { children: seen(c4.idle_s) }),
+          /* @__PURE__ */ a2("td", { children: d4.state === "adopted" && /* @__PURE__ */ a2(Reconnect, { d: d4, mac: c4.mac }) })
         ] }))
       ] }) })
     ] });

@@ -398,6 +398,9 @@ print(len(d["wifis"]), *[(c["mac"], c["signal"], c["rate"]) for w in d["wifis"][
   check "an access point: its Wi-Fi networks, clients and radios" "$WANT" "$(wifi)"
   # Every second report is about an event and names no Wi-Fi.
   check "  ... still there after reports about events" "12 $WANT" "$(for _ in $(seq 1 12); do wifi; sleep 0.7; done | sort | uniq -c | sed 's/^ *//')"
+  kick() { code -u "$AUTH" -X POST "$URL/api/unifi/kick?mac=$MAC&client=$1"; }
+  check "a client disconnected on request, once; not the other access point, no unknown one, not without a login" \
+    "200 409 409 401 1 1" "$(kick 02:00:00:00:01:01) $(kick 02:00:00:00:01:02) $(kick 02:00:00:00:01:77) $(code -X POST "$URL/api/unifi/kick?mac=$MAC&client=02:00:00:00:01:01") $(for _ in $(seq 1 8); do grep -q kick-sta "$WORK/fake.log" && break; sleep 1; done; sleep 3; grep -c '^fake: kick-sta' "$WORK/fake.log" || true) $(grep -c '^fake: kick-sta 02:00:00:00:01:01$' "$WORK/fake.log" || true)"
   check "  ... named in the config, without a country: sent nothing" "200 refused 0" "$(save '' '') $(wait_config 10 refused) $(sent)"
   why() { [[ "$(config why)" == *"$1"* ]] && echo yes || config why; }
   # Its radios and the networks; the mesh link.

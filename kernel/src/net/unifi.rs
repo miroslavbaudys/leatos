@@ -462,6 +462,8 @@ impl Unifi {
             UnifiAct::Drop if c.forget(mac) => Ok(()),
             UnifiAct::Drop => Err(ControlError::Unknown),
             UnifiAct::Retry => c.retry(mac),
+            // No key changes, so nothing is stored for it.
+            UnifiAct::Kick(client) => c.kick(mac, client),
         };
         r.map(|()| c).map_err(|e| match e {
             ControlError::Full => format!("at most {} devices", unifi_control::MAX_DEVICES),
@@ -469,6 +471,8 @@ impl Unifi {
             ControlError::NotForeign => {
                 format!("{}: no device of another controller that reported here in the last 2 minutes", mac_text(mac))
             }
+            ControlError::NoClient => "that client is not connected to this access point any more".into(),
+            ControlError::Busy => "too many clients at once: try again in a minute".into(),
             ControlError::FactoryKey => "that is the key of every device in factory state".into(),
             ControlError::NotWaiting => {
                 format!("{}: not seen in factory state in the last 2 minutes", mac_text(mac))

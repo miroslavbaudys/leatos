@@ -280,7 +280,7 @@ fuzz_target!(|data: &[u8]| {
                     // Not one that was given out ([`random`]): nobody guesses those.
                     _ => Key::new([arg; 16]),
                 };
-                let json = format!(r#"{{"mac":"02:00:00:00:00:0{i}","cfgversion":"{}"}}"#, op / 8);
+                let json = format!(r#"{{"mac":"02:00:00:00:00:0{i}","cfgversion":"{}","vap_table":[{{"usage":"user","sta_table":[{{"mac":"02:00:00:00:01:01"}},{{"mac":"02:00:00:00:01:02"}}]}}]}}"#, op / 8);
                 let body = seal_report(m, &key, arg & 64 != 0, [n; 16], json.as_bytes());
                 let a = c.inform(&body, Place { ip: [192, 0, 2, 9].into(), network: String::new(), router: [192, 0, 2, 1].into() }, [n; 16], now);
                 // Let go: only one that was silent. It may have been off with
@@ -355,6 +355,7 @@ fuzz_target!(|data: &[u8]| {
                 if op & 32 != 0 {
                     let _ = c.act(m, Reply::FactoryReset);
                 }
+                let _ = c.kick(m, [2, 0, 0, 0, 1, op % 4]);
             }
             _ => {
                 c = Control::new(store.clone());

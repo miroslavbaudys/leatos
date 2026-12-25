@@ -203,6 +203,8 @@ pub struct Device {
     flying: Option<(String, u64)>,
     first: Option<First>,
     action: Option<Reply>,
+    /// Clients to disconnect, one with each report ([`Control::kick`]).
+    kicks: Vec<Mac>,
     /// Being let go ([`Control::leave`]).
     leaving: bool,
     /// When it was last sent its key; 0 for one from before the restart.
@@ -224,6 +226,7 @@ impl Device {
             flying: None,
             first: None,
             action: None,
+            kicks: Vec::new(),
             leaving: false,
             given_ms,
             reset: false,
@@ -323,7 +326,14 @@ pub enum ControlError {
     NotForeign,
     /// The factory key takes nothing over: [`Control::adopt`].
     FactoryKey,
+    /// Not a client of that access point now, or another access point.
+    NoClient,
+    /// [`MAX_KICKS`] wait already.
+    Busy,
 }
+
+/// Clients of one access point waiting to be disconnected.
+const MAX_KICKS: usize = 16;
 
 /// All devices.
 #[derive(Clone, Debug)]
@@ -515,6 +525,24 @@ impl Control {
         Ok(())
     }
 
+    /// Disconnect a client of an access point with its next reports. Never
+    /// another access point on the mesh link.
+    pub fn kick(&mut self, mac: Mac, client: Mac) -> Result<(), ControlError> {
+        let d = self.devices.get_mut(&mac).ok_or(ControlError::Unknown)?;
+        let wifis = d.report.as_ref().map_or(&[][..], |r| &r.wifis);
+        if client == [0; 6] || !wifis.iter().any(|w| w.usage == "user" && w.clients.iter().any(|c| c.mac == client)) {
+            return Err(ControlError::NoClient);
+        }
+        if d.kicks.contains(&client) {
+            return Ok(());
+        }
+        if d.kicks.len() >= MAX_KICKS {
+            return Err(ControlError::Busy);
+        }
+        d.kicks.push(client);
+        Ok(())
+    }
+
     /// An announcement on UDP 10001.
     pub fn announced(&mut self, a: Announcement, place: Place, now: Now) {
         if self.devices.contains_key(&a.mac) {
@@ -658,6 +686,9 @@ impl Control {
 
         if let Some(action) = d.action.take() {
             return answer(&key, &action, save);
+        }
+        if !d.kicks.is_empty() {
+            return answer(&key, &Reply::Kick(d.kicks.remove(0)), save);
         }
         if d.flying.as_ref().is_some_and(|f| f.0 == running) {
             d.flying = None;

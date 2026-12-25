@@ -94,6 +94,8 @@ pub enum UnifiAct {
     Drop,
     /// Send a configuration that failed again.
     Retry,
+    /// Disconnect this client of an access point, so that it connects again.
+    Kick([u8; 6]),
 }
 
 fn mac(s: &str) -> Option<[u8; 6]> {
@@ -166,6 +168,7 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/unifi/forget" => (Post, Route::Unifi(UnifiAct::Forget, [0; 6])),
         "/api/unifi/drop" => (Post, Route::Unifi(UnifiAct::Drop, [0; 6])),
         "/api/unifi/retry" => (Post, Route::Unifi(UnifiAct::Retry, [0; 6])),
+        "/api/unifi/kick" => (Post, Route::Unifi(UnifiAct::Kick([0; 6]), [0; 6])),
         "/api/unifi/ssh" => (Get, Route::UnifiSsh),
         "/api/traffic" => (Get, Route::Traffic),
         "/api/traffic/clear" => (Post, Route::TrafficClear),
@@ -193,7 +196,11 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
             Some(_) => Err((400, "then= must be reboot or poweroff")),
         },
         Route::Unifi(act, _) => match query_param(&head.query, "mac").as_deref().and_then(mac) {
-            Some(mac) => Ok(Route::Unifi(act, mac)),
+            Some(ap) => match (act, query_param(&head.query, "client").as_deref().and_then(mac)) {
+                (UnifiAct::Kick(_), Some(client)) => Ok(Route::Unifi(UnifiAct::Kick(client), ap)),
+                (UnifiAct::Kick(_), None) => Err((400, "client= must be a client's MAC address")),
+                _ => Ok(Route::Unifi(act, ap)),
+            },
             None => Err((400, "mac= must be a device's MAC address")),
         },
         Route::LogDisk(_) => match query_param(&head.query, "before") {
@@ -364,6 +371,16 @@ mod tests {
         for q in ["", "mac=", "mac=02:00:00:00:00", "mac=02:00:00:00:00:08:09", "mac=2:0:0:0:0:8", "mac=+2:00:00:00:00:08"] {
             let r = route(&head(Post, &alloc::format!("/api/unifi/adopt?{q}"), &[]));
             assert_eq!(r, Err((400, "mac= must be a device's MAC address")), "{q}");
+        }
+    }
+
+    #[test]
+    fn a_kick_names_the_client_too() {
+        let kick = |q: &str| route(&head(Post, &(String::from("/api/unifi/kick?mac=02:00:00:00:00:08") + q), &[]));
+        let r = kick("&client=02:00:00:00:01:01").unwrap();
+        assert_eq!((r, r.access()), (Route::Unifi(UnifiAct::Kick([2, 0, 0, 0, 1, 1]), UNIFI), Login));
+        for q in ["", "&client=", "&client=02:00:00:00:01"] {
+            assert_eq!(kick(q), Err((400, "client= must be a client's MAC address")), "{q}");
         }
     }
 

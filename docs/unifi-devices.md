@@ -598,3 +598,15 @@ connects to a parent; others can connect to it, too.
   taken over by the mesh link, with *Mesh Connect*: back after about a minute.
 - **Tests**: unit tests, fuzz `unifi_control`, `UNIFI_TEST_TAKE=1 UNIFI_TEST_RADIO=1
   UNIFI_TEST_MODEL="U7UKU 0 0" scripts/unifi-test.sh`, `web/test/unifi.test.ts`.
+
+## 19. A client to connect again: as built in QEMU (2026-12-25)
+
+- *Reconnect* at a client of an access point: `POST /api/unifi/kick?mac=...&client=...` (login). The
+  access point gets `{"_type":"cmd","cmd":"kick-sta","mac":...}` as the answer to its next report,
+  one client per report, and disconnects it. The client chooses an access point anew, which can be
+  the same one.
+- Only one that is connected there now, and never another access point on the mesh link (409).
+- The programs of a U6 Pro (8.8.16) know the word `kick-sta`; what it does with this answer was not
+  seen on a real one yet.
+- **Tests**: unit tests, fuzz `unifi_control`, `UNIFI_TEST_MODEL="U7UKU 0 0"
+  scripts/unifi-test.sh`, `web/test/unifi.test.ts`.

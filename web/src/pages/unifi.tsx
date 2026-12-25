@@ -18,12 +18,12 @@ import { readNets } from "./networks";
 import type { UnifiDeviceCfg, UnifiPortCfg, UnifiRadioCfg, UnifiWifiCfg, WifiBand } from "../types/config";
 import type { Status, UnifiDevice, UnifiPort, UnifiWaiting, UnifiWifi } from "../types/status";
 
-type Act = "adopt" | "take" | "forget" | "drop" | "retry";
+type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick";
 
-async function act(what: Act, d: { mac: string }, key?: string) {
+async function act(what: Act, d: { mac: string }, key?: string, client?: string) {
   let text = "The router does not answer.";
   try {
-    const { r, j } = await api("POST", `/api/unifi/${what}?mac=${encodeURIComponent(d.mac)}`, key ? { body: key, type: "text/plain" } : {});
+    const { r, j } = await api("POST", `/api/unifi/${what}?mac=${encodeURIComponent(d.mac)}${client ? `&client=${encodeURIComponent(client)}` : ""}`, key ? { body: key, type: "text/plain" } : {});
     text = r.ok ? "" : j.error;
   } catch { /* said above */ }
   $("unifimsg").textContent = text;
@@ -557,16 +557,28 @@ function MeshLinks({ d }: { d: UnifiDevice }) {
   </div>;
 }
 
+/** Clients asked to connect again, until when to say so: the access point hears it with its next report. */
+const kicked = signal<Record<string, number>>({});
+async function reconnect(d: UnifiDevice, mac: string) {
+  kicked.value = { ...kicked.value, [mac]: Date.now() + 15000 };
+  if (await act("kick", d, undefined, mac)) kicked.value = { ...kicked.value, [mac]: 0 };
+}
+function Reconnect({ d, mac }: { d: UnifiDevice; mac: string }) {
+  const asked = kicked.value[mac] > Date.now();
+  return <button type="button" class="plain" disabled={asked} onClick={() => reconnect(d, mac)}
+    title="Disconnects it for a moment. It then connects again by itself and chooses the access point anew, which can be this one.">{asked ? "Asked" : "Reconnect"}</button>;
+}
+
 function Clients({ d }: { d: UnifiDevice }) {
   const list = (d.wifis ?? []).filter((w) => !w.mesh).flatMap((w) => w.clients.map((c) => ({ w, c, name: clientName(c.mac) || c.hostname, ip: leaseOf(c.mac)?.ip || c.ip })))
     .sort((a, b) => a.w.ssid.localeCompare(b.w.ssid) || Number(!a.name) - Number(!b.name) || (a.name ?? "").localeCompare(b.name ?? "") || byMac(a.c, b.c));
   return <div class="card"><h3>Clients <span class="pill">{list.length}</span></h3>
     {!list.length ? <p class="hint">Nobody is connected.</p> : <div class="tw"><table class="etab">
-      <tr>{["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard"].map((h) => <th>{h}</th>)}</tr>
+      <tr>{["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard", ""].map((h) => <th>{h}</th>)}</tr>
       {list.map(({ w, c, name, ip }) => <tr>
         <td>{name || <span class="muted">no name</span>}<small class="mono"> {c.mac}</small></td>
         <td class="mono">{ip || <span class="muted" title="It has no DHCP lease here, and the access point does not know its address.">not known</span>}</td><td>{wifiName(w)}<small> {band(w.band)}</small></td>
-        <Signal dbm={c.signal} /><td>{rateText(c)}</td><td>{seen(c.idle_s)}</td></tr>)}
+        <Signal dbm={c.signal} /><td>{rateText(c)}</td><td>{seen(c.idle_s)}</td><td>{d.state === "adopted" && <Reconnect d={d} mac={c.mac} />}</td></tr>)}
     </table></div>}
   </div>;
 }

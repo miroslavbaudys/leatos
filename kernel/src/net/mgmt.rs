@@ -47,6 +47,8 @@
 //!   `POST /api/unifi/take?mac=…`: another controller's; body = its key (§11).
 //!   `POST /api/unifi/settings?mac=…`: body = `/tmp/system.cfg` of a switch;
 //!   its ports as `[[unifi.device.port]]` would have them. Changes nothing.
+//!   `POST /api/unifi/kick?mac=…&client=…`: disconnect a client of an access
+//!   point, so that it connects again.
 //! - `GET /api/unifi/ssh` (login): `{user, set, password}`, the SSH login of the
 //!   configured devices in clear; password null: only its hash is known.
 //! - `GET /api/backup` (Basic auth only: the password, not a session): the
