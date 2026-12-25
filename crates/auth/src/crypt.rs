@@ -79,6 +79,12 @@ fn with_salt(pw: &[u8], salt: &[u8]) -> String {
     out
 }
 
+/// Is `password` the one of `hash` ([`sha512_crypt`])?
+pub fn verify(password: &str, hash: &str) -> bool {
+    is_sha512_crypt(hash)
+        && hash.split('$').nth(2).is_some_and(|salt| crate::ct_eq(with_salt(password.as_bytes(), salt.as_bytes()).as_bytes(), hash.as_bytes()))
+}
+
 /// A hash that no password is known for, always the same for `seed` (which
 /// it does not reveal): a login nobody can use, for a device that must
 /// have one.
@@ -113,6 +119,7 @@ mod tests {
             let salt = want.split('$').nth(2).unwrap();
             assert_eq!(with_salt(pw.as_bytes(), salt.as_bytes()), want, "{pw}");
             assert!(is_sha512_crypt(want));
+            assert!(verify(pw, want) && !verify(&(String::from(pw) + "x"), want));
         }
     }
 
@@ -123,7 +130,7 @@ mod tests {
         assert!(a != b && is_sha512_crypt(&a) && is_sha512_crypt(&b), "{a} {b}");
         assert!(is_sha512_crypt(&locked(b"k")) && locked(b"k") == locked(b"k") && locked(b"k") != locked(b"l"));
         for bad in ["", "$6$", "$5$salt$x", "x", &a[..a.len() - 1], &a.replace("$6$", "$6$a:b"), &(a.clone() + "$")] {
-            assert!(!is_sha512_crypt(bad), "{bad}");
+            assert!(!is_sha512_crypt(bad) && !verify("x", bad), "{bad}");
         }
     }
 }

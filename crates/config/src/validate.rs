@@ -819,6 +819,9 @@ fn unifi_devices(c: &Config, x: &mut Issues) {
                 x.add(format!("{at}.management"), why);
             }
         }
+        if d.mesh_connect && d.management.is_some() {
+            x.add(format!("{at}.mesh_connect"), "an access point without a cable has its own address in the untagged network: leave out management");
+        }
         for (k, r) in d.radios.iter().enumerate() {
             let at = format!("{at}.radio[{k}]");
             if d.radios[..k].iter().any(|o| o.band == r.band) {
@@ -883,7 +886,7 @@ fn unifi_wifi(c: &Config, x: &mut Issues) {
     };
     match u.country.as_deref() {
         Some(k) if crate::country_number(k).is_none() => x.add("unifi.country", "must be two capital letters of a European country (CZ)"),
-        None if !u.wifis.is_empty() || u.mesh.is_some() => x.add("unifi.country", "is needed for Wi-Fi: it decides the channels and power allowed"),
+        None if !u.wifis.is_empty() || u.mesh.is_some() || u.meshed() => x.add("unifi.country", "is needed for Wi-Fi: it decides the channels and power allowed"),
         _ => {}
     }
     if u.wifis.len() > MAX_WIFIS {

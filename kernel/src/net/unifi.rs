@@ -30,7 +30,7 @@
 //! each of its reports ([`Unifi::probe`]) makes sure that there is something
 //! to hear. An access point's is made from `[[unifi.wifi]]` ([`ap::plan`]).
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -369,7 +369,7 @@ fn ap_plan(
     (keys, group): (&mut RoamingKeys, ap::Group),
 ) -> Result<switch::Plan, String> {
     use ::config::{WifiBand, WifiPower};
-    let country = u.country.as_deref().and_then(::config::country_number).ok_or("the country is not set (Wi-Fi networks, below)")?;
+    let country = u.country.as_deref().and_then(::config::country_number).ok_or("the country is not set (Wi-Fi)")?;
     keys.retain(|(ssid, password), _| u.wifis.iter().any(|w| w.ssid == *ssid && w.password.as_ref() == Some(password)));
     let on = |w: &::config::UnifiWifi, b| w.bands.as_ref().is_none_or(|l| l.contains(&b));
     let wifis: Vec<ap::Wifi<'_>> = u
@@ -404,7 +404,9 @@ fn ap_plan(
             },
         })
         .collect();
-    let mesh = u.mesh.as_ref().map(|m| ap::Mesh { ssid: &m.ssid, password: m.password.as_deref() });
+    // Saved with one ([`::config::Config::generate_mesh`]); without: refused for its password.
+    let link = u.mesh.as_ref().map_or(("vwire", None), |m| (m.ssid.as_str(), m.password.as_deref()));
+    let mesh = (dev.mesh_parent || dev.mesh_connect).then_some(ap::Mesh { ssid: link.0, password: link.1, connect: dev.mesh_connect });
     ap::plan(report, site, &ap::Wishes { country, wifis: &wifis, radios: &radios, mesh, group }, login).map_err(|e| format!("{e}"))
 }
 
@@ -833,11 +835,12 @@ impl Unifi {
             })
             .collect();
         format!(
-            "{{\"ok\":true,\"country\":{},\"wifis\":[{}],\"radios\":[{}],\"mesh\":{},\"notes\":[{}]}}",
+            "{{\"ok\":true,\"country\":{},\"wifis\":[{}],\"radios\":[{}],\"mesh\":{},\"connect\":{},\"notes\":[{}]}}",
             i.country.and_then(::config::country_code).map_or("null".into(), json_str),
             wifis.join(","),
             radios.join(","),
             i.mesh.map_or("null".into(), |(s, p)| format!("{{\"ssid\":{},\"password\":{}}}", json_str(&s), json_str(&p))),
+            i.connect,
             i.notes.iter().map(|n| json_str(n)).collect::<Vec<_>>().join(",")
         )
     }
@@ -925,6 +928,7 @@ impl Unifi {
                 )
             })
             .collect();
+        let known: BTreeSet<Mac> = self.control.devices().map(|d| d.mac()).chain(self.control.others(now).map(|o| o.mac)).collect();
         let devices: Vec<String> = self
             .control
             .devices()
@@ -952,13 +956,16 @@ impl Unifi {
                         let mut vlans: Vec<u16> = p.hosts.iter().filter(|h| h.age_secs < FRESH_SECS).map(|h| h.vlan).collect();
                         vlans.sort_unstable();
                         vlans.dedup();
+                        let at = r.map(|r| switch::connected(r, p, &uplinks, &known)).unwrap_or_default();
+                        let at: Vec<String> = at.into_iter().map(|m| format!("\"{}\"", mac_text(m))).collect();
                         format!(
-                            "{{\"port\":{},\"up\":{},\"speed\":{},\"uplink\":{},\"hosts\":{},\"vlans\":{vlans:?},\"poe\":{}}}",
+                            "{{\"port\":{},\"up\":{},\"speed\":{},\"uplink\":{},\"hosts\":{},\"vlans\":{vlans:?},\"connected\":[{}],\"poe\":{}}}",
                             p.idx,
                             p.up,
                             p.speed,
                             uplinks.contains(&p.idx),
                             p.hosts.len(),
+                            at.join(","),
                             // Milliwatts it feeds a device; null: it cannot.
                             if p.poe { format!("{}", p.poe_mw) } else { "null".into() }
                         )
@@ -966,14 +973,15 @@ impl Unifi {
                     .collect();
                 let radios: Vec<String> =
                     r.map_or(&[][..], |r| &r.radios).iter().map(|r| format!("{{\"band\":{},\"busy\":{}}}", json_str(&r.band), r.air.busy)).collect();
-                let wifis: Vec<String> = r.map_or(&[][..], |r| &r.wifis).iter().map(wifi_json).collect();
+                let wifis: Vec<String> = r.map_or(&[][..], |r| &r.wifis).iter().filter(|w| w.usage != "uplink").map(wifi_json).collect();
                 let (config, problem) = self.config_state(d);
                 format!(
-                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
+                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"by_radio\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
                     mac_text(d.mac()),
                     support_json(r.and_then(support)),
                     problem.map_or("null".into(), |p| json_str(&p)),
                     base.map_or("null".into(), |b| json_str(&b)),
+                    r.is_some_and(|r| r.uplink.starts_with("vwiresta")),
                     ports.join(","),
                     radios.join(","),
                     wifis.join(","),

@@ -38,7 +38,7 @@ export interface UnifiDeviceCfg { mac: string; name?: string;
   /** The network of its own address; left out: the untagged one. */
   management?: string;
   /** Configure it though its model was never tried. */
-  untested?: boolean; port?: UnifiPortCfg[];
+  untested?: boolean; mesh_parent?: boolean; mesh_connect?: boolean; port?: UnifiPortCfg[];
   /** Of an access point; a band left out is automatic. */
   radio?: UnifiRadioCfg[] }
 export type WifiBand = "2.4" | "5";

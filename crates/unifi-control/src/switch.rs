@@ -254,6 +254,25 @@ fn hears(p: &unifi_proto::report::Port, router: Mac, vlan: Option<u16>) -> bool 
     p.hosts.iter().any(|h| h.mac == router && h.age_secs < HEARD_SECS && vlan.is_none_or(|v| h.vlan == v))
 }
 
+/// One not heard for this long is not there any more: an idle access point
+/// can be silent for two minutes.
+const GONE_SECS: u32 = 300;
+/// Most devices named at one port.
+const MAX_CONNECTED: usize = 8;
+
+/// The devices at a port with a link: what says so itself (LLDP), else, on
+/// one that is not in `uplinks`, those of `known` (UniFi devices) heard
+/// there; they may also be behind another one of them.
+pub fn connected(r: &Report, p: &unifi_proto::report::Port, uplinks: &[u8], known: &BTreeSet<Mac>) -> Vec<Mac> {
+    let named = |m: &Mac| *m != [0; 6] && *m != r.mac;
+    let mut at: BTreeSet<Mac> = r.neighbors.iter().filter(|n| n.port == p.idx).map(|n| n.mac).filter(named).collect();
+    if at.is_empty() && !uplinks.contains(&p.idx) {
+        at = p.hosts.iter().filter(|h| h.age_secs < GONE_SECS && known.contains(&h.mac)).map(|h| h.mac).filter(named).collect();
+    }
+    // The last of a port that lost its link may still be listed.
+    if p.up { at.into_iter().take(MAX_CONNECTED).collect() } else { Vec::new() }
+}
+
 /// The ports a switch reaches the router through: by its own report, which
 /// means its way to the internet, and where it hears `router`.
 pub fn uplinks(r: &Report, router: Mac) -> Vec<u8> {

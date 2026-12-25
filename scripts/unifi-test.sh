@@ -44,6 +44,8 @@
 #   its key is in no status or log.
 #   An access point (UNIFI_TEST_MODEL="UAP6MP 0 0"): its old Wi-Fi settings
 #   read (one with another encryption left out, with a note), saved and sent.
+#   UNIFI_TEST_RADIO=1 too (model "U7UKU 0 0"): it has no cable but hangs on another one; sent
+#   nothing without Mesh Connect (control), and with it still there after.
 # Control (run here): with the stored keys destroyed the same device is not
 #   ours after the restart.
 set -euo pipefail
@@ -57,6 +59,7 @@ INFORM="${UNIFI_TEST_PORT:-18084}"
 HUB=$((INFORM + 20000))
 read -r MODEL PORTS POE <<<"${UNIFI_TEST_MODEL:-USC8 8 0}"
 TAKE="${UNIFI_TEST_TAKE:-0}"
+RADIO="${UNIFI_TEST_RADIO:-0}"
 [[ "$TAKE" == 0 ]] || read -r MODEL PORTS POE <<<"${UNIFI_TEST_MODEL:-US8P60 8 4}"
 URL="http://127.0.0.1:$PORT"
 MAC=02:00:00:00:00:08
@@ -194,7 +197,7 @@ print(next((w["key"] for w in json.load(open(sys.argv[1]))["unifi"]["waiting"] i
   foreign() { where >/dev/null; python3 -I -c 'import json,sys
 print(json.load(open(sys.argv[1]))["unifi"]["devices"][0]["foreign"])' "$WORK/status"; }
   boot "$WORK/a.img" take
-  "$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" --key "$KEY" --sees "$WORK/sees" --model "$MODEL" --ports "$PORTS" --poe "$POE" --down "$WORK/down" --secs 1200 >"$WORK/fake.log" 2>&1 &
+  "$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" $([[ "$RADIO" == 0 ]] || echo --by-radio) --key "$KEY" --sees "$WORK/sees" --model "$MODEL" --ports "$PORTS" --poe "$POE" --down "$WORK/down" --secs 1200 >"$WORK/fake.log" 2>&1 &
   FPID=$!
   check "it is found, as another controller's" "waiting factory=false" "$(wait_where 30 "waiting factory=false")"
   check "it cannot be adopted -> 409" 409 "$(act adopt "$MAC")"
@@ -210,7 +213,7 @@ print(json.load(open(sys.argv[1]))["unifi"]["devices"][0]["foreign"])' "$WORK/st
   code -u "$AUTH" "$URL/api/log" >/dev/null
   check "the key is in no status, log or console" "0 0 0" \
     "$(grep -ci "$KEY" "$WORK/status" || true) $(grep -ci "$KEY" "$WORK/resp" || true) $(grep -aci "$KEY" "$LOG" || true)"
-  if [[ "$MODEL" == UAP* ]]; then
+  if [[ "$MODEL" == U[A7]* ]]; then
     settings() { code -u "$AUTH" -X POST -H 'Content-Type: text/plain' --data-binary @"$1" "$URL/api/unifi/settings?mac=$MAC"; }
     # What a controller had given it, and one network with another encryption.
     cat >"$WORK/old.cfg" <<'CFG'
@@ -234,6 +237,9 @@ CFG
     { net 1 Home "correct horse" br0 wifi0 WPA-PSK user; net 2 Lamps "battery staple" br0.20 wifi0 WPA-PSK user
       net 3 Home "correct horse" br0 wifi1 WPA-PSK user; net 4 vwire-1 "mesh secret" br0 wifi1 WPA-PSK downlink
       net 5 Secure "correct horse" br0 wifi1 SAE user; } >>"$WORK/old.cfg"
+    if [[ "$RADIO" != 0 ]]; then
+      { net 6 vport-020000000008 "" br0 wifi1 "" uplink; echo aaa.6.status=disabled; echo wireless.6.mode=managed; } >>"$WORK/old.cfg"
+    fi
     for _ in $(seq 1 10); do [[ "$(settings "$WORK/old.cfg")" == 200 ]] && break; sleep 1; done
     check "a network whose VLAN the router does not have is left out (control)" "200 1" \
       "$(settings "$WORK/old.cfg") $(grep -c 'Wi-Fi Lamps on 2.4 GHz is left out: its VLAN is no network' "$WORK/resp" || true)"
@@ -248,6 +254,8 @@ print(s["country"], *["%s/%s/%s" % (w["ssid"], w["network"], ",".join(w["bands"]
 import json, sys
 s = json.load(open(sys.argv[1])); q = json.dumps
 print("untested = true")
+if s["mesh"]:
+    print("mesh_connect = true" if s["connect"] else "mesh_parent = true")
 for r in s["radios"]:
     print("[[unifi.device.radio]]", *["%s = %s" % (k, q(v)) for k, v in r.items() if v is not None], sep="\n")
 for w in s["wifis"]:
@@ -257,9 +265,21 @@ PY
     check "reading them sent nothing, and changed nothing" "refused 0" "$(sleep 3; config state) $(sent)"
     check "no Wi-Fi in the text, no login -> 422 401" "422 401" \
       "$(echo hello >"$WORK/hello"; settings "$WORK/hello") $(code -X POST --data-binary @"$WORK/old.cfg" "$URL/api/unifi/settings?mac=$MAC")"
+    if [[ "$RADIO" != 0 ]]; then
+      check "it has no cable, and its settings say Mesh Connect" "True 1" "$(where >/dev/null; python3 -I -c 'import json,sys
+print(json.load(open(sys.argv[1]))["unifi"]["devices"][0]["by_radio"])' "$WORK/status") $(grep -c '^mesh_connect = true' "$WORK/wifi.toml" || true)"
+      check "without Mesh Connect: sent nothing (control)" "200 refused 0 1" \
+        "$(save "$(grep -v '^mesh_connect' "$WORK/wifi.toml")" 'country = "CZ"') $(wait_config 10 refused) $(sleep 3; sent) $(config why | grep -c 'turn on Mesh Connect' || true)"
+    fi
     check "saved: sent at once, not the defaults first" "200 applied 1" "$(save "$(cat "$WORK/wifi.toml")" 'country = "CZ"') $(wait_config 30 applied) $(sent)"
     check "  ... each network with its password in its VLAN, the mesh link kept" "2 1 1 1" \
       "$(grep -c '^aaa.[0-9]*.wpa.psk=correct horse$' "$WORK/fake.log" || true) $(has 'aaa.2.wpa.psk=battery staple') $(has 'aaa.2.br.devname=br0.20') $(has 'mesh.psk=mesh secret')"
+    if [[ "$RADIO" != 0 ]]; then
+      sleep 3
+      check "  ... it is still there, by radio, and was not cut off" "True True 0" "$(where >/dev/null; python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1]))["unifi"]["devices"][0]
+print(d["by_radio"], d["seen_s"] < 3)' "$WORK/status") $(has 'fake: Waiting for IP')"
+    fi
     # As the router makes it, made here again.
     roam() { python3 -I -c 'import hashlib,sys
 print(hashlib.pbkdf2_hmac("sha256", sys.argv[2].encode(), b"leatos roaming\0" + sys.argv[1].encode(), 4096, 16).hex())' "$1" "$2"; }
@@ -361,7 +381,11 @@ cp "$WORK/resp" "$WORK/backup.toml"
 
 echo "== configure"
 check "a device the config does not name is sent nothing" "none 0 $PORTS" "$(config state) $(sent) $(config ports)"
-if [[ "$MODEL" == UAP* ]]; then
+if [[ "$MODEL" != U[A7]* ]]; then
+  check "  ... what says it is plugged into port 1, and nothing at port 2 (control)" "['02:00:00:00:00:98'] []" \
+    "$(python3 -I -c 'import json,sys; print(*[p["connected"] for p in json.load(open(sys.argv[1]))["unifi"]["devices"][0]["ports"][:2]])' "$WORK/status" 2>&1 | tail -1)"
+fi
+if [[ "$MODEL" == U[A7]* ]]; then
   # What the page shows of it: networks, clients on the first, mesh links, how busy.
   wifi() {
     curl -s -m 5 -u "$AUTH" -o "$WORK/status" "$URL/api/status" || true
@@ -396,10 +420,12 @@ iot = true'
 ssid = "vwire-1"'
   CZ='country = "CZ"'
   check "Wi-Fi without a country -> refused by the config" 422 "$(save "$W" '')"
-  check "another access point hangs on it: not sent without the mesh link (control)" "200 refused 0 yes" \
+  check "another access point hangs on it: not sent without Mesh Parent (control)" "200 refused 0 yes" \
     "$(save "$W" "$CZ") $(wait_config 10 refused) $(sleep 2; sent) $(why "hangs on this one by radio")"
-  check "  ... nor with a link that has no password" "200 refused 0 yes" "$(save "$W$M" "$CZ") $(wait_config 10 refused) $(sleep 2; sent) $(why "no password")"
-  check "with it: first without any network" "200 first 1 0 1" "$(save "$W$M
+  check "  ... nor with a link that has no password" "200 refused 0 yes" "$(save "mesh_parent = true
+$W$M" "$CZ") $(wait_config 10 refused) $(sleep 2; sent) $(why "no password")"
+  check "with it: first without any network" "200 first 1 0 1" "$(save "mesh_parent = true
+$W$M
 password = \"mesh secret\"" "$CZ") $(wait_config 30 first) $(sent) $(has 'aaa.1.ssid=Home') $(has 'mesh.essid=vwire-1')"
   check "then its networks, after half a minute" "2 applied" "$(for _ in $(seq 1 60); do [[ "$(sent)" == 2 ]] && break; sleep 1; done; sent) $(wait_config 30 applied)"
   # The status: name, band, up; what it reports from what it was sent.
@@ -420,8 +446,8 @@ print(*[w["ssid"] + ":" + w["band"] + ("" if w["up"] else ":down") + (":mesh%d" 
   check "renamed without a password -> not sent, never open" "200 refused 2 yes" \
     "$(code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/renamed.toml" "$URL/api/config") $(wait_config 10 refused) $(sleep 2; sent) $(why "Wi-Fi Lights has no password")"
   echo "== its own address to a tagged network, whose zone allows no pings"
-  W="$W$M
-password = \"mesh secret\""
+  W="mesh_parent = true
+$W"
   python3 -I scripts/lab/vlan-client.py "$HUB" "$MAC" 20 "$WORK/second" >"$WORK/vlan.log" 2>&1 &
   VPID=$!
   check "that network does not reach it: a second address asked for, not moved (control)" "200 checking 3 1 0 yes" \
@@ -439,6 +465,8 @@ print("heard" if json.load(open(sys.argv[1]))["unifi"]["devices"][0]["seen_s"] <
   check "confirmed from the old network: not applied" "sent it is moving to iot" "$(config state) $(config why)"
   check "  ... its Wi-Fi networks stay where they were" "Home:ng Lamps:ng Home:na vwire-1:na:mesh1 1" "$(now) $(has 'bridge.1.port.1.devname=eth0' | sed "s/^[1-9].*/1/")"
   check "back to the untagged one: sent and taken" "200 applied" "$(save "$W" "$CZ") $(wait_config 40 applied)"
+  check "Mesh Parent off, then on without a link: one made up, shown in no config" "200 200 1 1 0" \
+    "$(save '' '') $(save 'mesh_parent = true' "$CZ") $("$LEATSTORE" get "$WORK/a.img" config | grep -Ec '^(ssid = "vwire-[0-9a-f]{16}"|password = "[0-9a-f]{32}")$' | sed 's/^2$/1 1/') $(code -u "$AUTH" "$URL/api/config" >/dev/null; grep -Ec '^password = "[0-9a-f]{32}"' "$WORK/resp" || true)"
   stop
   boot "$WORK/a.img" restart
   check "after a restart: known" adopted "$(wait_where 30 adopted)"
@@ -490,8 +518,10 @@ for _ in 1 2 3; do config state >>"$WORK/states"; sleep 1; done
 check "  ... never called refused while the switch is busy" 0 "$(grep -c refused "$WORK/states" || true)"
 check "  ... port 3 is in iot only, port 4 is off, port 5 has no setting (control)" "1 1 1 1 0" \
   "$(has 'switch.port.3.pvid=20') $(has 'switch.vlan.2.port.3.mode=untagged') $(has 'switch.vlan.1.port.3.mode=exclude') $(has 'switch.port.4.status=disabled') $(grep -c '^switch.port.5.pvid\|^switch.port.5.status' "$WORK/fake.log" || true)"
-check "  ... with a login, whose password is nowhere in clear" "1 1 0 0" \
-  "$(has 'users.1.name=leatos') $(grep -c '^users.1.password=\$6\$' "$WORK/fake.log" || true) $("$LEATSTORE" get "$WORK/a.img" config | grep -c 'correct horse' || true) $(grep -ac 'correct horse' "$LOG" || true)"
+check "  ... with a login: the device gets its hash, the console and the config shown nothing in clear" "1 1 0 0 0" \
+  "$(has 'users.1.name=leatos') $(grep -c '^users.1.password=\$6\$' "$WORK/fake.log" || true) $(grep -c 'correct horse' "$WORK/fake.log" || true) $(grep -ac 'correct horse' "$LOG" || true) $(curl -s -m 10 -u "$AUTH" "$URL/api/config" "$URL/api/config.json" "$URL/api/config/effective" "$URL/api/status" | grep -c 'correct horse' || true)"
+check "  ... its password only to who is logged in" '{"user":"leatos","set":true,"password":"correct horse"} 401' \
+  "$(curl -s -m 10 -u "$AUTH" "$URL/api/unifi/ssh") $(code "$URL/api/unifi/ssh")"
 check "the port to the router changed -> not sent, with the reason" "200 refused 1 yes" \
   "$(save '[[unifi.device.port]]
 port = 1

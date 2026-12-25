@@ -2,7 +2,7 @@
 import "./dom.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fillIn, fillInWifi, keyIn, mismatch, missing, readUnifi, readWifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
+import { fillIn, fillInWifi, goTo, keyIn, placeOf, pluggedIn, showLogin, mismatch, missing, readUnifi, readWifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
 import { renderNets } from "../src/pages/networks";
 import { pageOf } from "../src/nav";
 import { fullStatus } from "./status-full";
@@ -10,7 +10,8 @@ import { fullStatus } from "./status-full";
 const box = () => document.getElementById("unifidevices") as any;
 const dev = (o = {}) => ({ mac: "02:00:00:00:00:08", model: "USC8", version: "7.6.11.1", hostname: "USC-8", ip: "192.0.2.61",
   network: "lan", factory: true, reports: true, seen_s: 2, ...o });
-const show = (unifi: any) => { renderUnifi(fullStatus(1, { unifi })); return box().textContent; };
+const others = () => document.getElementById("unifiothers") as any;
+const show = (unifi: any) => { renderUnifi(fullStatus(1, { unifi })); return box().textContent + others().textContent; };
 const on = (...waiting: any[]) => ({ networks: ["lan", "iot"], can_adopt: true, devices: [] as any[], reports: 1, announcements: 1, waiting });
 
 test("off, on without devices", () => {
@@ -23,25 +24,34 @@ test("off, on without devices", () => {
 test("devices: sorted, with what can be done with each", () => {
   show(on(dev({ mac: "02:00:00:00:00:0a", factory: false, model: "", version: "", hostname: "", seen_s: 65 }),
     dev({ mac: "02:00:00:00:00:09", reports: false }), dev()));
-  const rows = [...box().querySelectorAll("tr")].slice(1).map((r: any) => r.textContent);
-  assert.match(rows[0], /USC-8 02:00:00:00:00:08USC8192\.0\.2\.61lan7\.6\.11\.1Readynow/);
-  assert.match(rows[1], /:09.*Found/);
-  assert.match(rows[2], /no name.*:0a.*Managed elsewhere.* ago/);
+  const rows = (e: any) => [...e.querySelectorAll("tr")].slice(1).map((r: any) => r.textContent);
+  assert.match(rows(box())[0], /USC-8USC8 · 02:00:00:00:00:08Ready.*192\.0\.2\.61lannowAdopt/);
+  assert.match(rows(box())[1], /:09.*Found/);
+  // What another controller has waits for nobody: not on top.
+  assert.equal(rows(box()).length, 2);
+  assert.match(others().querySelector("details").textContent, /1 managed elsewhere.*no name.*:0a.*Managed elsewhere.* ago/);
+  show(on());
+  assert.ok((document.getElementById("unifinew") as any).hidden);
 });
 
 test("a device's own texts are text, never HTML", () => {
   show(on(dev({ hostname: "<img src=x onerror=alert(1)>" })));
-  assert.equal(box().querySelector("img"), null);
+  assert.ok(!box().querySelector("img"));
 });
 
 const ours = (o = {}) => ({ mac: "02:00:00:00:00:08", state: "adopted", model: "USC8", version: "7.6.11.1", hostname: "USC-8",
   ip: "192.0.2.61", network: "lan", uptime_s: 100, seen_s: 3, ...o });
-const adopted = () => document.getElementById("unifiadopted") as any;
+const list = () => document.getElementById("unifiadopted") as any;
+/** The view of the device that is open. */
+const adopted = () => document.getElementById("unifidevice") as any;
+const MAC = "02:00:00:00:00:08";
+const open = (mac = MAC) => goTo(`device/${mac}`);
+const tabs = () => document.getElementById("unifitabs") as any;
 const labels = (e: any) => [...e.querySelectorAll("button")].map((b: any) => b.textContent);
 
 test("Adopt only for a device in factory state, and only where its key can be kept", () => {
   show(on(dev(), dev({ mac: "02:00:00:00:00:09", factory: false })));
-  assert.deepEqual(labels(box()), ["Adopt", "Take over"]);
+  assert.deepEqual([labels(box()), labels(others())], [["Adopt"], ["Take over"]]);
   assert.match(show({ ...on(dev()), can_adopt: false }), /nowhere to keep their keys/);
   assert.deepEqual(labels(box()), []);
 });
@@ -50,26 +60,33 @@ test("adopted devices: state and buttons", () => {
   show(on());
   assert.ok((document.getElementById("unificard") as any).hidden);
   for (const [o, state, buttons] of [
-    [{}, /Connected/, ["Forget"]], [{ seen_s: 90 }, /Not reporting/, ["Forget"]],
-    [{ seen_s: null, model: "", hostname: "", ip: null, network: "" }, /Not seen yet/, ["Forget"]],
+    [{}, /Connected/, ["Forget"]], [{ seen_s: 90 }, /Not reporting/, ["Remove from the list", "Forget"]],
+    [{ seen_s: null, model: "", hostname: "", ip: null, network: "" }, /Not seen yet/, ["Remove from the list", "Forget"]],
     [{ state: "adopting" }, /Adopting/, ["Forget"]], [{ state: "reset" }, /Was reset/, ["Adopt again", "Forget"]],
     [{ state: "leaving" }, /Leaving/, ["Remove now"]],
   ] as [any, RegExp, string[]][]) {
     show({ ...on(), devices: [ours(o)] });
     assert.ok(!(document.getElementById("unificard") as any).hidden);
+    assert.match(list().textContent, state);
+    assert.deepEqual(labels(list()), [], "nothing to press by mistake in the list");
+    open();
     assert.match(adopted().textContent, state);
     assert.deepEqual(labels(adopted()), buttons);
-    // Forget comes up where Adopt was clicked: it must not look like it.
-    assert.equal(adopted().querySelectorAll("button.plain").length, 1);
+    // What removes a device never looks like the main action.
+    assert.equal(adopted().querySelectorAll("button.plain.dangertext").length, buttons.filter((b) => b !== "Adopt again").length);
+    goTo("");
   }
 });
 
 // ---- Switch ports
 const sw = (o = {}) => ours({ config: "none", problem: null, ports: [{ port: 1, up: true, speed: 1000, uplink: true, hosts: 9 },
   { port: 2, up: false, speed: 0, uplink: false, hosts: 0 }, { port: 3, up: true, speed: 100, uplink: false, hosts: 1 }], ...o });
-const MAC = "02:00:00:00:00:08";
 const click = (text: string) => [...adopted().querySelectorAll("button")].find((b: any) => b.textContent === text).click();
-const field = (k: string, port: number) => adopted().querySelectorAll("table table tr")[port].querySelector(`[data-key="${k}"]`) as any;
+const square = (port: number) => adopted().querySelector(`[data-port="${port}"]`) as any;
+const field = (k: string, port: number) => {
+  if (square(port).getAttribute("aria-pressed") !== "true") square(port).click();
+  return adopted().querySelector(`.uportedit [data-key="${k}"]`) as any;
+};
 const pick = (k: string, port: number, v: any) => {
   const e = field(k, port);
   if (e.type === "checkbox") { e.checked = v; e.dispatchEvent(new Event("change", { bubbles: true })); }
@@ -81,21 +98,24 @@ test("switch ports: only what differs from the defaults is saved", () => {
     { name: "guest", ports: ["lan0"], vlan: 30 }, { name: "lab", ports: ["lan1"], vlan: 40 }] as any);
   renderUnifiConfig([]);
   show({ ...on(), devices: [sw()] });
-  assert.deepEqual(labels(adopted()), ["Ports", "Forget"]);
-  click("Ports");
+  open();
+  assert.ok(square(3).disabled, "seen, not set");
   assert.match(adopted().textContent, /only watched/);
   assert.deepEqual(readUnifi(), []);
   const box = adopted().querySelector("input[type=checkbox]");
   box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true }));
   assert.deepEqual(readUnifi(), [{ mac: MAC }], "managed, all defaults");
   // The port to the router: a name, nothing else.
-  assert.match(adopted().querySelectorAll("table table tr")[1].textContent, /Leads to this router/);
-  assert.equal(field("network", 1), null);
+  assert.ok(!field("network", 1));
+  assert.match(adopted().textContent, /Leads to this router/);
+  assert.match(square(1).textContent, /to router/);
   // Networks that get to the switch: not one on another port of the router.
   assert.deepEqual([...field("network", 3).options].map((o: any) => o.value), ["", "iot", "guest"]);
   pick("network", 3, "iot"); pick("tagged", 3, "none"); pick("name", 3, "TV");
   pick("enabled", 2, false);
   assert.deepEqual(readUnifi(), [{ mac: MAC, port: [{ port: 2, enabled: false }, { port: 3, name: "TV", network: "iot", tagged: [] }] }]);
+  assert.match(square(3).textContent, /TViot100 M/);
+  assert.match(square(2).textContent, /off/);
   assert.equal(field("name", 3).dataset.path, "unifi.device[0].port[1].name", "as the router names it");
   pick("enabled", 2, true); pick("network", 3, ""); pick("tagged", 3, "all"); pick("name", 3, "");
   assert.deepEqual(readUnifi(), [{ mac: MAC }], "stays managed: the switch must get the defaults");
@@ -165,9 +185,9 @@ test("a model never tried: said, to be allowed, the first configuration and PoE"
   lite({ config: "first", problem: "not back since the first configuration (link or power): port 2" });
   assert.ok(labels(adopted()).includes("Go on anyway"));
   // PoE: only where the port can, never towards the router.
-  assert.equal(field("poe", 1), null);
-  assert.equal(field("poe", 3), null);
-  assert.match(adopted().querySelectorAll("table table tr")[2].textContent, /4\.2 W/);
+  assert.ok(!field("poe", 1));
+  assert.ok(!field("poe", 3));
+  assert.match(square(2).textContent, /4\.2 W/);
   pick("poe", 2, false);
   assert.deepEqual(readUnifi(), [{ mac: MAC, untested: true, port: [{ port: 2, poe: false }] }]);
   const want = { port: 2, poe: false }, d = (mw: number) => sw({ config: "applied", ports: ports(mw) }) as any;
@@ -175,8 +195,8 @@ test("a model never tried: said, to be allowed, the first configuration and PoE"
   assert.equal(mismatch(d(0), d(0).ports[1], want, []), "");
   // No PoE at all: no column. Not to be configured: said.
   show({ ...on(dev({ support: null, model: "USMINI" })), devices: [sw({ support: "tested" })] });
-  assert.equal(field("poe", 2), null);
-  assert.match(box().textContent, /USMINI only watched/);
+  assert.ok(!field("poe", 2));
+  assert.match(box().textContent, /USMINI \(only watched\)/);
   show({ ...on(), devices: [ours({ support: null, ports: [] })] });
   assert.match(adopted().textContent, /Watched/);
 });
@@ -184,11 +204,12 @@ test("a model never tried: said, to be allowed, the first configuration and PoE"
 test("another controller's device: taken over with its key", () => {
   // One that only announces itself has to be sent here first.
   show(on(dev({ factory: false, reports: false })));
-  assert.deepEqual(labels(box()), []);
+  assert.deepEqual([labels(box()), labels(others())], [[], []]);
   for (const [key, state] of [["checking", /Checking the key/], ["wrong", /Wrong key/], [null, /Managed elsewhere/]] as [any, RegExp][]) {
     show(on(dev({ factory: false, key })));
-    assert.match(box().textContent, state);
-    assert.deepEqual(labels(box()), ["Take over"]);
+    const at = key ? box() : others();
+    assert.match(at.textContent, state);
+    assert.deepEqual(labels(at), ["Take over"]);
   }
   show({ ...on(), devices: [ours({ foreign: true })] });
   assert.match(adopted().textContent, /Taken over/);
@@ -207,8 +228,7 @@ test("the old controller's settings fill in the form, and only that", async () =
   const mac = "02:00:00:00:00:08", port = (n: number) => ({ port: n, up: true, speed: 1000, uplink: n === 8, hosts: 0, poe: n < 5 ? 0 : null });
   renderUnifiConfig([{ mac }]);
   show({ ...on(), devices: [ours({ foreign: true, base: "lan", ports: [1, 2, 3, 8].map(port) })] });
-  // An earlier test may have left them open.
-  [...adopted().querySelectorAll("button")].find((b: any) => b.textContent === "Ports")?.click();
+  open();
   assert.match(adopted().textContent, /Fill in the ports/);
   assert.deepEqual(readUnifi(), [{ mac }]);
   fillIn(mac, { management: "", notes: ["port 3: <b>x</b>"], ports: [
@@ -230,25 +250,23 @@ test("an access point: its Wi-Fi and clients, only watched", () => {
   const w = (o = {}) => ({ ssid: "Home", band: "na", up: true, channel: 48, width: 40, power: 17, mesh: false, clients: [] as any[], ...o });
   const ap = (wifis: any[]) => ({ ...on(), devices: [ours({ mac, model: "UAP6MP", support: null, ports: [], radios: [{ band: "na", busy: 7 }], wifis })] });
   show(ap([w({ ssid: "vwire-1", mesh: true, clients: [c({ mac: "02:00:00:00:01:02", signal: -80 })] }), w({ clients: [c()] }), w({ ssid: "Off", band: "ng", up: false })]));
-  assert.deepEqual(labels(adopted()), ["Wi-Fi", "Forget"]);
-  adopted().querySelector("button").click();
+  assert.match(list().textContent, /1 client/, "without the access point behind it");
+  open(mac);
   const text = adopted().textContent;
   assert.match(text, /Another access point hangs on this one by radio/);
   assert.match(text, /Home5 GHz48 40 MHz17 dBm7 %1Off2\.4 GHzoff–0Mesh link5 GHz/);
   assert.match(text, /<b>x<\/b> 02:00:00:00:01:01.*-56 dBm456 Mbit\/s/);
   assert.equal(adopted().querySelectorAll("td.warn").length, 1); // the weak one
-  assert.equal(adopted().querySelector("input"), null);
+  assert.ok(!adopted().querySelector("input"));
   show(ap([w()]));
   assert.doesNotMatch(adopted().textContent, /by radio/);
-  adopted().querySelector("button").click();
 });
 
 test("an access point set from here: its radios, untouched ones left out", () => {
   const mac = "02:00:00:00:00:0c", radio = [{ band: "5" as const, channel: 100, width: 80 }];
   renderUnifiConfig([{ mac, radio }]);
   const ap = (o = {}) => show({ ...on(), devices: [ours({ mac, model: "UAP6MP", support: "untested", config: "refused", problem: "never tried", ports: [], radios: [{ band: "ng", busy: 1 }, { band: "na", busy: 1 }], wifis: [], ...o })] });
-  ap();
-  adopted().querySelector("button").click();
+  ap(); open(mac);
   const sel = (band: number, key: string) => adopted().querySelectorAll(`[data-key="${key}"]`)[band] as any;
   assert.match(adopted().textContent, /Not sent\. never tried/);
   assert.deepEqual([sel(0, "channel").value, sel(1, "channel").value, sel(1, "width").value], ["", "100", "80"]);
@@ -259,7 +277,6 @@ test("an access point set from here: its radios, untouched ones left out", () =>
   sel(0, "power").value = "low";
   sel(0, "power").dispatchEvent(new Event("change", { bubbles: true }));
   assert.deepEqual(readUnifi()[0].radio, [{ band: "2.4", power: "low" }, ...radio]);
-  adopted().querySelector("button").click();
   renderUnifiConfig([]);
 });
 
@@ -268,7 +285,7 @@ test("Wi-Fi networks: what is left out, and when the password is needed", () => 
   const w = { ssid: "Lamps", network: "iot", bands: ["2.4" as const], iot: true };
   renderUnifiConfig([], [{ ssid: "Home" }, w]);
   show(on());
-  assert.ok(!(document.getElementById("unifiwificard") as any).hidden);
+  assert.match(tabs().textContent, /Wi-Fi/);
   assert.deepEqual(readWifi(), [{ ssid: "Home" }, w]);
   assert.match(table.textContent, /Homeuntagged2\.4 and 5 GHzall.*Lampsiot2\.4 GHzall/);
   assert.doesNotMatch(table.textContent, /needs a password/);
@@ -282,7 +299,7 @@ test("Wi-Fi networks: what is left out, and when the password is needed", () => 
   assert.equal(table.querySelector('[data-key="password"]').type, "password");
   renderUnifiConfig([]);
   show(on());
-  assert.ok((document.getElementById("unifiwificard") as any).hidden);
+  assert.doesNotMatch(tabs().textContent, /Wi-Fi/);
   assert.deepEqual(readWifi(), []);
 });
 
@@ -298,14 +315,14 @@ test("saved networks an access point does not send are named", () => {
 test("an old controller's Wi-Fi fills in the list, and a second access point joins it", async () => {
   const a = "02:00:00:00:00:0c", b = "02:00:00:00:00:0d";
   const ap = (mac: string) => ours({ mac, model: "UAP6MP", support: "untested", foreign: true, ports: [], radios: [{ band: "ng", busy: 1 }, { band: "na", busy: 1 }], wifis: [] });
-  const field = (p: string) => document.querySelector(`#unifiwificard [data-path="${p}"]`) as any;
+  const field = (p: string) => document.querySelector(`#unifitabwifi [data-path="${p}"]`) as any;
   const w = (ssid: string, o = {}) => ({ ssid, password: "correct horse", network: "", bands: ["2.4", "5"] as any, hidden: false, isolated: false, iot: false, ...o });
   renderUnifiConfig([{ mac: a }, { mac: b }], [{ ssid: "Kept", devices: [b] }]);
   show({ ...on(), devices: [ap(a), ap(b)] });
-  [...adopted().querySelectorAll("button")].filter((x: any) => x.textContent === "Wi-Fi").forEach((x: any) => x.click());
+  open(a);
   assert.match(adopted().textContent, /Fill in the Wi-Fi/);
   assert.match(adopted().textContent, /paste it nowhere else/);
-  fillInWifi(a, { country: "CZ", mesh: { ssid: "link", password: "mesh secret" }, notes: ["a <b>note</b>"], radios: [{ band: "2.4", channel: null, width: null, power: "low" }],
+  fillInWifi(a, { country: "CZ", mesh: { ssid: "link", password: "mesh secret" }, connect: false, notes: ["a <b>note</b>"], radios: [{ band: "2.4", channel: null, width: null, power: "low" }],
     wifis: [w("Home"), w("Lamps", { network: "iot", bands: ["2.4"], iot: true }), w("Kept")] });
   await new Promise((done) => setTimeout(done, 20));
   const lamps = { ssid: "Lamps", password: "correct horse", network: "iot", bands: ["2.4"], iot: true };
@@ -314,12 +331,37 @@ test("an old controller's Wi-Fi fills in the list, and a second access point joi
   assert.deepEqual(readUnifi()[0].radio, [{ band: "2.4", power: "low" }]);
   assert.deepEqual(["unifi.country", "unifi.mesh.ssid", "unifi.mesh.password"].map((p) => field(p).value), ["CZ", "link", "mesh secret"]);
   assert.match(adopted().textContent, /look at every network.*Not taken over:a <b>note<\/b>/);
-  fillInWifi(b, { country: "DE", mesh: { ssid: "other", password: "x" }, notes: [], radios: [], wifis: [w("Home"), w("Lamps", { bands: ["2.4"], iot: true })] });
+  open(b);
+  fillInWifi(b, { country: "DE", mesh: { ssid: "other", password: "x" }, connect: true, notes: [], radios: [], wifis: [w("Home"), w("Lamps", { bands: ["2.4"], iot: true })] });
   await new Promise((done) => setTimeout(done, 20));
   assert.deepEqual(readWifi().slice(1).map((x) => [x.ssid, x.network, x.devices]), [["Home", undefined, [a, b]], ["Lamps", "iot", [a, b]]]);
   assert.match(adopted().textContent, /Lamps is in the list already, set differently.*its country is DE.*another mesh link/);
   assert.equal(field("unifi.mesh.password").value, "mesh secret");
+  assert.deepEqual(readUnifi().map((d) => [d.mesh_parent, d.mesh_connect]), [[true, undefined], [undefined, true]]);
   for (const p of ["unifi.country", "unifi.mesh.ssid", "unifi.mesh.password"]) field(p).value = "";
+  renderUnifiConfig([]);
+});
+
+test("Mesh Parent and Mesh Connect of an access point", () => {
+  const mac = "02:00:00:00:00:0c";
+  const ap = (o = {}) => show({ ...on(), devices: [ours({ mac, model: "UAP6MP", support: "untested", ports: [], radios: [{ band: "ng", busy: 1 }, { band: "na", busy: 1 }], wifis: [], by_radio: false, ...o })] });
+  const tick = (k: string, on: boolean) => { const c = adopted().querySelector(`[data-key="${k}"]`) as any; c.checked = on; c.dispatchEvent(new window.Event("change", { bubbles: true })); ap(); };
+  renderUnifiConfig([{ mac, untested: true }]);
+  ap();
+  open(mac);
+  assert.doesNotMatch(adopted().textContent, /by cable now|by radio:/);
+  tick("mesh_parent", true);
+  assert.deepEqual(readUnifi(), [{ mac, untested: true, mesh_parent: true }]);
+  tick("mesh_parent", false);
+  tick("mesh_connect", true);
+  assert.deepEqual(readUnifi(), [{ mac, untested: true, mesh_connect: true }]);
+  assert.match(adopted().textContent, /unplug the cable/);
+  assert.match(adopted().textContent, /as its parent/);
+  ap({ by_radio: true });
+  assert.doesNotMatch(adopted().textContent, /unplug the cable/);
+  renderUnifiConfig([{ mac, untested: true }]);
+  ap({ by_radio: true });
+  assert.match(adopted().textContent, /would cut it off/);
   renderUnifiConfig([]);
 });
 
@@ -327,11 +369,76 @@ test("an access point's own address can move to another network", () => {
   const mac = "02:00:00:00:00:0e";
   renderUnifiConfig([{ mac, management: "iot" }]);
   show({ ...on(), devices: [ours({ mac, model: "UAP6MP", support: "untested", base: "lan", network: "lan", ports: [], radios: [{ band: "ng", busy: 1 }], wifis: [], config: "checking", problem: "iot (VLAN 20) does not reach this device yet" })] });
-  const open = [...adopted().querySelectorAll("button")].find((b: any) => b.textContent === "Wi-Fi") as any;
-  open?.click();
+  open(mac);
   assert.match(adopted().textContent, /Management network/);
   assert.match(adopted().textContent, /second address there and moves once this router reaches it/);
   assert.match(adopted().textContent, /does not reach this device yet/);
   assert.equal(readUnifi()[0].management, "iot");
+  renderUnifiConfig([]);
+});
+
+test("each part of the page has its address, and a setting is found there", () => {
+  const hidden = (id: string) => (document.getElementById(id) as any).hidden;
+  renderUnifiConfig([{ mac: MAC }], [{ ssid: "Home" }]);
+  show({ ...on(), devices: [sw()] });
+  const at = (where: any) => { goTo(where); return ["unifitabdevices", "unifidevice", "unifitabwifi", "unifitabsettings"].filter((id) => !hidden(id)); };
+  assert.deepEqual([at(""), at("wifi"), at("settings"), at(`device/${MAC}`)], [["unifitabdevices"], ["unifitabwifi"], ["unifitabsettings"], ["unifidevice"]]);
+  assert.equal(location.hash, `#/unifi/device/${MAC}`);
+  assert.deepEqual(["unifi.device[0].port[1].name", "unifi.device[7].name", "unifi.wifi[0].ssid", "unifi.country", "unifi.ssh_password"].map(placeOf),
+    [`unifi/device/${MAC}`, "unifi", "unifi/wifi", "unifi/wifi", "unifi/settings"]);
+  goTo("device/02:00:00:00:00:77");
+  assert.match(adopted().textContent, /not one of this router's/);
+  goTo("");
+  renderUnifiConfig([]);
+});
+
+test("the SSH password: fetched only when asked for, gone from the page afterwards", async () => {
+  const g = globalThis as any, was = g.fetch, asked: string[] = [];
+  let answer: any = { user: "leatos", set: true, password: "correct <b>horse</b>" };
+  g.fetch = async (url: string) => { asked.push(url); return { ok: true, status: 200, json: async () => answer }; };
+  const card = () => document.getElementById("unifilogin") as any, tick = () => new Promise((done) => setTimeout(done, 20));
+  goTo("settings"); show(on()); await tick();
+  assert.deepEqual([asked, labels(card())], [[], ["Show", "Copy"]]);
+  assert.doesNotMatch(card().textContent, /horse/);
+  await showLogin(); await tick();
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /\/api\/unifi\/ssh$/);
+  assert.equal(document.getElementById("unifipass").textContent, "correct <b>horse</b>");
+  assert.equal(labels(card())[0], "Hide");
+  goTo(""); await tick();
+  assert.doesNotMatch(card().textContent, /horse/);
+  answer = { user: "leatos", set: true, password: null };
+  await showLogin(); await tick();
+  assert.match(card().textContent, /only its hash.*Type it once more/);
+  answer = { user: "leatos", set: false, password: null };
+  await showLogin(); await tick();
+  assert.match(card().textContent, /No password is set/);
+  g.fetch = was;
+});
+
+test("what is plugged into a port, there and at the device itself", () => {
+  const ap = "02:00:00:00:00:0c", flex = "02:00:00:00:00:0f", strange = "02:00:00:00:00:55";
+  const port = (n: number, connected: string[], o = {}) => ({ port: n, up: true, speed: 1000, uplink: false, hosts: connected.length, connected, ...o });
+  const all = [sw({ ports: [port(1, [strange], { uplink: true }), port(2, [flex, ap]), port(3, []), port(4, ["02:00:00:00:00:09"])] }),
+    ours({ mac: flex, hostname: "Flex", model: "USF5P", ports: [port(1, [MAC], { uplink: true }), port(5, [ap])] }),
+    ours({ mac: ap, hostname: "Hall AP", model: "UAP6MP", ports: [], radios: [{ band: "ng", busy: 1 }], wifis: [] })] as any[];
+  // The access point is behind the Flex: not at the first switch.
+  assert.deepEqual(pluggedIn(all[0].ports[1], all), [flex]);
+  assert.deepEqual(pluggedIn(undefined, all), []);
+  assert.deepEqual(pluggedIn({ port: 1 } as any, all), [], "a router from before it");
+  renderUnifiConfig([{ mac: MAC }]);
+  show({ ...on(dev({ mac: "02:00:00:00:00:09", hostname: "<i>AP</i>", factory: false })), devices: all });
+  open();
+  assert.match(square(2).textContent, /→ Flex/);
+  assert.doesNotMatch(square(2).textContent, /Hall/);
+  assert.match(square(4).textContent, /→ <i>AP<\/i>/, "also one of another controller");
+  assert.doesNotMatch(square(1).textContent, /→/, "one nobody knows: only its address, once the port is open");
+  field("name", 1);
+  assert.match(adopted().textContent, /Connected: 02:00:00:00:00:55/);
+  field("name", 2);
+  assert.equal(adopted().querySelector(".uplugged a").getAttribute("href"), `#/unifi/device/${flex}`);
+  open(ap);
+  assert.match(adopted().textContent, /Connected toFlex, port 5/);
+  goTo("");
   renderUnifiConfig([]);
 });

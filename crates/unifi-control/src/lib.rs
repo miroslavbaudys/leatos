@@ -639,7 +639,7 @@ impl Control {
         // A USC-8's first report after its inform address changed lists none.
         if let Some(old) = d.report.take() {
             if report.ports.is_empty() {
-                report.ports = old.ports;
+                (report.ports, report.neighbors) = (old.ports, old.neighbors);
             }
             // An access point's reports about an event have none of these.
             if report.radios.is_empty() && report.wifis.is_empty() {

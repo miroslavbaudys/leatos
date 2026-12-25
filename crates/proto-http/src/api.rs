@@ -47,6 +47,8 @@ pub enum Route {
     /// `POST /api/unifi/{adopt,forget,drop,retry}?mac=…`: a UniFi device
     /// (docs/unifi-devices.md).
     Unifi(UnifiAct, [u8; 6]),
+    /// `GET /api/unifi/ssh`: the login of the configured devices, in clear.
+    UnifiSsh,
     /// `GET /api/dns/block/test?name=…[&network=…]`: is it blocked.
     BlockTest,
     Log,
@@ -164,6 +166,7 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/unifi/forget" => (Post, Route::Unifi(UnifiAct::Forget, [0; 6])),
         "/api/unifi/drop" => (Post, Route::Unifi(UnifiAct::Drop, [0; 6])),
         "/api/unifi/retry" => (Post, Route::Unifi(UnifiAct::Retry, [0; 6])),
+        "/api/unifi/ssh" => (Get, Route::UnifiSsh),
         "/api/traffic" => (Get, Route::Traffic),
         "/api/traffic/clear" => (Post, Route::TrafficClear),
         "/api/log" => (Get, Route::Log),
@@ -225,6 +228,7 @@ impl Route {
             | Self::Login
             | Self::BlockUpdate
             | Self::Unifi(..)
+            | Self::UnifiSsh
             | Self::Traffic
             | Self::TrafficClear
             | Self::Log
@@ -337,6 +341,7 @@ mod tests {
         (Post, "/api/restore", Route::Restore { power_off: false }, Login),
         (Post, "/api/dns/block/update", Route::BlockUpdate, Login),
         (Get, "/api/traffic", Route::Traffic, Login),
+        (Get, "/api/unifi/ssh", Route::UnifiSsh, Login),
         (Post, "/api/traffic/clear", Route::TrafficClear, Login),
         (Get, "/api/log", Route::Log, Login),
         (Get, "/api/log/boot", Route::LogBoot, Login),

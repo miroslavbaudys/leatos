@@ -1264,7 +1264,7 @@ fn an_access_points_wifi() {
     };
     // Every template's first lines arrived under their own names.
     has(&["dhcpc.1.devname=br0", "sshd.status=enabled", "users.1.name=admin", "users.1.password=$6$salt$hash", "netconf.status=enabled"]);
-    has(&["radio.countrycode=203", "radio.1.devname=wifi0ap0", "radio.1.virtual.1.devname=wifi0ap1", "radio.1.channel=auto", "radio.1.ieee_mode=11nght20", "radio.1.txpower_mode=auto", "radio.1.antenna.gain=4"]);
+    has(&["radio.countrycode=203", "radio.1.devname=wifi0ap0", "radio.1.virtual.1.devname=wifi0ap1", "radio.1.channel=auto", "radio.1.ieee_mode=11nght20", "radio.1.txpower_mode=auto", "radio.1.antenna.gain=4", "radio.1.antenna=-1", "radio.1.txpower=6", "radio.1.blklst=12,2,13,3,14,4,5,7,8,9,10"]);
     has(&["radio.2.devname=wifi1ap2", "radio.2.virtual.1.devname=wifi1ap3", "radio.2.channel=100", "radio.2.ieee_mode=11acvht80", "radio.2.txpower_mode=high", "radio.2.txpower=26"]);
     has(&["aaa.1.ssid=Home", "aaa.1.wpa.psk=correct horse", "aaa.1.wpa=2", "aaa.1.wpa.key.1.mgmt=WPA-PSK", "aaa.1.br.devname=br0", "wireless.1.parent=wifi0", "wireless.3.parent=wifi1"]);
     // The same network on both radios.
@@ -1298,9 +1298,9 @@ fn a_mesh_link() {
     let wifis = [wifi("Home", None, true, true), ap::Wifi { here: false, ..wifi("Things", Some("iot"), true, false) }];
     let mut w = ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh: None, group: GROUP };
     assert_eq!(ap_cfg(&r, AP_SITE, &w, LOGIN), Err(ap::ApError::Mesh));
-    w.mesh = Some(ap::Mesh { ssid: "link", password: None });
+    w.mesh = Some(ap::Mesh { ssid: "link", password: None, connect: false });
     assert_eq!(ap_cfg(&r, AP_SITE, &w, LOGIN), Err(ap::ApError::Password("".into())));
-    w.mesh = Some(ap::Mesh { ssid: "link", password: Some("battery staple") });
+    w.mesh = Some(ap::Mesh { ssid: "link", password: Some("battery staple"), connect: false });
     let c = ap_cfg(&r, AP_SITE, &w, LOGIN).unwrap();
     assert_eq!(bridges(&c), ["br0: eth0 wifi0ap0 wifi1ap1 vwireap2", "br0.20: eth0.20 vwireap2.20"]);
     for (k, v) in [("mesh.status", "enabled"), ("mesh.essid", "link"), ("mesh.psk", "battery staple"), ("aaa.3.wpa.psk", "battery staple"), ("aaa.3.hide_ssid", "true"),
@@ -1338,7 +1338,7 @@ fn an_access_point_is_not_sent_what_cuts_it_off() {
         f(&mut r);
         ap_cfg(&r, AP_SITE, &ok, LOGIN).map(|_| ())
     };
-    assert_eq!((but(|r| r.uplink = "vwiresta1".into()), but(|r| r.uplink.clear())), (Err(Wireless), Err(Wireless)));
+    assert_eq!((but(|r| r.uplink = "vwiresta1".into()), but(|r| r.uplink.clear())), (Err(Wireless), Err(Uplink)));
     assert_eq!((but(|r| drop(r.radios.pop())), but(|r| r.radios.swap(0, 1))), (Err(Unknown), Ok(())));
     assert_eq!((but(|r| r.model = "U7PG2".into()), but(|r| r.version = "6.0.1".into())), (Err(Unknown), Err(Unknown)));
     // Taken over in a tagged network: on an access port, or tagged itself?
@@ -1354,7 +1354,7 @@ fn an_access_points_settings_come_back() {
     r.wifis = Vec::new();
     let wifis = [wifi("Home", None, true, true), ap::Wifi { iot: true, isolated: true, ..wifi("Things", Some("iot"), true, false) }, ap::Wifi { hidden: true, ..wifi("Guests", Some("guest"), false, true) }];
     let radios = [ap::Radio { band: ap::Band::Ghz5, channel: Some(100), width: Some(80), power: ap::Power::High }];
-    let mesh = Some(ap::Mesh { ssid: "link", password: Some("battery staple") });
+    let mesh = Some(ap::Mesh { ssid: "link", password: Some("battery staple"), connect: false });
     let c = ap_cfg(&r, AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh, group: GROUP }, LOGIN).unwrap();
     let i = import_ap::import(&c.to_text(), &r, AP_SITE).unwrap();
     assert_eq!(i.notes, [""; 0]);
@@ -1417,7 +1417,7 @@ fn an_access_points_settings_that_cannot_be_taken_over() {
 #[test]
 fn access_points_tell_each_other_who_moved() {
     let wifis = [wifi("Home", None, true, true), ap::Wifi { roaming_key: [0x0a; 16], ..wifi("Things", Some("iot"), true, false) }];
-    let mesh = Some(ap::Mesh { ssid: "link", password: Some("battery staple") });
+    let mesh = Some(ap::Mesh { ssid: "link", password: Some("battery staple"), connect: false });
     let c = ap_cfg(&ap_report(), AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh, group: GROUP }, LOGIN).unwrap();
     let keys: Vec<_> = (1..5).map(|n| (c.get(&format!("aaa.{n}.ssid")).unwrap(), c.get(&format!("aaa.{n}.iapp_key")))).collect();
     assert_eq!((c.get("unifi.key"), c.get("unifi.mcip")), (Some("0b".repeat(16).as_str()), Some("239.254.1.2")));
@@ -1430,7 +1430,7 @@ fn access_points_tell_each_other_who_moved() {
 fn an_access_points_own_address_moves() {
     let r = ap_report();
     let wifis = [wifi("Home", None, true, true), wifi("Things", Some("iot"), true, false)];
-    let w = ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh: Some(ap::Mesh { ssid: "link", password: Some("battery staple") }), group: GROUP };
+    let w = ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh: Some(ap::Mesh { ssid: "link", password: Some("battery staple"), connect: false }), group: GROUP };
     let guest = AP_NETS.iter().find(|n| n.name == "guest").unwrap().vlan;
     let there = format!("br0.{guest}");
     let own = |p: &switch::Plan| {
@@ -1480,4 +1480,66 @@ fn an_access_points_own_address_moves() {
     let e = ap::plan(&r, ap::Site { here: "iot", ..to }, &w, LOGIN);
     assert_eq!(e, Err(ap::ApError::TaggedBase("guest".into())));
     assert_eq!(ap::plan(&r, ap::Site { management: Some("other"), ..AP_SITE }, &w, LOGIN), Err(ap::ApError::NotHere("other".into())));
+}
+
+#[test]
+fn what_is_connected_to_a_port() {
+    use unifi_proto::report::{Host, Neighbor};
+    let (ap, other, pc): (Mac, Mac, Mac) = ([2, 0, 0, 0, 0, 0xa], [2, 0, 0, 0, 0, 0xb], [2, 0, 0, 0, 0, 0xc]);
+    let known = BTreeSet::from([ap, other]);
+    let mut r = switch_report(Some(1));
+    let host = |mac, age_secs| Host { mac, age_secs, ..Default::default() };
+    for p in &mut r.ports {
+        p.up = true;
+        p.hosts = vec![host(ap, 100), host(other, 0), host(pc, 0), host(r.mac, 0)];
+    }
+    let at = |r: &Report, n: usize| switch::connected(r, &r.ports[n - 1], &[1], &known);
+    // Heard there: not the computer, and nothing on the way to the router,
+    // where all the others are.
+    assert_eq!((at(&r, 3), at(&r, 1)), (vec![ap, other], vec![]));
+    // It says so itself: only that one, whoever it is.
+    r.neighbors = [(3, other), (3, other), (3, [0; 6]), (3, r.mac), (1, pc)].map(|(port, mac)| Neighbor { port, mac }).into();
+    assert_eq!((at(&r, 3), at(&r, 1), at(&r, 4)), (vec![other], vec![pc], vec![ap, other]));
+    r.ports[2].up = false;
+    assert!(at(&r, 3).is_empty());
+    r.ports[3].hosts = vec![host(ap, 300)];
+    assert!(at(&r, 4).is_empty(), "gone");
+}
+
+/// Line by line as a UniFi controller had it on a UK Ultra without a cable.
+#[test]
+fn an_access_point_without_a_cable() {
+    let mut r = Report { mac: [2, 0, 0, 0, 0, 0xab], model: "U7UKU".into(), version: "6.8.2.15592".into(), uplink: "vwiresta3".into(), ..ap_report() };
+    let wifis = [wifi("Things", Some("iot"), true, false)];
+    let radios = [ap::Radio { band: ap::Band::Ghz5, channel: Some(100), width: None, power: ap::Power::Auto }];
+    let mesh = |connect| Some(ap::Mesh { ssid: "link", password: Some("battery staple"), connect });
+    let mut w = ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh: mesh(true), group: GROUP };
+    let c = ap_cfg(&r, AP_SITE, &w, LOGIN).unwrap();
+    assert_eq!(bridges(&c), ["br0: eth0 vwireap1 vwiresta2", "br0.20: wifi0ap0 eth0.20 vwireap1.20 vwiresta2.20"]);
+    for l in ["wireless.3.devname=vwiresta2", "wireless.3.mode=managed", "wireless.3.usage=uplink", "wireless.3.wds=enabled", "wireless.3.vport=enabled", "wireless.3.vwire=disabled",
+        "wireless.3.status=enabled", "wireless.3.parent=wifi1", "wireless.3.ssid=vport-0200000000AB", "aaa.3.ssid=vport-0200000000AB", "aaa.3.status=disabled", "aaa.3.br.devname=br0",
+        "wireless.2.devname=vwireap1", "wireless.2.usage=downlink", "wireless.2.vport=disabled", "aaa.2.wpa.psk=battery staple", "mesh.essid=link", "mesh.psk=battery staple",
+        "connectivity.status=enabled", "connectivity.uplink_wds=vwiresta2", "radio.2.devname=vwireap1", "radio.2.virtual.1.devname=vwiresta2", "radio.2.virtual.1.mode=managed",
+        // It follows the other one.
+        "radio.2.channel=auto", "radio.1.antenna=4", "radio.2.txpower=auto"] {
+        let (k, v) = l.split_once('=').unwrap();
+        assert_eq!(c.get(k), Some(v), "{k}");
+    }
+    assert!(!c.iter().any(|(k, _)| k.starts_with("aaa.3.wpa") || k == "aaa.3.eapol_version" || k == "aaa.3.pmf.cipher"));
+    // Read back from it.
+    let i = import_ap::import(&c.to_text(), &r, AP_SITE).unwrap();
+    assert!(i.connect && i.mesh.is_some() && i.wifis.len() == 1 && i.notes.is_empty(), "{:?}", i.notes);
+    // Its own address stays untagged.
+    let moved = ap::Site { management: Some("iot"), ..AP_SITE };
+    assert_eq!(ap_cfg(&r, moved, &w, LOGIN), Err(ap::ApError::MeshAddress));
+    // Never cut off, and nothing for one that does not say what it hangs on.
+    for m in [mesh(false), None] {
+        w.mesh = m;
+        assert_eq!(ap_cfg(&r, AP_SITE, &w, LOGIN), Err(ap::ApError::Wireless));
+    }
+    w.mesh = mesh(true);
+    r.uplink = "eth0".into();
+    assert!(ap_cfg(&r, AP_SITE, &w, LOGIN).is_ok(), "prepared while it has a cable");
+    r.uplink.clear();
+    assert_eq!(ap_cfg(&r, AP_SITE, &w, LOGIN), Err(ap::ApError::Uplink));
 }

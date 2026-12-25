@@ -730,7 +730,8 @@ direction moved under 1 Mbit/s.
   Then its own address to a tagged network (§16), not before it has an address there and answers
   (controls).
   With `UNIFI_TEST_TAKE=1` too: its old Wi-Fi read (§15), one with another encryption or an unknown
-  VLAN left out (controls), then saved and sent.
+  VLAN left out (controls), then saved and sent. With `UNIFI_TEST_RADIO=1` as well: one without a
+  cable (§18), sent nothing without Mesh Connect (control), still there after it with it.
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
   servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its
   RTC was checked against a stratum 2 source an hour ago; it logs that it holds the RTC's time and

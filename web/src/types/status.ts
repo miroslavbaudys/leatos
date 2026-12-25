@@ -117,6 +117,8 @@ export interface UnifiDevice {
   /** Of a switch whose ports can be set; hosts: devices seen on it. */
   ports?: UnifiPort[];
   /** Of an access point. */
+  /** An access point without a cable. */
+  by_radio?: boolean;
   radios?: UnifiRadio[]; wifis?: UnifiWifi[];
   model: string; version: string; hostname: string; ip: string | null; network: string;
   uptime_s: number; seen_s: number | null;
@@ -130,6 +132,8 @@ export interface UnifiClient { mac: string; hostname: string; ip: string; signal
 export interface UnifiPort { port: number; up: boolean; speed: number; uplink: boolean; hosts: number;
   /** VLANs its devices were heard in within 30 s; 1: the switch's own network. */
   vlans?: number[];
+  /** MAC addresses of the devices plugged into it: by LLDP, else UniFi devices heard there. */
+  connected?: string[];
   /** Milliwatts it feeds a device; null: it cannot. */
   poe?: number | null }
 /** Can leatos configure it: tried, same family but never tried, or null: only watched. */

@@ -389,24 +389,38 @@
   <section class="page" data-page="unifi" data-title="UniFi devices" hidden>
     <h2>UniFi devices</h2>
     <p class="lead">UniFi switches and access points on your networks, without a UniFi controller.</p>
-    <form class="card cfg" id="unificard" autocomplete="off" hidden><h3>Adopted</h3><div id="unifiadopted"></div></form>
-    <form class="card cfg" id="unifiwificard" autocomplete="off" hidden><h3>Wi-Fi networks</h3>
-      <p class="hint">For the access points whose Wi-Fi is set from here (above). Encrypted with WPA2. Saving stops the Wi-Fi for some seconds.</p>
+    <div class="utabs" id="unifitabs"></div>
+    <div id="unifitabdevices">
+      <div class="card" id="unifinew" hidden><h3>New devices</h3><div id="unifidevices"></div></div>
+      <div class="card" id="unificard" hidden><h3>Your devices</h3><div id="unifiadopted"></div></div>
+      <div id="unifiothers"></div>
+    </div>
+    <form class="cfg" id="unifidevice" autocomplete="off" hidden></form>
+    <p id="unifimsg" class="msg err"></p>
+    <form class="cfg" id="unifitabwifi" autocomplete="off" hidden>
+      <div class="card"><div class="cardhead"><div><h3>Wi-Fi networks</h3><p class="hint">For the access points whose Wi-Fi is set from here (Devices). Encrypted with WPA2. Saving stops the Wi-Fi for some seconds.</p></div><button type="button" id="addwifi">+ Add network…</button></div>
       <div class="tw"><table id="unifiwifi"></table></div>
-      <div class="row"><button type="button" class="plain" id="addwifi">Add network…</button></div>
+      </div>
+      <div class="card"><h3>All access points</h3>
       <div class="form">
         <label>Country<select id="unificountry" data-path="unifi.country" data-opt></select></label>
-        <label>Mesh link: name<input data-path="unifi.mesh.ssid" data-opt maxlength="32" spellcheck="false" placeholder="none"></label>
-        <label>Mesh link: password<input id="unifimesh" data-path="unifi.mesh.password" data-secret data-opt type="password" autocomplete="new-password" placeholder="empty = keep"></label>
+        <input data-path="unifi.mesh.ssid" data-opt type="hidden">
+        <input id="unifimesh" data-path="unifi.mesh.password" data-secret data-opt type="hidden">
       </div>
-      <p class="hint">The country decides which channels and power are allowed. The mesh link is the hidden network through which an access point without a cable reaches another one; without such access points leave it empty.</p>
+      <p class="hint">The country decides which channels and power are allowed. An access point without a cable: turn on Mesh Parent on one that has a cable, and Mesh Connect on it (Devices).</p>
+      </div>
     </form>
-    <div class="card"><h3>Found</h3><div id="unifidevices"></div><p id="unifimsg" class="msg"></p></div>
-    <form class="card cfg" autocomplete="off"><h3>Settings</h3>
+    <form class="cfg" id="unifitabsettings" autocomplete="off" hidden>
+      <div class="card"><h3>UniFi devices</h3>
       <label class="check"><input data-path="unifi.enabled" type="checkbox"><span>Look for UniFi devices</span></label>
       <p class="hint">The router listens for them on every network whose zone accepts everything or allows <b>unifi</b> (<a href="#/firewall">Firewall</a>, Zones), and answers to the name <i>unifi</i> there, where new devices report. Leave it off if you run a UniFi controller. An adopted device takes orders from this router only. Applied at once.</p>
-      <label>SSH password of configured switches (user leatos; 8–128 characters)<input id="unifissh" data-path="unifi.ssh_password" data-secret data-opt type="password" autocomplete="new-password" placeholder="unchanged"></label>
-      <p class="hint">Only a hash is kept and sent. Without a password nobody can log in to them. The console command <code>config set unifi.ssh_password = ""</code> removes it.</p>
+      </div>
+      <div class="card"><h3>SSH login of the devices</h3>
+        <p class="hint">For the devices this router configures. Without a password nobody can log in to them.</p>
+        <div id="unifilogin"></div>
+        <div class="form"><label>New password (8–128 characters)<input id="unifissh" data-path="unifi.ssh_password" data-secret data-opt type="password" autocomplete="new-password" placeholder="empty = keep"></label></div>
+        <p class="hint">Stored in the router's configuration so that it can be shown here, and part of a full backup; the devices get only a hash. The console command <code>config set unifi.ssh_password = ""</code> removes it.</p>
+      </div>
     </form>
   </section>
 

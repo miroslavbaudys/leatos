@@ -13,6 +13,8 @@ for (const k of ["window", "document", "Node", "Element", "HTMLElement", "HTMLIn
   if (win[k] !== undefined) g[k] = win[k];
 }
 g.addEventListener = win.addEventListener.bind(win);
+g.location ??= { hash: "" };
+g.scrollTo ??= () => {};
 g.innerWidth = 1280;
 g.innerHeight = 800;
 g.history = { scrollRestoration: "auto", replaceState() {} };

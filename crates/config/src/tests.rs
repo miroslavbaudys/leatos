@@ -1432,7 +1432,7 @@ fn management_password_is_hashed_and_secret() {
     let mut pool = auth::Pool::new(b"t");
     let mut c = Config::default().with_assignment(r#"mgmt.password = "correct horse""#).unwrap();
     assert_eq!(c.validate(), Ok(()));
-    assert!(c.hash_new_password(&mut pool));
+    assert!(c.hash_new_password(&Config::default(), &mut pool));
     assert!(c.mgmt.password.is_none());
     let h = c.mgmt.password_hash.clone().unwrap();
     assert!(auth::verify("correct horse", &h));
@@ -1448,10 +1448,10 @@ fn management_password_is_hashed_and_secret() {
     let mut back = parse_json(&shown.to_json()).unwrap();
     back.keep_secrets(&c);
     assert_eq!(back.mgmt.password_hash, c.mgmt.password_hash);
-    assert!(!back.hash_new_password(&mut pool));
+    assert!(!back.hash_new_password(&Config::default(), &mut pool));
     let mut cleared = parse_json(r#"{"mgmt":{"password_hash":""}}"#).unwrap();
     cleared.keep_secrets(&c);
-    cleared.hash_new_password(&mut pool);
+    cleared.hash_new_password(&Config::default(), &mut pool);
     assert_eq!(cleared.mgmt.password_hash, None);
     // A password change is not a trial (on_wan still is).
     assert!(!c.needs_trial(&Config::default()));
@@ -3158,18 +3158,46 @@ fn unifi_ssh_password_is_a_secret() {
     let mut pool = auth::Pool::new(b"x");
     let old = Config::default();
     let mut c = old.with_assignment("unifi.ssh_password = \"correct horse\"").unwrap();
-    assert!(!c.hash_new_password(&mut pool), "no session ends for it");
+    assert!(!c.hash_new_password(&old, &mut pool), "no session ends for it");
     let hash = c.unifi.ssh_password_hash.clone().unwrap();
-    assert!(hash.starts_with("$6$") && c.unifi.ssh_password.is_none() && !c.to_toml().contains("horse"));
+    assert!(auth::crypt::verify("correct horse", &hash));
+    assert_eq!(c.unifi.ssh_password.as_deref(), Some("correct horse"), "kept, to be shown");
     c.validate().unwrap();
-    // Shown to nobody, and kept by a save that leaves it out.
-    let mut shown = c.without_secrets();
-    assert!(!shown.to_toml().contains("$6$"));
-    shown.keep_secrets(&c);
-    assert_eq!(shown, c);
-    shown.unifi.ssh_password = Some(String::new());
-    shown.hash_new_password(&mut pool);
-    assert_eq!(shown.unifi.ssh_password_hash, None);
+    assert_eq!(parse(&c.to_toml()).unwrap(), c);
+    // In no config that is shown, and kept by a save that leaves it out.
+    let shown = c.without_secrets();
+    for text in [shown.to_toml(), shown.to_json(), flat_lines(&shown).join("\n")] {
+        assert!(!text.contains("$6$") && !text.contains("horse"), "{text}");
+    }
+    let saved = |from: &Config, edit: &dyn Fn(&mut Unifi)| {
+        let mut n = from.without_secrets();
+        edit(&mut n.unifi);
+        n.keep_secrets(from);
+        n.hash_new_password(from, &mut auth::Pool::new(b"y"));
+        n
+    };
+    assert_eq!(saved(&c, &|_| ()), c);
+    assert_eq!(saved(&c, &|u| u.ssh_password = Some("correct horse".into())), c, "the same one: the same hash");
+    let other = saved(&c, &|u| u.ssh_password = Some("battery staple".into())).unifi;
+    assert!(auth::crypt::verify("battery staple", other.ssh_password_hash.as_deref().unwrap()));
+    assert_eq!(saved(&c, &|u| u.ssh_password = Some(String::new())), old);
+    // Kept as a hash only, as before: typed again it can be shown, and no
+    // device is configured again.
+    let mut before = c.clone();
+    before.unifi.ssh_password = None;
+    assert_eq!(saved(&before, &|_| ()), before);
+    assert_eq!(saved(&before, &|u| u.ssh_password = Some("correct horse".into())), c);
+    // Another hash: never shown with the password of the old one.
+    let new = auth::crypt::sha512_crypt("elsewhere", &mut pool);
+    let mut set = c.clone(); // as the console does: with the secrets
+    set.unifi.ssh_password_hash = Some(new.clone());
+    set.hash_new_password(&c, &mut pool);
+    for n in [saved(&c, &|u| u.ssh_password_hash = Some(new.clone())), set] {
+        assert_eq!((n.unifi.ssh_password, n.unifi.ssh_password_hash), (None, Some(new.clone())));
+    }
+    let mut gone = c.without("unifi.ssh_password_hash").unwrap();
+    gone.hash_new_password(&c, &mut pool);
+    assert_eq!(gone, old);
     assert!(is_secret_path("unifi.ssh_password") && is_secret_path("unifi.ssh_password_hash"));
     for bad in ["ssh_password = \"short\"", "ssh_password_hash = \"plain\"", "ssh_password_hash = \"$6$a$b\\nc\""] {
         assert!(parse(&format!("version = 2\n[unifi]\n{bad}\n")).is_err(), "{bad}");
@@ -3256,4 +3284,31 @@ fn unifi_wifi() {
     assert!(parse(&good.replace("CZ", "US")).is_err());
     assert_eq!((country_number("CZ"), country_number("cz")), (Some(203), None));
     assert_eq!((country_code(203), country_code(840)), (Some("CZ"), None));
+}
+
+#[test]
+fn unifi_mesh_link_is_made_up_once() {
+    let mut pool = auth::Pool::new(b"m");
+    let text = |more: &str| format!("version = 2\n[unifi]\nenabled = true\ncountry = \"CZ\"\n[[unifi.device]]\nmac = \"02:00:00:00:00:0c\"\n{more}");
+    let mut c = parse(&text("")).unwrap();
+    c.generate_mesh(&mut pool);
+    assert_eq!(c.unifi.mesh, None, "nobody needs one");
+    for flag in ["mesh_parent = true", "mesh_connect = true"] {
+        let mut c = parse(&text(flag)).unwrap();
+        c.generate_mesh(&mut pool);
+        let m = c.unifi.mesh.clone().unwrap();
+        assert!(m.ssid.starts_with("vwire-") && m.ssid.len() == 22 && m.password.as_ref().unwrap().len() == 32);
+        assert_eq!(parse(&c.to_toml()).unwrap(), c);
+        // Saved as shown, or with the section left out: the same one.
+        for mut again in [c.without_secrets(), parse(&text(flag)).unwrap()] {
+            again.keep_secrets(&c);
+            again.generate_mesh(&mut pool);
+            assert_eq!(again, c);
+        }
+    }
+    let e = parse(&text("mesh_parent = true").replace("country = \"CZ\"\n", "")).unwrap_err().to_string();
+    assert!(e.contains("unifi.country"), "{e}");
+    let mgmt = "mesh_connect = true\nmanagement = \"mgmt\"\n[[network]]\nname = \"mgmt\"\nvlan = 20\nipv4 = \"10.0.1.1/24\"\n";
+    let e = parse(&text(mgmt)).unwrap_err().to_string();
+    assert!(e.contains("mesh_connect"), "{e}");
 }

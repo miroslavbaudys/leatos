@@ -80,12 +80,14 @@ bands = ["2.4"]          # left out: both
 devices = ["02:00:00:00:00:02"] # left out: every access point
 iot = true               # for simple devices (§14); also: hidden, isolated, enabled
 
-[unifi.mesh]             # the link for access points without a cable
-ssid = "link"
+[unifi.mesh]             # the mesh link (§18); made up when a device first needs it
+ssid = "vwire-..."
 password = "..."
 
 [[unifi.device]]
 mac = "02:00:00:00:00:02"
+mesh_parent = true       # access points without a cable can connect to it (§18)
+mesh_connect = false     # it has no cable and connects to a parent
 
 [[unifi.device.radio]]   # of an access point; a band left out is automatic
 band = "5"
@@ -241,8 +243,11 @@ without the VLAN lines the VLAN test must fail.
 
 - **Config**: `[[unifi.device]]` with `[[unifi.device.port]]` (§2). A device that is not there is
   only watched. Taken out again, it keeps what it was last sent. `unifi.ssh_password` (user
-  `leatos`) is kept as a SHA-512 crypt hash (`auth::crypt`), a secret like the web password.
-  Without one the devices get a hash no password is known for.
+  `leatos`) is kept in clear so that the page can show it, a secret like the PPPoE password, and
+  as the SHA-512 crypt hash (`auth::crypt`) the devices get. `GET /api/unifi/ssh` (login) is the
+  only answer it is in; a full backup holds it too. The hash changes only with the password, as a
+  new one configures every device again. Kept as a hash only (before 2026-12-25): typed once more,
+  it can be shown. Without a password the devices get a hash no password is known for.
 - **From networks to VLANs** (`unifi_control::switch::plan`): the network a switch reports from
   is its VLAN 1; the others on the same port of the router keep their VLAN. A network elsewhere
   does not get there: refused. Made again after each report and each save, so a network that
@@ -450,7 +455,7 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
   controller gave a U6 Pro (fixed parts in `profiles/ap*.cfg`). For the same networks, all but the
   following is the same, line by line: other keys, other
   numbers in `aaa.N.id`, none of the controller's own lines (its log, time zone, monitoring).
-- **Which**: `UAP6MP` with firmware 8.8, as *untested*: it has to be allowed, and one adopted from
+- **Which**: `UAP6MP` with firmware 8.8 and `U7UKU` (UK Ultra) with 6.8, as *untested*: it has to be allowed, and one adopted from
   factory state starts without any network. Others are only watched until their settings were read.
 - **Networks**: WPA2 only. Each is in the VLAN of its network at the router, at most four per radio.
   Clients cannot send tagged frames. `iot` leaves out the hints to change band or access point and
@@ -469,8 +474,8 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
   Channels are checked against the rules in Europe, so `country` takes only those countries. The
   modes for 80 MHz and for medium and high power were not seen on a U6 Pro.
 - **Mesh**: the link is one more hidden network on 5 GHz that carries every VLAN of the networks in
-  the config. While another access point hangs on this one, nothing is sent without it.
-- **Not sent either**: to one that is not connected by cable; a network without a password (never an
+  the config (§18). While another access point hangs on this one, nothing is sent without it.
+- **Not sent either**: to one without a cable, unless it has Mesh Connect; a network without a password (never an
   open one instead: it holds up the whole configuration); to one taken over in a network with a
   VLAN.
 - **Passwords** are secrets: no status, config, log or console shows them, a save without them
@@ -536,3 +541,56 @@ and of a tagged one with an address of theirs. A restart in this layout was not 
 - **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh` with `scripts/lab/vlan-client.py`
   as the second address: raw frames with a VLAN tag, in a zone that allows no pings. The emulated
   one reports nothing without an address on `br0` either; the layout of before fails there.
+
+## 17. The page: as built (2026-12-25)
+
+- **Three tabs**: *Devices* (`#/unifi`), *Wi-Fi* (`#/unifi/wifi`, with an access point or a
+  network), *Settings* (`#/unifi/settings`: on or off, the SSH login with Show and Copy).
+- **Devices**: a row each; new ones on top, those of another controller folded away below. A click
+  opens the device (`#/unifi/device/MAC`): its ports or its Wi-Fi and clients, name and management
+  network, details. Forget is only there, at the bottom.
+- **Ports as squares**: name or networks, link, PoE power; red with one that is not as set. A click
+  opens the port's settings under them.
+- **What is plugged into a port**: `connected` of a port in `/api/status`, MAC addresses. By LLDP
+  (`lldp_table` of the report), which names only the device right there. A port without: the UniFi
+  devices heard on it; the page leaves out those another switch there has on a port of its own. The
+  device's details say the same the other way round. An unknown one is named by its MAC address.
+- **Remove from the list**: for a device that does not report (another controller has it now), which
+  could not be told to reset. Forget waits for its next report instead.
+
+## 18. Mesh: as built in QEMU (2026-12-25)
+
+Two switches per access point, as a UniFi controller has them. **Mesh Parent** (`mesh_parent`): others
+without a cable can connect to it. **Mesh Connect** (`mesh_connect`): it has no cable and connects to a
+parent; others can connect to it, too.
+
+- **One hidden network for all of them**, on 5 GHz. A UniFi controller makes up its name (`vwire-` and
+  16 more characters) and password and shows them nowhere; so does leatos, at the save that turns on
+  the first switch (`Config::generate_mesh`). They stay for as long as `[unifi.mesh]` is there; a save
+  that leaves it out while a device uses it keeps it. The password is a secret.
+- **From another controller** (§15): its name and password are taken over with the settings, and the
+  switch that fits. So access points without a cable still find their parent, whichever is moved
+  first.
+- **The parent** has the network as one more access point interface (`vwireapN`, `usage` =
+  `downlink`, `vwire`, `wds`).
+- **The one that connects** has that, too, and a client interface on the same radio: `vwirestaN`,
+  `mode` = `managed`, `usage` = `uplink`, `vport`, `wds`, its `aaa` part off, named
+  `vport-` and its MAC address. `connectivity.uplink_wds` names it, `mesh.essid` and `mesh.psk` say
+  what it joins. Both are in `br0` and, with a VLAN interface each, in the bridge of every VLAN.
+  Seen in the settings a UniFi controller gave a UK Ultra (2026-12-25).
+- **Its 5 GHz channel** is that of its parent, so one set for it is not used.
+- **Never cut off by leatos**: one that reports `vwirestaN` as its uplink is sent nothing without Mesh
+  Connect, one that names no uplink nothing at all, and a parent nothing without Mesh Parent while
+  another hangs on it.
+- **Its own address** stays in the untagged network (`management` is refused): with a VLAN this was
+  never seen.
+- **By cable and radio at once** the network can go round in a loop. The page says so when Mesh
+  Connect is on for one with a cable.
+- **Not built**: a choice of the parent (*Uplink Priority*); the access point chooses.
+- **UK Ultra** (`U7UKU`, 6.8.2): reports `vwirestaN` as its uplink. For the same networks leatos makes
+  the settings its controller gave it, but for numbers, keys and that controller's own lines. Two
+  things differ from a U6 Pro: `radio.N.antenna` is 4, the built-in one of several (another one
+  cannot be chosen here), and automatic power is `txpower=auto`.
+- **Not tried on a real one**: nothing of this was sent to an access point yet.
+- **Tests**: unit tests, fuzz `unifi_control`, `UNIFI_TEST_TAKE=1 UNIFI_TEST_RADIO=1
+  UNIFI_TEST_MODEL="U7UKU 0 0" scripts/unifi-test.sh`, `web/test/unifi.test.ts`.

@@ -14,6 +14,8 @@ use crate::{Error, Mac, parse_mac};
 pub const MAX_PORTS: usize = 64;
 /// Most hosts kept per port.
 pub const MAX_HOSTS: usize = 256;
+/// Most neighbors kept.
+pub const MAX_NEIGHBORS: usize = 64;
 /// Most radios and Wi-Fi networks kept (one per name and radio), and clients per network.
 pub const MAX_RADIOS: usize = 4;
 pub const MAX_WIFIS: usize = 16;
@@ -37,6 +39,8 @@ pub struct Report {
     pub uptime_secs: u64,
     pub inform_url: String,
     pub ports: Vec<Port>,
+    /// What is plugged into its ports, by LLDP.
+    pub neighbors: Vec<Neighbor>,
     /// Of an access point, the interface it reaches the router through:
     /// `eth0` by cable.
     pub uplink: String,
@@ -121,6 +125,15 @@ pub struct Port {
     pub hosts: Vec<Host>,
 }
 
+/// A device right at a port, not one behind it: it said so by LLDP.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Neighbor {
+    /// As [`Port::idx`].
+    pub port: u8,
+    /// Zero: it named itself by something else.
+    pub mac: Mac,
+}
+
 /// A host seen on a port.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Host {
@@ -170,6 +183,7 @@ impl Record for Report {
             "uptime" => self.uptime_secs = m.next_value::<Scalar>()?.u64(),
             "inform_url" => self.inform_url = m.next_value::<Scalar>()?.text(),
             "port_table" => self.ports = m.next_value::<List<Port, MAX_PORTS>>()?.0,
+            "lldp_table" => self.neighbors = m.next_value::<List<Neighbor, MAX_NEIGHBORS>>()?.0,
             "uplink" => self.uplink = m.next_value::<Scalar>()?.text(),
             "radio_table" => self.radios = m.next_value::<List<Radio, MAX_RADIOS>>()?.0,
             "vap_table" => self.wifis = m.next_value::<List<Wifi, MAX_WIFIS>>()?.0,
@@ -197,6 +211,17 @@ impl Record for Port {
             "poe_power" => self.poe_mw = milli(&m.next_value::<Scalar>()?.text()),
             "stp_state" => self.stp_state = m.next_value::<Scalar>()?.text(),
             "mac_table" => self.hosts = m.next_value::<List<Host, MAX_HOSTS>>()?.0,
+            _ => drop(m.next_value::<IgnoredAny>()?),
+        }
+        Ok(())
+    }
+}
+
+impl Record for Neighbor {
+    fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, m: &mut A) -> Result<(), A::Error> {
+        match key {
+            "local_port_idx" => self.port = m.next_value::<Scalar>()?.num(),
+            "chassis_id" => self.mac = mac(m)?,
             _ => drop(m.next_value::<IgnoredAny>()?),
         }
         Ok(())

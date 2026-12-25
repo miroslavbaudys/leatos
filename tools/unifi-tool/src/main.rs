@@ -480,6 +480,23 @@ fn fake_uplink(system: &Cfg) -> Option<&str> {
     port.filter(|_| client)
 }
 
+/// The same of one without a cable: with its settings from here by the
+/// interface that joins the mesh link, if that is whole; as seen on a UK Ultra.
+fn fake_by_radio(system: &Cfg) -> Option<&str> {
+    if system.get("dhcpc.1.status").is_none() {
+        return Some("vwiresta3");
+    }
+    let dev = system.get("connectivity.uplink_wds")?;
+    let is = |k: String, v: &str| system.get(&k) == Some(v);
+    let n = (1..99).find(|n| is(format!("wireless.{n}.devname"), dev))?;
+    let joins = is(format!("wireless.{n}.mode"), "managed") && is(format!("wireless.{n}.usage"), "uplink") && is(format!("wireless.{n}.wds"), "enabled");
+    let radio = (1..9).any(|k| is(format!("radio.2.virtual.{k}.devname"), dev) && is(format!("radio.2.virtual.{k}.mode"), "managed")) && is("radio.2.channel".into(), "auto");
+    let bridge = (1..99).find(|n| is(format!("bridge.{n}.devname"), "br0"))?;
+    let bridged = (1..99).any(|k| is(format!("bridge.{bridge}.port.{k}.devname"), dev));
+    let link = is("mesh.status".into(), "enabled") && is("mesh.essid".into(), "vwire-1") && is("mesh.psk".into(), "mesh secret");
+    (joins && radio && bridged && link).then_some(dev)
+}
+
 /// It would cut itself off: without a change to its SSH server a real one takes
 /// its quick way, where a bridge that goes takes its parts of the cable along,
 /// also those another bridge is to get.
@@ -496,13 +513,14 @@ fn fake_cut_off(old: &Cfg, new: &Cfg) -> bool {
 fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     let (mut to, mut mac, mut key, mut refuse, mut sees, mut secs) = (None, [2, 0, 0, 0, 0, 8], Key::FACTORY, false, None, 60);
     let (mut model, mut count, mut poe, mut down) = (String::from("USC8"), 8u8, 0u8, None);
-    let mut system = Cfg::new();
+    let (mut system, mut by_radio) = (Cfg::new(), false);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--to" => to = Some(value(&mut args, &a)?),
             "--mac" => mac = mac_arg(&value(&mut args, &a)?)?,
             "--key" => key = Key::from_hex(&value(&mut args, &a)?).ok_or("--key: 32 hex digits")?,
             "--refuse" => refuse = true,
+            "--by-radio" => by_radio = true,
             "--sees" => sees = Some(value(&mut args, &a)?),
             "--model" => model = value(&mut args, &a)?,
             "--ports" => count = num(&value(&mut args, &a)?)?,
@@ -535,14 +553,14 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
         });
         let ports = ports.collect::<Vec<_>>().join(",");
         event = !event;
-        let ap = model.starts_with("UAP");
-        let uplink = if cut_off { None } else if ap { fake_uplink(&system) } else { Some("eth0") };
+        let ap = model.starts_with("UAP") || model == "U7UKU";
+        let uplink = if cut_off { None } else if by_radio { fake_by_radio(&system) } else if ap { fake_uplink(&system) } else { Some("eth0") };
         let Some(uplink) = uplink else {
             println!("fake: Waiting for IP on br0");
             continue;
         };
         let mut json = format!(
-            r#"{{"mac":"{}","model":"{model}","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":{},"port_poe":{},"mac_table":[{hosts}]}},{ports}]}}"#,
+            r#"{{"mac":"{}","model":"{model}","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":{},"port_poe":{},"mac_table":[{hosts}]}},{ports}],"lldp_table":[{{"chassis_id":"02:00:00:00:00:98","local_port_idx":1}}]}}"#,
             mac_text(mac),
             key.is_factory(),
             busy == 0,
@@ -551,7 +569,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
         if ap {
             let own = json.find(r#","port_table""#).unwrap_or(json.len());
             json.truncate(own);
-            json = json.replace("7.6.11.17272", "8.8.16.20189");
+            json = json.replace("7.6.11.17272", if model == "U7UKU" { "6.8.2.15592" } else { "8.8.16.20189" });
             let radio = |n: u8, band: &str, busy: u8| format!(r#"{{"name":"wifi{n}","radio":"{band}","builtin_ant_gain":4,"min_txpower":6,"max_txpower":22,"athstats":{{"cu_total":{busy}}}}}"#);
             let wifi = format!(r#","uplink":"{uplink}","radio_table":[{},{}],"vap_table":[{}]}}"#, radio(0, "ng", 41), radio(1, "na", 2), fake_wifi(&system));
             json.push_str(if event { r#","inform_as_notif":true}"# } else { &wifi });
@@ -587,7 +605,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
                 println!("fake: {}", if sent.is_some() { "a configuration" } else { "a key" });
                 if let Some(s) = sent {
                     let new = Cfg::parse(s).map_err(|e| format!("{e:?}"))?;
-                    cut_off = model.starts_with("UAP") && fake_cut_off(&system, &new);
+                    cut_off = !by_radio && ap && fake_cut_off(&system, &new);
                     system = new;
                     print!("{s}");
                     println!("fake: reports to {}", mgmt.get("inform_url").unwrap_or("?"));

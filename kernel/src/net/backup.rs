@@ -97,7 +97,7 @@ pub fn plan(body: &[u8]) -> Result<Plan, (String, String)> {
         b.config.mgmt.password_hash = base.mgmt.password_hash.clone();
         notes.push(String::from("the backup has no web password: this router's stays"));
     } else {
-        crate::entropy::with(|p| b.config.hash_new_password(p));
+        crate::entropy::with(|p| b.config.hash_new_password(&schema::Config::default(), p));
         notes.push(String::from("the web password becomes the backup's"));
     }
     if config::arg_of("mgmt_pass").is_some() {

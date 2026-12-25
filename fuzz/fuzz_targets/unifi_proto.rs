@@ -7,7 +7,7 @@
 use libfuzzer_sys::fuzz_target;
 use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::{MAX_JSON, seal, seal_report, seal_report_snappy};
-use unifi_proto::report::{MAX_CLIENTS, MAX_HOSTS, MAX_PORTS, MAX_RADIOS, MAX_WIFIS};
+use unifi_proto::report::{MAX_CLIENTS, MAX_HOSTS, MAX_NEIGHBORS, MAX_PORTS, MAX_RADIOS, MAX_WIFIS};
 use unifi_proto::snappy;
 use unifi_proto::{Key, Mac, MgmtCfg, Packet, Reply, Report, discovery};
 
@@ -17,7 +17,7 @@ const TEXT: usize = 128;
 fn check(json: &[u8], mac: Mac) {
     let Ok(r) = Report::parse(json, mac) else { return };
     assert_eq!(r.mac, mac);
-    assert!(r.ports.len() <= MAX_PORTS);
+    assert!(r.ports.len() <= MAX_PORTS && r.neighbors.len() <= MAX_NEIGHBORS);
     for s in [&r.model, &r.model_display, &r.version, &r.hostname, &r.ip, &r.cfgversion, &r.inform_url] {
         assert!(s.len() <= TEXT && !s.chars().any(char::is_control));
     }

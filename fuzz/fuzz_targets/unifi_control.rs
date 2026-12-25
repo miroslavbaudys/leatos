@@ -130,7 +130,8 @@ fn wifi(data: &[u8]) {
         .collect();
     let band = if next() % 2 == 0 { ap::Band::Ghz2 } else { ap::Band::Ghz5 };
     let radios = [ap::Radio { band, channel: Some(next()).filter(|c| *c != 0), width: [None, Some(20), Some(40), Some(80), Some(next())][usize::from(next() % 5)], power: ap::Power::High }];
-    let mesh = (next() % 2 == 0).then_some(ap::Mesh { ssid: "link", password: Some("mesh password") });
+    let mesh = (next() % 2 == 0).then_some(ap::Mesh { ssid: "link", password: Some("mesh password"), connect: next() % 2 == 0 });
+    let joins = mesh.is_some_and(|m| m.connect);
     let wishes = ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh, group: ap::Group { key: [7; 16], address: [next(), next()] } };
     let login = Login { name: "leatos", password_hash: "$6$a$b" };
     let (f, tagged) = (next(), next() % 4 == 0);
@@ -153,6 +154,10 @@ fn wifi(data: &[u8]) {
     let mut n = 0;
     while let Some(ssid) = c.get(&format!("aaa.{}.ssid", n + 1)) {
         n += 1;
+        if joins && c.get(&format!("wireless.{n}.mode")) == Some("managed") {
+            assert!(ssid.starts_with("vport-") && c.get(&format!("aaa.{n}.wpa.psk")).is_none() && c.get("connectivity.uplink_wds").is_some());
+            continue;
+        }
         let get = |k: &str| c.get(&format!("aaa.{n}.{k}")).unwrap();
         assert!((8..=63).contains(&get("wpa.psk").len()) && get("wpa") == "2" && get("wpa.key.1.mgmt") == "WPA-PSK");
         // In its own bridge and no other.
@@ -166,7 +171,7 @@ fn wifi(data: &[u8]) {
         let own = if p.network == "a" { 0 } else { own };
         assert_eq!(get("br.devname"), match vlan.unwrap_or(0) { v if v == own => "br0".into(), 0 => "br1".into(), v => format!("br0.{v}") });
     }
-    assert_eq!(n, want + usize::from(mesh.is_some()));
+    assert_eq!(n, want + usize::from(mesh.is_some()) + usize::from(joins));
     // The way back: the same networks, and nothing left out.
     let i = match import_ap::import(&c.to_text(), &r, ap::Site { here: "a", nets: &nets, foreign: false, tagged: false, management: None, reached: false }) {
         Ok(i) => i,
@@ -183,7 +188,7 @@ fn wifi(data: &[u8]) {
             assert!(Some(w.password.as_str()) == o.password && (w.ghz2, w.ghz5, w.hidden, w.isolated, w.iot) == (o.ghz2, o.ghz5, o.hidden, o.isolated, o.iot));
             assert_eq!(w.network.as_deref(), o.network.filter(|n| *n != "a"));
         }
-        assert_eq!(i.mesh.is_some(), mesh.is_some());
+        assert_eq!((i.mesh.is_some(), i.connect), (mesh.is_some(), joins));
     }
 }
 

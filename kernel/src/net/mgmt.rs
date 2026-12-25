@@ -45,6 +45,8 @@
 //!   `POST /api/unifi/take?mac=…`: another controller's; body = its key (§11).
 //!   `POST /api/unifi/settings?mac=…`: body = `/tmp/system.cfg` of a switch;
 //!   its ports as `[[unifi.device.port]]` would have them. Changes nothing.
+//! - `GET /api/unifi/ssh` (login): `{user, set, password}`, the SSH login of the
+//!   configured devices in clear; password null: only its hash is known.
 //! - `GET /api/backup` (Basic auth only: the password, not a session): the
 //!   full backup, config with secrets + DHCP leases + UniFi devices' keys (docs/backup.md).
 //!   `POST /api/restore/check`: what restoring the body would do;
@@ -1001,6 +1003,12 @@ impl Mgmt {
                 crate::net::blocklist::request_update();
                 self.conns[i].respond_json(200, "{\"ok\":true}");
             }
+            Route::UnifiSsh => {
+                let u = &config::base().unifi;
+                let set = u.ssh_password_hash.as_deref().is_some_and(|h| !h.is_empty());
+                let password = u.ssh_password.as_deref().map_or(String::from("null"), json_str);
+                self.conns[i].respond_json(200, &format!("{{\"user\":\"leatos\",\"set\":{set},\"password\":{password}}}"));
+            }
             Route::Unifi(api::UnifiAct::Settings, _) => {
                 let s = status_json();
                 self.conns[i].body = Vec::new();
@@ -1129,7 +1137,8 @@ impl Mgmt {
                 // What GET returned has no secrets: keep the stored ones.
                 cfg.keep_secrets(&config::base());
                 // A new password in clear is stored as a hash only.
-                self.password_changing = crate::entropy::with(|p| cfg.hash_new_password(p));
+                self.password_changing = crate::entropy::with(|p| cfg.hash_new_password(&config::base(), p));
+                crate::entropy::with(|p| cfg.generate_mesh(p));
                 // A WireGuard section without a private key gets one.
                 self.saved_wg_key = None;
                 if crate::entropy::with(|p| cfg.generate_wireguard_key(p))

@@ -183,6 +183,10 @@ fn a_switchs_report() {
              "mac_table": [{"mac": "02:00:00:00:00:01", "vlan": 1, "ip": "192.0.2.1", "age": 2, "static": false}]},
             {"port_idx": 8, "port_poe": true, "poe_mode": "off", "mac_table": []},
         ],
+        "lldp_table": [
+            {"chassis_id": "02:00:00:00:00:0C", "is_wired": true, "local_port_idx": 8, "local_port_name": "Port 8",
+             "mgmt_ips": ["192.0.2.62"], "port_descr": "eth0", "port_id": "02:00:00:00:00:0C"},
+            {"chassis_id": "a host", "local_port_idx": 1}],
     }))
     .unwrap();
     assert!(r.factory);
@@ -192,6 +196,7 @@ fn a_switchs_report() {
     assert_eq!((p.idx, p.speed, p.rx_bytes), (1, 1000, 5_000_000_000));
     assert_eq!(p.hosts, [Host { mac: [2, 0, 0, 0, 0, 1], vlan: 1, ip: "192.0.2.1".into(), age_secs: 2 }]);
     assert!(r.ports[1].poe && !r.ports[1].up);
+    assert_eq!(r.neighbors, [Neighbor { port: 8, mac: [2, 0, 0, 0, 0, 12] }, Neighbor { port: 1, mac: [0; 6] }]);
     assert_eq!(r.ports[1].poe_mode, "off");
 }
 
@@ -218,7 +223,7 @@ fn an_access_points_report() {
     assert_eq!((r.radios.len(), r.wifis.len(), r.wifis[0].clients.len()), (MAX_RADIOS, MAX_WIFIS, MAX_CLIENTS));
 }
 
-use crate::report::{Client, Host, MAX_CLIENTS, MAX_RADIOS, MAX_WIFIS};
+use crate::report::{Client, Host, MAX_CLIENTS, MAX_NEIGHBORS, MAX_RADIOS, MAX_WIFIS, Neighbor};
 
 #[test]
 fn odd_types_count_as_missing() {
@@ -243,9 +248,10 @@ fn a_report_is_bounded() {
     let r = report(&json!({
         "mac": "02:00:00:00:00:08", "hostname": "é\n".repeat(500),
         "port_table": vec![json!({"mac_table": vec![host; MAX_HOSTS + 9]}); MAX_PORTS + 9],
+        "lldp_table": vec![json!({}); MAX_NEIGHBORS + 9],
     }))
     .unwrap();
-    assert_eq!((r.ports.len(), r.ports[0].hosts.len()), (MAX_PORTS, MAX_HOSTS));
+    assert_eq!((r.ports.len(), r.ports[0].hosts.len(), r.neighbors.len()), (MAX_PORTS, MAX_HOSTS, MAX_NEIGHBORS));
     assert_eq!(r.hostname, "é".repeat(64));
 }
 

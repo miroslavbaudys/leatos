@@ -1,4 +1,5 @@
 // Clients: DHCP leases, sort, filter, reservations. The table in Preact.
+import { copyText } from "../lib/copy";
 import { updatePending } from "../config";
 import { route } from "../nav";
 import { render } from "preact";
@@ -25,19 +26,7 @@ let leaseSort = (() => {
   const [k, dir] = (store.get("clients.sort") ?? "").split(":");
   return LEASE_COLS.some((c) => c.k === k) ? { k, dir: +dir === -1 ? -1 : 1 } : { k: "ip", dir: 1 };
 })();
-// The page is plain http://, where navigator.clipboard is missing (secure
-// contexts only): fall back to a selected textarea and execCommand.
 let leaseCopied = { text: null, until: 0 };
-async function copyText(text) {
-  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch {}
-  const ta = Object.assign(document.createElement("textarea"), { value: text, readOnly: true });
-  ta.style.cssText = "position:fixed; top:0; left:0; opacity:0";
-  document.body.append(ta); ta.select();
-  let ok = false;
-  try { ok = document.execCommand("copy"); } catch {}
-  ta.remove();
-  return ok;
-}
 // The reservation rows (every network's editor on the Networks page) for a MAC.
 const reservationRows = (mac) => [...document.querySelectorAll<HTMLInputElement>('.netstatics input[data-skey="mac"]')]
   .filter((i) => macKey(i.value) === macKey(mac)).map((i) => i.closest("tr"));

@@ -17,7 +17,7 @@ import { openRouteIssues, readRoutes, renderRoutes } from "./pages/routes";
 import { readTrafficSkip, renderTrafficSkip } from "./pages/traffic";
 import { pppoeVisibility } from "./pages/wan";
 import { readWg, renderWg } from "./pages/wireguard";
-import { readUnifi, readWifi, renderUnifiConfig } from "./pages/unifi";
+import { placeOf, readUnifi, readWifi, renderUnifiConfig } from "./pages/unifi";
 import { setSavedReboot, st } from "./status";
 
 // ================= Configuration: forms ↔ /api/config.json =================
@@ -280,7 +280,7 @@ export async function loadConfig() {
 }
 function showReview(issues = []) {
   const ch = changes();
-  const go = (path: string) => <a href={`#/${pageOf(path)}`} data-close>{path}</a>;
+  const go = (path: string) => <a href={`#/${path.startsWith("unifi") ? placeOf(path) : pageOf(path)}`} data-close>{path}</a>;
   render(issues.length ? <>Not saved:{issues.map((x) => <><br />{go(x.path)}: {x.msg}</>)}</> : null, $("issues"));
   render(ch.length ? <>
     <tr><th>Setting</th><th>Saved</th><th>New</th></tr>

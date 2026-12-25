@@ -40,6 +40,7 @@ pub use validate::Issue;
 pub use validate::{MAX_NETWORKS, MAX_VLAN_ID};
 
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -1619,8 +1620,9 @@ pub struct Unifi {
     /// nobody can log in to them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_password_hash: Option<String>,
-    /// A new one in clear, only on the way in, as `mgmt.password`; empty:
-    /// none.
+    /// The same in clear, so that the web interface can show it. A secret
+    /// like the PPPoE password. Missing: only the hash is known (from before
+    /// it was kept). Empty, only on the way in: no login.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_password: Option<String>,
     /// Devices this router configures. An adopted one that is not here is
@@ -1633,9 +1635,17 @@ pub struct Unifi {
     /// Wi-Fi networks of the configured access points.
     #[serde(rename = "wifi", skip_serializing_if = "Vec::is_empty")]
     pub wifis: Vec<UnifiWifi>,
-    /// The hidden network access points without a cable use.
+    /// The hidden network access points without a cable use; made up when a
+    /// device first needs it ([`Config::generate_mesh`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mesh: Option<UnifiMesh>,
+}
+
+impl Unifi {
+    /// A device is to use the mesh link.
+    pub fn meshed(&self) -> bool {
+        self.devices.iter().any(|d| d.mesh_parent || d.mesh_connect)
+    }
 }
 
 /// A Wi-Fi network.
@@ -1744,6 +1754,13 @@ pub struct UnifiDevice {
     /// Configure it though its model was never tried with leatos.
     #[serde(default, skip_serializing_if = "is_false")]
     pub untested: bool,
+    /// An access point others without a cable can connect to.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mesh_parent: bool,
+    /// One without a cable: it connects to another one; others can connect
+    /// to it, too.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mesh_connect: bool,
     /// Ports not listed are in the switch's untagged network and carry all
     /// others tagged.
     #[serde(rename = "port", default, skip_serializing_if = "Vec::is_empty")]
@@ -2061,6 +2078,18 @@ impl Config {
         c
     }
 
+    /// Makes up the mesh link's name and password, as a UniFi controller
+    /// does, once a device needs one. Call after [`Self::keep_secrets`].
+    pub fn generate_mesh(&mut self, pool: &mut auth::Pool) {
+        if self.unifi.mesh.is_some() || !self.unifi.meshed() {
+            return;
+        }
+        let mut k = [0u8; 24];
+        pool.fill(&mut k);
+        let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        self.unifi.mesh = Some(UnifiMesh { ssid: format!("vwire-{}", hex(&k[..8])), password: Some(hex(&k[8..])) });
+    }
+
     /// A missing or empty `wireguard.private_key` (a new section, or `""` to
     /// replace the key) becomes a fresh key from `pool`, clamped as `wg
     /// genkey` does. Call after [`Self::keep_secrets`]. Returns whether a
@@ -2089,14 +2118,25 @@ impl Config {
 
     /// A new password in clear (`mgmt.password`) becomes `password_hash`
     /// (fresh salt from `pool`); an empty `password_hash` means none.
-    /// Returns whether the password changed (sessions should end).
-    pub fn hash_new_password(&mut self, pool: &mut auth::Pool) -> bool {
-        let u = &mut self.unifi;
-        match u.ssh_password.take().as_deref() {
-            Some("") => u.ssh_password_hash = None,
-            Some(p) => u.ssh_password_hash = Some(auth::crypt::sha512_crypt(p, pool)),
+    /// `unifi.ssh_password` stays, and its hash changes only with it (a new
+    /// hash configures every device again). `current`: the config this one
+    /// replaces. Returns whether the web password changed (sessions should
+    /// end).
+    pub fn hash_new_password(&mut self, current: &Config, pool: &mut auth::Pool) -> bool {
+        let (u, cur) = (&mut self.unifi, &current.unifi);
+        if u.ssh_password == cur.ssh_password && u.ssh_password_hash != cur.ssh_password_hash && cur.ssh_password.is_some() {
+            // Only the hash was set: the password is not known any more.
+            u.ssh_password = None;
+        }
+        match u.ssh_password.as_deref() {
+            Some("") => (u.ssh_password, u.ssh_password_hash) = (None, None),
+            Some(p) if u.ssh_password != cur.ssh_password || u.ssh_password_hash.is_none() => {
+                if !u.ssh_password_hash.as_deref().is_some_and(|h| auth::crypt::verify(p, h)) {
+                    u.ssh_password_hash = Some(auth::crypt::sha512_crypt(p, pool));
+                }
+            }
             None if u.ssh_password_hash.as_deref() == Some("") => u.ssh_password_hash = None,
-            None => {}
+            _ => {}
         }
         let m = &mut self.mgmt;
         if m.password_hash.as_deref() == Some("") {
@@ -2122,11 +2162,18 @@ impl Config {
             self.mgmt.password_hash = current.mgmt.password_hash.clone();
         }
         if self.unifi.ssh_password_hash.is_none() {
+            if self.unifi.ssh_password.is_none() {
+                self.unifi.ssh_password = current.unifi.ssh_password.clone();
+            }
             self.unifi.ssh_password_hash = current.unifi.ssh_password_hash.clone();
         }
         // By name: a network that is renamed needs its password again.
         for w in self.unifi.wifis.iter_mut().filter(|w| w.password.is_none()) {
             w.password = current.unifi.wifis.iter().find(|c| c.ssid == w.ssid).and_then(|c| c.password.clone());
+        }
+        // Left out while still in use: another one would cut off who uses it.
+        if self.unifi.mesh.is_none() && self.unifi.meshed() {
+            self.unifi.mesh = current.unifi.mesh.clone();
         }
         if let (Some(m), Some(cur)) = (self.unifi.mesh.as_mut(), current.unifi.mesh.as_ref())
             && m.password.is_none()

@@ -113,7 +113,7 @@
   .mono { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; }
   .pill .dot { width:6px; height:6px; margin-right:5px; vertical-align:1px; }
   /* Editable rows: checkboxes, counters and text centred on the inputs. */
-  form.cfg td, #unifidevices td { vertical-align:middle; }
+  form.cfg td { vertical-align:middle; }
   #leases button.plain { padding:2px 8px; }
   #leases th > button.sort { all:unset; cursor:pointer; white-space:nowrap; border-radius:4px; }
   #leases th > button.sort:hover, #leases th[aria-sort] > button.sort { color:var(--fg); }
@@ -128,7 +128,7 @@
      a line); the last line is the state, Remove on its right. */
   #wgpeers input[data-key="public_key"] { font-family:ui-monospace, monospace; font-size:12px; }
   #wgpeers .form > label.wide { grid-column:span 2; }
-  #wgpeers .form > .f-upn, #unifiwifi .form > .f-aps { display:grid; gap:5px; margin:6px 0; color:var(--muted); font-size:12px; font-weight:500; }
+  #wgpeers .form > .f-upn, .form > .f-aps { display:grid; gap:5px; margin:6px 0; color:var(--muted); font-size:12px; font-weight:500; }
   #wgpeers p.pstate { margin:10px 0 0; font-size:13px; color:var(--muted); }
   #wgpeers p.pstate b { color:var(--fg); font-weight:600; }
   /* A drop-down of check boxes (multiSelect: networks, zones, services): a select-like
@@ -414,6 +414,39 @@
   .page { position:relative; }
   .pageact { position:absolute; top:0; right:0; display:flex; gap:8px; }
   .msg:empty { margin:0; }
+  /* ---- UniFi devices: tabs, the list, a device with its ports as squares */
+  .utabs { display:flex; gap:4px; margin-bottom:var(--gap); border-bottom:1px solid var(--line); }
+  .utabs a { padding:8px 14px; margin-bottom:-1px; color:var(--muted); font-weight:500; border-bottom:2px solid transparent; }
+  .utabs a:hover { color:var(--fg); text-decoration:none; }
+  .utabs a[aria-current=page] { color:var(--fg); border-bottom-color:var(--accent); }
+  .ulist td { vertical-align:middle; overflow-wrap:normal; }
+  .ulist td small { display:block; color:var(--muted); font-weight:400; font-size:12px; }
+  .ulist td.oname a { color:inherit; }
+  .ulist td.ugo { width:28px; text-align:right; padding-right:12px; font-size:20px; line-height:1; color:var(--muted); }
+  .nowrap { white-space:nowrap; }
+  .ulist tr:last-child > td, .page[data-page=unifi] .etab tr:last-child > td { border-bottom:none; }
+  /* A phone: what the device's own view also says makes room for the state and the button. */
+  @media (max-width: 760px) { .ulist .roomy { display:none; } }
+  .uback { display:inline-block; margin-bottom:10px; font-weight:500; }
+  .uhead { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-bottom:12px; }
+  .uhead h3 { margin:0; font-size:20px; font-weight:650; letter-spacing:-.01em; }
+  .uports { display:grid; grid-template-columns:repeat(auto-fill, minmax(118px, 1fr)); gap:8px; margin:12px 0; }
+  .uport { display:grid; align-content:start; gap:1px; min-width:0; min-height:0; padding:8px 10px; text-align:left; font-weight:400; background:var(--raised); color:var(--fg);
+           border:1px solid var(--line); border-top:3px solid var(--muted); }
+  .uport.up { border-top-color:var(--ok); } .uport.odd { border-top-color:var(--bad); } .uport.off { opacity:.6; border-top-color:var(--line); }
+  .uport:hover:not(:disabled) { filter:none; background:var(--accentbg); }
+  .uport:disabled { opacity:1; }
+  .uport[aria-pressed=true] { background:var(--accentbg); outline:2px solid var(--accent); outline-offset:-1px; }
+  /* The same lines in each: number and name, networks, link, what is plugged in. */
+  .uport .unum { display:flex; gap:7px; align-items:center; min-width:0; font-size:16px; font-weight:650; }
+  .uport .uname { flex:1; font-size:13px; font-weight:500; } .uport .unum .mk { flex:none; }
+  .uport .unet { font-size:13px; }
+  .uport .uname, .uport .unet, .uport .uat { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .uport small.uat { color:var(--accent); }
+  .uplugged { margin:0 0 6px; font-size:13px; }
+  .uport small { color:var(--muted); font-size:12px; white-space:nowrap; } .uport .upoe { color:var(--warn); }
+  .uportedit { margin-top:12px; padding:14px 16px; border-radius:var(--rs); background:var(--bg); border:1px solid var(--line); }
+  .uportedit .cardhead h4 { margin:0; font-size:14px; }
+  .ulogin { display:inline-flex; flex-wrap:wrap; align-items:center; gap:8px; } .ulogin .mono { min-width:11em; overflow-wrap:anywhere; user-select:all; }
   /* Links and file pickers that look like buttons. */
   a.btn, label.btn { display:inline-flex; align-items:center; margin:0; min-height:36px; padding:7px 12px; border-radius:var(--rs); font-size:14px; font-weight:500; cursor:pointer; }
   a.btn.plain, label.btn.plain { background:var(--raised); color:var(--fg); border:1px solid var(--line); }

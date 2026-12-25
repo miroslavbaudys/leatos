@@ -1191,7 +1191,8 @@ pub async fn run(
                 Some(st) => {
                     let mut cfg = cfg;
                     // A new password in clear is stored as a hash only.
-                    crate::entropy::with(|p| cfg.hash_new_password(p));
+                    crate::entropy::with(|p| cfg.hash_new_password(&crate::config::base(), p));
+                    crate::entropy::with(|p| cfg.generate_mesh(p));
                     // A WireGuard section without a private key gets one.
                     if crate::entropy::with(|p| cfg.generate_wireguard_key(p))
                         && let Some(k) = cfg.wireguard_public_key()

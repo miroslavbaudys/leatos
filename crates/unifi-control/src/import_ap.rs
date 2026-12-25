@@ -67,6 +67,8 @@ pub struct Imported {
     pub radios: Vec<Radio>,
     /// Name and password.
     pub mesh: Option<(String, String)>,
+    /// It joins that of another access point.
+    pub connect: bool,
     /// What is not carried over.
     pub notes: Vec<String>,
 }
@@ -120,6 +122,7 @@ pub fn import(text: &str, r: &Report, site: Site<'_>) -> Result<Imported, Import
     let mut notes = Vec::new();
     let mut wifis: Vec<Network> = Vec::new();
     let mut mesh = None;
+    let mut connect = false;
     // Number there, number in `wifis`, band.
     let mut taken: Vec<(&str, usize, Band)> = Vec::new();
     // In the order of their numbers.
@@ -137,6 +140,11 @@ pub fn import(text: &str, r: &Report, site: Site<'_>) -> Result<Imported, Import
         let (ssid, password) = (aaa("ssid"), aaa("wpa.psk"));
         // Any text, so cut to the longest name there can be.
         let shown: String = ssid.chars().take(32).collect();
+        // Without a cable; its `aaa` part is off.
+        if wl("usage") == "uplink" && wl("mode") == "managed" {
+            connect |= wl("status") != "disabled";
+            continue;
+        }
         if aaa("status") == "disabled" || wl("status") == "disabled" {
             continue;
         }
@@ -245,7 +253,7 @@ pub fn import(text: &str, r: &Report, site: Site<'_>) -> Result<Imported, Import
 
     // What else is different.
     let wishes: Vec<Wifi<'_>> = wifis.iter().map(Network::wish).collect();
-    let link = mesh.as_ref().map(|(ssid, password): &(String, String)| Mesh { ssid, password: Some(password) });
+    let link = mesh.as_ref().map(|(ssid, password): &(String, String)| Mesh { ssid, password: Some(password), connect });
     let wishes = Wishes { country: country.unwrap_or(0), wifis: &wishes, radios: &radios, mesh: link, group: ap::Group::default() };
     match ap::plan(r, site, &wishes, Login { name: "x", password_hash: "$6$" }) {
         Err(e) => notes.push(format!("this cannot be sent as it is: {e}")),
@@ -282,5 +290,5 @@ pub fn import(text: &str, r: &Report, site: Site<'_>) -> Result<Imported, Import
         }
     }
     cut_notes(&mut notes, MAX_NOTES);
-    Ok(Imported { country, wifis, radios, mesh, notes })
+    Ok(Imported { country, wifis, radios, connect: connect && mesh.is_some(), mesh, notes })
 }
