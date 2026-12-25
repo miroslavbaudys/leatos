@@ -600,8 +600,11 @@ function DeviceSettings({ d }: { d: UnifiDevice }) {
   return <div class="card"><h3>Name and address</h3>
     <Rows list={only(row)} path={() => devPath(d.mac)}>{() => <>
       <div class="form"><label>Name<Text k="name" placeholder={d.hostname} /></label>
-        <label>Management network<Choice k="management" opts={[["", `${base(d)} (untagged)`], ...netsFor(d).map((n) => n.name)]} /></label></div>
-      {row.f.management && row.f.management !== d.network && <p class="hint">{ap ? <>The network of the access point's own address; its Wi-Fi networks stay where they are. It first gets a second address there and moves once this router reaches it at that one; until then it stays in {d.network}. Every switch port on the way must carry the network. If it is lost afterwards, only its reset button brings it back.</> : <>The network of the switch's own address. It moves once it hears this router there; until then it stays in {d.network}. If it is lost on the way, only its reset button brings it back.</>}</p>}
+        {/* Refused by the router with Mesh Connect; one set before can still be taken back. */}
+        <label>Management network{row.f.mesh_connect && !row.f.management ? <select disabled><option>{base(d)} (untagged)</option></select>
+          : <Choice k="management" opts={[["", `${base(d)} (untagged)`], ...(row.f.mesh_connect ? [row.f.management] : netsFor(d).map((n) => n.name))]} />}</label></div>
+      {row.f.mesh_connect && <p class={row.f.management ? "warn" : "hint"}>{row.f.management ? `With Mesh Connect its own address has to be in ${base(d)}: choose that, or it is sent nothing.` : `With Mesh Connect its own address stays in ${base(d)}. Its Wi-Fi networks can be in any network.`}</p>}
+      {row.f.management && !row.f.mesh_connect && row.f.management !== d.network && <p class="hint">{ap ? <>The network of the access point's own address; its Wi-Fi networks stay where they are. It first gets a second address there and moves once this router reaches it at that one; until then it stays in {d.network}. Every switch port on the way must carry the network. If it is lost afterwards, only its reset button brings it back.</> : <>The network of the switch's own address. It moves once it hears this router there; until then it stays in {d.network}. If it is lost on the way, only its reset button brings it back.</>}</p>}
     </>}</Rows>
   </div>;
 }

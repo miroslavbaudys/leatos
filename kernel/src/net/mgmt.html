@@ -5193,10 +5193,14 @@
           ] }),
           /* @__PURE__ */ a2("label", { children: [
             "Management network",
-            /* @__PURE__ */ a2(Choice, { k: "management", opts: [["", `${base(d4)} (untagged)`], ...netsFor(d4).map((n4) => n4.name)] })
+            row.f.mesh_connect && !row.f.management ? /* @__PURE__ */ a2("select", { disabled: true, children: /* @__PURE__ */ a2("option", { children: [
+              base(d4),
+              " (untagged)"
+            ] }) }) : /* @__PURE__ */ a2(Choice, { k: "management", opts: [["", `${base(d4)} (untagged)`], ...row.f.mesh_connect ? [row.f.management] : netsFor(d4).map((n4) => n4.name)] })
           ] })
         ] }),
-        row.f.management && row.f.management !== d4.network && /* @__PURE__ */ a2("p", { class: "hint", children: ap ? /* @__PURE__ */ a2($2, { children: [
+        row.f.mesh_connect && /* @__PURE__ */ a2("p", { class: row.f.management ? "warn" : "hint", children: row.f.management ? `With Mesh Connect its own address has to be in ${base(d4)}: choose that, or it is sent nothing.` : `With Mesh Connect its own address stays in ${base(d4)}. Its Wi-Fi networks can be in any network.` }),
+        row.f.management && !row.f.mesh_connect && row.f.management !== d4.network && /* @__PURE__ */ a2("p", { class: "hint", children: ap ? /* @__PURE__ */ a2($2, { children: [
           "The network of the access point's own address; its Wi-Fi networks stay where they are. It first gets a second address there and moves once this router reaches it at that one; until then it stays in ",
           d4.network,
           ". Every switch port on the way must carry the network. If it is lost afterwards, only its reset button brings it back."

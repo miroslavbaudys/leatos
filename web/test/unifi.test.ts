@@ -314,6 +314,24 @@ test("Reconnect asks the access point for that client, and says when it cannot",
   assert.equal(buttons().length, 0);
 });
 
+test("no management network for one with Mesh Connect, but a way back", () => {
+  const mac = "02:00:00:00:00:0c";
+  const page = (cfg = {}) => {
+    renderUnifiConfig([{ mac, ...cfg }]);
+    show({ ...on(), devices: [ours({ mac, model: "U7UKU", support: "tested", base: "lan", network: "lan", ports: [], by_radio: true, radios: [{ band: "na", busy: 1 }], wifis: [] })] });
+    open(mac);
+    return adopted().querySelector('[data-key="management"]') as any;
+  };
+  assert.ok(page(), "a choice without Mesh Connect");
+  assert.equal(page({ mesh_connect: true }), null);
+  assert.match(adopted().textContent, /With Mesh Connect its own address stays in lan/);
+  assert.deepEqual(readUnifi(), [{ mac, mesh_connect: true }]);
+  const back = page({ mesh_connect: true, management: "iot" });
+  assert.deepEqual([...back.options].map((o: any) => o.value), ["", "iot"]);
+  assert.match(adopted().textContent, /has to be in lan: choose that/);
+  renderUnifiConfig([]);
+});
+
 test("an access point set from here: its radios, untouched ones left out", () => {
   const mac = "02:00:00:00:00:0c", radio = [{ band: "5" as const, channel: 100, width: 80 }];
   renderUnifiConfig([{ mac, radio }]);
