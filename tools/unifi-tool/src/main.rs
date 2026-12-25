@@ -449,7 +449,8 @@ const FAKE_WIFI: &str = r#"
 {"essid":"vwire-1","radio":"na","up":true,"channel":48,"bw":40,"tx_power":17,"usage":"downlink","bssid":"02:00:00:00:02:01","sta_table":[{"mac":"02:00:00:00:01:02","signal":-61}]}"#;
 
 /// Then: the networks of its configuration, as far as an interface is on a
-/// radio and in a bridge; the other access point stays with its link.
+/// radio and in a bridge; the other access point stays with its link, the
+/// client with `Home` at 5 GHz.
 fn fake_wifi(system: &Cfg) -> String {
     if system.get("wireless.status").is_none() {
         return FAKE_WIFI.into();
@@ -463,7 +464,9 @@ fn fake_wifi(system: &Cfg) -> String {
         let own = get(&format!("aaa.{n}")) == Some(dev) && system.get(&format!("aaa.{n}.wpa.psk")).is_some();
         let up = (own || set("usage") == "uplink") && has(dev, "radio.") && has(dev, "bridge.");
         let (band, channel) = if set("parent") == "wifi0" { ("ng", 11) } else { ("na", 48) };
-        let there = if set("ssid") == "vwire-1" { r#"{"mac":"02:00:00:00:01:02","signal":-61}"# } else { "" };
+        let there = if set("ssid") == "Home" && band == "na" && up {
+            r#"{"mac":"02:00:00:00:01:01","hostname":"phone","ip":"192.168.1.50","signal":-56,"tx_rate":455800,"idletime":8}"#
+        } else if set("ssid") == "vwire-1" { r#"{"mac":"02:00:00:00:01:02","signal":-61}"# } else { "" };
         Some(format!(r#"{{"essid":"{}","radio":"{band}","up":{up},"channel":{channel},"usage":"{}","bssid":"02:00:00:00:02:0{}","sta_table":[{there}]}}"#, set("ssid"), set("usage"), if set("usage") == "uplink" { 9 } else { 1 }))
     });
     on.collect::<Vec<_>>().join(",")
@@ -574,6 +577,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             json = json.replace("7.6.11.17272", if model == "U7UKU" { "6.8.2.15592" } else { "8.8.16.20189" });
             let radio = |n: u8, band: &str, busy: u8| format!(r#"{{"name":"wifi{n}","radio":"{band}","builtin_ant_gain":4,"min_txpower":6,"max_txpower":22,"athstats":{{"cu_total":{busy}}}}}"#);
             let wifi = format!(r#","uplink":"{uplink}","radio_table":[{},{}],"vap_table":[{}]}}"#, radio(0, "ng", 41), radio(1, "na", 2), fake_wifi(&system));
+            let wifi = wifi.replace("\"idletime\"", &format!("\"uptime\":{},\"idletime\"", start.elapsed().as_secs()));
             json.push_str(if event { r#","inform_as_notif":true}"# } else { &wifi });
         }
         busy = u32::saturating_sub(busy, 1);

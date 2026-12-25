@@ -404,6 +404,47 @@ test("Blink, and the power of a port off and on", async () => {
   } finally { g.fetch = was; proto.showModal = modal; proto.close = close; }
 });
 
+test("Clients: all of the last day, and where one was", async () => {
+  const [a, b, phone, lamp] = ["03", "04", "a1", "a2"].map((n) => `02:00:00:00:00:${n}`), g = globalThis as any, was = g.fetch, asked: string[] = [];
+  const radio = [{ band: "na", busy: 3 }], stay = (ap: string, o = {}) => ({ ap, ssid: "Home", band: "na", from_s: 600, to_s: 4, on: true, again: 0, signal: -56, worst: -60, ...o });
+  const st = { ...on(), devices: [ours({ mac: a, hostname: "Office", ports: [], radios: radio, wifis: [] }), ours({ mac: b, hostname: "Garden", ports: [], radios: radio, wifis: [] })] };
+  const answers: Record<string, any> = {
+    "/api/unifi/clients": { clients: [{ mac: phone, moves: 2, ...stay(a) }, { mac: lamp, moves: 0, ...stay(b, { on: false, to_s: 7200, signal: -80 }) }] },
+    [`/api/unifi/clients?mac=${encodeURIComponent(phone)}`]: { stays: [stay(b, { from_s: 7000, to_s: 600, on: false, signal: -79, worst: -85, signals: [[6900, -78], [6600, -80]] }), stay(a, { again: 3, signals: [[150, -56]] })] },
+  };
+  g.fetch = async (path: string) => { asked.push(path); const j = answers[path]; return { ok: !!j, status: j ? 200 : 404, headers: new Headers(), text: async () => JSON.stringify(j ?? {}), json: async () => j ?? { error: "none" } }; };
+  const view = () => document.getElementById("unifitabclients") as any, wait = () => new Promise((r) => setTimeout(r, 20));
+  try {
+    show(st);
+    assert.deepEqual(asked, [], "not asked for while it is not shown");
+    goTo("clients" as any); await wait();
+    assert.ok(!view().hidden);
+    const rows = [...view().querySelectorAll("tr.orow")].map((r: any) => r.textContent);
+    assert.equal(rows.length, 2);
+    assert.match(rows[0], /Office.*-56 dBm2/); assert.match(rows[1], /Garden.*left .* ago.*-80 dBm0/);
+    show(st); await wait();
+    assert.equal(asked.length, 1, "not with every status");
+    view().querySelector(`tr[data-mac="${phone}"]`).click(); await wait();
+    assert.match(asked[1], /mac=02/);
+    const at = [...view().querySelectorAll("table.etab tr")].slice(1).map((r: any) => r.textContent);
+    assert.equal(at.length, 2);
+    assert.match(at[0], /^Office.*until now.*3$/); assert.match(at[1], /^Garden.*-79 dBm-85 dBm–$/);
+    assert.equal(view().querySelectorAll("svg path").length, 1); assert.equal(view().querySelectorAll("svg circle").length, 1, "one value: a dot");
+    const colour = (e: any) => e.getAttribute("stroke") ?? e.getAttribute("fill");
+    assert.notEqual(colour(view().querySelector("svg path")), colour(view().querySelector("svg circle")));
+    // A month: the last day first, the rest on request.
+    assert.ok(!view().querySelector(".seg"), "nothing older: no choice");
+    answers[`/api/unifi/clients?mac=${encodeURIComponent(lamp)}`] = { stays: [stay(b, { from_s: 900000, to_s: 800000, on: false, signals: [[890000, -70]] }), stay(a, { from_s: 90000, signals: [[89000, -60], [100, -50]] })] };
+    goTo(`client/${lamp}`); await wait();
+    const rowsNow = () => view().querySelectorAll("table.etab tr").length - 1;
+    assert.equal(rowsNow(), 1); assert.match(view().querySelector("svg").textContent, /1 hour ago/);
+    ([...view().querySelectorAll(".seg button")].find((b: any) => b.textContent === "All") as any).click(); await wait();
+    assert.equal(rowsNow(), 2); assert.match(view().querySelector("svg").textContent, /14 days ago/);
+    goTo("client/02:00:00:00:00:ff"); await wait();
+    assert.doesNotMatch(view().textContent, /Office/, "not the one before");
+  } finally { g.fetch = was; goTo(""); }
+});
+
 test("an access point set from here: its radios, untouched ones left out", () => {
   const mac = "02:00:00:00:00:0c", radio = [{ band: "5" as const, channel: 100, width: 80 }];
   renderUnifiConfig([{ mac, radio }]);

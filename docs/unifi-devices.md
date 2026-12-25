@@ -673,3 +673,30 @@ Order of work: A = 4, 2; B = 5, 1; C = 3, 7; D = 8, 6 once their settings are kn
   blinking of an access point.
 - **Tests**: unit tests, fuzz `unifi_control`, `web/test/unifi.test.ts`, `scripts/unifi-test.sh`
   (blink in all modes, power with a model that has PoE).
+
+## 23. Where Wi-Fi clients were: as built in QEMU (2026-12-25)
+
+- **Kept** (`unifi_control::history`): per client its stays, each with the access point, Wi-Fi and
+  band, start and end, how often it connected again there, and the signal as an average per 5
+  minutes, per hour once older than a day. At most 256 clients with 512 stays each.
+- **For how long**: `unifi.history_days`, 30 if left out, at most 31; on the page in Settings. It
+  tells who was at home when, so 0 keeps a day in memory only, and *Delete history* (`POST
+  /api/unifi/clients/clear`) takes it off the disk, too.
+- **On the disk** (`net/unifi_history.rs`, `datapart.rs`): area `clients` of the data partition,
+  two slots of 2 MiB written in turn: 10 minutes after the start, then every hour, and before a
+  restart. A power cut loses at most the last hour. It is in Unix time, so what was read at boot
+  waits until the clock is known, and nothing is written before that. What does not fit is of the
+  clients not seen for longest. Without a data partition, or without room on it: in memory only.
+  Not in a backup file.
+- **After a restart** a client that stayed connected goes on in the same stay: its connection is as
+  old as before.
+- **A move**: an access point can go on listing a client that left it. So what counts is when a
+  client connected (`uptime` in its entry): the later connection is where it is, and the stay before
+  ends at that time. An older entry counts only if nobody else has seen the client for a minute and
+  this access point still hears it.
+- **`GET /api/unifi/clients`** (login): each client's last stay and its moves; with `?mac=` all its
+  stays. The page asks every 10 s while its *Clients* tab (`#/unifi/clients`, `#/unifi/client/MAC`)
+  is shown; it is not in `/api/status`.
+- **Not seen on real access points yet**: how long they list a client that left.
+- **Tests**: `history::tests`, fuzz `unifi_control`, `web/test/unifi.test.ts`,
+  `scripts/unifi-test.sh` with an access point.

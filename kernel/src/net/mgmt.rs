@@ -51,6 +51,8 @@
 //!   point, so that it connects again. `POST /api/unifi/{locate,unlocate}?mac=…`:
 //!   blink, or stop. `POST /api/unifi/power?mac=…&port=N`: a switch port's PoE
 //!   off and on again.
+//! - `GET /api/unifi/clients[?mac=…]` (login): at which access points Wi-Fi clients
+//!   were in the last 24 h; of one: each stay, with its signal.
 //! - `GET /api/unifi/ssh` (login): `{user, set, password}`, the SSH login of the
 //!   configured devices in clear; password null: only its hash is known.
 //! - `GET /api/backup` (Basic auth only: the password, not a session): the
@@ -960,7 +962,7 @@ impl Mgmt {
                 self.conns[i].respond(200, "application/toml", &[], s.as_bytes());
             }
             Route::RestoreCheck | Route::Restore { .. } => self.check_restore(i, route),
-            Route::Status | Route::BlockTest | Route::Traffic => {
+            Route::Status | Route::BlockTest | Route::Traffic | Route::UnifiClients(_) => {
                 // Built where the services are at hand (`step`).
                 let s = status_json();
                 self.conns[i].respond_json(200, &s);
@@ -1003,6 +1005,10 @@ impl Mgmt {
             Route::TrafficClear => {
                 crate::net::traffic::clear();
                 println!("  mgmt            : the traffic counted so far deleted");
+                self.conns[i].respond_json(200, "{\"ok\":true}");
+            }
+            Route::UnifiClientsClear => {
+                crate::net::unifi::history::clear();
                 self.conns[i].respond_json(200, "{\"ok\":true}");
             }
             Route::BlockUpdate => {
@@ -1358,6 +1364,7 @@ impl Mgmt {
                     Some(Route::Backup) => services.map(crate::net::backup::export),
                     Some(Route::BlockTest) => Some(block_test_json(c.head.as_ref().map_or("", |h| h.query.as_str()), services)),
                     Some(Route::Unifi(api::UnifiAct::Settings, mac)) => services.map(|s| s.unifi_settings_json(mac, &c.body)),
+                    Some(Route::UnifiClients(mac)) => services.map(|s| s.unifi_clients_json(mac)),
                     Some(Route::Traffic) => Some(crate::net::traffic::report_json(c.head.as_ref().map_or("", |h| h.query.as_str()))),
                     _ => None,
                 };

@@ -410,6 +410,7 @@
       <p class="hint">The country decides which channels and power are allowed. An access point without a cable: turn on Mesh Parent on one that has a cable, and Mesh Connect on it (Devices).</p>
       </div>
     </form>
+    <div id="unifitabclients" hidden></div>
     <form class="cfg" id="unifitabsettings" autocomplete="off" hidden>
       <div class="card"><h3>UniFi devices</h3>
       <label class="check"><input data-path="unifi.enabled" type="checkbox"><span>Look for UniFi devices</span></label>
@@ -420,6 +421,11 @@
         <div id="unifilogin"></div>
         <div class="form"><label>New password (8–128 characters)<input id="unifissh" data-path="unifi.ssh_password" data-secret data-opt type="password" autocomplete="new-password" placeholder="empty = keep"></label></div>
         <p class="hint">Stored in the router's configuration so that it can be shown here, and part of a full backup; the devices get only a hash. The console command <code>config set unifi.ssh_password = ""</code> removes it.</p>
+      </div>
+      <div class="card"><h3>Wi-Fi client history</h3>
+        <p class="hint">At which access point each device was and how good its signal was (<a href="#/unifi/clients">Clients</a>). It also tells who was at home when. With a data partition (Disk page) it is saved every hour and before a restart; without one a restart clears it.</p>
+        <div class="form"><label>Keep history for<select data-path="unifi.history_days" data-num data-opt data-default="30"><option value="0">24 hours, never on the disk</option><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label></div>
+        <div class="row"><button type="button" class="danger" id="unificlear">Delete history</button><span class="hint" id="unificlearmsg" role="status"></span></div>
       </div>
     </form>
   </section>

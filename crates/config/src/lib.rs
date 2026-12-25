@@ -1639,9 +1639,19 @@ pub struct Unifi {
     /// device first needs it ([`Config::generate_mesh`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mesh: Option<UnifiMesh>,
+    /// Where Wi-Fi clients were is kept for so many days, on the data
+    /// partition; 0: for a day, in memory only. Without: 30.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history_days: Option<u32>,
 }
 
 impl Unifi {
+    pub const MAX_HISTORY_DAYS: u32 = 31;
+
+    pub fn history_days(&self) -> u32 {
+        self.history_days.unwrap_or(30)
+    }
+
     /// A device is to use the mesh link.
     pub fn meshed(&self) -> bool {
         self.devices.iter().any(|d| d.mesh_parent || d.mesh_connect)

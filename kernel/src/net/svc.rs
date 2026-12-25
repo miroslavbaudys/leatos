@@ -949,6 +949,7 @@ pub async fn run(
     if let Some(st) = store.as_mut() {
         crate::datapart::load_blocklists(st, &mut services).await;
         crate::datapart::load_traffic(st, true).await;
+        crate::datapart::load_clients(st, &mut services.unifi().seen, true).await;
     }
     let mut mgmt = Mgmt::new(&mut hosts, &links, store.is_some());
     let mut cli = Cli::new(store.is_some());
@@ -1058,6 +1059,7 @@ pub async fn run(
             services.blocklist_save_soon();
             if let Some(st) = store.as_mut() {
                 crate::datapart::load_traffic(st, false).await;
+                crate::datapart::load_clients(st, &mut services.unifi().seen, false).await;
             }
         }
         // The traffic history: saved every hour, or just deleted.
@@ -1065,6 +1067,13 @@ pub async fn run(
             && let Some(job) = crate::net::traffic::job(false)
         {
             serve_during(crate::datapart::traffic_job(st, job), &mut hosts, &mut services, sh).await;
+        }
+        // Where Wi-Fi clients were, the same.
+        if let Some(st) = store.as_mut()
+            && let Some(job) = services.unifi().seen.job(false)
+        {
+            let ok = serve_during(crate::datapart::clients_job(st, &job), &mut hosts, &mut services, sh).await;
+            services.unifi().seen.job_done(&job, ok);
         }
         // Lists changed: the set goes to the data partition (megabytes:
         // DNS and DHCP are served meanwhile).
@@ -1256,6 +1265,7 @@ pub async fn run(
             // The traffic history and the log so far onto the data partition.
             if let Some(st) = store.as_mut() {
                 crate::datapart::traffic_flush(st).await;
+                crate::datapart::clients_flush(st, &mut services.unifi().seen).await;
                 crate::datapart::log_flush(st).await;
             }
             // Then the store disk: flushed, and in standby before a power-off

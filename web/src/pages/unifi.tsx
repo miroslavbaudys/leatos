@@ -1,6 +1,7 @@
-// UniFi devices (docs/unifi-devices.md), in three tabs: the devices (ours, and those seen on the
-// networks), the Wi-Fi networks, the settings. A device of ours opens in a view of its own.
-// Each has an address: #/unifi, #/unifi/wifi, #/unifi/settings, #/unifi/device/MAC.
+// UniFi devices (docs/unifi-devices.md), in four tabs: the devices (ours, and those seen on the
+// networks), the Wi-Fi networks, the Wi-Fi clients of the last 24 hours, the settings. A device of
+// ours and a client open in a view of their own. Each has an address: #/unifi, #/unifi/wifi,
+// #/unifi/clients, #/unifi/settings, #/unifi/device/MAC, #/unifi/client/MAC.
 //
 // [[unifi.device]] is two lists: the devices, and all their ports. A port row that holds the
 // defaults is not in the config; a device stays in it until it is let go or turned off.
@@ -11,12 +12,14 @@ import { api } from "../api";
 import { ask } from "../components/dialogs";
 import { Check, Choice, changedPaths, FormFoot, List, OpenTable, Picks, Rows, Switch, Text, island, issuePaths, openLast } from "../components/edittable";
 import type { Row } from "../components/edittable";
+import { COLORS, SignalChart, WEAK, when } from "../components/signalchart";
 import { cfgOrig, updatePending } from "../config";
 import { $, dur, el } from "../lib/util";
 import { copyText } from "../lib/copy";
 import { readNets } from "./networks";
+import { Seg } from "./traffic";
 import type { UnifiDeviceCfg, UnifiPortCfg, UnifiRadioCfg, UnifiWifiCfg, WifiBand } from "../types/config";
-import type { Status, UnifiDevice, UnifiPort, UnifiWaiting, UnifiWifi } from "../types/status";
+import type { Status, UnifiDevice, UnifiPort, UnifiSeen, UnifiStay, UnifiWaiting, UnifiWifi } from "../types/status";
 
 type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick" | "restart" | "locate" | "unlocate" | "power";
 
@@ -325,22 +328,23 @@ const devPath = (mac: string) => `unifi.device[${devs.rows.value.findIndex((r) =
 let last: Status = null;
 
 // ---- Where on the page: a tab, or a device of ours
-type Tab = "devices" | "wifi" | "settings";
-let tab: Tab = "devices", openMac: string = null, openPort: number = null;
+type Tab = "devices" | "wifi" | "clients" | "settings";
+let tab: Tab = "devices", openMac: string = null, openClient: string = null, openPort: number = null;
 function follow() {
   const [page, t, mac] = location.hash.replace(/^#\/?/, "").split("?")[0].split("/");
   if (page !== "unifi") { hideLogin(); return; }
-  const to = t === "device" && mac ? mac.toLowerCase() : null;
+  const to = t === "device" && mac ? mac.toLowerCase() : null, client = t === "client" && mac ? mac.toLowerCase() : null;
   if (to !== openMac) openPort = null;
-  if (to !== openMac || (t || "devices") !== tab) window.scrollTo(0, 0);
-  openMac = to;
-  tab = t === "wifi" || t === "settings" ? t : "devices";
+  if (to !== openMac || client !== openClient || (t || "devices") !== tab) window.scrollTo(0, 0);
+  if (client !== openClient || t === "clients" && tab !== "clients") { stays = null; askedMs = 0; }
+  [openMac, openClient] = [to, client];
+  tab = client ? "clients" : t === "wifi" || t === "settings" || t === "clients" ? t : "devices";
   if (tab !== "settings") hideLogin();
   draw();
 }
 window.addEventListener("hashchange", follow);
 /** Goes there at once; the browser's Back returns. */
-export function goTo(where: "" | "wifi" | "settings" | `device/${string}`) {
+export function goTo(where: "" | "wifi" | "settings" | `device/${string}` | `client/${string}`) {
   location.hash = "#/unifi" + (where && "/" + where);
   follow();
 }
@@ -585,7 +589,7 @@ function hangingOn(w: UnifiWifi, mac: string) {
   return there.find((d) => [d.mac, ...(d.wifis ?? []).map((x) => x.bssid)].some((m) => m?.slice(2) === mac.slice(2)))
     ?? (there.length === 1 && w.clients.length === 1 ? there[0] : undefined);
 }
-const Signal = ({ dbm }: { dbm: number }) => <td class={dbm < -75 ? "warn" : undefined} title="Closer to 0 is better; below −75 dBm is weak.">{dbm ? `${dbm} dBm` : "–"}</td>;
+const Signal = ({ dbm }: { dbm: number }) => <td class={dbm < WEAK ? "warn" : undefined} title="Closer to 0 is better; below −75 dBm is weak.">{dbm ? `${dbm} dBm` : "–"}</td>;
 const rateText = (c: { rate: number }) => c.rate ? `${Math.round(c.rate / 1000)} Mbit/s` : "–";
 /** The access points that hang on this one by radio. */
 function MeshLinks({ d }: { d: UnifiDevice }) {
@@ -621,7 +625,7 @@ function Clients({ d }: { d: UnifiDevice }) {
     {!list.length ? <p class="hint">Nobody is connected.</p> : <div class="tw"><table class="etab">
       <tr>{["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard", ""].map((h) => <th>{h}</th>)}</tr>
       {list.map(({ w, c, name, ip }) => <tr>
-        <td>{name || <span class="muted">no name</span>}<small class="mono"> {c.mac}</small></td>
+        <td><a href={`#/unifi/client/${c.mac}`} title="Where it was in the last 24 hours">{name || "no name"}</a><small class="mono"> {c.mac}</small></td>
         <td class="mono">{ip || <span class="muted" title="It has no DHCP lease here, and the access point does not know its address.">not known</span>}</td><td>{wifiName(w)}<small> {band(w.band)}</small></td>
         <Signal dbm={c.signal} /><td>{rateText(c)}</td><td>{seen(c.idle_s)}</td><td>{d.state === "adopted" && <Reconnect d={d} mac={c.mac} />}</td></tr>)}
     </table></div>}
@@ -729,6 +733,79 @@ function Others({ list, buttons }: { list: UnifiWaiting[]; buttons: (d: UnifiWai
 }
 
 // ---- The SSH login of configured devices. The router sends the password only when asked for it.
+// ---- Where Wi-Fi clients were (GET /api/unifi/clients), asked for while they are shown
+const ASK_MS = 10_000;
+let seenClients: UnifiSeen[] = null, stays: UnifiStay[] = null, askedMs = 0, noClients = "", onDisk = true, period = "1";
+async function askClients() {
+  const mac = openClient;
+  askedMs = Date.now();
+  try {
+    const { r, j } = await api("GET", "/api/unifi/clients" + (mac ? `?mac=${encodeURIComponent(mac)}` : ""));
+    if (mac !== openClient) return; // another one was opened meanwhile
+    noClients = r.ok ? "" : j.error;
+    if (r.ok) onDisk = j.saved !== false;
+    if (r.ok) if (mac) stays = j.stays; else seenClients = j.clients;
+  } catch { noClients = "The router does not answer."; }
+  draw();
+}
+const apName = (mac: string) => who(mac).name;
+const apLink = (mac: string) => who(mac).ours ? <a href={`#/unifi/device/${mac}`}>{apName(mac)}</a> : <>{apName(mac)}</>;
+/** Colours stay with the access point: by address, whatever a client used. */
+const apColor = (mac: string) => COLORS[(last?.unifi?.devices ?? []).filter(isAp).map((d) => d.mac).sort().indexOf(mac)] ?? "var(--muted)";
+const span = (s: { from_s: number; to_s: number }) => dur(Math.max(0, s.from_s - s.to_s));
+const clientText = (mac: string) => clientName(mac) || (last?.unifi?.devices ?? []).flatMap((d) => d.wifis ?? []).flatMap((w) => w.clients).find((c) => c.mac === mac)?.hostname;
+
+function SeenClients({ list }: { list: UnifiSeen[] }) {
+  // Those here now first, the weakest on top: what one looks for.
+  const rows = list.map((c) => ({ c, name: clientText(c.mac) })).sort((a, b) => Number(b.c.on) - Number(a.c.on) || (a.c.on ? (a.c.signal ?? 0) - (b.c.signal ?? 0) : a.c.to_s - b.c.to_s) || byMac(a.c, b.c));
+  return <div class="card"><h3>Wi-Fi clients <span class="pill">{list.filter((c) => c.on).length} now</span></h3>
+    <p class="hint">Every device seen on your Wi-Fi, the weakest first. {onDisk ? "" : "In memory only: a restart of the router starts it anew. "}How long it is kept: <a href="#/unifi/settings">Settings</a>.</p>
+    {!list.length ? <p class="hint">None seen yet.</p> : <div class="tw"><table class="ulist">
+      <tr>{["Client", "Access point", "Connected for", "Signal", "Moves", ""].map((h) => <th>{h}</th>)}</tr>
+      {rows.map(({ c, name }) => <tr key={c.mac} class="orow" data-mac={c.mac} onClick={(e) => { if (!(e.target as Element).closest("a")) goTo(`client/${c.mac}`); }}>
+        <td class="oname"><a href={`#/unifi/client/${c.mac}`}>{name || "no name"}</a><small class="mono">{c.mac}</small></td>
+        <td>{apName(c.ap)}<small>{c.ssid} {band(c.band)}</small></td>
+        <td class="nowrap">{c.on ? dur(c.from_s) : <span class="muted">left {dur(c.to_s)} ago</span>}</td>
+        <Signal dbm={c.signal ?? 0} /><td title="How often it changed the access point in the last 24 hours">{c.moves}</td><td class="ugo" aria-hidden="true">›</td></tr>)}
+    </table></div>}
+  </div>;
+}
+const PERIODS: [string, string][] = [["1", "24 hours"], ["7", "7 days"], ["31", "All"]];
+/** The part of it in the last so many days. */
+const lately = (list: UnifiStay[], days: number) => list.filter((s) => s.to_s <= days * 86400).map((s) => ({ ...s, signals: s.signals?.filter((p) => p[0] <= days * 86400) }));
+function ClientView({ mac, list: all, days }: { mac: string; list: UnifiStay[] | null; days: string }) {
+  const now = all?.[all.length - 1], older = all?.some((s) => s.from_s > 86400), list = all && lately(all, older ? Number(days) : 31), used = [...new Set((list ?? []).map((s) => s.ap))].sort();
+  const at = now?.on ? last?.unifi?.devices?.find((d) => d.mac === now.ap) : undefined;
+  return <><a class="uback" href="#/unifi/clients">← All clients</a>
+    <div class="uhead"><h3>{clientText(mac) || "no name"}</h3>{now && <span class={`pill ${now.on ? "ok" : ""}`}>{now.on ? "Connected" : `Left ${dur(now.to_s)} ago`}</span>}
+      <span class="muted">{[mac, leaseOf(mac)?.ip].filter(Boolean).join(" · ")}</span>{at?.state === "adopted" && <Reconnect d={at} mac={mac} />}</div>
+    {older && <p><Seg label="Period" opts={PERIODS} value={days} pick={(v) => { period = v; draw(); }} /></p>}
+    {list && !list.length && <p class="hint">{all.length ? "Not seen on your Wi-Fi in this period." : "Not seen on your Wi-Fi in the time that is kept."}</p>}
+    {list?.length > 0 && <><div class="card"><h3>Signal</h3>
+      <div class="legend">{used.map((ap) => <span><i style={`background:${apColor(ap)}`}></i>{apName(ap)}</span>)}</div>
+      <SignalChart stays={list} name={apName} color={apColor} width={$("unifitabclients").clientWidth - 34} />
+      <p class="hint">How well the access point hears it, in dBm, averaged over 5 minutes (an hour, for what is older than a day). Closer to 0 is better.</p></div>
+    <div class="card"><h3>Where it was</h3><div class="tw"><table class="etab">
+      <tr>{["Access point", "Wi-Fi", "From", "For", "Signal", "Weakest", "Reconnects"].map((h) => <th>{h}</th>)}</tr>
+      {[...list].reverse().map((s) => <tr><td><i class="dot" style={`background:${apColor(s.ap)}`}></i>{apLink(s.ap)}</td><td>{s.ssid}<small> {band(s.band)}</small></td>
+        <td class="nowrap">{when(s.from_s)}</td><td class="nowrap">{span(s)}{s.on && <small> until now</small>}</td><Signal dbm={s.signal ?? 0} /><Signal dbm={s.worst} /><td>{s.again || "–"}</td></tr>)}
+    </table></div></div></>}</>;
+}
+function drawClients() {
+  if (tab !== "clients") return;
+  if (last?.unifi && Date.now() - askedMs >= ASK_MS && !document.hidden) askClients();
+  render(<>{noClients && <p class="msg err">{noClients}</p>}{openClient ? <ClientView key={openClient} mac={openClient} list={stays} days={period} /> : seenClients ? <SeenClients list={seenClients} /> : null}</>, $("unifitabclients"));
+}
+
+$("unificlear").onclick = async () => {
+  if (!(await ask("Delete the Wi-Fi client history?", "Where your devices were so far is deleted, on the disk too. This cannot be undone.", "Delete", true))) return;
+  let text = "The router does not answer.";
+  try { const { r, j } = await api("POST", "/api/unifi/clients/clear"); text = r.ok ? "Deleted." : j.error; } catch { /* said above */ }
+  $("unificlearmsg").textContent = text;
+  seenClients = stays = null;
+  askedMs = 0;
+};
+
 type Login = { set: boolean; password: string | null };
 const login = signal<{ got?: Login; msg?: string; copied?: boolean }>({});
 function hideLogin() { if (login.value.got || login.value.msg) login.value = {}; }
@@ -765,22 +842,24 @@ export function renderUnifi(st: Status) {
 function Tabs({ wifi }: { wifi: boolean }) {
   const t = (id: Tab, text: string, here: (p: string) => boolean) => <a href={"#/unifi" + (id === "devices" ? "" : "/" + id)} aria-current={tab === id ? "page" : undefined}>{text} <Dot here={here} /></a>;
   const place = (p: string) => p.startsWith("unifi") ? placeOf(p) : "";
-  return <>{t("devices", "Devices", (p) => /^unifi(\/device|$)/.test(place(p)))}{wifi && t("wifi", "Wi-Fi", (p) => place(p) === "unifi/wifi")}{t("settings", "Settings", (p) => place(p) === "unifi/settings")}</>;
+  return <>{t("devices", "Devices", (p) => /^unifi(\/device|$)/.test(place(p)))}{wifi && t("wifi", "Wi-Fi", (p) => place(p) === "unifi/wifi")}{wifi && t("clients", "Clients", () => false)}{t("settings", "Settings", (p) => place(p) === "unifi/settings")}</>;
 }
 function draw() {
   // Copies: a component whose props did not change is not drawn again (components/edittable, View).
   const st = last, u = st?.unifi, list = u?.waiting ?? [], ours = (u?.devices ?? []).map((d) => ({ ...d })), can = !!u?.can_adopt;
-  const wifi = ours.some(isAp) || wifis.rows.value.length > 0 || tab === "wifi";
+  const wifi = ours.some(isAp) || wifis.rows.value.length > 0 || tab === "wifi" || tab === "clients";
   render(<Tabs wifi={wifi} />, $("unifitabs"));
   $("unifitabdevices").hidden = tab !== "devices" || !!openMac;
   $("unifidevice").hidden = tab !== "devices" || !openMac;
   $("unifitabwifi").hidden = tab !== "wifi";
+  $("unifitabclients").hidden = tab !== "clients";
   $("unifitabsettings").hidden = tab !== "settings";
   if (!st) return;
   const dev = ours.find((d) => d.mac === openMac);
   // Also after a save, which reads the config again.
   if (dev && devRow(dev.mac)) if (isAp(dev)) fillRadios(dev); else if (dev.ports?.length) fillPorts(dev);
   wifis.draw();
+  drawClients();
   render(openMac ? <Device key={openMac} d={dev} /> : null, $("unifidevice"));
   $("unificard").hidden = !ours.length;
   render(ours.length ? <Ours list={ours} /> : null, $("unifiadopted"));

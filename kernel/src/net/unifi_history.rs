@@ -1,0 +1,127 @@
+//! Where Wi-Fi clients were (`unifi_control::history`) and its copy on the
+//! data partition (docs/unifi-devices.md §23): what is to be written when.
+//! `datapart` does it. All in `svc`.
+
+use crate::{config, println, timer, wallclock};
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
+use unifi_control::history::History;
+
+const SAVE_MS: u64 = 3_600_000;
+/// The first time after a start sooner: a new version may be tried briefly.
+const FIRST_MS: u64 = 600_000;
+const RETRY_MS: u64 = 300_000;
+/// How often it is looked for what is too old.
+const TIDY_MS: u64 = 10_000;
+
+/// `POST /api/unifi/clients/clear`, until [`Seen::job`] does it.
+static CLEAR: AtomicBool = AtomicBool::new(false);
+
+pub fn clear() {
+    CLEAR.store(true, Ordering::Relaxed);
+}
+
+pub fn clearing() -> bool {
+    CLEAR.load(Ordering::Relaxed)
+}
+
+/// What [`Seen::job`] wants done on the disk.
+pub enum Job {
+    Save(Vec<u8>),
+    Wipe,
+}
+
+#[derive(Default)]
+pub struct Seen {
+    pub history: History,
+    /// There is a data partition with room for it.
+    disk: bool,
+    /// The disk holds one; it is to go.
+    held: bool,
+    wipe: bool,
+    /// Read from the disk, until the time is known: it is in Unix time.
+    waiting: Option<Vec<u8>>,
+    /// Something is not on the disk yet; written from this uptime on.
+    changed: bool,
+    due_ms: u64,
+    /// After a failure nothing before.
+    retry_ms: u64,
+    tidy_ms: u64,
+}
+
+impl Seen {
+    pub fn note(&mut self, ap: unifi_proto::Mac, wifis: &[unifi_proto::report::Wifi], now_ms: u64) {
+        self.history.note(ap, wifis, now_ms);
+        self.changed = true;
+    }
+
+    /// At boot, or a data partition was made: what is known goes there.
+    pub fn set_disk(&mut self, can: bool) {
+        (self.disk, self.held) = (can, false);
+        (self.due_ms, self.retry_ms) = (FIRST_MS, 0);
+    }
+
+    pub fn restore(&mut self, payload: Vec<u8>) {
+        (self.held, self.waiting) = (true, Some(payload));
+    }
+
+    /// It is kept on the disk.
+    pub fn saved(&self) -> bool {
+        self.disk && config::get().unifi.history_days() > 0
+    }
+
+    /// Something to do on the disk now? `last`: before a restart, whatever
+    /// is due.
+    pub fn job(&mut self, last: bool) -> Option<Job> {
+        let now = timer::uptime().as_millis() as u64;
+        let days = config::get().unifi.history_days();
+        if CLEAR.swap(false, Ordering::Relaxed) {
+            self.history.clear();
+            (self.waiting, self.wipe, self.changed, self.retry_ms) = (None, self.held, false, 0);
+            println!("  unifi           : client history deleted");
+        }
+        // The Unix time of the router's start.
+        let started = wallclock::now().map(|t| t.0 / 1_000_000 - now.cast_signed());
+        if days == 0 {
+            (self.waiting, self.wipe) = (None, self.held);
+        }
+        if last || now >= self.tidy_ms {
+            self.tidy_ms = now + TIDY_MS;
+            self.changed |= self.history.keep(days, now);
+            if let Some(started) = started
+                && let Some(saved) = self.waiting.take()
+            {
+                match self.history.load(&saved, started, now) {
+                    Some(n) => println!("  unifi           : saved history of {n} Wi-Fi clients loaded ({} KiB)", saved.len().div_ceil(1024)),
+                    None => println!("  unifi           : the saved client history does not read: not used"),
+                }
+            }
+        }
+        if !self.disk || !last && now < self.retry_ms {
+            return None;
+        }
+        if self.wipe {
+            return Some(Job::Wipe);
+        }
+        if !last && now < self.due_ms || days == 0 || self.waiting.is_some() || !self.changed {
+            return None;
+        }
+        let saved = self.history.save(started?);
+        self.changed = false;
+        // All of it too old by now: nothing may stay on the disk either.
+        saved.map(Job::Save).or_else(|| self.held.then_some(Job::Wipe))
+    }
+
+    pub fn job_done(&mut self, job: &Job, ok: bool) {
+        let now = timer::uptime().as_millis() as u64;
+        let wiped = matches!(job, Job::Wipe);
+        if ok {
+            self.held = !wiped;
+            self.wipe &= !wiped;
+            self.due_ms = now + SAVE_MS;
+        } else {
+            self.changed |= !wiped;
+            self.retry_ms = now + RETRY_MS;
+        }
+    }
+}

@@ -10,12 +10,13 @@
 
 use libfuzzer_sys::fuzz_target;
 use unifi_control::{ap, import_ap};
+use unifi_control::history::{History, DAY_MS, MAX_STAYS};
 use unifi_control::import::import;
 use unifi_control::switch::{self, Login, Net, Site, Wish};
 use unifi_control::{Control, Delivery, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, saved};
 use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::seal_report;
-use unifi_proto::report::{Host, Port};
+use unifi_proto::report::{Client, Host, Port, Wifi};
 use unifi_proto::{Key, Mac, Packet, Reply, Report};
 
 /// A switch's configuration from any wishes: refused, or its uplink as it
@@ -299,8 +300,67 @@ fn power(data: &[u8]) {
     assert!(last == wanted(name) && c.device(M).unwrap().power_cycling().is_none(), "{last:?}");
 }
 
+/// Clients seen by three access points at any time: bounded, and nobody at
+/// two places at once.
+fn history(data: &[u8]) {
+    // What the disk may hold: any bytes. What reads can be used and saved.
+    let boot = 1_700_000_000_000i64;
+    if let Some((up, bytes)) = data.split_at_checked(3) {
+        let mut h = History::default();
+        h.keep(30, 0);
+        let up = u64::from(u32::from_le_bytes([up[0], up[1], up[2], 0])) * 1000;
+        if h.load(bytes, boot, up).is_some_and(|n| n > 0) {
+            check(&h, up, 30);
+            if let Some(s) = h.save(boot) {
+                assert!(History::default().load(&s, boot, up).is_some(), "what was saved does not read");
+            }
+        }
+    }
+    let days = 1 + i64::from(data.first().is_some_and(|b| b & 1 != 0)) * 29;
+    let (mut h, mut now, mut boot) = (History::default(), 0u64, boot);
+    h.keep(days as u32, 0);
+    for d in data.as_chunks::<4>().0.iter().take(400) {
+        let [who, up, idle, step] = *d;
+        now += u64::from(step) * if step & 128 != 0 { 400_000 } else { 1000 };
+        let uptime = [None, Some(u32::from(up)), Some(u32::from(up) * 1000), Some(u32::MAX - u32::from(up))][usize::from(who >> 6)];
+        let c = Client { mac: [2, 0, 0, 0, 1, who % 4], signal: i32::from(idle).wrapping_mul(-1), uptime_secs: uptime, idle_secs: idle.into(), ..Client::default() };
+        let w = Wifi { band: (if up & 1 == 0 { "na" } else { "ng" }).into(), usage: "user".into(), clients: vec![c], ..Wifi::default() };
+        h.note([2, 0, 0, 0, 0, who >> 2 & 3], &[w], now);
+        check(&h, now, days);
+        // The router restarts; some of its saved history is read late, or
+        // the clock was wrong.
+        if step == 77 {
+            let (saved, late) = (h.save(boot), up & 2 != 0);
+            boot += now.cast_signed() + if up & 4 != 0 { -5_000_000 } else { 20_000 };
+            (h, now) = (History::default(), 30_000);
+            h.keep(days as u32, 0);
+            if late {
+                let c = Client { mac: [2, 0, 0, 0, 1, who % 4], signal: -50, uptime_secs: uptime, ..Client::default() };
+                h.note([2, 0, 0, 0, 0, idle & 3], &[Wifi { band: "na".into(), usage: "user".into(), clients: vec![c], ..Wifi::default() }], now);
+                now += 10_000;
+            }
+            if let Some(s) = saved {
+                assert!(h.load(&s, boot, now).is_some(), "what was saved does not read");
+            }
+            check(&h, now, days);
+        }
+    }
+}
+
+fn check(h: &History, now: u64, days: i64) {
+    for (_, stays) in h.clients() {
+        assert!(!stays.is_empty() && stays.len() <= MAX_STAYS);
+        for s in stays {
+            assert!(s.from_ms <= s.to_ms && s.to_ms <= now.cast_signed() && now.cast_signed() - s.to_ms <= days * DAY_MS);
+            assert!(s.signals().count() <= 290 + 24 * 31 && s.signals().all(|p| (-120..0).contains(&p.1)));
+        }
+        assert!(stays.windows(2).all(|w| w[0].to_ms <= w[1].from_ms), "at two places");
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
     power(data);
+    history(data);
     // The store's record: any bytes.
     if let Some(d) = saved::decode(saved::FORMAT, data) {
         assert_eq!(saved::encode(&d).len(), data.len());

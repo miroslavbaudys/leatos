@@ -30,6 +30,9 @@
 //! each of its reports ([`Unifi::probe`]) makes sure that there is something
 //! to hear. An access point's is made from `[[unifi.wifi]]` ([`ap::plan`]).
 
+#[path = "unifi_history.rs"]
+pub mod history;
+
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
@@ -40,6 +43,7 @@ use proto_dns::tcp::Slot;
 use proto_http::api::UnifiAct;
 use proto_http::{Method, Parser, json_str};
 use proto_tcp::{Handle, Socket, State, Tcp};
+use unifi_control::history::{DAY_MS, History, ON_MS, Stay};
 use unifi_control::{ap, import, import_ap};
 use unifi_control::switch::{self, Login, Support};
 use unifi_control::{Check, Control, ControlError, Delivery, Now, Place, Saved, saved};
@@ -311,6 +315,8 @@ pub struct Unifi {
     /// hear the router.
     no_uplink: BTreeMap<Mac, u64>,
     ap_keys: ApKeys,
+    /// Where Wi-Fi clients were.
+    pub seen: history::Seen,
     reports: u64,
     announcements: u64,
 }
@@ -417,7 +423,7 @@ fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), reports: 0, announcements: 0 };
         local::ping_bind(PING_IDENT);
         me.reconfigure(hosts, links);
         me
@@ -748,6 +754,12 @@ impl Unifi {
             if self.control.device(mac).is_some() {
                 self.configure(mac);
             }
+            if let Some(d) = self.control.device(mac)
+                && let (Some(r), Some(t)) = (&d.report, d.wifi_ms)
+                && d.seen_ms == Some(t)
+            {
+                self.seen.note(mac, &r.wifis, t);
+            }
             let is_ap = |r: &unifi_proto::Report| ap::support(&r.model, &r.version).is_some();
             match self.moves.get(&mac).cloned() {
                 Some((name, Some(_))) if self.control.device(mac).and_then(|d| d.report.as_ref()).is_some_and(is_ap) => {
@@ -914,6 +926,45 @@ impl Unifi {
     /// When [`Self::step`] must run without traffic (ms since boot).
     pub fn next_deadline_ms(&self) -> Option<u64> {
         self.nets.iter().flat_map(|n| &n.conns).filter_map(|c| c.taken).min().map(|t| t + HARD_MS)
+    }
+
+    /// `/api/unifi/clients`: each client's last stay; of one (`mac`): all.
+    pub fn clients_json(&self, mac: Option<Mac>) -> String {
+        let now = now_ms();
+        let ago = |t: i64| now.cast_signed().saturating_sub(t).max(0) / 1000;
+        // `last`: it can still be there.
+        let stay = |s: &Stay, last: bool| {
+            format!(
+                "\"ap\":\"{}\",\"ssid\":{},\"band\":{},\"from_s\":{},\"to_s\":{},\"on\":{},\"again\":{},\"signal\":{},\"worst\":{}",
+                mac_text(s.ap),
+                json_str(&s.ssid),
+                json_str(&s.band),
+                ago(s.from_ms),
+                ago(s.to_ms),
+                last && now.cast_signed() - s.to_ms < ON_MS,
+                s.again,
+                s.signal().map_or("null".into(), |v| format!("{v}")),
+                s.worst
+            )
+        };
+        // Asked to be deleted: gone at once.
+        let none = History::default();
+        let history = if history::clearing() { &none } else { &self.seen.history };
+        let list: Vec<String> = if let Some(mac) = mac {
+            let stays = history.client(mac).unwrap_or_default();
+            let of = |(i, s): (usize, &Stay)| {
+                let signals: Vec<String> = s.signals().map(|(t, v)| format!("[{},{v}]", ago(t))).collect();
+                format!("{{{},\"signals\":[{}]}}", stay(s, i + 1 == stays.len()), signals.join(","))
+            };
+            stays.iter().enumerate().map(of).collect()
+        } else {
+            let of = |(mac, stays): (Mac, &[Stay])| {
+                let moves = stays.windows(2).filter(|w| w[0].ap != w[1].ap && now.cast_signed() - w[1].from_ms < DAY_MS).count();
+                stays.last().map(|s| format!("{{\"mac\":\"{}\",\"moves\":{moves},{}}}", mac_text(mac), stay(s, true)))
+            };
+            history.clients().filter_map(of).collect()
+        };
+        format!("{{\"saved\":{},\"{}\":[{}]}}", self.seen.saved(), if mac.is_some() { "stays" } else { "clients" }, list.join(","))
     }
 
     /// `/api/status` `unifi`; `null` while it is off.

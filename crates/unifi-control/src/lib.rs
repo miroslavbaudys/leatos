@@ -5,6 +5,7 @@
 //! - [`switch`]: a switch's configuration from its ports' VLANs, for the
 //!   models it knows ([`switch::support`]).
 //! - [`ap`]: an access point's, from its Wi-Fi networks.
+//! - [`history`]: where each Wi-Fi client was.
 //! - [`import`], [`import_ap`]: the way back, from what another controller gave it.
 //!
 //! What it guarantees:
@@ -34,6 +35,7 @@
 extern crate alloc;
 
 pub mod ap;
+pub mod history;
 pub mod import;
 pub mod import_ap;
 pub mod saved;
@@ -263,6 +265,8 @@ pub struct Device {
     /// Its last report, and when.
     pub report: Option<Report>,
     pub seen_ms: Option<u64>,
+    /// When an access point last said what its Wi-Fi does; not in each report.
+    pub wifi_ms: Option<u64>,
     /// Where that report came from.
     pub place: Option<Place>,
 }
@@ -284,6 +288,7 @@ impl Device {
             reset: false,
             report: None,
             seen_ms: None,
+            wifi_ms: None,
             place: None,
         }
     }
@@ -802,6 +807,9 @@ impl Control {
         d.seen_ms = Some(now.mono_ms);
         let running = report.cfgversion.clone();
         let switch = is_switch(&report);
+        if !report.radios.is_empty() || !report.wifis.is_empty() {
+            d.wifi_ms = d.seen_ms;
+        }
         // A USC-8's first report after its inform address changed lists none.
         if let Some(old) = d.report.take() {
             if report.ports.is_empty() {

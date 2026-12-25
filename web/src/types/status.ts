@@ -131,6 +131,12 @@ export interface UnifiDevice {
 export interface UnifiRadio { band: string; busy: number }
 /** One Wi-Fi network on one radio; mesh: for access points that hang on this one by radio. width MHz, power dBm. */
 export interface UnifiWifi { ssid: string; band: string; up: boolean; channel: number; width: number; power: number; mesh: boolean; bssid?: string; clients: UnifiClient[] }
+/** One stay of a client at an access point (`GET /api/unifi/clients`): seconds ago, dBm; on: it is there now;
+ * again: how often it connected again; signals: [seconds ago, average over 5 minutes]. */
+export interface UnifiStay { ap: string; ssid: string; band: string; from_s: number; to_s: number; on: boolean; again: number;
+  signal: number | null; worst: number; signals?: [number, number][] }
+/** Its last stay, and how often it changed the access point in the last 24 hours. */
+export interface UnifiSeen extends UnifiStay { mac: string; moves: number }
 /** signal dBm; rate kbit/s, to the client. */
 export interface UnifiClient { mac: string; hostname: string; ip: string; signal: number; rate: number; idle_s: number }
 export interface UnifiPort { port: number; up: boolean; speed: number; uplink: boolean; hosts: number;

@@ -139,7 +139,7 @@ version = 2
 [unifi]
 enabled = true
 TOML
-"$LEATSTORE" create "$WORK/a.img" --mib 32 >/dev/null
+"$LEATSTORE" create "$WORK/a.img" --mib 32 --data-mib 300 >/dev/null # with room for the client history
 "$LEATSTORE" put "$WORK/a.img" config "$WORK/config.toml" >/dev/null
 "$LEATSTORE" create "$WORK/b.img" --mib 32 >/dev/null
 
@@ -405,6 +405,12 @@ print(len(d["wifis"]), *[(c["mac"], c["signal"], c["rate"]) for w in d["wifis"][
   WANT="3 ('02:00:00:00:01:01', -56, 455800) 1 [41, 2]"
   for _ in $(seq 1 10); do [[ "$(wifi)" == "$WANT" ]] && break; sleep 1; done
   check "an access point: its Wi-Fi networks, clients and radios" "$WANT" "$(wifi)"
+  # Where its client was; the reports without a client in between (every second one) are no leaving.
+  check "its client's history: one stay, still there; nothing of another one, nothing without a login" \
+    "200 1 02:00:00:00:01:01 $MAC on 0 0 200 1 -56 0 401 400" \
+    "$(code -u "$AUTH" "$URL/api/unifi/clients") $(python3 -I -c 'import json,sys
+c = json.load(open(sys.argv[1]))["clients"]; print(len(c), *[(x["mac"], x["ap"], "on" if x["on"] else "off", x["moves"], x["again"]) for x in c][0])' "$WORK/resp" 2>&1 | tail -1) $(code -u "$AUTH" "$URL/api/unifi/clients?mac=02:00:00:00:01:01") $(python3 -I -c 'import json,sys
+s = json.load(open(sys.argv[1]))["stays"]; print(len(s), s[0]["signals"][-1][1])' "$WORK/resp" 2>&1 | tail -1) $(code -u "$AUTH" "$URL/api/unifi/clients?mac=02:00:00:00:01:77" >/dev/null; python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["stays"]))' "$WORK/resp" 2>&1 | tail -1) $(code "$URL/api/unifi/clients") $(code -u "$AUTH" "$URL/api/unifi/clients?mac=x")"
   # Every second report is about an event and names no Wi-Fi.
   check "  ... still there after reports about events" "12 $WANT" "$(for _ in $(seq 1 12); do wifi; sleep 0.7; done | sort | uniq -c | sed 's/^ *//')"
   kick() { code -u "$AUTH" -X POST "$URL/api/unifi/kick?mac=$MAC&client=$1"; }
@@ -479,6 +485,18 @@ print("heard" if json.load(open(sys.argv[1]))["unifi"]["devices"][0]["seen_s"] <
   check "back to the untagged one: sent and taken" "200 applied" "$(save "$W" "$CZ") $(wait_config 40 applied)"
   check "Mesh Parent off, then on without a link: one made up, shown in no config" "200 200 1 1 0" \
     "$(save '' '') $(save 'mesh_parent = true' "$CZ") $("$LEATSTORE" get "$WORK/a.img" config | grep -Ec '^(ssid = "vwire-[0-9a-f]{16}"|password = "[0-9a-f]{32}")$' | sed 's/^2$/1 1/') $(code -u "$AUTH" "$URL/api/config" >/dev/null; grep -Ec '^password = "[0-9a-f]{32}"' "$WORK/resp" || true)"
+  # Where its client was: "kept" if known from before the last restart.
+  hist() { code -u "$AUTH" "$URL/api/unifi/clients?mac=02:00:00:00:01:01" >/dev/null; python3 -I -c 'import json,sys
+s = [p for s in json.load(open(sys.argv[1]))["stays"] for p in s["signals"]]; print("none" if not s else "kept" if s[0][0] > int(sys.argv[2]) else "anew")' "$WORK/resp" "$((SECONDS - BOOTED))" 2>/dev/null || echo none; }
+  wait_hist() { local i h=; for i in $(seq 1 60); do h="$(hist)"; [[ "$h" == "$1" ]] && break; sleep 1; done; echo "$h"; }
+  reboot() { DOWN="$(code -u "$AUTH" -X POST "$URL/api/reboot")"; BOOTED=$((SECONDS + 1)); sleep 4; }
+  reboot
+  check "the router restarts: where its client was is still known" "200 kept" "$DOWN $(wait_hist kept)"
+  check "kept in memory only: off the disk" "200 1" "$(save "$W" "$CZ
+history_days = 0") $(for _ in $(seq 1 20); do grep -q 'client history deleted, on the disk too' "$LOG" && break; sleep 1; done; grep -c 'client history deleted, on the disk too' "$LOG" || true)"
+  reboot
+  check "  ... and gone after a restart (control)" "anew 0" "$(wait_hist anew) $(sleep 12; hist | grep -c kept || true)"
+  check "deleted on request, not without a login" "401 200 1" "$(code -X POST "$URL/api/unifi/clients/clear") $(code -u "$AUTH" -X POST "$URL/api/unifi/clients/clear") $(sleep 2; tr -d '\r' <"$LOG" | grep -c 'client history deleted$' || true)"
   stop
   boot "$WORK/a.img" restart
   check "after a restart: known" adopted "$(wait_where 30 adopted)"

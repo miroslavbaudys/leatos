@@ -133,6 +133,63 @@ pub async fn traffic_flush(st: &mut Store) {
     }
 }
 
+// ---- where Wi-Fi clients were (docs/unifi-devices.md §23) -------------------
+
+use crate::net::unifi::history as clients;
+use config_store::data::{CLIENTS_AREA, CLIENTS_SLOT_SECTORS};
+use unifi_control::history::{MAX_BYTES as CLIENTS_MAX, VERSION as CLIENTS_VERSION};
+
+const _: () = assert!(CLIENTS_MAX <= (CLIENTS_SLOT_SECTORS as usize - 1) * config_store::SECTOR);
+
+/// As [`load_traffic`].
+pub async fn load_clients(st: &mut Store, seen: &mut clients::Seen, at_boot: bool) {
+    seen.set_disk(st.data_has_or_fits(CLIENTS_AREA, CLIENTS_SLOT_SECTORS));
+    if !at_boot || !st.data().is_some_and(|d| d.layout.area(CLIENTS_AREA).is_some()) {
+        return;
+    }
+    match st.data_read_current(CLIENTS_AREA, CLIENTS_VERSION).await {
+        Ok((Some(rec), _)) => seen.restore(rec.payload),
+        Ok((None, _)) => {}
+        Err(e) => println!("  unifi           : reading the saved client history: {e}"),
+    }
+}
+
+/// The history to the disk, or off it; whether that worked.
+pub async fn clients_job(st: &mut Store, job: &clients::Job) -> bool {
+    let t0 = Instant::now();
+    let there = st.data().is_some_and(|d| d.layout.area(CLIENTS_AREA).is_some());
+    let done = match job {
+        clients::Job::Wipe if !there => Ok(String::from("deleted")),
+        clients::Job::Wipe => st.data_wipe(CLIENTS_AREA).await.map(|()| String::from("deleted, on the disk too")),
+        clients::Job::Save(payload) => {
+            let added = if there { Ok(()) } else { st.data_add_blob(CLIENTS_AREA, CLIENTS_SLOT_SECTORS).await };
+            match added {
+                Ok(()) => st.data_write_record(CLIENTS_AREA, CLIENTS_VERSION, payload).await.map(|(slot, h)| {
+                    format!("saved: {} KiB (slot {} seq {})", payload.len().div_ceil(1024), crate::store::slot_name(slot), h.seq)
+                }),
+                Err(e) => Err(e),
+            }
+        }
+    };
+    match &done {
+        Ok(what) => println!("  unifi           : client history {what} in {} ms", t0.elapsed().as_millis()),
+        Err(e) => println!("  unifi           : the client history on the disk: {e}"),
+    }
+    refresh(st).await;
+    done.is_ok()
+}
+
+/// Before a reboot, an upgrade or a power-off.
+pub async fn clients_flush(st: &mut Store, seen: &mut clients::Seen) {
+    // A deletion that waits, then what was seen since.
+    for _ in 0..2 {
+        if let Some(job) = seen.job(true) {
+            let ok = clients_job(st, &job).await;
+            seen.job_done(&job, ok);
+        }
+    }
+}
+
 /// The status as text (CLI) and JSON (`/api/status`); empty until `boot`.
 static STATUS: spin::Mutex<(String, String)> = spin::Mutex::new((String::new(), String::new()));
 
@@ -283,7 +340,7 @@ async fn show_format(st: &mut Store) -> Result<String, String> {
         Some(o) => format!("in use, generation {}", o.generation),
     };
     let text = format!(
-        "would format p{n} ({mib} MiB at LBA {first}; {now}): ERASES what it holds (the blocklist set, the log, the traffic history)\n\
+        "would format p{n} ({mib} MiB at LBA {first}; {now}): ERASES what it holds (the blocklist set, the log, the traffic and Wi-Fi client history)\n\
          areas: {areas}",
         n = p.index + 1,
         mib = p.sectors >> 11,
@@ -576,6 +633,7 @@ pub async fn refresh(st: &mut Store) {
                 "blocklst" => "blocklst",
                 "log" => "log",
                 "traffic" => "traffic",
+                "clients" => "clients",
                 _ => return None,
             };
             Some((n, a.as_blob().is_some(), a.sectors()))

@@ -49,6 +49,11 @@ pub enum Route {
     Unifi(UnifiAct, [u8; 6]),
     /// `GET /api/unifi/ssh`: the login of the configured devices, in clear.
     UnifiSsh,
+    /// `GET /api/unifi/clients[?mac=…]`: where Wi-Fi clients were; of one,
+    /// all of it.
+    UnifiClients(Option<[u8; 6]>),
+    /// `POST /api/unifi/clients/clear`: forget it, on the disk too.
+    UnifiClientsClear,
     /// `GET /api/dns/block/test?name=…[&network=…]`: is it blocked.
     BlockTest,
     Log,
@@ -180,6 +185,8 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/unifi/power" => (Post, Route::Unifi(UnifiAct::Power(0), [0; 6])),
         "/api/unifi/kick" => (Post, Route::Unifi(UnifiAct::Kick([0; 6]), [0; 6])),
         "/api/unifi/ssh" => (Get, Route::UnifiSsh),
+        "/api/unifi/clients" => (Get, Route::UnifiClients(None)),
+        "/api/unifi/clients/clear" => (Post, Route::UnifiClientsClear),
         "/api/traffic" => (Get, Route::Traffic),
         "/api/traffic/clear" => (Post, Route::TrafficClear),
         "/api/log" => (Get, Route::Log),
@@ -217,6 +224,10 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
             },
             None => Err((400, "mac= must be a device's MAC address")),
         },
+        Route::UnifiClients(_) => match query_param(&head.query, "mac") {
+            None => Ok(route),
+            Some(m) => mac(&m).map(|m| Route::UnifiClients(Some(m))).ok_or((400, "mac= must be a client's MAC address")),
+        },
         Route::LogDisk(_) => match query_param(&head.query, "before") {
             None => Ok(route),
             Some(b) => b.parse().map(|b| Route::LogDisk(Some(b))).map_err(|_| (400, "before= must be a batch number")),
@@ -250,6 +261,8 @@ impl Route {
             | Self::BlockUpdate
             | Self::Unifi(..)
             | Self::UnifiSsh
+            | Self::UnifiClients(_)
+            | Self::UnifiClientsClear
             | Self::Traffic
             | Self::TrafficClear
             | Self::Log
@@ -363,6 +376,8 @@ mod tests {
         (Post, "/api/dns/block/update", Route::BlockUpdate, Login),
         (Get, "/api/traffic", Route::Traffic, Login),
         (Get, "/api/unifi/ssh", Route::UnifiSsh, Login),
+        (Get, "/api/unifi/clients", Route::UnifiClients(None), Login),
+        (Post, "/api/unifi/clients/clear", Route::UnifiClientsClear, Login),
         (Post, "/api/traffic/clear", Route::TrafficClear, Login),
         (Get, "/api/log", Route::Log, Login),
         (Get, "/api/log/boot", Route::LogBoot, Login),
@@ -396,6 +411,13 @@ mod tests {
         for q in ["", "&client=", "&client=02:00:00:00:01"] {
             assert_eq!(kick(q), Err((400, "client= must be a client's MAC address")), "{q}");
         }
+    }
+
+    #[test]
+    fn the_history_of_one_client() {
+        let get = |q: &str| route(&head(Get, &(String::from("/api/unifi/clients") + q), &[]));
+        assert_eq!(get("?mac=02:00:00:00:00:08"), Ok(Route::UnifiClients(Some(UNIFI))));
+        assert_eq!(get("?mac=x"), Err((400, "mac= must be a client's MAC address")));
     }
 
     #[test]

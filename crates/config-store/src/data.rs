@@ -36,6 +36,9 @@ const FULL_SECTORS: u64 = 256 << 11;
 /// The area of the traffic history (docs/traffic.md): two slots of 2 MiB.
 pub const TRAFFIC_AREA: &str = "traffic";
 pub const TRAFFIC_SLOT_SECTORS: u32 = 2 * BLOCK_SECTORS;
+/// The area of the Wi-Fi clients' history (docs/unifi-devices.md §23), as big.
+pub const CLIENTS_AREA: &str = "clients";
+pub const CLIENTS_SLOT_SECTORS: u32 = 2 * BLOCK_SECTORS;
 /// The first area starts at 1 MiB; sectors 0 and 1 hold the header.
 const FIRST_AREA: u32 = 2048;
 
@@ -164,9 +167,9 @@ impl DataLayout {
     }
 
     /// The default areas (docs/data-partition.md §3.4): `blocklst`, a blob
-    /// of 2 × 64 MiB, `log`, a ring of up to 1 GiB, and `traffic`, a blob of
-    /// 2 × 2 MiB; under 256 MiB each `blocklst` slot gets a quarter and the
-    /// ring what is left. The rest of a big
+    /// of 2 × 64 MiB, `log`, a ring of up to 1 GiB, `traffic` and `clients`,
+    /// blobs of 2 × 2 MiB; under 256 MiB each `blocklst` slot gets a quarter,
+    /// the ring what is left, and there is no `clients`. The rest of a big
     /// partition stays free for later areas.
     pub fn standard(sectors: u64, store_id: u64) -> Result<Self, Error> {
         if sectors < DATA_MIN_SECTORS {
@@ -175,14 +178,15 @@ impl DataLayout {
         // u32 sector numbers: 2 TiB, the MBR's limit anyway.
         let usable = (sectors.min(u32::MAX as u64) - FIRST_AREA as u64) / BLOCK_SECTORS as u64;
         let traffic = u64::from(2 * TRAFFIC_SLOT_SECTORS / BLOCK_SECTORS);
+        let clients = u64::from(2 * CLIENTS_SLOT_SECTORS / BLOCK_SECTORS);
         let (slot_blocks, ring_blocks) = if sectors >= FULL_SECTORS {
-            (64, (usable - 128 - traffic).min(1024))
+            (64, (usable - 128 - traffic - clients).min(1024))
         } else {
             let slot = usable / 4;
             (slot, usable - 2 * slot - traffic)
         };
         let slot = slot_blocks as u32 * BLOCK_SECTORS;
-        DataLayout::new(
+        let l = DataLayout::new(
             sectors,
             &[
                 DataArea::blob("blocklst", FIRST_AREA, slot)?,
@@ -190,7 +194,8 @@ impl DataLayout {
             ],
             store_id,
         )?
-        .with_blob(TRAFFIC_AREA, TRAFFIC_SLOT_SECTORS)
+        .with_blob(TRAFFIC_AREA, TRAFFIC_SLOT_SECTORS)?;
+        if sectors >= FULL_SECTORS { l.with_blob(CLIENTS_AREA, CLIENTS_SLOT_SECTORS) } else { Ok(l) }
     }
 
     /// This layout and one more blob area, in the room after the last one

@@ -300,6 +300,7 @@ fn optional_known(path: &str) -> bool {
             | "unifi"
             | "unifi.device"
             | "unifi.country"
+            | "unifi.history_days"
             | "unifi.wifi"
             | "unifi.mesh"
             | "unifi.mesh.password"

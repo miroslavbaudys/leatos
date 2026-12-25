@@ -61,7 +61,7 @@ function perDevice(cells: Cell[]): Sum[] {
 
 function set(f: Partial<Filter>) { Object.assign(shown, f); draw(); }
 
-function Seg({ label, opts, value, pick }: { label: string; opts: [string, string][]; value: string; pick: (v: string) => void }) {
+export function Seg({ label, opts, value, pick }: { label: string; opts: [string, string][]; value: string; pick: (v: string) => void }) {
   return <div class="seg" role="group" aria-label={label}>
     {opts.map(([v, t]) => <button type="button" key={v} aria-pressed={v === value} onClick={() => pick(v)}>{t}</button>)}
   </div>;

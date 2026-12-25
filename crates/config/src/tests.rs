@@ -3106,6 +3106,16 @@ fn unifi_is_off_and_written_only_when_set() {
 }
 
 #[test]
+fn unifi_client_history_days() {
+    let c = Config::default();
+    assert_eq!(c.unifi.history_days(), 30);
+    for (days, ok) in [(0, true), (31, true), (32, false)] {
+        let valid = c.with_assignment(&format!("unifi.history_days = {days}")).is_ok_and(|c| c.unifi.history_days() == days && c.validate().is_ok());
+        assert_eq!(valid, ok, "{days}");
+    }
+}
+
+#[test]
 fn unifi_only_where_the_zone_allows_it() {
     let text = |allow: &str, more: &str| {
         format!(

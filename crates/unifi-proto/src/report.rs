@@ -101,7 +101,10 @@ pub struct Client {
     pub signal: i32,
     /// To the client, kbit/s.
     pub tx_rate: u32,
+    /// Since it was last heard.
     pub idle_secs: u32,
+    /// Since it connected; `None`: not said.
+    pub uptime_secs: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -298,6 +301,7 @@ impl Record for Client {
             "ip" => self.ip = m.next_value::<Scalar>()?.text(),
             "signal" => self.signal = m.next_value::<Scalar>()?.signed(),
             "tx_rate" => self.tx_rate = m.next_value::<Scalar>()?.num(),
+            "uptime" => self.uptime_secs = m.next_value::<Scalar>()?.text().parse().ok(),
             "idletime" => self.idle_secs = m.next_value::<Scalar>()?.num(),
             _ => drop(m.next_value::<IgnoredAny>()?),
         }
