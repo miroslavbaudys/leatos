@@ -98,6 +98,10 @@ pub enum UnifiAct {
     Kick([u8; 6]),
     /// Restart it.
     Restart,
+    /// Blink, to find it; or stop.
+    Locate(bool),
+    /// Take the power from what this port feeds, and give it back.
+    Power(u8),
 }
 
 fn mac(s: &str) -> Option<[u8; 6]> {
@@ -171,6 +175,9 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/unifi/drop" => (Post, Route::Unifi(UnifiAct::Drop, [0; 6])),
         "/api/unifi/retry" => (Post, Route::Unifi(UnifiAct::Retry, [0; 6])),
         "/api/unifi/restart" => (Post, Route::Unifi(UnifiAct::Restart, [0; 6])),
+        "/api/unifi/locate" => (Post, Route::Unifi(UnifiAct::Locate(true), [0; 6])),
+        "/api/unifi/unlocate" => (Post, Route::Unifi(UnifiAct::Locate(false), [0; 6])),
+        "/api/unifi/power" => (Post, Route::Unifi(UnifiAct::Power(0), [0; 6])),
         "/api/unifi/kick" => (Post, Route::Unifi(UnifiAct::Kick([0; 6]), [0; 6])),
         "/api/unifi/ssh" => (Get, Route::UnifiSsh),
         "/api/traffic" => (Get, Route::Traffic),
@@ -202,6 +209,10 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
             Some(ap) => match (act, query_param(&head.query, "client").as_deref().and_then(mac)) {
                 (UnifiAct::Kick(_), Some(client)) => Ok(Route::Unifi(UnifiAct::Kick(client), ap)),
                 (UnifiAct::Kick(_), None) => Err((400, "client= must be a client's MAC address")),
+                (UnifiAct::Power(_), _) => match query_param(&head.query, "port").and_then(|p| p.parse().ok()) {
+                    Some(port @ 1..) => Ok(Route::Unifi(UnifiAct::Power(port), ap)),
+                    _ => Err((400, "port= must be the number of a port")),
+                },
                 _ => Ok(Route::Unifi(act, ap)),
             },
             None => Err((400, "mac= must be a device's MAC address")),
@@ -387,6 +398,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_power_cycle_names_the_port_too() {
+        let power = |q: &str| route(&head(Post, &(String::from("/api/unifi/power?mac=02:00:00:00:00:08") + q), &[]));
+        let r = power("&port=3").unwrap();
+        assert_eq!((r, r.access()), (Route::Unifi(UnifiAct::Power(3), UNIFI), Login));
+        for q in ["", "&port=", "&port=0", "&port=256", "&port=-1", "&port=a"] {
+            assert_eq!(power(q), Err((400, "port= must be the number of a port")), "{q}");
+        }
+    }
+
     const UNIFI_API: &[(&str, UnifiAct)] = &[
         ("/api/unifi/adopt", UnifiAct::Adopt),
         ("/api/unifi/take", UnifiAct::Take),
@@ -395,6 +416,8 @@ mod tests {
         ("/api/unifi/drop", UnifiAct::Drop),
         ("/api/unifi/retry", UnifiAct::Retry),
         ("/api/unifi/restart", UnifiAct::Restart),
+        ("/api/unifi/locate", UnifiAct::Locate(true)),
+        ("/api/unifi/unlocate", UnifiAct::Locate(false)),
     ];
 
     /// The routes that need a parameter: as [`API`]'s tests.

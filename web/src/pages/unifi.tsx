@@ -18,12 +18,12 @@ import { readNets } from "./networks";
 import type { UnifiDeviceCfg, UnifiPortCfg, UnifiRadioCfg, UnifiWifiCfg, WifiBand } from "../types/config";
 import type { Status, UnifiDevice, UnifiPort, UnifiWaiting, UnifiWifi } from "../types/status";
 
-type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick" | "restart";
+type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick" | "restart" | "locate" | "unlocate" | "power";
 
-async function act(what: Act, d: { mac: string }, key?: string, client?: string) {
+async function act(what: Act, d: { mac: string }, key?: string, more = "") {
   let text = "The router does not answer.";
   try {
-    const { r, j } = await api("POST", `/api/unifi/${what}?mac=${encodeURIComponent(d.mac)}${client ? `&client=${encodeURIComponent(client)}` : ""}`, key ? { body: key, type: "text/plain" } : {});
+    const { r, j } = await api("POST", `/api/unifi/${what}?mac=${encodeURIComponent(d.mac)}${more}`, key ? { body: key, type: "text/plain" } : {});
     text = r.ok ? "" : j.error;
   } catch { /* said above */ }
   $("unifimsg").textContent = text;
@@ -170,6 +170,24 @@ async function restart(d: UnifiDevice) {
   if (!await ask("Restart this device?", text, "Restart", true)) return;
   restarts.value = { ...restarts.value, [d.mac]: Date.now() };
   if (await act("restart", d)) restarts.value = { ...restarts.value, [d.mac]: 0 };
+}
+
+/** What the last click asked for, until the device reports: it hears it only then. */
+const asked = signal<Record<string, { on: boolean; until: number }>>({});
+const blinking = (d: UnifiDevice) => { const a = asked.value[d.mac]; return a && a.until > Date.now() ? a.on : !!d.locating; };
+async function blink(d: UnifiDevice) {
+  const on = !blinking(d);
+  asked.value = { ...asked.value, [d.mac]: { on, until: Date.now() + 5000 } };
+  if (await act(on ? "locate" : "unlocate", d)) asked.value = { ...asked.value, [d.mac]: { on, until: 0 } };
+}
+/** Off and on again: restarts what hangs at a port. */
+async function cyclePower(d: UnifiDevice, p: UnifiPort) {
+  const all = last?.unifi?.devices ?? [], at = pluggedIn(p, all), ours = all.filter((o) => at.includes(o.mac));
+  const more = [...new Set(ours.flatMap((o) => behind(o, all)))].filter((o) => o !== d && !ours.includes(o)).map(shown).sort();
+  const text = `Port ${p.port} of ${shown(d)} is without power for about half a minute. `
+    + (at.length ? `What it feeds restarts: ${at.map((m) => who(m).name).join(", ")}.` : "The device it feeds restarts.")
+    + (more.length ? ` These UniFi devices are behind it and go offline, too: ${more.join(", ")}.` : "");
+  if (await ask("Switch the power off and on?", text, "Off and on", true)) await act("power", d, undefined, `&port=${p.port}`);
 }
 
 /** State, and what it means. A device reports about every 10 s. */
@@ -476,6 +494,8 @@ function Ports({ d }: { d: UnifiDevice }) {
           <label class="check"><Check k="enabled" />Port on</label>
           {p?.poe != null && <label class="check"><Check k="poe" />Supply power (PoE)</label>}
         </>}</div>
+      {p?.poe && !p.uplink && r.orig?.poe !== false && d.config === "applied" && !away(d) ? <div class="row"><button type="button" class="plain" disabled={d.cycling != null} onClick={() => cyclePower(d, p)}
+        title="Takes the power from this port for a moment, to restart a device that hangs.">{d.cycling === openPort ? "Power is off and on again…" : "Switch power off and on"}</button></div> : null}
       {p?.uplink ? <p class="hint">Leads to this router: carries every network and stays on.</p>
         : <p class="hint">Network: for a device that knows nothing of VLANs. Tagged: for access points, servers and other switches. Only networks on the same port of this router can be chosen.</p>}
     </div>}</Rows>}
@@ -586,7 +606,7 @@ function MeshLinks({ d }: { d: UnifiDevice }) {
 const kicked = signal<Record<string, number>>({});
 async function reconnect(d: UnifiDevice, mac: string) {
   kicked.value = { ...kicked.value, [mac]: Date.now() + 15000 };
-  if (await act("kick", d, undefined, mac)) kicked.value = { ...kicked.value, [mac]: 0 };
+  if (await act("kick", d, undefined, `&client=${encodeURIComponent(mac)}`)) kicked.value = { ...kicked.value, [mac]: 0 };
 }
 function Reconnect({ d, mac }: { d: UnifiDevice; mac: string }) {
   const asked = kicked.value[mac] > Date.now();
@@ -654,6 +674,7 @@ function Details({ d }: { d: UnifiDevice }) {
       {ssh && line("SSH", <><code>ssh leatos@{d.ip}</code> <a href="#/unifi/settings">password</a></>)}
     </table>
     <div class="row ofoot"><span class="grow"></span>
+      {d.state === "adopted" && !away(d) && <button type="button" class="plain" onClick={() => blink(d)} title="Its light blinks, so that you find it. It stops by itself after 5 minutes.">{blinking(d) ? "Stop blinking" : "Blink"}</button>}
       {d.state === "adopted" && !away(d) && <button type="button" class="plain" disabled={restarting(d)} onClick={() => restart(d)}>Restart</button>}
       {d.state === "adopted" && !d.foreign && away(d) && <button type="button" class="plain dangertext" onClick={() => removeAway(d)}>Remove from the list</button>}
       <button type="button" class="plain dangertext" onClick={() => forget(d)}>{forgetText(d)}</button></div>

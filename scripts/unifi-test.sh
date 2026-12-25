@@ -383,6 +383,13 @@ echo "== configure"
 check "a device the config does not name is sent nothing" "none 0 $PORTS" "$(config state) $(sent) $(config ports)"
 check "restarted on request, once; not an unknown one, not without a login" "200 409 401 1" \
   "$(act restart "$MAC") $(act restart 02:00:00:00:00:77) $(code -X POST "$URL/api/unifi/restart?mac=$MAC") $(for _ in $(seq 1 8); do grep -q '^fake: restart' "$WORK/fake.log" && break; sleep 1; done; sleep 3; grep -c '^fake: restart' "$WORK/fake.log" || true)"
+# field NAME: of the device, as the page gets it. wait_field SECONDS NAME VALUE
+field() { curl -s -m 5 -u "$AUTH" -o "$WORK/status" "$URL/api/status" || true; python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["unifi"]["devices"][0][sys.argv[2]]))' "$WORK/status" "$1" 2>/dev/null || echo "no status"; }
+wait_field() { local i; for i in $(seq 1 "$1"); do [[ "$(field "$2")" == "$3" ]] && break; sleep 1; done; field "$2"; }
+check "blinks when asked, and stops; each said once" "false 200 true 200 false 1 1" \
+  "$(field locating) $(act locate "$MAC") $(sleep 3; field locating) $(act unlocate "$MAC") $(sleep 3; field locating) $(grep -c '^fake: set-locate' "$WORK/fake.log" || true) $(grep -c '^fake: unset-locate' "$WORK/fake.log" || true)"
+check "no power to switch off on a port that feeds nothing or leads to the router; no port named" "409 409 400" \
+  "$(act power "$MAC&port=3") $(act power "$MAC&port=1") $(act power "$MAC")"
 if [[ "$MODEL" != U[A7]* ]]; then
   check "  ... what says it is plugged into port 1, and nothing at port 2 (control)" "['02:00:00:00:00:98'] []" \
     "$(python3 -I -c 'import json,sys; print(*[p["connected"] for p in json.load(open(sys.argv[1]))["unifi"]["devices"][0]["ports"][:2]])' "$WORK/status" 2>&1 | tail -1)"
@@ -504,6 +511,21 @@ $P" '') $(wait_config 30 first) $(sent)"
   stop
   boot "$WORK/a.img" restart
   check "after a restart: known, not sent again" "applied 2" "$(wait_config 30 applied) $(sleep 3; sent)"
+  if [[ "$POE" != 0 ]]; then
+    check "PoE off in the config: no power to switch off (control)" 409 "$(act power "$MAC&port=2")"
+    check "on again: port 2 feeds its device" "200 applied 3" "$(save 'untested = true' '') $(wait_config 30 applied) $(sent)"
+    sleep 4 # the fake names no uplink port for 3 s after a configuration
+    check "its power off and on: that port, once, and back to what it had" "200 2 null applied 5 auto shutdown auto 2" \
+      "$(act power "$MAC&port=2") $(wait_field 10 cycling 2) $(wait_field 40 cycling null) $(config state) $(sent) $(sed -n 's/^switch.port.2.poe=//p' "$WORK/fake.log" | tail -3 | tr '\n' ' ')$(grep -c '^switch.port.[0-9]*.poe=shutdown' "$WORK/fake.log" || true)"
+    check "  ... it feeds its device again" 4200 "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["unifi"]["devices"][0]["ports"][1]["poe"])' "$WORK/status")"
+    check "switched off, then the router restarts" "200 2" "$(sleep 4; act power "$MAC&port=2") $(wait_field 10 cycling 2)"
+    for _ in $(seq 1 10); do [[ "$(sent)" == 6 ]] && break; sleep 0.5; done
+    stop
+    OFF="$(sent) $(sed -n 's/^switch.port.2.poe=//p' "$WORK/fake.log" | tail -1)"
+    boot "$WORK/a.img" restart
+    check "  ... and gives the power back" "6 shutdown 7 auto applied" \
+      "$OFF $(for _ in $(seq 1 40); do [[ "$(sent)" == 7 ]] && break; sleep 1; done; sent) $(sed -n 's/^switch.port.2.poe=//p' "$WORK/fake.log" | tail -1) $(wait_config 30 applied)"
+  fi
   stop
   [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, $MODEL): PASS" || { echo "UNIFI TEST ($ARCH, $MODEL): FAIL"; exit 1; }
   exit 0

@@ -64,7 +64,11 @@ impl Dev {
             "noop" => "noop",
             "reboot" => "reboot",
             "cmd" => {
-                assert_eq!(field("cmd").unwrap(), "kick-sta");
+                match field("cmd").unwrap().as_str() {
+                    "set-locate" => return "blink",
+                    "unset-locate" => return "still",
+                    cmd => assert_eq!(cmd, "kick-sta"),
+                }
                 self.kicked.push(field("mac").unwrap());
                 "kick"
             }
@@ -301,6 +305,142 @@ fn a_restart_once_and_only_for_a_device_that_reports_and_is_settled() {
     c.leave(MAC).unwrap();
     assert_eq!(c.restart(MAC, at(9022)), Err(ControlError::Updating));
     assert_eq!(c.restart([9; 6], at(9022)), Err(ControlError::Unknown));
+}
+
+#[test]
+fn blinking_starts_once_and_ends_by_itself() {
+    let (mut c, mut d) = adopted();
+    let blinks = |c: &Control| c.device(MAC).unwrap().locating();
+    c.locate(MAC, true, at(3)).unwrap();
+    assert!(blinks(&c));
+    assert_eq!(d.inform(&mut c, 10), "blink");
+    d.wifi = r#","locating":true"#;
+    assert_eq!([20, 30, 302].map(|t| d.inform(&mut c, t)), ["noop"; 3]);
+    // After five minutes. Told again until it says so, not for ever.
+    assert_eq!([310, 320, 330, 340, 350].map(|t| d.inform(&mut c, t)), ["still", "still", "still", "noop", "noop"]);
+    assert!(blinks(&c), "it says it still does");
+    c.locate(MAC, false, at(351)).unwrap();
+    assert!(!blinks(&c));
+    assert_eq!(d.inform(&mut c, 360), "still");
+    d.wifi = r#","locating":false"#;
+    assert_eq!([d.inform(&mut c, 370), d.inform(&mut c, 380)], ["noop"; 2]);
+    // One that never says whether it does.
+    d.wifi = "";
+    c.locate(MAC, true, at(381)).unwrap();
+    assert_eq!([390, 400, 410, 420].map(|t| d.inform(&mut c, t)), ["blink", "blink", "blink", "noop"]);
+    assert_eq!(d.inform(&mut c, 700), "still");
+    // Silent from right after the click: neither told later, nor told to stop.
+    let (mut c, mut d) = adopted();
+    c.locate(MAC, true, at(3)).unwrap();
+    assert_eq!(c.locate(MAC, true, at(63)), Err(ControlError::Away));
+    assert_eq!(d.inform(&mut c, 9000), "noop");
+    assert!(!blinks(&c));
+}
+
+const FED: &str = r#","port_table":[{"port_idx":1,"port_poe":true,"poe_good":true},{"port_idx":2,"port_poe":true,"poe_good":true},{"port_idx":3,"port_poe":true,"poe_good":false},{"port_idx":4,"port_poe":true,"poe_good":true}]"#;
+const UNFED: &str = r#","port_table":[{"port_idx":1,"port_poe":true,"poe_good":true},{"port_idx":2,"port_poe":true,"poe_good":false}]"#;
+const POE: &str = "switch.port.1.poe=auto\nswitch.port.2.poe=auto\nswitch.port.3.poe=auto\nswitch.port.4.poe=shutdown\n";
+
+/// Runs [`POE`] since second 20, port 1 leads to the router.
+fn feeding() -> (Control, Dev) {
+    let (mut c, mut d) = adopted();
+    d.wifi = FED;
+    c.configure(MAC, cfg(POE), place().router).unwrap();
+    assert_eq!([d.inform(&mut c, 10), d.inform(&mut c, 20)], ["configure", "noop"]);
+    (c, d)
+}
+
+#[test]
+fn a_ports_power_goes_off_and_comes_back() {
+    let (mut c, mut d) = feeding();
+    let off = POE.replace("2.poe=auto", "2.poe=shutdown");
+    for (port, up) in [(1, &[1][..]), (2, &[]), (3, &[1]), (4, &[1]), (9, &[1])] {
+        assert_eq!(c.power_cycle(MAC, port, up, at(21)), Err(ControlError::NoPower), "{port}");
+    }
+    c.power_cycle(MAC, 2, &[1], at(21)).unwrap();
+    assert_eq!(c.device(MAC).unwrap().power_cycling(), Some(2));
+    for r in [c.power_cycle(MAC, 2, &[1], at(22)), c.restart(MAC, at(22))] {
+        assert_eq!(r, Err(ControlError::Updating));
+    }
+    assert_eq!(d.inform(&mut c, 30), "configure");
+    assert_eq!(d.system.as_deref(), Some(off.as_str()), "only that port");
+    // The kernel says after each report what it shall have: changes nothing.
+    c.configure(MAC, cfg(POE), place().router).unwrap();
+    // It has it, but the port still feeds; then not long enough; then back.
+    assert_eq!(d.inform(&mut c, 32), "noop");
+    d.wifi = UNFED;
+    assert_eq!(d.inform(&mut c, 34), "noop");
+    assert_eq!(c.device(MAC).unwrap().delivery(), Some(Delivery::Applied));
+    assert_eq!(d.inform(&mut c, 40), "configure");
+    assert_eq!(d.system.as_deref(), Some(POE));
+    d.wifi = FED;
+    assert_eq!([d.inform(&mut c, 50), d.inform(&mut c, 60)], ["noop"; 2]);
+    assert_eq!((c.device(MAC).unwrap().power_cycling(), c.device(MAC).unwrap().delivery()), (None, Some(Delivery::Applied)));
+}
+
+#[test]
+fn a_ports_power_never_stays_off() {
+    let off = || {
+        let (mut c, mut d) = feeding();
+        c.power_cycle(MAC, 2, &[1], at(21)).unwrap();
+        assert_eq!(d.inform(&mut c, 30), "configure");
+        (c, d)
+    };
+    let on = |d: &Dev| assert_eq!(d.system.as_deref(), Some(POE));
+    // The router restarts meanwhile.
+    let (c, mut d) = off();
+    let mut c = restart(&c);
+    c.configure(MAC, cfg(POE), place().router).unwrap();
+    assert_eq!(d.inform(&mut c, 1), "configure");
+    on(&d);
+    // Its settings are taken away meanwhile: it still gets the port back.
+    let (mut c, mut d) = off();
+    c.unconfigure(MAC);
+    d.wifi = UNFED;
+    assert_eq!([d.inform(&mut c, 40), d.inform(&mut c, 50), d.inform(&mut c, 60)], ["noop", "configure", "noop"]);
+    on(&d);
+    // Changed meanwhile: back first, then the change.
+    let (mut c, mut d) = off();
+    let new = POE.replace("3.poe=auto", "3.poe=shutdown");
+    c.configure(MAC, cfg(&new), place().router).unwrap();
+    d.wifi = UNFED;
+    assert_eq!([40, 50, 60, 70].map(|t| d.inform(&mut c, t)), ["noop", "configure", "configure", "noop"]);
+    assert_eq!(d.system.as_deref(), Some(new.as_str()));
+    // The port says it still feeds: back after a minute, whatever it says.
+    let (mut c, mut d) = off();
+    assert_eq!([40, 80, 91].map(|t| d.inform(&mut c, t)), ["noop", "noop", "configure"]);
+    on(&d);
+    // Silent for an hour meanwhile.
+    let (mut c, mut d) = off();
+    assert_eq!(d.inform(&mut c, 3700), "configure");
+    on(&d);
+    // The answer that switches it on is lost: again.
+    let (mut c, mut d) = off();
+    d.wifi = UNFED;
+    d.inform(&mut c, 40);
+    assert!(c.inform(&d.report(), place(), [0; 16], at(50)).body.is_some());
+    assert_eq!([d.inform(&mut c, 60), d.inform(&mut c, 111)], ["noop", "configure"]);
+    on(&d);
+    // Lost for an hour: never given up.
+    let (mut c, mut d) = off();
+    d.wifi = UNFED;
+    d.inform(&mut c, 40);
+    for t in (50..3650).step_by(10) {
+        c.inform(&d.report(), place(), [0; 16], at(t));
+    }
+    assert!((3650..3720).step_by(10).any(|t| d.inform(&mut c, t) == "configure"));
+    on(&d);
+    // It takes neither: it runs what it ran, and nothing more is sent.
+    let (mut c, mut d) = feeding();
+    d.refuses = true;
+    c.power_cycle(MAC, 2, &[1], at(21)).unwrap();
+    assert_eq!([30, 40, 91, 100, 110].map(|t| d.inform(&mut c, t)), ["configure", "noop", "configure", "noop", "noop"]);
+    assert_eq!(c.device(MAC).unwrap().power_cycling(), None);
+    // Silent right after the click: not switched off later.
+    let (mut c, mut d) = feeding();
+    c.power_cycle(MAC, 2, &[1], at(21)).unwrap();
+    assert_eq!(d.inform(&mut c, 9000), "noop");
+    assert_eq!(c.power_cycle(MAC, 2, &[1], at(9100)), Err(ControlError::Away));
 }
 
 #[test]

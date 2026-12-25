@@ -60,7 +60,7 @@ test("adopted devices: state and buttons", () => {
   show(on());
   assert.ok((document.getElementById("unificard") as any).hidden);
   for (const [o, state, buttons] of [
-    [{}, /Connected/, ["Restart", "Forget"]], [{ seen_s: 90 }, /Not reporting/, ["Remove from the list", "Forget"]],
+    [{}, /Connected/, ["Blink", "Restart", "Forget"]], [{ seen_s: 90 }, /Not reporting/, ["Remove from the list", "Forget"]],
     [{ seen_s: null, model: "", hostname: "", ip: null, network: "" }, /Not seen yet/, ["Remove from the list", "Forget"]],
     [{ state: "adopting" }, /Adopting/, ["Forget"]], [{ state: "reset" }, /Was reset/, ["Adopt again", "Forget"]],
     [{ state: "leaving" }, /Leaving/, ["Remove now"]],
@@ -73,7 +73,7 @@ test("adopted devices: state and buttons", () => {
     assert.match(adopted().textContent, state);
     assert.deepEqual(labels(adopted()), buttons);
     // What removes a device never looks like the main action.
-    assert.equal(adopted().querySelectorAll("button.plain.dangertext").length, buttons.filter((b) => b !== "Adopt again" && b !== "Restart").length);
+    assert.equal(adopted().querySelectorAll("button.plain.dangertext").length, buttons.filter((b) => !["Adopt again", "Restart", "Blink"].includes(b)).length);
     goTo("");
   }
 });
@@ -213,7 +213,7 @@ test("another controller's device: taken over with its key", () => {
   }
   show({ ...on(), devices: [ours({ foreign: true })] });
   assert.match(adopted().textContent, /Taken over/);
-  assert.deepEqual(labels(adopted()), ["Restart", "Let go"], "never a reset by mistake");
+  assert.deepEqual(labels(adopted()), ["Blink", "Restart", "Let go"], "never a reset by mistake");
   show({ ...on(), devices: [ours({ foreign: true, state: "reset" })] });
   assert.deepEqual(labels(adopted()), ["Adopt again", "Forget"]);
 });
@@ -369,6 +369,39 @@ test("Restart names what is behind the device and says so until it is back", asy
   } finally { g.fetch = was; Date.now = now; proto.showModal = modal; }
   page({ seen_s: 4000 });
   assert.equal(button(), undefined, "not for one that does not report");
+});
+
+test("Blink, and the power of a port off and on", async () => {
+  const [sw1, sw2, ap] = ["01", "02", "03"].map((n) => `02:00:00:00:00:${n}`), g = globalThis as any, was = g.fetch, sent: string[] = [];
+  const p = (port: number, o = {}) => ({ port, up: true, speed: 1000, uplink: false, hosts: 1, vlans: [1], connected: [] as string[], poe: null as number | null, ...o });
+  const page = (o = {}) => show({ ...on(), devices: [
+    ours({ mac: sw1, hostname: "Main", seen_s: 1, config: "applied", ports: [p(1, { uplink: true, poe: 5000 }), p(2, { connected: [sw2], poe: 4000 }), p(3, { poe: 0 }), p(4, { poe: 900 })], ...o }),
+    ours({ mac: sw2, hostname: "Flex", ports: [p(1, { uplink: true, connected: [sw1] }), p(5, { connected: [ap] })] }),
+    ours({ mac: ap, hostname: "Office", model: "UAP6MP", ports: [], wifis: [] })] });
+  const button = (t: string) => [...adopted().querySelectorAll("button")].find((b: any) => b.textContent === t) as any;
+  const wait = () => new Promise((r) => setTimeout(r, 20));
+  g.fetch = async (path: string, o: any) => { sent.push(`${o.method} ${path}`); return { ok: true, status: 200, headers: new Headers(), text: async () => "", json: async () => ({}) }; };
+  const proto = g.HTMLElement.prototype, modal = proto.showModal, close = proto.close;
+  proto.showModal = function () { this.setAttribute("open", ""); }; proto.close = function () { this.removeAttribute("open"); };
+  const mac = encodeURIComponent(sw1);
+  try {
+    renderUnifiConfig([{ mac: sw1, port: [{ port: 4, poe: false }] } as any]);
+    page(); open(sw1);
+    button("Blink").click(); await wait();
+    assert.ok(button("Stop blinking"), "at once, though it has not reported yet");
+    button("Stop blinking").click(); await wait();
+    assert.deepEqual(sent.splice(0), [`POST /api/unifi/locate?mac=${mac}`, `POST /api/unifi/unlocate?mac=${mac}`]);
+    const text = "Switch power off and on", has = (n: number) => { if (square(n).getAttribute("aria-pressed") !== "true") square(n).click(); return !!button(text); };
+    assert.deepEqual([1, 2, 3, 4].map(has), [false, true, false, false], "not to the router, nothing fed, off in the config");
+    has(2); button(text).click(); await wait();
+    const dialog = document.querySelector("dialog[open]") as any;
+    assert.match(dialog.textContent, /Port 2 of Main.*restarts: Flex\..*go offline, too: Office\./);
+    assert.deepEqual(sent, [], "asks first");
+    ([...dialog.querySelectorAll("button")].find((b: any) => b.textContent === "Off and on") as any).click(); await wait();
+    assert.deepEqual(sent, [`POST /api/unifi/power?mac=${mac}&port=2`]);
+    page({ cycling: 2 }); assert.ok(button("Power is off and on again…").disabled);
+    page({ config: "sent" }); assert.ok(!button(text), "not while it takes settings");
+  } finally { g.fetch = was; proto.showModal = modal; proto.close = close; }
 });
 
 test("an access point set from here: its radios, untouched ones left out", () => {

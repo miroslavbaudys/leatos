@@ -4386,10 +4386,10 @@
   var renderRouteTable = island(() => $("rtab"), () => /* @__PURE__ */ a2(RouteTable, {}));
 
   // src/pages/unifi.tsx
-  async function act(what, d4, key, client) {
+  async function act(what, d4, key, more = "") {
     let text = "The router does not answer.";
     try {
-      const { r: r4, j: j4 } = await api("POST", `/api/unifi/${what}?mac=${encodeURIComponent(d4.mac)}${client ? `&client=${encodeURIComponent(client)}` : ""}`, key ? { body: key, type: "text/plain" } : {});
+      const { r: r4, j: j4 } = await api("POST", `/api/unifi/${what}?mac=${encodeURIComponent(d4.mac)}${more}`, key ? { body: key, type: "text/plain" } : {});
       text = r4.ok ? "" : j4.error;
     } catch {
     }
@@ -4546,6 +4546,22 @@
     if (!await ask("Restart this device?", text, "Restart", true)) return;
     restarts.value = { ...restarts.value, [d4.mac]: Date.now() };
     if (await act("restart", d4)) restarts.value = { ...restarts.value, [d4.mac]: 0 };
+  }
+  var asked = y2({});
+  var blinking = (d4) => {
+    const a5 = asked.value[d4.mac];
+    return a5 && a5.until > Date.now() ? a5.on : !!d4.locating;
+  };
+  async function blink(d4) {
+    const on = !blinking(d4);
+    asked.value = { ...asked.value, [d4.mac]: { on, until: Date.now() + 5e3 } };
+    if (await act(on ? "locate" : "unlocate", d4)) asked.value = { ...asked.value, [d4.mac]: { on, until: 0 } };
+  }
+  async function cyclePower(d4, p4) {
+    const all = last?.unifi?.devices ?? [], at = pluggedIn(p4, all), ours2 = all.filter((o5) => at.includes(o5.mac));
+    const more = [...new Set(ours2.flatMap((o5) => behind(o5, all)))].filter((o5) => o5 !== d4 && !ours2.includes(o5)).map(shown2).sort();
+    const text = `Port ${p4.port} of ${shown2(d4)} is without power for about half a minute. ` + (at.length ? `What it feeds restarts: ${at.map((m5) => who(m5).name).join(", ")}.` : "The device it feeds restarts.") + (more.length ? ` These UniFi devices are behind it and go offline, too: ${more.join(", ")}.` : "");
+    if (await ask("Switch the power off and on?", text, "Off and on", true)) await act("power", d4, void 0, `&port=${p4.port}`);
   }
   function adoptedState(d4) {
     if (d4.state === "adopting") return ["Adopting", "Taking its key: a minute or two."];
@@ -4992,6 +5008,17 @@
             ] })
           ] })
         ] }),
+        p4?.poe && !p4.uplink && r4.orig?.poe !== false && d4.config === "applied" && !away(d4) ? /* @__PURE__ */ a2("div", { class: "row", children: /* @__PURE__ */ a2(
+          "button",
+          {
+            type: "button",
+            class: "plain",
+            disabled: d4.cycling != null,
+            onClick: () => cyclePower(d4, p4),
+            title: "Takes the power from this port for a moment, to restart a device that hangs.",
+            children: d4.cycling === openPort ? "Power is off and on again…" : "Switch power off and on"
+          }
+        ) }) : null,
         p4?.uplink ? /* @__PURE__ */ a2("p", { class: "hint", children: "Leads to this router: carries every network and stays on." }) : /* @__PURE__ */ a2("p", { class: "hint", children: "Network: for a device that knows nothing of VLANs. Tagged: for access points, servers and other switches. Only networks on the same port of this router can be chosen." })
       ] }) })
     ] });
@@ -5146,19 +5173,19 @@
   var kicked = y2({});
   async function reconnect(d4, mac) {
     kicked.value = { ...kicked.value, [mac]: Date.now() + 15e3 };
-    if (await act("kick", d4, void 0, mac)) kicked.value = { ...kicked.value, [mac]: 0 };
+    if (await act("kick", d4, void 0, `&client=${encodeURIComponent(mac)}`)) kicked.value = { ...kicked.value, [mac]: 0 };
   }
   function Reconnect({ d: d4, mac }) {
-    const asked2 = kicked.value[mac] > Date.now();
+    const asked3 = kicked.value[mac] > Date.now();
     return /* @__PURE__ */ a2(
       "button",
       {
         type: "button",
         class: "plain",
-        disabled: asked2,
+        disabled: asked3,
         onClick: () => reconnect(d4, mac),
         title: "Disconnects it for a moment. It then connects again by itself and chooses the access point anew, which can be this one.",
-        children: asked2 ? "Asked" : "Reconnect"
+        children: asked3 ? "Asked" : "Reconnect"
       }
     );
   }
@@ -5280,6 +5307,7 @@
       ] }),
       /* @__PURE__ */ a2("div", { class: "row ofoot", children: [
         /* @__PURE__ */ a2("span", { class: "grow" }),
+        d4.state === "adopted" && !away(d4) && /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => blink(d4), title: "Its light blinks, so that you find it. It stops by itself after 5 minutes.", children: blinking(d4) ? "Stop blinking" : "Blink" }),
         d4.state === "adopted" && !away(d4) && /* @__PURE__ */ a2("button", { type: "button", class: "plain", disabled: restarting2(d4), onClick: () => restart(d4), children: "Restart" }),
         d4.state === "adopted" && !d4.foreign && away(d4) && /* @__PURE__ */ a2("button", { type: "button", class: "plain dangertext", onClick: () => removeAway(d4), children: "Remove from the list" }),
         /* @__PURE__ */ a2("button", { type: "button", class: "plain dangertext", onClick: () => forget(d4), children: forgetText(d4) })
@@ -7361,10 +7389,10 @@ AllowedIPs = ${allowed}
       views
     ] });
     if (!d4) return /* @__PURE__ */ a2(Kv, { rows: [["Upstream", l4?.dns?.length ? l4.dns.join(", ") : "none (no WAN lease)"], ["Local names", local]] });
-    const asked2 = d4.cache_hits + d4.forwarded;
+    const asked3 = d4.cache_hits + d4.forwarded;
     const tiles = [
       ["answered locally", d4.local],
-      ["from the cache", d4.cache_hits, asked2 ? `${Math.round(100 * d4.cache_hits / asked2)} % of non-local` : void 0],
+      ["from the cache", d4.cache_hits, asked3 ? `${Math.round(100 * d4.cache_hits / asked3)} % of non-local` : void 0],
       ["forwarded", d4.forwarded],
       ["special-use names", d4.special ?? 0],
       ...d4.hidden ? [["hidden from the asking network", d4.hidden]] : [],
@@ -8415,7 +8443,7 @@ AllowedIPs = ${allowed}
   var timer = null;
   var visible = false;
   var asking = 0;
-  var asked = 0;
+  var asked2 = 0;
   var busy = false;
   var amount = (b3) => {
     for (const [f5, u4] of [[1e12, "TB"], [1e9, "GB"], [1e6, "MB"], [1e3, "kB"]]) {
@@ -8615,7 +8643,7 @@ AllowedIPs = ${allowed}
   }
   async function load() {
     const mine = ++asking;
-    asked = Date.now();
+    asked2 = Date.now();
     busy = true;
     draw2();
     try {
@@ -8633,7 +8661,7 @@ AllowedIPs = ${allowed}
   }
   subscribe("status", (s4) => {
     if (!visible || busy || !report || !s4.traffic) return;
-    if (s4.traffic.on !== report.on || report.on && !report.cells.length && Date.now() - asked >= EMPTY_MS) load();
+    if (s4.traffic.on !== report.on || report.on && !report.cells.length && Date.now() - asked2 >= EMPTY_MS) load();
   });
   function openTraffic(on) {
     visible = on;

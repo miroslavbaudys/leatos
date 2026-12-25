@@ -118,6 +118,8 @@ export interface UnifiDevice {
   base?: string | null;
   /** Of a switch whose ports can be set; hosts: devices seen on it. */
   ports?: UnifiPort[];
+  /** It blinks, to be found. cycling: the port whose power is off for a moment. */
+  locating?: boolean; cycling?: number | null;
   /** An access point without a cable; joined: the `bssid` of the mesh link it hangs on. */
   by_radio?: boolean; joined?: string | null;
   /** Of an access point. */

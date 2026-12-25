@@ -193,6 +193,51 @@ struct Wanted {
     sent_ms: u64,
 }
 
+/// Blinking asked for, or its end ([`Control::locate`]).
+#[derive(Clone, Copy, Debug)]
+struct Locate {
+    on: bool,
+    ends_ms: u64,
+    sent: u8,
+}
+
+/// A port's power off and on again ([`Control::power_cycle`]). Not saved: a
+/// router that restarts meanwhile finds a configuration that is not the
+/// wanted one, and sends that.
+#[derive(Clone, Debug)]
+struct Power {
+    port: u8,
+    /// What the switch runs before and after.
+    system: Cfg,
+    router: IpAddr,
+    step: Step,
+    /// Since when it is in that step.
+    since_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Asked,
+    /// Sent; since when the switch has it.
+    Off(Option<u64>),
+    /// The normal configuration, sent so many times.
+    On(u8),
+}
+
+impl Power {
+    /// Its configuration while the port is off.
+    fn off(&self) -> Cfg {
+        let mut c = self.system.clone();
+        // A port's number and a word: always a line.
+        let _ = c.set(&poe_key(self.port), "shutdown");
+        c
+    }
+}
+
+fn poe_key(port: u8) -> String {
+    format!("switch.port.{port}.poe")
+}
+
 /// A device of ours.
 #[derive(Clone, Debug)]
 pub struct Device {
@@ -207,6 +252,8 @@ pub struct Device {
     kicks: Vec<Mac>,
     /// When it was asked to restart ([`Control::restart`]).
     restart_ms: Option<u64>,
+    locate: Option<Locate>,
+    power: Option<Power>,
     /// Being let go ([`Control::leave`]).
     leaving: bool,
     /// When it was last sent its key; 0 for one from before the restart.
@@ -230,6 +277,8 @@ impl Device {
             action: None,
             kicks: Vec::new(),
             restart_ms: None,
+            locate: None,
+            power: None,
             leaving: false,
             given_ms,
             reset: false,
@@ -279,6 +328,27 @@ impl Device {
     /// It still runs another controller's configuration ([`Saved::foreign`]).
     pub fn foreign(&self) -> bool {
         self.saved.foreign
+    }
+
+    /// It blinks, or was just told to.
+    pub fn locating(&self) -> bool {
+        self.locate.map_or(self.report.as_ref().is_some_and(|r| r.locating == Some(true)), |l| l.on)
+    }
+
+    /// The port whose power is being switched off and on.
+    pub fn power_cycling(&self) -> Option<u8> {
+        self.power.as_ref().map(|p| p.port)
+    }
+
+    /// It reports, so what is asked of it now happens now.
+    fn reports(&self, now: Now) -> bool {
+        self.seen_ms.is_some_and(|t| now.mono_ms.saturating_sub(t) <= ASK_MS)
+    }
+
+    /// Nothing is on its way to it, and it stays ours.
+    fn settled(&self, now: Now) -> bool {
+        let sending = matches!(self.delivery(), Some(Delivery::Waiting | Delivery::Sent(_)));
+        !self.leaving && !self.reset && self.saved.confirmed && !self.flying(now) && !sending && self.power.is_none()
     }
 
     /// `None`: no configuration set.
@@ -337,11 +407,21 @@ pub enum ControlError {
     Away,
     /// It is taking other settings, or a key, or is being let go.
     Updating,
+    /// The port feeds nothing now, or leads to the router.
+    NoPower,
 }
 
-/// A restart is for a device that reports, with a report within this time:
-/// not for one that comes back hours later.
-const RESTART_MS: u64 = 60_000;
+/// A restart, blinking and the like are for a device that reports, with a
+/// report within this time: not for one that comes back hours later.
+const ASK_MS: u64 = 60_000;
+/// Blinking ends by itself after this long.
+const LOCATE_MS: u64 = 300_000;
+/// How often a device is told to blink, or to stop, while it says otherwise.
+const LOCATE_SENDS: u8 = 3;
+/// A port's power stays off for at least this long, and is given back after
+/// so long whatever the switch says.
+const POWER_OFF_MS: u64 = 5_000;
+const POWER_OFF_MAX_MS: u64 = 60_000;
 
 /// Clients of one access point waiting to be disconnected.
 const MAX_KICKS: usize = 16;
@@ -412,6 +492,7 @@ impl Control {
             (d.leaving, d.given_ms) = (false, None);
             // All for the network it was in before the reset.
             (d.wanted, d.report, d.place, d.first, d.flying) = (None, None, None, None, None);
+            (d.power, d.locate, d.restart_ms) = (None, None, None);
             return Ok(());
         }
         if !self.others(now).any(|o| o.mac == mac && o.factory) {
@@ -558,13 +639,45 @@ impl Control {
     /// it could come back with half of them.
     pub fn restart(&mut self, mac: Mac, now: Now) -> Result<(), ControlError> {
         let d = self.devices.get_mut(&mac).ok_or(ControlError::Unknown)?;
-        if d.seen_ms.is_none_or(|t| now.mono_ms.saturating_sub(t) > RESTART_MS) {
+        if !d.reports(now) {
             return Err(ControlError::Away);
         }
-        if d.leaving || d.reset || !d.saved.confirmed || d.flying(now) || matches!(d.delivery(), Some(Delivery::Waiting | Delivery::Sent(_))) {
+        if !d.settled(now) {
             return Err(ControlError::Updating);
         }
         d.restart_ms = Some(now.mono_ms);
+        Ok(())
+    }
+
+    /// Blink, to find a device, for [`LOCATE_MS`] at most; or stop.
+    pub fn locate(&mut self, mac: Mac, on: bool, now: Now) -> Result<(), ControlError> {
+        let d = self.devices.get_mut(&mac).ok_or(ControlError::Unknown)?;
+        if !d.reports(now) {
+            return Err(ControlError::Away);
+        }
+        d.locate = Some(Locate { on, ends_ms: now.mono_ms + LOCATE_MS, sent: 0 });
+        Ok(())
+    }
+
+    /// Takes the power from what a switch's port feeds, and gives it back:
+    /// restarts a device that hangs. By its configuration, so only with one of
+    /// ours that it runs. `uplinks`: the ports towards the router, never
+    /// switched off (none known: none is).
+    pub fn power_cycle(&mut self, mac: Mac, port: u8, uplinks: &[u8], now: Now) -> Result<(), ControlError> {
+        let d = self.devices.get_mut(&mac).ok_or(ControlError::Unknown)?;
+        if !d.reports(now) {
+            return Err(ControlError::Away);
+        }
+        if !d.settled(now) || d.restart_ms.is_some() || d.first.is_some() || d.delivery() != Some(Delivery::Applied) {
+            return Err(ControlError::Updating);
+        }
+        let feeds = d.report.as_ref().is_some_and(|r| r.ports.iter().any(|p| p.idx == port && p.poe_good && !p.uplink));
+        let w = d.wanted.as_ref().filter(|w| w.system.get(&poe_key(port)) == Some("auto"));
+        let Some(w) = w.filter(|_| feeds && !uplinks.is_empty() && !uplinks.contains(&port)) else {
+            return Err(ControlError::NoPower);
+        };
+        let (system, router) = (w.system.clone(), w.router);
+        d.power = Some(Power { port, system, router, step: Step::Asked, since_ms: now.mono_ms });
         Ok(())
     }
 
@@ -695,11 +808,19 @@ impl Control {
                 (report.ports, report.neighbors) = (old.ports, old.neighbors);
             }
             // An access point's reports about an event have none of these.
+            report.locating = report.locating.or(old.locating);
             if report.radios.is_empty() && report.wifis.is_empty() {
                 (report.radios, report.wifis, report.uplink) = (old.radios, old.wifis, old.uplink);
             }
         }
         d.report = Some(report);
+        if let Some(l) = &mut d.locate
+            && l.on
+            && now.mono_ms >= l.ends_ms
+        {
+            // Silent all the time: it was never told.
+            d.locate = (l.sent > 0).then_some(Locate { on: false, sent: 0, ..*l });
+        }
         let router = place.router;
         // What it shall have was made for where it was ([`Control::configure`]
         // follows each report): not sent to it here.
@@ -712,8 +833,18 @@ impl Control {
         if let Some(action) = d.action.take() {
             return answer(&key, &action, save);
         }
-        if d.restart_ms.take().is_some_and(|t| now.mono_ms.saturating_sub(t) <= RESTART_MS) {
+        if d.restart_ms.take().is_some_and(|t| now.mono_ms.saturating_sub(t) <= ASK_MS) {
             return answer(&key, &Reply::Reboot, save);
+        }
+        if let Some(l) = &mut d.locate {
+            let does = d.report.as_ref().and_then(|r| r.locating) == Some(l.on);
+            if l.sent == 0 || (!does && l.sent < LOCATE_SENDS) {
+                l.sent += 1;
+                return answer(&key, &Reply::Locate(l.on), save);
+            }
+            if !l.on {
+                d.locate = None;
+            }
         }
         if !d.kicks.is_empty() {
             return answer(&key, &Reply::Kick(d.kicks.remove(0)), save);
@@ -722,6 +853,54 @@ impl Control {
             d.flying = None;
         }
         let flying = d.flying(now);
+        // Not started in time, or it moved: its wanted configuration is due.
+        d.power.take_if(|p| p.router != router || (p.step == Step::Asked && now.mono_ms.saturating_sub(p.since_ms) > ASK_MS));
+        if let Some(p) = &mut d.power {
+            let (url, off) = (inform_url(p.router), p.off());
+            let off_version = version(&url, &off);
+            let since = |t: u64| now.mono_ms.saturating_sub(t);
+            let send = match p.step {
+                Step::Asked if busy || flying => None,
+                Step::Asked => {
+                    (p.step, p.since_ms) = (Step::Off(None), now.mono_ms);
+                    Some(off)
+                }
+                Step::Off(has) => {
+                    let has = has.or((running == off_version).then_some(now.mono_ms));
+                    let fed = d.report.as_ref().is_some_and(|r| r.ports.iter().any(|q| q.idx == p.port && q.poe_good));
+                    p.step = Step::Off(has);
+                    let done = !fed && has.is_some_and(|t| since(t) >= POWER_OFF_MS);
+                    // Also without an answer: it may still take it.
+                    (done || since(p.since_ms) >= POWER_OFF_MAX_MS).then(|| {
+                        (p.step, p.since_ms) = (Step::On(1), now.mono_ms);
+                        p.system.clone()
+                    })
+                }
+                // Reports of the old one, while it applies this one. Never given
+                // up while it reports the port off.
+                Step::On(n) if running == off_version => (since(p.since_ms) >= RESEND_MS).then(|| {
+                    (p.step, p.since_ms) = (Step::On(n.saturating_add(1)), now.mono_ms);
+                    p.system.clone()
+                }),
+                // It has it, or the wanted one is sent as to any other.
+                Step::On(_) => None,
+            };
+            let done = send.is_none() && matches!(p.step, Step::On(_)) && running != off_version;
+            // One that takes nothing does not hold up the others for ever.
+            let holds = !matches!(p.step, Step::On(n) if n > MAX_SENDS);
+            if let Some(system) = send {
+                let version = version(&url, &system);
+                if holds {
+                    d.flying = Some((version.clone(), now.mono_ms));
+                }
+                return answer(&key, &Reply::Configure { mgmt: mgmt(url, version, None, switch), system }, save);
+            }
+            if done {
+                d.power = None;
+            } else {
+                return answer(&key, &Reply::Noop { interval_secs: INTERVAL_SECS }, save);
+            }
+        }
         if let Some(w) = &mut d.wanted {
             let inform_url = inform_url(w.router);
             let version = version(&inform_url, &w.system);

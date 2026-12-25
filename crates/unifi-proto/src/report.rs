@@ -44,6 +44,8 @@ pub struct Report {
     /// Of an access point, the interface it reaches the router through:
     /// `eth0` by cable.
     pub uplink: String,
+    /// It blinks, to be found; `None`: not said.
+    pub locating: Option<bool>,
     /// Of an access point; none in the short reports it sends about an event.
     pub radios: Vec<Radio>,
     pub wifis: Vec<Wifi>,
@@ -188,6 +190,7 @@ impl Record for Report {
             "port_table" => self.ports = m.next_value::<List<Port, MAX_PORTS>>()?.0,
             "lldp_table" => self.neighbors = m.next_value::<List<Neighbor, MAX_NEIGHBORS>>()?.0,
             "uplink" => self.uplink = m.next_value::<Scalar>()?.text(),
+            "locating" => self.locating = Some(m.next_value::<Scalar>()?.bool()),
             "radio_table" => self.radios = m.next_value::<List<Radio, MAX_RADIOS>>()?.0,
             "vap_table" => self.wifis = m.next_value::<List<Wifi, MAX_WIFIS>>()?.0,
             _ => drop(m.next_value::<IgnoredAny>()?),

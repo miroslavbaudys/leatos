@@ -465,6 +465,11 @@ impl Unifi {
             // No key changes, so nothing is stored for it.
             UnifiAct::Kick(client) => c.kick(mac, client),
             UnifiAct::Restart => c.restart(mac, now()),
+            UnifiAct::Locate(on) => c.locate(mac, on, now()),
+            UnifiAct::Power(port) => {
+                let up = c.device(mac).map(|d| self.uplinks(d)).unwrap_or_default();
+                c.power_cycle(mac, port, &up, now())
+            }
         };
         r.map(|()| c).map_err(|e| match e {
             ControlError::Full => format!("at most {} devices", unifi_control::MAX_DEVICES),
@@ -473,14 +478,21 @@ impl Unifi {
                 format!("{}: no device of another controller that reported here in the last 2 minutes", mac_text(mac))
             }
             ControlError::NoClient => "that client is not connected to this access point any more".into(),
-            ControlError::Away => "it does not report to this router now, so it cannot be told to restart".into(),
-            ControlError::Updating => "it is being changed right now: restart it once that is done".into(),
+            ControlError::Away => "it does not report to this router now: try again once it does".into(),
+            ControlError::Updating => "it is being changed right now: try again once that is done".into(),
+            ControlError::NoPower => "that port supplies no power now, or leads to this router".into(),
             ControlError::Busy => "too many clients at once: try again in a minute".into(),
             ControlError::FactoryKey => "that is the key of every device in factory state".into(),
             ControlError::NotWaiting => {
                 format!("{}: not seen in factory state in the last 2 minutes", mac_text(mac))
             }
         })
+    }
+
+    /// A switch's ports towards this router.
+    fn uplinks(&self, d: &unifi_control::Device) -> Vec<u8> {
+        let router = d.place.as_ref().and_then(|p| self.nets.iter().find(|n| n.name == p.network)).map_or([0; 6], |n| n.mac);
+        d.report.as_ref().map(|r| switch::uplinks(r, router)).unwrap_or_default()
     }
 
     /// With a backup's devices ([`Control::merge`]).
@@ -952,8 +964,7 @@ impl Unifi {
                 let kind = r.and_then(switch::switch);
                 // Its untagged network.
                 let base = self.base(d);
-                let router = d.place.as_ref().and_then(|p| self.nets.iter().find(|n| n.name == p.network)).map_or([0; 6], |n| n.mac);
-                let uplinks = r.map(|r| switch::uplinks(r, router)).unwrap_or_default();
+                let uplinks = self.uplinks(d);
                 // Only what can be set, so of a switch.
                 let ports: Vec<String> = r
                     .filter(|_| kind.is_some())
@@ -986,11 +997,13 @@ impl Unifi {
                 let joined = r.and_then(|r| r.wifis.iter().find(|w| w.usage == "uplink" && w.up && w.bssid != [0; 6]));
                 let (config, problem) = self.config_state(d);
                 format!(
-                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"by_radio\":{},\"joined\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
+                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"locating\":{},\"cycling\":{},\"by_radio\":{},\"joined\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
                     mac_text(d.mac()),
                     support_json(r.and_then(support)),
                     problem.map_or("null".into(), |p| json_str(&p)),
                     base.map_or("null".into(), |b| json_str(&b)),
+                    d.locating(),
+                    d.power_cycling().map_or("null".into(), |p| format!("{p}")),
                     r.is_some_and(|r| r.uplink.starts_with("vwiresta")),
                     joined.map_or("null".into(), |w| format!("\"{}\"", mac_text(w.bssid))),
                     ports.join(","),

@@ -243,7 +243,64 @@ fn mac(n: u8) -> Mac {
     [2, 0, 0, 0, 0, n % 3]
 }
 
+/// A switch that does what it is told, but not always hears it, whose port 2
+/// is switched off and on: whatever happens, the port has its power back in
+/// the end, and port 1, towards the router, always has it.
+fn power(data: &[u8]) {
+    const M: Mac = [2, 0, 0, 0, 0, 7];
+    let router: core::net::IpAddr = [192, 0, 2, 1].into();
+    let place = || Place { ip: [192, 0, 2, 9].into(), network: String::new(), router };
+    let wanted = |name: u8| Cfg::parse(&format!("switch.port.1.poe=auto\nswitch.port.2.poe=auto\nswitch.port.2.name={name}\n")).unwrap();
+    let key = Key::new([9; 16]);
+    let new = || Control::new(vec![Saved { mac: M, key, confirmed: true, old_key: None, foreign: false }]);
+    let (mut c, mut name, mut now) = (new(), 0, Now { mono_ms: 0, unix_ms: 0 });
+    let (mut version, mut system) = (String::from("?"), Cfg::new());
+    // One report; whether the answer is heard and taken.
+    let mut report = |c: &mut Control, now: Now, heard: bool| {
+        let fed = system.get("switch.port.2.poe") != Some("shutdown");
+        let json = format!(r#"{{"mac":"02:00:00:00:00:07","cfgversion":"{version}","port_table":[{{"port_idx":1,"port_poe":true,"poe_good":true}},{{"port_idx":2,"port_poe":true,"poe_good":{fed}}}]}}"#);
+        let a = c.inform(&seal_report(M, &key, true, [1; 16], json.as_bytes()), place(), [2; 16], now);
+        let json = Packet::parse(&a.body.expect("always answered")).unwrap().open(&key).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        if let Some(s) = v["system_cfg"].as_str().filter(|_| heard) {
+            system = Cfg::parse(s).unwrap();
+            assert_eq!(system.get("switch.port.1.poe"), Some("auto"), "cut off from the router");
+            version = Cfg::parse(v["mgmt_cfg"].as_str().unwrap()).unwrap().get("cfgversion").unwrap().into();
+        }
+        system.clone()
+    };
+    c.configure(M, wanted(name), router).unwrap();
+    for op in data.iter().take(200) {
+        now.mono_ms += u64::from(op >> 4) * 1000;
+        match op % 16 {
+            0..=8 => drop(report(&mut c, now, true)),
+            9 | 10 => drop(report(&mut c, now, false)),
+            11 | 12 => {
+                let _ = c.power_cycle(M, op >> 7 | 2, &[1], now);
+                assert!(c.power_cycle(M, 1, &[1], now).is_err());
+            }
+            13 => {
+                (c, now.mono_ms) = (new(), 0);
+                c.configure(M, wanted(name), router).unwrap();
+            }
+            14 => {
+                name = op >> 6;
+                c.configure(M, wanted(name), router).unwrap();
+            }
+            _ => now.mono_ms += 600_000,
+        }
+    }
+    let mut last = Cfg::new();
+    for _ in 0..30 {
+        now.mono_ms += 10_000;
+        let _ = c.retry(M);
+        last = report(&mut c, now, true);
+    }
+    assert!(last == wanted(name) && c.device(M).unwrap().power_cycling().is_none(), "{last:?}");
+}
+
 fuzz_target!(|data: &[u8]| {
+    power(data);
     // The store's record: any bytes.
     if let Some(d) = saved::decode(saved::FORMAT, data) {
         assert_eq!(saved::encode(&d).len(), data.len());
@@ -356,6 +413,8 @@ fuzz_target!(|data: &[u8]| {
                     let _ = c.act(m, Reply::FactoryReset);
                 }
                 let _ = c.restart(m, now);
+                let _ = c.locate(m, op & 16 != 0, now);
+                let _ = c.power_cycle(m, 2, &[1], now);
                 let _ = c.kick(m, [2, 0, 0, 0, 1, op % 4]);
             }
             _ => {

@@ -536,7 +536,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     // With a key: another controller's device, with a version of that one.
     let had = if key.is_factory() { "?" } else { "f123456789abcdef" };
     // As a USC-8: after a key or a configuration it names no uplink for a while.
-    let (mut busy, mut event, mut cut_off) = (0, true, false);
+    let (mut busy, mut event, mut cut_off, mut locating) = (0, true, false, false);
     let (start, mut version) = (Instant::now(), String::from(had));
     while start.elapsed() < Duration::from_secs(secs) {
         std::thread::sleep(Duration::from_millis(500));
@@ -562,7 +562,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             continue;
         };
         let mut json = format!(
-            r#"{{"mac":"{}","model":"{model}","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":{},"port_poe":{},"mac_table":[{hosts}]}},{ports}],"lldp_table":[{{"chassis_id":"02:00:00:00:00:98","local_port_idx":1}}]}}"#,
+            r#"{{"mac":"{}","model":"{model}","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"locating":{locating},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":{},"port_poe":{},"mac_table":[{hosts}]}},{ports}],"lldp_table":[{{"chassis_id":"02:00:00:00:00:98","local_port_idx":1}}]}}"#,
             mac_text(mac),
             key.is_factory(),
             busy == 0,
@@ -617,7 +617,11 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
                     version = mgmt.get("cfgversion").unwrap_or("?").into();
                 }
             }
-            Some("cmd") => println!("fake: {} {}", json["cmd"].as_str().unwrap_or("?"), json["mac"].as_str().unwrap_or("")),
+            Some("cmd") => {
+                let cmd = json["cmd"].as_str().unwrap_or("?");
+                locating = (locating || cmd == "set-locate") && cmd != "unset-locate";
+                println!("fake: {cmd} {}", json["mac"].as_str().unwrap_or(""));
+            }
             t => println!("fake: {t:?}"),
         }
     }

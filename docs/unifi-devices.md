@@ -647,5 +647,24 @@ Order of work: A = 4, 2; B = 5, 1; C = 3, 7; D = 8, 6 once their settings are kn
 7. **Channels**: `scan_table` (neighbors: channel, width, signal, age) and `athstats` (`cu_interf` =
    others) on all; `spectrum_table` (use per channel) on the U6 Pro only, and as old as its last
    scan. A suggestion, never changed by itself.
-8. **Block a client**: every network has `mac_acl` with `policy=deny` and an empty list; how an entry
-   is written is not known. A device that makes up its MAC address comes back with another one.
+8. **Block a client**: every network has `mac_acl` with `policy=deny` and an empty list; how an
+   entry is written is not known. A device that makes up its MAC address comes back with another
+   one.
+## 22. Blink, and a port's power off and on: as built in QEMU (2026-12-25)
+
+- **Blink** (`POST /api/unifi/locate` / `unlocate`): `set-locate` / `unset-locate`. Said up to three
+  times while the report's `locating` disagrees, and once if it never says. Ends by itself after
+  5 minutes. A router that restarts meanwhile forgets it: the page still shows what the device
+  reports, and can stop it.
+- **Power off and on** (`POST /api/unifi/power?mac=...&port=N`, *Switch power off and on* at a
+  port): the switch gets its configuration with `poe=shutdown` for that port, then its normal one,
+  once it reports the port without power and 5 s have passed; after 60 s in any case. As a device
+  reports every 10 s, the port is off for about 10 to 20 s.
+- **It cannot stay off**: `shutdown` is only on its way, never what the switch shall have. A router
+  that restarts, a switch that was silent, settings changed or taken away meanwhile: each ends with
+  the normal configuration (a unit test each, the restart in the lab too).
+- Refused (409): a port towards the router, one that feeds nothing or is off in the config, and
+  while the switch takes settings or runs none of ours. The page asks first and names what restarts.
+- **Not seen on a real device yet**: both.
+- **Tests**: unit tests, fuzz `unifi_control`, `web/test/unifi.test.ts`, `scripts/unifi-test.sh`
+  (blink in all modes, power with a model that has PoE).
