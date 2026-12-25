@@ -4135,7 +4135,7 @@
   }
   var PART_KIND = { "0x0c": "boot (FAT32)", "0xda": "leatos" };
   var meter = (used, total) => /* @__PURE__ */ a2("div", { class: "fill", children: /* @__PURE__ */ a2("i", { class: "live", style: { width: `${Math.min(100, total ? 100 * used / total : 0).toFixed(1)}%` } }) });
-  var AREA_TEXT = { config: "config", leases: "DHCP leases, RTC mark", images: "stored kernels", blocklst: "blocklist set", log: "log", traffic: "traffic history", clients: "Wi-Fi client history" };
+  var AREA_TEXT = { config: "config", leases: "DHCP leases, RTC mark", images: "stored kernels", blocklst: "blocklist set", log: "log", traffic: "traffic history", clients: "Wi-Fi client history", air: "use of the Wi-Fi channels" };
   function showData(d4) {
     $("datacard").hidden = !d4;
     if (!d4) return;

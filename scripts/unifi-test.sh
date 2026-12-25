@@ -276,6 +276,8 @@ $2"; }
   stop
   boot "$WORK/a.img" again
   check "after a restart: still, and not sent again" "applied $N 1 ('trying', None) (11, 1, 80, 'open')" "$(sleep 25; wait_state 30 applied) $(sends) $(last) $(chosen)"
+  check "  ... from the disk, which the status lists" air "$(where >/dev/null; python3 -I -c 'import json,sys
+print(*[a["name"] for a in json.load(open(sys.argv[1]))["data"]["areas"] if a["name"] == "air" and a["used_bytes"] > 0])' "$WORK/status")"
   check "off: as the config says" "200 yes " "$(put 'power = "low"' '') $(for _ in $(seq 1 90); do [[ "$(last)" == "$WAS" ]] && break; sleep 1; done; [[ "$(last)" == "$WAS" && "$WAS" != 1 ]] && echo yes || last) $(chosen)"
   lights() { sed -n 's/^fake: lights //p' "$WORK/fake.log" | tail -1; }
   wait_lights() { local i; for i in $(seq 1 60); do [[ "$(lights)" == "$1" ]] && break; sleep 1; done; lights; }

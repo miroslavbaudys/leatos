@@ -677,6 +677,7 @@ pub async fn refresh(st: &mut Store) {
                 "log" => "log",
                 "traffic" => "traffic",
                 "clients" => "clients",
+                "air" => "air",
                 _ => return None,
             };
             Some((n, a.as_blob().is_some(), a.sectors()))
