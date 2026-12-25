@@ -360,3 +360,37 @@ test("a new page from the router: reloaded, unless that would lose edits", async
   await live({ page: "p2", build: "def5678" });
   assert.equal(page.reloads, 1);
 });
+
+// Seen 2026-12-25: a second tab, open since before two saves, undid both with its own.
+test("a config saved in another tab: loaded by itself, and never undone from here", async () => {
+  let rev = "r1";
+  on("GET /api/config.json", () => ({ json: stored, headers: { "X-Config-Rev": rev } }));
+  await loadConfig();
+  await live({ config_rev: rev });
+  assert.equal(count("/api/config.json"), 1);
+  // Saved elsewhere, nothing edited here: the forms follow.
+  stored.dns.domain = "elsewhere.example"; rev = "r2";
+  await live({ config_rev: rev }); await settle();
+  assert.equal(field("dns.domain").value, "elsewhere.example");
+  // Edited here: the edit stays, and is said once not to be saveable.
+  enter("shaping.up_kbit", "100");
+  stored.dns.domain = "again.example"; rev = "r3";
+  await live({ config_rev: rev }); await settle();
+  assert.match(pmsg(), /changed elsewhere/);
+  assert.equal(field("dns.domain").value, "elsewhere.example");
+  assert.deepEqual(paths(), ["shaping.up_kbit"]);
+  // Saved all the same: it names the config it was made from, and the router refuses.
+  on("POST /api/config", (a) => a.headers["X-Config-Rev"] === rev ? { json: { ok: true, detail: "saved" } }
+    : { status: 409, json: { ok: false, error: "the configuration was changed elsewhere since this page loaded it" } });
+  await save();
+  assert.equal(last("/api/config").headers["X-Config-Rev"], "r2");
+  assert.match(pmsg(), /^Not saved\. .*press Discard/);
+  assert.equal(stored.dns.domain, "again.example");
+  // Discard, and once more.
+  const done = byId("discard").onclick(); byId("askok").onclick(); await done; await settle();
+  enter("shaping.up_kbit", "100");
+  await save();
+  assert.equal(last("/api/config").headers["X-Config-Rev"], "r3");
+  assert.equal(sent().dns.domain, "again.example");
+  assert.match(pmsg(), /^Saved/);
+});

@@ -1,7 +1,7 @@
 // /api/status as api.ts delivers it (subscribe, every 2 s): hands each part to its page.
 import { signal } from "@preact/signals";
 import { setAuthAvailable, showLogin, subscribe } from "./api";
-import { changes, loadConfig, pSay, showOverrides, showClock, showFan, updatePending } from "./config";
+import { changes, loadConfig, pSay, seenRev, showOverrides, showClock, showFan, updatePending } from "./config";
 import { $, bits, dur, el, n } from "./lib/util";
 import { page } from "./nav";
 import { showLeases } from "./pages/clients";
@@ -111,6 +111,7 @@ function show(j: Status) {
     setPrevIfs(null);
   }
   lastUptime = st.uptime_s;
+  seenRev(st.config_rev);
   showLeases();
   renderNetStatus();
   renderRouteTable();

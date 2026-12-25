@@ -6100,6 +6100,7 @@ AllowedIPs = ${allowed}
       setPrevIfs(null);
     }
     lastUptime = st.uptime_s;
+    seenRev(st.config_rev);
     showLeases();
     renderNetStatus();
     renderRouteTable();
@@ -7730,6 +7731,18 @@ AllowedIPs = ${allowed}
   // src/config.tsx
   var cfgOrig = null;
   var cfgBase = null;
+  var cfgRev = null;
+  var saving = false;
+  var toldRev = null;
+  var ELSEWHERE = "The configuration was changed elsewhere, for example in another tab. Your changes here cannot be saved on top of it: look at them in Review, press Discard to load the new one, and make them again.";
+  function seenRev(rev) {
+    if (!rev || !cfgRev || rev === cfgRev || saving) return;
+    if (!changes().length) loadConfig();
+    else if (toldRev !== rev) {
+      toldRev = rev;
+      pSay(ELSEWHERE, true);
+    }
+  }
   var segs = (path) => path.replace(/\[(\d+)\]/g, ".$1").split(".");
   var isIdx = (k4) => /^\d+$/.test(k4);
   var step = (x4, k4) => Array.isArray(x4) && !isIdx(k4) ? x4.find((e4) => e4?.name === k4) : x4?.[k4];
@@ -7985,6 +7998,7 @@ AllowedIPs = ${allowed}
       const { r: r4, j: j4 } = await api("GET", "/api/config.json");
       if (!r4.ok) throw new Error(`HTTP ${r4.status}`);
       cfgOrig = j4;
+      cfgRev = r4.headers?.get("X-Config-Rev") ?? null;
       fillForm(cfgOrig);
       markIssues([]);
       cfgBase = readForm();
@@ -8030,13 +8044,21 @@ AllowedIPs = ${allowed}
     pSay("");
     loadConfig();
   };
-  async function postConfig(body, type) {
+  async function postConfig(body, type, headers = {}) {
+    saving = true;
+    try {
+      return await sendConfig(body, type, headers);
+    } finally {
+      saving = false;
+    }
+  }
+  async function sendConfig(body, type, headers) {
     if (!await ensureLogin()) return false;
     markIssues([]);
     pSay("Saving…");
     let r4, j4;
     try {
-      ({ r: r4, j: j4 } = await api("POST", "/api/config", { body, type }));
+      ({ r: r4, j: j4 } = await api("POST", "/api/config", { body, type, headers }));
     } catch (e4) {
       pSay("Request failed: " + e4, true);
       return false;
@@ -8046,7 +8068,8 @@ AllowedIPs = ${allowed}
       if (j4.issues?.length) {
         pSay(`Not saved (${r4.status}): ${j4.issues.length} problem(s), see Review.`, true);
         showReview(j4.issues);
-      } else pSay(`Not saved (${r4.status}): ${j4.error}`, true);
+      } else if (r4.status === 409 && /changed elsewhere/.test(j4.error)) pSay("Not saved. " + ELSEWHERE, true);
+      else pSay(`Not saved (${r4.status}): ${j4.error}`, true);
       return false;
     }
     if (j4.reboot) setSavedReboot(true);
@@ -8073,7 +8096,7 @@ AllowedIPs = ${allowed}
   }
   var saveNow = () => {
     if ($("reviewdlg").open) $("reviewdlg").close();
-    if (cfgOrig && changes().length) postConfig(JSON.stringify(readForm()), "application/json");
+    if (cfgOrig && changes().length) postConfig(JSON.stringify(readForm()), "application/json", cfgRev ? { "X-Config-Rev": cfgRev } : {});
   };
   $("save").onclick = saveNow;
   $("rsave").onclick = saveNow;

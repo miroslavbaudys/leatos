@@ -3,7 +3,7 @@
 // page's modules.
 
 export interface Asked { method: string; path: string; headers: Record<string, string>; body: any }
-type Answer = { status?: number; json?: unknown; text?: string; body?: ReadableStream } | Promise<any>;
+type Answer = { status?: number; headers?: Record<string, string>; json?: unknown; text?: string; body?: ReadableStream } | Promise<any>;
 type Handler = (a: Asked) => Answer;
 
 export const asked: Asked[] = [];
@@ -23,7 +23,7 @@ g.fetch = async (path: string, o: any = {}) => {
   // An aborted stream breaks off, as in a browser.
   const body = r.body && o.signal ? r.body.pipeThrough(new TransformStream(), { signal: o.signal }) : r.body;
   const text = r.text ?? JSON.stringify(r.json ?? {});
-  return { ok: status >= 200 && status < 300, status, body, text: async () => text, json: async () => JSON.parse(text) };
+  return { ok: status >= 200 && status < 300, status, headers: new Headers(r.headers ?? {}), body, text: async () => text, json: async () => JSON.parse(text) };
 };
 
 export const page = { reloads: 0 };

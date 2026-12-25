@@ -25,6 +25,16 @@ import { setSavedReboot, st } from "./status";
 // issues name it. All pages' forms are one working copy; the bar at the
 // bottom shows how it differs from the saved config (cfgBase).
 export let cfgOrig: Config = null, cfgBase: Config = null;
+// Which saved config the forms were filled from. A save sends the whole config, so one made from
+// an older config would undo what another tab saved since: the router refuses it (409).
+let cfgRev: string | null = null, saving = false, toldRev: string | null = null;
+const ELSEWHERE = "The configuration was changed elsewhere, for example in another tab. Your changes here cannot be saved on top of it: look at them in Review, press Discard to load the new one, and make them again.";
+/** The router's config, by each status: loaded again when it was saved elsewhere, unless that would lose edits. */
+export function seenRev(rev: string | undefined) {
+  if (!rev || !cfgRev || rev === cfgRev || saving) return;
+  if (!changes().length) loadConfig();
+  else if (toldRev !== rev) { toldRev = rev; pSay(ELSEWHERE, true); }
+}
 // Paths as the router names them: list entries by name
 // (`network.lan.ipv4`) or index (`dhcp.static[2].ip`).
 const segs = (path) => path.replace(/\[(\d+)\]/g, ".$1").split(".");
@@ -272,7 +282,7 @@ export async function loadConfig() {
   try {
     const { r, j } = await api("GET", "/api/config.json");
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    cfgOrig = j;
+    cfgOrig = j; cfgRev = r.headers?.get("X-Config-Rev") ?? null;
     fillForm(cfgOrig); markIssues([]);
     cfgBase = readForm(); // what the forms make of the saved config
     updatePending();
@@ -296,16 +306,21 @@ $("discard").onclick = async () => {
   if (changes().length && !(await ask("Discard changes?", "All unsaved changes on every page are lost.", "Discard", true))) return;
   pSay(""); loadConfig();
 };
-async function postConfig(body, type) {
+async function postConfig(body, type, headers = {}) {
+  saving = true;
+  try { return await sendConfig(body, type, headers); } finally { saving = false; }
+}
+async function sendConfig(body, type, headers) {
   if (!(await ensureLogin())) return false;
   markIssues([]);
   pSay("Saving…");
   let r, j;
-  try { ({ r, j } = await api("POST", "/api/config", { body, type })); }
+  try { ({ r, j } = await api("POST", "/api/config", { body, type, headers })); }
   catch (e) { pSay("Request failed: " + e, true); return false; }
   if (!j.ok) {
     markIssues(j.issues ?? []);
     if (j.issues?.length) { pSay(`Not saved (${r.status}): ${j.issues.length} problem(s), see Review.`, true); showReview(j.issues); }
+    else if (r.status === 409 && /changed elsewhere/.test(j.error)) pSay("Not saved. " + ELSEWHERE, true);
     else pSay(`Not saved (${r.status}): ${j.error}`, true);
     return false;
   }
@@ -325,7 +340,7 @@ async function postConfig(body, type) {
   }
   return j;
 }
-const saveNow = () => { if ($("reviewdlg").open) $("reviewdlg").close(); if (cfgOrig && changes().length) postConfig(JSON.stringify(readForm()), "application/json"); };
+const saveNow = () => { if ($("reviewdlg").open) $("reviewdlg").close(); if (cfgOrig && changes().length) postConfig(JSON.stringify(readForm()), "application/json", cfgRev ? { "X-Config-Rev": cfgRev } : {}); };
 $("save").onclick = saveNow;
 $("rsave").onclick = saveNow;
 

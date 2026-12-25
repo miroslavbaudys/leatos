@@ -341,7 +341,10 @@ Networks, zones, rules and port forwards are described in
   reboot). Errors: 422 with
   the parser or validation message (line and column) and, for
   inconsistencies, `issues: [{path, msg}]`; 409 while a trial is pending;
-  501 without a store. The kernel stores the canonical TOML of the parsed
+  501 without a store. The page sends the whole config, so it names the one it
+  loaded (`X-Config-Rev`, from `config.json`; `config_rev` in the status): 409
+  if another tab saved since, whose changes this save would undo. An open page
+  without edits loads a config saved elsewhere by itself. The kernel stores the canonical TOML of the parsed
   structs. The save runs in the services task and yields while the disk
   works (DNS and DHCP wait for this short write; during the long ones,
   a kernel, the blocklists, reading the saved log, they are served:

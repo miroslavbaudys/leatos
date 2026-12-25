@@ -33,6 +33,8 @@
 //!   `issues` with their paths), saved to the store by the services task
 //!   (`crate::store`, canonical TOML from the parsed structs), then
 //!   applied live (`net::svc`); only a trial reboots. 501 without a store.
+//!   With the header `X-Config-Rev` (from `GET /api/config.json`; `config_rev`
+//!   in the status): 409 if the config was saved since. Without: replaced.
 //! - **Trials** (docs/config-and-storage.md §6): a save that changes the
 //!   LAN address or management settings (`Config::needs_trial`) is stored
 //!   as a trial. The next boot runs it; `POST /api/config/confirm` keeps it,
@@ -972,7 +974,7 @@ impl Mgmt {
             }
             Route::ConfigJson => {
                 let json = config::base().without_secrets().to_json();
-                self.conns[i].respond_json(200, &json);
+                self.conns[i].respond(200, "application/json", &[("X-Config-Rev", &config::rev())], json.as_bytes());
             }
             Route::EffectiveGet => {
                 let toml = config::get().without_secrets().to_toml();
@@ -1109,6 +1111,12 @@ impl Mgmt {
     fn check_config(&mut self, i: usize) {
         use config::schema;
         let c = &mut self.conns[i];
+        // The page sends the whole config: from an older one it would undo
+        // what was saved since, by another tab or person.
+        if c.head.as_ref().and_then(|h| h.header("x-config-rev")).is_some_and(|r| r.trim() != config::rev()) {
+            println!("  mgmt            : config refused: made from one that was changed since");
+            return c.error(409, "the configuration was changed elsewhere since this page loaded it");
+        }
         let json = c
             .head
             .as_ref()
@@ -1793,7 +1801,7 @@ fn status_json(
     let fan = crate::fan::status_json();
     let _ = write!(
         s,
-        "{{\"version\":{},\"build\":{},\"page\":\"{PAGE_ID:08x}\",\"image\":{image},\"arch\":{},\"cmdline\":{},\"config\":{},\"overrides\":{{{}}},\"store\":{},\"disks\":[{}],\"data\":{},\"trial\":{},\"uptime_s\":{},\"forwarded\":{},\"dropped\":{},\"tx_failed\":{},\"nic_lock_waits\":{{\"rx\":{},\"tx\":{},\"rx_us\":{},\"tx_us\":{}}},\"vlan_drops\":{},\"conntrack\":{},\"early_drops\":{},\"conntrack_pass_us\":{{\"last\":{},\"max\":{}}},\"housekeeping_us\":{{\"last\":{},\"max\":{}}},\"revoked\":{},\"rejected\":{},\"icmp_errors\":{},\"unreachable6\":{},\"neigh_probes\":{},\"lan_nd\":{{\"arp_replies\":{},\"na_sent\":{},\"conflicts\":{},\"local_no_route\":{},\"local_queued\":{},\"local_dropped\":{}}},\"wan_nd\":{{\"medium\":\"{}\",\"arp_replies\":{},\"na_sent\":{}}},\"wan_dhcp\":{},\"local\":{{\"udp_dropped\":{},\"udp_unbound\":{},\"echo_replies\":{},\"other_dropped\":{},\"tcp\":{}}},\
+        "{{\"version\":{},\"build\":{},\"page\":\"{PAGE_ID:08x}\",\"image\":{image},\"arch\":{},\"cmdline\":{},\"config\":{},\"config_rev\":\"{}\",\"overrides\":{{{}}},\"store\":{},\"disks\":[{}],\"data\":{},\"trial\":{},\"uptime_s\":{},\"forwarded\":{},\"dropped\":{},\"tx_failed\":{},\"nic_lock_waits\":{{\"rx\":{},\"tx\":{},\"rx_us\":{},\"tx_us\":{}}},\"vlan_drops\":{},\"conntrack\":{},\"early_drops\":{},\"conntrack_pass_us\":{{\"last\":{},\"max\":{}}},\"housekeeping_us\":{{\"last\":{},\"max\":{}}},\"revoked\":{},\"rejected\":{},\"icmp_errors\":{},\"unreachable6\":{},\"neigh_probes\":{},\"lan_nd\":{{\"arp_replies\":{},\"na_sent\":{},\"conflicts\":{},\"local_no_route\":{},\"local_queued\":{},\"local_dropped\":{}}},\"wan_nd\":{{\"medium\":\"{}\",\"arp_replies\":{},\"na_sent\":{}}},\"wan_dhcp\":{},\"local\":{{\"udp_dropped\":{},\"udp_unbound\":{},\"echo_replies\":{},\"other_dropped\":{},\"tcp\":{}}},\
          \"pool\":{{\"free\":{pool_free},\"capacity\":{pool_cap},\"alloc_failures\":{pool_fail}}},\
          \"heap\":{{\"used\":{heap_used},\"free\":{heap_free},{heap_ops}}},\"cpu\":{cpu},\"temp\":{temp},\"fan\":{fan},\"disk_health\":{disk_health},\"memory\":{memory},\"connection\":{connection},\"traffic\":{traffic},\"microcode\":{microcode},\"wan_lease\":{wan_lease},\"pppoe\":{},\"pppoe_drops\":{},\
          \"fragments\":{{\"forwarded\":{},\"parked\":{},\"park_drops\":{},\"split\":{},\"split_drops\":{}}},\"drop_reasons\":{{{}}},\"entropy\":{},\"mgmt\":{{\"on_wan\":{},\"auth\":{},\"password\":{},\"upgrade\":{},\"persist\":{},\"origin_check\":{},\"refused\":{{\"host\":{},\"cross_site\":{}}},\"throttle\":{{\"sources\":{},\"throttled\":{},\"hash_busy\":{},\"evicted\":{}}},\"streams\":{{\"open\":{},\"lines\":{},\"refused\":{},\"stalls\":{}}}}},\"port_names\":[{}],\"interfaces\":[",
@@ -1806,6 +1814,7 @@ fn status_json(
         }),
         json_str(&format!("{}", config::Redacted(config::bootargs()))),
         json_str(&config::source()),
+        config::rev(),
         config::overrides()
             .iter()
             .map(|(path, kv)| format!("{}:{}", json_str(path), json_str(kv)))

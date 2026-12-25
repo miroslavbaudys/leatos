@@ -272,7 +272,16 @@ check "  ... as version 2 (header and text)" "1 1 1" "$("$LEATSTORE" show "$IMG"
 python3 -I -c 'import json,sys
 c=json.load(open(sys.argv[1])); c["shaping"]["down_kbit"]=60000; c.pop("port",None)
 open(sys.argv[1],"w").write(json.dumps(c))' "$WORK/cfg.json"
-check "rate-only change -> 200, applied" "200 true" "$(code -u admin:test -X POST -H 'Content-Type: application/json' --data-binary @"$WORK/cfg.json" "$URL/api/config") $(json "$WORK/resp" applied)"
+# A page that loaded an older config: its save would undo the one before.
+REV="$(curl -s -m 10 -u "$AUTH" -D - -o /dev/null "$URL/api/config.json" | tr -d '\r' | sed -n 's/^[Xx]-[Cc]onfig-[Rr]ev: //p')"
+check "the config's revision: in its answer and the status" "8 same" "${#REV} $([[ "$(status config_rev)" == "$REV" ]] && echo same)"
+revsave() { code -u admin:test -X POST -H "X-Config-Rev: $REV" -H 'Content-Type: application/json' --data-binary @"$WORK/cfg.json" "$URL/api/config"; }
+OLDREV="$REV"
+REV=00000000
+check "a save made from another config -> 409, nothing stored" "409 stored (slot B, seq 2)" "$(revsave) $(status config)"
+REV="$OLDREV"
+check "rate-only change -> 200, applied" "200 true" "$(revsave) $(json "$WORK/resp" applied)"
+check "  ... the same page again: its config is old now -> 409" 409 "$(revsave)"
 check "  ... queue kept, new rate" "1 60000" "$(count 'qos ingress    : now shaped 60000 kbit/s (download), overhead 0 B, queue [0-9]* KiB ([0-9]* ms), queue kept') $(status ingress.shaped_kbit)"
 sleep 2
 check "  ... [port.*] left out: igb rx moderation off again" "${ITR[2]}" "$(status interfaces.0.rx_moderation_us) $(json "$WORK/status" interfaces.1.rx_moderation_us)"

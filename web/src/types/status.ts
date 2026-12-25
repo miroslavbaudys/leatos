@@ -14,6 +14,8 @@ export interface Status {
   cmdline: string;
   /** Where the config came from. */
   config: string;
+  /** Another one after each save. */
+  config_rev?: string;
   /** Boot arguments that override a config path: path → "key=value". */
   overrides: Record<string, string>;
   store: boolean;

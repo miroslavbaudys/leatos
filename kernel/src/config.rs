@@ -326,6 +326,14 @@ pub fn source() -> String {
     SOURCE.lock().clone()
 }
 
+/// Another number after each save (FNV-1a of [`source`], which names the
+/// store record): a save made from an older config is refused with it
+/// (`net::mgmt`, `X-Config-Rev`).
+pub fn rev() -> String {
+    let h = SOURCE.lock().bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    alloc::format!("{h:08x}")
+}
+
 /// A saved config becomes the running one without a reboot: `stored` is
 /// the new base (what the store now holds); boot arguments still apply on
 /// top. The services re-read their views ([`lan`], [`dns`], [`qos`]) and
