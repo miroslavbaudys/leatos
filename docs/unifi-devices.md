@@ -546,7 +546,7 @@ and of a tagged one with an address of theirs. A restart in this layout was not 
 
 - **Three tabs**: *Devices* (`#/unifi`), *Wi-Fi* (`#/unifi/wifi`, with an access point or a
   network), *Settings* (`#/unifi/settings`: on or off, the SSH login with Show and Copy).
-- **Devices**: a row each; new ones on top, those of another controller folded away below. A click
+- **Devices**: a row each; new ones on top, those of another controller below. A click
   opens the device (`#/unifi/device/MAC`): its ports or its Wi-Fi and clients, name and management
   network, details. Forget is only there, at the bottom.
 - **Ports as squares**: name or networks, link, PoE power; red with one that is not as set. A click
@@ -560,14 +560,14 @@ and of a tagged one with an address of theirs. A restart in this layout was not 
 
 ## 18. Mesh: as built in QEMU (2026-12-25)
 
-Two switches per access point, as a UniFi controller has them. **Mesh Parent** (`mesh_parent`): others
-without a cable can connect to it. **Mesh Connect** (`mesh_connect`): it has no cable and connects to a
-parent; others can connect to it, too.
+Two switches per access point, as a UniFi controller has them. **Mesh Parent** (`mesh_parent`):
+others without a cable can connect to it. **Mesh Connect** (`mesh_connect`): it has no cable and
+connects to a parent; others can connect to it, too.
 
-- **One hidden network for all of them**, on 5 GHz. A UniFi controller makes up its name (`vwire-` and
-  16 more characters) and password and shows them nowhere; so does leatos, at the save that turns on
-  the first switch (`Config::generate_mesh`). They stay for as long as `[unifi.mesh]` is there; a save
-  that leaves it out while a device uses it keeps it. The password is a secret.
+- **One hidden network for all of them**, on 5 GHz. A UniFi controller makes up its name (`vwire-`
+  and 16 more characters) and password and shows them nowhere; so does leatos, at the save that
+  turns on the first switch (`Config::generate_mesh`). They stay for as long as `[unifi.mesh]` is
+  there; a save that leaves it out while a device uses it keeps it. The password is a secret.
 - **From another controller** (§15): its name and password are taken over with the settings, and the
   switch that fits. So access points without a cable still find their parent, whichever is moved
   first.
@@ -579,17 +579,17 @@ parent; others can connect to it, too.
   what it joins. Both are in `br0` and, with a VLAN interface each, in the bridge of every VLAN.
   Seen in the settings a UniFi controller gave a UK Ultra (2026-12-25).
 - **Its 5 GHz channel** is that of its parent, so one set for it is not used.
-- **Never cut off by leatos**: one that reports `vwirestaN` as its uplink is sent nothing without Mesh
-  Connect, one that names no uplink nothing at all, and a parent nothing without Mesh Parent while
-  another hangs on it.
+- **Never cut off by leatos**: one that reports `vwirestaN` as its uplink is sent nothing without
+  Mesh Connect, one that names no uplink nothing at all, and a parent nothing without Mesh Parent
+  while another hangs on it.
 - **Its own address** stays in the untagged network (`management` is refused): with a VLAN this was
   never seen.
 - **By cable and radio at once** the network can go round in a loop. The page says so when Mesh
   Connect is on for one with a cable.
 - **Not built**: a choice of the parent (*Uplink Priority*); the access point chooses.
-- **UK Ultra** (`U7UKU`, 6.8.2): reports `vwirestaN` as its uplink. For the same networks leatos makes
-  the settings its controller gave it, but for numbers, keys and that controller's own lines. Two
-  things differ from a U6 Pro: `radio.N.antenna` is 4, the built-in one of several (another one
+- **UK Ultra** (`U7UKU`, 6.8.2): reports `vwirestaN` as its uplink. For the same networks leatos
+  makes the settings its controller gave it, but for numbers, keys and that controller's own lines.
+  Two things differ from a U6 Pro: `radio.N.antenna` is 4, the built-in one of several (another one
   cannot be chosen here), and automatic power is `txpower=auto`.
 - **Not tried on a real one**: nothing of this was sent to an access point yet.
 - **Tests**: unit tests, fuzz `unifi_control`, `UNIFI_TEST_TAKE=1 UNIFI_TEST_RADIO=1

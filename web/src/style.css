@@ -421,7 +421,7 @@
   .utabs a[aria-current=page] { color:var(--fg); border-bottom-color:var(--accent); }
   .ulist td { vertical-align:middle; overflow-wrap:normal; }
   .ulist td small { display:block; color:var(--muted); font-weight:400; font-size:12px; }
-  .ulist td.oname a { color:inherit; }
+  .ulist td.oname { font-weight:600; } .ulist td.oname a { color:inherit; }
   .ulist td.ugo { width:28px; text-align:right; padding-right:12px; font-size:20px; line-height:1; color:var(--muted); }
   .nowrap { white-space:nowrap; }
   .ulist tr:last-child > td, .page[data-page=unifi] .etab tr:last-child > td { border-bottom:none; }

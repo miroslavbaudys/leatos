@@ -29,7 +29,7 @@ test("devices: sorted, with what can be done with each", () => {
   assert.match(rows(box())[1], /:09.*Found/);
   // What another controller has waits for nobody: not on top.
   assert.equal(rows(box()).length, 2);
-  assert.match(others().querySelector("details").textContent, /1 managed elsewhere.*no name.*:0a.*Managed elsewhere.* ago/);
+  assert.match(others().querySelector(".card").textContent, /another controller.*set-inform.*UniFi device.*:0a.*Calls this router.* ago/);
   show(on());
   assert.ok((document.getElementById("unifinew") as any).hidden);
 });
@@ -205,7 +205,7 @@ test("another controller's device: taken over with its key", () => {
   // One that only announces itself has to be sent here first.
   show(on(dev({ factory: false, reports: false })));
   assert.deepEqual([labels(box()), labels(others())], [[], []]);
-  for (const [key, state] of [["checking", /Checking the key/], ["wrong", /Wrong key/], [null, /Managed elsewhere/]] as [any, RegExp][]) {
+  for (const [key, state] of [["checking", /Checking the key/], ["wrong", /Wrong key/], [null, /Calls this router/]] as [any, RegExp][]) {
     show(on(dev({ factory: false, key })));
     const at = key ? box() : others();
     assert.match(at.textContent, state);
@@ -339,6 +339,21 @@ test("an old controller's Wi-Fi fills in the list, and a second access point joi
   assert.equal(field("unifi.mesh.password").value, "mesh secret");
   assert.deepEqual(readUnifi().map((d) => [d.mesh_parent, d.mesh_connect]), [[true, undefined], [undefined, true]]);
   for (const p of ["unifi.country", "unifi.mesh.ssid", "unifi.mesh.password"]) field(p).value = "";
+  renderUnifiConfig([]);
+});
+
+test("a network by the name of the untagged one is set the same as one without", () => {
+  const mac = "02:00:00:00:00:0c";
+  const w = (network: string) => ({ ssid: "Home", password: "correct horse", network, bands: ["2.4", "5"] as any, hidden: false, isolated: false, iot: false });
+  const fill = (network: string) => { fillInWifi(mac, { country: "CZ", mesh: null, connect: false, notes: [], radios: [], wifis: [w(network)] }); return adopted().textContent; };
+  renderUnifiConfig([{ mac }], [{ ssid: "Home", network: "lan" }]);
+  show({ ...on(), devices: [ours({ mac, model: "UAP6MP", support: "untested", foreign: true, base: "lan", ports: [], radios: [{ band: "ng", busy: 1 }], wifis: [] })] });
+  open(mac);
+  fill(""); show({ ...on(), devices: [ours({ mac, model: "UAP6MP", support: "untested", foreign: true, base: "lan", ports: [], radios: [{ band: "ng", busy: 1 }], wifis: [] })] });
+  assert.doesNotMatch(adopted().textContent, /set differently/);
+  fill("iot"); show({ ...on(), devices: [ours({ mac, model: "UAP6MP", support: "untested", foreign: true, base: "lan", ports: [], radios: [{ band: "ng", busy: 1 }], wifis: [] })] });
+  assert.match(adopted().textContent, /set differently/);
+  (document.querySelector('#unifitabwifi [data-path="unifi.country"]') as any).value = "";
   renderUnifiConfig([]);
 });
 

@@ -428,7 +428,7 @@
   .utabs a[aria-current=page] { color:var(--fg); border-bottom-color:var(--accent); }
   .ulist td { vertical-align:middle; overflow-wrap:normal; }
   .ulist td small { display:block; color:var(--muted); font-weight:400; font-size:12px; }
-  .ulist td.oname a { color:inherit; }
+  .ulist td.oname { font-weight:600; } .ulist td.oname a { color:inherit; }
   .ulist td.ugo { width:28px; text-align:right; padding-right:12px; font-size:20px; line-height:1; color:var(--muted); }
   .nowrap { white-space:nowrap; }
   .ulist tr:last-child > td, .page[data-page=unifi] .etab tr:last-child > td { border-bottom:none; }
@@ -4440,7 +4440,7 @@
     came(mac, { notes: s4.notes });
   }
   function fillInWifi(mac, s4) {
-    const notes = [...s4.notes];
+    const notes = [...s4.notes], me = last?.unifi?.devices?.find((d4) => d4.mac === mac), ownNet = me && base(me);
     for (const w4 of s4.wifis) {
       const r4 = wifis.rows.value.find((x4) => x4.f.ssid.trim() === w4.ssid), bands = w4.bands.length === 1 ? w4.bands[0] : "";
       if (!r4) {
@@ -4450,7 +4450,8 @@
         continue;
       }
       const f5 = r4.f;
-      if (f5.network !== w4.network || f5.bands !== bands || ["hidden", "isolated", "iot"].some((k4) => f5[k4] !== w4[k4]))
+      const at = (n4) => n4 === ownNet ? "" : n4;
+      if (at(f5.network) !== at(w4.network) || f5.bands !== bands || ["hidden", "isolated", "iot"].some((k4) => f5[k4] !== w4[k4]))
         notes.push(`Wi-Fi ${w4.ssid} is in the list already, set differently: it stays as it is there`);
       if (f5.devices.length && !f5.devices.includes(mac)) wifis.update(r4.id, "devices", [...f5.devices, mac]);
       if (!f5.enabled) notes.push(`Wi-Fi ${w4.ssid} is turned off in the list`);
@@ -4533,10 +4534,10 @@
     return d4.seen_s > 60 ? ["Not reporting", "Off, or not reachable."] : ["Connected", "It takes orders from this router."];
   }
   function waitingState(d4) {
-    if (!d4.factory && d4.key === "checking") return ["Checking the key", "With its next report, within a minute."];
-    if (!d4.factory && d4.key === "wrong") return ["Wrong key", "Its reports do not open with that key. Nothing was changed."];
-    if (!d4.factory) return ["Managed elsewhere", d4.reports ? "It has another controller's key, and it calls this router: take it over with that key, or reset it." : "It has another controller's key. Reset it to factory settings, or point it here with set-inform to take it over."];
-    return d4.reports ? ["Ready", "In factory state, and it calls this router."] : ["Found", "In factory state. It has not called this router yet."];
+    if (!d4.factory && d4.key === "checking") return ["Checking the key", "With its next report, within a minute.", "acc"];
+    if (!d4.factory && d4.key === "wrong") return ["Wrong key", "Its reports do not open with that key. Nothing was changed.", "bad"];
+    if (!d4.factory) return d4.reports ? ["Calls this router", "Can be taken over with its key.", "acc"] : ["With its controller", ""];
+    return d4.reports ? ["Ready", "In factory state, and it calls this router.", "ok"] : ["Found", "In factory state. It has not called this router yet."];
   }
   var seen = (s4) => s4 === null ? "–" : s4 < 15 ? "now" : `${dur(s4)} ago`;
   var byMac = (a5, b3) => a5.mac < b3.mac ? -1 : 1;
@@ -5259,22 +5260,22 @@
   function Others({ list, buttons }) {
     return /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "ulist", children: [
       /* @__PURE__ */ a2("tr", { children: ["Device", "State", "Address", "Seen", ""].map((h4) => /* @__PURE__ */ a2("th", { class: ["Address", "Seen"].includes(h4) ? "roomy" : void 0, children: h4 })) }),
-      [...list].sort(byMac).map((d4) => {
-        const [text, why] = waitingState(d4);
+      [...list].sort((a5, b3) => Number(b3.reports) - Number(a5.reports) || byMac(a5, b3)).map((d4) => {
+        const [text, why, look] = waitingState(d4), unnamed = !d4.hostname && !d4.model;
         return /* @__PURE__ */ a2("tr", { "data-mac": d4.mac, children: [
-          /* @__PURE__ */ a2("td", { children: [
-            d4.hostname || /* @__PURE__ */ a2("span", { class: "muted", children: "no name" }),
+          /* @__PURE__ */ a2("td", { class: "oname", children: [
+            d4.hostname || d4.model || "UniFi device",
             /* @__PURE__ */ a2("small", { children: [
-              d4.model || "model not known",
+              unnamed ? "" : /* @__PURE__ */ a2($2, { children: d4.model || "model not known" }),
               d4.model && d4.support === "untested" && " (not tried)",
               d4.model && d4.support === null && " (only watched)",
-              " · ",
+              !unnamed && " · ",
               /* @__PURE__ */ a2("span", { class: "mono", children: d4.mac })
             ] })
           ] }),
           /* @__PURE__ */ a2("td", { children: [
-            /* @__PURE__ */ a2("b", { children: text }),
-            /* @__PURE__ */ a2("small", { children: why })
+            /* @__PURE__ */ a2("span", { class: "pill" + (look ? ` ${look}` : ""), children: text }),
+            why && /* @__PURE__ */ a2("small", { children: why })
           ] }),
           /* @__PURE__ */ a2("td", { class: "roomy", children: [
             /* @__PURE__ */ a2("span", { class: "mono", children: d4.ip ?? "–" }),
@@ -5377,10 +5378,16 @@
       /* @__PURE__ */ a2("a", { href: "#/unifi/settings", children: "settings" }),
       " to look for UniFi switches and access points."
     ] }) : /* @__PURE__ */ a2($2, { children: [
-      theirs.length > 0 && /* @__PURE__ */ a2("details", { children: [
-        /* @__PURE__ */ a2("summary", { children: [
-          theirs.length,
-          " managed elsewhere"
+      theirs.length > 0 && /* @__PURE__ */ a2("div", { class: "card", children: [
+        /* @__PURE__ */ a2("h3", { children: "Managed by another controller" }),
+        /* @__PURE__ */ a2("p", { class: "hint", children: [
+          "To take one over with its settings, run ",
+          /* @__PURE__ */ a2("code", { children: [
+            "mca-cli-op set-inform http://",
+            /^[\d.]+$/.test(location.hostname ?? "") ? location.hostname : "ROUTER",
+            ":8080/inform"
+          ] }),
+          " on it over SSH: it then calls this router. Until it is taken over with its key, its name and model cannot be read."
         ] }),
         /* @__PURE__ */ a2(Others, { list: theirs, buttons })
       ] }),

@@ -79,7 +79,7 @@ type WifiSettings = { country: string | null; mesh: { ssid: string; password: st
 /** The same of an access point: its Wi-Fi networks into the list, only for it. One of that name that is there already
     also gets this access point, if it is set the same; its password stays, unless it has none. */
 export function fillInWifi(mac: string, s: WifiSettings) {
-  const notes = [...s.notes];
+  const notes = [...s.notes], me = last?.unifi?.devices?.find((d) => d.mac === mac), ownNet = me && base(me);
   for (const w of s.wifis) {
     const r = wifis.rows.value.find((x) => x.f.ssid.trim() === w.ssid), bands = w.bands.length === 1 ? w.bands[0] : "";
     if (!r) {
@@ -89,7 +89,9 @@ export function fillInWifi(mac: string, s: WifiSettings) {
       continue;
     }
     const f = r.f;
-    if (f.network !== w.network || f.bands !== bands || (["hidden", "isolated", "iot"] as const).some((k) => f[k] !== w[k]))
+    // Its untagged network by name is the same as left out.
+    const at = (n: string) => n === ownNet ? "" : n;
+    if (at(f.network) !== at(w.network) || f.bands !== bands || (["hidden", "isolated", "iot"] as const).some((k) => f[k] !== w[k]))
       notes.push(`Wi-Fi ${w.ssid} is in the list already, set differently: it stays as it is there`);
     if (f.devices.length && !f.devices.includes(mac)) wifis.update(r.id, "devices", [...f.devices, mac]);
     if (!f.enabled) notes.push(`Wi-Fi ${w.ssid} is turned off in the list`);
@@ -157,12 +159,11 @@ function adoptedState(d: UnifiDevice): [string, string] {
 }
 
 /** What can be done with one that is not ours. `reports`: it calls this router, not only announces itself. */
-function waitingState(d: UnifiWaiting): [string, string] {
-  if (!d.factory && d.key === "checking") return ["Checking the key", "With its next report, within a minute."];
-  if (!d.factory && d.key === "wrong") return ["Wrong key", "Its reports do not open with that key. Nothing was changed."];
-  if (!d.factory) return ["Managed elsewhere", d.reports ? "It has another controller's key, and it calls this router: take it over with that key, or reset it."
-    : "It has another controller's key. Reset it to factory settings, or point it here with set-inform to take it over."];
-  return d.reports ? ["Ready", "In factory state, and it calls this router."]
+function waitingState(d: UnifiWaiting): [string, string, string?] {
+  if (!d.factory && d.key === "checking") return ["Checking the key", "With its next report, within a minute.", "acc"];
+  if (!d.factory && d.key === "wrong") return ["Wrong key", "Its reports do not open with that key. Nothing was changed.", "bad"];
+  if (!d.factory) return d.reports ? ["Calls this router", "Can be taken over with its key.", "acc"] : ["With its controller", ""];
+  return d.reports ? ["Ready", "In factory state, and it calls this router.", "ok"]
     : ["Found", "In factory state. It has not called this router yet."];
 }
 
@@ -624,11 +625,11 @@ function Ours({ list }: { list: UnifiDevice[] }) {
 function Others({ list, buttons }: { list: UnifiWaiting[]; buttons: (d: UnifiWaiting) => [string, () => void][] }) {
   return <div class="tw"><table class="ulist">
     <tr>{["Device", "State", "Address", "Seen", ""].map((h) => <th class={["Address", "Seen"].includes(h) ? "roomy" : undefined}>{h}</th>)}</tr>
-    {[...list].sort(byMac).map((d) => {
-      const [text, why] = waitingState(d);
+    {[...list].sort((a, b) => Number(b.reports) - Number(a.reports) || byMac(a, b)).map((d) => {
+      const [text, why, look] = waitingState(d), unnamed = !d.hostname && !d.model;
       return <tr key={d.mac} data-mac={d.mac}>
-        <td>{d.hostname || <span class="muted">no name</span>}<small>{d.model || "model not known"}{d.model && d.support === "untested" && " (not tried)"}{d.model && d.support === null && " (only watched)"} · <span class="mono">{d.mac}</span></small></td>
-        <td><b>{text}</b><small>{why}</small></td><td class="roomy"><span class="mono">{d.ip ?? "–"}</span><small>{d.network}</small></td><td class="nowrap roomy">{seen(d.seen_s)}</td>
+        <td class="oname">{d.hostname || d.model || "UniFi device"}<small>{unnamed ? "" : <>{d.model || "model not known"}</>}{d.model && d.support === "untested" && " (not tried)"}{d.model && d.support === null && " (only watched)"}{!unnamed && " · "}<span class="mono">{d.mac}</span></small></td>
+        <td><span class={"pill" + (look ? ` ${look}` : "")}>{text}</span>{why && <small>{why}</small>}</td><td class="roomy"><span class="mono">{d.ip ?? "–"}</span><small>{d.network}</small></td><td class="nowrap roomy">{seen(d.seen_s)}</td>
         <td>{buttons(d).map(([label, run]) => <button type="button" class={label === "Adopt" ? "" : "plain"} onClick={run}>{label}</button>)}</td></tr>;
     })}
   </table></div>;
@@ -690,14 +691,16 @@ function draw() {
   render(openMac ? <Device key={openMac} d={dev} /> : null, $("unifidevice"));
   $("unificard").hidden = !ours.length;
   render(ours.length ? <Ours list={ours} /> : null, $("unifiadopted"));
-  // On top only what waits for somebody; what another controller has stays out of the way.
+  // On top only what waits for somebody; what another controller has comes last.
   const fresh = list.filter((d) => d.factory || d.key), theirs = list.filter((d) => !d.factory && !d.key);
   const buttons = (d: UnifiWaiting): [string, () => void][] => !can ? [] : d.factory ? [["Adopt", () => adopt(d)]] : d.reports ? [["Take over", () => take(d)]] : [];
   $("unifinew").hidden = !fresh.length;
   render(fresh.length ? <Others list={fresh} buttons={buttons} /> : null, $("unifidevices"));
   render(!u ? <p class="hint">Off. Turn it on in the <a href="#/unifi/settings">settings</a> to look for UniFi switches and access points.</p>
     : <>
-      {theirs.length > 0 && <details><summary>{theirs.length} managed elsewhere</summary><Others list={theirs} buttons={buttons} /></details>}
+      {theirs.length > 0 && <div class="card"><h3>Managed by another controller</h3>
+        <p class="hint">To take one over with its settings, run <code>mca-cli-op set-inform http://{/^[\d.]+$/.test(location.hostname ?? "") ? location.hostname : "ROUTER"}:8080/inform</code> on it over SSH: it then calls this router. Until it is taken over with its key, its name and model cannot be read.</p>
+        <Others list={theirs} buttons={buttons} /></div>}
       {!list.length && <p class="hint">No {ours.length ? "other " : ""}devices seen on {u.networks.join(", ")} yet. A device in factory state shows up within a minute; one that another controller manages has to be reset, or sent here with <code>set-inform http://ROUTER:8080/inform</code> on the device.</p>}
       {u.can_adopt === false && <p class="hint">Devices cannot be adopted: this router has nowhere to keep their keys.</p>}
     </>, $("unifiothers"));
