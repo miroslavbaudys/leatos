@@ -73,6 +73,7 @@
       <div class="tile"><span>Connections</span><b id="t-conns">–</b><small id="t-fwd"></small><svg class="spark" id="sp-conns" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="tile" id="timetile"><span>Time (UTC)</span><b id="t-time">–</b><small id="t-time2"></small></div>
     </div></div>
+    <div class="card" id="unifiproblems" hidden></div>
     <div class="duo">
       <div class="card"><h3>WAN throughput</h3>
         <div class="legend"><span><i style="background:var(--s1)"></i>Download</span><span><i style="background:var(--s2)"></i>Upload</span><span>last 5 minutes, every second</span></div>
@@ -394,6 +395,7 @@
       <div class="card" id="unifinew" hidden><h3>New devices</h3><div id="unifidevices"></div></div>
       <div class="card" id="unificard" hidden><h3>Your devices</h3><div id="unifiadopted"></div></div>
       <div id="unifiothers"></div>
+      <div class="card" id="unifiproblemlist" hidden></div>
     </div>
     <form class="cfg" id="unifidevice" autocomplete="off" hidden></form>
     <p id="unifimsg" class="msg err"></p>
@@ -411,6 +413,7 @@
       </div>
     </form>
     <div id="unifitabclients" hidden></div>
+    <div id="unifitabchannels" hidden></div>
     <form class="cfg" id="unifitabsettings" autocomplete="off" hidden>
       <div class="card"><h3>UniFi devices</h3>
       <label class="check"><input data-path="unifi.enabled" type="checkbox"><span>Look for UniFi devices</span></label>

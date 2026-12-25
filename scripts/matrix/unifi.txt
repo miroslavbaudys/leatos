@@ -25,3 +25,5 @@ dns-views                LAB_SHAPE_KBIT=0 LAB_DNS_VIEWS=1 scripts/lab-test.sh
 wan-only                 scripts/wan-only-test.sh
 lab                solo  scripts/lab-test.sh
 roam                     UNIFI_TEST_ROAM=1 scripts/unifi-test.sh
+warn                     UNIFI_TEST_WARN=1 scripts/unifi-test.sh
+warn-x86                 UNIFI_TEST_WARN=1 LEATOS_ARCH=x86_64 scripts/unifi-test.sh

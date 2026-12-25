@@ -735,6 +735,9 @@ direction moved under 1 Mbit/s.
 - `UNIFI_TEST_ROAM=1 scripts/unifi-test.sh` (7 minutes): a client that was heard well at one
   access point and is weak at another one is disconnected there once, after 5 minutes (control: not
   after 4).
+- `UNIFI_TEST_WARN=1 scripts/unifi-test.sh` (6 minutes): the problems on the Overview: damaged
+  packets and lost links of a port, a restart by itself, a silent device; each once, then over.
+  Controls: what the port counted before, a few more, a restart from the page, 2 minutes of silence.
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
   servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its
   RTC was checked against a stratum 2 source an hour ago; it logs that it holds the RTC's time and

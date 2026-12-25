@@ -533,6 +533,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     let (mut to, mut mac, mut key, mut refuse, mut sees, mut secs) = (None, [2, 0, 0, 0, 0, 8], Key::FACTORY, false, None, 60);
     let (mut model, mut count, mut poe, mut down) = (String::from("USC8"), 8u8, 0u8, None);
     let mut phone: Option<String> = None;
+    let mut port1: Option<String> = None;
     let (mut system, mut by_radio) = (Cfg::new(), false);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -547,6 +548,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             "--poe" => poe = num(&value(&mut args, &a)?)?,
             "--down" => down = Some(value(&mut args, &a)?),
             "--secs" => secs = num(&value(&mut args, &a)?)?,
+            "--port1" => port1 = Some(value(&mut args, &a)?),
             "--phone" => phone = Some(value(&mut args, &a)?),
             _ => return Err(format!("{a}: unknown option")),
         }
@@ -587,11 +589,17 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             busy == 0,
             poe > 0
         );
+        // What port 1 counts, and its uptime: "ERRORS LINK_DOWNS UPTIME".
+        let counts = port1.as_ref().and_then(|f| fs::read_to_string(f).ok()).unwrap_or_default();
+        if let [errors, downs, up] = counts.split_whitespace().collect::<Vec<_>>()[..] {
+            json = json.replacen("\"port_idx\":1,", &format!(r#""port_idx":1,"rx_errors":{errors},"tx_errors":0,"link_down_count":{downs},"#), 1);
+            json = json.replacen('{', &format!(r#"{{"uptime":{up},"#), 1);
+        }
         if ap {
             let own = json.find(r#","port_table""#).unwrap_or(json.len());
             json.truncate(own);
             json = json.replace("7.6.11.17272", if model == "U7UKU" { "6.8.2.15592" } else { "8.8.16.20189" });
-            let radio = |n: u8, band: &str, busy: u8| format!(r#"{{"name":"wifi{n}","radio":"{band}","builtin_ant_gain":4,"min_txpower":6,"max_txpower":22,"athstats":{{"cu_total":{busy}}}}}"#);
+            let radio = |n: u8, band: &str, busy: u8| format!(r#"{{"name":"wifi{n}","radio":"{band}","builtin_ant_gain":4,"min_txpower":6,"max_txpower":22,"athstats":{{"cu_total":{busy},"cu_interf":{n}}},"scan_table":[{{"essid":"Next \"door\"","bssid":"02:00:00:00:09:0{n}","channel":{},"bw":20,"signal":-71,"age":36}}],"spectrum_table":[{{"channel":{},"width":20,"utilization":37}}],"spectrum_table_time":64648}}"#, 6 + n * 30, 1 + n * 35);
             let wifi = format!(r#","uplink":"{uplink}","radio_table":[{},{}],"vap_table":[{}]}}"#, radio(0, "ng", 41), radio(1, "na", 2), fake_wifi(&system));
             let wifi = wifi.replace("\"idletime\"", &format!("\"uptime\":{},\"idletime\"", start.elapsed().as_secs()));
             let wifi = phone.as_ref().map_or(wifi.clone(), |f| with_phone(&wifi, f));

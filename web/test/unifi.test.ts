@@ -4,6 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { behind, fillIn, fillInWifi, goTo, keyIn, placeOf, pluggedIn, showLogin, mismatch, missing, readUnifi, readWifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
 import { renderNets } from "../src/pages/networks";
+import { advice, overlap, strangers } from "../src/pages/unifichannels";
+import type { OnAir } from "../src/pages/unifichannels";
 import { pageOf } from "../src/nav";
 import { fullStatus } from "./status-full";
 
@@ -671,4 +673,48 @@ test("what is plugged into a port, there and at the device itself", () => {
   assert.match(adopted().textContent, /Connected toFlex, port 5/);
   goTo("");
   renderUnifiConfig([]);
+});
+
+test("problems: on the Overview while they are news, all on the UniFi page, none at all when there are none", () => {
+  const M = "02:00:00:00:00:08", box = (id: string) => document.getElementById(id) as any;
+  const p = (what: string, o = {}) => ({ what, device: M, port: 0, from_s: 600, to_s: null as number | null, a: 0, b: 0, ...o });
+  const at = (...problems: any[]) => show({ ...on(), devices: [{ ...dev(), state: "adopted", uptime_s: 5 }], problems });
+  at();
+  assert.ok(box("unifiproblems").hidden && box("unifiproblemlist").hidden);
+  at(p("offline"), p("slow", { port: 3, a: 100, b: 1000 }), p("drops", { port: 4, a: 7, from_s: 90000, to_s: 87000 }), p("restarted", { a: 5000, from_s: 700, to_s: 650 }));
+  const now = box("unifiproblems").textContent;
+  assert.match(now, /USC-8.*Now Does not report.*Port 3.*Only 100 Mbit\/s, 1 Gbit\/s before.*Over Restarted by itself/);
+  assert.doesNotMatch(now, /Link lost/); // over for more than a day
+  assert.match(box("unifiproblemlist").textContent, /Over Link lost 7 times in an hour/);
+  // Another kind, from a newer router.
+  at(p("<b>odd</b>"));
+  assert.ok(!box("unifiproblems").querySelector("b"));
+});
+
+test("channels: which ones overlap", () => {
+  const on = (band: string, a: number, w: number, b: number, v: number) => overlap(band, { channel: a, width: w }, { channel: b, width: v });
+  assert.deepEqual([on("ng", 1, 20, 6, 20), on("ng", 1, 20, 4, 20), on("ng", 6, 20, 3, 40)], [false, true, true]);
+  // 40 MHz: 36+40 and 44+48; 80 MHz: all four.
+  assert.deepEqual([on("na", 48, 40, 44, 20), on("na", 48, 40, 40, 40), on("na", 48, 40, 36, 80), on("na", 52, 40, 48, 40), on("na", 149, 80, 161, 20)], [true, false, true, false, true]);
+});
+
+test("channels: advice", () => {
+  const radio = (mac: string, o = {}): OnAir => ({ mac, name: mac.toUpperCase(), band: "na", channel: 48, width: 40, busy: 30, others: 10, bssids: ["b" + mac], parent: null, heard: [], measured: [], measured_s: 0, ...o });
+  const say = (r: OnAir, ...more: OnAir[]) => advice(r, [r, ...more])[0];
+  const heard = (bssid: string, signal: number, o = {}) => ({ ssid: "x", bssid, channel: 48, width: 40, signal, age_s: 5, ...o });
+  assert.match(say(radio("a"), radio("b")), /^Shares its air with B/);
+  assert.equal(say(radio("a"), radio("b", { channel: 40 })), "Fine");
+  assert.equal(say(radio("a"), radio("b", { band: "ng" })), "Fine");
+  assert.equal(say(radio("a", { heard: [heard("bb", -88)] }), radio("b")), "Fine"); // too far away to matter
+  // The ends of a mesh link must share it.
+  assert.match(say(radio("a", { parent: "b" }), radio("b")), /^As B/);
+  assert.equal(say(radio("b"), radio("a", { parent: "b" })), "Fine");
+  // Busy: a quieter one only if it was measured lately, is clearly better and none of ours is there.
+  const busy = { others: 60, busy: 70, measured: [[36, 40, 5], [44, 40, 1], [100, 40, 55]] as [number, number, number][], measured_s: 7200 };
+  assert.match(say(radio("a", busy)), /^Others use it a lot right now\. Channel 36 was in use 5 % .*2 h ago/);
+  assert.equal(say(radio("a", busy), radio("b", { channel: 40 })), "Others use it a lot right now.");
+  assert.equal(say(radio("a", { ...busy, measured_s: 8 * 86400 })), "Others use it a lot right now.");
+  // Others there: neither ours, nor long gone, nor on another channel.
+  const r = radio("a", { heard: [heard("s1", -70), heard("bb", -60), heard("s2", -70, { age_s: 9999 }), heard("s3", -70, { channel: 36 })] });
+  assert.deepEqual(strangers(r, [r, radio("b")]).map((h) => h.bssid), ["s1"]);
 });

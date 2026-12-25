@@ -100,6 +100,8 @@
   .warn { color:var(--bad); font-weight:600; }
   .pill { display:inline-block; padding:1px 9px; border-radius:999px; font-size:12px; font-weight:500; background:var(--raised); color:var(--muted); white-space:nowrap; }
   .pill.ok { color:var(--ok); background:var(--okbg); } .pill.bad { color:var(--bad); background:var(--badbg); }
+  .ubusy { display:inline-flex; gap:2px; width:110px; height:8px; margin-right:10px; border-radius:4px; overflow:hidden; background:var(--raised); vertical-align:1px; } .ubusy i { display:block; height:100%; }
+  .uproblems small { display:block; } .uproblems .pill { margin-right:6px; }
   .card h3 .pill { margin-left:6px; vertical-align:1px; }
   .fill { display:flex; height:6px; max-width:320px; margin:5px 0 3px; border-radius:3px; background:var(--raised); overflow:hidden; }
   .fill > i { display:block; height:100%; } .fill .live { background:var(--s3); } .fill .stale { background:var(--s4); } .fill .dead { background:var(--muted); }
@@ -530,6 +532,7 @@
       <div class="tile"><span>Connections</span><b id="t-conns">–</b><small id="t-fwd"></small><svg class="spark" id="sp-conns" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="tile" id="timetile"><span>Time (UTC)</span><b id="t-time">–</b><small id="t-time2"></small></div>
     </div></div>
+    <div class="card" id="unifiproblems" hidden></div>
     <div class="duo">
       <div class="card"><h3>WAN throughput</h3>
         <div class="legend"><span><i style="background:var(--s1)"></i>Download</span><span><i style="background:var(--s2)"></i>Upload</span><span>last 5 minutes, every second</span></div>
@@ -851,6 +854,7 @@
       <div class="card" id="unifinew" hidden><h3>New devices</h3><div id="unifidevices"></div></div>
       <div class="card" id="unificard" hidden><h3>Your devices</h3><div id="unifiadopted"></div></div>
       <div id="unifiothers"></div>
+      <div class="card" id="unifiproblemlist" hidden></div>
     </div>
     <form class="cfg" id="unifidevice" autocomplete="off" hidden></form>
     <p id="unifimsg" class="msg err"></p>
@@ -868,6 +872,7 @@
       </div>
     </form>
     <div id="unifitabclients" hidden></div>
+    <div id="unifitabchannels" hidden></div>
     <form class="cfg" id="unifitabsettings" autocomplete="off" hidden>
       <div class="card"><h3>UniFi devices</h3>
       <label class="check"><input data-path="unifi.enabled" type="checkbox"><span>Look for UniFi devices</span></label>
@@ -1110,9 +1115,9 @@
     return q2.length ? "?" + q2.join("&") : "";
   }
   function join(old, seq, since2, add) {
-    const overlap = seq - since2;
-    if (overlap < 0 || overlap > old.length) return null;
-    const all = old.slice(0, old.length - overlap).concat(add);
+    const overlap2 = seq - since2;
+    if (overlap2 < 0 || overlap2 > old.length) return null;
+    const all = old.slice(0, old.length - overlap2).concat(add);
     return all.length > KEEP ? all.slice(all.length - KEEP) : all;
   }
   function mergeStatus(prev, next) {
@@ -4411,8 +4416,8 @@
     if (!points.length) return /* @__PURE__ */ a2("p", { class: "hint", children: "No signal reported yet." });
     const oldest = Math.max(...points.map((p4) => p4.ago)), hours = HOURS.find((h4) => h4 * 3600 >= oldest) ?? 744;
     const length = hours === 1 ? "1 hour" : hours > 24 ? `${hours / 24} days` : `${hours} hours`;
-    const W = Math.max(width, 280), H2 = 220, L2 = 62, R = 8, T4 = 8, B3 = 20, span2 = hours * 3600;
-    const x4 = (ago2) => L2 + (W - L2 - R) * (1 - Math.min(ago2, span2) / span2);
+    const W = Math.max(width, 280), H2 = 220, L2 = 62, R = 8, T4 = 8, B3 = 20, span3 = hours * 3600;
+    const x4 = (ago2) => L2 + (W - L2 - R) * (1 - Math.min(ago2, span3) / span3);
     const y5 = (dbm) => T4 + (H2 - T4 - B3) * (TOP - Math.max(LOW, Math.min(TOP, dbm))) / (TOP - LOW);
     const hover2 = (e4) => {
       const r4 = svg.current.getBoundingClientRect(), px = (e4.clientX - r4.left) * W / r4.width;
@@ -4461,6 +4466,200 @@
       ),
       /* @__PURE__ */ a2("div", { ref: tip, class: "tip", hidden: true })
     ] });
+  }
+
+  // src/pages/unifichannels.tsx
+  var about = (s4) => s4 < 5400 ? `${Math.max(1, Math.round(s4 / 60))} min` : s4 < 172800 ? `${Math.round(s4 / 3600)} h` : `${Math.round(s4 / 86400)} days`;
+  function span(band2, channel, width) {
+    if (band2 === "ng") return [channel * 5 - Math.max(width, 20) / 2, channel * 5 + Math.max(width, 20) / 2];
+    const base2 = band2 === "6e" ? 1 : channel >= 149 ? 149 : 36, n4 = Math.max(width, 20) / 5;
+    const first = base2 + Math.floor((channel - base2) / n4) * n4;
+    return [first * 5, (first + n4) * 5];
+  }
+  var overlap = (band2, a5, b3) => {
+    const [x4, y5] = [span(band2, a5.channel, a5.width), span(band2, b3.channel, b3.width)];
+    return x4[0] < y5[1] && y5[0] < x4[1];
+  };
+  function onAir(devices, radios2, name2) {
+    return devices.flatMap((d4) => (d4.radios ?? []).flatMap((r4) => {
+      const mine = (d4.wifis ?? []).filter((w5) => w5.band === r4.band), w4 = mine.find((w5) => w5.up && w5.channel > 0);
+      if (!w4) return [];
+      const h4 = radios2.find((x4) => x4.mac === d4.mac && x4.band === r4.band);
+      const parent = d4.joined && r4.band === "na" ? devices.find((p4) => p4.wifis?.some((x4) => x4.bssid === d4.joined))?.mac ?? null : null;
+      return [{
+        mac: d4.mac,
+        name: name2(d4),
+        band: r4.band,
+        channel: w4.channel,
+        width: w4.width || 20,
+        busy: r4.busy,
+        others: r4.others ?? 0,
+        bssids: mine.map((x4) => x4.bssid).filter(Boolean),
+        parent,
+        heard: h4?.heard ?? [],
+        measured: h4?.measured ?? [],
+        measured_s: h4?.measured_s ?? 0
+      }];
+    })).sort((a5, b3) => a5.name.localeCompare(b3.name));
+  }
+  function sharing(r4, all) {
+    return all.filter((o5) => o5.mac !== r4.mac && o5.band === r4.band && overlap(r4.band, r4, o5)).filter((o5) => {
+      if (o5.parent === r4.mac || r4.parent === o5.mac || o5.parent && o5.parent === r4.parent) return false;
+      const s4 = [...r4.heard.filter((h4) => o5.bssids.includes(h4.bssid)), ...o5.heard.filter((h4) => r4.bssids.includes(h4.bssid))].map((h4) => h4.signal);
+      return !s4.length || Math.max(...s4) >= -82;
+    });
+  }
+  var strangers = (r4, all) => r4.heard.filter((h4) => h4.age_s <= 3600 && !all.some((o5) => o5.bssids.includes(h4.bssid)) && overlap(r4.band, r4, h4));
+  var BUSY = 50;
+  var BETTER = 20;
+  var WEEK = 7 * 86400;
+  function quieter(r4, all) {
+    if (!r4.measured.length || r4.measured_s > WEEK) return null;
+    const free = r4.measured.filter(([c4, w4]) => (r4.band !== "ng" || [1, 6, 11].includes(c4)) && !overlap(r4.band, r4, { channel: c4, width: w4 }) && !all.some((o5) => o5.mac !== r4.mac && o5.band === r4.band && overlap(r4.band, o5, { channel: c4, width: w4 })));
+    return free.sort((a5, b3) => a5[2] - b3[2])[0] ?? null;
+  }
+  function advice(r4, all) {
+    const same = sharing(r4, all), better = quieter(r4, all);
+    const hint = better ? ` Channel ${better[0]} was in use ${better[2]} % of the time (measured ${about(r4.measured_s)} ago).` : "";
+    if (r4.parent) return [`As ${all.find((o5) => o5.mac === r4.parent)?.name ?? "its parent"}, which it hangs on.`, "ok"];
+    if (same.length) return [`Shares its air with ${same.map((o5) => o5.name).join(" and ")}: give one of them another channel.${hint}`, "warn"];
+    if (r4.others >= BUSY) return [`Others use it a lot right now.${better && better[2] + BETTER <= r4.others ? hint : ""}`, "warn"];
+    return ["Fine", "ok"];
+  }
+  var BANDS = [["ng", "2.4 GHz"], ["na", "5 GHz"], ["6e", "6 GHz"]];
+  function Channels({ air, link }) {
+    if (!air.length) return /* @__PURE__ */ a2("p", { class: "hint", children: "No access point says what its Wi-Fi does yet." });
+    return /* @__PURE__ */ a2($2, { children: [
+      BANDS.map(([id, label]) => {
+        const list = air.filter((r4) => r4.band === id), ours2 = air.flatMap((r4) => r4.bssids);
+        if (!list.length) return null;
+        const nets2 = /* @__PURE__ */ new Map();
+        for (const r4 of list) for (const h4 of r4.heard) if (!ours2.includes(h4.bssid) && !(nets2.get(h4.bssid)?.signal >= h4.signal)) nets2.set(h4.bssid, { ...h4, by: r4.name });
+        const heard2 = [...nets2.values()].sort((a5, b3) => b3.signal - a5.signal);
+        return /* @__PURE__ */ a2("div", { class: "card", "data-band": id, children: [
+          /* @__PURE__ */ a2("h3", { children: label }),
+          /* @__PURE__ */ a2("div", { class: "legend", children: [
+            /* @__PURE__ */ a2("span", { children: [
+              /* @__PURE__ */ a2("i", { style: "background:var(--s1)" }),
+              "This access point and its clients"
+            ] }),
+            /* @__PURE__ */ a2("span", { children: [
+              /* @__PURE__ */ a2("i", { style: "background:var(--s2)" }),
+              "Others"
+            ] })
+          ] }),
+          /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab uchannels", children: [
+            /* @__PURE__ */ a2("tr", { children: ["Access point", "Channel", "In use", "Others there", "Advice"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+            list.map((r4) => {
+              const [text, look] = advice(r4, air), others = Math.min(r4.others, r4.busy);
+              return /* @__PURE__ */ a2("tr", { children: [
+                /* @__PURE__ */ a2("td", { children: link(r4.mac, r4.name) }),
+                /* @__PURE__ */ a2("td", { class: "nowrap", children: [
+                  r4.channel,
+                  /* @__PURE__ */ a2("small", { children: [
+                    " ",
+                    r4.width,
+                    " MHz"
+                  ] })
+                ] }),
+                /* @__PURE__ */ a2("td", { class: "nowrap", children: [
+                  /* @__PURE__ */ a2("span", { class: "ubusy", role: "img", "aria-label": `${r4.busy} % in use, ${others} % by others`, children: [
+                    /* @__PURE__ */ a2("i", { style: `width:${r4.busy - others}%;background:var(--s1)` }),
+                    /* @__PURE__ */ a2("i", { style: `width:${others}%;background:var(--s2)` })
+                  ] }),
+                  r4.busy,
+                  " %",
+                  /* @__PURE__ */ a2("small", { children: [
+                    " others ",
+                    others,
+                    " %"
+                  ] })
+                ] }),
+                /* @__PURE__ */ a2("td", { children: strangers(r4, air).length || "–" }),
+                /* @__PURE__ */ a2("td", { class: look === "warn" ? "look" : "muted", children: text })
+              ] }, r4.mac);
+            })
+          ] }) }),
+          heard2.length > 0 && /* @__PURE__ */ a2("details", { children: [
+            /* @__PURE__ */ a2("summary", { children: [
+              "Networks of others (",
+              heard2.length,
+              ")"
+            ] }),
+            /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
+              /* @__PURE__ */ a2("tr", { children: ["Network", "Channel", "Signal", "Heard best by", "Heard"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+              heard2.map((h4) => /* @__PURE__ */ a2("tr", { children: [
+                /* @__PURE__ */ a2("td", { children: h4.ssid || /* @__PURE__ */ a2("span", { class: "muted", children: "hidden" }) }),
+                /* @__PURE__ */ a2("td", { class: "nowrap", children: [
+                  h4.channel,
+                  /* @__PURE__ */ a2("small", { children: [
+                    " ",
+                    h4.width,
+                    " MHz"
+                  ] })
+                ] }),
+                /* @__PURE__ */ a2("td", { class: "nowrap", children: [
+                  h4.signal,
+                  " dBm",
+                  h4.signal <= WEAK && /* @__PURE__ */ a2("small", { children: " weak" })
+                ] }),
+                /* @__PURE__ */ a2("td", { children: h4.by }),
+                /* @__PURE__ */ a2("td", { class: "nowrap", children: h4.age_s < 60 ? "now" : `${about(h4.age_s)} ago` })
+              ] }))
+            ] }) })
+          ] })
+        ] }, id);
+      }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: "How busy a channel is changes all the time: look again when Wi-Fi feels slow. An access point hears others mostly on its own channel, so one that looks free here can be busy. Nothing is changed by itself: set a channel on the access point's page." })
+    ] });
+  }
+
+  // src/pages/unifiwarn.tsx
+  var rate = (mbit) => mbit >= 1e3 ? `${mbit / 1e3} Gbit/s` : `${mbit} Mbit/s`;
+  function problemText(p4) {
+    switch (p4.what) {
+      case "offline":
+        return ["Does not report", "No power, no cable, or it cannot reach this router."];
+      case "restarted":
+        return ["Restarted by itself", `It ran for ${about(p4.a)} before. Usually its power was gone for a moment.`];
+      case "hot":
+        return ["Too hot", "Give it more air, or a cooler place."];
+      case "config":
+        return ["Its settings are not in place", "Its page says why."];
+      case "by radio":
+        return ["Its cable does not work", "It uses the mesh instead, which is slower. Look at the cable and the port it is plugged into."];
+      case "errors":
+        return [`${p4.a} damaged packets in an hour`, "Usually the cable or a plug."];
+      case "drops":
+        return [`Link lost ${p4.a} times in an hour`, "The cable, a plug, or the device there restarts or sleeps."];
+      case "slow":
+        return [`Only ${rate(p4.a)}, ${rate(p4.b)} before`, "Usually one bad wire in the cable, or a plug."];
+      default:
+        return [p4.what, ""];
+    }
+  }
+  var recent = (list) => list.filter((p4) => p4.to_s === null || p4.to_s < 86400);
+  function Problems({ list, name: name2, port }) {
+    return /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab uproblems", children: [
+      /* @__PURE__ */ a2("tr", { children: ["Device", "Problem", "Since", "Lasted"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+      list.map((p4) => {
+        const [text, why] = problemText(p4), now2 = p4.to_s === null;
+        return /* @__PURE__ */ a2("tr", { children: [
+          /* @__PURE__ */ a2("td", { children: [
+            /* @__PURE__ */ a2("a", { href: `#/unifi/device/${p4.device}`, children: name2(p4.device) }),
+            p4.port > 0 && /* @__PURE__ */ a2("small", { children: port(p4.device, p4.port) })
+          ] }),
+          /* @__PURE__ */ a2("td", { children: [
+            /* @__PURE__ */ a2("span", { class: now2 ? "pill bad" : "pill", children: now2 ? "Now" : "Over" }),
+            " ",
+            text,
+            /* @__PURE__ */ a2("small", { children: why })
+          ] }),
+          /* @__PURE__ */ a2("td", { class: "nowrap", children: when2(p4.from_s) }),
+          /* @__PURE__ */ a2("td", { class: "nowrap", children: p4.what === "restarted" ? "–" : about(Math.max(0, p4.from_s - (p4.to_s ?? 0))) })
+        ] });
+      })
+    ] }) });
   }
 
   // src/pages/unifi.tsx
@@ -4855,7 +5054,7 @@
       askedMs = 0;
     }
     [openMac, openClient] = [to, client];
-    tab = client ? "clients" : t4 === "wifi" || t4 === "settings" || t4 === "clients" ? t4 : "devices";
+    tab = client ? "clients" : t4 === "wifi" || t4 === "settings" || t4 === "clients" || t4 === "channels" ? t4 : "devices";
     if (tab !== "settings") hideLogin();
     draw();
   }
@@ -5106,8 +5305,8 @@
       ] }) })
     ] });
   }
-  var BANDS = { ng: "2.4 GHz", na: "5 GHz", "6e": "6 GHz" };
-  var band = (b3) => BANDS[b3] ?? (b3 || "–");
+  var BANDS2 = { ng: "2.4 GHz", na: "5 GHz", "6e": "6 GHz" };
+  var band = (b3) => BANDS2[b3] ?? (b3 || "–");
   var isAp = (d4) => !!(d4.radios?.length || d4.wifis?.length);
   var cfgBand = (b3) => b3 === "ng" ? "2.4" : b3 === "na" ? "5" : void 0;
   var CHANNELS = {
@@ -5514,7 +5713,7 @@
   var apName = (mac) => who(mac).name;
   var apLink = (mac) => who(mac).ours ? /* @__PURE__ */ a2("a", { href: `#/unifi/device/${mac}`, children: apName(mac) }) : /* @__PURE__ */ a2($2, { children: apName(mac) });
   var apColor = (mac) => COLORS[(last?.unifi?.devices ?? []).filter(isAp).map((d4) => d4.mac).sort().indexOf(mac)] ?? "var(--muted)";
-  var span = (s4) => dur(Math.max(0, s4.from_s - s4.to_s));
+  var span2 = (s4) => dur(Math.max(0, s4.from_s - s4.to_s));
   var clientText = (mac) => clientName(mac) || (last?.unifi?.devices ?? []).flatMap((d4) => d4.wifis ?? []).flatMap((w4) => w4.clients).find((c4) => c4.mac === mac)?.hostname;
   var SEEN_COLS = [
     { k: "name", label: "Client", key: (c4) => c4.name.toLowerCase() || "￿" },
@@ -5671,7 +5870,7 @@
               ] }),
               /* @__PURE__ */ a2("td", { class: "nowrap", children: when2(s4.from_s) }),
               /* @__PURE__ */ a2("td", { class: "nowrap", children: [
-                span(s4),
+                span2(s4),
                 s4.on && /* @__PURE__ */ a2("small", { children: " until now" })
               ] }),
               /* @__PURE__ */ a2(Signal, { dbm: s4.signal ?? 0 }),
@@ -5716,6 +5915,28 @@
       noClients && /* @__PURE__ */ a2("p", { class: "msg err", children: noClients }),
       openClient ? /* @__PURE__ */ a2(ClientView, { mac: openClient, list: stays, tries, days: period }, openClient) : seenClients ? /* @__PURE__ */ a2(SeenClients, { list: seenClients, view: seenView }) : null
     ] }), $("unifitabclients"));
+  }
+  var heard = null;
+  var heardMs = 0;
+  var noHeard = "";
+  async function askChannels() {
+    heardMs = Date.now();
+    try {
+      const { r: r4, j: j4 } = await api("GET", "/api/unifi/channels");
+      noHeard = r4.ok ? "" : j4.error;
+      if (r4.ok) heard = j4.radios;
+    } catch {
+      noHeard = "The router does not answer.";
+    }
+    draw();
+  }
+  function drawChannels() {
+    if (tab !== "channels") return;
+    if (last?.unifi && Date.now() - heardMs >= ASK_MS && !document.hidden) askChannels();
+    J(/* @__PURE__ */ a2($2, { children: [
+      noHeard && /* @__PURE__ */ a2("p", { class: "msg err", children: noHeard }),
+      heard && /* @__PURE__ */ a2(Channels, { air: onAir(last?.unifi?.devices ?? [], heard, shown2), link: (mac, name2) => /* @__PURE__ */ a2("a", { href: `#/unifi/device/${mac}`, children: name2 }) })
+    ] }), $("unifitabchannels"));
   }
   $("unificlear").onclick = async () => {
     if (!await ask("Delete the Wi-Fi client history?", "Where your devices were so far is deleted, on the disk too. This cannot be undone.", "Delete", true)) return;
@@ -5791,19 +6012,36 @@
       t4("devices", "Devices", (p4) => /^unifi(\/device|$)/.test(place2(p4))),
       wifi && t4("wifi", "Wi-Fi", (p4) => place2(p4) === "unifi/wifi"),
       wifi && t4("clients", "Clients", () => false),
+      wifi && t4("channels", "Channels", () => false),
       t4("settings", "Settings", (p4) => place2(p4) === "unifi/settings")
     ] });
   }
   function draw() {
     const st2 = last, u4 = st2?.unifi, list = u4?.waiting ?? [], ours2 = (u4?.devices ?? []).map((d4) => ({ ...d4 })), can = !!u4?.can_adopt;
-    const wifi = ours2.some(isAp) || wifis.rows.value.length > 0 || tab === "wifi" || tab === "clients";
+    const wifi = ours2.some(isAp) || wifis.rows.value.length > 0 || tab === "wifi" || tab === "clients" || tab === "channels";
     J(/* @__PURE__ */ a2(Tabs, { wifi }), $("unifitabs"));
     $("unifitabdevices").hidden = tab !== "devices" || !!openMac;
     $("unifidevice").hidden = tab !== "devices" || !openMac;
     $("unifitabwifi").hidden = tab !== "wifi";
     $("unifitabclients").hidden = tab !== "clients";
+    $("unifitabchannels").hidden = tab !== "channels";
     $("unifitabsettings").hidden = tab !== "settings";
     if (!st2) return;
+    const problems = u4?.problems ?? [], news = recent(problems), portName = (mac, n4) => {
+      const own = ports.rows.value.find((r4) => r4.orig.mac === mac && r4.orig.port === n4)?.f.name;
+      return own ? `Port ${n4}, ${own}` : `Port ${n4}`;
+    };
+    $("unifiproblems").hidden = !news.length;
+    J(news.length ? /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("h3", { children: "UniFi problems" }),
+      /* @__PURE__ */ a2(Problems, { list: news, name: apName, port: portName })
+    ] }) : null, $("unifiproblems"));
+    $("unifiproblemlist").hidden = !problems.length;
+    J(problems.length ? /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("h3", { children: "Problems" }),
+      /* @__PURE__ */ a2(Problems, { list: problems, name: apName, port: portName }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: "The last ones since the router started." })
+    ] }) : null, $("unifiproblemlist"));
     const dev = ours2.find((d4) => d4.mac === openMac);
     if (dev && devRow(dev.mac)) {
       if (isAp(dev)) fillRadios(dev);
@@ -5811,6 +6049,7 @@
     }
     wifis.draw();
     drawClients();
+    drawChannels();
     J(openMac ? /* @__PURE__ */ a2(Device, { d: dev }, openMac) : null, $("unifidevice"));
     $("unificard").hidden = !ours2.length;
     J(ours2.length ? /* @__PURE__ */ a2(Ours, { list: ours2 }) : null, $("unifiadopted"));

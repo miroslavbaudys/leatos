@@ -18,8 +18,10 @@ import { $, dur, el, store } from "../lib/util";
 import { copyText } from "../lib/copy";
 import { readNets } from "./networks";
 import { Seg } from "./traffic";
+import { Channels, onAir } from "./unifichannels";
+import { Problems, recent } from "./unifiwarn";
 import type { UnifiDeviceCfg, UnifiPortCfg, UnifiRadioCfg, UnifiWifiCfg, WifiBand } from "../types/config";
-import type { Status, UnifiDevice, UnifiPort, UnifiSeen, UnifiStay, UnifiTry, UnifiWaiting, UnifiWifi } from "../types/status";
+import type { Status, UnifiDevice, UnifiHeard, UnifiPort, UnifiSeen, UnifiStay, UnifiTry, UnifiWaiting, UnifiWifi } from "../types/status";
 
 type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick" | "restart" | "locate" | "unlocate" | "power";
 
@@ -328,7 +330,7 @@ const devPath = (mac: string) => `unifi.device[${devs.rows.value.findIndex((r) =
 let last: Status = null;
 
 // ---- Where on the page: a tab, or a device of ours
-type Tab = "devices" | "wifi" | "clients" | "settings";
+type Tab = "devices" | "wifi" | "clients" | "channels" | "settings";
 let tab: Tab = "devices", openMac: string = null, openClient: string = null, openPort: number = null;
 function follow() {
   const [page, t, mac] = location.hash.replace(/^#\/?/, "").split("?")[0].split("/");
@@ -338,7 +340,7 @@ function follow() {
   if (to !== openMac || client !== openClient || (t || "devices") !== tab) window.scrollTo(0, 0);
   if (client !== openClient || t === "clients" && tab !== "clients") { stays = null; askedMs = 0; }
   [openMac, openClient] = [to, client];
-  tab = client ? "clients" : t === "wifi" || t === "settings" || t === "clients" ? t : "devices";
+  tab = client ? "clients" : t === "wifi" || t === "settings" || t === "clients" || t === "channels" ? t : "devices";
   if (tab !== "settings") hideLogin();
   draw();
 }
@@ -839,6 +841,23 @@ function drawClients() {
   render(<>{noClients && <p class="msg err">{noClients}</p>}{openClient ? <ClientView key={openClient} mac={openClient} list={stays} tries={tries} days={period} /> : seenClients ? <SeenClients list={seenClients} view={seenView} /> : null}</>, $("unifitabclients"));
 }
 
+// ---- Channels (GET /api/unifi/channels), asked for while they are shown
+let heard: UnifiHeard[] = null, heardMs = 0, noHeard = "";
+async function askChannels() {
+  heardMs = Date.now();
+  try {
+    const { r, j } = await api("GET", "/api/unifi/channels");
+    noHeard = r.ok ? "" : j.error;
+    if (r.ok) heard = j.radios;
+  } catch { noHeard = "The router does not answer."; }
+  draw();
+}
+function drawChannels() {
+  if (tab !== "channels") return;
+  if (last?.unifi && Date.now() - heardMs >= ASK_MS && !document.hidden) askChannels();
+  render(<>{noHeard && <p class="msg err">{noHeard}</p>}{heard && <Channels air={onAir(last?.unifi?.devices ?? [], heard, shown)} link={(mac, name) => <a href={`#/unifi/device/${mac}`}>{name}</a>} />}</>, $("unifitabchannels"));
+}
+
 $("unificlear").onclick = async () => {
   if (!(await ask("Delete the Wi-Fi client history?", "Where your devices were so far is deleted, on the disk too. This cannot be undone.", "Delete", true))) return;
   let text = "The router does not answer.";
@@ -884,24 +903,31 @@ export function renderUnifi(st: Status) {
 function Tabs({ wifi }: { wifi: boolean }) {
   const t = (id: Tab, text: string, here: (p: string) => boolean) => <a href={"#/unifi" + (id === "devices" ? "" : "/" + id)} aria-current={tab === id ? "page" : undefined}>{text} <Dot here={here} /></a>;
   const place = (p: string) => p.startsWith("unifi") ? placeOf(p) : "";
-  return <>{t("devices", "Devices", (p) => /^unifi(\/device|$)/.test(place(p)))}{wifi && t("wifi", "Wi-Fi", (p) => place(p) === "unifi/wifi")}{wifi && t("clients", "Clients", () => false)}{t("settings", "Settings", (p) => place(p) === "unifi/settings")}</>;
+  return <>{t("devices", "Devices", (p) => /^unifi(\/device|$)/.test(place(p)))}{wifi && t("wifi", "Wi-Fi", (p) => place(p) === "unifi/wifi")}{wifi && t("clients", "Clients", () => false)}{wifi && t("channels", "Channels", () => false)}{t("settings", "Settings", (p) => place(p) === "unifi/settings")}</>;
 }
 function draw() {
   // Copies: a component whose props did not change is not drawn again (components/edittable, View).
   const st = last, u = st?.unifi, list = u?.waiting ?? [], ours = (u?.devices ?? []).map((d) => ({ ...d })), can = !!u?.can_adopt;
-  const wifi = ours.some(isAp) || wifis.rows.value.length > 0 || tab === "wifi" || tab === "clients";
+  const wifi = ours.some(isAp) || wifis.rows.value.length > 0 || tab === "wifi" || tab === "clients" || tab === "channels";
   render(<Tabs wifi={wifi} />, $("unifitabs"));
   $("unifitabdevices").hidden = tab !== "devices" || !!openMac;
   $("unifidevice").hidden = tab !== "devices" || !openMac;
   $("unifitabwifi").hidden = tab !== "wifi";
   $("unifitabclients").hidden = tab !== "clients";
+  $("unifitabchannels").hidden = tab !== "channels";
   $("unifitabsettings").hidden = tab !== "settings";
   if (!st) return;
+  const problems = u?.problems ?? [], news = recent(problems), portName = (mac: string, n: number) => { const own = ports.rows.value.find((r) => r.orig.mac === mac && r.orig.port === n)?.f.name; return own ? `Port ${n}, ${own}` : `Port ${n}`; };
+  $("unifiproblems").hidden = !news.length;
+  render(news.length ? <><h3>UniFi problems</h3><Problems list={news} name={apName} port={portName} /></> : null, $("unifiproblems"));
+  $("unifiproblemlist").hidden = !problems.length;
+  render(problems.length ? <><h3>Problems</h3><Problems list={problems} name={apName} port={portName} /><p class="hint">The last ones since the router started.</p></> : null, $("unifiproblemlist"));
   const dev = ours.find((d) => d.mac === openMac);
   // Also after a save, which reads the config again.
   if (dev && devRow(dev.mac)) if (isAp(dev)) fillRadios(dev); else if (dev.ports?.length) fillPorts(dev);
   wifis.draw();
   drawClients();
+  drawChannels();
   render(openMac ? <Device key={openMac} d={dev} /> : null, $("unifidevice"));
   $("unificard").hidden = !ours.length;
   render(ours.length ? <Ours list={ours} /> : null, $("unifiadopted"));

@@ -94,7 +94,7 @@ export interface Status {
   redirects: Hits[];
   mdns: MdnsStats[];
   /** UniFi devices seen; null: off, missing: a router from before it. */
-  unifi?: { networks: string[]; can_adopt?: boolean; ssh?: boolean; devices?: UnifiDevice[]; reports: number; announcements: number; waiting: UnifiWaiting[] } | null;
+  unifi?: { networks: string[]; can_adopt?: boolean; ssh?: boolean; devices?: UnifiDevice[]; problems?: UnifiProblem[]; reports: number; announcements: number; waiting: UnifiWaiting[] } | null;
   /** Only with the DNS-SD proxy on. */
   mdns_proxy?: {
     queries: number; answered: number; no_data: number; held: number; mdns_queries: number;
@@ -127,8 +127,13 @@ export interface UnifiDevice {
   model: string; version: string; hostname: string; ip: string | null; network: string;
   uptime_s: number; seen_s: number | null;
 }
-/** band: ng (2.4 GHz), na (5 GHz), 6e; busy: its channel, by anyone, percent. */
-export interface UnifiRadio { band: string; busy: number }
+/** Seconds ago; to_s null: now. port 0: the device. a, b: what the text needs (`problemText`). */
+export interface UnifiProblem { what: string; device: string; port: number; from_s: number; to_s: number | null; a: number; b: number }
+/** What a radio hears (`GET /api/unifi/channels`). measured: [channel, width, percent in use], so long ago; some models only. */
+export interface UnifiHeard { mac: string; band: string; measured: [number, number, number][]; measured_s: number;
+  heard: { ssid: string; bssid: string; channel: number; width: number; signal: number; age_s: number }[] }
+/** band: ng (2.4 GHz), na (5 GHz), 6e; busy: its channel, by anyone, percent; others: not by it or its clients. */
+export interface UnifiRadio { band: string; busy: number; others?: number }
 /** One Wi-Fi network on one radio; mesh: for access points that hang on this one by radio. width MHz, power dBm. */
 export interface UnifiWifi { ssid: string; band: string; up: boolean; channel: number; width: number; power: number; mesh: boolean; bssid?: string; clients: UnifiClient[] }
 /** One stay of a client at an access point (`GET /api/unifi/clients`): seconds ago, dBm; on: it is there now;

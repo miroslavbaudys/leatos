@@ -41,6 +41,7 @@ pub mod import_ap;
 pub mod roam;
 pub mod saved;
 pub mod switch;
+pub mod warn;
 #[cfg(test)]
 mod tests;
 
@@ -292,6 +293,11 @@ impl Device {
             wifi_ms: None,
             place: None,
         }
+    }
+
+    /// It, or what a port of it feeds, was asked to restart.
+    pub fn restarting(&self) -> bool {
+        self.restart_ms.is_some() || self.power.is_some()
     }
 
     /// A report with the factory key means that it does not have ours. That

@@ -48,6 +48,9 @@
 #   nothing without Mesh Connect (control), and with it still there after.
 # A weak client (UNIFI_TEST_ROAM=1, 7 minutes): two access points; the client was heard well at one
 #   and is weak at the other: disconnected there once after 5 minutes (control: not after 4).
+# Problems (UNIFI_TEST_WARN=1, 6 minutes): a port's errors and lost links, a restart by itself, a
+#   silent device: each said once and over again (controls: what was counted before, a few more, a
+#   restart asked for, 2 minutes of silence).
 # Control (run here): with the stored keys destroyed the same device is not
 #   ours after the restart.
 set -euo pipefail
@@ -219,6 +222,45 @@ print(*[(t["from"], t["signal"], t["hope"], t["hoped"], t["outcome"]) for t in j
   check "  ... in the log, and off again" "1 200" "$(grep -c 'reconnects: -82 dBm at fake, -55 dBm at fake before' "$LOG" || true) $(below 0)"
   stop
   [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, roam): PASS" || { echo "UNIFI TEST ($ARCH, roam): FAIL"; exit 1; }
+  exit 0
+fi
+if [[ "${UNIFI_TEST_WARN:-0}" == 1 ]]; then
+  echo "== problems (docs/unifi-devices.md §25); takes the 3 minutes until a device counts as gone"
+  # $WORK/port1: damaged packets and lost links of port 1, and the uptime.
+  problems() { where >/dev/null; python3 -I -c 'import json,sys
+print(*["%s:%d:%d:%s" % (p["what"], p["port"], p["a"], "now" if p["to_s"] is None else "over") for p in json.load(open(sys.argv[1]))["unifi"]["problems"]] or ["none"])' "$WORK/status" 2>&1 | tail -1; }
+  wait_problems() { # SECONDS EXPECTED
+    local i p=
+    for ((i = 0; i < $1; i++)); do p="$(problems)"; [[ "$p" == "$2" ]] && break; sleep 1; done; echo "$p"
+  }
+  switch_on() {
+    "$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --port1 "$WORK/port1" $1 --secs 900 >>"$WORK/fake.log" 2>&1 &
+    FPID=$!
+  }
+  echo "5000 180 90000" >"$WORK/port1"
+  boot "$WORK/a.img" warn
+  switch_on ""
+  check "adopted" "200 adopted" "$(wait_where 30 "waiting factory=true" >/dev/null; act adopt "$MAC") $(wait_where 30 adopted)"
+  check "what port 1 counted before is no problem (control)" none "$(sleep 12; problems)"
+  echo "5009 183 90020" >"$WORK/port1"
+  check "nor a few more (control)" none "$(sleep 12; problems)"
+  echo "5020 184 90030" >"$WORK/port1"
+  check "more than that: both, for port 1" "errors:1:20:now drops:1:4:now" "$(wait_problems 20 "errors:1:20:now drops:1:4:now")"
+  echo "0 0 20" >"$WORK/port1"
+  check "it restarted by itself" "errors:1:20:now drops:1:4:now restarted:0:90030:over" "$(wait_problems 20 "errors:1:20:now drops:1:4:now restarted:0:90030:over")"
+  echo "0 0 9000" >"$WORK/port1"; sleep 12
+  check "restarted from the page: no news (control)" "200 1" "$(act restart "$MAC") $(sleep 3; echo "0 0 20" >"$WORK/port1"; sleep 12; problems | grep -o restarted | wc -l | tr -d ' ')"
+  DEV_KEY="$(record "$WORK/a.img")"; DEV_KEY="${DEV_KEY: -32}"
+  kill "$FPID"; wait "$FPID" 2>/dev/null || true; FPID=; T=$SECONDS
+  check "silent for 2 minutes: not yet (control)" 0 "$(sleep 120; problems | grep -c offline || true)"
+  for _ in $(seq 1 90); do [[ "$(problems)" == *offline* ]] && break; sleep 1; done
+  check "after 3: said" "offline:0:0:now yes" "$(problems | grep -o 'offline[^ ]*') $([[ $((SECONDS - T)) -ge 170 ]] && echo yes || echo $((SECONDS - T)))"
+  switch_on "--key $DEV_KEY"
+  for _ in $(seq 1 30); do [[ "$(problems)" == *offline:0:0:over* ]] && break; sleep 1; done
+  check "it reports again: over" "offline:0:0:over" "$(problems | grep -o 'offline[^ ]*')"
+  check "  ... each in the log, when it began and when it was over" "1 1 1 1" "$(for t in 'fake, port 1: 20 damaged packets in an hour' 'fake: restarted by itself, up 90030 s before' 'fake: does not report' 'fake: does not report (over)'; do tr -d '\r' <"$LOG" | grep -c ": $t\$" || true; done | tr '\n' ' ' | sed 's/ $//')"
+  stop
+  [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, warn): PASS" || { echo "UNIFI TEST ($ARCH, warn): FAIL"; exit 1; }
   exit 0
 fi
 if [[ "$TAKE" == 1 ]]; then
@@ -451,6 +493,9 @@ s = json.load(open(sys.argv[1]))["stays"]; print(len(s), s[0]["signals"][-1][1])
   # Every second report is about an event and names no Wi-Fi.
   check "  ... still there after reports about events" "12 $WANT" "$(for _ in $(seq 1 12); do wifi; sleep 0.7; done | sort | uniq -c | sed 's/^ *//')"
   kick() { code -u "$AUTH" -X POST "$URL/api/unifi/kick?mac=$MAC&client=$1"; }
+  check "what its radios hear, with a login only" '401 ng Next "door" 6 -71 [[1, 20, 37]] 64648; na Next "door" 36 -71 [[36, 20, 37]] 64648' \
+    "$(code "$URL/api/unifi/channels") $(code -u "$AUTH" "$URL/api/unifi/channels" >/dev/null; python3 -I -c 'import json,sys
+print("; ".join(" ".join(str(x) for x in (r["band"], h["ssid"], h["channel"], h["signal"], r["measured"], r["measured_s"])) for r in json.load(open(sys.argv[1]))["radios"] for h in r["heard"]))' "$WORK/resp" 2>&1 | tail -1)"
   check "a client disconnected on request, once; not the other access point, no unknown one, not without a login" \
     "200 409 409 401 1 1" "$(kick 02:00:00:00:01:01) $(kick 02:00:00:00:01:02) $(kick 02:00:00:00:01:77) $(code -X POST "$URL/api/unifi/kick?mac=$MAC&client=02:00:00:00:01:01") $(for _ in $(seq 1 8); do grep -q kick-sta "$WORK/fake.log" && break; sleep 1; done; sleep 3; grep -c '^fake: kick-sta' "$WORK/fake.log" || true) $(grep -c '^fake: kick-sta 02:00:00:00:01:01$' "$WORK/fake.log" || true)"
   check "  ... named in the config, without a country: sent nothing" "200 refused 0" "$(save '' '') $(wait_config 10 refused) $(sent)"

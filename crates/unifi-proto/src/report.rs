@@ -20,6 +20,9 @@ pub const MAX_NEIGHBORS: usize = 64;
 pub const MAX_RADIOS: usize = 4;
 pub const MAX_WIFIS: usize = 16;
 pub const MAX_CLIENTS: usize = 128;
+/// Networks of others a radio heard, and channels it measured.
+pub const MAX_HEARD: usize = 64;
+pub const MAX_CHANNELS: usize = 64;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
@@ -46,6 +49,7 @@ pub struct Report {
     pub uplink: String,
     /// It blinks, to be found; `None`: not said.
     pub locating: Option<bool>,
+    pub overheating: bool,
     /// Of an access point; none in the short reports it sends about an event.
     pub radios: Vec<Radio>,
     pub wifis: Vec<Wifi>,
@@ -63,6 +67,35 @@ pub struct Radio {
     pub min_power: u8,
     pub max_power: u8,
     pub air: Air,
+    /// Wi-Fi networks it heard, on its own channel or in a scan.
+    pub heard: Vec<Heard>,
+    /// How busy each channel was when it measured them; some models only.
+    pub measured: Vec<Measured>,
+    /// So long ago.
+    pub measured_secs: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Heard {
+    pub ssid: String,
+    pub bssid: Mac,
+    /// The one its beacons are on.
+    pub channel: u16,
+    /// MHz.
+    pub width: u16,
+    /// dBm.
+    pub signal: i32,
+    /// Since then.
+    pub age_secs: u32,
+}
+
+/// A channel of `width` MHz from `channel` on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Measured {
+    pub channel: u16,
+    pub width: u16,
+    /// Percent.
+    pub busy: u8,
 }
 
 /// How busy a radio's channel is.
@@ -70,6 +103,8 @@ pub struct Radio {
 pub struct Air {
     /// By anyone, in percent.
     pub busy: u8,
+    /// By others.
+    pub others: u8,
 }
 
 /// One Wi-Fi network on one radio.
@@ -121,6 +156,10 @@ pub struct Port {
     pub full_duplex: bool,
     pub rx_bytes: u64,
     pub tx_bytes: u64,
+    /// Damaged packets, both ways, since its start.
+    pub errors: u64,
+    /// How often the link was lost.
+    pub link_downs: u32,
     /// The port can feed a device.
     pub poe: bool,
     /// `auto`, `off`, ...
@@ -193,6 +232,7 @@ impl Record for Report {
             "port_table" => self.ports = m.next_value::<List<Port, MAX_PORTS>>()?.0,
             "lldp_table" => self.neighbors = m.next_value::<List<Neighbor, MAX_NEIGHBORS>>()?.0,
             "uplink" => self.uplink = m.next_value::<Scalar>()?.text(),
+            "overheating" => self.overheating = m.next_value::<Scalar>()?.bool(),
             "locating" => self.locating = Some(m.next_value::<Scalar>()?.bool()),
             "radio_table" => self.radios = m.next_value::<List<Radio, MAX_RADIOS>>()?.0,
             "vap_table" => self.wifis = m.next_value::<List<Wifi, MAX_WIFIS>>()?.0,
@@ -214,6 +254,8 @@ impl Record for Port {
             "full_duplex" => self.full_duplex = m.next_value::<Scalar>()?.bool(),
             "rx_bytes" => self.rx_bytes = m.next_value::<Scalar>()?.u64(),
             "tx_bytes" => self.tx_bytes = m.next_value::<Scalar>()?.u64(),
+            "rx_errors" | "tx_errors" => self.errors = self.errors.saturating_add(m.next_value::<Scalar>()?.u64()),
+            "link_down_count" => self.link_downs = m.next_value::<Scalar>()?.num(),
             "port_poe" => self.poe = m.next_value::<Scalar>()?.bool(),
             "poe_mode" => self.poe_mode = m.next_value::<Scalar>()?.text(),
             "poe_good" => self.poe_good = m.next_value::<Scalar>()?.bool(),
@@ -258,6 +300,9 @@ impl Record for Radio {
             "builtin_ant_gain" => self.gain = m.next_value::<Scalar>()?.num(),
             "min_txpower" => self.min_power = m.next_value::<Scalar>()?.num(),
             "max_txpower" => self.max_power = m.next_value::<Scalar>()?.num(),
+            "scan_table" => self.heard = m.next_value::<List<Heard, MAX_HEARD>>()?.0,
+            "spectrum_table" => self.measured = m.next_value::<List<Measured, MAX_CHANNELS>>()?.0,
+            "spectrum_table_time" => self.measured_secs = m.next_value::<Scalar>()?.num(),
             "athstats" => self.air = m.next_value::<Object<Air>>()?.0.unwrap_or_default(),
             _ => drop(m.next_value::<IgnoredAny>()?),
         }
@@ -269,6 +314,34 @@ impl Record for Air {
     fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, m: &mut A) -> Result<(), A::Error> {
         match key {
             "cu_total" => self.busy = m.next_value::<Scalar>()?.num::<u8>().min(100),
+            "cu_interf" => self.others = m.next_value::<Scalar>()?.num::<u8>().min(100),
+            _ => drop(m.next_value::<IgnoredAny>()?),
+        }
+        Ok(())
+    }
+}
+
+impl Record for Heard {
+    fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, m: &mut A) -> Result<(), A::Error> {
+        match key {
+            "essid" => self.ssid = m.next_value::<Scalar>()?.text(),
+            "bssid" => self.bssid = mac(m)?,
+            "channel" => self.channel = m.next_value::<Scalar>()?.num(),
+            "bw" => self.width = m.next_value::<Scalar>()?.num(),
+            "signal" => self.signal = m.next_value::<Scalar>()?.signed(),
+            "age" => self.age_secs = m.next_value::<Scalar>()?.num(),
+            _ => drop(m.next_value::<IgnoredAny>()?),
+        }
+        Ok(())
+    }
+}
+
+impl Record for Measured {
+    fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, m: &mut A) -> Result<(), A::Error> {
+        match key {
+            "channel" => self.channel = m.next_value::<Scalar>()?.num(),
+            "width" => self.width = m.next_value::<Scalar>()?.num(),
+            "utilization" => self.busy = m.next_value::<Scalar>()?.num::<u8>().min(100),
             _ => drop(m.next_value::<IgnoredAny>()?),
         }
         Ok(())

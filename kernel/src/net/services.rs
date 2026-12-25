@@ -1283,6 +1283,11 @@ impl LanServices {
         self.unifi.settings_json(mac, text)
     }
 
+    /// `GET /api/unifi/channels`.
+    pub fn unifi_channels_json(&self) -> String {
+        self.unifi.channels_json()
+    }
+
     /// `GET /api/unifi/clients`.
     pub fn unifi_clients_json(&self, mac: Option<[u8; 6]>) -> String {
         self.unifi.clients_json(mac)

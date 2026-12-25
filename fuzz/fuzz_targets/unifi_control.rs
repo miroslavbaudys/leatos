@@ -12,6 +12,7 @@ use libfuzzer_sys::fuzz_target;
 use unifi_control::{ap, import_ap};
 use unifi_control::history::{History, DAY_MS, MAX_STAYS, ON_MS};
 use unifi_control::roam::{self, Outcome, Roam};
+use unifi_control::warn::{Look, MAX_PAST, Watch, What};
 use unifi_control::import::import;
 use unifi_control::switch::{self, Login, Net, Site, Wish};
 use unifi_control::{Control, Delivery, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, saved};
@@ -301,6 +302,46 @@ fn power(data: &[u8]) {
     assert!(last == wanted(name) && c.device(M).unwrap().power_cycling().is_none(), "{last:?}");
 }
 
+/// Two devices reporting anything at any time: each problem begins once, then
+/// ends once, and nothing grows.
+fn problems(data: &[u8]) {
+    let mut w = Watch::default();
+    let mut open: Vec<(Mac, What, u8)> = Vec::new();
+    let (mut now, mut seen, mut reports) = (0u64, [None; 2], [Report::default(), Report::default()]);
+    for d in data.as_chunks::<5>().0.iter().take(500) {
+        let [step, who, port, count, how] = *d;
+        now += u64::from(step) * if step & 128 != 0 { 20_000 } else { 100 };
+        let i = usize::from(who & 1);
+        if who & 2 == 0 {
+            let p = Port { idx: port % 4, up: how & 1 == 0, speed: [0, 10, 100, 1000][usize::from(port >> 6)], errors: u64::from(count) << (how & 63), link_downs: u32::from(count) << (how & 31), ..Port::default() };
+            let uptime = if how & 2 == 0 { now / 1000 } else { u64::MAX >> (count & 63) };
+            reports[i] = Report { uptime_secs: uptime, overheating: how & 4 != 0, uplink: if how & 8 == 0 { "eth0" } else { "vwiresta1" }.into(), ports: vec![p; 2], ..Report::default() };
+            seen[i] = Some(now);
+        }
+        let looks: Vec<Look> = (0..2u8)
+            .filter(|n| how != 200 + n)
+            .map(|n| Look { mac: [2, 0, 0, 0, 0, n], seen_ms: seen[usize::from(n)], report: seen[usize::from(n)].map(|_| &reports[usize::from(n)]), links: &[1, 2], config_bad: how & 16 != 0, cable: how & 32 != 0 })
+            .collect();
+        if who & 252 == 252 {
+            w.expect(now);
+        }
+        for p in w.step(&looks, now) {
+            let key = (p.device, p.what, p.port);
+            assert!(p.since_ms <= now && p.until_ms.is_none_or(|t| t == now));
+            match (open.iter().position(|k| *k == key), p.until_ms) {
+                (None, None) => open.push(key),
+                (Some(n), Some(_)) => drop(open.swap_remove(n)),
+                (None, Some(_)) if p.what == What::Restarted => {}
+                other => panic!("{p:?}: {other:?}"),
+            }
+        }
+        // Let go: nobody is told.
+        open.retain(|k| looks.iter().any(|l| l.mac == k.0));
+        assert_eq!(w.current().count(), open.len());
+        assert!(w.past().count() <= MAX_PAST);
+    }
+}
+
 /// Clients seen by three access points at any time: bounded, and nobody at
 /// two places at once.
 fn history(data: &[u8]) {
@@ -377,6 +418,7 @@ fn check(h: &History, now: u64, days: i64) {
 fuzz_target!(|data: &[u8]| {
     power(data);
     history(data);
+    problems(data);
     // The store's record: any bytes.
     if let Some(d) = saved::decode(saved::FORMAT, data) {
         assert_eq!(saved::encode(&d).len(), data.len());

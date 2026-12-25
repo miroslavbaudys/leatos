@@ -720,3 +720,44 @@ Order of work: A = 4, 2; B = 5, 1; C = 3, 7; D = 8, 6 once their settings are kn
   Not from or to an access point that is taking a configuration.
 - **Tests**: `roam::tests`, fuzz `unifi_control`, `UNIFI_TEST_ROAM=1 scripts/unifi-test.sh`.
   Not tried on real devices yet.
+
+## 25. Problems of the devices: as built in QEMU (2026-12-25)
+
+`unifi_control::warn` looks at the reports every 5 s. What is wrong now or was in the last day shows
+on the Overview (nothing: no card), the last 30 in Devices, each also in the log, when it began and
+when it was over. In memory only: a restart of the router forgets them.
+
+| Problem | When |
+|---|---|
+| Does not report | silent for 3 minutes; after the router's start it gets 3 minutes, too |
+| Restarted by itself | its uptime went back; not for 10 minutes after a restart, or a port's power off and on, from the page |
+| Too hot | the device says so |
+| Its settings are not in place | refused, failed or ports lost, for 5 minutes |
+| Its cable does not work | an access point that is not set to Mesh Connect uses the mesh, for 5 minutes |
+| Damaged packets | 10 new ones at a port in an hour (`rx_errors`, `tx_errors`) |
+| Link lost | 4 times in an hour (`link_down_count`) between UniFi devices or to the router; 12 times at a port to anything else, which may sleep |
+| Slower | a link between UniFi devices or to the router is slower than it was, for 5 minutes |
+
+- What a port counted before the first report, or before a restart of the device, never counts.
+- While a device does not report, what else was wrong with it stays as it was.
+- A device that is let go, reset, or not adopted yet has no problems.
+- **Tests**: `warn::tests`, fuzz `unifi_control`, `UNIFI_TEST_WARN=1 scripts/unifi-test.sh`.
+
+## 26. Channels: as built in QEMU (2026-12-25)
+
+*Channels* on the UniFi page, from `GET /api/unifi/channels` (asked for only while it is shown) and
+the status. Per band and access point: channel, how busy it is and how much of that is others
+(`cu_total`, `cu_interf`), how many networks of others are on it, and advice. **Nothing is changed by
+itself.**
+
+- **Shares its air with** another access point of ours: their channels overlap and they hear each
+  other at −82 dBm or better, or it is not known. Not the ends of a mesh link: they must share it.
+- **Others use it a lot**: 50 % or more right now.
+- **A quieter channel** is named only from a measurement of the access point itself
+  (`spectrum_table`) not older than a week, and only one that none of ours uses.
+  `spectrum_table_time` is its age in seconds: on two U6 Pros it led back to 03:00 sharp, when their
+  controller had measured. leatos does not start one, so after a restart there is none.
+- An access point hears others mostly on its own channel (`scan_table`): no count for a channel that
+  nobody is on.
+- **Tests**: `unifi-proto` tests and fuzz, `web/test/unifi.test.ts`, the `ap` case of
+  `scripts/matrix/unifi.txt`.

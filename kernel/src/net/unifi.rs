@@ -45,6 +45,7 @@ use proto_http::{Method, Parser, json_str};
 use proto_tcp::{Handle, Socket, State, Tcp};
 use unifi_control::history::{DAY_MS, History, ON_MS, Stay};
 use unifi_control::roam::{self, Outcome, Roam};
+use unifi_control::warn::{self, Problem, Watch, What};
 use unifi_control::{ap, import, import_ap};
 use unifi_control::switch::{self, Login, Support};
 use unifi_control::{Check, Control, ControlError, Delivery, Now, Place, Saved, saved};
@@ -79,6 +80,8 @@ const MAX_HEAD: usize = 2 * 1024;
 /// A connection ends after this long, finished or not.
 const HARD_MS: u64 = 15_000;
 
+/// How often the devices are looked at for problems.
+const WARN_MS: u64 = 5000;
 /// A change of the keys that can wait (a device used its new one, or is
 /// gone) is tried again after this when the store fails.
 const ROAM_MS: u64 = 10_000;
@@ -322,6 +325,11 @@ pub struct Unifi {
     /// Those disconnected because another access point heard them better.
     roam: Roam,
     roam_ms: u64,
+    /// What is wrong with the devices.
+    warn: Watch,
+    warn_ms: u64,
+    /// Since when devices can report here.
+    on_ms: Option<u64>,
     reports: u64,
     announcements: u64,
 }
@@ -428,7 +436,7 @@ fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), roam: Roam::default(), roam_ms: 0, reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), roam: Roam::default(), roam_ms: 0, warn: Watch::default(), warn_ms: 0, on_ms: None, reports: 0, announcements: 0 };
         local::ping_bind(PING_IDENT);
         me.reconfigure(hosts, links);
         me
@@ -517,6 +525,9 @@ impl Unifi {
     }
 
     pub fn commit(&mut self, c: Control) {
+        if c.devices().any(unifi_control::Device::restarting) {
+            self.warn.expect(now_ms());
+        }
         self.control = c;
     }
 
@@ -775,6 +786,122 @@ impl Unifi {
             }
         }
         self.roam();
+        self.watch();
+    }
+
+    /// Its name in the config, else its own.
+    fn name(&self, mac: Mac) -> String {
+        let named = config::get().unifi.devices.iter().find(|c| c.mac.0 == mac).map(|c| c.name.clone());
+        let own = || self.control.device(mac).and_then(|d| d.report.as_ref()).map(|r| r.hostname.clone());
+        named.filter(|n| !n.is_empty()).or_else(own).filter(|n| !n.is_empty()).unwrap_or_else(|| mac_text(mac))
+    }
+
+    /// Looks for problems of the devices; the log says what began and ended.
+    fn watch(&mut self) {
+        let now = now_ms();
+        if self.nets.is_empty() {
+            (self.on_ms, self.warn_ms) = (None, 0);
+            self.warn.step(&[], now);
+            return;
+        }
+        let on = *self.on_ms.get_or_insert(now);
+        if now < self.warn_ms {
+            return;
+        }
+        self.warn_ms = now + WARN_MS;
+        let ours: Vec<_> = self.control.devices().filter(|d| d.adopted() && !d.leaving() && !d.reset).map(|d| (d, self.uplinks(d))).collect();
+        let macs: Vec<Mac> = self.control.devices().map(|d| d.mac()).collect();
+        let links: Vec<Vec<u8>> = ours
+            .iter()
+            .map(|(d, up)| {
+                let known = macs.iter().copied().collect();
+                let Some(r) = &d.report else { return Vec::new() };
+                r.ports.iter().filter(|p| up.contains(&p.idx) || switch::connected(r, p, up, &known).iter().any(|m| macs.contains(m))).map(|p| p.idx).collect()
+            })
+            .collect();
+        let looks: Vec<warn::Look> = ours
+            .iter()
+            .zip(&links)
+            .map(|((d, _), links)| {
+                warn::Look {
+                    mac: d.mac(),
+                    seen_ms: Some(d.seen_ms.unwrap_or(0).max(on)),
+                    report: d.report.as_ref(),
+                    links,
+                    config_bad: matches!(self.config_state(d).0, "refused" | "failed" | "lost"),
+                    cable: config::get().unifi.devices.iter().any(|c| c.mac.0 == d.mac() && !c.mesh_connect),
+                }
+            })
+            .collect();
+        for p in self.warn.step(&looks, now) {
+            let port = if p.port > 0 { format!(", port {}", p.port) } else { String::new() };
+            let what = match p.what {
+                What::Offline => "does not report".into(),
+                What::Restarted => format!("restarted by itself, up {} s before", p.a),
+                What::Hot => "too hot".into(),
+                What::Config => "its configuration is not in place".into(),
+                What::ByRadio => "its cable does not work, it uses the mesh".into(),
+                What::Errors => format!("{} damaged packets in an hour", p.a),
+                What::Drops => format!("link lost {} times in an hour", p.a),
+                What::Slow => format!("link at {} Mbit/s, {} before", p.a, p.b),
+            };
+            let over = if p.until_ms.is_some() && p.what != What::Restarted { " (over)" } else { "" };
+            println!("  unifi           : {}{port}: {what}{over}", self.name(p.device));
+        }
+    }
+
+    /// `/api/status` `unifi.problems`: those now, then the last ones.
+    fn problems_json(&self) -> String {
+        let now = now_ms();
+        let ago = |t: u64| now.saturating_sub(t) / 1000;
+        let of = |p: &Problem| {
+            format!(
+                "{{\"what\":\"{}\",\"device\":\"{}\",\"port\":{},\"from_s\":{},\"to_s\":{},\"a\":{},\"b\":{}}}",
+                p.what.name(),
+                mac_text(p.device),
+                p.port,
+                ago(p.since_ms),
+                p.until_ms.map_or("null".into(), |t| format!("{}", ago(t))),
+                p.a,
+                p.b
+            )
+        };
+        self.warn.current().chain(self.warn.past()).map(of).collect::<Vec<_>>().join(",")
+    }
+
+    /// `/api/unifi/channels`: what each radio of the access points hears.
+    pub fn channels_json(&self) -> String {
+        let mut list = Vec::new();
+        for (d, r) in self.control.devices().filter_map(|d| Some((d, d.report.as_ref()?))) {
+            for radio in &r.radios {
+                let heard: Vec<String> = radio
+                    .heard
+                    .iter()
+                    .filter(|h| h.channel > 0)
+                    .map(|h| {
+                        format!(
+                            "{{\"ssid\":{},\"bssid\":\"{}\",\"channel\":{},\"width\":{},\"signal\":{},\"age_s\":{}}}",
+                            json_str(&h.ssid),
+                            mac_text(h.bssid),
+                            h.channel,
+                            h.width,
+                            h.signal,
+                            h.age_secs
+                        )
+                    })
+                    .collect();
+                let measured: Vec<String> = radio.measured.iter().filter(|m| m.channel > 0).map(|m| format!("[{},{},{}]", m.channel, m.width, m.busy)).collect();
+                list.push(format!(
+                    "{{\"mac\":\"{}\",\"band\":{},\"heard\":[{}],\"measured\":[{}],\"measured_s\":{}}}",
+                    mac_text(d.mac()),
+                    json_str(&radio.band),
+                    heard.join(","),
+                    measured.join(","),
+                    radio.measured_secs
+                ));
+            }
+        }
+        format!("{{\"radios\":[{}]}}", list.join(","))
     }
 
     /// Clients that are weak where they are and were not elsewhere
@@ -1110,7 +1237,7 @@ impl Unifi {
                     })
                     .collect();
                 let radios: Vec<String> =
-                    r.map_or(&[][..], |r| &r.radios).iter().map(|r| format!("{{\"band\":{},\"busy\":{}}}", json_str(&r.band), r.air.busy)).collect();
+                    r.map_or(&[][..], |r| &r.radios).iter().map(|r| format!("{{\"band\":{},\"busy\":{},\"others\":{}}}", json_str(&r.band), r.air.busy, r.air.others)).collect();
                 let wifis: Vec<String> = r.map_or(&[][..], |r| &r.wifis).iter().filter(|w| w.usage != "uplink").map(wifi_json).collect();
                 // The parent's end of the mesh link it hangs on.
                 let joined = r.and_then(|r| r.wifis.iter().find(|w| w.usage == "uplink" && w.up && w.bssid != [0; 6]));
@@ -1140,11 +1267,12 @@ impl Unifi {
             })
             .collect();
         format!(
-            "{{\"networks\":[{}],\"can_adopt\":{},\"ssh\":{},\"devices\":[{}],\"reports\":{},\"announcements\":{},\"waiting\":[{}]}}",
+            "{{\"networks\":[{}],\"can_adopt\":{},\"ssh\":{},\"devices\":[{}],\"problems\":[{}],\"reports\":{},\"announcements\":{},\"waiting\":[{}]}}",
             nets.join(","),
             self.no_keys.is_none(),
             config::get().unifi.ssh_password_hash.is_some(),
             devices.join(","),
+            self.problems_json(),
             self.reports,
             self.announcements,
             waiting.join(",")
