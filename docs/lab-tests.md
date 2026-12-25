@@ -732,6 +732,9 @@ direction moved under 1 Mbit/s.
   With `UNIFI_TEST_TAKE=1` too: its old Wi-Fi read (§15), one with another encryption or an unknown
   VLAN left out (controls), then saved and sent. With `UNIFI_TEST_RADIO=1` as well: one without a
   cable (§18), sent nothing without Mesh Connect (control), still there after it with it.
+- `UNIFI_TEST_ROAM=1 scripts/unifi-test.sh` (7 minutes): a client that was heard well at one
+  access point and is weak at another one is disconnected there once, after 5 minutes (control: not
+  after 4).
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
   servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its
   RTC was checked against a stratum 2 source an hour ago; it logs that it holds the RTC's time and

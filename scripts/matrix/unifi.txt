@@ -24,3 +24,4 @@ mdns                     LAB_SHAPE_KBIT=0 LAB_MDNS=1 scripts/lab-test.sh
 dns-views                LAB_SHAPE_KBIT=0 LAB_DNS_VIEWS=1 scripts/lab-test.sh
 wan-only                 scripts/wan-only-test.sh
 lab                solo  scripts/lab-test.sh
+roam                     UNIFI_TEST_ROAM=1 scripts/unifi-test.sh

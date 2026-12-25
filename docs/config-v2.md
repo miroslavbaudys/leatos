@@ -137,6 +137,7 @@ target6 = "2606:4700:4700::1111" # the same, IPv6; pinged while the WAN has a gl
 [unifi]                     # left out while off (docs/unifi-devices.md)
 enabled = true              # look for UniFi devices; default false; live
 history_days = 30           # where Wi-Fi clients were (§23): days kept, 0-31; 0: a day, not on disk
+reconnect_below = -75       # a weak Wi-Fi client is disconnected (§24), dBm; default: never
 # ssh_password = "..."      # of configured devices (user leatos); a secret, kept with its hash
 
 # [[unifi.device]]          # a switch whose ports are set from here (unifi-devices.md §2, §8)

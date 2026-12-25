@@ -122,13 +122,13 @@
   /* Editable rows: checkboxes, counters and text centred on the inputs. */
   form.cfg td { vertical-align:middle; }
   #leases button.plain { padding:2px 8px; }
-  #leases th > button.sort { all:unset; cursor:pointer; white-space:nowrap; border-radius:4px; }
-  #leases th > button.sort:hover, #leases th[aria-sort] > button.sort { color:var(--fg); }
-  #leases th[aria-sort] > button.sort { font-weight:600; }
-  #leases th > button.sort:focus-visible { outline:2px solid var(--accent); }
-  #leases th > button.sort::after { content:"↕"; margin-left:4px; opacity:.35; font-size:11px; }
-  #leases th[aria-sort=ascending] > button.sort::after { content:"▲"; opacity:1; color:var(--accent); }
-  #leases th[aria-sort=descending] > button.sort::after { content:"▼"; opacity:1; color:var(--accent); }
+  :is(#leases, .ulist) th > button.sort { all:unset; cursor:pointer; white-space:nowrap; border-radius:4px; }
+  :is(#leases, .ulist) th > button.sort:hover, :is(#leases, .ulist) th[aria-sort] > button.sort { color:var(--fg); }
+  :is(#leases, .ulist) th[aria-sort] > button.sort { font-weight:600; }
+  :is(#leases, .ulist) th > button.sort:focus-visible { outline:2px solid var(--accent); }
+  :is(#leases, .ulist) th > button.sort::after { content:"↕"; margin-left:4px; opacity:.35; font-size:11px; }
+  :is(#leases, .ulist) th[aria-sort=ascending] > button.sort::after { content:"▲"; opacity:1; color:var(--accent); }
+  :is(#leases, .ulist) th[aria-sort=descending] > button.sort::after { content:"▼"; opacity:1; color:var(--accent); }
   #wgconf { font:12px/1.4 ui-monospace, monospace; white-space:pre; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; overflow-x:auto; margin:0; }
   #wgqr svg { display:block; max-width:100%; height:auto; background:#fff; }
   /* Peers: a card each. Its fields with their labels flow and wrap (a phone gets one or two
@@ -878,6 +878,10 @@
         <div id="unifilogin"></div>
         <div class="form"><label>New password (8–128 characters)<input id="unifissh" data-path="unifi.ssh_password" data-secret data-opt type="password" autocomplete="new-password" placeholder="empty = keep"></label></div>
         <p class="hint">Stored in the router's configuration so that it can be shown here, and part of a full backup; the devices get only a hash. The console command <code>config set unifi.ssh_password = ""</code> removes it.</p>
+      </div>
+      <div class="card"><h3>Automatic reconnect</h3>
+        <p class="hint">Some devices hold on to a weak access point although a better one is near. The router then disconnects one for a moment, so that it chooses again; the device decides where it goes. Only if its signal was weak for 5 minutes and the <a href="#/unifi/clients">history</a> shows it clearly better at another access point that works now. At most once an hour per device, less and less often if it does not help.</p>
+        <div class="form"><label>When the signal is<select data-path="unifi.reconnect_below" data-num data-opt data-default=""><option value="">Off</option><option value="-70">below -70 dBm (sooner)</option><option value="-75">below -75 dBm (weak)</option><option value="-80">below -80 dBm (very weak only)</option></select></label></div>
       </div>
       <div class="card"><h3>Wi-Fi client history</h3>
         <p class="hint">At which access point each device was and how good its signal was (<a href="#/unifi/clients">Clients</a>). It also tells who was at home when. With a data partition (Disk page) it is saved every hour and before a restart; without one a restart clears it.</p>
@@ -5485,6 +5489,7 @@
   var ASK_MS = 1e4;
   var seenClients = null;
   var stays = null;
+  var tries = [];
   var askedMs = 0;
   var noClients = "";
   var onDisk = true;
@@ -5497,8 +5502,10 @@
       if (mac !== openClient) return;
       noClients = r4.ok ? "" : j4.error;
       if (r4.ok) onDisk = j4.saved !== false;
-      if (r4.ok) if (mac) stays = j4.stays;
-      else seenClients = j4.clients;
+      if (r4.ok) if (mac) {
+        stays = j4.stays;
+        tries = j4.tries ?? [];
+      } else seenClients = j4.clients;
     } catch {
       noClients = "The router does not answer.";
     }
@@ -5509,8 +5516,35 @@
   var apColor = (mac) => COLORS[(last?.unifi?.devices ?? []).filter(isAp).map((d4) => d4.mac).sort().indexOf(mac)] ?? "var(--muted)";
   var span = (s4) => dur(Math.max(0, s4.from_s - s4.to_s));
   var clientText = (mac) => clientName(mac) || (last?.unifi?.devices ?? []).flatMap((d4) => d4.wifis ?? []).flatMap((w4) => w4.clients).find((c4) => c4.mac === mac)?.hostname;
-  function SeenClients({ list }) {
-    const rows = list.map((c4) => ({ c: c4, name: clientText(c4.mac) })).sort((a5, b3) => Number(b3.c.on) - Number(a5.c.on) || (a5.c.on ? (a5.c.signal ?? 0) - (b3.c.signal ?? 0) : a5.c.to_s - b3.c.to_s) || byMac(a5.c, b3.c));
+  var SEEN_COLS = [
+    { k: "name", label: "Client", key: (c4) => c4.name.toLowerCase() || "￿" },
+    { k: "ap", label: "Access point", key: (c4) => `${apName(c4.ap).toLowerCase()} ${c4.ap}` },
+    { k: "for", label: "Connected for", key: (c4) => c4.on ? c4.from_s : 1e9 + c4.to_s },
+    { k: "signal", label: "Signal", key: (c4) => c4.signal ?? 0 },
+    { k: "moves", label: "Moves", key: (c4) => c4.moves, down: true, title: "How often it changed the access point in the last 24 hours" }
+  ];
+  var SHOW = [["", "All"], ["on", "Connected"], ["weak", "Weak"]];
+  var seenView = (() => {
+    const [k4, dir] = (store.get("unifi.clients.sort") ?? "").split(":"), known = SEEN_COLS.some((c4) => c4.k === k4);
+    return { q: "", ap: "", show: "", k: known ? k4 : "ap", dir: known && dir === "-1" ? -1 : 1 };
+  })();
+  function setSeen(f5) {
+    seenView = { ...seenView, ...f5 };
+    drawClients();
+  }
+  function sortSeen(c4) {
+    setSeen(c4.k === seenView.k ? { dir: -seenView.dir } : { k: c4.k, dir: c4.down ? -1 : 1 });
+    store.set("unifi.clients.sort", `${seenView.k}:${seenView.dir}`);
+  }
+  function SeenClients({ list, view: v4 }) {
+    const aps = [...new Set(list.map((c4) => c4.ap))].map((ap2) => [ap2, apName(ap2)]).sort((a5, b3) => a5[1].localeCompare(b3[1]) || (a5[0] < b3[0] ? -1 : 1));
+    const ap = aps.some(([a5]) => a5 === v4.ap) ? v4.ap : "", q2 = v4.q.trim().toLowerCase(), key = SEEN_COLS.find((c4) => c4.k === v4.k).key;
+    const all = list.map((c4) => ({ ...c4, name: clientText(c4.mac) ?? "" }));
+    const rows = all.filter((c4) => (!ap || c4.ap === ap) && (!v4.show || c4.on && (v4.show === "on" || (c4.signal ?? 0) < WEAK)) && (!q2 || [c4.name, c4.mac, c4.ssid, leaseOf(c4.mac)?.ip].some((t4) => (t4 ?? "").toLowerCase().includes(q2))));
+    rows.sort((a5, b3) => {
+      const x4 = key(a5), y5 = key(b3);
+      return (x4 < y5 ? -1 : x4 > y5 ? 1 : 0) * v4.dir || Number(b3.on) - Number(a5.on) || a5.name.localeCompare(b3.name) || byMac(a5, b3);
+    });
     return /* @__PURE__ */ a2("div", { class: "card", children: [
       /* @__PURE__ */ a2("h3", { children: [
         "Wi-Fi clients ",
@@ -5520,44 +5554,80 @@
         ] })
       ] }),
       /* @__PURE__ */ a2("p", { class: "hint", children: [
-        "Every device seen on your Wi-Fi, the weakest first. ",
+        "Every device seen on your Wi-Fi. ",
         onDisk ? "" : "In memory only: a restart of the router starts it anew. ",
         "How long it is kept: ",
         /* @__PURE__ */ a2("a", { href: "#/unifi/settings", children: "Settings" }),
         "."
       ] }),
-      !list.length ? /* @__PURE__ */ a2("p", { class: "hint", children: "None seen yet." }) : /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "ulist", children: [
-        /* @__PURE__ */ a2("tr", { children: ["Client", "Access point", "Connected for", "Signal", "Moves", ""].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
-        rows.map(({ c: c4, name: name2 }) => /* @__PURE__ */ a2("tr", { class: "orow", "data-mac": c4.mac, onClick: (e4) => {
-          if (!e4.target.closest("a")) goTo(`client/${c4.mac}`);
-        }, children: [
-          /* @__PURE__ */ a2("td", { class: "oname", children: [
-            /* @__PURE__ */ a2("a", { href: `#/unifi/client/${c4.mac}`, children: name2 || "no name" }),
-            /* @__PURE__ */ a2("small", { class: "mono", children: c4.mac })
+      !list.length ? /* @__PURE__ */ a2("p", { class: "hint", children: "None seen yet." }) : /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2("div", { class: "row toolbar", children: [
+          /* @__PURE__ */ a2("label", { class: "search", children: [
+            /* @__PURE__ */ a2("svg", { class: "i", viewBox: "0 0 24 24", "aria-hidden": "true", children: /* @__PURE__ */ a2("path", { d: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4" }) }),
+            /* @__PURE__ */ a2("input", { type: "search", placeholder: "Name, address, MAC or Wi-Fi", "aria-label": "Filter Wi-Fi clients", value: v4.q, onInput: (e4) => setSeen({ q: e4.currentTarget.value }) })
           ] }),
-          /* @__PURE__ */ a2("td", { children: [
-            apName(c4.ap),
-            /* @__PURE__ */ a2("small", { children: [
-              c4.ssid,
-              " ",
-              band(c4.band)
-            ] })
+          aps.length > 1 && /* @__PURE__ */ a2(Seg2, { label: "Access point", opts: [["", "All"], ...aps], value: ap, pick: (x4) => setSeen({ ap: x4 }) }),
+          /* @__PURE__ */ a2(Seg2, { label: "Which", opts: SHOW, value: v4.show, pick: (x4) => setSeen({ show: x4 }) }),
+          rows.length < list.length && /* @__PURE__ */ a2("span", { class: "muted", children: [
+            rows.length,
+            " of ",
+            list.length
+          ] })
+        ] }),
+        !rows.length ? /* @__PURE__ */ a2("p", { class: "hint", children: "None of them matches." }) : /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "ulist", children: [
+          /* @__PURE__ */ a2("tr", { children: [
+            SEEN_COLS.map((c4) => /* @__PURE__ */ a2("th", { title: c4.title, "aria-sort": c4.k !== v4.k ? void 0 : v4.dir > 0 ? "ascending" : "descending", children: /* @__PURE__ */ a2("button", { type: "button", class: "sort", "data-sort": c4.k, onClick: () => sortSeen(c4), children: c4.label }) })),
+            /* @__PURE__ */ a2("th", {})
           ] }),
-          /* @__PURE__ */ a2("td", { class: "nowrap", children: c4.on ? dur(c4.from_s) : /* @__PURE__ */ a2("span", { class: "muted", children: [
-            "left ",
-            dur(c4.to_s),
-            " ago"
-          ] }) }),
-          /* @__PURE__ */ a2(Signal, { dbm: c4.signal ?? 0 }),
-          /* @__PURE__ */ a2("td", { title: "How often it changed the access point in the last 24 hours", children: c4.moves }),
-          /* @__PURE__ */ a2("td", { class: "ugo", "aria-hidden": "true", children: "›" })
-        ] }, c4.mac))
-      ] }) })
+          rows.map((c4) => /* @__PURE__ */ a2("tr", { class: "orow", "data-mac": c4.mac, onClick: (e4) => {
+            if (!e4.target.closest("a")) goTo(`client/${c4.mac}`);
+          }, children: [
+            /* @__PURE__ */ a2("td", { class: "oname", children: [
+              /* @__PURE__ */ a2("a", { href: `#/unifi/client/${c4.mac}`, children: c4.name || "no name" }),
+              /* @__PURE__ */ a2("small", { class: "mono", children: c4.mac })
+            ] }),
+            /* @__PURE__ */ a2("td", { children: [
+              apName(c4.ap),
+              /* @__PURE__ */ a2("small", { children: [
+                c4.ssid,
+                " ",
+                band(c4.band)
+              ] })
+            ] }),
+            /* @__PURE__ */ a2("td", { class: "nowrap", children: c4.on ? dur(c4.from_s) : /* @__PURE__ */ a2("span", { class: "muted", children: [
+              "left ",
+              dur(c4.to_s),
+              " ago"
+            ] }) }),
+            /* @__PURE__ */ a2(Signal, { dbm: c4.signal ?? 0 }),
+            /* @__PURE__ */ a2("td", { children: c4.moves }),
+            /* @__PURE__ */ a2("td", { class: "ugo", "aria-hidden": "true", children: "›" })
+          ] }, c4.mac))
+        ] }) })
+      ] })
     ] });
   }
   var PERIODS = [["1", "24 hours"], ["7", "7 days"], ["31", "All"]];
   var lately = (list, days) => list.filter((s4) => s4.to_s <= days * 86400).map((s4) => ({ ...s4, signals: s4.signals?.filter((p4) => p4[0] <= days * 86400) }));
-  function ClientView({ mac, list: all, days }) {
+  var cameOf = (t4) => t4.outcome === "open" ? /* @__PURE__ */ a2("span", { class: "muted", children: "Not known yet" }) : t4.outcome === "better" ? /* @__PURE__ */ a2($2, { children: [
+    /* @__PURE__ */ a2("span", { class: "pill ok", children: "Helped" }),
+    " ",
+    apName(t4.to),
+    ", ",
+    t4.to_signal,
+    " dBm"
+  ] }) : t4.outcome === "no better" ? /* @__PURE__ */ a2($2, { children: [
+    /* @__PURE__ */ a2("span", { class: "pill", children: "No better" }),
+    " ",
+    apName(t4.to),
+    ", ",
+    t4.to_signal,
+    " dBm"
+  ] }) : t4.outcome === "same" ? /* @__PURE__ */ a2($2, { children: [
+    /* @__PURE__ */ a2("span", { class: "pill", children: "Did not help" }),
+    " The same access point again"
+  ] }) : /* @__PURE__ */ a2($2, { children: /* @__PURE__ */ a2("span", { class: "pill", children: "Not seen again" }) });
+  function ClientView({ mac, list: all, tries: tries2, days }) {
     const now2 = all?.[all.length - 1], older = all?.some((s4) => s4.from_s > 86400), list = all && lately(all, older ? Number(days) : 31), used = [...new Set((list ?? []).map((s4) => s4.ap))].sort();
     const at = now2?.on ? last?.unifi?.devices?.find((d4) => d4.mac === now2.ap) : void 0;
     return /* @__PURE__ */ a2($2, { children: [
@@ -5610,6 +5680,32 @@
             ] }))
           ] }) })
         ] })
+      ] }),
+      all && tries2.length > 0 && /* @__PURE__ */ a2("div", { class: "card", children: [
+        /* @__PURE__ */ a2("h3", { children: "Automatic reconnects" }),
+        /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab tries", children: [
+          /* @__PURE__ */ a2("tr", { children: ["When", "It was at", "Better before at", "Result"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+          [...tries2].reverse().map((t4) => /* @__PURE__ */ a2("tr", { children: [
+            /* @__PURE__ */ a2("td", { class: "nowrap", children: when2(t4.ago_s) }),
+            /* @__PURE__ */ a2("td", { children: [
+              apName(t4.from),
+              ", ",
+              t4.signal,
+              " dBm"
+            ] }),
+            /* @__PURE__ */ a2("td", { children: [
+              apName(t4.hope),
+              ", ",
+              t4.hoped,
+              " dBm"
+            ] }),
+            /* @__PURE__ */ a2("td", { children: cameOf(t4) })
+          ] }))
+        ] }) }),
+        /* @__PURE__ */ a2("p", { class: "hint", children: [
+          "The last ones since the router started. ",
+          /* @__PURE__ */ a2("a", { href: "#/unifi/settings", children: "Settings" })
+        ] })
       ] })
     ] });
   }
@@ -5618,7 +5714,7 @@
     if (last?.unifi && Date.now() - askedMs >= ASK_MS && !document.hidden) askClients();
     J(/* @__PURE__ */ a2($2, { children: [
       noClients && /* @__PURE__ */ a2("p", { class: "msg err", children: noClients }),
-      openClient ? /* @__PURE__ */ a2(ClientView, { mac: openClient, list: stays, days: period }, openClient) : seenClients ? /* @__PURE__ */ a2(SeenClients, { list: seenClients }) : null
+      openClient ? /* @__PURE__ */ a2(ClientView, { mac: openClient, list: stays, tries, days: period }, openClient) : seenClients ? /* @__PURE__ */ a2(SeenClients, { list: seenClients, view: seenView }) : null
     ] }), $("unifitabclients"));
   }
   $("unificlear").onclick = async () => {
@@ -8241,7 +8337,7 @@ AllowedIPs = ${allowed}
     else if (c4.unifi) delete c4.unifi.wifi;
     if (c4.unifi?.mesh && !c4.unifi.mesh.ssid) delete c4.unifi.mesh;
     if (c4.unifi?.history_days === 30) delete c4.unifi.history_days;
-    if (c4.unifi && !c4.unifi.enabled && c4.unifi.history_days === void 0 && !c4.unifi.device && !c4.unifi.ssh_password && !c4.unifi.country && !c4.unifi.wifi && !c4.unifi.mesh) delete c4.unifi;
+    if (c4.unifi && !c4.unifi.enabled && c4.unifi.history_days === void 0 && c4.unifi.reconnect_below === void 0 && !c4.unifi.device && !c4.unifi.ssh_password && !c4.unifi.country && !c4.unifi.wifi && !c4.unifi.mesh) delete c4.unifi;
     readTrafficSkip(c4);
     if (c4.system && !Object.keys(c4.system).length) delete c4.system;
     setp(c4, "time.ntp_servers", $("ntp").value.split(",").map((x4) => x4.trim()).filter((x4) => x4));

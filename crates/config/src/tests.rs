@@ -3113,6 +3113,10 @@ fn unifi_client_history_days() {
         let valid = c.with_assignment(&format!("unifi.history_days = {days}")).is_ok_and(|c| c.unifi.history_days() == days && c.validate().is_ok());
         assert_eq!(valid, ok, "{days}");
     }
+    assert_eq!(c.unifi.reconnect_below, None, "off");
+    for (dbm, ok) in [(-90, true), (-60, true), (-91, false), (-59, false), (75, false)] {
+        assert_eq!(c.with_assignment(&format!("unifi.reconnect_below = {dbm}")).is_ok_and(|c| c.validate().is_ok()), ok, "{dbm}");
+    }
 }
 
 #[test]

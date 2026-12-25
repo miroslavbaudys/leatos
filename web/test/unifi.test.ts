@@ -421,7 +421,22 @@ test("Clients: all of the last day, and where one was", async () => {
     assert.ok(!view().hidden);
     const rows = [...view().querySelectorAll("tr.orow")].map((r: any) => r.textContent);
     assert.equal(rows.length, 2);
-    assert.match(rows[0], /Office.*-56 dBm2/); assert.match(rows[1], /Garden.*left .* ago.*-80 dBm0/);
+    // By access point unless asked otherwise.
+    assert.match(rows[0], /Garden.*left .* ago.*-80 dBm0/); assert.match(rows[1], /Office.*-56 dBm2/);
+    const macs = () => [...view().querySelectorAll("tr.orow")].map((r: any) => r.dataset.mac), click = async (e: any) => { e.click(); await wait(); };
+    const head = (k: string) => view().querySelector(`[data-sort="${k}"]`), pick = (t: string) => [...view().querySelectorAll(".seg button")].filter((b: any) => b.textContent === t).at(-1);
+    await click(head("ap")); assert.deepEqual(macs(), [phone, lamp], "again: the other way");
+    await click(head("signal")); assert.deepEqual(macs(), [lamp, phone], "the weakest first");
+    await click(head("moves")); assert.deepEqual(macs(), [phone, lamp], "the most first");
+    assert.equal(head("moves").closest("th").getAttribute("aria-sort"), "descending");
+    await click(pick("Garden")); assert.deepEqual(macs(), [lamp]); assert.match(view().textContent, /1 of 2/);
+    await click(pick("Connected")); assert.deepEqual(macs(), []); assert.match(view().textContent, /None of them matches/);
+    await click(view().querySelector(".seg button")); assert.deepEqual(macs(), [phone]);
+    await click(pick("All"));
+    const q = view().querySelector("input[type=search]");
+    q.value = "00:A2"; q.dispatchEvent(new (window as any).Event("input", { bubbles: true })); await wait();
+    assert.deepEqual(macs(), [lamp]);
+    q.value = ""; q.dispatchEvent(new (window as any).Event("input", { bubbles: true })); await wait();
     show(st); await wait();
     assert.equal(asked.length, 1, "not with every status");
     view().querySelector(`tr[data-mac="${phone}"]`).click(); await wait();
@@ -440,7 +455,14 @@ test("Clients: all of the last day, and where one was", async () => {
     assert.equal(rowsNow(), 1); assert.match(view().querySelector("svg").textContent, /1 hour ago/);
     ([...view().querySelectorAll(".seg button")].find((b: any) => b.textContent === "All") as any).click(); await wait();
     assert.equal(rowsNow(), 2); assert.match(view().querySelector("svg").textContent, /14 days ago/);
+    assert.doesNotMatch(view().textContent, /Automatic reconnects/, "none yet");
+    const at0 = answers[`/api/unifi/clients?mac=${encodeURIComponent(phone)}`];
+    at0.tries = [{ ago_s: 9000, from: b, signal: -80, hope: a, hoped: -56, outcome: "same", to: null, to_signal: 0 }, { ago_s: 900, from: b, signal: -79, hope: a, hoped: -56, outcome: "better", to: a, to_signal: -57 }];
+    goTo(`client/${phone}`); await wait();
+    const tried = [...view().querySelectorAll("table.tries tr")].slice(1).map((r: any) => r.textContent);
+    assert.match(tried[0], /Garden, -79 dBmOffice, -56 dBmHelped Office, -57 dBm$/); assert.match(tried[1], /Did not help The same access point again$/);
     goTo("client/02:00:00:00:00:ff"); await wait();
+    assert.doesNotMatch(view().textContent, /Automatic reconnects/, "not of the one before");
     assert.doesNotMatch(view().textContent, /Office/, "not the one before");
   } finally { g.fetch = was; goTo(""); }
 });

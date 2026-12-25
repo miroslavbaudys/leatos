@@ -44,6 +44,7 @@ use proto_http::api::UnifiAct;
 use proto_http::{Method, Parser, json_str};
 use proto_tcp::{Handle, Socket, State, Tcp};
 use unifi_control::history::{DAY_MS, History, ON_MS, Stay};
+use unifi_control::roam::{self, Outcome, Roam};
 use unifi_control::{ap, import, import_ap};
 use unifi_control::switch::{self, Login, Support};
 use unifi_control::{Check, Control, ControlError, Delivery, Now, Place, Saved, saved};
@@ -80,6 +81,7 @@ const HARD_MS: u64 = 15_000;
 
 /// A change of the keys that can wait (a device used its new one, or is
 /// gone) is tried again after this when the store fails.
+const ROAM_MS: u64 = 10_000;
 const SAVE_AGAIN_MS: u64 = 60_000;
 
 /// The devices stored; none without the area.
@@ -317,6 +319,9 @@ pub struct Unifi {
     ap_keys: ApKeys,
     /// Where Wi-Fi clients were.
     pub seen: history::Seen,
+    /// Those disconnected because another access point heard them better.
+    roam: Roam,
+    roam_ms: u64,
     reports: u64,
     announcements: u64,
 }
@@ -423,7 +428,7 @@ fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), roam: Roam::default(), roam_ms: 0, reports: 0, announcements: 0 };
         local::ping_bind(PING_IDENT);
         me.reconfigure(hosts, links);
         me
@@ -769,6 +774,48 @@ impl Unifi {
                 _ => {}
             }
         }
+        self.roam();
+    }
+
+    /// Clients that are weak where they are and were not elsewhere
+    /// (`unifi.reconnect_below`), one at a time.
+    fn roam(&mut self) {
+        let now = now_ms();
+        if now < self.roam_ms {
+            return;
+        }
+        self.roam_ms = now + ROAM_MS;
+        let name = |c: &Control, mac: Mac| c.device(mac).and_then(|d| d.report.as_ref()).map(|r| r.hostname.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| mac_text(mac));
+        for (client, t) in self.roam.judge(&self.seen.history, now) {
+            let end = match t.outcome {
+                Outcome::Better(ap, v) => format!("now at {} with {v} dBm", name(&self.control, ap)),
+                Outcome::NotBetter(ap, v) => format!("now at {} with {v} dBm, no better", name(&self.control, ap)),
+                Outcome::Same => "at the same access point again".into(),
+                Outcome::Gone | Outcome::Open => "not seen again".into(),
+            };
+            println!("  unifi           : {} after its reconnect: {end}", mac_text(client));
+        }
+        let Some(limit) = config::get().unifi.reconnect_below else { return };
+        // Those that report, and are not taking a configuration.
+        let fresh = |d: &&unifi_control::Device| d.wifi_ms.is_some_and(|t| now.saturating_sub(t) < ON_MS.cast_unsigned()) && !matches!(d.delivery(), Some(Delivery::Sent(_) | Delivery::Waiting));
+        let mut aps = Vec::new();
+        for d in self.control.devices().filter(fresh) {
+            if let Some(r) = &d.report {
+                aps.push(roam::Ap { mac: d.mac(), wifis: &r.wifis, up_secs: r.uptime_secs.try_into().unwrap_or(u32::MAX) });
+            }
+        }
+        let Some((client, t)) = self.roam.pick(&self.seen.history, &aps, limit, now) else { return };
+        if self.control.kick(t.from, client).is_ok() {
+            println!(
+                "  unifi           : {} reconnects: {} dBm at {}, {} dBm at {} before",
+                mac_text(client),
+                t.signal,
+                name(&self.control, t.from),
+                t.hoped,
+                name(&self.control, t.hope)
+            );
+            self.roam.asked(client, t);
+        }
     }
 
     /// (state, why) of a device's configuration.
@@ -930,6 +977,27 @@ impl Unifi {
 
     /// `/api/unifi/clients`: each client's last stay; of one (`mac`): all.
     pub fn clients_json(&self, mac: Option<Mac>) -> String {
+        let tries = |mac| {
+            let of = |t: &roam::Try| {
+                let (outcome, ap, signal) = match t.outcome {
+                    Outcome::Open => ("open", None, 0),
+                    Outcome::Better(ap, v) => ("better", Some(ap), v),
+                    Outcome::NotBetter(ap, v) => ("no better", Some(ap), v),
+                    Outcome::Same => ("same", None, 0),
+                    Outcome::Gone => ("gone", None, 0),
+                };
+                format!(
+                    "{{\"ago_s\":{},\"from\":\"{}\",\"signal\":{},\"hope\":\"{}\",\"hoped\":{},\"outcome\":\"{outcome}\",\"to\":{},\"to_signal\":{signal}}}",
+                    now_ms().cast_signed().saturating_sub(t.at_ms).max(0) / 1000,
+                    mac_text(t.from),
+                    t.signal,
+                    mac_text(t.hope),
+                    t.hoped,
+                    ap.map_or("null".into(), |a| json_str(&mac_text(a)))
+                )
+            };
+            self.roam.tries(mac).iter().map(of).collect::<Vec<_>>().join(",")
+        };
         let now = now_ms();
         let ago = |t: i64| now.cast_signed().saturating_sub(t).max(0) / 1000;
         // `last`: it can still be there.
@@ -964,7 +1032,7 @@ impl Unifi {
             };
             history.clients().filter_map(of).collect()
         };
-        format!("{{\"saved\":{},\"{}\":[{}]}}", self.seen.saved(), if mac.is_some() { "stays" } else { "clients" }, list.join(","))
+        format!("{{\"saved\":{},\"tries\":[{}],\"{}\":[{}]}}", self.seen.saved(), mac.filter(|_| !history::clearing()).map(tries).unwrap_or_default(), if mac.is_some() { "stays" } else { "clients" }, list.join(","))
     }
 
     /// `/api/status` `unifi`; `null` while it is off.

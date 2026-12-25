@@ -1643,10 +1643,15 @@ pub struct Unifi {
     /// partition; 0: for a day, in memory only. Without: 30.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history_days: Option<u32>,
+    /// A Wi-Fi client heard worse than this (dBm) for minutes is disconnected
+    /// if another access point heard it clearly better before; without: never.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reconnect_below: Option<i32>,
 }
 
 impl Unifi {
     pub const MAX_HISTORY_DAYS: u32 = 31;
+    pub const RECONNECT_BELOW: core::ops::RangeInclusive<i32> = -90..=-60;
 
     pub fn history_days(&self) -> u32 {
         self.history_days.unwrap_or(30)

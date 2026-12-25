@@ -38,6 +38,7 @@ pub mod ap;
 pub mod history;
 pub mod import;
 pub mod import_ap;
+pub mod roam;
 pub mod saved;
 pub mod switch;
 #[cfg(test)]

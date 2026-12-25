@@ -875,6 +875,10 @@ fn unifi_wifi(c: &Config, x: &mut Issues) {
     if u.history_days() > crate::Unifi::MAX_HISTORY_DAYS {
         x.add("unifi.history_days", format!("must be 0-{} days", crate::Unifi::MAX_HISTORY_DAYS));
     }
+    let r = crate::Unifi::RECONNECT_BELOW;
+    if u.reconnect_below.is_some_and(|v| !r.contains(&v)) {
+        x.add("unifi.reconnect_below", format!("must be {} to {} dBm", r.start(), r.end()));
+    }
     let ascii = |s: &str| s.bytes().all(|b| (b' '..=b'~').contains(&b)) && s.trim() == s;
     let name = |x: &mut Issues, at: &str, s: &str| {
         if !(1..=32).contains(&s.len()) || !ascii(s) {

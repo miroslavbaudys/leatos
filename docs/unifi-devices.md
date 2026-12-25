@@ -697,6 +697,26 @@ Order of work: A = 4, 2; B = 5, 1; C = 3, 7; D = 8, 6 once their settings are kn
 - **`GET /api/unifi/clients`** (login): each client's last stay and its moves; with `?mac=` all its
   stays. The page asks every 10 s while its *Clients* tab (`#/unifi/clients`, `#/unifi/client/MAC`)
   is shown; it is not in `/api/status`.
+- **The list** is by access point; click a heading to sort by it, again to reverse (the browser
+  remembers it). Filters: text, access point, connected or weak ones only.
 - **Not seen on real access points yet**: how long they list a client that left.
 - **Tests**: `history::tests`, fuzz `unifi_control`, `web/test/unifi.test.ts`,
   `scripts/unifi-test.sh` with an access point.
+
+## 24. A weak client connects again by itself: as built in QEMU (2026-12-25)
+
+- **Setting**: `unifi.reconnect_below`, −90 to −60 dBm; left out (the default) it is off. On the
+  page in Settings.
+- **When** (`unifi_control::roam`): the client was below that for 5 minutes, all values of them;
+  and the last time it stayed at another access point for 10 minutes or longer, that one heard it at
+  least 10 dB better and 5 dB above the limit. That access point must report now, have the same Wi-Fi
+  up and run for 5 minutes. No access point says how well it would hear a client now, so for one that
+  is carried around this is a guess; the client chooses where it goes.
+- **How often**: one client a minute, the same one an hour after the last time at the earliest. If it
+  did not help, 2, 4, 8, 16, then 24 hours.
+- **Whether it helped** is looked at after 5 minutes: at another access point and 5 dB better. The
+  log and the client's page say so. The tries are in memory only: a restart starts the waiting anew.
+- **Never** the link of an access point by mesh: the history has only clients of the user networks.
+  Not from or to an access point that is taking a configuration.
+- **Tests**: `roam::tests`, fuzz `unifi_control`, `UNIFI_TEST_ROAM=1 scripts/unifi-test.sh`.
+  Not tried on real devices yet.

@@ -515,9 +515,24 @@ fn fake_cut_off(old: &Cfg, new: &Cfg) -> bool {
     ssh(old) == ssh(new) && was.iter().any(|(b, d)| !is.iter().any(|(x, _)| x == b) && is.iter().any(|(_, x)| x == d))
 }
 
+/// Its client as FILE says: dBm and since when (Unix time); empty: not there.
+/// The access point has been up for long.
+fn with_phone(wifi: &str, file: &str) -> String {
+    let said = fs::read_to_string(file).unwrap_or_default();
+    let Some(a) = wifi.find(r#"{"mac":"02:00:00:00:01:01""#) else { return wifi.into() };
+    let Some(b) = wifi[a..].find('}').map(|n| a + n + 1) else { return wifi.into() };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let there = said.split_once(' ').and_then(|(dbm, since)| {
+        let up = now.saturating_sub(since.trim().parse().ok()?);
+        Some(format!(r#"{{"mac":"02:00:00:00:01:01","hostname":"phone","signal":{dbm},"uptime":{up},"idletime":1}}"#))
+    });
+    format!(r#","uptime":90000{}{}{}"#, &wifi[..a], there.unwrap_or_default(), &wifi[b..])
+}
+
 fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     let (mut to, mut mac, mut key, mut refuse, mut sees, mut secs) = (None, [2, 0, 0, 0, 0, 8], Key::FACTORY, false, None, 60);
     let (mut model, mut count, mut poe, mut down) = (String::from("USC8"), 8u8, 0u8, None);
+    let mut phone: Option<String> = None;
     let (mut system, mut by_radio) = (Cfg::new(), false);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -532,6 +547,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             "--poe" => poe = num(&value(&mut args, &a)?)?,
             "--down" => down = Some(value(&mut args, &a)?),
             "--secs" => secs = num(&value(&mut args, &a)?)?,
+            "--phone" => phone = Some(value(&mut args, &a)?),
             _ => return Err(format!("{a}: unknown option")),
         }
     }
@@ -578,6 +594,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             let radio = |n: u8, band: &str, busy: u8| format!(r#"{{"name":"wifi{n}","radio":"{band}","builtin_ant_gain":4,"min_txpower":6,"max_txpower":22,"athstats":{{"cu_total":{busy}}}}}"#);
             let wifi = format!(r#","uplink":"{uplink}","radio_table":[{},{}],"vap_table":[{}]}}"#, radio(0, "ng", 41), radio(1, "na", 2), fake_wifi(&system));
             let wifi = wifi.replace("\"idletime\"", &format!("\"uptime\":{},\"idletime\"", start.elapsed().as_secs()));
+            let wifi = phone.as_ref().map_or(wifi.clone(), |f| with_phone(&wifi, f));
             json.push_str(if event { r#","inform_as_notif":true}"# } else { &wifi });
         }
         busy = u32::saturating_sub(busy, 1);

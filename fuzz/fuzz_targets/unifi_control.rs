@@ -10,7 +10,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use unifi_control::{ap, import_ap};
-use unifi_control::history::{History, DAY_MS, MAX_STAYS};
+use unifi_control::history::{History, DAY_MS, MAX_STAYS, ON_MS};
+use unifi_control::roam::{self, Outcome, Roam};
 use unifi_control::import::import;
 use unifi_control::switch::{self, Login, Net, Site, Wish};
 use unifi_control::{Control, Delivery, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, saved};
@@ -318,6 +319,7 @@ fn history(data: &[u8]) {
     }
     let days = 1 + i64::from(data.first().is_some_and(|b| b & 1 != 0)) * 29;
     let (mut h, mut now, mut boot) = (History::default(), 0u64, boot);
+    let mut r = Roam::default();
     h.keep(days as u32, 0);
     for d in data.as_chunks::<4>().0.iter().take(400) {
         let [who, up, idle, step] = *d;
@@ -327,12 +329,26 @@ fn history(data: &[u8]) {
         let w = Wifi { band: (if up & 1 == 0 { "na" } else { "ng" }).into(), usage: "user".into(), clients: vec![c], ..Wifi::default() };
         h.note([2, 0, 0, 0, 0, who >> 2 & 3], &[w], now);
         check(&h, now, days);
+        // Whom to disconnect: only who is there and was well heard at the other.
+        let there = [Wifi { ssid: String::new(), usage: "user".into(), up: true, ..Wifi::default() }];
+        let aps: Vec<roam::Ap> = (0..3).map(|n| roam::Ap { mac: [2, 0, 0, 0, 0, n], wifis: &there, up_secs: 400 }).collect();
+        for (m, t) in r.judge(&h, now) {
+            assert!(t.outcome != Outcome::Open && r.tries(m).last() == Some(&t));
+        }
+        if let Some((m, t)) = r.pick(&h, &aps, -75, now) {
+            let last = h.client(m).unwrap().last().unwrap();
+            assert!(t.from == last.ap && now.cast_signed() - last.to_ms < ON_MS && t.hope != t.from && t.hope[5] < 3);
+            assert!(t.signal < -75 && t.hoped >= t.signal + 10);
+            assert!(r.tries(m).last().is_none_or(|b| t.at_ms - b.at_ms >= roam::WAIT_MS), "too often");
+            r.asked(m, t);
+            assert!(r.tries(m).len() <= roam::MAX_TRIES);
+        }
         // The router restarts; some of its saved history is read late, or
         // the clock was wrong.
         if step == 77 {
             let (saved, late) = (h.save(boot), up & 2 != 0);
             boot += now.cast_signed() + if up & 4 != 0 { -5_000_000 } else { 20_000 };
-            (h, now) = (History::default(), 30_000);
+            (h, now, r) = (History::default(), 30_000, Roam::default());
             h.keep(days as u32, 0);
             if late {
                 let c = Client { mac: [2, 0, 0, 0, 1, who % 4], signal: -50, uptime_secs: uptime, ..Client::default() };

@@ -14,12 +14,12 @@ import { Check, Choice, changedPaths, FormFoot, List, OpenTable, Picks, Rows, Sw
 import type { Row } from "../components/edittable";
 import { COLORS, SignalChart, WEAK, when } from "../components/signalchart";
 import { cfgOrig, updatePending } from "../config";
-import { $, dur, el } from "../lib/util";
+import { $, dur, el, store } from "../lib/util";
 import { copyText } from "../lib/copy";
 import { readNets } from "./networks";
 import { Seg } from "./traffic";
 import type { UnifiDeviceCfg, UnifiPortCfg, UnifiRadioCfg, UnifiWifiCfg, WifiBand } from "../types/config";
-import type { Status, UnifiDevice, UnifiPort, UnifiSeen, UnifiStay, UnifiWaiting, UnifiWifi } from "../types/status";
+import type { Status, UnifiDevice, UnifiPort, UnifiSeen, UnifiStay, UnifiTry, UnifiWaiting, UnifiWifi } from "../types/status";
 
 type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick" | "restart" | "locate" | "unlocate" | "power";
 
@@ -735,7 +735,7 @@ function Others({ list, buttons }: { list: UnifiWaiting[]; buttons: (d: UnifiWai
 // ---- The SSH login of configured devices. The router sends the password only when asked for it.
 // ---- Where Wi-Fi clients were (GET /api/unifi/clients), asked for while they are shown
 const ASK_MS = 10_000;
-let seenClients: UnifiSeen[] = null, stays: UnifiStay[] = null, askedMs = 0, noClients = "", onDisk = true, period = "1";
+let seenClients: UnifiSeen[] = null, stays: UnifiStay[] = null, tries: UnifiTry[] = [], askedMs = 0, noClients = "", onDisk = true, period = "1";
 async function askClients() {
   const mac = openClient;
   askedMs = Date.now();
@@ -744,7 +744,7 @@ async function askClients() {
     if (mac !== openClient) return; // another one was opened meanwhile
     noClients = r.ok ? "" : j.error;
     if (r.ok) onDisk = j.saved !== false;
-    if (r.ok) if (mac) stays = j.stays; else seenClients = j.clients;
+    if (r.ok) if (mac) { stays = j.stays; tries = j.tries ?? []; } else seenClients = j.clients;
   } catch { noClients = "The router does not answer."; }
   draw();
 }
@@ -755,25 +755,63 @@ const apColor = (mac: string) => COLORS[(last?.unifi?.devices ?? []).filter(isAp
 const span = (s: { from_s: number; to_s: number }) => dur(Math.max(0, s.from_s - s.to_s));
 const clientText = (mac: string) => clientName(mac) || (last?.unifi?.devices ?? []).flatMap((d) => d.wifis ?? []).flatMap((w) => w.clients).find((c) => c.mac === mac)?.hostname;
 
-function SeenClients({ list }: { list: UnifiSeen[] }) {
-  // Those here now first, the weakest on top: what one looks for.
-  const rows = list.map((c) => ({ c, name: clientText(c.mac) })).sort((a, b) => Number(b.c.on) - Number(a.c.on) || (a.c.on ? (a.c.signal ?? 0) - (b.c.signal ?? 0) : a.c.to_s - b.c.to_s) || byMac(a.c, b.c));
+type SeenRow = UnifiSeen & { name: string };
+/** The sortable columns; `down`: the other way round first. */
+const SEEN_COLS: { k: string; label: string; key: (c: SeenRow) => string | number; down?: boolean; title?: string }[] = [
+  { k: "name", label: "Client", key: (c) => c.name.toLowerCase() || "\uffff" },
+  { k: "ap", label: "Access point", key: (c) => `${apName(c.ap).toLowerCase()} ${c.ap}` },
+  { k: "for", label: "Connected for", key: (c) => c.on ? c.from_s : 1e9 + c.to_s },
+  { k: "signal", label: "Signal", key: (c) => c.signal ?? 0 },
+  { k: "moves", label: "Moves", key: (c) => c.moves, down: true, title: "How often it changed the access point in the last 24 hours" },
+];
+const SHOW: [string, string][] = [["", "All"], ["on", "Connected"], ["weak", "Weak"]];
+interface SeenView { q: string; ap: string; show: string; k: string; dir: number }
+let seenView: SeenView = (() => {
+  const [k, dir] = (store.get("unifi.clients.sort") ?? "").split(":"), known = SEEN_COLS.some((c) => c.k === k);
+  return { q: "", ap: "", show: "", k: known ? k : "ap", dir: known && dir === "-1" ? -1 : 1 };
+})();
+/** A new object: a component whose props did not change is not drawn again. */
+function setSeen(f: Partial<SeenView>) { seenView = { ...seenView, ...f }; drawClients(); }
+function sortSeen(c: { k: string; down?: boolean }) {
+  setSeen(c.k === seenView.k ? { dir: -seenView.dir } : { k: c.k, dir: c.down ? -1 : 1 });
+  store.set("unifi.clients.sort", `${seenView.k}:${seenView.dir}`);
+}
+function SeenClients({ list, view: v }: { list: UnifiSeen[]; view: SeenView }) {
+  const aps = [...new Set(list.map((c) => c.ap))].map((ap): [string, string] => [ap, apName(ap)]).sort((a, b) => a[1].localeCompare(b[1]) || (a[0] < b[0] ? -1 : 1));
+  // One that nobody is at any more: all again.
+  const ap = aps.some(([a]) => a === v.ap) ? v.ap : "", q = v.q.trim().toLowerCase(), key = SEEN_COLS.find((c) => c.k === v.k).key;
+  const all = list.map((c): SeenRow => ({ ...c, name: clientText(c.mac) ?? "" }));
+  const rows = all.filter((c) => (!ap || c.ap === ap) && (!v.show || c.on && (v.show === "on" || (c.signal ?? 0) < WEAK))
+    && (!q || [c.name, c.mac, c.ssid, leaseOf(c.mac)?.ip].some((t) => (t ?? "").toLowerCase().includes(q))));
+  // Alike: those here now first, then by name.
+  rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * v.dir || Number(b.on) - Number(a.on) || a.name.localeCompare(b.name) || byMac(a, b); });
   return <div class="card"><h3>Wi-Fi clients <span class="pill">{list.filter((c) => c.on).length} now</span></h3>
-    <p class="hint">Every device seen on your Wi-Fi, the weakest first. {onDisk ? "" : "In memory only: a restart of the router starts it anew. "}How long it is kept: <a href="#/unifi/settings">Settings</a>.</p>
-    {!list.length ? <p class="hint">None seen yet.</p> : <div class="tw"><table class="ulist">
-      <tr>{["Client", "Access point", "Connected for", "Signal", "Moves", ""].map((h) => <th>{h}</th>)}</tr>
-      {rows.map(({ c, name }) => <tr key={c.mac} class="orow" data-mac={c.mac} onClick={(e) => { if (!(e.target as Element).closest("a")) goTo(`client/${c.mac}`); }}>
-        <td class="oname"><a href={`#/unifi/client/${c.mac}`}>{name || "no name"}</a><small class="mono">{c.mac}</small></td>
+    <p class="hint">Every device seen on your Wi-Fi. {onDisk ? "" : "In memory only: a restart of the router starts it anew. "}How long it is kept: <a href="#/unifi/settings">Settings</a>.</p>
+    {!list.length ? <p class="hint">None seen yet.</p> : <><div class="row toolbar">
+      <label class="search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4" /></svg>
+        <input type="search" placeholder="Name, address, MAC or Wi-Fi" aria-label="Filter Wi-Fi clients" value={v.q} onInput={(e) => setSeen({ q: (e.currentTarget as HTMLInputElement).value })} /></label>
+      {aps.length > 1 && <Seg label="Access point" opts={[["", "All"], ...aps]} value={ap} pick={(x) => setSeen({ ap: x })} />}
+      <Seg label="Which" opts={SHOW} value={v.show} pick={(x) => setSeen({ show: x })} />
+      {rows.length < list.length && <span class="muted">{rows.length} of {list.length}</span>}</div>
+    {!rows.length ? <p class="hint">None of them matches.</p> : <div class="tw"><table class="ulist">
+      <tr>{SEEN_COLS.map((c) => <th title={c.title} aria-sort={c.k !== v.k ? undefined : v.dir > 0 ? "ascending" : "descending"}><button type="button" class="sort" data-sort={c.k} onClick={() => sortSeen(c)}>{c.label}</button></th>)}<th></th></tr>
+      {rows.map((c) => <tr key={c.mac} class="orow" data-mac={c.mac} onClick={(e) => { if (!(e.target as Element).closest("a")) goTo(`client/${c.mac}`); }}>
+        <td class="oname"><a href={`#/unifi/client/${c.mac}`}>{c.name || "no name"}</a><small class="mono">{c.mac}</small></td>
         <td>{apName(c.ap)}<small>{c.ssid} {band(c.band)}</small></td>
         <td class="nowrap">{c.on ? dur(c.from_s) : <span class="muted">left {dur(c.to_s)} ago</span>}</td>
-        <Signal dbm={c.signal ?? 0} /><td title="How often it changed the access point in the last 24 hours">{c.moves}</td><td class="ugo" aria-hidden="true">›</td></tr>)}
-    </table></div>}
+        <Signal dbm={c.signal ?? 0} /><td>{c.moves}</td><td class="ugo" aria-hidden="true">›</td></tr>)}
+    </table></div>}</>}
   </div>;
 }
 const PERIODS: [string, string][] = [["1", "24 hours"], ["7", "7 days"], ["31", "All"]];
 /** The part of it in the last so many days. */
 const lately = (list: UnifiStay[], days: number) => list.filter((s) => s.to_s <= days * 86400).map((s) => ({ ...s, signals: s.signals?.filter((p) => p[0] <= days * 86400) }));
-function ClientView({ mac, list: all, days }: { mac: string; list: UnifiStay[] | null; days: string }) {
+/** What came of a try. */
+const cameOf = (t: UnifiTry) => t.outcome === "open" ? <span class="muted">Not known yet</span>
+  : t.outcome === "better" ? <><span class="pill ok">Helped</span> {apName(t.to)}, {t.to_signal} dBm</>
+  : t.outcome === "no better" ? <><span class="pill">No better</span> {apName(t.to)}, {t.to_signal} dBm</>
+  : t.outcome === "same" ? <><span class="pill">Did not help</span> The same access point again</> : <><span class="pill">Not seen again</span></>;
+function ClientView({ mac, list: all, tries, days }: { mac: string; list: UnifiStay[] | null; tries: UnifiTry[]; days: string }) {
   const now = all?.[all.length - 1], older = all?.some((s) => s.from_s > 86400), list = all && lately(all, older ? Number(days) : 31), used = [...new Set((list ?? []).map((s) => s.ap))].sort();
   const at = now?.on ? last?.unifi?.devices?.find((d) => d.mac === now.ap) : undefined;
   return <><a class="uback" href="#/unifi/clients">← All clients</a>
@@ -789,12 +827,16 @@ function ClientView({ mac, list: all, days }: { mac: string; list: UnifiStay[] |
       <tr>{["Access point", "Wi-Fi", "From", "For", "Signal", "Weakest", "Reconnects"].map((h) => <th>{h}</th>)}</tr>
       {[...list].reverse().map((s) => <tr><td><i class="dot" style={`background:${apColor(s.ap)}`}></i>{apLink(s.ap)}</td><td>{s.ssid}<small> {band(s.band)}</small></td>
         <td class="nowrap">{when(s.from_s)}</td><td class="nowrap">{span(s)}{s.on && <small> until now</small>}</td><Signal dbm={s.signal ?? 0} /><Signal dbm={s.worst} /><td>{s.again || "–"}</td></tr>)}
-    </table></div></div></>}</>;
+    </table></div></div></>}
+    {all && tries.length > 0 && <div class="card"><h3>Automatic reconnects</h3><div class="tw"><table class="etab tries">
+      <tr>{["When", "It was at", "Better before at", "Result"].map((h) => <th>{h}</th>)}</tr>
+      {[...tries].reverse().map((t) => <tr><td class="nowrap">{when(t.ago_s)}</td><td>{apName(t.from)}, {t.signal} dBm</td><td>{apName(t.hope)}, {t.hoped} dBm</td><td>{cameOf(t)}</td></tr>)}
+    </table></div><p class="hint">The last ones since the router started. <a href="#/unifi/settings">Settings</a></p></div>}</>;
 }
 function drawClients() {
   if (tab !== "clients") return;
   if (last?.unifi && Date.now() - askedMs >= ASK_MS && !document.hidden) askClients();
-  render(<>{noClients && <p class="msg err">{noClients}</p>}{openClient ? <ClientView key={openClient} mac={openClient} list={stays} days={period} /> : seenClients ? <SeenClients list={seenClients} /> : null}</>, $("unifitabclients"));
+  render(<>{noClients && <p class="msg err">{noClients}</p>}{openClient ? <ClientView key={openClient} mac={openClient} list={stays} tries={tries} days={period} /> : seenClients ? <SeenClients list={seenClients} view={seenView} /> : null}</>, $("unifitabclients"));
 }
 
 $("unificlear").onclick = async () => {

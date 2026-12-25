@@ -30,7 +30,9 @@ export interface Config {
     /** Two letters; decides channels and power. */
     country?: string; wifi?: UnifiWifiCfg[]; mesh?: { ssid: string; password?: string };
     /** 0: a day, in memory only; left out: 30. */
-    history_days?: number };
+    history_days?: number;
+    /** dBm; left out: off. */
+    reconnect_below?: number };
   /** cpu_mhz 0 or left out: the board's full rate; fan_percent: by temperature. */
   system?: { cpu_mhz?: number; fan_percent?: number };
 }

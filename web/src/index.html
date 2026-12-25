@@ -422,6 +422,10 @@
         <div class="form"><label>New password (8–128 characters)<input id="unifissh" data-path="unifi.ssh_password" data-secret data-opt type="password" autocomplete="new-password" placeholder="empty = keep"></label></div>
         <p class="hint">Stored in the router's configuration so that it can be shown here, and part of a full backup; the devices get only a hash. The console command <code>config set unifi.ssh_password = ""</code> removes it.</p>
       </div>
+      <div class="card"><h3>Automatic reconnect</h3>
+        <p class="hint">Some devices hold on to a weak access point although a better one is near. The router then disconnects one for a moment, so that it chooses again; the device decides where it goes. Only if its signal was weak for 5 minutes and the <a href="#/unifi/clients">history</a> shows it clearly better at another access point that works now. At most once an hour per device, less and less often if it does not help.</p>
+        <div class="form"><label>When the signal is<select data-path="unifi.reconnect_below" data-num data-opt data-default=""><option value="">Off</option><option value="-70">below -70 dBm (sooner)</option><option value="-75">below -75 dBm (weak)</option><option value="-80">below -80 dBm (very weak only)</option></select></label></div>
+      </div>
       <div class="card"><h3>Wi-Fi client history</h3>
         <p class="hint">At which access point each device was and how good its signal was (<a href="#/unifi/clients">Clients</a>). It also tells who was at home when. With a data partition (Disk page) it is saved every hour and before a restart; without one a restart clears it.</p>
         <div class="form"><label>Keep history for<select data-path="unifi.history_days" data-num data-opt data-default="30"><option value="0">24 hours, never on the disk</option><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label></div>

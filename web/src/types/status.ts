@@ -136,6 +136,8 @@ export interface UnifiWifi { ssid: string; band: string; up: boolean; channel: n
 export interface UnifiStay { ap: string; ssid: string; band: string; from_s: number; to_s: number; on: boolean; again: number;
   signal: number | null; worst: number; signals?: [number, number][] }
 /** Its last stay, and how often it changed the access point in the last 24 hours. */
+/** A client disconnected by itself, and what came of it (`to`, `to_signal`: where it is then). */
+export interface UnifiTry { ago_s: number; from: string; signal: number; hope: string; hoped: number; outcome: "open" | "better" | "no better" | "same" | "gone"; to: string | null; to_signal: number }
 export interface UnifiSeen extends UnifiStay { mac: string; moves: number }
 /** signal dBm; rate kbit/s, to the client. */
 export interface UnifiClient { mac: string; hostname: string; ip: string; signal: number; rate: number; idle_s: number }

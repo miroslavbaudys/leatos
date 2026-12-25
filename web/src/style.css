@@ -115,13 +115,13 @@
   /* Editable rows: checkboxes, counters and text centred on the inputs. */
   form.cfg td { vertical-align:middle; }
   #leases button.plain { padding:2px 8px; }
-  #leases th > button.sort { all:unset; cursor:pointer; white-space:nowrap; border-radius:4px; }
-  #leases th > button.sort:hover, #leases th[aria-sort] > button.sort { color:var(--fg); }
-  #leases th[aria-sort] > button.sort { font-weight:600; }
-  #leases th > button.sort:focus-visible { outline:2px solid var(--accent); }
-  #leases th > button.sort::after { content:"↕"; margin-left:4px; opacity:.35; font-size:11px; }
-  #leases th[aria-sort=ascending] > button.sort::after { content:"▲"; opacity:1; color:var(--accent); }
-  #leases th[aria-sort=descending] > button.sort::after { content:"▼"; opacity:1; color:var(--accent); }
+  :is(#leases, .ulist) th > button.sort { all:unset; cursor:pointer; white-space:nowrap; border-radius:4px; }
+  :is(#leases, .ulist) th > button.sort:hover, :is(#leases, .ulist) th[aria-sort] > button.sort { color:var(--fg); }
+  :is(#leases, .ulist) th[aria-sort] > button.sort { font-weight:600; }
+  :is(#leases, .ulist) th > button.sort:focus-visible { outline:2px solid var(--accent); }
+  :is(#leases, .ulist) th > button.sort::after { content:"↕"; margin-left:4px; opacity:.35; font-size:11px; }
+  :is(#leases, .ulist) th[aria-sort=ascending] > button.sort::after { content:"▲"; opacity:1; color:var(--accent); }
+  :is(#leases, .ulist) th[aria-sort=descending] > button.sort::after { content:"▼"; opacity:1; color:var(--accent); }
   #wgconf { font:12px/1.4 ui-monospace, monospace; white-space:pre; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; overflow-x:auto; margin:0; }
   #wgqr svg { display:block; max-width:100%; height:auto; background:#fff; }
   /* Peers: a card each. Its fields with their labels flow and wrap (a phone gets one or two

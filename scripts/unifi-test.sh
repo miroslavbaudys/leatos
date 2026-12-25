@@ -46,6 +46,8 @@
 #   read (one with another encryption left out, with a note), saved and sent.
 #   UNIFI_TEST_RADIO=1 too (model "U7UKU 0 0"): it has no cable but hangs on another one; sent
 #   nothing without Mesh Connect (control), and with it still there after.
+# A weak client (UNIFI_TEST_ROAM=1, 7 minutes): two access points; the client was heard well at one
+#   and is weak at the other: disconnected there once after 5 minutes (control: not after 4).
 # Control (run here): with the stored keys destroyed the same device is not
 #   ours after the restart.
 set -euo pipefail
@@ -184,6 +186,41 @@ TOML
   code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/new.toml" "$URL/api/config"
 }
 
+if [[ "${UNIFI_TEST_ROAM:-0}" == 1 ]]; then
+  echo "== a weak client connects again (docs/unifi-devices.md §24); takes the rules' 5 minutes"
+  # Two access points; $WORK/phone1 and 2: how each hears the client, since when.
+  NEAR=02:00:00:00:00:0a; FAR=02:00:00:00:00:0b; NOW="$(date +%s)"
+  below() { # DBM (0: off)
+    printf 'version = 2\n[unifi]\nenabled = true\n%s\n' "$([[ "$1" == 0 ]] || echo "reconnect_below = $1")" >"$WORK/new.toml"
+    code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/new.toml" "$URL/api/config"
+  }
+  kicks() { grep -c '^fake: kick-sta 02:00:00:00:01:01' "$WORK/fake$1.log" || true; }
+  tries() { code -u "$AUTH" "$URL/api/unifi/clients?mac=02:00:00:00:01:01" >/dev/null; python3 -I -c 'import json,sys
+print(*[(t["from"], t["signal"], t["hope"], t["hoped"], t["outcome"]) for t in json.load(open(sys.argv[1]))["tries"]] or ["none"])' "$WORK/resp" 2>&1 | tail -1; }
+  echo "-55 $((NOW - 7200))" >"$WORK/phone1"; : >"$WORK/phone2"
+  boot "$WORK/a.img" roam
+  for n in 1 2; do
+    "$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$([[ "$n" == 1 ]] && echo "$NEAR" || echo "$FAR")" --model U7UKU --phone "$WORK/phone$n" --secs 1200 >"$WORK/fake$n.log" 2>&1 &
+    [[ "$n" == 1 ]] && FPID=$! || VPID=$!
+  done
+  MAC=$NEAR; check "one adopted" "200 adopted" "$(wait_where 30 "waiting factory=true" >/dev/null; act adopt "$MAC") $(wait_where 30 adopted)"
+  MAC=$FAR; check "the other too" "200 adopted" "$(wait_where 30 "waiting factory=true" >/dev/null; act adopt "$MAC") $(wait_where 30 adopted)"
+  check "saved: below -75 dBm" 200 "$(below -75)"
+  sleep 12 # heard well at the first one
+  : >"$WORK/phone1"; echo "-82 $(date +%s)" >"$WORK/phone2"; T=$SECONDS
+  sleep 240
+  check "weak for 4 minutes: left alone (control)" "0 0 none" "$(kicks 1) $(kicks 2) $(tries)"
+  for _ in $(seq 1 150); do [[ "$(kicks 2)" != 0 ]] && break; sleep 1; done
+  check "after 5: disconnected there, once, for the one that heard it well" "0 1 yes ('$FAR', -82, '$NEAR', -55, 'open')" \
+    "$(kicks 1) $(kicks 2) $([[ $((SECONDS - T)) -ge 290 ]] && echo yes || echo $((SECONDS - T))) $(tries)"
+  : >"$WORK/phone2"; echo "-56 $(date +%s)" >"$WORK/phone1"
+  sleep 25
+  check "it moved: nobody asked again" "0 1" "$(kicks 1) $(kicks 2)"
+  check "  ... in the log, and off again" "1 200" "$(grep -c 'reconnects: -82 dBm at fake, -55 dBm at fake before' "$LOG" || true) $(below 0)"
+  stop
+  [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, roam): PASS" || { echo "UNIFI TEST ($ARCH, roam): FAIL"; exit 1; }
+  exit 0
+fi
 if [[ "$TAKE" == 1 ]]; then
   echo "== take over"
   KEY=00112233445566778899aabbccddeeff
