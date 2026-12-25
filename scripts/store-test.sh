@@ -220,11 +220,13 @@ check "  ... names it" "network.lan.ports" "$(json "$WORK/resp" issues.0.path)"
 check "refused saves left the store unchanged" "A 1 0" "$(slot)"
 
 # A change without a trial, sent as JSON the way the page does: saved and
-# applied live, no reboot (DHCP reservation, DNS cache, shaping, qdisc).
+# applied live, no reboot (DHCP reservation, DNS cache, shaping, qdisc, and
+# another zone the one in use may open connections to).
 python3 -I -c 'import json,sys
 c=json.load(open(sys.argv[1])); c["dns"]["cache_entries"]=1000
 c["network"][0]["dhcp"]["static"]=[{"mac":"52:54:00:00:00:08","ip":"10.20.0.8","hostname":"tv"}]
 c["shaping"]["down_kbit"]=50000; c["shaping"]["qdisc"]="fq_codel"
+c["zone"]=[{"name":"lan","input":"accept","forward_to":["wan","lab"]},{"name":"lab","input":"drop","forward_to":[]}]
 c["port"]={"lan0":{"rx_moderation_us":50,"tx_moderation_us":20},"lan2":{"rx_moderation_us":30}}
 open(sys.argv[2],"w").write(json.dumps(c))' "$WORK/cfg.json" "$WORK/new.json"
 status uptime_s >/dev/null; up0="$(json "$WORK/status" uptime_s)"
@@ -263,7 +265,7 @@ if [[ "${TXI[1]}" == "0 20" ]]; then
   check "  ... tx logged for lan0 only" "0 1" "$(count 'net wan0       : tx moderation now') $(count 'net lan0       : tx moderation now 20 us')"
 fi
 curl -s -m 10 -u "$AUTH" -o "$WORK/cfg.json" "$URL/api/config.json" || true
-check "saved values read back" "1000 tv" "$(json "$WORK/cfg.json" dns.cache_entries) $(json "$WORK/cfg.json" network.0.dhcp.static.0.hostname)"
+check "saved values read back" "lab 1000 tv" "$(json "$WORK/cfg.json" zone.0.forward_to.1) $(json "$WORK/cfg.json" dns.cache_entries) $(json "$WORK/cfg.json" network.0.dhcp.static.0.hostname)"
 check "no trial after a harmless save" "0 null" "$(count 'config          : trial (') $(status trial)"
 check "kernel stored canonical TOML (defaults written out)" 1 "$("$LEATSTORE" get "$IMG" config 2>/dev/null | grep -c '^cache_entries = 1000' || true)"
 # Always schema version 2, header and text (docs/config-v2.md §5).

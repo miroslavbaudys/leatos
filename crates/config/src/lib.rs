@@ -2036,9 +2036,10 @@ impl Config {
         let nets = old
             .mgmt_networks()
             .any(|n| Some(link(n)) != self.network(&n.name).map(link));
-        let zones = old
-            .mgmt_networks()
-            .any(|n| old.zone(&n.zone) != self.zone(&n.zone));
+        // Only what the zone may do at the router: which other zones it may
+        // open connections to (`forward_to`) cuts nobody off from here.
+        let input = |c: &Config, zone: &str| c.zone(zone).map(|z| (z.input, z.allow));
+        let zones = old.mgmt_networks().any(|n| input(old, &n.zone) != input(self, &n.zone));
         let to_router = |c: &Config| -> Vec<Rule> {
             c.firewall
                 .rules

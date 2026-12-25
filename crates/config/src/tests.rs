@@ -1292,6 +1292,20 @@ fn trials_in_version_2() {
     assert!(t(|c| c.networks.remove(0).name.clear()));
     assert!(t(|c| c.zones.push(Zone { name: "lan".into(), input: Policy::Drop, allow: vec![Service::Dns], forward_to: vec!["wan".into()] })));
     assert!(t(|c| c.firewall.rules[1].enabled = true));
+    // What the zone may open connections to is not about the router: live.
+    let lan = |c: &mut Config, input, to: &[&str]| {
+        let mut z = c.zone("lan").unwrap();
+        (z.input, z.forward_to) = (input, to.iter().map(|&z| z.into()).collect());
+        c.zones.retain(|z| z.name != "lan");
+        c.zones.push(z);
+    };
+    let mut to_guest = old.clone();
+    lan(&mut to_guest, Policy::Accept, &["wan", "guest"]);
+    assert_eq!(to_guest.validate(), Ok(()));
+    assert!(to_guest != old && !to_guest.needs_trial(&old) && !to_guest.needs_reboot(&old));
+    let mut closed = to_guest.clone();
+    lan(&mut closed, Policy::Drop, &["wan", "guest"]);
+    assert!(closed.needs_trial(&to_guest));
     // A zone opened to the web interface: its networks count from then on.
     let mut open = old.clone();
     open.zones[0].allow.push(Service::Mgmt);
