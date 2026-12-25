@@ -4403,14 +4403,13 @@
   // src/components/signalchart.tsx
   var COLORS = ["var(--s1)", "var(--s2)", "var(--s4)", "var(--s3)"];
   var HOURS = [1, 2, 4, 8, 12, 24, 48, 96, 168, 336, 744];
-  var TOP = -30;
-  var LOW = -95;
   var WEAK = -75;
   function when2(ago2) {
     const d4 = new Date(Date.now() - ago2 * 1e3), t4 = d4.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     return d4.toDateString() === (/* @__PURE__ */ new Date()).toDateString() ? t4 : `${d4.toLocaleDateString([], { day: "numeric", month: "short" })} ${t4}`;
   }
-  function SignalChart({ stays: stays2, name: name2, color, width }) {
+  var SIGNAL = { top: -30, low: -95, lines: [[-40, "-40"], [-60, "-60"], [WEAK, `weak ${WEAK}`], [-90, "-90"]], unit: "dBm", label: "Signal over the last" };
+  function SignalChart({ stays: stays2, name: name2, color, width, axis = SIGNAL }) {
     const svg = _2(null), hair = _2(null), tip = _2(null);
     const points = stays2.flatMap((s4) => (s4.signals ?? []).map(([ago2, dbm]) => ({ ago: ago2, dbm, s: s4 })));
     if (!points.length) return /* @__PURE__ */ a2("p", { class: "hint", children: "No signal reported yet." });
@@ -4418,14 +4417,14 @@
     const length = hours === 1 ? "1 hour" : hours > 24 ? `${hours / 24} days` : `${hours} hours`;
     const W = Math.max(width, 280), H2 = 220, L2 = 62, R = 8, T4 = 8, B3 = 20, span3 = hours * 3600;
     const x4 = (ago2) => L2 + (W - L2 - R) * (1 - Math.min(ago2, span3) / span3);
-    const y5 = (dbm) => T4 + (H2 - T4 - B3) * (TOP - Math.max(LOW, Math.min(TOP, dbm))) / (TOP - LOW);
+    const y5 = (dbm) => T4 + (H2 - T4 - B3) * (axis.top - Math.max(axis.low, Math.min(axis.top, dbm))) / (axis.top - axis.low);
     const hover2 = (e4) => {
       const r4 = svg.current.getBoundingClientRect(), px = (e4.clientX - r4.left) * W / r4.width;
       const p4 = points.reduce((a5, b3) => Math.abs(x4(b3.ago) - px) < Math.abs(x4(a5.ago) - px) ? b3 : a5), h4 = hair.current;
       h4.setAttribute("x1", String(x4(p4.ago)));
       h4.setAttribute("x2", String(x4(p4.ago)));
       h4.setAttribute("visibility", "visible");
-      tipLines(tip.current, [[null, when2(p4.ago)], [color(p4.s.ap), `${name2(p4.s.ap)}: ${p4.dbm} dBm`]]);
+      tipLines(tip.current, [[null, when2(p4.ago)], [color(p4.s.ap), `${name2(p4.s.ap)}: ${p4.dbm} ${axis.unit}`]]);
       placeTip(tip.current, x4(p4.ago), r4, W);
     };
     const leave2 = () => {
@@ -4442,14 +4441,11 @@
           role: "img",
           onPointerMove: hover2,
           onPointerLeave: leave2,
-          "aria-label": `Signal over the last ${length}; the table below has the same per access point`,
+          "aria-label": `${axis.label} ${length}; the table below has the same per access point`,
           children: [
-            [-40, -60, WEAK, -90].map((v4) => /* @__PURE__ */ a2($2, { children: [
+            axis.lines.map(([v4, text]) => /* @__PURE__ */ a2($2, { children: [
               /* @__PURE__ */ a2("line", { class: "grid", x1: L2, x2: W - R, y1: y5(v4), y2: y5(v4) }),
-              /* @__PURE__ */ a2("text", { x: L2 - 6, y: y5(v4) + 4, "text-anchor": "end", children: [
-                v4 === WEAK ? "weak " : "",
-                v4
-              ] })
+              /* @__PURE__ */ a2("text", { x: L2 - 6, y: y5(v4) + 4, "text-anchor": "end", children: text })
             ] })),
             /* @__PURE__ */ a2("text", { x: L2, y: H2 - 4, children: [
               length,
@@ -4526,13 +4522,29 @@
     if (r4.others >= BUSY) return [`Others use it a lot right now.${better && better[2] + BETTER <= r4.others ? hint : ""}`, "warn"];
     return ["Fine", "ok"];
   }
+  function airLines(a5) {
+    const lines3 = [];
+    a5.hours.forEach(([ago2, channel, width, , others], i4) => {
+      const b3 = a5.hours[i4 - 1];
+      if (!b3 || b3[0] - ago2 > 7500 || b3[1] !== channel || b3[2] !== width) lines3.push({ ap: a5.mac, signals: [] });
+      lines3[lines3.length - 1].signals.push([ago2, others]);
+    });
+    return lines3;
+  }
+  function lastDay(a5, channel) {
+    const h4 = (a5?.hours ?? []).filter(([ago2, c4]) => ago2 <= 86400 && c4 === channel);
+    return h4.length < 3 ? null : Math.round(h4.reduce((sum, x4) => sum + x4[4], 0) / h4.length);
+  }
+  var AXIS = { top: 100, low: 0, lines: [[0, "0 %"], [BUSY, `a lot ${BUSY} %`], [100, "100 %"]], unit: "%", label: "Used by others over the last" };
   var BANDS = [["ng", "2.4 GHz"], ["na", "5 GHz"], ["6e", "6 GHz"]];
-  function Channels({ air, link }) {
+  function Channels({ air, was: was2, saved: saved2, width, link }) {
     if (!air.length) return /* @__PURE__ */ a2("p", { class: "hint", children: "No access point says what its Wi-Fi does yet." });
+    const macs = [...new Set(air.map((r4) => r4.mac))].sort(), color = (mac) => COLORS[macs.indexOf(mac)] ?? "var(--muted)";
     return /* @__PURE__ */ a2($2, { children: [
       BANDS.map(([id, label]) => {
         const list = air.filter((r4) => r4.band === id), ours2 = air.flatMap((r4) => r4.bssids);
         if (!list.length) return null;
+        const past = was2.filter((a5) => a5.band === id && list.some((r4) => r4.mac === a5.mac)), lines3 = past.flatMap(airLines);
         const nets2 = /* @__PURE__ */ new Map();
         for (const r4 of list) for (const h4 of r4.heard) if (!ours2.includes(h4.bssid) && !(nets2.get(h4.bssid)?.signal >= h4.signal)) nets2.set(h4.bssid, { ...h4, by: r4.name });
         const heard2 = [...nets2.values()].sort((a5, b3) => b3.signal - a5.signal);
@@ -4540,18 +4552,18 @@
           /* @__PURE__ */ a2("h3", { children: label }),
           /* @__PURE__ */ a2("div", { class: "legend", children: [
             /* @__PURE__ */ a2("span", { children: [
-              /* @__PURE__ */ a2("i", { style: "background:var(--s1)" }),
+              /* @__PURE__ */ a2("i", { style: "background:var(--muted)" }),
               "This access point and its clients"
             ] }),
             /* @__PURE__ */ a2("span", { children: [
-              /* @__PURE__ */ a2("i", { style: "background:var(--s2)" }),
+              /* @__PURE__ */ a2("i", { style: "background:var(--fg)" }),
               "Others"
             ] })
           ] }),
           /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab uchannels", children: [
-            /* @__PURE__ */ a2("tr", { children: ["Access point", "Channel", "In use", "Others there", "Advice"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+            /* @__PURE__ */ a2("tr", { children: ["Access point", "Channel", "In use", "Others, 24 h", "Others there", "Advice"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
             list.map((r4) => {
-              const [text, look] = advice(r4, air), others = Math.min(r4.others, r4.busy);
+              const [text, look] = advice(r4, air), others = Math.min(r4.others, r4.busy), day = lastDay(past.find((a5) => a5.mac === r4.mac), r4.channel);
               return /* @__PURE__ */ a2("tr", { children: [
                 /* @__PURE__ */ a2("td", { children: link(r4.mac, r4.name) }),
                 /* @__PURE__ */ a2("td", { class: "nowrap", children: [
@@ -4564,8 +4576,8 @@
                 ] }),
                 /* @__PURE__ */ a2("td", { class: "nowrap", children: [
                   /* @__PURE__ */ a2("span", { class: "ubusy", role: "img", "aria-label": `${r4.busy} % in use, ${others} % by others`, children: [
-                    /* @__PURE__ */ a2("i", { style: `width:${r4.busy - others}%;background:var(--s1)` }),
-                    /* @__PURE__ */ a2("i", { style: `width:${others}%;background:var(--s2)` })
+                    /* @__PURE__ */ a2("i", { style: `width:${r4.busy - others}%;background:var(--muted)` }),
+                    /* @__PURE__ */ a2("i", { style: `width:${others}%;background:var(--fg)` })
                   ] }),
                   r4.busy,
                   " %",
@@ -4575,11 +4587,24 @@
                     " %"
                   ] })
                 ] }),
+                /* @__PURE__ */ a2("td", { class: "nowrap", children: day === null ? /* @__PURE__ */ a2("span", { class: "muted", children: "–" }) : `${day} %` }),
                 /* @__PURE__ */ a2("td", { children: strangers(r4, air).length || "–" }),
                 /* @__PURE__ */ a2("td", { class: look === "warn" ? "look" : "muted", children: text })
               ] }, r4.mac);
             })
           ] }) }),
+          lines3.length > 0 && /* @__PURE__ */ a2("div", { class: "uair", children: [
+            /* @__PURE__ */ a2("h4", { children: "Used by others" }),
+            /* @__PURE__ */ a2("div", { class: "legend", children: list.filter((r4) => past.some((a5) => a5.mac === r4.mac)).map((r4) => /* @__PURE__ */ a2("span", { children: [
+              /* @__PURE__ */ a2("i", { style: `background:${color(r4.mac)}` }),
+              r4.name
+            ] })) }),
+            /* @__PURE__ */ a2(SignalChart, { stays: lines3, name: (mac) => list.find((r4) => r4.mac === mac)?.name ?? mac, color, width, axis: AXIS }),
+            /* @__PURE__ */ a2("p", { class: "hint", children: [
+              "Average per hour, for two weeks. One of your own access points on the same channel counts as others, too.",
+              !saved2 && " In memory only: a restart of the router starts it anew."
+            ] })
+          ] }),
           heard2.length > 0 && /* @__PURE__ */ a2("details", { children: [
             /* @__PURE__ */ a2("summary", { children: [
               "Networks of others (",
@@ -5966,12 +5991,23 @@
   var heard = null;
   var heardMs = 0;
   var noHeard = "";
+  var was = [];
+  var wasMs = 0;
+  var wasSaved = true;
   async function askChannels() {
     heardMs = Date.now();
     try {
       const { r: r4, j: j4 } = await api("GET", "/api/unifi/channels");
       noHeard = r4.ok ? "" : j4.error;
       if (r4.ok) heard = j4.radios;
+      if (Date.now() - wasMs >= 3e5) {
+        wasMs = Date.now();
+        const a5 = await api("GET", "/api/unifi/air");
+        if (a5.r.ok) {
+          was = a5.j.radios;
+          wasSaved = a5.j.saved;
+        }
+      }
     } catch {
       noHeard = "The router does not answer.";
     }
@@ -5982,7 +6018,7 @@
     if (last?.unifi && Date.now() - heardMs >= ASK_MS && !document.hidden) askChannels();
     J(/* @__PURE__ */ a2($2, { children: [
       noHeard && /* @__PURE__ */ a2("p", { class: "msg err", children: noHeard }),
-      heard && /* @__PURE__ */ a2(Channels, { air: onAir(last?.unifi?.devices ?? [], heard, shown2), link: (mac, name2) => /* @__PURE__ */ a2("a", { href: `#/unifi/device/${mac}`, children: name2 }) })
+      heard && /* @__PURE__ */ a2(Channels, { air: onAir(last?.unifi?.devices ?? [], heard, shown2), was, saved: wasSaved, width: $("unifitabchannels").clientWidth - 34, link: (mac, name2) => /* @__PURE__ */ a2("a", { href: `#/unifi/device/${mac}`, children: name2 }) })
     ] }), $("unifitabchannels"));
   }
   $("unificlear").onclick = async () => {
@@ -6021,8 +6057,8 @@
     if (l4) login.value = { got: l4 };
   }
   async function copyLogin() {
-    const was = login.value.got, l4 = was ?? await fetchLogin();
-    if (l4) login.value = await copyText(l4.password) ? { got: was, copied: true } : { got: l4, msg: "The browser did not allow it: select the password and copy it." };
+    const was2 = login.value.got, l4 = was2 ?? await fetchLogin();
+    if (l4) login.value = await copyText(l4.password) ? { got: was2, copied: true } : { got: l4, msg: "The browser did not allow it: select the password and copy it." };
   }
   function LoginCard() {
     const { got, msg, copied } = login.value;
@@ -9332,10 +9368,10 @@ AllowedIPs = ${allowed}
       h4 = "networks";
       history.replaceState(null, "", "#/networks");
     }
-    const was = page;
+    const was2 = page;
     page = PAGES.includes(h4) ? h4 : "";
-    if (was === "traffic" && page !== was) trafficTop = window.scrollY;
-    if (page !== was) window.scrollTo(0, 0);
+    if (was2 === "traffic" && page !== was2) trafficTop = window.scrollY;
+    if (page !== was2) window.scrollTo(0, 0);
     for (const p4 of document.querySelectorAll(".page")) p4.hidden = p4.dataset.page !== page;
     for (const a5 of document.querySelectorAll("nav a")) {
       const target = a5.getAttribute("href").replace(/^#\/?/, "");
@@ -9354,7 +9390,7 @@ AllowedIPs = ${allowed}
     openTraffic(page === "traffic");
     if (page === "logs") loadLog();
     wantLeases(page === "clients" || page === "unifi");
-    if (page === "traffic" && page !== was) window.scrollTo(0, trafficTop);
+    if (page === "traffic" && page !== was2) window.scrollTo(0, trafficTop);
   }
   window.addEventListener("hashchange", route);
   var pageOf = (path) => ({ wan: "wan", network: "networks", zone: "firewall", firewall: "firewall", mdns: "firewall", dns: "dns", shaping: "shaping", connection_quality: "connection", traffic: "traffic", route: "routes", time: "system", mgmt: "system", system: "system", wireguard: "wireguard", unifi: "unifi" })[path.split(/[.[]/)[0]] ?? "";

@@ -132,6 +132,8 @@ export interface UnifiProblem { what: string; device: string; port: number; from
 /** What a radio hears (`GET /api/unifi/channels`). measured: [channel, width, percent in use], so long ago; some models only. */
 export interface UnifiHeard { mac: string; band: string; measured: [number, number, number][]; measured_s: number;
   heard: { ssid: string; bssid: string; channel: number; width: number; signal: number; age_s: number }[] }
+/** How busy a radio's channel was (`GET /api/unifi/air`): [seconds ago, channel, width, in use, by others], averages over an hour from then on, percent. */
+export interface UnifiAir { mac: string; band: string; hours: [number, number, number, number, number][] }
 /** band: ng (2.4 GHz), na (5 GHz), 6e; busy: its channel, by anyone, percent; others: not by it or its clients. */
 export interface UnifiRadio { band: string; busy: number; others?: number }
 /** One Wi-Fi network on one radio; mesh: for access points that hang on this one by radio. width MHz, power dBm. */

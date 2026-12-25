@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { behind, fillIn, fillInWifi, goTo, keyIn, placeOf, pluggedIn, showLogin, mismatch, missing, readUnifi, readWifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
 import { renderNets } from "../src/pages/networks";
-import { advice, overlap, strangers } from "../src/pages/unifichannels";
+import { advice, airLines, lastDay, overlap, strangers } from "../src/pages/unifichannels";
 import type { OnAir } from "../src/pages/unifichannels";
 import { pageOf } from "../src/nav";
 import { fullStatus } from "./status-full";
@@ -720,6 +720,14 @@ test("channels: which ones overlap", () => {
   assert.deepEqual([on("ng", 1, 20, 6, 20), on("ng", 1, 20, 4, 20), on("ng", 6, 20, 3, 40)], [false, true, true]);
   // 40 MHz: 36+40 and 44+48; 80 MHz: all four.
   assert.deepEqual([on("na", 48, 40, 44, 20), on("na", 48, 40, 40, 40), on("na", 48, 40, 36, 80), on("na", 52, 40, 48, 40), on("na", 149, 80, 161, 20)], [true, false, true, false, true]);
+});
+
+test("channels: the hours as lines, and the last day", () => {
+  const air = (...hours: [number, number, number, number, number][]) => ({ mac: "a", band: "ng", hours });
+  const a = air([20000, 1, 20, 30, 10], [16400, 1, 20, 30, 20], [5600, 1, 20, 30, 30], [2000, 6, 20, 30, 40]);
+  assert.deepEqual(airLines(a).map((l) => l.signals), [[[20000, 10], [16400, 20]], [[5600, 30]], [[2000, 40]]], "a gap, another channel");
+  assert.equal(lastDay(a, 1), 20); assert.equal(lastDay(a, 6), null, "too few to say"); assert.equal(lastDay(undefined, 1), null);
+  assert.equal(lastDay(air([90000, 1, 20, 99, 99], [9000, 1, 20, 9, 3], [6000, 1, 20, 9, 3], [3000, 1, 20, 9, 3]), 1), 3, "not the day before");
 });
 
 test("channels: advice", () => {

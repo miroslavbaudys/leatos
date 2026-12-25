@@ -1284,6 +1284,10 @@ impl LanServices {
     }
 
     /// `GET /api/unifi/channels`.
+    pub fn unifi_air_json(&self) -> String {
+        self.unifi.air_json()
+    }
+
     pub fn unifi_channels_json(&self) -> String {
         self.unifi.channels_json()
     }

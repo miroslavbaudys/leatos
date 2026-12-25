@@ -8,7 +8,7 @@ const MIB: u64 = 2048;
 #[test]
 fn standard_sizes() {
     // (partition, blob slot, ring) in MiB.
-    for (part, slot, ring) in [(16, 3, 5), (100, 24, 47), (255, 63, 124), (256, 64, 119), (512, 64, 375), (30_000, 64, 1024)] {
+    for (part, slot, ring) in [(16, 3, 5), (100, 24, 47), (255, 63, 124), (256, 64, 117), (512, 64, 373), (30_000, 64, 1024)] {
         let l = DataLayout::standard(part * MIB, 7).unwrap();
         let b = l.area("blocklst").unwrap();
         let r = l.area("log").unwrap();
@@ -18,6 +18,8 @@ fn standard_sizes() {
         assert_eq!((t.kind, t.first() as u64, t.sectors()), (AreaKind::Blob, r.end(), 4 * MIB), "{part} MiB");
         let c = l.area(CLIENTS_AREA).map(|c| (c.kind, c.first() as u64, c.sectors()));
         assert_eq!(c, (part >= 256).then_some((AreaKind::Blob, t.end(), 4 * MIB)), "{part} MiB");
+        let a = l.area(AIR_AREA).map(|a| (a.kind, a.first() as u64, a.sectors()));
+        assert_eq!(a, (part >= 256).then_some((AreaKind::Blob, t.end() + 4 * MIB, 2 * MIB)), "{part} MiB");
         assert!(l.areas().iter().all(|a| a.end() <= part * MIB));
         assert_eq!(l.store_id, 7);
         let (p, copy) = DataLayout::parse(&l.encode(), &l.encode(), part * MIB).unwrap();
@@ -25,7 +27,7 @@ fn standard_sizes() {
     }
     // A big disk keeps the rest free; past 2 TiB, sector numbers cap it.
     let l = DataLayout::standard(30_000 * MIB, 1).unwrap();
-    assert_eq!(l.free_sectors(), (30_000 - 1 - 128 - 1024 - 8) * MIB);
+    assert_eq!(l.free_sectors(), (30_000 - 1 - 128 - 1024 - 10) * MIB);
     assert!(DataLayout::standard(u32::MAX as u64 * 4, 1).is_ok());
     assert_eq!(
         DataLayout::standard(16 * MIB - 1, 1),

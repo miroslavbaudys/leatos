@@ -327,6 +327,8 @@ pub struct Unifi {
     ap_keys: ApKeys,
     /// Where Wi-Fi clients were.
     pub seen: history::Seen,
+    /// How busy their channels were.
+    pub air: history::AirLog,
     /// Those disconnected because another access point heard them better.
     roam: Roam,
     roam_ms: u64,
@@ -452,7 +454,7 @@ fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), roam: Roam::default(), roam_ms: 0, sent_away: BTreeMap::new(), let_in: false, warn: Watch::default(), warn_ms: 0, on_ms: None, reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), roam: Roam::default(), roam_ms: 0, sent_away: BTreeMap::new(), let_in: false, air: history::AirLog::default(), warn: Watch::default(), warn_ms: 0, on_ms: None, reports: 0, announcements: 0 };
         local::ping_bind(PING_IDENT);
         me.reconfigure(hosts, links);
         me
@@ -792,6 +794,7 @@ impl Unifi {
                 && d.seen_ms == Some(t)
             {
                 self.seen.note(mac, &r.wifis, t);
+                self.air.note(mac, r, t);
             }
             let is_ap = |r: &unifi_proto::Report| ap::support(&r.model, &r.version).is_some();
             match self.moves.get(&mac).cloned() {
@@ -921,6 +924,25 @@ impl Unifi {
             )
         };
         self.warn.current().chain(self.warn.past()).map(of).collect::<Vec<_>>().join(",")
+    }
+
+    /// `/api/unifi/air`: how busy the channels were. Each entry: seconds
+    /// ago, channel, its width, in use, by others (percent).
+    pub fn air_json(&self) -> String {
+        let now = now_ms().cast_signed();
+        let radios: Vec<String> = self
+            .air
+            .air
+            .radios()
+            .map(|(ap, band, hours)| {
+                let hours: Vec<String> = hours
+                    .iter()
+                    .map(|h| format!("[{},{},{},{},{}]", (now - h.at_ms) / 1000, h.channel, h.width, h.busy(), h.others()))
+                    .collect();
+                format!("{{\"mac\":\"{}\",\"band\":\"{}\",\"hours\":[{}]}}", mac_text(ap), band.name(), hours.join(","))
+            })
+            .collect();
+        format!("{{\"saved\":{},\"radios\":[{}]}}", self.air.saved(), radios.join(","))
     }
 
     /// `/api/unifi/channels`: what each radio of the access points hears.

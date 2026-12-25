@@ -136,9 +136,11 @@ pub async fn traffic_flush(st: &mut Store) {
 // ---- where Wi-Fi clients were (docs/unifi-devices.md §23) -------------------
 
 use crate::net::unifi::history as clients;
-use config_store::data::{CLIENTS_AREA, CLIENTS_SLOT_SECTORS};
+use config_store::data::{AIR_AREA, AIR_SLOT_SECTORS, CLIENTS_AREA, CLIENTS_SLOT_SECTORS};
+use unifi_control::air::{MAX_BYTES as AIR_MAX, VERSION as AIR_VERSION};
 use unifi_control::history::{MAX_BYTES as CLIENTS_MAX, VERSION as CLIENTS_VERSION};
 
+const _: () = assert!(AIR_MAX <= (AIR_SLOT_SECTORS as usize - 1) * config_store::SECTOR);
 const _: () = assert!(CLIENTS_MAX <= (CLIENTS_SLOT_SECTORS as usize - 1) * config_store::SECTOR);
 
 /// As [`load_traffic`].
@@ -154,17 +156,37 @@ pub async fn load_clients(st: &mut Store, seen: &mut clients::Seen, at_boot: boo
     }
 }
 
+/// Where a history of the UniFi devices goes, and what the log calls it.
+struct Place {
+    area: &'static str,
+    slot_sectors: u32,
+    version: u32,
+    what: &'static str,
+}
+
+const CLIENTS: Place = Place { area: CLIENTS_AREA, slot_sectors: CLIENTS_SLOT_SECTORS, version: CLIENTS_VERSION, what: "client history" };
+const AIR: Place = Place { area: AIR_AREA, slot_sectors: AIR_SLOT_SECTORS, version: AIR_VERSION, what: "use of the channels" };
+
 /// The history to the disk, or off it; whether that worked.
 pub async fn clients_job(st: &mut Store, job: &clients::Job) -> bool {
+    unifi_job(st, &CLIENTS, job).await
+}
+
+/// How busy the channels were (§28), to the disk.
+pub async fn air_job(st: &mut Store, job: &clients::Job) -> bool {
+    unifi_job(st, &AIR, job).await
+}
+
+async fn unifi_job(st: &mut Store, p: &Place, job: &clients::Job) -> bool {
     let t0 = Instant::now();
-    let there = st.data().is_some_and(|d| d.layout.area(CLIENTS_AREA).is_some());
+    let there = st.data().is_some_and(|d| d.layout.area(p.area).is_some());
     let done = match job {
         clients::Job::Wipe if !there => Ok(String::from("deleted")),
-        clients::Job::Wipe => st.data_wipe(CLIENTS_AREA).await.map(|()| String::from("deleted, on the disk too")),
+        clients::Job::Wipe => st.data_wipe(p.area).await.map(|()| String::from("deleted, on the disk too")),
         clients::Job::Save(payload) => {
-            let added = if there { Ok(()) } else { st.data_add_blob(CLIENTS_AREA, CLIENTS_SLOT_SECTORS).await };
+            let added = if there { Ok(()) } else { st.data_add_blob(p.area, p.slot_sectors).await };
             match added {
-                Ok(()) => st.data_write_record(CLIENTS_AREA, CLIENTS_VERSION, payload).await.map(|(slot, h)| {
+                Ok(()) => st.data_write_record(p.area, p.version, payload).await.map(|(slot, h)| {
                     format!("saved: {} KiB (slot {} seq {})", payload.len().div_ceil(1024), crate::store::slot_name(slot), h.seq)
                 }),
                 Err(e) => Err(e),
@@ -172,11 +194,32 @@ pub async fn clients_job(st: &mut Store, job: &clients::Job) -> bool {
         }
     };
     match &done {
-        Ok(what) => println!("  unifi           : client history {what} in {} ms", t0.elapsed().as_millis()),
-        Err(e) => println!("  unifi           : the client history on the disk: {e}"),
+        Ok(what) => println!("  unifi           : {} {what} in {} ms", p.what, t0.elapsed().as_millis()),
+        Err(e) => println!("  unifi           : the {} on the disk: {e}", p.what),
     }
     refresh(st).await;
     done.is_ok()
+}
+
+/// As [`load_clients`].
+pub async fn load_air(st: &mut Store, air: &mut clients::AirLog, at_boot: bool) {
+    air.set_disk(st.data_has_or_fits(AIR_AREA, AIR_SLOT_SECTORS));
+    if !at_boot || !st.data().is_some_and(|d| d.layout.area(AIR_AREA).is_some()) {
+        return;
+    }
+    match st.data_read_current(AIR_AREA, AIR_VERSION).await {
+        Ok((Some(rec), _)) => air.restore(rec.payload),
+        Ok((None, _)) => {}
+        Err(e) => println!("  unifi           : reading the saved use of the channels: {e}"),
+    }
+}
+
+/// As [`clients_flush`].
+pub async fn air_flush(st: &mut Store, air: &mut clients::AirLog) {
+    if let Some(job) = air.job(true) {
+        let ok = air_job(st, &job).await;
+        air.job_done(ok);
+    }
 }
 
 /// Before a reboot, an upgrade or a power-off.

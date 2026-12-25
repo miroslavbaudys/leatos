@@ -195,13 +195,14 @@ names blocked before any fetch; controls: no set, a URL no longer configured), `
 | `log` | ring | 1 GiB | the kernel log, in batches (§7) |
 | `traffic` | blob | 2 × 2 MiB | the traffic history (docs/traffic.md), since 2026-12-22 |
 | `clients` | blob | 2 × 2 MiB | where Wi-Fi clients were (docs/unifi-devices.md §23), since 2026-12-25 |
+| `air` | blob | 2 × 1 MiB | how busy the Wi-Fi channels were (docs/unifi-devices.md §28), since 2026-12-25 |
 | (free) | | the rest | for later areas; added by rewriting the header (§3.1) |
 
 On a small partition (QEMU test disks) the sizes scale down: under 256 MiB, each blob slot
-gets a quarter, `traffic` its 4 MiB and the ring the rest, without `clients`; under 16 MiB the
-partition is not used.
+gets a quarter, `traffic` its 4 MiB and the ring the rest, without `clients` and `air`; under
+16 MiB the partition is not used.
 
-A partition made before `traffic` or `clients` gets it on the first save of a history, if there is
+A partition made before `traffic`, `clients` or `air` gets it on the first save of a history, if there is
 room after the last area: `Store::data_add_blob` zeroes the new slots' header sectors, then writes
 the header copy not in use, one generation up. The other areas stay as they are; an older kernel
 uses them and ignores the new one. Without room the history stays in memory.

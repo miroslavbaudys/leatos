@@ -32,7 +32,7 @@ const GAP_MS: i64 = 300_000;
 /// Two reports of one connection can disagree by this much about its start.
 const JITTER_MS: i64 = 3_000;
 /// The same with the router's clock read anew in between ([`History::load`]).
-const CLOCK_MS: i64 = 5_000;
+pub(crate) const CLOCK_MS: i64 = 5_000;
 /// A client not heard for this long may have left.
 const IDLE_SECS: u32 = 30;
 
@@ -242,7 +242,7 @@ fn put_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(&s.as_bytes()[..n]);
 }
 
-struct Reader<'a>(&'a [u8]);
+pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
 
 impl<'a> Reader<'a> {
     fn take(&mut self, n: usize) -> Option<&'a [u8]> {
@@ -250,17 +250,17 @@ impl<'a> Reader<'a> {
         self.0 = rest;
         Some(a)
     }
-    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
+    pub(crate) fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
         self.take(N)?.try_into().ok()
     }
-    fn u8(&mut self) -> Option<u8> {
+    pub(crate) fn u8(&mut self) -> Option<u8> {
         self.array::<1>().map(|[b]| b)
     }
-    fn u16(&mut self) -> Option<u16> {
+    pub(crate) fn u16(&mut self) -> Option<u16> {
         self.array().map(u16::from_le_bytes)
     }
     /// A time, by the clock here.
-    fn time(&mut self, unix_ms: i64) -> Option<i64> {
+    pub(crate) fn time(&mut self, unix_ms: i64) -> Option<i64> {
         self.array().map(|b| i64::from(u32::from_le_bytes(b)) * 1000 - unix_ms)
     }
     fn str(&mut self) -> Option<String> {

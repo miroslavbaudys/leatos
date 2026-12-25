@@ -9,6 +9,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use unifi_control::air::{self, Air};
 use unifi_control::{ap, import_ap};
 use unifi_control::history::{History, DAY_MS, MAX_STAYS, ON_MS};
 use unifi_control::roam::{self, Outcome, Roam};
@@ -18,7 +19,7 @@ use unifi_control::switch::{self, Login, Net, Site, Wish};
 use unifi_control::{Control, Delivery, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, saved};
 use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::seal_report;
-use unifi_proto::report::{Client, Host, Port, Wifi};
+use unifi_proto::report::{Client, Host, Port, Radio, Wifi};
 use unifi_proto::{Key, Mac, Packet, Reply, Report};
 
 /// A switch's configuration from any wishes: refused, or its uplink as it
@@ -417,7 +418,49 @@ fn check(h: &History, now: u64, days: i64) {
     }
 }
 
+/// How busy the channels were: any reports, clocks and saved bytes.
+fn air(data: &[u8]) {
+    let check = |a: &Air, now: u64| {
+        assert!(a.radios().count() <= air::MAX_RADIOS);
+        for (_, _, h) in a.radios() {
+            assert!(!h.is_empty() && h.len() <= air::MAX_HOURS && h.is_sorted_by_key(|h| h.at_ms));
+            assert!(h.iter().all(|h| h.at_ms <= now.cast_signed() && h.busy() <= 100 && h.others() <= 100 && h.channel > 0));
+        }
+    };
+    let (mut a, mut now, mut boot) = (Air::default(), 30_000u64, 1_700_000_000_000i64);
+    if a.load(data, boot, now).is_some() {
+        check(&a, now);
+    }
+    for d in data.as_chunks::<4>().0.iter().take(600) {
+        let [who, channel, busy, step] = *d;
+        now += u64::from(step) * if step & 128 != 0 { 100_000 } else { 1000 };
+        let band = ["ng", "na", "6e", "?"][usize::from(who & 3)];
+        let mut r = Radio { band: band.into(), ..Radio::default() };
+        (r.air.busy, r.air.others) = (busy, busy / 2);
+        let w = Wifi { band: band.into(), up: true, channel: (channel % 8).into(), ..Wifi::default() };
+        a.note([2, 0, 0, 0, 0, who >> 2], &[r], &[w], now);
+        check(&a, now);
+        if step == 77 {
+            let saved = a.save(boot);
+            boot += now.cast_signed() + if busy & 1 != 0 { -5_000_000 } else { 20_000 };
+            now = 30_000;
+            a = Air::default();
+            if busy & 2 == 0 {
+                // Seen before the saved ones were read.
+                let r = Radio { band: "ng".into(), ..Radio::default() };
+                a.note([2, 0, 0, 0, 0, who >> 2], &[r], &[Wifi { band: "ng".into(), up: true, channel: 1, ..Wifi::default() }], now);
+                now += 10_000;
+            }
+            if let Some(s) = saved {
+                assert!(s.len() <= air::MAX_BYTES && a.load(&s, boot, now).is_some(), "what was saved does not read");
+            }
+            check(&a, now);
+        }
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
+    air(data);
     power(data);
     history(data);
     problems(data);

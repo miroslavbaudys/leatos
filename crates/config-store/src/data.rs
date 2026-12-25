@@ -39,6 +39,10 @@ pub const TRAFFIC_SLOT_SECTORS: u32 = 2 * BLOCK_SECTORS;
 /// The area of the Wi-Fi clients' history (docs/unifi-devices.md §23), as big.
 pub const CLIENTS_AREA: &str = "clients";
 pub const CLIENTS_SLOT_SECTORS: u32 = 2 * BLOCK_SECTORS;
+/// The area of how busy the Wi-Fi channels were (docs/unifi-devices.md §28):
+/// two slots of 1 MiB.
+pub const AIR_AREA: &str = "air";
+pub const AIR_SLOT_SECTORS: u32 = BLOCK_SECTORS;
 /// The first area starts at 1 MiB; sectors 0 and 1 hold the header.
 const FIRST_AREA: u32 = 2048;
 
@@ -168,9 +172,10 @@ impl DataLayout {
 
     /// The default areas (docs/data-partition.md §3.4): `blocklst`, a blob
     /// of 2 × 64 MiB, `log`, a ring of up to 1 GiB, `traffic` and `clients`,
-    /// blobs of 2 × 2 MiB; under 256 MiB each `blocklst` slot gets a quarter,
-    /// the ring what is left, and there is no `clients`. The rest of a big
-    /// partition stays free for later areas.
+    /// blobs of 2 × 2 MiB, `air`, one of 2 × 1 MiB; under 256 MiB each
+    /// `blocklst` slot gets a quarter, the ring what is left, and there is no
+    /// `clients` or `air`. The rest of a big partition stays free for later
+    /// areas.
     pub fn standard(sectors: u64, store_id: u64) -> Result<Self, Error> {
         if sectors < DATA_MIN_SECTORS {
             return Err(Error::PartitionTooSmall { need: DATA_MIN_SECTORS, have: sectors });
@@ -179,8 +184,9 @@ impl DataLayout {
         let usable = (sectors.min(u32::MAX as u64) - FIRST_AREA as u64) / BLOCK_SECTORS as u64;
         let traffic = u64::from(2 * TRAFFIC_SLOT_SECTORS / BLOCK_SECTORS);
         let clients = u64::from(2 * CLIENTS_SLOT_SECTORS / BLOCK_SECTORS);
+        let air = u64::from(2 * AIR_SLOT_SECTORS / BLOCK_SECTORS);
         let (slot_blocks, ring_blocks) = if sectors >= FULL_SECTORS {
-            (64, (usable - 128 - traffic - clients).min(1024))
+            (64, (usable - 128 - traffic - clients - air).min(1024))
         } else {
             let slot = usable / 4;
             (slot, usable - 2 * slot - traffic)
@@ -195,7 +201,7 @@ impl DataLayout {
             store_id,
         )?
         .with_blob(TRAFFIC_AREA, TRAFFIC_SLOT_SECTORS)?;
-        if sectors >= FULL_SECTORS { l.with_blob(CLIENTS_AREA, CLIENTS_SLOT_SECTORS) } else { Ok(l) }
+        if sectors >= FULL_SECTORS { l.with_blob(CLIENTS_AREA, CLIENTS_SLOT_SECTORS)?.with_blob(AIR_AREA, AIR_SLOT_SECTORS) } else { Ok(l) }
     }
 
     /// This layout and one more blob area, in the room after the last one

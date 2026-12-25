@@ -582,8 +582,14 @@ $W" "$CZ") $(wait_config 40 applied) $(acl) $(for _ in $(seq 1 25); do [[ "$(gre
 s = [p for s in json.load(open(sys.argv[1]))["stays"] for p in s["signals"]]; print("none" if not s else "kept" if s[0][0] > int(sys.argv[2]) else "anew")' "$WORK/resp" "$((SECONDS - BOOTED))" 2>/dev/null || echo none; }
   wait_hist() { local i h=; for i in $(seq 1 60); do h="$(hist)"; [[ "$h" == "$1" ]] && break; sleep 1; done; echo "$h"; }
   reboot() { DOWN="$(code -u "$AUTH" -X POST "$URL/api/reboot")"; BOOTED=$((SECONDS + 1)); sleep 4; }
+  # How busy the channels were: the same, and the last 2.4 GHz entry.
+  air() { code -u "$AUTH" "$URL/api/unifi/air" >/dev/null; python3 -I -c 'import json,sys
+h = [r["hours"] for r in json.load(open(sys.argv[1]))["radios"] if r["band"] == "ng"][0]; print("kept" if h[0][0] > int(sys.argv[2]) + 15 else "anew", *h[-1][1:])' "$WORK/resp" "$((SECONDS - BOOTED))" 2>/dev/null || echo none; }
+  BOOTED=0
+  check "how busy its channel was: as reported, with a login only; not from before the start (control)" "401 anew 11 0 41 0" "$(code "$URL/api/unifi/air") $(air)"
   reboot
   check "the router restarts: where its client was is still known" "200 kept" "$DOWN $(wait_hist kept)"
+  check "  ... and how busy its channel was" "kept" "$(for _ in $(seq 1 30); do [[ "$(air)" == kept* ]] && break; sleep 1; done; air | cut -d" " -f1)"
   check "kept in memory only: off the disk" "200 1" "$(save "$W" "$CZ
 history_days = 0") $(for _ in $(seq 1 20); do grep -q 'client history deleted, on the disk too' "$LOG" && break; sleep 1; done; grep -c 'client history deleted, on the disk too' "$LOG" || true)"
   reboot

@@ -21,7 +21,7 @@ import { Seg } from "./traffic";
 import { Channels, onAir } from "./unifichannels";
 import { Problems, recent } from "./unifiwarn";
 import type { UnifiDeviceCfg, UnifiPortCfg, UnifiRadioCfg, UnifiWifiCfg, WifiBand } from "../types/config";
-import type { Status, UnifiDevice, UnifiHeard, UnifiPort, UnifiSeen, UnifiStay, UnifiTry, UnifiWaiting, UnifiWifi } from "../types/status";
+import type { Status, UnifiDevice, UnifiAir, UnifiHeard, UnifiPort, UnifiSeen, UnifiStay, UnifiTry, UnifiWaiting, UnifiWifi } from "../types/status";
 
 type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick" | "away" | "restart" | "locate" | "unlocate" | "power";
 
@@ -876,20 +876,26 @@ function drawClients() {
 }
 
 // ---- Channels (GET /api/unifi/channels), asked for while they are shown
-let heard: UnifiHeard[] = null, heardMs = 0, noHeard = "";
+let heard: UnifiHeard[] = null, heardMs = 0, noHeard = "", was: UnifiAir[] = [], wasMs = 0, wasSaved = true;
 async function askChannels() {
   heardMs = Date.now();
   try {
     const { r, j } = await api("GET", "/api/unifi/channels");
     noHeard = r.ok ? "" : j.error;
     if (r.ok) heard = j.radios;
+    // Averages of hours: not as often.
+    if (Date.now() - wasMs >= 300_000) {
+      wasMs = Date.now();
+      const a = await api("GET", "/api/unifi/air");
+      if (a.r.ok) { was = a.j.radios; wasSaved = a.j.saved; }
+    }
   } catch { noHeard = "The router does not answer."; }
   draw();
 }
 function drawChannels() {
   if (tab !== "channels") return;
   if (last?.unifi && Date.now() - heardMs >= ASK_MS && !document.hidden) askChannels();
-  render(<>{noHeard && <p class="msg err">{noHeard}</p>}{heard && <Channels air={onAir(last?.unifi?.devices ?? [], heard, shown)} link={(mac, name) => <a href={`#/unifi/device/${mac}`}>{name}</a>} />}</>, $("unifitabchannels"));
+  render(<>{noHeard && <p class="msg err">{noHeard}</p>}{heard && <Channels air={onAir(last?.unifi?.devices ?? [], heard, shown)} was={was} saved={wasSaved} width={$("unifitabchannels").clientWidth - 34} link={(mac, name) => <a href={`#/unifi/device/${mac}`}>{name}</a>} />}</>, $("unifitabchannels"));
 }
 
 $("unificlear").onclick = async () => {

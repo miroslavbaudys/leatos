@@ -1,6 +1,7 @@
 // The channels of the access points (docs/unifi-devices.md §26): who shares one with whom. Advice only.
-import { WEAK } from "../components/signalchart";
-import type { UnifiDevice, UnifiHeard } from "../types/status";
+import { COLORS, SignalChart, WEAK } from "../components/signalchart";
+import type { Line } from "../components/signalchart";
+import type { UnifiAir, UnifiDevice, UnifiHeard } from "../types/status";
 
 /** A radio on the air. parent: the `mac` of the access point it hangs on by radio. */
 export interface OnAir { mac: string; name: string; band: string; channel: number; width: number; busy: number; others: number;
@@ -63,27 +64,51 @@ export function advice(r: OnAir, all: OnAir[]): [string, "ok" | "warn"] {
   return ["Fine", "ok"];
 }
 
+/** Its hours as lines: a new one where nothing is known for a while, or on another channel. */
+export function airLines(a: UnifiAir): Line[] {
+  const lines: Line[] = [];
+  a.hours.forEach(([ago, channel, width, , others], i) => {
+    const b = a.hours[i - 1];
+    if (!b || b[0] - ago > 7500 || b[1] !== channel || b[2] !== width) lines.push({ ap: a.mac, signals: [] });
+    lines[lines.length - 1].signals.push([ago, others]);
+  });
+  return lines;
+}
+/** How much others used the channel it is on, in the last 24 hours; null: not known for some hours of them yet. */
+export function lastDay(a: UnifiAir | undefined, channel: number): number | null {
+  const h = (a?.hours ?? []).filter(([ago, c]) => ago <= 86400 && c === channel);
+  return h.length < 3 ? null : Math.round(h.reduce((sum, x) => sum + x[4], 0) / h.length);
+}
+const AXIS = { top: 100, low: 0, lines: [[0, "0 %"], [BUSY, `a lot ${BUSY} %`], [100, "100 %"]] as [number, string][], unit: "%", label: "Used by others over the last" };
+
 const BANDS: [string, string][] = [["ng", "2.4 GHz"], ["na", "5 GHz"], ["6e", "6 GHz"]];
-export function Channels({ air, link }: { air: OnAir[]; link: (mac: string, name: string) => any }) {
+export function Channels({ air, was, saved, width, link }: { air: OnAir[]; was: UnifiAir[]; saved: boolean; width: number; link: (mac: string, name: string) => any }) {
   if (!air.length) return <p class="hint">No access point says what its Wi-Fi does yet.</p>;
+  const macs = [...new Set(air.map((r) => r.mac))].sort(), color = (mac: string) => COLORS[macs.indexOf(mac)] ?? "var(--muted)";
   return <>{BANDS.map(([id, label]) => {
     const list = air.filter((r) => r.band === id), ours = air.flatMap((r) => r.bssids);
     if (!list.length) return null;
+    const past = was.filter((a) => a.band === id && list.some((r) => r.mac === a.mac)), lines = past.flatMap(airLines);
     // Each network once, with who hears it best.
     const nets = new Map<string, { ssid: string; channel: number; width: number; signal: number; age_s: number; by: string }>();
     for (const r of list) for (const h of r.heard) if (!ours.includes(h.bssid) && !(nets.get(h.bssid)?.signal >= h.signal)) nets.set(h.bssid, { ...h, by: r.name });
     const heard = [...nets.values()].sort((a, b) => b.signal - a.signal);
     return <div class="card" key={id} data-band={id}><h3>{label}</h3>
-      <div class="legend"><span><i style="background:var(--s1)"></i>This access point and its clients</span><span><i style="background:var(--s2)"></i>Others</span></div>
+      <div class="legend"><span><i style="background:var(--muted)"></i>This access point and its clients</span><span><i style="background:var(--fg)"></i>Others</span></div>
       <div class="tw"><table class="etab uchannels">
-        <tr>{["Access point", "Channel", "In use", "Others there", "Advice"].map((h) => <th>{h}</th>)}</tr>
+        <tr>{["Access point", "Channel", "In use", "Others, 24 h", "Others there", "Advice"].map((h) => <th>{h}</th>)}</tr>
         {list.map((r) => {
-          const [text, look] = advice(r, air), others = Math.min(r.others, r.busy);
+          const [text, look] = advice(r, air), others = Math.min(r.others, r.busy), day = lastDay(past.find((a) => a.mac === r.mac), r.channel);
           return <tr key={r.mac}><td>{link(r.mac, r.name)}</td><td class="nowrap">{r.channel}<small> {r.width} MHz</small></td>
-            <td class="nowrap"><span class="ubusy" role="img" aria-label={`${r.busy} % in use, ${others} % by others`}><i style={`width:${r.busy - others}%;background:var(--s1)`}></i><i style={`width:${others}%;background:var(--s2)`}></i></span>{r.busy} %<small> others {others} %</small></td>
+            <td class="nowrap"><span class="ubusy" role="img" aria-label={`${r.busy} % in use, ${others} % by others`}><i style={`width:${r.busy - others}%;background:var(--muted)`}></i><i style={`width:${others}%;background:var(--fg)`}></i></span>{r.busy} %<small> others {others} %</small></td>
+            <td class="nowrap">{day === null ? <span class="muted">–</span> : `${day} %`}</td>
             <td>{strangers(r, air).length || "–"}</td><td class={look === "warn" ? "look" : "muted"}>{text}</td></tr>;
         })}
       </table></div>
+      {lines.length > 0 && <div class="uair"><h4>Used by others</h4>
+        <div class="legend">{list.filter((r) => past.some((a) => a.mac === r.mac)).map((r) => <span><i style={`background:${color(r.mac)}`}></i>{r.name}</span>)}</div>
+        <SignalChart stays={lines} name={(mac) => list.find((r) => r.mac === mac)?.name ?? mac} color={color} width={width} axis={AXIS} />
+        <p class="hint">Average per hour, for two weeks. One of your own access points on the same channel counts as others, too.{!saved && " In memory only: a restart of the router starts it anew."}</p></div>}
       {heard.length > 0 && <details><summary>Networks of others ({heard.length})</summary><div class="tw"><table class="etab">
         <tr>{["Network", "Channel", "Signal", "Heard best by", "Heard"].map((h) => <th>{h}</th>)}</tr>
         {heard.map((h) => <tr><td>{h.ssid || <span class="muted">hidden</span>}</td><td class="nowrap">{h.channel}<small> {h.width} MHz</small></td><td class="nowrap">{h.signal} dBm{h.signal <= WEAK && <small> weak</small>}</td><td>{h.by}</td><td class="nowrap">{h.age_s < 60 ? "now" : `${about(h.age_s)} ago`}</td></tr>)}

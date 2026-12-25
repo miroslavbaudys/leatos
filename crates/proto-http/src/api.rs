@@ -54,6 +54,8 @@ pub enum Route {
     UnifiClients(Option<[u8; 6]>),
     /// `GET /api/unifi/channels`: what each access point hears.
     UnifiChannels,
+    /// How busy they were, hour by hour.
+    UnifiAir,
     /// `POST /api/unifi/clients/clear`: forget it, on the disk too.
     UnifiClientsClear,
     /// `GET /api/dns/block/test?name=…[&network=…]`: is it blocked.
@@ -192,6 +194,7 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/unifi/ssh" => (Get, Route::UnifiSsh),
         "/api/unifi/clients" => (Get, Route::UnifiClients(None)),
         "/api/unifi/channels" => (Get, Route::UnifiChannels),
+        "/api/unifi/air" => (Get, Route::UnifiAir),
         "/api/unifi/clients/clear" => (Post, Route::UnifiClientsClear),
         "/api/traffic" => (Get, Route::Traffic),
         "/api/traffic/clear" => (Post, Route::TrafficClear),
@@ -270,6 +273,7 @@ impl Route {
             | Self::UnifiSsh
             | Self::UnifiClients(_)
             | Self::UnifiChannels
+            | Self::UnifiAir
             | Self::UnifiClientsClear
             | Self::Traffic
             | Self::TrafficClear
@@ -386,6 +390,7 @@ mod tests {
         (Get, "/api/unifi/ssh", Route::UnifiSsh, Login),
         (Get, "/api/unifi/clients", Route::UnifiClients(None), Login),
         (Get, "/api/unifi/channels", Route::UnifiChannels, Login),
+        (Get, "/api/unifi/air", Route::UnifiAir, Login),
         (Post, "/api/unifi/clients/clear", Route::UnifiClientsClear, Login),
         (Post, "/api/traffic/clear", Route::TrafficClear, Login),
         (Get, "/api/log", Route::Log, Login),

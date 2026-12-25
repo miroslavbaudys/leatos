@@ -788,3 +788,23 @@ chips take the first access point they find, in the order of the channels, not t
   `mcad`), and whether they touch the list for good.
 - **Tests**: `unifi-control`, `config`, `unifi_control` fuzz, the `ap` case of
   `scripts/matrix/unifi.txt`.
+
+## 28. How busy the channels were, and choosing one: the record as built in QEMU (2026-12-25)
+
+A moment says little, so before anything changes a channel by itself, it is recorded how it was.
+
+- **Kept** (`unifi_control::air`): per access point and band an average per hour of `cu_total` and
+  `cu_interf` with the channel and its width, for 14 days; a new entry when the channel changes. At
+  most 64 radios.
+- **Others** are everybody but the access point and its own clients. Another access point of ours on
+  the same channel counts, too, so the ends of a mesh link see each other.
+- **On the disk**: area `air` of the data partition, two slots of 1 MiB, when the client history is
+  written (§23) and with the same rule for the clock. It says nothing about who was at home, so there
+  is no setting for it. Without a data partition, or without room on it: in memory only.
+- **`GET /api/unifi/air`** (login); a chart per band and the average of the last 24 hours on the
+  *Channels* tab. The page asks every 5 minutes.
+- **Planned**: a channel changed by itself, off unless asked for. Only if others used more than half
+  of it for hours; at night, one access point a day; compared with the day before a day later and
+  undone if it is not better. Not 5 GHz of a mesh pair; a channel set in the config only if allowed.
+- **Tests**: `air::tests`, fuzz `unifi_control`, `web/test/unifi.test.ts`, the `ap` case of
+  `scripts/matrix/unifi.txt`.

@@ -1,10 +1,12 @@
-//! Where Wi-Fi clients were (`unifi_control::history`) and its copy on the
-//! data partition (docs/unifi-devices.md §23): what is to be written when.
+//! Where Wi-Fi clients were (`unifi_control::history`), how busy the channels
+//! were (`unifi_control::air`), and their copies on the data partition
+//! (docs/unifi-devices.md §23, §28): what is to be written when.
 //! `datapart` does it. All in `svc`.
 
 use crate::{config, println, timer, wallclock};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
+use unifi_control::air::Air;
 use unifi_control::history::History;
 
 const SAVE_MS: u64 = 3_600_000;
@@ -123,5 +125,59 @@ impl Seen {
             self.changed |= !wiped;
             self.retry_ms = now + RETRY_MS;
         }
+    }
+}
+
+/// How busy the channels were: as [`Seen`], but nothing to delete.
+#[derive(Default)]
+pub struct AirLog {
+    pub air: Air,
+    disk: bool,
+    waiting: Option<Vec<u8>>,
+    changed: bool,
+    due_ms: u64,
+}
+
+impl AirLog {
+    pub fn note(&mut self, ap: unifi_proto::Mac, r: &unifi_proto::Report, now_ms: u64) {
+        self.air.note(ap, &r.radios, &r.wifis, now_ms);
+        self.changed = true;
+    }
+
+    pub fn set_disk(&mut self, can: bool) {
+        (self.disk, self.due_ms) = (can, FIRST_MS);
+    }
+
+    pub fn restore(&mut self, payload: Vec<u8>) {
+        self.waiting = Some(payload);
+    }
+
+    pub fn saved(&self) -> bool {
+        self.disk
+    }
+
+    /// To be written now? `last`: before a restart.
+    pub fn job(&mut self, last: bool) -> Option<Job> {
+        if !self.disk || !self.changed && self.waiting.is_none() {
+            return None;
+        }
+        let now = timer::uptime().as_millis() as u64;
+        let started = wallclock::now().map(|t| t.0 / 1_000_000 - now.cast_signed())?;
+        if let Some(saved) = self.waiting.take() {
+            match self.air.load(&saved, started, now) {
+                Some(n) => println!("  unifi           : saved use of the channels loaded: {n} hours ({} KiB)", saved.len().div_ceil(1024)),
+                None => println!("  unifi           : the saved use of the channels does not read: not used"),
+            }
+        }
+        if !last && now < self.due_ms || !self.changed {
+            return None;
+        }
+        self.changed = false;
+        self.air.save(started).map(Job::Save)
+    }
+
+    pub fn job_done(&mut self, ok: bool) {
+        self.changed |= !ok;
+        self.due_ms = timer::uptime().as_millis() as u64 + if ok { SAVE_MS } else { RETRY_MS };
     }
 }
