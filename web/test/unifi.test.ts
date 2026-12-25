@@ -11,7 +11,7 @@ const box = () => document.getElementById("unifidevices") as any;
 const dev = (o = {}) => ({ mac: "02:00:00:00:00:08", model: "USC8", version: "7.6.11.1", hostname: "USC-8", ip: "192.0.2.61",
   network: "lan", factory: true, reports: true, seen_s: 2, ...o });
 const others = () => document.getElementById("unifiothers") as any;
-const show = (unifi: any) => { renderUnifi(fullStatus(1, { unifi })); return box().textContent + others().textContent; };
+const show = (unifi: any, dhcp_leases: any[] = []) => { renderUnifi(fullStatus(1, { unifi, dhcp_leases })); return box().textContent + others().textContent; };
 const on = (...waiting: any[]) => ({ networks: ["lan", "iot"], can_adopt: true, devices: [] as any[], reports: 1, announcements: 1, waiting });
 
 test("off, on without devices", () => {
@@ -262,6 +262,17 @@ test("an access point: its Wi-Fi and clients, only watched", () => {
   assert.doesNotMatch(adopted().textContent, /by radio/);
 });
 
+test("Wi-Fi clients by the names of the Clients page", () => {
+  const mac = "02:00:00:00:00:0c", c = (n: number, o = {}) => ({ mac: `02:00:00:00:01:0${n}`, hostname: "", ip: "", signal: -50, rate: 1000, idle_s: 1, ...o });
+  const air = { ssid: "Home", band: "na", up: true, channel: 48, width: 40, power: 17, mesh: false, clients: [c(1), c(2, { hostname: "its-own" }), c(3), c(4, { hostname: "espressif" })] };
+  renderUnifiConfig([]);
+  show({ ...on(), devices: [ours({ mac, model: "UAP6MP", ports: [], radios: [{ band: "na", busy: 1 }], wifis: [air] })] },
+    [{ mac: "02:00:00:00:01:03", hostname: "feeder", ip: "192.0.2.9" }, { mac: "02:00:00:00:01:04", hostname: "lamp", ip: "192.0.2.10" }]);
+  open(mac);
+  const text = [...adopted().querySelectorAll("tr")].map((r: any) => r.textContent).join("\n");
+  assert.match(text, /feeder 02:00:00:00:01:03192\.0\.2\.9.*\nits-own.*\nlamp.*192\.0\.2\.10.*\nno name 02:00:00:00:01:01/);
+});
+
 test("an access point set from here: its radios, untouched ones left out", () => {
   const mac = "02:00:00:00:00:0c", radio = [{ band: "5" as const, channel: 100, width: 80 }];
   renderUnifiConfig([{ mac, radio }]);
@@ -301,6 +312,16 @@ test("Wi-Fi networks: what is left out, and when the password is needed", () => 
   show(on());
   assert.doesNotMatch(tabs().textContent, /Wi-Fi/);
   assert.deepEqual(readWifi(), []);
+});
+
+test("a network's access points by name, also on the closed drop-down", () => {
+  const a = "02:00:00:00:00:0c", gone = "02:00:00:00:00:0d", table = document.getElementById("unifiwifi") as any;
+  renderUnifiConfig([{ mac: a, name: "Office" }], [{ ssid: "Home", devices: [a, gone] }]);
+  show({ ...on(), devices: [ours({ mac: a, model: "UAP6MP", ports: [], radios: [{ band: "ng", busy: 1 }], wifis: [] })] });
+  if (!table.querySelector('[data-key="devices"]')) table.querySelector(".orow .chevc button").click();
+  assert.equal(table.querySelector('[data-key="devices"] .msel-btn span').textContent, `Office, ${gone}`);
+  assert.deepEqual(readWifi(), [{ ssid: "Home", devices: [a, gone] }]);
+  renderUnifiConfig([]);
 });
 
 test("saved networks an access point does not send are named", () => {

@@ -4622,7 +4622,7 @@
     const nets2 = (readNets() ?? cfgOrig?.network ?? []).map((n4) => n4.name).filter(Boolean);
     const aps = (last?.unifi?.devices ?? []).filter(isAp).map((d4) => [d4.mac, devRow(d4.mac)?.f.name || d4.hostname || d4.mac]);
     const apName = (mac) => aps.find(([m5]) => m5 === mac)?.[1] ?? mac;
-    const picks = (r4) => [...aps, ...r4.f.devices.filter((m5) => !aps.some(([x4]) => x4 === m5)).map((m5) => [m5, m5])];
+    const picks = (r4) => [...aps, ...r4.f.devices.filter((m5) => !aps.some(([x4]) => x4 === m5)).map((m5) => [m5, m5])].map(([m5, text]) => [m5, text, text]);
     return /* @__PURE__ */ a2(
       OpenTable,
       {
@@ -4825,9 +4825,12 @@
     ] }),
     !r4.f.untested && /* @__PURE__ */ a2("p", { class: "warn", children: why })
   ] }) });
+  var leaseOf = (mac) => last?.dhcp_leases?.find((l4) => l4.mac === mac);
+  var reservation = (mac) => (cfgOrig?.network ?? []).flatMap((n4) => n4.dhcp?.static ?? []).find((s4) => s4.mac?.toLowerCase() === mac);
+  var clientName = (mac) => leaseOf(mac)?.hostname || reservation(mac)?.hostname;
   function who(mac) {
     const d4 = last?.unifi?.devices?.find((x4) => x4.mac === mac), w4 = last?.unifi?.waiting.find((x4) => x4.mac === mac);
-    const text = d4 ? shown2(d4) : w4?.hostname || w4?.model || last?.dhcp_leases?.find((l4) => l4.mac === mac)?.hostname;
+    const text = d4 ? shown2(d4) : w4?.hostname || w4?.model || clientName(mac);
     return { name: text || mac, known: !!text, ours: !!d4 };
   }
   function pluggedIn(p4, all) {
@@ -5089,7 +5092,7 @@
   }
   var wifiName = (w4) => w4.mesh ? "Mesh link" : w4.ssid || "no name";
   function Clients({ d: d4 }) {
-    const list = (d4.wifis ?? []).flatMap((w4) => w4.clients.map((c4) => ({ w: w4, c: c4, lease: last?.dhcp_leases?.find((l4) => l4.mac === c4.mac) }))).sort((a5, b3) => Number(a5.w.mesh) - Number(b3.w.mesh) || a5.w.ssid.localeCompare(b3.w.ssid) || byMac(a5.c, b3.c));
+    const list = (d4.wifis ?? []).flatMap((w4) => w4.clients.map((c4) => ({ w: w4, c: c4, name: clientName(c4.mac) || c4.hostname, ip: leaseOf(c4.mac)?.ip || c4.ip }))).sort((a5, b3) => Number(a5.w.mesh) - Number(b3.w.mesh) || a5.w.ssid.localeCompare(b3.w.ssid) || Number(!a5.name) - Number(!b3.name) || (a5.name ?? "").localeCompare(b3.name ?? "") || byMac(a5.c, b3.c));
     return /* @__PURE__ */ a2("div", { class: "card", children: [
       /* @__PURE__ */ a2("h3", { children: [
         "Clients ",
@@ -5097,15 +5100,15 @@
       ] }),
       !list.length ? /* @__PURE__ */ a2("p", { class: "hint", children: "Nobody is connected." }) : /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
         /* @__PURE__ */ a2("tr", { children: ["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
-        list.map(({ w: w4, c: c4, lease }) => /* @__PURE__ */ a2("tr", { children: [
+        list.map(({ w: w4, c: c4, name: name2, ip }) => /* @__PURE__ */ a2("tr", { children: [
           /* @__PURE__ */ a2("td", { children: [
-            lease?.hostname || c4.hostname || /* @__PURE__ */ a2("span", { class: "muted", children: "no name" }),
+            name2 || /* @__PURE__ */ a2("span", { class: "muted", children: "no name" }),
             /* @__PURE__ */ a2("small", { class: "mono", children: [
               " ",
               c4.mac
             ] })
           ] }),
-          /* @__PURE__ */ a2("td", { class: "mono", children: lease?.ip || c4.ip || /* @__PURE__ */ a2("span", { class: "muted", title: "It has no DHCP lease here, and the access point does not know its address.", children: "not known" }) }),
+          /* @__PURE__ */ a2("td", { class: "mono", children: ip || /* @__PURE__ */ a2("span", { class: "muted", title: "It has no DHCP lease here, and the access point does not know its address.", children: "not known" }) }),
           /* @__PURE__ */ a2("td", { children: [
             wifiName(w4),
             /* @__PURE__ */ a2("small", { children: [
@@ -8621,7 +8624,7 @@ AllowedIPs = ${allowed}
     if (page === "connection") drawConnection();
     openTraffic(page === "traffic");
     if (page === "logs") loadLog();
-    wantLeases(page === "clients");
+    wantLeases(page === "clients" || page === "unifi");
     if (page === "traffic" && page !== was) window.scrollTo(0, trafficTop);
   }
   window.addEventListener("hashchange", route);

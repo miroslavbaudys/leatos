@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { fullStatus } from "./status-full";
 import { changes, diff, loadConfig } from "../src/config";
 import { locked, poll, setToken, token, unlock } from "../src/api";
+import { route } from "../src/nav";
 import "../src/status";
 
 // Every section and nearly every field, as the router's own code wrote it.
@@ -393,4 +394,9 @@ test("a config saved in another tab: loaded by itself, and never undone from her
   assert.equal(last("/api/config").headers["X-Config-Rev"], "r3");
   assert.equal(sent().dns.domain, "again.example");
   assert.match(pmsg(), /^Saved/);
+});
+
+test("the pages that name clients ask for the lease list, the others do not", async () => {
+  const asks = async (hash: string) => { location.hash = hash; route(); await live(); return !last("/api/status").path.includes("leases=0"); };
+  assert.deepEqual([await asks("#/dns"), await asks("#/unifi"), await asks("#/unifi/device/02:00:00:00:00:01"), await asks("#/clients"), await asks("")], [false, true, true, true, false]);
 });

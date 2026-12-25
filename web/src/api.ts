@@ -103,7 +103,7 @@ function update(next: Status) {
   publish("offline", false);
   publish("status", latest);
 }
-// The lease list is big and shown on one page: asked for only while that page is open.
+// The lease list is big and used on few pages: asked for only while one of them is open.
 let leasesWanted = false;
 export function wantLeases(on: boolean) {
   if (on === leasesWanted) return;

@@ -229,7 +229,8 @@ wifis.draw = island(() => $("unifiwifi"), () => {
   const nets = (readNets() ?? cfgOrig?.network ?? []).map((n) => n.name).filter(Boolean);
   const aps = (last?.unifi?.devices ?? []).filter(isAp).map((d): [string, string] => [d.mac, devRow(d.mac)?.f.name || d.hostname || d.mac]);
   const apName = (mac: string) => aps.find(([m]) => m === mac)?.[1] ?? mac;
-  const picks = (r: Row<UnifiWifiCfg>) => [...aps, ...r.f.devices.filter((m: string) => !aps.some(([x]) => x === m)).map((m: string): [string, string] => [m, m])];
+  // The third: on the closed button.
+  const picks = (r: Row<UnifiWifiCfg>): [string, string, string][] => [...aps, ...r.f.devices.filter((m: string) => !aps.some(([x]) => x === m)).map((m: string): [string, string] => [m, m])].map(([m, text]) => [m, text, text]);
   return <OpenTable list={wifis} head={["On", "Name", "Network", "Bands", "Access points"]} path={wifiPath} empty="No Wi-Fi networks yet."
     summary={(r) => <>
       <td><Switch k="enabled" /></td>
@@ -376,10 +377,14 @@ const Untried = ({ d, why }: { d: UnifiDevice; why: ComponentChildren }) => d.su
     <label class="check"><Check k="untested" /><span>Use this model though leatos was never tried with it</span></label>
     {!r.f.untested && <p class="warn">{why}</p>}</>}</Rows>;
 
+const leaseOf = (mac: string) => last?.dhcp_leases?.find((l) => l.mac === mac);
+const reservation = (mac: string) => (cfgOrig?.network ?? []).flatMap((n) => n.dhcp?.static ?? []).find((s) => s.mac?.toLowerCase() === mac);
+/** What the Clients page calls it; for one without a lease now, its reservation. */
+const clientName = (mac: string) => leaseOf(mac)?.hostname || reservation(mac)?.hostname;
 /** A device by its MAC address: one of ours, another UniFi device, or a DHCP client; else only the address. */
 function who(mac: string): { name: string; known: boolean; ours?: boolean } {
   const d = last?.unifi?.devices?.find((x) => x.mac === mac), w = last?.unifi?.waiting.find((x) => x.mac === mac);
-  const text = d ? shown(d) : w?.hostname || w?.model || last?.dhcp_leases?.find((l) => l.mac === mac)?.hostname;
+  const text = d ? shown(d) : w?.hostname || w?.model || clientName(mac);
   return { name: text || mac, known: !!text, ours: !!d };
 }
 /** What is plugged into a port, without what is behind another switch there. */
@@ -527,14 +532,14 @@ function Radios({ d }: { d: UnifiDevice }) {
 const wifiName = (w: UnifiWifi) => w.mesh ? "Mesh link" : w.ssid || "no name";
 
 function Clients({ d }: { d: UnifiDevice }) {
-  const list = (d.wifis ?? []).flatMap((w) => w.clients.map((c) => ({ w, c, lease: last?.dhcp_leases?.find((l) => l.mac === c.mac) })))
-    .sort((a, b) => Number(a.w.mesh) - Number(b.w.mesh) || a.w.ssid.localeCompare(b.w.ssid) || byMac(a.c, b.c));
+  const list = (d.wifis ?? []).flatMap((w) => w.clients.map((c) => ({ w, c, name: clientName(c.mac) || c.hostname, ip: leaseOf(c.mac)?.ip || c.ip })))
+    .sort((a, b) => Number(a.w.mesh) - Number(b.w.mesh) || a.w.ssid.localeCompare(b.w.ssid) || Number(!a.name) - Number(!b.name) || (a.name ?? "").localeCompare(b.name ?? "") || byMac(a.c, b.c));
   return <div class="card"><h3>Clients <span class="pill">{list.length}</span></h3>
     {!list.length ? <p class="hint">Nobody is connected.</p> : <div class="tw"><table class="etab">
       <tr>{["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard"].map((h) => <th>{h}</th>)}</tr>
-      {list.map(({ w, c, lease }) => <tr>
-        <td>{lease?.hostname || c.hostname || <span class="muted">no name</span>}<small class="mono"> {c.mac}</small></td>
-        <td class="mono">{lease?.ip || c.ip || <span class="muted" title="It has no DHCP lease here, and the access point does not know its address.">not known</span>}</td><td>{wifiName(w)}<small> {band(w.band)}</small></td>
+      {list.map(({ w, c, name, ip }) => <tr>
+        <td>{name || <span class="muted">no name</span>}<small class="mono"> {c.mac}</small></td>
+        <td class="mono">{ip || <span class="muted" title="It has no DHCP lease here, and the access point does not know its address.">not known</span>}</td><td>{wifiName(w)}<small> {band(w.band)}</small></td>
         <td class={c.signal < -75 ? "warn" : undefined} title="Closer to 0 is better; below −75 dBm is weak.">{c.signal ? `${c.signal} dBm` : "–"}</td>
         <td>{c.rate ? `${Math.round(c.rate / 1000)} Mbit/s` : "–"}</td><td>{seen(c.idle_s)}</td></tr>)}
     </table></div>}

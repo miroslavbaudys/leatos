@@ -343,8 +343,8 @@ newest, `cpu.since` echoes N, null = whole; an N beyond the tick, from before a 
 it whole). `rate_since=N`: the WAN's rate history after its N-th sample (`rate_seq`,
 `rate_since`). `leases=0`: `dhcp_leases` null (the overview counts `networks[].leases`).
 In `web/`: `api.ts` `subscribe("status" | "offline", fn)`, `poll()` (one at a time: a call
-during a poll runs one more after it), `startPolling()`, `wantLeases()` (the Clients page,
-from `nav.ts`); `lib/statusmerge.ts` builds the query and merges an answer into a whole status
+during a poll runs one more after it), `startPolling()`, `wantLeases()` (the Clients and
+UniFi pages, from `nav.ts`); `lib/statusmerge.ts` builds the query and merges an answer into a whole status
 (an answer that does not meet the last one, or a router whose uptime went back, is not
 merged, and the next poll asks for everything); `status.ts` is a subscriber. Tests: 5 for the
 merge (control: `join` ignoring the overlap fails one). Lab (always): `since` echoed, only new

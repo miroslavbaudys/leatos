@@ -31,7 +31,7 @@ export function route() {
   if (page === "connection") drawConnection();
   openTraffic(page === "traffic");
   if (page === "logs") loadLog();
-  wantLeases(page === "clients");
+  wantLeases(page === "clients" || page === "unifi"); // UniFi: the names and addresses of Wi-Fi clients
   if (page === "traffic" && page !== was) window.scrollTo(0, trafficTop); // once it is drawn
 }
 window.addEventListener("hashchange", route);
