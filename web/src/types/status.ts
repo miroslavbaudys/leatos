@@ -142,7 +142,9 @@ export interface UnifiStay { ap: string; ssid: string; band: string; from_s: num
   signal: number | null; worst: number; signals?: [number, number][] }
 /** Its last stay, and how often it changed the access point in the last 24 hours. */
 /** A client disconnected by itself, and what came of it (`to`, `to_signal`: where it is then). */
-export interface UnifiTry { ago_s: number; from: string; signal: number; hope: string; hoped: number; outcome: "open" | "better" | "no better" | "same" | "gone"; to: string | null; to_signal: number }
+export interface UnifiTry { ago_s: number; from: string; signal: number;
+  /** null: never seen at another one. away: kept away from there for 3 minutes. */
+  hope: string | null; hoped: number; away?: boolean; outcome: "open" | "better" | "no better" | "same" | "gone"; to: string | null; to_signal: number }
 export interface UnifiSeen extends UnifiStay { mac: string; moves: number }
 /** signal dBm; rate kbit/s, to the client. */
 export interface UnifiClient { mac: string; hostname: string; ip: string; signal: number; rate: number; idle_s: number }

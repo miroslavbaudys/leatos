@@ -144,6 +144,8 @@ pub struct Wishes<'a> {
     pub radios: &'a [Radio],
     pub mesh: Option<Mesh<'a>>,
     pub group: Group,
+    /// Clients it does not take.
+    pub refuse: &'a [unifi_proto::Mac],
 }
 
 /// Where it is.
@@ -463,6 +465,11 @@ pub fn plan(r: &Report, site: Site<'_>, w: &Wishes<'_>, login: Login<'_>) -> Res
             fill(&mut out.text, WIFI, ".N.", n);
         }
         out.iface(n, x, bands[x.radio].1.name.as_str(), bands[x.radio].0);
+        // Not on the mesh link.
+        for (k, m) in (1..).zip(w.refuse).take_while(|_| x.wifi.is_some()) {
+            let [a, b, c, d, e, f] = m;
+            out.set(&format!("wireless.{n}.mac_acl.{k}.mac"), &format!("{a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}"));
+        }
     }
     out.set("mesh.status", if w.mesh.is_some() { "enabled" } else { "disabled" });
     if let Some(x) = ifaces.iter().find(|x| x.wifi.is_none() && !x.joins) {

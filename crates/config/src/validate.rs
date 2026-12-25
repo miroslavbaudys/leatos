@@ -822,6 +822,18 @@ fn unifi_devices(c: &Config, x: &mut Issues) {
         if d.mesh_connect && d.management.is_some() {
             x.add(format!("{at}.mesh_connect"), "an access point without a cable has its own address in the untagged network: leave out management");
         }
+        if d.refuse.len() > MAX_REFUSED {
+            x.add(format!("{at}.refuse"), format!("at most {MAX_REFUSED} clients"));
+        }
+        for (k, m) in d.refuse.iter().enumerate() {
+            if m.is_multicast() || m.is_zero() {
+                x.add(format!("{at}.refuse"), format!("{m} is not a client's address"));
+            } else if d.refuse[..k].contains(m) {
+                x.add(format!("{at}.refuse"), format!("{m} is listed twice"));
+            } else if u.devices.iter().any(|o| o.mac == *m) {
+                x.add(format!("{at}.refuse"), format!("{m} is a UniFi device, not a client"));
+            }
+        }
         for (k, r) in d.radios.iter().enumerate() {
             let at = format!("{at}.radio[{k}]");
             if d.radios[..k].iter().any(|o| o.band == r.band) {
@@ -866,6 +878,9 @@ fn unifi_devices(c: &Config, x: &mut Issues) {
         }
     }
 }
+
+/// Most clients an access point refuses.
+const MAX_REFUSED: usize = 32;
 
 /// Most Wi-Fi networks.
 const MAX_WIFIS: usize = 16;

@@ -1776,6 +1776,9 @@ pub struct UnifiDevice {
     /// to it, too.
     #[serde(default, skip_serializing_if = "is_false")]
     pub mesh_connect: bool,
+    /// Wi-Fi clients an access point does not take: they have to use another.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refuse: Vec<Mac>,
     /// Ports not listed are in the switch's untagged network and carry all
     /// others tagged.
     #[serde(rename = "port", default, skip_serializing_if = "Vec::is_empty")]

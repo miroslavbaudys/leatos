@@ -144,6 +144,7 @@ reconnect_below = -75       # a weak Wi-Fi client is disconnected (§24), dBm; d
 # mac = "02:00:00:00:00:08"
 # management = "mgmt"       # its own address in this network (VLAN); default untagged (§9)
 # untested = true           # a model never tried with leatos: use it anyway (§10)
+# refuse = ["02:00:00:00:01:01"] # of an access point: Wi-Fi clients it does not take (§27)
 # [[unifi.device.port]]
 # port = 3
 # network = "iot"

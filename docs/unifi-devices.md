@@ -88,6 +88,7 @@ password = "..."
 mac = "02:00:00:00:00:02"
 mesh_parent = true       # access points without a cable can connect to it (§18)
 mesh_connect = false     # it has no cable and connects to a parent
+refuse = ["02:00:00:00:01:01"] # Wi-Fi clients it does not take (§27)
 
 [[unifi.device.radio]]   # of an access point; a band left out is automatic
 band = "5"
@@ -714,6 +715,10 @@ Order of work: A = 4, 2; B = 5, 1; C = 3, 7; D = 8, 6 once their settings are kn
   is carried around this is a guess; the client chooses where it goes.
 - **How often**: one client a minute, the same one an hour after the last time at the earliest. If it
   did not help, 2, 4, 8, 16, then 24 hours.
+- **At the same one again** (5 minutes later): from then on it is not only disconnected but kept away
+  from there for 3 minutes (§27), so that it has to choose another one; the first time at once.
+- **Never seen at another one**: kept away at once, but only after 30 weak minutes and, if it does not
+  help, once a day. If no other access point is in reach, it is offline for those minutes.
 - **Whether it helped** is looked at after 5 minutes: at another access point and 5 dB better. The
   log and the client's page say so. The tries are in memory only: a restart starts the waiting anew.
 - **Never** the link of an access point by mesh: the history has only clients of the user networks.
@@ -760,4 +765,26 @@ itself.**
 - An access point hears others mostly on its own channel (`scan_table`): no count for a channel that
   nobody is on.
 - **Tests**: `unifi-proto` tests and fuzz, `web/test/unifi.test.ts`, the `ap` case of
+  `scripts/matrix/unifi.txt`.
+
+## 27. A client that always chooses the wrong access point: as built in QEMU (2026-12-25)
+
+**Seen on a real one**: a device with an ESP chip came back to an access point that heard it at
+−79 dBm each time it was disconnected. Refused there (by hand: `iwpriv wifi0ap0 addmac ...`,
+`maccmd 2`, on a UK Ultra), it was at another one after some seconds, at −43 dBm, and stayed. Such
+chips take the first access point they find, in the order of the channels, not the best one.
+
+- **For good** (`refuse` of an access point; *Access points it may use* on the client's page): sent
+  as `wireless.N.mac_acl.K.mac` for each network, not for the mesh link. A client that is still
+  there once that is applied is disconnected, three times at most. All unticked: it cannot use the
+  Wi-Fi. The Wi-Fi of that access point stops for some seconds when the list changes.
+- **For 3 minutes** (*Try another access point*, and §24): `block-sta`, `kick-sta`, and at the end
+  `unblock-sta`, twice, should an answer be lost; if the access point is silent then, as soon as it
+  reports. No configuration changes, so nobody else is disturbed.
+- **A restart of the router** forgets who was kept away: 2 minutes after it, `unblock-sta` goes out for
+  every client that is missing, to the access points where it was in the last day. Not for one that
+  is refused for good.
+- **Not tried on real devices**: `block-sta` and `unblock-sta` (their names are in a UK Ultra's
+  `mcad`), and whether they touch the list for good.
+- **Tests**: `unifi-control`, `config`, `unifi_control` fuzz, the `ap` case of
   `scripts/matrix/unifi.txt`.

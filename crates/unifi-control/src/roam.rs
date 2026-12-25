@@ -12,6 +12,8 @@ use unifi_proto::report::Wifi;
 
 /// Weak for at least this long.
 pub const WEAK_MS: i64 = 300_000;
+/// If it was never seen at another access point.
+pub const LOST_MS: i64 = 1_800_000;
 /// Better by this many dB elsewhere, and not nearly weak there.
 const BETTER_DB: i32 = 10;
 const MARGIN_DB: i32 = 5;
@@ -32,11 +34,13 @@ const HELPED_DB: i32 = 5;
 pub const MAX_TRIES: usize = 10;
 
 /// An access point that can be used now.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Ap<'a> {
     pub mac: Mac,
     pub wifis: &'a [Wifi],
     pub up_secs: u32,
+    /// Clients it does not take.
+    pub refuses: Vec<Mac>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,9 +62,12 @@ pub struct Try {
     pub from: Mac,
     /// How it was heard there, dBm.
     pub signal: i32,
-    /// Where it was heard better, and how well.
-    pub hope: Mac,
+    /// Where it was heard better, and how well; `None`: it was never seen
+    /// at another one.
+    pub hope: Option<Mac>,
     pub hoped: i32,
+    /// Kept away from there for a while, not only disconnected.
+    pub away: bool,
     pub outcome: Outcome,
 }
 
@@ -69,6 +76,8 @@ struct Track {
     tries: Vec<Try>,
     /// In a row that did not help.
     failed: u32,
+    /// Only disconnected, it went to the same one again.
+    stuck: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -77,10 +86,10 @@ pub struct Roam {
     last_ms: Option<i64>,
 }
 
-/// How a stay was heard in the last [`WEAK_MS`], or longer: the average, if
+/// How a stay was heard in the last `time_ms`, or longer: the average, if
 /// all of it was below `limit`.
-fn weak(s: &Stay, limit: i32, now: i64) -> Option<i32> {
-    let since = now - WEAK_MS;
+fn weak(s: &Stay, limit: i32, now: i64, time_ms: i64) -> Option<i32> {
+    let since = now - time_ms;
     // Values cover a time from their start on.
     let late: Vec<_> = s.signals().filter(|p| p.0 + STEP_MS > since).collect();
     let covered = late.first().is_some_and(|p| p.0 <= since) && late.windows(2).all(|w| w[1].0 - w[0].0 <= STEP_MS + ON_MS);
@@ -99,20 +108,41 @@ impl Roam {
         let up = |mac: Mac| aps.iter().find(|a| a.mac == mac);
         let of = |(client, stays): (Mac, &[Stay])| {
             let s = stays.last().filter(|s| now - s.to_ms < ON_MS && up(s.ap).is_some())?;
-            if let Some(t) = self.clients.get(&client)
+            let track = self.clients.get(&client);
+            if let Some(t) = track
                 && let Some(last) = t.tries.last()
-                && (last.outcome == Outcome::Open || now - last.at_ms < (WAIT_MS << t.failed.min(5)).min(MAX_WAIT_MS))
             {
-                return None;
+                let helped = matches!(last.outcome, Outcome::Better(..));
+                let wait = match last.outcome {
+                    Outcome::Open => return None,
+                    // Stuck: kept away from there next, at once.
+                    Outcome::Same if !last.away => 0,
+                    _ if last.hope.is_none() && !helped => MAX_WAIT_MS,
+                    _ => (WAIT_MS << t.failed.min(5)).min(MAX_WAIT_MS),
+                };
+                if now - last.at_ms < wait {
+                    return None;
+                }
             }
-            let signal = weak(s, limit, now)?;
+            let signal = weak(s, limit, now, WEAK_MS)?;
             // How it was at each other one the last time it stayed there.
-            let was = aps.iter().filter(|a| a.mac != s.ap && a.up_secs >= UP_SECS).filter(|a| a.wifis.iter().any(|w| w.up && w.usage == "user" && w.ssid == s.ssid)).filter_map(|a| {
+            let others: Vec<&Ap> = aps
+                .iter()
+                .filter(|a| a.mac != s.ap && a.up_secs >= UP_SECS && !a.refuses.contains(&client))
+                .filter(|a| a.wifis.iter().any(|w| w.up && w.usage == "user" && w.ssid == s.ssid))
+                .collect();
+            let was = others.iter().filter_map(|a| {
                 let last = stays.iter().rfind(|o| o.ap == a.mac && o.ssid == s.ssid && o.to_ms - o.from_ms >= PROOF_MS)?;
                 Some((last.signal()?, a.mac))
             });
-            let (hoped, hope) = was.max().filter(|w| w.0 >= signal + BETTER_DB && w.0 >= limit + MARGIN_DB)?;
-            Some((client, Try { at_ms: now, from: s.ap, signal, hope, hoped, outcome: Outcome::Open }))
+            let stuck = track.is_some_and(|t| t.stuck);
+            let (hope, hoped, away) = match was.max() {
+                Some((hoped, hope)) => (hoped >= signal + BETTER_DB && hoped >= limit + MARGIN_DB).then_some((Some(hope), hoped, stuck))?,
+                // Never seen at another one: some always choose the same.
+                None if !others.is_empty() && weak(s, limit, now, LOST_MS).is_some() => (None, 0, true),
+                None => return None,
+            };
+            Some((client, Try { at_ms: now, from: s.ap, signal, hope, hoped, away, outcome: Outcome::Open }))
         };
         seen.clients().filter_map(of).min_by_key(|(_, t)| t.signal)
     }
@@ -140,6 +170,7 @@ impl Roam {
                     Some(v) if v >= t.signal + HELPED_DB => Outcome::Better(s.ap, v),
                     v => Outcome::NotBetter(s.ap, v.unwrap_or(0)),
                 };
+                track.stuck |= t.outcome == Outcome::Same;
                 track.failed = if matches!(t.outcome, Outcome::Better(..)) { 0 } else { track.failed.saturating_add(1) };
                 known.push((*client, *t));
             }
@@ -206,7 +237,7 @@ mod tests {
         fn pick(&mut self) -> Option<Try> {
             self.roam.judge(&self.seen, self.now);
             let (a, b) = (wifi("Home", vec![]), wifi(self.b_ssid, vec![]));
-            let aps = [Ap { mac: A, wifis: &a, up_secs: 9000 }, Ap { mac: B, wifis: &b, up_secs: self.b_up }];
+            let aps = [Ap { mac: A, wifis: &a, up_secs: 9000, refuses: Vec::new() }, Ap { mac: B, wifis: &b, up_secs: self.b_up, refuses: Vec::new() }];
             self.roam.pick(&self.seen, &aps, -75, self.now).map(|(m, t)| {
                 assert_eq!(m, LAMP);
                 t
@@ -224,7 +255,7 @@ mod tests {
         let after = at - w.since;
         assert!((5 * MIN..=6 * MIN).contains(&after), "{after}");
         let t = w.roam.tries(LAMP)[0];
-        assert_eq!((t.from, t.signal, t.hope, t.hoped, t.outcome), (A, -82, B, -55, Outcome::Open));
+        assert_eq!((t.from, t.signal, t.hope, t.hoped, t.outcome), (A, -82, Some(B), -55, Outcome::Open));
         // It goes there: that helped.
         assert_eq!(w.stay(B, -56, 6), None);
         assert_eq!(w.outcome(), Outcome::Better(B, -56));
@@ -237,12 +268,39 @@ mod tests {
     fn longer_and_longer_while_it_does_not_help() {
         let mut w = World::new(-55);
         let mut at = vec![w.stay(A, -82, 30).unwrap()];
+        assert!(!w.roam.tries(LAMP)[0].away);
+        // The same one again: kept away from there next, once that is known.
         for _ in 0..6 {
             at.push(w.stay(A, -82, 40 * 60).unwrap());
+            assert!(w.roam.tries(LAMP).last().unwrap().away);
         }
-        let hours: Vec<u64> = at.windows(2).map(|w| (w[1] - w[0]) / (60 * MIN)).collect();
         assert_eq!(w.roam.tries(LAMP)[5].outcome, Outcome::Same);
-        assert_eq!(hours, [2, 4, 8, 16, 24, 24]);
+        assert!((5 * MIN..7 * MIN).contains(&(at[1] - at[0])), "{}", at[1] - at[0]);
+        let hours: Vec<u64> = at[1..].windows(2).map(|w| (w[1] - w[0]) / (60 * MIN)).collect();
+        assert_eq!(hours, [4, 8, 16, 24, 24]);
+    }
+
+    #[test]
+    fn never_seen_at_another_one() {
+        let new = || World { seen: History::default(), ..World::new(-55) };
+        let mut w = new();
+        let at = w.stay(A, -82, 60).expect("asked");
+        assert!((30 * MIN..=36 * MIN).contains(&(at - w.since)), "{}", at - w.since);
+        let t = w.roam.tries(LAMP)[0];
+        assert_eq!((t.hope, t.away), (None, true));
+        // It is there again: once a day only.
+        let again = w.stay(A, -82, 48 * 60).expect("asked");
+        assert_eq!((again - at) / (60 * MIN), 24);
+        // Better elsewhere: that is known from then on.
+        let mut w = new();
+        w.stay(A, -82, 60).unwrap();
+        assert_eq!(w.stay(B, -50, 20), None);
+        assert_eq!(w.outcome(), Outcome::Better(B, -50));
+        w.stay(A, -82, 120).unwrap();
+        assert_eq!(w.roam.tries(LAMP)[1].hope, Some(B));
+        // No other one has that network (control).
+        let mut w = World { b_ssid: "Other", ..new() };
+        assert_eq!(w.stay(A, -82, 60), None);
     }
 
     #[test]
@@ -265,7 +323,7 @@ mod tests {
         // It was there for a moment only.
         let mut w = World { seen: History::default(), ..World::new(-55) };
         w.stay(B, -55, 5);
-        assert_eq!(w.stay(A, -82, 30), None);
+        assert_eq!(w.stay(A, -82, 25), None);
         // Gone meanwhile.
         let mut w = World::new(-55);
         w.stay(A, -82, 4);
@@ -278,6 +336,11 @@ mod tests {
         for (to, dbm, minutes, want) in [(A, -82, 6, Outcome::Same), (B, -80, 6, Outcome::NotBetter(B, -80)), (B, -60, 0, Outcome::Gone)] {
             let mut w = World::new(-55);
             w.stay(A, -82, 30).unwrap();
+            if to == A {
+                w.stay(A, dbm, minutes);
+                assert_eq!(w.roam.tries(LAMP)[0].outcome, want);
+                continue;
+            }
             w.stay(to, dbm, minutes);
             w.now += if minutes == 0 { 6 * MIN } else { 0 };
             w.pick();

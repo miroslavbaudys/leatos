@@ -885,7 +885,7 @@
         <p class="hint">Stored in the router's configuration so that it can be shown here, and part of a full backup; the devices get only a hash. The console command <code>config set unifi.ssh_password = ""</code> removes it.</p>
       </div>
       <div class="card"><h3>Automatic reconnect</h3>
-        <p class="hint">Some devices hold on to a weak access point although a better one is near. The router then disconnects one for a moment, so that it chooses again; the device decides where it goes. Only if its signal was weak for 5 minutes and the <a href="#/unifi/clients">history</a> shows it clearly better at another access point that works now. At most once an hour per device, less and less often if it does not help.</p>
+        <p class="hint">Some devices hold on to a weak access point although a better one is near. The router then disconnects one for a moment, so that it chooses again; the device decides where it goes. Only if its signal was weak for 5 minutes and the <a href="#/unifi/clients">history</a> shows it clearly better at another access point that works now. If it comes back to the same one, that one does not take it for 3 minutes, so that it has to choose another. This is also tried, once a day, with a device that was weak for 30 minutes and never seen at another access point; if none is in reach, it is offline for those minutes. Otherwise at most once an hour per device, less and less often if it does not help.</p>
         <div class="form"><label>When the signal is<select data-path="unifi.reconnect_below" data-num data-opt data-default=""><option value="">Off</option><option value="-70">below -70 dBm (sooner)</option><option value="-75">below -75 dBm (weak)</option><option value="-80">below -80 dBm (very weak only)</option></select></label></div>
       </div>
       <div class="card"><h3>Wi-Fi client history</h3>
@@ -4863,7 +4863,8 @@
     management: d4.management ?? "",
     untested: d4.untested === true,
     mesh_parent: d4.mesh_parent === true,
-    mesh_connect: d4.mesh_connect === true
+    mesh_connect: d4.mesh_connect === true,
+    refuse: d4.refuse ?? []
   }), (f5, o5) => {
     o5.mac = f5.mac;
     if (f5.name.trim()) o5.name = f5.name.trim();
@@ -4872,6 +4873,8 @@
     else delete o5.management;
     for (const k4 of ["untested", "mesh_parent", "mesh_connect"]) if (f5[k4]) o5[k4] = true;
     else delete o5[k4];
+    if (f5.refuse.length) o5.refuse = f5.refuse;
+    else delete o5.refuse;
     return o5;
   });
   var ports = new List(
@@ -5471,12 +5474,30 @@
       }
     );
   }
+  function Elsewhere({ d: d4, mac }) {
+    const asked3 = kicked.value[mac] > Date.now();
+    const run = async () => {
+      if (!await ask("Try another access point?", `${shown2(d4)} does not take this device for 3 minutes, so it has to choose another one. If none is in reach, it is offline until then.`, "Try")) return;
+      kicked.value = { ...kicked.value, [mac]: Date.now() + 18e4 };
+      if (await act("away", d4, void 0, `&client=${encodeURIComponent(mac)}`)) kicked.value = { ...kicked.value, [mac]: 0 };
+    };
+    return /* @__PURE__ */ a2("button", { type: "button", class: "plain", disabled: asked3, onClick: run, children: "Try another access point" });
+  }
   function Clients({ d: d4 }) {
     const list = (d4.wifis ?? []).filter((w4) => !w4.mesh).flatMap((w4) => w4.clients.map((c4) => ({ w: w4, c: c4, name: clientName(c4.mac) || c4.hostname, ip: leaseOf(c4.mac)?.ip || c4.ip }))).sort((a5, b3) => a5.w.ssid.localeCompare(b3.w.ssid) || Number(!a5.name) - Number(!b3.name) || (a5.name ?? "").localeCompare(b3.name ?? "") || byMac(a5.c, b3.c));
+    const refused = devRow(d4.mac)?.f.refuse ?? [];
     return /* @__PURE__ */ a2("div", { class: "card", children: [
       /* @__PURE__ */ a2("h3", { children: [
         "Clients ",
         /* @__PURE__ */ a2("span", { class: "pill", children: list.length })
+      ] }),
+      refused.length > 0 && /* @__PURE__ */ a2("p", { class: "hint", children: [
+        "Not taken here: ",
+        refused.map((m5, i4) => /* @__PURE__ */ a2($2, { children: [
+          i4 > 0 && ", ",
+          /* @__PURE__ */ a2("a", { href: `#/unifi/client/${m5}`, children: clientName(m5) || m5 })
+        ] })),
+        "."
       ] }),
       !list.length ? /* @__PURE__ */ a2("p", { class: "hint", children: "Nobody is connected." }) : /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
         /* @__PURE__ */ a2("tr", { children: ["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard", ""].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
@@ -5826,6 +5847,26 @@
     /* @__PURE__ */ a2("span", { class: "pill", children: "Did not help" }),
     " The same access point again"
   ] }) : /* @__PURE__ */ a2($2, { children: /* @__PURE__ */ a2("span", { class: "pill", children: "Not seen again" }) });
+  function MayUse({ mac, aps }) {
+    const list = aps.filter((d4) => d4.support && devRow(d4.mac)).sort((a5, b3) => shown2(a5).localeCompare(shown2(b3)));
+    if (!list.length) return null;
+    const refuses = (d4) => devRow(d4.mac).f.refuse;
+    const set3 = (d4, may) => {
+      devs.update(devRow(d4.mac).id, "refuse", may ? refuses(d4).filter((m5) => m5 !== mac) : [...refuses(d4), mac]);
+      draw();
+      updatePending();
+    };
+    const none = list.every((d4) => refuses(d4).includes(mac));
+    return /* @__PURE__ */ a2("div", { class: "card", id: "unifimayuse", children: [
+      /* @__PURE__ */ a2("h3", { children: "Access points it may use" }),
+      list.map((d4) => /* @__PURE__ */ a2("label", { class: "check", children: [
+        /* @__PURE__ */ a2("input", { type: "checkbox", checked: !refuses(d4).includes(mac), onChange: (e4) => set3(d4, e4.currentTarget.checked) }),
+        /* @__PURE__ */ a2("span", { children: shown2(d4) })
+      ] })),
+      none && /* @__PURE__ */ a2("p", { class: "warn", children: "None: it cannot use your Wi-Fi at all." }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: "For a device that stays at an access point far away. Without the others in reach it is offline. After saving, the Wi-Fi of the access point stops for some seconds. A phone that makes up its address for each network (private address) can come back with another one." })
+    ] });
+  }
   function ClientView({ mac, list: all, tries: tries2, days }) {
     const now2 = all?.[all.length - 1], older = all?.some((s4) => s4.from_s > 86400), list = all && lately(all, older ? Number(days) : 31), used = [...new Set((list ?? []).map((s4) => s4.ap))].sort();
     const at = now2?.on ? last?.unifi?.devices?.find((d4) => d4.mac === now2.ap) : void 0;
@@ -5835,8 +5876,12 @@
         /* @__PURE__ */ a2("h3", { children: clientText(mac) || "no name" }),
         now2 && /* @__PURE__ */ a2("span", { class: `pill ${now2.on ? "ok" : ""}`, children: now2.on ? "Connected" : `Left ${dur(now2.to_s)} ago` }),
         /* @__PURE__ */ a2("span", { class: "muted", children: [mac, leaseOf(mac)?.ip].filter(Boolean).join(" · ") }),
-        at?.state === "adopted" && /* @__PURE__ */ a2(Reconnect, { d: at, mac })
+        at?.state === "adopted" && /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2(Reconnect, { d: at, mac }),
+          (last?.unifi?.devices ?? []).filter(isAp).length > 1 && /* @__PURE__ */ a2(Elsewhere, { d: at, mac })
+        ] })
       ] }),
+      /* @__PURE__ */ a2(MayUse, { mac, aps: (last?.unifi?.devices ?? []).filter(isAp) }),
       older && /* @__PURE__ */ a2("p", { children: /* @__PURE__ */ a2(Seg2, { label: "Period", opts: PERIODS, value: days, pick: (v4) => {
         period = v4;
         draw();
@@ -5893,10 +5938,8 @@
               " dBm"
             ] }),
             /* @__PURE__ */ a2("td", { children: [
-              apName(t4.hope),
-              ", ",
-              t4.hoped,
-              " dBm"
+              t4.hope ? `${apName(t4.hope)}, ${t4.hoped} dBm` : /* @__PURE__ */ a2("span", { class: "muted", children: "never seen elsewhere" }),
+              t4.away && /* @__PURE__ */ a2("small", { children: " kept away for 3 min" })
             ] }),
             /* @__PURE__ */ a2("td", { children: cameOf(t4) })
           ] }))

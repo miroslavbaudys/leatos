@@ -23,6 +23,9 @@ pub enum Reply {
     /// Disconnect this Wi-Fi client; it connects again by itself, here or
     /// at another access point.
     Kick(Mac),
+    /// Do not let a client connect any more, and again.
+    Block(Mac),
+    Unblock(Mac),
     Reboot,
     /// Back to factory state, key included.
     FactoryReset,
@@ -94,9 +97,14 @@ impl Reply {
                 put("_type", "cmd".into());
                 put("cmd", if *on { "set-locate" } else { "unset-locate" }.into());
             }
-            Reply::Kick(m) => {
+            Reply::Kick(m) | Reply::Block(m) | Reply::Unblock(m) => {
                 put("_type", "cmd".into());
-                put("cmd", "kick-sta".into());
+                let cmd = match self {
+                    Reply::Block(_) => "block-sta",
+                    Reply::Unblock(_) => "unblock-sta",
+                    _ => "kick-sta",
+                };
+                put("cmd", cmd.into());
                 put("mac", alloc::format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5]).into());
             }
             Reply::Reboot => {

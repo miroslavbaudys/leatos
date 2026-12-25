@@ -406,6 +406,23 @@ test("Blink, and the power of a port off and on", async () => {
   } finally { g.fetch = was; proto.showModal = modal; proto.close = close; }
 });
 
+test("which access points a client may use: saved per access point, and undone", () => {
+  const [a, b] = ["0c", "0d"].map((n) => `02:00:00:00:00:${n}`), phone = "02:00:00:00:01:01", other = "02:00:00:00:01:02";
+  const st = { ...on(), devices: [ours({ mac: a, hostname: "Office", model: "UAP6MP", support: "tested", ports: [], radios: [{ band: "na", busy: 3 }], wifis: [] }), ours({ mac: b, hostname: "Garden", model: "UAP6MP", support: "tested", ports: [], radios: [{ band: "na", busy: 3 }], wifis: [] })] };
+  renderUnifiConfig([{ mac: a, refuse: [other] }, { mac: b }], []);
+  show(st); goTo(`client/${phone}`); show(st);
+  const card = () => document.getElementById("unifimayuse") as any, boxes = () => [...card().querySelectorAll("input")] as any[];
+  const click = (i: number) => { boxes()[i].checked = !boxes()[i].checked; boxes()[i].dispatchEvent(new Event("change", { bubbles: true })); };
+  assert.match(card().textContent, /Garden.*Office/); assert.deepEqual(boxes().map((x) => x.checked), [true, true]);
+  click(1);
+  assert.deepEqual(readUnifi().map((d) => d.refuse), [[other, phone], undefined], "the others stay");
+  assert.doesNotMatch(card().textContent, /cannot use your Wi-Fi/);
+  click(0); assert.match(card().textContent, /cannot use your Wi-Fi at all/);
+  click(0); click(1);
+  assert.deepEqual(readUnifi(), [{ mac: a, refuse: [other] }, { mac: b }]);
+  renderUnifiConfig([], []); goTo("");
+});
+
 test("Clients: all of the last day, and where one was", async () => {
   const [a, b, phone, lamp] = ["03", "04", "a1", "a2"].map((n) => `02:00:00:00:00:${n}`), g = globalThis as any, was = g.fetch, asked: string[] = [];
   const radio = [{ band: "na", busy: 3 }], stay = (ap: string, o = {}) => ({ ap, ssid: "Home", band: "na", from_s: 600, to_s: 4, on: true, again: 0, signal: -56, worst: -60, ...o });
@@ -459,7 +476,7 @@ test("Clients: all of the last day, and where one was", async () => {
     assert.equal(rowsNow(), 2); assert.match(view().querySelector("svg").textContent, /14 days ago/);
     assert.doesNotMatch(view().textContent, /Automatic reconnects/, "none yet");
     const at0 = answers[`/api/unifi/clients?mac=${encodeURIComponent(phone)}`];
-    at0.tries = [{ ago_s: 9000, from: b, signal: -80, hope: a, hoped: -56, outcome: "same", to: null, to_signal: 0 }, { ago_s: 900, from: b, signal: -79, hope: a, hoped: -56, outcome: "better", to: a, to_signal: -57 }];
+    at0.tries = [{ ago_s: 9000, from: b, signal: -80, hope: a, hoped: -56, away: false, outcome: "same", to: null, to_signal: 0 }, { ago_s: 900, from: b, signal: -79, hope: a, hoped: -56, outcome: "better", to: a, to_signal: -57 }];
     goTo(`client/${phone}`); await wait();
     const tried = [...view().querySelectorAll("table.tries tr")].slice(1).map((r: any) => r.textContent);
     assert.match(tried[0], /Garden, -79 dBmOffice, -56 dBmHelped Office, -57 dBm$/); assert.match(tried[1], /Did not help The same access point again$/);

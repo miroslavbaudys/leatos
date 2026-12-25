@@ -166,6 +166,7 @@ const PAGE_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mgmt.html.gz"))
 /// FNV-1a of the page, `/api/status` `page`: an open page reloads itself when
 /// the router serves a different one (an upgrade). The build id cannot tell:
 /// every uncommitted build is `<commit>-dirty`.
+#[allow(long_running_const_eval)] // once over the page
 const PAGE_ID: u32 = {
     let b = PAGE.as_bytes();
     let mut h: u32 = 0x811c_9dc5;

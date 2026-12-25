@@ -82,6 +82,11 @@ const HARD_MS: u64 = 15_000;
 
 /// How often the devices are looked at for problems.
 const WARN_MS: u64 = 5000;
+/// Between two times a refused client is disconnected, and how often at most.
+const AWAY_MS: u64 = 60_000;
+const AWAY_TIMES: u8 = 3;
+/// Until those that are missing are really missing.
+const LET_IN_MS: u64 = 120_000;
 /// A change of the keys that can wait (a device used its new one, or is
 /// gone) is tried again after this when the store fails.
 const ROAM_MS: u64 = 10_000;
@@ -325,6 +330,11 @@ pub struct Unifi {
     /// Those disconnected because another access point heard them better.
     roam: Roam,
     roam_ms: u64,
+    /// Refused clients that were still there: when they were last
+    /// disconnected, and how often.
+    sent_away: BTreeMap<(Mac, Mac), (u64, u8)>,
+    /// [`Self::let_in`] is done.
+    let_in: bool,
     /// What is wrong with the devices.
     warn: Watch,
     warn_ms: u64,
@@ -378,6 +388,11 @@ impl ApKeys {
     }
 }
 
+/// The clients this access point is not to take.
+fn refused(ap: Mac) -> Vec<Mac> {
+    config::get().unifi.devices.iter().filter(|d| d.mac.0 == ap).flat_map(|d| &d.refuse).map(|m| m.0).collect()
+}
+
 /// An access point's configuration from the config.
 fn ap_plan(
     u: &::config::Unifi,
@@ -427,7 +442,8 @@ fn ap_plan(
     // Saved with one ([`::config::Config::generate_mesh`]); without: refused for its password.
     let link = u.mesh.as_ref().map_or(("vwire", None), |m| (m.ssid.as_str(), m.password.as_deref()));
     let mesh = (dev.mesh_parent || dev.mesh_connect).then_some(ap::Mesh { ssid: link.0, password: link.1, connect: dev.mesh_connect });
-    ap::plan(report, site, &ap::Wishes { country, wifis: &wifis, radios: &radios, mesh, group }, login).map_err(|e| format!("{e}"))
+    let refuse: Vec<Mac> = dev.refuse.iter().map(|m| m.0).collect();
+    ap::plan(report, site, &ap::Wishes { country, wifis: &wifis, radios: &radios, mesh, group, refuse: &refuse }, login).map_err(|e| format!("{e}"))
 }
 
 fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
@@ -436,7 +452,7 @@ fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), roam: Roam::default(), roam_ms: 0, warn: Watch::default(), warn_ms: 0, on_ms: None, reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), roam: Roam::default(), roam_ms: 0, sent_away: BTreeMap::new(), let_in: false, warn: Watch::default(), warn_ms: 0, on_ms: None, reports: 0, announcements: 0 };
         local::ping_bind(PING_IDENT);
         me.reconfigure(hosts, links);
         me
@@ -483,6 +499,7 @@ impl Unifi {
             UnifiAct::Retry => c.retry(mac),
             // No key changes, so nothing is stored for it.
             UnifiAct::Kick(client) => c.kick(mac, client),
+            UnifiAct::Away(client) => c.keep_away(mac, client, now()),
             UnifiAct::Restart => c.restart(mac, now()),
             UnifiAct::Locate(on) => c.locate(mac, on, now()),
             UnifiAct::Power(port) => {
@@ -789,6 +806,43 @@ impl Unifi {
         self.watch();
     }
 
+    /// Once after the start: who was kept away when the router restarted is
+    /// not known any more, so whoever is missing may connect again where it
+    /// was in the last day.
+    fn let_in(&mut self, now: u64) {
+        if self.let_in || self.on_ms.is_none_or(|t| now.saturating_sub(t) < LET_IN_MS) {
+            return;
+        }
+        self.let_in = true;
+        let late = |t: i64, ms: i64| now.cast_signed() - t < ms;
+        for (client, stays) in self.seen.history.clients().filter(|(_, s)| s.last().is_some_and(|s| !late(s.to_ms, ON_MS))) {
+            let aps: BTreeSet<Mac> = stays.iter().filter(|s| late(s.to_ms, DAY_MS)).map(|s| s.ap).collect();
+            for ap in aps.into_iter().filter(|ap| !refused(*ap).contains(&client)) {
+                self.control.let_in(ap, client, self::now());
+            }
+        }
+    }
+
+    /// An access point refuses a client only when it connects: one that is
+    /// still there is disconnected. A few times at most, should it be let in
+    /// all the same.
+    fn send_away(&mut self, now: u64) {
+        self.sent_away.retain(|(ap, client), _| refused(*ap).contains(client));
+        let mut there = Vec::new();
+        for d in self.control.devices().filter(|d| d.delivery() == Some(Delivery::Applied) && d.wifi_ms.is_some_and(|t| now.saturating_sub(t) < ROAM_MS * 2)) {
+            let list = refused(d.mac());
+            let on = d.report.iter().flat_map(|r| &r.wifis).filter(|w| w.usage == "user").flat_map(|w| &w.clients);
+            there.extend(on.filter(|c| list.contains(&c.mac)).map(|c| (d.mac(), c.mac)));
+        }
+        for (ap, client) in there {
+            let (last, times) = self.sent_away.get(&(ap, client)).copied().unwrap_or((0, 0));
+            if times < AWAY_TIMES && (times == 0 || now.saturating_sub(last) >= AWAY_MS) && self.control.kick(ap, client).is_ok() {
+                self.sent_away.insert((ap, client), (now, times + 1));
+                println!("  unifi           : {} disconnected from {}, which it is not to use", mac_text(client), self.name(ap));
+            }
+        }
+    }
+
     /// Its name in the config, else its own.
     fn name(&self, mac: Mac) -> String {
         let named = config::get().unifi.devices.iter().find(|c| c.mac.0 == mac).map(|c| c.name.clone());
@@ -922,24 +976,27 @@ impl Unifi {
             };
             println!("  unifi           : {} after its reconnect: {end}", mac_text(client));
         }
+        self.send_away(now);
+        self.let_in(now);
         let Some(limit) = config::get().unifi.reconnect_below else { return };
         // Those that report, and are not taking a configuration.
         let fresh = |d: &&unifi_control::Device| d.wifi_ms.is_some_and(|t| now.saturating_sub(t) < ON_MS.cast_unsigned()) && !matches!(d.delivery(), Some(Delivery::Sent(_) | Delivery::Waiting));
         let mut aps = Vec::new();
         for d in self.control.devices().filter(fresh) {
             if let Some(r) = &d.report {
-                aps.push(roam::Ap { mac: d.mac(), wifis: &r.wifis, up_secs: r.uptime_secs.try_into().unwrap_or(u32::MAX) });
+                aps.push(roam::Ap { mac: d.mac(), wifis: &r.wifis, up_secs: r.uptime_secs.try_into().unwrap_or(u32::MAX), refuses: refused(d.mac()) });
             }
         }
         let Some((client, t)) = self.roam.pick(&self.seen.history, &aps, limit, now) else { return };
-        if self.control.kick(t.from, client).is_ok() {
+        let asked = if t.away { self.control.keep_away(t.from, client, Now { mono_ms: now, ..self::now() }) } else { self.control.kick(t.from, client) };
+        if asked.is_ok() {
             println!(
-                "  unifi           : {} reconnects: {} dBm at {}, {} dBm at {} before",
+                "  unifi           : {} {}: {} dBm at {}, {}",
                 mac_text(client),
+                if t.away { "is kept away for 3 minutes" } else { "reconnects" },
                 t.signal,
                 name(&self.control, t.from),
-                t.hoped,
-                name(&self.control, t.hope)
+                t.hope.map_or("never seen at another one".into(), |h| format!("{} dBm at {} before", t.hoped, name(&self.control, h)))
             );
             self.roam.asked(client, t);
         }
@@ -1114,12 +1171,13 @@ impl Unifi {
                     Outcome::Gone => ("gone", None, 0),
                 };
                 format!(
-                    "{{\"ago_s\":{},\"from\":\"{}\",\"signal\":{},\"hope\":\"{}\",\"hoped\":{},\"outcome\":\"{outcome}\",\"to\":{},\"to_signal\":{signal}}}",
+                    "{{\"ago_s\":{},\"from\":\"{}\",\"signal\":{},\"hope\":{},\"hoped\":{},\"away\":{},\"outcome\":\"{outcome}\",\"to\":{},\"to_signal\":{signal}}}",
                     now_ms().cast_signed().saturating_sub(t.at_ms).max(0) / 1000,
                     mac_text(t.from),
                     t.signal,
-                    mac_text(t.hope),
+                    t.hope.map_or("null".into(), |h| json_str(&mac_text(h))),
                     t.hoped,
+                    t.away,
                     ap.map_or("null".into(), |a| json_str(&mac_text(a)))
                 )
             };

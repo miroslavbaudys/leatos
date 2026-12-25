@@ -3315,6 +3315,21 @@ fn unifi_wifi() {
 }
 
 #[test]
+fn unifi_clients_an_access_point_refuses() {
+    let text = |list: &str| format!("version = 2\n[unifi]\nenabled = true\n[[unifi.device]]\nmac = \"02:00:00:00:00:0c\"\n{list}");
+    let c = parse(&text("refuse = [\"02:00:00:00:01:01\", \"02:00:00:00:01:02\"]")).unwrap();
+    assert_eq!(c.unifi.devices[0].refuse.len(), 2);
+    assert_eq!(parse(&c.to_toml()).unwrap(), c);
+    // Left out while empty: an older router reads the config then.
+    assert!(!parse(&text("refuse = []")).unwrap().to_toml().contains("refuse"));
+    let many: Vec<String> = (0..33).map(|i| format!("\"02:00:00:00:02:{i:02x}\"")).collect();
+    for (list, why) in [("\"02:00:00:00:01:01\", \"02:00:00:00:01:01\"", "twice"), ("\"ff:ff:ff:ff:ff:ff\"", "not a client"), ("\"02:00:00:00:00:0c\"", "UniFi device"), (many.join(", ").as_str(), "at most 32")] {
+        let e = parse(&text(&format!("refuse = [{list}]"))).unwrap_err().to_string();
+        assert!(e.contains("refuse") && e.contains(why), "{list}: {e}");
+    }
+}
+
+#[test]
 fn unifi_mesh_link_is_made_up_once() {
     let mut pool = auth::Pool::new(b"m");
     let text = |more: &str| format!("version = 2\n[unifi]\nenabled = true\ncountry = \"CZ\"\n[[unifi.device]]\nmac = \"02:00:00:00:00:0c\"\n{more}");

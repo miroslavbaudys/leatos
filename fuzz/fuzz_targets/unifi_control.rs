@@ -135,7 +135,7 @@ fn wifi(data: &[u8]) {
     let radios = [ap::Radio { band, channel: Some(next()).filter(|c| *c != 0), width: [None, Some(20), Some(40), Some(80), Some(next())][usize::from(next() % 5)], power: ap::Power::High }];
     let mesh = (next() % 2 == 0).then_some(ap::Mesh { ssid: "link", password: Some("mesh password"), connect: next() % 2 == 0 });
     let joins = mesh.is_some_and(|m| m.connect);
-    let wishes = ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh, group: ap::Group { key: [7; 16], address: [next(), next()] } };
+    let wishes = ap::Wishes { country: 203, wifis: &wifis, radios: &radios, mesh, group: ap::Group { key: [7; 16], address: [next(), next()] }, refuse: &[] };
     let login = Login { name: "leatos", password_hash: "$6$a$b" };
     let (f, tagged) = (next(), next() % 4 == 0);
     let here = if tagged { "b" } else { "a" };
@@ -372,15 +372,17 @@ fn history(data: &[u8]) {
         check(&h, now, days);
         // Whom to disconnect: only who is there and was well heard at the other.
         let there = [Wifi { ssid: String::new(), usage: "user".into(), up: true, ..Wifi::default() }];
-        let aps: Vec<roam::Ap> = (0..3).map(|n| roam::Ap { mac: [2, 0, 0, 0, 0, n], wifis: &there, up_secs: 400 }).collect();
+        let aps: Vec<roam::Ap> = (0..3).map(|n| roam::Ap { mac: [2, 0, 0, 0, 0, n], wifis: &there, up_secs: 400, refuses: Vec::new() }).collect();
         for (m, t) in r.judge(&h, now) {
             assert!(t.outcome != Outcome::Open && r.tries(m).last() == Some(&t));
         }
         if let Some((m, t)) = r.pick(&h, &aps, -75, now) {
             let last = h.client(m).unwrap().last().unwrap();
-            assert!(t.from == last.ap && now.cast_signed() - last.to_ms < ON_MS && t.hope != t.from && t.hope[5] < 3);
-            assert!(t.signal < -75 && t.hoped >= t.signal + 10);
-            assert!(r.tries(m).last().is_none_or(|b| t.at_ms - b.at_ms >= roam::WAIT_MS), "too often");
+            assert!(t.from == last.ap && now.cast_signed() - last.to_ms < ON_MS && t.hope != Some(t.from) && t.hope.is_none_or(|h| h[5] < 3));
+            assert!(t.signal < -75 && (t.hope.is_none() || t.hoped >= t.signal + 10));
+            // At once only from a disconnect that did not help to a block.
+            let next = |b: &roam::Try| b.outcome == Outcome::Same && !b.away && t.away;
+            assert!(r.tries(m).last().is_none_or(|b| next(b) || t.at_ms - b.at_ms >= roam::WAIT_MS), "too often");
             r.asked(m, t);
             assert!(r.tries(m).len() <= roam::MAX_TRIES);
         }
@@ -534,6 +536,8 @@ fuzz_target!(|data: &[u8]| {
                 let _ = c.locate(m, op & 16 != 0, now);
                 let _ = c.power_cycle(m, 2, &[1], now);
                 let _ = c.kick(m, [2, 0, 0, 0, 1, op % 4]);
+                let _ = c.keep_away(m, [2, 0, 0, 0, 1, op % 4], now);
+                c.let_in(m, [2, 0, 0, 0, 1, op % 8], now);
             }
             _ => {
                 c = Control::new(store.clone());

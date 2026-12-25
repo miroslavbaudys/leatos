@@ -23,7 +23,7 @@ import { Problems, recent } from "./unifiwarn";
 import type { UnifiDeviceCfg, UnifiPortCfg, UnifiRadioCfg, UnifiWifiCfg, WifiBand } from "../types/config";
 import type { Status, UnifiDevice, UnifiHeard, UnifiPort, UnifiSeen, UnifiStay, UnifiTry, UnifiWaiting, UnifiWifi } from "../types/status";
 
-type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick" | "restart" | "locate" | "unlocate" | "power";
+type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick" | "away" | "restart" | "locate" | "unlocate" | "power";
 
 async function act(what: Act, d: { mac: string }, key?: string, more = "") {
   let text = "The router does not answer.";
@@ -221,11 +221,12 @@ const byMac = (a: { mac: string }, b: { mac: string }) => a.mac < b.mac ? -1 : 1
 // ---- Ports
 type PortOf = UnifiPortCfg & { mac: string };
 const devs = new List<UnifiDeviceCfg>((d) => ({ mac: d.mac, name: d.name ?? "", management: d.management ?? "", untested: d.untested === true,
-  mesh_parent: d.mesh_parent === true, mesh_connect: d.mesh_connect === true }), (f, o) => {
+  mesh_parent: d.mesh_parent === true, mesh_connect: d.mesh_connect === true, refuse: d.refuse ?? [] }), (f, o) => {
   o.mac = f.mac;
   if (f.name.trim()) o.name = f.name.trim(); else delete o.name;
   if (f.management) o.management = f.management; else delete o.management;
   for (const k of ["untested", "mesh_parent", "mesh_connect"] as const) if (f[k]) o[k] = true; else delete o[k];
+  if (f.refuse.length) o.refuse = f.refuse; else delete o.refuse;
   return o;
 });
 // tagged: "all", "none" or "some" (then `nets`).
@@ -619,11 +620,23 @@ function Reconnect({ d, mac }: { d: UnifiDevice; mac: string }) {
   return <button type="button" class="plain" disabled={asked} onClick={() => reconnect(d, mac)}
     title="Disconnects it for a moment. It then connects again by itself and chooses the access point anew, which can be this one.">{asked ? "Asked" : "Reconnect"}</button>;
 }
+/** Kept away from there for 3 minutes: some devices always choose the first access point they find. */
+function Elsewhere({ d, mac }: { d: UnifiDevice; mac: string }) {
+  const asked = kicked.value[mac] > Date.now();
+  const run = async () => {
+    if (!(await ask("Try another access point?", `${shown(d)} does not take this device for 3 minutes, so it has to choose another one. If none is in reach, it is offline until then.`, "Try"))) return;
+    kicked.value = { ...kicked.value, [mac]: Date.now() + 180_000 };
+    if (await act("away", d, undefined, `&client=${encodeURIComponent(mac)}`)) kicked.value = { ...kicked.value, [mac]: 0 };
+  };
+  return <button type="button" class="plain" disabled={asked} onClick={run}>Try another access point</button>;
+}
 
 function Clients({ d }: { d: UnifiDevice }) {
   const list = (d.wifis ?? []).filter((w) => !w.mesh).flatMap((w) => w.clients.map((c) => ({ w, c, name: clientName(c.mac) || c.hostname, ip: leaseOf(c.mac)?.ip || c.ip })))
     .sort((a, b) => a.w.ssid.localeCompare(b.w.ssid) || Number(!a.name) - Number(!b.name) || (a.name ?? "").localeCompare(b.name ?? "") || byMac(a.c, b.c));
+  const refused: string[] = devRow(d.mac)?.f.refuse ?? [];
   return <div class="card"><h3>Clients <span class="pill">{list.length}</span></h3>
+    {refused.length > 0 && <p class="hint">Not taken here: {refused.map((m, i) => <>{i > 0 && ", "}<a href={`#/unifi/client/${m}`}>{clientName(m) || m}</a></>)}.</p>}
     {!list.length ? <p class="hint">Nobody is connected.</p> : <div class="tw"><table class="etab">
       <tr>{["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard", ""].map((h) => <th>{h}</th>)}</tr>
       {list.map(({ w, c, name, ip }) => <tr>
@@ -813,12 +826,28 @@ const cameOf = (t: UnifiTry) => t.outcome === "open" ? <span class="muted">Not k
   : t.outcome === "better" ? <><span class="pill ok">Helped</span> {apName(t.to)}, {t.to_signal} dBm</>
   : t.outcome === "no better" ? <><span class="pill">No better</span> {apName(t.to)}, {t.to_signal} dBm</>
   : t.outcome === "same" ? <><span class="pill">Did not help</span> The same access point again</> : <><span class="pill">Not seen again</span></>;
+/** Which access points take it: each has a list of those it refuses. */
+function MayUse({ mac, aps }: { mac: string; aps: UnifiDevice[] }) {
+  const list = aps.filter((d) => d.support && devRow(d.mac)).sort((a, b) => shown(a).localeCompare(shown(b)));
+  if (!list.length) return null;
+  const refuses = (d: UnifiDevice): string[] => devRow(d.mac).f.refuse;
+  const set = (d: UnifiDevice, may: boolean) => {
+    devs.update(devRow(d.mac).id, "refuse", may ? refuses(d).filter((m) => m !== mac) : [...refuses(d), mac]);
+    draw(); updatePending();
+  };
+  const none = list.every((d) => refuses(d).includes(mac));
+  return <div class="card" id="unifimayuse"><h3>Access points it may use</h3>
+    {list.map((d) => <label class="check"><input type="checkbox" checked={!refuses(d).includes(mac)} onChange={(e) => set(d, (e.currentTarget as HTMLInputElement).checked)} /><span>{shown(d)}</span></label>)}
+    {none && <p class="warn">None: it cannot use your Wi-Fi at all.</p>}
+    <p class="hint">For a device that stays at an access point far away. Without the others in reach it is offline. After saving, the Wi-Fi of the access point stops for some seconds. A phone that makes up its address for each network (private address) can come back with another one.</p></div>;
+}
 function ClientView({ mac, list: all, tries, days }: { mac: string; list: UnifiStay[] | null; tries: UnifiTry[]; days: string }) {
   const now = all?.[all.length - 1], older = all?.some((s) => s.from_s > 86400), list = all && lately(all, older ? Number(days) : 31), used = [...new Set((list ?? []).map((s) => s.ap))].sort();
   const at = now?.on ? last?.unifi?.devices?.find((d) => d.mac === now.ap) : undefined;
   return <><a class="uback" href="#/unifi/clients">← All clients</a>
     <div class="uhead"><h3>{clientText(mac) || "no name"}</h3>{now && <span class={`pill ${now.on ? "ok" : ""}`}>{now.on ? "Connected" : `Left ${dur(now.to_s)} ago`}</span>}
-      <span class="muted">{[mac, leaseOf(mac)?.ip].filter(Boolean).join(" · ")}</span>{at?.state === "adopted" && <Reconnect d={at} mac={mac} />}</div>
+      <span class="muted">{[mac, leaseOf(mac)?.ip].filter(Boolean).join(" · ")}</span>{at?.state === "adopted" && <><Reconnect d={at} mac={mac} />{(last?.unifi?.devices ?? []).filter(isAp).length > 1 && <Elsewhere d={at} mac={mac} />}</>}</div>
+    <MayUse mac={mac} aps={(last?.unifi?.devices ?? []).filter(isAp)} />
     {older && <p><Seg label="Period" opts={PERIODS} value={days} pick={(v) => { period = v; draw(); }} /></p>}
     {list && !list.length && <p class="hint">{all.length ? "Not seen on your Wi-Fi in this period." : "Not seen on your Wi-Fi in the time that is kept."}</p>}
     {list?.length > 0 && <><div class="card"><h3>Signal</h3>
@@ -832,7 +861,7 @@ function ClientView({ mac, list: all, tries, days }: { mac: string; list: UnifiS
     </table></div></div></>}
     {all && tries.length > 0 && <div class="card"><h3>Automatic reconnects</h3><div class="tw"><table class="etab tries">
       <tr>{["When", "It was at", "Better before at", "Result"].map((h) => <th>{h}</th>)}</tr>
-      {[...tries].reverse().map((t) => <tr><td class="nowrap">{when(t.ago_s)}</td><td>{apName(t.from)}, {t.signal} dBm</td><td>{apName(t.hope)}, {t.hoped} dBm</td><td>{cameOf(t)}</td></tr>)}
+      {[...tries].reverse().map((t) => <tr><td class="nowrap">{when(t.ago_s)}</td><td>{apName(t.from)}, {t.signal} dBm</td><td>{t.hope ? `${apName(t.hope)}, ${t.hoped} dBm` : <span class="muted">never seen elsewhere</span>}{t.away && <small> kept away for 3 min</small>}</td><td>{cameOf(t)}</td></tr>)}
     </table></div><p class="hint">The last ones since the router started. <a href="#/unifi/settings">Settings</a></p></div>}</>;
 }
 function drawClients() {

@@ -254,6 +254,8 @@ pub struct Device {
     action: Option<Reply>,
     /// Clients to disconnect, one with each report ([`Control::kick`]).
     kicks: Vec<Mac>,
+    /// Clients it does not take for a while ([`Control::keep_away`]).
+    away: Vec<Away>,
     /// When it was asked to restart ([`Control::restart`]).
     restart_ms: Option<u64>,
     locate: Option<Locate>,
@@ -282,6 +284,7 @@ impl Device {
             first: None,
             action: None,
             kicks: Vec::new(),
+            away: Vec::new(),
             restart_ms: None,
             locate: None,
             power: None,
@@ -434,6 +437,17 @@ const LOCATE_SENDS: u8 = 3;
 /// so long whatever the switch says.
 const POWER_OFF_MS: u64 = 5_000;
 const POWER_OFF_MAX_MS: u64 = 60_000;
+/// How long a client is kept away from an access point.
+pub const AWAY_MS: u64 = 180_000;
+
+/// A client an access point does not take.
+#[derive(Clone, Copy, Debug)]
+struct Away {
+    client: Mac,
+    ends_ms: u64,
+    /// 0: nothing said yet, 1: blocked, 2: disconnected too, 3: let in once.
+    step: u8,
+}
 
 /// Clients of one access point waiting to be disconnected.
 const MAX_KICKS: usize = 16;
@@ -645,6 +659,32 @@ impl Control {
         }
         d.kicks.push(client);
         Ok(())
+    }
+
+    /// Do not let this client of an access point connect to it for
+    /// [`AWAY_MS`], so that it has to choose another one.
+    pub fn keep_away(&mut self, mac: Mac, client: Mac, now: Now) -> Result<(), ControlError> {
+        // Whether it may be asked, and is there.
+        self.kick(mac, client)?;
+        let d = self.devices.get_mut(&mac).ok_or(ControlError::Unknown)?;
+        d.kicks.retain(|c| *c != client);
+        d.away.retain(|a| a.client != client);
+        if d.away.len() >= MAX_KICKS {
+            return Err(ControlError::Busy);
+        }
+        d.away.push(Away { client, ends_ms: now.mono_ms + AWAY_MS, step: 0 });
+        Ok(())
+    }
+
+    /// Let it connect there again. Also for one kept away before this router
+    /// restarted and forgot it.
+    pub fn let_in(&mut self, mac: Mac, client: Mac, now: Now) {
+        if let Some(d) = self.devices.get_mut(&mac)
+            && d.away.len() < MAX_KICKS
+            && !d.away.iter().any(|a| a.client == client)
+        {
+            d.away.push(Away { client, ends_ms: now.mono_ms, step: 2 });
+        }
     }
 
     /// Restart a device with its next report. Not while it takes settings:
@@ -860,6 +900,22 @@ impl Control {
             if !l.on {
                 d.locate = None;
             }
+        }
+        // Blocked, then disconnected if that alone did not do it. The end is
+        // said twice, should one answer be lost.
+        if let Some(i) = d.away.iter().position(|a| a.step < 2 || now.mono_ms >= a.ends_ms) {
+            let a = &mut d.away[i];
+            let client = a.client;
+            if now.mono_ms >= a.ends_ms {
+                a.step = a.step.max(2) + 1;
+                if a.step >= 4 {
+                    d.away.remove(i);
+                }
+                return answer(&key, &Reply::Unblock(client), save);
+            }
+            a.step += 1;
+            let reply = if a.step == 1 { Reply::Block(client) } else { Reply::Kick(client) };
+            return answer(&key, &reply, save);
         }
         if !d.kicks.is_empty() {
             return answer(&key, &Reply::Kick(d.kicks.remove(0)), save);

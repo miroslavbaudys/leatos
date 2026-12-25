@@ -318,6 +318,8 @@ fn replies() {
     assert_eq!(answer(&Reply::Locate(true))["cmd"], "set-locate");
     let kick = json!({"_type": "cmd", "cmd": "kick-sta", "mac": "02:00:00:00:01:0a", "server_time_in_utc": time});
     assert_eq!(answer(&Reply::Kick([2, 0, 0, 0, 1, 10])), kick);
+    let block = answer(&Reply::Block([2, 0, 0, 0, 1, 10]));
+    assert_eq!((&block["cmd"], &block["mac"], &answer(&Reply::Unblock([2; 6]))["cmd"]), (&json!("block-sta"), &kick["mac"], &json!("unblock-sta")));
 
     let v = answer(&Reply::Manage(mgmt(Some(key()))));
     assert_eq!((&v["_type"], v.get("system_cfg")), (&json!("setparam"), None));

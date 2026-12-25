@@ -498,6 +498,9 @@ s = json.load(open(sys.argv[1]))["stays"]; print(len(s), s[0]["signals"][-1][1])
 print("; ".join(" ".join(str(x) for x in (r["band"], h["ssid"], h["channel"], h["signal"], r["measured"], r["measured_s"])) for r in json.load(open(sys.argv[1]))["radios"] for h in r["heard"]))' "$WORK/resp" 2>&1 | tail -1)"
   check "a client disconnected on request, once; not the other access point, no unknown one, not without a login" \
     "200 409 409 401 1 1" "$(kick 02:00:00:00:01:01) $(kick 02:00:00:00:01:02) $(kick 02:00:00:00:01:77) $(code -X POST "$URL/api/unifi/kick?mac=$MAC&client=02:00:00:00:01:01") $(for _ in $(seq 1 8); do grep -q kick-sta "$WORK/fake.log" && break; sleep 1; done; sleep 3; grep -c '^fake: kick-sta' "$WORK/fake.log" || true) $(grep -c '^fake: kick-sta 02:00:00:00:01:01$' "$WORK/fake.log" || true)"
+  AWAY=$SECONDS
+  check "kept away from it: refused, then disconnected; not without a login (control)" "401 200 block-sta kick-sta" \
+    "$(code -X POST "$URL/api/unifi/away?mac=$MAC&client=02:00:00:00:01:01") $(code -u "$AUTH" -X POST "$URL/api/unifi/away?mac=$MAC&client=02:00:00:00:01:01") $(for _ in $(seq 1 10); do [[ "$(grep -c '^fake: kick-sta' "$WORK/fake.log")" == 2 ]] && break; sleep 1; done; grep -o '^fake: [a-z]*-sta' "$WORK/fake.log" | tail -2 | cut -c7- | tr '\n' ' ' | sed 's/ $//')"
   check "  ... named in the config, without a country: sent nothing" "200 refused 0" "$(save '' '') $(wait_config 10 refused) $(sent)"
   why() { [[ "$(config why)" == *"$1"* ]] && echo yes || config why; }
   # Its radios and the networks; the mesh link.
@@ -567,6 +570,13 @@ print("heard" if json.load(open(sys.argv[1]))["unifi"]["devices"][0]["seen_s"] <
   check "back to the untagged one: sent and taken" "200 applied" "$(save "$W" "$CZ") $(wait_config 40 applied)"
   check "Mesh Parent off, then on without a link: one made up, shown in no config" "200 200 1 1 0" \
     "$(save '' '') $(save 'mesh_parent = true' "$CZ") $("$LEATSTORE" get "$WORK/a.img" config | grep -Ec '^(ssid = "vwire-[0-9a-f]{16}"|password = "[0-9a-f]{32}")$' | sed 's/^2$/1 1/') $(code -u "$AUTH" "$URL/api/config" >/dev/null; grep -Ec '^password = "[0-9a-f]{32}"' "$WORK/resp" || true)"
+  acl() { grep -Ec '^wireless.[0-9]*.mac_acl.1.mac=02:00:00:00:01:01$' "$WORK/fake.log" || true; }
+  check "no list of refused clients so far (control)" 0 "$(acl)"
+  check "that client refused: in each network, not on the mesh link; as it is still there, disconnected" "200 applied 3 3" \
+    "$(save "refuse = [\"02:00:00:00:01:01\"]
+$W" "$CZ") $(wait_config 40 applied) $(acl) $(for _ in $(seq 1 25); do [[ "$(grep -c '^fake: kick-sta' "$WORK/fake.log")" == 3 ]] && break; sleep 1; done; grep -c '^fake: kick-sta' "$WORK/fake.log")"
+  for _ in $(seq 1 190); do [[ "$(grep -c '^fake: unblock-sta 02:00:00:00:01:01$' "$WORK/fake.log" || true)" == 2 ]] && break; sleep 1; done
+  check "kept away for 3 minutes, then let in, said twice" "yes 2" "$([[ $((SECONDS - AWAY)) -ge 175 ]] && echo yes || echo $((SECONDS - AWAY))) $(grep -c '^fake: unblock-sta 02:00:00:00:01:01$' "$WORK/fake.log" || true)"
   # Where its client was: "kept" if known from before the last restart.
   hist() { code -u "$AUTH" "$URL/api/unifi/clients?mac=02:00:00:00:01:01" >/dev/null; python3 -I -c 'import json,sys
 s = [p for s in json.load(open(sys.argv[1]))["stays"] for p in s["signals"]]; print("none" if not s else "kept" if s[0][0] > int(sys.argv[2]) else "anew")' "$WORK/resp" "$((SECONDS - BOOTED))" 2>/dev/null || echo none; }
