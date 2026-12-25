@@ -5736,8 +5736,11 @@
   var apColor = (mac) => COLORS[(last?.unifi?.devices ?? []).filter(isAp).map((d4) => d4.mac).sort().indexOf(mac)] ?? "var(--muted)";
   var span2 = (s4) => dur(Math.max(0, s4.from_s - s4.to_s));
   var clientText = (mac) => clientName(mac) || (last?.unifi?.devices ?? []).flatMap((d4) => d4.wifis ?? []).flatMap((w4) => w4.clients).find((c4) => c4.mac === mac)?.hostname;
+  var clientIp = (mac) => leaseOf(mac)?.ip || (last?.unifi?.devices ?? []).flatMap((d4) => d4.wifis ?? []).flatMap((w4) => w4.clients).find((c4) => c4.mac === mac && c4.ip)?.ip || reservation(mac)?.ip || "";
   var SEEN_COLS = [
     { k: "name", label: "Client", key: (c4) => c4.name.toLowerCase() || "￿" },
+    // By number; those without one last.
+    { k: "ip", label: "IP address", key: (c4) => c4.ip.split(".").map((n4) => n4.padStart(3, "0")).join(".") || "￿" },
     { k: "ap", label: "Access point", key: (c4) => `${apName(c4.ap).toLowerCase()} ${c4.ap}` },
     { k: "for", label: "Connected for", key: (c4) => c4.on ? c4.from_s : 1e9 + c4.to_s },
     { k: "signal", label: "Signal", key: (c4) => c4.signal ?? 0 },
@@ -5759,8 +5762,8 @@
   function SeenClients({ list, view: v4 }) {
     const aps = [...new Set(list.map((c4) => c4.ap))].map((ap2) => [ap2, apName(ap2)]).sort((a5, b3) => a5[1].localeCompare(b3[1]) || (a5[0] < b3[0] ? -1 : 1));
     const ap = aps.some(([a5]) => a5 === v4.ap) ? v4.ap : "", q2 = v4.q.trim().toLowerCase(), key = SEEN_COLS.find((c4) => c4.k === v4.k).key;
-    const all = list.map((c4) => ({ ...c4, name: clientText(c4.mac) ?? "" }));
-    const rows = all.filter((c4) => (!ap || c4.ap === ap) && (!v4.show || c4.on && (v4.show === "on" || (c4.signal ?? 0) < WEAK)) && (!q2 || [c4.name, c4.mac, c4.ssid, leaseOf(c4.mac)?.ip].some((t4) => (t4 ?? "").toLowerCase().includes(q2))));
+    const all = list.map((c4) => ({ ...c4, name: clientText(c4.mac) ?? "", ip: clientIp(c4.mac) }));
+    const rows = all.filter((c4) => (!ap || c4.ap === ap) && (!v4.show || c4.on && (v4.show === "on" || (c4.signal ?? 0) < WEAK)) && (!q2 || [c4.name, c4.mac, c4.ssid, c4.ip].some((t4) => (t4 ?? "").toLowerCase().includes(q2))));
     rows.sort((a5, b3) => {
       const x4 = key(a5), y5 = key(b3);
       return (x4 < y5 ? -1 : x4 > y5 ? 1 : 0) * v4.dir || Number(b3.on) - Number(a5.on) || a5.name.localeCompare(b3.name) || byMac(a5, b3);
@@ -5806,6 +5809,7 @@
               /* @__PURE__ */ a2("a", { href: `#/unifi/client/${c4.mac}`, children: c4.name || "no name" }),
               /* @__PURE__ */ a2("small", { class: "mono", children: c4.mac })
             ] }),
+            /* @__PURE__ */ a2("td", { class: "mono nowrap", children: c4.ip || /* @__PURE__ */ a2("span", { class: "muted", children: "–" }) }),
             /* @__PURE__ */ a2("td", { children: [
               apName(c4.ap),
               /* @__PURE__ */ a2("small", { children: [
@@ -5875,7 +5879,7 @@
       /* @__PURE__ */ a2("div", { class: "uhead", children: [
         /* @__PURE__ */ a2("h3", { children: clientText(mac) || "no name" }),
         now2 && /* @__PURE__ */ a2("span", { class: `pill ${now2.on ? "ok" : ""}`, children: now2.on ? "Connected" : `Left ${dur(now2.to_s)} ago` }),
-        /* @__PURE__ */ a2("span", { class: "muted", children: [mac, leaseOf(mac)?.ip].filter(Boolean).join(" · ") }),
+        /* @__PURE__ */ a2("span", { class: "muted", children: [clientIp(mac), mac].filter(Boolean).join(" · ") }),
         at?.state === "adopted" && /* @__PURE__ */ a2($2, { children: [
           /* @__PURE__ */ a2(Reconnect, { d: at, mac }),
           (last?.unifi?.devices ?? []).filter(isAp).length > 1 && /* @__PURE__ */ a2(Elsewhere, { d: at, mac })

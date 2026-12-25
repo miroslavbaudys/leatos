@@ -770,10 +770,14 @@ const apColor = (mac: string) => COLORS[(last?.unifi?.devices ?? []).filter(isAp
 const span = (s: { from_s: number; to_s: number }) => dur(Math.max(0, s.from_s - s.to_s));
 const clientText = (mac: string) => clientName(mac) || (last?.unifi?.devices ?? []).flatMap((d) => d.wifis ?? []).flatMap((w) => w.clients).find((c) => c.mac === mac)?.hostname;
 
-type SeenRow = UnifiSeen & { name: string };
+type SeenRow = UnifiSeen & { name: string; ip: string };
 /** The sortable columns; `down`: the other way round first. */
+/** Its address: the lease, what the access point says, or else its reservation. */
+const clientIp = (mac: string) => leaseOf(mac)?.ip || (last?.unifi?.devices ?? []).flatMap((d) => d.wifis ?? []).flatMap((w) => w.clients).find((c) => c.mac === mac && c.ip)?.ip || reservation(mac)?.ip || "";
 const SEEN_COLS: { k: string; label: string; key: (c: SeenRow) => string | number; down?: boolean; title?: string }[] = [
   { k: "name", label: "Client", key: (c) => c.name.toLowerCase() || "\uffff" },
+  // By number; those without one last.
+  { k: "ip", label: "IP address", key: (c) => c.ip.split(".").map((n) => n.padStart(3, "0")).join(".") || "\uffff" },
   { k: "ap", label: "Access point", key: (c) => `${apName(c.ap).toLowerCase()} ${c.ap}` },
   { k: "for", label: "Connected for", key: (c) => c.on ? c.from_s : 1e9 + c.to_s },
   { k: "signal", label: "Signal", key: (c) => c.signal ?? 0 },
@@ -795,9 +799,9 @@ function SeenClients({ list, view: v }: { list: UnifiSeen[]; view: SeenView }) {
   const aps = [...new Set(list.map((c) => c.ap))].map((ap): [string, string] => [ap, apName(ap)]).sort((a, b) => a[1].localeCompare(b[1]) || (a[0] < b[0] ? -1 : 1));
   // One that nobody is at any more: all again.
   const ap = aps.some(([a]) => a === v.ap) ? v.ap : "", q = v.q.trim().toLowerCase(), key = SEEN_COLS.find((c) => c.k === v.k).key;
-  const all = list.map((c): SeenRow => ({ ...c, name: clientText(c.mac) ?? "" }));
+  const all = list.map((c): SeenRow => ({ ...c, name: clientText(c.mac) ?? "", ip: clientIp(c.mac) }));
   const rows = all.filter((c) => (!ap || c.ap === ap) && (!v.show || c.on && (v.show === "on" || (c.signal ?? 0) < WEAK))
-    && (!q || [c.name, c.mac, c.ssid, leaseOf(c.mac)?.ip].some((t) => (t ?? "").toLowerCase().includes(q))));
+    && (!q || [c.name, c.mac, c.ssid, c.ip].some((t) => (t ?? "").toLowerCase().includes(q))));
   // Alike: those here now first, then by name.
   rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * v.dir || Number(b.on) - Number(a.on) || a.name.localeCompare(b.name) || byMac(a, b); });
   return <div class="card"><h3>Wi-Fi clients <span class="pill">{list.filter((c) => c.on).length} now</span></h3>
@@ -812,6 +816,7 @@ function SeenClients({ list, view: v }: { list: UnifiSeen[]; view: SeenView }) {
       <tr>{SEEN_COLS.map((c) => <th title={c.title} aria-sort={c.k !== v.k ? undefined : v.dir > 0 ? "ascending" : "descending"}><button type="button" class="sort" data-sort={c.k} onClick={() => sortSeen(c)}>{c.label}</button></th>)}<th></th></tr>
       {rows.map((c) => <tr key={c.mac} class="orow" data-mac={c.mac} onClick={(e) => { if (!(e.target as Element).closest("a")) goTo(`client/${c.mac}`); }}>
         <td class="oname"><a href={`#/unifi/client/${c.mac}`}>{c.name || "no name"}</a><small class="mono">{c.mac}</small></td>
+        <td class="mono nowrap">{c.ip || <span class="muted">–</span>}</td>
         <td>{apName(c.ap)}<small>{c.ssid} {band(c.band)}</small></td>
         <td class="nowrap">{c.on ? dur(c.from_s) : <span class="muted">left {dur(c.to_s)} ago</span>}</td>
         <Signal dbm={c.signal ?? 0} /><td>{c.moves}</td><td class="ugo" aria-hidden="true">›</td></tr>)}
@@ -846,7 +851,7 @@ function ClientView({ mac, list: all, tries, days }: { mac: string; list: UnifiS
   const at = now?.on ? last?.unifi?.devices?.find((d) => d.mac === now.ap) : undefined;
   return <><a class="uback" href="#/unifi/clients">← All clients</a>
     <div class="uhead"><h3>{clientText(mac) || "no name"}</h3>{now && <span class={`pill ${now.on ? "ok" : ""}`}>{now.on ? "Connected" : `Left ${dur(now.to_s)} ago`}</span>}
-      <span class="muted">{[mac, leaseOf(mac)?.ip].filter(Boolean).join(" · ")}</span>{at?.state === "adopted" && <><Reconnect d={at} mac={mac} />{(last?.unifi?.devices ?? []).filter(isAp).length > 1 && <Elsewhere d={at} mac={mac} />}</>}</div>
+      <span class="muted">{[clientIp(mac), mac].filter(Boolean).join(" · ")}</span>{at?.state === "adopted" && <><Reconnect d={at} mac={mac} />{(last?.unifi?.devices ?? []).filter(isAp).length > 1 && <Elsewhere d={at} mac={mac} />}</>}</div>
     <MayUse mac={mac} aps={(last?.unifi?.devices ?? []).filter(isAp)} />
     {older && <p><Seg label="Period" opts={PERIODS} value={days} pick={(v) => { period = v; draw(); }} /></p>}
     {list && !list.length && <p class="hint">{all.length ? "Not seen on your Wi-Fi in this period." : "Not seen on your Wi-Fi in the time that is kept."}</p>}

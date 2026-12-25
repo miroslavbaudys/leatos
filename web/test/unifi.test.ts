@@ -456,6 +456,13 @@ test("Clients: all of the last day, and where one was", async () => {
     q.value = "00:A2"; q.dispatchEvent(new (window as any).Event("input", { bubbles: true })); await wait();
     assert.deepEqual(macs(), [lamp]);
     q.value = ""; q.dispatchEvent(new (window as any).Event("input", { bubbles: true })); await wait();
+    const ips = () => [...view().querySelectorAll("tr.orow td:nth-child(2)")].map((r: any) => r.textContent);
+    assert.deepEqual(ips(), ["–", "–"], "no address known");
+    show(st, [{ mac: phone, ip: "192.0.2.100", hostname: "phone" }, { mac: lamp, ip: "192.0.2.20", hostname: "lamp" }] as any);
+    await click(head("ip")); assert.deepEqual(ips(), ["192.0.2.20", "192.0.2.100"], "by number, not by letter");
+    q.value = "2.100"; q.dispatchEvent(new (window as any).Event("input", { bubbles: true })); await wait();
+    assert.deepEqual(macs(), [phone]);
+    q.value = ""; q.dispatchEvent(new (window as any).Event("input", { bubbles: true })); await wait();
     show(st); await wait();
     assert.equal(asked.length, 1, "not with every status");
     view().querySelector(`tr[data-mac="${phone}"]`).click(); await wait();
