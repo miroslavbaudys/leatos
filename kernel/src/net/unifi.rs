@@ -130,7 +130,7 @@ fn wifi_json(w: &Wifi) -> String {
         })
         .collect();
     format!(
-        "{{\"ssid\":{},\"band\":{},\"up\":{},\"channel\":{},\"width\":{},\"power\":{},\"mesh\":{},\"clients\":[{}]}}",
+        "{{\"ssid\":{},\"band\":{},\"up\":{},\"channel\":{},\"width\":{},\"power\":{},\"mesh\":{},\"bssid\":\"{}\",\"clients\":[{}]}}",
         json_str(&w.ssid),
         json_str(&w.band),
         w.up,
@@ -138,6 +138,7 @@ fn wifi_json(w: &Wifi) -> String {
         w.width,
         w.power,
         w.usage == "downlink",
+        mac_text(w.bssid),
         clients.join(",")
     )
 }
@@ -974,14 +975,17 @@ impl Unifi {
                 let radios: Vec<String> =
                     r.map_or(&[][..], |r| &r.radios).iter().map(|r| format!("{{\"band\":{},\"busy\":{}}}", json_str(&r.band), r.air.busy)).collect();
                 let wifis: Vec<String> = r.map_or(&[][..], |r| &r.wifis).iter().filter(|w| w.usage != "uplink").map(wifi_json).collect();
+                // The parent's end of the mesh link it hangs on.
+                let joined = r.and_then(|r| r.wifis.iter().find(|w| w.usage == "uplink" && w.up && w.bssid != [0; 6]));
                 let (config, problem) = self.config_state(d);
                 format!(
-                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"by_radio\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
+                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"by_radio\":{},\"joined\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
                     mac_text(d.mac()),
                     support_json(r.and_then(support)),
                     problem.map_or("null".into(), |p| json_str(&p)),
                     base.map_or("null".into(), |b| json_str(&b)),
                     r.is_some_and(|r| r.uplink.starts_with("vwiresta")),
+                    joined.map_or("null".into(), |w| format!("\"{}\"", mac_text(w.bssid))),
                     ports.join(","),
                     radios.join(","),
                     wifis.join(","),

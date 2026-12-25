@@ -498,7 +498,6 @@ function Radios({ d }: { d: UnifiDevice }) {
   const mine = row ? radios.rows.value.filter((r) => r.orig.mac === d.mac).sort((a, b) => Number(a.orig.band) - Number(b.orig.band)) : [];
   const path = (r: Row<RadioOf>) => `${devPath(d.mac)}.radio[${savedRadios(d.mac).findIndex((s) => s.r.id === r.id)}]`;
   const wifis = [...d.wifis ?? []].sort((a, b) => Number(a.mesh) - Number(b.mesh) || a.ssid.localeCompare(b.ssid) || a.band.localeCompare(b.band));
-  const linked = wifis.filter((w) => w.mesh).reduce((n, w) => n + w.clients.length, 0);
   return <div class="card"><h3>Wi-Fi</h3>
     {d.support ? <Managed d={d} what="Set this access point's Wi-Fi from here" off={<>Turning this on replaces its whole configuration with the networks of the <a href="#/unifi/wifi">Wi-Fi</a> tab.</>} />
       : <p class="hint">Only watched: this router cannot set up this model or firmware.</p>}
@@ -509,7 +508,6 @@ function Radios({ d }: { d: UnifiDevice }) {
       {d.foreign && <Import d={d} />}
       <Untried d={d} why="What it is sent follows the settings of one of this model, but none was ever sent it. If it goes wrong, its Wi-Fi is gone until its reset button is pressed." />
     </>}
-    {linked > 0 && <p class="warn">{linked === 1 ? "Another access point hangs" : `${linked} other access points hang`} on this one by radio: it is offline whenever this one is.</p>}
     {mine.length > 0 && d.support && <><h4 class="sech">Radios</h4><div class="tw"><table class="etab">
       <tr>{["Band", "Channel", "Width", "Power"].map((h) => <th>{h}</th>)}</tr>
       <Rows list={{ rows: { value: mine }, update: (id: number, k: string, v: any) => radios.update(id, k, v) } as unknown as List<RadioOf>} path={path}>{(r) => {
@@ -531,17 +529,44 @@ function Radios({ d }: { d: UnifiDevice }) {
 }
 const wifiName = (w: UnifiWifi) => w.mesh ? "Mesh link" : w.ssid || "no name";
 
+// ---- Mesh links: an access point uses another MAC address there than the one it is known by.
+const NO_MAC = "00:00:00:00:00:00";
+const parentOf = (d: UnifiDevice) => !d.joined || d.joined === NO_MAC ? undefined
+  : last?.unifi?.devices.find((p) => p !== d && p.wifis?.some((w) => w.mesh && w.bssid === d.joined));
+/** Which of our devices is `mac` on the mesh link `w`: of those that say they hang on it, the one
+ * with that address but for its first byte (marked as made up), or the only one there. */
+function hangingOn(w: UnifiWifi, mac: string) {
+  const there = !w.bssid || w.bssid === NO_MAC ? [] : (last?.unifi?.devices ?? []).filter((d) => d.joined === w.bssid);
+  return there.find((d) => [d.mac, ...(d.wifis ?? []).map((x) => x.bssid)].some((m) => m?.slice(2) === mac.slice(2)))
+    ?? (there.length === 1 && w.clients.length === 1 ? there[0] : undefined);
+}
+const Signal = ({ dbm }: { dbm: number }) => <td class={dbm < -75 ? "warn" : undefined} title="Closer to 0 is better; below −75 dBm is weak.">{dbm ? `${dbm} dBm` : "–"}</td>;
+const rateText = (c: { rate: number }) => c.rate ? `${Math.round(c.rate / 1000)} Mbit/s` : "–";
+/** The access points that hang on this one by radio. */
+function MeshLinks({ d }: { d: UnifiDevice }) {
+  const list = (d.wifis ?? []).filter((w) => w.mesh).flatMap((w) => w.clients.map((c) => ({ c, ap: hangingOn(w, c.mac) })))
+    .sort((a, b) => Number(!a.ap) - Number(!b.ap) || byMac(a.c, b.c));
+  return !list.length ? null : <div class="card"><h3>Connected by mesh <span class="pill">{list.length}</span></h3>
+    <p class="hint">Access points without a cable that use this one. They are offline whenever it is.</p>
+    <div class="tw"><table class="etab">
+      <tr>{["Access point", "Address", "Signal", "Speed", "Last heard"].map((h) => <th>{h}</th>)}</tr>
+      {list.map(({ c, ap }) => <tr>
+        <td>{ap ? <a href={`#/unifi/device/${ap.mac}`}>{shown(ap)}</a> : <><span class="muted">not known here</span><small class="mono"> {c.mac}</small></>}</td>
+        <td class="mono">{ap?.ip || c.ip || "–"}</td><Signal dbm={c.signal} /><td>{rateText(c)}</td><td>{seen(c.idle_s)}</td></tr>)}
+    </table></div>
+  </div>;
+}
+
 function Clients({ d }: { d: UnifiDevice }) {
-  const list = (d.wifis ?? []).flatMap((w) => w.clients.map((c) => ({ w, c, name: clientName(c.mac) || c.hostname, ip: leaseOf(c.mac)?.ip || c.ip })))
-    .sort((a, b) => Number(a.w.mesh) - Number(b.w.mesh) || a.w.ssid.localeCompare(b.w.ssid) || Number(!a.name) - Number(!b.name) || (a.name ?? "").localeCompare(b.name ?? "") || byMac(a.c, b.c));
+  const list = (d.wifis ?? []).filter((w) => !w.mesh).flatMap((w) => w.clients.map((c) => ({ w, c, name: clientName(c.mac) || c.hostname, ip: leaseOf(c.mac)?.ip || c.ip })))
+    .sort((a, b) => a.w.ssid.localeCompare(b.w.ssid) || Number(!a.name) - Number(!b.name) || (a.name ?? "").localeCompare(b.name ?? "") || byMac(a.c, b.c));
   return <div class="card"><h3>Clients <span class="pill">{list.length}</span></h3>
     {!list.length ? <p class="hint">Nobody is connected.</p> : <div class="tw"><table class="etab">
       <tr>{["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard"].map((h) => <th>{h}</th>)}</tr>
       {list.map(({ w, c, name, ip }) => <tr>
         <td>{name || <span class="muted">no name</span>}<small class="mono"> {c.mac}</small></td>
         <td class="mono">{ip || <span class="muted" title="It has no DHCP lease here, and the access point does not know its address.">not known</span>}</td><td>{wifiName(w)}<small> {band(w.band)}</small></td>
-        <td class={c.signal < -75 ? "warn" : undefined} title="Closer to 0 is better; below −75 dBm is weak.">{c.signal ? `${c.signal} dBm` : "–"}</td>
-        <td>{c.rate ? `${Math.round(c.rate / 1000)} Mbit/s` : "–"}</td><td>{seen(c.idle_s)}</td></tr>)}
+        <Signal dbm={c.signal} /><td>{rateText(c)}</td><td>{seen(c.idle_s)}</td></tr>)}
     </table></div>}
   </div>;
 }
@@ -572,7 +597,7 @@ function DeviceSettings({ d }: { d: UnifiDevice }) {
 function Details({ d }: { d: UnifiDevice }) {
   const line = (k: string, v: ComponentChildren) => <tr><th>{k}</th><td>{v}</td></tr>;
   // With a login of ours only once it has our configuration.
-  const at = where(d.mac);
+  const at = where(d.mac), parent = parentOf(d);
   const ssh = last?.unifi?.ssh && d.config === "applied" && d.ip;
   return <div class="card"><h3>Details</h3>
     <table class="kv">
@@ -580,7 +605,7 @@ function Details({ d }: { d: UnifiDevice }) {
       {line("Firmware", d.version || "–")}
       {line("Address", <span class="mono">{d.ip ?? "–"}</span>)}
       {line("Network", d.network || "–")}
-      {d.by_radio && line("Connected by", "radio (mesh)")}
+      {d.by_radio && line("Connected by", <>mesh{parent && <>, to <a href={`#/unifi/device/${parent.mac}`}>{shown(parent)}</a></>}</>)}
       {at && line("Connected to", <><a href={`#/unifi/device/${at.d.mac}`}>{shown(at.d)}</a>, port {at.port}</>)}
       {line("MAC address", <span class="mono">{d.mac}</span>)}
       {line("Running for", d.seen_s === null ? "–" : dur(d.uptime_s))}
@@ -606,7 +631,7 @@ function Device({ d }: { d: UnifiDevice | undefined }) {
     <div class="uhead"><h3>{shown(d)}</h3><State d={d} /><span class="muted">{[d.model, d.ip, d.network].filter(Boolean).join(" · ")}</span>
       {d.state === "reset" && last?.unifi?.can_adopt && <button type="button" onClick={() => adopt(d)}>Adopt again</button>}</div>
     {why && adoptedState(d)[0] !== "Connected" && <p class="hint">{why}</p>}
-    {ap ? <><Radios d={d} /><Clients d={d} /></> : d.ports?.length ? <Ports d={d} /> : null}
+    {ap ? <><Radios d={d} /><MeshLinks d={d} /><Clients d={d} /></> : d.ports?.length ? <Ports d={d} /> : null}
     <DeviceSettings d={d} />
     <Details d={d} />
   </>;

@@ -5016,7 +5016,6 @@
     const mine = row ? radios.rows.value.filter((r4) => r4.orig.mac === d4.mac).sort((a5, b3) => Number(a5.orig.band) - Number(b3.orig.band)) : [];
     const path = (r4) => `${devPath(d4.mac)}.radio[${savedRadios(d4.mac).findIndex((s4) => s4.r.id === r4.id)}]`;
     const wifis2 = [...d4.wifis ?? []].sort((a5, b3) => Number(a5.mesh) - Number(b3.mesh) || a5.ssid.localeCompare(b3.ssid) || a5.band.localeCompare(b3.band));
-    const linked = wifis2.filter((w4) => w4.mesh).reduce((n4, w4) => n4 + w4.clients.length, 0);
     return /* @__PURE__ */ a2("div", { class: "card", children: [
       /* @__PURE__ */ a2("h3", { children: "Wi-Fi" }),
       d4.support ? /* @__PURE__ */ a2(Managed, { d: d4, what: "Set this access point's Wi-Fi from here", off: /* @__PURE__ */ a2($2, { children: [
@@ -5038,10 +5037,6 @@
         ] }),
         d4.foreign && /* @__PURE__ */ a2(Import, { d: d4 }),
         /* @__PURE__ */ a2(Untried, { d: d4, why: "What it is sent follows the settings of one of this model, but none was ever sent it. If it goes wrong, its Wi-Fi is gone until its reset button is pressed." })
-      ] }),
-      linked > 0 && /* @__PURE__ */ a2("p", { class: "warn", children: [
-        linked === 1 ? "Another access point hangs" : `${linked} other access points hang`,
-        " on this one by radio: it is offline whenever this one is."
       ] }),
       mine.length > 0 && d4.support && /* @__PURE__ */ a2($2, { children: [
         /* @__PURE__ */ a2("h4", { class: "sech", children: "Radios" }),
@@ -5091,8 +5086,42 @@
     ] });
   }
   var wifiName = (w4) => w4.mesh ? "Mesh link" : w4.ssid || "no name";
+  var NO_MAC = "00:00:00:00:00:00";
+  var parentOf = (d4) => !d4.joined || d4.joined === NO_MAC ? void 0 : last?.unifi?.devices.find((p4) => p4 !== d4 && p4.wifis?.some((w4) => w4.mesh && w4.bssid === d4.joined));
+  function hangingOn(w4, mac) {
+    const there = !w4.bssid || w4.bssid === NO_MAC ? [] : (last?.unifi?.devices ?? []).filter((d4) => d4.joined === w4.bssid);
+    return there.find((d4) => [d4.mac, ...(d4.wifis ?? []).map((x4) => x4.bssid)].some((m5) => m5?.slice(2) === mac.slice(2))) ?? (there.length === 1 && w4.clients.length === 1 ? there[0] : void 0);
+  }
+  var Signal = ({ dbm }) => /* @__PURE__ */ a2("td", { class: dbm < -75 ? "warn" : void 0, title: "Closer to 0 is better; below −75 dBm is weak.", children: dbm ? `${dbm} dBm` : "–" });
+  var rateText = (c4) => c4.rate ? `${Math.round(c4.rate / 1e3)} Mbit/s` : "–";
+  function MeshLinks({ d: d4 }) {
+    const list = (d4.wifis ?? []).filter((w4) => w4.mesh).flatMap((w4) => w4.clients.map((c4) => ({ c: c4, ap: hangingOn(w4, c4.mac) }))).sort((a5, b3) => Number(!a5.ap) - Number(!b3.ap) || byMac(a5.c, b3.c));
+    return !list.length ? null : /* @__PURE__ */ a2("div", { class: "card", children: [
+      /* @__PURE__ */ a2("h3", { children: [
+        "Connected by mesh ",
+        /* @__PURE__ */ a2("span", { class: "pill", children: list.length })
+      ] }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: "Access points without a cable that use this one. They are offline whenever it is." }),
+      /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
+        /* @__PURE__ */ a2("tr", { children: ["Access point", "Address", "Signal", "Speed", "Last heard"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+        list.map(({ c: c4, ap }) => /* @__PURE__ */ a2("tr", { children: [
+          /* @__PURE__ */ a2("td", { children: ap ? /* @__PURE__ */ a2("a", { href: `#/unifi/device/${ap.mac}`, children: shown2(ap) }) : /* @__PURE__ */ a2($2, { children: [
+            /* @__PURE__ */ a2("span", { class: "muted", children: "not known here" }),
+            /* @__PURE__ */ a2("small", { class: "mono", children: [
+              " ",
+              c4.mac
+            ] })
+          ] }) }),
+          /* @__PURE__ */ a2("td", { class: "mono", children: ap?.ip || c4.ip || "–" }),
+          /* @__PURE__ */ a2(Signal, { dbm: c4.signal }),
+          /* @__PURE__ */ a2("td", { children: rateText(c4) }),
+          /* @__PURE__ */ a2("td", { children: seen(c4.idle_s) })
+        ] }))
+      ] }) })
+    ] });
+  }
   function Clients({ d: d4 }) {
-    const list = (d4.wifis ?? []).flatMap((w4) => w4.clients.map((c4) => ({ w: w4, c: c4, name: clientName(c4.mac) || c4.hostname, ip: leaseOf(c4.mac)?.ip || c4.ip }))).sort((a5, b3) => Number(a5.w.mesh) - Number(b3.w.mesh) || a5.w.ssid.localeCompare(b3.w.ssid) || Number(!a5.name) - Number(!b3.name) || (a5.name ?? "").localeCompare(b3.name ?? "") || byMac(a5.c, b3.c));
+    const list = (d4.wifis ?? []).filter((w4) => !w4.mesh).flatMap((w4) => w4.clients.map((c4) => ({ w: w4, c: c4, name: clientName(c4.mac) || c4.hostname, ip: leaseOf(c4.mac)?.ip || c4.ip }))).sort((a5, b3) => a5.w.ssid.localeCompare(b3.w.ssid) || Number(!a5.name) - Number(!b3.name) || (a5.name ?? "").localeCompare(b3.name ?? "") || byMac(a5.c, b3.c));
     return /* @__PURE__ */ a2("div", { class: "card", children: [
       /* @__PURE__ */ a2("h3", { children: [
         "Clients ",
@@ -5116,8 +5145,8 @@
               band(w4.band)
             ] })
           ] }),
-          /* @__PURE__ */ a2("td", { class: c4.signal < -75 ? "warn" : void 0, title: "Closer to 0 is better; below −75 dBm is weak.", children: c4.signal ? `${c4.signal} dBm` : "–" }),
-          /* @__PURE__ */ a2("td", { children: c4.rate ? `${Math.round(c4.rate / 1e3)} Mbit/s` : "–" }),
+          /* @__PURE__ */ a2(Signal, { dbm: c4.signal }),
+          /* @__PURE__ */ a2("td", { children: rateText(c4) }),
           /* @__PURE__ */ a2("td", { children: seen(c4.idle_s) })
         ] }))
       ] }) })
@@ -5164,7 +5193,7 @@
       /* @__PURE__ */ a2("th", { children: k4 }),
       /* @__PURE__ */ a2("td", { children: v4 })
     ] });
-    const at = where(d4.mac);
+    const at = where(d4.mac), parent = parentOf(d4);
     const ssh = last?.unifi?.ssh && d4.config === "applied" && d4.ip;
     return /* @__PURE__ */ a2("div", { class: "card", children: [
       /* @__PURE__ */ a2("h3", { children: "Details" }),
@@ -5177,7 +5206,13 @@
         line("Firmware", d4.version || "–"),
         line("Address", /* @__PURE__ */ a2("span", { class: "mono", children: d4.ip ?? "–" })),
         line("Network", d4.network || "–"),
-        d4.by_radio && line("Connected by", "radio (mesh)"),
+        d4.by_radio && line("Connected by", /* @__PURE__ */ a2($2, { children: [
+          "mesh",
+          parent && /* @__PURE__ */ a2($2, { children: [
+            ", to ",
+            /* @__PURE__ */ a2("a", { href: `#/unifi/device/${parent.mac}`, children: shown2(parent) })
+          ] })
+        ] })),
         at && line("Connected to", /* @__PURE__ */ a2($2, { children: [
           /* @__PURE__ */ a2("a", { href: `#/unifi/device/${at.d.mac}`, children: shown2(at.d) }),
           ", port ",
@@ -5224,6 +5259,7 @@
       why && adoptedState(d4)[0] !== "Connected" && /* @__PURE__ */ a2("p", { class: "hint", children: why }),
       ap ? /* @__PURE__ */ a2($2, { children: [
         /* @__PURE__ */ a2(Radios, { d: d4 }),
+        /* @__PURE__ */ a2(MeshLinks, { d: d4 }),
         /* @__PURE__ */ a2(Clients, { d: d4 })
       ] }) : d4.ports?.length ? /* @__PURE__ */ a2(Ports, { d: d4 }) : null,
       /* @__PURE__ */ a2(DeviceSettings, { d: d4 }),

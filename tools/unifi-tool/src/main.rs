@@ -446,7 +446,7 @@ fn respond(s: &mut TcpStream, body: Option<&[u8]>) -> Res<()> {
 const FAKE_WIFI: &str = r#"
 {"essid":"Home","radio":"na","up":true,"channel":48,"bw":40,"tx_power":17,"usage":"user","sta_table":[{"mac":"02:00:00:00:01:01","hostname":"phone","ip":"192.168.1.50","signal":-56,"tx_rate":455800,"idletime":8}]},
 {"essid":"Things","radio":"ng","up":true,"channel":11,"bw":20,"tx_power":6,"usage":"user","sta_table":[]},
-{"essid":"vwire-1","radio":"na","up":true,"channel":48,"bw":40,"tx_power":17,"usage":"downlink","sta_table":[{"mac":"02:00:00:00:01:02","signal":-61}]}"#;
+{"essid":"vwire-1","radio":"na","up":true,"channel":48,"bw":40,"tx_power":17,"usage":"downlink","bssid":"02:00:00:00:02:01","sta_table":[{"mac":"02:00:00:00:01:02","signal":-61}]}"#;
 
 /// Then: the networks of its configuration, as far as an interface is on a
 /// radio and in a bridge; the other access point stays with its link.
@@ -459,10 +459,12 @@ fn fake_wifi(system: &Cfg) -> String {
         let get = |k: &str| system.get(&format!("{k}.devname"));
         let dev = get(&format!("wireless.{n}"))?;
         let set = |k: &str| system.get(&format!("wireless.{n}.{k}")).unwrap_or("");
-        let up = get(&format!("aaa.{n}")) == Some(dev) && system.get(&format!("aaa.{n}.wpa.psk")).is_some() && has(dev, "radio.") && has(dev, "bridge.");
+        // The one that joins a parent has no password of its own.
+        let own = get(&format!("aaa.{n}")) == Some(dev) && system.get(&format!("aaa.{n}.wpa.psk")).is_some();
+        let up = (own || set("usage") == "uplink") && has(dev, "radio.") && has(dev, "bridge.");
         let (band, channel) = if set("parent") == "wifi0" { ("ng", 11) } else { ("na", 48) };
         let there = if set("ssid") == "vwire-1" { r#"{"mac":"02:00:00:00:01:02","signal":-61}"# } else { "" };
-        Some(format!(r#"{{"essid":"{}","radio":"{band}","up":{up},"channel":{channel},"usage":"{}","sta_table":[{there}]}}"#, set("ssid"), set("usage")))
+        Some(format!(r#"{{"essid":"{}","radio":"{band}","up":{up},"channel":{channel},"usage":"{}","bssid":"02:00:00:00:02:0{}","sta_table":[{there}]}}"#, set("ssid"), set("usage"), if set("usage") == "uplink" { 9 } else { 1 }))
     });
     on.collect::<Vec<_>>().join(",")
 }

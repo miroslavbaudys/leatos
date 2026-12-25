@@ -82,8 +82,11 @@ pub struct Wifi {
     pub width: u16,
     /// dBm.
     pub power: i32,
-    /// `user`, or `downlink`: for access points that hang on this one by radio.
+    /// `user`, `downlink`: for access points that hang on this one by radio,
+    /// or `uplink`: this one hangs on another.
     pub usage: String,
+    /// Of its radio interface; of an `uplink` that of the parent it hangs on.
+    pub bssid: Mac,
     pub clients: Vec<Client>,
 }
 
@@ -276,6 +279,7 @@ impl Record for Wifi {
             "bw" => self.width = m.next_value::<Scalar>()?.num(),
             "tx_power" => self.power = m.next_value::<Scalar>()?.signed(),
             "usage" => self.usage = m.next_value::<Scalar>()?.text(),
+            "bssid" => self.bssid = mac(m)?,
             "sta_table" => self.clients = m.next_value::<List<Client, MAX_CLIENTS>>()?.0,
             _ => drop(m.next_value::<IgnoredAny>()?),
         }

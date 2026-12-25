@@ -1543,3 +1543,11 @@ fn an_access_point_without_a_cable() {
     r.uplink.clear();
     assert_eq!(ap_cfg(&r, AP_SITE, &w, LOGIN), Err(ap::ApError::Uplink));
 }
+
+#[test]
+fn which_access_points_are_known() {
+    use switch::Support::Tested;
+    for (model, version, want) in [("UAP6MP", "8.8.16.20189", Some(Tested)), ("UAP6MP", "6.7.1", None), ("U7UKU", "6.8.2.15592", Some(Tested)), ("U7UKU", "8.8.16", None), ("U7PG2", "8.8.16", None)] {
+        assert_eq!(ap::support(model, version), want, "{model} {version}");
+    }
+}

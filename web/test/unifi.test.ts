@@ -253,13 +253,32 @@ test("an access point: its Wi-Fi and clients, only watched", () => {
   assert.match(list().textContent, /1 client/, "without the access point behind it");
   open(mac);
   const text = adopted().textContent;
-  assert.match(text, /Another access point hangs on this one by radio/);
+  assert.match(text, /Connected by mesh 1.*not known here 02:00:00:00:01:02.*-80 dBm.*Clients 1/);
   assert.match(text, /Home5 GHz48 40 MHz17 dBm7 %1Off2\.4 GHzoff–0Mesh link5 GHz/);
   assert.match(text, /<b>x<\/b> 02:00:00:00:01:01.*-56 dBm456 Mbit\/s/);
   assert.equal(adopted().querySelectorAll("td.warn").length, 1); // the weak one
   assert.ok(!adopted().querySelector("input"));
   show(ap([w()]));
-  assert.doesNotMatch(adopted().textContent, /by radio/);
+  assert.doesNotMatch(adopted().textContent, /by mesh/);
+});
+
+test("mesh links: a list of their own, by the names of the access points", () => {
+  const [mac, one, two] = ["0c", "0d", "0e"].map((n) => `9c:00:00:00:00:${n}`), bssid = "ea:00:00:00:02:01";
+  const w = (o = {}) => ({ ssid: "vwire-1", band: "na", up: true, channel: 48, width: 40, power: 17, mesh: true, clients: [] as any[], ...o });
+  const at = (m: string) => ({ mac: m, hostname: "", ip: "", signal: -60, rate: 6000, idle_s: 1 });
+  const child = (m: string, n: number, o = {}) => ours({ mac: m, model: "U7UKU", hostname: `Child${n}`, ip: `192.0.2.${n}`, ports: [], by_radio: true, joined: bssid, wifis: [w({ bssid: `9c:00:00:01:00:0${n}` })], ...o });
+  const page = (clients: any[], ...children: any[]) => { show({ ...on(), devices: [ours({ mac, model: "UAP6MP", hostname: "Parent", ports: [], wifis: [w({ bssid, clients })] }), ...children] }); return adopted().textContent; };
+  renderUnifiConfig([]);
+  page([]); open(mac);
+  assert.doesNotMatch(page([]), /Connected by mesh/);
+  // Two: by the address of their own radio, but for the first byte.
+  assert.match(page([at("a2:00:00:01:00:02"), at("a2:00:00:01:00:01")], child(one, 1), child(two, 2)), /Connected by mesh 2.*Child1192\.0\.2\.1-60 dBm6 Mbit\/s.*Child2192\.0\.2\.2.*Clients 0/);
+  // Another address: named only while there is no doubt, and never one that hangs elsewhere.
+  assert.match(page([at("a2:00:00:09:00:09")], child(one, 1)), /Child1/);
+  assert.match(page([at("a2:00:00:09:00:09")], child(one, 1), child(two, 2)), /not known here/);
+  assert.match(page([at("a2:00:00:01:00:01")], child(one, 1, { joined: null })), /not known here/);
+  open(one);
+  assert.match(page([at("a2:00:00:01:00:01")], child(one, 1)), /Connected bymesh, to Parent/);
 });
 
 test("Wi-Fi clients by the names of the Clients page", () => {

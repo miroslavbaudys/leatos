@@ -118,9 +118,9 @@ export interface UnifiDevice {
   base?: string | null;
   /** Of a switch whose ports can be set; hosts: devices seen on it. */
   ports?: UnifiPort[];
+  /** An access point without a cable; joined: the `bssid` of the mesh link it hangs on. */
+  by_radio?: boolean; joined?: string | null;
   /** Of an access point. */
-  /** An access point without a cable. */
-  by_radio?: boolean;
   radios?: UnifiRadio[]; wifis?: UnifiWifi[];
   model: string; version: string; hostname: string; ip: string | null; network: string;
   uptime_s: number; seen_s: number | null;
@@ -128,7 +128,7 @@ export interface UnifiDevice {
 /** band: ng (2.4 GHz), na (5 GHz), 6e; busy: its channel, by anyone, percent. */
 export interface UnifiRadio { band: string; busy: number }
 /** One Wi-Fi network on one radio; mesh: for access points that hang on this one by radio. width MHz, power dBm. */
-export interface UnifiWifi { ssid: string; band: string; up: boolean; channel: number; width: number; power: number; mesh: boolean; clients: UnifiClient[] }
+export interface UnifiWifi { ssid: string; band: string; up: boolean; channel: number; width: number; power: number; mesh: boolean; bssid?: string; clients: UnifiClient[] }
 /** signal dBm; rate kbit/s, to the client. */
 export interface UnifiClient { mac: string; hostname: string; ip: string; signal: number; rate: number; idle_s: number }
 export interface UnifiPort { port: number; up: boolean; speed: number; uplink: boolean; hosts: number;

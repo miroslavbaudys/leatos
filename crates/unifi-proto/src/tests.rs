@@ -208,7 +208,7 @@ fn an_access_points_report() {
         "radio_table": [{"name": "wifi0", "radio": "ng", "athstats": {"cu_total": 41, "cu_self_tx": 1}, "scan_table": [{}]},
                         {"radio": "na", "athstats": 5}, {"radio": "6e", "athstats": {"cu_total": 200}}],
         "vap_table": [{"essid": "Home", "radio": "na", "up": true, "channel": 48, "bw": 40, "tx_power": 17, "usage": "user", "sta_table": [client]},
-                      {"essid": "vwire-1", "usage": "downlink", "tx_power": -1, "sta_table": null}],
+                      {"essid": "vwire-1", "usage": "downlink", "tx_power": -1, "sta_table": null, "bssid": "02:00:00:00:02:01"}, {"usage": "uplink", "bssid": ""}],
     }))
     .unwrap();
     assert_eq!(r.radios.iter().map(|r| (r.band.as_str(), r.air.busy)).collect::<Vec<_>>(), [("ng", 41), ("na", 0), ("6e", 100)]);
@@ -217,6 +217,7 @@ fn an_access_points_report() {
     let phone = Client { mac: [2, 0, 0, 0, 0, 1], hostname: "phone".into(), ip: "192.0.2.9".into(), signal: -56, tx_rate: 455_800, idle_secs: 8 };
     assert_eq!(w.clients, [phone]);
     assert_eq!((r.wifis[1].usage.as_str(), r.wifis[1].power, r.wifis[1].clients.len()), ("downlink", -1, 0));
+    assert_eq!((r.wifis[1].bssid, r.wifis[2].bssid), ([2, 0, 0, 0, 2, 1], [0; 6]));
     // Bounded.
     let many = json!({"sta_table": vec![client; MAX_CLIENTS + 9]});
     let r = report(&json!({"mac": "02:00:00:00:00:08", "radio_table": vec![json!({}); 99], "vap_table": vec![many; MAX_WIFIS + 9]})).unwrap();

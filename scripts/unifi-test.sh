@@ -28,7 +28,7 @@
 # Another model (UNIFI_TEST_MODEL): sent nothing until it is allowed; then the
 #   defaults first, for every port it has, and the port settings only once
 #   every port is back (control: a port without its link holds them up); PoE off.
-# Access point (UNIFI_TEST_MODEL="UAP6MP 0 0"): its Wi-Fi in the status, also
+# Access point (UNIFI_TEST_MODEL="U7UKU 0 0"): its Wi-Fi in the status, also
 #   after a report about an event, which names none (control, by hand:
 #   `Control::inform` that keeps nothing fails it). Sent nothing until its
 #   model is allowed and, as another one hangs on it by radio, the mesh link is
@@ -243,7 +243,7 @@ CFG
     for _ in $(seq 1 10); do [[ "$(settings "$WORK/old.cfg")" == 200 ]] && break; sleep 1; done
     check "a network whose VLAN the router does not have is left out (control)" "200 1" \
       "$(settings "$WORK/old.cfg") $(grep -c 'Wi-Fi Lamps on 2.4 GHz is left out: its VLAN is no network' "$WORK/resp" || true)"
-    check "the router gets that network; a model never tried -> sent nothing" "200 refused 0" "$(save '' '') $(wait_config 10 refused) $(sent)"
+    check "the router gets that network; no country yet -> sent nothing" "200 refused 0" "$(save '' '') $(wait_config 10 refused) $(sent)"
     check "its settings are read: networks, radios, country, mesh link" "200 CZ Home//2.4,5 Lamps/iot/2.4 | 2.4:None:low 5:48:None | vwire-1" \
       "$(settings "$WORK/old.cfg") $(python3 -I -c 'import json,sys
 s = json.load(open(sys.argv[1]))
@@ -276,9 +276,9 @@ print(json.load(open(sys.argv[1]))["unifi"]["devices"][0]["by_radio"])' "$WORK/s
       "$(grep -c '^aaa.[0-9]*.wpa.psk=correct horse$' "$WORK/fake.log" || true) $(has 'aaa.2.wpa.psk=battery staple') $(has 'aaa.2.br.devname=br0.20') $(has 'mesh.psk=mesh secret')"
     if [[ "$RADIO" != 0 ]]; then
       sleep 3
-      check "  ... it is still there, by radio, and was not cut off" "True True 0" "$(where >/dev/null; python3 -I -c 'import json,sys
+      check "  ... it is still there, by radio, and was not cut off" "True True 02:00:00:00:02:09 0" "$(where >/dev/null; python3 -I -c 'import json,sys
 d = json.load(open(sys.argv[1]))["unifi"]["devices"][0]
-print(d["by_radio"], d["seen_s"] < 3)' "$WORK/status") $(has 'fake: Waiting for IP')"
+print(d["by_radio"], d["seen_s"] < 3, d["joined"])' "$WORK/status") $(has 'fake: Waiting for IP')"
     fi
     # As the router makes it, made here again.
     roam() { python3 -I -c 'import hashlib,sys
@@ -398,11 +398,10 @@ print(len(d["wifis"]), *[(c["mac"], c["signal"], c["rate"]) for w in d["wifis"][
   check "an access point: its Wi-Fi networks, clients and radios" "$WANT" "$(wifi)"
   # Every second report is about an event and names no Wi-Fi.
   check "  ... still there after reports about events" "12 $WANT" "$(for _ in $(seq 1 12); do wifi; sleep 0.7; done | sort | uniq -c | sed 's/^ *//')"
-  check "  ... named in the config, but never tried: sent nothing" "200 refused 0" "$(save '' '') $(wait_config 10 refused) $(sent)"
+  check "  ... named in the config, without a country: sent nothing" "200 refused 0" "$(save '' '') $(wait_config 10 refused) $(sent)"
   why() { [[ "$(config why)" == *"$1"* ]] && echo yes || config why; }
-  # WIFI [NETWORK OF THE MESH LINK...]: the device allowed, with these.
-  W='untested = true
-[[unifi.device.radio]]
+  # Its radios and the networks; the mesh link.
+  W='[[unifi.device.radio]]
 band = "5"
 channel = 100
 width = 80
@@ -424,39 +423,40 @@ ssid = "vwire-1"'
     "$(save "$W" "$CZ") $(wait_config 10 refused) $(sleep 2; sent) $(why "hangs on this one by radio")"
   check "  ... nor with a link that has no password" "200 refused 0 yes" "$(save "mesh_parent = true
 $W$M" "$CZ") $(wait_config 10 refused) $(sleep 2; sent) $(why "no password")"
-  check "with it: first without any network" "200 first 1 0 1" "$(save "mesh_parent = true
+  check "with it: its networks at once, the mesh link kept" "200 applied 1 1 1" "$(save "mesh_parent = true
 $W$M
-password = \"mesh secret\"" "$CZ") $(wait_config 30 first) $(sent) $(has 'aaa.1.ssid=Home') $(has 'mesh.essid=vwire-1')"
-  check "then its networks, after half a minute" "2 applied" "$(for _ in $(seq 1 60); do [[ "$(sent)" == 2 ]] && break; sleep 1; done; sent) $(wait_config 30 applied)"
+password = \"mesh secret\"" "$CZ") $(wait_config 30 applied) $(sent) $(has 'aaa.1.ssid=Home') $(has 'mesh.essid=vwire-1')"
   # The status: name, band, up; what it reports from what it was sent.
   now() { where >/dev/null; python3 -I -c 'import json,sys
 print(*[w["ssid"] + ":" + w["band"] + ("" if w["up"] else ":down") + (":mesh%d" % len(w["clients"]) if w["mesh"] else "") for w in json.load(open(sys.argv[1]))["unifi"]["devices"][0]["wifis"]])' "$WORK/status"; }
-  for _ in 1 2 3 4 5; do [[ "$(now)" == Home* ]] && break; sleep 1; done
+  for _ in $(seq 1 10); do [[ "$(now)" == *Lamps* ]] && break; sleep 1; done
   check "  ... which it has, the mesh link too, with the other one still on it" "Home:ng Lamps:ng Home:na vwire-1:na:mesh1" "$(now)"
-  check "  ... Lamps in iot, Home not, 5 GHz as set (both times)" "1 1 0 2 2" \
+  check "  ... the address of its end, by which the other one is named; it hangs on none" "02:00:00:00:02:01 None" "$(python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1]))["unifi"]["devices"][0]; print(*[w["bssid"] for w in d["wifis"] if w["mesh"]], d["joined"])' "$WORK/status")"
+  check "  ... Lamps in iot, Home not, 5 GHz as set" "1 1 0 1 1" \
     "$(has 'aaa.2.br.devname=br0.20') $(has 'bridge.2.port.1.devname=wifi0ap1') $(has 'aaa.1.br.devname=br0.20') $(has 'radio.2.channel=100') $(has 'radio.2.ieee_mode=11acvht80')"
   code -u "$AUTH" "$URL/api/config" >/dev/null; cp "$WORK/resp" "$WORK/shown.toml"
   code -u "$AUTH" "$URL/api/log" >/dev/null
   secrets() { cat "$@" | grep -ac 'correct horse\|battery staple\|mesh secret' || true; }
   check "the passwords are in the store and the backup, and in no status, config, log or console" "3 3 0" \
     "$("$LEATSTORE" get "$WORK/a.img" config | secrets) $(code -u "$AUTH" "$URL/api/backup" >/dev/null; secrets "$WORK/resp") $(where >/dev/null; code -u "$AUTH" "$URL/api/log" >/dev/null; secrets "$WORK/status" "$WORK/shown.toml" "$WORK/resp" "$LOG")"
-  check "saved as shown, without them: nothing changes" "200 applied 2" \
+  check "saved as shown, without them: nothing changes" "200 applied 1" \
     "$(code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/shown.toml" "$URL/api/config") $(sleep 12; config state) $(sent)"
   sed 's/"Lamps"/"Lights"/' "$WORK/shown.toml" >"$WORK/renamed.toml"
-  check "renamed without a password -> not sent, never open" "200 refused 2 yes" \
+  check "renamed without a password -> not sent, never open" "200 refused 1 yes" \
     "$(code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/renamed.toml" "$URL/api/config") $(wait_config 10 refused) $(sleep 2; sent) $(why "Wi-Fi Lights has no password")"
   echo "== its own address to a tagged network, whose zone allows no pings"
   W="mesh_parent = true
 $W"
   python3 -I scripts/lab/vlan-client.py "$HUB" "$MAC" 20 "$WORK/second" >"$WORK/vlan.log" 2>&1 &
   VPID=$!
-  check "that network does not reach it: a second address asked for, not moved (control)" "200 checking 3 1 0 yes" \
+  check "that network does not reach it: a second address asked for, not moved (control)" "200 checking 2 1 0 yes" \
     "$(save "$W" "$CZ" iot) $(wait_config 30 checking) $(sleep 3; sent) $(has 'dhcpc.2.devname=br0.20') $(has 'aaa.1.br.devname=br1') $(why "iot (VLAN 20) does not reach")"
   echo dhcp >"$WORK/second"
   for _ in $(seq 1 20); do grep -q address "$WORK/vlan.log" && break; sleep 1; done
-  check "it has an address there, but does not answer: not moved (control)" "1 checking 3" "$(grep -c 'address 192.168.20' "$WORK/vlan.log" || true) $(sleep 6; config state) $(sent)"
+  check "it has an address there, but does not answer: not moved (control)" "1 checking 2" "$(grep -c 'address 192.168.20' "$WORK/vlan.log" || true) $(sleep 6; config state) $(sent)"
   echo on >"$WORK/second"
-  check "it answers from there: moved, with its address on br0 still, Home on br1" "sent 4 1 1 1" \
+  check "it answers from there: moved, with its address on br0 still, Home on br1" "sent 3 1 1 1" \
     "$(wait_config 20 sent) $(sent) $(has 'bridge.2.devname=br0') $(has 'aaa.1.br.devname=br1') $(has 'fake: reports to http:..192.168.20.1:8080.inform')"
   sleep 4
   heard() { python3 -I -c 'import json,sys

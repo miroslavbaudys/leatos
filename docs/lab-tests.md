@@ -721,11 +721,11 @@ direction moved under 1 Mbit/s.
   restart. `UNIFI_TEST_TAKE=1`: another controller's switch taken over with its key (§11): nothing
   with a wrong one or before it hears the router (controls), then its port settings at once; a USW
   Flex (`UNIFI_TEST_MODEL="USF5P 5 4"`) without spanning tree settings.
-  `UNIFI_TEST_MODEL="UAP6MP 0 0"`: an access point (§13), its Wi-Fi networks and clients in the
+  `UNIFI_TEST_MODEL="U7UKU 0 0"`: an access point (§13), its Wi-Fi networks and clients in the
   status, also after reports about events, which name none (control, by hand: a `Control::inform`
   that keeps nothing of the last report fails it). Then its Wi-Fi from the config (§14): sent
-  nothing until its model is allowed and the mesh link another one hangs on is given (controls),
-  first without a network, then each in its VLAN, which it reports; the passwords in no status,
+  nothing until there is a country and the mesh link another one hangs on is given (controls),
+  then each in its VLAN, which it reports; the passwords in no status,
   config, log or console, kept by a save without them; a renamed network without one is not sent.
   Then its own address to a tagged network (§16), not before it has an address there and answers
   (controls).

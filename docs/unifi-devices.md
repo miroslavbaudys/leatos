@@ -442,7 +442,7 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
   `wireless.N` for each network on each radio, one bridge per VLAN (`br0.V` with `eth0.V` and the
   networks' interfaces), `vlan.N`, `netconf.N`, `ebtables` rules that drop tagged frames from
   clients, the mesh as one more hidden network. Wi-Fi passwords are in it in clear.
-- **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh`, unit tests, fuzz `unifi_proto`,
+- **Tests**: `UNIFI_TEST_MODEL="U7UKU 0 0" scripts/unifi-test.sh`, unit tests, fuzz `unifi_proto`,
   `web/test/unifi.test.ts`.
 
 ## 14. Wi-Fi from the config: as built (step 7b, 7d)
@@ -455,8 +455,8 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
   controller gave a U6 Pro (fixed parts in `profiles/ap*.cfg`). For the same networks, all but the
   following is the same, line by line: other keys, other
   numbers in `aaa.N.id`, none of the controller's own lines (its log, time zone, monitoring).
-- **Which**: `UAP6MP` with firmware 8.8 and `U7UKU` (UK Ultra) with 6.8, as *untested*: it has to be allowed, and one adopted from
-  factory state starts without any network. Others are only watched until their settings were read.
+- **Which**: `UAP6MP` with firmware 8.8 and `U7UKU` (UK Ultra) with 6.8, both *tested*: real ones
+  run this (2026-12-25). Others are only watched until their settings were read.
 - **Networks**: WPA2 only. Each is in the VLAN of its network at the router, at most four per radio.
   Clients cannot send tagged frames. `iot` leaves out the hints to change band or access point and
   sets what that controller sets for such networks.
@@ -484,9 +484,9 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
   not report as up.
 - **Reports about an event** do not say how the access point is connected: kept from the last full
   one, otherwise it is taken for one without a cable every other time.
-- **Not tried on a real one**: automatic channels, 80 MHz, medium and high power, an access point on
-  the mesh link, a wrong setting, one adopted from factory state.
-- **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh`, unit tests, fuzz
+- **Not tried on a real one**: 80 MHz, medium and high power, a wrong setting, one adopted from
+  factory state.
+- **Tests**: `UNIFI_TEST_MODEL="U7UKU 0 0" scripts/unifi-test.sh`, unit tests, fuzz
   `unifi_control`, `web/test/unifi.test.ts`.
 
 ## 15. An access point's old Wi-Fi: as built in QEMU (step 7c)
@@ -538,7 +538,7 @@ and of a tagged one with an address of theirs. A restart in this layout was not 
 - **What a configuration would do**, without doing it:
   `ubntconf -c NEW -p /tmp/running.cfg -d FILE -o DIR -s DIR/startup`: 0 = the quick way, by the
   script in FILE, else the full one. It leaves files in `/var/run/fast_apply` and `/tmp/diff.cfg`.
-- **Tests**: `UNIFI_TEST_MODEL="UAP6MP 0 0" scripts/unifi-test.sh` with `scripts/lab/vlan-client.py`
+- **Tests**: `UNIFI_TEST_MODEL="U7UKU 0 0" scripts/unifi-test.sh` with `scripts/lab/vlan-client.py`
   as the second address: raw frames with a VLAN tag, in a zone that allows no pings. The emulated
   one reports nothing without an address on `br0` either; the layout of before fails there.
 
@@ -586,11 +586,15 @@ connects to a parent; others can connect to it, too.
   never seen.
 - **By cable and radio at once** the network can go round in a loop. The page says so when Mesh
   Connect is on for one with a cable.
+- **Who hangs on whom**: `joined` of a device in `/api/status` is the address of its parent's radio
+  interface, `bssid` of that one's mesh link. The page lists them apart from the clients, by name.
 - **Not built**: a choice of the parent (*Uplink Priority*); the access point chooses.
 - **UK Ultra** (`U7UKU`, 6.8.2): reports `vwirestaN` as its uplink. For the same networks leatos
   makes the settings its controller gave it, but for numbers, keys and that controller's own lines.
   Two things differ from a U6 Pro: `radio.N.antenna` is 4, the built-in one of several (another one
   cannot be chosen here), and automatic power is `txpower=auto`.
-- **Not tried on a real one**: nothing of this was sent to an access point yet.
+- **On real ones** (2026-12-25): two U6 Pros as parents. While the second one took its settings, a UK
+  Ultra still run by a UniFi controller moved over to the first by itself. Then it was
+  taken over by the mesh link, with *Mesh Connect*: back after about a minute.
 - **Tests**: unit tests, fuzz `unifi_control`, `UNIFI_TEST_TAKE=1 UNIFI_TEST_RADIO=1
   UNIFI_TEST_MODEL="U7UKU 0 0" scripts/unifi-test.sh`, `web/test/unifi.test.ts`.

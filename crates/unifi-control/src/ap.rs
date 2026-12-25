@@ -26,18 +26,20 @@ const RADIO: &str = include_str!("../profiles/ap-radio.cfg");
 const WIFI: &str = include_str!("../profiles/ap-wifi.cfg");
 
 /// Access points whose own settings were read, which is what this is made
-/// from. None was sent any yet.
+/// from.
 const KNOWN: &[Known] = &[
-    Known { model: "UAP6MP", version: "8.8.", antenna: "-1", auto_power: None },
+    Known { model: "UAP6MP", version: "8.8.", support: Support::Tested, antenna: "-1", auto_power: None },
     // A UK Ultra has several antennas to choose from; 4 is the built-in one,
     // whose gain the report names.
-    Known { model: "U7UKU", version: "6.8.", antenna: "4", auto_power: Some("auto") },
+    Known { model: "U7UKU", version: "6.8.", support: Support::Tested, antenna: "4", auto_power: Some("auto") },
 ];
 
 struct Known {
     model: &'static str,
     /// How the firmware's version starts.
     version: &'static str,
+    /// Tested: a real one runs what is made here.
+    support: Support,
     /// Its number in the settings.
     antenna: &'static str,
     /// `txpower` when that is automatic; `None`: the lowest number.
@@ -46,7 +48,7 @@ struct Known {
 
 /// `None`: only watched.
 pub fn support(model: &str, version: &str) -> Option<Support> {
-    known(model, version).map(|_| Support::Untested)
+    known(model, version).map(|k| k.support)
 }
 
 fn known(model: &str, version: &str) -> Option<&'static Known> {
