@@ -1,5 +1,6 @@
 // The pages: hash routing (#/wan) and the menu.
 import { wantLeases } from "./api";
+import { lastTop } from "./lib/tops";
 import { drawConnection } from "./pages/connection";
 import { loadLog } from "./pages/logs";
 import { openTraffic } from "./pages/traffic";
@@ -15,6 +16,7 @@ history.scrollRestoration = "manual";
 export function route() {
   let h = location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
   if (h === "lan") { h = "networks"; history.replaceState(null, "", "#/networks"); } // the old LAN & DHCP page
+  const top = lastTop();
   const was = page;
   page = PAGES.includes(h) ? h : "";
   if (was === "traffic" && page !== was) trafficTop = window.scrollY;
@@ -32,7 +34,9 @@ export function route() {
   openTraffic(page === "traffic");
   if (page === "logs") loadLog();
   wantLeases(page === "clients" || page === "unifi"); // UniFi: the names and addresses of Wi-Fi clients
-  if (page === "traffic" && page !== was) window.scrollTo(0, trafficTop); // once it is drawn
+  // Once they are drawn.
+  if (page === "traffic" && page !== was) window.scrollTo(0, trafficTop);
+  if (page === "unifi" && page !== was) window.scrollTo(0, top);
 }
 window.addEventListener("hashchange", route);
 // Config path → the page that edits it (validation issues link there).

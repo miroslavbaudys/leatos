@@ -835,6 +835,7 @@ radios without a channel set, `all` = also those with one):
 `leds = false` on a `[[unifi.device]]` (its page, "Status light on"): `led_enabled=false` in `mgmt_cfg`,
 where a controller has its LED setting. It is part of the version of a configuration only while off, so
 a new router sends nothing to devices whose light stays on. The whole configuration goes with it: an
-access point's Wi-Fi may stop for some seconds. Not tried on a real device yet; open: whether it takes
+access point's Wi-Fi may stop for some seconds. On a real UK Ultra (2026-12-25): the light went off, it
+confirmed the configuration, did not restart, and its mesh link stayed. Open: whether a device takes
 `led_enabled` alone, and whether "Blink" still works with the light off.
 Tests: `lights_off_and_on`, `unifi_lights`, the end of `UNIFI_TEST_CHANNEL=1 scripts/unifi-test.sh`.

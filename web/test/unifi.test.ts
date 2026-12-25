@@ -6,7 +6,7 @@ import { behind, fillIn, fillInWifi, goTo, keyIn, placeOf, pluggedIn, showLogin,
 import { renderNets } from "../src/pages/networks";
 import { advice, airLines, lastDay, overlap, plan, strangers } from "../src/pages/unifichannels";
 import type { OnAir } from "../src/pages/unifichannels";
-import { pageOf } from "../src/nav";
+import { pageOf, route } from "../src/nav";
 import { fullStatus } from "./status-full";
 
 const box = () => document.getElementById("unifidevices") as any;
@@ -756,4 +756,25 @@ test("channels: advice", () => {
   // Others there: neither ours, nor long gone, nor on another channel.
   const r = radio("a", { heard: [heard("s1", -70), heard("bb", -60), heard("s2", -70, { age_s: 9999 }), heard("s3", -70, { channel: 36 })] });
   assert.deepEqual(strangers(r, [r, radio("b")]).map((h) => h.bssid), ["s1"]);
+});
+
+test("the page is where it was left: tabs always, a device by Back only", () => {
+  const g = globalThis as any, w = g.window, before = [w.scrollTo, w.scrollY, g.history, location.hash];
+  w.scrollTo = (_: number, y: number) => { w.scrollY = y; };
+  const past: any[] = [];
+  g.history = { state: null, replaceState(s: any) { this.state = s; } };
+  const seen = () => { route(); w.dispatchEvent(new Event("hashchange")); return w.scrollY; };
+  const open = (h: string) => { past.push([location.hash, g.history.state]); location.hash = h; g.history.state = null; return seen(); };
+  const goBack = () => { [location.hash, g.history.state] = past.pop(); return seen(); };
+  try {
+    open("#/unifi"); w.scrollY = 700;
+    assert.equal(open(`#/unifi/device/${MAC}`), 0); w.scrollY = 300;
+    assert.equal(open("#/unifi/clients"), 0); w.scrollY = 50;
+    assert.equal(goBack(), 300, "Back to the device");
+    assert.equal(open("#/unifi"), 700, "the list by its tab"); w.scrollY = 710;
+    assert.equal(open(`#/unifi/device/${MAC}`), 0, "opened anew: its top");
+    assert.equal(open("#/firewall"), 0); w.scrollY = 90;
+    assert.equal(open("#/unifi/clients"), 50, "from another page");
+    assert.equal(open("#/unifi"), 710);
+  } finally { [w.scrollTo, w.scrollY, g.history] = before; location.hash = before[3]; }
 });

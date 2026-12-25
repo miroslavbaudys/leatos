@@ -5,6 +5,7 @@
 //
 // [[unifi.device]] is two lists: the devices, and all their ports. A port row that holds the
 // defaults is not in the config; a device stays in it until it is let go or turned off.
+import { lastTop } from "../lib/tops";
 import { render } from "preact";
 import type { ComponentChildren } from "preact";
 import { signal } from "@preact/signals";
@@ -334,17 +335,21 @@ let last: Status = null;
 // ---- Where on the page: a tab, or a device of ours
 type Tab = "devices" | "wifi" | "clients" | "channels" | "settings";
 let tab: Tab = "devices", openMac: string = null, openClient: string = null, openPort: number = null;
+// The address whose place on the page was found again.
+let placed = "";
 function follow() {
+  const hash = location.hash, top = lastTop();
   const [page, t, mac] = location.hash.replace(/^#\/?/, "").split("?")[0].split("/");
-  if (page !== "unifi") { hideLogin(); return; }
+  if (page !== "unifi") { placed = ""; hideLogin(); return; }
   const to = t === "device" && mac ? mac.toLowerCase() : null, client = t === "client" && mac ? mac.toLowerCase() : null;
   if (to !== openMac) openPort = null;
-  if (to !== openMac || client !== openClient || (t || "devices") !== tab) window.scrollTo(0, 0);
   if (client !== openClient || t === "clients" && tab !== "clients") { stays = null; askedMs = 0; }
   [openMac, openClient] = [to, client];
   tab = client ? "clients" : t === "wifi" || t === "settings" || t === "clients" || t === "channels" ? t : "devices";
   if (tab !== "settings") hideLogin();
   draw();
+  // Once it is drawn. Not shown yet: route() does that, and this.
+  if (hash !== placed && !$("unifidevice").closest(".page").hidden) { placed = hash; window.scrollTo(0, top); }
 }
 window.addEventListener("hashchange", follow);
 /** Goes there at once; the browser's Back returns. */
