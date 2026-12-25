@@ -640,6 +640,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
                     cut_off = !by_radio && ap && fake_cut_off(&system, &new);
                     system = new;
                     print!("{s}");
+                    println!("fake: lights {}", mgmt.get("led_enabled").unwrap_or("?"));
                     println!("fake: reports to {}", mgmt.get("inform_url").unwrap_or("?"));
                 }
                 if sent.is_none() || !refuse {

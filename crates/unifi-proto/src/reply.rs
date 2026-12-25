@@ -44,6 +44,8 @@ pub struct MgmtCfg {
     /// Switches: change what differs. Without it a USC-8 stops all its
     /// ports for about 40 s at every change.
     pub fast_apply: bool,
+    /// Its status light.
+    pub leds: bool,
 }
 
 /// A name for a configuration from 8 random bytes.
@@ -60,7 +62,7 @@ impl MgmtCfg {
         // Guests stay online while the router is away.
         c.set("selfrun_guest_mode", "pass")?;
         c.set("cfgversion", &self.cfgversion)?;
-        c.set("led_enabled", "true")?;
+        c.set("led_enabled", if self.leds { "true" } else { "false" })?;
         if let Some(k) = &self.key {
             c.set("authkey", &k.to_hex())?;
         }

@@ -735,6 +735,10 @@ direction moved under 1 Mbit/s.
 - `UNIFI_TEST_ROAM=1 scripts/unifi-test.sh` (7 minutes): a client that was heard well at one
   access point and is weak at another one is disconnected there once, after 5 minutes (control: not
   after 4).
+- `UNIFI_TEST_CHANNEL=1 scripts/unifi-test.sh` (5 minutes): another channel for an access point whose
+  channel others used all day (the record put on the disk by `leatstore data put`): planned, sent at
+  night once, kept over a restart; off: the config's. Controls: not by day, not one that is set.
+  Then the status light off and on (§29).
 - `UNIFI_TEST_WARN=1 scripts/unifi-test.sh` (6 minutes): the problems on the Overview: damaged
   packets and lost links of a port, a restart by itself, a silent device; each once, then over.
   Controls: what the port counted before, a few more, a restart from the page, 2 minutes of silence.

@@ -7,6 +7,7 @@ use crate::{config, println, timer, wallclock};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use unifi_control::air::Air;
+use unifi_control::channel::Choices;
 use unifi_control::history::History;
 
 const SAVE_MS: u64 = 3_600_000;
@@ -132,6 +133,8 @@ impl Seen {
 #[derive(Default)]
 pub struct AirLog {
     pub air: Air,
+    /// The channels chosen by it, on the disk behind it.
+    pub choices: Choices,
     disk: bool,
     waiting: Option<Vec<u8>>,
     changed: bool,
@@ -148,8 +151,24 @@ impl AirLog {
         (self.disk, self.due_ms) = (can, FIRST_MS);
     }
 
+    /// The choices at once: an access point is sent its channel before the
+    /// time is known.
     pub fn restore(&mut self, payload: Vec<u8>) {
+        match Air::rest(&payload).and_then(Choices::load) {
+            Some(c) => self.choices = c,
+            None => println!("  unifi           : the saved choices of channels do not read: not used"),
+        }
         self.waiting = Some(payload);
+    }
+
+    /// The saved hours are in use, or there were none.
+    pub fn loaded(&self) -> bool {
+        self.waiting.is_none()
+    }
+
+    /// The choices changed: to the disk now.
+    pub fn soon(&mut self) {
+        (self.changed, self.due_ms) = (true, 0);
     }
 
     pub fn saved(&self) -> bool {
@@ -173,7 +192,9 @@ impl AirLog {
             return None;
         }
         self.changed = false;
-        self.air.save(started).map(Job::Save)
+        let mut payload = self.air.save(started).unwrap_or_else(|| alloc::vec![0; 2]);
+        payload.extend(self.choices.save());
+        Some(Job::Save(payload))
     }
 
     pub fn job_done(&mut self, ok: bool) {

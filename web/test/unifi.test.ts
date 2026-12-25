@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { behind, fillIn, fillInWifi, goTo, keyIn, placeOf, pluggedIn, showLogin, mismatch, missing, readUnifi, readWifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
 import { renderNets } from "../src/pages/networks";
-import { advice, airLines, lastDay, overlap, strangers } from "../src/pages/unifichannels";
+import { advice, airLines, lastDay, overlap, plan, strangers } from "../src/pages/unifichannels";
 import type { OnAir } from "../src/pages/unifichannels";
 import { pageOf } from "../src/nav";
 import { fullStatus } from "./status-full";
@@ -728,6 +728,13 @@ test("channels: the hours as lines, and the last day", () => {
   assert.deepEqual(airLines(a).map((l) => l.signals), [[[20000, 10], [16400, 20]], [[5600, 30]], [[2000, 40]]], "a gap, another channel");
   assert.equal(lastDay(a, 1), 20); assert.equal(lastDay(a, 6), null, "too few to say"); assert.equal(lastDay(undefined, 1), null);
   assert.equal(lastDay(air([90000, 1, 20, 99, 99], [9000, 1, 20, 9, 3], [6000, 1, 20, 9, 3], [3000, 1, 20, 9, 3]), 1), 3, "not the day before");
+});
+
+test("channels: what the router is going to do", () => {
+  const say = (w: any) => plan(w && { mac: "a", band: "ng", ...w }, (m) => m.toUpperCase());
+  assert.match(say({ why: "next", to: 6 }), /channel 6 next night/); assert.match(say({ why: "shares", with: "b" }), /or B on the same/);
+  assert.match(say({ why: "few", hours: 3 }), /3 of 18/); assert.match(say({ why: "none" }), /no better channel/);
+  assert.deepEqual([say({ why: "fine" }), say({ why: "set" }), say({ why: "mesh" }), say(undefined)], ["", "", "", ""]);
 });
 
 test("channels: advice", () => {

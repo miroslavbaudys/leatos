@@ -36,6 +36,7 @@ extern crate alloc;
 
 pub mod air;
 pub mod ap;
+pub mod channel;
 pub mod history;
 pub mod import;
 pub mod import_ap;
@@ -260,6 +261,8 @@ pub struct Device {
     /// When it was asked to restart ([`Control::restart`]).
     restart_ms: Option<u64>,
     locate: Option<Locate>,
+    /// Its lights are to be off ([`Control::leds`]).
+    dark: bool,
     power: Option<Power>,
     /// Being let go ([`Control::leave`]).
     leaving: bool,
@@ -288,6 +291,7 @@ impl Device {
             away: Vec::new(),
             restart_ms: None,
             locate: None,
+            dark: false,
             power: None,
             leaving: false,
             given_ms,
@@ -565,6 +569,19 @@ impl Control {
     /// be reset by hand. For one that is not there any more.
     pub fn forget(&mut self, mac: Mac) -> bool {
         self.devices.remove(&mac).is_some()
+    }
+
+    /// Its lights on or off, from its next configuration on: a change sends
+    /// that again. Before [`Self::configure`].
+    pub fn leds(&mut self, mac: Mac, on: bool) {
+        if let Some(d) = self.devices.get_mut(&mac)
+            && d.dark == on
+        {
+            d.dark = !on;
+            if let Some(w) = &mut d.wanted {
+                w.delivery = Delivery::Waiting;
+            }
+        }
     }
 
     /// The configuration the device shall have. Its version comes from its
@@ -845,7 +862,7 @@ impl Control {
             }
             d.given_ms = Some(now.mono_ms);
             let version = cfgversion([0; 8]);
-            let give = Reply::Manage(mgmt(place.inform_url(), version, Some(d.saved.key), is_switch(&r)));
+            let give = Reply::Manage(mgmt(place.inform_url(), version, Some(d.saved.key), is_switch(&r), !d.dark));
             return answer(&Key::FACTORY, &give, false);
         } else {
             return NOT_FOUND;
@@ -929,7 +946,7 @@ impl Control {
         d.power.take_if(|p| p.router != router || (p.step == Step::Asked && now.mono_ms.saturating_sub(p.since_ms) > ASK_MS));
         if let Some(p) = &mut d.power {
             let (url, off) = (inform_url(p.router), p.off());
-            let off_version = version(&url, &off);
+            let off_version = version(&url, &off, d.dark);
             let since = |t: u64| now.mono_ms.saturating_sub(t);
             let send = match p.step {
                 Step::Asked if busy || flying => None,
@@ -961,11 +978,11 @@ impl Control {
             // One that takes nothing does not hold up the others for ever.
             let holds = !matches!(p.step, Step::On(n) if n > MAX_SENDS);
             if let Some(system) = send {
-                let version = version(&url, &system);
+                let version = version(&url, &system, d.dark);
                 if holds {
                     d.flying = Some((version.clone(), now.mono_ms));
                 }
-                return answer(&key, &Reply::Configure { mgmt: mgmt(url, version, None, switch), system }, save);
+                return answer(&key, &Reply::Configure { mgmt: mgmt(url, version, None, switch, !d.dark), system }, save);
             }
             if done {
                 d.power = None;
@@ -975,7 +992,7 @@ impl Control {
         }
         if let Some(w) = &mut d.wanted {
             let inform_url = inform_url(w.router);
-            let version = version(&inform_url, &w.system);
+            let version = version(&inform_url, &w.system, d.dark);
             if running == version && router == w.router {
                 w.delivery = Delivery::Applied;
                 save |= core::mem::take(&mut d.saved.foreign);
@@ -999,7 +1016,7 @@ impl Control {
                         }
                         (w.delivery, w.sent_ms) = (Delivery::Sent(n + 1), now.mono_ms);
                         d.flying = Some((version.clone(), now.mono_ms));
-                        let mgmt = mgmt(inform_url, version, None, switch);
+                        let mgmt = mgmt(inform_url, version, None, switch, !d.dark);
                         return answer(&key, &Reply::Configure { mgmt, system: w.system.clone() }, save);
                     }
                 }
@@ -1021,9 +1038,10 @@ impl Control {
 
 /// FNV-1a over the text: tells configurations apart. The first bit: the
 /// device's own address is in a tagged VLAN ([`tagged_management`]).
-fn version(inform_url: &str, system: &Cfg) -> String {
+/// Lights that are on add nothing: the name it had before there was a choice.
+fn version(inform_url: &str, system: &Cfg, dark: bool) -> String {
     let text = system.to_text();
-    let hash = inform_url.bytes().chain([0]).chain(text.bytes()).fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+    let hash = inform_url.bytes().chain([0]).chain(text.bytes()).chain(dark.then_some(1)).fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     });
     cfgversion((hash >> 1 | u64::from(in_tagged(system)) << 63).to_be_bytes())
@@ -1046,6 +1064,6 @@ fn is_switch(r: &Report) -> bool {
     r.ports.len() > 2
 }
 
-fn mgmt(inform_url: String, cfgversion: String, key: Option<Key>, fast_apply: bool) -> MgmtCfg {
-    MgmtCfg { cfgversion, key, inform_url, fast_apply }
+fn mgmt(inform_url: String, cfgversion: String, key: Option<Key>, fast_apply: bool, leds: bool) -> MgmtCfg {
+    MgmtCfg { cfgversion, key, inform_url, fast_apply, leds }
 }

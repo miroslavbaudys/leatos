@@ -134,6 +134,10 @@ export interface UnifiHeard { mac: string; band: string; measured: [number, numb
   heard: { ssid: string; bssid: string; channel: number; width: number; signal: number; age_s: number }[] }
 /** How busy a radio's channel was (`GET /api/unifi/air`): [seconds ago, channel, width, in use, by others], averages over an hour from then on, percent. */
 export interface UnifiAir { mac: string; band: string; hours: [number, number, number, number, number][] }
+/** What the router thinks of a radio's channel, while it may choose one; to: the next one; with: an access point; hours: known of the last day. */
+export interface UnifiWhy { mac: string; band: string; why: "mesh" | "set" | "trying" | "few" | "fine" | "shares" | "none" | "next"; to?: number; with?: string; hours?: number }
+/** A channel changed by the router; before, after: used by others in the busiest hours of a day, percent. */
+export interface UnifiChange { mac: string; band: string; ago_s: number; from: number; to: number; before: number; after: number | null; outcome: "open" | "better" | "undone" | "dropped" }
 /** band: ng (2.4 GHz), na (5 GHz), 6e; busy: its channel, by anyone, percent; others: not by it or its clients. */
 export interface UnifiRadio { band: string; busy: number; others?: number }
 /** One Wi-Fi network on one radio; mesh: for access points that hang on this one by radio. width MHz, power dBm. */

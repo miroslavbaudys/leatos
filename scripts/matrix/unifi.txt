@@ -27,3 +27,5 @@ lab                solo  scripts/lab-test.sh
 roam                     UNIFI_TEST_ROAM=1 scripts/unifi-test.sh
 warn                     UNIFI_TEST_WARN=1 scripts/unifi-test.sh
 warn-x86                 UNIFI_TEST_WARN=1 LEATOS_ARCH=x86_64 scripts/unifi-test.sh
+channel                  UNIFI_TEST_CHANNEL=1 scripts/unifi-test.sh
+channel-x86              UNIFI_TEST_CHANNEL=1 LEATOS_ARCH=x86_64 scripts/unifi-test.sh

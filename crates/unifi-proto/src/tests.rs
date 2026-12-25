@@ -302,6 +302,7 @@ fn mgmt(key: Option<Key>) -> MgmtCfg {
         key,
         inform_url: "http://192.0.2.1:8080/inform".into(),
         fast_apply: false,
+        leds: true,
     }
 }
 

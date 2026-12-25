@@ -138,12 +138,14 @@ target6 = "2606:4700:4700::1111" # the same, IPv6; pinged while the WAN has a gl
 enabled = true              # look for UniFi devices; default false; live
 history_days = 30           # where Wi-Fi clients were (§23): days kept, 0-31; 0: a day, not on disk
 reconnect_below = -75       # a weak Wi-Fi client is disconnected (§24), dBm; default: never
+choose_channels = "automatic" # another channel at night if others use it a lot (§28); or "all"
 # ssh_password = "..."      # of configured devices (user leatos); a secret, kept with its hash
 
 # [[unifi.device]]          # a switch whose ports are set from here (unifi-devices.md §2, §8)
 # mac = "02:00:00:00:00:08"
 # management = "mgmt"       # its own address in this network (VLAN); default untagged (§9)
 # untested = true           # a model never tried with leatos: use it anyway (§10)
+# leds = false              # its status light off (§29); default on
 # refuse = ["02:00:00:00:01:01"] # of an access point: Wi-Fi clients it does not take (§27)
 # [[unifi.device.port]]
 # port = 3

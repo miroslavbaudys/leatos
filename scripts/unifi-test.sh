@@ -51,6 +51,9 @@
 # Problems (UNIFI_TEST_WARN=1, 6 minutes): a port's errors and lost links, a restart by itself, a
 #   silent device: each said once and over again (controls: what was counted before, a few more, a
 #   restart asked for, 2 minutes of silence).
+# A channel others use a lot (UNIFI_TEST_CHANNEL=1, 5 minutes): the record of a busy day is put on
+#   the disk; another channel goes out at night, once, and is kept over a restart (controls: not by
+#   day, nor when only radios on automatic may be changed and one is set); off: the config's again.
 # Control (run here): with the stored keys destroyed the same device is not
 #   ours after the restart.
 set -euo pipefail
@@ -102,7 +105,7 @@ boot() {
   LOG="$WORK/$2.log"
   env QEMU_STORE="$1" QEMU_NET=user QEMU_LAN_HUB="$HUB" QEMU_PCAP_DIR="$WORK/pcap" QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" \
     QEMU_LAN_USER="net=192.168.1.0/24,host=192.168.1.2,hostfwd=tcp:127.0.0.1:$INFORM-192.168.1.1:8080" \
-    QEMU_APPEND="mgmt=wan mgmt_pass=test" scripts/qemu-run.sh "$WORK/leatos.elf" >"$LOG" 2>&1 &
+    QEMU_APPEND="mgmt=wan mgmt_pass=test ${MORE_ARGS:-}" scripts/qemu-run.sh "$WORK/leatos.elf" >"$LOG" 2>&1 &
   QPID=$!
   local i
   for i in $(seq 1 120); do
@@ -222,6 +225,67 @@ print(*[(t["from"], t["signal"], t["hope"], t["hoped"], t["outcome"]) for t in j
   check "  ... in the log, and off again" "1 200" "$(grep -c 'reconnects: -82 dBm at fake, -55 dBm at fake before' "$LOG" || true) $(below 0)"
   stop
   [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, roam): PASS" || { echo "UNIFI TEST ($ARCH, roam): FAIL"; exit 1; }
+  exit 0
+fi
+if [[ "${UNIFI_TEST_CHANNEL:-0}" == 1 ]]; then
+  echo "== another channel at night (docs/unifi-devices.md §28), and the light (§29)"
+  # 24 hours on channel 11, 80 % by others.
+  python3 -I - "$WORK/air.bin" <<'PY'
+import struct, sys, time
+now = int(time.time())
+rows = b"".join(struct.pack("<IBBBBH", now - 3600 * h, 11, 20, 90, 80, 360) for h in range(24, 0, -1))
+open(sys.argv[1], "wb").write(struct.pack("<H", 1) + bytes([2, 0, 0, 0, 0, 8, 0]) + struct.pack("<H", 24) + rows)
+PY
+  "$LEATSTORE" data put "$WORK/a.img" air 1 "$WORK/air.bin" >/dev/null
+  # chosen: what is thought of the 2.4 GHz radio, and the changes.
+  chosen() { code -u "$AUTH" "$URL/api/unifi/air" >/dev/null; python3 -I -c 'import json,sys
+a = json.load(open(sys.argv[1])); print(*[(w["why"], w.get("to")) for w in a["choose"] if w["band"] == "ng"], *[(c["from"], c["to"], c["before"], c["outcome"]) for c in a["changes"]])' "$WORK/resp" 2>&1 | tail -1; }
+  state() { where >/dev/null; python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["unifi"]["devices"][0]["config"])' "$WORK/status" 2>/dev/null || echo "no status"; }
+  wait_state() { local i s=; for i in $(seq 1 "$1"); do s="$(state)"; [[ "$s" == "$2" ]] && break; sleep 1; done; echo "$s"; }
+  last() { sed -n 's/^radio.1.channel=//p' "$WORK/fake.log" | tail -1; }
+  sends() { grep -c '^radio.1.channel=' "$WORK/fake.log" || true; }
+  # CHANNEL (a TOML line) CHOOSE
+  put() { save "untested = true
+${LIGHTS:-}
+mesh_parent = true
+[[unifi.device.radio]]
+band = \"2.4\"
+$1
+[[unifi.wifi]]
+ssid = \"Home\"
+password = \"correct horse\"" "country = \"CZ\"
+$2"; }
+  AUTO='choose_channels = "automatic"'
+  MORE_ARGS="unifi_night=0-0"; boot "$WORK/a.img" day
+  "$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" --model U7UKU --secs 1200 >"$WORK/fake.log" 2>&1 &
+  FPID=$!
+  check "adopted" "200 adopted" "$(wait_where 30 "waiting factory=true" >/dev/null; act adopt "$MAC") $(wait_where 30 adopted)"
+  check "set to automatic, the router may choose" "200 applied" "$(put 'power = "low"' "$AUTO") $(wait_state 60 applied)"
+  WAS="$(last)"
+  check "busy: another channel is planned, not the neighbour's" "('next', 1)" "$(for _ in $(seq 1 20); do [[ "$(chosen)" == *next* ]] && break; sleep 1; done; chosen)"
+  N="$(sends)"; sleep 70
+  check "not by day (control)" "('next', 1) $N" "$(chosen) $(sends)"
+  stop
+  MORE_ARGS="unifi_night=0-24"; boot "$WORK/a.img" set
+  check "at night, but a channel is set and only automatic ones may change: nothing (control)" "200 applied ('set', None) 11" \
+    "$(put 'channel = 11' "$AUTO") $(sleep 12; wait_state 30 applied) $(sleep 65; chosen) $(last)"
+  check "automatic again: it gets the other channel" "200 1 ('trying', None) (11, 1, 80, 'open')" \
+    "$(put 'power = "low"' "$AUTO") $(for _ in $(seq 1 100); do [[ "$(last)" == 1 ]] && break; sleep 1; done; last) $(chosen)"
+  check "  ... in the log, and its power as set" "1 applied" "$(tr -d '\r' <"$LOG" | grep -c '2.4 GHz: channel 1 instead of 11, which others used 80 % of the time$' || true) $(wait_state 30 applied)"
+  N="$(sends)"
+  stop
+  boot "$WORK/a.img" again
+  check "after a restart: still, and not sent again" "applied $N 1 ('trying', None) (11, 1, 80, 'open')" "$(sleep 25; wait_state 30 applied) $(sends) $(last) $(chosen)"
+  check "off: as the config says" "200 yes " "$(put 'power = "low"' '') $(for _ in $(seq 1 90); do [[ "$(last)" == "$WAS" ]] && break; sleep 1; done; [[ "$(last)" == "$WAS" && "$WAS" != 1 ]] && echo yes || last) $(chosen)"
+  lights() { sed -n 's/^fake: lights //p' "$WORK/fake.log" | tail -1; }
+  wait_lights() { local i; for i in $(seq 1 60); do [[ "$(lights)" == "$1" ]] && break; sleep 1; done; lights; }
+  check "its light is on (control)" true "$(lights)"
+  LIGHTS="leds = false"
+  check "off: sent, and applied" "200 false applied" "$(put 'power = "low"' '') $(wait_lights false) $(sleep 12; wait_state 60 applied)"
+  LIGHTS=
+  check "on again" "200 true applied" "$(put 'power = "low"' '') $(wait_lights true) $(sleep 12; wait_state 60 applied)"
+  stop
+  [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, channel): PASS" || { echo "UNIFI TEST ($ARCH, channel): FAIL"; exit 1; }
   exit 0
 fi
 if [[ "${UNIFI_TEST_WARN:-0}" == 1 ]]; then

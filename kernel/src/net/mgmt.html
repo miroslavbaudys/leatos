@@ -888,6 +888,10 @@
         <p class="hint">Some devices hold on to a weak access point although a better one is near. The router then disconnects one for a moment, so that it chooses again; the device decides where it goes. Only if its signal was weak for 5 minutes and the <a href="#/unifi/clients">history</a> shows it clearly better at another access point that works now. If it comes back to the same one, that one does not take it for 3 minutes, so that it has to choose another. This is also tried, once a day, with a device that was weak for 30 minutes and never seen at another access point; if none is in reach, it is offline for those minutes. Otherwise at most once an hour per device, less and less often if it does not help.</p>
         <div class="form"><label>When the signal is<select data-path="unifi.reconnect_below" data-num data-opt data-default=""><option value="">Off</option><option value="-70">below -70 dBm (sooner)</option><option value="-75">below -75 dBm (weak)</option><option value="-80">below -80 dBm (very weak only)</option></select></label></div>
       </div>
+      <div class="card"><h3>Automatic channel</h3>
+        <p class="hint">If others use the channel of an access point more than half of the time in at least 6 hours of a day, the router gives it another one: at night between 3 and 5, one access point a day. A day later it compares, and goes back if that is not clearly better. It never takes a channel that another access point of yours nearby uses, and leaves 5 GHz alone on access points with Mesh Parent or Mesh Connect. The Wi-Fi of that access point stops for some seconds. Needs a data partition (Disk page). What it did: <a href="#/unifi/channels">Channels</a>.</p>
+        <div class="form"><label>May change<select data-path="unifi.choose_channels" data-opt data-default=""><option value="">Nothing (off)</option><option value="automatic">Radios set to automatic</option><option value="all">All radios, also those with a channel set</option></select></label></div>
+      </div>
       <div class="card"><h3>Wi-Fi client history</h3>
         <p class="hint">At which access point each device was and how good its signal was (<a href="#/unifi/clients">Clients</a>). It also tells who was at home when. With a data partition (Disk page) it is saved every hour and before a restart; without one a restart clears it.</p>
         <div class="form"><label>Keep history for<select data-path="unifi.history_days" data-num data-opt data-default="30"><option value="0">24 hours, never on the disk</option><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label></div>
@@ -4536,8 +4540,34 @@
     return h4.length < 3 ? null : Math.round(h4.reduce((sum, x4) => sum + x4[4], 0) / h4.length);
   }
   var AXIS = { top: 100, low: 0, lines: [[0, "0 %"], [BUSY, `a lot ${BUSY} %`], [100, "100 %"]], unit: "%", label: "Used by others over the last" };
+  function plan(w4, name2) {
+    switch (w4?.why) {
+      case "next":
+        return `Others use it a lot: channel ${w4.to} next night.`;
+      case "none":
+        return "Others use it a lot, but there is no better channel left.";
+      case "shares":
+        return `Others use it a lot, or ${name2(w4.with)} on the same channel does: give one of them another channel.`;
+      case "trying":
+        return "Changed by the router; compared after a day.";
+      case "few":
+        return `Watched: ${w4.hours} of 18 hours known.`;
+      default:
+        return "";
+    }
+  }
+  var cameOf = (c4) => c4.outcome === "open" ? /* @__PURE__ */ a2("span", { class: "muted", children: "Not known yet" }) : c4.outcome === "better" ? /* @__PURE__ */ a2($2, { children: [
+    /* @__PURE__ */ a2("span", { class: "pill ok", children: "Better" }),
+    " ",
+    c4.after,
+    " %"
+  ] }) : c4.outcome === "undone" ? /* @__PURE__ */ a2($2, { children: [
+    /* @__PURE__ */ a2("span", { class: "pill", children: "Undone" }),
+    " ",
+    c4.after === null ? "it did not take that channel" : `no better: ${c4.after} %`
+  ] }) : /* @__PURE__ */ a2("span", { class: "muted", children: "Channel set by hand meanwhile" });
   var BANDS = [["ng", "2.4 GHz"], ["na", "5 GHz"], ["6e", "6 GHz"]];
-  function Channels({ air, was: was2, saved: saved2, width, link }) {
+  function Channels({ air, was: was2, saved: saved2, choose: choose3, changes: changes3, width, link }) {
     if (!air.length) return /* @__PURE__ */ a2("p", { class: "hint", children: "No access point says what its Wi-Fi does yet." });
     const macs = [...new Set(air.map((r4) => r4.mac))].sort(), color = (mac) => COLORS[macs.indexOf(mac)] ?? "var(--muted)";
     return /* @__PURE__ */ a2($2, { children: [
@@ -4552,7 +4582,7 @@
           /* @__PURE__ */ a2("h3", { children: label }),
           /* @__PURE__ */ a2("div", { class: "legend", children: [
             /* @__PURE__ */ a2("span", { children: [
-              /* @__PURE__ */ a2("i", { style: "background:var(--muted)" }),
+              list.map((r4) => /* @__PURE__ */ a2("i", { style: `background:${color(r4.mac)}` })),
               "This access point and its clients"
             ] }),
             /* @__PURE__ */ a2("span", { children: [
@@ -4563,7 +4593,7 @@
           /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab uchannels", children: [
             /* @__PURE__ */ a2("tr", { children: ["Access point", "Channel", "In use", "Others, 24 h", "Others there", "Advice"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
             list.map((r4) => {
-              const [text, look] = advice(r4, air), others = Math.min(r4.others, r4.busy), day = lastDay(past.find((a5) => a5.mac === r4.mac), r4.channel);
+              const [text, look] = advice(r4, air), own = plan(choose3.find((c4) => c4.mac === r4.mac && c4.band === id), (m5) => air.find((o5) => o5.mac === m5)?.name ?? m5), others = Math.min(r4.others, r4.busy), day = lastDay(past.find((a5) => a5.mac === r4.mac), r4.channel);
               return /* @__PURE__ */ a2("tr", { children: [
                 /* @__PURE__ */ a2("td", { children: link(r4.mac, r4.name) }),
                 /* @__PURE__ */ a2("td", { class: "nowrap", children: [
@@ -4576,7 +4606,7 @@
                 ] }),
                 /* @__PURE__ */ a2("td", { class: "nowrap", children: [
                   /* @__PURE__ */ a2("span", { class: "ubusy", role: "img", "aria-label": `${r4.busy} % in use, ${others} % by others`, children: [
-                    /* @__PURE__ */ a2("i", { style: `width:${r4.busy - others}%;background:var(--muted)` }),
+                    /* @__PURE__ */ a2("i", { style: `width:${r4.busy - others}%;background:${color(r4.mac)}` }),
                     /* @__PURE__ */ a2("i", { style: `width:${others}%;background:var(--fg)` })
                   ] }),
                   r4.busy,
@@ -4589,19 +4619,26 @@
                 ] }),
                 /* @__PURE__ */ a2("td", { class: "nowrap", children: day === null ? /* @__PURE__ */ a2("span", { class: "muted", children: "–" }) : `${day} %` }),
                 /* @__PURE__ */ a2("td", { children: strangers(r4, air).length || "–" }),
-                /* @__PURE__ */ a2("td", { class: look === "warn" ? "look" : "muted", children: text })
+                /* @__PURE__ */ a2("td", { class: look === "warn" ? "look" : "muted", children: [
+                  text,
+                  own && /* @__PURE__ */ a2("small", { children: [
+                    " ",
+                    own
+                  ] })
+                ] })
               ] }, r4.mac);
             })
           ] }) }),
           lines3.length > 0 && /* @__PURE__ */ a2("div", { class: "uair", children: [
-            /* @__PURE__ */ a2("h4", { children: "Used by others" }),
+            /* @__PURE__ */ a2("h4", { children: "How much others use your channels" }),
             /* @__PURE__ */ a2("div", { class: "legend", children: list.filter((r4) => past.some((a5) => a5.mac === r4.mac)).map((r4) => /* @__PURE__ */ a2("span", { children: [
               /* @__PURE__ */ a2("i", { style: `background:${color(r4.mac)}` }),
               r4.name
             ] })) }),
             /* @__PURE__ */ a2(SignalChart, { stays: lines3, name: (mac) => list.find((r4) => r4.mac === mac)?.name ?? mac, color, width, axis: AXIS }),
+            past.every((a5) => a5.hours.length < 3) && /* @__PURE__ */ a2("p", { class: "hint", children: "Recording has just started: one point per hour." }),
             /* @__PURE__ */ a2("p", { class: "hint", children: [
-              "Average per hour, for two weeks. One of your own access points on the same channel counts as others, too.",
+              "While others send, your Wi-Fi has to wait: lower is better. Average per hour, for two weeks. One of your own access points on the same channel counts as others, too.",
               !saved2 && " In memory only: a restart of the router starts it anew."
             ] })
           ] }),
@@ -4635,7 +4672,38 @@
           ] })
         ] }, id);
       }),
-      /* @__PURE__ */ a2("p", { class: "hint", children: "How busy a channel is changes all the time: look again when Wi-Fi feels slow. An access point hears others mostly on its own channel, so one that looks free here can be busy. Nothing is changed by itself: set a channel on the access point's page." })
+      changes3.length > 0 && /* @__PURE__ */ a2("div", { class: "card", id: "unifichanges", children: [
+        /* @__PURE__ */ a2("h3", { children: "Changed by the router" }),
+        /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
+          /* @__PURE__ */ a2("tr", { children: ["When", "Access point", "Channel", "Others before", "Result"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+          [...changes3].reverse().map((c4) => /* @__PURE__ */ a2("tr", { children: [
+            /* @__PURE__ */ a2("td", { class: "nowrap", children: when2(c4.ago_s) }),
+            /* @__PURE__ */ a2("td", { children: [
+              link(c4.mac, air.find((r4) => r4.mac === c4.mac)?.name ?? c4.mac),
+              /* @__PURE__ */ a2("small", { children: [
+                " ",
+                BANDS.find(([b3]) => b3 === c4.band)?.[1]
+              ] })
+            ] }),
+            /* @__PURE__ */ a2("td", { class: "nowrap", children: [
+              c4.from,
+              " → ",
+              c4.to
+            ] }),
+            /* @__PURE__ */ a2("td", { children: [
+              c4.before,
+              " %"
+            ] }),
+            /* @__PURE__ */ a2("td", { children: cameOf(c4) })
+          ] }))
+        ] }) }),
+        /* @__PURE__ */ a2("p", { class: "hint", children: "How much others used it, in the 6 busiest hours of a day." })
+      ] }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: [
+        "How busy a channel is changes all the time: look again when Wi-Fi feels slow. An access point hears others mostly on its own channel, so one that looks free here can be busy. ",
+        choose3.length ? "The router may change a channel at night (Settings); you can also set one" : "Nothing is changed by itself unless you turn it on in Settings: set a channel",
+        " on the access point's page."
+      ] })
     ] });
   }
 
@@ -4889,7 +4957,8 @@
     untested: d4.untested === true,
     mesh_parent: d4.mesh_parent === true,
     mesh_connect: d4.mesh_connect === true,
-    refuse: d4.refuse ?? []
+    refuse: d4.refuse ?? [],
+    leds: d4.leds !== false
   }), (f5, o5) => {
     o5.mac = f5.mac;
     if (f5.name.trim()) o5.name = f5.name.trim();
@@ -4898,6 +4967,8 @@
     else delete o5.management;
     for (const k4 of ["untested", "mesh_parent", "mesh_connect"]) if (f5[k4]) o5[k4] = true;
     else delete o5[k4];
+    if (f5.leds) delete o5.leds;
+    else o5.leds = false;
     if (f5.refuse.length) o5.refuse = f5.refuse;
     else delete o5.refuse;
     return o5;
@@ -5416,6 +5487,13 @@
           } })
         ] }) })
       ] }),
+      mine.length > 0 && cfgOrig?.unifi?.choose_channels && /* @__PURE__ */ a2("p", { class: "hint", children: [
+        "The router may use another channel ",
+        cfgOrig.unifi.choose_channels === "all" ? "than the one set here" : "where it is automatic",
+        ": ",
+        /* @__PURE__ */ a2("a", { href: "#/unifi/channels", children: "Channels" }),
+        "."
+      ] }),
       row && d4.support && /* @__PURE__ */ a2(Mesh, { d: d4 }),
       wifis2.length > 0 && /* @__PURE__ */ a2($2, { children: [
         /* @__PURE__ */ a2("h4", { class: "sech", children: "On the air" }),
@@ -5563,7 +5641,7 @@
     const row = devRow(d4.mac), ap = isAp(d4);
     if (!row || ap && !d4.support) return null;
     return /* @__PURE__ */ a2("div", { class: "card", children: [
-      /* @__PURE__ */ a2("h3", { children: "Name and address" }),
+      /* @__PURE__ */ a2("h3", { children: "Name, address and light" }),
       /* @__PURE__ */ a2(Rows, { list: only(row), path: () => devPath(d4.mac), children: () => /* @__PURE__ */ a2($2, { children: [
         /* @__PURE__ */ a2("div", { class: "form", children: [
           /* @__PURE__ */ a2("label", { children: [
@@ -5587,7 +5665,17 @@
           "The network of the switch's own address. It moves once it hears this router there; until then it stays in ",
           d4.network,
           ". If it is lost on the way, only its reset button brings it back."
-        ] }) })
+        ] }) }),
+        /* @__PURE__ */ a2("label", { class: "check", children: [
+          /* @__PURE__ */ a2(Check, { k: "leds" }),
+          /* @__PURE__ */ a2("span", { children: [
+            "Status light on",
+            /* @__PURE__ */ a2("small", { children: [
+              " ",
+              ap ? "its Wi-Fi may stop for some seconds when this is changed" : "the light of the device, not those of its ports"
+            ] })
+          ] })
+        ] })
       ] }) })
     ] });
   }
@@ -5858,7 +5946,7 @@
   }
   var PERIODS = [["1", "24 hours"], ["7", "7 days"], ["31", "All"]];
   var lately = (list, days) => list.filter((s4) => s4.to_s <= days * 86400).map((s4) => ({ ...s4, signals: s4.signals?.filter((p4) => p4[0] <= days * 86400) }));
-  var cameOf = (t4) => t4.outcome === "open" ? /* @__PURE__ */ a2("span", { class: "muted", children: "Not known yet" }) : t4.outcome === "better" ? /* @__PURE__ */ a2($2, { children: [
+  var cameOf2 = (t4) => t4.outcome === "open" ? /* @__PURE__ */ a2("span", { class: "muted", children: "Not known yet" }) : t4.outcome === "better" ? /* @__PURE__ */ a2($2, { children: [
     /* @__PURE__ */ a2("span", { class: "pill ok", children: "Helped" }),
     " ",
     apName(t4.to),
@@ -5970,7 +6058,7 @@
               t4.hope ? `${apName(t4.hope)}, ${t4.hoped} dBm` : /* @__PURE__ */ a2("span", { class: "muted", children: "never seen elsewhere" }),
               t4.away && /* @__PURE__ */ a2("small", { children: " kept away for 3 min" })
             ] }),
-            /* @__PURE__ */ a2("td", { children: cameOf(t4) })
+            /* @__PURE__ */ a2("td", { children: cameOf2(t4) })
           ] }))
         ] }) }),
         /* @__PURE__ */ a2("p", { class: "hint", children: [
@@ -5994,6 +6082,8 @@
   var was = [];
   var wasMs = 0;
   var wasSaved = true;
+  var choose = [];
+  var changes = [];
   async function askChannels() {
     heardMs = Date.now();
     try {
@@ -6006,6 +6096,8 @@
         if (a5.r.ok) {
           was = a5.j.radios;
           wasSaved = a5.j.saved;
+          choose = a5.j.choose ?? [];
+          changes = a5.j.changes ?? [];
         }
       }
     } catch {
@@ -6018,7 +6110,7 @@
     if (last?.unifi && Date.now() - heardMs >= ASK_MS && !document.hidden) askChannels();
     J(/* @__PURE__ */ a2($2, { children: [
       noHeard && /* @__PURE__ */ a2("p", { class: "msg err", children: noHeard }),
-      heard && /* @__PURE__ */ a2(Channels, { air: onAir(last?.unifi?.devices ?? [], heard, shown2), was, saved: wasSaved, width: $("unifitabchannels").clientWidth - 34, link: (mac, name2) => /* @__PURE__ */ a2("a", { href: `#/unifi/device/${mac}`, children: name2 }) })
+      heard && /* @__PURE__ */ a2(Channels, { air: onAir(last?.unifi?.devices ?? [], heard, shown2), was, saved: wasSaved, choose, changes, width: $("unifitabchannels").clientWidth - 34, link: (mac, name2) => /* @__PURE__ */ a2("a", { href: `#/unifi/device/${mac}`, children: name2 }) })
     ] }), $("unifitabchannels"));
   }
   $("unificlear").onclick = async () => {
@@ -6797,7 +6889,7 @@ AllowedIPs = ${allowed}
     if (st.page) {
       pageId ??= st.page;
       if (st.page !== pageId) {
-        if (!changes().length) {
+        if (!changes2().length) {
           location.reload();
           return;
         }
@@ -6866,7 +6958,7 @@ AllowedIPs = ${allowed}
     }
     updatePending();
     if (lastUptime !== null && st.uptime_s < lastUptime) {
-      if (savedReboot || !changes().length) {
+      if (savedReboot || !changes2().length) {
         savedReboot = false;
         loadConfig();
         if (!$("pmsg").className.includes("err")) pSay("");
@@ -8511,7 +8603,7 @@ AllowedIPs = ${allowed}
   var ELSEWHERE = "The configuration was changed elsewhere, for example in another tab. Your changes here cannot be saved on top of it: look at them in Review, press Discard to load the new one, and make them again.";
   function seenRev(rev) {
     if (!rev || !cfgRev || rev === cfgRev || saving) return;
-    if (!changes().length) loadConfig();
+    if (!changes2().length) loadConfig();
     else if (toldRev !== rev) {
       toldRev = rev;
       pSay(ELSEWHERE, true);
@@ -8659,7 +8751,7 @@ AllowedIPs = ${allowed}
     else if (c4.unifi) delete c4.unifi.wifi;
     if (c4.unifi?.mesh && !c4.unifi.mesh.ssid) delete c4.unifi.mesh;
     if (c4.unifi?.history_days === 30) delete c4.unifi.history_days;
-    if (c4.unifi && !c4.unifi.enabled && c4.unifi.history_days === void 0 && c4.unifi.reconnect_below === void 0 && !c4.unifi.device && !c4.unifi.ssh_password && !c4.unifi.country && !c4.unifi.wifi && !c4.unifi.mesh) delete c4.unifi;
+    if (c4.unifi && !c4.unifi.enabled && c4.unifi.history_days === void 0 && c4.unifi.reconnect_below === void 0 && c4.unifi.choose_channels === void 0 && !c4.unifi.device && !c4.unifi.ssh_password && !c4.unifi.country && !c4.unifi.wifi && !c4.unifi.mesh) delete c4.unifi;
     readTrafficSkip(c4);
     if (c4.system && !Object.keys(c4.system).length) delete c4.system;
     setp(c4, "time.ntp_servers", $("ntp").value.split(",").map((x4) => x4.trim()).filter((x4) => x4));
@@ -8698,12 +8790,12 @@ AllowedIPs = ${allowed}
     }
     return out;
   }
-  function changes() {
+  function changes2() {
     if (!cfgBase) return [];
     return diff(cfgBase, readForm());
   }
   function updatePending() {
-    const ch = changes();
+    const ch = changes2();
     if (cfgOrig) {
       const c4 = readForm();
       renderMatrix(c4);
@@ -8783,7 +8875,7 @@ AllowedIPs = ${allowed}
     }
   }
   function showReview(issues = []) {
-    const ch = changes();
+    const ch = changes2();
     const go = (path) => /* @__PURE__ */ a2("a", { href: `#/${path.startsWith("unifi") ? placeOf(path) : pageOf(path)}`, "data-close": true, children: path });
     J(issues.length ? /* @__PURE__ */ a2($2, { children: [
       "Not saved:",
@@ -8815,7 +8907,7 @@ AllowedIPs = ${allowed}
   $("newreload").onclick = () => location.reload();
   $("rclose").onclick = () => $("reviewdlg").close();
   $("discard").onclick = async () => {
-    if (changes().length && !await ask("Discard changes?", "All unsaved changes on every page are lost.", "Discard", true)) return;
+    if (changes2().length && !await ask("Discard changes?", "All unsaved changes on every page are lost.", "Discard", true)) return;
     pSay("");
     loadConfig();
   };
@@ -8853,7 +8945,7 @@ AllowedIPs = ${allowed}
     } else if (j4.trial) {
       pSay(`${j4.detail}. This change boots as a trial. The router's LAN address is now ${j4.lan}: open http://${j4.lan}/ (renew your DHCP lease if needed) and press Confirm within ${j4.confirm_within_s} s, or the router goes back to the previous configuration.`);
     } else {
-      const pwChanged = changes().some((c4) => c4.path === "mgmt.password");
+      const pwChanged = changes2().some((c4) => c4.path === "mgmt.password");
       pSay(`${j4.detail[0].toUpperCase() + j4.detail.slice(1)}: in effect now.` + (pwChanged ? " The password changed: log in again with the new one." : ""));
       if (pwChanged) {
         $("newpass").value = "";
@@ -8862,7 +8954,7 @@ AllowedIPs = ${allowed}
         lock("The password changed: log in with the new one.");
       }
       setTimeout(() => {
-        if (!changes().length) pSay("");
+        if (!changes2().length) pSay("");
       }, 6e3);
       await loadConfig();
       poll();
@@ -8871,7 +8963,7 @@ AllowedIPs = ${allowed}
   }
   var saveNow = () => {
     if ($("reviewdlg").open) $("reviewdlg").close();
-    if (cfgOrig && changes().length) postConfig(JSON.stringify(readForm()), "application/json", cfgRev ? { "X-Config-Rev": cfgRev } : {});
+    if (cfgOrig && changes2().length) postConfig(JSON.stringify(readForm()), "application/json", cfgRev ? { "X-Config-Rev": cfgRev } : {});
   };
   $("save").onclick = saveNow;
   $("rsave").onclick = saveNow;
@@ -9446,7 +9538,7 @@ AllowedIPs = ${allowed}
     sel = null;
     panel.hidden = true;
   }
-  function choose(i4) {
+  function choose2(i4) {
     const s4 = sel, o5 = opts()[i4];
     if (!o5 || o5.disabled) return;
     closeMenu();
@@ -9475,7 +9567,7 @@ AllowedIPs = ${allowed}
   }, true);
   panel.addEventListener("click", (e4) => {
     const b3 = e4.target.closest(".smenu-opt");
-    if (b3) choose(Number(b3.dataset.i));
+    if (b3) choose2(Number(b3.dataset.i));
   });
   panel.addEventListener("mousemove", (e4) => {
     const b3 = e4.target.closest(".smenu-opt");
@@ -9502,7 +9594,7 @@ AllowedIPs = ${allowed}
     } else if (k4 === "Tab") closeMenu();
     else if (k4 === "Enter" || k4 === " ") {
       e4.preventDefault();
-      choose(active);
+      choose2(active);
     } else if (k4 === "ArrowDown" || k4 === "ArrowUp") {
       e4.preventDefault();
       active = step2(active, k4 === "ArrowDown" ? 1 : -1);

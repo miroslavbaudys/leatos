@@ -3120,6 +3120,25 @@ fn unifi_client_history_days() {
 }
 
 #[test]
+fn unifi_choose_channels() {
+    let c = Config::default();
+    assert_eq!(c.unifi.choose_channels, None);
+    assert!(!c.to_toml().contains("choose_channels"), "an older kernel refuses it");
+    for (v, want) in [("automatic", Some(crate::ChooseChannels::Automatic)), ("all", Some(crate::ChooseChannels::All)), ("x", None)] {
+        assert_eq!(c.with_assignment(&format!("unifi.choose_channels = \"{v}\"")).ok().and_then(|c| c.unifi.choose_channels), want, "{v}");
+    }
+}
+
+#[test]
+fn summer_time() {
+    // 2026: 29 March and 25 October, 01:00 UTC; 2027: 28 March, 31 October.
+    for (unix, cz) in [(1_774_745_999, 1), (1_774_746_000, 2), (1_792_889_999, 2), (1_792_890_000, 1), (1_806_195_599, 1), (1_806_195_600, 2), (1_824_944_399, 2), (1_824_944_400, 1), (1_798_207_200, 1)] {
+        assert_eq!(crate::utc_offset("CZ", unix), cz * 3600, "{unix}");
+        assert_eq!((crate::utc_offset("GB", unix), crate::utc_offset("FI", unix), crate::utc_offset("IS", unix)), ((cz - 1) * 3600, (cz + 1) * 3600, 0));
+    }
+}
+
+#[test]
 fn unifi_only_where_the_zone_allows_it() {
     let text = |allow: &str, more: &str| {
         format!(
@@ -3312,6 +3331,17 @@ fn unifi_wifi() {
     assert!(parse(&good.replace("CZ", "US")).is_err());
     assert_eq!((country_number("CZ"), country_number("cz")), (Some(203), None));
     assert_eq!((country_code(203), country_code(840)), (Some("CZ"), None));
+}
+
+#[test]
+fn unifi_lights() {
+    let text = |l: &str| format!("version = 2\n[unifi]\nenabled = true\n[[unifi.device]]\nmac = \"02:00:00:00:00:0c\"\n{l}");
+    assert!(parse(&text("")).unwrap().unifi.devices[0].leds);
+    let off = parse(&text("leds = false")).unwrap();
+    assert!(!off.unifi.devices[0].leds);
+    assert_eq!(parse(&off.to_toml()).unwrap(), off);
+    // Left out while on: an older router reads the config then.
+    assert!(!parse(&text("leds = true")).unwrap().to_toml().contains("leds"));
 }
 
 #[test]

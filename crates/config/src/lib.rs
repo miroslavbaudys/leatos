@@ -1647,6 +1647,18 @@ pub struct Unifi {
     /// if another access point heard it clearly better before; without: never.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reconnect_below: Option<i32>,
+    /// Which radios get another channel at night if others use theirs a lot;
+    /// without: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choose_channels: Option<ChooseChannels>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChooseChannels {
+    /// Those without a channel set.
+    Automatic,
+    All,
 }
 
 impl Unifi {
@@ -1744,6 +1756,28 @@ const COUNTRIES: &[(&str, u16)] = &[
     ("NL", 528), ("NO", 578), ("PL", 616), ("PT", 620), ("RO", 642), ("SE", 752), ("SI", 705), ("SK", 703),
 ];
 
+/// Seconds ahead of UTC there at that Unix time.
+pub fn utc_offset(country: &str, unix: i64) -> i64 {
+    let hours = match country {
+        "IS" => return 0, // no summer time
+        "GB" | "IE" | "PT" => 0,
+        "BG" | "CY" | "EE" | "FI" | "GR" | "LT" | "LV" | "RO" => 2,
+        _ => 1,
+    };
+    // Summer time in all of Europe: from the last Sunday of March, 01:00 UTC,
+    // to that of October. Days since 1 March of year 0 (Howard Hinnant).
+    let day = unix.div_euclid(86_400);
+    let z = day + 719_468;
+    let in_era = z.rem_euclid(146_097);
+    let year = (in_era - in_era / 1460 + in_era / 36_524 - in_era / 146_096) / 365;
+    let first_march = day - (in_era - (365 * year + year / 4 - year / 100));
+    // The last Sunday up to a day; 1970-01-01 was a Thursday.
+    let sunday = |d: i64| d - (d + 4).rem_euclid(7);
+    let at = |d: i64| sunday(d) * 86_400 + 3600;
+    let summer = (at(first_march + 30)..at(first_march + 244)).contains(&unix);
+    (hours + i64::from(summer)) * 3600
+}
+
 /// 203 = `CZ`.
 pub fn country_code(number: u16) -> Option<&'static str> {
     COUNTRIES.iter().find(|c| c.1 == number).map(|c| c.0)
@@ -1779,6 +1813,9 @@ pub struct UnifiDevice {
     /// Wi-Fi clients an access point does not take: they have to use another.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refuse: Vec<Mac>,
+    /// Its status light.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub leds: bool,
     /// Ports not listed are in the switch's untagged network and carry all
     /// others tagged.
     #[serde(rename = "port", default, skip_serializing_if = "Vec::is_empty")]

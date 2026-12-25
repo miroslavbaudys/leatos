@@ -25,6 +25,8 @@ fn at(secs: u64) -> Now {
 
 /// A device as the firmware behaves: applies what opens with its key.
 struct Dev {
+    /// `led_enabled` it was last sent.
+    led: String,
     mac: Mac,
     key: Key,
     version: String,
@@ -38,7 +40,7 @@ struct Dev {
 
 impl Dev {
     fn new() -> Dev {
-        Dev { mac: MAC, key: Key::FACTORY, version: "?".into(), system: None, refuses: false, wifi: "", kicked: Vec::new() }
+        Dev { led: String::new(), mac: MAC, key: Key::FACTORY, version: "?".into(), system: None, refuses: false, wifi: "", kicked: Vec::new() }
     }
 
     fn report(&self) -> Vec<u8> {
@@ -82,6 +84,7 @@ impl Dev {
                 let mgmt = Cfg::parse(&field("mgmt_cfg").unwrap()).unwrap();
                 let here = mgmt.get("inform_url") == Some(URL);
                 assert!(here || mgmt.get("inform_url") == Some("http://192.0.3.1:8080/inform"));
+                self.led = mgmt.get("led_enabled").unwrap().into();
                 if let Some(k) = mgmt.get("authkey") {
                     self.key = Key::from_hex(k).unwrap();
                 }
@@ -164,6 +167,25 @@ fn adopted_configured_confirmed() {
     // Changed behind our back (a factory reset has its own path): set again.
     d.version = "other".into();
     assert_eq!(d.inform(&mut c, 30), "configure");
+}
+
+#[test]
+fn lights_off_and_on() {
+    let (mut c, mut d) = adopted();
+    let mut want = |c: &mut Control, on, t| {
+        c.leds(MAC, on);
+        c.configure(MAC, cfg("a=1\n"), place().router).unwrap();
+        (d.inform(c, t), d.led.clone())
+    };
+    assert_eq!(want(&mut c, true, 10), ("configure", "true".into()));
+    assert_eq!(want(&mut c, true, 20).0, "noop");
+    assert_eq!(want(&mut c, false, 30), ("configure", "false".into()));
+    assert_eq!(want(&mut c, false, 40).0, "noop");
+    assert_eq!(c.device(MAC).unwrap().delivery(), Some(Delivery::Applied));
+    // Not sent again after the router restarted.
+    c = restart(&c);
+    assert_eq!(want(&mut c, false, 50).0, "noop");
+    assert_eq!(want(&mut c, true, 60), ("configure", "true".into()));
 }
 
 #[test]
@@ -1091,7 +1113,7 @@ fn the_usc8_configuration_is_the_tested_one() {
     (tv.name, tv.enabled) = ("AP office".into(), false);
     let ports = [tv, port(5, 20, Tagged::All)];
     let c = usc8().config(LOGIN, &[10, 20], &ports, &[1], 20).unwrap();
-    assert_eq!((c.to_text().len(), version("", &c).as_str()), (1868, "b1297527d9463287"));
+    assert_eq!((c.to_text().len(), version("", &c, false).as_str()), (1868, "b1297527d9463287"));
 }
 
 /// Another controller's device: listed, then ours with its key, its settings

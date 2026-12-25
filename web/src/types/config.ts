@@ -32,7 +32,9 @@ export interface Config {
     /** 0: a day, in memory only; left out: 30. */
     history_days?: number;
     /** dBm; left out: off. */
-    reconnect_below?: number };
+    reconnect_below?: number;
+    /** Left out: off. */
+    choose_channels?: "automatic" | "all" };
   /** cpu_mhz 0 or left out: the board's full rate; fan_percent: by temperature. */
   system?: { cpu_mhz?: number; fan_percent?: number };
 }
@@ -44,6 +46,8 @@ export interface UnifiDeviceCfg { mac: string; name?: string;
   /** Configure it though its model was never tried. */
   untested?: boolean; mesh_parent?: boolean; mesh_connect?: boolean;
   /** Wi-Fi clients an access point does not take. */
+  /** Left out: on. */
+  leds?: boolean;
   refuse?: string[]; port?: UnifiPortCfg[];
   /** Of an access point; a band left out is automatic. */
   radio?: UnifiRadioCfg[] }

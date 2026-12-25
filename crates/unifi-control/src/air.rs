@@ -61,6 +61,11 @@ impl Hour {
         (self.others / self.n) as u8
     }
 
+    /// Of how many reports.
+    pub fn reports(&self) -> u32 {
+        self.n
+    }
+
     /// `next` belongs to this hour.
     fn takes(&self, next: &Hour) -> bool {
         next.at_ms - self.at_ms < HOUR_MS && (self.channel, self.width) == (next.channel, next.width)
@@ -132,7 +137,8 @@ fn trim(hours: &mut Vec<Hour>, now: i64) {
 // u16 radios, each: ap[6], u8 band (0 = 2.4, 1 = 5, 2 = 6 GHz), u16 hours, each:
 //   u32 at, u8 channel, u8 width, u8 busy, u8 others, u16 of how many reports
 //
-// Numbers little endian; times in Unix seconds.
+// Numbers little endian; times in Unix seconds. Behind it the choices
+// ([`crate::channel`]).
 
 pub const VERSION: u32 = 1;
 /// The most [`Air::save`] gives.
@@ -160,8 +166,14 @@ impl Air {
         Some(out)
     }
 
+    /// What is behind it.
+    pub fn rest(bytes: &[u8]) -> Option<&[u8]> {
+        Self::read(bytes, 0).map(|r| r.1)
+    }
+
     /// Reads all or nothing.
-    fn read(bytes: &[u8], started_ms: i64) -> Option<BTreeMap<(Mac, Band), Vec<Hour>>> {
+    #[allow(clippy::type_complexity)]
+    fn read(bytes: &[u8], started_ms: i64) -> Option<(BTreeMap<(Mac, Band), Vec<Hour>>, &[u8])> {
         let mut r = Reader(bytes);
         let mut radios = BTreeMap::new();
         for _ in 0..r.u16()? {
@@ -180,7 +192,7 @@ impl Air {
                 return None;
             }
         }
-        (r.0.is_empty() && radios.len() <= MAX_RADIOS).then_some(radios)
+        (radios.len() <= MAX_RADIOS).then_some((radios, r.0))
     }
 
     /// Adds what [`Self::save`] gave before a restart to what was seen since.
@@ -188,7 +200,7 @@ impl Air {
     pub fn load(&mut self, bytes: &[u8], started_ms: i64, now_ms: u64) -> Option<usize> {
         let now = now_ms.cast_signed();
         let mut count = 0;
-        for (key, mut hours) in Self::read(bytes, started_ms)? {
+        for (key, mut hours) in Self::read(bytes, started_ms)?.0 {
             let new = self.radios.remove(&key).unwrap_or_default();
             // Later than what came after it: the clock was wrong, then or now.
             let end = new.first().map_or(now + CLOCK_MS, |h| h.at_ms);
@@ -279,10 +291,11 @@ mod tests {
         let mut c = Air::default();
         c.load(&saved, BOOT - 9 * HOUR_MS, 30_000).unwrap();
         assert_eq!(c.radios().count(), 0);
-        for bad in [&saved[..saved.len() - 1], &[&saved[..], &[0]].concat(), &[1, 0, 2, 0, 0, 0, 0, 1, 3, 0, 0]] {
+        for bad in [&saved[..saved.len() - 1], &[1, 0, 2, 0, 0, 0, 0, 1, 3, 0, 0]] {
             assert_eq!(b.load(bad, boot, 30_000), None);
         }
         assert_eq!((hours(&b).len(), Air::default().save(BOOT)), (2, None));
+        assert_eq!(Air::rest(&[&saved[..], &[7, 8]].concat()), Some(&[7, 8][..]));
     }
 
     #[test]

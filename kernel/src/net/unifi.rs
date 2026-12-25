@@ -43,6 +43,9 @@ use proto_dns::tcp::Slot;
 use proto_http::api::UnifiAct;
 use proto_http::{Method, Parser, json_str};
 use proto_tcp::{Handle, Socket, State, Tcp};
+use ::config::ChooseChannels;
+use unifi_control::air::Band;
+use unifi_control::channel::{self, Look, Why};
 use unifi_control::history::{DAY_MS, History, ON_MS, Stay};
 use unifi_control::roam::{self, Outcome, Roam};
 use unifi_control::warn::{self, Problem, Watch, What};
@@ -87,6 +90,8 @@ const AWAY_MS: u64 = 60_000;
 const AWAY_TIMES: u8 = 3;
 /// Until those that are missing are really missing.
 const LET_IN_MS: u64 = 120_000;
+/// How often [`Unifi::choose`] looks.
+const CHOOSE_MS: u64 = 60_000;
 /// A change of the keys that can wait (a device used its new one, or is
 /// gone) is tried again after this when the store fails.
 const ROAM_MS: u64 = 10_000;
@@ -337,6 +342,8 @@ pub struct Unifi {
     sent_away: BTreeMap<(Mac, Mac), (u64, u8)>,
     /// [`Self::let_in`] is done.
     let_in: bool,
+    /// When [`Self::choose`] looks again.
+    choose_ms: u64,
     /// What is wrong with the devices.
     warn: Watch,
     warn_ms: u64,
@@ -390,10 +397,49 @@ impl ApKeys {
     }
 }
 
+/// The access points' radios, for the choice of a channel.
+fn looks<'a>(control: &'a Control, u: &::config::Unifi) -> Vec<Look<'a>> {
+    let mut out = Vec::new();
+    let fresh = |d: &unifi_control::Device| d.wifi_ms.is_some_and(|t| now_ms().saturating_sub(t) < ON_MS.cast_unsigned());
+    for d in control.devices() {
+        let (Some(r), Some(dev)) = (&d.report, u.devices.iter().find(|c| c.mac.0 == d.mac())) else { continue };
+        for radio in &r.radios {
+            let Some(band) = Band::ALL.into_iter().find(|b| b.name() == radio.band) else { continue };
+            let mine = || r.wifis.iter().filter(|w| w.band == radio.band);
+            let Some(w) = mine().find(|w| w.up && w.channel > 0) else { continue };
+            let Ok(channel) = u8::try_from(w.channel) else { continue };
+            let set = dev.radios.iter().find(|c| (c.band == ::config::WifiBand::Ghz2) == (band == Band::G2)).and_then(|c| c.channel);
+            out.push(Look {
+                ap: d.mac(),
+                band,
+                radio,
+                channel,
+                width: u8::try_from(w.width).unwrap_or(u8::MAX),
+                bssids: mine().map(|w| w.bssid).filter(|b| *b != [0; 6]).collect(),
+                set,
+                set_too: u.choose_channels == Some(ChooseChannels::All),
+                mesh: band == Band::G5 && (dev.mesh_parent || dev.mesh_connect),
+                settled: fresh(d) && matches!(d.delivery(), Some(Delivery::Applied)),
+            });
+        }
+    }
+    out
+}
+
+/// It is night where the access points are; `unifi_night=3-5` are the hours.
+fn night(u: &::config::Unifi, unix: i64) -> bool {
+    let (from, to) = config::arg_of("unifi_night").and_then(|v| v.split_once('-')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((3, 5));
+    let there = unix + ::config::utc_offset(u.country.as_deref().unwrap_or(""), unix);
+    (from..to).contains(&(there.rem_euclid(86_400) / 3600))
+}
+
 /// The clients this access point is not to take.
 fn refused(ap: Mac) -> Vec<Mac> {
     config::get().unifi.devices.iter().filter(|d| d.mac.0 == ap).flat_map(|d| &d.refuse).map(|m| m.0).collect()
 }
+
+/// Another channel for a band than the one the config says, if any.
+type Chosen<'a> = &'a dyn Fn(Band, Option<u8>) -> Option<u8>;
 
 /// An access point's configuration from the config.
 fn ap_plan(
@@ -403,7 +449,7 @@ fn ap_plan(
     site: ap::Site<'_>,
     login: Login<'_>,
     only_defaults: bool,
-    (keys, group): (&mut RoamingKeys, ap::Group),
+    (keys, group, chosen): (&mut RoamingKeys, ap::Group, Chosen<'_>),
 ) -> Result<switch::Plan, String> {
     use ::config::{WifiBand, WifiPower};
     let country = u.country.as_deref().and_then(::config::country_number).ok_or("the country is not set (Wi-Fi)")?;
@@ -426,7 +472,7 @@ fn ap_plan(
             here: w.devices.as_ref().is_none_or(|l| l.contains(&dev.mac)),
         })
         .collect();
-    let radios: Vec<ap::Radio> = dev
+    let mut radios: Vec<ap::Radio> = dev
         .radios
         .iter()
         .map(|r| ap::Radio {
@@ -441,6 +487,17 @@ fn ap_plan(
             },
         })
         .collect();
+    // Another channel than the config's (§28).
+    for (band, code) in [(ap::Band::Ghz2, Band::G2), (ap::Band::Ghz5, Band::G5)] {
+        let at = radios.iter().position(|r| r.band == band);
+        let (set, width) = at.map_or((None, None), |i| (radios[i].channel, radios[i].width));
+        if let Some(c) = chosen(code, set).filter(|c| channel::ok(code, *c, width)) {
+            match at {
+                Some(i) => radios[i].channel = Some(c),
+                None => radios.push(ap::Radio { band, channel: Some(c), width: None, power: ap::Power::Auto }),
+            }
+        }
+    }
     // Saved with one ([`::config::Config::generate_mesh`]); without: refused for its password.
     let link = u.mesh.as_ref().map_or(("vwire", None), |m| (m.ssid.as_str(), m.password.as_deref()));
     let mesh = (dev.mesh_parent || dev.mesh_connect).then_some(ap::Mesh { ssid: link.0, password: link.1, connect: dev.mesh_connect });
@@ -454,7 +511,7 @@ fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), roam: Roam::default(), roam_ms: 0, sent_away: BTreeMap::new(), let_in: false, air: history::AirLog::default(), warn: Watch::default(), warn_ms: 0, on_ms: None, reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), roam: Roam::default(), roam_ms: 0, sent_away: BTreeMap::new(), let_in: false, choose_ms: CHOOSE_MS, air: history::AirLog::default(), warn: Watch::default(), warn_ms: 0, on_ms: None, reports: 0, announcements: 0 };
         local::ping_bind(PING_IDENT);
         me.reconfigure(hosts, links);
         me
@@ -601,6 +658,7 @@ impl Unifi {
         let Some(dev) = c.unifi.devices.iter().find(|d| d.mac.0 == mac) else {
             return self.control.unconfigure(mac);
         };
+        self.control.leds(mac, dev.leds);
         let report = self.control.device(mac).and_then(|d| d.report.as_ref());
         let is_ap = report.is_some_and(|r| ap::support(&r.model, &r.version).is_some());
         let untested = report.and_then(support).is_some_and(|s| s == Support::Untested);
@@ -630,7 +688,15 @@ impl Unifi {
             let locked = auth::crypt::locked(key.bytes());
             let login = Login { name: USER, password_hash: hash.unwrap_or(&locked) };
             let group = self.ap_keys.group(&c.unifi, key.bytes());
-            match ap_plan(&c.unifi, dev, report, site, login, only_defaults, (&mut self.ap_keys.roaming, group)) {
+            let chosen = |band, set: Option<u8>| {
+                let may = match c.unifi.choose_channels {
+                    None => false,
+                    Some(ChooseChannels::Automatic) => set.is_none(),
+                    Some(ChooseChannels::All) => true,
+                };
+                self.air.choices.chosen(mac, band, set).filter(|_| may && !(band == Band::G5 && (dev.mesh_parent || dev.mesh_connect)))
+            };
+            match ap_plan(&c.unifi, dev, report, site, login, only_defaults, (&mut self.ap_keys.roaming, group, &chosen)) {
                 Ok(plan) => self.send(mac, plan, &here.name, &lans),
                 Err(why) => {
                     self.control.unconfigure(mac);
@@ -806,6 +872,7 @@ impl Unifi {
             }
         }
         self.roam();
+        self.choose();
         self.watch();
     }
 
@@ -942,7 +1009,53 @@ impl Unifi {
                 format!("{{\"mac\":\"{}\",\"band\":\"{}\",\"hours\":[{}]}}", mac_text(ap), band.name(), hours.join(","))
             })
             .collect();
-        format!("{{\"saved\":{},\"radios\":[{}]}}", self.air.saved(), radios.join(","))
+        // What is thought of each, while the router may choose.
+        let c = config::get();
+        let mut why = Vec::new();
+        let mut unix = None;
+        if c.unifi.choose_channels.is_some() {
+            unix = crate::wallclock::now().map(|t| t.0 / 1_000_000_000);
+            let looks = looks(&self.control, &c.unifi);
+            for l in &looks {
+                let (code, more) = match self.air.choices.why(l, &looks, &self.air.air, now_ms(), unix.unwrap_or(0)) {
+                    Why::Mesh => ("mesh", String::new()),
+                    Why::Set => ("set", String::new()),
+                    Why::Trying => ("trying", String::new()),
+                    Why::Few(h) => ("few", format!(",\"hours\":{h}")),
+                    Why::Fine => ("fine", String::new()),
+                    Why::Shares(o) => ("shares", format!(",\"with\":\"{}\"", mac_text(o))),
+                    Why::NoFree => ("none", String::new()),
+                    Why::Next(to) => ("next", format!(",\"to\":{to}")),
+                };
+                why.push(format!("{{\"mac\":\"{}\",\"band\":\"{}\",\"why\":\"{code}\"{more}}}", mac_text(l.ap), l.band.name()));
+            }
+        }
+        let num = |v: Option<u8>| v.map_or("null".into(), |v| format!("{v}"));
+        let changes: Vec<String> = self
+            .air
+            .choices
+            .changes()
+            .iter()
+            .filter_map(|s| {
+                let ago = (unix? - s.at).max(0);
+                let outcome = match s.outcome {
+                    channel::Outcome::Open => "open",
+                    channel::Outcome::Better => "better",
+                    channel::Outcome::Undone => "undone",
+                    channel::Outcome::Dropped => "dropped",
+                };
+                Some(format!(
+                    "{{\"mac\":\"{}\",\"band\":\"{}\",\"ago_s\":{ago},\"from\":{},\"to\":{},\"before\":{},\"after\":{},\"outcome\":\"{outcome}\"}}",
+                    mac_text(s.ap),
+                    s.band.name(),
+                    s.from,
+                    s.to,
+                    s.before,
+                    num(s.after)
+                ))
+            })
+            .collect();
+        format!("{{\"saved\":{},\"radios\":[{}],\"choose\":[{}],\"changes\":[{}]}}", self.air.saved(), radios.join(","), why.join(","), changes.join(","))
     }
 
     /// `/api/unifi/channels`: what each radio of the access points hears.
@@ -978,6 +1091,47 @@ impl Unifi {
             }
         }
         format!("{{\"radios\":[{}]}}", list.join(","))
+    }
+
+    /// Another channel for a radio that others leave little room
+    /// (`unifi.choose_channels`), at night.
+    fn choose(&mut self) {
+        let now = now_ms();
+        if now < self.choose_ms {
+            return;
+        }
+        self.choose_ms = now + CHOOSE_MS;
+        let c = config::get();
+        if c.unifi.choose_channels.is_none() {
+            // What was chosen before goes: the config's own channels again.
+            if self.air.choices.clear() {
+                self.air.soon();
+            }
+            return;
+        }
+        let Some(unix) = crate::wallclock::now().map(|t| t.0 / 1_000_000_000) else { return };
+        // Without a disk a restart would forget what it is to be compared with.
+        if !self.air.saved() || !self.air.loaded() || !night(&c.unifi, unix) {
+            return;
+        }
+        let looks = looks(&self.control, &c.unifi);
+        let said = self.air.choices.step(&looks, &self.air.air, now, unix);
+        for s in &said {
+            let band = if s.band == Band::G2 { "2.4" } else { "5" };
+            let after = s.after.map_or("never seen there".into(), |a| format!("others used it {a} % of the time"));
+            println!(
+                "  unifi           : {}, {band} GHz: {}",
+                self.name(s.ap),
+                match s.outcome {
+                    channel::Outcome::Better => format!("channel {} is better than {}: {after}, {} % before", s.to, s.from, s.before),
+                    channel::Outcome::Undone => format!("back from channel {} to {}: {after}, {} % before", s.to, s.from, s.before),
+                    _ => format!("channel {} instead of {}, which others used {} % of the time", s.to, s.from, s.before),
+                }
+            );
+        }
+        if !said.is_empty() {
+            self.air.soon();
+        }
     }
 
     /// Clients that are weak where they are and were not elsewhere

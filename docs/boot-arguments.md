@@ -181,6 +181,7 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | `smart_sig=0` | – | lab only: SMART commands go out without their 4Fh/C2h signature, so a disk (QEMU's) aborts them: no health verdict, self-tests refused (the negative control of store-test's disk health check, docs/disk-health.md) |
 | `disk_poll_s=<N>` | 1800 | seconds between health reads of the store disk (docs/disk-health.md); the lab sets a few seconds, so a changed health log shows at once (store-test's NVMe critical-warning check) |
 | `disk_shutdown=0` | – | lab only: no cache flush or STANDBY IMMEDIATE on the store disk before a reboot, power-off or kexec (the negative control of the smoke `power-disk` case, docs/disk-health.md §6.1) |
+| `unifi_night=A-B` | `3-5` | the hours of the night, local time, in which the router may change the channel of a UniFi access point (docs/unifi-devices.md §28); for the lab: `0-24` always, `0-0` never |
 | `kexec_quiesce=0` | – | lab only: before a kexec (in-RAM upgrade, the loader entering a stored kernel) the store disk keeps its DMA and PCI bus mastering stays on (docs/upgrades.md §6); the negative control of the `upgrade-test.sh` / `persist-test.sh` "no bus master at entry" checks |
 | `restore_hold=0` | – | lab only: after `POST /api/restore` the running router's leases are still saved on the way down, over the restored ones (the negative control in `backup-test.sh`, docs/backup.md §3) |
 | `heap=list` | – | the old first-fit linked-list allocator: the heap bench's control, fallback |

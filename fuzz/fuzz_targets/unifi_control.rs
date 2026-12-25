@@ -9,7 +9,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use unifi_control::air::{self, Air};
+use unifi_control::air::{self, Air, Band};
+use unifi_control::channel::{self, APART_SECS, Choices, MAX_CHANGES};
 use unifi_control::{ap, import_ap};
 use unifi_control::history::{History, DAY_MS, MAX_STAYS, ON_MS};
 use unifi_control::roam::{self, Outcome, Roam};
@@ -459,8 +460,53 @@ fn air(data: &[u8]) {
     }
 }
 
+/// Channels chosen from any record, at any time: allowed ones only, never one
+/// of ours nearby, and one change a day.
+fn channels(data: &[u8]) {
+    if let Some(c) = Choices::load(data) {
+        assert_eq!(Choices::load(&c.save()), Some(c));
+    }
+    let (mut a, mut c, mut now, mut last) = (Air::default(), Choices::default(), 0u64, i64::MIN / 2);
+    for d in data.as_chunks::<4>().0.iter().take(300) {
+        let [who, on, others, step] = *d;
+        let band = if who & 1 == 0 { Band::G2 } else { Band::G5 };
+        let mut r = Radio { band: band.name().into(), ..Radio::default() };
+        (r.air.busy, r.air.others) = (others, others);
+        let aps: Vec<channel::Look> = (0..3u8)
+            .map(|n| {
+                let set = (on >> 6 == n).then_some(if band == Band::G2 { 6 } else { 36 });
+                let auto = if band == Band::G2 { [1, 6, 11, 13][usize::from(on >> (2 * n) & 3)] } else { [36, 44, 100, 48][usize::from(on >> (2 * n) & 3)] };
+                let channel = c.chosen([n; 6], band, set).or(set).unwrap_or(auto);
+                channel::Look { ap: [n; 6], band, radio: &r, channel, width: [20, 40, 80, 0][usize::from(who >> 1 & 3)], bssids: Vec::new(), set, set_too: who & 8 != 0, mesh: who & 16 != 0, settled: who & 32 == 0 }
+            })
+            .collect();
+        // A day at once.
+        for h in 0..u64::from(step % 26) {
+            for l in &aps {
+                a.note(l.ap, core::slice::from_ref(&r), &[Wifi { band: r.band.clone(), up: true, channel: l.channel.into(), ..Wifi::default() }], now + h * 3_600_000);
+            }
+        }
+        now += u64::from(step % 26) * 3_600_000 + 1000;
+        let unix = 1_700_000_000 + (now / 1000).cast_signed() - if step > 250 { 90_000 } else { 0 };
+        for s in c.step(&aps, &a, now, unix) {
+            let l = aps.iter().find(|l| l.ap == s.ap).unwrap();
+            assert!(l.settled && !l.mesh);
+            if s.outcome == channel::Outcome::Open {
+                assert!(s.from == l.channel && s.to != s.from && s.before >= channel::BUSY && (l.set.is_none() || l.set_too));
+                assert!(channel::ok(band, s.to, Some(l.width.max(20))) && aps.iter().all(|o| o.ap == s.ap || o.channel != s.to), "{s:?}");
+            }
+            if s.outcome != channel::Outcome::Better {
+                assert!(!(0..APART_SECS).contains(&(unix - last)), "two in a day");
+                last = unix;
+            }
+        }
+        assert!(c.changes().len() <= MAX_CHANGES && Choices::load(&c.save()).as_ref() == Some(&c));
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
     air(data);
+    channels(data);
     power(data);
     history(data);
     problems(data);

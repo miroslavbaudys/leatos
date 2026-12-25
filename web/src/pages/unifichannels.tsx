@@ -1,7 +1,7 @@
 // The channels of the access points (docs/unifi-devices.md §26): who shares one with whom. Advice only.
-import { COLORS, SignalChart, WEAK } from "../components/signalchart";
+import { COLORS, SignalChart, WEAK, when } from "../components/signalchart";
 import type { Line } from "../components/signalchart";
-import type { UnifiAir, UnifiDevice, UnifiHeard } from "../types/status";
+import type { UnifiAir, UnifiChange, UnifiDevice, UnifiHeard, UnifiWhy } from "../types/status";
 
 /** A radio on the air. parent: the `mac` of the access point it hangs on by radio. */
 export interface OnAir { mac: string; name: string; band: string; channel: number; width: number; busy: number; others: number;
@@ -81,8 +81,24 @@ export function lastDay(a: UnifiAir | undefined, channel: number): number | null
 }
 const AXIS = { top: 100, low: 0, lines: [[0, "0 %"], [BUSY, `a lot ${BUSY} %`], [100, "100 %"]] as [number, string][], unit: "%", label: "Used by others over the last" };
 
+/** What the router is going to do about it. */
+export function plan(w: UnifiWhy | undefined, name: (mac: string) => string): string {
+  switch (w?.why) {
+    case "next": return `Others use it a lot: channel ${w.to} next night.`;
+    case "none": return "Others use it a lot, but there is no better channel left.";
+    case "shares": return `Others use it a lot, or ${name(w.with)} on the same channel does: give one of them another channel.`;
+    case "trying": return "Changed by the router; compared after a day.";
+    case "few": return `Watched: ${w.hours} of 18 hours known.`;
+    default: return "";
+  }
+}
+const cameOf = (c: UnifiChange) => c.outcome === "open" ? <span class="muted">Not known yet</span>
+  : c.outcome === "better" ? <><span class="pill ok">Better</span> {c.after} %</>
+  : c.outcome === "undone" ? <><span class="pill">Undone</span> {c.after === null ? "it did not take that channel" : `no better: ${c.after} %`}</>
+  : <span class="muted">Channel set by hand meanwhile</span>;
+
 const BANDS: [string, string][] = [["ng", "2.4 GHz"], ["na", "5 GHz"], ["6e", "6 GHz"]];
-export function Channels({ air, was, saved, width, link }: { air: OnAir[]; was: UnifiAir[]; saved: boolean; width: number; link: (mac: string, name: string) => any }) {
+export function Channels({ air, was, saved, choose, changes, width, link }: { choose: UnifiWhy[]; changes: UnifiChange[]; air: OnAir[]; was: UnifiAir[]; saved: boolean; width: number; link: (mac: string, name: string) => any }) {
   if (!air.length) return <p class="hint">No access point says what its Wi-Fi does yet.</p>;
   const macs = [...new Set(air.map((r) => r.mac))].sort(), color = (mac: string) => COLORS[macs.indexOf(mac)] ?? "var(--muted)";
   return <>{BANDS.map(([id, label]) => {
@@ -94,26 +110,31 @@ export function Channels({ air, was, saved, width, link }: { air: OnAir[]; was: 
     for (const r of list) for (const h of r.heard) if (!ours.includes(h.bssid) && !(nets.get(h.bssid)?.signal >= h.signal)) nets.set(h.bssid, { ...h, by: r.name });
     const heard = [...nets.values()].sort((a, b) => b.signal - a.signal);
     return <div class="card" key={id} data-band={id}><h3>{label}</h3>
-      <div class="legend"><span><i style="background:var(--muted)"></i>This access point and its clients</span><span><i style="background:var(--fg)"></i>Others</span></div>
+      <div class="legend"><span>{list.map((r) => <i style={`background:${color(r.mac)}`}></i>)}This access point and its clients</span><span><i style="background:var(--fg)"></i>Others</span></div>
       <div class="tw"><table class="etab uchannels">
         <tr>{["Access point", "Channel", "In use", "Others, 24 h", "Others there", "Advice"].map((h) => <th>{h}</th>)}</tr>
         {list.map((r) => {
-          const [text, look] = advice(r, air), others = Math.min(r.others, r.busy), day = lastDay(past.find((a) => a.mac === r.mac), r.channel);
+          const [text, look] = advice(r, air), own = plan(choose.find((c) => c.mac === r.mac && c.band === id), (m) => air.find((o) => o.mac === m)?.name ?? m), others = Math.min(r.others, r.busy), day = lastDay(past.find((a) => a.mac === r.mac), r.channel);
           return <tr key={r.mac}><td>{link(r.mac, r.name)}</td><td class="nowrap">{r.channel}<small> {r.width} MHz</small></td>
-            <td class="nowrap"><span class="ubusy" role="img" aria-label={`${r.busy} % in use, ${others} % by others`}><i style={`width:${r.busy - others}%;background:var(--muted)`}></i><i style={`width:${others}%;background:var(--fg)`}></i></span>{r.busy} %<small> others {others} %</small></td>
+            <td class="nowrap"><span class="ubusy" role="img" aria-label={`${r.busy} % in use, ${others} % by others`}><i style={`width:${r.busy - others}%;background:${color(r.mac)}`}></i><i style={`width:${others}%;background:var(--fg)`}></i></span>{r.busy} %<small> others {others} %</small></td>
             <td class="nowrap">{day === null ? <span class="muted">–</span> : `${day} %`}</td>
-            <td>{strangers(r, air).length || "–"}</td><td class={look === "warn" ? "look" : "muted"}>{text}</td></tr>;
+            <td>{strangers(r, air).length || "–"}</td><td class={look === "warn" ? "look" : "muted"}>{text}{own && <small> {own}</small>}</td></tr>;
         })}
       </table></div>
-      {lines.length > 0 && <div class="uair"><h4>Used by others</h4>
+      {lines.length > 0 && <div class="uair"><h4>How much others use your channels</h4>
         <div class="legend">{list.filter((r) => past.some((a) => a.mac === r.mac)).map((r) => <span><i style={`background:${color(r.mac)}`}></i>{r.name}</span>)}</div>
         <SignalChart stays={lines} name={(mac) => list.find((r) => r.mac === mac)?.name ?? mac} color={color} width={width} axis={AXIS} />
-        <p class="hint">Average per hour, for two weeks. One of your own access points on the same channel counts as others, too.{!saved && " In memory only: a restart of the router starts it anew."}</p></div>}
+        {past.every((a) => a.hours.length < 3) && <p class="hint">Recording has just started: one point per hour.</p>}
+        <p class="hint">While others send, your Wi-Fi has to wait: lower is better. Average per hour, for two weeks. One of your own access points on the same channel counts as others, too.{!saved && " In memory only: a restart of the router starts it anew."}</p></div>}
       {heard.length > 0 && <details><summary>Networks of others ({heard.length})</summary><div class="tw"><table class="etab">
         <tr>{["Network", "Channel", "Signal", "Heard best by", "Heard"].map((h) => <th>{h}</th>)}</tr>
         {heard.map((h) => <tr><td>{h.ssid || <span class="muted">hidden</span>}</td><td class="nowrap">{h.channel}<small> {h.width} MHz</small></td><td class="nowrap">{h.signal} dBm{h.signal <= WEAK && <small> weak</small>}</td><td>{h.by}</td><td class="nowrap">{h.age_s < 60 ? "now" : `${about(h.age_s)} ago`}</td></tr>)}
       </table></div></details>}
     </div>;
   })}
-    <p class="hint">How busy a channel is changes all the time: look again when Wi-Fi feels slow. An access point hears others mostly on its own channel, so one that looks free here can be busy. Nothing is changed by itself: set a channel on the access point's page.</p></>;
+    {changes.length > 0 && <div class="card" id="unifichanges"><h3>Changed by the router</h3><div class="tw"><table class="etab">
+      <tr>{["When", "Access point", "Channel", "Others before", "Result"].map((h) => <th>{h}</th>)}</tr>
+      {[...changes].reverse().map((c) => <tr><td class="nowrap">{when(c.ago_s)}</td><td>{link(c.mac, air.find((r) => r.mac === c.mac)?.name ?? c.mac)}<small> {BANDS.find(([b]) => b === c.band)?.[1]}</small></td><td class="nowrap">{c.from} → {c.to}</td><td>{c.before} %</td><td>{cameOf(c)}</td></tr>)}
+    </table></div><p class="hint">How much others used it, in the 6 busiest hours of a day.</p></div>}
+    <p class="hint">How busy a channel is changes all the time: look again when Wi-Fi feels slow. An access point hears others mostly on its own channel, so one that looks free here can be busy. {choose.length ? "The router may change a channel at night (Settings); you can also set one" : "Nothing is changed by itself unless you turn it on in Settings: set a channel"} on the access point's page.</p></>;
 }

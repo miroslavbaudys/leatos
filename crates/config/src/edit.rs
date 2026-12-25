@@ -302,6 +302,7 @@ fn optional_known(path: &str) -> bool {
             | "unifi.country"
             | "unifi.history_days"
             | "unifi.reconnect_below"
+            | "unifi.choose_channels"
             | "unifi.wifi"
             | "unifi.mesh"
             | "unifi.mesh.password"

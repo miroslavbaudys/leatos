@@ -789,7 +789,7 @@ chips take the first access point they find, in the order of the channels, not t
 - **Tests**: `unifi-control`, `config`, `unifi_control` fuzz, the `ap` case of
   `scripts/matrix/unifi.txt`.
 
-## 28. How busy the channels were, and choosing one: the record as built in QEMU (2026-12-25)
+## 28. How busy the channels were, and choosing one: as built in QEMU (2026-12-25)
 
 A moment says little, so before anything changes a channel by itself, it is recorded how it was.
 
@@ -803,8 +803,38 @@ A moment says little, so before anything changes a channel by itself, it is reco
   is no setting for it. Without a data partition, or without room on it: in memory only.
 - **`GET /api/unifi/air`** (login); a chart per band and the average of the last 24 hours on the
   *Channels* tab. The page asks every 5 minutes.
-- **Planned**: a channel changed by itself, off unless asked for. Only if others used more than half
-  of it for hours; at night, one access point a day; compared with the day before a day later and
-  undone if it is not better. Not 5 GHz of a mesh pair; a channel set in the config only if allowed.
 - **Tests**: `air::tests`, fuzz `unifi_control`, `web/test/unifi.test.ts`, the `ap` case of
   `scripts/matrix/unifi.txt`.
+
+**Choosing one** (`unifi_control::channel`, `unifi.choose_channels`, off by default: `automatic` =
+radios without a channel set, `all` = also those with one):
+
+- **When**: others used its channel at least 50 % of the time in 6 hours of the last 24, of which 18
+  must be known. Between 3 and 5 o'clock (from the country; `unifi_night=`), one change a day of all
+  access points, and only of one that reports and runs what it was sent.
+- **Which**: 1, 6 or 11 on 2.4 GHz with 20 MHz; on 5 GHz 36 to 48 with 20 or 40 MHz (those above have
+  radar rules: silence first, and the access point may leave them by itself). None that another
+  access point of ours uses, unless they hear each other below −82 dBm. The quietest by the record
+  of that access point there, else by what it measured, else a guess by the networks it heard,
+  worse than most measured ones; not one known to be less than 10 points better.
+- **Judged** a day later by the average of the 6 busiest hours: 10 points less than before, or it
+  goes back (that is that day's change) and that channel is not tried for 28 days. The same if the
+  access point never went there.
+- **Left alone**: 5 GHz with Mesh Parent or Mesh Connect; a channel shared with another of ours nearby,
+  whose use looks like that of others (the page says so).
+- **Kept** behind the hours in area `air`, used from the first report after a restart, so that nothing
+  is sent again. The config is not changed; a channel set there meanwhile wins. Turned off, or
+  without that record, the config's own channels go out. An older kernel does not read it.
+- **Three access points near each other** use 1, 6 and 11 already: then there is nowhere to go on
+  2.4 GHz, and the page says that.
+- **Tests**: `channel::tests`, fuzz `unifi_control`, `UNIFI_TEST_CHANNEL=1 scripts/unifi-test.sh`
+  (cases `channel`, `channel-x86`). Not tried on real devices yet.
+
+## 29. The status light: as built in QEMU (2026-12-25)
+
+`leds = false` on a `[[unifi.device]]` (its page, "Status light on"): `led_enabled=false` in `mgmt_cfg`,
+where a controller has its LED setting. It is part of the version of a configuration only while off, so
+a new router sends nothing to devices whose light stays on. The whole configuration goes with it: an
+access point's Wi-Fi may stop for some seconds. Not tried on a real device yet; open: whether it takes
+`led_enabled` alone, and whether "Blink" still works with the light off.
+Tests: `lights_off_and_on`, `unifi_lights`, the end of `UNIFI_TEST_CHANNEL=1 scripts/unifi-test.sh`.

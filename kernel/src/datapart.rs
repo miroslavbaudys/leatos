@@ -140,7 +140,7 @@ use config_store::data::{AIR_AREA, AIR_SLOT_SECTORS, CLIENTS_AREA, CLIENTS_SLOT_
 use unifi_control::air::{MAX_BYTES as AIR_MAX, VERSION as AIR_VERSION};
 use unifi_control::history::{MAX_BYTES as CLIENTS_MAX, VERSION as CLIENTS_VERSION};
 
-const _: () = assert!(AIR_MAX <= (AIR_SLOT_SECTORS as usize - 1) * config_store::SECTOR);
+const _: () = assert!(AIR_MAX + unifi_control::channel::MAX_BYTES <= (AIR_SLOT_SECTORS as usize - 1) * config_store::SECTOR);
 const _: () = assert!(CLIENTS_MAX <= (CLIENTS_SLOT_SECTORS as usize - 1) * config_store::SECTOR);
 
 /// As [`load_traffic`].

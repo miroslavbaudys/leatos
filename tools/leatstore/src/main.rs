@@ -36,6 +36,7 @@
 //!                                          image sector, length, first line; with --text each
 //!                                          one's log as `log disk` shows it
 //! leatstore data blocklist-put <img> <url> <file> [--etag E]
+//! leatstore data put <img> <area> <version> <file>
 //!                                       save a set of one list read from <file> (hosts or
 //!                                       adblock lines) as if downloaded from <url>, new key
 //! ```
@@ -324,6 +325,23 @@ fn data_traffic(path: &str) -> Result<()> {
         .ok_or(format!("traffic: slot {slot:?} seq {} ({} bytes) does not read", h.seq, h.len))?;
     let (rows, hours) = b.size();
     println!("traffic: slot {slot:?} seq {}, {} bytes, {hours} hours, {rows} rows", h.seq, h.len);
+    Ok(())
+}
+
+/// Any payload into a blob area, as the router's next record (for tests).
+fn data_put(path: &str, area: &str, version: &str, file: &str) -> Result<()> {
+    let payload = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+    let version = version.parse().map_err(|_| format!("{version}: not a version"))?;
+    let (mut img, a) = data_blob(path, area)?;
+    let [sa, sb] = img.slots(&a)?;
+    let st = AreaState::from_slots(&a, &sa, &sb);
+    let current = st.current(u32::MAX).map(|(s, _)| s);
+    let plan = st.plan_write(&a, current, version, &payload).map_err(|e| format!("{e:?}"))?;
+    if !plan.payload.is_empty() {
+        img.write(plan.payload_lba, &plan.payload)?;
+    }
+    img.write(plan.header_lba, &plan.header_sector)?;
+    println!("{area}: wrote slot {:?}, seq {}, {} bytes", plan.slot, plan.header.seq, plan.header.len);
     Ok(())
 }
 
@@ -851,7 +869,7 @@ fn usage() -> String {
      set-password <img> <file> | \
      corrupt <img> <area> [--slot A|B] | hash <password> | wg-key | install-image <raw img> <out> | \
      data format <img> [--force] | data show <img> | data blocklist <img> | data batches <img> [--text] | \
-     data blocklist-put <img> <url> <file> [--etag E] | data traffic <img>"
+     data blocklist-put <img> <url> <file> [--etag E] | data put <img> <area> <version> <file> | data traffic <img>"
         .into()
 }
 
@@ -890,6 +908,7 @@ fn run(args: &[String]) -> Result<()> {
         ["data", "traffic", img] => data_traffic(img),
         ["data", "blocklist", img] => data_blocklist(img),
         ["data", "batches", img] => data_batches(img, flag("--text")),
+        ["data", "put", img, area, version, file] => data_put(img, area, version, file),
         ["data", "blocklist-put", img, url, file] => data_blocklist_put(img, url, file, opt("--etag")),
         ["format", img] => format(img, flag("--force")),
         ["show", img] => show(img),

@@ -93,7 +93,7 @@ fuzz_target!(|data: &[u8]| {
                     assert_eq!(c.get(k), Some(v), "a key is there once");
                 }
             }
-            let m = MgmtCfg { cfgversion: "0".into(), key: None, inform_url: text.into_owned(), fast_apply: mode & 128 != 0 };
+            let m = MgmtCfg { cfgversion: "0".into(), key: None, inform_url: text.into_owned(), fast_apply: mode & 128 != 0, leds: mode & 64 != 0 };
             if let Ok(t) = m.to_text() {
                 assert_eq!(t.lines().count(), 7, "a value added a line");
             }

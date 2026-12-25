@@ -21,7 +21,7 @@ import { Seg } from "./traffic";
 import { Channels, onAir } from "./unifichannels";
 import { Problems, recent } from "./unifiwarn";
 import type { UnifiDeviceCfg, UnifiPortCfg, UnifiRadioCfg, UnifiWifiCfg, WifiBand } from "../types/config";
-import type { Status, UnifiDevice, UnifiAir, UnifiHeard, UnifiPort, UnifiSeen, UnifiStay, UnifiTry, UnifiWaiting, UnifiWifi } from "../types/status";
+import type { Status, UnifiDevice, UnifiAir, UnifiChange, UnifiHeard, UnifiWhy, UnifiPort, UnifiSeen, UnifiStay, UnifiTry, UnifiWaiting, UnifiWifi } from "../types/status";
 
 type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick" | "away" | "restart" | "locate" | "unlocate" | "power";
 
@@ -221,11 +221,12 @@ const byMac = (a: { mac: string }, b: { mac: string }) => a.mac < b.mac ? -1 : 1
 // ---- Ports
 type PortOf = UnifiPortCfg & { mac: string };
 const devs = new List<UnifiDeviceCfg>((d) => ({ mac: d.mac, name: d.name ?? "", management: d.management ?? "", untested: d.untested === true,
-  mesh_parent: d.mesh_parent === true, mesh_connect: d.mesh_connect === true, refuse: d.refuse ?? [] }), (f, o) => {
+  mesh_parent: d.mesh_parent === true, mesh_connect: d.mesh_connect === true, refuse: d.refuse ?? [], leds: d.leds !== false }), (f, o) => {
   o.mac = f.mac;
   if (f.name.trim()) o.name = f.name.trim(); else delete o.name;
   if (f.management) o.management = f.management; else delete o.management;
   for (const k of ["untested", "mesh_parent", "mesh_connect"] as const) if (f[k]) o[k] = true; else delete o[k];
+  if (f.leds) delete o.leds; else o.leds = false;
   if (f.refuse.length) o.refuse = f.refuse; else delete o.refuse;
   return o;
 });
@@ -570,6 +571,7 @@ function Radios({ d }: { d: UnifiDevice }) {
           <td><Choice k="power" opts={[["", "automatic"], "low", "medium", "high"]} /></td></tr>;
       }}</Rows>
     </table></div></>}
+    {mine.length > 0 && cfgOrig?.unifi?.choose_channels && <p class="hint">The router may use another channel {cfgOrig.unifi.choose_channels === "all" ? "than the one set here" : "where it is automatic"}: <a href="#/unifi/channels">Channels</a>.</p>}
     {row && d.support && <Mesh d={d} />}
     {wifis.length > 0 && <><h4 class="sech">On the air</h4><div class="tw"><table class="etab">
       <tr>{["Wi-Fi", "Band", "Channel", "Power", "Channel busy", "Clients"].map((h) => <th>{h}</th>)}</tr>
@@ -662,7 +664,7 @@ function State({ d }: { d: UnifiDevice }) {
 function DeviceSettings({ d }: { d: UnifiDevice }) {
   const row = devRow(d.mac), ap = isAp(d);
   if (!row || (ap && !d.support)) return null;
-  return <div class="card"><h3>Name and address</h3>
+  return <div class="card"><h3>Name, address and light</h3>
     <Rows list={only(row)} path={() => devPath(d.mac)}>{() => <>
       <div class="form"><label>Name<Text k="name" placeholder={d.hostname} /></label>
         {/* Refused by the router with Mesh Connect; one set before can still be taken back. */}
@@ -670,6 +672,7 @@ function DeviceSettings({ d }: { d: UnifiDevice }) {
           : <Choice k="management" opts={[["", `${base(d)} (untagged)`], ...(row.f.mesh_connect ? [row.f.management] : netsFor(d).map((n) => n.name))]} />}</label></div>
       {row.f.mesh_connect && <p class={row.f.management ? "warn" : "hint"}>{row.f.management ? `With Mesh Connect its own address has to be in ${base(d)}: choose that, or it is sent nothing.` : `With Mesh Connect its own address stays in ${base(d)}. Its Wi-Fi networks can be in any network.`}</p>}
       {row.f.management && !row.f.mesh_connect && row.f.management !== d.network && <p class="hint">{ap ? <>The network of the access point's own address; its Wi-Fi networks stay where they are. It first gets a second address there and moves once this router reaches it at that one; until then it stays in {d.network}. Every switch port on the way must carry the network. If it is lost afterwards, only its reset button brings it back.</> : <>The network of the switch's own address. It moves once it hears this router there; until then it stays in {d.network}. If it is lost on the way, only its reset button brings it back.</>}</p>}
+      <label class="check"><Check k="leds" /><span>Status light on<small> {ap ? "its Wi-Fi may stop for some seconds when this is changed" : "the light of the device, not those of its ports"}</small></span></label>
     </>}</Rows>
   </div>;
 }
@@ -876,7 +879,7 @@ function drawClients() {
 }
 
 // ---- Channels (GET /api/unifi/channels), asked for while they are shown
-let heard: UnifiHeard[] = null, heardMs = 0, noHeard = "", was: UnifiAir[] = [], wasMs = 0, wasSaved = true;
+let heard: UnifiHeard[] = null, heardMs = 0, noHeard = "", was: UnifiAir[] = [], wasMs = 0, wasSaved = true, choose: UnifiWhy[] = [], changes: UnifiChange[] = [];
 async function askChannels() {
   heardMs = Date.now();
   try {
@@ -887,7 +890,7 @@ async function askChannels() {
     if (Date.now() - wasMs >= 300_000) {
       wasMs = Date.now();
       const a = await api("GET", "/api/unifi/air");
-      if (a.r.ok) { was = a.j.radios; wasSaved = a.j.saved; }
+      if (a.r.ok) { was = a.j.radios; wasSaved = a.j.saved; choose = a.j.choose ?? []; changes = a.j.changes ?? []; }
     }
   } catch { noHeard = "The router does not answer."; }
   draw();
@@ -895,7 +898,7 @@ async function askChannels() {
 function drawChannels() {
   if (tab !== "channels") return;
   if (last?.unifi && Date.now() - heardMs >= ASK_MS && !document.hidden) askChannels();
-  render(<>{noHeard && <p class="msg err">{noHeard}</p>}{heard && <Channels air={onAir(last?.unifi?.devices ?? [], heard, shown)} was={was} saved={wasSaved} width={$("unifitabchannels").clientWidth - 34} link={(mac, name) => <a href={`#/unifi/device/${mac}`}>{name}</a>} />}</>, $("unifitabchannels"));
+  render(<>{noHeard && <p class="msg err">{noHeard}</p>}{heard && <Channels air={onAir(last?.unifi?.devices ?? [], heard, shown)} was={was} saved={wasSaved} choose={choose} changes={changes} width={$("unifitabchannels").clientWidth - 34} link={(mac, name) => <a href={`#/unifi/device/${mac}`}>{name}</a>} />}</>, $("unifitabchannels"));
 }
 
 $("unificlear").onclick = async () => {
