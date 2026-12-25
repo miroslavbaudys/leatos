@@ -618,7 +618,9 @@ connects to a parent; others can connect to it, too.
   behind it, by cable or mesh.
 - Refused (409) for one that does not report, and while it takes a key or settings. If it falls
   silent right after it was asked, it is not restarted when it comes back later.
-- Not seen on a real device by this command yet, nor a restart of one in a management network.
+- **Tried on a real USC-8** (7.6.11.17272, 2026-12-25) with its address in a management network:
+  it reported again after a little over 2 minutes, with its address and its configuration kept.
+  Not tried yet on an access point.
 - **Tests**: unit tests, fuzz `unifi_control`, `scripts/unifi-test.sh`, `web/test/unifi.test.ts`.
 
 ## 21. Next features: analysis (2026-12-25)
@@ -665,6 +667,9 @@ Order of work: A = 4, 2; B = 5, 1; C = 3, 7; D = 8, 6 once their settings are kn
   the normal configuration (a unit test each, the restart in the lab too).
 - Refused (409): a port towards the router, one that feeds nothing or is off in the config, and
   while the switch takes settings or runs none of ours. The page asks first and names what restarts.
-- **Not seen on a real device yet**: both.
+- **Tried on real devices** (7.6.11.17272, 2026-12-25): a USC-8 blinked and stopped. A USW Lite 8
+  PoE took the power from the port that feeds the USC-8 and gave it back within about 40 s of the
+  click; the other ports kept theirs, and the USC-8 came back with its settings. Not tried yet:
+  blinking of an access point.
 - **Tests**: unit tests, fuzz `unifi_control`, `web/test/unifi.test.ts`, `scripts/unifi-test.sh`
   (blink in all modes, power with a model that has PoE).
