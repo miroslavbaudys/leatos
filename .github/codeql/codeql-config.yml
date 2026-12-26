@@ -1,0 +1,7 @@
+name: leatos
+# rust/hard-coded-cryptographic-value: takes every password in a test and every buffer that is
+# zeroed before its key or nonce is filled in for a hard-coded one (34 alerts, all wrong,
+# 2026-12-26). Tests share files with the code, so ignoring paths does not help.
+query-filters:
+  - exclude:
+      id: rust/hard-coded-cryptographic-value
