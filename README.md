@@ -117,6 +117,9 @@ data (documentation addresses, made-up devices), not a real network.
 <td><img src="docs/images/ui-shaping.png" alt="Traffic shaping: the CAKE queues"></td>
 <td><img src="docs/images/ui-wireguard.png" alt="WireGuard server and peers"></td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/images/ui-unifi.png" alt="A UniFi switch: its ports with networks, PoE and traffic, and the last 24 hours"></td>
+</tr>
 </table>
 
 ## Platforms
