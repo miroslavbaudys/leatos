@@ -13,6 +13,8 @@
 #   factory state; its key is in the store with the answer, and in no status,
 #   log or console.
 # How much goes through it: the speeds of the device's counters, down and up as seen from the router.
+# What went through it before (access point): kept over a restart, off the disk and forgotten when told
+#   to be (controls: not known from before the start, gone after a restart then).
 # Restart (power cut): still adopted, with the same key.
 # Backup: restored on another router with an empty store, the device is that
 #   one's.
@@ -554,6 +556,16 @@ WANT="[8, 1] [0, 0]"
 # Looked at often: an access point's reports about an event, every other one, do not name it.
 check "how busy it is, always" "16 24 895" "$(for _ in $(seq 1 12); do echo "$(field cpu) $(field memory) $(field memory_mib)"; sleep 0.3; done | sort -u)"
 check "how much goes through it now" "$WANT" "$(for _ in $(seq 1 30); do [[ "$(flows)" == "$WANT" ]] && break; sleep 1; done; flows)"
+# And its history: what is known, then of one the last step's Mbit/s: average down, up, highest down, up.
+through() { code -u "$AUTH" "$URL/api/unifi/traffic?mac=$MAC&of=$1&range=${2:-day}" >/dev/null; python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1])); print(d["of"][0], len(d["of"]) > 2, len(d["steps"]), *[round(n / 1e6) for n in d["steps"][-1][2:]] if d["steps"] else ["none"])' "$WORK/resp" 2>&1 | tail -1; }
+# A fake switch has a link at port 1, and at port 2 if that has PoE.
+OF=1; OF_ALL="all True"; [[ "$MODEL" == U[A7]* || "$POE" -gt 0 ]] || OF_ALL="all False"
+[[ "$MODEL" != U[A7]* ]] || OF="$(python3 -I -c 'import json,sys,urllib.parse
+print(urllib.parse.quote(*["%s %s" % (w["band"], w["ssid"]) for w in json.load(open(sys.argv[1]))["unifi"]["devices"][0]["wifis"] if w["clients"] and not w["mesh"]]))' "$WORK/status" 2>&1 | tail -1)"
+check "  ... and its history, with a login only; of a device not named, of nothing known (controls)" \
+  "401 400 $OF_ALL 1 8 1 8 1 $OF_ALL 1 8 1 8 1 $OF_ALL 0 none" \
+  "$(code "$URL/api/unifi/traffic?mac=$MAC") $(code -u "$AUTH" "$URL/api/unifi/traffic") $(through "$OF") $(through "$OF" month) $(through 99)"
 if [[ "$MODEL" == U[A7]* ]]; then
   # What the page shows of it: networks, clients on the first, mesh links, how busy.
   wifi() {
@@ -671,11 +683,18 @@ h = [r["hours"] for r in json.load(open(sys.argv[1]))["radios"] if r["band"] == 
   reboot
   check "the router restarts: where its client was is still known" "200 kept" "$DOWN $(wait_hist kept)"
   check "  ... and how busy its channel was" "kept" "$(for _ in $(seq 1 30); do [[ "$(air)" == kept* ]] && break; sleep 1; done; air | cut -d" " -f1)"
+  # What went through it: "kept" if known from before the last restart.
+  kept() { code -u "$AUTH" "$URL/api/unifi/traffic?mac=$MAC&range=$1" >/dev/null; python3 -I -c 'import json,sys
+s = json.load(open(sys.argv[1]))["steps"]; print("none" if not s else "kept" if s[0][0] > int(sys.argv[2]) + 15 else "anew")' "$WORK/resp" "$((SECONDS - BOOTED))" 2>/dev/null || echo none; }
+  wait_kept() { local i; for i in $(seq 1 60); do [[ "$(kept day)" == "$1" ]] && break; sleep 1; done; kept "$2"; }
+  check "  ... and what went through it, in both steps" "kept kept" "$(wait_kept kept day) $(kept month)"
   check "kept in memory only: off the disk" "200 1" "$(save "$W" "$CZ
 history_days = 0") $(for _ in $(seq 1 20); do grep -q 'client history deleted, on the disk too' "$LOG" && break; sleep 1; done; grep -c 'client history deleted, on the disk too' "$LOG" || true)"
   reboot
   check "  ... and gone after a restart (control)" "anew 0" "$(wait_hist anew) $(sleep 12; hist | grep -c kept || true)"
+  check "  ... and so is what went through it" "1 anew" "$(tr -d '\r' <"$LOG" | grep -c 'traffic history deleted, on the disk too' || true) $(wait_kept anew day)"
   check "deleted on request, not without a login" "401 200 1" "$(code -X POST "$URL/api/unifi/clients/clear") $(code -u "$AUTH" -X POST "$URL/api/unifi/clients/clear") $(sleep 2; tr -d '\r' <"$LOG" | grep -c 'client history deleted$' || true)"
+  check "  ... with what went through it" 1 "$(tr -d '\r' <"$LOG" | grep -c 'traffic history deleted$' || true)"
   stop
   boot "$WORK/a.img" restart
   check "after a restart: known" adopted "$(wait_where 30 adopted)"

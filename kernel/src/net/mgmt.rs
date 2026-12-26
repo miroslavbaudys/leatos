@@ -963,7 +963,7 @@ impl Mgmt {
                 self.conns[i].respond(200, "application/toml", &[], s.as_bytes());
             }
             Route::RestoreCheck | Route::Restore { .. } => self.check_restore(i, route),
-            Route::Status | Route::BlockTest | Route::Traffic | Route::UnifiClients(_) | Route::UnifiChannels | Route::UnifiAir => {
+            Route::Status | Route::BlockTest | Route::Traffic | Route::UnifiClients(_) | Route::UnifiChannels | Route::UnifiAir | Route::UnifiTraffic(_) => {
                 // Built where the services are at hand (`step`).
                 let s = status_json();
                 self.conns[i].respond_json(200, &s);
@@ -1367,6 +1367,7 @@ impl Mgmt {
                     Some(Route::Unifi(api::UnifiAct::Settings, mac)) => services.map(|s| s.unifi_settings_json(mac, &c.body)),
                     Some(Route::UnifiClients(mac)) => services.map(|s| s.unifi_clients_json(mac)),
                     Some(Route::UnifiChannels) => services.map(|s| s.unifi_channels_json()),
+                    Some(Route::UnifiTraffic(mac)) => services.map(|s| s.unifi_traffic_json(mac, c.head.as_ref().map_or("", |h| h.query.as_str()))),
                     Some(Route::UnifiAir) => services.map(|s| s.unifi_air_json()),
                     Some(Route::Traffic) => Some(crate::net::traffic::report_json(c.head.as_ref().map_or("", |h| h.query.as_str()))),
                     _ => None,

@@ -136,40 +136,39 @@ pub async fn traffic_flush(st: &mut Store) {
 // ---- where Wi-Fi clients were (docs/unifi-devices.md §23) -------------------
 
 use crate::net::unifi::history as clients;
-use config_store::data::{AIR_AREA, AIR_SLOT_SECTORS, CLIENTS_AREA, CLIENTS_SLOT_SECTORS};
+use config_store::data::{AIR_AREA, AIR_SLOT_SECTORS, CLIENTS_AREA, CLIENTS_SLOT_SECTORS, FLOWS_AREA, FLOWS_SLOT_SECTORS};
 use unifi_control::air::{MAX_BYTES as AIR_MAX, VERSION as AIR_VERSION};
+use unifi_control::flow::{MAX_BYTES as FLOWS_MAX, VERSION as FLOWS_VERSION};
 use unifi_control::history::{MAX_BYTES as CLIENTS_MAX, VERSION as CLIENTS_VERSION};
 
 const _: () = assert!(AIR_MAX + unifi_control::channel::MAX_BYTES <= (AIR_SLOT_SECTORS as usize - 1) * config_store::SECTOR);
+const _: () = assert!(FLOWS_MAX <= (FLOWS_SLOT_SECTORS as usize - 1) * config_store::SECTOR);
 const _: () = assert!(CLIENTS_MAX <= (CLIENTS_SLOT_SECTORS as usize - 1) * config_store::SECTOR);
 
-/// As [`load_traffic`].
-pub async fn load_clients(st: &mut Store, seen: &mut clients::Seen, at_boot: bool) {
-    seen.set_disk(st.data_has_or_fits(CLIENTS_AREA, CLIENTS_SLOT_SECTORS));
-    if !at_boot || !st.data().is_some_and(|d| d.layout.area(CLIENTS_AREA).is_some()) {
-        return;
-    }
-    match st.data_read_current(CLIENTS_AREA, CLIENTS_VERSION).await {
-        Ok((Some(rec), _)) => seen.restore(rec.payload),
-        Ok((None, _)) => {}
-        Err(e) => println!("  unifi           : reading the saved client history: {e}"),
-    }
-}
-
 /// Where a history of the UniFi devices goes, and what the log calls it.
-struct Place {
+pub struct Place {
     area: &'static str,
     slot_sectors: u32,
     version: u32,
     what: &'static str,
 }
 
-const CLIENTS: Place = Place { area: CLIENTS_AREA, slot_sectors: CLIENTS_SLOT_SECTORS, version: CLIENTS_VERSION, what: "client history" };
+pub const CLIENTS: Place = Place { area: CLIENTS_AREA, slot_sectors: CLIENTS_SLOT_SECTORS, version: CLIENTS_VERSION, what: "client history" };
+/// What went through them (§31).
+pub const FLOWS: Place = Place { area: FLOWS_AREA, slot_sectors: FLOWS_SLOT_SECTORS, version: FLOWS_VERSION, what: "traffic history" };
 const AIR: Place = Place { area: AIR_AREA, slot_sectors: AIR_SLOT_SECTORS, version: AIR_VERSION, what: "use of the channels" };
 
-/// The history to the disk, or off it; whether that worked.
-pub async fn clients_job(st: &mut Store, job: &clients::Job) -> bool {
-    unifi_job(st, &CLIENTS, job).await
+/// As [`load_traffic`].
+pub async fn load_log<T: clients::Kept>(st: &mut Store, p: &Place, log: &mut clients::Log<T>, at_boot: bool) {
+    log.set_disk(st.data_has_or_fits(p.area, p.slot_sectors));
+    if !at_boot || !st.data().is_some_and(|d| d.layout.area(p.area).is_some()) {
+        return;
+    }
+    match st.data_read_current(p.area, p.version).await {
+        Ok((Some(rec), _)) => log.restore(rec.payload),
+        Ok((None, _)) => {}
+        Err(e) => println!("  unifi           : reading the saved {}: {e}", p.what),
+    }
 }
 
 /// How busy the channels were (§28), to the disk.
@@ -177,7 +176,8 @@ pub async fn air_job(st: &mut Store, job: &clients::Job) -> bool {
     unifi_job(st, &AIR, job).await
 }
 
-async fn unifi_job(st: &mut Store, p: &Place, job: &clients::Job) -> bool {
+/// The history to the disk, or off it; whether that worked.
+pub async fn unifi_job(st: &mut Store, p: &Place, job: &clients::Job) -> bool {
     let t0 = Instant::now();
     let there = st.data().is_some_and(|d| d.layout.area(p.area).is_some());
     let done = match job {
@@ -201,7 +201,7 @@ async fn unifi_job(st: &mut Store, p: &Place, job: &clients::Job) -> bool {
     done.is_ok()
 }
 
-/// As [`load_clients`].
+/// As [`load_log`].
 pub async fn load_air(st: &mut Store, air: &mut clients::AirLog, at_boot: bool) {
     air.set_disk(st.data_has_or_fits(AIR_AREA, AIR_SLOT_SECTORS));
     if !at_boot || !st.data().is_some_and(|d| d.layout.area(AIR_AREA).is_some()) {
@@ -214,7 +214,7 @@ pub async fn load_air(st: &mut Store, air: &mut clients::AirLog, at_boot: bool) 
     }
 }
 
-/// As [`clients_flush`].
+/// As [`unifi_flush`].
 pub async fn air_flush(st: &mut Store, air: &mut clients::AirLog) {
     if let Some(job) = air.job(true) {
         let ok = air_job(st, &job).await;
@@ -223,12 +223,12 @@ pub async fn air_flush(st: &mut Store, air: &mut clients::AirLog) {
 }
 
 /// Before a reboot, an upgrade or a power-off.
-pub async fn clients_flush(st: &mut Store, seen: &mut clients::Seen) {
+pub async fn unifi_flush<T: clients::Kept>(st: &mut Store, p: &Place, log: &mut clients::Log<T>) {
     // A deletion that waits, then what was seen since.
     for _ in 0..2 {
-        if let Some(job) = seen.job(true) {
-            let ok = clients_job(st, &job).await;
-            seen.job_done(&job, ok);
+        if let Some(job) = log.job(true) {
+            let ok = unifi_job(st, p, &job).await;
+            log.job_done(&job, ok);
         }
     }
 }
@@ -678,6 +678,7 @@ pub async fn refresh(st: &mut Store) {
                 "traffic" => "traffic",
                 "clients" => "clients",
                 "air" => "air",
+                "flows" => "flows",
                 _ => return None,
             };
             Some((n, a.as_blob().is_some(), a.sectors()))

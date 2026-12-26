@@ -382,7 +382,7 @@ test("Blink, and the power of a port off and on", async () => {
     ours({ mac: ap, hostname: "Office", model: "UAP6MP", ports: [], wifis: [] })] });
   const button = (t: string) => [...adopted().querySelectorAll("button")].find((b: any) => b.textContent === t) as any;
   const wait = () => new Promise((r) => setTimeout(r, 20));
-  g.fetch = async (path: string, o: any) => { sent.push(`${o.method} ${path}`); return { ok: true, status: 200, headers: new Headers(), text: async () => "", json: async () => ({}) }; };
+  g.fetch = async (path: string, o: any) => { if (o.method !== "GET") sent.push(`${o.method} ${path}`); return { ok: true, status: 200, headers: new Headers(), text: async () => "", json: async () => ({}) }; };
   const proto = g.HTMLElement.prototype, modal = proto.showModal, close = proto.close;
   proto.showModal = function () { this.setAttribute("open", ""); }; proto.close = function () { this.removeAttribute("open"); };
   const mac = encodeURIComponent(sw1);
@@ -818,4 +818,53 @@ test("the page is where it was left: tabs always, a device by Back only", () => 
     assert.equal(open("#/unifi/clients"), 50, "from another page");
     assert.equal(open("#/unifi"), 710);
   } finally { [w.scrollTo, w.scrollY, g.history] = before; location.hash = before[3]; }
+});
+
+test("Traffic history: steps to bars, names", async () => {
+  const { barsOf, highest, flowName } = await import("../src/pages/unifitraffic");
+  const now = new Date(2026, 5, 10, 13, 30).getTime();
+  // A day: as they are; the one that still runs ends now.
+  const day = barsOf([[90000, 300, 9, 9, 9, 9], [600, 300, 8, 4, 80, 40], [100, 100, 0, 0, 0, 0]], 1, now);
+  assert.deepEqual(day, [{ from: 600, len: 300, avg: [8, 4], high: [80, 40] }, { from: 100, len: 100, avg: [0, 0], high: [0, 0] }]);
+  assert.equal(highest(day, 0).from, 600); assert.equal(highest(day.slice(1), 0), null);
+  assert.equal(barsOf([[7000, 3600, 1, 1, 1, 1]], 7, now)[0].len, 3600);
+  // 30 days: 4 hours each by the clock; the average by what was measured.
+  const month = barsOf([[6 * 3600, 3600, 10, 0, 50, 0], [2 * 3600 + 1800, 1800, 40, 2, 70, 5], [3600, 3600, 7, 1, 9, 1]], 30, now);
+  assert.deepEqual(month.map((b) => [b.from, b.len]), [[9.5 * 3600, 4 * 3600], [5.5 * 3600, 4 * 3600], [1.5 * 3600, 1.5 * 3600]]);
+  const two = barsOf([[3600, 3600, 10, 0, 50, 0], [1800, 1200, 50, 4, 20, 5]], 30, now);
+  assert.deepEqual(two.map((b) => [b.avg, b.high]), [[[20, 1], [50, 5]]]);
+  const f = (id: string) => flowName(id, "All", (n) => `P${n}`);
+  assert.deepEqual(["all", "3", "na Home net", "ng ", "mesh na"].map(f), ["All", "P3", "Home net · 5 GHz", "no name · 2.4 GHz", "Mesh link · 5 GHz"]);
+});
+
+test("Traffic history: on the page of a device, of the port clicked", async () => {
+  const g = globalThis as any, was = g.fetch, asked: string[] = [];
+  const wait = () => new Promise((r) => setTimeout(r, 20));
+  const port = (n: number, o = {}) => ({ port: n, up: true, speed: 1000, uplink: false, hosts: 0, ...o });
+  let of = ["all", "1", "2"];
+  g.fetch = async (path: string) => {
+    const q = new URL("http://x" + path).searchParams; asked.push(`${q.get("of")} ${q.get("range")}`);
+    const j = { saved: false, of, steps: q.get("of") === "2" ? [] : [[600, 300, 2e6, 1e6, 412e6, 3e6], [300, 290, 1e6, 0, 2e6, 0]] };
+    return { ok: true, status: 200, headers: new Headers(), text: async () => JSON.stringify(j), json: async () => j };
+  };
+  const card = () => document.getElementById("unififlow") as any;
+  try {
+    const st = { ...on(), devices: [ours({ ports: [port(1, { uplink: true }), port(2)] })] };
+    show(st); open(); await wait();
+    assert.deepEqual(asked, ["all day"]);
+    assert.match(card().textContent, /Highest: ↓ 412\.0 Mbit\/s.*↑ 3\.0 Mbit\/s/); assert.match(card().textContent, /in memory only/);
+    assert.deepEqual([...card().querySelectorAll("option")].map((o: any) => o.textContent.slice(0, 9)), ["All ports", "Port 1 (t", "Port 2"]);
+    assert.equal([...card().querySelectorAll("svg path")].filter((p: any) => p.getAttribute("d")).length, 4);
+    // Not asked again with each status.
+    show(st); await wait(); assert.equal(asked.length, 1);
+    card().querySelectorAll(".seg button")[1].click(); await wait();
+    assert.equal(asked.at(-1), "all null");
+    // Another device starts anew.
+    goTo(""); await wait(); assert.equal(card(), null);
+    of = ["all", "1", "na Home"];
+    show({ ...on(), devices: [ours({ mac: "02:00:00:00:00:77", radios: [{ band: "na", busy: 1 }], ports: [port(1)], wifis: [] })] });
+    goTo("device/02:00:00:00:00:77"); await wait();
+    assert.equal(asked.at(-1), "all day");
+    assert.deepEqual([...card().querySelectorAll("option")].map((o: any) => o.textContent), ["All Wi-Fi", "Home · 5 GHz"], "not its cable");
+  } finally { g.fetch = was; goTo(""); }
 });

@@ -156,6 +156,10 @@ export interface UnifiTry { ago_s: number; from: string; signal: number;
 export interface UnifiSeen extends UnifiStay { mac: string; moves: number }
 /** What goes through now, [down, up] in bit/s, an average between two reports; down: away from the router. null: not known (yet). */
 export type UnifiBps = [number, number] | null;
+/** Seconds ago it began, seconds measured, then bit/s down, up: average, highest. */
+export type UnifiStep = [number, number, number, number, number, number];
+/** What went through a device (`GET /api/unifi/traffic`): what is known of it, and the steps of one: 5 minutes or an hour each. */
+export interface UnifiTraffic { saved: boolean; of: string[]; steps: UnifiStep[] }
 /** signal dBm; rate kbit/s: how fast the link to the client could be. */
 export interface UnifiClient { mac: string; hostname: string; ip: string; signal: number; rate: number; idle_s: number; bps?: UnifiBps }
 export interface UnifiPort { port: number; up: boolean; speed: number; uplink: boolean; hosts: number;

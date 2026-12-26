@@ -43,6 +43,10 @@ pub const CLIENTS_SLOT_SECTORS: u32 = 2 * BLOCK_SECTORS;
 /// two slots of 1 MiB.
 pub const AIR_AREA: &str = "air";
 pub const AIR_SLOT_SECTORS: u32 = BLOCK_SECTORS;
+/// The area of what went through the UniFi devices (docs/unifi-devices.md
+/// §31): two slots of 3 MiB.
+pub const FLOWS_AREA: &str = "flows";
+pub const FLOWS_SLOT_SECTORS: u32 = 3 * BLOCK_SECTORS;
 /// The first area starts at 1 MiB; sectors 0 and 1 hold the header.
 const FIRST_AREA: u32 = 2048;
 
@@ -185,8 +189,9 @@ impl DataLayout {
         let traffic = u64::from(2 * TRAFFIC_SLOT_SECTORS / BLOCK_SECTORS);
         let clients = u64::from(2 * CLIENTS_SLOT_SECTORS / BLOCK_SECTORS);
         let air = u64::from(2 * AIR_SLOT_SECTORS / BLOCK_SECTORS);
+        let flows = u64::from(2 * FLOWS_SLOT_SECTORS / BLOCK_SECTORS);
         let (slot_blocks, ring_blocks) = if sectors >= FULL_SECTORS {
-            (64, (usable - 128 - traffic - clients - air).min(1024))
+            (64, (usable - 128 - traffic - clients - air - flows).min(1024))
         } else {
             let slot = usable / 4;
             (slot, usable - 2 * slot - traffic)
@@ -201,7 +206,10 @@ impl DataLayout {
             store_id,
         )?
         .with_blob(TRAFFIC_AREA, TRAFFIC_SLOT_SECTORS)?;
-        if sectors >= FULL_SECTORS { l.with_blob(CLIENTS_AREA, CLIENTS_SLOT_SECTORS)?.with_blob(AIR_AREA, AIR_SLOT_SECTORS) } else { Ok(l) }
+        if sectors < FULL_SECTORS {
+            return Ok(l);
+        }
+        l.with_blob(CLIENTS_AREA, CLIENTS_SLOT_SECTORS)?.with_blob(AIR_AREA, AIR_SLOT_SECTORS)?.with_blob(FLOWS_AREA, FLOWS_SLOT_SECTORS)
     }
 
     /// This layout and one more blob area, in the room after the last one

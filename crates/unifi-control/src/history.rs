@@ -236,7 +236,7 @@ pub const VERSION: u32 = 1;
 /// clients not seen for longest.
 pub const MAX_BYTES: usize = 2 * 1024 * 1024 - 512;
 
-fn put_str(out: &mut Vec<u8>, s: &str) {
+pub(crate) fn put_str(out: &mut Vec<u8>, s: &str) {
     let n = (0..=s.len().min(255)).rev().find(|&i| s.is_char_boundary(i)).unwrap_or(0);
     out.push(n as u8);
     out.extend_from_slice(&s.as_bytes()[..n]);
@@ -263,7 +263,7 @@ impl<'a> Reader<'a> {
     pub(crate) fn time(&mut self, unix_ms: i64) -> Option<i64> {
         self.array().map(|b| i64::from(u32::from_le_bytes(b)) * 1000 - unix_ms)
     }
-    fn str(&mut self) -> Option<String> {
+    pub(crate) fn str(&mut self) -> Option<String> {
         let n = self.u8()?;
         core::str::from_utf8(self.take(n.into())?).ok().map(String::from)
     }

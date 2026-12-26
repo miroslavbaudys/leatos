@@ -19,7 +19,7 @@ type Filter = { range: string; net: string; dev: string | null };
 export const shown: Filter = { range: "day", net: "", dev: null };
 /** The recorded networks of the config: offered with or without traffic. */
 let recorded: string[] = [];
-let report: TrafficReport | null = null, failed = "", timer = null, visible = false, asking = 0, asked = 0, busy = false;
+let report: TrafficReport | null = null, failed = "", timer = null, visible = false, asking = 0, asked = 0, busy = false, unifi = false;
 
 /** Decimal units, as ISPs count. */
 export const amount = (b: number) => {
@@ -147,7 +147,7 @@ function Page({ r }: { r: TrafficReport }) {
         <tbody>{bars.map((b, i) => b[0] || b[1] ? <tr key={i}><td>{stepName(r, i, true)}</td><td class="num">{amount(b[0])}</td><td class="num">{amount(b[1])}</td></tr> : null)}</tbody>
       </table></div></details>
     </div>
-    <div class="card"><h3>Devices</h3><p class="hint">Click a device to see when it used the connection.</p><List r={r} cells={cells} /></div>
+    <div class="card"><h3>Devices</h3><p class="hint">Click a device to see when it used the connection.{unifi && <> How busy a switch port or an access point was: on its page in <a href="#/unifi">UniFi devices</a>.</>}</p><List r={r} cells={cells} /></div>
   </>;
 }
 
@@ -177,6 +177,7 @@ async function load() {
 }
 // Just switched on or off (the status says so), or still empty: not a minute until it shows.
 subscribe("status", (s) => {
+  unifi = !!s.unifi?.devices?.length;
   if (!visible || busy || !report || !s.traffic) return;
   if (s.traffic.on !== report.on || report.on && !report.cells.length && Date.now() - asked >= EMPTY_MS) load();
 });

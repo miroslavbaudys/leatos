@@ -48,7 +48,7 @@ export function showDisk(list: Status["disk_health"]) {
 // or what Create would make.
 const PART_KIND = { "0x0c": "boot (FAT32)", "0xda": "leatos" };
 const meter = (used, total) => <div class="fill"><i class="live" style={{ width: `${Math.min(100, total ? 100 * used / total : 0).toFixed(1)}%` }}></i></div>;
-const AREA_TEXT = { config: "config", leases: "DHCP leases, RTC mark", images: "stored kernels", blocklst: "blocklist set", log: "log", traffic: "traffic history", clients: "Wi-Fi client history", air: "use of the Wi-Fi channels" };
+const AREA_TEXT = { config: "config", leases: "DHCP leases, RTC mark", images: "stored kernels", blocklst: "blocklist set", log: "log", traffic: "traffic history", clients: "Wi-Fi client history", air: "use of the Wi-Fi channels", flows: "UniFi traffic history" };
 export function showData(d: Status["data"]) {
   $("datacard").hidden = !d;
   none();

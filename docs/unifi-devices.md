@@ -857,8 +857,36 @@ radio, and per client. Two reports make a speed (`unifi_control::speed`, `Device
   up. Below 1 kbit/s both ways: "idle".
 - **Not the same as** *Traffic* (docs/traffic.md): that counts what the router forwards; this also
   has what stays between two devices of a network, and does not know where it goes.
-- Nothing is stored; a history is planned.
+- **On real devices** (2026-12-26): on all six at home the speeds of a switch port, of the access
+  point behind it and of its clients agree; all of them give CPU and memory.
 - **CPU and memory** in percent (`system-stats`), and how much memory there is (`sys_stats`), are in a
   device's details. The switches here say that they have no temperature sensor.
 - **Tests**: `speed::tests`, fuzz `unifi_control`, `web/test/unifi.test.ts`, "how much goes
   through it now" in `scripts/unifi-test.sh`.
+
+## 31. Traffic history: as built in QEMU (2026-12-26)
+
+When a cable or a Wi-Fi network was busy, and how much. From the speeds of §30
+(`unifi_control::flow`), so what no report told is a gap, not a zero: the device or the router was
+off, a counter started anew, a port had no link.
+
+- **Kept** per switch port, per Wi-Fi network on each band, per mesh link, and per device as a
+  whole (a switch without its port to the router, an access point's radios): steps of 5 minutes
+  for 24 hours, hours for as long as `unifi.history_days` says, at least 24 hours. Each step has
+  the average over the time that was measured, and the highest speed between two reports (about 10
+  s), which an average of an hour hides. Down is away from the router, as in §30.
+- **Not per client**: *Traffic* (docs/traffic.md) has the internet traffic of each device.
+- **At most** 128 ports, networks and devices; a new one is then not kept until one is too old.
+- **One setting and one button** with the client history (§23): `history_days = 0` keeps both in
+  memory only and takes them off the disk, `POST /api/unifi/clients/clear` deletes both. Port
+  traffic, too, tells who was at home. No new setting, so an older kernel still takes the config.
+- **On the disk**: area `flows` of the data partition, two slots of 3 MiB; when: as the client
+  history (10 minutes after a start, every hour, before a restart). A power cut loses up to an
+  hour. An older kernel ignores the area.
+- **`GET /api/unifi/traffic?mac=…[&of=…][&range=day]`** (login): `of` lists what is known (`all`,
+  a port's number, `na Home`, `mesh na`), `steps` those of the one asked for: seconds ago, seconds
+  measured, bit/s down and up, highest down and up; 5 minutes each with `range=day`, else hours.
+- **Shown** in the card *Traffic* of each device: 24 hours, 7 or 30 days (4 hours a bar), solid
+  the average, light the highest. A click on a port shows that port.
+- **Tests**: `flow::tests`, fuzz `unifi_control`, `web/test/unifi.test.ts`,
+  `scripts/unifi-test.sh` (its history; the `ap` case: kept over a restart, deleted).

@@ -417,7 +417,7 @@
   .pageact { position:absolute; top:0; right:0; display:flex; gap:8px; }
   .msg:empty { margin:0; }
   /* ---- UniFi devices: tabs, the list, a device with its ports as squares */
-  .utabs { display:flex; gap:4px; margin-bottom:var(--gap); border-bottom:1px solid var(--line); }
+  .utabs { display:flex; flex-wrap:wrap; gap:0 4px; margin-bottom:var(--gap); border-bottom:1px solid var(--line); }
   .utabs a { padding:8px 14px; margin-bottom:-1px; color:var(--muted); font-weight:500; border-bottom:2px solid transparent; }
   .utabs a:hover { color:var(--fg); text-decoration:none; }
   .utabs a[aria-current=page] { color:var(--fg); border-bottom-color:var(--accent); }
@@ -449,6 +449,7 @@
   .uport small.uflow { overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
   .flow { font-variant-numeric:tabular-nums; } .flow > span { display:inline-block; min-width:108px; }
   .adown, .aup { font-style:normal; font-weight:700; } .adown { color:var(--s1); } .aup { color:var(--s2); }
+  .flowof { display:inline-flex; align-items:center; gap:8px; } .uhigh { margin:6px 0 10px; } .uhigh small { color:var(--muted); margin-right:14px; }
   .uportedit { margin-top:12px; padding:14px 16px; border-radius:var(--rs); background:var(--bg); border:1px solid var(--line); }
   .uportedit .cardhead h4 { margin:0; font-size:14px; }
   .ulogin { display:inline-flex; flex-wrap:wrap; align-items:center; gap:8px; } .ulogin .mono { min-width:11em; overflow-wrap:anywhere; user-select:all; }

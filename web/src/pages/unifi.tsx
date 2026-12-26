@@ -20,6 +20,7 @@ import { copyText } from "../lib/copy";
 import { readNets } from "./networks";
 import { Seg } from "./traffic";
 import { Channels, onAir } from "./unifichannels";
+import { TrafficCard, pickFlow } from "./unifitraffic";
 import { Problems, recent } from "./unifiwarn";
 import type { UnifiDeviceCfg, UnifiPortCfg, UnifiRadioCfg, UnifiWifiCfg, WifiBand } from "../types/config";
 import type { Status, UnifiBps, UnifiDevice, UnifiAir, UnifiChange, UnifiHeard, UnifiWhy, UnifiPort, UnifiSeen, UnifiStay, UnifiTry, UnifiWaiting, UnifiWifi } from "../types/status";
@@ -476,6 +477,9 @@ export const flowSum = (list: { bps?: UnifiBps }[]): UnifiBps => list.reduce<Uni
 const through = (d: UnifiDevice): UnifiBps => away(d) ? null : isAp(d) ? flowSum(d.wifis ?? []) : d.ports?.some((p) => p.uplink) ? flowSum(d.ports.filter((p) => p.up && !p.uplink)) : null;
 const short = (p: UnifiPort) => !p.up ? "no link" : p.speed >= 1000 ? `${p.speed / 1000} G` : `${p.speed} M`;
 
+/** Opens its settings, and shows what went through it. */
+function choosePort(d: UnifiDevice, n: number | null) { openPort = n; pickFlow(d.mac, n === null ? "all" : String(n)); draw(); }
+
 function Ports({ d }: { d: UnifiDevice }) {
   const row = devRow(d.mac), nets = netsFor(d), names = nets.map((n) => n.name);
   // As saved: that is what the switch was sent.
@@ -502,7 +506,7 @@ function Ports({ d }: { d: UnifiDevice }) {
       const nets = x?.uplink ? "to router" : r ? carries(d, r.f) : "";
       return <button type="button" class={"uport" + (off ? " off" : x?.up ? " up" : "") + (wrong ? " odd" : "")} data-port={n} disabled={!r} aria-pressed={!!r && n === openPort}
         title={[`Port ${n}`, x && speed(x), at && `connected: ${at}`, x?.hosts && `${x.hosts} device${x.hosts > 1 ? "s" : ""}`, x?.up && x.bps && flowTitle(x.bps), wrong && `not as set: ${wrong}`].filter(Boolean).join(", ")}
-        onClick={() => { openPort = openPort === n ? null : n; draw(); }}>
+        onClick={() => choosePort(d, openPort === n ? null : n)}>
         <span class="unum">{n}<span class="uname">{r?.f.name.trim()}</span>{r && <Dot here={(c) => within([c], path(r))} />}</span>
         <span class="unet">{nets || "–"}</span>
         <small>{off ? "off" : x ? short(x) : "–"}{x?.poe ? <span class="upoe" title="PoE: power it supplies"> {(x.poe / 1000).toFixed(1)} W</span> : null}</small>
@@ -514,7 +518,7 @@ function Ports({ d }: { d: UnifiDevice }) {
     {row && !open && <p class="hint">Click a port to set it. “lan + all”: lan untagged, every other network tagged.</p>}
     {open && <Rows list={{ rows: { value: [open] }, update: (id: number, k: string, v: any) => ports.update(id, k, v) } as unknown as List<PortOf>} path={path}>{(r) => <div class="uportedit">
       <div class="cardhead"><h4>Port {openPort}<span class="hint">{p ? speed(p) : "not reported"}{p?.hosts ? `, ${p.hosts} device${p.hosts > 1 ? "s" : ""}` : ""}{p?.poe ? `, supplies ${(p.poe / 1000).toFixed(1)} W` : ""}</span>{p?.up && p.bps ? <span class="hint"><Flow bps={p.bps} /></span> : null}</h4>
-        <button type="button" class="plain" onClick={() => { openPort = null; draw(); }}>Close</button></div>
+        <button type="button" class="plain" onClick={() => choosePort(d, null)}>Close</button></div>
       {p?.connected?.length > 0 && <p class="uplugged">Connected: {pluggedIn(p, last?.unifi?.devices ?? []).map((m, i) => <>{i > 0 && ", "}<Named mac={m} /></>)}</p>}
       <div class="form"><label>Name<Text k="name" placeholder={`Port ${openPort}`} /></label>
         {!p?.uplink && <>
@@ -736,11 +740,13 @@ function Device({ d }: { d: UnifiDevice | undefined }) {
   const back = <a class="uback" href="#/unifi">← All devices</a>;
   if (!d) return <>{back}<div class="card"><p class="hint">This device is not one of this router's.</p></div></>;
   const [, why] = adoptedState(d), ap = isAp(d);
+  const portName = (n: number) => { const own = ports.rows.value.find((r) => r.orig.mac === d.mac && r.orig.port === n)?.f.name.trim(); return `Port ${n}${own ? ` · ${own}` : ""}${d.ports?.find((p) => p.port === n)?.uplink ? " (to the router)" : ""}`; };
+  const flow = d.state === "adopted" && <TrafficCard key="flow" mac={d.mac} ap={ap} port={portName} width={($("unifidevice").clientWidth || 800) - 38} draw={draw} />;
   return <>{back}
     <div class="uhead"><h3>{shown(d)}</h3><State d={d} /><span class="muted">{[d.model, d.ip, d.network].filter(Boolean).join(" · ")}</span>
       {d.state === "reset" && last?.unifi?.can_adopt && <button type="button" onClick={() => adopt(d)}>Adopt again</button>}</div>
     {why && adoptedState(d)[0] !== "Connected" && <p class="hint">{why}</p>}
-    {ap ? <><Radios d={d} /><MeshLinks d={d} /><Clients d={d} /></> : d.ports?.length ? <Ports d={d} /> : null}
+    {ap ? <><Radios d={d} />{flow}<MeshLinks d={d} /><Clients d={d} /></> : d.ports?.length ? <><Ports d={d} />{flow}</> : null}
     <DeviceSettings d={d} />
     <Details d={d} />
   </>;
@@ -929,12 +935,13 @@ function drawChannels() {
 }
 
 $("unificlear").onclick = async () => {
-  if (!(await ask("Delete the Wi-Fi client history?", "Where your devices were so far is deleted, on the disk too. This cannot be undone.", "Delete", true))) return;
+  if (!(await ask("Delete the UniFi history?", "Where your devices were and what went through the switches and access points is deleted, on the disk too. This cannot be undone.", "Delete", true))) return;
   let text = "The router does not answer.";
   try { const { r, j } = await api("POST", "/api/unifi/clients/clear"); text = r.ok ? "Deleted." : j.error; } catch { /* said above */ }
   $("unificlearmsg").textContent = text;
   seenClients = stays = null;
   askedMs = 0;
+  pickFlow("", "all");
 };
 
 type Login = { set: boolean; password: string | null };

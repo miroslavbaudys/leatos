@@ -10,6 +10,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use unifi_control::air::{self, Air, Band};
+use unifi_control::flow::{self, Flows};
 use unifi_control::channel::{self, APART_SECS, Choices, MAX_CHANGES};
 use unifi_control::{ap, import_ap};
 use unifi_control::history::{History, DAY_MS, MAX_STAYS, ON_MS};
@@ -467,6 +468,56 @@ fn air(data: &[u8]) {
     }
 }
 
+/// What went through a device: any counters, clocks and saved bytes.
+fn flows(data: &[u8]) {
+    let check = |f: &Flows, now: u64| {
+        assert!(f.series().count() <= flow::MAX_SERIES);
+        for (of, fine, hours) in f.series() {
+            assert!(!hours.is_empty() && hours.len() <= flow::MAX_HOURS && fine.len() <= flow::MAX_FINE, "{of:?}");
+            for (steps, len) in [(fine, flow::FINE_MS), (hours, flow::HOUR_MS)] {
+                assert!(steps.is_sorted_by_key(|s| s.at_ms) && steps.iter().all(|s| s.at_ms <= now.cast_signed() && s.ms > 0));
+                let _ = steps.iter().map(|s| (s.bps(), s.peak(), len)).count();
+            }
+        }
+    };
+    let (mut f, mut now, mut boot) = (Flows::default(), 60_000u64, 1_700_000_000_000i64);
+    if f.load(data, boot, now).is_some() {
+        check(&f, now);
+        let saved = f.save(boot);
+        assert!(saved.is_none_or(|s| s.len() <= flow::MAX_BYTES && Flows::default().load(&s, boot, now).is_some()));
+    }
+    let (mut speeds, mut bytes) = (Speeds::default(), 0u64);
+    for d in data.as_chunks::<4>().0.iter().take(400) {
+        let [who, count, more, step] = *d;
+        now += u64::from(step) * if step & 128 != 0 { 100_000 } else { 200 };
+        bytes = bytes.wrapping_add(u64::from(count) << (more & 63));
+        let port = |idx: u8| Port { idx, up: who & 4 == 0 || idx > 1, uplink: idx == who & 1, rx_bytes: bytes, tx_bytes: bytes / 2, ..Port::default() };
+        let mut r = Report { ports: (0..3).map(port).collect(), ..Report::default() };
+        if who & 8 != 0 {
+            let usage = ["user", "downlink", "uplink", ""][usize::from(who >> 4 & 3)];
+            r.wifis = vec![Wifi { band: ["ng", "na", "6e", "?"][usize::from(who >> 6)].into(), usage: usage.into(), up: true, ssid: String::from_utf8_lossy(data).into_owned(), tx_bytes: bytes, ..Wifi::default() }];
+        }
+        speeds.heard(&r, now);
+        let dev = [2, 0, 0, 0, 0, who & 1];
+        let some = f.note(dev, &r, &speeds, now);
+        assert!(!some || f.of(dev).all(|of| !f.steps(dev, &of.id(), false).is_empty()));
+        if more == 9 {
+            f.keep(u32::from(count), now);
+        }
+        check(&f, now);
+        if step == 77 {
+            let saved = f.save(boot);
+            boot += now.cast_signed() + if count & 1 != 0 { -5_000_000 } else { 20_000 };
+            now = 60_000;
+            (f, speeds) = (Flows::default(), Speeds::default());
+            if let Some(s) = saved {
+                assert!(s.len() <= flow::MAX_BYTES && f.load(&s, boot, now).is_some(), "what was saved does not read");
+            }
+            check(&f, now);
+        }
+    }
+}
+
 /// Channels chosen from any record, at any time: allowed ones only, never one
 /// of ours nearby, and one change a day.
 fn channels(data: &[u8]) {
@@ -513,6 +564,7 @@ fn channels(data: &[u8]) {
 
 fuzz_target!(|data: &[u8]| {
     air(data);
+    flows(data);
     channels(data);
     power(data);
     history(data);

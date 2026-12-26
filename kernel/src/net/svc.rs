@@ -949,7 +949,8 @@ pub async fn run(
     if let Some(st) = store.as_mut() {
         crate::datapart::load_blocklists(st, &mut services).await;
         crate::datapart::load_traffic(st, true).await;
-        crate::datapart::load_clients(st, &mut services.unifi().seen, true).await;
+        crate::datapart::load_log(st, &crate::datapart::CLIENTS, &mut services.unifi().seen, true).await;
+        crate::datapart::load_log(st, &crate::datapart::FLOWS, &mut services.unifi().flows, true).await;
         crate::datapart::load_air(st, &mut services.unifi().air, true).await;
     }
     let mut mgmt = Mgmt::new(&mut hosts, &links, store.is_some());
@@ -1060,7 +1061,8 @@ pub async fn run(
             services.blocklist_save_soon();
             if let Some(st) = store.as_mut() {
                 crate::datapart::load_traffic(st, false).await;
-                crate::datapart::load_clients(st, &mut services.unifi().seen, false).await;
+                crate::datapart::load_log(st, &crate::datapart::CLIENTS, &mut services.unifi().seen, false).await;
+                crate::datapart::load_log(st, &crate::datapart::FLOWS, &mut services.unifi().flows, false).await;
                 crate::datapart::load_air(st, &mut services.unifi().air, false).await;
             }
         }
@@ -1074,8 +1076,15 @@ pub async fn run(
         if let Some(st) = store.as_mut()
             && let Some(job) = services.unifi().seen.job(false)
         {
-            let ok = serve_during(crate::datapart::clients_job(st, &job), &mut hosts, &mut services, sh).await;
+            let ok = serve_during(crate::datapart::unifi_job(st, &crate::datapart::CLIENTS, &job), &mut hosts, &mut services, sh).await;
             services.unifi().seen.job_done(&job, ok);
+        }
+        // What went through the UniFi devices.
+        if let Some(st) = store.as_mut()
+            && let Some(job) = services.unifi().flows.job(false)
+        {
+            let ok = serve_during(crate::datapart::unifi_job(st, &crate::datapart::FLOWS, &job), &mut hosts, &mut services, sh).await;
+            services.unifi().flows.job_done(&job, ok);
         }
         if let Some(st) = store.as_mut()
             && let Some(job) = services.unifi().air.job(false)
@@ -1273,7 +1282,8 @@ pub async fn run(
             // The traffic history and the log so far onto the data partition.
             if let Some(st) = store.as_mut() {
                 crate::datapart::traffic_flush(st).await;
-                crate::datapart::clients_flush(st, &mut services.unifi().seen).await;
+                crate::datapart::unifi_flush(st, &crate::datapart::CLIENTS, &mut services.unifi().seen).await;
+                crate::datapart::unifi_flush(st, &crate::datapart::FLOWS, &mut services.unifi().flows).await;
                 crate::datapart::air_flush(st, &mut services.unifi().air).await;
                 crate::datapart::log_flush(st).await;
             }

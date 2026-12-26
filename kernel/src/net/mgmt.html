@@ -424,7 +424,7 @@
   .pageact { position:absolute; top:0; right:0; display:flex; gap:8px; }
   .msg:empty { margin:0; }
   /* ---- UniFi devices: tabs, the list, a device with its ports as squares */
-  .utabs { display:flex; gap:4px; margin-bottom:var(--gap); border-bottom:1px solid var(--line); }
+  .utabs { display:flex; flex-wrap:wrap; gap:0 4px; margin-bottom:var(--gap); border-bottom:1px solid var(--line); }
   .utabs a { padding:8px 14px; margin-bottom:-1px; color:var(--muted); font-weight:500; border-bottom:2px solid transparent; }
   .utabs a:hover { color:var(--fg); text-decoration:none; }
   .utabs a[aria-current=page] { color:var(--fg); border-bottom-color:var(--accent); }
@@ -456,6 +456,7 @@
   .uport small.uflow { overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
   .flow { font-variant-numeric:tabular-nums; } .flow > span { display:inline-block; min-width:108px; }
   .adown, .aup { font-style:normal; font-weight:700; } .adown { color:var(--s1); } .aup { color:var(--s2); }
+  .flowof { display:inline-flex; align-items:center; gap:8px; } .uhigh { margin:6px 0 10px; } .uhigh small { color:var(--muted); margin-right:14px; }
   .uportedit { margin-top:12px; padding:14px 16px; border-radius:var(--rs); background:var(--bg); border:1px solid var(--line); }
   .uportedit .cardhead h4 { margin:0; font-size:14px; }
   .ulogin { display:inline-flex; flex-wrap:wrap; align-items:center; gap:8px; } .ulogin .mono { min-width:11em; overflow-wrap:anywhere; user-select:all; }
@@ -896,8 +897,8 @@
         <p class="hint">If others use the channel of an access point more than half of the time in at least 6 hours of a day, the router gives it another one: at night between 3 and 5, one access point a day. A day later it compares, and goes back if that is not clearly better. It never takes a channel that another access point of yours nearby uses, and leaves 5 GHz alone on access points with Mesh Parent or Mesh Connect. The Wi-Fi of that access point stops for some seconds. Needs a data partition (<a href="#/disk">Disk</a> page). What it did: <a href="#/unifi/channels">Channels</a>.</p>
         <div class="form"><label>May change<select data-path="unifi.choose_channels" data-opt data-default=""><option value="">Nothing (off)</option><option value="automatic">Radios set to automatic</option><option value="all">All radios, also those with a channel set</option></select></label></div>
       </div>
-      <div class="card"><h3>Wi-Fi client history</h3>
-        <p class="hint">At which access point each device was and how good its signal was (<a href="#/unifi/clients">Clients</a>). It also tells who was at home when. With a data partition (<a href="#/disk">Disk</a> page) it is saved every hour and before a restart; without one a restart clears it.</p>
+      <div class="card"><h3>History</h3>
+        <p class="hint">At which access point each device was and how good its signal was (<a href="#/unifi/clients">Clients</a>), and how much went through each port and Wi-Fi network (on the page of each device). It also tells who was at home when. With a data partition (<a href="#/disk">Disk</a> page) it is saved every hour and before a restart; without one a restart clears it.</p>
         <div class="form"><label>Keep history for<select data-path="unifi.history_days" data-num data-opt data-default="30"><option value="0">24 hours, never on the disk</option><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label></div>
         <div class="row"><button type="button" class="danger" id="unificlear">Delete history</button><span class="hint" id="unificlearmsg" role="status"></span></div>
       </div>
@@ -2226,13 +2227,13 @@
       ] });
     }
     const last2 = quality.history_us[quality.history_us.length - 1] ?? [null, null, null];
-    const [gw, v4, v6] = quality.usual_us, [, t4, t6] = quality.targets, state = stateOf(quality);
+    const [gw, v4, v6] = quality.usual_us, [, t4, t6] = quality.targets, state2 = stateOf(quality);
     const has6 = !!t6 || quality.history_us.some((h4) => h4[2] != null);
     const usual = (u4) => u4 != null ? `, usually ${ms2(u4)}` : "";
     return /* @__PURE__ */ a2($2, { children: [
       /* @__PURE__ */ a2("h3", { children: [
         "Ping now ",
-        /* @__PURE__ */ a2("span", { class: `pill ${state.cls}`, children: state.text })
+        /* @__PURE__ */ a2("span", { class: `pill ${state2.cls}`, children: state2.text })
       ] }),
       /* @__PURE__ */ a2("div", { class: "stat", children: [
         /* @__PURE__ */ a2("div", { children: [
@@ -4164,7 +4165,7 @@
   }
   var PART_KIND = { "0x0c": "boot (FAT32)", "0xda": "leatos" };
   var meter = (used, total) => /* @__PURE__ */ a2("div", { class: "fill", children: /* @__PURE__ */ a2("i", { class: "live", style: { width: `${Math.min(100, total ? 100 * used / total : 0).toFixed(1)}%` } }) });
-  var AREA_TEXT = { config: "config", leases: "DHCP leases, RTC mark", images: "stored kernels", blocklst: "blocklist set", log: "log", traffic: "traffic history", clients: "Wi-Fi client history", air: "use of the Wi-Fi channels" };
+  var AREA_TEXT = { config: "config", leases: "DHCP leases, RTC mark", images: "stored kernels", blocklst: "blocklist set", log: "log", traffic: "traffic history", clients: "Wi-Fi client history", air: "use of the Wi-Fi channels", flows: "UniFi traffic history" };
   function showData(d4) {
     $("datacard").hidden = !d4;
     none();
@@ -4733,6 +4734,188 @@
         "How busy a channel is changes all the time: look again when Wi-Fi feels slow. An access point hears others mostly on its own channel, so one that looks free here can be busy. ",
         choose3.length ? "The router may change a channel at night (Settings); you can also set one" : "Nothing is changed by itself unless you turn it on in Settings: set a channel",
         " on the access point's page."
+      ] })
+    ] });
+  }
+
+  // src/pages/unifitraffic.tsx
+  var RANGES = [["1", "24 hours"], ["7", "7 days"], ["30", "30 days"]];
+  var REFRESH_MS = 6e4;
+  var EMPTY_MS = 1e4;
+  var HOUR = 3600;
+  var DAY = 24 * HOUR;
+  var DOWN = "var(--s1)";
+  var UP = "var(--s2)";
+  function barsOf(steps, days, now2) {
+    const len = days === 1 ? 300 : HOUR, near = steps.filter((s4) => s4[0] < days * DAY);
+    if (days < 30) return near.map(([from, , d4, u4, hd, hu]) => ({ from, len: Math.min(len, Math.max(from, 1)), avg: [d4, u4], high: [hd, hu] }));
+    const all = /* @__PURE__ */ new Map();
+    for (const s4 of near) {
+      const t4 = new Date(now2 - s4[0] * 1e3);
+      t4.setHours(t4.getHours() - t4.getHours() % 4, 0, 0, 0);
+      const list = all.get(t4.getTime());
+      if (list) list.push(s4);
+      else all.set(t4.getTime(), [s4]);
+    }
+    return [...all].map(([at, list]) => {
+      const secs2 = Math.max(1, list.reduce((n4, s4) => n4 + s4[1], 0)), from = (now2 - at) / 1e3;
+      const avg2 = (k4) => list.reduce((n4, s4) => n4 + s4[k4] * s4[1], 0) / secs2, high = (k4) => Math.max(...list.map((s4) => s4[k4]));
+      return { from, len: Math.min(4 * HOUR, from), avg: [avg2(2), avg2(3)], high: [high(4), high(5)] };
+    });
+  }
+  var highest = (bars, k4) => bars.reduce((a5, b3) => b3.high[k4] > (a5?.high[k4] ?? 0) ? b3 : a5, null);
+  var period = (b3) => `${when2(b3.from)}–${when2(b3.from - b3.len).split(" ").at(-1)}`;
+  function marks(days, narrow) {
+    const out = [], now2 = Date.now(), t4 = new Date(now2), every = days === 1 ? narrow ? 6 : 3 : days === 7 ? 1 : narrow ? 7 : 3;
+    if (days === 1) t4.setHours(t4.getHours() - t4.getHours() % every, 0, 0, 0);
+    else t4.setHours(0, 0, 0, 0);
+    for (; ; ) {
+      const ago2 = (now2 - t4.getTime()) / 1e3;
+      if (ago2 > days * DAY) return out;
+      out.push([ago2, days === 1 ? t4.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : t4.toLocaleDateString([], days === 7 ? { weekday: "short" } : { day: "numeric", month: "short" })]);
+      if (days === 1) t4.setHours(t4.getHours() - every);
+      else t4.setDate(t4.getDate() - every);
+    }
+  }
+  function Chart2({ bars, days, width, label }) {
+    const W = Math.max(width, 260), H2 = 220, L2 = 74, R = 4, T4 = 10, B3 = 24, span3 = days * DAY;
+    const tops2 = [0, 1].map((k4) => Math.max(0, ...bars.map((b3) => b3.high[k4]))), top = Math.max(1e3, ...tops2);
+    const e4 = 10 ** Math.floor(Math.log10(top)), tick = [1, 2, 4, 6, 8, 10].find((m5) => m5 * e4 >= top) * e4 / 4;
+    const above = Math.max(1, Math.ceil(tops2[0] / tick)), below = Math.max(1, Math.ceil(tops2[1] / tick));
+    const y5 = (v4) => T4 + (H2 - T4 - B3) * (above - v4 / tick) / (above + below), x4 = (ago2) => L2 + (W - L2 - R) * (1 - Math.min(ago2, span3) / span3);
+    const svg = _2(null), tip = _2(null), [at, setAt] = s2(null);
+    const leave2 = () => {
+      setAt(null);
+      tip.current.hidden = true;
+    };
+    const hover2 = (ev2) => {
+      const box = svg.current.getBoundingClientRect(), px = (ev2.clientX - box.left) * W / box.width, i4 = bars.findIndex((b4) => px >= x4(b4.from) && px < x4(b4.from - b4.len));
+      if (i4 < 0) return leave2();
+      const b3 = bars[i4];
+      setAt(i4);
+      tipLines(tip.current, [[null, period(b3)], [DOWN, `Download ${bits(b3.avg[0])}, highest ${bits(b3.high[0])}`], [UP, `Upload ${bits(b3.avg[1])}, highest ${bits(b3.high[1])}`]]);
+      placeTip(tip.current, (x4(b3.from) + x4(b3.from - b3.len)) / 2, box, W);
+    };
+    const path = (of, k4) => bars.filter((b3) => b3[of][k4] > 0).map((b3) => {
+      const a5 = x4(b3.from), w4 = Math.max(x4(b3.from - b3.len) - a5 - (days === 1 ? 0 : 1), 0.8), v4 = Math.max(Math.abs(y5(b3[of][k4]) - y5(0)), 0.5);
+      return `M${a5.toFixed(1)} ${y5(0).toFixed(1)}h${w4.toFixed(1)}v${(k4 ? v4 : -v4).toFixed(1)}h${(-w4).toFixed(1)}z`;
+    }).join("");
+    const ticks = Array.from({ length: above + below + 1 }, (_5, i4) => (i4 - below) * tick), sel2 = at === null ? null : bars[at];
+    return /* @__PURE__ */ a2("div", { class: "chart", children: [
+      /* @__PURE__ */ a2("svg", { ref: svg, style: { height: `${H2}px` }, viewBox: `0 0 ${W} ${H2}`, role: "img", "aria-label": label, onPointerMove: hover2, onPointerLeave: leave2, children: [
+        ticks.map((v4) => /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2("line", { class: "grid", x1: L2, x2: W - R, y1: y5(v4), y2: y5(v4) }),
+          /* @__PURE__ */ a2("text", { x: L2 - 8, y: y5(v4) + 4, "text-anchor": "end", children: v4 ? bits(Math.abs(v4)).replace(/\.0(?= )/, "") : "0" })
+        ] })),
+        [[DOWN, 0], [UP, 1]].map(([fill, k4]) => /* @__PURE__ */ a2($2, { children: [
+          /* @__PURE__ */ a2("path", { d: path("high", k4), style: { fill }, opacity: ".35" }),
+          /* @__PURE__ */ a2("path", { d: path("avg", k4), style: { fill } })
+        ] })),
+        marks(days, W < 520).filter(([ago2]) => x4(ago2) > L2 + 14 && x4(ago2) < W - 18).map(([ago2, text]) => /* @__PURE__ */ a2("text", { x: x4(ago2), y: H2 - 5, "text-anchor": "middle", children: text })),
+        sel2 && /* @__PURE__ */ a2("rect", { x: x4(sel2.from), y: T4, width: Math.max(x4(sel2.from - sel2.len) - x4(sel2.from), 1), height: H2 - T4 - B3, style: { fill: "var(--fg)" }, opacity: ".12" })
+      ] }),
+      /* @__PURE__ */ a2("div", { ref: tip, class: "tip", hidden: true })
+    ] });
+  }
+  var state = { mac: "", of: "all", days: "1", got: null, error: "", askedMs: 0, asking: 0 };
+  function pickFlow(mac, of) {
+    if (state.mac !== mac) state.days = "1";
+    Object.assign(state, { mac, of, got: null, askedMs: 0 });
+  }
+  async function load(draw4) {
+    const mine = ++state.asking, { mac, of, days } = state;
+    state.askedMs = Date.now();
+    try {
+      const { r: r4, j: j4 } = await api("GET", `/api/unifi/traffic?mac=${encodeURIComponent(mac)}&of=${encodeURIComponent(of)}${days === "1" ? "&range=day" : ""}`);
+      if (mine !== state.asking) return;
+      state.error = r4.ok ? "" : j4.error;
+      if (r4.ok && j4.steps) state.got = j4;
+    } catch {
+      if (mine === state.asking) state.error = "The router does not answer.";
+    }
+    if (mine === state.asking) draw4();
+  }
+  var BANDS2 = { ng: "2.4 GHz", na: "5 GHz", "6e": "6 GHz" };
+  function flowName(id, all, port) {
+    if (id === "all") return all;
+    if (/^\d+$/.test(id)) return port(Number(id));
+    const [, a5, b3] = /^(\S+) (.*)$/s.exec(id) ?? [, id, ""];
+    return a5 === "mesh" ? `Mesh link · ${BANDS2[b3] ?? b3}` : `${b3 || "no name"} · ${BANDS2[a5] ?? a5}`;
+  }
+  function TrafficCard({ mac, ap, port, width, draw: draw4 }) {
+    if (state.mac !== mac) pickFlow(mac, "all");
+    const { got, of, days, error } = state, set3 = (f5) => {
+      Object.assign(state, f5, { got: null, askedMs: 0 });
+      draw4();
+    };
+    if (!document.hidden && Date.now() - state.askedMs >= (got?.steps.length ? REFRESH_MS : EMPTY_MS)) load(draw4);
+    const known = (got?.of ?? []).filter((id) => !ap || !/^\d+$/.test(id)), ids = [.../* @__PURE__ */ new Set(["all", ...known, of])];
+    const name2 = (id) => flowName(id, ap ? "All Wi-Fi" : "All ports", port), n4 = Number(days);
+    const bars = got ? barsOf(got.steps, n4, Date.now()) : [], [open, setOpen2] = s2(false);
+    return /* @__PURE__ */ a2("div", { class: "card", id: "unififlow", children: [
+      /* @__PURE__ */ a2("div", { class: "cardhead", children: /* @__PURE__ */ a2("h3", { children: "Traffic" }) }),
+      /* @__PURE__ */ a2("div", { class: "trbar", children: [
+        /* @__PURE__ */ a2(Seg2, { label: "Period", opts: RANGES, value: days, pick: (d4) => set3({ days: d4 }) }),
+        ids.length > 1 && /* @__PURE__ */ a2("label", { class: "flowof", children: [
+          "Show ",
+          /* @__PURE__ */ a2("select", { value: of, onChange: (e4) => set3({ of: e4.currentTarget.value }), children: ids.map((id) => /* @__PURE__ */ a2("option", { value: id, children: name2(id) }, id)) })
+        ] })
+      ] }),
+      error ? /* @__PURE__ */ a2("p", { class: "msg err", children: error }) : !got ? /* @__PURE__ */ a2("p", { class: "hint", children: "Loading…" }) : !bars.length ? /* @__PURE__ */ a2("p", { class: "hint", children: [
+        "Nothing recorded ",
+        of === "all" ? "yet: it starts with the device's next reports, within a minute" : "for it in this period",
+        "."
+      ] }) : /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2("div", { class: "legend", children: [
+          /* @__PURE__ */ a2("span", { children: [
+            /* @__PURE__ */ a2("i", { style: { background: DOWN } }),
+            "Download"
+          ] }),
+          /* @__PURE__ */ a2("span", { children: [
+            /* @__PURE__ */ a2("i", { style: { background: UP } }),
+            "Upload"
+          ] }),
+          /* @__PURE__ */ a2("span", { children: "solid: average, light: highest" })
+        ] }),
+        /* @__PURE__ */ a2(Chart2, { bars, days: n4, width, label: `Traffic of ${name2(of)} over the last ${RANGES.find((r4) => r4[0] === days)[1]}` }),
+        /* @__PURE__ */ a2("p", { class: "uhigh", children: [
+          "Highest: ",
+          [0, 1].map((k4) => {
+            const b3 = highest(bars, k4), arrow = /* @__PURE__ */ a2("i", { class: k4 ? "aup" : "adown", children: k4 ? "↑" : "↓" });
+            return /* @__PURE__ */ a2($2, { children: [
+              /* @__PURE__ */ a2("span", { class: "nowrap", children: [
+                arrow,
+                " ",
+                b3 ? /* @__PURE__ */ a2($2, { children: [
+                  bits(b3.high[k4]),
+                  " ",
+                  /* @__PURE__ */ a2("small", { children: when2(b3.from) })
+                ] }) : "nothing"
+              ] }),
+              " "
+            ] });
+          })
+        ] }),
+        /* @__PURE__ */ a2("details", { onToggle: (e4) => setOpen2(e4.currentTarget.open), children: [
+          /* @__PURE__ */ a2("summary", { children: "Show as a table" }),
+          open && /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { children: [
+            /* @__PURE__ */ a2("thead", { children: /* @__PURE__ */ a2("tr", { children: ["Time", "Download", "Highest", "Upload", "Highest"].map((h4, i4) => /* @__PURE__ */ a2("th", { class: i4 ? "num" : void 0, children: h4 })) }) }),
+            /* @__PURE__ */ a2("tbody", { children: [...bars].reverse().map((b3) => /* @__PURE__ */ a2("tr", { children: [
+              /* @__PURE__ */ a2("td", { children: period(b3) }),
+              [b3.avg[0], b3.high[0], b3.avg[1], b3.high[1]].map((v4) => /* @__PURE__ */ a2("td", { class: "num", children: bits(v4) }))
+            ] }, b3.from)) })
+          ] }) })
+        ] })
+      ] }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: [
+        ap ? "Download goes to the clients, upload comes from them." : "Download goes out of the port, away from the router; upload comes in. All ports: without the one to the router; what goes from one port to another counts as both.",
+        " A gap: the device did not report. ",
+        got && !got.saved && "Kept in memory only: a restart of the router clears it. ",
+        "How long it is kept: ",
+        /* @__PURE__ */ a2("a", { href: "#/unifi/settings", children: "Settings" }),
+        ". Which device used the internet: ",
+        /* @__PURE__ */ a2("a", { href: "#/traffic", children: "Traffic" }),
+        "."
       ] })
     ] });
   }
@@ -5327,6 +5510,11 @@
   var flowSum = (list) => list.reduce((s4, { bps: b3 }) => !b3 ? s4 : [(s4?.[0] ?? 0) + b3[0], (s4?.[1] ?? 0) + b3[1]], null);
   var through = (d4) => away(d4) ? null : isAp(d4) ? flowSum(d4.wifis ?? []) : d4.ports?.some((p4) => p4.uplink) ? flowSum(d4.ports.filter((p4) => p4.up && !p4.uplink)) : null;
   var short = (p4) => !p4.up ? "no link" : p4.speed >= 1e3 ? `${p4.speed / 1e3} G` : `${p4.speed} M`;
+  function choosePort(d4, n4) {
+    openPort = n4;
+    pickFlow(d4.mac, n4 === null ? "all" : String(n4));
+    draw();
+  }
   function Ports({ d: d4 }) {
     const row = devRow(d4.mac), nets2 = netsFor(d4), names = nets2.map((n4) => n4.name);
     const sentPorts = cfgOrig?.unifi?.device?.find((x4) => x4.mac === d4.mac)?.port ?? [];
@@ -5364,10 +5552,7 @@
             disabled: !r4,
             "aria-pressed": !!r4 && n4 === openPort,
             title: [`Port ${n4}`, x4 && speed(x4), at && `connected: ${at}`, x4?.hosts && `${x4.hosts} device${x4.hosts > 1 ? "s" : ""}`, x4?.up && x4.bps && flowTitle(x4.bps), wrong && `not as set: ${wrong}`].filter(Boolean).join(", "),
-            onClick: () => {
-              openPort = openPort === n4 ? null : n4;
-              draw();
-            },
+            onClick: () => choosePort(d4, openPort === n4 ? null : n4),
             children: [
               /* @__PURE__ */ a2("span", { class: "unum", children: [
                 n4,
@@ -5417,10 +5602,7 @@
             ] }),
             p4?.up && p4.bps ? /* @__PURE__ */ a2("span", { class: "hint", children: /* @__PURE__ */ a2(Flow, { bps: p4.bps }) }) : null
           ] }),
-          /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => {
-            openPort = null;
-            draw();
-          }, children: "Close" })
+          /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => choosePort(d4, null), children: "Close" })
         ] }),
         p4?.connected?.length > 0 && /* @__PURE__ */ a2("p", { class: "uplugged", children: [
           "Connected: ",
@@ -5472,8 +5654,8 @@
       ] }) })
     ] });
   }
-  var BANDS2 = { ng: "2.4 GHz", na: "5 GHz", "6e": "6 GHz" };
-  var band = (b3) => BANDS2[b3] ?? (b3 || "–");
+  var BANDS3 = { ng: "2.4 GHz", na: "5 GHz", "6e": "6 GHz" };
+  var band = (b3) => BANDS3[b3] ?? (b3 || "–");
   var isAp = (d4) => !!(d4.radios?.length || d4.wifis?.length);
   var cfgBand = (b3) => b3 === "ng" ? "2.4" : b3 === "na" ? "5" : void 0;
   var CHANNELS = {
@@ -5832,6 +6014,11 @@
       /* @__PURE__ */ a2("div", { class: "card", children: /* @__PURE__ */ a2("p", { class: "hint", children: "This device is not one of this router's." }) })
     ] });
     const [, why] = adoptedState(d4), ap = isAp(d4);
+    const portName = (n4) => {
+      const own = ports.rows.value.find((r4) => r4.orig.mac === d4.mac && r4.orig.port === n4)?.f.name.trim();
+      return `Port ${n4}${own ? ` · ${own}` : ""}${d4.ports?.find((p4) => p4.port === n4)?.uplink ? " (to the router)" : ""}`;
+    };
+    const flow = d4.state === "adopted" && /* @__PURE__ */ a2(TrafficCard, { mac: d4.mac, ap, port: portName, width: ($("unifidevice").clientWidth || 800) - 38, draw }, "flow");
     return /* @__PURE__ */ a2($2, { children: [
       back2,
       /* @__PURE__ */ a2("div", { class: "uhead", children: [
@@ -5843,9 +6030,13 @@
       why && adoptedState(d4)[0] !== "Connected" && /* @__PURE__ */ a2("p", { class: "hint", children: why }),
       ap ? /* @__PURE__ */ a2($2, { children: [
         /* @__PURE__ */ a2(Radios, { d: d4 }),
+        flow,
         /* @__PURE__ */ a2(MeshLinks, { d: d4 }),
         /* @__PURE__ */ a2(Clients, { d: d4 })
-      ] }) : d4.ports?.length ? /* @__PURE__ */ a2(Ports, { d: d4 }) : null,
+      ] }) : d4.ports?.length ? /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2(Ports, { d: d4 }),
+        flow
+      ] }) : null,
       /* @__PURE__ */ a2(DeviceSettings, { d: d4 }),
       /* @__PURE__ */ a2(Details, { d: d4 })
     ] });
@@ -5918,7 +6109,7 @@
   var askedMs = 0;
   var noClients = "";
   var onDisk = true;
-  var period = "1";
+  var period2 = "1";
   async function askClients() {
     const mac = openClient;
     askedMs = Date.now();
@@ -6099,7 +6290,7 @@
       ] }),
       /* @__PURE__ */ a2(MayUse, { mac, aps: (last?.unifi?.devices ?? []).filter(isAp) }),
       older && /* @__PURE__ */ a2("p", { children: /* @__PURE__ */ a2(Seg2, { label: "Period", opts: PERIODS, value: days, pick: (v4) => {
-        period = v4;
+        period2 = v4;
         draw();
       } }) }),
       list && !list.length && /* @__PURE__ */ a2("p", { class: "hint", children: all.length ? "Not seen on your Wi-Fi in this period." : "Not seen on your Wi-Fi in the time that is kept." }),
@@ -6172,7 +6363,7 @@
     if (last?.unifi && Date.now() - askedMs >= ASK_MS && !document.hidden) askClients();
     J(/* @__PURE__ */ a2($2, { children: [
       noClients && /* @__PURE__ */ a2("p", { class: "msg err", children: noClients }),
-      openClient ? /* @__PURE__ */ a2(ClientView, { mac: openClient, list: stays, tries, days: period }, openClient) : seenClients ? /* @__PURE__ */ a2(SeenClients, { list: seenClients, view: seenView }) : null
+      openClient ? /* @__PURE__ */ a2(ClientView, { mac: openClient, list: stays, tries, days: period2 }, openClient) : seenClients ? /* @__PURE__ */ a2(SeenClients, { list: seenClients, view: seenView }) : null
     ] }), $("unifitabclients"));
   }
   var heard = null;
@@ -6213,7 +6404,7 @@
     ] }), $("unifitabchannels"));
   }
   $("unificlear").onclick = async () => {
-    if (!await ask("Delete the Wi-Fi client history?", "Where your devices were so far is deleted, on the disk too. This cannot be undone.", "Delete", true)) return;
+    if (!await ask("Delete the UniFi history?", "Where your devices were and what went through the switches and access points is deleted, on the disk too. This cannot be undone.", "Delete", true)) return;
     let text = "The router does not answer.";
     try {
       const { r: r4, j: j4 } = await api("POST", "/api/unifi/clients/clear");
@@ -6223,6 +6414,7 @@
     $("unificlearmsg").textContent = text;
     seenClients = stays = null;
     askedMs = 0;
+    pickFlow("", "all");
   };
   var login = y2({});
   function hideLogin() {
@@ -9276,9 +9468,9 @@ AllowedIPs = ${allowed}
   };
 
   // src/pages/traffic.tsx
-  var RANGES = [["day", "24 hours"], ["week", "7 days"], ["month", "30 days"]];
-  var REFRESH_MS = 6e4;
-  var EMPTY_MS = 5e3;
+  var RANGES2 = [["day", "24 hours"], ["week", "7 days"], ["month", "30 days"]];
+  var REFRESH_MS2 = 6e4;
+  var EMPTY_MS2 = 5e3;
   var shown4 = { range: "day", net: "", dev: null };
   var recorded = [];
   var report = null;
@@ -9288,6 +9480,7 @@ AllowedIPs = ${allowed}
   var asking = 0;
   var asked2 = 0;
   var busy = false;
+  var unifi = false;
   var amount = (b3) => {
     for (const [f5, u4] of [[1e12, "TB"], [1e9, "GB"], [1e6, "MB"], [1e3, "kB"]]) {
       if (b3 >= f5) {
@@ -9325,9 +9518,9 @@ AllowedIPs = ${allowed}
   function Seg2({ label, opts: opts2, value, pick: pick2 }) {
     return /* @__PURE__ */ a2("div", { class: "seg", role: "group", "aria-label": label, children: opts2.map(([v4, t4]) => /* @__PURE__ */ a2("button", { type: "button", "aria-pressed": v4 === value, onClick: () => pick2(v4), children: t4 }, v4)) });
   }
-  var DOWN = "var(--s1)";
-  var UP = "var(--s2)";
-  function barsOf(cells, steps) {
+  var DOWN2 = "var(--s1)";
+  var UP2 = "var(--s2)";
+  function barsOf2(cells, steps) {
     const bars = Array.from({ length: steps }, () => [0, 0]);
     for (const c4 of cells) if (bars[c4.step]) {
       bars[c4.step][0] += c4.down;
@@ -9335,7 +9528,7 @@ AllowedIPs = ${allowed}
     }
     return bars;
   }
-  function Chart2({ r: r4, bars, H: H2, label }) {
+  function Chart3({ r: r4, bars, H: H2, label }) {
     const W = Math.max(($("traffic").clientWidth || 800) - 38, 260), L2 = 58, R = 4, T4 = 10, B3 = 24, n4 = bars.length;
     const tops2 = [0, 1].map((k4) => Math.max(...bars.map((b3) => b3[k4]))), top = Math.max(1e3, ...tops2);
     const e4 = 10 ** Math.floor(Math.log10(top)), tick = [1, 2, 3, 4, 6, 8, 10].find((m5) => m5 * e4 >= top) * e4 / 2;
@@ -9351,7 +9544,7 @@ AllowedIPs = ${allowed}
       const box = svg.current.getBoundingClientRect(), i4 = Math.floor(((ev2.clientX - box.left) * W / box.width - L2) / bw);
       if (!(i4 >= 0 && i4 < n4)) return leave2();
       setAt(i4);
-      tipLines(tip.current, [[null, stepName(r4, i4, true)], [DOWN, `Download ${amount(bars[i4][0])}`], [UP, `Upload ${amount(bars[i4][1])}`]]);
+      tipLines(tip.current, [[null, stepName(r4, i4, true)], [DOWN2, `Download ${amount(bars[i4][0])}`], [UP2, `Upload ${amount(bars[i4][1])}`]]);
       placeTip(tip.current, L2 + bw * (i4 + 0.5), box, W);
     };
     const every = r4.hours_per_step === 6 ? 4 : r4.steps === 24 ? W < 520 ? 6 : 3 : W < 520 ? 10 : 5;
@@ -9361,7 +9554,7 @@ AllowedIPs = ${allowed}
           /* @__PURE__ */ a2("line", { class: "grid", x1: L2, x2: W - R, y1: y5(v4), y2: y5(v4) }),
           /* @__PURE__ */ a2("text", { x: L2 - 8, y: y5(v4) + 4, "text-anchor": "end", children: amount(Math.abs(v4)) })
         ] })),
-        bars.map((b3, i4) => [DOWN, UP].map((fill, k4) => b3[k4] > 0 ? /* @__PURE__ */ a2("rect", { x: L2 + bw * i4 + (bw - w4) / 2, y: k4 ? y5(0) : y5(b3[0]), width: w4, height: Math.max(Math.abs(y5(b3[k4]) - y5(0)), 0.5), style: { fill } }, `${i4} ${k4}`) : null)),
+        bars.map((b3, i4) => [DOWN2, UP2].map((fill, k4) => b3[k4] > 0 ? /* @__PURE__ */ a2("rect", { x: L2 + bw * i4 + (bw - w4) / 2, y: k4 ? y5(0) : y5(b3[0]), width: w4, height: Math.max(Math.abs(y5(b3[k4]) - y5(0)), 0.5), style: { fill } }, `${i4} ${k4}`) : null)),
         bars.map((_5, i4) => i4 % every ? null : /* @__PURE__ */ a2("text", { x: L2 + bw * (i4 + (r4.hours_per_step === 6 ? 2 : 0.5)), y: H2 - 5, "text-anchor": "middle", children: stepName(r4, i4) }, i4)),
         at === null ? null : /* @__PURE__ */ a2("rect", { x: L2 + bw * at, y: T4, width: bw, height: H2 - T4 - B3, style: { fill: "var(--fg)" }, opacity: ".07" })
       ] }),
@@ -9396,7 +9589,7 @@ AllowedIPs = ${allowed}
           ] })
         ] }),
         open ? /* @__PURE__ */ a2("div", { class: "usemore", children: [
-          /* @__PURE__ */ a2(Chart2, { r: r4, bars: barsOf(cells.filter((c4) => c4.dev === g4.key), r4.steps), H: 160, label: `Traffic of ${g4.name} over time` }),
+          /* @__PURE__ */ a2(Chart3, { r: r4, bars: barsOf2(cells.filter((c4) => c4.dev === g4.key), r4.steps), H: 160, label: `Traffic of ${g4.name} over time` }),
           g4.net === "wireguard" ? /* @__PURE__ */ a2("a", { href: "#/wireguard", children: "Open in WireGuard" }) : g4.net ? /* @__PURE__ */ a2("a", { href: "#/clients", onClick: () => findClient(g4.name), children: "Open in Clients" }) : null
         ] }) : null
       ] }, g4.key);
@@ -9404,14 +9597,14 @@ AllowedIPs = ${allowed}
   }
   function Page({ r: r4 }) {
     const all = cellsOf(r4), nets2 = [.../* @__PURE__ */ new Set([...recorded, ...all.map((c4) => c4.net).filter((x4) => x4).sort()])];
-    const cells = all.filter((c4) => !shown4.net || c4.net === shown4.net), bars = barsOf(cells, r4.steps);
+    const cells = all.filter((c4) => !shown4.net || c4.net === shown4.net), bars = barsOf2(cells, r4.steps);
     const [down, up] = bars.reduce(([d4, u4], b3) => [d4 + b3[0], u4 + b3[1]], [0, 0]);
     return /* @__PURE__ */ a2($2, { children: [
       r4.on ? null : /* @__PURE__ */ a2("p", { class: "hint", children: "Not recorded any more: this is what was counted before." }),
       /* @__PURE__ */ a2("div", { class: "trbar", children: [
-        /* @__PURE__ */ a2(Seg2, { label: "Period", opts: RANGES, value: shown4.range, pick: (range) => {
+        /* @__PURE__ */ a2(Seg2, { label: "Period", opts: RANGES2, value: shown4.range, pick: (range) => {
           shown4.range = range;
-          load();
+          load2();
         } }),
         nets2.length > 1 || shown4.net ? /* @__PURE__ */ a2(
           Seg2,
@@ -9427,20 +9620,20 @@ AllowedIPs = ${allowed}
         /* @__PURE__ */ a2("div", { class: "sum", children: [
           /* @__PURE__ */ a2("div", { children: [
             /* @__PURE__ */ a2("span", { children: [
-              /* @__PURE__ */ a2("i", { style: { background: DOWN } }),
+              /* @__PURE__ */ a2("i", { style: { background: DOWN2 } }),
               "Downloaded"
             ] }),
             /* @__PURE__ */ a2("b", { children: amount(down) })
           ] }),
           /* @__PURE__ */ a2("div", { children: [
             /* @__PURE__ */ a2("span", { children: [
-              /* @__PURE__ */ a2("i", { style: { background: UP } }),
+              /* @__PURE__ */ a2("i", { style: { background: UP2 } }),
               "Uploaded"
             ] }),
             /* @__PURE__ */ a2("b", { children: amount(up) })
           ] })
         ] }),
-        /* @__PURE__ */ a2(Chart2, { r: r4, bars, H: 220, label: "Traffic over time" }),
+        /* @__PURE__ */ a2(Chart3, { r: r4, bars, H: 220, label: "Traffic over time" }),
         /* @__PURE__ */ a2("details", { children: [
           /* @__PURE__ */ a2("summary", { children: "Show as a table" }),
           /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { children: [
@@ -9459,7 +9652,14 @@ AllowedIPs = ${allowed}
       ] }),
       /* @__PURE__ */ a2("div", { class: "card", children: [
         /* @__PURE__ */ a2("h3", { children: "Devices" }),
-        /* @__PURE__ */ a2("p", { class: "hint", children: "Click a device to see when it used the connection." }),
+        /* @__PURE__ */ a2("p", { class: "hint", children: [
+          "Click a device to see when it used the connection.",
+          unifi && /* @__PURE__ */ a2($2, { children: [
+            " How busy a switch port or an access point was: on its page in ",
+            /* @__PURE__ */ a2("a", { href: "#/unifi", children: "UniFi devices" }),
+            "."
+          ] })
+        ] }),
         /* @__PURE__ */ a2(List2, { r: r4, cells })
       ] })
     ] });
@@ -9484,7 +9684,7 @@ AllowedIPs = ${allowed}
       /* @__PURE__ */ a2("p", { class: "hint", children: "Nothing counted yet: the first devices show up here in a few seconds." })
     ] }) : /* @__PURE__ */ a2(Page, { r: r4 }), $("traffic"));
   }
-  async function load() {
+  async function load2() {
     const mine = ++asking;
     asked2 = Date.now();
     busy = true;
@@ -9503,16 +9703,17 @@ AllowedIPs = ${allowed}
     draw2();
   }
   subscribe("status", (s4) => {
+    unifi = !!s4.unifi?.devices?.length;
     if (!visible || busy || !report || !s4.traffic) return;
-    if (s4.traffic.on !== report.on || report.on && !report.cells.length && Date.now() - asked2 >= EMPTY_MS) load();
+    if (s4.traffic.on !== report.on || report.on && !report.cells.length && Date.now() - asked2 >= EMPTY_MS2) load2();
   });
   function openTraffic(on) {
     visible = on;
     clearInterval(timer);
     timer = on ? setInterval(() => {
-      if (!document.hidden) load();
-    }, REFRESH_MS) : null;
-    if (on) load();
+      if (!document.hidden) load2();
+    }, REFRESH_MS2) : null;
+    if (on) load2();
   }
   window.addEventListener("resize", () => {
     if (visible && report) draw2();
@@ -9526,7 +9727,7 @@ AllowedIPs = ${allowed}
     } catch {
     }
     $("trafficmsg").textContent = text;
-    load();
+    load2();
   };
   function renderTrafficSkip(c4) {
     const names = [...(c4.network ?? []).map((n4) => n4.name), ...c4.wireguard ? ["wireguard"] : []];

@@ -49,6 +49,8 @@ pub struct Speeds {
     /// Bytes received and sent, and when that was.
     counts: BTreeMap<Of, (u64, u64)>,
     at_ms: u64,
+    /// How long [`Self::rates`] were measured.
+    gap_ms: u64,
     rates: BTreeMap<Of, Rate>,
 }
 
@@ -81,7 +83,12 @@ impl Speeds {
                 }
             }
         }
-        (self.counts, self.at_ms) = (counts, now_ms);
+        (self.counts, self.at_ms, self.gap_ms) = (counts, now_ms, gap);
+    }
+
+    /// The report heard at `now_ms` gave new speeds, over so many ms.
+    pub fn just(&self, now_ms: u64) -> Option<u64> {
+        (self.at_ms == now_ms && !self.rates.is_empty()).then_some(self.gap_ms)
     }
 
     fn get(&self, of: &Of, now_ms: u64) -> Option<Rate> {

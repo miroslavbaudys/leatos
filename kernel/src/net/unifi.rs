@@ -41,11 +41,12 @@ use core::net::{IpAddr, Ipv4Addr};
 
 use proto_dns::tcp::Slot;
 use proto_http::api::UnifiAct;
-use proto_http::{Method, Parser, json_str};
+use proto_http::{Method, Parser, json_str, query_param};
 use proto_tcp::{Handle, Socket, State, Tcp};
 use ::config::ChooseChannels;
 use unifi_control::air::Band;
 use unifi_control::channel::{self, Look, Why};
+use unifi_control::flow::Flows;
 use unifi_control::history::{DAY_MS, History, ON_MS, Stay};
 use unifi_control::roam::{self, Outcome, Roam};
 use unifi_control::speed::{Rate, Speeds};
@@ -340,6 +341,8 @@ pub struct Unifi {
     ap_keys: ApKeys,
     /// Where Wi-Fi clients were.
     pub seen: history::Seen,
+    /// What went through the devices.
+    pub flows: history::FlowLog,
     /// How busy their channels were.
     pub air: history::AirLog,
     /// Those disconnected because another access point heard them better.
@@ -519,7 +522,7 @@ fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), roam: Roam::default(), roam_ms: 0, sent_away: BTreeMap::new(), let_in: false, choose_ms: CHOOSE_MS, air: history::AirLog::default(), warn: Watch::default(), warn_ms: 0, on_ms: None, reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), flows: history::FlowLog::default(), roam: Roam::default(), roam_ms: 0, sent_away: BTreeMap::new(), let_in: false, choose_ms: CHOOSE_MS, air: history::AirLog::default(), warn: Watch::default(), warn_ms: 0, on_ms: None, reports: 0, announcements: 0 };
         local::ping_bind(PING_IDENT);
         me.reconfigure(hosts, links);
         me
@@ -864,6 +867,11 @@ impl Unifi {
                 self.configure(mac);
             }
             if let Some(d) = self.control.device(mac)
+                && let (Some(r), Some(t)) = (&d.report, d.seen_ms)
+            {
+                self.flows.note(mac, r, &d.speeds, t);
+            }
+            if let Some(d) = self.control.device(mac)
                 && let (Some(r), Some(t)) = (&d.report, d.wifi_ms)
                 && d.seen_ms == Some(t)
             {
@@ -999,6 +1007,28 @@ impl Unifi {
             )
         };
         self.warn.current().chain(self.warn.past()).map(of).collect::<Vec<_>>().join(",")
+    }
+
+    /// `/api/unifi/traffic`: what is known of a device, and one of it (`of`,
+    /// by default all together). Each step: seconds ago it began, how many
+    /// of it were measured, then bit/s down and up: average, highest.
+    pub fn traffic_json(&self, mac: Mac, query: &str) -> String {
+        let now = now_ms().cast_signed();
+        let of = query_param(query, "of").unwrap_or_else(|| "all".into());
+        let fine = query_param(query, "range").as_deref() == Some("day");
+        // Asked to be deleted: gone at once.
+        let none = Flows::default();
+        let flows = if self.flows.clearing() { &none } else { &self.flows.history };
+        let known: Vec<String> = flows.of(mac).map(|o| json_str(&o.id())).collect();
+        let steps: Vec<String> = flows
+            .steps(mac, &of, fine)
+            .iter()
+            .map(|s| {
+                let ((down, up), (high_down, high_up)) = (s.bps(), s.peak());
+                format!("[{},{},{down},{up},{high_down},{high_up}]", (now - s.at_ms).max(0) / 1000, s.ms / 1000)
+            })
+            .collect();
+        format!("{{\"saved\":{},\"of\":[{}],\"steps\":[{}]}}", self.flows.saved(), known.join(","), steps.join(","))
     }
 
     /// `/api/unifi/air`: how busy the channels were. Each entry: seconds
@@ -1386,7 +1416,7 @@ impl Unifi {
         };
         // Asked to be deleted: gone at once.
         let none = History::default();
-        let history = if history::clearing() { &none } else { &self.seen.history };
+        let history = if self.seen.clearing() { &none } else { &self.seen.history };
         let list: Vec<String> = if let Some(mac) = mac {
             let stays = history.client(mac).unwrap_or_default();
             let of = |(i, s): (usize, &Stay)| {
@@ -1401,7 +1431,7 @@ impl Unifi {
             };
             history.clients().filter_map(of).collect()
         };
-        format!("{{\"saved\":{},\"tries\":[{}],\"{}\":[{}]}}", self.seen.saved(), mac.filter(|_| !history::clearing()).map(tries).unwrap_or_default(), if mac.is_some() { "stays" } else { "clients" }, list.join(","))
+        format!("{{\"saved\":{},\"tries\":[{}],\"{}\":[{}]}}", self.seen.saved(), mac.filter(|_| !self.seen.clearing()).map(tries).unwrap_or_default(), if mac.is_some() { "stays" } else { "clients" }, list.join(","))
     }
 
     /// `/api/status` `unifi`; `null` while it is off.

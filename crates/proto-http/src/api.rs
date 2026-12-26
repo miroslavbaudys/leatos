@@ -56,6 +56,9 @@ pub enum Route {
     UnifiChannels,
     /// How busy they were, hour by hour.
     UnifiAir,
+    /// `GET /api/unifi/traffic?mac=…[&of=…][&range=day]`: what went through a
+    /// device.
+    UnifiTraffic([u8; 6]),
     /// `POST /api/unifi/clients/clear`: forget it, on the disk too.
     UnifiClientsClear,
     /// `GET /api/dns/block/test?name=…[&network=…]`: is it blocked.
@@ -195,6 +198,7 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/unifi/clients" => (Get, Route::UnifiClients(None)),
         "/api/unifi/channels" => (Get, Route::UnifiChannels),
         "/api/unifi/air" => (Get, Route::UnifiAir),
+        "/api/unifi/traffic" => (Get, Route::UnifiTraffic([0; 6])),
         "/api/unifi/clients/clear" => (Post, Route::UnifiClientsClear),
         "/api/traffic" => (Get, Route::Traffic),
         "/api/traffic/clear" => (Post, Route::TrafficClear),
@@ -238,6 +242,9 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
             None => Ok(route),
             Some(m) => mac(&m).map(|m| Route::UnifiClients(Some(m))).ok_or((400, "mac= must be a client's MAC address")),
         },
+        Route::UnifiTraffic(_) => {
+            query_param(&head.query, "mac").as_deref().and_then(mac).map(Route::UnifiTraffic).ok_or((400, "mac= must be a device's MAC address"))
+        }
         Route::LogDisk(_) => match query_param(&head.query, "before") {
             None => Ok(route),
             Some(b) => b.parse().map(|b| Route::LogDisk(Some(b))).map_err(|_| (400, "before= must be a batch number")),
@@ -274,6 +281,7 @@ impl Route {
             | Self::UnifiClients(_)
             | Self::UnifiChannels
             | Self::UnifiAir
+            | Self::UnifiTraffic(_)
             | Self::UnifiClientsClear
             | Self::Traffic
             | Self::TrafficClear
@@ -439,6 +447,10 @@ mod tests {
 
     #[test]
     fn a_power_cycle_names_the_port_too() {
+        let traffic = |q: &str| route(&head(Get, &(String::from("/api/unifi/traffic") + q), &[]));
+        let r = traffic("?mac=02:00:00:00:00:08&of=na%20Home&range=day").unwrap();
+        assert_eq!((r, r.access()), (Route::UnifiTraffic(UNIFI), Login));
+        assert!(traffic("").is_err() && traffic("?mac=x").is_err());
         let power = |q: &str| route(&head(Post, &(String::from("/api/unifi/power?mac=02:00:00:00:00:08") + q), &[]));
         let r = power("&port=3").unwrap();
         assert_eq!((r, r.access()), (Route::Unifi(UnifiAct::Power(3), UNIFI), Login));
