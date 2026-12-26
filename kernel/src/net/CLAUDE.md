@@ -277,7 +277,8 @@ browser whose `Accept-Encoding` takes gzip (`proto_http::accepts_gzip`), with `V
     (`disk_health.rs`); `/api/status` `disk_health`. The Disk page's "Disk health" card.
     `POST /api/storage/data/{create,format}[/confirm]` (store op `Data`: the plan, then written;
     `datapart::run`, shared with the CLI); `/api/status` `data` (`datapart::json`: partitions,
-    store and data areas' use); the Disk page's "Disk usage" card.
+    store and data areas' use); the Disk page's "Disk usage" card. `POST
+    /api/storage/enlarge[/confirm]`: `storage enlarge` (docs/upgrades.md §8), not on the page.
   - `POST /api/upgrade` streamed into the staging area; `POST /api/upgrade/persist` (stored as a
     trial, reboot) + `/api/upgrade/confirm|revert`; `POST /api/reboot`.
   - `GET /api/config[.json]`, `GET /api/config/effective[.json]` (boot arguments applied: for moving

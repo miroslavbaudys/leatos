@@ -88,6 +88,10 @@ pub enum Route {
         format: bool,
         confirm: bool,
     },
+    /// `POST /api/storage/enlarge[/confirm]`: a bigger store (docs/upgrades.md §8), as above.
+    StoreEnlarge {
+        confirm: bool,
+    },
 }
 
 /// What to do with a UniFi device.
@@ -214,6 +218,8 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/storage/data/create/confirm" => (Post, Route::DataPartition { format: false, confirm: true }),
         "/api/storage/data/format" => (Post, Route::DataPartition { format: true, confirm: false }),
         "/api/storage/data/format/confirm" => (Post, Route::DataPartition { format: true, confirm: true }),
+        "/api/storage/enlarge" => (Post, Route::StoreEnlarge { confirm: false }),
+        "/api/storage/enlarge/confirm" => (Post, Route::StoreEnlarge { confirm: true }),
         _ => return Err((404, "not found")),
     };
     if head.method != method {
@@ -292,7 +298,8 @@ impl Route {
             | Self::DiskRaw
             | Self::Disk
             | Self::DiskSelfTest(_)
-            | Self::DataPartition { .. } => Access::Login,
+            | Self::DataPartition { .. }
+            | Self::StoreEnlarge { .. } => Access::Login,
             // Every secret in the clear, and the page keeps its session
             // token in the browser: the password is asked again.
             Self::Backup => Access::Password,
@@ -331,7 +338,7 @@ impl Route {
             }
             Self::Unifi(..) => Some("no store: the devices' keys cannot be saved"),
             Self::DiskSelfTest(_) => Some("no store: the self-test runs on the store's disk"),
-            Self::DataPartition { .. } | Self::LogDisk(_) => {
+            Self::DataPartition { .. } | Self::StoreEnlarge { .. } | Self::LogDisk(_) => {
                 Some("no store: the data partition goes on the store's disk")
             }
             _ => None,
@@ -413,6 +420,8 @@ mod tests {
         (Post, "/api/storage/data/create/confirm", Route::DataPartition { format: false, confirm: true }, Login),
         (Post, "/api/storage/data/format", Route::DataPartition { format: true, confirm: false }, Login),
         (Post, "/api/storage/data/format/confirm", Route::DataPartition { format: true, confirm: true }, Login),
+        (Post, "/api/storage/enlarge", Route::StoreEnlarge { confirm: false }, Login),
+        (Post, "/api/storage/enlarge/confirm", Route::StoreEnlarge { confirm: true }, Login),
     ];
 
     const UNIFI: [u8; 6] = [2, 0, 0, 0, 0, 8];
@@ -623,7 +632,7 @@ mod tests {
                 Route::Upgrade => [200, 200, 200, 409, 200],
                 Route::ConfigConfirm | Route::ConfigRevert => [501, 409, 200, 409, 409],
                 Route::UpgradeConfirm | Route::UpgradeRevert => [501, 409, 409, 200, 409],
-                Route::DiskSelfTest(_) | Route::DataPartition { .. } | Route::LogDisk(_) => [501, 409, 200, 200, 200],
+                Route::DiskSelfTest(_) | Route::DataPartition { .. } | Route::StoreEnlarge { .. } | Route::LogDisk(_) => [501, 409, 200, 200, 200],
                 _ => [200; 5],
             };
             assert_eq!(codes, want, "{path} {r:?}");

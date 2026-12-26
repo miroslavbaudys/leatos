@@ -18,6 +18,7 @@
 #   LEATOS_ARCH=x86_64 scripts/enlarge-test.sh    # stored kernels: the loader only, no bigger one fits
 #   ENLARGE_TEST_LOADER=ELF ...                   # an older kernel as the boot partition's
 #   QEMU_STORE_BUS=ahci|nvme ...
+#   ENLARGE_TEST_PORT=N                           # host port of the web API (default 18087)
 #   ENLARGE_TEST_VERBOSE=1 ...                    # print the consoles
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -180,5 +181,20 @@ check "refused" yes "$(said 'not made bigger: partition 4 is in the way')"
 send "storage enlarge yes"
 check "  ... nothing written" "yes 0" "$(said 'nothing written') $(count 'enlarge: step')"
 stop
+
+echo "== over the web API"
+IMG="$WORK/web.img"; cp -c "$BASE" "$IMG" 2>/dev/null || cp "$BASE" "$IMG"
+PORT="${ENLARGE_TEST_PORT:-18087}"
+post() { curl -s -m 60 -o "$WORK/resp" -w '%{http_code}' -X POST "${@:2}" "http://127.0.0.1:$PORT/api/storage/enlarge$1" || true; }
+QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" boot web "$IMG" "mgmt=wan mgmt_pass=test"
+for _ in $(seq 1 "$T"); do [[ "$(post "")" == 401 ]] && break; sleep 1; done
+check "without the password: refused (control)" "401 401" "$(post "") $(post /confirm)"
+check "confirm without the plan: refused (control)" "409 1" "$(post /confirm -u admin:test) $(grep -c 'nothing written' "$WORK/resp")"
+check "the plan" "200 1" "$(post "" -u admin:test) $(grep -c 'would make the store 64 MiB.*"confirm_within_s":60' "$WORK/resp")"
+check "  ... nothing written yet" 0 "$(count 'enlarge: step')"
+check "confirm: done" "200 1" "$(post /confirm -u admin:test) $(grep -c 'the store is 64 MiB: kernels of up to 31 MiB' "$WORK/resp")"
+check "again: refused" "409 1" "$(post "" -u admin:test) $(grep -c '64 MiB already' "$WORK/resp")"
+stop
+check "the disk holds what it held" "$HOLDS" "$(holds "$IMG")"
 
 [[ "$FAILED" == 0 ]] && echo "ENLARGE TEST ($ARCH): PASS" || { echo "ENLARGE TEST ($ARCH): FAIL"; exit 1; }

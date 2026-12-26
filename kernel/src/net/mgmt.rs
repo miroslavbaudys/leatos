@@ -685,9 +685,10 @@ impl Mgmt {
                 )
             }
             (StoreOp::Data(arg), Ok(text)) => {
-                let shown = matches!(arg, cli::StorageArg::Create { yes: false } | cli::StorageArg::Format { yes: false });
+                let shown = matches!(arg, cli::StorageArg::Create { yes: false } | cli::StorageArg::Format { yes: false } | cli::StorageArg::Enlarge { yes: false });
                 if !shown {
-                    println!("  mgmt            : data partition: {}", text.lines().next().unwrap_or(""));
+                    let what = if matches!(arg, cli::StorageArg::Enlarge { .. }) { "storage" } else { "data partition" };
+                    println!("  mgmt            : {what}: {}", text.lines().next().unwrap_or(""));
                 }
                 (
                     200,
@@ -1093,6 +1094,10 @@ impl Mgmt {
             Route::DataPartition { format, confirm: yes } => {
                 let arg = if format { cli::StorageArg::Format { yes } } else { cli::StorageArg::Create { yes } };
                 self.op = Some((Some(i), StoreOp::Data(arg)));
+                self.op_busy = true;
+            }
+            Route::StoreEnlarge { confirm: yes } => {
+                self.op = Some((Some(i), StoreOp::Data(cli::StorageArg::Enlarge { yes })));
                 self.op_busy = true;
             }
             Route::LogDisk(before) => {

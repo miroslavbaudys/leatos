@@ -175,7 +175,8 @@ reset boots it again).
 Built in QEMU 2026-12-26, not run on a router yet. Routers installed before 2026-12-26 have a
 16 MiB store, whose kernel slots hold 7 MiB. `storage enlarge` on the CLI shows the change,
 `storage enlarge yes` (within a minute) makes the store 64 MiB with slots of 31 MiB
-(`config_store::enlarge`).
+(`config_store::enlarge`). Without a console: `POST /api/storage/enlarge` (password), then
+`/api/storage/enlarge/confirm`.
 
 It grows into the start of the data partition, 48 MiB of the `blocklst` area, of which a blocklist
 set uses a few. The other areas keep their sectors on the disk; only their numbers in the data

@@ -1135,7 +1135,7 @@ pub async fn run(
                 },
                 StoreOp::Unifi(act, mac, key) => unifi_op(st, &mut services, *act, *mac, *key).await.map(|()| (String::new(), None)),
                 // Long ones: DNS and DHCP are served meanwhile.
-                StoreOp::SaveImage(_) | StoreOp::LogRead(_) => serve_during(store_op(st, &op), &mut hosts, &mut services, sh).await,
+                StoreOp::SaveImage(_) | StoreOp::LogRead(_) | StoreOp::Data(cli::StorageArg::Enlarge { yes: true }) => serve_during(store_op(st, &op), &mut hosts, &mut services, sh).await,
                 _ => store_op(st, &op).await,
             };
             if let (
