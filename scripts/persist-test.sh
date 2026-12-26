@@ -80,7 +80,7 @@ trial_now() { status '"-" if d["image"]["trial"] is None else d["image"]["trial"
 strip() { # elf out
   local objcopy
   objcopy="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-objcopy"
-  if [[ -x "$objcopy" ]]; then "$objcopy" --strip-debug "$1" "$2"; else cp "$1" "$2"; fi
+  if [[ -x "$objcopy" ]]; then "$objcopy" --strip-all "$1" "$2"; else cp "$1" "$2"; fi
 }
 build() { # features out
   local args=(build -p leatos-kernel --target "$TARGET" --release --quiet)

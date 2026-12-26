@@ -141,11 +141,12 @@ args=(build -p leatos-kernel --target "$ARCH-unknown-none" --quiet)
 [[ -n "$FEATURES" ]] && args+=(--features "$FEATURES")
 cargo "${args[@]}"
 ELF="target/$ARCH-unknown-none/$PROFILE/leatos"
-# Strip debug info (aarch64 release: 93 -> 5.9 MB) when llvm-objcopy is available.
+# Without debug info and symbols (aarch64 release: 120 -> 6.4 MB; a store slot takes 7.3) when
+# llvm-objcopy is available. The router reads neither; gdb takes them from $ELF.
 OBJCOPY="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-objcopy"
 UPLOAD="$(mktemp -t leatos-upload.XXXXXX)"
 trap 'rm -f "$UPLOAD" "$TUNSTATE"' EXIT
-if [[ -x "$OBJCOPY" ]]; then "$OBJCOPY" --strip-debug "$ELF" "$UPLOAD"; else cp "$ELF" "$UPLOAD"; fi
+if [[ -x "$OBJCOPY" ]]; then "$OBJCOPY" --strip-all "$ELF" "$UPLOAD"; else cp "$ELF" "$UPLOAD"; fi
 CRC="$(python3 -I -c 'import sys,zlib; print("%08x" % zlib.crc32(open(sys.argv[1],"rb").read()))' "$UPLOAD")"
 SIZE="$(wc -c <"$UPLOAD" | tr -d ' ')"
 

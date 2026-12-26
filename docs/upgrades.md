@@ -23,7 +23,7 @@ reflashing the disk for every new kernel.
   (any kernel from this change on does).
 - **`images` area** of the store (docs/config-and-storage.md §2): two
   slots, A and B, about 7 MiB each on the 16 MiB store partition (a
-  stripped release kernel for aarch64 is 5.9 MB, 2026-12-21). A record's payload is the
+  release kernel for aarch64 is 6.4 MB without symbols, 2026-12-26). A record's payload is the
   kernel ELF (record schema version 1, `upgrade::IMAGE_FORMAT`), with the
   record's CRC-32 over it. Writes follow the store's rules: the slot
   that is not current, payload first, header last, read back, so a power

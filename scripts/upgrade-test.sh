@@ -67,7 +67,7 @@ ARCH="${LEATOS_ARCH:-x86_64}"
 cargo build -p leatos-kernel --target "$ARCH-unknown-none" --release --quiet
 ELF="$CARGO_OUT/$ARCH-unknown-none/release/leatos"
 OBJCOPY="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-objcopy"
-if [[ -x "$OBJCOPY" ]]; then "$OBJCOPY" --strip-debug "$ELF" "$WORK/new.elf"; else cp "$ELF" "$WORK/new.elf"; fi
+if [[ -x "$OBJCOPY" ]]; then "$OBJCOPY" --strip-all "$ELF" "$WORK/new.elf"; else cp "$ELF" "$WORK/new.elf"; fi
 cp "$ELF" "$WORK/boot.elf" # boot a copy: the build may change under us
 CRC="$(python3 -I -c 'import sys,zlib; print("%08x" % zlib.crc32(open(sys.argv[1],"rb").read()))' "$WORK/new.elf")"
 # log=console: the uploaded kernels get ARGS as their command line, and
