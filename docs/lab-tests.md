@@ -358,6 +358,17 @@ Every query is for a new name under `servers.isp.example`.
   `LAB_WG_SITE=control` (posted without the subnet: out of the WAN, masqueraded): the first
   check fails. 2026-12-07: passes on aarch64 HVF, TCG, `LAB_PPPOE=pap`, x86_64 `QEMU_SMP=4
   QEMU_NIC=igb`; the control fails the first check only.
+- Client of a VPN server (docs/wireguard-client.md, `LAB_WG_CLIENT=on`, the default with
+  `LAB_WG=1`): the ISP's wg1 has 172.16.0.1/24 and takes only 172.16.0.10 from the router, while
+  the ISP routes 192.168.1.0/24 to wg0 (as if another client had the same LAN). The client adds
+  a peer for wg1 with `address = "172.16.0.10"`, live: wg1 must record a handshake with no traffic
+  sent, `http://172.16.0.1/cgi-bin/ip` must see 172.16.0.10 and a ping be answered, 192.0.2.80
+  must still see the WAN address; without the peer the fetch leaves by the WAN. Control
+  `LAB_WG_CLIENT=control` (posted without `address`): no handshake by itself, and wg1 drops the
+  client's LAN address. List: `scripts/matrix/wg-client.txt`. 2026-12-26: passes on aarch64 HVF,
+  `QEMU_SMP=4`, TCG, `LAB_PPPOE=pap`, x86_64 `QEMU_SMP=4 QEMU_NIC=igb` (shaped; with
+  `LAB_SHAPE_KBIT=0` the `wg cake` check fails there, before this change too: 2.1 ms); the
+  control fails as described.
 - Endpoint by name (docs/wireguard-site.md §6, `LAB_WG_NAME=on`, the default with
   `LAB_WG=1`): the ISP's second WireGuard interface wg1 (UDP 51821, no endpoint of its own)
   and `wg2.isp.example` in its DNS; the client adds a peer for wg1 with that name as endpoint,

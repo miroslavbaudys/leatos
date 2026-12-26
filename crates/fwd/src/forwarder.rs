@@ -752,6 +752,26 @@ pub struct Forwarder {
     addr_zones: AddrZones,
     /// The networks' internet through a tunnel peer ([`Forwarder::set_uplink`]).
     uplink: Option<Uplink>,
+    /// Tunnel peers this router is a client of ([`Forwarder::set_client_peers`]).
+    client_peers: ClientPeers,
+}
+
+/// A tunnel peer (a VPN server) this router is one client of
+/// (docs/wireguard-client.md): what the networks send to `nets` leaves
+/// masqueraded to `addr`, the only address the server takes from us.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientPeer {
+    /// Our address on the server's network.
+    pub addr: Ipv4Addr,
+    /// The peer's prefixes, routed into the tunnel
+    /// ([`Forwarder::set_tunnel_routes`]).
+    pub nets: Vec<(Ipv4Addr, u8)>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ClientPeers {
+    ifx: IfIndex,
+    peers: Vec<ClientPeer>,
 }
 
 /// The networks' internet through a WireGuard peer (docs/wireguard-uplink.md):
@@ -1214,6 +1234,7 @@ impl Forwarder {
             martians: true,
             addr_zones: AddrZones::default(),
             uplink: None,
+            client_peers: ClientPeers::default(),
         }
     }
 
@@ -1489,6 +1510,27 @@ impl Forwarder {
         });
     }
 
+    /// The tunnel peers on `ifx` this router is a client of
+    /// ([`ClientPeer`]). Tracked flows whose NAT address changes:
+    /// [`Forwarder::recheck`].
+    pub fn set_client_peers(&mut self, ifx: IfIndex, mut peers: Vec<ClientPeer>) {
+        use crate::route::RouteAddr;
+        for n in peers.iter_mut().flat_map(|p| &mut p.nets) {
+            *n = (n.0.masked(n.1), n.1.min(32));
+        }
+        self.client_peers = ClientPeers { ifx, peers };
+    }
+
+    /// The VPN server `a` on `ifx` belongs to, if this router is its client
+    /// (and the tunnel is up: it has an address).
+    fn client_peer(&self, ifx: IfIndex, a: Ipv4Addr) -> Option<&ClientPeer> {
+        let c = &self.client_peers;
+        if c.ifx != ifx || c.peers.is_empty() || self.ifs[ifx as usize].addr.is_none() {
+            return None;
+        }
+        c.peers.iter().find(|p| p.nets.iter().any(|&n| in_net(a, Some(n))))
+    }
+
     /// `a` on `ifx` is the uplink's side ([`Uplink`]): the tunnel has an
     /// address, and `a` is in no other peer's prefix, nor the uplink peer's
     /// own address in the tunnel's subnet.
@@ -1514,7 +1556,9 @@ impl Forwarder {
 
     /// Interface `ifx` as seen by a packet from or to `a` on it: its zone
     /// is `a`'s ([`Forwarder::set_addr_zones`]); on the uplink's side it is
-    /// the WAN (role `Wan`, the WAN's zone, NAT to the tunnel address).
+    /// the WAN (role `Wan`, the WAN's zone, NAT to the tunnel address), on a
+    /// [`ClientPeer`]'s like it (role `Wan`, NAT to our address there), in
+    /// the peer's zone.
     fn at4(&self, ifx: IfIndex, a: Ipv4Addr) -> Interface {
         let mut i = self.ifs[ifx as usize];
         if self.uplink_side(ifx, a) {
@@ -1523,6 +1567,10 @@ impl Forwarder {
                 i.zone = w.zone;
             }
             return i;
+        }
+        if let Some(p) = self.client_peer(ifx, a) {
+            i.role = Role::Wan;
+            i.addr = Some((p.addr, 32));
         }
         if self.addr_zones.ifx == Some(ifx)
             && let Some(&(_, _, z)) = self.addr_zones.v4.iter().find(|&&(p, l, _)| in_net(a, Some((p, l))))
@@ -1779,6 +1827,9 @@ impl Forwarder {
         if self.uplink_side(ingress, src) {
             // The uplink's side is the internet: the WAN's check.
             return self.wan_antispoof && self.spoofed_from_wan(&self.at4(ingress, src), src);
+        }
+        if self.client_peer(ingress, src).is_some_and(|p| p.addr == src) {
+            return true; // our own address there
         }
         let iface = &self.ifs[ingress as usize];
         let inside = |(a, l): (Ipv4Addr, u8)| broadcast_of(a, l) == broadcast_of(src, l);
@@ -2546,7 +2597,9 @@ impl Forwarder {
     pub fn take_traffic(&mut self, out: &mut Vec<Traffic>) {
         for id in 0..self.ct.slots() {
             let Some((c, n)) = self.ct.uncounted(id) else { continue };
-            let outside = |a| self.routes.lookup(a).map(|r| self.at4(r.egress, a).role == Role::Wan);
+            // (A VPN server's network is no internet.)
+            let outside =
+                |a| self.routes.lookup(a).map(|r| self.at4(r.egress, a).role == Role::Wan && self.client_peer(r.egress, a).is_none());
             if let Some(t) = Traffic::new(c, n, outside) {
                 if out.len() == out.capacity() {
                     return;
@@ -2635,7 +2688,8 @@ impl Forwarder {
             || self
                 .ifs
                 .iter()
-                .any(|i| i.addr.is_some_and(|(a, _)| a == dst));
+                .any(|i| i.addr.is_some_and(|(a, _)| a == dst))
+            || self.client_peers.peers.iter().any(|p| p.addr == dst);
 
         // A later fragment reaching here has no recorded first one (the
         // datapath forwards the others: [`Self::forward_fragment`]); a
@@ -2731,6 +2785,12 @@ impl Forwarder {
                         DropReason::Unsupported
                     });
                 };
+                // A VPN server knows only our address there: nothing it sends
+                // to another one is meant for us, whatever its zone may do
+                // (and the answers would leave from another address).
+                if dnat.is_none() && self.client_peer(ingress, t.src).is_some() {
+                    return self.drop(DropReason::Firewall);
+                }
                 let ports = matches!(t.proto, PROTO_TCP | PROTO_UDP).then_some(t.dport);
                 // A port forward or redirect lets its connections in (no
                 // rule or zone needed, like OpenWrt redirects).
@@ -2793,7 +2853,9 @@ impl Forwarder {
                         // A port forward's target going out: from its
                         // forwarded port, so a peer it contacts can also
                         // connect to the forward (one connection, no clash).
-                        let port = nat_ip.and_then(|_| {
+                        // Only from the WAN address: the forward is there,
+                        // and so is its shard ([`shard_of`]).
+                        let port = nat_ip.filter(|&a| Some(a) == self.wan_addr()).and_then(|_| {
                             let fwds = &self.policy.as_ref()?.forwards;
                             fwds.iter().find_map(|f| f.wan_port(t.proto, t.src, t.sport))
                         });
@@ -4136,6 +4198,130 @@ mod tests {
         fw.set_tunnel_routes(TUN, &[], &[]);
         assert_eq!(fw.recheck(), 3, "both flows to the site (no NAT, now out of the WAN) and the one from it");
         assert_eq!(site_syn(&mut fw, LAN, LAN_MAC, HOST, SITE, 7006), Ok((WAN, ROUTER_WAN)));
+    }
+
+    // ---- Client of a VPN server (docs/wireguard-client.md) ---------------
+
+    /// Our address on the server's network, SITE/24.
+    const OURS: Ipv4Addr = Ipv4Addr::new(172, 16, 5, 10);
+
+    fn client_of(fw: &mut Forwarder, addr: Ipv4Addr) {
+        fw.set_tunnel_routes(TUN, &[(SITE, 24)], &[]);
+        fw.set_client_peers(TUN, vec![ClientPeer { addr, nets: vec![(SITE, 24)] }]);
+    }
+
+    #[test]
+    fn client_peer_sees_one_address_and_its_answers_come_back() {
+        let mut fw = tunneled();
+        client_of(&mut fw, OURS);
+        for (ifx, mac, host) in [(LAN, LAN_MAC, HOST), (GUEST, GUEST_MAC, GUEST_HOST)] {
+            if ifx == GUEST {
+                fw.set_zone(GUEST, 1); // the LAN's zone, may reach the tunnel
+            }
+            let mut f = tcp_frame(mac, host, SITE, 7000, 22, TCP_SYN);
+            let Verdict::Forward { egress: TUN, len, .. } = run(&mut fw, 0, ifx, &mut f) else { panic!("{host} not forwarded") };
+            assert!(checksums_ok(&f[..len]));
+            let v = view(&f[..len]);
+            assert_eq!((v.src(&f), v.dst(&f)), (OURS, SITE));
+            let mut r = tcp_frame(TUN_MAC, SITE, OURS, 22, wire::get16(&f, v.l4), TCP_SYN | TCP_ACK);
+            let Verdict::Forward { egress, len, .. } = run(&mut fw, 1, TUN, &mut r) else { panic!("answer to {host} not forwarded") };
+            let v = view(&r[..len]);
+            assert_eq!((egress, v.dst(&r), wire::get16(&r, v.l4 + 2)), (ifx, host, 7000));
+        }
+        // The internet as before.
+        assert_eq!(site_syn(&mut fw, LAN, LAN_MAC, HOST, SERVER, 7001), Ok((WAN, ROUTER_WAN)));
+        // Another peer's side has its own address and role.
+        assert_eq!(fw.at4(TUN, PHONE).role, Role::Lan);
+    }
+
+    #[test]
+    fn client_peer_opens_nothing_whatever_its_zone() {
+        // The tunnel is in the LAN's zone, which may do everything.
+        let mut fw = tunneled();
+        client_of(&mut fw, OURS);
+        assert_eq!(site_syn(&mut fw, TUN, TUN_MAC, SITE, HOST, 7100), Err(DropReason::Firewall), "to the LAN");
+        assert_eq!(site_syn(&mut fw, TUN, TUN_MAC, SITE, SERVER, 7101), Err(DropReason::Firewall), "to the internet");
+        assert_eq!(site_syn(&mut fw, TUN, TUN_MAC, OURS, HOST, 7102), Err(DropReason::Spoofed), "as ourselves");
+        // Control: a site (no address of ours) in that zone may.
+        fw.set_client_peers(TUN, vec![]);
+        assert_eq!(site_syn(&mut fw, TUN, TUN_MAC, SITE, HOST, 7103), Ok((LAN, SITE)));
+    }
+
+    #[test]
+    fn client_address_is_the_router() {
+        let mut fw = tunneled();
+        client_of(&mut fw, OURS);
+        let mut f = tcp_frame(LAN_MAC, HOST, OURS, 7200, 80, TCP_SYN);
+        assert_eq!(run(&mut fw, 0, LAN, &mut f), Verdict::Local, "not into the tunnel, to come back");
+        let mut f = tcp_frame(TUN_MAC, SITE, OURS, 7201, 80, TCP_SYN);
+        assert_eq!(run(&mut fw, 0, TUN, &mut f), Verdict::Local, "no flow: the input policy decides (none here)");
+    }
+
+    #[test]
+    fn client_address_changed_or_gone_moves_the_tracked_flows() {
+        let mut fw = tunneled();
+        fw.set_tunnel_routes(TUN, &[(SITE, 24)], &[]);
+        assert_eq!(site_syn(&mut fw, LAN, LAN_MAC, HOST, SITE, 7300), Ok((TUN, HOST)));
+        client_of(&mut fw, OURS);
+        assert_eq!(fw.recheck(), 1, "the flow without NAT");
+        assert_eq!(site_syn(&mut fw, LAN, LAN_MAC, HOST, SITE, 7301), Ok((TUN, OURS)));
+        assert_eq!(fw.recheck(), 0, "nothing changed");
+        let other = Ipv4Addr::new(172, 16, 5, 11);
+        client_of(&mut fw, other);
+        assert_eq!(fw.recheck(), 1, "the flow from the old address");
+        assert_eq!(site_syn(&mut fw, LAN, LAN_MAC, HOST, SITE, 7302), Ok((TUN, other)));
+        fw.set_client_peers(TUN, vec![]);
+        assert_eq!(fw.recheck(), 1);
+        assert_eq!(site_syn(&mut fw, LAN, LAN_MAC, HOST, SITE, 7303), Ok((TUN, HOST)));
+    }
+
+    /// A flow to a VPN server's network and its answers meet in one shard,
+    /// also from a port forward's target (whose WAN port is not used there).
+    #[test]
+    fn client_peer_flows_keep_one_shard() {
+        let forwards = [PortForward { protos: proto::TCP | proto::UDP, ..fwd(8443, 8443, Some(443), None, true) }];
+        let internal = [(ROUTER_LAN, 24), (ROUTER_TUN, 24)];
+        let hints = ShardHints { internal: &internal, routed: &[], wan: Some(ROUTER_WAN), forwards: &forwards, redirects: &[], hashed_ports: false };
+        let mut fws = shards();
+        for fw in &mut fws {
+            with_forwards(fw, forwards.to_vec());
+            let t = fw.add_interface(Interface { mac: TUN_MAC, addr: Some((ROUTER_TUN, 24)), role: Role::Lan, zone: 1 });
+            fw.set_tunnel_routes(t, &[(SITE, 24)], &[]);
+            fw.set_client_peers(t, vec![ClientPeer { addr: OURS, nets: vec![(SITE, 24)] }]);
+        }
+        let mut used = [false; SHARDS];
+        for i in 0..64u16 {
+            let (tun, sport) = (fws[0].client_peers.ifx, if i < 32 { 5000 + i } else { 443 });
+            let host = Ipv4Addr::new(172, 16, 5, 100 + i as u8);
+            let mut f = to(LAN_MAC, ipv4_frame(NAS, host, PROTO_UDP, 64, &udp_datagram(NAS, host, sport, 53, b"q")));
+            let len = f.len() - 64;
+            let k = shard_of(Role::Lan, &f[..len], SHARDS, 42, &hints);
+            used[k] = true;
+            let Verdict::Forward { egress, len, .. } = fws[k].process(0, LAN, &mut f, len) else { panic!("out {i}") };
+            assert_eq!((egress, ports(&f[..len]).0), (tun, OURS));
+            let nat = ports(&f[..len]).1;
+            let mut r = to(TUN_MAC, ipv4_frame(host, OURS, PROTO_UDP, 64, &udp_datagram(host, OURS, 53, nat, b"a")));
+            let len = r.len() - 64;
+            assert_eq!(shard_of(Role::Wan, &r[..len], SHARDS, 42, &hints), k, "answer {i} (port {sport} as {nat})");
+            let Verdict::Forward { egress: LAN, len, .. } = fws[k].process(1, tun, &mut r, len) else { panic!("in {i}") };
+            assert_eq!(ports(&r[..len]), (host, 53, NAS, sport));
+        }
+        assert!(used.iter().filter(|&&u| u).count() > 1, "one shard proves nothing");
+    }
+
+    /// Two places with the same LAN, clients of one server: it sees two
+    /// addresses, never the LAN's.
+    #[test]
+    fn two_clients_with_the_same_lan_do_not_clash() {
+        let seen: Vec<_> = [OURS, Ipv4Addr::new(172, 16, 5, 11)]
+            .into_iter()
+            .map(|a| {
+                let mut fw = tunneled();
+                client_of(&mut fw, a);
+                site_syn(&mut fw, LAN, LAN_MAC, HOST, SITE, 7400).unwrap().1
+            })
+            .collect();
+        assert_eq!(seen, [OURS, Ipv4Addr::new(172, 16, 5, 11)]);
     }
 
     #[test]

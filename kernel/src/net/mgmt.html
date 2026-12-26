@@ -846,7 +846,7 @@
     <form class="card cfg" autocomplete="off" id="wgpeerform">
       <div class="cardhead"><div><h3>Peers</h3><p class="hint">Click a peer to edit it.</p></div><button type="button" id="addwgpeer">+ Add peer…</button></div>
       <div class="tw"><table id="wgpeers"></table></div>
-      <p class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel; a subnet there (e.g. the office's 192.168.2.0/24) is routed to the peer without NAT (site-to-site), and the peer's own zone (Firewall zone) limits what it reaches. Endpoint: only for the router to start the session, an address or a host name with its port (office.example.net:51820, looked up again when it changes). Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</p>
+      <p class="hint">Makes a key pair in this browser and shows the device's config (text and QR code for the WireGuard app); the device's private key is never sent to the router. Allowed IPs: what the peer may send from, usually its address in the tunnel; a subnet there (e.g. the office's 192.168.2.0/24) is routed to the peer without NAT (site-to-site), and the peer's own zone (Firewall zone) limits what it reaches. Endpoint: only for the router to start the session, an address or a host name with its port (office.example.net:51820, looked up again when it changes). Our address there: for a VPN server this router is one client of, the Address of the client config it gave you; every network here then reaches the peer's Allowed IPs (e.g. 172.16.0.0/24) from that one address, the internet stays as it is, and the peer opens nothing here. Give the server this router's public key (Status), it needs no route to your networks. Uplink: the networks' internet (IPv4) goes through this peer, e.g. a VPS, from the router's tunnel address; it needs an endpoint, and while it is down those networks have no internet. The WAN's own subnet, the router's own traffic and IPv6 stay on the WAN.</p>
     </form>
   </section>
 
@@ -6933,6 +6933,7 @@
       endpoint: p4.endpoint ?? "",
       keepalive: p4.keepalive || "",
       zone: p4.zone ?? "",
+      address: p4.address ?? "",
       uplink: !!p4.uplink,
       uplink_networks: p4.uplink_networks ?? [],
       preshared_key: ""
@@ -6947,6 +6948,9 @@
       else delete o5.endpoint;
       if (f5.zone) o5.zone = f5.zone;
       else delete o5.zone;
+      const ours2 = f5.address.trim().replace(/\/\d+$/, "");
+      if (ours2) o5.address = ours2;
+      else delete o5.address;
       if (f5.uplink) {
         o5.uplink = true;
         if (f5.uplink_networks.length) o5.uplink_networks = f5.uplink_networks;
@@ -6980,6 +6984,9 @@
               r4.f.uplink ? /* @__PURE__ */ a2($2, { children: [
                 " ",
                 /* @__PURE__ */ a2("span", { class: "pill", children: "uplink" })
+              ] }) : r4.f.address.trim() ? /* @__PURE__ */ a2($2, { children: [
+                " ",
+                /* @__PURE__ */ a2("span", { class: "pill", children: "client" })
               ] }) : null
             ] }),
             /* @__PURE__ */ a2("td", { class: "mono", children: words(r4.f.allowed_ips).join(", ") || "–" }),
@@ -7005,6 +7012,10 @@
             /* @__PURE__ */ a2("label", { children: [
               "Endpoint (optional)",
               /* @__PURE__ */ a2(Text, { k: "endpoint", placeholder: "host:port", spellcheck: false })
+            ] }),
+            /* @__PURE__ */ a2("label", { children: [
+              "Our address there (optional)",
+              /* @__PURE__ */ a2(Text, { k: "address", placeholder: "as a VPN client", spellcheck: false })
             ] }),
             /* @__PURE__ */ a2("label", { children: [
               "Keepalive (s)",

@@ -617,6 +617,7 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
 # endpoint = "198.51.100.7:51820"  # only for the router to start (site-to-site); also
 #                              # a name: "office.example.net:51820" (resolved, M24)
 # keepalive = 25               # persistent keepalive, seconds
+# address = "172.16.0.10"      # our address at a VPN server: the router is its client (M33)
 # zone = "vpn"                 # this peer's zone; default wireguard.zone
 # uplink = true                # the networks' internet through this peer (M23, needs an
 #                              # IPv4 or name endpoint; at most one; keepalive 25)
@@ -626,6 +627,9 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
   the tunnel's subnet (and IPv6 prefix) is routed into the tunnel to that peer, without NAT
   (site-to-site). Checked apart from the networks, the WAN's static subnet, the other peers and
   the `[[route]]` destinations.
+- **Client of a VPN server** (M33, docs/wireguard-client.md): `address` = our address on the
+  server's network. The networks reach the peer's `allowed_ips` masqueraded to it, the peer opens
+  nothing here, the router keeps the session up. Needs an `endpoint`; not with `uplink`.
 - **Uplink** (M23, docs/wireguard-uplink.md): `uplink = true`
   sends the networks' IPv4 internet through that peer, masqueraded to the router's tunnel
   address; `uplink_networks` limits it to some networks. Checked: an IPv4 or name `endpoint`, one

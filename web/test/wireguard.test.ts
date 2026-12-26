@@ -48,6 +48,16 @@ test("an edited card reads back edited, and its fields follow the new name", () 
   assert.deepEqual(readWg().peer, [{ name: "tablet", public_key: KEY1, allowed_ips: ["10.99.0.4/32", "fd00::4/128"] }]);
 });
 
+test("our address at a VPN server: as its config has it, a mark, and gone when emptied", () => {
+  const vps = { name: "vps", public_key: KEY1, allowed_ips: ["172.16.0.0/24"], endpoint: "198.51.100.7:51820" };
+  renderWg(server([{ ...vps, address: "172.16.0.10" }]));
+  assert.deepEqual(readWg().peer, [{ ...vps, address: "172.16.0.10" }]);
+  type(field(cards()[0], "address"), " 172.16.0.11/24 ");
+  assert.deepEqual(readWg().peer, [{ ...vps, address: "172.16.0.11" }]);
+  type(field(cards()[0], "address"), "");
+  assert.deepEqual(readWg().peer, [vps]);
+});
+
 test("uplink off drops its networks; Remove drops the peer; no peers, no list", () => {
   renderWg(server([{ name: "office", public_key: KEY2, allowed_ips: [], uplink: true, uplink_networks: ["lan"] }]));
   tick(field(cards()[0], "uplink"), false);

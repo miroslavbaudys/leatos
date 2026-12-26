@@ -657,6 +657,7 @@ impl Datapath {
                 others: u.others.clone(),
                 own: u.own.clone(),
             }));
+            f.set_client_peers(t as IfIndex, n.client_peers.clone());
             f.set_gua6(t as IfIndex, n.tunnel.and_then(|x| x.addr6));
         }
         self.sh.wg.mtu_configured.store(n.tunnel.and_then(|x| x.mtu).unwrap_or(0), Ordering::Relaxed);
@@ -708,8 +709,11 @@ impl Datapath {
                 .iter()
                 .filter(|&&(_, _, via)| n.nets.iter().any(|x| fwd_inside(x.addr, via)))
                 .map(|&(dst, len, _)| (dst, len))
-                // Subnets behind tunnel peers: inside too.
-                .chain(n.tunnel_routes4.iter().copied().filter(|_| n.tunnel.is_some()))
+                // Subnets behind tunnel peers: inside too, but not a VPN
+                // server's (masqueraded, so sharded like the internet).
+                .chain(n.tunnel_routes4.iter().copied().filter(|r| {
+                    n.tunnel.is_some() && !n.client_peers.iter().any(|p| p.nets.contains(r))
+                }))
                 .collect(),
             forwards: n.policy.forwards,
             redirects: n.policy.redirects,
@@ -1099,9 +1103,11 @@ impl Datapath {
                         pkt = p;
                         ifx = self.sh.tunnel as IfIndex;
                         // The uplink's packets come from the internet: NAT
-                        // replies, sharded by their port like the WAN's.
+                        // replies, sharded by their port like the WAN's; a
+                        // VPN server's (`WgShared::clients`) are such too.
                         let up = self.sh.wg.uplink.load(Ordering::Relaxed);
-                        role = if up != 0 && slot + 1 == up { Role::Wan } else { Role::Lan };
+                        let client = self.sh.wg.clients.load(Ordering::Relaxed) >> (slot & 31) & 1 == 1;
+                        role = if client || (up != 0 && slot + 1 == up) { Role::Wan } else { Role::Lan };
                         b.extra = extra;
                     }
                 }

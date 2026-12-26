@@ -414,7 +414,7 @@ fn endpoint_of(p: &crate::config::WgPeer) -> (Option<(Ipv4Addr, u16)>, Option<Na
 /// leave the WAN queue (`proto_wg::slots`).
 const SLOT_HOLD_NS: u64 = 10_000_000_000;
 
-/// The uplink without a session tries again this often (the wall clock
+/// The uplink (or a VPN server's peer) without a session tries again this often (the wall clock
 /// may have come; the peer may be back).
 const UPLINK_RETRY_NS: u64 = 5_000_000_000;
 
@@ -477,6 +477,7 @@ impl Wg {
         let cfg = crate::config::wireguard();
         if cfg.is_none() {
             sh.wg.uplink.store(0, Relaxed);
+            sh.wg.clients.store(0, Relaxed);
         }
         if self.started && cfg == self.cfg {
             return;
@@ -546,6 +547,10 @@ impl Wg {
         }
         let up = c.peers.iter().zip(&plan.slot_of).find(|(p, _)| p.uplink).and_then(|(_, s)| *s);
         wg.uplink.store(up.map_or(0, |s| s as u8 + 1), Relaxed);
+        // VPN servers the router is a client of (docs/wireguard-client.md).
+        let clients = c.peers.iter().zip(&plan.slot_of).filter(|(p, _)| p.address.is_some()).filter_map(|(_, s)| *s);
+        let clients = clients.fold(0u32, |m, s| m | 1 << s);
+        wg.clients.store(clients, Relaxed);
         // The new table before any new slot is active: no packet reaches a
         // slot by an old prefix.
         *wg.allowed.lock() = allowed;
@@ -597,11 +602,12 @@ impl Wg {
             }
         }
         // The uplink starts its session now, not at the first packet: the
-        // networks have no internet without it (needs the wall clock).
-        if let Some(s) = up
-            && wg.peers[s].ring.lock().current().is_none()
-        {
-            wg.peers[s].want_handshake.store(true, Relaxed);
+        // networks have no internet without it (needs the wall clock). A
+        // VPN server's too: ready, and its state shows whether it works.
+        for s in (0..wg.peers.len()).filter(|&s| up == Some(s) || clients >> s & 1 == 1) {
+            if wg.peers[s].ring.lock().current().is_none() {
+                wg.peers[s].want_handshake.store(true, Relaxed);
+            }
         }
         if restart {
             println!(
@@ -747,11 +753,11 @@ impl Wg {
                 }
             }
             // The uplink keeps trying while it has no session (the networks
-            // have no internet without it): also once the wall clock comes,
+            // have no internet without it), and so does a VPN server's: also once the wall clock comes,
             // and after the timers gave up. At most one initiation per
             // REKEY_TIMEOUT (`Peer::initiate`'s rate limit).
-            let uplink = usize::from(sh.wg.uplink.load(Relaxed)) == slot + 1;
-            let down = uplink && ctl.peer.pending_index().is_none() && p.ring.lock().current().is_none();
+            let kept_up = usize::from(sh.wg.uplink.load(Relaxed)) == slot + 1 || sh.wg.clients.load(Relaxed) >> slot & 1 == 1;
+            let down = kept_up && ctl.peer.pending_index().is_none() && p.ring.lock().current().is_none();
             if down {
                 initiate = initiate.or(Some(false));
             }

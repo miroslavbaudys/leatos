@@ -755,6 +755,18 @@ pub fn place_networks(
             }
         }
     }
+    // VPN servers the router is a client of (docs/wireguard-client.md).
+    let client_peers = wg
+        .iter()
+        .flat_map(|w| &w.peers)
+        .filter_map(|p| {
+            let nets = p.allowed.iter().filter_map(|n| match n {
+                crate::config::schema::AnyNet::V4(n) => Some((n.0.addr, n.0.prefix)),
+                crate::config::schema::AnyNet::V6(_) => None,
+            });
+            Some(fwd::forwarder::ClientPeer { addr: p.address?, nets: nets.collect() })
+        })
+        .collect();
     // The uplink: the links of its networks, the other peers' prefixes and its own.
     let uplink = wg.as_ref().and_then(|w| {
         let u = w.peers.iter().find(|p| p.uplink)?;
@@ -805,6 +817,7 @@ pub fn place_networks(
         tunnel_routes4,
         tunnel_routes6,
         uplink,
+        client_peers,
     };
     (slots, links, msg)
 }

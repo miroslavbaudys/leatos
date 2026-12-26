@@ -1255,13 +1255,19 @@ fn wireguard(c: &Config, x: &mut Issues) {
             }
             _ => {}
         }
+        if peer.kept_up()
+            && !matches!(peer.endpoint, Some(crate::WgEndpoint::Addr(core::net::SocketAddr::V4(_)) | crate::WgEndpoint::Name(..)))
+        {
+            let what = if peer.uplink { "the uplink" } else { "a peer with an address of ours" };
+            x.add(
+                format!("{p}.endpoint"),
+                format!("{what} needs an IPv4 endpoint or a host name: the router starts its session"),
+            );
+        }
+        if let Some(ours) = peer.address {
+            check_wg_client(x, w, i, ours, p, &a, &taken);
+        }
         if peer.uplink {
-            if !matches!(peer.endpoint, Some(crate::WgEndpoint::Addr(core::net::SocketAddr::V4(_)) | crate::WgEndpoint::Name(..))) {
-                x.add(
-                    format!("{p}.endpoint"),
-                    "the uplink needs an IPv4 endpoint or a host name: the router starts its session",
-                );
-            }
             if let Some(j) = w.peers[..i].iter().position(|o| o.uplink) {
                 x.add(format!("{p}.uplink"), format!("only one uplink: {} is one", paths[j]));
             }
@@ -1289,6 +1295,47 @@ fn wireguard(c: &Config, x: &mut Issues) {
     zones.dedup();
     if zones.len() > crate::names::WG_EXTRA_VIEWS {
         x.add("wireguard.peer", format!("peers in at most {} zones besides wireguard.zone", crate::names::WG_EXTRA_VIEWS));
+    }
+}
+
+/// `address` of peer `i` (at `p`): our address on a VPN server's network.
+/// `a`: the tunnel's own subnet; `taken`: the networks and the static WAN.
+fn check_wg_client(x: &mut Issues, w: &crate::Wireguard, i: usize, ours: Ipv4Addr, p: &str, a: &Cidr, taken: &[(String, Cidr)]) {
+    use crate::AnyNet;
+    let q = format!("{p}.address");
+    let peer = &w.peers[i];
+    let host = Cidr::new(ours, 32);
+    if let Some(what) = special(&host) {
+        x.add(&q, format!("{ours} is {what}"));
+    }
+    if a.contains(ours) {
+        x.add(&q, format!("{ours} is in the router's own tunnel (wireguard.address, {})", subnet(a)));
+    }
+    for (name, t) in taken {
+        if t.contains(ours) {
+            x.add(&q, format!("{ours} is in {name} ({})", subnet(t)));
+        }
+    }
+    for (j, o) in w.peers.iter().enumerate().filter(|&(j, _)| j != i) {
+        let holds = |n: &AnyNet| matches!(n, AnyNet::V4(n) if n.0.contains(ours));
+        if o.allowed_ips.iter().any(holds) {
+            x.add(&q, format!("{ours} is in the allowed_ips of {}", o.name));
+        } else if j < i && o.address == Some(ours) {
+            x.add(&q, format!("{ours} is also our address at {}", o.name));
+        }
+    }
+    if peer.uplink {
+        x.add(&q, "not with uplink = true, which uses the router's tunnel address");
+    }
+    if !peer.allowed_ips.iter().any(|n| matches!(n, AnyNet::V4(_))) {
+        x.add(&q, "needs an IPv4 network in allowed_ips: what to reach through this peer");
+    }
+    for (k, n) in peer.allowed_ips.iter().enumerate() {
+        if let AnyNet::V4(n) = n
+            && (inside(&n.0, a) || inside(a, &n.0))
+        {
+            x.add(format!("{p}.allowed_ips[{k}]"), "with an address, only networks outside the router's own tunnel (wireguard.address)");
+        }
     }
 }
 

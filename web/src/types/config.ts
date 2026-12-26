@@ -214,6 +214,7 @@ export interface WgPeer {
   endpoint?: string;
   keepalive?: number;
   zone?: string;
+  address?: string;
   uplink?: boolean;
   uplink_networks?: string[];
 }

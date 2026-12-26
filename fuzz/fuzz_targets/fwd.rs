@@ -66,6 +66,8 @@ enum Op {
     /// Subnets behind a tunnel peer (site-to-site): IPv4 prefixes on an
     /// interface; IPv6 ones as raw 128-bit addresses.
     SetTunnelRoutes(u8, Vec<(Addr, u8)>, Vec<(u128, u8)>),
+    /// VPN servers this router is a client of (docs/wireguard-client.md).
+    SetClientPeers(u8, Vec<(Addr, Vec<(Addr, u8)>)>),
 }
 
 fn policy() -> Policy {
@@ -773,6 +775,15 @@ fuzz_target!(|ops: Vec<Op>| {
                     others: others.iter().take(8).map(|&(a, l)| (a.get(), l % 33)).collect(),
                     own: own.iter().take(8).map(|&(a, l)| (a.get(), l % 33)).collect(),
                 }));
+                fw.recheck();
+                continue;
+            }
+            Op::SetClientPeers(ifx, peers) => {
+                let peers = peers.iter().take(4).map(|(a, nets)| fwd::forwarder::ClientPeer {
+                    addr: a.get(),
+                    nets: nets.iter().take(4).map(|&(a, l)| (a.get(), l % 33)).collect(),
+                });
+                fw.set_client_peers((ifx % 3).into(), peers.collect());
                 fw.recheck();
                 continue;
             }

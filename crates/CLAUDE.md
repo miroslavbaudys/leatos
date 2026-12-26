@@ -78,6 +78,9 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
     `Static` routes without a gateway on the tunnel (after the `[[route]]`s, while the tunnel
     has an address; IPv6 while it has IPv6), so anti-spoofing, `inside_networks` (no NAT) and
     the MSS clamp treat them as any static route's.
+  - Client of a WireGuard server (`set_client_peers`, `ClientPeer`, docs/wireguard-client.md): on
+    the server's prefixes the tunnel has role `Wan` and our address there (`at4`), in the peer's
+    zone; the server's side opens no flow. Shard hints: its prefixes are not `routed`.
   - Zone firewall `Policy`: forward bitmask + input service mask per zone + ordered `Rule`s (first
     match, `rule_hits`; `Action::Reject` answers with a RST / ICMP port unreachable,
     rate-limited).

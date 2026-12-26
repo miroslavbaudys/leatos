@@ -1,0 +1,14 @@
+# The router as a client of a WireGuard VPN server (docs/wireguard-client.md), and what the
+# change touches: the other tunnel modes, the forwarder's shards.
+#   scripts/test-matrix.sh -j 4 scripts/matrix/wg-client.txt
+wg                       LAB_SHAPE_KBIT=0 LAB_WG=1 scripts/lab-test.sh
+wg-client-control        fails='wg client: ' LAB_SHAPE_KBIT=0 LAB_WG=1 LAB_WG_CLIENT=control scripts/lab-test.sh
+wg-smp                   LAB_SHAPE_KBIT=0 LAB_WG=1 QEMU_SMP=4 scripts/lab-test.sh
+# Shaped: without it nothing queues in wan0 and `wg cake` measures only the emulation.
+wg-x86             solo  LAB_WG=1 LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb scripts/lab-test.sh
+wg-pppoe                 LAB_SHAPE_KBIT=0 LAB_WG=1 LAB_PPPOE=pap scripts/lab-test.sh
+wg-tcg                   LAB_SHAPE_KBIT=0 LAB_WG=1 QEMU_ACCEL=tcg scripts/lab-test.sh
+guest                    LAB_SHAPE_KBIT=0 LAB_GUEST=1 QEMU_SMP=4 scripts/lab-test.sh
+routes                   LAB_SHAPE_KBIT=0 LAB_ROUTES=1 scripts/lab-test.sh
+wan-only                 scripts/wan-only-test.sh
+lab                solo  scripts/lab-test.sh

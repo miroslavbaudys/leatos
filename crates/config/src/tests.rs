@@ -2310,6 +2310,7 @@ fn wg(c: &mut Config) -> &mut Wireguard {
             endpoint: None,
             keepalive: 0,
             zone: None,
+            address: None,
             uplink: false,
             uplink_networks: Vec::new(),
         }],
@@ -2699,6 +2700,53 @@ fn wg_uplink() {
     assert_eq!(bad(&|w| w.peers[0].uplink_networks = vec!["lan".into()]), ["wireguard.peer.phone.uplink_networks"]);
     assert_eq!(bad(&|w| w.peers[1].uplink_networks = vec!["iot".into()]), ["wireguard.peer.office.uplink_networks[0]"]);
     assert_eq!(bad(&|w| w.peers[1].uplink_networks = vec!["lan".into(), "lan".into()]), ["wireguard.peer.office.uplink_networks[1]"]);
+}
+
+#[test]
+fn wg_client_address() {
+    // The office peer is a VPN server that knows us as 172.16.5.10.
+    let doc = WG_DOC.replace("\"10.99.0.3\", ", "").replace("endpoint = \"198", "address = \"172.16.5.10\"\nendpoint = \"198");
+    let c = parse(&doc).unwrap();
+    let office = &c.wireguard.as_ref().unwrap().peers[1];
+    assert_eq!(office.address, Some(Ipv4Addr::new(172, 16, 5, 10)));
+    assert!(office.kept_up() && !c.wireguard.as_ref().unwrap().peers[0].kept_up());
+    assert_eq!(office.keepalive_secs(), 25, "kept up through NAT");
+    assert_eq!(parse(&c.to_toml()).unwrap(), c, "round trip");
+    // The CLI sets it and takes it away.
+    let off = c.without("wireguard.peer.office.address").unwrap();
+    assert_eq!(off.wireguard.as_ref().unwrap().peers[1].address, None);
+    let on = off.with_assignment("wireguard.peer.office.address = \"172.16.5.10\"").unwrap();
+    assert_eq!(on, c);
+    let bad = |f: &dyn Fn(&mut Wireguard)| {
+        let mut c = parse(&doc).unwrap();
+        f(c.wireguard.as_mut().unwrap());
+        paths(parse(&c.to_toml()).unwrap_err())
+    };
+    let at = "wireguard.peer.office.address";
+    // In the tunnel, in a network, multicast.
+    for a in ["10.99.0.50", "10.10.0.50", "224.0.0.9"] {
+        assert_eq!(bad(&|w| w.peers[1].address = Some(a.parse().unwrap())), [at], "{a}");
+    }
+    // In another peer's network; the same at two servers.
+    let clash = |w: &mut Wireguard| {
+        w.peers[0].allowed_ips.push("172.16.9.0/24".parse().unwrap());
+        w.peers[1].address = Some(Ipv4Addr::new(172, 16, 9, 4));
+    };
+    assert_eq!(bad(&clash), [at]);
+    assert_eq!(
+        bad(&|w| {
+            w.peers[0].allowed_ips = vec!["172.16.9.0/24".parse().unwrap()];
+            w.peers[0].endpoint = w.peers[1].endpoint.clone();
+            w.peers[0].address = Some(Ipv4Addr::new(172, 16, 8, 4));
+            w.peers[1].address = w.peers[0].address;
+        }),
+        [at]
+    );
+    // No endpoint, with uplink, nothing to reach, a network in our tunnel.
+    assert_eq!(bad(&|w| w.peers[1].endpoint = None), ["wireguard.peer.office.endpoint"]);
+    assert_eq!(bad(&|w| w.peers[1].uplink = true), [at]);
+    assert_eq!(bad(&|w| w.peers[1].allowed_ips = vec!["fd00:5::/64".parse().unwrap()]), [at]);
+    assert_eq!(bad(&|w| w.peers[1].allowed_ips.push("10.99.0.3".parse().unwrap())), ["wireguard.peer.office.allowed_ips[1]"]);
 }
 
 #[test]

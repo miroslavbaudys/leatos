@@ -43,7 +43,7 @@ $("wgon").addEventListener("change", () => {
 // ---- Peers: a row each (state, name, addresses, handshake, traffic); a click opens its form.
 const peers = new List<WgPeer>(
   (p) => ({ name: p.name ?? "", public_key: p.public_key ?? "", allowed_ips: (p.allowed_ips ?? []).join(", "), endpoint: p.endpoint ?? "",
-    keepalive: p.keepalive || "", zone: p.zone ?? "", uplink: !!p.uplink, uplink_networks: p.uplink_networks ?? [], preshared_key: "" }),
+    keepalive: p.keepalive || "", zone: p.zone ?? "", address: p.address ?? "", uplink: !!p.uplink, uplink_networks: p.uplink_networks ?? [], preshared_key: "" }),
   (f, o) => {
     o.name = f.name.trim();
     o.public_key = f.public_key.trim();
@@ -51,6 +51,10 @@ const peers = new List<WgPeer>(
     if (Number(f.keepalive)) o.keepalive = Number(f.keepalive); else delete o.keepalive;
     if (f.endpoint.trim()) o.endpoint = f.endpoint.trim(); else delete o.endpoint;
     if (f.zone) o.zone = f.zone; else delete o.zone;
+    // Our address on a VPN server's network (docs/wireguard-client.md); as its config file has
+    // it, "172.16.0.10/24", too.
+    const ours = f.address.trim().replace(/\/\d+$/, "");
+    if (ours) o.address = ours; else delete o.address;
     // The uplink (docs/wireguard-uplink.md): the networks' internet through this peer; its
     // networks, none ticked = all (also ones added later).
     if (f.uplink) {
@@ -74,7 +78,7 @@ peers.draw = island(() => $("wgpeers"), () => {
       const p = peerSt(r.f.name);
       return <>
         <td title={!p ? "not in effect yet" : p.session ? "connected" : "not connected"}><i class={"dot" + (p?.session ? " up" : p?.uplink ? " down" : "")}></i></td>
-        <td class="oname">{r.f.name.trim() || <i class="muted">new peer</i>}{r.f.uplink ? <> <span class="pill">uplink</span></> : null}</td>
+        <td class="oname">{r.f.name.trim() || <i class="muted">new peer</i>}{r.f.uplink ? <> <span class="pill">uplink</span></> : r.f.address.trim() ? <> <span class="pill">client</span></> : null}</td>
         <td class="mono">{words(r.f.allowed_ips).join(", ") || "–"}</td>
         <td class="mono muted">{p?.endpoint ?? (r.f.endpoint.trim() || "–")}</td>
         <td class="muted nowrap">{p ? since(p.handshake_s) : "–"}</td>
@@ -87,6 +91,7 @@ peers.draw = island(() => $("wgpeers"), () => {
         <label class="wide">Public key<Text k="public_key" placeholder="base64, 44 characters" spellcheck={false} /></label>
         <label>Allowed IPs<Text k="allowed_ips" placeholder="10.99.0.2" spellcheck={false} /></label>
         <label>Endpoint (optional)<Text k="endpoint" placeholder="host:port" spellcheck={false} /></label>
+        <label>Our address there (optional)<Text k="address" placeholder="as a VPN client" spellcheck={false} /></label>
         <label>Keepalive (s)<Text k="keepalive" placeholder="0" type="number" min={0} max={65535} /></label>
         <label>Firewall zone<Choice k="zone" opts={zones} /></label>
         <label>Pre-shared key<Text k="preshared_key" placeholder={r.orig ? "empty = keep" : "optional"} type="password" autocomplete="new-password" /></label>

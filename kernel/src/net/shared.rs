@@ -413,6 +413,10 @@ pub struct Networks {
     /// The WireGuard uplink (docs/wireguard-uplink.md), for
     /// `Forwarder::set_uplink`.
     pub uplink: Option<UplinkSlot>,
+    /// VPN servers the router is a client of (docs/wireguard-client.md),
+    /// for `Forwarder::set_client_peers`; their prefixes are in
+    /// `tunnel_routes4` too.
+    pub client_peers: Vec<fwd::forwarder::ClientPeer>,
 }
 
 /// The WireGuard uplink as the datapath applies it.
@@ -549,6 +553,10 @@ pub struct WgShared {
     /// The uplink's slot + 1 (0 = none): its decrypted packets are the
     /// WAN side for `shard_of` (docs/wireguard-uplink.md).
     pub uplink: AtomicU8,
+    /// Bit `slot`: a VPN server the router is a client of
+    /// (docs/wireguard-client.md). Its packets answer masqueraded flows, so
+    /// they are the WAN side for `shard_of` too, and its session is kept up.
+    pub clients: AtomicU32,
     /// Handshake messages (whole frames from the WAN) for the services.
     pub hs_rx: Mutex<VecDeque<PacketBuf>>,
     /// Counters (`/api/status` `wg`).
@@ -633,6 +641,7 @@ impl WgShared {
             peers: (0..WG_PEERS).map(|_| WgPeerSlot::new()).collect(),
             allowed: Mutex::new(proto_wg::allowed_ips::AllowedIps::default()),
             uplink: AtomicU8::new(0),
+            clients: AtomicU32::new(0),
             hs_rx: Mutex::new(VecDeque::with_capacity(WG_HS_MAX)),
             rx_bad: AtomicU64::new(0),
             rx_src: AtomicU64::new(0),

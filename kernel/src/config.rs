@@ -468,6 +468,8 @@ pub struct WgPeer {
     pub zone: u8,
     /// Its DNS view bit ([`schema::Config::wg_peer_view`]).
     pub view: usize,
+    /// Our address on its network (docs/wireguard-client.md).
+    pub address: Option<Ipv4Addr>,
     /// The networks' internet goes through it (docs/wireguard-uplink.md).
     pub uplink: bool,
     /// With `uplink`: these networks only (names); empty = all.
@@ -501,6 +503,7 @@ pub fn wireguard() -> Option<Wireguard> {
                 keepalive: p.keepalive_secs(),
                 zone: zone_index(&names, p.zone_in(w)),
                 view: c.wg_peer_view(p),
+                address: p.address,
                 uplink: p.uplink,
                 uplink_networks: p.uplink_networks.clone(),
             })

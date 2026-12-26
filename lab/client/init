@@ -3263,6 +3263,56 @@ if [ -n "$wgm" ]; then
     esac
     wpost /tmp/wname-orig.toml >/dev/null
   fi
+  # Client of a VPN server (docs/wireguard-client.md): a peer for the ISP's
+  # wg1 with `address = "172.16.0.10"`, live. wg1 takes only that address
+  # from the router. The session must start without any traffic (wg1 records
+  # a new handshake), the client's fetch of http://172.16.0.1/cgi-bin/ip
+  # must arrive from 172.16.0.10 and a ping be answered, the internet
+  # stay on the WAN; without the peer the fetch leaves by the WAN again.
+  # Control lab_wg_client=control: the same post without `address` (no
+  # handshake by itself, and wg1 drops this client's LAN address: fails).
+  wcm=$($bb sed -n 's/.*lab_wg_client=\([a-z0-9]*\).*/\1/p' /proc/cmdline)
+  if [ -n "$wcm" ] && [ "$wcm" != 0 ]; then
+    vpn() { $bb wget -q -T 5 -O - "http://172.16.0.1/cgi-bin/ip" 2>&1 | $bb tr -d '\n'; }
+    net() { $bb wget -q -T 5 -O - "http://192.0.2.80/cgi-bin/ip" 2>&1 | $bb tr -d '\n'; }
+    hs2() { $bb wget -q -T 5 -O - "http://$ISP/cgi-bin/wg?show2" 2>/dev/null | $bb awk '{ print $2 }' | $bb head -1; }
+    wpost() { $bb wget -q -T 20 -O - --header "Content-Type: application/toml" --post-data="$($bb cat "$1")" \
+      "http://admin:lab-pass@192.168.1.1/api/config" 2>&1; }
+    if [ "$wcm" = control ]; then ad=''; else ad='address = "172.16.0.10"'; fi
+    $bb wget -q -T 5 -O /tmp/wcl-orig.toml "http://admin:lab-pass@192.168.1.1/api/config" 2>/dev/null
+    { $bb cat /tmp/wcl-orig.toml
+      printf '\n[[wireguard.peer]]\nname = "vpn"\npublic_key = "%s"\nallowed_ips = ["172.16.0.0/24"]\nendpoint = "%s:51821"\n%s\n' "$wnp" "$ISP" "$ad"
+    } >/tmp/wcl-on.toml
+    # wg1 tells the handshake's time in whole seconds, and the check before
+    # this one just made one: not in the same second.
+    $bb sleep 2
+    n0=$(net); h0=$(hs2)
+    r=$(wpost /tmp/wcl-on.toml)
+    h1=$h0
+    for i in $($bb seq 1 12); do h1=$(hs2); [ -n "$h1" ] && [ "$h1" != "$h0" ] && break; $bb sleep 1; done
+    case "$r:$h1" in
+      *'"applied":true'*:?*)
+        if [ "$h1" != "$h0" ]; then pass "wg client: the router connected to the VPN server by itself (wg1 handshake $h0 -> $h1)"
+        else fail "wg client: no handshake without traffic (wg1's last: ${h1:-none})"; fi ;;
+      *) fail "wg client: the peer was not applied, or wg1 has no handshake ($r)" ;;
+    esac
+    c1=''
+    for i in 1 2 3; do c1=$(vpn); [ "$c1" = 172.16.0.10 ] && break; $bb sleep 1; done
+    if [ "$c1" = 172.16.0.10 ] && $bb ping -c 3 -W 2 172.16.0.1 >/dev/null 2>&1; then
+      pass "wg client: the server's network reached from this LAN, it saw $c1"
+    else
+      fail "wg client: the VPN server saw '$c1', want 172.16.0.10 (or no ping answer)"
+      wgst | $bb grep -o '{"name":"vpn"[^}]*}' | $bb sed 's/^/    | /'
+    fi
+    n1=$(net)
+    if [ -n "$n0" ] && [ "$n1" = "$n0" ]; then pass "wg client: the internet stays on the WAN (the ISP saw $n1)"
+    else fail "wg client: the internet server saw '$n1', before '$n0'"; fi
+    r=$(wpost /tmp/wcl-orig.toml)
+    c2=''
+    for i in 1 2 3; do c2=$(vpn); [ -n "$c2" ] && [ "$c2" != 172.16.0.10 ] && break; $bb sleep 1; done
+    if [ "$c2" = "$n0" ]; then pass "wg client: the peer removed, out of the WAN again (the ISP saw $c2)"
+    else fail "wg client: the peer removed, the ISP saw '$c2', want $n0 ($r)"; fi
+  fi
   # CAKE inside the tunnel (docs/wireguard.md §3): a 6 MB upload to the
   # peer's sink (10.99.0.2:5001) fills the shaped WAN queue while pings to
   # the peer go through the same tunnel. The router's own count of the

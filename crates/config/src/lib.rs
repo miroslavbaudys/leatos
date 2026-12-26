@@ -1396,6 +1396,12 @@ pub struct WgPeer {
     /// `wireguard.zone`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
+    /// Our address on this peer's network: the router is one client of a
+    /// VPN server (docs/wireguard-client.md). What the networks send to
+    /// its `allowed_ips` leaves masqueraded to it, the peer opens nothing
+    /// here, and the router keeps the session up; needs an `endpoint`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<Ipv4Addr>,
     /// The networks' internet goes through this peer, masqueraded to the
     /// router's tunnel address (docs/wireguard-uplink.md); at most one
     /// peer, with an IPv4 `endpoint`.
@@ -1407,10 +1413,16 @@ pub struct WgPeer {
 }
 
 impl WgPeer {
-    /// The persistent keepalive in seconds: as set, or 25 for the uplink
-    /// (its session must stay up through NATs on the way).
+    /// The router keeps this peer's session up itself: the uplink, and a VPN
+    /// server it is a client of.
+    pub fn kept_up(&self) -> bool {
+        self.uplink || self.address.is_some()
+    }
+
+    /// The persistent keepalive in seconds: as set, or 25 for a session
+    /// the router keeps up ([`Self::kept_up`]; through NATs on the way).
     pub fn keepalive_secs(&self) -> u16 {
-        if self.keepalive == 0 && self.uplink { 25 } else { self.keepalive }
+        if self.keepalive == 0 && self.kept_up() { 25 } else { self.keepalive }
     }
 
     /// With `uplink`: network `name`'s internet goes through it.
