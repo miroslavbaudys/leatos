@@ -172,8 +172,9 @@ reset boots it again).
 - `scripts/enlarge-test.sh`: §8.
 
 ## 8. A bigger store on a disk in use
-Built in QEMU 2026-12-26, not run on a router yet. Routers installed before 2026-12-26 have a
-16 MiB store, whose kernel slots hold 7 MiB. `storage enlarge` on the CLI shows the change,
+Run on a CM4 (eMMC) 2026-12-26: 3 s, then a restart from the new layout.
+Routers installed before 2026-12-26 have a 16 MiB store, whose kernel slots hold 7 MiB.
+`storage enlarge` on the CLI shows the change,
 `storage enlarge yes` (within a minute) makes the store 64 MiB with slots of 31 MiB
 (`config_store::enlarge`). Without a console: `POST /api/storage/enlarge` (password), then
 `/api/storage/enlarge/confirm`.
