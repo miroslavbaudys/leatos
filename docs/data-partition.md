@@ -8,12 +8,12 @@ the kernel log saved in the `log` ring, `log disk`, the Logs page). On the apu4 
 blocklist set loads at boot (44 ms). Step 7 done 2026-12-12: 146.7 h on the apu4 with an hourly
 blocklist and the log ring, then a reboot (roadmap footnote ⁵). Done; roadmap M22.
 
-leatos uses the first 80 MiB of its disk: the boot partition (p1) and the store (p2, 16 MiB,
-docs/config-and-storage.md). The rest is unused: 30 GB on the apu4's mSATA, 8 GB on its SD
-card, whatever a Proxmox VM was given. Things that are too big for the store, or written too
-often for it, have nowhere to go: the blocklist set (about 10 MB, daily), logs that survive a
-power cut (pstore does not: the apu4's firmware clears RAM on a reboot), later metrics history
-or packet captures. This doc plans a third partition for them.
+When this was planned, leatos used the first 80 MiB of its disk (128 MiB since 2026-12-26): the
+boot partition (p1) and the store (p2, docs/config-and-storage.md). The rest was unused: 30 GB
+on the apu4's mSATA, 8 GB on its SD card, whatever a Proxmox VM was given. Things that are too
+big for the store, or written too often for it, have nowhere to go: the blocklist set (about 10
+MB, daily), logs that survive a power cut (pstore does not: the apu4's firmware clears RAM on a
+reboot), later metrics history or packet captures. This doc plans a third partition for them.
 
 ## 1. Decisions
 

@@ -44,6 +44,11 @@ Expect breaking changes.
 - **Traffic per device** (off by default): how much each device used over 24 hours, 7 or
   30 days; no packet inspection, and never with whom
   ([docs/traffic.md](docs/traffic.md))
+- **UniFi switches and access points without a controller** (off by default): leatos finds
+  them, adopts them after a click, or takes them over from a UniFi controller without a reset,
+  and sets switch ports (VLANs, PoE), Wi-Fi networks, channels and mesh links from its own web
+  page; the devices keep their stock firmware. Tested models: USC-8, USW Lite 8 PoE, USW Flex,
+  U6 Pro, UK Ultra ([docs/unifi-devices.md](docs/unifi-devices.md))
 - **DNS:** caching forwarder with prefetch and serve-stale, DNS over TCP,
   DNS over TLS upstream, a fresh random upstream port per query, local names
   under `home.arpa` with split-horizon views; mDNS reflector and DNS-SD
@@ -52,11 +57,12 @@ Expect breaking changes.
   formats, e.g. OISD), a local allow / deny list, per network; the set is kept
   on disk, so blocking starts at boot before the WAN is up
   ([docs/dns-blocklists.md](docs/dns-blocklists.md))
-- **Storage:** a power-fail-safe store for config, DHCP leases and two kernels
-  (A/B); a data partition on the rest of the disk for the blocklist set and a
-  log that survives reboots, created from the web page or the CLI
-  ([docs/data-partition.md](docs/data-partition.md)); disk health from SMART
-  and NVMe logs; virtio, AHCI, NVMe, SD and virtio-scsi disks
+- **Storage:** a power-fail-safe store for config, DHCP leases and two kernels (A/B), which
+  older installs can enlarge in place for bigger kernels ([docs/upgrades.md](docs/upgrades.md)
+  §8); a data partition on the rest of the disk for the blocklist set, traffic history and a log
+  that survives reboots, created from the web page or the CLI
+  ([docs/data-partition.md](docs/data-partition.md)); disk health from SMART and NVMe logs;
+  virtio, AHCI, NVMe, SD and virtio-scsi disks
 - **Own network stack:** ARP / ND, UDP, TCP (web interface, DNS over TCP,
   DNS over TLS), ICMP echo, IGMP / MLD and the DHCP client are leatos's own
   sans-IO code; no host stack
@@ -83,15 +89,17 @@ Expect breaking changes.
 - **Hardening:** silent to scans from the WAN (no RST, no port unreachable),
   DNS-rebinding and cross-site request refusals and per-source login backoff
   on the web interface, a security audit
-  ([docs/security-audit.md](docs/security-audit.md)), 36 fuzz targets
+  ([docs/security-audit.md](docs/security-audit.md)), 38 fuzz targets
 
 IPv6 (M7), WireGuard (M12), the installer (M16), DNS blocklists (M21) and the data partition
 (M22) are done and tested on real hardware; leatos also runs as a KVM / Proxmox VE guest (M13,
 on a real Proxmox host). In progress ([docs/roadmap.md](docs/roadmap.md)): UEFI boot and a
-position-independent kernel (M18; done in QEMU under OVMF and AAVMF, real UEFI hardware is left);
-NVMe storage (M20; done in QEMU and Proxmox, a real NVMe disk is left); the Raspberry Pi 4 / CM4
-(M27; a CM4 boots leatos from its eMMC and routes 941 Mbit/s between its own port and a card in
-the IO board's PCIe slot, 800 / 800 Mbit/s shaped with CAKE; a run of hours under load is left).
+position-independent kernel (M18; done in QEMU under OVMF and AAVMF, real UEFI hardware is
+left); NVMe storage (M20; done in QEMU and Proxmox, a real NVMe disk is left); the Raspberry Pi
+4 / CM4 (M27; a CM4 boots leatos from its eMMC and routes 941 Mbit/s between its own port and a
+card in the IO board's PCIe slot, 800 / 800 Mbit/s shaped with CAKE; a run of hours under load
+is left); UniFi devices (M32; tried on the real models listed above, some functions so far only
+in QEMU).
 
 ## Web interface
 
@@ -158,6 +166,7 @@ itself when Claude Code is opened here, or type `/verify-change`.
 - `crates/`: `no_std`, sans-IO protocol and logic crates (DHCP, DNS, PPPoE,
   forwarding, CAKE and other qdiscs, config, store, …), `forbid(unsafe_code)`
 - `tools/leatstore`: host tool for store and data partition images
+- `tools/unifi-tool`: finds and adopts UniFi devices from a computer, without the router
 - `fuzz/`: cargo-fuzz targets
 - `web/`: the web interface's sources, built into one page
 - `scripts/`: running, testing, images and upgrades

@@ -238,12 +238,12 @@ At 10 bytes per entry, 1M entries take 10 MB of heap, plus the list being parsed
 build's merge buffer, about 30 MB at the peak: fine on the apu4 (4 GB) and in Proxmox guests,
 logged at boot.
 
-The store (p2, 16 MiB) has no room for the set. It is saved instead on the **data partition**
-(docs/data-partition.md, M22): one blob record with the hashes, list masks, hash key and per list
-its URL, ETag and Last-Modified. Loaded at boot before the WAN is up, it makes blocking work
-from the first query, and the first fetch after boot a conditional GET (mostly 304). Without a
-data partition (older disks, until `storage data create`), the lists are fetched after each
-boot and fail-open covers the gap.
+The store (p2) is for the config, leases and kernels, not for the set. It is saved instead on
+the **data partition** (docs/data-partition.md, M22): one blob record with the hashes, list
+masks, hash key and per list its URL, ETag and Last-Modified. Loaded at boot before the WAN is
+up, it makes blocking work from the first query, and the first fetch after boot a conditional
+GET (mostly 304). Without a data partition (older disks, until `storage data create`), the lists
+are fetched after each boot and fail-open covers the gap.
 
 As built (M22 step 5): `proto_dns::block_saved` is the payload (the key, per list its URL,
 ETag, Last-Modified, fetch time, body size and entries as sorted runs; no merged set: the set

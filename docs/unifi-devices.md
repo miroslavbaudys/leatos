@@ -4,14 +4,16 @@ Status: step 1 done 2026-12-24 (roadmap M32): a USC-8 takes port VLANs from `sys
 them (§5). Steps 2 and 3 done the same day: `crates/unifi-proto`, `crates/unifi-control` and
 `tools/unifi-tool` adopted that switch from a computer and set its port VLANs. Step 4 (§6): the
 router finds devices and lists them; step 5 (§7): it adopts them and keeps their keys; step 6
-(§8): it sets switch ports, also on the real USC-8.
+(§8): it sets switch ports, also on the real USC-8. Step 7 (§13–§18): access points and their
+Wi-Fi, on real U6 Pros and, by mesh, a UK Ultra (2026-12-25). Tested switches: USC-8, USW Lite 8
+PoE, USW Flex (§10). What was only tried in QEMU: roadmap, "Open milestones".
 Every crate of this work is named `unifi-*`.
 
 The aim: leatos finds UniFi devices on the LAN, adopts them after a click, and sets their VLANs
 and Wi-Fi from its own web page. No UniFi controller anywhere: the devices keep their stock
 firmware and talk to leatos directly. In scope: switch ports (VLANs, name, on / off, PoE), Wi-Fi
-(SSID, password, VLAN, channel, power), status. Not in scope: guest portals, mesh, RADIUS, other
-UniFi products.
+(SSID, password, VLAN, channel, power), mesh links (§18), status. Not in scope: guest portals,
+RADIUS, other UniFi products.
 
 ## 1. How the devices talk
 
@@ -136,8 +138,8 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
 | 7a | ✅ **Access points, watched**: radios, Wi-Fi networks and clients on the page (§13) | in QEMU with an emulated one; a real one's report reads |
 | 7b | ✅ Wi-Fi settings in the config, and the access point's configuration made from them | the emulated one gets each network in its VLAN; passwords in no status or log (§14) |
 | 7c | ✅ Import from another controller's settings, as for switches (§12) | a real one's settings give the same networks |
-| 7d | Wi-Fi on one real access point, then the rest | an SSID on a VLAN set from the page; clients get that network's address |
-| 8 | More models: ⏳ one configuration for all switches, with PoE (§10), done in QEMU | on a real switch with PoE |
+| 7d | ✅ Wi-Fi on one real access point, then the rest | an SSID on a VLAN set from the page; clients get that network's address |
+| 8 | More models: ✅ one configuration for all switches, with PoE (§10); others are added as they are tried | on a real switch with PoE |
 
 Negative controls: a wrong key, a replayed packet and an unadopted device get no configuration;
 without the VLAN lines the VLAN test must fail.
@@ -653,6 +655,7 @@ Order of work: A = 4, 2; B = 5, 1; C = 3, 7; D = 8, 6 once their settings are kn
 8. **Block a client**: every network has `mac_acl` with `policy=deny` and an empty list; how an
    entry is written is not known. A device that makes up its MAC address comes back with another
    one.
+
 ## 22. Blink, and a port's power off and on: as built in QEMU (2026-12-25)
 
 - **Blink** (`POST /api/unifi/locate` / `unlocate`): `set-locate` / `unset-locate`. Said up to three

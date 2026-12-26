@@ -36,7 +36,7 @@ module**; the kernel, booted with `install=1`, writes the module to a disk it ha
 2. leatos discovers the module (§3.2), checks its hash, starts only the console and the disk
    drivers: no datapath, no services, no WAN. A box mid-install never forwards traffic.
 3. The console lists each disk with its PCI address, model, size and partitions
-   (`  00:01.0  virtio-blk 128 MiB, p1 0x0c 63 MiB, p2 0xda 16 MiB`). The user types the
+   (`  00:01.0  virtio-blk 128 MiB, p1 0x0c 63 MiB, p2 0xda 64 MiB`). The user types the
    target's **PCI address**; anything else aborts. `install_target=<PCI address>` skips the
    prompt (unattended, tests). The PCI address, not a serial: every disk has one, virtio-blk
    and SD cards do not always have a serial.

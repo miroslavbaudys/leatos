@@ -46,7 +46,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M29 | Realtek PCIe NICs: RTL8111H, later RTL8125 | ✅ 2026-12-19 RTL8111H (real chip in a VM: 940 Mbit/s routed, 1 h full load, upgrades, latency; in the CM4's slot: 941 Mbit/s, CAKE 800 / 800); later: RTL8125 (needs a card) | realtek-nic.md |
 | M30 | MSI-X on aarch64 (GICv2m, the CM4's PCIe controller), no INTx | ✅ 2026-12-19, long run on the CM4 open | msi-x-arm.md |
 | M31 | Traffic per device: conntrack bytes, page | ⏳ 2026-12-22 (QEMU, the CM4), history on the data partition; open: ping under full load | traffic.md |
-| M32 | UniFi switches and access points: discovery, adoption, VLANs and Wi-Fi from the web page, no controller | ⏳ step 1 done 2026-12-24 (by hand: a USC-8 takes port VLANs from its configuration file and keeps them), steps 2 and 3 done (`unifi-proto`, `unifi-control`; adopted and configured by `tools/unifi-tool`), steps 4 and 5 done in QEMU (the router lists the devices it finds, adopts them and keeps their keys), step 6 done (switch ports from the web page; set on the real USC-8 by a leatos VM; its own address in a tagged management network); step 8 begun in QEMU (one configuration for all switch models, PoE; taking over another controller's device with its key and port settings), done on a real USW Lite 8 PoE and a USW Flex under a UniFi controller, no reset; step 7 (access points) begun in QEMU: watched with their Wi-Fi networks and clients, Wi-Fi set from the page; not tried on a real one | unifi-devices.md |
+| M32 | UniFi switches and access points: discovery, adoption, VLANs and Wi-Fi from the web page, no controller | ⏳ steps 1–7 done 2026-12-25 on real devices (USC-8, USW Lite 8 PoE, USW Flex, U6 Pro, UK Ultra by mesh; takeover from a UniFi controller without a reset); since then traffic, client and channel history, spanning tree; open: what was only tried in QEMU, below | unifi-devices.md |
 | M26 | Web interface from sources: `web/` (modules, types, tests, Preact) built into one page | ✅ 2026-12-12 (apu4; `web/`, esbuild, `web-check.sh`; modules; TypeScript, tests; Preact; gzip; status `?since=`; `/api/events`); redesign ✅ 2026-12-13 (apu4; QEMU, browser) | web-ui.md |
 | M9 | Hardening: fuzzing, conntrack, audit, soaks, autorate | ⏳ ongoing | security-audit.md |
 
@@ -78,6 +78,11 @@ reboot kept the saved set and the log.
 M30's last open item), upload under CAKE on a real internet line (download: 2026-12-21), WireGuard
 from outside, the rollback of a crashing trial with leatos alone on the eMMC, the fan's curve above
 50 °C and its full speed after a hang.
+
+**M32 UniFi devices** (docs/unifi-devices.md), not yet tried on real ones: a port or PoE off for
+good and an adoption from factory state on the PoE switches, an access point from factory state,
+80 MHz and medium or high power, a restart of an access point, a weak client that connects again by
+itself, a client kept off an access point, another channel at night, spanning tree switched off.
 
 **M23 WireGuard uplink** (docs/wireguard-uplink.md §5): a home router against a real VPS. Before
 all traffic goes that way: IPv6 of the uplink's networks and the router's DNS queries for them still
