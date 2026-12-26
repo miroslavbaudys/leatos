@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build a bootable image for a Raspberry Pi Compute Module 4 (docs/raspberry-pi.md §4):
 # MBR + a FAT32 partition with the Pi's firmware, config.txt and the aarch64 kernel as a flat
-# Image, and the leatos store (p2, type 0xda, 16 MiB), as on the apu4. It only writes a file:
+# Image, and the leatos store (p2, type 0xda, 64 MiB), as on the apu4. It only writes a file:
 # flash it with Raspberry Pi Imager ("Use custom") or dd. That replaces everything on the eMMC.
 #
 #   scripts/pi-image.sh                        # release kernel -> target/cm4/leatos-cm4.img

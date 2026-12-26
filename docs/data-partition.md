@@ -32,9 +32,10 @@ Agreed with the user on 2026-12-05:
 
 ```
 p1  0x0c  FAT32     boot (Limine / EFI + kernel)          1–64 MiB
-p2  0xda  16 MiB    store, header RRSTORE1 (unchanged)    64–80 MiB
-p3  0xda  rest      data, header LEATDATA                 80 MiB – end of disk
+p2  0xda  64 MiB    store, header RRSTORE1                64–128 MiB
+p3  0xda  rest      data, header LEATDATA                 128 MiB – end of disk
 ```
+Installed before 2026-12-26: p2 is 16 MiB and p3 starts at 80 MiB.
 
 - **Same MBR type 0xda, told apart by the header magic.** `config_store::mbr::find_store`
   takes the first 0xda entry, which is p2: every kernel since the store, the boot partition's
@@ -177,7 +178,7 @@ As built (step 4): `install::data_partition` after the image is written and read
 kept config stored): `Store::data_plan_create` + `data_create` on the new store, the same code
 as the CLI. A refusal or failure is logged, the install still succeeds. `install_data=0` makes
 none (the install-test control: the earlier install's p3 entry is gone with the image's MBR).
-install-test's fresh case: p3 = 80 MiB to 127 MiB of a 128 MiB target, bound to the store, its
+install-test's fresh case: p3 = 128 MiB to 175 MiB of a 176 MiB target, bound to the store, its
 untouched sectors still 0xff, the installed disk finds it and records its boot.
 
 As built (step 5): the `blocklst` record, payload version 1 = `proto_dns::block_saved`

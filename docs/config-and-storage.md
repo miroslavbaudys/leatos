@@ -24,8 +24,9 @@ partition next to the boot partition:
 
 ```
 p1  FAT32, 1–64 MiB    Limine + kernel (read-only for the kernel)
-p2  type 0xda, 16 MiB  leatos store (64–80 MiB; formatted by tools/leatstore)
+p2  type 0xda, 64 MiB  leatos store (64–128 MiB; formatted by tools/leatstore)
 ```
+Installed before 2026-12-26: p2 is 16 MiB (64–80 MiB), its kernel slots 7 MiB instead of 31.
 
 The store starts with a **store header** (sector 0) that lists the
 **areas**. Each area has two equal **slots**, A and B:

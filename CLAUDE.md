@@ -209,7 +209,7 @@ Keep them current when you change what they describe; keep this file to the map 
   - `scripts/build-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE | --backup FILE]
     [--cmdline "..."]`:
     bootable SD image (`target/apu4/leatos-apu4.img`: MBR + FAT32 + Limine BIOS → Multiboot2, plus
-    the 16 MiB store partition p2; needs `brew install limine mtools`). `--config` seeds the store
+    the 64 MiB store partition p2; needs `brew install limine mtools`). `--config` seeds the store
     (validated); the apu4's config lives in `target/apu4/config.toml`. `--mgmt-pass` puts the
     password's hash into the store's config (not `mgmt_pass=`, which would win over the web page).
     `--iso [--install-args "..."]`: the installer ISO

@@ -18,7 +18,7 @@
 # Cases (each negative control must leave the target unchanged):
 #   fresh       target full of 0xff: installed and verified, the image's
 #               config stored, the image's gaps zero, the last 33 (backup
-#               GPT) zero; the data partition p3 in the rest (80 to 127 MiB,
+#               GPT) zero; the data partition p3 in the rest (128 to 175 MiB,
 #               docs/data-partition.md §5.1): header bound to the store,
 #               its unused sectors untouched; it boots and uses p3
 #   wrong       a disk that was not listed is typed: nothing written
@@ -112,12 +112,12 @@ cfg_hash() { "$LEATSTORE" get "$1" config 2>/dev/null | sed -n 's/^password_hash
 echo 'inst-s3cret-pass' >"$WORK/pass"
 cargo build -p leatstore --release --quiet
 scripts/build-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --config "$WORK/a.toml" --pass-file "$WORK/pass" --out "$WORK/install.iso" 2>/dev/null
-IMG_SECTORS=$((80 << 11))
-TGT_SECTORS=$((128 << 11))
+IMG_SECTORS=$((128 << 11))
+TGT_SECTORS=$((176 << 11)) # the 128 MiB image and 48 MiB
 
 echo "== fresh"
 # 0xff everywhere: every sector the installer leaves alone stays 0xff.
-dd if=/dev/zero bs=1048576 count=128 2>/dev/null | tr '\000' '\377' >"$TGT"
+dd if=/dev/zero bs=1048576 count=176 2>/dev/null | tr '\000' '\377' >"$TGT"
 check "target prepared" "$((TGT_SECTORS * 512))" "$(wc -c <"$TGT" | tr -d ' ')"
 boot "$WORK/install.iso"
 wait_for "type the PCI address" "$T" || fail "installer prompt"
@@ -260,7 +260,7 @@ head -c 900 /dev/urandom >"$WORK/leases"
 "$LEATSTORE" put "$WORK/backup.img" unifi "$WORK/unifi" --raw --version 1 >/dev/null
 scripts/build-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --carry "$WORK/backup.img" \
   --out "$WORK/carry.iso" 2>/dev/null
-dd if=/dev/zero of="$TGT" bs=1048576 count=128 2>/dev/null
+dd if=/dev/zero of="$TGT" bs=1048576 count=176 2>/dev/null
 run "$WORK/carry.iso" "$DF"
 if has "config: none to keep" && has "install: done"; then pass "blank target installed"; else fail "blank target installed"; fi
 check "the backup's config installed" "10.32.0.1/24" "$(cfg_ip)"

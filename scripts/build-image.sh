@@ -3,7 +3,7 @@
 # also for VMs, UEFI, the installer (--iso) and the CM4 (--pi). The default:
 # MBR + a FAT32 partition holding Limine (BIOS) and the x86_64 kernel,
 # which Limine starts via Multiboot2, and the leatos store (p2, type 0xda,
-# 16 MiB, formatted by tools/leatstore: the config saved from the web
+# 64 MiB, formatted by tools/leatstore: the config saved from the web
 # interface and kernels from persistent upgrades live there;
 # docs/config-and-storage.md, docs/upgrades.md). Write it to the SD card
 # (the kernel reads and writes the store through the SD slot).
@@ -159,10 +159,10 @@ if [[ "$UEFI" == 1 ]]; then
   EFI="$CARGO_OUT/$EFI_TARGET/$PROFILE/leatos-efi.efi"
 fi
 
-IMG_MIB=80
+IMG_MIB=128 # a power of two: QEMU takes it as an SD card
 PART_LBA=2048 # boot partition at 1 MiB, up to 64 MiB
 PART_SECTORS=$(((64 << 11) - PART_LBA))
-STORE_LBA=$((64 << 11)) # store partition: the last 16 MiB
+STORE_LBA=$((64 << 11)) # store partition: the last 64 MiB, two kernels of up to 31 MiB
 STORE_SECTORS=$(((IMG_MIB << 11) - STORE_LBA))
 
 mkdir -p "$(dirname "$OUT")"
@@ -355,4 +355,4 @@ EOF
 fi
 [[ -n "$CARRY$BACKUP" || "$MGMT_PASS" == 1 ]] && chmod 600 "$IMG"
 mv "$IMG" "$OUT"
-echo "image: $OUT ($IMG_MIB MiB: boot + 16 MiB store $STORE_ID$STORE_DESC, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}$([[ "$UEFI" == 1 ]] && { [[ "$ARCH" == x86_64 ]] && printf '; BIOS + UEFI' || printf '; UEFI, aarch64'; }; [[ "$PI" == 1 ]] && printf '; Raspberry Pi CM4'; true))"
+echo "image: $OUT ($IMG_MIB MiB: boot + 64 MiB store $STORE_ID$STORE_DESC, $PROFILE kernel${FEATURES:+, features $FEATURES}${CMDLINE:+, cmdline \"$SHOWN\"}$([[ "$UEFI" == 1 ]] && { [[ "$ARCH" == x86_64 ]] && printf '; BIOS + UEFI' || printf '; UEFI, aarch64'; }; [[ "$PI" == 1 ]] && printf '; Raspberry Pi CM4'; true))"

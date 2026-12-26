@@ -22,7 +22,8 @@ reflashing the disk for every new kernel.
   reflashed (`scripts/build-image.sh`). It must already contain the loader
   (any kernel from this change on does).
 - **`images` area** of the store (docs/config-and-storage.md §2): two
-  slots, A and B, about 7 MiB each on the 16 MiB store partition (a
+  slots, A and B, 31 MiB each on the 64 MiB store partition of an install since
+  2026-12-26 (an upload may be 16 MiB, half the staging area), 7 MiB on an older 16 MiB one (a
   release kernel for aarch64 is 6.4 MB without symbols, 2026-12-26). A record's payload is the
   kernel ELF (record schema version 1, `upgrade::IMAGE_FORMAT`), with the
   record's CRC-32 over it. Writes follow the store's rules: the slot

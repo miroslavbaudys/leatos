@@ -226,10 +226,10 @@ in between.
 
 ### An image of its own
 
-`scripts/pi-image.sh` (2026-12-18) builds `target/cm4/leatos-cm4.img`, 80 MiB, as `build-image.sh`
+`scripts/pi-image.sh` (2026-12-18) builds `target/cm4/leatos-cm4.img`, 128 MiB, as `build-image.sh`
 does for the apu4: a FAT32 partition with the Pi's firmware (pinned,
 `scripts/lab/fetch-pi-firmware.sh`), `config.txt`, the arguments in `cmdline.txt` and the kernel as
-a flat Image, then the 16 MiB store. `--config` or `--backup` seed the store. It replaces everything
+a flat Image, then the 64 MiB store. `--config` or `--backup` seed the store. It replaces everything
 on the eMMC, Raspberry Pi OS too. To write it: fit the IO board's jumper that disables eMMC boot
 (J2), run `rpiboot` (github.com/raspberrypi/usbboot) so that the eMMC shows up as a USB disk, then
 Raspberry Pi Imager ("Use custom") or `dd`. Without a PCIe card the board has only the WAN port:

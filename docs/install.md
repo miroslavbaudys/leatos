@@ -105,7 +105,8 @@ Done in QEMU (2026-11-28), as above, plus:
 
 ### 3.3 Install image format (`crates/boot-image` or a new `crates/install-image`)
 
-The raw image is 80 MiB of mostly zeros; the module is a list of extents instead:
+The raw image is 128 MiB (80 before 2026-12-26) of mostly zeros; the module is a
+list of extents instead:
 
 - Header: magic `LEATINST`, version, target size needed, SHA-256 of everything after it.
 - Extents `(lba, sectors, data)` in ascending order; every sector of the image **not** listed
