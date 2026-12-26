@@ -1801,3 +1801,17 @@ fn which_access_points_are_known() {
         assert_eq!(ap::support(model, version), want, "{model} {version}");
     }
 }
+
+#[test]
+fn how_busy_it_is_stays_known() {
+    let (mut c, mut dev) = adopted();
+    let load = |c: &Control| c.devices().next().and_then(|d| d.report.as_ref()).map(|r| (r.load, r.memory));
+    dev.wifi = r#","system-stats":{"cpu":"15.5","mem":"24.0"},"sys_stats":{"mem_total":1000}"#;
+    dev.inform(&mut c, 1000);
+    let was = load(&c);
+    assert_eq!(was, Some((Some(unifi_proto::report::Load { cpu: Some(16), memory: Some(24) }), 1000)));
+    // About an event: it does not name it.
+    dev.wifi = "";
+    dev.inform(&mut c, 1010);
+    assert_eq!(load(&c), was);
+}

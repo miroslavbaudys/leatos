@@ -526,7 +526,7 @@ mod tests {
         for (width, why) in [(20, Why::Next(36)), (40, Why::Next(36)), (80, Why::NoFree)] {
             assert_eq!(w.why(&Look { band: Band::G5, width, ..look(A, &r, 100) }, &[]), why);
         }
-        assert!(ok(Band::G5, 36, None) && ok(Band::G2, 11, None) && !ok(Band::G2, 14, None) && !ok(Band::G5, 48, Some(80).filter(|_| false).or(Some(160))));
+        assert!(ok(Band::G5, 36, None) && ok(Band::G2, 11, None) && !ok(Band::G2, 14, None) && !ok(Band::G5, 48, Some(160)));
     }
 
     #[test]

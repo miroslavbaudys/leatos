@@ -44,6 +44,7 @@
   <a href="#/shaping"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18a8 8 0 1 1 16 0M12 18l4-6"/></svg>Traffic shaping</a>
   <div class="grp">System</div>
   <a href="#/system"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>System</a>
+  <a href="#/disk"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14l2 10v6H3v-6zM3 14h18M7 17h.01M11 17h6"/></svg>Disk</a>
   <a href="#/logs"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM9 12h7M9 16h7M9 8h3"/></svg>Logs</a>
 </nav>
 <main>
@@ -155,7 +156,7 @@
     <div id="traffic"></div>
     <form class="card cfg" autocomplete="off"><h3>Settings</h3>
       <label class="check"><input data-path="traffic.enabled" type="checkbox"><span>Record traffic per device</span></label>
-      <p class="hint">Only amounts per hour are kept, never the sites or apps used. With a data partition (Disk page) they are saved every hour and before a restart; without one a restart clears them.</p>
+      <p class="hint">Only amounts per hour are kept, never the sites or apps used. With a data partition (<a href="#/disk">Disk</a> page) they are saved every hour and before a restart; without one a restart clears them.</p>
       <div class="form">
         <label>Keep history for<select data-path="traffic.keep_days" data-num data-opt data-default="30"><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label>
         <label>Do not record these networks<span id="trafficskip"></span></label>
@@ -430,11 +431,11 @@
         <div class="form"><label>When the signal is<select data-path="unifi.reconnect_below" data-num data-opt data-default=""><option value="">Off</option><option value="-70">below -70 dBm (sooner)</option><option value="-75">below -75 dBm (weak)</option><option value="-80">below -80 dBm (very weak only)</option></select></label></div>
       </div>
       <div class="card"><h3>Automatic channel</h3>
-        <p class="hint">If others use the channel of an access point more than half of the time in at least 6 hours of a day, the router gives it another one: at night between 3 and 5, one access point a day. A day later it compares, and goes back if that is not clearly better. It never takes a channel that another access point of yours nearby uses, and leaves 5 GHz alone on access points with Mesh Parent or Mesh Connect. The Wi-Fi of that access point stops for some seconds. Needs a data partition (Disk page). What it did: <a href="#/unifi/channels">Channels</a>.</p>
+        <p class="hint">If others use the channel of an access point more than half of the time in at least 6 hours of a day, the router gives it another one: at night between 3 and 5, one access point a day. A day later it compares, and goes back if that is not clearly better. It never takes a channel that another access point of yours nearby uses, and leaves 5 GHz alone on access points with Mesh Parent or Mesh Connect. The Wi-Fi of that access point stops for some seconds. Needs a data partition (<a href="#/disk">Disk</a> page). What it did: <a href="#/unifi/channels">Channels</a>.</p>
         <div class="form"><label>May change<select data-path="unifi.choose_channels" data-opt data-default=""><option value="">Nothing (off)</option><option value="automatic">Radios set to automatic</option><option value="all">All radios, also those with a channel set</option></select></label></div>
       </div>
       <div class="card"><h3>Wi-Fi client history</h3>
-        <p class="hint">At which access point each device was and how good its signal was (<a href="#/unifi/clients">Clients</a>). It also tells who was at home when. With a data partition (Disk page) it is saved every hour and before a restart; without one a restart clears it.</p>
+        <p class="hint">At which access point each device was and how good its signal was (<a href="#/unifi/clients">Clients</a>). It also tells who was at home when. With a data partition (<a href="#/disk">Disk</a> page) it is saved every hour and before a restart; without one a restart clears it.</p>
         <div class="form"><label>Keep history for<select data-path="unifi.history_days" data-num data-opt data-default="30"><option value="0">24 hours, never on the disk</option><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label></div>
         <div class="row"><button type="button" class="danger" id="unificlear">Delete history</button><span class="hint" id="unificlearmsg" role="status"></span></div>
       </div>
@@ -496,23 +497,6 @@
       <label>Speed<select id="fanspeed" data-path="system.fan_percent" data-opt data-num="%"><option value="">Automatic (by the CPU's temperature)</option><option value="100">100 %</option><option value="90">90 %</option><option value="80">80 %</option><option value="70">70 %</option><option value="60">60 %</option><option value="50">50 %</option><option value="40">40 %</option><option value="30">30 %</option><option value="20">20 %</option></select></label>
       <p class="hint"><span id="fannow"></span>Applied at once and kept across reboots. Automatic: 30 % up to 50 °C, rising to full speed at 70 °C. A fixed speed also goes to full at 70 °C. A fan that stops runs at full speed until it turns, then a little faster than before.</p>
     </form>
-    <div class="card" id="diskcard" hidden><h3>Disk health</h3>
-      <div id="disks"></div>
-      <div class="row"><button id="selftest" class="plain" title="Short self-test in the background (SATA SMART or NVMe device self-test, about 2 minutes); the disk keeps working">Start a short self-test</button></div>
-      <div id="diskmsg" class="msg"></div>
-      <details id="diskattrs"><summary>SMART attributes</summary><table id="dattrs"></table></details>
-      <p class="hint">Read at boot and every 30 minutes. Only SATA and NVMe disks report health; a virtual disk's values are its hypervisor's.</p>
-    </div>
-    <div class="card" id="datacard" hidden><h3>Disk usage</h3>
-      <div id="datast"></div>
-      <div class="row"><button id="datacreate" class="plain" hidden>Create the data partition…</button><button id="dataformat" class="plain" hidden>Format the data partition…</button></div>
-      <div id="dataplan" hidden>
-        <pre id="dataplantext" class="msg"></pre>
-        <div class="row"><button id="dataconfirm" class="danger"></button><button id="datacancel" class="plain">Cancel</button></div>
-      </div>
-      <div id="datamsg" class="msg"></div>
-      <p class="hint">The data partition is the rest of the store's disk: it keeps the blocklist set across reboots, later the log (docs/data-partition.md). Creating it adds one entry to the disk's partition table; the boot and store partitions stay as they are. Each step shows what it writes first.</p>
-    </div>
     <div class="grid">
       <div class="card"><h3>Backup and restore</h3>
         <p class="hint">A full backup is everything a replacement router needs: the configuration with its passwords and keys, the DHCP leases and the IPv6 prefix. Keep the file private. Restoring shows what it would change first.</p>
@@ -532,6 +516,29 @@
         <div class="row"><button id="go">Upload and start</button></div>
         <div id="msg" class="msg"></div>
       </div>
+    </div>
+  </section>
+
+  <!-- ================= Disk ================= -->
+  <section class="page" data-page="disk" data-title="Disk" hidden>
+    <h2>Disk</h2>
+    <p class="hint" id="nodisk" hidden>No disk to show here: this router runs without one, or cannot read its health and partitions.</p>
+    <div class="card" id="diskcard" hidden><h3>Disk health</h3>
+      <div id="disks"></div>
+      <div class="row"><button id="selftest" class="plain" title="Short self-test in the background (SATA SMART or NVMe device self-test, about 2 minutes); the disk keeps working">Start a short self-test</button></div>
+      <div id="diskmsg" class="msg"></div>
+      <details id="diskattrs"><summary>SMART attributes</summary><table id="dattrs"></table></details>
+      <p class="hint">Read at boot and every 30 minutes. Only SATA and NVMe disks report health; a virtual disk's values are its hypervisor's.</p>
+    </div>
+    <div class="card" id="datacard" hidden><h3>Disk usage</h3>
+      <div id="datast"></div>
+      <div class="row"><button id="datacreate" class="plain" hidden>Create the data partition…</button><button id="dataformat" class="plain" hidden>Format the data partition…</button></div>
+      <div id="dataplan" hidden>
+        <pre id="dataplantext" class="msg"></pre>
+        <div class="row"><button id="dataconfirm" class="danger"></button><button id="datacancel" class="plain">Cancel</button></div>
+      </div>
+      <div id="datamsg" class="msg"></div>
+      <p class="hint">The data partition is the rest of the store's disk: it keeps the blocklist set across reboots, later the log (docs/data-partition.md). Creating it adds one entry to the disk's partition table; the boot and store partitions stay as they are. Each step shows what it writes first.</p>
     </div>
   </section>
 

@@ -839,3 +839,26 @@ access point's Wi-Fi may stop for some seconds. On a real UK Ultra (2026-12-25):
 confirmed the configuration, did not restart, and its mesh link stayed. Open: whether a device takes
 `led_enabled` alone, and whether "Blink" still works with the light off.
 Tests: `lights_off_and_on`, `unifi_lights`, the end of `UNIFI_TEST_CHANNEL=1 scripts/unifi-test.sh`.
+
+## 30. Traffic now: as built in QEMU (2026-12-26)
+
+Every report has counters of bytes received and sent: per switch port, per Wi-Fi network on each
+radio, and per client. Two reports make a speed (`unifi_control::speed`, `Device::speeds`).
+
+- **An average between two reports**, about 10 s; reports closer than 5 s are not compared, as
+  access points send some at once. Older than 35 s: not known, not zero.
+- **Counters that went back** (a client connected again, the device restarted) give no speed until
+  the report after. A client on the other band is another connection.
+- **`bps` in `/api/status`**: `[down, up]` in bit/s or `null`. Down is away from the router: what
+  a port or a network sends; on the port that leads to the router, what it receives.
+- **Shown** on each port, network and client, in the *Clients* list (sortable), and in the list of
+  devices as a sum: all networks and mesh links of an access point; the ports of a switch but the
+  one to the router. Traffic between two ports of a switch counts there twice, once down and once
+  up. Below 1 kbit/s both ways: "idle".
+- **Not the same as** *Traffic* (docs/traffic.md): that counts what the router forwards; this also
+  has what stays between two devices of a network, and does not know where it goes.
+- Nothing is stored; a history is planned.
+- **CPU and memory** in percent (`system-stats`), and how much memory there is (`sys_stats`), are in a
+  device's details. The switches here say that they have no temperature sensor.
+- **Tests**: `speed::tests`, fuzz `unifi_control`, `web/test/unifi.test.ts`, "how much goes
+  through it now" in `scripts/unifi-test.sh`.

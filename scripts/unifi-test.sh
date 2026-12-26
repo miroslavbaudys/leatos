@@ -12,6 +12,7 @@
 # Adopt: nothing is adopted by itself; needs a login; only a device seen in
 #   factory state; its key is in the store with the answer, and in no status,
 #   log or console.
+# How much goes through it: the speeds of the device's counters, down and up as seen from the router.
 # Restart (power cut): still adopted, with the same key.
 # Backup: restored on another router with an empty store, the device is that
 #   one's.
@@ -539,6 +540,20 @@ if [[ "$MODEL" != U[A7]* ]]; then
   check "  ... what says it is plugged into port 1, and nothing at port 2 (control)" "['02:00:00:00:00:98'] []" \
     "$(python3 -I -c 'import json,sys; print(*[p["connected"] for p in json.load(open(sys.argv[1]))["unifi"]["devices"][0]["ports"][:2]])' "$WORK/status" 2>&1 | tail -1)"
 fi
+# How much goes through it, [down, up] in Mbit/s: a switch's first two ports; an access point's first
+# network, its client, and the mesh link's one, which counts nothing (control).
+flows() {
+  curl -s -m 5 -u "$AUTH" -o "$WORK/status" "$URL/api/status" || true
+  python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1]))["unifi"]["devices"][0]
+of = [x["bps"] for w in d["wifis"] if w["clients"] for x in (w, w["clients"][0])] or [p["bps"] for p in d["ports"][:2]]
+print(*[b and [round(n / 1e6) for n in b] for b in of])' "$WORK/status" 2>/dev/null || echo "no status"
+}
+WANT="[8, 1] [0, 0]"
+[[ "$MODEL" != U[A7]* ]] || WANT="[8, 1] [8, 1] [8, 1] [0, 0]"
+# Looked at often: an access point's reports about an event, every other one, do not name it.
+check "how busy it is, always" "16 24 895" "$(for _ in $(seq 1 12); do echo "$(field cpu) $(field memory) $(field memory_mib)"; sleep 0.3; done | sort -u)"
+check "how much goes through it now" "$WANT" "$(for _ in $(seq 1 30); do [[ "$(flows)" == "$WANT" ]] && break; sleep 1; done; flows)"
 if [[ "$MODEL" == U[A7]* ]]; then
   # What the page shows of it: networks, clients on the first, mesh links, how busy.
   wifi() {

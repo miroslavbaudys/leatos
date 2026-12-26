@@ -158,7 +158,7 @@ the rest show as ID + raw.
   refused part as `{"error": ...}` (fixtures for the crates). A path of its own: mgmt drops query
   strings.
 - `POST /api/disk/selftest/short` | `/extended` (logged in only): background tests only.
-- CLI `disk`; a "Disk health" card on the web page's System page.
+- CLI `disk`; a "Disk health" card on the web interface's Disk page.
 
 ## 3. NVMe storage (M20)
 
@@ -335,7 +335,7 @@ every 30 min from `svc` (every minute while a self-test runs, 3 s after one star
 and stops after 3 failed reads. A read also fails when SMART is on but status and data are both
 refused (else such a disk would read "passed"). `/api/status` `disk_health`, `GET /api/disk`,
 `POST /api/disk/selftest/short|extended` (a store op in `svc`), CLI `disk`, a "Disk health" card
-on the System page (attributes on demand). The lab's control is the boot argument `smart_sig=0`
+on the Disk page (attributes on demand). The lab's control is the boot argument `smart_sig=0`
 instead of a `fault-smart` feature (as the other lab controls). store-test (aarch64 and x86_64,
 ahci and virtio), cli-test (ahci both, virtio), lease-, persist- and install-test (ahci) pass.
 

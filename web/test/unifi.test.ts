@@ -2,7 +2,7 @@
 import "./dom.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { behind, fillIn, fillInWifi, goTo, keyIn, placeOf, pluggedIn, showLogin, mismatch, missing, readUnifi, readWifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
+import { behind, fillIn, flowSum, fillInWifi, goTo, keyIn, placeOf, pluggedIn, showLogin, mismatch, missing, readUnifi, readWifi, renderUnifi, renderUnifiConfig } from "../src/pages/unifi";
 import { renderNets } from "../src/pages/networks";
 import { advice, airLines, lastDay, overlap, plan, strangers } from "../src/pages/unifichannels";
 import type { OnAir } from "../src/pages/unifichannels";
@@ -256,7 +256,7 @@ test("an access point: its Wi-Fi and clients, only watched", () => {
   open(mac);
   const text = adopted().textContent;
   assert.match(text, /Connected by mesh 1.*not known here 02:00:00:00:01:02.*-80 dBm.*Clients 1/);
-  assert.match(text, /Home5 GHz48 40 MHz17 dBm7 %1Off2\.4 GHzoff–0Mesh link5 GHz/);
+  assert.match(text, /Home5 GHz48 40 MHz17 dBm7 %1–Off2\.4 GHzoff–0–Mesh link5 GHz/);
   assert.match(text, /<b>x<\/b> 02:00:00:00:01:01.*-56 dBm456 Mbit\/s/);
   assert.equal(adopted().querySelectorAll("td.warn").length, 1); // the weak one
   assert.ok(!adopted().querySelector("input"));
@@ -423,6 +423,40 @@ test("which access points a client may use: saved per access point, and undone",
   renderUnifiConfig([], []); goTo("");
 });
 
+test("traffic now: ports, access points, the list", () => {
+  const port = (n: number, o = {}) => ({ port: n, up: true, speed: 1000, uplink: false, hosts: 0, ...o });
+  const row = () => [...list().querySelectorAll("tr.orow td:nth-child(5)")].map((r: any) => r.textContent);
+  const ports = [port(1, { uplink: true, bps: [9e6, 9e6] }), port(2, { bps: [12_300_000, 340_000] }), port(3, { bps: [1_500_000_000, 0] }), port(4, { bps: [900, 20] }), port(5, { bps: null }), port(6, { up: false, bps: [5e6, 5e6] })];
+  goTo("");
+  show({ ...on(), devices: [ours({ ports })] });
+  // Without the port to the router: that carries the same once more. What a port without a link had is over.
+  assert.deepEqual(row(), ["↓ 1.51 Gbit/s ↑ 340 kbit/s"]);
+  show({ ...on(), devices: [ours({ ports, seen_s: 90 })] }); assert.deepEqual(row(), ["–"], "not reporting: not known");
+  show({ ...on(), devices: [ours({ ports: ports.slice(1) })] }); assert.deepEqual(row(), ["–"], "which one leads to the router is not known: it would count twice");
+  show({ ...on(), devices: [ours({ ports })] }); open();
+  const flow = (n: number) => square(n).querySelector(".uflow")?.textContent;
+  assert.deepEqual([2, 3, 4, 5, 6].map(flow), ["↓12M ↑340k", "↓1.5G ↑0k", "idle", "\u00a0", "\u00a0"], "each has the line, so all stay level");
+  assert.match(square(2).title, /12\.3 Mbit\/s down .*340 kbit\/s up/); assert.doesNotMatch(square(6).title, /Going/);
+  // A router from before it.
+  show({ ...on(), devices: [ours({ ports: [port(1), port(2)] })] }); assert.equal(flow(2), undefined);
+  // Mesh links count, too: they go over the same radio.
+  const c = (o = {}) => ({ mac: "02:00:00:00:01:01", hostname: "phone", ip: "", signal: -56, rate: 455800, idle_s: 2, bps: [2e6, 1e6], ...o });
+  const w = (o = {}) => ({ ssid: "Home", band: "na", up: true, channel: 48, width: 40, power: 17, mesh: false, clients: [c()], bps: [3e6, 1e6], ...o });
+  show({ ...on(), devices: [ours({ ports: [], radios: [{ band: "na", busy: 7 }], wifis: [w(), w({ ssid: "vwire", mesh: true, clients: [c({ mac: "02:00:00:00:01:02", bps: null })], bps: [4e6, 0] })] })] });
+  assert.match(adopted().textContent, /Home5 GHz48 40 MHz17 dBm7 %1↓ 3\.0 Mbit\/s ↑ 1\.0 Mbit\/sMesh link.*%1↓ 4\.0 Mbit\/s ↑ 0 bit\/s/);
+  assert.match(adopted().textContent, /phone.*456 Mbit\/s↓ 2\.0 Mbit\/s ↑ 1\.0 Mbit\/snow/);
+  goTo(""); assert.deepEqual(row(), ["↓ 7.0 Mbit/s ↑ 1.0 Mbit/s"]);
+  assert.equal(flowSum([{ bps: null }, {}]), null); assert.deepEqual(flowSum([{ bps: null }, { bps: [1, 2] }]), [1, 2]);
+});
+
+test("CPU and memory in the details, while it reports", () => {
+  const text = (o = {}) => { show({ ...on(), devices: [ours(o)] }); open(); return adopted().textContent; };
+  assert.match(text({ cpu: 0, memory: 24, memory_mib: 895 }), /CPU0 %Memory24 % of 895 MiBRunning for/);
+  assert.match(text({ cpu: 7, memory: 24, memory_mib: 0 }), /CPU7 %Memory24 %Running/);
+  for (const o of [{}, { cpu: null, memory: null, memory_mib: 0 }, { cpu: 7, memory: 24, seen_s: 90 }]) assert.doesNotMatch(text(o), /CPU|Memory/);
+  goTo("");
+});
+
 test("Clients: all of the last day, and where one was", async () => {
   const [a, b, phone, lamp] = ["03", "04", "a1", "a2"].map((n) => `02:00:00:00:00:${n}`), g = globalThis as any, was = g.fetch, asked: string[] = [];
   const radio = [{ band: "na", busy: 3 }], stay = (ap: string, o = {}) => ({ ap, ssid: "Home", band: "na", from_s: 600, to_s: 4, on: true, again: 0, signal: -56, worst: -60, ...o });
@@ -441,7 +475,7 @@ test("Clients: all of the last day, and where one was", async () => {
     const rows = [...view().querySelectorAll("tr.orow")].map((r: any) => r.textContent);
     assert.equal(rows.length, 2);
     // By access point unless asked otherwise.
-    assert.match(rows[0], /Garden.*left .* ago.*-80 dBm0/); assert.match(rows[1], /Office.*-56 dBm2/);
+    assert.match(rows[0], /Garden.*left .* ago.*-80 dBm–0/); assert.match(rows[1], /Office.*-56 dBm–2/);
     const macs = () => [...view().querySelectorAll("tr.orow")].map((r: any) => r.dataset.mac), click = async (e: any) => { e.click(); await wait(); };
     const head = (k: string) => view().querySelector(`[data-sort="${k}"]`), pick = (t: string) => [...view().querySelectorAll(".seg button")].filter((b: any) => b.textContent === t).at(-1);
     await click(head("ap")); assert.deepEqual(macs(), [phone, lamp], "again: the other way");
@@ -452,6 +486,13 @@ test("Clients: all of the last day, and where one was", async () => {
     await click(pick("Connected")); assert.deepEqual(macs(), []); assert.match(view().textContent, /None of them matches/);
     await click(view().querySelector(".seg button")); assert.deepEqual(macs(), [phone]);
     await click(pick("All"));
+    // The busiest first; one that left has none.
+    const air = [{ ssid: "Home", band: "na", up: true, channel: 48, width: 40, power: 17, mesh: false, clients: [{ mac: phone, hostname: "", ip: "", signal: -56, rate: 1, idle_s: 1, bps: [5e6, 0] }, { mac: lamp, hostname: "", ip: "", signal: -56, rate: 1, idle_s: 1, bps: [9e6, 0] }] }];
+    show({ ...st, devices: st.devices.map((d) => ({ ...d, wifis: air })) });
+    await click(head("flow")); assert.deepEqual(macs(), [phone, lamp]);
+    assert.deepEqual([...view().querySelectorAll("tr.orow td:nth-child(6)")].map((r: any) => r.textContent), ["↓ 5.0 Mbit/s ↑ 0 bit/s", "–"]);
+    await click(head("flow")); assert.deepEqual(macs(), [lamp, phone]);
+    show(st); await click(head("moves"));
     const q = view().querySelector("input[type=search]");
     q.value = "00:A2"; q.dispatchEvent(new (window as any).Event("input", { bubbles: true })); await wait();
     assert.deepEqual(macs(), [lamp]);

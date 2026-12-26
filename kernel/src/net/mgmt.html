@@ -453,6 +453,9 @@
   .uport .uname, .uport .unet, .uport .uat { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .uport small.uat { color:var(--accent); }
   .uplugged { margin:0 0 6px; font-size:13px; }
   .uport small { color:var(--muted); font-size:12px; white-space:nowrap; } .uport .upoe { color:var(--warn); }
+  .uport small.uflow { overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
+  .flow { font-variant-numeric:tabular-nums; } .flow > span { display:inline-block; min-width:108px; }
+  .adown, .aup { font-style:normal; font-weight:700; } .adown { color:var(--s1); } .aup { color:var(--s2); }
   .uportedit { margin-top:12px; padding:14px 16px; border-radius:var(--rs); background:var(--bg); border:1px solid var(--line); }
   .uportedit .cardhead h4 { margin:0; font-size:14px; }
   .ulogin { display:inline-flex; flex-wrap:wrap; align-items:center; gap:8px; } .ulogin .mono { min-width:11em; overflow-wrap:anywhere; user-select:all; }
@@ -503,6 +506,7 @@
   <a href="#/shaping"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18a8 8 0 1 1 16 0M12 18l4-6"/></svg>Traffic shaping</a>
   <div class="grp">System</div>
   <a href="#/system"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>System</a>
+  <a href="#/disk"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14l2 10v6H3v-6zM3 14h18M7 17h.01M11 17h6"/></svg>Disk</a>
   <a href="#/logs"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM9 12h7M9 16h7M9 8h3"/></svg>Logs</a>
 </nav>
 <main>
@@ -614,7 +618,7 @@
     <div id="traffic"></div>
     <form class="card cfg" autocomplete="off"><h3>Settings</h3>
       <label class="check"><input data-path="traffic.enabled" type="checkbox"><span>Record traffic per device</span></label>
-      <p class="hint">Only amounts per hour are kept, never the sites or apps used. With a data partition (Disk page) they are saved every hour and before a restart; without one a restart clears them.</p>
+      <p class="hint">Only amounts per hour are kept, never the sites or apps used. With a data partition (<a href="#/disk">Disk</a> page) they are saved every hour and before a restart; without one a restart clears them.</p>
       <div class="form">
         <label>Keep history for<select data-path="traffic.keep_days" data-num data-opt data-default="30"><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label>
         <label>Do not record these networks<span id="trafficskip"></span></label>
@@ -889,11 +893,11 @@
         <div class="form"><label>When the signal is<select data-path="unifi.reconnect_below" data-num data-opt data-default=""><option value="">Off</option><option value="-70">below -70 dBm (sooner)</option><option value="-75">below -75 dBm (weak)</option><option value="-80">below -80 dBm (very weak only)</option></select></label></div>
       </div>
       <div class="card"><h3>Automatic channel</h3>
-        <p class="hint">If others use the channel of an access point more than half of the time in at least 6 hours of a day, the router gives it another one: at night between 3 and 5, one access point a day. A day later it compares, and goes back if that is not clearly better. It never takes a channel that another access point of yours nearby uses, and leaves 5 GHz alone on access points with Mesh Parent or Mesh Connect. The Wi-Fi of that access point stops for some seconds. Needs a data partition (Disk page). What it did: <a href="#/unifi/channels">Channels</a>.</p>
+        <p class="hint">If others use the channel of an access point more than half of the time in at least 6 hours of a day, the router gives it another one: at night between 3 and 5, one access point a day. A day later it compares, and goes back if that is not clearly better. It never takes a channel that another access point of yours nearby uses, and leaves 5 GHz alone on access points with Mesh Parent or Mesh Connect. The Wi-Fi of that access point stops for some seconds. Needs a data partition (<a href="#/disk">Disk</a> page). What it did: <a href="#/unifi/channels">Channels</a>.</p>
         <div class="form"><label>May change<select data-path="unifi.choose_channels" data-opt data-default=""><option value="">Nothing (off)</option><option value="automatic">Radios set to automatic</option><option value="all">All radios, also those with a channel set</option></select></label></div>
       </div>
       <div class="card"><h3>Wi-Fi client history</h3>
-        <p class="hint">At which access point each device was and how good its signal was (<a href="#/unifi/clients">Clients</a>). It also tells who was at home when. With a data partition (Disk page) it is saved every hour and before a restart; without one a restart clears it.</p>
+        <p class="hint">At which access point each device was and how good its signal was (<a href="#/unifi/clients">Clients</a>). It also tells who was at home when. With a data partition (<a href="#/disk">Disk</a> page) it is saved every hour and before a restart; without one a restart clears it.</p>
         <div class="form"><label>Keep history for<select data-path="unifi.history_days" data-num data-opt data-default="30"><option value="0">24 hours, never on the disk</option><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label></div>
         <div class="row"><button type="button" class="danger" id="unificlear">Delete history</button><span class="hint" id="unificlearmsg" role="status"></span></div>
       </div>
@@ -955,23 +959,6 @@
       <label>Speed<select id="fanspeed" data-path="system.fan_percent" data-opt data-num="%"><option value="">Automatic (by the CPU's temperature)</option><option value="100">100 %</option><option value="90">90 %</option><option value="80">80 %</option><option value="70">70 %</option><option value="60">60 %</option><option value="50">50 %</option><option value="40">40 %</option><option value="30">30 %</option><option value="20">20 %</option></select></label>
       <p class="hint"><span id="fannow"></span>Applied at once and kept across reboots. Automatic: 30 % up to 50 °C, rising to full speed at 70 °C. A fixed speed also goes to full at 70 °C. A fan that stops runs at full speed until it turns, then a little faster than before.</p>
     </form>
-    <div class="card" id="diskcard" hidden><h3>Disk health</h3>
-      <div id="disks"></div>
-      <div class="row"><button id="selftest" class="plain" title="Short self-test in the background (SATA SMART or NVMe device self-test, about 2 minutes); the disk keeps working">Start a short self-test</button></div>
-      <div id="diskmsg" class="msg"></div>
-      <details id="diskattrs"><summary>SMART attributes</summary><table id="dattrs"></table></details>
-      <p class="hint">Read at boot and every 30 minutes. Only SATA and NVMe disks report health; a virtual disk's values are its hypervisor's.</p>
-    </div>
-    <div class="card" id="datacard" hidden><h3>Disk usage</h3>
-      <div id="datast"></div>
-      <div class="row"><button id="datacreate" class="plain" hidden>Create the data partition…</button><button id="dataformat" class="plain" hidden>Format the data partition…</button></div>
-      <div id="dataplan" hidden>
-        <pre id="dataplantext" class="msg"></pre>
-        <div class="row"><button id="dataconfirm" class="danger"></button><button id="datacancel" class="plain">Cancel</button></div>
-      </div>
-      <div id="datamsg" class="msg"></div>
-      <p class="hint">The data partition is the rest of the store's disk: it keeps the blocklist set across reboots, later the log (docs/data-partition.md). Creating it adds one entry to the disk's partition table; the boot and store partitions stay as they are. Each step shows what it writes first.</p>
-    </div>
     <div class="grid">
       <div class="card"><h3>Backup and restore</h3>
         <p class="hint">A full backup is everything a replacement router needs: the configuration with its passwords and keys, the DHCP leases and the IPv6 prefix. Keep the file private. Restoring shows what it would change first.</p>
@@ -991,6 +978,29 @@
         <div class="row"><button id="go">Upload and start</button></div>
         <div id="msg" class="msg"></div>
       </div>
+    </div>
+  </section>
+
+  <!-- ================= Disk ================= -->
+  <section class="page" data-page="disk" data-title="Disk" hidden>
+    <h2>Disk</h2>
+    <p class="hint" id="nodisk" hidden>No disk to show here: this router runs without one, or cannot read its health and partitions.</p>
+    <div class="card" id="diskcard" hidden><h3>Disk health</h3>
+      <div id="disks"></div>
+      <div class="row"><button id="selftest" class="plain" title="Short self-test in the background (SATA SMART or NVMe device self-test, about 2 minutes); the disk keeps working">Start a short self-test</button></div>
+      <div id="diskmsg" class="msg"></div>
+      <details id="diskattrs"><summary>SMART attributes</summary><table id="dattrs"></table></details>
+      <p class="hint">Read at boot and every 30 minutes. Only SATA and NVMe disks report health; a virtual disk's values are its hypervisor's.</p>
+    </div>
+    <div class="card" id="datacard" hidden><h3>Disk usage</h3>
+      <div id="datast"></div>
+      <div class="row"><button id="datacreate" class="plain" hidden>Create the data partition…</button><button id="dataformat" class="plain" hidden>Format the data partition…</button></div>
+      <div id="dataplan" hidden>
+        <pre id="dataplantext" class="msg"></pre>
+        <div class="row"><button id="dataconfirm" class="danger"></button><button id="datacancel" class="plain">Cancel</button></div>
+      </div>
+      <div id="datamsg" class="msg"></div>
+      <p class="hint">The data partition is the rest of the store's disk: it keeps the blocklist set across reboots, later the log (docs/data-partition.md). Creating it adds one entry to the disk's partition table; the boot and store partitions stay as they are. Each step shows what it writes first.</p>
     </div>
   </section>
 
@@ -3552,7 +3562,7 @@
     list.draw();
     document.getElementById(table)?.querySelector(`tr.oedit:last-child [data-key="${k4}"]`)?.focus();
   }
-  var listText = (xs, none = /* @__PURE__ */ a2("span", { class: "muted", children: "none" })) => xs.length ? xs.join(", ") : none;
+  var listText = (xs, none2 = /* @__PURE__ */ a2("span", { class: "muted", children: "none" })) => xs.length ? xs.join(", ") : none2;
   var Switch = ({ k: k4, title }) => /* @__PURE__ */ a2("label", { class: "check sw", title, children: /* @__PURE__ */ a2(Check, { k: k4 }) });
   function FormFoot({ what, then, children }) {
     const { list, row } = useRow();
@@ -4101,8 +4111,12 @@
   }
 
   // src/pages/disk.tsx
+  var none = () => {
+    $("nodisk").hidden = !($("diskcard").hidden && $("datacard").hidden);
+  };
   function showDisk(list) {
     $("diskcard").hidden = !list?.length;
+    none();
     if (!list?.length) return;
     const dash = (v4, f5 = (x4) => x4) => v4 === null || v4 === void 0 ? "–" : f5(v4);
     const muted2 = (t4) => /* @__PURE__ */ a2("span", { class: "muted", children: t4 });
@@ -4153,6 +4167,7 @@
   var AREA_TEXT = { config: "config", leases: "DHCP leases, RTC mark", images: "stored kernels", blocklst: "blocklist set", log: "log", traffic: "traffic history", clients: "Wi-Fi client history", air: "use of the Wi-Fi channels" };
   function showData(d4) {
     $("datacard").hidden = !d4;
+    none();
     if (!d4) return;
     const mib = (m5) => bytes(m5 * 1048576);
     const parts = (d4.partitions ?? []).map((p4) => {
@@ -5288,6 +5303,29 @@
     return w4.ours ? /* @__PURE__ */ a2("a", { href: `#/unifi/device/${mac}`, children: w4.name }) : /* @__PURE__ */ a2("span", { class: w4.known ? void 0 : "mono", children: w4.name });
   };
   var carries = (d4, f5) => (f5.network || base(d4)) + (f5.tagged === "all" ? " + all" : f5.tagged === "some" && f5.nets.some((n4) => n4 !== f5.network) ? ` + ${f5.nets.filter((n4) => n4 !== f5.network).length}` : "");
+  var IDLE = 1e3;
+  var flowTitle = (b3) => `Going through now: ${bits(b3[0])} down (away from the router), ${bits(b3[1])} up`;
+  var Down = () => /* @__PURE__ */ a2("i", { class: "adown", children: "↓" });
+  var Up = () => /* @__PURE__ */ a2("i", { class: "aup", children: "↑" });
+  var Flow = ({ bps }) => !bps ? /* @__PURE__ */ a2("span", { class: "muted", children: "–" }) : bps[0] < IDLE && bps[1] < IDLE ? /* @__PURE__ */ a2("span", { class: "muted", title: flowTitle(bps), children: "idle" }) : /* @__PURE__ */ a2("span", { class: "flow", title: flowTitle(bps), children: [
+    /* @__PURE__ */ a2("span", { children: [
+      /* @__PURE__ */ a2(Down, {}),
+      " ",
+      bits(bps[0])
+    ] }),
+    " ",
+    /* @__PURE__ */ a2("span", { children: [
+      /* @__PURE__ */ a2(Up, {}),
+      " ",
+      bits(bps[1])
+    ] })
+  ] });
+  var tiny = (n4) => {
+    const [v4, unit] = n4 >= 1e9 ? [n4 / 1e9, "G"] : n4 >= 1e6 ? [n4 / 1e6, "M"] : [n4 / 1e3, "k"];
+    return (v4 < 9.95 && unit !== "k" ? v4.toFixed(1) : v4.toFixed(0)) + unit;
+  };
+  var flowSum = (list) => list.reduce((s4, { bps: b3 }) => !b3 ? s4 : [(s4?.[0] ?? 0) + b3[0], (s4?.[1] ?? 0) + b3[1]], null);
+  var through = (d4) => away(d4) ? null : isAp(d4) ? flowSum(d4.wifis ?? []) : d4.ports?.some((p4) => p4.uplink) ? flowSum(d4.ports.filter((p4) => p4.up && !p4.uplink)) : null;
   var short = (p4) => !p4.up ? "no link" : p4.speed >= 1e3 ? `${p4.speed / 1e3} G` : `${p4.speed} M`;
   function Ports({ d: d4 }) {
     const row = devRow(d4.mac), nets2 = netsFor(d4), names = nets2.map((n4) => n4.name);
@@ -5300,6 +5338,7 @@
     };
     const all = [.../* @__PURE__ */ new Set([...d4.ports.map((p5) => p5.port), ...mine.map((r4) => r4.orig.port)])].sort((a5, b3) => a5 - b3);
     const open = mine.find((r4) => r4.orig.port === openPort), p4 = d4.ports.find((x4) => x4.port === openPort);
+    const flows = d4.ports.some((x4) => x4.up && x4.bps);
     return /* @__PURE__ */ a2("div", { class: "card", children: [
       /* @__PURE__ */ a2("h3", { children: "Ports" }),
       /* @__PURE__ */ a2(Managed, { d: d4, what: "Set this switch's ports from here", off: "Turning this on replaces its whole configuration with the one below." }),
@@ -5324,7 +5363,7 @@
             "data-port": n4,
             disabled: !r4,
             "aria-pressed": !!r4 && n4 === openPort,
-            title: [`Port ${n4}`, x4 && speed(x4), at && `connected: ${at}`, x4?.hosts && `${x4.hosts} device${x4.hosts > 1 ? "s" : ""}`, wrong && `not as set: ${wrong}`].filter(Boolean).join(", "),
+            title: [`Port ${n4}`, x4 && speed(x4), at && `connected: ${at}`, x4?.hosts && `${x4.hosts} device${x4.hosts > 1 ? "s" : ""}`, x4?.up && x4.bps && flowTitle(x4.bps), wrong && `not as set: ${wrong}`].filter(Boolean).join(", "),
             onClick: () => {
               openPort = openPort === n4 ? null : n4;
               draw();
@@ -5344,6 +5383,13 @@
                   " W"
                 ] }) : null
               ] }),
+              flows && /* @__PURE__ */ a2("small", { class: "uflow", children: !x4?.up || !x4.bps ? " " : x4.bps[0] < IDLE && x4.bps[1] < IDLE ? "idle" : /* @__PURE__ */ a2($2, { children: [
+                /* @__PURE__ */ a2(Down, {}),
+                tiny(x4.bps[0]),
+                " ",
+                /* @__PURE__ */ a2(Up, {}),
+                tiny(x4.bps[1])
+              ] }) }),
               at && /* @__PURE__ */ a2("small", { class: "uat", children: [
                 "→ ",
                 at
@@ -5368,7 +5414,8 @@
               p4 ? speed(p4) : "not reported",
               p4?.hosts ? `, ${p4.hosts} device${p4.hosts > 1 ? "s" : ""}` : "",
               p4?.poe ? `, supplies ${(p4.poe / 1e3).toFixed(1)} W` : ""
-            ] })
+            ] }),
+            p4?.up && p4.bps ? /* @__PURE__ */ a2("span", { class: "hint", children: /* @__PURE__ */ a2(Flow, { bps: p4.bps }) }) : null
           ] }),
           /* @__PURE__ */ a2("button", { type: "button", class: "plain", onClick: () => {
             openPort = null;
@@ -5519,7 +5566,7 @@
       wifis2.length > 0 && /* @__PURE__ */ a2($2, { children: [
         /* @__PURE__ */ a2("h4", { class: "sech", children: "On the air" }),
         /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
-          /* @__PURE__ */ a2("tr", { children: ["Wi-Fi", "Band", "Channel", "Power", "Channel busy", "Clients"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+          /* @__PURE__ */ a2("tr", { children: ["Wi-Fi", "Band", "Channel", "Power", "Channel busy", "Clients", "Traffic now"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
           wifis2.map((w4) => /* @__PURE__ */ a2("tr", { children: [
             /* @__PURE__ */ a2("td", { children: wifiName(w4) }),
             /* @__PURE__ */ a2("td", { children: band(w4.band) }),
@@ -5538,9 +5585,17 @@
               const r4 = d4.radios?.find((r5) => r5.band === w4.band);
               return r4 ? `${r4.busy} %` : "–";
             })() }),
-            /* @__PURE__ */ a2("td", { children: w4.clients.length })
+            /* @__PURE__ */ a2("td", { children: w4.clients.length }),
+            /* @__PURE__ */ a2("td", { class: "nowrap", children: /* @__PURE__ */ a2(Flow, { bps: w4.bps }) })
           ] }))
-        ] }) })
+        ] }) }),
+        /* @__PURE__ */ a2("p", { class: "hint", children: [
+          "Traffic is an average over about 10 seconds. ",
+          /* @__PURE__ */ a2(Down, {}),
+          " goes to the clients, ",
+          /* @__PURE__ */ a2(Up, {}),
+          " comes from them."
+        ] })
       ] })
     ] });
   }
@@ -5562,7 +5617,7 @@
       ] }),
       /* @__PURE__ */ a2("p", { class: "hint", children: "Access points without a cable that use this one. They are offline whenever it is." }),
       /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
-        /* @__PURE__ */ a2("tr", { children: ["Access point", "Address", "Signal", "Speed", "Last heard"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+        /* @__PURE__ */ a2("tr", { children: ["Access point", "Address", "Signal", "Link speed", "Traffic now", "Last heard"].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
         list.map(({ c: c4, ap }) => /* @__PURE__ */ a2("tr", { children: [
           /* @__PURE__ */ a2("td", { children: ap ? /* @__PURE__ */ a2("a", { href: `#/unifi/device/${ap.mac}`, children: shown3(ap) }) : /* @__PURE__ */ a2($2, { children: [
             /* @__PURE__ */ a2("span", { class: "muted", children: "not known here" }),
@@ -5574,6 +5629,7 @@
           /* @__PURE__ */ a2("td", { class: "mono", children: ap?.ip || c4.ip || "–" }),
           /* @__PURE__ */ a2(Signal, { dbm: c4.signal }),
           /* @__PURE__ */ a2("td", { children: rateText(c4) }),
+          /* @__PURE__ */ a2("td", { class: "nowrap", children: /* @__PURE__ */ a2(Flow, { bps: c4.bps }) }),
           /* @__PURE__ */ a2("td", { children: seen(c4.idle_s) })
         ] }))
       ] }) })
@@ -5624,7 +5680,7 @@
         "."
       ] }),
       !list.length ? /* @__PURE__ */ a2("p", { class: "hint", children: "Nobody is connected." }) : /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "etab", children: [
-        /* @__PURE__ */ a2("tr", { children: ["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard", ""].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
+        /* @__PURE__ */ a2("tr", { children: ["Client", "Address", "Wi-Fi", "Signal", "Link speed", "Traffic now", "Last heard", ""].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
         list.map(({ w: w4, c: c4, name: name2, ip }) => /* @__PURE__ */ a2("tr", { children: [
           /* @__PURE__ */ a2("td", { children: [
             /* @__PURE__ */ a2("a", { href: `#/unifi/client/${c4.mac}`, title: "Where it was in the last 24 hours", children: name2 || "no name" }),
@@ -5643,6 +5699,7 @@
           ] }),
           /* @__PURE__ */ a2(Signal, { dbm: c4.signal }),
           /* @__PURE__ */ a2("td", { children: rateText(c4) }),
+          /* @__PURE__ */ a2("td", { class: "nowrap", children: /* @__PURE__ */ a2(Flow, { bps: c4.bps }) }),
           /* @__PURE__ */ a2("td", { children: seen(c4.idle_s) }),
           /* @__PURE__ */ a2("td", { children: d4.state === "adopted" && /* @__PURE__ */ a2(Reconnect, { d: d4, mac: c4.mac }) })
         ] }))
@@ -5731,6 +5788,19 @@
           at.port
         ] })),
         line("MAC address", /* @__PURE__ */ a2("span", { class: "mono", children: d4.mac })),
+        !away(d4) && d4.cpu != null && line("CPU", /* @__PURE__ */ a2($2, { children: [
+          d4.cpu,
+          " %"
+        ] })),
+        !away(d4) && d4.memory != null && line("Memory", /* @__PURE__ */ a2($2, { children: [
+          d4.memory,
+          " %",
+          d4.memory_mib ? /* @__PURE__ */ a2("small", { children: [
+            " of ",
+            d4.memory_mib,
+            " MiB"
+          ] }) : null
+        ] })),
         line("Running for", d4.seen_s === null ? "–" : dur(d4.uptime_s)),
         line("Last report", seen(d4.seen_s)),
         ssh && line("SSH", /* @__PURE__ */ a2($2, { children: [
@@ -5789,7 +5859,7 @@
   }
   function Ours({ list }) {
     return /* @__PURE__ */ a2("div", { class: "tw", children: /* @__PURE__ */ a2("table", { class: "ulist", children: [
-      /* @__PURE__ */ a2("tr", { children: ["Device", "State", "Address", "In use", "Seen", ""].map((h4) => /* @__PURE__ */ a2("th", { class: ["Address", "Seen"].includes(h4) ? "roomy" : void 0, children: h4 })) }),
+      /* @__PURE__ */ a2("tr", { children: ["Device", "State", "Address", "In use", "Traffic now", "Seen", ""].map((h4) => /* @__PURE__ */ a2("th", { class: ["Address", "Traffic now", "Seen"].includes(h4) ? "roomy" : void 0, children: h4 })) }),
       [...list].sort(byMac).map((d4) => /* @__PURE__ */ a2("tr", { class: "orow", "data-mac": d4.mac, onClick: (e4) => {
         if (!e4.target.closest("a")) goTo(`device/${d4.mac}`);
       }, children: [
@@ -5805,6 +5875,7 @@
           /* @__PURE__ */ a2("small", { children: d4.network })
         ] }),
         /* @__PURE__ */ a2("td", { class: "nowrap", children: summary(d4) }),
+        /* @__PURE__ */ a2("td", { class: "nowrap roomy", children: /* @__PURE__ */ a2(Flow, { bps: through(d4) }) }),
         /* @__PURE__ */ a2("td", { class: "nowrap roomy", children: seen(d4.seen_s) }),
         /* @__PURE__ */ a2("td", { class: "ugo", "aria-hidden": "true", children: "›" })
       ] }, d4.mac))
@@ -5870,6 +5941,10 @@
   var apColor = (mac) => COLORS[(last?.unifi?.devices ?? []).filter(isAp).map((d4) => d4.mac).sort().indexOf(mac)] ?? "var(--muted)";
   var span2 = (s4) => dur(Math.max(0, s4.from_s - s4.to_s));
   var clientText = (mac) => clientName(mac) || (last?.unifi?.devices ?? []).flatMap((d4) => d4.wifis ?? []).flatMap((w4) => w4.clients).find((c4) => c4.mac === mac)?.hostname;
+  var clientFlow = (mac, ap) => {
+    const d4 = last?.unifi?.devices?.find((x4) => x4.mac === ap);
+    return !d4 || away(d4) ? null : flowSum((d4.wifis ?? []).flatMap((w4) => w4.clients).filter((c4) => c4.mac === mac));
+  };
   var clientIp = (mac) => leaseOf(mac)?.ip || (last?.unifi?.devices ?? []).flatMap((d4) => d4.wifis ?? []).flatMap((w4) => w4.clients).find((c4) => c4.mac === mac && c4.ip)?.ip || reservation(mac)?.ip || "";
   var SEEN_COLS = [
     { k: "name", label: "Client", key: (c4) => c4.name.toLowerCase() || "￿" },
@@ -5878,6 +5953,7 @@
     { k: "ap", label: "Access point", key: (c4) => `${apName(c4.ap).toLowerCase()} ${c4.ap}` },
     { k: "for", label: "Connected for", key: (c4) => c4.on ? c4.from_s : 1e9 + c4.to_s },
     { k: "signal", label: "Signal", key: (c4) => c4.signal ?? 0 },
+    { k: "flow", label: "Traffic now", key: (c4) => c4.bps ? c4.bps[0] + c4.bps[1] : -1, down: true, title: "Down and up together decide the order. An average over about 10 seconds" },
     { k: "moves", label: "Moves", key: (c4) => c4.moves, down: true, title: "How often it changed the access point in the last 24 hours" }
   ];
   var SHOW = [["", "All"], ["on", "Connected"], ["weak", "Weak"]];
@@ -5896,7 +5972,7 @@
   function SeenClients({ list, view: v4 }) {
     const aps = [...new Set(list.map((c4) => c4.ap))].map((ap2) => [ap2, apName(ap2)]).sort((a5, b3) => a5[1].localeCompare(b3[1]) || (a5[0] < b3[0] ? -1 : 1));
     const ap = aps.some(([a5]) => a5 === v4.ap) ? v4.ap : "", q2 = v4.q.trim().toLowerCase(), key = SEEN_COLS.find((c4) => c4.k === v4.k).key;
-    const all = list.map((c4) => ({ ...c4, name: clientText(c4.mac) ?? "", ip: clientIp(c4.mac) }));
+    const all = list.map((c4) => ({ ...c4, name: clientText(c4.mac) ?? "", ip: clientIp(c4.mac), bps: c4.on ? clientFlow(c4.mac, c4.ap) : null }));
     const rows = all.filter((c4) => (!ap || c4.ap === ap) && (!v4.show || c4.on && (v4.show === "on" || (c4.signal ?? 0) < WEAK)) && (!q2 || [c4.name, c4.mac, c4.ssid, c4.ip].some((t4) => (t4 ?? "").toLowerCase().includes(q2))));
     rows.sort((a5, b3) => {
       const x4 = key(a5), y5 = key(b3);
@@ -5958,6 +6034,7 @@
               " ago"
             ] }) }),
             /* @__PURE__ */ a2(Signal, { dbm: c4.signal ?? 0 }),
+            /* @__PURE__ */ a2("td", { class: "nowrap", children: /* @__PURE__ */ a2(Flow, { bps: c4.bps }) }),
             /* @__PURE__ */ a2("td", { children: c4.moves }),
             /* @__PURE__ */ a2("td", { class: "ugo", "aria-hidden": "true", children: "›" })
           ] }, c4.mac))
@@ -5994,14 +6071,14 @@
       draw();
       updatePending();
     };
-    const none = list.every((d4) => refuses(d4).includes(mac));
+    const none2 = list.every((d4) => refuses(d4).includes(mac));
     return /* @__PURE__ */ a2("div", { class: "card", id: "unifimayuse", children: [
       /* @__PURE__ */ a2("h3", { children: "Access points it may use" }),
       list.map((d4) => /* @__PURE__ */ a2("label", { class: "check", children: [
         /* @__PURE__ */ a2("input", { type: "checkbox", checked: !refuses(d4).includes(mac), onChange: (e4) => set3(d4, e4.currentTarget.checked) }),
         /* @__PURE__ */ a2("span", { children: shown3(d4) })
       ] })),
-      none && /* @__PURE__ */ a2("p", { class: "warn", children: "None: it cannot use your Wi-Fi at all." }),
+      none2 && /* @__PURE__ */ a2("p", { class: "warn", children: "None: it cannot use your Wi-Fi at all." }),
       /* @__PURE__ */ a2("p", { class: "hint", children: "For a device that stays at an access point far away. Without the others in reach it is offline. After saving, the Wi-Fi of the access point stops for some seconds. A phone that makes up its address for each network (private address) can come back with another one." })
     ] });
   }
@@ -6014,6 +6091,7 @@
         /* @__PURE__ */ a2("h3", { children: clientText(mac) || "no name" }),
         now2 && /* @__PURE__ */ a2("span", { class: `pill ${now2.on ? "ok" : ""}`, children: now2.on ? "Connected" : `Left ${dur(now2.to_s)} ago` }),
         /* @__PURE__ */ a2("span", { class: "muted", children: [clientIp(mac), mac].filter(Boolean).join(" · ") }),
+        now2?.on && clientFlow(mac, now2.ap) && /* @__PURE__ */ a2("span", { title: "An average over about 10 seconds", children: /* @__PURE__ */ a2(Flow, { bps: clientFlow(mac, now2.ap) }) }),
         at?.state === "adopted" && /* @__PURE__ */ a2($2, { children: [
           /* @__PURE__ */ a2(Reconnect, { d: at, mac }),
           (last?.unifi?.devices ?? []).filter(isAp).length > 1 && /* @__PURE__ */ a2(Elsewhere, { d: at, mac })

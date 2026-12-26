@@ -14,6 +14,7 @@ use unifi_control::channel::{self, APART_SECS, Choices, MAX_CHANGES};
 use unifi_control::{ap, import_ap};
 use unifi_control::history::{History, DAY_MS, MAX_STAYS, ON_MS};
 use unifi_control::roam::{self, Outcome, Roam};
+use unifi_control::speed::{MAX_MS, Speeds};
 use unifi_control::warn::{Look, MAX_PAST, Watch, What};
 use unifi_control::import::import;
 use unifi_control::switch::{self, Login, Net, Site, Wish};
@@ -362,15 +363,21 @@ fn history(data: &[u8]) {
     }
     let days = 1 + i64::from(data.first().is_some_and(|b| b & 1 != 0)) * 29;
     let (mut h, mut now, mut boot) = (History::default(), 0u64, boot);
-    let mut r = Roam::default();
+    let (mut r, mut speeds) = (Roam::default(), Speeds::default());
     h.keep(days as u32, 0);
     for d in data.as_chunks::<4>().0.iter().take(400) {
         let [who, up, idle, step] = *d;
         now += u64::from(step) * if step & 128 != 0 { 400_000 } else { 1000 };
         let uptime = [None, Some(u32::from(up)), Some(u32::from(up) * 1000), Some(u32::MAX - u32::from(up))][usize::from(who >> 6)];
-        let c = Client { mac: [2, 0, 0, 0, 1, who % 4], signal: i32::from(idle).wrapping_mul(-1), uptime_secs: uptime, idle_secs: idle.into(), ..Client::default() };
+        let c = Client { mac: [2, 0, 0, 0, 1, who % 4], signal: i32::from(idle).wrapping_mul(-1), uptime_secs: uptime, idle_secs: idle.into(), rx_bytes: u64::from(up) << (idle % 57), tx_bytes: now, ..Client::default() };
         let w = Wifi { band: (if up & 1 == 0 { "na" } else { "ng" }).into(), usage: "user".into(), clients: vec![c], ..Wifi::default() };
-        h.note([2, 0, 0, 0, 0, who >> 2 & 3], &[w], now);
+        // A speed only of what is there, and only of now.
+        let report = Report { wifis: vec![w], ..Report::default() };
+        speeds.heard(&report, now);
+        let w = &report.wifis[0];
+        assert!(speeds.client(w, &w.clients[0], now).is_none_or(|r| r.tx <= 8000));
+        assert_eq!(speeds.client(w, &w.clients[0], now + MAX_MS + 5000), None);
+        h.note([2, 0, 0, 0, 0, who >> 2 & 3], &report.wifis, now);
         check(&h, now, days);
         // Whom to disconnect: only who is there and was well heard at the other.
         let there = [Wifi { ssid: String::new(), usage: "user".into(), up: true, ..Wifi::default() }];
@@ -393,7 +400,7 @@ fn history(data: &[u8]) {
         if step == 77 {
             let (saved, late) = (h.save(boot), up & 2 != 0);
             boot += now.cast_signed() + if up & 4 != 0 { -5_000_000 } else { 20_000 };
-            (h, now, r) = (History::default(), 30_000, Roam::default());
+            (h, now, r, speeds) = (History::default(), 30_000, Roam::default(), Speeds::default());
             h.keep(days as u32, 0);
             if late {
                 let c = Client { mac: [2, 0, 0, 0, 1, who % 4], signal: -50, uptime_secs: uptime, ..Client::default() };

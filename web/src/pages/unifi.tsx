@@ -15,14 +15,14 @@ import { Check, Choice, changedPaths, FormFoot, List, OpenTable, Picks, Rows, Sw
 import type { Row } from "../components/edittable";
 import { COLORS, SignalChart, WEAK, when } from "../components/signalchart";
 import { cfgOrig, updatePending } from "../config";
-import { $, dur, el, store } from "../lib/util";
+import { $, bits, dur, el, store } from "../lib/util";
 import { copyText } from "../lib/copy";
 import { readNets } from "./networks";
 import { Seg } from "./traffic";
 import { Channels, onAir } from "./unifichannels";
 import { Problems, recent } from "./unifiwarn";
 import type { UnifiDeviceCfg, UnifiPortCfg, UnifiRadioCfg, UnifiWifiCfg, WifiBand } from "../types/config";
-import type { Status, UnifiDevice, UnifiAir, UnifiChange, UnifiHeard, UnifiWhy, UnifiPort, UnifiSeen, UnifiStay, UnifiTry, UnifiWaiting, UnifiWifi } from "../types/status";
+import type { Status, UnifiBps, UnifiDevice, UnifiAir, UnifiChange, UnifiHeard, UnifiWhy, UnifiPort, UnifiSeen, UnifiStay, UnifiTry, UnifiWaiting, UnifiWifi } from "../types/status";
 
 type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick" | "away" | "restart" | "locate" | "unlocate" | "power";
 
@@ -460,6 +460,20 @@ const Named = ({ mac }: { mac: string }) => { const w = who(mac); return w.ours 
 /** The networks a port carries, in few words. */
 const carries = (d: UnifiDevice, f: Row<PortOf>["f"]) => (f.network || base(d))
   + (f.tagged === "all" ? " + all" : f.tagged === "some" && f.nets.some((n: string) => n !== f.network) ? ` + ${f.nets.filter((n: string) => n !== f.network).length}` : "");
+/** Next to nothing: a device that only says that it is there. */
+const IDLE = 1000;
+const flowTitle = (b: UnifiBps) => `Going through now: ${bits(b[0])} down (away from the router), ${bits(b[1])} up`;
+/** In the colours of download and upload on the other pages. */
+const Down = () => <i class="adown">↓</i>, Up = () => <i class="aup">↑</i>;
+/** What goes through now. `bps` left out or null: not known. */
+const Flow = ({ bps }: { bps?: UnifiBps }) => !bps ? <span class="muted">–</span> : bps[0] < IDLE && bps[1] < IDLE ? <span class="muted" title={flowTitle(bps)}>idle</span>
+  : <span class="flow" title={flowTitle(bps)}><span><Down /> {bits(bps[0])}</span> <span><Up /> {bits(bps[1])}</span></span>;
+/** In a small space: 12M. */
+const tiny = (n: number) => { const [v, unit] = n >= 1e9 ? [n / 1e9, "G"] : n >= 1e6 ? [n / 1e6, "M"] : [n / 1e3, "k"]; return (v < 9.95 && unit !== "k" ? v.toFixed(1) : v.toFixed(0)) + unit; };
+/** All of them together; null if none is known. */
+export const flowSum = (list: { bps?: UnifiBps }[]): UnifiBps => list.reduce<UnifiBps>((s, { bps: b }) => !b ? s : [(s?.[0] ?? 0) + b[0], (s?.[1] ?? 0) + b[1]], null);
+/** To and from all that hangs on a device: its Wi-Fi, or the ports that do not lead to the router. */
+const through = (d: UnifiDevice): UnifiBps => away(d) ? null : isAp(d) ? flowSum(d.wifis ?? []) : d.ports?.some((p) => p.uplink) ? flowSum(d.ports.filter((p) => p.up && !p.uplink)) : null;
 const short = (p: UnifiPort) => !p.up ? "no link" : p.speed >= 1000 ? `${p.speed / 1000} G` : `${p.speed} M`;
 
 function Ports({ d }: { d: UnifiDevice }) {
@@ -472,6 +486,8 @@ function Ports({ d }: { d: UnifiDevice }) {
   // Also a port that is set but not reported now.
   const all = [...new Set([...d.ports.map((p) => p.port), ...mine.map((r) => r.orig.port)])].sort((a, b) => a - b);
   const open = mine.find((r) => r.orig.port === openPort), p = d.ports.find((x) => x.port === openPort);
+  // On every port or on none, so that the lines stay level.
+  const flows = d.ports.some((x) => x.up && x.bps);
   return <div class="card"><h3>Ports</h3>
     <Managed d={d} what="Set this switch's ports from here" off="Turning this on replaces its whole configuration with the one below." />
     {row && <>
@@ -485,18 +501,19 @@ function Ports({ d }: { d: UnifiDevice }) {
       const at = pluggedIn(x, last?.unifi?.devices ?? []).map(who).filter((w) => w.known).map((w) => w.name).join(", ");
       const nets = x?.uplink ? "to router" : r ? carries(d, r.f) : "";
       return <button type="button" class={"uport" + (off ? " off" : x?.up ? " up" : "") + (wrong ? " odd" : "")} data-port={n} disabled={!r} aria-pressed={!!r && n === openPort}
-        title={[`Port ${n}`, x && speed(x), at && `connected: ${at}`, x?.hosts && `${x.hosts} device${x.hosts > 1 ? "s" : ""}`, wrong && `not as set: ${wrong}`].filter(Boolean).join(", ")}
+        title={[`Port ${n}`, x && speed(x), at && `connected: ${at}`, x?.hosts && `${x.hosts} device${x.hosts > 1 ? "s" : ""}`, x?.up && x.bps && flowTitle(x.bps), wrong && `not as set: ${wrong}`].filter(Boolean).join(", ")}
         onClick={() => { openPort = openPort === n ? null : n; draw(); }}>
         <span class="unum">{n}<span class="uname">{r?.f.name.trim()}</span>{r && <Dot here={(c) => within([c], path(r))} />}</span>
         <span class="unet">{nets || "–"}</span>
         <small>{off ? "off" : x ? short(x) : "–"}{x?.poe ? <span class="upoe" title="PoE: power it supplies"> {(x.poe / 1000).toFixed(1)} W</span> : null}</small>
+        {flows && <small class="uflow">{!x?.up || !x.bps ? "\u00a0" : x.bps[0] < IDLE && x.bps[1] < IDLE ? "idle" : <><Down />{tiny(x.bps[0])} <Up />{tiny(x.bps[1])}</>}</small>}
         {at && <small class="uat">→ {at}</small>}
       </button>;
     })}</div>
     {all.map((n) => odd(n) && <p class="warn" title="The switch confirmed the configuration, but does something else.">Port {n} is not as set: {odd(n)}</p>)}
     {row && !open && <p class="hint">Click a port to set it. “lan + all”: lan untagged, every other network tagged.</p>}
     {open && <Rows list={{ rows: { value: [open] }, update: (id: number, k: string, v: any) => ports.update(id, k, v) } as unknown as List<PortOf>} path={path}>{(r) => <div class="uportedit">
-      <div class="cardhead"><h4>Port {openPort}<span class="hint">{p ? speed(p) : "not reported"}{p?.hosts ? `, ${p.hosts} device${p.hosts > 1 ? "s" : ""}` : ""}{p?.poe ? `, supplies ${(p.poe / 1000).toFixed(1)} W` : ""}</span></h4>
+      <div class="cardhead"><h4>Port {openPort}<span class="hint">{p ? speed(p) : "not reported"}{p?.hosts ? `, ${p.hosts} device${p.hosts > 1 ? "s" : ""}` : ""}{p?.poe ? `, supplies ${(p.poe / 1000).toFixed(1)} W` : ""}</span>{p?.up && p.bps ? <span class="hint"><Flow bps={p.bps} /></span> : null}</h4>
         <button type="button" class="plain" onClick={() => { openPort = null; draw(); }}>Close</button></div>
       {p?.connected?.length > 0 && <p class="uplugged">Connected: {pluggedIn(p, last?.unifi?.devices ?? []).map((m, i) => <>{i > 0 && ", "}<Named mac={m} /></>)}</p>}
       <div class="form"><label>Name<Text k="name" placeholder={`Port ${openPort}`} /></label>
@@ -579,11 +596,11 @@ function Radios({ d }: { d: UnifiDevice }) {
     {mine.length > 0 && cfgOrig?.unifi?.choose_channels && <p class="hint">The router may use another channel {cfgOrig.unifi.choose_channels === "all" ? "than the one set here" : "where it is automatic"}: <a href="#/unifi/channels">Channels</a>.</p>}
     {row && d.support && <Mesh d={d} />}
     {wifis.length > 0 && <><h4 class="sech">On the air</h4><div class="tw"><table class="etab">
-      <tr>{["Wi-Fi", "Band", "Channel", "Power", "Channel busy", "Clients"].map((h) => <th>{h}</th>)}</tr>
+      <tr>{["Wi-Fi", "Band", "Channel", "Power", "Channel busy", "Clients", "Traffic now"].map((h) => <th>{h}</th>)}</tr>
       {wifis.map((w) => <tr><td>{wifiName(w)}</td><td>{band(w.band)}</td>
         {w.up ? <><td>{w.channel}{w.width ? <small> {w.width} MHz</small> : null}</td><td>{w.power ? `${w.power} dBm` : "–"}</td></> : <td colSpan={2} class="muted">off</td>}
-        <td>{(() => { const r = d.radios?.find((r) => r.band === w.band); return r ? `${r.busy} %` : "–"; })()}</td><td>{w.clients.length}</td></tr>)}
-    </table></div></>}
+        <td>{(() => { const r = d.radios?.find((r) => r.band === w.band); return r ? `${r.busy} %` : "–"; })()}</td><td>{w.clients.length}</td><td class="nowrap"><Flow bps={w.bps} /></td></tr>)}
+    </table></div><p class="hint">Traffic is an average over about 10 seconds. <Down /> goes to the clients, <Up /> comes from them.</p></>}
   </div>;
 }
 const wifiName = (w: UnifiWifi) => w.mesh ? "Mesh link" : w.ssid || "no name";
@@ -608,10 +625,10 @@ function MeshLinks({ d }: { d: UnifiDevice }) {
   return !list.length ? null : <div class="card"><h3>Connected by mesh <span class="pill">{list.length}</span></h3>
     <p class="hint">Access points without a cable that use this one. They are offline whenever it is.</p>
     <div class="tw"><table class="etab">
-      <tr>{["Access point", "Address", "Signal", "Speed", "Last heard"].map((h) => <th>{h}</th>)}</tr>
+      <tr>{["Access point", "Address", "Signal", "Link speed", "Traffic now", "Last heard"].map((h) => <th>{h}</th>)}</tr>
       {list.map(({ c, ap }) => <tr>
         <td>{ap ? <a href={`#/unifi/device/${ap.mac}`}>{shown(ap)}</a> : <><span class="muted">not known here</span><small class="mono"> {c.mac}</small></>}</td>
-        <td class="mono">{ap?.ip || c.ip || "–"}</td><Signal dbm={c.signal} /><td>{rateText(c)}</td><td>{seen(c.idle_s)}</td></tr>)}
+        <td class="mono">{ap?.ip || c.ip || "–"}</td><Signal dbm={c.signal} /><td>{rateText(c)}</td><td class="nowrap"><Flow bps={c.bps} /></td><td>{seen(c.idle_s)}</td></tr>)}
     </table></div>
   </div>;
 }
@@ -645,11 +662,11 @@ function Clients({ d }: { d: UnifiDevice }) {
   return <div class="card"><h3>Clients <span class="pill">{list.length}</span></h3>
     {refused.length > 0 && <p class="hint">Not taken here: {refused.map((m, i) => <>{i > 0 && ", "}<a href={`#/unifi/client/${m}`}>{clientName(m) || m}</a></>)}.</p>}
     {!list.length ? <p class="hint">Nobody is connected.</p> : <div class="tw"><table class="etab">
-      <tr>{["Client", "Address", "Wi-Fi", "Signal", "Speed", "Last heard", ""].map((h) => <th>{h}</th>)}</tr>
+      <tr>{["Client", "Address", "Wi-Fi", "Signal", "Link speed", "Traffic now", "Last heard", ""].map((h) => <th>{h}</th>)}</tr>
       {list.map(({ w, c, name, ip }) => <tr>
         <td><a href={`#/unifi/client/${c.mac}`} title="Where it was in the last 24 hours">{name || "no name"}</a><small class="mono"> {c.mac}</small></td>
         <td class="mono">{ip || <span class="muted" title="It has no DHCP lease here, and the access point does not know its address.">not known</span>}</td><td>{wifiName(w)}<small> {band(w.band)}</small></td>
-        <Signal dbm={c.signal} /><td>{rateText(c)}</td><td>{seen(c.idle_s)}</td><td>{d.state === "adopted" && <Reconnect d={d} mac={c.mac} />}</td></tr>)}
+        <Signal dbm={c.signal} /><td>{rateText(c)}</td><td class="nowrap"><Flow bps={c.bps} /></td><td>{seen(c.idle_s)}</td><td>{d.state === "adopted" && <Reconnect d={d} mac={c.mac} />}</td></tr>)}
     </table></div>}
   </div>;
 }
@@ -696,6 +713,8 @@ function Details({ d }: { d: UnifiDevice }) {
       {d.by_radio && line("Connected by", <>mesh{parent && <>, to <a href={`#/unifi/device/${parent.mac}`}>{shown(parent)}</a></>}</>)}
       {at && line("Connected to", <><a href={`#/unifi/device/${at.d.mac}`}>{shown(at.d)}</a>, port {at.port}</>)}
       {line("MAC address", <span class="mono">{d.mac}</span>)}
+      {!away(d) && d.cpu != null && line("CPU", <>{d.cpu} %</>)}
+      {!away(d) && d.memory != null && line("Memory", <>{d.memory} %{d.memory_mib ? <small> of {d.memory_mib} MiB</small> : null}</>)}
       {line("Running for", d.seen_s === null ? "–" : dur(d.uptime_s))}
       {line("Last report", seen(d.seen_s))}
       {ssh && line("SSH", <><code>ssh leatos@{d.ip}</code> <a href="#/unifi/settings">password</a></>)}
@@ -734,12 +753,12 @@ function summary(d: UnifiDevice): string {
 }
 function Ours({ list }: { list: UnifiDevice[] }) {
   return <div class="tw"><table class="ulist">
-    <tr>{["Device", "State", "Address", "In use", "Seen", ""].map((h) => <th class={["Address", "Seen"].includes(h) ? "roomy" : undefined}>{h}</th>)}</tr>
+    <tr>{["Device", "State", "Address", "In use", "Traffic now", "Seen", ""].map((h) => <th class={["Address", "Traffic now", "Seen"].includes(h) ? "roomy" : undefined}>{h}</th>)}</tr>
     {[...list].sort(byMac).map((d) => <tr key={d.mac} class="orow" data-mac={d.mac} onClick={(e) => { if (!(e.target as Element).closest("a")) goTo(`device/${d.mac}`); }}>
       <td class="oname"><a href={`#/unifi/device/${d.mac}`}>{shown(d)}</a> <Dot here={(p) => within([p], devPath(d.mac))} /><small>{d.model || "model not known"}</small></td>
       <td><State d={d} /></td>
       <td class="roomy"><span class="mono">{d.ip ?? "–"}</span><small>{d.network}</small></td>
-      <td class="nowrap">{summary(d)}</td><td class="nowrap roomy">{seen(d.seen_s)}</td><td class="ugo" aria-hidden="true">›</td></tr>)}
+      <td class="nowrap">{summary(d)}</td><td class="nowrap roomy"><Flow bps={through(d)} /></td><td class="nowrap roomy">{seen(d.seen_s)}</td><td class="ugo" aria-hidden="true">›</td></tr>)}
   </table></div>;
 }
 function Others({ list, buttons }: { list: UnifiWaiting[]; buttons: (d: UnifiWaiting) => [string, () => void][] }) {
@@ -778,7 +797,9 @@ const apColor = (mac: string) => COLORS[(last?.unifi?.devices ?? []).filter(isAp
 const span = (s: { from_s: number; to_s: number }) => dur(Math.max(0, s.from_s - s.to_s));
 const clientText = (mac: string) => clientName(mac) || (last?.unifi?.devices ?? []).flatMap((d) => d.wifis ?? []).flatMap((w) => w.clients).find((c) => c.mac === mac)?.hostname;
 
-type SeenRow = UnifiSeen & { name: string; ip: string };
+type SeenRow = UnifiSeen & { name: string; ip: string; bps: UnifiBps };
+/** What goes through its connection now, at the access point it is at. */
+const clientFlow = (mac: string, ap: string): UnifiBps => { const d = last?.unifi?.devices?.find((x) => x.mac === ap); return !d || away(d) ? null : flowSum((d.wifis ?? []).flatMap((w) => w.clients).filter((c) => c.mac === mac)); };
 /** The sortable columns; `down`: the other way round first. */
 /** Its address: the lease, what the access point says, or else its reservation. */
 const clientIp = (mac: string) => leaseOf(mac)?.ip || (last?.unifi?.devices ?? []).flatMap((d) => d.wifis ?? []).flatMap((w) => w.clients).find((c) => c.mac === mac && c.ip)?.ip || reservation(mac)?.ip || "";
@@ -789,6 +810,7 @@ const SEEN_COLS: { k: string; label: string; key: (c: SeenRow) => string | numbe
   { k: "ap", label: "Access point", key: (c) => `${apName(c.ap).toLowerCase()} ${c.ap}` },
   { k: "for", label: "Connected for", key: (c) => c.on ? c.from_s : 1e9 + c.to_s },
   { k: "signal", label: "Signal", key: (c) => c.signal ?? 0 },
+  { k: "flow", label: "Traffic now", key: (c) => c.bps ? c.bps[0] + c.bps[1] : -1, down: true, title: "Down and up together decide the order. An average over about 10 seconds" },
   { k: "moves", label: "Moves", key: (c) => c.moves, down: true, title: "How often it changed the access point in the last 24 hours" },
 ];
 const SHOW: [string, string][] = [["", "All"], ["on", "Connected"], ["weak", "Weak"]];
@@ -807,7 +829,7 @@ function SeenClients({ list, view: v }: { list: UnifiSeen[]; view: SeenView }) {
   const aps = [...new Set(list.map((c) => c.ap))].map((ap): [string, string] => [ap, apName(ap)]).sort((a, b) => a[1].localeCompare(b[1]) || (a[0] < b[0] ? -1 : 1));
   // One that nobody is at any more: all again.
   const ap = aps.some(([a]) => a === v.ap) ? v.ap : "", q = v.q.trim().toLowerCase(), key = SEEN_COLS.find((c) => c.k === v.k).key;
-  const all = list.map((c): SeenRow => ({ ...c, name: clientText(c.mac) ?? "", ip: clientIp(c.mac) }));
+  const all = list.map((c): SeenRow => ({ ...c, name: clientText(c.mac) ?? "", ip: clientIp(c.mac), bps: c.on ? clientFlow(c.mac, c.ap) : null }));
   const rows = all.filter((c) => (!ap || c.ap === ap) && (!v.show || c.on && (v.show === "on" || (c.signal ?? 0) < WEAK))
     && (!q || [c.name, c.mac, c.ssid, c.ip].some((t) => (t ?? "").toLowerCase().includes(q))));
   // Alike: those here now first, then by name.
@@ -827,7 +849,7 @@ function SeenClients({ list, view: v }: { list: UnifiSeen[]; view: SeenView }) {
         <td class="mono nowrap">{c.ip || <span class="muted">–</span>}</td>
         <td>{apName(c.ap)}<small>{c.ssid} {band(c.band)}</small></td>
         <td class="nowrap">{c.on ? dur(c.from_s) : <span class="muted">left {dur(c.to_s)} ago</span>}</td>
-        <Signal dbm={c.signal ?? 0} /><td>{c.moves}</td><td class="ugo" aria-hidden="true">›</td></tr>)}
+        <Signal dbm={c.signal ?? 0} /><td class="nowrap"><Flow bps={c.bps} /></td><td>{c.moves}</td><td class="ugo" aria-hidden="true">›</td></tr>)}
     </table></div>}</>}
   </div>;
 }
@@ -859,7 +881,7 @@ function ClientView({ mac, list: all, tries, days }: { mac: string; list: UnifiS
   const at = now?.on ? last?.unifi?.devices?.find((d) => d.mac === now.ap) : undefined;
   return <><a class="uback" href="#/unifi/clients">← All clients</a>
     <div class="uhead"><h3>{clientText(mac) || "no name"}</h3>{now && <span class={`pill ${now.on ? "ok" : ""}`}>{now.on ? "Connected" : `Left ${dur(now.to_s)} ago`}</span>}
-      <span class="muted">{[clientIp(mac), mac].filter(Boolean).join(" · ")}</span>{at?.state === "adopted" && <><Reconnect d={at} mac={mac} />{(last?.unifi?.devices ?? []).filter(isAp).length > 1 && <Elsewhere d={at} mac={mac} />}</>}</div>
+      <span class="muted">{[clientIp(mac), mac].filter(Boolean).join(" · ")}</span>{now?.on && clientFlow(mac, now.ap) && <span title="An average over about 10 seconds"><Flow bps={clientFlow(mac, now.ap)} /></span>}{at?.state === "adopted" && <><Reconnect d={at} mac={mac} />{(last?.unifi?.devices ?? []).filter(isAp).length > 1 && <Elsewhere d={at} mac={mac} />}</>}</div>
     <MayUse mac={mac} aps={(last?.unifi?.devices ?? []).filter(isAp)} />
     {older && <p><Seg label="Period" opts={PERIODS} value={days} pick={(v) => { period = v; draw(); }} /></p>}
     {list && !list.length && <p class="hint">{all.length ? "Not seen on your Wi-Fi in this period." : "Not seen on your Wi-Fi in the time that is kept."}</p>}

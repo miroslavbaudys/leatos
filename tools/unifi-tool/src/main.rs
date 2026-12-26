@@ -583,7 +583,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             continue;
         };
         let mut json = format!(
-            r#"{{"mac":"{}","model":"{model}","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"locating":{locating},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":{},"port_poe":{},"mac_table":[{hosts}]}},{ports}],"lldp_table":[{{"chassis_id":"02:00:00:00:00:98","local_port_idx":1}}]}}"#,
+            r#"{{"mac":"{}","model":"{model}","version":"7.6.11.17272","hostname":"fake","cfgversion":"{version}","default":{},"locating":{locating},"port_table":[{{"port_idx":1,"up":true,"enable":true,"speed":1000,"is_uplink":{},"port_poe":{},"mac_table":[{hosts}]}},{ports}],"lldp_table":[{{"chassis_id":"02:00:00:00:00:98","local_port_idx":1}}],"system-stats":{{"cpu":"15.5","mem":"24.0"}},"sys_stats":{{"mem_total":939495424}}}}"#,
             mac_text(mac),
             key.is_factory(),
             busy == 0,
@@ -600,10 +600,16 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             json.truncate(own);
             json = json.replace("7.6.11.17272", if model == "U7UKU" { "6.8.2.15592" } else { "8.8.16.20189" });
             let radio = |n: u8, band: &str, busy: u8| format!(r#"{{"name":"wifi{n}","radio":"{band}","builtin_ant_gain":4,"min_txpower":6,"max_txpower":22,"athstats":{{"cu_total":{busy},"cu_interf":{n}}},"scan_table":[{{"essid":"Next \"door\"","bssid":"02:00:00:00:09:0{n}","channel":{},"bw":20,"signal":-71,"age":36}}],"spectrum_table":[{{"channel":{},"width":20,"utilization":37}}],"spectrum_table_time":64648}}"#, 6 + n * 30, 1 + n * 35);
-            let wifi = format!(r#","uplink":"{uplink}","radio_table":[{},{}],"vap_table":[{}]}}"#, radio(0, "ng", 41), radio(1, "na", 2), fake_wifi(&system));
+            let wifi = format!(r#","system-stats":{{"cpu":"15.5","mem":"24.0"}},"sys_stats":{{"mem_total":939495424}},"uplink":"{uplink}","radio_table":[{},{}],"vap_table":[{}]}}"#, radio(0, "ng", 41), radio(1, "na", 2), fake_wifi(&system));
             let wifi = wifi.replace("\"idletime\"", &format!("\"uptime\":{},\"idletime\"", start.elapsed().as_secs()));
             let wifi = phone.as_ref().map_or(wifi.clone(), |f| with_phone(&wifi, f));
             json.push_str(if event { r#","inform_as_notif":true}"# } else { &wifi });
+        }
+        // 8 Mbit/s come in at port 1, and go to the clients of the Wi-Fi; 1 Mbit/s the other way.
+        let ms = start.elapsed().as_millis();
+        json = json.replacen("\"port_idx\":1,", &format!(r#""port_idx":1,"rx_bytes":{},"tx_bytes":{},"#, ms * 1000, ms * 125), 1);
+        for has in ["\"usage\"", "\"signal\":-5"] {
+            json = json.replace(has, &format!(r#""rx_bytes":{},"tx_bytes":{},{has}"#, ms * 125, ms * 1000));
         }
         busy = u32::saturating_sub(busy, 1);
         // As the real ones do.

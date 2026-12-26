@@ -202,20 +202,21 @@ fn a_switchs_report() {
 
 #[test]
 fn an_access_points_report() {
-    let client = json!({"mac": "02:00:00:00:00:01", "hostname": "phone", "ip": "192.0.2.9", "signal": -56, "tx_rate": 455_800, "idletime": 8, "uptime": 300, "vlan_id": 1});
+    let client = json!({"mac": "02:00:00:00:00:01", "hostname": "phone", "ip": "192.0.2.9", "signal": -56, "tx_rate": 455_800, "idletime": 8, "uptime": 300, "vlan_id": 1, "rx_bytes": 5_000_000_000u64, "tx_bytes": "7"});
     let r = report(&json!({
         "mac": "02:00:00:00:00:08", "model": "UAP6MP", "version": "8.8.16.20189",
         "radio_table": [{"name": "wifi0", "radio": "ng", "athstats": {"cu_total": 41, "cu_self_tx": 1}, "scan_table": [{}]},
                         {"radio": "na", "athstats": 5}, {"radio": "6e", "athstats": {"cu_total": 200}}],
-        "vap_table": [{"essid": "Home", "radio": "na", "up": true, "channel": 48, "bw": 40, "tx_power": 17, "usage": "user", "sta_table": [client]},
+        "vap_table": [{"essid": "Home", "radio": "na", "up": true, "channel": 48, "bw": 40, "tx_power": 17, "usage": "user", "rx_bytes": 8, "tx_bytes": 9, "sta_table": [client]},
                       {"essid": "vwire-1", "usage": "downlink", "tx_power": -1, "sta_table": null, "bssid": "02:00:00:00:02:01"}, {"usage": "uplink", "bssid": ""}],
     }))
     .unwrap();
     assert_eq!(r.radios.iter().map(|r| (r.band.as_str(), r.air.busy)).collect::<Vec<_>>(), [("ng", 41), ("na", 0), ("6e", 100)]);
     let w = &r.wifis[0];
     assert_eq!((w.ssid.as_str(), w.band.as_str(), w.up, w.channel, w.width, w.power), ("Home", "na", true, 48, 40, 17));
-    let phone = Client { mac: [2, 0, 0, 0, 0, 1], hostname: "phone".into(), ip: "192.0.2.9".into(), signal: -56, tx_rate: 455_800, idle_secs: 8, uptime_secs: Some(300) };
+    let phone = Client { mac: [2, 0, 0, 0, 0, 1], hostname: "phone".into(), ip: "192.0.2.9".into(), signal: -56, tx_rate: 455_800, idle_secs: 8, uptime_secs: Some(300), rx_bytes: 5_000_000_000, tx_bytes: 7 };
     assert_eq!(w.clients, [phone]);
+    assert_eq!((w.rx_bytes, w.tx_bytes, r.wifis[1].rx_bytes), (8, 9, 0));
     assert_eq!((r.wifis[1].usage.as_str(), r.wifis[1].power, r.wifis[1].clients.len()), ("downlink", -1, 0));
     assert_eq!((r.wifis[1].bssid, r.wifis[2].bssid), ([2, 0, 0, 0, 2, 1], [0; 6]));
     // Bounded.
@@ -229,6 +230,7 @@ fn what_a_radio_hears_and_what_ports_count() {
     let heard = json!({"essid": "Next door", "bssid": "02:00:00:00:09:01", "channel": 6, "bw": 20, "signal": -71, "age": 1836});
     let r = report(&json!({
         "mac": "02:00:00:00:00:08", "overheating": true,
+        "system-stats": {"cpu": "15.5", "mem": "24.0", "uptime": "985569"}, "sys_stats": {"loadavg_1": "2.16", "mem_total": 939_495_424, "mem_used": 1},
         "port_table": [{"port_idx": 1, "rx_errors": 3, "tx_errors": 4, "rx_dropped": 9, "link_down_count": 27}, {"port_idx": 2, "rx_errors": -1}],
         "radio_table": [{"radio": "ng", "athstats": {"cu_total": 38, "cu_interf": 25}, "scan_table": [heard, 5], "spectrum_table_time": 64648,
                          "spectrum_table": [{"channel": 36, "width": 40, "utilization": 42, "interference": -96}, {"utilization": 120}]},
@@ -236,6 +238,7 @@ fn what_a_radio_hears_and_what_ports_count() {
     }))
     .unwrap();
     assert!(r.overheating);
+    assert_eq!((r.load, r.memory), (Some(Load { cpu: Some(16), memory: Some(24) }), 939_495_424));
     assert_eq!(r.ports.iter().map(|p| (p.errors, p.link_downs)).collect::<Vec<_>>(), [(7, 27), (0, 0)]);
     let (a, b) = (&r.radios[0], &r.radios[1]);
     assert_eq!((a.air.busy, a.air.others, a.measured_secs), (38, 25, 64648));
@@ -244,7 +247,7 @@ fn what_a_radio_hears_and_what_ports_count() {
     assert_eq!((b.heard.len(), b.measured.len()), (MAX_HEARD, MAX_CHANNELS));
 }
 
-use crate::report::{Client, Heard, Host, MAX_CHANNELS, MAX_CLIENTS, MAX_HEARD, MAX_NEIGHBORS, Measured, MAX_RADIOS, MAX_WIFIS, Neighbor};
+use crate::report::{Client, Heard, Host, Load, MAX_CHANNELS, MAX_CLIENTS, MAX_HEARD, MAX_NEIGHBORS, Measured, MAX_RADIOS, MAX_WIFIS, Neighbor};
 
 #[test]
 fn odd_types_count_as_missing() {

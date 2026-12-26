@@ -48,6 +48,7 @@ use unifi_control::air::Band;
 use unifi_control::channel::{self, Look, Why};
 use unifi_control::history::{DAY_MS, History, ON_MS, Stay};
 use unifi_control::roam::{self, Outcome, Roam};
+use unifi_control::speed::{Rate, Speeds};
 use unifi_control::warn::{self, Problem, Watch, What};
 use unifi_control::{ap, import, import_ap};
 use unifi_control::switch::{self, Login, Support};
@@ -130,26 +131,32 @@ fn support_json(s: Option<Support>) -> &'static str {
     }
 }
 
+/// A speed as `[down, up]` in bit/s: down is away from the router. `null`: not known.
+fn bps_json(r: Option<Rate>, uplink: bool) -> String {
+    r.map_or("null".into(), |r| if uplink { format!("[{},{}]", r.rx, r.tx) } else { format!("[{},{}]", r.tx, r.rx) })
+}
+
 /// A Wi-Fi network of an access point, as it is now.
-fn wifi_json(w: &Wifi) -> String {
+fn wifi_json(w: &Wifi, speeds: &Speeds, now_ms: u64) -> String {
     let clients: Vec<String> = w
         .clients
         .iter()
         .filter(|c| c.mac != [0; 6])
         .map(|c| {
             format!(
-                "{{\"mac\":\"{}\",\"hostname\":{},\"ip\":{},\"signal\":{},\"rate\":{},\"idle_s\":{}}}",
+                "{{\"mac\":\"{}\",\"hostname\":{},\"ip\":{},\"signal\":{},\"rate\":{},\"idle_s\":{},\"bps\":{}}}",
                 mac_text(c.mac),
                 json_str(&c.hostname),
                 json_str(&c.ip),
                 c.signal,
                 c.tx_rate,
-                c.idle_secs
+                c.idle_secs,
+                bps_json(speeds.client(w, c, now_ms), false)
             )
         })
         .collect();
     format!(
-        "{{\"ssid\":{},\"band\":{},\"up\":{},\"channel\":{},\"width\":{},\"power\":{},\"mesh\":{},\"bssid\":\"{}\",\"clients\":[{}]}}",
+        "{{\"ssid\":{},\"band\":{},\"up\":{},\"channel\":{},\"width\":{},\"power\":{},\"mesh\":{},\"bssid\":\"{}\",\"bps\":{},\"clients\":[{}]}}",
         json_str(&w.ssid),
         json_str(&w.band),
         w.up,
@@ -158,6 +165,7 @@ fn wifi_json(w: &Wifi) -> String {
         w.power,
         w.usage == "downlink",
         mac_text(w.bssid),
+        bps_json(speeds.wifi(w, now_ms), false),
         clients.join(",")
     )
 }
@@ -1458,13 +1466,14 @@ impl Unifi {
                         let at = r.map(|r| switch::connected(r, p, &uplinks, &known)).unwrap_or_default();
                         let at: Vec<String> = at.into_iter().map(|m| format!("\"{}\"", mac_text(m))).collect();
                         format!(
-                            "{{\"port\":{},\"up\":{},\"speed\":{},\"uplink\":{},\"hosts\":{},\"vlans\":{vlans:?},\"connected\":[{}],\"poe\":{}}}",
+                            "{{\"port\":{},\"up\":{},\"speed\":{},\"uplink\":{},\"hosts\":{},\"vlans\":{vlans:?},\"connected\":[{}],\"bps\":{},\"poe\":{}}}",
                             p.idx,
                             p.up,
                             p.speed,
                             uplinks.contains(&p.idx),
                             p.hosts.len(),
                             at.join(","),
+                            bps_json(d.speeds.port(p.idx, now.mono_ms), uplinks.contains(&p.idx)),
                             // Milliwatts it feeds a device; null: it cannot.
                             if p.poe { format!("{}", p.poe_mw) } else { "null".into() }
                         )
@@ -1472,12 +1481,13 @@ impl Unifi {
                     .collect();
                 let radios: Vec<String> =
                     r.map_or(&[][..], |r| &r.radios).iter().map(|r| format!("{{\"band\":{},\"busy\":{},\"others\":{}}}", json_str(&r.band), r.air.busy, r.air.others)).collect();
-                let wifis: Vec<String> = r.map_or(&[][..], |r| &r.wifis).iter().filter(|w| w.usage != "uplink").map(wifi_json).collect();
+                let wifis: Vec<String> = r.map_or(&[][..], |r| &r.wifis).iter().filter(|w| w.usage != "uplink").map(|w| wifi_json(w, &d.speeds, now.mono_ms)).collect();
                 // The parent's end of the mesh link it hangs on.
                 let joined = r.and_then(|r| r.wifis.iter().find(|w| w.usage == "uplink" && w.up && w.bssid != [0; 6]));
+                let percent = |p: Option<u8>| p.map_or("null".into(), |p| format!("{p}"));
                 let (config, problem) = self.config_state(d);
                 format!(
-                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"locating\":{},\"cycling\":{},\"by_radio\":{},\"joined\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"uptime_s\":{},\"seen_s\":{}}}",
+                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"locating\":{},\"cycling\":{},\"by_radio\":{},\"joined\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"cpu\":{},\"memory\":{},\"memory_mib\":{},\"uptime_s\":{},\"seen_s\":{}}}",
                     mac_text(d.mac()),
                     support_json(r.and_then(support)),
                     problem.map_or("null".into(), |p| json_str(&p)),
@@ -1495,6 +1505,9 @@ impl Unifi {
                     text(|r| &r.hostname),
                     d.place.as_ref().map_or("null".into(), |p| format!("\"{}\"", p.ip)),
                     json_str(d.place.as_ref().map_or("", |p| &p.network)),
+                    percent(r.and_then(|r| r.load?.cpu)),
+                    percent(r.and_then(|r| r.load?.memory)),
+                    r.map_or(0, |r| r.memory >> 20),
                     r.map_or(0, |r| r.uptime_secs),
                     d.seen_ms.map_or("null".into(), |t| format!("{}", now.mono_ms.saturating_sub(t) / 1000))
                 )

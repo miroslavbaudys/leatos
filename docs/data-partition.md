@@ -167,7 +167,7 @@ As built (web interface, 2026-12-05; for routers without a serial console):
   areas with their use (a blob's newest record, a ring's blocks in use, kept by the appends,
   so no scan) or what `create` would make (`create`, `create_refused`) and whether `format`
   can start one again. Refreshed at boot and after every store operation.
-- The System page's "Disk usage" card: the partitions and the store's and the data
+- The Disk page's "Disk usage" card: the partitions and the store's and the data
   partition's areas as bars; Create / Format show the router's plan, a second button writes it.
 - A partition just made or formatted gets the blocklist set at once (no wait for a download).
 - The commands run in `svc` (`CliAction::Storage`), so the CLI waits; there is no web form

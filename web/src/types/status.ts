@@ -125,6 +125,8 @@ export interface UnifiDevice {
   /** Of an access point. */
   radios?: UnifiRadio[]; wifis?: UnifiWifi[];
   model: string; version: string; hostname: string; ip: string | null; network: string;
+  /** Percent in use; null: not said. memory_mib: how much it has, 0: not said. */
+  cpu?: number | null; memory?: number | null; memory_mib?: number;
   uptime_s: number; seen_s: number | null;
 }
 /** Seconds ago; to_s null: now. port 0: the device. a, b: what the text needs (`problemText`). */
@@ -141,7 +143,7 @@ export interface UnifiChange { mac: string; band: string; ago_s: number; from: n
 /** band: ng (2.4 GHz), na (5 GHz), 6e; busy: its channel, by anyone, percent; others: not by it or its clients. */
 export interface UnifiRadio { band: string; busy: number; others?: number }
 /** One Wi-Fi network on one radio; mesh: for access points that hang on this one by radio. width MHz, power dBm. */
-export interface UnifiWifi { ssid: string; band: string; up: boolean; channel: number; width: number; power: number; mesh: boolean; bssid?: string; clients: UnifiClient[] }
+export interface UnifiWifi { ssid: string; band: string; up: boolean; channel: number; width: number; power: number; mesh: boolean; bssid?: string; bps?: UnifiBps; clients: UnifiClient[] }
 /** One stay of a client at an access point (`GET /api/unifi/clients`): seconds ago, dBm; on: it is there now;
  * again: how often it connected again; signals: [seconds ago, average over 5 minutes]. */
 export interface UnifiStay { ap: string; ssid: string; band: string; from_s: number; to_s: number; on: boolean; again: number;
@@ -152,13 +154,16 @@ export interface UnifiTry { ago_s: number; from: string; signal: number;
   /** null: never seen at another one. away: kept away from there for 3 minutes. */
   hope: string | null; hoped: number; away?: boolean; outcome: "open" | "better" | "no better" | "same" | "gone"; to: string | null; to_signal: number }
 export interface UnifiSeen extends UnifiStay { mac: string; moves: number }
-/** signal dBm; rate kbit/s, to the client. */
-export interface UnifiClient { mac: string; hostname: string; ip: string; signal: number; rate: number; idle_s: number }
+/** What goes through now, [down, up] in bit/s, an average between two reports; down: away from the router. null: not known (yet). */
+export type UnifiBps = [number, number] | null;
+/** signal dBm; rate kbit/s: how fast the link to the client could be. */
+export interface UnifiClient { mac: string; hostname: string; ip: string; signal: number; rate: number; idle_s: number; bps?: UnifiBps }
 export interface UnifiPort { port: number; up: boolean; speed: number; uplink: boolean; hosts: number;
   /** VLANs its devices were heard in within 30 s; 1: the switch's own network. */
   vlans?: number[];
   /** MAC addresses of the devices plugged into it: by LLDP, else UniFi devices heard there. */
   connected?: string[];
+  bps?: UnifiBps;
   /** Milliwatts it feeds a device; null: it cannot. */
   poe?: number | null }
 /** Can leatos configure it: tried, same family but never tried, or null: only watched. */

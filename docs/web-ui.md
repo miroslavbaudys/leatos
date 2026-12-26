@@ -173,6 +173,7 @@ shaping), the reasons that happened as rows with their meaning and a bar for the
 still at zero on one line, then Shaping and IP fragments (tiles) as sections of their own.
 - A multi-select's open / closed state, search and place stay on the DOM: they change on clicks
   and scrolling and must not reset when its list redraws.
+Disk health and disk usage have a page of their own, *Disk*, since 2026-12-26 (`pages/disk.tsx`).
 
 Types: `src/types/status.ts` is written by hand from `kernel/src/net/mgmt.rs` `status_json` (and
 the parts other modules write) and a live answer; `src/types/config.ts` from

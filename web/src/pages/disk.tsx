@@ -1,4 +1,4 @@
-// System page, disks: health (SMART / NVMe), the data partition, self-tests. Tables in Preact.
+// Disk page: health (SMART / NVMe), the data partition, self-tests. Tables in Preact.
 import { api, ensureLogin, poll } from "../api";
 import { render } from "preact";
 import type { ComponentChildren } from "preact";
@@ -7,10 +7,14 @@ import { Tiles } from "./statuscards";
 import { $, bytes, dur, n } from "../lib/util";
 import type { Status } from "../types/status";
 
+/** Neither card: say so, once the router has answered. */
+const none = () => { $("nodisk").hidden = !($("diskcard").hidden && $("datacard").hidden); };
+
 // disk_health = [{name, desc, store, verdict, findings, temperature_c, ...}]
 // (docs/disk-health.md §2.4): the disks that report health.
 export function showDisk(list: Status["disk_health"]) {
   $("diskcard").hidden = !list?.length;
+  none();
   if (!list?.length) return;
   const dash = (v, f = (x) => x) => v === null || v === undefined ? "–" : f(v);
   const muted = (t: ComponentChildren) => <span class="muted">{t}</span>;
@@ -47,6 +51,7 @@ const meter = (used, total) => <div class="fill"><i class="live" style={{ width:
 const AREA_TEXT = { config: "config", leases: "DHCP leases, RTC mark", images: "stored kernels", blocklst: "blocklist set", log: "log", traffic: "traffic history", clients: "Wi-Fi client history", air: "use of the Wi-Fi channels" };
 export function showData(d: Status["data"]) {
   $("datacard").hidden = !d;
+  none();
   if (!d) return;
   const mib = (m) => bytes(m * 1048576);
   const parts = (d.partitions ?? []).map((p) => {

@@ -50,10 +50,25 @@ pub struct Report {
     /// It blinks, to be found; `None`: not said.
     pub locating: Option<bool>,
     pub overheating: bool,
+    /// How busy it is; `None`: not said, as in a report about an event.
+    pub load: Option<Load>,
+    /// Its memory, bytes; 0: not said.
+    pub memory: u64,
     /// Of an access point; none in the short reports it sends about an event.
     pub radios: Vec<Radio>,
     pub wifis: Vec<Wifi>,
 }
+
+/// Percent of its processor and of its memory in use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Load {
+    pub cpu: Option<u8>,
+    pub memory: Option<u8>,
+}
+
+/// Its memory, bytes.
+#[derive(Default)]
+struct Memory(u64);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Radio {
@@ -124,6 +139,9 @@ pub struct Wifi {
     pub usage: String,
     /// Of its radio interface; of an `uplink` that of the parent it hangs on.
     pub bssid: Mac,
+    /// From its clients and to them, since some time in the past.
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
     pub clients: Vec<Client>,
 }
 
@@ -140,6 +158,9 @@ pub struct Client {
     pub idle_secs: u32,
     /// Since it connected; `None`: not said.
     pub uptime_secs: Option<u32>,
+    /// From it and to it, since it connected.
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -154,6 +175,7 @@ pub struct Port {
     /// Mbit/s, 0 without a link.
     pub speed: u32,
     pub full_duplex: bool,
+    /// Since its start.
     pub rx_bytes: u64,
     pub tx_bytes: u64,
     /// Damaged packets, both ways, since its start.
@@ -216,6 +238,33 @@ fn milli(s: &str) -> u32 {
     whole.parse::<u32>().ok().and_then(|w| w.checked_mul(1000)?.checked_add(part)).unwrap_or(0)
 }
 
+/// `15.5` (percent), rounded; `None` for anything that is none.
+fn percent(s: &str) -> Option<u8> {
+    let n = (milli(s) + 500) / 1000;
+    (s.starts_with(|c: char| c.is_ascii_digit()) && n <= 100).then_some(n as u8)
+}
+
+impl Record for Load {
+    fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, m: &mut A) -> Result<(), A::Error> {
+        match key {
+            "cpu" => self.cpu = percent(&m.next_value::<Scalar>()?.text()),
+            "mem" => self.memory = percent(&m.next_value::<Scalar>()?.text()),
+            _ => drop(m.next_value::<IgnoredAny>()?),
+        }
+        Ok(())
+    }
+}
+
+impl Record for Memory {
+    fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, m: &mut A) -> Result<(), A::Error> {
+        match key {
+            "mem_total" => self.0 = m.next_value::<Scalar>()?.u64(),
+            _ => drop(m.next_value::<IgnoredAny>()?),
+        }
+        Ok(())
+    }
+}
+
 impl Record for Report {
     fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, m: &mut A) -> Result<(), A::Error> {
         match key {
@@ -233,6 +282,8 @@ impl Record for Report {
             "lldp_table" => self.neighbors = m.next_value::<List<Neighbor, MAX_NEIGHBORS>>()?.0,
             "uplink" => self.uplink = m.next_value::<Scalar>()?.text(),
             "overheating" => self.overheating = m.next_value::<Scalar>()?.bool(),
+            "system-stats" => self.load = m.next_value::<Object<Load>>()?.0,
+            "sys_stats" => self.memory = m.next_value::<Object<Memory>>()?.0.unwrap_or_default().0,
             "locating" => self.locating = Some(m.next_value::<Scalar>()?.bool()),
             "radio_table" => self.radios = m.next_value::<List<Radio, MAX_RADIOS>>()?.0,
             "vap_table" => self.wifis = m.next_value::<List<Wifi, MAX_WIFIS>>()?.0,
@@ -359,6 +410,8 @@ impl Record for Wifi {
             "tx_power" => self.power = m.next_value::<Scalar>()?.signed(),
             "usage" => self.usage = m.next_value::<Scalar>()?.text(),
             "bssid" => self.bssid = mac(m)?,
+            "rx_bytes" => self.rx_bytes = m.next_value::<Scalar>()?.u64(),
+            "tx_bytes" => self.tx_bytes = m.next_value::<Scalar>()?.u64(),
             "sta_table" => self.clients = m.next_value::<List<Client, MAX_CLIENTS>>()?.0,
             _ => drop(m.next_value::<IgnoredAny>()?),
         }
@@ -375,6 +428,8 @@ impl Record for Client {
             "signal" => self.signal = m.next_value::<Scalar>()?.signed(),
             "tx_rate" => self.tx_rate = m.next_value::<Scalar>()?.num(),
             "uptime" => self.uptime_secs = m.next_value::<Scalar>()?.text().parse().ok(),
+            "rx_bytes" => self.rx_bytes = m.next_value::<Scalar>()?.u64(),
+            "tx_bytes" => self.tx_bytes = m.next_value::<Scalar>()?.u64(),
             "idletime" => self.idle_secs = m.next_value::<Scalar>()?.num(),
             _ => drop(m.next_value::<IgnoredAny>()?),
         }
@@ -384,6 +439,13 @@ impl Record for Client {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn percents() {
+        for (s, p) in [("15.5", Some(16)), ("24.0", Some(24)), ("0", Some(0)), ("100.0", Some(100)), ("100.6", None), ("", None), ("-1", None), ("nan", None)] {
+            assert_eq!(super::percent(s), p, "{s}");
+        }
+    }
+
     #[test]
     fn watts() {
         for (s, mw) in [("3.52", 3520), ("0.00", 0), ("12", 12_000), ("4.1239", 4123), ("", 0), ("-1", 0), ("1.x", 0), ("9999999.0", 0), ("1e3", 0)] {

@@ -42,6 +42,7 @@ pub mod import;
 pub mod import_ap;
 pub mod roam;
 pub mod saved;
+pub mod speed;
 pub mod switch;
 pub mod warn;
 #[cfg(test)]
@@ -275,6 +276,8 @@ pub struct Device {
     pub seen_ms: Option<u64>,
     /// When an access point last said what its Wi-Fi does; not in each report.
     pub wifi_ms: Option<u64>,
+    /// How much goes through it now.
+    pub speeds: speed::Speeds,
     /// Where that report came from.
     pub place: Option<Place>,
 }
@@ -299,6 +302,7 @@ impl Device {
             report: None,
             seen_ms: None,
             wifi_ms: None,
+            speeds: speed::Speeds::default(),
             place: None,
         }
     }
@@ -875,6 +879,7 @@ impl Control {
         if !report.radios.is_empty() || !report.wifis.is_empty() {
             d.wifi_ms = d.seen_ms;
         }
+        d.speeds.heard(&report, now.mono_ms);
         // A USC-8's first report after its inform address changed lists none.
         if let Some(old) = d.report.take() {
             if report.ports.is_empty() {
@@ -882,6 +887,9 @@ impl Control {
             }
             // An access point's reports about an event have none of these.
             report.locating = report.locating.or(old.locating);
+            if report.load.is_none() {
+                (report.load, report.memory) = (old.load, old.memory);
+            }
             if report.radios.is_empty() && report.wifis.is_empty() {
                 (report.radios, report.wifis, report.uplink) = (old.radios, old.wifis, old.uplink);
             }
