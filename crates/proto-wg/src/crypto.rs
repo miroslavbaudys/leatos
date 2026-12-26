@@ -6,8 +6,12 @@
 use blake2::digest::consts::U16;
 use blake2::digest::{Digest, Mac};
 use blake2::{Blake2s256, Blake2sMac};
+use chacha20::ChaCha20;
+use chacha20::cipher::{KeyIvInit, StreamCipher};
 use chacha20poly1305::aead::{Nonce, Tag};
 use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, KeyInit, XChaCha20Poly1305};
+use poly1305::Poly1305;
+use poly1305::universal_hash::UniversalHash;
 use subtle::ConstantTimeEq;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroize;
@@ -96,15 +100,106 @@ fn nonce(counter: u64) -> Nonce<ChaCha20Poly1305> {
 
 /// AEAD(key, counter, data, aad) in place; returns the tag.
 pub(crate) fn seal(key: &[u8; 32], counter: u64, aad: &[u8], data: &mut [u8]) -> [u8; 16] {
+    if use_batches(data.len()) {
+        return Batched::new(key, counter).seal(aad, data);
+    }
     let c = ChaCha20Poly1305::new_from_slice(key).expect("32-byte key");
     c.encrypt_inout_detached(&nonce(counter), aad, data.into()).expect("message within the AEAD limit").into()
 }
 
 /// Open in place; `Err` (and `data` unusable) when the tag does not match.
 pub(crate) fn open(key: &[u8; 32], counter: u64, aad: &[u8], data: &mut [u8], tag: &[u8]) -> Result<(), ()> {
-    let c = ChaCha20Poly1305::new_from_slice(key).expect("32-byte key");
     let tag = Tag::<ChaCha20Poly1305>::try_from(tag).map_err(|_| ())?;
+    if use_batches(data.len()) {
+        return Batched::new(key, counter).open(aad, data, &tag);
+    }
+    let c = ChaCha20Poly1305::new_from_slice(key).expect("32-byte key");
     c.decrypt_inout_detached(&nonce(counter), aad, data.into(), &tag).map_err(|_| ())
+}
+
+/// What `chacha20`'s NEON code computes at once: 8 blocks. Anything less
+/// it does block by block, each at almost half the price of all 8.
+const BATCH: usize = 512;
+const BLOCK: usize = 64;
+/// Up to here the single blocks cost less than a batch.
+const FEW: usize = 2 * BLOCK;
+
+/// Only where the NEON code runs: the scalar code (x86_64) costs the same
+/// per block however many are asked for.
+fn use_batches(len: usize) -> bool {
+    cfg!(target_arch = "aarch64") && len > FEW
+}
+
+/// ChaCha20-Poly1305 (RFC 8439 §2.8) with the keystream made in whole
+/// batches (docs/wireguard.md §8): the first is block 0, whose start is the
+/// Poly1305 key, and the message's first 7 blocks. A 1420 B packet takes
+/// 3 batches instead of 2 and 8 single blocks (`chacha20poly1305`). The same
+/// result as that crate's, which the tests compare at every length.
+pub(crate) struct Batched {
+    cipher: ChaCha20,
+    first: [u8; BATCH],
+}
+
+impl Batched {
+    pub(crate) fn new(key: &[u8; 32], counter: u64) -> Self {
+        let mut cipher = ChaCha20::new(key.into(), &nonce(counter));
+        let mut first = [0u8; BATCH];
+        cipher.apply_keystream(&mut first);
+        Self { cipher, first }
+    }
+
+    pub(crate) fn seal(mut self, aad: &[u8], data: &mut [u8]) -> [u8; 16] {
+        self.apply(data);
+        self.mac(aad, data).finalize().into()
+    }
+
+    /// The tag is checked before anything is decrypted: a forged packet
+    /// costs one batch and the MAC.
+    pub(crate) fn open(mut self, aad: &[u8], data: &mut [u8], tag: &Tag<ChaCha20Poly1305>) -> Result<(), ()> {
+        self.mac(aad, data).verify(tag).map_err(|_| ())?;
+        self.apply(data);
+        Ok(())
+    }
+
+    /// XOR the keystream from block 1 on into `data`.
+    fn apply(&mut self, data: &mut [u8]) {
+        let (head, rest) = data.split_at_mut(data.len().min(BATCH - BLOCK));
+        xor(head, &self.first[BLOCK..]);
+        let (whole, tail) = rest.split_at_mut(rest.len() / BATCH * BATCH);
+        self.cipher.apply_keystream(whole);
+        if tail.len() > FEW {
+            let mut last = [0u8; BATCH];
+            self.cipher.apply_keystream(&mut last);
+            xor(tail, &last);
+        } else {
+            self.cipher.apply_keystream(tail);
+        }
+    }
+
+    /// Poly1305 over the padded `aad`, the padded ciphertext and both lengths.
+    fn mac(&self, aad: &[u8], ciphertext: &[u8]) -> Poly1305 {
+        let mut m = Poly1305::new_from_slice(&self.first[..32]).expect("32-byte key");
+        m.update_padded(aad);
+        m.update_padded(ciphertext);
+        let mut lengths = [0u8; 16];
+        lengths[..8].copy_from_slice(&(aad.len() as u64).to_le_bytes());
+        lengths[8..].copy_from_slice(&(ciphertext.len() as u64).to_le_bytes());
+        m.update(&[lengths.into()]);
+        m
+    }
+}
+
+impl Drop for Batched {
+    /// The one-time MAC key, as `chacha20poly1305` does.
+    fn drop(&mut self) {
+        self.first[..32].zeroize();
+    }
+}
+
+fn xor(data: &mut [u8], keystream: &[u8]) {
+    for (d, k) in data.iter_mut().zip(keystream) {
+        *d ^= k;
+    }
 }
 
 /// XAEAD(key, nonce, data, aad) in place (cookie replies); returns the tag.

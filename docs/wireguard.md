@@ -405,9 +405,9 @@ made, shown), add peer (config, QR = the config, public key matches its private 
 neither the table nor the saved config), save (peer stored without secrets), no console errors.
 
 ## 8. Performance on the apu4 (measured 2026-11-29: go)
-No SSE in the kernel: soft ChaCha20 and 64-bit Poly1305. The guess was 10–15 cycles/byte at
-the fixed 1.0 GHz (14–21 µs per 1420 B packet). `wg_bench=10` on the apu4 (build 120fadd,
-core 3, best / median of 10 rounds, 0 failures):
+No SSE in the x86_64 kernel: soft ChaCha20 and the crate's 32-bit Poly1305. The guess was 10–15
+cycles/byte at the fixed 1.0 GHz (14–21 µs per 1420 B packet). `wg_bench=10` on the apu4 (build
+120fadd, core 3, best / median of 10 rounds, 0 failures):
 
 | | 1420 B | 64 B |
 |---|---|---|
@@ -429,12 +429,26 @@ core 3, best / median of 10 rounds, 0 failures):
   32 µs to the WAN TX pull of a full packet against ~660 µs of serialisation at 18 Mbit/s: no
   latency concern.
 - **Not for gigabit:** ~350 Mbit/s per core of pure crypto. A faster line or site-to-site at
-  line rate needs SIMD (SSE state saved for the datapath cores: arch work, out of scope).
+  line rate needs SIMD, which on this soft-float target means assembly files: rustc refuses SSE
+  intrinsics. Each core would switch SSE on (CR4.OSFXSR), but nothing has to save its registers:
+  interrupt code never uses them and tasks do not preempt each other.
 - **Handshakes are expensive:** 2.3 ms per responder handshake in `svc`, so ~430 per second
   would fill that core. Normal rekeying (one per peer per 2 minutes) costs nothing, but the
   cookie mechanism's "under load" threshold must be low: a handful of queued initiations, not
   hundreds.
 - A 64 B packet (a TCP ACK) costs 2.7 µs, about the whole forwarding path (2.7 µs).
+
+**aarch64 (2026-12-26):** `chacha20` uses NEON there, 8 blocks at a time, but makes any remainder
+block by block: 2 batches and 8 single blocks for a 1420 B packet. `crypto::Batched` makes the
+Poly1305 key and the packet's keystream in 3 whole batches (messages above 128 B, aarch64 only;
+scalar code gains nothing). `wg_bench=10`, QEMU / HVF on an M-series Mac, best round, median of 3
+alternating boots; not yet measured on the CM4:
+
+| | before | batched |
+|---|---|---|
+| seal 1420 B | 1948 ns | 1426 ns (−27 %) |
+| open 1420 B | 1976 ns | 1441 ns (−27 %) |
+| seal 64 B (unchanged code) | 309 ns | 311 ns |
 
 Still to measure (step 4): the per-packet cost the WAN port check (§2) adds to every WAN packet,
 with `fwd_bench` before and after.

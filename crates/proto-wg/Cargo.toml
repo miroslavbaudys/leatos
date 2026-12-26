@@ -7,6 +7,9 @@ description = "WireGuard (Noise_IKpsk2): handshake, cookies, transport keys, rep
 
 [dependencies]
 blake2 = { version = "0.11", default-features = false, features = ["zeroize"] }
+# The two parts of it, for the keystream in whole batches (src/crypto.rs).
+chacha20 = { version = "0.10", default-features = false, features = ["cipher", "zeroize"] }
+poly1305 = { version = "0.9", default-features = false, features = ["zeroize"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }
 x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
 subtle = { version = "2.6", default-features = false }

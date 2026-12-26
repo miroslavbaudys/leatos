@@ -226,7 +226,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   persistent keepalive), `peer` (timestamp replay and 50/s flood checks, rate limit, rekey once
   per session on receive), `allowed_ips` (sorted lists, longest prefix first), `slots` (a
   peer keeps its slot across config changes by public key; freed slots held), `wire`. Crypto
-  only through RustCrypto / dalek (`blake2`, `chacha20poly1305`, `x25519-dalek`, `subtle`).
+  only through RustCrypto / dalek (`blake2`, `chacha20poly1305`, `x25519-dalek`, `subtle`); on
+  aarch64 `crypto::Batched` puts `chacha20` and `poly1305` together itself, for whole NEON batches.
   Tests: RFC 7693 / 7748 vectors, negative cases, timers on simulated time, interop with
   boringtun (dev-dependency) both ways, with PSK and cookies; fuzz target `wg`.
 - `proto-qga`: the QEMU guest agent protocol, the subset Proxmox uses (docs/proxmox.md step 4):

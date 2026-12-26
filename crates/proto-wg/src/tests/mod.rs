@@ -238,6 +238,45 @@ fn hmac_matches_rfc2104_definition() {
     assert_eq!(crate::crypto::hmac(&k, &[b"mess", b"age"]), want);
 }
 
+/// The batched AEAD against the crate's, at every length around the batch
+/// limits and up to a full packet; a changed bit anywhere is refused and
+/// leaves the data as it was.
+#[test]
+fn batched_aead_matches_the_crate() {
+    use crate::crypto::Batched;
+    use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, KeyInit};
+    let k = key(7);
+    for len in 0..2100 {
+        let (counter, aad) = (len as u64 * 0x0123_4567_89ab, packet(len % 40, 3));
+        let plain = packet(len, 5);
+        let mut nonce = [0u8; 12];
+        nonce[4..].copy_from_slice(&counter.to_le_bytes());
+        let mut want = plain.clone();
+        let tag = ChaCha20Poly1305::new_from_slice(&k)
+            .unwrap()
+            .encrypt_inout_detached(&nonce.into(), &aad, want.as_mut_slice().into())
+            .unwrap();
+        let mut got = plain.clone();
+        assert_eq!(Batched::new(&k, counter).seal(&aad, &mut got), <[u8; 16]>::from(tag), "tag at {len}");
+        assert_eq!(got, want, "ciphertext at {len}");
+        if len > 0 {
+            for i in [0, len / 3, len / 2, len - 1] {
+                let mut bad = want.clone();
+                bad[i] ^= 0x10;
+                let before = bad.clone();
+                assert!(Batched::new(&k, counter).open(&aad, &mut bad, &tag).is_err(), "byte {i} of {len}");
+                assert_eq!(bad, before);
+            }
+        }
+        let mut bad_tag = tag;
+        bad_tag[len % 16] ^= 1;
+        assert!(Batched::new(&k, counter).open(&aad, &mut got, &bad_tag).is_err());
+        assert!(Batched::new(&k, counter + 1).open(&aad, &mut got, &tag).is_err());
+        assert!(Batched::new(&k, counter).open(&aad, &mut got, &tag).is_ok());
+        assert_eq!(got, plain, "plaintext at {len}");
+    }
+}
+
 #[test]
 fn tai64n_orders_and_whitens() {
     let a = Tai64n::from_unix(1_800_000_000, 0);
