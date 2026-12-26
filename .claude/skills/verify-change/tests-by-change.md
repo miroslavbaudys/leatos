@@ -51,6 +51,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | NVMe driver (`drivers/nvme.rs`, `crates/nvme`) | `QEMU_STORE_BUS=nvme` store- (also x86_64, `QEMU_EXTRA="-global nvme.mdts=1"`), lease-, cli-, persist- (also mdts=1), install-test (also `LEATOS_BOOT=uefi`), `LEATOS_BOOT=uefi` smoke (both arches); fuzz `nvme` |
 | virtio-scsi driver | `QEMU_STORE_BUS=scsi` store- (also `QEMU_SCSI_LUN=3`), lease-, cli-, persist-, install-test (x86_64; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`) |
 | data partition (`config_store::data`, `datapart.rs`, the store probe) | `data-test.sh` (also x86_64, `QEMU_STORE_BUS=ahci`), `store-test.sh`; fuzz `data` |
+| a bigger store (`config_store::enlarge`, `storage enlarge`) | `enlarge-test.sh` (also x86_64, `QEMU_STORE_BUS=nvme`), `data-test.sh`; fuzz `data` |
 | DHCP, store, `svc` | `lease-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
 | full backup (`crates/backup`, `net/backup.rs`), `LeaseStore`, `StoreOp` | `backup-test.sh` (also `BACKUP_TEST_FROM=aarch64 BACKUP_TEST_TO=x86_64`); fuzz `backup` |
 | RTC, `wallclock`, NTP, lease record | `holdover-test.sh` and its controls, `lab-test.sh` (x86_64) |

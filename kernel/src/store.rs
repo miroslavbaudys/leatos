@@ -31,6 +31,7 @@ use config_store::data::{
     BLOCK_SECTORS, BatchHeader, CreatePlan, CreateRefusal, DataLayout, Ring, RingHead, RingRead, RingScan,
     format_zero_lbas, plan_create, reformat_layout, walk_block,
 };
+use config_store::enlarge::{self, Op};
 use config_store::{Area, AreaState, Layout, RecordHeader, SECTOR, Slot, SlotState, mbr};
 
 #[derive(Debug)]
@@ -45,6 +46,8 @@ pub enum Error {
     Verify,
     /// No usable data partition.
     NoData,
+    /// `enlarge_stop=N`: stopped after step N (a test's power cut).
+    Stopped(usize),
     /// The disk is not as it was when the plan was shown.
     Changed,
 }
@@ -58,6 +61,7 @@ impl core::fmt::Display for Error {
             Error::OutOfRange => f.write_str("access outside the store partition"),
             Error::Verify => f.write_str("read-back after the write does not match"),
             Error::NoData => f.write_str("no data partition in use"),
+            Error::Stopped(n) => write!(f, "stopped after step {n} (enlarge_stop)"),
             Error::Changed => f.write_str("the disk changed since the plan was shown: run the command again"),
         }
     }
@@ -67,6 +71,10 @@ impl From<DiskError> for Error {
     fn from(e: DiskError) -> Self {
         Error::Disk(e)
     }
+}
+
+fn crc(b: &[u8]) -> u32 {
+    boot_image::crc32(0, b)
 }
 
 /// The current record of an area.
@@ -849,6 +857,100 @@ impl Store {
         self.reprobe_data().await?;
         if self.data.is_none() {
             return Err(Error::Verify);
+        }
+        Ok(())
+    }
+
+    /// Sectors the records of `area` take, headers with them; 0: none.
+    async fn used(&mut self, part: Part, area: &Area) -> Result<enlarge::Used, Error> {
+        let mut out = [0; 2];
+        for (n, slot) in out.iter_mut().zip([Slot::A, Slot::B]) {
+            let s = self.read_in(part, area.slot_lba(slot), 1).await?;
+            *n = RecordHeader::parse(area, &s).map_or(0, |h| 1 + h.payload_sectors());
+        }
+        Ok(out)
+    }
+
+    /// What `storage enlarge` would do (docs/upgrades.md §8).
+    pub async fn enlarge_plan(&mut self) -> Result<Result<enlarge::Plan, String>, Error> {
+        let images = self.area("images")?;
+        for slot in [Slot::A, Slot::B] {
+            if self.header("images", slot).await?.is_some_and(|h| h.is_trial()) {
+                return Ok(Err(String::from("a kernel upgrade waits to be confirmed")));
+            }
+        }
+        let images = self.used(Part::Store, &images).await?;
+        let blobs: Vec<Area> = self.data.iter().flat_map(|d| d.layout.areas()).filter_map(|a| a.as_blob().copied()).collect();
+        let mut used = Vec::new();
+        for a in blobs {
+            used.push((a, self.used(Part::Data, &a).await?));
+        }
+        let records = |n: &str| used.iter().find(|(a, _)| a.name() == n).map_or([0; 2], |(_, u)| *u);
+        let mbr = self.read_mbr().await?;
+        let data = self.data.as_ref().map(|d| (&d.layout, &records as _));
+        Ok(enlarge::plan(&mbr, self.disk.capacity(), &self.layout, images, data).map_err(|e| format!("{e}")))
+    }
+
+    /// Make the store bigger as `plan` (shown to the user) says, if planning
+    /// again gives the same: each step flushed and read back before the next.
+    /// The router goes on with the disk as it is then. Only the caller uses
+    /// the store meanwhile (`&mut self`).
+    pub async fn enlarge(&mut self, plan: &enlarge::Plan) -> Result<(), Error> {
+        match self.enlarge_plan().await? {
+            Ok(p) if p == *plan => {}
+            _ => return Err(Error::Changed),
+        }
+        let r = self.enlarge_steps(plan).await;
+        // Whatever was reached: what the disk says now.
+        let mbr = self.read_mbr().await?;
+        if let Some(p) = mbr::find_store(&mbr) {
+            self.sectors = p.sectors.into();
+            if let Ok(l) = Layout::parse(&self.read(0, 1).await?, self.sectors) {
+                self.layout = l;
+            }
+        }
+        self.reprobe_data().await?;
+        r?;
+        let data = self.data.as_ref().map(|d| (d.base, d.layout.clone()));
+        if self.layout != plan.store || plan.data.is_some() && data != plan.data {
+            return Err(Error::Verify);
+        }
+        Ok(())
+    }
+
+    async fn enlarge_steps(&mut self, plan: &enlarge::Plan) -> Result<(), Error> {
+        const CHUNK: u64 = MAX_REQUEST_SECTORS as u64;
+        for (i, phase) in plan.phases.iter().enumerate() {
+            let mut copied = Vec::new();
+            for op in &phase.ops {
+                match op {
+                    Op::Write { lba, sector } => self.disk.write(*lba, sector.to_vec()).await?,
+                    Op::Copy { from, to, sectors } => {
+                        for at in (0..*sectors).step_by(MAX_REQUEST_SECTORS) {
+                            let b = self.disk.read(from + at, (sectors - at).min(CHUNK) as usize).await?;
+                            copied.push((to + at, crc(&b), b.len() / SECTOR));
+                            self.disk.write(to + at, b).await?;
+                        }
+                    }
+                }
+            }
+            self.disk.flush().await?;
+            for op in &phase.ops {
+                if let Op::Write { lba, sector } = op
+                    && self.disk.read(*lba, 1).await?[..] != sector[..]
+                {
+                    return Err(Error::Verify);
+                }
+            }
+            for (lba, sum, n) in copied {
+                if crc(&self.disk.read(lba, n).await?) != sum {
+                    return Err(Error::Verify);
+                }
+            }
+            println!("  store           : enlarge: step {} of {}: {}", i + 1, plan.phases.len(), phase.what);
+            if crate::config::enlarge_stop() == Some(i + 1) {
+                return Err(Error::Stopped(i + 1));
+            }
         }
         Ok(())
     }

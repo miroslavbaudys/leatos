@@ -1197,7 +1197,12 @@ pub async fn run(
         match cli_action {
             Some(CliAction::Reboot) => action = Some(crate::net::mgmt::Action::Reboot),
             Some(CliAction::Storage(arg)) => {
-                let text = crate::datapart::command(store.as_mut(), arg).await;
+                let work = crate::datapart::command(store.as_mut(), arg);
+                // Megabytes to copy: DNS and DHCP go on meanwhile.
+                let text = match arg {
+                    cli::StorageArg::Enlarge { yes: true } => serve_during(work, &mut hosts, &mut services, sh).await,
+                    _ => work.await,
+                };
                 cli.storage_done(text);
             }
             Some(CliAction::LogDisk(n)) => {

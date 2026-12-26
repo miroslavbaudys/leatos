@@ -14,6 +14,7 @@
 //!   gives contiguous `seq`s, newest first, ending at the last good batch,
 //!   each with its payload, every batch of the newest `blocks - 1` blocks,
 //!   and nothing the model says is gone;
+//! - `enlarge::plan` ([`enlarge`]);
 //! - a ring starting from arbitrary bytes: no panic, and a batch appended
 //!   after the boot is the first one read back.
 #![no_main]
@@ -23,6 +24,88 @@ use config_store::data::{BLOCK_SECTORS, DataArea, DataLayout, Ring, RingHead, Ri
 use config_store::{SECTOR, mbr};
 use libfuzzer_sys::fuzz_target;
 use std::collections::BTreeMap;
+
+/// `config_store::enlarge::plan` on disks of many shapes: a store of 16 to 47 MiB, a data
+/// partition with areas of any size and place, kernels and records of any length. What is planned
+/// before the partition table is written touches nothing in use; after it, the partitions do not
+/// overlap, no area is lost, and one that was not copied is where it was.
+fn enlarge(shape: &[u8], sectors: u64) {
+    use config_store::enlarge::{Op, STORE_SECTORS, plan};
+    let mut bytes = shape.iter().copied();
+    let mut next = move || u64::from(bytes.next().unwrap_or(0));
+    const MIB: u64 = 2048;
+    let disk = if next() % 4 == 0 { sectors % (4000 * MIB) } else { (200 + 16 * next()) * MIB };
+    let (base, size) = ((1 + next() % 70) * MIB, (16 + next() % 32) * MIB);
+    let gap = if next() % 4 == 0 { next() % 60 * MIB + next() % 2 } else { 0 };
+    let at = base + size + gap;
+    let len = disk.saturating_sub(at + MIB) / MIB * MIB;
+    let store = config_store::Layout::standard(size).unwrap().with_id(3);
+    let mut areas = Vec::new();
+    let mut from = if next() % 8 == 0 { 2 } else { MIB };
+    for n in 0..next() % 6 {
+        let (name, mib) = (format!("a{n}"), 2 + next());
+        areas.push(if next() % 3 == 0 {
+            DataArea::ring(&name, from as u32, (mib * MIB) as u32).unwrap()
+        } else {
+            DataArea::blob(&name, from as u32, (mib * MIB / 2) as u32).unwrap()
+        });
+        from += (mib + next() % 3) * MIB;
+    }
+    let Ok(data) = DataLayout::new(len, &areas, 3) else { return };
+    let mut m = [0; SECTOR];
+    m[510..].copy_from_slice(&[0x55, 0xaa]);
+    let m = mbr::with_partition(&m, 1, mbr::STORE_PARTITION_TYPE, base as u32, size as u32).unwrap();
+    let m = mbr::with_partition(&m, 2, mbr::STORE_PARTITION_TYPE, at as u32, len as u32).unwrap();
+    let old = *store.area("images").unwrap();
+    let slot = |area: &config_store::Area, n: u64, i: u64| (n * n * 7 + i) % (u64::from(area.slot_sectors) + 1);
+    let images = [slot(&old, next(), 1), slot(&old, next(), 2)];
+    let (ra, rb) = (next(), next());
+    let used = |name: &str| {
+        let a = data.area(name).unwrap().as_blob().unwrap();
+        [slot(a, ra, 0), slot(a, rb, 3)]
+    };
+    let Ok(p) = plan(&m, disk, &store, images, Some((&data, &used))) else { return };
+    // In use before: what no step but the last ones may touch.
+    let mut live = vec![(0, 1), (base, base + u64::from(old.first)), (at, at + 2)];
+    let two = |b: u64, a: &config_store::Area, u: [u64; 2]| [(b + a.first as u64, u[0]), (b + a.first as u64 + a.slot_sectors as u64, u[1])].map(|(l, n)| (l, l + n));
+    live.extend(two(base, &old, images));
+    for a in data.areas() {
+        match a.as_blob() {
+            Some(b) => live.extend(two(at, b, used(a.name()))),
+            None => live.push((at + a.first() as u64, at + a.end())),
+        }
+    }
+    let mut mbr_now = m;
+    let mut before = true;
+    for ph in &p.phases {
+        before &= !matches!(&ph.ops[..], [Op::Write { lba: 0, .. }]);
+        for op in &ph.ops {
+            let (lba, n) = match op {
+                Op::Copy { to, sectors, .. } => (*to, *sectors),
+                Op::Write { lba, .. } => (*lba, 1),
+            };
+            assert!(lba + n <= disk);
+            assert!(!before || live.iter().all(|&(a, b)| lba >= b || lba + n <= a), "{lba} {n} {live:?}");
+            if let Op::Write { lba: 0, sector } = op {
+                mbr_now = **sector;
+            }
+        }
+    }
+    let s = mbr::find_store(&mbr_now).unwrap();
+    assert!(u64::from(s.first_lba) == base && u64::from(s.sectors) >= STORE_SECTORS && p.store.sectors == STORE_SECTORS);
+    let d = mbr::find_data(&mbr_now).expect("the data partition is behind the store");
+    assert!(u64::from(d.first_lba) + u64::from(d.sectors) == at + len);
+    let Some((start, new)) = &p.data else {
+        assert_eq!(u64::from(d.first_lba), at);
+        return;
+    };
+    assert_eq!((u64::from(d.first_lba), new.areas().len()), (*start, data.areas().len()));
+    for (a, b) in data.areas().iter().zip(new.areas()) {
+        assert!(a.name() == b.name() && a.kind == b.kind && a.sectors() == b.sectors() && start + b.end() <= at + len);
+        let same = at + u64::from(a.first()) == start + u64::from(b.first());
+        assert!(same || a.as_blob().is_some());
+    }
+}
 
 #[derive(Arbitrary, Debug)]
 enum Op {
@@ -211,6 +294,11 @@ fuzz_target!(|i: Input| {
         assert_eq!((d.index, d.first_lba, d.sectors), (p.index, p.first_lba, p.sectors));
         assert!(p.layout.areas().iter().all(|a| a.end() <= p.sectors as u64));
         assert_eq!(DataLayout::parse_copy(&p.layout.encode(), p.sectors as u64), Ok(p.layout));
+    }
+
+    enlarge(&i.copy1, i.sectors);
+    if i.garbage.is_empty() && i.ops.is_empty() {
+        return; // many more shapes for `enlarge`
     }
 
     // A ring of 2-4 blocks.

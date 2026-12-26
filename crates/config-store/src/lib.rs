@@ -15,6 +15,7 @@
 //! - [`WritePlan`]: write side (the caller performs the sector writes)
 //! - [`data`]: the data partition (p3, docs/data-partition.md): its
 //!   header, blob areas (these records) and ring areas (append-only)
+//! - [`enlarge`]: a bigger store on a disk in use
 //!
 //! `#![no_std]` + `alloc`, sans-IO, no unsafe: sectors in, plans out.
 
@@ -24,6 +25,7 @@
 extern crate alloc;
 
 pub mod data;
+pub mod enlarge;
 pub mod logfmt;
 mod layout;
 pub mod mbr;

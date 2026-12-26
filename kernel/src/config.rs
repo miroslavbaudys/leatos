@@ -1524,6 +1524,12 @@ pub fn install_keep() -> bool {
     arg(bootargs(), "install_keep") != Some("0")
 }
 
+/// `enlarge_stop=N`: `storage enlarge` stops after step N (the test's power
+/// cut, scripts/enlarge-test.sh).
+pub fn enlarge_stop() -> Option<usize> {
+    arg(bootargs(), "enlarge_stop")?.parse().ok()
+}
+
 /// `install_data=0`: the installer makes no data partition in the free
 /// space after the store (docs/data-partition.md §5.1).
 pub fn install_data() -> bool {

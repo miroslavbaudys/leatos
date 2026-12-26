@@ -177,6 +177,7 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | `install_target=<PCI address>` | – | with `install=1`: write this disk without asking (e.g. `00:04.0`, as the installer lists it) |
 | `install_keep=0` | – | with `install=1`: do not carry the target's stored config over |
 | `install_data=0` | – | with `install=1`: make no data partition in the rest of the disk (docs/data-partition.md §5.1) |
+| `enlarge_stop=N` | – | `storage enlarge` stops after step N (the power cut of `scripts/enlarge-test.sh`, docs/upgrades.md §8) |
 | `module_carve=0` | – | lab only: the heap does not leave the boot module (install image) out, so it overwrites it and the image's hash fails (docs/install.md §3.2: the negative control) |
 | `smart_sig=0` | – | lab only: SMART commands go out without their 4Fh/C2h signature, so a disk (QEMU's) aborts them: no health verdict, self-tests refused (the negative control of store-test's disk health check, docs/disk-health.md) |
 | `disk_poll_s=<N>` | 1800 | seconds between health reads of the store disk (docs/disk-health.md); the lab sets a few seconds, so a changed health log shows at once (store-test's NVMe critical-warning check) |

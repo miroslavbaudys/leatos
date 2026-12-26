@@ -169,3 +169,33 @@ reset boots it again).
 - Negative controls: `image=golden` ignores stored kernels; a corrupt
   record → the boot partition's kernel; `PERSIST_TEST_CONTROL=no-confirm`
   makes the "entered again after a reboot" check fail.
+- `scripts/enlarge-test.sh`: §8.
+
+## 8. A bigger store on a disk in use
+Built in QEMU 2026-12-26, not run on a router yet. Routers installed before 2026-12-26 have a
+16 MiB store, whose kernel slots hold 7 MiB. `storage enlarge` on the CLI shows the change,
+`storage enlarge yes` (within a minute) makes the store 64 MiB with slots of 31 MiB
+(`config_store::enlarge`).
+
+It grows into the start of the data partition, 48 MiB of the `blocklst` area, of which a blocklist
+set uses a few. The other areas keep their sectors on the disk; only their numbers in the data
+partition's header change, as it starts later. Steps, each flushed and read back before the next:
+
+| Step | What | Cut off after it |
+|---|---|---|
+| 1 | kernel slot B and the blocklist set copied to where they will be, sectors nothing uses | as before |
+| 2 | the data partition's new header, there too | as before |
+| 3 | the partition table: both partitions, one sector | bigger partition, the store in it as before |
+| 4 | the store's header, one sector: bigger slots | done |
+
+- After a cut, the command again finishes it. Older kernels, the boot partition's too, read both
+  headers from the disk: nothing to reflash.
+- The router goes on without a restart; DNS and DHCP are answered while it copies.
+- **Refused**, with nothing written: a kernel trial waits; another partition is in the way; the
+  disk ends too early; no free room behind the data partition's areas (a disk under about 1.4 GiB)
+  or a blocklist set of more than 16 MiB.
+- **The one risk**: a disk that damages sector 0 when the power fails while it is written leaves a
+  router that does not start. The installer and `storage data create` write it the same way.
+- **Tests**: `enlarge::tests` (cut off after every sector: all is read as before, and it can be
+  finished), fuzz `data`, `scripts/enlarge-test.sh` (the cut after each step, then a boot;
+  also with the loader of 2026-12-19, NVMe, x86_64).

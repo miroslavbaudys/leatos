@@ -95,6 +95,13 @@ impl DataArea {
         Ok(DataArea { kind: AreaKind::Ring, area: Area::new(name, first, sectors)? })
     }
 
+    /// The same area from sector `first` on.
+    pub(crate) fn at(&self, first: u32) -> Self {
+        let mut a = *self;
+        a.area.first = first;
+        a
+    }
+
     pub fn name(&self) -> &str {
         self.area.name()
     }

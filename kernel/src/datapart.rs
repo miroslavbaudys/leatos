@@ -10,6 +10,7 @@
 //! writes exactly that, if planning again still gives the same (`store`
 //! checks), else nothing.
 
+use core::pin::Pin;
 use crate::println;
 use crate::store::{FormatPlan, Store};
 use crate::timer::{self, Instant};
@@ -246,6 +247,7 @@ pub const CONFIRM_FOR: Duration = Duration::from_secs(60);
 enum Shown {
     Create(Box<CreatePlan>),
     Format(FormatPlan),
+    Enlarge(Box<config_store::enlarge::Plan>),
 }
 static SHOWN: spin::Mutex<Option<(Shown, Instant)>> = spin::Mutex::new(None);
 
@@ -287,17 +289,26 @@ fn log_restart() {
     w.failing = false;
 }
 
-/// `storage data create|format [yes]`, in `svc`: the text to print.
-pub async fn command(store: Option<&mut Store>, arg: StorageArg) -> String {
+/// Work on the store for `svc`, on the heap: its state is large, and what it takes of the
+/// services task's own frame is missing on the stack everywhere else (parsing a config).
+type Work<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// `storage data create|format [yes]`, `storage enlarge [yes]`, in `svc`: the text to print.
+pub fn command(store: Option<&mut Store>, arg: StorageArg) -> Work<'_, String> {
+    Box::pin(command_text(store, arg))
+}
+
+async fn command_text(store: Option<&mut Store>, arg: StorageArg) -> String {
     let Some(st) = store else { return String::from("error: no store") };
     let cli_hint = match &arg {
-        StorageArg::Create { yes: false } => Some("create"),
-        StorageArg::Format { yes: false } => Some("format"),
+        StorageArg::Create { yes: false } => Some("data create"),
+        StorageArg::Format { yes: false } => Some("data format"),
+        StorageArg::Enlarge { yes: false } => Some("enlarge"),
         _ => None,
     };
     match run(st, arg).await {
         Ok(t) => match cli_hint {
-            Some(c) => format!("{t}\ntype \"storage data {c} yes\" within {} s to write it", CONFIRM_FOR.as_secs()),
+            Some(c) => format!("{t}\ntype \"storage {c} yes\" within {} s to write it", CONFIRM_FOR.as_secs()),
             None => t,
         },
         Err(e) => format!("error: {e}"),
@@ -306,11 +317,27 @@ pub async fn command(store: Option<&mut Store>, arg: StorageArg) -> String {
 
 /// Create or format (shown, or with `yes` written), for the CLI and the
 /// web interface (`POST /api/storage/data/...`): the plan or the result.
-pub async fn run(st: &mut Store, arg: StorageArg) -> Result<String, String> {
+pub fn run(st: &mut Store, arg: StorageArg) -> Work<'_, Result<String, String>> {
+    Box::pin(run_arg(st, arg))
+}
+
+async fn run_arg(st: &mut Store, arg: StorageArg) -> Result<String, String> {
     let r = match arg {
         StorageArg::Status => Ok(cli_text()),
         StorageArg::Create { yes: false } => show_create(st).await,
         StorageArg::Format { yes: false } => show_format(st).await,
+        StorageArg::Enlarge { yes: false } => show_enlarge(st).await,
+        StorageArg::Enlarge { yes: true } => match shown_fresh() {
+            Some(Shown::Enlarge(p)) => {
+                let r = st.enlarge(&p).await;
+                refresh(st).await;
+                match r {
+                    Ok(()) => Ok(format!("the store is {} MiB: kernels of up to {} MiB", p.store.sectors >> 11, slot_mib(&p.store))),
+                    Err(e) => Err(format!("not finished: {e}; what was there is still used, \"storage enlarge\" goes on")),
+                }
+            }
+            _ => Err(String::from("no plan shown in the last minute: show it first (storage enlarge), nothing written")),
+        },
         StorageArg::Create { yes: true } => match shown_fresh() {
             Some(Shown::Create(p)) => match st.data_create(&p).await {
                 Ok(()) => {
@@ -366,6 +393,36 @@ async fn show_create(st: &mut Store) -> Result<String, String> {
         areas = areas_text(&p.layout),
     );
     *SHOWN.lock() = Some((Shown::Create(Box::new(p)), Instant::now()));
+    Ok(text)
+}
+
+/// A kernel slot of the store, whole MiB.
+fn slot_mib(l: &config_store::Layout) -> u32 {
+    l.area("images").map_or(0, |a| a.slot_sectors >> 11)
+}
+
+async fn show_enlarge(st: &mut Store) -> Result<String, String> {
+    let p = match st.enlarge_plan().await {
+        Ok(Ok(p)) => p,
+        Ok(Err(why)) => return Err(format!("the store is not made bigger: {why}")),
+        Err(e) => return Err(format!("{e}")),
+    };
+    let copied: u64 = p.phases.iter().flat_map(|p| &p.ops).map(|o| match o {
+        config_store::enlarge::Op::Copy { sectors, .. } => *sectors,
+        _ => 0,
+    }).sum();
+    let data = match &p.data {
+        Some((at, l)) => format!("the data partition starts at {} MiB then and keeps what it holds: {}\n", at >> 11, areas_text(l)),
+        None => String::new(),
+    };
+    let text = format!(
+        "would make the store {} MiB, for kernels of up to {} MiB\n{data}\
+         copies {} KiB, then writes the partition table (sector 0) and the store's header",
+        p.store.sectors >> 11,
+        slot_mib(&p.store),
+        copied / 2,
+    );
+    *SHOWN.lock() = Some((Shown::Enlarge(Box::new(p)), Instant::now()));
     Ok(text)
 }
 

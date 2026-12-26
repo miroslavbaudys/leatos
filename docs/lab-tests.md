@@ -653,6 +653,12 @@ direction moved under 1 Mbit/s.
 
 ## Feature tests
 
+- `scripts/enlarge-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_STORE_BUS=ahci|nvme`,
+  `ENLARGE_TEST_LOADER=ELF`, an older kernel as the boot partition's): `storage enlarge`
+  (docs/upgrades.md §8) on a disk with a 16 MiB store: the power cut after each of its 4 steps,
+  then the stored kernels, config, blocklist and log as before, and the command again finishes it; a
+  kernel too big before is entered after. Controls: `yes` without the plan, a partition in the way,
+  the big kernel before; `ENLARGE_TEST_CONTROL=1` (the fallback kernel's copy damaged) fails.
 - `scripts/data-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_STORE_BUS=ahci|nvme`): the data
   partition (docs/data-partition.md): one made by `leatstore create --data-mib 32` is found,
   the boot log is batch 1 of its `log` ring; a `log mark` before `reboot` is in batch 2 (the

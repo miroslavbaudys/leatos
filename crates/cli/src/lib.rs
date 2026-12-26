@@ -61,6 +61,8 @@ pub enum StorageArg {
     Create { yes: bool },
     /// Format it again (erases it): shown, or with `yes` written.
     Format { yes: bool },
+    /// A bigger store before it (docs/upgrades.md §8): shown, or with `yes` written.
+    Enlarge { yes: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +116,7 @@ commands:
   storage data [status]          the data partition: areas, log ring
   storage data create [yes]      make one in the disk's free space (shows it; yes writes it)
   storage data format [yes]      erase and format it again (shows it; yes writes it)
+  storage enlarge [yes]          room for bigger kernels (shows it; yes writes it)
   log [N|all|clear]              messages after boot (default: last 40 lines)
   log boot                       what boot printed (like dmesg)
   log prev                       the previous boot's log (after a reboot, crash or upgrade)
@@ -152,7 +155,9 @@ pub fn parse(line: &str) -> Result<Option<Command>, String> {
         ("storage", ["data", "create", "yes"]) => Command::Storage(StorageArg::Create { yes: true }),
         ("storage", ["data", "format"]) => Command::Storage(StorageArg::Format { yes: false }),
         ("storage", ["data", "format", "yes"]) => Command::Storage(StorageArg::Format { yes: true }),
-        ("storage", _) => return bad("usage: storage data [status|create [yes]|format [yes]]"),
+        ("storage", ["enlarge"]) => Command::Storage(StorageArg::Enlarge { yes: false }),
+        ("storage", ["enlarge", "yes"]) => Command::Storage(StorageArg::Enlarge { yes: true }),
+        ("storage", _) => return bad("usage: storage data [status|create [yes]|format [yes]] | storage enlarge [yes]"),
         ("log", []) => Command::Log(LogArg::Last(LOG_DEFAULT_LINES)),
         ("log", ["all"]) => Command::Log(LogArg::All),
         ("log", ["clear"]) => Command::Log(LogArg::Clear),
