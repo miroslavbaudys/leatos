@@ -50,8 +50,8 @@ pub struct Report {
     /// It blinks, to be found; `None`: not said.
     pub locating: Option<bool>,
     pub overheating: bool,
-    /// Of a switch: its number in the election of the root, and which switch
-    /// that is now; `None`: not said (one without a spanning tree).
+    /// Of a switch: the priority of the root (not its own: a USC-8 set to 8192
+    /// says its root's 4096), and which switch that is now; `None`: not said (one without a spanning tree).
     pub stp_priority: Option<u16>,
     pub stp_root: Option<Mac>,
     /// How busy it is; `None`: not said, as in a report about an event.

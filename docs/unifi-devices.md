@@ -906,7 +906,9 @@ with priority 32768, also one its UniFi controller had given 4096.
   set, it refuses the config. A switch with the defaults is sent nothing new.
 - **Taken over** with a switch's old settings (§12); a priority that is none is named in a note.
 - **What the switch says**: `stp_priority` and `root_switch` of its report (`stp` in `/api/status`,
-  `null`: it has none) are on its page, with a warning if the priority is not the one set.
+  `null`: it has none) are on its page. `stp_priority` is the root's, not the switch's own (seen on
+  a USC-8 set to 8192 below a root with 4096), so only the root's page warns if it is not the one
+  set.
 - **A port blocked** (`stp_state` `discarding` or `blocking`, with a link) is marked on the page,
   and after a minute a problem (§25): a loop, or a spare cable.
 - **Not built**: per port (`stp.port_mode`, `stp.bpdu_guard`, `stp.edge`). Of these only the

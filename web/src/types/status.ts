@@ -116,7 +116,7 @@ export interface UnifiDevice {
   config?: "none" | "refused" | "waiting" | "sent" | "first" | "lost" | "checking" | "applied" | "failed"; problem?: string | null;
   /** The network that is untagged for it; not the one it is in after a move to a tagged one. */
   base?: string | null;
-  /** What a switch reports of its spanning tree, root: a MAC address; null: it has none. */
+  /** What a switch reports of its spanning tree; null: it has none. root: a MAC address; priority: the root's, not its own. */
   stp?: { priority: number | null; root: string | null } | null;
   /** Of a switch whose ports can be set; hosts: devices seen on it. */
   ports?: UnifiPort[];

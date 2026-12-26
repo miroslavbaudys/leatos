@@ -726,7 +726,7 @@ function SpanningTree({ d }: { d: UnifiDevice }) {
       {!r.f.spanning_tree && <p class="warn">Off, a loop is not stopped any more: one cable plugged in wrong can bring down your whole network, also this page.</p>}
     </>}</Rows>
     {sent?.spanning_tree !== false && root && <p class="hint">Root now: {root === d.mac ? "this switch" : <Named mac={root} />}.</p>}
-    {d.config === "applied" && sent?.spanning_tree !== false && priority != null && priority !== want && <p class="warn">The switch confirmed the configuration, but still reports priority {priority} instead of {want}.</p>}
+    {d.config === "applied" && sent?.spanning_tree !== false && root === d.mac && priority != null && priority !== want && <p class="warn">The switch confirmed the configuration, but still reports priority {priority} instead of {want}.</p>}
   </div>;
 }
 

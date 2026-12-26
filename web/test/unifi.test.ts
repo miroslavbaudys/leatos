@@ -881,6 +881,8 @@ test("Spanning tree: priority, off, what the switch says", () => {
   assert.match(adopted().textContent, /a loop is not stopped any more/);
   fillIn(MAC, { management: "", spanning_tree: true, spanning_tree_priority: 0, ports: [], notes: [] }); assert.deepEqual(saved(), { mac: MAC, spanning_tree_priority: 0 });
   fillIn(MAC, { management: "", spanning_tree: true, spanning_tree_priority: 32768, ports: [], notes: [] }); assert.deepEqual(saved(), { mac: MAC });
+  assert.match(view({ priority: 4096, root: MAC }).textContent, /still reports priority 4096 instead of 32768/);
+  assert.doesNotMatch(view({ priority: 4096, root: "02:00:00:00:00:99" }).textContent, /still reports/, "the root's priority, not its own");
   const w = view({ priority: 32768, root: "02:00:00:00:00:99" }, {}, { blocked: true });
   assert.match(w.textContent, /Root now: 02:00:00:00:00:99/); assert.match(w.textContent, /Port 2 is blocked by the spanning tree/);
   assert.match(w.querySelector('[data-port="2"]').textContent, /blocked/);
