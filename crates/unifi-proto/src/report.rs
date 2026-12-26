@@ -50,6 +50,10 @@ pub struct Report {
     /// It blinks, to be found; `None`: not said.
     pub locating: Option<bool>,
     pub overheating: bool,
+    /// Of a switch: its number in the election of the root, and which switch
+    /// that is now; `None`: not said (one without a spanning tree).
+    pub stp_priority: Option<u16>,
+    pub stp_root: Option<Mac>,
     /// How busy it is; `None`: not said, as in a report about an event.
     pub load: Option<Load>,
     /// Its memory, bytes; 0: not said.
@@ -194,6 +198,13 @@ pub struct Port {
     pub hosts: Vec<Host>,
 }
 
+impl Port {
+    /// It has a link, but the spanning tree does not use it.
+    pub fn blocked(&self) -> bool {
+        self.up && ["discarding", "blocking"].contains(&self.stp_state.as_str())
+    }
+}
+
 /// A device right at a port, not one behind it: it said so by LLDP.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Neighbor {
@@ -281,6 +292,8 @@ impl Record for Report {
             "port_table" => self.ports = m.next_value::<List<Port, MAX_PORTS>>()?.0,
             "lldp_table" => self.neighbors = m.next_value::<List<Neighbor, MAX_NEIGHBORS>>()?.0,
             "uplink" => self.uplink = m.next_value::<Scalar>()?.text(),
+            "stp_priority" => self.stp_priority = m.next_value::<Scalar>()?.text().parse().ok(),
+            "root_switch" => self.stp_root = Some(mac(m)?).filter(|m| *m != [0; 6]),
             "overheating" => self.overheating = m.next_value::<Scalar>()?.bool(),
             "system-stats" => self.load = m.next_value::<Object<Load>>()?.0,
             "sys_stats" => self.memory = m.next_value::<Object<Memory>>()?.0.unwrap_or_default().0,

@@ -33,6 +33,25 @@ const OTHERS: &[&str] = &["USMINI", "USPRPS", "USPPDU"];
 /// from one report to the next, and each change would be sent.
 const NO_STP: &[&str] = &["USF5P"];
 
+/// Its spanning tree (RSTP): of cables that form a loop it leaves one unused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stp {
+    pub on: bool,
+    /// The switch with the lowest is the root, the one all ways lead to; a
+    /// multiple of [`Stp::STEP`]. Of equal ones the lower MAC address wins.
+    pub priority: u16,
+}
+
+impl Stp {
+    pub const STEP: u16 = 4096;
+}
+
+impl Default for Stp {
+    fn default() -> Stp {
+        Stp { on: true, priority: 32768 }
+    }
+}
+
 /// How well a model is known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Support {
@@ -57,9 +76,14 @@ pub fn support(model: &str, version: &str) -> Option<Support> {
 pub struct Switch {
     pub support: Support,
     /// It has a spanning tree ([`NO_STP`]).
-    stp: bool,
+    stp: Option<Stp>,
     /// Number, and whether it can feed a device; sorted.
     ports: Vec<(u8, bool)>,
+}
+
+/// It has a spanning tree.
+pub fn has_stp(model: &str) -> bool {
+    !NO_STP.contains(&model)
 }
 
 /// `None`: watch it, never configure it.
@@ -68,7 +92,7 @@ pub fn switch(r: &Report) -> Option<Switch> {
     let mut ports: Vec<_> = r.ports.iter().map(|p| (p.idx, p.poe)).collect();
     ports.sort_unstable();
     let twice = ports.windows(2).any(|w| w[0].0 == w[1].0);
-    (ports.first().is_some_and(|p| p.0 != 0) && !twice).then_some(Switch { support, stp: !NO_STP.contains(&r.model.as_str()), ports })
+    (ports.first().is_some_and(|p| p.0 != 0) && !twice).then_some(Switch { support, stp: has_stp(&r.model).then(Stp::default), ports })
 }
 
 /// Which tagged VLANs a port carries.
@@ -130,6 +154,8 @@ pub enum SwitchError {
     Name(u8),
     /// No PoE to switch off there.
     Poe(u8),
+    /// Its priority is no multiple of 4096.
+    Stp,
     /// Longer than a device is sent ([`MAX_CFG`]).
     Size,
 }
@@ -138,6 +164,12 @@ impl Switch {
     /// Number, and whether it can feed a device; sorted.
     pub fn ports(&self) -> &[(u8, bool)] {
         &self.ports
+    }
+
+    /// With this spanning tree, if it has one.
+    pub fn with_stp(mut self, stp: Stp) -> Switch {
+        self.stp = self.stp.map(|_| stp);
+        self
     }
 
     /// The whole configuration. `vlans`: all but [`DEFAULT_VLAN`].
@@ -153,6 +185,9 @@ impl Switch {
     ) -> Result<Cfg, SwitchError> {
         if !login.ok() {
             return Err(SwitchError::Login);
+        }
+        if self.stp.is_some_and(|s| s.priority % Stp::STEP != 0) {
+            return Err(SwitchError::Stp);
         }
         let mut all = Vec::with_capacity(vlans.len() + 1);
         all.push(DEFAULT_VLAN);
@@ -198,10 +233,10 @@ impl Switch {
         set("users.1.name", login.name);
         set("users.1.password", login.password_hash);
         set("switch.managementvlan", &management.to_string());
-        if self.stp {
+        if let Some(stp) = self.stp {
             set("switch.stp.version", "rstp");
-            set("switch.stp.priority", "32768");
-            set("switch.stp.status", "enabled");
+            set("switch.stp.priority", &stp.priority.to_string());
+            set("switch.stp.status", if stp.on { "enabled" } else { "disabled" });
         }
         for (n, v) in (1..).zip(&all) {
             set(&format!("switch.vlan.{n}.id"), &v.to_string());
@@ -378,6 +413,7 @@ impl fmt::Display for PlanError {
             Self::Switch(SwitchError::Vlan(v)) => write!(f, "VLAN {v} cannot be used here (twice, or too many)"),
             Self::Switch(SwitchError::Name(p)) => write!(f, "port {p}: the name cannot be used"),
             Self::Switch(SwitchError::Poe(p)) => write!(f, "port {p} supplies no PoE"),
+            Self::Switch(SwitchError::Stp) => f.write_str("the priority of its spanning tree is no multiple of 4096"),
             Self::Switch(SwitchError::Size) => f.write_str("too many ports and VLANs for one configuration"),
             Self::Switch(SwitchError::Login) => f.write_str("the SSH password's hash cannot be used"),
         }
@@ -402,11 +438,12 @@ pub struct Plan {
 pub fn plan(
     r: &Report,
     site: Site<'_>,
+    stp: Stp,
     management: Option<&str>,
     wishes: &[Wish],
     login: Login<'_>,
 ) -> Result<Plan, PlanError> {
-    let switch = switch(r).ok_or(PlanError::Unknown)?;
+    let switch = switch(r).ok_or(PlanError::Unknown)?.with_stp(stp);
     let uplinks = uplinks(r, site.router);
     if uplinks.is_empty() {
         return Err(PlanError::NoUplink);

@@ -3345,6 +3345,21 @@ fn unifi_lights() {
 }
 
 #[test]
+fn unifi_spanning_tree() {
+    let text = |l: &str| format!("version = 2\n[unifi]\nenabled = true\n[[unifi.device]]\nmac = \"02:00:00:00:00:0c\"\n{l}");
+    let of = |l: &str| parse(&text(l)).map(|c| (c.unifi.devices[0].spanning_tree, c.unifi.devices[0].spanning_tree_priority));
+    assert_eq!(of("").unwrap(), (true, None));
+    assert!(!parse(&text("")).unwrap().to_toml().contains("spanning"), "an older router reads it");
+    let c = parse(&text("spanning_tree = false\nspanning_tree_priority = 4096")).unwrap();
+    assert_eq!(parse(&c.to_toml()).unwrap(), c);
+    assert_eq!(of("spanning_tree_priority = 61440").unwrap(), (true, Some(61440)));
+    for bad in ["1", "4097", "65536"] {
+        let e = of(&format!("spanning_tree_priority = {bad}")).unwrap_err().to_string();
+        assert!(e.contains("priority") || bad == "65536", "{e}");
+    }
+}
+
+#[test]
 fn unifi_clients_an_access_point_refuses() {
     let text = |list: &str| format!("version = 2\n[unifi]\nenabled = true\n[[unifi.device]]\nmac = \"02:00:00:00:00:0c\"\n{list}");
     let c = parse(&text("refuse = [\"02:00:00:00:01:01\", \"02:00:00:00:01:02\"]")).unwrap();

@@ -885,6 +885,7 @@ impl Control {
         if let Some(old) = d.report.take() {
             if report.ports.is_empty() {
                 (report.ports, report.neighbors) = (old.ports, old.neighbors);
+                (report.stp_priority, report.stp_root) = (report.stp_priority.or(old.stp_priority), report.stp_root.or(old.stp_root));
             }
             // An access point's reports about an event have none of these.
             report.locating = report.locating.or(old.locating);

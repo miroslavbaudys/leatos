@@ -9,6 +9,8 @@ use unifi_proto::{Mac, Report};
 pub const OFFLINE_MS: u64 = 180_000;
 /// Not right at once: a cable just plugged in, settings on their way.
 pub const HOLD_MS: u64 = 300_000;
+/// A port blocked for longer: not while the switches agree on their tree.
+pub const BLOCKED_MS: u64 = 60_000;
 /// Errors and lost links of a port are counted over this time.
 pub const HOUR_MS: u64 = 3_600_000;
 pub const ERRORS: u32 = 10;
@@ -36,6 +38,8 @@ pub enum What {
     Drops,
     /// Between two UniFi devices: `a` Mbit/s, `b` before.
     Slow,
+    /// The spanning tree does not use it: there is another way.
+    Blocked,
 }
 
 impl What {
@@ -49,6 +53,7 @@ impl What {
             What::Errors => "errors",
             What::Drops => "drops",
             What::Slow => "slow",
+            What::Blocked => "blocked",
         }
     }
 }
@@ -167,6 +172,9 @@ impl Watch {
             }
             k.seen_ms = seen;
             for p in &r.ports {
+                if p.blocked() {
+                    found.insert((l.mac, What::Blocked, p.idx), (now_ms, BLOCKED_MS, 0, 0));
+                }
                 let port = k.ports.entry(p.idx).or_default();
                 if fresh {
                     let (e, d) = port.last.map_or((0, 0), |(e, d)| (p.errors.saturating_sub(e), p.link_downs.saturating_sub(d)));
@@ -240,6 +248,25 @@ mod tests {
     fn report(uptime: u64, port: unifi_proto::report::Port) -> Report {
         Report { mac: A, uptime_secs: uptime, ports: vec![unifi_proto::report::Port { idx: 3, up: true, speed: 1000, ..port }], ..Report::default() }
     }
+    #[test]
+    fn a_loop() {
+        let port = |state: &str, up| Report { uptime_secs: 9, ports: vec![unifi_proto::report::Port { idx: 2, up, stp_state: state.into(), ..Default::default() }], ..Report::default() };
+        let mut w = Watch::default();
+        for (r, t, want) in [
+            (port("discarding", true), 1, None),
+            (port("discarding", true), BLOCKED_MS, None),
+            (port("discarding", true), BLOCKED_MS + 1, Some(false)),
+            (port("blocking", true), BLOCKED_MS + 2, None),
+            (port("forwarding", true), BLOCKED_MS + 3, Some(true)),
+            // Without a link it says the same.
+            (port("discarding", false), 2 * BLOCKED_MS, None),
+            (port("discarding", false), 3 * BLOCKED_MS, None),
+        ] {
+            let got: Vec<_> = w.step(&[look(&r, t)], t).iter().map(|p| (p.what, p.port, p.until_ms.is_some())).collect();
+            assert_eq!(got, want.map(|over| (What::Blocked, 2, over)).into_iter().collect::<Vec<_>>(), "{t}");
+        }
+    }
+
     fn look(r: &Report, seen: u64) -> Look<'_> {
         Look { mac: A, seen_ms: Some(seen), report: Some(r), links: &[3], config_bad: false, cable: true }
     }

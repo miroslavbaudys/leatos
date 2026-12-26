@@ -116,6 +116,8 @@ export interface UnifiDevice {
   config?: "none" | "refused" | "waiting" | "sent" | "first" | "lost" | "checking" | "applied" | "failed"; problem?: string | null;
   /** The network that is untagged for it; not the one it is in after a move to a tagged one. */
   base?: string | null;
+  /** What a switch reports of its spanning tree, root: a MAC address; null: it has none. */
+  stp?: { priority: number | null; root: string | null } | null;
   /** Of a switch whose ports can be set; hosts: devices seen on it. */
   ports?: UnifiPort[];
   /** It blinks, to be found. cycling: the port whose power is off for a moment. */
@@ -162,7 +164,9 @@ export type UnifiStep = [number, number, number, number, number, number];
 export interface UnifiTraffic { saved: boolean; of: string[]; steps: UnifiStep[] }
 /** signal dBm; rate kbit/s: how fast the link to the client could be. */
 export interface UnifiClient { mac: string; hostname: string; ip: string; signal: number; rate: number; idle_s: number; bps?: UnifiBps }
-export interface UnifiPort { port: number; up: boolean; speed: number; uplink: boolean; hosts: number;
+export interface UnifiPort { port: number; up: boolean;
+  /** By the spanning tree. */
+  blocked?: boolean; speed: number; uplink: boolean; hosts: number;
   /** VLANs its devices were heard in within 30 s; 1: the switch's own network. */
   vlans?: number[];
   /** MAC addresses of the devices plugged into it: by LLDP, else UniFi devices heard there. */

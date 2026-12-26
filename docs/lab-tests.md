@@ -713,14 +713,15 @@ direction moved under 1 Mbit/s.
   refused; not sent again after a restart. Management network (§9): the fake switch is moved only
   once it hears the router's MAC address in the new VLAN (control: nothing is sent before, nor for
   another host there), which it does once the router's ARP requests are on the wire (control: none
-  before), and a confirmation from the old network is not enough. Control, run inside:
-  with the
+  before), and a confirmation from the old network is not enough. Spanning tree (§32): the default
+  (control), a priority, off, a wrong one refused. Control, run inside: with the
   stored keys destroyed the device is not ours. `UNIFI_TEST_MODEL="CODE PORTS POE"` is another
   switch instead (§10): sent nothing until it is allowed, the defaults first, its settings only
   once every port is back (control: one without its link holds them up), PoE off, known after a
   restart. `UNIFI_TEST_TAKE=1`: another controller's switch taken over with its key (§11): nothing
-  with a wrong one or before it hears the router (controls), then its port settings at once; a USW
-  Flex (`UNIFI_TEST_MODEL="USF5P 5 4"`) without spanning tree settings.
+  with a wrong one or before it hears the router (controls), then its port settings at once, its spanning tree
+  priority read; a USW Flex (`UNIFI_TEST_MODEL="USF5P 5 4"`) without
+  spanning tree settings.
   `UNIFI_TEST_MODEL="U7UKU 0 0"`: an access point (§13), its Wi-Fi networks and clients in the
   status, also after reports about events, which name none (control, by hand: a `Control::inform`
   that keeps nothing of the last report fails it). Then its Wi-Fi from the config (§14): sent
@@ -739,9 +740,9 @@ direction moved under 1 Mbit/s.
   channel others used all day (the record put on the disk by `leatstore data put`): planned, sent at
   night once, kept over a restart; off: the config's. Controls: not by day, not one that is set.
   Then the status light off and on (§29).
-- `UNIFI_TEST_WARN=1 scripts/unifi-test.sh` (6 minutes): the problems on the Overview: damaged
-  packets and lost links of a port, a restart by itself, a silent device; each once, then over.
-  Controls: what the port counted before, a few more, a restart from the page, 2 minutes of silence.
+- `UNIFI_TEST_WARN=1 scripts/unifi-test.sh` (8 minutes): the problems on the Overview: damaged
+  packets and lost links of a port, a restart by itself, a silent device; each once, then over;
+  a port blocked by the spanning tree. Controls: that one not at once, what the port counted before, a few more, a restart from the page, 2 minutes of silence.
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
   servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its
   RTC was checked against a stratum 2 source an hour ago; it logs that it holds the RTC's time and

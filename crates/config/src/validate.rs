@@ -822,6 +822,9 @@ fn unifi_devices(c: &Config, x: &mut Issues) {
         if d.mesh_connect && d.management.is_some() {
             x.add(format!("{at}.mesh_connect"), "an access point without a cable has its own address in the untagged network: leave out management");
         }
+        if d.spanning_tree_priority.is_some_and(|p| p % 4096 != 0) {
+            x.add(format!("{at}.spanning_tree_priority"), "a multiple of 4096, from 0 to 61440");
+        }
         if d.refuse.len() > MAX_REFUSED {
             x.add(format!("{at}.refuse"), format!("at most {MAX_REFUSED} clients"));
         }

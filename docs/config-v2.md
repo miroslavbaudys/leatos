@@ -146,6 +146,8 @@ choose_channels = "automatic" # another channel at night if others use it a lot 
 # management = "mgmt"       # its own address in this network (VLAN); default untagged (§9)
 # untested = true           # a model never tried with leatos: use it anyway (§10)
 # leds = false              # its status light off (§29); default on
+# spanning_tree = false     # of a switch: off (§32); default on
+# spanning_tree_priority = 4096  # the lowest is the root; default 32768
 # refuse = ["02:00:00:00:01:01"] # of an access point: Wi-Fi clients it does not take (§27)
 # [[unifi.device.port]]
 # port = 3

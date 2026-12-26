@@ -47,7 +47,9 @@ export interface UnifiDeviceCfg { mac: string; name?: string;
   untested?: boolean; mesh_parent?: boolean; mesh_connect?: boolean;
   /** Wi-Fi clients an access point does not take. */
   /** Left out: on. */
-  leds?: boolean;
+  leds?: boolean; spanning_tree?: boolean;
+  /** A multiple of 4096; left out: 32768. */
+  spanning_tree_priority?: number;
   refuse?: string[]; port?: UnifiPortCfg[];
   /** Of an access point; a band left out is automatic. */
   radio?: UnifiRadioCfg[] }

@@ -4940,6 +4940,8 @@
         return [`Link lost ${p4.a} times in an hour`, "The cable, a plug, or the device there restarts or sleeps."];
       case "slow":
         return [`Only ${rate(p4.a)}, ${rate(p4.b)} before`, "Usually one bad wire in the cable, or a plug."];
+      case "blocked":
+        return ["Port blocked by the spanning tree", "There is a second way to the same place (a loop). Right for a spare cable; otherwise unplug one of the two."];
       default:
         return [p4.what, ""];
     }
@@ -5013,7 +5015,11 @@
   };
   function fillIn(mac, s4) {
     const row = devRow(mac);
-    if (row) devs.update(row.id, "management", s4.management);
+    if (row) {
+      devs.update(row.id, "management", s4.management);
+      devs.update(row.id, "spanning_tree", s4.spanning_tree !== false);
+      devs.update(row.id, "spanning_tree_priority", [void 0, 32768].includes(s4.spanning_tree_priority) ? "" : String(s4.spanning_tree_priority));
+    }
     for (const p4 of s4.ports) {
       const r4 = ports.rows.value.find((x4) => x4.orig.mac === mac && x4.orig.port === p4.port);
       if (!r4) continue;
@@ -5171,7 +5177,9 @@
     mesh_parent: d4.mesh_parent === true,
     mesh_connect: d4.mesh_connect === true,
     refuse: d4.refuse ?? [],
-    leds: d4.leds !== false
+    leds: d4.leds !== false,
+    spanning_tree: d4.spanning_tree !== false,
+    spanning_tree_priority: d4.spanning_tree_priority == null || d4.spanning_tree_priority === 32768 ? "" : String(d4.spanning_tree_priority)
   }), (f5, o5) => {
     o5.mac = f5.mac;
     if (f5.name.trim()) o5.name = f5.name.trim();
@@ -5182,6 +5190,10 @@
     else delete o5[k4];
     if (f5.leds) delete o5.leds;
     else o5.leds = false;
+    if (f5.spanning_tree) delete o5.spanning_tree;
+    else o5.spanning_tree = false;
+    if (f5.spanning_tree_priority !== "") o5.spanning_tree_priority = Number(f5.spanning_tree_priority);
+    else delete o5.spanning_tree_priority;
     if (f5.refuse.length) o5.refuse = f5.refuse;
     else delete o5.refuse;
     return o5;
@@ -5509,7 +5521,7 @@
   };
   var flowSum = (list) => list.reduce((s4, { bps: b3 }) => !b3 ? s4 : [(s4?.[0] ?? 0) + b3[0], (s4?.[1] ?? 0) + b3[1]], null);
   var through = (d4) => away(d4) ? null : isAp(d4) ? flowSum(d4.wifis ?? []) : d4.ports?.some((p4) => p4.uplink) ? flowSum(d4.ports.filter((p4) => p4.up && !p4.uplink)) : null;
-  var short = (p4) => !p4.up ? "no link" : p4.speed >= 1e3 ? `${p4.speed / 1e3} G` : `${p4.speed} M`;
+  var short = (p4) => !p4.up ? "no link" : p4.blocked ? "blocked" : p4.speed >= 1e3 ? `${p4.speed / 1e3} G` : `${p4.speed} M`;
   function choosePort(d4, n4) {
     openPort = n4;
     pickFlow(d4.mac, n4 === null ? "all" : String(n4));
@@ -5547,11 +5559,11 @@
           "button",
           {
             type: "button",
-            class: "uport" + (off ? " off" : x4?.up ? " up" : "") + (wrong ? " odd" : ""),
+            class: "uport" + (off ? " off" : x4?.up ? " up" : "") + (wrong || x4?.blocked ? " odd" : ""),
             "data-port": n4,
             disabled: !r4,
             "aria-pressed": !!r4 && n4 === openPort,
-            title: [`Port ${n4}`, x4 && speed(x4), at && `connected: ${at}`, x4?.hosts && `${x4.hosts} device${x4.hosts > 1 ? "s" : ""}`, x4?.up && x4.bps && flowTitle(x4.bps), wrong && `not as set: ${wrong}`].filter(Boolean).join(", "),
+            title: [`Port ${n4}`, x4 && speed(x4), at && `connected: ${at}`, x4?.hosts && `${x4.hosts} device${x4.hosts > 1 ? "s" : ""}`, x4?.up && x4.bps && flowTitle(x4.bps), x4?.blocked && "blocked by the spanning tree: there is another way", wrong && `not as set: ${wrong}`].filter(Boolean).join(", "),
             onClick: () => choosePort(d4, openPort === n4 ? null : n4),
             children: [
               /* @__PURE__ */ a2("span", { class: "unum", children: [
@@ -5588,6 +5600,11 @@
         n4,
         " is not as set: ",
         odd(n4)
+      ] })),
+      all.map((n4) => d4.ports.find((x4) => x4.port === n4)?.blocked && /* @__PURE__ */ a2("p", { class: "warn", children: [
+        "Port ",
+        n4,
+        " is blocked by the spanning tree: there is a second way to the same place. That is right for a spare cable; otherwise unplug one of the two."
       ] })),
       row && !open && /* @__PURE__ */ a2("p", { class: "hint", children: "Click a port to set it. “lan + all”: lan untagged, every other network tagged." }),
       open && /* @__PURE__ */ a2(Rows, { list: { rows: { value: [open] }, update: (id, k4, v4) => ports.update(id, k4, v4) }, path, children: (r4) => /* @__PURE__ */ a2("div", { class: "uportedit", children: [
@@ -5939,6 +5956,43 @@
       ] }) })
     ] });
   }
+  var PRIORITIES = Array.from({ length: 16 }, (_5, i4) => i4 * 4096);
+  function SpanningTree({ d: d4 }) {
+    const row = devRow(d4.mac);
+    if (!row || !d4.support || !d4.ports?.length) return null;
+    if (!d4.stp) return /* @__PURE__ */ a2("div", { class: "card", children: [
+      /* @__PURE__ */ a2("h3", { children: "Spanning tree" }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: "This switch has none. If two of its ports are connected in a loop, it does not stop that." })
+    ] });
+    const sent = cfgOrig?.unifi?.device?.find((x4) => x4.mac === d4.mac), want = sent?.spanning_tree_priority ?? 32768, { priority, root } = d4.stp;
+    return /* @__PURE__ */ a2("div", { class: "card", id: "unifistp", children: [
+      /* @__PURE__ */ a2("h3", { children: "Spanning tree" }),
+      /* @__PURE__ */ a2("p", { class: "hint", children: "If cables form a loop, the switches leave one of them unused; without that a loop stops the whole network. It also lets a spare cable take over. The switch with the lowest priority number is the root, the one all ways lead to: best the switch right at this router. Switches with the same number choose by their MAC addresses." }),
+      /* @__PURE__ */ a2(Rows, { list: only(row), path: () => devPath(d4.mac), children: (r4) => /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2("div", { class: "form", children: /* @__PURE__ */ a2("label", { children: [
+          "Priority",
+          /* @__PURE__ */ a2(Choice, { k: "spanning_tree_priority", opts: PRIORITIES.map((p4) => [p4 === 32768 ? "" : String(p4), `${p4}${p4 === 32768 ? " (default)" : p4 === 4096 ? " (for the root)" : ""}`]) })
+        ] }) }),
+        /* @__PURE__ */ a2("label", { class: "check", children: [
+          /* @__PURE__ */ a2(Check, { k: "spanning_tree" }),
+          /* @__PURE__ */ a2("span", { children: "Spanning tree on" })
+        ] }),
+        !r4.f.spanning_tree && /* @__PURE__ */ a2("p", { class: "warn", children: "Off, a loop is not stopped any more: one cable plugged in wrong can bring down your whole network, also this page." })
+      ] }) }),
+      sent?.spanning_tree !== false && root && /* @__PURE__ */ a2("p", { class: "hint", children: [
+        "Root now: ",
+        root === d4.mac ? "this switch" : /* @__PURE__ */ a2(Named, { mac: root }),
+        "."
+      ] }),
+      d4.config === "applied" && sent?.spanning_tree !== false && priority != null && priority !== want && /* @__PURE__ */ a2("p", { class: "warn", children: [
+        "The switch confirmed the configuration, but still reports priority ",
+        priority,
+        " instead of ",
+        want,
+        "."
+      ] })
+    ] });
+  }
   function Details({ d: d4 }) {
     const line = (k4, v4) => /* @__PURE__ */ a2("tr", { children: [
       /* @__PURE__ */ a2("th", { children: k4 }),
@@ -6037,6 +6091,7 @@
         /* @__PURE__ */ a2(Ports, { d: d4 }),
         flow
       ] }) : null,
+      !ap && /* @__PURE__ */ a2(SpanningTree, { d: d4 }),
       /* @__PURE__ */ a2(DeviceSettings, { d: d4 }),
       /* @__PURE__ */ a2(Details, { d: d4 })
     ] });

@@ -1816,6 +1816,12 @@ pub struct UnifiDevice {
     /// Its status light.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub leds: bool,
+    /// Of a switch: it leaves one of the cables that form a loop unused.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub spanning_tree: bool,
+    /// The switch with the lowest is the root; without: 32768.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spanning_tree_priority: Option<u16>,
     /// Ports not listed are in the switch's untagged network and carry all
     /// others tagged.
     #[serde(rename = "port", default, skip_serializing_if = "Vec::is_empty")]

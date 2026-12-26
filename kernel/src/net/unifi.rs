@@ -729,6 +729,10 @@ impl Unifi {
                 poe: p.poe,
             })
             .collect();
+        let mut stp = switch::Stp::default();
+        if !only_defaults {
+            stp = switch::Stp { on: dev.spanning_tree, priority: dev.spanning_tree_priority.unwrap_or(stp.priority) };
+        }
         let hash = c.unifi.ssh_password_hash.as_deref().filter(|h| !h.is_empty());
         // Without a password: a login nobody can use ([`Login`]).
         let Some(key) = self.control.saved().find(|s| s.mac == mac).map(|s| s.key) else { return };
@@ -736,7 +740,7 @@ impl Unifi {
         let login = Login { name: USER, password_hash: hash.unwrap_or(&locked) };
         let Some(router) = self.nets.iter().find(|n| n.name == here.name).map(|n| n.mac) else { return };
         let site = switch::Site { here: &here.name, nets: &nets, router, tagged, foreign: d.foreign() };
-        let plan = switch::plan(report, site, dev.management.as_deref().filter(|_| !only_defaults), &wishes, login);
+        let plan = switch::plan(report, site, stp, dev.management.as_deref().filter(|_| !only_defaults), &wishes, login);
         if matches!(plan, Err(switch::PlanError::NoUplink | switch::PlanError::Unclear)) {
             let since = *self.no_uplink.entry(mac).or_insert_with(now_ms);
             if now_ms().saturating_sub(since) < UPLINK_MS {
@@ -983,6 +987,7 @@ impl Unifi {
                 What::ByRadio => "its cable does not work, it uses the mesh".into(),
                 What::Errors => format!("{} damaged packets in an hour", p.a),
                 What::Drops => format!("link lost {} times in an hour", p.a),
+                What::Blocked => "blocked by the spanning tree: there is another way (a loop)".into(),
                 What::Slow => format!("link at {} Mbit/s, {} before", p.a, p.b),
             };
             let over = if p.until_ms.is_some() && p.what != What::Restarted { " (over)" } else { "" };
@@ -1361,8 +1366,10 @@ impl Unifi {
             })
             .collect();
         format!(
-            "{{\"ok\":true,\"management\":{},\"ports\":[{}],\"notes\":[{}]}}",
+            "{{\"ok\":true,\"management\":{},\"spanning_tree\":{},\"spanning_tree_priority\":{},\"ports\":[{}],\"notes\":[{}]}}",
             json_str(i.management.as_deref().unwrap_or("")),
+            i.stp.on,
+            i.stp.priority,
             ports.join(","),
             list(&i.notes)
         )
@@ -1496,13 +1503,14 @@ impl Unifi {
                         let at = r.map(|r| switch::connected(r, p, &uplinks, &known)).unwrap_or_default();
                         let at: Vec<String> = at.into_iter().map(|m| format!("\"{}\"", mac_text(m))).collect();
                         format!(
-                            "{{\"port\":{},\"up\":{},\"speed\":{},\"uplink\":{},\"hosts\":{},\"vlans\":{vlans:?},\"connected\":[{}],\"bps\":{},\"poe\":{}}}",
+                            "{{\"port\":{},\"up\":{},\"speed\":{},\"uplink\":{},\"hosts\":{},\"vlans\":{vlans:?},\"connected\":[{}],\"blocked\":{},\"bps\":{},\"poe\":{}}}",
                             p.idx,
                             p.up,
                             p.speed,
                             uplinks.contains(&p.idx),
                             p.hosts.len(),
                             at.join(","),
+                            p.blocked(),
                             bps_json(d.speeds.port(p.idx, now.mono_ms), uplinks.contains(&p.idx)),
                             // Milliwatts it feeds a device; null: it cannot.
                             if p.poe { format!("{}", p.poe_mw) } else { "null".into() }
@@ -1516,8 +1524,13 @@ impl Unifi {
                 let joined = r.and_then(|r| r.wifis.iter().find(|w| w.usage == "uplink" && w.up && w.bssid != [0; 6]));
                 let percent = |p: Option<u8>| p.map_or("null".into(), |p| format!("{p}"));
                 let (config, problem) = self.config_state(d);
+                // What it says of its spanning tree; null: a switch without one, or no switch.
+                let stp = r.filter(|r| switch::switch(r).is_some() && switch::has_stp(&r.model)).map_or("null".into(), |r| {
+                    let root = r.stp_root.map_or("null".into(), |m| format!("\"{}\"", mac_text(m)));
+                    format!("{{\"priority\":{},\"root\":{root}}}", r.stp_priority.map_or("null".into(), |p| format!("{p}")))
+                });
                 format!(
-                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"locating\":{},\"cycling\":{},\"by_radio\":{},\"joined\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"cpu\":{},\"memory\":{},\"memory_mib\":{},\"uptime_s\":{},\"seen_s\":{}}}",
+                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"stp\":{stp},\"locating\":{},\"cycling\":{},\"by_radio\":{},\"joined\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"cpu\":{},\"memory\":{},\"memory_mib\":{},\"uptime_s\":{},\"seen_s\":{}}}",
                     mac_text(d.mac()),
                     support_json(r.and_then(support)),
                     problem.map_or("null".into(), |p| json_str(&p)),

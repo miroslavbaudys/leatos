@@ -175,7 +175,7 @@ fn a_switchs_report() {
         "mac": "02:00:00:00:00:08", "model": "USC8", "model_display": "USC-8",
         "version": "7.6.11.17272", "hostname": "USC-8", "ip": "192.0.2.61",
         "cfgversion": "?", "default": true, "uptime": 240, "inform_url": "http://unifi:8080/inform",
-        "sys_stats": {"loadavg_1": "0.5", "deep": [[{}]]},
+        "sys_stats": {"loadavg_1": "0.5", "deep": [[{}]]}, "stp_priority": "4096", "root_switch": "02:00:00:00:00:0C",
         "port_table": [
             {"port_idx": 1, "name": "Port 1", "up": true, "enable": true, "is_uplink": true,
              "speed": 1000, "full_duplex": true, "rx_bytes": 5_000_000_000u64, "tx_bytes": 7,
@@ -191,7 +191,9 @@ fn a_switchs_report() {
     .unwrap();
     assert!(r.factory);
     assert_eq!((r.uptime_secs, r.ports.len()), (240, 2));
+    assert_eq!((r.stp_priority, r.stp_root), (Some(4096), Some([2, 0, 0, 0, 0, 12])));
     let p = &r.ports[0];
+    assert_eq!(p.stp_state, "forwarding");
     assert!(p.up && p.enabled && p.uplink && p.full_duplex && !p.poe);
     assert_eq!((p.idx, p.speed, p.rx_bytes), (1, 1000, 5_000_000_000));
     assert_eq!(p.hosts, [Host { mac: [2, 0, 0, 0, 0, 1], vlan: 1, ip: "192.0.2.1".into(), age_secs: 2 }]);

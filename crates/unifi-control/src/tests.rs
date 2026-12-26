@@ -879,7 +879,7 @@ const NETS: &[switch::Net<'_>] = &[
 const ROUTER: Mac = [2, 0, 0, 0, 1, 1];
 
 fn splan(r: &Report, here: &str, management: Option<&str>, w: &[switch::Wish]) -> Result<switch::Plan, switch::PlanError> {
-    switch::plan(r, switch::Site { here, nets: NETS, router: ROUTER, tagged: tagged_management(r), foreign: false }, management, w, LOGIN)
+    switch::plan(r, switch::Site { here, nets: NETS, router: ROUTER, tagged: tagged_management(r), foreign: false }, switch::Stp::default(), management, w, LOGIN)
 }
 
 fn wish(idx: u8, network: Option<&str>, tagged: Option<&[&str]>) -> switch::Wish {
@@ -953,7 +953,7 @@ fn no_configuration_where_it_could_cut_the_switch_off() {
     assert_eq!(plan(&r, &[wish(9, None, None)]), Switch(SwitchError::Port(9)));
     assert_eq!(plan(&Report { model: "USMINI".into(), ..r.clone() }, &[]), Unknown);
     let clash = [switch::Net { name: "lan", vlan: 0 }, switch::Net { name: "x", vlan: 1 }];
-    assert_eq!(switch::plan(&r, switch::Site { here: "lan", nets: &clash, router: ROUTER, tagged: false, foreign: false }, None, &[], LOGIN), Err(Switch(SwitchError::Vlan(1))));
+    assert_eq!(switch::plan(&r, switch::Site { here: "lan", nets: &clash, router: ROUTER, tagged: false, foreign: false }, switch::Stp::default(), None, &[], LOGIN), Err(Switch(SwitchError::Vlan(1))));
 }
 
 /// Two devices of ours, adopted.
@@ -1206,7 +1206,7 @@ fn a_device_reset_before_it_is_taken_over() {
 fn one_taken_over_must_hear_the_router() {
     let plan = |r: &Report, here| {
         let site = switch::Site { here, nets: NETS, router: ROUTER, tagged: false, foreign: true };
-        switch::plan(r, site, None, &[], LOGIN).map(|p| p.network)
+        switch::plan(r, site, switch::Stp::default(), None, &[], LOGIN).map(|p| p.network)
     };
     let unclear = Err(switch::PlanError::Unclear);
     assert_eq!(plan(&switch_report(Some(1)), "lan"), unclear);
@@ -1297,7 +1297,12 @@ fn site(r: &Report) -> switch::Site<'static> {
 fn another_controllers_settings_are_read() {
     let r = other_switch(8, 4);
     let i = import::import(THEIRS, &r, site(&r)).unwrap();
-    assert_eq!(i.management, None);
+    assert_eq!((i.management, i.stp), (None, switch::Stp { on: true, priority: 4096 }));
+    let stp = |t: &str, r: &Report| import::import(t, r, site(r)).map(|i| (i.stp.on, i.stp.priority, i.notes.len())).unwrap();
+    assert_eq!(stp(&THEIRS.replace("stp.status=enabled", "stp.status=disabled"), &r), (false, 4096, 8));
+    assert_eq!(stp(&THEIRS.replace("=4096", "=4097"), &r), (true, 32768, 9));
+    let flex = Report { model: "USF5P".into(), ..r.clone() };
+    assert_eq!(import::import(THEIRS, &flex, site(&flex)).unwrap().stp, switch::Stp::default(), "has none");
     let off = |idx| switch::Wish { enabled: false, ..wish(idx, None, Some(&[])) };
     assert_eq!(i.ports, [
         wish(1, None, None),
@@ -1377,7 +1382,7 @@ fn one_that_returns_moves_once() {
             let d = c.device(MAC).unwrap();
             let (r, at) = (d.report.clone().unwrap(), d.place.clone().unwrap());
             let site = switch::Site { here: &at.network, nets: NETS, router: ROUTER, tagged: d.tagged(), foreign: d.foreign() };
-            let p = switch::plan(&r, site, Some("iot"), &[], LOGIN).unwrap();
+            let p = switch::plan(&r, site, switch::Stp::default(), Some("iot"), &[], LOGIN).unwrap();
             let to = if p.network == "iot" { there.router } else { place().router };
             c.configure(MAC, p.cfg, to).unwrap();
             p.waits_for.is_some()
@@ -1446,6 +1451,16 @@ fn no_spanning_tree_for_a_switch_without_one() {
     let (flex, other) = (text("USF5P"), text("USC8"));
     let stp = |t: &str| t.lines().filter(|l| l.contains("stp")).count();
     assert_eq!((stp(&flex), stp(&other), stp(&text("USL8LPB"))), (0, 3, 3));
+    let with = |model: &str, stp| {
+        let r = Report { model: model.into(), ..switch_report(Some(1)) };
+        switch::plan(&r, site(&r), stp, None, &[], LOGIN).map(|p| p.cfg.to_text())
+    };
+    let root = switch::Stp { on: true, priority: 4096 };
+    let lines = |t: String| t.lines().filter(|l| l.contains("stp")).map(String::from).collect::<Vec<_>>();
+    assert_eq!(lines(with("USC8", root).unwrap()), ["switch.stp.version=rstp", "switch.stp.priority=4096", "switch.stp.status=enabled"]);
+    assert_eq!(lines(with("USC8", switch::Stp { on: false, ..root }).unwrap())[2], "switch.stp.status=disabled");
+    assert_eq!(with("USF5P", root), with("USF5P", switch::Stp::default()), "nothing to change there");
+    assert_eq!(with("USC8", switch::Stp { on: true, priority: 100 }), Err(switch::PlanError::Switch(SwitchError::Stp)));
     let rest: Vec<_> = other.lines().filter(|l| !l.contains("stp")).collect();
     assert_eq!(flex.lines().collect::<Vec<_>>(), rest);
 }

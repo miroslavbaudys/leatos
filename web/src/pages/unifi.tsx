@@ -64,12 +64,16 @@ function take(d: UnifiWaiting) {
 /** What came of the settings pasted for a device: notes, or why not. */
 const imported = signal<Record<string, { error?: string; notes?: string[] }>>({});
 const came = (mac: string, what: { error?: string; notes?: string[] }) => { imported.value = { ...imported.value, [mac]: what }; };
-type Settings = { management: string; ports: (UnifiPortCfg & { tagged: string[] | null })[]; notes: string[] };
+type Settings = { management: string; spanning_tree?: boolean; spanning_tree_priority?: number; ports: (UnifiPortCfg & { tagged: string[] | null })[]; notes: string[] };
 
 /** The old controller's settings into the form; the router reads them (docs/unifi-devices.md §12). */
 export function fillIn(mac: string, s: Settings) {
   const row = devRow(mac);
-  if (row) devs.update(row.id, "management", s.management);
+  if (row) {
+    devs.update(row.id, "management", s.management);
+    devs.update(row.id, "spanning_tree", s.spanning_tree !== false);
+    devs.update(row.id, "spanning_tree_priority", [undefined, 32768].includes(s.spanning_tree_priority) ? "" : String(s.spanning_tree_priority));
+  }
   for (const p of s.ports) {
     const r = ports.rows.value.find((x) => x.orig.mac === mac && x.orig.port === p.port);
     if (!r) continue;
@@ -223,12 +227,15 @@ const byMac = (a: { mac: string }, b: { mac: string }) => a.mac < b.mac ? -1 : 1
 // ---- Ports
 type PortOf = UnifiPortCfg & { mac: string };
 const devs = new List<UnifiDeviceCfg>((d) => ({ mac: d.mac, name: d.name ?? "", management: d.management ?? "", untested: d.untested === true,
-  mesh_parent: d.mesh_parent === true, mesh_connect: d.mesh_connect === true, refuse: d.refuse ?? [], leds: d.leds !== false }), (f, o) => {
+  mesh_parent: d.mesh_parent === true, mesh_connect: d.mesh_connect === true, refuse: d.refuse ?? [], leds: d.leds !== false,
+  spanning_tree: d.spanning_tree !== false, spanning_tree_priority: d.spanning_tree_priority == null || d.spanning_tree_priority === 32768 ? "" : String(d.spanning_tree_priority) }), (f, o) => {
   o.mac = f.mac;
   if (f.name.trim()) o.name = f.name.trim(); else delete o.name;
   if (f.management) o.management = f.management; else delete o.management;
   for (const k of ["untested", "mesh_parent", "mesh_connect"] as const) if (f[k]) o[k] = true; else delete o[k];
   if (f.leds) delete o.leds; else o.leds = false;
+  if (f.spanning_tree) delete o.spanning_tree; else o.spanning_tree = false;
+  if (f.spanning_tree_priority !== "") o.spanning_tree_priority = Number(f.spanning_tree_priority); else delete o.spanning_tree_priority;
   if (f.refuse.length) o.refuse = f.refuse; else delete o.refuse;
   return o;
 });
@@ -475,7 +482,7 @@ const tiny = (n: number) => { const [v, unit] = n >= 1e9 ? [n / 1e9, "G"] : n >=
 export const flowSum = (list: { bps?: UnifiBps }[]): UnifiBps => list.reduce<UnifiBps>((s, { bps: b }) => !b ? s : [(s?.[0] ?? 0) + b[0], (s?.[1] ?? 0) + b[1]], null);
 /** To and from all that hangs on a device: its Wi-Fi, or the ports that do not lead to the router. */
 const through = (d: UnifiDevice): UnifiBps => away(d) ? null : isAp(d) ? flowSum(d.wifis ?? []) : d.ports?.some((p) => p.uplink) ? flowSum(d.ports.filter((p) => p.up && !p.uplink)) : null;
-const short = (p: UnifiPort) => !p.up ? "no link" : p.speed >= 1000 ? `${p.speed / 1000} G` : `${p.speed} M`;
+const short = (p: UnifiPort) => !p.up ? "no link" : p.blocked ? "blocked" : p.speed >= 1000 ? `${p.speed / 1000} G` : `${p.speed} M`;
 
 /** Opens its settings, and shows what went through it. */
 function choosePort(d: UnifiDevice, n: number | null) { openPort = n; pickFlow(d.mac, n === null ? "all" : String(n)); draw(); }
@@ -504,8 +511,8 @@ function Ports({ d }: { d: UnifiDevice }) {
       const x = d.ports.find((q) => q.port === n), r = mine.find((q) => q.orig.port === n), wrong = odd(n), off = r && !r.f.enabled;
       const at = pluggedIn(x, last?.unifi?.devices ?? []).map(who).filter((w) => w.known).map((w) => w.name).join(", ");
       const nets = x?.uplink ? "to router" : r ? carries(d, r.f) : "";
-      return <button type="button" class={"uport" + (off ? " off" : x?.up ? " up" : "") + (wrong ? " odd" : "")} data-port={n} disabled={!r} aria-pressed={!!r && n === openPort}
-        title={[`Port ${n}`, x && speed(x), at && `connected: ${at}`, x?.hosts && `${x.hosts} device${x.hosts > 1 ? "s" : ""}`, x?.up && x.bps && flowTitle(x.bps), wrong && `not as set: ${wrong}`].filter(Boolean).join(", ")}
+      return <button type="button" class={"uport" + (off ? " off" : x?.up ? " up" : "") + (wrong || x?.blocked ? " odd" : "")} data-port={n} disabled={!r} aria-pressed={!!r && n === openPort}
+        title={[`Port ${n}`, x && speed(x), at && `connected: ${at}`, x?.hosts && `${x.hosts} device${x.hosts > 1 ? "s" : ""}`, x?.up && x.bps && flowTitle(x.bps), x?.blocked && "blocked by the spanning tree: there is another way", wrong && `not as set: ${wrong}`].filter(Boolean).join(", ")}
         onClick={() => choosePort(d, openPort === n ? null : n)}>
         <span class="unum">{n}<span class="uname">{r?.f.name.trim()}</span>{r && <Dot here={(c) => within([c], path(r))} />}</span>
         <span class="unet">{nets || "–"}</span>
@@ -515,6 +522,7 @@ function Ports({ d }: { d: UnifiDevice }) {
       </button>;
     })}</div>
     {all.map((n) => odd(n) && <p class="warn" title="The switch confirmed the configuration, but does something else.">Port {n} is not as set: {odd(n)}</p>)}
+    {all.map((n) => d.ports.find((x) => x.port === n)?.blocked && <p class="warn">Port {n} is blocked by the spanning tree: there is a second way to the same place. That is right for a spare cable; otherwise unplug one of the two.</p>)}
     {row && !open && <p class="hint">Click a port to set it. “lan + all”: lan untagged, every other network tagged.</p>}
     {open && <Rows list={{ rows: { value: [open] }, update: (id: number, k: string, v: any) => ports.update(id, k, v) } as unknown as List<PortOf>} path={path}>{(r) => <div class="uportedit">
       <div class="cardhead"><h4>Port {openPort}<span class="hint">{p ? speed(p) : "not reported"}{p?.hosts ? `, ${p.hosts} device${p.hosts > 1 ? "s" : ""}` : ""}{p?.poe ? `, supplies ${(p.poe / 1000).toFixed(1)} W` : ""}</span>{p?.up && p.bps ? <span class="hint"><Flow bps={p.bps} /></span> : null}</h4>
@@ -703,6 +711,25 @@ function DeviceSettings({ d }: { d: UnifiDevice }) {
   </div>;
 }
 
+/** Lowest first: the root. */
+const PRIORITIES = Array.from({ length: 16 }, (_, i) => i * 4096);
+function SpanningTree({ d }: { d: UnifiDevice }) {
+  const row = devRow(d.mac);
+  if (!row || !d.support || !d.ports?.length) return null;
+  if (!d.stp) return <div class="card"><h3>Spanning tree</h3><p class="hint">This switch has none. If two of its ports are connected in a loop, it does not stop that.</p></div>;
+  const sent = cfgOrig?.unifi?.device?.find((x) => x.mac === d.mac), want = sent?.spanning_tree_priority ?? 32768, { priority, root } = d.stp;
+  return <div class="card" id="unifistp"><h3>Spanning tree</h3>
+    <p class="hint">If cables form a loop, the switches leave one of them unused; without that a loop stops the whole network. It also lets a spare cable take over. The switch with the lowest priority number is the root, the one all ways lead to: best the switch right at this router. Switches with the same number choose by their MAC addresses.</p>
+    <Rows list={only(row)} path={() => devPath(d.mac)}>{(r) => <>
+      <div class="form"><label>Priority<Choice k="spanning_tree_priority" opts={PRIORITIES.map((p): [string, string] => [p === 32768 ? "" : String(p), `${p}${p === 32768 ? " (default)" : p === 4096 ? " (for the root)" : ""}`])} /></label></div>
+      <label class="check"><Check k="spanning_tree" /><span>Spanning tree on</span></label>
+      {!r.f.spanning_tree && <p class="warn">Off, a loop is not stopped any more: one cable plugged in wrong can bring down your whole network, also this page.</p>}
+    </>}</Rows>
+    {sent?.spanning_tree !== false && root && <p class="hint">Root now: {root === d.mac ? "this switch" : <Named mac={root} />}.</p>}
+    {d.config === "applied" && sent?.spanning_tree !== false && priority != null && priority !== want && <p class="warn">The switch confirmed the configuration, but still reports priority {priority} instead of {want}.</p>}
+  </div>;
+}
+
 function Details({ d }: { d: UnifiDevice }) {
   const line = (k: string, v: ComponentChildren) => <tr><th>{k}</th><td>{v}</td></tr>;
   // With a login of ours only once it has our configuration.
@@ -747,6 +774,7 @@ function Device({ d }: { d: UnifiDevice | undefined }) {
       {d.state === "reset" && last?.unifi?.can_adopt && <button type="button" onClick={() => adopt(d)}>Adopt again</button>}</div>
     {why && adoptedState(d)[0] !== "Connected" && <p class="hint">{why}</p>}
     {ap ? <><Radios d={d} />{flow}<MeshLinks d={d} /><Clients d={d} /></> : d.ports?.length ? <><Ports d={d} />{flow}</> : null}
+    {!ap && <SpanningTree d={d} />}
     <DeviceSettings d={d} />
     <Details d={d} />
   </>;

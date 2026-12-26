@@ -741,6 +741,7 @@ when it was over. In memory only: a restart of the router forgets them.
 | Its cable does not work | an access point that is not set to Mesh Connect uses the mesh, for 5 minutes |
 | Damaged packets | 10 new ones at a port in an hour (`rx_errors`, `tx_errors`) |
 | Link lost | 4 times in an hour (`link_down_count`) between UniFi devices or to the router; 12 times at a port to anything else, which may sleep |
+| Port blocked | by the spanning tree for a minute, with a link (§32) |
 | Slower | a link between UniFi devices or to the router is slower than it was, for 5 minutes |
 
 - What a port counted before the first report, or before a restart of the device, never counts.
@@ -890,3 +891,26 @@ off, a counter started anew, a port had no link.
   the average, light the highest. A click on a port shows that port.
 - **Tests**: `flow::tests`, fuzz `unifi_control`, `web/test/unifi.test.ts`,
   `scripts/unifi-test.sh` (its history; the `ap` case: kept over a restart, deleted).
+
+## 32. Spanning tree: as built in QEMU (2026-12-26)
+
+Every switch but the USW Flex, which has none (`switch::NO_STP`), is sent RSTP. Until now always
+with priority 32768, also one its UniFi controller had given 4096.
+
+- **`spanning_tree_priority`** on a `[[unifi.device]]` (a multiple of 4096, 0 to 61440; left out:
+  32768): `switch.stp.priority`. The switch with the lowest is the root; best the one right at the
+  router.
+- **`spanning_tree = false`**: `switch.stp.status=disabled`. The page warns: a loop then stops the
+  whole network. This line was not seen on a real switch yet, only `enabled`.
+- Both are left out of the config while they hold the defaults, so an older kernel still reads it;
+  set, it refuses the config. A switch with the defaults is sent nothing new.
+- **Taken over** with a switch's old settings (§12); a priority that is none is named in a note.
+- **What the switch says**: `stp_priority` and `root_switch` of its report (`stp` in `/api/status`,
+  `null`: it has none) are on its page, with a warning if the priority is not the one set.
+- **A port blocked** (`stp_state` `discarding` or `blocking`, with a link) is marked on the page,
+  and after a minute a problem (§25): a loop, or a spare cable.
+- **Not built**: per port (`stp.port_mode`, `stp.bpdu_guard`, `stp.edge`). Of these only the
+  controller's defaults are known.
+- **Tests**: `no_spanning_tree_for_a_switch_without_one`, `another_controllers_settings_are_read`,
+  `warn::tests::a_loop`, `unifi_spanning_tree`, fuzz `unifi_control`, `web/test/unifi.test.ts`,
+  `scripts/unifi-test.sh` (default case; the loop: `UNIFI_TEST_WARN=1`).

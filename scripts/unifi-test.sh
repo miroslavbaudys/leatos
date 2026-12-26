@@ -303,7 +303,7 @@ print(*["%s:%d:%d:%s" % (p["what"], p["port"], p["a"], "now" if p["to_s"] is Non
     for ((i = 0; i < $1; i++)); do p="$(problems)"; [[ "$p" == "$2" ]] && break; sleep 1; done; echo "$p"
   }
   switch_on() {
-    "$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --port1 "$WORK/port1" $1 --secs 900 >>"$WORK/fake.log" 2>&1 &
+    "$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --port1 "$WORK/port1" --blocked "$WORK/blocked" $1 --secs 900 >>"$WORK/fake.log" 2>&1 &
     FPID=$!
   }
   echo "5000 180 90000" >"$WORK/port1"
@@ -327,6 +327,13 @@ print(*["%s:%d:%d:%s" % (p["what"], p["port"], p["a"], "now" if p["to_s"] is Non
   switch_on "--key $DEV_KEY"
   for _ in $(seq 1 30); do [[ "$(problems)" == *offline:0:0:over* ]] && break; sleep 1; done
   check "it reports again: over" "offline:0:0:over" "$(problems | grep -o 'offline[^ ]*')"
+  blocked() { problems | grep -o 'blocked[^ ]*' || echo none; }
+  wait_blocked() { local i; for i in $(seq 1 "$1"); do [[ "$(blocked)" == "$2" ]] && break; sleep 1; done; blocked; }
+  check "no port blocked so far (control)" none "$(blocked)"
+  echo 1 >"$WORK/blocked"; T=$SECONDS
+  check "a loop: said after a minute, not at once" "none blocked:1:0:now yes" "$(sleep 25; blocked) $(wait_blocked 70 blocked:1:0:now) $([[ $((SECONDS - T)) -ge 55 ]] && echo yes || echo $((SECONDS - T)))"
+  : >"$WORK/blocked"
+  check "  ... and over" "blocked:1:0:over" "$(wait_blocked 20 blocked:1:0:over)"
   check "  ... each in the log, when it began and when it was over" "1 1 1 1" "$(for t in 'fake, port 1: 20 damaged packets in an hour' 'fake: restarted by itself, up 90030 s before' 'fake: does not report' 'fake: does not report (over)'; do tr -d '\r' <"$LOG" | grep -c ": $t\$" || true; done | tr '\n' ' ' | sed 's/ $//')"
   stop
   [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, warn): PASS" || { echo "UNIFI TEST ($ARCH, warn): FAIL"; exit 1; }
@@ -483,6 +490,12 @@ print(next(i["mac"] for i in json.load(open(sys.argv[1]))["interfaces"] if i["na
     "$(settings "$OLD") /$(port 2) / $(port 3) /$(port 4)"
   check "  ... with what cannot be taken over" "port 4: VLAN 7" "$(python3 -I -c 'import json,sys
 print(*(n[:14] for n in json.load(open(sys.argv[1]))["notes"]))' "$WORK/resp")"
+  tree() { settings "$1" >/dev/null; python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1])); print(d["spanning_tree_priority"], d["spanning_tree"])' "$WORK/resp"; }
+  check "  ... and its spanning tree, but for one that has none; the default without (control)" \
+    "32768 True $([[ "$MODEL" == USF5P ]] && echo "32768 True" || echo "4096 False")" "$(tree "$OLD") $(tree "$OLD
+switch.stp.priority=4096
+switch.stp.status=disabled")"
   check "  ... no settings, no login -> 422 401" "422 401" "$(settings "hello") $(code -X POST --data-binary "$OLD" "$URL/api/unifi/settings?mac=$MAC")"
   check "it hears it: its port settings at once, not the defaults first" "1 1 1" \
     "$(for _ in $(seq 1 30); do [[ "$(sent)" == 1 ]] && break; sleep 1; done; echo 2 >"$WORK/down"; sent) $(has "switch.port.$PORTS.pvid=20") $(has "switch.vlan.1.port.$PORTS.mode=exclude")"
@@ -806,13 +819,19 @@ check "it hears the router: sent, to report to its address there" "sent 1 1" \
 sleep 4
 check "confirmed from the old network: not applied" "sent 3 it is moving to iot" "$(config state) $(sent) $(config why)"
 check "back to the untagged one: sent and taken" "200 applied 4" "$(save '' '') $(wait_config 30 applied) $(sent)"
+stp() { sed -n "s/^switch.stp.$1=//p" "$WORK/fake.log" | tail -1; }
+check "its spanning tree: the default (control), then the priority set, reported, then off; a wrong one refused" \
+  "32768 enabled 200 applied 4096 enabled 4096 $MAC 200 applied disabled 422" \
+  "$(stp priority) $(stp status) $(save 'spanning_tree_priority = 4096' '') $(wait_config 30 applied) $(stp priority) $(stp status) $(sleep 2; config state >/dev/null; python3 -I -c 'import json,sys
+s = json.load(open(sys.argv[1]))["unifi"]["devices"][0]["stp"]; print(s["priority"], s["root"])' "$WORK/status" 2>&1 | tail -1) $(sleep 3; save 'spanning_tree = false' '') $(wait_config 30 applied) $(stp status) $(save 'spanning_tree_priority = 5000' '')"
+check "  ... on again" "200 applied enabled 7" "$(sleep 4; save '' '') $(wait_config 30 applied) $(stp status) $(sent)"
 
 echo "== restart (power cut)"
 stop
 boot "$WORK/a.img" restart
 check "still adopted" adopted "$(wait_where 30 adopted)"
 check "  ... with the key it had" "1 0102000000000801$KEY" "$(grep -c 'fake: a key' "$WORK/fake.log" || true) $(record "$WORK/a.img")"
-check "  ... and its configuration is not sent again" "applied 4" "$(wait_config 30 applied) $(sent)"
+check "  ... and its configuration is not sent again" "applied 7" "$(wait_config 30 applied) $(sent)"
 stop
 
 echo "== backup on another router"

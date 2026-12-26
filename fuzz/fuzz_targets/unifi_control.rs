@@ -18,7 +18,7 @@ use unifi_control::roam::{self, Outcome, Roam};
 use unifi_control::speed::{MAX_MS, Speeds};
 use unifi_control::warn::{Look, MAX_PAST, Watch, What};
 use unifi_control::import::import;
-use unifi_control::switch::{self, Login, Net, Site, Wish};
+use unifi_control::switch::{self, Login, Net, Site, Stp, Wish};
 use unifi_control::{Control, Delivery, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, saved};
 use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::seal_report;
@@ -58,8 +58,9 @@ fn plan(data: &[u8]) {
         .collect();
     let (here, management) = (NAMES[usize::from(next() % 4)], NAMES.get(usize::from(next() % 5)).copied());
     let login = Login { name: "leatos", password_hash: "$6$a$b" };
+    let stp = Stp { on: next() % 2 == 0, priority: u16::from(next() % 16) * 4096 };
     let site = Site { here, nets: &nets, router: ROUTER, tagged: next() % 2 == 1, foreign: next() % 2 == 1 };
-    let Ok(p) = switch::plan(&r, site, management, &wishes, login) else { return };
+    let Ok(p) = switch::plan(&r, site, stp, management, &wishes, login) else { return };
     let c = p.cfg;
     // One taken over: only when its own VLAN is known.
     let own = nets.iter().find(|n| n.name == here).map_or(0, |n| n.vlan);
@@ -94,7 +95,7 @@ fn plan(data: &[u8]) {
         // Spaces at the end of a name go, as of any pasted line.
         let clean = wishes.iter().all(|w| w.name.trim_end() == w.name && w.name != format!("Port {}", w.idx));
         assert!(i.notes.is_empty(), "{:?}", i.notes);
-        let again = switch::plan(&r, at, i.management.as_deref(), &i.ports.iter().map(own).collect::<Vec<_>>(), login).expect("it was sent before");
+        let again = switch::plan(&r, at, i.stp, i.management.as_deref(), &i.ports.iter().map(own).collect::<Vec<_>>(), login).expect("it was sent before");
         let twice = import(&again.cfg.to_text(), &r, at).unwrap();
         assert!(twice == i && again.cfg.get("switch.managementvlan") == Some(vlan));
         for w in wishes.iter().filter(|w| clean && w.idx != uplink) {
@@ -235,7 +236,7 @@ fn text(data: &[u8]) {
         let Ok(i) = import(t, &r, site) else { continue };
         assert!(i.notes.len() <= 41 && i.ports.iter().all(|p| p.idx != 8 || p.network.is_none() && p.enabled));
         let login = Login { name: "leatos", password_hash: "$6$a$b" };
-        switch::plan(&r, site, None, &i.ports, login).expect("can be sent");
+        switch::plan(&r, site, i.stp, None, &i.ports, login).expect("can be sent");
     }
 }
 
@@ -317,7 +318,7 @@ fn problems(data: &[u8]) {
         now += u64::from(step) * if step & 128 != 0 { 20_000 } else { 100 };
         let i = usize::from(who & 1);
         if who & 2 == 0 {
-            let p = Port { idx: port % 4, up: how & 1 == 0, speed: [0, 10, 100, 1000][usize::from(port >> 6)], errors: u64::from(count) << (how & 63), link_downs: u32::from(count) << (how & 31), ..Port::default() };
+            let p = Port { idx: port % 4, up: how & 1 == 0, speed: [0, 10, 100, 1000][usize::from(port >> 6)], stp_state: if how & 64 != 0 { "discarding" } else { "" }.into(), errors: u64::from(count) << (how & 63), link_downs: u32::from(count) << (how & 31), ..Port::default() };
             let uptime = if how & 2 == 0 { now / 1000 } else { u64::MAX >> (count & 63) };
             reports[i] = Report { uptime_secs: uptime, overheating: how & 4 != 0, uplink: if how & 8 == 0 { "eth0" } else { "vwiresta1" }.into(), ports: vec![p; 2], ..Report::default() };
             seen[i] = Some(now);

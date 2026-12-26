@@ -532,7 +532,7 @@ fn with_phone(wifi: &str, file: &str) -> String {
 fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     let (mut to, mut mac, mut key, mut refuse, mut sees, mut secs) = (None, [2, 0, 0, 0, 0, 8], Key::FACTORY, false, None, 60);
     let (mut model, mut count, mut poe, mut down) = (String::from("USC8"), 8u8, 0u8, None);
-    let mut phone: Option<String> = None;
+    let (mut phone, mut blocked): (Option<String>, Option<String>) = (None, None);
     let mut port1: Option<String> = None;
     let (mut system, mut by_radio) = (Cfg::new(), false);
     while let Some(a) = args.next() {
@@ -549,6 +549,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             "--down" => down = Some(value(&mut args, &a)?),
             "--secs" => secs = num(&value(&mut args, &a)?)?,
             "--port1" => port1 = Some(value(&mut args, &a)?),
+            "--blocked" => blocked = Some(value(&mut args, &a)?),
             "--phone" => phone = Some(value(&mut args, &a)?),
             _ => return Err(format!("{a}: unknown option")),
         }
@@ -589,6 +590,14 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             busy == 0,
             poe > 0
         );
+        // Its spanning tree, as sent to it; the ports in this file are part of a loop.
+        if !ap && model != "USF5P" {
+            let priority = system.get("switch.stp.priority").unwrap_or("32768");
+            json = json.replacen('{', &format!(r#"{{"stp_priority":"{priority}","root_switch":"{}","#, mac_text(mac)), 1);
+        }
+        for p in blocked.as_ref().and_then(|f| fs::read_to_string(f).ok()).unwrap_or_default().split_whitespace() {
+            json = json.replacen(&format!("\"port_idx\":{p},"), &format!(r#""port_idx":{p},"stp_state":"discarding","#), 1);
+        }
         // What port 1 counts, and its uptime: "ERRORS LINK_DOWNS UPTIME".
         let counts = port1.as_ref().and_then(|f| fs::read_to_string(f).ok()).unwrap_or_default();
         if let [errors, downs, up] = counts.split_whitespace().collect::<Vec<_>>()[..] {

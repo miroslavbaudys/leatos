@@ -14,7 +14,7 @@ use core::fmt;
 use unifi_proto::Report;
 use unifi_proto::cfg::Cfg;
 
-use crate::switch::{DEFAULT_VLAN, MAX_VLANS, Site, Wish, switch, uplinks};
+use crate::switch::{DEFAULT_VLAN, MAX_VLANS, Site, Stp, Wish, has_stp, switch, uplinks};
 
 /// Most notes; how many more there are is the last one.
 pub(crate) const MAX_NOTES: usize = 40;
@@ -31,6 +31,8 @@ pub(crate) fn cut_notes(notes: &mut Vec<String>, most: usize) {
 pub struct Imported {
     /// The network of its own address; `None`: the untagged one.
     pub management: Option<String>,
+    /// The default for one that has none.
+    pub stp: Stp,
     /// Every port but those towards the router.
     pub ports: Vec<Wish>,
     /// What is not carried over.
@@ -90,7 +92,7 @@ const PLAIN: &[(&str, &str)] = &[
     ("routing_enabled", "false"),
     ("status", "enabled"),
     ("stp.priority", "*"),
-    ("stp.status", "enabled"),
+    ("stp.status", "*"),
     ("stp.version", "rstp"),
     ("trusted_port.status", "disabled"),
 ];
@@ -227,6 +229,16 @@ pub fn import(text: &str, r: &Report, site: Site<'_>) -> Result<Imported, Import
             notes.push(format!("{k} is not carried over"));
         }
     }
+    let mut stp = Stp::default();
+    if has_stp(&r.model) {
+        stp.on = map.get("switch.stp.status").is_none_or(|v| *v != "disabled");
+        if let Some(v) = map.get("switch.stp.priority") {
+            match v.parse().ok().filter(|p| p % Stp::STEP == 0) {
+                Some(p) => stp.priority = p,
+                None => notes.push("the priority of its spanning tree is not understood".into()),
+            }
+        }
+    }
     cut_notes(&mut notes, MAX_NOTES);
-    Ok(Imported { management: own.filter(|n| *n != base).map(Into::into), ports, notes })
+    Ok(Imported { management: own.filter(|n| *n != base).map(Into::into), stp, ports, notes })
 }

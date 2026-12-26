@@ -16,6 +16,7 @@ export function problemText(p: UnifiProblem): [string, string] {
     case "errors": return [`${p.a} damaged packets in an hour`, "Usually the cable or a plug."];
     case "drops": return [`Link lost ${p.a} times in an hour`, "The cable, a plug, or the device there restarts or sleeps."];
     case "slow": return [`Only ${rate(p.a)}, ${rate(p.b)} before`, "Usually one bad wire in the cable, or a plug."];
+    case "blocked": return ["Port blocked by the spanning tree", "There is a second way to the same place (a loop). Right for a spare cable; otherwise unplug one of the two."];
     default: return [p.what, ""]; // a newer router
   }
 }

@@ -868,3 +868,22 @@ test("Traffic history: on the page of a device, of the port clicked", async () =
     assert.deepEqual([...card().querySelectorAll("option")].map((o: any) => o.textContent), ["All Wi-Fi", "Home · 5 GHz"], "not its cable");
   } finally { g.fetch = was; goTo(""); }
 });
+
+test("Spanning tree: priority, off, what the switch says", () => {
+  const port = (n: number, o = {}) => ({ port: n, up: true, speed: 1000, uplink: n === 1, hosts: 0, ...o });
+  const view = (stp: any, cfg = {}, o = {}) => { renderUnifiConfig([{ mac: MAC, ...cfg }]); show({ ...on(), devices: [ours({ stp, support: "tested", config: "applied", ports: [port(1), port(2, o)] })] }); open(); return adopted(); };
+  const saved = () => { const { port: _, ...d } = readUnifi()[0]; return d; }, set = (k: string, v: any) => { const e = adopted().querySelector(`#unifistp [data-key="${k}"]`); if (typeof v === "boolean") e.checked = v; else e.value = v; e.dispatchEvent(new (window as any).Event("change", { bubbles: true })); };
+  const v = view({ priority: 32768, root: MAC });
+  assert.match(v.textContent, /Root now: this switch/); assert.doesNotMatch(v.textContent, /blocked|not stopped any more/);
+  assert.deepEqual(saved(), { mac: MAC }, "the defaults are not in the config");
+  set("spanning_tree_priority", "4096"); assert.deepEqual(saved(), { mac: MAC, spanning_tree_priority: 4096 });
+  set("spanning_tree", false); assert.deepEqual(saved(), { mac: MAC, spanning_tree: false, spanning_tree_priority: 4096 });
+  assert.match(adopted().textContent, /a loop is not stopped any more/);
+  fillIn(MAC, { management: "", spanning_tree: true, spanning_tree_priority: 0, ports: [], notes: [] }); assert.deepEqual(saved(), { mac: MAC, spanning_tree_priority: 0 });
+  fillIn(MAC, { management: "", spanning_tree: true, spanning_tree_priority: 32768, ports: [], notes: [] }); assert.deepEqual(saved(), { mac: MAC });
+  const w = view({ priority: 32768, root: "02:00:00:00:00:99" }, {}, { blocked: true });
+  assert.match(w.textContent, /Root now: 02:00:00:00:00:99/); assert.match(w.textContent, /Port 2 is blocked by the spanning tree/);
+  assert.match(w.querySelector('[data-port="2"]').textContent, /blocked/);
+  assert.match(view(null).textContent, /This switch has none/);
+  goTo("");
+});
