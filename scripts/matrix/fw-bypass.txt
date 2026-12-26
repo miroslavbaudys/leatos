@@ -4,7 +4,8 @@
 # Unshaped (LAB_SHAPE_KBIT=0) side by side; the shaped, timing-sensitive ones solo.
 wg                       LAB_SHAPE_KBIT=0 LAB_WG=1 scripts/lab-test.sh
 wg-wide                  fails='wg uplink pose' LAB_SHAPE_KBIT=0 LAB_WG=1 LAB_WG_UPLINK=wide scripts/lab-test.sh
-wg-x86                   LAB_SHAPE_KBIT=0 LAB_WG=1 LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb scripts/lab-test.sh
+# Shaped: unshaped on a Mac (emulated x86) `wg cake` waits 1.2-2.5 ms, around its 2 ms limit.
+wg-x86             solo  LAB_WG=1 LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb scripts/lab-test.sh
 wg-pppoe                 LAB_SHAPE_KBIT=0 LAB_WG=1 LAB_PPPOE=pap scripts/lab-test.sh
 wg-tcg                   LAB_SHAPE_KBIT=0 LAB_WG=1 QEMU_ACCEL=tcg scripts/lab-test.sh
 guest                    LAB_SHAPE_KBIT=0 LAB_GUEST=1 QEMU_SMP=4 scripts/lab-test.sh
