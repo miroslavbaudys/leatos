@@ -67,6 +67,17 @@ test("one known by its MAC address only: its UniFi name, else a guess, else the 
   await click(".use", other);
 });
 
+test("a UniFi device leads to its page too, unless two share the name", async () => {
+  unlock();
+  const [a, b, c] = ["01", "02", "03"].map((n) => `9c:05:d6:00:00:${n}`), l = (mac: string, hostname: string) => ({ mac, ip: "10.10.0.9", hostname, network: "main", bound: true });
+  on("GET /api/status", () => ({ json: fullStatus(100, { dhcp_leases: [l(a, "flex"), l(b, "u6"), l(c, "u6"), l("a0:b1:c2:00:00:01", "tv")], unifi: { networks: ["main"], can_adopt: true, reports: 1, announcements: 1, waiting: [],
+    devices: [a, b, c].map((mac) => ({ mac, hostname: "x", model: "U7UKU", state: "adopted", seen_s: 1, ports: [], wifis: [] })) } }) }));
+  await poll(); await settle();
+  await open(report({ devices: [["flex", "main"], ["u6", "main"], ["tv", "main"]], cells: [[1, 0, 9, 9], [1, 1, 8, 8], [1, 2, 7, 7]] }));
+  const links = async (name: string) => { await click(".use", name); const x = [...box().querySelectorAll(".usemore a")].map((e: any) => e.getAttribute("href")); await click(".use", name); return x; };
+  assert.deepEqual([await links("flex"), await links("u6"), await links("tv")], [["#/clients", `#/unifi/device/${a}`], ["#/clients"], ["#/clients"]]);
+});
+
 test("a device leads to its line on the Clients page, a peer to WireGuard, the rest nowhere", async () => {
   await open(report({ devices: [["peer", "wireguard"], ["phone", "iot"], ["Other devices", ""]], cells: [[1, 0, 3, 3], [1, 1, 2, 2], [1, 2, 1, 1]] }));
   const link = () => box().querySelector(".usemore a") as any;

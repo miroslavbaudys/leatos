@@ -405,11 +405,13 @@ with `?leases=0` first line 37.3 KB, then 3.1 KB/s; with leases (42) 45 KB, then
   `test/dom.mjs`. Preact runs on it unchanged (step 4). The tests are bundled but not type-checked
   (they import `dom.mjs`; types for Node would be one more dependency).
 
-## 8. Makers of devices without a name
+## 8. What a client is called
 
-A client that tells no hostname is shown by who made it, in grey: "Espressif · 12:34", with the
-end of its MAC address (`web/src/lib/makers.tsx`; Clients, Traffic, UniFi, Topology). A UniFi
-device without a hostname has the name it told the router (`unifiName` in `pages/clients.tsx`).
+One rule for Clients, Traffic, UniFi and Topology, `nameOf` and `ClientName` in
+`web/src/components/clientname.tsx`: its hostname (DHCP, else its reservation, else what its
+access point heard); for a UniFi device the name it told the router; else, in grey, who made it:
+"Espressif · 12:34", with the end of its MAC address (`web/src/lib/makers.ts`); else its address.
+UniFi devices of this router are links to their page.
 
 - **A guess**: the MAC prefix belongs to the maker of the device or of its network chip. It is only
   shown, never saved and never a DNS name; a hostname or reservation wins.
@@ -420,4 +422,5 @@ device without a hostname has the name it told the router (`unifiName` in `pages
   their legal form. 795 KB, 384 KB gzipped, which the kernel grows by.
 - **`GET /api/makers`** (login), always gzipped. The page asks for it once, when the first client
   without a name is shown, and again a minute after a failure.
-- **Tests**: `web/test/makers.test.ts` (also reads the real table), `scripts/unifi-test.sh`.
+- **Tests**: `web/test/clientname.test.ts`, `web/test/makers.test.ts` (also reads the
+  real table), `scripts/unifi-test.sh`.

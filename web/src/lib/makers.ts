@@ -38,8 +38,3 @@ export function guess(mac: string): string | undefined {
   const of = madeUp(mac) ? "private address" : maker(mac);
   return of && `${of} · ${mac.slice(-5)}`;
 }
-/** In place of a name. */
-export function Unnamed({ mac, none = "no name" }: { mac: string; none?: string }) {
-  const text = guess(mac);
-  return <span class="muted" title={!text ? "It tells no name." : madeUp(mac) ? "It tells no name, and made up its address: nobody knows its maker." : "It tells no name. This is who made it, or its network chip, by its address."}>{text ?? none}</span>;
-}

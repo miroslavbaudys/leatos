@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The makers of network cards by MAC address prefix, for the web interface
-(docs/web-ui.md, web/src/lib/makers.tsx).
+(docs/web-ui.md, web/src/lib/makers.ts).
 
   scripts/makers-table.py DIR > kernel/src/net/makers.txt
 

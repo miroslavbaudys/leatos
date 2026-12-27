@@ -4525,7 +4525,7 @@
     ] });
   }
 
-  // src/lib/makers.tsx
+  // src/lib/makers.ts
   var table = y2(null);
   var RETRY_MS = 6e4;
   var askedMs = 0;
@@ -4562,7 +4562,21 @@
     const of = madeUp(mac) ? "private address" : maker(mac);
     return of && `${of} · ${mac.slice(-5)}`;
   }
-  function Unnamed({ mac, none: none2 = "no name" }) {
+
+  // src/components/clientname.tsx
+  var leaseOf = (st2, mac) => st2?.dhcp_leases?.find((l4) => l4.mac === mac);
+  var reservation = (mac) => (cfgOrig?.network ?? []).flatMap((n4) => n4.dhcp?.static ?? []).find((s4) => s4.mac?.toLowerCase() === mac);
+  var managed = (st2, mac) => st2?.unifi?.devices?.find((d4) => d4.mac === mac);
+  var devicePage = (mac) => `#/unifi/device/${mac}`;
+  function nameOf(st2, mac, told) {
+    const heard2 = () => (st2?.unifi?.devices ?? []).flatMap((d4) => d4.wifis ?? []).flatMap((w4) => w4.clients).find((c4) => c4.mac === mac)?.hostname;
+    const u4 = managed(st2, mac) ?? st2?.unifi?.waiting?.find((d4) => d4.mac === mac);
+    return leaseOf(st2, mac)?.hostname || reservation(mac)?.hostname || told || heard2() || u4?.hostname || u4?.model || void 0;
+  }
+  var nameText = (st2, mac, told) => nameOf(st2, mac, told) || guess(mac);
+  function ClientName({ st: st2, mac, told, none: none2 = "no name", link }) {
+    const name2 = nameOf(st2, mac, told);
+    if (name2) return link && managed(st2, mac) ? /* @__PURE__ */ a2("a", { href: devicePage(mac), children: name2 }) : /* @__PURE__ */ a2($2, { children: name2 });
     const text = guess(mac);
     return /* @__PURE__ */ a2("span", { class: "muted", title: !text ? "It tells no name." : madeUp(mac) ? "It tells no name, and made up its address: nobody knows its maker." : "It tells no name. This is who made it, or its network chip, by its address.", children: text ?? none2 });
   }
@@ -5790,12 +5804,9 @@
     ] }),
     !r4.f.untested && /* @__PURE__ */ a2("p", { class: "warn", children: why })
   ] }) });
-  var leaseOf = (mac) => last?.dhcp_leases?.find((l4) => l4.mac === mac);
-  var reservation = (mac) => (cfgOrig?.network ?? []).flatMap((n4) => n4.dhcp?.static ?? []).find((s4) => s4.mac?.toLowerCase() === mac);
-  var clientName = (mac) => leaseOf(mac)?.hostname || reservation(mac)?.hostname;
   function who(mac) {
-    const d4 = last?.unifi?.devices?.find((x4) => x4.mac === mac), w4 = last?.unifi?.waiting.find((x4) => x4.mac === mac);
-    const text = d4 ? shown3(d4) : w4?.hostname || w4?.model || clientName(mac);
+    const d4 = last?.unifi?.devices?.find((x4) => x4.mac === mac);
+    const text = d4 ? shown3(d4) : nameOf(last, mac);
     return { name: text || mac, known: !!text, ours: !!d4 };
   }
   function pluggedIn(p4, all) {
@@ -6177,7 +6188,7 @@
     return /* @__PURE__ */ a2("button", { type: "button", class: "plain", disabled: asked3, onClick: run, children: "Try another access point" });
   }
   function Clients({ d: d4 }) {
-    const list = (d4.wifis ?? []).filter((w4) => !w4.mesh).flatMap((w4) => w4.clients.map((c4) => ({ w: w4, c: c4, name: clientName(c4.mac) || c4.hostname, ip: leaseOf(c4.mac)?.ip || c4.ip }))).sort((a5, b3) => a5.w.ssid.localeCompare(b3.w.ssid) || Number(!a5.name) - Number(!b3.name) || (a5.name ?? "").localeCompare(b3.name ?? "") || byMac(a5.c, b3.c));
+    const list = (d4.wifis ?? []).filter((w4) => !w4.mesh).flatMap((w4) => w4.clients.map((c4) => ({ w: w4, c: c4, name: nameOf(last, c4.mac, c4.hostname), ip: leaseOf(last, c4.mac)?.ip || c4.ip }))).sort((a5, b3) => a5.w.ssid.localeCompare(b3.w.ssid) || Number(!a5.name) - Number(!b3.name) || (a5.name ?? "").localeCompare(b3.name ?? "") || byMac(a5.c, b3.c));
     const refused = devRow(d4.mac)?.f.refuse ?? [];
     return /* @__PURE__ */ a2("div", { class: "card", children: [
       /* @__PURE__ */ a2("h3", { children: [
@@ -6188,7 +6199,7 @@
         "Not taken here: ",
         refused.map((m5, i4) => /* @__PURE__ */ a2($2, { children: [
           i4 > 0 && ", ",
-          /* @__PURE__ */ a2("a", { href: `#/unifi/client/${m5}`, children: clientName(m5) || m5 })
+          /* @__PURE__ */ a2("a", { href: `#/unifi/client/${m5}`, children: /* @__PURE__ */ a2(ClientName, { st: last, mac: m5, none: m5 }) })
         ] })),
         "."
       ] }),
@@ -6196,7 +6207,7 @@
         /* @__PURE__ */ a2("tr", { children: ["Client", "Address", "Wi-Fi", "Signal", "Link speed", "Traffic now", "Last heard", ""].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
         list.map(({ w: w4, c: c4, name: name2, ip }) => /* @__PURE__ */ a2("tr", { children: [
           /* @__PURE__ */ a2("td", { children: [
-            /* @__PURE__ */ a2("a", { href: `#/unifi/client/${c4.mac}`, title: "Where it was in the last 24 hours", children: name2 || /* @__PURE__ */ a2(Unnamed, { mac: c4.mac }) }),
+            /* @__PURE__ */ a2("a", { href: `#/unifi/client/${c4.mac}`, title: "Where it was in the last 24 hours", children: /* @__PURE__ */ a2(ClientName, { st: last, mac: c4.mac, told: c4.hostname }) }),
             /* @__PURE__ */ a2("small", { class: "mono", children: [
               " ",
               c4.mac
@@ -6500,12 +6511,11 @@
   var apLink = (mac) => who(mac).ours ? /* @__PURE__ */ a2("a", { href: `#/unifi/device/${mac}`, children: apName(mac) }) : /* @__PURE__ */ a2($2, { children: apName(mac) });
   var apColor = (mac) => COLORS[(last?.unifi?.devices ?? []).filter(isAp).map((d4) => d4.mac).sort().indexOf(mac)] ?? "var(--muted)";
   var span2 = (s4) => dur(Math.max(0, s4.from_s - s4.to_s));
-  var clientText = (mac) => clientName(mac) || (last?.unifi?.devices ?? []).flatMap((d4) => d4.wifis ?? []).flatMap((w4) => w4.clients).find((c4) => c4.mac === mac)?.hostname;
   var clientFlow = (mac, ap) => {
     const d4 = last?.unifi?.devices?.find((x4) => x4.mac === ap);
     return !d4 || away(d4) ? null : flowSum((d4.wifis ?? []).flatMap((w4) => w4.clients).filter((c4) => c4.mac === mac));
   };
-  var clientIp = (mac) => leaseOf(mac)?.ip || (last?.unifi?.devices ?? []).flatMap((d4) => d4.wifis ?? []).flatMap((w4) => w4.clients).find((c4) => c4.mac === mac && c4.ip)?.ip || reservation(mac)?.ip || "";
+  var clientIp = (mac) => leaseOf(last, mac)?.ip || (last?.unifi?.devices ?? []).flatMap((d4) => d4.wifis ?? []).flatMap((w4) => w4.clients).find((c4) => c4.mac === mac && c4.ip)?.ip || reservation(mac)?.ip || "";
   var SEEN_COLS = [
     { k: "name", label: "Client", key: (c4) => c4.name.toLowerCase() || "￿" },
     // By number; those without one last.
@@ -6532,8 +6542,8 @@
   function SeenClients({ list, view: v4 }) {
     const aps = [...new Set(list.map((c4) => c4.ap))].map((ap2) => [ap2, apName(ap2)]).sort((a5, b3) => a5[1].localeCompare(b3[1]) || (a5[0] < b3[0] ? -1 : 1));
     const ap = aps.some(([a5]) => a5 === v4.ap) ? v4.ap : "", q2 = v4.q.trim().toLowerCase(), key = SEEN_COLS.find((c4) => c4.k === v4.k).key;
-    const all = list.map((c4) => ({ ...c4, name: clientText(c4.mac) ?? "", ip: clientIp(c4.mac), bps: c4.on ? clientFlow(c4.mac, c4.ap) : null }));
-    const rows = all.filter((c4) => (!ap || c4.ap === ap) && (!v4.show || c4.on && (v4.show === "on" || (c4.signal ?? 0) < WEAK)) && (!q2 || [c4.name || guess(c4.mac), c4.mac, c4.ssid, c4.ip].some((t4) => (t4 ?? "").toLowerCase().includes(q2))));
+    const all = list.map((c4) => ({ ...c4, name: nameOf(last, c4.mac) ?? "", ip: clientIp(c4.mac), bps: c4.on ? clientFlow(c4.mac, c4.ap) : null }));
+    const rows = all.filter((c4) => (!ap || c4.ap === ap) && (!v4.show || c4.on && (v4.show === "on" || (c4.signal ?? 0) < WEAK)) && (!q2 || [nameText(last, c4.mac), c4.mac, c4.ssid, c4.ip].some((t4) => (t4 ?? "").toLowerCase().includes(q2))));
     rows.sort((a5, b3) => {
       const x4 = key(a5), y5 = key(b3);
       return (x4 < y5 ? -1 : x4 > y5 ? 1 : 0) * v4.dir || Number(b3.on) - Number(a5.on) || a5.name.localeCompare(b3.name) || byMac(a5, b3);
@@ -6576,7 +6586,7 @@
             if (!e4.target.closest("a")) goTo(`client/${c4.mac}`);
           }, children: [
             /* @__PURE__ */ a2("td", { class: "oname", children: [
-              /* @__PURE__ */ a2("a", { href: `#/unifi/client/${c4.mac}`, children: c4.name || /* @__PURE__ */ a2(Unnamed, { mac: c4.mac }) }),
+              /* @__PURE__ */ a2("a", { href: `#/unifi/client/${c4.mac}`, children: /* @__PURE__ */ a2(ClientName, { st: last, mac: c4.mac }) }),
               /* @__PURE__ */ a2("small", { class: "mono", children: c4.mac })
             ] }),
             /* @__PURE__ */ a2("td", { class: "mono nowrap", children: c4.ip || /* @__PURE__ */ a2("span", { class: "muted", children: "–" }) }),
@@ -6648,7 +6658,7 @@
     return /* @__PURE__ */ a2($2, { children: [
       /* @__PURE__ */ a2("a", { class: "uback", href: "#/unifi/clients", children: "← All clients" }),
       /* @__PURE__ */ a2("div", { class: "uhead", children: [
-        /* @__PURE__ */ a2("h3", { children: clientText(mac) || /* @__PURE__ */ a2(Unnamed, { mac }) }),
+        /* @__PURE__ */ a2("h3", { children: /* @__PURE__ */ a2(ClientName, { st: last, mac }) }),
         now2 && /* @__PURE__ */ a2("span", { class: `pill ${now2.on ? "ok" : ""}`, children: now2.on ? "Connected" : `Left ${dur(now2.to_s)} ago` }),
         /* @__PURE__ */ a2("span", { class: "muted", children: [clientIp(mac), mac].filter(Boolean).join(" · ") }),
         now2?.on && clientFlow(mac, now2.ap) && /* @__PURE__ */ a2("span", { title: "An average over about 10 seconds", children: /* @__PURE__ */ a2(Flow, { bps: clientFlow(mac, now2.ap) }) }),
@@ -6811,7 +6821,7 @@
           topoView = { ...topoView, ...v4 };
           drawTopology();
         },
-        t: topology(last, hosts, { name: shown3, away, state: deviceState, through, parent: parentOf, signal: meshSignal, plugged: pluggedIn, client: clientName, guess, foreign: theirs })
+        t: topology(last, hosts, { name: shown3, away, state: deviceState, through, parent: parentOf, signal: meshSignal, plugged: pluggedIn, client: (mac) => nameOf(last, mac), guess, foreign: theirs })
       }
     ), $("unifitabtopology"));
   }
@@ -9757,14 +9767,8 @@ AllowedIPs = ${allowed}
   // src/pages/clients.tsx
   var macKey = (m5) => (m5 ?? "").toLowerCase().replace(/[^0-9a-f]/g, "");
   var ip4 = (a5) => (a5 ?? "").split(".").reduce((n4, o5) => n4 * 256 + (+o5 || 0), 0);
-  var unifi = (mac) => st?.unifi?.devices.find((u4) => u4.mac === mac) ?? st?.unifi?.waiting.find((u4) => u4.mac === mac);
-  var unifiName = (mac) => {
-    const u4 = unifi(mac);
-    return u4?.hostname || u4?.model || void 0;
-  };
-  var nameOf = (d4) => d4.hostname || unifiName(d4.mac);
   var LEASE_COLS = [
-    { k: "name", label: "Name", key: (d4) => nameOf(d4)?.toLowerCase() ?? null },
+    { k: "name", label: "Name", key: (d4) => nameOf(st, d4.mac, d4.hostname)?.toLowerCase() ?? null },
     { k: "ip", label: "IP address", key: (d4) => ip4(d4.ip) },
     { k: "net", label: "Network", key: (d4) => d4.network ?? "" },
     { k: "mac", label: "MAC", key: (d4) => macKey(d4.mac) },
@@ -9777,7 +9781,7 @@ AllowedIPs = ${allowed}
   })();
   var leaseCopied = { text: null, until: 0 };
   var reservationRows = (mac) => [...document.querySelectorAll('.netstatics input[data-skey="mac"]')].filter((i4) => macKey(i4.value) === macKey(mac)).map((i4) => i4.closest("tr"));
-  var filterLeases = (ls, q2, net) => ls.filter((d4) => (!net || d4.network === net) && (!q2 || [nameOf(d4) || guess(d4.mac), d4.ip, d4.mac, ...d4.ipv6 ?? []].some((v4) => (v4 ?? "").toLowerCase().includes(q2))));
+  var filterLeases = (ls, q2, net) => ls.filter((d4) => (!net || d4.network === net) && (!q2 || [nameText(st, d4.mac, d4.hostname), d4.ip, d4.mac, ...d4.ipv6 ?? []].some((v4) => (v4 ?? "").toLowerCase().includes(q2))));
   var netFilter = "";
   var netKey = null;
   function netButtons(names) {
@@ -9819,7 +9823,7 @@ AllowedIPs = ${allowed}
         /* @__PURE__ */ a2("th", {})
       ] }),
       ls.map((d4) => /* @__PURE__ */ a2("tr", { children: [
-        /* @__PURE__ */ a2("td", { children: nameOf(d4) ? !d4.hostname && st.unifi?.devices.some((u4) => u4.mac === d4.mac) ? /* @__PURE__ */ a2("a", { href: `#/unifi/device/${d4.mac}`, children: nameOf(d4) }) : nameOf(d4) : /* @__PURE__ */ a2(Unnamed, { mac: d4.mac, none: "–" }) }),
+        /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(ClientName, { st, mac: d4.mac, told: d4.hostname, none: "–", link: true }) }),
         /* @__PURE__ */ a2("td", { children: [
           /* @__PURE__ */ a2("span", { class: "addr", children: [
             d4.ip,
@@ -9913,7 +9917,7 @@ AllowedIPs = ${allowed}
   var asking = 0;
   var asked2 = 0;
   var busy = false;
-  var unifi2 = false;
+  var unifi = false;
   var amount = (b3) => {
     for (const [f5, u4] of [[1e12, "TB"], [1e9, "GB"], [1e6, "MB"], [1e3, "kB"]]) {
       if (b3 >= f5) {
@@ -9995,8 +9999,11 @@ AllowedIPs = ${allowed}
     ] });
   }
   var isMac = (name2) => /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(name2);
-  var Name = ({ of }) => /* @__PURE__ */ a2($2, { children: !isMac(of) ? of : unifiName(of) || /* @__PURE__ */ a2(Unnamed, { mac: of, none: of }) });
-  var nameText = (of) => !isMac(of) ? of : unifiName(of) || guess(of) || of;
+  function macOf(g4) {
+    if (isMac(g4.name)) return g4.name;
+    const all = (st?.dhcp_leases ?? []).filter((l4) => l4.hostname === g4.name && l4.network === g4.net);
+    return all.length === 1 ? all[0].mac : void 0;
+  }
   function List2({ r: r4, cells }) {
     const sums = perDevice(cells);
     const max = Math.max(1, ...sums.map((g4) => g4.down + g4.up)), width = (v4) => ({ width: `${v4 / max * 100}%` });
@@ -10006,7 +10013,7 @@ AllowedIPs = ${allowed}
       return /* @__PURE__ */ a2("div", { children: [
         /* @__PURE__ */ a2("button", { type: "button", class: "use", "aria-expanded": open, onClick: () => set2({ dev: open ? null : g4.key }), children: [
           /* @__PURE__ */ a2("span", { class: "nm", children: [
-            /* @__PURE__ */ a2("b", { children: /* @__PURE__ */ a2(Name, { of: g4.name }) }),
+            /* @__PURE__ */ a2("b", { children: isMac(g4.name) ? /* @__PURE__ */ a2(ClientName, { st, mac: g4.name, none: g4.name }) : g4.name }),
             /* @__PURE__ */ a2("small", { children: g4.net })
           ] }),
           /* @__PURE__ */ a2("span", { class: "v", children: [
@@ -10025,8 +10032,12 @@ AllowedIPs = ${allowed}
           ] })
         ] }),
         open ? /* @__PURE__ */ a2("div", { class: "usemore", children: [
-          /* @__PURE__ */ a2(Chart3, { r: r4, bars: barsOf2(cells.filter((c4) => c4.dev === g4.key), r4.steps), H: 160, label: `Traffic of ${nameText(g4.name)} over time` }),
-          g4.net === "wireguard" ? /* @__PURE__ */ a2("a", { href: "#/wireguard", children: "Open in WireGuard" }) : g4.net ? /* @__PURE__ */ a2("a", { href: "#/clients", onClick: () => findClient(g4.name), children: "Open in Clients" }) : null
+          /* @__PURE__ */ a2(Chart3, { r: r4, bars: barsOf2(cells.filter((c4) => c4.dev === g4.key), r4.steps), H: 160, label: `Traffic of ${isMac(g4.name) && nameText(st, g4.name) || g4.name} over time` }),
+          g4.net === "wireguard" ? /* @__PURE__ */ a2("a", { href: "#/wireguard", children: "Open in WireGuard" }) : g4.net ? /* @__PURE__ */ a2("a", { href: "#/clients", onClick: () => findClient(g4.name), children: "Open in Clients" }) : null,
+          managed(st, macOf(g4)) && /* @__PURE__ */ a2($2, { children: [
+            " · ",
+            /* @__PURE__ */ a2("a", { href: devicePage(macOf(g4)), children: "Open in UniFi devices" })
+          ] })
         ] }) : null
       ] }, g4.key);
     }) });
@@ -10090,7 +10101,7 @@ AllowedIPs = ${allowed}
         /* @__PURE__ */ a2("h3", { children: "Devices" }),
         /* @__PURE__ */ a2("p", { class: "hint", children: [
           "Click a device to see when it used the connection.",
-          unifi2 && /* @__PURE__ */ a2($2, { children: [
+          unifi && /* @__PURE__ */ a2($2, { children: [
             " How busy a switch port or an access point was: on its page in ",
             /* @__PURE__ */ a2("a", { href: "#/unifi", children: "UniFi devices" }),
             "."
@@ -10139,7 +10150,7 @@ AllowedIPs = ${allowed}
     draw2();
   }
   subscribe("status", (s4) => {
-    unifi2 = !!s4.unifi?.devices?.length;
+    unifi = !!s4.unifi?.devices?.length;
     if (!visible || busy || !report || !s4.traffic) return;
     if (s4.traffic.on !== report.on || report.on && !report.cells.length && Date.now() - asked2 >= EMPTY_MS2) load3();
   });

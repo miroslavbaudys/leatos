@@ -17,7 +17,8 @@ import { COLORS, SignalChart, WEAK, when } from "../components/signalchart";
 import { cfgOrig, updatePending } from "../config";
 import { $, bits, dur, el, store } from "../lib/util";
 import { copyText } from "../lib/copy";
-import { Unnamed, guess } from "../lib/makers";
+import { guess } from "../lib/makers";
+import { ClientName, leaseOf, nameOf, nameText, reservation } from "../components/clientname";
 import { readNets } from "./networks";
 import { Seg } from "./traffic";
 import { Channels, onAir } from "./unifichannels";
@@ -447,14 +448,10 @@ const Untried = ({ d, why }: { d: UnifiDevice; why: ComponentChildren }) => d.su
     <label class="check"><Check k="untested" /><span>Use this model though leatos was never tried with it</span></label>
     {!r.f.untested && <p class="warn">{why}</p>}</>}</Rows>;
 
-const leaseOf = (mac: string) => last?.dhcp_leases?.find((l) => l.mac === mac);
-const reservation = (mac: string) => (cfgOrig?.network ?? []).flatMap((n) => n.dhcp?.static ?? []).find((s) => s.mac?.toLowerCase() === mac);
-/** What the Clients page calls it; for one without a lease now, its reservation. */
-const clientName = (mac: string) => leaseOf(mac)?.hostname || reservation(mac)?.hostname;
 /** A device by its MAC address: one of ours, another UniFi device, or a DHCP client; else only the address. */
 function who(mac: string): { name: string; known: boolean; ours?: boolean } {
-  const d = last?.unifi?.devices?.find((x) => x.mac === mac), w = last?.unifi?.waiting.find((x) => x.mac === mac);
-  const text = d ? shown(d) : w?.hostname || w?.model || clientName(mac);
+  const d = last?.unifi?.devices?.find((x) => x.mac === mac);
+  const text = d ? shown(d) : nameOf(last, mac);
   return { name: text || mac, known: !!text, ours: !!d };
 }
 /** What is plugged into a port, without what is behind another switch there. */
@@ -674,15 +671,15 @@ function Elsewhere({ d, mac }: { d: UnifiDevice; mac: string }) {
 }
 
 function Clients({ d }: { d: UnifiDevice }) {
-  const list = (d.wifis ?? []).filter((w) => !w.mesh).flatMap((w) => w.clients.map((c) => ({ w, c, name: clientName(c.mac) || c.hostname, ip: leaseOf(c.mac)?.ip || c.ip })))
+  const list = (d.wifis ?? []).filter((w) => !w.mesh).flatMap((w) => w.clients.map((c) => ({ w, c, name: nameOf(last, c.mac, c.hostname), ip: leaseOf(last, c.mac)?.ip || c.ip })))
     .sort((a, b) => a.w.ssid.localeCompare(b.w.ssid) || Number(!a.name) - Number(!b.name) || (a.name ?? "").localeCompare(b.name ?? "") || byMac(a.c, b.c));
   const refused: string[] = devRow(d.mac)?.f.refuse ?? [];
   return <div class="card"><h3>Clients <span class="pill">{list.length}</span></h3>
-    {refused.length > 0 && <p class="hint">Not taken here: {refused.map((m, i) => <>{i > 0 && ", "}<a href={`#/unifi/client/${m}`}>{clientName(m) || m}</a></>)}.</p>}
+    {refused.length > 0 && <p class="hint">Not taken here: {refused.map((m, i) => <>{i > 0 && ", "}<a href={`#/unifi/client/${m}`}><ClientName st={last} mac={m} none={m} /></a></>)}.</p>}
     {!list.length ? <p class="hint">Nobody is connected.</p> : <div class="tw"><table class="etab">
       <tr>{["Client", "Address", "Wi-Fi", "Signal", "Link speed", "Traffic now", "Last heard", ""].map((h) => <th>{h}</th>)}</tr>
       {list.map(({ w, c, name, ip }) => <tr>
-        <td><a href={`#/unifi/client/${c.mac}`} title="Where it was in the last 24 hours">{name || <Unnamed mac={c.mac} />}</a><small class="mono"> {c.mac}</small></td>
+        <td><a href={`#/unifi/client/${c.mac}`} title="Where it was in the last 24 hours"><ClientName st={last} mac={c.mac} told={c.hostname} /></a><small class="mono"> {c.mac}</small></td>
         <td class="mono">{ip || <span class="muted" title="It has no DHCP lease here, and the access point does not know its address.">not known</span>}</td><td>{wifiName(w)}<small> {band(w.band)}</small></td>
         <Signal dbm={c.signal} /><td>{rateText(c)}</td><td class="nowrap"><Flow bps={c.bps} /></td><td>{seen(c.idle_s)}</td><td>{d.state === "adopted" && <Reconnect d={d} mac={c.mac} />}</td></tr>)}
     </table></div>}
@@ -835,14 +832,13 @@ const apLink = (mac: string) => who(mac).ours ? <a href={`#/unifi/device/${mac}`
 /** Colours stay with the access point: by address, whatever a client used. */
 const apColor = (mac: string) => COLORS[(last?.unifi?.devices ?? []).filter(isAp).map((d) => d.mac).sort().indexOf(mac)] ?? "var(--muted)";
 const span = (s: { from_s: number; to_s: number }) => dur(Math.max(0, s.from_s - s.to_s));
-const clientText = (mac: string) => clientName(mac) || (last?.unifi?.devices ?? []).flatMap((d) => d.wifis ?? []).flatMap((w) => w.clients).find((c) => c.mac === mac)?.hostname;
 
 type SeenRow = UnifiSeen & { name: string; ip: string; bps: UnifiBps };
 /** What goes through its connection now, at the access point it is at. */
 const clientFlow = (mac: string, ap: string): UnifiBps => { const d = last?.unifi?.devices?.find((x) => x.mac === ap); return !d || away(d) ? null : flowSum((d.wifis ?? []).flatMap((w) => w.clients).filter((c) => c.mac === mac)); };
 /** The sortable columns; `down`: the other way round first. */
 /** Its address: the lease, what the access point says, or else its reservation. */
-const clientIp = (mac: string) => leaseOf(mac)?.ip || (last?.unifi?.devices ?? []).flatMap((d) => d.wifis ?? []).flatMap((w) => w.clients).find((c) => c.mac === mac && c.ip)?.ip || reservation(mac)?.ip || "";
+const clientIp = (mac: string) => leaseOf(last, mac)?.ip || (last?.unifi?.devices ?? []).flatMap((d) => d.wifis ?? []).flatMap((w) => w.clients).find((c) => c.mac === mac && c.ip)?.ip || reservation(mac)?.ip || "";
 const SEEN_COLS: { k: string; label: string; key: (c: SeenRow) => string | number; down?: boolean; title?: string }[] = [
   { k: "name", label: "Client", key: (c) => c.name.toLowerCase() || "\uffff" },
   // By number; those without one last.
@@ -869,9 +865,9 @@ function SeenClients({ list, view: v }: { list: UnifiSeen[]; view: SeenView }) {
   const aps = [...new Set(list.map((c) => c.ap))].map((ap): [string, string] => [ap, apName(ap)]).sort((a, b) => a[1].localeCompare(b[1]) || (a[0] < b[0] ? -1 : 1));
   // One that nobody is at any more: all again.
   const ap = aps.some(([a]) => a === v.ap) ? v.ap : "", q = v.q.trim().toLowerCase(), key = SEEN_COLS.find((c) => c.k === v.k).key;
-  const all = list.map((c): SeenRow => ({ ...c, name: clientText(c.mac) ?? "", ip: clientIp(c.mac), bps: c.on ? clientFlow(c.mac, c.ap) : null }));
+  const all = list.map((c): SeenRow => ({ ...c, name: nameOf(last, c.mac) ?? "", ip: clientIp(c.mac), bps: c.on ? clientFlow(c.mac, c.ap) : null }));
   const rows = all.filter((c) => (!ap || c.ap === ap) && (!v.show || c.on && (v.show === "on" || (c.signal ?? 0) < WEAK))
-    && (!q || [c.name || guess(c.mac), c.mac, c.ssid, c.ip].some((t) => (t ?? "").toLowerCase().includes(q))));
+    && (!q || [nameText(last, c.mac), c.mac, c.ssid, c.ip].some((t) => (t ?? "").toLowerCase().includes(q))));
   // Alike: those here now first, then by name.
   rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * v.dir || Number(b.on) - Number(a.on) || a.name.localeCompare(b.name) || byMac(a, b); });
   return <div class="card"><h3>Wi-Fi clients <span class="pill">{list.filter((c) => c.on).length} now</span></h3>
@@ -885,7 +881,7 @@ function SeenClients({ list, view: v }: { list: UnifiSeen[]; view: SeenView }) {
     {!rows.length ? <p class="hint">None of them matches.</p> : <div class="tw"><table class="ulist">
       <tr>{SEEN_COLS.map((c) => <th title={c.title} aria-sort={c.k !== v.k ? undefined : v.dir > 0 ? "ascending" : "descending"}><button type="button" class="sort" data-sort={c.k} onClick={() => sortSeen(c)}>{c.label}</button></th>)}<th></th></tr>
       {rows.map((c) => <tr key={c.mac} class="orow" data-mac={c.mac} onClick={(e) => { if (!(e.target as Element).closest("a")) goTo(`client/${c.mac}`); }}>
-        <td class="oname"><a href={`#/unifi/client/${c.mac}`}>{c.name || <Unnamed mac={c.mac} />}</a><small class="mono">{c.mac}</small></td>
+        <td class="oname"><a href={`#/unifi/client/${c.mac}`}><ClientName st={last} mac={c.mac} /></a><small class="mono">{c.mac}</small></td>
         <td class="mono nowrap">{c.ip || <span class="muted">–</span>}</td>
         <td>{apName(c.ap)}<small>{c.ssid} {band(c.band)}</small></td>
         <td class="nowrap">{c.on ? dur(c.from_s) : <span class="muted">left {dur(c.to_s)} ago</span>}</td>
@@ -920,7 +916,7 @@ function ClientView({ mac, list: all, tries, days }: { mac: string; list: UnifiS
   const now = all?.[all.length - 1], older = all?.some((s) => s.from_s > 86400), list = all && lately(all, older ? Number(days) : 31), used = [...new Set((list ?? []).map((s) => s.ap))].sort();
   const at = now?.on ? last?.unifi?.devices?.find((d) => d.mac === now.ap) : undefined;
   return <><a class="uback" href="#/unifi/clients">← All clients</a>
-    <div class="uhead"><h3>{clientText(mac) || <Unnamed mac={mac} />}</h3>{now && <span class={`pill ${now.on ? "ok" : ""}`}>{now.on ? "Connected" : `Left ${dur(now.to_s)} ago`}</span>}
+    <div class="uhead"><h3><ClientName st={last} mac={mac} /></h3>{now && <span class={`pill ${now.on ? "ok" : ""}`}>{now.on ? "Connected" : `Left ${dur(now.to_s)} ago`}</span>}
       <span class="muted">{[clientIp(mac), mac].filter(Boolean).join(" · ")}</span>{now?.on && clientFlow(mac, now.ap) && <span title="An average over about 10 seconds"><Flow bps={clientFlow(mac, now.ap)} /></span>}{at?.state === "adopted" && <><Reconnect d={at} mac={mac} />{(last?.unifi?.devices ?? []).filter(isAp).length > 1 && <Elsewhere d={at} mac={mac} />}</>}</div>
     <MayUse mac={mac} aps={(last?.unifi?.devices ?? []).filter(isAp)} />
     {older && <p><Seg label="Period" opts={PERIODS} value={days} pick={(v) => { period = v; draw(); }} /></p>}
@@ -991,7 +987,7 @@ function drawTopology() {
   const theirs = (mac: string) => { const w = last.unifi?.waiting.find((x) => x.mac === mac); return w && (w.hostname || w.model || mac); };
   render(!last?.unifi ? null : <TopologyCard v={topoView} room={($("unifitabtopology").clientWidth || 900) - 50} error={noHosts} ago={(d) => d.seen_s === null ? "not seen yet" : seen(d.seen_s)} name={shown}
     set={(v) => { topoView = { ...topoView, ...v }; drawTopology(); }}
-    t={topology(last, hosts, { name: shown, away, state: deviceState, through, parent: parentOf, signal: meshSignal, plugged: pluggedIn, client: clientName, guess, foreign: theirs })} />, $("unifitabtopology"));
+    t={topology(last, hosts, { name: shown, away, state: deviceState, through, parent: parentOf, signal: meshSignal, plugged: pluggedIn, client: (mac) => nameOf(last, mac), guess, foreign: theirs })} />, $("unifitabtopology"));
 }
 window.addEventListener("resize", () => drawTopology());
 
