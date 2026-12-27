@@ -147,7 +147,20 @@ keys at once takes 12–16 ms on an M4 Max, about 60–150 ms on the apu4. So:
 
 `Resolver::set_blocklist(Set, masks)` replaces the set; list views come from §2.
 
-Later (§9): CNAME targets in upstream answers checked before caching (CNAME cloaking).
+**CNAME targets** (CNAME cloaking: a tracker under a name of the site itself). An upstream answer
+whose CNAMEs lead to a blocked name gets the same reply as a blocked name. HaGeZi's lists rely on
+it: they leave out names that only point to a listed one.
+
+- Checked for each client when it is answered (new, cached, stale and truncated answers,
+  errors that carry an answer), not before caching: the cache is shared by networks with different lists. The cache keeps the
+  answer's CNAME targets, so a hit does not parse it again, and a changed list applies at once.
+- An `allow` entry for the name asked wins, and so does one for the target. `View::ROUTER` and
+  local names are exempt, as above.
+- At most 16 CNAMEs per answer are looked at (`wire::MAX_CNAMES`): an answer full of them must
+  not cost much time.
+- Counted in `blocked` and in `blocked_cname`; the EDE text says "an alias of a blocked name".
+- Not caught: a tracker's name that has an address of its own (no CNAME); only a list with that
+  name helps.
 
 ## 5. Fetching (kernel `net/blocklist.rs`, in `svc`)
 
@@ -195,8 +208,10 @@ As built (step 4):
   not modified, failed + error), names, allowed, ignored lines, lines, bytes, downloads, 304s,
   failures, last success, next fetch, hits.
 - `POST /api/dns/block/update`; `GET /api/dns/block/test?name=…&network=…` →
-  `{verdict: blocked | allowed | pass, source, rule, subdomains}` (the set only: local names
-  and special-use names, which come first in the resolver, are not looked at).
+  `{verdict: blocked | allowed | pass, source, rule, subdomains, cname}` (the set only: local
+  names and special-use names, which come first in the resolver, are not looked at). `cname`: the
+  CNAME target that is blocked, if not the name itself; known only while the cache holds an
+  answer for the name.
 - DNS page, card "Blocked names": the totals, a table of the lists, "Update lists now", a name
   and network to test. Lists and `deny` / `allow` are edited in the config.
 - CLI: `dns block [status]`, `dns block update`, `dns block test <name> [network]` (prints
@@ -266,5 +281,5 @@ fetched. `leatstore data blocklist` shows a saved set, `data blocklist-put` writ
 | 4 ✅ | Status: mgmt page + API (`/api/dns/block/test`), CLI `dns block`, boot log | cli-test sees `dns block test` (control `CLI_TEST_SKIP_SAVE=1`); `LAB_BLOCK` checks the test API |
 | 5 ✅ | apu4: OISD big on the home config, `refresh_hours = 1` for 24 h (about 24 rebuilds), then back to 24; hourly heap, longest step, build time, blocked counts; DNS latency before and after | heap flat after the first builds, longest step near 500 µs, no breakage the list does not explain |
 
-Later: CNAME cloaking check, gzip (`miniz_oxide` is no_std), lists for single clients (by MAC),
+Later: gzip (`miniz_oxide` is no_std), lists for single clients (by MAC),
 regex rules, lists over LAN or plain HTTP. Saving the set: M22 step 5.

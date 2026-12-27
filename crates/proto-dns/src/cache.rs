@@ -34,6 +34,7 @@
 
 use crate::wire::{self, Question};
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 /// Upper bound for any cached TTL (seconds).
@@ -79,6 +80,8 @@ struct Entry {
     /// The upstream query that got `response` (for prefetch).
     query: Vec<u8>,
     ttl_offsets: Vec<usize>,
+    /// Where the answer's CNAMEs lead ([`wire::answer_cnames`]).
+    cnames: Vec<String>,
     stored_ms: u64,
     expires_ms: u64,
     /// Until then, a stale entry is answered without asking upstream.
@@ -141,11 +144,12 @@ pub struct Cache {
 }
 
 /// What an entry costs, as [`Fill::bytes`] counts it: the answer, the
-/// query, the TTL offsets and the name (in both maps).
+/// query, the TTL offsets, the CNAME targets and the name (in both maps).
 fn entry_bytes(q: &Key, e: &Entry) -> usize {
     e.response.len()
         + e.query.len()
         + e.ttl_offsets.len() * core::mem::size_of::<usize>()
+        + e.cnames.iter().map(|n| core::mem::size_of::<String>() + n.len()).sum::<usize>()
         + 2 * q.question.name.len()
 }
 
@@ -273,6 +277,7 @@ impl Cache {
             response: response.to_vec(),
             query: query.to_vec(),
             ttl_offsets,
+            cnames: wire::answer_cnames(response),
             stored_ms: now_ms,
             expires_ms,
             failed_until_ms: 0,
@@ -309,6 +314,23 @@ impl Cache {
         let refresh = (lifetime >= PREFETCH_MIN_TTL as u64 * 1000 && left * PREFETCH_DIVISOR < lifetime)
             .then(|| e.query.clone());
         Some(Hit { data: out, refresh })
+    }
+
+    /// Where the CNAMEs of the answer held for `q` lead (live or stale;
+    /// none held: nothing).
+    pub fn cnames(&self, q: &Key) -> &[String] {
+        self.entries.get(q).map_or(&[], |e| &e.cnames)
+    }
+
+    /// [`Self::cnames`] of every answer held for `name` (lowercase, no
+    /// trailing dot), whatever its type.
+    pub fn cnames_of<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a [String]> {
+        let first = Key {
+            question: Question { name: name.into(), qtype: 0, qclass: 0 },
+            dnssec_ok: false,
+            checking_disabled: false,
+        };
+        self.entries.range(first..).take_while(move |(k, _)| k.question.name == name).map(|(_, e)| &e.cnames[..])
     }
 
     /// The expired entry for `q` within the stale window.

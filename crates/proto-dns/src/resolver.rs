@@ -56,6 +56,12 @@
 //! cached or forwarded. (Firefox's DoH canary `use-application-dns.net`
 //! is NXDOMAIN for everyone already: [`crate::special`].)
 //!
+//! CNAME targets: an upstream answer whose CNAMEs lead to a blocked name is
+//! answered the same way ([`BlockSet::check_cnames`]), so a tracker does not
+//! get through under a name of the site itself. Checked per client when it
+//! is answered (new, cached, stale, truncated or an error), not before
+//! caching: the cache is shared by networks with different lists.
+//!
 //! Negative local answers (NXDOMAIN, no data; local zone and special-use
 //! names) carry a SOA for their zone (RFC 2308 §3), so clients may cache
 //! them for [`LOCAL_TTL`].
@@ -85,13 +91,14 @@
 //! The caller picks the source port of upstream queries (a fresh random
 //! one each: spoofing resistance beyond the 16-bit ID).
 
-use crate::block::{self, BlockSet, Verdict};
+use crate::block::{self, BlockSet, Match, Verdict};
 use crate::cache::{Cache, Key};
 use crate::special;
 use crate::upstream::{Order, ServerStatus, Servers};
 use crate::wire::{self, Rdata};
 use crate::zone::{Lookup, View, Zone};
 use alloc::collections::{BTreeMap, VecDeque};
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
@@ -247,7 +254,9 @@ pub struct Stats {
     /// Queries for blocked names ([`Resolver::set_block`]; per source in
     /// [`Resolver::block_hits`], per view in [`Resolver::blocked_views`]).
     pub blocked: u64,
-    /// … an allow entry let through.
+    /// … of these, for a CNAME target in the answer.
+    pub blocked_cname: u64,
+    /// Queries for blocked names an allow entry let through.
     pub block_allowed: u64,
 }
 
@@ -259,6 +268,8 @@ const EDE_NO_UPSTREAM: Ede = (wire::EDE_NO_REACHABLE_AUTHORITY, "no upstream ser
 const EDE_CACHED_FAILURE: Ede = (wire::EDE_CACHED_ERROR, "resolution failed moments ago");
 const EDE_REBIND: Ede = (wire::EDE_BLOCKED, "rebind protection: a private address for a public name");
 const EDE_BLOCKLIST: Ede = (wire::EDE_BLOCKED, "blocked by the router's DNS filter");
+
+const EDE_BLOCKLIST_CNAME: Ede = (wire::EDE_BLOCKED, "blocked by the router's DNS filter: an alias of a blocked name");
 
 /// The EDE of a stale answer `data`.
 fn stale_ede(data: &[u8]) -> Ede {
@@ -281,8 +292,11 @@ fn for_client(mut data: Vec<u8>, edns: bool, dnssec_ok: bool, ede: Option<Ede>, 
 }
 
 /// A client waiting for an upstream answer.
+#[derive(Clone)]
 struct Waiter {
     to: SocketAddr,
+    /// The network(s) it asked from: which lists apply to its answer.
+    view: View,
     /// It asked over TCP.
     tcp: bool,
     /// The address it asked, if not the caller's own (a redirect).
@@ -535,33 +549,43 @@ impl Resolver {
         }
     }
 
-    /// The answer to `q` if it is blocked for `view`.
-    #[allow(clippy::too_many_arguments)]
-    fn blocked(
-        &mut self,
-        to: SocketAddr,
-        tcp: bool,
-        view: View,
-        query: &[u8],
-        q_end: usize,
-        q: &wire::Question,
-        limit: usize,
-    ) -> Option<Action> {
-        match self.block.as_ref()?.check(&q.name, view) {
-            Verdict::Pass => return None,
+    /// The answer to `w`'s question `q` if its name is blocked.
+    fn blocked(&mut self, w: &Waiter, query: &[u8], q_end: usize, q: &wire::Question) -> Option<Action> {
+        if w.view == View::ROUTER {
+            return None;
+        }
+        match self.block.as_ref()?.check(&q.name, w.view) {
+            Verdict::Pass => None,
             Verdict::Allowed => {
                 self.stats.block_allowed += 1;
-                return None;
+                None
             }
-            Verdict::Blocked(m) => {
-                self.stats.blocked += 1;
-                if let Some(h) = self.block_hits.get_mut(m.source) {
-                    *h += 1;
-                }
-                if view.0.count_ones() == 1 {
-                    self.blocked_views[view.0.trailing_zeros() as usize] += 1;
-                }
-            }
+            Verdict::Blocked(m) => Some(self.reply_blocked(w, query, q_end, q, m, EDE_BLOCKLIST)),
+        }
+    }
+
+    /// The answer to `w` instead of an upstream one whose CNAMEs lead to
+    /// `cnames`, if one of these is blocked. `query`: its query, or the
+    /// upstream one for the same question.
+    fn blocked_cname(&mut self, w: &Waiter, query: &[u8], cnames: &[String]) -> Option<Action> {
+        if cnames.is_empty() || w.view == View::ROUTER {
+            return None;
+        }
+        let set = self.block.as_ref()?;
+        let (_, q, q_end) = wire::parse_query(query).ok()?;
+        let (_, m) = set.check_cnames(&q.name, cnames, w.view)?;
+        self.stats.blocked_cname += 1;
+        Some(self.reply_blocked(w, query, q_end, &q, m, EDE_BLOCKLIST_CNAME))
+    }
+
+    /// The answer for a blocked name to `w`, counted for the entry `m`.
+    fn reply_blocked(&mut self, w: &Waiter, query: &[u8], q_end: usize, q: &wire::Question, m: Match, ede: Ede) -> Action {
+        self.stats.blocked += 1;
+        if let Some(h) = self.block_hits.get_mut(m.source) {
+            *h += 1;
+        }
+        if w.view.0.count_ones() == 1 {
+            self.blocked_views[w.view.0.trailing_zeros() as usize] += 1;
         }
         let nxdomain = self.cfg.block_nxdomain;
         let answers: Vec<(Rdata, u32)> = match q.qtype {
@@ -575,8 +599,25 @@ impl Resolver {
         if answers.is_empty() {
             wire::add_soa(&mut data, soa_owner(&self.zone, &q.name, nxdomain), block::TTL);
         }
-        let data = for_client(data, wire::has_edns(query), wire::dnssec_ok(query), Some(EDE_BLOCKLIST), limit);
-        Some(Action::Reply { to, data, tcp, from: None })
+        wire::set_id(&mut data, w.id);
+        let data = for_client(data, w.edns, wire::dnssec_ok(query), Some(ede), w.limit);
+        Action::Reply { to: w.to, data, tcp: w.tcp, from: w.from }
+    }
+
+    /// Whether `name` is blocked for `view`, for the test on the web page
+    /// and the CLI: by itself, or else by a CNAME target (then with it) in
+    /// the answers the cache holds for it. Counts nothing, asks nobody.
+    pub fn block_test(&self, name: &str, view: View) -> (Verdict, Option<String>) {
+        let Some(set) = &self.block else { return (Verdict::Pass, None) };
+        let v = set.check(name, view);
+        if v != Verdict::Pass {
+            return (v, None);
+        }
+        let name = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
+        match self.cache.cnames_of(&name).find_map(|c| set.check_cnames(&name, c, view)) {
+            Some((target, m)) => (Verdict::Blocked(m), Some(target.into())),
+            None => (v, None),
+        }
     }
 
     fn reply_error(&mut self, to: SocketAddr, tcp: bool, query: &[u8], rcode: u8) -> Vec<Action> {
@@ -590,13 +631,18 @@ impl Resolver {
     }
 
     /// A stale answer (already with the client's ID) to `w`, marked as
-    /// such (EDE 3 or 19) for EDNS clients.
-    fn reply_stale(&mut self, w: &Waiter, data: Vec<u8>, dnssec_ok: bool) -> Action {
+    /// such (EDE 3 or 19) for EDNS clients. `query`: as for
+    /// [`Self::blocked_cname`].
+    fn reply_stale(&mut self, w: &Waiter, data: Vec<u8>, key: &Key, query: &[u8]) -> Action {
+        let cnames = self.cache.cnames(key).to_vec();
+        if let Some(reply) = self.blocked_cname(w, query, &cnames) {
+            return reply;
+        }
         self.stats.stale_answers += 1;
         let ede = stale_ede(&data);
         Action::Reply {
             to: w.to,
-            data: for_client(data, w.edns, dnssec_ok, Some(ede), w.limit),
+            data: for_client(data, w.edns, key.dnssec_ok, Some(ede), w.limit),
             tcp: w.tcp,
             from: w.from,
         }
@@ -735,9 +781,20 @@ impl Resolver {
             Lookup::NotLocal => None,
         };
         let limit = if tcp { MAX_TCP_REPLY } else { wire::udp_limit(query, MAX_UDP_REPLY) };
+        let edns = wire::has_edns(query);
+        let waiter = Waiter {
+            to: client,
+            view,
+            tcp,
+            from: asked,
+            id: h.id,
+            edns,
+            limit,
+            stale_at: None,
+        };
+        // 2b. Blocked names.
         if local.is_none()
-            && view != View::ROUTER
-            && let Some(reply) = self.blocked(client, tcp, view, query, q_end, &q, limit)
+            && let Some(reply) = self.blocked(&waiter, query, q_end, &q)
         {
             return alloc::vec![reply];
         }
@@ -754,20 +811,14 @@ impl Resolver {
 
         // 3. Cache, per question and DNSSEC flags.
         let key = Key::of(query, q);
-        let edns = wire::has_edns(query);
-        let waiter = Waiter {
-            to: client,
-            tcp,
-            from: asked,
-            id: h.id,
-            edns,
-            limit,
-            stale_at: None,
-        };
         if let Some(hit) = self.cache.get(now_ms, &key, h.id) {
             self.stats.cache_hits += 1;
-            let data = for_client(hit.data, edns, key.dnssec_ok, None, limit);
-            let mut out = alloc::vec![Action::Reply { to: client, data, tcp, from: None }];
+            let cnames = self.cache.cnames(&key).to_vec();
+            let reply = self.blocked_cname(&waiter, query, &cnames).unwrap_or_else(|| {
+                let data = for_client(hit.data, edns, key.dnssec_ok, None, limit);
+                Action::Reply { to: client, data, tcp, from: None }
+            });
+            let mut out = alloc::vec![reply];
             if let Some(query) = hit.refresh {
                 out.extend(self.prefetch(now_ms, key, query));
             }
@@ -780,8 +831,7 @@ impl Resolver {
         if let Some(data) = &stale
             && (self.cache.failed_recently(now_ms, &key) || self.servers.is_empty())
         {
-            let dnssec_ok = key.dnssec_ok;
-            return alloc::vec![self.reply_stale(&waiter, data.clone(), dnssec_ok)];
+            return alloc::vec![self.reply_stale(&waiter, data.clone(), &key, query)];
         }
         let waiter = Waiter {
             stale_at: stale.is_some().then_some(now_ms + STALE_CLIENT_TIMEOUT_MS),
@@ -813,7 +863,7 @@ impl Resolver {
         if self.servers.is_empty() || self.pending.len() >= self.cfg.max_pending {
             let dnssec_ok = key.dnssec_ok;
             if let Some(data) = stale {
-                return alloc::vec![self.reply_stale(&waiter, data, dnssec_ok)];
+                return alloc::vec![self.reply_stale(&waiter, data, &key, query)];
             }
             if !self.servers.is_empty() {
                 return self.reply_error(client, tcp, query, wire::RCODE_SERVFAIL);
@@ -1124,16 +1174,28 @@ impl Resolver {
         if p.prefetch {
             self.stats.prefetch_failed += 1;
         }
-        let data = p.truncated.map(|(_, d)| d).unwrap_or_default();
-        let dnssec_ok = p.key.dnssec_ok;
-        p.waiters
-            .into_iter()
-            .map(|w| {
-                let mut d = data.clone();
+        let data = p.truncated.as_ref().map(|(_, d)| d.clone()).unwrap_or_default();
+        let cnames = wire::answer_cnames(&data);
+        self.answer_all(&p, &data, &cnames, None)
+    }
+
+    /// The upstream answer `data` to every client of `p`, or the blocked
+    /// one to those for whom a name in `cnames` (its CNAME targets) is.
+    fn answer_all(&mut self, p: &Pending, data: &[u8], cnames: &[String], ede: Option<Ede>) -> Vec<Action> {
+        let mut out = Vec::with_capacity(p.waiters.len());
+        for w in &p.waiters {
+            out.push(self.blocked_cname(w, &p.query, cnames).unwrap_or_else(|| {
+                let mut d = data.to_vec();
                 wire::set_id(&mut d, w.id);
-                Action::Reply { to: w.to, data: for_client(d, w.edns, dnssec_ok, None, w.limit), tcp: w.tcp, from: w.from }
-            })
-            .collect()
+                Action::Reply {
+                    to: w.to,
+                    data: for_client(d, w.edns, p.key.dnssec_ok, ede, w.limit),
+                    tcp: w.tcp,
+                    from: w.from,
+                }
+            }));
+        }
+        out
     }
 
     fn upstream_answer(&mut self, now_ms: u64, from: IpAddr, response: &[u8], stream: bool) -> Vec<Action> {
@@ -1252,6 +1314,7 @@ impl Resolver {
         self.failures.remove(&p.key);
         let mut data = response.to_vec();
         let mut ede = None;
+        let mut cnames = wire::answer_cnames(response);
         let in_local_domain = self.zone.is_local_name(&p.key.question.name);
         if self.cfg.rebind_protection && !in_local_domain {
             let recs = wire::records(response).unwrap_or_default();
@@ -1261,27 +1324,14 @@ impl Resolver {
                 self.stats.rebind_blocked += 1;
                 data = wire::error_response(&p.query, wire::RCODE_REFUSED).unwrap_or_default();
                 ede = Some(EDE_REBIND);
+                cnames.clear(); // refused for everyone
             } else {
                 self.cache.insert(now_ms, p.key.clone(), response, &p.query);
             }
         } else {
             self.cache.insert(now_ms, p.key.clone(), response, &p.query);
         }
-
-        let dnssec_ok = p.key.dnssec_ok;
-        p.waiters
-            .into_iter()
-            .map(|w| {
-                let mut d = data.clone();
-                wire::set_id(&mut d, w.id);
-                Action::Reply {
-                    to: w.to,
-                    data: for_client(d, w.edns, dnssec_ok, ede, w.limit),
-                    tcp: w.tcp,
-                    from: w.from,
-                }
-            })
-            .collect()
+        self.answer_all(&p, &data, &cnames, ede)
     }
 
     /// `p`'s resolution failed: each waiter gets the stale answer if there
@@ -1297,11 +1347,16 @@ impl Resolver {
         let mut out = Vec::new();
         for w in p.waiters {
             if let Some(data) = self.cache.stale(now_ms, &p.key, w.id) {
-                out.push(self.reply_stale(&w, data, dnssec_ok));
+                out.push(self.reply_stale(&w, data, &p.key, &p.query));
             } else {
                 let mut q = p.query.clone();
                 wire::set_id(&mut q, w.id);
                 let (data, ede) = error(&q);
+                // An error may carry an answer all the same.
+                if let Some(reply) = self.blocked_cname(&w, &p.query, &wire::answer_cnames(&data)) {
+                    out.push(reply);
+                    continue;
+                }
                 if wire::Header::parse(&data).is_ok_and(|h| h.rcode() == wire::RCODE_SERVFAIL) {
                     self.stats.servfails += 1;
                 }
@@ -1341,7 +1396,8 @@ impl Resolver {
         let mut out = Vec::new();
         // Client response timer: the stale answer now, the resolution goes
         // on (and refreshes the cache when it succeeds).
-        let (cache, stats) = (&self.cache, &mut self.stats);
+        let cache = &self.cache;
+        let mut stale = Vec::new();
         for p in self.pending.values_mut() {
             p.waiters.retain_mut(|w| {
                 if w.stale_at.is_none_or(|t| t > now_ms) {
@@ -1351,16 +1407,12 @@ impl Resolver {
                 let Some(data) = cache.stale(now_ms, &p.key, w.id) else {
                     return true; // gone meanwhile: wait for the upstream
                 };
-                stats.stale_answers += 1;
-                let ede = stale_ede(&data);
-                out.push(Action::Reply {
-                    to: w.to,
-                    data: for_client(data, w.edns, p.key.dnssec_ok, Some(ede), w.limit),
-                    tcp: w.tcp,
-                    from: w.from,
-                });
+                stale.push((w.clone(), data, p.key.clone(), p.query.clone()));
                 false
             });
+        }
+        for (w, data, key, query) in stale {
+            out.push(self.reply_stale(&w, data, &key, &query));
         }
 
         let due: Vec<u16> = self.pending.iter().filter(|(_, p)| p.next_ms <= now_ms).map(|(&id, _)| id).collect();
@@ -2681,6 +2733,120 @@ mod tests {
         r.set_block(None);
         upstream(&r.handle_query_in(0, client(4), lan, &build_query(4, "ads.example.com", TYPE_A)));
         assert!(r.block_hits.is_empty());
+    }
+
+    /// An answer to `q`: CNAMEs to `targets`, then an address.
+    fn cname_answer(q: &[u8], targets: &[&str], ttl: u32) -> Vec<u8> {
+        let (_, _, end) = wire::parse_query(q).unwrap();
+        let mut recs: Vec<(Rdata, u32)> = targets.iter().map(|t| (Rdata::Cname((*t).into()), ttl)).collect();
+        recs.push((Rdata::A(Ipv4Addr::new(93, 1, 2, 3)), ttl));
+        wire::build_response(q, end, RCODE_NOERROR, &recs, false)
+    }
+
+    /// The addresses in each reply, by client port.
+    fn addresses(actions: &[Action]) -> Vec<(u16, Vec<Ipv4Addr>)> {
+        actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::Reply { to, data, .. } => Some((to.port(), wire::answer_ipv4s(data, &wire::records(data).unwrap()))),
+                _ => None,
+            })
+            .collect()
+    }
+
+    const REAL: Ipv4Addr = Ipv4Addr::new(93, 1, 2, 3);
+    const NULL: Ipv4Addr = Ipv4Addr::UNSPECIFIED;
+
+    #[test]
+    fn a_cname_to_a_blocked_name_is_blocked_per_network_also_from_the_cache() {
+        use crate::wire::{EDE_BLOCKED, ede_codes};
+        let mut r = blocking();
+        let (lan, other) = (View::network(0), View::network(1));
+        // Two networks and the router wait for the same answer.
+        let mut q = with_edns("metrics.shop.example");
+        wire::set_id(&mut q, 1);
+        let (up, uq) = upstream(&r.handle_query_in(0, client(1), lan, &q));
+        assert!(r.handle_query_in(0, client(2), other, &build_query(2, "metrics.shop.example", TYPE_A)).is_empty());
+        assert!(r.handle_query_in(0, client(3), View::ROUTER, &build_query(3, "metrics.shop.example", TYPE_A)).is_empty());
+        // The second name of the chain is the blocked one.
+        let a = r.handle_upstream(10, up, &cname_answer(&uq, &["edge.shop.example", "x.ads.example.com"], 300));
+        let mut got = addresses(&a);
+        got.sort();
+        assert_eq!(got, vec![(client(1).port(), vec![NULL]), (client(2).port(), vec![REAL]), (client(3).port(), vec![REAL])]);
+        let Some(Action::Reply { data, .. }) = a.iter().find(|a| matches!(a, Action::Reply { to, .. } if *to == client(1))) else { panic!() };
+        assert_eq!(wire::Header::parse(data).unwrap().id, 1);
+        assert_eq!(wire::records(data).unwrap()[0].ttl, block::TTL);
+        assert_eq!(ede_codes(data), vec![EDE_BLOCKED]);
+        // The cache holds the real answer: each network gets its own.
+        let q = build_query(4, "metrics.shop.example", TYPE_A);
+        assert_eq!(addresses(&r.handle_query_in(20, client(1), lan, &q)), vec![(client(1).port(), vec![NULL])]);
+        assert_eq!(addresses(&r.handle_query_in(20, client(2), other, &q)), vec![(client(2).port(), vec![REAL])]);
+        assert_eq!((r.stats.blocked, r.stats.blocked_cname, r.stats.cache_hits), (2, 2, 2));
+        assert_eq!((r.block_hits.clone(), r.blocked_views[0], r.blocked_views[1]), (vec![2], 2, 0));
+        // The test names the target, for the network with the list only.
+        let (v, target) = r.block_test("Metrics.shop.example.", lan);
+        assert!(matches!(v, Verdict::Blocked(m) if m.rule("x.ads.example.com") == "ads.example.com"), "{v:?}");
+        assert_eq!(target.as_deref(), Some("x.ads.example.com"));
+        assert_eq!(r.block_test("metrics.shop.example", other), (Verdict::Pass, None));
+        assert_eq!(r.block_test("shop.example", lan), (Verdict::Pass, None));
+        assert_eq!(r.stats.blocked, 2, "the test counts nothing");
+        // Another set: at once, nothing to flush.
+        r.set_block(None);
+        assert_eq!(addresses(&r.handle_query_in(30, client(1), lan, &q)), vec![(client(1).port(), vec![REAL])]);
+    }
+
+    #[test]
+    fn an_allowed_name_or_target_is_not_blocked_by_cname() {
+        use crate::block::{HashKey, ListBuilder};
+        let key = HashKey::new([3; 16]);
+        let mut b = ListBuilder::new(key, 100);
+        b.add("ads.example.com", true, false).unwrap();
+        b.add("ok.ads.example.com", true, true).unwrap();
+        b.add("shop.example", true, true).unwrap();
+        let mut r = resolver();
+        r.set_block(Some(BlockSet::new(key, vec![(View::network(0), b.finish().unwrap())])));
+        for (i, (name, target)) in [("www.shop.example", "x.ads.example.com"), ("www.other.example", "ok.ads.example.com")].into_iter().enumerate() {
+            let (up, uq) = upstream(&r.handle_query_in(0, client(1), View::network(0), &build_query(i as u16, name, TYPE_A)));
+            assert_eq!(addresses(&r.handle_upstream(1, up, &cname_answer(&uq, &[target], 60))), vec![(client(1).port(), vec![REAL])]);
+        }
+        assert_eq!(r.stats.blocked, 0);
+    }
+
+    #[test]
+    fn stale_and_truncated_answers_are_checked_for_cnames_too() {
+        let lan = View::network(0);
+        let set = |r: &mut Resolver| r.set_block(blocking().block.take());
+        let q = build_query(1, "metrics.shop.example", TYPE_A);
+        let blocked = vec![(client(1).port(), vec![NULL])];
+        // Stale, by the client response timer and then at once.
+        let mut r = resolver_with(Config { max_stale_secs: 3600, prefetch: false, ..no_copies() });
+        set(&mut r);
+        let (up, uq) = upstream(&r.handle_query_in(0, client(1), lan, &q));
+        r.handle_upstream(1, up, &cname_answer(&uq, &["ads.example.com"], 10));
+        upstream(&r.handle_query_in(20_000, client(1), lan, &q));
+        assert_eq!(addresses(&r.poll(20_000 + STALE_CLIENT_TIMEOUT_MS)), blocked);
+        let mut r2 = resolver_with(Config { max_stale_secs: 3600, prefetch: false, ..no_copies() });
+        set(&mut r2);
+        let (up, uq) = upstream(&r2.handle_query_in(0, client(1), lan, &q));
+        r2.handle_upstream(1, up, &cname_answer(&uq, &["ads.example.com"], 10));
+        r2.set_upstreams::<Ipv4Addr>(&[]);
+        assert_eq!(addresses(&r2.handle_query_in(20_000, client(1), lan, &q)), blocked);
+        assert_eq!(r2.stats.stale_answers, 0);
+        // Truncated, and the TCP retry fails.
+        let mut r = blocking();
+        let (_, uq) = upstream(&r.handle_query_in(0, client(1), lan, &q));
+        let mut d = cname_answer(&uq, &["ads.example.com"], 60);
+        d[2] |= 0x02;
+        let (server, _) = upstream_tcp(&r.handle_upstream(1, up, &d));
+        let id = wire::Header::parse(&uq).unwrap().id;
+        assert_eq!(addresses(&r.upstream_tcp_failed(2, server, id)), blocked);
+        // An error that carries an answer all the same (found by fuzzing).
+        let mut r = resolver_with(Config { order: Order::Fixed, ..no_copies() });
+        set(&mut r);
+        let (up, uq) = upstream(&r.handle_query_in(0, client(1), lan, &q));
+        let mut d = cname_answer(&uq, &["ads.example.com"], 60);
+        d[3] |= RCODE_SERVFAIL;
+        assert_eq!(addresses(&r.handle_upstream(1, up, &d)), blocked);
     }
 
     /// A SERVFAIL (or other error) answer to `q`.

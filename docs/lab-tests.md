@@ -465,7 +465,9 @@ Modes that imply `LAB_GUEST=1`:
   tracker.isp.example → `0.0.0.0` / `::`, lists.isp.example → `0.0.0.0` (yet the router fetched
   from it: its own lookups are exempt), x.tracker.isp.example not blocked (hosts entries are
   exact), adhost.isp.example resolves; from the guest x.adhost.isp.example → `0.0.0.0`, and
-  `/api/dns/block/test` names the adblock list for it (pass for the LAN); the list
+  `/api/dns/block/test` names the adblock list for it (pass for the LAN); metrics.isp.example, a
+  CNAME to adhost.isp.example, → `0.0.0.0` on the guest and its address on the LAN, before and
+  after (one cache, each network its own answer), and the test names the CNAME target; the list
   changed (`cgi-bin/blocklist?v2`) + `POST /api/dns/block/update`: later.isp.example blocked,
   tracker.isp.example resolves; a second update gets 304; the list removed (`?gone`): failed
   with HTTP 404, later.isp.example still blocked. Negative controls `LAB_BLOCK_LISTS=0` (no

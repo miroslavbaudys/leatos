@@ -617,14 +617,16 @@ impl Blocklists {
         }
     }
 
-    /// `dns block test` in words.
-    pub fn verdict_text(&self, name: &str, network: &str, v: Verdict) -> String {
+    /// `dns block test` in words. `cname`: the CNAME target the entry
+    /// matched, if not the name itself.
+    pub fn verdict_text(&self, name: &str, network: &str, v: Verdict, cname: Option<&str>) -> String {
         match v {
             Verdict::Blocked(m) => format!(
-                "{name}: blocked for {network} by {} (entry {}{})",
+                "{name}: blocked for {network} by {} (entry {}{}{})",
                 self.source_name(m.source),
-                m.rule(name),
-                if m.sub { " and its subdomains" } else { ", exact" }
+                m.rule(cname.unwrap_or(name)),
+                if m.sub { " and its subdomains" } else { ", exact" },
+                cname.map_or_else(String::new, |c| format!("; its CNAME leads to {c}")),
             ),
             Verdict::Allowed => format!("{name}: allowed for {network} (an allow entry beats the block)"),
             Verdict::Pass => format!("{name}: not blocked for {network}"),
@@ -632,17 +634,18 @@ impl Blocklists {
     }
 
     /// The same as JSON (`GET /api/dns/block/test`).
-    pub fn verdict_json(&self, name: &str, network: &str, v: Verdict) -> String {
+    pub fn verdict_json(&self, name: &str, network: &str, v: Verdict, cname: Option<&str>) -> String {
         use proto_http::json_str;
         let (verdict, source, rule, sub) = match v {
-            Verdict::Blocked(m) => ("blocked", json_str(&self.source_name(m.source)), json_str(m.rule(name)), m.sub),
+            Verdict::Blocked(m) => ("blocked", json_str(&self.source_name(m.source)), json_str(m.rule(cname.unwrap_or(name))), m.sub),
             Verdict::Allowed => ("allowed", String::from("null"), String::from("null"), false),
             Verdict::Pass => ("pass", String::from("null"), String::from("null"), false),
         };
         format!(
-            "{{\"name\":{},\"network\":{},\"verdict\":\"{verdict}\",\"source\":{source},\"rule\":{rule},\"subdomains\":{sub}}}",
+            "{{\"name\":{},\"network\":{},\"verdict\":\"{verdict}\",\"source\":{source},\"rule\":{rule},\"subdomains\":{sub},\"cname\":{}}}",
             json_str(name),
-            json_str(network)
+            json_str(network),
+            cname.map_or(String::from("null"), json_str)
         )
     }
 

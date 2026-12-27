@@ -1644,7 +1644,7 @@ fn block_test_json(query: &str, services: Option<&LanServices>) -> String {
     };
     let net = query_param(query, "network").filter(|n| !n.is_empty());
     match svc.block_test(&name, net.as_deref()) {
-        Ok((label, v)) => svc.blocklists().verdict_json(&name, &label, v),
+        Ok((label, v, cname)) => svc.blocklists().verdict_json(&name, &label, v, cname.as_deref()),
         Err(e) => err(&e),
     }
 }
@@ -2301,12 +2301,13 @@ fn status_json(
             let cfg = config::get();
             let _ = write!(
                 s,
-                ",\"block\":{{\"reply\":\"{}\",\"names\":{},\"allow_names\":{},\"bytes\":{},\"blocked\":{},\"allowed\":{},\"longest_step_us\":{},\"longest_fetch_us\":{},\"longest_build_us\":{},\"build\":",
+                ",\"block\":{{\"reply\":\"{}\",\"names\":{},\"allow_names\":{},\"bytes\":{},\"blocked\":{},\"blocked_cname\":{},\"allowed\":{},\"longest_step_us\":{},\"longest_fetch_us\":{},\"longest_build_us\":{},\"build\":",
                 if cfg.dns.block.reply == config::schema::BlockReply::Nxdomain { "nxdomain" } else { "null" },
                 set.map_or(0, |b| b.blocked_len()),
                 set.map_or(0, |b| b.allowed_len()),
                 set.map_or(0, |b| b.bytes()),
                 st.blocked,
+                st.blocked_cname,
                 st.block_allowed,
                 lists.longest_step.as_micros(),
                 lists.longest_fetch.as_micros(),

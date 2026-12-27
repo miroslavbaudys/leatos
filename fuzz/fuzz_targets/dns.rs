@@ -6,11 +6,13 @@
 //! raw bytes, over UDP or a stream (the TCP retry of a truncated answer,
 //! or its failure), with names blocked for one view. Also every `wire`
 //! helper and `special::lookup` on raw input. Checks: replies go to the
-//! client that asked; a reply to a UDP query fits 65535 bytes.
+//! client that asked; no answer whose CNAME leads to a blocked name
+//! reaches the view that blocks it; a reply to a UDP query fits 65535 bytes.
 #![no_main]
 
 use arbitrary::Arbitrary;
 use core::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
+use std::collections::BTreeMap;
 use libfuzzer_sys::fuzz_target;
 use proto_dns::block::{BlockSet, HashKey, ListBuilder};
 use proto_dns::resolver::{Action, Config, Resolver};
@@ -69,7 +71,7 @@ enum Op {
     Query { client: u8, view: u8, tcp: bool, id: u16, name: u8, qtype: u16, edns: bool, noise: Option<Vec<u8>>, to: Option<u8> },
     RawQuery { client: u8, tcp: bool, data: Vec<u8> },
     /// Answer the resolver's last upstream query.
-    Answer { rcode: u8, answers: Vec<(Addr, u32)>, aaaa: Vec<(Addr6, u32)>, ptr: Option<u8>, wrong_server: bool, truncated: bool, stream: bool, noise: Option<Vec<u8>> },
+    Answer { rcode: u8, answers: Vec<(Addr, u32)>, aaaa: Vec<(Addr6, u32)>, ptr: Option<u8>, cname: Option<u8>, wrong_server: bool, truncated: bool, stream: bool, noise: Option<Vec<u8>> },
     RawUpstream { server: bool, stream: bool, data: Vec<u8> },
     /// The TCP retry of the last upstream query (or of another ID) failed.
     TcpFailed { server: bool, other_id: Option<u16> },
@@ -99,6 +101,7 @@ fn wire_helpers(b: &[u8]) {
         let _ = wire::answer_ipv4s(b, &recs);
         let _ = wire::answer_ipv6s(b, &recs);
     }
+    assert!(wire::answer_cnames(b).len() <= wire::MAX_CNAMES);
     let _ = wire::error_response(b, wire::RCODE_FORMERR);
     let _ = wire::udp_limit(b, 1232);
     let _ = (wire::dnssec_ok(b), wire::has_edns(b), wire::ede_codes(b), wire::is_truncated(b));
@@ -164,6 +167,8 @@ fuzz_target!(|ops: Vec<Op>| {
     let mut asked: Vec<SocketAddr> = Vec::new();
     let mut sent: Vec<(core::net::IpAddr, Vec<u8>)> = Vec::new();
     let mut replies = 0usize;
+    // Every view a client asked from.
+    let mut views: BTreeMap<SocketAddr, u32> = BTreeMap::new();
     for op in ops.into_iter().take(150) {
         let actions = match op {
             Op::Query { client: c, view, tcp, id, name, qtype, edns, noise, to } => {
@@ -178,6 +183,7 @@ fuzz_target!(|ops: Vec<Op>| {
                 }
                 asked.push(client(c));
                 let view = View(1 << (view % 3));
+                *views.entry(client(c)).or_default() |= view.0;
                 let to = to.map(|t| core::net::IpAddr::V4(ASKED[t as usize % ASKED.len()]));
                 match (tcp, to) {
                     (true, Some(a)) => r.handle_query_tcp_on(now, client(c), a, view, &q),
@@ -188,19 +194,23 @@ fuzz_target!(|ops: Vec<Op>| {
             }
             Op::RawQuery { client: c, tcp, data } => {
                 asked.push(client(c));
+                *views.entry(client(c)).or_default() |= u32::MAX;
                 if tcp {
                     r.handle_query_tcp(now, client(c), View(1), &data)
                 } else {
                     r.handle_query(now, client(c), &data)
                 }
             }
-            Op::Answer { rcode, answers, aaaa, ptr, wrong_server, truncated, stream, noise } => {
+            Op::Answer { rcode, answers, aaaa, ptr, cname, wrong_server, truncated, stream, noise } => {
                 let Some((server, q)) = &last_up else { continue };
                 let Ok((_, _, end)) = wire::parse_query(q) else { continue };
                 let mut recs: Vec<(Rdata, u32)> = answers.iter().take(20).map(|(a, ttl)| (Rdata::A(a.get()), *ttl % 100_000)).collect();
                 recs.extend(aaaa.iter().take(20).map(|(a, ttl)| (Rdata::Aaaa(a.get()), *ttl % 100_000)));
                 if let Some(p) = ptr {
                     recs.push((Rdata::Ptr(NAMES[p as usize % NAMES.len()].into()), 60));
+                }
+                if let Some(c) = cname {
+                    recs.push((Rdata::Cname(NAMES[c as usize % NAMES.len()].into()), 60));
                 }
                 let mut resp = wire::build_response(q, end, rcode % 6, &recs, false);
                 if truncated {
@@ -275,6 +285,15 @@ fuzz_target!(|ops: Vec<Op>| {
                     assert!(asked.contains(&to), "reply to {to}, who never asked");
                     assert!(from.is_none_or(|f| ASKED.iter().any(|&a| core::net::IpAddr::V4(a) == f)), "reply from {from:?}, never asked");
                     assert!(tcp || data.len() <= 65_535);
+                    // Clients of the network with the list never get an
+                    // answer whose CNAME leads to a blocked name.
+                    if views.get(&to) == Some(&0b10)
+                        && let Ok((_, q, _)) = wire::parse_query(&data)
+                    {
+                        let cnames = wire::answer_cnames(&data);
+                        let hit = r.block().and_then(|s| s.check_cnames(&q.name, &cnames, View(0b10)));
+                        assert!(hit.is_none(), "{} leads to {hit:?}", q.name);
+                    }
                 }
             }
         }

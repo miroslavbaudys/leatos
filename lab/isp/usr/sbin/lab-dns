@@ -21,6 +21,9 @@ bx=/usr/bin/busybox-extras
 s=$($bb printf '%0200d' 0)
 big="--txt-record=big.isp.example,$s,$s,$s,$s"
 huge="--txt-record=huge.isp.example,$s,$s,$s,$s,$s,$s,$s,$s,$s,$s"
+# metrics.isp.example is an alias of adhost.isp.example, which the adblock
+# list blocks for the guest (LAB_BLOCK: CNAME targets).
+alias="--host-record=adhost.isp.example,203.0.113.85 --cname=metrics.isp.example,adhost.isp.example"
 any="--address=/servers.isp.example/203.0.113.90"
 second() { $bb grep -q 'lab_dns2=1' /proc/cmdline; }
 case "$1" in
@@ -29,7 +32,7 @@ case "$1" in
     echo $! >/tmp/dnsd.pid
     /usr/sbin/dnsmasq --conf-file=/dev/null --no-resolv --no-hosts --cache-size=0 --server=127.0.0.1#5301 \
       --listen-address=203.0.113.1 --bind-interfaces --port=53 --user=root --local-ttl=12 "$big" "$huge" \
-      "$any" --pid-file=/tmp/dnsmasq-plain.pid --log-facility=/tmp/dnsmasq-plain.log || exit 1
+      $alias "$any" --pid-file=/tmp/dnsmasq-plain.pid --log-facility=/tmp/dnsmasq-plain.log || exit 1
     if second; then
       /usr/sbin/dnsmasq --conf-file=/dev/null --no-resolv --no-hosts --cache-size=0 --server=127.0.0.1#5301 \
         --listen-address=203.0.113.2 --bind-interfaces --port=53 --user=root --local-ttl=12 "$big" "$huge" \
@@ -38,7 +41,7 @@ case "$1" in
     if [ -f /etc/dot/server.pem ]; then
       /usr/sbin/dnsmasq --conf-file=/dev/null --no-resolv --no-hosts --addn-hosts=/tmp/dot-hosts \
         --listen-address=127.0.0.1 --bind-interfaces --port=5300 --user=root --local-ttl=12 "$big" "$huge" \
-        "$any" --pid-file=/tmp/dnsmasq.pid --log-queries --log-facility=/tmp/dot.log || exit 1
+        $alias "$any" --pid-file=/tmp/dnsmasq.pid --log-queries --log-facility=/tmp/dot.log || exit 1
     fi
     ;;
   stop)

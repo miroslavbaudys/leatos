@@ -142,7 +142,7 @@ const ago = (s) => s === null || s === undefined ? "–" : s < 90 ? `${s} s` : s
 export function blockStatus(b: Dns["block"]) {
   render(<Kv rows={b ? [
     ["Entries", `${n(b.names)} blocked · ${n(b.allow_names)} allowed · ${bytes(b.bytes)}`],
-    ["Queries", `${n(b.blocked)} blocked · ${n(b.allowed)} let through by "never block"` + (b.by_network.length ? " · " + b.by_network.map((x) => `${x.name} ${n(x.blocked)}`).join(", ") : "")],
+    ["Queries", `${n(b.blocked)} blocked (${n(b.blocked_cname)} by a CNAME) · ${n(b.allowed)} let through by "never block"` + (b.by_network.length ? " · " + b.by_network.map((x) => `${x.name} ${n(x.blocked)}`).join(", ") : "")],
     ...(b.build ? [["Last build", `${n(b.build.ms)} ms in ${n(b.build.steps)} step(s); longest step ${n(b.longest_step_us)} µs (download ${n(b.longest_fetch_us)}, build ${n(b.longest_build_us)})`] as [string, string]] : []),
     ...(b.stored ? [["Saved set", b.stored] as [string, string]] : []),
   ] : [["State", "off: no list and no name saved"]]} />, $("blockst"));
@@ -234,7 +234,7 @@ async function blockTest() {
     const q = `name=${encodeURIComponent(name)}` + ($("blocknet").value ? `&network=${encodeURIComponent($("blocknet").value)}` : "");
     const { j } = await api("GET", "/api/dns/block/test?" + q);
     blockSay(j.error ? j.error
-      : j.verdict === "blocked" ? <><b>{j.name}</b>: blocked for {j.network} by {j.source === "dns.block" ? "“Always block”" : j.source} (entry <code>{j.rule}</code>{j.subdomains ? " and its subdomains" : ", exact"})</>
+      : j.verdict === "blocked" ? <><b>{j.name}</b>: blocked for {j.network} by {j.source === "dns.block" ? "“Always block”" : j.source} (entry <code>{j.rule}</code>{j.subdomains ? " and its subdomains" : ", exact"}{j.cname ? <>; its CNAME leads to <code>{j.cname}</code></> : ""})</>
       : j.verdict === "allowed" ? <><b>{j.name}</b>: listed, but allowed for {j.network} (“Never block” or a list's exception wins)</>
       : <><b>{j.name}</b>: not blocked for {j.network}</>);
   } catch (e) { blockSay("Request failed: " + e); }

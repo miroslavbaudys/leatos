@@ -701,7 +701,7 @@ fn dns_block(ctx: &Ctx, arg: BlockArg) {
             println!("fetching {} list(s); dns block shows how it goes", lists.sources.len());
         }
         BlockArg::Test { name, network } => match svc.block_test(&name, network.as_deref()) {
-            Ok((net, v)) => println!("{}", lists.verdict_text(&name, &net, v)),
+            Ok((net, v, cname)) => println!("{}", lists.verdict_text(&name, &net, v, cname.as_deref())),
             Err(e) => println!("{e}"),
         },
         BlockArg::Status => {
@@ -716,11 +716,12 @@ fn dns_block(ctx: &Ctx, arg: BlockArg) {
                 return dns_block_lists(lists, hits);
             };
             println!(
-                "dns block: {} name(s) blocked, {} allowed, {} KiB; {} queries blocked, {} allowed through",
+                "dns block: {} name(s) blocked, {} allowed, {} KiB; {} queries blocked ({} by a CNAME), {} allowed through",
                 set.blocked_len(),
                 set.allowed_len(),
                 set.bytes() / 1024,
                 st.blocked,
+                st.blocked_cname,
                 st.block_allowed
             );
             let mut line = String::new();

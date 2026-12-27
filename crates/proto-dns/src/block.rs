@@ -677,9 +677,32 @@ impl BlockSet {
     /// subdomains); the most specific entry is reported. An allow entry
     /// for the view anywhere on the way wins.
     pub fn check(&self, name: &str, view: View) -> Verdict {
+        match self.scan(name, view) {
+            (None, _) => Verdict::Pass,
+            (Some(_), true) => Verdict::Allowed,
+            (Some(m), false) => Verdict::Blocked(m),
+        }
+    }
+
+    /// Whether an answer for `name` is blocked for `view` because of where
+    /// its CNAMEs lead (`targets`): the first blocked target. An allow entry
+    /// for `name` itself, or for the target, wins.
+    pub fn check_cnames<'a>(&self, name: &str, targets: &'a [String], view: View) -> Option<(&'a str, Match)> {
+        if targets.is_empty() || self.scan(name, view).1 {
+            return None;
+        }
+        targets.iter().find_map(|t| match self.check(t, view) {
+            Verdict::Blocked(m) => Some((t.as_str(), m)),
+            _ => None,
+        })
+    }
+
+    /// The most specific entry that blocks `name` for `view`, and whether
+    /// an allow entry covers it.
+    fn scan(&self, name: &str, view: View) -> (Option<Match>, bool) {
         let mask = self.mask_for(view);
         if mask == 0 {
-            return Verdict::Pass;
+            return (None, false);
         }
         let name = name.strip_suffix('.').unwrap_or(name);
         let lower;
@@ -708,11 +731,7 @@ impl BlockSet {
             }
             at += dot + 1;
         }
-        match (blocked, allowed) {
-            (None, _) => Verdict::Pass,
-            (Some(_), true) => Verdict::Allowed,
-            (Some(m), false) => Verdict::Blocked(m),
-        }
+        (blocked, allowed)
     }
 }
 

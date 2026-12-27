@@ -391,7 +391,9 @@
 #                        LAN tracker.isp.example -> 0.0.0.0 / ::,
 #                        x.tracker.isp.example not blocked (hosts entries are
 #                        exact), adhost.isp.example resolves; from the guest
-#                        x.adhost.isp.example -> 0.0.0.0; the list changed +
+#                        x.adhost.isp.example -> 0.0.0.0, and so is
+#                        metrics.isp.example, a CNAME to adhost.isp.example
+#                        (the LAN gets its address); the list changed +
 #                        POST /api/dns/block/update: later.isp.example
 #                        blocked, tracker.isp.example resolves; the list
 #                        gone (404): failed, its entries kept. Negative

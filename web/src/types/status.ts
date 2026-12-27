@@ -493,6 +493,8 @@ export interface Block {
   allow_names: number;
   bytes: number;
   blocked: number;
+  /** Of these, for a CNAME target in the answer. */
+  blocked_cname: number;
   allowed: number;
   longest_step_us: number;
   longest_fetch_us: number;

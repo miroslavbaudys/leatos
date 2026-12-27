@@ -13,11 +13,16 @@ const MAX_POINTERS: usize = 16;
 const MAX_NAME_LEN: usize = 255;
 
 pub const TYPE_A: u16 = 1;
+pub const TYPE_CNAME: u16 = 5;
 pub const TYPE_SOA: u16 = 6;
 pub const TYPE_PTR: u16 = 12;
 pub const TYPE_AAAA: u16 = 28;
 pub const TYPE_OPT: u16 = 41;
 pub const CLASS_IN: u16 = 1;
+
+/// [`answer_cnames`] reads at most this many: a chain is a few names long,
+/// and an answer full of them must not cost much time.
+pub const MAX_CNAMES: usize = 16;
 
 pub const RCODE_NOERROR: u8 = 0;
 pub const RCODE_FORMERR: u8 = 1;
@@ -477,6 +482,28 @@ pub fn answer_ipv4s(msg: &[u8], recs: &[RecordInfo]) -> Vec<Ipv4Addr> {
         .collect()
 }
 
+/// The names the CNAMEs in the answer section point to (lowercase, the first
+/// [`MAX_CNAMES`]; unreadable ones left out). Reads as far as the message
+/// makes sense: a client may use an answer whose later records are damaged.
+pub fn answer_cnames(msg: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let Ok((h, _, mut pos)) = parse_query(msg) else { return out };
+    for _ in 0..h.ancount {
+        let Ok((_, p)) = read_name(msg, pos) else { break };
+        let Some(f) = msg.get(p..p + 10) else { break };
+        if u16::from_be_bytes([f[0], f[1]]) == TYPE_CNAME
+            && let Ok((name, _)) = read_name(msg, p + 10)
+        {
+            out.push(name);
+            if out.len() == MAX_CNAMES {
+                break;
+            }
+        }
+        pos = p + 10 + u16::from_be_bytes([f[8], f[9]]) as usize;
+    }
+    out
+}
+
 /// AAAA addresses in the answer section.
 pub fn answer_ipv6s(msg: &[u8], recs: &[RecordInfo]) -> Vec<Ipv6Addr> {
     recs.iter()
@@ -500,6 +527,7 @@ pub enum Rdata {
     A(Ipv4Addr),
     Aaaa(Ipv6Addr),
     Ptr(String),
+    Cname(String),
 }
 
 /// Build a response to `query` (which has already passed `parse_query`):
@@ -529,12 +557,12 @@ pub fn build_response(
         let (rtype, data) = match rdata {
             Rdata::A(a) => (TYPE_A, a.octets().to_vec()),
             Rdata::Aaaa(a) => (TYPE_AAAA, a.octets().to_vec()),
-            Rdata::Ptr(name) => {
+            Rdata::Ptr(name) | Rdata::Cname(name) => {
                 let mut d = Vec::new();
                 if write_name(&mut d, name).is_err() {
                     continue;
                 }
-                (TYPE_PTR, d)
+                (if matches!(rdata, Rdata::Ptr(_)) { TYPE_PTR } else { TYPE_CNAME }, d)
             }
         };
         out.extend_from_slice(&rtype.to_be_bytes());
@@ -796,6 +824,23 @@ mod tests {
         assert!(strip_opt(&mut a));
         assert_eq!(a, plain);
         assert!(!strip_opt(&mut a), "nothing left to strip");
+    }
+
+    #[test]
+    fn cname_targets_are_read_up_to_a_limit() {
+        let q = build_query(1, "a.example", TYPE_A);
+        let (_, _, end) = parse_query(&q).unwrap();
+        let cname = |n: &str| (Rdata::Cname(n.into()), 60);
+        let r = build_response(&q, end, RCODE_NOERROR, &[cname("B.Example"), (Rdata::Ptr("p.example".into()), 60), cname("c.example")], false);
+        assert_eq!(answer_cnames(&r), ["b.example", "c.example"]);
+        let many: Vec<_> = (0..MAX_CNAMES + 5).map(|i| cname(&alloc::format!("n{i}.example"))).collect();
+        let r = build_response(&q, end, RCODE_NOERROR, &many, false);
+        assert_eq!(answer_cnames(&r).len(), MAX_CNAMES);
+        // Damaged after the CNAME: records() gives up, this does not.
+        let mut r = build_response(&q, end, RCODE_NOERROR, &[cname("b.example"), (Rdata::A(Ipv4Addr::LOCALHOST), 60)], false);
+        r.truncate(r.len() - 1);
+        assert!(records(&r).is_err());
+        assert_eq!(answer_cnames(&r), ["b.example"]);
     }
 
     #[test]

@@ -9126,7 +9126,7 @@ AllowedIPs = ${allowed}
   function blockStatus(b3) {
     J(/* @__PURE__ */ a2(Kv, { rows: b3 ? [
       ["Entries", `${n(b3.names)} blocked · ${n(b3.allow_names)} allowed · ${bytes(b3.bytes)}`],
-      ["Queries", `${n(b3.blocked)} blocked · ${n(b3.allowed)} let through by "never block"` + (b3.by_network.length ? " · " + b3.by_network.map((x4) => `${x4.name} ${n(x4.blocked)}`).join(", ") : "")],
+      ["Queries", `${n(b3.blocked)} blocked (${n(b3.blocked_cname)} by a CNAME) · ${n(b3.allowed)} let through by "never block"` + (b3.by_network.length ? " · " + b3.by_network.map((x4) => `${x4.name} ${n(x4.blocked)}`).join(", ") : "")],
       ...b3.build ? [["Last build", `${n(b3.build.ms)} ms in ${n(b3.build.steps)} step(s); longest step ${n(b3.longest_step_us)} µs (download ${n(b3.longest_fetch_us)}, build ${n(b3.longest_build_us)})`]] : [],
       ...b3.stored ? [["Saved set", b3.stored]] : []
     ] : [["State", "off: no list and no name saved"]] }), $("blockst"));
@@ -9270,6 +9270,10 @@ AllowedIPs = ${allowed}
         " (entry ",
         /* @__PURE__ */ a2("code", { children: j4.rule }),
         j4.subdomains ? " and its subdomains" : ", exact",
+        j4.cname ? /* @__PURE__ */ a2($2, { children: [
+          "; its CNAME leads to ",
+          /* @__PURE__ */ a2("code", { children: j4.cname })
+        ] }) : "",
         ")"
       ] }) : j4.verdict === "allowed" ? /* @__PURE__ */ a2($2, { children: [
         /* @__PURE__ */ a2("b", { children: j4.name }),

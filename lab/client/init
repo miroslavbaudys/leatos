@@ -2392,6 +2392,22 @@ if [ -n "$guest" ]; then
       if is "$out" 203.0.113.85; then pass "blocklist: adhost.isp.example resolves on the LAN (the adblock list is the guest's)"; else fail "blocklist: adhost.isp.example on the LAN"; echo "$out" | $bb sed 's/^/    | /'; fi
       out=$(gl x.adhost.isp.example)
       if is "$out" 0.0.0.0; then pass "blocklist: x.adhost.isp.example -> 0.0.0.0 on the guest (||adhost.isp.example^ covers subdomains)"; else fail "blocklist: x.adhost.isp.example on the guest"; echo "$out" | $bb sed 's/^/    | /'; fi
+      # CNAME targets: metrics.isp.example (on no list) is an alias of
+      # adhost.isp.example, blocked for the guest only. The LAN asks first,
+      # so the guest's answer comes from the cache, and the LAN again after
+      # it: one network's block must not become the other's answer.
+      out=$($bb nslookup metrics.isp.example 192.168.1.1 2>&1); out_g=$(gl metrics.isp.example); out2=$($bb nslookup metrics.isp.example 192.168.1.1 2>&1)
+      if is "$out" 203.0.113.85 && is "$out_g" 0.0.0.0 && ! is "$out_g" 203.0.113.85 && is "$out2" 203.0.113.85; then
+        pass "blocklist: metrics.isp.example -> 0.0.0.0 on the guest (its CNAME adhost.isp.example is blocked there), 203.0.113.85 on the LAN before and after"
+      else
+        fail "blocklist: metrics.isp.example (CNAME to adhost.isp.example)"; { echo "$out"; echo "$out_g"; echo "$out2"; } | $bb sed 's/^/    | /'
+      fi
+      tj=$($bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/dns/block/test?name=metrics.isp.example&network=guest" 2>/dev/null)
+      if echo "$tj" | $bb grep -q '"verdict":"blocked".*"rule":"adhost.isp.example","subdomains":true,"cname":"adhost.isp.example"'; then
+        pass "blocklist: /api/dns/block/test names the CNAME target"
+      else
+        fail "blocklist: /api/dns/block/test for a CNAME (${tj:-nothing})"
+      fi
       # The test endpoint (the DNS page's "Test" button) names the list.
       tj=$($bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/dns/block/test?name=x.adhost.isp.example&network=guest" 2>/dev/null)
       tl=$($bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/dns/block/test?name=x.adhost.isp.example&network=lan" 2>/dev/null)
