@@ -74,6 +74,7 @@
   @container (min-width:560px) { .tiles { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
   @container (min-width:900px) { .tiles { grid-template-columns:repeat(6, minmax(0, 1fr)); } }
   .tile { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:14px var(--pad); box-shadow:var(--shadow); min-width:0; container-type:inline-size; display:flex; flex-direction:column; }
+  .tile[hidden] { display:none; }
   /* A rate stays on one line: the numbers follow the tile's width. */
   #t-down, #t-upl { white-space:nowrap; }
   .tile > span { display:block; color:var(--muted); font-size:12px; font-weight:500; }
