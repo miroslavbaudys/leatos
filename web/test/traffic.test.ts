@@ -51,6 +51,22 @@ test("a device opens its own chart under its row, the one of all traffic stays, 
   await click(".seg button", "All networks");
 });
 
+test("one known by its MAC address only: its UniFi name, else a guess, else the address", async () => {
+  unlock();
+  const ap = "9c:05:d6:00:00:01", phone = "da:a1:19:00:12:34", other = "a0:b1:c2:00:00:01";
+  on("GET /api/makers", () => ({ status: 404, json: { error: "none" } }));
+  on("GET /api/status", () => ({ json: fullStatus(100, { dhcp_leases: [{ mac: other, ip: "10.10.0.9", hostname: null, network: "main", bound: true }], unifi: { networks: ["main"], can_adopt: true, reports: 1, announcements: 1, waiting: [],
+    devices: [{ mac: ap, hostname: "Garden AP", model: "U7UKU", state: "adopted", seen_s: 1, ports: [], wifis: [] }] } }) }));
+  await poll(); await settle();
+  await open(report({ devices: [[ap, "main"], [phone, "main"], [other, "main"], ["tv", "main"]], cells: [[1, 0, 9, 9], [1, 1, 8, 8], [1, 2, 7, 7], [1, 3, 6, 6]] }));
+  assert.deepEqual(names(), ["Garden AP", "private address · 12:34", other, "tv"]);
+  // Looked for on the Clients page by its address.
+  await click(".use", other);
+  box().querySelector(".usemore a").dispatchEvent(new Event("click", { bubbles: true })); await settle();
+  assert.equal((document.getElementById("clientq") as any).value, other);
+  await click(".use", other);
+});
+
 test("a device leads to its line on the Clients page, a peer to WireGuard, the rest nowhere", async () => {
   await open(report({ devices: [["peer", "wireguard"], ["phone", "iot"], ["Other devices", ""]], cells: [[1, 0, 3, 3], [1, 1, 2, 2], [1, 2, 1, 1]] }));
   const link = () => box().querySelector(".usemore a") as any;

@@ -29,6 +29,21 @@ test("network and text together", () => {
   assert.deepEqual(names(filterLeases(ls, "macbook", "iot")), []);
 });
 
+test("a UniFi device without a hostname: by the name it told the router, not its maker", async () => {
+  unlock();
+  const mac = "9c:05:d6:00:00:01", unifi = (devices: any[]) => ({ networks: ["lan"], can_adopt: true, reports: 1, announcements: 1, waiting: [], devices });
+  let devices = [{ mac, hostname: "Garden AP", model: "U7UKU", state: "adopted", seen_s: 1, ports: [], wifis: [] }];
+  on("GET /api/status", () => ({ json: fullStatus(100, { dhcp_leases: [lease(null, "10.10.0.59", mac, "lan")], unifi: unifi(devices) }) }));
+  await poll(); await settle();
+  const a = byId("leases").querySelector("td a");
+  assert.deepEqual([a.textContent, a.getAttribute("href")], ["Garden AP", `#/unifi/device/${mac}`]);
+  assert.equal(filterLeases([lease(null, "10.10.0.59", mac, "lan")], "garden", "").length, 1);
+  // Not one of the router's (control).
+  devices = [];
+  await poll(); await settle();
+  assert.equal(byId("leases").querySelector("td a"), null);
+});
+
 test("a device looked for, whatever network was chosen; the leases come later", async () => {
   unlock();
   let dhcp_leases = ls;

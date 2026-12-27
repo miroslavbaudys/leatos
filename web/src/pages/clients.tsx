@@ -15,8 +15,12 @@ const macKey = (m) => (m ?? "").toLowerCase().replace(/[^0-9a-f]/g, "");
 // Sortable columns: a key per column; devices without a name sort last
 // either way, ties by IPv4 address so rows stay put between polls.
 const ip4 = (a) => (a ?? "").split(".").reduce((n, o) => n * 256 + (+o || 0), 0);
+// A UniFi device that tells no name by DHCP (a UK Ultra does not) told it to the router.
+const unifi = (mac: string) => st?.unifi?.devices.find((u) => u.mac === mac) ?? st?.unifi?.waiting.find((u) => u.mac === mac);
+export const unifiName = (mac: string) => { const u = unifi(mac); return u?.hostname || u?.model || undefined; };
+const nameOf = (d: Lease) => d.hostname || unifiName(d.mac);
 const LEASE_COLS = [
-  { k: "name", label: "Name", key: (d) => d.hostname?.toLowerCase() ?? null },
+  { k: "name", label: "Name", key: (d) => nameOf(d)?.toLowerCase() ?? null },
   { k: "ip", label: "IP address", key: (d) => ip4(d.ip) },
   { k: "net", label: "Network", key: (d) => d.network ?? "" },
   { k: "mac", label: "MAC", key: (d) => macKey(d.mac) },
@@ -34,7 +38,7 @@ const reservationRows = (mac) => [...document.querySelectorAll<HTMLInputElement>
 // The leases a filter keeps: in network `net` (all with ""), and with `q` (lower case) in the
 // name, an address or the MAC.
 export const filterLeases = (ls: Lease[], q: string, net: string) => ls.filter((d) => (!net || d.network === net)
-  && (!q || [d.hostname || guess(d.mac), d.ip, d.mac, ...(d.ipv6 ?? [])].some((v) => (v ?? "").toLowerCase().includes(q))));
+  && (!q || [nameOf(d) || guess(d.mac), d.ip, d.mac, ...(d.ipv6 ?? [])].some((v) => (v ?? "").toLowerCase().includes(q))));
 // The network buttons: All, then every network with a lease; rebuilt only when that set changes
 // (the 2 s redraw keeps their focus). A network that is gone falls back to All.
 let netFilter = "", netKey = null;
@@ -71,7 +75,7 @@ export function showLeases() {
     <tr>{LEASE_COLS.map((x) => <th class={x.desc ? "num" : undefined} aria-sort={x.k === leaseSort.k ? (leaseSort.dir > 0 ? "ascending" : "descending") : undefined}>
       <button class="sort" data-sort={x.k}>{x.label}</button></th>)}<th></th></tr>
     {ls.map((d) => <tr>
-      <td>{d.hostname ? d.hostname : <Unnamed mac={d.mac} none="–" />}</td>
+      <td>{nameOf(d) ? !d.hostname && st.unifi?.devices.some((u) => u.mac === d.mac) ? <a href={`#/unifi/device/${d.mac}`}>{nameOf(d)}</a> : nameOf(d) : <Unnamed mac={d.mac} none="–" />}</td>
       <td><span class="addr">{d.ip}{copy(d.ip)}</span>{v6(d)}</td>
       <td>{d.network ? <span class="pill">{d.network}</span> : null}</td>
       <td class="mono">{d.mac}</td>

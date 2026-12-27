@@ -338,20 +338,16 @@ pub fn clients<'a>(of: &Place<'a>, all: &[Place<'_>], hide: impl Fn(&Host) -> bo
     };
     let mut list = Vec::new();
     for p in ports(of) {
-        // Heard further on: how long ago.
-        let mut nearer: BTreeMap<Mac, u32> = BTreeMap::new();
+        // Heard further on, which decides, however long ago: switches do not
+        // note a quiet one at the same time (131 s apart on real ones).
+        let mut nearer: BTreeSet<Mac> = BTreeSet::new();
         for s in all.iter().filter(|s| s.report.mac != of.report.mac && !s.uplinks.is_empty()) {
             let here = p.hosts.iter().any(|h| h.mac == s.report.mac) || of.report.neighbors.iter().any(|n| n.port == p.idx && n.mac == s.report.mac);
-            for h in s.report.ports.iter().filter(|q| here && q.up && !s.uplinks.contains(&q.idx)).flat_map(|q| &q.hosts) {
-                nearer.entry(h.mac).and_modify(|a| *a = h.age_secs.min(*a)).or_insert(h.age_secs);
-            }
+            let on = s.report.ports.iter().filter(|q| here && q.up && !s.uplinks.contains(&q.idx));
+            nearer.extend(on.flat_map(|q| &q.hosts).filter(|h| h.age_secs < GONE_SECS).map(|h| h.mac));
         }
         let mut at: BTreeMap<Mac, &Host> = BTreeMap::new();
-        for h in p.hosts.iter().filter(|h| h.age_secs < GONE_SECS && h.mac != [0; 6] && h.mac != of.report.mac && !hide(h)) {
-            // One that was moved from there to here is still in its list.
-            if nearer.get(&h.mac).is_some_and(|&a| a <= h.age_secs.saturating_add(APART_SECS)) {
-                continue;
-            }
+        for h in p.hosts.iter().filter(|h| h.age_secs < GONE_SECS && h.mac != [0; 6] && h.mac != of.report.mac && !nearer.contains(&h.mac) && !hide(h)) {
             // In several VLANs: where it was heard last.
             at.entry(h.mac).and_modify(|x| if h.age_secs < x.age_secs { *x = h }).or_insert(h);
         }

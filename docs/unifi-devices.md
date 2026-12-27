@@ -939,7 +939,8 @@ whom, `layout` where the boxes go.
   everything while a switch does not say which these are; UniFi devices, also by the 7 addresses
   after their own (a USC-8 talks from the next one); clients of the Wi-Fi,
   unless heard again a minute after they left it; what another switch of ours behind that port has
-  at a port of its own; what was not heard for 5 minutes.
+  at a port of its own, however long ago (they note a quiet client minutes apart);
+  what was not heard for 5 minutes.
 - **Asleep**: a client heard only above a switch of ours is drawn at that switch, "asleep, port not
   known": the nearer one had forgotten it. Seen on real switches with an Apple TV.
 - **Without a name**: the maker by the MAC address (docs/web-ui.md §8), in grey.

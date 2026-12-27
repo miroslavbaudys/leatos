@@ -408,7 +408,8 @@ with `?leases=0` first line 37.3 KB, then 3.1 KB/s; with leases (42) 45 KB, then
 ## 8. Makers of devices without a name
 
 A client that tells no hostname is shown by who made it, in grey: "Espressif · 12:34", with the
-end of its MAC address (`web/src/lib/makers.tsx`; Clients, UniFi, Topology).
+end of its MAC address (`web/src/lib/makers.tsx`; Clients, Traffic, UniFi, Topology). A UniFi
+device without a hostname has the name it told the router (`unifiName` in `pages/clients.tsx`).
 
 - **A guess**: the MAC prefix belongs to the maker of the device or of its network chip. It is only
   shown, never saved and never a DNS name; a hostname or reservation wins.

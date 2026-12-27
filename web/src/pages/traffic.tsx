@@ -6,7 +6,8 @@ import { api, subscribe } from "../api";
 import { ask } from "../components/dialogs";
 import { multiSelect } from "../components/multiselect";
 import { $ } from "../lib/util";
-import { findClient } from "./clients";
+import { findClient, unifiName } from "./clients";
+import { Unnamed, guess } from "../lib/makers";
 import { placeTip, tipLines } from "./overview";
 import type { Config } from "../types/config";
 import type { TrafficReport } from "../types/status";
@@ -104,6 +105,11 @@ function Chart({ r, bars, H, label }: { r: TrafficReport; bars: Bar[]; H: number
   </svg><div ref={tip} class="tip" hidden></div></div>;
 }
 
+// One without a hostname is reported by its MAC address: by a better name, as on the Clients page.
+const isMac = (name: string) => /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(name);
+const Name = ({ of }: { of: string }) => <>{!isMac(of) ? of : unifiName(of) || <Unnamed mac={of} none={of} />}</>;
+const nameText = (of: string) => !isMac(of) ? of : unifiName(of) || guess(of) || of;
+
 function List({ r, cells }: { r: TrafficReport; cells: Cell[] }) {
   const sums = perDevice(cells);
   const max = Math.max(1, ...sums.map((g) => g.down + g.up)), width = (v: number) => ({ width: `${v / max * 100}%` });
@@ -112,12 +118,12 @@ function List({ r, cells }: { r: TrafficReport; cells: Cell[] }) {
     const open = shown.dev === g.key;
     return <div key={g.key}>
       <button type="button" class="use" aria-expanded={open} onClick={() => set({ dev: open ? null : g.key })}>
-        <span class="nm"><b>{g.name}</b><small>{g.net}</small></span>
+        <span class="nm"><b><Name of={g.name} /></b><small>{g.net}</small></span>
         <span class="v"><span>↓ {amount(g.down)}</span><span>↑ {amount(g.up)}</span></span>
         <span class="track"><i class="down" style={width(g.down)}></i><i class="up" style={width(g.up)}></i></span>
       </button>
       {open ? <div class="usemore">
-        <Chart r={r} bars={barsOf(cells.filter((c) => c.dev === g.key), r.steps)} H={160} label={`Traffic of ${g.name} over time`} />
+        <Chart r={r} bars={barsOf(cells.filter((c) => c.dev === g.key), r.steps)} H={160} label={`Traffic of ${nameText(g.name)} over time`} />
         {g.net === "wireguard" ? <a href="#/wireguard">Open in WireGuard</a>
           : g.net ? <a href="#/clients" onClick={() => findClient(g.name)}>Open in Clients</a> : null}
       </div> : null}
