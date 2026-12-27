@@ -14,7 +14,7 @@ gone from the kernel, and off at every device (`pci.rs`).
 - **Less CPU on the CM4** (§3), though that was not the reason.
 
 INTx had been the fallback for a board without a usable receiver. Every current aarch64 board with
-PCIe has some receiver for MSI, so leatos needs the driver for that, not a second path.
+PCIe has some receiver for MSI, so LeatOS needs the driver for that, not a second path.
 
 ## 2. Receivers
 

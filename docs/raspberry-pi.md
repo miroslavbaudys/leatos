@@ -1,10 +1,10 @@
-# leatos on the Raspberry Pi 4 / Compute Module 4 (M27)
+# LeatOS on the Raspberry Pi 4 / Compute Module 4 (M27)
 
 Status (2026-12-21): **all steps done, a home router since 2026-12-19** on a real CM4 (Rev 1.0, 2
 GB, eMMC), started by the Pi's firmware. The goal was a CM4 on its IO board with an Intel PCIe NIC:
 a cheap aarch64 board that reuses the aarch64 backend and the igb driver, and the first real aarch64
 hardware (docs/uefi-and-pie.md step 7). Reached 2026-12-19: PCIe, an RTL8111H and an i210 in the
-slot (steps 5, 6), and leatos alone on the eMMC from its own image (§4). Open: a run of hours under
+slot (steps 5, 6), and LeatOS alone on the eMMC from its own image (§4). Open: a run of hours under
 load.
 
 ## 1. Target hardware
@@ -21,7 +21,7 @@ load.
   edited by the firmware (with NOP tokens) and passed in x0. Alternatively the community UEFI
   firmware (pftf `rpi4-uefi`): PSCI through TF-A, boots `BOOTAA64.EFI` (leatos-efi).
 
-## 2. What leatos does for it
+## 2. What LeatOS does for it
 
 - GICv2 beside GICv3, chosen from the DTB (`arch/aarch64/gicv2.rs`, `irqchip.rs`): tested with
   `QEMU_GIC=2` on virt and on raspi4b.
@@ -144,13 +144,13 @@ needs the real board.
    % above 10 ms with nobody else downloading, above 14-25 ms while other devices did. The router
    itself answered in 0.3 ms throughout.
    - **CPU clock:** the firmware runs the cores at 1500 MHz for the first 60 s, then at 600 unless
-     asked. leatos asks for the highest rate at boot since then (`rpi_firmware::full_clock`,
+     asked. LeatOS asks for the highest rate at boot since then (`rpi_firmware::full_clock`,
      mailbox tag 0x38002; `cpu_clock=0` = not), or for `system.cpu_mhz` (System page, CPU clock). With it the clock stayed at 1500 for the 5 minutes
      of the run, at most 47 °C: 64-byte packets 250 kpps up (600 MHz: 150), down at least 285
      (143); datapath cores at 18 / 90 both ways 19 % and 18 % busy (37 % and 34 %). TCP rates and
      latency are the same.
    - **Unshaped at line rate, small pings are lost** (0-20 % per run, intermittent, always in the
-     saturated direction): not in leatos. Its counters, the sender's and the receiver's show the
+     saturated direction): not in LeatOS. Its counters, the sender's and the receiver's show the
      frames sent and not received, also for the Proxmox host's own; full-size pings sent at the same
      time all arrived (8 runs). Probably the switch's full queue. A shaper below the line rate
      avoids it.
@@ -186,9 +186,9 @@ needs the real board.
    `rebase` checks where it goes. The firmware's mailbox (`drivers/rpi_firmware.rs`, property
    channel): a boot the firmware started by tryboot (`/chosen/bootloader/tryboot`) sets the tryboot
    flag again before every orderly reboot (`RPI_FIRMWARE_SET_REBOOT_FLAGS`, as Linux's `reboot "0
-   tryboot"`), so a board with Raspberry Pi OS as its default comes back to leatos after a reboot or
+   tryboot"`), so a board with Raspberry Pi OS as its default comes back to LeatOS after a reboot or
    an upgrade's; `reboot default` (CLI) boots the default. On the board: the trial entered in about
-   1 s, all 4 cores up, rolled back after 120 s without a confirm, back in leatos through the flag;
+   1 s, all 4 cores up, rolled back after 120 s without a confirm, back in LeatOS through the flag;
    `reboot default` went to Raspberry Pi OS. The firmware's own A/B (a second kernel file on the
    boot partition) is not needed: the loader's rollback covers a bad kernel, a hang resets through
    the PM watchdog into the boot partition's kernel (on a board with Raspberry Pi OS as its default:
@@ -206,7 +206,7 @@ in between.
 
 - Without a driver the chip starts with the PWM at 0 and, 4 s after power-on, its watchdog sets full
   speed for good.
-- leatos sets the duty (direct mode) by the CPU's temperature: 30 % up to 50 °C, rising evenly to
+- LeatOS sets the duty (direct mode) by the CPU's temperature: 30 % up to 50 °C, rising evenly to
   100 % at 70 °C, slower again only 3 °C below. No temperature: 100 %.
 - The chip's watchdog runs continuously: 4 s without an access and it sets full speed. So a hang, a
   reboot or a kernel without this driver gives a loud fan, not a stopped one. A watchdog that
@@ -263,10 +263,10 @@ Tried 2026-12-14 on a CM4 with eMMC, beside Raspberry Pi OS, which stays the def
   on these pins instead of the mini UART; Linux's console becomes `ttyAMA0`).
 - The flat Image (`llvm-objcopy -O binary`) as `/boot/firmware/leatos.img`, and a
   `tryboot.txt` = `config.txt` plus `kernel=leatos.img`, `cmdline=leatos-cmdline.txt`
-  (`log=console`), `auto_initramfs=0`, `os_check=0`. `sudo reboot "0 tryboot"` boots leatos
+  (`log=console`), `auto_initramfs=0`, `os_check=0`. `sudo reboot "0 tryboot"` boots LeatOS
   once; the next reset boots Raspberry Pi OS again. No jumper, no `rpiboot`.
 - The firmware loads the kernel at 0x200000 (offset −0x40000000 from the link address) and
-  puts its own Linux arguments before the `cmdline` file's in `/chosen/bootargs` (leatos
+  puts its own Linux arguments before the `cmdline` file's in `/chosen/bootargs` (LeatOS
   ignores the ones it does not know).
 
 Found on the board:
@@ -292,7 +292,7 @@ Found on the board:
   restarted (Control_1 STOP cleared) ends 499.6–501.4 ms later, the 500 ms `wallclock`'s
   contract wants; writing the time without stopping it keeps the phase. It counted from its
   reset date (OS flag set) until set: the board had lost power, a battery is untested. On the
-  board leatos reads it at boot as `wallclock`'s hint; setting it from SNTP (`RtcSync`) is not
+  board LeatOS reads it at boot as `wallclock`'s hint; setting it from SNTP (`RtcSync`) is not
   yet seen there: until 2026-12-15 a router with one port ran no SNTP client (it does now,
   `scripts/wan-only-test.sh`).
 - CPU temperature: the AVS monitor's `AVS_RO_TEMP_STATUS` (Linux `bcm2711_thermal`), with the
@@ -300,7 +300,7 @@ Found on the board:
   web interface's tile and chart as the apu4's. QEMU disables the sensor's node.
 - CPU clock per core (`src/cpuclock.rs`): the PMU's cycle counter around each task run, shown
   beside the core's load. On the board (2026-12-18): 1500 MHz on every core for the first 60 s
-  (`initial_turbo`), then 600 MHz, as nothing asked for more (since 2026-12-19 leatos does,
+  (`initial_turbo`), then 600 MHz, as nothing asked for more (since 2026-12-19 LeatOS does,
   `cpu_clock=0` = not: 1500 MHz after 2 minutes too); the firmware's own reading said the same. It
   costs 11 ns per task run. QEMU's counter always runs at 1000 MHz.
 - The mailbox's firmware revision is the build time: 1746020019 = 2025-04-30 13:33:39, the

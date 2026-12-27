@@ -174,7 +174,7 @@ check "  ... origin, leases, trial, address" "$FROM 3 3 true 10.40.0.1" \
   "$(json "$WORK/resp" arch) $(json "$WORK/resp" leases) $(json "$WORK/resp" leases_fit) $(json "$WORK/resp" trial) $(json "$WORK/resp" lan)"
 check "a config.toml -> 422" 422 "$(post "$WORK/config.toml" /api/restore)"
 sed 's/^format = 1/format = 2/' "$WORK/backup.toml" >"$WORK/newer.toml"
-check "a newer format -> 422, named" "422 1" "$(post "$WORK/newer.toml" /api/restore) $(grep -c 'newer than this leatos' "$WORK/resp" || true)"
+check "a newer format -> 422, named" "422 1" "$(post "$WORK/newer.toml" /api/restore) $(grep -c 'newer than this LeatOS' "$WORK/resp" || true)"
 sed 's|10.41.0.1/24|10.40.0.9/24|' "$WORK/backup.toml" >"$WORK/broken.toml"
 check "networks that overlap -> 422 with an issue" "422 yes" \
   "$(post "$WORK/broken.toml" /api/restore) $([[ -n "$(json "$WORK/resp" issues.0.path)" ]] && echo yes || echo no)"

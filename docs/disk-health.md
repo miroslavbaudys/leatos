@@ -4,10 +4,10 @@ Status (2026-12-03): ATA disk health done (steps 1–5; on the apu4 since 2026-1
 persisted). NVMe storage and health done in QEMU and Proxmox (2026-12-04); a real NVMe disk is
 left. Roadmap M19 and M20. The next paragraph is the state before this work.
 
-The apu4 runs from an mSATA SSD since 2026-12-03 (docs/install.md §3.6), and nothing in leatos
+The apu4 runs from an mSATA SSD since 2026-12-03 (docs/install.md §3.6), and nothing in LeatOS
 tells us how that disk is doing: `drivers::ahci` sends IDENTIFY, READ / WRITE DMA (EXT) and
 FLUSH CACHE (EXT) only, and keeps the model, serial and size. Newer boxes (x86 and aarch64)
-mostly have only M.2 NVMe, for which leatos has no driver at all: no store, so no config,
+mostly have only M.2 NVMe, for which LeatOS has no driver at all: no store, so no config,
 leases, persistent upgrades or install target. This doc plans both: one health model for
 every disk that can report one, and the NVMe driver that newer boxes need first.
 
@@ -116,7 +116,7 @@ the values behind it), so the page can say why:
   first mSATA in the apu4 failed at the link (docs/install.md, step 5).
 
 **`Delta`**: two snapshots → what rose (media errors, link errors, unsafe shutdowns, highest
-temperature) and the write rate (bytes written per day), so we see how much leatos's lease,
+temperature) and the write rate (bytes written per day), so we see how much LeatOS's lease,
 config and upgrade writes wear the SSD.
 
 The details stay per format: `ata` keeps its attribute table (ID, name where known, value,
@@ -228,8 +228,8 @@ the rest show as ID + raw.
 
 The apu4's mSATA supports TRIM (IDENTIFY word 169) but promises nothing about reads after it
 (word 69: neither deterministic nor zeros), so a trimmed sector may return an old record with a
-valid CRC: never inside leatos's partitions, which the installer zeroes for that reason
-(docs/install.md §3.3). Elsewhere it would gain little: leatos writes a few MB a day (leases,
+valid CRC: never inside LeatOS's partitions, which the installer zeroes for that reason
+(docs/install.md §3.3). Elsewhere it would gain little: LeatOS writes a few MB a day (leases,
 config, 5.6 MB per stored kernel), rewriting the same store slots, which frees the old flash
 pages anyway; 0 % used. The only gain would be a one-off TRIM of the space past the 80 MiB
 image by the installer (spare area for the controller if a factory test left it mapped: 229 GiB
@@ -253,7 +253,7 @@ How each way of stopping treats the disk's power:
 - **Power-off** (ACPI S5 / PSCI `SYSTEM_OFF`): always cut. Not used on the apu4 (no button).
 
 So the apu4 gains nothing (its 18 unsafe shutdowns are power pulls), but a box with a power
-button or the guest agent's shutdown on real disks does. What leatos does, in `svc` before it
+button or the guest agent's shutdown on real disks does. What LeatOS does, in `svc` before it
 hands a reboot, power-off or kexec to the datapath (after the leases are saved):
 
 - **Every disk: the cache flushed** (`Disk::shutdown`). Cheap; covers boards whose reset cuts
@@ -265,7 +265,7 @@ hands a reboot, power-off or kexec to the datapath (after the leases are saved):
   bounded by RTD3 entry latency) on every path, as Linux does: the driver must stop the
   controller before a kexec anyway (no DMA into the next kernel), so it costs nothing extra.
 - **eMMC** (aarch64 boards, no driver yet): its power-off notification (EXT_CSD 34) likewise.
-  SD cards: leatos never turns their cache on, nothing to do.
+  SD cards: LeatOS never turns their cache on, nothing to do.
 - **Panic and watchdog resets** stay immediate: a hung system cannot wait for a disk.
 - **Not covered:** a pulled cord. Nothing can be.
 
@@ -312,9 +312,9 @@ What the parser (step 3) must handle, from this disk:
 - **Wear:** Device Statistics page 7 percentage used 0; attribute 231 (life left) 100,
   threshold 10; 230 raw 100. 5, 196, 187, 171, 172, 181, 182, 195, 201, 204 all 0.
 - **Unsafe shutdowns:** attribute 174 = 18 of 22 power cycles. Some are the factory's; the rest
-  are the apu4's resets and power-offs: leatos never tells the disk it goes down. Linux sends
+  are the apu4's resets and power-offs: LeatOS never tells the disk it goes down. Linux sends
   STANDBY IMMEDIATE only before a power-off, not a reboot; an SSD without power-loss protection
-  may lose its mapping cache in an unsafe power cut. Since 2026-12-03 leatos flushes the cache
+  may lose its mapping cache in an unsafe power cut. Since 2026-12-03 LeatOS flushes the cache
   before every orderly stop and sends STANDBY IMMEDIATE before a power-off (§6.1).
 - **Phy counters (since power-on):** 009h (PhyRdy → PhyNRdy) 1, 00Ah (COMRESET signatures) 2,
   every CRC and R_ERR counter 0: the link is clean (the earlier Transcend failed at the link).

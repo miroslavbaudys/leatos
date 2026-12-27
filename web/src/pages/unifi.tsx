@@ -445,7 +445,7 @@ function Managed({ d, what, off }: { d: UnifiDevice; what: string; off: Componen
 }
 const Untried = ({ d, why }: { d: UnifiDevice; why: ComponentChildren }) => d.support !== "untested" ? null
   : <Rows list={only(devRow(d.mac))} path={() => devPath(d.mac)}>{(r) => <>
-    <label class="check"><Check k="untested" /><span>Use this model though leatos was never tried with it</span></label>
+    <label class="check"><Check k="untested" /><span>Use this model though LeatOS was never tried with it</span></label>
     {!r.f.untested && <p class="warn">{why}</p>}</>}</Rows>;
 
 /** A device by its MAC address: one of ours, another UniFi device, or a DHCP client; else only the address. */
@@ -508,7 +508,7 @@ function Ports({ d }: { d: UnifiDevice }) {
       <Delivery d={d} />
       {d.foreign && <p class="warn">It still runs the settings of its old controller, which its reports do not tell. Set every port below as it is there before you save, or fill them in from its settings: all of it is sent at once, and a port left as it is here gets every network.</p>}
       {d.foreign && <Import d={d} />}
-      <Untried d={d} why={<>Switches of this family take the same configuration as far as is known, but nobody tried this one. If it goes wrong, only its reset button helps, and its ports are down until then. {d.foreign ? "leatos watches that every port comes back." : "leatos sends the defaults first and waits for every port to come back."}</>} />
+      <Untried d={d} why={<>Switches of this family take the same configuration as far as is known, but nobody tried this one. If it goes wrong, only its reset button helps, and its ports are down until then. {d.foreign ? "LeatOS watches that every port comes back." : "LeatOS sends the defaults first and waits for every port to come back."}</>} />
     </>}
     <div class="uports">{all.map((n) => {
       const x = d.ports.find((q) => q.port === n), r = mine.find((q) => q.orig.port === n), wrong = odd(n), off = r && !r.f.enabled;
@@ -738,9 +738,9 @@ function NewFirmware({ d }: { d: UnifiDevice }) {
   const r = d.release;
   if (!r?.newer) return null;
     return <p class="hint" id="unifinewer"><b>Firmware {r.version} is available</b>{r.date && ` (from ${r.date})`}, this device has {d.version}. {!d.support ? ""
-    : r.support === "tested" ? "leatos works with it. "
-    : r.support === "untested" ? `leatos was never tried with it${d.support === "tested" ? ": after an update you would have to allow that here before its settings can be changed" : ""}. `
-    : "leatos does not know it: after an update the device could only be watched, its settings no longer changed here. "}leatos does not install firmware.</p>;
+    : r.support === "tested" ? "LeatOS works with it. "
+    : r.support === "untested" ? `LeatOS was never tried with it${d.support === "tested" ? ": after an update you would have to allow that here before its settings can be changed" : ""}. `
+    : "LeatOS does not know it: after an update the device could only be watched, its settings no longer changed here. "}LeatOS does not install firmware.</p>;
 }
 /** Of the daily look, in the settings. */
 function FirmwareCheck({ f }: { f: { checked_s: number | null; error: string | null } | null | undefined }) {

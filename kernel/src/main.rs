@@ -71,7 +71,7 @@ pub fn kmain(boot_arg: usize) -> ! {
     arch::console::init(info.console_base);
     println!();
     println!(
-        "leatos {} — bare metal (build {})",
+        "LeatOS {} — bare metal (build {})",
         env!("CARGO_PKG_VERSION"),
         env!("LEATOS_BUILD")
     );

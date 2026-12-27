@@ -7,7 +7,7 @@ elsewhere: `kexec_base=`), 3 (aarch64 position independent, arm64 Image header),
 CM4 (2026-12-14, docs/raspberry-pi.md), started by the Pi's firmware from the flat Image, not by
 `leatos-efi`; UEFI on real hardware is still open. Roadmap M18.
 
-leatos is linked and loaded at one fixed physical address: x86_64 at 1 MiB
+LeatOS is linked and loaded at one fixed physical address: x86_64 at 1 MiB
 (`kernel/linker-x86_64.ld`, `relocation-model=static` in `.cargo/config.toml`), aarch64 at
 `0x4020_0000` (`kernel/linker.ld`). Every loader we use today honours it: QEMU's PVH and ELF
 loaders, Limine's Multiboot2 on BIOS, and our own `kexec`. Two coming platforms do not:
@@ -28,7 +28,7 @@ Considered and rejected: Limine's own boot protocol (one protocol for BIOS and U
 aarch64, with Limine doing the relocation). As far as we know it wants a kernel linked in the
 top half of the address space with its own higher-half direct map. That breaks VA == PA, which
 `mm/dma.rs` (`DmaRegion`, `mmio_phys_to_virt`), `mm/mmu.rs` and every driver rely on, and it
-ties leatos more tightly to one loader.
+ties LeatOS more tightly to one loader.
 
 Chosen: **`leatos-efi`**, a small UEFI application (PE/COFF, targets `x86_64-unknown-uefi` and
 `aarch64-unknown-uefi`, the no_std `uefi` crate from rust-osdev). It reads the kernel ELF and
@@ -210,7 +210,7 @@ Workspace member `efi/` (binary `leatos-efi`, target `x86_64-unknown-uefi`, the 
 Done for x86_64 (step 4):
 
 1. The firmware's 5-minute watchdog stays armed: it resets the machine if the stub hangs, and
-   `ExitBootServices` disarms it. leatos arms its own hardware watchdog later, as before.
+   `ExitBootServices` disarms it. LeatOS arms its own hardware watchdog later, as before.
 2. Reads `\boot\leatos` (the same kernel ELF Limine starts: one copy on the partition),
    `\boot\cmdline` (one line, written by `build-image.sh --uefi`, including `store_id=`), and
    `\boot\module` if present, from the partition it was loaded from. Load options are not used.
@@ -382,7 +382,7 @@ must fail the off-base boots, and the RELRO check must fault when the region is 
 ## 6. Risks and open questions
 
 - **`ET_DYN` acceptance.** QEMU's PVH loader, Limine's Multiboot2 loader (step 1) and QEMU's
-  aarch64 ELF loader (step 3) take it. Older leatos kernels' `boot_image::parse`
+  aarch64 ELF loader (step 3) take it. Older LeatOS kernels' `boot_image::parse`
   refuses `ET_DYN`, and **the apu4's loader is the kernel on its boot partition** (replaced only
   by reflashing, which also wipes the store): it would erase a stored PIE trial as rejected and
   roll back (safe, but the PIE kernel never stays). Two ways onto the apu4: reflash with

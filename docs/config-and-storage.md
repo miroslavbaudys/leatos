@@ -1,6 +1,6 @@
 # Configuration and persistent storage
 
-How leatos keeps its configuration (and later, other state) across
+How LeatOS keeps its configuration (and later, other state) across
 reboots, and how the management web interface changes it. Part of M8.
 
 ## 1. Principles
@@ -24,7 +24,7 @@ partition next to the boot partition:
 
 ```
 p1  FAT32, 1–64 MiB    Limine + kernel (read-only for the kernel)
-p2  type 0xda, 64 MiB  leatos store (64–128 MiB; formatted by tools/leatstore)
+p2  type 0xda, 64 MiB  LeatOS store (64–128 MiB; formatted by tools/leatstore)
 ```
 Installed before 2026-12-26: p2 is 16 MiB (64–80 MiB), its kernel slots 7 MiB instead of 31.
 

@@ -109,7 +109,7 @@ if [[ "$(echo "$OUT" | grep -ac '^\[')" == 1 ]]; then pass "log 1 shows one line
 echo "== boot log"
 # Kept from the first line (before the heap), stamped, closed at the CLI.
 send "log boot"
-expect "log boot starts with the banner" '^\[ *0\.[0-9]*\] leatos [0-9.]* — bare metal'
+expect "log boot starts with the banner" '^\[ *0\.[0-9]*\] LeatOS [0-9.]* — bare metal'
 expect "  ... has the PCI scan" '^\[ *[0-9]*\.[0-9]*\]   pci             : '
 expect "  ... ends with the CLI ready" '^\[ *[0-9]*\.[0-9]*\]   cli             : serial console ready'
 expect "  ... says how long boot took" '^(boot log: [0-9]*\.[0-9]* s to the CLI)'

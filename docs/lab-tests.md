@@ -17,7 +17,7 @@ Variables that work with any QEMU-based script:
 - `QEMU_NIC=igb`: router NICs are QEMU's 82576 instead of virtio-net.
 - `QEMU_GIC=2|3` (aarch64): QEMU `virt` with a GICv2, as the Raspberry Pi 4 / CM4's GIC-400
   (default with `QEMU_ACCEL=tcg`; HVF emulates none), or a GICv3 (default with HVF); the boot line
-  `irqchip : GICv2 up` shows which. TCG's GICv3 has no MSI receiver leatos can use, so its NICs
+  `irqchip : GICv2 up` shows which. TCG's GICv3 has no MSI receiver LeatOS can use, so its NICs
   are polled: the negative control of the smoke `boot` case's `(MSI-X)` check
   (docs/msi-x-arm.md).
 - `QEMU_MACHINE=raspi4b` (aarch64 `-kernel` boots; scripts/qemu-run.sh): QEMU's Raspberry Pi 4B

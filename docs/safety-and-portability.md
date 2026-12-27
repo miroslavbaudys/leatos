@@ -164,7 +164,7 @@ crates. Neutral code calls only the `arch::` API.
 - **virtio caveat:** `virtio-drivers` 0.13 doesn't assign MSI-X vectors to
   the queues. `VirtioNet::route_msix` writes `msix_config` and
   `queue_msix_vector` once, after init. This is documented in
-  `drivers/virtio_net.rs` as the one place where leatos touches
+  `drivers/virtio_net.rs` as the one place where LeatOS touches
   registers the crate also maps. Remove it once `virtio-drivers` supports
   MSI-X.
 

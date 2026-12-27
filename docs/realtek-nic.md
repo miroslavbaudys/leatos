@@ -10,7 +10,7 @@ of them are at hand; then the RTL8125 (2.5 Gbit/s), which shares the design but 
 
 ## 1. Why, and what it opens
 
-- **x86 mini PCs** (N100 class): leatos on bare metal, or in a VM with the NIC passed through,
+- **x86 mini PCs** (N100 class): LeatOS on bare metal, or in a VM with the NIC passed through,
   instead of virtio behind a host bridge whose queues CAKE cannot see (docs/proxmox.md §2).
 - **ARM boards** with Realtek NICs on PCIe. Each also needs its PCIe host controller and, where
   DMA is not coherent, step 8 below: out of scope here.
@@ -73,7 +73,7 @@ From the BSD drivers (§4), checked 2026-12-18; everything here is to be confirm
 
 ## 4. Sources and licence
 
-Realtek publishes no full datasheet for this chip. leatos is MIT / Apache-2.0, so:
+Realtek publishes no full datasheet for this chip. LeatOS is MIT / Apache-2.0, so:
 
 - **Reference:** FreeBSD `sys/dev/re/if_re.c` + `sys/dev/rl/if_rlreg.h`, OpenBSD
   `sys/dev/ic/re.c` (RTL8111H) and `rge(4)` (RTL8125), and Realtek's own FreeBSD driver
@@ -94,7 +94,7 @@ Realtek publishes no full datasheet for this chip. leatos is MIT / Apache-2.0, s
    driver; it is tested on the Proxmox host only, so as much as possible goes into a host-tested
    crate (§6).
 3. **ASPM.** Link power saving has a history of lost packets and TX timeouts on this chip, on some
-   boards. FreeBSD turns L0s, L1 and CLKREQ off by default. leatos should too, in the NIC's link
+   boards. FreeBSD turns L0s, L1 and CLKREQ off by default. LeatOS should too, in the NIC's link
    control register; whether the port above it needs the same is open (§9).
 4. **PHY without firmware.** Linux loads a PHY patch (`rtl8168h-2.fw`); the BSD drivers do not.
    Test after a **power cycle** of the host, since a patch Linux loaded might survive a reboot.
@@ -144,7 +144,7 @@ reports `null`.
   `hostpci0` with `pcie=1`. **Ports pinned by MAC** (`[port.<name>] mac`), since PCI order would
   decide WAN and LAN otherwise.
 - The free port needs **a cable to a second machine** that can run `iperf3` (the CM4 under
-  Raspberry Pi OS, or a laptop), not to the home network: as a LAN port leatos would serve DHCP
+  Raspberry Pi OS, or a laptop), not to the home network: as a LAN port LeatOS would serve DHCP
   there.
 - **Baseline first:** the same port and peer under Linux `r8169`, so every number has something to
   be compared with.
@@ -243,7 +243,7 @@ The same set-up, the CM4 as the client behind the NAT, Linux's PHY patch on the 
   misses on the way down is the CM4's own socket buffer (its overflow counter rose by exactly the
   missing 5,660 and 264,816). 130,000/s up: the chip missed 592 and 468 of 2.6 M (0.02 %).
 - **Latency** (900 pings from the CM4 per case). Idle: median 0.75 ms, 99 % below 0.85 ms (virtio in
-  the same VM: 0.82 / 0.94). Through an emulated 100/20 Mbit/s line with a 200 ms queue, leatos
+  the same VM: 0.82 / 0.94). Through an emulated 100/20 Mbit/s line with a 200 ms queue, LeatOS
   shaping to 90/18, under load: download 0.21 / 0.81 ms, upload 0.55 / 0.87 ms; virtio's 99 % is
   0.91 ms. Control, unshaped: medians 44 ms down and 172 ms up.
 - **At a full gigabit of upload** pings take hundreds of ms, with virtio too: that queue is in the

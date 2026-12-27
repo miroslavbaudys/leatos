@@ -1,4 +1,4 @@
-# UniFi switches and access points, managed by leatos
+# UniFi switches and access points, managed by LeatOS
 
 Status: step 1 done 2026-12-24 (roadmap M32): a USC-8 takes port VLANs from `system.cfg` and keeps
 them (§5). Steps 2 and 3 done the same day: `crates/unifi-proto`, `crates/unifi-control` and
@@ -9,9 +9,9 @@ Wi-Fi, on real U6 Pros and, by mesh, a UK Ultra (2026-12-25). Tested switches: U
 PoE, USW Flex (§10). What was only tried in QEMU: roadmap, "Open milestones".
 Every crate of this work is named `unifi-*`.
 
-The aim: leatos finds UniFi devices on the LAN, adopts them after a click, and sets their VLANs
+The aim: LeatOS finds UniFi devices on the LAN, adopts them after a click, and sets their VLANs
 and Wi-Fi from its own web page. No UniFi controller anywhere: the devices keep their stock
-firmware and talk to leatos directly. In scope: switch ports (VLANs, name, on / off, PoE), Wi-Fi
+firmware and talk to LeatOS directly. In scope: switch ports (VLANs, name, on / off, PoE), Wi-Fi
 (SSID, password, VLAN, channel, power), mesh links (§18), status. Not in scope: guest portals,
 RADIUS, other UniFi products.
 
@@ -42,7 +42,7 @@ our own code from the protocol's facts and copy no code from the GPL / AGPL proj
    devices waiting: model, MAC, address, firmware. Not adopted devices get HTTP 404 and wait. The
    list is bounded (32) and expires.
 2. **Adopt**, only by a click, never automatically: the default key is public, so anyone on the
-   LAN can pose as a factory device. leatos makes a random key and sends it with its inform
+   LAN can pose as a factory device. LeatOS makes a random key and sends it with its inform
    address (an IP address, not a name). The device is adopted once it uses the new key; until
    then both keys are accepted, as the reply can get lost. That first key travels under the
    public key: adopt on a network you trust.
@@ -116,14 +116,14 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
   tried has to be allowed and starts with the defaults; what is no such switch is only watched.
 - **The uplink stays**: the port a switch reports as its uplink and VLAN 1 on it cannot be
   changed from the page; a mistake there cuts off everything behind the switch.
-- **leatos checks, the device does not** (§5): only complete configurations made by leatos
+- **LeatOS checks, the device does not** (§5): only complete configurations made by LeatOS
   are sent, and the page compares the ports' reported state with what was asked for.
 - **One device at a time**, the next only after the first confirmed. One that does not come back
   within 3 minutes is shown as failed and nothing more is sent to it by itself.
 - **The last confirmed configuration is kept** per device, to go back to.
 - **Untrusted input**: bounds on body, inflated size, JSON depth and connections; a fuzz target;
   no panic on any packet. Port 8080 only from networks whose zone allows it, never from the WAN.
-- Devices keep their configuration while leatos restarts or is down.
+- Devices keep their configuration while LeatOS restarts or is down.
 
 ## 4. Steps
 
@@ -132,8 +132,8 @@ full backup (docs/backup.md). Wi-Fi passwords are secrets like the PPPoE passwor
 | 1 | Trial by hand on a spare switch: VLAN lines in `system.cfg`, applied over SSH | VLAN passes, access port works, survives a reboot; it failed before the change |
 | 2 | ✅ `crates/unifi-proto`: packets, both ciphers, inflate, replies, discovery; fuzz target | known packets decode; fuzzing clean |
 | 3 | ✅ Host tool: adopt and configure the spare switch from a computer | adopted, VLAN set, confirmed; a bad configuration is recovered from |
-| 4 | ✅ **Discovery in leatos**: UDP 10001, port 8080, `unifi` in DNS, the waiting list | the switch appears by itself on the page, in QEMU with an emulated device |
-| 5 | ✅ **Adoption in leatos**: keys in the store and backup, Adopt / Forget, status | adopted by a click, still adopted after a router restart |
+| 4 | ✅ **Discovery in LeatOS**: UDP 10001, port 8080, `unifi` in DNS, the waiting list | the switch appears by itself on the page, in QEMU with an emulated device |
+| 5 | ✅ **Adoption in LeatOS**: keys in the store and backup, Adopt / Forget, status | adopted by a click, still adopted after a router restart |
 | 6 | ✅ **Config page, switch ports** | port VLANs set from the page, on the spare switch |
 | 7a | ✅ **Access points, watched**: radios, Wi-Fi networks and clients on the page (§13) | in QEMU with an emulated one; a real one's report reads |
 | 7b | ✅ Wi-Fi settings in the config, and the access point's configuration made from them | the emulated one gets each network in its VLAN; passwords in no status or log (§14) |
@@ -177,7 +177,7 @@ without the VLAN lines the VLAN test must fail.
 - **It checks nothing**: VLAN 9999, port VLAN 99999 and the mode `bogus` were confirmed like any
   other configuration, and port 3 was dead (0 of 20 pings). One without `users.*` and `sshd.*`
   was confirmed too, with its port VLANs working. The next good configuration repaired both within
-  15 s. Not tried: a configuration that cuts the switch off from leatos (management VLAN, address);
+  15 s. Not tried: a configuration that cuts the switch off from LeatOS (management VLAN, address);
   nothing seen so far suggests that it would go back by itself.
 - **Saving** on it: `apply-config` writes to flash only when `/etc/persistent/cfg/mgmt` exists,
   so only on an adopted device; without it the change is silently lost at a reboot. For the trial:
@@ -188,7 +188,7 @@ without the VLAN lines the VLAN test must fail.
   VLANs 3-8 even when they are not there.
 - `mgmt.is_default=true` in `system.cfg` restores the factory configuration at every boot (in the
   USC-8's boot script; on access points: open-unifi): it must not be in what we send.
-- Firmware upgrades through leatos: left out for now; it says when there is a newer one (§34).
+- Firmware upgrades through LeatOS: left out for now; it says when there is a newer one (§34).
 
 ## 6. Finding devices: as built (step 4)
 
@@ -230,7 +230,7 @@ without the VLAN lines the VLAN test must fail.
   helps. That also holds for one that was switched off while somebody posed as it.
 - **Backup** (docs/backup.md): `[[unifi_device]]`; restoring adds the backup's devices and never
   replaces one the router has. The installer, `build-image.sh --carry` and `apu-reflash.sh carry`
-  take the keys along. A leatos from before refuses a backup that has devices in it.
+  take the keys along. A LeatOS from before refuses a backup that has devices in it.
 - **Tests**: `scripts/unifi-test.sh` (with `unifi-tool fake` as the device; control: the stored
   keys destroyed), `install-test.sh`, fuzz `unifi_control`.
 - **On the real USC-8** (2026-12-24): first with its key from `unifi-tool`, by a backup file
@@ -266,7 +266,7 @@ without the VLAN lines the VLAN test must fail.
   whose devices were heard in the last 30 s in a VLAN it should not carry, is *Not as set*. An idle
   port shows nothing.
 - **Not built**: going back to the last confirmed configuration (§3).
-- **On the USC-8** (leatos in a VM, 2026-12-24): port 3 in a VLAN: DHCP address and 10 of 10 pings
+- **On the USC-8** (LeatOS in a VM, 2026-12-24): port 3 in a VLAN: DHCP address and 10 of 10 pings
   there, 0 of 10 in another VLAN; off and on again; 0 of 169 pings lost through the switch and to
   it over three saves. Confirmed after 5 to 31 s (it reports every 10 to 15 s).
 - **Tests**: `scripts/unifi-test.sh` (*configure*), `web/test/unifi.test.ts`.
@@ -297,17 +297,17 @@ for example one without internet whose zone allows only `dhcp`, `dns`, `ntp` and
 - **Uplink**: besides the port the switch names (its way to the internet), any port where it hears
   the router's MAC address is protected (§3).
 - **Not covered**: the VLAN is lost later, or DHCP fails after the move. Then the switch does not
-  report; leatos cannot reach it, and only its reset button helps. After a reset it is adopted
+  report; LeatOS cannot reach it, and only its reset button helps. After a reset it is adopted
   again in the untagged network, and moved again if `management` is still set.
-- **On the USC-8** (leatos in a VM, 2026-12-24): `switch.managementvlan` is obeyed. Moved to a
+- **On the USC-8** (LeatOS in a VM, 2026-12-24): `switch.managementvlan` is obeyed. Moved to a
   VLAN without internet, it took an address there, reported tagged only and was gone from its old
   address; 15 to 80 s from the save to *applied*. No ping lost through it on the way there and
   back (330 pings), a port in another VLAN kept working. A VLAN dropped on the way: it stayed, from
   both networks. Known after a restart of the router; Forget from there resets it as usual.
 - **On the USW Lite 8 PoE** (a CM4, 2026-12-24): `checking` for 3 minutes, though the VLAN reached
-  it, as leatos sent only the UDP broadcast then. Once ARP was seen there it was moved: 20 s from
+  it, as LeatOS sent only the UDP broadcast then. Once ARP was seen there it was moved: 20 s from
   hearing the router to *applied*, no restart, no ping through it lost.
-- **On the USW Flex** (the same day, with ARP sent by leatos): 39 s from the save to *applied*, 15 s
+- **On the USW Flex** (the same day, with ARP sent by LeatOS): 39 s from the save to *applied*, 15 s
   of them until it heard the router, no restart. Nothing passed the switch for 7 s.
 - **Tests**: `scripts/unifi-test.sh` (*move*), `web/test/unifi.test.ts`.
 
@@ -373,7 +373,7 @@ what was tried on it (a test pins it).
 Another controller's device keeps its key when it is sent here (`set-inform
 http://ROUTER:8080/inform` on it), so its reports do not open and it is *Managed elsewhere*. With
 that key it becomes ours and keeps running what it has. Tried on the
-USC-8 (2026-12-24): from one leatos to another and back, no reset or restart, no ping through it
+USC-8 (2026-12-24): from one LeatOS to another and back, no reset or restart, no ping through it
 lost at the takeover, its first configuration and a move from a tagged network to the untagged one.
 The same day a USW Lite 8 PoE from a real UniFi controller (11.1), with its ports filled in from
 its own settings (§12); what came of it is in §10.
@@ -409,7 +409,7 @@ its own settings (§12); what came of it is in §10.
 ## 12. Another controller's settings: as built
 
 A device's reports hold no VLAN settings, but the switch keeps its whole configuration in
-`/tmp/system.cfg`, in the lines leatos writes too. For a switch that was taken over (§11) the page
+`/tmp/system.cfg`, in the lines LeatOS writes too. For a switch that was taken over (§11) the page
 fills in its ports from them: `grep '^switch' /tmp/system.cfg` on it, pasted (2026-12-24, in QEMU,
 and for a real USW Lite 8 PoE: every port right, nothing left out).
 
@@ -422,7 +422,7 @@ and for a real USW Lite 8 PoE: every port right, nothing left out).
   left out, other settings that are not at their defaults are named.
 - Refused with the reason: no VLANs in the text, a VLAN line that is not understood, or a switch
   whose own VLAN is not known yet (§11).
-- **Tests**: what leatos writes comes back the same (unit test, fuzz `unifi_control`), any text
+- **Tests**: what LeatOS writes comes back the same (unit test, fuzz `unifi_control`), any text
   gives settings that can be sent (fuzz), `UNIFI_TEST_TAKE=1`, `web/test/unifi.test.ts`.
 
 ## 13. Access points: watched, as built (step 7a)
@@ -507,7 +507,7 @@ link from `grep -E '^(aaa|bridge|mesh|radio|wireless)' /tmp/system.cfg` on it, p
 - **A second access point** joins the networks of the same name in the list; what is set there
   stays, a difference is named.
 - Read from the real U6 Pro's file: all its networks, the radios and the mesh link, no notes.
-- **Tests**: what leatos writes comes back the same (unit test, fuzz `unifi_control`),
+- **Tests**: what LeatOS writes comes back the same (unit test, fuzz `unifi_control`),
   `UNIFI_TEST_TAKE=1 UNIFI_TEST_MODEL="UAP6MP 0 0"`, `web/test/unifi.test.ts`.
 
 ## 16. An access point's own address in a management network
@@ -569,7 +569,7 @@ others without a cable can connect to it. **Mesh Connect** (`mesh_connect`): it 
 connects to a parent; others can connect to it, too.
 
 - **One hidden network for all of them**, on 5 GHz. A UniFi controller makes up its name (`vwire-`
-  and 16 more characters) and password and shows them nowhere; so does leatos, at the save that
+  and 16 more characters) and password and shows them nowhere; so does LeatOS, at the save that
   turns on the first switch (`Config::generate_mesh`). They stay for as long as `[unifi.mesh]` is
   there; a save that leaves it out while a device uses it keeps it. The password is a secret.
 - **From another controller** (§15): its name and password are taken over with the settings, and the
@@ -583,7 +583,7 @@ connects to a parent; others can connect to it, too.
   what it joins. Both are in `br0` and, with a VLAN interface each, in the bridge of every VLAN.
   Seen in the settings a UniFi controller gave a UK Ultra (2026-12-25).
 - **Its 5 GHz channel** is that of its parent, so one set for it is not used.
-- **Never cut off by leatos**: one that reports `vwirestaN` as its uplink is sent nothing without
+- **Never cut off by LeatOS**: one that reports `vwirestaN` as its uplink is sent nothing without
   Mesh Connect, one that names no uplink nothing at all, and a parent nothing without Mesh Parent
   while another hangs on it.
 - **Its own address** stays in the untagged network (`management` is refused): with a VLAN this was
@@ -593,7 +593,7 @@ connects to a parent; others can connect to it, too.
 - **Who hangs on whom**: `joined` of a device in `/api/status` is the address of its parent's radio
   interface, `bssid` of that one's mesh link. The page lists them apart from the clients, by name.
 - **Not built**: a choice of the parent (*Uplink Priority*); the access point chooses.
-- **UK Ultra** (`U7UKU`, 6.8.2): reports `vwirestaN` as its uplink. For the same networks leatos
+- **UK Ultra** (`U7UKU`, 6.8.2): reports `vwirestaN` as its uplink. For the same networks LeatOS
   makes the settings its controller gave it, but for numbers, keys and that controller's own lines.
   Two things differ from a U6 Pro: `radio.N.antenna` is 4, the built-in one of several (another one
   cannot be chosen here), and automatic power is `txpower=auto`.
@@ -637,7 +637,7 @@ Order of work: A = 4, 2; B = 5, 1; C = 3, 7; D = 8, 6 once their settings are kn
    that it did: the history (5). Kicked only when weak for minutes, heard clearly better at another
    access point that is up and has its network, and with a wait that doubles when it comes back to
    the same one. Never one on the mesh link.
-2. **PoE off and on**: no command needed. The configuration already has `switch.port.N.poe`; leatos
+2. **PoE off and on**: no command needed. The configuration already has `switch.port.N.poe`; LeatOS
    sends it off, waits until the report says so, and sends the normal one again. The wish is in
    memory only, so a router that restarts in between makes the normal configuration: the port cannot
    stay off. Not for a port that leads to the router.
@@ -766,7 +766,7 @@ itself.**
 - **A quieter channel** is named only from a measurement of the access point itself
   (`spectrum_table`) not older than a week, and only one that none of ours uses.
   `spectrum_table_time` is its age in seconds: on two U6 Pros it led back to 03:00 sharp, when their
-  controller had measured. leatos does not start one, so after a restart there is none.
+  controller had measured. LeatOS does not start one, so after a restart there is none.
 - An access point hears others mostly on its own channel (`scan_table`): no count for a channel that
   nobody is on.
 - **Tests**: `unifi-proto` tests and fuzz, `web/test/unifi.test.ts`, the `ap` case of
@@ -956,7 +956,7 @@ whom, `layout` where the boxes go.
 ## 34. Newer firmware: as built (2026-12-27)
 
 A notice, no upgrade: the page of a device and its row in the list say when there is a newer
-release for its model, and whether leatos works with it.
+release for its model, and whether LeatOS works with it.
 
 - **Where from**: Ubiquiti's public list, no login, once a day (± 10 %) for each model of the
   adopted devices: `GET https://fw-update.ubnt.com/api/firmware-latest`, filtered by `platform` (the
@@ -968,7 +968,7 @@ release for its model, and whether leatos works with it.
 - **Compared** as numbers (`firmware::compare`): the list has `v8.8.16+20189`, devices say
   `8.8.16.20189`. One that says no build number is not older for that. An answer that cannot be
   read, or a version that cannot be compared, gives no notice.
-- **What leatos knows of it** (`switch::support`, `ap::support` with the new version):
+- **What LeatOS knows of it** (`switch::support`, `ap::support` with the new version):
   tested; never tried (a switch with firmware 7: its settings need `untested = true` after an
   update); or not known (an access point with another version: only watched then). The page says so if
   the device would lose something by the update.

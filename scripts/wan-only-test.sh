@@ -108,7 +108,7 @@ ISP_INITRD="$WORK/isp-initrd.img"
 echo "== start the ISP (the router's peer)"
 : >"$WORK/isp.log"
 ISP_WG=1 start_isp "$WAN_PORT" "$WORK/isp.log" || exit 1
-echo "== start leatos with one NIC${CONTROL:+ (control: $CONTROL)}"
+echo "== start LeatOS with one NIC${CONTROL:+ (control: $CONTROL)}"
 QEMU_STORE="$WORK/store.img" QEMU_NET=wan LAB_WAN_PORT="$WAN_PORT" QEMU_ACCEL="$QEMU_ACCEL" \
   QEMU_APPEND="mgmt_pass=lab-pass ${QEMU_APPEND:-}" scripts/qemu-run.sh "$WORK/leatos.elf" >"$WORK/router.log" 2>&1 </dev/null &
 PIDS+=($!)

@@ -20,7 +20,7 @@ protocol logic already lives in sans-IO crates (`proto-dhcp`, `proto-dns`, `prot
 
 **Target:** smoltcp keeps **TCP only** (the web interface on :80, DNS over TCP on :53, the DoT
 client), on `Medium::Ip` on every link, with features `medium-ip`, `proto-ipv4`, `proto-ipv6`,
-`socket-tcp`. Everything else the router sends or answers is leatos's own code: link layer in the
+`socket-tcp`. Everything else the router sends or answers is LeatOS's own code: link layer in the
 datapath, UDP and ICMP in a small router-local path in `svc`, packet building in `crates/fwd`.
 
 Not a goal (then; reversed 2026-11-27, docs/own-tcp.md, roadmap M15): our own TCP.

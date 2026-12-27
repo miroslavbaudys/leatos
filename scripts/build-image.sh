@@ -320,7 +320,7 @@ timeout: 5
 serial: yes
 serial_baudrate: 115200
 
-/leatos installer
+/LeatOS installer
     protocol: multiboot2
     path: boot():/boot/leatos
     module_path: boot():/boot/install.lin

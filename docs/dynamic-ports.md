@@ -1,6 +1,6 @@
 # Ports from what is detected (M17, done in QEMU 2026-11-28)
 
-2026-11-28. Today leatos has exactly four port names, `wan0` and `lan0`–`lan2` (the apu4's four
+2026-11-28. Today LeatOS has exactly four port names, `wan0` and `lan0`–`lan2` (the apu4's four
 i211). NICs are detected (PCI scan, supported models, PCI order), but at most four are used, a
 fifth is dropped without a word, and the 4 is spread over several places. Goal of M17: **still at
 most 4 ports**, but with one cap everything derives from, names from what bring-up finds, NICs

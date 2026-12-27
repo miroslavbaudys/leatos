@@ -75,7 +75,7 @@ trial that was not confirmed, the old config is back but the old lease list is n
 their addresses and reappear as they renew.
 
 ## 4. Moving to another board
-1. New board: boot leatos with a store, at least as new as the old router's, and a password.
+1. New board: boot LeatOS with a store, at least as new as the old router's, and a password.
 2. Old router: System → Full backup. Make it last, so the leases are fresh.
 3. New board: System → Restore, read the summary, **Restore and power off**.
 4. Take the old router off the network: both would use the same addresses. Move the cables, switch

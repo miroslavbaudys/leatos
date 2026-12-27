@@ -52,7 +52,7 @@ router() { # log
   wait_for "$1" "leatos: boot ok" 60 || { echo "router did not boot:"; cat "$1"; exit 1; }
 }
 
-echo "== start leatos ($WHAT)"
+echo "== start LeatOS ($WHAT)"
 router "$WORK/router1.log"
 echo "== start client"
 linux_vm "$CLIENT_INITRD" 52:54:00:00:00:10 $((LAN_PORT + 1)) "$LAN_PORT" "$WORK/client.log" "lab_leases=1"

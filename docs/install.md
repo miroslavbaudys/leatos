@@ -1,27 +1,27 @@
-# Installer: leatos installs itself from a USB stick or ISO (plan)
+# Installer: LeatOS installs itself from a USB stick or ISO (plan)
 
 Status (2026-12-03): done. Steps 1–4 in QEMU (module, heap carve-out, image format; install
 mode, the installer ISO, `scripts/install-test.sh`; the AHCI driver; the store ID); step 5 on
 the apu4: moved from its SD card to an mSATA with config and leases (§3.6, below). Roadmap M16.
 
-Today leatos is installed by flashing `target/apu4/leatos-apu4.img` (`scripts/build-image.sh`) to
+Today LeatOS is installed by flashing `target/apu4/leatos-apu4.img` (`scripts/build-image.sh`) to
 an SD card on the Mac; a Proxmox VM gets the same image with `qm importdisk`
 (docs/proxmox.md §3). Neither works for an mSATA SSD inside the apu4 or for a VM created from
 the Proxmox GUI. The goal: one **hybrid ISO** that boots as a CD-ROM in a VM and, written to a
-USB stick, on the apu4; leatos then writes itself to the internal disk.
+USB stick, on the apu4; LeatOS then writes itself to the internal disk.
 
-## 1. Choice: leatos installs itself (no Linux live system)
+## 1. Choice: LeatOS installs itself (no Linux live system)
 
 Considered and rejected: an Alpine live stick that runs `dd`. It needs no kernel code to
-install, but leatos still needs AHCI to *run* from mSATA, and it adds a second OS to the
+install, but LeatOS still needs AHCI to *run* from mSATA, and it adds a second OS to the
 release (kernel, initrd, a musl `leatstore` build to keep the config).
 
-Chosen: Limine on the ISO loads the leatos kernel **and the install image as a Multiboot2
+Chosen: Limine on the ISO loads the LeatOS kernel **and the install image as a Multiboot2
 module**; the kernel, booted with `install=1`, writes the module to a disk it has a driver for.
 
-- **No USB, CD or ISO 9660 driver in leatos.** SeaBIOS reads the medium (int13 / El Torito);
-  the image is in RAM when leatos starts.
-- **The install medium can never be the target**, nor be mistaken for a store: leatos cannot
+- **No USB, CD or ISO 9660 driver in LeatOS.** SeaBIOS reads the medium (int13 / El Torito);
+  the image is in RAM when LeatOS starts.
+- **The install medium can never be the target**, nor be mistaken for a store: LeatOS cannot
   see it.
 - Targets: virtio-blk (Proxmox `virtio0`, works today), SD (`drivers::sdhci`, works today),
   AHCI (apu4 mSATA and SATA, Proxmox `sata0`: new driver, §3.1).
@@ -30,10 +30,10 @@ module**; the kernel, booted with `install=1`, writes the module to a disk it ha
 
 ## 2. Flow
 
-1. SeaBIOS boots the ISO (CD in a VM, USB stick on the apu4). Limine entry "leatos installer":
+1. SeaBIOS boots the ISO (CD in a VM, USB stick on the apu4). Limine entry "LeatOS installer":
    `protocol: multiboot2`, `path: boot():/boot/leatos`, `module_path: boot():/boot/install.lin`,
    `cmdline: install=1` (+ `--install-args`).
-2. leatos discovers the module (§3.2), checks its hash, starts only the console and the disk
+2. LeatOS discovers the module (§3.2), checks its hash, starts only the console and the disk
    drivers: no datapath, no services, no WAN. A box mid-install never forwards traffic.
 3. The console lists each disk with its PCI address, model, size and partitions
    (`  00:01.0  virtio-blk 128 MiB, p1 0x0c 63 MiB, p2 0xda 64 MiB`). The user types the
@@ -78,7 +78,7 @@ Done in QEMU (2026-11-28), as above, plus:
   the store probe lines and the installer's list, and what `install_target=` takes. ATAPI
   devices are listed as `ATAPI (CD/DVD): not used` (q35 has an empty CD drive by default).
 - The installer skips a disk that holds its own ISO (ISO 9660 volume ID `LEATOS_INSTALL` at
-  byte 32768): an ISO on a SATA disk is visible to leatos, a USB stick or a CD is not.
+  byte 32768): an ISO on a SATA disk is visible to LeatOS, a USB stick or a CD is not.
 - `Disk::flush` is async (FLUSH CACHE can take seconds on a disk).
 - Tests: `QEMU_STORE_BUS=ahci` (store image on port 0 of a `-device ahci`, as Proxmox attaches
   `sata0`): store-, lease-, cli-test on aarch64 and x86_64, persist- and install-test pass;
@@ -110,7 +110,7 @@ list of extents instead:
 
 - Header: magic `LEATINST`, version, target size needed, SHA-256 of everything after it.
 - Extents `(lba, sectors, data)` in ascending order; every sector of the image **not** listed
-  is written as **zeros**, not skipped. Reason: an old leatos record on a reused disk has a
+  is written as **zeros**, not skipped. Reason: an old LeatOS record on a reused disk has a
   valid CRC; left in a store slot it could be taken as current.
 - Also zeroed: the last 33 sectors of the target (a backup GPT from a previous OS would confuse
   Linux and some firmware).
@@ -156,9 +156,9 @@ list of extents instead:
   against what was sent. Waiting for input polls the console every 20 ms (`block_on` spins: one
   core busy while the prompt waits).
 
-### 3.5 Which store (needed once two disks can hold leatos)
+### 3.5 Which store (needed once two disks can hold LeatOS)
 
-`store::open` takes the first disk in PCI order with a store. With leatos on the SD card and
+`store::open` takes the first disk in PCI order with a store. With LeatOS on the SD card and
 the mSATA, AHCI (00:11) wins over SD (00:14.7): Limine may boot the SD's kernel while
 `upgrade::boot` enters a trial from the mSATA's store, and saves land there. The store header
 has no identity to tell them apart.
@@ -167,7 +167,7 @@ has no identity to tell them apart.
   writes a store), a version bump in `crates/config-store` (fuzz target `store`).
 - The generated `limine.conf` passes `store_id=`; the probe uses only that store. Without
   `store_id=` the old behaviour stays, with a warning when more than one store is found.
-- Do this together with the AHCI driver, before any apu4 has leatos on two disks.
+- Do this together with the AHCI driver, before any apu4 has LeatOS on two disks.
 
 Done in QEMU (2026-11-28), with two changes to the plan:
 - **No layout version bump:** the ID is a u64 in header bytes 280..288, which every earlier
@@ -247,7 +247,7 @@ SeaBIOS).
 | 1. Module tag + heap carve-out, extent format crate ✅ (QEMU, 2026-11-28) | 2–3 days | image in RAM, checked |
 | 2. Install mode on virtio-blk / SD, `--iso`, `install-test.sh` ✅ (QEMU, 2026-11-28) | ~1 wk | **Proxmox install from ISO** |
 | 3. AHCI driver + `QEMU_STORE_BUS=ahci` tests ✅ (QEMU, 2026-11-28) | 1–1.5 wk | mSATA / `sata0` as boot + store |
-| 4. Store ID + `store_id=` ✅ (QEMU, 2026-11-28) | 2–3 days | safe with two leatos disks |
+| 4. Store ID + `store_id=` ✅ (QEMU, 2026-11-28) | 2–3 days | safe with two LeatOS disks |
 | 5. apu4: AHCI at 00:11, USB stick install to mSATA, boot order ✅ (2026-12-03, below) | — | hardware check |
 
 Step 2 serves Proxmox (M13 step 7) without AHCI; steps 3 and 4 go together before the apu4
@@ -261,11 +261,11 @@ gets an mSATA install.
   partition (USB sticks); the image it installs carries `leatos-efi` too, so the target boots
   on BIOS and UEFI. `LEATOS_BOOT=uefi scripts/install-test.sh` runs every case under OVMF.
 - Does SeaBIOS on the apu4 boot a hybrid ISO from USB as well as a plain MBR image? **Yes**
-  (2026-11-28): with the stick in, SeaBIOS boots it first, Limine shows "leatos installer".
+  (2026-11-28): with the stick in, SeaBIOS boots it first, Limine shows "LeatOS installer".
 
 On the apu4 (2026-11-28): FCH SATA `00:11.0 1022:7801 class 01.06`, AHCI 1.3, 2 ports (port 0 =
 the "mSATA / mPCIe 3" slot, port 1 = the SATA connector). The Transcend TS16GMSA370 in the mSATA
-slot links at 6 Gb/s but never sends its signature (TFD 0x80, SIG 0xffffffff) to leatos, SeaBIOS
+slot links at 6 Gb/s but never sends its signature (TFD 0x80, SIG 0xffffffff) to LeatOS, SeaBIOS
 ("No bootable device") or Linux (OpenWrt: `ata1: COMRESET failed ... reset failed, giving up`),
 also after reseating: a faulty SSD. An ADATA SU800 on port 1 works under Linux. The driver now
 logs each recovery step with the port's registers (`ahci port N ...: TFD .. SSTS .. SERR ..`).
@@ -277,5 +277,5 @@ Disk", the installed Limine menu), not the stick; on 2026-11-28 the stick came f
 faulty SSD was not bootable. Remove the stick anyway. The installed disk: store found by
 `store_id=`, the SD card's config, 42 of 42 leases and the WireGuard key carried, PPPoE, the
 IPv6 /60 and DoT up within a minute of plugging in.
-- Install over the network instead (upload the image to a running leatos and pick the target
+- Install over the network instead (upload the image to a running LeatOS and pick the target
   disk) reuses §3.3 / §3.4 without a stick: later, if wanted.

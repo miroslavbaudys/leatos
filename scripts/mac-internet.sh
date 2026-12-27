@@ -146,7 +146,7 @@ cleanup() {
   for p in "${PIDS[@]:-}"; do [[ -n "$p" ]] && kill "$p" 2>/dev/null; done
   [[ -n "$KEEPALIVE_PID" ]] && kill "$KEEPALIVE_PID" 2>/dev/null
   wait 2>/dev/null
-  echo "  leatos stopped; logs: $WORK"
+  echo "  LeatOS stopped; logs: $WORK"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -164,13 +164,13 @@ PORT=$(networksetup -listallhardwareports | awk -v dev="$WAN_IF" '/^Hardware Por
 check_no_subnet_conflict "192\\.168\\.1" || exit 1
 HOME_GW=$(route -n get default 2>/dev/null | awk '/gateway/{print $2}')
 
-echo "leatos ($PROFILE build${SHAPE:+, shaped ${SHAPE%%:*} up / ${SHAPE##*:} down Mbit/s}) will become this Mac's IPv4 router:"
+echo "LeatOS ($PROFILE build${SHAPE:+, shaped ${SHAPE%%:*} up / ${SHAPE##*:} down Mbit/s}) will become this Mac's IPv4 router:"
 echo "  WAN bridged onto : $WAN_IF ($PORT, service '$SERVICE'); home gateway $HOME_GW"
 echo "  Mac changes      : routes for 1.0.0.0-255.255.255.255 (8 prefixes) via $ROUTER_LAN, DNS for '$SERVICE' -> $ROUTER_LAN$([[ $IPV4_ONLY == 1 ]] && echo ", IPv6 off")"
 echo "  undo             : automatic on exit/Ctrl-C/watchdog; manual: scripts/mac-internet.sh --restore"
 if [[ "$PORT" == Wi-Fi* ]]; then
   echo "  WARNING: bridging over Wi-Fi often fails (the access point drops the VM's MAC)."
-  echo "           If leatos gets no WAN lease, use an Ethernet adapter: --wan-if enX"
+  echo "           If LeatOS gets no WAN lease, use an Ethernet adapter: --wan-if enX"
 fi
 if [[ "$ASSUME_YES" != 1 ]]; then
   read -r -p "Continue? [y/N] " answer
@@ -188,12 +188,12 @@ fi
 KERNEL=target/aarch64-unknown-none/$PROFILE/leatos
 BEFORE=$(ifconfig -l)
 
-echo "== start leatos (WAN bridged on $WAN_IF, LAN on vmnet-host)"
+echo "== start LeatOS (WAN bridged on $WAN_IF, LAN on vmnet-host)"
 sudo -n env QEMU_BIN="$QEMU_BIN" QEMU_NET=mac-internet MAC_WAN_IF="$WAN_IF" QEMU_ACCEL="${QEMU_ACCEL:-hvf}" \
   QEMU_APPEND="$KERNEL_ARGS${EXTRA_ARGS:+ $EXTRA_ARGS}" scripts/qemu-run.sh "$KERNEL" >"$WORK/router.log" 2>&1 &
 ROUTER_PID=$!
 if ! wait_for "$WORK/router.log" "net wan0 .*dhcp lease" 30; then
-  echo "leatos got no WAN lease on $WAN_IF within 30 s."
+  echo "LeatOS got no WAN lease on $WAN_IF within 30 s."
   [[ "$PORT" == Wi-Fi* ]] && echo "This is the known Wi-Fi bridging limitation: try an Ethernet adapter (--wan-if enX)."
   tr -d '\r' <"$WORK/router.log" | tail -15
   exit 1
@@ -204,8 +204,8 @@ wait_for "$WORK/router.log" "leatos: boot ok" 20 || true
 
 find_new_lan_if "$BEFORE" "$LAN_NET" || { echo "no vmnet LAN interface with a $LAN_NET.x address appeared" >&2; exit 1; }
 [[ "$MAC_IP" != "$ROUTER_LAN" ]] || { echo "vmnet gave the Mac $ROUTER_LAN (clash)" >&2; exit 1; }
-echo "== Mac joined leatos's LAN: $MAC_IF = $MAC_IP"
-ping -c 1 -t 3 "$ROUTER_LAN" >/dev/null 2>&1 || { echo "leatos does not answer on $ROUTER_LAN; not switching" >&2; exit 1; }
+echo "== Mac joined LeatOS's LAN: $MAC_IF = $MAC_IP"
+ping -c 1 -t 3 "$ROUTER_LAN" >/dev/null 2>&1 || { echo "LeatOS does not answer on $ROUTER_LAN; not switching" >&2; exit 1; }
 
 # ---- switch: save state first, then change ------------------------------------------------
 orig_dns=$(networksetup -getdnsservers "$SERVICE" | tr '\n' ' ' | sed 's/ *$//')
@@ -216,7 +216,7 @@ mkdir -p "$(dirname "$STATE")"
 # BUILD= is informational (read by scripts/bufferbloat.sh to label results).
 printf 'SERVICE=%s\nDNS=%s\nIPV6=%s\nROUTES=split\nBUILD=%s\nSHAPE=%s\nARGS=%s\n' "$SERVICE" "$orig_dns" "$v6_state" "$PROFILE" "$SHAPE" "$EXTRA_ARGS" >"$STATE"
 
-echo "== switching this Mac to leatos"
+echo "== switching this Mac to LeatOS"
 for r in "${SPLIT_ROUTES[@]}"; do
   # shellcheck disable=SC2086 # "net mask" pair
   set -- $r
@@ -265,9 +265,9 @@ for probe in 1.1.1.1 9.9.9.9; do
   fi
 done
 if networksetup -getinfo "$SERVICE" | grep -q "^IPv6 IP address: [0-9a-f]"; then
-  info "IPv6 is active on '$SERVICE': IPv6 traffic bypasses leatos (use --ipv4-only)"
+  info "IPv6 is active on '$SERVICE': IPv6 traffic bypasses LeatOS (use --ipv4-only)"
 fi
-info "rebind protection: local names on your home LAN resolving to private addresses are refused by leatos's DNS"
+info "rebind protection: local names on your home LAN resolving to private addresses are refused by LeatOS's DNS"
 if [[ "$fails" == 0 ]]; then echo "MAC INTERNET: PASS"; else echo "MAC INTERNET: FAIL ($fails)"; fi
 if [[ "$MODE" == check ]]; then
   [[ "$fails" == 0 ]]; exit $?
@@ -288,7 +288,7 @@ misses=0
 while true; do
   sleep 5
   if ! sudo -n kill -0 "$ROUTER_PID" 2>/dev/null; then
-    echo "!! leatos exited: restoring network"; exit 1
+    echo "!! LeatOS exited: restoring network"; exit 1
   fi
   if ping -c 1 -t 2 "$ROUTER_LAN" >/dev/null 2>&1; then misses=0; else misses=$((misses + 1)); fi
   if [[ "$misses" -ge 3 ]]; then echo "!! leatos not answering: restoring network"; exit 1; fi

@@ -131,7 +131,7 @@ MARK="mark-before-reboot-$$"
 send "log mark $MARK"
 expect "log mark" "^marked"
 send "log disk 400"
-expect "log disk shows boot 1's boot log" "^---- boot 1: leatos "
+expect "log disk shows boot 1's boot log" "^---- boot 1: LeatOS "
 if echo "$OUT" | grep -aq -- "$MARK"; then fail "  ... the mark not on disk before the next batch"; else pass "  ... the mark not on disk before the next batch"; fi
 n=$(count "data            : boot recorded as batch")
 printf 'reboot\r' >&3
@@ -350,7 +350,7 @@ check "status: in use, its areas" "true 2 blocklst blob log ring" \
 check "  ... the disk has 2 partitions" "2 0xda 17 46" \
   "$(status partitions.1.n) $(status partitions.1.kind) $(status partitions.1.from_mib) $(status partitions.1.mib)"
 check "create again: refused" "409" "$(post create)"
-check "GET /api/log/disk: this boot's boot log on the new partition" "200 ---- boot 1: leatos" \
+check "GET /api/log/disk: this boot's boot log on the new partition" "200 ---- boot 1: LeatOS" \
   "$(code -u "$AUTH" "$URL/api/log/disk") $(json "$WORK/resp" text | head -1 | cut -c1-19)"
 check "  ... all there is (no older page)" "None" "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["older"])' "$WORK/resp" 2>/dev/null || true)"
 check "  ... not without the password" 401 "$(code "$URL/api/log/disk")"

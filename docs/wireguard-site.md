@@ -4,7 +4,7 @@ Status: done 2026-12-07 (QEMU, Proxmox), the endpoint by name too.
 
 Two sites' networks reach each other through a WireGuard peer, without NAT: a host at home
 talks to `192.168.2.5` in the office with its own address, and the office's router sees it.
-The other end is another leatos (the same config there, mirrored) or Linux. Built on M12
+The other end is another LeatOS (the same config there, mirrored) or Linux. Built on M12
 (docs/wireguard.md) and M23 (docs/wireguard-uplink.md); the uplink takes the internet through
 a peer, this takes only the peer's subnets.
 
@@ -64,7 +64,7 @@ Hint at the peers' Allowed IPs: a subnet there is routed to the peer (site-to-si
   uplink's; here 10.77.0.1 on its loopback); the client reaches it and the ISP sees the
   client's own LAN address. Control: without the subnet in `allowed_ips` the client's packet
   leaves through the WAN and the check fails.
-- Proxmox: two leatos routers with a network each, both directions, the peers' zones.
+- Proxmox: two LeatOS routers with a network each, both directions, the peers' zones.
 
 ## 6. Endpoint by name
 

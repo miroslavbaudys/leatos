@@ -53,7 +53,7 @@ environment variables:
 | `QEMU_NIC` | `virtio` | NIC model for WAN and LAN: `igb` = QEMU's Intel 82576, driven by the igb driver written for the apu4's i211 (pinned to slots 4 and 6, more LAN ports 8, a, c: each igb reserves SR-IOV VF functions at devfn + 0x80) |
 | `QEMU_NIC_SWAP` | `0` | `user` or `lab` mode: `1` = the LAN NIC (MAC `:02`) before the WAN NIC (`:01`) in PCI order, for ports by MAC (the lab's `LAB_NIC_SWAP`) |
 | `QEMU_WAN_MAC` | `52:54:00:00:00:01` | the WAN NIC's MAC address |
-| `QEMU_WAN_HOSTFWD` | unset | with `QEMU_NET=user`: forward a host port to the router's WAN, e.g. `tcp:127.0.0.1:8080-:80` (management interface; boot with `mgmt=wan`). QEMU's forward listens with a queue of 1 (`netstat -Lan`: `0/0/1`): the web page's parallel requests sometimes fail at once in the browser ("Failed to fetch", e.g. "Could not load the configuration") without reaching the router; not a leatos fault (checked 2026-12-04 with a WAN capture) |
+| `QEMU_WAN_HOSTFWD` | unset | with `QEMU_NET=user`: forward a host port to the router's WAN, e.g. `tcp:127.0.0.1:8080-:80` (management interface; boot with `mgmt=wan`). QEMU's forward listens with a queue of 1 (`netstat -Lan`: `0/0/1`): the web page's parallel requests sometimes fail at once in the browser ("Failed to fetch", e.g. "Could not load the configuration") without reaching the router; not a LeatOS fault (checked 2026-12-04 with a WAN capture) |
 | `QEMU_PCAP_DIR` | unset | with `QEMU_NET=user`, write `wan.pcap` and `lan.pcap` |
 | `QEMU_EXTRA` | unset | extra arguments passed to QEMU |
 
@@ -102,9 +102,9 @@ gdb target/aarch64-unknown-none/debug/leatos -ex 'target remote :1234'
 Useful QEMU options: `QEMU_EXTRA="-d int,guest_errors -D qemu.log"` logs
 exceptions and invalid guest accesses (TCG only).
 
-## Lab: client VM + leatos + ISP VM (`scripts/lab-test.sh`)
+## Lab: client VM + LeatOS + ISP VM (`scripts/lab-test.sh`)
 ```
-[client VM]  ──LAN──  [leatos]  ──WAN──  [ISP VM]
+[client VM]  ──LAN──  [LeatOS]  ──WAN──  [ISP VM]
 Alpine 3.24           192.168.1.1/24       203.0.113.1/24
 52:54:00:00:00:10     WAN by DHCP from ISP udhcpd (lease .10–.20), httpd (+CGI), dnsd
 udp :10004<->:10003   udp :10005<->:10006  (QEMU -netdev dgram: no root needed)
@@ -122,12 +122,12 @@ negative controls is in docs/lab-tests.md:
 
 | Area | Check |
 |---|---|
-| DHCP | lease from leatos (address, router, DNS, domain) |
+| DHCP | lease from LeatOS (address, router, DNS, domain) |
 | DNS | `nas.home.arpa` (static), `router.home.arpa`, own DHCP hostname, reverse PTR, NXDOMAIN for unknown `.home.arpa`, **upstream** `isp.example` via the ISP's dnsd |
 | Router | ping 192.168.1.1 |
 | NAT | HTTP to the ISP; the ISP sees the router's **WAN address** as source (`/cgi-bin/ip`) |
 | ICMP | ping through NAT (echo identifier translation) |
-| TTL / ICMP errors | `traceroute`: hop 1 = leatos's time-exceeded; hop 2 = the ISP's port-unreachable, **NAT-translated back** |
+| TTL / ICMP errors | `traceroute`: hop 1 = LeatOS's time-exceeded; hop 2 = the ISP's port-unreachable, **NAT-translated back** |
 | Conntrack | 20 sequential TCP connections |
 | Shaper (M6) | router boots with `shape_up=shape_down=10000`. The client downloads 5 MB and uploads 20 × 120 KB (byte counts verified by the ISP's sink); both must land in 8.0–10.5 Mbit/s, and the pings to the ISP *during* the download must wait in the download's queue (the router's own count, `/api/status` `delay`) under 1 ms on average and under a quarter of the download's packets (flow isolation; `LAB_ROUTER_ARGS=qdisc=codel` fails it; invalid if the download built no queue of 2 ms). Not the ping's round trip: that also holds the VMs' wake-up and, on x86_64 (TCG), the emulated router's CPU time. `LAB_SHAPE_KBIT=0 LAB_EXPECT_KBIT=10000` is the negative control (must fail). This busybox's `wget --post-file` sends no body, hence `--post-data` chunks. |
 | DNS cache | prefetch (ISP TTL 12 s) and serve-stale with the ISP's DNS stopped, EDE 3 on a crafted EDNS query |
@@ -140,13 +140,13 @@ WAN/LAN pcaps), `LAB_KEEP_LOGS=1`, `QEMU_ACCEL=tcg`, `LAB_TIMEOUT=120`,
 `LAB_ROUTER_ARGS="..."` (extra boot arguments). Open: flent/irtt load
 tests for CAKE.
 
-## Your Mac on leatos's LAN (`scripts/mac-lab.sh`)
+## Your Mac on LeatOS's LAN (`scripts/mac-lab.sh`)
 ```
-MacBook ──bridgeN (vmnet-host)── [leatos LAN 192.168.1.1]
-                                 [leatos WAN] ──udp── [ISP VM 203.0.113.1]
+MacBook ──bridgeN (vmnet-host)── [LeatOS LAN 192.168.1.1]
+                                 [LeatOS WAN] ──udp── [ISP VM 203.0.113.1]
 ```
-The Mac joins leatos's LAN through macOS **vmnet-host**. **Only lab traffic
-goes through leatos:** the script adds one route (203.0.113.0/24 via
+The Mac joins LeatOS's LAN through macOS **vmnet-host**. **Only lab traffic
+goes through LeatOS:** the script adds one route (203.0.113.0/24 via
 192.168.1.1) and scoped DNS resolvers for `*.home.arpa` / `*.example`
 (`/etc/resolver/`). Your normal internet keeps using Wi-Fi or Ethernet.
 Everything is removed on exit (Ctrl-C), including VMs, the route, and the
@@ -161,33 +161,33 @@ scripts/mac-lab.sh --check   # start + checks, tear down; exit 1 on failure
   ISP VM doesn't).
 - vmnet-host runs its own small DHCP service on the segment. The script sets
   its range to 192.168.1.2–9 (`MAC_LAN_RANGE`), so the Mac's side gets
-  **192.168.1.2**, clear of leatos (.1) and its DHCP pool (.100–.199). The
-  Mac is therefore statically addressed on this LAN; leatos's DHCP server is
+  **192.168.1.2**, clear of LeatOS (.1) and its DHCP pool (.100–.199). The
+  Mac is therefore statically addressed on this LAN; LeatOS's DHCP server is
   tested by the VM lab.
 - The script refuses to start if the Mac already uses 192.168.1.0/24 or 203.0.113.0/24.
-- Checks from the Mac: ping leatos; `dig` for `nas.home.arpa` and upstream
+- Checks from the Mac: ping LeatOS; `dig` for `nas.home.arpa` and upstream
   `isp.example`; the macOS resolver for `router.home.arpa`; curl through NAT; the
   NATed source as seen by the ISP; ping and traceroute through NAT. A
   firewall probe into the Mac is informational only (the macOS application
   firewall could also block it; the VM lab has the rigorous check).
 - Useful while it runs: `sudo tcpdump -ni bridgeN` or Wireshark on
-  `bridgeN` to watch leatos's traffic; `tail -f <logs>/router.log` for the console.
+  `bridgeN` to watch LeatOS's traffic; `tail -f <logs>/router.log` for the console.
 
-## Your Mac's internet through leatos (`scripts/mac-internet.sh`, "Level 3")
+## Your Mac's internet through LeatOS (`scripts/mac-internet.sh`, "Level 3")
 ```
-MacBook ──bridgeN (vmnet-host, 192.168.1.2)── [leatos LAN 192.168.1.1]
-                                              [leatos WAN] ══ vmnet-bridged on enX ══ home router → internet
+MacBook ──bridgeN (vmnet-host, 192.168.1.2)── [LeatOS LAN 192.168.1.1]
+                                              [LeatOS WAN] ══ vmnet-bridged on enX ══ home router → internet
 ```
 ```sh
 scripts/mac-internet.sh                  # confirm, switch, run checks, stay up (Ctrl-C restores)
 scripts/mac-internet.sh --check --yes    # switch, run checks, restore, exit code = result
 scripts/mac-internet.sh --wan-if en7     # bridge onto a specific interface (e.g. USB Ethernet)
-scripts/mac-internet.sh --ipv4-only      # turn the Mac's IPv6 off (only IPv4 is routed via leatos)
-scripts/mac-internet.sh --release        # optimised leatos build (faster datapath)
+scripts/mac-internet.sh --ipv4-only      # turn the Mac's IPv6 off (only IPv4 is routed via LeatOS)
+scripts/mac-internet.sh --release        # optimised LeatOS build (faster datapath)
 scripts/mac-internet.sh --release --shape 42:50   # shape upload/download (Mbit/s) below the line rate
 scripts/mac-internet.sh --restore        # undo a previous run (after a crash, kill -9, reboot)
 ```
-- **WAN:** `vmnet-bridged` puts leatos's WAN NIC (52:54:00:00:00:01) directly
+- **WAN:** `vmnet-bridged` puts LeatOS's WAN NIC (52:54:00:00:00:01) directly
   on your home network, where it gets its own DHCP lease (double NAT). It
   must be layer-2 bridged: a slirp or `vmnet-shared` WAN would route through
   the Mac itself and loop.
@@ -205,19 +205,19 @@ scripts/mac-internet.sh --restore        # undo a previous run (after a crash, k
   Mac ARPed for the destination itself ("Host is down"), while `128.0.0.0/1`
   worked. The split routes avoid the `0.0.0.0` key. After adding, test
   addresses across the space are verified, and the script restores at once if
-  any doesn't route via leatos. DNS for the active service is set to
+  any doesn't route via LeatOS. DNS for the active service is set to
   192.168.1.1, and with `--ipv4-only`, IPv6 is turned off.
 - **Safety:**
   - it asks for confirmation;
-  - it switches only after leatos has a WAN lease and answers on the LAN;
+  - it switches only after LeatOS has a WAN lease and answers on the LAN;
   - the original DNS/IPv6 settings go to `lab/cache/mac-internet.state` *before* any change;
   - it restores on exit, Ctrl-C or error, and via `--restore` (a stale state file blocks new runs until restored);
-  - a **watchdog** restores the network if leatos exits or stops answering for ~15 s.
-- **Checks:** the route for 1.1.1.1 goes via leatos; traceroute hop 1 =
-  leatos, hop 2 = home router; system DNS resolves through leatos;
+  - a **watchdog** restores the network if LeatOS exits or stops answering for ~15 s.
+- **Checks:** the route for 1.1.1.1 goes via LeatOS; traceroute hop 1 =
+  LeatOS, hop 2 = home router; system DNS resolves through LeatOS;
   `router.home.arpa`; HTTPS to example.com; ping 1.1.1.1.
 - **Known limits:**
-  - IPv6 traffic bypasses leatos unless you use `--ipv4-only`;
+  - IPv6 traffic bypasses LeatOS unless you use `--ipv4-only`;
   - DNS rebind protection refuses home-LAN names that resolve to private addresses;
   - QEMU-on-macOS timer slack (see above) adds latency jitter.
 

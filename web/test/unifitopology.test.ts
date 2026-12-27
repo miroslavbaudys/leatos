@@ -29,7 +29,7 @@ const view = (o: Partial<View> = {}): View => ({ mode: "count", open: new Set(),
 
 test("who hangs on whom: by port, by mesh, at the router; clients where they are heard", () => {
   const t = of(devices());
-  assert.deepEqual(text(t.root), ["", "leatos", ["lan0", "Switch",
+  assert.deepEqual(text(t.root), ["", "LeatOS", ["lan0", "Switch",
     ["2", "Flex", ["2", m("b4")]], ["3", "Hall", ["", "2 Wi-Fi clients"], ["mesh", "Garden"]], ["4", "tv"], ["5", "2 devices"]]]);
   assert.deepEqual(t.away.map((d) => d.hostname), ["Attic"]);
   // The blocked port is not the way to the Flex, though fewer devices are heard there.
@@ -61,7 +61,7 @@ test("two switches that each see the other below them", () => {
   const all = [dev(SW, "A", { ports: [port(2, { connected: [FLEX] })] }), dev(FLEX, "B", { ports: [port(3, { connected: [SW] })] })];
   const t = of(all, []), names: string[] = [], walk = (n: Node) => { names.push(n.name); n.kids.forEach(walk); };
   walk(t.root);
-  assert.deepEqual(names.sort(), ["A", "B", "leatos"], "each once");
+  assert.deepEqual(names.sort(), ["A", "B", "LeatOS"], "each once");
 });
 
 const clash = (l: Layout) => { const b = [...l.boxes.values()]; return b.flatMap((p, i) => b.slice(i + 1).filter((q) => p.x < q.x + l.w && q.x < p.x + l.w && p.y < q.y + q.h && q.y < p.y + p.h).map((q) => `${p.n.name}/${q.n.name}`)); };
@@ -109,7 +109,7 @@ test("the tab: asked for only while it is shown; folds, unfolds, says what is wr
     press("Hide what hangs on it: Hall"); await wait();
     assert.ok(!names().includes("Garden"));
     press("Show what hangs on it: Hall"); press("Devices only"); await wait();
-    assert.deepEqual(names().sort(), ["Flex", "Garden", "Hall", "Switch", "leatos"]);
+    assert.deepEqual(names().sort(), ["Flex", "Garden", "Hall", "LeatOS", "Switch"]);
     press("Clients counted");
     ok = false;
     const now = Date.now; Date.now = () => now() + 11_000;

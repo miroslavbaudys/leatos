@@ -105,7 +105,7 @@ pub fn render(payload: &[u8], out: &mut String) {
         None => out.push_str(&text),
         Some(i) => {
             if i.kind == "boot" {
-                out.push_str(&format!("---- boot {}: leatos {} ({}) ----\n", i.boot, i.build, i.arch));
+                out.push_str(&format!("---- boot {}: LeatOS {} ({}) ----\n", i.boot, i.build, i.arch));
             }
             if i.lost > 0 {
                 out.push_str(&format!(
@@ -193,7 +193,7 @@ mod tests {
         render(&p, &mut out);
         assert_eq!(
             out,
-            "---- boot 7: leatos abc123 (x86_64) ----\n\
+            "---- boot 7: LeatOS abc123 (x86_64) ----\n\
              2025-12-05T14:49:01.603Z   ntp : synced\n\
              no stamp\n\
              2025-12-05T14:47:46.604Z boot\n"

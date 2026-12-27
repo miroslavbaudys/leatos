@@ -83,12 +83,12 @@ BEFORE=$(ifconfig -l)
 echo "== start ISP VM ($ISP)"
 start_isp "$WAN_PORT" "$WORK/isp.log"
 
-echo "== start leatos (LAN on vmnet-host, as root)"
+echo "== start LeatOS (LAN on vmnet-host, as root)"
 sudo -n env QEMU_BIN="$QEMU_BIN" QEMU_NET=mac LAB_WAN_PORT="$WAN_PORT" QEMU_ACCEL="$QEMU_ACCEL" \
   scripts/qemu-run.sh target/aarch64-unknown-none/debug/leatos >"$WORK/router.log" 2>&1 &
 ROUTER_PID=$!
 if ! wait_for "$WORK/router.log" "leatos: boot ok" 40; then
-  echo "leatos did not boot:"; tr -d '\r' <"$WORK/router.log" | tail -30; exit 1
+  echo "LeatOS did not boot:"; tr -d '\r' <"$WORK/router.log" | tail -30; exit 1
 fi
 tr -d '\r' <"$WORK/router.log" | grep -E "net wan0 .*lease" | sed 's/^/  /'
 
@@ -100,9 +100,9 @@ if [[ -z "$MAC_IF" ]]; then
   exit 1
 fi
 if [[ "$MAC_IP" == "$ROUTER_LAN" ]]; then
-  echo "mac-lab: vmnet gave the Mac $ROUTER_LAN, which clashes with leatos" >&2; exit 1
+  echo "mac-lab: vmnet gave the Mac $ROUTER_LAN, which clashes with LeatOS" >&2; exit 1
 fi
-echo "== Mac joined leatos's LAN: $MAC_IF = $MAC_IP"
+echo "== Mac joined LeatOS's LAN: $MAC_IF = $MAC_IP"
 
 # ---- route + scoped DNS for the lab only -------------------------------------------------
 sudo -n route -n add -net "$ISP/24" "$ROUTER_LAN" >/dev/null
@@ -115,7 +115,7 @@ if head -1 "$f" 2>/dev/null | grep -qF -e "$MARKER" -e "$OLD_MARKER"; then sudo 
 for domain in home.arpa example; do
   f="/etc/resolver/$domain"
   if [[ -e "$f" ]] && ! head -1 "$f" | grep -qF -e "$MARKER" -e "$OLD_MARKER"; then
-    info "$f exists and is not ours: left untouched (*.$domain won't use leatos)"
+    info "$f exists and is not ours: left untouched (*.$domain won't use LeatOS)"
     continue
   fi
   printf '%s\nnameserver %s\n' "$MARKER" "$ROUTER_LAN" | sudo -n tee "$f" >/dev/null

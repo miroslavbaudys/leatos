@@ -65,7 +65,7 @@ enum Stop {
 /// else waits for the user to power off.
 pub fn run(pci: Option<&mut Pci>) -> ! {
     println!();
-    println!("install: leatos installer (docs/install.md)");
+    println!("install: LeatOS installer (docs/install.md)");
     match install(pci) {
         Ok(()) => {
             println!("install: done. Remove the install medium (USB stick / ISO); rebooting in 5 s");

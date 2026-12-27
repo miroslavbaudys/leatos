@@ -233,8 +233,8 @@ impl Agent {
                 let (version, build) = guest.version();
                 json!({
                     "id": "leatos",
-                    "name": "leatos",
-                    "pretty-name": format!("leatos {version}"),
+                    "name": "LeatOS",
+                    "pretty-name": format!("LeatOS {version}"),
                     "version": version,
                     "version-id": version,
                     "kernel-release": version,

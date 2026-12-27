@@ -1,10 +1,10 @@
-# leatos as a KVM / Proxmox VE guest (plan)
+# LeatOS as a KVM / Proxmox VE guest (plan)
 
 Status (2026-12-04): **done** (roadmap M13 closed 2026-12-04; step 10's `EVENT_IDX` and step 11
 are Later). Planned 2026-11-24; done in QEMU since: Proxmox's device layout (§1.1), ports
 by MAC (step 6), the screen console (step 8), install from the ISO, and UEFI boot (M18,
 docs/uefi-and-pie.md), entropy in a VM (step 1), the power button (step 3), the guest agent (step
-4), PCI on i440fx (step 5). First real Proxmox VE host 2026-12-02 (§1.2): leatos boots as a VM
+4), PCI on i440fx (step 5). First real Proxmox VE host 2026-12-02 (§1.2): LeatOS boots as a VM
 (SeaBIOS and OVMF), agent and shutdown work, smoke and lab pass under KVM; the spin window is 0
 under KVM, the cores' counters agree, the TSC frequency comes from CPUID when stated (step 2);
 the setup guide (§3, step 7) was followed there end to end. 2026-12-03 (§1.3): virtio-net
@@ -14,7 +14,7 @@ the home router; a VM is a second instance or a test bed.
 
 ## 1. Where things stand
 
-What already works for a q35 guest (QEMU supplies it all, leatos has the drivers):
+What already works for a q35 guest (QEMU supplies it all, LeatOS has the drivers):
 
 - `scripts/qemu-run.sh` picks `-accel kvm -cpu host` on an x86_64 Linux host with `/dev/kvm`.
 - Boot: SeaBIOS → Limine BIOS → Multiboot2, the apu4 image path (`LEATOS_BOOT=limine`); OVMF
@@ -81,7 +81,7 @@ Results with it (2026-11-28, TCG):
 ### 1.2 First real Proxmox run (2026-12-02)
 
 Host: Proxmox VE 9.3.1 (kernel 7.0.14-30-pve, QEMU 11.1), Intel N100 (4 cores, no SMT, VT-x,
-VT-d), 16 GB, two Realtek RTL8111 (no leatos driver: virtio only, no passthrough). Test
+VT-d), 16 GB, two Realtek RTL8111 (no LeatOS driver: virtio only, no passthrough). Test
 bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
 
 - **VM per §3** (q35, SeaBIOS, `virtio0` from an `build-image.sh --uefi` image via `qm
@@ -95,7 +95,7 @@ bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
 - **OVMF:** Proxmox's default `efidisk0` (`pre-enrolled-keys=1`, `ms-cert=2023k`) has Secure
   Boot on: OVMF refuses `leatos-efi` ("Access Denied -- rejected probably by Secure Boot").
   With `pre-enrolled-keys=0` it boots (PIE offset +0x1700000); OVMF puts the 64-bit BARs at
-  ~448 GiB (0x70_xxxx_xxxx), which leatos maps and uses.
+  ~448 GiB (0x70_xxxx_xxxx), which LeatOS maps and uses.
 - **Tests on the host** (repo copy, Rust installed; `LEATOS_ARCH=x86_64 QEMU_ACCEL=kvm`; the
   Alpine lab VMs are aarch64, so they run under TCG): `smoke-test.sh` passes every case;
   `lab-test.sh` passes with `QEMU_SMP=1` and `=3` (63 checks; 3 cores: download on core 0,
@@ -115,7 +115,7 @@ bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
   Every loaded phase carried its load (100 Mbit/s UDP; 194–241 Mbit/s TCP). KVM wakes a
   halted vCPU fast enough: 0 costs no latency and saves the idle spin, so 0 is now the default
   under KVM. The TCP ceiling of ~220 Mbit/s was not the load generator, as first written here,
-  but leatos's virtio-net driver (§1.3).
+  but LeatOS's virtio-net driver (§1.3).
 - **TSC across cores** (the boot-time counter check, docs/smp.md): the host itself has an
   invariant TSC (`constant_tsc`, `nonstop_tsc`, `tsc_known_freq`, 806.4 MHz; Linux's
   clocksource `tsc`). In the guest every core agrees with core 0 within the round trip: a VM
@@ -139,7 +139,7 @@ bridges without ports: `vmbr8` (test ISP), `vmbr9` (test LAN). Build 2224d43.
 ### 1.3 Throughput and bufferbloat on the host (2026-12-03)
 
 Moving the WAN cable to the host was not an option, so: test VMs and network namespaces on the
-isolated bridges, plus one leatos VM behind the apu4. `scripts/proxmox-bench.sh` (run on the
+isolated bridges, plus one LeatOS VM behind the apu4. `scripts/proxmox-bench.sh` (run on the
 host) repeats the first two: `forward` (throughput) and `bloat` (the emulated line and its
 negative control).
 
@@ -154,7 +154,7 @@ negative control).
   | + ring interrupts off instead of MSI-X masking | 1083 / 1090 | 1514 / 1492 |
   | + TX limit 32 frames (now) | 2362 / 2347 | 1994 / 2000 |
 
-  Debian 13 forwarding in the same VM layout delivered all of 900 Mbit/s UDP while leatos
+  Debian 13 forwarding in the same VM layout delivered all of 900 Mbit/s UDP while LeatOS
   delivered 63, so the host was never the limit. `perf kvm stat` showed why: every kick ran
   virtio-drivers' `notify`, which writes `queue_select` and reads `queue_notify_off` (two
   exits to QEMU's userspace, 7–10 µs each, ~60k/s per NIC), and every poll masked and unmasked
@@ -173,7 +173,7 @@ negative control).
   Shaped, the line's queue averaged ≤ 3 kB (the VM's CAKE held it); unshaped it filled
   (download bounded by TCP's window at ~0.6 MB, upload 12 MB). The 900/900 line was out of
   reach before step 10.
-- **The real ISP** (double NAT): the leatos VM's WAN on `vmbr0` behind the apu4, its LAN on
+- **The real ISP** (double NAT): the LeatOS VM's WAN on `vmbr0` behind the apu4, its LAN on
   `vmbr9` (10.77.0.1/24), shaped 80/15 below the apu4's 98/18; a Debian 13 VM on `vmbr9` ran
   `scripts/bufferbloat.sh` (made Linux-ready for this). 3 runs: A+ / A+, added ≤ 0.3 ms, 72 /
   14.5 Mbit/s. The apu4's and the VM's shaper counters per run proved where the queue was:
@@ -207,11 +207,11 @@ Proxmox VE 9.3 offers no NVMe in its GUI or `qm set`; QEMU's `-device nvme` goes
 - **KVM only.** TCG is for tests (docs/qemu.md: "functional, not performance").
 - **Always shape below the line rate.** virtio-net's ring empties into the host at once; the
   queue then builds in the host (tap `txqueuelen` 1000, bridge, physical NIC qdisc), which
-  leatos cannot see. Shaping keeps those queues empty (docs/bufferbloat-cake.md §3.1).
+  LeatOS cannot see. Shaping keeps those queues empty (docs/bufferbloat-cake.md §3.1).
 - **Pin the vCPUs** (Proxmox `affinity:`), ≥ 3 cores to keep the M11 split (download, upload,
   services) on their own host cores; nothing else on them.
 - **Passthrough beats virtio** for latency and keeps raw WAN frames off the host, but only for a
-  NIC leatos has a driver for.
+  NIC LeatOS has a driver for.
 - **WAN bridge without a host IP**; Proxmox management on the LAN bridge with a static address.
 - Proof is `scripts/bufferbloat.sh` on the real line in the VM, compared with the apu4 (A+ at
   90/18), with its validity checks.
@@ -236,15 +236,15 @@ stopped on `qm shutdown` in 1.2 s.
           bridge-fd 0
   ```
 
-  PPPoE on a VLAN: `--wan-tag 848` (`tag=848` on `net0`), or tag inside leatos
+  PPPoE on a VLAN: `--wan-tag 848` (`tag=848` on `net0`), or tag inside LeatOS
   (`wan.vlan`) on an untagged bridge.
 - **LAN:** a bridge to the LAN switch, usually the host's own `vmbr0`. Give the host a static
-  address there (outside leatos's DHCP pool), so it does not depend on the router it runs.
-- Up to three LAN bridges (`lan0`–`lan2`); leatos uses at most 4 ports.
+  address there (outside LeatOS's DHCP pool), so it does not depend on the router it runs.
+- Up to three LAN bridges (`lan0`–`lan2`); LeatOS uses at most 4 ports.
 - **None** with `--wan-only`: a WireGuard gateway with one NIC, as on a VPS
   (docs/wireguard.md §12). Seed its `[wireguard]` section with `--config`.
 
-### 3.2 Get leatos
+### 3.2 Get LeatOS
 
 - **Installer ISO** (from the GUI, no host shell needed):
   `scripts/build-image.sh --iso --uefi --out leatos-install.iso`, uploaded to the host's ISO
@@ -280,7 +280,7 @@ What it sets, and the same in the GUI:
 | VirtIO RNG | `rng0: source=/dev/urandom` | entropy |
 | Watchdog | `watchdog: model=i6300esb,action=reset` (CLI only) | a hung VM resets |
 | Boot order | the disk, then the CD (set **after** the disk exists: given in the same `qm set`, Proxmox replaced it with `net0;ide2`) | an empty disk is skipped, so the installer starts; afterwards the disk boots |
-| Start at boot | on, order 1, shutdown timeout 30 s | leatos stops in ~1 s (ACPI button or agent) |
+| Start at boot | on, order 1, shutdown timeout 30 s | LeatOS stops in ~1 s (ACPI button or agent) |
 | Optional | `affinity: 1-3` (pin the vCPUs, §2); `args: -cpu host,+invtsc,+kvm_pv_eoi,+kvm_pv_unhalt` (invariant TSC; not needed for the exact TSC frequency since kvmclock gives it; blocks live migration; Proxmox's `cpu: flags=` refuses `invtsc`) | |
 
 ### 3.4 Install and first steps
@@ -341,10 +341,10 @@ watchdog: model=i6300esb,action=reset
 ```
 
 - Passthrough instead of `net0`: `hostpci0: 0000:xx:00.0,pcie=1` (q35, IOMMU on, i210/i211
-  only: leatos's NIC drivers are virtio-net and igb).
+  only: LeatOS's NIC drivers are virtio-net and igb).
 - Live migration (virtio only): a common CPU type instead of `host`, no `invtsc`.
 - Checked on the first real host (§1.2): OVMF places 64-bit BARs above 4 GiB (~448 GiB) and
-  leatos uses them; port order follows `net0`, `net1`.
+  LeatOS uses them; port order follows `net0`, `net1`.
 
 ### 3.6 An NVMe disk
 
@@ -360,7 +360,7 @@ args: -drive file=/var/lib/vz/images/120/nvme.raw,if=none,id=drive-nvme0,format=
 (one line in the config). `bootindex=50` puts it before Proxmox's own boot devices (100 and up;
 an empty disk is skipped, so the installer CD starts). Proxmox does not manage the file: it is in
 no backup, `qm destroy` leaves it, and `qm move-disk` / migration do not know it. Use it to try
-leatos on NVMe or to mirror a box that has only NVMe; for a production VM a VirtIO Block disk is
+LeatOS on NVMe or to mirror a box that has only NVMe; for a production VM a VirtIO Block disk is
 the managed choice. The NVMe disk's PCI address is `00:01.0` on q35 and `00:02.0` on i440fx
 (`install_target=`). Checked on the host: §1.4.
 
@@ -385,7 +385,7 @@ the managed choice. The NVMe disk's PCI address is `00:01.0` on q35 and `00:02.0
    (KVM)`), window 0 under KVM: measured on Proxmox (§1.2), no latency cost, 9 % of a host core
    saved idle; `idle_spin_us=` still overrides. aarch64 cannot tell KVM from HVF through
    `virt`'s DTB and keeps 4 ms.
-   **TSC agreement across cores** ✅ (2026-12-02): leatos reads the raw TSC on every core, and a
+   **TSC agreement across cores** ✅ (2026-12-02): LeatOS reads the raw TSC on every core, and a
    KVM guest is not guaranteed synchronized TSCs: an x86_64 cloud VPS (AMD EPYC, KVM, Ubuntu
    22.04, 2026-11-30) logs `tsc: Marking TSC unstable due to TSCs unsynchronized` and runs on
    kvm-clock. So at bring-up core 0 now bounds each core's counter offset by ping-pong
@@ -560,5 +560,5 @@ Linux host.
 - TSC agreement on this host: checked at boot (§1.2) and, since 2026-12-04, hourly at run time
   (step 2), logged on a change; a VM left running on the host for days would answer whether it
   holds (vCPUs moving between host cores, host suspend): not run yet.
-- Is leatos on Proxmox ever the main router? The router's uptime becomes the host's (Proxmox
+- Is LeatOS on Proxmox ever the main router? The router's uptime becomes the host's (Proxmox
   updates, reboots); until then the apu4 stays it.

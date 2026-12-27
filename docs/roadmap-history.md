@@ -203,7 +203,7 @@ main / guest / IoT), **firewall zones** between them (guest → internet only, I
 all VLANs behind **one shared WAN shaper** so CAKE's host fairness spans every network; tags in
 software first (works on virtio, testable in the lab), i211 tag offload later
 
-**Done when:** leatos routes on the apu4 between modem and LAN: smoke and lab checks on hardware,
+**Done when:** LeatOS routes on the apu4 between modem and LAN: smoke and lab checks on hardware,
 real-line `bufferbloat.sh` with CAKE at the line rate, VLAN separation checked in the lab and on
 hardware (with a negative control: a guest client must fail to reach main), no hidden NIC queue
 (ring bytes bounded), 72 h soak
@@ -213,7 +213,7 @@ hardware (with a negative control: a guest client must fail to reach main), no h
 **Status:** ⏳ in progress: **igb driver ✅ on QEMU (2026-11-10)**: QEMU's 82576 (`QEMU_NIC=igb`)
 passes smoke + full lab on aarch64 (INTx) and x86_64 (MSI-X); i210/i211 IDs wired, untested on
 hardware. Boot image ✅ in QEMU (2026-11-14): `scripts/build-image.sh` (MBR + FAT32 + Limine BIOS,
-Multiboot2 entry next to PVH), SeaBIOS → Limine → leatos smoke-tested (`LEATOS_BOOT=limine`).
+Multiboot2 entry next to PVH), SeaBIOS → Limine → LeatOS smoke-tested (`LEATOS_BOOT=limine`).
 **First boot on the apu4 ✅ (2026-11-14)**: coreboot ACPI/MCFG (64 buses), spurious PIC IRQ 7 fixed
 (PICs remapped to 224–239), all four i211 found, wan0 link 1000/full, DHCP lease and gateway ping on
 the real line. **Management web interface + in-RAM upgrade ✅ (QEMU)**: `net::mgmt` (status page/API,
@@ -276,8 +276,8 @@ forwarder shards (no shared lock between directions)
 
 ## Mac integration
 
-**Scope:** **Mac integration** (`scripts/mac-lab.sh`: Mac on leatos's LAN;
-`scripts/mac-internet.sh`: Mac's real IPv4 internet through leatos, WAN bridged on Wi-Fi)
+**Scope:** **Mac integration** (`scripts/mac-lab.sh`: Mac on LeatOS's LAN;
+`scripts/mac-internet.sh`: Mac's real IPv4 internet through LeatOS, WAN bridged on Wi-Fi)
 
 **Done when:** both `--check` runs pass on the developer's MacBook
 
@@ -320,7 +320,7 @@ button, QEMU guest agent over ISA serial (`crates/proto-qga`), PCI without MCFG 
 MAC, VM image + setup guide; later screen console, virtio-scsi, `EVENT_IDX`, i350/igc for
 passthrough
 
-**Done when:** leatos routes in a Proxmox VM: smoke + lab with `QEMU_ACCEL=kvm`, real-line
+**Done when:** LeatOS routes in a Proxmox VM: smoke + lab with `QEMU_ACCEL=kvm`, real-line
 `bufferbloat.sh` comparable to the apu4, clean shutdown and IPs shown through the Proxmox GUI
 
 **Estimate:** 4–8 wk
@@ -412,10 +412,10 @@ full 72 h soak
 ## M16
 
 **Scope:** **Installer** (docs/install.md): a Limine hybrid ISO (CD in a VM, `dd` to a USB stick)
-loads leatos plus the install image as a Multiboot2 module; `install` mode writes it to a disk
-leatos has a driver for (virtio-blk, SD, new **AHCI** driver for the apu4 mSATA and Proxmox SATA)
+loads LeatOS plus the install image as a Multiboot2 module; `install` mode writes it to a disk
+LeatOS has a driver for (virtio-blk, SD, new **AHCI** driver for the apu4 mSATA and Proxmox SATA)
 after a console confirmation, keeping the target's config; extent image format (zeros for unlisted
-sectors, hash checked); store ID + `store_id=` so two leatos disks never mix
+sectors, hash checked); store ID + `store_id=` so two LeatOS disks never mix
 
 **Done when:** `install-test.sh` (ISO as CD and USB stick, virtio-blk + AHCI targets, negative
 controls); a Proxmox VM installed from the GUI; the apu4 installed to mSATA from a stick

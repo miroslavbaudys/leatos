@@ -679,7 +679,7 @@ impl Unifi {
         let untested = report.and_then(support).is_some_and(|s| s == Support::Untested);
         if untested && !dev.untested {
             self.control.unconfigure(mac);
-            self.problems.insert(mac, "leatos was never tried with this model".into());
+            self.problems.insert(mac, "LeatOS was never tried with this model".into());
             return;
         }
         let check = self.control.first(mac, untested, now());

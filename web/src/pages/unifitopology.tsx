@@ -35,7 +35,7 @@ const byName = (a: Member, b: Member) => Number(!!a.guess) - Number(!!b.guess) |
 const called = (mac: string, name: string | undefined, ip: string, k: Known) => ({ name: name || k.guess(mac) || ip || mac, guess: !name });
 export function topology(st: Status, hosts: UnifiHost[], k: Known): Topology {
   const all = st.unifi?.devices ?? [], here = all.filter((d) => !k.away(d)), wan = st.interfaces?.[0]?.rate_history_kbit?.at(-1);
-  const root: Node = { id: "router", kind: "router", name: "leatos", info: "WAN", bps: wan ? [wan[0] * 1000, wan[1] * 1000] : null, href: "#/", kids: [] };
+  const root: Node = { id: "router", kind: "router", name: "LeatOS", info: "WAN", bps: wan ? [wan[0] * 1000, wan[1] * 1000] : null, href: "#/", kids: [] };
   // Where each one is: at a mesh link, a switch port, else at the router. A blocked port is not the way
   // to it; seen at several, the one with the fewest devices is the nearest.
   type Place = { on: UnifiDevice; port?: UnifiPort };

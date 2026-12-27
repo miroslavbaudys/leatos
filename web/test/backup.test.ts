@@ -24,7 +24,7 @@ test("a backup is told apart from a config.toml", () => {
 
 test("the dialog names the origin, the leases and the trial", () => {
   const t = text(p);
-  assert.match(t, /made 2026-12-15 10:00:00 UTC by leatos abc1234 on x86_64/);
+  assert.match(t, /made 2026-12-15 10:00:00 UTC by LeatOS abc1234 on x86_64/);
   assert.match(t, /Leases43/);
   assert.match(t, /Confirm within 120 s/);
   assert.doesNotMatch(text({ ...p, trial: false }), /Confirm/);

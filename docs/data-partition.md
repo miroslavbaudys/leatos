@@ -8,7 +8,7 @@ the kernel log saved in the `log` ring, `log disk`, the Logs page). On the apu4 
 blocklist set loads at boot (44 ms). Step 7 done 2026-12-12: 146.7 h on the apu4 with an hourly
 blocklist and the log ring, then a reboot (roadmap footnote ⁵). Done; roadmap M22.
 
-When this was planned, leatos used the first 80 MiB of its disk (128 MiB since 2026-12-26): the
+When this was planned, LeatOS used the first 80 MiB of its disk (128 MiB since 2026-12-26): the
 boot partition (p1) and the store (p2, docs/config-and-storage.md). The rest was unused: 30 GB
 on the apu4's mSATA, 8 GB on its SD card, whatever a Proxmox VM was given. Things that are too
 big for the store, or written too often for it, have nowhere to go: the blocklist set (about 10
@@ -43,7 +43,7 @@ Installed before 2026-12-26: p2 is 16 MiB and p3 starts at 80 MiB.
   any partition whose sector 0 is not a valid `RRSTORE1` header, so p3 can never be taken for
   the store.
 - **Only on the store's disk.** The data partition the kernel uses is the 0xda entry after
-  the store's on the same disk, whose header carries the store's ID (§3). A second leatos disk
+  the store's on the same disk, whose header carries the store's ID (§3). A second LeatOS disk
   (an SD card kept as a rollback beside the mSATA) has its own p3, which stays untouched.
 - **Expendable.** Without a usable p3 the router behaves as today: blocklists are fetched
   after boot (fail-open), logs go to the console and pstore only.

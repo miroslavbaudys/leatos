@@ -29,7 +29,7 @@ export function route() {
     if (linked(a) === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
   const sec = document.querySelector<HTMLElement>(`.page[data-page="${page}"]`);
-  document.title = (page ? sec.dataset.title + " · " : "") + "leatos";
+  document.title = (page ? sec.dataset.title + " · " : "") + "LeatOS";
   if (page === "") { cpuCores.forEach((_, c) => drawCpu(c)); drawRate(); drawLine("temp"); drawLine("mem"); }
   if (page === "connection") drawConnection();
   openTraffic(page === "traffic");

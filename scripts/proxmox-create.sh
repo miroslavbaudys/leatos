@@ -127,7 +127,7 @@ line() { # print a command, continued over lines of at most ~90 columns,
   printf '%s\n' "$out"
 }
 
-echo "# leatos VM $VMID ($NAME): run on the Proxmox host (docs/proxmox.md §3)"
+echo "# LeatOS VM $VMID ($NAME): run on the Proxmox host (docs/proxmox.md §3)"
 echo "set -e"
 if [[ "$NVME" == 1 ]]; then
   line mkdir -p "/var/lib/vz/images/$VMID"

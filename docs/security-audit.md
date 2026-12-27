@@ -6,7 +6,7 @@ Phase 2 (code review by exposure), phase 3 (tools: long fuzz runs, coverage,
 regression tests) build on this document.
 
 Update 2026-11-27: since M14 (docs/local-stack.md, 2026-11-26) smoltcp carries only the router's
-TCP; ARP / ND, UDP, ICMP echo, IGMP / MLD and the WAN's DHCPv4 client are leatos's own. Where
+TCP; ARP / ND, UDP, ICMP echo, IGMP / MLD and the WAN's DHCPv4 client are LeatOS's own. Where
 this document names smoltcp for those, it describes the code at the time. Found with it: UDP to
 an unbound router port from a zone without an input policy drew ICMP protocol unreachable from
 smoltcp (no UDP sockets any more); `net::local` now drops it silently (`local.udp_unbound`, lab
@@ -446,7 +446,7 @@ the LAN side), the rest later that day; every item below has its verdict.
      has no authentication at all, so there is no secret;
    - encrypting it with a key on the same device only obscures it; real
      protection needs a hardware secret (a TPM: optional on the apu4, not
-     used by leatos);
+     used by LeatOS);
    - everywhere else it is already a secret: never shown by the API, the
      CLI or exports (`Config::without_secrets`), kept when a save leaves it
      out (`keep_secrets`), masked in logged command lines (`pppoe_pass=`,

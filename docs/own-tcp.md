@@ -231,7 +231,7 @@ and the next ones were stopped for deploys; the 72 h soak passed on f097ac2 (Wir
   `local.tcp.no_socket_recent` (the last 32 segments no socket took per link, and
   `time_wait_recent` for the table): SYNs to :8080 from the UniFi switches and access points,
   still sending their inform to the old UCG controller address (192.168.1.1:8080); refused
-  correctly, home configuration, not a leatos fault. Also once per reboot a few retransmissions
+  correctly, home configuration, not a LeatOS fault. Also once per reboot a few retransmissions
   from 1.1.1.1:853 to the previous kernel's DoT port, despite our RSTs (an interop test shows
   smoltcp accepts that RST; Cloudflare's side unknown without a capture), harmless.
 - **The upgrade path runs on this TCP.** A bug that stalls large uploads cuts off remote

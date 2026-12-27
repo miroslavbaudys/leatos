@@ -80,7 +80,7 @@ router's own address. Its reply passes the conntrack hook on the way out (OUTPUT
 POSTROUTING), which puts the original server address back as the source. No service knows a
 redirect happened.
 
-leatos has the first half already (a tracked DNAT for `to = <host>`: `Conntrack::create_dnat`,
+LeatOS has the first half already (a tracked DNAT for `to = <host>`: `Conntrack::create_dnat`,
 `Dnat::Redirect`, incremental checksums, `recheck`). The second half is missing: **the router's
 own packets never pass conntrack**. Everything it sends (UDP, TCP, echo, RSTs) leaves through
 one function, `net::local::send_frame`, then `Datapath::send_local` → neighbor table → qdisc.

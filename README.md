@@ -44,10 +44,11 @@ Expect breaking changes.
 - **Traffic per device** (off by default): how much each device used over 24 hours, 7 or
   30 days; no packet inspection, and never with whom
   ([docs/traffic.md](docs/traffic.md))
-- **UniFi switches and access points without a controller** (off by default): leatos finds
+- **UniFi switches and access points without a controller** (off by default): LeatOS finds
   them, adopts them after a click, or takes them over from a UniFi controller without a reset,
   and sets switch ports (VLANs, PoE), Wi-Fi networks, channels and mesh links from its own web
-  page; the devices keep their stock firmware. Tested models: USC-8, USW Lite 8 PoE, USW Flex,
+  page; the devices keep their stock firmware, and the page says when there is a newer one.
+  Tested models: USC-8, USW Lite 8 PoE, USW Flex,
   U6 Pro, UK Ultra ([docs/unifi-devices.md](docs/unifi-devices.md))
 - **DNS:** caching forwarder with prefetch and serve-stale, DNS over TCP,
   DNS over TLS upstream, a fresh random upstream port per query, local names
@@ -64,7 +65,7 @@ Expect breaking changes.
   ([docs/data-partition.md](docs/data-partition.md)); disk health from SMART and NVMe logs;
   virtio, AHCI, NVMe, SD and virtio-scsi disks
 - **Own network stack:** ARP / ND, UDP, TCP (web interface, DNS over TCP,
-  DNS over TLS), ICMP echo, IGMP / MLD and the DHCP client are leatos's own
+  DNS over TLS), ICMP echo, IGMP / MLD and the DHCP client are LeatOS's own
   sans-IO code; no host stack
 - **Time:** SNTP client, NTP server for the networks, a hardware clock where the
   board has one
@@ -81,7 +82,7 @@ Expect breaking changes.
 - **Network cards:** virtio-net, Intel i210 / i211 (and QEMU's 82576), Realtek RTL8111H
   ([docs/realtek-nic.md](docs/realtek-nic.md)), the Raspberry Pi 4's built-in port; cards
   interrupt by MSI-X on both architectures ([docs/msi-x-arm.md](docs/msi-x-arm.md))
-- **Boot:** BIOS (Limine, Multiboot2) and UEFI (leatos's own loader, `leatos-efi`) on x86_64
+- **Boot:** BIOS (Limine, Multiboot2) and UEFI (LeatOS's own loader, `leatos-efi`) on x86_64
   and aarch64; the kernel is position independent and relocates itself wherever a loader puts
   it ([docs/uefi-and-pie.md](docs/uefi-and-pie.md)); the Raspberry Pi's own firmware; in-RAM
   kernel upgrades on both architectures (not on the Pi: stored upgrades only); an installer
@@ -92,11 +93,11 @@ Expect breaking changes.
   ([docs/security-audit.md](docs/security-audit.md)), 38 fuzz targets
 
 IPv6 (M7), WireGuard (M12), the installer (M16), DNS blocklists (M21) and the data partition
-(M22) are done and tested on real hardware; leatos also runs as a KVM / Proxmox VE guest (M13,
+(M22) are done and tested on real hardware; LeatOS also runs as a KVM / Proxmox VE guest (M13,
 on a real Proxmox host). In progress ([docs/roadmap.md](docs/roadmap.md)): UEFI boot and a
 position-independent kernel (M18; done in QEMU under OVMF and AAVMF, real UEFI hardware is
 left); NVMe storage (M20; done in QEMU and Proxmox, a real NVMe disk is left); the Raspberry Pi
-4 / CM4 (M27; a CM4 boots leatos from its eMMC and routes 941 Mbit/s between its own port and a
+4 / CM4 (M27; a CM4 boots LeatOS from its eMMC and routes 941 Mbit/s between its own port and a
 card in the IO board's PCIe slot, 800 / 800 Mbit/s shaped with CAKE; a run of hours under load
 is left); UniFi devices (M32; tried on the real models listed above, some functions so far only
 in QEMU).

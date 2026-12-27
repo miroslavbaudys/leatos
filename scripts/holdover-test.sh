@@ -54,7 +54,7 @@ if [[ -n "$mark" ]]; then
   "$CARGO_OUT"/release/leatstore put "$WORK/store.img" leases "$WORK/leases.bin" --raw --version 3 >/dev/null
 fi
 
-echo "== start leatos (mark: $MODE${mark:+, $(date -u -r "$mark" +%FT%TZ)})"
+echo "== start LeatOS (mark: $MODE${mark:+, $(date -u -r "$mark" +%FT%TZ)})"
 QEMU_STORE="$WORK/store.img" QEMU_NET=lab LAB_LAN_PORT="$LAN_PORT" LAB_WAN_PORT="$WAN_PORT" QEMU_ACCEL="$QEMU_ACCEL" \
   QEMU_APPEND="mgmt_pass=lab-pass ntp=" scripts/qemu-run.sh "$CARGO_OUT/$ARCH-unknown-none/debug/leatos" >"$WORK/router.log" 2>&1 &
 ROUTER_PID=$!

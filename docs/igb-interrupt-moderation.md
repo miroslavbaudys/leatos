@@ -2,7 +2,7 @@
 
 2026-11-28. At gigabit between two LAN ports, a 100 µs moderation interval cut interrupts 2.9×
 and the receiving core's load from 75 % to 47 %, with the same throughput and latency. On a
-90/18 Mbit/s internet line it saved nothing measurable, so leatos keeps moderation off for now.
+90/18 Mbit/s internet line it saved nothing measurable, so LeatOS keeps moderation off for now.
 
 Even with moderation off, the apu4 routes at gigabit line rate: 940 Mbit/s one way and
 885 Mbit/s back (the lower direction was the same at every interval, so the Windows PC is the
@@ -21,7 +21,7 @@ every packet.
 
 Moderation puts a minimum gap between two receive interrupts. On the Intel i210/i211 this is the
 `EITR` register: after an interrupt, the card waits at least N µs before raising the next one,
-and the packets that arrive meanwhile are picked up together in one poll. leatos sets it with the
+and the packets that arrive meanwhile are picked up together in one poll. LeatOS sets it with the
 boot argument `igb_itr_us=N`; 0 means no moderation.
 
 The card does not delay a packet that arrives after a quiet period: once the timer has run out,
@@ -37,7 +37,7 @@ reboot returned to the normal build.
 | Item | Value |
 |---|---|
 | Router | PC Engines apu4: AMD GX-412TC (4 × Jaguar, 1 GHz), 4 × Intel i211 |
-| Software | leatos 4bc7445 + `cpu.dev_irqs` in `/api/status`; MSI-X, one RX and one TX vector per NIC, 256-entry RX ring |
+| Software | LeatOS 4bc7445 + `cpu.dev_irqs` in `/api/status`; MSI-X, one RX and one TX vector per NIC, 256-entry RX ring |
 | Cores | core 0 forwards the download (`dp_down`), core 1 the upload and LAN to LAN (`dp_up`) |
 | Internet test | PPPoE line, CAKE shaped to 98/18 Mbit/s; `scripts/bufferbloat.sh` (4 streams, idle + download + upload) from a wired Mac mini |
 | LAN test | iperf3 Mac mini (`lan0`) → Windows PC (`lan1`, a temporary network) for 20 s, then the reverse (`-R`) for 20 s; ping from the mini to the router meanwhile |
@@ -127,7 +127,7 @@ Intel igb NICs (i210, i211, QEMU's 82576); other NICs ignore it.
 `net lan0 : rx moderation now 100 us` when it changes.
 
 `tx_moderation_us` sets the other `EITR`, of the interrupt for finished transmissions. It exists
-only where that interrupt has its own MSI-X vector (igb), and leatos
+only where that interrupt has its own MSI-X vector (igb), and LeatOS
 turns it on only while a port's transmit ring is full; otherwise finished packets are collected on
 the next send. A longer interval there delays refilling a full ring, so it may cost throughput
 rather than save CPU. It has not been measured; the measurements above are all RX.

@@ -1313,7 +1313,7 @@ PAGE_SHA=$(shasum -a 256 kernel/src/net/mgmt.html | cut -d' ' -f1)
 # The page's inline script as the browser hashes it, for the CSP check.
 CSP_SHA=$(perl -0777 -ne 'print $1 if m{<script>(.*?)</script>}s' kernel/src/net/mgmt.html | openssl dgst -sha256 -binary | openssl base64 -A)
 
-echo "== start leatos${ROUTER_ARGS:+ ($(echo "$ROUTER_ARGS" | sed 's/pppoe_pass=[^ ]*/pppoe_pass=***/'))}"
+echo "== start LeatOS${ROUTER_ARGS:+ ($(echo "$ROUTER_ARGS" | sed 's/pppoe_pass=[^ ]*/pppoe_pass=***/'))}"
 BOOT_WAIT=40
 if [[ "$BOOT_MODE" == uefi ]]; then
   [[ -z "$ROUTER_STORE" ]] || { echo "LEATOS_BOOT=uefi: this mode seeds a store, which the image's own would replace" >&2; exit 2; }

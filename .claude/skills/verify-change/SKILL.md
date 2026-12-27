@@ -1,7 +1,7 @@
 ---
 name: verify-change
 description: >-
-  Choose, run and report the right leatos tests for a code change: maps the diff to the project's
+  Choose, run and report the right LeatOS tests for a code change: maps the diff to the project's
   test table, runs the fast checks first, then the QEMU tests in parallel, with negative
   controls. Use after changing code, scripts or the web interface in this repository, before
   calling a change done or committing it, and when asked what to test or to run the tests.

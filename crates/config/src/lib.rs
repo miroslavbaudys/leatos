@@ -1917,7 +1917,7 @@ impl fmt::Display for Error {
             Error::NewerVersion(v) => {
                 write!(
                     f,
-                    "config version {v} is newer than this leatos supports ({VERSION})"
+                    "config version {v} is newer than this LeatOS supports ({VERSION})"
                 )
             }
             Error::OldVersion(v) => {

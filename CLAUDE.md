@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-leatos is a SOHO router OS in Rust: a **bare-metal unikernel** for aarch64 (QEMU `virt`, HVF on
+LeatOS is a SOHO router OS in Rust: a **bare-metal unikernel** for aarch64 (QEMU `virt`, HVF on
 Apple Silicon) and x86_64 (QEMU q35 via PVH, TCG; target hardware: PC Engines apu4, M10).
 Formerly **rrouter** (renamed 2026-11-19). The old name stays where changing it would break
 something deployed: the store magics `RRSTORE1`/`RREC` (crates/config-store), `/boot/rrouter` on
@@ -90,7 +90,7 @@ Keep them current when you change what they describe; keep this file to the map 
   controls), safety-and-portability, smp, config-and-storage, config-v2, upgrades, ipv6,
   security-audit, lan-neighbors (done: one neighbor table, the datapath does ARP / ND),
   local-stack (done in QEMU: smoltcp for TCP only), own-tcp (done in QEMU: smoltcp removed),
-  proxmox (leatos as a KVM / Proxmox guest), install (ISO / USB installer, AHCI),
+  proxmox (LeatOS as a KVM / Proxmox guest), install (ISO / USB installer, AHCI),
   uefi-and-pie (position-independent kernel, own UEFI stub, groundwork for aarch64 boards),
   raspberry-pi (M27: the Pi 4 / CM4; runs on the board, also with a PCIe card),
   dns-upstreams (which upstream DNS server is asked: failover, speed),
@@ -177,6 +177,8 @@ Keep them current when you change what they describe; keep this file to the map 
 - Lab downloads are pinned by SHA-256 in `scripts/lab/fetch-alpine.sh`; never unpin. Update the
   hashes deliberately.
 - Update the status column in `docs/roadmap.md` when a milestone is done.
+- The name is written **LeatOS** in all text people read (web page, messages, docs). Lowercase only
+  in identifiers: files, crates, commands, the binary, the SSH user, the console prompt.
 - Keep markdown lines ≤ 100 columns, so a change shows up as a small diff.
 
 ## Commands
@@ -217,11 +219,11 @@ Keep them current when you change what they describe; keep this file to the map 
     `brew install xorriso`): boots with `install=1` and writes this image to a chosen disk.
   - `scripts/apu-reflash.sh backup diskN | carry BACKUP | flash IMG diskN`: reflash the SD card
     and keep its config (with secrets) and leases: copy the old card (also the rollback), put its
-    records into a new `build-image.sh` image, write it (removable leatos cards only); needed when
+    records into a new `build-image.sh` image, write it (removable LeatOS cards only); needed when
     the boot partition's kernel must change (first PIE kernel).
   - `scripts/upload.sh [--host H] [--tunnel CMD] [--cmdline "..."] [--debug] [--reboot]
     [--persist [--no-confirm]] [--confirm | --revert]`: build + strip the x86_64 kernel and upgrade
-    a running leatos over HTTP, in RAM, or with `--persist` stored on the SD card as a trial,
+    a running LeatOS over HTTP, in RAM, or with `--persist` stored on the SD card as a trial,
     rebooted into and confirmed once that trial (its seq) has stayed up for `--stable-secs`
     (default 30; password from `target/apu4/mgmt-pass`). `--tunnel CMD` (or `LEATOS_TUNNEL`)
     re-runs CMD when nothing listens at the host (an SSH tunnel that dropped while the router
@@ -233,13 +235,13 @@ Keep them current when you change what they describe; keep this file to the map 
 - Proxmox: `scripts/proxmox-bench.sh` (forwarding between VMs on the test host);
   `scripts/proxmox-create.sh --vmid N (--iso STORAGE:iso/F | --image PATH) [--uefi]
   [--machine pc] [--nvme] [--wan BR] [--lan BR]… [--wan-only]` prints the `qm` commands for a
-  leatos VM (runs nothing; setup guide: docs/proxmox.md §3).
+  LeatOS VM (runs nothing; setup guide: docs/proxmox.md §3).
 - Mac:
-  - `scripts/mac-lab.sh [--check]`: put the Mac on leatos's LAN (vmnet-host, needs sudo, so run it
-    in Terminal); only 203.0.113.0/24 and `*.home.arpa`/`*.example` DNS go via leatos; cleans up
+  - `scripts/mac-lab.sh [--check]`: put the Mac on LeatOS's LAN (vmnet-host, needs sudo, so run it
+    in Terminal); only 203.0.113.0/24 and `*.home.arpa`/`*.example` DNS go via LeatOS; cleans up
     on exit.
   - `scripts/mac-internet.sh [--check] [--wan-if enX] [--ipv4-only] [--release] [--shape U:D]
-    [--kernel-args "..."] | --restore`: route the Mac's real IPv4 internet + DNS through leatos
+    [--kernel-args "..."] | --restore`: route the Mac's real IPv4 internet + DNS through LeatOS
     (WAN vmnet-bridged); state saved before changes, watchdog + `--restore` undo.
 
 ## What to run after a change

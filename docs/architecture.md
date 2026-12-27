@@ -1,6 +1,6 @@
-# leatos architecture
+# LeatOS architecture
 
-leatos is a SOHO router OS written in Rust, running **bare metal** as a
+LeatOS is a SOHO router OS written in Rust, running **bare metal** as a
 **single-address-space unikernel** on aarch64 and x86_64. Development
 runs on QEMU (`virt` with HVF on Apple Silicon; q35 under TCG for x86_64);
 the hardware targets are a PC Engines apu4 (x86_64, 4× Intel i211) and a

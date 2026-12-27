@@ -1,6 +1,6 @@
 # Watchdog, panic → reboot, SNTP (M8)
 
-leatos has no isolation (`docs/architecture.md`): one stuck core or one
+LeatOS has no isolation (`docs/architecture.md`): one stuck core or one
 panic stops routing. A router that halts stays down until someone
 power-cycles it. One that reboots is back in seconds.
 

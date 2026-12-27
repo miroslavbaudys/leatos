@@ -20,7 +20,7 @@ export const fileName = (d: Date) => `leatos-backup-${d.toISOString().slice(0, 1
 
 /** What the restore dialog says. */
 export function Summary({ p, name }: { p: Preview; name: string }) {
-  const from = [p.created && `made ${p.created.replace("T", " ").replace("Z", " UTC")}`, p.build && `by leatos ${p.build}`, p.arch && `on ${p.arch}`].filter(Boolean).join(" ");
+  const from = [p.created && `made ${p.created.replace("T", " ").replace("Z", " UTC")}`, p.build && `by LeatOS ${p.build}`, p.arch && `on ${p.arch}`].filter(Boolean).join(" ");
   return <>
     <p class="msg">{name}{from && `: ${from}`}. It replaces this router's whole configuration and its DHCP leases.</p>
     <table>

@@ -145,7 +145,7 @@ firmware_check = false      # do not ask Ubiquiti daily for newer firmware (§34
 # [[unifi.device]]          # a switch whose ports are set from here (unifi-devices.md §2, §8)
 # mac = "02:00:00:00:00:08"
 # management = "mgmt"       # its own address in this network (VLAN); default untagged (§9)
-# untested = true           # a model never tried with leatos: use it anyway (§10)
+# untested = true           # a model never tried with LeatOS: use it anyway (§10)
 # leds = false              # its status light off (§29); default on
 # spanning_tree = false     # of a switch: off (§32); default on
 # spanning_tree_priority = 4096  # the lowest is the root; default 32768

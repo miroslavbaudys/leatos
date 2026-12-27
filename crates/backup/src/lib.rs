@@ -93,7 +93,7 @@ impl core::fmt::Display for Error {
                 f.write_str("not a full backup (no [backup] section); a config.toml is imported instead")
             }
             Error::NewerFormat(v) => {
-                write!(f, "backup format {v} is newer than this leatos reads ({FORMAT}): upgrade it first")
+                write!(f, "backup format {v} is newer than this LeatOS reads ({FORMAT}): upgrade it first")
             }
             Error::Syntax(e) => f.write_str(e),
             Error::Lease { index, msg } => write!(f, "lease[{index}]: {msg}"),

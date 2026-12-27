@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>leatos</title>
+<title>LeatOS</title>
 <style>
   /* ---- tokens: light first; dark follows the system unless the theme switch chose one
      (html[data-theme]). Sizes: radius --r (cards) and --rs (controls), spacing --gap / --pad. */
@@ -497,7 +497,7 @@
 <body class="locked">
 <div class="gate" id="gate">
   <div class="card">
-    <h1><svg class="logo" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7"/><path d="M7 17c3-1 4-8 6-8s3 7 6 8"/></svg>leatos</h1>
+    <h1><svg class="logo" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7"/><path d="M7 17c3-1 4-8 6-8s3 7 6 8"/></svg>LeatOS</h1>
     <p class="hint" id="gatemsg">Connecting to the router…</p>
     <form id="loginform" hidden>
       <input type="text" name="username" autocomplete="username" value="admin" hidden>
@@ -508,7 +508,7 @@
   </div>
 </div>
 <div class="top">
-  <h1><svg class="logo" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7"/><path d="M7 17c3-1 4-8 6-8s3 7 6 8"/></svg>leatos</h1>
+  <h1><svg class="logo" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7"/><path d="M7 17c3-1 4-8 6-8s3 7 6 8"/></svg>LeatOS</h1>
   <div class="meta"><span id="wanstate"><i class="dot"></i>WAN …</span><span id="up"></span><span id="ver" class="opt">…</span><span id="wanwarn" class="warn"></span></div>
   <button id="themebtn" class="plain icon" type="button" aria-label="Light or dark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
   <button id="loginbtn" class="plain">Log in</button>
@@ -899,7 +899,7 @@
         <input data-path="unifi.mesh.ssid" data-opt type="hidden">
         <input id="unifimesh" data-path="unifi.mesh.password" data-secret data-opt type="hidden">
       </div>
-      <p class="hint">The country decides which channels and power are allowed. The list has those whose rules leatos knows: the EU, the United Kingdom, Switzerland, Norway, Iceland and Liechtenstein. An access point without a cable: turn on Mesh Parent on one that has a cable, and Mesh Connect on it (Devices).</p>
+      <p class="hint">The country decides which channels and power are allowed. The list has those whose rules LeatOS knows: the EU, the United Kingdom, Switzerland, Norway, Iceland and Liechtenstein. An access point without a cable: turn on Mesh Parent on one that has a cable, and Mesh Connect on it (Devices).</p>
       </div>
     </form>
     <div id="unifitabclients" hidden></div>
@@ -3621,7 +3621,7 @@
   var isBackup = (text) => /^[ \t]*\[backup\]/m.test(text);
   var fileName = (d4) => `leatos-backup-${d4.toISOString().slice(0, 10)}.toml`;
   function Summary({ p: p4, name: name2 }) {
-    const from = [p4.created && `made ${p4.created.replace("T", " ").replace("Z", " UTC")}`, p4.build && `by leatos ${p4.build}`, p4.arch && `on ${p4.arch}`].filter(Boolean).join(" ");
+    const from = [p4.created && `made ${p4.created.replace("T", " ").replace("Z", " UTC")}`, p4.build && `by LeatOS ${p4.build}`, p4.arch && `on ${p4.arch}`].filter(Boolean).join(" ");
     return /* @__PURE__ */ a2($2, { children: [
       /* @__PURE__ */ a2("p", { class: "msg", children: [
         name2,
@@ -4194,7 +4194,7 @@
     if ($("diskattrs").open) showAttrs();
     selftestMsg(list);
   }
-  var PART_KIND = { "0x0c": "boot (FAT32)", "0xda": "leatos" };
+  var PART_KIND = { "0x0c": "boot (FAT32)", "0xda": "LeatOS" };
   var meter = (used, total) => /* @__PURE__ */ a2("div", { class: "fill", children: /* @__PURE__ */ a2("i", { class: "live", style: { width: `${Math.min(100, total ? 100 * used / total : 0).toFixed(1)}%` } }) });
   var AREA_TEXT = { config: "config", leases: "DHCP leases, RTC mark", images: "stored kernels", blocklst: "blocklist set", log: "log", traffic: "traffic history", clients: "Wi-Fi client history", air: "use of the Wi-Fi channels", flows: "UniFi traffic history" };
   function showData(d4) {
@@ -5039,7 +5039,7 @@
   var called = (mac, name2, ip, k4) => ({ name: name2 || k4.guess(mac) || ip || mac, guess: !name2 });
   function topology(st3, hosts3, k4) {
     const all = st3.unifi?.devices ?? [], here = all.filter((d4) => !k4.away(d4)), wan = st3.interfaces?.[0]?.rate_history_kbit?.at(-1);
-    const root = { id: "router", kind: "router", name: "leatos", info: "WAN", bps: wan ? [wan[0] * 1e3, wan[1] * 1e3] : null, href: "#/", kids: [] };
+    const root = { id: "router", kind: "router", name: "LeatOS", info: "WAN", bps: wan ? [wan[0] * 1e3, wan[1] * 1e3] : null, href: "#/", kids: [] };
     const ports2 = here.flatMap((on) => (on.ports ?? []).filter((p4) => !p4.uplink && p4.up).map((port) => ({ on, port, at: k4.plugged(port, all) })));
     const places = /* @__PURE__ */ new Map();
     for (const d4 of here) {
@@ -5829,7 +5829,7 @@
   var Untried = ({ d: d4, why }) => d4.support !== "untested" ? null : /* @__PURE__ */ a2(Rows, { list: only(devRow(d4.mac)), path: () => devPath(d4.mac), children: (r4) => /* @__PURE__ */ a2($2, { children: [
     /* @__PURE__ */ a2("label", { class: "check", children: [
       /* @__PURE__ */ a2(Check, { k: "untested" }),
-      /* @__PURE__ */ a2("span", { children: "Use this model though leatos was never tried with it" })
+      /* @__PURE__ */ a2("span", { children: "Use this model though LeatOS was never tried with it" })
     ] }),
     !r4.f.untested && /* @__PURE__ */ a2("p", { class: "warn", children: why })
   ] }) });
@@ -5902,7 +5902,7 @@
         d4.foreign && /* @__PURE__ */ a2(Import, { d: d4 }),
         /* @__PURE__ */ a2(Untried, { d: d4, why: /* @__PURE__ */ a2($2, { children: [
           "Switches of this family take the same configuration as far as is known, but nobody tried this one. If it goes wrong, only its reset button helps, and its ports are down until then. ",
-          d4.foreign ? "leatos watches that every port comes back." : "leatos sends the defaults first and waits for every port to come back."
+          d4.foreign ? "LeatOS watches that every port comes back." : "LeatOS sends the defaults first and waits for every port to come back."
         ] }) })
       ] }),
       /* @__PURE__ */ a2("div", { class: "uports", children: all.map((n4) => {
@@ -6360,8 +6360,8 @@
       ", this device has ",
       d4.version,
       ". ",
-      !d4.support ? "" : r4.support === "tested" ? "leatos works with it. " : r4.support === "untested" ? `leatos was never tried with it${d4.support === "tested" ? ": after an update you would have to allow that here before its settings can be changed" : ""}. ` : "leatos does not know it: after an update the device could only be watched, its settings no longer changed here. ",
-      "leatos does not install firmware."
+      !d4.support ? "" : r4.support === "tested" ? "LeatOS works with it. " : r4.support === "untested" ? `LeatOS was never tried with it${d4.support === "tested" ? ": after an update you would have to allow that here before its settings can be changed" : ""}. ` : "LeatOS does not know it: after an update the device could only be watched, its settings no longer changed here. ",
+      "LeatOS does not install firmware."
     ] });
   }
   function FirmwareCheck({ f: f5 }) {
@@ -10288,7 +10288,7 @@ AllowedIPs = ${allowed}
       else a5.removeAttribute("aria-current");
     }
     const sec = document.querySelector(`.page[data-page="${page}"]`);
-    document.title = (page ? sec.dataset.title + " · " : "") + "leatos";
+    document.title = (page ? sec.dataset.title + " · " : "") + "LeatOS";
     if (page === "") {
       cpuCores.forEach((_5, c4) => drawCpu(c4));
       drawRate();

@@ -4,12 +4,12 @@ Status: steps 1–6 done 2026-12-07 (QEMU, Proxmox), a real VPS open; what still
 (IPv6, the router's DNS queries): §5.
 
 The router sends its networks' internet traffic through one WireGuard peer (a VPS, another
-leatos or Linux) instead of straight out of the WAN. The peer sees one client: the router's
+LeatOS or Linux) instead of straight out of the WAN. The peer sees one client: the router's
 tunnel address. Built on M12 (docs/wireguard.md); site-to-site (routes to a peer's subnets
 without NAT) is separate: docs/wireguard-site.md.
 
 Tried before the work (2026-12-07, Proxmox VMs 965 / 966, set up by hand):
-leatos-to-leatos handshake, keepalives, a VPS with one NIC, a VPS reset (session back in
+LeatOS-to-LeatOS handshake, keepalives, a VPS with one NIC, a VPS reset (session back in
 ~36 s); LAN traffic of the home router reached the VPS with its LAN source and was dropped
 there (`wg.src`): the missing NAT below.
 
@@ -94,7 +94,7 @@ uplink_networks = ["lan"]         # optional: these networks only; absent = all
    `config set wireguard.peer.vps.uplink = true`, `… .uplink_networks = ["lan"]` (test
    `wg_cli_paths_and_secrets`). Checked in Chrome on a QEMU router: a second uplink without an
    endpoint refused with both fields marked; off and on with networks saved and applied.
-6. ⏳ Proxmox, leatos to leatos (2026-12-07, VMs 965 "vps" with one NIC and 966 "home", the
+6. ⏳ Proxmox, LeatOS to LeatOS (2026-12-07, VMs 965 "vps" with one NIC and 966 "home", the
    test bridges; an SNTP server and a web server at 192.0.2.80 in a namespace): the home LAN's
    fetch arrives from the VPS's address (the VPS masquerades as for any peer); VPS stopped:
    no internet and nothing leaves home's WAN (kill switch); VPS started: back after 10 s;

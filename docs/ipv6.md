@@ -77,7 +77,7 @@ CAKE handling IPv6 like IPv4.
   PPPoE** (confirmed by the developer 2026-11-20), so step 4 can be tested
   on the real line. Still unknown: the delegated prefix size and whether
   the WAN gets an address of its own. We reject IPv6CP without logging
-  it, so leatos has never seen what the AC offers.
+  it, so LeatOS has never seen what the AC offers.
 
 ### Services and config
 - `crates/proto-dns` zone: A records and in-addr.arpa PTR only
@@ -638,7 +638,7 @@ SNTP/DNS/DoT/routes, AAAA names) was built in 5a and 5b. Still open:
   457cb97, `[ipv6] enabled` in the stored config since b3079ef): no leak,
   no reboot, no pool allocation failure, free pool 7936 → 7936, so IPv6
   multicast puts no visible pressure on `local_rx` and the packet pool
-  (§4). (`mac-internet.sh` routes only the Mac's IPv4 through leatos, so
+  (§4). (`mac-internet.sh` routes only the Mac's IPv4 through LeatOS, so
   `--ipv4-only` stays a Mac-side choice, not an IPv6 check.)
 - ✅ IPv6 on by default (2026-11-27): `[ipv6] enabled` defaults to true,
   always written; the web form's checkbox defaults to on; `ipv6=0` turns

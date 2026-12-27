@@ -1,6 +1,6 @@
 # Roadmap
 
-leatos is built for one developer's home network first: it has been the home router since
+LeatOS is built for one developer's home network first: it has been the home router since
 2026-11-15, on the apu4, and since 2026-12-19 on a Raspberry Pi CM4. The milestone numbers are
 stable references, not an order. **Bufferbloat mitigation (CAKE) is a core design driver**
 (🎂, `docs/bufferbloat-cake.md`).
@@ -41,7 +41,7 @@ what it leaves undone moves to [Later](#later-not-scheduled).
 | M23 | WireGuard uplink: the networks' internet through a peer (VPS) | ⏳ steps 1–6 2026-12-07 (QEMU, Proxmox); a real VPS open | wireguard-uplink.md |
 | M24 | WireGuard site-to-site: a peer's subnets routed without NAT | ✅ 2026-12-07 (QEMU, Proxmox; endpoint by name too) | wireguard-site.md |
 | M25 | Redirect improvement: iptables-style redirects to the router, IPv6 redirects | ⏳ stage 0 done 2026-12-12 (DNS to the router, per service; IPv6); steps 1–3 (DNAT to the router) open | redirect-improvement.md |
-| M27 | Raspberry Pi 4 / CM4 with an Intel PCIe NIC | ⏳ steps 1–4, 7, 8 done 2026-12-14 (on the CM4: GENET, RTC, RNG, watchdog, eMMC store, upgrades, temperature); PCIe host driver and an RTL8111H card in the slot 2026-12-19 (5, 6: 941 Mbit/s routed, both ways at once); i210 in the same slot, same speeds; leatos alone on the eMMC from `pi-image.sh`, stored upgrade; the IO board's fan; open: the board checks below | raspberry-pi.md |
+| M27 | Raspberry Pi 4 / CM4 with an Intel PCIe NIC | ⏳ steps 1–4, 7, 8 done 2026-12-14 (on the CM4: GENET, RTC, RNG, watchdog, eMMC store, upgrades, temperature); PCIe host driver and an RTL8111H card in the slot 2026-12-19 (5, 6: 941 Mbit/s routed, both ways at once); i210 in the same slot, same speeds; LeatOS alone on the eMMC from `pi-image.sh`, stored upgrade; the IO board's fan; open: the board checks below | raspberry-pi.md |
 | M28 | Full backup and restore: config with secrets + leases, to another board | ✅ 2026-12-15 (QEMU, x86_64 ⇄ aarch64); an apu4 backup seeded the CM4's image 2026-12-19; open: a restore from the web page on hardware | backup.md |
 | M29 | Realtek PCIe NICs: RTL8111H, later RTL8125 | ✅ 2026-12-19 RTL8111H (real chip in a VM: 940 Mbit/s routed, 1 h full load, upgrades, latency; in the CM4's slot: 941 Mbit/s, CAKE 800 / 800); later: RTL8125 (needs a card) | realtek-nic.md |
 | M30 | MSI-X on aarch64 (GICv2m, the CM4's PCIe controller), no INTx | ✅ 2026-12-19, long run on the CM4 open | msi-x-arm.md |
@@ -63,7 +63,7 @@ samples (none missed), 64 M packets forwarded, no pool allocation failure or ear
 7168 → 7168, conntrack pass max 74 µs, CPU max 46 °C. The heap less the DNS cache (~940 B per
 entry; 727 → 2911 entries, never full) moved +12 KiB (allowed +1348 KiB): no leak. The script
 first said INVALID, as it waited for the cache to fill; it now subtracts the cache instead.
-⁴ Closed: leatos routes in a Proxmox VM (smoke + lab under KVM, SeaBIOS and OVMF), bufferbloat
+⁴ Closed: LeatOS routes in a Proxmox VM (smoke + lab under KVM, SeaBIOS and OVMF), bufferbloat
 A+ on an emulated line and the real ISP (2026-12-03), clean shutdown and the guest agent's
 addresses in Proxmox; steps 1–10 done, the cores' counters rechecked hourly (2026-12-04, step
 2). `VIRTIO_F_EVENT_IDX` (needs an own virtqueue: virtio-drivers 0.13 cannot switch interrupts
@@ -77,7 +77,7 @@ reboot kept the saved set and the log.
 
 **M27 CM4** (docs/raspberry-pi.md), not yet seen on the board: a run of hours under load (also
 M30's last open item), upload under CAKE on a real internet line (download: 2026-12-21), WireGuard
-from outside, the rollback of a crashing trial with leatos alone on the eMMC, the fan's curve above
+from outside, the rollback of a crashing trial with LeatOS alone on the eMMC, the fan's curve above
 50 °C and its full speed after a hang.
 
 **M32 UniFi devices** (docs/unifi-devices.md), not yet tried on real ones: a port or PoE off for

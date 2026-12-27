@@ -445,7 +445,7 @@ fn dur(s: u64) -> String {
 
 fn status(ctx: &Ctx, wan: &str) {
     println!(
-        "leatos {} ({}), up {}",
+        "LeatOS {} ({}), up {}",
         env!("CARGO_PKG_VERSION"),
         if cfg!(target_arch = "x86_64") { "x86_64" } else { "aarch64" },
         dur(timer::uptime().as_secs())
