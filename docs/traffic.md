@@ -33,8 +33,10 @@ out (`exclude`); the history can be deleted.
    `traffic.disk`).
 
 `GET /api/traffic?range=day|week|month&tz=MINUTES` (login) sums it for the page in steps of 1, 6
-or 24 hours; `POST /api/traffic/clear` deletes it. `/api/status` `traffic`: rows, hours and the
-longest time a report took.
+or 24 hours, each device with its name, network and MAC address (`null` if not known). The page
+adds devices of one name on a network to one line, as a phone makes up a new address now and then,
+but not UniFi devices of this router. `POST /api/traffic/clear` deletes it. `/api/status`
+`traffic`: rows, hours and the longest time a report took.
 
 ## What it cannot see
 

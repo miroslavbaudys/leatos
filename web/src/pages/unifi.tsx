@@ -290,7 +290,7 @@ const wifiPath = (r: Row<UnifiWifiCfg>) => `unifi.wifi[${wifis.rows.value.findIn
 const needsPassword = (r: Row<UnifiWifiCfg>) => !r.f.password && r.orig?.ssid !== r.f.ssid.trim();
 wifis.draw = island(() => $("unifiwifi"), () => {
   const nets = (readNets() ?? cfgOrig?.network ?? []).map((n) => n.name).filter(Boolean);
-  const aps = (last?.unifi?.devices ?? []).filter(isAp).map((d): [string, string] => [d.mac, devRow(d.mac)?.f.name || d.hostname || d.mac]);
+  const aps = (last?.unifi?.devices ?? []).filter(isAp).map((d): [string, string] => [d.mac, shown(d)]);
   const apName = (mac: string) => aps.find(([m]) => m === mac)?.[1] ?? mac;
   // The third: on the closed button.
   const picks = (r: Row<UnifiWifiCfg>): [string, string, string][] => [...aps, ...r.f.devices.filter((m: string) => !aps.some(([x]) => x === m)).map((m: string): [string, string] => [m, m])].map(([m, text]) => [m, text, text]);
@@ -687,7 +687,7 @@ function Clients({ d }: { d: UnifiDevice }) {
 }
 
 // ---- The view of one device
-const shown = (d: UnifiDevice) => devRow(d.mac)?.f.name.trim() || d.hostname || d.mac;
+const shown = (d: UnifiDevice) => nameOf(last, d.mac, d.hostname, devRow(d.mac)?.f.name) || d.mac;
 const away = (d: UnifiDevice) => d.seen_s === null || d.seen_s > 60;
 /** Its state as a coloured word; a configuration on its way, or one that needs a look, comes first. */
 function State({ d }: { d: UnifiDevice }) {
@@ -867,7 +867,7 @@ function SeenClients({ list, view: v }: { list: UnifiSeen[]; view: SeenView }) {
   const ap = aps.some(([a]) => a === v.ap) ? v.ap : "", q = v.q.trim().toLowerCase(), key = SEEN_COLS.find((c) => c.k === v.k).key;
   const all = list.map((c): SeenRow => ({ ...c, name: nameOf(last, c.mac) ?? "", ip: clientIp(c.mac), bps: c.on ? clientFlow(c.mac, c.ap) : null }));
   const rows = all.filter((c) => (!ap || c.ap === ap) && (!v.show || c.on && (v.show === "on" || (c.signal ?? 0) < WEAK))
-    && (!q || [nameText(last, c.mac), c.mac, c.ssid, c.ip].some((t) => (t ?? "").toLowerCase().includes(q))));
+    && (!q || [nameText(last, c.mac), leaseOf(last, c.mac)?.hostname, c.mac, c.ssid, c.ip].some((t) => (t ?? "").toLowerCase().includes(q))));
   // Alike: those here now first, then by name.
   rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * v.dir || Number(b.on) - Number(a.on) || a.name.localeCompare(b.name) || byMac(a, b); });
   return <div class="card"><h3>Wi-Fi clients <span class="pill">{list.filter((c) => c.on).length} now</span></h3>

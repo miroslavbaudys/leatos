@@ -10,14 +10,14 @@ use crate::net::services::LanServices;
 use crate::net::shared::Shared;
 use crate::{config, println, timer, wallclock};
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use fwd::forwarder::{Forwarder, Traffic as Carried};
 use proto_http::json_str;
 use spin::Mutex;
-use traffic::{Book, Range};
+use traffic::{Book, Key, Range};
 
 /// Connections handed over at once; what does not fit waits a second.
 const BATCH: usize = 4_096;
@@ -248,7 +248,7 @@ pub fn clear() {
 }
 
 /// `GET /api/traffic?range=day|week|month&tz=MINUTES`: `devices` [name,
-/// network], `cells` [step, device (an index into them), bytes down, up];
+/// network, MAC address or `null`], `cells` [step, device (an index into them), bytes down, up];
 /// step 0 began at `start` (seconds since 1970, `null` without a clock).
 pub fn report_json(query: &str) -> String {
     let began = timer::Instant::now();
@@ -283,7 +283,9 @@ pub fn report_json(query: &str) -> String {
     for (i, d) in devices.iter().enumerate() {
         let d = book.device_info(*d);
         let net = d.map_or("", |d| d.network.as_str());
-        let _ = write!(out, "{}[{},{}]", if i > 0 { "," } else { "" }, json_str(&traffic::label(d)), json_str(net));
+        let mac = d.and_then(|d| if let Key::Mac(_) = d.key { Some(d.key.to_string()) } else { None });
+        let mac = mac.map_or("null".into(), |m| json_str(&m));
+        let _ = write!(out, "{}[{},{},{mac}]", if i > 0 { "," } else { "" }, json_str(&traffic::label(d)), json_str(net));
     }
     let _ = write!(out, "],\"cells\":[{cells}]}}");
     REPORT_MAX_US.fetch_max(began.elapsed().as_micros() as u64, Ordering::Relaxed);

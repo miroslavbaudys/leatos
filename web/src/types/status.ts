@@ -238,8 +238,8 @@ export interface TrafficReport {
   on: boolean; hours_per_step: number; steps: number;
   /** When step 0 began, seconds since 1970; null: the router has no time yet. */
   start: number | null;
-  /** [name, network]; network "" = devices that share one line. */
-  devices: [string, string][];
+  /** [name, network, MAC address if known]; network "" = devices that share one line. */
+  devices: [string, string, (string | null)?][];
   /** [step, index into devices, bytes down, bytes up]. */
   cells: [number, number, number, number][];
 }

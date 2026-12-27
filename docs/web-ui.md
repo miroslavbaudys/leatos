@@ -408,10 +408,17 @@ with `?leases=0` first line 37.3 KB, then 3.1 KB/s; with leases (42) 45 KB, then
 ## 8. What a client is called
 
 One rule for Clients, Traffic, UniFi and Topology, `nameOf` and `ClientName` in
-`web/src/components/clientname.tsx`: its hostname (DHCP, else its reservation, else what its
-access point heard); for a UniFi device the name it told the router; else, in grey, who made it:
-"Espressif · 12:34", with the end of its MAC address (`web/src/lib/makers.ts`); else its address.
-UniFi devices of this router are links to their page.
+`web/src/components/clientname.tsx`. Who chose the name decides:
+
+1. The user: the name on the UniFi page (`[[unifi.device]]` `name`; the saved one, only the UniFi
+   page shows it while it is typed), else a reservation's hostname.
+2. A UniFi device itself, what it told the router: "USW-Flex", not its hostname "usw-flex".
+3. Any other device: its DHCP hostname, else what its access point heard.
+4. Nobody, so in grey who made it: "Espressif · 12:34", with the end of its MAC address
+   (`web/src/lib/makers.ts`); else its address.
+
+DNS has the hostname: if another name is shown, pointing at it tells the hostname, and the search
+on Clients finds both. UniFi devices of this router are links to their page.
 
 - **A guess**: the MAC prefix belongs to the maker of the device or of its network chip. It is only
   shown, never saved and never a DNS name; a hostname or reservation wins.

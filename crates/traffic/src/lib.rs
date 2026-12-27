@@ -41,6 +41,16 @@ pub enum Key {
     Addr(IpAddr),
 }
 
+impl core::fmt::Display for Key {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Key::Mac(m) => write!(f, "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5]),
+            Key::Peer(p) => f.write_str(p),
+            Key::Addr(a) => write!(f, "{a}"),
+        }
+    }
+}
+
 /// Who has an address: from the leases, the neighbors and the peers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Owner {
@@ -360,9 +370,5 @@ pub fn label(d: Option<&Device>) -> String {
     if !d.name.is_empty() {
         return d.name.clone();
     }
-    match &d.key {
-        Key::Mac(m) => alloc::format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5]),
-        Key::Peer(p) => p.clone(),
-        Key::Addr(a) => alloc::format!("{a}"),
-    }
+    alloc::format!("{}", d.key)
 }

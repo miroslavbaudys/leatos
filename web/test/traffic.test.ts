@@ -58,7 +58,7 @@ test("one known by its MAC address only: its UniFi name, else a guess, else the 
   on("GET /api/status", () => ({ json: fullStatus(100, { dhcp_leases: [{ mac: other, ip: "10.10.0.9", hostname: null, network: "main", bound: true }], unifi: { networks: ["main"], can_adopt: true, reports: 1, announcements: 1, waiting: [],
     devices: [{ mac: ap, hostname: "Garden AP", model: "U7UKU", state: "adopted", seen_s: 1, ports: [], wifis: [] }] } }) }));
   await poll(); await settle();
-  await open(report({ devices: [[ap, "main"], [phone, "main"], [other, "main"], ["tv", "main"]], cells: [[1, 0, 9, 9], [1, 1, 8, 8], [1, 2, 7, 7], [1, 3, 6, 6]] }));
+  await open(report({ devices: [[ap, "main", ap], [phone, "main", phone], [other, "main", other], ["tv", "main", "a0:b1:c2:00:00:02"]], cells: [[1, 0, 9, 9], [1, 1, 8, 8], [1, 2, 7, 7], [1, 3, 6, 6]] }));
   assert.deepEqual(names(), ["Garden AP", "private address · 12:34", other, "tv"]);
   // Looked for on the Clients page by its address.
   await click(".use", other);
@@ -67,15 +67,23 @@ test("one known by its MAC address only: its UniFi name, else a guess, else the 
   await click(".use", other);
 });
 
-test("a UniFi device leads to its page too, unless two share the name", async () => {
+test("two access points of one model: a line each, by its name, leading to its page; others of one name share a line", async () => {
   unlock();
-  const [a, b, c] = ["01", "02", "03"].map((n) => `9c:05:d6:00:00:${n}`), l = (mac: string, hostname: string) => ({ mac, ip: "10.10.0.9", hostname, network: "main", bound: true });
-  on("GET /api/status", () => ({ json: fullStatus(100, { dhcp_leases: [l(a, "flex"), l(b, "u6"), l(c, "u6"), l("a0:b1:c2:00:00:01", "tv")], unifi: { networks: ["main"], can_adopt: true, reports: 1, announcements: 1, waiting: [],
-    devices: [a, b, c].map((mac) => ({ mac, hostname: "x", model: "U7UKU", state: "adopted", seen_s: 1, ports: [], wifis: [] })) } }) }));
+  const [a, b, c, d] = ["01", "02", "03", "04"].map((n) => `9c:05:d6:00:00:${n}`);
+  let hostname = "U6-Pro";
+  // Without leases, as the page has them: it does not ask for them.
+  on("GET /api/status", () => ({ json: fullStatus(100, { dhcp_leases: null, unifi: { networks: ["main"], can_adopt: true, reports: 1, announcements: 1, waiting: [],
+    devices: [a, b].map((mac) => ({ mac, hostname, model: "UAP6MP", state: "adopted", seen_s: 1, ports: [], wifis: [] })) } }) }));
   await poll(); await settle();
-  await open(report({ devices: [["flex", "main"], ["u6", "main"], ["tv", "main"]], cells: [[1, 0, 9, 9], [1, 1, 8, 8], [1, 2, 7, 7]] }));
+  const j = report({ devices: [["u6-pro", "main", a], ["u6-pro", "main", b], ["phone", "main", c], ["phone", "main", d], ["far", "main", null]], cells: [[1, 0, 9, 9], [1, 1, 8, 8], [1, 2, 4, 4], [1, 3, 3, 3], [1, 4, 1, 1]] });
+  await open(j);
+  assert.deepEqual(names(), ["U6-Pro", "U6-Pro", "phone", "far"]);
   const links = async (name: string) => { await click(".use", name); const x = [...box().querySelectorAll(".usemore a")].map((e: any) => e.getAttribute("href")); await click(".use", name); return x; };
-  assert.deepEqual([await links("flex"), await links("u6"), await links("tv")], [["#/clients", `#/unifi/device/${a}`], ["#/clients"], ["#/clients"]]);
+  assert.deepEqual([await links("U6-Pro"), await links("phone")], [["#/clients", `#/unifi/device/${a}`], ["#/clients"]]);
+  // A new name shows with the next status.
+  openTraffic(true); await settle();
+  hostname = "Office"; await poll(); await settle(); openTraffic(false);
+  assert.deepEqual(names(), ["Office", "Office", "phone", "far"]);
 });
 
 test("a device leads to its line on the Clients page, a peer to WireGuard, the rest nowhere", async () => {

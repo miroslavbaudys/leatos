@@ -3469,6 +3469,8 @@ if $bb grep -q 'lab_traffic=' /proc/cmdline; then
   if [ "$3" -ge "$1" ] && [ "$3" -le $(($1 * 106 / 100)) ] && [ "$4" -ge "$2" ] && [ "$4" -le $(($2 * 106 / 100 + $1 * 5 / 100)) ]; then
     pass "traffic: the client's by its name: $3 bytes down (sent $1), $4 up (sent $2)"
   else fail "traffic: the client's by its name: $3 bytes down (sent $1), $4 up (sent $2)"; fi
+  if $bb grep -q "\"labclient\",\"[a-z]*\",\"$($bb cat /sys/class/net/eth0/address)\"\]" /tmp/tr; then pass "traffic: ... and its MAC address"
+  else fail "traffic: ... and its MAC address: $($bb head -c 300 /tmp/tr)"; fi
   if $bb grep -q 'lab_traffic_reboot=1' /proc/cmdline; then
     trbefore=$(trsum)
     $bb wget -q -T 5 -O /dev/null --post-data= "http://admin:lab-pass@192.168.1.1/api/reboot" 2>/dev/null

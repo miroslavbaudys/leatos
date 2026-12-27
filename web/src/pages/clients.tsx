@@ -34,7 +34,7 @@ const reservationRows = (mac) => [...document.querySelectorAll<HTMLInputElement>
 // The leases a filter keeps: in network `net` (all with ""), and with `q` (lower case) in the
 // name, an address or the MAC.
 export const filterLeases = (ls: Lease[], q: string, net: string) => ls.filter((d) => (!net || d.network === net)
-  && (!q || [nameText(st, d.mac, d.hostname), d.ip, d.mac, ...(d.ipv6 ?? [])].some((v) => (v ?? "").toLowerCase().includes(q))));
+  && (!q || [nameText(st, d.mac, d.hostname), d.hostname, d.ip, d.mac, ...(d.ipv6 ?? [])].some((v) => (v ?? "").toLowerCase().includes(q))));
 // The network buttons: All, then every network with a lease; rebuilt only when that set changes
 // (the 2 s redraw keeps their focus). A network that is gone falls back to All.
 let netFilter = "", netKey = null;

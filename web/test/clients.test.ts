@@ -7,6 +7,8 @@ import { fullStatus } from "./status-full";
 import { filterLeases, findClient } from "../src/pages/clients";
 import { poll, unlock } from "../src/api";
 import "../src/status";
+import { loadConfig } from "../src/config";
+import { readFileSync } from "node:fs";
 
 const lease = (hostname, ip, mac, network, ipv6 = []) => ({ hostname, ip, mac, network, ipv6, bound: true }) as any;
 const ls = [
@@ -38,14 +40,27 @@ test("a UniFi device without a hostname: by the name it told the router, not its
   const a = byId("leases").querySelector("td a");
   assert.deepEqual([a.textContent, a.getAttribute("href")], ["Garden AP", `#/unifi/device/${mac}`]);
   assert.equal(filterLeases([lease(null, "10.10.0.59", mac, "lan")], "garden", "").length, 1);
-  // With a hostname: that, and the way to its page as well.
-  hostname = "garden";
+  // With a hostname: found by that too, as DNS has it.
+  hostname = "uk-ultra";
   await poll(); await settle();
-  assert.deepEqual([byId("leases").querySelector("td a").textContent, byId("leases").querySelector("td a").getAttribute("href")], ["garden", `#/unifi/device/${mac}`]);
+  assert.deepEqual([byId("leases").querySelector("td a").textContent, byId("leases").querySelector("td a").getAttribute("href")], ["Garden AP", `#/unifi/device/${mac}`]);
+  assert.equal(filterLeases([lease("uk-ultra", "10.10.0.59", mac, "lan")], "uk-ul", "").length, 1);
   // Not one of the router's (control).
   devices = [];
   await poll(); await settle();
   assert.equal(byId("leases").querySelector("td a"), null);
+});
+
+test("two access points of one model: by the names the user saved for them", async () => {
+  unlock();
+  const [a, b, c] = ["01", "02", "03"].map((n) => `9c:05:d6:00:00:${n}`);
+  const cfg = JSON.parse(readFileSync(new URL("../test/config-full.json", import.meta.url), "utf8"));
+  cfg.unifi = { ...cfg.unifi, device: [{ mac: a, name: "Living room" }, { mac: b, name: "Office" }, { mac: c }] };
+  on("GET /api/config.json", () => ({ json: cfg }));
+  on("GET /api/status", () => ({ json: fullStatus(100, { dhcp_leases: [a, b, c].map((m, i) => lease("u6-pro", `10.10.0.${60 + i}`, m, "lan")), unifi: { networks: ["lan"], can_adopt: true, reports: 1, announcements: 1, waiting: [],
+    devices: [a, b, c].map((mac) => ({ mac, hostname: "U6-Pro", model: "UAP6MP", state: "adopted", seen_s: 1, ports: [], wifis: [] })) } }) }));
+  await loadConfig(); await poll(); await settle();
+  assert.deepEqual([...byId("leases").querySelectorAll("td a")].map((x: any) => x.textContent), ["Living room", "Office", "U6-Pro"]);
 });
 
 test("a device looked for, whatever network was chosen; the leases come later", async () => {

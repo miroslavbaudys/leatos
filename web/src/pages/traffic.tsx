@@ -7,11 +7,10 @@ import { ask } from "../components/dialogs";
 import { multiSelect } from "../components/multiselect";
 import { $ } from "../lib/util";
 import { findClient } from "./clients";
-import { ClientName, devicePage, managed, nameText } from "../components/clientname";
-import { st } from "../status";
+import { ClientName, devicePage, managed, nameOf, nameText } from "../components/clientname";
 import { placeTip, tipLines } from "./overview";
 import type { Config } from "../types/config";
-import type { TrafficReport } from "../types/status";
+import type { Status, TrafficReport } from "../types/status";
 
 const RANGES: [string, string][] = [["day", "24 hours"], ["week", "7 days"], ["month", "30 days"]];
 const REFRESH_MS = 60_000, EMPTY_MS = 5_000;
@@ -31,12 +30,21 @@ export const amount = (b: number) => {
   return b > 0 ? "<1 kB" : "0";
 };
 
-// A device is told apart by its name and network: two of one name on one network are one line.
-const devKey = ([name, net]: [string, string]) => JSON.stringify([name, net]);
+type Dev = TrafficReport["devices"][number];
+/** The status, for the names, and the names last drawn. */
+let st: Status | null = null, drawn = "";
+/** What the router calls it: a hostname, or without one the MAC address. */
+const told = ([name, , mac]: Dev) => name === mac ? undefined : name;
+const called = (d: Dev) => d[2] && nameOf(st, d[2], told(d)) || d[0];
+// One line per name and network: a phone makes up a new address now and then. A UniFi device of
+// this router is told apart by its address: two of a model have the same hostname.
+const devKey = (d: Dev) => JSON.stringify(d[2] && managed(st, d[2]) ? [d[2]] : [called(d), d[1]]);
 
-interface Cell { step: number; dev: string; net: string; down: number; up: number }
-const cellsOf = (r: TrafficReport): Cell[] => r.cells.map(([step, d, down, up]) =>
-  ({ step, dev: devKey(r.devices[d]), net: r.devices[d][1], down, up }));
+interface Cell { step: number; key: string; dev: Dev; net: string; down: number; up: number }
+const cellsOf = (r: TrafficReport): Cell[] => {
+  const keys = r.devices.map(devKey);
+  return r.cells.map(([step, d, down, up]) => ({ step, key: keys[d], dev: r.devices[d], net: r.devices[d][1], down, up }));
+};
 
 const dayName = (d: Date, short: boolean) => d.toLocaleDateString([], short ? { weekday: "short" } : { day: "numeric", month: "short" });
 const hm = (d: Date) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -50,12 +58,12 @@ function stepName(r: TrafficReport, i: number, long = false): string {
   return long ? `${dayName(a, true)} ${hm(a)}–${hm(b)}` : dayName(a, true);
 }
 
-interface Sum { key: string; name: string; net: string; down: number; up: number }
+interface Sum { key: string; dev: Dev; net: string; down: number; up: number }
 function perDevice(cells: Cell[]): Sum[] {
   const m = new Map<string, Sum>();
   for (const c of cells) {
-    let g = m.get(c.dev);
-    if (!g) m.set(c.dev, g = { key: c.dev, name: JSON.parse(c.dev)[0], net: c.net, down: 0, up: 0 });
+    let g = m.get(c.key);
+    if (!g) m.set(c.key, g = { key: c.key, dev: c.dev, net: c.net, down: 0, up: 0 });
     g.down += c.down; g.up += c.up;
   }
   return [...m.values()].sort((a, b) => b.down + b.up - a.down - a.up);
@@ -106,32 +114,23 @@ function Chart({ r, bars, H, label }: { r: TrafficReport; bars: Bar[]; H: number
   </svg><div ref={tip} class="tip" hidden></div></div>;
 }
 
-// Reported by its hostname, or without one by its MAC address.
-const isMac = (name: string) => /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(name);
-/** The MAC address behind a line; none if several devices share the name. */
-function macOf(g: Sum): string | undefined {
-  if (isMac(g.name)) return g.name;
-  const all = (st?.dhcp_leases ?? []).filter((l) => l.hostname === g.name && l.network === g.net);
-  return all.length === 1 ? all[0].mac : undefined;
-}
-
 function List({ r, cells }: { r: TrafficReport; cells: Cell[] }) {
   const sums = perDevice(cells);
   const max = Math.max(1, ...sums.map((g) => g.down + g.up)), width = (v: number) => ({ width: `${v / max * 100}%` });
   if (!sums.length) return <p class="hint">Nothing in this period.</p>;
   return <>{sums.map((g) => {
-    const open = shown.dev === g.key;
+    const open = shown.dev === g.key, [name, , mac] = g.dev;
     return <div key={g.key}>
       <button type="button" class="use" aria-expanded={open} onClick={() => set({ dev: open ? null : g.key })}>
-        <span class="nm"><b>{isMac(g.name) ? <ClientName st={st} mac={g.name} none={g.name} /> : g.name}</b><small>{g.net}</small></span>
+        <span class="nm"><b>{mac ? <ClientName st={st} mac={mac} told={told(g.dev)} none={mac} /> : name}</b><small>{g.net}</small></span>
         <span class="v"><span>↓ {amount(g.down)}</span><span>↑ {amount(g.up)}</span></span>
         <span class="track"><i class="down" style={width(g.down)}></i><i class="up" style={width(g.up)}></i></span>
       </button>
       {open ? <div class="usemore">
-        <Chart r={r} bars={barsOf(cells.filter((c) => c.dev === g.key), r.steps)} H={160} label={`Traffic of ${isMac(g.name) && nameText(st, g.name) || g.name} over time`} />
+        <Chart r={r} bars={barsOf(cells.filter((c) => c.key === g.key), r.steps)} H={160} label={`Traffic of ${mac && nameText(st, mac, told(g.dev)) || name} over time`} />
         {g.net === "wireguard" ? <a href="#/wireguard">Open in WireGuard</a>
-          : g.net ? <a href="#/clients" onClick={() => findClient(g.name)}>Open in Clients</a> : null}
-        {managed(st, macOf(g)) && <> · <a href={devicePage(macOf(g))}>Open in UniFi devices</a></>}
+          : g.net ? <a href="#/clients" onClick={() => findClient(name)}>Open in Clients</a> : null}
+        {mac && managed(st, mac) && <> · <a href={devicePage(mac)}>Open in UniFi devices</a></>}
       </div> : null}
     </div>;
   })}</>;
@@ -163,10 +162,12 @@ function Page({ r }: { r: TrafficReport }) {
   </>;
 }
 
+const names = (r: TrafficReport) => r.devices.map((d) => called(d) + devKey(d)).join();
 const netName = (x: string) => x === "wireguard" ? "WireGuard" : x;
 
 function draw() {
   const r = report;
+  drawn = r ? names(r) : "";
   render(!r ? <div class="card"><p class="hint">{failed || "Loading…"}</p></div>
     : !r.on && !r.cells.length ? <div class="card"><h3>Traffic is not recorded <span class="pill">Off</span></h3>
       <p class="hint">Turn it on below to see which devices use the internet connection.</p></div>
@@ -190,6 +191,8 @@ async function load() {
 // Just switched on or off (the status says so), or still empty: not a minute until it shows.
 subscribe("status", (s) => {
   unifi = !!s.unifi?.devices?.length;
+  st = s;
+  if (visible && report && names(report) !== drawn) draw();
   if (!visible || busy || !report || !s.traffic) return;
   if (s.traffic.on !== report.on || report.on && !report.cells.length && Date.now() - asked >= EMPTY_MS) load();
 });
