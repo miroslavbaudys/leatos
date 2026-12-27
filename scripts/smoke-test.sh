@@ -93,7 +93,7 @@
 #                11.2 on a hung single core is reset by it (else SKIP)
 #                The CM4's eMMC (emmc2 from the DTB): none in the slot = no card, no
 #                hang; QEMU's emmc with a store on emmc2's bus is read and its store found.
-#                The firmware's mailbox answers with QEMU's revision. A trial kernel in
+#                The firmware's mailbox answers with QEMU's revision. A release kernel as a trial in
 #                the eMMC's store is entered (the other cores started by it), and
 #                rolled back on the next boot
 #                negative controls: QEMU_APPEND=cores=1 must fail it (no core released);
@@ -512,17 +512,18 @@ print("%02x %02x %02x" % (b[0x20], b[0x32], b[0x30]))' "$LOG.fan")"
       ok=0
       if has "cpu clock       : asked the firmware for the full 700 MHz, answer 700 MHz"; then ok=1; fi
       result "  ... the cores' full clock asked for (QEMU's 700 MHz)" "$ok"
-      # Upgrades on the Pi (docs/raspberry-pi.md step 8): this kernel as a
-      # trial in the eMMC's store; the boot partition's kernel enters it
+      # Upgrades on the Pi (docs/raspberry-pi.md step 8): a release kernel as
+      # a trial in the eMMC's store (as on a real router; a debug one does not
+      # fit the 32 MiB of `mm::heap::STAGING_SIZE`); the boot partition's kernel enters it
       # while the other cores still wait in the firmware's spin table, the
       # stored one starts them. Booted again, the trial (booted, never
-      # confirmed) is rolled back. hw_watchdog=0: loading this debug kernel
-      # (12 MB) under TCG takes longer than the PM watchdog's 15 s, which
-      # QEMU counts since 11.2 (the CM4 needs less than a second).
+      # confirmed) is rolled back. hw_watchdog=0: loading a kernel under TCG
+      # can take longer than the PM watchdog's 15 s, which QEMU counts since
+      # 11.2 (the CM4 needs less than a second).
       rm -f "$LOG.emmc"
-      cargo build -p leatos-kernel --target "$TARGET" --features smoke-test --quiet
+      cargo build -p leatos-kernel --target "$TARGET" --release --features smoke-test --quiet
       host="$(rustc -vV | sed -n 's/^host: //p')"
-      "$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-objcopy" --strip-all "$KERNEL" "$LOG.elf"
+      "$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-objcopy" --strip-all "$CARGO_OUT/$TARGET/release/leatos" "$LOG.elf"
       cargo run -q -p leatstore -- create "$LOG.emmc" --mib 64 >/dev/null
       cargo run -q -p leatstore -- put "$LOG.emmc" images "$LOG.elf" --raw --version 1 --trial >/dev/null
       export QEMU_EXTRA="$extra_before -drive if=none,id=emmc,format=raw,file=$LOG.emmc -device emmc,drive=emmc,bus=/generic-sdhci/sd-bus"
