@@ -40,7 +40,7 @@
   <a href="#/dns"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"/></svg>DNS</a>
   <a href="#/firewall"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>Firewall</a>
   <a href="#/wireguard"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4"/></svg>WireGuard</a>
-  <a href="#/unifi"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h18v6H3zM7 16h.01M11 16h.01M15 16h2M8 9a5.5 5.5 0 0 1 8 0M5.5 6.5a9 9 0 0 1 13 0"/></svg>UniFi devices</a>
+  <a id="unifilink" href="#/unifi"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h18v6H3zM7 16h.01M11 16h.01M15 16h2M8 9a5.5 5.5 0 0 1 8 0M5.5 6.5a9 9 0 0 1 13 0"/></svg>UniFi devices</a>
   <a href="#/shaping"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18a8 8 0 1 1 16 0M12 18l4-6"/></svg>Traffic shaping</a>
   <div class="grp">System</div>
   <a href="#/system"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>System</a>
@@ -400,6 +400,7 @@
     </div>
     <form class="cfg" id="unifidevice" autocomplete="off" hidden></form>
     <p id="unifimsg" class="msg err"></p>
+    <div id="unifitabtopology" hidden></div>
     <form class="cfg" id="unifitabwifi" autocomplete="off" hidden>
       <div class="card"><div class="cardhead"><div><h3>Wi-Fi networks</h3><p class="hint">For the access points whose Wi-Fi is set from here (Devices). Encrypted with WPA2. Saving stops the Wi-Fi for some seconds.</p></div><button type="button" id="addwifi">+ Add network…</button></div>
       <div class="tw"><table id="unifiwifi"></table></div>

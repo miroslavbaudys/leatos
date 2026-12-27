@@ -4,11 +4,12 @@
 //! device replaces everything with what it is sent, so a model that was not
 //! tried ([`Support`]) starts with the defaults.
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
+use unifi_proto::report::Host;
 use unifi_proto::{Mac, Report};
 use unifi_proto::cfg::{Cfg, MAX_CFG};
 
@@ -312,6 +313,57 @@ pub fn connected(r: &Report, p: &unifi_proto::report::Port, uplinks: &[u8], know
 /// means its way to the internet, and where it hears `router`.
 pub fn uplinks(r: &Report, router: Mac) -> Vec<u8> {
     r.ports.iter().filter(|p| p.uplink || hears(p, router, None)).map(|p| p.idx).collect()
+}
+
+/// A switch, and its ports that lead to the router ([`uplinks`]).
+#[derive(Clone, Debug)]
+pub struct Place<'a> {
+    pub report: &'a Report,
+    pub uplinks: Vec<u8>,
+}
+
+/// Reports of two switches are this far apart, and more.
+const APART_SECS: u32 = 60;
+
+/// The clients at the ports of `of`, one entry each per port, but not:
+/// - on the way to the router, where all the others are; so none while a
+///   switch does not know that way;
+/// - what another one of `all` hears on a port of its own, if it is itself
+///   behind this port: the nearest switch has it;
+/// - what `hide` says: UniFi devices, clients of the Wi-Fi.
+pub fn clients<'a>(of: &Place<'a>, all: &[Place<'_>], hide: impl Fn(&Host) -> bool) -> Vec<(u8, &'a Host)> {
+    let ports = |p: &Place<'a>| {
+        let (r, up) = (p.report, p.uplinks.clone());
+        r.ports.iter().filter(move |p| p.up && !up.is_empty() && !up.contains(&p.idx))
+    };
+    let mut list = Vec::new();
+    for p in ports(of) {
+        // Heard further on: how long ago.
+        let mut nearer: BTreeMap<Mac, u32> = BTreeMap::new();
+        for s in all.iter().filter(|s| s.report.mac != of.report.mac && !s.uplinks.is_empty()) {
+            let here = p.hosts.iter().any(|h| h.mac == s.report.mac) || of.report.neighbors.iter().any(|n| n.port == p.idx && n.mac == s.report.mac);
+            for h in s.report.ports.iter().filter(|q| here && q.up && !s.uplinks.contains(&q.idx)).flat_map(|q| &q.hosts) {
+                nearer.entry(h.mac).and_modify(|a| *a = h.age_secs.min(*a)).or_insert(h.age_secs);
+            }
+        }
+        let mut at: BTreeMap<Mac, &Host> = BTreeMap::new();
+        for h in p.hosts.iter().filter(|h| h.age_secs < GONE_SECS && h.mac != [0; 6] && h.mac != of.report.mac && !hide(h)) {
+            // One that was moved from there to here is still in its list.
+            if nearer.get(&h.mac).is_some_and(|&a| a <= h.age_secs.saturating_add(APART_SECS)) {
+                continue;
+            }
+            // In several VLANs: where it was heard last.
+            at.entry(h.mac).and_modify(|x| if h.age_secs < x.age_secs { *x = h }).or_insert(h);
+        }
+        list.extend(at.into_values().map(|h| (p.idx, h)));
+    }
+    list
+}
+
+/// What was heard of `h` came through the Wi-Fi: it was last there
+/// `wifi_secs` ago, and not heard since.
+pub fn by_wifi(h: &Host, wifi_secs: u32) -> bool {
+    wifi_secs <= h.age_secs.saturating_add(APART_SECS)
 }
 
 /// A network of the router that can reach the switch: those on the same

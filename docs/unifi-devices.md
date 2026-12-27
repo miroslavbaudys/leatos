@@ -547,8 +547,9 @@ and of a tagged one with an address of theirs. A restart in this layout was not 
 
 ## 17. The page: as built (2026-12-25)
 
-- **Three tabs**: *Devices* (`#/unifi`), *Wi-Fi* (`#/unifi/wifi`, with an access point or a
-  network), *Settings* (`#/unifi/settings`: on or off, the SSH login with Show and Copy).
+- **Tabs**, at first three (*Topology*: §33): *Devices* (`#/unifi`), *Wi-Fi* (`#/unifi/wifi`, with
+  an access point or a network), *Settings* (`#/unifi/settings`: on or off, the SSH login with Show
+  and Copy).
 - **Devices**: a row each; new ones on top, those of another controller below. A click
   opens the device (`#/unifi/device/MAC`): its ports or its Wi-Fi and clients, name and management
   network, details. Forget is only there, at the bottom.
@@ -919,3 +920,30 @@ with priority 32768, also one its UniFi controller had given 4096.
 - **Tests**: `no_spanning_tree_for_a_switch_without_one`, `another_controllers_settings_are_read`,
   `warn::tests::a_loop`, `unifi_spanning_tree`, fuzz `unifi_control`, `web/test/unifi.test.ts`,
   `scripts/unifi-test.sh` (default case; the loop: `UNIFI_TEST_WARN=1`).
+
+## 33. Topology: as built (2026-12-27)
+
+The tab *Topology* (`#/unifi/topology`): the router, switches and access points, and who is at
+them, drawn from left to right. `web/src/pages/unifitopology.tsx`: `topology` finds who hangs on
+whom, `layout` where the boxes go.
+
+- **Who hangs on whom**: an access point without a cable on its mesh parent (`joined`); else a
+  device at the switch port that names it (`connected`, §17), nearest first, never a blocked port;
+  else at the router's port of its network. One that does not report has no place: listed below.
+- **Clients**: of the Wi-Fi from the status; by cable from a call of its own, asked for every 10 s
+  while the tab is open, as `/api/status` would grow with every client.
+- **`GET /api/unifi/hosts`** (login): `hosts` = `at` (the switch), `port`, `mac`, `ip` (may be
+  empty), `vlan` (1: the switch's untagged network), `age_s`. From the `mac_table` of the
+  switches' reports.
+- **Left out of it** (`switch::clients`): the ports to the router, where all the others are, so
+  everything while a switch does not say which these are; UniFi devices; clients of the Wi-Fi,
+  unless heard again a minute after they left it; what another switch of ours behind that port has
+  at a port of its own; what was not heard for 5 minutes.
+- **Room**: more switches in a row make it wider, more devices only higher. If it does not fit,
+  the Wi-Fi clients go under their access point and the boxes get narrower, then it scrolls. More
+  than 4 wired clients of a switch are one box. Below 640 pixels it is a list.
+- **It cannot tell** what is at the router itself, or at a switch that is not UniFi's: several
+  clients at one port get "another switch?".
+- **Tests**: `the_clients_at_a_switchs_ports`, fuzz `unifi_control`,
+  `web/test/unifitopology.test.ts`, `scripts/unifi-test.sh` (needs a model with PoE: only then the
+  fake one has a link at port 2).

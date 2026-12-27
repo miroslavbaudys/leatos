@@ -54,7 +54,7 @@ use unifi_control::warn::{self, Problem, Watch, What};
 use unifi_control::{ap, import, import_ap};
 use unifi_control::switch::{self, Login, Support};
 use unifi_control::{Check, Control, ControlError, Delivery, Now, Place, Saved, saved};
-use unifi_proto::report::Wifi;
+use unifi_proto::report::{Host, Wifi};
 use unifi_proto::packet::MAX_PACKET;
 use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Key, Mac, Packet, discovery};
 
@@ -1034,6 +1034,42 @@ impl Unifi {
             })
             .collect();
         format!("{{\"saved\":{},\"of\":[{}],\"steps\":[{}]}}", self.flows.saved(), known.join(","), steps.join(","))
+    }
+
+    /// `/api/unifi/hosts`: the clients at the ports of the switches, by
+    /// cable only: switch, port, VLAN (1: the switch's untagged one), seconds ago.
+    pub fn hosts_json(&self) -> String {
+        let now = now();
+        let switches: Vec<switch::Place<'_>> = self
+            .control
+            .devices()
+            .filter_map(|d| d.report.as_ref().filter(|r| switch::switch(r).is_some()).map(|report| switch::Place { report, uplinks: self.uplinks(d) }))
+            .collect();
+        let not: BTreeSet<Mac> =
+            self.control.devices().map(|d| d.mac()).chain(self.control.others(now).map(|o| o.mac)).chain(self.nets.iter().map(|n| n.mac)).collect();
+        // Clients of the Wi-Fi: when they were last there.
+        let wifi: BTreeMap<Mac, u32> = self
+            .seen
+            .history
+            .clients()
+            .filter_map(|(m, stays)| stays.iter().map(|s| s.to_ms).max().map(|t| (m, now.mono_ms.cast_signed().saturating_sub(t).max(0) / 1000)))
+            .map(|(m, ago)| (m, u32::try_from(ago).unwrap_or(u32::MAX)))
+            .collect();
+        let hide = |h: &Host| not.contains(&h.mac) || wifi.get(&h.mac).is_some_and(|&ago| switch::by_wifi(h, ago));
+        let list: Vec<String> = switches
+            .iter()
+            .flat_map(|s| {
+                let at = mac_text(s.report.mac);
+                // Heard by its last report, so long ago.
+                let since = self.control.device(s.report.mac).and_then(|d| d.seen_ms).map_or(0, |t| now.mono_ms.saturating_sub(t) / 1000);
+                let of = move |(port, h): (u8, &Host)| {
+                    let age = u64::from(h.age_secs) + since;
+                    format!("{{\"at\":\"{at}\",\"port\":{port},\"mac\":\"{}\",\"ip\":{},\"vlan\":{},\"age_s\":{age}}}", mac_text(h.mac), json_str(&h.ip), h.vlan)
+                };
+                switch::clients(s, &switches, hide).into_iter().map(of)
+            })
+            .collect();
+        format!("{{\"hosts\":[{}]}}", list.join(","))
     }
 
     /// `/api/unifi/air`: how busy the channels were. Each entry: seconds

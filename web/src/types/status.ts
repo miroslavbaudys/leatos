@@ -160,6 +160,8 @@ export interface UnifiSeen extends UnifiStay { mac: string; moves: number }
 export type UnifiBps = [number, number] | null;
 /** Seconds ago it began, seconds measured, then bit/s down, up: average, highest. */
 export type UnifiStep = [number, number, number, number, number, number];
+/** A client at a switch's port (`GET /api/unifi/hosts`), by cable; at: the switch; vlan 1: the switch's untagged network. */
+export interface UnifiHost { at: string; port: number; mac: string; ip: string; vlan: number; age_s: number }
 /** What went through a device (`GET /api/unifi/traffic`): what is known of it, and the steps of one: 5 minutes or an hour each. */
 export interface UnifiTraffic { saved: boolean; of: string[]; steps: UnifiStep[] }
 /** signal dBm; rate kbit/s: how fast the link to the client could be. */

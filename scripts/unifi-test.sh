@@ -554,6 +554,11 @@ check "no power to switch off on a port that feeds nothing or leads to the route
 if [[ "$MODEL" != U[A7]* ]]; then
   check "  ... what says it is plugged into port 1, and nothing at port 2 (control)" "['02:00:00:00:00:98'] []" \
     "$(python3 -I -c 'import json,sys; print(*[p["connected"] for p in json.load(open(sys.argv[1]))["unifi"]["devices"][0]["ports"][:2]])' "$WORK/status" 2>&1 | tail -1)"
+  # Port 1 leads to the router; a fake switch has a link at port 2 if that has PoE (else: control).
+  WANT="(2, '02:00:00:00:02:01', '192.0.2.9', 1)"; [[ "$POE" -gt 0 ]] || WANT=""
+  check "  ... the clients at its ports, not one long gone; with a login only (controls)" "401 200 $WANT" \
+    "$(code "$URL/api/unifi/hosts") $(code -u "$AUTH" "$URL/api/unifi/hosts") $(python3 -I -c 'import json,sys
+print(*[(h["port"], h["mac"], h["ip"], h["vlan"]) for h in json.load(open(sys.argv[1]))["hosts"]])' "$WORK/resp" 2>&1 | tail -1)"
 fi
 # How much goes through it, [down, up] in Mbit/s: a switch's first two ports; an access point's first
 # network, its client, and the mesh link's one, which counts nothing (control).

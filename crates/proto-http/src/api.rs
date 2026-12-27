@@ -59,6 +59,8 @@ pub enum Route {
     /// `GET /api/unifi/traffic?mac=…[&of=…][&range=day]`: what went through a
     /// device.
     UnifiTraffic([u8; 6]),
+    /// `GET /api/unifi/hosts`: the clients at the switches' ports.
+    UnifiHosts,
     /// `POST /api/unifi/clients/clear`: forget it, on the disk too.
     UnifiClientsClear,
     /// `GET /api/dns/block/test?name=…[&network=…]`: is it blocked.
@@ -203,6 +205,7 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/unifi/channels" => (Get, Route::UnifiChannels),
         "/api/unifi/air" => (Get, Route::UnifiAir),
         "/api/unifi/traffic" => (Get, Route::UnifiTraffic([0; 6])),
+        "/api/unifi/hosts" => (Get, Route::UnifiHosts),
         "/api/unifi/clients/clear" => (Post, Route::UnifiClientsClear),
         "/api/traffic" => (Get, Route::Traffic),
         "/api/traffic/clear" => (Post, Route::TrafficClear),
@@ -288,6 +291,7 @@ impl Route {
             | Self::UnifiChannels
             | Self::UnifiAir
             | Self::UnifiTraffic(_)
+            | Self::UnifiHosts
             | Self::UnifiClientsClear
             | Self::Traffic
             | Self::TrafficClear
@@ -406,6 +410,7 @@ mod tests {
         (Get, "/api/unifi/clients", Route::UnifiClients(None), Login),
         (Get, "/api/unifi/channels", Route::UnifiChannels, Login),
         (Get, "/api/unifi/air", Route::UnifiAir, Login),
+        (Get, "/api/unifi/hosts", Route::UnifiHosts, Login),
         (Post, "/api/unifi/clients/clear", Route::UnifiClientsClear, Login),
         (Post, "/api/traffic/clear", Route::TrafficClear, Login),
         (Get, "/api/log", Route::Log, Login),

@@ -573,7 +573,9 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             let up = n == 2 && poe > 0 && !off.contains(&n) && !said(n, "status", "disabled");
             let fed = up && !said(n, "poe", "shutdown");
             let watts = if fed { "4.20" } else { "0.00" };
-            format!(r#"{{"port_idx":{n},"enable":true,"up":{up},"port_poe":{},"poe_good":{fed},"poe_power":"{watts}"}}"#, n <= poe)
+            // At port 2 a computer, and one that is long gone.
+            let at = if n == 2 { r#""mac_table":[{"mac":"02:00:00:00:02:01","vlan":1,"ip":"192.0.2.9","age":3},{"mac":"02:00:00:00:02:02","vlan":1,"age":900}],"# } else { "" };
+            format!(r#"{{"port_idx":{n},{at}"enable":true,"up":{up},"port_poe":{},"poe_good":{fed},"poe_power":"{watts}"}}"#, n <= poe)
         });
         let ports = ports.collect::<Vec<_>>().join(",");
         event = !event;

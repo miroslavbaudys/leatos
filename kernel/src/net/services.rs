@@ -1288,6 +1288,11 @@ impl LanServices {
         self.unifi.traffic_json(mac, query)
     }
 
+    /// `GET /api/unifi/hosts`.
+    pub fn unifi_hosts_json(&self) -> String {
+        self.unifi.hosts_json()
+    }
+
     /// `GET /api/unifi/air`.
     pub fn unifi_air_json(&self) -> String {
         self.unifi.air_json()

@@ -1771,6 +1771,44 @@ fn what_is_connected_to_a_port() {
     assert!(at(&r, 4).is_empty(), "gone");
 }
 
+#[test]
+fn the_clients_at_a_switchs_ports() {
+    use unifi_proto::report::Host;
+    let m = |n: u8| -> Mac { [2, 0, 0, 0, 0, n] };
+    let host = |n, age_secs| Host { mac: m(n), age_secs, ..Default::default() };
+    let switch = |n, ports: [Vec<Host>; 3]| {
+        let mut r = Report { mac: m(n), ..switch_report(Some(1)) };
+        for (p, hosts) in r.ports.iter_mut().zip(ports) {
+            (p.up, p.hosts) = (true, hosts);
+        }
+        r
+    };
+    // 0xb is behind port 3 of 0xa. 0x20: at 0xa; 0x30: at 0xb; 0x40: a phone.
+    let mut a = switch(0xa, [vec![host(0x99, 0)], vec![host(0x20, 5), host(0x21, 300), host(0xa, 0)], vec![host(0xb, 0), host(0x30, 9), host(0x40, 0), host(0x50, 2)]]);
+    let b = switch(0xb, [vec![host(0x99, 0), host(0x20, 5)], vec![host(0x30, 12)], vec![host(0x50, 290)]]);
+    let names = |of: &Report, all: &[&Report], up: &[u8]| {
+        let place = |r| switch::Place { report: r, uplinks: up.to_vec() };
+        let all: Vec<_> = all.iter().map(|r| switch::Place { report: r, uplinks: vec![1] }).collect();
+        switch::clients(&place(of), &all, |h| [m(0xb), m(0x40)].contains(&h.mac)).into_iter().map(|(p, h)| (p, h.mac[5])).collect::<Vec<_>>()
+    };
+    // Not the way to the router, itself, or one long gone; 0x30 is at the
+    // nearer switch; 0x50 was there and is here now.
+    assert_eq!(names(&a, &[&a, &b], &[1]), [(2, 0x20), (3, 0x50)]);
+    assert_eq!(names(&b, &[&a, &b], &[1]), [(2, 0x30), (3, 0x50)]);
+    // Without the other's report (control).
+    assert_eq!(names(&a, &[&a], &[1]), [(2, 0x20), (3, 0x30), (3, 0x50)]);
+    assert!(names(&a, &[&a, &b], &[]).is_empty(), "which way the router is, it does not know");
+    // Two VLANs: once, as heard last.
+    a.ports[1].hosts = vec![Host { vlan: 20, ..host(0x20, 50) }, Host { vlan: 30, ..host(0x20, 4) }];
+    let place = switch::Place { report: &a, uplinks: vec![1] };
+    let at = switch::clients(&place, &[], |_| false);
+    assert_eq!(at.iter().filter(|(p, _)| *p == 2).map(|(_, h)| h.vlan).collect::<Vec<_>>(), [30]);
+    a.ports[1].up = false;
+    assert!(names(&a, &[], &[1]).iter().all(|(p, _)| *p != 2), "its link is gone");
+    // By cable since a while, on the Wi-Fi before.
+    assert!(switch::by_wifi(&host(1, 0), 5) && switch::by_wifi(&host(1, 200), 250) && !switch::by_wifi(&host(1, 0), 120));
+}
+
 /// Line by line as a UniFi controller had it on a UK Ultra without a cable.
 #[test]
 fn an_access_point_without_a_cable() {

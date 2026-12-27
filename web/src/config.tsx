@@ -7,7 +7,7 @@ import { ask } from "./components/dialogs";
 import { changedPaths, issuePaths, setEdited } from "./components/edittable";
 import { render } from "preact";
 import { $ } from "./lib/util";
-import { pageOf } from "./nav";
+import { linked, pageOf } from "./nav";
 import { isBackup, openRestore } from "./pages/backup";
 import { openDnsIssues, readBlock, readHosts, readUpstreams, renderBlock, renderHostWarn, renderHosts, renderUpstreams } from "./pages/dns";
 import { openFirewallIssues, readFwds, readRedirs, readRules, readZones, renderFwds, renderMatrix, renderRedirs, renderRules, renderZones } from "./pages/firewall";
@@ -252,7 +252,7 @@ export function updatePending() {
   if ([...paths].join() !== changedPaths.value.join()) changedPaths.value = [...paths];
   const pages = new Set(ch.map((c) => pageOf(c.path)));
   for (const a of document.querySelectorAll<HTMLAnchorElement>("nav a")) {
-    const pg = a.getAttribute("href").replace(/^#\/?/, "");
+    const pg = linked(a);
     let m = a.querySelector<HTMLElement>(".mark");
     if (pages.has(pg) && pg) { if (!m) { m = document.createElement("span"); m.className = "mark"; m.textContent = "●"; m.title = "unsaved changes"; a.append(m); } }
     else if (m) m.remove();

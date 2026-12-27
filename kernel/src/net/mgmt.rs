@@ -53,6 +53,7 @@
 //!   off and on again.
 //! - `GET /api/unifi/clients[?mac=…]` (login): at which access points Wi-Fi clients
 //!   were in the last 24 h; of one: each stay, with its signal.
+//! - `GET /api/unifi/hosts` (login): the clients at the UniFi switches' ports.
 //! - `GET /api/unifi/ssh` (login): `{user, set, password}`, the SSH login of the
 //!   configured devices in clear; password null: only its hash is known.
 //! - `GET /api/backup` (Basic auth only: the password, not a session): the
@@ -964,7 +965,7 @@ impl Mgmt {
                 self.conns[i].respond(200, "application/toml", &[], s.as_bytes());
             }
             Route::RestoreCheck | Route::Restore { .. } => self.check_restore(i, route),
-            Route::Status | Route::BlockTest | Route::Traffic | Route::UnifiClients(_) | Route::UnifiChannels | Route::UnifiAir | Route::UnifiTraffic(_) => {
+            Route::Status | Route::BlockTest | Route::Traffic | Route::UnifiClients(_) | Route::UnifiChannels | Route::UnifiAir | Route::UnifiTraffic(_) | Route::UnifiHosts => {
                 // Built where the services are at hand (`step`).
                 let s = status_json();
                 self.conns[i].respond_json(200, &s);
@@ -1373,6 +1374,7 @@ impl Mgmt {
                     Some(Route::UnifiClients(mac)) => services.map(|s| s.unifi_clients_json(mac)),
                     Some(Route::UnifiChannels) => services.map(|s| s.unifi_channels_json()),
                     Some(Route::UnifiTraffic(mac)) => services.map(|s| s.unifi_traffic_json(mac, c.head.as_ref().map_or("", |h| h.query.as_str()))),
+                    Some(Route::UnifiHosts) => services.map(|s| s.unifi_hosts_json()),
                     Some(Route::UnifiAir) => services.map(|s| s.unifi_air_json()),
                     Some(Route::Traffic) => Some(crate::net::traffic::report_json(c.head.as_ref().map_or("", |h| h.query.as_str()))),
                     _ => None,

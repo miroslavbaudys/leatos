@@ -459,6 +459,31 @@
   .flowof { display:inline-flex; align-items:center; gap:8px; } .uhigh { margin:6px 0 10px; } .uhigh small { color:var(--muted); margin-right:14px; }
   .uportedit { margin-top:12px; padding:14px 16px; border-radius:var(--rs); background:var(--bg); border:1px solid var(--line); }
   .uportedit .cardhead h4 { margin:0; font-size:14px; }
+  /* Topology: boxes over the lines between them; the only tab that takes the whole window. */
+  main:has(.page:not([hidden]) > #unifitabtopology:not([hidden])) { max-width:none; }
+  .tbar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px 20px; margin-bottom:18px; }
+  .tkey { align-items:center; margin:0; } .tkey svg { margin-right:6px; vertical-align:middle; }
+  .tscroll { overflow-x:auto; padding:2px 12px 8px 0; } .ttree { position:relative; } .ttree > svg { position:absolute; inset:0; overflow:visible; pointer-events:none; }
+  .tln { fill:none; stroke:var(--muted); stroke-opacity:.55; stroke-width:2; stroke-linecap:round; }
+  .tln.mesh { stroke:var(--s4); stroke-opacity:1; stroke-dasharray:2 6; } .tln.wifi { stroke-dasharray:1 5; } .tln.blocked { stroke:var(--bad); stroke-opacity:1; stroke-dasharray:6 5; } .tln.on { stroke:var(--accent); stroke-opacity:1; }
+  .tbox { display:block; min-width:0; padding:5px 10px; overflow:hidden; line-height:1.35; color:var(--fg); background:var(--card); border:1px solid var(--line); border-radius:var(--rs); }
+  .ttree .tbox { position:absolute; } .tline .tbox { flex:1; }
+  .tbox b, .tbox small, .tbox li > :first-child { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tbox b { font-size:13px; font-weight:600; } .tbox small { color:var(--muted); font-size:11.5px; font-variant-numeric:tabular-nums; } .tbox.client b { font-weight:500; }
+  .tbox.router { background:var(--accentbg); border-color:var(--accent); } .tbox.device { padding-top:3px; background:var(--raised); border-top:3px solid var(--ok); }
+  .tbox.device.acc { border-top-color:var(--accent); } .tbox.device.bad { border-top-color:var(--bad); }
+  a.tbox:hover { text-decoration:none; border-color:var(--accent); } a.tbox:focus-visible { outline:2px solid var(--accent); outline-offset:-1px; }
+  .tbox.group { padding:0; border:1px dashed color-mix(in srgb, var(--muted) 60%, transparent); } .tbox.group:hover { border-color:var(--accent); }
+  .tbox.group > button { display:block; width:100%; min-height:0; height:30px; padding:0 10px; text-align:left; font-weight:400; line-height:1.35; background:none; border:0; color:var(--fg); }
+  .tbox.group > button.two { height:46px; } .tbox.group > button:hover { filter:none; }
+  .tbox.group b::after { content:" ▸"; color:var(--muted); } .tbox.group > [aria-expanded=true] b::after { content:" ▾"; }
+  .tbox ul { margin:0; padding:0 10px; list-style:none; } .tbox li { display:flex; justify-content:space-between; align-items:center; gap:6px; height:21px; font-size:12px; } .tbox li small { flex:none; } .tbox li small.warn { color:var(--warn); }
+  .tport { position:absolute; transform:translate(-50%, -50%); min-width:18px; padding:0 5px; font-size:11px; font-weight:600; line-height:16px; text-align:center; color:var(--muted); background:var(--card); border:1px solid var(--line); border-radius:9px; }
+  .tport.blocked { color:var(--bad); border-color:var(--bad); }
+  .tfold { min-width:18px; min-height:0; height:18px; padding:0 4px; font-size:11px; font-weight:600; line-height:15px; color:var(--muted); background:var(--card); border:1px solid var(--line); border-radius:9px; }
+  .ttree .tfold { position:absolute; transform:translate(-50%, -50%); } .tfold:hover { filter:none; color:var(--accent); border-color:var(--accent); } .tfold.shut { color:var(--accent); background:var(--accentbg); }
+  .tline { display:flex; align-items:center; gap:6px; margin-bottom:6px; } .tline .tfold { min-width:28px; height:28px; } .tkids { margin-left:10px; padding-left:12px; border-left:2px solid var(--line); } .tvia { margin:8px 0 2px; font-size:11px; color:var(--muted); }
+  .tgone { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:18px 0 8px; } .tgone a { padding:3px 10px; color:var(--fg); border:1px solid var(--line); border-radius:999px; } .tgone small { color:var(--muted); }
   .ulogin { display:inline-flex; flex-wrap:wrap; align-items:center; gap:8px; } .ulogin .mono { min-width:11em; overflow-wrap:anywhere; user-select:all; }
   /* Links and file pickers that look like buttons. */
   a.btn, label.btn { display:inline-flex; align-items:center; margin:0; min-height:36px; padding:7px 12px; border-radius:var(--rs); font-size:14px; font-weight:500; cursor:pointer; }
@@ -503,7 +528,7 @@
   <a href="#/dns"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"/></svg>DNS</a>
   <a href="#/firewall"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>Firewall</a>
   <a href="#/wireguard"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4"/></svg>WireGuard</a>
-  <a href="#/unifi"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h18v6H3zM7 16h.01M11 16h.01M15 16h2M8 9a5.5 5.5 0 0 1 8 0M5.5 6.5a9 9 0 0 1 13 0"/></svg>UniFi devices</a>
+  <a id="unifilink" href="#/unifi"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h18v6H3zM7 16h.01M11 16h.01M15 16h2M8 9a5.5 5.5 0 0 1 8 0M5.5 6.5a9 9 0 0 1 13 0"/></svg>UniFi devices</a>
   <a href="#/shaping"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18a8 8 0 1 1 16 0M12 18l4-6"/></svg>Traffic shaping</a>
   <div class="grp">System</div>
   <a href="#/system"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>System</a>
@@ -863,6 +888,7 @@
     </div>
     <form class="cfg" id="unifidevice" autocomplete="off" hidden></form>
     <p id="unifimsg" class="msg err"></p>
+    <div id="unifitabtopology" hidden></div>
     <form class="cfg" id="unifitabwifi" autocomplete="off" hidden>
       <div class="card"><div class="cardhead"><div><h3>Wi-Fi networks</h3><p class="hint">For the access points whose Wi-Fi is set from here (Devices). Encrypted with WPA2. Saving stops the Wi-Fi for some seconds.</p></div><button type="button" id="addwifi">+ Add network…</button></div>
       <div class="tw"><table id="unifiwifi"></table></div>
@@ -3673,22 +3699,22 @@
   }
   async function openRestore(text, name2) {
     if (!await ensureLogin()) return;
-    const say2 = (t4) => {
+    const say3 = (t4) => {
       $("bkmsg").textContent = t4;
     };
-    say2("Checking…");
+    say3("Checking…");
     try {
       const p4 = await post("/api/restore/check", text);
-      say2("");
+      say3("");
       J(/* @__PURE__ */ a2(Summary, { p: p4, name: name2 }), $("rstbody"));
       const go = async (off) => {
         $("rstdlg").close();
-        say2("Restoring…");
+        say3("Restoring…");
         try {
           const j4 = await post("/api/restore" + (off ? "?then=poweroff" : ""), text);
-          say2(off ? `${j4.detail}. Once it is off, move the cables and switch it on: it is then at http://${j4.lan}/.` : `${j4.detail}. Open http://${j4.lan}/ (renew your DHCP lease if needed)` + (j4.trial ? ` and press Confirm within ${j4.confirm_within_s} s.` : "."));
+          say3(off ? `${j4.detail}. Once it is off, move the cables and switch it on: it is then at http://${j4.lan}/.` : `${j4.detail}. Open http://${j4.lan}/ (renew your DHCP lease if needed)` + (j4.trial ? ` and press Confirm within ${j4.confirm_within_s} s.` : "."));
         } catch (e4) {
-          say2(e4.message);
+          say3(e4.message);
         }
       };
       $("rstgo").onclick = () => go(false);
@@ -3696,7 +3722,7 @@
       $("rstcancel").onclick = () => $("rstdlg").close();
       $("rstdlg").showModal();
     } catch (e4) {
-      say2(e4.message);
+      say3(e4.message);
     }
   }
   $("restore").onchange = async () => {
@@ -4759,8 +4785,8 @@
     }
     return [...all].map(([at, list]) => {
       const secs2 = Math.max(1, list.reduce((n4, s4) => n4 + s4[1], 0)), from = (now2 - at) / 1e3;
-      const avg2 = (k4) => list.reduce((n4, s4) => n4 + s4[k4] * s4[1], 0) / secs2, high = (k4) => Math.max(...list.map((s4) => s4[k4]));
-      return { from, len: Math.min(4 * HOUR, from), avg: [avg2(2), avg2(3)], high: [high(4), high(5)] };
+      const avg2 = (k4) => list.reduce((n4, s4) => n4 + s4[k4] * s4[1], 0) / secs2, high2 = (k4) => Math.max(...list.map((s4) => s4[k4]));
+      return { from, len: Math.min(4 * HOUR, from), avg: [avg2(2), avg2(3)], high: [high2(4), high2(5)] };
     });
   }
   var highest = (bars, k4) => bars.reduce((a5, b3) => b3.high[k4] > (a5?.high[k4] ?? 0) ? b3 : a5, null);
@@ -4919,6 +4945,244 @@
       ] })
     ] });
   }
+
+  // src/pages/unifitopology.tsx
+  var WEAK2 = -75;
+  var speed = (p4) => p4.speed >= 1e3 ? `${p4.speed / 1e3} Gbit/s` : `${p4.speed} Mbit/s`;
+  var watts = (p4) => p4?.poe ? `${(p4.poe / 1e3).toFixed(1)} W` : "";
+  var byName = (a5, b3) => Number(a5.name.includes(":")) - Number(b3.name.includes(":")) || a5.name.localeCompare(b3.name);
+  function topology(st2, hosts3, k4) {
+    const all = st2.unifi?.devices ?? [], here = all.filter((d4) => !k4.away(d4)), wan = st2.interfaces?.[0]?.rate_history_kbit?.at(-1);
+    const root = { id: "router", kind: "router", name: "leatos", info: "WAN", bps: wan ? [wan[0] * 1e3, wan[1] * 1e3] : null, href: "#/", kids: [] };
+    const ports2 = here.flatMap((on) => (on.ports ?? []).filter((p4) => !p4.uplink && p4.up).map((port) => ({ on, port, at: k4.plugged(port, all) })));
+    const places = /* @__PURE__ */ new Map();
+    for (const d4 of here) {
+      const up = k4.parent(d4), way = ports2.filter((p4) => !p4.port.blocked && p4.on !== d4 && p4.at.includes(d4.mac)).sort((a5, b3) => a5.port.hosts - b3.port.hosts)[0];
+      const place2 = up && !k4.away(up) ? { on: up } : way;
+      let loop = false;
+      for (let x4 = place2; x4 && !loop; x4 = places.get(x4.on.mac)) loop = x4.on === d4;
+      if (place2 && !loop) places.set(d4.mac, place2);
+    }
+    const nodes = /* @__PURE__ */ new Map([[root.id, root]]);
+    for (const d4 of here) {
+      const { on, port } = places.get(d4.mac) ?? {}, ap = !!(d4.radios?.length || d4.wifis?.length), signal = on && !port ? k4.signal(d4) : 0;
+      nodes.set(d4.mac, {
+        id: d4.mac,
+        kind: "device",
+        name: k4.name(d4),
+        state: k4.state(d4),
+        href: `#/unifi/device/${d4.mac}`,
+        kids: [],
+        mesh: !!on && !port,
+        port: port ? String(port.port) : on ? "mesh" : st2.networks?.find((n4) => n4.name === d4.network)?.port,
+        info: signal ? `${signal} dBm` : watts(port) || (ap ? "" : d4.model),
+        bps: port?.bps ?? k4.through(d4)
+      });
+    }
+    const order = (n4) => n4.wifi ? -1 : Number(n4.port) || 1e3;
+    for (const d4 of here) {
+      const n4 = nodes.get(d4.mac), on = places.get(d4.mac)?.on;
+      (on ? nodes.get(on.mac) : root).kids.push(n4);
+      const wifi = (d4.wifis ?? []).filter((w4) => !w4.mesh).flatMap((w4) => w4.clients).map((c4) => ({ name: k4.client(c4.mac) || c4.hostname || c4.mac, note: c4.signal ? `${c4.signal} dBm` : "", weak: c4.signal < WEAK2, href: `#/unifi/client/${c4.mac}` })).sort(byName);
+      if (wifi.length) n4.kids.push({ id: d4.mac + " wifi", kind: "group", wifi: true, name: `${wifi.length} Wi-Fi client${wifi.length > 1 ? "s" : ""}`, list: wifi, kids: [] });
+    }
+    for (const { on, port, at } of ports2) {
+      if (port.blocked) continue;
+      const ours2 = at.some((m5) => nodes.has(m5) || all.some((d4) => d4.mac === m5)), theirs = at.map((m5) => k4.foreign(m5)).filter(Boolean);
+      const list = [...theirs, ...hosts3.filter((h4) => h4.at === on.mac && h4.port === port.port).map((h4) => k4.client(h4.mac) || h4.ip || h4.mac)].map((name2) => ({ name: name2, note: "" })).sort(byName);
+      if (!list.length) continue;
+      const base2 = { id: `${on.mac} ${port.port}`, port: String(port.port), kids: [], bps: ours2 ? null : port.bps };
+      nodes.get(on.mac).kids.push(list.length === 1 ? { ...base2, kind: "client", name: list[0].name, info: theirs.length ? "UniFi, not ours" : watts(port) || speed(port) } : { ...base2, kind: "group", name: `${list.length} devices`, info: ours2 || theirs.length ? "at the same port" : "another switch?", list });
+    }
+    for (const n4 of nodes.values()) n4.kids.sort((a5, b3) => order(a5) - order(b3));
+    const spares = here.flatMap((d4) => (d4.ports ?? []).filter((p4) => p4.blocked).flatMap((p4) => (p4.connected ?? []).filter((m5) => m5 !== d4.mac && nodes.has(m5)).map((m5) => {
+      const [above, below] = [places.get(m5)?.on === d4, places.get(d4.mac)?.on.mac === m5];
+      return { port: p4.port, of: d4.mac, to: m5, under: above || below };
+    })));
+    return { root, spares, away: all.filter((d4) => k4.away(d4)), nodes };
+  }
+  var MANY = 4;
+  var unfolded = (n4, v4) => n4.kind === "group" && (v4.mode === "all" || v4.open.has(n4.id));
+  function kidsOf(n4, v4) {
+    if (v4.shut.has(n4.id)) return [];
+    const all = n4.kids.filter((k4) => v4.mode !== "none" || k4.kind === "device"), one = all.filter((k4) => k4.kind === "client");
+    if (one.length <= MANY) return all;
+    return [...all.filter((k4) => k4.kind !== "client"), { id: n4.id + " wired", kind: "group", name: `${one.length} wired devices`, kids: [], list: one.map((k4) => ({ name: k4.name, note: `port ${k4.port}` })) }];
+  }
+  var behind = (n4) => n4.kids.reduce((s4, k4) => s4 + (k4.kind === "group" ? k4.list.length : 1 + behind(k4)), 0);
+  var HEAD = 48;
+  var ROW = 21;
+  var SPACE = 12;
+  var GAP = 58;
+  var TIGHT_GAP = 46;
+  var WIDTH = [132, 150, 200];
+  var TALL = 760;
+  var high = (n4, v4) => n4.kind !== "group" ? HEAD : (n4.info ? HEAD : 32) + (unfolded(n4, v4) ? n4.list.length * ROW + 6 : 0);
+  var lineY = (b3) => b3.y + Math.min(b3.h, HEAD) / 2;
+  function layout(root, v4, room) {
+    const run = (tight, top) => {
+      const under2 = (n4) => tight ? kidsOf(n4, v4).find((k4) => k4.wifi) : void 0, kids = (n4) => kidsOf(n4, v4).filter((k4) => !tight || !k4.wifi);
+      const depth = (n4) => 1 + Math.max(0, ...kids(n4).map(depth)), cols = depth(root), gap = tight ? TIGHT_GAP : GAP;
+      if (!tight && cols * WIDTH[1] + (cols - 1) * gap > room) return run(true, top);
+      const w4 = Math.max(WIDTH[0], Math.min(WIDTH[2], (room - gap * (cols - 1)) / cols)), boxes = /* @__PURE__ */ new Map();
+      let y5 = 0;
+      const place2 = (n4, col, up) => {
+        const h4 = high(n4, v4), below = kids(n4), wifi = under2(n4), start = y5, box = { n: n4, up, x: col * (w4 + gap), y: y5, h: h4 };
+        boxes.set(n4.id, box);
+        below.forEach((k4) => place2(k4, col + 1, n4.id));
+        if (below.length && !top) box.y = Math.max(start, (lineY(boxes.get(below[0].id)) + lineY(boxes.get(below[below.length - 1].id))) / 2 - h4 / 2);
+        let end = box.y + h4;
+        if (wifi) {
+          boxes.set(wifi.id, { n: wifi, up: null, x: box.x, y: end + 3, h: high(wifi, v4) });
+          end += 3 + high(wifi, v4);
+        }
+        y5 = Math.max(y5, end + SPACE);
+      };
+      place2(root, 0, null);
+      return y5 > TALL && !top ? run(tight, true) : { boxes, w: w4, width: cols * w4 + (cols - 1) * gap, height: y5 - SPACE, tight };
+    };
+    return run(false, false);
+  }
+  var tiny = (n4) => n4 >= 1e9 ? `${(n4 / 1e9).toFixed(1)}G` : n4 >= 1e6 ? `${(n4 / 1e6).toFixed(n4 < 995e4 ? 1 : 0)}M` : `${(n4 / 1e3).toFixed(0)}k`;
+  var IDLE = 1e3;
+  var Info = ({ n: n4, tight }) => {
+    const flow = n4.bps && (n4.bps[0] < IDLE && n4.bps[1] < IDLE ? "idle" : /* @__PURE__ */ a2($2, { children: [
+      /* @__PURE__ */ a2("i", { class: "adown", children: "↓" }),
+      tiny(n4.bps[0]),
+      " ",
+      /* @__PURE__ */ a2("i", { class: "aup", children: "↑" }),
+      tiny(n4.bps[1])
+    ] }));
+    const info = tight && n4.kind === "device" && flow ? "" : n4.info;
+    return info || flow ? /* @__PURE__ */ a2("small", { children: [
+      info,
+      info && flow && " · ",
+      flow
+    ] }) : n4.kind === "group" ? null : /* @__PURE__ */ a2("small", { children: " " });
+  };
+  var say = (n4) => [n4.name, n4.info, n4.port && n4.port !== "mesh" ? /^\d/.test(n4.port) ? `port ${n4.port}` : n4.port : n4.mesh && "by mesh", n4.bps && `${tiny(n4.bps[0])}bit/s down, ${tiny(n4.bps[1])}bit/s up`].filter(Boolean).join(", ");
+  var flip = (s4, id) => {
+    const n4 = new Set(s4);
+    if (!n4.delete(id)) n4.add(id);
+    return n4;
+  };
+  function TopologyCard({ t: t4, v: v4, room, error, ago: ago2, name: name2, set: set3 }) {
+    const [over, setOver] = s2(null);
+    const toggle = (n4) => {
+      if (v4.mode !== "all") return set3({ open: flip(v4.open, n4.id) });
+      const open = /* @__PURE__ */ new Set(), each = (x4) => {
+        for (const k4 of kidsOf(x4, v4)) {
+          if (k4.kind === "group") open.add(k4.id);
+          each(k4);
+        }
+      };
+      each(t4.root);
+      set3({ mode: "count", open: flip(open, n4.id) });
+    };
+    const box = (n4, tight, style) => {
+      const key = n4.id, onMouseEnter = () => setOver(n4.id), onMouseLeave = () => setOver(null), at = { key, style, onMouseEnter, onMouseLeave };
+      const open = unfolded(n4, v4), text = /* @__PURE__ */ a2($2, { children: [
+        /* @__PURE__ */ a2("b", { children: n4.name }),
+        /* @__PURE__ */ a2(Info, { n: n4, tight })
+      ] }), cls = `tbox ${n4.kind} ${n4.state ?? ""}`;
+      if (n4.kind !== "group") return n4.href ? /* @__PURE__ */ a2("a", { ...at, class: cls, href: n4.href, title: say(n4), children: text }) : /* @__PURE__ */ a2("div", { ...at, class: cls, title: say(n4), children: text });
+      return /* @__PURE__ */ a2("div", { ...at, class: cls, children: [
+        /* @__PURE__ */ a2("button", { type: "button", class: n4.info ? "two" : void 0, "aria-expanded": open, onClick: () => toggle(n4), children: text }),
+        open && /* @__PURE__ */ a2("ul", { children: n4.list.map((m5) => /* @__PURE__ */ a2("li", { children: [
+          m5.href ? /* @__PURE__ */ a2("a", { href: m5.href, children: m5.name }) : /* @__PURE__ */ a2("span", { children: m5.name }),
+          m5.note && /* @__PURE__ */ a2("small", { class: m5.weak ? "warn" : void 0, children: m5.note })
+        ] })) })
+      ] });
+    };
+    const fold = (n4, style) => {
+      const shut = v4.shut.has(n4.id), text = shut ? "Show what hangs on it" : "Hide what hangs on it";
+      return n4.kind !== "device" || !n4.kids.length ? null : /* @__PURE__ */ a2("button", { type: "button", class: "tfold" + (shut ? " shut" : ""), style, title: text, "aria-label": `${text}: ${n4.name}`, onClick: () => set3({ shut: flip(v4.shut, n4.id) }), children: shut ? `+${behind(n4)}` : "−" }, n4.id + " fold");
+    };
+    const px = (n4) => `${Math.round(n4 * 10) / 10}px`, label = (id) => t4.nodes.get(id)?.name ?? id;
+    const row = (n4) => {
+      const kids = kidsOf(n4, v4);
+      return /* @__PURE__ */ a2("div", { class: "titem", children: [
+        n4.port && /* @__PURE__ */ a2("div", { class: "tvia", children: /^\d/.test(n4.port) ? `port ${n4.port}` : n4.mesh ? "by mesh" : n4.port }),
+        /* @__PURE__ */ a2("div", { class: "tline", children: [
+          box(n4, false),
+          fold(n4)
+        ] }),
+        kids.length > 0 && /* @__PURE__ */ a2("div", { class: "tkids", children: kids.map(row) })
+      ] }, n4.id);
+    };
+    const tree = () => {
+      const l4 = layout(t4.root, v4, room), boxes = [...l4.boxes.values()];
+      const lit = /* @__PURE__ */ new Set();
+      for (let b3 = l4.boxes.get(over); b3; b3 = l4.boxes.get(b3.up)) lit.add(b3.n.id);
+      const line = (a5, b3, off = 0) => {
+        const x1 = a5.x + l4.w, m5 = (x1 + b3.x) / 2, y5 = lineY(b3) + off;
+        return `M${x1} ${lineY(a5)}C${m5} ${lineY(a5)} ${m5} ${y5} ${b3.x} ${y5}`;
+      };
+      const spares = t4.spares.filter((s4) => s4.under).map((s4) => {
+        const [a5, b3] = [l4.boxes.get(s4.of), l4.boxes.get(s4.to)];
+        return !a5 || !b3 ? null : a5.x < b3.x ? { s: s4, a: a5, b: b3 } : { s: s4, a: b3, b: a5 };
+      }).filter(Boolean);
+      return /* @__PURE__ */ a2("div", { class: "ttree", style: { width: px(l4.width), height: px(l4.height) }, children: [
+        /* @__PURE__ */ a2("svg", { width: l4.width, height: l4.height, "aria-hidden": "true", children: [
+          boxes.filter((b3) => b3.up).map((b3) => /* @__PURE__ */ a2(
+            "path",
+            {
+              class: "tln" + (lit.has(b3.n.id) ? " on" : "") + (b3.n.mesh ? " mesh" : b3.n.wifi ? " wifi" : ""),
+              d: line(l4.boxes.get(b3.up), b3),
+              style: { strokeWidth: String(1.5 + 1.9 * Math.log10(1 + Math.max(...b3.n.bps ?? [0]) / 1e6)) }
+            },
+            b3.n.id
+          )),
+          spares.map(({ a: a5, b: b3 }) => /* @__PURE__ */ a2("path", { class: "tln blocked", d: line(a5, b3, 17) }))
+        ] }),
+        boxes.map((b3) => box(b3.n, l4.tight, { left: px(b3.x), top: px(b3.y), width: px(l4.w), height: px(b3.h) })),
+        boxes.filter((b3) => b3.up && b3.n.port).map((b3) => /* @__PURE__ */ a2("span", { class: "tport", style: { left: px(b3.x - (b3.n.port.length > 2 ? 20 : 14)), top: px(lineY(b3)) }, children: b3.n.port }, b3.n.id)),
+        spares.map(({ s: s4, b: b3 }) => /* @__PURE__ */ a2("span", { class: "tport blocked", title: `Port ${s4.port} of ${label(s4.of)}: blocked by the spanning tree`, style: { left: px(b3.x - 14), top: px(lineY(b3) + 19) }, children: s4.port })),
+        boxes.map((b3) => fold(b3.n, { left: px(b3.x + l4.w), top: px(lineY(b3)) }))
+      ] });
+    };
+    const Key = ({ cls, text }) => /* @__PURE__ */ a2("span", { children: [
+      /* @__PURE__ */ a2("svg", { width: "26", height: "8", "aria-hidden": "true", children: /* @__PURE__ */ a2("path", { d: "M1 4h24", class: "tln " + cls }) }),
+      text
+    ] });
+    const notes = t4.spares.map((s4) => /* @__PURE__ */ a2("p", { class: "hint", children: [
+      "Port ",
+      s4.port,
+      " of ",
+      label(s4.of),
+      " is blocked by the spanning tree: a second way to ",
+      label(s4.to),
+      ". Right for a spare cable."
+    ] }));
+    return /* @__PURE__ */ a2("div", { class: "card", id: "unifitopo", children: [
+      /* @__PURE__ */ a2("div", { class: "tbar", children: [
+        /* @__PURE__ */ a2(Seg2, { label: "Clients", opts: [["count", "Clients counted"], ["all", "All clients"], ["none", "Devices only"]], value: v4.mode, pick: (m5) => set3({ mode: m5, open: /* @__PURE__ */ new Set() }) }),
+        room >= NARROW && /* @__PURE__ */ a2("div", { class: "legend tkey", children: [
+          /* @__PURE__ */ a2(Key, { cls: "", text: "cable" }),
+          /* @__PURE__ */ a2(Key, { cls: "mesh", text: "mesh" }),
+          t4.spares.length > 0 && /* @__PURE__ */ a2(Key, { cls: "blocked", text: "blocked, spare" }),
+          /* @__PURE__ */ a2("span", { children: "thicker: more traffic now" })
+        ] })
+      ] }),
+      error && /* @__PURE__ */ a2("p", { class: "msg err", children: [
+        "Wired clients are not known: ",
+        error
+      ] }),
+      /* @__PURE__ */ a2("div", { class: "tscroll", children: room < NARROW ? row(t4.root) : tree() }),
+      t4.away.length > 0 && /* @__PURE__ */ a2("p", { class: "tgone", children: [
+        /* @__PURE__ */ a2("span", { class: "muted", children: "Not reporting, so its place is not known:" }),
+        t4.away.map((d4) => /* @__PURE__ */ a2("a", { href: `#/unifi/device/${d4.mac}`, children: [
+          /* @__PURE__ */ a2("i", { class: "dot down" }),
+          name2(d4),
+          " ",
+          /* @__PURE__ */ a2("small", { children: ago2(d4) })
+        ] }))
+      ] }),
+      notes,
+      /* @__PURE__ */ a2("p", { class: "hint", children: "Click a switch or access point to open its page, a count to see who is there. The number on a line is the port. Not shown: wired devices that sent nothing for 5 minutes, and what is at the router itself or at a switch that is not UniFi's." })
+    ] });
+  }
+  var NARROW = 640;
 
   // src/pages/unifiwarn.tsx
   var rate = (mbit) => mbit >= 1e3 ? `${mbit / 1e3} Gbit/s` : `${mbit} Mbit/s`;
@@ -5118,7 +5382,7 @@
     const ago2 = (Date.now() - (restarts.value[d4.mac] ?? 0)) / 1e3;
     return ago2 < 300 && !(d4.seen_s !== null && d4.uptime_s + d4.seen_s < ago2);
   };
-  function behind(d4, all) {
+  function behind2(d4, all) {
     const found = /* @__PURE__ */ new Set(), todo = [d4];
     for (let x4 = todo.pop(); x4; x4 = todo.pop()) {
       const macs = (x4.ports ?? []).filter((p4) => !p4.uplink).flatMap((p4) => pluggedIn(p4, all));
@@ -5130,7 +5394,7 @@
     return [...found];
   }
   async function restart(d4) {
-    const also = behind(d4, last?.unifi?.devices ?? []).map(shown3).sort();
+    const also = behind2(d4, last?.unifi?.devices ?? []).map(shown3).sort();
     const text = `${shown3(d4)} and everything connected through it is offline for a few minutes. It keeps its settings.` + (also.length ? ` These UniFi devices are behind it: ${also.join(", ")}.` : "") + (d4.ports?.some((p4) => p4.poe) ? " Devices it powers over the cable restart, too." : "");
     if (!await ask("Restart this device?", text, "Restart", true)) return;
     restarts.value = { ...restarts.value, [d4.mac]: Date.now() };
@@ -5148,7 +5412,7 @@
   }
   async function cyclePower(d4, p4) {
     const all = last?.unifi?.devices ?? [], at = pluggedIn(p4, all), ours2 = all.filter((o5) => at.includes(o5.mac));
-    const more = [...new Set(ours2.flatMap((o5) => behind(o5, all)))].filter((o5) => o5 !== d4 && !ours2.includes(o5)).map(shown3).sort();
+    const more = [...new Set(ours2.flatMap((o5) => behind2(o5, all)))].filter((o5) => o5 !== d4 && !ours2.includes(o5)).map(shown3).sort();
     const text = `Port ${p4.port} of ${shown3(d4)} is without power for about half a minute. ` + (at.length ? `What it feeds restarts: ${at.map((m5) => who(m5).name).join(", ")}.` : "The device it feeds restarts.") + (more.length ? ` These UniFi devices are behind it and go offline, too: ${more.join(", ")}.` : "");
     if (await ask("Switch the power off and on?", text, "Off and on", true)) await act("power", d4, void 0, `&port=${p4.port}`);
   }
@@ -5364,10 +5628,12 @@
   var openMac = null;
   var openClient = null;
   var openPort = null;
+  var tabPath = (t4) => "#/unifi" + (t4 === "devices" ? "" : "/" + t4);
   var placed = "";
   function follow() {
     const hash = location.hash, top = lastTop();
     const [page2, t4, mac] = location.hash.replace(/^#\/?/, "").split("?")[0].split("/");
+    $("unifilink").setAttribute("href", tabPath(page2 === "unifi" ? "devices" : tab));
     if (page2 !== "unifi") {
       placed = "";
       hideLogin();
@@ -5380,7 +5646,7 @@
       askedMs = 0;
     }
     [openMac, openClient] = [to, client];
-    tab = client ? "clients" : t4 === "wifi" || t4 === "settings" || t4 === "clients" || t4 === "channels" ? t4 : "devices";
+    tab = client ? "clients" : t4 === "wifi" || t4 === "settings" || t4 === "clients" || t4 === "channels" || t4 === "topology" ? t4 : "devices";
     if (tab !== "settings") hideLogin();
     draw();
     if (hash !== placed && !$("unifidevice").closest(".page").hidden) {
@@ -5410,7 +5676,7 @@
     const here = all.find((n4) => n4.name === d4.network);
     return all.filter((n4) => n4.name && n4.name !== base(d4) && n4.vlan && port(n4) === port(here));
   }
-  var speed = (p4) => !p4.up ? "no link" : p4.speed >= 1e3 ? `${p4.speed / 1e3} Gbit/s` : `${p4.speed} Mbit/s`;
+  var speed2 = (p4) => !p4.up ? "no link" : p4.speed >= 1e3 ? `${p4.speed / 1e3} Gbit/s` : `${p4.speed} Mbit/s`;
   function mismatch(d4, p4, want, nets2) {
     if (d4.config !== "applied" && d4.config !== "checking" && d4.config !== "lost" || p4.uplink) return "";
     if (want?.enabled === false) return p4.up ? "still on" : "";
@@ -5498,11 +5764,11 @@
     return w4.ours ? /* @__PURE__ */ a2("a", { href: `#/unifi/device/${mac}`, children: w4.name }) : /* @__PURE__ */ a2("span", { class: w4.known ? void 0 : "mono", children: w4.name });
   };
   var carries = (d4, f5) => (f5.network || base(d4)) + (f5.tagged === "all" ? " + all" : f5.tagged === "some" && f5.nets.some((n4) => n4 !== f5.network) ? ` + ${f5.nets.filter((n4) => n4 !== f5.network).length}` : "");
-  var IDLE = 1e3;
+  var IDLE2 = 1e3;
   var flowTitle = (b3) => `Going through now: ${bits(b3[0])} down (away from the router), ${bits(b3[1])} up`;
   var Down = () => /* @__PURE__ */ a2("i", { class: "adown", children: "↓" });
   var Up = () => /* @__PURE__ */ a2("i", { class: "aup", children: "↑" });
-  var Flow = ({ bps }) => !bps ? /* @__PURE__ */ a2("span", { class: "muted", children: "–" }) : bps[0] < IDLE && bps[1] < IDLE ? /* @__PURE__ */ a2("span", { class: "muted", title: flowTitle(bps), children: "idle" }) : /* @__PURE__ */ a2("span", { class: "flow", title: flowTitle(bps), children: [
+  var Flow = ({ bps }) => !bps ? /* @__PURE__ */ a2("span", { class: "muted", children: "–" }) : bps[0] < IDLE2 && bps[1] < IDLE2 ? /* @__PURE__ */ a2("span", { class: "muted", title: flowTitle(bps), children: "idle" }) : /* @__PURE__ */ a2("span", { class: "flow", title: flowTitle(bps), children: [
     /* @__PURE__ */ a2("span", { children: [
       /* @__PURE__ */ a2(Down, {}),
       " ",
@@ -5515,7 +5781,7 @@
       bits(bps[1])
     ] })
   ] });
-  var tiny = (n4) => {
+  var tiny2 = (n4) => {
     const [v4, unit] = n4 >= 1e9 ? [n4 / 1e9, "G"] : n4 >= 1e6 ? [n4 / 1e6, "M"] : [n4 / 1e3, "k"];
     return (v4 < 9.95 && unit !== "k" ? v4.toFixed(1) : v4.toFixed(0)) + unit;
   };
@@ -5563,7 +5829,7 @@
             "data-port": n4,
             disabled: !r4,
             "aria-pressed": !!r4 && n4 === openPort,
-            title: [`Port ${n4}`, x4 && speed(x4), at && `connected: ${at}`, x4?.hosts && `${x4.hosts} device${x4.hosts > 1 ? "s" : ""}`, x4?.up && x4.bps && flowTitle(x4.bps), x4?.blocked && "blocked by the spanning tree: there is another way", wrong && `not as set: ${wrong}`].filter(Boolean).join(", "),
+            title: [`Port ${n4}`, x4 && speed2(x4), at && `connected: ${at}`, x4?.hosts && `${x4.hosts} device${x4.hosts > 1 ? "s" : ""}`, x4?.up && x4.bps && flowTitle(x4.bps), x4?.blocked && "blocked by the spanning tree: there is another way", wrong && `not as set: ${wrong}`].filter(Boolean).join(", "),
             onClick: () => choosePort(d4, openPort === n4 ? null : n4),
             children: [
               /* @__PURE__ */ a2("span", { class: "unum", children: [
@@ -5580,12 +5846,12 @@
                   " W"
                 ] }) : null
               ] }),
-              flows && /* @__PURE__ */ a2("small", { class: "uflow", children: !x4?.up || !x4.bps ? " " : x4.bps[0] < IDLE && x4.bps[1] < IDLE ? "idle" : /* @__PURE__ */ a2($2, { children: [
+              flows && /* @__PURE__ */ a2("small", { class: "uflow", children: !x4?.up || !x4.bps ? " " : x4.bps[0] < IDLE2 && x4.bps[1] < IDLE2 ? "idle" : /* @__PURE__ */ a2($2, { children: [
                 /* @__PURE__ */ a2(Down, {}),
-                tiny(x4.bps[0]),
+                tiny2(x4.bps[0]),
                 " ",
                 /* @__PURE__ */ a2(Up, {}),
-                tiny(x4.bps[1])
+                tiny2(x4.bps[1])
               ] }) }),
               at && /* @__PURE__ */ a2("small", { class: "uat", children: [
                 "→ ",
@@ -5613,7 +5879,7 @@
             "Port ",
             openPort,
             /* @__PURE__ */ a2("span", { class: "hint", children: [
-              p4 ? speed(p4) : "not reported",
+              p4 ? speed2(p4) : "not reported",
               p4?.hosts ? `, ${p4.hosts} device${p4.hosts > 1 ? "s" : ""}` : "",
               p4?.poe ? `, supplies ${(p4.poe / 1e3).toFixed(1)} W` : ""
             ] }),
@@ -6458,6 +6724,50 @@
       heard && /* @__PURE__ */ a2(Channels, { air: onAir(last?.unifi?.devices ?? [], heard, shown3), was, saved: wasSaved, choose, changes, width: $("unifitabchannels").clientWidth - 34, link: (mac, name2) => /* @__PURE__ */ a2("a", { href: `#/unifi/device/${mac}`, children: name2 }) })
     ] }), $("unifitabchannels"));
   }
+  var hosts = [];
+  var hostsMs = 0;
+  var noHosts = "";
+  var topoView = { mode: "count", open: /* @__PURE__ */ new Set(), shut: /* @__PURE__ */ new Set() };
+  async function askHosts() {
+    hostsMs = Date.now();
+    try {
+      const { r: r4, j: j4 } = await api("GET", "/api/unifi/hosts");
+      noHosts = r4.ok ? "" : j4.error;
+      if (r4.ok) hosts = j4.hosts;
+    } catch {
+      noHosts = "the router does not answer.";
+    }
+    draw();
+  }
+  var meshSignal = (d4) => (parentOf(d4)?.wifis ?? []).filter((w4) => w4.mesh).flatMap((w4) => w4.clients.filter((c4) => hangingOn(w4, c4.mac) === d4))[0]?.signal ?? 0;
+  function deviceState(d4) {
+    const c4 = devRow(d4.mac) ? d4.config : void 0;
+    return d4.state === "reset" || ["failed", "refused", "lost"].includes(c4) ? "bad" : d4.state !== "adopted" || ["waiting", "sent", "first", "checking"].includes(c4) ? "acc" : "ok";
+  }
+  function drawTopology() {
+    if (tab !== "topology") return;
+    if (last?.unifi && Date.now() - hostsMs >= ASK_MS && !document.hidden) askHosts();
+    const theirs = (mac) => {
+      const w4 = last.unifi?.waiting.find((x4) => x4.mac === mac);
+      return w4 && (w4.hostname || w4.model || mac);
+    };
+    J(!last?.unifi ? null : /* @__PURE__ */ a2(
+      TopologyCard,
+      {
+        v: topoView,
+        room: ($("unifitabtopology").clientWidth || 900) - 50,
+        error: noHosts,
+        ago: (d4) => d4.seen_s === null ? "not seen yet" : seen(d4.seen_s),
+        name: shown3,
+        set: (v4) => {
+          topoView = { ...topoView, ...v4 };
+          drawTopology();
+        },
+        t: topology(last, hosts, { name: shown3, away, state: deviceState, through, parent: parentOf, signal: meshSignal, plugged: pluggedIn, client: clientName, foreign: theirs })
+      }
+    ), $("unifitabtopology"));
+  }
+  window.addEventListener("resize", () => drawTopology());
   $("unificlear").onclick = async () => {
     if (!await ask("Delete the UniFi history?", "Where your devices were and what went through the switches and access points is deleted, on the disk too. This cannot be undone.", "Delete", true)) return;
     let text = "The router does not answer.";
@@ -6522,8 +6832,8 @@
     last = st2;
     draw();
   }
-  function Tabs({ wifi }) {
-    const t4 = (id, text, here) => /* @__PURE__ */ a2("a", { href: "#/unifi" + (id === "devices" ? "" : "/" + id), "aria-current": tab === id ? "page" : void 0, children: [
+  function Tabs({ wifi, adopted }) {
+    const t4 = (id, text, here) => /* @__PURE__ */ a2("a", { href: tabPath(id), "aria-current": tab === id ? "page" : void 0, children: [
       text,
       " ",
       /* @__PURE__ */ a2(Dot, { here })
@@ -6531,6 +6841,7 @@
     const place2 = (p4) => p4.startsWith("unifi") ? placeOf(p4) : "";
     return /* @__PURE__ */ a2($2, { children: [
       t4("devices", "Devices", (p4) => /^unifi(\/device|$)/.test(place2(p4))),
+      adopted && t4("topology", "Topology", () => false),
       wifi && t4("wifi", "Wi-Fi", (p4) => place2(p4) === "unifi/wifi"),
       wifi && t4("clients", "Clients", () => false),
       wifi && t4("channels", "Channels", () => false),
@@ -6540,9 +6851,10 @@
   function draw() {
     const st2 = last, u4 = st2?.unifi, list = u4?.waiting ?? [], ours2 = (u4?.devices ?? []).map((d4) => ({ ...d4 })), can = !!u4?.can_adopt;
     const wifi = ours2.some(isAp) || wifis.rows.value.length > 0 || tab === "wifi" || tab === "clients" || tab === "channels";
-    J(/* @__PURE__ */ a2(Tabs, { wifi }), $("unifitabs"));
+    J(/* @__PURE__ */ a2(Tabs, { wifi, adopted: ours2.length > 0 || tab === "topology" }), $("unifitabs"));
     $("unifitabdevices").hidden = tab !== "devices" || !!openMac;
     $("unifidevice").hidden = tab !== "devices" || !openMac;
+    $("unifitabtopology").hidden = tab !== "topology";
     $("unifitabwifi").hidden = tab !== "wifi";
     $("unifitabclients").hidden = tab !== "clients";
     $("unifitabchannels").hidden = tab !== "channels";
@@ -6571,6 +6883,7 @@
     wifis.draw();
     drawClients();
     drawChannels();
+    drawTopology();
     J(openMac ? /* @__PURE__ */ a2(Device, { d: dev }, openMac) : null, $("unifidevice"));
     $("unificard").hidden = !ours2.length;
     J(ours2.length ? /* @__PURE__ */ a2(Ours, { list: ours2 }) : null, $("unifiadopted"));
@@ -7174,16 +7487,16 @@
   $("wgnew").onsubmit = (ev2) => {
     ev2.preventDefault();
     const name2 = $("wgnname").value.trim(), addr2 = $("wgnaddr").value.trim(), host = $("wgnhost").value.trim();
-    const say2 = (t4) => {
+    const say3 = (t4) => {
       $("wgnmsg").textContent = t4;
     };
-    if (!/^[a-z][a-z0-9-]{0,31}$/.test(name2)) return say2("Name: 1–32 of a-z, 0-9, '-', starting with a letter.");
-    if (readWgPeers().some((p4) => p4.name === name2)) return say2(`"${name2}" is already a peer.`);
-    if (!/^\d+\.\d+\.\d+\.\d+$/.test(addr2)) return say2("Address: an IPv4 address in the tunnel subnet.");
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(name2)) return say3("Name: 1–32 of a-z, 0-9, '-', starting with a letter.");
+    if (readWgPeers().some((p4) => p4.name === name2)) return say3(`"${name2}" is already a peer.`);
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(addr2)) return say3("Address: an IPv4 address in the tunnel subnet.");
     const tun6 = $("wgaddr6").value.trim(), addr6 = tun6 ? $("wgnaddr6").value.trim() : "";
     if (addr6 && (ip6n(addr6) === null || net6(`${addr6}/${tun6.split("/")[1]}`) !== net6(tun6) || ip6n(addr6) === ip6n(tun6.split("/")[0])))
-      return say2(`IPv6 address: one in the tunnel's ${net6(tun6) ?? tun6} other than the router's, or empty.`);
-    if (!host) return say2("The router's address or name as the device will reach it.");
+      return say3(`IPv6 address: one in the tunnel's ${net6(tun6) ?? tun6} other than the router's, or empty.`);
+    if (!host) return say3("The router's address or name as the device will reach it.");
     const kp = wgKeyPair();
     const w4 = st.wg;
     const sub = (cidr) => {
@@ -8042,10 +8355,10 @@ AllowedIPs = ${allowed}
   function NicPorts({ st: st2 }) {
     const ifs = st2.interfaces ?? [];
     const names = [.../* @__PURE__ */ new Set([...st2.port_names ?? [], ...ifs.map((i4) => i4.name)])];
-    const byName = Object.fromEntries(ifs.map((i4) => [i4.name, i4]));
+    const byName2 = Object.fromEntries(ifs.map((i4) => [i4.name, i4]));
     const saved2 = (path) => (cfgOrig ? getp(cfgOrig, path) : void 0) ?? "";
     const inEffect = (name2, dir) => {
-      const i4 = byName[name2], us = i4?.[`${dir}_moderation_us`];
+      const i4 = byName2[name2], us = i4?.[`${dir}_moderation_us`];
       return !i4 ? "applies when a NIC appears" : us == null ? dir === "rx" ? "not on this NIC: ignored" : "no own TX interrupt here: ignored" : `in effect: ${us ? us + " µs" : "off"}`;
     };
     const field = (name2, dir, label) => /* @__PURE__ */ a2("label", { children: [
@@ -8065,11 +8378,11 @@ AllowedIPs = ${allowed}
       /* @__PURE__ */ a2("span", { class: "hint", children: inEffect(name2, dir) })
     ] });
     const pinState = (name2) => {
-      const i4 = byName[name2], pinned = saved2(`port.${name2}.mac`);
+      const i4 = byName2[name2], pinned = saved2(`port.${name2}.mac`);
       return !pinned ? "PCI order" : i4?.mac === pinned ? "pinned to its NIC" : `pinned to ${pinned}: no NIC has it, so ${name2} took the next NIC in PCI order (pins apply at boot)`;
     };
     const pin = (name2) => {
-      const i4 = byName[name2];
+      const i4 = byName2[name2];
       const take2 = (e4) => {
         const inp = e4.currentTarget.closest("label").querySelector("input");
         inp.value = i4?.mac ?? "";
@@ -8095,7 +8408,7 @@ AllowedIPs = ${allowed}
       ] });
     };
     const effect = (name2) => {
-      const i4 = byName[name2];
+      const i4 = byName2[name2];
       if (!i4) return /* @__PURE__ */ a2("span", { class: "muted", children: "–" });
       const v4 = (us) => us == null ? "–" : us ? `${us} µs` : "off";
       return /* @__PURE__ */ a2($2, { children: [
@@ -8123,7 +8436,7 @@ AllowedIPs = ${allowed}
         /* @__PURE__ */ a2("th", {})
       ] }),
       names.map((name2) => {
-        const i4 = byName[name2], on = open.has(name2) || underPath(bad, `port.${name2}`);
+        const i4 = byName2[name2], on = open.has(name2) || underPath(bad, `port.${name2}`);
         const mk = underPath(bad, `port.${name2}`) ? /* @__PURE__ */ a2("i", { class: "mk bad", title: "The router refused a setting here" }) : underPath(changed, `port.${name2}`) ? /* @__PURE__ */ a2("i", { class: "mk", title: "Unsaved changes" }) : null;
         return /* @__PURE__ */ a2($2, { children: [
           /* @__PURE__ */ a2(
@@ -8859,7 +9172,7 @@ AllowedIPs = ${allowed}
     const h4 = (status.value?.dns?.hosts ?? []).find((x4) => x4.name.toLowerCase() === name2.trim().toLowerCase() && x4.ip === ip.trim());
     return /* @__PURE__ */ a2($2, { children: h4 ? n(h4.hits) : "–" });
   }
-  var hosts = new List(
+  var hosts2 = new List(
     (h4) => ({ name: h4.name ?? "", ip: h4.ip ?? "", networks: h4.networks ?? [] }),
     (f5, o5) => {
       o5.name = f5.name.trim();
@@ -8868,11 +9181,11 @@ AllowedIPs = ${allowed}
       return o5;
     }
   );
-  var hostPath = (r4) => `dns.host[${hosts.rows.value.indexOf(r4)}]`;
-  hosts.draw = island(() => $("dnshosts"), () => /* @__PURE__ */ a2(
+  var hostPath = (r4) => `dns.host[${hosts2.rows.value.indexOf(r4)}]`;
+  hosts2.draw = island(() => $("dnshosts"), () => /* @__PURE__ */ a2(
     OpenTable,
     {
-      list: hosts,
+      list: hosts2,
       head: ["Name", "Address", "Answered to", "Hits"],
       num: ["Hits"],
       path: hostPath,
@@ -8903,10 +9216,10 @@ AllowedIPs = ${allowed}
     }
   ));
   function renderHosts(list) {
-    hosts.set(list);
+    hosts2.set(list);
   }
   function readHosts() {
-    return hosts.loaded ? hosts.values() : cfgOrig?.dns?.host ?? [];
+    return hosts2.loaded ? hosts2.values() : cfgOrig?.dns?.host ?? [];
   }
   function renderHostWarn(c4) {
     const doms = [c4.dns?.domain ?? "home.arpa", ...(c4.network ?? []).map((x4) => x4.domain).filter((d4) => d4)].map((d4) => d4.toLowerCase());
@@ -8919,13 +9232,13 @@ AllowedIPs = ${allowed}
     J(/* @__PURE__ */ a2($2, { children: out.map((m5) => /* @__PURE__ */ a2("p", { class: "hint warn", children: m5 })) }), $("dnshostwarn"));
   }
   $("adddnshost").onclick = () => {
-    hosts.add({ name: "", ip: "" });
-    openLast(hosts, "dnshosts", "name");
+    hosts2.add({ name: "", ip: "" });
+    openLast(hosts2, "dnshosts", "name");
     updatePending();
   };
   function openDnsIssues(paths) {
     openWith(blocklists, blockPath, paths);
-    openWith(hosts, hostPath, paths);
+    openWith(hosts2, hostPath, paths);
   }
 
   // src/pages/wan.ts
@@ -9131,9 +9444,9 @@ AllowedIPs = ${allowed}
   var ORDERED = ["firewall.rule"];
   function flatten(o5, pre = "", out = {}, named = false) {
     if (Array.isArray(o5) && o5.some((x4) => x4 && typeof x4 === "object")) {
-      const byName = KEYED.includes(pre);
-      if (byName && ORDERED.includes(pre)) out[`${pre}[order]`] = o5.map((x4) => x4?.name).join(", ");
-      o5.forEach((x4, i4) => flatten(x4, byName ? `${pre}.${x4?.name}` : `${pre}[${i4}]`, out, byName));
+      const byName2 = KEYED.includes(pre);
+      if (byName2 && ORDERED.includes(pre)) out[`${pre}[order]`] = o5.map((x4) => x4?.name).join(", ");
+      o5.forEach((x4, i4) => flatten(x4, byName2 ? `${pre}.${x4?.name}` : `${pre}[${i4}]`, out, byName2));
     } else if (o5 && typeof o5 === "object" && !Array.isArray(o5)) {
       for (const [k4, v4] of Object.entries(o5)) if (!(named && k4 === "name")) flatten(v4, pre ? `${pre}.${k4}` : k4, out);
     } else if (o5 !== void 0) out[pre] = Array.isArray(o5) ? o5.join(", ") : String(o5);
@@ -9174,7 +9487,7 @@ AllowedIPs = ${allowed}
     if ([...paths].join() !== changedPaths.value.join()) changedPaths.value = [...paths];
     const pages = new Set(ch.map((c4) => pageOf(c4.path)));
     for (const a5 of document.querySelectorAll("nav a")) {
-      const pg = a5.getAttribute("href").replace(/^#\/?/, "");
+      const pg = linked(a5);
       let m5 = a5.querySelector(".mark");
       if (pages.has(pg) && pg) {
         if (!m5) {
@@ -9820,6 +10133,7 @@ AllowedIPs = ${allowed}
   var page = "";
   var trafficTop = 0;
   history.scrollRestoration = "manual";
+  var linked = (a5) => a5.getAttribute("href").replace(/^#\/?/, "").split("/")[0];
   function route() {
     let h4 = location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
     if (h4 === "lan") {
@@ -9833,8 +10147,7 @@ AllowedIPs = ${allowed}
     if (page !== was2) window.scrollTo(0, 0);
     for (const p4 of document.querySelectorAll(".page")) p4.hidden = p4.dataset.page !== page;
     for (const a5 of document.querySelectorAll("nav a")) {
-      const target = a5.getAttribute("href").replace(/^#\/?/, "");
-      if (target === page) a5.setAttribute("aria-current", "page");
+      if (linked(a5) === page) a5.setAttribute("aria-current", "page");
       else a5.removeAttribute("aria-current");
     }
     const sec = document.querySelector(`.page[data-page="${page}"]`);
@@ -10012,7 +10325,7 @@ AllowedIPs = ${allowed}
   $("krevert").onclick = async () => {
     if (await ask("Roll back?", "Go back to the previous kernel and reboot?", "Roll back and reboot", true)) trialOp("revert", "/api/upgrade/", "ktrialmsg");
   };
-  var say = (t4) => {
+  var say2 = (t4) => {
     $("msg").textContent = t4;
   };
   $("persist").onchange = () => {
@@ -10020,20 +10333,20 @@ AllowedIPs = ${allowed}
   };
   $("go").onclick = async () => {
     const f5 = $("file").files[0];
-    if (!f5) return say("Choose a kernel ELF first.");
+    if (!f5) return say2("Choose a kernel ELF first.");
     const persist = $("persist").checked;
     if (!await ask("Upgrade?", persist ? `Store ${f5.name} as a trial kernel and reboot into it? Confirm it afterwards, or the router rolls back.` : `Start ${f5.name} in RAM now? A power cycle boots the stored kernel again.`, "Upload and start")) return;
     if (!await ensureLogin()) return;
     const headers = {};
     if (!persist && $("cmd").value.trim()) headers["X-Cmdline"] = $("cmd").value.trim();
-    say(`Uploading ${n(f5.size)} bytes…`);
+    say2(`Uploading ${n(f5.size)} bytes…`);
     try {
       const { r: r4, j: j4 } = await api("POST", persist ? "/api/upgrade/persist" : "/api/upgrade", { body: f5, headers });
-      if (!j4.ok) return say(`Refused (${r4.status}): ${j4.error}`);
-      say(`Accepted: ${j4.detail}
+      if (!j4.ok) return say2(`Refused (${r4.status}): ${j4.error}`);
+      say2(`Accepted: ${j4.detail}
 Starting the new kernel; this page reconnects by itself.`);
     } catch (e4) {
-      say("Upload failed: " + e4);
+      say2("Upload failed: " + e4);
     }
   };
   $("reboot").onclick = async () => {

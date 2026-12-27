@@ -25,6 +25,35 @@ use unifi_proto::packet::seal_report;
 use unifi_proto::report::{Client, Host, Port, Radio, Wifi};
 use unifi_proto::{Key, Mac, Packet, Reply, Report};
 
+/// The clients at the ports of two switches: none on the way to the router,
+/// each once per port, and only what the report has.
+fn clients(data: &[u8]) {
+    let mut b = data.iter().copied();
+    let mut next = || b.next().unwrap_or(0);
+    let mut report = |n: u8| {
+        let mut ports: Vec<Port> = (1..=4).map(|idx| Port { idx, up: true, ..Port::default() }).collect();
+        for _ in 0..next() % 16 {
+            let (at, mac, age) = (next(), next() % 8, next());
+            let host = Host { mac: [2, 0, 0, 0, 0, mac], vlan: u16::from(at >> 4), age_secs: u32::from(age) * 2, ..Host::default() };
+            ports[usize::from(at % 4)].hosts.push(host);
+        }
+        (Report { mac: [2, 0, 0, 0, 0, n], ports, ..Report::default() }, (1..=4).filter(|_| next() % 4 == 0).collect::<Vec<u8>>())
+    };
+    let both = [report(1), report(2)];
+    let places: Vec<switch::Place<'_>> = both.iter().map(|(report, uplinks)| switch::Place { report, uplinks: uplinks.clone() }).collect();
+    for p in &places {
+        let list = switch::clients(p, &places, |h| h.mac[5] == 7);
+        assert!(!p.uplinks.is_empty() || list.is_empty());
+        let mut seen: Vec<(u8, Mac)> = list.iter().map(|(n, h)| (*n, h.mac)).collect();
+        for (n, h) in &list {
+            assert!(!p.uplinks.contains(n) && h.mac != p.report.mac && h.mac[5] != 7 && h.age_secs < 300);
+            assert!(p.report.ports[usize::from(*n) - 1].hosts.contains(h));
+        }
+        seen.dedup();
+        assert_eq!(seen.len(), list.len());
+    }
+}
+
 /// A switch's configuration from any wishes: refused, or its uplink as it
 /// comes, with a login.
 fn plan(data: &[u8]) {
@@ -575,6 +604,7 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(saved::encode(&d).len(), data.len());
         let _ = Control::new(d);
     }
+    clients(data);
     plan(data);
     text(data);
     wifi(data);

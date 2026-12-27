@@ -1,6 +1,6 @@
-// UniFi devices (docs/unifi-devices.md), in four tabs: the devices (ours, and those seen on the
-// networks), the Wi-Fi networks, the Wi-Fi clients of the last 24 hours, the settings. A device of
-// ours and a client open in a view of their own. Each has an address: #/unifi, #/unifi/wifi,
+// UniFi devices (docs/unifi-devices.md), in tabs: the devices (ours, and those seen on the
+// networks), how they are connected (unifitopology), the Wi-Fi networks, the Wi-Fi clients of the last 24 hours, the settings. A device of
+// ours and a client open in a view of their own. Each has an address: #/unifi, #/unifi/topology, #/unifi/wifi,
 // #/unifi/clients, #/unifi/settings, #/unifi/device/MAC, #/unifi/client/MAC.
 //
 // [[unifi.device]] is two lists: the devices, and all their ports. A port row that holds the
@@ -21,9 +21,11 @@ import { readNets } from "./networks";
 import { Seg } from "./traffic";
 import { Channels, onAir } from "./unifichannels";
 import { TrafficCard, pickFlow } from "./unifitraffic";
+import { TopologyCard, topology } from "./unifitopology";
+import type { View } from "./unifitopology";
 import { Problems, recent } from "./unifiwarn";
 import type { UnifiDeviceCfg, UnifiPortCfg, UnifiRadioCfg, UnifiWifiCfg, WifiBand } from "../types/config";
-import type { Status, UnifiBps, UnifiDevice, UnifiAir, UnifiChange, UnifiHeard, UnifiWhy, UnifiPort, UnifiSeen, UnifiStay, UnifiTry, UnifiWaiting, UnifiWifi } from "../types/status";
+import type { Status, UnifiBps, UnifiDevice, UnifiAir, UnifiChange, UnifiHeard, UnifiHost, UnifiWhy, UnifiPort, UnifiSeen, UnifiStay, UnifiTry, UnifiWaiting, UnifiWifi } from "../types/status";
 
 type Act = "adopt" | "take" | "forget" | "drop" | "retry" | "kick" | "away" | "restart" | "locate" | "unlocate" | "power";
 
@@ -341,19 +343,22 @@ const devPath = (mac: string) => `unifi.device[${devs.rows.value.findIndex((r) =
 let last: Status = null;
 
 // ---- Where on the page: a tab, or a device of ours
-type Tab = "devices" | "wifi" | "clients" | "channels" | "settings";
+type Tab = "devices" | "topology" | "wifi" | "clients" | "channels" | "settings";
 let tab: Tab = "devices", openMac: string = null, openClient: string = null, openPort: number = null;
+const tabPath = (t: Tab) => "#/unifi" + (t === "devices" ? "" : "/" + t);
 // The address whose place on the page was found again.
 let placed = "";
 function follow() {
   const hash = location.hash, top = lastTop();
   const [page, t, mac] = location.hash.replace(/^#\/?/, "").split("?")[0].split("/");
+  // From another page the menu leads back to the tab left open, on this one to the devices.
+  $("unifilink").setAttribute("href", tabPath(page === "unifi" ? "devices" : tab));
   if (page !== "unifi") { placed = ""; hideLogin(); return; }
   const to = t === "device" && mac ? mac.toLowerCase() : null, client = t === "client" && mac ? mac.toLowerCase() : null;
   if (to !== openMac) openPort = null;
   if (client !== openClient || t === "clients" && tab !== "clients") { stays = null; askedMs = 0; }
   [openMac, openClient] = [to, client];
-  tab = client ? "clients" : t === "wifi" || t === "settings" || t === "clients" || t === "channels" ? t : "devices";
+  tab = client ? "clients" : t === "wifi" || t === "settings" || t === "clients" || t === "channels" || t === "topology" ? t : "devices";
   if (tab !== "settings") hideLogin();
   draw();
   // Once it is drawn. Not shown yet: route() does that, and this.
@@ -361,7 +366,7 @@ function follow() {
 }
 window.addEventListener("hashchange", follow);
 /** Goes there at once; the browser's Back returns. */
-export function goTo(where: "" | "wifi" | "settings" | `device/${string}` | `client/${string}`) {
+export function goTo(where: "" | "topology" | "wifi" | "settings" | `device/${string}` | `client/${string}`) {
   location.hash = "#/unifi" + (where && "/" + where);
   follow();
 }
@@ -962,6 +967,33 @@ function drawChannels() {
   render(<>{noHeard && <p class="msg err">{noHeard}</p>}{heard && <Channels air={onAir(last?.unifi?.devices ?? [], heard, shown)} was={was} saved={wasSaved} choose={choose} changes={changes} width={$("unifitabchannels").clientWidth - 34} link={(mac, name) => <a href={`#/unifi/device/${mac}`}>{name}</a>} />}</>, $("unifitabchannels"));
 }
 
+// ---- How they are connected; the clients at switch ports (GET /api/unifi/hosts), asked for while it is shown
+let hosts: UnifiHost[] = [], hostsMs = 0, noHosts = "", topoView: View = { mode: "count", open: new Set(), shut: new Set() };
+async function askHosts() {
+  hostsMs = Date.now();
+  try {
+    const { r, j } = await api("GET", "/api/unifi/hosts");
+    noHosts = r.ok ? "" : j.error;
+    if (r.ok) hosts = j.hosts;
+  } catch { noHosts = "the router does not answer."; }
+  draw();
+}
+/** Of its mesh link: what the access point it hangs on hears. */
+const meshSignal = (d: UnifiDevice) => (parentOf(d)?.wifis ?? []).filter((w) => w.mesh).flatMap((w) => w.clients.filter((c) => hangingOn(w, c.mac) === d))[0]?.signal ?? 0;
+function deviceState(d: UnifiDevice) {
+  const c = devRow(d.mac) ? d.config : undefined;
+  return d.state === "reset" || ["failed", "refused", "lost"].includes(c) ? "bad" : d.state !== "adopted" || ["waiting", "sent", "first", "checking"].includes(c) ? "acc" : "ok";
+}
+function drawTopology() {
+  if (tab !== "topology") return;
+  if (last?.unifi && Date.now() - hostsMs >= ASK_MS && !document.hidden) askHosts();
+  const theirs = (mac: string) => { const w = last.unifi?.waiting.find((x) => x.mac === mac); return w && (w.hostname || w.model || mac); };
+  render(!last?.unifi ? null : <TopologyCard v={topoView} room={($("unifitabtopology").clientWidth || 900) - 50} error={noHosts} ago={(d) => d.seen_s === null ? "not seen yet" : seen(d.seen_s)} name={shown}
+    set={(v) => { topoView = { ...topoView, ...v }; drawTopology(); }}
+    t={topology(last, hosts, { name: shown, away, state: deviceState, through, parent: parentOf, signal: meshSignal, plugged: pluggedIn, client: clientName, foreign: theirs })} />, $("unifitabtopology"));
+}
+window.addEventListener("resize", () => drawTopology());
+
 $("unificlear").onclick = async () => {
   if (!(await ask("Delete the UniFi history?", "Where your devices were and what went through the switches and access points is deleted, on the disk too. This cannot be undone.", "Delete", true))) return;
   let text = "The router does not answer.";
@@ -1005,18 +1037,19 @@ export function renderUnifi(st: Status) {
   last = st;
   draw();
 }
-function Tabs({ wifi }: { wifi: boolean }) {
-  const t = (id: Tab, text: string, here: (p: string) => boolean) => <a href={"#/unifi" + (id === "devices" ? "" : "/" + id)} aria-current={tab === id ? "page" : undefined}>{text} <Dot here={here} /></a>;
+function Tabs({ wifi, adopted }: { wifi: boolean; adopted: boolean }) {
+  const t = (id: Tab, text: string, here: (p: string) => boolean) => <a href={tabPath(id)} aria-current={tab === id ? "page" : undefined}>{text} <Dot here={here} /></a>;
   const place = (p: string) => p.startsWith("unifi") ? placeOf(p) : "";
-  return <>{t("devices", "Devices", (p) => /^unifi(\/device|$)/.test(place(p)))}{wifi && t("wifi", "Wi-Fi", (p) => place(p) === "unifi/wifi")}{wifi && t("clients", "Clients", () => false)}{wifi && t("channels", "Channels", () => false)}{t("settings", "Settings", (p) => place(p) === "unifi/settings")}</>;
+  return <>{t("devices", "Devices", (p) => /^unifi(\/device|$)/.test(place(p)))}{adopted && t("topology", "Topology", () => false)}{wifi && t("wifi", "Wi-Fi", (p) => place(p) === "unifi/wifi")}{wifi && t("clients", "Clients", () => false)}{wifi && t("channels", "Channels", () => false)}{t("settings", "Settings", (p) => place(p) === "unifi/settings")}</>;
 }
 function draw() {
   // Copies: a component whose props did not change is not drawn again (components/edittable, View).
   const st = last, u = st?.unifi, list = u?.waiting ?? [], ours = (u?.devices ?? []).map((d) => ({ ...d })), can = !!u?.can_adopt;
   const wifi = ours.some(isAp) || wifis.rows.value.length > 0 || tab === "wifi" || tab === "clients" || tab === "channels";
-  render(<Tabs wifi={wifi} />, $("unifitabs"));
+  render(<Tabs wifi={wifi} adopted={ours.length > 0 || tab === "topology"} />, $("unifitabs"));
   $("unifitabdevices").hidden = tab !== "devices" || !!openMac;
   $("unifidevice").hidden = tab !== "devices" || !openMac;
+  $("unifitabtopology").hidden = tab !== "topology";
   $("unifitabwifi").hidden = tab !== "wifi";
   $("unifitabclients").hidden = tab !== "clients";
   $("unifitabchannels").hidden = tab !== "channels";
@@ -1033,6 +1066,7 @@ function draw() {
   wifis.draw();
   drawClients();
   drawChannels();
+  drawTopology();
   render(openMac ? <Device key={openMac} d={dev} /> : null, $("unifidevice"));
   $("unificard").hidden = !ours.length;
   render(ours.length ? <Ours list={ours} /> : null, $("unifiadopted"));

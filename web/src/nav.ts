@@ -13,6 +13,8 @@ export let page = "";
 // browser's own would have moved the page before route() reads it.
 let trafficTop = 0;
 history.scrollRestoration = "manual";
+/** The page a menu link leads to; the UniFi one's also names the tab left open there. */
+export const linked = (a: Element) => a.getAttribute("href").replace(/^#\/?/, "").split("/")[0];
 export function route() {
   let h = location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
   if (h === "lan") { h = "networks"; history.replaceState(null, "", "#/networks"); } // the old LAN & DHCP page
@@ -24,8 +26,7 @@ export function route() {
   if (page !== was) window.scrollTo(0, 0);
   for (const p of document.querySelectorAll<HTMLElement>(".page")) p.hidden = p.dataset.page !== page;
   for (const a of document.querySelectorAll("nav a")) {
-    const target = a.getAttribute("href").replace(/^#\/?/, "");
-    if (target === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    if (linked(a) === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
   const sec = document.querySelector<HTMLElement>(`.page[data-page="${page}"]`);
   document.title = (page ? sec.dataset.title + " · " : "") + "leatos";

@@ -820,6 +820,25 @@ test("the page is where it was left: tabs always, a device by Back only", () => 
   } finally { [w.scrollTo, w.scrollY, g.history] = before; location.hash = before[3]; }
 });
 
+test("the menu leads back to the tab left open", () => {
+  const g = globalThis as any, w = g.window, link = document.getElementById("unifilink"), before = [w.scrollTo, location.hash];
+  w.scrollTo = () => {};
+  const open = (h: string) => { location.hash = h; route(); w.dispatchEvent(new Event("hashchange")); return link.getAttribute("href"); };
+  try {
+    assert.equal(open("#/unifi/wifi"), "#/unifi", "on the page: to the devices");
+    assert.equal(open("#/firewall"), "#/unifi/wifi");
+    assert.equal(link.getAttribute("aria-current"), null);
+    open("#/unifi/wifi");
+    assert.equal(link.getAttribute("aria-current"), "page");
+    open("#/firewall");
+    assert.equal(open(link.getAttribute("href")), "#/unifi");
+    assert.equal(link.getAttribute("aria-current"), "page");
+    assert.equal(document.getElementById("unifitabwifi").hidden, false);
+    open("#/unifi");
+    assert.equal(open("#/dns"), "#/unifi");
+  } finally { w.scrollTo = before[0]; location.hash = before[1]; }
+});
+
 test("Traffic history: steps to bars, names", async () => {
   const { barsOf, highest, flowName } = await import("../src/pages/unifitraffic");
   const now = new Date(2026, 5, 10, 13, 30).getTime();
