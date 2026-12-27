@@ -291,7 +291,7 @@ test("Wi-Fi clients by the names of the Clients page", () => {
     [{ mac: "02:00:00:00:01:03", hostname: "feeder", ip: "192.0.2.9" }, { mac: "02:00:00:00:01:04", hostname: "lamp", ip: "192.0.2.10" }]);
   open(mac);
   const text = [...adopted().querySelectorAll("tr")].map((r: any) => r.textContent).join("\n");
-  assert.match(text, /feeder 02:00:00:00:01:03192\.0\.2\.9.*\nits-own.*\nlamp.*192\.0\.2\.10.*\nno name 02:00:00:00:01:01/);
+  assert.match(text, /feeder 02:00:00:00:01:03192\.0\.2\.9.*\nits-own.*\nlamp.*192\.0\.2\.10.*\nprivate address · 01:01 02:00:00:00:01:01/);
 });
 
 test("Reconnect asks the access point for that client, and says when it cannot", async () => {

@@ -360,6 +360,13 @@ pub fn clients<'a>(of: &Place<'a>, all: &[Place<'_>], hide: impl Fn(&Host) -> bo
     list
 }
 
+/// `h` is the UniFi device `mac`: it has the addresses after its own, too (a
+/// USC-8 talks from the next one).
+pub fn same_device(h: &Host, mac: Mac) -> bool {
+    let n = |m: Mac| m.iter().fold(0u64, |n, &b| n << 8 | u64::from(b));
+    (n(mac)..n(mac) + 8).contains(&n(h.mac)) && h.mac[..3] == mac[..3]
+}
+
 /// What was heard of `h` came through the Wi-Fi: it was last there
 /// `wifi_secs` ago, and not heard since.
 pub fn by_wifi(h: &Host, wifi_secs: u32) -> bool {

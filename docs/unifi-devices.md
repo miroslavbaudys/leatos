@@ -936,9 +936,13 @@ whom, `layout` where the boxes go.
   empty), `vlan` (1: the switch's untagged network), `age_s`. From the `mac_table` of the
   switches' reports.
 - **Left out of it** (`switch::clients`): the ports to the router, where all the others are, so
-  everything while a switch does not say which these are; UniFi devices; clients of the Wi-Fi,
+  everything while a switch does not say which these are; UniFi devices, also by the 7 addresses
+  after their own (a USC-8 talks from the next one); clients of the Wi-Fi,
   unless heard again a minute after they left it; what another switch of ours behind that port has
   at a port of its own; what was not heard for 5 minutes.
+- **Asleep**: a client heard only above a switch of ours is drawn at that switch, "asleep, port not
+  known": the nearer one had forgotten it. Seen on real switches with an Apple TV.
+- **Without a name**: the maker by the MAC address (docs/web-ui.md §8), in grey.
 - **Room**: more switches in a row make it wider, more devices only higher. If it does not fit,
   the Wi-Fi clients go under their access point and the boxes get narrower, then it scrolls. More
   than 4 wired clients of a switch are one box. Below 640 pixels it is a list.

@@ -1805,6 +1805,10 @@ fn the_clients_at_a_switchs_ports() {
     assert_eq!(at.iter().filter(|(p, _)| *p == 2).map(|(_, h)| h.vlan).collect::<Vec<_>>(), [30]);
     a.ports[1].up = false;
     assert!(names(&a, &[], &[1]).iter().all(|(p, _)| *p != 2), "its link is gone");
+    // A device's own second address, not the one before it or of another maker.
+    let same = |n: u8, of: u8| switch::same_device(&host(n, 0), m(of));
+    assert!(same(0x20, 0x20) && same(0x21, 0x20) && !same(0x1f, 0x20) && !same(0x28, 0x20));
+    assert!(!switch::same_device(&Host { mac: [2, 0, 1, 0, 0, 0], ..host(0, 0) }, [2, 0, 0, 0xff, 0xff, 0xff]));
     // By cable since a while, on the Wi-Fi before.
     assert!(switch::by_wifi(&host(1, 0), 5) && switch::by_wifi(&host(1, 200), 250) && !switch::by_wifi(&host(1, 0), 120));
 }

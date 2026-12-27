@@ -39,7 +39,8 @@ fn main() {
         .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
         .unwrap_or_else(|| "0".into());
     println!("cargo:rustc-env=LEATOS_BUILD_TIME={time}");
-    gzip_page(&dir);
+    gzip(&dir, "mgmt.html");
+    gzip(&dir, "makers.txt");
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=../crates");
@@ -54,17 +55,17 @@ fn main() {
     println!("cargo:rerun-if-changed=src/arch/aarch64/kexec.S");
 }
 
-/// The web page gzipped (`net::mgmt` serves it to browsers that accept gzip,
+/// The web page and the table of makers gzipped (`net::mgmt` serves them,
 /// docs/web-ui.md §6 step 5): `OUT_DIR/mgmt.html.gz`. Deterministic: no name,
 /// time 0, OS "unknown", the deflate of the pinned `miniz_oxide` at level 9.
-fn gzip_page(dir: &str) {
-    let page = std::fs::read(format!("{dir}/src/net/mgmt.html")).expect("src/net/mgmt.html");
+fn gzip(dir: &str, name: &str) {
+    let page = std::fs::read(format!("{dir}/src/net/{name}")).expect(name);
     let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 0xff];
     gz.extend(miniz_oxide::deflate::compress_to_vec(&page, 9));
     gz.extend(crc32(&page).to_le_bytes());
     gz.extend((page.len() as u32).to_le_bytes());
     let out = std::env::var("OUT_DIR").unwrap();
-    std::fs::write(format!("{out}/mgmt.html.gz"), gz).unwrap();
+    std::fs::write(format!("{out}/{name}.gz"), gz).unwrap();
 }
 
 /// CRC-32 (IEEE, reflected), as gzip's trailer wants it.

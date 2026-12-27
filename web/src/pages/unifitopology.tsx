@@ -6,9 +6,9 @@ import type { Status, UnifiBps, UnifiDevice, UnifiHost, UnifiPort } from "../typ
 import { Seg } from "./traffic";
 
 /** Somebody in a box that unfolds. */
-export interface Member { name: string; note: string; weak?: boolean; href?: string }
+export interface Member { name: string; note: string; guess?: boolean; weak?: boolean; href?: string }
 export interface Node {
-  id: string; kind: "router" | "device" | "client" | "group"; name: string; kids: Node[];
+  id: string; kind: "router" | "device" | "client" | "group"; name: string; guess?: boolean; kids: Node[];
   /** On the line to it: a port of what it hangs on. */
   port?: string; mesh?: boolean; wifi?: boolean; bps?: UnifiBps; info?: string; href?: string; state?: "ok" | "acc" | "bad"; list?: Member[];
 }
@@ -23,12 +23,16 @@ export interface Known {
   plugged: (p: UnifiPort, all: UnifiDevice[]) => string[];
   /** A DHCP client's name; a UniFi device that is not ours. */
   client: (mac: string) => string | undefined; foreign: (mac: string) => string | undefined;
+  /** What to call one without a name: by its maker. */
+  guess: (mac: string) => string | undefined;
 }
 const WEAK = -75;
 const speed = (p: UnifiPort) => p.speed >= 1000 ? `${p.speed / 1000} Gbit/s` : `${p.speed} Mbit/s`;
 const watts = (p: UnifiPort | undefined) => p?.poe ? `${(p.poe / 1000).toFixed(1)} W` : "";
-const byName = (a: { name: string }, b: { name: string }) => Number(a.name.includes(":")) - Number(b.name.includes(":")) || a.name.localeCompare(b.name);
+const byName = (a: Member, b: Member) => Number(!!a.guess) - Number(!!b.guess) || a.name.localeCompare(b.name);
 
+/** By its name; else a guess, its IP address, its MAC address. */
+const called = (mac: string, name: string | undefined, ip: string, k: Known) => ({ name: name || k.guess(mac) || ip || mac, guess: !name });
 export function topology(st: Status, hosts: UnifiHost[], k: Known): Topology {
   const all = st.unifi?.devices ?? [], here = all.filter((d) => !k.away(d)), wan = st.interfaces?.[0]?.rate_history_kbit?.at(-1);
   const root: Node = { id: "router", kind: "router", name: "leatos", info: "WAN", bps: wan ? [wan[0] * 1000, wan[1] * 1000] : null, href: "#/", kids: [] };
@@ -59,18 +63,23 @@ export function topology(st: Status, hosts: UnifiHost[], k: Known): Topology {
     const n = nodes.get(d.mac), on = places.get(d.mac)?.on;
     (on ? nodes.get(on.mac) : root).kids.push(n);
     const wifi = (d.wifis ?? []).filter((w) => !w.mesh).flatMap((w) => w.clients)
-      .map((c): Member => ({ name: k.client(c.mac) || c.hostname || c.mac, note: c.signal ? `${c.signal} dBm` : "", weak: c.signal < WEAK, href: `#/unifi/client/${c.mac}` })).sort(byName);
+      .map((c): Member => ({ ...called(c.mac, k.client(c.mac) || c.hostname, c.ip, k), note: c.signal ? `${c.signal} dBm` : "", weak: c.signal < WEAK, href: `#/unifi/client/${c.mac}` })).sort(byName);
     if (wifi.length) n.kids.push({ id: d.mac + " wifi", kind: "group", wifi: true, name: `${wifi.length} Wi-Fi client${wifi.length > 1 ? "s" : ""}`, list: wifi, kids: [] });
   }
   // Who else is at the ports: UniFi devices of somebody else, and clients.
   for (const { on, port, at } of ports) {
     if (port.blocked) continue;
-    const ours = at.some((m) => nodes.has(m) || all.some((d) => d.mac === m)), theirs = at.map((m) => k.foreign(m)).filter(Boolean);
-    const list = [...theirs, ...hosts.filter((h) => h.at === on.mac && h.port === port.port).map((h) => k.client(h.mac) || h.ip || h.mac)]
-      .map((name): Member => ({ name, note: "" })).sort(byName);
+    const ours = at.some((m) => nodes.has(m) || all.some((d) => d.mac === m)), theirs = at.map((m) => k.foreign(m)).filter(Boolean).map((name): Member => ({ name, note: "" }));
+    const list: Member[] = [...theirs, ...hosts.filter((h) => h.at === on.mac && h.port === port.port).map((h) => ({ ...called(h.mac, k.client(h.mac), h.ip, k), note: "" }))].sort(byName);
     if (!list.length) continue;
+    // Heard only here, though a switch of ours is at this port: it is behind that one, which forgot it while it slept.
+    const past = theirs.length ? undefined : at.map((m) => nodes.get(m)).find((n) => n && all.find((d) => d.mac === n.id)?.ports?.length);
+    if (past) {
+      past.kids.push(...list.map((m, i): Node => ({ id: `${on.mac} ${port.port} ${i}`, kind: "client", name: m.name, guess: m.guess, info: "asleep, port not known", kids: [] })));
+      continue;
+    }
     const base = { id: `${on.mac} ${port.port}`, port: String(port.port), kids: [] as Node[], bps: ours ? null : port.bps };
-    nodes.get(on.mac).kids.push(list.length === 1 ? { ...base, kind: "client", name: list[0].name, info: theirs.length ? "UniFi, not ours" : watts(port) || speed(port) }
+    nodes.get(on.mac).kids.push(list.length === 1 ? { ...base, kind: "client", name: list[0].name, guess: list[0].guess, info: theirs.length ? "UniFi, not ours" : watts(port) || speed(port) }
       : { ...base, kind: "group", name: `${list.length} devices`, info: ours || theirs.length ? "at the same port" : "another switch?", list });
   }
   for (const n of nodes.values()) n.kids.sort((a, b) => order(a) - order(b));
@@ -91,7 +100,7 @@ export function kidsOf(n: Node, v: View): Node[] {
   if (v.shut.has(n.id)) return [];
   const all = n.kids.filter((k) => v.mode !== "none" || k.kind === "device"), one = all.filter((k) => k.kind === "client");
   if (one.length <= MANY) return all;
-  return [...all.filter((k) => k.kind !== "client"), { id: n.id + " wired", kind: "group", name: `${one.length} wired devices`, kids: [], list: one.map((k) => ({ name: k.name, note: `port ${k.port}` })) }];
+  return [...all.filter((k) => k.kind !== "client"), { id: n.id + " wired", kind: "group", name: `${one.length} wired devices`, kids: [], list: one.map((k) => ({ name: k.name, guess: k.guess, note: k.port ? `port ${k.port}` : "" })) }];
 }
 /** How many hang on it, all the way down. */
 export const behind = (n: Node): number => n.kids.reduce((s, k) => s + (k.kind === "group" ? k.list.length : 1 + behind(k)), 0);
@@ -151,10 +160,10 @@ export function TopologyCard({ t, v, room, error, ago, name, set }: Props) {
   // Functions, not components: those would be new ones, and lose the focus, at every status.
   const box = (n: Node, tight: boolean, style?: Record<string, string>) => {
     const key = n.id, onMouseEnter = () => setOver(n.id), onMouseLeave = () => setOver(null), at = { key, style, onMouseEnter, onMouseLeave };
-    const open = unfolded(n, v), text = <><b>{n.name}</b><Info n={n} tight={tight} /></>, cls = `tbox ${n.kind} ${n.state ?? ""}`;
+    const open = unfolded(n, v), text = <><b class={n.guess ? "muted" : undefined}>{n.name}</b><Info n={n} tight={tight} /></>, cls = `tbox ${n.kind} ${n.state ?? ""}`;
     if (n.kind !== "group") return n.href ? <a {...at} class={cls} href={n.href} title={say(n)}>{text}</a> : <div {...at} class={cls} title={say(n)}>{text}</div>;
     return <div {...at} class={cls}><button type="button" class={n.info ? "two" : undefined} aria-expanded={open} onClick={() => toggle(n)}>{text}</button>
-      {open && <ul>{n.list.map((m) => <li>{m.href ? <a href={m.href}>{m.name}</a> : <span>{m.name}</span>}{m.note && <small class={m.weak ? "warn" : undefined}>{m.note}</small>}</li>)}</ul>}</div>;
+      {open && <ul>{n.list.map((m) => <li>{m.href ? <a class={m.guess ? "muted" : undefined} href={m.href}>{m.name}</a> : <span class={m.guess ? "muted" : undefined}>{m.name}</span>}{m.note && <small class={m.weak ? "warn" : undefined}>{m.note}</small>}</li>)}</ul>}</div>;
   };
   const fold = (n: Node, style?: Record<string, string>) => {
     const shut = v.shut.has(n.id), text = shut ? "Show what hangs on it" : "Hide what hangs on it";

@@ -1045,8 +1045,8 @@ impl Unifi {
             .devices()
             .filter_map(|d| d.report.as_ref().filter(|r| switch::switch(r).is_some()).map(|report| switch::Place { report, uplinks: self.uplinks(d) }))
             .collect();
-        let not: BTreeSet<Mac> =
-            self.control.devices().map(|d| d.mac()).chain(self.control.others(now).map(|o| o.mac)).chain(self.nets.iter().map(|n| n.mac)).collect();
+        let unifi: Vec<Mac> = self.control.devices().map(|d| d.mac()).chain(self.control.others(now).map(|o| o.mac)).collect();
+        let not: BTreeSet<Mac> = self.nets.iter().map(|n| n.mac).collect();
         // Clients of the Wi-Fi: when they were last there.
         let wifi: BTreeMap<Mac, u32> = self
             .seen
@@ -1055,7 +1055,7 @@ impl Unifi {
             .filter_map(|(m, stays)| stays.iter().map(|s| s.to_ms).max().map(|t| (m, now.mono_ms.cast_signed().saturating_sub(t).max(0) / 1000)))
             .map(|(m, ago)| (m, u32::try_from(ago).unwrap_or(u32::MAX)))
             .collect();
-        let hide = |h: &Host| not.contains(&h.mac) || wifi.get(&h.mac).is_some_and(|&ago| switch::by_wifi(h, ago));
+        let hide = |h: &Host| not.contains(&h.mac) || unifi.iter().any(|&m| switch::same_device(h, m)) || wifi.get(&h.mac).is_some_and(|&ago| switch::by_wifi(h, ago));
         let list: Vec<String> = switches
             .iter()
             .flat_map(|s| {

@@ -404,3 +404,19 @@ with `?leases=0` first line 37.3 KB, then 3.1 KB/s; with leases (42) 45 KB, then
 - Tests with a DOM: linkedom chosen (step 3; small, no layout); its gaps are filled in
   `test/dom.mjs`. Preact runs on it unchanged (step 4). The tests are bundled but not type-checked
   (they import `dom.mjs`; types for Node would be one more dependency).
+
+## 8. Makers of devices without a name
+
+A client that tells no hostname is shown by who made it, in grey: "Espressif · 12:34", with the
+end of its MAC address (`web/src/lib/makers.tsx`; Clients, UniFi, Topology).
+
+- **A guess**: the MAC prefix belongs to the maker of the device or of its network chip. It is only
+  shown, never saved and never a DNS name; a hostname or reservation wins.
+- **"private address"**: the locally administered bit is set, so the device (most phones, also
+  virtual machines) made the address up, and it has no maker.
+- **The table**, `kernel/src/net/makers.txt`: from the IEEE's public lists (about 54,000 prefixes of
+  24, 28 and 36 bits) by `scripts/makers-table.py`, which says where to get them; names without
+  their legal form. 795 KB, 384 KB gzipped, which the kernel grows by.
+- **`GET /api/makers`** (login), always gzipped. The page asks for it once, when the first client
+  without a name is shown, and again a minute after a failure.
+- **Tests**: `web/test/makers.test.ts` (also reads the real table), `scripts/unifi-test.sh`.

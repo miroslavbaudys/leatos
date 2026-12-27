@@ -61,6 +61,8 @@ pub enum Route {
     UnifiTraffic([u8; 6]),
     /// `GET /api/unifi/hosts`: the clients at the switches' ports.
     UnifiHosts,
+    /// `GET /api/makers`: MAC address prefixes and who has them.
+    Makers,
     /// `POST /api/unifi/clients/clear`: forget it, on the disk too.
     UnifiClientsClear,
     /// `GET /api/dns/block/test?name=…[&network=…]`: is it blocked.
@@ -206,6 +208,7 @@ pub fn route(head: &Head) -> Result<Route, Refusal> {
         "/api/unifi/air" => (Get, Route::UnifiAir),
         "/api/unifi/traffic" => (Get, Route::UnifiTraffic([0; 6])),
         "/api/unifi/hosts" => (Get, Route::UnifiHosts),
+        "/api/makers" => (Get, Route::Makers),
         "/api/unifi/clients/clear" => (Post, Route::UnifiClientsClear),
         "/api/traffic" => (Get, Route::Traffic),
         "/api/traffic/clear" => (Post, Route::TrafficClear),
@@ -292,6 +295,7 @@ impl Route {
             | Self::UnifiAir
             | Self::UnifiTraffic(_)
             | Self::UnifiHosts
+            | Self::Makers
             | Self::UnifiClientsClear
             | Self::Traffic
             | Self::TrafficClear
@@ -411,6 +415,7 @@ mod tests {
         (Get, "/api/unifi/channels", Route::UnifiChannels, Login),
         (Get, "/api/unifi/air", Route::UnifiAir, Login),
         (Get, "/api/unifi/hosts", Route::UnifiHosts, Login),
+        (Get, "/api/makers", Route::Makers, Login),
         (Post, "/api/unifi/clients/clear", Route::UnifiClientsClear, Login),
         (Post, "/api/traffic/clear", Route::TrafficClear, Login),
         (Get, "/api/log", Route::Log, Login),

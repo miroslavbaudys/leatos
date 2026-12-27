@@ -6,6 +6,7 @@ import { render } from "preact";
 import { $, dur, store } from "../lib/util";
 import { addNetStatic, readNets } from "./networks";
 import { st } from "../status";
+import { Unnamed, guess } from "../lib/makers";
 import type { Lease } from "../types/status";
 
 // ================= Clients =================
@@ -33,7 +34,7 @@ const reservationRows = (mac) => [...document.querySelectorAll<HTMLInputElement>
 // The leases a filter keeps: in network `net` (all with ""), and with `q` (lower case) in the
 // name, an address or the MAC.
 export const filterLeases = (ls: Lease[], q: string, net: string) => ls.filter((d) => (!net || d.network === net)
-  && (!q || [d.hostname, d.ip, d.mac, ...(d.ipv6 ?? [])].some((v) => (v ?? "").toLowerCase().includes(q))));
+  && (!q || [d.hostname || guess(d.mac), d.ip, d.mac, ...(d.ipv6 ?? [])].some((v) => (v ?? "").toLowerCase().includes(q))));
 // The network buttons: All, then every network with a lease; rebuilt only when that set changes
 // (the 2 s redraw keeps their focus). A network that is gone falls back to All.
 let netFilter = "", netKey = null;
@@ -70,7 +71,7 @@ export function showLeases() {
     <tr>{LEASE_COLS.map((x) => <th class={x.desc ? "num" : undefined} aria-sort={x.k === leaseSort.k ? (leaseSort.dir > 0 ? "ascending" : "descending") : undefined}>
       <button class="sort" data-sort={x.k}>{x.label}</button></th>)}<th></th></tr>
     {ls.map((d) => <tr>
-      <td>{d.hostname ? d.hostname : <span class="muted">–</span>}</td>
+      <td>{d.hostname ? d.hostname : <Unnamed mac={d.mac} none="–" />}</td>
       <td><span class="addr">{d.ip}{copy(d.ip)}</span>{v6(d)}</td>
       <td>{d.network ? <span class="pill">{d.network}</span> : null}</td>
       <td class="mono">{d.mac}</td>

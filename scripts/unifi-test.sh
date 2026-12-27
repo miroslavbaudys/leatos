@@ -560,6 +560,8 @@ if [[ "$MODEL" != U[A7]* ]]; then
     "$(code "$URL/api/unifi/hosts") $(code -u "$AUTH" "$URL/api/unifi/hosts") $(python3 -I -c 'import json,sys
 print(*[(h["port"], h["mac"], h["ip"], h["vlan"]) for h in json.load(open(sys.argv[1]))["hosts"]])' "$WORK/resp" 2>&1 | tail -1)"
 fi
+check "the makers of network cards, gzipped; with a login only (control)" "401 200 Apple Cisco" \
+  "$(code "$URL/api/makers") $(code -u "$AUTH" "$URL/api/makers") $(gunzip -c <"$WORK/resp" 2>/dev/null | awk -F'\t' '$1 == "Apple" || $1 == "Cisco" { printf "%s%s", s, $1; s = " " }')"
 # How much goes through it, [down, up] in Mbit/s: a switch's first two ports; an access point's first
 # network, its client, and the mesh link's one, which counts nothing (control).
 flows() {

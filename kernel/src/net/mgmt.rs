@@ -53,6 +53,7 @@
 //!   off and on again.
 //! - `GET /api/unifi/clients[?mac=…]` (login): at which access points Wi-Fi clients
 //!   were in the last 24 h; of one: each stay, with its signal.
+//! - `GET /api/makers` (login): MAC address prefixes and their makers, always gzipped.
 //! - `GET /api/unifi/hosts` (login): the clients at the UniFi switches' ports.
 //! - `GET /api/unifi/ssh` (login): `{user, set, password}`, the SSH login of the
 //!   configured devices in clear; password null: only its hash is known.
@@ -164,6 +165,8 @@ const PAGE: &str = include_str!("mgmt.html");
 /// §6 step 5): about a quarter of the bytes to send. The CSP hash and
 /// `PAGE_ID` stay those of `PAGE`, which is what it unpacks to.
 const PAGE_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mgmt.html.gz"));
+/// MAC address prefixes and their makers (`makers.txt`), gzipped by `build.rs`.
+const MAKERS_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/makers.txt.gz"));
 /// FNV-1a of the page, `/api/status` `page`: an open page reloads itself when
 /// the router serves a different one (an upgrade). The build id cannot tell:
 /// every uncommitted build is `<commit>-dirty`.
@@ -931,6 +934,8 @@ impl Mgmt {
                 };
                 c.respond(200, "text/html; charset=utf-8", extra, body)
             }
+            // Every browser takes gzip; nobody else needs it.
+            Route::Makers => self.conns[i].respond(200, "text/plain; charset=utf-8", &[("Content-Encoding", "gzip")], MAKERS_GZ),
             Route::Info => {
                 let body = format!("{{\"auth\":{}}}", self.auth_configured());
                 self.conns[i].respond_json(200, &body);

@@ -3584,10 +3584,10 @@
       }
     );
   }
-  function openLast(list, table, k4) {
+  function openLast(list, table2, k4) {
     setOpen(list.rows.value.at(-1).id, true);
     list.draw();
-    document.getElementById(table)?.querySelector(`tr.oedit:last-child [data-key="${k4}"]`)?.focus();
+    document.getElementById(table2)?.querySelector(`tr.oedit:last-child [data-key="${k4}"]`)?.focus();
   }
   var listText = (xs, none2 = /* @__PURE__ */ a2("span", { class: "muted", children: "none" })) => xs.length ? xs.join(", ") : none2;
   var Switch = ({ k: k4, title }) => /* @__PURE__ */ a2("label", { class: "check sw", title, children: /* @__PURE__ */ a2(Check, { k: k4 }) });
@@ -4525,6 +4525,48 @@
     ] });
   }
 
+  // src/lib/makers.tsx
+  var table = y2(null);
+  var RETRY_MS = 6e4;
+  var askedMs = 0;
+  function parse(text) {
+    const m5 = /* @__PURE__ */ new Map();
+    for (const line of text.split("\n")) {
+      const [name2, ...lists] = line.split("	");
+      lists.forEach((l4, i4) => {
+        let n4 = 0;
+        if (l4) for (const d4 of l4.split(" ")) m5.set((n4 += parseInt(d4, 16)).toString(16).padStart([6, 7, 9][i4], "0"), name2);
+      });
+    }
+    return m5;
+  }
+  async function load() {
+    askedMs = Date.now();
+    try {
+      const { r: r4, j: j4 } = await api("GET", "/api/makers", { raw: true });
+      if (r4.ok) table.value = parse(j4);
+    } catch {
+    }
+  }
+  var madeUp = (mac) => (parseInt(mac.slice(0, 2), 16) & 2) !== 0;
+  function maker(mac) {
+    if (madeUp(mac)) return void 0;
+    if (!table.value && Date.now() - askedMs >= RETRY_MS) load();
+    const hex = mac.toLowerCase().replaceAll(":", "");
+    for (const n4 of [9, 7, 6]) {
+      const name2 = table.value?.get(hex.slice(0, n4));
+      if (name2) return name2;
+    }
+  }
+  function guess(mac) {
+    const of = madeUp(mac) ? "private address" : maker(mac);
+    return of && `${of} · ${mac.slice(-5)}`;
+  }
+  function Unnamed({ mac, none: none2 = "no name" }) {
+    const text = guess(mac);
+    return /* @__PURE__ */ a2("span", { class: "muted", title: !text ? "It tells no name." : madeUp(mac) ? "It tells no name, and made up its address: nobody knows its maker." : "It tells no name. This is who made it, or its network chip, by its address.", children: text ?? none2 });
+  }
+
   // src/pages/unifichannels.tsx
   var about = (s4) => s4 < 5400 ? `${Math.max(1, Math.round(s4 / 60))} min` : s4 < 172800 ? `${Math.round(s4 / 3600)} h` : `${Math.round(s4 / 86400)} days`;
   function span(band2, channel, width) {
@@ -4848,7 +4890,7 @@
     if (state.mac !== mac) state.days = "1";
     Object.assign(state, { mac, of, got: null, askedMs: 0 });
   }
-  async function load(draw4) {
+  async function load2(draw4) {
     const mine = ++state.asking, { mac, of, days } = state;
     state.askedMs = Date.now();
     try {
@@ -4874,7 +4916,7 @@
       Object.assign(state, f5, { got: null, askedMs: 0 });
       draw4();
     };
-    if (!document.hidden && Date.now() - state.askedMs >= (got?.steps.length ? REFRESH_MS : EMPTY_MS)) load(draw4);
+    if (!document.hidden && Date.now() - state.askedMs >= (got?.steps.length ? REFRESH_MS : EMPTY_MS)) load2(draw4);
     const known = (got?.of ?? []).filter((id) => !ap || !/^\d+$/.test(id)), ids = [.../* @__PURE__ */ new Set(["all", ...known, of])];
     const name2 = (id) => flowName(id, ap ? "All Wi-Fi" : "All ports", port), n4 = Number(days);
     const bars = got ? barsOf(got.steps, n4, Date.now()) : [], [open, setOpen2] = s2(false);
@@ -4950,7 +4992,8 @@
   var WEAK2 = -75;
   var speed = (p4) => p4.speed >= 1e3 ? `${p4.speed / 1e3} Gbit/s` : `${p4.speed} Mbit/s`;
   var watts = (p4) => p4?.poe ? `${(p4.poe / 1e3).toFixed(1)} W` : "";
-  var byName = (a5, b3) => Number(a5.name.includes(":")) - Number(b3.name.includes(":")) || a5.name.localeCompare(b3.name);
+  var byName = (a5, b3) => Number(!!a5.guess) - Number(!!b3.guess) || a5.name.localeCompare(b3.name);
+  var called = (mac, name2, ip, k4) => ({ name: name2 || k4.guess(mac) || ip || mac, guess: !name2 });
   function topology(st2, hosts3, k4) {
     const all = st2.unifi?.devices ?? [], here = all.filter((d4) => !k4.away(d4)), wan = st2.interfaces?.[0]?.rate_history_kbit?.at(-1);
     const root = { id: "router", kind: "router", name: "leatos", info: "WAN", bps: wan ? [wan[0] * 1e3, wan[1] * 1e3] : null, href: "#/", kids: [] };
@@ -4983,16 +5026,21 @@
     for (const d4 of here) {
       const n4 = nodes.get(d4.mac), on = places.get(d4.mac)?.on;
       (on ? nodes.get(on.mac) : root).kids.push(n4);
-      const wifi = (d4.wifis ?? []).filter((w4) => !w4.mesh).flatMap((w4) => w4.clients).map((c4) => ({ name: k4.client(c4.mac) || c4.hostname || c4.mac, note: c4.signal ? `${c4.signal} dBm` : "", weak: c4.signal < WEAK2, href: `#/unifi/client/${c4.mac}` })).sort(byName);
+      const wifi = (d4.wifis ?? []).filter((w4) => !w4.mesh).flatMap((w4) => w4.clients).map((c4) => ({ ...called(c4.mac, k4.client(c4.mac) || c4.hostname, c4.ip, k4), note: c4.signal ? `${c4.signal} dBm` : "", weak: c4.signal < WEAK2, href: `#/unifi/client/${c4.mac}` })).sort(byName);
       if (wifi.length) n4.kids.push({ id: d4.mac + " wifi", kind: "group", wifi: true, name: `${wifi.length} Wi-Fi client${wifi.length > 1 ? "s" : ""}`, list: wifi, kids: [] });
     }
     for (const { on, port, at } of ports2) {
       if (port.blocked) continue;
-      const ours2 = at.some((m5) => nodes.has(m5) || all.some((d4) => d4.mac === m5)), theirs = at.map((m5) => k4.foreign(m5)).filter(Boolean);
-      const list = [...theirs, ...hosts3.filter((h4) => h4.at === on.mac && h4.port === port.port).map((h4) => k4.client(h4.mac) || h4.ip || h4.mac)].map((name2) => ({ name: name2, note: "" })).sort(byName);
+      const ours2 = at.some((m5) => nodes.has(m5) || all.some((d4) => d4.mac === m5)), theirs = at.map((m5) => k4.foreign(m5)).filter(Boolean).map((name2) => ({ name: name2, note: "" }));
+      const list = [...theirs, ...hosts3.filter((h4) => h4.at === on.mac && h4.port === port.port).map((h4) => ({ ...called(h4.mac, k4.client(h4.mac), h4.ip, k4), note: "" }))].sort(byName);
       if (!list.length) continue;
+      const past = theirs.length ? void 0 : at.map((m5) => nodes.get(m5)).find((n4) => n4 && all.find((d4) => d4.mac === n4.id)?.ports?.length);
+      if (past) {
+        past.kids.push(...list.map((m5, i4) => ({ id: `${on.mac} ${port.port} ${i4}`, kind: "client", name: m5.name, guess: m5.guess, info: "asleep, port not known", kids: [] })));
+        continue;
+      }
       const base2 = { id: `${on.mac} ${port.port}`, port: String(port.port), kids: [], bps: ours2 ? null : port.bps };
-      nodes.get(on.mac).kids.push(list.length === 1 ? { ...base2, kind: "client", name: list[0].name, info: theirs.length ? "UniFi, not ours" : watts(port) || speed(port) } : { ...base2, kind: "group", name: `${list.length} devices`, info: ours2 || theirs.length ? "at the same port" : "another switch?", list });
+      nodes.get(on.mac).kids.push(list.length === 1 ? { ...base2, kind: "client", name: list[0].name, guess: list[0].guess, info: theirs.length ? "UniFi, not ours" : watts(port) || speed(port) } : { ...base2, kind: "group", name: `${list.length} devices`, info: ours2 || theirs.length ? "at the same port" : "another switch?", list });
     }
     for (const n4 of nodes.values()) n4.kids.sort((a5, b3) => order(a5) - order(b3));
     const spares = here.flatMap((d4) => (d4.ports ?? []).filter((p4) => p4.blocked).flatMap((p4) => (p4.connected ?? []).filter((m5) => m5 !== d4.mac && nodes.has(m5)).map((m5) => {
@@ -5007,7 +5055,7 @@
     if (v4.shut.has(n4.id)) return [];
     const all = n4.kids.filter((k4) => v4.mode !== "none" || k4.kind === "device"), one = all.filter((k4) => k4.kind === "client");
     if (one.length <= MANY) return all;
-    return [...all.filter((k4) => k4.kind !== "client"), { id: n4.id + " wired", kind: "group", name: `${one.length} wired devices`, kids: [], list: one.map((k4) => ({ name: k4.name, note: `port ${k4.port}` })) }];
+    return [...all.filter((k4) => k4.kind !== "client"), { id: n4.id + " wired", kind: "group", name: `${one.length} wired devices`, kids: [], list: one.map((k4) => ({ name: k4.name, guess: k4.guess, note: k4.port ? `port ${k4.port}` : "" })) }];
   }
   var behind = (n4) => n4.kids.reduce((s4, k4) => s4 + (k4.kind === "group" ? k4.list.length : 1 + behind(k4)), 0);
   var HEAD = 48;
@@ -5082,14 +5130,14 @@
     const box = (n4, tight, style) => {
       const key = n4.id, onMouseEnter = () => setOver(n4.id), onMouseLeave = () => setOver(null), at = { key, style, onMouseEnter, onMouseLeave };
       const open = unfolded(n4, v4), text = /* @__PURE__ */ a2($2, { children: [
-        /* @__PURE__ */ a2("b", { children: n4.name }),
+        /* @__PURE__ */ a2("b", { class: n4.guess ? "muted" : void 0, children: n4.name }),
         /* @__PURE__ */ a2(Info, { n: n4, tight })
       ] }), cls = `tbox ${n4.kind} ${n4.state ?? ""}`;
       if (n4.kind !== "group") return n4.href ? /* @__PURE__ */ a2("a", { ...at, class: cls, href: n4.href, title: say(n4), children: text }) : /* @__PURE__ */ a2("div", { ...at, class: cls, title: say(n4), children: text });
       return /* @__PURE__ */ a2("div", { ...at, class: cls, children: [
         /* @__PURE__ */ a2("button", { type: "button", class: n4.info ? "two" : void 0, "aria-expanded": open, onClick: () => toggle(n4), children: text }),
         open && /* @__PURE__ */ a2("ul", { children: n4.list.map((m5) => /* @__PURE__ */ a2("li", { children: [
-          m5.href ? /* @__PURE__ */ a2("a", { href: m5.href, children: m5.name }) : /* @__PURE__ */ a2("span", { children: m5.name }),
+          m5.href ? /* @__PURE__ */ a2("a", { class: m5.guess ? "muted" : void 0, href: m5.href, children: m5.name }) : /* @__PURE__ */ a2("span", { class: m5.guess ? "muted" : void 0, children: m5.name }),
           m5.note && /* @__PURE__ */ a2("small", { class: m5.weak ? "warn" : void 0, children: m5.note })
         ] })) })
       ] });
@@ -5643,7 +5691,7 @@
     if (to !== openMac) openPort = null;
     if (client !== openClient || t4 === "clients" && tab !== "clients") {
       stays = null;
-      askedMs = 0;
+      askedMs2 = 0;
     }
     [openMac, openClient] = [to, client];
     tab = client ? "clients" : t4 === "wifi" || t4 === "settings" || t4 === "clients" || t4 === "channels" || t4 === "topology" ? t4 : "devices";
@@ -6148,7 +6196,7 @@
         /* @__PURE__ */ a2("tr", { children: ["Client", "Address", "Wi-Fi", "Signal", "Link speed", "Traffic now", "Last heard", ""].map((h4) => /* @__PURE__ */ a2("th", { children: h4 })) }),
         list.map(({ w: w4, c: c4, name: name2, ip }) => /* @__PURE__ */ a2("tr", { children: [
           /* @__PURE__ */ a2("td", { children: [
-            /* @__PURE__ */ a2("a", { href: `#/unifi/client/${c4.mac}`, title: "Where it was in the last 24 hours", children: name2 || "no name" }),
+            /* @__PURE__ */ a2("a", { href: `#/unifi/client/${c4.mac}`, title: "Where it was in the last 24 hours", children: name2 || /* @__PURE__ */ a2(Unnamed, { mac: c4.mac }) }),
             /* @__PURE__ */ a2("small", { class: "mono", children: [
               " ",
               c4.mac
@@ -6427,13 +6475,13 @@
   var seenClients = null;
   var stays = null;
   var tries = [];
-  var askedMs = 0;
+  var askedMs2 = 0;
   var noClients = "";
   var onDisk = true;
   var period2 = "1";
   async function askClients() {
     const mac = openClient;
-    askedMs = Date.now();
+    askedMs2 = Date.now();
     try {
       const { r: r4, j: j4 } = await api("GET", "/api/unifi/clients" + (mac ? `?mac=${encodeURIComponent(mac)}` : ""));
       if (mac !== openClient) return;
@@ -6485,7 +6533,7 @@
     const aps = [...new Set(list.map((c4) => c4.ap))].map((ap2) => [ap2, apName(ap2)]).sort((a5, b3) => a5[1].localeCompare(b3[1]) || (a5[0] < b3[0] ? -1 : 1));
     const ap = aps.some(([a5]) => a5 === v4.ap) ? v4.ap : "", q2 = v4.q.trim().toLowerCase(), key = SEEN_COLS.find((c4) => c4.k === v4.k).key;
     const all = list.map((c4) => ({ ...c4, name: clientText(c4.mac) ?? "", ip: clientIp(c4.mac), bps: c4.on ? clientFlow(c4.mac, c4.ap) : null }));
-    const rows = all.filter((c4) => (!ap || c4.ap === ap) && (!v4.show || c4.on && (v4.show === "on" || (c4.signal ?? 0) < WEAK)) && (!q2 || [c4.name, c4.mac, c4.ssid, c4.ip].some((t4) => (t4 ?? "").toLowerCase().includes(q2))));
+    const rows = all.filter((c4) => (!ap || c4.ap === ap) && (!v4.show || c4.on && (v4.show === "on" || (c4.signal ?? 0) < WEAK)) && (!q2 || [c4.name || guess(c4.mac), c4.mac, c4.ssid, c4.ip].some((t4) => (t4 ?? "").toLowerCase().includes(q2))));
     rows.sort((a5, b3) => {
       const x4 = key(a5), y5 = key(b3);
       return (x4 < y5 ? -1 : x4 > y5 ? 1 : 0) * v4.dir || Number(b3.on) - Number(a5.on) || a5.name.localeCompare(b3.name) || byMac(a5, b3);
@@ -6528,7 +6576,7 @@
             if (!e4.target.closest("a")) goTo(`client/${c4.mac}`);
           }, children: [
             /* @__PURE__ */ a2("td", { class: "oname", children: [
-              /* @__PURE__ */ a2("a", { href: `#/unifi/client/${c4.mac}`, children: c4.name || "no name" }),
+              /* @__PURE__ */ a2("a", { href: `#/unifi/client/${c4.mac}`, children: c4.name || /* @__PURE__ */ a2(Unnamed, { mac: c4.mac }) }),
               /* @__PURE__ */ a2("small", { class: "mono", children: c4.mac })
             ] }),
             /* @__PURE__ */ a2("td", { class: "mono nowrap", children: c4.ip || /* @__PURE__ */ a2("span", { class: "muted", children: "–" }) }),
@@ -6600,7 +6648,7 @@
     return /* @__PURE__ */ a2($2, { children: [
       /* @__PURE__ */ a2("a", { class: "uback", href: "#/unifi/clients", children: "← All clients" }),
       /* @__PURE__ */ a2("div", { class: "uhead", children: [
-        /* @__PURE__ */ a2("h3", { children: clientText(mac) || "no name" }),
+        /* @__PURE__ */ a2("h3", { children: clientText(mac) || /* @__PURE__ */ a2(Unnamed, { mac }) }),
         now2 && /* @__PURE__ */ a2("span", { class: `pill ${now2.on ? "ok" : ""}`, children: now2.on ? "Connected" : `Left ${dur(now2.to_s)} ago` }),
         /* @__PURE__ */ a2("span", { class: "muted", children: [clientIp(mac), mac].filter(Boolean).join(" · ") }),
         now2?.on && clientFlow(mac, now2.ap) && /* @__PURE__ */ a2("span", { title: "An average over about 10 seconds", children: /* @__PURE__ */ a2(Flow, { bps: clientFlow(mac, now2.ap) }) }),
@@ -6681,7 +6729,7 @@
   }
   function drawClients() {
     if (tab !== "clients") return;
-    if (last?.unifi && Date.now() - askedMs >= ASK_MS && !document.hidden) askClients();
+    if (last?.unifi && Date.now() - askedMs2 >= ASK_MS && !document.hidden) askClients();
     J(/* @__PURE__ */ a2($2, { children: [
       noClients && /* @__PURE__ */ a2("p", { class: "msg err", children: noClients }),
       openClient ? /* @__PURE__ */ a2(ClientView, { mac: openClient, list: stays, tries, days: period2 }, openClient) : seenClients ? /* @__PURE__ */ a2(SeenClients, { list: seenClients, view: seenView }) : null
@@ -6763,7 +6811,7 @@
           topoView = { ...topoView, ...v4 };
           drawTopology();
         },
-        t: topology(last, hosts, { name: shown3, away, state: deviceState, through, parent: parentOf, signal: meshSignal, plugged: pluggedIn, client: clientName, foreign: theirs })
+        t: topology(last, hosts, { name: shown3, away, state: deviceState, through, parent: parentOf, signal: meshSignal, plugged: pluggedIn, client: clientName, guess, foreign: theirs })
       }
     ), $("unifitabtopology"));
   }
@@ -6778,7 +6826,7 @@
     }
     $("unificlearmsg").textContent = text;
     seenClients = stays = null;
-    askedMs = 0;
+    askedMs2 = 0;
     pickFlow("", "all");
   };
   var login = y2({});
@@ -9723,7 +9771,7 @@ AllowedIPs = ${allowed}
   })();
   var leaseCopied = { text: null, until: 0 };
   var reservationRows = (mac) => [...document.querySelectorAll('.netstatics input[data-skey="mac"]')].filter((i4) => macKey(i4.value) === macKey(mac)).map((i4) => i4.closest("tr"));
-  var filterLeases = (ls, q2, net) => ls.filter((d4) => (!net || d4.network === net) && (!q2 || [d4.hostname, d4.ip, d4.mac, ...d4.ipv6 ?? []].some((v4) => (v4 ?? "").toLowerCase().includes(q2))));
+  var filterLeases = (ls, q2, net) => ls.filter((d4) => (!net || d4.network === net) && (!q2 || [d4.hostname || guess(d4.mac), d4.ip, d4.mac, ...d4.ipv6 ?? []].some((v4) => (v4 ?? "").toLowerCase().includes(q2))));
   var netFilter = "";
   var netKey = null;
   function netButtons(names) {
@@ -9765,7 +9813,7 @@ AllowedIPs = ${allowed}
         /* @__PURE__ */ a2("th", {})
       ] }),
       ls.map((d4) => /* @__PURE__ */ a2("tr", { children: [
-        /* @__PURE__ */ a2("td", { children: d4.hostname ? d4.hostname : /* @__PURE__ */ a2("span", { class: "muted", children: "–" }) }),
+        /* @__PURE__ */ a2("td", { children: d4.hostname ? d4.hostname : /* @__PURE__ */ a2(Unnamed, { mac: d4.mac, none: "–" }) }),
         /* @__PURE__ */ a2("td", { children: [
           /* @__PURE__ */ a2("span", { class: "addr", children: [
             d4.ip,
@@ -9983,7 +10031,7 @@ AllowedIPs = ${allowed}
       /* @__PURE__ */ a2("div", { class: "trbar", children: [
         /* @__PURE__ */ a2(Seg2, { label: "Period", opts: RANGES2, value: shown4.range, pick: (range) => {
           shown4.range = range;
-          load2();
+          load3();
         } }),
         nets2.length > 1 || shown4.net ? /* @__PURE__ */ a2(
           Seg2,
@@ -10063,7 +10111,7 @@ AllowedIPs = ${allowed}
       /* @__PURE__ */ a2("p", { class: "hint", children: "Nothing counted yet: the first devices show up here in a few seconds." })
     ] }) : /* @__PURE__ */ a2(Page, { r: r4 }), $("traffic"));
   }
-  async function load2() {
+  async function load3() {
     const mine = ++asking;
     asked2 = Date.now();
     busy = true;
@@ -10084,15 +10132,15 @@ AllowedIPs = ${allowed}
   subscribe("status", (s4) => {
     unifi = !!s4.unifi?.devices?.length;
     if (!visible || busy || !report || !s4.traffic) return;
-    if (s4.traffic.on !== report.on || report.on && !report.cells.length && Date.now() - asked2 >= EMPTY_MS2) load2();
+    if (s4.traffic.on !== report.on || report.on && !report.cells.length && Date.now() - asked2 >= EMPTY_MS2) load3();
   });
   function openTraffic(on) {
     visible = on;
     clearInterval(timer);
     timer = on ? setInterval(() => {
-      if (!document.hidden) load2();
+      if (!document.hidden) load3();
     }, REFRESH_MS2) : null;
-    if (on) load2();
+    if (on) load3();
   }
   window.addEventListener("resize", () => {
     if (visible && report) draw2();
@@ -10106,7 +10154,7 @@ AllowedIPs = ${allowed}
     } catch {
     }
     $("trafficmsg").textContent = text;
-    load2();
+    load3();
   };
   function renderTrafficSkip(c4) {
     const names = [...(c4.network ?? []).map((n4) => n4.name), ...c4.wireguard ? ["wireguard"] : []];

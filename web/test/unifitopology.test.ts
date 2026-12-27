@@ -21,7 +21,7 @@ const devices = () => [
 const host = (at: string, p: number, n: string, o = {}) => ({ at, port: p, mac: m(n), ip: "", vlan: 1, age_s: 1, ...o });
 const hosts = [host(SW, 4, "b1"), host(SW, 5, "b2"), host(SW, 5, "b3", { ip: "192.0.2.9" }), host(FLEX, 2, "b4")];
 const known = (all: any[]): Known => ({ name: (d) => d.hostname, away: (d) => d.seen_s === null || d.seen_s > 60, state: () => "ok", through: () => null, parent: (d) => all.find((p) => p !== d && p.wifis?.some((w: any) => w.mesh && w.bssid === d.joined)),
-  signal: () => -64, plugged: pluggedIn, client: (mac) => mac === m("b1") ? "tv" : undefined, foreign: () => undefined });
+  signal: () => -64, plugged: pluggedIn, client: (mac) => mac === m("b1") ? "tv" : undefined, foreign: () => undefined, guess: () => undefined });
 const status = (all: any[]) => fullStatus(1, { unifi: { networks: ["lan"], can_adopt: true, reports: 1, announcements: 1, waiting: [], devices: all }, dhcp_leases: [{ mac: m("b1"), ip: "192.0.2.5", hostname: "tv" }] });
 const of = (all: any[], h = hosts) => topology(status(all), h, known(all));
 const text = (n: Node): any => [n.port ?? "", n.name, ...n.kids.map(text)];
@@ -40,6 +40,21 @@ test("who hangs on whom: by port, by mesh, at the router; clients where they are
   assert.deepEqual(text(of(devices(), []).root)[2].length, 4);
   const off = devices(); off[0].seen_s = 90;
   assert.deepEqual(of(off).root.kids.map((k) => k.name).sort(), ["Flex", "Hall"]);
+});
+
+test("without a name: a guess, before the IP address; real names first", () => {
+  const all = devices(), t = topology(status(all), hosts, { ...known(all), guess: (mac) => mac === m("b3") || mac === m("a2") ? "Acme" : undefined });
+  const five = t.root.kids[0].kids.find((k) => k.port === "5");
+  assert.deepEqual(five.list.map((x) => [x.name, x.guess]), [[m("b2"), true], ["Acme", true]]);
+  assert.deepEqual(t.nodes.get(AP).kids.find((k) => k.wifi).list.map((x) => [x.name, x.guess]), [["<b>phone</b>", false], ["Acme", true]]);
+});
+
+test("heard only above a switch of ours: behind that one, as it forgot who slept", () => {
+  const flex = of(devices(), [host(SW, 2, "b1")]).nodes.get(FLEX);
+  assert.deepEqual(flex.kids.map((k) => [k.name, k.port, k.info]), [["tv", undefined, "asleep, port not known"]]);
+  // Behind an access point it stays at the port (control).
+  const t = of(devices(), [host(SW, 3, "b1")]);
+  assert.deepEqual(t.nodes.get(SW).kids.filter((k) => k.kind === "client").map((k) => [k.name, k.port]), [["tv", "3"]]);
 });
 
 test("two switches that each see the other below them", () => {
