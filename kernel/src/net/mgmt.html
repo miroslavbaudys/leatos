@@ -4568,6 +4568,25 @@
   var reservation = (mac) => (cfgOrig?.network ?? []).flatMap((n4) => n4.dhcp?.static ?? []).find((s4) => s4.mac?.toLowerCase() === mac);
   var managed = (st3, mac) => st3?.unifi?.devices?.find((d4) => d4.mac === mac);
   var devicePage = (mac) => `#/unifi/device/${mac}`;
+  var onWifi = y2(/* @__PURE__ */ new Set());
+  var remembered = (list) => {
+    onWifi.value = new Set(list.map((c4) => c4.mac));
+  };
+  var askedMs2 = 0;
+  async function askWifi(st3) {
+    if (!st3?.unifi || Date.now() - askedMs2 < 6e4) return;
+    askedMs2 = Date.now();
+    try {
+      const { r: r4, j: j4 } = await api("GET", "/api/unifi/clients");
+      if (r4.ok) remembered(j4.clients);
+    } catch {
+    }
+  }
+  function pageLink(st3, mac) {
+    if (managed(st3, mac)) return devicePage(mac);
+    const now2 = (st3?.unifi?.devices ?? []).some((d4) => (d4.wifis ?? []).some((w4) => !w4.mesh && w4.clients.some((c4) => c4.mac === mac)));
+    return now2 || onWifi.value.has(mac) ? `#/unifi/client/${mac}` : void 0;
+  }
   var given = (mac) => cfgOrig?.unifi?.device?.find((d4) => d4.mac?.toLowerCase() === mac)?.name;
   function nameOf(st3, mac, told2, own = given(mac)) {
     const heard2 = () => (st3?.unifi?.devices ?? []).flatMap((d4) => d4.wifis ?? []).flatMap((w4) => w4.clients).find((c4) => c4.mac === mac)?.hostname;
@@ -4576,13 +4595,14 @@
   }
   var nameText = (st3, mac, told2) => nameOf(st3, mac, told2) || guess(mac);
   function ClientName({ st: st3, mac, told: told2, none: none2 = "no name", link }) {
-    const name2 = nameOf(st3, mac, told2);
+    const name2 = nameOf(st3, mac, told2), href = link ? pageLink(st3, mac) : void 0;
     if (name2) {
       const host = leaseOf(st3, mac)?.hostname || told2, title = host && host.toLowerCase() !== name2.toLowerCase() ? `Hostname: ${host}` : void 0;
-      return link && managed(st3, mac) ? /* @__PURE__ */ a2("a", { href: devicePage(mac), title, children: name2 }) : title ? /* @__PURE__ */ a2("span", { title, children: name2 }) : /* @__PURE__ */ a2($2, { children: name2 });
+      return href ? /* @__PURE__ */ a2("a", { href, title, children: name2 }) : title ? /* @__PURE__ */ a2("span", { title, children: name2 }) : /* @__PURE__ */ a2($2, { children: name2 });
     }
     const text = guess(mac);
-    return /* @__PURE__ */ a2("span", { class: "muted", title: !text ? "It tells no name." : madeUp(mac) ? "It tells no name, and made up its address: nobody knows its maker." : "It tells no name. This is who made it, or its network chip, by its address.", children: text ?? none2 });
+    const grey = /* @__PURE__ */ a2("span", { class: "muted", title: !text ? "It tells no name." : madeUp(mac) ? "It tells no name, and made up its address: nobody knows its maker." : "It tells no name. This is who made it, or its network chip, by its address.", children: text ?? none2 });
+    return href ? /* @__PURE__ */ a2("a", { href, children: grey }) : grey;
   }
 
   // src/pages/unifichannels.tsx
@@ -5709,7 +5729,7 @@
     if (to !== openMac) openPort = null;
     if (client !== openClient || t4 === "clients" && tab !== "clients") {
       stays = null;
-      askedMs2 = 0;
+      askedMs3 = 0;
     }
     [openMac, openClient] = [to, client];
     tab = client ? "clients" : t4 === "wifi" || t4 === "settings" || t4 === "clients" || t4 === "channels" || t4 === "topology" ? t4 : "devices";
@@ -6490,13 +6510,13 @@
   var seenClients = null;
   var stays = null;
   var tries = [];
-  var askedMs2 = 0;
+  var askedMs3 = 0;
   var noClients = "";
   var onDisk = true;
   var period2 = "1";
   async function askClients() {
     const mac = openClient;
-    askedMs2 = Date.now();
+    askedMs3 = Date.now();
     try {
       const { r: r4, j: j4 } = await api("GET", "/api/unifi/clients" + (mac ? `?mac=${encodeURIComponent(mac)}` : ""));
       if (mac !== openClient) return;
@@ -6505,7 +6525,7 @@
       if (r4.ok) if (mac) {
         stays = j4.stays;
         tries = j4.tries ?? [];
-      } else seenClients = j4.clients;
+      } else remembered(seenClients = j4.clients);
     } catch {
       noClients = "The router does not answer.";
     }
@@ -6743,7 +6763,7 @@
   }
   function drawClients() {
     if (tab !== "clients") return;
-    if (last?.unifi && Date.now() - askedMs2 >= ASK_MS && !document.hidden) askClients();
+    if (last?.unifi && Date.now() - askedMs3 >= ASK_MS && !document.hidden) askClients();
     J(/* @__PURE__ */ a2($2, { children: [
       noClients && /* @__PURE__ */ a2("p", { class: "msg err", children: noClients }),
       openClient ? /* @__PURE__ */ a2(ClientView, { mac: openClient, list: stays, tries, days: period2 }, openClient) : seenClients ? /* @__PURE__ */ a2(SeenClients, { list: seenClients, view: seenView }) : null
@@ -6840,7 +6860,8 @@
     }
     $("unificlearmsg").textContent = text;
     seenClients = stays = null;
-    askedMs2 = 0;
+    remembered([]);
+    askedMs3 = 0;
     pickFlow("", "all");
   };
   var login = y2({});
@@ -9800,6 +9821,7 @@ AllowedIPs = ${allowed}
   }
   function showLeases() {
     if (!st) return;
+    if (page === "clients" && !document.hidden) askWifi(st);
     const q2 = $("clientq").value.trim().toLowerCase();
     netButtons([...new Set(st.dhcp_leases.map((d4) => d4.network ?? ""))].filter(Boolean).sort());
     const reserved = new Set([...(readNets() ?? []).flatMap((x4) => x4.dhcp?.static ?? [])].map((s4) => macKey(s4.mac)));

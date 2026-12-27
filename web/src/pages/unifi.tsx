@@ -18,7 +18,7 @@ import { cfgOrig, updatePending } from "../config";
 import { $, bits, dur, el, store } from "../lib/util";
 import { copyText } from "../lib/copy";
 import { guess } from "../lib/makers";
-import { ClientName, leaseOf, nameOf, nameText, reservation } from "../components/clientname";
+import { ClientName, leaseOf, nameOf, nameText, remembered, reservation } from "../components/clientname";
 import { readNets } from "./networks";
 import { Seg } from "./traffic";
 import { Channels, onAir } from "./unifichannels";
@@ -823,7 +823,7 @@ async function askClients() {
     if (mac !== openClient) return; // another one was opened meanwhile
     noClients = r.ok ? "" : j.error;
     if (r.ok) onDisk = j.saved !== false;
-    if (r.ok) if (mac) { stays = j.stays; tries = j.tries ?? []; } else seenClients = j.clients;
+    if (r.ok) if (mac) { stays = j.stays; tries = j.tries ?? []; } else remembered(seenClients = j.clients);
   } catch { noClients = "The router does not answer."; }
   draw();
 }
@@ -997,6 +997,7 @@ $("unificlear").onclick = async () => {
   try { const { r, j } = await api("POST", "/api/unifi/clients/clear"); text = r.ok ? "Deleted." : j.error; } catch { /* said above */ }
   $("unificlearmsg").textContent = text;
   seenClients = stays = null;
+  remembered([]);
   askedMs = 0;
   pickFlow("", "all");
 };

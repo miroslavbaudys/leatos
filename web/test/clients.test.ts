@@ -2,7 +2,8 @@
 import "./dom.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byId, on, settle } from "./router";
+import { byId, count, on, settle } from "./router";
+import { route } from "../src/nav";
 import { fullStatus } from "./status-full";
 import { filterLeases, findClient } from "../src/pages/clients";
 import { poll, unlock } from "../src/api";
@@ -49,6 +50,24 @@ test("a UniFi device without a hostname: by the name it told the router, not its
   devices = [];
   await poll(); await settle();
   assert.equal(byId("leases").querySelector("td a"), null);
+});
+
+test("a Wi-Fi client leads to where it was: connected, or remembered; one on a cable does not", async () => {
+  unlock();
+  const [now, gone, cable, guess] = ["a0:b1:c2:00:00:01", "a0:b1:c2:00:00:02", "a0:b1:c2:00:00:03", "da:a1:19:00:12:34"];
+  const asked = () => count("/api/unifi/clients");
+  on("GET /api/unifi/clients", () => ({ json: { clients: [{ mac: gone }, { mac: guess }] } }));
+  on("GET /api/status", () => ({ json: fullStatus(100, { dhcp_leases: [lease("phone", "10.10.0.1", now, "lan"), lease("laptop", "10.10.0.2", gone, "lan"), lease("tv", "10.10.0.3", cable, "lan"), lease(null, "10.10.0.4", guess, "lan")], unifi: { networks: ["lan"], can_adopt: true, reports: 1, announcements: 1, waiting: [],
+    devices: [{ mac: "9c:05:d6:00:00:01", hostname: "Hall", model: "UAP6MP", state: "adopted", seen_s: 1, ports: [], wifis: [{ ssid: "Home", mesh: false, clients: [{ mac: now, hostname: "" }] }, { ssid: "", mesh: true, clients: [{ mac: cable, hostname: "" }] }] }] } }) }));
+  const links = () => Object.fromEntries([...byId("leases").querySelectorAll("td a")].map((a: any) => [a.textContent, a.getAttribute("href")]));
+  location.hash = ""; route(); await poll(); await settle();
+  const before = asked();
+  assert.deepEqual(links(), { phone: `#/unifi/client/${now}` }, "known from the status alone");
+  location.hash = "#/clients"; route(); await poll(); await settle();
+  assert.deepEqual(links(), { phone: `#/unifi/client/${now}`, laptop: `#/unifi/client/${gone}`, "private address · 12:34": `#/unifi/client/${guess}` });
+  await poll(); await poll(); await settle();
+  assert.equal(asked(), before + 1, "only while the page is open, once a minute");
+  location.hash = ""; route();
 });
 
 test("two access points of one model: by the names the user saved for them", async () => {

@@ -1,12 +1,12 @@
 // Clients: DHCP leases, sort, filter, reservations. The table in Preact.
 import { copyText } from "../lib/copy";
 import { updatePending } from "../config";
-import { route } from "../nav";
+import { page, route } from "../nav";
 import { render } from "preact";
 import { $, dur, store } from "../lib/util";
 import { addNetStatic, readNets } from "./networks";
 import { st } from "../status";
-import { ClientName, nameOf, nameText } from "../components/clientname";
+import { ClientName, askWifi, nameOf, nameText } from "../components/clientname";
 import type { Lease } from "../types/status";
 
 // ================= Clients =================
@@ -50,6 +50,7 @@ function netButtons(names: string[]) {
 }
 export function showLeases() {
   if (!st) return;
+  if (page === "clients" && !document.hidden) askWifi(st);
   const q = $("clientq").value.trim().toLowerCase();
   netButtons([...new Set(st.dhcp_leases.map((d) => d.network ?? ""))].filter(Boolean).sort());
   const reserved = new Set([...(readNets() ?? []).flatMap((x) => x.dhcp?.static ?? [])].map((s) => macKey(s.mac)));

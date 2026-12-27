@@ -418,7 +418,9 @@ One rule for Clients, Traffic, UniFi and Topology, `nameOf` and `ClientName` in
    (`web/src/lib/makers.ts`); else its address.
 
 DNS has the hostname: if another name is shown, pointing at it tells the hostname, and the search
-on Clients finds both. UniFi devices of this router are links to their page.
+on Clients finds both. UniFi devices of this router are links to their page, on Clients also Wi-Fi
+clients to theirs (`pageLink`): those connected are in the status, gone ones in
+`GET /api/unifi/clients`, asked for once a minute while Clients is open.
 
 - **A guess**: the MAC prefix belongs to the maker of the device or of its network chip. It is only
   shown, never saved and never a DNS name; a hostname or reservation wins.
