@@ -56,11 +56,12 @@ use unifi_control::switch::{self, Login, Support};
 use unifi_control::{Check, Control, ControlError, Delivery, Now, Place, Saved, saved};
 use unifi_proto::report::{Host, Wifi};
 use unifi_proto::packet::MAX_PACKET;
-use unifi_proto::{CONTENT_TYPE, INFORM_PATH, INFORM_PORT, Key, Mac, Packet, discovery};
+use unifi_proto::{CONTENT_TYPE, firmware, INFORM_PATH, INFORM_PORT, Key, Mac, Packet, discovery};
 
 use crate::net::local::{self, Ends};
 use crate::net::shared::Shared;
 use crate::net::svc::HostIf;
+use crate::net::unifi_firmware::Firmware;
 use crate::store::Store;
 use crate::{config, println, timer};
 
@@ -362,6 +363,8 @@ pub struct Unifi {
     on_ms: Option<u64>,
     reports: u64,
     announcements: u64,
+    /// Whether there is newer firmware for them.
+    pub firmware: Firmware,
 }
 
 /// The networks on this port of the router.
@@ -522,7 +525,7 @@ fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), flows: history::FlowLog::default(), roam: Roam::default(), roam_ms: 0, sent_away: BTreeMap::new(), let_in: false, choose_ms: CHOOSE_MS, air: history::AirLog::default(), warn: Watch::default(), warn_ms: 0, on_ms: None, reports: 0, announcements: 0 };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), flows: history::FlowLog::default(), roam: Roam::default(), roam_ms: 0, sent_away: BTreeMap::new(), let_in: false, choose_ms: CHOOSE_MS, air: history::AirLog::default(), warn: Watch::default(), warn_ms: 0, on_ms: None, reports: 0, announcements: 0, firmware: Firmware::new() };
         local::ping_bind(PING_IDENT);
         me.reconfigure(hosts, links);
         me
@@ -654,6 +657,7 @@ impl Unifi {
                 self.nets.push(Net::open(name, *router, *link, &mut hosts[*link]));
             }
         }
+        self.firmware.reconfigure(config::get().unifi.firmware_check(), &mut hosts[0]);
         let macs: Vec<Mac> = self.control.devices().map(|d| d.mac()).collect();
         for mac in macs {
             self.configure(mac);
@@ -865,6 +869,9 @@ impl Unifi {
                 c.flush(s);
             }
             net.keep_one_listening(sockets);
+        }
+        if !reported.is_empty() {
+            self.firmware.models(self.control.devices().filter_map(|d| Some(d.report.as_ref()?.model.as_str())).collect());
         }
         for mac in reported {
             if self.control.device(mac).is_some() {
@@ -1411,6 +1418,20 @@ impl Unifi {
         )
     }
 
+    /// The newest firmware for a device and what leatos could do with it
+    /// then; `null`: not known.
+    fn release_json(&self, r: &unifi_proto::Report) -> String {
+        let Some(n) = self.firmware.release(&r.model) else { return "null".into() };
+        let Some(order) = firmware::compare(&r.version, &n.version) else { return "null".into() };
+        format!(
+            "{{\"version\":{},\"date\":{},\"newer\":{},\"support\":{}}}",
+            json_str(&n.version),
+            json_str(&n.date),
+            order.is_lt(),
+            support_json(support_of(&r.model, &n.version))
+        )
+    }
+
     /// When [`Self::step`] must run without traffic (ms since boot).
     pub fn next_deadline_ms(&self) -> Option<u64> {
         self.nets.iter().flat_map(|n| &n.conns).filter_map(|c| c.taken).min().map(|t| t + HARD_MS)
@@ -1505,7 +1526,7 @@ impl Unifi {
                         Some((_, false)) => "\"checking\"",
                         Some((_, true)) => "\"wrong\"",
                     },
-                    support_json(switch::support(&o.model, &o.version).or_else(|| ap::support(&o.model, &o.version)))
+                    support_json(support_of(&o.model, &o.version))
                 )
             })
             .collect();
@@ -1566,7 +1587,7 @@ impl Unifi {
                     format!("{{\"priority\":{},\"root\":{root}}}", r.stp_priority.map_or("null".into(), |p| format!("{p}")))
                 });
                 format!(
-                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"stp\":{stp},\"locating\":{},\"cycling\":{},\"by_radio\":{},\"joined\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"cpu\":{},\"memory\":{},\"memory_mib\":{},\"uptime_s\":{},\"seen_s\":{}}}",
+                    "{{\"mac\":\"{}\",\"support\":{},\"config\":\"{config}\",\"problem\":{},\"base\":{},\"stp\":{stp},\"locating\":{},\"cycling\":{},\"by_radio\":{},\"joined\":{},\"ports\":[{}],\"radios\":[{}],\"wifis\":[{}],\"state\":\"{state}\",\"foreign\":{},\"model\":{},\"version\":{},\"hostname\":{},\"ip\":{},\"network\":{},\"cpu\":{},\"memory\":{},\"memory_mib\":{},\"uptime_s\":{},\"seen_s\":{},\"release\":{}}}",
                     mac_text(d.mac()),
                     support_json(r.and_then(support)),
                     problem.map_or("null".into(), |p| json_str(&p)),
@@ -1588,12 +1609,13 @@ impl Unifi {
                     percent(r.and_then(|r| r.load?.memory)),
                     r.map_or(0, |r| r.memory >> 20),
                     r.map_or(0, |r| r.uptime_secs),
-                    d.seen_ms.map_or("null".into(), |t| format!("{}", now.mono_ms.saturating_sub(t) / 1000))
+                    d.seen_ms.map_or("null".into(), |t| format!("{}", now.mono_ms.saturating_sub(t) / 1000)),
+                    r.map_or("null".into(), |r| self.release_json(r))
                 )
             })
             .collect();
         format!(
-            "{{\"networks\":[{}],\"can_adopt\":{},\"ssh\":{},\"devices\":[{}],\"problems\":[{}],\"reports\":{},\"announcements\":{},\"waiting\":[{}]}}",
+            "{{\"networks\":[{}],\"can_adopt\":{},\"ssh\":{},\"devices\":[{}],\"problems\":[{}],\"reports\":{},\"announcements\":{},\"waiting\":[{}],\"firmware\":{}}}",
             nets.join(","),
             self.no_keys.is_none(),
             config::get().unifi.ssh_password_hash.is_some(),
@@ -1601,9 +1623,15 @@ impl Unifi {
             self.problems_json(),
             self.reports,
             self.announcements,
-            waiting.join(",")
+            waiting.join(","),
+            self.firmware.json()
         )
     }
+}
+
+/// A device's model is known with this firmware, as a switch or an access point.
+fn support_of(model: &str, version: &str) -> Option<Support> {
+    switch::support(model, version).or_else(|| ap::support(model, version))
 }
 
 fn now() -> Now {

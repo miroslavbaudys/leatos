@@ -1663,6 +1663,10 @@ pub struct Unifi {
     /// without: none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub choose_channels: Option<ChooseChannels>,
+    /// Ask Ubiquiti once a day whether there is newer firmware for the
+    /// devices (nothing is installed); without: yes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub firmware_check: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1679,6 +1683,10 @@ impl Unifi {
 
     pub fn history_days(&self) -> u32 {
         self.history_days.unwrap_or(30)
+    }
+
+    pub fn firmware_check(&self) -> bool {
+        self.enabled && self.firmware_check.unwrap_or(true)
     }
 
     /// A device is to use the mesh link.

@@ -182,6 +182,11 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   stores the keys (store area `unifi`), then `commit`; never send a key that is not stored.
   Switch ports (§8): `Unifi::configure` after each report and save. A switch to be moved to
   another network hears the router there by `Unifi::probe`'s broadcasts, UDP and ARP (§9).
+- `https.rs`: one HTTPS download at a time (`Https`), for `blocklist.rs` and `unifi_firmware.rs`:
+  resolver, TCP, TLS, redirects, deadlines; the owner gets the body in parts. `step` stops at the
+  time it is given, `busy` = come back.
+- `unifi_firmware.rs`: the newest firmware per model from Ubiquiti's list, daily, only a notice
+  (docs/unifi-devices.md §34); lookups as client `127.0.0.1:4`; `unifi_firmware=` = the lab's list.
 - `unifi_history.rs`: where Wi-Fi clients were (§23) and what went through the devices (§31), one
   `Log<T>` each, and how busy the channels were (§28): when a history goes to or off the data
   partition; `datapart` does it.
@@ -191,8 +196,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   clock. Strict: with `dns.tls` no UDP upstream query and UDP answers ignored. Entropy from
   `entropy`, clock `wallclock`, build time floor `LEATOS_BUILD_TIME`.
 - `blocklist.rs`: DNS blocklists (docs/dns-blocklists.md §5) inside `LanServices`: source 0 =
-  `[dns.block]` allow / deny, then each `[[dns.blocklist]]`. One fetch at a time: the host
-  resolved as client `127.0.0.1:2` (`View::ROUTER`, never blocked), a `proto_tcp` socket on the
+  `[dns.block]` allow / deny, then each `[[dns.blocklist]]`. One fetch at a time (`https.rs`): the
+  host resolved as client `127.0.0.1:2` (`View::ROUTER`, never blocked), a `proto_tcp` socket on the
   WAN from 61000–64999 (`TCP_CLIENT_PORTS`), `proto_dot::Stream` (`dot::tls_config`: Mozilla +
   `dns.tls_ca`), `proto_http::client` (conditional GET, ≤ 3 redirects, ≤ 32 MiB), the body
   parsed as it streams. Every `step` stops after 500 µs (reading, parsing and the

@@ -151,6 +151,9 @@ Later (§9): CNAME targets in upstream answers checked before caching (CNAME clo
 
 ## 5. Fetching (kernel `net/blocklist.rs`, in `svc`)
 
+The download itself is `net/https.rs` since 2026-12-27, shared with the UniFi firmware list
+(docs/unifi-devices.md §34).
+
 One fetch at a time, list after list, at boot once the WAN has an address, and every
 `refresh_hours` (± 10 % random, so many routers don't hit a list host at once), plus on demand.
 

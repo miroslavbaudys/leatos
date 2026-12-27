@@ -400,3 +400,16 @@ test("the pages that name clients ask for the lease list, the others do not", as
   const asks = async (hash: string) => { location.hash = hash; route(); await live(); return !last("/api/status").path.includes("leases=0"); };
   assert.deepEqual([await asks("#/dns"), await asks("#/unifi"), await asks("#/unifi/device/02:00:00:00:00:01"), await asks("#/clients"), await asks("")], [false, true, true, true, false]);
 });
+
+test("unifi.firmware_check is only in the config when off: a kernel from before it refuses it", async () => {
+  stored.unifi = { enabled: true };
+  await loadConfig();
+  assert.equal(field("unifi.firmware_check").checked, true); assert.deepEqual(changes(), []);
+  enter("unifi.country", "CZ"); await save();
+  assert.equal("firmware_check" in sent().unifi, false);
+  enter("unifi.firmware_check", false); assert.deepEqual(paths(), ["unifi.firmware_check"]); await save();
+  assert.equal(sent().unifi.firmware_check, false);
+  // On again: left out again, also without [unifi].
+  enter("unifi.firmware_check", true); await save(); assert.equal("firmware_check" in sent().unifi, false);
+  enter("unifi.enabled", false); enter("unifi.country", ""); await save(); assert.equal(sent().unifi, undefined);
+});

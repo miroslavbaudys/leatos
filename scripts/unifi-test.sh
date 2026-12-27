@@ -15,6 +15,9 @@
 # How much goes through it: the speeds of the device's counters, down and up as seen from the router.
 # What went through it before (access point): kept over a restart, off the disk and forgotten when told
 #   to be (controls: not known from before the start, gone after a restart then).
+# Newer firmware (docs/unifi-devices.md §34): a list of our own (lab/firmware-server.py; Ubiquiti is
+#   never asked) has a newer version: said, and that leatos was not tried with it; asked once.
+#   Controls: off, nothing is asked or said; with a certificate the router does not trust, neither.
 # Restart (power cut): still adopted, with the same key.
 # Backup: restored on another router with an empty store, the device is that
 #   one's.
@@ -68,6 +71,8 @@ PORT="${STORE_TEST_PORT:-18081}"
 INFORM="${UNIFI_TEST_PORT:-18084}"
 # Raw frames on the LAN, for an access point's second address.
 HUB=$((INFORM + 20000))
+# The list of firmware.
+LIST=$((INFORM + 10000))
 read -r MODEL PORTS POE <<<"${UNIFI_TEST_MODEL:-USC8 8 0}"
 TAKE="${UNIFI_TEST_TAKE:-0}"
 RADIO="${UNIFI_TEST_RADIO:-0}"
@@ -79,6 +84,7 @@ LOG=
 QPID=
 FPID=
 VPID=
+LPID=
 stop() {
   if [[ -n "$QPID" ]]; then kill "$QPID" 2>/dev/null || true; wait "$QPID" 2>/dev/null || true; fi
   QPID=
@@ -88,6 +94,7 @@ cleanup() {
   stop
   if [[ -n "$VPID" ]]; then kill "$VPID" 2>/dev/null || true; wait "$VPID" 2>/dev/null || true; fi
   if [[ -n "$FPID" ]]; then kill "$FPID" 2>/dev/null || true; wait "$FPID" 2>/dev/null || true; fi
+  if [[ -n "$LPID" ]]; then kill "$LPID" 2>/dev/null || true; wait "$LPID" 2>/dev/null || true; fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -102,13 +109,23 @@ cp "$CARGO_OUT/$ARCH-unknown-none/release/leatos" "$WORK/leatos.elf"
 cargo build -p leatstore -p unifi-tool --release --quiet
 LEATSTORE="$CARGO_OUT"/release/leatstore
 
+# The host is 10.0.2.2 for the router's WAN.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$WORK/ca.key" -out "$WORK/ca.pem" -days 30 \
+  -subj "/CN=leatos test CA" 2>/dev/null
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$WORK/list.key" -out "$WORK/list.csr" -subj "/CN=list" 2>/dev/null
+printf 'subjectAltName=IP:10.0.2.2\nbasicConstraints=CA:FALSE\n' >"$WORK/ext.cnf"
+openssl x509 -req -in "$WORK/list.csr" -CA "$WORK/ca.pem" -CAkey "$WORK/ca.key" -CAcreateserial -days 30 \
+  -extfile "$WORK/ext.cnf" -out "$WORK/list.pem" 2>/dev/null
+python3 -I scripts/lab/firmware-server.py "$LIST" "$WORK/list.pem" "$WORK/list.key" v7.99.1+1 >"$WORK/list.log" 2>&1 &
+LPID=$!
+
 # boot IMG NAME: start, wait for the API. The device reaches lan0 through
 # QEMU: 127.0.0.1:$INFORM is the router's 192.168.1.1:8080.
 boot() {
   LOG="$WORK/$2.log"
   env QEMU_STORE="$1" QEMU_NET=user QEMU_LAN_HUB="$HUB" QEMU_PCAP_DIR="$WORK/pcap" QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" \
     QEMU_LAN_USER="net=192.168.1.0/24,host=192.168.1.2,hostfwd=tcp:127.0.0.1:$INFORM-192.168.1.1:8080" \
-    QEMU_APPEND="mgmt=wan mgmt_pass=test ${MORE_ARGS:-}" scripts/qemu-run.sh "$WORK/leatos.elf" >"$LOG" 2>&1 &
+    QEMU_APPEND="mgmt=wan mgmt_pass=test unifi_firmware=https://10.0.2.2:$LIST ${MORE_ARGS:-}" scripts/qemu-run.sh "$WORK/leatos.elf" >"$LOG" 2>&1 &
   QPID=$!
   local i
   for i in $(seq 1 120); do
@@ -149,6 +166,11 @@ version = 2
 
 [unifi]
 enabled = true
+
+[dns]
+tls_ca = """
+$(cat "$WORK/ca.pem")
+"""
 TOML
 "$LEATSTORE" create "$WORK/a.img" --mib 32 --data-mib 300 >/dev/null # with room for the client history
 "$LEATSTORE" put "$WORK/a.img" config "$WORK/config.toml" >/dev/null
@@ -540,6 +562,26 @@ check "the key is in no status, log or console" "0 0 0" \
 check "the backup has it" "200 1" "$(code -u "$AUTH" "$URL/api/backup") $(grep -c "^key = \"$KEY\"" "$WORK/resp" || true)"
 cp "$WORK/resp" "$WORK/backup.toml"
 
+echo "== newer firmware"
+# What the page gets: of the device, of the check.
+release() {
+  curl -s -m 5 -u "$AUTH" -o "$WORK/status" "$URL/api/status" || true
+  python3 -I -c 'import json,sys
+u = json.load(open(sys.argv[1]))["unifi"]; r = u["devices"][0]["release"]; f = u["firmware"]
+print(r and (r["version"], r["date"], r["newer"], r["support"]), f and (f["checked_s"] is not None, f["error"]))' "$WORK/status" 2>/dev/null || echo "no status"
+}
+wait_release() { local i; for i in $(seq 1 "$1"); do [[ "$(release)" == "$2" ]] && break; sleep 1; done; release; }
+asked() { grep -c "platform~~$MODEL&filter=eq~~channel~~release" "$WORK/list.log" || true; }
+KNOWN="'untested'"; [[ "$MODEL" != U[A7]* ]] || KNOWN=None
+NEWER="('7.99.1.1', '2027-01-05', True, $KNOWN) (True, None)"
+check "a newer version on the list is said, and what leatos knows of it" "$NEWER" "$(wait_release 60 "$NEWER")"
+sleep 5
+check "  ... the list asked once, for this model" "1 1" "$(asked) $(grep -c . "$WORK/list.log" || true)"
+awk '{ print } /^enabled = true/ { print "firmware_check = false" }' "$WORK/config.toml" >"$WORK/off.toml"
+check "control: off -> not said" "200 None None" "$(code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/off.toml" "$URL/api/config") $(sleep 8; release)"
+check "  ... nor asked" 1 "$(asked)"
+check "on again -> asked and said" "200 $NEWER 2" "$(code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/config.toml" "$URL/api/config") $(wait_release 30 "$NEWER") $(asked)"
+
 echo "== configure"
 check "a device the config does not name is sent nothing" "none 0 $PORTS" "$(config state) $(sent) $(config ports)"
 check "restarted on request, once; not an unknown one, not without a login" "200 409 401 1" \
@@ -839,6 +881,9 @@ boot "$WORK/a.img" restart
 check "still adopted" adopted "$(wait_where 30 adopted)"
 check "  ... with the key it had" "1 0102000000000801$KEY" "$(grep -c 'fake: a key' "$WORK/fake.log" || true) $(record "$WORK/a.img")"
 check "  ... and its configuration is not sent again" "applied 7" "$(wait_config 30 applied) $(sent)"
+# The configuration has no dns.tls_ca any more.
+for _ in $(seq 1 30); do [[ "$(release)" == *ertificate* ]] && break; sleep 1; done
+check "control: a list whose certificate is not trusted is not read" "None (False, yes 2" "$(release | sed 's/[^,]*ertificate.*/ yes/') $(asked)"
 stop
 
 echo "== backup on another router"

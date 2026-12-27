@@ -94,7 +94,10 @@ export interface Status {
   redirects: Hits[];
   mdns: MdnsStats[];
   /** UniFi devices seen; null: off, missing: a router from before it. */
-  unifi?: { networks: string[]; can_adopt?: boolean; ssh?: boolean; devices?: UnifiDevice[]; problems?: UnifiProblem[]; reports: number; announcements: number; waiting: UnifiWaiting[] } | null;
+  unifi?: { networks: string[];
+    /** The daily look for newer firmware; null: off. checked_s null: not every model was answered yet. */
+    firmware?: { checked_s: number | null; error: string | null } | null;
+    can_adopt?: boolean; ssh?: boolean; devices?: UnifiDevice[]; problems?: UnifiProblem[]; reports: number; announcements: number; waiting: UnifiWaiting[] } | null;
   /** Only with the DNS-SD proxy on. */
   mdns_proxy?: {
     queries: number; answered: number; no_data: number; held: number; mdns_queries: number;
@@ -130,6 +133,8 @@ export interface UnifiDevice {
   /** Percent in use; null: not said. memory_mib: how much it has, 0: not said. */
   cpu?: number | null; memory?: number | null; memory_mib?: number;
   uptime_s: number; seen_s: number | null;
+  /** The newest firmware for its model; null: not known. support: of the device with it. */
+  release?: { version: string; date: string; newer: boolean; support: UnifiSupport } | null;
 }
 /** Seconds ago; to_s null: now. port 0: the device. a, b: what the text needs (`problemText`). */
 export interface UnifiProblem { what: string; device: string; port: number; from_s: number; to_s: number | null; a: number; b: number }

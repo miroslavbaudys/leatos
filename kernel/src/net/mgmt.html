@@ -923,6 +923,11 @@
         <p class="hint">If others use the channel of an access point more than half of the time in at least 6 hours of a day, the router gives it another one: at night between 3 and 5, one access point a day. A day later it compares, and goes back if that is not clearly better. It never takes a channel that another access point of yours nearby uses, and leaves 5 GHz alone on access points with Mesh Parent or Mesh Connect. The Wi-Fi of that access point stops for some seconds. Needs a data partition (<a href="#/disk">Disk</a> page). What it did: <a href="#/unifi/channels">Channels</a>.</p>
         <div class="form"><label>May change<select data-path="unifi.choose_channels" data-opt data-default=""><option value="">Nothing (off)</option><option value="automatic">Radios set to automatic</option><option value="all">All radios, also those with a channel set</option></select></label></div>
       </div>
+      <div class="card"><h3>Newer firmware</h3>
+        <p class="hint">Once a day the router looks at Ubiquiti's public list whether there is newer firmware for your devices, and says so on the page of each. It installs nothing. Ubiquiti sees your internet address and which models you have.</p>
+        <label class="check"><input data-path="unifi.firmware_check" data-default="true" type="checkbox"><span>Look for newer firmware</span></label>
+        <div id="unififirmware"></div>
+      </div>
       <div class="card"><h3>History</h3>
         <p class="hint">At which access point each device was and how good its signal was (<a href="#/unifi/clients">Clients</a>), and how much went through each port and Wi-Fi network (on the page of each device). It also tells who was at home when. With a data partition (<a href="#/disk">Disk</a> page) it is saved every hour and before a restart; without one a restart clears it.</p>
         <div class="form"><label>Keep history for<select data-path="unifi.history_days" data-num data-opt data-default="30"><option value="0">24 hours, never on the disk</option><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label></div>
@@ -6342,6 +6347,27 @@
       ] })
     ] });
   }
+  function NewFirmware({ d: d4 }) {
+    const r4 = d4.release;
+    if (!r4?.newer) return null;
+    return /* @__PURE__ */ a2("p", { class: "hint", id: "unifinewer", children: [
+      /* @__PURE__ */ a2("b", { children: [
+        "Firmware ",
+        r4.version,
+        " is available"
+      ] }),
+      r4.date && ` (from ${r4.date})`,
+      ", this device has ",
+      d4.version,
+      ". ",
+      !d4.support ? "" : r4.support === "tested" ? "leatos works with it. " : r4.support === "untested" ? `leatos was never tried with it${d4.support === "tested" ? ": after an update you would have to allow that here before its settings can be changed" : ""}. ` : "leatos does not know it: after an update the device could only be watched, its settings no longer changed here. ",
+      "leatos does not install firmware."
+    ] });
+  }
+  function FirmwareCheck({ f: f5 }) {
+    if (!f5) return null;
+    return /* @__PURE__ */ a2("p", { class: "hint", children: f5.error ? `The last look failed: ${f5.error}.` : f5.checked_s === null ? "Not looked yet." : `Last look: ${seen(f5.checked_s)}.` });
+  }
   function Details({ d: d4 }) {
     const line = (k4, v4) => /* @__PURE__ */ a2("tr", { children: [
       /* @__PURE__ */ a2("th", { children: k4 }),
@@ -6357,7 +6383,13 @@
           d4.model && d4.support === "untested" && /* @__PURE__ */ a2("small", { children: " not tried" }),
           d4.model && d4.support === null && /* @__PURE__ */ a2("small", { children: " only watched" })
         ] })),
-        line("Firmware", d4.version || "–"),
+        line("Firmware", /* @__PURE__ */ a2($2, { children: [
+          d4.version || "–",
+          d4.release && /* @__PURE__ */ a2("small", { children: [
+            " ",
+            d4.release.newer ? `${d4.release.version} available` : "up to date"
+          ] })
+        ] })),
         line("Address", /* @__PURE__ */ a2("span", { class: "mono", children: d4.ip ?? "–" })),
         line("Network", d4.network || "–"),
         d4.by_radio && line("Connected by", /* @__PURE__ */ a2($2, { children: [
@@ -6431,6 +6463,7 @@
         d4.state === "reset" && last?.unifi?.can_adopt && /* @__PURE__ */ a2("button", { type: "button", onClick: () => adopt(d4), children: "Adopt again" })
       ] }),
       why && adoptedState(d4)[0] !== "Connected" && /* @__PURE__ */ a2("p", { class: "hint", children: why }),
+      /* @__PURE__ */ a2(NewFirmware, { d: d4 }),
       ap ? /* @__PURE__ */ a2($2, { children: [
         /* @__PURE__ */ a2(Radios, { d: d4 }),
         flow,
@@ -6462,7 +6495,10 @@
           /* @__PURE__ */ a2("a", { href: `#/unifi/device/${d4.mac}`, children: shown3(d4) }),
           " ",
           /* @__PURE__ */ a2(Dot, { here: (p4) => within([p4], devPath(d4.mac)) }),
-          /* @__PURE__ */ a2("small", { children: d4.model || "model not known" })
+          /* @__PURE__ */ a2("small", { children: [
+            d4.model || "model not known",
+            d4.release?.newer && ` · firmware ${d4.release.version} available`
+          ] })
         ] }),
         /* @__PURE__ */ a2("td", { children: /* @__PURE__ */ a2(State, { d: d4 }) }),
         /* @__PURE__ */ a2("td", { class: "roomy", children: [
@@ -6943,6 +6979,7 @@
     $("unifitabchannels").hidden = tab !== "channels";
     $("unifitabsettings").hidden = tab !== "settings";
     if (!st3) return;
+    J(/* @__PURE__ */ a2(FirmwareCheck, { f: u4?.firmware }), $("unififirmware"));
     const problems = u4?.problems ?? [], news = recent(problems), portName = (mac, n4) => {
       const own = ports.rows.value.find((r4) => r4.orig.mac === mac && r4.orig.port === n4)?.f.name;
       return own ? `Port ${n4}, ${own}` : `Port ${n4}`;
@@ -9504,7 +9541,8 @@ AllowedIPs = ${allowed}
     else if (c4.unifi) delete c4.unifi.wifi;
     if (c4.unifi?.mesh && !c4.unifi.mesh.ssid) delete c4.unifi.mesh;
     if (c4.unifi?.history_days === 30) delete c4.unifi.history_days;
-    if (c4.unifi && !c4.unifi.enabled && c4.unifi.history_days === void 0 && c4.unifi.reconnect_below === void 0 && c4.unifi.choose_channels === void 0 && !c4.unifi.device && !c4.unifi.ssh_password && !c4.unifi.country && !c4.unifi.wifi && !c4.unifi.mesh) delete c4.unifi;
+    if (c4.unifi?.firmware_check) delete c4.unifi.firmware_check;
+    if (c4.unifi && !c4.unifi.enabled && c4.unifi.history_days === void 0 && c4.unifi.reconnect_below === void 0 && c4.unifi.choose_channels === void 0 && c4.unifi.firmware_check === void 0 && !c4.unifi.device && !c4.unifi.ssh_password && !c4.unifi.country && !c4.unifi.wifi && !c4.unifi.mesh) delete c4.unifi;
     readTrafficSkip(c4);
     if (c4.system && !Object.keys(c4.system).length) delete c4.system;
     setp(c4, "time.ntp_servers", $("ntp").value.split(",").map((x4) => x4.trim()).filter((x4) => x4));

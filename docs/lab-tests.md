@@ -726,7 +726,9 @@ direction moved under 1 Mbit/s.
   UniFi devices (docs/unifi-devices.md §7). `unifi-tool fake` reaches the router's LAN port 8080
   through QEMU (`QEMU_LAN_USER`). Not adopted by itself; login needed; the key is in the store with
   the answer and in no status, log or console; still adopted after a power cut, and on another
-  router after a restore; Forget resets it and removes its key. Switch ports (§8): nothing sent
+  router after a restore; Forget resets it and removes its key. Newer firmware (§34): said once a list
+  of our own (`scripts/lab/firmware-server.py`) has a newer version, asked once per model (controls:
+  off, or with an untrusted certificate, nothing is said). Switch ports (§8): nothing sent
   until the config names the device, then VLANs, a port off and the login; a changed uplink port is
   refused; not sent again after a restart. Management network (§9): the fake switch is moved only
   once it hears the router's MAC address in the new VLAN (control: nothing is sent before, nor for

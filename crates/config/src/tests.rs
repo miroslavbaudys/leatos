@@ -3168,6 +3168,19 @@ fn unifi_client_history_days() {
 }
 
 #[test]
+fn unifi_firmware_check() {
+    let c = Config::default();
+    assert!(!c.unifi.firmware_check(), "without [unifi] nobody is asked");
+    let on = c.with_assignment("unifi.enabled = true").unwrap();
+    assert!(on.unifi.firmware_check());
+    assert!(!on.to_toml().contains("firmware_check"), "an older kernel refuses it");
+    let off = on.with_assignment("unifi.firmware_check = false").unwrap();
+    assert!(!off.unifi.firmware_check() && off.validate().is_ok());
+    assert_eq!(parse(&off.to_toml()).unwrap(), off);
+    assert_eq!(off.without("unifi.firmware_check").unwrap(), on);
+}
+
+#[test]
 fn unifi_choose_channels() {
     let c = Config::default();
     assert_eq!(c.unifi.choose_channels, None);

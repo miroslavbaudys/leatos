@@ -180,8 +180,9 @@ function readForm(): Config {
   if (wf.length) setp(c, "unifi.wifi", wf); else if (c.unifi) delete c.unifi.wifi;
   if (c.unifi?.mesh && !c.unifi.mesh.ssid) delete c.unifi.mesh;
   if (c.unifi?.history_days === 30) delete c.unifi.history_days;
+  if (c.unifi?.firmware_check) delete c.unifi.firmware_check;
   // Off and nothing set = the default: an older kernel refuses the section.
-  if (c.unifi && !c.unifi.enabled && c.unifi.history_days === undefined && c.unifi.reconnect_below === undefined && c.unifi.choose_channels === undefined && !c.unifi.device && !c.unifi.ssh_password && !c.unifi.country && !c.unifi.wifi && !c.unifi.mesh) delete c.unifi;
+  if (c.unifi && !c.unifi.enabled && c.unifi.history_days === undefined && c.unifi.reconnect_below === undefined && c.unifi.choose_channels === undefined && c.unifi.firmware_check === undefined && !c.unifi.device && !c.unifi.ssh_password && !c.unifi.country && !c.unifi.wifi && !c.unifi.mesh) delete c.unifi;
   readTrafficSkip(c);
   if (c.system && !Object.keys(c.system).length) delete c.system;
   setp(c, "time.ntp_servers", $("ntp").value.split(",").map((x) => x.trim()).filter((x) => x));

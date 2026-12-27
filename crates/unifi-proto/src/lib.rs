@@ -8,6 +8,7 @@
 //! - [`reply`]: the answers, and `mgmt_cfg` (key, inform address).
 //! - [`cfg`]: `system_cfg`, the device's whole configuration as text.
 //! - [`discovery`]: the announcements on UDP 10001.
+//! - [`firmware`]: Ubiquiti's list of releases.
 //!
 //! Everything received is untrusted: a factory device uses a key everybody
 //! knows ([`Key::FACTORY`]), so anyone on the LAN can send a valid report.
@@ -25,6 +26,7 @@ extern crate alloc;
 
 pub mod cfg;
 pub mod discovery;
+pub mod firmware;
 mod lax;
 pub mod packet;
 pub mod reply;

@@ -139,6 +139,7 @@ enabled = true              # look for UniFi devices; default false; live
 history_days = 30           # where Wi-Fi clients were (§23): days kept, 0-31; 0: a day, not on disk
 reconnect_below = -75       # a weak Wi-Fi client is disconnected (§24), dBm; default: never
 choose_channels = "automatic" # another channel at night if others use it a lot (§28); or "all"
+firmware_check = false      # do not ask Ubiquiti daily for newer firmware (§34); default true
 # ssh_password = "..."      # of configured devices (user leatos); a secret, kept with its hash
 
 # [[unifi.device]]          # a switch whose ports are set from here (unifi-devices.md §2, §8)

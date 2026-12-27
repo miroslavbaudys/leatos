@@ -435,6 +435,11 @@
         <p class="hint">If others use the channel of an access point more than half of the time in at least 6 hours of a day, the router gives it another one: at night between 3 and 5, one access point a day. A day later it compares, and goes back if that is not clearly better. It never takes a channel that another access point of yours nearby uses, and leaves 5 GHz alone on access points with Mesh Parent or Mesh Connect. The Wi-Fi of that access point stops for some seconds. Needs a data partition (<a href="#/disk">Disk</a> page). What it did: <a href="#/unifi/channels">Channels</a>.</p>
         <div class="form"><label>May change<select data-path="unifi.choose_channels" data-opt data-default=""><option value="">Nothing (off)</option><option value="automatic">Radios set to automatic</option><option value="all">All radios, also those with a channel set</option></select></label></div>
       </div>
+      <div class="card"><h3>Newer firmware</h3>
+        <p class="hint">Once a day the router looks at Ubiquiti's public list whether there is newer firmware for your devices, and says so on the page of each. It installs nothing. Ubiquiti sees your internet address and which models you have.</p>
+        <label class="check"><input data-path="unifi.firmware_check" data-default="true" type="checkbox"><span>Look for newer firmware</span></label>
+        <div id="unififirmware"></div>
+      </div>
       <div class="card"><h3>History</h3>
         <p class="hint">At which access point each device was and how good its signal was (<a href="#/unifi/clients">Clients</a>), and how much went through each port and Wi-Fi network (on the page of each device). It also tells who was at home when. With a data partition (<a href="#/disk">Disk</a> page) it is saved every hour and before a restart; without one a restart clears it.</p>
         <div class="form"><label>Keep history for<select data-path="unifi.history_days" data-num data-opt data-default="30"><option value="0">24 hours, never on the disk</option><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label></div>

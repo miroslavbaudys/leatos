@@ -43,6 +43,7 @@ use proto_dhcp::v4::persist;
 use proto_dhcp::v4::server::{self as dhcp, Event as DhcpEvent};
 use proto_dhcp::v6::ra::{Advertiser, RaConfig};
 use crate::net::blocklist::{self, Blocklists};
+use crate::net::unifi_firmware;
 use proto_dns::block::{BlockSet, HashKey};
 use proto_dns::resolver::{self, Action, Resolver};
 use proto_dns::zone::{Source, View, Zone};
@@ -1360,6 +1361,9 @@ impl LanServices {
                 Action::Reply { to, data, .. } if to == blocklist::SELF_CLIENT => {
                     self.blocklists.dns_answer(&data, &mut hosts[0]);
                 }
+                Action::Reply { to, data, .. } if to == unifi_firmware::SELF_CLIENT => {
+                    self.unifi.firmware.dns_answer(&data, &mut hosts[0]);
+                }
                 Action::Reply { to, data, .. } if to == crate::net::wg::SELF_CLIENT => {
                     // Bounded: a few peers, one lookup each at a time.
                     if self.wg_answers.len() < 64 {
@@ -1659,12 +1663,19 @@ impl LanServices {
         // Blocklists: a download, a merge, in bounded steps.
         if wan_changed {
             self.blocklists.wan_changed(&mut hosts[0]);
+            self.unifi.firmware.wan_changed(&mut hosts[0]);
         }
         if let Some(set) = self.blocklists.step(&mut hosts[0]) {
             self.dns.set_block(set);
         }
         for q in self.blocklists.lookups() {
             let actions = self.dns.handle_query_in(now_ms(), blocklist::SELF_CLIENT, View::ROUTER, &q);
+            self.send_dns(hosts, sh, actions);
+        }
+        // The list of UniFi firmware, when no blocklist is being fetched.
+        self.unifi.firmware.step(&mut hosts[0], self.blocklists.line_free());
+        for q in self.unifi.firmware.lookups() {
+            let actions = self.dns.handle_query_in(now_ms(), unifi_firmware::SELF_CLIENT, View::ROUTER, &q);
             self.send_dns(hosts, sh, actions);
         }
 
@@ -1755,7 +1766,7 @@ impl LanServices {
     /// Work that should not wait for a packet or a timer (a blocklist
     /// download or merge cut at its step budget): yield and step again.
     pub fn busy(&self) -> bool {
-        self.blocklists.busy()
+        self.blocklists.busy() || self.unifi.firmware.busy()
     }
 
     /// `dns block test`: the set's verdict for `name` on network `net` (by
@@ -1826,6 +1837,9 @@ impl LanServices {
         }
         if let Some(at) = self.unifi.next_deadline_ms() {
             wait_ms = wait_ms.min(at.saturating_sub(ms_now));
+        }
+        if let Some(at) = self.unifi.firmware.next_deadline(self.blocklists.line_free()) {
+            wait_ms = wait_ms.min(at.saturating_duration_since(timer::Instant::now()).as_millis() as u64);
         }
         if let Some(at) = self.blocklists.next_deadline() {
             wait_ms = wait_ms.min(at.saturating_duration_since(timer::Instant::now()).as_millis() as u64);

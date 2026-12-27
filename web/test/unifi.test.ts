@@ -908,3 +908,26 @@ test("Spanning tree: priority, off, what the switch says", () => {
   assert.match(view(null).textContent, /This switch has none/);
   goTo("");
 });
+
+test("Newer firmware: on the device, in the list, what leatos could do with it", () => {
+  const release = (o = {}) => ({ version: "7.7.1.18000", date: "2027-01-05", newer: true, support: "untested", ...o });
+  const view = (r: any, support: string | null = "tested") => { show({ ...on(), firmware: { checked_s: 7200, error: null }, devices: [ours({ support, version: "7.6.11.17272", release: r })] }); return document.getElementById("unifinewer") as any; };
+  goTo(""); view(release());
+  assert.match(list().textContent, /firmware 7\.7\.1\.18000 available/);
+  view(release({ newer: false })); assert.doesNotMatch(list().textContent, /available/);
+  open();
+  assert.match(view(release()).textContent, /^Firmware 7\.7\.1\.18000 is available \(from 2027-01-05\), this device has 7\.6\.11\.17272\. leatos was never tried with it: after an update you/);
+  assert.match(view(release({ support: "tested" })).textContent, /leatos works with it/);
+  assert.match(view(release({ support: null })).textContent, /could only be watched/);
+  // One that loses nothing.
+  assert.doesNotMatch(view(release(), "untested").textContent, /you would have to allow/);
+  assert.doesNotMatch(view(release({ support: null }), null).textContent, /only be watched/);
+  // Controls: up to date, and not known.
+  assert.equal(view(release({ newer: false })), null); assert.match(adopted().textContent, /up to date/);
+  for (const r of [null, undefined]) { assert.equal(view(r), null); assert.doesNotMatch(adopted().textContent, /up to date|available/); }
+  goTo("");
+  const card = document.getElementById("unififirmware") as any;
+  assert.match(card.textContent, /Last look: 2h .*ago/);
+  show({ ...on(), firmware: { checked_s: null, error: "cannot resolve" } }); assert.match(card.textContent, /failed: cannot resolve/);
+  show({ ...on(), firmware: null }); assert.equal(card.textContent, "");
+});

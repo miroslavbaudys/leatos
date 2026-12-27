@@ -733,6 +733,21 @@ function SpanningTree({ d }: { d: UnifiDevice }) {
   </div>;
 }
 
+/** Newer firmware, and what would become of the device with it. */
+function NewFirmware({ d }: { d: UnifiDevice }) {
+  const r = d.release;
+  if (!r?.newer) return null;
+    return <p class="hint" id="unifinewer"><b>Firmware {r.version} is available</b>{r.date && ` (from ${r.date})`}, this device has {d.version}. {!d.support ? ""
+    : r.support === "tested" ? "leatos works with it. "
+    : r.support === "untested" ? `leatos was never tried with it${d.support === "tested" ? ": after an update you would have to allow that here before its settings can be changed" : ""}. `
+    : "leatos does not know it: after an update the device could only be watched, its settings no longer changed here. "}leatos does not install firmware.</p>;
+}
+/** Of the daily look, in the settings. */
+function FirmwareCheck({ f }: { f: { checked_s: number | null; error: string | null } | null | undefined }) {
+  if (!f) return null;
+  return <p class="hint">{f.error ? `The last look failed: ${f.error}.` : f.checked_s === null ? "Not looked yet." : `Last look: ${seen(f.checked_s)}.`}</p>;
+}
+
 function Details({ d }: { d: UnifiDevice }) {
   const line = (k: string, v: ComponentChildren) => <tr><th>{k}</th><td>{v}</td></tr>;
   // With a login of ours only once it has our configuration.
@@ -741,7 +756,7 @@ function Details({ d }: { d: UnifiDevice }) {
   return <div class="card"><h3>Details</h3>
     <table class="kv">
       {line("Model", <>{d.model || "–"}{d.model && d.support === "untested" && <small> not tried</small>}{d.model && d.support === null && <small> only watched</small>}</>)}
-      {line("Firmware", d.version || "–")}
+      {line("Firmware", <>{d.version || "–"}{d.release && <small> {d.release.newer ? `${d.release.version} available` : "up to date"}</small>}</>)}
       {line("Address", <span class="mono">{d.ip ?? "–"}</span>)}
       {line("Network", d.network || "–")}
       {d.by_radio && line("Connected by", <>mesh{parent && <>, to <a href={`#/unifi/device/${parent.mac}`}>{shown(parent)}</a></>}</>)}
@@ -776,6 +791,7 @@ function Device({ d }: { d: UnifiDevice | undefined }) {
     <div class="uhead"><h3>{shown(d)}</h3><State d={d} /><span class="muted">{[d.model, d.ip, d.network].filter(Boolean).join(" · ")}</span>
       {d.state === "reset" && last?.unifi?.can_adopt && <button type="button" onClick={() => adopt(d)}>Adopt again</button>}</div>
     {why && adoptedState(d)[0] !== "Connected" && <p class="hint">{why}</p>}
+    <NewFirmware d={d} />
     {ap ? <><Radios d={d} />{flow}<MeshLinks d={d} /><Clients d={d} /></> : d.ports?.length ? <><Ports d={d} />{flow}</> : null}
     {!ap && <SpanningTree d={d} />}
     <DeviceSettings d={d} />
@@ -792,7 +808,7 @@ function Ours({ list }: { list: UnifiDevice[] }) {
   return <div class="tw"><table class="ulist">
     <tr>{["Device", "State", "Address", "In use", "Traffic now", "Seen", ""].map((h) => <th class={["Address", "Traffic now", "Seen"].includes(h) ? "roomy" : undefined}>{h}</th>)}</tr>
     {[...list].sort(byMac).map((d) => <tr key={d.mac} class="orow" data-mac={d.mac} onClick={(e) => { if (!(e.target as Element).closest("a")) goTo(`device/${d.mac}`); }}>
-      <td class="oname"><a href={`#/unifi/device/${d.mac}`}>{shown(d)}</a> <Dot here={(p) => within([p], devPath(d.mac))} /><small>{d.model || "model not known"}</small></td>
+      <td class="oname"><a href={`#/unifi/device/${d.mac}`}>{shown(d)}</a> <Dot here={(p) => within([p], devPath(d.mac))} /><small>{d.model || "model not known"}{d.release?.newer && ` · firmware ${d.release.version} available`}</small></td>
       <td><State d={d} /></td>
       <td class="roomy"><span class="mono">{d.ip ?? "–"}</span><small>{d.network}</small></td>
       <td class="nowrap">{summary(d)}</td><td class="nowrap roomy"><Flow bps={through(d)} /></td><td class="nowrap roomy">{seen(d.seen_s)}</td><td class="ugo" aria-hidden="true">›</td></tr>)}
@@ -1053,6 +1069,7 @@ function draw() {
   $("unifitabchannels").hidden = tab !== "channels";
   $("unifitabsettings").hidden = tab !== "settings";
   if (!st) return;
+  render(<FirmwareCheck f={u?.firmware} />, $("unififirmware"));
   const problems = u?.problems ?? [], news = recent(problems), portName = (mac: string, n: number) => { const own = ports.rows.value.find((r) => r.orig.mac === mac && r.orig.port === n)?.f.name; return own ? `Port ${n}, ${own}` : `Port ${n}`; };
   $("unifiproblems").hidden = !news.length;
   render(news.length ? <><h3>UniFi problems</h3><Problems list={news} name={apName} port={portName} /></> : null, $("unifiproblems"));

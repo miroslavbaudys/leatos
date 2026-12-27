@@ -4,12 +4,13 @@
 //! configuration text reads back the same and a value never adds a line.
 #![no_main]
 
+use core::cmp::Ordering;
 use libfuzzer_sys::fuzz_target;
 use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::{MAX_JSON, seal, seal_report, seal_report_snappy};
 use unifi_proto::report::{MAX_CLIENTS, MAX_HOSTS, MAX_NEIGHBORS, MAX_PORTS, MAX_RADIOS, MAX_WIFIS};
 use unifi_proto::snappy;
-use unifi_proto::{Key, Mac, MgmtCfg, Packet, Reply, Report, discovery};
+use unifi_proto::{Key, Mac, MgmtCfg, Packet, Reply, Report, discovery, firmware};
 
 const MAC: Mac = [2, 0, 0, 0, 0, 8];
 const TEXT: usize = 128;
@@ -34,7 +35,7 @@ fn check(json: &[u8], mac: Mac) {
 
 fuzz_target!(|data: &[u8]| {
     let Some((&mode, rest)) = data.split_first() else { return };
-    match mode % 5 {
+    match mode % 6 {
         // Raw bytes to port 8080.
         0 => {
             if let Ok(p) = Packet::parse(rest)
@@ -82,6 +83,21 @@ fuzz_target!(|data: &[u8]| {
                 for s in [&a.model, &a.version, &a.hostname] {
                     assert!(s.len() <= TEXT && !s.chars().any(char::is_control));
                 }
+            }
+        }
+        // Ubiquiti's list of firmware, and versions as devices say them.
+        4 => {
+            if let Ok(Some(r)) = firmware::newest(rest, "USC8") {
+                assert!(r.version.len() <= 43 && r.version.bytes().all(|b| b == b'.' || b.is_ascii_digit()));
+                assert!(r.date.is_empty() || r.date.len() == 10);
+                assert_eq!(firmware::compare(&r.version, &r.version), Some(Ordering::Equal));
+            }
+            let text = String::from_utf8_lossy(rest);
+            if let Some(o) = firmware::compare(&text, "7.6.11.17272") {
+                assert_eq!(firmware::compare("7.6.11.17272", &text), Some(o.reverse()));
+            }
+            if let Some(u) = firmware::url("", &text) {
+                assert!(u.len() < 120 && !u.contains(['\r', '\n', ' ']));
             }
         }
         _ => {

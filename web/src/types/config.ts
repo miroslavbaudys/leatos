@@ -34,7 +34,9 @@ export interface Config {
     /** dBm; left out: off. */
     reconnect_below?: number;
     /** Left out: off. */
-    choose_channels?: "automatic" | "all" };
+    choose_channels?: "automatic" | "all";
+    /** Left out: true. */
+    firmware_check?: boolean };
   /** cpu_mhz 0 or left out: the board's full rate; fan_percent: by temperature. */
   system?: { cpu_mhz?: number; fan_percent?: number };
 }

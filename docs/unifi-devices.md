@@ -188,7 +188,7 @@ without the VLAN lines the VLAN test must fail.
   VLANs 3-8 even when they are not there.
 - `mgmt.is_default=true` in `system.cfg` restores the factory configuration at every boot (in the
   USC-8's boot script; on access points: open-unifi): it must not be in what we send.
-- Firmware upgrades through leatos: left out for now.
+- Firmware upgrades through leatos: left out for now; it says when there is a newer one (§34).
 
 ## 6. Finding devices: as built (step 4)
 
@@ -952,3 +952,32 @@ whom, `layout` where the boxes go.
 - **Tests**: `the_clients_at_a_switchs_ports`, fuzz `unifi_control`,
   `web/test/unifitopology.test.ts`, `scripts/unifi-test.sh` (needs a model with PoE: only then the
   fake one has a link at port 2).
+
+## 34. Newer firmware: as built (2026-12-27)
+
+A notice, no upgrade: the page of a device and its row in the list say when there is a newer
+release for its model, and whether leatos works with it.
+
+- **Where from**: Ubiquiti's public list, no login, once a day (± 10 %) for each model of the
+  adopted devices: `GET https://fw-update.ubnt.com/api/firmware-latest`, filtered by `platform` (the
+  model code devices report) and `channel` = `release`; about 1 KiB. After a failure again in 15
+  minutes, 1 hour, 4 hours, then daily. Kept in memory: a restart asks again.
+- **What Ubiquiti learns**: the internet address and the model codes. No MAC address, no version.
+  Only a code of letters and digits gets into the address (`firmware::url`): what a device calls
+  itself is not to be trusted. `unifi.firmware_check = false` (page: *Settings*) turns it off.
+- **Compared** as numbers (`firmware::compare`): the list has `v8.8.16+20189`, devices say
+  `8.8.16.20189`. One that says no build number is not older for that. An answer that cannot be
+  read, or a version that cannot be compared, gives no notice.
+- **What leatos knows of it** (`switch::support`, `ap::support` with the new version):
+  tested; never tried (a switch with firmware 7: its settings need `untested = true` after an
+  update); or not known (an access point with another version: only watched then). The page says so if
+  the device would lose something by the update.
+- **`/api/status`** `unifi`: `firmware` = `checked_s`, `error` (`null`: off); of a device `release`
+  = `version`, `date`, `newer`, `support` (`null`: not known).
+- **Download**: `kernel/src/net/https.rs`, taken out of the blocklists' code (docs/dns-blocklists.md
+  §5) and used by both; never while a blocklist is being fetched.
+- **An upgrade from the page** is not built. The controller's answer for it (`upgrade`) is known by
+  name only; its fields must be tried on a real device, with a release newer than what that has.
+- **Tests**: `unifi_proto::firmware` tests, fuzz `unifi_proto`, `unifi_firmware_check` (config),
+  `web/test/unifi.test.ts`, `scripts/unifi-test.sh` with a list of its own
+  (`scripts/lab/firmware-server.py`, boot argument `unifi_firmware=`).
