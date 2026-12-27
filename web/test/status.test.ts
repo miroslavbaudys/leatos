@@ -28,8 +28,8 @@ test("the bar and the tiles", async () => {
   assert.equal(text("t-clients"), "5", "all networks together");
   assert.equal(text("t-conns"), "42");
   assert.match(text("t-fwd"), /1.234 forwarded, 5 dropped$/);
-  assert.equal(text("t-down2"), "WAN receive · shaped 90.0 Mbit/s");
-  assert.equal(text("t-upl2"), "WAN send · shaped 18.0 Mbit/s");
+  assert.equal(text("t-down2"), "shaped to 90.0 Mbit/s");
+  assert.equal(text("t-upl2"), "shaped to 18.0 Mbit/s");
   assert.equal(text("t-time"), "10:11:12");
   assert.equal(text("t-time2"), "2026-12-22 · NTP stratum 2");
   assert.equal(text("wanwarn"), "");

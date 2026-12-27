@@ -77,8 +77,8 @@ function show(j: Status) {
   $("t-upl").textContent = wr ? bits(wr.tx) : "–";
   const sh = st.interfaces.map((i) => i.qdisc.shaped_kbit);
   const down = st.ingress ? st.ingress.shaped_kbit : st.interfaces[1]?.qdisc.shaped_kbit;
-  $("t-down2").textContent = "WAN receive" + (down ? ` · shaped ${bits(down * 1000)}` : "");
-  $("t-upl2").textContent = "WAN send" + (sh[0] ? ` · shaped ${bits(sh[0] * 1000)}` : "");
+  $("t-down2").textContent = down ? `shaped to ${bits(down * 1000)}` : "WAN receive";
+  $("t-upl2").textContent = sh[0] ? `shaped to ${bits(sh[0] * 1000)}` : "WAN send";
   // Bound leases: counted per network (the lease list comes only while the Clients page is open).
   $("t-clients").textContent = n((st.networks ?? []).reduce((a, x) => a + x.leases, 0));
   $("t-conns").textContent = n(st.conntrack);
