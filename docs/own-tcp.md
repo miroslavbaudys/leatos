@@ -218,6 +218,11 @@ and the next ones were stopped for deploys; the 72 h soak passed on f097ac2 (Wir
 
 ## 7. Risks and open questions
 
+- **FIN sent again after its ACK (found and fixed 2026-12-28, by `mgmt-test.sh`):** in FIN-WAIT-2
+  `next_send` saw the FIN as still due and sent it one number further on, over and over with a
+  peer that acknowledged each. What ended a connection whose peer never closed was those FINs'
+  timeout (342 s without a user timeout), so FIN-WAIT-2 now has a limit of its own: the user
+  timeout, else 60 s, from the peer's last data.
 - **TIME-WAIT abandoned (found on the apu4, fixed the same day):** `is_open()` is false in
   TIME-WAIT (as smoltcp's), so mgmt and DNS over TCP listened again before the ACK of the
   client's FIN went out; the client repeated its FIN and got a RST (`local.tcp.no_socket` +1 per

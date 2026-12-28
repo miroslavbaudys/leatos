@@ -37,6 +37,7 @@ class Conn:
         self.una = self.nxt = random.getrandbits(31)
         self.rcv, self.state, self.data = 0, "syn", b""
         self.fin = self.rst = False
+        self.fins = set()  # their sequence numbers: one, however often sent
         self.quiet = half  # acknowledge nothing
         with lock:
             conns[(src, self.port)] = self
@@ -67,6 +68,8 @@ class Conn:
             return
         if flags & ACK:
             self.una = ack
+        if flags & FIN:
+            self.fins.add(seq + len(data) & 0xFFFFFFFF)
         if self.quiet or not (data or flags & FIN):
             return
         if seq == self.rcv:
@@ -221,6 +224,7 @@ if part == "clients":
     size = re.search(rb"Content-Length: (\d+)", c.data)
     check("arrives whole", bool(size) and len(c.data.partition(b"\r\n\r\n")[2]) == int(size[1]), len(c.data))
     check("the connection is not reset behind it", done and not c.rst, "reset")
+    check("one FIN, not a new one after its acknowledgment", len(c.fins) == 1, len(c.fins))
     c.reset()
     print("== 10. a header with a character of several bytes")
     for value in "gzip;a\u00e9", "gzip;\u00e9", "\u00e9;q=1,gzip;q\u00e9=1":

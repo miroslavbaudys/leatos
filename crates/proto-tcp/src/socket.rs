@@ -24,6 +24,10 @@ pub const RTO_MAX_MS: u64 = 60_000;
 /// listens or connects again hands its TIME-WAIT to the stack
 /// ([`crate::Tcp`]), which keeps answering the peer's FIN.
 pub const TIME_WAIT_MS: u64 = 10_000;
+/// After our FIN is acknowledged the peer has this long to close its side,
+/// from the last data it sent (Linux's `tcp_fin_timeout`), unless the
+/// socket has a [`Socket::set_timeout`].
+const FIN_WAIT_MS: u64 = 60_000;
 /// SYN or SYN-ACK sent this many times more, then the open fails.
 const SYN_RETRIES: u32 = 5;
 /// Retransmissions of data before the connection is given up (without
@@ -653,10 +657,12 @@ impl Socket {
             self.snd_nxt = self.snd_una;
             self.retries = 0;
         }
-        let fin_acked = self.fin_seq.is_some_and(|f| seq::gt(self.snd_una, f));
-        if fin_acked {
+        if self.fin_acked() {
             match self.state {
-                State::FinWait1 => self.state = State::FinWait2,
+                State::FinWait1 => {
+                    self.state = State::FinWait2;
+                    self.alive_at = now; // `fin_wait_end` counts from here
+                }
                 State::Closing => {
                     self.enter_time_wait(now);
                     self.state = State::TimeWait;
@@ -674,6 +680,9 @@ impl Socket {
     /// Payload at `seq_no`: into the receive ring, in order or as an
     /// out-of-order range.
     fn take_data(&mut self, now: u64, seq_no: u32, data: &[u8]) {
+        if self.state == State::FinWait2 {
+            self.alive_at = now; // it still sends: not given up yet
+        }
         let (mut sq, mut data) = (seq_no, data);
         if seq::lt(sq, self.rcv_nxt) {
             let skip = self.rcv_nxt.wrapping_sub(sq) as usize;
@@ -775,6 +784,11 @@ impl Socket {
             }
             return;
         }
+        if self.fin_wait_end().is_some_and(|t| t <= now) {
+            cx.stats.timeouts += 1;
+            self.abort();
+            return;
+        }
         if self.rtx_at.is_some_and(|t| t <= now) {
             self.rtx_at = None;
             self.retries += 1;
@@ -795,6 +809,17 @@ impl Socket {
         }
     }
 
+    /// Our FIN went out and the peer acknowledged it.
+    fn fin_acked(&self) -> bool {
+        self.fin_seq.is_some_and(|f| seq::gt(self.snd_una, f))
+    }
+
+    /// When a peer that does not close its side is given up: nothing of ours
+    /// is in flight, so no other timer would ever end the connection.
+    fn fin_wait_end(&self) -> Option<u64> {
+        (self.state == State::FinWait2).then(|| self.alive_at + self.timeout_ms.unwrap_or(FIN_WAIT_MS))
+    }
+
     /// Sequence space sent and not acknowledged, other than a window probe
     /// the peer answered (it lives; the persist timer goes on).
     fn awaiting_ack(&self) -> bool {
@@ -811,7 +836,7 @@ impl Socket {
         let probe = off == 0 && wnd == 0 && unsent > 0 && self.persist_at.is_some_and(|p| p <= now);
         let n = if probe { 1 } else { unsent.min(room).min(self.snd_mss) };
         let data_end = self.snd_una.wrapping_add(self.tx.len() as u32);
-        let fin = self.fin_queued && !probe && self.snd_nxt.wrapping_add(n as u32) == data_end;
+        let fin = self.fin_queued && !self.fin_acked() && !probe && self.snd_nxt.wrapping_add(n as u32) == data_end;
         (n, probe, fin)
     }
 
@@ -836,7 +861,7 @@ impl Socket {
         // The persist timer only while nothing is in flight (a probe that
         // is out has the retransmission timer).
         let persist = self.persist_at.filter(|_| self.snd_nxt == self.snd_una);
-        let timers = [self.rtx_at, persist, self.ack_at, self.time_wait_until]
+        let timers = [self.rtx_at, persist, self.ack_at, self.time_wait_until, self.fin_wait_end()]
             .into_iter()
             .flatten()
             .chain(

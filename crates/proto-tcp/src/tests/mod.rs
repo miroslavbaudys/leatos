@@ -736,3 +736,65 @@ fn time_wait_table_expires() {
     assert_eq!(n.tcp[1].time_waits(), 0);
     assert_eq!(n.tcp[1].stats().resets_sent, 1);
 }
+
+/// Side 1 closed and its FIN was acknowledged; side 0 stays open. Returns
+/// how many segments side 1 had sent.
+fn half_closed(n: &mut Net, hs: crate::Handle) -> usize {
+    n.tcp[1].get_mut(hs).send_slice(b"bye").unwrap();
+    n.tcp[1].get_mut(hs).close();
+    assert!(n.until(2000, |n| n.tcp[1].get(hs).state() == State::FinWait2));
+    n.log.len()
+}
+
+#[test]
+fn an_acknowledged_fin_is_not_sent_again() {
+    for delay_ms in [0, 5] {
+        let (mut n, hc, hs) = connected(Link { delay_ms, ..Default::default() }, 4096, 4096);
+        half_closed(&mut n, hs);
+        n.run(5000);
+        let fins: Vec<u32> = n.log.iter().filter(|(side, h, _)| *side == 1 && h.flags & FIN != 0).map(|(_, h, l)| h.seq.wrapping_add(*l as u32)).collect();
+        assert_eq!(fins.len(), 1, "delay {delay_ms}: {fins:?}");
+        // The other direction still works, acknowledged with the number after the FIN.
+        let data = pattern(20_000, 3);
+        assert_eq!(transfer(&mut n, (0, hc), (1, hs), &data, 5000), data);
+        let last = n.log.iter().rev().find(|(side, _, _)| *side == 1).unwrap().1;
+        assert_eq!((last.flags, last.seq), (ACK, fins[0].wrapping_add(1)));
+        n.tcp[0].get_mut(hc).close();
+        assert!(n.until(2000, |n| n.tcp[1].get(hs).state() == State::TimeWait && n.tcp[0].get(hc).state() == State::Closed));
+        assert_eq!(n.tcp[0].stats().resets_received + n.tcp[1].stats().resets_received, 0);
+    }
+}
+
+#[test]
+fn a_lost_fin_is_sent_again() {
+    let (mut n, _, hs) = connected(Link { delay_ms: 5, ..Default::default() }, 4096, 4096);
+    n.cut[1] = true;
+    n.tcp[1].get_mut(hs).close();
+    n.run(20);
+    n.cut[1] = false;
+    assert!(n.until(5000, |n| n.tcp[1].get(hs).state() == State::FinWait2));
+    let seqs: Vec<u32> = n.log.iter().filter(|(side, h, _)| *side == 1 && h.flags & FIN != 0).map(|(_, h, _)| h.seq).collect();
+    assert!(seqs.len() >= 2 && seqs.iter().all(|&s| s == seqs[0]), "{seqs:?}");
+}
+
+/// A peer that never closes is given up after the user timeout (60 s
+/// without one), counted from the last data it sent.
+#[test]
+fn a_peer_that_never_closes_is_given_up() {
+    for (timeout, secs) in [(None, 60), (Some(10_000), 10)] {
+        for gone in [false, true] {
+            let (mut n, hc, hs) = connected(Link { delay_ms: 5, ..Default::default() }, 4096, 4096);
+            n.tcp[1].get_mut(hs).set_timeout(timeout);
+            half_closed(&mut n, hs);
+            n.run(secs * 700);
+            n.tcp[0].get_mut(hc).send_slice(b"more").unwrap();
+            n.run(100);
+            n.cut[0] = gone;
+            n.run(secs * 850);
+            assert_eq!(n.tcp[1].get(hs).state(), State::FinWait2, "{timeout:?}: data came since");
+            n.run(secs * 200);
+            assert_eq!(n.tcp[1].get(hs).state(), State::Closed, "{timeout:?} {gone}");
+            assert_eq!(n.tcp[1].stats().resets_sent, 1);
+        }
+    }
+}
