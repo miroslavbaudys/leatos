@@ -20,6 +20,15 @@ pub fn identity_map_4g(tables: &mut [u8], base: u64) {
     }
 }
 
+/// The level above [`identity_map_4g`]'s tables, for a CPU left in 5-level
+/// paging (CR4.LA57, which cannot change in long mode): a PML5 in `page`
+/// (4 KiB, aligned) whose first entry is the PML4 at `pml4`. CR3 = its address.
+pub fn identity_map_level5(page: &mut [u8], pml4: u64) {
+    let page = &mut page[..4096];
+    page.fill(0);
+    page[..8].copy_from_slice(&(pml4 | 3).to_le_bytes());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -36,5 +45,14 @@ mod tests {
         assert_eq!(at(0x2000), 0x83);
         assert_eq!(at(0x2000 + 2047 * 8), (2047 << 21) | 0x83);
         assert_eq!(t[IDENTITY_TABLES], 0xff, "nothing past the tables");
+    }
+
+    #[test]
+    fn level5_points_at_the_pml4_only() {
+        let mut t = vec![0xffu8; 4096 + 8];
+        identity_map_level5(&mut t, 0x10_0000);
+        assert_eq!(t[..8], (0x10_0000u64 | 3).to_le_bytes());
+        assert!(t[8..4096].iter().all(|&b| b == 0));
+        assert_eq!(t[4096], 0xff, "nothing past the page");
     }
 }

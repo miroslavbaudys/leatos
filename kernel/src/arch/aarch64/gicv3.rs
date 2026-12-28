@@ -186,6 +186,7 @@ fn init_cpu_interface() {
             "isb",
             "msr icc_pmr_el1, {pmr}", // accept all priorities
             "msr icc_bpr1_el1, xzr",  // no priority grouping
+            "msr icc_ctlr_el1, xzr",  // EOImode 0: `eoi` also deactivates
             "msr icc_igrpen1_el1, {one}",
             "isb",
             t = out(reg) _,
@@ -253,8 +254,11 @@ pub(super) fn send_ipi(core: usize) {
     );
     debug_assert!(aff0 < 16, "SGI target list covers Aff0 0..15");
     let v = aff3 << 48 | aff2 << 32 | (IPI_INTID as u64) << 24 | aff1 << 16 | 1 << aff0;
-    // SAFETY: writing ICC_SGI1R_EL1 sends a software interrupt; no memory effects.
-    unsafe { asm!("msr icc_sgi1r_el1, {}", "isb", in(reg) v, options(nostack, preserves_flags)) };
+    // SAFETY: writing ICC_SGI1R_EL1 sends a software interrupt; no memory
+    // effects. `dsb` first: earlier stores (the queued task) become visible
+    // to the target core before the SGI; `dmb` does not order a system
+    // register write.
+    unsafe { asm!("dsb ishst", "msr icc_sgi1r_el1, {}", "isb", in(reg) v, options(nostack, preserves_flags)) };
 }
 
 /// Enable an interrupt. SPIs (>= 32) are routed to `core` with `trigger`.
@@ -286,7 +290,9 @@ pub(super) fn disable(intid: u32) {
 pub(super) fn ack() -> u32 {
     let v: u64;
     // SAFETY: reading ICC_IAR1_EL1 acknowledges an interrupt (IRQ entry only).
-    unsafe { asm!("mrs {}, icc_iar1_el1", out(reg) v, options(nomem, nostack)) };
+    // `dsb`: the GIC has seen the acknowledge before the handler touches the
+    // device or the distributor (as Linux's gic_read_iar).
+    unsafe { asm!("mrs {}, icc_iar1_el1", "dsb sy", out(reg) v, options(nostack, preserves_flags)) };
     v as u32
 }
 

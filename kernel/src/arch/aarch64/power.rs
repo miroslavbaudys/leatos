@@ -76,25 +76,21 @@ fn pm_restart() -> ! {
     }
 }
 
-/// PSCI conduit: SMC (secure monitor) or HVC (hypervisor).
-pub(super) fn uses_smc() -> bool {
-    USE_SMC.load(Ordering::Relaxed)
-}
-
 /// A PSCI call (SMC64/HVC64 convention) through the platform's conduit:
 /// function `fid` with up to three arguments; the return value in x0.
+/// `clobber_abi`: SMCCC 1.0 lets the firmware change x4-x17 (1.1 keeps them).
 pub(super) fn psci(fid: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     let ret: i64;
     if USE_SMC.load(Ordering::Relaxed) {
         // SAFETY: a PSCI call to the secure monitor; callers pass functions
-        // that only affect power state (CPU_OFF, AFFINITY_INFO).
+        // that only affect power state (CPU_ON, CPU_OFF, AFFINITY_INFO).
         unsafe {
-            asm!("smc #0", inlateout("x0") fid as i64 => ret, inlateout("x1") a1 => _, inlateout("x2") a2 => _, inlateout("x3") a3 => _, options(nostack))
+            asm!("smc #0", inlateout("x0") fid as i64 => ret, inlateout("x1") a1 => _, inlateout("x2") a2 => _, inlateout("x3") a3 => _, clobber_abi("C"), options(nostack))
         };
     } else {
         // SAFETY: as above, through the hypervisor.
         unsafe {
-            asm!("hvc #0", inlateout("x0") fid as i64 => ret, inlateout("x1") a1 => _, inlateout("x2") a2 => _, inlateout("x3") a3 => _, options(nostack))
+            asm!("hvc #0", inlateout("x0") fid as i64 => ret, inlateout("x1") a1 => _, inlateout("x2") a2 => _, inlateout("x3") a3 => _, clobber_abi("C"), options(nostack))
         };
     }
     ret

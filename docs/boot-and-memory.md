@@ -37,8 +37,10 @@ __kernel_end → heap
 `kernel/src/arch/aarch64/boot.S`:
 1. QEMU (or `leatos-efi`, or kexec) jumps to `_start` on the boot core with the
    MMU off. Secondary cores stay off until PSCI `CPU_ON`.
-2. If running at EL2 (TCG with `virtualization=on`), drop to EL1. Under HVF
-   the core already starts at EL1.
+2. If running at EL2 (TCG with `virtualization=on`, the Raspberry Pi), drop to EL1
+   (macro `el2_to_el1`, also for the secondary cores). It sets every register EL1 depends on
+   (`SCTLR_EL1`, `CPTR_EL2`, `VMPIDR_EL2`, `ICC_SRE_EL2`, ...) rather than trust what the
+   firmware left. Under HVF the core already starts at EL1.
 3. Enable FP/SIMD (rustc emits NEON instructions) and set SCTLR_EL1 to a known value.
 4. **Two stacks:** SP_EL1 is the exception stack. Then `msr spsel, #0`, and SP_EL0
    becomes the kernel stack. The kernel runs in "EL1t" mode, so every

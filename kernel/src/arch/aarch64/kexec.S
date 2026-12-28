@@ -49,7 +49,9 @@ kexec_blob_start:
     strb    w14, [x9], #1
     sub     x10, x10, #1
     b       4b
-2:  bic     x9, x1, x13             // drop any line of the destination again:
+2:  dmb     sy                      // the copy's stores (Device memory, MMU off)
+                                    // before the `dc ivac`s: nothing else orders them
+    bic     x9, x1, x13             // drop any line of the destination again:
                                     // the new kernel must see memory once it
                                     // turns the caches on
     add     x10, x1, x2

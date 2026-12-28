@@ -100,7 +100,7 @@ does one 64-bit access. TCG answered either way.
 - **Counter check** (2026-12-02, docs/proxmox.md step 2): as each core
   comes up, core 0 plays 1000 ping-pong rounds with it over one cache
   line, reading its own counter before and after each round
-  (`arch::timer::ticks_ordered`: LFENCE + RDTSC on x86_64); the new
+  (`arch::timer::ticks_ordered`: MFENCE + LFENCE + RDTSC on x86_64); the new
   core's counter minus core 0's lies within the tightest bounds found.
   Boot line `counter sync : all cores agree with core 0 (core 1
   -41..+41 ns, …)` or `cores DIFFER` (AHEAD / BEHIND / INCONSISTENT);

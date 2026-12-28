@@ -110,6 +110,9 @@ code needs about 2.6k `R_*_RELATIVE` entries applied at boot: microseconds.
 
 Done (step 1):
 
+- `_start32` trusts no control bits of the loader: caches on (CR0.CD / NW off, also on the
+  secondary cores: INIT keeps them), CR4 = PAE and the loader's MCE. LA57 goes off with that;
+  under firmware with 5-level paging `leatos-efi` puts a PML5 above its own tables until then.
 - `_start32` (32-bit, paging off, no stack from the loader) finds its own address with
   `call .Lhere; .Lhere: pop %ebx`, borrowing bytes 4..8 of the boot information as the stack
   (Multiboot2: reserved; PVH: version) and restoring them, as Linux does with its boot params.

@@ -229,14 +229,16 @@ pub fn ticks() -> u64 {
     unsafe { _rdtsc() }
 }
 
-/// `ticks` read only after every earlier instruction has completed (LFENCE,
-/// then RDTSC: RDTSC alone may execute early), for comparing counters across
-/// cores (`smp`'s counter check). Not for hot paths.
+/// `ticks` read only after every earlier instruction has completed (RDTSC
+/// alone may execute early), for comparing counters across cores (`smp`'s
+/// counter check). LFENCE does it on Intel; on AMD only if firmware set
+/// DE_CFG's bit 1, else MFENCE does (Linux's `MFENCE_RDTSC`): both, rather
+/// than an MSR write a hypervisor may refuse. Not for hot paths.
 #[inline]
 pub fn ticks_ordered() -> u64 {
-    // SAFETY: LFENCE only waits for earlier instructions to complete; no
+    // SAFETY: the fences only wait for earlier instructions to complete; no
     // memory or register effects (the target has no SSE2 for `_mm_lfence`).
-    unsafe { core::arch::asm!("lfence", options(nostack, preserves_flags)) };
+    unsafe { core::arch::asm!("mfence", "lfence", options(nostack, preserves_flags)) };
     ticks()
 }
 

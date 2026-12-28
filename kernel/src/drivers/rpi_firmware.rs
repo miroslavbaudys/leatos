@@ -214,6 +214,7 @@ fn property(tag: u32, values: &[u32], answer: usize) -> Result<[u32; 8], &'stati
             break;
         }
     }
+    crate::arch::cpu::dma_barrier(); // the answer's arrival before the buffer
     crate::arch::cpu::dma_from_device(w.as_ptr().cast(), core::mem::size_of::<Buf>());
     // The VideoCore wrote the buffer: no value the compiler kept from
     // before may be used.

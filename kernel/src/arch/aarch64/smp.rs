@@ -83,20 +83,9 @@ pub fn start(
         return Err("no PSCI and no spin-table release address");
     }
     let entry = _secondary_start as *const () as usize as u64;
-    let ret: i64;
-    if super::power::uses_smc() {
-        // SAFETY: PSCI CPU_ON: starts another core at `entry` (kernel text,
-        // identity-mapped) with x0 = core; no effect on this core.
-        unsafe {
-            asm!("smc #0", inlateout("x0") CPU_ON as i64 => ret, in("x1") hw_id, in("x2") entry, in("x3") core as u64, options(nostack))
-        };
-    } else {
-        // SAFETY: as above, through the hypervisor conduit.
-        unsafe {
-            asm!("hvc #0", inlateout("x0") CPU_ON as i64 => ret, in("x1") hw_id, in("x2") entry, in("x3") core as u64, options(nostack))
-        };
-    }
-    match ret {
+    // CPU_ON starts another core at `entry` (kernel text, identity-mapped)
+    // with x0 = core; no effect on this core.
+    match super::power::psci(CPU_ON, hw_id, entry, core as u64) {
         0 => Ok(()),
         -2 => Err("PSCI CPU_ON: invalid parameters"),
         -4 => Err("PSCI CPU_ON: already on"),

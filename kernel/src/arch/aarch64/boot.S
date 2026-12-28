@@ -28,6 +28,47 @@
     add     \reg, \reg, :lo12:\sym
 .endm
 
+// EL2 -> EL1, going on at `target` (as Linux's init_kernel_el). Everything EL1
+// depends on is set: these registers have no reliable value here, only
+// whatever the firmware left. Clobbers x1.
+.macro el2_to_el1 target
+    mov     x1, #(1 << 31)          // HCR_EL2.RW: EL1 is AArch64; E2H = 0, which
+    msr     hcr_el2, x1             // decides the layout of the registers below
+    isb
+    mov     x1, #3
+    msr     cnthctl_el2, x1         // EL1 may use the physical timer/counter
+    msr     cntvoff_el2, xzr
+    mrs     x1, mdcr_el2            // TPM, TPMCR = 0: EL1 may use the cycle
+    bic     x1, x1, #(3 << 5)       // counter (cpuclock.rs)
+    msr     mdcr_el2, x1
+    mov     x1, #0x33ff             // RES1 bits; TFP = 0: FP/SIMD does not trap
+    msr     cptr_el2, x1
+    msr     hstr_el2, xzr
+    mrs     x1, midr_el1            // what EL1 reads as MIDR and MPIDR (the GIC and
+    msr     vpidr_el2, x1           // CPU_ON go by the latter)
+    mrs     x1, mpidr_el1
+    msr     vmpidr_el2, x1
+    mrs     x1, id_aa64pfr0_el1
+    ubfx    x1, x1, #24, #4         // GIC: system-register interface (GICv3)?
+    cbz     x1, 9f
+    mrs     x1, icc_sre_el2
+    orr     x1, x1, #(1 << 0)       // SRE
+    orr     x1, x1, #(1 << 3)       // Enable: ICC_SRE_EL1 does not trap
+    msr     icc_sre_el2, x1
+    isb
+    mrs     x1, icc_sre_el2
+    tbz     x1, #0, 9f              // SRE did not stick: no ICH_* registers
+    msr     ich_hcr_el2, xzr        // no virtual interrupts
+9:
+    ldr     x1, =0x30d00800         // before the eret: with a stale M bit EL1's first
+    msr     sctlr_el1, x1           // fetch would go through unknown page tables
+    mov     x1, #0x3c5              // SPSR: EL1h, DAIF masked
+    msr     spsr_el2, x1
+    adr     x1, \target
+    msr     elr_el2, x1
+    eret
+.endm
+
 .section .text.boot, "ax"
 .global _start
 _start:
@@ -58,19 +99,7 @@ primary:
     lsr     x1, x1, #2
     cmp     x1, #2
     b.ne    at_el1
-    mov     x1, #3
-    msr     cnthctl_el2, x1         // EL1 may use the physical timer/counter
-    msr     cntvoff_el2, xzr
-    mov     x1, #(1 << 31)          // HCR_EL2.RW: EL1 is AArch64
-    msr     hcr_el2, x1
-    mrs     x1, mdcr_el2            // TPM, TPMCR = 0: EL1 may use the cycle
-    bic     x1, x1, #(3 << 5)       // counter (cpuclock.rs)
-    msr     mdcr_el2, x1
-    mov     x1, #0x3c5              // SPSR: EL1h, DAIF masked
-    msr     spsr_el2, x1
-    adr     x1, at_el1
-    msr     elr_el2, x1
-    eret
+    el2_to_el1 at_el1
 
 at_el1:
     // ---- FP/SIMD on (rustc emits NEON for memcpy etc.) ----------------------
@@ -191,6 +220,8 @@ fill_l1:
     adr_l   x3, __data_end
     sub     x5, x4, #1
     bic     x2, x2, x5
+    dmb     sy                      // the stores above were to Device memory (MMU off):
+                                    // only a barrier orders `dc ivac` after them
 inval:
     dc      ivac, x2
     add     x2, x2, x4
@@ -257,19 +288,7 @@ _secondary_start:
     lsr     x1, x1, #2
     cmp     x1, #2
     b.ne    2f
-    mov     x1, #3
-    msr     cnthctl_el2, x1
-    msr     cntvoff_el2, xzr
-    mov     x1, #(1 << 31)
-    msr     hcr_el2, x1
-    mrs     x1, mdcr_el2            // TPM, TPMCR = 0: EL1 may use the cycle
-    bic     x1, x1, #(3 << 5)       // counter (cpuclock.rs)
-    msr     mdcr_el2, x1
-    mov     x1, #0x3c5
-    msr     spsr_el2, x1
-    adr     x1, 2f
-    msr     elr_el2, x1
-    eret
+    el2_to_el1 2f
 2:
     mov     x1, #(3 << 20)          // FP/SIMD on
     msr     cpacr_el1, x1

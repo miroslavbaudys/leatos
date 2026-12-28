@@ -244,11 +244,21 @@ fn run() -> Result<core::convert::Infallible, String> {
     #[cfg(target_arch = "x86_64")]
     let (base, code, info) = {
         let tramp = raw::trampoline();
-        let scratch = alloc_low(boot_image::x86::IDENTITY_TABLES + 2 * PAGE + INFO_SIZE, None)?;
+        let scratch = alloc_low(boot_image::x86::IDENTITY_TABLES + 3 * PAGE + INFO_SIZE, None)?;
         let base = scratch.as_ptr() as u64;
         let (tables, rest) = scratch.split_at_mut(boot_image::x86::IDENTITY_TABLES);
+        let (level5, rest) = rest.split_at_mut(PAGE);
         let (code, info) = rest.split_at_mut(2 * PAGE);
         boot_image::x86::identity_map_4g(tables, base);
+        // Firmware in 5-level paging: one more level on top (the kernel's
+        // boot.S switches back to 4 levels once out of long mode).
+        let base = if raw::la57() {
+            println!("leatos-efi: firmware uses 5-level paging");
+            boot_image::x86::identity_map_level5(level5, base);
+            level5.as_ptr() as u64
+        } else {
+            base
+        };
         code[..tramp.len()].copy_from_slice(tramp);
         (base, code.as_ptr() as u64, info)
     };

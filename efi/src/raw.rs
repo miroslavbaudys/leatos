@@ -59,6 +59,15 @@ pub fn tsc() -> u64 {
     (u64::from(hi) << 32) | u64::from(lo)
 }
 
+/// Is the CPU in 5-level paging (CR4.LA57)?
+#[cfg(target_arch = "x86_64")]
+pub fn la57() -> bool {
+    let cr4: u64;
+    // SAFETY: UEFI runs in ring 0; reading CR4 has no side effects.
+    unsafe { asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags)) };
+    cr4 & (1 << 12) != 0
+}
+
 /// The virtual counter: the seed for `efi_base=random` (a test option).
 #[cfg(target_arch = "aarch64")]
 pub fn tsc() -> u64 {
@@ -122,9 +131,9 @@ pub fn enter(tables: u64, tramp: u64, dst: u64, entry: u64, info: u64) -> ! {
 
 /// Enter the kernel at `entry` by the arm64 boot protocol plus leatos's
 /// extension: the `ranges` (start, length: the kernel, the DTB, the boot
-/// information) cleaned to the point of coherency, the MMU and the caches
-/// off at the current exception level (EL2 or EL1: the kernel drops from
-/// EL2 itself), x0 = `dtb`, x1 = `info`, x2 = the Multiboot2 magic, x3 = 0.
+/// information) and this code cleaned to the point of coherency, the MMU
+/// and the caches off at the current exception level (EL2 or EL1: the kernel
+/// drops from EL2 itself), x0 = `dtb`, x1 = `info`, x2 = the Multiboot2 magic, x3 = 0.
 #[cfg(target_arch = "aarch64")]
 pub fn enter(ranges: [(u64, u64); 3], entry: u64, dtb: u64, info: u64) -> ! {
     // SAFETY: never returns. After ExitBootServices this core owns the
@@ -154,6 +163,17 @@ pub fn enter(ranges: [(u64, u64); 3], entry: u64, dtb: u64, info: u64) -> ! {
             "add x12, x12, #16",
             "cmp x12, #48",
             "b.lo 10b",
+            // This code runs on with the caches off: the firmware's loader
+            // cleaned it to the point of unification only (for the I-cache).
+            "adr x13, 13f",
+            "adr x14, 22f",
+            "bic x13, x13, x11",
+            "12:",
+            "dc cvac, x13",
+            "add x13, x13, x10",
+            "cmp x13, x14",
+            "b.lo 12b",
+            "13:",
             "dsb sy",
             "mrs x9, CurrentEL",
             "cmp x9, #(2 << 2)",
@@ -179,6 +199,7 @@ pub fn enter(ranges: [(u64, u64); 3], entry: u64, dtb: u64, info: u64) -> ! {
             "movk w2, #0x36d7, lsl #16",
             "mov x3, #0",
             "br x7",
+            "22:",
             in("x6") ranges.as_ptr(),
             in("x7") entry,
             in("x0") dtb,

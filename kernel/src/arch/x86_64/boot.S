@@ -116,8 +116,12 @@ _start32:
     add     $8, %edi
     loop    2b
 
-    /* CR4.PAE */
+    /* CR4.PAE. Of the loader's other bits only MCE stays (without it a
+     * machine check shuts the CPU down unreported): LA57 (UEFI on CPUs with
+     * 5-level paging) would read the 4-level tables below wrongly, and it
+     * can change only here, outside long mode. */
     mov     %cr4, %eax
+    and     $(1 << 6), %eax
     or      $(1 << 5), %eax
     mov     %eax, %cr4
     lea     (__boot_pml4 - .Lhere)(%ebx), %eax
@@ -129,8 +133,9 @@ _start32:
     or      $((1 << 8) | (1 << 11)), %eax
     wrmsr
 
-    /* CR0.PG | CR0.WP | CR0.PE: long mode active */
+    /* CR0.PG | CR0.WP | CR0.PE: long mode active; CD | NW off: caches on */
     mov     %cr0, %eax
+    and     $0x9fffffff, %eax
     or      $0x80010001, %eax
     mov     %eax, %cr0
 
@@ -258,6 +263,7 @@ ap_pm32:
     or      $((1 << 8) | (1 << 11)), %eax
     wrmsr
     mov     %cr0, %eax
+    and     $0x9fffffff, %eax           /* CD | NW off: INIT keeps them as they were */
     or      $0x80010001, %eax           /* PG | WP | PE */
     mov     %eax, %cr0
     lgdt    AP_TRAMPOLINE + (ap_tramp_gdt - ap_trampoline_start)
