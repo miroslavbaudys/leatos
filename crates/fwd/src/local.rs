@@ -9,7 +9,7 @@
 
 use crate::wire::{ETH_HDR, ETHERTYPE_IPV4, ETHERTYPE_IPV6, Mac, BROADCAST_MAC, get_ip, get_ip6};
 use alloc::vec::Vec;
-use core::net::{Ipv4Addr, Ipv6Addr};
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// The router's view of one link for its own packets.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -163,6 +163,19 @@ impl LocalLink {
             .or_else(ll)
     }
 
+    /// The source address for a connection of the router's to `dst`.
+    /// `None` also where [`Self::source6`] has only a link-local address
+    /// for a destination further away: no answer could come back.
+    pub fn source_for(&self, dst: IpAddr) -> Option<IpAddr> {
+        match dst {
+            IpAddr::V4(_) => self.source4().map(IpAddr::V4),
+            IpAddr::V6(d) => {
+                let s = self.source6(d)?;
+                (!s.is_unicast_link_local() || d.is_unicast_link_local()).then_some(IpAddr::V6(s))
+            }
+        }
+    }
+
     /// The source address for the router's own IPv4 packet on this link:
     /// the link's address (`None` without one: then only 0.0.0.0, which a
     /// caller like the DHCP client chooses itself).
@@ -302,5 +315,12 @@ mod tests {
         let ll_only = LocalLink { v6: vec![(LL, 64)], ..Default::default() };
         assert_eq!(ll_only.source6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)), Some(LL));
         assert_eq!(LocalLink::default().source6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1)), None);
+        // A connection to a server: link-local only to link-local.
+        let far = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1));
+        assert_eq!(ll_only.source_for(far), None, "no answer could come back");
+        assert_eq!(ll_only.source_for(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 9).into()), Some(LL.into()));
+        assert_eq!(l.source_for(far), Some(GUA.into()));
+        assert_eq!(l.source_for(Ipv4Addr::new(1, 1, 1, 1).into()), Some(Ipv4Addr::new(192, 168, 1, 1).into()));
+        assert_eq!(ll_only.source_for(Ipv4Addr::new(1, 1, 1, 1).into()), None);
     }
 }

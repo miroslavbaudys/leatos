@@ -2014,6 +2014,13 @@ impl Config {
         serde_json::to_string(self).unwrap_or_default()
     }
 
+    /// Entries that can never work, so a save with them is refused. Not
+    /// part of validation: a stored config that has them (saved by an older
+    /// kernel) still loads, without those entries' effect.
+    pub fn unusable(&self) -> Vec<Issue> {
+        validate::unusable(self)
+    }
+
     /// Settings this kernel does not implement yet (docs/config-v2.md §9):
     /// a save or a stored config with them is refused. Implemented:
     /// networks on one LAN port each (`lan0`–`lan2`: routed ports,

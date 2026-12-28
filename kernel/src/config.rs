@@ -186,6 +186,9 @@ pub fn load(store: Option<&mut crate::store::Store>, virtual_machine: bool) {
             println!("  config          : warning: {i}");
         }
     }
+    for i in c.unusable() {
+        println!("  config          : warning: {i}");
+    }
     *SOURCE.lock() = source;
     *CONFIG.lock() = Some(Arc::new(c));
 }
@@ -293,6 +296,15 @@ fn stored(store: Option<&mut crate::store::Store>) -> (Option<schema::Config>, S
 /// with them is not used.
 pub fn supported(c: &schema::Config) -> Result<(), schema::Error> {
     let u = c.unsupported();
+    if u.is_empty() { Ok(()) } else { Err(schema::Error::Invalid(u)) }
+}
+
+/// What a save is checked for besides validation: [`supported`], and
+/// entries that can never work (`schema::Config::unusable`), which a stored
+/// config may have.
+pub fn savable(c: &schema::Config) -> Result<(), schema::Error> {
+    supported(c)?;
+    let u = c.unusable();
     if u.is_empty() { Ok(()) } else { Err(schema::Error::Invalid(u)) }
 }
 

@@ -1553,6 +1553,26 @@ fn upstreams(d: &crate::Dns, x: &mut Issues) {
     }
 }
 
+/// [`Config::unusable`]: DNS servers that can never be asked.
+pub(crate) fn unusable(c: &Config) -> Vec<Issue> {
+    let mut x = Issues(Vec::new());
+    let mut seen = BTreeMap::new();
+    for (i, u) in c.dns.upstreams.iter().enumerate() {
+        let Ok(up) = crate::Upstream::parse(u) else { continue };
+        let path = format!("dns.upstreams[{i}]");
+        // The resolver knows a server by its address.
+        if let Some(j) = seen.insert(up.ip, i) {
+            x.add(path, format!("the same address as dns.upstreams[{j}]: only one port per server"));
+        } else if c.dns.tls
+            && let Some(n) = &up.name
+            && rustls_pki_types::ServerName::try_from(n.as_str()).is_err()
+        {
+            x.add(path, format!("no certificate can carry the name \"{n}\" (a port goes before the '#')"));
+        }
+    }
+    x.0
+}
+
 // ---- mDNS ------------------------------------------------------------------
 
 fn mdns(c: &Config, x: &mut Issues) {

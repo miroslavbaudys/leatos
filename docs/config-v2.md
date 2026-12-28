@@ -677,6 +677,10 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
 - Bounds: ≤ 16 networks (more makes no sense before hardware tag offload),
   ≤ 16 zones, ≤ 256 rules, ≤ 128 forwards, ≤ 1024 reservations in total,
   ≤ 256 DNS hosts.
+- Entries that can never work (`Config::unusable`: DNS servers at the same
+  address or with an impossible certificate name) are refused by a save and
+  by `leatstore put` too, but a stored config with them is used, with a
+  warning: an upgrade must not send a router back to the defaults.
 - Settings the running kernel does not implement yet are rejected as
   unsupported (`Config::unsupported`, separate from validation so the
   crate accepts the whole schema): by a save (web, CLI), by `leatstore

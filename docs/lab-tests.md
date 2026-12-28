@@ -838,6 +838,18 @@ direction moved under 1 Mbit/s.
   interface: a password saved there ends the web sessions (another setting does not), and a save
   during a config trial is refused, so the trial's revert finds the confirmed config. Negative
   control `CONSOLE_TEST_SKIP_SAVE=1` (the session check fails).
+- `scripts/dot-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_SMP=4`, `QEMU_NIC=igb`; a minute): DNS
+  over TLS against servers that misbehave: raw frames with a small TCP and Python's TLS
+  (`scripts/lab/dot-peer.py`), one router per part at once (`DOT_TEST_PARTS`). `dead`: an open
+  connection the path lost costs one try, not the question. `slow`: one that is only slow to answer
+  is kept. `mute`: a server that closes without an answer counts as failing, is not dialled for
+  every question, and is used again soon after it answers. `poison`: one that closes at one question
+  only still answers the others. `full`: one that stops reading is given up. `noipv6`: with a router on the WAN
+  but only a link-local address, an IPv6 server is not dialled. `address`: a changed WAN address
+  ends the old connection and the backoff. `ca`: so does the right `dns.tls_ca` (the backoff); a
+  second server at the same address is not saved. `clock` (x86_64): an RTC two days late and held
+  as the time does not refuse a certificate of today. Negative control `DOT_TEST_CA=0`: the
+  servers' CA is not trusted, every part but `ca` is invalid (`ca` ends with the right one saved).
 - `scripts/mgmt-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_SMP=4`, `QEMU_NIC=igb`; a minute): the
   web interface against clients that misbehave, as raw TCP (`scripts/lab/mgmt-peer.py`) on a disk
   slowed to 4 writes/s (`QEMU_STORE_WRITES`); four routers at once, one per part

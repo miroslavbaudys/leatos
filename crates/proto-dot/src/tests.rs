@@ -560,6 +560,47 @@ fn reconnects_resume_the_session() {
     assert_eq!(c.dates(), None, "a resumed session skipped the check");
 }
 
+/// A clock that SNTP sets later (0: not yet).
+#[derive(Debug)]
+struct LateClock(core::sync::atomic::AtomicU64);
+
+impl Clock for LateClock {
+    fn now(&self) -> Option<UnixTime> {
+        let t = self.0.load(core::sync::atomic::Ordering::Relaxed);
+        (t != 0).then(|| UnixTime::since_unix_epoch(Duration::from_secs(t)))
+    }
+}
+
+#[test]
+fn a_session_from_before_the_clock_does_not_skip_the_date_check() {
+    let p = pki(&rcgen::PKCS_ECDSA_P256_SHA256);
+    // Expired by the real time, which nobody knows at first.
+    let l = leaf(&p, &rcgen::PKCS_ECDSA_P256_SHA256, &["dns.test"], NOW - YEAR, NOW - 86_400);
+    for o in [&ANY, &ServerOpts { versions: V12, suites: None, kx: None }] {
+        let clock = Arc::new(LateClock(0.into()));
+        let cfg = Config::new(&RNG, clock.clone(), NOW - 2 * 86_400, &[p.ca.der().clone()]).unwrap();
+        let server = server_config(&l, o);
+        for kind in [HandshakeKind::Full, HandshakeKind::Resumed] {
+            let (mut c, mut s) = connect(&cfg, "dns.test", server.clone());
+            round_trip(&mut c, &mut s);
+            assert_eq!(s.tls.handshake_kind(), Some(kind));
+            assert!(c.opened_without_time());
+        }
+        let (mut old, mut old_server) = connect(&cfg, "dns.test", server.clone());
+        clock.0.store(NOW, core::sync::atomic::Ordering::Relaxed);
+        let refused = || {
+            let (mut c, mut s) = connect(&cfg, "dns.test", server.clone());
+            c.send(&query(1));
+            pump(&mut c, &mut s);
+            assert!(matches!(c.state(), State::Failed(Error::InvalidCertificate(CertificateError::ExpiredContext { .. }))), "{:?}", c.state());
+        };
+        refused();
+        // Nor do the tickets of a connection begun before.
+        pump(&mut old, &mut old_server);
+        refused();
+    }
+}
+
 #[test]
 fn responses_split_across_reads_and_records() {
     let p = pki(&rcgen::PKCS_ECDSA_P256_SHA256);

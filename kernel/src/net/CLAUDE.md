@@ -197,9 +197,11 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   partition; `datapart` does it.
 - `dot.rs`: DNS over TLS (docs/dns-over-tls.md): one `proto_dot::Conn` per `dns.upstreams` server
   over a `proto_tcp` socket on the WAN (local ports 61000–64999, source address from the WAN's
-  `LocalLink`), opened on demand, 30 s idle close, backoff on failure, reconnect once SNTP sets the
-  clock. Strict: with `dns.tls` no UDP upstream query and UDP answers ignored. Entropy from
-  `entropy`, clock `wallclock`, build time floor `LEATOS_BUILD_TIME`.
+  `LocalLink::source_for`: never link-local to a server further away), opened on demand, 30 s idle
+  close, backoff on failure (reset by an answer, not by a handshake), given up when nothing is
+  acknowledged for 3 s, dropped when our address changes, reconnect once SNTP sets the
+  clock (`wallclock::synced_now`: not the RTC's held time). Strict: with `dns.tls` no UDP upstream
+  query and UDP answers ignored. Entropy from `entropy`, clock `wallclock`, build time floor `LEATOS_BUILD_TIME`.
 - `blocklist.rs`: DNS blocklists (docs/dns-blocklists.md §5) inside `LanServices`: source 0 =
   `[dns.block]` allow / deny, then each `[[dns.blocklist]]`. One fetch at a time (`https.rs`): the
   host resolved as client `127.0.0.1:2` (`View::ROUTER`, never blocked), a `proto_tcp` socket on the

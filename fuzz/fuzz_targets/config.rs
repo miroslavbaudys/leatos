@@ -17,6 +17,7 @@ fn views(c: &Config) {
     let base = Config::default();
     let _ = c.without_secrets();
     let _ = c.unsupported();
+    let _ = c.unusable();
     let _ = c.needs_trial(&base);
     let _ = base.needs_trial(c);
     let _ = c.name_visibility();

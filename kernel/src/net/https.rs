@@ -192,7 +192,7 @@ impl Https {
         // A global source address (asked for a documentation address, so
         // the answer stands for any global destination): AAAA is worth
         // asking for.
-        let has_v6 = wan.link.source6(core::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)).is_some();
+        let has_v6 = wan.link.source_for(core::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).into()).is_some();
         let host = f.url.host.clone();
         match addr {
             Some(a) => self.connect(a, tls, wan),
@@ -225,11 +225,7 @@ impl Https {
 
     fn connect(&mut self, ip: IpAddr, tls: &Tls, wan: &mut HostIf) {
         let Some(f) = self.fetch.as_mut() else { return };
-        let source = match ip {
-            IpAddr::V4(_) => wan.link.source4().map(IpAddr::V4),
-            IpAddr::V6(d) => wan.link.source6(d).map(IpAddr::V6),
-        };
-        let Some(source) = source else {
+        let Some(source) = wan.link.source_for(ip) else {
             return self.fail(format!("no WAN address to reach {ip}"));
         };
         let stream = match tls {

@@ -70,6 +70,14 @@ pub fn provider(rng: &'static dyn SecureRandom) -> CryptoProvider {
     }
 }
 
+/// Fill the table P-384 key shares are made from, now instead of on the
+/// first connection: some milliseconds, and 55 KiB of stack in a debug
+/// build, which a caller deep in its own calls may not have.
+pub fn precompute() {
+    use p384::elliptic_curve::Group;
+    let _ = core::hint::black_box(p384::ProjectivePoint::mul_by_generator(&p384::Scalar::ONE));
+}
+
 // ---- hashes and HMAC --------------------------------------------------------
 
 struct Hash<D>(HashAlgorithm, PhantomData<fn() -> D>);

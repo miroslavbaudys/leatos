@@ -90,11 +90,7 @@ impl UpTcp {
         let (Ok(h), Some(out)) = (proto_dns::wire::Header::parse(query), Exchange::frame(query)) else {
             return false;
         };
-        let source = match to.ip() {
-            IpAddr::V4(_) => wan.link.source4().map(IpAddr::V4),
-            IpAddr::V6(d) => wan.link.source6(d).map(IpAddr::V6),
-        };
-        let Some(source) = source.filter(|_| self.conns.len() < MAX_CONNS) else {
+        let Some(source) = wan.link.source_for(to.ip()).filter(|_| self.conns.len() < MAX_CONNS) else {
             self.n.busy += 1;
             return false;
         };

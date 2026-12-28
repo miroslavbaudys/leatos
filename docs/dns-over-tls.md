@@ -20,8 +20,9 @@ upstreams = ["1.1.1.1#cloudflare-dns.com", "1.0.0.1#cloudflare-dns.com"]
 IPv6 servers are written `[2606:4700:4700::1111]:853#cloudflare-dns.com`
 or, without a port, `2606:4700:4700::1111#cloudflare-dns.com` (docs/ipv6.md
 step 5b). They need the WAN's own IPv6 address (from the delegated prefix);
-until it has one, connections to them fail and are retried with backoff,
-so mixing IPv4 and IPv6 servers keeps DNS working either way.
+until it has one they are not asked (never from the link-local address: no
+answer could come back), so mixing IPv4 and IPv6 servers keeps DNS working
+either way.
 
 Any DoT server works whose certificate chains to a root in Mozilla's
 bundle (built in, `webpki-roots`) and carries the name after `#` (a host
@@ -42,6 +43,12 @@ and `dns_tls=1|0`.
 - `dns.tls`: needs at least one server, and a `#name` on every one
   (validated). Boot arguments fail closed: servers without a name are left
   out, and with none left every query gets SERVFAIL.
+- A save (web, CLI, backup, `leatstore put`) refuses servers that could
+  never be asked (`Config::unusable`): a second one at the same address
+  (the resolver knows a server by its address, so one port each), and with
+  TLS a name no certificate can carry (`1.1.1.1#853`, a port in the wrong
+  place). A stored config with one still loads, with a warning in the boot
+  log.
 - `dns.tls_ca`: up to 8 PEM certificates, 16 KiB, added to Mozilla's
   roots.
 
@@ -122,6 +129,25 @@ LAN client ──UDP 53──> Resolver (zone → cache → upstream)
   LAN clients are cut to the client's EDNS size (512 without EDNS, at most
   1232: one datagram on any link) with TC set (`proto_dns::wire::fit`).
 
+## When a connection ends
+
+- 30 s without a query, or the server closes it: normal, the next query
+  opens another. Queries on it are asked again.
+- The handshake fails or takes 5 s: a failure, the server is left alone for
+  2 s, doubling to 60 s. Only an answer resets that, not a handshake.
+- The server closes without a single answer: counted as a failure, and
+  asked again at once. After three in a row, each at another question, it
+  is left alone for 2 s at a time until it answers. One question is not
+  enough: a good server may close at one it cannot handle, and the others
+  must not lose the server for it.
+- Bytes on the way for 3 s and none acknowledged (the path lost the
+  connection, or the server stopped reading): given up, and its queries
+  asked again on a new one at once, before the resolver's third try. A
+  server that is only slow to answer acknowledges the query and keeps it.
+- The router's address toward the server changes (a new prefix, IPv6 off
+  or on): the old connection is dropped, the backoff forgotten. So is the
+  backoff when `dns.tls_ca` changes.
+
 ## The clock before SNTP
 
 Certificates have dates; the router learns the time from SNTP, whose
@@ -135,7 +161,9 @@ sync (`proto_dot::verify`):
   kernel was built is still refused;
 - once the clock is set, a connection opened before is closed, and the
   next one checks the dates for real (lab: the ISP's stunnel log shows
-  the close at the moment of the sync).
+  the close at the moment of the sync). It resumes no session from before
+  the sync, as resumption skips the certificate check: those are kept
+  apart (`proto_dot::Config`).
 
 SNTP is unauthenticated, so the dates were only ever as good as it is;
 this ordering gives up nothing more.
@@ -149,6 +177,10 @@ window, where it cannot lock DNS out (`proto_dot::verify::unknown_clock_time`):
 | none, or before the build time (reset, dead battery) | leaf `notBefore` (≥ build time) | `dates checked at issue time until SNTP (no usable RTC)` |
 | after the leaf's `notBefore`, before its `notAfter` | the RTC's time | `dates checked against the RTC until SNTP` |
 | at or after the leaf's `notAfter` | leaf `notBefore` | `expired by the RTC: accepted until SNTP checks the dates` |
+
+Time held from the RTC (docs/watchdog-and-time.md) counts as the RTC's
+here, not as the clock: a certificate younger than a slow RTC would
+otherwise be refused, and with it DNS and so SNTP.
 
 The last row is deliberate: an RTC that is ahead (set wrong) would
 otherwise refuse every certificate, and DNS (so SNTP, which needs it, so
@@ -191,6 +223,8 @@ no hardware source, so it is best effort there, as for password salts.
   rule and the build-time floor, split records, close_notify, garbage.
 - `cargo test -p config`, `-p fwd` (`tcp_replies_pass_only_from_the_routers_own_tcp_servers`),
   `-p proto-dns` (`udp_limits_and_fitting`).
+- `scripts/dot-test.sh` (also x86_64): servers that misbehave, each on a
+  router of its own (docs/lab-tests.md).
 - `LAB_DOT=1 scripts/lab-test.sh`: the ISP serves DoT (stunnel + dnsmasq)
   with a certificate under a CA made per run (`dns.tls_ca`); the client
   resolves `dot.isp.example` (only the DoT server has it) but not

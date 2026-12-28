@@ -75,6 +75,13 @@ pub fn now() -> Option<UnixTime> {
     offset().map(|off| UnixTime(off.saturating_add(uptime_ns())))
 }
 
+/// The time as SNTP gave it: `None` also while the RTC's is held, which
+/// is good enough to serve but could refuse a valid certificate, and SNTP
+/// with it (its servers' names need DNS).
+pub fn synced_now() -> Option<UnixTime> {
+    if holding().is_some() { None } else { now() }
+}
+
 /// The wall clock (SNTP's, or the RTC's while holding).
 pub fn clock() -> Option<proto_sntp::Clock> {
     *CLOCK.lock()

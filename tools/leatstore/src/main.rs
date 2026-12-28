@@ -582,8 +582,10 @@ fn put_bytes(
             ));
         }
         // The kernel refuses a stored config with settings it does not
-        // implement yet: refuse it here already.
-        let unsupported = c.unsupported();
+        // implement yet, and a save with entries that can never work:
+        // refuse both here already.
+        let mut unsupported = c.unsupported();
+        unsupported.extend(c.unusable());
         if !unsupported.is_empty() {
             let list: Vec<String> = unsupported.iter().map(|i| i.to_string()).collect();
             return Err(format!("{file}: {}", list.join("; ")));

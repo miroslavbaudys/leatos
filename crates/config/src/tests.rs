@@ -592,6 +592,27 @@ fn dns_upstreams_and_tls() {
 }
 
 #[test]
+fn dns_servers_that_can_never_be_asked_are_not_saved() {
+    let bad = |ups: &[&str], tls: bool| {
+        let mut c = Config::default();
+        c.dns.upstreams = ups.iter().map(|s| String::from(*s)).collect();
+        c.dns.tls = tls;
+        // A stored one still loads: a router must not boot into the defaults for it.
+        assert_eq!(parse(&c.to_toml()).unwrap(), c);
+        c.unusable().into_iter().map(|i| i.path).collect::<Vec<_>>()
+    };
+    // Names no certificate can carry.
+    assert_eq!(bad(&["1.1.1.1#853"], true), ["dns.upstreams[0]"]);
+    assert_eq!(bad(&["1.1.1.1#dns.google", "8.8.8.8#dns.0x1f"], true), ["dns.upstreams[1]"]);
+    assert!(bad(&["1.1.1.1#853"], false).is_empty(), "not used without TLS");
+    // Servers are told apart by their address.
+    assert_eq!(bad(&["1.1.1.1#a", "1.1.1.1:8853#a"], true), ["dns.upstreams[1]"]);
+    assert_eq!(bad(&["1.1.1.1", "9.9.9.9", "1.1.1.1:5353"], false), ["dns.upstreams[2]"]);
+    let good = ["1.1.1.1#cloudflare-dns.com", "1.0.0.1#1.0.0.1", "[2606:4700:4700::1111]:853#2606:4700:4700::1111", "9.9.9.9#dns9"];
+    assert!(bad(&good, true).is_empty());
+}
+
+#[test]
 fn wan_checks() {
     assert_eq!(invalid(|c| c.wan.vlan = Some(0)), ["wan.vlan"]);
     assert_eq!(invalid(|c| c.wan.vlan = Some(4095)), ["wan.vlan"]);

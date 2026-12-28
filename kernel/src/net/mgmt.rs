@@ -1223,7 +1223,7 @@ impl Mgmt {
             Ok(t) if json => schema::parse_json(t),
             Ok(t) => schema::parse(t),
         }
-        .and_then(|cfg| config::supported(&cfg).map(|()| cfg));
+        .and_then(|cfg| config::savable(&cfg).map(|()| cfg));
         match parsed {
             Err(e) => {
                 let msg = format!("{e}");

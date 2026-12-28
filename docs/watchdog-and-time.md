@@ -219,8 +219,10 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   dispersion = 101 ms (tolerance + measurement) + 50 ppm × the time since
   the mark; not served past 1 s (about 5 h; clients drop servers past
   1.5 s of root distance anyway). `/api/status` `time.rtc_hold`.
-- DNS over TLS takes the held time as known (certificate dates checked
-  against it); within 7 days a 50 ppm RTC is at most 30 s off.
+- DNS over TLS does not take the held time as known, only as the RTC's
+  hint (docs/dns-over-tls.md): an RTC set back within the 7 days would
+  refuse a new certificate, and SNTP needs DNS to correct it
+  (`wallclock::synced_now`; `scripts/dot-test.sh`, part `clock`).
 - The first SNTP sync ends it (a step if needed, logged).
 - Test: `scripts/holdover-test.sh` (x86_64) with negative controls.
 

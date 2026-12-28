@@ -49,6 +49,10 @@ pub const PORT: u16 = 853;
 /// check when a connection is reopened).
 pub struct Config {
     tls: Arc<ClientConfig>,
+    /// The same for connections begun before the clock is known, with
+    /// sessions of their own: resumption skips the certificate check, and
+    /// theirs did not check the dates.
+    undated: Arc<ClientConfig>,
     clock: Arc<dyn Clock>,
     verifier: Arc<verify::DotVerifier>,
     roots: usize,
@@ -93,7 +97,9 @@ impl Config {
             .with_custom_certificate_verifier(verifier.clone())
             .with_no_client_auth();
         tls.resumption = Resumption::store(Arc::new(Sessions::default()));
-        Ok(Config { tls: Arc::new(tls), clock, verifier, roots: n })
+        let mut undated = tls.clone();
+        undated.resumption = Resumption::store(Arc::new(Sessions::default()));
+        Ok(Config { tls: Arc::new(tls), undated: Arc::new(undated), clock, verifier, roots: n })
     }
 
     /// Trust anchors in use (Mozilla's and extra ones).

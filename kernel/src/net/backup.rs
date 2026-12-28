@@ -54,7 +54,7 @@ pub fn plan(body: &[u8]) -> Result<Plan, (String, String)> {
         backup::Error::Config(c) => config_error(c),
         _ => (format!("{e}"), String::new()),
     })?;
-    config::supported(&b.config).map_err(|e| config_error(&e))?;
+    config::savable(&b.config).map_err(|e| config_error(&e))?;
     b.config.to_stored().map_err(|e| config_error(&e))?;
     let base = config::base();
     let mut notes = Vec::new();

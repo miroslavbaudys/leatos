@@ -8,8 +8,15 @@
 //! answers by ID and question as for UDP. A failed handshake (a bad
 //! certificate, no answer) backs that server off for [`BACKOFF_MIN`]
 //! doubling to [`BACKOFF_MAX`]; its queries are dropped meanwhile and the
-//! resolver is told and asks the next server at once. Strict: nothing falls back to
+//! resolver is told and asks the next server at once. A server that closes
+//! [`STRIKES`] connections in a row without an answer, each at another
+//! question, is left alone for [`BACKOFF_MIN`]. Strict: nothing falls back to
 //! plain DNS.
+//!
+//! An open connection whose server takes nothing for [`STALL`] (the path
+//! lost it, or the server stopped reading) is given up and its queries are
+//! asked again, on a new one. A connection whose local address is no
+//! longer ours ends at once.
 //!
 //! The kernel supplies the TLS layer's randomness (`entropy`), the clock
 //! (`wallclock`, unknown until SNTP: `proto_dot::verify`) and the build
@@ -36,6 +43,18 @@ const IDLE: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const BACKOFF_MIN: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
+/// Connections closed without an answer before the server is left alone. At
+/// different questions: a good server may close at one it cannot handle,
+/// and that must not cost the others the server.
+const STRIKES: u8 = 3;
+/// An open connection that has had bytes on their way for this long and
+/// none acknowledged is lost. As long as the resolver waits for an answer,
+/// so a question outlives it. (A slow answer is no sign: the server's TCP
+/// acknowledges the query.)
+const STALL: Duration = Duration::from_secs(3);
+/// Bytes waiting for the TCP socket: more means a server that reads too
+/// slowly to be of use.
+const MAX_WAITING: usize = 64 * 1024;
 /// A closing socket is removed after this even without the peer's FIN.
 const LINGER: Duration = Duration::from_secs(5);
 const TCP_BUF: usize = 16 * 1024;
@@ -66,7 +85,7 @@ fn unix(t: wallclock::UnixTime) -> Option<UnixTime> {
 
 impl Clock for WallClock {
     fn now(&self) -> Option<UnixTime> {
-        unix(wallclock::now()?)
+        unix(wallclock::synced_now()?)
     }
     /// The battery-backed RTC (`wallclock::rtc_hint`), before SNTP.
     fn hint(&self) -> Option<UnixTime> {
@@ -94,14 +113,6 @@ pub struct Counters {
     pub dropped: u64,
     pub connects: u64,
     pub failures: u64,
-}
-
-/// Our address toward the server `ip`, if there is one.
-fn source(wan: &HostIf, ip: IpAddr) -> Option<IpAddr> {
-    match ip {
-        IpAddr::V4(_) => wan.link.source4().map(IpAddr::V4),
-        IpAddr::V6(d) => wan.link.source6(d).map(IpAddr::V6),
-    }
 }
 
 /// What became of a query ([`Dot::send`]).
@@ -132,6 +143,22 @@ struct Link {
     name: ServerName<'static>,
     sock: Option<SocketHandle>,
     conn: Option<Conn>,
+    /// Our address the server is (or was last) reached from.
+    source: Option<IpAddr>,
+    /// The current connection brought an answer.
+    answered: bool,
+    /// The question the current connection was opened for.
+    question: Vec<u8>,
+    /// Connections closed without an answer since the last answer, each at
+    /// another question than the one before (`struck`).
+    strikes: u8,
+    struck: Vec<u8>,
+    /// Bytes given to the current socket, and how many of them were
+    /// acknowledged.
+    written: usize,
+    acked: usize,
+    /// Since when bytes wait with none acknowledged (`None`: none wait).
+    stalled: Option<timer::Instant>,
     /// When the current connection started (its handshake deadline).
     opened: timer::Instant,
     last_used: timer::Instant,
@@ -168,15 +195,58 @@ pub(crate) fn tls_config(ca: Option<&str>) -> Result<proto_dot::Config, String> 
     proto_dot::Config::new(&RNG, Arc::new(WallClock), BUILD_TIME, &extra).map_err(|e| alloc::format!("{e}"))
 }
 
+impl Link {
+    /// Failures so far say nothing any more.
+    fn forgive(&mut self) {
+        self.retry_at = None;
+        self.backoff = BACKOFF_MIN;
+        self.error = None;
+        self.strikes = 0;
+        self.struck.clear();
+    }
+
+    /// Note what the server's TCP has acknowledged.
+    fn track(&mut self, s: &Socket, now: timer::Instant) {
+        let waiting = s.send_queue() + self.conn.as_ref().map_or(0, |c| c.outgoing().len());
+        let acked = self.written.saturating_sub(s.send_queue());
+        if waiting == 0 {
+            self.stalled = None;
+        } else if self.stalled.is_none() || acked != self.acked {
+            self.stalled = Some(now);
+        }
+        self.acked = acked;
+    }
+
+    /// Why the open connection is of no use any more.
+    fn lost(&self, now: timer::Instant) -> Option<&'static str> {
+        if self.stalled.is_some_and(|t| now.saturating_duration_since(t) >= STALL) {
+            return Some("connection lost: the server takes no data");
+        }
+        let waiting = self.conn.as_ref().map_or(0, |c| c.outgoing().len());
+        (waiting > MAX_WAITING).then_some("connection given up: the server reads too slowly")
+    }
+}
+
 fn link(up: &Upstream) -> Option<Link> {
     let name = up.name.clone()?;
-    let name = ServerName::try_from(name).ok()?;
+    let Ok(name) = ServerName::try_from(name) else {
+        println!("  dns-over-tls    : {up} is not used: no certificate can carry that name");
+        return None;
+    };
     Some(Link {
         port: up.port(true),
         up: up.clone(),
         name,
         sock: None,
         conn: None,
+        source: None,
+        answered: false,
+        question: Vec::new(),
+        strikes: 0,
+        struck: Vec::new(),
+        written: 0,
+        acked: 0,
+        stalled: None,
         opened: timer::Instant::now(),
         last_used: timer::Instant::now(),
         work: Duration::ZERO,
@@ -228,9 +298,11 @@ impl Dot {
                 Ok(c) => {
                     self.cfg = c;
                     self.ca = ca.map(String::from);
-                    // Trust changed: no connection checked under the old one stays.
+                    // Trust changed: no connection checked under the old one
+                    // stays, and a refused certificate may be fine now.
                     for i in 0..self.links.len() {
                         self.close(i, wan);
+                        self.links[i].forgive();
                     }
                 }
                 Err(e) => println!("  dns-over-tls    : keeping the old trust anchors: {e}"),
@@ -270,11 +342,24 @@ impl Dot {
     pub fn wan_changed(&mut self, wan: &mut HostIf) {
         for i in 0..self.links.len() {
             self.drop_conn(i, wan);
-            let l = &mut self.links[i];
-            l.retry_at = None;
-            l.backoff = BACKOFF_MIN;
-            l.error = None;
+            self.links[i].forgive();
         }
+    }
+
+    /// Our address toward a server is another one than before (a new
+    /// prefix, IPv6 up or gone): its connection is dead, and failures from
+    /// the old address say nothing. Whether a connection ended.
+    fn follow_source(&mut self, i: usize, wan: &mut HostIf) -> bool {
+        let source = wan.link.source_for(self.links[i].up.ip);
+        if source == self.links[i].source {
+            return false;
+        }
+        let ended = self.links[i].conn.is_some();
+        self.drop_conn(i, wan);
+        let l = &mut self.links[i];
+        l.source = source;
+        l.forgive();
+        ended
     }
 
     fn local_port(&mut self) -> u16 {
@@ -287,7 +372,7 @@ impl Dot {
         let Some(i) = self.links.iter().position(|l| l.up.ip == ip) else {
             return Sent::Failed;
         };
-        if source(wan, ip).is_none() {
+        if wan.link.source_for(ip).is_none() {
             return Sent::NoAddress;
         }
         let now = timer::Instant::now();
@@ -297,6 +382,8 @@ impl Dot {
         }
         if !self.links[i].conn.as_ref().is_some_and(Conn::usable) {
             self.open(i, wan);
+            // Without the ID.
+            self.links[i].question = query.get(2..).unwrap_or_default().to_ascii_lowercase();
         }
         let l = &mut self.links[i];
         if let Some(c) = l.conn.as_mut() {
@@ -319,6 +406,8 @@ impl Dot {
         l.opened = timer::Instant::now();
         l.announced = false;
         l.tls = None;
+        l.answered = false;
+        (l.written, l.acked, l.stalled) = (0, 0, None);
         let conn = match Conn::new(&self.cfg, l.name.clone()) {
             Ok(c) => c,
             Err(e) => return self.fail(i, alloc::format!("{e}")),
@@ -328,12 +417,13 @@ impl Dot {
         // Unacknowledged data for this long ends the connection.
         s.set_timeout(Some(10_000));
         let remote = core::net::SocketAddr::new(l.up.ip, l.port);
-        let Some(source) = source(wan, l.up.ip) else {
+        let Some(source) = wan.link.source_for(l.up.ip) else {
             return self.fail(i, String::from("connect: no WAN address"));
         };
         if let Err(e) = s.connect(core::net::SocketAddr::new(source, port), remote) {
             return self.fail(i, alloc::format!("connect: {e:?}"));
         }
+        l.source = Some(source);
         l.sock = Some(wan.tcp.add(s));
         l.conn = Some(conn);
     }
@@ -373,14 +463,52 @@ impl Dot {
         l.conn = None;
     }
 
+    /// An open connection is of no use: another one at once, unless it
+    /// never brought an answer (then as [`Self::fail`]). Whether it failed.
+    fn give_up(&mut self, i: usize, wan: &mut HostIf, why: &str) -> bool {
+        self.drop_conn(i, wan);
+        if !self.links[i].answered {
+            self.fail(i, String::from(why));
+            return true;
+        }
+        let l = &mut self.links[i];
+        l.n.failures += 1;
+        println!("  dns-over-tls    : {}: {why}; connecting again", l.up);
+        l.error = Some(String::from(why));
+        false
+    }
+
+    /// The server closed an open connection that never brought an answer.
+    /// Whether that makes it a failing one ([`STRIKES`]).
+    fn closed_unanswered(&mut self, i: usize, wan: &mut HostIf) -> bool {
+        self.drop_conn(i, wan);
+        let l = &mut self.links[i];
+        l.n.failures += 1;
+        l.error = Some(String::from("connection closed without an answer"));
+        if l.question != l.struck {
+            l.strikes = l.strikes.saturating_add(1);
+            l.struck = core::mem::take(&mut l.question);
+        }
+        let failing = l.strikes >= STRIKES;
+        if failing {
+            l.retry_at = Some(later(BACKOFF_MIN));
+        }
+        let next = if failing { alloc::format!("; next try in {} s", BACKOFF_MIN.as_secs()) } else { String::new() };
+        println!("  dns-over-tls    : {}: connection closed without an answer{next}", l.up);
+        failing
+    }
+
     /// Move bytes between the TCP sockets and the TLS connections; returns
     /// the answers and the connections that ended.
     pub fn step(&mut self, wan: &mut HostIf) -> Events {
         let mut out = Events::default();
         let mut buf = [0u8; 4096];
         let now = timer::Instant::now();
-        let clock_known = wallclock::now().is_some();
+        let clock_known = wallclock::synced_now().is_some();
         for i in 0..self.links.len() {
+            if self.follow_source(i, wan) {
+                out.ended.push((self.links[i].up.ip, false));
+            }
             let (Some(h), true) = (self.links[i].sock, self.links[i].conn.is_some()) else {
                 continue;
             };
@@ -401,6 +529,7 @@ impl Dot {
                     }
                 }
             }
+            let before = l.n.answers;
             while let Some(r) = c.pop_response() {
                 l.n.answers += 1;
                 out.answers.push((l.up.ip, r));
@@ -410,7 +539,13 @@ impl Dot {
                 TcpState::Closed | TcpState::CloseWait | TcpState::TimeWait | TcpState::Closing | TcpState::LastAck
             );
             let ip = l.up.ip;
-            match c.state().clone() {
+            let state = c.state().clone();
+            if !l.answered && l.n.answers > before {
+                l.answered = true;
+                l.forgive();
+            }
+            l.track(s, now);
+            match state {
                 State::Failed(e) => {
                     out.ended.push((ip, true));
                     self.drop_conn(i, wan);
@@ -427,6 +562,10 @@ impl Dot {
                     self.fail(i, String::from("no answer (TCP or TLS handshake timed out)"));
                 }
                 State::Handshaking => {}
+                State::Closed | State::Open if (state == State::Closed || peer_gone) && !l.answered => {
+                    let failed = self.closed_unanswered(i, wan);
+                    out.ended.push((ip, failed));
+                }
                 State::Closed => {
                     out.ended.push((ip, false));
                     self.close(i, wan);
@@ -434,15 +573,15 @@ impl Dot {
                 State::Open if peer_gone => {
                     // The server closed an idle connection: normal.
                     out.ended.push((ip, false));
-                    c.tcp_closed();
+                    if let Some(c) = l.conn.as_mut() {
+                        c.tcp_closed();
+                    }
                     self.close(i, wan);
                 }
                 State::Open => {
                     if !l.announced {
                         l.announced = true;
-                        l.retry_at = None;
-                        l.backoff = BACKOFF_MIN;
-                        l.error = None;
+                        let c = l.conn.as_ref().expect("checked");
                         l.tls = c.tls_info();
                         println!(
                             "  dns-over-tls    : {} up: {} in {} ms ({}.{} ms computing){}",
@@ -454,7 +593,11 @@ impl Dot {
                             c.dates().map(|d| alloc::format!(" ({d})")).unwrap_or_default()
                         );
                     }
-                    if now.saturating_duration_since(l.last_used) > IDLE || (clock_known && c.opened_without_time()) {
+                    let undated = l.conn.as_ref().is_some_and(Conn::opened_without_time);
+                    if let Some(why) = l.lost(now) {
+                        let failed = self.give_up(i, wan, why);
+                        out.ended.push((ip, failed));
+                    } else if now.saturating_duration_since(l.last_used) > IDLE || (clock_known && undated) {
                         out.ended.push((ip, false));
                         self.close(i, wan);
                     }
@@ -477,24 +620,34 @@ impl Dot {
 
     /// Write what the TLS connections have for the TCP sockets.
     pub fn flush(&mut self, wan: &mut HostIf) {
+        let now = timer::Instant::now();
         for l in &mut self.links {
             let (Some(h), Some(c)) = (l.sock, l.conn.as_mut()) else { continue };
             let s = wan.tcp.get_mut(h);
             while !c.outgoing().is_empty() && s.can_send() {
                 match s.send_slice(c.outgoing()) {
                     Ok(0) | Err(_) => break,
-                    Ok(n) => c.consume(n),
+                    Ok(n) => {
+                        c.consume(n);
+                        l.written += n;
+                    }
                 }
             }
+            l.track(s, now);
         }
     }
 
     /// When [`Self::step`] must run again: handshake timeouts, idle closes,
-    /// lingering sockets.
+    /// lost connections, lingering sockets.
     pub fn next_deadline(&self) -> Option<timer::Instant> {
         let conns = self.links.iter().filter_map(|l| {
             let c = l.conn.as_ref()?;
-            let d = if *c.state() == State::Handshaking { l.opened.checked_add(CONNECT_TIMEOUT) } else { l.last_used.checked_add(IDLE) };
+            let d = if *c.state() == State::Handshaking {
+                l.opened.checked_add(CONNECT_TIMEOUT)
+            } else {
+                let lost = l.stalled.and_then(|t| t.checked_add(STALL));
+                l.last_used.checked_add(IDLE).into_iter().chain(lost).min()
+            };
             d.map(|d| d.checked_add(Duration::from_millis(10)).unwrap_or(d))
         });
         conns.chain(self.closing.iter().map(|&(_, t)| t)).min()

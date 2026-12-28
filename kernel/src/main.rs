@@ -193,6 +193,9 @@ pub fn kmain(boot_arg: usize) -> ! {
     cpuload::spawn();
     smp::spawn_recheck();
     if let Some((ports, hosts, shared)) = net {
+        // Here, where the stack is nearly empty: the services make their
+        // first TLS connection deep in it.
+        proto_dot::provider::precompute();
         spawn_net(ports, hosts, shared, store);
     } else {
         // No NIC, so no `svc`: the console's CLI on its own.

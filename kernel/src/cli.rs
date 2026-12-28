@@ -408,7 +408,7 @@ impl Cli {
             return None;
         };
         if let Err(issues) = p.validate().and_then(|()| {
-            config::supported(p).map_err(|e| match e {
+            config::savable(p).map_err(|e| match e {
                 schema::Error::Invalid(v) => v,
                 _ => alloc::vec::Vec::new(),
             })

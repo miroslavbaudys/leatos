@@ -16,8 +16,6 @@ use rustls::pki_types::ServerName;
 use rustls::unbuffered::{AppDataRecord, ConnectionState, EncodeError, EncryptError, UnbufferedStatus};
 use rustls::Error;
 
-use crate::Clock;
-
 /// TLS bytes waiting to be processed: a record is at most 16 KiB plus
 /// overhead, so more than this means a peer that never completes one.
 pub const MAX_INCOMING: usize = 64 * 1024;
@@ -40,7 +38,6 @@ pub enum State {
 
 pub struct Stream {
     tls: UnbufferedClientConnection,
-    clock: Arc<dyn Clock>,
     verifier: Arc<crate::verify::DotVerifier>,
     dates: Option<crate::Dates>,
     incoming: Vec<u8>,
@@ -66,10 +63,11 @@ impl Stream {
     /// A connection to `name` (a host name or an IP address, checked
     /// against the certificate). The TCP connection is the caller's.
     pub fn new(config: &crate::Config, name: ServerName<'static>) -> Result<Self, Error> {
-        let tls = UnbufferedClientConnection::new(config.tls.clone(), name)?;
+        let without_time = config.clock.now().is_none();
+        let settings = if without_time { &config.undated } else { &config.tls };
+        let tls = UnbufferedClientConnection::new(settings.clone(), name)?;
         let mut c = Stream {
             tls,
-            clock: config.clock.clone(),
             verifier: config.verifier.clone(),
             dates: None,
             incoming: Vec::new(),
@@ -77,7 +75,7 @@ impl Stream {
             queued: Vec::new(),
             plain: Vec::new(),
             state: State::Handshaking,
-            without_time: false,
+            without_time,
             peer_closed: false,
         };
         c.drive(); // the ClientHello
@@ -111,8 +109,9 @@ impl Stream {
         self.dates
     }
 
-    /// The certificate was checked while the clock was unknown
-    /// ([`crate::verify`]): reconnect once it is known.
+    /// The connection was begun while the clock was unknown, its
+    /// certificate checked without it ([`crate::verify`]): reconnect once
+    /// it is known.
     pub fn opened_without_time(&self) -> bool {
         self.without_time
     }
@@ -195,7 +194,6 @@ impl Stream {
                 Step::Stop => break,
                 Step::Open => {
                     if self.state == State::Handshaking {
-                        self.without_time = self.clock.now().is_none();
                         // A resumed session skipped the certificate check.
                         let full = self.tls.handshake_kind() != Some(rustls::HandshakeKind::Resumed);
                         self.dates = if full { self.verifier.last_dates() } else { None };
