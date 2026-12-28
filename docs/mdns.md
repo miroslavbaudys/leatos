@@ -322,7 +322,7 @@ services = ["_hap._tcp", "_ipp._tcp"]
   disappears within about 20 s of browsing instead of its 75-minute TTL.
 - **Answers**: PTR answers carry the instances' SRV and TXT and the
   targets' addresses; SRV targets are written uncompressed (RFC 2782); EDNS
-  sizes as the resolver (512 without, ≤ 1472 over UDP, TC when larger, whole
+  sizes as the resolver (512 without, ≤ 1232 over UDP, TC when larger, whole
   over TCP).
 - **Views**: `to` names DNS views (docs/dns-views.md), not zones: a query
   from a network or the tunnel not named is the resolver's (NXDOMAIN for

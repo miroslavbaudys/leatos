@@ -57,7 +57,7 @@ fn check_proxy(out: &[ProxyAction], query: Option<(&[u8], bool)>) {
             ProxyAction::Reply { tcp, data, .. } => {
                 let m = Message::parse(data).expect("our answer parses");
                 assert!(m.is_response());
-                assert!(data.len() <= if *tcp { 65_535 } else { 1472 });
+                assert!(data.len() <= if *tcp { 65_535 } else { 1232 });
                 if let Some((q, qtcp)) = query {
                     assert_eq!(*tcp, qtcp);
                     assert_eq!(m.id, u16::from_be_bytes([q[0], q[1]]));

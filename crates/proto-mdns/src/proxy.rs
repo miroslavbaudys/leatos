@@ -78,10 +78,10 @@ const FLUSH_MS: u64 = 1000;
 /// the 75 min of a service's PTR and TXT (RFC 6762 §10), not the SRV's own
 /// TTL (often 120 s), so a client holding the service can still resolve it.
 const HOST_SECS: u64 = 4500;
-/// Answer sizes: a datagram without EDNS, the most over UDP (one
-/// unfragmented datagram at MTU 1500), over TCP.
+/// Answer sizes: a datagram without EDNS, the most over UDP (fits every
+/// link, also over IPv6 and in a tunnel; as the resolver), over TCP.
 const MIN_UDP: usize = 512;
-const MAX_UDP: usize = 1472;
+const MAX_UDP: usize = 1232;
 const MAX_TCP: usize = 65_535;
 /// The UDP size announced in our OPT records (DNS flag day 2020).
 const EDNS_SIZE: u16 = 1232;

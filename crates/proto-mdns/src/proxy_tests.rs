@@ -393,6 +393,30 @@ fn edns_and_truncation() {
 }
 
 #[test]
+fn a_udp_answer_fits_every_link() {
+    // IPv6 leaves 1452 bytes at MTU 1500, a WireGuard tunnel 1372: a larger
+    // answer must say it is cut, so that the client asks over TCP.
+    let (mut whole, mut cut) = (0, 0);
+    for n in 20..40 {
+        let mut p = Proxy::new(config());
+        let answers = (0..n).map(|i| ptr("_ipp._tcp.local", &alloc::format!("A long printer name number {i}._ipp._tcp.local")));
+        p.observe(0, IOT, from(SPEAKER), &bytes(&response(answers.collect(), vec![])));
+        let out = p.dns_query(1000, client(), false, V_LAN, &with_edns("_ipp._tcp.iot.home.arpa", TYPE_PTR, 4096)).unwrap();
+        let ProxyAction::Reply { data, .. } = &out[0] else { panic!() };
+        assert!(data.len() <= 1232, "{n} answers: {} bytes", data.len());
+        let m = Message::parse(data).unwrap();
+        if m.flags & FLAG_TC == 0 {
+            assert_eq!(m.answers.len(), n);
+            whole += 1;
+        } else {
+            assert!(m.answers.is_empty());
+            cut += 1;
+        }
+    }
+    assert!(whole > 0 && cut > 0, "both sides of the limit: {whole} {cut}");
+}
+
+#[test]
 fn srv_target_uncompressed_in_unicast() {
     let mut p = heard();
     let out = p.dns_query(1000, client(), false, V_LAN, &dns_query("Living Room._airplay._tcp.iot.home.arpa", TYPE_SRV, 1)).unwrap();
