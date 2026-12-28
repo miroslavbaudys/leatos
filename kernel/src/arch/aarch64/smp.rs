@@ -139,7 +139,8 @@ pub fn park_others() {
         let end = crate::timer::Instant::now().checked_add(core::time::Duration::from_millis(100));
         while super::power::psci(super::power::AFFINITY_INFO, id, 0, 0) != 1 {
             if end.is_some_and(|e| crate::timer::Instant::now() >= e) {
-                crate::println!("  upgrade         : core {core} (mpidr {id:#x}) did not turn off");
+                // The core may have stopped with the console's lock held.
+                crate::fatal_println!("  upgrade         : core {core} (mpidr {id:#x}) did not turn off");
                 break;
             }
             core::hint::spin_loop();

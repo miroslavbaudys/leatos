@@ -206,7 +206,7 @@ Keep them current when you change what they describe; keep this file to the map 
   lanes (own `CARGO_TARGET_DIR` and ports each, `solo` for timing-sensitive cases). `scripts/smoke-test.sh`,
   `scripts/lab-test.sh` (+ `LAB_*` modes), feature tests `store-`, `lease-`, `cli-`, `console-`,
   `pppoe-`, `vlan-`, `live-net-`, `upgrade-`, `persist-`, `install-`, `data-`, `enlarge-`, `holdover-`,
-  `backup-`, `unifi-`, `mgmt-`, `wan-only-test.sh`, `connection-test.sh`, `wg-test.sh`; `bufferbloat.sh`,
+  `backup-`, `unifi-`, `mgmt-`, `trial-`, `wan-only-test.sh`, `connection-test.sh`, `wg-test.sh`; `bufferbloat.sh`,
   `soak-test.sh`; fuzzing `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.
 - apu4:
   - `scripts/build-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE | --backup FILE]

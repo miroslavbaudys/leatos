@@ -23,6 +23,7 @@ extern crate alloc;
 
 pub mod efi;
 pub mod multiboot2;
+pub mod place;
 pub mod x86;
 
 use alloc::vec::Vec;

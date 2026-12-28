@@ -132,6 +132,7 @@ QEMU `-append` via `QEMU_APPEND`. Those with a config field are applied by
 | `config=defaults` | – | ignore the stored config (recovery) |
 | `trial_secs=N` | – | confirm window of a trial config or kernel, default 120 (tests) |
 | `image=golden` | – | ignore stored kernels (recovery); `image=` is otherwise set by the loader / an in-RAM upgrade (docs/upgrades.md) |
+| `image_trial=0\|1` | – | set by the loader next to `image=<slot>:<seq>`: that kernel is confirmed / a trial, for one that cannot read its record (docs/upgrades.md §4) |
 
 ## Loader (`leatos-efi`, docs/uefi-and-pie.md §3)
 

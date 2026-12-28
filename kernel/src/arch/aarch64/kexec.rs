@@ -1,6 +1,6 @@
 //! In-RAM upgrade (aarch64): enter a new kernel without firmware.
 //! `crate::upgrade` validates and flattens the image into the staging
-//! area; [`exec`] then
+//! area; [`lay_out`] and [`enter`] then
 //!
 //! 1. builds Multiboot2 boot information (the command line, the memory
 //!    map saved by [`save`] during discovery) in the scratch area and copies
@@ -41,6 +41,8 @@ struct BootFacts {
     mmap_len: usize,
     /// The DTB (start, length), passed on in x0 and never a load target.
     dtb: (u64, u64),
+    /// RAM the firmware keeps ([`crate::platform::BootInfo::reserved`]).
+    reserved: [Option<(usize, usize)>; crate::platform::MAX_RESERVED],
 }
 
 static FACTS: Once<BootFacts> = Once::new();
@@ -53,14 +55,20 @@ unsafe extern "C" {
 }
 
 /// During discovery: the memory map (from Multiboot2 info, or the DTB's
-/// RAM region as one available entry) and the DTB this kernel keeps.
-pub(super) fn save(mmap: &[MmapEntry], dtb: Option<(usize, usize)>) {
+/// RAM region as one available entry), the DTB this kernel keeps and the
+/// RAM the firmware does.
+pub(super) fn save(
+    mmap: &[MmapEntry],
+    dtb: Option<(usize, usize)>,
+    reserved: [Option<(usize, usize)>; crate::platform::MAX_RESERVED],
+) {
     FACTS.call_once(|| {
         let n = mmap.len().min(MAX_MMAP);
         let mut f = BootFacts {
             mmap: [(0, 0, 0); MAX_MMAP],
             mmap_len: n,
             dtb: dtb.map_or((0, 0), |(a, l)| (a as u64, l as u64)),
+            reserved,
         };
         f.mmap[..n].copy_from_slice(&mmap[..n]);
         f
@@ -68,12 +76,13 @@ pub(super) fn save(mmap: &[MmapEntry], dtb: Option<(usize, usize)>) {
 }
 
 /// Is `[start, start + len)` inside one available region and clear of the
-/// DTB?
+/// DTB and of what the firmware reserves?
 pub fn is_free_ram(start: u64, len: u64) -> bool {
     FACTS.get().is_some_and(|f| {
-        let (d, dl) = f.dtb;
-        let clear = dl == 0 || start + len <= d || d + dl <= start;
-        clear
+        let reserved = f.reserved.iter().flatten().map(|&(a, l)| (a as u64, l as u64));
+        core::iter::once(f.dtb)
+            .chain(reserved)
+            .all(|(a, l)| l == 0 || start + len <= a || a + l <= start)
             && f.mmap[..f.mmap_len]
                 .iter()
                 .any(|&(b, l, t)| t == 1 && b <= start && start + len <= b + l)
@@ -82,13 +91,24 @@ pub fn is_free_ram(start: u64, len: u64) -> bool {
 
 const SCRATCH_TRAMPOLINE: usize = 0;
 const SCRATCH_INFO: usize = 4096;
-/// Scratch space [`exec`] needs (trampoline, boot information).
+/// Scratch space [`lay_out`] needs (trampoline, boot information).
 pub const SCRATCH_SIZE: usize = SCRATCH_INFO + 64 * 1024;
 
-/// Copy `flat` to physical `dst`, enter it at `entry` with `cmdline`.
+/// What [`enter`] needs, laid out by [`lay_out`].
+pub struct Next {
+    flat: (u64, u64),
+    dst: u64,
+    entry: u64,
+    scratch: u64,
+    dtb: u64,
+}
+
+/// Prepare to copy `flat` to physical `dst` and enter it at `entry` with
+/// `cmdline`: all of the work that allocates, prints or takes a lock, while
+/// the other cores still run. Leaves this core's interrupts off.
 /// `scratch`: [`SCRATCH_SIZE`] bytes, page aligned, outside
 /// `[dst, dst + flat.len())` and outside `flat`.
-pub fn exec(flat: &[u8], dst: u64, entry: u64, cmdline: &str, scratch: &mut [u8]) -> ! {
+pub fn lay_out(flat: &[u8], dst: u64, entry: u64, cmdline: &str, scratch: &mut [u8]) -> Next {
     let base = scratch.as_ptr() as u64;
     assert!(scratch.len() >= SCRATCH_SIZE && base.is_multiple_of(4096));
     assert!(
@@ -128,7 +148,14 @@ pub fn exec(flat: &[u8], dst: u64, entry: u64, cmdline: &str, scratch: &mut [u8]
         "kexec: source and destination must be 16-byte aligned"
     );
     crate::println!("  upgrade         : jumping to {entry:#x} ({} bytes at {dst:#x})", flat.len());
-    let ranges: [(u64, u64); 2] = [(flat.as_ptr() as u64, len), (base, SCRATCH_SIZE as u64)];
+    Next { flat: (flat.as_ptr() as u64, len), dst, entry, scratch: base, dtb: facts.dtb.0 }
+}
+
+/// Copy and enter the kernel [`lay_out`] prepared. The other cores are
+/// stopped, maybe holding locks: nothing here takes one.
+pub fn enter(next: Next) -> ! {
+    let Next { flat: (flat, len), dst, entry, scratch: base, dtb } = next;
+    let ranges: [(u64, u64); 2] = [(flat, len), (base, SCRATCH_SIZE as u64)];
     // SAFETY: never returns. Both ranges (mapped) are cleaned and
     // invalidated to the point of coherency, so memory holds everything the
     // trampoline reads; it handles the destination itself (kexec.S). Then
@@ -171,11 +198,11 @@ pub fn exec(flat: &[u8], dst: u64, entry: u64, cmdline: &str, scratch: &mut [u8]
             "br x7",
             in("x6") ranges.as_ptr(),
             in("x7") base + SCRATCH_TRAMPOLINE as u64,
-            in("x0") flat.as_ptr() as u64,
+            in("x0") flat,
             in("x1") dst,
             in("x2") len,
             in("x3") entry,
-            in("x4") facts.dtb.0,
+            in("x4") dtb,
             in("x5") base + SCRATCH_INFO as u64,
             // x9..x15: scratch; never returns, so nothing to declare.
             options(noreturn)

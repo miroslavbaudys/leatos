@@ -79,7 +79,7 @@ pub fn discover(boot_arg: usize) -> Result<BootInfo, &'static str> {
         info.ram_extra = crate::platform::free_banks(info.ram_extra, &si.mmap[..si.mmap_len]);
         info.module = si.module;
         info.firmware = ("dtb + multiboot2 info", info.firmware.1, info.firmware.2);
-        kexec::save(&si.mmap[..si.mmap_len], info.keep);
+        kexec::save(&si.mmap[..si.mmap_len], info.keep, info.reserved);
     } else {
         let mut mmap = [(0, 0, 0); 1 + crate::platform::MAX_RAM_EXTRA];
         let banks = core::iter::once(info.ram).chain(info.ram_extra.into_iter().flatten());
@@ -88,7 +88,7 @@ pub fn discover(boot_arg: usize) -> Result<BootInfo, &'static str> {
             *e = (s as u64, l as u64, 1);
             n += 1;
         }
-        kexec::save(&mmap[..n], info.keep);
+        kexec::save(&mmap[..n], info.keep, info.reserved);
     }
     mmu::boot_map_ram(info.ram.0, info.ram.1);
     for (s, l) in info.ram_extra.into_iter().flatten() {

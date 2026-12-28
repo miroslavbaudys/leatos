@@ -693,6 +693,7 @@ impl Mgmt {
                 println!("  mgmt            : trial {what} confirmed");
                 if *area == upgrade::AREA {
                     self.image_trial = None;
+                    upgrade::confirmed();
                 } else {
                     self.trial = None;
                 }
@@ -1326,7 +1327,10 @@ impl Mgmt {
                 "CRC mismatch: received {:08x}, header says {want:08x}",
                 c.crc
             )),
-            _ => upgrade::prepare(staging, len).and_then(|p| match crate::arch::kexec::unavailable() {
+            // Not for a stored kernel: it gets the boot partition's command line.
+            _ => if route == Route::UpgradePersist { Ok(()) } else { upgrade::check_cmdline(&cmdline) }
+                .and_then(|()| upgrade::prepare(staging, len))
+                .and_then(|p| match crate::arch::kexec::unavailable() {
                 Some(why) if route != Route::UpgradePersist => {
                     Err(format!("in-RAM upgrade unavailable: {why}; a persistent upgrade works (it reboots)"))
                 }

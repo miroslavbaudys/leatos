@@ -181,13 +181,15 @@ Done (step 2):
   relocatable image, only keeping `lo % align`, only inside `[min, max)`. Host tests; the
   `boot_image` fuzz target rebases every accepted plan (inside the range, offsets and alignment
   kept, the same flat bytes).
-- `upgrade::prepare` → `choose_base`: default the link address (no behaviour change);
+- `upgrade::prepare` → `choose_base` → `boot_image::place`: default where the running kernel is,
+  else the link address, else the lowest free 2 MiB step of all RAM (the Pi's is below the link
+  address);
   `kexec_base=0x<hex>|random` (docs/boot-arguments.md) moves a relocatable kernel. The target
   ends below the staging area (which holds the copy source and the trampoline, so `kexec.S`'s
   "source above destination" holds unchanged) and below 4 GiB, and must be available RAM in the
-  firmware's map (`arch::kexec::is_free_ram`). `random`: a random free 2 MiB step above the link
-  address, never the link address itself. For a kernel that is not relocatable the argument is
-  logged and ignored.
+  firmware's map and not reserved in the device tree (`arch::kexec::is_free_ram`). `random`: a
+  random free 2 MiB step, never the link address or the running kernel's place. For a kernel that
+  is not relocatable the argument is logged and ignored (its link address must be free as ever).
 - `boot.S` stores its offset in `kernel_load_offset` (`arch::load_offset()`); the boot log prints
   `kernel : <start>..<end> (linked at …, offset +…)`.
 - `upgrade-test.sh`: upgrade 1 at offset 0, upgrade 2 with `kexec_base=random` (first run: +82

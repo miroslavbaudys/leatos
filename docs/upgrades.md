@@ -41,7 +41,7 @@ before the config is loaded and before any NIC is brought up,
 | Boot argument `image=` | Meaning |
 |---|---|
 | (none) | this is the boot partition's kernel: act as the loader |
-| `A:<seq>`, `B:<seq>` | entered by the loader from that record (added by the loader) |
+| `A:<seq>`, `B:<seq>` | entered by the loader from that record (added by the loader, with `image_trial=1` for a trial, else `=0`) |
 | `ram` | entered by an in-RAM upgrade (added by `POST /api/upgrade`): no loading |
 | `golden` | ignore stored kernels (recovery; the second Limine menu entry) |
 
@@ -111,7 +111,9 @@ each other's previous record.
 | triple fault | CPU reset → rolled back |
 | hang, any core | cross-core watchdog or the hardware watchdog resets → rolled back |
 | hang before its watchdog starts | the hardware watchdog the loader armed (the probe keeps a running timer running) |
-| boots, but no network or web interface | nobody confirms → reboot after `trial_secs` → rolled back |
+| boots, but no network or web interface | nobody confirms → reboot after `trial_secs` → rolled back; without a network card `upgrade::spawn_deadline` does it |
+| boots, but cannot read the store | it cannot find its record, so nobody can confirm it → the same reboot (also when an older loader gave no `image_trial=`) |
+| the command line has no room for `image=` (1024 bytes) | not the kernel's fault: not entered, the trial is left alone |
 | power cut, reset by hand | booted bit set → rolled back |
 | power cut while it is stored | header written last → the previous kernel |
 | corrupt record | CRC fails → the previous record, or the boot partition's kernel |

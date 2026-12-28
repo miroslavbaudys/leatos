@@ -199,6 +199,7 @@ pub fn kmain(boot_arg: usize) -> ! {
         executor::spawn_on(smp::online() - 1, Priority::Service, "console", cli::console_only());
         fan::spawn(smp::online() - 1);
     }
+    upgrade::spawn_deadline(has_net);
     // Kept for `pci::stop_bus_masters` before an in-RAM upgrade.
     pci::keep(pci);
     watchdog::start(hw_watchdog);

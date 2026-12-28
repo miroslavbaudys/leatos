@@ -876,6 +876,13 @@ direction moved under 1 Mbit/s.
   `LEATOS_BOOT=uefi`: every case under OVMF (ISO built with `--uefi`; the installer and the
   installed disk must come up through `leatos-efi`; `stick` boots the ISO through its EFI
   partition). The `corrupt` control flips every copy of the install image.
+- `scripts/trial-test.sh` (also `LEATOS_ARCH=x86_64`; under a minute, a QEMU per case at once):
+  what a trial kernel cannot do itself. Without a network card, or unable to read the store (also
+  with a loader that says no `image_trial=`), it reboots after `trial_secs` and is rolled back;
+  controls: confirmed kernels stay up. A command line with no room for `image=`: the boot
+  partition's kernel runs and the trial stays; an `X-Cmdline` too long gets 422 (control: 900 bytes
+  run). aarch64: `kexec_base=` in memory the device tree reserves gets 422 (control: 4 MiB on).
+  Before the fixes (2026-12-28) each of these failed. `TRIAL_TEST_KERNEL=elf`: another kernel.
 - `scripts/persist-test.sh` (also `QEMU_STORE_BUS=sd`): persistent upgrades, confirm, rollbacks
   (panic, hang, no confirm, revert, kill), `image=golden`, corrupt record. Negative control
   `PERSIST_TEST_CONTROL=no-confirm`. After the panicking trial, the confirmed kernel's previous

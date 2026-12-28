@@ -11,6 +11,7 @@
 #![no_main]
 
 use boot_image::efi::{self, Place};
+use boot_image::place::{Room, Want, place};
 use boot_image::{multiboot2, parse};
 use libfuzzer_sys::fuzz_target;
 
@@ -63,6 +64,22 @@ fuzz_target!(|data: &[u8]| {
                     assert!(free.iter().any(|&(b, l)| b <= p.lo && p.hi <= b.saturating_add(l)), "{p:?} not in {free:?}");
                     assert_eq!(p.len(), plan.len());
                     assert!(plan.relocatable || p.lo == plan.lo, "a fixed kernel moved: {p:?}");
+                }
+            }
+            // A kexec's placement: free, in the room, `Random` elsewhere.
+            let here = MIN + (u64::from(crc >> 8 & 63) << 21);
+            let is_free = |at: u64, len: u64| free.iter().any(|&(b, l)| b <= at && at + len <= b + l);
+            let at = MIN + (u64::from(crc % 64) << 21);
+            for want in [None, Some(Want::At(at)), Some(Want::Random(u64::from(crc)))] {
+                if let Ok(p) = place(plan.clone(), Room { min: MIN, max: MAX, here }, want, is_free) {
+                    assert!(is_free(p.lo, p.hi - p.lo) && p.len() == plan.len(), "{p:?}");
+                    assert!(plan.relocatable || p.lo == plan.lo, "a fixed kernel moved: {p:?}");
+                    assert!(!plan.relocatable || MIN <= p.lo && p.hi <= MAX, "{p:?}");
+                    match want.filter(|_| plan.relocatable) {
+                        Some(Want::At(at)) => assert_eq!(p.lo, at),
+                        Some(Want::Random(_)) => assert!(p.lo != plan.lo && p.lo != here, "{p:?}"),
+                        None => {}
+                    }
                 }
             }
             // Targets from the input: aligned, misaligned, out of range.

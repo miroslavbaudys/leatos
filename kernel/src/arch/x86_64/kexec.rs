@@ -1,6 +1,6 @@
 //! In-RAM upgrade (x86_64): enter a new kernel the way a Multiboot2 loader
 //! would, without firmware. `crate::upgrade` validates and flattens the
-//! image into the staging area; [`exec`] then
+//! image into the staging area; [`lay_out`] and [`enter`] then
 //!
 //! 1. builds Multiboot2 boot information from what this kernel was booted
 //!    with (memory map, RSDP and framebuffer, saved by [`save`] during
@@ -69,13 +69,23 @@ pub(super) fn save(mmap: &[MmapEntry], rsdp: &[u8], framebuffer: Option<multiboo
 const SCRATCH_TABLES: usize = 0;
 const SCRATCH_TRAMPOLINE: usize = 6 * 4096;
 const SCRATCH_INFO: usize = 8 * 4096;
-/// Scratch space [`exec`] needs (page tables, trampoline, boot information).
+/// Scratch space [`lay_out`] needs (page tables, trampoline, boot information).
 pub const SCRATCH_SIZE: usize = SCRATCH_INFO + 64 * 1024;
 
-/// Copy `flat` to physical `dst`, enter it at `entry` with `cmdline`.
+/// What [`enter`] needs, laid out by [`lay_out`].
+pub struct Next {
+    flat: (u64, u64),
+    dst: u64,
+    entry: u64,
+    scratch: u64,
+}
+
+/// Prepare to copy `flat` to physical `dst` and enter it at `entry` with
+/// `cmdline`: all of the work that allocates, prints or takes a lock, while
+/// the other cores still run. Leaves this core's interrupts off.
 /// `scratch`: [`SCRATCH_SIZE`] bytes, page aligned, below 4 GiB, outside
 /// `[dst, dst + flat.len())` and outside `flat`.
-pub fn exec(flat: &[u8], dst: u64, entry: u64, cmdline: &str, scratch: &mut [u8]) -> ! {
+pub fn lay_out(flat: &[u8], dst: u64, entry: u64, cmdline: &str, scratch: &mut [u8]) -> Next {
     let base = scratch.as_ptr() as u64;
     assert!(scratch.len() >= SCRATCH_SIZE && base.is_multiple_of(4096));
     assert!(base + SCRATCH_SIZE as u64 <= 1 << 32 && entry < 1 << 32);
@@ -134,6 +144,13 @@ pub fn exec(flat: &[u8], dst: u64, entry: u64, cmdline: &str, scratch: &mut [u8]
         "  upgrade         : jumping to {entry:#x} ({} bytes at {dst:#x})",
         flat.len()
     );
+    Next { flat: (flat.as_ptr() as u64, len), dst, entry, scratch: base }
+}
+
+/// Copy and enter the kernel [`lay_out`] prepared. The other cores are
+/// stopped, maybe holding locks: nothing here takes one.
+pub fn enter(next: Next) -> ! {
+    let Next { flat: (flat, len), dst, entry, scratch: base } = next;
     // SAFETY: never returns. The new page tables identity-map all of the
     // low 4 GiB, including the code running now (the kernel image), its
     // stack, the staging area and the destination; the trampoline then runs
@@ -146,9 +163,9 @@ pub fn exec(flat: &[u8], dst: u64, entry: u64, cmdline: &str, scratch: &mut [u8]
             "jmp {tramp}",
             pt = in(reg) base + SCRATCH_TABLES as u64,
             tramp = in(reg) base + SCRATCH_TRAMPOLINE as u64,
-            in("rdi") flat.as_ptr() as u64,
+            in("rdi") flat,
             in("rsi") dst,
-            in("rdx") flat.len() as u64,
+            in("rdx") len,
             in("rcx") entry,
             in("r8") base + SCRATCH_INFO as u64,
             options(noreturn)

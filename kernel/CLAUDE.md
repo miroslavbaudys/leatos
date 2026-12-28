@@ -52,7 +52,7 @@ Boot arguments: docs/boot-arguments.md.
   - x86_64: load address by call/pop; the AP trampoline's kernel addresses filled in by `smp.rs`.
     `kexec` loads the next kernel where this one runs (else the link address, else the lowest
     free step, all checked against the memory map; `kexec_base=` elsewhere,
-    `upgrade::choose_base`). Entered by `leatos-efi` (efi/) under UEFI like a Multiboot2 loader.
+    `boot_image::place`). Entered by `leatos-efi` (efi/) under UEFI like a Multiboot2 loader.
   - aarch64: `adr_l`; relocation with the MMU off, then stale cache lines invalidated; `-z
     notext` (precompiled `core`), relocations into `.text` park; early map = the kernel's and
     the DTB's GiB, the RAM banks after discovery (`arch::mmu::boot_map_ram`). An arm64 Image
@@ -356,4 +356,7 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
     after the store, before `config::load`) makes the boot partition's kernel the loader: it enters
     the current stored kernel (`image=<slot>:<seq>` added), marks trials booted and rolls back one
     found already booted. `image=golden` skips it, `image=ram` marks an in-RAM upgrade.
-  - Confirm/revert via `/api/upgrade/confirm|revert`, else reverted after `trial_secs`.
+  - Confirm/revert via `/api/upgrade/confirm|revert`, else reverted after `trial_secs`: by `Mgmt`,
+    or by `spawn_deadline` where that cannot (no NIC, the record not readable).
+  - Jump: `arch::kexec::lay_out` (allocates, prints) runs before the other cores are stopped,
+    `enter` after: a stopped core keeps the locks it holds, so nothing there may take one.

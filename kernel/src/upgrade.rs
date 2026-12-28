@@ -49,6 +49,8 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use boot_image::LoadPlan;
+use boot_image::place::{Room, Want};
+use core::sync::atomic::{AtomicBool, Ordering};
 use config_store::{FLAG_BOOTED, FLAG_TRIAL, RecordHeader, Slot};
 use spin::Once;
 
@@ -66,9 +68,9 @@ const MIN_LOAD: u64 = 1 << 20;
 /// The next kernel ends below this: it is entered in 32-bit mode, and
 /// `boot.S` identity-maps only 0..4 GiB.
 const MAX_LOAD: u64 = 1 << 32;
-/// `kexec_base=random` moves the kernel in steps of this (keeps any
-/// alignment up to a 2 MiB page).
-const RANDOM_STEP: u64 = 2 << 20;
+/// A trial's web interface reverts it after `trial_secs`; [`spawn_deadline`]
+/// waits this much longer for it (a store operation may be running).
+const GRACE_SECS: u64 = 30;
 const PAGE: usize = 4096;
 
 /// A validated image, laid out and ready to enter.
@@ -131,70 +133,37 @@ pub fn prepare(staging: &mut [u8], len: usize) -> Result<Prepared, String> {
     })
 }
 
-/// Where the next kernel goes, below `max` (the staging area, which holds
-/// the copy source and the trampoline), always in RAM the firmware calls
-/// available. Default: a position-independent kernel where this one runs
-/// (the loader chose that place, with room for the heap after it: under
-/// UEFI the free RAM at the link address can be a few MiB), else at the
-/// link address, else the lowest free 2 MiB step; a kernel that is not
-/// position independent only at its link address. `kexec_base=` moves a
-/// position-independent kernel to an address or a random free step. Never
-/// over the persistent log (`mm::heap::pstore_spot`).
-/// Refusals keep the upgrade from happening.
-fn choose_base(
-    plan: LoadPlan,
-    max: u64,
-    want: Option<config::KexecBase>,
-) -> Result<LoadPlan, String> {
-    // Free RAM, and not the persistent log's place (the next kernel reads
-    // the log there: `mm::heap::pstore_spot`).
+/// Where the next kernel goes ([`boot_image::place`]), below `max` (the
+/// staging area, which holds the copy source and the trampoline): in RAM the
+/// firmware calls available and does not reserve, never over the persistent
+/// log (the next kernel reads it there: `mm::heap::pstore_spot`).
+/// `kexec_base=` moves a position-independent kernel to an address or a
+/// random free step. Refusals keep the upgrade from happening.
+fn choose_base(plan: LoadPlan, max: u64, want: Option<config::KexecBase>) -> Result<LoadPlan, String> {
     let pstore = crate::mm::heap::pstore_reserved();
-    let free = |p: &LoadPlan| {
-        arch::kexec::is_free_ram(p.lo, p.hi - p.lo)
-            && pstore.is_none_or(|(at, len)| p.hi <= at as u64 || p.lo >= (at + len) as u64)
+    let free = |at: u64, len: u64| {
+        arch::kexec::is_free_ram(at, len)
+            && pstore.is_none_or(|(log, n)| at + len <= log as u64 || at >= (log + n) as u64)
     };
-    let refused = |e| format!("kexec_base: {e:?}");
-    // 2 MiB steps above the link address that fit below `max`.
-    let (lo, hi) = (plan.lo, plan.hi);
-    let steps = move || (1..=max.saturating_sub(hi) / RANDOM_STEP).map(move |i| lo + i * RANDOM_STEP);
-    match want {
-        None if plan.relocatable => {
-            let here = crate::mm::sym::kernel_start() as u64;
-            core::iter::once(here)
-                .chain([plan.lo])
-                .chain(steps())
-                .filter_map(|lo| plan.rebase(lo, MIN_LOAD, max).ok())
-                .find(free)
-                .ok_or_else(|| "no free RAM for the next kernel".into())
-        }
-        None if free(&plan) => Ok(plan),
-        None => Err(format!("load address {:#x} is not free RAM (kernel not position independent)", plan.lo)),
-        Some(_) if !plan.relocatable => {
-            println!("  upgrade         : kexec_base= ignored: the kernel is not position independent");
-            Ok(plan)
-        }
-        Some(config::KexecBase::At(lo)) => {
-            let moved = plan.rebase(lo, MIN_LOAD, max).map_err(refused)?;
-            if !free(&moved) {
-                return Err(format!("kexec_base={lo:#x}: not available RAM"));
-            }
-            Ok(moved)
-        }
-        Some(config::KexecBase::Random) => {
-            // Start at a random step and take the first in free RAM.
-            let slots = steps().count() as u64;
-            if slots == 0 {
-                return Err("kexec_base=random: no room above the link address".into());
-            }
-            let first = (crate::entropy::u64() % slots) as usize;
-            steps()
-                .skip(first)
-                .chain(steps().take(first))
-                .filter_map(|lo| plan.rebase(lo, MIN_LOAD, max).ok())
-                .find(free)
-                .ok_or_else(|| "kexec_base=random: no free place".into())
-        }
+    if want.is_some() && !plan.relocatable {
+        println!("  upgrade         : kexec_base= ignored: the kernel is not position independent");
     }
+    let want = want.map(|w| match w {
+        config::KexecBase::At(at) => Want::At(at),
+        config::KexecBase::Random => Want::Random(crate::entropy::u64()),
+    });
+    let here = crate::mm::sym::kernel_start() as u64;
+    boot_image::place::place(plan, Room { min: MIN_LOAD, max, here }, want, free)
+}
+
+/// A kernel takes a command line of at most this many bytes
+/// (`platform::pvh::copy_cmdline`): a longer one is never handed over.
+pub fn check_cmdline(cmdline: &str) -> Result<(), String> {
+    let (len, max) = (cmdline.len(), crate::platform::pvh::MAX_CMDLINE);
+    if len > max {
+        return Err(format!("command line of {len} bytes, at most {max} (with image=)"));
+    }
+    Ok(())
 }
 
 /// Enter the prepared image. Devices must already be quiet: NICs dropped,
@@ -202,11 +171,14 @@ fn choose_base(
 pub fn exec(staging: &'static mut [u8], p: Prepared, cmdline: &str) -> ! {
     let (head, scratch) = staging.split_at_mut(p.scratch_at);
     let flat = &head[p.flat_at..p.flat_at + p.plan.len()];
+    // All that takes a lock (the heap, the console, the interrupt
+    // controller) comes first: a core stopped below keeps what it holds.
+    let next = arch::kexec::lay_out(flat, p.plan.lo, p.plan.entry, cmdline, scratch);
+    crate::watchdog::pet_now();
     // The other cores must not run while the kernel is overwritten.
     crate::smp::stop_others();
     arch::smp::park_others();
-    crate::watchdog::pet_now();
-    arch::kexec::exec(flat, p.plan.lo, p.plan.entry, cmdline, scratch)
+    arch::kexec::enter(next)
 }
 
 /// Stop devices before a kexec (the store disk, PCI bus mastering)?
@@ -240,6 +212,36 @@ static TRIAL: Once<(Slot, RecordHeader)> = Once::new();
 
 pub fn source() -> &'static str {
     SOURCE.get().map_or("boot partition", |s| s.as_str())
+}
+
+/// Nobody confirmed this kernel yet, as far as it knows: [`spawn_deadline`].
+static UNCONFIRMED: AtomicBool = AtomicBool::new(false);
+
+/// The web interface confirmed this kernel.
+pub fn confirmed() {
+    UNCONFIRMED.store(false, Ordering::Release);
+}
+
+/// A trial kernel's time limit, whatever else works: without a network card
+/// no web interface runs (`has_net`) that would revert it, and without its
+/// record (the store unreadable) that one does not know of the trial. The
+/// record is marked booted, so after the reset the loader rolls back.
+pub fn spawn_deadline(has_net: bool) {
+    if !UNCONFIRMED.load(Ordering::Acquire) {
+        return;
+    }
+    let grace = if has_net && trial().is_some() { GRACE_SECS } else { 0 };
+    let secs = config::trial_secs() + grace;
+    crate::executor::spawn_on(0, crate::executor::Priority::Service, "trial", async move {
+        crate::timer::sleep(core::time::Duration::from_secs(secs)).await;
+        if UNCONFIRMED.load(Ordering::Acquire) {
+            println!("  image           : trial kernel not confirmed within {secs} s: rebooting");
+            crate::watchdog::stop();
+            crate::drivers::rpi_firmware::before_reset();
+            crate::pstore::end(crate::pstore::End::Reboot);
+            arch::power::reset();
+        }
+    });
 }
 
 /// The trial kernel this boot runs, if it is one.
@@ -279,7 +281,9 @@ pub fn boot(store: Option<&mut Store>, pci: Option<&mut crate::pci::Pci>, hw: &m
 }
 
 /// This kernel was entered by the loader: `v` = `A:<seq>`. Find out
-/// whether it is a trial (the loader marked it booted).
+/// whether it is a trial (the loader marked it booted, and says so with
+/// `image_trial=`). If the record cannot be read it counts as one, unless
+/// the loader said no: a kernel that has lost its disk must not stay.
 fn from_store(store: Option<&mut Store>, v: &str) {
     let parsed = v.split_once(':').and_then(|(s, q)| {
         let slot = match s {
@@ -292,20 +296,44 @@ fn from_store(store: Option<&mut Store>, v: &str) {
     let Some((slot, seq)) = parsed else {
         return set_source(format!("unknown (image={v})"));
     };
-    let h = store.and_then(|st| block_on(st.header(AREA, slot)).ok().flatten());
+    let h = match store {
+        None => Err(String::from("no store")),
+        Some(st) => {
+            let mut r = block_on(st.header(AREA, slot));
+            for _ in 0..2 {
+                if r.is_err() {
+                    r = block_on(st.header(AREA, slot));
+                }
+            }
+            match r {
+                Ok(h) => h.filter(|h| h.seq == seq).ok_or_else(|| String::from("record no longer in the store")),
+                Err(e) => Err(format!("record not readable: {e}")),
+            }
+        }
+    };
     // The source stays true for the whole boot; whether it is still a
     // trial is `trial()` (cleared by a confirm), not part of this text.
     let what = match h {
-        Some(h) if h.seq == seq && h.is_trial() => {
+        Ok(h) if h.is_trial() => {
             TRIAL.call_once(|| (slot, h));
+            UNCONFIRMED.store(true, Ordering::Release);
             println!(
                 "  image           : trial kernel: confirm within {} s or it is rolled back",
                 config::trial_secs()
             );
-            ""
+            String::new()
         }
-        Some(h) if h.seq == seq => "",
-        _ => ", record no longer in the store",
+        Ok(_) => String::new(),
+        Err(why) => {
+            if config::arg_of("image_trial") != Some("0") {
+                UNCONFIRMED.store(true, Ordering::Release);
+                println!(
+                    "  image           : {why}: taken for a trial that cannot be confirmed: reboot in {} s",
+                    config::trial_secs()
+                );
+            }
+            format!(", {why}")
+        }
     };
     set_source(format!("store (slot {}, seq {seq}{what})", slot_name(slot)));
 }
@@ -343,6 +371,12 @@ fn chain_load(store: &mut Store, mut pci: Option<&mut crate::pci::Pci>, hw: &mut
             reverted = Some(h.seq);
             continue;
         }
+        // Before the trial is marked booted: the next kernel is not to blame.
+        let cmdline = with_arg(config::bootargs(), "image", &format!("{name}:{}", h.seq));
+        let cmdline = with_arg(&cmdline, "image_trial", if h.is_trial() { "1" } else { "0" });
+        if let Err(e) = check_cmdline(&cmdline) {
+            return format!("stored kernel slot {name} seq {} not entered: {e}{}", h.seq, note(reverted));
+        }
         let Some(staging) = crate::mm::heap::take_staging() else {
             return String::from("no staging area");
         };
@@ -378,7 +412,6 @@ fn chain_load(store: &mut Store, mut pci: Option<&mut crate::pci::Pci>, hw: &mut
                 continue;
             }
         }
-        let cmdline = with_arg(config::bootargs(), "image", &format!("{name}:{}", h.seq));
         println!(
             "  image           : entering the stored kernel (slot {name}, seq {}{}): {}{}",
             h.seq,
