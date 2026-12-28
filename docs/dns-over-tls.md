@@ -120,7 +120,7 @@ LAN client ──UDP 53──> Resolver (zone → cache → upstream)
   61000).
 - **Large answers**: over TCP an answer may be up to 64 KiB. Answers to
   LAN clients are cut to the client's EDNS size (512 without EDNS, at most
-  1472: one datagram) with TC set (`proto_dns::wire::fit`).
+  1232: one datagram on any link) with TC set (`proto_dns::wire::fit`).
 
 ## The clock before SNTP
 

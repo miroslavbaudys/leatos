@@ -220,6 +220,14 @@ impl Cache {
         f
     }
 
+    /// Remove the entries whose answer `keep` turns down.
+    pub fn retain(&mut self, keep: impl Fn(&Key, &[u8]) -> bool) {
+        let drop: Vec<Key> = self.entries.iter().filter(|(k, e)| !keep(k, &e.response)).map(|(k, _)| k.clone()).collect();
+        for k in &drop {
+            self.remove(k);
+        }
+    }
+
     fn remove(&mut self, q: &Key) {
         if let Some(e) = self.entries.remove(q) {
             self.by_expiry.remove(&(e.expires_ms, q.clone()));
@@ -239,21 +247,21 @@ impl Cache {
         if wire::is_truncated(response) {
             return;
         }
-        let ttl = match (h.rcode(), h.ancount) {
-            (wire::RCODE_NOERROR, n) if n > 0 => recs
-                .iter()
-                .filter(|r| r.section == 0)
-                .map(|r| r.ttl)
-                .min()
-                .unwrap_or(0),
-            (wire::RCODE_NOERROR | wire::RCODE_NXDOMAIN, _) => recs
-                .iter()
-                .find(|r| r.section == 1 && r.rtype == wire::TYPE_SOA)
-                .map(|r| r.ttl)
-                .unwrap_or(DEFAULT_NEGATIVE_TTL),
+        let answers = || recs.iter().filter(|r| r.section == 0);
+        // CNAMEs that lead to no record of the type asked for are a
+        // negative answer (RFC 2308 §2.2) that holds as long as they do.
+        let qtype = q.question.qtype;
+        let positive = answers().any(|r| r.rtype == qtype || qtype == wire::TYPE_ANY);
+        let negative = match h.rcode() {
+            wire::RCODE_NOERROR if positive => None,
+            wire::RCODE_NOERROR | wire::RCODE_NXDOMAIN => Some(
+                recs.iter()
+                    .find(|r| r.section == 1 && r.rtype == wire::TYPE_SOA)
+                    .map_or(DEFAULT_NEGATIVE_TTL, |r| wire::negative_ttl(response, r)),
+            ),
             _ => return, // never cache SERVFAIL, REFUSED, …
-        }
-        .min(MAX_TTL);
+        };
+        let ttl = answers().map(|r| r.ttl).chain(negative).min().unwrap_or(0).min(MAX_TTL);
         if ttl == 0 {
             return;
         }
@@ -359,6 +367,14 @@ impl Cache {
             && let Some(e) = self.entries.get_mut(q)
         {
             e.failed_until_ms = now_ms + FAILURE_RECHECK_MS;
+        }
+    }
+
+    /// Forget what [`Self::mark_failed`] noted: there are other servers to
+    /// ask now.
+    pub fn clear_failed(&mut self) {
+        for e in self.entries.values_mut() {
+            e.failed_until_ms = 0;
         }
     }
 

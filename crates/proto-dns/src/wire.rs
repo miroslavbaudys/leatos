@@ -6,7 +6,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::net::{Ipv4Addr, Ipv6Addr};
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 pub const HEADER_LEN: usize = 12;
 const MAX_POINTERS: usize = 16;
@@ -18,6 +18,9 @@ pub const TYPE_SOA: u16 = 6;
 pub const TYPE_PTR: u16 = 12;
 pub const TYPE_AAAA: u16 = 28;
 pub const TYPE_OPT: u16 = 41;
+pub const TYPE_DS: u16 = 43;
+/// QTYPE "*": every type.
+pub const TYPE_ANY: u16 = 255;
 pub const CLASS_IN: u16 = 1;
 
 /// [`answer_cnames`] reads at most this many: a chain is a few names long,
@@ -30,12 +33,16 @@ pub const RCODE_SERVFAIL: u8 = 2;
 pub const RCODE_NXDOMAIN: u8 = 3;
 pub const RCODE_NOTIMP: u8 = 4;
 pub const RCODE_REFUSED: u8 = 5;
+/// Of these, the upper bits are in the OPT record ([`has_extended_rcode`]).
+const RCODE_BADVERS: u16 = 16;
 
 const FLAG_QR: u16 = 0x8000;
 const FLAG_AA: u16 = 0x0400;
 const FLAG_TC: u16 = 0x0200;
 const FLAG_RD: u16 = 0x0100;
 const FLAG_RA: u16 = 0x0080;
+/// Authentic Data: in a query, the client wants to know (RFC 6840 §5.7).
+const FLAG_AD: u16 = 0x0020;
 /// Checking Disabled (RFC 4035 §3.2.2): the client validates itself and
 /// wants answers that failed validation upstream too.
 const FLAG_CD: u16 = 0x0010;
@@ -301,6 +308,69 @@ pub fn with_edns_size(query: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The query sent upstream for `query` (its question ends at `q_end`): the
+/// question as the client spelled it, and an OPT record of our own. Of the
+/// client's query only CD, AD and DO go along: the answer is cached for
+/// everyone, so nothing else may shape it (RD off, EDNS options such as
+/// Client Subnet, another EDNS version, further records).
+pub fn upstream_query(query: &[u8], q_end: usize, id: u16) -> Vec<u8> {
+    let flags = Header::parse(query).map_or(0, |h| h.flags & (FLAG_CD | FLAG_AD)) | FLAG_RD;
+    let mut out = Vec::with_capacity(q_end + 11);
+    out.extend_from_slice(&id.to_be_bytes());
+    out.extend_from_slice(&flags.to_be_bytes());
+    out.extend_from_slice(&[0, 1, 0, 0, 0, 0, 0, 0]);
+    out.extend_from_slice(&query[HEADER_LEN..q_end]);
+    let mut out = with_edns_size(&out);
+    if dnssec_ok(query)
+        && let Some((_, class)) = last_opt(&out)
+    {
+        out[class + 4] |= EDNS_DO;
+    }
+    out
+}
+
+/// The EDNS version of `msg`'s OPT record, if it has one.
+pub fn edns_version(msg: &[u8]) -> Option<u8> {
+    opt_ttl(msg).map(|t| msg[t + 1])
+}
+
+/// The answer to a query of an EDNS version we do not know: BADVERS (16),
+/// with the version we do, 0 (RFC 6891 §6.1.3).
+pub fn badvers_response(query: &[u8]) -> Option<Vec<u8>> {
+    let mut out = with_edns_size(&error_response(query, (RCODE_BADVERS & 0xf) as u8)?);
+    let (_, class) = last_opt(&out)?;
+    out[class + 2] = (RCODE_BADVERS >> 4) as u8;
+    Some(out)
+}
+
+/// The RCODE of `msg` has upper bits, in its OPT record (RFC 6891 §6.1.3):
+/// an error the header's four bits do not show (BADVERS looks like NOERROR
+/// there).
+pub fn has_extended_rcode(msg: &[u8]) -> bool {
+    opt_ttl(msg).is_some_and(|t| msg[t] != 0)
+}
+
+/// Where the TTL field of `msg`'s OPT record is: extended RCODE, version,
+/// two bytes of flags.
+fn opt_ttl(msg: &[u8]) -> Option<usize> {
+    walk(msg).0.iter().find(|r| r.section == 2 && r.rtype == TYPE_OPT).map(|r| r.ttl_offset)
+}
+
+/// Make `msg`, an answer to the same question asked by somebody else, the
+/// answer to `query` (at least its header and question): its ID, its RD bit
+/// and the letters of its name as it spelled them (a client that mixes
+/// their case checks them).
+pub fn answer_to(msg: &mut [u8], query: &[u8]) {
+    let (Ok(h), true) = (Header::parse(query), msg.len() >= HEADER_LEN) else { return };
+    set_id(msg, h.id);
+    msg[2] = msg[2] & !((FLAG_RD >> 8) as u8) | (h.flags & FLAG_RD).to_be_bytes()[0];
+    let (Ok((_, _, end)), Ok((_, _, q_end))) = (parse_query(msg), parse_query(query)) else { return };
+    let (Some(to), Some(from)) = (msg.get_mut(HEADER_LEN..end), query.get(HEADER_LEN..q_end)) else { return };
+    if to.eq_ignore_ascii_case(from) {
+        to.copy_from_slice(from);
+    }
+}
+
 /// Remove `msg`'s OPT record (an answer for a client that sent no EDNS,
 /// RFC 6891 §7). Only a last record ([`last_opt`]); false if there was
 /// none to remove.
@@ -399,6 +469,21 @@ pub fn read_name(msg: &[u8], mut pos: usize) -> Result<(String, usize), Error> {
     }
 }
 
+/// The offset just after the name at `pos`, whatever bytes its labels hold
+/// (names on the wire may have any, RFC 2181 §11): for records whose owner
+/// does not matter.
+fn skip_name(msg: &[u8], mut pos: usize) -> Result<usize, Error> {
+    loop {
+        let len = usize::from(*msg.get(pos).ok_or(Error::Truncated)?);
+        match len & 0xc0 {
+            0x00 if len == 0 => return Ok(pos + 1),
+            0x00 => pos += 1 + len,
+            0xc0 => return Ok(pos + 2),
+            _ => return Err(Error::BadName),
+        }
+    }
+}
+
 /// Encode a dotted name (uncompressed).
 pub fn write_name(out: &mut Vec<u8>, name: &str) -> Result<(), Error> {
     for label in name.split('.').filter(|l| !l.is_empty()) {
@@ -444,11 +529,23 @@ pub struct RecordInfo {
 
 /// Walk all answer/authority/additional records of a response.
 pub fn records(msg: &[u8]) -> Result<Vec<RecordInfo>, Error> {
-    let (h, _, mut pos) = parse_query(msg)?;
+    let (recs, end) = walk(msg);
+    end.map(|()| recs)
+}
+
+/// The records of `msg` up to the first that is damaged, and the error
+/// there, if any.
+fn walk(msg: &[u8]) -> (Vec<RecordInfo>, Result<(), Error>) {
     let mut out = Vec::new();
+    let end = walk_into(msg, &mut out);
+    (out, end)
+}
+
+fn walk_into(msg: &[u8], out: &mut Vec<RecordInfo>) -> Result<(), Error> {
+    let (h, _, mut pos) = parse_query(msg)?;
     for (section, count) in [(0u8, h.ancount), (1, h.nscount), (2, h.arcount)] {
         for _ in 0..count {
-            let (_, p) = read_name(msg, pos)?;
+            let p = skip_name(msg, pos)?;
             let f = msg.get(p..p + 10).ok_or(Error::Truncated)?;
             let rtype = u16::from_be_bytes([f[0], f[1]]);
             let ttl = u32::from_be_bytes([f[4], f[5], f[6], f[7]]);
@@ -468,7 +565,23 @@ pub fn records(msg: &[u8]) -> Result<Vec<RecordInfo>, Error> {
             pos = rdata_offset + rdata_len;
         }
     }
-    Ok(out)
+    Ok(())
+}
+
+/// Every address in the answer section, as far as the message makes sense:
+/// a client may use an answer whose later records are damaged.
+pub fn answer_ips(msg: &[u8]) -> Vec<IpAddr> {
+    let (recs, _) = walk(msg);
+    let v4 = answer_ipv4s(msg, &recs).into_iter().map(IpAddr::V4);
+    v4.chain(answer_ipv6s(msg, &recs).into_iter().map(IpAddr::V6)).collect()
+}
+
+/// How long the negative answer with the SOA record `soa` holds (RFC 2308
+/// §5): the lower of its TTL and its MINIMUM.
+pub fn negative_ttl(msg: &[u8], soa: &RecordInfo) -> u32 {
+    let end = soa.rdata_offset + soa.rdata_len;
+    let minimum = msg.get(soa.rdata_offset..end).and_then(|d| d.last_chunk::<4>());
+    minimum.map_or(soa.ttl, |m| soa.ttl.min(u32::from_be_bytes(*m)))
 }
 
 /// IPv4 addresses in the answer section.
@@ -486,22 +599,14 @@ pub fn answer_ipv4s(msg: &[u8], recs: &[RecordInfo]) -> Vec<Ipv4Addr> {
 /// [`MAX_CNAMES`]; unreadable ones left out). Reads as far as the message
 /// makes sense: a client may use an answer whose later records are damaged.
 pub fn answer_cnames(msg: &[u8]) -> Vec<String> {
-    let mut out = Vec::new();
-    let Ok((h, _, mut pos)) = parse_query(msg) else { return out };
-    for _ in 0..h.ancount {
-        let Ok((_, p)) = read_name(msg, pos) else { break };
-        let Some(f) = msg.get(p..p + 10) else { break };
-        if u16::from_be_bytes([f[0], f[1]]) == TYPE_CNAME
-            && let Ok((name, _)) = read_name(msg, p + 10)
-        {
-            out.push(name);
-            if out.len() == MAX_CNAMES {
-                break;
-            }
-        }
-        pos = p + 10 + u16::from_be_bytes([f[8], f[9]]) as usize;
-    }
-    out
+    walk(msg)
+        .0
+        .iter()
+        .filter(|r| r.section == 0 && r.rtype == TYPE_CNAME)
+        .filter_map(|r| read_name(msg, r.rdata_offset).ok())
+        .map(|(name, _)| name)
+        .take(MAX_CNAMES)
+        .collect()
 }
 
 /// AAAA addresses in the answer section.

@@ -10,7 +10,8 @@
 //!   refused by rebind protection.
 //! - `onion` (RFC 7686, a MUST), `invalid` (RFC 6761 §6.4), `test` (§6.2),
 //!   `local` (RFC 6762 §22.1), `home.arpa` when it is not a local domain
-//!   (RFC 8375), and everything under them: NXDOMAIN. `example` (§6.5) is
+//!   (RFC 8375), and everything under them: NXDOMAIN (but `home.arpa` DS is
+//!   forwarded, as are the private reverse zones': [`ds_from_parent`]). `example` (§6.5) is
 //!   forwarded: it needs nothing from a resolver.
 //! - `resolver.arpa` (RFC 9462): never forwarded, so clients do not get the
 //!   upstream's designation (which their verification rejects anyway).
@@ -77,6 +78,19 @@ pub fn lookup(name: &str, qtype: u16, forwarded: &[(Ipv4Addr, u8)]) -> Lookup {
         return Lookup::NxDomain;
     }
     Lookup::NotLocal
+}
+
+/// Whether the DS record of the local zone `name` is asked for upstream: it
+/// belongs to the parent zone (RFC 4035 §3.1.4.1), whose signed "there is
+/// none" lets a validating client take our unsigned answers. True for the
+/// zones delegated without DNSSEC for this use (`home.arpa`, RFC 8375 §7;
+/// the private reverse zones, RFC 6303 §3) and ordinary names; the other
+/// special-use names are never sent upstream.
+pub fn ds_from_parent(name: &str) -> bool {
+    match apex(name) {
+        None | Some("") => true,
+        Some(a) => a == name && (a == "home.arpa" || a.ends_with(".in-addr.arpa") || a.ends_with(".ip6.arpa")),
+    }
 }
 
 /// The zone a negative answer of [`lookup`] for `name` comes from, the

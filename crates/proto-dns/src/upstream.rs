@@ -2,7 +2,7 @@
 //! server, kept until it stops answering or another is clearly faster.
 //!
 //! - **Health**: a server is *down* after [`MISSES`] queries in a row
-//!   without an answer, the oldest at least [`MISS_MS`] ago, after
+//!   without an answer, each sent at least [`MISS_MS`] ago, after
 //!   [`REFUSALS`] REFUSED in a row, or at once when its connection failed
 //!   ([`Servers::failed`]). It is skipped for [`HOLD_MIN_MS`], doubling to
 //!   [`HOLD_MAX_MS`] while it keeps failing (then one miss is enough); an
@@ -20,7 +20,7 @@ use core::net::IpAddr;
 
 /// Unanswered queries in a row that make a server down.
 const MISSES: u32 = 3;
-/// … if the oldest of them is at least this old.
+/// … if each of them is at least this old (younger ones may yet be answered).
 const MISS_MS: u64 = 1_000;
 /// REFUSED answers in a row that make a server down.
 const REFUSALS: u32 = 3;
@@ -74,9 +74,10 @@ struct Server {
     /// one (a moving average kept a boot's first answer, seconds late, for
     /// dozens of queries).
     rtts: Vec<u32>,
-    /// Queries since the last answer, and when the first of them went out.
+    /// Queries since the last answer, and when the first [`MISSES`] of them
+    /// went out.
     misses: u32,
-    miss_since: u64,
+    miss_at: [u64; MISSES as usize],
     refusals: u32,
     /// Down until then (0: up); the last hold (0: none since an answer).
     down_until: u64,
@@ -95,7 +96,7 @@ impl Server {
             ip,
             rtts: Vec::new(),
             misses: 0,
-            miss_since: 0,
+            miss_at: [0; MISSES as usize],
             refusals: 0,
             down_until: 0,
             hold_ms: 0,
@@ -283,7 +284,7 @@ impl Servers {
         }
         for s in &mut self.list {
             let limit = if s.hold_ms > 0 { 1 } else { MISSES };
-            if s.misses >= limit && now >= s.miss_since + MISS_MS {
+            if s.misses >= limit && now >= s.miss_at[limit as usize - 1] + MISS_MS {
                 s.mark_down(now);
             }
         }
@@ -327,8 +328,8 @@ impl Servers {
     /// A query went to `ip`.
     pub fn asked(&mut self, now: u64, ip: IpAddr) {
         if let Some(s) = self.get(ip) {
-            if s.misses == 0 {
-                s.miss_since = now;
+            if let Some(at) = s.miss_at.get_mut(s.misses as usize) {
+                *at = now;
             }
             s.misses += 1;
             s.asked += 1;
@@ -577,9 +578,9 @@ mod tests {
             assert_eq!(s.next(t, &[], false), Some(ip(1)));
             s.asked(t, ip(1));
         }
-        assert_eq!(s.next(999, &[], false), Some(ip(1)), "a burst is not enough");
-        assert_eq!(s.next(1000, &[], false), Some(ip(2)));
-        assert_eq!((s.switches, s.status(1000)[0].down_ms), (1, Some(HOLD_MIN_MS)));
+        assert_eq!(s.next(1019, &[], false), Some(ip(1)), "the last may yet be answered");
+        assert_eq!(s.next(1020, &[], false), Some(ip(2)));
+        assert_eq!((s.switches, s.status(1020)[0].down_ms), (1, Some(HOLD_MIN_MS)));
         // Adaptive: it stays with the second. Tried again, one miss is
         // enough and the hold is twice as long.
         assert_eq!(s.next(3500, &[], false), Some(ip(2)));
@@ -701,5 +702,24 @@ mod tests {
         assert_eq!(s.ips(), [ip(3), ip(1)]);
         assert_eq!(s.next(2, &[], false), Some(ip(3)));
         assert_eq!(s.next(2, &[ip(3)], true), None, "still down");
+    }
+
+    #[test]
+    fn an_old_miss_and_a_burst_do_not_take_a_server_down() {
+        let mut s = servers(2);
+        s.asked(0, ip(1)); // lost, then nothing for ten minutes
+        let t = 600_000;
+        for k in 0..4 {
+            assert_eq!(s.next(t + k, &[], false), Some(ip(1)));
+            s.asked(t + k, ip(1));
+        }
+        s.answered(t + 20, ip(1), 1, Some(20), false);
+        assert_eq!((s.next(t + 2000, &[], false), s.status(t)[0].failures), (Some(ip(1)), 0));
+        // The same burst never answered: down after a second.
+        for k in 0..3 {
+            s.asked(t + 3000 + k, ip(1));
+        }
+        assert_eq!(s.next(t + 3900, &[], false), Some(ip(1)));
+        assert_eq!(s.next(t + 4002, &[], false), Some(ip(2)));
     }
 }

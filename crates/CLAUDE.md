@@ -135,7 +135,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   - `v6::pd` DHCPv6 prefix delegation client (RFC 8415: Solicit/Advertise/Request/Reply,
     Renew/Rebind, DUID-LL, retransmission with jitter); fuzz target `dhcp6`.
 - `proto-dns`: the forwarder: zone → special-use names → blocked names → cache (TTL aging,
-  prefetch, serve-stale) → upstream.
+  prefetch, serve-stale) → upstream. Answers are shared by all clients: upstream goes a query of
+  our own (`wire::upstream_query`: the question, DO, CD, AD), each client gets its ID, RD and
+  spelling back (`wire::answer_to`). Every path to a client checks `Resolver::rebinds`.
   - `block` (docs/dns-blocklists.md): `ListBuilder` reads a source (list text in chunks: hosts,
     domains, `*.x`, adblock `||x^` / `@@||x^`, dnsmasq; or names one by one) into keyed SipHash
     entries with a "subdomains" bit, sorted in runs of `RUN` (8192) as they come; `SetBuilder`

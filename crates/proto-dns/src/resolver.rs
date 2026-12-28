@@ -88,6 +88,12 @@
 //! whole answers up to that size for TCP clients too; a client that sent
 //! no EDNS gets its answers without an OPT record (RFC 6891 §7).
 //!
+//! Answers are shared (merged questions, the cache), so a client's query
+//! must not shape them: upstream goes a query of our own with its question
+//! and DNSSEC flags only ([`wire::upstream_query`]), and each client gets
+//! the answer with its own ID, RD bit and spelling ([`wire::answer_to`]).
+//! An EDNS version other than 0 is answered BADVERS here.
+//!
 //! The caller picks the source port of upstream queries (a fresh random
 //! one each: spoofing resistance beyond the 16-bit ID).
 
@@ -105,11 +111,12 @@ use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 /// TTL for answers from the local zone.
 pub const LOCAL_TTL: u32 = 60;
 
-/// Largest answer to a client: one datagram on a 1500-byte link (IP and
-/// UDP headers off). Larger ones (an EDNS client's, or anything from a
-/// TCP/TLS upstream) are cut to the question with TC set
-/// ([`wire::fit`]).
-pub const MAX_UDP_REPLY: usize = 1472;
+/// Largest answer to a UDP client: one datagram on every link, also over
+/// IPv6 and through a tunnel (the 1280 bytes any IPv6 link takes, IP and
+/// UDP headers off; the size agreed on for the DNS flag day 2020). Larger
+/// ones (anything from a TCP/TLS upstream) are cut to the question with TC
+/// set ([`wire::fit`]).
+pub const MAX_UDP_REPLY: usize = 1232;
 
 /// Largest answer to a TCP client: what the two-byte length prefix allows
 /// (RFC 1035 §4.2.2).
@@ -128,6 +135,12 @@ pub const FAIL_FIRST_MS: u64 = 5_000;
 pub const FAIL_MAX_MS: u64 = 300_000;
 /// Failed questions remembered at most.
 pub const MAX_FAILURES: usize = 512;
+
+/// Clients waiting for one question at most, and of these from one address:
+/// one that repeats a question nobody answers must not fill the memory.
+/// The rest get SERVFAIL, as when too many questions are pending.
+const MAX_WAITERS: usize = 128;
+const MAX_WAITERS_PER_CLIENT: usize = 16;
 
 /// A server not asked yet gets a question this long after the last one
 /// was asked, if nobody has answered (the second server sooner,
@@ -301,14 +314,37 @@ struct Waiter {
     tcp: bool,
     /// The address it asked, if not the caller's own (a redirect).
     from: Option<IpAddr>,
-    /// Its query ID.
-    id: u16,
+    /// Its query's header and question ([`wire::answer_to`]).
+    query: Vec<u8>,
     /// Its query had EDNS (so the answer may carry an EDE).
     edns: bool,
     /// The largest answer it takes.
     limit: usize,
     /// When it gets the stale answer instead, if there is one.
     stale_at: Option<u64>,
+}
+
+impl Waiter {
+    /// `data`, an answer to its question, for this client: as an answer to
+    /// its own query, with `ede`, cut to its size.
+    fn reply(&self, mut data: Vec<u8>, dnssec_ok: bool, ede: Option<Ede>) -> Action {
+        wire::answer_to(&mut data, &self.query);
+        Action::Reply {
+            to: self.to,
+            data: for_client(data, self.edns, dnssec_ok, ede, self.limit),
+            tcp: self.tcp,
+            from: self.from,
+        }
+    }
+
+    fn id(&self) -> u16 {
+        wire::Header::parse(&self.query).map_or(0, |h| h.id)
+    }
+
+    /// The same query again (the client repeats it, unanswered).
+    fn repeats(&self, w: &Waiter) -> bool {
+        (self.to, self.tcp, self.from, self.id()) == (w.to, w.tcp, w.from, w.id())
+    }
 }
 
 /// A question whose resolution failed (RFC 9520).
@@ -432,6 +468,14 @@ fn soa_owner<'a>(zone: &'a Zone, name: &'a str, nxdomain: bool) -> &'a str {
     }
 }
 
+/// An address rebind protection keeps from public names.
+fn is_private_ip(a: IpAddr) -> bool {
+    match a {
+        IpAddr::V4(a) => is_private(a),
+        IpAddr::V6(a) => is_private6(a),
+    }
+}
+
 /// RFC 1918, loopback, link-local, "this network".
 fn is_private(a: Ipv4Addr) -> bool {
     let o = a.octets();
@@ -489,8 +533,15 @@ impl Resolver {
     }
 
     /// New settings without a restart: the cache keeps what fits the new
-    /// size; pending queries continue.
+    /// size (and rebind protection, if that is new); pending queries
+    /// continue; names that failed are asked for again (the servers may be
+    /// used in another way now).
     pub fn reconfigure(&mut self, cfg: Config) {
+        if cfg.rebind_protection && !self.cfg.rebind_protection {
+            let zone = &self.zone;
+            self.cache.retain(|k, d| zone.is_local_name(&k.question.name) || !wire::answer_ips(d).into_iter().any(is_private_ip));
+        }
+        self.forget_failures();
         self.cache.set_max_entries(cfg.cache_entries);
         self.cache.set_max_stale_secs(cfg.max_stale_secs);
         self.servers.set_order(cfg.order);
@@ -502,8 +553,34 @@ impl Resolver {
         &mut self.zone
     }
 
+    /// The upstream servers, in order of preference. With another list,
+    /// what failed before says nothing any more.
     pub fn set_upstreams<A: Copy + Into<IpAddr>>(&mut self, servers: &[A]) {
+        let before = self.servers.ips().to_vec();
         self.servers.set(servers.iter().map(|&a| a.into()).collect());
+        if self.servers.ips() != before {
+            self.forget_failures();
+        }
+    }
+
+    fn forget_failures(&mut self) {
+        self.failures.clear();
+        self.cache.clear_failed();
+    }
+
+    /// `data`, an upstream answer for `key`, points a public name at a
+    /// private address: no client may get it ([`Config::rebind_protection`]).
+    fn rebinds(&self, key: &Key, data: &[u8]) -> bool {
+        self.cfg.rebind_protection
+            && !self.zone.is_local_name(&key.question.name)
+            && wire::answer_ips(data).into_iter().any(is_private_ip)
+    }
+
+    /// What everyone gets instead of an answer that [`Self::rebinds`].
+    fn refuse_rebind(&mut self, p: &Pending) -> Vec<Action> {
+        self.stats.rebind_blocked += 1;
+        let data = wire::error_response(&p.query, wire::RCODE_REFUSED).unwrap_or_default();
+        self.answer_all(p, &data, &[], Some(EDE_REBIND))
     }
 
     /// Subnets whose reverse names go upstream although they are private
@@ -599,9 +676,7 @@ impl Resolver {
         if answers.is_empty() {
             wire::add_soa(&mut data, soa_owner(&self.zone, &q.name, nxdomain), block::TTL);
         }
-        wire::set_id(&mut data, w.id);
-        let data = for_client(data, w.edns, wire::dnssec_ok(query), Some(ede), w.limit);
-        Action::Reply { to: w.to, data, tcp: w.tcp, from: w.from }
+        w.reply(data, wire::dnssec_ok(query), Some(ede))
     }
 
     /// Whether `name` is blocked for `view`, for the test on the web page
@@ -640,12 +715,7 @@ impl Resolver {
         }
         self.stats.stale_answers += 1;
         let ede = stale_ede(&data);
-        Action::Reply {
-            to: w.to,
-            data: for_client(data, w.edns, key.dnssec_ok, Some(ede), w.limit),
-            tcp: w.tcp,
-            from: w.from,
-        }
+        w.reply(data, key.dnssec_ok, Some(ede))
     }
 
     /// A query datagram, answered as if every network asked
@@ -736,6 +806,10 @@ impl Resolver {
         if q.qclass != wire::CLASS_IN {
             return self.reply_error(client, tcp, query, wire::RCODE_REFUSED);
         }
+        if wire::edns_version(query).is_some_and(|v| v != 0) {
+            let data = wire::badvers_response(query);
+            return data.map(|data| Action::Reply { to: client, data, tcp, from: None }).into_iter().collect();
+        }
 
         // 1. Local zone (authoritative, never forwarded).
         let (found, host) = self.zone.lookup_host(&q.name, q.qtype, view);
@@ -745,8 +819,13 @@ impl Resolver {
             }
             self.host_hits[i] += 1;
         }
+        // The DS record of a local zone is its parent's, not ours.
+        let ds_of_zone = q.qtype == wire::TYPE_DS
+            && (self.zone.is_outer_domain(&q.name) || special::apex(&q.name) == Some(&q.name))
+            && special::ds_from_parent(&q.name);
         // 2. Special-use names (never forwarded either).
         let found = match found {
+            _ if ds_of_zone => Lookup::NotLocal,
             Lookup::NotLocal if self.cfg.special_use => {
                 let s = special::lookup(&q.name, q.qtype, &self.forwarded_reverse);
                 if !matches!(s, Lookup::NotLocal) {
@@ -787,7 +866,7 @@ impl Resolver {
             view,
             tcp,
             from: asked,
-            id: h.id,
+            query: query[..q_end].to_vec(),
             edns,
             limit,
             stale_at: None,
@@ -814,10 +893,9 @@ impl Resolver {
         if let Some(hit) = self.cache.get(now_ms, &key, h.id) {
             self.stats.cache_hits += 1;
             let cnames = self.cache.cnames(&key).to_vec();
-            let reply = self.blocked_cname(&waiter, query, &cnames).unwrap_or_else(|| {
-                let data = for_client(hit.data, edns, key.dnssec_ok, None, limit);
-                Action::Reply { to: client, data, tcp, from: None }
-            });
+            let reply = self
+                .blocked_cname(&waiter, query, &cnames)
+                .unwrap_or_else(|| waiter.reply(hit.data, key.dnssec_ok, None));
             let mut out = alloc::vec![reply];
             if let Some(query) = hit.refresh {
                 out.extend(self.prefetch(now_ms, key, query));
@@ -843,6 +921,16 @@ impl Resolver {
         if let Some(id) = self.by_question.get(&key)
             && let Some(p) = self.pending.get_mut(id)
         {
+            if p.waiters.iter().any(|w| w.repeats(&waiter)) {
+                return Vec::new(); // one answer will do
+            }
+            let same = p.waiters.iter().filter(|w| w.to.ip() == client.ip()).count();
+            if p.waiters.len() >= MAX_WAITERS || same >= MAX_WAITERS_PER_CLIENT {
+                return match stale {
+                    Some(data) => alloc::vec![self.reply_stale(&waiter, data, &key, query)],
+                    None => self.reply_error(client, tcp, query, wire::RCODE_SERVFAIL),
+                };
+            }
             p.waiters.push(waiter);
             self.stats.merged += 1;
             // Somebody waits for a renewal now: a second server earlier.
@@ -878,8 +966,7 @@ impl Resolver {
         let id = self.next_id();
         // Whole answers up to 1232 bytes, whatever the client takes (it
         // may ask again over TCP).
-        let mut up = wire::with_edns_size(query);
-        wire::set_id(&mut up, id);
+        let up = wire::upstream_query(query, q_end, id);
         self.by_question.insert(key.clone(), id);
         self.pending.insert(id, Pending::new(key, up, alloc::vec![waiter], false));
         self.stats.forwarded += 1;
@@ -948,9 +1035,10 @@ impl Resolver {
     /// When `id` goes on without an answer: soon for a second server that
     /// is up ([`Servers::hedge_ms`]; not for a renewal nobody waits for),
     /// then [`NEXT_SERVER_MS`] per server not asked yet, else the timeout.
+    /// Once asked again over TCP, that retry's own time counts.
     fn schedule(&mut self, now_ms: u64, id: u16) {
         let timeout = self.cfg.timeout_ms;
-        let Some(p) = self.pending.get(&id) else { return };
+        let Some(p) = self.pending.get(&id).filter(|p| p.truncated.is_none()) else { return };
         let mut asks = p.asks.iter().filter(|a| !a.copy);
         let (Some(first), n) = (asks.next(), p.tries()) else { return };
         let last_ms = asks.map(|a| a.sent_ms).max().unwrap_or(first.sent_ms);
@@ -1094,7 +1182,7 @@ impl Resolver {
     pub fn upstreams_reset(&mut self, now_ms: u64) -> Vec<Action> {
         self.servers.reset();
         self.late.clear();
-        self.failures.clear();
+        self.forget_failures();
         if self.cfg.order == Order::Fixed {
             return Vec::new();
         }
@@ -1175,6 +1263,9 @@ impl Resolver {
             self.stats.prefetch_failed += 1;
         }
         let data = p.truncated.as_ref().map(|(_, d)| d.clone()).unwrap_or_default();
+        if self.rebinds(&p.key, &data) {
+            return self.refuse_rebind(&p);
+        }
         let cnames = wire::answer_cnames(&data);
         self.answer_all(&p, &data, &cnames, None)
     }
@@ -1184,16 +1275,8 @@ impl Resolver {
     fn answer_all(&mut self, p: &Pending, data: &[u8], cnames: &[String], ede: Option<Ede>) -> Vec<Action> {
         let mut out = Vec::with_capacity(p.waiters.len());
         for w in &p.waiters {
-            out.push(self.blocked_cname(w, &p.query, cnames).unwrap_or_else(|| {
-                let mut d = data.to_vec();
-                wire::set_id(&mut d, w.id);
-                Action::Reply {
-                    to: w.to,
-                    data: for_client(d, w.edns, p.key.dnssec_ok, ede, w.limit),
-                    tcp: w.tcp,
-                    from: w.from,
-                }
-            }));
+            let reply = self.blocked_cname(w, &p.query, cnames);
+            out.push(reply.unwrap_or_else(|| w.reply(data.to_vec(), p.key.dnssec_ok, ede)));
         }
         out
     }
@@ -1219,6 +1302,13 @@ impl Resolver {
             self.stats.ignored_responses += 1;
             return Vec::new();
         }
+        // An error that shows only in the OPT record is a plain SERVFAIL
+        // from here on.
+        let servfail = wire::has_extended_rcode(response)
+            .then(|| wire::error_response(&p.query, wire::RCODE_SERVFAIL))
+            .flatten();
+        let response = servfail.as_deref().unwrap_or(response);
+        let h = wire::Header::parse(response).unwrap_or(h);
         let error = !matches!(h.rcode(), wire::RCODE_NOERROR | wire::RCODE_NXDOMAIN);
         let Some(p) = self.pending.get_mut(&h.id) else { return Vec::new() };
         if retrying.is_some() {
@@ -1312,26 +1402,11 @@ impl Resolver {
             return self.failed(now_ms, p, as_sent);
         }
         self.failures.remove(&p.key);
-        let mut data = response.to_vec();
-        let mut ede = None;
-        let mut cnames = wire::answer_cnames(response);
-        let in_local_domain = self.zone.is_local_name(&p.key.question.name);
-        if self.cfg.rebind_protection && !in_local_domain {
-            let recs = wire::records(response).unwrap_or_default();
-            if wire::answer_ipv4s(response, &recs).into_iter().any(is_private)
-                || wire::answer_ipv6s(response, &recs).into_iter().any(is_private6)
-            {
-                self.stats.rebind_blocked += 1;
-                data = wire::error_response(&p.query, wire::RCODE_REFUSED).unwrap_or_default();
-                ede = Some(EDE_REBIND);
-                cnames.clear(); // refused for everyone
-            } else {
-                self.cache.insert(now_ms, p.key.clone(), response, &p.query);
-            }
-        } else {
-            self.cache.insert(now_ms, p.key.clone(), response, &p.query);
+        if self.rebinds(&p.key, response) {
+            return self.refuse_rebind(&p);
         }
-        self.answer_all(&p, &data, &cnames, ede)
+        self.cache.insert(now_ms, p.key.clone(), response, &p.query);
+        self.answer_all(&p, response, &wire::answer_cnames(response), None)
     }
 
     /// `p`'s resolution failed: each waiter gets the stale answer if there
@@ -1346,12 +1421,18 @@ impl Resolver {
         let dnssec_ok = p.key.dnssec_ok;
         let mut out = Vec::new();
         for w in p.waiters {
-            if let Some(data) = self.cache.stale(now_ms, &p.key, w.id) {
+            if let Some(data) = self.cache.stale(now_ms, &p.key, w.id()) {
                 out.push(self.reply_stale(&w, data, &p.key, &p.query));
             } else {
                 let mut q = p.query.clone();
-                wire::set_id(&mut q, w.id);
-                let (data, ede) = error(&q);
+                wire::set_id(&mut q, w.id());
+                let (mut data, mut ede) = error(&q);
+                if self.rebinds(&p.key, &data) {
+                    self.stats.rebind_blocked += 1;
+                    let rcode = wire::Header::parse(&data).map_or(wire::RCODE_SERVFAIL, |h| h.rcode());
+                    data = wire::error_response(&q, rcode).unwrap_or_default();
+                    ede = Some(EDE_REBIND);
+                }
                 // An error may carry an answer all the same.
                 if let Some(reply) = self.blocked_cname(&w, &p.query, &wire::answer_cnames(&data)) {
                     out.push(reply);
@@ -1361,12 +1442,7 @@ impl Resolver {
                     self.stats.servfails += 1;
                 }
                 if !data.is_empty() {
-                    out.push(Action::Reply {
-                        to: w.to,
-                        data: for_client(data, w.edns, dnssec_ok, ede, w.limit),
-                        tcp: w.tcp,
-                        from: w.from,
-                    });
+                    out.push(w.reply(data, dnssec_ok, ede));
                 }
             }
         }
@@ -1404,7 +1480,7 @@ impl Resolver {
                     return true;
                 }
                 w.stale_at = None;
-                let Some(data) = cache.stale(now_ms, &p.key, w.id) else {
+                let Some(data) = cache.stale(now_ms, &p.key, w.id()) else {
                     return true; // gone meanwhile: wait for the upstream
                 };
                 stale.push((w.clone(), data, p.key.clone(), p.query.clone()));
@@ -3160,5 +3236,334 @@ mod tests {
         let [Action::Upstream { data: q, .. }, Action::Upstream { .. }] = &a[..] else { panic!("{a:?}") };
         assert!(r.handle_upstream(61_210, UP2, &answer(q, IP, 60)).is_empty());
         assert_eq!(rcode(reply(&r.handle_upstream(61_220, UP1, &error(q, RCODE_SERVFAIL))).1), RCODE_NOERROR);
+    }
+
+    /// A record `owner` (raw labels) `rtype` `ttl` `rdata` at the end of
+    /// `msg`, counted in `section` (0 answer, 1 authority, 2 additional).
+    fn push_record(msg: &mut Vec<u8>, section: usize, owner: &[u8], rtype: u16, ttl: u32, rdata: &[u8]) {
+        msg.extend_from_slice(owner);
+        msg.extend_from_slice(&rtype.to_be_bytes());
+        msg.extend_from_slice(&wire::CLASS_IN.to_be_bytes());
+        msg.extend_from_slice(&ttl.to_be_bytes());
+        msg.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+        msg.extend_from_slice(rdata);
+        let at = 6 + 2 * section;
+        let n = u16::from_be_bytes([msg[at], msg[at + 1]]) + 1;
+        msg[at..at + 2].copy_from_slice(&n.to_be_bytes());
+    }
+
+    /// `msg` holds the address `ip` anywhere, as raw bytes.
+    fn carries(msg: &[u8], ip: Ipv4Addr) -> bool {
+        msg.windows(4).any(|w| w == ip.octets())
+    }
+
+    const LAN_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 77);
+    const PUBLIC_IP: Ipv4Addr = Ipv4Addr::new(93, 184, 216, 34);
+    /// An EDNS query's OPT: 4096 bytes, `version`, no options.
+    fn with_opt(q: &[u8], version: u8) -> Vec<u8> {
+        let mut e = q.to_vec();
+        e[11] = 1;
+        e.extend_from_slice(&[0, 0, 41, 0x10, 0x00, 0, version, 0, 0, 0, 0]);
+        e
+    }
+
+    #[test]
+    fn rebind_protection_is_not_fooled_by_an_unreadable_record() {
+        // An owner name we do not read, and a record cut off at the end.
+        let odd: &[&[u8]] = &[b"\x01\xff\x00", b"\x03a.b\x00", b"\x01"];
+        for (i, owner) in odd.iter().enumerate() {
+            for first in [false, true] {
+                let mut r = resolver();
+                let q = build_query(1, "attacker.com", TYPE_A);
+                let (_, up) = upstream(&r.handle_query(0, client(1), &q));
+                let mut d = if first { answer(&up, PUBLIC_IP, 60) } else { answer(&up, LAN_IP, 60) };
+                if first && i < 2 {
+                    push_record(&mut d, 0, owner, wire::TYPE_A, 60, &PUBLIC_IP.octets());
+                    push_record(&mut d, 0, &[0xc0, 12], wire::TYPE_A, 60, &LAN_IP.octets());
+                } else if first {
+                    continue;
+                } else {
+                    push_record(&mut d, 1, owner, 16, 60, b"\x00");
+                }
+                let a = r.handle_upstream(1, UP1, &d);
+                assert!(!carries(reply(&a).1, LAN_IP), "owner {owner:?}, first {first}");
+                assert_eq!(rcode(reply(&a).1), RCODE_REFUSED);
+                assert_eq!((r.stats.rebind_blocked, r.cache_len()), (1, 0));
+            }
+        }
+    }
+
+    #[test]
+    fn an_odd_owner_name_does_not_keep_an_answer_out_of_the_cache() {
+        let mut r = resolver();
+        let q = build_query(1, "example.com", TYPE_A);
+        let (_, up) = upstream(&r.handle_query(0, client(1), &q));
+        let mut d = answer(&up, PUBLIC_IP, 60);
+        push_record(&mut d, 1, b"\x01\xff\x00", 16, 60, b"\x00");
+        assert!(carries(reply(&r.handle_upstream(1, UP1, &d)).1, PUBLIC_IP));
+        assert_eq!(r.cache_len(), 1);
+    }
+
+    #[test]
+    fn truncated_and_error_answers_carry_no_private_address() {
+        // The TCP retry fails: the truncated answer.
+        let mut r = resolver();
+        let q = build_query(1, "attacker.com", TYPE_A);
+        let (_, up) = upstream(&r.handle_query(0, client(1), &q));
+        let mut d = answer(&up, LAN_IP, 60);
+        d[2] |= 0x02; // TC
+        upstream_tcp(&r.handle_upstream(1, UP1, &d));
+        let id = wire::Header::parse(&up).unwrap().id;
+        let a = r.upstream_tcp_failed(2, IpAddr::V4(UP1), id);
+        assert!(!carries(reply(&a).1, LAN_IP), "truncated");
+        // SERVFAIL with an answer in it.
+        let mut r = resolver();
+        r.set_upstreams(&[UP1]);
+        let (_, up) = upstream(&r.handle_query(0, client(1), &q));
+        let mut d = answer(&up, LAN_IP, 60);
+        d[3] = d[3] & 0xf0 | RCODE_SERVFAIL;
+        let a = r.handle_upstream(1, UP1, &d);
+        assert_eq!(rcode(reply(&a).1), RCODE_SERVFAIL);
+        assert!(!carries(reply(&a).1, LAN_IP), "error");
+    }
+
+    #[test]
+    fn rebind_protection_switched_on_applies_to_the_cache() {
+        let mut r = resolver();
+        r.reconfigure(Config { rebind_protection: false, ..no_copies() });
+        for (name, ip) in [("intra.com", LAN_IP), ("example.com", PUBLIC_IP)] {
+            let (_, up) = upstream(&r.handle_query(0, client(1), &build_query(1, name, TYPE_A)));
+            r.handle_upstream(1, UP1, &answer(&up, ip, 3600));
+        }
+        r.reconfigure(no_copies());
+        assert_eq!(r.cache_len(), 1, "the public one stays");
+        assert!(carries(reply(&r.handle_query(2, client(1), &build_query(1, "example.com", TYPE_A))).1, PUBLIC_IP));
+        upstream(&r.handle_query(2, client(1), &build_query(1, "intra.com", TYPE_A)));
+    }
+
+    #[test]
+    fn a_flood_of_one_question_is_bounded() {
+        let mut r = resolver();
+        let q = |id| build_query(id, "example.com", TYPE_A);
+        let (_, up) = upstream(&r.handle_query(0, client(1), &q(1)));
+        // The same datagram again (a client's retransmission): one answer.
+        for _ in 0..1000 {
+            assert!(r.handle_query(1, client(1), &q(1)).is_empty());
+        }
+        // One client with ever new IDs, then many clients.
+        for id in 2..10_000 {
+            r.handle_query(1, client(id), &q(id));
+        }
+        let other = |i: u32| SocketAddr::new(Ipv4Addr::from(0xc0a8_0200 + i).into(), 5353);
+        assert!(r.handle_query(2, other(0), &q(1)).is_empty(), "another client still joins");
+        for i in 1..10_000 {
+            r.handle_query(2, other(i), &q(1));
+        }
+        let a = r.handle_upstream(10, UP1, &answer(&up, PUBLIC_IP, 60));
+        assert!(a.len() <= 256, "{} waiters", a.len());
+        let to = |c: SocketAddr| a.iter().filter(|a| matches!(a, Action::Reply { to, .. } if *to == c)).count();
+        assert_eq!((to(client(1)), to(other(0))), (1, 1));
+    }
+
+    #[test]
+    fn a_second_query_does_not_cut_a_tcp_retry_short() {
+        let mut r = resolver();
+        let q = build_query(0x1111, "big.example.com", TYPE_A);
+        let (_, up) = upstream(&r.handle_query(0, client(5), &q));
+        let (cut, whole) = truncated_and_whole(&up);
+        upstream_tcp(&r.handle_upstream(20, UP1, &cut));
+        assert!(r.handle_query(1000, client(6), &q).is_empty());
+        assert_eq!(r.next_deadline(), Some(20 + Config::default().tcp_timeout_ms));
+        assert!(r.poll(2000).is_empty());
+        assert_eq!(r.handle_upstream_tcp(2500, UP1, &whole).len(), 2);
+    }
+
+    #[test]
+    fn an_odd_query_does_not_decide_what_others_get() {
+        // EDNS version 1: BADVERS from us (RFC 6891 §6.1.3), never asked.
+        let mut r = resolver();
+        let q = build_query(1, "example.com", TYPE_A);
+        let a = r.handle_query(0, client(1), &with_opt(&q, 1));
+        let (_, d) = reply(&a);
+        let recs = wire::records(d).unwrap();
+        assert_eq!((rcode(d), recs.len(), d[recs[0].ttl_offset], d[recs[0].ttl_offset + 1]), (0, 1, 1, 0));
+        // No recursion desired, options, other records: asked upstream as
+        // any client's query is.
+        let (_, plain) = upstream(&resolver().handle_query(0, client(1), &q));
+        let mut norec = q.clone();
+        norec[2] &= !0x01;
+        let mut ecs = with_opt(&q, 0);
+        let n = ecs.len();
+        ecs[n - 1] = 11;
+        ecs.extend_from_slice(&[0, 8, 0, 7, 0, 1, 24, 0, 198, 51, 100]); // Client Subnet
+        let mut extra = with_opt(&q, 0);
+        push_record(&mut extra, 2, b"\x01x\x00", 16, 0, b"\x01y");
+        for (what, q) in [("RD=0", &norec), ("client subnet", &ecs), ("a record after the OPT", &extra)] {
+            let (_, up) = upstream(&resolver().handle_query(0, client(1), q));
+            assert_eq!(up, plain, "{what}");
+        }
+        // The answer has the client's own RD.
+        let mut r = resolver();
+        let (_, up) = upstream(&r.handle_query(0, client(1), &norec));
+        let a = r.handle_upstream(1, UP1, &answer(&up, PUBLIC_IP, 60));
+        assert!(!wire::Header::parse(reply(&a).1).unwrap().recursion_desired());
+        // DO and CD still go up.
+        let mut dnssec = with_opt(&q, 0);
+        let n = dnssec.len();
+        dnssec[n - 4] = 0x80;
+        dnssec[3] |= 0x10;
+        let (_, up) = upstream(&resolver().handle_query(0, client(1), &dnssec));
+        assert!(wire::dnssec_ok(&up) && wire::Header::parse(&up).unwrap().checking_disabled());
+    }
+
+    #[test]
+    fn an_extended_error_is_no_empty_answer() {
+        let mut r = resolver();
+        r.set_upstreams(&[UP1]);
+        let q = build_query(1, "example.com", TYPE_A);
+        let (_, up) = upstream(&r.handle_query(0, client(1), &q));
+        let (_, _, end) = wire::parse_query(&up).unwrap();
+        let mut d = wire::build_response(&up, end, RCODE_NOERROR, &[], false);
+        d[11] = 1;
+        d.extend_from_slice(&[0, 0, 41, 0x04, 0xd0, 1, 0, 0, 0, 0, 0]); // BADVERS
+        let a = r.handle_upstream(1, UP1, &d);
+        assert_eq!((rcode(reply(&a).1), r.cache_len()), (RCODE_SERVFAIL, 0));
+    }
+
+    #[test]
+    fn udp_answers_fit_every_link() {
+        // 1280 (the least IPv6 allows, a tunnel) - 40 - 8.
+        let mut r = resolver();
+        let q = with_opt(&build_query(1, "big.example.com", 16), 0);
+        let (_, up) = upstream(&r.handle_query(0, client(1), &q));
+        let (_, _, end) = wire::parse_query(&up).unwrap();
+        let mut d = wire::build_response(&up, end, RCODE_NOERROR, &[], false);
+        push_record(&mut d, 0, &[0xc0, 12], 16, 300, &[0; 1250]);
+        let a = r.handle_upstream_tcp(1, UP1, &d);
+        let (_, d) = reply(&a);
+        assert!(d.len() <= 1232 && wire::is_truncated(d), "{} bytes", d.len());
+        let a = r.handle_query_tcp(2, client(1), View::ALL, &q);
+        assert!(reply(&a).1.len() > 1250, "whole over TCP");
+    }
+
+    #[test]
+    fn answers_keep_the_letter_case_of_the_question() {
+        let mut r = resolver();
+        let q = |name: &str| build_query(1, name, TYPE_A);
+        let spelled = |d: &[u8], name: &str| d[wire::HEADER_LEN..].starts_with(&q(name)[wire::HEADER_LEN..]);
+        let (_, up) = upstream(&r.handle_query(0, client(1), &q("www.example.com")));
+        assert!(r.handle_query(0, client(2), &q("wWw.ExAmple.com")).is_empty());
+        let a = r.handle_upstream(1, UP1, &answer(&up, PUBLIC_IP, 60));
+        let Action::Reply { data, .. } = &a[1] else { panic!() };
+        assert!(spelled(data, "wWw.ExAmple.com"), "merged");
+        let a = r.handle_query(2, client(3), &q("WWW.example.COM"));
+        assert!(spelled(reply(&a).1, "WWW.example.COM"), "cached");
+        r.set_upstreams::<Ipv4Addr>(&[]);
+        let a = r.handle_query(100_000, client(3), &q("www.EXAMPLE.com"));
+        assert_eq!(r.stats.stale_answers, 1);
+        assert!(spelled(reply(&a).1, "www.EXAMPLE.com"), "stale");
+        r.set_upstreams(&[UP1]);
+        let (_, up) = upstream(&r.handle_query(0, client(1), &q("a.example")));
+        assert!(r.handle_query(0, client(2), &q("A.example")).is_empty());
+        let mut d = answer(&up, PUBLIC_IP, 60);
+        d[3] = d[3] & 0xf0 | RCODE_SERVFAIL;
+        let a = r.handle_upstream(1, UP1, &d);
+        let Action::Reply { data, .. } = &a[1] else { panic!() };
+        assert!(spelled(data, "A.example"), "error");
+    }
+
+    #[test]
+    fn new_upstreams_start_without_old_failures() {
+        let q = build_query(1, "example.com", TYPE_A);
+        let failed = || {
+            let mut r = resolver();
+            r.set_upstreams(&[UP1]);
+            // An answer that goes stale, and a name that never had one.
+            let (_, up) = upstream(&r.handle_query(0, client(1), &build_query(1, "old.com", TYPE_A)));
+            r.handle_upstream(1, UP1, &answer(&up, PUBLIC_IP, 60));
+            for name in ["old.com", "example.com"] {
+                let (_, up) = upstream(&r.handle_query(70_000, client(1), &build_query(1, name, TYPE_A)));
+                let e = wire::error_response(&up, RCODE_SERVFAIL).unwrap();
+                reply(&r.handle_upstream(70_001, UP1, &e));
+            }
+            reply(&r.handle_query(70_002, client(1), &q)); // held
+            r
+        };
+        let mut r = failed();
+        r.set_upstreams(&[UP2]);
+        upstream(&r.handle_query(70_003, client(1), &q));
+        upstream(&r.handle_query(70_003, client(1), &build_query(1, "old.com", TYPE_A)));
+        // The same address, another port or TLS: only the settings change.
+        let mut r = failed();
+        r.reconfigure(no_copies());
+        upstream(&r.handle_query(70_003, client(1), &q));
+        let mut r = failed();
+        r.upstreams_reset(70_003);
+        upstream(&r.handle_query(70_004, client(1), &build_query(1, "old.com", TYPE_A)));
+        // The same list again (a WAN lease renewed) forgets nothing.
+        let mut r = failed();
+        r.set_upstreams(&[UP1]);
+        reply(&r.handle_query(70_003, client(1), &q));
+    }
+
+    #[test]
+    fn ds_of_a_local_zone_comes_from_its_parent() {
+        const DS: u16 = 43;
+        let mut z = Zone::new("home.arpa", Ipv4Addr::new(192, 168, 1, 1), (Ipv4Addr::new(192, 168, 1, 0), 24));
+        z.add_domain("iot.home.arpa", Ipv4Addr::new(192, 168, 2, 1));
+        let mut r = Resolver::new(no_copies(), z, 0xdead_beef);
+        r.set_upstreams(&[UP1]);
+        for name in ["home.arpa", "168.192.in-addr.arpa", "10.in-addr.arpa", "d.f.ip6.arpa"] {
+            upstream(&r.handle_query(0, client(1), &build_query(1, name, DS)));
+        }
+        for name in ["iot.home.arpa", "nas.home.arpa", "1.168.192.in-addr.arpa", "onion", "x.onion", "local", "resolver.arpa"] {
+            reply(&r.handle_query(0, client(1), &build_query(1, name, DS)));
+        }
+        reply(&r.handle_query(0, client(1), &build_query(1, "home.arpa", TYPE_A)));
+    }
+
+    #[test]
+    fn no_such_record_behind_a_cname_is_kept_as_long_as_the_shorter_of_the_two() {
+        use crate::wire::TYPE_AAAA;
+        let soa = |ttl: u32, minimum: u32| {
+            let mut d = alloc::vec![0, 0];
+            for v in [1, 3600, 1200, 604_800, minimum] {
+                d.extend_from_slice(&u32::to_be_bytes(v));
+            }
+            (ttl, d)
+        };
+        // (CNAME TTL, SOA (TTL, MINIMUM), rcode, kept for s)
+        for (cname, neg, rc, secs) in [
+            (86_400, Some(soa(60, 900)), RCODE_NOERROR, 60),
+            (86_400, Some(soa(900, 60)), RCODE_NOERROR, 60),
+            (30, Some(soa(900, 900)), RCODE_NOERROR, 30),
+            (86_400, None, RCODE_NOERROR, 60),
+            (30, Some(soa(900, 900)), RCODE_NXDOMAIN, 30),
+            (0, Some(soa(120, 900)), RCODE_NXDOMAIN, 0),
+        ] {
+            let mut r = resolver();
+            r.reconfigure(Config { max_stale_secs: 0, prefetch: false, ..no_copies() });
+            let q = build_query(1, "www.example.com", TYPE_AAAA);
+            let (_, up) = upstream(&r.handle_query(0, client(1), &q));
+            let (_, _, end) = wire::parse_query(&up).unwrap();
+            let mut d = wire::build_response(&up, end, rc, &[(Rdata::Cname("cdn.example.net".into()), cname)], false);
+            if let Some((ttl, data)) = &neg {
+                push_record(&mut d, 1, b"\x00", wire::TYPE_SOA, *ttl, data);
+            }
+            r.handle_upstream(0, UP1, &d);
+            if secs > 0 {
+                reply(&r.handle_query(secs * 1000 - 1, client(1), &q));
+            }
+            upstream(&r.handle_query(secs * 1000, client(1), &q));
+        }
+        // An answer of the asked type at the end: its own time.
+        let mut r = resolver();
+        r.reconfigure(Config { prefetch: false, ..no_copies() });
+        let q = build_query(1, "www.example.com", TYPE_A);
+        let (_, up) = upstream(&r.handle_query(0, client(1), &q));
+        let (_, _, end) = wire::parse_query(&up).unwrap();
+        let recs = [(Rdata::Cname("cdn.example.net".into()), 900), (Rdata::A(PUBLIC_IP), 600)];
+        r.handle_upstream(0, UP1, &wire::build_response(&up, end, RCODE_NOERROR, &recs, false));
+        reply(&r.handle_query(599_000, client(1), &q));
     }
 }

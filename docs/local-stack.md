@@ -77,7 +77,7 @@ table's bounded pending queue and the qdisc.
   and multicast on the link (mDNS, RAs), else the link's ULA or GUA matching the destination's
   scope (an RFC 6724 subset: scope, then longest matching prefix). `LocalLink` holds the
   addresses already.
-- **Size:** no router UDP payload exceeds the link MTU (DNS ≤ 1472 with TC set past it, DHCP and
+- **Size:** no router UDP payload exceeds the link MTU (DNS ≤ 1232 with TC set past it, DHCP and
   mDNS bounded by `MAX_OUTPUT`), so the router never fragments its own packets; a larger one is a
   bug, dropped and counted.
 - **Port choice for client queries** stays a fresh random port per DNS query

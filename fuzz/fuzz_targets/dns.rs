@@ -7,7 +7,10 @@
 //! or its failure), with names blocked for one view. Also every `wire`
 //! helper and `special::lookup` on raw input. Checks: replies go to the
 //! client that asked; no answer whose CNAME leads to a blocked name
-//! reaches the view that blocks it; a reply to a UDP query fits 65535 bytes.
+//! reaches the view that blocks it; no upstream answer with a private
+//! address reaches anyone (rebind protection); a reply to a UDP query fits
+//! one datagram; upstream queries are our own (one question, one plain OPT
+//! record), whatever the client sent.
 #![no_main]
 
 use arbitrary::Arbitrary;
@@ -15,7 +18,7 @@ use core::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
 use std::collections::BTreeMap;
 use libfuzzer_sys::fuzz_target;
 use proto_dns::block::{BlockSet, HashKey, ListBuilder};
-use proto_dns::resolver::{Action, Config, Resolver};
+use proto_dns::resolver::{Action, Config, MAX_UDP_REPLY, Resolver};
 use proto_dns::special;
 use proto_dns::upstream::Order;
 use proto_dns::wire::{self, Rdata};
@@ -107,6 +110,10 @@ fn wire_helpers(b: &[u8]) {
     let _ = (wire::dnssec_ok(b), wire::has_edns(b), wire::ede_codes(b), wire::is_truncated(b));
     let _ = wire::add_ede(&mut b.to_vec(), 22, "fuzz", false);
     let _ = wire::with_edns_size(b);
+    let _ = (wire::answer_ips(b), wire::edns_version(b), wire::has_extended_rcode(b), wire::badvers_response(b));
+    let mut own = b.to_vec();
+    wire::answer_to(&mut own, b);
+    assert_eq!(own, b, "an answer to itself");
     let p = wire::pad(b, wire::QUERY_PAD_BLOCK);
     if p != b {
         assert_eq!(p.len() % wire::QUERY_PAD_BLOCK, 0, "padded to a block");
@@ -272,6 +279,10 @@ fuzz_target!(|ops: Vec<Op>| {
             match a {
                 Action::Upstream { server, data } => {
                     assert!(matches!(server, core::net::IpAddr::V4(a) if UP.contains(&a)), "query to a server that is not an upstream: {server}");
+                    let (h, _, end) = wire::parse_query(&data).expect("an upstream query");
+                    assert!(h.recursion_desired() && !h.is_response() && h.opcode() == 0);
+                    assert_eq!((h.ancount, h.nscount, h.arcount, data.len()), (0, 0, 1, end + 11));
+                    assert_eq!(wire::edns_version(&data), Some(0));
                     sent.push((server, data.clone()));
                     last_up = Some((server, data));
                 }
@@ -284,7 +295,22 @@ fuzz_target!(|ops: Vec<Op>| {
                     assert!(replies <= asked.len(), "more replies than queries");
                     assert!(asked.contains(&to), "reply to {to}, who never asked");
                     assert!(from.is_none_or(|f| ASKED.iter().any(|&a| core::net::IpAddr::V4(a) == f)), "reply from {from:?}, never asked");
-                    assert!(tcp || data.len() <= 65_535);
+                    assert!(tcp || data.len() <= MAX_UDP_REPLY);
+                    // Authoritative answers are our own (local names may be
+                    // private); 0.0.0.0 and :: stand for blocked names.
+                    if data[2] & 0x04 == 0
+                        && let Ok((_, q, _)) = wire::parse_query(&data)
+                        && q.name != "lan"
+                        && !q.name.ends_with(".lan")
+                    {
+                        for ip in wire::answer_ips(&data) {
+                            let private = match ip {
+                                core::net::IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local(),
+                                core::net::IpAddr::V6(a) => a.is_loopback() || a.is_unique_local() || a.is_unicast_link_local(),
+                            };
+                            assert!(!private, "{} is {ip}", q.name);
+                        }
+                    }
                     // Clients of the network with the list never get an
                     // answer whose CNAME leads to a blocked name.
                     if views.get(&to) == Some(&0b10)

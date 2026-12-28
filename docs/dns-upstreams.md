@@ -12,11 +12,11 @@ name not in the cache took that long.
 **preferred**: the first of the list (`dns.upstreams`, or the WAN lease's servers), until one of
 the changes below.
 
-1. **Failures are remembered.** A server is *down* after 3 queries in a row without an answer (the
-   oldest at least 1 s ago), after 3 REFUSED in a row, or at once when its TLS connection fails.
+1. **Failures are remembered.** A server is *down* after 3 queries in a row without an answer (each
+   sent at least 1 s ago), after 3 REFUSED in a row, or at once when its TLS connection fails.
    It is skipped for 2 s, doubling to 60 s while it keeps failing; any answer ends that. The next
    server of the list becomes the preferred one and stays it. The WAN coming back clears all of
-   this, and the failure cache.
+   this, and the failure cache (which another list of servers, or saved settings, clear too).
    When no server can be reached at all (no WAN address yet), queries wait as long as before
    (3 timeouts) and go out again as soon as the WAN changes: clients remember a SERVFAIL.
    A query that could not be sent for want of an address counts for nothing in the statistics.

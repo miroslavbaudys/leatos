@@ -69,21 +69,24 @@ struct Record {
     host: Option<u16>,
 }
 
-/// The record `view` gets from `recs`: static before DHCP, then the
-/// earliest added.
+/// The record `view` gets from `recs`: the first static one, else the
+/// newest lease.
 fn effective(recs: &[Record], view: View) -> Option<&Record> {
-    let mut seen = recs.iter().filter(|r| r.seen_by.overlaps(view));
-    let first = seen.next()?;
-    if first.source == Source::Static {
-        return Some(first);
-    }
-    Some(seen.find(|r| r.source == Source::Static).unwrap_or(first))
+    let seen = || recs.iter().filter(|r| r.seen_by.overlaps(view));
+    seen().find(|r| r.source == Source::Static).or_else(|| seen().next_back())
 }
 
-/// Add `rec` to `recs`: it takes over its networks from the records of
-/// its source (a new lease, a changed static record, a `[[dns.host]]`
-/// over a reservation for some networks); they keep the others.
+/// Add `rec` to `recs`. A static one takes over its networks from the
+/// other static ones (a changed record, a `[[dns.host]]` over a
+/// reservation for some networks); they keep the others. A lease goes
+/// before the older ones, which stay behind it until they end: two devices
+/// may have one name.
 fn put(recs: &mut Vec<Record>, rec: Record) {
+    if rec.source == Source::Dhcp {
+        recs.retain(|r| r.source != Source::Dhcp || r.ip != rec.ip);
+        recs.push(rec);
+        return;
+    }
     for r in recs.iter_mut().filter(|r| r.source == rec.source) {
         r.seen_by = View(r.seen_by.0 & !rec.seen_by.0);
     }
@@ -296,6 +299,12 @@ impl Zone {
             .map(|d| d.name.as_str())
     }
 
+    /// `name` is a local domain, not inside another one.
+    pub fn is_outer_domain(&self, name: &str) -> bool {
+        let mut around = self.domains.iter().filter(|d| under(name, &d.name));
+        around.next().is_some_and(|d| d.name == name) && around.next().is_none()
+    }
+
     pub fn is_local_name(&self, name: &str) -> bool {
         self.domains.iter().any(|d| under(name, &d.name))
     }
@@ -312,9 +321,10 @@ impl Zone {
     }
 
     /// Add a host in local domain `domain` (ignored if it is not local),
-    /// answered to `seen_by`. It takes over those networks from the host's
-    /// records of the same source; for the networks a static record
-    /// covers, DHCP records stay unseen.
+    /// answered to `seen_by`. A static record takes over those networks
+    /// from the host's other static ones; of several leases the newest
+    /// answers. For the networks a static record covers, DHCP records stay
+    /// unseen.
     pub fn add_in(&mut self, domain: &str, host: &str, ip: Ipv4Addr, source: Source, seen_by: View) {
         self.add_record_in(domain, host, Record { ip, source, seen_by, host: None });
     }
@@ -717,6 +727,24 @@ mod tests {
         assert_eq!(a_of(&z, "phone.lan", IOT), Some(b));
         z.remove_dhcp_in("lan", "phone", b);
         assert!(matches!(z.lookup("phone.lan", TYPE_A, IOT), Lookup::NxDomain));
+    }
+
+    #[test]
+    fn two_devices_with_one_name() {
+        let mut z = three();
+        let (a, b) = (Ipv4Addr::new(192, 168, 1, 50), Ipv4Addr::new(192, 168, 1, 51));
+        z.add_in("lan", "phone", a, Source::Dhcp, LAN);
+        z.add_in("lan", "phone", b, Source::Dhcp, LAN);
+        assert_eq!(a_of(&z, "phone.lan", LAN), Some(b), "the newest");
+        z.remove_dhcp_in("lan", "phone", b);
+        assert_eq!(a_of(&z, "phone.lan", LAN), Some(a), "the other is still here");
+        assert!(matches!(z.lookup(&Zone::reverse_of(a), TYPE_PTR, LAN), Lookup::Ptr(_)));
+        // The other way round: the older one leaves.
+        z.add_in("lan", "phone", b, Source::Dhcp, LAN);
+        z.remove_dhcp_in("lan", "phone", a);
+        assert_eq!(a_of(&z, "phone.lan", LAN), Some(b));
+        z.remove_dhcp_in("lan", "phone", b);
+        assert!(matches!(z.lookup("phone.lan", TYPE_A, LAN), Lookup::NxDomain));
     }
 
     #[test]
