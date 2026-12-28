@@ -45,6 +45,11 @@ fn be16(b: &[u8], at: usize) -> u16 {
     u16::from_be_bytes([b[at], b[at + 1]])
 }
 
+/// The length of the IPv4 header at `at`, as it says.
+fn header4(b: &[u8], at: usize) -> usize {
+    usize::from(b[at] & 0x0f) * 4
+}
+
 /// What [`rx`] did with a WAN frame.
 pub enum Rx {
     /// Not WireGuard: on through the normal path.
@@ -62,15 +67,15 @@ pub fn rx(wg: &WgShared, pkt: PacketBuf, now_ns: u64) -> Rx {
     let port = wg.listen_port.load(Relaxed);
     let wan = wg.wan_addr.load(Relaxed);
     let d = pkt.data();
-    // A few compares for every WAN frame: IPv4, UDP, not a fragment, to
-    // the WAN address and the listen port.
+    // A few compares for every WAN frame: IPv4, UDP, a first fragment or
+    // whole, to the WAN address and the listen port.
     if port == 0
         || wan == 0
         || d.len() < ETH_HDR + 28
         || be16(d, 12) != ETHERTYPE_IPV4
         || d[ETH_HDR] >> 4 != 4
         || d[ETH_HDR + 9] != fwd::wire::PROTO_UDP
-        || be16(d, ETH_HDR + 6) & 0x3fff != 0
+        || be16(d, ETH_HDR + 6) & 0x1fff != 0
         || d[ETH_HDR + 16..ETH_HDR + 20] != wan.to_be_bytes()
     {
         return Rx::Pass(pkt);
@@ -79,6 +84,12 @@ pub fn rx(wg: &WgShared, pkt: PacketBuf, now_ns: u64) -> Rx {
     let udp = ETH_HDR + ihl;
     if ihl < 20 || d.len() < udp + 8 || be16(d, udp + 2) != port {
         return Rx::Pass(pkt);
+    }
+    // Not reassembled: the peer's MTU has to fit the path (docs/wireguard.md
+    // §11). Counted once per message, by the fragment with the ports.
+    if be16(d, ETH_HDR + 6) & 0x2000 != 0 {
+        wg.rx_fragments.fetch_add(1, Relaxed);
+        return Rx::Done;
     }
     let total = usize::from(be16(d, ETH_HDR + 2));
     let ulen = usize::from(be16(d, udp + 4));
@@ -156,7 +167,8 @@ fn transport(wg: &WgShared, mut pkt: PacketBuf, (start, end): (usize, usize), fr
     // The inner packet's own length (the rest is padding), its source.
     let d = pkt.data();
     let (len, ethertype, src) = match d[a] >> 4 {
-        4 if b - a >= 20 => (
+        // The header whole: `ecn_decap` sums it.
+        4 if b - a >= 20 && header4(d, a) >= 20 && usize::from(be16(d, a + 2)) >= header4(d, a) => (
             usize::from(be16(d, a + 2)),
             ETHERTYPE_IPV4,
             IpAddr::from(<[u8; 4]>::try_from(&d[a + 12..a + 16]).expect("4")),
@@ -212,7 +224,7 @@ fn ecn_decap(ip: &mut [u8], outer_tos: u8) {
 /// A packet routed to the tunnel (Ethernet header + IP): its peer slot
 /// and endpoint, or `None` (dropped, counted; a missing key asks for a
 /// handshake).
-pub fn tx_peer(wg: &WgShared, frame: &[u8]) -> Option<(u8, (Ipv4Addr, u16))> {
+pub fn tx_peer(wg: &WgShared, frame: &[u8], now_ns: u64) -> Option<(u8, (Ipv4Addr, u16))> {
     let dst = match fwd::wire::ethertype(frame) {
         Some(ETHERTYPE_IPV4) if frame.len() >= ETH_HDR + 20 => {
             IpAddr::from(<[u8; 4]>::try_from(&frame[ETH_HDR + 16..ETH_HDR + 20]).ok()?)
@@ -231,7 +243,8 @@ pub fn tx_peer(wg: &WgShared, frame: &[u8]) -> Option<(u8, (Ipv4Addr, u16))> {
         wg.tx_no_peer.fetch_add(1, Relaxed);
         return None;
     }
-    let has_key = p.ring.lock().current().is_some();
+    // A key past its time stays in the ring for minutes: not one to use.
+    let has_key = p.ring.lock().usable(now_ns);
     if !has_key {
         wg.tx_no_key.fetch_add(1, Relaxed);
         p.flag(&p.want_handshake, wg.kick);
@@ -286,7 +299,16 @@ pub fn seal(wg: &WgShared, p: &mut PacketBuf, now_ns: u64) -> bool {
     p.push_front(wire::TRANSPORT_HEADER_LEN);
     let mtu = usize::from(wg.mtu.load(Relaxed));
     let sealed = peer.ring.lock().seal(p.data_with_tailroom_mut(), inner, mtu, now_ns);
-    let Ok(s) = sealed else { return false };
+    let s = match sealed {
+        Ok(s) => s,
+        // The key went while the packet waited, or a keepalive found none.
+        Err(Error::Expired | Error::Exhausted | Error::NoKey) => {
+            wg.tx_no_key.fetch_add(1, Relaxed);
+            peer.flag(&peer.want_handshake, wg.kick);
+            return false;
+        }
+        Err(_) => return false,
+    };
     p.set_len(s.len);
     let udp_len = (8 + s.len) as u16;
     let total = 20 + udp_len;
@@ -434,6 +456,10 @@ pub struct Wg {
     cfg: Option<crate::config::Wireguard>,
     id: Option<proto_wg::Identity>,
     checker: Option<proto_wg::cookie::Checker>,
+    /// Handshake messages per source while under load, and until when that
+    /// lasts (ns).
+    limiter: proto_wg::limit::Limiter,
+    load_until: u64,
     /// Per slot (as `WgShared::peers`): its peer, if any.
     peers: Vec<Option<PeerCtl>>,
     /// Per slot: when it was last freed (ns, 0 = never used).
@@ -445,6 +471,8 @@ pub struct Wg {
     /// Handshake messages handled / answered with a cookie (status).
     pub handshakes: u64,
     pub cookies: u64,
+    /// Dropped by `limiter`.
+    pub limited: u64,
     warned_clock: bool,
     /// The next id for a name lookup.
     next_lookup_id: u16,
@@ -456,12 +484,15 @@ impl Wg {
             cfg: None,
             id: None,
             checker: None,
+            limiter: Default::default(),
+            load_until: 0,
             peers: Vec::new(),
             free_since: Vec::new(),
             started: false,
             status_at: 0,
             handshakes: 0,
             cookies: 0,
+            limited: 0,
             warned_clock: false,
             next_lookup_id: (crate::entropy::u64() as u16) | 1,
         }
@@ -597,6 +628,10 @@ impl Wg {
                         by_name,
                         awaits_clock: false,
                     });
+                    // The first keepalive, from now: it connects the peer.
+                    if let Some(ctl) = self.peers[s].as_mut().filter(|c| c.keepalive > 0) {
+                        ctl.peer.timers.set_persistent_keepalive(p.keepalive, now);
+                    }
                     slot.active.store(true, Relaxed);
                 }
             }
@@ -605,7 +640,7 @@ impl Wg {
         // networks have no internet without it (needs the wall clock). A
         // VPN server's too: ready, and its state shows whether it works.
         for s in (0..wg.peers.len()).filter(|&s| up == Some(s) || clients >> s & 1 == 1) {
-            if wg.peers[s].ring.lock().current().is_none() {
+            if !wg.peers[s].ring.lock().usable(now) {
                 wg.peers[s].want_handshake.store(true, Relaxed);
             }
         }
@@ -653,9 +688,14 @@ impl Wg {
         let mut rng = KernelRng;
         let port = cfg.listen_port;
         // Under load (a backlog of handshakes): mac2 required, so a flood
-        // from forged addresses costs one cookie reply each, no X25519.
+        // from forged addresses costs one cookie reply each, no X25519, and
+        // from a real one only `limit`'s rate of it. For a second after: a
+        // flood handled quickly leaves short backlogs.
         let backlog = wg.hs_rx.lock().len();
-        let under_load = backlog > WG_HS_MAX / 4;
+        if backlog > WG_HS_MAX / 4 {
+            self.load_until = now + 1_000_000_000;
+        }
+        let under_load = now < self.load_until;
         for _ in 0..backlog {
             let Some(pkt) = wg.hs_rx.lock().pop_front() else { break };
             let Some(dg) = fwd::udp::parse4(pkt.data()) else { continue };
@@ -668,6 +708,10 @@ impl Wg {
             let kind = wire::classify(msg);
             if matches!(kind, Some(wire::Kind::Initiation | wire::Kind::Response)) {
                 match checker.check(msg, &src, now, under_load) {
+                    Ok(()) if under_load && !self.limiter.allow(from.0, now) => {
+                        self.limited += 1;
+                        continue;
+                    }
                     Ok(()) => {}
                     Err(Error::NeedCookie) => {
                         let reply = checker.reply(msg, &src, now, &mut rng);
@@ -748,7 +792,7 @@ impl Wg {
             }
             if ctl.awaits_clock && crate::wallclock::now().is_some() {
                 ctl.awaits_clock = false;
-                if p.ring.lock().current().is_none() {
+                if !p.ring.lock().usable(now) {
                     initiate = initiate.or(Some(false));
                 }
             }
@@ -757,7 +801,7 @@ impl Wg {
             // and after the timers gave up. At most one initiation per
             // REKEY_TIMEOUT (`Peer::initiate`'s rate limit).
             let kept_up = usize::from(sh.wg.uplink.load(Relaxed)) == slot + 1 || sh.wg.clients.load(Relaxed) >> slot & 1 == 1;
-            let down = kept_up && ctl.peer.pending_index().is_none() && p.ring.lock().current().is_none();
+            let down = kept_up && ctl.peer.pending_index().is_none() && !p.ring.lock().usable(now);
             if down {
                 initiate = initiate.or(Some(false));
             }
@@ -834,6 +878,12 @@ impl Wg {
             self.handshakes,
             self.cookies
         )];
+        let fragments = wg.rx_fragments.load(Relaxed);
+        if fragments > 0 {
+            out.push(alloc::format!(
+                "  {fragments} fragmented message(s) dropped: a peer's MTU is too large for the path to here"
+            ));
+        }
         for i in self.in_config_order() {
             let Some(c) = &self.peers[i] else { continue };
             let p = &wg.peers[i];
@@ -879,8 +929,8 @@ impl Wg {
     }
 
     /// The resolver's answer to one of [`Wg::lookups`]: a new address
-    /// becomes the peer's endpoint (and starts a handshake if it has no
-    /// session).
+    /// (`proto_wg::endpoint::pick`) becomes the peer's endpoint and starts
+    /// a handshake: the server there has no session of ours.
     pub fn dns_answer(&mut self, sh: &Shared, data: &[u8], now_ms: u64) {
         use proto_dns::wire as dns;
         let Ok(h) = dns::Header::parse(data) else { return };
@@ -895,7 +945,9 @@ impl Wg {
         let Some(n) = c.by_name.as_mut() else { return };
         n.lookup = None;
         let recs = dns::records(data).unwrap_or_default();
-        let addr = dns::answer_ipv4s(data, &recs).first().copied();
+        let p = &sh.wg.peers[slot];
+        let connected = p.ring.lock().usable(now_ns());
+        let addr = proto_wg::endpoint::pick(n.addr, &dns::answer_ipv4s(data, &recs), connected);
         let Some(a) = addr.filter(|_| h.rcode() == dns::RCODE_NOERROR) else {
             if !n.warned {
                 println!("  wireguard       : peer {}: cannot resolve {} (rcode {}), trying again", c.name, n.name, h.rcode());
@@ -910,12 +962,9 @@ impl Wg {
             return;
         }
         n.addr = Some(a);
-        let p = &sh.wg.peers[slot];
         p.set_endpoint(a, n.port);
         println!("  wireguard       : peer {}: {} is {a}", c.name, n.name);
-        if p.ring.lock().current().is_none() {
-            p.flag(&p.want_handshake, sh.wg.kick);
-        }
+        p.flag(&p.want_handshake, sh.wg.kick);
         self.status_at = 0;
     }
 
@@ -938,7 +987,7 @@ impl Wg {
                     c.peer.last_handshake().map_or(String::from("null"), |t| alloc::format!("{}", now.saturating_sub(t) / 1_000_000_000)),
                     p.rx_bytes.load(Relaxed),
                     p.tx_bytes.load(Relaxed),
-                    p.ring.lock().current().is_some(),
+                    p.ring.lock().usable(now),
                     usize::from(wg.uplink.load(Relaxed)) == i + 1
                 )
             })
@@ -952,7 +1001,7 @@ impl Wg {
             _ => (String::from("null"), String::from("null")),
         };
         alloc::format!(
-            "{{\"on\":{},\"port\":{},\"public_key\":{key},\"address\":{addr},\"mtu\":{},\"peers\":[{}],\"handshakes\":{},\"cookies\":{},\"bad\":{},\"src\":{},\"replay\":{},\"decrypt\":{},\"unknown\":{},\"hs_dropped\":{},\"no_peer\":{},\"no_key\":{},\"no_endpoint\":{},\"tunnel_drops\":{}}}",
+            "{{\"on\":{},\"port\":{},\"public_key\":{key},\"address\":{addr},\"mtu\":{},\"peers\":[{}],\"handshakes\":{},\"cookies\":{},\"bad\":{},\"src\":{},\"replay\":{},\"decrypt\":{},\"unknown\":{},\"hs_dropped\":{},\"hs_limited\":{},\"fragments\":{},\"no_peer\":{},\"no_key\":{},\"no_endpoint\":{},\"tunnel_drops\":{}}}",
             wg.on(),
             wg.listen_port.load(Relaxed),
             wg.mtu.load(Relaxed),
@@ -965,6 +1014,8 @@ impl Wg {
             n(&wg.rx_decrypt),
             n(&wg.rx_unknown),
             n(&wg.hs_dropped),
+            self.limited,
+            n(&wg.rx_fragments),
             n(&wg.tx_no_peer),
             n(&wg.tx_no_key),
             n(&wg.tx_no_endpoint),

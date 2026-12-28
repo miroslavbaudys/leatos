@@ -558,6 +558,8 @@ export interface Wg {
   decrypt: number;
   unknown: number;
   hs_dropped: number;
+  hs_limited: number;
+  fragments: number;
   no_peer: number;
   no_key: number;
   no_endpoint: number;

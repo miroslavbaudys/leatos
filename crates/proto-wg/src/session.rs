@@ -347,7 +347,15 @@ impl Keyring {
         [idx(self.current.take()), idx(self.previous.take()), idx(self.next.take())]
     }
 
-    /// The current session (for status: age, counters).
+    /// A session to send with: [`Self::seal`] refuses a key past
+    /// [`REJECT_AFTER_TIME`], though it stays here until the keys are zeroed.
+    pub fn usable(&self, now: u64) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|k| now.saturating_sub(k.send.created) < REJECT_AFTER_TIME && k.send.counter < REJECT_AFTER_MESSAGES)
+    }
+
+    /// The current session (for status: age, counters), usable or not.
     pub fn current(&self) -> Option<&Keypair> {
         self.current.as_ref()
     }

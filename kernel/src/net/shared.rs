@@ -579,6 +579,8 @@ pub struct WgShared {
     pub rx_decrypt: AtomicU64,
     pub rx_unknown: AtomicU64,
     pub hs_dropped: AtomicU64,
+    /// Messages that came in fragments (`net::wg::rx`), not reassembled.
+    pub rx_fragments: AtomicU64,
     pub tx_no_peer: AtomicU64,
     pub tx_no_key: AtomicU64,
     pub tx_no_endpoint: AtomicU64,
@@ -662,6 +664,7 @@ impl WgShared {
             rx_decrypt: AtomicU64::new(0),
             rx_unknown: AtomicU64::new(0),
             hs_dropped: AtomicU64::new(0),
+            rx_fragments: AtomicU64::new(0),
             tx_no_peer: AtomicU64::new(0),
             tx_no_key: AtomicU64::new(0),
             tx_no_endpoint: AtomicU64::new(0),

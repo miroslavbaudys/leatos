@@ -820,6 +820,14 @@ direction moved under 1 Mbit/s.
   checks need. Negative control `LIVE_NET_SKIP_SAVE=1`. On the code before the fixes (2026-12-28)
   the last-RA checks fail with one core (with 4 it depends on timing), the new networks' with
   `QEMU_SMP=4`, the gateway checks always.
+- `scripts/wg-test.sh` (also `LEATOS_ARCH=x86_64`): WireGuard against peers that misbehave
+  (`tools/wg-peer`, on the raw WAN link). `packets`: a message in fragments is counted, a flood of
+  30,000 handshakes/s (3,000 on an emulated CPU, `WG_TEST_FLOOD`) from one address with a valid
+  cookie leaves another peer at least 80 % of its own, malformed inner packets under an outer
+  congestion mark crash nothing. `WG_TEST_PART=timers` (4 min): after 180 s a packet starts a
+  handshake, a persistent keepalive connects by itself and outlives the key, a name's addresses in
+  another order change nothing, a new address gets a handshake. INVALID without the flood, the
+  keepalives or the lookups. Before the fixes (2026-12-28) every one of these checks failed.
 - `scripts/console-test.sh` (also `LEATOS_ARCH=x86_64`): the serial console next to the web
   interface: a password saved there ends the web sessions (another setting does not), and a save
   during a config trial is refused, so the trial's revert finds the confirmed config. Negative

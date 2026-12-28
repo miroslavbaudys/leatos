@@ -1360,7 +1360,7 @@ impl Datapath {
                 .filter(|p| p.active.load(Ordering::Relaxed))
                 .and_then(|p| p.endpoint())
                 .map(|e| (s, e)),
-            None => wg::tx_peer(w, pkt.data()),
+            None => wg::tx_peer(w, pkt.data(), now_ns()),
         };
         let Some(hop) = peer.and_then(|(_, (ep, _))| wg::outer_hop(w, ep)) else {
             tunnel_drop();

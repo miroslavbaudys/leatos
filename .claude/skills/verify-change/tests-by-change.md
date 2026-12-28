@@ -31,7 +31,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | routes, DHCP, datapath | `LAB_ROUTES=1` |
 | IPv6, DNS, services, device, datapath, zones | `LAB_IPV6=1` (also `QEMU_NIC=igb`, x86_64, `QEMU_SMP=4`, TCG) |
 | DNS, DoT, TCP, firewall, `svc` | `LAB_DOT=1` (also x86_64, TCG) |
-| WireGuard (`net/wg.rs`, `crates/proto-wg`), datapath, `svc` | `LAB_WG=1` (also `LAB_PPPOE=pap`, x86_64 + `QEMU_SMP=4` + igb, TCG) and its controls |
+| WireGuard (`net/wg.rs`, `crates/proto-wg`), datapath, `svc` | `wg-test.sh` (both parts, `WG_TEST_PART=timers` takes 4 min); `LAB_WG=1` (also `LAB_PPPOE=pap`, x86_64 + `QEMU_SMP=4` + igb, TCG) and its controls |
 | `svc`, services, WireGuard, DNS, NTP on a router with one NIC | `wan-only-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) and its controls |
 | DNS, zones, services | `LAB_DNS_VIEWS=1` |
 | DNS blocking (`proto_dns::block`, `resolver`, `cache`, `net/blocklist.rs`) | `LAB_BLOCK=1` (also x86_64) and its controls `LAB_BLOCK=0`, `LAB_BLOCK_LISTS=0`, `cli-test.sh`; fuzz `dns`, `blocklist` |

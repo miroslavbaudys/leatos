@@ -78,6 +78,7 @@ Keep them current when you change what they describe; keep this file to the map 
   (docs/backup.md); data partition: `create --data-mib M`, `data format`, `data show`.
 - `tools/unifi-tool`: `discover`, `run`, `fake`: UniFi devices from a computer, without the router
   (its state directory holds the devices' keys: keep it in `target/`).
+- `tools/wg-peer`: WireGuard peers that misbehave, for `scripts/wg-test.sh`.
 - `lab/client/`, `lab/isp/`: overlays for the Alpine lab VMs (`/init`, configs, web/CGI);
   `lab/cache/` (gitignored) holds downloads and results.
 - `scripts/`: `qemu-run.sh` (cargo runner), tests (docs/lab-tests.md), apu4 image + upload, Mac
@@ -205,7 +206,7 @@ Keep them current when you change what they describe; keep this file to the map 
   lanes (own `CARGO_TARGET_DIR` and ports each, `solo` for timing-sensitive cases). `scripts/smoke-test.sh`,
   `scripts/lab-test.sh` (+ `LAB_*` modes), feature tests `store-`, `lease-`, `cli-`, `console-`,
   `pppoe-`, `vlan-`, `live-net-`, `upgrade-`, `persist-`, `install-`, `data-`, `enlarge-`, `holdover-`,
-  `backup-`, `unifi-`, `wan-only-test.sh`, `connection-test.sh`; `bufferbloat.sh`,
+  `backup-`, `unifi-`, `wan-only-test.sh`, `connection-test.sh`, `wg-test.sh`; `bufferbloat.sh`,
   `soak-test.sh`; fuzzing `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.
 - apu4:
   - `scripts/build-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE | --backup FILE]

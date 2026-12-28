@@ -24,7 +24,8 @@ pub enum Action {
     /// Send a handshake initiation; `retry` = a retransmission (not rate
     /// limited, counts as an attempt).
     SendInitiation { retry: bool },
-    /// Send a keepalive (an empty transport message).
+    /// Send a keepalive (an empty transport message); without a usable
+    /// key, a handshake instead.
     SendKeepalive,
     /// The handshake failed for REKEY_ATTEMPT_TIME: give up (drop what
     /// waits for it).
@@ -125,13 +126,13 @@ impl Timers {
         self.persistent = (secs > 0).then(|| now + self.persistent_interval);
     }
 
-    /// Stop everything (peer removed or keys zeroed).
+    /// The keys are zeroed: stop everything but the persistent keepalive,
+    /// which starts the next session.
     pub fn stop(&mut self) {
-        let interval = self.persistent_interval;
-        let jitter = self.jitter;
         *self = Self {
-            persistent_interval: interval,
-            jitter,
+            persistent: self.persistent,
+            persistent_interval: self.persistent_interval,
+            jitter: self.jitter,
             ..Self::default()
         };
     }
@@ -180,7 +181,10 @@ impl Timers {
             return Some(Action::SendKeepalive);
         }
         if due(self.persistent) {
-            self.persistent = None;
+            // Armed again here, not only by the packet sent: that may fail
+            // (no key any more, no WAN), and the peer behind a NAT is
+            // reached by nothing else.
+            self.persistent = (self.persistent_interval > 0).then(|| now + self.persistent_interval);
             return Some(Action::SendKeepalive);
         }
         None

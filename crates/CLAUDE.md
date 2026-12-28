@@ -226,7 +226,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   after decryption; `Keyring` = current / previous / next with Linux's rotation and the
   responder's key confirmation; returns freed local indices), `timers` (Linux's timers on `now`:
   retransmit with jitter, give up after 90 s, keepalive, new handshake, zero keys after 540 s,
-  persistent keepalive), `peer` (timestamp replay and 50/s flood checks, rate limit, rekey once
+  persistent keepalive, which goes on without a key), `limit` (handshakes per source under load),
+  `endpoint` (which address of a name), `peer` (timestamp replay and 50/s flood checks, rate limit, rekey once
   per session on receive), `allowed_ips` (sorted lists, longest prefix first), `slots` (a
   peer keeps its slot across config changes by public key; freed slots held), `wire`. Crypto
   only through RustCrypto / dalek (`blake2`, `chacha20poly1305`, `x25519-dalek`, `subtle`); on

@@ -604,6 +604,52 @@ fn expiry_and_rekey_flags() {
 }
 
 #[test]
+fn an_expired_key_is_not_usable() {
+    let (mut a, mut b) = pair(None);
+    assert!(!a.ring.usable(0));
+    handshake(&mut a, &mut b, 0);
+    assert!(a.ring.usable(session::REJECT_AFTER_TIME - 1));
+    assert!(!a.ring.usable(session::REJECT_AFTER_TIME));
+    assert!(a.ring.current().is_some(), "still there until ZeroKeys");
+}
+
+#[test]
+fn handshake_limit_per_source() {
+    use crate::limit::{BURST, Limiter, PER_SECOND, SOURCES};
+    let ip = |n: u32| core::net::Ipv4Addr::from(0x0a00_0000 + n);
+    let mut l = Limiter::default();
+    // 1000 messages/s for 10 s from one address: the burst, then its rate.
+    let ok = (0..10_000u64).filter(|i| l.allow(ip(1), i * SEC / 1000)).count() as u64;
+    assert!((10 * PER_SECOND..=10 * PER_SECOND + BURST).contains(&ok), "{ok}");
+    // Another one is not affected.
+    assert!((0..BURST).all(|_| l.allow(ip(2), 10 * SEC)));
+    assert!(!l.allow(ip(2), 10 * SEC));
+    // Bounded; the flooding address is not the one forgotten.
+    for n in 0..1000 {
+        l.allow(ip(100 + n), 10 * SEC + u64::from(n));
+        l.allow(ip(1), 10 * SEC + u64::from(n));
+    }
+    assert_eq!(l.len(), SOURCES);
+    assert!(!l.allow(ip(1), 10 * SEC + 1000));
+}
+
+#[test]
+fn endpoint_of_a_name_with_several_addresses() {
+    use crate::endpoint::pick;
+    let ip = |n: u8| core::net::Ipv4Addr::new(192, 0, 2, n);
+    assert_eq!(pick(None, &[ip(2), ip(1)], false), Some(ip(2)));
+    // Connected: another order changes nothing, a name that moved does.
+    assert_eq!(pick(Some(ip(2)), &[ip(1), ip(2)], true), Some(ip(2)));
+    assert_eq!(pick(Some(ip(2)), &[ip(3)], true), Some(ip(3)));
+    // Not connected: every address gets its turn, in any order.
+    assert_eq!(pick(Some(ip(1)), &[ip(3), ip(1), ip(2)], false), Some(ip(2)));
+    assert_eq!(pick(Some(ip(2)), &[ip(1), ip(2), ip(3)], false), Some(ip(3)));
+    assert_eq!(pick(Some(ip(3)), &[ip(2), ip(1), ip(3)], false), Some(ip(1)));
+    assert_eq!(pick(Some(ip(1)), &[ip(1)], false), Some(ip(1)));
+    assert_eq!(pick(Some(ip(1)), &[], true), None);
+}
+
+#[test]
 fn seal_needs_room() {
     let (mut a, mut b) = pair(None);
     handshake(&mut a, &mut b, 0);
@@ -689,7 +735,13 @@ fn timers_zero_keys_and_persistent_keepalive() {
     p.on_received(false, 0);
     let acts = run(&mut p, 0, 60 * SEC);
     let times: Vec<u64> = acts.iter().map(|x| x.0).collect();
-    assert_eq!(times, vec![25 * SEC], "fires once, re-armed by traffic");
+    assert_eq!(times, vec![25 * SEC, 50 * SEC], "goes on though nothing could be sent");
+    // Zeroed keys do not end it.
+    p.timers.session_derived(60 * SEC);
+    let end = 60 * SEC + timers::ZERO_KEYS_AFTER;
+    let acts = run(&mut p, 60 * SEC, end + 25 * SEC);
+    assert!(acts.contains(&(end, Action::ZeroKeys)));
+    assert!(acts.iter().any(|x| x.0 > end && x.1 == Action::SendKeepalive), "{acts:?}");
     let (mut a, mut b) = pair(None);
     handshake(&mut a, &mut b, 0);
     let acts = run(&mut b.peer, 0, timers::ZERO_KEYS_AFTER);

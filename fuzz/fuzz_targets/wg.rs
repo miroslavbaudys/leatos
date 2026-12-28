@@ -83,7 +83,10 @@ impl Side {
     fn seal(&mut self, p: &[u8], now: u64) -> Option<Vec<u8>> {
         let mut buf = vec![0u8; session::sealed_len(p.len(), MTU)];
         buf[16..16 + p.len()].copy_from_slice(p);
-        let s = self.ring.seal(&mut buf, p.len(), MTU, now).ok()?;
+        let usable = self.ring.usable(now);
+        let s = self.ring.seal(&mut buf, p.len(), MTU, now);
+        assert_eq!(usable, s.is_ok(), "{s:?}");
+        let s = s.ok()?;
         assert_eq!(s.len, buf.len());
         self.peer.on_sent(!p.is_empty(), now);
         Some(buf)

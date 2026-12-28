@@ -26,6 +26,8 @@ extern crate alloc;
 
 pub mod allowed_ips;
 pub mod cookie;
+pub mod endpoint;
+pub mod limit;
 mod crypto;
 pub mod noise;
 pub mod peer;

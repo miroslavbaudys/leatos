@@ -83,8 +83,10 @@ endpoint = "office.example.net:51820"   # a host name (with a dot) and port, or 
   over and the answers back (`take_wg_answers`). Looked up at configure, again after the
   answer's TTL (60 s – 1 h), after 10 s when it failed, and early (at most every 30 s) while
   initiations are retried or a handshake is wanted without an endpoint: the other site's
-  address changed. A new address becomes the endpoint (and a handshake starts if there is no
-  session); the same address leaves an endpoint the peer roamed to.
+  address changed. A new address becomes the endpoint and a handshake starts; the same address
+  leaves an endpoint the peer roamed to. A name with several addresses
+  (`proto_wg::endpoint::pick`): with a session the one in use stays while the name has it, in
+  whatever order the answers come; without one the next is tried at each lookup.
 - A handshake wanted before the wall clock is set starts once it is (since 2026-12-15; it was
   lost when the name resolved before the first SNTP sync).
 - Works on a router without networks too (a one-NIC VPS, docs/wireguard.md §12).

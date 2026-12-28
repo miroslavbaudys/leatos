@@ -1,0 +1,14 @@
+[package]
+name = "wg-peer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Host tool for scripts/wg-test.sh: WireGuard peers that misbehave, on the WAN link of a router in QEMU."
+
+[dependencies]
+proto-wg = { workspace = true }
+config = { workspace = true }
+fwd = { workspace = true }
+
+[lints]
+workspace = true

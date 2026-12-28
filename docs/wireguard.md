@@ -500,12 +500,15 @@ As built (step 4, 2026-11-29; `kernel/src/net/wg.rs`):
   AC) through the normal neighbor / PPPoE path into the WAN qdisc; `flush_port` seals before
   PPPoE encap (outer DSCP / ECN copied, CE as ECT(0), UDP checksum 0). Router-local traffic to
   `wg0` and keepalives take the same path (`send_tunnel`), so counters stay in send order.
-- **Control** (`Wg` in `svc`): mac1 always, mac2 when more than 8 handshake messages wait;
+- **Control** (`Wg` in `svc`): mac1 always, mac2 when more than 8 handshake messages wait and
+  for a second after; then also at most 20 messages/s per source address, bursts of 5
+  (`proto_wg::limit`, counter `hs_limited`), before any X25519;
   initiations answered (rate and replay checks in `proto_wg::Peer`), responses consumed,
   cookie replies taken; timers from the datapath's flags; initiating needs the wall clock (TAI64N
   across reboots), else the router waits for the peer. Handshake messages leave from the listen
   port via `net::local::send`. `/api/status` `wg`: per peer endpoint, handshake age, bytes,
-  session; counters `bad`, `src`, `replay`, `decrypt`, `unknown`, `hs_dropped`, `no_peer`,
+  session (a usable key: under 180 s old, `Keyring::usable`); counters `bad`, `src`, `replay`,
+  `decrypt`, `unknown`, `hs_dropped`, `hs_limited`, `fragments`, `no_peer`,
   `no_key`, `no_endpoint`, `tunnel_drops`; refreshed once a second.
 - **Config**: any change to `[wireguard]` restarted every session; since 2026-12-07 only a new
   private key or listen port does (§6, live peer changes). The tunnel's MTU is
@@ -568,6 +571,9 @@ WireGuard app, config from the page), not a phone.
   RustCrypto crates.
 - Every WAN packet pays the port check (§2): keep it minimal and
   measure the per-packet cost before and after.
+- A peer whose outer datagrams arrive in fragments loses them: the router does not reassemble
+  them, it counts them (`fragments`, also in the console's `status`). Small packets work and
+  transfers hang: the peer's MTU has to be at most the path's − 60.
 - First packets of a new session are dropped (no staging queue): fine
   for TCP and ping, visible as one lost packet after idle.
 
