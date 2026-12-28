@@ -32,6 +32,11 @@ use crate::net::shared::mac_text;
 
 pub struct Pppoe {
     client: Client,
+    /// The WAN's VLAN tag when the client started (a change restarts it):
+    /// its frames carry it themselves, so the last ones of a session
+    /// ([`Self::stop`]) go to the access concentrator that has it, though the
+    /// port is on another VLAN when they leave the qdisc.
+    tag: Option<u16>,
     link: Option<Link>,
     /// Why the last attempt or session ended (status output).
     last_down: Option<String>,
@@ -59,6 +64,7 @@ impl Pppoe {
         client.start(now_ms());
         Pppoe {
             client,
+            tag: port.vlan(),
             link: None,
             last_down: None,
             sessions: 0,
@@ -192,13 +198,18 @@ impl Pppoe {
         };
         pkt.set_len(f.len());
         pkt.data_mut().copy_from_slice(f);
-        pkt.meta.wire_len = f.len() as u32;
+        if let Some(tci) = self.tag {
+            pkt.push_vlan(tci);
+        }
+        pkt.meta.port_tagged = true;
+        pkt.meta.wire_len = f.len() as u32; // the shaper's overhead has the tag
         pkt.meta.enqueue_ts = now_ns;
         port.qdisc.lock().enqueue(pkt, now_ns).is_ok()
     }
 
     /// End the session (LCP Terminate-Request, PADT): before switching the
-    /// WAN to DHCP or new PPPoE settings.
+    /// WAN to DHCP, new PPPoE settings or another VLAN (the frames go out on
+    /// the session's own, `tag`).
     pub fn stop(&mut self, port: &PortShared, host: &mut HostIf) -> bool {
         self.client.stop();
         let (_, queued) = self.step(port, host);

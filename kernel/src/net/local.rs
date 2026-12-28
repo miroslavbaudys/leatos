@@ -432,14 +432,14 @@ pub fn send_frame(sh: &Shared, ifx: IfIndex, mut pkt: PacketBuf) -> bool {
     }
     let Some(dp) = crate::net::stack::datapath() else { return false };
     let Some(link) = sh.links.get(ifx as usize) else { return false };
-    let Some(port) = link.port() else {
+    let Some((port, tci)) = link.place() else {
         // The tunnel: encrypted for its peer on the way out (`net::wg`).
         return dp.send_tunnel(None, pkt);
     };
     if sh.ports[port].is_pppoe() {
         // No link layer: into the qdisc as the router stack's own
         // frames go (`net::device`); the datapath adds the session.
-        if let Some(tci) = link.tci() {
+        if let Some(tci) = tci {
             pkt.push_vlan(tci);
         }
         let now = crate::net::datapath::now_ns();

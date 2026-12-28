@@ -45,6 +45,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | qdisc, queue limits, packet pool | `LAB_SWARM=1` |
 | ingress shaper (`qdisc::shaper`), datapath ingress | `LAB_FLOOD=1` (control `LAB_ROUTER_ARGS=ingress_failsafe=0`) |
 | PPPoE, config apply, `svc` | `pppoe-test.sh` (also x86_64), `LAB_PPPOE=pap scripts/lab-test.sh` |
+| networks or the WAN changed live, link placement (`LinkShared`), RAs, neighbors | `live-net-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`), smoke `boot` with `QEMU_SMP=4` (`link self-test`) |
 | VLAN, config apply, `svc` | `vlan-test.sh` (also x86_64), `LAB_VLAN=848 scripts/lab-test.sh` |
 | store, virtio-blk, config loading, mgmt | `store-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`, `=ahci`) |
 | SD / eMMC driver (`drivers/sdhci.rs`) | `QEMU_STORE_BUS=sd scripts/store-test.sh` (and `STORE_MIB=4096`), `QEMU_STORE_BUS=emmc` store- (also `STORE_MIB=4096`), lease-, cli-test; smoke `raspi` (control `SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus`) |

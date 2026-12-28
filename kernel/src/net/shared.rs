@@ -241,14 +241,15 @@ pub enum LinkKind {
 /// ever moves.
 pub struct LinkShared {
     kind: LinkKind,
-    /// Index into [`Shared::ports`] (set by the datapath with the VID);
-    /// unused for a tunnel.
-    port: AtomicUsize,
-    /// 802.1Q VLAN ID on the port (networks), 0 = untagged. The WAN's tag
-    /// is the port's own ([`PortShared::vlan`]).
-    vid: AtomicU16,
-    /// The slot holds a network (the WAN: always).
-    active: AtomicBool,
+    /// Where the link is ([`pack_place`]), in one word: a frame sent on
+    /// another core while the link moves gets the old place or the new
+    /// one, never the port of one with the VLAN of the other. Set by the
+    /// datapath.
+    /// - port: index into [`Shared::ports`]; unused for a tunnel;
+    /// - VID: 802.1Q VLAN ID on the port (networks), 0 = untagged. The
+    ///   WAN's tag is the port's own ([`PortShared::vlan`]);
+    /// - active: the slot holds a network (the WAN: always).
+    place: AtomicU32,
     /// Frames for the router stack, filled by the datapath.
     pub local_rx: Mutex<VecDeque<PacketBuf>>,
     /// A Router Solicitation came in (set as the router stack reads it,
@@ -273,6 +274,12 @@ pub fn mac_text(m: &[u8; 6]) -> alloc::string::String {
     )
 }
 
+/// [`LinkShared::place`]'s word: VID in bits 0-15, port in 16-30, active
+/// in 31.
+fn pack_place(active: bool, port: usize, vid: u16) -> u32 {
+    u32::from(active) << 31 | (port as u32 & 0x7fff) << 16 | u32::from(vid)
+}
+
 /// [`LinkShared::neigh6`]'s bound per link.
 pub const NEIGH6_MAX: usize = 128;
 
@@ -290,9 +297,7 @@ impl LinkShared {
     fn make(kind: LinkKind, port: usize, active: bool) -> Self {
         LinkShared {
             kind,
-            port: AtomicUsize::new(port),
-            vid: AtomicU16::new(0),
-            active: AtomicBool::new(active),
+            place: AtomicU32::new(pack_place(active, port, 0)),
             local_rx: Mutex::new(VecDeque::with_capacity(LOCAL_RX_MAX)),
             rs_seen: AtomicBool::new(false),
             neigh6: Mutex::new(Vec::with_capacity(NEIGH6_MAX)),
@@ -337,40 +342,45 @@ impl LinkShared {
     /// The port the link is on; `None` for the tunnel, which has none
     /// (every caller decides what a tunnel does instead).
     pub fn port(&self) -> Option<usize> {
-        match self.kind {
-            LinkKind::Port => Some(self.port.load(Ordering::Relaxed)),
-            LinkKind::Tunnel => None,
-        }
+        self.place().map(|(port, _)| port)
     }
 
     pub fn vid(&self) -> u16 {
-        self.vid.load(Ordering::Relaxed)
+        self.place.load(Ordering::Relaxed) as u16
     }
 
     pub fn is_active(&self) -> bool {
-        self.active.load(Ordering::Relaxed)
+        self.place.load(Ordering::Relaxed) >> 31 != 0
+    }
+
+    /// Where the link's frames go: its port, and the tag they carry there
+    /// (`None`: untagged, or the port's own tag applies). Read together:
+    /// what sends a frame must not ask [`Self::port`] and [`Self::vid`]
+    /// one after the other. `None` for the tunnel.
+    pub fn place(&self) -> Option<(usize, Option<u16>)> {
+        let w = self.place.load(Ordering::Relaxed);
+        match self.kind {
+            LinkKind::Port => Some(((w >> 16 & 0x7fff) as usize, tci_of(w as u16))),
+            LinkKind::Tunnel => None,
+        }
     }
 
     /// The datapath switches the tunnel's link on or off.
     pub fn set_tunnel_active(&self, on: bool) {
         debug_assert_eq!(self.kind, LinkKind::Tunnel);
-        self.active.store(on, Ordering::Relaxed);
+        self.place.store(pack_place(on, 0, 0), Ordering::Relaxed);
     }
 
     /// The datapath (re)configures a network slot.
     pub fn set(&self, active: bool, port: usize, vid: u16) {
         debug_assert_eq!(self.kind, LinkKind::Port, "a network slot");
-        self.port.store(port, Ordering::Relaxed);
-        self.vid.store(vid, Ordering::Relaxed);
-        self.active.store(active, Ordering::Relaxed);
+        self.place.store(pack_place(active, port, vid), Ordering::Relaxed);
     }
+}
 
-    /// The tag frames of this link carry on its port (`None`: untagged,
-    /// or the port's own tag applies).
-    pub fn tci(&self) -> Option<u16> {
-        let vid = self.vid();
-        (vid != 0).then(|| fwd::wire::vlan_tci_of(vid, 0))
-    }
+/// The tag of a network's frames on its port (VID 0: none).
+pub fn tci_of(vid: u16) -> Option<u16> {
+    (vid != 0).then(|| fwd::wire::vlan_tci_of(vid, 0))
 }
 
 /// A network in its link slot, for the datapath.

@@ -431,6 +431,7 @@ fn meta_from(class: &Classification, ingress: IfIndex, len: usize, now: u64) -> 
         is_pure_ack: class.is_pure_ack,
         ingress_if: ingress,
         wg_peer: 0,
+        port_tagged: false,
     }
 }
 
@@ -637,8 +638,7 @@ impl Datapath {
             *self.addrs[i].lock() = addr;
             link.set(want.is_some(), port, vid);
             if changed {
-                *self.neigh[i].lock() = neigh_table();
-                *self.neigh6[i].lock() = neigh6_table();
+                self.forget_neighbors(i as IfIndex);
             }
         }
         // The tunnel's link (`[wireguard]`): address, zone, MTU.
@@ -720,15 +720,21 @@ impl Datapath {
         });
     }
 
+    /// Forget link `ifx`'s neighbors: it is on another wire now (the WAN on
+    /// another VLAN: `svc`), where the same address may be another machine.
+    pub fn forget_neighbors(&self, ifx: IfIndex) {
+        *self.neigh[ifx as usize].lock() = neigh_table();
+        *self.neigh6[ifx as usize].lock() = neigh6_table();
+    }
+
     /// Into the qdisc of the link's port, with the link's VLAN tag.
     fn enqueue(&self, egress: IfIndex, mut pkt: PacketBuf, touched: &mut Touched) {
         let now = now_ns();
-        let link = &self.sh.links[egress as usize];
-        let Some(port) = link.port() else {
+        let Some((port, tci)) = self.sh.links[egress as usize].place() else {
             tunnel_drop();
             return;
         };
-        if let Some(tci) = link.tci() {
+        if let Some(tci) = tci {
             pkt.push_vlan(tci);
             pkt.meta.wire_len += wire::VLAN_HDR as u32;
         }
@@ -1766,11 +1772,11 @@ fn flush_port_batch(port: &PortShared, dev: &mut Nic, wg: Option<&shared::WgShar
                         tunnel_drop();
                         continue;
                     }
-                    if pppoe && !pppoe_tx(&mut p, session, port.mac) {
+                    if !p.meta.port_tagged && pppoe && !pppoe_tx(&mut p, session, port.mac) {
                         PPPOE_DROPS.fetch_add(1, Ordering::Relaxed);
                         continue;
                     }
-                    if let Some(tci) = tag {
+                    if let Some(tci) = tag.filter(|_| !p.meta.port_tagged) {
                         p.push_vlan(tci);
                     }
                     if dev.transmit(p).is_err() {

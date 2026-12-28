@@ -484,6 +484,50 @@ async fn dropped_sleep_self_test() {
     println!("  dropped sleeps  : ok, the others +{} / +{} us", late[0].as_micros(), late[1].as_micros());
 }
 
+/// A network slot moved from one port and VLAN to another and back on core 1
+/// while core 0 asks where its frames go: always one of the two places,
+/// never the port of one with the VLAN of the other (another network's).
+#[cfg(feature = "smoke-test")]
+async fn link_place_self_test() {
+    use core::sync::atomic::AtomicBool;
+    static DONE: AtomicBool = AtomicBool::new(false);
+    const MOVES: usize = 300_000;
+    if crate::smp::online() < 2 {
+        return;
+    }
+    let link: &'static net::shared::LinkShared = Box::leak(Box::new(net::shared::LinkShared::new(1, true)));
+    let places = [(1, 20), (2, 30)].map(|(port, vid)| (port, Some(fwd::wire::vlan_tci_of(vid, 0))));
+    link.set(true, 1, 20);
+    executor::spawn_on(1, Priority::Service, "selftest-link", async move {
+        for i in 0..MOVES {
+            let (port, vid) = if i % 2 == 0 { (2, 30) } else { (1, 20) };
+            link.set(true, port, vid);
+        }
+        DONE.store(true, Ordering::Release);
+    });
+    let (mut seen, mut mixed) = ([0usize; 2], 0usize);
+    let deadline = timer::Instant::now().checked_add(Duration::from_secs(2)).unwrap();
+    while !DONE.load(Ordering::Acquire) && timer::Instant::now() < deadline {
+        for _ in 0..256 {
+            let p = link.place();
+            match places.iter().position(|&x| Some(x) == p) {
+                Some(i) => seen[i] += 1,
+                None => mixed += 1,
+            }
+        }
+        timer::sleep(Duration::from_micros(10)).await;
+    }
+    // Both places seen, or the two cores never ran at the same time.
+    let verdict = if mixed > 0 {
+        "FAILED"
+    } else if seen.contains(&0) {
+        "INVALID"
+    } else {
+        "ok"
+    };
+    println!("  link self-test  : {verdict} (read {} and {} times at its two places, {mixed} times at neither)", seen[0], seen[1]);
+}
+
 /// `memcpy` / `memmove` (aarch64: `arch/aarch64/mem.S`) against a copy byte
 /// by byte: every length up to 300 (each size class and the block loops) at
 /// changing alignments, apart and overlapping both ways, and nothing written
@@ -1194,6 +1238,8 @@ pub fn spawn(has_net: bool, ports: usize) {
             // boot case needs "counter sync    : recheck: all cores agree".
             let b = crate::smp::recheck_counters().await;
             crate::smp::log_recheck(&b, "recheck: ", true);
+            #[cfg(feature = "smoke-test")]
+            link_place_self_test().await;
         }
 
         // Finished tasks' slots are reused (`executor::spawn_on`): three

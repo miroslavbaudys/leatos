@@ -455,6 +455,10 @@ fn apply_saved(
         && (tag != old_tag || new_link != old_link)
     {
         port.set_vlan(tag);
+        // The gateway there may have the old one's address, not its MAC.
+        if let Some(dp) = stack::datapath() {
+            dp.forget_neighbors(crate::net::datapath::WAN);
+        }
         println!(
             "  net {}       : now {}, restarting {}",
             port.name,

@@ -30,8 +30,7 @@ use crate::net::ntp::{self, Ntp};
 use crate::net::unifi::Unifi;
 use crate::net::datapath::WAN;
 use crate::net::local;
-use crate::net::shared::CLIENT_PORTS;
-use crate::net::shared::Shared;
+use crate::net::shared::{self, CLIENT_PORTS, Shared};
 use crate::net::svc::HostIf;
 use crate::{println, timer};
 use alloc::string::String;
@@ -245,9 +244,10 @@ pub struct LanServices {
     mdns: Mdns,
     /// UniFi devices on the networks.
     unifi: Unifi,
-    /// Advertisers sending their last RA (network or IPv6 gone): (link,
-    /// advertiser).
-    retiring: Vec<(usize, Advertiser)>,
+    /// Advertisers sending their last RA (network or IPv6 gone), with the
+    /// port and tag their hosts are on: the link's slot may be free or
+    /// another network's by the time it goes out.
+    retiring: Vec<((usize, Option<u16>), Advertiser)>,
     /// The clients' IPv6 names in the zone: (domain, host, address, view),
     /// from the datapath's neighbors (`LinkShared::neigh6`) joined with
     /// leases and reservations by MAC; refreshed every [`AAAA_EVERY_MS`].
@@ -291,15 +291,27 @@ fn ra_config(cfg: &config::Lan, host: &HostIf) -> Option<RaConfig> {
 /// A frame of the router's own (an RA, a router solicitation) into the
 /// qdisc of `link`'s port (with its VLAN tag).
 pub fn send_frame(sh: &Shared, link: usize, frame: &[u8]) {
-    let l = &sh.links[link];
     // RAs and solicitations go to networks, which are on ports.
-    let Some(port) = l.port() else { return };
+    if let Some(place) = sh.links[link].place() {
+        send_frame_at(sh, place, frame);
+    }
+}
+
+/// Where a network's hosts are, by its config: port and tag. Not its
+/// link's place: the datapath sets that up later, on another core, and a
+/// new network's first RA would go out untagged, to another network.
+fn place_of(cfg: &config::Lan) -> (usize, Option<u16>) {
+    (cfg.port, shared::tci_of(cfg.vid))
+}
+
+/// [`send_frame`] to a port and tag ([`place_of`]).
+fn send_frame_at(sh: &Shared, (port, tci): (usize, Option<u16>), frame: &[u8]) {
     let Some(mut pkt) = crate::net::packet::PacketBuf::alloc() else {
         return; // pool empty: the next RA is a few minutes away at most
     };
     pkt.set_len(frame.len());
     pkt.data_mut().copy_from_slice(frame);
-    if let Some(tci) = l.tci() {
+    if let Some(tci) = tci {
         pkt.push_vlan(tci);
     }
     let now = crate::net::datapath::now_ns();
@@ -881,6 +893,7 @@ impl LanServices {
                 (None, true) => net.dhcp = Some(open_dhcp(cfg, net.host)),
                 (None, false) => {}
             }
+            let was = place_of(&net.cfg);
             net.cfg = cfg.clone();
             match (net.ra.take(), ra_config(cfg, &hosts[net.host])) {
                 (Some(mut ra), Some(c)) => {
@@ -889,7 +902,7 @@ impl LanServices {
                 }
                 (Some(mut ra), None) => {
                     ra.retire(now_ms());
-                    self.retiring.push((net.host, ra));
+                    self.retiring.push((was, ra));
                 }
                 (None, Some(c)) => {
                     println!("  lan services    : {}: ipv6 {}/64, router advertisements", cfg.name, c.prefixes[0]);
@@ -919,7 +932,7 @@ impl LanServices {
             }
             if let Some(mut ra) = net.ra {
                 ra.retire(now_ms());
-                self.retiring.push((net.host, ra));
+                self.retiring.push((place_of(&net.cfg), ra));
             }
             println!("  lan services    : {}: removed", net.cfg.name);
         }
@@ -1175,8 +1188,7 @@ impl LanServices {
                 continue;
             }
             // Networks are on ports.
-            let Some(port) = sh.links[net.host].port() else { continue };
-            let mac = sh.ports[port].mac;
+            let mac = sh.ports[net.cfg.port].mac;
             // From the network's ULA, not the link-local address: a
             // client's entry for its default router (the RA's link-local
             // source) stays as its own neighbor discovery keeps it (a
@@ -1187,7 +1199,7 @@ impl LanServices {
             let mut ns = [0u8; fwd::wire::NS_LEN];
             for &t in targets.iter().cycle().skip(start).take(targets.len().min(PROBES_PER_ROUND)) {
                 fwd::wire::build_ns(&mut ns, mac, src, t);
-                send_frame(sh, net.host, &ns);
+                send_frame_at(sh, place_of(&net.cfg), &ns);
             }
         }
     }
@@ -1490,12 +1502,12 @@ impl LanServices {
                 ra.solicited(now);
             }
             if let Some(f) = ra.poll(now) {
-                send_frame(sh, net.host, &f);
+                send_frame_at(sh, place_of(&net.cfg), &f);
             }
         }
-        for (link, ra) in &mut self.retiring {
+        for (place, ra) in &mut self.retiring {
             if let Some(f) = ra.poll(now) {
-                send_frame(sh, *link, &f);
+                send_frame_at(sh, *place, &f);
             }
         }
         self.retiring.retain(|(_, ra)| !ra.is_done());

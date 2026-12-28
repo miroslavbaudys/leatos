@@ -42,7 +42,8 @@ The only coupling between the datapath and the services:
   layer, active with `[wireguard]` (`Networks::tunnel`); without a peer or key what is sent to it
   is dropped (`TUNNEL_DROPS`, `WgShared` counters). Forwarder
   interfaces, ARP tables and the router stack's `HostIf`s are per link; a VLAN network's tag is
-  pushed when a frame is queued on the port.
+  pushed when a frame is queued on the port. A link moves while other cores send: take port and
+  tag together (`LinkShared::place`, one atomic word), never `port()` and then `vid()`.
 - `Control` messages (WAN lease, zone `Policy`, reboot/exec), `dp_kick`/`svc_kick` events.
 
 **`svc` and the disk:** `svc` awaits its store operations one at a time. The long ones (a kernel
@@ -137,7 +138,8 @@ earliest `Tcp::next_deadline`.
 PPPoE, LAN services, mgmt. A saved WAN change restarts the WAN live, DHCP ⇄ PPPoE included; static
 WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
 
-- `pppoe.rs`: svc side of `proto_pppoe::Client`: `ctrl_rx` in, frames into the WAN qdisc, `Session`
+- `pppoe.rs`: svc side of `proto_pppoe::Client`: `ctrl_rx` in, frames into the WAN qdisc (with
+  the VLAN tag the session started on, `PacketMeta::port_tagged`: it ends there too), `Session`
   → `PortShared::pppoe_session`, up/down → router-stack address + `LeaseChange`. PADT at
   reboot/upgrade/power-off from the datapath (`mgmt::Action`; `PowerOff` = the ACPI power
   button, polled by `svc` at most every 250 ms, then leases saved like a reboot).
@@ -149,7 +151,9 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   redirect to the router, `Resolver::handle_query_asked`, `Action::Reply` `from`),
   `services::Upstream` a fresh random upstream port per query on the WAN (bound in `local` and
   `CLIENT_PORTS`), DHCP :67 (replies broadcast from the network's address). With IPv6 an RA
-  `Advertiser` per network, frames straight into the port qdisc; retired ones send a last RA. With
+  `Advertiser` per network, frames straight into the port qdisc; retired ones send a last RA.
+  RAs go by the network's config (`place_of`), not its link: the datapath sets the slot up
+  later. With
   `[wireguard]` also DNS :53 on the tunnel's link (`TunnelDns`: view `WG_VIEW`, or a peer's own
   zone's by source address (`view_of`), UDP and TCP (`tunnel_tcp`), IPv4 and IPv6, replies from the
   tunnel address, the peers' names: A, and AAAA from `address6`, rebuilt with the clients' AAAA in
