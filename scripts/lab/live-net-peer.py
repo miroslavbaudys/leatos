@@ -9,6 +9,8 @@ VLAN and at its own MAC. Prints one line per frame that matters (tag 0 = untagge
   ra tag=20 life=0 net=1         a router advertisement on the LAN: its router lifetime and the
                                  N of its prefixes 2001:db8:100:N::/64 (the Nth network's)
   ping tag=848 to=old|new|other  an echo request on the WAN, whose MAC it went to
+  rs tag=848                     a router solicitation on the WAN (answered with an RA there)
+  mld lan tag=0 left             an MLDv2 report (or wan): joined, left or member (state)
 """
 import select, socket, struct, sys
 
@@ -38,8 +40,29 @@ def send(tag, dst, etype, body):
     ws.sendto((dst + MACS[tag] + vlan + struct.pack("!H", etype) + body).ljust(64, b"\0"), ("127.0.0.1", wan))
 
 
+def send_ra(tag):
+    mac = MACS[tag]
+    src = b"\xfe\x80" + bytes(6) + bytes([mac[0] ^ 2]) + mac[1:3] + b"\xff\xfe" + mac[3:]
+    dst = socket.inet_pton(socket.AF_INET6, "ff02::1")
+    ra = struct.pack("!BBHBBHII", 134, 0, 0, 64, 0, 1800, 0, 0) + b"\1\1" + mac
+    c = csum(src + dst + struct.pack("!II", len(ra), 58) + ra)
+    send(tag, b"\x33\x33\0\0\0\1", 0x86DD, struct.pack("!IHBB", 6 << 28, len(ra), 58, 255) + src + dst + ra[:2] + c + ra[4:])
+
+
+def mld(wire, tag, etype, p):
+    """A Hop-by-Hop header (8 bytes), then an MLDv2 report: its first record's type."""
+    if etype == 0x86DD and p[6] == 0 and len(p) >= 57 and p[48] == 143:
+        kind = {2: "member", 3: "left", 4: "joined"}.get(p[56], "other")
+        print("mld %s tag=%d %s" % (wire, tag, kind), flush=True)
+
+
 def on_wan(tag, dst, src, etype, p):
+    mld("wan", tag, etype, p)
     if tag not in MACS:
+        return
+    if etype == 0x86DD and p[6] == 58 and p[40] == 133:
+        print("rs tag=%d" % tag, flush=True)
+        send_ra(tag)
         return
     if etype == 0x0806 and p[6:8] == b"\0\1" and p[24:28] == GW:
         send(tag, src, 0x0806, p[:6] + b"\0\2" + MACS[tag] + GW + p[8:18])
@@ -53,6 +76,7 @@ def on_wan(tag, dst, src, etype, p):
 
 
 def on_lan(tag, etype, p):
+    mld("lan", tag, etype, p)
     if etype == 0x86DD and p[6] == 58 and p[40] == 134:
         nets, o = [], p[56 : 40 + struct.unpack("!H", p[4:6])[0]]
         while len(o) >= 8 and o[1]:

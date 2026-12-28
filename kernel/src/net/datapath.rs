@@ -639,6 +639,8 @@ impl Datapath {
             link.set(want.is_some(), port, vid);
             if changed {
                 self.forget_neighbors(i as IfIndex);
+                self.sh.place_gen.fetch_add(1, Ordering::Relaxed);
+                self.sh.svc_kick.signal();
             }
         }
         // The tunnel's link (`[wireguard]`): address, zone, MTU.

@@ -507,6 +507,9 @@ pub struct Shared {
     pub tx_kick: Vec<&'static IrqEvent>,
     /// Datapath → services: frames in a `local_rx`.
     pub svc_kick: &'static IrqEvent,
+    /// Bumped when a link is on another port or VLAN (the datapath), or
+    /// the WAN port has another tag (svc): `net::groups` joins there.
+    pub place_gen: AtomicU64,
     pub control: Mutex<Control>,
     /// Tracked connections (published by the datapath).
     pub conntrack: AtomicUsize,
@@ -710,6 +713,7 @@ pub fn init(ports: Vec<PortShared>, links: Vec<LinkShared>, ingress: PortQdisc) 
             tx_kick,
             dp_kick: irq::new_event(),
             svc_kick,
+            place_gen: AtomicU64::new(0),
             wg: WgShared::new(svc_kick),
             control: Mutex::new(Control::default()),
             conntrack: AtomicUsize::new(0),

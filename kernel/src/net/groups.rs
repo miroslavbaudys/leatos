@@ -14,7 +14,9 @@
 //! robustness), a group gone an IGMP leave / MLD "left" record; a query
 //! (`net::local` takes IGMP and MLD queries) is answered within its
 //! maximum response time, at most 1 s, with every group of the link.
-//! Sources: the link's IPv4 address, its link-local IPv6 address.
+//! A link moved to another port or VLAN leaves its groups there and joins
+//! them where it is now ([`Want::place`]). Sources: the link's IPv4 address,
+//! its link-local IPv6 address.
 
 use crate::net::datapath::WAN;
 use crate::net::local;
@@ -36,6 +38,8 @@ pub struct Want {
     pub v6: Vec<Ipv6Addr>,
     pub src4: Option<Ipv4Addr>,
     pub src6: Option<Ipv6Addr>,
+    /// The port and tag it is a member on (`None`: nowhere, no groups).
+    pub place: Option<(usize, Option<u16>)>,
 }
 
 #[derive(Default)]
@@ -59,9 +63,11 @@ pub fn wanted(sh: &Shared, ifx: usize, mdns: &[(usize, bool)]) -> Want {
     let mut w = Want::default();
     let Some(dp) = crate::net::stack::datapath() else { return w };
     // No groups where there is no link layer: PPPoE, the tunnel.
-    if sh.links.get(ifx).is_none_or(|l| l.port().is_none_or(|p| sh.ports[p].is_pppoe())) {
-        return w;
-    }
+    // Nor in a slot the datapath has not switched on yet: its place is not
+    // the network's (`Shared::place_gen` says when it is).
+    let Some(link) = sh.links.get(ifx).filter(|l| l.is_active()) else { return w };
+    let Some((port, tci)) = link.place().filter(|&(p, _)| !sh.ports[p].is_pppoe()) else { return w };
+    w.place = Some((port, tci.or_else(|| sh.ports[port].vlan())));
     let (v4, v6) = dp.local_addrs(ifx as IfIndex);
     w.src4 = v4;
     w.src6 = v6.iter().copied().find(|a| a.is_unicast_link_local());
@@ -108,31 +114,32 @@ impl Groups {
             l.have = want;
             return;
         }
-        let link = ifx as IfIndex;
         let mut buf = [0u8; 1024];
-        // Left: from the old sources (still the link's a moment ago).
-        if let Some(src) = l.have.src4 {
-            for &g in l.have.v4.iter().filter(|g| !want.v4.contains(g) || want.src4 != Some(src)) {
+        // On another VLAN or port: all left there, all joined here.
+        let moved = l.have.place != want.place;
+        // Left: from the old sources, where the link was.
+        if let (Some(src), Some(at)) = (l.have.src4, l.have.place) {
+            for &g in l.have.v4.iter().filter(|g| moved || !want.v4.contains(g) || want.src4 != Some(src)) {
                 if let Some(n) = mcast::igmp2_leave(&mut buf, src, g) {
-                    local::send_raw(sh, link, &buf[..n]);
+                    local::send_multicast_at(sh, at, &buf[..n]);
                 }
             }
         }
-        if let Some(src) = l.have.src6 {
-            let gone: Vec<Ipv6Addr> = l.have.v6.iter().copied().filter(|g| !want.v6.contains(g) || want.src6 != Some(src)).collect();
-            send_mld(sh, link, src, Record::Left, &gone, &mut buf);
+        if let (Some(src), Some(at)) = (l.have.src6, l.have.place) {
+            let gone: Vec<Ipv6Addr> = l.have.v6.iter().copied().filter(|g| moved || !want.v6.contains(g) || want.src6 != Some(src)).collect();
+            send_mld(sh, at, src, Record::Left, &gone, &mut buf);
         }
         // Joined: from the new ones.
-        if let Some(src) = want.src4 {
-            for &g in want.v4.iter().filter(|g| !l.have.v4.contains(g) || l.have.src4 != Some(src)) {
+        if let (Some(src), Some(at)) = (want.src4, want.place) {
+            for &g in want.v4.iter().filter(|g| moved || !l.have.v4.contains(g) || l.have.src4 != Some(src)) {
                 if let Some(n) = mcast::igmp2_report(&mut buf, src, g) {
-                    local::send_raw(sh, link, &buf[..n]);
+                    local::send_multicast_at(sh, at, &buf[..n]);
                 }
             }
         }
-        if let Some(src) = want.src6 {
-            let new: Vec<Ipv6Addr> = want.v6.iter().copied().filter(|g| !l.have.v6.contains(g) || l.have.src6 != Some(src)).collect();
-            send_mld(sh, link, src, Record::Joined, &new, &mut buf);
+        if let (Some(src), Some(at)) = (want.src6, want.place) {
+            let new: Vec<Ipv6Addr> = want.v6.iter().copied().filter(|g| moved || !l.have.v6.contains(g) || l.have.src6 != Some(src)).collect();
+            send_mld(sh, at, src, Record::Joined, &new, &mut buf);
         }
         l.have = want;
         l.report_at = Some(now + REPEAT_MS);
@@ -154,21 +161,21 @@ impl Groups {
     /// Reports that are due: every group of the link, current state.
     pub fn step(&mut self, sh: &Shared, now: u64) {
         let mut buf = [0u8; 1024];
-        for (ifx, l) in self.links.iter_mut().enumerate() {
+        for l in &mut self.links {
             if l.report_at.is_none_or(|t| t > now) {
                 continue;
             }
             l.report_at = None;
-            let link = ifx as IfIndex;
+            let Some(at) = l.have.place else { continue };
             if let Some(src) = l.have.src4 {
                 for &g in &l.have.v4 {
                     if let Some(n) = mcast::igmp2_report(&mut buf, src, g) {
-                        local::send_raw(sh, link, &buf[..n]);
+                        local::send_multicast_at(sh, at, &buf[..n]);
                     }
                 }
             }
             if let Some(src) = l.have.src6 {
-                send_mld(sh, link, src, Record::IsMember, &l.have.v6, &mut buf);
+                send_mld(sh, at, src, Record::IsMember, &l.have.v6, &mut buf);
             }
         }
     }
@@ -179,10 +186,10 @@ impl Groups {
     }
 }
 
-fn send_mld(sh: &Shared, link: IfIndex, src: Ipv6Addr, kind: Record, groups: &[Ipv6Addr], buf: &mut [u8]) {
+fn send_mld(sh: &Shared, at: (usize, Option<u16>), src: Ipv6Addr, kind: Record, groups: &[Ipv6Addr], buf: &mut [u8]) {
     for chunk in groups.chunks(mcast::MAX_RECORDS) {
         if let Some(n) = mcast::mld2_report(buf, src, kind, chunk) {
-            local::send_raw(sh, link, &buf[..n]);
+            local::send_multicast_at(sh, at, &buf[..n]);
         }
     }
 }

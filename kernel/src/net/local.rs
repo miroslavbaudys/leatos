@@ -249,16 +249,38 @@ fn membership(ifx: IfIndex, frame: &[u8]) -> bool {
     }
 }
 
-/// A ready frame of the router's own (Ethernet header, then IP: IGMP /
-/// MLD from `net::groups`) out on link `ifx`.
-pub fn send_raw(sh: &Shared, ifx: IfIndex, frame: &[u8]) -> bool {
+/// A ready multicast frame of the router's own (Ethernet header without
+/// addresses, then IP: IGMP / MLD from `net::groups`) out on a port with a
+/// tag, not on a link: a link that moved leaves its groups where it was.
+pub fn send_multicast_at(sh: &Shared, (port, tci): (usize, Option<u16>), frame: &[u8]) -> bool {
+    use fwd::local::{multicast_mac4, multicast_mac6};
+    let dst = match fwd::wire::ethertype(frame) {
+        Some(ETHERTYPE_IPV4) => frame.get(ETH_HDR + 16..ETH_HDR + 20).and_then(|a| a.try_into().ok()).map(|a: [u8; 4]| multicast_mac4(a.into())),
+        Some(ETHERTYPE_IPV6) => frame.get(ETH_HDR + 24..ETH_HDR + 40).and_then(|a| a.try_into().ok()).map(|a: [u8; 16]| multicast_mac6(a.into())),
+        _ => None,
+    };
+    let (Some(dst), Some(out)) = (dst, sh.ports.get(port)) else { return false };
     if frame.len() > crate::net::packet::RX_AREA {
         return false;
     }
     let Some(mut pkt) = PacketBuf::alloc() else { return false };
     pkt.set_len(frame.len());
     pkt.data_mut().copy_from_slice(frame);
-    send_frame(sh, ifx, pkt)
+    fwd::wire::set_macs(pkt.data_mut(), dst, out.mac);
+    if IP_IDS_ON.load(core::sync::atomic::Ordering::Relaxed) {
+        fwd::wire::stamp_ip_id(pkt.data_mut(), &IP_IDS);
+    }
+    if let Some(tci) = tci {
+        pkt.push_vlan(tci);
+    }
+    // The WAN's tag too: the port may have another one by now.
+    pkt.meta.port_tagged = true;
+    let now = crate::net::datapath::now_ns();
+    pkt.meta.wire_len = pkt.len() as u32;
+    pkt.meta.enqueue_ts = now;
+    let ok = out.qdisc.lock().enqueue(pkt, now).is_ok();
+    sh.tx_kick[port].signal();
+    ok
 }
 
 /// The router's source address toward `dst` on link `ifx`, as the

@@ -1354,6 +1354,19 @@ fn ipv6_goes_down_before_the_session() {
 }
 
 #[test]
+fn ipv6_goes_down_when_the_client_stops() {
+    let mut ac = Ac::new(SimAuth::Pap);
+    ac.offer_ipv6cp = true;
+    let mut r = v6_run();
+    r.run(&mut [&mut ac], 1000);
+    r.c.stop();
+    r.run(&mut [], 0);
+    let n = r.events.len();
+    assert!(matches!(r.events[n - 2], Event::Ipv6Down), "{:?}", &r.events[n - 2..]);
+    assert!(matches!(r.events[n - 1], Event::Down { reason: Reason::Stopped, was_up: true }));
+}
+
+#[test]
 fn ipv6cp_terminated_and_restarted_by_the_peer() {
     let mut ac = Ac::new(SimAuth::Pap);
     ac.offer_ipv6cp = true;

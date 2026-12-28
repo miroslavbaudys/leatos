@@ -800,7 +800,8 @@ direction moved under 1 Mbit/s.
 - `scripts/pppoe-test.sh` (also `LEATOS_ARCH=x86_64`): the ISP VM as a PPPoE-only AC, the router
   driven over the CLI: DHCP → PPPoE live (password never printed), PADT at reboot + PPPoE from the
   store, `wan.vlan` changed with the session up (the ISP must see it end, on the old VLAN, within
-  8 s: its own LCP echo needs 30 s), back to DHCP; x86_64 also step 6: PPPoE again, then the ACPI power button over the QEMU
+  8 s: its own LCP echo needs 30 s; IPv6 down with it; the same with another queue type in one
+  save), back to DHCP; x86_64 also step 6: PPPoE again, then the ACPI power button over the QEMU
   monitor (`system_powerdown`): PADT, the ISP ends the session, ACPI S5, QEMU exits. Negative
   controls `PPPOE_TEST_SKIP_SAVE=1`, `PPPOE_TEST_POWER_ARGS=power_button=0` (step 6 fails).
 - `scripts/vlan-test.sh` (also `LEATOS_ARCH=x86_64`): WAN VLAN changed live through the CLI (lease
@@ -812,10 +813,17 @@ direction moved under 1 Mbit/s.
   `scripts/lab/live-net-peer.py`. The last RA (router lifetime 0) of a removed VLAN network goes
   out on its own VLAN, never untagged, also when a new network takes its slot in the same save and
   when a network moves and loses IPv6 at once; a new network's RAs never go out untagged; a static WAN moved to a VLAN whose gateway has the
-  same address and another MAC pings the new one. `INVALID` when the networks were not up as the
+  same address and another MAC pings the new one. MLD reports: a moved network or WAN leaves its
+  groups on the old VLAN and joins them on the new one, a removed one never leaves untagged. A
+  second boot takes its IPv6 router from the peer's RA: a WAN moved to another VLAN asks for one
+  there. `INVALID` when the networks were not up as the
   checks need. Negative control `LIVE_NET_SKIP_SAVE=1`. On the code before the fixes (2026-12-28)
   the last-RA checks fail with one core (with 4 it depends on timing), the new networks' with
   `QEMU_SMP=4`, the gateway checks always.
+- `scripts/console-test.sh` (also `LEATOS_ARCH=x86_64`): the serial console next to the web
+  interface: a password saved there ends the web sessions (another setting does not), and a save
+  during a config trial is refused, so the trial's revert finds the confirmed config. Negative
+  control `CONSOLE_TEST_SKIP_SAVE=1` (the session check fails).
 - `scripts/upgrade-test.sh`: the in-RAM upgrade end to end in QEMU (401/422/404 negative controls,
   two chained upgrades, reboot). The first upgrade loads the kernel at its link address, the
   second with `kexec_base=random` elsewhere (docs/uefi-and-pie.md): it must run there, get DHCP

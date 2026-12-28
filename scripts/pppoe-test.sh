@@ -11,7 +11,8 @@
 #      stored PPPoE config (with its password) brings the session up again
 #   4. wan.vlan changed with the session up: ended on the old VLAN (Terminate-Request
 #      and PADT where the ISP is), within 8 s: the ISP's own LCP echo needs 30 s;
-#      untagged again: a new session
+#      untagged again: a new session. The same with another queue type in the same save,
+#      which replaces the WAN's queue and must not take the last frames with it
 #   5. back to DHCP: the session is ended (PADT), overhead back to 0 B
 #   6. x86_64: PPPoE again, then the ACPI power button (QEMU system_powerdown,
 #      Proxmox's "Shutdown"; docs/proxmox.md step 3): PADT sent, the ISP ends
@@ -116,32 +117,46 @@ check "PPPoE from the stored config at boot" 1 "net wan0 .*: PPPoE" $((T * 2))
 check "session up after the reboot" 2 "pppoe wan0 .*: up, " $((T * 2))
 
 echo "== 4. wan.vlan changed while the session is up"
-hangups=$(count_in "$ISPLOG" "notice pppd.*Modem hangup")
+hangups() { count_in "$ISPLOG" "notice pppd.*Modem hangup"; }
+h=$(hangups); v6=$(count "pppoe wan0 .*IPv6CP down")
+wait_count 2 "pppoe wan0 .*IPv6CP up" "$T" || true
 send "config set wan.vlan = 848"
 save
 check "tagging applied live" 1 "now vlan 848 (pcp 0), restarting PPPoE" "$T"
-check_isp "the ISP saw the session end (on the old VLAN)" $((hangups + 1)) "notice pppd.*Modem hangup" 8
+check "IPv6 ends with the session" $((v6 + 1)) "pppoe wan0 .*IPv6CP down" 5
+check_isp "the ISP saw the session end (on the old VLAN)" $((h + 1)) "notice pppd.*Modem hangup" 8
 send "config unset wan.vlan"
 save
 check "session up again, untagged" 3 "pppoe wan0 .*: up, " $((T * 2))
+h=$(hangups)
+send "config set wan.vlan = 848"
+send 'config set shaping.qdisc = "fq_codel"'
+save
+check "again, with another queue in the same save" 1 "qos wan0 .*FQ-CoDel" "$T"
+check_isp "the ISP saw that session end too" $((h + 1)) "notice pppd.*Modem hangup" 8
+send "config unset wan.vlan"
+save
+check "session up again" 4 "pppoe wan0 .*: up, " $((T * 2))
 
 echo "== 5. back to DHCP live"
+h=$(hangups)
 send 'config set wan.mode = "dhcp"'
 save
 check "switch back applied live" 1 "now untagged, restarting DHCP" "$T"
 check "DHCP again" 1 "net wan0 .*: DHCP" "$T"
-check_isp "the session was ended (PADT)" 3 "notice pppd.*Modem hangup" "$T"
+check_isp "the session was ended (PADT)" $((h + 1)) "notice pppd.*Modem hangup" "$T"
 check "shaper overhead back to 0 B" 1 "qos wan0 .*now shaped.*overhead 0 B" "$T"
 
 if [[ "$ARCH" == x86_64 ]]; then
   echo "== 6. PPPoE again, then the power button: PADT, S5"
   send 'config set wan.mode = "pppoe"'
   save
-  check "session up again" 4 "pppoe wan0 .*: up, " "$T"
+  check "session up again" 5 "pppoe wan0 .*: up, " "$T"
+  h=$(hangups)
   echo system_powerdown | nc -U "$MON" >/dev/null 2>&1 || true
   check "power button pressed" 1 "power button    : pressed: shutting down" "$T"
   check "PADT sent at power-off" 2 "PPPoE session ended (PADT)" "$T"
-  check_isp "the ISP ended the session" 4 "notice pppd.*Modem hangup" "$T"
+  check_isp "the ISP ended the session" $((h + 1)) "notice pppd.*Modem hangup" "$T"
   check "ACPI S5" 1 "power           : off (ACPI S5)" "$T"
   exited=0
   for _ in $(seq 1 $((T * 5))); do kill -0 "$QPID" 2>/dev/null || { exited=1; break; }; sleep 0.2; done

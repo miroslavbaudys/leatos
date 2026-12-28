@@ -669,6 +669,9 @@ impl Client {
             let id = s.lcp_id;
             s.lcp_id = id.wrapping_add(1);
             let (sess, up) = (s.s, s.up);
+            if core::mem::take(&mut s.ipv6_reported) {
+                self.events.push_back(Event::Ipv6Down);
+            }
             self.send_ppp(sess, PPP_LCP, &ctrl(TERM_REQ, id, b"stopped"));
             self.send_padt(sess);
             self.events.push_back(Event::Down {

@@ -451,6 +451,10 @@ fn apply_saved(
     let tag = crate::config::wan_tci();
     let new_link = crate::config::wan_link();
     let mut change = None;
+    // Before the WAN restarts: another queue type replaces the queues with
+    // what waits in them, and the PPPoE session's last frames must not go.
+    // Also picks up the WAN tag's 4 bytes and PPPoE's 8 of shaper overhead.
+    stack::apply_qos(sh, &old, &crate::config::qos());
     if let Some(port) = sh.ports.first()
         && (tag != old_tag || new_link != old_link)
     {
@@ -459,6 +463,7 @@ fn apply_saved(
         if let Some(dp) = stack::datapath() {
             dp.forget_neighbors(crate::net::datapath::WAN);
         }
+        sh.place_gen.fetch_add(1, Ordering::Relaxed);
         println!(
             "  net {}       : now {}, restarting {}",
             port.name,
@@ -467,8 +472,6 @@ fn apply_saved(
         );
         change = restart_wan(sh, &mut hosts[0], clients, new_link);
     }
-    // Also picks up the WAN tag's 4 bytes and PPPoE's 8 of shaper overhead.
-    stack::apply_qos(sh, &old, &crate::config::qos());
     // RX moderation per port: the datapath's link poll writes it.
     for p in &sh.ports {
         use core::sync::atomic::Ordering::Relaxed;
@@ -480,17 +483,20 @@ fn apply_saved(
     change
 }
 
-/// What prefix delegation depends on: the WAN's mode and `[ipv6]`.
-fn wan6_key() -> (crate::config::WanLink, crate::config::schema::Ipv6) {
-    (crate::config::wan_link(), crate::config::get_ipv6())
+/// The WAN's mode, its VLAN tag and `[ipv6]`.
+type Wan6Key = (crate::config::WanLink, Option<u16>, crate::config::schema::Ipv6);
+
+/// What prefix delegation depends on: another VLAN is another ISP router.
+fn wan6_key() -> Wan6Key {
+    (crate::config::wan_link(), crate::config::wan_tci(), crate::config::get_ipv6())
 }
 
 /// After a saved config: restart prefix delegation if what it depends on
-/// changed (a new WAN mode, IPv6 or PD switched). True when it did (the
+/// changed (a new WAN mode or VLAN, IPv6 or PD switched). True when it did (the
 /// networks follow: the old prefix is gone).
 fn wan6_follow(
     w: &mut Option<crate::net::wan6::Wan6>,
-    before: &(crate::config::WanLink, crate::config::schema::Ipv6),
+    before: &Wan6Key,
     wan: &mut HostIf,
     sh: &Shared,
 ) -> bool {
@@ -967,7 +973,7 @@ pub async fn run(
     // docs/local-stack.md step 4): recomputed when the links' addresses
     // or mDNS's memberships change.
     let mut groups = crate::net::groups::Groups::new();
-    let mut groups_seen = (u64::MAX, u64::MAX);
+    let mut groups_seen = (u64::MAX, u64::MAX, u64::MAX);
     // The WAN's DHCP client over the router's own UDP (`net::local`,
     // docs/local-stack.md step 2b).
     let mut wan4 = (crate::config::wan_link() == crate::config::WanLink::Dhcp)
@@ -1105,7 +1111,7 @@ pub async fn run(
             services.blocklist_saved(note);
         }
         if let Some(dp) = stack::datapath() {
-            let key = (dp.local_gen(), services.mdns_generation());
+            let key = (dp.local_gen(), services.mdns_generation(), sh.place_gen.load(Ordering::Relaxed));
             if key != groups_seen {
                 groups_seen = key;
                 let mdns = services.mdns_members();
@@ -1222,11 +1228,17 @@ pub async fn run(
                 )),
                 false,
             ),
+            Some(CliAction::Save(_)) if mgmt.config_trial_pending() => cli.save_done(
+                Err(String::from(
+                    "a config trial is running: confirm it first (POST /api/config/confirm), or wait for its revert",
+                )),
+                false,
+            ),
             Some(CliAction::Save(cfg)) => match store.as_mut() {
                 Some(st) => {
                     let mut cfg = cfg;
                     // A new password in clear is stored as a hash only.
-                    crate::entropy::with(|p| cfg.hash_new_password(&crate::config::base(), p));
+                    let new_password = crate::entropy::with(|p| cfg.hash_new_password(&crate::config::base(), p));
                     crate::entropy::with(|p| cfg.generate_mesh(p));
                     // A WireGuard section without a private key gets one.
                     if crate::entropy::with(|p| cfg.generate_wireguard_key(p))
@@ -1246,6 +1258,9 @@ pub async fn run(
                     match (r, op) {
                         (Ok((detail, source)), StoreOp::Save { cfg, .. }) => {
                             println!("  cli             : config saved ({detail})");
+                            if new_password {
+                                mgmt.end_sessions();
+                            }
                             if reboot {
                                 action = Some(crate::net::mgmt::Action::Reboot);
                             } else if let Some(source) = source {

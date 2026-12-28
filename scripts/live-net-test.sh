@@ -13,6 +13,10 @@
 #      last RA on the VLAN its hosts are on
 #   5. a static WAN moved to another VLAN whose gateway has the same address and another
 #      MAC: the pings go to the new one at once
+#   6. a network moved to another VLAN with its addresses unchanged: it joins its multicast
+#      groups there and leaves them on the old VLAN (snooping switches), and so does the WAN
+#      in 5; in 1-4 no "left" report goes out untagged, where home is in the same groups
+#   7. second boot, IPv6 from the ISP: the WAN moved to VLAN 848 looks for a router there
 #
 #   scripts/live-net-test.sh
 #   LEATOS_ARCH=x86_64 scripts/live-net-test.sh   # also QEMU_SMP=4, QEMU_NIC=igb
@@ -94,12 +98,14 @@ python3 -I scripts/lab/live-net-peer.py "$WAN_PORT" "$LAN_PORT" >"$SEEN" 2>&1 &
 PEER=$!
 wait_in "$SEEN" 1 "^ready" 10 || { cat "$SEEN"; fail "peer started"; exit 1; }
 mkfifo "$FIFO"
-QEMU_APPEND="ntp= wan6_ip=2001:db8:1::2/64 wan6_gw=2001:db8:1::1 lan6_prefix=2001:db8:100::/56" \
-  QEMU_STORE="$IMG" QEMU_NET=lab LAB_LAN_PORT="$LAN_PORT" LAB_WAN_PORT="$WAN_PORT" \
-  scripts/qemu-run.sh "$WORK/leatos.elf" <"$FIFO" >"$LOG" 2>&1 &
-QPID=$!
-exec 3>"$FIFO"
-wait_in "$LOG" 1 "serial console ready" $((T * 2)) || { fail "cli started"; exit 1; }
+start() { # boot arguments
+  QEMU_APPEND="ntp= $1" QEMU_STORE="$IMG" QEMU_NET=lab LAB_LAN_PORT="$LAN_PORT" LAB_WAN_PORT="$WAN_PORT" \
+    scripts/qemu-run.sh "$WORK/leatos.elf" <"$FIFO" >>"$LOG" 2>&1 &
+  QPID=$!
+  exec 3>"$FIFO"
+  wait_in "$LOG" "$2" "serial console ready" $((T * 2)) || { fail "cli started"; exit 1; }
+}
+start "wan6_ip=2001:db8:1::2/64 wan6_gw=2001:db8:1::1 lan6_prefix=2001:db8:100::/56" 1
 
 echo "== before: every network advertises itself as a default router"
 check "home, untagged" "$SEEN" 1 "^ra tag=0 life=1800" "$T"
@@ -138,6 +144,7 @@ save
 check "its last RA on VLAN 30" "$SEEN" 1 "^ra tag=30 life=0" "$T"
 none "no RA on VLAN 31" "^ra tag=31"
 none "still no last RA untagged" "^ra tag=0 life=0"
+none "no multicast group left untagged (home is in them)" "^mld lan tag=0 left"
 
 echo "== 5. the WAN moves to VLAN 848, its gateway has the same address"
 send "config set wan.vlan = 848"
@@ -146,5 +153,26 @@ check "applied live" "$LOG" 1 "now vlan 848 (pcp 0), restarting static" "$T"
 check "pings go to the new gateway" "$SEEN" 1 "^ping tag=848 to=new" 10
 check "it answers" "$LOG" 2 "net ping .*: 192.0.2.1 seq=2" 10
 none "none to the old gateway's MAC" "^ping tag=848 to=old"
+check "the WAN joins its groups there" "$SEEN" 1 "^mld wan tag=848 joined" 5
+
+echo "== 6. new43 moves from VLAN 43 to 53, addresses unchanged"
+send "config set network.new43.vlan = 53"
+save
+check "it leaves its groups on VLAN 43" "$SEEN" 1 "^mld lan tag=43 left" 5
+check "and joins them on VLAN 53" "$SEEN" 1 "^mld lan tag=53 joined" 5
+
+echo "== 7. IPv6 from the ISP, and the WAN back untagged"
+exec 3>&-
+kill "$QPID"; wait "$QPID" 2>/dev/null || true
+start "" 2
+if [[ "${LIVE_NET_SKIP_SAVE:-0}" == 1 ]]; then from=0 to=848; else from=848 to=0; fi
+check "a router found on the WAN" "$SEEN" 1 "^rs tag=$from" "$T"
+check "  ... and used" "$LOG" 1 "wan6 .*default router fe80::" 5
+sleep 5 # past the next solicitation, had the answer not counted
+n=$(count_in "$SEEN" "^rs tag=$to")
+send "config unset wan.vlan"
+save
+check "after the move it looks for one there" "$SEEN" $((n + 1)) "^rs tag=$to" 8
+check "  ... and uses it" "$LOG" 2 "wan6 .*default router fe80::" 8
 
 if [[ "$FAILED" == 0 ]]; then echo "LIVENET TEST ($ARCH): PASS"; else echo "LIVENET TEST ($ARCH): FAIL"; exit 1; fi

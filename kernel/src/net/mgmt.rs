@@ -593,6 +593,17 @@ impl Mgmt {
         self.op.take()
     }
 
+    /// The password changed (here or on the console): log in again.
+    pub fn end_sessions(&mut self) {
+        self.sessions.clear();
+        for c in &mut self.conns {
+            if let Some(st) = c.stream.as_mut() {
+                st.end = true;
+            }
+        }
+        println!("  mgmt            : password changed: sessions ended");
+    }
+
     /// The services task finished `op` (for connection `conn`): answer;
     /// reboot after a save or a revert.
     pub fn op_done(&mut self, conn: Option<usize>, op: &StoreOp, result: Result<String, String>) {
@@ -601,13 +612,7 @@ impl Mgmt {
             (StoreOp::Save { flags, reboot, .. }, Ok(detail)) => {
                 // A new password: every session ends (log in again).
                 if core::mem::take(&mut self.password_changing) {
-                    self.sessions.clear();
-                    for c in &mut self.conns {
-                        if let Some(st) = c.stream.as_mut() {
-                            st.end = true;
-                        }
-                    }
-                    println!("  mgmt            : password changed: sessions ended");
+                    self.end_sessions();
                 }
                 // A trial must boot to be confirmed, a new network layout
                 // is built at boot; everything else was applied live by
@@ -786,6 +791,12 @@ impl Mgmt {
     /// serial console asks too).
     pub fn image_trial_pending(&self) -> bool {
         self.image_trial.is_some()
+    }
+
+    /// This boot's config is an unconfirmed trial: a save would overwrite
+    /// the confirmed one it falls back to (the serial console asks too).
+    pub fn config_trial_pending(&self) -> bool {
+        self.trial.is_some()
     }
 
     /// The WAN lease for the status page (already JSON).

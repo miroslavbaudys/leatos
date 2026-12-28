@@ -100,7 +100,8 @@ earliest `Tcp::next_deadline`.
   `datapart::traffic_job`, never with the `BOOK` lock held across an await.
 - `groups.rs`: the router's multicast memberships per link (solicited-node groups, ff02::2,
   mDNS's 224.0.0.251 / ff02::fb from `mdns.rs`), IGMPv2 / MLDv2 reports on change and to queries
-  (`fwd::mcast`), recomputed when `Datapath::local_gen` or the mDNS generation moves; `groups=0`
+  (`fwd::mcast`), recomputed when `Datapath::local_gen`, `Shared::place_gen`
+  (a link on another port or VLAN: groups left there, joined here) or the mDNS generation moves; `groups=0`
   sends none (lab control).
 - `wan4.rs`: the WAN's DHCPv4 client (`proto_dhcp::v4::client`) on port 68 over `local`, events
   into `svc::lease_bound` / `lease_lost`; `/api/status` `wan_dhcp`.
