@@ -465,8 +465,11 @@ pub fn accepts_gzip(accept_encoding: &str) -> bool {
         let mut weight = true;
         for p in parts {
             let p = p.trim();
-            if p.len() >= 2 && p[..2].eq_ignore_ascii_case("q=") {
-                weight = q_above_zero(p[2..].trim());
+            // `split_at_checked`: a header is any UTF-8, byte 2 may be inside a character.
+            if let Some((name, q)) = p.split_at_checked(2)
+                && name.eq_ignore_ascii_case("q=")
+            {
+                weight = q_above_zero(q.trim());
             }
         }
         if coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip") {
@@ -530,6 +533,11 @@ mod tests {
             "gzip;q=2", "gzip;q=0.0001", "gzip;q=x", "gzip;q=", "gzipx", "*;q=0, gzip;q=0"] {
             assert!(!accepts_gzip(no), "{no}");
         }
+        // A character of several bytes across byte 2 panicked: a crash without a login.
+        for other in ["gzip;aé", "gzip;é", "gzip;q", "gzip;€=1", "é;aé, gzip"] {
+            assert!(accepts_gzip(other), "{other}");
+        }
+        assert!(!accepts_gzip("gzip;q=é"));
     }
     use alloc::vec;
 

@@ -46,6 +46,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | ingress shaper (`qdisc::shaper`), datapath ingress | `LAB_FLOOD=1` (control `LAB_ROUTER_ARGS=ingress_failsafe=0`) |
 | PPPoE, config apply, `svc` | `pppoe-test.sh` (also x86_64), `LAB_PPPOE=pap scripts/lab-test.sh` |
 | console saves next to the web interface: sessions, config trials | `console-test.sh` (also x86_64) and its control |
+| web interface connections, saves, trials, reboots (`mgmt.rs`, `proto_http::api`) | `mgmt-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) and its control `MGMT_TEST_EVICT=0`; fuzz `http`, `config` |
 | networks or the WAN changed live, link placement (`LinkShared`), RAs, neighbors, multicast groups, `wan6` | `live-net-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`), smoke `boot` with `QEMU_SMP=4` (`link self-test`) |
 | VLAN, config apply, `svc` | `vlan-test.sh` (also x86_64), `LAB_VLAN=848 scripts/lab-test.sh` |
 | store, virtio-blk, config loading, mgmt | `store-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`, `=ahci`) |

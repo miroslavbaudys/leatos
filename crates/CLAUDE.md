@@ -270,7 +270,7 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   `check_browser_origin`, `query_param`, `StatusOpts` (what a status poll asks for).
   `api`: the management API's routes (`route`), who may use each (`Route::access`, `admit`:
   a new route must be named there and in the test's table) and what must be so (`ready`:
-  store, trials).
+  store, trials, a restart under way).
   `csp`: security headers; `page_csp` = the page's policy with its inline scripts by SHA-256
   (a test checks `mgmt.html` against it: one script, no inline handlers, nothing external).
   `json_patch` (the event stream's patches: objects by member, same-length arrays by index;
@@ -354,7 +354,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   (`[uptime]` stamps → UTC); fuzz target `data`.
 - `config`: the `config.toml` schema v2 (docs/config-v2.md) via `toml` + serde; JSON via
   `serde_json` for the web form; defaults, `deny_unknown_fields`, cross-field validation with paths,
-  `needs_trial`.
+  `needs_trial`. What goes into the store is `to_stored` (refused when longer than `parse` takes),
+  not `to_toml`.
   - `bootargs`: the kernel's boot arguments that have a config field: `apply` on top of a config,
     `overrides` (what they set, for the web form), `arg` / `arg_u64`, `Redacted`.
   - Sections: `[[network]]`, `[[zone]]`, `[[firewall.rule]]`, `[[firewall.forward]]`,

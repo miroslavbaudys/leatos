@@ -3461,3 +3461,21 @@ fn unifi_mesh_link_is_made_up_once() {
     let e = parse(&text(mgmt)).unwrap_err().to_string();
     assert!(e.contains("mesh_connect"), "{e}");
 }
+
+/// JSON within the limit whose TOML is not: the next boot refused it and
+/// ran the defaults.
+#[test]
+fn a_config_too_long_for_the_next_boot_is_not_stored() {
+    let hosts = |n: u32| {
+        let one = |i: u32| alloc::format!(r#"{{"mac":"02:00:00:01:{:02x}:{:02x}","ip":"10.9.{}.{}"}}"#, i >> 8, i & 255, 1 + i / 250, 1 + i % 250);
+        let all: Vec<String> = (0..n).map(one).collect();
+        alloc::format!(r#"{{"version":2,"network":[{{"name":"lan","ipv4":"10.9.0.1/20","dhcp":{{"static":[{}]}}}}]}}"#, all.join(","))
+    };
+    let json = hosts(1000);
+    assert!(json.len() < MAX_LEN);
+    let c = parse_json(&json).unwrap();
+    assert!(matches!(parse(&c.to_toml()), Err(Error::TooLarge { .. })), "control: it does not come back");
+    assert!(matches!(c.to_stored(), Err(Error::TooLarge { .. })));
+    let c = parse_json(&hosts(500)).unwrap();
+    assert_eq!(parse(&c.to_stored().unwrap()).unwrap(), c);
+}

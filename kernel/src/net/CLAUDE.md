@@ -267,10 +267,16 @@ made by `scripts/makers-table.py`, never by hand (docs/web-ui.md §8).
   `mgmt.refused`; docs/security-audit.md.
 - **Lockout:** wrong passwords back off their source only (IPv4 address / IPv6 /64, 1 s doubling to
   30 s, `auth::Throttle`); PBKDF2 checks ≤ 4/s in all. 8 connection slots per network, one kept
-  listening by cutting the oldest head-less connection of the source holding most
-  (`mgmt_evict=0` off); request head within 5 s. `/api/status` `mgmt.throttle`.
+  listening by cutting the oldest connection whose request has not arrived (head or body) of the
+  source holding most, else an untaken answer of a source holding half (`Conn::authed` never;
+  `mgmt_evict=0` off); request head within 5 s. `/api/status` `mgmt.throttle`.
+- **Restarts:** an accepted reboot, power-off or kernel is `Mgmt::after`, not part of the
+  connection: it happens once the answer is delivered, the client is gone or after 1 s. Until then
+  (`restarting`) saves and upgrades get 409, on the console too: a trial may be stored, and a save
+  would overwrite the confirmed config. `Route::ready` is asked at the head and again when the
+  body is there. `Mgmt::recycle` frees a connection.
 - **Passwords:** a saved clear `mgmt.password` is hashed first (`Config::hash_new_password`, salt
-  from `kernel/src/entropy.rs`) and ends all sessions. A `[wireguard]` section without a private
+  from `kernel/src/entropy.rs`); any change of the hash ends all sessions. A `[wireguard]` section without a private
   key gets one the same way (`Config::generate_wireguard_key`, web and CLI saves; the log prints
   the public key).
 - **Full backup** (docs/backup.md, `net/backup.rs`): `GET /api/backup` (Basic auth only, never a

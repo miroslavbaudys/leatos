@@ -277,10 +277,17 @@ struct Trial {
 }
 
 enum After {
-    Nothing,
     Exec(Prepared, String),
     Reboot,
     PowerOff,
+}
+
+/// What to do once the client of connection `conn` has the answer; at once
+/// without one (it is gone, or a trial timed out).
+struct Pending {
+    what: After,
+    conn: Option<usize>,
+    since: timer::Instant,
 }
 
 struct Conn {
@@ -297,14 +304,19 @@ struct Conn {
     /// Queued response and how much of it has been sent.
     out: Vec<u8>,
     sent: usize,
-    after: After,
     /// Connection start (for the timeouts).
     since: Option<timer::Instant>,
     responded_at: Option<timer::Instant>,
+    /// When the whole answer was sent and acknowledged.
+    flushed_at: Option<timer::Instant>,
+    /// Its credentials were checked: never cut for another client.
+    authed: bool,
     /// `X-Leatos-UI`: answer 401 without `WWW-Authenticate`.
     no_prompt: bool,
     /// The client's source ([`auth::source_key`]), once connected.
     peer: Option<u128>,
+    /// The client's address and port `since` and `peer` belong to.
+    remote: Option<core::net::SocketAddr>,
     /// `GET /api/events`: the stream's state once its head is sent.
     stream: Option<alloc::boxed::Box<Stream>>,
 }
@@ -344,12 +356,14 @@ impl Conn {
             body: Vec::new(),
             out: Vec::new(),
             sent: 0,
-            after: After::Nothing,
             since: None,
             responded_at: None,
+            flushed_at: None,
+            authed: false,
             no_prompt: false,
             stream: None,
             peer: None,
+            remote: None,
         }
     }
 
@@ -441,8 +455,9 @@ pub struct Mgmt {
     trial: Option<Trial>,
     /// This boot's kernel is a trial from the store (`crate::upgrade`).
     image_trial: Option<Trial>,
-    /// Reboot at the next step (after a timed-out trial was reverted).
-    reboot_pending: bool,
+    /// An accepted reboot, power-off or kernel, until its answer is sent. It
+    /// outlives the connection that asked.
+    after: Option<Pending>,
     /// The LAN address of the config being saved (for the answer).
     saved_lan: Option<String>,
     /// The public key, if the config being saved got a new WireGuard key.
@@ -570,7 +585,7 @@ impl Mgmt {
             trial: config::trial().map(|(slot, header)| Trial::new("config", slot, header)),
             image_trial: upgrade::trial()
                 .map(|(slot, header)| Trial::new(upgrade::AREA, slot, header)),
-            reboot_pending: false,
+            after: None,
             saved_lan: None,
             saved_wg_key: None,
         }
@@ -732,9 +747,6 @@ impl Mgmt {
                     Ok(_) => println!("  mgmt            : trial {what} reverted, rebooting"),
                     Err(e) => println!("  mgmt            : reverting the trial {what} failed ({e}), rebooting"),
                 }
-                if conn.is_none() {
-                    self.reboot_pending = true;
-                }
                 (
                     200,
                     String::from("{\"ok\":true,\"detail\":\"reverted, rebooting\"}"),
@@ -751,14 +763,55 @@ impl Mgmt {
             }
         };
         if let Some(i) = conn {
-            let c = &mut self.conns[i];
-            c.respond_json(status, &body);
-            if reboot {
-                c.after = match op {
-                    StoreOp::Restore { power_off: true, .. } => After::PowerOff,
-                    _ => After::Reboot,
-                };
-            }
+            self.conns[i].respond_json(status, &body);
+        }
+        if reboot {
+            let what = match op {
+                StoreOp::Restore { power_off: true, .. } => After::PowerOff,
+                _ => After::Reboot,
+            };
+            self.then(what, conn);
+        }
+    }
+
+    /// Do `what` once connection `conn` has its answer.
+    fn then(&mut self, what: After, conn: Option<usize>) {
+        self.after = Some(Pending { what, conn, since: timer::Instant::now() });
+    }
+
+    /// A reboot, power-off or new kernel is about to happen: no more saves
+    /// (the serial console asks too).
+    pub fn restarting(&self) -> bool {
+        self.after.is_some()
+    }
+
+    /// Connection `i` is over: free what it holds. A store operation or
+    /// restart it asked for goes on without it.
+    fn recycle(&mut self, i: usize) {
+        if self.uploader == Some(i) {
+            self.uploader = None;
+        }
+        if let Some((conn, _)) = self.op.as_mut()
+            && *conn == Some(i)
+        {
+            *conn = None;
+        }
+        if let Some(p) = self.after.as_mut()
+            && p.conn == Some(i)
+        {
+            p.conn = None;
+        }
+        self.conns[i].reset();
+    }
+
+    /// What decides whether a request can be done now (`Route::ready`).
+    fn state(&self) -> api::State {
+        api::State {
+            store: self.has_store,
+            busy: self.op_busy,
+            config_trial: self.trial.is_some(),
+            image_trial: self.image_trial.is_some(),
+            restarting: self.restarting(),
         }
     }
 
@@ -880,14 +933,10 @@ impl Mgmt {
         crate::entropy::mix(head.path.as_bytes());
         self.conns[i].no_prompt = head.header("x-leatos-ui").is_some();
         let route = check_origin(&head).and_then(|()| api::route(&head)).and_then(|r| {
-            r.admit(&head, self.auth_configured(), || self.authorized(&head, peer))?;
-            let now = api::State {
-                store: self.has_store,
-                busy: self.op_busy,
-                config_trial: self.trial.is_some(),
-                image_trial: self.image_trial.is_some(),
-            };
-            r.ready(&head, &now)?;
+            let password = self.auth_configured();
+            r.admit(&head, password, || self.authorized(&head, peer))?;
+            self.conns[i].authed = password && r.access() != api::Access::Public;
+            r.ready(&head, &self.state())?;
             Ok(r)
         });
         let route = route.and_then(|r| {
@@ -930,6 +979,19 @@ impl Mgmt {
         let Some(route) = self.conns[i].route else {
             return; // already answered with an error
         };
+        // Asked again: the body took its time, and meanwhile a trial may have
+        // timed out or a restart been accepted.
+        let now = self.state();
+        let ready = |now: &api::State| self.conns[i].head.as_ref().map_or(Ok(()), |h| route.ready(h, now));
+        if let Err((status, msg)) = ready(&api::State { busy: false, ..now }) {
+            if self.uploader == Some(i) {
+                self.uploader = None;
+            }
+            return self.conns[i].error(status, msg);
+        }
+        if ready(&now).is_err() {
+            return; // another store operation was queued in this step: `step` asks again
+        }
         match route {
             Route::Index => {
                 let c = &mut self.conns[i];
@@ -990,7 +1052,7 @@ impl Mgmt {
                 println!("  mgmt            : reboot requested");
                 let c = &mut self.conns[i];
                 c.respond_json(200, "{\"ok\":true,\"detail\":\"rebooting\"}");
-                c.after = After::Reboot;
+                self.then(After::Reboot, Some(i));
             }
             Route::Upgrade | Route::UpgradePersist => self.finish_upload(i, route),
             Route::ConfigGet => {
@@ -1178,7 +1240,9 @@ impl Mgmt {
                 // What GET returned has no secrets: keep the stored ones.
                 cfg.keep_secrets(&config::base());
                 // A new password in clear is stored as a hash only.
-                self.password_changing = crate::entropy::with(|p| cfg.hash_new_password(&config::base(), p));
+                crate::entropy::with(|p| cfg.hash_new_password(&config::base(), p));
+                // Also one that came as a hash, or was removed.
+                self.password_changing = cfg.mgmt.password_hash != config::base().mgmt.password_hash;
                 crate::entropy::with(|p| cfg.generate_mesh(p));
                 // A WireGuard section without a private key gets one.
                 self.saved_wg_key = None;
@@ -1188,6 +1252,13 @@ impl Mgmt {
                     self.saved_wg_key = Some(format!("{k}"));
                     println!("  wireguard       : new private key, public key {k}");
                 }
+                let toml = match cfg.to_stored() {
+                    Ok(t) => t,
+                    Err(e) => {
+                        println!("  mgmt            : config rejected: {e}");
+                        return c.error(422, &format!("{e}"));
+                    }
+                };
                 let flags = if cfg.needs_trial(&config::base()) {
                     config_store::FLAG_TRIAL
                 } else {
@@ -1197,7 +1268,7 @@ impl Mgmt {
                 self.op = Some((
                     Some(i),
                     StoreOp::Save {
-                        toml: cfg.to_toml(),
+                        toml,
                         flags,
                         reboot: cfg.needs_reboot(&config::base()),
                         cfg: alloc::boxed::Box::new(cfg),
@@ -1285,7 +1356,7 @@ impl Mgmt {
                     200,
                     &format!("{{\"ok\":true,\"detail\":{}}}", json_str(&detail)),
                 );
-                c.after = After::Exec(p, cmdline);
+                self.then(After::Exec(p, cmdline), Some(i));
             }
             Err(e) => {
                 println!("  mgmt            : upgrade rejected: {e}");
@@ -1344,13 +1415,11 @@ impl Mgmt {
         services: Option<&LanServices>,
     ) -> Option<Action> {
         let mut action = None;
-        if self.reboot_pending {
-            return Some(Action::Reboot);
-        }
         for image in [false, true] {
             let t = if image { &mut self.image_trial } else { &mut self.trial };
             if let Some(tr) = t
                 && !self.op_busy
+                && self.after.is_none()
                 && timer::Instant::now() >= tr.deadline
             {
                 println!(
@@ -1366,8 +1435,14 @@ impl Mgmt {
         for i in 0..self.conns.len() {
             let (ifx, handle) = (self.conns[i].ifx, self.conns[i].handle);
             let sock = ifs[ifx].tcp.get_mut(handle);
+            // A handshake that was reset leaves the socket listening, or
+            // already with the next client: nothing of the last one stays.
+            if self.conns[i].since.is_some() && sock.is_open() && sock.remote_endpoint() != self.conns[i].remote {
+                self.recycle(i);
+            }
             if sock.is_active() && self.conns[i].since.is_none() {
                 self.conns[i].since = Some(timer::Instant::now());
+                self.conns[i].remote = sock.remote_endpoint();
                 self.conns[i].peer = sock
                     .remote_endpoint()
                     .map(|e| auth::source_key(e.ip()));
@@ -1424,18 +1499,8 @@ impl Mgmt {
             let flushed = c.responded_at.is_some()
                 && c.sent == c.out.len()
                 && (sock.send_queue() == 0 || !sock.is_active());
-            let flush_timeout = c.responded_at.is_some_and(|t| t.elapsed() > FLUSH_TIMEOUT);
-            if (flushed || flush_timeout) && !matches!(c.after, After::Nothing) {
-                match core::mem::replace(&mut c.after, After::Nothing) {
-                    After::Reboot => action = Some(Action::Reboot),
-                    After::PowerOff => action = Some(Action::PowerOff),
-                    After::Exec(p, cmdline) => {
-                        if let Some(st) = self.staging.take() {
-                            action = Some(Action::Exec(st, p, cmdline));
-                        }
-                    }
-                    After::Nothing => {}
-                }
+            if flushed && c.stream.is_none() && c.flushed_at.is_none() {
+                c.flushed_at = Some(timer::Instant::now());
             }
             let limit = if self.uploader == Some(i) {
                 UPLOAD_TIMEOUT
@@ -1445,7 +1510,7 @@ impl Mgmt {
             // Answered before the body was read (an early error): the client
             // has its answer, the rest of the body is unwanted.
             let early = flushed && !c.parser.is_done();
-            let lingering = flushed && c.responded_at.is_some_and(|t| t.elapsed() > LINGER);
+            let lingering = c.flushed_at.is_some_and(|t| t.elapsed() > LINGER);
             let lingering = (lingering || early) && c.stream.is_none();
             // A stream has no deadline but its reader's: a line that does not
             // go into the socket for STREAM_STALL ends it.
@@ -1469,12 +1534,18 @@ impl Mgmt {
                 sock.abort();
             }
             if !sock.is_open() {
-                if self.uploader == Some(i) {
-                    self.uploader = None;
-                }
-                c.reset();
                 let _ = sock.listen(PORT);
+                self.recycle(i);
             }
+        }
+        if let Some(p) = self.after.take_if(|p| {
+            p.since.elapsed() > FLUSH_TIMEOUT || p.conn.is_none_or(|i| self.conns[i].flushed_at.is_some())
+        }) {
+            action = match p.what {
+                After::Reboot => Some(Action::Reboot),
+                After::PowerOff => Some(Action::PowerOff),
+                After::Exec(p, cmdline) => self.staging.take().map(|st| Action::Exec(st, p, cmdline)),
+            };
         }
         if config::mgmt_evict() {
             self.keep_one_listening(ifs);
@@ -1484,9 +1555,10 @@ impl Mgmt {
 
     /// Keep a listening socket on every interface, so a new client always
     /// gets in (docs/security-audit.md §5 item 6): when the last one was
-    /// taken, a connection whose request head has not arrived yet goes,
-    /// from the source holding the most slots there, the oldest first. A
-    /// request that has arrived is never cut.
+    /// taken, one goes from the source holding the most slots there: a
+    /// request that has not arrived yet (head or body) before an answered
+    /// one, the oldest first. Answered ones only of a source holding half of
+    /// the slots; a request with credentials and an event stream never.
     fn keep_one_listening(&mut self, ifs: &mut [HostIf]) {
         use crate::net::shared::MAX_LINKS;
         let (mut used, mut listening) = ([false; MAX_LINKS], [false; MAX_LINKS]);
@@ -1497,15 +1569,19 @@ impl Mgmt {
         for ifx in (0..MAX_LINKS).filter(|&x| used[x] && !listening[x]) {
             let conns = &self.conns;
             let held = |peer: Option<u128>| conns.iter().filter(|c| c.ifx == ifx && c.peer == peer).count();
+            let slots = conns.iter().filter(|c| c.ifx == ifx).count();
+            let arriving = |c: &Conn| c.responded_at.is_none() && !c.parser.is_done();
             let victim = (0..conns.len())
-                .filter(|&i| conns[i].ifx == ifx && conns[i].head.is_none() && conns[i].since.is_some())
-                // Most slots first; among those the oldest (earliest `since`).
-                .max_by_key(|&i| (held(conns[i].peer), core::cmp::Reverse(conns[i].since)));
+                .filter(|&i| conns[i].ifx == ifx && conns[i].since.is_some() && !conns[i].authed && conns[i].stream.is_none())
+                .filter(|&i| arriving(&conns[i]) || held(conns[i].peer) * 2 >= slots)
+                // Most slots first (a newcomer holds one: never cut for the
+                // rest); then what is still arriving, then the oldest.
+                .max_by_key(|&i| (held(conns[i].peer), arriving(&conns[i]), core::cmp::Reverse(conns[i].since)));
             if let Some(i) = victim {
                 let sock = ifs[ifx].tcp.get_mut(self.conns[i].handle);
                 sock.abort();
-                self.conns[i].reset();
                 let _ = sock.listen(PORT);
+                self.recycle(i);
                 EVICTED.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -1551,7 +1627,7 @@ impl Mgmt {
     /// A request in progress (not an event stream: those wake `svc` by
     /// [`Self::wake_at`] and their socket's events).
     pub fn busy(&self) -> bool {
-        self.conns.iter().any(|c| c.since.is_some() && c.stream.is_none())
+        self.after.is_some() || self.conns.iter().any(|c| c.since.is_some() && c.stream.is_none())
     }
 }
 

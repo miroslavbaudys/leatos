@@ -69,6 +69,7 @@
 #   QEMU_STORE=img       attach img as a virtio-blk disk (the router's store; create
 #                        one with `cargo run -q -p leatstore -- create img`). Written
 #                        in place: pass a copy to keep the original
+#   QEMU_STORE_WRITES=N  at most N writes a second to it (virtio-blk): a slow disk
 #   QEMU_STORE_BUS=virtio|sd|emmc|ahci|scsi|nvme   how QEMU_STORE is attached: virtio-blk
 #                        (default), an SD card behind QEMU's sdhci-pci (the apu4's SD driver),
 #                        an eMMC behind it (emmc: the same driver's eMMC path, the CM4's), a
@@ -429,7 +430,7 @@ if [[ -n "${QEMU_STORE:-}" && "$PVE" == 1 ]]; then
 elif [[ -n "${QEMU_STORE:-}" ]]; then
   [[ "${QEMU_DISK:-}" == store ]] && BOOTIDX=",bootindex=0"
   case "${QEMU_STORE_BUS:-virtio}" in
-    virtio) STORE=(-drive "file=$QEMU_STORE,format=raw,if=none,id=store,cache=writethrough" -device "virtio-blk-pci,drive=store${BOOTIDX:-}") ;;
+    virtio) STORE=(-drive "file=$QEMU_STORE,format=raw,if=none,id=store,cache=writethrough${QEMU_STORE_WRITES:+,throttling.iops-write=$QEMU_STORE_WRITES}" -device "virtio-blk-pci,drive=store${BOOTIDX:-}") ;;
     sd) STORE=(-drive "file=$QEMU_STORE,format=raw,if=none,id=store,cache=writethrough" -device sdhci-pci,id=sdhci -device sd-card,drive=store,bus=sd-bus) ;;
     emmc) STORE=(-drive "file=$QEMU_STORE,format=raw,if=none,id=store,cache=writethrough" -device sdhci-pci,id=sdhci -device emmc,drive=store,bus=sd-bus) ;;
     ahci) STORE=(-drive "file=$QEMU_STORE,format=raw,if=none,id=store,cache=writethrough" -device ahci,id=ahci0 -device "ide-hd,drive=store,bus=ahci0.0${BOOTIDX:-}") ;;

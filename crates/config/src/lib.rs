@@ -1998,6 +1998,17 @@ impl Config {
         toml::to_string(self).unwrap_or_default()
     }
 
+    /// [`Self::to_toml`] for the store: refused when longer than [`parse`]
+    /// takes, as the next boot would run the defaults instead. A config
+    /// that came as JSON or in a shorter form can grow past that.
+    pub fn to_stored(&self) -> Result<String, Error> {
+        let text = self.to_toml();
+        if text.len() > MAX_LEN {
+            return Err(Error::TooLarge { len: text.len() });
+        }
+        Ok(text)
+    }
+
     /// The config as JSON (the web interface's shape).
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).unwrap_or_default()

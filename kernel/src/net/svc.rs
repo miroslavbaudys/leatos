@@ -1234,11 +1234,16 @@ pub async fn run(
                 )),
                 false,
             ),
+            Some(CliAction::Save(_)) if mgmt.restarting() => cli.save_done(
+                Err(String::from("the router is about to restart")),
+                false,
+            ),
             Some(CliAction::Save(cfg)) => match store.as_mut() {
                 Some(st) => {
                     let mut cfg = cfg;
                     // A new password in clear is stored as a hash only.
-                    let new_password = crate::entropy::with(|p| cfg.hash_new_password(&crate::config::base(), p));
+                    crate::entropy::with(|p| cfg.hash_new_password(&crate::config::base(), p));
+                    let new_password = cfg.mgmt.password_hash != crate::config::base().mgmt.password_hash;
                     crate::entropy::with(|p| cfg.generate_mesh(p));
                     // A WireGuard section without a private key gets one.
                     if crate::entropy::with(|p| cfg.generate_wireguard_key(p))
@@ -1248,13 +1253,17 @@ pub async fn run(
                     }
                     let base = crate::config::base();
                     let reboot = cfg.needs_trial(&base) || cfg.needs_reboot(&base);
+                    let toml = cfg.to_stored();
                     let op = StoreOp::Save {
-                        toml: cfg.to_toml(),
+                        toml: toml.clone().unwrap_or_default(),
                         flags: 0,
                         reboot,
                         cfg,
                     };
-                    let r = store_op(st, &op).await;
+                    let r = match toml {
+                        Ok(_) => store_op(st, &op).await,
+                        Err(e) => Err(alloc::format!("{e}")),
+                    };
                     match (r, op) {
                         (Ok((detail, source)), StoreOp::Save { cfg, .. }) => {
                             println!("  cli             : config saved ({detail})");

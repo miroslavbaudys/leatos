@@ -366,6 +366,9 @@ the LAN side), the rest later that day; every item below has its verdict.
      was dropped: browsers open several connections to one host at once.
      A request head must arrive within 5 s (`HEAD_TIMEOUT`; the body keeps
      20 s, uploads 120 s).
+     **Since 2026-12-28** a body that has not arrived and answers nobody
+     takes are cut too: 8 of those kept everybody out for 20 s at a time.
+     Requests with checked credentials and event streams are never cut.
    - Counters: `/api/status` `mgmt.throttle` (`sources`, `throttled`,
      `hash_busy`, `evicted`).
    Tests: `auth` host tests (per-source backoff and doubling, forgetting,

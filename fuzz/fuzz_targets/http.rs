@@ -91,6 +91,10 @@ fuzz_target!(|input: (Vec<u8>, Vec<u8>)| {
         assert_eq!(query_param(&format!("x=1&name={all}&name=2"), "name").as_deref(), Some(r.0.path.as_str()));
         let _ = json_str(&r.0.path);
         let _ = r.0.header("authorization");
+        // Any text as a weight, not only what follows a header's name.
+        for v in [&r.0.path, &r.0.query] {
+            let _ = accepts_gzip(&format!("gzip;{v}"));
+        }
         // Accept-Encoding (the page served gzipped): never panics; an explicit gzip;q=0
         // refuses whatever follows it.
         if let Some(ae) = r.0.header("accept-encoding") {

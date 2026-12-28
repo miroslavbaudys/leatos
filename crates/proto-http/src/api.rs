@@ -160,6 +160,9 @@ pub struct State {
     pub config_trial: bool,
     /// This boot's kernel is one.
     pub image_trial: bool,
+    /// A reboot, power-off or new kernel is accepted and about to happen: a trial may be
+    /// stored, and a save would now overwrite the confirmed record it falls back to.
+    pub restarting: bool,
 }
 
 /// The route of a request: 404 for an unknown path, 405 for another method
@@ -351,13 +354,16 @@ impl Route {
             }
             _ => None,
         };
-        if let Some(why) = no_store {
-            if !now.store {
-                return Err((501, why));
-            }
-            if now.busy {
-                return Err((409, "another store operation is in progress"));
-            }
+        if let Some(why) = no_store
+            && !now.store
+        {
+            return Err((501, why));
+        }
+        if now.restarting && (no_store.is_some() || matches!(self, Self::Upgrade | Self::Reboot)) {
+            return Err((409, "the router is about to restart"));
+        }
+        if no_store.is_some() && now.busy {
+            return Err((409, "another store operation is in progress"));
         }
         match self {
             Self::ConfigPut | Self::Restore { .. } if now.config_trial => Err(CONFIG_TRIAL),
@@ -646,6 +652,11 @@ mod tests {
                 _ => [200; 5],
             };
             assert_eq!(codes, want, "{path} {r:?}");
+            // About to restart: nothing that saves or restarts.
+            let h = head(Post, path, &[]);
+            let now = State { restarting: true, config_trial: want[2] == 200, image_trial: want[3] == 200, ..fine };
+            let changes = want[0] == 501 || matches!(r, Route::Upgrade | Route::Reboot);
+            assert_eq!(status(r.ready(&h, &now)), if changes { 409 } else { 200 }, "{path} {r:?} restarting");
         }
         // A command line only goes with a kernel started right away.
         let h = head(Post, "/api/upgrade", &[("x-cmdline", "a=1")]);

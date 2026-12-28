@@ -660,7 +660,7 @@ fn put_config_keeping_password(path: &str, file: &str, trial: bool) -> Result<()
     let payload = if c.mgmt.password_hash.is_none() && old.is_some() {
         println!("config: the web password of the store's current config kept");
         c.mgmt.password_hash = old;
-        c.to_toml()
+        c.to_stored().map_err(|e| e.to_string())?
     } else {
         text
     };
@@ -674,7 +674,8 @@ fn set_password(path: &str, file: &str) -> Result<()> {
     let mut c = current_config(path)?.unwrap_or_default();
     c.mgmt.password = None;
     c.mgmt.password_hash = Some(hash_of(text.trim_end_matches(['\r', '\n']))?);
-    put_bytes(path, "config", "the config with the password", c.to_toml().into_bytes(), false, None, false)
+    let toml = c.to_stored().map_err(|e| e.to_string())?;
+    put_bytes(path, "config", "the config with the password", toml.into_bytes(), false, None, false)
 }
 
 /// What `GET /api/backup` gives on the router, from its disk (or the image
