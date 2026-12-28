@@ -248,3 +248,147 @@ fn a_renewal_listing_the_old_prefix_at_zero_takes_the_new_one() {
     assert!(matches!(c.poll_event(), Some(Event::Bound(d)) if d.prefix == new), "straight to the new prefix");
     assert_eq!(c.state(), State::Bound);
 }
+
+const UNSPEC_FAIL: u16 = 1;
+
+/// A Reply to `to`: IAPREFIXes with an inner status, and a top-level status.
+fn reply_with(to: &[u8], t: (u32, u32), list: &[(Ipv6Addr, u32, u32, Option<u16>)], top: Option<u16>) -> Vec<u8> {
+    let (_, xid, opts) = sent(to);
+    let mut b = vec![REPLY, xid[0], xid[1], xid[2]];
+    opt(&mut b, OPT_CLIENTID, has(&opts, OPT_CLIENTID).unwrap());
+    opt(&mut b, OPT_SERVERID, SRV);
+    if let Some(s) = top {
+        opt(&mut b, OPT_STATUS, &s.to_be_bytes());
+    }
+    if !list.is_empty() {
+        let mut ia = [1u32, t.0, t.1].map(u32::to_be_bytes).concat();
+        for (p, pref, valid, status) in list {
+            let mut x = [pref.to_be_bytes(), valid.to_be_bytes()].concat();
+            x.push(56);
+            x.extend_from_slice(&p.octets());
+            if let Some(s) = status {
+                opt(&mut x, OPT_STATUS, &s.to_be_bytes());
+            }
+            opt(&mut ia, OPT_IAPREFIX, &x);
+        }
+        opt(&mut b, OPT_IA_PD, &ia);
+    }
+    b
+}
+
+fn other() -> Ipv6Addr {
+    "2001:db8:200::".parse().unwrap()
+}
+
+/// The prefix a message asks for.
+fn asks(m: &[u8]) -> (Ipv6Addr, u8) {
+    let (_, _, opts) = sent(m);
+    let ia = has(&opts, OPT_IA_PD).unwrap().clone();
+    let iap = options(&ia[12..]).next().unwrap().1.to_vec();
+    (Ipv6Addr::from(<[u8; 16]>::try_from(&iap[9..25]).unwrap()), iap[8])
+}
+
+#[test]
+fn a_failing_server_does_not_cost_the_prefix() {
+    let (mut c, t0) = bound();
+    while c.poll_event().is_some() {}
+    let t = t0 + 1_000_000;
+    let ren = c.poll(t).unwrap();
+    c.handle(t + 10, &reply_with(&ren, (0, 0), &[], Some(UNSPEC_FAIL)));
+    c.handle(t + 10, &reply_with(&ren, (0, 0), &[], None));
+    c.handle(t + 10, &answer(REPLY, &ren, None, (0, 0), Some(NO_PREFIX_AVAIL)));
+    assert_eq!((c.poll_event(), c.state()), (None, State::Renew));
+    assert!(c.delegation().is_some());
+    // Asked again later, not at once; then the server is well again.
+    let again = c.next_deadline();
+    assert!(again >= t + 5_000, "{}", again - t);
+    let ren = c.poll(again).unwrap();
+    c.handle(again, &answer(REPLY, &ren, Some((pfx(), 56, 3000, 4000)), (1000, 1600), None));
+    assert_eq!(c.state(), State::Bound);
+    // The held prefix taken back is the end of it.
+    let t = again + 1_000_000;
+    let ren = c.poll(t).unwrap();
+    while c.poll_event().is_some() {}
+    c.handle(t, &reply_with(&ren, (0, 0), &[(pfx(), 0, 0, None)], None));
+    assert_eq!((c.poll_event(), c.state()), (Some(Event::Lost), State::Solicit));
+}
+
+#[test]
+fn a_status_on_one_prefix_does_not_refuse_the_other() {
+    for list in [
+        [(pfx(), 0, 0, Some(NO_BINDING)), (other(), 3000, 4000, None)],
+        [(other(), 3000, 4000, None), (pfx(), 0, 0, Some(NO_BINDING))],
+    ] {
+        let (mut c, t0) = bound();
+        while c.poll_event().is_some() {}
+        let ren = c.poll(t0 + 1_000_000).unwrap();
+        c.handle(t0 + 1_000_010, &reply_with(&ren, (1000, 1600), &list, None));
+        assert!(matches!(c.poll_event(), Some(Event::Bound(d)) if d.prefix == other()));
+        assert_eq!(c.state(), State::Bound);
+    }
+}
+
+#[test]
+fn a_refused_request_is_not_repeated_at_once() {
+    let mut c = Client::new(cfg(), 0, 42);
+    let mut now = c.next_deadline();
+    let mut solicits = Vec::new();
+    while now < 600_000 && solicits.len() < 1000 {
+        let sol = c.poll(now).unwrap();
+        assert_eq!(sol[0], SOLICIT);
+        solicits.push(now);
+        c.handle(now + 5, &answer(ADVERTISE, &sol, Some((pfx(), 56, 3000, 4000)), (0, 0), None));
+        let req = c.poll(now + 5).unwrap();
+        c.handle(now + 10, &answer(REPLY, &req, None, (0, 0), Some(NO_PREFIX_AVAIL)));
+        now = c.next_deadline();
+    }
+    assert!((8..=12).contains(&solicits.len()), "{} in 10 minutes", solicits.len());
+    // Granted after all, then ended: no long wait is left over.
+    let sol = c.poll(now).unwrap();
+    c.handle(now, &answer(ADVERTISE, &sol, Some((pfx(), 56, 3000, 4000)), (1000, 1600), None));
+    let req = c.poll(now).unwrap();
+    c.handle(now, &answer(REPLY, &req, Some((pfx(), 56, 3000, 4000)), (1000, 1600), None));
+    let ren = c.poll(now + 1_000_000).unwrap();
+    c.handle(now + 1_000_000, &answer(REPLY, &ren, None, (0, 0), Some(NO_BINDING)));
+    assert_eq!(c.next_deadline(), now + 1_000_000);
+}
+
+/// The first deadline after a lease with these times, from its start.
+fn renews_after(pref: u32, valid: u32, t: (u32, u32)) -> u64 {
+    let (mut c, t0) = bound();
+    let at = t0 + 1_000_000;
+    let ren = c.poll(at).unwrap();
+    c.handle(at, &answer(REPLY, &ren, Some((pfx(), 56, pref, valid)), t, None));
+    let next = c.next_deadline();
+    assert!(c.poll(next).is_some_and(|m| m[0] == RENEW), "a Renew at {} s", (next - at) / 1000);
+    (next - at) / 1000
+}
+
+#[test]
+fn renewals_come_neither_too_soon_nor_too_late() {
+    assert_eq!(renews_after(0, 7200, (0, 0)), 3600, "deprecated: half of valid");
+    assert_eq!(renews_after(3000, 4000, (1, 2)), 60);
+    assert_eq!(renews_after(100, 4000, (0, 0)), 60);
+    // T1 (and T2) at or past the end of the lease.
+    assert_eq!(renews_after(1800, 1800, (3600, 5400)), 900);
+    assert_eq!(renews_after(1800, 1800, (1800, 1800)), 900);
+    assert_eq!(renews_after(1800, 3600, (u32::MAX, u32::MAX)), 900);
+    // As the server says, when that makes sense.
+    assert_eq!(renews_after(3000, 4000, (1000, 1600)), 1000);
+    assert_eq!(renews_after(100, 100, (0, 0)), 50, "short leases");
+}
+
+#[test]
+fn the_prefix_held_last_is_asked_for() {
+    let old: Ipv6Addr = "2001:db8:910::".parse().unwrap();
+    let mut c = Client::new(PdConfig { last: Some((old, 60)), ..cfg() }, 0, 42);
+    let t = c.next_deadline();
+    let sol = c.poll(t).unwrap();
+    assert_eq!(asks(&sol), (old, 60));
+    c.handle(t, &answer(ADVERTISE, &sol, Some((pfx(), 56, 3000, 4000)), (0, 0), None));
+    let req = c.poll(t).unwrap();
+    c.handle(t, &answer(REPLY, &req, Some((pfx(), 56, 3000, 4000)), (0, 0), None));
+    // The server goes away until the lease ends.
+    let sol = c.poll(t + 4_000_000).unwrap();
+    assert_eq!((sol[0], asks(&sol)), (SOLICIT, (pfx(), 56)));
+}

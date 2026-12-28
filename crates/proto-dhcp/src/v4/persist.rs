@@ -19,11 +19,17 @@
 //! only record written now and then (the store's layout is fixed); a
 //! kernel that reads up to version 2 takes the other slot's older record.
 //!
+//! Version [`FORMAT_V4`]: version 3, then `u16 count` and per entry `u16
+//! index, u32 seconds`: leases (by their place in the record) given for
+//! longer than the config's lease time now, which was shortened since.
+//! Written only while there are any ([`encode_record`]), so that a kernel
+//! that reads up to version 3 can nearly always take the newest record.
+//!
 //! No expiry is stored: [`super::server::Server::restore`] gives every
-//! restored lease a full lease time again. A client's lease never outlives
-//! its last renewal plus the lease time, so the router may hold an address
-//! too long, never too short, and renewals need not be saved: only changes
-//! to the set of (network, MAC, address, hostname).
+//! restored lease a full lease time again (its own, if longer). A client's
+//! lease never outlives its last renewal plus the lease time, so the router
+//! may hold an address too long, never too short, and renewals need not be
+//! saved: only changes to the set of (network, MAC, address, hostname).
 
 use super::server::Mac;
 use alloc::string::String;
@@ -36,6 +42,9 @@ pub const FORMAT: u32 = 1;
 pub const FORMAT_V2: u32 = 2;
 /// And the RTC's last check against SNTP ([`encode_v3`]).
 pub const FORMAT_V3: u32 = 3;
+
+/// And lease times longer than the config's ([`encode_record`]).
+pub const FORMAT_V4: u32 = 4;
 
 /// When the RTC was last found right (Unix seconds), and the stratum of
 /// the SNTP source it was checked against.
@@ -54,6 +63,8 @@ pub struct Saved {
     pub mac: Mac,
     pub ip: Ipv4Addr,
     pub hostname: Option<String>,
+    /// The lease time the client was given, if longer than the config's.
+    pub secs: Option<u32>,
 }
 
 /// One network's leases, by the network's name.
@@ -89,17 +100,30 @@ fn put_text(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(b);
 }
 
+/// How many leases of each network a record keeps: all of them up to
+/// [`MAX_LEASES`] in total, else the largest networks give way, so that a
+/// full pool does not cost a small network its leases.
+pub fn kept(nets: &[Network]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..nets.len().min(MAX_NETWORKS)).collect();
+    order.sort_by_key(|&i| nets[i].leases.len());
+    let mut out = alloc::vec![0; order.len()];
+    let mut budget = MAX_LEASES;
+    for (done, &i) in order.iter().enumerate() {
+        out[i] = nets[i].leases.len().min(budget / (order.len() - done));
+        budget -= out[i];
+    }
+    out
+}
+
 /// Encode a snapshot. Networks beyond [`MAX_NETWORKS`] and leases beyond
-/// [`MAX_LEASES`] in total are left out.
+/// [`kept`] are left out.
 pub fn encode(nets: &[Network]) -> Vec<u8> {
     let nets = &nets[..nets.len().min(MAX_NETWORKS)];
     let mut out = Vec::new();
     out.push(nets.len() as u8);
-    let mut budget = MAX_LEASES;
-    for n in nets {
+    for (n, keep) in nets.iter().zip(kept(nets)) {
         put_text(&mut out, &n.name);
-        let leases = &n.leases[..n.leases.len().min(budget)];
-        budget -= leases.len();
+        let leases = &n.leases[..keep];
         out.extend_from_slice(&(leases.len() as u16).to_be_bytes());
         for l in leases {
             out.extend_from_slice(&l.mac);
@@ -108,6 +132,35 @@ pub fn encode(nets: &[Network]) -> Vec<u8> {
         }
     }
     out
+}
+
+/// The record to store and its version: [`encode_v3`], with the longer
+/// lease times ([`Saved::secs`]) only if there are any.
+pub fn encode_record(nets: &[Network], prefix: Option<(Ipv6Addr, u8)>, rtc: Option<RtcMark>) -> (u32, Vec<u8>) {
+    let mut out = encode_v3(nets, prefix, rtc);
+    let leases = nets.iter().zip(kept(nets)).flat_map(|(n, keep)| &n.leases[..keep]);
+    let times: Vec<(u16, u32)> = leases.enumerate().filter_map(|(i, l)| Some((i as u16, l.secs?))).collect();
+    if times.is_empty() {
+        return (FORMAT_V3, out);
+    }
+    out.extend_from_slice(&(times.len() as u16).to_be_bytes());
+    for (i, secs) in times {
+        out.extend_from_slice(&i.to_be_bytes());
+        out.extend_from_slice(&secs.to_be_bytes());
+    }
+    (FORMAT_V4, out)
+}
+
+/// Version 4's lease times into the leases they belong to.
+fn times(r: &mut Reader<'_>, nets: &mut [Network]) -> Result<(), Error> {
+    let mut leases: Vec<&mut Saved> = nets.iter_mut().flat_map(|n| &mut n.leases).collect();
+    let b = r.take(2)?;
+    for _ in 0..u16::from_be_bytes([b[0], b[1]]) {
+        let b = r.take(6)?;
+        let l = leases.get_mut(usize::from(u16::from_be_bytes([b[0], b[1]]))).ok_or(Error::TooMany)?;
+        l.secs = Some(u32::from_be_bytes([b[2], b[3], b[4], b[5]]));
+    }
+    Ok(())
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -163,14 +216,14 @@ pub fn encode_v3(nets: &[Network], prefix: Option<(Ipv6Addr, u8)>, rtc: Option<R
     out
 }
 
-/// Decode a record of schema `version` (1, 2 or 3): the leases, from
+/// Decode a record of schema `version` (1 to 4): the leases, from
 /// version 2 the last delegated prefix, from version 3 the RTC's mark.
-pub fn decode_v3(version: u32, data: &[u8]) -> Result<(Decoded, Option<RtcMark>), Error> {
+pub fn decode_record(version: u32, data: &[u8]) -> Result<(Decoded, Option<RtcMark>), Error> {
     if version < FORMAT_V2 {
         return decode(data).map(|n| ((n, None), None));
     }
     let mut r = Reader(data);
-    let decoded = v2_body(&mut r)?;
+    let mut decoded = v2_body(&mut r)?;
     let mark = if version >= FORMAT_V3 {
         match r.u8()? {
             0 => None,
@@ -183,16 +236,19 @@ pub fn decode_v3(version: u32, data: &[u8]) -> Result<(Decoded, Option<RtcMark>)
     } else {
         None
     };
+    if version >= FORMAT_V4 {
+        times(&mut r, &mut decoded.0)?;
+    }
     if !r.0.is_empty() {
         return Err(Error::TrailingBytes);
     }
     Ok((decoded, mark))
 }
 
-/// Decode a record of schema `version` (1, 2 or 3): the leases and, from
+/// Decode a record of schema `version` (1 to 4): the leases and, from
 /// version 2, the last delegated prefix.
 pub fn decode_version(version: u32, data: &[u8]) -> Result<Decoded, Error> {
-    decode_v3(version, data).map(|(d, _)| d)
+    decode_record(version, data).map(|(d, _)| d)
 }
 
 /// The leases and the prefix of a version 2 (or later) record.
@@ -246,6 +302,7 @@ fn networks(r: &mut Reader<'_>) -> Result<Vec<Network>, Error> {
                 mac,
                 ip,
                 hostname: (!h.is_empty()).then_some(h),
+                secs: None,
             });
         }
         nets.push(Network { name, leases });
@@ -263,8 +320,8 @@ mod tests {
             Network {
                 name: "lan".into(),
                 leases: vec![
-                    Saved { mac: [0x52, 0x54, 0, 0, 0, 0x10], ip: Ipv4Addr::new(192, 168, 1, 100), hostname: Some("laptop".into()) },
-                    Saved { mac: [0x52, 0x54, 0, 0, 0, 0x11], ip: Ipv4Addr::new(192, 168, 1, 101), hostname: None },
+                    Saved { mac: [0x52, 0x54, 0, 0, 0, 0x10], ip: Ipv4Addr::new(192, 168, 1, 100), hostname: Some("laptop".into()) , secs: None},
+                    Saved { mac: [0x52, 0x54, 0, 0, 0, 0x11], ip: Ipv4Addr::new(192, 168, 1, 101), hostname: None , secs: None},
                 ],
             },
             Network { name: "iot".into(), leases: vec![] },
@@ -304,15 +361,46 @@ mod tests {
 
     #[test]
     fn encode_keeps_within_bounds() {
-        let lease = Saved { mac: [2, 0, 0, 0, 0, 1], ip: Ipv4Addr::new(10, 0, 0, 2), hostname: None };
+        let lease = Saved { mac: [2, 0, 0, 0, 0, 1], ip: Ipv4Addr::new(10, 0, 0, 2), hostname: None , secs: None};
         let big = vec![Network { name: "a".into(), leases: vec![lease; MAX_LEASES + 5] }; 2];
         let d = decode(&encode(&big)).unwrap();
         assert_eq!(d.iter().map(|n| n.leases.len()).sum::<usize>(), MAX_LEASES);
     }
 
     #[test]
+    fn v4_carries_longer_lease_times() {
+        let mut nets = sample();
+        assert_eq!(encode_record(&nets, None, None), (FORMAT_V3, encode_v3(&nets, None, None)), "none: as before");
+        nets[0].leases[1].secs = Some(43_200);
+        let other = Saved { secs: Some(7200), ..nets[0].leases[0].clone() };
+        nets[1].leases.push(other);
+        let m = RtcMark { verified: 5, stratum: 2 };
+        let (v, b) = encode_record(&nets, None, Some(m));
+        assert_eq!(v, FORMAT_V4);
+        assert_eq!(decode_record(v, &b), Ok(((nets.clone(), None), Some(m))));
+        assert_eq!(decode_record(FORMAT_V3, &b), Err(Error::TrailingBytes));
+        for n in 0..b.len() {
+            assert!(decode_record(FORMAT_V4, &b[..n]).is_err(), "cut at {n}");
+        }
+        let mut beyond = b.clone();
+        let at = b.len() - 6;
+        beyond[at..at + 2].copy_from_slice(&3u16.to_be_bytes());
+        assert_eq!(decode_record(FORMAT_V4, &beyond), Err(Error::TooMany), "a lease the record does not have");
+    }
+
+    #[test]
+    fn a_large_network_does_not_push_out_the_small_ones() {
+        let lease = |i: usize| Saved { mac: [2, 0, 0, 0, (i >> 8) as u8, i as u8], ..sample()[0].leases[1].clone() };
+        let net = |name: &str, n: usize| Network { name: name.into(), leases: (0..n).map(lease).collect() };
+        let kept = |nets: &[Network]| decode(&encode(nets)).unwrap().iter().map(|n| n.leases.len()).collect::<Vec<_>>();
+        assert_eq!(kept(&[net("lan", MAX_LEASES), net("guest", 50)]), [MAX_LEASES - 50, 50]);
+        assert_eq!(kept(&[net("a", 3000), net("b", 10), net("c", 3000)]), [2043, 10, 2043]);
+        assert_eq!(kept(&[net("a", 4000), net("b", 96)]), [4000, 96], "all fit");
+    }
+
+    #[test]
     fn v2_keeps_the_wan_prefix() {
-        let nets = vec![Network { name: "lan".into(), leases: vec![Saved { mac: [2, 0, 0, 0, 0, 9], ip: Ipv4Addr::new(192, 168, 1, 9), hostname: None }] }];
+        let nets = vec![Network { name: "lan".into(), leases: vec![Saved { mac: [2, 0, 0, 0, 0, 9], ip: Ipv4Addr::new(192, 168, 1, 9), hostname: None , secs: None}] }];
         let p: Ipv6Addr = "2a03:ab00:1000:910::".parse().unwrap();
         let b = encode_v2(&nets, Some((p, 60)));
         assert_eq!(decode_version(FORMAT_V2, &b), Ok((nets.clone(), Some((p, 60)))));
@@ -331,15 +419,15 @@ mod tests {
         let p = Some(("2001:db8:5::".parse().unwrap(), 60));
         let m = RtcMark { verified: 1_794_916_800, stratum: 2 };
         let b = encode_v3(&nets, p, Some(m));
-        assert_eq!(decode_v3(FORMAT_V3, &b), Ok(((nets.clone(), p), Some(m))));
+        assert_eq!(decode_record(FORMAT_V3, &b), Ok(((nets.clone(), p), Some(m))));
         assert_eq!(decode_version(FORMAT_V3, &b), Ok((nets.clone(), p)));
         assert_eq!(decode_version(FORMAT_V2, &b), Err(Error::TrailingBytes), "not a version 2 record");
         let none = encode_v3(&nets, None, None);
-        assert_eq!(decode_v3(FORMAT_V3, &none), Ok(((nets.clone(), None), None)));
+        assert_eq!(decode_record(FORMAT_V3, &none), Ok(((nets.clone(), None), None)));
         // Older records: no mark.
-        assert_eq!(decode_v3(FORMAT_V2, &encode_v2(&nets, p)), Ok(((nets.clone(), p), None)));
+        assert_eq!(decode_record(FORMAT_V2, &encode_v2(&nets, p)), Ok(((nets.clone(), p), None)));
         for n in 0..b.len() {
-            assert!(decode_v3(FORMAT_V3, &b[..n]).is_err(), "cut at {n}");
+            assert!(decode_record(FORMAT_V3, &b[..n]).is_err(), "cut at {n}");
         }
     }
 }

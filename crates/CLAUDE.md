@@ -123,17 +123,21 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
 - `proto-dhcp`:
   - DHCPv4 server. Against pool exhaustion: DECLINE only for the client's own address, a full
     pool's oldest unrequested offer taken over, leases indexed by address. `Stats` → `/api/status`
-    `networks[].dhcp_stats`. `persist` lease snapshots + `Server::restore`. Option 121/249
-    classless routes when asked.
+    `networks[].dhcp_stats`. `persist` lease snapshots + `Server::restore`: `encode_record`
+    writes version 3, or 4 while a lease was given for longer than the config's time now; over
+    4096 leases the largest networks give way (`kept`). A reserved address the client DECLINEd is
+    replaced by one of the pool for 10 min. Option 121/249 classless routes when asked.
   - `v6::ra` Router Advertisements: SLAAC prefixes, RDNSS, DNSSL, MTU, router lifetime, RFC 4861
-    timers, solicited ≥ 3 s apart, prefixes that leave deprecated for 2 h, `retire`, `parse_frame`
-    for upstream RAs; tested against smoltcp's parser.
+    timers, solicited ≥ 3 s apart, prefixes that leave deprecated for 2 h (the newest 4 named),
+    also the one from before a restart (`deprecate`), lifetimes at most the delegation's
+    (`set_lifetime`), `retire`, `parse_frame` for upstream RAs; tested against smoltcp's parser.
   - `v4::client` DHCPv4 client (RFC 2131: DISCOVER/REQUEST, INIT-REBOOT with `Config::last`,
     renew unicast at T1, rebind at T2, NAK backoff, lease checks, option 26 MTU); returns
     `Transmit` with source and destination; fuzz target `dhcp_client`. The WAN's client
     (`net::wan4`, docs/local-stack.md step 2b).
   - `v6::pd` DHCPv6 prefix delegation client (RFC 8415: Solicit/Advertise/Request/Reply,
-    Renew/Rebind, DUID-LL, retransmission with jitter); fuzz target `dhcp6`.
+    Renew/Rebind, DUID-LL, retransmission with jitter); a held prefix ends only at its lifetime,
+    by NoBinding or when taken back; refused Requests back off; T1 ≥ 60 s; fuzz target `dhcp6`.
 - `proto-dns`: the forwarder: zone → special-use names → blocked names → cache (TTL aging,
   prefetch, serve-stale) → upstream. Answers are shared by all clients: upstream goes a query of
   our own (`wire::upstream_query`: the question, DO, CD, AD), each client gets its ID, RD and

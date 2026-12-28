@@ -531,8 +531,8 @@ Modes that imply `LAB_GUEST=1`:
 - Step 5a: WAN address + router source in status; the router's DNS over IPv6 via the ISP's
   IPv6-only resolver with its IPv4 DNS stopped (negative control `LAB_IPV6_DNS6=0`). With a store
   (`LAB_GUEST=1`) the prefix is kept across a reboot while Kea forgot it (`cgi-bin/pd?fresh`;
-  negative control `LAB_ROUTER_ARGS=pd_keep=0`; router-side checks read the log up to that
-  reboot).
+  negative control `LAB_ROUTER_ARGS=pd_keep=0`, which also checks that the client's address from
+  before the reboot becomes deprecated; router-side checks read the log up to that reboot).
 - Step 1 (router `ipv6=1`): SLAAC address from the main LAN's ULA /64, no default route (router
   lifetime 0), ping the router's ULA and link-local, `router.home.arpa` AAAA over IPv6, web
   interface on the ULA, RA counters. With `LAB_GUEST=1`: the guest's ULA, DNS over IPv6 allowed,

@@ -55,6 +55,9 @@ const DEFAULT_LEASE_SECS: u32 = 120;
 /// Leases shorter than this are treated as this long, so a server cannot
 /// make the client renew in a tight loop.
 const MIN_LEASE_SECS: u32 = 60;
+/// Renewals start no sooner than this (or half a lease shorter than twice
+/// that), whatever option 58 says.
+const MIN_T1_SECS: u32 = 60;
 /// Option 51 = 0xffff_ffff: an infinite lease (no renewal).
 const INFINITE: u32 = u32::MAX;
 /// DNS servers kept from a reply.
@@ -321,7 +324,11 @@ impl Client {
                 }
                 self.stats.received += 1;
                 self.offer = Some((m.yiaddr, sid));
+                // The REQUEST belongs to the OFFER's exchange: its xid and
+                // `secs` (§4.4.1).
+                let (xid, started) = (self.xid, self.started);
                 self.begin(State::Requesting, now);
+                (self.xid, self.started) = (xid, started);
                 true
             }
             (State::Requesting | State::Rebooting | State::Renewing | State::Rebinding, Some(MessageType::Ack)) => {
@@ -379,6 +386,8 @@ impl Client {
             let len = lease.lease_secs.max(MIN_LEASE_SECS);
             let t2 = o.rebinding_t2.filter(|&t| t > 0 && t < len).unwrap_or(len / 8 * 7);
             let t1 = o.renewal_t1.filter(|&t| t > 0 && t <= t2).unwrap_or((len / 2).min(t2));
+            let t1 = t1.max(MIN_T1_SECS.min(len / 2));
+            let t2 = t2.max(t1);
             let at = |s: u32| now.saturating_add(u64::from(s) * 1000);
             (at(t1), at(t2), at(len))
         };

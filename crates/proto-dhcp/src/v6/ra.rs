@@ -43,6 +43,10 @@ pub const DNS_SECS: u32 = 1_800;
 pub const RETIRED_VALID_SECS: u32 = 7_200;
 /// How long a prefix that left the config is advertised as deprecated.
 pub const DEPRECATED_MS: u64 = RETIRED_VALID_SECS as u64 * 1000;
+/// Prefixes remembered as deprecated, and how many of them (the newest) an
+/// RA names.
+const MAX_DEPRECATED: usize = 8;
+const DEPRECATED_IN_RA: usize = 4;
 /// Router lifetime while the router forwards IPv6 to a default route
 /// (RFC 4861 §6.2.1 default: 3 × the maximum interval).
 pub const ROUTER_SECS: u16 = 1_800;
@@ -83,6 +87,9 @@ pub struct Advertiser {
     /// Prefixes no longer in the config, advertised as deprecated until
     /// the time given.
     deprecated: Vec<(Ipv6Addr, u64)>,
+    /// The ISP's delegation and until when it is preferred and valid (ms):
+    /// its networks are never advertised for longer.
+    delegated: Option<((Ipv6Addr, u8), u64, u64)>,
     /// RAs sent.
     pub sent: u64,
     /// Router Solicitations seen.
@@ -101,6 +108,7 @@ impl Advertiser {
             retiring: false,
             done: false,
             deprecated: Vec::new(),
+            delegated: None,
             sent: 0,
             solicits: 0,
         }
@@ -122,6 +130,7 @@ impl Advertiser {
                 self.deprecated.push((old, now + DEPRECATED_MS));
             }
         }
+        self.trim_deprecated();
         // Back in the config: no longer deprecated.
         self.deprecated.retain(|&(d, _)| !cfg.prefixes.iter().any(|&n| same(n, d)));
         self.cfg = cfg;
@@ -138,6 +147,46 @@ impl Advertiser {
         }
         let at = (now + self.random(MAX_RA_DELAY_MS + 1)).max(self.earliest(now));
         self.next = self.next.min(at);
+    }
+
+    /// The oldest go: hosts have heard about them.
+    fn trim_deprecated(&mut self) {
+        let extra = self.deprecated.len().saturating_sub(MAX_DEPRECATED);
+        self.deprecated.drain(..extra);
+    }
+
+    /// A /64 the network had before the router restarted, not now: hosts
+    /// that saw no restart still prefer it. Nothing if it is in use.
+    pub fn deprecate(&mut self, old: Ipv6Addr, now: u64) {
+        let same = |a: Ipv6Addr| prefix64(a) == prefix64(old);
+        if self.retiring || self.cfg.prefixes.iter().any(|&p| same(p)) || self.deprecated.iter().any(|&(d, _)| same(d)) {
+            return;
+        }
+        self.deprecated.push((old, now + DEPRECATED_MS));
+        self.trim_deprecated();
+        self.initial_left = MAX_INITIAL_ADVERTS;
+        self.next = self.next.min(self.earliest(now));
+    }
+
+    /// The ISP's delegation and until when (ms) it is preferred and valid
+    /// (RFC 9096 §3.3). A change (a renewal) is advertised soon, before what
+    /// the hosts heard last runs out.
+    pub fn set_lifetime(&mut self, prefix: (Ipv6Addr, u8), preferred_until: u64, valid_until: u64, now: u64) {
+        let new = Some((prefix, preferred_until, valid_until));
+        if self.retiring || self.delegated == new {
+            return;
+        }
+        self.delegated = new;
+        self.next = self.next.min(self.earliest(now));
+    }
+
+    /// Valid and preferred seconds to advertise for `p`.
+    fn lifetimes(&self, p: Ipv6Addr, now: u64) -> (u32, u32) {
+        let left = |until: u64, most: u32| (until.saturating_sub(now) / 1000).min(u64::from(most)) as u32;
+        match self.delegated {
+            Some(((d, len), preferred, valid)) if within(p, d, len) => (left(valid, VALID_SECS), left(preferred, PREFERRED_SECS)),
+            _ => (VALID_SECS, PREFERRED_SECS),
+        }
     }
 
     /// Send a final RA that deprecates the prefix and the DNS options, at
@@ -164,7 +213,7 @@ impl Advertiser {
             return None;
         }
         self.deprecated.retain(|&(_, until)| until > now);
-        let frame = self.frame();
+        let frame = self.frame(now);
         self.sent += 1;
         self.last_sent = Some(now);
         if self.retiring {
@@ -194,13 +243,9 @@ impl Advertiser {
         x.wrapping_mul(0x2545_f491_4f6c_dd1d) % below.max(1)
     }
 
-    fn frame(&self) -> Vec<u8> {
+    fn frame(&self, now: u64) -> Vec<u8> {
         let c = &self.cfg;
-        let (valid, preferred, dns) = if self.retiring {
-            (RETIRED_VALID_SECS, 0, 0)
-        } else {
-            (VALID_SECS, PREFERRED_SECS, DNS_SECS)
-        };
+        let dns = if self.retiring { 0 } else { DNS_SECS };
         let mut icmp = Vec::with_capacity(128);
         icmp.extend_from_slice(&[ICMPV6_RA, 0, 0, 0]);
         icmp.push(64); // current hop limit for the clients
@@ -213,13 +258,14 @@ impl Advertiser {
         icmp.extend_from_slice(&[OPT_MTU, 1, 0, 0]);
         icmp.extend_from_slice(&c.mtu.to_be_bytes());
         for &p in c.prefixes.iter().take(4) {
+            let (valid, preferred) = if self.retiring { (RETIRED_VALID_SECS, 0) } else { self.lifetimes(p, now) };
             icmp.extend_from_slice(&[OPT_PREFIX, 4, 64, 0xc0]); // /64, on-link + autonomous
             icmp.extend_from_slice(&valid.to_be_bytes());
             icmp.extend_from_slice(&preferred.to_be_bytes());
             icmp.extend_from_slice(&[0; 4]);
             icmp.extend_from_slice(&prefix64(p).octets());
         }
-        for &(p, _) in self.deprecated.iter().take(4) {
+        for &(p, _) in self.deprecated.iter().rev().take(DEPRECATED_IN_RA) {
             icmp.extend_from_slice(&[OPT_PREFIX, 4, 64, 0xc0]);
             icmp.extend_from_slice(&RETIRED_VALID_SECS.to_be_bytes());
             icmp.extend_from_slice(&0u32.to_be_bytes());
@@ -368,6 +414,12 @@ pub fn link_local(mac: [u8; 6]) -> Ipv6Addr {
         u16::from_be_bytes([0xfe, mac[3]]),
         u16::from_be_bytes([mac[4], mac[5]]),
     )
+}
+
+/// `a` is in `prefix/len`.
+fn within(a: Ipv6Addr, prefix: Ipv6Addr, len: u8) -> bool {
+    let shift = 128 - u32::from(len.min(128));
+    (u128::from(a) ^ u128::from(prefix)).checked_shr(shift).unwrap_or(0) == 0
 }
 
 /// Search domains as DNS names (labels, no compression); names that do not

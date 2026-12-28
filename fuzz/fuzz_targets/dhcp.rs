@@ -119,8 +119,16 @@ fuzz_target!(|ops: Vec<Op>| {
                 // Version 3 (with the RTC's mark), and every cut of it refused.
                 let mark = persist::RtcMark { verified: now as i64, stratum: (now % 16) as u8 };
                 let v3 = persist::encode_v3(&nets, None, Some(mark));
-                assert_eq!(persist::decode_v3(persist::FORMAT_V3, &v3), Ok(((nets.clone(), None), Some(mark))));
-                assert!(persist::decode_v3(persist::FORMAT_V3, &v3[..v3.len() - 1]).is_err());
+                assert_eq!(persist::decode_record(persist::FORMAT_V3, &v3), Ok(((nets.clone(), None), Some(mark))));
+                assert!(persist::decode_record(persist::FORMAT_V3, &v3[..v3.len() - 1]).is_err());
+                // With lease times longer than the config's now (version 4).
+                let mut long = nets.clone();
+                for (i, l) in long[0].leases.iter_mut().enumerate() {
+                    l.secs = (i % 2 == 0).then_some(now as u32);
+                }
+                let (version, v4) = persist::encode_record(&long, None, Some(mark));
+                assert_eq!(persist::decode_record(version, &v4), Ok(((long, None), Some(mark))));
+                assert!(persist::decode_record(version, &v4[..v4.len() - 1]).is_err());
                 let mut t = Server::new(s.config().clone());
                 let _ = t.restore(now, &saved);
                 check(&t);

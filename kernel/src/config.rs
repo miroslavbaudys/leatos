@@ -1405,7 +1405,18 @@ pub fn delegated6() -> Option<(Ipv6Addr, u8)> {
 /// `lan6_prefix` (development), else the delegated one; none if the
 /// prefix holds fewer /64s.
 pub fn gua_router(index: usize) -> Option<Ipv6Addr> {
-    let (a, l) = delegated6()?;
+    gua_in(delegated6()?, index as u128)
+}
+
+/// What the network with `gua` (of the delegated prefix) had in another
+/// one, `old`: the /64 with the same number.
+pub fn gua_before(gua: Ipv6Addr, old: (Ipv6Addr, u8)) -> Option<Ipv6Addr> {
+    let (_, len) = delegated6()?;
+    let index = (u128::from(gua) >> 64) & ((1u128 << (64 - u32::from(len.min(64)))) - 1);
+    gua_in(old, index)
+}
+
+fn gua_in((a, l): (Ipv6Addr, u8), index: u128) -> Option<Ipv6Addr> {
     let p = schema::Cidr6::new(a, l);
     if p.prefix > 64 {
         return None;
@@ -1414,10 +1425,10 @@ pub fn gua_router(index: usize) -> Option<Ipv6Addr> {
     // [`wan_address6`]) when there are several.
     let bits = 64 - u32::from(p.prefix);
     let usable = if bits == 0 { 1 } else { (1u128 << bits) - 1 };
-    if index as u128 >= usable {
+    if index >= usable {
         return None;
     }
-    Some(Ipv6Addr::from(u128::from(p.network()) | ((index as u128) << 64) | 1))
+    Some(Ipv6Addr::from(u128::from(p.network()) | (index << 64) | 1))
 }
 
 /// `wan_mtu=N`: the Ethernet WAN's MTU (both families), instead of the

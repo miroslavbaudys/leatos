@@ -571,7 +571,12 @@ at once, a /60 delegated, no RA seen yet), these were added:
   `persist::encode_v2`) keeps the last delegated prefix; the Solicit asks
   for it again (`PdConfig::last`). A kernel that reads only version 1
   takes the other slot's older record. Boot argument `pd_keep=0`: not
-  asked for (the lab's negative control).
+  asked for (the lab's negative control). If the ISP gives another prefix
+  after the restart, the RAs deprecate the old one's /64s: hosts behind a
+  switch saw no restart.
+- **Lifetimes:** the RAs give a delegated prefix at most the time the ISP
+  gave it (RFC 9096 §3.3), counted down and sent again at every renewal. A
+  server that only fails during a renewal does not end the delegation.
 - **Status:** `wan_ipv6` `router_from` (`ra` or `ipv6cp`), `addr`, `dns`;
   WAN page row, CLI `status` line `wan ipv6`.
 - The boot line "under QEMU" only on virtual machines.

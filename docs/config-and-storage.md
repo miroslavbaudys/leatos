@@ -129,8 +129,13 @@ without leases once both slots hold version 2. Since 2026-12-02 version 3:
 also the RTC's last check against SNTP (Unix seconds, upstream stratum),
 so the next boot may hold the RTC's time before SNTP
 (docs/watchdog-and-time.md); stored once it is 6 h newer than the stored
-one. A kernel reading up to version 2 likewise falls back. No expiry is stored: at boot every saved lease gets a full
-lease time again (`Server::restore`). A client's lease never outlives its
+one. A kernel reading up to version 2 likewise falls back. Version 4 adds
+the lease times that are longer than the config's now (shortened since);
+it is written only while there are such leases, so an older kernel can
+nearly always read the newest record. A record holds 4096 leases: beyond
+that the largest networks give way. No expiry is stored: at boot every
+saved lease gets a full lease time again, or its own longer one
+(`Server::restore`). A client's lease never outlives its
 last renewal plus the lease time, so the router may hold an address too
 long but never hands out one still in use, and renewals need not be
 written. `svc` compares the bound leases with the stored ones every

@@ -64,6 +64,9 @@ pub struct Config {
     pub routes: Vec<Route>,
 }
 
+/// The longest lease time taken from a snapshot (the config's maximum).
+const MAX_SAVED_SECS: u32 = 30 * 86_400;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeaseState {
     Offered,
@@ -78,6 +81,9 @@ pub struct Lease {
     pub state: LeaseState,
     /// Absolute expiry (seconds, same clock as `now`).
     pub expires: u64,
+    /// The lease time the client was told: after the config's was
+    /// shortened, how long it may go on without renewing.
+    pub secs: u32,
     /// Restored after a restart ([`Server::restore`]) and not renewed
     /// since: `expires` is then an upper bound (a full lease time from the
     /// restore), the client's own lease ends earlier.
@@ -221,22 +227,31 @@ impl Server {
         if ip == self.cfg.server_ip || Some(ip) == self.cfg.router {
             return false;
         }
+        if self.declined.get(&ip).is_some_and(|&until| until > now) {
+            return false;
+        }
         if let Some(owner) = self.static_ips.get(&u32_of(ip)) {
             return owner == mac;
         }
-        if !self.in_range(ip) || self.declined.get(&ip).is_some_and(|&until| until > now) {
+        if !self.in_range(ip) {
             return false;
         }
         self.by_ip
             .get(&u32_of(ip))
             .and_then(|m| self.leases.get(m))
-            .is_none_or(|l| &l.mac == mac || l.expires <= now)
+            .is_none_or(|l| &l.mac == mac || l.ip != ip || l.expires <= now)
+    }
+
+    /// The address reserved for `mac`, unless the client just found it in
+    /// use by something else (DECLINE): then it gets one of the pool.
+    fn reserved(&self, mac: &Mac, now: u64) -> Option<Ipv4Addr> {
+        self.static_for_mac(mac).map(|s| s.ip).filter(|&ip| self.available_for(ip, mac, now))
     }
 
     /// Choose an address for `mac`: static → previous → requested → first free.
     fn pick_address(&self, mac: &Mac, requested: Option<Ipv4Addr>, now: u64) -> Option<Ipv4Addr> {
-        if let Some(s) = self.static_for_mac(mac) {
-            return Some(s.ip);
+        if let Some(ip) = self.reserved(mac, now) {
+            return Some(ip);
         }
         if let Some(l) = self.leases.get(mac)
             && self.available_for(l.ip, mac, now)
@@ -271,10 +286,13 @@ impl Server {
         Some(ip)
     }
 
+    /// The name of a client: its reservation's, the one it sends, else the
+    /// one it sent before (not every message carries option 12).
     fn hostname_for(&self, mac: &Mac, msg: &Message) -> Option<String> {
         self.static_for_mac(mac)
             .and_then(|s| s.hostname.clone())
             .or_else(|| msg.options.hostname.as_deref().and_then(sanitize_hostname))
+            .or_else(|| self.leases.get(mac).and_then(|l| l.hostname.clone()))
     }
 
     fn reply(
@@ -347,6 +365,7 @@ impl Server {
             hostname: hostname.clone(),
             state: LeaseState::Bound,
             expires,
+            secs: self.cfg.lease_secs,
             restored: false,
         };
         let prev = self.put_lease(lease, out);
@@ -412,6 +431,7 @@ impl Server {
                         hostname,
                         state: LeaseState::Offered,
                         expires: now + OFFER_HOLD_SECS,
+                        secs: self.cfg.lease_secs,
                         restored: false,
                     };
                     self.put_lease(offer, &mut out);
@@ -456,7 +476,7 @@ impl Server {
                     .get(&mac)
                     .is_some_and(|l| l.state == LeaseState::Offered)
                 {
-                    self.leases.remove(&mac);
+                    self.drop_lease(&mac, out);
                 }
                 return;
             }
@@ -485,7 +505,7 @@ impl Server {
             out.reply = Some(nak(self)); // client moved networks
             return;
         }
-        let own_static = self.static_for_mac(&mac).map(|s| s.ip);
+        let own_static = self.reserved(&mac, now);
         if own_static.is_some_and(|s| s != ip) || !self.available_for(ip, &mac, now) {
             out.reply = Some(nak(self));
             return;
@@ -505,13 +525,13 @@ impl Server {
     /// reported as `Released` + `Bound`, so the DNS zone follows.
     pub fn reconfigure(&mut self, now: u64, cfg: Config) -> Vec<Event> {
         self.static_ips = Self::static_index(&cfg);
-        self.cfg = cfg;
+        let before = core::mem::replace(&mut self.cfg, cfg).statics;
         let mut out = Output::default();
         let macs: Vec<Mac> = self.leases.keys().copied().collect();
         for mac in macs {
             let l = &self.leases[&mac];
-            let keep = match self.static_for_mac(&mac) {
-                Some(st) => st.ip == l.ip,
+            let keep = match self.reserved(&mac, now) {
+                Some(ip) => ip == l.ip,
                 None => self.in_subnet(l.ip) && self.available_for(l.ip, &mac, now),
             };
             if !keep {
@@ -520,7 +540,11 @@ impl Server {
             }
             let new_name = self.static_for_mac(&mac).and_then(|st| st.hostname.clone());
             let l = &self.leases[&mac];
-            if new_name.is_some() && new_name != l.hostname && l.state == LeaseState::Bound {
+            // The name was the reservation's, which has none any more.
+            let taken = new_name.is_none()
+                && l.hostname.is_some()
+                && before.iter().any(|st| st.mac == mac && st.hostname == l.hostname);
+            if (taken || new_name.is_some() && new_name != l.hostname) && l.state == LeaseState::Bound {
                 let (ip, old) = (l.ip, l.hostname.clone());
                 if let Some(l) = self.leases.get_mut(&mac) {
                     l.hostname = new_name.clone();
@@ -565,12 +589,14 @@ impl Server {
                 mac: l.mac,
                 ip: l.ip,
                 hostname: l.hostname.clone(),
+                secs: (l.secs > self.cfg.lease_secs).then_some(l.secs),
             })
             .collect()
     }
 
     /// Bring back leases from a snapshot (router restart), each bound for a
-    /// full lease time from `now` ([`super::persist`] says why). A lease is
+    /// full lease time from `now` ([`super::persist`] says why), or the
+    /// longer one it was given before the config's was shortened. A lease is
     /// skipped when the current config no longer allows it (as in
     /// [`Server::reconfigure`]: a reservation of the MAC elsewhere, the
     /// address out of the pool, reserved for another MAC or already taken)
@@ -582,8 +608,8 @@ impl Server {
             if self.leases.contains_key(&s.mac) {
                 continue;
             }
-            let ok = match self.static_for_mac(&s.mac) {
-                Some(st) => st.ip == s.ip,
+            let ok = match self.reserved(&s.mac, now) {
+                Some(ip) => ip == s.ip,
                 None => self.in_subnet(s.ip) && self.available_for(s.ip, &s.mac, now),
             };
             if !ok {
@@ -593,12 +619,16 @@ impl Server {
                 .static_for_mac(&s.mac)
                 .and_then(|st| st.hostname.clone())
                 .or_else(|| s.hostname.clone());
+            // Told a longer time than the config's now: it may use the
+            // address that long.
+            let secs = s.secs.map_or(0, |t| t.min(MAX_SAVED_SECS)).max(self.cfg.lease_secs);
             let lease = Lease {
                 mac: s.mac,
                 ip: s.ip,
                 hostname: hostname.clone(),
                 state: LeaseState::Bound,
-                expires: now + u64::from(self.cfg.lease_secs),
+                expires: now + u64::from(secs),
+                secs,
                 restored: true,
             };
             self.put_lease(lease, &mut out);
@@ -714,19 +744,19 @@ mod tests {
         let mut s = Server::new(cfg());
         let other: Mac = [2, 0, 0, 0, 0, 0xd];
         let stale = [
-            Saved { mac: NAS, ip: Ipv4Addr::new(192, 168, 1, 11), hostname: None }, // reservation moved
-            Saved { mac: other, ip: Ipv4Addr::new(192, 168, 1, 10), hostname: None }, // reserved for NAS
-            Saved { mac: other, ip: Ipv4Addr::new(10, 0, 0, 100), hostname: None }, // other subnet
-            Saved { mac: other, ip: Ipv4Addr::new(192, 168, 1, 150), hostname: None }, // out of the pool
-            Saved { mac: other, ip: SERVER, hostname: None }, // the router
-            Saved { mac: A, ip: Ipv4Addr::new(192, 168, 1, 100), hostname: Some("a".into()) },
-            Saved { mac: B, ip: Ipv4Addr::new(192, 168, 1, 100), hostname: None }, // taken by A
+            Saved { mac: NAS, ip: Ipv4Addr::new(192, 168, 1, 11), hostname: None , secs: None}, // reservation moved
+            Saved { mac: other, ip: Ipv4Addr::new(192, 168, 1, 10), hostname: None , secs: None}, // reserved for NAS
+            Saved { mac: other, ip: Ipv4Addr::new(10, 0, 0, 100), hostname: None , secs: None}, // other subnet
+            Saved { mac: other, ip: Ipv4Addr::new(192, 168, 1, 150), hostname: None , secs: None}, // out of the pool
+            Saved { mac: other, ip: SERVER, hostname: None , secs: None}, // the router
+            Saved { mac: A, ip: Ipv4Addr::new(192, 168, 1, 100), hostname: Some("a".into()) , secs: None},
+            Saved { mac: B, ip: Ipv4Addr::new(192, 168, 1, 100), hostname: None , secs: None}, // taken by A
         ];
         let ev = s.restore(0, &stale);
         assert_eq!(ev, [Event::Bound { mac: A, ip: Ipv4Addr::new(192, 168, 1, 100), hostname: Some("a".into()) }]);
         // A reservation's hostname wins over the saved one.
         let mut s = Server::new(cfg());
-        let ev = s.restore(0, &[Saved { mac: NAS, ip: Ipv4Addr::new(192, 168, 1, 10), hostname: Some("old".into()) }]);
+        let ev = s.restore(0, &[Saved { mac: NAS, ip: Ipv4Addr::new(192, 168, 1, 10), hostname: Some("old".into()) , secs: None}]);
         assert_eq!(ev, [Event::Bound { mac: NAS, ip: Ipv4Addr::new(192, 168, 1, 10), hostname: Some("nas".into()) }]);
     }
 
@@ -862,7 +892,7 @@ mod tests {
         use crate::v4::persist::Saved;
         let mut s = Server::new(cfg());
         let ip = Ipv4Addr::new(192, 168, 1, 100);
-        s.restore(0, &[Saved { mac: A, ip, hostname: Some("pc".into()) }]);
+        s.restore(0, &[Saved { mac: A, ip, hostname: Some("pc".into()) , secs: None}]);
         assert!(s.leases().next().unwrap().restored);
         let mut r = client_msg(A, MessageType::Request);
         r.ciaddr = ip;
@@ -1044,6 +1074,96 @@ mod tests {
     }
 
     #[test]
+    fn an_offer_refused_for_another_server_frees_its_address() {
+        let mut s = Server::new(cfg());
+        let ip = offered(&mut s, A, 0).unwrap();
+        let mut r = client_msg(A, MessageType::Request);
+        r.options.server_id = Some(Ipv4Addr::new(192, 168, 1, 254));
+        s.handle(0, &r.emit());
+        // A comes back and asks for the other address.
+        let mut d = client_msg(A, MessageType::Discover);
+        d.options.requested_ip = Some(Ipv4Addr::new(192, 168, 1, 101));
+        s.handle(1, &d.emit());
+        assert_eq!(offered(&mut s, B, 2), Some(ip), "free again");
+    }
+
+    #[test]
+    fn a_reserved_address_in_use_elsewhere_gives_a_pool_address() {
+        let mut s = Server::new(cfg());
+        let reserved = Ipv4Addr::new(192, 168, 1, 10);
+        assert_eq!(dora(&mut s, NAS, None, 0), reserved);
+        decline(&mut s, NAS, reserved, 1);
+        let ip = dora(&mut s, NAS, None, 2);
+        assert_ne!(ip, reserved);
+        // It may renew that one while the conflict is remembered, and a
+        // saved config does not take it away.
+        let mut renew = client_msg(NAS, MessageType::Request);
+        renew.ciaddr = ip;
+        assert_eq!(reply_of(&s.handle(100, &renew.emit())).options.msg_type, Some(MessageType::Ack));
+        assert!(s.reconfigure(100, cfg()).is_empty());
+        // Then it gets its reservation back.
+        let later = 2 + DECLINE_HOLD_SECS;
+        s.expire(later);
+        assert_eq!(reply_of(&s.handle(later, &renew.emit())).options.msg_type, Some(MessageType::Nak));
+        assert_eq!(dora(&mut s, NAS, None, later), reserved);
+    }
+
+    #[test]
+    fn a_name_survives_messages_without_one() {
+        let mut s = Server::new(cfg());
+        let mut d = client_msg(A, MessageType::Discover);
+        d.options.hostname = Some("printer".to_string());
+        let ip = reply_of(&s.handle(0, &d.emit())).yiaddr;
+        let mut r = client_msg(A, MessageType::Request);
+        r.options.server_id = Some(SERVER);
+        r.options.requested_ip = Some(ip);
+        let name = Some("printer".to_string());
+        assert_eq!(s.handle(0, &r.emit()).events, [Event::Bound { mac: A, ip, hostname: name.clone() }]);
+        let mut renew = client_msg(A, MessageType::Request);
+        renew.ciaddr = ip;
+        assert!(s.handle(1800, &renew.emit()).events.is_empty());
+        // Another name replaces it.
+        renew.options.hostname = Some("scanner".to_string());
+        assert_eq!(s.handle(1900, &renew.emit()).events.len(), 2);
+        // A reservation's name goes with the reservation.
+        dora(&mut s, NAS, None, 1900);
+        let mut c = cfg();
+        c.statics[0].hostname = None;
+        let nas = Ipv4Addr::new(192, 168, 1, 10);
+        let released = Event::Released { mac: NAS, ip: nas, hostname: Some("nas".to_string()) };
+        assert!(s.reconfigure(1901, c).contains(&released));
+        let l = s.leases().find(|l| l.mac == NAS).unwrap();
+        assert_eq!((l.ip, &l.hostname), (nas, &None));
+    }
+
+    #[test]
+    fn a_shorter_lease_time_does_not_shorten_leases_already_given() {
+        use crate::v4::persist;
+        let mut long = cfg();
+        long.lease_secs = 43_200;
+        let mut s = Server::new(long);
+        let ip = dora(&mut s, A, None, 0);
+        s.reconfigure(100, cfg());
+        let restart = |s: &Server| {
+            let nets = [persist::Network { name: "lan".into(), leases: s.snapshot() }];
+            let (version, data) = persist::encode_record(&nets, None, None);
+            let ((mut nets, _), _) = persist::decode_record(version, &data).unwrap();
+            let mut n = Server::new(cfg());
+            n.restore(5, &nets.remove(0).leases);
+            n
+        };
+        let mut n = restart(&s);
+        let expires = |s: &Server| s.leases().find(|l| l.mac == A).unwrap().expires;
+        assert_eq!(expires(&n), 5 + 43_200, "the client does not renew before");
+        assert_eq!(expires(&restart(&n)), 5 + 43_200, "nor after a second restart");
+        // Renewed: the new lease time counts.
+        let mut renew = client_msg(A, MessageType::Request);
+        renew.ciaddr = ip;
+        n.handle(10, &renew.emit());
+        assert_eq!(expires(&restart(&n)), 5 + 3600);
+    }
+
+    #[test]
     fn a_reservations_offer_is_not_taken_over() {
         let mut s = Server::new(cfg());
         assert_eq!(offered(&mut s, NAS, 0), Some(Ipv4Addr::new(192, 168, 1, 10)));
@@ -1097,7 +1217,7 @@ mod tests {
         s.expire(10_000);
         check(&s);
         assert!(s.by_ip.is_empty());
-        let saved = [crate::v4::persist::Saved { mac: A, ip: Ipv4Addr::new(192, 168, 1, 100), hostname: None }];
+        let saved = [crate::v4::persist::Saved { mac: A, ip: Ipv4Addr::new(192, 168, 1, 100), hostname: None , secs: None}];
         s.restore(10_001, &saved);
         check(&s);
         let mut c = cfg();
@@ -1147,6 +1267,7 @@ mod reconfigure_tests {
                 hostname: Some(host.to_string()),
                 state: LeaseState::Bound,
                 expires: 1000,
+                secs: 3600,
                 restored: false,
             },
         );

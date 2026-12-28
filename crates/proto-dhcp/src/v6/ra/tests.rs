@@ -254,3 +254,82 @@ fn upstream_ra_is_parsed() {
     assert_eq!(parse_frame(&hop), None);
     assert_eq!(parse_frame(&f[..50]), None);
 }
+
+/// The prefixes a frame advertises: (prefix, valid, preferred).
+fn pios(f: &[u8]) -> Vec<(Ipv6Addr, u32, u32)> {
+    let be = |b: &[u8]| u32::from_be_bytes(b.try_into().unwrap());
+    let addr = |b: &[u8]| Ipv6Addr::from(<[u8; 16]>::try_from(b).unwrap());
+    let all = options(&f[54..]).into_iter().filter(|o| o.0 == OPT_PREFIX);
+    all.map(|(_, o)| (addr(&o[14..30]), be(&o[2..6]), be(&o[6..10]))).collect()
+}
+
+fn gua(n: u16) -> Ipv6Addr {
+    Ipv6Addr::new(0x2001, 0xdb8, n, 0, 0, 0, 0, 1)
+}
+
+fn next(a: &mut Advertiser) -> (u64, Vec<(Ipv6Addr, u32, u32)>) {
+    let t = a.next_deadline().unwrap();
+    (t, pios(&a.poll(t).unwrap()))
+}
+
+#[test]
+fn the_newest_dead_prefixes_are_announced() {
+    let mut c = cfg();
+    c.prefixes.push(gua(1));
+    let mut a = Advertiser::new(c.clone(), 0, 7);
+    a.poll(0).unwrap();
+    for n in 2..=20 {
+        c.prefixes[1] = gua(n);
+        a.set_config(c.clone(), u64::from(n) * 1000);
+    }
+    let (_, p) = next(&mut a);
+    let dead: Vec<Ipv6Addr> = p.iter().filter(|p| p.2 == 0).map(|p| p.0).collect();
+    assert_eq!(dead, [19, 18, 17, 16].map(|n| prefix64(gua(n))));
+}
+
+#[test]
+fn a_prefix_from_before_the_restart_is_deprecated() {
+    let mut c = cfg();
+    c.prefixes.push(gua(2));
+    let mut a = Advertiser::new(c, 0, 7);
+    a.poll(0).unwrap();
+    a.deprecate(gua(1), 1000);
+    let (t, p) = next(&mut a);
+    assert!(p.contains(&(prefix64(gua(1)), RETIRED_VALID_SECS, 0)), "{p:?}");
+    assert!(t <= MIN_DELAY_MS, "soon: {t}");
+    // The one in use is never deprecated.
+    a.deprecate(gua(2), 5000);
+    let (_, p) = next(&mut a);
+    assert!(p.contains(&(prefix64(gua(2)), VALID_SECS, PREFERRED_SECS)) && p.len() == 3, "{p:?}");
+}
+
+#[test]
+fn a_delegated_prefix_is_not_advertised_for_longer_than_it_lasts() {
+    let mut c = cfg();
+    c.prefixes.push(gua(1));
+    let mut a = Advertiser::new(c, 0, 7);
+    let d = (Ipv6Addr::new(0x2001, 0xdb8, 1, 0, 0, 0, 0, 0), 56);
+    let of = |p: &[(Ipv6Addr, u32, u32)], g: Ipv6Addr| p.iter().find(|x| x.0 == prefix64(g)).map(|x| (x.1, x.2)).unwrap();
+    a.set_lifetime(d, 1_800_000, 3_600_000, 0);
+    let (_, p) = next(&mut a);
+    assert_eq!(of(&p, gua(1)), (3600, 1800));
+    assert_eq!(of(&p, ULA), (VALID_SECS, PREFERRED_SECS), "not the ISP's");
+    // Counting down; and a renewal is announced at once.
+    for _ in 0..3 {
+        next(&mut a);
+    }
+    let (t, p) = next(&mut a);
+    let left = |until: u64| ((until - t) / 1000) as u32;
+    assert_eq!(of(&p, gua(1)), (left(3_600_000), left(1_800_000)));
+    let now = t + 10_000;
+    a.set_lifetime(d, now + 1_800_000, now + 3_600_000, now);
+    let (t, p) = next(&mut a);
+    assert_eq!((t, of(&p, gua(1))), (now, (3600, 1800)));
+    // The ISP lets it run out: deprecated. Longer than ours: ours.
+    a.set_lifetime(d, now, now + 7_200_000, now);
+    let (t, p) = next(&mut a);
+    assert_eq!(of(&p, gua(1)), (((now + 7_200_000 - t) / 1000) as u32, 0));
+    a.set_lifetime(d, u64::MAX, u64::MAX, t);
+    let (_, p) = next(&mut a);
+    assert_eq!(of(&p, gua(1)), (VALID_SECS, PREFERRED_SECS));
+}

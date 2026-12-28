@@ -2,7 +2,8 @@
 //! ISP for a prefix (IA_PD) to number the networks from.
 //!
 //! Solicit → Advertise → Request → Reply, then Renew at T1, Rebind at T2,
-//! and the prefix is lost when its valid lifetime ends (back to Solicit).
+//! and the prefix is lost when its valid lifetime ends (back to Solicit)
+//! or the server takes it back; a server that only fails does not end it.
 //! Retransmission follows §15 (initial and maximum times, ±10 % jitter).
 //! The client identifier is a DUID-LL of the WAN MAC, so a reboot asks for
 //! (and usually gets) the same prefix again. Reconfigure is ignored; IA_NA
@@ -38,7 +39,8 @@ const OPT_DNS: u16 = 23;
 const OPT_IA_PD: u16 = 25;
 const OPT_IAPREFIX: u16 = 26;
 
-/// Status codes that send the client back to Solicit (RFC 8415 §21.13).
+/// Status codes that refuse the prefix asked for (RFC 8415 §21.13). While
+/// a prefix is held only `NO_BINDING` ends it.
 const NO_BINDING: u16 = 3;
 const NO_PREFIX_AVAIL: u16 = 6;
 
@@ -48,6 +50,15 @@ const SOL: (u64, u64, u32) = (1_000, 3_600_000, 0);
 const REQ: (u64, u64, u32) = (1_000, 30_000, 10);
 const REN: (u64, u64, u32) = (10_000, 600_000, 0);
 const REB: (u64, u64, u32) = (10_000, 600_000, 0);
+/// After a refused Request the next Solicit waits this long, doubled with
+/// every refusal in a row up to `<< REFUSED_MAX_SHIFT` (8.5 min).
+const REFUSED_WAIT_MS: u64 = 1_000;
+const REFUSED_MAX_SHIFT: u32 = 9;
+/// Renewals start no sooner than this (or half a lease shorter than twice
+/// that), whatever T1 says.
+const MIN_T1_MS: u64 = 60_000;
+/// Prefixes a Reply takes back that are looked at.
+const MAX_ENDED: usize = 8;
 /// The first Solicit waits up to this long (SOL_MAX_DELAY).
 const SOL_MAX_DELAY_MS: u64 = 1_000;
 
@@ -108,6 +119,7 @@ impl State {
 #[derive(Clone, Debug)]
 struct Lease {
     d: Delegation,
+    preferred: u64,
     t1: u64,
     t2: u64,
     end: u64,
@@ -122,6 +134,11 @@ pub struct Client {
     /// The prefix offered (Advertise) or held.
     offer: Option<(Ipv6Addr, u8)>,
     lease: Option<Lease>,
+    /// Asked for in Solicit: the prefix held last ([`PdConfig::last`] at
+    /// first).
+    hint: Option<(Ipv6Addr, u8)>,
+    /// Refused Requests in a row.
+    refused: u32,
     /// When the current exchange began (elapsed time), the next
     /// transmission, its timeout and how many went out.
     started: u64,
@@ -137,6 +154,8 @@ pub struct Client {
 impl Client {
     pub fn new(cfg: PdConfig, now: u64, seed: u64) -> Self {
         let mut c = Client {
+            hint: cfg.last,
+            refused: 0,
             cfg,
             state: State::Solicit,
             xid: [0; 3],
@@ -164,6 +183,11 @@ impl Client {
     /// The prefix held now.
     pub fn delegation(&self) -> Option<&Delegation> {
         self.lease.as_ref().map(|l| &l.d)
+    }
+
+    /// Until when (ms) the prefix held is preferred and valid.
+    pub fn lifetimes(&self) -> Option<(u64, u64)> {
+        self.lease.as_ref().map(|l| (l.preferred, l.end))
     }
 
     pub fn poll_event(&mut self) -> Option<Event> {
@@ -234,7 +258,7 @@ impl Client {
                     return;
                 }
                 let Some(ia) = m.ia_pd(self.cfg.iaid) else { return };
-                let Some(p) = ia.prefix.filter(|p| p.valid > 0) else { return };
+                let Some(p) = ia.prefix else { return };
                 self.received += 1;
                 self.server_id = Some(server.to_vec());
                 self.offer = Some((p.prefix, p.len));
@@ -243,9 +267,9 @@ impl Client {
             (State::Request | State::Renew | State::Rebind, REPLY) => {
                 self.received += 1;
                 let ia = m.ia_pd(self.cfg.iaid);
-                let gone = m.status_stops() || ia.as_ref().is_none_or(|ia| ia.status_stops);
+                let refused = m.status_stops() || ia.is_some_and(|ia| ia.status.is_some());
                 match ia.and_then(|ia| ia.prefix.map(|p| (ia, p))) {
-                    Some((ia, p)) if !gone && p.valid > 0 => {
+                    Some((ia, p)) if !refused => {
                         if self.state == State::Rebind {
                             self.server_id = Some(server.to_vec());
                         }
@@ -256,28 +280,48 @@ impl Client {
                             valid_secs: p.valid,
                             dns: m.dns.clone(),
                         };
-                        // T1/T2 0: the client picks (0.5 and 0.8 of preferred).
-                        let pref = u64::from(p.preferred.max(1)) * 1000;
-                        let t1 = if ia.t1 > 0 { u64::from(ia.t1) * 1000 } else { pref / 2 };
-                        let t2 = if ia.t2 > 0 { u64::from(ia.t2) * 1000 } else { pref * 4 / 5 };
+                        // T1/T2 0, or not before the lease's end (no renewal
+                        // would ever go out): the client picks, 0.5 and 0.8
+                        // of preferred (of valid once deprecated).
+                        let valid = u64::from(p.valid) * 1000;
+                        let basis = if p.preferred > 0 { u64::from(p.preferred) * 1000 } else { valid };
+                        let or = |t: u32, own: u64| if t > 0 && t < p.valid { u64::from(t) * 1000 } else { own };
+                        let t1 = or(ia.t1, basis / 2).max(MIN_T1_MS.min(valid / 2));
+                        let t2 = or(ia.t2, basis * 4 / 5).max(t1);
                         self.lease = Some(Lease {
                             d: d.clone(),
+                            preferred: now + u64::from(p.preferred) * 1000,
                             t1: now + t1,
-                            t2: now + t2.max(t1),
-                            end: now + u64::from(p.valid) * 1000,
+                            t2: now + t2,
+                            end: now + valid,
                         });
                         self.offer = Some((p.prefix, p.len));
+                        self.hint = self.offer;
+                        self.refused = 0;
                         self.state = State::Bound;
                         self.events.push_back(Event::Bound(d));
                     }
-                    _ => {
-                        // No binding (any more): the prefix is gone, ask again.
-                        if self.lease.take().is_some() {
+                    _ => match self.lease.as_ref().map(|l| (l.d.prefix, l.d.len)) {
+                        // No binding any more, or our prefix taken back.
+                        Some(held) if m.ends(ia, held) => {
+                            self.lease = None;
                             self.events.push_back(Event::Lost);
+                            self.offer = None;
+                            self.begin(State::Solicit, now);
                         }
-                        self.offer = None;
-                        self.begin(State::Solicit, now);
-                    }
+                        // A server in trouble (UnspecFail, no IA_PD, …): the
+                        // prefix is good until its end. Asked again at the
+                        // next retransmission (§18.2.10).
+                        Some(_) => {}
+                        // The Request refused, though advertised: again, but
+                        // not in a tight loop.
+                        None => {
+                            let wait = REFUSED_WAIT_MS << self.refused.min(REFUSED_MAX_SHIFT);
+                            self.refused = self.refused.saturating_add(1);
+                            self.offer = None;
+                            self.begin(State::Solicit, now + wait);
+                        }
+                    },
                 }
             }
             _ => {}
@@ -324,7 +368,7 @@ impl Client {
         // IA_PD: our IAID, T1/T2 0 (the server decides), one IAPREFIX: the
         // hint (the last prefix, else ::/len) or the prefix asked for / held.
         let (prefix, len) = match (self.state, self.offer) {
-            (State::Solicit, _) | (_, None) => self.cfg.last.unwrap_or((Ipv6Addr::UNSPECIFIED, self.cfg.hint_len)),
+            (State::Solicit, _) | (_, None) => self.hint.unwrap_or((Ipv6Addr::UNSPECIFIED, self.cfg.hint_len)),
             (_, Some(o)) => o,
         };
         let mut iap = Vec::with_capacity(25);
@@ -387,8 +431,10 @@ fn options(mut b: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
     })
 }
 
-fn stops(status: &[u8]) -> bool {
-    status.len() >= 2 && matches!(u16::from_be_bytes([status[0], status[1]]), NO_BINDING | NO_PREFIX_AVAIL)
+/// The status code, if it refuses.
+fn stops(status: &[u8]) -> Option<u16> {
+    let code = u16::from_be_bytes([*status.first()?, *status.get(1)?]);
+    matches!(code, NO_BINDING | NO_PREFIX_AVAIL).then_some(code)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -403,8 +449,13 @@ struct IaPrefix {
 struct IaPd {
     t1: u32,
     t2: u32,
+    /// The first with a valid lifetime.
     prefix: Option<IaPrefix>,
-    status_stops: bool,
+    /// Taken back: valid lifetime 0 or a refusing status of their own (a
+    /// renewal may list the old prefix so beside a new one).
+    ended: [Option<(Ipv6Addr, u8)>; MAX_ENDED],
+    /// The IA's own refusing status.
+    status: Option<u16>,
 }
 
 /// A server message, as far as the client needs it.
@@ -444,26 +495,29 @@ impl<'a> Msg<'a> {
                 }
                 OPT_IA_PD if d.len() >= 12 && m.ia_pds.len() < 4 => {
                     let be32 = |i: usize| u32::from_be_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]]);
-                    let mut ia = IaPd { t1: be32(4), t2: be32(8), prefix: None, status_stops: false };
+                    let mut ia = IaPd { t1: be32(4), t2: be32(8), prefix: None, ended: [None; MAX_ENDED], status: None };
                     for (c, x) in options(&d[12..]) {
                         match c {
-                            // The first still valid (a renewal may list the
-                            // old one with lifetime 0 beside a new one).
-                            OPT_IAPREFIX if x.len() >= 25 && ia.prefix.is_none_or(|p| p.valid == 0) => {
+                            OPT_IAPREFIX if x.len() >= 25 => {
                                 let len = x[8];
                                 let a: [u8; 16] = x[9..25].try_into().ok()?;
                                 let be = |i: usize| u32::from_be_bytes([x[i], x[i + 1], x[i + 2], x[i + 3]]);
                                 let (preferred, valid) = (be(0), be(4));
                                 // RFC 8415 §21.22: preferred above valid is invalid.
-                                if (1..=64).contains(&len) && preferred <= valid {
-                                    ia.prefix = Some(IaPrefix { preferred, valid, len, prefix: Ipv6Addr::from(a) });
+                                if !(1..=64).contains(&len) || preferred > valid {
+                                    continue;
                                 }
-                                if options(&x[25..]).any(|(c, s)| c == OPT_STATUS && stops(s)) {
-                                    ia.prefix = None;
-                                    ia.status_stops = true;
+                                let prefix = Ipv6Addr::from(a);
+                                let refused = options(&x[25..]).any(|(c, s)| c == OPT_STATUS && stops(s).is_some());
+                                if valid == 0 || refused {
+                                    if let Some(e) = ia.ended.iter_mut().find(|e| e.is_none()) {
+                                        *e = Some((prefix, len));
+                                    }
+                                } else if ia.prefix.is_none() {
+                                    ia.prefix = Some(IaPrefix { preferred, valid, len, prefix });
                                 }
                             }
-                            OPT_STATUS if stops(x) => ia.status_stops = true,
+                            OPT_STATUS => ia.status = ia.status.or(stops(x)),
                             _ => {}
                         }
                     }
@@ -480,7 +534,13 @@ impl<'a> Msg<'a> {
     }
 
     fn status_stops(&self) -> bool {
-        self.status.is_some_and(stops)
+        self.status.and_then(stops).is_some()
+    }
+
+    /// The Reply (without a prefix to use) ends the lease of `held`.
+    fn ends(&self, ia: Option<IaPd>, held: (Ipv6Addr, u8)) -> bool {
+        self.status.and_then(stops) == Some(NO_BINDING)
+            || ia.is_some_and(|ia| ia.status == Some(NO_BINDING) || ia.ended.contains(&Some(held)))
     }
 }
 

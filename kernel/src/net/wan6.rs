@@ -37,6 +37,9 @@ pub struct State {
     pub prefix: Option<(Ipv6Addr, u8)>,
     pub preferred_secs: u32,
     pub valid_secs: u32,
+    /// The same as times (ms, `now_ms`), for the networks' RAs.
+    pub preferred_until: u64,
+    pub valid_until: u64,
     /// The ISP's DNS servers from the delegation's reply.
     pub dns: Vec<Ipv6Addr>,
     /// The default router came from an RA (else, on PPPoE, the IPv6CP
@@ -52,9 +55,27 @@ static STATE: spin::Mutex<Option<State>> = spin::Mutex::new(None);
 /// record): asked for again, kept across restarts.
 static LAST: spin::Mutex<Option<(Ipv6Addr, u8)>> = spin::Mutex::new(None);
 
+/// The prefix the networks had before this boot, until the first delegation
+/// ([`take_before_boot`]).
+static BEFORE_BOOT: spin::Mutex<Option<(Ipv6Addr, u8)>> = spin::Mutex::new(None);
+
 /// The prefix from the store at boot (`svc::LeaseStore`).
 pub fn set_last(p: Option<(Ipv6Addr, u8)>) {
     *LAST.lock() = p;
+    *BEFORE_BOOT.lock() = p;
+}
+
+/// Once, when this boot's first prefix is there: the one from before it, if
+/// it is another (hosts that saw no restart still use it).
+pub fn take_before_boot(now: (Ipv6Addr, u8)) -> Option<(Ipv6Addr, u8)> {
+    BEFORE_BOOT.lock().take().filter(|&old| old != now)
+}
+
+/// The delegated prefix and until when it is preferred and valid (ms).
+pub fn lifetimes() -> Option<((Ipv6Addr, u8), u64, u64)> {
+    let s = STATE.lock();
+    let s = s.as_ref()?;
+    Some((s.prefix?, s.preferred_until, s.valid_until))
 }
 
 /// The last delegated prefix, for the store.
@@ -184,6 +205,7 @@ impl Wan6 {
         if let Some(d) = d {
             *LAST.lock() = Some((d.prefix, d.len));
         }
+        let (preferred_until, valid_until) = self.pd.lifetimes().unwrap_or_default();
         let now_state = State {
             // PPPoE: the RA's router, else the IPv6CP peer (point to point:
             // the session is the route).
@@ -191,6 +213,8 @@ impl Wan6 {
             prefix: d.map(|d| (d.prefix, d.len)),
             preferred_secs: d.map_or(0, |d| d.preferred_secs),
             valid_secs: d.map_or(0, |d| d.valid_secs),
+            preferred_until,
+            valid_until,
             dns: d.map(|d| d.dns.clone()).unwrap_or_default(),
             from_ra: self.router.is_some(),
             pd_state: self.pd.state().name(),

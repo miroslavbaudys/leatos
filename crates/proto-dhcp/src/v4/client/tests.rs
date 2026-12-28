@@ -621,3 +621,37 @@ fn t1_equal_to_t2_sends_one_rebind() {
     assert_eq!((t.dst, r.ciaddr), (Ipv4Addr::BROADCAST, ONE));
     assert!(c.poll(1_800_000).is_none());
 }
+
+#[test]
+fn the_request_carries_the_offers_xid() {
+    let mut c = Client::new(cfg(), 0, 1);
+    let (_, d) = sent_next(&mut c).unwrap();
+    c.handle(0, &udhcpd_reply(2, d.xid, ONE, &[]));
+    let (_, r) = sent(&mut c, 0).unwrap();
+    assert_eq!(r.options.msg_type, Some(MessageType::Request));
+    assert_eq!(r.xid, d.xid, "RFC 2131 §4.4.1");
+    // The renewal is an exchange of its own.
+    c.handle(0, &udhcpd_reply(5, r.xid, ONE, &[]));
+    assert_eq!(c.state(), State::Bound);
+    let (_, n) = sent_next(&mut c).unwrap();
+    assert_ne!(n.xid, d.xid);
+}
+
+#[test]
+fn a_tiny_t1_does_not_make_a_renewal_loop() {
+    for (t1, t2, want) in [(1u32, 2u32, 60_000), (1, 3000, 60_000), (1000, 2000, 1_000_000)] {
+        let mut c = Client::new(cfg(), 0, 1);
+        let (_, d) = sent_next(&mut c).unwrap();
+        c.handle(0, &udhcpd_reply(2, d.xid, ONE, &[]));
+        let (_, r) = sent(&mut c, 0).unwrap();
+        let mut extra = vec![51, 4];
+        extra.extend_from_slice(&86_400u32.to_be_bytes());
+        for (code, t) in [(58, t1), (59, t2)] {
+            extra.extend_from_slice(&[code, 4]);
+            extra.extend_from_slice(&t.to_be_bytes());
+        }
+        c.handle(0, &udhcpd_reply(5, r.xid, ONE, &extra));
+        assert_eq!(c.state(), State::Bound);
+        assert_eq!(c.next_deadline(), want, "T1 {t1} T2 {t2}");
+    }
+}

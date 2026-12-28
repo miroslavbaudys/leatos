@@ -809,13 +809,13 @@ impl LeaseStore {
             next_check: timer::Instant::now().checked_add(LEASE_CHECK).unwrap_or(timer::Instant::now()),
         };
         let Some(st) = st else { return me };
-        match st.read_current(LEASE_AREA, persist::FORMAT_V3).await {
+        match st.read_current(LEASE_AREA, persist::FORMAT_V4).await {
             Err(e) => {
                 println!("  leases          : not kept ({e})");
                 return me;
             }
             Ok((None, _)) => println!("  leases          : none stored"),
-            Ok((Some(rec), _)) => match persist::decode_v3(rec.header.version, &rec.payload) {
+            Ok((Some(rec), _)) => match persist::decode_record(rec.header.version, &rec.payload) {
                 Ok(((nets, prefix), mark)) => {
                     let mark = mark.map(|m| (m.verified, m.stratum));
                     crate::wallclock::restore_mark(mark);
@@ -861,9 +861,9 @@ impl LeaseStore {
     async fn replace(&mut self, st: &mut crate::store::Store, b: &backup::Backup) -> Result<String, String> {
         self.stale = true;
         let rtc = crate::wallclock::mark().map(|(verified, stratum)| persist::RtcMark { verified, stratum });
-        let data = persist::encode_v3(&b.leases, b.wan_prefix, rtc);
+        let (version, data) = persist::encode_record(&b.leases, b.wan_prefix, rtc);
         let (slot, h) = st
-            .write_record(LEASE_AREA, persist::FORMAT_V3, persist::FORMAT_V3, &data, 0)
+            .write_record(LEASE_AREA, version, persist::FORMAT_V4, &data, 0)
             .await
             .map_err(|e| alloc::format!("leases: {e}"))?;
         Ok(alloc::format!("{} leases in slot {}, seq {}", b.lease_count(), crate::store::slot_name(slot), h.seq))
@@ -894,12 +894,15 @@ impl LeaseStore {
             return;
         }
         let rtc = mark.map(|(verified, stratum)| persist::RtcMark { verified, stratum });
-        let data = persist::encode_v3(&snap, prefix, rtc);
-        match st.write_record(LEASE_AREA, persist::FORMAT_V3, persist::FORMAT_V3, &data, 0).await {
+        let (version, data) = persist::encode_record(&snap, prefix, rtc);
+        match st.write_record(LEASE_AREA, version, persist::FORMAT_V4, &data, 0).await {
             Ok((slot, h)) => {
+                let bound = snap.iter().map(|n| n.leases.len()).sum::<usize>();
+                let kept = persist::kept(&snap).iter().sum::<usize>();
                 println!(
-                    "  leases          : saved {} (slot {}, seq {}, {} bytes{})",
-                    snap.iter().map(|n| n.leases.len()).sum::<usize>(),
+                    "  leases          : saved {}{} (slot {}, seq {}, {} bytes{})",
+                    kept,
+                    if kept < bound { alloc::format!(" of {bound}: a record holds no more") } else { String::new() },
                     crate::store::slot_name(slot),
                     h.seq,
                     h.len,

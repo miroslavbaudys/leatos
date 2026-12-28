@@ -253,7 +253,7 @@ impl Backup {
             }
             // As the server keeps names: nothing else reaches the DNS zone.
             let hostname = l.hostname.as_deref().and_then(sanitize_hostname);
-            let saved = Saved { mac: l.mac.0, ip: l.ip, hostname };
+            let saved = Saved { mac: l.mac.0, ip: l.ip, hostname, secs: None };
             match leases.iter().position(|n| n.name == l.network) {
                 Some(i) => leases[i].leases.push(saved),
                 None if leases.len() >= MAX_NETWORKS => return bad("too many networks"),
@@ -341,7 +341,7 @@ mod tests {
         let lease = |n: u8, h: Option<&str>| Saved {
             mac: [0x52, 0x54, 0, 0, 0, n],
             ip: Ipv4Addr::new(10, 40, 0, 100 + n),
-            hostname: h.map(String::from),
+            hostname: h.map(String::from), secs: None
         };
         Backup {
             build: "abc1234".into(),
@@ -462,7 +462,7 @@ mod tests {
                 .map(|i| Saved {
                     mac: [2, 0, 0, 0, (i >> 8) as u8, i as u8],
                     ip: Ipv4Addr::from(0x0a28_0000 + i),
-                    hostname: Some("h".repeat(63)),
+                    hostname: Some("h".repeat(63)), secs: None
                 })
                 .collect(),
         }];

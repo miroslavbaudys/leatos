@@ -912,6 +912,20 @@ impl LanServices {
             }
             self.nets.push(net);
         }
+        // The first prefix since the boot, and not the one from before it:
+        // hosts behind a switch saw no restart and still use the old one.
+        if self.nets.iter().any(|n| n.cfg.gua.is_some())
+            && let Some(old) = config::delegated6().and_then(crate::net::wan6::take_before_boot)
+        {
+            println!("  lan services    : IPv6 prefix {}/{} from before the restart: deprecated", old.0, old.1);
+            for net in &mut self.nets {
+                if let (Some(ra), Some(gua)) = (net.ra.as_mut(), net.cfg.gua)
+                    && let Some(before) = config::gua_before(gua, old)
+                {
+                    ra.deprecate(before, now_ms());
+                }
+            }
+        }
         // Networks that went away (or moved): their sockets go too.
         for net in old {
             let sockets = &mut hosts[net.host].tcp;
@@ -1496,8 +1510,12 @@ impl LanServices {
         }
         // Router Advertisements: solicited, periodic, last ones.
         let now = now_ms();
+        let delegated = crate::net::wan6::lifetimes();
         for net in &mut self.nets {
             let Some(ra) = net.ra.as_mut() else { continue };
+            if let Some((prefix, preferred, valid)) = delegated {
+                ra.set_lifetime(prefix, preferred, valid, now);
+            }
             if links[net.host].rs_seen.swap(false, core::sync::atomic::Ordering::Relaxed) {
                 ra.solicited(now);
             }

@@ -4,7 +4,7 @@
 //! id, so they reach the state machine) with fuzzed prefixes, lifetimes,
 //! T1/T2 and status codes, damaged copies, raw bytes, and time passing.
 //! Checks: never a panic; a held delegation is a /1–/64 with preferred ≤
-//! valid; after Lost nothing is held; deadlines never lie in the past of
+//! valid; a lease is not renewed within a minute (or half of it); after Lost nothing is held; deadlines never lie in the past of
 //! a poll that sent nothing; RA parsing never panics.
 #![no_main]
 
@@ -98,6 +98,13 @@ fuzz_target!(|ops: Vec<Op>| {
         }
         assert!(c.next_deadline() > now || c.poll(now).is_none_or(|m| { last = Some(m); true }));
         while let Some(e) = c.poll_event() {
+            // No renewal in a tight loop, whatever T1 and the lifetimes say.
+            if let Event::Bound(d) = &e
+                && c.state() == proto_dhcp::v6::pd::State::Bound
+            {
+                let soonest = now + 60_000.min(u64::from(d.valid_secs) * 500);
+                assert!(c.next_deadline() >= soonest, "renews at {} from {now}: {d:?}", c.next_deadline());
+            }
             if e == Event::Lost {
                 assert!(c.delegation().is_none() || c.state() == proto_dhcp::v6::pd::State::Bound, "lost but held");
             }

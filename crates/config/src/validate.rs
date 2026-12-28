@@ -49,8 +49,9 @@ pub const MAX_NETWORK_PORTS: usize = 8;
 const MIN_LEASE_SECS: u32 = 60;
 const MAX_LEASE_SECS: u32 = 30 * 86400;
 /// Addresses one network's DHCP pool may have: the server's per-request
-/// work grows with the pool, and lease snapshots hold 4096 per network
-/// (`proto_dhcp::v4::persist::MAX_LEASES`; docs/security-audit.md §5 item 5).
+/// work grows with the pool, and a lease snapshot holds 4096 of all networks
+/// together (`proto_dhcp::v4::persist::MAX_LEASES`, beyond that the largest
+/// give way; docs/security-audit.md §5 item 5).
 pub const MAX_DHCP_POOL: u32 = 4096;
 const MIN_RATE_KBIT: u64 = 64;
 const MAX_RATE_KBIT: u64 = 10_000_000;

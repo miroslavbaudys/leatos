@@ -3428,6 +3428,24 @@ if [ "$v6mode" = pd ] && $bb grep -q 'lab_pd_keep=1' /proc/cmdline; then
   else
     fail "ipv6 pd: prefix after the reboot '${after:-none}', before '$before' ($fr)"
   fi
+  # Another prefix: this client saw no restart (its link stayed up) and must
+  # be told that its old address is dead (pd_keep=0).
+  if [ -n "$before" ] && [ -n "$after" ] && [ "$after" != "$before" ]; then
+    old=${before%%::/*}
+    case "$old" in *:*:*:*) ;; *) old="$old:0" ;; esac
+    dead=""
+    for i in $($bb seq 1 15); do
+      dead=$($bb ip -6 addr show dev eth0 | $bb grep "inet6 $old:")
+      echo "$dead" | $bb grep -q deprecated && break
+      $bb sleep 1
+    done
+    if echo "$dead" | $bb grep -q deprecated; then
+      pass "ipv6 pd: the address from before the reboot is deprecated"
+    else
+      fail "ipv6 pd: the address from before the reboot is still preferred"
+      $bb ip -6 addr show dev eth0 | $bb grep inet6 | $bb sed 's/^/    | /'
+    fi
+  fi
 fi
 
 # --- WAN DHCP client (docs/local-stack.md step 2b) ---------------------------
