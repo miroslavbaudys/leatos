@@ -1231,6 +1231,12 @@ pub fn bootlog_off() -> bool {
     arg(bootargs(), "bootlog") == Some("0")
 }
 
+/// `service_share=N`: percent of a core its service tasks get while the
+/// datapath never pauses (`executor::run`); 0 = none (the control).
+pub fn service_share() -> u64 {
+    arg_u64(bootargs(), "service_share").unwrap_or(10).min(50)
+}
+
 /// `counter_check_s=N`: how often core 0 checks the other cores' counters
 /// against its own again at run time (`smp::spawn_recheck`; 0 = only at
 /// boot). Default 3600, but 0 on hardware whose cores read one counter

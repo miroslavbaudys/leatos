@@ -8,7 +8,7 @@ use crate::cpuload::{self, Ring};
 use crate::net::datapath::{WAN, now_ns};
 use crate::net::local;
 use crate::net::shared::Shared;
-use crate::{config, executor, println, smp};
+use crate::{config, println, smp};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -147,12 +147,7 @@ impl ConnectionQuality {
         let share = |now: u32, of: Option<u64>| {
             of.and_then(|of| (u64::from(now) * 1000).checked_div(of)).map_or(0, |p| p.min(u64::from(u16::MAX)) as u16)
         };
-        // Only cores that forward packets: a busy `svc` delays none.
-        let tick = cpuload::tick();
-        let mut cpu = 0;
-        for core in (0..smp::online()).filter(|&c| executor::cpu_ticks(c).datapath > 0) {
-            cpuload::history(core, tick.saturating_sub(1), tick, |s| cpu = cpu.max(s.busy));
-        }
+        let cpu = forwarding_busy(sh.ports.len());
         Local {
             queue_us: waited.checked_div(pings).unwrap_or(0).min(u64::from(u32::MAX)) as u32,
             cpu,
@@ -170,6 +165,18 @@ impl ConnectionQuality {
             s.events = self.monitor.events().rev().copied().collect();
         }
     }
+}
+
+/// How busy the busiest core that forwards packets was in the last second,
+/// permille: a busy `svc` on its own core delays none.
+pub fn forwarding_busy(ports: usize) -> u16 {
+    let tick = cpuload::tick();
+    let lay = crate::net::stack::layout(ports, smp::online());
+    let mut cpu = 0;
+    for core in [lay.down, lay.up] {
+        cpuload::history(core, tick.saturating_sub(1), tick, |s| cpu = cpu.max(s.busy));
+    }
+    cpu
 }
 
 fn log(e: &Event) {

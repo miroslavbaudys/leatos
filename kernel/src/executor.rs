@@ -5,7 +5,11 @@
 //!   before [`Priority::Service`] tasks (DNS, DHCP, CLI…). After every poll
 //!   the executor checks the datapath queue again, so a service task can only
 //!   delay the datapath by the length of **one poll**. Keep polls short.
-//!   Datapath tasks must yield after a bounded batch, or they starve services.
+//!   Datapath tasks must yield after a bounded batch.
+//! - A datapath that never pauses (more packets than the core can forward)
+//!   leaves services a share: one poll every [`SERVICE_GAP`], and after a
+//!   long one a pause that keeps them at `service_share` percent of the core
+//!   (docs/smp.md). While the datapath goes idle in between, nothing changes.
 //! - Wakers may only be called from thread context (never from IRQ
 //!   handlers); handlers signal an `irq::IrqEvent`, which the executor loop
 //!   turns into a wakeup.
@@ -34,6 +38,10 @@ pub enum Priority {
 }
 
 const CLASSES: usize = 2;
+
+/// How long a datapath that never pauses runs before a waiting service task
+/// gets one poll.
+const SERVICE_GAP: core::time::Duration = core::time::Duration::from_millis(10);
 
 type BoxFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
@@ -238,7 +246,8 @@ fn has_work(core: usize) -> bool {
         || QUEUES[core].iter().any(|q| !q.lock().is_empty())
 }
 
-fn poll_task(core: usize, task: Arc<Task>) {
+/// Poll `task`; when the poll ended and how long it took, ticks.
+fn poll_task(core: usize, task: Arc<Task>) -> (u64, u64) {
     task.queued.store(false, Ordering::Release);
     let waker = Waker::from(task.clone());
     let mut cx = Context::from_waker(&waker);
@@ -260,7 +269,9 @@ fn poll_task(core: usize, task: Arc<Task>) {
         if done {
             *slot = None; // completed; drop the future now
         }
+        return (t1, dt);
     }
+    (timer::ticks(), 0)
 }
 
 /// Counters for diagnostics (all cores).
@@ -280,13 +291,30 @@ pub fn stats() -> Stats {
 pub fn run() -> ! {
     let core = crate::smp::current();
     let s = &STATS[core];
+    // When a waiting service task gets a poll before the datapath's next one,
+    // and when the last poll ended.
+    let (gap, percent) = (timer::duration_to_ticks(SERVICE_GAP), crate::config::service_share());
+    // `service_share=0`: never.
+    let pause = |took: u64| (took * (100 - percent)).checked_div(percent).map_or(u64::MAX / 2, |p| p.max(gap));
+    let mut last = timer::ticks();
+    let mut service_due = last + pause(0);
     loop {
         // Deferred interrupt work first: timer expiries and device events → wakeups.
         timer::process();
         irq::wake_fired();
 
-        if let Some(task) = pop(core) {
-            poll_task(core, task);
+        let mut next = None;
+        if last >= service_due {
+            service_due = last + pause(0);
+            next = QUEUES[core][Priority::Service as usize].lock().pop_front();
+        }
+        if let Some(task) = next.or_else(|| pop(core)) {
+            let service = task.prio == Priority::Service;
+            let (end, took) = poll_task(core, task);
+            last = end;
+            if service {
+                service_due = end + pause(took);
+            }
             continue;
         }
 
@@ -301,9 +329,10 @@ pub fn run() -> ! {
                 while !has_work(core) && timer::ticks() < deadline {
                     core::hint::spin_loop();
                 }
+                last = timer::ticks();
+                service_due = last + pause(0);
                 s.idle_spins.fetch_add(1, Ordering::Relaxed);
-                s.spin_ticks
-                    .fetch_add(timer::ticks() - t0, Ordering::Relaxed);
+                s.spin_ticks.fetch_add(last - t0, Ordering::Relaxed);
                 continue;
             }
             s.idle_waits.fetch_add(1, Ordering::Relaxed);
@@ -315,17 +344,18 @@ pub fn run() -> ! {
                 // Clear first: a snapshot in between undercounts briefly
                 // rather than counting the wait twice.
                 s.wait_since.store(0, Ordering::Release);
-                s.wait_ticks
-                    .fetch_add(timer::ticks() - t0, Ordering::Relaxed);
+                last = timer::ticks();
+                service_due = last + pause(0);
+                s.wait_ticks.fetch_add(last - t0, Ordering::Relaxed);
             }
         }
         irq::enable(); // pending IRQs are taken here
     }
 }
 
-/// Yield once, letting other ready tasks run. Note: with strict priorities a
-/// yielding datapath task only lets other *datapath* tasks run; to let
-/// services run it must actually wait (on I/O or a timer).
+/// Yield once, letting other ready tasks run. Note: a yielding datapath task
+/// lets other *datapath* tasks run; services get their full turn when it
+/// actually waits (on I/O or a timer), else only their share ([`run`]).
 #[allow(dead_code)] // used by datapath tasks from M2 on
 pub async fn yield_now() {
     struct YieldNow(bool);

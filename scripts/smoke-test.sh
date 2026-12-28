@@ -241,6 +241,12 @@ for c in $CASES; do
       # A network slot moved on one core while another reads its place
       # (LinkShared::place): never the port of one with the VLAN of the other.
       if [[ "$smp" -gt 1 ]] && ! has "link self-test  : ok"; then ok=0; fi
+      # Services get a share of a core whose datapath never pauses, and no more
+      # than that; no core waits long for a busy core 0 in the counter recheck;
+      # a busy services core is not taken for a busy forwarding one.
+      # Negative control: QEMU_APPEND=service_share=0 (the share).
+      if [[ "$(grep -c "service share   : ok" "$LOG")" != 2 ]]; then ok=0; fi
+      if [[ "$smp" -gt 1 ]] && ! { has "counter recheck : ok" && has "forwarding load : ok"; }; then ok=0; fi
       # Every NIC interrupts by MSI-X, the only way there is for one on PCI
       # (docs/msi-x-arm.md). Negative control (aarch64): QEMU_ACCEL=tcg
       # QEMU_GIC=3, which has no MSI receiver leatos can use, must fail.
@@ -253,7 +259,7 @@ for c in $CASES; do
         echo "        leatos-efi placed the kernel at ${efi_at:-?}, it runs at ${runs_at:-?}"
       fi
       result "boot" "$ok"
-      grep -E "link self-test|sleep overshoot|executor  |task slots|net ping|net self-test|smp  |counter sync" "$LOG" | sed 's/^/        /' || true
+      grep -E "service share|counter recheck|forwarding load|link self-test|sleep overshoot|executor  |task slots|net ping|net self-test|smp  |counter sync" "$LOG" | sed 's/^/        /' || true
       ;;
     fault-wx)
       boot fault-wx panic=halt

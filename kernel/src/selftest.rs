@@ -532,6 +532,93 @@ async fn link_place_self_test() {
 /// by byte: every length up to 300 (each size class and the block loops) at
 /// changing alignments, apart and overlapping both ways, and nothing written
 /// next to the destination.
+/// Keep this task's core busy until `until`, `step` per poll, ready again
+/// at once.
+#[cfg(feature = "smoke-test")]
+async fn hog(until: timer::Instant, step: Duration) {
+    while timer::Instant::now() < until {
+        let t0 = timer::ticks();
+        while timer::ticks_to_duration(timer::ticks() - t0) < step {
+            core::hint::spin_loop();
+        }
+        executor::yield_now().await;
+    }
+}
+
+#[cfg(feature = "smoke-test")]
+fn after(d: Duration) -> timer::Instant {
+    timer::Instant::now().checked_add(d).unwrap()
+}
+
+/// Datapath tasks that never wait (more packets than the core can
+/// forward) leave services a share, and services that never wait take no
+/// more than that (`executor::run`).
+#[cfg(feature = "smoke-test")]
+async fn service_share_self_test() {
+    static POLLS: AtomicU64 = AtomicU64::new(0);
+    static END: AtomicU64 = AtomicU64::new(0);
+    // Short service polls (a DNS answer), then long ones.
+    for (us, least) in [(100, 5), (5000, 2)] {
+        const RUN: Duration = Duration::from_millis(400);
+        POLLS.store(0, Ordering::Release);
+        END.store(0, Ordering::Release);
+        let before = executor::cpu_ticks(0);
+        let until = after(RUN);
+        for _ in 0..2 {
+            executor::spawn(Priority::Datapath, "selftest-hog", hog(until, Duration::from_micros(50)));
+        }
+        executor::spawn(Priority::Service, "selftest-share", async move {
+            while timer::Instant::now() < until {
+                POLLS.fetch_add(1, Ordering::AcqRel);
+                hog(after(Duration::from_micros(us)), Duration::from_micros(us)).await;
+            }
+            END.store(1, Ordering::Release);
+        });
+        while END.load(Ordering::Acquire) == 0 {
+            timer::sleep(Duration::from_millis(1)).await;
+        }
+        let now = executor::cpu_ticks(0);
+        let share = (now.service - before.service) * 1000 / (now.at - before.at).max(1);
+        let polls = POLLS.load(Ordering::Acquire);
+        let verdict = if polls >= least && share <= 200 { "ok" } else { "FAILED" };
+        println!(
+            "  service share   : {verdict} ({polls} polls of {us} us in {} ms next to a busy datapath, {share} permille of the core)",
+            RUN.as_millis()
+        );
+    }
+}
+
+/// Core 0 busy with packets right when another core waits for its counter
+/// check: that core's tasks must not wait along.
+#[cfg(feature = "smoke-test")]
+async fn recheck_self_test() {
+    executor::spawn(Priority::Datapath, "selftest-hog", hog(after(Duration::from_millis(1)), Duration::from_millis(200)));
+    let b = crate::smp::recheck_counters().await;
+    let mut held = 0;
+    executor::task_ticks(|name, core, _, longest| {
+        if name == "counter-check" && core != 0 {
+            held = held.max(longest);
+        }
+    });
+    let held = timer::ticks_to_duration(held).as_millis();
+    let answered = b.iter().take(crate::smp::online()).skip(1).all(Option::is_some);
+    let verdict = if held < 100 && answered { "ok" } else { "FAILED" };
+    println!("  counter recheck : {verdict} (core 0 busy for 200 ms held another core for {held} ms, all answered: {answered})");
+}
+
+/// A busy services core is not taken for a busy forwarding one.
+#[cfg(feature = "smoke-test")]
+async fn forwarding_busy_self_test(ports: usize) {
+    let svc = net::stack::layout(ports, crate::smp::online()).svc;
+    executor::spawn_on(svc, Priority::Service, "selftest-hog", hog(after(Duration::from_millis(2500)), Duration::from_micros(200)));
+    timer::sleep(Duration::from_millis(2300)).await;
+    let (tick, mut busy) = (crate::cpuload::tick(), 0);
+    crate::cpuload::history(svc, tick - 1, tick, |s| busy = s.busy);
+    let cpu = net::connection_quality::forwarding_busy(ports);
+    let verdict = if busy < 900 { "INVALID" } else if cpu < 900 { "ok" } else { "FAILED" };
+    println!("  forwarding load : {verdict} (services core {svc} busy {busy} permille, the forwarding ones {cpu})");
+}
+
 fn copy_self_test() {
     const LEN: usize = 1024;
     let init: Vec<u8> = (0..LEN).map(|i| (i * 167 + i / 256 * 13) as u8).collect();
@@ -1239,8 +1326,16 @@ pub fn spawn(has_net: bool, ports: usize) {
             let b = crate::smp::recheck_counters().await;
             crate::smp::log_recheck(&b, "recheck: ", true);
             #[cfg(feature = "smoke-test")]
-            link_place_self_test().await;
+            {
+                link_place_self_test().await;
+                recheck_self_test().await;
+                if has_net {
+                    forwarding_busy_self_test(ports).await;
+                }
+            }
         }
+        #[cfg(feature = "smoke-test")]
+        service_share_self_test().await;
 
         // Finished tasks' slots are reused (`executor::spawn_on`): three
         // short tasks of one name, one after the other, take one slot.

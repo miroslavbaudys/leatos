@@ -148,6 +148,7 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | `cores=N` | – | use at most N cores (docs/smp.md) |
 | `ctl_core=0` | – | keep the datapath's control task `dp_ctl` beside `dp_down` on core 0 even with a core to spare (the layout before docs/smp.md step 4; A/B tests, the lab's placement control) |
 | `task_reuse=0` | – | lab control: every spawned task gets a new slot in the executor's task list (it then grows by three an hour); the smoke `boot` case's `task slots` check must fail |
+| `service_share=N` | 10 | percent of a core its service tasks (DNS, DHCP, web page, console) get while more packets arrive than the core can forward (`executor::run`, docs/smp.md), at most 50; 0 = none (control for the smoke boot case) |
 | `counter_check_s=N` | 3600 (0 on aarch64 hardware: one counter for all cores) | how often core 0 rechecks the other cores' counters against its own at run time (`smp::spawn_recheck`, the boot check's ping-pong; logged when the verdict changes; docs/smp.md); 0 = only at boot |
 | `counter_skew_ns=N` | – | lab control: every secondary core answers the boot-time counter check N ns ahead, so `counter sync` reports `cores DIFFER` (docs/smp.md; never in a router) |
 | `idle_spin_us=N` | – | hybrid idle spin window, default 4000 on virtual machines, 0 under KVM and on hardware (`timer::set_spin_window`) |

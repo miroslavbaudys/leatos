@@ -104,6 +104,11 @@ fn print_microcode(virtual_machine: bool) {
 const SYNC_ROUNDS: u64 = 1000;
 /// Round number meaning "no check running": the new core stops answering.
 const SYNC_DONE: u64 = u64::MAX;
+/// How long a recheck's answer task waits for the next round: core 0 may be
+/// busy forwarding, and this core has its own tasks. Then core 0 tries
+/// again, [`RECHECK_TRIES`] times.
+const ANSWER_PATIENCE: Duration = Duration::from_millis(2);
+const RECHECK_TRIES: usize = 5;
 static SYNC_SEQ: AtomicU64 = AtomicU64::new(SYNC_DONE);
 static SYNC_TICKS: AtomicU64 = AtomicU64::new(0);
 /// Rechecks at run time ([`recheck_counters`]): the core asked to answer,
@@ -141,10 +146,13 @@ fn counter_offset() -> Option<(i64, i64)> {
 /// The new core's side (after it counts as online): answer every round
 /// until core 0 is done. `counter_skew_ns=` shifts the answers (control).
 /// `me`: a run-time recheck's answer task, which stops as soon as the
-/// check is for another core (it started late).
+/// check is for another core (it started late), or when core 0 lets it wait
+/// ([`ANSWER_PATIENCE`]).
 fn answer_counter_check(me: Option<usize>) {
     let skew = (u128::from(crate::config::counter_skew_ns()) * u128::from(arch::timer::frequency())
         / 1_000_000_000) as u64;
+    let patience = crate::timer::duration_to_ticks(ANSWER_PATIENCE);
+    let mut since = arch::timer::ticks();
     loop {
         let s = SYNC_SEQ.load(Ordering::Acquire);
         if s == SYNC_DONE || me.is_some_and(|c| SYNC_CORE.load(Ordering::Acquire) != c) {
@@ -157,6 +165,12 @@ fn answer_counter_check(me: Option<usize>) {
             );
             // Not a plain store: core 0 may have given up (SYNC_DONE) meanwhile.
             let _ = SYNC_SEQ.compare_exchange(s, s + 1, Ordering::AcqRel, Ordering::Acquire);
+            since = arch::timer::ticks();
+        } else if me.is_some() && arch::timer::ticks().wrapping_sub(since) > patience {
+            // Unless the next round has just begun.
+            if SYNC_SEQ.compare_exchange(s, SYNC_DONE, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                return;
+            }
         }
         core::hint::spin_loop();
     }
@@ -215,37 +229,45 @@ fn counter_check_line(bounds: &[Option<(i64, i64)>], label: &str) -> Option<allo
 /// a task: each other core in turn gets a short answer task, and once it
 /// runs, the boot check's ping-pong runs (about 0.1 ms per core there and
 /// here, both spinning). `None` for a core whose task did not start
-/// within a second. Only on core 0 (elsewhere: all `None`): an answer
-/// task on the caller's own core would spin with the caller never polled.
+/// within a second, or that core 0, busy forwarding, never got to in time.
+/// Only on core 0 (elsewhere: all `None`): an answer task on the caller's
+/// own core would spin with the caller never polled.
 pub async fn recheck_counters() -> [Option<(i64, i64)>; MAX_CORES] {
     let mut out = [None; MAX_CORES];
     if current() != 0 {
         return out;
     }
     for (core, slot) in out.iter_mut().enumerate().take(online().min(MAX_CORES)).skip(1) {
-        SYNC_CORE.store(core, Ordering::Release);
-        SYNC_SEQ.store(0, Ordering::Release);
-        executor::spawn_on(core, executor::Priority::Service, "counter-check", async {
-            // A task that ran late, for an earlier core, does nothing.
-            let me = current();
-            if SYNC_CORE.load(Ordering::Acquire) == me {
-                SYNC_READY.store(me, Ordering::Release);
-                answer_counter_check(Some(me));
+        for _ in 0..RECHECK_TRIES {
+            SYNC_CORE.store(core, Ordering::Release);
+            SYNC_SEQ.store(0, Ordering::Release);
+            executor::spawn_on(core, executor::Priority::Service, "counter-check", async {
+                // A task that ran late, for an earlier core, does nothing.
+                let me = current();
+                if SYNC_CORE.load(Ordering::Acquire) == me {
+                    SYNC_READY.store(me, Ordering::Release);
+                    answer_counter_check(Some(me));
+                }
+            });
+            let deadline = timer::Instant::now().checked_add(Duration::from_secs(1));
+            while SYNC_READY.load(Ordering::Acquire) != core
+                && deadline.is_some_and(|d| timer::Instant::now() < d)
+            {
+                // Short: the other core spins from READY until the rounds.
+                timer::sleep(Duration::from_micros(50)).await;
             }
-        });
-        let deadline = timer::Instant::now().checked_add(Duration::from_secs(1));
-        while SYNC_READY.load(Ordering::Acquire) != core
-            && deadline.is_some_and(|d| timer::Instant::now() < d)
-        {
-            // Short: the other core spins from READY until the rounds.
-            timer::sleep(Duration::from_micros(50)).await;
+            // Not when its task has given up meanwhile.
+            if SYNC_READY.load(Ordering::Acquire) == core && SYNC_SEQ.load(Ordering::Acquire) != SYNC_DONE {
+                *slot = counter_offset();
+            }
+            SYNC_SEQ.store(SYNC_DONE, Ordering::Release);
+            SYNC_CORE.store(usize::MAX, Ordering::Release);
+            SYNC_READY.store(usize::MAX, Ordering::Release);
+            if slot.is_some() {
+                break;
+            }
+            timer::sleep(Duration::from_millis(10)).await;
         }
-        if SYNC_READY.load(Ordering::Acquire) == core {
-            *slot = counter_offset();
-        }
-        SYNC_SEQ.store(SYNC_DONE, Ordering::Release);
-        SYNC_CORE.store(usize::MAX, Ordering::Release);
-        SYNC_READY.store(usize::MAX, Ordering::Release);
     }
     out
 }
@@ -254,6 +276,10 @@ pub async fn recheck_counters() -> [Option<(i64, i64)>; MAX_CORES] {
 /// (agree / differ) changed since the last one.
 pub fn log_recheck(bounds: &[Option<(i64, i64)>; MAX_CORES], label: &str, force: bool) {
     let n = online().min(MAX_CORES);
+    // Core 0 had no time for a core: nothing learned about its counter.
+    if !force && bounds[1..n].iter().any(Option::is_none) {
+        return;
+    }
     let agree = bounds[1..n].iter().all(|b| b.is_some_and(|(lo, hi)| lo <= 0 && 0 <= hi));
     let verdict = if agree { 1 } else { 2 };
     let before = RECHECK_VERDICT.swap(verdict, Ordering::AcqRel);

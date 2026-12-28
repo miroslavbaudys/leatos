@@ -193,6 +193,18 @@ does one 64-bit access. TCG answered either way.
     interrupt stayed on core 0). The console's `cpu` line and the lab's
     `irq placement` check show device interrupts per core. (MSI-X vectors, since
     M30: to the core the message was set up for, whoever unmasks it.)
+  - **Services next to a full datapath** (`executor::run`): when packets
+    arrive faster than the core forwards them, its datapath tasks never wait,
+    and `svc` on the same core (one core only) or core 0's `cpuload` got no
+    poll at all: no DNS, DHCP, web page or console, and no watchdog, whose
+    task has datapath priority. A waiting service task now gets one poll
+    after 10 ms of that, and services at most `service_share` = 10 % of the
+    core. A datapath that waits in between, as below that load, is not
+    interrupted. One x86_64 core (TCG), 130,000 packets/s offered: 0 of 16
+    console commands answered before, 16 after (2026-12-28).
+  - The counter recheck's answer task spins on its core at most 2 ms
+    without a round from core 0, which tries again up to 5 times: with core
+    0 busy forwarding it held that core until the watchdog's 5 s.
 - **Checks (lab):**
   - `cpu split`: each direction's task did more work than `svc` (the
     client's download and upload phases load them).

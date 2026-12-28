@@ -13,7 +13,11 @@ Variables that work with any QEMU-based script:
 - `QEMU_ACCEL=tcg`: run without hardware acceleration.
 - `QEMU_SMP=4`: four cores. The smoke boot case then requires all cores online, the SMP self-test
   and the cores' counters in agreement (`counter sync : all cores agree`; negative controls:
-  `QEMU_APPEND=cores=1`, `QEMU_APPEND=counter_skew_ns=1000000`).
+  `QEMU_APPEND=cores=1`, `QEMU_APPEND=counter_skew_ns=1000000`), a core 0 busy for 200 ms not
+  holding another core in the counter recheck (`counter recheck`), and a busy services core not
+  counted as a forwarding one (`forwarding load`). With any number of cores: services get a share
+  of a core whose datapath never waits (`service share`; negative control
+  `QEMU_APPEND=service_share=0`). All three fail on the code before 2026-12-28.
 - `QEMU_NIC=igb`: router NICs are QEMU's 82576 instead of virtio-net.
 - `QEMU_GIC=2|3` (aarch64): QEMU `virt` with a GICv2, as the Raspberry Pi 4 / CM4's GIC-400
   (default with `QEMU_ACCEL=tcg`; HVF emulates none), or a GICv3 (default with HVF); the boot line
