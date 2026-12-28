@@ -24,8 +24,15 @@ use crate::wire::Mac;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::net::Ipv4Addr;
+use core::ops::Bound;
 
 pub const MAX_PENDING: usize = 3;
+/// Entries a table holds at most: neighbors come unasked too (`learn` from
+/// what hosts send), and one host can claim any number of addresses.
+pub const MAX_ENTRIES: usize = 2048;
+/// Entries looked at for one to drop when the table is full.
+const EVICT_SCAN: usize = 16;
+
 pub const REACHABLE_MS: u64 = 300_000;
 const RETRY_MS: u64 = 1_000;
 const MAX_TRIES: u8 = 3;
@@ -59,7 +66,10 @@ pub struct NeighTable<P, A = Ipv4Addr> {
     /// Entries being resolved, and the most allowed at once.
     incomplete: usize,
     max_incomplete: usize,
-    /// Packets dropped because [`Self::max_incomplete`] was reached (also
+    /// Where [`Self::make_room`] looks next.
+    cursor: Option<(IfIndex, A)>,
+    /// Packets dropped because [`Self::max_incomplete`] was reached, or the
+    /// table is full of neighbors being resolved (also
     /// in `dropped`).
     pub incomplete_drops: u64,
     /// Requests sent to entries in use past their lifetime (probes).
@@ -78,6 +88,7 @@ impl<P, A> Default for NeighTable<P, A> {
             dropped: 0,
             incomplete: 0,
             max_incomplete: usize::MAX,
+            cursor: None,
             incomplete_drops: 0,
             probes: 0,
             reachable_ms: REACHABLE_MS,
@@ -131,8 +142,37 @@ impl<P, A: Copy + Ord> NeighTable<P, A> {
         now < learned + self.reachable_ms || (self.probe && used)
     }
 
+    /// Room for a new entry: below [`MAX_ENTRIES`], or one of the next
+    /// [`EVICT_SCAN`] dropped: the first nobody sent to, else (`force`: a
+    /// packet waits for the new one) the one learned longest ago. Whoever
+    /// advertises ever new addresses pushes out only unused ones.
+    fn make_room(&mut self, force: bool) -> bool {
+        if self.entries.len() < MAX_ENTRIES {
+            return true;
+        }
+        let from = self.cursor.map_or(Bound::Unbounded, Bound::Excluded);
+        let next = self.entries.range((from, Bound::Unbounded)).chain(self.entries.iter());
+        let (mut unused, mut oldest) = (None, None);
+        for (&k, e) in next.take(EVICT_SCAN) {
+            self.cursor = Some(k);
+            match e {
+                Entry::Reachable { used: false, .. } => {
+                    unused = Some(k);
+                    break;
+                }
+                Entry::Reachable { learned, .. } if oldest.is_none_or(|(l, _)| *learned < l) => oldest = Some((*learned, k)),
+                _ => {}
+            }
+        }
+        let victim = unused.or(oldest.filter(|_| force).map(|(_, k)| k));
+        victim.is_some_and(|k| self.entries.remove(&k).is_some())
+    }
+
     /// Learn `ip → mac`; returns packets that were waiting for it.
     pub fn learn(&mut self, ifx: IfIndex, ip: A, mac: Mac, now: u64) -> Vec<P> {
+        if !self.entries.contains_key(&(ifx, ip)) && !self.make_room(false) {
+            return Vec::new(); // asked for when a packet needs it
+        }
         let old = self.entries.insert(
             (ifx, ip),
             Entry::Reachable {
@@ -173,7 +213,7 @@ impl<P, A: Copy + Ord> NeighTable<P, A> {
             }
             _ => {}
         }
-        if self.incomplete >= self.max_incomplete {
+        if self.incomplete >= self.max_incomplete || !(self.entries.contains_key(&(ifx, ip)) || self.make_room(true)) {
             self.dropped += 1;
             self.incomplete_drops += 1;
             return Resolve::Queued { send_arp: false };
@@ -408,5 +448,40 @@ mod tests {
         let other: Mac = [2, 0, 0, 0, 0, 7];
         n.learn(0, IP, other, R + 100);
         assert_eq!(n.lookup(0, IP, R + 101), Some(other));
+    }
+
+    /// One host advertising ever new addresses: they took the heap.
+    #[test]
+    fn a_flood_of_addresses_does_not_grow_the_table() {
+        let mut n: NeighTable<u32> = NeighTable::new();
+        n.learn(0, IP, MAC, 0);
+        assert!(matches!(n.resolve(0, IP, 1, 0), Resolve::Ready(..)));
+        for i in 0..100_000u32 {
+            n.learn(0, Ipv4Addr::from(0x0a00_0000 + i), MAC, 1);
+        }
+        assert!(n.entries.len() <= 4096, "{}", n.entries.len());
+        assert_eq!(n.lookup(0, IP, 2), Some(MAC), "one in use stays");
+        // A new host is still found, asked for or not.
+        let new = Ipv4Addr::new(192, 168, 1, 101);
+        assert!(matches!(n.resolve(0, new, 7, 2), Resolve::Queued { send_arp: true }));
+        assert_eq!(n.learn(0, new, MAC, 3), [7]);
+        assert_eq!(n.lookup(0, new, 3), Some(MAC));
+        let new = Ipv4Addr::new(192, 168, 1, 102);
+        n.learn(0, new, MAC, 3);
+        assert_eq!(n.lookup(0, new, 3), Some(MAC));
+    }
+
+    /// Every address answers and is used: still bounded, and new ones work.
+    #[test]
+    fn a_table_full_of_neighbors_in_use_is_bounded() {
+        let mut n: NeighTable<u32> = NeighTable::new();
+        for i in 0..20_000u32 {
+            let a = Ipv4Addr::from(0x0a00_0000 + i);
+            assert!(matches!(n.resolve(0, a, i, 1), Resolve::Queued { send_arp: true }));
+            assert_eq!(n.learn(0, a, MAC, 1), [i]);
+            assert!(matches!(n.resolve(0, a, i, 1), Resolve::Ready(..)));
+        }
+        assert!(n.entries.len() <= 4096, "{}", n.entries.len());
+        assert_eq!(n.incomplete, 0);
     }
 }

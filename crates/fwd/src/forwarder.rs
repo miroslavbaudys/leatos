@@ -1067,6 +1067,8 @@ fn endpoint_shard_h(proto: u8, ip: Ipv4Addr, port: u16, shards: usize, hash_key:
 ///   its residue class: destination port (for an ICMP error, the embedded
 ///   packet's source port) `% shards`
 ///
+/// - WAN ingress to a host inside, untranslated: that host's endpoint, as
+///   for its answers
 /// - LAN ingress to another internal network (`hints.internal`: the
 ///   prefixes of the `Lan` interfaces): no NAT, so the endpoint pair, the
 ///   same from both sides
@@ -1158,6 +1160,7 @@ pub fn shard_of(role: Role, frame: &[u8], shards: usize, hash_key: u64, hints: &
             return endpoint_shard_h(t.proto, to.0, to.1, shards, hash_key, hints.hashed_ports);
         }
     }
+    let untranslated = |ip: Ipv4Addr| inside(ip) && hints.wan != Some(ip) && !internal.iter().any(|&(a, _)| a == ip);
     match (role, key) {
         (Role::Lan, Key::Flow(t, _)) if inside(t.dst) => pair_shard(&t, shards, hash_key),
         (Role::Lan, Key::Related { inner, .. }) if inside(inner.src) => {
@@ -1166,6 +1169,15 @@ pub fn shard_of(role: Role, frame: &[u8], shards: usize, hash_key: u64, hints: &
         (Role::Lan, Key::Flow(t, _)) => endpoint_shard_h(t.proto, t.src, t.sport, shards, hash_key, hints.hashed_ports),
         (Role::Lan, Key::Related { inner, .. }) => {
             endpoint_shard_h(inner.proto, inner.dst, inner.dport, shards, hash_key, hints.hashed_ports)
+        }
+        // From the WAN's side to a host inside, untranslated (a rule lets it
+        // in): where that host's answers go. Not to the router's own
+        // addresses there: those are masquerades' (an uplink's).
+        (Role::Wan, Key::Flow(t, _)) if untranslated(t.dst) => {
+            endpoint_shard_h(t.proto, t.dst, t.dport, shards, hash_key, hints.hashed_ports)
+        }
+        (Role::Wan, Key::Related { inner, .. }) if untranslated(inner.src) => {
+            endpoint_shard_h(inner.proto, inner.src, inner.sport, shards, hash_key, hints.hashed_ports)
         }
         (Role::Wan, Key::Flow(t, _)) => t.dport as usize % shards,
         (Role::Wan, Key::Related { inner, .. }) => inner.sport as usize % shards,
@@ -1271,7 +1283,7 @@ impl Forwarder {
             return;
         }
         if let Some((a, l)) = old {
-            self.routes6.remove(a, l);
+            self.drop_connected6(ifx, a, l);
             // A prefix gone (a new delegation): its connections cannot go on.
             use crate::route::RouteAddr;
             let net = a.masked(l);
@@ -1361,12 +1373,39 @@ impl Forwarder {
         self.ifs[ifx as usize].mac = mac;
     }
 
+    /// `ifx` left the subnet of `a`: its connected route goes, unless
+    /// another interface has taken it over (a subnet moved in one save), and
+    /// one that has the subnet too gets it back (an overlap ended).
+    fn drop_connected(&mut self, ifx: IfIndex, a: Ipv4Addr, l: u8) {
+        if !self.routes.get(a, l).is_some_and(|r| r.kind == RouteKind::Connected && r.egress == ifx) {
+            return;
+        }
+        self.routes.remove(a, l);
+        let same = |i: &Interface| i.addr.is_some_and(|(b, m)| m == l && in_net(b, Some((a, l))));
+        if let Some(i) = self.ifs.iter().position(same) {
+            self.routes.set(Route { prefix: a, len: l, egress: i as IfIndex, gateway: None, kind: RouteKind::Connected });
+        }
+    }
+
+    /// [`Self::drop_connected`] for IPv6.
+    fn drop_connected6(&mut self, ifx: IfIndex, a: Ipv6Addr, l: u8) {
+        use crate::route::RouteAddr;
+        if !self.routes6.get(a, l).is_some_and(|r| r.kind == RouteKind::Connected && r.egress == ifx) {
+            return;
+        }
+        self.routes6.remove(a, l);
+        let same = |x: &[Option<(Ipv6Addr, u8)>; 2]| x.iter().flatten().any(|&(b, m)| m == l && b.masked(l) == a.masked(l));
+        if let Some(i) = self.addrs6.iter().position(same) {
+            self.routes6.set(Route { prefix: a, len: l, egress: i as IfIndex, gateway: None, kind: RouteKind::Connected });
+        }
+    }
+
     /// Set or clear an interface address; maintains its connected route. A
     /// changed WAN address invalidates all NAT state.
     pub fn set_addr(&mut self, ifx: IfIndex, addr: Option<(Ipv4Addr, u8)>) {
         let old = core::mem::replace(&mut self.ifs[ifx as usize].addr, addr);
         if let Some((a, l)) = old {
-            self.routes.remove(a, l);
+            self.drop_connected(ifx, a, l);
         }
         if let Some((a, l)) = addr {
             self.routes.set(Route {
@@ -1717,7 +1756,8 @@ impl Forwarder {
         let (Some(a), Some(b)) = (self.routes6.lookup(t.src), self.routes6.lookup(t.dst)) else {
             return true;
         };
-        if a.egress == b.egress {
+        // As `forward6`: back out only towards a `[[route]]`'s router.
+        if a.egress == b.egress && b.kind != RouteKind::Static {
             return false;
         }
         let (from, to) = (self.at6(a.egress, t.src), self.at6(b.egress, t.dst));
@@ -2154,7 +2194,11 @@ impl Forwarder {
             let path_mtu = mtu.min(self.mtus[ingress as usize]);
             wire::clamp_mss_at(buf, v.l4, v.l4_len, path_mtu.saturating_sub(60));
         }
-        self.ct6.update(now, id, dir, tcp_flags, v.total_len());
+        if is_error {
+            self.ct6.count_error(id, dir, v.total_len());
+        } else {
+            self.ct6.update(now, id, dir, tcp_flags, v.total_len());
+        }
         let conn = self.ct6.get(id).expect("conntrack entry exists");
         let f = &buf[..len];
         let tc = v.traffic_class(f);
@@ -2763,7 +2807,15 @@ impl Forwarder {
             (_, _, Some((_, to))) => to.0,
             _ => dst,
         };
-        let Some(route) = self.route4(ingress, out_dst) else {
+        // A port forward's answers leave with the WAN's address, so through
+        // the WAN, the uplink or not. Only answers: a host's own connection
+        // from before the uplink must not go on outside of it.
+        let from_wan = match (&conn, hit) {
+            (Some(c), Some((_, Dir::Reply))) if c.nat => Some(c.translated(Dir::Reply).src) == self.wan_addr(),
+            _ => false,
+        };
+        let route = if from_wan { self.routes.lookup(out_dst).copied() } else { self.route4(ingress, out_dst) };
+        let Some(route) = route else {
             return self.drop(DropReason::NoRoute);
         };
         // Back out where it came from: only a translated connection
@@ -2947,7 +2999,11 @@ impl Forwarder {
             let path_mtu = mtu.min(self.mtus[ingress as usize]);
             wire::clamp_mss(buf, &v, path_mtu.saturating_sub(40));
         }
-        self.ct.update(now, id, dir, tcp_flags, v.total_len);
+        if matches!(key, Key::Related { .. }) {
+            self.ct.count_error(id, dir, v.total_len);
+        } else {
+            self.ct.update(now, id, dir, tcp_flags, v.total_len);
+        }
 
         let f = &buf[..len];
         let tos = v.tos(f);
@@ -3177,8 +3233,9 @@ fn translate_icmp_error(
     ip: usize,
     ihl: usize,
 ) {
-    // The reporter may be a router on the path: its address stays.
-    if v.src(buf) == seen.src {
+    // The reporter may be a router on the path: its address stays, unless
+    // it is on the side NAT hides (a router inside: a private address).
+    if seen.src != tgt.src {
         v.set_addr(buf, true, tgt.src);
     }
     if v.dst(buf) == seen.dst {
@@ -7195,5 +7252,144 @@ mod tests {
         assert_eq!(fw.ct6.len(), 2);
         fw.set_gua6(LAN, Some((a6("2001:db8:200::1"), 64)));
         assert_eq!(fw.ct6.len(), 1, "only the ULA one stays");
+    }
+
+    // ---- review of 2026-12-28 --------------------------------------------
+
+    #[test]
+    fn a_subnet_moved_to_another_network_keeps_its_route() {
+        // One save: the LAN's slot (set first) takes the guests' subnet,
+        // the guests get another.
+        let mut fw = router6f();
+        fw.set_addr(LAN, Some((ROUTER_GUEST, 24)));
+        fw.set_addr(GUEST, Some((Ipv4Addr::new(10, 44, 0, 1), 24)));
+        assert_eq!(fw.routes.lookup(GUEST_HOST).unwrap().egress, LAN);
+        assert_eq!(fw.routes.lookup(Ipv4Addr::new(10, 44, 0, 9)).unwrap().egress, GUEST);
+        fw.set_gua6(LAN, Some((a6("2001:db8:100:1::1"), 64)));
+        fw.set_gua6(GUEST, Some((a6("2001:db8:100:2::1"), 64)));
+        assert_eq!(fw.routes6.lookup(a6(G6)).unwrap().egress, LAN);
+        assert_eq!(fw.routes6.lookup(a6("2001:db8:100:2::9")).unwrap().egress, GUEST);
+        // A lease that overlapped a network goes: the network has it again.
+        let mut fw = router();
+        fw.set_addr(WAN, Some((Ipv4Addr::new(192, 168, 1, 250), 24)));
+        fw.set_addr(WAN, None);
+        assert_eq!(fw.routes.lookup(HOST).unwrap().egress, LAN);
+    }
+
+    #[test]
+    fn a_port_forward_into_an_uplink_network_answers_through_the_wan() {
+        let mut fw = tunneled();
+        let mut p = fw.policy.clone().unwrap();
+        p.forwards = vec![fwd(8443, 8443, Some(443), None, true)];
+        fw.set_policy(Some(p));
+        fw.set_uplink(uplink_for(&[LAN]));
+        let mut f = tcp_frame(WAN_MAC, SERVER, ROUTER_WAN, 5000, 8443, TCP_SYN);
+        assert!(matches!(run(&mut fw, 0, WAN, &mut f), Verdict::Forward { egress: LAN, .. }));
+        let mut r = tcp_frame(LAN_MAC, NAS, SERVER, 443, 5000, TCP_SYN | TCP_ACK);
+        let Verdict::Forward { egress, next_hop, len, .. } = run(&mut fw, 1, LAN, &mut r) else { panic!("not forwarded") };
+        assert_eq!((egress, next_hop), (WAN, GW));
+        assert_eq!(ports(&r[..len]), (ROUTER_WAN, 8443, SERVER, 5000));
+        // Its own connections still go into the tunnel, and one from before
+        // the uplink does not go on through the WAN.
+        assert_eq!(out(&mut fw, LAN, LAN_MAC, NAS, 40001).0, TUN);
+        fw.set_uplink(None);
+        assert_eq!(out(&mut fw, LAN, LAN_MAC, NAS, 40002).0, WAN);
+        fw.set_uplink(uplink_for(&[LAN]));
+        let mut f = tcp_frame(LAN_MAC, NAS, SERVER, 40002, 80, TCP_ACK);
+        assert!(!matches!(run(&mut fw, 2, LAN, &mut f), Verdict::Forward { egress: WAN, .. }));
+    }
+
+    #[test]
+    fn a_rule_from_the_wan_to_a_host_inside_keeps_one_shard() {
+        let internal = [(ROUTER_LAN, 24), (ROUTER_TUN, 24)];
+        let hints = ShardHints { internal: &internal, wan: Some(ROUTER_WAN), ..Default::default() };
+        let mut fws = shards();
+        for fw in &mut fws {
+            fw.set_policy(Some(Policy { forward: vec![0b010, 0b001], input: vec![None, None], ..Policy::default() }));
+        }
+        for i in 0..64u16 {
+            let mut f = tcp_frame(WAN_MAC, SERVER, HOST, 30_000 + i, 22 + i, TCP_SYN);
+            let len = f.len() - 64;
+            let k = shard_of(Role::Wan, &f[..len], SHARDS, 42, &hints);
+            let Verdict::Forward { egress: LAN, len, .. } = fws[k].process(0, WAN, &mut f, len) else { panic!("SYN {i}") };
+            // The host's error about it, and its answer.
+            let e = icmp_about(LAN_MAC, HOST, SERVER, ICMP_DEST_UNREACH, 3, &f[..len]);
+            assert_eq!(shard_of(Role::Lan, &e[..e.len() - 64], SHARDS, 42, &hints), k, "error from inside {i}");
+            let mut r = tcp_frame(LAN_MAC, HOST, SERVER, 22 + i, 30_000 + i, TCP_SYN | TCP_ACK);
+            let len = r.len() - 64;
+            assert_eq!(shard_of(Role::Lan, &r[..len], SHARDS, 42, &hints), k, "answer {i}");
+            let Verdict::Forward { egress: WAN, len, .. } = fws[k].process(1, LAN, &mut r, len) else { panic!("answer {i}") };
+            assert_eq!(ports(&r[..len]).0, HOST, "not translated");
+            let e = icmp_about(WAN_MAC, GW, HOST, ICMP_DEST_UNREACH, 4, &r[..len]);
+            assert_eq!(shard_of(Role::Wan, &e[..e.len() - 64], SHARDS, 42, &hints), k, "error from outside {i}");
+            // To an address of the router (masqueraded: the WAN's, the
+            // tunnel's for an uplink) the port names the shard, as before.
+            for me in [ROUTER_WAN, ROUTER_TUN] {
+                let f = tcp_frame(WAN_MAC, SERVER, me, 443, 20_000 + i, TCP_ACK);
+                assert_eq!(shard_of(Role::Wan, &f[..f.len() - 64], SHARDS, 42, &hints), usize::from(20_000 + i) % SHARDS);
+            }
+        }
+    }
+
+    #[test]
+    fn an_error_from_a_router_inside_leaves_with_the_wan_address() {
+        let mut fw = router();
+        fw.set_static_routes(&[LAB]);
+        let mut f = tcp_frame(LAN_MAC, LAB_HOST, SERVER, 7000, 80, TCP_SYN);
+        let Verdict::Forward { egress: WAN, len, .. } = run(&mut fw, 0, LAN, &mut f) else { panic!() };
+        let port = ports(&f[..len]).1;
+        let mut r = tcp_frame(WAN_MAC, SERVER, ROUTER_WAN, 80, port, TCP_SYN | TCP_ACK);
+        let Verdict::Forward { egress: LAN, len, .. } = run(&mut fw, 1, WAN, &mut r) else { panic!() };
+        // The router behind which the host is: "fragmentation needed".
+        let mut e = icmp_about(LAN_MAC, LAB_GW, SERVER, ICMP_DEST_UNREACH, 4, &r[..len]);
+        let Verdict::Forward { egress, len, .. } = run(&mut fw, 2, LAN, &mut e) else { panic!() };
+        let e = &e[..len];
+        let v = view(e);
+        assert_eq!((egress, v.src(e), v.dst(e)), (WAN, ROUTER_WAN, SERVER));
+        assert_eq!(wire::get_ip(e, v.l4 + 8 + 16), ROUTER_WAN, "about the packet as the server sent it");
+        assert!(checksums_ok(e));
+    }
+
+    #[test]
+    fn a_recheck_keeps_ipv6_connections_through_a_router_on_the_network() {
+        let mut fw = router6f();
+        let via = Ipv6Addr::new(0xfd00, 0x1, 0x2, 0, 0, 0, 0, 0x100);
+        let behind = "fd00:30::5";
+        fw.set_static_routes6(&[(a6("fd00:30::"), 64, via)]);
+        let mut f = frame6(LAN_MAC, H6, behind, 64, PROTO_TCP, &tcp6(H6, behind, 5000, 22, TCP_SYN, None));
+        assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward6 { egress: LAN, .. }));
+        assert_eq!(fw.recheck(), 0);
+        let mut f = frame6(LAN_MAC, H6, behind, 64, PROTO_TCP, &tcp6(H6, behind, 5000, 22, TCP_ACK, None));
+        assert!(matches!(run(&mut fw, 1, LAN, &mut f), Verdict::Forward6 { egress: LAN, .. }));
+        // Without the route nothing would start it.
+        fw.set_static_routes6(&[]);
+        fw.set_gua6(LAN, Some((a6("fd00:30::1"), 64)));
+        assert_eq!(fw.ct6.iter().filter(|c| fw.still_allowed6(&c.orig)).count(), 0);
+    }
+
+    /// RFC 5508 REQ-6: an error is no answer and keeps nothing alive.
+    #[test]
+    fn an_icmp_error_does_not_count_as_an_answer() {
+        let mut fw = router();
+        let mut f = to(LAN_MAC, ipv4_frame(HOST, SERVER, PROTO_UDP, 64, &udp_datagram(HOST, SERVER, 5000, 6881, b"q")));
+        let Verdict::Forward { len, .. } = run(&mut fw, 0, LAN, &mut f) else { panic!() };
+        let before = fw.ct.iter().next().unwrap().expires;
+        let mut e = icmp_about(WAN_MAC, SERVER, ROUTER_WAN, ICMP_DEST_UNREACH, 3, &f[..len]);
+        assert!(matches!(run(&mut fw, 1000, WAN, &mut e), Verdict::Forward { egress: LAN, .. }));
+        let c = fw.ct.iter().next().unwrap();
+        assert_eq!((c.assured(), c.expires, c.packets), (false, before, [1, 1]));
+
+        let mut fw = router6f();
+        let mut f = frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp6(H6, S6, 5000, 6881, b"q"));
+        let Verdict::Forward6 { len, .. } = run(&mut fw, 0, LAN, &mut f) else { panic!() };
+        let before = fw.ct6.iter().next().unwrap().expires;
+        let mut m = vec![1u8, 4, 0, 0, 0, 0, 0, 0];
+        m.extend_from_slice(&f[ETH_HDR..len]);
+        let c = wire::l4_checksum6(a6(S6), a6(H6), PROTO_ICMPV6, &m);
+        wire::put16(&mut m, 2, c);
+        let mut e = frame6(WAN_MAC, S6, H6, 64, PROTO_ICMPV6, &m);
+        assert!(matches!(run(&mut fw, 1000, WAN, &mut e), Verdict::Forward6 { egress: LAN, .. }));
+        let c = fw.ct6.iter().next().unwrap();
+        assert_eq!((c.assured(), c.expires), (false, before));
     }
 }

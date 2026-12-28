@@ -498,7 +498,7 @@ impl<A: Addr> Conntrack<A> {
     fn no_room(&mut self, now: u64, host: A) -> bool {
         let key = A::host_key(host);
         let at_limit = |ct: &Self| ct.budget.as_ref().is_some_and(|b| b.host_at_limit(key));
-        if at_limit(self) && !(self.evict_where(now, |_, c| c.orig.src == host) && !at_limit(self)) {
+        if at_limit(self) && !(self.evict_where(now, |_, c| A::host_key(c.orig.src) == key) && !at_limit(self)) {
             self.stats.host_limit += 1;
             return true;
         }
@@ -672,7 +672,10 @@ impl<A: Addr> Conntrack<A> {
                     c.fins = 0;
                 }
                 if tcp_flags & TCP_RST != 0 {
-                    c.rst_while_established = *st == TcpState::Established;
+                    // A second one says nothing about the first.
+                    if *st != TcpState::Close {
+                        c.rst_while_established = *st == TcpState::Established;
+                    }
                     *st = TcpState::Close;
                 } else if *st == TcpState::Close
                     && c.rst_while_established
@@ -708,6 +711,15 @@ impl<A: Addr> Conntrack<A> {
             _ => self.timeouts.icmp,
         };
         c.expires = now + t;
+    }
+
+    /// Account an ICMP error about a connection: no answer of the other
+    /// end, so neither its state nor its timeout moves (RFC 5508 REQ-6).
+    pub fn count_error(&mut self, id: ConnId, dir: Dir, bytes: usize) {
+        if let Some(c) = self.conns.get_mut(id).and_then(Option::as_mut) {
+            c.packets[dir as usize] += 1;
+            c.bytes[dir as usize] += bytes as u64;
+        }
     }
 
     /// Forget a connection (and release its NAT mapping reference).
@@ -1691,5 +1703,40 @@ mod tests {
         assert_eq!(Ipv4Addr::tuple_hash(key, &tu), mix(key, mix(key, a) ^ b2) as u32);
         assert_eq!(Ipv4Addr::host_hash(key, LAN_A), mix(key ^ 0x5bd1_e995, u32::from(LAN_A) as u64) as u16);
         assert_eq!(Ipv4Addr::host_key(LAN_A), u32::from(LAN_A) as u64);
+    }
+
+    #[test]
+    fn a_second_blind_rst_changes_nothing() {
+        let mut ct = Conntrack::new(100, 1);
+        let id = ct.create(0, t(PROTO_TCP, LAN_A, 40000, REMOTE, 22), Some(WAN), TCP_SYN).unwrap();
+        ct.update(0, id, Dir::Original, TCP_SYN, 60);
+        ct.update(1, id, Dir::Reply, TCP_SYN | TCP_ACK, 60);
+        ct.update(2, id, Dir::Original, TCP_ACK, 60);
+        ct.update(10, id, Dir::Reply, TCP_RST, 40);
+        ct.update(11, id, Dir::Reply, TCP_RST, 40);
+        ct.update(20, id, Dir::Original, TCP_ACK, 40);
+        assert_eq!(ct.get(id).unwrap().tcp, Some(TcpState::Established));
+        // After a FIN a RST ends it, whatever came before.
+        ct.update(30, id, Dir::Reply, TCP_RST, 40);
+        ct.update(31, id, Dir::Original, TCP_FIN | TCP_ACK, 40);
+        ct.update(32, id, Dir::Reply, TCP_RST, 40);
+        ct.update(33, id, Dir::Original, TCP_ACK, 40);
+        assert_eq!(ct.get(id).unwrap().tcp, Some(TcpState::Close));
+    }
+
+    #[test]
+    fn at_the_limit_an_ipv6_host_drops_those_of_its_other_addresses() {
+        let b = Budget::with_host_limit(100, 3, 7);
+        let mut ct: Conntrack<Ipv6Addr> = Conntrack::new(100, 42);
+        ct.set_budget(b.clone());
+        let to = "2001:db8:9::1";
+        ct.create_routed(0, t6(PROTO_UDP, "2001:db8:2::a", 1, to, 53), 0).unwrap();
+        for i in 0..3 {
+            ct.create_routed(1, t6(PROTO_UDP, "2001:db8:1::a", 1000 + i, to, 53), 0).unwrap();
+        }
+        // The host's next privacy address.
+        assert!(ct.create_routed(2, t6(PROTO_UDP, "2001:db8:1::b", 1000, to, 53), 0).is_some());
+        assert_eq!((ct.stats.host_limit, ct.stats.early_drops), (0, 1));
+        assert!(ct.lookup(&t6(PROTO_UDP, "2001:db8:2::a", 1, to, 53)).is_some(), "not another host's");
     }
 }

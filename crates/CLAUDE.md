@@ -44,7 +44,8 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
   gateway), else `NoRoute` (no default route on a LAN).
 - `neigh`: entries in use are probed at the end of their 300 s lifetime and kept meanwhile (RFC 4861
   PROBE); unused ones age out. Drops are drop reason `neighbor`, probes `/api/status`
-  `neigh_probes`.
+  `neigh_probes`. At most `MAX_ENTRIES` (2048) per table: when full, an unused one goes first, and
+  one in use only for a neighbor a packet waits for.
 - `conntrack` with NAPT, generic over the address family: `Conntrack<A: Addr = Ipv4Addr>`.
   - NAPT/DNAT in `impl Conntrack<Ipv4Addr>`; IPv6 routed only, via `create_routed`.
   - One `Budget` shared by the shards and families; per-host limit `Budget::with_host_limit` (drop

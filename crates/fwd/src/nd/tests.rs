@@ -357,6 +357,17 @@ fn na_claiming_our_address_is_a_conflict() {
     assert_eq!(run(&na(OTHER, CLIENT6), Config::default()).0, Outcome::default(), "not ours");
 }
 
+/// As nodes send it: from the address itself.
+#[test]
+fn na_from_our_address_is_a_conflict() {
+    let mut f = [0u8; REPLY_LEN];
+    build_na(&mut f, OTHER, ME, GUA, link_local(ME), NA_OVERRIDE);
+    assert_eq!(run(&f, Config::default()).0.conflict, Some((IpAddr::V6(GUA), OTHER)));
+    // Our own, back from a loop, is none.
+    build_na(&mut f, ME, ME, GUA, link_local(ME), NA_OVERRIDE);
+    assert_eq!(run(&f, Config::default()).0, Outcome::default());
+}
+
 #[test]
 fn other_ipv6_is_ignored() {
     // An RS (type 133) and an echo request to us.

@@ -818,6 +818,8 @@ pub struct Arp {
     pub target_ip: Ipv4Addr,
 }
 
+/// `None` too for a sender MAC no single host has (group, zero): RFC 1812
+/// §3.3.2, else its packets would go to everyone on the link.
 pub fn parse_arp(frame: &[u8]) -> Option<Arp> {
     let a = frame.get(ETH_HDR..ETH_HDR + 28)?;
     if get16(a, 0) != 1 || get16(a, 2) != ETHERTYPE_IPV4 || a[4] != 6 || a[5] != 4 {
@@ -825,6 +827,9 @@ pub fn parse_arp(frame: &[u8]) -> Option<Arp> {
     }
     let mut sender_mac = [0; 6];
     sender_mac.copy_from_slice(&a[8..14]);
+    if sender_mac[0] & 1 != 0 || sender_mac == [0; 6] {
+        return None;
+    }
     Some(Arp {
         op: get16(a, 6),
         sender_mac,
@@ -1312,6 +1317,16 @@ mod tests {
         let a = parse_arp(&buf[..n]).unwrap();
         assert_eq!((a.op, a.sender_ip, a.target_ip), (1, A, B));
         assert_eq!(ethertype(&buf[..n]), Some(ETHERTYPE_ARP));
+    }
+
+    /// RFC 1812 §3.3.2: such a claim is not believed.
+    #[test]
+    fn arp_with_a_group_or_zero_sender_mac_is_refused() {
+        for mac in [BROADCAST_MAC, [0x01, 0, 0x5e, 0, 0, 1], [0; 6]] {
+            let mut buf = [0u8; 64];
+            let n = build_arp_request(&mut buf, mac, A, B);
+            assert_eq!(parse_arp(&buf[..n]), None, "{mac:x?}");
+        }
     }
 
     /// `frame` with a tag (TPID `tpid`, TCI `tci`) after the MAC addresses.

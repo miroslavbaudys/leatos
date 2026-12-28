@@ -808,18 +808,20 @@ direction moved under 1 Mbit/s.
   lost when tagged against slirp, regained when untagged; shaper overhead +4 B and back), then a
   static WAN live (10.0.2.50 on slirp, the gateway pings answer) and back to DHCP. Negative control
   `VLAN_TEST_SKIP_SAVE=1`.
-- `scripts/live-net-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_SMP=4`, `QEMU_NIC=igb`): networks
-  and the WAN changed live through the CLI, every frame read with its tag by
-  `scripts/lab/live-net-peer.py`. The last RA (router lifetime 0) of a removed VLAN network goes
-  out on its own VLAN, never untagged, also when a new network takes its slot in the same save and
-  when a network moves and loses IPv6 at once; a new network's RAs never go out untagged; a static WAN moved to a VLAN whose gateway has the
-  same address and another MAC pings the new one. MLD reports: a moved network or WAN leaves its
-  groups on the old VLAN and joins them on the new one, a removed one never leaves untagged. A
-  second boot takes its IPv6 router from the peer's RA: a WAN moved to another VLAN asks for one
-  there. `INVALID` when the networks were not up as the
-  checks need. Negative control `LIVE_NET_SKIP_SAVE=1`. On the code before the fixes (2026-12-28)
-  the last-RA checks fail with one core (with 4 it depends on timing), the new networks' with
-  `QEMU_SMP=4`, the gateway checks always.
+- `scripts/live-net-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_SMP=4`, `QEMU_NIC=igb`): networks and
+  the WAN changed live through the CLI, every frame read with its tag by
+  `scripts/lab/live-net-peer.py`. The last RA (router lifetime 0) of a removed VLAN network goes out
+  on its own VLAN, never untagged, also when a new network takes its slot in the same save and when
+  a network moves and loses IPv6 at once; a new network's RAs never go out untagged; a static WAN
+  moved to a VLAN whose gateway has the same address and another MAC pings the new one. MLD reports:
+  a moved network or WAN leaves its groups on the old VLAN and joins them on the new one, a removed
+  one never leaves untagged. A second boot takes its IPv6 router from the peer's RA: a WAN moved to
+  another VLAN asks for one there. A network that takes another's subnet in the same save has a
+  route to it. A host that advertises 300,000 IPv6 addresses (`scripts/lab/nd-flood.py`; 60,000 on
+  an emulated CPU) takes no memory. `INVALID` when the networks were not up as the checks need.
+  Negative control `LIVE_NET_SKIP_SAVE=1`. On the code before the fixes (2026-12-28) the last-RA
+  checks fail with one core (with 4 it depends on timing), the new networks' with `QEMU_SMP=4`, the
+  gateway checks always; the taken subnet has no route and the advertisements take 36 MiB.
 - `scripts/wg-test.sh` (also `LEATOS_ARCH=x86_64`): WireGuard against peers that misbehave
   (`tools/wg-peer`, on the raw WAN link). `packets`: a message in fragments is counted, a flood of
   30,000 handshakes/s (3,000 on an emulated CPU, `WG_TEST_FLOOD`) from one address with a valid

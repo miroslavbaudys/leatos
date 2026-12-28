@@ -175,4 +175,24 @@ save
 check "after the move it looks for one there" "$SEEN" $((n + 1)) "^rs tag=$to" 8
 check "  ... and uses it" "$LOG" 2 "wan6 .*default router fe80::" 8
 
+echo "== 8. new40 takes new41's subnet, new41 gets another, in one save"
+send "routes"
+check "both have a route" "$LOG" 1 "10.41.0.0/24 .*new41" 5
+send 'config set network.new40.ipv4 = "10.41.0.1/24"'
+send 'config set network.new41.ipv4 = "10.44.0.1/24"'
+save
+send "routes"
+check "new41's new subnet" "$LOG" 1 "10.44.0.0/24 .*new41" 5
+check "new40 has a route to the subnet it took" "$LOG" 1 "10.41.0.0/24 .*new40" 5
+
+echo "== 9. a host advertises ever new IPv6 addresses"
+heap() { send status; tr -d '\r' <"$LOG" | grep -ao 'memory .*heap [0-9]* KiB' | tail -1 | tr -dc '0-9'; }
+before=$(heap)
+rate=50000; [[ "$ARCH" == x86_64 && "${QEMU_ACCEL:-tcg}" == tcg ]] && rate=10000
+sent=$(python3 -I scripts/lab/nd-flood.py "$LAN_PORT" $((rate * 6)) "$rate")
+sleep 1
+after=$(heap)
+echo "        $sent advertisements sent, heap $before -> $after KiB"
+if [[ $((after - before)) -lt 2048 ]]; then pass "they do not take the memory"; else fail "they took $((after - before)) KiB"; fi
+
 if [[ "$FAILED" == 0 ]]; then echo "LIVENET TEST ($ARCH): PASS"; else echo "LIVENET TEST ($ARCH): FAIL"; exit 1; fi

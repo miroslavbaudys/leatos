@@ -185,7 +185,7 @@ fn nd(frame: &[u8], me: &Link<'_>, cfg: Config, out: &mut [u8; REPLY_LEN]) -> Ou
     }
     let mut smac = [0u8; 6];
     smac.copy_from_slice(&frame[6..12]);
-    if smac == me.mac || is_multicast_mac(&smac) || me.v6.contains(&src) {
+    if smac == me.mac || is_multicast_mac(&smac) || (msg[0] == NS && me.v6.contains(&src)) {
         return Outcome::default();
     }
     let Ok(lla) = lla_option(&msg[24..], if msg[0] == NS { OPT_SLLA } else { OPT_TLLA }) else {
@@ -193,7 +193,7 @@ fn nd(frame: &[u8], me: &Link<'_>, cfg: Config, out: &mut [u8; REPLY_LEN]) -> Ou
     };
     if msg[0] == NA {
         // Another node advertising one of our addresses (§7.2.5 would
-        // make others follow it).
+        // make others follow it), usually from that address.
         let mac = lla.unwrap_or(smac);
         return Outcome {
             reply: None,
