@@ -200,7 +200,12 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   - IPv6CP with `Config::ipv6` (RFC 5072: EUI-64 interface identifiers, `Event::Ipv6Up`/
     `Ipv6Down`, failure keeps IPv4); else offers counted and rejected (`Event::PeerOffersIpv6`).
   - RFC 4638 MTU 1500 with a full-size echo check and fallback to 1492.
-  - `wire` encap/decap (IPv4 and IPv6) for the datapath. Tested against a simulated AC.
+  - A negotiation ends after 10 unanswered requests, 10 naks or rejects either way, or 60 s; a
+    repeated request that was acked is acked again (lost Ack), another one while open ends the
+    session. The backoff starts over only after 30 s up. A PADS nobody waits for gets a PADT.
+    Texts from the AC go through `peer_text` (no control characters, 100 at most).
+  - `wire` encap/decap (IPv4 and IPv6) for the datapath, which drops data of other sessions
+    (`SessionRx::Stray`). Tested against a simulated AC.
 - `proto-sntp`: SNTP client: packet checks, burst + backoff state machine, steady samples with a
   slow delay skipped; `discipline`: the counter's rate error by least squares over 8 offsets,
   `Clock` = Unix ns from monotonic ns, slewed at 5000 ppm (steps only beyond 128 ms); `server`:

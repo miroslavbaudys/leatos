@@ -46,7 +46,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 use core::net::{Ipv4Addr, Ipv6Addr};
-use fsm::{Change, Fsm, Judge, Options, Verdict};
+use fsm::{Change, Fsm, Judge, Options, Verdict, Why};
 use wire::*;
 pub use wire::{Mac, Session};
 
@@ -63,10 +63,15 @@ const PADR_MS: u64 = 2_000;
 const PADR_TRIES: u32 = 3;
 const AUTH_RESTART_MS: u64 = 3_000;
 const AUTH_TRIES: u32 = 10;
-/// CHAP: how long to wait for the peer's challenge.
+/// CHAP: how long to wait for the peer's challenge and its verdict.
 const CHAP_WAIT_MS: u64 = 30_000;
 const BACKOFF_FIRST_MS: u64 = 1_000;
 const BACKOFF_MAX_MS: u64 = 64_000;
+/// A link that lasted this long starts the backoff over (one ended at once,
+/// again and again, does not).
+const STABLE_MS: u64 = 30_000;
+/// Characters kept of a text from the peer ([`peer_text`]).
+const PEER_TEXT_MAX: usize = 100;
 /// An authentication failure waits at least this long (ISPs lock out
 /// accounts that retry wrong credentials too often).
 const AUTH_FAIL_MIN_MS: u64 = 10_000;
@@ -111,6 +116,17 @@ impl Default for Config {
             ipv6: false,
         }
     }
+}
+
+/// A text from the peer (AC name, error messages) for the log and the
+/// status: anyone on the WAN's Ethernet can send one, so no control
+/// characters (terminal escapes, forged lines), and not too long.
+fn peer_text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b)
+        .chars()
+        .take(PEER_TEXT_MAX)
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
 }
 
 /// An established link.
@@ -270,6 +286,8 @@ struct Lcp {
     peer_magic: u32,
     /// What the peer requires from us.
     auth: Option<Auth>,
+    /// Its last request asked for a method we do not have.
+    auth_unknown: bool,
 }
 
 impl Options for Lcp {
@@ -311,11 +329,13 @@ impl Options for Lcp {
     fn check(&mut self, opts: &[(u8, &[u8])]) -> Verdict {
         let mut j = Judge::default();
         let mut auth = None;
+        let mut mru_nakked = false;
+        self.auth_unknown = false;
         for &(k, v) in opts {
             match (k, v.len()) {
                 // RFC 4638: suggest the larger MRU once, then take theirs.
                 (LCP_MRU, 2) if self.max_mru > MAX_MTU && get16(v, 0) < self.max_mru && !self.peer_mru_nakked => {
-                    self.peer_mru_nakked = true;
+                    mru_nakked = true;
                     j.nak(LCP_MRU, &self.max_mru.to_be_bytes());
                 }
                 (LCP_MRU, 2) => {
@@ -329,7 +349,10 @@ impl Options for Lcp {
                     auth = Some(Auth::Chap)
                 }
                 // EAP, MS-CHAP, …: propose CHAP-MD5 instead.
-                (LCP_AUTH, _) => j.nak(LCP_AUTH, &[0xc2, 0x23, CHAP_MD5]),
+                (LCP_AUTH, _) => {
+                    self.auth_unknown = true;
+                    j.nak(LCP_AUTH, &[0xc2, 0x23, CHAP_MD5]);
+                }
                 (LCP_MAGIC, 4) => {
                     let m = u32::from_be_bytes([v[0], v[1], v[2], v[3]]);
                     if m != 0 && m == self.magic {
@@ -347,6 +370,8 @@ impl Options for Lcp {
         if v == Verdict::Ack {
             self.auth = auth;
         }
+        // Not if a Reject went out instead: the peer has not seen it then.
+        self.peer_mru_nakked |= mru_nakked && matches!(v, Verdict::Nak(_));
         v
     }
 }
@@ -361,6 +386,12 @@ struct Ipcp {
     dns2: Option<Ipv4Addr>,
     addr_rejected: bool,
     remote: Option<Ipv4Addr>,
+}
+
+/// What to ask for after the peer naked `asked` with `v`: nothing if that
+/// is no answer (0.0.0.0, or the same again): it has no DNS server for us.
+fn dns_naked(asked: Option<Ipv4Addr>, v: Ipv4Addr) -> Option<Ipv4Addr> {
+    (!v.is_unspecified() && asked != Some(v)).then_some(v)
 }
 
 fn ip(v: &[u8]) -> Ipv4Addr {
@@ -388,8 +419,8 @@ impl Options for Ipcp {
             }
             match k {
                 IPCP_ADDR => self.addr = ip(v),
-                IPCP_DNS1 => self.dns1 = Some(ip(v)),
-                IPCP_DNS2 => self.dns2 = Some(ip(v)),
+                IPCP_DNS1 => self.dns1 = dns_naked(self.dns1, ip(v)),
+                IPCP_DNS2 => self.dns2 = dns_naked(self.dns2, ip(v)),
                 _ => {}
             }
         }
@@ -501,7 +532,9 @@ impl Options for Ipv6cp {
 
 enum AuthPhase {
     Pap { id: u8, next: u64, tries: u32 },
-    Chap { deadline: u64 },
+    /// `sent`: our Response, and when it goes out again (it or the verdict
+    /// was lost; RFC 1994 §4.2 has the peer answer it again).
+    Chap { deadline: u64, sent: Option<(u64, Vec<u8>)> },
 }
 
 struct Sess {
@@ -519,6 +552,8 @@ struct Sess {
     /// [`Event::Ipv6Up`] reported, not yet [`Event::Ipv6Down`].
     ipv6_reported: bool,
     up: bool,
+    /// Since when ([`Self::up`]).
+    up_at: u64,
     next_echo: u64,
     echo_id: u8,
     echo_outstanding: u32,
@@ -726,11 +761,14 @@ impl Client {
                 };
                 min(match &s.auth {
                     Some(AuthPhase::Pap { next, .. }) => Some(*next),
-                    Some(AuthPhase::Chap { deadline }) => Some(*deadline),
+                    Some(AuthPhase::Chap { deadline, sent }) => {
+                        Some(sent.as_ref().map_or(*deadline, |(at, _)| (*at).min(*deadline)))
+                    }
                     None => None,
                 });
                 min(s.ipcp.as_ref().and_then(|(f, _)| f.deadline()));
                 min(s.ipv6cp.as_ref().and_then(|(f, _)| f.deadline()));
+                min(s.jumbo_check.as_ref().map(|j| j.next));
                 if s.up && self.cfg.echo_interval_secs > 0 {
                     min(Some(s.next_echo));
                 }
@@ -797,6 +835,9 @@ impl Client {
         let was_up = match &self.phase {
             Phase::Session(s) => {
                 let (sess, up) = (s.s, s.up);
+                if up && now.saturating_sub(s.up_at) >= STABLE_MS {
+                    self.backoff = BACKOFF_FIRST_MS;
+                }
                 if padt {
                     self.send_padt(sess);
                 }
@@ -861,8 +902,8 @@ impl Client {
         let sess = s.s;
         let mut out: Vec<(u16, Vec<u8>)> = Vec::new();
         let mut failed: Option<Reason> = None;
-        if s.lcp.poll(now, &s.lcp_opts) == Change::Failed {
-            failed = Some(Reason::Negotiation("LCP: no answer"));
+        if let Change::Failed(w) = s.lcp.poll(now, &s.lcp_opts) {
+            failed = Some(lcp_failed(w, &s.lcp_opts));
         }
         out.extend(s.lcp.out.drain(..).map(|b| (PPP_LCP, b)));
         match &mut s.auth {
@@ -876,19 +917,23 @@ impl Client {
                     out.push((PPP_PAP, pap_request(*id, &self.cfg)));
                 }
             }
-            Some(AuthPhase::Chap { deadline }) if now >= *deadline => {
+            Some(AuthPhase::Chap { deadline, .. }) if now >= *deadline => {
                 failed = failed.or(Some(Reason::AuthTimeout));
+            }
+            Some(AuthPhase::Chap { sent: Some((next, resp)), .. }) if now >= *next => {
+                *next = now + AUTH_RESTART_MS;
+                out.push((PPP_CHAP, resp.clone()));
             }
             _ => {}
         }
         if let Some((f, o)) = &mut s.ipcp {
-            if f.poll(now, o) == Change::Failed {
-                failed = failed.or(Some(Reason::Negotiation("IPCP: no answer")));
+            if let Change::Failed(w) = f.poll(now, o) {
+                failed = failed.or(Some(ipcp_failed(w)));
             }
             out.extend(f.out.drain(..).map(|b| (PPP_IPCP, b)));
         }
         if let Some((f, o)) = &mut s.ipv6cp {
-            let gave_up = f.poll(now, o) == Change::Failed;
+            let gave_up = matches!(f.poll(now, o), Change::Failed(_));
             out.extend(f.out.drain(..).map(|b| (PPP_IPV6CP, b)));
             if gave_up {
                 s.ipv6cp = None; // no answer: no IPv6, the session stays
@@ -983,7 +1028,7 @@ impl Client {
                 {
                     t.push((TAG_PPP_MAX_PAYLOAD, Vec::from(m.min(self.cfg.mtu).to_be_bytes())));
                 }
-                let ac_name = String::from_utf8_lossy(ac_name).into();
+                let ac_name = peer_text(ac_name);
                 self.send_padr(p.src, &t);
                 self.phase = Phase::Padr {
                     ac: p.src,
@@ -1002,7 +1047,7 @@ impl Client {
                 });
                 if p.session == 0 || err.is_some() {
                     let msg = err
-                        .map(|(_, v)| String::from_utf8_lossy(v).into())
+                        .map(|(_, v)| peer_text(v))
                         .unwrap_or_else(|| String::from("session 0"));
                     self.fail(now, Reason::Refused(msg), false);
                     return;
@@ -1027,6 +1072,16 @@ impl Client {
             (PADT, Phase::Session(s)) if p.session == s.s.id && p.src == s.s.peer => {
                 self.fail(now, Reason::Padt, false);
             }
+            // A session nobody asked for any more: the PADS came after
+            // `stop` or for a retried PADR, or answers the client before
+            // this one (another Host-Uniq). The AC would keep it, and may
+            // allow only one.
+            (PADS, _) if p.session != 0 && p.dst == self.mac && p.src[0] & 1 == 0 => {
+                let s = Session { id: p.session, peer: p.src };
+                if self.session() != Some(s) {
+                    self.send_padt(s);
+                }
+            }
             _ => {}
         }
     }
@@ -1044,6 +1099,7 @@ impl Client {
             peer_mru_nakked: false,
             peer_magic: 0,
             auth: None,
+            auth_unknown: false,
         };
         let first_id = self.rng.next() as u8;
         let lcp = Fsm::start(now, &lcp_opts, first_id);
@@ -1057,6 +1113,7 @@ impl Client {
             ipv6cp: None,
             ipv6_reported: false,
             up: false,
+            up_at: 0,
             next_echo: 0,
             echo_id: 0,
             echo_outstanding: 0,
@@ -1168,6 +1225,7 @@ impl Client {
                             }),
                             Some(Auth::Chap) => Some(AuthPhase::Chap {
                                 deadline: now + CHAP_WAIT_MS,
+                                sent: None,
                             }),
                             None => None,
                         };
@@ -1181,8 +1239,9 @@ impl Client {
                         self.flush_session_out();
                         self.fail(now, Reason::Negotiation("LCP renegotiated"), true);
                     }
-                    Change::Failed => {
-                        self.fail(now, Reason::Negotiation("LCP: nak loop"), true);
+                    Change::Failed(w) => {
+                        let why = lcp_failed(w, &s.lcp_opts);
+                        self.fail(now, why, true);
                     }
                     Change::None => {}
                 }
@@ -1281,10 +1340,12 @@ impl Client {
         let Phase::Session(s) = &self.phase else {
             return;
         };
-        let Some(AuthPhase::Pap { id, .. }) = s.auth else {
+        let Some(AuthPhase::Pap { id, tries, .. }) = s.auth else {
             return;
         };
-        if p.id != id {
+        // An answer to any of our requests (each has the next identifier,
+        // `id` is the last): a slow peer's comes after we asked again.
+        if u32::from(id.wrapping_sub(p.id)) >= tries {
             return;
         }
         // Ack/Nak: a length-prefixed message.
@@ -1292,7 +1353,7 @@ impl Client {
             .data
             .first()
             .and_then(|&n| p.data.get(1..1 + n as usize))
-            .map(|m| String::from_utf8_lossy(m).into())
+            .map(peer_text)
             .unwrap_or_default();
         match p.code {
             2 => self.auth_done(now, Ok(())),
@@ -1303,7 +1364,7 @@ impl Client {
 
     fn chap_input(&mut self, now: u64, body: &[u8]) {
         let Some(p) = parse_ctrl(body) else { return };
-        let Phase::Session(s) = &self.phase else {
+        let Phase::Session(s) = &mut self.phase else {
             return;
         };
         let sess = s.s;
@@ -1320,11 +1381,14 @@ impl Client {
                     return;
                 };
                 let resp = chap_response(p.id, &self.cfg, value);
+                if let Some(AuthPhase::Chap { sent, .. }) = &mut s.auth {
+                    *sent = Some((now + AUTH_RESTART_MS, resp.clone()));
+                }
                 self.send_ppp(sess, PPP_CHAP, &resp);
             }
             3 if waiting => self.auth_done(now, Ok(())),
             4 if waiting => {
-                let m = String::from_utf8_lossy(p.data).into();
+                let m = peer_text(p.data);
                 self.auth_done(now, Err(m));
             }
             _ => {}
@@ -1386,7 +1450,7 @@ impl Client {
                     self.flush_session_out();
                     self.fail(now, Reason::Negotiation("IPCP renegotiated"), true);
                 }
-                Change::Failed => self.fail(now, Reason::Negotiation("IPCP: nak loop"), true),
+                Change::Failed(w) => self.fail(now, ipcp_failed(w), true),
                 Change::None => {}
             },
             TERM_REQ => {
@@ -1405,9 +1469,9 @@ impl Client {
             return;
         };
         s.up = true;
+        s.up_at = now;
         s.echo_outstanding = 0;
         s.next_echo = now + u64::from(self.cfg.echo_interval_secs) * 1000;
-        self.backoff = BACKOFF_FIRST_MS;
         self.events.push_back(Event::Up(link));
         Self::sync_ipv6(s, &mut self.events);
     }
@@ -1450,7 +1514,7 @@ impl Client {
         let Some((f, o)) = &mut s.ipv6cp else { return };
         match p.code {
             CONF_REQ | CONF_ACK | CONF_NAK | CONF_REJ => {
-                if f.input(now, &p, o) == Change::Failed {
+                if matches!(f.input(now, &p, o), Change::Failed(_)) {
                     s.ipv6cp = None; // nak loop: no IPv6
                 }
             }
@@ -1477,6 +1541,23 @@ impl Client {
             _ => None,
         }
     }
+}
+
+fn lcp_failed(w: Why, o: &Lcp) -> Reason {
+    Reason::Negotiation(match w {
+        _ if o.auth_unknown => "LCP: no common authentication method",
+        Why::NoAnswer => "LCP: no answer",
+        Why::NakLoop => "LCP: nak loop",
+        Why::NoAgreement => "LCP: no agreement",
+    })
+}
+
+fn ipcp_failed(w: Why) -> Reason {
+    Reason::Negotiation(match w {
+        Why::NoAnswer => "IPCP: no answer",
+        Why::NakLoop => "IPCP: nak loop",
+        Why::NoAgreement => "IPCP: no agreement",
+    })
 }
 
 /// A PPP-Max-Payload tag's value (2 bytes).

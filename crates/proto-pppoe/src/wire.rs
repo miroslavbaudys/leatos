@@ -161,27 +161,28 @@ pub enum SessionRx {
     Ipv4 { len: usize },
     /// IPv6 (PPP 0x0057) in the current session ([`decap_ipv6`]).
     Ipv6 { len: usize },
-    /// Anything else (LCP, authentication, NCPs, another session, a
-    /// malformed frame): for the control plane, which checks it.
+    /// IPv4 or IPv6 outside the current session (the AC still sends for the
+    /// one before a restart): dropped here, so that it does not fill the
+    /// control plane's short queue.
+    Stray,
+    /// Anything else (LCP, authentication, NCPs, a malformed frame): for
+    /// the control plane, which checks it.
     Control,
 }
 
 /// Classify a frame with EtherType `0x8864` for the datapath.
 pub fn classify_session(frame: &[u8], session: Option<Session>) -> SessionRx {
-    let Some(s) = session else {
-        return SessionRx::Control;
-    };
     match parse(frame) {
         Some(p)
             if p.ethertype == ETHERTYPE_SESSION
                 && p.code == 0
-                && p.session == s.id
-                && p.src == s.peer
                 && p.payload.len() >= 2
                 && matches!(get16(p.payload, 0), PPP_IPV4 | PPP_IPV6) =>
         {
             let len = p.payload.len() - 2;
-            if get16(p.payload, 0) == PPP_IPV4 {
+            if session.is_none_or(|s| p.session != s.id || p.src != s.peer) {
+                SessionRx::Stray
+            } else if get16(p.payload, 0) == PPP_IPV4 {
                 SessionRx::Ipv4 { len }
             } else {
                 SessionRx::Ipv6 { len }

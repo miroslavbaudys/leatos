@@ -5,7 +5,8 @@
 //! authentication and IPCP; any frame may be damaged or replaced by raw
 //! bytes. Checks: everything the client sends parses as PPPoE from its own
 //! MAC; its transmit queue stays bounded; with IPv6 (IPv6CP) on, IPv6 is
-//! reported up only while the link is up, and down once per up.
+//! reported up only while the link is up, and down once per up; a session
+//! always has a deadline.
 #![no_main]
 
 use arbitrary::Arbitrary;
@@ -87,6 +88,8 @@ impl Seen {
             }
         }
         assert_eq!(c.ipv6().is_some(), self.v6);
+        // A session without a timer would hang when the AC goes silent.
+        assert!(c.session().is_none() || c.next_deadline().is_some(), "a session without a deadline");
     }
 }
 

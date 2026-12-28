@@ -19,6 +19,8 @@ enum SimAuth {
     Chap,
     /// Asks for EAP first, then accepts CHAP when naked.
     EapThenChap,
+    /// Asks for EAP whatever we say.
+    EapOnly,
 }
 
 struct Ac {
@@ -80,6 +82,18 @@ struct Ac {
     /// (protocol, code, options): how the client's next Configure-Requests
     /// of that protocol are answered, before the usual answers.
     scripted: Vec<(u16, u8, Vec<u8>)>,
+    /// (protocol, code): the client's next such packet is lost.
+    lose: Option<(u16, u8)>,
+    /// The same for the AC's own next one.
+    lose_ours: Option<(u16, u8)>,
+    /// Never sends an LCP request of its own.
+    no_lcp_request: bool,
+    /// Has no DNS servers: naks both options with 0.0.0.0.
+    dns_unset: bool,
+    /// PAP requests are not answered (yet).
+    slow_pap: bool,
+    /// More options in its LCP requests, until rejected.
+    lcp_extra: Vec<u8>,
 }
 
 impl Ac {
@@ -123,6 +137,12 @@ impl Ac {
             drop_foreign: false,
             foreign: 0,
             scripted: Vec::new(),
+            lose: None,
+            lose_ours: None,
+            no_lcp_request: false,
+            dns_unset: false,
+            slow_pap: false,
+            lcp_extra: Vec::new(),
         }
     }
 
@@ -138,10 +158,11 @@ impl Ac {
             SimAuth::Pap => put_option(&mut o, LCP_AUTH, &[0xc0, 0x23]),
             SimAuth::Chap => put_option(&mut o, LCP_AUTH, &[0xc2, 0x23, 5]),
             SimAuth::EapThenChap if self.use_chap => put_option(&mut o, LCP_AUTH, &[0xc2, 0x23, 5]),
-            SimAuth::EapThenChap => put_option(&mut o, LCP_AUTH, &[0xc2, 0x27]),
+            SimAuth::EapThenChap | SimAuth::EapOnly => put_option(&mut o, LCP_AUTH, &[0xc2, 0x27]),
             SimAuth::None => {}
         }
         put_option(&mut o, LCP_MAGIC, &0x0bad_cafe_u32.to_be_bytes());
+        o.extend_from_slice(&self.lcp_extra);
         let b = ctrl(CONF_REQ, self.lcp_req_id, &o);
         self.ppp(PPP_LCP, &b)
     }
@@ -191,7 +212,20 @@ impl Ac {
         if p.ethertype == ETHERTYPE_SESSION && p.payload.len() > self.path_mtu + 2 {
             return Vec::new();
         }
+        // (protocol, code) of a PPP control packet.
+        let kind = |f: &[u8]| {
+            let p = parse(f).filter(|p| p.ethertype == ETHERTYPE_SESSION)?;
+            Some((get16(p.payload, 0), parse_ctrl(&p.payload[2..])?.code))
+        };
+        if self.lose.is_some() && kind(f) == self.lose {
+            self.lose = None;
+            return Vec::new();
+        }
         let mut out = self.answer(f);
+        if let Some(i) = out.iter().position(|r| self.lose_ours.is_some() && kind(r) == self.lose_ours) {
+            self.lose_ours = None;
+            out.remove(i);
+        }
         let path = self.path_mtu;
         out.retain(|r| parse(r).is_none_or(|q| q.ethertype != ETHERTYPE_SESSION || q.payload.len() <= path + 2));
         out
@@ -240,7 +274,9 @@ impl Ac {
                         t.push((TAG_PPP_MAX_PAYLOAD, m));
                     }
                     out.push(discovery(CLIENT, self.mac, PADS, self.session, &t));
-                    out.push(self.lcp_request());
+                    if !self.no_lcp_request {
+                        out.push(self.lcp_request());
+                    }
                 }
                 PADT => self.padts += 1,
                 _ => {}
@@ -323,6 +359,10 @@ impl Ac {
                     }
                     out.push(self.lcp_request());
                 }
+                CONF_REJ => {
+                    self.lcp_extra.clear();
+                    out.push(self.lcp_request());
+                }
                 ECHO_REQ => {
                     self.echo_requests += 1;
                     if self.answer_echo {
@@ -336,6 +376,7 @@ impl Ac {
                 PROTO_REJ => self.proto_rejects.push(get16(c.data, 0)),
                 _ => {}
             },
+            PPP_PAP if self.slow_pap => {}
             PPP_PAP => {
                 let d = c.data;
                 let u = &d[1..1 + d[0] as usize];
@@ -355,6 +396,7 @@ impl Ac {
                 assert_eq!(&c.data[1 + n..], self.user.as_bytes());
                 if digest == chap_md5(42, self.pass.as_bytes(), &[7u8; 16]) {
                     out.push(self.ppp(PPP_CHAP, &ctrl(3, 42, b"Welcome")));
+                    self.ipcp_sent = false;
                     self.network(&mut out);
                 } else {
                     out.push(self.ppp(PPP_CHAP, &ctrl(4, 42, b"Access denied")));
@@ -374,6 +416,7 @@ impl Ac {
                     }
                     for (k, v) in [(IPCP_DNS1, DNS1), (IPCP_DNS2, self.dns2)] {
                         match want(k) {
+                            Some(_) if self.dns_unset => put_option(&mut nak, k, &[0; 4]),
                             Some(_) if self.reject_dns => put_option(&mut rej, k, &[0; 4]),
                             Some(d) if d != v => put_option(&mut nak, k, &v.octets()),
                             _ => {}
@@ -994,11 +1037,11 @@ fn classify_rejects_other_sessions_and_protocols() {
         classify_session(&ipv4, Some(s)),
         SessionRx::Ipv4 { len: 20 }
     );
-    assert_eq!(classify_session(&ipv4, None), SessionRx::Control);
+    assert_eq!(classify_session(&ipv4, None), SessionRx::Stray);
     let other = Session { id: 8, ..s };
-    assert_eq!(classify_session(&ipv4, Some(other)), SessionRx::Control);
+    assert_eq!(classify_session(&ipv4, Some(other)), SessionRx::Stray);
     let spoofed = session_frame(CLIENT, AC2_MAC, 7, PPP_IPV4, &[0x45; 20]);
-    assert_eq!(classify_session(&spoofed, Some(s)), SessionRx::Control);
+    assert_eq!(classify_session(&spoofed, Some(s)), SessionRx::Stray);
     let lcp = session_frame(CLIENT, AC_MAC, 7, PPP_LCP, &[1, 1, 0, 4]);
     assert_eq!(classify_session(&lcp, Some(s)), SessionRx::Control);
     let mut short = ipv4.clone();
@@ -1634,4 +1677,320 @@ fn ipv6cp_nak_loop_keeps_ipv4() {
     assert!(ipv6_events(&r).is_empty());
     assert!(r.up().is_some());
     assert!(r.downs().is_empty());
+}
+
+// ---- lost frames and peers that do not agree ----
+
+#[test]
+fn a_repeated_configure_request_is_acked_again() {
+    // Our Configure-Ack is lost; the AC sends the same request again.
+    let mut ac = Ac::new(SimAuth::Chap);
+    ac.lose = Some((PPP_LCP, CONF_ACK));
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 3000);
+    assert_eq!(r.c.state(), State::Auth, "the AC waits for our Ack");
+    ac.lcp_req_id -= 1;
+    let again = ac.lcp_request();
+    r.c.handle_frame(r.now, &again);
+    r.run(&mut [&mut ac], 1000);
+    assert!(r.downs().is_empty(), "{:?}", r.downs());
+    assert_eq!(r.up(), Some(&expected_link(1492)));
+    // The same in IPCP, with the link up already.
+    let mut o = Vec::new();
+    put_option(&mut o, IPCP_ADDR, &REMOTE.octets());
+    let acks = |ac: &Ac| ac.got.iter().filter(|f| f[15] == 0 && f[20..23] == [0x80, 0x21, CONF_ACK]).count();
+    let before = acks(&ac);
+    r.c.handle_frame(r.now, &ac.ppp(PPP_IPCP, &ctrl(CONF_REQ, 1, &o)));
+    r.run(&mut [&mut ac], 1000);
+    assert_eq!(acks(&ac), before + 1);
+    assert_eq!(r.c.state(), State::Up);
+    // Other options are a renegotiation, also under the old identifier.
+    put_option(&mut o, 2, &[0, 0x2d, 15, 1]);
+    r.c.handle_frame(r.now, &ac.ppp(PPP_IPCP, &ctrl(CONF_REQ, 1, &o)));
+    r.run(&mut [&mut ac], 0);
+    assert_eq!(r.downs(), vec![&Reason::Negotiation("IPCP renegotiated")]);
+}
+
+#[test]
+fn a_peer_that_started_over_with_the_same_request_is_noticed() {
+    let mut ac = Ac::new(SimAuth::None);
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 1000);
+    let mut o = Vec::new();
+    put_option(&mut o, IPCP_ADDR, &REMOTE.octets());
+    let req = ac.ppp(PPP_IPCP, &ctrl(CONF_REQ, 1, &o));
+    for _ in 0..fsm::MAX_REACKS {
+        r.c.handle_frame(r.now, &req);
+    }
+    assert_eq!(r.c.state(), State::Up);
+    r.c.handle_frame(r.now, &req);
+    r.run(&mut [&mut ac], 0);
+    assert_eq!(r.downs(), vec![&Reason::Negotiation("IPCP renegotiated")]);
+}
+
+#[test]
+fn a_duplicated_configure_ack_changes_nothing() {
+    let mut ac = Ac::new(SimAuth::None);
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 1000);
+    for proto in [PPP_LCP, PPP_IPCP] {
+        let last = ac
+            .got
+            .iter()
+            .rev()
+            .find(|f| f[15] == 0 && get16(f, 20) == proto && f[22] == CONF_REQ)
+            .map(|f| {
+                let c = parse_ctrl(&parse(f).unwrap().payload[2..]).unwrap();
+                ctrl(CONF_ACK, c.id, c.data)
+            })
+            .unwrap();
+        r.c.handle_frame(r.now, &ac.ppp(proto, &last));
+    }
+    r.run(&mut [&mut ac], 1000);
+    assert!(r.downs().is_empty(), "{:?}", r.downs());
+    assert_eq!(r.c.state(), State::Up);
+}
+
+#[test]
+fn an_ac_that_insists_on_eap_is_given_up() {
+    let mut ac = Ac::new(SimAuth::EapOnly);
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 500);
+    assert_eq!(r.downs(), vec![&Reason::Negotiation("LCP: no common authentication method")]);
+    let naks = ac.got.iter().filter(|f| f[15] == 0 && f[20..23] == [0xc0, 0x21, CONF_NAK]).count();
+    assert!(naks <= fsm::MAX_NAKS as usize, "{naks}");
+}
+
+#[test]
+fn an_ac_that_never_asks_is_given_up() {
+    let mut ac = Ac::new(SimAuth::None);
+    ac.no_lcp_request = true;
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 70_000);
+    assert_eq!(r.downs(), vec![&Reason::Negotiation("LCP: no agreement")]);
+    // The same in IPCP: its request never comes.
+    let mut ac = Ac::new(SimAuth::None);
+    ac.lose_ours = Some((PPP_IPCP, CONF_REQ));
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 70_000);
+    assert_eq!(r.downs(), vec![&Reason::Negotiation("IPCP: no agreement")]);
+}
+
+#[test]
+fn endless_rejects_are_given_up() {
+    for (proto, why) in [(PPP_LCP, "LCP: nak loop"), (PPP_IPCP, "IPCP: nak loop")] {
+        let mut ac = Ac::new(SimAuth::None);
+        ac.scripted = vec![(proto, CONF_REJ, Vec::new()); 1000];
+        let mut r = Run::pap();
+        r.run(&mut [&mut ac], 800);
+        assert_eq!(r.downs(), vec![&Reason::Negotiation(why)]);
+        assert_eq!(1000 - ac.scripted.len(), fsm::MAX_NAKS as usize + 1);
+    }
+}
+
+#[test]
+fn an_ac_without_dns_servers_still_comes_up() {
+    let mut ac = Ac::new(SimAuth::Pap);
+    ac.dns_unset = true;
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 1000);
+    assert_eq!(r.up().expect("up without DNS").dns, Vec::<Ipv4Addr>::new());
+}
+
+#[test]
+fn sessions_ended_at_once_back_off() {
+    let mut ac = Ac::new(SimAuth::None);
+    let mut r = Run::pap();
+    let end = |r: &mut Run| r.c.handle_frame(r.now, &discovery(CLIENT, AC_MAC, PADT, 0x1234, &[]));
+    let ups = |r: &Run| r.events.iter().filter(|e| matches!(e, Event::Up(_))).count();
+    while r.now < 120_000 {
+        r.run(&mut [&mut ac], 100);
+        if r.c.state() == State::Up {
+            end(&mut r);
+        }
+    }
+    assert!((5..=8).contains(&ups(&r)), "{} logins in 2 minutes", ups(&r));
+    // One that lasted starts over with a short wait.
+    r.run(&mut [&mut ac], 200_000);
+    assert_eq!(r.c.state(), State::Up);
+    let n = ups(&r);
+    end(&mut r);
+    r.run(&mut [&mut ac], 1_500);
+    assert_eq!(ups(&r), n + 1);
+}
+
+/// PADTs the client sent: session numbers.
+fn padts(c: &mut Client) -> Vec<u16> {
+    let mut v = Vec::new();
+    while let Some(f) = c.poll_transmit() {
+        if f[15] == PADT {
+            v.push(parse(&f).unwrap().session);
+        }
+    }
+    v
+}
+
+#[test]
+fn a_session_nobody_wants_is_ended() {
+    let mut ac = Ac::new(SimAuth::None);
+    ac.drop_padr = true;
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 100);
+    assert_eq!(r.c.state(), State::Requesting);
+    let uniq = r.c.host_uniq;
+    let pads = |id: u16, uniq: &[u8]| discovery(CLIENT, AC_MAC, PADS, id, &[(TAG_HOST_UNIQ, uniq)]);
+    // Stopped before the PADS came.
+    r.c.stop();
+    r.c.handle_frame(r.now, &pads(0x1234, &uniq));
+    assert_eq!(padts(&mut r.c), vec![0x1234]);
+    assert_eq!(r.c.state(), State::Idle);
+    // The next client (new settings, another Host-Uniq) gets it.
+    let mut c = Client::new(Config::default(), CLIENT, 7);
+    c.start(0);
+    c.handle_frame(0, &pads(0x1234, &uniq));
+    assert_eq!(padts(&mut c), vec![0x1234]);
+    // Not for us, or no session at all.
+    let mut other = pads(0x1234, &uniq);
+    other[5] ^= 1;
+    c.handle_frame(0, &other);
+    c.handle_frame(0, &pads(0, &uniq));
+    assert!(padts(&mut c).is_empty());
+    // Both of two PADRs answered with a session each: one is kept.
+    let mut ac = Ac::new(SimAuth::None);
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 1000);
+    let uniq = r.c.host_uniq;
+    r.c.handle_frame(r.now, &pads(0x1234, &uniq));
+    assert!(padts(&mut r.c).is_empty(), "a repeat of ours");
+    r.c.handle_frame(r.now, &pads(0x7777, &uniq));
+    assert_eq!(padts(&mut r.c), vec![0x7777]);
+    assert_eq!(r.c.state(), State::Up);
+}
+
+#[test]
+fn data_of_another_session_is_not_for_the_client() {
+    let s = Session { id: 7, peer: AC_MAC };
+    for proto in [PPP_IPV4, PPP_IPV6] {
+        let old = session_frame(CLIENT, AC_MAC, 6, proto, &[0x45; 40]);
+        assert_eq!(classify_session(&old, Some(s)), SessionRx::Stray);
+        assert_eq!(classify_session(&old, None), SessionRx::Stray);
+    }
+    let lcp = session_frame(CLIENT, AC_MAC, 6, PPP_LCP, &ctrl(CONF_REQ, 1, b""));
+    assert_eq!(classify_session(&lcp, None), SessionRx::Control);
+}
+
+#[test]
+fn a_late_pap_answer_counts() {
+    for (code, ok) in [(2, true), (3, false)] {
+        let mut ac = Ac::new(SimAuth::Pap);
+        ac.slow_pap = true;
+        let mut r = Run::pap();
+        // The answer to the first request comes after the second went out.
+        r.run(&mut [&mut ac], 3500);
+        let ids: Vec<u8> = ac.got.iter().filter(|f| f[15] == 0 && get16(f, 20) == PPP_PAP).map(|f| f[23]).collect();
+        assert_eq!(ids.len(), 2);
+        // One that answers no request of ours does not.
+        r.c.handle_frame(r.now, &ac.ppp(PPP_PAP, &ctrl(2, ids[0].wrapping_sub(1), b"\0")));
+        r.c.handle_frame(r.now, &ac.ppp(PPP_PAP, &ctrl(2, ids[1].wrapping_add(1), b"\0")));
+        assert_eq!(r.c.state(), State::Auth);
+        r.c.handle_frame(r.now, &ac.ppp(PPP_PAP, &ctrl(code, ids[0], b"\0")));
+        let mut out = Vec::new();
+        ac.network(&mut out);
+        if ok {
+            out.iter().for_each(|f| r.c.handle_frame(r.now, f));
+        }
+        r.run(&mut [&mut ac], 1000);
+        assert_eq!(r.up().is_some(), ok);
+        assert_eq!(r.downs().len(), usize::from(!ok));
+    }
+}
+
+#[test]
+fn a_lost_chap_answer_is_asked_for_again() {
+    for lost in [(true, 2), (false, 3)] {
+        let mut ac = Ac::new(SimAuth::Chap);
+        // Our Response, or the AC's Success.
+        if lost.0 {
+            ac.lose = Some((PPP_CHAP, lost.1));
+        } else {
+            ac.lose_ours = Some((PPP_CHAP, lost.1));
+        }
+        let mut r = Run::pap();
+        r.run(&mut [&mut ac], 2000);
+        assert_eq!(r.c.state(), State::Auth);
+        r.run(&mut [&mut ac], 3000);
+        assert!(r.downs().is_empty());
+        assert_eq!(r.up(), Some(&expected_link(1492)));
+    }
+}
+
+#[test]
+fn rfc4638_mru_is_suggested_after_a_reject_too() {
+    let mut ac = Ac::new(SimAuth::Pap);
+    ac.rfc4638 = true;
+    ac.ac_mru = Some(1492);
+    ac.take_mru_nak = true;
+    ac.lcp_extra = vec![7, 2]; // PFC
+    let mut r = jumbo();
+    r.run(&mut [&mut ac], 1000);
+    assert_eq!(r.up().expect("up").mtu, 1500);
+}
+
+#[test]
+fn rfc4638_path_check_has_a_deadline() {
+    let mut ac = Ac::new(SimAuth::Pap);
+    ac.rfc4638 = true;
+    ac.path_mtu = 1492;
+    let mut r = jumbo();
+    // Polled only when the client says so.
+    while r.downs().is_empty() {
+        r.run(&mut [&mut ac], 0);
+        if r.downs().is_empty() {
+            r.now = r.c.next_deadline().expect("a deadline while the check runs").max(r.now);
+        }
+    }
+    assert_eq!(r.downs(), vec![&Reason::JumboFailed]);
+    assert!(r.now <= 4000, "{}", r.now);
+}
+
+#[test]
+fn text_from_the_ac_is_printable_and_short() {
+    let clean = |s: &str| !s.is_empty() && s.chars().count() <= 100 && !s.chars().any(char::is_control);
+    let mut ac = Ac::new(SimAuth::Pap);
+    ac.name = "isp\x1b[2J\r\n[ 1.0] forged\u{9b}1m";
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 1000);
+    assert!(clean(&r.up().unwrap().ac_name), "{:?}", r.up());
+    // A filter is still compared with the name as it came.
+    let mut cfg = r.c.config().clone();
+    cfg.ac_name = ac.name.into();
+    let mut r = Run::new(cfg);
+    r.run(&mut [&mut ac], 1000);
+    assert!(r.up().is_some());
+    let long = [b"\x1b[2J\n".as_slice(), &[b'x'; 200]].concat();
+    // PADS error, PAP Nak, CHAP Failure.
+    let mut ac = Ac::new(SimAuth::Pap);
+    ac.drop_padr = true;
+    let mut a = Run::pap();
+    a.run(&mut [&mut ac], 100);
+    let uniq = a.c.host_uniq;
+    a.c.handle_frame(100, &discovery(CLIENT, AC_MAC, PADS, 0, &[(TAG_HOST_UNIQ, &uniq), (TAG_GENERIC_ERROR, &long)]));
+    let mut ac = Ac::new(SimAuth::Pap);
+    ac.slow_pap = true;
+    let mut b = Run::pap();
+    b.run(&mut [&mut ac], 100);
+    let msg = [&[long.len() as u8], &long[..]].concat();
+    b.c.handle_frame(100, &ac.ppp(PPP_PAP, &ctrl(3, 1, &msg)));
+    let mut ac = Ac::new(SimAuth::Chap);
+    ac.lose_ours = Some((PPP_CHAP, 3));
+    let mut c = Run::pap();
+    c.run(&mut [&mut ac], 100);
+    c.c.handle_frame(100, &ac.ppp(PPP_CHAP, &ctrl(4, 42, &long)));
+    for mut r in [a, b, c] {
+        r.run(&mut [], 0);
+        match r.downs()[..] {
+            [Reason::Refused(m) | Reason::AuthFailed(m)] => assert!(clean(m), "{m:?}"),
+            ref o => panic!("{o:?}"),
+        }
+    }
 }

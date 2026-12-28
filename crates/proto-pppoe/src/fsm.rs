@@ -11,9 +11,14 @@
 //!
 //! Naks and rejects of our request adjust it ([`Options::on_nak`],
 //! [`Options::on_reject`]) and send it again. The restart timer resends
-//! the request; after [`MAX_CONFIGURE`] unanswered requests or
-//! [`MAX_NAKS`] naks the negotiation fails. Terminate-Request is handled
-//! by the caller (it ends the session).
+//! the request; after [`MAX_CONFIGURE`] unanswered requests,
+//! [`MAX_NAKS`] naks and rejects in one direction or [`GIVE_UP_MS`] the
+//! negotiation fails. Terminate-Request is handled by the caller (it ends
+//! the session).
+//!
+//! While Opened, the request we acked last coming again means that our Ack
+//! was lost: it is acked again ([`MAX_REACKS`] times). Any other request is
+//! a renegotiation.
 
 use crate::wire::{self, CONF_ACK, CONF_NAK, CONF_REJ, CONF_REQ, Ctrl};
 use alloc::vec::Vec;
@@ -21,6 +26,12 @@ use alloc::vec::Vec;
 pub const RESTART_MS: u64 = 3_000;
 pub const MAX_CONFIGURE: u32 = 10;
 pub const MAX_NAKS: u32 = 10;
+/// The longest a negotiation takes, however busy it is (a peer that acks
+/// ours and never sends its own request).
+pub const GIVE_UP_MS: u64 = 60_000;
+/// Repeats of an acked request while Opened. More: the peer started over
+/// with the same request and waits for ours.
+pub const MAX_REACKS: u32 = 3;
 
 /// The answer to the peer's Configure-Request.
 #[derive(Debug, PartialEq, Eq)]
@@ -60,8 +71,18 @@ pub enum Change {
     Up,
     /// Left Opened (the peer renegotiates).
     Down,
-    /// Gave up: no answer, or a nak loop.
-    Failed,
+    Failed(Why),
+}
+
+/// Why a negotiation was given up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// Our requests are not answered.
+    NoAnswer,
+    /// The peer keeps refusing our options, or we its.
+    NakLoop,
+    /// Not done after [`GIVE_UP_MS`].
+    NoAgreement,
 }
 
 pub struct Fsm {
@@ -71,8 +92,14 @@ pub struct Fsm {
     req_id: u8,
     req: Vec<u8>,
     restart_at: u64,
+    give_up_at: u64,
     sent: u32,
+    /// Naks and rejects from the peer, and ours.
     naks: u32,
+    refused: u32,
+    /// Identifier and options of the request we acked last.
+    acked: Option<(u8, Vec<u8>)>,
+    reacks: u32,
     /// Control packets to send (`wire::ctrl` bodies).
     pub out: Vec<Vec<u8>>,
 }
@@ -86,8 +113,12 @@ impl Fsm {
             req_id: 0,
             req: Vec::new(),
             restart_at: 0,
+            give_up_at: now + GIVE_UP_MS,
             sent: 0,
             naks: 0,
+            refused: 0,
+            acked: None,
+            reacks: 0,
             out: Vec::new(),
         };
         f.send_request(now, opts);
@@ -107,17 +138,31 @@ impl Fsm {
         self.sent += 1;
     }
 
+    /// Opened no more: a new negotiation, with new limits.
+    fn reopen(&mut self, now: u64, opts: &impl Options) {
+        self.state = State::ReqSent;
+        self.give_up_at = now + GIVE_UP_MS;
+        (self.sent, self.naks, self.refused, self.reacks) = (0, 0, 0, 0);
+        self.send_request(now, opts);
+    }
+
     /// The restart timer, while not Opened.
     pub fn deadline(&self) -> Option<u64> {
-        (self.state != State::Opened).then_some(self.restart_at)
+        (self.state != State::Opened).then_some(self.restart_at.min(self.give_up_at))
     }
 
     pub fn poll(&mut self, now: u64, opts: &impl Options) -> Change {
-        if self.state == State::Opened || now < self.restart_at {
+        if self.state == State::Opened {
+            return Change::None;
+        }
+        if now >= self.give_up_at {
+            return Change::Failed(Why::NoAgreement);
+        }
+        if now < self.restart_at {
             return Change::None;
         }
         if self.sent >= MAX_CONFIGURE {
-            return Change::Failed;
+            return Change::Failed(Why::NoAnswer);
         }
         if self.state == State::AckRcvd {
             self.state = State::ReqSent;
@@ -134,14 +179,21 @@ impl Fsm {
         };
         match p.code {
             CONF_REQ => {
-                let verdict = opts.check(&list);
                 let was_open = self.state == State::Opened;
+                let repeat = self.acked.as_ref().is_some_and(|(id, o)| *id == p.id && o.as_slice() == p.data);
+                if was_open && repeat && self.reacks < MAX_REACKS {
+                    self.reacks += 1;
+                    self.out.push(wire::ctrl(CONF_ACK, p.id, p.data));
+                    return Change::None;
+                }
+                let verdict = opts.check(&list);
                 if was_open {
                     // Renegotiation: start over with our request too.
-                    self.send_request(now, opts);
+                    self.reopen(now, opts);
                 }
                 match verdict {
                     Verdict::Ack => {
+                        self.acked = Some((p.id, Vec::from(p.data)));
                         self.out.push(wire::ctrl(CONF_ACK, p.id, p.data));
                         self.state = match self.state {
                             State::AckRcvd => State::Opened,
@@ -150,13 +202,17 @@ impl Fsm {
                     }
                     Verdict::Nak(o) | Verdict::Reject(o) if o.is_empty() => {}
                     v => {
+                        self.refused += 1;
+                        if self.refused > MAX_NAKS {
+                            return Change::Failed(Why::NakLoop);
+                        }
                         let (code, o) = match v {
                             Verdict::Nak(o) => (CONF_NAK, o),
                             Verdict::Reject(o) => (CONF_REJ, o),
                             Verdict::Ack => unreachable!(),
                         };
                         self.out.push(wire::ctrl(code, p.id, &o));
-                        if matches!(self.state, State::AckSent | State::Opened) {
+                        if self.state == State::AckSent {
                             self.state = State::ReqSent;
                         }
                     }
@@ -167,43 +223,41 @@ impl Fsm {
                     _ => Change::None,
                 }
             }
-            CONF_ACK if p.id == self.req_id && p.data == self.req.as_slice() => {
-                self.sent = 0;
-                match self.state {
-                    State::ReqSent => {
-                        self.state = State::AckRcvd;
-                        Change::None
-                    }
-                    State::AckSent => {
-                        self.state = State::Opened;
-                        Change::Up
-                    }
-                    // Crossed or repeated: renegotiate.
-                    State::AckRcvd | State::Opened => {
-                        let was_open = self.state == State::Opened;
-                        self.state = State::ReqSent;
-                        self.send_request(now, opts);
-                        if was_open { Change::Down } else { Change::None }
-                    }
+            CONF_ACK if p.id == self.req_id && p.data == self.req.as_slice() => match self.state {
+                State::ReqSent => {
+                    self.sent = 0;
+                    self.state = State::AckRcvd;
+                    Change::None
                 }
-            }
+                State::AckSent => {
+                    self.state = State::Opened;
+                    self.reacks = 0;
+                    Change::Up
+                }
+                // The Ack we have, duplicated on the way. RFC 1661 would
+                // renegotiate; that ends the session for nothing.
+                State::AckRcvd | State::Opened => Change::None,
+            },
             CONF_NAK | CONF_REJ if p.id == self.req_id => {
+                self.naks += 1;
+                if self.naks > MAX_NAKS {
+                    return Change::Failed(Why::NakLoop);
+                }
                 if p.code == CONF_NAK {
-                    self.naks += 1;
-                    if self.naks > MAX_NAKS {
-                        return Change::Failed;
-                    }
                     opts.on_nak(&list);
                 } else {
                     opts.on_reject(&list);
                 }
-                let was_open = self.state == State::Opened;
-                if matches!(self.state, State::AckRcvd | State::Opened) {
+                if self.state == State::Opened {
+                    self.reopen(now, opts);
+                    return Change::Down;
+                }
+                if self.state == State::AckRcvd {
                     self.state = State::ReqSent;
                 }
                 self.sent = 0;
                 self.send_request(now, opts);
-                if was_open { Change::Down } else { Change::None }
+                Change::None
             }
             _ => Change::None, // stale identifier
         }

@@ -75,8 +75,11 @@ Pitfalls:
   stays as it is) and read that log line. A separate discovery probe while
   the session runs was tried and dropped: ACs that allow one session per
   line (the developer's does) ignore further PADIs from it.
-- Reconnect with exponential backoff. Send PADT on shutdown so the ISP
-  doesn't keep a stale session. Handle forced daily disconnects.
+- Reconnect with exponential backoff (1 s to 64 s; it starts over once a link lasted 30 s). Send
+  PADT on shutdown so the ISP doesn't keep a stale session, and for a session offered after we
+  stopped asking. Handle forced daily disconnects.
+- One lost frame must not cost the session: a repeated Configure-Request is acked again, PAP takes
+  an answer to any of its requests, a CHAP Response is repeated every 3 s.
 - On multi-core hardware, NIC RSS can't hash inside PPPoE, so all traffic
   lands on one core. LeatOS doesn't use RSS: it splits by direction
   (docs/smp.md), which PPPoE doesn't affect.

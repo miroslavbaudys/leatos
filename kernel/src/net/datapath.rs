@@ -207,6 +207,7 @@ fn pppoe_rx(pkt: &mut PacketBuf, session: Option<proto_pppoe::Session>) -> Pppoe
                 PppoeRx::Ip
             }
             SessionRx::Control => PppoeRx::Control,
+            SessionRx::Stray => PppoeRx::Drop,
         },
         _ => PppoeRx::Drop,
     }
