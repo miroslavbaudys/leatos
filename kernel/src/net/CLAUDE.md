@@ -148,11 +148,14 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   is SNTP, the resolver for the router's own lookups, and the tunnel's DNS; never index `nets[0]`.
 - `services.rs`: per network a DHCP server + DNS, one resolver/zone (the WAN's subnet passed on as
   `set_wan_subnet`: its private reverse names still go upstream), all UDP on `net::local` (step 3):
-  DNS :53 per network's link (answers from the network's address, or from the address asked: a
-  redirect to the router, `Resolver::handle_query_asked`, `Action::Reply` `from`),
+  DNS :53 per network's link (an answer goes out on the link of the view it was asked as, from
+  the address asked: `Action::Reply` `view`, `from`; never look the link up by the client's
+  address: a route may lead around another network). A view's bit is `Lan::index` (the config's
+  order), not the place in `config::networks()`, which leaves networks without a port out;
   `services::Upstream` a fresh random upstream port per query on the WAN (bound in `local` and
   `CLIENT_PORTS`), DHCP :67 (replies broadcast from the network's address). With IPv6 an RA
-  `Advertiser` per network, frames straight into the port qdisc; retired ones send a last RA.
+  `Advertiser` per network, frames straight into the port qdisc; one
+  whose network left its place sends a last RA, unless another has it now (`ra::hand_over`).
   RAs go by the network's config (`place_of`), not its link: the datapath sets the slot up
   later. With
   `[wireguard]` also DNS :53 on the tunnel's link (`TunnelDns`: view `WG_VIEW`, or a peer's own

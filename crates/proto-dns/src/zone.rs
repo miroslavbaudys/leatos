@@ -94,6 +94,29 @@ fn put(recs: &mut Vec<Record>, rec: Record) {
     recs.push(rec);
 }
 
+/// Names no DHCP client gets by calling itself so: Windows looks for a web
+/// proxy and an IPv6 tunnel under them. A reservation or a `[[dns.host]]`
+/// may have them.
+const NOT_FROM_DHCP: [&str; 2] = ["wpad", "isatap"];
+
+/// An IPv6 address of a host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Host6 {
+    ip: Ipv6Addr,
+    seen_by: View,
+    /// The host's IPv4 address: the address counts only where the name is
+    /// this host's (a DHCP client may call itself like another host).
+    of: Option<Ipv4Addr>,
+}
+
+impl Host6 {
+    /// `recs`: the A records of the name.
+    fn seen(&self, recs: Option<&Vec<Record>>, view: View) -> bool {
+        let own = |v4| recs.and_then(|r| effective(r, view)).is_some_and(|r| r.ip == v4);
+        self.seen_by.overlaps(view) && self.of.is_none_or(own)
+    }
+}
+
 /// One local domain and its hosts.
 struct Domain {
     name: String,
@@ -101,7 +124,7 @@ struct Domain {
     hosts: BTreeMap<String, Vec<Record>>,
     /// host label → its IPv6 addresses (AAAA, [`Zone::add_host6_in`]), each
     /// answered to the networks of its view.
-    hosts6: BTreeMap<String, Vec<(Ipv6Addr, View)>>,
+    hosts6: BTreeMap<String, Vec<Host6>>,
 }
 
 pub struct Zone {
@@ -254,12 +277,18 @@ impl Zone {
     /// [`Self::add_subnet6`]), answered to `seen_by`: the networks that see
     /// the host's A record.
     pub fn add_host6_in(&mut self, domain: &str, host: &str, ip: Ipv6Addr, seen_by: View) {
+        self.add_client6_in(domain, host, ip, None, seen_by);
+    }
+
+    /// [`Self::add_host6_in`] for the host with the IPv4 address `of`: only
+    /// for those who get that as the name's A record.
+    pub fn add_client6_in(&mut self, domain: &str, host: &str, ip: Ipv6Addr, of: Option<Ipv4Addr>, seen_by: View) {
         let Some(d) = self.find_mut(domain) else {
             return;
         };
         let v = d.hosts6.entry(host.to_ascii_lowercase()).or_default();
-        if !v.iter().any(|&(a, _)| a == ip) {
-            v.push((ip, seen_by));
+        if !v.iter().any(|h| (h.ip, h.of) == (ip, of)) {
+            v.push(Host6 { ip, seen_by, of });
         }
     }
 
@@ -324,8 +353,11 @@ impl Zone {
     /// answered to `seen_by`. A static record takes over those networks
     /// from the host's other static ones; of several leases the newest
     /// answers. For the networks a static record covers, DHCP records stay
-    /// unseen.
+    /// unseen. A lease gets no name of [`NOT_FROM_DHCP`].
     pub fn add_in(&mut self, domain: &str, host: &str, ip: Ipv4Addr, source: Source, seen_by: View) {
+        if source == Source::Dhcp && NOT_FROM_DHCP.iter().any(|n| host.eq_ignore_ascii_case(n)) {
+            return;
+        }
         self.add_record_in(domain, host, Record { ip, source, seen_by, host: None });
     }
 
@@ -435,9 +467,9 @@ impl Zone {
             let mut anywhere = false;
             for d in &self.domains {
                 for (h, addrs) in &d.hosts6 {
-                    for &(_, seen) in addrs.iter().filter(|(a, _)| *a == ip6) {
+                    for a in addrs.iter().filter(|a| a.ip == ip6) {
                         anywhere = true;
-                        if seen.overlaps(view) {
+                        if a.seen(d.hosts.get(h), view) {
                             names.push(format!("{h}.{}", d.name));
                         }
                     }
@@ -497,7 +529,7 @@ impl Zone {
         let v6: Vec<Ipv6Addr> = d
             .hosts6
             .get(host)
-            .map(|v| v.iter().filter(|(_, seen)| seen.overlaps(view)).map(|&(a, _)| a).collect())
+            .map(|v| v.iter().filter(|a| a.seen(d.hosts.get(host), view)).map(|a| a.ip).collect())
             .unwrap_or_default();
         match d.hosts.get(host) {
             Some(recs) => match effective(recs, view) {
@@ -852,6 +884,45 @@ mod tests {
         z.clear_hosts6();
         assert!(matches!(z.lookup("tablet.lan", TYPE_AAAA, lan), Lookup::NxDomain));
     }
+    /// A DHCP client that calls itself like another host: the name's AAAA
+    /// (and the PTR) are of the host whose A record it is.
+    #[test]
+    fn aaaa_only_of_the_host_with_the_name() {
+        let mut z = zone(); // nas = 192.168.1.10, static
+        let (lan, guest) = (View::network(0), View::network(1));
+        let (own, other) = (Ipv4Addr::new(192, 168, 1, 10), Ipv4Addr::new(192, 168, 1, 77));
+        let (good, bad): (Ipv6Addr, Ipv6Addr) = ("fd00:1::10".parse().unwrap(), "fd00:1::77".parse().unwrap());
+        z.add_subnet6(good);
+        z.add_in("lan", "NAS", other, Source::Dhcp, ALL);
+        z.add_client6_in("lan", "nas", bad, Some(other), ALL);
+        assert!(matches!(z.lookup("nas.lan", TYPE_AAAA, lan), Lookup::NoData));
+        let rev: alloc::string::String = bad.octets().iter().rev().flat_map(|b| [b & 0xf, b >> 4]).map(|n| alloc::format!("{n:x}.")).collect();
+        assert!(!matches!(z.lookup(&alloc::format!("{rev}ip6.arpa"), TYPE_PTR, lan), Lookup::Ptr(_)));
+        z.add_client6_in("lan", "nas", good, Some(own), ALL);
+        assert!(matches!(z.lookup("nas.lan", TYPE_AAAA, lan), Lookup::Aaaa(v) if v == [good]));
+        // Per network: on the guests' the name is the other host's.
+        let mut z = Zone::new("lan", Ipv4Addr::new(192, 168, 1, 1), (Ipv4Addr::new(192, 168, 1, 0), 24));
+        z.add_in("lan", "nas", own, Source::Static, lan);
+        z.add_in("lan", "nas", other, Source::Dhcp, ALL);
+        z.add_client6_in("lan", "nas", good, Some(own), ALL);
+        z.add_client6_in("lan", "nas", bad, Some(other), ALL);
+        assert!(matches!(z.lookup("nas.lan", TYPE_AAAA, lan), Lookup::Aaaa(v) if v == [good]));
+        assert!(matches!(z.lookup("nas.lan", TYPE_AAAA, guest), Lookup::Aaaa(v) if v == [bad]));
+    }
+
+    #[test]
+    fn a_dhcp_client_does_not_get_the_proxy_names() {
+        let mut z = zone();
+        let ip = Ipv4Addr::new(192, 168, 1, 50);
+        for name in ["wpad", "WPAD", "isatap"] {
+            z.add_in("lan", name, ip, Source::Dhcp, ALL);
+        }
+        assert!(matches!(z.lookup("wpad.lan", TYPE_A, ALL), Lookup::NxDomain));
+        assert!(matches!(z.lookup("isatap.lan", TYPE_A, ALL), Lookup::NxDomain));
+        z.add_in("lan", "wpad", ip, Source::Static, ALL);
+        assert_eq!(a_of(&z, "wpad.lan", ALL), Some(ip));
+    }
+
     #[test]
     fn router_of_the_tunnel_view() {
         // Two domains with the router's LAN addresses, then the tunnel's

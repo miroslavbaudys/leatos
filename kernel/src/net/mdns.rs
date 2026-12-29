@@ -56,8 +56,14 @@ struct Member {
     v6: bool,
 }
 
-/// A DNS answer for a client: (client, message, over TCP).
-pub type DnsReply = (SocketAddr, Vec<u8>, bool);
+/// A DNS answer for a client, who asked `from` as `view`.
+pub struct DnsReply {
+    pub to: SocketAddr,
+    pub data: Vec<u8>,
+    pub tcp: bool,
+    pub from: Option<IpAddr>,
+    pub view: u32,
+}
 
 pub struct Mdns {
     refl: Reflector,
@@ -244,17 +250,17 @@ impl Mdns {
         for a in actions {
             match a {
                 ProxyAction::Query { net, msg } => self.send(sh, net, false, &msg),
-                ProxyAction::Reply { to, tcp, data } => replies.push((to, data, tcp)),
+                ProxyAction::Reply { to, tcp, data, from, view } => replies.push(DnsReply { to, data, tcp, from, view }),
             }
         }
         replies
     }
 
-    /// A DNS query from `client` asked as `view` (a `proto_dns` view
+    /// A DNS query from `client` to `asked` as `view` (a `proto_dns` view
     /// bit): `None` if it is not the proxy's (the resolver answers it),
     /// else the answers to send now (none while it waits for mDNS).
-    pub fn dns_query(&mut self, sh: &Shared, client: SocketAddr, tcp: bool, view: u32, query: &[u8]) -> Option<Vec<DnsReply>> {
-        let actions = self.proxy.dns_query(now_ms(), client, tcp, view, query)?;
+    pub fn dns_query(&mut self, sh: &Shared, client: SocketAddr, tcp: bool, asked: Option<IpAddr>, view: u32, query: &[u8]) -> Option<Vec<DnsReply>> {
+        let actions = self.proxy.dns_query_asked(now_ms(), client, tcp, asked, view, query)?;
         Some(self.run(sh, actions))
     }
 

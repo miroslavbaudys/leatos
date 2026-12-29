@@ -41,7 +41,7 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
-use core::net::SocketAddr;
+use core::net::{IpAddr, SocketAddr};
 
 use crate::reflector::{Net, NetId, ServiceType};
 use crate::wire::{
@@ -135,8 +135,9 @@ pub struct ProxyStats {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProxyAction {
-    /// The DNS answer for client `to` (over its TCP connection if `tcp`).
-    Reply { to: SocketAddr, tcp: bool, data: Vec<u8> },
+    /// The DNS answer for client `to` (over its TCP connection if `tcp`),
+    /// who asked `from` as `view` ([`Proxy::dns_query_asked`]).
+    Reply { to: SocketAddr, tcp: bool, data: Vec<u8>, from: Option<IpAddr>, view: u32 },
     /// Send `msg` to `224.0.0.251:5353` on `net`, from port 5353.
     Query { net: NetId, msg: Vec<u8> },
 }
@@ -174,6 +175,8 @@ struct Asked {
 struct Client {
     to: SocketAddr,
     tcp: bool,
+    from: Option<IpAddr>,
+    view: u32,
     id: u16,
     rd: u16,
     question: Question,
@@ -412,6 +415,20 @@ impl Proxy {
     /// as `view` (one bit). `None`: not a name the proxy answers for that
     /// view; give it to the resolver.
     pub fn dns_query(&mut self, now_ms: u64, to: SocketAddr, tcp: bool, view: u32, msg: &[u8]) -> Option<Vec<ProxyAction>> {
+        self.dns_query_asked(now_ms, to, tcp, None, view, msg)
+    }
+
+    /// [`Self::dns_query`] sent to the address `from`: its answers, now or
+    /// later, say so.
+    pub fn dns_query_asked(
+        &mut self,
+        now_ms: u64,
+        to: SocketAddr,
+        tcp: bool,
+        from: Option<IpAddr>,
+        view: u32,
+        msg: &[u8],
+    ) -> Option<Vec<ProxyAction>> {
         // Most queries: no rule for the view, not even parsed.
         if !self.cfg.rules.iter().any(|r| r.to & view != 0) {
             return None;
@@ -426,6 +443,8 @@ impl Proxy {
         let client = Client {
             to,
             tcp,
+            from,
+            view,
             id: m.id,
             rd: m.flags & FLAG_RD,
             question: q.clone(),
@@ -645,7 +664,7 @@ impl Proxy {
                 m.to_bytes_unicast().unwrap_or_default()
             }
         };
-        ProxyAction::Reply { to: client.to, tcp: client.tcp, data }
+        ProxyAction::Reply { to: client.to, tcp: client.tcp, data, from: client.from, view: client.view }
     }
 
     /// Timers: answer waiting clients whose answers settled or whose time

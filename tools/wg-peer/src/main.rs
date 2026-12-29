@@ -5,7 +5,7 @@
 //! wg-peer config PART                the router's config.toml for a part
 //! wg-peer PART WAN_PORT LAN_PORT     run it: a `[PASS]` / `[FAIL]` line per check
 //!
-//! PART: `packets` (fragments, a handshake flood, a malformed inner packet) or
+//! PART: `packets` (DNS for a host behind a peer, fragments, a handshake flood, a malformed inner packet) or
 //! `timers` (expired keys, persistent keepalive, a name with several addresses;
 //! 4 minutes, as WireGuard's timers are). The WAN is 203.0.113.0/24: every address
 //! but the router's .2 is here (ARP, NTP and DNS too). The keys are fixed: test
@@ -337,6 +337,26 @@ impl Side {
         Some(m.data[o.data].to_vec())
     }
 
+    /// Does the router answer `src`'s question for `router.home.arpa`, from
+    /// the address asked?
+    fn asks(&mut self, src: [u8; 4], net: &mut Net, c: &Clock) -> bool {
+        let to = [10, 99, 0, 1];
+        let q = b"\x12\x34\x01\0\0\x01\0\0\0\0\0\0\x06router\x04home\x04arpa\0\0\x01\0\x01";
+        let m = self.data(&ip4(src, to, 17, 0, &udp(40_053, 53, q)), c);
+        net.send(self.host, 0, &m, false);
+        let end = Instant::now() + Duration::from_secs(2);
+        while let Some(mut m) = net.recv(end.saturating_duration_since(Instant::now())) {
+            if self.open(&mut m, c).is_some_and(|p| {
+                // Without the tunnel's padding.
+                let p = &p[..p.len().min(usize::from(p.get(3).copied().unwrap_or(0)))];
+                p.len() > 32 && p[9] == 17 && p[12..16] == to && p[16..20] == src && p[28..30] == q[..2] && p.ends_with(&to)
+            }) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Does the router answer a ping in the tunnel?
     fn ping(&mut self, net: &mut Net, c: &Clock, seq: u16, len: usize, fragments: bool) -> bool {
         let e = echo([10, 99, 0, self.who], [10, 99, 0, 1], seq, len);
@@ -372,6 +392,10 @@ fn packets(net: &mut Net, c: &Clock, r: &mut Report) {
     let mut a = Side::new(2, 3);
     r.need("no session", a.connect(net, c));
     r.need("no ping through the tunnel", a.ping(net, c, 1, 1000, false));
+
+    println!("== DNS over UDP at the router's tunnel address");
+    r.need("no answer for the peer itself", a.asks([10, 99, 0, 2], net, c));
+    r.check("a host behind the peer gets its answer", a.asks([192, 168, 50, 10], net, c));
 
     println!("== fragments");
     println!("        a fragmented datagram is {}", if a.ping(net, c, 2, 1000, true) { "answered" } else { "lost" });
@@ -553,7 +577,9 @@ fn router_config(part: &str) {
     println!("[dns]\nupstreams = [\"203.0.113.1\"]\n\n[wireguard]\nprivate_key = \"{key}\"\naddress = \"10.99.0.1/24\"\n");
     let peer = |who: u8, extra: &str| {
         let public = config::WgKey(noise::public_key(&private(who)));
-        println!("[[wireguard.peer]]\nname = \"p{who}\"\npublic_key = \"{public}\"\nallowed_ips = [\"10.99.0.{who}\"]\n{extra}");
+        // Peer 2 is a site: hosts behind it.
+        let site = if who == 2 { ", \"192.168.50.0/24\"" } else { "" };
+        println!("[[wireguard.peer]]\nname = \"p{who}\"\npublic_key = \"{public}\"\nallowed_ips = [\"10.99.0.{who}\"{site}]\n{extra}");
     };
     if part == "packets" {
         peer(2, "");

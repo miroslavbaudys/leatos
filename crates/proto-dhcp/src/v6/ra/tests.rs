@@ -333,3 +333,21 @@ fn a_delegated_prefix_is_not_advertised_for_longer_than_it_lasts() {
     let (_, p) = next(&mut a);
     assert_eq!(of(&p, gua(1)), (VALID_SECS, PREFERRED_SECS));
 }
+
+#[test]
+fn a_place_with_a_new_advertiser_gets_no_last_ra() {
+    let with = |p: Vec<Ipv6Addr>| Advertiser::new(RaConfig { prefixes: p, ..cfg() }, 0, 1);
+    let (mut same, mut other) = (with(vec![ULA, gua(2)]), with(vec![gua(9)]));
+    let left = vec![(20, with(vec![ULA, gua(1)])), (30, with(vec![gua(3)]))];
+    let last = hand_over(left, &mut [(20, &mut same), (40, &mut other)], 1000);
+    // VLAN 30 has nobody any more: its hosts are told.
+    assert_eq!(last.iter().map(|(p, a)| (*p, a.retiring)).collect::<Vec<_>>(), [(30, true)]);
+    // VLAN 20: the new one goes on, only the prefix it has not is deprecated.
+    let (_, p) = next(&mut same);
+    assert_eq!(p.iter().map(|&(a, _, preferred)| (a, preferred > 0)).collect::<Vec<_>>(), [
+        (prefix64(ULA), true),
+        (prefix64(gua(2)), true),
+        (prefix64(gua(1)), false)
+    ]);
+    assert_eq!(next(&mut other).1.len(), 1);
+}

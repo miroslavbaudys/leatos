@@ -382,6 +382,10 @@ fn add_lab_reservation(c: &mut schema::Config) {
 /// (docs/config-v2.md): the first is the LAN (`lan=` applies to it).
 #[derive(Clone)]
 pub struct Lan {
+    /// Its place in the config: its bit in every DNS view
+    /// (`proto_dns::zone::View`). Not its place in [`networks`], which
+    /// leaves networks without a port here out.
+    pub index: usize,
     pub name: String,
     /// Its port: the index in [`PORT_NAMES`] (1 = `lan0`).
     pub port: usize,
@@ -543,6 +547,7 @@ pub fn networks() -> Vec<Lan> {
             // or web over IPv6; the forwarder drops its IPv6).
             ula: (v6 && n.ipv6).then(|| ula_router(i)),
             gua: gua_router(i).filter(|_| n.ipv6),
+            index: i,
             name: n.name.clone(),
             port,
             vid: n.vlan,
@@ -845,7 +850,8 @@ const _: () = {
 /// parse).
 pub fn mdns_rules() -> Vec<proto_mdns::Rule> {
     let c = get();
-    let idx = |name: &str| c.networks.iter().position(|n| n.name == name);
+    let nets = networks();
+    let idx = |name: &str| nets.iter().position(|n| n.name == name);
     c.mdns
         .reflect
         .iter()
@@ -867,7 +873,8 @@ pub fn mdns_rules() -> Vec<proto_mdns::Rule> {
 /// `proto_dns::zone::View`).
 pub fn mdns_proxy_rules() -> Vec<proto_mdns::ProxyRule> {
     let c = get();
-    let idx = |name: &str| c.networks.iter().position(|n| n.name == name);
+    let nets = networks();
+    let idx = |name: &str| nets.iter().position(|n| n.name == name);
     c.mdns
         .proxy
         .iter()

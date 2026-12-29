@@ -202,7 +202,8 @@ fn host_outlives_its_srv_ttl() {
 #[test]
 fn miss_asks_and_holds_until_answers_settle() {
     let mut p = Proxy::new(config());
-    let out = p.dns_query(0, client(), false, V_LAN, &dns_query("_ipp._tcp.iot.home.arpa", TYPE_PTR, 9)).unwrap();
+    let router: core::net::IpAddr = "fd00:1::1".parse().unwrap();
+    let out = p.dns_query_asked(0, client(), false, Some(router), V_LAN, &dns_query("_ipp._tcp.iot.home.arpa", TYPE_PTR, 9)).unwrap();
     assert!(replies(&out).is_empty(), "held");
     let q = queries(&out);
     assert_eq!(q.len(), 1);
@@ -215,7 +216,9 @@ fn miss_asks_and_holds_until_answers_settle() {
     p.observe(120, IOT, from(Ipv4Addr::new(10, 30, 0, 9)), &bytes(&resp));
     assert_eq!(p.next_deadline(), Some(120 + GATHER_MS));
     assert!(p.poll(200).is_empty());
-    let m = reply(&p.poll(120 + GATHER_MS));
+    let out = p.poll(120 + GATHER_MS);
+    assert!(matches!(&out[..], [ProxyAction::Reply { from: Some(f), view: V_LAN, .. }] if *f == router), "as it was asked");
+    let m = reply(&out);
     assert_eq!(m.id, 9);
     assert_eq!(target(&m.answers[0]), "Office._ipp._tcp.iot.home.arpa");
     assert_eq!(m.additional.iter().filter(|r| r.rtype == TYPE_A).count(), 1);

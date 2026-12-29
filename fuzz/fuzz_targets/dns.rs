@@ -290,7 +290,8 @@ fuzz_target!(|ops: Vec<Op>| {
                     assert!(matches!(server, core::net::IpAddr::V4(a) if UP.contains(&a)), "TCP retry to a server that is not an upstream: {server}");
                     last_up = Some((server, data));
                 }
-                Action::Reply { to, data, tcp, from } => {
+                Action::Reply { to, data, tcp, from, view } => {
+                    assert!(views.get(&to).is_some_and(|&v| view.0 & !v == 0), "a reply for a view {to} never asked from");
                     replies += 1;
                     assert!(replies <= asked.len(), "more replies than queries");
                     assert!(asked.contains(&to), "reply to {to}, who never asked");

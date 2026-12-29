@@ -40,7 +40,7 @@ use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use proto_dhcp::v4::packet::{CLIENT_PORT, SERVER_PORT};
 use proto_dhcp::v4::persist;
 use proto_dhcp::v4::server::{self as dhcp, Event as DhcpEvent};
-use proto_dhcp::v6::ra::{Advertiser, RaConfig};
+use proto_dhcp::v6::ra::{Advertiser, RaConfig, hand_over};
 use crate::net::blocklist::{self, Blocklists};
 use crate::net::unifi_firmware;
 use proto_dns::block::{BlockSet, HashKey};
@@ -70,6 +70,10 @@ struct Net {
     ra: Option<Advertiser>,
 }
 
+/// A client's IPv6 name in the zone: (domain, host, address, the client's
+/// IPv4 address: [`Zone::add_client6_in`], view).
+type Aaaa = (String, String, Ipv6Addr, Option<Ipv4Addr>, View);
+
 /// DNS for WireGuard's peers (docs/wireguard.md §7): UDP and TCP :53 on
 /// the tunnel's link (TCP: [`LanServices::tunnel_tcp`]), IPv4 and IPv6,
 /// answered with the tunnel's view (`config::WG_VIEW`, or the view of a
@@ -84,8 +88,6 @@ struct TunnelDns {
     addr: Ipv4Addr,
     addr6: Option<Ipv6Addr>,
     prefix: u8,
-    /// `addr6`'s prefix length (IPv6 peers are inside it).
-    prefix6: u8,
     domain: alloc::string::String,
     names: Vec<(alloc::string::String, Ipv4Addr)>,
     /// The peers' IPv6 addresses (AAAA, kept through the clients' AAAA
@@ -144,7 +146,6 @@ fn tunnel_dns(hosts: usize) -> Option<TunnelDns> {
         addr: w.addr,
         addr6: w.addr6.map(|(a, _)| a),
         prefix: w.prefix,
-        prefix6: w.addr6.map_or(128, |(_, l)| l),
         domain: config::get().dns.domain.clone(),
         names,
         names6,
@@ -152,15 +153,14 @@ fn tunnel_dns(hosts: usize) -> Option<TunnelDns> {
 }
 
 impl TunnelDns {
-    /// The peers' AAAA records: (domain, name, address, who sees it: as
-    /// the peer's A record, or as the tunnel subnet for a peer with an
-    /// IPv6 address only).
-    fn aaaa(&self, names: &NameVisibility) -> Vec<(String, String, Ipv6Addr, View)> {
+    /// The peers' AAAA records (who sees one: as the peer's A record, or
+    /// as the tunnel subnet for a peer with an IPv6 address only).
+    fn aaaa(&self, names: &NameVisibility) -> Vec<Aaaa> {
         self.names6
             .iter()
             .map(|(n, ip)| {
                 let v4 = self.names.iter().find(|(m, _)| m == n).map_or(self.addr, |&(_, a)| a);
-                (self.domain.clone(), n.clone(), *ip, seen_by(names, v4))
+                (self.domain.clone(), n.clone(), *ip, None, seen_by(names, v4))
             })
             .collect()
     }
@@ -179,23 +179,6 @@ impl TunnelDns {
             _ => false,
         };
         self.views.iter().find(|(n, _)| has(n)).map_or(TUNNEL_VIEW, |&(_, k)| View::network(k))
-    }
-
-    /// `ip` is a peer's address in the tunnel subnet (IPv4 or IPv6): the
-    /// router's tunnel address of that family to answer it from.
-    fn source_for(&self, ip: IpAddr) -> Option<IpAddr> {
-        match ip {
-            IpAddr::V4(ip) => {
-                let m = if self.prefix == 0 { 0 } else { u32::MAX << (32 - u32::from(self.prefix)) };
-                (u32::from(ip) & m == u32::from(self.addr) & m).then_some(IpAddr::V4(self.addr))
-            }
-            IpAddr::V6(ip) => {
-                let a6 = self.addr6?;
-                let l = u32::from(self.prefix6.min(128));
-                let m = if l == 0 { 0 } else { u128::MAX << (128 - l) };
-                (u128::from(ip) & m == u128::from(a6) & m).then_some(IpAddr::V6(a6))
-            }
-        }
     }
 }
 
@@ -248,10 +231,9 @@ pub struct LanServices {
     /// port and tag their hosts are on: the link's slot may be free or
     /// another network's by the time it goes out.
     retiring: Vec<((usize, Option<u16>), Advertiser)>,
-    /// The clients' IPv6 names in the zone: (domain, host, address, view),
-    /// from the datapath's neighbors (`LinkShared::neigh6`) joined with
+    /// The clients' IPv6 names in the zone, from the datapath's neighbors (`LinkShared::neigh6`) joined with
     /// leases and reservations by MAC; refreshed every [`AAAA_EVERY_MS`].
-    aaaa: Vec<(String, String, Ipv6Addr, View)>,
+    aaaa: Vec<Aaaa>,
     next_aaaa: u64,
     /// Probing the clients' IPv6 addresses ([`Self::probe_clients`]):
     /// every this many ms (`client6_probe=`, 0 = never), next at
@@ -556,6 +538,12 @@ fn build_zone<'a>(
             zone.add_subnet6(gua);
         }
     }
+    // `dns.domain` (`[[dns.host]]` names without a dot are in it), also when
+    // every network has its own, and those of networks without a port here.
+    let first = nets.first().map(|n| n.addr).or(tunnel.map(|t| t.addr)).unwrap_or(Ipv4Addr::LOCALHOST);
+    for d in config::get().local_domains() {
+        zone.add_domain(&d, first);
+    }
     // WireGuard's peers by name, their subnet for reverse lookups.
     if let Some(t) = tunnel {
         zone.add_domain(&t.domain, t.addr);
@@ -579,9 +567,9 @@ fn build_zone<'a>(
             HostName::Local { label, .. } => is_unifi(label),
             HostName::Override(name) => is_unifi(name),
         });
-    for (k, n) in nets.iter().enumerate().filter(|(_, n)| n.unifi && !taken) {
-        zone.add_in(&n.domain, UNIFI_NAME, n.addr, Source::Static, View::network(k));
-        zone.add_override(UNIFI_NAME, n.addr, View::network(k));
+    for n in nets.iter().filter(|n| n.unifi && !taken) {
+        zone.add_in(&n.domain, UNIFI_NAME, n.addr, Source::Static, View::network(n.index));
+        zone.add_override(UNIFI_NAME, n.addr, View::network(n.index));
     }
     for n in nets {
         for s in &n.statics {
@@ -651,7 +639,7 @@ fn now_ms() -> u64 {
 /// The discovery proxy's answers as resolver output (`send_dns` routes
 /// them like any other answer).
 fn proxy_actions(replies: Vec<crate::net::mdns::DnsReply>) -> Vec<Action> {
-    replies.into_iter().map(|(to, data, tcp)| Action::Reply { to, data, tcp, from: None }).collect()
+    replies.into_iter().map(|r| Action::Reply { to: r.to, data: r.data, tcp: r.tcp, from: r.from, view: View(r.view) }).collect()
 }
 
 fn now_secs() -> u64 {
@@ -871,6 +859,8 @@ impl LanServices {
         let dns_cfg = config::dns();
         let mut dropped = 0;
         let mut old = core::mem::take(&mut self.nets);
+        // Advertisers whose network left its place, or lost IPv6.
+        let mut left = Vec::new();
         for (cfg, &link) in cfgs.iter().zip(links) {
             let Some(pos) = old.iter().position(|n| n.host == link && n.cfg.name == cfg.name) else {
                 self.nets.push(open_net(cfg.clone(), link, hosts));
@@ -896,14 +886,16 @@ impl LanServices {
             let was = place_of(&net.cfg);
             net.cfg = cfg.clone();
             match (net.ra.take(), ra_config(cfg, &hosts[net.host])) {
+                (Some(ra), Some(c)) if was != place_of(cfg) => {
+                    // Other hosts there: told at once, as by a new network.
+                    left.push((was, ra));
+                    net.ra = Some(Advertiser::new(c, now_ms(), timer::ticks() ^ net.host as u64));
+                }
                 (Some(mut ra), Some(c)) => {
                     ra.set_config(c, now_ms());
                     net.ra = Some(ra);
                 }
-                (Some(mut ra), None) => {
-                    ra.retire(now_ms());
-                    self.retiring.push((was, ra));
-                }
+                (Some(ra), None) => left.push((was, ra)),
                 (None, Some(c)) => {
                     println!("  lan services    : {}: ipv6 {}/64, router advertisements", cfg.name, c.prefixes[0]);
                     net.ra = Some(Advertiser::new(c, now_ms(), timer::ticks() ^ net.host as u64));
@@ -944,12 +936,14 @@ impl LanServices {
             if let Some(l) = net.dns_tcp {
                 l.close(sockets);
             }
-            if let Some(mut ra) = net.ra {
-                ra.retire(now_ms());
-                self.retiring.push((place_of(&net.cfg), ra));
+            if let Some(ra) = net.ra {
+                left.push((place_of(&net.cfg), ra));
             }
             println!("  lan services    : {}: removed", net.cfg.name);
         }
+        let mut there: Vec<_> =
+            self.nets.iter_mut().filter_map(|n| Some((place_of(&n.cfg), n.ra.as_mut()?))).collect();
+        self.retiring.extend(hand_over(left, &mut there, now_ms()));
         let (names, local_hosts) = config::dns_names();
         let tunnel = tunnel_dns(hosts.len());
         if tunnel.as_ref().map(|t| t.host) != self.tunnel.as_ref().map(|t| t.host) {
@@ -964,8 +958,8 @@ impl LanServices {
         self.tunnel = tunnel;
         *self.dns.zone_mut() = build_zone(&cfgs, self.tunnel.as_ref(), &names, &local_hosts, self.leases_by_network());
         // The clients' IPv6 names again (refreshed at the next step).
-        for (d, h, a, v) in &self.aaaa {
-            self.dns.zone_mut().add_host6_in(d, h, *a, *v);
+        for (d, h, a, of, v) in &self.aaaa {
+            self.dns.zone_mut().add_client6_in(d, h, *a, *of, *v);
         }
         self.next_aaaa = 0;
         // Hit counters follow their entries (same name and address) to
@@ -1128,7 +1122,7 @@ impl LanServices {
     /// that name with the A record's view. The zone changes only when the
     /// set does.
     fn refresh_aaaa(&mut self, sh: &Shared, now: u64) {
-        let mut want: Vec<(String, String, Ipv6Addr, View)> = Vec::new();
+        let mut want: Vec<Aaaa> = Vec::new();
         if config::dns_aaaa() {
             for net in &self.nets {
                 for (ip, mac) in neighbors6(net, sh, now) {
@@ -1141,7 +1135,7 @@ impl LanServices {
                         net.cfg.statics.iter().find(|s| s.mac == mac).and_then(|s| s.hostname.clone().map(|h| (h, s.ip)))
                     });
                     if let Some((host, v4)) = named {
-                        want.push((net.cfg.domain.clone(), host, ip, seen_by(&self.names, v4)));
+                        want.push((net.cfg.domain.clone(), host, ip, Some(v4), seen_by(&self.names, v4)));
                     }
                 }
             }
@@ -1155,8 +1149,8 @@ impl LanServices {
         if want != self.aaaa {
             let z = self.dns.zone_mut();
             z.clear_hosts6();
-            for (d, h, a, v) in &want {
-                z.add_host6_in(d, h, *a, *v);
+            for (d, h, a, of, v) in &want {
+                z.add_client6_in(d, h, *a, *of, *v);
             }
             self.aaaa = want;
         }
@@ -1396,7 +1390,7 @@ impl LanServices {
                         self.wg_answers.push(data);
                     }
                 }
-                Action::Reply { to, data, tcp: true, from } => {
+                Action::Reply { to, data, tcp: true, from, .. } => {
                     // The connection's network (the one its query came in
                     // on), or the tunnel's; the connection by both ends
                     // (`from` = the address the client connected to).
@@ -1412,52 +1406,17 @@ impl LanServices {
                         l.send(&mut hosts[t.host].tcp, to, from, &data, now_ms());
                     }
                 }
-                Action::Reply { to, data, tcp: false, from } => {
-                    // The client's network: its IPv4 subnet, or its IPv6
-                    // address in the network's ULA or global /64 (a client
-                    // asking the router's ULA asks from its own ULA, RFC
-                    // 6724; one asking a global address, as a redirected
-                    // query to an outside server does, from its global
-                    // one); else the network whose `[[route]]` leads to it
-                    // (a host behind a router there).
-                    let same64 = |a: Option<Ipv6Addr>, ip: Ipv6Addr| a.is_some_and(|u| u128::from(u) >> 64 == u128::from(ip) >> 64);
-                    let ula64 = |n: &Net, ip: Ipv6Addr| same64(n.cfg.ula, ip);
-                    let mine = |n: &&Net| match to.ip() {
-                        IpAddr::V4(ip) => n.cfg.reaches(ip),
-                        IpAddr::V6(ip) => ula64(n, ip) || same64(n.cfg.gua, ip),
+                Action::Reply { to, data, tcp: false, from, view } => {
+                    // On the link the question came in on, from the address
+                    // it was sent to (a broadcast: from the link's own).
+                    let net = self.nets.iter().find(|n| view == View::network(n.cfg.index));
+                    let tunnel = self.tunnel.as_ref().filter(|t| t.all_views.overlaps(view));
+                    let Some((host, addr)) = net.map(|n| (n.host, n.cfg.addr)).or(tunnel.map(|t| (t.host, t.addr))) else {
+                        continue; // gone since
                     };
-                    let net = self.nets.iter().find(mine).or_else(|| {
-                        let IpAddr::V6(ip) = to.ip() else {
-                            return None;
-                        };
-                        let via = crate::config::static_routes6().into_iter().find(|&(dst, len, _)| {
-                            let m = if len == 0 { 0 } else { u128::MAX << (128 - u32::from(len.min(128))) };
-                            u128::from(ip) & m == u128::from(dst) & m
-                        })?;
-                        self.nets.iter().find(|n| ula64(n, via.2))
-                    });
-                    let Some(net) = net else {
-                        // A WireGuard peer: from the address it asked (a
-                        // redirect), else the router's tunnel address of
-                        // the peer's family.
-                        let asked = from.filter(|f| f.is_ipv4() == to.is_ipv4());
-                        if let Some(t) = &self.tunnel
-                            && let Some(e) = asked.or_else(|| t.source_for(to.ip())).and_then(|src| ends(src, DNS_PORT, to))
-                        {
-                            local::send(sh, t.host as fwd::IfIndex, &e, fwd::udp::TTL, &data);
-                        }
-                        continue;
-                    };
-                    let link = net.host as fwd::IfIndex;
-                    // From the address the client asked (a redirect), else
-                    // the network's own address toward the client.
-                    let src = match (to.ip(), from) {
-                        (IpAddr::V4(_), Some(f @ IpAddr::V4(_))) => Some(f),
-                        (IpAddr::V4(_), _) => Some(IpAddr::V4(net.cfg.addr)),
-                        (IpAddr::V6(_), Some(f @ IpAddr::V6(_))) => Some(f),
-                        (IpAddr::V6(_), _) => local::source(link, to.ip()),
-                    };
-                    if let Some(e) = src.and_then(|src| ends(src, DNS_PORT, to)) {
+                    let link = host as fwd::IfIndex;
+                    let own = || if to.is_ipv4() { Some(IpAddr::V4(addr)) } else { local::source(link, to.ip()) };
+                    if let Some(e) = from.or_else(own).and_then(|src| ends(src, DNS_PORT, to)) {
                         local::send(sh, link, &e, fwd::udp::TTL, &data);
                     }
                 }
@@ -1570,16 +1529,14 @@ impl LanServices {
             let host = self.nets[i].host;
             while let Some(d) = local::recv(host as fwd::IfIndex, DNS_PORT) {
                 let client = from_of(&d.ends);
-                // Asked at another address than this network's: a redirect
-                // to the router (an outside server, answered as that
-                // server), or the router's address on another network.
+                // One of the router's addresses, or an outside server's (a
+                // redirect to the router): answered from there.
                 let asked = match d.ends {
                     local::Ends::V4(e) if !e.dst.is_broadcast() && !e.dst.is_multicast() => Some(IpAddr::V4(e.dst)),
                     local::Ends::V6(e) if !e.dst.is_multicast() => Some(IpAddr::V6(e.dst)),
                     _ => None,
-                }
-                .filter(|&a| !hosts[host].is_ours(a));
-                let actions = self.dns_query(sh, client, false, asked, View::network(i), &d.payload);
+                };
+                let actions = self.dns_query(sh, client, false, asked, View::network(self.nets[i].cfg.index), &d.payload);
                 self.send_dns(hosts, sh, actions);
             }
             let host = &mut hosts[host];
@@ -1588,7 +1545,7 @@ impl LanServices {
                 None => Vec::new(),
             };
             for (client, local, q) in queries {
-                let actions = self.dns_query(sh, client, true, Some(local), View::network(i), &q);
+                let actions = self.dns_query(sh, client, true, Some(local), View::network(self.nets[i].cfg.index), &q);
                 self.send_dns(hosts, sh, actions);
             }
         }
@@ -1621,8 +1578,7 @@ impl LanServices {
                     local::Ends::V4(e) if !e.dst.is_broadcast() && !e.dst.is_multicast() => Some(IpAddr::V4(e.dst)),
                     local::Ends::V6(e) if !e.dst.is_multicast() => Some(IpAddr::V6(e.dst)),
                     _ => None,
-                }
-                .filter(|&a| !hosts[host].is_ours(a));
+                };
                 let actions = self.dns_query(sh, from, false, asked, view, &d.payload);
                 self.send_dns(hosts, sh, actions);
             }
@@ -1743,16 +1699,8 @@ impl LanServices {
     /// connection's local address, always: the answers find it by both
     /// ends.
     fn dns_query(&mut self, sh: &Shared, client: SocketAddr, tcp: bool, asked: Option<IpAddr>, view: View, query: &[u8]) -> Vec<Action> {
-        if let Some(replies) = self.mdns.dns_query(sh, client, tcp, view.0, query) {
-            // Held answers come later from the router's own address: the
-            // discovery proxy's domain is not a redirected client's.
-            let mut out = proxy_actions(replies);
-            for a in &mut out {
-                if let Action::Reply { from, .. } = a {
-                    *from = asked;
-                }
-            }
-            return out;
+        if let Some(replies) = self.mdns.dns_query(sh, client, tcp, asked, view.0, query) {
+            return proxy_actions(replies);
         }
         match (tcp, asked) {
             (true, Some(ip)) => self.dns.handle_query_tcp_on(now_ms(), client, ip, view, query),

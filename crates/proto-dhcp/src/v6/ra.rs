@@ -198,6 +198,14 @@ impl Advertiser {
         }
     }
 
+    /// Also speaks for `old`, whose hosts it has now: the prefixes only that
+    /// one had are deprecated.
+    fn take_over(&mut self, old: &Advertiser, now: u64) {
+        for p in old.deprecated.iter().map(|&(p, _)| p).chain(old.cfg.prefixes.iter().copied()) {
+            self.deprecate(p, now);
+        }
+    }
+
     /// The final RA went out.
     pub fn is_done(&self) -> bool {
         self.done
@@ -305,6 +313,24 @@ impl Advertiser {
         f.extend_from_slice(&icmp);
         f
     }
+}
+
+/// Networks changed: `left` are the advertisers no longer on their place (a
+/// port and tag), `there` the ones on each place now. A place with one keeps
+/// its hosts' default route and gets no last RA, which comes from the same
+/// link-local address (the network was renamed, or traded places). Returns
+/// the others, to send theirs.
+pub fn hand_over<P: PartialEq>(left: Vec<(P, Advertiser)>, there: &mut [(P, &mut Advertiser)], now: u64) -> Vec<(P, Advertiser)> {
+    let mut last = Vec::new();
+    for (place, mut old) in left {
+        if let Some((_, new)) = there.iter_mut().find(|(p, _)| *p == place) {
+            new.take_over(&old, now);
+        } else {
+            old.retire(now);
+            last.push((place, old));
+        }
+    }
+    last
 }
 
 /// A prefix an upstream router advertises.

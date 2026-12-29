@@ -559,7 +559,11 @@ clients of a network without its own `domain` are `<hostname>.<domain>`.
 A network with `domain` set (`iot.home.arpa`) serves that domain to its
 DHCP clients, and its reservations and leases resolve there only. Every
 domain in use is local (never forwarded, exempt from rebind protection)
-and has `router.<domain>` = the address of the first network using it.
+and has `router.<domain>` = the address of the first network using it
+(`dns.domain` when no network does: the first network's). A DHCP client that
+calls itself `wpad` or `isatap` gets no name (Windows would take it for its
+web proxy or IPv6 tunnel; a reservation or a `[[dns.host]]` may have it), and
+one with the name of another host gets no AAAA under it.
 Domains may nest (`home.arpa`, `iot.home.arpa`): a name belongs to the
 longest local domain it ends in (`crates/proto-dns` `Zone`). Lab check:
 `LAB_GUEST=1 scripts/lab-test.sh` (guest network `guest.home.arpa`; negative

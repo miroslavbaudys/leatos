@@ -16,6 +16,8 @@
 #   6. a network moved to another VLAN with its addresses unchanged: it joins its multicast
 #      groups there and leaves them on the old VLAN (snooping switches), and so does the WAN
 #      in 5; in 1-4 no "left" report goes out untagged, where home is in the same groups
+#      and its hosts there get its last RA (router lifetime 0), those on the new one its RAs at
+#      once; 6b. renamed, or its VLAN taken by another network in the same save: no last RA
 #   7. second boot, IPv6 from the ISP: the WAN moved to VLAN 848 looks for a router there
 #
 #   scripts/live-net-test.sh
@@ -160,6 +162,22 @@ send "config set network.new43.vlan = 53"
 save
 check "it leaves its groups on VLAN 43" "$SEEN" 1 "^mld lan tag=43 left" 5
 check "and joins them on VLAN 53" "$SEEN" 1 "^mld lan tag=53 joined" 5
+check "its last RA on VLAN 43" "$SEEN" 1 "^ra tag=43 life=0" 5
+check "it advertises itself on VLAN 53 at once" "$SEEN" 1 "^ra tag=53 life=1800" 5
+
+echo "== 6b. new42 renamed, new40 and new41 trade VLANs"
+n=$(count_in "$SEEN" "^ra tag=42 life=1800")
+send "config unset network.new42"
+send 'config set network.things = { ipv4 = "10.42.0.1/24", vlan = 42, zone = "guest" }'
+send "config set network.new40.vlan = 49"
+send "config set network.new41.vlan = 40"
+send "config set network.new40.vlan = 41"
+save
+check "things advertises itself on VLAN 42" "$SEEN" $((n + 1)) "^ra tag=42 life=1800" "$T"
+sleep 4 # a last RA would be here by now
+none "no last RA there: its hosts keep their IPv6" "^ra tag=42 life=0"
+none "none on VLAN 40, now new41's" "^ra tag=40 life=0"
+none "none on VLAN 41, now new40's" "^ra tag=41 life=0"
 
 echo "== 7. IPv6 from the ISP, and the WAN back untagged"
 exec 3>&-

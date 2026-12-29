@@ -824,15 +824,27 @@ direction moved under 1 Mbit/s.
   a network moves and loses IPv6 at once; a new network's RAs never go out untagged; a static WAN
   moved to a VLAN whose gateway has the same address and another MAC pings the new one. MLD reports:
   a moved network or WAN leaves its groups on the old VLAN and joins them on the new one, a removed
-  one never leaves untagged. A second boot takes its IPv6 router from the peer's RA: a WAN moved to
+  one never leaves untagged. The hosts a moved network leaves behind get its last RA and those on
+  the new VLAN its first one at once; a renamed network, or one whose VLAN another takes in the
+  same save, sends none (before 2026-12-29 all three went wrong). A second boot takes its IPv6 router from the peer's RA: a WAN moved to
   another VLAN asks for one there. A network that takes another's subnet in the same save has a
   route to it. A host that advertises 300,000 IPv6 addresses (`scripts/lab/nd-flood.py`; 60,000 on
   an emulated CPU) takes no memory. `INVALID` when the networks were not up as the checks need.
   Negative control `LIVE_NET_SKIP_SAVE=1`. On the code before the fixes (2026-12-28) the last-RA
   checks fail with one core (with 4 it depends on timing), the new networks' with `QEMU_SMP=4`, the
   gateway checks always; the taken subnet has no route and the advertisements take 36 MiB.
+- `scripts/dns-net-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_SMP=4`, `QEMU_NIC=igb`): DNS on
+  several networks, every frame read by `scripts/lab/dns-net-peer.py`: an answer counts only on the
+  VLAN, at the MAC and from the address it was asked on. A `[[route]]` through one network lies
+  around another's subnet; a host with a global IPv6 address asks the router's unique local one, one
+  with a link-local address the link-local one. The config's first network has no port here: the
+  others still get their own `[[dns.host]] networks` names. A name in `dns.domain`, which no network
+  uses. A DHCP client called `wpad` gets no name, one called like a reservation no AAAA under it.
+  Controls inside: a host behind the route, an honest client's A and AAAA, a name asked where it is
+  not seen. Before 2026-12-29 eight checks fail. INVALID when the networks never came up.
 - `scripts/wg-test.sh` (also `LEATOS_ARCH=x86_64`): WireGuard against peers that misbehave
-  (`tools/wg-peer`, on the raw WAN link). `packets`: a message in fragments is counted, a flood of
+  (`tools/wg-peer`, on the raw WAN link). `packets`: a host behind a peer gets its DNS answer from
+  the tunnel address (control: the peer itself), a message in fragments is counted, a flood of
   30,000 handshakes/s (3,000 on an emulated CPU, `WG_TEST_FLOOD`) from one address with a valid
   cookie leaves another peer at least 80 % of its own, malformed inner packets under an outer
   congestion mark crash nothing. `WG_TEST_PART=timers` (4 min): after 180 s a packet starts a
