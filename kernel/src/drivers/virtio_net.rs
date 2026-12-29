@@ -51,7 +51,7 @@
 //! `virtio-drivers` supports MSI-X.
 
 use crate::arch;
-use crate::drivers::Stats;
+use crate::drivers::{Received, Stats};
 use crate::mm::dma::DmaHal;
 use crate::mmio::Region16;
 use crate::net::packet::PacketBuf;
@@ -382,41 +382,39 @@ impl VirtioNet {
 
     /// Take one received packet, if any, and refill the ring. Rings the RX
     /// doorbell when the ring is empty (the end of a batch).
-    pub fn receive(&mut self) -> Option<PacketBuf> {
-        loop {
-            let Some(token) = self.raw.poll_receive() else {
-                if self.rx_unkicked > 0 {
-                    self.kick_rx();
-                }
-                return None;
-            };
-            let mut buf = self.rx_slots[token as usize]
-                .take()
-                .expect("virtio-net: unknown rx token");
-            // SAFETY: same buffer (same storage, same `rx_area_mut` slice) as
-            // passed to `receive_begin` for this token.
-            let done = unsafe { self.raw.receive_complete(token, buf.rx_area_mut()) };
-            let Ok((hdr_len, pkt_len)) = done else {
-                let _ = self.post_rx(buf); // recycle on error
-                continue;
-            };
-            buf.set_rx_range(hdr_len, pkt_len);
-            // Keep the ring full. If the pool is empty, drop this packet and
-            // reuse its buffer: the RX ring must never run dry.
-            match PacketBuf::alloc() {
-                Some(fresh) => {
-                    let _ = self.post_rx(fresh);
-                }
-                None => {
-                    self.stats.rx_dropped_no_buf += 1;
-                    let _ = self.post_rx(buf);
-                    continue;
-                }
+    pub fn receive(&mut self) -> Received<PacketBuf> {
+        let Some(token) = self.raw.poll_receive() else {
+            if self.rx_unkicked > 0 {
+                self.kick_rx();
             }
-            self.stats.rx_packets += 1;
-            self.stats.rx_bytes += pkt_len as u64;
-            return Some(buf);
+            return Received::Empty;
+        };
+        let mut buf = self.rx_slots[token as usize]
+            .take()
+            .expect("virtio-net: unknown rx token");
+        // SAFETY: same buffer (same storage, same `rx_area_mut` slice) as
+        // passed to `receive_begin` for this token.
+        let done = unsafe { self.raw.receive_complete(token, buf.rx_area_mut()) };
+        let Ok((hdr_len, pkt_len)) = done else {
+            let _ = self.post_rx(buf); // recycle on error
+            return Received::Dropped;
+        };
+        buf.set_rx_range(hdr_len, pkt_len);
+        // Keep the ring full. If the pool is empty, drop this packet and
+        // reuse its buffer: the RX ring must never run dry.
+        match PacketBuf::alloc() {
+            Some(fresh) => {
+                let _ = self.post_rx(fresh);
+            }
+            None => {
+                self.stats.rx_dropped_no_buf += 1;
+                let _ = self.post_rx(buf);
+                return Received::Dropped;
+            }
         }
+        self.stats.rx_packets += 1;
+        self.stats.rx_bytes += pkt_len as u64;
+        Received::Frame(buf)
     }
 
     /// Free buffers of completed transmissions.

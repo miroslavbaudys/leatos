@@ -241,6 +241,7 @@ crates/backup        full backup file: config with secrets + leases
 crates/devtree       device tree reader (aarch64)
 crates/disk-health   one health model for every disk
 crates/ata, crates/nvme  the commands and health logs of SATA and NVMe disks
+crates/nic-common    what the Ethernet drivers decide alike (stuck TX, link speed)
 crates/rtl8168       RTL8111H registers and descriptors
 crates/bcm2711-pcie  the CM4's PCIe host controller: registers, windows
 crates/pcf85063, crates/emc2301  the CM4 IO board's RTC and fan controller

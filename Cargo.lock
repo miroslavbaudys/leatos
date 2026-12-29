@@ -1059,6 +1059,7 @@ dependencies = [
  "install-image",
  "linked_list_allocator",
  "miniz_oxide",
+ "nic-common",
  "nvme",
  "pcf85063",
  "proto-dhcp",
@@ -1195,6 +1196,10 @@ dependencies = [
  "num-traits",
  "zeroize",
 ]
+
+[[package]]
+name = "nic-common"
+version = "0.1.0"
 
 [[package]]
 name = "nix"

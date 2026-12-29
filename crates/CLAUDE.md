@@ -350,6 +350,10 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
 - `bcm2711-pcie`: the CM4's PCIe host controller (`kernel/src/drivers/bcm2711_pcie.rs`): register
   offsets, inbound / outbound window and root port values, which functions config space may be
   asked for (others hang the controller). No fuzz target: its input is the device tree's windows.
+- `nic-common`: what the Ethernet drivers decide alike: `poll` (descriptors per round, dropped ones
+  count), `TxWatch` (a transmitter that stopped), `DropCounter` (clears or wraps), `bcm_link` (a
+  Broadcom PHY's link and speed, `None` = not known now). No fuzz target: every PHY status value is
+  a host test.
 - `rtl8168`: the Realtek RTL8111H (`kernel/src/drivers/rtl8168.rs`, docs/realtek-nic.md): register
   offsets and bits, `model` (version check), descriptor words (`rx_give`, `tx_give`, `rx_frame` =
   a length only for a whole, good frame that fits), PHY access words, link byte, missed-frame

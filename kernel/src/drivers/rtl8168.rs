@@ -38,7 +38,7 @@
 //! (tested on the chip), so no event is lost; its one read makes sure the
 //! clearing has reached the chip before the last look at the rings.
 
-use crate::drivers::Stats;
+use crate::drivers::{Received, Stats};
 use crate::mm::dma::{self, DmaRegion};
 use crate::mmio::Region;
 use crate::net::packet::{PacketBuf, RX_AREA};
@@ -47,6 +47,7 @@ use crate::{arch, println, timer};
 use ::rtl8168::{self as chip, DESC_LEN, DESC_OWN, Rx, reg};
 use alloc::boxed::Box;
 use core::time::Duration;
+use nic_common::TxWatch;
 
 const RX_RING: usize = 256;
 /// In practice the byte limit binds first.
@@ -115,10 +116,8 @@ pub struct Rtl8168 {
     tx_unkicked: bool,
     /// `timer::ticks` at the last doorbell.
     tx_kicked_at: u64,
-    /// Frames reaped so far, and the value at the last [`Self::check_tx`]
-    /// if frames were in flight then.
-    tx_reaped: u64,
-    tx_checked: Option<u64>,
+    /// For [`Self::check_tx`].
+    tx_watch: TxWatch,
     mac: [u8; 6],
     link_reported: Option<(bool, u32, bool)>,
     /// With MSI-X: masked since the last interrupt ([`Self::unmask_irq`]),
@@ -210,8 +209,7 @@ impl Rtl8168 {
             tx_inflight_bytes: 0,
             tx_unkicked: false,
             tx_kicked_at: 0,
-            tx_reaped: 0,
-            tx_checked: None,
+            tx_watch: TxWatch::default(),
             mac: [0; 6],
             link_reported: None,
             masked: false,
@@ -290,7 +288,8 @@ impl Rtl8168 {
             self.tx_slots[i] = None;
         }
         (self.tx_next, self.tx_clean, self.tx_inflight_bytes) = (0, 0, 0);
-        (self.tx_unkicked, self.tx_checked) = (false, None);
+        self.tx_unkicked = false;
+        self.tx_watch.restarted();
         for i in 0..RX_RING {
             if let Some(buf) = self.rx_slots[i].take() {
                 self.give_rx(i, buf);
@@ -406,11 +405,15 @@ impl Rtl8168 {
     fn check_tx(&mut self, link_up: bool) {
         self.reap_tx();
         let waiting = link_up && self.tx_inflight() > 0;
-        if waiting && self.tx_checked == Some(self.tx_reaped) {
-            println!("  rtl8168         : TX made no progress for a second, {} frames lost: restarted", self.tx_inflight());
+        if self.tx_watch.stuck(waiting) {
+            if let Some(n) = self.tx_watch.report() {
+                println!(
+                    "  rtl8168         : TX made no progress for a second, {} frames lost: restarted ({n})",
+                    self.tx_inflight()
+                );
+            }
             self.restart();
-        } else {
-            self.tx_checked = waiting.then_some(self.tx_reaped);
+            self.stats.tx_restarts += 1;
         }
     }
 
@@ -505,41 +508,41 @@ impl Rtl8168 {
             .write32(i * DESC_LEN, chip::rx_give(RX_AREA, i == RX_RING - 1));
     }
 
-    /// Take one received frame, if any, and refill its descriptor.
-    pub fn receive(&mut self) -> Option<PacketBuf> {
-        loop {
-            let i = self.rx_next;
-            let done = chip::rx_frame(self.rx_ring.read32(i * DESC_LEN), RX_AREA)?;
-            arch::cpu::dma_barrier(); // OWN before the frame
-            let mut buf = self.rx_slots[i].take().expect("rtl8168: empty rx slot");
-            self.rx_next = (i + 1) % RX_RING;
-            let Rx::Frame(len) = done else {
-                self.give_rx(i, buf);
-                continue;
-            };
-            let Some(fresh) = PacketBuf::alloc() else {
-                // The pool is empty: drop the frame, keep the ring full.
-                self.stats.rx_dropped_no_buf += 1;
-                self.give_rx(i, buf);
-                continue;
-            };
-            self.give_rx(i, fresh);
-            dma::from_device(buf.rx_area_mut().as_ptr(), len);
-            buf.set_rx_range(0, len);
-            self.stats.rx_packets += 1;
-            self.stats.rx_bytes += len as u64;
-            return Some(buf);
-        }
+    /// Take the next received frame, if any, and refill its descriptor.
+    pub fn receive(&mut self) -> Received<PacketBuf> {
+        let i = self.rx_next;
+        let Some(done) = chip::rx_frame(self.rx_ring.read32(i * DESC_LEN), RX_AREA) else {
+            return Received::Empty;
+        };
+        arch::cpu::dma_barrier(); // OWN before the frame
+        let mut buf = self.rx_slots[i].take().expect("rtl8168: empty rx slot");
+        self.rx_next = (i + 1) % RX_RING;
+        let Rx::Frame(len) = done else {
+            self.give_rx(i, buf);
+            return Received::Dropped;
+        };
+        let Some(fresh) = PacketBuf::alloc() else {
+            // The pool is empty: drop the frame, keep the ring full.
+            self.stats.rx_dropped_no_buf += 1;
+            self.give_rx(i, buf);
+            return Received::Dropped;
+        };
+        self.give_rx(i, fresh);
+        dma::from_device(buf.rx_area_mut().as_ptr(), len);
+        buf.set_rx_range(0, len);
+        self.stats.rx_packets += 1;
+        self.stats.rx_bytes += len as u64;
+        Received::Frame(buf)
     }
 
     /// Free buffers of completed transmissions; ring again if frames are
     /// left (module docs).
     pub fn reap_tx(&mut self) {
-        let before = self.tx_reaped;
+        let before = self.tx_watch.completed();
         while self.tx_clean != self.tx_next {
             let i = self.tx_clean;
             if self.tx_ring.read32(i * DESC_LEN) & DESC_OWN != 0 {
-                if self.tx_reaped != before
+                if self.tx_watch.completed() != before
                     || timer::ticks().wrapping_sub(self.tx_kicked_at) > timer::duration_to_ticks(REKICK)
                 {
                     self.tx_unkicked = true;
@@ -551,7 +554,7 @@ impl Rtl8168 {
             let buf = self.tx_slots[i].take().expect("rtl8168: empty tx slot");
             self.tx_inflight_bytes -= buf.len();
             self.tx_clean = (i + 1) % TX_RING;
-            self.tx_reaped += 1;
+            self.tx_watch.complete();
             // `buf` drops here and returns to the pool.
         }
     }

@@ -28,13 +28,14 @@
 //! mDNS needs it: GENET's filter holds 17 exact addresses, no hash), as
 //! igb's multicast-promiscuous; the forwarder drops frames for other MACs.
 
-use crate::drivers::Stats;
+use crate::drivers::{Received, Stats};
 use crate::mmio::Region;
 use crate::net::packet::{self, PacketBuf, RX_AREA};
 use crate::platform::{GenetInfo, PhyMode};
-use crate::{arch, timer};
+use crate::{arch, println, timer};
 use alloc::boxed::Box;
 use core::time::Duration;
+use nic_common::{BMSR, BMSR_LINK, TxWatch};
 
 const REGS_LEN: usize = 0x1_0000;
 
@@ -117,9 +118,13 @@ const TDMA_WRITE_PTR: usize = 0x2c;
 // In the DMA engine's registers:
 const DMA_RING_CFG: usize = 0x00;
 const DMA_CTRL: usize = 0x04;
+const DMA_STATUS: usize = 0x08;
+const DMA_DISABLED: u32 = 1 << 0;
 const DMA_SCB_BURST_SIZE: usize = 0x0c;
 const DMA_EN: u32 = 1 << 0;
 const DEFAULT_RING: u32 = 16;
+/// `DMA_CTRL`: the default ring and the engine on.
+const RING_EN: u32 = (1 << (DEFAULT_RING + 1)) | DMA_EN;
 
 // Descriptor length / status word.
 const DESC_LEN_SHIFT: u32 = 16;
@@ -156,17 +161,13 @@ const MIN_FRAME: usize = 60;
 
 // Standard PHY registers (IEEE 802.3 clause 22) and Broadcom's.
 const BMCR: u8 = 0;
-const BMSR: u8 = 1;
 const PHY_ID1: u8 = 2;
 const PHY_ID2: u8 = 3;
 const ANAR: u8 = 4;
-const ANLPAR: u8 = 5;
 const CTRL1000: u8 = 9;
-const STAT1000: u8 = 10;
 const BMCR_RESET: u16 = 1 << 15;
 const BMCR_AN_ENABLE: u16 = 1 << 12;
 const BMCR_AN_RESTART: u16 = 1 << 9;
-const BMSR_LINK: u16 = 1 << 2;
 /// 10/100 half and full, selector 802.3; no pause (no flow control).
 const ANAR_ALL: u16 = 0x01e1;
 const CTRL1000_ALL: u16 = 0x0300;
@@ -256,11 +257,14 @@ pub struct Genet {
     tx_inflight_bytes: usize,
     /// Frames queued since the last `TDMA_PROD_INDEX` write.
     tx_unkicked: usize,
+    tx_watch: TxWatch,
     mac: [u8; 6],
     /// Last reported link state (for [`Self::link_changed`]).
     link_reported: Option<(bool, u32, bool)>,
     /// A `BMSR` read was started for the next [`Self::link_changed`].
     link_read: bool,
+    /// The last reading of the link failed (logged once).
+    link_unknown: bool,
     /// RX frames the hardware dropped (no descriptor), last reading.
     discards_last: u16,
     pub phy_id: u32,
@@ -293,9 +297,11 @@ impl Genet {
             tx_clean: 0,
             tx_inflight_bytes: 0,
             tx_unkicked: 0,
+            tx_watch: TxWatch::default(),
             mac: [0; 6],
             link_reported: None,
             link_read: false,
+            link_unknown: false,
             discards_last: 0,
             phy_id: 0,
             stats: Stats::default(),
@@ -331,9 +337,8 @@ impl Genet {
         g.stop_dma();
         g.init_rx()?;
         g.init_tx();
-        let ring_en = (1 << (DEFAULT_RING + 1)) | DMA_EN;
-        g.regs.write32(TDMA_REGS + DMA_CTRL, ring_en);
-        g.regs.modify32(RDMA_REGS + DMA_CTRL, |c| c | ring_en);
+        g.regs.write32(TDMA_REGS + DMA_CTRL, RING_EN);
+        g.regs.modify32(RDMA_REGS + DMA_CTRL, |c| c | RING_EN);
 
         g.phy_init(info.phy_mode)?;
         // Receiver and transmitter on at 1 Gbit/s full duplex; the speed
@@ -422,6 +427,50 @@ impl Genet {
         self.regs.write32(TDMA_REGS + DMA_RING_CFG, 1 << DEFAULT_RING);
     }
 
+    /// Start the transmitter again after it stopped; the receiver runs on.
+    /// Frames in flight are lost. `false`: its DMA did not stop, so it may
+    /// still read the buffers; they stay lent to it, and with frames in
+    /// flight a later check tries again.
+    fn restart_tx(&mut self) -> bool {
+        self.regs.modify32(UMAC_CMD, |c| c & !CMD_TX_EN);
+        busy_wait(Duration::from_millis(2)); // it stops after a whole frame
+        self.regs.modify32(TDMA_REGS + DMA_CTRL, |c| c & !DMA_EN);
+        let end = timer::uptime() + Duration::from_millis(5);
+        while self.regs.read32(TDMA_REGS + DMA_STATUS) & DMA_DISABLED == 0 {
+            if timer::uptime() > end {
+                return false;
+            }
+            core::hint::spin_loop();
+        }
+        self.regs.write32(UMAC_TX_FLUSH, 1);
+        busy_wait(Duration::from_micros(10));
+        self.regs.write32(UMAC_TX_FLUSH, 0);
+        for slot in self.tx_slots.iter_mut() {
+            *slot = None;
+        }
+        (self.tx_inflight_bytes, self.tx_unkicked) = (0, 0);
+        self.init_tx();
+        self.regs.write32(TDMA_REGS + DMA_CTRL, RING_EN);
+        self.regs.modify32(UMAC_CMD, |c| c | CMD_TX_EN);
+        self.tx_watch.restarted();
+        self.stats.tx_restarts += 1;
+        true
+    }
+
+    /// Frames in flight that made no progress since the last call, with
+    /// the link up: say so and restart the transmitter.
+    fn check_tx(&mut self, link_up: bool) {
+        self.reap_tx();
+        let inflight = self.tx_prod.wrapping_sub(self.tx_clean);
+        if self.tx_watch.stuck(link_up && inflight > 0) {
+            let restarted = self.restart_tx();
+            if let Some(n) = self.tx_watch.report() {
+                let what = if restarted { "restarted" } else { "its DMA does not stop, trying again" };
+                println!("  genet           : TX made no progress for a second, {inflight} frames waiting: {what} ({n})");
+            }
+        }
+    }
+
     fn mdio_start(&mut self, cmd: u32) {
         self.regs.write32(MDIO_CMD, cmd);
         self.regs.write32(MDIO_CMD, cmd | MDIO_START_BUSY);
@@ -490,32 +539,6 @@ impl Genet {
         Ok(())
     }
 
-    /// (link up, Mbit/s, full duplex) from the PHY: the link bit latches
-    /// low, so `BMSR` is read twice; the speed is the best both ends
-    /// advertise (1000BASE-T status, then the 10/100 abilities).
-    fn link(&mut self) -> (bool, u32, bool) {
-        let _ = self.phy_read(BMSR);
-        let up = self.phy_read(BMSR).is_some_and(|s| s & BMSR_LINK != 0);
-        if !up {
-            return (false, 0, false);
-        }
-        let adv = self.phy_read(CTRL1000).unwrap_or(0);
-        let lpa = self.phy_read(STAT1000).unwrap_or(0) >> 2;
-        if adv & lpa & 0x0200 != 0 {
-            return (true, 1000, true);
-        }
-        if adv & lpa & 0x0100 != 0 {
-            return (true, 1000, false);
-        }
-        let c = self.phy_read(ANAR).unwrap_or(0) & self.phy_read(ANLPAR).unwrap_or(0);
-        match c {
-            c if c & 0x0100 != 0 => (true, 100, true),
-            c if c & 0x0080 != 0 => (true, 100, false),
-            c if c & 0x0040 != 0 => (true, 10, true),
-            _ => (true, 10, false),
-        }
-    }
-
     /// The link state, if it changed since the last call; a new link also
     /// sets the MAC's speed and duplex and tells the RGMII block.
     ///
@@ -523,7 +546,10 @@ impl Genet {
     /// holds the port's lock): each call starts a `BMSR` read and the next
     /// one, a second later, collects it. The link bit latches low, so one
     /// read shows any drop since the last, however short; only then, or
-    /// with the link down, is the PHY read here and waited for.
+    /// with the link down, is the PHY read here and waited for. A failed
+    /// read changes nothing: the next call asks again.
+    ///
+    /// Also restarts a stuck transmitter.
     pub fn link_changed(&mut self) -> Option<(bool, u32, bool)> {
         let still_up = core::mem::take(&mut self.link_read) && {
             let c = self.regs.read32(MDIO_CMD);
@@ -531,8 +557,20 @@ impl Genet {
         };
         let l = match self.link_reported {
             Some(l) if still_up => l,
-            _ => self.link(),
+            _ => match nic_common::bcm_link(|r| self.phy_read(r)) {
+                Some(l) => {
+                    self.link_unknown = false;
+                    l
+                }
+                None => {
+                    if !core::mem::replace(&mut self.link_unknown, true) {
+                        println!("  genet           : link state not readable from the PHY, asking again");
+                    }
+                    return None;
+                }
+            },
         };
+        self.check_tx(l.0);
         if l.0 {
             self.mdio_start(self.read_cmd(BMSR));
             self.link_read = true;
@@ -602,49 +640,47 @@ impl Genet {
         }
     }
 
-    /// Take one received frame, if any, and refill its descriptor.
-    pub fn receive(&mut self) -> Option<PacketBuf> {
-        loop {
+    /// Take the next received frame, if any, and refill its descriptor.
+    pub fn receive(&mut self) -> Received<PacketBuf> {
+        if self.rx_cons == self.rx_prod {
+            self.rx_prod = self.regs.read32(RDMA_RING + RDMA_PROD_INDEX) as u16;
             if self.rx_cons == self.rx_prod {
-                self.rx_prod = self.regs.read32(RDMA_RING + RDMA_PROD_INDEX) as u16;
-                if self.rx_cons == self.rx_prod {
-                    return None;
-                }
+                return Received::Empty;
             }
-            arch::cpu::dma_barrier(); // the index before the frame it counts
-            let i = usize::from(self.rx_cons) % RING;
-            let status = self.regs.read32(RX_DESC + i * DESC);
-            let len = ((status >> DESC_LEN_SHIFT) & DESC_LEN_MASK) as usize;
-            let mut buf = self.rx_slots[i].take().expect("genet: empty rx slot");
-            self.rx_cons = self.rx_cons.wrapping_add(1);
-            self.rx_unflushed += 1;
-            let whole = status & (DESC_SOP | DESC_EOP) == DESC_SOP | DESC_EOP;
-            let good = whole && status & DESC_RX_ERRORS == 0 && len > RX_PAD && len <= RX_BUF;
-            let fresh = if good { PacketBuf::alloc() } else { None };
-            let Some(fresh) = fresh else {
-                // Bad frame, or the pool is empty: drop it, reuse the buffer.
-                if good {
-                    self.stats.rx_dropped_no_buf += 1;
-                }
-                self.give_rx(i, buf);
-                if self.rx_unflushed >= RX_BATCH {
-                    self.flush_rx();
-                }
-                continue;
-            };
-            // Lines fetched while the device wrote hold stale bytes. The
-            // barrier is `give_rx`'s, for both buffers.
-            let area = buf.rx_area_mut();
-            arch::cpu::dma_from_device_start(area.as_ptr(), len);
-            self.give_rx(i, fresh);
+        }
+        arch::cpu::dma_barrier(); // the index before the frame it counts
+        let i = usize::from(self.rx_cons) % RING;
+        let status = self.regs.read32(RX_DESC + i * DESC);
+        let len = ((status >> DESC_LEN_SHIFT) & DESC_LEN_MASK) as usize;
+        let mut buf = self.rx_slots[i].take().expect("genet: empty rx slot");
+        self.rx_cons = self.rx_cons.wrapping_add(1);
+        self.rx_unflushed += 1;
+        let whole = status & (DESC_SOP | DESC_EOP) == DESC_SOP | DESC_EOP;
+        let good = whole && status & DESC_RX_ERRORS == 0 && len > RX_PAD && len <= RX_BUF;
+        let fresh = if good { PacketBuf::alloc() } else { None };
+        let Some(fresh) = fresh else {
+            // Bad frame, or the pool is empty: drop it, reuse the buffer.
+            if good {
+                self.stats.rx_dropped_no_buf += 1;
+            }
+            self.give_rx(i, buf);
             if self.rx_unflushed >= RX_BATCH {
                 self.flush_rx();
             }
-            buf.set_rx_range(RX_PAD, len - RX_PAD);
-            self.stats.rx_packets += 1;
-            self.stats.rx_bytes += (len - RX_PAD) as u64;
-            return Some(buf);
+            return Received::Dropped;
+        };
+        // Lines fetched while the device wrote hold stale bytes. The
+        // barrier is `give_rx`'s, for both buffers.
+        let area = buf.rx_area_mut();
+        arch::cpu::dma_from_device_start(area.as_ptr(), len);
+        self.give_rx(i, fresh);
+        if self.rx_unflushed >= RX_BATCH {
+            self.flush_rx();
         }
+        buf.set_rx_range(RX_PAD, len - RX_PAD);
+        self.stats.rx_packets += 1;
+        self.stats.rx_bytes += (len - RX_PAD) as u64;
+        Received::Frame(buf)
     }
 
     /// Free the buffers of frames the device has sent.
@@ -655,6 +691,7 @@ impl Genet {
             let buf = self.tx_slots[i].take().expect("genet: empty tx slot");
             self.tx_inflight_bytes -= buf.len();
             self.tx_clean = self.tx_clean.wrapping_add(1);
+            self.tx_watch.complete();
         }
     }
 

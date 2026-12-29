@@ -1,0 +1,11 @@
+[package]
+name = "nic-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What the Ethernet drivers decide alike: receive budget, transmit watch, drop counters, PHY speed; sans-IO."
+
+[dependencies]
+
+[lints]
+workspace = true

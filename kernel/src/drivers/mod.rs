@@ -45,6 +45,7 @@ pub mod watchdog;
 use crate::net::packet::PacketBuf;
 use crate::pci::{Pci, PciDevice};
 use alloc::boxed::Box;
+pub use nic_common::Received;
 use alloc::string::String;
 use alloc::vec::Vec;
 use alloc::{format, vec};
@@ -59,6 +60,8 @@ pub struct Stats {
     pub rx_missed: u64,
     pub tx_packets: u64,
     pub tx_bytes: u64,
+    /// Restarts after the transmitter stopped (`nic_common::TxWatch`).
+    pub tx_restarts: u64,
 }
 
 /// A supported NIC. Same contract for every model: pull-based TX
@@ -201,7 +204,9 @@ impl Nic {
         }
     }
 
-    /// Link state if it changed since the last call (polled, ~1/s).
+    /// Link state if it changed since the last call (polled, ~1/s). The
+    /// physical NICs also check here that frames go out, and restart if not
+    /// ([`Stats::tx_restarts`]).
     pub fn link_changed(&mut self) -> Option<(bool, u32, bool)> {
         match self {
             Self::Virtio(_) => None,
@@ -256,7 +261,9 @@ impl Nic {
         }
     }
 
-    pub fn receive(&mut self) -> Option<PacketBuf> {
+    /// Take one descriptor off the receive ring (`nic_common::poll` in a
+    /// loop, which also bounds the drops).
+    pub fn receive(&mut self) -> Received<PacketBuf> {
         match self {
             Self::Virtio(n) => n.receive(),
             Self::Igb(n) => n.receive(),

@@ -50,6 +50,7 @@ traffic.workspace = true
 unifi-control.workspace = true
 unifi-proto.workspace = true
 bcm2711-pcie.workspace = true
+nic-common.workspace = true
 rtl8168.workspace = true
 proto-http.workspace = true
 config.workspace = true

@@ -843,6 +843,14 @@ direction moved under 1 Mbit/s.
   Negative control `LIVE_NET_SKIP_SAVE=1`. On the code before the fixes (2026-12-28) the last-RA
   checks fail with one core (with 4 it depends on timing), the new networks' with `QEMU_SMP=4`, the
   gateway checks always; the taken subnet has no route and the advertisements take 36 MiB.
+- `scripts/nic-test.sh` (igb; also `LEATOS_ARCH=x86_64`, `QEMU_SMP=1`, `QEMU_ACCEL=tcg`;
+  `scripts/matrix/nic.txt` runs them all): a card that stops sending. Both ports go silent after
+  300 frames (`igb_tx_stall=`) while a LAN host pings the router and uploads through it; each must
+  be noticed, restarted and send again within 3.5 s, as fast as before (so its interrupts work too),
+  with one line in the log. INVALID when a card did not stop. Negative control `NIC_TEST_WATCH=0`:
+  no check, both stay silent, FAIL. 2026-12-29: silent for 1.2 to 1.6 s in QEMU; on a real card
+  the link takes some seconds more to come back. Not covered: the Realtek card's and the Pi's own
+  port's restart (no QEMU model).
 - `scripts/datapath-test.sh` (four cores by default; also `LEATOS_ARCH=x86_64`, `QEMU_NIC=igb`):
   what the datapath may let through for a moment, on the wire (`scripts/lab/datapath-peer.py`). A
   guest's IP fragment with another network's source address does not join that host's datagram

@@ -44,6 +44,7 @@ unifi-control = { path = "crates/unifi-control" }
 pcf85063 = { path = "crates/pcf85063" }
 emc2301 = { path = "crates/emc2301" }
 bcm2711-pcie = { path = "crates/bcm2711-pcie" }
+nic-common = { path = "crates/nic-common" }
 rtl8168 = { path = "crates/rtl8168" }
 connection-quality = { path = "crates/connection-quality" }
 traffic = { path = "crates/traffic" }

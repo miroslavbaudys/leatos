@@ -1,0 +1,25 @@
+# The Ethernet drivers (drivers/{igb,genet,rtl8168,virtio_net}.rs, crates/nic-common) and the receive
+# loop above them (net/stack.rs). Realtek and GENET need the hardware.
+#   scripts/test-matrix.sh -j 4 scripts/matrix/nic.txt
+nic              scripts/nic-test.sh
+nic-control      fails=FAIL NIC_TEST_WATCH=0 scripts/nic-test.sh
+nic-x86          LEATOS_ARCH=x86_64 scripts/nic-test.sh
+nic-tcg-smp1     QEMU_ACCEL=tcg QEMU_SMP=1 scripts/nic-test.sh
+smoke                scripts/smoke-test.sh
+smoke-igb            QEMU_NIC=igb scripts/smoke-test.sh
+smoke-igb-x86        LEATOS_ARCH=x86_64 QEMU_NIC=igb scripts/smoke-test.sh
+smoke-pi             SMOKE_CASES=raspi scripts/smoke-test.sh
+lab-igb              LAB_SHAPE_KBIT=0 QEMU_NIC=igb QEMU_SMP=4 scripts/lab-test.sh
+lab-igb-tcg-dma      LAB_SHAPE_KBIT=0 QEMU_ACCEL=tcg QEMU_NIC=igb LAB_ROUTER_ARGS=dma_uncached=1 scripts/lab-test.sh
+lab-x86-igb          LAB_SHAPE_KBIT=0 LEATOS_ARCH=x86_64 QEMU_SMP=4 QEMU_NIC=igb scripts/lab-test.sh
+lab                  LAB_SHAPE_KBIT=0 QEMU_SMP=4 scripts/lab-test.sh
+ports-igb            LAB_SHAPE_KBIT=0 LAB_PORTS=1 QEMU_NIC=igb scripts/lab-test.sh
+ports-x86            LAB_SHAPE_KBIT=0 LAB_PORTS=1 LEATOS_ARCH=x86_64 scripts/lab-test.sh
+guest-igb            LAB_SHAPE_KBIT=0 LAB_GUEST=1 QEMU_NIC=igb QEMU_SMP=4 scripts/lab-test.sh
+ipv6-igb             LAB_SHAPE_KBIT=0 LAB_IPV6=1 QEMU_NIC=igb scripts/lab-test.sh
+flood solo                LAB_FLOOD=1 scripts/lab-test.sh
+live-net-igb         QEMU_NIC=igb scripts/live-net-test.sh
+live-net-x86         LEATOS_ARCH=x86_64 scripts/live-net-test.sh
+datapath             scripts/datapath-test.sh
+datapath-igb-x86     LEATOS_ARCH=x86_64 QEMU_NIC=igb scripts/datapath-test.sh
+upgrade-igb          QEMU_NIC=igb scripts/upgrade-test.sh

@@ -44,7 +44,8 @@ Keep them current when you change what they describe; keep this file to the map 
   docs/install.md), `disk-health` + `ata` (disk health, docs/disk-health.md), `nvme` (M20: NVMe
   commands, queues, Identify, health logs), `pcf85063` (the CM4 IO board's RTC),
   `emc2301` (its fan controller),
-  `bcm2711-pcie` (the CM4's PCIe host controller, docs/raspberry-pi.md step 5), `rtl8168`
+  `bcm2711-pcie` (the CM4's PCIe host controller, docs/raspberry-pi.md step 5), `nic-common`
+  (what the Ethernet drivers decide alike), `rtl8168`
   (RTL8111H registers and descriptors, docs/realtek-nic.md), `connection-quality`
   (connection problems and their cause, docs/connection-quality.md), `traffic` (traffic per
   device, docs/traffic.md), `unifi-*` (UniFi devices without a controller, docs/unifi-devices.md:
@@ -207,7 +208,7 @@ Keep them current when you change what they describe; keep this file to the map 
   `scripts/lab-test.sh` (+ `LAB_*` modes), feature tests `store-`, `lease-`, `cli-`, `console-`,
   `pppoe-`, `vlan-`, `live-net-`, `upgrade-`, `persist-`, `install-`, `data-`, `enlarge-`, `holdover-`,
   `backup-`, `unifi-`, `mgmt-`, `dot-`, `trial-`, `wan-only-test.sh`, `connection-test.sh`,
-  `wg-test.sh`, `dns-net-test.sh`, `datapath-test.sh`, `blocklist-test.sh`; `bufferbloat.sh`,
+  `wg-test.sh`, `dns-net-test.sh`, `datapath-test.sh`, `nic-test.sh`, `blocklist-test.sh`; `bufferbloat.sh`,
   `soak-test.sh`; fuzzing `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.
 - apu4:
   - `scripts/build-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE | --backup FILE]

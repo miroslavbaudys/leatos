@@ -23,7 +23,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | MSI receivers (`arch/aarch64/msi.rs`), MSI-X, `pci.rs` | the row above, lab with `QEMU_NIC=igb QEMU_SMP=4`; smoke control `QEMU_ACCEL=tcg QEMU_GIC=3` (no receiver) must fail; the BCM2711's only on the board |
 | device tree (`crates/devtree`, `platform/dtb.rs`), aarch64 boot, spin table, PM power | smoke (HVF; TCG `QEMU_GIC=2`; `SMOKE_CASES=raspi` and its controls), `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64` smoke, aarch64 upgrade-test; fuzz `dtb` |
 | x86 boot, linker scripts | `LEATOS_BOOT=limine scripts/smoke-test.sh` |
-| igb driver, datapath | smoke + lab with `QEMU_NIC=igb` |
+| igb driver, `crates/nic-common`, datapath | smoke + lab with `QEMU_NIC=igb`; `nic-test.sh` (also x86_64, `QEMU_SMP=1`, TCG) and its control `NIC_TEST_WATCH=0` |
 | Realtek driver (`drivers/rtl8168.rs`, `crates/rtl8168`) | no QEMU model: the Proxmox host's free port passed through (docs/realtek-nic.md §7, §10); fuzz `rtl8168` |
 | datapath, VLAN, zones, services | `LAB_GUEST=1` (also `QEMU_SMP=4`, `QEMU_NIC=igb`, x86_64, TCG) |
 | datapath, ports, tasks, NICs | `LAB_PORTS=1` (also `QEMU_SMP=4`, `QEMU_NIC=igb`, x86_64) |

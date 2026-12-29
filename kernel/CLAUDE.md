@@ -212,7 +212,14 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
     completions `tx_moderation_us` (`EITR1`, `set_tx_itr_us`, only with a TX vector); a save →
     `PortShared::rx_moderation_us` / `tx_moderation_us` → the link poll writes them within a
     second; `/api/status` `interfaces[].rx_moderation_us` / `tx_moderation_us`, `port_names`.
-  - NIC drops `MPC` + `RQDPC0` → `/api/status` `rx_missed`.
+  - NIC drops `MPC` + `RQDPC0` → `/api/status` `rx_missed` (`RQDPC0` runs on on the i210 / i211,
+    cleared by reading on the 82576: `nic_common::DropCounter`).
+  - i210 / i211: the boot log says whether the PHY's clock (PLL) is set up (an erratum; no repair).
+- All drivers: `receive` takes one descriptor per call, dropped or not (`nic_common::poll` bounds a
+  round). igb, genet, rtl8168: `check_tx` once a second (`nic_common::TxWatch`), frames in flight and
+  none sent with the link up → a line in the log and a restart (`Stats::tx_restarts`, whose change
+  makes the link poll wake the sender). igb resets the card (link down for seconds), genet restarts
+  only its TX DMA. Test options `igb_tx_stall=`, `igb_tx_watch=0` (`scripts/nic-test.sh`).
 - `rtl8168.rs`: Realtek RTL8111H (docs/realtek-nic.md; registers in `crates/rtl8168`), other chips
   of PCI ID 10ec:8168 refused by version. No tail register: `OWN` written last, one `TX_POLL`
   doorbell per batch, rung again by `reap_tx` while frames are left (it can be lost). `TX_CONFIG`
@@ -234,8 +241,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   when it changes); one RX / TX ring (16); packet buffers lent with
   `arch::cpu::dma_to_device` / `dma_from_device` (non-coherent DMA, on CPU addresses; the
   pool's slab is cache-line aligned, checked against `arch::cpu::dcache_line`); PHY over MDIO
-  (BCM54210PE, RGMII delays as Linux sets them; while the link is up its check starts a read and
-  the next one collects it, never waiting);
+  (BCM54210PE, RGMII delays as Linux sets them; `nic_common::bcm_link`: the speed the PHY reports, a
+  failed read = asked again; while the link is up its check starts a read and the next one collects
+  it, never waiting);
   RX interrupt level SPI (MBDONE), TX reaped by the next flush; while TX is blocked also on RX
   interrupts and every 1 ms (`Nic::irq_reports_tx`, `Port::tx_blocked`).
 - `bcm2835_i2c.rs`: the BCM2711's BSC I2C master for the CM4 IO board's RTC (`src/rtc.rs`) and fan

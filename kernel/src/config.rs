@@ -1194,6 +1194,18 @@ pub fn cpu_mhz() -> Option<u32> {
     Some(get().system.cpu_mhz).filter(|&m| m != 0)
 }
 
+/// `igb_tx_stall=N`: an igb port stops sending after N frames, until it is
+/// restarted (a test of `Igb::check_tx`).
+pub fn igb_tx_stall() -> Option<u64> {
+    arg_u64(bootargs(), "igb_tx_stall")
+}
+
+/// `igb_tx_watch=0`: a stuck igb port is not restarted (that test's
+/// negative control).
+pub fn igb_tx_watch() -> bool {
+    arg_u64(bootargs(), "igb_tx_watch") != Some(0)
+}
+
 /// `dma_uncached=1`: treat PCI DMA as not coherent, as on the CM4 (a test
 /// of that path in QEMU, TCG only: docs/raspberry-pi.md step 5).
 pub fn dma_uncached() -> bool {

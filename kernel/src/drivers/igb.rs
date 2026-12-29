@@ -36,7 +36,7 @@
 //! limit full). Otherwise completions are reaped on the next flush, and
 //! no transmitted packet raises an interrupt.
 
-use crate::drivers::Stats;
+use crate::drivers::{Received, Stats};
 use crate::mm::dma::{self, DmaRegion};
 use crate::mmio::Region;
 use crate::net::packet::{PacketBuf, RX_AREA};
@@ -44,6 +44,7 @@ use crate::pci::PciDevice;
 use crate::{arch, println, timer};
 use alloc::boxed::Box;
 use core::time::Duration;
+use nic_common::{DropCounter, TxWatch};
 
 /// RX descriptors. One is always held back (`RDT` never reaches `RDH`), so
 /// the device owns at most `RX_RING - 1` buffers. Sized for RX moderation:
@@ -94,7 +95,8 @@ const SRRCTL0: usize = 0xc00c;
 const RDH0: usize = 0xc010;
 const RDT0: usize = 0xc018;
 const RXDCTL0: usize = 0xc028;
-/// Queue 0's drops for lack of descriptors (`SRRCTL_DROP_EN`); wraps.
+/// Queue 0's drops for lack of descriptors (`SRRCTL_DROP_EN`): wraps on the
+/// i210 / i211, cleared by reading on the 82576.
 const RQDPC0: usize = 0xc030;
 const TDBAL0: usize = 0xe000;
 const TDBAH0: usize = 0xe004;
@@ -157,6 +159,13 @@ const MDIC_ERROR: u32 = 1 << 30;
 /// Internal PHY address (i210/i211 and 82576 copper).
 const PHY_ADDR: u32 = 1;
 const PHY_CONTROL: u32 = 0;
+const PHY_PAGE: u32 = 22;
+/// The i210's / i211's internal PHY: its clock (PLL) state, page and
+/// register; the low byte all ones = not set up (Linux's
+/// `igb_pll_workaround_i210`).
+const PHY_PLL_PAGE: u16 = 0xfc;
+const PHY_PLL: u32 = 14;
+const PHY_PLL_UNSET: u16 = 0xff;
 const PHY_POWER_DOWN: u16 = 1 << 11;
 const PHY_AUTONEG_ENABLE: u16 = 1 << 12;
 const PHY_RESTART_AUTONEG: u16 = 1 << 9;
@@ -232,8 +241,16 @@ pub struct Igb {
     itr_us: u32,
     /// TX-completion interrupt moderation in µs (`EITR1`), 0 = none.
     tx_itr_us: u32,
-    /// Last `RQDPC0` reading (the register wraps instead of clearing).
-    rqdpc_last: u32,
+    /// `RQDPC0`'s readings.
+    ring_drops: DropCounter,
+    tx_watch: TxWatch,
+    /// [`Self::restart`] did not finish: again at the next check.
+    restart_failed: bool,
+    /// [`Self::enable_irq`] ran: a restart sets the interrupts up again.
+    irq_on: bool,
+    /// Test: after this many frames `TDT` is no longer written, until a
+    /// restart (`igb_tx_stall=`).
+    stall_after: Option<u64>,
     pub model: &'static str,
     pub stats: Stats,
 }
@@ -277,19 +294,80 @@ impl Igb {
             tx_vector: false,
             itr_us: 0,
             tx_itr_us: 0,
-            rqdpc_last: 0,
+            ring_drops: DropCounter::new(false, 0),
+            tx_watch: TxWatch::default(),
+            restart_failed: false,
+            irq_on: false,
+            stall_after: crate::config::igb_tx_stall(),
             model,
             stats: Stats::default(),
         };
         nic.reset()?;
-        // Counters left by an earlier kernel (a kexec) or firmware.
-        let _ = nic.regs.read32(MPC);
-        nic.rqdpc_last = nic.regs.read32(RQDPC0);
+        nic.start_counters();
         nic.mac = nic.read_mac().ok_or(Error::BadMac)?;
+        nic.log_phy_clock();
         nic.power_up_phy();
         nic.setup_rx()?;
         nic.setup_tx()?;
         Ok(nic)
+    }
+
+    /// Count drops from now on, not those left by an earlier kernel (a
+    /// kexec), firmware or before a restart.
+    fn start_counters(&mut self) {
+        let _ = self.regs.read32(MPC);
+        self.ring_drops = DropCounter::new(self.model == "82576", self.regs.read32(RQDPC0));
+    }
+
+    /// Start the controller again after its transmitter stopped, with the
+    /// same buffers. Frames in flight, sent or received, are lost. Blocks
+    /// for some 20 ms (the reset); the link then takes its few seconds to
+    /// come back, as after a boot.
+    fn restart(&mut self) {
+        self.update_stats();
+        self.restart_failed = true;
+        if self.reset().is_err() {
+            // It may still use the buffers: leave them to it.
+            println!("  igb             : reset did not finish");
+            return;
+        }
+        for slot in self.tx_slots.iter_mut() {
+            *slot = None;
+        }
+        (self.tx_next, self.tx_clean, self.tx_inflight_bytes, self.tx_unkicked) = (0, 0, 0, 0);
+        (self.rx_next, self.rx_unflushed, self.rx_discard) = (0, 0, false);
+        self.tx_watch.restarted();
+        self.start_counters();
+        let _ = self.read_mac(); // accept its address again
+        self.power_up_phy(); // the reset took the link down
+        if let Err(e) = self.setup_rx().and_then(|()| self.setup_tx()) {
+            println!("  igb             : restart failed: {e:?}");
+            return;
+        }
+        if self.irq_on {
+            self.enable_irq(self.tx_vector, self.itr_us, self.tx_itr_us);
+        }
+        self.stall_after = None;
+        self.restart_failed = false;
+        self.stats.tx_restarts += 1;
+    }
+
+    /// Frames in flight that made no progress since the last call, with
+    /// the link up: say so and restart the controller.
+    fn check_tx(&mut self, link_up: bool) {
+        self.reap_tx();
+        let waiting = link_up && self.tx_inflight() > 0;
+        if self.tx_watch.stuck(waiting) && crate::config::igb_tx_watch() {
+            if let Some(n) = self.tx_watch.report() {
+                println!(
+                    "  igb             : TX made no progress for a second, {} frames lost: restarted ({n})",
+                    self.tx_inflight()
+                );
+            }
+            self.restart();
+        } else if self.restart_failed {
+            self.restart();
+        }
     }
 
     /// Mask everything and undo the MSI-X setup. `EIMS`, `EIAC` and `EIAM`
@@ -355,6 +433,30 @@ impl Igb {
         }
     }
 
+    /// Say whether the PHY's clock is set up. An i211, or an i210 without
+    /// flash, sometimes powers up without (an erratum): its link then
+    /// fails. Linux has a repair; here it is only reported.
+    fn log_phy_clock(&mut self) {
+        if !matches!(self.model, "i210" | "i211") {
+            return;
+        }
+        let page = |n: u16| MDIC_WRITE | PHY_ADDR << 21 | PHY_PAGE << 16 | u32::from(n);
+        let pll = self
+            .mdic(page(PHY_PLL_PAGE))
+            .and_then(|_| self.mdic(MDIC_READ | PHY_ADDR << 21 | PHY_PLL << 16));
+        // Back to the standard registers, whatever happened.
+        if self.mdic(page(0)).or_else(|| self.mdic(page(0))).is_none() {
+            println!("  igb             : PHY page not restored");
+        }
+        match pll {
+            Some(v) if v & PHY_PLL_UNSET == PHY_PLL_UNSET => println!(
+                "  igb             : PHY clock NOT set up ({v:#06x}): the link may fail until a power cycle"
+            ),
+            Some(v) => println!("  igb             : PHY clock set up ({v:#06x})"),
+            None => println!("  igb             : PHY clock state not readable"),
+        }
+    }
+
     /// Power up the PHY (firmware may have left it powered down) and
     /// restart autonegotiation; the link comes up asynchronously
     /// ([`Self::link_changed`]).
@@ -397,7 +499,8 @@ impl Igb {
         );
         self.enable_queue(RXDCTL0, 0)?;
         for i in 0..RX_RING {
-            let buf = PacketBuf::alloc().ok_or(Error::NoBuffers)?;
+            // After a restart: the buffer that was there.
+            let buf = self.rx_slots[i].take().or_else(PacketBuf::alloc).ok_or(Error::NoBuffers)?;
             self.give_rx(i, buf);
         }
         arch::cpu::dma_barrier();
@@ -439,6 +542,7 @@ impl Igb {
         self.regs
             .write32(IVAR0, IVAR_VALID | (IVAR_VALID | tx_vector as u32) << 8);
         self.tx_vector = tx_vector;
+        self.irq_on = true;
         let vectors = if tx_vector { EI_RX | EI_TX } else { EI_RX };
         self.regs
             .write32(GPIE, GPIE_NSICR | GPIE_MSIX_MODE | GPIE_EIAME | GPIE_PBA);
@@ -489,9 +593,7 @@ impl Igb {
     /// call it rarely (the link poll, once a second).
     pub fn update_stats(&mut self) {
         let mpc = self.regs.read32(MPC);
-        let rqdpc = self.regs.read32(RQDPC0);
-        let dropped = rqdpc.wrapping_sub(self.rqdpc_last);
-        self.rqdpc_last = rqdpc;
+        let dropped = self.ring_drops.since(self.regs.read32(RQDPC0));
         self.stats.rx_missed += mpc as u64 + dropped as u64;
     }
 
@@ -506,9 +608,11 @@ impl Igb {
         (s & STATUS_LU != 0, speed, s & STATUS_FD != 0)
     }
 
-    /// The link state, if it changed since the last call.
+    /// The link state, if it changed since the last call (once a second);
+    /// also restarts a stuck transmitter.
     pub fn link_changed(&mut self) -> Option<(bool, u32, bool)> {
         let l = self.link();
+        self.check_tx(l.0);
         (self.link_reported != Some(l)).then(|| {
             self.link_reported = Some(l);
             l
@@ -570,47 +674,45 @@ impl Igb {
         }
     }
 
-    /// Take one received frame, if any, and refill its descriptor.
-    pub fn receive(&mut self) -> Option<PacketBuf> {
-        loop {
-            let i = self.rx_next;
-            let status = self.rx_ring.read32(i * DESC + 8);
-            if status & RXD_STAT_DD == 0 {
-                return None;
+    /// Take the next received frame, if any, and refill its descriptor.
+    pub fn receive(&mut self) -> Received<PacketBuf> {
+        let i = self.rx_next;
+        let status = self.rx_ring.read32(i * DESC + 8);
+        if status & RXD_STAT_DD == 0 {
+            return Received::Empty;
+        }
+        arch::cpu::dma_barrier(); // DD before the rest of the write-back
+        let len = (self.rx_ring.read32(i * DESC + 12) & 0xffff) as usize;
+        let mut buf = self.rx_slots[i].take().expect("igb: empty rx slot");
+        self.rx_next = (i + 1) % RX_RING;
+        self.rx_unflushed += 1;
+        let eop = status & RXD_STAT_EOP != 0;
+        let tail = self.rx_discard;
+        self.rx_discard = !eop;
+        let good = eop && !tail && status & RXD_ERR_FRAME == 0 && len > 0;
+        let fresh = if good { PacketBuf::alloc() } else { None };
+        let Some(fresh) = fresh else {
+            // Bad frame, or the pool is empty: drop it and reuse the
+            // buffer. The ring must never run dry.
+            if good {
+                self.stats.rx_dropped_no_buf += 1;
             }
-            arch::cpu::dma_barrier(); // DD before the rest of the write-back
-            let len = (self.rx_ring.read32(i * DESC + 12) & 0xffff) as usize;
-            let mut buf = self.rx_slots[i].take().expect("igb: empty rx slot");
-            self.rx_next = (i + 1) % RX_RING;
-            self.rx_unflushed += 1;
-            let eop = status & RXD_STAT_EOP != 0;
-            let tail = self.rx_discard;
-            self.rx_discard = !eop;
-            let good = eop && !tail && status & RXD_ERR_FRAME == 0 && len > 0;
-            let fresh = if good { PacketBuf::alloc() } else { None };
-            let Some(fresh) = fresh else {
-                // Bad frame, or the pool is empty: drop it and reuse the
-                // buffer. The ring must never run dry.
-                if good {
-                    self.stats.rx_dropped_no_buf += 1;
-                }
-                self.give_rx(i, buf);
-                if self.rx_unflushed >= RX_TAIL_BATCH {
-                    self.flush_rx_tail();
-                }
-                continue;
-            };
-            self.give_rx(i, fresh);
+            self.give_rx(i, buf);
             if self.rx_unflushed >= RX_TAIL_BATCH {
                 self.flush_rx_tail();
             }
-            let len = len.min(RX_AREA);
-            dma::from_device(buf.rx_area_mut().as_ptr(), len);
-            buf.set_rx_range(0, len);
-            self.stats.rx_packets += 1;
-            self.stats.rx_bytes += len as u64;
-            return Some(buf);
+            return Received::Dropped;
+        };
+        self.give_rx(i, fresh);
+        if self.rx_unflushed >= RX_TAIL_BATCH {
+            self.flush_rx_tail();
         }
+        let len = len.min(RX_AREA);
+        dma::from_device(buf.rx_area_mut().as_ptr(), len);
+        buf.set_rx_range(0, len);
+        self.stats.rx_packets += 1;
+        self.stats.rx_bytes += len as u64;
+        Received::Frame(buf)
     }
 
     /// Free buffers of completed transmissions.
@@ -624,6 +726,7 @@ impl Igb {
             let buf = self.tx_slots[i].take().expect("igb: empty tx slot");
             self.tx_inflight_bytes -= buf.len();
             self.tx_clean = (i + 1) % TX_RING;
+            self.tx_watch.complete();
             // `buf` drops here and returns to the pool.
         }
     }
@@ -674,9 +777,12 @@ impl Igb {
     /// Callers end every batch with it; until then the frames wait in the ring.
     pub fn kick_tx(&mut self) {
         if self.tx_unkicked > 0 {
+            self.tx_unkicked = 0;
+            if self.stall_after.is_some_and(|n| self.stats.tx_packets > n) {
+                return;
+            }
             arch::cpu::dma_barrier(); // descriptors before the doorbell
             self.regs.write32(TDT0, self.tx_next as u32);
-            self.tx_unkicked = 0;
         }
     }
 }

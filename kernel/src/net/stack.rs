@@ -914,7 +914,7 @@ async fn park() -> ! {
 /// `dp_ctl`: link state and counters of every port, once a second;
 /// a port's changed `port.<name>.rx_moderation_us` goes to its NIC here.
 fn poll_links(ports: &[Port], sh: &Shared) {
-    for (port, sp) in ports.iter().zip(&sh.ports) {
+    for (p, (port, sp)) in ports.iter().zip(&sh.ports).enumerate() {
         let itr = sp.rx_moderation_us.load(core::sync::atomic::Ordering::Relaxed);
         let tx_itr = sp.tx_moderation_us.load(core::sync::atomic::Ordering::Relaxed);
         let mut g = port.dev.lock();
@@ -948,12 +948,19 @@ fn poll_links(ports: &[Port], sh: &Shared) {
             Some((false, ..)) => println!("  net {}       : link down", port.name),
             None => {}
         }
-        *sp.snap.lock() = PortSnap {
-            stats,
-            link: *link,
-            rx_moderation_us: moderation,
-            tx_moderation_us: tx_moderation,
-        };
+        let last = core::mem::replace(
+            &mut *sp.snap.lock(),
+            PortSnap {
+                stats,
+                link: *link,
+                rx_moderation_us: moderation,
+                tx_moderation_us: tx_moderation,
+            },
+        );
+        if stats.tx_restarts != last.stats.tx_restarts {
+            // The completion its sender waits for was lost with the frames.
+            sh.tx_kick[p].signal();
+        }
         sp.rates.record(stats.rx_bytes, stats.tx_bytes, timer::ticks());
     }
 }
@@ -1109,13 +1116,7 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
                 {
                     sh.tx_kick[p].signal();
                 }
-                while batch.len() < datapath::RX_BUDGET {
-                    match dev.receive() {
-                        Some(pkt) => batch.push(pkt),
-                        None => break,
-                    }
-                }
-                let full = batch.len() == datapath::RX_BUDGET;
+                let full = nic_common::poll(datapath::RX_BUDGET, || dev.receive(), |pkt| batch.push(pkt));
                 // Step 5 for a self-masking device, while its lock is held:
                 // drained, so re-arm. A cause that came in meanwhile fires
                 // (igb), or is reported here (virtio): poll again / wake TX.
