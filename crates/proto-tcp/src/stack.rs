@@ -222,13 +222,16 @@ impl Tcp {
         }
     }
 
-    /// The socket goes, as it is (no FIN, no RST: abort it first for one;
-    /// a TIME-WAIT stays with the stack).
+    /// The socket goes, as it is (no FIN, no RST: abort it first for one,
+    /// the next poll sends it; a TIME-WAIT stays with the stack).
     pub fn remove(&mut self, h: Handle) -> Option<Socket> {
         let mut s = self.sockets.get_mut(h.0)?.take()?;
         s.hand_off_time_wait();
         if let Some(tw) = s.take_time_wait() {
             self.keep_time_wait(tw);
+        }
+        if let Some((t, seq, ack)) = s.take_rst() {
+            self.split(0).1.reset(t, seq, Some(ack));
         }
         Some(s)
     }

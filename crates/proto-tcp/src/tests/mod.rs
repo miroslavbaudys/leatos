@@ -2,6 +2,7 @@
 //! `interop`: smoltcp's TCP as the peer.
 
 mod interop;
+mod recovery;
 
 use crate::wire::{self, ACK, FIN, Header, RST, SYN};
 use crate::{Error, Socket, State, Tcp};

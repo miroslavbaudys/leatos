@@ -107,10 +107,15 @@ impl HostIf {
 
     /// One of the router's unicast addresses on this link.
     pub(crate) fn is_ours(&self, a: IpAddr) -> bool {
-        match a {
-            IpAddr::V4(a) => self.link.v4.is_some_and(|(x, _)| x == a),
-            IpAddr::V6(a) => self.link.v6.iter().any(|&(x, _)| x == a),
-        }
+        has_addr(&self.link, a)
+    }
+}
+
+/// Whether `a` is one of the link's addresses.
+fn has_addr(link: &fwd::local::LocalLink, a: IpAddr) -> bool {
+    match a {
+        IpAddr::V4(a) => link.v4.is_some_and(|(x, _)| x == a),
+        IpAddr::V6(a) => link.v6.iter().any(|&(x, _)| x == a),
     }
 }
 
@@ -660,7 +665,14 @@ fn poll_stacks(hosts: &mut [HostIf], sh: &Shared) {
                 _ => local::other(sh, ifx, f),
             }
         }
+        let addrs = &host.link;
         host.tcp.poll(now, |e| {
+            // A connection given up because the address changed: its RST
+            // would carry an address that is not ours any more. (Port 53:
+            // redirected DNS, see `redirected_tcp`.)
+            if e.header.flags & proto_tcp::wire::RST != 0 && e.src.port() != 53 && !has_addr(addrs, e.src.ip()) {
+                return true;
+            }
             let off = fwd::tcp::offset(e.src.is_ipv6());
             let Some(mut pkt) = crate::net::packet::PacketBuf::alloc() else {
                 device::count_tx_drop();

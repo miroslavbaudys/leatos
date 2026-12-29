@@ -42,6 +42,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | mDNS, services, multicast | `LAB_MDNS=1` and `LAB_MDNS_RULES=0`, `dns-net-test.sh` (also x86_64); fuzz `mdns` |
 | HTTPS downloads (`net/https.rs`, `proto_http::client`) | `blocklist-test.sh` (also x86_64; part `clock`: one at a time), `LAB_BLOCK=1` (also x86_64) and `LAB_BLOCK=1 LAB_BLOCK_CA=0`, `unifi-test.sh`; fuzz `http_client` |
 | UniFi devices, switch ports, Wi-Fi (`net/unifi*.rs`, `crates/unifi-*`), DNS names of the router, zone services | `LAB_UNIFI=1` (also x86_64, TCG) and its control, `unifi-test.sh` (also x86_64, `QEMU_SMP=4`, igb, `UNIFI_TEST_MODEL`, `UNIFI_TEST_TAKE`, `UNIFI_TEST_RADIO`, `UNIFI_TEST_WARN=1`, `UNIFI_TEST_GUARD=1`, `UNIFI_TEST_STAYS=1`, `UNIFI_TEST_ROAM`, `UNIFI_TEST_CHANNEL=1`): `scripts/matrix/unifi.txt`; fuzz `unifi_proto`, `unifi_control` |
+| the router's own TCP (`crates/proto-tcp`, `svc::poll_stacks`) | `LAB_TCP_LOSS=5` (control `=100`), `LAB_TCP_RST=blind` (control `=exact`), `LAB_DOT=1`, `dot-test.sh`, `mgmt-test.sh`, `blocklist-test.sh`, `upgrade-test.sh`; fuzz `tcp` |
 | qdisc, classification | `LAB_ACK=1`, also with `LAB_IPV6=1`, and its control `LAB_ACK_FILTER=0` |
 | qdisc, queue limits, packet pool | `LAB_SWARM=1` |
 | ingress shaper (`qdisc::shaper`), datapath ingress | `LAB_FLOOD=1` (control `LAB_ROUTER_ARGS=ingress_failsafe=0`) |

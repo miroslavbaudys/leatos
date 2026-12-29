@@ -20,6 +20,8 @@ pub const ACK_DELAY_MS: u64 = 10;
 pub const RTO_INIT_MS: u64 = 1000;
 pub const RTO_MIN_MS: u64 = 200;
 pub const RTO_MAX_MS: u64 = 60_000;
+/// The shortest wait before a fast retransmit counts as lost, too.
+const RESEND_MIN_MS: u64 = 20;
 /// TIME-WAIT (short: the router's connections are few). A socket that
 /// listens or connects again hands its TIME-WAIT to the stack
 /// ([`crate::Tcp`]), which keeps answering the peer's FIN.
@@ -95,6 +97,19 @@ pub struct Socket {
     /// became outstanding: the user timeout counts from here.
     alive_at: u64,
     dupacks: u32,
+    /// `snd_max` when a loss was noticed (RFC 6582 `recover`): duplicate
+    /// ACKs up to it come from what was resent and say nothing new.
+    recover: Option<u32>,
+    /// Repairing segment by segment: the first unacknowledged one goes
+    /// again, and with every ACK short of `recover` the next missing one.
+    /// Off right after a timeout, which resends everything once.
+    fast: bool,
+    /// The first unacknowledged segment is due again (`fast`).
+    resend: bool,
+    /// How often it went again since the last ACK that got further: a
+    /// second time after about two round trips (the first was lost as
+    /// well), then the RTO decides.
+    resent: u8,
     /// A RST to send for an aborted connection (kept across `listen`).
     pending_rst: Option<(Tuple, u32, u32)>,
     /// The TIME-WAIT this socket left by listening or connecting again,
@@ -154,6 +169,10 @@ impl Socket {
             time_wait_until: None,
             alive_at: 0,
             dupacks: 0,
+            recover: None,
+            fast: false,
+            resend: false,
+            resent: 0,
             pending_rst: None,
             time_wait_out: None,
         }
@@ -226,7 +245,9 @@ impl Socket {
             State::Listen | State::SynSent => {
                 self.reset_conn();
             }
-            State::SynReceived | State::Established => {
+            // The handshake first: FIN-WAIT-1 once our SYN is acknowledged.
+            State::SynReceived => self.fin_queued = true,
+            State::Established => {
                 self.fin_queued = true;
                 self.state = State::FinWait1;
             }
@@ -368,14 +389,24 @@ impl Socket {
         self.time_wait_out.take()
     }
 
+    /// The RST of an aborted connection, for the stack to send.
+    pub(crate) fn take_rst(&mut self) -> Option<(Tuple, u32, u32)> {
+        self.pending_rst.take()
+    }
+
     /// A TIME-WAIT handed off owes an ACK (the stack must poll).
     pub(crate) fn time_wait_ack_due(&self) -> bool {
         self.time_wait_out.as_ref().is_some_and(|k| k.ack_due)
     }
 
+    /// A handshake that failed: listen for the next one, unless the user
+    /// closed the socket meanwhile.
     fn back_to_listen(&mut self) {
-        let port = self.listen_port;
+        let (port, closed) = (self.listen_port, self.fin_queued);
         self.reset_conn();
+        if closed {
+            return;
+        }
         self.state = State::Listen;
         self.listen_port = port;
     }
@@ -547,7 +578,7 @@ impl Socket {
         }
         if self.state == State::SynReceived {
             if seq::gt(s.ack, self.snd_una) && seq::le(s.ack, self.snd_max) {
-                self.state = State::Established;
+                self.state = if self.fin_queued { State::FinWait1 } else { State::Established };
             } else {
                 cx.reset(t, s.ack, None);
                 return;
@@ -627,21 +658,40 @@ impl Socket {
             self.retries = 0;
             self.dupacks = 0;
             self.rtx_at = (self.snd_una != self.snd_max).then_some(now + self.rto);
+            // After a timeout the segments resent needlessly are answered
+            // with duplicates of the ACK that ends it, too.
+            self.resend = false;
+            self.resent = 0;
+            if let Some(r) = self.recover {
+                if seq::gt(s.ack, r) || (self.fast && s.ack == r) {
+                    self.recover = None;
+                    self.fast = false;
+                } else {
+                    self.resend = self.fast;
+                    if self.snd_una != self.snd_max && seq::lt(self.snd_una, r) {
+                        self.rtx_at = Some(now + self.resend_wait());
+                    }
+                }
+            }
         } else if s.ack == self.snd_una
             && s.payload.is_empty()
             && !s.has(FIN)
             && u32::from(s.window) == self.snd_wnd
             && s.window != 0
             && self.snd_una != self.snd_max
+            && self.recover.is_none()
         {
             self.dupacks += 1;
             if self.dupacks == 3 {
-                // Fast retransmit: from the first unacknowledged byte.
-                cx.stats.fast_retransmits += 1;
-                self.snd_nxt = self.snd_una;
+                // Fast retransmit: the first unacknowledged segment.
+                self.recover = Some(self.snd_max);
+                self.fast = true;
+                self.resend = true;
+                self.resent = 0;
                 self.rtt_sample = None;
             }
         }
+        let was_closed = self.snd_wnd == 0;
         if seq::lt(self.snd_wl1, s.seq) || (self.snd_wl1 == s.seq && seq::le(self.snd_wl2, s.ack)) {
             self.snd_wnd = u32::from(s.window);
             self.snd_wl1 = s.seq;
@@ -650,12 +700,25 @@ impl Socket {
         }
         if self.snd_wnd > 0 {
             self.persist_at = None;
-        } else if self.snd_max.wrapping_sub(self.snd_una) <= 1 {
+            if was_closed && self.snd_max.wrapping_sub(self.snd_una) == 1 {
+                // It opened: what the closed one refused (a probe, our
+                // FIN) goes at once, not when the timer says.
+                self.snd_nxt = self.snd_una;
+                self.rtt_sample = None;
+            }
+        } else if self.tx.is_empty() {
+            // Nothing to probe for. A FIN that is out keeps the
+            // retransmission timer (and its retry limit).
+            self.persist_at = None;
+        } else if self.snd_nxt.wrapping_sub(self.snd_una) <= 1 {
             // A window probe answered with a zero window: the persist timer
-            // sends the next one, not the retransmission timer.
+            // sends the next one, not the retransmission timer. (`snd_max`
+            // may be further: the peer took back a window we had filled.)
             self.rtx_at = None;
             self.snd_nxt = self.snd_una;
             self.retries = 0;
+            // The answer to a probe is no round trip of its byte.
+            self.rtt_sample = None;
         }
         if self.fin_acked() {
             match self.state {
@@ -789,6 +852,11 @@ impl Socket {
             self.abort();
             return;
         }
+        if self.rtx_at.is_some_and(|t| t <= now) && self.resent < 2 && self.snd_wnd > 0 && self.recover.is_some_and(|r| seq::lt(self.snd_una, r)) {
+            self.fast = true;
+            self.resend = true;
+            self.rtx_at = Some(now + self.rto);
+        }
         if self.rtx_at.is_some_and(|t| t <= now) {
             self.rtx_at = None;
             self.retries += 1;
@@ -805,6 +873,12 @@ impl Socket {
             cx.stats.retransmits += 1;
             self.snd_nxt = if opening { self.iss } else { self.snd_una };
             self.rtt_sample = None;
+            if !opening {
+                self.recover = Some(self.snd_max);
+            }
+            self.fast = false;
+            self.resend = false;
+            self.resent = 2; // until an ACK gets further
             self.rto = (self.rto * 2).min(RTO_MAX_MS);
         }
     }
@@ -824,6 +898,25 @@ impl Socket {
     /// the peer answered (it lives; the persist timer goes on).
     fn awaiting_ack(&self) -> bool {
         self.snd_una != self.snd_max && !(self.snd_wnd == 0 && self.snd_nxt == self.snd_una)
+    }
+
+    /// How long a segment resent while a loss is repaired may go without an
+    /// ACK before it goes once more: two round trips, at most the RTO.
+    fn resend_wait(&self) -> u64 {
+        self.srtt.map_or(self.rto, |s| (2 * s).clamp(RESEND_MIN_MS, self.rto))
+    }
+
+    /// The first unacknowledged segment, when it is due again: payload
+    /// bytes and whether the FIN goes with it. Nothing if it will go
+    /// anyway (`snd_nxt` is back there).
+    fn resend_first(&self) -> Option<(usize, bool)> {
+        if !self.resend || self.snd_nxt == self.snd_una {
+            return None;
+        }
+        let out = self.snd_max.wrapping_sub(self.snd_una) as usize;
+        let n = self.tx.len().min(out).min(self.snd_wnd as usize).min(self.snd_mss);
+        let fin = self.fin_seq == Some(self.snd_una.wrapping_add(n as u32));
+        (n > 0 || fin).then_some((n, fin))
     }
 
     /// What the next segment would carry: payload bytes, whether it is a
@@ -880,7 +973,7 @@ impl Socket {
             State::TimeWait => timers,
             _ => {
                 let (n, _, fin) = self.next_send(now);
-                if n > 0 || fin || self.window_update_due() {
+                if n > 0 || fin || self.window_update_due() || self.resend_first().is_some() {
                     return Some(0);
                 }
                 // Data waits for a zero window: the persist timer starts
@@ -924,6 +1017,8 @@ impl Socket {
         if self.snd_una == self.snd_max {
             self.alive_at = now; // the user timeout starts
         }
+        // Also while a loss is repaired: the ACK then waits for the gap, too
+        // long a sample, but without any the backed off RTO would stay.
         if self.rtt_sample.is_none() && self.snd_nxt == self.snd_max {
             self.rtt_sample = Some((self.snd_nxt.wrapping_add(len), now));
         }
@@ -990,6 +1085,18 @@ impl Socket {
                 }
                 _ => {}
             }
+            if let Some((n, fin)) = self.resend_first() {
+                let (a, b) = self.tx.slices(0, n);
+                let h = self.header(&t, self.snd_una, if fin { ACK | FIN } else { ACK }, None);
+                if !emit(&Emit::new(&t, h, a, b)) {
+                    return false;
+                }
+                self.acked();
+                self.rtx_at = Some(now + if self.resent == 0 { self.resend_wait() } else { self.rto });
+                self.resent += 1;
+                cx.stats.fast_retransmits += 1;
+            }
+            self.resend = false;
             let (n, probe, fin) = self.next_send(now);
             if n == 0 && !fin {
                 let off = self.snd_nxt.wrapping_sub(self.snd_una) as usize;

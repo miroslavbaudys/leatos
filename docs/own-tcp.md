@@ -82,7 +82,12 @@ boot argument `tcp_rst=0`.
 - MSS option: sent from the link MTU (1460, PPPoE 1452, IPv6 −20); the peer's honoured.
 - Receive: in order, plus a bounded out-of-order store (a few ranges inside the receive ring;
   the WAN reorders, DoT runs there). Window advertised from the ring's free space.
-- Zero-window probing, persist timer.
+- Zero-window probing, persist timer. A FIN refused by a closed window has the retransmission
+  timer, and goes at once when the window opens.
+- Fast retransmit after three duplicate ACKs: the first missing segment, then the next one with
+  each ACK that is short of what was out (NewReno's recovery, RFC 6582, no congestion window);
+  after a timeout, everything from the first missing byte on. A segment resent that way and lost
+  again goes once more after two round trips (at least 20 ms), then the RTO decides.
 - RFC 5961: RST and SYN accepted only at the exact sequence number, challenge ACK otherwise,
   ACK range check; rate-limited challenge ACKs. The DoT client and `mgmt-wan` face the internet.
 - Checksums verified on receive, computed on send (`proto_tcp::wire::checksum`, with the
@@ -90,7 +95,17 @@ boot argument `tcp_rst=0`.
 
 Not at first (smoltcp has none of them either): window scaling (64 KiB at LAN round-trip times
 is enough for the kernel upload), SACK, timestamps, Nagle, keepalive, congestion control.
-NewReno is small and can follow if a measurement asks for it.
+
+Review of 2026-12-29 (tests in `src/tests/recovery.rs`, all failing before): until then fast
+retransmit resent the whole window, and the duplicate ACKs for that started the next one: one
+lost segment of a 4 MB download cost 3.5 MB more (host test, ACKs one by one; now one segment).
+Random loss, 1 MB with mgmt's 16 KB send buffer at 10 ms, old → new: 1 % loss 2.98 → 1.01 MB
+sent in 646 → 693 ms; 5 % 4.33 → 1.06 MB in 657 → 999 ms; 10 % 4.27 → 1.14 MB in 0.69 → 1.76 s.
+Also fixed: a timer left in the past after a probe that emptied the queue (`svc` ran without
+sleeping), a FIN per ACK into a closed window, a closed window measured as a round trip,
+`abort` + `remove` without the RST, `close` before the handshake ended, a peer that takes its
+window back given up although it answers. `svc` sends no RST from an address that is not the
+link's any more (the WAN changed).
 
 ### 3.3 Kernel glue (done: in `net::svc` `poll_stacks`, no `net::tcp` module)
 

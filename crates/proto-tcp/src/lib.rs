@@ -15,7 +15,8 @@
 //!
 //! What it implements: active and passive open, the FIN states and a short
 //! TIME-WAIT; retransmission with an RFC 6298 timer, fast retransmit after
-//! three duplicate ACKs, a per-connection timeout for unacknowledged data;
+//! three duplicate ACKs (NewReno's recovery, RFC 6582, without its
+//! congestion window), a per-connection timeout for unacknowledged data;
 //! the MSS option; in-order receive plus a few out-of-order ranges; zero
 //! window probes; RFC 5961 (RST and SYN only at the exact sequence number,
 //! challenge ACKs, rate-limited); RFC 6528 initial sequence numbers.
