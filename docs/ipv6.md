@@ -42,7 +42,8 @@ CAKE handling IPv6 like IPv4.
 - `PacketBuf::mark_ce` is IPv4-only (`net/packet.rs`).
 - The datapath snoops ARP (`snoop_arp`) for its neighbor tables and passes
   the frame on to smoltcp. NS/NA will need the same.
-- `crates/qdisc` `ack_filter` handles IPv4 without options only. The
+- `crates/qdisc` `ack_filter` handled IPv4 without options only (both
+  families since step 5b, in the router's queue since 2026-12-29). The
   qdiscs otherwise see only `flow_hash`/host hashes, so CAKE itself needs
   nothing version-specific.
 - igb accepts all multicast, virtio-net delivers everything.

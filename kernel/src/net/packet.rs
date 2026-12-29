@@ -256,21 +256,15 @@ impl qdisc::Packet for PacketBuf {
         )
     }
 
-    /// The IPv4 packet of a pure TCP ACK (`PacketMeta::is_pure_ack`, set
+    /// The IP packet of a pure TCP ACK (`PacketMeta::is_pure_ack`, set
     /// by the forwarder), for CAKE's ACK filter. Queued frames are plain
     /// Ethernet (the WAN's VLAN tag and PPPoE header are added after the
     /// qdisc); a LAN network's tag is skipped.
     fn pure_ack(&self) -> Option<&[u8]> {
-        use fwd::wire;
         if !self.meta.is_pure_ack {
             return None;
         }
-        let f = self.data();
-        if f.len() < wire::ETH_HDR + 40 {
-            return None; // shorter than Ethernet + IPv4 + TCP headers
-        }
-        let l3 = l3_at(f);
-        (f.len() >= l3 + 40 && wire::get16(f, l3 - 2) == wire::ETHERTYPE_IPV4).then(|| &f[l3..])
+        qdisc::ack_filter::ip_packet(self.data())
     }
 
     fn mark_ce(&mut self) -> bool {

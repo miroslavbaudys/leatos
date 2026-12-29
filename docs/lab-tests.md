@@ -615,8 +615,9 @@ Two more parts (docs/lan-neighbors.md §4):
 
 CAKE's ACK filter on an asymmetric line (upload `LAB_ACK_UP_KBIT`, default 150 kbit/s, with
 `ack_filter=1`; download 10 Mbit/s): the client runs only the download, whose ACKs queue on the
-upload; checks the router's wan0 `ack drops` and the download arriving whole. Negative control
-`LAB_ACK_FILTER=0`.
+upload; checks the router's wan0 `ack drops` and the download arriving whole. With `LAB_IPV6=1` a
+second download over IPv6 must have ACKs dropped too (routers before 2026-12-29 fail: the filter saw
+IPv4 only). Negative control `LAB_ACK_FILTER=0` (both checks).
 
 ### `LAB_SWARM=1`: many flows
 

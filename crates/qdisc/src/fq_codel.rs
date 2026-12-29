@@ -63,6 +63,7 @@ pub(crate) struct FlowQueue {
     head: u32,
     tail: u32,
     pub(crate) bytes: usize,
+    pub(crate) packets: u32,
 }
 
 struct Flow {
@@ -120,6 +121,7 @@ impl FlowQueue {
         head: NIL,
         tail: NIL,
         bytes: 0,
+        packets: 0,
     };
 
     pub(crate) fn push<P>(&mut self, slab: &mut Slab<P>, i: u32, len: usize) {
@@ -129,6 +131,12 @@ impl FlowQueue {
         }
         self.tail = i;
         self.bytes += len;
+        self.packets += 1;
+    }
+
+    /// Packets queued, or bytes.
+    pub(crate) fn size(&self, by_packets: bool) -> usize {
+        if by_packets { self.packets as usize } else { self.bytes }
     }
 
     /// Slot of the head packet (`NIL` if empty).
@@ -157,6 +165,7 @@ impl FlowQueue {
         slot.next = slab.free;
         slab.free = i;
         self.bytes -= p.len_bytes();
+        self.packets -= 1;
         Some(p)
     }
 
@@ -171,6 +180,7 @@ impl FlowQueue {
         slot.next = slab.free;
         slab.free = i;
         self.bytes -= p.len_bytes();
+        self.packets -= 1;
         Some((p, ts))
     }
 }
@@ -274,9 +284,10 @@ impl<P: Packet> FqCodel<P> {
         (self.new_flows.len(), self.old_flows.len())
     }
 
-    /// Head-drop from the flow with the most bytes queued.
-    fn drop_from_fattest(&mut self) -> Option<P> {
-        let fat = self.flows.iter_mut().max_by_key(|f| f.q.bytes)?;
+    /// Head-drop from the flow with the most of what ran out:
+    /// `by_packets` slots, else bytes.
+    fn drop_from_fattest(&mut self, by_packets: bool) -> Option<P> {
+        let fat = self.flows.iter_mut().max_by_key(|f| f.q.size(by_packets))?;
         let (p, _) = fat.q.pop(&mut self.slab)?;
         self.packets -= 1;
         self.bytes -= p.len_bytes();
@@ -297,7 +308,7 @@ impl<P: Packet> Qdisc<P> for FqCodel<P> {
         // Make room by dropping from the fattest flow (maybe this one).
         let mut rejected = None;
         while self.packets >= max_packets || self.bytes + n > limit_bytes {
-            match self.drop_from_fattest() {
+            match self.drop_from_fattest(self.packets >= max_packets) {
                 Some(d) => rejected = Some(d),
                 None => break,
             }

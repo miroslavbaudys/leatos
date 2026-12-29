@@ -46,8 +46,8 @@ pub trait Packet {
     fn host_hashes(&self) -> (u32, u32) {
         (0, 0)
     }
-    /// For CAKE's ACK filter ([`ack_filter`]): the packet's bytes from the
-    /// IPv4 header on, if it is a pure TCP ACK. Default: not one.
+    /// For CAKE's ACK filter: the packet's bytes from the IPv4 or IPv6
+    /// header on ([`ack_filter::ip_packet`]), if it is a pure TCP ACK. Default: not one.
     fn pure_ack(&self) -> Option<&[u8]> {
         None
     }

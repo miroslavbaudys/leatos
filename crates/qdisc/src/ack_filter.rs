@@ -17,12 +17,26 @@
 //! - TCP options only NOP, EOL, SACK and timestamps (anything else, e.g.
 //!   MPTCP's data ACKs, is not understood, so not filtered); timestamps on
 //!   both or neither, not going backwards;
+//! - the older one reports no segment received twice (D-SACK);
 //! - every SACK block of the older one, as far as it lies above the newer
 //!   ACK number, is covered by a SACK block of the newer one.
 //!
 //! IPv4 without IP options, or IPv6 without extension headers (TCP right
 //! behind the fixed header). Anything that does not parse is never
 //! filtered.
+
+/// The IP packet in an Ethernet frame, behind one VLAN tag if it has one:
+/// what [`crate::Packet::pure_ack`] hands out. `None`: neither IPv4 nor
+/// IPv6, or too short for IP and TCP headers.
+pub fn ip_packet(frame: &[u8]) -> Option<&[u8]> {
+    let l3 = if be16(frame, 12)? == 0x8100 { 18 } else { 14 };
+    let min = match be16(frame, l3 - 2)? {
+        0x0800 => 40,
+        0x86dd => 60,
+        _ => return None,
+    };
+    (frame.len() >= l3 + min).then(|| &frame[l3..])
+}
 
 /// Pure-ACK fields of one packet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,6 +170,14 @@ pub fn supersedes(new: &[u8], old: &[u8]) -> bool {
         }
         _ => return false,
     }
+    // A first block below the ACK number or inside the second one reports a
+    // segment that came twice (D-SACK, RFC 2883 §4), which no other ACK
+    // repeats: the sender undoes a needless slow-down with it.
+    if let [(l, r), rest @ ..] = &o.sacks[..o.nsack]
+        && (after(o.ack, *l) || rest.first().is_some_and(|&(l2, r2)| !after(l2, *l) && !after(*r, r2)))
+    {
+        return false;
+    }
     // Each old SACK block, as far as it lies above the new ACK number,
     // must be inside one of the new ACK's blocks.
     o.sacks[..o.nsack].iter().all(|&(l, r)| {
@@ -267,6 +289,40 @@ mod tests {
         let s = |ack, r| to_ipv6(&build_ack(5000, ack, ACK, Some((ack, 1)), &[(3000, r)]));
         assert!(supersedes(&s(2000, 4000), &s(1000, 4000)));
         assert!(!supersedes(&s(2000, 3500), &s(1000, 4000)), "SACK not covered");
+    }
+
+    #[test]
+    fn the_ip_packet_of_a_frame() {
+        let frame = |tag: &[u8], etype: u16, ip: &[u8]| [&[2; 12], tag, &etype.to_be_bytes(), ip].concat();
+        let (v4, v6) = (a(1000), to_ipv6(&a(1000)));
+        for tag in [&[][..], &[0x81, 0, 0, 20]] {
+            assert_eq!(ip_packet(&frame(tag, 0x0800, &v4)), Some(&v4[..]));
+            assert_eq!(ip_packet(&frame(tag, 0x86dd, &v6)), Some(&v6[..]), "IPv6");
+            assert_eq!(ip_packet(&frame(tag, 0x0800, &v4[..39])), None);
+            assert_eq!(ip_packet(&frame(tag, 0x86dd, &v6[..59])), None);
+            assert_eq!(ip_packet(&frame(tag, 0x0806, &v6)), None);
+        }
+        for n in 0..20 {
+            assert_eq!(ip_packet(&frame(&[0x81, 0, 0, 20], 0x0800, &v4)[..n]), None);
+        }
+    }
+
+    /// A first block below the ACK number, or inside the second block,
+    /// reports a segment received twice (D-SACK, RFC 2883): no later ACK
+    /// repeats it.
+    #[test]
+    fn duplicate_sack_reports_are_kept() {
+        let s = |ack, b: &[(u32, u32)]| build_ack(5000, ack, ACK, None, b);
+        assert!(!supersedes(&s(3000, &[]), &s(1000, &[(500, 900)])));
+        assert!(!supersedes(&s(3000, &[]), &s(1000, &[(500, 1000)])));
+        let old = s(1000, &[(4000, 4500), (4000, 6000)]);
+        assert!(!supersedes(&s(2000, &[(4000, 6000)]), &old));
+        assert!(!supersedes(&s(7000, &[]), &old));
+        // Across the wrap of the sequence space.
+        assert!(!supersedes(&s(3000, &[]), &s(100, &[(u32::MAX - 500, u32::MAX - 100)])));
+        // Two separate blocks are plain SACK, and the newer ACK may report one.
+        assert!(supersedes(&s(7000, &[]), &s(1000, &[(4000, 4500), (5000, 6000)])));
+        assert!(supersedes(&s(3000, &[(500, 900)]), &s(1000, &[])));
     }
 
     fn a(ack: u32) -> alloc::vec::Vec<u8> {

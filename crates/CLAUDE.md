@@ -115,7 +115,8 @@ events out), host-tested with `cargo test`. Fuzz targets in `fuzz/` (fuzz/README
 `Qdisc` trait, `BFifo`; `codel` = RFC 8289 with ECN; `fq_codel` = RFC 8290 flow queueing (DRR,
 new-flows list, fattest-flow overflow drop, slab storage); `cake` = the CAKE core on top (8-way
 set-associative hashing, host isolation from pre-NAT host hashes, COBALT = CoDel + BLUE,
-conservative ACK filter `ack_filter`); `testutil` = shared simulation with Reno-like, unresponsive
+conservative ACK filter `ack_filter`, IPv4 and IPv6; `Flow::bulk` = share of the rate, `Flow::heavy`
+= builds a queue: target and flow limit; `skip_rounds` bounds a dequeue); `testutil` = shared simulation with Reno-like, unresponsive
 and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
 
 ## Protocols

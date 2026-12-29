@@ -551,3 +551,32 @@ fn shaping_moves_the_queue_from_a_dumb_downstream_buffer_into_codel() {
         "shaped utilisation {shaped_util:.2} (shaped at ~90 % of the bottleneck)"
     );
 }
+
+/// One packet that pushes several out: every one of them used the line.
+#[test]
+fn ingress_charges_every_packet_an_enqueue_drops() {
+    use crate::codel::Params;
+    let mut codel = Params { max_packets: 1000, limit_bytes: 10_000, ..Params::default() };
+    codel.ecn = false;
+    let run = |q: &mut dyn FnMut(P) -> (Stats, u64)| {
+        for _ in 0..10_000 / 64 {
+            q(P(64));
+        }
+        q(P(1514))
+    };
+    let rate = Rate::kbit(100_000);
+    let mut c = Shaper::ingress(crate::cake::Cake::new(crate::cake::CakeParams { codel, ..Default::default() }), Some(rate));
+    let (s, charged) = run(&mut |p| {
+        let _ = c.enqueue(p, 0);
+        (c.stats(), c.charged_bytes)
+    });
+    assert!(s.dropped > 20, "{s:?}");
+    assert_eq!(charged, s.dropped * 64, "CAKE: {} packets dropped", s.dropped);
+    assert_eq!(c.next_tx, rate.tx_time_ns(64) * s.dropped, "the overhead of each");
+    let mut f = Shaper::ingress(crate::fq_codel::FqCodel::new(crate::fq_codel::FqParams { codel, ..Default::default() }), Some(rate));
+    let (s, charged) = run(&mut |p| {
+        let _ = f.enqueue(p, 0);
+        (f.stats(), f.charged_bytes)
+    });
+    assert_eq!(charged, s.dropped * 64, "FQ-CoDel: {} packets dropped", s.dropped);
+}

@@ -223,12 +223,28 @@ impl<Q> Shaper<Q> {
     }
 }
 
+impl<Q> Shaper<Q> {
+    /// Charge what the queue dropped since its stats were `before`, given
+    /// the bytes that came in and went out on purpose.
+    fn charge_drops<P: Packet>(&mut self, before: Stats, came: usize, released: usize, now: u64)
+    where
+        Q: Qdisc<P>,
+    {
+        let after = self.inner.stats();
+        let drops = after.dropped.saturating_sub(before.dropped) as usize;
+        let gone = (before.backlog_bytes + came).saturating_sub(after.backlog_bytes + released);
+        self.charge(gone, drops, now);
+    }
+}
+
 impl<P: Packet, Q: Qdisc<P>> Qdisc<P> for Shaper<Q> {
     fn enqueue(&mut self, p: P, now_ns: u64) -> Result<(), P> {
+        // Ingress: every packet dropped to make room (or this one) used the
+        // link; `Err` returns only one of them.
+        let before = self.ingress.then(|| (self.inner.stats(), p.len_bytes()));
         let r = self.inner.enqueue(p, now_ns);
-        if let Err(dropped) = &r {
-            // Ingress: the dropped packet (maybe an older one) used the link.
-            self.charge(dropped.len_bytes(), 1, now_ns);
+        if let Some((b, n)) = before {
+            self.charge_drops(b, n, 0, now_ns);
         }
         r
     }
@@ -250,14 +266,11 @@ impl<P: Packet, Q: Qdisc<P>> Qdisc<P> for Shaper<Q> {
         let before = self.ingress.then(|| self.inner.stats());
         let d = self.inner.dequeue(now);
         if let Some(b) = before {
-            let a = self.inner.stats();
             let released = match &d {
                 Dequeue::Packet(p) => p.len_bytes(),
                 _ => 0,
             };
-            let gone = b.backlog_bytes.saturating_sub(a.backlog_bytes + released);
-            let drops = a.dropped.saturating_sub(b.dropped) as usize;
-            self.charge(gone, drops, now);
+            self.charge_drops(b, 0, released, now);
         }
         match d {
             Dequeue::Packet(p) => {

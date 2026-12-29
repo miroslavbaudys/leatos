@@ -43,7 +43,8 @@
 #                        at LAB_SHAPE_KBIT; the client runs only the download
 #                        (its ACKs, ~230 kbit/s, queue on the upload), the
 #                        router must drop redundant ACKs and the download
-#                        must arrive whole. Negative control LAB_ACK_FILTER=0
+#                        must arrive whole. With LAB_IPV6=1 also for an IPv6
+#                        download. Negative control LAB_ACK_FILTER=0
 #   LAB_SWARM=N          a torrent-like download (apu4, 2026-11-21): the
 #                        download shaped at LAB_SWARM_KBIT (98000, the home
 #                        line), the client opens N parallel HTTP downloads

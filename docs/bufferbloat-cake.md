@@ -710,8 +710,10 @@ new pure ACK makes a queued one redundant (same connection, both pure
 ACKs with the same flags and IP ECN bits, not CE; the new one
 acknowledges strictly more, so **duplicate ACKs are never filtered**;
 only NOP/EOL/SACK/timestamp options, timestamps not going backwards; the
-old one's SACK blocks above the new ACK number covered by the new one's;
-IPv4 without IP options). CAKE (`CakeParams::ack_filter`) checks at
+old one's SACK blocks above the new ACK number covered by the new one's,
+and no report of a segment received twice, D-SACK; IPv4 without IP
+options, IPv6 without extension headers: in the router only since
+2026-12-29, before it handed the filter IPv4 alone). CAKE (`CakeParams::ack_filter`) checks at
 enqueue, within the first 64 packets of the ACK's flow queue: if at
 least two queued ACKs are redundant, it drops the oldest, like CAKE's
 conservative mode, so one older ACK always stays next to the new one.
@@ -733,6 +735,28 @@ drops`, `/api/status` `ack_drops`, the web queue table "redundant ACKs".
 Fuzz targets: `ack_filter` (the decision on arbitrary bytes: no panic,
 never supersedes itself, never mutual) and `qdisc` (with ACK packets,
 well-formed and garbage, and the filter on: conservation and limits).
+
+### Review of the queue (2026-12-29)
+Eleven fixes, each with a host test that failed before. What differs from
+Linux CAKE now, on purpose:
+- **Two counts of bulk flows.** A light flow in debt for its only packet
+  counts for its host's share of the rate (else a host with many of them
+  gets more than its share: 0.37 instead of over 0.38 for one flow
+  against four in the host test), but not for the CoDel target and the
+  flow limit, which are about flows with a queue. Linux leaves it out of
+  both.
+- **Rounds skipped.** When two whole rounds find every flow in debt, the
+  rounds in which nobody could send are added at once
+  (`Cake::skip_rounds`; same packets, same order). 300 uploads of one
+  host: the longest dequeue 135-190 µs -> 14-23 µs, the mean 1.0 ->
+  0.25 µs with equal packets, unchanged with mixed sizes (host, M-series
+  Mac; a CM4 is slower).
+- **A flow that had to share a queue** gets its own only when none of its
+  packets are left in the shared one, so it stays in order.
+- BLUE's penalty also wears off while a flow is idle, and never takes a
+  flow's last packet; a full packet limit takes from the flow with the
+  most packets, not bytes; a smaller byte limit trims at once; the
+  ingress shaper charges every packet an enqueue drops, not one.
 
 ### Queue packet limit for swarms (2026-11-21)
 On the apu4 a torrent download (90 Mbit/s line shaped at 98, ~750

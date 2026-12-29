@@ -57,7 +57,7 @@ fn standing(flows: u32, depth: usize, scaled: bool) -> (u64, u64) {
 }
 
 #[test]
-fn target_follows_the_bulk_flows() {
+fn target_follows_the_heavy_flows() {
     // Two packets per flow is the least TCP keeps in flight: 16 flows
     // then wait 22 ms (32 at the start), which is not a queue CoDel can shorten.
     let (drops, wait) = standing(16, 2, true);
@@ -223,9 +223,9 @@ fn host_counts_return_to_zero() {
         q.src_hosts
             .iter()
             .chain(&q.dst_hosts)
-            .all(|h| h.bulk == 0 && h.refs == 0)
+            .all(|h| h.bulk == 0 && h.heavy == 0 && h.refs == 0)
     );
-    assert_eq!((q.bulk_flows, q.bulk_hosts), (0, [0, 0]));
+    assert_eq!((q.heavy_flows, q.heavy_hosts), (0, [0, 0]));
     assert_eq!(q.active_flows(), (0, 0));
 }
 
@@ -656,4 +656,256 @@ fn ack_filter_on_an_asymmetric_upload() {
     // The newest acknowledgement is never lost: the last one sent
     // within the final few milliseconds got through.
     assert!(sent_on.wrapping_sub(last_on) <= 2896 * 40, "last ACK {last_on} of {sent_on}");
+}
+
+// ---- review of 2026-12-29 -----------------------------------------------------
+
+/// A flow's hash as `Pkt` makes it.
+fn hash_of(flow: u32) -> u32 {
+    core::mem::ManuallyDrop::new(pkt(flow, 1, 0)).flow_hash()
+}
+
+/// The queue of a flow.
+fn flow_of(q: &Cake<Pkt>, flow: u32) -> usize {
+    q.flows.iter().position(|f| f.tag == hash_of(flow)).unwrap()
+}
+
+/// BLUE's penalty wears off with time, also while the flow sends nothing.
+#[test]
+fn blue_forgets_an_idle_flow() {
+    let mut q = cake(Isolation::Flows, big());
+    q.enqueue(pkt(1, 1500, 0), 0).unwrap();
+    take(&mut q, 0).unwrap();
+    assert!(take(&mut q, 0).is_none());
+    let fi = flow_of(&q, 1);
+    let set = |q: &mut Cake<Pkt>, p: f64| q.flows[fi].blue = Blue { p_drop: (p * 4294967296.0) as u32, timer: 0 };
+    // Ten minutes later, twenty packets, one a second: none is dropped.
+    set(&mut q, 0.99);
+    for s in 600..620 {
+        let now = s * 1000 * MS;
+        q.enqueue(pkt(1, 1500, s), now).unwrap();
+        assert!(take(&mut q, now).is_some(), "dropped after {s} s of quiet");
+        assert!(take(&mut q, now).is_none());
+    }
+    // Control: right after the overflow the penalty is still there.
+    set(&mut q, 0.5);
+    q.flows[fi].blue.timer = 620_000 * MS;
+    q.enqueue(pkt(1, 1500, 0), 620_020 * MS).unwrap();
+    let p = q.flows[fi].blue.p_drop;
+    assert!(p > (0.49 * 4294967296.0) as u32, "forgotten at once: {p:#x}");
+}
+
+/// BLUE never drops the only packet a flow has queued: nothing behind it
+/// would tell the sender.
+#[test]
+fn blue_keeps_the_last_packet() {
+    let mut q = cake(Isolation::Flows, big());
+    let sure = |q: &mut Cake<Pkt>, now| {
+        let fi = flow_of(q, 1);
+        q.flows[fi].blue = Blue { p_drop: u32::MAX, timer: now };
+    };
+    for s in 0..50 {
+        q.enqueue(pkt(1, 1500, s), s * MS).unwrap();
+        sure(&mut q, s * MS);
+        assert!(take(&mut q, s * MS).is_some(), "packet {s} was alone and dropped");
+        assert!(take(&mut q, s * MS).is_none());
+    }
+    // Control: of ten queued ones only the last is left.
+    for s in 0..10 {
+        q.enqueue(pkt(1, 1500, s), 60 * MS).unwrap();
+    }
+    sure(&mut q, 60 * MS);
+    assert_eq!(take(&mut q, 60 * MS).unwrap().seq, 9);
+}
+
+/// CoDel's first signal took a flow's last packet, while others had some
+/// queued; what it sends seconds later has not ignored that signal.
+#[test]
+fn a_signal_that_empties_the_queue_is_over() {
+    let mut one = Lone { left: 1, at: 0 };
+    let p = Params::default();
+    let (mut st, mut soj) = (Stats::default(), Sojourn::default());
+    let mut vars = Vars::default();
+    // Above target for more than an interval, always with others queued.
+    for t in 0..=10 {
+        one.left = 1;
+        let _ = vars.dequeue(&mut one, &p, &mut st, &mut soj, (100 + t * 10) * MS).map(|mut p| p.delivered = true);
+    }
+    assert_eq!(st.dropped, 1, "the last one was the signal");
+    assert_eq!(vars.signalling_for(5000 * MS), None, "the queue is empty: nothing is being signalled");
+}
+
+/// A CoDel source with one packet of ours, others' behind it.
+struct Lone {
+    left: usize,
+    at: u64,
+}
+impl crate::codel::Source<Pkt> for Lone {
+    fn pop(&mut self) -> Option<(Pkt, u64)> {
+        self.left = self.left.checked_sub(1)?;
+        Some((pkt(1, 1500, 0), self.at))
+    }
+    fn backlog_bytes(&self) -> usize {
+        1 << 20
+    }
+}
+
+/// A smaller limit cuts the backlog, also of a flow at its own limit.
+#[test]
+fn a_smaller_limit_trims_at_once() {
+    let mut q = Cake::new(CakeParams { codel: big(), flow_limit: true, ..CakeParams::default() });
+    for s in 0..340 {
+        q.enqueue(pkt(1, 1500, s), 0).unwrap();
+    }
+    q.set_limit_bytes(25_000);
+    let _ = q.enqueue(pkt(1, 1500, 340), MS);
+    let s = q.stats();
+    assert!(s.backlog_bytes <= 25_000, "{} bytes queued", s.backlog_bytes);
+    assert!(s.backlog_bytes > 20_000, "too much: {} bytes left", s.backlog_bytes);
+    assert_eq!(s.dropped + s.backlog_packets as u64, 341);
+}
+
+/// Seventeen flows of one set: eight queues, all taken, then one free.
+#[test]
+fn a_flow_that_shared_a_queue_stays_in_order() {
+    let mut q = Cake::new(CakeParams { codel: big(), flows: 8, isolation: Isolation::Flows, ..CakeParams::default() });
+    // Flows 1-8 take the queues; 9 must share one.
+    for f in 1..=8 {
+        let n = if f == 1 { 1 } else { 30 };
+        for s in 0..n {
+            q.enqueue(pkt(f, 1500, s), 0).unwrap();
+        }
+    }
+    let x = (9..100).find(|&f| {
+        let h = spread(hash_of(f)) as usize;
+        q.flows[h % 8].tag != hash_of(1)
+    });
+    let x = x.unwrap();
+    for s in 0..10 {
+        q.enqueue(pkt(x, 1500, s), 0).unwrap();
+    }
+    assert!(q.way_collisions > 0);
+    // Flow 1's queue drains and is free; x sends on.
+    let (mut last, mut sent, mut seen) = (None, 10, 0);
+    for i in 0..400 {
+        let Some(p) = take(&mut q, i) else { break };
+        if p.flow == x {
+            assert!(last < Some(p.seq), "packet {} after {last:?}", p.seq);
+            last = Some(p.seq);
+            seen += 1;
+        }
+        if i % 4 == 0 && sent < 60 {
+            q.enqueue(pkt(x, 1500, sent), i).unwrap();
+            sent += 1;
+        }
+    }
+    assert_eq!(seen, sent, "all of them came out");
+    // Nothing of x is left in the shared queue: now it gets its own.
+    q.enqueue(pkt(x, 1500, 100), 500).unwrap();
+    assert!(q.flows.iter().any(|f| f.tag == hash_of(x) && f.list != List::None));
+}
+
+/// Hundreds of uploads of one host: a dequeue's work stays bounded.
+#[test]
+fn many_flows_of_one_host_do_not_stall_a_dequeue() {
+    const N: u32 = 300;
+    let mut q = cake(Isolation::DualSrcHost, big());
+    for s in 0..4 {
+        for f in 0..N {
+            q.enqueue(host_pkt(f, 1, f, s), 0).unwrap();
+        }
+    }
+    let (mut worst, mut per_flow) = (0, vec![0; N as usize]);
+    for i in 0..3000u64 {
+        let before = q.rotations;
+        let p = take(&mut q, i).unwrap();
+        worst = worst.max(q.rotations - before);
+        per_flow[p.flow as usize] += 1;
+        q.enqueue(host_pkt(p.flow, 1, p.flow, i), i).unwrap();
+    }
+    assert!(per_flow.iter().all(|&n| (9..=11).contains(&n)), "unfair: {per_flow:?}");
+    assert!(worst <= 4 * u64::from(N), "{worst} turns for one packet");
+}
+
+/// The packet limit is hit by a flood of small packets: it pays, not the
+/// upload with fewer but larger ones.
+#[test]
+fn a_flood_that_fills_the_slots_pays() {
+    fn left(q: &mut impl Qdisc<Pkt>) -> (usize, usize) {
+        reset_drops();
+        for s in 0..44 {
+            assert!(q.enqueue(pkt(1, 1514, s), 0).is_ok());
+        }
+        for s in 0..2000 {
+            let _ = q.enqueue(pkt(2, 64, s), 0);
+        }
+        (44 - drops(1) as usize, q.stats().backlog_packets)
+    }
+    let codel = params(false);
+    assert_eq!(left(&mut cake(Isolation::Triple, codel)), (44, 384), "CAKE");
+    let mut fq = FqCodel::new(FqParams { codel, ..FqParams::default() });
+    assert_eq!(left(&mut fq), (44, 384), "FQ-CoDel");
+}
+
+/// A light flow in debt for its one packet has nothing queued: it does not
+/// count among the bulk flows, whose share and target depend on it.
+#[test]
+fn light_flows_do_not_count_as_bulk() {
+    let mut q = cake(Isolation::DualSrcHost, big());
+    let (mut most, mut sum, mut n, mut in_debt) = (0, 0, 0u32, 0);
+    for s in 0..20 {
+        for f in 0..8 {
+            q.enqueue(host_pkt(f, 1, f, s), 0).unwrap();
+        }
+    }
+    for i in 0..4000u64 {
+        // Every fourth packet a light flow's, 40 of them in turn.
+        if i % 4 == 0 {
+            let f = 100 + (i / 4 % 40) as u32;
+            let mut p = host_pkt(f, 1, f, i);
+            p.len = 300;
+            q.enqueue(p, i).unwrap();
+        }
+        let p = take(&mut q, i).unwrap();
+        if p.flow < 8 {
+            q.enqueue(host_pkt(p.flow, 1, p.flow, i), i).unwrap();
+        }
+        if i > 500 {
+            in_debt += u32::from(q.src_hosts.iter().any(|h| h.bulk > h.heavy));
+            (most, sum, n) = (most.max(q.heavy_flows), sum + q.heavy_flows, n + 1);
+        }
+    }
+    assert!(in_debt > 500, "light flows were in debt only {in_debt} times");
+    assert!(most <= 8, "at most {most}, on average {} bulk flows of 8", f64::from(sum) / f64::from(n));
+}
+
+/// Skipping rounds in which nobody may send changes nothing but the time:
+/// the same packets in the same order as going round singly.
+#[test]
+fn skipped_rounds_equal_single_ones() {
+    for hosts in [1, 3, 40] {
+        let run = |single: bool| {
+            let mut q = cake(Isolation::Triple, big());
+            q.single_rounds = single;
+            let mut seed = 7u64;
+            let mut next = |n: u64| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (seed >> 33) % n
+            };
+            let mut out = Vec::new();
+            for i in 0..6000 {
+                for _ in 0..next(3) + u64::from(i < 400) {
+                    let f = next(120) as u32;
+                    let mut p = host_pkt(f, f % hosts, 1000 + f, i);
+                    p.len = 60 + next(1455) as usize;
+                    q.enqueue(p, i * 1000).unwrap();
+                }
+                out.extend(take(&mut q, i * 1000).map(|p| (p.flow, p.seq, p.len)));
+            }
+            (out, q.rotations)
+        };
+        let ((a, fast), (b, slow)) = (run(false), run(true));
+        assert!(a == b, "{hosts} hosts: another order");
+        assert!(fast <= slow && (hosts != 1 || fast < slow), "{fast} turns, singly {slow}");
+    }
 }

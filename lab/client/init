@@ -1996,6 +1996,17 @@ if [ -n "$v6on" ]; then
       if $bb ip -6 route show default dev eth0 2>/dev/null | $bb grep -q 'via fe80::'; then pass "ipv6 wan: default route via the router"; else fail "ipv6 wan: no default route"; $bb ip -6 route | $bb sed 's/^/    | /'; fi
       if $bb ping6 -c 2 -W 2 "$ISP6" >/tmp/p6 2>&1; then pass "ipv6 wan: ping6 $ISP6"; else fail "ipv6 wan: ping6 $ISP6"; $bb tail -2 /tmp/p6 | $bb sed 's/^/    | /'; fi
       if body=$($bb wget -q -T 5 -O - "http://[$ISP6]/" 2>/tmp/w6) && [ -n "$body" ]; then pass "ipv6 wan: http://[$ISP6]/"; else fail "ipv6 wan: http://[$ISP6]/ ($($bb cat /tmp/w6))"; fi
+      # LAB_ACK=1: the ACK filter works on IPv6 too. The drops of this
+      # download alone count (the first one ran over IPv4).
+      if [ "$ackmode" = 1 ]; then
+        ackd() { $bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/status" 2>/dev/null | $bb grep -o '"ack_drops":[0-9]*' | $bb head -1 | $bb cut -d: -f2; }
+        a0=$(ackd)
+        got=$($bb wget -q -T 60 -O - "http://[$ISP6]/5mb" 2>/dev/null | $bb wc -c)
+        a1=$(ackd)
+        if [ "$got" != 5242880 ]; then fail "ipv6 ack filter: INVALID, got $got of 5242880 bytes"
+        elif [ "${a1:-0}" -gt "${a0:-0}" ]; then pass "ipv6 ack filter: $((a1 - a0)) redundant ACKs dropped during an IPv6 download"
+        else fail "ipv6 ack filter: no ACK dropped during an IPv6 download (${a0:-?} -> ${a1:-?})"; fi
+      fi
       seen=$($bb wget -q -T 5 -O - "http://[$ISP6]/cgi-bin/ip" 2>&1)
       if [ -n "$ag" ] && echo "$seen" | $bb grep -q "$ag"; then pass "ipv6 wan: the ISP sees $ag (no NAT)"; else fail "ipv6 wan: the ISP sees '$seen', expected $ag"; fi
       hop=$($bb traceroute6 -n -m 3 -w 2 -q 1 "$ISP6" 2>/dev/null | $bb sed -n '1,2p' | $bb grep -o '2001:db8:100::1\|fd[0-9a-f:]*::1' | $bb head -1)

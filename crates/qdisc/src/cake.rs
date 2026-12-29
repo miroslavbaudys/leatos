@@ -26,7 +26,7 @@
 //! [`crate::shaper::Shaper::ingress`]; DiffServ tins and rate-aware
 //! targets come later.
 
-use crate::codel::{MAX_PACKET, Params, Sojourn, Vars};
+use crate::codel::{MAX_PACKET, Params, Sojourn, Source, Vars};
 use crate::fq_codel::{FlowQueue, FlowSource, NIL, Slab};
 use crate::{Dequeue, Packet, Qdisc, Stats};
 use alloc::collections::VecDeque;
@@ -146,6 +146,14 @@ impl Blue {
             self.timer = now;
         }
     }
+    /// The queue was empty from `since` until now: what as many
+    /// [`Self::queue_empty`] would have taken off, one per `target`.
+    fn was_idle(&mut self, since: u64, now: u64, target: u64) {
+        if self.p_drop > 0 {
+            let steps = now.saturating_sub(since.max(self.timer)) / target.max(1);
+            self.p_drop = self.p_drop.saturating_sub(steps.saturating_mul(BLUE_DEC as u64).min(u32::MAX as u64) as u32);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,9 +167,19 @@ struct Flow {
     q: FlowQueue,
     deficit: i32,
     list: List,
-    /// Counted as a bulk flow of its hosts.
+    /// Went into debt since it became active: counts in its hosts' `bulk`,
+    /// which share out the rate ([`Cake::quantum_for`]).
     bulk: bool,
+    /// Went into debt with packets left: builds a queue, so it counts for
+    /// the target and the flow limit. A light flow in debt for its one
+    /// packet does not, but takes its part of the host's share all the same.
+    heavy: bool,
     tag: u32,
+    /// Packets here of flows that found no queue of their own (their hash
+    /// is not `tag`).
+    guests: u32,
+    /// When the flow last left the lists.
+    idle_since: u64,
     /// Host table slots while active (NIL if not isolated by that side).
     src: u32,
     dst: u32,
@@ -174,8 +192,9 @@ struct Host {
     tag: u32,
     /// Active flows of this host.
     refs: u32,
-    /// Bulk flows of this host (≤ refs).
+    /// Bulk flows of this host (≤ refs), and the heavy ones of them.
     bulk: u32,
+    heavy: u32,
 }
 
 /// Spread a hash before bucketing (host hashes may be only 16 bits wide).
@@ -186,12 +205,15 @@ fn spread(h: u32) -> u32 {
 
 /// Set-associative lookup: the way holding `tag`, else a free way (marked
 /// with `tag`; `true` = newly assigned), else a shared way (collision).
+/// `stay`: the shared way still holds something of this one, so it goes
+/// there although another way is free by now.
 fn lookup(
     ways: usize,
     len: usize,
     tag: u32,
     tag_of: impl Fn(usize) -> u32,
     free: impl Fn(usize) -> bool,
+    stay: impl Fn(usize) -> bool,
 ) -> (usize, Assign) {
     let sets = (len / ways).max(1);
     let h = spread(tag) as usize;
@@ -200,10 +222,13 @@ fn lookup(
     if let Some(i) = set.clone().find(|&i| tag_of(i) == tag) {
         return (i, Assign::Same);
     }
-    if let Some(i) = set.clone().find(|&i| free(i)) {
+    let shared = base + (h / sets) % (set.len().max(1));
+    if !stay(shared)
+        && let Some(i) = set.clone().find(|&i| free(i))
+    {
         return (i, Assign::New);
     }
-    (base + (h / sets) % (set.len().max(1)), Assign::Collision)
+    (shared, Assign::Collision)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,10 +248,10 @@ pub struct Cake<P> {
     old_flows: VecDeque<u32>,
     packets: usize,
     bytes: usize,
-    /// Bulk flows (`Flow::bulk`) of all hosts.
-    bulk_flows: u32,
-    /// Hosts with bulk flows (source, destination).
-    bulk_hosts: [u32; 2],
+    /// Heavy flows (`Flow::heavy`) of all hosts.
+    heavy_flows: u32,
+    /// Hosts with heavy flows (source, destination).
+    heavy_hosts: [u32; 2],
     stats: Stats,
     soj: Sojourn,
     rng: u64,
@@ -243,6 +268,12 @@ pub struct Cake<P> {
     /// Redundant ACKs dropped by the ACK filter (subset of `dropped`; not
     /// AQM actions).
     pub ack_drops: u64,
+    /// Turns of the flow lists (the tests' measure of a dequeue's work).
+    #[cfg(test)]
+    rotations: u64,
+    /// No [`Self::skip_rounds`]: the plain DRR it must equal.
+    #[cfg(test)]
+    single_rounds: bool,
 }
 
 impl<P: Packet> Cake<P> {
@@ -258,7 +289,10 @@ impl<P: Packet> Cake<P> {
                     deficit: 0,
                     list: List::None,
                     bulk: false,
+                    heavy: false,
                     tag: 0,
+                    guests: 0,
+                    idle_since: 0,
                     src: NIL,
                     dst: NIL,
                     vars: Vars::default(),
@@ -271,8 +305,8 @@ impl<P: Packet> Cake<P> {
             old_flows: VecDeque::with_capacity(flows),
             packets: 0,
             bytes: 0,
-            bulk_flows: 0,
-            bulk_hosts: [0; 2],
+            heavy_flows: 0,
+            heavy_hosts: [0; 2],
             stats: Stats::default(),
             soj: Sojourn::default(),
             rng: p.seed | 1,
@@ -282,6 +316,10 @@ impl<P: Packet> Cake<P> {
             blue_drops: 0,
             way_collisions: 0,
             ack_drops: 0,
+            #[cfg(test)]
+            rotations: 0,
+            #[cfg(test)]
+            single_rounds: false,
             p: CakeParams {
                 flows,
                 hosts,
@@ -330,7 +368,9 @@ impl<P: Packet> Cake<P> {
         let (Some((prev, i)), 2..) = (oldest, redundant) else {
             return;
         };
-        if let Some(p) = self.flows[fi].q.unlink(&mut self.slab, prev, i) {
+        let f = &mut self.flows[fi];
+        if let Some(p) = f.q.unlink(&mut self.slab, prev, i) {
+            f.guests -= u32::from(p.flow_hash() != f.tag);
             self.packets -= 1;
             self.bytes -= p.len_bytes();
             self.stats.dropped += 1;
@@ -339,10 +379,12 @@ impl<P: Packet> Cake<P> {
     }
 
     /// Change the byte limit in place (a live shaping change). A backlog
-    /// above a smaller limit is trimmed by the next enqueues, from the
-    /// fattest flow as on any overflow.
+    /// above a smaller limit is trimmed here, from the fattest flow as on
+    /// any overflow (but BLUE does not hold it against that flow). Not left
+    /// to the next enqueues: a flow at its own limit is refused before.
     pub fn set_limit_bytes(&mut self, bytes: usize) {
         self.p.codel.limit_bytes = bytes;
+        while self.bytes > bytes && self.evict(false).is_some() {}
     }
 
     /// Set [`CakeParams::packet_time_ns`] (the shaped rate changed).
@@ -351,7 +393,7 @@ impl<P: Packet> Cake<P> {
     }
 
     /// CoDel's target now: the configured one, or two full-size packets
-    /// per bulk flow (and one more) if that takes longer at the shaped
+    /// per bulk flow with a queue (`Flow::heavy`) (and one more) if that takes longer at the shaped
     /// rate, up to half of the byte limit's time (above it overflow would
     /// decide instead of CoDel). With `n` bulk flows a flow sends one
     /// packet per round of `n`, so at 18 Mbit/s and 16 flows its second
@@ -362,7 +404,7 @@ impl<P: Packet> Cake<P> {
     /// flows in ingress mode only.
     pub fn target_ns(&self) -> u64 {
         let c = &self.p.codel;
-        let packets = (2 * self.bulk_flows as u64 + 1).min((c.limit_bytes / MAX_PACKET / 2) as u64);
+        let packets = (2 * self.heavy_flows as u64 + 1).min((c.limit_bytes / MAX_PACKET / 2) as u64);
         c.target_ns.max(self.p.packet_time_ns.saturating_mul(packets))
     }
 
@@ -377,24 +419,24 @@ impl<P: Packet> Cake<P> {
     /// flows waits up to `n` times that, as the flow gets only `1/n` of
     /// the rate (docs/bufferbloat-cake.md, "Many uploads").
     ///
-    /// The share is DRR's: a flow weighs `1 / load` (`load`: the bulk flows
-    /// of its busier host, [`Cake::quantum_for`]), and all weights together
-    /// are at most the bulk hosts of either isolated side.
+    /// The share is DRR's among the flows with a queue: a flow weighs
+    /// `1 / load` (`load`: the heavy flows of its busier host), and all
+    /// weights together are at most the heavy hosts of either isolated side.
     fn flow_limit(&self, fi: usize) -> usize {
         let f = &self.flows[fi];
-        let extra = u32::from(!f.bulk); // it counts as a bulk flow here
-        let (mut load, mut weights) = (1, self.bulk_flows + extra);
+        let extra = u32::from(!f.heavy); // it counts as a heavy flow here
+        let (mut load, mut weights) = (1, self.heavy_flows + extra);
         for (t, i, hosts) in [
-            (&self.src_hosts, f.src, self.bulk_hosts[0]),
-            (&self.dst_hosts, f.dst, self.bulk_hosts[1]),
+            (&self.src_hosts, f.src, self.heavy_hosts[0]),
+            (&self.dst_hosts, f.dst, self.heavy_hosts[1]),
         ] {
             if let Some(h) = t.get(i as usize) {
-                load = load.max(h.bulk + extra);
-                weights = weights.min(hosts + u32::from(h.bulk == 0));
+                load = load.max(h.heavy + extra);
+                weights = weights.min(hosts + u32::from(h.heavy == 0));
             }
         }
         let share = self.p.codel.limit_bytes / (load as usize * weights.max(1) as usize);
-        share.max(if f.bulk { FLOW_MIN_BULK } else { FLOW_MIN_NEW })
+        share.max(if f.heavy { FLOW_MIN_BULK } else { FLOW_MIN_NEW })
     }
 
     /// Whether `n` more bytes take flow `fi` over [`Cake::flow_limit`]: the
@@ -452,7 +494,8 @@ impl<P: Packet> Cake<P> {
         (self.rng.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 32) as u32
     }
 
-    fn flow_slot(&mut self, hash: u32) -> usize {
+    /// The queue for a flow; `now` ages the state it had when it went idle.
+    fn flow_slot(&mut self, hash: u32, now: u64) -> usize {
         let flows = &self.flows;
         let (i, how) = lookup(
             self.p.ways,
@@ -460,9 +503,17 @@ impl<P: Packet> Cake<P> {
             hash,
             |i| flows[i].tag,
             |i| flows[i].list == List::None,
+            // Behind its own packets, or they would arrive out of order.
+            |i| flows[i].guests > 0,
         );
         match how {
-            Assign::Same => {}
+            Assign::Same => {
+                let target = self.p.codel.target_ns;
+                let f = &mut self.flows[i];
+                if f.list == List::None {
+                    f.blue.was_idle(f.idle_since, now, target);
+                }
+            }
             Assign::New => {
                 // A queue changes owner: the old flow's AQM state is not ours.
                 let f = &mut self.flows[i];
@@ -488,12 +539,14 @@ impl<P: Packet> Cake<P> {
                 }
             },
             |i| table[i].refs == 0,
+            |_| false,
         );
         if how == Assign::New {
             table[i] = Host {
                 tag: hash,
                 refs: 0,
                 bulk: 0,
+                heavy: 0,
             };
         }
         table[i].refs += 1;
@@ -508,6 +561,27 @@ impl<P: Packet> Cake<P> {
             .max(load(&self.dst_hosts, f.dst))
             .max(1);
         (self.p.quantum / host_load).max(1) as i32
+    }
+
+    /// A whole round found every flow in debt: give each the quanta of all
+    /// further rounds like it but the last at once. A flow of a host with
+    /// 300 gets 5 bytes a round, and 300 rounds of 300 flows for one packet
+    /// took 0.2 ms, the port's lock held. The order and the shares stay
+    /// those of the single rounds: nothing changes the loads in between.
+    fn skip_rounds(&mut self) {
+        #[cfg(test)]
+        if self.single_rounds {
+            return;
+        }
+        let rounds = |s: &Self, fi: u32| -s.flows[fi as usize].deficit / s.quantum_for(fi as usize);
+        let Some(n) = self.old_flows.iter().map(|&fi| rounds(self, fi)).min().filter(|&n| n > 0) else {
+            return;
+        };
+        for k in 0..self.old_flows.len() {
+            let fi = self.old_flows[k] as usize;
+            // At most back to 0: no overflow.
+            self.flows[fi].deficit += n * self.quantum_for(fi);
+        }
     }
 
     fn activate(&mut self, fi: usize, hashes: (u32, u32)) {
@@ -533,41 +607,60 @@ impl<P: Packet> Cake<P> {
         self.new_flow_count += 1;
     }
 
-    fn set_bulk(&mut self, fi: usize, bulk: bool) {
+    /// Flow `fi` went into debt (`heavy`: with packets left).
+    fn set_bulk(&mut self, fi: usize, heavy: bool) {
         let f = &mut self.flows[fi];
-        if f.bulk == bulk {
+        let (bulk, heavy) = (!f.bulk, heavy && !f.heavy);
+        if !bulk && !heavy {
             return;
         }
-        f.bulk = bulk;
-        self.bulk_flows = if bulk { self.bulk_flows + 1 } else { self.bulk_flows - 1 };
-        let [src, dst] = &mut self.bulk_hosts;
+        f.bulk = true;
+        f.heavy |= heavy;
+        self.heavy_flows += u32::from(heavy);
+        let [src, dst] = &mut self.heavy_hosts;
         for (t, i, hosts) in [(&mut self.src_hosts, f.src, src), (&mut self.dst_hosts, f.dst, dst)] {
             if let Some(h) = t.get_mut(i as usize) {
-                if bulk {
-                    *hosts += u32::from(h.bulk == 0);
-                    h.bulk += 1;
-                } else {
-                    h.bulk -= 1;
-                    *hosts -= u32::from(h.bulk == 0);
-                }
+                *hosts += u32::from(heavy && h.heavy == 0);
+                h.bulk += u32::from(bulk);
+                h.heavy += u32::from(heavy);
             }
         }
     }
 
-    fn deactivate(&mut self, fi: usize) {
-        self.set_bulk(fi, false);
+    fn deactivate(&mut self, fi: usize, now: u64) {
         let f = &mut self.flows[fi];
-        for (t, i) in [(&mut self.src_hosts, f.src), (&mut self.dst_hosts, f.dst)] {
+        let (bulk, heavy) = (core::mem::take(&mut f.bulk), core::mem::take(&mut f.heavy));
+        self.heavy_flows -= u32::from(heavy);
+        let [src, dst] = &mut self.heavy_hosts;
+        for (t, i, hosts) in [(&mut self.src_hosts, f.src, src), (&mut self.dst_hosts, f.dst, dst)] {
             if let Some(h) = t.get_mut(i as usize) {
                 h.refs -= 1;
+                h.bulk -= u32::from(bulk);
+                h.heavy -= u32::from(heavy);
+                *hosts -= u32::from(heavy && h.heavy == 0);
             }
         }
         f.src = NIL;
         f.dst = NIL;
         f.list = List::None;
+        f.idle_since = now;
     }
 
-    /// Head-drop from the flow with the most bytes queued. BLUE notes it
+    /// Head-drop from the flow with the most of what ran out: `by_packets`
+    /// slots (a flood of small packets fills those with few bytes), else
+    /// bytes.
+    fn evict(&mut self, by_packets: bool) -> Option<(usize, P)> {
+        let (fi, fat) = self.flows.iter_mut().enumerate().max_by_key(|(_, f)| f.q.size(by_packets))?;
+        let (p, _) = fat.q.pop(&mut self.slab)?;
+        fat.guests -= u32::from(p.flow_hash() != fat.tag);
+        self.packets -= 1;
+        self.bytes -= p.len_bytes();
+        self.stats.dropped += 1;
+        self.overflow_drops += 1;
+        Some((fi, p))
+    }
+
+    /// [`Cake::evict`] for a packet that needs room. BLUE notes it
     /// only for a flow CoDel has been signalling for
     /// [`CakeParams::blue_after`]
     /// intervals: one that had time to slow down and didn't. A TCP flow in
@@ -578,13 +671,8 @@ impl<P: Packet> Cake<P> {
     /// overflow, but its default buffer is large enough that slow start
     /// rarely overflows it).
     fn drop_from_fattest(&mut self, now: u64) -> Option<P> {
-        let (fi, fat) = self.flows.iter_mut().enumerate().max_by_key(|(_, f)| f.q.bytes)?;
-        let (p, _) = fat.q.pop(&mut self.slab)?;
+        let (fi, p) = self.evict(self.packets >= self.p.codel.max_packets)?;
         self.note_overflow(fi, now);
-        self.packets -= 1;
-        self.bytes -= p.len_bytes();
-        self.stats.dropped += 1;
-        self.overflow_drops += 1;
         Some(p)
     }
 
@@ -598,8 +686,27 @@ impl<P: Packet> Cake<P> {
             packets: &mut self.packets,
             bytes: &mut self.bytes,
         };
+        let mut src = Guests { src: &mut src, tag: f.tag, guests: &mut f.guests };
         f.vars
             .dequeue(&mut src, &codel, &mut self.stats, &mut self.soj, now)
+    }
+}
+
+/// Counts a flow's guests ([`Flow::guests`]) as they leave.
+struct Guests<'a, S> {
+    src: &'a mut S,
+    tag: u32,
+    guests: &'a mut u32,
+}
+
+impl<P: Packet, S: Source<P>> Source<P> for Guests<'_, S> {
+    fn pop(&mut self) -> Option<(P, u64)> {
+        let (p, ts) = self.src.pop()?;
+        *self.guests -= u32::from(p.flow_hash() != self.tag);
+        Some((p, ts))
+    }
+    fn backlog_bytes(&self) -> usize {
+        self.src.backlog_bytes()
     }
 }
 
@@ -611,7 +718,8 @@ impl<P: Packet> Qdisc<P> for Cake<P> {
             self.stats.dropped += 1;
             return Err(p);
         }
-        let fi = self.flow_slot(p.flow_hash());
+        let hash = p.flow_hash();
+        let fi = self.flow_slot(hash, now_ns);
         if self.flow_full(fi, n, now_ns) {
             return Err(p);
         }
@@ -630,7 +738,9 @@ impl<P: Packet> Qdisc<P> for Cake<P> {
                 return Err(p);
             }
         };
-        self.flows[fi].q.push(&mut self.slab, slot, n);
+        let f = &mut self.flows[fi];
+        f.guests += u32::from(f.tag != hash);
+        f.q.push(&mut self.slab, slot, n);
         self.packets += 1;
         self.bytes += n;
         self.stats.enqueued += 1;
@@ -648,16 +758,22 @@ impl<P: Packet> Qdisc<P> for Cake<P> {
 
     fn dequeue(&mut self, now: u64) -> Dequeue<P> {
         let target = self.p.codel.target_ns;
+        // Flows turned away in a row for being in debt.
+        let mut in_debt = 0;
         loop {
             let (fi, from_new) = match (self.new_flows.front(), self.old_flows.front()) {
                 (Some(&f), _) => (f as usize, true),
                 (None, Some(&f)) => (f as usize, false),
                 (None, None) => return Dequeue::Empty,
             };
+            #[cfg(test)]
+            {
+                self.rotations += 1;
+            }
             if self.flows[fi].deficit <= 0 {
-                // Used its quantum: it is a bulk flow; next round at the
-                // back of the old list, with a quantum scaled to its host.
-                self.set_bulk(fi, true);
+                // Used its quantum: next round at the back of the old list,
+                // with a quantum scaled to its host.
+                self.set_bulk(fi, self.flows[fi].q.head() != NIL);
                 let q = self.quantum_for(fi);
                 let f = &mut self.flows[fi];
                 f.deficit += q;
@@ -668,12 +784,23 @@ impl<P: Packet> Qdisc<P> for Cake<P> {
                     self.old_flows.pop_front();
                 }
                 self.old_flows.push_back(fi as u32);
+                in_debt += 1;
+                // Two rounds: mostly somebody may send within the second, and
+                // looking for rounds to skip costs one.
+                if !from_new && in_debt > 2 * self.old_flows.len() {
+                    self.skip_rounds();
+                    in_debt = 0;
+                }
                 continue;
             }
+            in_debt = 0;
             match self.codel_dequeue(fi, now) {
                 Some(pkt) => {
                     let p_drop = self.flows[fi].blue.p_drop;
-                    if self.p.blue && p_drop > 0 && self.random() < p_drop {
+                    // Not a flow's last packet: with nothing behind it, its
+                    // sender learns of the loss only by a timeout.
+                    let more = self.flows[fi].q.head() != NIL;
+                    if self.p.blue && p_drop > 0 && more && self.random() < p_drop {
                         self.stats.dropped += 1;
                         self.stats.aqm_actions += 1;
                         self.blue_drops += 1;
@@ -697,7 +824,7 @@ impl<P: Packet> Qdisc<P> for Cake<P> {
                         self.old_flows.push_back(fi as u32);
                         self.flows[fi].list = List::Old;
                     } else {
-                        self.deactivate(fi);
+                        self.deactivate(fi, now);
                     }
                 }
             }

@@ -184,7 +184,11 @@ impl Vars {
             } else if let Some((next, _)) = self.do_dequeue(src, params, soj, now) {
                 p = next;
             } else {
-                self.enter_dropping(params, now); // the drop emptied the queue
+                // The drop emptied the queue, which ends the state it began
+                // (the rate it stands for is kept): the queue may now stay
+                // empty for long, and nobody is being signalled then.
+                self.enter_dropping(params, now);
+                self.dropping = false;
                 return None;
             }
             self.enter_dropping(params, now);
