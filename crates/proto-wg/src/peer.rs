@@ -48,6 +48,21 @@ impl Peer {
         }
     }
 
+    /// The newest initiation answered. A [`Peer`] made anew for the same
+    /// key (another pre-shared key or port) must get it
+    /// ([`Self::with_last_timestamp`]): the pre-shared key does not enter
+    /// an initiation, so a recorded one would be answered again and its
+    /// sender taken for the peer.
+    pub fn last_timestamp(&self) -> Option<Tai64n> {
+        self.last_timestamp
+    }
+
+    /// Initiations up to this one are old.
+    pub fn with_last_timestamp(mut self, t: Option<Tai64n>) -> Self {
+        self.last_timestamp = t;
+        self
+    }
+
     pub fn remote(&self) -> &Remote {
         &self.remote
     }
@@ -82,6 +97,9 @@ impl Peer {
         rng: &mut impl Rng,
         msg: &mut [u8; INITIATION_LEN],
     ) -> Result<Option<u32>, Error> {
+        if !retry {
+            self.timers.fresh_attempts();
+        }
         if !retry && self.last_initiation_sent.is_some_and(|t| now.saturating_sub(t) < REKEY_TIMEOUT) {
             return Err(Error::RateLimited);
         }
@@ -190,15 +208,17 @@ impl Peer {
         true
     }
 
-    /// The next timer action (call until `None`). `ZeroKeys` and `GiveUp`
-    /// also drop the pending handshake here; the caller clears the
-    /// [`crate::Keyring`] on `ZeroKeys`. Returns a pending index to free.
+    /// The next timer action (call until `None`). `GiveUp` also drops the
+    /// pending handshake here, `ZeroKeys` one that is not retried any more;
+    /// the caller clears the [`crate::Keyring`] on `ZeroKeys`. Returns a
+    /// pending index to free.
     pub fn poll(&mut self, now: u64) -> Option<(Action, Option<u32>)> {
         let a = self.timers.poll(now)?;
         let freed = match a {
             Action::ZeroKeys => {
                 self.timers.stop();
-                self.pending.take().map(|p| p.local_index())
+                // A handshake under way is newer than the keys: it goes on.
+                self.pending.take_if(|_| !self.timers.handshaking()).map(|p| p.local_index())
             }
             Action::GiveUp => self.pending.take().map(|p| p.local_index()),
             _ => None,

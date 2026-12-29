@@ -14,7 +14,7 @@ use poly1305::Poly1305;
 use poly1305::universal_hash::UniversalHash;
 use subtle::ConstantTimeEq;
 use x25519_dalek::{PublicKey, StaticSecret};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 pub(crate) const CONSTRUCTION: &[u8] = b"Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s";
 pub(crate) const IDENTIFIER: &[u8] = b"WireGuard v1 zx2c4 Jason@zx2c4.com";
@@ -64,31 +64,34 @@ pub(crate) fn hmac(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
     out
 }
 
+/// Key material: wiped when it goes out of scope.
+pub(crate) type Secret = Zeroizing<[u8; 32]>;
+
 /// KDF1 (whitepaper §5.4): τ0 = HMAC(key, input), τ1 = HMAC(τ0, 0x1).
-pub(crate) fn kdf1(key: &[u8; 32], input: &[u8]) -> [u8; 32] {
+pub(crate) fn kdf1(key: &[u8; 32], input: &[u8]) -> Secret {
     let mut t0 = hmac(key, &[input]);
     let t1 = hmac(&t0, &[&[1]]);
     t0.zeroize();
-    t1
+    t1.into()
 }
 
 /// KDF2: (τ1, τ2), τ2 = HMAC(τ0, τ1 ‖ 0x2).
-pub(crate) fn kdf2(key: &[u8; 32], input: &[u8]) -> ([u8; 32], [u8; 32]) {
+pub(crate) fn kdf2(key: &[u8; 32], input: &[u8]) -> (Secret, Secret) {
     let mut t0 = hmac(key, &[input]);
     let t1 = hmac(&t0, &[&[1]]);
     let t2 = hmac(&t0, &[&t1, &[2]]);
     t0.zeroize();
-    (t1, t2)
+    (t1.into(), t2.into())
 }
 
 /// KDF3: (τ1, τ2, τ3), τ3 = HMAC(τ0, τ2 ‖ 0x3).
-pub(crate) fn kdf3(key: &[u8; 32], input: &[u8]) -> ([u8; 32], [u8; 32], [u8; 32]) {
+pub(crate) fn kdf3(key: &[u8; 32], input: &[u8]) -> (Secret, Secret, Secret) {
     let mut t0 = hmac(key, &[input]);
     let t1 = hmac(&t0, &[&[1]]);
     let t2 = hmac(&t0, &[&t1, &[2]]);
     let t3 = hmac(&t0, &[&t2, &[3]]);
     t0.zeroize();
-    (t1, t2, t3)
+    (t1.into(), t2.into(), t3.into())
 }
 
 /// The 96-bit nonce: 32 zero bits, then the counter little-endian.
@@ -218,9 +221,9 @@ pub(crate) fn xopen(key: &[u8; 32], nonce: &[u8; 24], aad: &[u8], data: &mut [u8
 
 /// X25519; `None` for an all-zero result (a low-order point, RFC 7748
 /// §6.1), which WireGuard rejects.
-pub(crate) fn dh(secret: &StaticSecret, public: &[u8; 32]) -> Option<[u8; 32]> {
+pub(crate) fn dh(secret: &StaticSecret, public: &[u8; 32]) -> Option<Secret> {
     let s = secret.diffie_hellman(&PublicKey::from(*public));
-    s.was_contributory().then(|| s.to_bytes())
+    s.was_contributory().then(|| s.to_bytes().into())
 }
 
 /// The public key of a private key (clamped as X25519 does).

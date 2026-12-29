@@ -525,6 +525,9 @@ impl Wg {
             self.peers.resize_with(wg.peers.len(), || None);
             self.free_since.resize(wg.peers.len(), 0);
         }
+        // What a peer made anew below must still know: its newest initiation
+        // (`Peer::last_timestamp`).
+        let answered: Vec<_> = self.peers.iter().flatten().filter_map(|p| Some((p.peer.public_key(), p.peer.last_timestamp()?))).collect();
         if restart {
             wg.listen_port.store(0, Relaxed);
             for s in 0..wg.peers.len() {
@@ -624,7 +627,8 @@ impl Wg {
                         name: p.name.clone(),
                         psk: p.psk,
                         keepalive: p.keepalive,
-                        peer: proto_wg::Peer::new(&id, p.public_key, p.psk, p.keepalive, crate::entropy::u64()),
+                        peer: proto_wg::Peer::new(&id, p.public_key, p.psk, p.keepalive, crate::entropy::u64())
+                            .with_last_timestamp(answered.iter().find(|a| a.0 == p.public_key).map(|a| a.1)),
                         by_name,
                         awaits_clock: false,
                     });

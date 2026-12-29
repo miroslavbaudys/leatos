@@ -67,7 +67,7 @@ pub struct Remote {
     psk: [u8; 32],
     /// DH(our static, its static); `None` for a low-order key (no
     /// handshake possible either way).
-    ss: Option<[u8; 32]>,
+    ss: Option<crypto::Secret>,
     /// mac1 key on messages to it.
     pub(crate) mac1_key: [u8; 32],
     /// Decrypts its cookie replies.
@@ -98,9 +98,6 @@ impl Remote {
 impl Drop for Remote {
     fn drop(&mut self) {
         self.psk.zeroize();
-        if let Some(ss) = self.ss.as_mut() {
-            ss.zeroize();
-        }
     }
 }
 
@@ -115,14 +112,13 @@ fn initial(responder: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
 /// An initiation we sent, waiting for its response.
 pub struct Pending {
     pub(crate) local_index: u32,
-    ck: [u8; 32],
+    ck: crypto::Secret,
     h: [u8; 32],
     e: StaticSecret,
 }
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        self.ck.zeroize();
         self.h.zeroize();
     }
 }
@@ -140,7 +136,7 @@ pub fn initiate(
     rng: &mut impl Rng,
     msg: &mut [u8; INITIATION_LEN],
 ) -> Result<Pending, Error> {
-    let ss = remote.ss.ok_or(Error::LowOrder)?;
+    let ss = remote.ss.as_ref().ok_or(Error::LowOrder)?;
     let (ck, h) = initial(&remote.public);
     let mut eb = [0u8; 32];
     rng.fill(&mut eb);
@@ -155,24 +151,20 @@ pub fn initiate(
     let ck = crypto::kdf1(&ck, &e_pub);
     let h = crypto::hash(&[&h, &e_pub]);
 
-    let mut es = crypto::dh(&e, &remote.public).ok_or(Error::LowOrder)?;
-    let (ck, mut k) = crypto::kdf2(&ck, &es);
-    es.zeroize();
+    let es = crypto::dh(&e, &remote.public).ok_or(Error::LowOrder)?;
+    let (ck, k) = crypto::kdf2(&ck, &*es);
     let s = wire::I_STATIC;
     msg[s..s + 32].copy_from_slice(&id.public);
     let tag = crypto::seal(&k, 0, &h, &mut msg[s..s + 32]);
     msg[s + 32..s + 48].copy_from_slice(&tag);
     let h = crypto::hash(&[&h, &msg[s..s + 48]]);
 
-    let (ck, k2) = crypto::kdf2(&ck, &ss);
-    k.zeroize();
-    k = k2;
+    let (ck, k) = crypto::kdf2(&ck, &**ss);
     let t = wire::I_TIMESTAMP;
     msg[t..t + 12].copy_from_slice(timestamp.as_bytes());
     let tag = crypto::seal(&k, 0, &h, &mut msg[t..t + 12]);
     msg[t + 12..t + 28].copy_from_slice(&tag);
     let h = crypto::hash(&[&h, &msg[t..t + 28]]);
-    k.zeroize();
 
     cookie.stamp(&remote.mac1_key, msg, now);
     Ok(Pending { local_index, ck, h, e })
@@ -196,22 +188,17 @@ impl Pending {
         let e_r: [u8; 32] = msg[wire::R_EPHEMERAL..wire::R_EPHEMERAL + 32].try_into().expect("32");
         let ck = crypto::kdf1(&self.ck, &e_r);
         let h = crypto::hash(&[&self.h, &e_r]);
-        let mut ee = crypto::dh(&self.e, &e_r).ok_or(Error::LowOrder)?;
-        let ck = crypto::kdf1(&ck, &ee);
-        ee.zeroize();
-        let mut se = crypto::dh(&id.secret, &e_r).ok_or(Error::LowOrder)?;
-        let ck = crypto::kdf1(&ck, &se);
-        se.zeroize();
-        let (mut ck, mut tau, mut k) = crypto::kdf3(&ck, &remote.psk);
-        let mut h = crypto::hash(&[&h, &tau]);
-        tau.zeroize();
+        let ee = crypto::dh(&self.e, &e_r).ok_or(Error::LowOrder)?;
+        let ck = crypto::kdf1(&ck, &*ee);
+        let se = crypto::dh(&id.secret, &e_r).ok_or(Error::LowOrder)?;
+        let ck = crypto::kdf1(&ck, &*se);
+        let (ck, tau, k) = crypto::kdf3(&ck, &remote.psk);
+        let mut h = crypto::hash(&[&h, &*tau]);
         let r = crypto::open(&k, 0, &h, &mut [], &msg[wire::R_EMPTY..wire::R_EMPTY + 16]);
-        k.zeroize();
         h.zeroize();
         r.map_err(|_| Error::Decrypt)?;
         let (send, recv) = crypto::kdf2(&ck, &[]);
-        ck.zeroize();
-        Ok(Keypair::new(send, recv, self.local_index, sender, true, now))
+        Ok(Keypair::new(&send, &recv, self.local_index, sender, true, now))
     }
 }
 
@@ -220,14 +207,13 @@ pub struct InitiationStatic {
     remote_public: [u8; 32],
     sender: u32,
     e_remote: [u8; 32],
-    ck: [u8; 32],
+    ck: crypto::Secret,
     h: [u8; 32],
     timestamp: [u8; 28],
 }
 
 impl Drop for InitiationStatic {
     fn drop(&mut self) {
-        self.ck.zeroize();
         self.h.zeroize();
     }
 }
@@ -242,14 +228,12 @@ pub fn open_initiation(id: &Identity, msg: &[u8]) -> Result<InitiationStatic, Er
     let e: [u8; 32] = msg[wire::I_EPHEMERAL..wire::I_EPHEMERAL + 32].try_into().expect("32");
     let ck = crypto::kdf1(&ck, &e);
     let h = crypto::hash(&[&h, &e]);
-    let mut es = crypto::dh(&id.secret, &e).ok_or(Error::LowOrder)?;
-    let (ck, mut k) = crypto::kdf2(&ck, &es);
-    es.zeroize();
+    let es = crypto::dh(&id.secret, &e).ok_or(Error::LowOrder)?;
+    let (ck, k) = crypto::kdf2(&ck, &*es);
     let s = wire::I_STATIC;
     let mut public = [0u8; 32];
     public.copy_from_slice(&msg[s..s + 32]);
     let r = crypto::open(&k, 0, &h, &mut public, &msg[s + 32..s + 48]);
-    k.zeroize();
     r.map_err(|_| Error::Decrypt)?;
     let h = crypto::hash(&[&h, &msg[s..s + 48]]);
     let t = wire::I_TIMESTAMP;
@@ -275,12 +259,11 @@ impl InitiationStatic {
         if !crypto::ct_eq(&self.remote_public, &remote.public) {
             return Err(Error::WrongPeer);
         }
-        let ss = remote.ss.ok_or(Error::LowOrder)?;
-        let (ck, mut k) = crypto::kdf2(&self.ck, &ss);
+        let ss = remote.ss.as_ref().ok_or(Error::LowOrder)?;
+        let (ck, k) = crypto::kdf2(&self.ck, &**ss);
         let mut ts = [0u8; 12];
         ts.copy_from_slice(&self.timestamp[..12]);
         let r = crypto::open(&k, 0, &self.h, &mut ts, &self.timestamp[12..]);
-        k.zeroize();
         r.map_err(|_| Error::Decrypt)?;
         let h = crypto::hash(&[&self.h, &self.timestamp]);
         Ok(Initiation {
@@ -297,14 +280,13 @@ impl InitiationStatic {
 pub struct Initiation {
     sender: u32,
     e_remote: [u8; 32],
-    ck: [u8; 32],
+    ck: crypto::Secret,
     h: [u8; 32],
     timestamp: Tai64n,
 }
 
 impl Drop for Initiation {
     fn drop(&mut self) {
-        self.ck.zeroize();
         self.h.zeroize();
     }
 }
@@ -346,21 +328,16 @@ pub fn respond(
     msg[wire::R_EPHEMERAL..wire::R_EPHEMERAL + 32].copy_from_slice(&e_pub);
     let ck = crypto::kdf1(&init.ck, &e_pub);
     let h = crypto::hash(&[&init.h, &e_pub]);
-    let mut ee = crypto::dh(&e, &init.e_remote).ok_or(Error::LowOrder)?;
-    let ck = crypto::kdf1(&ck, &ee);
-    ee.zeroize();
-    let mut se = crypto::dh(&e, &remote.public).ok_or(Error::LowOrder)?;
-    let ck = crypto::kdf1(&ck, &se);
-    se.zeroize();
-    let (mut ck, mut tau, mut k) = crypto::kdf3(&ck, &remote.psk);
-    let mut h = crypto::hash(&[&h, &tau]);
-    tau.zeroize();
+    let ee = crypto::dh(&e, &init.e_remote).ok_or(Error::LowOrder)?;
+    let ck = crypto::kdf1(&ck, &*ee);
+    let se = crypto::dh(&e, &remote.public).ok_or(Error::LowOrder)?;
+    let ck = crypto::kdf1(&ck, &*se);
+    let (ck, tau, k) = crypto::kdf3(&ck, &remote.psk);
+    let mut h = crypto::hash(&[&h, &*tau]);
     let tag = crypto::seal(&k, 0, &h, &mut []);
-    k.zeroize();
     h.zeroize();
     msg[wire::R_EMPTY..wire::R_EMPTY + 16].copy_from_slice(&tag);
     cookie.stamp(&remote.mac1_key, msg, now);
     let (recv, send) = crypto::kdf2(&ck, &[]);
-    ck.zeroize();
-    Ok(Keypair::new(send, recv, local_index, init.sender, false, now))
+    Ok(Keypair::new(&send, &recv, local_index, init.sender, false, now))
 }

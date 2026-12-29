@@ -209,7 +209,7 @@ fn x25519_known_answer() {
     let shared: [u8; 32] = hex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
     assert_eq!(noise::public_key(&a), hex::<32>("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"));
     let s = x25519_dalek::StaticSecret::from(a);
-    assert_eq!(crate::crypto::dh(&s, &b_pub), Some(shared));
+    assert_eq!(crate::crypto::dh(&s, &b_pub), Some(shared.into()));
     // Low-order point: refused.
     assert_eq!(crate::crypto::dh(&s, &[0; 32]), None);
 }
@@ -675,6 +675,24 @@ fn run(p: &mut Peer, from: u64, to: u64) -> Vec<(u64, Action)> {
     out
 }
 
+/// A peer made anew with another pre-shared key: a recorded initiation is
+/// still old, with the timestamp carried over; a newer one is answered.
+#[test]
+fn an_old_initiation_stays_old_with_a_new_psk() {
+    let (mut a, mut b) = pair(None);
+    let old = a.initiate(0, false).unwrap();
+    b.receive(&old, &a.src.clone(), 0).unwrap();
+    let seen = b.peer.last_timestamp();
+    assert!(seen.is_some());
+    let renewed = |t| Peer::new(&Identity::new(key(2)), noise::public_key(&key(1)), Some(key(9)), 0, 5).with_last_timestamp(t);
+    b.peer = renewed(None);
+    assert!(b.receive(&old, &a.src.clone(), 60 * SEC).is_ok(), "without it the check knows nothing");
+    b.peer = renewed(seen);
+    assert_eq!(b.receive(&old, &a.src.clone(), 60 * SEC), Err(Error::Stale));
+    let new = a.initiate(60 * SEC, false).unwrap();
+    assert!(b.receive(&new, &a.src.clone(), 60 * SEC).is_ok());
+}
+
 #[test]
 fn timers_retransmit_then_give_up() {
     let (mut a, _) = pair(None);
@@ -700,6 +718,64 @@ fn timers_retransmit_then_give_up() {
     assert_eq!(a.peer.pending_index(), None);
     // Keys are zeroed 540 s later.
     assert_eq!(a.peer.next_deadline(), Some(t + timers::ZERO_KEYS_AFTER));
+}
+
+/// The peer comes back after a give-up: the next handshake is retried like
+/// the first, not sent once.
+#[test]
+fn timers_retry_again_after_a_give_up() {
+    let (mut a, mut b) = pair(None);
+    a.initiate(0, false).unwrap();
+    let gave_up = loop {
+        let now = a.peer.next_deadline().unwrap();
+        match a.peer.poll(now).unwrap().0 {
+            Action::SendInitiation { retry } => drop(a.initiate(now, retry).unwrap()),
+            Action::GiveUp => break now,
+            x => panic!("{x:?}"),
+        }
+    };
+    // A packet for the peer a minute later; this initiation gets lost.
+    let mut now = gave_up + 60 * SEC;
+    a.initiate(now, false).unwrap();
+    for lost in 0..3 {
+        now = a.peer.next_deadline().unwrap();
+        assert_eq!(a.peer.poll(now).unwrap().0, Action::SendInitiation { retry: true }, "after {lost} more losses");
+        let m = a.initiate(now, true).unwrap();
+        if lost == 2 {
+            let r = sent(b.receive(&m, &a.src.clone(), now).unwrap());
+            a.receive(&r, &b.src.clone(), now).unwrap();
+        }
+    }
+    assert!(a.ring.usable(now));
+}
+
+/// The old keys are zeroed while a new handshake is under way: it goes on.
+#[test]
+fn timers_zero_keys_leaves_a_new_handshake() {
+    for lost in [false, true] {
+        let (mut a, mut b) = pair(None);
+        handshake(&mut a, &mut b, 0);
+        run(&mut a.peer, 0, 100 * SEC);
+        let start = timers::ZERO_KEYS_AFTER - SEC;
+        let mut m = a.initiate(start, false).unwrap();
+        let mut now = timers::ZERO_KEYS_AFTER;
+        assert_eq!(a.peer.poll(now).map(|x| x.0), Some(Action::ZeroKeys));
+        a.ring.clear();
+        if lost {
+            now = a.peer.next_deadline().expect("the retransmission stays");
+            assert!(now <= start + timers::REKEY_TIMEOUT + timers::JITTER_MAX);
+            assert_eq!(a.peer.poll(now).unwrap().0, Action::SendInitiation { retry: true });
+            m = a.initiate(now, true).unwrap();
+        }
+        let r = sent(b.receive(&m, &a.src.clone(), now).unwrap());
+        a.receive(&r, &b.src.clone(), now).unwrap();
+        assert!(a.ring.usable(now));
+    }
+    // Without one, nothing is left.
+    let (mut a, mut b) = pair(None);
+    handshake(&mut a, &mut b, 0);
+    run(&mut a.peer, 0, timers::ZERO_KEYS_AFTER);
+    assert_eq!((a.peer.pending_index(), a.peer.next_deadline()), (None, None));
 }
 
 #[test]

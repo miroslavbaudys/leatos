@@ -341,7 +341,9 @@ Every query is for a new name under `servers.isp.example`.
   at once and the router's handshake message counter must not move. Control
   `LAB_WG_LIVE=psk`: the posts also give the ISP's peer a pre-shared key, which restarts its
   session (both checks fail, ping silent, and the later CAKE check is INVALID);
-  `LAB_WG_LIVE=0` skips. 2026-12-07: passes on aarch64 HVF, TCG, `LAB_PPPOE=pap`, x86_64
+  `LAB_WG_LIVE=0` skips. Then an old initiation: the ISP's peer gets a pre-shared key live, and
+  `wg-replay.py` sends its last initiation again from port 51999; `/api/status` must not show the
+  peer there (routers before 2026-12-29 do), INVALID if it did not arrive. 2026-12-07: passes on aarch64 HVF, TCG, `LAB_PPPOE=pap`, x86_64
   `QEMU_SMP=4 QEMU_NIC=igb` and with `LAB_WG_ZONE=peer`; the control fails as described.
 - Uplink (docs/wireguard-uplink.md, `LAB_WG_UPLINK=on`, the default with `LAB_WG=1`): the client
   posts the config with the ISP's peer as the uplink; its fetch of the ISP's

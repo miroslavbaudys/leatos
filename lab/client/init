@@ -3180,6 +3180,38 @@ if [ -n "$wgm" ]; then
       *) fail "wg: removing peer lab2 live broke the ISP's session ($r; $p2)" ;;
     esac
   fi
+  # An old initiation (docs/wireguard.md §6): the ISP's peer gets a
+  # pre-shared key, live, then its last initiation comes again from port
+  # 51999 (wg-replay.py). The key does not protect an initiation, only its
+  # timestamp shows it is old: the router must not follow it there. Valid
+  # if it arrived (the message counter). Then without the key, and the
+  # session again (Linux starts it 15 s after unanswered data).
+  if [ "$wlm" = add ] && $bb grep -q 'lab_wg_replay=1' /proc/cmdline; then
+    $bb awk -v k="$wpsk" '{ print } $0 == "name = \"isp\"" { print "preshared_key = \"" k "\"" }' \
+      /tmp/wcfg-orig.toml >/tmp/wcfg-psk.toml
+    r=$(wpost /tmp/wcfg-psk.toml)
+    h0=$(hsn)
+    echo "LAB wg-old: inject"
+    $bb sleep 3
+    st=$(wgst)
+    h1=$(hsn)
+    case "$r:$st" in
+      *'"applied":true'*:*':51999"'*) fail "wg: an old initiation accepted after a new pre-shared key: the peer's endpoint is the attacker's" ;;
+      *'"applied":true'*)
+        if [ "${h1:-0}" -gt "${h0:-0}" ]; then pass "wg: an old initiation refused after a new pre-shared key (handshake messages $h0 -> $h1)"
+        else fail "wg: old initiation: INVALID, it did not arrive (handshake messages $h0 -> $h1)"; fi ;;
+      *) fail "wg: old initiation: INVALID, the pre-shared key was not applied ($r)" ;;
+    esac
+    # Left out, a stored pre-shared key is kept: "" takes it off.
+    $bb awk '{ print } $0 == "name = \"isp\"" { print "preshared_key = \"\"" }' /tmp/wcfg-orig.toml >/tmp/wcfg-nopsk.toml
+    r=$(wpost /tmp/wcfg-nopsk.toml)
+    p1=''
+    for i in $($bb seq 1 15); do p1=$(wgw ping=10.99.0.1); case "$p1" in *ping=REPLY*) break ;; esac; done
+    case "$p1" in
+      *ping=REPLY*) pass "wg: the session is back without the pre-shared key (try $i)" ;;
+      *) fail "wg: no session after the pre-shared key was taken off again ($r; $p1)" ;;
+    esac
+  fi
   # The uplink (docs/wireguard-uplink.md): the ISP's peer becomes it, live;
   # this client's internet then reaches the ISP's web server beyond the
   # WAN subnet (192.0.2.80: the WAN subnet itself stays direct) from the

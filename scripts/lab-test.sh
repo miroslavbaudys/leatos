@@ -486,6 +486,11 @@
 #                        handshake). LAB_WG_LIVE=psk, the control: the posts
 #                        also give the ISP's peer a pre-shared key, which
 #                        restarts its session (the ping fails); =0 skips.
+#                        Then an old initiation: the ISP's peer gets a
+#                        pre-shared key live, and its last initiation is sent
+#                        again from another port; the router must not take
+#                        it (routers before 2026-12-29 did: the peer's
+#                        endpoint was the attacker's).
 #   LAB_WG_UPLINK=on     the uplink (docs/wireguard-uplink.md), live: the
 #                        ISP's peer becomes it; the client's fetch from the
 #                        ISP's web server must come from 10.99.0.1, and from
@@ -902,6 +907,8 @@ WG_ALLOWED="${LAB_WG_ALLOWED:-1}"
 WG_ZONE="${LAB_WG_ZONE:-lan}"
 WG_SECTION="${LAB_WG_SECTION:-1}"
 WG_LIVE="${LAB_WG_LIVE:-add}"
+# The session after the old-initiation check: Linux starts it after 15 s.
+[[ -n "$WG" && "$WG_LIVE" == add && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 60))
 WG_UPLINK="${LAB_WG_UPLINK:-on}"
 WG_SITE="${LAB_WG_SITE:-on}"
 WG_NAME="${LAB_WG_NAME:-on}"
@@ -1358,6 +1365,9 @@ PIDS+=($!)
 if [[ -n "$WG" && -n "$PCAP_DIR" ]]; then
   ( wait_for "$WORK/client.log" "LAB wg-replay: inject" "$TIMEOUT" \
     && python3 -I scripts/lab/wg-replay.py "$PCAP_DIR/wan.pcap" "$WAN_PORT" 3 >"$WORK/wg-replay.out" 2>&1 ) &
+  PIDS+=($!)
+  ( wait_for "$WORK/client.log" "LAB wg-old: inject" "$TIMEOUT" \
+    && python3 -I scripts/lab/wg-replay.py "$PCAP_DIR/wan.pcap" "$WAN_PORT" 1 initiation 2>&1 | sed 's/^/  LAB INFO: /' ) &
   PIDS+=($!)
 fi
 # The blind-RST check: the relay injects when the client says.

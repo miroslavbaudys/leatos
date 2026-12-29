@@ -172,17 +172,17 @@ pub struct Keypair {
 }
 
 impl Keypair {
-    pub(crate) fn new(send: [u8; 32], recv: [u8; 32], local: u32, remote: u32, initiator: bool, now: u64) -> Self {
+    pub(crate) fn new(send: &[u8; 32], recv: &[u8; 32], local: u32, remote: u32, initiator: bool, now: u64) -> Self {
         Self {
             send: SendKey {
-                key: send,
+                key: *send,
                 receiver: remote,
                 counter: 0,
                 created: now,
                 initiator,
             },
             recv: RecvKey {
-                key: recv,
+                key: *recv,
                 index: local,
                 window: ReplayWindow::default(),
                 created: now,

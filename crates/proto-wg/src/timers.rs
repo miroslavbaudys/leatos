@@ -102,6 +102,17 @@ impl Timers {
         }
     }
 
+    /// A handshake that is no retransmission: it gets all the attempts,
+    /// also after a give-up (as Linux).
+    pub fn fresh_attempts(&mut self) {
+        self.attempts = 0;
+    }
+
+    /// An initiation is out and the give-up not reached.
+    pub fn handshaking(&self) -> bool {
+        self.retransmit.is_some()
+    }
+
     /// We sent an initiation.
     pub fn handshake_initiated(&mut self, now: u64) {
         self.retransmit = Some(now + REKEY_TIMEOUT + self.jitter());
@@ -127,9 +138,12 @@ impl Timers {
     }
 
     /// The keys are zeroed: stop everything but the persistent keepalive,
-    /// which starts the next session.
+    /// which starts the next session, and the retransmission of a handshake
+    /// under way (as Linux): it is newer than those keys.
     pub fn stop(&mut self) {
         *self = Self {
+            retransmit: self.retransmit,
+            attempts: if self.handshaking() { self.attempts } else { 0 },
             persistent: self.persistent,
             persistent_interval: self.persistent_interval,
             jitter: self.jitter,

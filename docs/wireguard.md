@@ -250,6 +250,8 @@ counted.
   `fuzz/src/lib.rs`, listed in CLAUDE.md).
 
 As built (2026-11-29), where it differs from or adds to the list above:
+- Timers as Linux's since 2026-12-29: a handshake that is no retransmission gets all 90 s of
+  attempts, also after a give-up; zeroing the keys leaves a handshake under way and its retries.
 - Randomness comes in through `proto_wg::Rng` (ephemeral keys, cookie secret and nonce); timer
   jitter from a per-peer xorshift seeded once. Local indices are the caller's (unique, random).
 - `Keyring` holds current / previous / next as Linux does and hands back the local indices of
@@ -329,7 +331,11 @@ must exist and not be `wan`.
   `listen_port` restarts every session. A freed slot goes to a new peer only after 10 s, or when
   no other is free: packets queued for the tunnel carry their slot and are sealed as they leave
   the WAN queue. Lab: `LAB_WG=1` adds and removes a peer live (`LAB_WG_LIVE=psk` is the
-  control).
+  control). A peer made anew for the same public key (another `preshared_key`, `listen_port` or
+  `private_key`) keeps the timestamp of its newest initiation (2026-12-29,
+  `Peer::with_last_timestamp`): the pre-shared key does not protect an initiation, so a recorded
+  one was answered again and its sender taken for the peer. The same lab run checks it. A
+  restart of the router still forgets it, as Linux does.
 - Web page: a Zone column in the peer table ("as the server" = unset). CLI:
   `config set wireguard.peer.phone.zone = vpn`.
 - Lab: `LAB_WG_ZONE=peer` (tunnel in a closed zone, the peer in `lan`: must pass) and

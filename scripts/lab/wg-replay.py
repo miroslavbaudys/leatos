@@ -7,7 +7,10 @@ session: LAB_PPPOE), the last COUNT data messages
 port 51820, each sent again unchanged as a UDP datagram to
 127.0.0.1:PORT (the router's WAN dgram netdev). Prints what it sent.
 
-usage: wg-replay.py PCAP PORT COUNT
+With "initiation", the ISP's last COUNT handshake initiations (type 1)
+instead, from UDP port 51999: an attacker who recorded them.
+
+usage: wg-replay.py PCAP PORT COUNT [initiation]
 """
 
 import socket
@@ -35,10 +38,10 @@ def frames(path):
         off += incl
 
 
-def transport_data(frame):
-    """The frame is the ISP's WireGuard data message to port 51820."""
+def wireguard(frame):
+    """(offset of the UDP header, payload) of an ISP message to port 51820."""
     if len(frame) < 14 or frame[6:12] != ISP_MAC:
-        return False
+        return None
     et, ip = struct.unpack("!H", frame[12:14])[0], 14
     if et == 0x8100:
         et, ip = struct.unpack("!H", frame[16:18])[0], 18
@@ -47,24 +50,43 @@ def transport_data(frame):
     # with the session's header (the last messages are the current one's).
     if et == 0x8864 and len(frame) >= ip + 8 and frame[ip] == 0x11 and frame[ip + 1] == 0:
         if struct.unpack("!H", frame[ip + 6:ip + 8])[0] != 0x0021:
-            return False
+            return None
         et, ip = 0x0800, ip + 8
     if et != 0x0800 or len(frame) < ip + 28 or frame[ip + 9] != 17:
-        return False
+        return None
     udp = ip + (frame[ip] & 0x0F) * 4
     dport = struct.unpack("!H", frame[udp + 2:udp + 4])[0]
     payload = frame[udp + 8:]
-    return dport == 51820 and len(payload) > 32 and payload[:4] == b"\x04\0\0\0"
+    return (udp, payload) if dport == 51820 else None
+
+
+def transport_data(frame):
+    """The frame is the ISP's WireGuard data message to port 51820."""
+    m = wireguard(frame)
+    return m is not None and len(m[1]) > 32 and m[1][:4] == b"\x04\0\0\0"
+
+
+def initiation(frame):
+    """The ISP's handshake initiation, from port 51999 (no UDP checksum)."""
+    m = wireguard(frame)
+    if m is None or m[1][:4] != b"\x01\0\0\0":
+        return None
+    udp = m[0]
+    return frame[:udp] + struct.pack("!H", 51999) + frame[udp + 2:udp + 6] + b"\0\0" + frame[udp + 8:]
 
 
 def main():
     path, port, count = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-    found = [f for f in frames(path) if transport_data(f)]
+    old = sys.argv[4:] == ["initiation"]
+    if old:
+        found = [f for f in map(initiation, frames(path)) if f]
+    else:
+        found = [f for f in frames(path) if transport_data(f)]
     pick = found[-count:]
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     for f in pick:
         s.sendto(f, ("127.0.0.1", port))
-    print(f"wg-replay: sent {len(pick)} of {len(found)} captured data messages again")
+    print(f"wg-replay: sent {len(pick)} of {len(found)} captured {'initiations' if old else 'data messages'} again")
 
 
 main()
