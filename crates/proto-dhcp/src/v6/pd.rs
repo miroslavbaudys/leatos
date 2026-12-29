@@ -3,7 +3,9 @@
 //!
 //! Solicit → Advertise → Request → Reply, then Renew at T1, Rebind at T2,
 //! and the prefix is lost when its valid lifetime ends (back to Solicit)
-//! or the server takes it back; a server that only fails does not end it.
+//! or the server takes it back; a server that only fails does not end it,
+//! nor does a link that goes down and comes back ([`Client::link_down`],
+//! [`Client::link_up`]).
 //! Retransmission follows §15 (initial and maximum times, ±10 % jitter).
 //! The client identifier is a DUID-LL of the WAN MAC, so a reboot asks for
 //! (and usually gets) the same prefix again. Reconfigure is ignored; IA_NA
@@ -29,6 +31,7 @@ const REQUEST: u8 = 3;
 const RENEW: u8 = 5;
 const REBIND: u8 = 6;
 const REPLY: u8 = 7;
+const RELEASE: u8 = 8;
 
 const OPT_CLIENTID: u16 = 1;
 const OPT_SERVERID: u16 = 2;
@@ -50,6 +53,12 @@ const SOL: (u64, u64, u32) = (1_000, 3_600_000, 0);
 const REQ: (u64, u64, u32) = (1_000, 30_000, 10);
 const REN: (u64, u64, u32) = (10_000, 600_000, 0);
 const REB: (u64, u64, u32) = (10_000, 600_000, 0);
+/// Confirming a prefix after the link was down (§18.2.12: the parameters of
+/// Confirm), for `CONFIRM_MS` in all.
+const CNF: (u64, u64, u32) = (1_000, 4_000, 0);
+const CONFIRM_MS: u64 = 10_000;
+/// Soliciting while a prefix is held: no rarer than its renewals.
+const SOL_HELD_MAX_MS: u64 = 600_000;
 /// After a refused Request the next Solicit waits this long, doubled with
 /// every refusal in a row up to `<< REFUSED_MAX_SHIFT` (8.5 min).
 const REFUSED_WAIT_MS: u64 = 1_000;
@@ -139,6 +148,13 @@ pub struct Client {
     hint: Option<(Ipv6Addr, u8)>,
     /// Refused Requests in a row.
     refused: u32,
+    /// The link is down: nothing is sent.
+    down: bool,
+    /// The Rebind that confirms the prefix after [`Client::link_up`]: until
+    /// when, and whether the prefix goes if nobody answered.
+    confirm: Option<(u64, bool)>,
+    /// A Release to send first.
+    release: Option<Vec<u8>>,
     /// When the current exchange began (elapsed time), the next
     /// transmission, its timeout and how many went out.
     started: u64,
@@ -156,6 +172,9 @@ impl Client {
         let mut c = Client {
             hint: cfg.last,
             refused: 0,
+            down: false,
+            confirm: None,
+            release: None,
             cfg,
             state: State::Solicit,
             xid: [0; 3],
@@ -190,12 +209,71 @@ impl Client {
         self.lease.as_ref().map(|l| (l.preferred, l.end))
     }
 
+    /// The link went down (a PPPoE session ended): nothing is sent; the
+    /// prefix held stays until its end or until [`Self::link_up`] finds
+    /// that it is gone.
+    pub fn link_down(&mut self) {
+        self.down = true;
+        self.release = None;
+    }
+
+    /// The link is back. A prefix held is confirmed by a Rebind (RFC 8415
+    /// §18.2.12). Unanswered for 10 s, a Solicit follows, and the prefix
+    /// is given up (`drop_unconfirmed`: a new session, which the ISP may
+    /// not route it to) or kept meanwhile (a cable: the modem may need
+    /// longer).
+    pub fn link_up(&mut self, now: u64, drop_unconfirmed: bool) {
+        self.down = false;
+        self.refused = 0;
+        match self.lease.as_ref().map(|l| (l.d.prefix, l.d.len)) {
+            Some(held) => {
+                self.offer = Some(held);
+                self.begin(State::Rebind, now);
+                self.confirm = Some((now + CONFIRM_MS, drop_unconfirmed));
+            }
+            None => {
+                let delay = self.random(SOL_MAX_DELAY_MS);
+                self.begin(State::Solicit, now + delay);
+            }
+        }
+    }
+
+    /// Ask for another prefix length: the prefix held goes back to the
+    /// server (one Release, best effort; else it would just hand the same
+    /// one out again), and no old one is asked for.
+    pub fn set_hint_len(&mut self, len: u8, now: u64) {
+        self.cfg.hint_len = len;
+        if let Some(l) = self.lease.take() {
+            self.offer = Some((l.d.prefix, l.d.len));
+            if self.server_id.is_some() && !self.down {
+                self.begin(State::Request, now); // a transaction of its own
+                self.release = Some(self.message_of(RELEASE, now));
+            }
+            self.events.push_back(Event::Lost);
+        }
+        self.offer = None;
+        self.hint = None;
+        self.refused = 0;
+        self.begin(State::Solicit, now + SOL_MAX_DELAY_MS);
+    }
+
+    /// What a Solicit asks for: the prefix held last, or `::` and a length.
+    pub fn asks_for(&self) -> (Ipv6Addr, u8) {
+        self.hint.unwrap_or((Ipv6Addr::UNSPECIFIED, self.cfg.hint_len))
+    }
+
     pub fn poll_event(&mut self) -> Option<Event> {
         self.events.pop_front()
     }
 
     /// When [`Self::poll`] has something to do.
     pub fn next_deadline(&self) -> u64 {
+        if self.down {
+            return self.lease.as_ref().map_or(u64::MAX, |l| l.end);
+        }
+        if self.release.is_some() {
+            return 0;
+        }
         // Bound: no transmission is due, only T1 and the end.
         let mut t = if self.state == State::Bound { u64::MAX } else { self.next_tx };
         if let Some(l) = &self.lease {
@@ -206,6 +284,9 @@ impl Client {
             if self.state == State::Renew {
                 t = t.min(l.t2);
             }
+        }
+        if let Some((at, _)) = self.confirm {
+            t = t.min(at);
         }
         t
     }
@@ -223,10 +304,29 @@ impl Client {
                 self.begin(State::Rebind, now);
             }
         }
+        if self.down {
+            return None;
+        }
+        if let Some(m) = self.release.take() {
+            self.sent += 1;
+            return Some(m);
+        }
+        if let Some((at, drop)) = self.confirm
+            && now >= at
+        {
+            if drop && self.lease.take().is_some() {
+                self.events.push_back(Event::Lost);
+            }
+            self.begin(State::Solicit, now);
+        }
         if self.state == State::Bound || now < self.next_tx {
             return None;
         }
-        let (irt, mrt, mrc) = params(self.state);
+        let (irt, mrt, mrc) = match self.state {
+            State::Rebind if self.confirm.is_some() => CNF,
+            State::Solicit if self.lease.is_some() => (SOL.0, SOL_HELD_MAX_MS, SOL.2),
+            s => params(s),
+        };
         if mrc != 0 && self.tries >= mrc {
             // Request ran out: start over.
             self.begin(State::Solicit, now);
@@ -247,6 +347,9 @@ impl Client {
 
     /// A datagram that came to port 546.
     pub fn handle(&mut self, now: u64, msg: &[u8]) {
+        if self.down {
+            return;
+        }
         let Some(m) = Msg::parse(msg) else { return };
         if m.xid != self.xid || m.client_id != Some(&self.duid()[..]) {
             return; // not an answer to us
@@ -298,6 +401,7 @@ impl Client {
                         self.offer = Some((p.prefix, p.len));
                         self.hint = self.offer;
                         self.refused = 0;
+                        self.confirm = None;
                         self.state = State::Bound;
                         self.events.push_back(Event::Bound(d));
                     }
@@ -330,6 +434,7 @@ impl Client {
 
     fn begin(&mut self, state: State, at: u64) {
         self.state = state;
+        self.confirm = None;
         self.tries = 0;
         self.started = at;
         self.next_tx = at;
@@ -353,6 +458,10 @@ impl Client {
             State::Rebind => REBIND,
             State::Bound => unreachable!("nothing is sent while bound"),
         };
+        self.message_of(kind, now)
+    }
+
+    fn message_of(&self, kind: u8, now: u64) -> Vec<u8> {
         let mut b = Vec::with_capacity(96);
         b.push(kind);
         b.extend_from_slice(&self.xid);
@@ -368,7 +477,7 @@ impl Client {
         // IA_PD: our IAID, T1/T2 0 (the server decides), one IAPREFIX: the
         // hint (the last prefix, else ::/len) or the prefix asked for / held.
         let (prefix, len) = match (self.state, self.offer) {
-            (State::Solicit, _) | (_, None) => self.hint.unwrap_or((Ipv6Addr::UNSPECIFIED, self.cfg.hint_len)),
+            (State::Solicit, _) | (_, None) => self.asks_for(),
             (_, Some(o)) => o,
         };
         let mut iap = Vec::with_capacity(25);

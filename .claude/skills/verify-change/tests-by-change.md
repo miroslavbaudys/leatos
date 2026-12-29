@@ -49,6 +49,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | console saves next to the web interface: sessions, config trials | `console-test.sh` (also x86_64) and its control |
 | web interface connections, saves, trials, reboots (`mgmt.rs`, `proto_http::api`) | `mgmt-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) and its control `MGMT_TEST_EVICT=0`; fuzz `http`, `config` |
 | networks or the WAN changed live, link placement (`LinkShared`), RAs, neighbors, multicast groups, `wan6` | `live-net-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`), smoke `boot` with `QEMU_SMP=4` (`link self-test`) |
+| the WAN's IPv6 (`net/wan6.rs`, `proto_dhcp::v6`) | `LAB_IPV6=1` (also `LAB_GUEST=1`, x86_64 igb, `LAB_PPPOE=pap`, and with `LAB_PPPOE_KICK=silent`), controls `LAB_RA_MTU=0`, `LAB_IPV6_PD=0`; fuzz `dhcp6` |
 | VLAN, config apply, `svc` | `vlan-test.sh` (also x86_64), `LAB_VLAN=848 scripts/lab-test.sh` |
 | store, virtio-blk, config loading, mgmt | `store-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`, `=ahci`) |
 | SD / eMMC driver (`drivers/sdhci.rs`) | `QEMU_STORE_BUS=sd scripts/store-test.sh` (and `STORE_MIB=4096`), `QEMU_STORE_BUS=emmc` store- (also `STORE_MIB=4096`), lease-, cli-test; smoke `raspi` (control `SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus`) |

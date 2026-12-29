@@ -392,3 +392,116 @@ fn the_prefix_held_last_is_asked_for() {
     let sol = c.poll(t + 4_000_000).unwrap();
     assert_eq!((sol[0], asks(&sol)), (SOLICIT, (pfx(), 56)));
 }
+
+/// What the message's IA_PD names.
+fn named(m: &[u8]) -> (Ipv6Addr, u8) {
+    let (_, _, opts) = sent(m);
+    let ia = has(&opts, OPT_IA_PD).unwrap();
+    let (_, iap) = options(&ia[12..]).next().unwrap();
+    (Ipv6Addr::from(<[u8; 16]>::try_from(&iap[9..25]).unwrap()), iap[8])
+}
+
+/// The messages sent until `until`, unanswered.
+fn unanswered(c: &mut Client, until: u64) -> Vec<(u64, u8)> {
+    let mut out = vec![];
+    while c.next_deadline() <= until {
+        let t = c.next_deadline();
+        if let Some(m) = c.poll(t) {
+            out.push((t, m[0]));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_prefix_survives_a_session_that_comes_back() {
+    let (mut c, t) = bound();
+    c.poll_event();
+    c.link_down();
+    assert_eq!(unanswered(&mut c, t + 60_000), [], "sent without a link");
+    assert_eq!(c.delegation().map(|d| d.prefix), Some(pfx()));
+    c.link_up(t + 60_000, true);
+    let m = c.poll(t + 60_000).expect("asks at once");
+    assert_eq!((m[0], named(&m)), (REBIND, (pfx(), 56)));
+    c.handle(t + 60_010, &answer(REPLY, &m, Some((pfx(), 56, 3000, 4000)), (1000, 1600), None));
+    assert_eq!(c.state(), State::Bound);
+    assert!(matches!(c.poll_event(), Some(Event::Bound(_))) && c.poll_event().is_none(), "never lost");
+}
+
+#[test]
+fn another_prefix_on_the_new_session_replaces_the_old_one() {
+    let (mut c, t) = bound();
+    c.poll_event();
+    c.link_down();
+    c.link_up(t + 5_000, true);
+    let m = c.poll(t + 5_000).unwrap();
+    assert_eq!(m[0], REBIND);
+    c.handle(t + 5_010, &answer(REPLY, &m, None, (0, 0), Some(NO_BINDING)));
+    assert_eq!(c.poll_event(), Some(Event::Lost));
+    let m = c.poll(c.next_deadline()).unwrap();
+    assert_eq!(m[0], SOLICIT);
+}
+
+#[test]
+fn an_unconfirmed_prefix_is_given_up_after_ten_seconds_on_a_new_session() {
+    let (mut c, t) = bound();
+    c.poll_event();
+    c.link_down();
+    c.link_up(t + 5_000, true);
+    let out = unanswered(&mut c, t + 14_000);
+    assert!(out.len() >= 3 && out.iter().all(|m| m.1 == REBIND), "{out:?}");
+    assert!(c.delegation().is_some());
+    let out = unanswered(&mut c, t + 16_000);
+    assert_eq!(out[0].1, SOLICIT);
+    assert!(c.delegation().is_none());
+    assert_eq!(c.poll_event(), Some(Event::Lost));
+}
+
+#[test]
+fn a_replugged_cable_asks_at_once() {
+    // Nothing held, and hours of silence: the next Solicit would be far off.
+    let mut c = Client::new(cfg(), 0, 42);
+    unanswered(&mut c, 5 * 3_600_000);
+    let now = 5 * 3_600_000 + 1;
+    c.link_up(now, false);
+    assert!(c.next_deadline() <= now + SOL_MAX_DELAY_MS, "waits {} s", (c.next_deadline() - now) / 1000);
+    // A prefix held: confirmed; unanswered, it stays, and another server is
+    // looked for.
+    let (mut c, t) = bound();
+    c.poll_event();
+    c.link_up(t + 5_000, false);
+    let out = unanswered(&mut c, t + 60_000);
+    assert_eq!(out.first().map(|m| m.1), Some(REBIND));
+    assert_eq!(out.last().map(|m| m.1), Some(SOLICIT));
+    assert_eq!(c.delegation().map(|d| d.prefix), Some(pfx()));
+    assert_eq!(c.poll_event(), None);
+    unanswered(&mut c, t + 3_990_000);
+    assert!(c.delegation().is_some());
+    unanswered(&mut c, t + 4_000_000);
+    assert_eq!(c.poll_event(), Some(Event::Lost));
+}
+
+#[test]
+fn the_held_prefix_ends_while_the_link_is_down() {
+    let (mut c, t) = bound();
+    c.poll_event();
+    c.link_down();
+    assert_eq!(unanswered(&mut c, t + 4_000_000), []);
+    assert_eq!(c.poll_event(), Some(Event::Lost));
+    assert_eq!(c.next_deadline(), u64::MAX);
+}
+
+#[test]
+fn another_length_is_asked_for_after_giving_the_old_prefix_back() {
+    let (mut c, t) = bound();
+    c.poll_event();
+    c.set_hint_len(48, t + 5_000);
+    let m = c.poll(t + 5_000).expect("a Release at once");
+    let (kind, _, opts) = sent(&m);
+    assert_eq!((kind, named(&m)), (8, (pfx(), 56)));
+    assert_eq!(has(&opts, OPT_SERVERID).map(|s| &s[..]), Some(SRV));
+    assert!(c.delegation().is_none());
+    assert_eq!(c.poll_event(), Some(Event::Lost));
+    let m = c.poll(c.next_deadline()).unwrap();
+    assert_eq!((m[0], named(&m)), (SOLICIT, (Ipv6Addr::UNSPECIFIED, 48)));
+}

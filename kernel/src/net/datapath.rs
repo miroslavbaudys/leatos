@@ -675,6 +675,7 @@ impl Datapath {
             let mut f = s.lock();
             f.ipv6 = ipv6;
             f.set_gua6(WAN, wan6.and_then(|w| w.addr));
+            f.set_mtu6(WAN, wan6.and_then(|w| w.mtu));
             // PPPoE: IPv6CP's link-local address, not the MAC's.
             f.set_ll6(WAN, crate::net::wan6::ppp_link().map(|l| l.0).filter(|_| self.sh.ports[0].is_pppoe()));
             f.set_default_route6(wan6.map(|w| (WAN, w.gateway)));

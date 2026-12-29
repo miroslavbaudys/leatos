@@ -135,9 +135,12 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
     renew unicast at T1, rebind at T2, NAK backoff, lease checks, option 26 MTU); returns
     `Transmit` with source and destination; fuzz target `dhcp_client`. The WAN's client
     (`net::wan4`, docs/local-stack.md step 2b).
+  - `v6::router`: the ISP's routers from their RAs (`Heard`, `Discovery`: default router, MTU, when
+    to solicit); fuzz target `dhcp6`.
   - `v6::pd` DHCPv6 prefix delegation client (RFC 8415: Solicit/Advertise/Request/Reply,
     Renew/Rebind, DUID-LL, retransmission with jitter); a held prefix ends only at its lifetime,
-    by NoBinding or when taken back; refused Requests back off; T1 ≥ 60 s; fuzz target `dhcp6`.
+    by NoBinding or when taken back, not with the link (`link_down`, `link_up`:
+    Rebind); refused Requests back off; T1 ≥ 60 s; fuzz target `dhcp6`.
 - `proto-dns`: the forwarder: zone → special-use names → blocked names → cache (TTL aging,
   prefetch, serve-stale) → upstream. Answers are shared by all clients: upstream goes a query of
   our own (`wire::upstream_query`: the question, DO, CD, AD), each client gets its ID, RD and

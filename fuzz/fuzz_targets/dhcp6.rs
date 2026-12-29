@@ -4,8 +4,11 @@
 //! id, so they reach the state machine) with fuzzed prefixes, lifetimes,
 //! T1/T2 and status codes, damaged copies, raw bytes, and time passing.
 //! Checks: never a panic; a held delegation is a /1–/64 with preferred ≤
-//! valid; a lease is not renewed within a minute (or half of it); after Lost nothing is held; deadlines never lie in the past of
-//! a poll that sent nothing; RA parsing never panics.
+//! valid; a lease is not renewed within a minute (or half of it); after
+//! Lost nothing is held; nothing is sent while the link is down; deadlines
+//! never lie in the past of a poll that sent nothing. RAs also go to the
+//! router discovery (`v6::router`): another router's RA never takes ours
+//! away, solicitations are never in a tight loop.
 #![no_main]
 
 use arbitrary::Arbitrary;
@@ -14,6 +17,7 @@ use leatos_fuzz::damage;
 use libfuzzer_sys::fuzz_target;
 use proto_dhcp::v6::pd::{Client, Event, PdConfig};
 use proto_dhcp::v6::ra;
+use proto_dhcp::v6::router::{Discovery, Heard};
 
 #[derive(Arbitrary, Debug)]
 enum Op {
@@ -22,6 +26,12 @@ enum Op {
     Answer { kind: u8, prefix: Option<(u8, u32, u32, u16)>, t1: u32, t2: u32, status: Option<(bool, u16)>, noise: Option<Vec<u8>> },
     Raw(Vec<u8>),
     Ra(Vec<u8>),
+    /// A router's RA as parsed: (router, lifetime, MTU).
+    Router(u8, u16, Option<u32>),
+    /// The link goes down; comes back (give the prefix up if unconfirmed).
+    Down,
+    Up(bool),
+    Hint(u8),
     Tick(u32),
 }
 
@@ -46,6 +56,9 @@ fn client_id(m: &[u8]) -> Option<Vec<u8>> {
 
 fuzz_target!(|ops: Vec<Op>| {
     let mut c = Client::new(PdConfig { mac: [2, 0, 0, 0, 0, 1], iaid: 1, hint_len: 56, last: None }, 0, 0x5eed);
+    let mut d = Discovery::new(0, 0x5eed);
+    let mut heard = Heard::default();
+    let mut down = false;
     let mut now = 0u64;
     let mut last: Option<Vec<u8>> = None;
     for op in ops.into_iter().take(100) {
@@ -86,7 +99,36 @@ fuzz_target!(|ops: Vec<Op>| {
                 c.handle(now, &b);
             }
             Op::Raw(data) => c.handle(now, &data),
+            Op::Router(n, lifetime_secs, mtu) => {
+                let router = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, u16::from(n % 8));
+                let before = d.router();
+                d.heard(now, &ra::RouterInfo { router, lifetime_secs, managed: false, other: false, mtu, prefixes: vec![], rdnss: vec![] });
+                if before.is_some_and(|b| b != router) {
+                    assert!(d.router().is_some(), "another router's RA took ours away");
+                }
+            }
+            Op::Down => {
+                let held = c.delegation().cloned();
+                c.link_down();
+                down = true;
+                assert_eq!(c.delegation(), held.as_ref());
+            }
+            Op::Up(drop) => {
+                let held = c.delegation().cloned();
+                c.link_up(now, drop);
+                d.link_up(now);
+                down = false;
+                assert_eq!(c.delegation(), held.as_ref());
+            }
+            Op::Hint(len) => {
+                c.set_hint_len(48 + len % 17, now);
+                assert!(c.delegation().is_none() && c.asks_for().0.is_unspecified());
+            }
             Op::Ra(data) => {
+                heard.push(&data);
+                for r in heard.take() {
+                    d.heard(now, &r);
+                }
                 if let Some(r) = ra::parse_frame(&data) {
                     assert!(r.prefixes.len() <= 16 && r.rdnss.len() <= 64);
                 }
@@ -94,8 +136,12 @@ fuzz_target!(|ops: Vec<Op>| {
             Op::Tick(ms) => now += u64::from(ms % 4_000_000),
         }
         if let Some(m) = c.poll(now) {
+            assert!(!down, "sent without a link");
             last = Some(m);
         }
+        d.poll(now);
+        assert!(d.next_deadline() > now, "solicits in a tight loop");
+        assert!(d.mtu().is_none_or(|m| (1280..=1500).contains(&m)));
         assert!(c.next_deadline() > now || c.poll(now).is_none_or(|m| { last = Some(m); true }));
         while let Some(e) = c.poll_event() {
             // No renewal in a tight loop, whatever T1 and the lifetimes say.

@@ -611,6 +611,9 @@
 #                        2001:db8:200::/48): new addresses, the old one
 #                        deprecated, traffic through the new one. Negative
 #                        control LAB_IPV6_PD=0 (no Kea: no delegated prefix).
+#                        LAB_RA_MTU=1380 (default): the MTU option of the
+#                        ISP's RAs, the WAN's MTU for IPv6 (Packet Too Big
+#                        for 1390 B); negative control LAB_RA_MTU=0 (1500).
 #                        Step 5: the router's WAN address from the prefix
 #                        (the last /64's ::1) and the default router's
 #                        source (ra / ipv6cp) in its status; its own DNS
@@ -811,10 +814,11 @@ ND_FLOOD="${LAB_ND_FLOOD:-}"
 [[ -n "$ND_FLOOD" && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 90))
 [[ "$IPV6" == 1 ]] && IPV6=pd
 # The client's IPv6 neighbor-discovery check (15 s of probes).
-[[ "$IPV6" == pd && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 60))
+[[ "$IPV6" == pd && -z "${LAB_TIMEOUT:-}" ]] && TIMEOUT=$((TIMEOUT + 100))
 ISP_IPV6="$IPV6"
 ISP_PD="${LAB_IPV6_PD:-1}"
 ISP_DNS6="${LAB_IPV6_DNS6:-1}"
+ISP_RA_MTU="${LAB_RA_MTU:-1380}"
 ISP_DOT6="${LAB_DOT_V6:-1}"
 ISP_DOT_KX="${LAB_DOT_KX:-}"
 if [[ "$IPV6" == static && -n "$ISP_PPPOE" ]]; then

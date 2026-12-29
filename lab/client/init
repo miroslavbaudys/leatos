@@ -2063,6 +2063,17 @@ if [ -n "$v6on" ]; then
       $bb sleep 2
       n1=$(noroute6)
       if [ $((${n1:-0} - ${n0:-0})) -ge 3 ]; then pass "ipv6 wan: unused /64 $unused6 unreachable at the router (unreachable6 ${n0:-0} -> $n1)"; else fail "ipv6 wan: $unused6 not refused at the router (unreachable6 ${n0:-?} -> ${n1:-?})"; fi
+      # The WAN's IPv6 MTU from the ISP's RA (LAB_RA_MTU=1380, below
+      # wan_mtu=1400; control LAB_RA_MTU=0: the RA names 1500): a packet
+      # between the two draws a Packet Too Big. To the resolver's address:
+      # this one's path MTU must still be unknown.
+      if [ "$v6mode" = pd ] && ! $bb grep -q 'lab_pppoe_kick=' /proc/cmdline; then
+        e0=$(icmperr6)
+        $bb ping6 -c 1 -W 2 -s 1342 2001:db8:ffff::53 >/dev/null 2>&1
+        $bb sleep 2
+        e1=$(icmperr6)
+        if [ "${e1:-0}" -gt "${e0:-0}" ]; then pass "ipv6 wan: MTU 1380 from the ISP's RA (Packet Too Big for 1390 B, icmp errors $e0 -> $e1)"; else fail "ipv6 wan: the RA's MTU ignored (no Packet Too Big for 1390 B, icmp errors $e0 -> $e1)"; fi
+      fi
       # Packet Too Big: the WAN takes 1400 (wan_mtu=1400).
       # (busybox shows no path MTU cache: the router's ICMP error count,
       # read after its once-a-second sum.)
@@ -3371,6 +3382,16 @@ fi
 kick=$($bb sed -n 's/.*lab_pppoe_kick=\([a-z]*\).*/\1/p' /proc/cmdline)
 if [ -n "$kick" ]; then
   tries=25; [ "$kick" = silent ] && tries=120
+  # IPv6: the prefix outlives the session, so this client's address must
+  # never be deprecated meanwhile (watched from here on).
+  $bb rm -f /tmp/kick-dep /tmp/kick-end
+  kg=""; [ "$v6mode" = pd ] && kg=$(v6global 1)
+  if [ -n "$kg" ]; then
+    ( while [ ! -e /tmp/kick-end ]; do
+        $bb ip -6 addr show dev eth0 | $bb grep "inet6 ${kg%::1}:0:" | $bb grep -q deprecated && $bb touch /tmp/kick-dep
+        $bb sleep 0.5
+      done ) &
+  fi
   before=$($bb wget -q -T 5 -O - "http://$ISP/cgi-bin/pppoe?sessions" 2>&1)
   r=$($bb wget -q -T 5 -O - "http://$ISP/cgi-bin/pppoe?$kick" 2>&1)
   $bb sleep 3   # killed after 1 s; the router waits 1 s before discovery
@@ -3402,6 +3423,15 @@ if [ -n "$kick" ]; then
     else
       fail "pppoe: no IPv6 after the reconnect"
       { $bb ip -6 addr show dev eth0; $bb ip -6 route; $bb ping6 -c 1 -W 2 "$ISP6"; v6st | $bb grep -o '"wan_ipv6":{[^}]*}\|"drop_reasons":{[^}]*}'; } 2>&1 | $bb sed 's/^/    | /'
+    fi
+    # Past the 10 s the ISP has to confirm the prefix.
+    $bb sleep 12
+    $bb touch /tmp/kick-end
+    kn=$(v6global 1)
+    if [ -n "$kg" ] && [ "$kn" = "$kg" ] && [ ! -e /tmp/kick-dep ] && $bb ip -6 addr show dev eth0 | $bb grep -q "inet6 ${kg%::1}:0:"; then
+      pass "pppoe: the IPv6 prefix outlives the session ($kg, this client's address never deprecated)"
+    else
+      fail "pppoe: the IPv6 prefix did not outlive the session ('$kg' -> '$kn', deprecated meanwhile: $([ -e /tmp/kick-dep ] && echo yes || echo no))"
     fi
   fi
 fi
@@ -3445,6 +3475,34 @@ if [ "$v6mode" = pd ] && $bb grep -q 'lab_pd_keep=1' /proc/cmdline; then
       fail "ipv6 pd: the address from before the reboot is still preferred"
       $bb ip -6 addr show dev eth0 | $bb grep inet6 | $bb sed 's/^/    | /'
     fi
+  fi
+fi
+
+# --- ipv6.prefix_hint changed live: the old prefix goes back to the ISP
+# (Release) and the new length is asked for, not the old prefix again.
+if [ "$v6mode" = pd ] && $bb grep -q 'lab_pd_keep=1' /proc/cmdline; then
+  pfx() { v6st | $bb grep -o '"wan_ipv6":{[^}]*}' | $bb sed -n 's/.*"prefix":"\([^"]*\)".*/\1/p'; }
+  before=$(pfx)
+  $bb wget -q -T 5 -O /tmp/hint0.toml "http://admin:lab-pass@192.168.1.1/api/config" 2>/dev/null
+  $bb grep -v '^prefix_hint' /tmp/hint0.toml >/tmp/hint1.toml
+  if $bb grep -q '^\[ipv6\]' /tmp/hint1.toml; then
+    $bb sed 's/^\[ipv6\]$/[ipv6]\nprefix_hint = 60/' /tmp/hint1.toml >/tmp/hint2.toml
+  else
+    { $bb cat /tmp/hint1.toml; printf '\n[ipv6]\nprefix_hint = 60\n'; } >/tmp/hint2.toml
+  fi
+  r=$($bb wget -q -T 20 -O - --header "Content-Type: application/toml" --post-data="$($bb cat /tmp/hint2.toml)" \
+    "http://admin:lab-pass@192.168.1.1/api/config" 2>&1)
+  lost=""; after=""
+  for i in $($bb seq 1 20); do
+    $bb sleep 1
+    log=$($bb wget -q -T 5 -O - "http://admin:lab-pass@192.168.1.1/api/log" 2>/dev/null)
+    after=$(pfx)
+    case "$log" in *"asking for a /60"*"prefix lost"*) lost=1; [ -n "$after" ] && break ;; esac
+  done
+  if [ -n "$before" ] && [ -n "$lost" ] && [ -n "$after" ]; then
+    pass "ipv6 pd: prefix_hint 60 asked for live ($before given back, now $after)"
+  else
+    fail "ipv6 pd: prefix_hint 60 not asked for (given back: ${lost:-no}, '$before' -> '$after', save: $r)"
   fi
 fi
 

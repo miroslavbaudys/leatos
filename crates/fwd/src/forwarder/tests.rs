@@ -1366,6 +1366,11 @@ fn ipv6_udp_to_the_client_range_passes_only_to_bound_ports() {
     assert_eq!(v6(&mut fw, WAN, udp(53, 65_534)), dropped(DropReason::Input));
     assert_eq!(v6(&mut fw, WAN, udp(547, 546)), LOCAL, "DHCPv6 from a server");
     assert_eq!(v6(&mut fw, WAN, udp(53, 546)), dropped(DropReason::Input));
+    // A DHCPv6 server that answers from another port: refused, but seen.
+    assert_eq!(PORTS.take_dhcp6_other(), Some(53));
+    assert_eq!(PORTS.take_dhcp6_other(), None);
+    v6(&mut fw, WAN, ipv6_frame(WAN_MAC, "2001:db8::1".parse().unwrap(), me, 64, &[], PROTO_UDP, &l4(53, 546)));
+    assert_eq!(PORTS.take_dhcp6_other(), None, "not from the link");
 }
 
 #[test]
@@ -3577,6 +3582,18 @@ fn ipv6_hop_limit_and_packet_too_big() {
     assert!(ok && len <= ETH_HDR + 1280);
     assert_eq!((f[v.l4], u32::from_be_bytes(f[v.l4 + 4..v.l4 + 8].try_into().unwrap())), (2, 1400));
     assert_eq!(fw.stats.icmp_errors_sent, 2);
+    // The link's IPv6 MTU (the ISP's RA) counts if it is smaller, for IPv6
+    // only, and also for the MSS of new connections.
+    fw.set_mtu6(WAN, Some(1300));
+    let mut f = frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp6(H6, S6, 5000, 9, &[7u8; 1300]));
+    let Verdict::Forward6 { egress, .. } = run(&mut fw, 0, LAN, &mut f) else { panic!() };
+    assert_eq!(egress, LAN, "answered, not sent on");
+    let (v, _) = out6(&f, f.len());
+    assert_eq!((f[v.l4], u32::from_be_bytes(f[v.l4 + 4..v.l4 + 8].try_into().unwrap())), (2, 1300));
+    assert_eq!(fw.mtu(WAN), 1400);
+    fw.set_mtu6(WAN, Some(1500));
+    let mut f = frame6(LAN_MAC, H6, S6, 64, PROTO_UDP, &udp6(H6, S6, 5000, 9, &[7u8; 1300]));
+    assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward6 { egress: WAN, .. }));
     // An ICMPv6 error never gets one back.
     let mut big = frame6(WAN_MAC, S6, H6, 1, PROTO_ICMPV6, &echo6(S6, H6, 1, 0));
     assert_eq!(run(&mut fw, 0, WAN, &mut big), dropped(DropReason::Invalid));

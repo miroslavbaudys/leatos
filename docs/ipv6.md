@@ -444,16 +444,30 @@ fragments too. The `fwd` fuzz target sends later IPv6 fragments through
 ✅ in QEMU (2026-11-20). As built:
 - **`net::wan6`** runs in `svc` while IPv6 and `ipv6.dhcpv6_pd` are on and
   the WAN is Ethernet without the development boot arguments. It:
-  - takes the ISP's RA (the last one the WAN received, `RxTap::take_ra`,
-    parsed by `proto_dhcp::v6::ra::parse_frame`: its link-local source
-    is the default router while the lifetime lasts)
-  - sends up to three Router Solicitations
+  - takes the ISP's RAs (`RxTap::take_ras`) into
+    `proto_dhcp::v6::router::Discovery`: the default router is the first
+    one heard, until its lifetime ends or it says 0 itself; another
+    device's RA changes nothing. Its MTU option (1280–1500) is the WAN's
+    MTU for IPv6 where smaller (`Forwarder::set_mtu6`: Packet Too Big,
+    MSS)
+  - sends Router Solicitations until a router answers: after 4 s, then
+    ever more rarely up to 1 h (RFC 7559), and again when the router is
+    gone
+  - when the WAN's cable comes back (NICs that report their link):
+    solicits, and confirms a held prefix by a Rebind (RFC 8415
+    §18.2.12), else sends a Solicit at once
   - runs `proto_dhcp::v6::pd::Client` on the WAN's UDP :546
 - **Applying it:** the result (`wan6::state`) feeds `config::wan6` (the
   datapath's default route) and `config::gua_router` (network `i` gets
   `<delegated>:<i>::/64`). On a change `svc` reapplies the networks the
   way a saved config does (`reapply_networks`). A saved config that
-  changes the WAN mode or `[ipv6]` restarts the client.
+  changes the WAN mode or switches IPv6 or `dhcpv6_pd` restarts the
+  client; another `prefix_hint` gives the prefix back (Release) and asks
+  for the new length. (Changed in a save that reboots, the old prefix is
+  asked for once more.)
+- **Port 547:** the client hears only answers from UDP 547 (the firewall
+  passes no others). One from another port of a link-local address is
+  logged once: `an answer to our DHCPv6 port came from port N`.
 - **When the prefix changes:** the RAs keep the old prefix deprecated for
   2 h, and the forwarder drops IPv6 connections of the old /64.
 - **Default router:** a network advertises one only with an IPv6 default
@@ -528,9 +542,12 @@ The plan as written before:
   `Forwarder::set_ll6` (`is_mine6`, ICMPv6 error source).
 - **Default router:** the RA's router, else the IPv6CP peer. Many ISPs
   send RAs; pppd does not.
-- **Prefix delegation:** `net::wan6` runs while IPv6CP is up (started and
-  stopped by `svc`, the networks reapplied). Router Solicitations carry
-  no link-layer option on PPP.
+- **Prefix delegation:** `net::wan6` starts with the first IPv6CP up. The
+  prefix outlives the session (`Wan6::session`): while it is down the
+  networks keep their /64s (no default router), and the next session
+  confirms it by a Rebind. The ISP takes it back, or does not answer for
+  10 s: the prefix is given up and solicited anew. Router Solicitations
+  carry no link-layer option on PPP.
 - **Status:** `/api/status` `pppoe.ipv6` (`local`, `peer`).
 - **Lab:** `LAB_PPPOE=pap|chap|none LAB_IPV6=1`.
   - The ISP's pppd `ipv6-up` routes 2001:db8:100::/48 and
@@ -539,7 +556,8 @@ The plan as written before:
     the peer's address as ours, and Kea would bind to the router's.
   - Checks: the router's IPv6CP line, the delegation and every WAN check
     over the session (Packet Too Big at the session's 1492), the prefix
-    change, and IPv6 back after the ISP ends the session.
+    change, IPv6 back after the ISP ends the session, and the client's
+    address never deprecated meanwhile.
   - Negative controls: `LAB_PPPOE_IPV6=0` (pppd `noipv6`),
     `LAB_IPV6_PD=0`.
 

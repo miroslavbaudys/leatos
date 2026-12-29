@@ -34,7 +34,7 @@ use crate::wire::{
 };
 use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -596,13 +596,14 @@ pub const ROUTER_CLIENT_PORTS: u16 = 60_000;
 /// and clears ports, every datapath shard reads them.
 pub struct ClientPorts {
     bits: [AtomicU64; Self::WORDS],
+    dhcp6_other: AtomicU16,
 }
 
 impl ClientPorts {
     const WORDS: usize = (65_536 - ROUTER_CLIENT_PORTS as usize).div_ceil(64);
 
     pub const fn new() -> Self {
-        ClientPorts { bits: [const { AtomicU64::new(0) }; Self::WORDS] }
+        ClientPorts { bits: [const { AtomicU64::new(0) }; Self::WORDS], dhcp6_other: AtomicU16::new(0) }
     }
 
     fn at(port: u16) -> Option<(usize, u64)> {
@@ -621,6 +622,13 @@ impl ClientPorts {
         if let Some((w, b)) = Self::at(port) {
             self.bits[w].fetch_and(!b, Ordering::Relaxed);
         }
+    }
+
+    /// The source port of a datagram refused at the DHCPv6 client's port
+    /// 546 since the last call: from a link-local address, but not from
+    /// 547 (a server the client cannot hear; `net::wan6` logs it).
+    pub fn take_dhcp6_other(&self) -> Option<u16> {
+        Some(self.dhcp6_other.swap(0, Ordering::Relaxed)).filter(|&p| p != 0)
     }
 
     pub fn is_open(&self, port: u16) -> bool {
@@ -672,6 +680,8 @@ pub struct Forwarder {
     ifs: Vec<Interface>,
     /// Per interface: largest IP packet it sends (PPPoE: 1492).
     mtus: Vec<u16>,
+    /// [`Forwarder::set_mtu6`].
+    mtus6: Vec<u16>,
     pub routes: RouteTable,
     /// Configured routes (destination, prefix length, router); in
     /// `routes` while a connected subnet holds their router.
@@ -1217,6 +1227,7 @@ impl Forwarder {
         Self {
             ifs: Vec::new(),
             mtus: Vec::new(),
+            mtus6: Vec::new(),
             routes: RouteTable::new(),
             statics: Vec::new(),
             statics6: Vec::new(),
@@ -1253,6 +1264,7 @@ impl Forwarder {
     pub fn add_interface(&mut self, iface: Interface) -> IfIndex {
         self.ifs.push(iface);
         self.mtus.push(DEFAULT_MTU);
+        self.mtus6.push(u16::MAX);
         self.addrs6.push([None, None]);
         self.ll6.push(None);
         let ifx = (self.ifs.len() - 1) as IfIndex;
@@ -1635,6 +1647,16 @@ impl Forwarder {
     /// it have their MSS clamped to fit.
     pub fn set_mtu(&mut self, ifx: IfIndex, mtu: u16) {
         self.mtus[ifx as usize] = mtu.max(576);
+    }
+
+    /// The link's MTU for IPv6 (the MTU option of the ISP's RA): counts
+    /// for IPv6 packets where it is smaller than [`Self::set_mtu`]'s.
+    pub fn set_mtu6(&mut self, ifx: IfIndex, mtu: Option<u16>) {
+        self.mtus6[ifx as usize] = mtu.map_or(u16::MAX, |m| m.max(1280));
+    }
+
+    fn mtu6(&self, ifx: IfIndex) -> u16 {
+        self.mtus[ifx as usize].min(self.mtus6[ifx as usize])
     }
 
     pub fn mtu(&self, ifx: IfIndex) -> u16 {
@@ -2178,7 +2200,7 @@ impl Forwarder {
                 }
             }
         };
-        let mtu = self.mtus[route.egress as usize];
+        let mtu = self.mtu6(route.egress);
         if v.total_len() > mtu as usize {
             if is_error {
                 return self.drop(DropReason::TooBig);
@@ -2191,7 +2213,7 @@ impl Forwarder {
         let tcp_flags = if let Key6::Flow(_, fl) = key { fl } else { 0 };
         v.dec_hop_limit(buf);
         if v.proto == PROTO_TCP && tcp_flags & wire::TCP_SYN != 0 {
-            let path_mtu = mtu.min(self.mtus[ingress as usize]);
+            let path_mtu = mtu.min(self.mtu6(ingress));
             wire::clamp_mss_at(buf, v.l4, v.l4_len, path_mtu.saturating_sub(60));
         }
         if is_error {
@@ -2413,9 +2435,18 @@ impl Forwarder {
         // Replies to the router's UDP clients; 546: its DHCPv6 client.
         if v.proto == PROTO_UDP
             && let Some(d) = dport
-            && self.client_reply(wire::get16(f, v.l4), d, (547, 546))
         {
-            return self.local();
+            let sport = wire::get16(f, v.l4);
+            if self.client_reply(sport, d, (547, 546)) {
+                return self.local();
+            }
+            // A DHCPv6 server the client cannot hear: `net::wan6` says so.
+            if d == 546
+                && v.src(f).segments()[0] & 0xffc0 == 0xfe80
+                && let Some(p) = self.client_ports
+            {
+                p.dhcp6_other.store(sport, Ordering::Relaxed);
+            }
         }
         // TCP replies only from the servers it connects to (DNS over TLS).
         if v.proto == PROTO_TCP
@@ -3091,7 +3122,7 @@ impl Forwarder {
         if self.ct6.get(d.conn).is_none_or(|c| c.orig != d.orig) || v.hop_limit(f) <= 1 {
             return self.drop(DropReason::Fragment);
         }
-        if v.total_len() > self.mtus[d.egress as usize] as usize {
+        if v.total_len() > self.mtu6(d.egress) as usize {
             return self.drop(DropReason::TooBig);
         }
         v.dec_hop_limit(buf);

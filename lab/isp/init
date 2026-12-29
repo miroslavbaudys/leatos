@@ -170,7 +170,10 @@ elif [ -n "$v6" ]; then
     $bb sleep 2 # the link-local address past DAD
     $bb touch /tmp/ra.log /tmp/kea.log /tmp/kea.out
     $bb tail -F /tmp/ra.log /tmp/kea.log /tmp/kea.out 2>/dev/null | while IFS= read -r l; do echo "isp-v6: $l"; done &
-    /usr/sbin/dnsmasq --conf-file=/dev/null --user=root --port=0 --enable-ra --interface="$IF" \
+    # LAB_RA_MTU (lab_ra_mtu=): the MTU option of the RAs.
+    ramtu=$($bb sed -n 's/.*lab_ra_mtu=\([0-9]*\).*/\1/p' /proc/cmdline)
+    [ "${ramtu:-0}" = 0 ] && ramtu=1500
+    /usr/sbin/dnsmasq --conf-file=/dev/null --user=root --port=0 --enable-ra --interface="$IF" --ra-param="$IF",mtu:"$ramtu",60 \
       --dhcp-range=::,constructor:"$IF",ra-only --pid-file=/tmp/dnsmasq-ra.pid --log-facility=/tmp/ra.log >>/tmp/ra.log 2>&1 \
       || echo "LAB FAIL: isp: RA dnsmasq did not start"
     if [ "$pd" != 0 ]; then

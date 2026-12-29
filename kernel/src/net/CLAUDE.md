@@ -55,7 +55,7 @@ alone (short, and their order matters). The web, CLI, WAN and WireGuard control 
 
 Per link a `svc::HostIf`: its addresses and routes (`fwd::local::LocalLink`), its TCP
 (`proto_tcp::Tcp`), the RX tap and MAC. `svc::poll_stacks` takes the link's `local_rx` frames:
-`device::tap` (the WAN's RA, RS seen), then `local::take` (UDP, ICMP echo, IGMP / MLD queries), then
+`device::tap` (the WAN's RAs, RS seen), then `local::take` (UDP, ICMP echo, IGMP / MLD queries), then
 TCP to one of the link's own addresses (`fwd::tcp::parse`, `HostIf::is_ours`), or to port 53 of a
 foreign IPv4 address (`redirected_tcp`: a DNS redirect to the router; the connection's tuple answers
 as that address), into `proto_tcp`; anything else `local::other` (dropped, `/api/status`
@@ -105,8 +105,8 @@ earliest `Tcp::next_deadline`.
   sends none (lab control).
 - `wan4.rs`: the WAN's DHCPv4 client (`proto_dhcp::v4::client`) on port 68 over `local`, events
   into `svc::lease_bound` / `lease_lost`; `/api/status` `wan_dhcp`.
-- `RxTap` (`HostIf::tap`, `device::tap`): the last RA a link received (the WAN's for
-  `net::wan6`) and RS seen (`LinkShared::rs_seen`, the network's advertiser answers).
+- `RxTap` (`HostIf::tap`, `device::tap`): the RAs a link received, the newest per router (the WAN's
+  for `net::wan6`) and RS seen (`LinkShared::rs_seen`, the network's advertiser answers).
 - Per-queue `Delay`: time waited summed, pings apart (`/api/status` per queue `delay`, the lab's
   latency-under-load check).
 
@@ -222,12 +222,14 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   - The WAN's own address `config::wan_address6` (::1 in the prefix's last /64); the ISP's IPv6 DNS
     servers after the lease's (`LanServices::set_dns6`).
   - The last prefix asked for again after a restart (lease record v2, `pd_keep=0` off).
-  - The ISP's RA (default router; `RxTap::take_ra`), router solicitations,
-    `proto_dhcp::v6::pd::Client` on UDP :546 (`net::local`, from the link-local address).
+  - The ISP's RAs (`RxTap::take_ras`) into `v6::router::Discovery` (default router, the WAN's IPv6
+    MTU, solicitations), `proto_dhcp::v6::pd::Client` on UDP :546 (`net::local`, from the
+    link-local address).
   - `wan6::state` feeds `config::wan6`/`gua_router`; changes reapply the networks
     (`svc::reapply_networks`).
   - On PPPoE while IPv6CP is up (`set_ppp_link` from `net::pppoe`): the WAN link-local address,
-    `Forwarder::set_ll6`, default router = the RA's or the IPv6CP peer.
+    `Forwarder::set_ll6`, default router = the RA's or the IPv6CP peer. The prefix outlives the
+    session: `Wan6::session` (Rebind on the next one, given up after 10 s without an answer).
   - Not with the `wan6_*`/`lan6_prefix` boot arguments.
 - `mdns.rs`: mDNS reflector glue inside `LanServices`: joins 224.0.0.251 / ff02::fb (the reports
   from `groups.rs`) and port 5353 on `net::local` per network a `[[mdns.reflect]]` entry involves

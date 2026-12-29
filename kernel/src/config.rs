@@ -1310,6 +1310,8 @@ pub fn get_ipv6() -> schema::Ipv6 {
 pub struct Wan6 {
     pub addr: Option<(Ipv6Addr, u8)>,
     pub gateway: Ipv6Addr,
+    /// The link's IPv6 MTU, if the ISP's RA names one.
+    pub mtu: Option<u16>,
 }
 
 /// The development override (docs/ipv6.md step 2b): `wan6_ip=addr/len`
@@ -1318,7 +1320,7 @@ fn wan6_static() -> Option<Wan6> {
     let args = bootargs();
     let ip = arg(args, "wan6_ip")?.parse::<schema::Cidr6>().ok()?;
     let gw = arg(args, "wan6_gw")?.parse::<Ipv6Addr>().ok()?;
-    Some(Wan6 { addr: Some((ip.addr, ip.prefix)), gateway: gw })
+    Some(Wan6 { addr: Some((ip.addr, ip.prefix)), gateway: gw, mtu: None })
 }
 
 /// The WAN's IPv6 default route, with `ipv6` on: the development boot
@@ -1334,16 +1336,17 @@ pub fn wan6() -> Option<Wan6> {
     // The WAN's global address: from the delegated prefix (RFC 7084
     // WAA-? allows one from the prefix; many ISPs give no IA_NA).
     let addr = st.as_ref().and_then(|s| s.prefix).and_then(|(p, l)| wan_address6(p, l)).map(|a| (a, 128));
+    let mtu = st.as_ref().and_then(|s| s.mtu);
     if matches!(wan_link(), WanLink::Pppoe(_)) {
         crate::net::wan6::ppp_link()?;
         let g = st.and_then(|s| s.gateway).or_else(crate::net::wan6::ppp_gateway)?;
-        return Some(Wan6 { addr, gateway: g });
+        return Some(Wan6 { addr, gateway: g, mtu });
     }
     if let Some(s) = wan6_static() {
         return Some(s);
     }
     let g = st?.gateway?;
-    Some(Wan6 { addr, gateway: g })
+    Some(Wan6 { addr, gateway: g, mtu })
 }
 
 /// The router's own global address in a delegated prefix: `::1` in its

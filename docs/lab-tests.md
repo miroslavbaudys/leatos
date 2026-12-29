@@ -528,6 +528,9 @@ Modes that imply `LAB_GUEST=1`:
   `LAB_INITRD_KEA`); the router gets `ipv6=1 wan_mtu=1400` only. Checks the delegated
   2001:db8:100::/56 and a prefix change to 2001:db8:200::/56 (`cgi-bin/pd?change`: new address, old
   deprecated, ping through it). Negative control `LAB_IPV6_PD=0`.
+  The ISP's RA names MTU 1380 (`LAB_RA_MTU`, negative control `LAB_RA_MTU=0`: 1500): a 1390 B
+  packet draws a Packet Too Big. With a store, last: `ipv6.prefix_hint` changed live gives the
+  prefix back and asks for the new length.
 - Step 5a: WAN address + router source in status; the router's DNS over IPv6 via the ISP's
   IPv6-only resolver with its IPv4 DNS stopped (negative control `LAB_IPV6_DNS6=0`). With a store
   (`LAB_GUEST=1`) the prefix is kept across a reboot while Kea forgot it (`cgi-bin/pd?fresh`;

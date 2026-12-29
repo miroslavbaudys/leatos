@@ -484,11 +484,17 @@ fn apply_saved(
 }
 
 /// The WAN's mode, its VLAN tag and `[ipv6]`.
-type Wan6Key = (crate::config::WanLink, Option<u16>, crate::config::schema::Ipv6);
+/// The link, whether prefix delegation runs, and the length it asks for.
+type Wan6Key = ((crate::config::WanLink, Option<u16>, bool), u8);
 
-/// What prefix delegation depends on: another VLAN is another ISP router.
+/// What prefix delegation depends on: another VLAN is another ISP router; a
+/// static WAN's DNS servers or the ULA prefix are nothing to it.
 fn wan6_key() -> Wan6Key {
-    (crate::config::wan_link(), crate::config::wan_tci(), crate::config::get_ipv6())
+    let mut link = crate::config::wan_link();
+    if let crate::config::WanLink::Static(s) = &mut link {
+        s.dns.clear();
+    }
+    ((link, crate::config::wan_tci(), crate::config::pd_wanted()), crate::config::get_ipv6().prefix_hint)
 }
 
 /// After a saved config: restart prefix delegation if what it depends on
@@ -500,13 +506,21 @@ fn wan6_follow(
     wan: &mut HostIf,
     sh: &Shared,
 ) -> bool {
-    if wan6_key() == *before {
+    let key = wan6_key();
+    if key == *before {
         return false;
     }
-    if let Some(old) = w.take() {
-        old.stop(wan);
+    if key.0 == before.0 {
+        // Only another length.
+        if let Some(w) = w {
+            w.set_hint(now_ms());
+        }
+        return false; // `step` reports the prefix gone
     }
-    *w = crate::net::wan6::Wan6::new(sh, now_ms());
+    if let Some(old) = w.take() {
+        old.stop();
+    }
+    *w = crate::net::wan6::Wan6::new(sh, wan, now_ms());
     true
 }
 
@@ -982,7 +996,7 @@ pub async fn run(
     let mut wan4 = (crate::config::wan_link() == crate::config::WanLink::Dhcp)
         .then(|| crate::net::wan4::Wan4::new(sh.ports[0].mac, now_ms()));
     // The WAN's IPv6 by prefix delegation (docs/ipv6.md step 3).
-    let mut wan6 = crate::net::wan6::Wan6::new(sh, now_ms());
+    let mut wan6 = crate::net::wan6::Wan6::new(sh, &mut hosts[0], now_ms());
     // PPPoE: IPv6CP's state the loop last acted on (step 4).
     let mut ppp6 = crate::net::wan6::ppp_link();
     // The datapath's view of an IP-only WAN from the start: its link-local
@@ -1042,13 +1056,15 @@ pub async fn run(
         }
         let now6 = crate::net::wan6::ppp_link();
         if now6 != ppp6 {
-            // IPv6CP came or went: prefix delegation over the session
-            // starts or stops, the WAN's addresses and route follow.
+            // IPv6CP came or went: prefix delegation starts with the first
+            // session and keeps its prefix from one to the next; the WAN's
+            // addresses and route follow.
             ppp6 = now6;
-            if let Some(old) = wan6.take() {
-                old.stop(&mut hosts[0]);
+            match wan6.as_mut() {
+                Some(w) if sh.ports[0].is_pppoe() => w.session(&mut hosts[0], now_ms()),
+                Some(_) => {} // the WAN left PPPoE: `wan6_follow` started this one
+                None => wan6 = crate::net::wan6::Wan6::new(sh, &mut hosts[0], now_ms()),
             }
-            wan6 = crate::net::wan6::Wan6::new(sh, now_ms());
             reapply_networks(sh, &mut hosts, &mut services, &mut mgmt, &mut slots, None);
         }
         pinger.step(sh);

@@ -2,10 +2,11 @@
 //! default router from the ISP's Router Advertisements, the networks'
 //! prefix by DHCPv6 prefix delegation (`proto_dhcp::v6::pd`).
 //!
-//! - RAs: `net::device` keeps the last one the WAN received
-//!   (`RxTap::take_ra`); `v6::ra::parse_frame` reads it. Its link-local
-//!   source is the default route while its router lifetime lasts. Until one
-//!   comes, up to three Router Solicitations, 4 s apart.
+//! - RAs: `net::device` collects those the WAN received
+//!   (`RxTap::take_ras`); `v6::router::Discovery` names the default route
+//!   (a router's link-local address, while its lifetime lasts), the link's
+//!   MTU, and when to send a Router Solicitation: until a router answers,
+//!   ever more rarely, and again when the cable was unplugged.
 //! - DHCPv6: a UDP socket on the WAN's :546, messages to ff02::1:2:547
 //!   from the WAN's link-local address (`net::local::source` picks it for
 //!   the link-scope destination).
@@ -16,7 +17,9 @@
 //!
 //! On PPPoE (step 4) it runs while IPv6CP is up ([`set_ppp_link`], from
 //! `net::pppoe`): from IPv6CP's link-local address, solicitations without
-//! a link-layer option; frames go through the session like IPv4. Not with
+//! a link-layer option; frames go through the session like IPv4. A prefix
+//! outlives the session: the next one confirms it ([`Wan6::session`]), so
+//! a short drop costs the hosts neither addresses nor connections. Not with
 //! the development boot arguments `wan6_*` / `lan6_prefix` (they win), not
 //! with `ipv6.dhcpv6_pd = false`.
 
@@ -26,13 +29,15 @@ use crate::println;
 use alloc::vec::Vec;
 use core::net::Ipv6Addr;
 use proto_dhcp::v6::pd::{self, Client, Event, PdConfig};
-use proto_dhcp::v6::ra;
+use proto_dhcp::v6::router::Discovery;
 
 /// What the WAN has learned (none: not running).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
     /// The ISP router (link-local) while its RA's lifetime lasts.
     pub gateway: Option<Ipv6Addr>,
+    /// The link's IPv6 MTU, if its RA names one.
+    pub mtu: Option<u16>,
     /// The delegated prefix.
     pub prefix: Option<(Ipv6Addr, u8)>,
     pub preferred_secs: u32,
@@ -112,28 +117,29 @@ pub fn state() -> Option<State> {
     STATE.lock().clone()
 }
 
-const RS_TRIES: u8 = 3;
-const RS_INTERVAL_MS: u64 = 4_000;
-
 pub struct Wan6 {
     /// On UDP :546 of the WAN (`net::local`).
     pd: Client,
+    routers: Discovery,
     mac: [u8; 6],
-    /// Our link-local address (the RS source).
-    ll: Ipv6Addr,
+    /// Our link-local address (the RS source); none while the PPPoE
+    /// session is down.
+    ll: Option<Ipv6Addr>,
     /// Ethernet: solicitations carry the source link-layer option.
     lla: bool,
-    rs_sent: u8,
-    next_rs: u64,
-    /// The router and when its lifetime ends (ms).
-    router: Option<(Ipv6Addr, u64)>,
+    /// The port's link when last seen (NICs that report it).
+    cable: Option<bool>,
+    /// An answer from a port that is not a DHCPv6 server's was logged.
+    told_port: bool,
     shown: State,
 }
 
 impl Wan6 {
     /// Prefix delegation on the WAN, if it should run (IPv6 on, PD on, no
-    /// development override; on PPPoE while IPv6CP is up).
-    pub fn new(sh: &Shared, now: u64) -> Option<Self> {
+    /// development override; on PPPoE once IPv6CP is up).
+    pub fn new(sh: &Shared, wan: &mut HostIf, now: u64) -> Option<Self> {
+        // An RA from before: maybe another network's, and its age is unknown.
+        wan.tap.take_ras();
         let ll = wan_link_local(sh);
         let Some(ll) = ll.filter(|_| crate::config::pd_wanted()) else {
             *STATE.lock() = None;
@@ -142,48 +148,92 @@ impl Wan6 {
         let lla = !sh.ports[0].is_pppoe();
         let mac = sh.ports[0].mac;
         crate::net::local::bind(crate::net::datapath::WAN, pd::CLIENT_PORT);
+        crate::net::shared::CLIENT_PORTS.take_dhcp6_other();
         let hint = crate::config::get_ipv6().prefix_hint;
         let pd = Client::new(PdConfig { mac, iaid: 1, hint_len: hint, last: last().filter(|_| crate::config::pd_keep()) }, now, crate::timer::ticks());
-        println!("  wan6            : DHCPv6 prefix delegation (asking for a /{hint}), router solicitations");
+        println!("  wan6            : DHCPv6 prefix delegation (asking for {}), router solicitations", asked(&pd));
         let shown = State { pd_state: pd.state().name(), ..State::default() };
         *STATE.lock() = Some(shown.clone());
-        Some(Wan6 { pd, mac, ll, lla, rs_sent: 0, next_rs: now, router: None, shown })
+        let routers = Discovery::new(now, crate::timer::ticks());
+        Some(Wan6 { pd, routers, mac, ll: Some(ll), lla, cable: cable(sh), told_port: false, shown })
     }
 
     /// Stop (the WAN changes mode): its port goes, nothing is learned.
-    pub fn stop(self, _wan: &mut HostIf) {
+    pub fn stop(self) {
         crate::net::local::unbind(crate::net::datapath::WAN, pd::CLIENT_PORT);
         *STATE.lock() = None;
+    }
+
+    /// PPPoE: IPv6CP came or went ([`ppp_link`]). The prefix stays while
+    /// the session is down; on the new one the ISP must confirm it.
+    pub fn session(&mut self, wan: &mut HostIf, now: u64) {
+        wan.tap.take_ras();
+        self.ll = ppp_link().map(|l| l.0);
+        self.routers = Discovery::new(now, crate::timer::ticks());
+        self.told_port = false;
+        let held = self.pd.delegation().map(|d| (d.prefix, d.len));
+        if self.ll.is_none() {
+            self.pd.link_down();
+            if let Some((p, l)) = held {
+                println!("  wan6            : session down, {p}/{l} kept");
+            }
+            return;
+        }
+        self.pd.link_up(now, true);
+        match held {
+            Some((p, l)) => println!("  wan6            : session up, asking whether {p}/{l} is still ours"),
+            None => println!("  wan6            : session up, asking for {}", asked(&self.pd)),
+        }
+    }
+
+    /// `ipv6.prefix_hint` changed: the prefix goes back, another one of
+    /// that length is asked for.
+    pub fn set_hint(&mut self, now: u64) {
+        *LAST.lock() = None;
+        self.pd.set_hint_len(crate::config::get_ipv6().prefix_hint, now);
+        println!("  wan6            : asking for {}", asked(&self.pd));
     }
 
     /// RAs, solicitations, DHCPv6. True when [`state`] changed in a way
     /// the networks must follow (router or prefix).
     pub fn step(&mut self, wan: &mut HostIf, sh: &Shared, now: u64) -> bool {
-        // The ISP's RA.
-        if let Some(f) = wan.tap.take_ra()
-            && let Some(r) = ra::parse_frame(&f)
+        // The cable is back (Ethernet; a PPPoE session notices itself).
+        let link = cable(sh);
+        if self.lla && link == Some(true) && self.cable == Some(false) {
+            println!("  wan6            : link back, asking the ISP again");
+            self.pd.link_up(now, false);
+            self.routers.link_up(now);
+        }
+        self.cable = link.or(self.cable);
+        // The ISP's RAs.
+        for r in wan.tap.take_ras() {
+            self.routers.heard(now, &r);
+        }
+        if self.routers.poll(now)
+            && let Some(ll) = self.ll
         {
-            self.router = (r.lifetime_secs > 0).then(|| (r.router, now + u64::from(r.lifetime_secs) * 1000));
-        }
-        if self.router.is_some_and(|(_, until)| until <= now) {
-            self.router = None;
-        }
-        if self.router.is_none() && self.rs_sent < RS_TRIES && now >= self.next_rs {
             let mut rs = [0u8; fwd::wire::RS_LEN];
-            let n = fwd::wire::build_rs(&mut rs, self.mac, self.ll, self.lla);
+            let n = fwd::wire::build_rs(&mut rs, self.mac, ll, self.lla);
             crate::net::services::send_frame(sh, 0, &rs[..n]);
-            self.rs_sent += 1;
-            self.next_rs = now + RS_INTERVAL_MS;
         }
         // DHCPv6, from the link-local address to All_DHCP_Relay_Agents_and_Servers.
         use crate::net::local;
         while let Some(d) = local::recv(crate::net::datapath::WAN, pd::CLIENT_PORT) {
-            if d.ends.sport() == pd::SERVER_PORT && matches!(d.ends, local::Ends::V6(_)) {
+            if !matches!(d.ends, local::Ends::V6(_)) {
+                continue;
+            }
+            if d.ends.sport() == pd::SERVER_PORT {
                 self.pd.handle(now, &d.payload);
+            } else {
+                self.other_port(d.ends.sport());
             }
         }
+        if let Some(p) = crate::net::shared::CLIENT_PORTS.take_dhcp6_other() {
+            self.other_port(p);
+        }
         while let Some(m) = self.pd.poll(now) {
-            let e = local::Ends::V6(fwd::udp::Ends6 { src: self.ll, dst: pd::SERVERS, sport: pd::CLIENT_PORT, dport: pd::SERVER_PORT });
+            let Some(ll) = self.ll else { break };
+            let e = local::Ends::V6(fwd::udp::Ends6 { src: ll, dst: pd::SERVERS, sport: pd::CLIENT_PORT, dport: pd::SERVER_PORT });
             local::send(sh, crate::net::datapath::WAN, &e, fwd::udp::TTL, &m);
         }
         while let Some(e) = self.pd.poll_event() {
@@ -209,19 +259,22 @@ impl Wan6 {
         let now_state = State {
             // PPPoE: the RA's router, else the IPv6CP peer (point to point:
             // the session is the route).
-            gateway: self.router.map(|(g, _)| g).or_else(|| if self.lla { None } else { ppp_gateway() }),
+            gateway: self.routers.router().or_else(|| if self.lla { None } else { ppp_gateway() }),
+            mtu: self.routers.mtu(),
             prefix: d.map(|d| (d.prefix, d.len)),
             preferred_secs: d.map_or(0, |d| d.preferred_secs),
             valid_secs: d.map_or(0, |d| d.valid_secs),
             preferred_until,
             valid_until,
             dns: d.map(|d| d.dns.clone()).unwrap_or_default(),
-            from_ra: self.router.is_some(),
+            from_ra: self.routers.router().is_some(),
             pd_state: self.pd.state().name(),
         };
-        let changed = now_state.gateway != self.shown.gateway || now_state.prefix != self.shown.prefix || now_state.dns != self.shown.dns;
-        if changed && now_state.gateway != self.shown.gateway {
+        let route = (now_state.gateway, now_state.mtu) != (self.shown.gateway, self.shown.mtu);
+        let changed = route || now_state.prefix != self.shown.prefix || now_state.dns != self.shown.dns;
+        if route {
             match now_state.gateway {
+                Some(g) if let Some(m) = now_state.mtu => println!("  wan6            : default router {g}, mtu {m}"),
                 Some(g) => println!("  wan6            : default router {g}"),
                 None => println!("  wan6            : no default router"),
             }
@@ -235,14 +288,30 @@ impl Wan6 {
 
     /// When [`Self::step`] must run again (ms).
     pub fn next_deadline(&self) -> u64 {
-        let mut t = self.pd.next_deadline();
-        if let Some((_, until)) = self.router {
-            t = t.min(until);
-        } else if self.rs_sent < RS_TRIES {
-            t = t.min(self.next_rs);
-        }
-        t
+        let ra = if self.ll.is_some() { self.routers.next_deadline() } else { u64::MAX };
+        self.pd.next_deadline().min(ra)
     }
+
+    /// A DHCPv6 answer the client may not hear (the firewall takes only
+    /// port 547's): said once, or nothing would tell why no prefix comes.
+    fn other_port(&mut self, sport: u16) {
+        if self.pd.delegation().is_none() && !core::mem::replace(&mut self.told_port, true) {
+            println!("  wan6            : an answer to our DHCPv6 port came from port {sport}, not {}: ignored", pd::SERVER_PORT);
+        }
+    }
+}
+
+/// What the client asks for, for the log.
+fn asked(pd: &Client) -> alloc::string::String {
+    match pd.asks_for() {
+        (p, l) if p.is_unspecified() => alloc::format!("a /{l}"),
+        (p, l) => alloc::format!("{p}/{l} again"),
+    }
+}
+
+/// The WAN port's link, if its NIC reports it.
+fn cable(sh: &Shared) -> Option<bool> {
+    sh.ports[0].snap.lock().link.map(|l| l.0)
 }
 
 /// PPPoE: the default router while IPv6CP is up when no RA names one:

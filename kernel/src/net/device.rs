@@ -263,13 +263,13 @@ fn is_router_solicitation(f: &[u8]) -> bool {
 /// parses it with `proto_dhcp::v6::ra::parse_frame`).
 #[derive(Default)]
 pub struct RxTap {
-    last_ra: Option<alloc::vec::Vec<u8>>,
+    ras: proto_dhcp::v6::router::Heard,
 }
 
 impl RxTap {
-    /// The last RA received, once.
-    pub fn take_ra(&mut self) -> Option<alloc::vec::Vec<u8>> {
-        self.last_ra.take()
+    /// The routers' RAs received since the last call.
+    pub fn take_ras(&mut self) -> alloc::vec::Vec<proto_dhcp::v6::ra::RouterInfo> {
+        self.ras.take()
     }
 }
 
@@ -281,7 +281,7 @@ pub fn tap(tap: &mut RxTap, link: &LinkShared, f: &[u8]) {
         return;
     }
     if f.get(fwd::wire::ETH_HDR + 6) == Some(&fwd::wire::PROTO_ICMPV6) && f.get(fwd::wire::ETH_HDR + 40) == Some(&134) {
-        tap.last_ra = Some(f.to_vec());
+        tap.ras.push(f);
     }
     if is_router_solicitation(f) {
         link.rs_seen.store(true, Ordering::Relaxed);
