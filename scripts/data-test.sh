@@ -25,6 +25,10 @@
 #      unchanged.
 #   6. `format` on run 2's damaged partition: shown, `yes`: used, the
 #      next boot records batch 1; also on run 3's foreign one.
+#   6b. a batch of another format (run 6's first image, its batch 3) put where
+#      the second image's batch 3 is: right place, next number, valid, but not
+#      this format's: not read (host tool: 1 2), the next boot writes batch 3.
+#      Control: in its own image the same batch is read.
 #   7. a saved blocklist set (`leatstore data blocklist-put`, step 5) for
 #      a list URL in the config that cannot be fetched (lists.invalid):
 #      loaded at boot, a listed name blocked by that list before any
@@ -273,6 +277,25 @@ for case in b c; do
   expect_log "  ... the next boot records batch 3 (1: at the format, 2: before the reboot)" "data            : boot recorded as batch 3 ("
   stop
 done
+
+echo "== 6b. a batch from another format"
+batch3() { "$LEATSTORE" data batches "$1" | sed -n 's/^seq 3 lba \([0-9]*\) len \([0-9]*\):.*/\1 \2/p'; }
+seqs() { "$LEATSTORE" data batches "$1" | sed -n 's/^seq \([0-9]*\) .*/\1/p' | tr '\n' ' '; }
+IMG="$WORK/c.img"
+read -r FROM LEN <<<"$(batch3 "$WORK/b.img")"
+read -r TO _ <<<"$(batch3 "$IMG")"
+if [[ -n "$FROM" && -n "$TO" && "$(seqs "$WORK/b.img")" == "1 2 3 " ]]; then
+  pass "control: read in its own image (batches 1 2 3)"
+  dd if="$WORK/b.img" of="$IMG" bs=512 skip="$FROM" seek="$TO" count=$((1 + (LEN + 511) / 512)) conv=notrunc 2>/dev/null
+  GOT=$(seqs "$IMG")
+  if [[ "$GOT" == "1 2 " ]]; then pass "not read in the other one (batches 1 2)"; else fail "not read in the other one (got $GOT)"; fi
+  boot other-format "$IMG"
+  wait_count 1 "boot recorded as batch" "$T" || true
+  expect_log "  ... the router writes its own batch 3 over it" "data            : boot recorded as batch 3 ("
+  stop
+else
+  fail "control: read in its own image (batches $(seqs "$WORK/b.img"))"
+fi
 
 echo "== 7. the saved blocklist set"
 LIST_URL=https://lists.invalid/blocklist.txt

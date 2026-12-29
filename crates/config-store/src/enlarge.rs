@@ -167,6 +167,7 @@ pub fn plan(
         }
         let mut new = DataLayout::new(l.sectors - shift, &areas, l.store_id).map_err(|_| Refusal::Layout)?;
         new.generation = l.generation.saturating_add(1);
+        new.format_id = l.format_id;
         headers = (0..2).map(|i| Op::Write { lba: end + i, sector: Box::new(new.encode()) }).collect();
         sector = mbr::with_partition(&sector, p.index, p.kind, end as u32, p.sectors - shift as u32).ok_or(Refusal::NoStore)?;
         moved = Some((end, new));
@@ -328,8 +329,9 @@ mod tests {
             let p = plan_create(&m, DISK, 7).unwrap();
             m = p.mbr;
             let at = u64::from(p.first_lba);
-            d.write(at, &p.layout.encode());
-            d.write(at + 1, &p.layout.encode());
+            let header = p.layout.clone().with_format_id(77).encode();
+            d.write(at, &header);
+            d.write(at + 1, &header);
             for (i, a) in p.layout.areas().iter().enumerate() {
                 let Some(b) = a.as_blob() else { continue };
                 d.put(at, b, Slot::A, 3, &text(3000, i as u8));
@@ -374,6 +376,7 @@ mod tests {
             assert_eq!(d.data(), p.data);
             if let Some((at, l)) = d.data() {
                 assert_eq!((at, l.sectors), (128 * MIB, DISK / MIB * MIB - MIB - 128 * MIB));
+                assert_eq!(l.format_id, 77, "the log stays readable");
             }
         }
     }

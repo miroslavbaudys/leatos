@@ -26,6 +26,7 @@ const AREA_LEN: usize = 16;
 const STORE_ID_AT: usize = AREAS_AT + AREA_LEN * DATA_MAX_AREAS; // 280
 const KINDS_AT: usize = 288;
 const GENERATION_AT: usize = 304;
+const FORMAT_ID_AT: usize = 312;
 
 /// Sectors per ring block: 1 MiB.
 pub const BLOCK_SECTORS: u32 = 2048;
@@ -128,10 +129,11 @@ impl DataArea {
         (self.kind == AreaKind::Blob).then_some(&self.area)
     }
 
-    /// As a ring, for a ring.
-    pub fn as_ring(&self) -> Option<Ring> {
+    /// As a ring of the format `format_id`, for a ring.
+    fn as_ring(&self, format_id: u64) -> Option<Ring> {
         (self.kind == AreaKind::Ring).then(|| Ring {
             name: *self.area.name_bytes(),
+            format_id,
             first: self.area.first,
             blocks: self.area.slot_sectors / BLOCK_SECTORS,
         })
@@ -148,6 +150,10 @@ pub struct DataLayout {
     pub store_id: u64,
     /// Higher = newer copy of the header.
     pub generation: u64,
+    /// Which format this is: random, new each time the partition is
+    /// formatted ([`DataLayout::with_format_id`]), and in every batch of
+    /// its rings. 0: formatted before there was one, or only planned.
+    pub format_id: u64,
 }
 
 impl DataLayout {
@@ -178,7 +184,13 @@ impl DataLayout {
                 }
             }
         }
-        Ok(DataLayout { sectors, areas: areas.to_vec(), store_id, generation: 1 })
+        Ok(DataLayout { sectors, areas: areas.to_vec(), store_id, generation: 1, format_id: 0 })
+    }
+
+    /// The layout as it is written by a format: with this format's own
+    /// random ID, so its rings take no batch an earlier format left.
+    pub fn with_format_id(self, random: u64) -> Self {
+        DataLayout { format_id: random.max(1), ..self }
     }
 
     /// The default areas (docs/data-partition.md §3.4): `blocklst`, a blob
@@ -228,7 +240,7 @@ impl DataLayout {
         let mut areas = self.areas.clone();
         areas.push(DataArea::blob(name, first, slot_sectors)?);
         let new = Self::new(self.sectors, &areas, self.store_id)?;
-        Ok(DataLayout { generation: self.generation, ..new })
+        Ok(DataLayout { generation: self.generation, format_id: self.format_id, ..new })
     }
 
     pub fn areas(&self) -> &[DataArea] {
@@ -237,6 +249,11 @@ impl DataLayout {
 
     pub fn area(&self, name: &str) -> Option<&DataArea> {
         self.areas.iter().find(|a| a.name() == name)
+    }
+
+    /// The ring area `name`.
+    pub fn ring(&self, name: &str) -> Option<Ring> {
+        self.area(name)?.as_ring(self.format_id)
     }
 
     /// Sectors after the last area (room for later areas).
@@ -285,6 +302,7 @@ impl DataLayout {
         }
         let mut l = DataLayout::new(sectors, &areas, le64(s, STORE_ID_AT))?;
         l.generation = le64(s, GENERATION_AT);
+        l.format_id = le64(s, FORMAT_ID_AT);
         Ok(l)
     }
 
@@ -319,6 +337,7 @@ impl DataLayout {
         }
         s[STORE_ID_AT..STORE_ID_AT + 8].copy_from_slice(&self.store_id.to_le_bytes());
         s[GENERATION_AT..GENERATION_AT + 8].copy_from_slice(&self.generation.to_le_bytes());
+        s[FORMAT_ID_AT..FORMAT_ID_AT + 8].copy_from_slice(&self.format_id.to_le_bytes());
         seal_sector(&mut s);
         s
     }
@@ -432,13 +451,15 @@ pub fn reformat_layout(sectors: u64, store_id: u64, old: Option<&DataLayout>) ->
 /// The sectors (partition-relative) to zero before the header is written:
 /// each blob slot's header sector and each ring block's first sector, so
 /// nothing an earlier format left there is read as a record or a batch.
+/// The batches deeper in a block stay; the layout's `format_id` keeps them
+/// out.
 pub fn format_zero_lbas(layout: &DataLayout) -> Vec<u64> {
     let mut out = Vec::new();
     for a in layout.areas() {
         if let Some(b) = a.as_blob() {
             out.extend([crate::Slot::A, crate::Slot::B].map(|s| b.slot_lba(s)));
         }
-        if let Some(r) = a.as_ring() {
+        if let Some(r) = a.as_ring(layout.format_id) {
             out.extend((0..r.blocks).map(|b| r.block_lba(b)));
         }
     }
@@ -449,12 +470,16 @@ pub fn format_zero_lbas(layout: &DataLayout) -> Vec<u64> {
 
 pub const BATCH_MAGIC: [u8; 4] = *b"RLOG";
 const BATCH_FORMAT: u16 = 1;
+/// Where a batch header has its [`Ring::format_id`].
+const FORMAT_AT: usize = 32;
 
 /// A ring area: `blocks` blocks of [`BLOCK_SECTORS`] from `first`
 /// (relative to the data partition).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ring {
     name: [u8; 8],
+    /// The layout's: a batch with another one is not of this ring.
+    pub format_id: u64,
     pub first: u32,
     pub blocks: u32,
 }
@@ -482,14 +507,14 @@ pub struct BatchHeader {
 }
 
 impl BatchHeader {
-    /// A header sector of `ring`: magic, format, area name, header CRC and
-    /// a payload that fits a block.
+    /// A header sector of `ring`: magic, format, area name, the partition's
+    /// format ID, header CRC and a payload that fits a block.
     pub fn parse(ring: &Ring, sector: &[u8]) -> Result<Self, Error> {
         if sector.len() < SECTOR {
             return Err(Error::Short);
         }
         let s = &sector[..SECTOR];
-        if s[..4] != BATCH_MAGIC || le16(s, 4) != BATCH_FORMAT || s[8..16] != ring.name {
+        if s[..4] != BATCH_MAGIC || le16(s, 4) != BATCH_FORMAT || s[8..16] != ring.name || le64(s, FORMAT_AT) != ring.format_id {
             return Err(Error::BadMagic);
         }
         if !sector_crc_ok(s) {
@@ -513,6 +538,7 @@ impl BatchHeader {
         s[16..24].copy_from_slice(&self.seq.to_le_bytes());
         s[24..28].copy_from_slice(&self.len.to_le_bytes());
         s[28..32].copy_from_slice(&self.crc.to_le_bytes());
+        s[FORMAT_AT..FORMAT_AT + 8].copy_from_slice(&ring.format_id.to_le_bytes());
         seal_sector(&mut s);
         s
     }

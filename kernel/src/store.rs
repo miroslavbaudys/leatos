@@ -587,7 +587,7 @@ impl Store {
     }
 
     fn ring(&self, name: &'static str) -> Result<Ring, Error> {
-        self.data_area(name)?.as_ring().ok_or(Error::NoArea(name))
+        self.data.as_ref().ok_or(Error::NoData)?.layout.ring(name).ok_or(Error::NoArea(name))
     }
 
     /// The current record of blob area `name` of the data partition.
@@ -957,7 +957,10 @@ impl Store {
 
     /// Write `layout` into a data partition: the areas' first sectors
     /// zeroed, flush, then both header copies (each flushed), read back.
+    /// The format ID comes in here, not with the plan, which is made twice
+    /// and compared.
     async fn format_at(&mut self, part: Part, layout: &DataLayout) -> Result<(), Error> {
+        let layout = &layout.clone().with_format_id(crate::entropy::u64());
         for lba in format_zero_lbas(layout) {
             self.write_in(part, lba, &[0; SECTOR]).await?;
         }

@@ -71,6 +71,7 @@ lose both.
 | 280..288 | ID of the store this partition belongs to (§2) |
 | 288..304 | kind of each area: 1 = blob, 2 = ring |
 | 304..312 | header generation (u64, higher = newer) |
+| 312..320 | format ID: random, new with each format (0: formatted before there was one) |
 | 508..512 | CRC-32 of bytes 0..508 |
 
 Sector numbers are relative to the partition and u32, so 2 TiB at most, which is the MBR's
@@ -87,9 +88,9 @@ current, is read back and verified; the higher valid `seq` wins (docs/config-and
 
 Append-only, for logs and later metrics. The area is cut into **blocks** of 1 MiB. A write
 appends one **batch**: a header sector (magic `RLOG`, area name, batch `seq` (u64), payload
-length, payload CRC, header CRC) and its payload, padded to whole sectors. A batch never
-crosses a block; when the current block is full, the next block (oldest data) is started,
-wrapping at the end of the area.
+length, payload CRC, the partition's format ID, header CRC) and its payload, padded to whole
+sectors. A batch never crosses a block; when the current block is full, the next block (oldest
+data) is started, wrapping at the end of the area.
 
 - **Finding the head at boot:** read the first sector of every block (1024 reads for a 1 GiB
   area), take the block with the highest valid `seq`, walk its batches while each is valid and
@@ -146,8 +147,12 @@ As built (step 3):
   later one empty, no protective GPT entry), from the last partition's end (any entry's,
   1 MiB aligned) to the disk's end less 33 sectors (1 MiB aligned, at most 2 TiB), at least
   16 MiB; the new MBR sector and the standard layout. `format_zero_lbas`: each blob slot's
-  header sector and each ring block's first sector, zeroed before the header (an earlier
-  format's batches are never read); `reformat_layout`: one generation above a valid old header.
+  header sector and each ring block's first sector, zeroed before the header. Batches deeper
+  in a block stay on the disk; they carry the earlier format's ID, so they are never read, even
+  where one follows the new ones with the next `seq`. The ID is not in the plan (it is made
+  twice and compared), it comes in as the header is written. A kernel from before the ID
+  ignores it: it reads a new partition, but its batches there (ID 0) are not read later.
+  `reformat_layout`: one generation above a valid old header.
 - The confirmation is a second command, not a prompt: `storage data create` / `format` show
   what they would write and remember it; `… yes` within 60 s writes exactly that, after
   planning again on the disk as it is now gives the same (else "the disk changed", nothing

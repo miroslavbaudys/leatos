@@ -365,8 +365,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   store ID (`Layout::with_area` adds one to a store in use; `Layout::id`, bytes 280..288, 0 = none;
   no layout version bump), A/B record slots, write plans, trial flags (docs/config-and-storage.md). Magics `RRSTORE1`/`RREC` keep
   the old name. `data` (docs/data-partition.md, M22): the data partition p3, header `LEATDATA`
-  in two copies (generation), blob areas (the store's records) and ring areas (`RLOG` batches in
-  1 MiB blocks: `RingScan`, `walk_block`, `RingHead`, `RingRead` (`skip` for pages));
+  in two copies (generation; format ID, random per format and in every batch, so an earlier
+  format's batches are not read), blob areas (the store's records) and ring areas (`RLOG` batches
+  in 1 MiB blocks: `RingScan`, `walk_block`, `RingHead`, `RingRead` (`skip` for pages));
   `mbr::find_data`, `mbr::with_partition`; `logfmt`: the log's batch header line and rendering
   (`[uptime]` stamps → UTC); fuzz target `data`.
 - `config`: the `config.toml` schema v2 (docs/config-v2.md) via `toml` + serde; JSON via

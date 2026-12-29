@@ -43,6 +43,7 @@ fn an_area_is_added_behind_the_others() {
     let full = DataLayout::standard(2_000 * MIB, 7).unwrap();
     let mut old = DataLayout::new(full.sectors, &full.areas()[..2], 7).unwrap();
     old.generation = 5;
+    old.format_id = 0x1234;
     let new = old.with_blob(TRAFFIC_AREA, TRAFFIC_SLOT_SECTORS).unwrap();
     assert_eq!(new.areas(), &full.areas()[..3]);
     // Written over the copy not in use, it wins; torn, the old one stays.
@@ -50,6 +51,7 @@ fn an_area_is_added_behind_the_others() {
     assert_eq!(lba, 1);
     let (p, copy) = DataLayout::parse(&old.encode(), &s, full.sectors).unwrap();
     assert_eq!((p.generation, copy, p.areas()), (6, 1, &full.areas()[..3]));
+    assert_eq!(p.format_id, 0x1234, "its rings stay readable");
     let (p, _) = DataLayout::parse(&old.encode(), &s[..100], full.sectors).unwrap();
     assert_eq!(p, old);
     // Twice, or without room: refused.
@@ -130,9 +132,12 @@ struct RamRing {
 }
 
 impl RamRing {
+    fn layout(blocks: u32) -> DataLayout {
+        DataLayout::new(2048 + blocks as u64 * MIB, &[DataArea::ring("log", 2048, blocks * BLOCK_SECTORS).unwrap()], 1).unwrap()
+    }
+
     fn new(blocks: u32) -> Self {
-        let l = DataLayout::new(2048 + blocks as u64 * MIB, &[DataArea::ring("log", 2048, blocks * BLOCK_SECTORS).unwrap()], 1).unwrap();
-        let ring = l.area("log").unwrap().as_ring().unwrap();
+        let ring = Self::layout(blocks).ring("log").unwrap();
         RamRing { ring, bytes: vec![0; blocks as usize * BLOCK_SECTORS as usize * SECTOR] }
     }
 
@@ -170,6 +175,15 @@ impl RamRing {
         self.write(p.payload_lba, &p.payload);
         self.write(p.header_lba, &p.header_sector);
         p.next
+    }
+
+    /// The partition formatted again.
+    fn format(&mut self, format_id: u64) {
+        let l = Self::layout(self.ring.blocks).with_format_id(format_id);
+        for lba in format_zero_lbas(&l) {
+            self.write(lba, &[0; SECTOR]);
+        }
+        self.ring = l.ring("log").unwrap();
     }
 
     /// Every batch, newest first: (seq, payload).
@@ -467,4 +481,44 @@ fn a_format_clears_what_an_earlier_one_left() {
     let old = DataLayout::standard(100 * MIB, 1).unwrap();
     assert_eq!(reformat_layout(100 * MIB, 1, Some(&old)).unwrap().generation, 2);
     assert_eq!(reformat_layout(100 * MIB, 1, None).unwrap().generation, 1);
+}
+
+/// The newest batch after a format ends exactly where an old one did, and
+/// the old one after it has the next `seq`: it must not be read.
+#[test]
+fn batches_from_before_a_format_never_come_back() {
+    for appended in 1..=5 {
+        let mut r = RamRing::new(3);
+        let mut head = r.head();
+        // Three batches a block, the last two in block 1.
+        for seq in 1..=5 {
+            head = r.append(head, &payload(seq, 300_000));
+        }
+        r.format(5);
+        let mut head = r.head();
+        assert_eq!(head, RingHead { block: 0, offset: 0, next_seq: 1 });
+        for seq in 1..=appended {
+            head = r.append(head, &payload(100 + seq, 300_000));
+        }
+        let new: Vec<_> = (1..=appended).rev().map(|seq| (seq, payload(100 + seq, 300_000))).collect();
+        assert!(r.read_back() == new, "{appended} new: read {:?}", r.read_back().iter().map(|b| b.0).collect::<Vec<_>>());
+        assert_eq!(r.head(), head, "the head after a restart");
+    }
+}
+
+/// A partition formatted before there was a format ID has 0 in its header
+/// and its batches (bytes that were zero): read as before.
+#[test]
+fn a_ring_without_a_format_id_stays_readable() {
+    let l = RamRing::layout(2);
+    assert_eq!(l.encode()[312..320], [0; 8]);
+    let mut r = RamRing::new(2);
+    let head = r.head();
+    let head = r.append(head, &payload(1, 1000));
+    assert_eq!(r.block(0)[32..40], [0; 8]);
+    assert_eq!((r.head(), r.read_back().len()), (head, 1));
+    // An ID is never 0, and is read back from the header.
+    assert_eq!(l.clone().with_format_id(0).format_id, 1);
+    let l = l.with_format_id(77);
+    assert_eq!(DataLayout::parse_copy(&l.encode(), l.sectors), Ok(l));
 }

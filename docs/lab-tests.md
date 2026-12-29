@@ -687,7 +687,9 @@ direction moved under 1 Mbit/s.
   boot 3 in order (a mark after the reboot not yet), `leatstore data batches` reads them back;
   `storage data status` shows it, the store ID is unchanged. Controls: boot 3's batch torn
   (dropped, written again as 3, the mark still listed); both header copies damaged, and another
-  store's p3 copied in: not used, nothing recorded, p3's bytes unchanged.
+  store's p3 copied in: not used, nothing recorded, p3's bytes unchanged. A batch of another
+  format put where the next one would be, with the right `seq`: not read, written over (control:
+  read in its own image; the kernel before the format ID reads it).
   `storage data create` on a grown 17 MiB store image: shown (MBR unchanged), `yes` writes it,
   in use at once, found by the next boot and by `leatstore`; controls: `yes` before the plan,
   `create` again, no free space (MBR hash unchanged). `storage data format` on the damaged and

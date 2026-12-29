@@ -194,9 +194,24 @@ fn create(path: &str, mib: u64, data_mib: Option<u64>) -> Result<()> {
     Ok(())
 }
 
+/// A random, non-zero ID.
+fn random_id() -> Result<u64> {
+    loop {
+        let mut b = [0u8; 8];
+        File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut b))
+            .map_err(|e| format!("/dev/urandom: {e}"))?;
+        let id = u64::from_le_bytes(b);
+        if id != 0 {
+            return Ok(id);
+        }
+    }
+}
+
 /// Format the data partition: the standard areas, bound to the store's
 /// ID, both header copies; slot headers and every ring block's first
-/// sector cleared, so nothing of an earlier format reappears.
+/// sector cleared, and a new format ID, so nothing of an earlier format
+/// reappears.
 fn data_format(path: &str, force: bool, no_traffic: bool) -> Result<()> {
     use config_store::data::DataLayout;
     let id = Img::open(path)?.layout()?.id();
@@ -214,6 +229,7 @@ fn data_format(path: &str, force: bool, no_traffic: bool) -> Result<()> {
         layout = DataLayout::new(img.sectors, &areas, id).map_err(|e| format!("{e:?}"))?;
         layout.generation = generation;
     }
+    let layout = layout.with_format_id(random_id()?);
     for lba in config_store::data::format_zero_lbas(&layout) {
         img.write(lba, &[0; SECTOR])?;
     }
@@ -249,8 +265,7 @@ fn data_batches(path: &str, text: bool) -> Result<()> {
     let (h0, h1) = (img.read(0, 1)?, img.read(1, 1)?);
     let (layout, _) = DataLayout::parse(&h0, &h1, img.sectors).map_err(|e| format!("data header: {e:?}"))?;
     let r = layout
-        .area("log")
-        .and_then(|a| a.as_ring())
+        .ring("log")
         .ok_or_else(|| String::from("no log ring"))?;
     let mut scan = RingScan::new(&r);
     for b in 0..r.blocks {
@@ -411,7 +426,7 @@ fn data_show(path: &str) -> Result<()> {
                 describe(&st.b)
             );
         }
-        if let Some(r) = a.as_ring() {
+        if let Some(r) = layout.ring(a.name()) {
             let mut scan = RingScan::new(&r);
             for b in 0..r.blocks {
                 scan.block(&r, b, &img.read(r.block_lba(b), 1)?);
@@ -454,16 +469,7 @@ fn format(path: &str, force: bool) -> Result<()> {
     }
     // A random, non-zero store ID (docs/install.md §3.5): the boot
     // partition names it in `store_id=`.
-    let id = loop {
-        let mut b = [0u8; 8];
-        File::open("/dev/urandom")
-            .and_then(|mut f| f.read_exact(&mut b))
-            .map_err(|e| format!("/dev/urandom: {e}"))?;
-        let id = u64::from_le_bytes(b);
-        if id != 0 {
-            break id;
-        }
-    };
+    let id = random_id()?;
     let layout = Layout::standard(img.sectors).map_err(|e| format!("{e:?}"))?.with_id(id);
     for a in layout.areas() {
         for s in [Slot::A, Slot::B] {

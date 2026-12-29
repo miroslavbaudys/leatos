@@ -13,14 +13,15 @@
 //!   found is where the writer was (after a clean append), reading back
 //!   gives contiguous `seq`s, newest first, ending at the last good batch,
 //!   each with its payload, every batch of the newest `blocks - 1` blocks,
-//!   and nothing the model says is gone;
+//!   and nothing the model says is gone, nor (`Format`) anything from
+//!   before the partition was formatted again;
 //! - `enlarge::plan` ([`enlarge`]);
 //! - a ring starting from arbitrary bytes: no panic, and a batch appended
 //!   after the boot is the first one read back.
 #![no_main]
 
 use arbitrary::Arbitrary;
-use config_store::data::{BLOCK_SECTORS, DataArea, DataLayout, Ring, RingHead, RingRead, RingScan, walk_block};
+use config_store::data::{BLOCK_SECTORS, DataArea, DataLayout, Ring, RingHead, RingRead, RingScan, format_zero_lbas, walk_block};
 use config_store::{SECTOR, mbr};
 use libfuzzer_sys::fuzz_target;
 use std::collections::BTreeMap;
@@ -115,6 +116,8 @@ enum Op {
     /// A damaged payload under a written header; then a boot.
     TornHeader { len: u32, fill: u8, at: u32 },
     Boot,
+    /// The partition formatted again: nothing written before is read any more.
+    Format,
 }
 
 #[derive(Arbitrary, Debug)]
@@ -303,8 +306,8 @@ fuzz_target!(|i: Input| {
 
     // A ring of 2-4 blocks.
     let blocks = 2 + (i.blocks % 3) as u32;
-    let l = DataLayout::new(2048 + blocks as u64 * 2048, &[DataArea::ring("log", 2048, blocks * BLOCK_SECTORS).unwrap()], 1).unwrap();
-    let ring = l.area("log").unwrap().as_ring().unwrap();
+    let mut l = DataLayout::new(2048 + blocks as u64 * 2048, &[DataArea::ring("log", 2048, blocks * BLOCK_SECTORS).unwrap()], 1).unwrap();
+    let mut ring = l.ring("log").unwrap();
     let mut d = Disk { ring, bytes: vec![0; blocks as usize * BLOCK_SECTORS as usize * SECTOR] };
     let garbage = !i.garbage.is_empty();
     for (sector, bytes) in &i.garbage {
@@ -362,6 +365,18 @@ fuzz_target!(|i: Input| {
             Op::Boot => {
                 head = d.boot();
                 m.check(&d);
+            }
+            Op::Format => {
+                let id = l.format_id + 1;
+                l = l.with_format_id(id);
+                for lba in format_zero_lbas(&l) {
+                    d.write(lba, &[0; SECTOR]);
+                }
+                ring = l.ring("log").unwrap();
+                d.ring = ring;
+                m = Model::default();
+                head = d.boot();
+                assert_eq!(head, RingHead { block: 0, offset: 0, next_seq: 1 });
             }
         }
     }
