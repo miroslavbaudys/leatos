@@ -14,7 +14,7 @@
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use proto_dns::block::{BlockSet, HashKey, List, ListBuilder, SetBuilder, TooMany, Verdict};
-use proto_dns::block_saved::{SaveList, SavedSet, decode, encode};
+use proto_dns::block_saved::{Encoder, SaveList, SavedSet, decode, encode};
 use std::sync::Arc;
 use proto_dns::zone::View;
 
@@ -38,19 +38,19 @@ fn build(key: HashKey, limit: usize, parts: &[&[u8]]) -> Result<List, TooMany> {
 }
 
 fn reencode(s: &SavedSet) -> Vec<u8> {
-    let lists: Vec<SaveList<'_>> = s
+    let lists: Vec<SaveList> = s
         .lists
         .iter()
         .map(|l| SaveList {
-            url: &l.url,
-            etag: l.etag.as_deref(),
-            last_modified: l.last_modified.as_deref(),
+            url: l.url.clone(),
+            etag: l.etag.clone(),
+            last_modified: l.last_modified.clone(),
             fetched_unix: l.fetched_unix,
             bytes: l.bytes,
-            list: &l.list,
+            list: Arc::new(l.list.clone()),
         })
         .collect();
-    encode(&s.key, &lists)
+    encode(&s.key, lists)
 }
 
 fuzz_target!(|i: Input| {
@@ -78,7 +78,16 @@ fuzz_target!(|i: Input| {
     let Ok(list) = whole else { return };
     assert!(list.len() <= limit);
     // The list saved and read back.
-    let p = encode(&key, &[SaveList { url: "https://l/", etag: Some("e"), last_modified: None, fetched_unix: 1, bytes: 2, list: &list }]);
+    let one = || SaveList { url: "https://l/".into(), etag: Some("e".into()), last_modified: None, fetched_unix: 1, bytes: 2, list: Arc::new(list.clone()) };
+    let p = encode(&key, vec![one()]);
+    // Written in parts of any size: the same bytes.
+    let mut e = Encoder::new(&key, vec![one()]);
+    let parts = loop {
+        if let Some(q) = e.step(usize::from(i.step)) {
+            break q;
+        }
+    };
+    assert_eq!(parts, p);
     let back = decode(&p).expect("a saved list reads back");
     assert_eq!((back.key, &back.lists[0].list), (key, &list));
     // A second source from the names (overlapping the list where they

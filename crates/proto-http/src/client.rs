@@ -9,7 +9,7 @@
 //!   to [`MAX_HEAD`]; the **body streams through** in the caller's chunks:
 //!   by `Content-Length`, chunked (RFC 9112 §7.1), or until the connection
 //!   closes, which only counts when the close was clean (TLS close_notify).
-//!   1xx heads are skipped; 204 and 304 have no body.
+//!   Up to [`MAX_INTERIM`] 1xx heads are skipped; 204 and 304 have no body.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -23,6 +23,8 @@ pub const MAX_HEAD: usize = 16 * 1024;
 pub const MAX_URL: usize = 2048;
 /// A chunk-size or trailer line at most.
 const MAX_LINE: usize = 1024;
+/// 1xx heads before the real one at most.
+const MAX_INTERIM: u8 = 8;
 /// Trailer lines at most.
 const MAX_TRAILERS: usize = 64;
 
@@ -128,7 +130,9 @@ impl Url {
     /// this one's directory.
     pub fn join(&self, location: &str) -> Result<Url, UrlError> {
         let loc = location.trim();
-        if loc.contains("://") {
+        // Absolute only with a scheme in front: a query may hold a URL too.
+        let scheme = loc.split_once("://").map(|(s, _)| s);
+        if scheme.is_some_and(|s| s.starts_with(|c: char| c.is_ascii_alphabetic()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))) {
             return Url::parse(loc);
         }
         if loc.starts_with("//") {
@@ -211,7 +215,16 @@ impl Head {
     /// What the answer means for a download; `have_copy`: an earlier one is
     /// there, which a 304 can declare current.
     pub fn answer(&self, have_copy: bool) -> Answer {
+        // We ask for `identity` only; some servers send a stored .gz anyway.
+        let encoded = self
+            .headers
+            .iter()
+            .filter(|(n, _)| n == "content-encoding")
+            .flat_map(|(_, v)| v.split(','))
+            .map(str::trim)
+            .find(|v| !v.is_empty() && !v.eq_ignore_ascii_case("identity"));
         match self.status {
+            200 if let Some(e) = encoded => Answer::Failed(format!("the answer is compressed ({e})")),
             200 => Answer::Content,
             304 if have_copy => Answer::NotModified,
             304 => Answer::Failed("HTTP 304 (not modified), but there is no earlier copy".into()),
@@ -227,7 +240,7 @@ impl Head {
 /// [`Head::answer`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
-    /// 200: the body is the file.
+    /// 200: the body is the file (as it is: not compressed).
     Content,
     /// 304: the copy its validators were sent for is current.
     NotModified,
@@ -297,6 +310,8 @@ pub struct Response {
     st: St,
     /// The head, or a chunk-size / trailer line, so far.
     buf: Vec<u8>,
+    /// 1xx heads so far.
+    interim: u8,
     max_body: u64,
     body: u64,
 }
@@ -306,9 +321,11 @@ fn is_token(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
-/// A whole head, up to and with its empty line.
+/// A whole head, up to and with its empty line. Bytes that are not UTF-8
+/// (allowed in values: `obs-text`, RFC 9110 §5.5) are replaced; in a name
+/// they are an error.
 fn parse_head(raw: &[u8]) -> Result<Head, Error> {
-    let text = core::str::from_utf8(raw).map_err(|_| Error::BadHeader)?;
+    let text = String::from_utf8_lossy(raw);
     let mut lines = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l));
     let status_line = lines.next().ok_or(Error::BadStatusLine)?;
     let mut parts = status_line.splitn(3, ' ');
@@ -373,7 +390,7 @@ fn framing(head: &Head, max_body: u64) -> Result<St, Error> {
 impl Response {
     /// A body longer than `max_body` bytes is an error.
     pub fn new(max_body: u64) -> Self {
-        Response { st: St::Head, buf: Vec::new(), max_body, body: 0 }
+        Response { st: St::Head, buf: Vec::new(), interim: 0, max_body, body: 0 }
     }
 
     pub fn is_done(&self) -> bool {
@@ -423,11 +440,11 @@ impl Response {
                 St::Head => {
                     // Look for the empty line from where the last search
                     // stopped (an LF split from its CR still matches).
-                    let from = self.buf.len().saturating_sub(3);
+                    let had = self.buf.len();
+                    let from = had.saturating_sub(3);
                     let room = MAX_HEAD + 4 - self.buf.len().min(MAX_HEAD + 4);
                     let take = data.len().min(room.max(1));
                     self.buf.extend_from_slice(&data[..take]);
-                    data = &data[take..];
                     let lf = self.buf[from..].windows(2).position(|w| w == b"\n\n").map(|i| from + i + 2);
                     let crlf = self.buf[from..].windows(3).position(|w| w == b"\n\r\n").map(|i| from + i + 3);
                     let end = match (lf, crlf) {
@@ -438,17 +455,19 @@ impl Response {
                         if self.buf.len() > MAX_HEAD {
                             return Err(Error::HeadTooLarge);
                         }
+                        data = &data[take..];
                         continue;
                     };
                     let head = parse_head(&self.buf[..end])?;
-                    let rest = self.buf.split_off(end);
+                    // It ends in `data` (an end before it was found then).
+                    data = &data[end - had..];
                     self.buf.clear();
                     if (100..200).contains(&head.status) {
                         // 1xx: the real head follows (101 Switching Protocols is never asked for).
-                        if head.status == 101 {
+                        self.interim += 1;
+                        if head.status == 101 || self.interim > MAX_INTERIM {
                             return Err(Error::BadStatusLine);
                         }
-                        self.feed_inner(&rest, on)?;
                         continue;
                     }
                     let st = framing(&head, self.max_body)?;
@@ -458,7 +477,6 @@ impl Response {
                         on(Event::Done);
                         return Ok(());
                     }
-                    self.feed_inner(&rest, on)?;
                 }
                 St::Length(rem) => {
                     let n = data.len().min(usize::try_from(rem).unwrap_or(usize::MAX));
@@ -736,5 +754,54 @@ mod tests {
         // A validator with a line break is not sent back.
         let r = String::from_utf8(request(&u, Some("x\r\nEvil: 1"), None)).unwrap();
         assert!(!r.contains("Evil") && !r.contains("If-None-Match"));
+    }
+
+    #[test]
+    fn redirect_with_a_url_in_its_query() {
+        let u = Url::parse("https://lists.example/a/b.txt").unwrap();
+        for (to, want) in [
+            ("/get?src=https://cdn.example/l.txt", "https://lists.example/get?src=https://cdn.example/l.txt"),
+            ("c.txt?u=https://x.example/", "https://lists.example/a/c.txt?u=https://x.example/"),
+            ("?u=https://x.example/", "https://lists.example/a/?u=https://x.example/"),
+            ("//cdn.example/?u=https://x.example/", "https://cdn.example/?u=https://x.example/"),
+            ("HTTPS://cdn.example/l", "https://cdn.example/l"),
+        ] {
+            assert_eq!(u.join(to).map(|u| u.to_string()), Ok(want.into()), "{to}");
+        }
+        assert_eq!(u.join("http://cdn.example/l"), Err(UrlError::NotHttps));
+        assert_eq!(u.join("ftp://cdn.example/l"), Err(UrlError::NotHttps));
+    }
+
+    #[test]
+    fn a_compressed_body_is_no_content() {
+        let of = |v: &[&str]| Head { status: 200, headers: v.iter().map(|&v| ("content-encoding".into(), v.into())).collect() }.answer(false);
+        for v in [&["gzip"][..], &["br"], &["identity, gzip"], &["identity", "zstd"]] {
+            assert!(matches!(of(v), Answer::Failed(why) if why.contains(v[v.len() - 1].rsplit(' ').next().unwrap())), "{v:?}");
+        }
+        for v in [&[][..], &["identity"], &["Identity"], &[""]] {
+            assert_eq!(of(v), Answer::Content, "{v:?}");
+        }
+    }
+
+    #[test]
+    fn a_header_in_latin_1_is_no_error() {
+        let r = b"HTTP/1.1 200 D\xe9j\xe0\r\nContent-Disposition: attachment; filename=\"bloqu\xe9e.txt\"\r\nContent-Length: 2\r\n\r\nok";
+        let (h, body, done, err) = read_all(r, false, 100);
+        assert_eq!((h.unwrap().header("content-length"), &body[..], done, err), (Some("2"), &b"ok"[..], true, None));
+        // A name must still be ASCII.
+        let r = b"HTTP/1.1 200 OK\r\nX\xe9: 1\r\n\r\n";
+        assert_eq!(read_all(r, false, 100).3, Some(Error::BadHeader));
+    }
+
+    #[test]
+    fn a_flood_of_interim_heads_ends() {
+        // One TLS record of them once overflowed the kernel's stack.
+        let flood = b"HTTP/1.1 100\n\n".repeat(4000);
+        assert!(read(&flood, flood.len(), false, 100).3.is_some());
+        assert!(read(&flood, 7, false, 100).3.is_some());
+        // A few before the real head are fine.
+        let mut r = b"HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\n".repeat(3);
+        r.extend_from_slice(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        assert_eq!(&read_all(&r, false, 100).1, b"ok");
     }
 }

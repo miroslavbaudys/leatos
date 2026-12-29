@@ -171,7 +171,9 @@ One fetch at a time, list after list, at boot once the WAN has an address, and e
 `refresh_hours` (± 10 % random, so many routers don't hit a list host at once), plus on demand.
 
 1. **Name**: resolved through the router's own resolver as `ntp.rs` does (`SELF_CLIENT`,
-   `View::ROUTER`); A first, AAAA when the WAN has IPv6.
+   `View::ROUTER`); A first, AAAA when the WAN has IPv6. An address that does not connect (10 s
+   while there are others) or answer is followed by the next one, at most six, within the
+   download's 120 s (2026-12-29; before, only the first A record was ever tried).
 2. **TCP**: from the WAN, a random local port in 61000–64999 registered in
    `net::shared::TCP_CLIENT_PORTS` for the connection's life (CLAUDE.md port rules, as DoT).
 3. **TLS**: `proto_dot::Stream` (step 2: a module of `crates/proto-dot`, so the provider,
@@ -184,11 +186,20 @@ One fetch at a time, list after list, at boot once the WAN has an address, and e
    - body by `Content-Length`, **chunked**, or until close;
    - redirects 301 / 302 / 303 / 307 / 308, at most 3, HTTPS only;
    - `If-None-Match` / `If-Modified-Since` from the last success, so a refresh is mostly 304;
-   - head at most 16 KiB, any other status is a failure with its code.
+   - head at most 16 KiB, at most 8 1xx heads before it (2026-12-29: without a limit a server
+     could overflow the kernel's stack), bytes that are not UTF-8 in a header's value replaced;
+     any other status is a failure with its code, and so is a `Content-Encoding`.
 
    Fuzz target `http_client` (responses in random chunks).
 5. **Timeouts**: 30 s to connect and handshake, 120 s per download. Failure: retry after 5,
    then 15, then 60 minutes, then at the next refresh; the old entries stay.
+6. **Not a list** (2026-12-29): an answer without a single name does not replace a list that had
+   some (a web page or an empty file sent as 200): a failure, "no names in the answer". A list
+   that only shrinks is taken. A list emptied on purpose: remove its entry.
+7. **Changes count at once** (2026-12-29): `allow` / `deny`, networks and removed lists are built
+   into the set while other lists still download; a shorter `refresh_hours` brings the next fetch
+   of loaded lists forward; another `dns.tls_ca` makes failed lists due. A WAN change starts the
+   running download again, without counting a failure.
 
 As built (step 3): the lookups come from `127.0.0.1:2` (SNTP's are `:1`), A then AAAA if the
 WAN has a global IPv6 source; TCP windows of 64 KiB; the first round after the WAN comes up
@@ -196,7 +207,9 @@ fetches every list, then one build. `POST /api/dns/block/update` fetches every l
 follows in step 4).
 
 Before the clock is set, the TLS check follows DoT's rules (proto-dot `verify`): the RTC and
-the build date hold the time on a reboot, so lists usually load within seconds of the WAN.
+the build date hold the time on a reboot, so lists usually load within seconds of the WAN. A list
+taken while no clock could check the certificate's dates (no usable RTC) is fetched again once
+SNTP has the time, in full (its validators are dropped, also from the saved set; 2026-12-29).
 
 ## 6. Status, interface, CLI
 
@@ -247,6 +260,9 @@ Negative controls:
   loaded names stay blocked;
 - an `http://` URL: the config is refused.
 
+`scripts/blocklist-test.sh`: a list server that misbehaves (docs/lab-tests.md): 1xx flood, dead
+address, web page and compressed body as 200, WAN change, late settings, expired certificate.
+
 Also: `LAB_BLOCK=1` with x86_64, `QEMU_SMP=4`, TCG; `LAB_WG=1` with a list checks a peer is
 blocked; `LAB_DOT=1` must keep passing (the TLS split).
 
@@ -265,7 +281,8 @@ are fetched after each boot and fail-open covers the gap.
 
 As built (M22 step 5): `proto_dns::block_saved` is the payload (the key, per list its URL,
 ETag, Last-Modified, fetch time, body size and entries as sorted runs; no merged set: the set
-is built again from the lists at boot, in bounded steps). Saved by `svc` once a round of
+is built again from the lists at boot, in bounded steps), written in memory in the same steps
+(`Encoder`, 2026-12-29). Saved by `svc` once a round of
 downloads that changed a list is over (304s save nothing); loaded right after the data
 partition is found, before the main loop. The status says which (`dns.block.stored`, the
 card's "Saved set" row, CLI `dns block`); a list from it shows "saved copy" until it is

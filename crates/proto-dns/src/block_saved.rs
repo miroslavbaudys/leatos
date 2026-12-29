@@ -13,6 +13,7 @@
 
 use crate::block::{HashKey, List, MAX_ENTRIES, MAX_SOURCES, Reader};
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 pub const MAGIC: [u8; 4] = *b"LBLK";
@@ -23,15 +24,15 @@ pub const MAX_TEXT: usize = 2048;
 const NONE: u16 = 0xffff;
 
 /// One list to save.
-pub struct SaveList<'a> {
-    pub url: &'a str,
-    pub etag: Option<&'a str>,
-    pub last_modified: Option<&'a str>,
+pub struct SaveList {
+    pub url: String,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
     /// When it was fetched (Unix seconds, 0 = unknown).
     pub fetched_unix: i64,
     /// Its body's size.
     pub bytes: u64,
-    pub list: &'a List,
+    pub list: Arc<List>,
 }
 
 /// One list read back.
@@ -64,29 +65,64 @@ fn text(out: &mut Vec<u8>, t: Option<&str>) {
 
 /// The payload for `key` and `lists` (at most [`MAX_SOURCES`]; a list
 /// with a text over [`MAX_TEXT`] is left out).
-pub fn encode(key: &HashKey, lists: &[SaveList<'_>]) -> Vec<u8> {
-    let fits = |l: &&SaveList<'_>| {
-        [Some(l.url), l.etag, l.last_modified].iter().flatten().all(|t| t.len() <= MAX_TEXT)
-    };
-    let lists: Vec<&SaveList<'_>> = lists.iter().filter(fits).take(MAX_SOURCES).collect();
-    let mut out = Vec::with_capacity(32 + lists.iter().map(|l| 64 + l.list.len() * 8).sum::<usize>());
-    out.extend(MAGIC);
-    out.extend(VERSION.to_le_bytes());
-    out.extend(key.bytes());
-    out.extend((lists.len() as u16).to_le_bytes());
-    for l in lists {
-        text(&mut out, Some(l.url));
-        text(&mut out, l.etag);
-        text(&mut out, l.last_modified);
-        out.extend(l.fetched_unix.to_le_bytes());
-        out.extend(l.bytes.to_le_bytes());
-        let at = out.len();
-        out.extend(0u32.to_le_bytes());
-        l.list.encode(&mut out);
-        let n = (out.len() - at - 4) as u32;
-        out[at..at + 4].copy_from_slice(&n.to_le_bytes());
+pub fn encode(key: &HashKey, lists: Vec<SaveList>) -> Vec<u8> {
+    let mut e = Encoder::new(key, lists);
+    loop {
+        if let Some(p) = e.step(usize::MAX) {
+            return p;
+        }
     }
-    out
+}
+
+/// [`encode`] in parts: megabytes for a large set, which the caller's task
+/// must not write in one go.
+pub struct Encoder {
+    out: Vec<u8>,
+    lists: Vec<SaveList>,
+    /// The list being written, where its length goes and how far it is.
+    next: usize,
+    len_at: usize,
+    at: (u8, usize),
+}
+
+impl Encoder {
+    pub fn new(key: &HashKey, mut lists: Vec<SaveList>) -> Self {
+        lists.retain(|l| {
+            [Some(&l.url), l.etag.as_ref(), l.last_modified.as_ref()].into_iter().flatten().all(|t| t.len() <= MAX_TEXT)
+        });
+        lists.truncate(MAX_SOURCES);
+        let text = |t: &Option<String>| t.as_ref().map_or(0, |t| t.len());
+        let size = |l: &SaveList| 128 + l.url.len() + text(&l.etag) + text(&l.last_modified) + l.list.len() * 9;
+        let mut out = Vec::with_capacity(32 + lists.iter().map(size).sum::<usize>());
+        out.extend(MAGIC);
+        out.extend(VERSION.to_le_bytes());
+        out.extend(key.bytes());
+        out.extend((lists.len() as u16).to_le_bytes());
+        Encoder { out, lists, next: 0, len_at: 0, at: (0, 0) }
+    }
+
+    /// At most `n` more entries; the payload once it is whole (then done:
+    /// a further call returns an empty one).
+    pub fn step(&mut self, n: usize) -> Option<Vec<u8>> {
+        let Some(l) = self.lists.get(self.next) else { return Some(core::mem::take(&mut self.out)) };
+        let out = &mut self.out;
+        if self.at == (0, 0) {
+            text(out, Some(&l.url));
+            text(out, l.etag.as_deref());
+            text(out, l.last_modified.as_deref());
+            out.extend(l.fetched_unix.to_le_bytes());
+            out.extend(l.bytes.to_le_bytes());
+            self.len_at = out.len();
+            out.extend(0u32.to_le_bytes());
+        }
+        if l.list.encode_part(out, &mut self.at, n) {
+            let len = (out.len() - self.len_at - 4) as u32;
+            out[self.len_at..self.len_at + 4].copy_from_slice(&len.to_le_bytes());
+            self.at = (0, 0);
+            self.next += 1;
+        }
+        None
+    }
 }
 
 fn read_text(r: &mut Reader<'_>) -> Option<Option<String>> {
@@ -137,6 +173,7 @@ pub fn decode(payload: &[u8]) -> Option<SavedSet> {
 mod tests {
     use super::*;
     use crate::block::{ListBuilder, RUN};
+    use alloc::vec;
 
     fn list(key: HashKey, names: &[&str]) -> List {
         let mut b = ListBuilder::new(key, MAX_ENTRIES);
@@ -149,27 +186,39 @@ mod tests {
     #[test]
     fn round_trip() {
         let key = HashKey::new([7; 16]);
-        let a = list(key, &["ads.example", "ok.ads.example", "tracker.example"]);
+        let a = Arc::new(list(key, &["ads.example", "ok.ads.example", "tracker.example"]));
         // More than one sorted run.
         let many: Vec<String> = (0..RUN + 100).map(|i| alloc::format!("n{i}.example")).collect();
-        let b = list(key, &many.iter().map(|s| s.as_str()).collect::<Vec<_>>());
-        let empty = List::default();
-        let p = encode(
-            &key,
-            &[
-                SaveList { url: "https://a.example/l.txt", etag: Some("\"x1\""), last_modified: None, fetched_unix: 1_700_000_000, bytes: 123, list: &a },
-                SaveList { url: "https://b.example/", etag: None, last_modified: Some("Sat, 05 Dec 2026 10:00:00 GMT"), fetched_unix: 0, bytes: 9, list: &b },
-                SaveList { url: "https://c.example/", etag: None, last_modified: None, fetched_unix: -1, bytes: 0, list: &empty },
-            ],
-        );
+        let b = Arc::new(list(key, &many.iter().map(|s| s.as_str()).collect::<Vec<_>>()));
+        let empty = Arc::new(List::default());
+        let lists = || {
+            vec![
+                SaveList { url: "https://a.example/l.txt".into(), etag: Some("\"x1\"".into()), last_modified: None, fetched_unix: 1_700_000_000, bytes: 123, list: a.clone() },
+                SaveList { url: "https://b.example/".into(), etag: None, last_modified: Some("Sat, 05 Dec 2026 10:00:00 GMT".into()), fetched_unix: 0, bytes: 9, list: b.clone() },
+                SaveList { url: "https://c.example/".into(), etag: None, last_modified: None, fetched_unix: -1, bytes: 0, list: empty.clone() },
+            ]
+        };
+        let p = encode(&key, lists());
+        // In parts of any size: the same bytes.
+        for n in [1, 7, 512, RUN] {
+            let mut e = Encoder::new(&key, lists());
+            let q = loop {
+                let had = e.out.len();
+                if let Some(q) = e.step(n) {
+                    break q;
+                }
+                assert!(e.out.len() - had <= 8 * n + 256, "a part of {n} entries");
+            };
+            assert!(q == p, "parts of {n}");
+        }
         let s = decode(&p).unwrap();
         assert_eq!(s.key, key);
         assert_eq!(s.lists.len(), 3);
         assert_eq!((s.lists[0].url.as_str(), s.lists[0].etag.as_deref()), ("https://a.example/l.txt", Some("\"x1\"")));
-        assert_eq!(s.lists[0].list, a);
-        assert_eq!(s.lists[1].list, b);
+        assert_eq!(s.lists[0].list, *a);
+        assert_eq!(s.lists[1].list, *b);
         assert_eq!(s.lists[1].last_modified.as_deref(), Some("Sat, 05 Dec 2026 10:00:00 GMT"));
-        assert_eq!((s.lists[2].fetched_unix, &s.lists[2].list), (-1, &empty));
+        assert_eq!((s.lists[2].fetched_unix, &s.lists[2].list), (-1, &*empty));
         // Every cut and every flipped byte: no panic; cuts never decode.
         for n in 0..p.len() {
             assert!(decode(&p[..n]).is_none(), "cut at {n}");
@@ -185,8 +234,8 @@ mod tests {
     #[test]
     fn refusals() {
         let key = HashKey::new([1; 16]);
-        let a = list(key, &["ads.example", "b.example", "c.example"]);
-        let ok = |l: &List| encode(&key, &[SaveList { url: "https://a/", etag: None, last_modified: None, fetched_unix: 0, bytes: 0, list: l }]);
+        let a = Arc::new(list(key, &["ads.example", "b.example", "c.example"]));
+        let ok = |l: &Arc<List>| encode(&key, vec![SaveList { url: "https://a/".into(), etag: None, last_modified: None, fetched_unix: 0, bytes: 0, list: l.clone() }]);
         let p = ok(&a);
         assert!(decode(&p).is_some());
         let mut bad = p.clone();
@@ -207,7 +256,7 @@ mod tests {
         assert!(decode(&unsorted).is_none(), "an unsorted run");
         // A text over the limit leaves its list out.
         let long = "x".repeat(MAX_TEXT + 1);
-        let q = encode(&key, &[SaveList { url: &long, etag: None, last_modified: None, fetched_unix: 0, bytes: 0, list: &a }]);
+        let q = encode(&key, vec![SaveList { url: long, etag: None, last_modified: None, fetched_unix: 0, bytes: 0, list: a.clone() }]);
         assert_eq!(decode(&q).unwrap().lists.len(), 0);
     }
 }

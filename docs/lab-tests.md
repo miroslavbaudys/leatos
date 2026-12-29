@@ -886,6 +886,17 @@ direction moved under 1 Mbit/s.
   second server at the same address is not saved. `clock` (x86_64): an RTC two days late and held
   as the time does not refuse a certificate of today. Negative control `DOT_TEST_CA=0`: the
   servers' CA is not trusted, every part but `ca` is invalid (`ca` ends with the right one saved).
+- `scripts/blocklist-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_SMP=4`, `QEMU_NIC=igb`; a minute or
+  two): blocklist downloads from a server that misbehaves (`scripts/lab/blocklist-peer.py`: DNS,
+  HTTPS and NTP on this computer), checked through `/api/status`; one router per part, at once
+  (`BLOCKLIST_TEST_PARTS`). `interim`: 1150 1xx heads in one record are refused (before
+  2026-12-29: kernel stack overflow, reboot). `wan`: a changed WAN address starts the download
+  again. `addresses`: the first of two is dead; control: only a dead one fails. `keep`: a web page
+  and a gzip body sent as 200 leave the names in place. `settings`: the right `dns.tls_ca` after a
+  wrong one, `refresh_hours` 168 → 1 and an `allow` entry during a download count at once.
+  `clock` (aarch64, no RTC): a certificate that expired before NTP answered, the list is fetched
+  again; it binds UDP 123 of this computer, so run one of these at a time. Before 2026-12-29 every
+  part fails. INVALID when a condition was not reached (no download began, NTP not answered).
 - `scripts/mgmt-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_SMP=4`, `QEMU_NIC=igb`; a minute): the
   web interface against clients that misbehave, as raw TCP (`scripts/lab/mgmt-peer.py`) on a disk
   slowed to 4 writes/s (`QEMU_STORE_WRITES`); four routers at once, one per part

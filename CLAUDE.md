@@ -207,8 +207,8 @@ Keep them current when you change what they describe; keep this file to the map 
   `scripts/lab-test.sh` (+ `LAB_*` modes), feature tests `store-`, `lease-`, `cli-`, `console-`,
   `pppoe-`, `vlan-`, `live-net-`, `upgrade-`, `persist-`, `install-`, `data-`, `enlarge-`, `holdover-`,
   `backup-`, `unifi-`, `mgmt-`, `dot-`, `trial-`, `wan-only-test.sh`, `connection-test.sh`,
-  `wg-test.sh`, `dns-net-test.sh`, `datapath-test.sh`; `bufferbloat.sh`, `soak-test.sh`; fuzzing
-  `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.
+  `wg-test.sh`, `dns-net-test.sh`, `datapath-test.sh`, `blocklist-test.sh`; `bufferbloat.sh`,
+  `soak-test.sh`; fuzzing `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.
 - apu4:
   - `scripts/build-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE | --backup FILE]
     [--cmdline "..."]`:

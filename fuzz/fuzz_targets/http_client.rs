@@ -64,7 +64,7 @@ fuzz_target!(|i: Input| {
     for h in &whole.0 {
         for have_copy in [false, true] {
             let a = h.answer(have_copy);
-            assert_eq!(a == Answer::Content, h.status == 200);
+            assert_eq!(a == Answer::Content, h.status == 200 && h.header("content-encoding").is_none_or(|v| v.is_empty() || v.eq_ignore_ascii_case("identity")));
             assert_eq!(a == Answer::NotModified, h.status == 304 && have_copy);
             assert!(!matches!(a, Answer::Redirect(_)) || h.is_redirect());
         }

@@ -196,7 +196,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   another network hears the router there by `Unifi::probe`'s broadcasts, UDP and ARP (§9).
 - `https.rs`: one HTTPS download at a time (`Https`), for `blocklist.rs` and `unifi_firmware.rs`:
   resolver, TCP, TLS, redirects, deadlines; the owner gets the body in parts. `step` stops at the
-  time it is given, `busy` = come back.
+  time it is given, `busy` = come back. The host's addresses in turn (`next_address`);
+  `End::Content::undated` = the certificate's dates went unchecked: fetch again after SNTP.
 - `unifi_firmware.rs`: the newest firmware per model from Ubiquiti's list, daily, only a notice
   (docs/unifi-devices.md §34); lookups as client `127.0.0.1:4`; `unifi_firmware=` = the lab's list.
 - `unifi_history.rs`: where Wi-Fi clients were (§23) and what went through the devices (§31), one
@@ -213,18 +214,18 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   `[dns.block]` allow / deny, then each `[[dns.blocklist]]`. One fetch at a time (`https.rs`): the
   host resolved as client `127.0.0.1:2` (`View::ROUTER`, never blocked), a `proto_tcp` socket on the
   WAN from 61000–64999 (`TCP_CLIENT_PORTS`), `proto_dot::Stream` (`dot::tls_config`: Mozilla +
-  `dns.tls_ca`), `proto_http::client` (conditional GET, ≤ 3 redirects, ≤ 32 MiB), the body
-  parsed as it streams. Every `step` stops after 500 µs (reading, parsing and the
-  `block::SetBuilder` merge); `busy` makes `svc` yield and come back. Built set swapped in with
-  `Resolver::set_block`; small sets (≤ 4096 entries: boot, config edits) at once. Retries 5 /
-  15 / 60 min, refresh `refresh_hours` ± 10 %. `POST /api/dns/block/update`
-  (`request_update`), `GET /api/dns/block/test?name=&network=` (`LanServices::block_test`, built
-  in `step` like the status); `/api/status` `dns.block` `sources`, `longest_step_us` (and its
-  parts `longest_fetch_us`, `longest_build_us`), `build`; the DNS page's "Blocked names" card
-  (lists, deny / allow, reply, refresh: a config form); CLI `dns block`. Saved set
-  (docs/data-partition.md §6): `load` at boot (the saved key, lists matched by URL, phase
-  `Stored`), `take_save` after a round that changed a list; `datapart` reads and writes the
-  `blocklst` record; `dns.block.stored`.
+  `dns.tls_ca`), `proto_http::client` (conditional GET, ≤ 3 redirects, ≤ 32 MiB), the body parsed as
+  it streams. Every `step` stops after 500 µs (reading, parsing and the `block::SetBuilder` merge);
+  `busy` makes `svc` yield and come back. Built set swapped in with `Resolver::set_block`; small
+  sets (≤ 4096 entries: boot, config edits) at once. Retries 5 / 15 / 60 min, refresh
+  `refresh_hours` ± 10 %; an answer without names keeps the old list; a config change is built at
+  once (`changed`), also while a list downloads. `POST /api/dns/block/update` (`request_update`),
+  `GET /api/dns/block/test?name=&network=` (`LanServices::block_test`, built in `step` like the
+  status); `/api/status` `dns.block` `sources`, `longest_step_us` (and its parts `longest_fetch_us`,
+  `longest_build_us`), `build`; the DNS page's "Blocked names" card (lists, deny / allow, reply,
+  refresh: a config form); CLI `dns block`. Saved set (docs/data-partition.md §6): `load` at boot
+  (the saved key, lists matched by URL, phase `Stored`), `take_save` (in steps too) after a round
+  that changed a list; `datapart` reads and writes the `blocklst` record; `dns.block.stored`.
 - `wan6.rs`: the WAN's IPv6 (docs/ipv6.md steps 3–5a).
   - The WAN's own address `config::wan_address6` (::1 in the prefix's last /64); the ISP's IPv6 DNS
     servers after the lease's (`LanServices::set_dns6`).

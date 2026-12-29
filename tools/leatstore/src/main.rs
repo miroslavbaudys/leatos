@@ -373,10 +373,17 @@ fn data_blocklist_put(path: &str, url: &str, file: &str, etag: Option<&str>) -> 
     let key = HashKey::new(key);
     let mut b = ListBuilder::new(key, MAX_ENTRIES);
     b.feed(&text).map_err(|_| format!("{file}: more than {MAX_ENTRIES} entries"))?;
-    let list = b.finish().map_err(|_| format!("{file}: more than {MAX_ENTRIES} entries"))?;
+    let list = std::sync::Arc::new(b.finish().map_err(|_| format!("{file}: more than {MAX_ENTRIES} entries"))?);
     let payload = encode(
         &key,
-        &[SaveList { url, etag, last_modified: None, fetched_unix: 0, bytes: text.len() as u64, list: &list }],
+        vec![SaveList {
+            url: url.into(),
+            etag: etag.map(String::from),
+            last_modified: None,
+            fetched_unix: 0,
+            bytes: text.len() as u64,
+            list: list.clone(),
+        }],
     );
     let (mut img, a) = data_blob(path, "blocklst")?;
     let [sa, sb] = img.slots(&a)?;

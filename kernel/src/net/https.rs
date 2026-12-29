@@ -9,7 +9,8 @@
 //! (`proto_dot::Stream`: Mozilla's roots and `dns.tls_ca`, the clock rules
 //! before SNTP), HTTP/1.1 (`proto_http::client`: conditional GET, up to
 //! [`MAX_REDIRECTS`] HTTPS redirects, a limited body). The owner gets the
-//! body as it streams in.
+//! body as it streams in. An address of the host that does not connect or
+//! answer is followed by its next one (`Https::next_address`).
 //!
 //! [`Https::step`] stops at the time it is given (docs/dns-blocklists.md §5:
 //! the executor is cooperative); with more to do, [`Https::busy`].
@@ -18,6 +19,7 @@ use crate::net::shared::TCP_CLIENT_PORTS;
 use crate::net::svc::HostIf;
 use crate::timer;
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -30,6 +32,10 @@ use proto_tcp::{Handle as SocketHandle, Socket, State as TcpState};
 
 /// Name lookup.
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
+/// The host's addresses tried at most (A, then AAAA), and how long one has
+/// to accept the connection while there are others.
+const MAX_ADDRESSES: usize = 6;
+const TRY_TIMEOUT: Duration = Duration::from_secs(10);
 /// TCP connect, TLS handshake and the response head.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// One download, whole.
@@ -61,8 +67,10 @@ pub struct Get {
 
 /// How a download ended.
 pub enum End {
-    /// The whole body was handed over.
-    Content { etag: Option<String>, last_modified: Option<String>, bytes: u64 },
+    /// The whole body was handed over. `undated`: the certificate's dates
+    /// could not be checked against any clock (before SNTP, no usable RTC):
+    /// download it again once the time is known.
+    Content { etag: Option<String>, last_modified: Option<String>, bytes: u64, undated: bool },
     NotModified,
     Failed(String),
 }
@@ -91,6 +99,15 @@ struct Fetch {
     started: timer::Instant,
     /// The current step's deadline (resolve, connect + head).
     until: timer::Instant,
+    /// To be connected until then, else the next address.
+    connect_by: Option<timer::Instant>,
+    /// The host's addresses not tried yet.
+    others: VecDeque<IpAddr>,
+    /// AAAA records were asked for too (or the URL has an address).
+    v6_asked: bool,
+    tried: usize,
+    /// Why the last address did not do.
+    last_error: String,
 }
 
 impl Fetch {
@@ -184,26 +201,59 @@ impl Https {
             return;
         }
         let recs = wire::records(data).unwrap_or_default();
-        let addr = if v6 {
-            wire::answer_ipv6s(data, &recs).first().copied().map(IpAddr::V6)
+        let addrs: VecDeque<IpAddr> = if v6 {
+            wire::answer_ipv6s(data, &recs).into_iter().map(IpAddr::V6).collect()
         } else {
-            wire::answer_ipv4s(data, &recs).first().copied().map(IpAddr::V4)
+            wire::answer_ipv4s(data, &recs).into_iter().map(IpAddr::V4).collect()
         };
+        let found = !addrs.is_empty();
+        if let Some(f) = self.fetch.as_mut() {
+            f.others = addrs;
+            if !found && f.last_error.is_empty() {
+                f.last_error = format!("cannot resolve {} (rcode {})", f.url.host, h.rcode());
+            }
+        }
+        self.next_address(tls, wan);
+    }
+
+    /// Connect to the next address of the host: the A records in turn, then
+    /// the AAAA records; with none left the download failed.
+    fn next_address(&mut self, tls: &Tls, wan: &mut HostIf) {
+        let Some(f) = self.fetch.as_mut() else { return };
+        if f.tried < MAX_ADDRESSES
+            && let Some(ip) = f.others.pop_front()
+        {
+            f.tried += 1;
+            return self.connect(ip, tls, wan);
+        }
         // A global source address (asked for a documentation address, so
         // the answer stands for any global destination): AAAA is worth
         // asking for.
         let has_v6 = wan.link.source_for(core::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).into()).is_some();
-        let host = f.url.host.clone();
-        match addr {
-            Some(a) => self.connect(a, tls, wan),
-            None if !v6 && has_v6 => {
-                let id = self.lookup(&host, true);
-                if let Some(f) = self.fetch.as_mut() {
-                    f.step = Step::Resolve { id, v6: true };
-                }
+        if f.tried < MAX_ADDRESSES && !f.v6_asked && has_v6 {
+            f.v6_asked = true;
+            let host = f.url.host.clone();
+            let id = self.lookup(&host, true);
+            if let Some(f) = self.fetch.as_mut() {
+                f.step = Step::Resolve { id, v6: true };
+                f.until = later(timer::Instant::now(), RESOLVE_TIMEOUT);
             }
-            None => self.fail(format!("cannot resolve {host} (rcode {})", h.rcode())),
+            return;
         }
+        let why = core::mem::take(&mut f.last_error);
+        let why = if f.tried > 1 { format!("{why} ({} addresses tried)", f.tried) } else { why };
+        self.fail(why);
+    }
+
+    /// This address does not do (no connection, no answer): the next.
+    fn try_next(&mut self, why: String, tls: &Tls, wan: &mut HostIf) {
+        let Some(f) = self.fetch.as_mut() else { return };
+        f.last_error = why;
+        f.connect_by = None;
+        if let Step::Transfer(t) = core::mem::replace(&mut f.step, Step::Resolve { id: 0, v6: true }) {
+            self.drop_socket(&t, true, wan);
+        }
+        self.next_address(tls, wan);
     }
 
     /// Before a connection was made: nothing to close.
@@ -217,16 +267,28 @@ impl Https {
         let ip = url.ip();
         let id = if ip.is_none() { self.lookup(&url.host, false) } else { 0 };
         let until = later(timer::Instant::now(), RESOLVE_TIMEOUT);
-        self.fetch = Some(Fetch { get, url, redirects, step: Step::Resolve { id, v6: false }, started, until });
-        if let Some(ip) = ip {
-            self.connect(ip, tls, wan);
+        self.fetch = Some(Fetch {
+            get,
+            url,
+            redirects,
+            step: Step::Resolve { id, v6: false },
+            started,
+            until,
+            connect_by: None,
+            others: ip.into_iter().collect(),
+            v6_asked: ip.is_some(),
+            tried: 0,
+            last_error: String::new(),
+        });
+        if ip.is_some() {
+            self.next_address(tls, wan);
         }
     }
 
     fn connect(&mut self, ip: IpAddr, tls: &Tls, wan: &mut HostIf) {
         let Some(f) = self.fetch.as_mut() else { return };
         let Some(source) = wan.link.source_for(ip) else {
-            return self.fail(format!("no WAN address to reach {ip}"));
+            return self.try_next(format!("no WAN address to reach {ip}"), tls, wan);
         };
         let stream = match tls {
             Ok(cfg) => ServerName::try_from(f.url.host.clone())
@@ -234,22 +296,24 @@ impl Https {
                 .and_then(|n| Stream::new(cfg, n).map_err(|e| format!("{e}"))),
             Err(e) => Err(e.clone()),
         };
-        let mut tls = match stream {
+        let mut session = match stream {
             Ok(t) => t,
             Err(e) => return self.fail(format!("TLS: {e}")),
         };
-        tls.send(&proto_http::client::request(&f.url, f.get.etag.as_deref(), f.get.last_modified.as_deref()));
+        session.send(&proto_http::client::request(&f.url, f.get.etag.as_deref(), f.get.last_modified.as_deref()));
         let port = free_port();
         let mut sock = Socket::new(RX_BUF, TX_BUF);
         sock.set_timeout(Some(CONNECT_TIMEOUT.as_millis() as u64));
         if let Err(e) = sock.connect(SocketAddr::new(source, port), SocketAddr::new(ip, f.url.port)) {
-            return self.fail(format!("connect: {e:?}"));
+            return self.try_next(format!("connect: {e:?}"), tls, wan);
         }
         TCP_CLIENT_PORTS.open(port);
         let sock = wan.tcp.add(sock);
-        f.until = later(timer::Instant::now(), CONNECT_TIMEOUT);
+        let now = timer::Instant::now();
+        f.until = later(now, CONNECT_TIMEOUT);
+        f.connect_by = (!f.others.is_empty()).then(|| later(now, TRY_TIMEOUT));
         let resp = Response::new(f.get.max_body);
-        f.step = Step::Transfer(Box::new(Transfer { sock, port, tls, resp, head: None, error: None, done: false }));
+        f.step = Step::Transfer(Box::new(Transfer { sock, port, tls: session, resp, head: None, error: None, done: false }));
     }
 
     /// Move the download along until `stop`. `on` gets each response's
@@ -288,19 +352,24 @@ impl Https {
         }
         let now = timer::Instant::now();
         let f = self.fetch.as_mut()?;
-        let late = if now >= f.until && !f.head_seen() {
-            Some(match f.step {
-                Step::Resolve { .. } => format!("no answer resolving {}", f.url.host),
-                Step::Transfer(_) => String::from("no answer (TCP, TLS or HTTP timed out)"),
-            })
-        } else if now.saturating_duration_since(f.started) > DOWNLOAD_TIMEOUT {
-            Some(format!("not done after {} s", DOWNLOAD_TIMEOUT.as_secs()))
-        } else {
-            None
-        };
-        if let Some(why) = late {
+        if now.saturating_duration_since(f.started) > DOWNLOAD_TIMEOUT {
             self.close(true, wan);
-            return Some(End::Failed(why));
+            return Some(End::Failed(format!("not done after {} s", DOWNLOAD_TIMEOUT.as_secs())));
+        }
+        if let Step::Transfer(t) = &f.step
+            && f.connect_by.is_some()
+            && !matches!(wan.tcp.get_mut(t.sock).state(), TcpState::SynSent | TcpState::SynReceived)
+        {
+            f.connect_by = None; // connected (or refused, seen below)
+        }
+        if now >= f.until && !f.head_seen() || f.connect_by.is_some_and(|t| now >= t) {
+            if let Step::Resolve { .. } = f.step {
+                let why = if f.last_error.is_empty() { format!("no answer resolving {}", f.url.host) } else { core::mem::take(&mut f.last_error) };
+                self.close(true, wan);
+                return Some(End::Failed(why));
+            }
+            self.try_next(String::from("no answer (TCP, TLS or HTTP timed out)"), tls, wan);
+            return self.failed.take().map(End::Failed);
         }
         let have_copy = f.get.have_copy;
         let Step::Transfer(t) = &mut f.step else { return None };
@@ -377,6 +446,11 @@ impl Https {
             t.error = Some(format!("TLS: {e}"));
         }
         if let Some(e) = t.error.take() {
+            // Before an answer: another address may do better.
+            if t.head.is_none() && !e.starts_with("HTTP:") {
+                self.try_next(e, tls, wan);
+                return self.failed.take().map(End::Failed);
+            }
             self.close(true, wan);
             return Some(End::Failed(e));
         }
@@ -392,11 +466,13 @@ impl Https {
         }
         let head = t.head.take().expect("a response ends after its head");
         let bytes = t.resp.body_len();
+        // Checked at the RTC's time is good enough.
+        let undated = t.tls.opened_without_time() && t.tls.dates() != Some(proto_dot::Dates::Rtc);
         let answer = head.answer(have_copy);
         let f = self.close(matches!(answer, Answer::Failed(_)), wan)?;
         Some(match answer {
             Answer::Content => {
-                End::Content { etag: head.header("etag").map(String::from), last_modified: head.header("last-modified").map(String::from), bytes }
+                End::Content { etag: head.header("etag").map(String::from), last_modified: head.header("last-modified").map(String::from), bytes, undated }
             }
             Answer::NotModified => End::NotModified,
             Answer::Failed(why) => End::Failed(why),
@@ -420,7 +496,8 @@ impl Https {
     pub fn next_deadline(&self) -> Option<timer::Instant> {
         let fetch = self.fetch.as_ref().map(|f| {
             let whole = later(f.started, DOWNLOAD_TIMEOUT);
-            if f.head_seen() { whole } else { f.until.min(whole) }
+            let step = if f.head_seen() { whole } else { f.until.min(whole) };
+            f.connect_by.map_or(step, |t| step.min(t))
         });
         fetch.into_iter().chain(self.closing.iter().map(|c| c.2)).min()
     }

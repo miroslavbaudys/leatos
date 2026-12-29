@@ -19,8 +19,15 @@
 //! the status.
 //!
 //! Fail-open: until a list loads, its names resolve. A failed or refused
-//! download keeps the list's last entries; retries after 5, 15 and 60
-//! minutes, then at the next refresh (`refresh_hours`, ±10 %).
+//! download keeps the list's last entries, and so does one without a
+//! name in it (an error page sent as 200); retries after 5, 15 and 60
+//! minutes, then at the next refresh (`refresh_hours`, ±10 %). A WAN
+//! change starts a download again, no failure of the server's. Saved
+//! changes count at once: `allow` / `deny` also while a list downloads,
+//! a shorter `refresh_hours` for the lists already loaded, another
+//! `tls_ca` for those that failed. A list taken before the time was known
+//! (its certificate's dates unchecked) is fetched again, in full, once it
+//! is.
 //!
 //! **Saved set** (docs/data-partition.md §6): with a data partition, the
 //! lists, their validators and the hash key are saved after a round of
@@ -42,6 +49,7 @@ use core::net::{IpAddr, Ipv4Addr, SocketAddr};
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use proto_dns::block::{self, BlockSet, HashKey, List, ListBuilder, SetBuilder, Verdict};
+use proto_dns::block_saved;
 use proto_dns::zone::View;
 use proto_http::client::{Answer, Event};
 
@@ -100,6 +108,9 @@ pub struct Source {
     pub phase: Phase,
     /// Failures in a row.
     failures: usize,
+    /// Its entries came over a connection whose certificate's dates were
+    /// not checked (`End::Content`).
+    undated: bool,
     next_at: Option<timer::Instant>,
     pub last_ok: Option<timer::Instant>,
     /// Body bytes of the last download that had one.
@@ -125,12 +136,16 @@ struct Fetch {
     src: usize,
     /// The body's entries so far (200 only).
     list: Option<ListBuilder>,
+    /// The list's state before it.
+    before: Phase,
     started: timer::Instant,
 }
 
 pub struct Blocklists {
     key: HashKey,
     tls: Tls,
+    /// The CA `tls` was made with (`dns.tls_ca`).
+    tls_ca: Option<String>,
     https: Https,
     /// `[dns.block]`'s own names (source 0; `None`: there are none).
     own: Option<Arc<List>>,
@@ -141,6 +156,8 @@ pub struct Blocklists {
     build: Option<(SetBuilder, timer::Instant, u32)>,
     /// The lists changed since the last build began.
     dirty: bool,
+    /// The config changed since: build without waiting for downloads.
+    changed: bool,
     /// More to do right away (a build running).
     more: bool,
     /// The longest step since boot, and the last build: (time, steps).
@@ -152,6 +169,8 @@ pub struct Blocklists {
     pub last_build: Option<(Duration, u32)>,
     /// A download changed a list since the set was last saved.
     save_due: bool,
+    /// The set to save, being written in memory.
+    saving: Option<block_saved::Encoder>,
     /// The saved set: what loading at boot or the last save did.
     pub stored: Option<String>,
 }
@@ -180,6 +199,7 @@ fn source(url: &str, view: View) -> Source {
         last_modified: None,
         phase: Phase::Waiting,
         failures: 0,
+        undated: false,
         next_at: None,
         last_ok: None,
         bytes: 0,
@@ -198,6 +218,7 @@ impl Blocklists {
         let mut b = Blocklists {
             key,
             tls: Err(String::new()),
+            tls_ca: None,
             https: Https::new(),
             own: None,
             sources: Vec::new(),
@@ -206,12 +227,14 @@ impl Blocklists {
             fetch: None,
             build: None,
             dirty: false,
+            changed: false,
             more: false,
             longest_step: Duration::ZERO,
             longest_fetch: Duration::ZERO,
             longest_build: Duration::ZERO,
             last_build: None,
             save_due: false,
+            saving: None,
             stored: None,
         };
         b.configure(d);
@@ -223,7 +246,10 @@ impl Blocklists {
     /// stops.
     fn configure(&mut self, d: &DnsConfig) {
         self.own = own_list(d, self.key);
-        self.refresh = Duration::from_secs(u64::from(d.block_refresh_hours) * 3600);
+        let refresh = Duration::from_secs(u64::from(d.block_refresh_hours) * 3600);
+        let sooner = refresh < core::mem::replace(&mut self.refresh, refresh);
+        let other_ca = self.tls_ca != d.tls_ca;
+        self.tls_ca = d.tls_ca.clone();
         self.tls = if d.blocklists.is_empty() {
             Err(String::new())
         } else {
@@ -242,6 +268,13 @@ impl Blocklists {
                 Some(i) => {
                     let mut s = old.swap_remove(i);
                     s.view = view;
+                    if sooner && let (Some(ok), Some(at)) = (s.last_ok, s.next_at) {
+                        s.next_at = Some(at.min(later(ok, jitter(refresh))));
+                    }
+                    if other_ca && matches!(s.phase, Phase::Failed(_)) {
+                        s.failures = 0;
+                        s.next_at = Some(timer::Instant::now());
+                    }
                     s
                 }
                 None => {
@@ -263,6 +296,7 @@ impl Blocklists {
         }
         self.build = None;
         self.dirty = true;
+        self.changed = true;
     }
 
     /// The saved set (at boot, before any fetch): its key replaces this
@@ -310,32 +344,47 @@ impl Blocklists {
 
     /// The set to save, once a round of downloads that changed a list is
     /// over (no fetch running or due): the payload for the data
-    /// partition's `blocklst` record.
+    /// partition's `blocklst` record, written here in parts of
+    /// [`STEP_BUDGET`] (`None` until it is whole).
     pub fn take_save(&mut self) -> Option<Vec<u8>> {
         let now = timer::Instant::now();
         let idle = self.fetch.is_none() && !self.sources.iter().any(|s| s.next_at.is_some_and(|t| t <= now) && self.wan_up);
-        if !self.save_due || !idle {
-            return None;
+        if self.save_due && idle {
+            // Also in place of one begun before the last change.
+            self.saving = self.encoder();
+            self.save_due = false;
         }
-        self.save_due = false;
-        let lists: Vec<proto_dns::block_saved::SaveList<'_>> = self
+        let e = self.saving.as_mut()?;
+        let stop = later(now, STEP_BUDGET);
+        let mut out = None;
+        while out.is_none() && timer::Instant::now() < stop {
+            out = e.step(MERGE_BATCH);
+        }
+        if out.is_some() {
+            self.saving = None;
+        } else {
+            self.more = true;
+        }
+        self.note_step(now);
+        out
+    }
+
+    fn encoder(&self) -> Option<block_saved::Encoder> {
+        let lists: Vec<block_saved::SaveList> = self
             .sources
             .iter()
             .filter_map(|s| {
-                Some(proto_dns::block_saved::SaveList {
-                    url: &s.url,
-                    etag: s.etag.as_deref(),
-                    last_modified: s.last_modified.as_deref(),
+                Some(block_saved::SaveList {
+                    url: s.url.clone(),
+                    etag: s.etag.clone(),
+                    last_modified: s.last_modified.clone(),
                     fetched_unix: s.fetched_unix,
                     bytes: s.bytes,
-                    list: s.list.as_deref()?,
+                    list: s.list.clone()?,
                 })
             })
             .collect();
-        if lists.is_empty() {
-            return None;
-        }
-        Some(proto_dns::block_saved::encode(&self.key, &lists))
+        (!lists.is_empty()).then(|| block_saved::Encoder::new(&self.key, lists))
     }
 
     /// The config changed (see [`Self::configure`]); returns the new set
@@ -357,6 +406,7 @@ impl Blocklists {
             return None;
         }
         self.dirty = false;
+        self.changed = false;
         Some(self.sources().map(|v| {
             let mut b = SetBuilder::new(self.key, v);
             loop {
@@ -427,7 +477,7 @@ impl Blocklists {
             return;
         };
         let s = &mut self.sources[i];
-        s.phase = Phase::Fetching;
+        let before = core::mem::replace(&mut s.phase, Phase::Fetching);
         s.next_at = None;
         let get = Get {
             url: s.url.clone(),
@@ -436,7 +486,7 @@ impl Blocklists {
             have_copy: s.list.is_some(),
             max_body: MAX_BODY,
         };
-        self.fetch = Some(Fetch { src: i, list: None, started: now });
+        self.fetch = Some(Fetch { src: i, list: None, before, started: now });
         self.https.get(get, &self.tls, wan);
     }
 
@@ -450,15 +500,22 @@ impl Blocklists {
         let s = &mut self.sources[f.src];
         // The end of a list counts it, so it can still be too long.
         let loaded = match end {
-            End::Content { etag, last_modified, bytes } => {
+            End::Content { etag, last_modified, bytes, undated } => {
                 let list = f.list.expect("made at the head").finish();
-                list.map(|l| Some((l, etag, last_modified, bytes))).map_err(|_| format!("more than {limit} entries"))
+                match list {
+                    Err(_) => Err(format!("more than {limit} entries")),
+                    // A web page or an empty file: not what the list became.
+                    Ok(l) if l.is_empty() && s.list.as_ref().is_some_and(|old| !old.is_empty()) => {
+                        Err(format!("no names in the answer ({} line(s), {bytes} bytes)", l.stats.lines))
+                    }
+                    Ok(l) => Ok(Some((l, etag, last_modified, bytes, undated))),
+                }
             }
             End::NotModified => Ok(None),
             End::Failed(why) => Err(why),
         };
         match loaded {
-            Ok(Some((list, etag, modified, bytes))) => {
+            Ok(Some((list, etag, modified, bytes, undated))) => {
                 println!(
                     "  dns blocklist   : {}: {} name(s), {} allowed, {} line(s) ignored, {} in {} ms",
                     s.url,
@@ -468,6 +525,11 @@ impl Blocklists {
                     mib(bytes),
                     took.as_millis()
                 );
+                // Without validators (also in the saved set) the next fetch is
+                // a whole one: a list whose sender was not checked, or
+                // without a name, must not be confirmed by a 304.
+                let (etag, modified) = if undated || list.is_empty() { (None, None) } else { (etag, modified) };
+                s.undated = undated;
                 s.list = Some(Arc::new(list));
                 s.fetched_unix = crate::wallclock::now().map_or(0, |t| t.secs());
                 self.save_due = true;
@@ -512,11 +574,25 @@ impl Blocklists {
         block::MAX_ENTRIES.saturating_sub(others)
     }
 
-    /// A WAN change ends a download (its address is gone).
+    /// A WAN change ends a download (its address is gone): it starts again
+    /// once the WAN is up.
     pub fn wan_changed(&mut self, wan: &mut HostIf) {
-        if self.fetch.is_some() {
+        if let Some(f) = self.fetch.take() {
             self.https.cancel(wan);
-            self.end(End::Failed(String::from("the WAN changed")));
+            let s = &mut self.sources[f.src];
+            s.phase = f.before;
+            s.next_at = Some(timer::Instant::now());
+        }
+    }
+
+    /// The time is known: the lists taken without it are due.
+    fn check_undated(&mut self) {
+        if self.sources.iter().any(|s| s.undated) && crate::wallclock::synced_now().is_some() {
+            for s in self.sources.iter_mut().filter(|s| s.undated) {
+                println!("  dns blocklist   : {}: fetched before the time was known: again", s.url);
+                s.undated = false;
+                s.next_at = Some(timer::Instant::now());
+            }
         }
     }
 
@@ -529,6 +605,7 @@ impl Blocklists {
         if UPDATE.swap(false, Ordering::Relaxed) {
             self.update_now();
         }
+        self.check_undated();
         self.start(wan);
         self.transfer(wan, stop);
         let t1 = timer::Instant::now();
@@ -536,13 +613,14 @@ impl Blocklists {
         // A build once no list is being fetched or due (a round of fetches
         // gives one build), or when the config changed.
         let idle = self.fetch.is_none() && !self.sources.iter().any(|s| s.next_at.is_some_and(|t| t <= t0) && self.wan_up);
-        if self.dirty && idle && self.build.is_none() {
+        if self.dirty && (idle || self.changed) && self.build.is_none() {
             if let Some(set) = self.try_build_at_once() {
                 self.longest_build = self.longest_build.max(timer::Instant::now().saturating_duration_since(t1));
                 self.note_step(t0);
                 return Some(set);
             }
             self.dirty = false;
+            self.changed = false;
             if let Some(v) = self.sources() {
                 self.build = Some((SetBuilder::new(self.key, v), t0, 0));
             }

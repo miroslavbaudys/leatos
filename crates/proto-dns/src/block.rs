@@ -116,16 +116,23 @@ struct Runs {
 }
 
 impl Runs {
-    /// `n_keys`, `n_ends`, the keys, the ends (little endian).
-    fn encode(&self, out: &mut Vec<u8>) {
-        out.extend((self.keys.len() as u32).to_le_bytes());
-        out.extend((self.ends.len() as u32).to_le_bytes());
-        for k in &self.keys {
+    /// `n_keys`, `n_ends`, the keys, the ends (little endian): from item
+    /// `*at` (0 also writes the counts), at most `n` items; true at the end.
+    fn encode_part(&self, out: &mut Vec<u8>, at: &mut usize, n: usize) -> bool {
+        if *at == 0 {
+            out.extend((self.keys.len() as u32).to_le_bytes());
+            out.extend((self.ends.len() as u32).to_le_bytes());
+        }
+        let end = at.saturating_add(n).min(self.keys.len() + self.ends.len());
+        let split = self.keys.len();
+        for k in &self.keys[(*at).min(split)..end.min(split)] {
             out.extend(k.to_le_bytes());
         }
-        for e in &self.ends {
+        for e in &self.ends[at.saturating_sub(split)..end.saturating_sub(split)] {
             out.extend((*e as u32).to_le_bytes());
         }
+        *at = end;
+        end == split + self.ends.len()
     }
 
     /// The inverse of [`Runs::encode`], checked as a finished list is:
@@ -416,12 +423,25 @@ impl List {
     /// The list as bytes (for `block_saved`): its stats, then its block
     /// and allow entries as sorted runs.
     pub fn encode(&self, out: &mut Vec<u8>) {
-        let s = &self.stats;
-        for v in [s.lines, s.blocked, s.allowed, s.ignored] {
-            out.extend(v.to_le_bytes());
+        let mut at = (0, 0);
+        while !self.encode_part(out, &mut at, usize::MAX) {}
+    }
+
+    /// The same in parts of at most `n` entries; `at` starts at (0, 0).
+    /// True at the end.
+    pub(crate) fn encode_part(&self, out: &mut Vec<u8>, at: &mut (u8, usize), n: usize) -> bool {
+        if *at == (0, 0) {
+            let s = &self.stats;
+            for v in [s.lines, s.blocked, s.allowed, s.ignored] {
+                out.extend(v.to_le_bytes());
+            }
         }
-        self.block.encode(out);
-        self.allow.encode(out);
+        let runs = if at.0 == 0 { &self.block } else { &self.allow };
+        if !runs.encode_part(out, &mut at.1, n.max(1)) {
+            return false;
+        }
+        *at = (at.0 + 1, 0);
+        at.0 == 2
     }
 
     /// The inverse of [`List::encode`], all of `bytes`: `None` unless it

@@ -34,13 +34,13 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | WireGuard (`net/wg.rs`, `crates/proto-wg`), datapath, `svc` | `wg-test.sh` (all parts: `WG_TEST_PART=shaping`; `=timers` takes 4 min); `LAB_WG=1` (also `LAB_PPPOE=pap`, x86_64 + `QEMU_SMP=4` + igb, TCG) and its controls |
 | `svc`, services, WireGuard, DNS, NTP on a router with one NIC | `wan-only-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) and its controls |
 | DNS, zones, services | `LAB_DNS_VIEWS=1`, `dns-net-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) |
-| DNS blocking (`proto_dns::block`, `resolver`, `cache`, `net/blocklist.rs`) | `LAB_BLOCK=1` (also x86_64) and its controls `LAB_BLOCK=0`, `LAB_BLOCK_LISTS=0`, `cli-test.sh`; fuzz `dns`, `blocklist` |
+| DNS blocking (`proto_dns::block`, `resolver`, `cache`, `net/blocklist.rs`) | `LAB_BLOCK=1` (also x86_64) and its controls `LAB_BLOCK=0`, `LAB_BLOCK_LISTS=0`, `blocklist-test.sh`, `cli-test.sh`; fuzz `dns`, `blocklist` |
 | upstream DNS servers (`proto_dns::upstream`, `resolver`, `net/dot.rs`) | `LAB_DNS_SERVERS=fail`, `=slow` and `=outage`, `LAB_DOT=1 LAB_DNS_SERVERS=fail` and `=outage`, `LAB_IPV6=1`, and their controls; fuzz `dns` |
 | DNS over TLS connections, their clock and addresses (`net/dot.rs`, `crates/proto-dot`) | `dot-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) and its control, `LAB_DOT=1` (also x86_64, TCG), `holdover-test.sh`; fuzz `dot` |
 | connection quality (`net/connection_quality.rs`, `crates/connection-quality`), the router's pings (`net::local`) | `connection-test.sh` (also x86_64, TCG) and its controls |
 | traffic per device (`net/traffic.rs`, `crates/traffic`, `take_traffic`), housekeeping | `LAB_TRAFFIC=1` (also x86_64, `QEMU_SMP=4`, `LAB_PPPOE=pap`) and its controls: `scripts/matrix/traffic.txt`; fuzz `traffic` |
 | mDNS, services, multicast | `LAB_MDNS=1` and `LAB_MDNS_RULES=0`, `dns-net-test.sh` (also x86_64); fuzz `mdns` |
-| HTTPS downloads (`net/https.rs`) | `LAB_BLOCK=1` (also x86_64) and `LAB_BLOCK=1 LAB_BLOCK_CA=0`, `unifi-test.sh`; fuzz `http_client` |
+| HTTPS downloads (`net/https.rs`, `proto_http::client`) | `blocklist-test.sh` (also x86_64; part `clock`: one at a time), `LAB_BLOCK=1` (also x86_64) and `LAB_BLOCK=1 LAB_BLOCK_CA=0`, `unifi-test.sh`; fuzz `http_client` |
 | UniFi devices, switch ports, Wi-Fi (`net/unifi*.rs`, `crates/unifi-*`), DNS names of the router, zone services | `LAB_UNIFI=1` (also x86_64, TCG) and its control, `unifi-test.sh` (also x86_64, `QEMU_SMP=4`, igb, `UNIFI_TEST_MODEL`, `UNIFI_TEST_TAKE`, `UNIFI_TEST_RADIO`, `UNIFI_TEST_WARN=1`, `UNIFI_TEST_ROAM`, `UNIFI_TEST_CHANNEL=1`): `scripts/matrix/unifi.txt`; fuzz `unifi_proto`, `unifi_control` |
 | qdisc, classification | `LAB_ACK=1` |
 | qdisc, queue limits, packet pool | `LAB_SWARM=1` |
