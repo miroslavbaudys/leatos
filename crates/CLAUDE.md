@@ -271,22 +271,20 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   `MgmtCfg`), `cfg` (`system_cfg` as `key=value` lines, unknown lines kept), `discovery` (UDP
   10001), `firmware` (Ubiquiti's list of releases, §34); fuzz target `unifi_proto`.
 - `unifi-control`: which device is ours, with which key, and the answer to each report
-  (`Control::inform`; a key is saved before it is sent, the factory key never gets a
-  configuration, an unconfirmed configuration is sent 3 times), `switch` (`Switch::config`: a
-  switch's `system_cfg` from port VLANs and PoE, one for all models, ports from the report;
-  `support`: tested, untested or only watched; `Control::first`: an untested one starts with the
-  defaults, docs/unifi-devices.md §10; the uplink port cannot be changed),
-  `saved` (the store's record of the keys); `Control::take`: another controller's device with its
-  key, `foreign` until our first configuration (§11); `import`: port settings from that
-  controller's `system.cfg` (§12); `leave` drops a device only once it is seen in factory state and
-  was silent with its key; fuzz target `unifi_control`;
-  tried on devices with `tools/unifi-tool`; `switch::plan`: a switch's
+  (`Control::inform`; a key is saved before it is sent, the factory key never gets a configuration,
+  an unconfirmed configuration is sent 3 times), `switch` (`Switch::config`: a switch's `system_cfg`
+  from port VLANs and PoE, one for all models, ports from the report; `support`: tested, untested or
+  only watched; `Control::first`: an untested one starts with the defaults, docs/unifi-devices.md
+  §10; the uplink port cannot be changed), `saved` (the store's record of the keys), `away` (that of
+  the clients kept away, §27); `Control::take`: another controller's device with its key, `foreign`
+  until our first configuration (§11); `import`: port settings from that controller's `system.cfg`
+  (§12); `leave` drops a device only once it is seen in factory state and was silent with its key;
+  fuzz target `unifi_control`; tried on devices with `tools/unifi-tool`; `switch::plan`: a switch's
   configuration from its report and the router's networks (`Site`, and the management network: moved
-  only once the switch hears the router there, docs/unifi-devices.md §9);
-  `ap::plan`: an access point's from its Wi-Fi networks, radios and mesh link (§14).
-  `import_ap`: the way back, from another controller's settings (§15).
-  A device confirms anything (even what
-  it does not apply), so try each new kind of line on a real one.
+  only once the switch hears the router there, docs/unifi-devices.md §9); `ap::plan`: an access
+  point's from its Wi-Fi networks, radios and mesh link (§14). `import_ap`: the way back, from
+  another controller's settings (§15). A device confirms anything (even what it does not apply), so
+  try each new kind of line on a real one.
 - `proto-http`: incremental HTTP/1.1 parser with streaming bodies (`Head::path` without the
   query, `Head::query` after the `?`), Basic auth, `bearer_token`, `image_crc32`, JSON escaping,
   `check_browser_origin`, `query_param`, `StatusOpts` (what a status poll asks for).

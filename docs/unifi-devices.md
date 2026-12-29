@@ -198,7 +198,9 @@ without the VLAN lines the VLAN test must fail.
 - **`kernel/src/net/unifi.rs`**, in the services task: per network 4 connections on TCP 8080, one
   always listening, each at most 15 s and 128 KiB; announcements on UDP 10001 by broadcast (their
   multicast group is not joined). `unifi_control::Control` decides; a device that is not ours gets
-  a 404. At most 10 reports per second of unknown devices are opened.
+  a 404. At most 10 reports per second of unknown devices are opened, and 10 more that name a
+  device of ours but open only with the factory key, which is public. Announcements push neither a
+  device that reports nor a key entered for one out of the list.
 - **DNS**: `unifi` and `unifi.<domain>` are the router's address on the network that asks, unless
   a reservation or `[[dns.host]]` has that name (somebody's own controller). A DHCP client that
   calls itself `unifi` does not get the name.
@@ -222,12 +224,14 @@ without the VLAN lines the VLAN test must fail.
   kernel cannot read is never written over: nothing can be adopted then.
 - **Inform address**: the router's address on the network the device reports from. If that address
   changes, adopted devices still report to the old one: not handled, not tried.
-- **Forget**: each report is answered with `setdefault`. The device leaves the list, and its key
-  the store, once it reports with the factory key **after 60 s without a report with its own**:
-  the factory key is public, and a forged report must not make the router drop the key of a
-  device that is still there. One that is given a key gets 3 minutes to use it (a USC-8 took
-  78 s). *Remove now* drops one that is gone; if it still has its key, only its reset button
-  helps. That also holds for one that was switched off while somebody posed as it.
+- **Forget**: each report is answered with `setdefault`. The device leaves the list, and its key the
+  store, once it reports with the factory key **after 60 s without a report with its own**: the
+  factory key is public, and a forged report must not make the router drop the key of a device that
+  is still there. One that is given a key gets 3 minutes to use it (a USC-8 took 78 s). For the same
+  reason (2026-12-29) a device counts as **reset**, and can be adopted again, only after these 60 s:
+  else somebody could pose as one that is there, and get its settings with the Wi-Fi passwords once
+  *Adopt again* is clicked. *Remove now* drops one that is gone; if it still has its key, only its
+  reset button helps. That also holds for one that was switched off while somebody posed as it.
 - **Backup** (docs/backup.md): `[[unifi_device]]`; restoring adds the backup's devices and never
   replaces one the router has. The installer, `build-image.sh --carry` and `apu-reflash.sh carry`
   take the keys along. A LeatOS from before refuses a backup that has devices in it.
@@ -536,6 +540,10 @@ and of a tagged one with an address of theirs. A restart in this layout was not 
 - **Without an answer to DHCP** a U6 Pro takes 192.168.1.20, which may be in a network in use. With
   `ip_only` it takes none; `dhcpc.2.fallback=0.0.0.0` says the same should that be ignored.
 - **The way back** is the same, with the second address in the untagged network.
+- **A move that is not taken** (2026-12-29) is sent three times, a minute apart, then it failed, and
+  the page says that the device did not report from there: while it moves nobody asks at the second
+  address (or, of a switch, whether it hears the router there), so that counts as answered until
+  then (`Control::moving`). Before, it was sent again and again.
 - **Every port on the way** has to carry the VLAN: nothing changes those of a switch by itself.
 - **Not covered**: as in §9, the VLAN lost after the move.
 - **What a configuration would do**, without doing it:
@@ -786,9 +794,11 @@ chips take the first access point they find, in the order of the channels, not t
 - **For 3 minutes** (*Try another access point*, and §24): `block-sta`, `kick-sta`, and at the end
   `unblock-sta`, twice, should an answer be lost; if the access point is silent then, as soon as it
   reports. No configuration changes, so nobody else is disturbed.
-- **A restart of the router** forgets who was kept away: 2 minutes after it, `unblock-sta` goes out for
-  every client that is missing, to the access points where it was in the last day. Not for one that
-  is refused for good.
+- **A restart of the router** (2026-12-29): who is kept away is in the store (area `blocked`,
+  `unifi_control::away`), written before the access point is told and again once it has let the
+  client in. After the restart `unblock-sta` goes out with that access point's next reports, twice.
+  Before, it was guessed from the history: not for a client that had joined another access point,
+  not for more than 16 at one, and not without the history or the time.
 - **Not tried on real devices**: `block-sta` and `unblock-sta` (their names are in a UK Ultra's
   `mcad`), and whether they touch the list for good.
 - **Tests**: `unifi-control`, `config`, `unifi_control` fuzz, the `ap` case of

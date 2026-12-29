@@ -534,7 +534,9 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
     let (mut model, mut count, mut poe, mut down) = (String::from("USC8"), 8u8, 0u8, None);
     let (mut phone, mut blocked): (Option<String>, Option<String>) = (None, None);
     let mut port1: Option<String> = None;
-    let (mut system, mut by_radio) = (Cfg::new(), false);
+    let (mut system, mut by_radio, mut stays) = (Cfg::new(), false, false);
+    // The first address it was told to report to.
+    let mut home: Option<String> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--to" => to = Some(value(&mut args, &a)?),
@@ -542,6 +544,7 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
             "--key" => key = Key::from_hex(&value(&mut args, &a)?).ok_or("--key: 32 hex digits")?,
             "--refuse" => refuse = true,
             "--by-radio" => by_radio = true,
+            "--stays" => stays = true,
             "--sees" => sees = Some(value(&mut args, &a)?),
             "--model" => model = value(&mut args, &a)?,
             "--ports" => count = num(&value(&mut args, &a)?)?,
@@ -631,7 +634,14 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
         if s.write_all(&[head.as_bytes(), &body].concat()).is_err() {
             continue;
         }
-        let Ok((status, body)) = read_http(&mut s) else { continue };
+        let asked = Instant::now();
+        let (status, body) = match read_http(&mut s) {
+            Ok(r) => r,
+            Err(e) => {
+                println!("fake: no answer after {} ms: {e}", asked.elapsed().as_millis());
+                continue;
+            }
+        };
         if !status.contains(" 200 ") {
             continue;
         }
@@ -651,6 +661,11 @@ fn fake(mut args: impl Iterator<Item = String>) -> Res<bool> {
                     key = Key::from_hex(k).ok_or("a bad key")?;
                 }
                 let sent = json["system_cfg"].as_str();
+                let there = mgmt.get("inform_url").unwrap_or("?");
+                if stays && home.get_or_insert_with(|| there.into()) != there {
+                    println!("fake: a move, not taken");
+                    continue;
+                }
                 println!("fake: {}", if sent.is_some() { "a configuration" } else { "a key" });
                 if let Some(s) = sent {
                     let new = Cfg::parse(s).map_err(|e| format!("{e:?}"))?;

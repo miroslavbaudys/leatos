@@ -52,6 +52,10 @@
 #   read (one with another encryption left out, with a note), saved and sent.
 #   UNIFI_TEST_RADIO=1 too (model "U7UKU 0 0"): it has no cable but hangs on another one; sent
 #   nothing without Mesh Connect (control), and with it still there after.
+# Others with its address, and a restart (UNIFI_TEST_GUARD=1, 2 minutes): reports nobody can open add
+#   no traffic (control: its own do); the factory key alone makes no reset; a client kept away is let
+#   in after a power cut, without a history (control: not again at the next start).
+# A move that is not taken (UNIFI_TEST_STAYS=1, 5 minutes): sent three times, then it failed.
 # A weak client (UNIFI_TEST_ROAM=1, 7 minutes): two access points; the client was heard well at one
 #   and is weak at the other: disconnected there once after 5 minutes (control: not after 4).
 # Problems (UNIFI_TEST_WARN=1, 6 minutes): a port's errors and lost links, a restart by itself, a
@@ -217,6 +221,87 @@ TOML
   code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/new.toml" "$URL/api/config"
 }
 
+if [[ "${UNIFI_TEST_GUARD:-0}" == 1 ]]; then
+  echo "== others with the device's address, and what a restart must not forget (two minutes)"
+  phone='client=02:00:00:00:01:01'
+  boot "$WORK/a.img" guard
+  "$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" --model U7UKU --secs 1200 >"$WORK/fake.log" 2>&1 &
+  FPID=$!
+  check "adopted" "200 adopted" "$(wait_where 30 "waiting factory=true" >/dev/null; act adopt "$MAC") $(wait_where 30 adopted)"
+  ADOPTED=$SECONDS
+  # Seconds of traffic counted, and how many too many.
+  counted() { code -u "$AUTH" "$URL/api/unifi/traffic?mac=$MAC&range=day" >/dev/null; python3 -I -c 'import json,sys
+print(sum(s[1] for s in json.load(open(sys.argv[1]))["steps"]))' "$WORK/resp" 2>/dev/null || echo 0; }
+  for _ in $(seq 1 40); do [[ "$(counted)" -ge 10 ]] && break; sleep 1; done
+  check "its traffic is counted (control)" yes "$([[ "$(counted)" -ge 10 ]] && echo yes || counted)"
+  # A header with its address and nothing to open.
+  python3 -I - "$INFORM" "$WORK/refused" <<'PY'
+import socket, struct, sys, time
+p = b"TNBU" + struct.pack("!I", 0) + bytes([2, 0, 0, 0, 0, 8]) + struct.pack("!H", 9) + bytes(16) + struct.pack("!II", 1, 32) + bytes(32)
+n = 0
+for _ in range(200):
+    try:  # one too many at once is closed
+        s = socket.create_connection(("127.0.0.1", int(sys.argv[1])), 5)
+        s.sendall(b"POST /inform HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(p) + p)
+        n += b" 404 " in s.recv(200)
+        s.close()
+    except OSError:
+        pass
+    time.sleep(0.05)
+    if n == 60:
+        break
+open(sys.argv[2], "w").write(str(n))
+PY
+  N="$(counted)"
+  check "60 reports nobody can open: no traffic counted for them" "60 yes" "$(cat "$WORK/refused") $([[ "$N" -le $((SECONDS - ADOPTED + 5)) ]] && echo yes || echo "$N s of $((SECONDS - ADOPTED))")"
+  "$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" --model U7UKU --secs 10 >"$WORK/thief.log" 2>&1 &
+  VPID=$!
+  SAW="$(for _ in $(seq 1 30); do where; sleep 0.2; done | sort -u | tr '\n' ' ')"
+  check "another one with its address and the factory key: not taken for a reset, not adopted" "adopted  409 0" \
+    "$SAW $(act adopt "$MAC") $(grep -c '^fake: a key' "$WORK/thief.log" || true)"
+  wait "$VPID" 2>/dev/null || true; VPID=
+  echo "== a client is kept away, and the router restarts"
+  check "no history of clients is kept" 200 "$(printf 'version = 2\n[unifi]\nenabled = true\nhistory_days = 0\n' >"$WORK/new.toml"; code -u "$AUTH" -X POST -H 'Content-Type: application/toml' --data-binary @"$WORK/new.toml" "$URL/api/config")"
+  said() { grep -c "^fake: $1 02:00:00:00:01:01\$" "$WORK/fake.log" || true; }
+  check "kept away" "200 1 0" "$(code -u "$AUTH" -X POST "$URL/api/unifi/away?mac=$MAC&$phone") $(for _ in $(seq 1 10); do [[ "$(said block-sta)" == 1 ]] && break; sleep 0.5; done; said block-sta) $(sleep 1; said unblock-sta)"
+  stop # as a power cut
+  boot "$WORK/a.img" guard2
+  # Said twice, should one be lost: the answer to a report that waited in QEMU for a slow boot is.
+  for _ in $(seq 1 30); do [[ "$(said unblock-sta)" == 2 ]] && break; sleep 1; done
+  N="$(said unblock-sta)"
+  check "after a power cut: let in again" yes "$([[ "$N" == 2 || "$N" == 1 && "$(grep -c '^fake: no answer' "$WORK/fake.log")" != 0 ]] && echo yes || echo "$N times")"
+  sleep 2; stop
+  boot "$WORK/a.img" guard3
+  check "  ... and not at the next start (control)" "adopted $N" "$(wait_where 30 adopted) $(sleep 8; said unblock-sta)"
+  stop
+  [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, guard): PASS" || { echo "UNIFI TEST ($ARCH, guard): FAIL"; exit 1; }
+  exit 0
+fi
+if [[ "${UNIFI_TEST_STAYS:-0}" == 1 ]]; then
+  echo "== an access point that does not take the move to another network (4 minutes: three sends, a minute apart)"
+  boot "$WORK/a.img" stays
+  "$CARGO_OUT"/release/unifi-tool fake --to "127.0.0.1:$INFORM" --mac "$MAC" --model U7UKU --stays --secs 1200 >"$WORK/fake.log" 2>&1 &
+  FPID=$!
+  check "adopted" "200 adopted" "$(wait_where 30 "waiting factory=true" >/dev/null; act adopt "$MAC") $(wait_where 30 adopted)"
+  echo on >"$WORK/second"
+  python3 -I scripts/lab/vlan-client.py "$HUB" "$MAC" 20 "$WORK/second" >"$WORK/vlan.log" 2>&1 &
+  VPID=$!
+  W='untested = true
+mesh_parent = true
+[[unifi.wifi]]
+ssid = "Home"
+password = "correct horse"'
+  moves() { grep -c '^fake: a move, not taken' "$WORK/fake.log" || true; }
+  check "its management network changes: sent" "200" "$(save "$W" 'country = "CZ"' iot)"
+  for _ in $(seq 1 40); do [[ "$(moves)" != 0 ]] && break; sleep 1; done
+  T=$SECONDS; : >"$WORK/states"
+  check "not taken: failed after 3 minutes" failed "$(wait_config 230 failed)"
+  check "  ... sent three times, nothing else said meanwhile" "3 failed sent " "$(moves) $(sort -u "$WORK/states" | tr '\n' ' ')"
+  check "  ... and the page says why; not sent again" "it did not report from iot within 3 minutes 3" "$(config why) $(sleep 15; moves)"
+  stop
+  [[ "$FAILED" == 0 ]] && echo "UNIFI TEST ($ARCH, stays): PASS" || { echo "UNIFI TEST ($ARCH, stays): FAIL"; exit 1; }
+  exit 0
+fi
 if [[ "${UNIFI_TEST_ROAM:-0}" == 1 ]]; then
   echo "== a weak client connects again (docs/unifi-devices.md §24); takes the rules' 5 minutes"
   # Two access points; $WORK/phone1 and 2: how each hears the client, since when.

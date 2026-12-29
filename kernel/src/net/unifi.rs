@@ -53,7 +53,7 @@ use unifi_control::speed::{Rate, Speeds};
 use unifi_control::warn::{self, Problem, Watch, What};
 use unifi_control::{ap, import, import_ap};
 use unifi_control::switch::{self, Login, Support};
-use unifi_control::{Check, Control, ControlError, Delivery, Now, Place, Saved, saved};
+use unifi_control::{Check, Control, ControlError, Delivery, Now, Place, Saved, away, saved};
 use unifi_proto::report::{Host, Wifi};
 use unifi_proto::packet::MAX_PACKET;
 use unifi_proto::{CONTENT_TYPE, firmware, INFORM_PATH, INFORM_PORT, Key, Mac, Packet, discovery};
@@ -92,7 +92,6 @@ const WARN_MS: u64 = 5000;
 const AWAY_MS: u64 = 60_000;
 const AWAY_TIMES: u8 = 3;
 /// Until those that are missing are really missing.
-const LET_IN_MS: u64 = 120_000;
 /// How often [`Unifi::choose`] looks.
 const CHOOSE_MS: u64 = 60_000;
 /// A change of the keys that can wait (a device used its new one, or is
@@ -118,6 +117,24 @@ pub async fn store_keys(st: &mut Store, devices: &[Saved]) -> Result<(), String>
     let e = |e: crate::store::Error| format!("{e}");
     st.add_area(saved::AREA, saved::SLOT_SECTORS).await.map_err(e)?;
     st.write_record(saved::AREA, saved::FORMAT, saved::FORMAT, &saved::encode(devices), 0).await.map_err(e)?;
+    Ok(())
+}
+
+/// The clients kept away before the restart ([`Control::blocked`]).
+pub async fn load_blocked(st: &mut Store) -> Vec<(Mac, Mac)> {
+    if !st.has_area(away::AREA) {
+        return Vec::new();
+    }
+    match st.read_current(away::AREA, away::FORMAT).await {
+        Ok((Some(r), _)) => away::decode(r.header.version, &r.payload).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+pub async fn store_blocked(st: &mut Store, list: &[(Mac, Mac)]) -> Result<(), String> {
+    let e = |e: crate::store::Error| format!("{e}");
+    st.add_area(away::AREA, away::SLOT_SECTORS).await.map_err(e)?;
+    st.write_record(away::AREA, away::FORMAT, away::FORMAT, &away::encode(list), 0).await.map_err(e)?;
     Ok(())
 }
 
@@ -352,8 +369,9 @@ pub struct Unifi {
     /// Refused clients that were still there: when they were last
     /// disconnected, and how often.
     sent_away: BTreeMap<(Mac, Mac), (u64, u8)>,
-    /// [`Self::let_in`] is done.
-    let_in: bool,
+    /// [`Control::blocked`] as stored, and when a store that failed is
+    /// tried again.
+    blocked: (Vec<(Mac, Mac)>, u64),
     /// When [`Self::choose`] looks again.
     choose_ms: u64,
     /// What is wrong with the devices.
@@ -519,13 +537,18 @@ fn ap_plan(
     ap::plan(report, site, &ap::Wishes { country, wifis: &wifis, radios: &radios, mesh, group, refuse: &refuse }, login).map_err(|e| format!("{e}"))
 }
 
+/// The router's address in this network.
+fn router_in(lans: &[config::Lan], network: &str) -> IpAddr {
+    IpAddr::V4(lans.iter().find(|n| n.name == network).map_or(Ipv4Addr::UNSPECIFIED, |n| n.addr))
+}
+
 fn on_port(lans: &[config::Lan], port: usize) -> Vec<switch::Net<'_>> {
     lans.iter().filter(|n| n.port == port).map(|n| switch::Net { name: &n.name, vlan: n.vid }).collect()
 }
 
 impl Unifi {
     pub fn new(hosts: &mut [HostIf], links: &[usize]) -> Unifi {
-        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), flows: history::FlowLog::default(), roam: Roam::default(), roam_ms: 0, sent_away: BTreeMap::new(), let_in: false, choose_ms: CHOOSE_MS, air: history::AirLog::default(), warn: Watch::default(), warn_ms: 0, on_ms: None, reports: 0, announcements: 0, firmware: Firmware::new() };
+        let mut me = Unifi { control: Control::new(Vec::new()), no_keys: Some("no store".into()), save_at: None, nets: Vec::new(), problems: BTreeMap::new(), moves: BTreeMap::new(), second: BTreeMap::new(), firsts: BTreeMap::new(), no_uplink: BTreeMap::new(), ap_keys: ApKeys::default(), seen: history::Seen::default(), flows: history::FlowLog::default(), roam: Roam::default(), roam_ms: 0, sent_away: BTreeMap::new(), blocked: (Vec::new(), 0), choose_ms: CHOOSE_MS, air: history::AirLog::default(), warn: Watch::default(), warn_ms: 0, on_ms: None, reports: 0, announcements: 0, firmware: Firmware::new() };
         local::ping_bind(PING_IDENT);
         me.reconfigure(hosts, links);
         me
@@ -543,6 +566,37 @@ impl Unifi {
             Err(e) => {
                 println!("  unifi           : the devices' keys are not readable ({e}): nothing is adopted or changed");
                 self.no_keys = Some(e);
+            }
+        }
+    }
+
+    /// Those kept away before the restart: let in with the next reports.
+    /// After [`Self::restore`].
+    pub fn restore_blocked(&mut self, list: Vec<(Mac, Mac)>) {
+        for (ap, client) in &list {
+            self.control.let_in(*ap, *client, now());
+        }
+        self.blocked = (list, 0);
+    }
+
+    /// To be stored now, before an access point hears of it; answer with
+    /// [`Self::blocked_stored`].
+    pub fn unsaved_blocked(&self) -> Option<Vec<(Mac, Mac)>> {
+        let list = self.control.blocked();
+        (self.no_keys.is_none() && list != self.blocked.0 && now_ms() >= self.blocked.1).then_some(list)
+    }
+
+    /// [`Self::unsaved`] or [`Self::unsaved_blocked`] has something.
+    pub fn to_store(&self) -> bool {
+        self.save_at.is_some_and(|t| now_ms() >= t) || self.unsaved_blocked().is_some()
+    }
+
+    pub fn blocked_stored(&mut self, list: Vec<(Mac, Mac)>, r: Result<(), String>) {
+        match r {
+            Ok(()) => self.blocked = (list, 0),
+            Err(e) => {
+                println!("  unifi           : storing the clients kept away: {e}");
+                self.blocked.1 = now_ms() + SAVE_AGAIN_MS;
             }
         }
     }
@@ -711,7 +765,11 @@ impl Unifi {
                 };
                 self.air.choices.chosen(mac, band, set).filter(|_| may && !(band == Band::G5 && (dev.mesh_parent || dev.mesh_connect)))
             };
-            match ap_plan(&c.unifi, dev, report, site, login, only_defaults, (&mut self.ap_keys.roaming, group, &chosen)) {
+            let sent = matches!(d.delivery(), Some(Delivery::Sent(_) | Delivery::Failed));
+            let mut plan = |site| ap_plan(&c.unifi, dev, report, site, login, only_defaults, (&mut self.ap_keys.roaming, group, &chosen));
+            // Nobody asks it at its second address while it moves.
+            let there = if sent && !reached { plan(ap::Site { reached: true, ..site }).ok().filter(|p| self.control.moving(mac, &p.cfg, router_in(&lans, &p.network))) } else { None };
+            match there.map_or_else(|| plan(site), Ok) {
                 Ok(plan) => self.send(mac, plan, &here.name, &lans),
                 Err(why) => {
                     self.control.unconfigure(mac);
@@ -743,8 +801,12 @@ impl Unifi {
         let locked = auth::crypt::locked(key.bytes());
         let login = Login { name: USER, password_hash: hash.unwrap_or(&locked) };
         let Some(router) = self.nets.iter().find(|n| n.name == here.name).map(|n| n.mac) else { return };
-        let site = switch::Site { here: &here.name, nets: &nets, router, tagged, foreign: d.foreign() };
-        let plan = switch::plan(report, site, stp, dev.management.as_deref().filter(|_| !only_defaults), &wishes, login);
+        let site = switch::Site { here: &here.name, nets: &nets, router, tagged, foreign: d.foreign(), reached: false };
+        let plan = |site| switch::plan(report, site, stp, dev.management.as_deref().filter(|_| !only_defaults), &wishes, login);
+        // It hears the router there only while that is asked for.
+        let sent = matches!(d.delivery(), Some(Delivery::Sent(_) | Delivery::Failed));
+        let there = if sent { plan(switch::Site { reached: true, ..site }).ok().filter(|p| self.control.moving(mac, &p.cfg, router_in(&lans, &p.network))) } else { None };
+        let plan = there.map_or_else(|| plan(site), Ok);
         if matches!(plan, Err(switch::PlanError::NoUplink | switch::PlanError::Unclear)) {
             let since = *self.no_uplink.entry(mac).or_insert_with(now_ms);
             if now_ms().saturating_sub(since) < UPLINK_MS {
@@ -848,14 +910,19 @@ impl Unifi {
                 if let (Some(report), Some(ip)) = (c.read(s), c.source) {
                     self.reports += 1;
                     let place = Place { ip, network: net.name.clone(), router: net.router };
-                    let a = self.control.inform(&report, place, random(), now());
+                    let now = now();
+                    let a = self.control.inform(&report, place, random(), now);
                     // What changes here is safe to lose: the device's next
                     // report after a restart says it again.
                     if a.save && self.no_keys.is_none() {
                         self.save_at = Some(0);
                     }
-                    if let Ok(p) = Packet::parse(&report) {
-                        reported.push(p.mac());
+                    // Not one that only names the device: nothing new is known then.
+                    if let Ok(mac) = Packet::parse(&report).map(|p| p.mac())
+                        && self.control.device(mac).is_some_and(|d| d.seen_ms == Some(now.mono_ms))
+                        && !reported.contains(&mac)
+                    {
+                        reported.push(mac);
                     }
                     match a.body {
                         Some(b) => c.answer(200, &b),
@@ -901,23 +968,6 @@ impl Unifi {
         self.roam();
         self.choose();
         self.watch();
-    }
-
-    /// Once after the start: who was kept away when the router restarted is
-    /// not known any more, so whoever is missing may connect again where it
-    /// was in the last day.
-    fn let_in(&mut self, now: u64) {
-        if self.let_in || self.on_ms.is_none_or(|t| now.saturating_sub(t) < LET_IN_MS) {
-            return;
-        }
-        self.let_in = true;
-        let late = |t: i64, ms: i64| now.cast_signed() - t < ms;
-        for (client, stays) in self.seen.history.clients().filter(|(_, s)| s.last().is_some_and(|s| !late(s.to_ms, ON_MS))) {
-            let aps: BTreeSet<Mac> = stays.iter().filter(|s| late(s.to_ms, DAY_MS)).map(|s| s.ap).collect();
-            for ap in aps.into_iter().filter(|ap| !refused(*ap).contains(&client)) {
-                self.control.let_in(ap, client, self::now());
-            }
-        }
     }
 
     /// An access point refuses a client only when it connects: one that is
@@ -1239,7 +1289,6 @@ impl Unifi {
             println!("  unifi           : {} after its reconnect: {end}", mac_text(client));
         }
         self.send_away(now);
-        self.let_in(now);
         let Some(limit) = config::get().unifi.reconnect_below else { return };
         // Those that report, and are not taking a configuration.
         let fresh = |d: &&unifi_control::Device| d.wifi_ms.is_some_and(|t| now.saturating_sub(t) < ON_MS.cast_unsigned()) && !matches!(d.delivery(), Some(Delivery::Sent(_) | Delivery::Waiting));
@@ -1303,7 +1352,7 @@ impl Unifi {
         let here = lans.iter().find(|n| n.name == place.network)?;
         let nets = on_port(&lans, here.port);
         let router = self.nets.iter().find(|n| n.name == here.name)?.mac;
-        let site = switch::Site { here: &here.name, nets: &nets, router, tagged: d.tagged(), foreign: d.foreign() };
+        let site = switch::Site { here: &here.name, nets: &nets, router, tagged: d.tagged(), foreign: d.foreign(), reached: false };
         site.base(report).map(Into::into)
     }
 
@@ -1385,7 +1434,7 @@ impl Unifi {
             let here = lans.iter().find(|n| n.name == place.network).ok_or(unknown.clone())?;
             let nets = on_port(&lans, here.port);
             let router = self.nets.iter().find(|n| n.name == here.name).ok_or(unknown)?.mac;
-            let site = switch::Site { here: &here.name, nets: &nets, router, tagged: d.tagged(), foreign: d.foreign() };
+            let site = switch::Site { here: &here.name, nets: &nets, router, tagged: d.tagged(), foreign: d.foreign(), reached: false };
             import::import(core::str::from_utf8(text).map_err(|_| import::ImportError::Text)?, report, site)
         };
         let i = match read() {

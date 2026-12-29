@@ -764,6 +764,14 @@ direction moved under 1 Mbit/s.
   With `UNIFI_TEST_TAKE=1` too: its old Wi-Fi read (§15), one with another encryption or an unknown
   VLAN left out (controls), then saved and sent. With `UNIFI_TEST_RADIO=1` as well: one without a
   cable (§18), sent nothing without Mesh Connect (control), still there after it with it.
+- `UNIFI_TEST_GUARD=1 scripts/unifi-test.sh` (2 minutes): others with a device's address, and a
+  restart. 60 reports with nothing but its address add no traffic to its history (control: its own
+  do); one with the factory key does not make it look reset, and it cannot be adopted; a client kept
+  away is let in, twice, after a power cut without a client history, though it is connected, and
+  not again at the start after that (control). Fails on kernels from before 2026-12-29.
+- `UNIFI_TEST_STAYS=1 scripts/unifi-test.sh` (5 minutes: the sends are a minute apart): an access
+  point that does not take the move to another network is sent it three times, then it failed, and
+  the page says why. Before 2026-12-29 it was sent again without end.
 - `UNIFI_TEST_ROAM=1 scripts/unifi-test.sh` (7 minutes): a client that was heard well at one
   access point and is weak at another one is disconnected there once, after 5 minutes (control: not
   after 4).

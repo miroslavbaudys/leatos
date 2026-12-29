@@ -251,7 +251,7 @@ fn milli(s: &str) -> u32 {
 
 /// `15.5` (percent), rounded; `None` for anything that is none.
 fn percent(s: &str) -> Option<u8> {
-    let n = (milli(s) + 500) / 1000;
+    let n = milli(s).saturating_add(500) / 1000;
     (s.starts_with(|c: char| c.is_ascii_digit()) && n <= 100).then_some(n as u8)
 }
 
@@ -454,7 +454,7 @@ impl Record for Client {
 mod tests {
     #[test]
     fn percents() {
-        for (s, p) in [("15.5", Some(16)), ("24.0", Some(24)), ("0", Some(0)), ("100.0", Some(100)), ("100.6", None), ("", None), ("-1", None), ("nan", None)] {
+        for (s, p) in [("15.5", Some(16)), ("24.0", Some(24)), ("0", Some(0)), ("100.0", Some(100)), ("100.6", None), ("", None), ("-1", None), ("nan", None), ("4294967", None), ("4294967.295", None)] {
             assert_eq!(super::percent(s), p, "{s}");
         }
     }

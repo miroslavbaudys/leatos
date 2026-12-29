@@ -391,6 +391,9 @@ pub struct Site<'a> {
     pub tagged: bool,
     /// [`crate::Device::foreign`].
     pub foreign: bool,
+    /// It counts as reached in the network it shall move to: whether that is
+    /// what it was sent already ([`crate::Control::moving`]).
+    pub reached: bool,
 }
 
 impl<'a> Site<'a> {
@@ -521,7 +524,7 @@ pub fn plan(
         return Err(PlanError::TaggedBase(target.into()));
     }
     let to = vlan(target)?;
-    let ready = target == site.here || r.ports.iter().any(|p| hears(p, site.router, Some(to)));
+    let ready = target == site.here || site.reached || r.ports.iter().any(|p| hears(p, site.router, Some(to)));
     let own = if ready { target } else { site.here };
 
     let vlans: Vec<u16> = nets.iter().filter(|n| n.name != base && n.vlan != 0).map(|n| n.vlan).collect();

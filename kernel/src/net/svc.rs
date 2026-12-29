@@ -29,8 +29,10 @@ use proto_dhcp::v4::persist;
 use crate::net::shared::{Shared, WanChange};
 use crate::net::stack::{self, WaitAny};
 use crate::{println, timer};
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use core::net::{IpAddr, Ipv4Addr as Ipv4Address, Ipv6Addr};
@@ -763,6 +765,37 @@ async fn restore_first(
     leases.replace(st, b).await
 }
 
+/// A step of [`run`] on the heap: made in `run` itself it would be on the
+/// stack below everything else, which a debug kernel nearly fills.
+type Step<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+
+/// The UniFi devices from before the restart.
+#[inline(never)]
+fn load_unifi<'a>(st: &'a mut crate::store::Store, services: &'a mut LanServices) -> Step<'a> {
+    Box::pin(async move {
+        let keys = crate::net::unifi::load_keys(st).await;
+        services.unifi().restore(keys);
+        let blocked = crate::net::unifi::load_blocked(st).await;
+        services.unifi().restore_blocked(blocked);
+    })
+}
+
+/// A UniFi device took its key or is gone; a client is kept away from an
+/// access point, or let in again.
+#[inline(never)]
+fn save_unifi<'a>(st: &'a mut crate::store::Store, services: &'a mut LanServices) -> Step<'a> {
+    Box::pin(async move {
+        if let Some(keys) = services.unifi().unsaved() {
+            let r = crate::net::unifi::store_keys(st, &keys).await;
+            services.unifi().stored(r);
+        }
+        if let Some(list) = services.unifi().unsaved_blocked() {
+            let r = crate::net::unifi::store_blocked(st, &list).await;
+            services.unifi().blocked_stored(list, r);
+        }
+    })
+}
+
 /// Adopt or let go a UniFi device. Its key is in the store before the
 /// services run again, so before it can be sent.
 async fn unifi_op(
@@ -966,8 +999,7 @@ pub async fn run(
     let mut services = LanServices::new(&mut hosts, &links);
     let mut leases = LeaseStore::load(store.as_mut(), &mut services).await;
     if let Some(st) = store.as_mut() {
-        let keys = crate::net::unifi::load_keys(st).await;
-        services.unifi().restore(keys);
+        load_unifi(st, &mut services).await;
     }
     // The data partition (docs/data-partition.md): rings scanned, the boot
     // recorded, the status set.
@@ -1197,12 +1229,10 @@ pub async fn run(
                 crate::datapart::refresh(st).await;
             }
         }
-        // A UniFi device took its key or is gone.
         if let Some(st) = store.as_mut()
-            && let Some(keys) = services.unifi().unsaved()
+            && services.unifi().to_store()
         {
-            let r = crate::net::unifi::store_keys(st, &keys).await;
-            services.unifi().stored(r);
+            save_unifi(st, &mut services).await;
         }
         if leases.due() {
             leases.save(store.as_mut(), &services).await;

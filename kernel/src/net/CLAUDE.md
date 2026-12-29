@@ -192,6 +192,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   network), announcements on UDP 10001, answered by `unifi_control::Control`; the name `unifi` in
   `services::build_zone`; `/api/status` `unifi`. Adopt / forget (§7): `Unifi::plan` on a copy, `svc`
   stores the keys (store area `unifi`), then `commit`; never send a key that is not stored.
+  Clients kept away from an access point: store area `blocked` (`unsaved_blocked`), let in after a
+  restart.
   Switch ports (§8): `Unifi::configure` after each report and save. A switch to be moved to
   another network hears the router there by `Unifi::probe`'s broadcasts, UDP and ARP (§9).
 - `https.rs`: one HTTPS download at a time (`Https`), for `blocklist.rs` and `unifi_firmware.rs`:

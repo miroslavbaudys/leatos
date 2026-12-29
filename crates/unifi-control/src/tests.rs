@@ -225,14 +225,14 @@ fn the_factory_key_never_gets_a_configuration() {
     c.configure(MAC, cfg("secret=1\n"), place().router).unwrap();
     // Someone with the device's address and the public key.
     let mut thief = Dev::new();
-    for s in 10..20 {
+    for s in 10..70 {
         assert_eq!(thief.inform(&mut c, s), "404");
     }
-    assert!(c.device(MAC).unwrap().reset);
+    assert!(c.device(MAC).unwrap().reset, "the device was silent for a minute");
     // The device itself goes on, and the mark goes away.
-    assert_eq!(d.inform(&mut c, 20), "configure");
+    assert_eq!(d.inform(&mut c, 70), "configure");
     assert!(!c.device(MAC).unwrap().reset);
-    assert_eq!(c.adopt(MAC, [8; 16], at(21)), Err(ControlError::NotWaiting));
+    assert_eq!(c.adopt(MAC, [8; 16], at(71)), Err(ControlError::NotWaiting));
 }
 
 #[test]
@@ -243,12 +243,14 @@ fn a_device_that_was_reset_is_adopted_again() {
     d.inform(&mut c, 20);
     d = Dev::new();
     assert_eq!(d.inform(&mut c, 30), "404");
-    c.adopt(MAC, [8; 16], at(31)).unwrap();
+    assert_eq!(c.adopt(MAC, [8; 16], at(31)), Err(ControlError::NotWaiting), "too soon to be sure");
+    assert_eq!(d.inform(&mut c, 80), "404");
+    c.adopt(MAC, [8; 16], at(81)).unwrap();
     // What it reported before the reset is no guide to where it is now.
     let dev = c.device(MAC).unwrap();
     assert!(dev.report.is_none() && dev.place.is_none() && dev.delivery().is_none());
     c.configure(MAC, cfg("a=1\n"), place().router).unwrap();
-    let steps: Vec<_> = [32, 33, 43].map(|s| d.inform(&mut c, s)).into();
+    let steps: Vec<_> = [82, 83, 93].map(|s| d.inform(&mut c, s)).into();
     assert_eq!(steps, ["manage", "configure", "noop"]);
     assert!(d.key == Key::new([8; 16]) && d.system.is_some());
 }
@@ -257,8 +259,8 @@ fn a_device_that_was_reset_is_adopted_again() {
 fn adopting_an_impostor_does_not_lose_the_device() {
     let (mut c, mut d) = adopted();
     let mut thief = Dev::new();
-    thief.inform(&mut c, 10);
-    c.adopt(MAC, [8; 16], at(11)).unwrap();
+    thief.inform(&mut c, 70); // the real one is off
+    c.adopt(MAC, [8; 16], at(71)).unwrap();
     c = restart(&c);
     // The real one, still with its own key, is recognised.
     let a = c.inform(&d.report(), place(), [0; 16], at(12));
@@ -282,7 +284,7 @@ fn actions_happen_once() {
     let (mut c, mut d) = adopted();
     c.act(MAC, Reply::FactoryReset).unwrap();
     assert_eq!(d.inform(&mut c, 10), "reset");
-    assert_eq!(d.inform(&mut c, 20), "404");
+    assert_eq!(d.inform(&mut c, 70), "404");
     assert!(c.device(MAC).unwrap().reset);
     assert!(c.forget(MAC) && !c.forget(MAC));
     assert_eq!(c.act(MAC, Reply::Reboot), Err(ControlError::Unknown));
@@ -779,19 +781,19 @@ fn let_go_while_it_takes_its_key() {
 fn one_reset_by_hand_can_be_let_go_or_adopted() {
     let (mut c, _) = adopted();
     let mut d = Dev::new();
-    d.inform(&mut c, 10);
-    assert!(c.device(MAC).unwrap().reset);
     c.leave(MAC).unwrap();
     d.inform(&mut c, 20);
     assert!(c.device(MAC).is_some(), "the real one reported seconds ago");
-    c.adopt(MAC, [8; 16], at(21)).unwrap();
+    // Adopted again, then let go before it got the new key.
+    let (mut c, _) = adopted();
+    d.inform(&mut c, 62);
+    assert!(c.device(MAC).unwrap().reset);
+    c.leave(MAC).unwrap();
+    c.adopt(MAC, [8; 16], at(63)).unwrap();
     assert!(!c.device(MAC).unwrap().leaving());
     c.leave(MAC).unwrap();
-    c.adopt(MAC, [9; 16], at(22)).unwrap_err();
-    // The one that reported at 2 s with the old key may still be there.
-    d.inform(&mut c, 23);
-    assert!(c.device(MAC).is_some());
-    d.inform(&mut c, 70);
+    c.adopt(MAC, [9; 16], at(64)).unwrap_err();
+    d.inform(&mut c, 65);
     assert!(c.device(MAC).is_none(), "never got the new key");
     // After a restart nobody has reported yet.
     let (c, _) = adopted();
@@ -879,7 +881,7 @@ const NETS: &[switch::Net<'_>] = &[
 const ROUTER: Mac = [2, 0, 0, 0, 1, 1];
 
 fn splan(r: &Report, here: &str, management: Option<&str>, w: &[switch::Wish]) -> Result<switch::Plan, switch::PlanError> {
-    switch::plan(r, switch::Site { here, nets: NETS, router: ROUTER, tagged: tagged_management(r), foreign: false }, switch::Stp::default(), management, w, LOGIN)
+    switch::plan(r, switch::Site { here, nets: NETS, router: ROUTER, tagged: tagged_management(r), foreign: false, reached: false }, switch::Stp::default(), management, w, LOGIN)
 }
 
 fn wish(idx: u8, network: Option<&str>, tagged: Option<&[&str]>) -> switch::Wish {
@@ -953,7 +955,7 @@ fn no_configuration_where_it_could_cut_the_switch_off() {
     assert_eq!(plan(&r, &[wish(9, None, None)]), Switch(SwitchError::Port(9)));
     assert_eq!(plan(&Report { model: "USMINI".into(), ..r.clone() }, &[]), Unknown);
     let clash = [switch::Net { name: "lan", vlan: 0 }, switch::Net { name: "x", vlan: 1 }];
-    assert_eq!(switch::plan(&r, switch::Site { here: "lan", nets: &clash, router: ROUTER, tagged: false, foreign: false }, switch::Stp::default(), None, &[], LOGIN), Err(Switch(SwitchError::Vlan(1))));
+    assert_eq!(switch::plan(&r, switch::Site { here: "lan", nets: &clash, router: ROUTER, tagged: false, foreign: false, reached: false }, switch::Stp::default(), None, &[], LOGIN), Err(Switch(SwitchError::Vlan(1))));
 }
 
 /// Two devices of ours, adopted.
@@ -1101,7 +1103,7 @@ fn a_switch_that_just_moved_is_not_taken_for_untagged_there() {
     let mut c = restart(&c);
     c.inform(&d.report(), there, [1; 16], at(1));
     assert!(!c.device(MAC).unwrap().tagged());
-    let base = |r: &Report| switch::Site { here: "iot", nets: NETS, router: ROUTER, tagged: false, foreign: false }.base(r).map(String::from);
+    let base = |r: &Report| switch::Site { here: "iot", nets: NETS, router: ROUTER, tagged: false, foreign: false, reached: false }.base(r).map(String::from);
     assert_eq!(base(&hears(1, &[1, 20], 5)).as_deref(), Some("lan"));
     assert_eq!(base(&hears(1, &[1], 5)).as_deref(), Some("iot"), "adopted there, untagged");
 }
@@ -1205,7 +1207,7 @@ fn a_device_reset_before_it_is_taken_over() {
 #[test]
 fn one_taken_over_must_hear_the_router() {
     let plan = |r: &Report, here| {
-        let site = switch::Site { here, nets: NETS, router: ROUTER, tagged: false, foreign: true };
+        let site = switch::Site { here, nets: NETS, router: ROUTER, tagged: false, foreign: true, reached: false };
         switch::plan(r, site, switch::Stp::default(), None, &[], LOGIN).map(|p| p.network)
     };
     let unclear = Err(switch::PlanError::Unclear);
@@ -1290,7 +1292,7 @@ users.1.password=$6$secret
 ";
 
 fn site(r: &Report) -> switch::Site<'static> {
-    switch::Site { here: "lan", nets: NETS, router: ROUTER, tagged: tagged_management(r), foreign: false }
+    switch::Site { here: "lan", nets: NETS, router: ROUTER, tagged: tagged_management(r), foreign: false, reached: false }
 }
 
 #[test]
@@ -1381,7 +1383,7 @@ fn one_that_returns_moves_once() {
         let plan = |c: &mut Control| {
             let d = c.device(MAC).unwrap();
             let (r, at) = (d.report.clone().unwrap(), d.place.clone().unwrap());
-            let site = switch::Site { here: &at.network, nets: NETS, router: ROUTER, tagged: d.tagged(), foreign: d.foreign() };
+            let site = switch::Site { here: &at.network, nets: NETS, router: ROUTER, tagged: d.tagged(), foreign: d.foreign(), reached: false };
             let p = switch::plan(&r, site, switch::Stp::default(), Some("iot"), &[], LOGIN).unwrap();
             let to = if p.network == "iot" { there.router } else { place().router };
             c.configure(MAC, p.cfg, to).unwrap();
@@ -1871,4 +1873,171 @@ fn how_busy_it_is_stays_known() {
     dev.wifi = "";
     dev.inform(&mut c, 1010);
     assert_eq!(load(&c), was);
+}
+
+/// Its key is public, so anyone can send reports with the address of a device
+/// of ours: opened at a bounded rate like those of strangers.
+#[test]
+fn factory_reports_of_our_own_devices_are_opened_at_a_bounded_rate() {
+    let (mut c, mut d) = (control(), Dev::new());
+    d.inform(&mut c, 0);
+    c.adopt(MAC, [7; 16], at(1)).unwrap();
+    let opened = |c: &mut Control, secs| (0..100).filter(|_| c.inform(&Dev::new().report(), place(), [1; 16], at(secs)).body.is_some()).count();
+    assert_eq!(opened(&mut c, 2), OTHERS_PER_SEC as usize);
+    // Strangers have their own share, and so has the next second.
+    let mut other = Dev::new();
+    other.mac[5] = 99;
+    other.inform(&mut c, 2);
+    assert!(c.others(at(2)).any(|o| o.mac[5] == 99));
+    assert_eq!(d.inform(&mut c, 3), "manage");
+    // One that has its key is always heard.
+    opened(&mut c, 4);
+    assert_eq!(d.inform(&mut c, 4), "noop");
+}
+
+/// The factory key says "reset" only once the device itself is silent, so an
+/// impostor cannot be adopted in the place of one that is there.
+#[test]
+fn one_that_reports_was_not_reset() {
+    let (mut c, mut d) = adopted();
+    let mut thief = Dev::new();
+    for s in 1..30 {
+        assert_eq!(d.inform(&mut c, s * 10), "noop");
+        assert_eq!(thief.inform(&mut c, s * 10 + 9), "404");
+        assert!(!c.device(MAC).unwrap().reset);
+        assert_eq!(c.adopt(MAC, [8; 16], at(s * 10 + 9)), Err(ControlError::NotWaiting));
+    }
+    // Nor just after a restart of the router.
+    let mut c = restart(&c);
+    thief.inform(&mut c, 5);
+    assert_eq!(c.adopt(MAC, [8; 16], at(5)), Err(ControlError::NotWaiting));
+    assert_eq!(d.inform(&mut c, 6), "noop");
+}
+
+/// Adopted in its place meanwhile, but never reset: with its old key it is
+/// still one that runs another controller's configuration.
+#[test]
+fn one_taken_over_stays_foreign_until_it_was_reset() {
+    let theirs = Key::new([9; 16]);
+    let real = || Dev { key: theirs, version: "f123456789abcdef".into(), ..Dev::new() };
+    let taken = || {
+        let mut c = control();
+        real().inform(&mut c, 1);
+        c.take(MAC, theirs, at(2)).unwrap();
+        assert_eq!(real().inform(&mut c, 3), "noop");
+        // Silent, and somebody with the public key.
+        Dev::new().inform(&mut c, 90);
+        c.adopt(MAC, [7; 16], at(91)).unwrap();
+        c
+    };
+    let mut c = restart(&taken());
+    assert_eq!(real().inform(&mut c, 95), "noop");
+    let dev = c.device(MAC).unwrap();
+    assert!(dev.foreign() && !dev.tagged());
+    // It was reset: ours from the start.
+    let (mut c, mut d) = (taken(), Dev::new());
+    assert_eq!([95, 96].map(|s| d.inform(&mut c, s)), ["manage", "noop"]);
+    assert!(!c.device(MAC).unwrap().foreign());
+}
+
+/// Announcements are free: they push out neither a device that reports here
+/// nor a key that was entered.
+#[test]
+fn announcements_push_out_no_device_that_reports() {
+    let mut c = control();
+    let mut d = Dev { key: Key::new([9; 16]), ..Dev::new() };
+    d.inform(&mut c, 0);
+    c.take(MAC, d.key, at(1)).unwrap();
+    let a = discovery::parse(&[2, 6, 0, 13, 1, 0, 6, 2, 0, 0, 0, 0, 8, 0x17, 0, 1, 1]).unwrap();
+    for n in 0..100 {
+        c.announced(discovery::Announcement { mac: [2, 0, 0, 0, 1, n], ..a.clone() }, place(), at(2));
+    }
+    assert_eq!(c.others(at(2)).count(), MAX_OTHERS);
+    assert_eq!(d.inform(&mut c, 3), "noop");
+    assert!(c.device(MAC).is_some_and(|d| d.adopted()));
+}
+
+/// A name or password that ends in a space cannot be used here: said, not cut.
+#[test]
+fn a_space_at_the_end_of_a_password_is_no_accident() {
+    let r = ap_report();
+    let wifis = [wifi("Home", None, true, false)];
+    let c = ap_cfg(&r, AP_SITE, &ap::Wishes { country: 203, wifis: &wifis, radios: &[], mesh: None, group: GROUP, refuse: &[] }, LOGIN).unwrap();
+    let psk = format!("wpa.psk={SECRET}");
+    assert!(c.to_text().contains(&psk));
+    for (text, notes) in [(c.to_text().replace(&psk, &format!("{psk} ")), 1), (c.to_text().replace("ssid=Home", "ssid=Home "), 1), (c.to_text().replace('\n', "\r\n"), 0)] {
+        let i = import_ap::import(&text, &r, AP_SITE).unwrap();
+        assert_eq!((i.wifis.len(), i.notes.len()), (1 - notes, notes), "{:?}", i.notes);
+    }
+}
+
+/// Who was kept away when the router restarted is let in again: the first
+/// time each access point reports, however many there are.
+#[test]
+fn a_restart_lets_in_whoever_was_kept_away() {
+    let (mut c, mut d) = adopted();
+    let phone = |n| [2, 0, 0, 0, 1, n];
+    d.wifi = r#","vap_table":[{"usage":"user","sta_table":[{"mac":"02:00:00:00:01:01"}]}]"#;
+    d.inform(&mut c, 10);
+    c.keep_away(MAC, phone(1), at(10)).unwrap();
+    // Known, to be saved, before the access point hears of it.
+    assert_eq!(c.blocked(), [(MAC, phone(1))]);
+    assert_eq!(d.inform(&mut c, 20), "block");
+    let mut list = c.blocked();
+    list.extend((2..=16).map(|n| (MAC, phone(n))));
+    let list = away::decode(away::FORMAT, &away::encode(&list)).unwrap();
+    let mut c = restart(&c);
+    for (ap, client) in &list {
+        c.let_in(*ap, *client, at(0));
+    }
+    // Still connected or not: each twice. Known until then, for another restart.
+    for n in 0..32 {
+        assert!(!c.blocked().is_empty());
+        assert_eq!(d.inform(&mut c, 1 + n), "let in", "{n}");
+    }
+    assert!(c.blocked().is_empty());
+    assert_eq!(d.inform(&mut c, 40), "noop");
+}
+
+#[test]
+fn the_record_of_those_kept_away() {
+    let list: Vec<(Mac, Mac)> = (0..away::MAX as u16).map(|n| ([2, 0, 0, 0, 0, n as u8], [2, 0, 0, 1, (n >> 8) as u8, n as u8])).collect();
+    let data = away::encode(&list);
+    assert!(data.len() <= (away::SLOT_SECTORS as usize - 1) * 512);
+    assert_eq!(away::decode(away::FORMAT, &data), Some(list));
+    assert_eq!(away::decode(away::FORMAT, &away::encode(&[])), Some(vec![]));
+    assert_eq!(away::decode(away::FORMAT + 1, &data), None);
+    for bad in [&data[..data.len() - 1], &data[..14], &data[..1], &[]] {
+        assert_eq!(away::decode(away::FORMAT, bad), None);
+    }
+}
+
+/// A switch that was sent its move and stays: sent it three times, then it
+/// failed, though nothing says any more that the router is heard there.
+#[test]
+fn a_move_that_is_not_taken_fails() {
+    let there: core::net::IpAddr = [192, 0, 3, 1].into();
+    let plan = |r: &Report, reached| switch::plan(r, switch::Site { reached, ..site(r) }, switch::Stp::default(), Some("iot"), &[], LOGIN).unwrap();
+    let (hears, deaf) = (hears(1, &[1, 20], 1), switch_report(Some(1)));
+    // Nothing was sent yet: only where it hears the router.
+    assert_eq!((plan(&hears, false).network, plan(&deaf, false).network), ("iot".into(), "lan".into()));
+    let (mut c, mut d) = adopted();
+    (d.refuses, d.version) = (true, "?".into());
+    let to = plan(&deaf, true);
+    assert_eq!(to, plan(&hears, false));
+    d.inform(&mut c, 5);
+    assert!(!c.moving(MAC, &to.cfg, there));
+    c.configure(MAC, to.cfg.clone(), there).unwrap();
+    assert!(!c.moving(MAC, &to.cfg, there), "not sent yet");
+    let mut sent = 0;
+    for t in 1..=30 {
+        sent += usize::from(d.inform(&mut c, t * 10) == "configure_there");
+        assert!(c.moving(MAC, &to.cfg, there) && !c.moving(MAC, &cfg("a=1\n"), there));
+        // As the router does with each report.
+        c.configure(MAC, to.cfg.clone(), there).unwrap();
+    }
+    assert_eq!((sent, c.device(MAC).unwrap().delivery()), (3, Some(Delivery::Failed)));
+    // Tried again on request: only once it is reached again.
+    c.retry(MAC).unwrap();
+    assert!(!c.moving(MAC, &to.cfg, there));
 }

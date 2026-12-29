@@ -42,6 +42,7 @@ pub mod history;
 pub mod import;
 pub mod import_ap;
 pub mod roam;
+pub mod away;
 pub mod saved;
 pub mod speed;
 pub mod switch;
@@ -67,7 +68,8 @@ pub const MAX_OTHERS: usize = 32;
 pub const OTHERS_MS: u64 = 120_000;
 /// Reports of devices that are not ours that are opened per second: the
 /// factory key is public, so anyone can send them, and unpacking one takes
-/// up to some milliseconds. More are answered like the others, unread.
+/// up to some milliseconds. More are answered like the others, unread. As
+/// many again that name a device of ours and do not open with its key.
 pub const OTHERS_PER_SEC: u32 = 10;
 /// Seconds between a device's reports.
 pub const INTERVAL_SECS: u32 = 10;
@@ -126,7 +128,7 @@ pub struct Saved {
     pub old_key: Option<Key>,
     /// Taken over ([`Control::take`]), and no configuration of ours applied
     /// yet: it runs the one of the controller before, whose version says
-    /// nothing here.
+    /// nothing here. Adopted again: until it uses the new key.
     pub foreign: bool,
 }
 
@@ -270,7 +272,8 @@ pub struct Device {
     leaving: bool,
     /// When it was last sent its key; 0 for one from before the restart.
     given_ms: Option<u64>,
-    /// Seen with the factory key since it was adopted.
+    /// Seen with the factory key since it was adopted, and silent with its
+    /// own ([`Device::gone`]).
     pub reset: bool,
     /// Its last report, and when.
     pub report: Option<Report>,
@@ -467,15 +470,25 @@ const MAX_KICKS: usize = 16;
 pub struct Control {
     devices: BTreeMap<Mac, Device>,
     others: Vec<Other>,
-    /// Unknown devices' reports opened since this time.
-    opened: (u64, u32),
+    /// Reports opened with the factory key since this time: of unknown
+    /// devices, and of ours.
+    opened: [(u64, u32); 2],
+}
+
+/// One more this second ([`OTHERS_PER_SEC`])?
+fn may_open(opened: &mut (u64, u32), now: Now) -> bool {
+    if now.mono_ms.saturating_sub(opened.0) >= 1000 {
+        *opened = (now.mono_ms, 0);
+    }
+    opened.1 += 1;
+    opened.1 <= OTHERS_PER_SEC
 }
 
 impl Control {
     /// `saved`: the devices from before the restart.
     pub fn new(saved: Vec<Saved>) -> Control {
         let devices = saved.into_iter().take(MAX_DEVICES).map(|s| (s.mac, Device::new(s, Some(0)))).collect();
-        Control { devices, others: Vec::new(), opened: (0, 0) }
+        Control { devices, others: Vec::new(), opened: [(0, 0); 2] }
     }
 
     /// Adds a backup's devices. One that is here already stays as it is:
@@ -523,7 +536,6 @@ impl Control {
             if d.saved.confirmed {
                 d.saved.old_key = Some(d.saved.key);
             }
-            d.saved.foreign = false;
             (d.saved.key, d.saved.confirmed, d.reset) = (key, false, false);
             (d.leaving, d.given_ms) = (false, None);
             // All for the network it was in before the reset.
@@ -600,6 +612,16 @@ impl Control {
             d.wanted = Some(Wanted { system, router, delivery: Delivery::Waiting, sent_ms: 0 });
         }
         Ok(())
+    }
+
+    /// This is a move to another network that the device was sent and has not
+    /// made (yet): nothing says any more that it is reached there, but it
+    /// keeps being sent this until it fails.
+    pub fn moving(&self, mac: Mac, system: &Cfg, router: IpAddr) -> bool {
+        self.devices.get(&mac).is_some_and(|d| {
+            let sent = |w: &Wanted| matches!(w.delivery, Delivery::Sent(_) | Delivery::Failed) && w.router == router && w.system == *system;
+            d.wanted.as_ref().is_some_and(sent) && d.place.as_ref().is_some_and(|p| p.router != router)
+        })
     }
 
     /// `Some` while a device's first configuration is not known to be good:
@@ -699,8 +721,14 @@ impl Control {
         Ok(())
     }
 
-    /// Let it connect there again. Also for one kept away before this router
-    /// restarted and forgot it.
+    /// The clients kept away, or not surely let in again: (access point,
+    /// client). To be saved ([`away`]), for [`Self::let_in`] after a restart.
+    pub fn blocked(&self) -> Vec<(Mac, Mac)> {
+        self.devices.values().flat_map(|d| d.away.iter().map(|a| (d.mac(), a.client))).collect()
+    }
+
+    /// Let it connect there again: one kept away before this router
+    /// restarted ([`Self::blocked`]).
     pub fn let_in(&mut self, mac: Mac, client: Mac, now: Now) {
         if let Some(d) = self.devices.get_mut(&mac)
             && d.away.len() < MAX_KICKS
@@ -793,11 +821,7 @@ impl Control {
             .any(|d| d.saved.mac != mac && (matches!(d.delivery(), Some(Delivery::Sent(_))) || d.flying(now)));
         let read = |key: &Key| p.open(key).ok().and_then(|json| Report::parse(&json, mac).ok());
         let Some(d) = self.devices.get_mut(&mac) else {
-            if now.mono_ms.saturating_sub(self.opened.0) >= 1000 {
-                self.opened = (now.mono_ms, 0);
-            }
-            self.opened.1 += 1;
-            if self.opened.1 > OTHERS_PER_SEC {
+            if !may_open(&mut self.opened[0], now) {
                 return NOT_FOUND;
             }
             let r = read(&Key::FACTORY);
@@ -835,14 +859,15 @@ impl Control {
         let mut save = false;
         let mut report = if let Some(r) = read(&d.saved.key) {
             if !d.saved.confirmed {
-                (d.saved.confirmed, d.saved.old_key, save) = (true, None, true);
+                // It was reset: nothing of another controller is left.
+                (d.saved.confirmed, d.saved.old_key, d.saved.foreign, save) = (true, None, false, true);
             }
             r
         } else if let Some((r, old)) = d.saved.old_key.and_then(|k| Some((read(&k)?, k))) {
             // It was never reset: someone else used its address.
             (d.saved.key, d.saved.confirmed, d.saved.old_key, save) = (old, true, None, true);
             r
-        } else if let Some(r) = read(&Key::FACTORY) {
+        } else if let Some(r) = may_open(&mut self.opened[1], now).then(|| read(&Key::FACTORY)).flatten() {
             if d.leaving {
                 if !d.gone(now) {
                     return NOT_FOUND;
@@ -862,7 +887,8 @@ impl Control {
                 return Answer { body: None, save: true };
             }
             if d.saved.confirmed {
-                d.reset = true;
+                // Else it could be anyone, while the device itself reports.
+                d.reset |= d.gone(now);
                 return NOT_FOUND;
             }
             d.given_ms = Some(now.mono_ms);
@@ -1036,11 +1062,16 @@ impl Control {
     }
 
     fn other(&mut self, new: Other) {
+        let rank = |o: &Other| (o.key.is_some(), o.informs);
         self.others.retain(|o| o.mac != new.mac && new.seen_ms.saturating_sub(o.seen_ms) < OTHERS_MS);
         if self.others.len() >= MAX_OTHERS
-            && let Some(oldest) = (0..self.others.len()).min_by_key(|&i| self.others[i].seen_ms)
+            && let Some(i) = (0..self.others.len()).min_by_key(|&i| (rank(&self.others[i]), self.others[i].seen_ms))
         {
-            self.others.remove(oldest);
+            // Anyone can announce any number of them.
+            if rank(&self.others[i]) > rank(&new) {
+                return;
+            }
+            self.others.remove(i);
         }
         self.others.push(new);
     }

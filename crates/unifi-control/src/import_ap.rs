@@ -111,7 +111,8 @@ fn named(names: &BTreeSet<String>) -> String {
 pub fn import(text: &str, r: &Report, site: Site<'_>) -> Result<Imported, ImportError> {
     let bands = ap::radios(r).ok_or(ImportError::Unknown)?;
     let mut lines = String::new();
-    for l in text.lines().map(str::trim).filter(|l| READ.iter().any(|p| l.starts_with(p)) && l.contains('=')) {
+    // A space at the end belongs to the value, and is refused with it.
+    for l in text.lines().map(str::trim_start).filter(|l| READ.iter().any(|p| l.starts_with(p)) && l.contains('=')) {
         lines.extend([l, "\n"]);
     }
     let cfg = Cfg::parse(&lines).map_err(|_| ImportError::Text)?;

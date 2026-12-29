@@ -19,7 +19,7 @@ use unifi_control::speed::{MAX_MS, Speeds};
 use unifi_control::warn::{Look, MAX_PAST, Watch, What};
 use unifi_control::import::import;
 use unifi_control::switch::{self, Login, Net, Site, Stp, Wish};
-use unifi_control::{Control, Delivery, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, saved};
+use unifi_control::{Control, Delivery, MAX_DEVICES, MAX_OTHERS, Now, Place, Saved, away, saved};
 use unifi_proto::cfg::Cfg;
 use unifi_proto::packet::seal_report;
 use unifi_proto::report::{Client, Host, Port, Radio, Wifi};
@@ -88,14 +88,14 @@ fn plan(data: &[u8]) {
     let (here, management) = (NAMES[usize::from(next() % 4)], NAMES.get(usize::from(next() % 5)).copied());
     let login = Login { name: "leatos", password_hash: "$6$a$b" };
     let stp = Stp { on: next() % 2 == 0, priority: u16::from(next() % 16) * 4096 };
-    let site = Site { here, nets: &nets, router: ROUTER, tagged: next() % 2 == 1, foreign: next() % 2 == 1 };
+    let site = Site { here, nets: &nets, router: ROUTER, tagged: next() % 2 == 1, foreign: next() % 2 == 1, reached: next() % 2 == 1 };
     let Ok(p) = switch::plan(&r, site, stp, management, &wishes, login) else { return };
     let c = p.cfg;
     // One taken over: only when its own VLAN is known.
     let own = nets.iter().find(|n| n.name == here).map_or(0, |n| n.vlan);
     assert!(!site.foreign || heard.2 < 60 && (1..=8).contains(&heard.0) && (host.vlan == 1 || own > 1 && host.vlan == own));
-    // Never to a network where the router was not just heard.
-    if p.network != here {
+    // Never to a network where the router was not just heard, unless it was sent there already.
+    if p.network != here && !site.reached {
         let to = nets.iter().find(|n| n.name == p.network).unwrap().vlan;
         let to = if site.base(&r) == Some(p.network.as_str()) { 1 } else { to };
         assert!(host.vlan == to && heard.2 < 60 && (1..=8).contains(&heard.0));
@@ -256,7 +256,7 @@ fn text(data: &[u8]) {
     let ports: Vec<Port> = (1..=8).map(|idx| Port { idx, uplink: idx == 8, poe: idx <= 4, ..Port::default() }).collect();
     let r = Report { model: "USL8LPB".into(), version: "7.6.11.1".into(), ports, ..Report::default() };
     let nets = [Net { name: "a", vlan: 0 }, Net { name: "b", vlan: 2 }, Net { name: "c", vlan: 3 }];
-    let site = Site { here: "a", nets: &nets, router: [2; 6], tagged: false, foreign: false };
+    let site = Site { here: "a", nets: &nets, router: [2; 6], tagged: false, foreign: false, reached: false };
     // Bytes as pieces of such lines, or the text itself.
     const PARTS: [&str; 24] = ["switch.", "vlan.", "port.", "1", "2", "3", "4", ".id=", ".mode=", ".port.", "untagged\n", "tagged\n", "exclude\n",
         ".pvid=", "\n", ".poe=", "auto", "shutdown\n", ".status=disabled\n", ".opmode=", "switch\n", "managementvlan=", ".name=", "x"];
@@ -604,6 +604,9 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(saved::encode(&d).len(), data.len());
         let _ = Control::new(d);
     }
+    if let Some(l) = away::decode(away::FORMAT, data) {
+        assert_eq!(away::encode(&l), data);
+    }
     clients(data);
     plan(data);
     text(data);
@@ -685,7 +688,9 @@ fuzz_target!(|data: &[u8]| {
                 assert!(c.device(m).is_some() == known, "ours before it reported with the key");
             }
             5 => {
+                let has_key = c.device(m).is_some_and(|d| d.adopted());
                 if c.adopt(m, random(n), now).is_ok() {
+                    assert!(!has_key || now.mono_ms - heard[i] >= 60_000, "adopted again while it reports");
                     store = c.saved().cloned().collect();
                 }
             }
@@ -719,8 +724,14 @@ fuzz_target!(|data: &[u8]| {
                 c.let_in(m, [2, 0, 0, 0, 1, op % 8], now);
             }
             _ => {
+                let blocked = c.blocked();
+                assert!(away::decode(away::FORMAT, &away::encode(&blocked)).as_ref() == Some(&blocked));
                 c = Control::new(store.clone());
                 (now.mono_ms, heard) = (0, [0; 3]);
+                for (ap, client) in &blocked {
+                    c.let_in(*ap, *client, now);
+                }
+                assert!(blocked.iter().all(|b| c.device(b.0).is_none() || c.blocked().contains(b)), "one never let in");
             }
         }
         assert!(c.devices().filter(|d| matches!(d.delivery(), Some(Delivery::Sent(_)))).count() <= 1);
