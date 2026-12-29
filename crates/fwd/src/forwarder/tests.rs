@@ -3910,13 +3910,13 @@ fn ipv6_fragments_must_not_overlap_the_first() {
     first.extend_from_slice(&tcp6(H6, S6, 40000, 443, TCP_SYN, None));
     first.extend_from_slice(&[0; 4]); // 32 bytes: offset 4 comes next
     let mut f = frag(0, 1, &first);
-    assert!(matches!(crate::frag::classify(&f), crate::frag::Kind::First(_)));
+    assert!(matches!(crate::frag::classify(1, &f), crate::frag::Kind::First(_)));
     assert!(matches!(run(&mut fw, 0, LAN, &mut f), Verdict::Forward6 { egress: WAN, .. }));
     let d = fw.take_fragment().unwrap();
     for off in 1..=5u16 {
         let mut l = frag(off, 0, &[0; 24]);
         let n = l.len() - 64;
-        assert!(matches!(crate::frag::classify(&l[..n]), crate::frag::Kind::Later(_)), "{off}");
+        assert!(matches!(crate::frag::classify(1, &l[..n]), crate::frag::Kind::Later(_)), "{off}");
         let v = fw.forward_fragment(1, LAN, &mut l, n, &d);
         if off < 4 {
             assert_eq!(v, dropped(DropReason::Fragment), "{off} overlaps");

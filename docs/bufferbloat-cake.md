@@ -113,7 +113,7 @@ struct PacketMeta {
     dst_host_hash: u16,
     tin: u8,                // from DSCP
     ecn_capable: bool,
-    wire_len: u32,          // after overhead compensation
+    wire_extra: u32,        // beyond the frame: the tunnel's headers
     is_pure_ack: bool,      // ACK filter
 }
 ```

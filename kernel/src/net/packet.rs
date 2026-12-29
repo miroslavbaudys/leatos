@@ -69,8 +69,10 @@ pub struct PacketMeta {
     /// DiffServ tin, mapped from DSCP by the qdisc.
     pub tin: u8,
     pub ecn_capable: bool,
-    /// On-wire length after overhead compensation.
-    pub wire_len: u32,
+    /// Bytes the frame takes on the wire beyond its own: the tunnel's
+    /// (`net::wg`), which the shapers charge too. The port's constant
+    /// `overhead` is the shaper's.
+    pub wire_extra: u32,
     /// Pure TCP ACK (for the ACK filter).
     pub is_pure_ack: bool,
     /// Interface the packet arrived on.
@@ -226,9 +228,15 @@ impl Drop for PacketBuf {
     }
 }
 
+/// Where the frame's IP packet starts: behind one VLAN tag, if it has one.
+fn l3_at(f: &[u8]) -> usize {
+    use fwd::wire;
+    if wire::ethertype(f) == Some(wire::ETHERTYPE_VLAN) { wire::ETH_HDR + wire::VLAN_HDR } else { wire::ETH_HDR }
+}
+
 impl qdisc::Packet for PacketBuf {
     fn len_bytes(&self) -> usize {
-        self.len
+        self.len + self.meta.wire_extra as usize
     }
 
     /// ECN: turn ECT(0)/ECT(1) into CE in an IPv4 frame (incremental header
@@ -261,33 +269,30 @@ impl qdisc::Packet for PacketBuf {
         if f.len() < wire::ETH_HDR + 40 {
             return None; // shorter than Ethernet + IPv4 + TCP headers
         }
-        let l3 = if wire::get16(f, 12) == wire::ETHERTYPE_VLAN {
-            wire::ETH_HDR + wire::VLAN_HDR
-        } else {
-            wire::ETH_HDR
-        };
+        let l3 = l3_at(f);
         (f.len() >= l3 + 40 && wire::get16(f, l3 - 2) == wire::ETHERTYPE_IPV4).then(|| &f[l3..])
     }
 
     fn mark_ce(&mut self) -> bool {
         use fwd::wire;
         let f = self.data_mut();
+        // Behind a LAN network's tag, as in `pure_ack`.
+        let ip = l3_at(f);
+        let ethertype = f.get(ip - 2..ip).map(|b| wire::get16(b, 0));
         // IPv6: the traffic class's ECN bits (the low two of TC = bits 4-5
         // of the second byte); no header checksum.
-        if wire::ethertype(f) == Some(wire::ETHERTYPE_IPV6) {
-            let ip = wire::ETH_HDR;
+        if ethertype == Some(wire::ETHERTYPE_IPV6) {
             if f.len() < ip + 40 || f[ip] >> 4 != 6 || (f[ip + 1] >> 4) & 0b11 == 0 {
                 return false; // Not-ECT
             }
             f[ip + 1] |= 0b11 << 4;
             return true;
         }
-        if wire::ethertype(f) != Some(wire::ETHERTYPE_IPV4)
-            || wire::Ipv4View::parse(f, wire::ETH_HDR).is_none()
+        if ethertype != Some(wire::ETHERTYPE_IPV4)
+            || wire::Ipv4View::parse(f, ip).is_none()
         {
             return false;
         }
-        let ip = wire::ETH_HDR;
         let old = wire::get16(f, ip);
         if f[ip + 1] & 0b11 == 0 {
             return false; // Not-ECT

@@ -7,7 +7,7 @@
 //!
 //! PART: `packets` (DNS for a host behind a peer, fragments, a handshake flood, a malformed inner packet) or
 //! `timers` (expired keys, persistent keepalive, a name with several addresses;
-//! 4 minutes, as WireGuard's timers are). The WAN is 203.0.113.0/24: every address
+//! 4 minutes, as WireGuard's timers are) or `shaping` (the rate of small packets). The WAN is 203.0.113.0/24: every address
 //! but the router's .2 is here (ARP, NTP and DNS too). The keys are fixed: test
 //! keys only.
 
@@ -27,6 +27,11 @@ const MAC: [u8; 6] = [2, 0, 0, 0, 0, 0x0a];
 const LAN_HOST: [u8; 4] = [192, 168, 1, 50];
 const PORT: u16 = 51820;
 const MTU: usize = 1420;
+/// Both shapers' rate in part `shaping`, kbit/s: what an emulated CPU (a
+/// slow `WG_TEST_FLOOD`) can encrypt, too.
+fn shaped() -> u32 {
+    if flood_rate() < 10_000 { 1_000 } else { 5_000 }
+}
 /// Handshakes per second the flood sends (`WG_TEST_FLOOD`).
 fn flood_rate() -> u64 {
     std::env::var("WG_TEST_FLOOD").ok().and_then(|v| v.parse().ok()).unwrap_or(30_000)
@@ -187,6 +192,21 @@ impl Net {
                 std::thread::sleep(Duration::from_micros(200));
             }
         }
+    }
+
+    /// Packets of [`shaping`] (`inner` bytes) that wait on the WAN (`up`,
+    /// encrypted) or the LAN; ARP is answered.
+    fn count(&mut self, up: bool, inner: usize) -> u64 {
+        let (mut n, mut b) = (0, [0u8; 2048]);
+        while let Ok((len, _)) = self.lan.recv_from(&mut b) {
+            Self::arp(&self.lan, &self.lan_to, &b[..len], |a| a == LAN_HOST);
+            n += u64::from(!up && len == 14 + inner && b[12..14] == [8, 0] && b[23] == 17);
+        }
+        while let Ok((len, _)) = self.wan.recv_from(&mut b) {
+            Self::arp(&self.wan, &self.wan_to, &b[..len], |a| a[..3] == ROUTER[..3] && a != ROUTER);
+            n += u64::from(up && len == 14 + 28 + session::sealed_len(inner, MTU) && b[12..14] == [8, 0]);
+        }
+        n
     }
 
     fn reply(&self, host: u8, sport: u16, dport: u16, data: &[u8]) {
@@ -462,6 +482,50 @@ fn packets(net: &mut Net, c: &Clock, r: &mut Report) {
     }
 }
 
+/// The tunnel's packets cost the WAN their outer frame: 5,150 packets/s with 96 bytes of inner
+/// packet are 7 Mbit/s of WAN frames (170 bytes), but only 4.5 as inner ones (110), so a shaper
+/// of 5 Mbit/s that charges those lets all of them through.
+fn shaping(net: &mut Net, c: &Clock, r: &mut Report) {
+    let shaped = shaped();
+    let pps = u64::from(shaped) * 103 / 100;
+    const INNER: usize = 96;
+    const OUTER: usize = 170;
+    const SECS: u64 = 4;
+    let mut a = Side::new(2, 3);
+    r.need("no session", a.connect(net, c));
+    r.need("no ping through the tunnel", a.ping(net, c, 1, 32, false));
+    let data = [0u8; INNER - 28];
+    for up in [true, false] {
+        println!("== {} through the tunnel", if up { "an upload" } else { "a download" });
+        let (peer, u) = ([10, 99, 0, 2], udp(20_000, 9, &data));
+        let p = if up { ip4(LAN_HOST, peer, 17, 0, &u) } else { ip4(peer, LAN_HOST, 17, 0, &u) };
+        let (t, mut sent, mut got) = (Instant::now(), 0u64, 0u64);
+        // Counted from 1 s on, past the burst.
+        let mut from = None;
+        while t.elapsed() < Duration::from_secs(SECS) {
+            while sent < t.elapsed().as_micros() as u64 * pps / 1_000_000 {
+                if up {
+                    let _ = net.lan.send_to(&frame(ROUTER_LAN, 0x0800, &p), &net.lan_to);
+                } else {
+                    let m = a.data(&p, c);
+                    net.send(a.host, 0, &m, false);
+                }
+                sent += 1;
+            }
+            got += net.count(up, INNER);
+            if from.is_none() && t.elapsed() > Duration::from_secs(1) {
+                from = Some((Instant::now(), got));
+            }
+        }
+        let (since, before) = from.expect("over 1 s");
+        let kbit = |n: u64, s: f64| (n as f64 * OUTER as f64 * 8.0 / 1000.0 / s) as u32;
+        let (offered, carried) = (kbit(sent, SECS as f64), kbit(got - before, since.elapsed().as_secs_f64()));
+        println!("        {offered} kbit/s of WAN frames offered, {carried} passed, {shaped} allowed");
+        r.need("too few packets sent or passed", offered > shaped * 5 / 4 && carried > shaped / 2);
+        r.check("the shaper counts the tunnel's own bytes", carried <= shaped * 21 / 20);
+    }
+}
+
 /// 25 handshakes, one each 100 ms: answered, tried. A cookie is used for the next.
 fn handshakes(a: &mut Side, net: &mut Net, c: &Clock) -> (u32, u32) {
     while net.recv(Duration::ZERO).is_some() {}
@@ -574,6 +638,10 @@ fn router_config(part: &str) {
     let key = config::WgKey(private(1));
     println!("version = 2\n\n[wan]\nmode = \"static\"\n[wan.static]\nipv4 = \"203.0.113.2/24\"\ngateway = \"203.0.113.1\"\n");
     println!("[[network]]\nname = \"lan\"\nipv4 = \"192.168.1.1/24\"\n\n[time]\nntp_servers = [\"203.0.113.1\"]\n");
+    if part == "shaping" {
+        let kbit = shaped();
+        println!("[shaping]\nup_kbit = {kbit}\ndown_kbit = {kbit}\n");
+    }
     println!("[dns]\nupstreams = [\"203.0.113.1\"]\n\n[wireguard]\nprivate_key = \"{key}\"\naddress = \"10.99.0.1/24\"\n");
     let peer = |who: u8, extra: &str| {
         let public = config::WgKey(noise::public_key(&private(who)));
@@ -581,7 +649,7 @@ fn router_config(part: &str) {
         let site = if who == 2 { ", \"192.168.50.0/24\"" } else { "" };
         println!("[[wireguard.peer]]\nname = \"p{who}\"\npublic_key = \"{public}\"\nallowed_ips = [\"10.99.0.{who}\"{site}]\n{extra}");
     };
-    if part == "packets" {
+    if part != "timers" {
         peer(2, "");
     } else {
         peer(3, "");
@@ -594,18 +662,18 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let (part, w, l) = match args[..] {
-        ["config", part @ ("packets" | "timers")] => return router_config(part),
-        [part @ ("packets" | "timers"), w, l] => (part, w.parse().expect("port"), l.parse().expect("port")),
+        ["config", part @ ("packets" | "timers" | "shaping")] => return router_config(part),
+        [part @ ("packets" | "timers" | "shaping"), w, l] => (part, w.parse().expect("port"), l.parse().expect("port")),
         _ => {
-            eprintln!("usage: wg-peer config PART | wg-peer PART WAN_PORT LAN_PORT (PART: packets, timers)");
+            eprintln!("usage: wg-peer config PART | wg-peer PART WAN_PORT LAN_PORT (PART: packets, timers, shaping)");
             std::process::exit(2);
         }
     };
     let (mut net, c, mut r) = (Net::new(w, l), Clock(Instant::now()), Report(true));
-    if part == "packets" {
-        packets(&mut net, &c, &mut r);
-    } else {
-        timers(&mut net, &c, &mut r);
+    match part {
+        "packets" => packets(&mut net, &c, &mut r),
+        "shaping" => shaping(&mut net, &c, &mut r),
+        _ => timers(&mut net, &c, &mut r),
     }
     std::process::exit(i32::from(!r.0));
 }

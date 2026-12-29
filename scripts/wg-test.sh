@@ -9,7 +9,12 @@
 #     starts a handshake; a persistent keepalive outlives the key and connects by
 #     itself; an endpoint name whose addresses change places keeps its server
 #
+#   shaping: small packets through the tunnel, more than both shapers' 5 Mbit/s (1 on an
+#     emulated CPU) allow with the tunnel's 60 bytes and less without: the WAN carries no
+#     more than that, both ways
+#
 #   scripts/wg-test.sh                            # packets
+#   WG_TEST_PART=shaping scripts/wg-test.sh
 #   WG_TEST_PART=timers scripts/wg-test.sh
 #   LEATOS_ARCH=x86_64 QEMU_SMP=4 scripts/wg-test.sh
 #   WG_TEST_FLOOD=N ...                           # handshakes/s of the flood: 30000, or 3000
@@ -23,7 +28,7 @@ CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh
 ARCH="${LEATOS_ARCH:-aarch64}"
 case "$ARCH" in aarch64 | x86_64) ;; *) echo "LEATOS_ARCH must be aarch64 or x86_64" >&2; exit 2 ;; esac
 PART="${WG_TEST_PART:-packets}"
-case "$PART" in packets | timers) ;; *) echo "WG_TEST_PART must be packets or timers" >&2; exit 2 ;; esac
+case "$PART" in packets | timers | shaping) ;; *) echo "WG_TEST_PART must be packets, timers or shaping" >&2; exit 2 ;; esac
 TARGET="$ARCH-unknown-none"
 T=20; [[ "$ARCH" == x86_64 ]] && T=60
 if [[ "$ARCH" == x86_64 && "${QEMU_ACCEL:-tcg}" == tcg || "${QEMU_ACCEL:-}" == tcg ]]; then rate=3000; else rate=30000; fi

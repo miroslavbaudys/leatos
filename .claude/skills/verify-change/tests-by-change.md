@@ -31,7 +31,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | routes, DHCP, datapath | `LAB_ROUTES=1` |
 | IPv6, DNS, services, device, datapath, zones | `LAB_IPV6=1` (also `QEMU_NIC=igb`, x86_64, `QEMU_SMP=4`, TCG) |
 | DNS, DoT, TCP, firewall, `svc` | `LAB_DOT=1` (also x86_64, TCG) |
-| WireGuard (`net/wg.rs`, `crates/proto-wg`), datapath, `svc` | `wg-test.sh` (both parts, `WG_TEST_PART=timers` takes 4 min); `LAB_WG=1` (also `LAB_PPPOE=pap`, x86_64 + `QEMU_SMP=4` + igb, TCG) and its controls |
+| WireGuard (`net/wg.rs`, `crates/proto-wg`), datapath, `svc` | `wg-test.sh` (all parts: `WG_TEST_PART=shaping`; `=timers` takes 4 min); `LAB_WG=1` (also `LAB_PPPOE=pap`, x86_64 + `QEMU_SMP=4` + igb, TCG) and its controls |
 | `svc`, services, WireGuard, DNS, NTP on a router with one NIC | `wan-only-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) and its controls |
 | DNS, zones, services | `LAB_DNS_VIEWS=1`, `dns-net-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) |
 | DNS blocking (`proto_dns::block`, `resolver`, `cache`, `net/blocklist.rs`) | `LAB_BLOCK=1` (also x86_64) and its controls `LAB_BLOCK=0`, `LAB_BLOCK_LISTS=0`, `cli-test.sh`; fuzz `dns`, `blocklist` |
@@ -48,6 +48,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | PPPoE, config apply, `svc` | `pppoe-test.sh` (also x86_64), `LAB_PPPOE=pap scripts/lab-test.sh` |
 | console saves next to the web interface: sessions, config trials | `console-test.sh` (also x86_64) and its control |
 | web interface connections, saves, trials, reboots (`mgmt.rs`, `proto_http::api`) | `mgmt-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) and its control `MGMT_TEST_EVICT=0`; fuzz `http`, `config` |
+| networks and zones applied (`Datapath::apply`), IP fragments (`fwd::frag`), receive path | `datapath-test.sh` (also x86_64, `QEMU_NIC=igb`); fuzz `fwd` |
 | networks or the WAN changed live, link placement (`LinkShared`), RAs, neighbors, multicast groups, `wan6` | `live-net-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`), smoke `boot` with `QEMU_SMP=4` (`link self-test`) |
 | the WAN's IPv6 (`net/wan6.rs`, `proto_dhcp::v6`) | `LAB_IPV6=1` (also `LAB_GUEST=1`, x86_64 igb, `LAB_PPPOE=pap`, and with `LAB_PPPOE_KICK=silent`), controls `LAB_RA_MTU=0`, `LAB_IPV6_PD=0`; fuzz `dhcp6` |
 | VLAN, config apply, `svc` | `vlan-test.sh` (also x86_64), `LAB_VLAN=848 scripts/lab-test.sh` |

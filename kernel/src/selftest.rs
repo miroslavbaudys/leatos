@@ -194,7 +194,18 @@ fn ecn_self_test() {
     assert_eq!(v.traffic_class(ect6.data()), 0xb8 | 0b11, "CE set, DSCP preserved");
     assert_eq!(ect6.data()[wire::ETH_HDR + 1] & 0x0f, 0x0a, "flow label untouched");
     assert!(!frame6(0xb8).mark_ce(), "Not-ECT IPv6 must not be marked");
-    println!("  ecn self-test   : ok (IPv4 ECT(0) and IPv6 ECT(1) -> CE, checksum and flow label kept; Not-ECT refused)");
+    // The same behind a network's VLAN tag, which a frame has in the queue.
+    for (mut p, ect) in [(frame(0b10), true), (frame6(0b01), true), (frame(0), false), (frame6(0), false)] {
+        p.push_vlan(20);
+        assert_eq!(p.mark_ce(), ect, "tagged: marked if ECN-capable");
+        p.pop_vlan();
+        let f = p.data();
+        let tos = wire::Ipv4View::parse(f, wire::ETH_HDR)
+            .map(|v| v.tos(f))
+            .or_else(|| wire::Ipv6View::parse(f, wire::ETH_HDR).map(|v| v.traffic_class(f)));
+        assert_eq!(tos, Some(if ect { 0b11 } else { 0 }), "tagged: CE, the header still valid");
+    }
+    println!("  ecn self-test   : ok (IPv4 ECT(0) and IPv6 ECT(1) -> CE, tagged too, checksum and flow label kept; Not-ECT refused)");
 }
 
 /// A constant holding a pointer: in a position-independent kernel it lives
@@ -802,13 +813,11 @@ pub async fn forward_bench(rounds: usize) {
                                 dst_host_hash: class.dst_host_hash,
                                 dscp: class.dscp,
                                 ecn_capable: class.ecn_capable,
-                                wire_len: len as u32,
                                 is_pure_ack: class.is_pure_ack,
                                 ingress_if: ifx,
                                 ..Default::default()
                             };
                             b.push_vlan(10);
-                            b.meta.wire_len += wire::VLAN_HDR as u32;
                         }
                         held.push(b);
                     }
@@ -932,14 +941,13 @@ pub async fn forward_bench(rounds: usize) {
     let mut b = PacketBuf::alloc().expect("fwd bench: pool");
     for f in 0..FLOWS {
         for (dir, ifx, h) in [(0, 1u8, &out[f]), (1, 0u8, &back[f])] {
-            if let Verdict::Forward { len, class, .. } = process(&mut fw, now_ms(), ifx, h, &mut b) {
+            if let Verdict::Forward { class, .. } = process(&mut fw, now_ms(), ifx, h, &mut b) {
                 metas[dir].push(PacketMeta {
                     flow_hash: class.flow_hash,
                     src_host_hash: class.src_host_hash,
                     dst_host_hash: class.dst_host_hash,
                     dscp: class.dscp,
                     ecn_capable: class.ecn_capable,
-                    wire_len: (len + wire::VLAN_HDR) as u32,
                     is_pure_ack: class.is_pure_ack,
                     ingress_if: ifx,
                     ..Default::default()

@@ -813,6 +813,8 @@ direction moved under 1 Mbit/s.
   save), back to DHCP; x86_64 also step 6: PPPoE again, then the ACPI power button over the QEMU
   monitor (`system_powerdown`): PADT, the ISP ends the session, ACPI S5, QEMU exits. Negative
   controls `PPPOE_TEST_SKIP_SAVE=1`, `PPPOE_TEST_POWER_ARGS=power_button=0` (step 6 fails).
+  A last boot is rebooted while an upload keeps the NIC's queue full (QEMU's virtio-net sending
+  every 10 ms): the ISP still gets the PADT (before 2026-12-29 it was lost, and logged as sent).
 - `scripts/vlan-test.sh` (also `LEATOS_ARCH=x86_64`): WAN VLAN changed live through the CLI (lease
   lost when tagged against slirp, regained when untagged; shaper overhead +4 B and back), then a
   static WAN live (10.0.2.50 on slirp, the gateway pings answer) and back to DHCP. Negative control
@@ -833,6 +835,16 @@ direction moved under 1 Mbit/s.
   Negative control `LIVE_NET_SKIP_SAVE=1`. On the code before the fixes (2026-12-28) the last-RA
   checks fail with one core (with 4 it depends on timing), the new networks' with `QEMU_SMP=4`, the
   gateway checks always; the taken subnet has no route and the advertisements take 36 MiB.
+- `scripts/datapath-test.sh` (four cores by default; also `LEATOS_ARCH=x86_64`, `QEMU_NIC=igb`):
+  what the datapath may let through for a moment, on the wire (`scripts/lab/datapath-peer.py`). A
+  guest's IP fragment with another network's source address does not join that host's datagram
+  when it comes before the first one, and a false first one does not end it. With 60,000 tracked
+  connections and a flood from the guest VLAN: a zone removed (the others get new numbers) lets no
+  packet through with the old zone's rights, a network removed with a trusted one in its slot in
+  the same save none as the new network's. Controls inside: the host's own fragments pass, the
+  trusted network reaches the LAN. Before the fixes (2026-12-29) every one of these fails, about
+  90 and 280 packets of 220,000 got through. INVALID when a change was not applied live or the
+  flood was too small.
 - `scripts/dns-net-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_SMP=4`, `QEMU_NIC=igb`): DNS on
   several networks, every frame read by `scripts/lab/dns-net-peer.py`: an answer counts only on the
   VLAN, at the MAC and from the address it was asked on. A `[[route]]` through one network lies
@@ -847,7 +859,9 @@ direction moved under 1 Mbit/s.
   the tunnel address (control: the peer itself), a message in fragments is counted, a flood of
   30,000 handshakes/s (3,000 on an emulated CPU, `WG_TEST_FLOOD`) from one address with a valid
   cookie leaves another peer at least 80 % of its own, malformed inner packets under an outer
-  congestion mark crash nothing. `WG_TEST_PART=timers` (4 min): after 180 s a packet starts a
+  congestion mark crash nothing. `WG_TEST_PART=shaping`:
+  7 Mbit/s of small packets through the tunnel, both ways, at a shaper of 5: no more leave (before
+  2026-12-29 all of them). `WG_TEST_PART=timers` (4 min): after 180 s a packet starts a
   handshake, a persistent keepalive connects by itself and outlives the key, a name's addresses in
   another order change nothing, a new address gets a handshake. INVALID without the flood, the
   keepalives or the lookups. Before the fixes (2026-12-28) every one of these checks failed.

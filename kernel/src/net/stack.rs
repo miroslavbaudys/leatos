@@ -958,6 +958,10 @@ fn poll_links(ports: &[Port], sh: &Shared) {
     }
 }
 
+/// How long the last PPPoE frame waits for a place in the NIC's ring: 48 KB
+/// (virtio's limit) take 40 ms at 10 Mbit/s.
+const PADT_WAIT_MS: u32 = 100;
+
 /// The datapath's control task `dp_ctl`: control messages from the
 /// services (networks, WAN, reboot / power-off / new kernel), the
 /// forwarder's housekeeping and the status snapshot, the link poll once a
@@ -981,13 +985,27 @@ pub async fn run_ctl(ports: &'static [Port], sh: &'static Shared, dp: SharedData
             // End the PPPoE session first, so the ISP does not keep
             // (and bill, or refuse a new login for) a stale one.
             if let Some(pkt) = sh.ports.first().and_then(datapath::padt) {
-                if let Some(dev) = ports[0].dev.lock().as_mut() {
-                    dev.reap_tx();
-                    let _ = dev.transmit(pkt);
+                // The NIC to ourselves: `dp_up` would fill every place an
+                // upload leaves in its ring.
+                let mut dev = ports[0].dev.lock().take();
+                let mut sent = false;
+                if let Some(dev) = dev.as_mut() {
+                    for _ in 0..PADT_WAIT_MS {
+                        dev.reap_tx();
+                        if dev.can_transmit() {
+                            break;
+                        }
+                        timer::sleep(Duration::from_millis(1)).await;
+                    }
+                    sent = dev.can_transmit() && dev.transmit(pkt).is_ok();
                     dev.kick_tx();
                 }
                 timer::sleep(Duration::from_millis(20)).await;
-                println!("  net {}       : PPPoE session ended (PADT)", ports[0].name);
+                if sent {
+                    println!("  net {}       : PPPoE session ended (PADT)", ports[0].name);
+                } else {
+                    println!("  net {}       : PPPoE session not ended: the NIC sends nothing", ports[0].name);
+                }
             }
             // Quiesce: dropping the NICs resets them (no more DMA); the
             // other direction then parks. The other virtio devices too:

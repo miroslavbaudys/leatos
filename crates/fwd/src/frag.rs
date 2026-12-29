@@ -20,7 +20,8 @@
 //! could overwrite the flags the firewall checked).
 //!
 //! One table per ingress port: a datagram's fragments arrive on one port,
-//! so each datapath direction owns its table without sharing it.
+//! so each datapath direction owns its table without sharing it. The
+//! link (network) is part of a datagram's key.
 //!
 //! IPv6 the same way (docs/ipv6.md step 2c): a datagram is (source,
 //! destination, Fragment header ID); the first fragment must hold the
@@ -50,6 +51,9 @@ pub const PARK_MS: u64 = 250;
 /// One IPv4 datagram: the fields its fragments share (RFC 791).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Key4 {
+    /// The link it came in on: networks share a port, and a host on one must
+    /// not add to (or end) another's datagram with its source address.
+    pub link: IfIndex,
     pub src: Ipv4Addr,
     pub dst: Ipv4Addr,
     pub proto: u8,
@@ -59,6 +63,8 @@ pub struct Key4 {
 /// One IPv6 datagram (RFC 8200 §4.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Key6 {
+    /// As [`Key4::link`].
+    pub link: IfIndex,
     pub src: Ipv6Addr,
     pub dst: Ipv6Addr,
     pub id: u32,
@@ -95,12 +101,12 @@ fn min_l4(proto: u8) -> usize {
     }
 }
 
-/// Classify an Ethernet frame. Cheap for the common case: a frame that is
+/// Classify an Ethernet frame from link `link`. Cheap for the common case: a frame that is
 /// not an IPv4 fragment is decided from the flags field alone.
-pub fn classify(frame: &[u8]) -> Kind {
+pub fn classify(link: IfIndex, frame: &[u8]) -> Kind {
     match wire::ethertype(frame) {
         Some(ETHERTYPE_IPV4) => {}
-        Some(ETHERTYPE_IPV6) => return classify6(frame),
+        Some(ETHERTYPE_IPV6) => return classify6(link, frame),
         _ => return Kind::Whole,
     }
     // MF or a nonzero offset (DF alone is not a fragment).
@@ -112,6 +118,7 @@ pub fn classify(frame: &[u8]) -> Kind {
         return Kind::Whole; // malformed: the forwarder counts it
     };
     let key = Key::V4(Key4 {
+        link,
         src: v.src(frame),
         dst: v.dst(frame),
         proto: v.proto,
@@ -127,7 +134,7 @@ pub fn classify(frame: &[u8]) -> Kind {
 
 /// [`classify`] for IPv6: cheap unless an extension header follows the
 /// fixed one (a Fragment header may only sit behind those).
-fn classify6(frame: &[u8]) -> Kind {
+fn classify6(link: IfIndex, frame: &[u8]) -> Kind {
     if !frame.get(ETH_HDR + 6).is_some_and(|nh| matches!(nh, 0 | 43 | 44 | 60)) {
         return Kind::Whole;
     }
@@ -137,7 +144,7 @@ fn classify6(frame: &[u8]) -> Kind {
     if !v.is_fragment {
         return Kind::Whole; // none, or atomic
     }
-    let key = Key::V6(Key6 { src: v.src(frame), dst: v.dst(frame), id: v.frag_id });
+    let key = Key::V6(Key6 { link, src: v.src(frame), dst: v.dst(frame), id: v.frag_id });
     match v.frag_offset {
         // The header chain ended at an upper-layer header; it must be whole.
         0 if !matches!(v.proto, PROTO_TCP | PROTO_UDP | PROTO_ICMPV6) || v.l4_len < min_l4(v.proto) => Kind::Bad,
@@ -349,6 +356,7 @@ mod tests {
 
     fn key4(id: u16) -> Key4 {
         Key4 {
+            link: 1,
             src: Ipv4Addr::new(192, 168, 1, 100),
             dst: Ipv4Addr::new(203, 0, 113, 1),
             proto: PROTO_UDP,
@@ -401,24 +409,24 @@ mod tests {
     #[test]
     fn classify_kinds() {
         let k = key(0x1234);
-        assert_eq!(classify(&frame(PROTO_UDP, 0, 8)), Kind::Whole);
-        assert_eq!(classify(&frame(PROTO_UDP, 0x4000, 8)), Kind::Whole, "DF alone");
-        assert_eq!(classify(&frame(PROTO_UDP, 0x2000, 8)), Kind::First(k));
-        assert_eq!(classify(&frame(PROTO_UDP, 185, 8)), Kind::Later(k));
-        assert_eq!(classify(&frame(PROTO_UDP, 0x2000 | 185, 8)), Kind::Later(k));
+        assert_eq!(classify(1, &frame(PROTO_UDP, 0, 8)), Kind::Whole);
+        assert_eq!(classify(1, &frame(PROTO_UDP, 0x4000, 8)), Kind::Whole, "DF alone");
+        assert_eq!(classify(1, &frame(PROTO_UDP, 0x2000, 8)), Kind::First(k));
+        assert_eq!(classify(1, &frame(PROTO_UDP, 185, 8)), Kind::Later(k));
+        assert_eq!(classify(1, &frame(PROTO_UDP, 0x2000 | 185, 8)), Kind::Later(k));
         // RFC 1858 / 3128.
-        assert_eq!(classify(&frame(PROTO_UDP, 0x2000, 4)), Kind::Bad, "no room for the ports");
-        assert_eq!(classify(&frame(PROTO_TCP, 0x2000, 16)), Kind::Bad, "no room for the flags");
-        assert_eq!(classify(&frame(PROTO_TCP, 0x2000 | 1, 8)), Kind::Bad, "overlaps the TCP flags");
-        assert!(matches!(classify(&frame(PROTO_UDP, 0x2000 | 1, 8)), Kind::Later(_)));
+        assert_eq!(classify(1, &frame(PROTO_UDP, 0x2000, 4)), Kind::Bad, "no room for the ports");
+        assert_eq!(classify(1, &frame(PROTO_TCP, 0x2000, 16)), Kind::Bad, "no room for the flags");
+        assert_eq!(classify(1, &frame(PROTO_TCP, 0x2000 | 1, 8)), Kind::Bad, "overlaps the TCP flags");
+        assert!(matches!(classify(1, &frame(PROTO_UDP, 0x2000 | 1, 8)), Kind::Later(_)));
         // Not IPv4 / broken header: the forwarder's business.
         let mut arp = frame(PROTO_UDP, 0x2000, 8);
         arp[12..14].copy_from_slice(&[0x08, 0x06]);
-        assert_eq!(classify(&arp), Kind::Whole);
+        assert_eq!(classify(1, &arp), Kind::Whole);
         let mut bad = frame(PROTO_UDP, 0x2000, 8);
         bad[ETH_HDR + 10] ^= 1;
-        assert_eq!(classify(&bad), Kind::Whole);
-        assert_eq!(classify(&[0u8; 20]), Kind::Whole);
+        assert_eq!(classify(1, &bad), Kind::Whole);
+        assert_eq!(classify(1, &[0u8; 20]), Kind::Whole);
     }
 
     #[test]
@@ -440,6 +448,25 @@ mod tests {
         assert_eq!(t.lookup(&key(MAX_ENTRIES as u16), 70), Some(Lookup::Drop));
         assert_eq!(t.stats.evicted, 1);
         assert!(t.entries.len() <= MAX_ENTRIES);
+    }
+
+    /// Two networks on one port: the same datagram, by its header, from
+    /// both.
+    #[test]
+    fn links_do_not_share_datagrams() {
+        let mut t: Table<u32> = Table::new();
+        let wan = Ipv4Addr::new(198, 51, 100, 2);
+        let theirs = Key::V4(Key4 { link: 2, ..key4(9) });
+        assert_eq!(classify(2, &frame(PROTO_UDP, 185, 8)), Kind::Later(Key::V4(Key4 { link: 2, ..key4(0x1234) })));
+        t.park(theirs, 7, 0).unwrap();
+        t.park(key(9), 8, 0).unwrap();
+        t.record_forward(key(9), 0, decision(wan), 1).unwrap();
+        let mut out = Vec::new();
+        t.take_parked(&key(9), &mut out);
+        assert_eq!(out, [8], "only its own");
+        assert_eq!(t.lookup(&theirs, 2), None);
+        t.record_drop(theirs, 2);
+        assert_eq!(t.lookup(&key(9), 3), Some(Lookup::Forward { shard: 0, decision: decision(wan) }), "still forwarded");
     }
 
     #[test]
@@ -490,26 +517,26 @@ mod tests {
 
     #[test]
     fn classify_ipv6_kinds() {
-        let k = Key::V6(Key6 { src: "2001:db8:100::10".parse().unwrap(), dst: "2001:db8:9::1".parse().unwrap(), id: 0xabcd });
-        assert_eq!(classify(&frame6(&[], PROTO_UDP, 8)), Kind::Whole);
-        assert_eq!(classify(&frame6(&[fh(0, false, 0xabcd)], PROTO_UDP, 8)), Kind::Whole, "atomic");
-        assert_eq!(classify(&frame6(&[fh(0, true, 0xabcd)], PROTO_UDP, 8)), Kind::First(k));
-        assert_eq!(classify(&frame6(&[fh(181, true, 0xabcd)], PROTO_UDP, 8)), Kind::Later(k));
-        assert_eq!(classify(&frame6(&[fh(181, false, 0xabcd)], PROTO_UDP, 8)), Kind::Later(k));
+        let k = Key::V6(Key6 { link: 1, src: "2001:db8:100::10".parse().unwrap(), dst: "2001:db8:9::1".parse().unwrap(), id: 0xabcd });
+        assert_eq!(classify(1, &frame6(&[], PROTO_UDP, 8)), Kind::Whole);
+        assert_eq!(classify(1, &frame6(&[fh(0, false, 0xabcd)], PROTO_UDP, 8)), Kind::Whole, "atomic");
+        assert_eq!(classify(1, &frame6(&[fh(0, true, 0xabcd)], PROTO_UDP, 8)), Kind::First(k));
+        assert_eq!(classify(1, &frame6(&[fh(181, true, 0xabcd)], PROTO_UDP, 8)), Kind::Later(k));
+        assert_eq!(classify(1, &frame6(&[fh(181, false, 0xabcd)], PROTO_UDP, 8)), Kind::Later(k));
         // Behind a Destination Options header too.
         let dest = (60u8, alloc::vec![0u8; 8]);
-        assert_eq!(classify(&frame6(&[dest, fh(0, true, 0xabcd)], PROTO_UDP, 8)), Kind::First(k));
+        assert_eq!(classify(1, &frame6(&[dest, fh(0, true, 0xabcd)], PROTO_UDP, 8)), Kind::First(k));
         // RFC 7112: the first fragment holds the upper-layer header whole.
-        assert_eq!(classify(&frame6(&[fh(0, true, 1)], PROTO_UDP, 4)), Kind::Bad);
-        assert_eq!(classify(&frame6(&[fh(0, true, 1)], PROTO_TCP, 16)), Kind::Bad);
-        assert_eq!(classify(&frame6(&[fh(0, true, 1)], 59, 0)), Kind::Bad, "no upper-layer header");
-        assert_eq!(classify(&frame6(&[fh(1, true, 1)], PROTO_TCP, 8)), Kind::Bad, "overlaps the TCP flags");
+        assert_eq!(classify(1, &frame6(&[fh(0, true, 1)], PROTO_UDP, 4)), Kind::Bad);
+        assert_eq!(classify(1, &frame6(&[fh(0, true, 1)], PROTO_TCP, 16)), Kind::Bad);
+        assert_eq!(classify(1, &frame6(&[fh(0, true, 1)], 59, 0)), Kind::Bad, "no upper-layer header");
+        assert_eq!(classify(1, &frame6(&[fh(1, true, 1)], PROTO_TCP, 8)), Kind::Bad, "overlaps the TCP flags");
     }
 
     #[test]
     fn ipv6_decisions_never_clash() {
         let mut t: Table<u32> = Table::new();
-        let k = |id| Key::V6(Key6 { src: "2001:db8:100::10".parse().unwrap(), dst: "2001:db8:9::1".parse().unwrap(), id });
+        let k = |id| Key::V6(Key6 { link: 1, src: "2001:db8:100::10".parse().unwrap(), dst: "2001:db8:9::1".parse().unwrap(), id });
         let d = Decision::V6(Decision6 {
             conn: 0,
             dir: Dir::Original,

@@ -144,6 +144,10 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   → `PortShared::pppoe_session`, up/down → router-stack address + `LeaseChange`. PADT at
   reboot/upgrade/power-off from the datapath (`mgmt::Action`; `PowerOff` = the ACPI power
   button, polled by `svc` at most every 250 ms, then leases saved like a reboot).
+- `Datapath::apply` runs while other cores forward: everything a verdict depends on (zones,
+  addresses, policy, routes) changes in one locked section per shard, and a slot that moves is out
+  of `Topo` until all shards are done (`datapath-test.sh`). Fragments are keyed by link too.
+- A shaper charges `PacketBuf`'s length + `PacketMeta::wire_extra` (the tunnel's headers).
 - `services.rs` (`LanServices`) always runs: without networks (one NIC, docs/wireguard.md §12) it
   is SNTP, the resolver for the router's own lookups, and the tunnel's DNS; never index `nets[0]`.
 - `services.rs`: per network a DHCP server + DNS, one resolver/zone (the WAN's subnet passed on as

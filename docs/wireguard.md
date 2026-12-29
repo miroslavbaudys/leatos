@@ -62,8 +62,8 @@ the router's own web page and DNS over the tunnel.
   `x25519-dalek` 3, `zeroize`. Missing: `blake2` (added in step 1). The soft backends are
   pinned (`.cargo/config.toml`: no SSE in the kernel, serial curve25519
   backend).
-- Shaper accounting is per packet: `PacketMeta::wire_len` (the qdisc
-  charges it) plus the port's constant `overhead` (`shape_overhead`,
+- Shaper accounting is per packet: the frame, `PacketMeta::wire_extra` (what the tunnel
+  adds; the qdisc charges both) plus the port's constant `overhead` (`shape_overhead`,
   + 8 B PPPoE, + 4 B VLAN).
 - Input firewall: `Policy::input` per zone with a service mask
   (`fwd::forwarder::svc`); the WAN zone admits nothing but replies to the
@@ -123,8 +123,8 @@ unbound port.
   outer UDP flow. An authenticated packet from a new outer source updates
   the peer's endpoint (roaming).
 - The decrypted packet is a WAN arrival: forwarded, it goes into the WAN
-  ingress stage like any download (§3) with `wire_len` set to the
-  **outer** frame's length, since that is what used the downlink.
+  ingress stage like any download (§3), charged as the
+  **outer** frame (`wire_extra` = the difference), since that is what used the downlink.
 - Types 1–3 (handshake initiation, response, cookie reply): to `svc`
   through a bounded queue on `wg0` (drop when full), like `local_rx`;
   charged to the ingress shaper (`Batch::charge`) like other frames for
@@ -179,13 +179,15 @@ inner packet is queued and encryption happens on dequeue:
 - The shaper must charge what goes on the wire: inner length + 60 B
   (IPv4 20 + UDP 8 + WireGuard header 16 + tag 16; + 80 B with an IPv6
   outer header), plus the port's PPPoE/VLAN overhead, which the port's
-  `overhead` already adds. `PacketMeta::wire_len` exists and the qdisc
-  charges it: queueing for `wg0` sets `wire_len = inner + 60`, no qdisc
-  change.
+  `overhead` already adds. Queueing for `wg0` sets
+  `PacketMeta::wire_extra` to those 60 B and WireGuard's padding, which
+  the qdisc charges with the frame (until 2026-12-29 it charged only the
+  frame: too fast by 4 % with full packets, by half with small ones;
+  `WG_TEST_PART=shaping scripts/wg-test.sh`).
 - Downloads through the tunnel arrive encrypted on the WAN and are
   decrypted before the forwarder (§2), so the WAN ingress stage's CAKE
   hashes the inner 5-tuple and the inner hosts, like any download. It
-  charges `wire_len` = the outer frame, so the download shaper stays exact.
+  charges the outer frame (`wire_extra`, 0 again for the LAN), so the download shaper stays exact.
   LAN egress is unshaped as today.
 - Decryption happens before the ingress CAKE, so packets the ingress
   stage drops were decrypted for nothing. That is accepted: they are few
@@ -494,12 +496,12 @@ As built (step 4, 2026-11-29; `kernel/src/net/wg.rs`):
 - **Receive** as §2: the intercept after VLAN / PPPoE, inner packets RX on the tunnel's link with
   an Ethernet header to `TUNNEL_MAC`; `Batch::extra` charges the outer length to the ingress
   stage; RFC 6040 decapsulation (outer CE onto an ECN-capable inner packet).
-- **Send** as §2–§3: `Datapath::to_tunnel` (from `to_next_hop` / `to_next_hop6` when the link
-  has no port) picks the peer, marks `PacketMeta::wg_peer`, `wire_len` = inner + 60, and
-  resolves the WAN's next hop (the endpoint on the WAN's subnet, else the gateway; PPPoE: the
-  AC) through the normal neighbor / PPPoE path into the WAN qdisc; `flush_port` seals before
-  PPPoE encap (outer DSCP / ECN copied, CE as ECT(0), UDP checksum 0). Router-local traffic to
-  `wg0` and keepalives take the same path (`send_tunnel`), so counters stay in send order.
+- **Send** as §2–§3: `Datapath::to_tunnel` (from `to_next_hop` / `to_next_hop6` when the link has
+  no port) picks the peer, marks `PacketMeta::wg_peer`, `wire_extra` = the outer headers and
+  padding, and resolves the WAN's next hop (the endpoint on the WAN's subnet, else the gateway;
+  PPPoE: the AC) through the normal neighbor / PPPoE path into the WAN qdisc; `flush_port` seals
+  before PPPoE encap (outer DSCP / ECN copied, CE as ECT(0), UDP checksum 0). Router-local traffic
+  to `wg0` and keepalives take the same path (`send_tunnel`), so counters stay in send order.
 - **Control** (`Wg` in `svc`): mac1 always, mac2 when more than 8 handshake messages wait and
   for a second after; then also at most 20 messages/s per source address, bursts of 5
   (`proto_wg::limit`, counter `hs_limited`), before any X25519;
@@ -528,9 +530,9 @@ As built (step 4, 2026-11-29; `kernel/src/net/wg.rs`):
 3. A link without a port (§2): decide the `LinkShared` model and adapt
    the link → port mappings, with no behaviour change (lab-test,
    `LAB_PORTS=1`, `LAB_VLAN`). (The per-packet shaper length this step
-   used to be is already there: `PacketMeta::wire_len`.)
+   used to be is `PacketMeta::wire_extra`.)
 4. Kernel: `wg0` link, receive path in `dp_down` (inner `shard_of`, outer
-   `wire_len` into the ingress stage), encrypt-on-dequeue in `dp_up`, drop
+   length into the ingress stage), encrypt-on-dequeue in `dp_up`, drop
    reasons; `svc` handshakes, timers, key publication, roaming;
    `LAB_WG=1` with the negative controls.
 5. Web page, CLI, DNS names.

@@ -279,7 +279,7 @@ struct HkScratch {
 }
 
 /// The networks as the receive path needs them.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Topo {
     /// Per port: (VID, link) of the active links on it (VID 0 = untagged).
     port_links: Vec<Vec<(u16, IfIndex)>>,
@@ -417,7 +417,7 @@ pub fn now_ns() -> u64 {
     timer::uptime().as_nanos() as u64
 }
 
-fn meta_from(class: &Classification, ingress: IfIndex, len: usize, now: u64) -> PacketMeta {
+fn meta_from(class: &Classification, ingress: IfIndex, now: u64) -> PacketMeta {
     PacketMeta {
         egress_if: 0,
         next_hop: 0,
@@ -428,7 +428,7 @@ fn meta_from(class: &Classification, ingress: IfIndex, len: usize, now: u64) -> 
         dscp: class.dscp,
         tin: 0,
         ecn_capable: class.ecn_capable,
-        wire_len: len as u32,
+        wire_extra: 0,
         is_pure_ack: class.is_pure_ack,
         ingress_if: ingress,
         wg_peer: 0,
@@ -471,7 +471,8 @@ impl Datapath {
     /// `sh.links[0]` is the WAN, the others network slots; `initial`
     /// puts the config's networks into them ([`Self::apply`]).
     pub fn new(sh: &'static Shared, initial: Networks) -> Self {
-        let hash_key = timer::ticks() ^ 0x9e37_79b9_7f4a_7c15;
+        // Secret: who knows it can aim flows at one shard or CAKE queue.
+        let hash_key = crate::entropy::u64();
         // The router's own IPv4 identifications: keyed before its first
         // datagram (`net::local::IP_IDS`).
         crate::net::local::IP_IDS.set_key(crate::entropy::u64());
@@ -615,7 +616,38 @@ impl Datapath {
     /// connections the new firewall would not start are removed
     /// (`Forwarder::recheck`); ones through a slot that went away find no
     /// route and expire.
+    ///
+    /// Other cores forward meanwhile. A shard changes under one lock: zone
+    /// numbers mean what its policy says. A slot that changes receives
+    /// nothing from before its link changes until every shard is done, so no
+    /// frame of the old VLAN is judged as the new network's.
     pub fn apply(&self, n: Networks) {
+        let place = |i: usize| n.nets.iter().find(|x| x.link == i).map(|x| (x.port, x.vid, x.addr));
+        let moved: Vec<IfIndex> = self
+            .sh
+            .net_links()
+            .filter(|&i| {
+                let link = &self.sh.links[i];
+                let now = link.is_active().then(|| (link.port(), link.vid(), *self.addrs[i].lock()));
+                now != place(i).map(|(port, vid, addr)| (Some(port), vid, Some(addr)))
+            })
+            .map(|i| i as IfIndex)
+            .collect();
+        if !moved.is_empty() {
+            let mut t = Topo::clone(&self.topo.lock());
+            for links in &mut t.port_links {
+                links.retain(|(_, l)| !moved.contains(l));
+            }
+            let old = core::mem::replace(&mut *self.topo.lock(), alloc::sync::Arc::new(t));
+            // Batches that began with it, at most one per other core.
+            while alloc::sync::Arc::strong_count(&old) > 1 {
+                core::hint::spin_loop();
+            }
+            // Fragments held for the old networks' datagrams.
+            for f in &self.frags {
+                f.lock().expire(u64::MAX, &mut Vec::new());
+            }
+        }
         for i in self.sh.net_links() {
             let link = &self.sh.links[i];
             let want = n.nets.iter().find(|x| x.link == i);
@@ -624,21 +656,9 @@ impl Datapath {
             // A network slot is always on a port.
             let cur = link.port().unwrap_or(shared::FIRST_LAN_PORT);
             let port = want.map_or(cur, |x| x.port);
-            let changed = *self.addrs[i].lock() != addr
-                || link.vid() != vid
-                || cur != port
-                || link.is_active() != want.is_some();
-            for s in &self.shards {
-                let mut f = s.lock();
-                f.set_addr(i as IfIndex, addr);
-                f.set_zone(i as IfIndex, want.map_or(1, |x| x.zone));
-                f.set_mac(i as IfIndex, self.sh.ports[port].mac);
-                f.set_ula6(i as IfIndex, want.and_then(|x| x.ula));
-                f.set_gua6(i as IfIndex, want.and_then(|x| x.gua).map(|a| (a, 64)));
-            }
             *self.addrs[i].lock() = addr;
             link.set(want.is_some(), port, vid);
-            if changed {
+            if moved.contains(&(i as IfIndex)) {
                 self.forget_neighbors(i as IfIndex);
                 self.sh.place_gen.fetch_add(1, Ordering::Relaxed);
                 self.sh.svc_kick.signal();
@@ -647,8 +667,25 @@ impl Datapath {
         // The tunnel's link (`[wireguard]`): address, zone, MTU.
         let t = self.sh.tunnel;
         let ta = n.tunnel.map(|x| x.addr);
+        self.sh.wg.mtu_configured.store(n.tunnel.and_then(|x| x.mtu).unwrap_or(0), Ordering::Relaxed);
+        self.set_tunnel_mtu();
+        *self.addrs[t].lock() = ta;
+        self.sh.links[t].set_tunnel_active(n.tunnel.is_some());
+        let mut revoked = 0;
+        let ipv6 = crate::config::ipv6();
+        // The WAN's IPv6 (development: `wan6_ip=`, `wan6_gw=`).
+        let wan6 = crate::config::wan6();
         for s in &self.shards {
             let mut f = s.lock();
+            for i in self.sh.net_links() {
+                let want = n.nets.iter().find(|x| x.link == i);
+                let port = self.sh.links[i].port().unwrap_or(shared::FIRST_LAN_PORT);
+                f.set_addr(i as IfIndex, want.map(|x| x.addr));
+                f.set_zone(i as IfIndex, want.map_or(1, |x| x.zone));
+                f.set_mac(i as IfIndex, self.sh.ports[port].mac);
+                f.set_ula6(i as IfIndex, want.and_then(|x| x.ula));
+                f.set_gua6(i as IfIndex, want.and_then(|x| x.gua).map(|a| (a, 64)));
+            }
             f.set_addr(t as IfIndex, ta);
             f.set_zone(t as IfIndex, n.tunnel.map_or(1, |x| x.zone));
             // Peers in zones of their own (by their allowed IPs).
@@ -662,17 +699,6 @@ impl Datapath {
             }));
             f.set_client_peers(t as IfIndex, n.client_peers.clone());
             f.set_gua6(t as IfIndex, n.tunnel.and_then(|x| x.addr6));
-        }
-        self.sh.wg.mtu_configured.store(n.tunnel.and_then(|x| x.mtu).unwrap_or(0), Ordering::Relaxed);
-        self.set_tunnel_mtu();
-        *self.addrs[t].lock() = ta;
-        self.sh.links[t].set_tunnel_active(n.tunnel.is_some());
-        let mut revoked = 0;
-        let ipv6 = crate::config::ipv6();
-        // The WAN's IPv6 (development: `wan6_ip=`, `wan6_gw=`).
-        let wan6 = crate::config::wan6();
-        for s in &self.shards {
-            let mut f = s.lock();
             f.ipv6 = ipv6;
             f.set_gua6(WAN, wan6.and_then(|w| w.addr));
             f.set_mtu6(WAN, wan6.and_then(|w| w.mtu));
@@ -740,7 +766,6 @@ impl Datapath {
         };
         if let Some(tci) = tci {
             pkt.push_vlan(tci);
-            pkt.meta.wire_len += wire::VLAN_HDR as u32;
         }
         if let Some(t) = touched.get_mut(port) {
             *t = true;
@@ -821,7 +846,6 @@ impl Datapath {
             return false;
         };
         let hop = link.lock().next_hop(pkt.data());
-        pkt.meta.wire_len = pkt.len() as u32;
         pkt.meta.enqueue_ts = now_ns();
         let now = now_ms();
         let h = match hop {
@@ -887,7 +911,6 @@ impl Datapath {
         {
             pkt.set_len(n);
             pkt.data_mut().copy_from_slice(&out[..n]);
-            pkt.meta.wire_len = n as u32;
             pkt.meta.enqueue_ts = now_ns();
             let n = match (ifx == WAN, arp) {
                 (false, true) => &ARP_REPLIES,
@@ -935,7 +958,6 @@ impl Datapath {
         };
         pkt.set_len(60); // minimum Ethernet frame
         pkt.data_mut().fill(0);
-        pkt.meta.wire_len = 60;
         wire::build_arp_request(
             pkt.data_mut(),
             self.sh.ports[port].mac,
@@ -1124,7 +1146,7 @@ impl Datapath {
             }
             let len = pkt.len();
             let kind = if self.fragments && port_ix < self.frags.len() {
-                frag::classify(pkt.data())
+                frag::classify(ifx, pkt.data())
             } else {
                 FragKind::Whole
             };
@@ -1305,10 +1327,10 @@ impl Datapath {
         b: &mut Batch,
     ) {
         let t = now_ns();
-        pkt.meta = meta_from(class, ifx, pkt.len(), t);
+        pkt.meta = meta_from(class, ifx, t);
         if b.ingress {
             // Out of the tunnel: the download carried the outer frame.
-            pkt.meta.wire_len += b.extra;
+            pkt.meta.wire_extra = b.extra;
             pkt.meta.egress_if = egress;
             pkt.meta.next_hop = u128::from(u32::from(next_hop));
             // An overflow drop is charged by the shaper itself.
@@ -1333,10 +1355,10 @@ impl Datapath {
         b: &mut Batch,
     ) {
         let t = now_ns();
-        pkt.meta = meta_from(class, ifx, pkt.len(), t);
+        pkt.meta = meta_from(class, ifx, t);
         if b.ingress {
             // Out of the tunnel: the download carried the outer frame.
-            pkt.meta.wire_len += b.extra;
+            pkt.meta.wire_extra = b.extra;
             pkt.meta.egress_if = egress;
             pkt.meta.next_hop = u128::from(next_hop);
             if self.sh.ingress.lock().enqueue(pkt, t).is_err() {
@@ -1377,7 +1399,11 @@ impl Datapath {
             pkt.meta.src_host_hash = 0x5767;
             pkt.meta.dst_host_hash = 0x5700 | u16::from(slot);
         }
-        pkt.meta.wire_len = (pkt.len() as u32).saturating_sub(wire::ETH_HDR as u32) + wg::OVERHEAD + wire::ETH_HDR as u32;
+        // The outer headers and the padding (what the WAN's stage charged
+        // the packet for before is not this port's).
+        let inner = pkt.len().saturating_sub(wire::ETH_HDR);
+        let sealed = proto_wg::session::sealed_len(inner, usize::from(w.mtu.load(Ordering::Relaxed)));
+        pkt.meta.wire_extra = (sealed - inner) as u32 + wg::OVERHEAD - proto_wg::wire::TRANSPORT_OVERHEAD as u32;
         self.to_next_hop(WAN, hop, pkt, now, touched)
     }
 
@@ -1445,7 +1471,6 @@ impl Datapath {
         wire::build_ns(&mut ns, mac, wire::link_local(mac), target);
         pkt.set_len(ns.len());
         pkt.data_mut().copy_from_slice(&ns);
-        pkt.meta.wire_len = ns.len() as u32;
         self.enqueue(ifx, pkt, touched);
     }
 
@@ -1521,8 +1546,9 @@ impl Datapath {
             // One packet per lock: the neighbor and qdisc locks come after.
             let d = self.sh.ingress.lock().dequeue(now);
             match d {
-                Dequeue::Packet(p) => {
+                Dequeue::Packet(mut p) => {
                     let egress = p.meta.egress_if;
+                    p.meta.wire_extra = 0; // the download's, not the LAN's
                     if wire::ethertype(p.data()) == Some(wire::ETHERTYPE_IPV6) {
                         let next_hop = Ipv6Addr::from(p.meta.next_hop);
                         self.to_next_hop6(egress, next_hop, p, ms, touched);

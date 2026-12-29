@@ -18,6 +18,8 @@
 #      Proxmox's "Shutdown"; docs/proxmox.md step 3): PADT sent, the ISP ends
 #      the session, ACPI S5, QEMU exits by itself. Negative control:
 #      PPPOE_TEST_POWER_ARGS=power_button=0 (the button is ignored: step 6 fails)
+#   7. a second boot, unshaped, on a NIC that sends every 10 ms (its queue is full most of the
+#      time), rebooted during an upload of 100 Mbit/s: the PADT is sent all the same
 #
 #   scripts/pppoe-test.sh
 #   LEATOS_ARCH=x86_64 scripts/pppoe-test.sh
@@ -164,5 +166,29 @@ if [[ "$ARCH" == x86_64 ]]; then
 else
   echo "  [SKIP] 6. power button (x86_64 only)"
 fi
+
+echo "== 7. reboot while an upload fills the NIC's queue"
+exec 3>&-
+if [[ -n "$QPID" ]]; then kill "$QPID" 2>/dev/null || true; wait "$QPID" 2>/dev/null || true; fi
+printf 'version = 2\n[wan]\nmode = "pppoe"\n[wan.pppoe]\nusername = "leatos"\npassword = "lab-secret"\n[[network]]\nname = "lan"\nipv4 = "192.168.1.1/24"\n' >"$WORK/config.toml"
+"$CARGO_OUT"/release/leatstore put "$IMG" config "$WORK/config.toml" >/dev/null
+u=$(count "pppoe wan0 .*: up, "); p=$(count "PPPoE session ended (PADT)")
+QEMU_APPEND="shape_up=0 ntp=" QEMU_STORE="$IMG" QEMU_NET=lab LAB_LAN_PORT="$LAN_PORT" LAB_WAN_PORT="$WAN_PORT" \
+  QEMU_EXTRA="-global virtio-net-pci.tx=timer -global virtio-net-pci.x-txtimer=10000000" \
+  QEMU_ACCEL="$QEMU_ACCEL" scripts/qemu-run.sh "$WORK/leatos.elf" <"$FIFO" >>"$LOG" 2>&1 &
+QPID=$!
+exec 3>"$FIFO"
+check "session up" $((u + 1)) "pppoe wan0 .*: up, " $((T * 2))
+sleep 2
+h=$(hangups)
+python3 -I scripts/lab/udp-flood.py "$LAN_PORT" 203.0.113.1 9000 6 >"$WORK/flood" &
+PIDS+=($!); flood=$!
+sleep 1.5
+printf 'reboot\r' >&3
+check "PADT sent at shutdown" $((p + 1)) "PPPoE session ended (PADT)" "$T"
+kill "$QPID" 2>/dev/null || true; wait "$QPID" 2>/dev/null || true; QPID= # no new session to end the old one
+wait "$flood" || true
+check_isp "the ISP ended the session" $((h + 1)) "notice pppd.*Modem hangup" 8
+[[ "$(cat "$WORK/flood")" -gt 30000 ]] || fail "INVALID: only $(cat "$WORK/flood") packets uploaded"
 
 if [[ "$FAILED" == 0 ]]; then echo "PPPOE TEST ($ARCH): PASS"; else echo "PPPOE TEST ($ARCH): FAIL"; exit 1; fi

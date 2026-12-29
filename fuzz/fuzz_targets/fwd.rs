@@ -647,7 +647,7 @@ fuzz_target!(|ops: Vec<Op>| {
                 f.resize(n + TAIL + 1300, 0);
                 // A later fragment goes the way of its first one (as the
                 // datapath does it: fwd::frag).
-                if let (fwd::frag::Kind::Later(_), Some(d)) = (fwd::frag::classify(&inp), frag6) {
+                if let (fwd::frag::Kind::Later(_), Some(d)) = (fwd::frag::classify(0, &inp), frag6) {
                     let v = fw.forward_fragment(now, ifx, &mut f, n, &d);
                     check_forward6(&v, &inp, &f);
                     continue;

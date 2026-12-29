@@ -2771,7 +2771,7 @@ impl Forwarder {
         // first fragment goes on like a whole packet if it holds its L4
         // header (RFC 1858).
         if v.is_fragment
-            && (!self.fragments || v.frag_offset != 0 || !matches!(frag::classify(f), frag::Kind::First(_)))
+            && (!self.fragments || v.frag_offset != 0 || !matches!(frag::classify(ingress, f), frag::Kind::First(_)))
         {
             return if to_us {
                 self.input(now, ingress, buf, len, &v)

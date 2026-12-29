@@ -276,7 +276,6 @@ pub fn send_multicast_at(sh: &Shared, (port, tci): (usize, Option<u16>), frame: 
     // The WAN's tag too: the port may have another one by now.
     pkt.meta.port_tagged = true;
     let now = crate::net::datapath::now_ns();
-    pkt.meta.wire_len = pkt.len() as u32;
     pkt.meta.enqueue_ts = now;
     let ok = out.qdisc.lock().enqueue(pkt, now).is_ok();
     sh.tx_kick[port].signal();
@@ -465,7 +464,6 @@ pub fn send_frame(sh: &Shared, ifx: IfIndex, mut pkt: PacketBuf) -> bool {
             pkt.push_vlan(tci);
         }
         let now = crate::net::datapath::now_ns();
-        pkt.meta.wire_len = pkt.len() as u32;
         pkt.meta.enqueue_ts = now;
         let ok = sh.ports[port].qdisc.lock().enqueue(pkt, now).is_ok();
         sh.tx_kick[port].signal();

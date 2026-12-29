@@ -297,7 +297,6 @@ fn send_frame_at(sh: &Shared, (port, tci): (usize, Option<u16>), frame: &[u8]) {
         pkt.push_vlan(tci);
     }
     let now = crate::net::datapath::now_ns();
-    pkt.meta.wire_len = pkt.len() as u32;
     pkt.meta.enqueue_ts = now;
     if qdisc::Qdisc::enqueue(&mut *sh.ports[port].qdisc.lock(), pkt, now).is_ok() {
         sh.tx_kick[port].signal();

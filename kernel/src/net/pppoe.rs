@@ -202,7 +202,6 @@ impl Pppoe {
             pkt.push_vlan(tci);
         }
         pkt.meta.port_tagged = true;
-        pkt.meta.wire_len = f.len() as u32; // the shaper's overhead has the tag
         pkt.meta.enqueue_ts = now_ns;
         port.qdisc.lock().enqueue(pkt, now_ns).is_ok()
     }
