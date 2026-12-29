@@ -327,6 +327,11 @@ QEMU, `data-test.sh` (also x86_64, `QEMU_STORE_BUS=ahci`, `=nvme`; not `sd`: nee
 3. log lines written before a reboot are listed after it, in order;
 4. `install-test.sh` checks the installed disk has p3 with a valid header.
 
+Disk errors (`scripts/disk-error-test.sh`): one unreadable header copy: the other is used; an
+unreadable part of the log ring counts as empty (after 8 the ring is not used). A history that the
+disk does not read is not saved over until a restart reads it or it is deleted. After a format
+that failed, what is on the disk then goes on being used.
+
 Negative controls:
 
 - p3's headers corrupted (`leatstore corrupt`): the router boots, runs without p3, says so, the

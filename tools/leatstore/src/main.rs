@@ -503,6 +503,7 @@ fn describe(s: &SlotState) -> String {
     match s {
         SlotState::Empty => "empty".into(),
         SlotState::Corrupt => "corrupt".into(),
+        SlotState::Unreadable => "unreadable".into(),
         SlotState::Valid(h) => format!(
             "seq {} version {} {} bytes{}{}",
             h.seq,

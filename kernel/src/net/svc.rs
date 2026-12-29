@@ -720,8 +720,12 @@ async fn save_config(
 /// Carry out a management request on the store (`config` area, or
 /// `images` for a kernel). Returns
 /// a detail for the answer and, for a save, where the config now comes
-/// from (`config::source`).
-async fn store_op(
+/// from (`config::source`). On the heap (`datapart::Work`).
+fn store_op<'a>(st: &'a mut crate::store::Store, op: &'a StoreOp) -> crate::datapart::Work<'a, Result<(String, Option<String>), String>> {
+    Box::pin(store_op_now(st, op))
+}
+
+async fn store_op_now(
     st: &mut crate::store::Store,
     op: &StoreOp,
 ) -> Result<(String, Option<String>), String> {
@@ -893,7 +897,7 @@ impl LeaseStore {
                 Err(e) => println!("  leases          : stored record unreadable ({e}), starting empty"),
             },
         }
-        me.enabled = true;
+        me.enabled = !st.readonly(); // a write-protected disk: no use trying
         me.saved = me.with_absent(svc.lease_snapshot());
         me
     }
@@ -1208,8 +1212,10 @@ pub async fn run(
                 },
                 StoreOp::Unifi(act, mac, key) => unifi_op(st, &mut services, *act, *mac, *key).await.map(|()| (String::new(), None)),
                 // Long ones: DNS and DHCP are served meanwhile.
-                StoreOp::SaveImage(_) | StoreOp::LogRead(_) | StoreOp::Data(cli::StorageArg::Enlarge { yes: true }) => serve_during(store_op(st, &op), &mut hosts, &mut services, sh).await,
-                _ => store_op(st, &op).await,
+                op if matches!(op, StoreOp::SaveImage(_) | StoreOp::LogRead(_)) || matches!(op, StoreOp::Data(a) if a.writes()) => {
+                    serve_during(store_op(st, op), &mut hosts, &mut services, sh).await
+                }
+                op => store_op(st, op).await,
             };
             if let (
                 Ok((_, Some(source))),
@@ -1269,10 +1275,11 @@ pub async fn run(
             Some(CliAction::Reboot) => action = Some(crate::net::mgmt::Action::Reboot),
             Some(CliAction::Storage(arg)) => {
                 let work = crate::datapart::command(store.as_mut(), arg);
-                // Megabytes to copy: DNS and DHCP go on meanwhile.
-                let text = match arg {
-                    cli::StorageArg::Enlarge { yes: true } => serve_during(work, &mut hosts, &mut services, sh).await,
-                    _ => work.await,
+                // Megabytes to copy, or a write per MiB: DNS and DHCP go on meanwhile.
+                let text = if arg.writes() {
+                    serve_during(work, &mut hosts, &mut services, sh).await
+                } else {
+                    work.await
                 };
                 cli.storage_done(text);
             }

@@ -128,6 +128,9 @@ pub enum SlotState {
     Empty,
     /// A record that fails a check: torn or interrupted write, bit rot.
     Corrupt,
+    /// The disk did not read it (the caller's finding, never
+    /// [`check_slot`]'s): there may be a record. A write goes there first.
+    Unreadable,
     Valid(RecordHeader),
 }
 
@@ -177,6 +180,16 @@ impl AreaState {
             Slot::A => &self.a,
             Slot::B => &self.b,
         }
+    }
+
+    /// Both slots were read, and neither holds or held a record.
+    pub fn is_empty(&self) -> bool {
+        self.a == SlotState::Empty && self.b == SlotState::Empty
+    }
+
+    /// A slot did not read.
+    pub fn unreadable(&self) -> bool {
+        self.a == SlotState::Unreadable || self.b == SlotState::Unreadable
     }
 
     /// The current record: valid, schema `version <= max_version`, highest

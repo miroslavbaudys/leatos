@@ -704,6 +704,19 @@ direction moved under 1 Mbit/s.
   `POST /api/storage/data/…` with confirm; `GET /api/log/disk` holds this boot's boot log on
   the new partition; controls: confirm without a plan (409), no password (401, also for the
   log), MBR unchanged until confirmed.
+- `scripts/disk-error-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_STORE_BUS=ahci|scsi|nvme`; not
+  sd, emmc: QEMU's card hides the host's errors; `scripts/lab/disk-errors.py`): a router per case
+  on a disk with injected errors (`QEMU_STORE_FAULTS`, QEMU's blkdebug), under a minute. One
+  unreadable copy of the config: the other is used, the next save rewrites the bad one; one read
+  or write error: tried again; a save whose read-back fails is not used after a restart; an
+  unreadable traffic history is not saved over, though traffic was counted since (a LAN and a WAN
+  peer, NTP from the latter); a restart saves it once; the record of a newer kernel is the one
+  replaced; `history_days = 0` also deletes a client history that does not read; a bad block of
+  the log ring, one bad header copy of p3: used all the same; a format that fails leaves p3 in
+  use, and one repairs a p3 whose headers do not read; a write-protected disk: its settings are
+  used (a trial: those before it), a save says why not; DNS answers within 1 s while a disk of 4
+  writes/s is formatted. Every case fails if the kernel crashed. Control: with both copies
+  unreadable the router runs on defaults. The kernel before 2026-12-30 fails every other case.
 - `scripts/store-test.sh` (also `LEATOS_ARCH=x86_64`): store read at boot, config save via the web
   interface + reboot, trials (confirm, timeout, revert, kill during the trial), corruption negative
   controls. Also with `QEMU_STORE_BUS=sd` (and `STORE_MIB=4096` for SDHC), `=emmc` (and

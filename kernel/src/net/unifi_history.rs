@@ -82,6 +82,8 @@ pub struct Log<T> {
     disk: bool,
     /// The disk holds one; it is to go.
     held: bool,
+    /// It did not read: nothing is saved over it, until it is deleted.
+    unread: bool,
     wipe: bool,
     /// Read from the disk, until the time is known: it is in Unix time.
     waiting: Option<Vec<u8>>,
@@ -114,8 +116,14 @@ impl<T: Kept> Log<T> {
 
     /// At boot, or a data partition was made: what is known goes there.
     pub fn set_disk(&mut self, can: bool) {
-        (self.disk, self.held) = (can, false);
+        (self.disk, self.held, self.unread) = (can, false, false);
         (self.due_ms, self.retry_ms) = (FIRST_MS, 0);
+    }
+
+    /// The disk holds one that is not loaded, so deleting it is a job too;
+    /// `unread`: the disk failed, so it may be a good one.
+    pub fn held(&mut self, unread: bool) {
+        (self.held, self.unread) = (true, unread);
     }
 
     pub fn restore(&mut self, payload: Vec<u8>) {
@@ -160,7 +168,7 @@ impl<T: Kept> Log<T> {
         if self.wipe {
             return Some(Job::Wipe);
         }
-        if !last && now < self.due_ms || days == 0 || self.waiting.is_some() || !self.changed {
+        if !last && now < self.due_ms || days == 0 || self.unread || self.waiting.is_some() || !self.changed {
             return None;
         }
         let saved = self.history.save(started?);
@@ -175,6 +183,7 @@ impl<T: Kept> Log<T> {
         if ok {
             self.held = !wiped;
             self.wipe &= !wiped;
+            self.unread = false;
             self.due_ms = now + SAVE_MS;
         } else {
             self.changed |= !wiped;

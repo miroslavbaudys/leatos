@@ -113,6 +113,13 @@ const SLOW_WRITE_PAUSE: Duration = Duration::from_micros(12);
 const MMC_OCR_ARG: u32 = 0x40ff_8080;
 /// R1 card status: the last SWITCH was refused.
 const MMC_SWITCH_ERROR: u32 = 1 << 7;
+/// Errors in the card status (R1; SD Physical Layer 4.10.1, JEDEC 84-B51 6.13)
+/// of a transfer: address, block length, write protection, ECC, controller,
+/// general. The card clears them when it has reported them.
+const CARD_ERRORS: u32 = 1 << 30 | 1 << 29 | 1 << 26 | 1 << 21 | 1 << 20 | 1 << 19;
+/// Out of range: the card may also set it when a transfer ends with its last
+/// block, so it counts only in the answer to the read or write command.
+const CARD_OUT_OF_RANGE: u32 = 1 << 31;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -124,6 +131,8 @@ pub enum Error {
     /// The controller reported errors (error interrupt status bits).
     Controller(u16),
     Timeout(&'static str),
+    /// The card reported errors in its status (R1).
+    Card(u32),
     BadRequest,
     ReadOnly,
 }
@@ -145,6 +154,9 @@ pub struct Sdhci {
     /// SDHC/SDXC: block addresses; SDSC: byte addresses.
     block_addressing: bool,
     sectors: u64,
+    /// What the response register of an automatic CMD12 held before the
+    /// first one: a controller that still shows it does not report them.
+    no_stop_response: u32,
     readonly: bool,
     /// An operation started and did not finish (its caller was dropped).
     in_progress: bool,
@@ -192,6 +204,7 @@ impl Sdhci {
             rca: 0,
             block_addressing: false,
             sectors: 0,
+            no_stop_response: 0,
             readonly: true,
             in_progress: false,
             desc: String::new(),
@@ -294,6 +307,7 @@ impl Sdhci {
             .await
             .map_err(|_| Error::Init("CMD9"))?;
         self.sectors = csd_sectors(&csd).ok_or(Error::Init("CSD"))?;
+        self.no_stop_response = csd[3]; // the last long answer
         self.cmd(7, self.rca << 16, R1B, 0)
             .await
             .map_err(|_| Error::Init("CMD7"))?;
@@ -360,6 +374,7 @@ impl Sdhci {
             .cmd(9, self.rca << 16, R2, 0)
             .await
             .map_err(|_| Error::Init("CMD9"))?;
+        self.no_stop_response = csd[3]; // the last long answer
         self.cmd(7, self.rca << 16, R1B, 0)
             .await
             .map_err(|_| Error::Init("CMD7"))?;
@@ -605,7 +620,8 @@ impl Sdhci {
 
     async fn read_inner(&mut self, lba: u64, sectors: usize) -> Result<Vec<u8>, Error> {
         let (index, addr, mode) = self.start(lba, sectors, true);
-        self.cmd(index, addr, R1 | DATA_PRESENT, mode).await?;
+        let r = self.cmd(index, addr, R1 | DATA_PRESENT, mode).await?;
+        card_ok(r[0], CARD_ERRORS | CARD_OUT_OF_RANGE)?;
         let mut out = Vec::with_capacity(sectors * SECTOR);
         for _ in 0..sectors {
             self.wait_int(INT_BUF_READ_READY, READ_TIMEOUT, "read data")
@@ -643,7 +659,8 @@ impl Sdhci {
 
     async fn write_inner(&mut self, lba: u64, data: &[u8]) -> Result<(), Error> {
         let (index, addr, mode) = self.start(lba, data.len() / SECTOR, false);
-        self.cmd(index, addr, R1 | DATA_PRESENT, mode).await?;
+        let r = self.cmd(index, addr, R1 | DATA_PRESENT, mode).await?;
+        card_ok(r[0], CARD_ERRORS | CARD_OUT_OF_RANGE)?;
         for block in data.chunks(SECTOR) {
             self.wait_int(INT_BUF_WRITE_READY, WRITE_TIMEOUT, "write buffer")
                 .await?;
@@ -653,8 +670,21 @@ impl Sdhci {
         }
         // Signalled once the card left busy (programmed the data).
         self.wait_int(INT_XFER_COMPLETE, WRITE_TIMEOUT, "write complete")
-            .await
+            .await?;
+        // Whether it could: the controller does not look. After several
+        // blocks the answer to its own CMD12 had the errors, and cleared them.
+        let stop = self.regs.read32(RESP + 12);
+        if data.len() > SECTOR && stop != self.no_stop_response {
+            card_ok(stop, CARD_ERRORS)?;
+        }
+        let st = self.cmd(13, self.rca << 16, R1, 0).await?;
+        card_ok(st[0], CARD_ERRORS)
     }
+}
+
+/// The card status `r1` without any of `errors`.
+fn card_ok(r1: u32, errors: u32) -> Result<(), Error> {
+    if r1 & errors == 0 { Ok(()) } else { Err(Error::Card(r1)) }
 }
 
 /// Card size in sectors from the CSD (an R2 response: bits 127:8 of the

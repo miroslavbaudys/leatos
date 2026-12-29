@@ -53,7 +53,11 @@ pub async fn load_blocklists(st: &mut Store, svc: &mut crate::net::services::Lan
 }
 
 /// A round of downloads changed the lists: save the set.
-pub async fn save_blocklists(st: &mut Store, payload: Vec<u8>) -> String {
+pub fn save_blocklists(st: &mut Store, payload: Vec<u8>) -> Work<'_, String> {
+    Box::pin(save_blocklists_now(st, payload))
+}
+
+async fn save_blocklists_now(st: &mut Store, payload: Vec<u8>) -> String {
     let t0 = Instant::now();
     let note = match st.data_write_record("blocklst", BLOCKLIST_VERSION, &payload).await {
         Ok((slot, h)) => format!(
@@ -77,9 +81,31 @@ use crate::net::traffic::{self, Job};
 
 const _: () = assert!(::traffic::saved::MAX_BYTES <= (TRAFFIC_SLOT_SECTORS as usize - 1) * config_store::SECTOR);
 
+/// What is on the disk when no history could be loaded: `None`: nothing;
+/// else whether the disk failed, so a good one may be there, which must not
+/// be saved over (or a record this kernel does not read).
+fn left(r: Result<(Option<crate::store::Record>, config_store::AreaState), crate::store::Error>, who: &str, what: &str) -> Option<bool> {
+    let (state, why) = match r {
+        Ok((_, s)) => (Some(s), String::from("disk error")),
+        Err(e) => (None, format!("{e}")),
+    };
+    if state.is_some_and(|s| s.is_empty()) {
+        return None;
+    }
+    let unread = state.is_none_or(|s| s.unreadable());
+    if unread {
+        println!("  {who}: the saved {what} cannot be read ({why}): none is saved until a restart reads it");
+    }
+    Some(unread)
+}
+
 /// At boot, after [`boot`], and when a data partition was made: whether the
 /// history can be saved; at boot also the saved one.
-pub async fn load_traffic(st: &mut Store, at_boot: bool) {
+pub fn load_traffic(st: &mut Store, at_boot: bool) -> Work<'_, ()> {
+    Box::pin(load_traffic_now(st, at_boot))
+}
+
+async fn load_traffic_now(st: &mut Store, at_boot: bool) {
     traffic::set_disk(st.data_has_or_fits(TRAFFIC_AREA, TRAFFIC_SLOT_SECTORS));
     if !at_boot || !st.data().is_some_and(|d| d.layout.area(TRAFFIC_AREA).is_some()) {
         return;
@@ -94,13 +120,20 @@ pub async fn load_traffic(st: &mut Store, at_boot: bool) {
             rec.header.seq,
             t0.elapsed().as_millis()
         ),
-        Ok((None, _)) => {}
-        Err(e) => println!("  traffic         : reading the saved history: {e}"),
+        r => {
+            if let Some(unread) = left(r, "traffic         ", "history") {
+                traffic::held(unread);
+            }
+        }
     }
 }
 
 /// The history to the disk, or off it (deleted).
-pub async fn traffic_job(st: &mut Store, job: Job) {
+pub fn traffic_job(st: &mut Store, job: Job) -> Work<'_, ()> {
+    Box::pin(traffic_job_now(st, job))
+}
+
+async fn traffic_job_now(st: &mut Store, job: Job) {
     let t0 = Instant::now();
     let there = |st: &Store| st.data().is_some_and(|d| d.layout.area(TRAFFIC_AREA).is_some());
     let done = match &job {
@@ -126,10 +159,14 @@ pub async fn traffic_job(st: &mut Store, job: Job) {
 
 /// Before a reboot, an upgrade or a power-off.
 pub async fn traffic_flush(st: &mut Store) {
-    // A deletion that waits, then what was counted since.
+    // A deletion that waits, then what was counted since: a save is the
+    // last (`job` has one each time).
     for _ in 0..2 {
-        if let Some(job) = traffic::job(true) {
-            traffic_job(st, job).await;
+        let Some(job) = traffic::job(true) else { break };
+        let wipe = matches!(job, Job::Wipe);
+        traffic_job(st, job).await;
+        if !wipe {
+            break;
         }
     }
 }
@@ -167,18 +204,25 @@ pub async fn load_log<T: clients::Kept>(st: &mut Store, p: &Place, log: &mut cli
     }
     match st.data_read_current(p.area, p.version).await {
         Ok((Some(rec), _)) => log.restore(rec.payload),
-        Ok((None, _)) => {}
-        Err(e) => println!("  unifi           : reading the saved {}: {e}", p.what),
+        r => {
+            if let Some(unread) = left(r, "unifi           ", p.what) {
+                log.held(unread);
+            }
+        }
     }
 }
 
 /// How busy the channels were (§28), to the disk.
-pub async fn air_job(st: &mut Store, job: &clients::Job) -> bool {
-    unifi_job(st, &AIR, job).await
+pub fn air_job<'a>(st: &'a mut Store, job: &'a clients::Job) -> Work<'a, bool> {
+    unifi_job(st, &AIR, job)
 }
 
 /// The history to the disk, or off it; whether that worked.
-pub async fn unifi_job(st: &mut Store, p: &Place, job: &clients::Job) -> bool {
+pub fn unifi_job<'a>(st: &'a mut Store, p: &'a Place, job: &'a clients::Job) -> Work<'a, bool> {
+    Box::pin(unifi_job_now(st, p, job))
+}
+
+async fn unifi_job_now(st: &mut Store, p: &Place, job: &clients::Job) -> bool {
     let t0 = Instant::now();
     let there = st.data().is_some_and(|d| d.layout.area(p.area).is_some());
     let done = match job {
@@ -210,8 +254,11 @@ pub async fn load_air(st: &mut Store, air: &mut clients::AirLog, at_boot: bool) 
     }
     match st.data_read_current(AIR_AREA, AIR_VERSION).await {
         Ok((Some(rec), _)) => air.restore(rec.payload),
-        Ok((None, _)) => {}
-        Err(e) => println!("  unifi           : reading the saved use of the channels: {e}"),
+        r => {
+            if left(r, "unifi           ", AIR.what) == Some(true) {
+                air.set_disk(false);
+            }
+        }
     }
 }
 
@@ -291,7 +338,7 @@ fn log_restart() {
 
 /// Work on the store for `svc`, on the heap: its state is large, and what it takes of the
 /// services task's own frame is missing on the stack everywhere else (parsing a config).
-type Work<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub type Work<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// `storage data create|format [yes]`, `storage enlarge [yes]`, in `svc`: the text to print.
 pub fn command(store: Option<&mut Store>, arg: StorageArg) -> Work<'_, String> {
@@ -633,21 +680,27 @@ async fn write_lines(st: &mut Store, partial: bool) -> Result<bool, ()> {
 }
 
 /// `log disk N`: the saved log's last `n` lines, oldest first.
-pub async fn log_disk_text(st: &mut Store, n: usize) -> String {
+pub fn log_disk_text(st: &mut Store, n: usize) -> Work<'_, String> {
+    Box::pin(log_disk_text_now(st, n))
+}
+
+async fn log_disk_text_now(st: &mut Store, n: usize) -> String {
     if st.data().is_none() {
         return format!("error: no data partition ({})\n", st.data_note());
     }
     // Newest batches until `n` lines (or 4 MiB read).
-    let mut batches: Vec<(u64, Vec<u8>)> = Vec::new();
+    let mut batches: Vec<String> = Vec::new();
     let (mut lines, mut bytes, mut before) = (0usize, 0usize, None);
     loop {
         match st.ring_read(LOG_RING, before, LOG_BATCH).await {
             Ok((got, more)) => {
                 for (seq, p) in got {
-                    lines += p.iter().filter(|&&b| b == b'\n').count();
                     bytes += p.len();
                     before = Some(seq);
-                    batches.push((seq, p));
+                    let mut text = String::new();
+                    logfmt::render(&p, &mut text);
+                    lines += text.matches('\n').count();
+                    batches.push(text);
                 }
                 if !more || lines > n || bytes > 4 << 20 {
                     break;
@@ -659,10 +712,7 @@ pub async fn log_disk_text(st: &mut Store, n: usize) -> String {
     if batches.is_empty() {
         return String::from("the saved log is empty\n");
     }
-    let mut out = String::new();
-    for (_, p) in batches.iter().rev() {
-        logfmt::render(p, &mut out);
-    }
+    let out: String = batches.iter().rev().map(String::as_str).collect();
     let all: Vec<&str> = out.split_inclusive('\n').collect();
     let from = all.len().saturating_sub(n);
     all[from..].concat()

@@ -24,6 +24,7 @@ use crate::drivers::{DISK_MAX_SECTORS as MAX_REQUEST_SECTORS, Disk, DiskError};
 use crate::executor::block_on;
 use crate::pci::Pci;
 use crate::println;
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -50,6 +51,11 @@ pub enum Error {
     Stopped(usize),
     /// The disk is not as it was when the plan was shown.
     Changed,
+    /// The disk is write-protected (an SD card's switch).
+    ReadOnly,
+    /// This, after a new record's header went out, and it could not be
+    /// taken back.
+    MaybeStored(Box<Error>),
 }
 
 impl core::fmt::Display for Error {
@@ -63,6 +69,8 @@ impl core::fmt::Display for Error {
             Error::NoData => f.write_str("no data partition in use"),
             Error::Stopped(n) => write!(f, "stopped after step {n} (enlarge_stop)"),
             Error::Changed => f.write_str("the disk changed since the plan was shown: run the command again"),
+            Error::ReadOnly => f.write_str("the disk is write-protected"),
+            Error::MaybeStored(e) => write!(f, "{e}; it may be in use after a restart all the same"),
         }
     }
 }
@@ -109,6 +117,9 @@ pub struct DataPart {
     /// a reading need no scan).
     heads: Vec<(&'static str, RingInfo, RingScan)>,
 }
+
+/// Requests that may fail in one look at a ring ([`Store::read_lossy`]).
+const MAX_BAD: u32 = 8;
 
 /// Which partition an access is for.
 #[derive(Clone, Copy)]
@@ -221,6 +232,8 @@ pub fn open(mut pci: Option<&mut Pci>, emmc: Option<crate::platform::EmmcInfo>) 
             Some(s)
         }
         None => {
+            // One that can be written first; else in the order found.
+            found.sort_by_key(|(_, s)| s.readonly());
             if found.len() > 1 {
                 note(format!(
                     "WARNING: {} stores found, using the first ({}); the boot partition should \
@@ -276,9 +289,6 @@ pub fn probe(mut disk: Disk) -> Result<(Store, String), (String, Disk)> {
         );
         return Err((why, disk));
     };
-    if disk.readonly() {
-        return Err((format!("{parts}; read-only"), disk));
-    }
     let (base, sectors) = (part.first_lba as u64, part.sectors as u64);
     if base + sectors > disk.capacity() {
         return Err((format!("{parts}; store partition extends past the disk"), disk));
@@ -291,6 +301,8 @@ pub fn probe(mut disk: Disk) -> Result<(Store, String), (String, Disk)> {
         Ok(l) => l,
         Err(e) => return Err((format!("{parts}; store header invalid ({e:?}): not formatted"), disk)),
     };
+    // A write-protected disk still has this router's settings: read them.
+    let ro = if disk.readonly() { " (write-protected: nothing can be saved)" } else { "" };
     let (data, data_note) = block_on(probe_data(&mut disk, &mbr, layout.id()));
     Ok((
         Store {
@@ -301,8 +313,21 @@ pub fn probe(mut disk: Disk) -> Result<(Store, String), (String, Disk)> {
             data,
             data_note,
         },
-        parts,
+        format!("{parts}{ro}"),
     ))
+}
+
+/// The data partition's two header copies. One that does not read is all
+/// zeros, which is no header; the error if neither does.
+async fn data_header(disk: &mut Disk, base: u64) -> Result<Vec<u8>, DiskError> {
+    let (a, b) = (disk.read(base, 1).await, disk.read(base + 1, 1).await);
+    if let (Err(_), Err(e)) = (&a, b.as_ref()) {
+        println!("  data            : neither header copy reads ({e})");
+        return b;
+    }
+    let mut out = a.unwrap_or_else(|_| alloc::vec![0; SECTOR]);
+    out.extend(b.unwrap_or_else(|_| alloc::vec![0; SECTOR]));
+    Ok(out)
 }
 
 /// The data partition after the store (docs/data-partition.md §2), if it
@@ -317,7 +342,10 @@ async fn probe_data(disk: &mut Disk, mbr: &[u8], store_id: u64) -> (Option<DataP
     if base + sectors > disk.capacity() {
         return (None, format!("data partition p{n} extends past the disk: not used"));
     }
-    let copies = match disk.read(base, 2).await {
+    if disk.readonly() {
+        return (None, format!("data partition p{n}: write-protected: not used"));
+    }
+    let copies = match data_header(disk, base).await {
         Ok(c) => c,
         Err(e) => return (None, format!("data partition p{n}: reading its header: {e}: not used")),
     };
@@ -370,6 +398,11 @@ impl Store {
         self.disk.quiesce();
     }
 
+    /// The disk takes no writes.
+    pub fn readonly(&self) -> bool {
+        self.disk.readonly()
+    }
+
     pub fn into_disk(self) -> Disk {
         self.disk
     }
@@ -415,6 +448,9 @@ impl Store {
     }
 
     async fn write_in(&mut self, part: Part, lba: u64, data: &[u8]) -> Result<(), Error> {
+        if self.disk.readonly() {
+            return Err(Error::ReadOnly);
+        }
         let at = self.range(part, lba, (data.len() / SECTOR) as u64)?;
         for (i, chunk) in data.chunks(MAX_REQUEST_SECTORS * SECTOR).enumerate() {
             let lba = at + (i * MAX_REQUEST_SECTORS) as u64;
@@ -440,15 +476,44 @@ impl Store {
         Ok(buf)
     }
 
+    /// Both slots. One the disk does not read must not cost the other: it is
+    /// [`SlotState::Unreadable`], and the next write goes there.
     async fn state_in(&mut self, part: Part, area: &Area) -> Result<(AreaState, [Vec<u8>; 2]), Error> {
-        let a = self.read_slot_in(part, area, Slot::A).await?;
-        let b = self.read_slot_in(part, area, Slot::B).await?;
-        // A kernel slot's CRC takes milliseconds: other work in between.
-        let state_a = config_store::check_slot(area, &a);
-        crate::executor::yield_now().await;
-        let state = AreaState { a: state_a, b: config_store::check_slot(area, &b) };
-        crate::executor::yield_now().await;
-        Ok((state, [a, b]))
+        let mut state = AreaState { a: SlotState::Unreadable, b: SlotState::Unreadable };
+        let mut slots = [Vec::new(), Vec::new()];
+        for (slot, buf) in [Slot::A, Slot::B].into_iter().zip(&mut slots) {
+            *buf = match self.read_slot_in(part, area, slot).await {
+                Ok(b) => b,
+                Err(Error::Disk(e)) => {
+                    println!("  store           : {} slot {} does not read: {e}", area.name(), slot_name(slot));
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            // A kernel slot's CRC takes milliseconds: other work in between.
+            let s = config_store::check_slot(area, buf);
+            *(if slot == Slot::A { &mut state.a } else { &mut state.b }) = s;
+            crate::executor::yield_now().await;
+        }
+        Ok((state, slots))
+    }
+
+    /// `sectors` sectors, those of a request that fails as zeros. An error
+    /// once `bad`, counted on, says the disk rather than a spot is bad.
+    async fn read_lossy(&mut self, part: Part, lba: u64, sectors: u64, bad: &mut u32) -> Result<Vec<u8>, Error> {
+        let mut out = Vec::with_capacity(sectors as usize * SECTOR);
+        for at in (0..sectors).step_by(MAX_REQUEST_SECTORS) {
+            let n = (sectors - at).min(MAX_REQUEST_SECTORS as u64);
+            match self.read_in(part, lba + at, n).await {
+                Ok(b) => out.extend(b),
+                Err(Error::Disk(_)) if *bad < MAX_BAD => {
+                    *bad += 1;
+                    out.resize(out.len() + n as usize * SECTOR, 0);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(out)
     }
 
     /// The current record of `name` (newest valid one with a schema version
@@ -480,6 +545,24 @@ impl Store {
             }
         });
         Ok((rec, state))
+    }
+
+    /// The newest record of `name` that is no trial, for when a trial cannot
+    /// be reverted on the disk.
+    pub async fn read_confirmed(&mut self, name: &'static str, max_version: u32) -> Result<Option<Record>, Error> {
+        let area = self.area(name)?;
+        let (mut state, mut slots) = self.state_in(Part::Store, &area).await?;
+        for s in [&mut state.a, &mut state.b] {
+            if s.valid().is_some_and(|h| h.is_trial()) {
+                *s = SlotState::Corrupt;
+            }
+        }
+        Ok(state.current(max_version).map(|(slot, header)| {
+            let mut payload = core::mem::take(&mut slots[slot_index(slot)]);
+            payload.drain(..SECTOR);
+            payload.truncate(header.len as usize);
+            Record { slot, header, payload }
+        }))
     }
 
     pub fn has_area(&self, name: &str) -> bool {
@@ -556,13 +639,24 @@ impl Store {
             self.write_in(part, plan.payload_lba, &plan.payload).await?;
             self.disk.flush().await?;
         }
-        self.write_in(part, plan.header_lba, &plan.header_sector).await?;
-        self.disk.flush().await?;
-        let back = self.read_slot_in(part, area, plan.slot).await?;
-        match config_store::check_slot(area, &back) {
-            SlotState::Valid(h) if h == plan.header => Ok((plan.slot, plan.header)),
-            _ => Err(Error::Verify),
+        let r: Result<(), Error> = async {
+            self.write_in(part, plan.header_lba, &plan.header_sector).await?;
+            self.disk.flush().await?;
+            let back = self.read_slot_in(part, area, plan.slot).await?;
+            match config_store::check_slot(area, &back) {
+                SlotState::Valid(h) if h == plan.header => Ok(()),
+                _ => Err(Error::Verify),
+            }
         }
+        .await;
+        let Err(e) = r else { return Ok((plan.slot, plan.header)) };
+        // The caller is told that nothing was saved, so the next boot must
+        // not find it: the header may be on the disk, and the newest.
+        let gone = match self.write_in(part, plan.header_lba, &[0; SECTOR]).await {
+            Ok(()) => self.disk.flush().await.is_ok(),
+            Err(_) => false,
+        };
+        Err(if gone { e } else { Error::MaybeStored(Box::new(e)) })
     }
 
     // ------------------------------------------------ the data partition
@@ -601,7 +695,9 @@ impl Store {
     }
 
     /// Write a record into blob area `name` of the data partition, as
-    /// [`Store::write_record`] does for the store.
+    /// [`Store::write_record`] does for the store. `version` is also the
+    /// newest its reader takes: with a newer kernel's record in the other
+    /// slot, the one this kernel reads is not the one replaced.
     pub async fn data_write_record(
         &mut self,
         name: &'static str,
@@ -609,7 +705,7 @@ impl Store {
         payload: &[u8],
     ) -> Result<(Slot, RecordHeader), Error> {
         let area = self.blob(name)?;
-        self.write_record_in(Part::Data, &area, version, u32::MAX, payload, 0).await
+        self.write_record_in(Part::Data, &area, version, version, payload, 0).await
     }
 
     /// Blob area `name` is there, or there is room to add it.
@@ -665,16 +761,18 @@ impl Store {
     }
 
     /// Scan ring `name`: each block's first sector, then the newest block
-    /// (docs/data-partition.md §3.3). Remembers the head for appends.
+    /// (docs/data-partition.md §3.3). Remembers the head for appends. A block
+    /// that does not read counts as empty: appends come to it and write it.
     pub async fn ring_open(&mut self, name: &'static str) -> Result<RingInfo, Error> {
         let ring = self.ring(name)?;
         let mut scan = RingScan::new(&ring);
+        let mut bad = 0;
         for b in 0..ring.blocks {
-            let s = self.read_in(Part::Data, ring.block_lba(b), 1).await?;
+            let s = self.read_lossy(Part::Data, ring.block_lba(b), 1, &mut bad).await?;
             scan.block(&ring, b, &s);
         }
         let walk = match scan.newest() {
-            Some(b) => walk_block(&ring, &self.read_in(Part::Data, ring.block_lba(b), BLOCK_SECTORS as u64).await?),
+            Some(b) => walk_block(&ring, &self.read_lossy(Part::Data, ring.block_lba(b), BLOCK_SECTORS as u64, &mut bad).await?),
             None => Vec::new(),
         };
         let head = RingHead::find(&scan, &walk);
@@ -836,7 +934,8 @@ impl Store {
         if first_lba + sectors > self.disk.capacity() {
             return Ok(Err(format!("p{} extends past the disk", p.index + 1)));
         }
-        let copies = self.disk.read(first_lba, 2).await?;
+        // One that does not read is what formatting repairs.
+        let copies = data_header(&mut self.disk, first_lba).await.unwrap_or_else(|_| alloc::vec![0; 2 * SECTOR]);
         let old = DataLayout::parse(&copies[..SECTOR], &copies[SECTOR..], sectors).ok().map(|(l, _)| l);
         let layout = match reformat_layout(sectors, self.id(), old.as_ref()) {
             Ok(l) => l,
@@ -853,8 +952,10 @@ impl Store {
             _ => return Err(Error::Changed),
         }
         self.data = None; // its rings' heads are stale from here on
-        self.format_at(Part::At(plan.first_lba, plan.sectors), &plan.layout).await?;
+        let r = self.format_at(Part::At(plan.first_lba, plan.sectors), &plan.layout).await;
+        // Also when that failed: what is there now goes on being used.
         self.reprobe_data().await?;
+        r?;
         if self.data.is_none() {
             return Err(Error::Verify);
         }
@@ -1008,12 +1109,13 @@ impl Store {
         let mut rd = RingRead::new(&scan);
         let mut out = Vec::new();
         let mut bytes = 0;
+        let mut bad = 0;
         while let Some(b) = rd.next_block() {
             if scan.head_seq(b).is_some_and(|s| s >= before) {
                 rd.skip(&scan);
                 continue;
             }
-            let blk = self.read_in(Part::Data, ring.block_lba(b), BLOCK_SECTORS as u64).await?;
+            let blk = self.read_lossy(Part::Data, ring.block_lba(b), BLOCK_SECTORS as u64, &mut bad).await?;
             let Some(walk) = rd.take(&scan, walk_block(&ring, &blk)) else { break };
             for (off, h) in walk.into_iter().rev() {
                 if h.seq >= before {
@@ -1087,6 +1189,7 @@ pub fn describe(s: &SlotState) -> String {
     match s {
         SlotState::Empty => String::from("empty"),
         SlotState::Corrupt => String::from("corrupt"),
+        SlotState::Unreadable => String::from("unreadable"),
         SlotState::Valid(h) => format!("seq {} v{} {} bytes", h.seq, h.version, h.len),
     }
 }

@@ -96,7 +96,8 @@ pub fn utc(ms: i64) -> String {
     )
 }
 
-/// A batch as text for people, appended to `out` (ending in a newline).
+/// A batch as text for people, appended to `out` (ending in a newline). Not as
+/// many lines as the payload has: its first one is not shown, others are added.
 pub fn render(payload: &[u8], out: &mut String) {
     let (info, text) = parse(payload);
     let text = String::from_utf8_lossy(text);

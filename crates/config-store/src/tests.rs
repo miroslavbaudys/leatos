@@ -394,6 +394,27 @@ fn invalid_slot_is_preferred_without_current_record() {
 /// the store holds exactly the old record until the header sector is
 /// complete, and exactly the new one after.
 #[test]
+fn a_slot_that_does_not_read_costs_only_itself() {
+    let layout = small_layout();
+    let area = *layout.area("config").unwrap();
+    let mut img = Disk::new(&layout);
+    img.save(&area, 1, &payload(100, 1));
+    let mut st = img.state(&area);
+    assert!(!st.unreadable() && !st.is_empty());
+    let (slot, h) = st.current(1).unwrap();
+    // The other slot: the current record stays, the next write goes there.
+    let bad = if slot == Slot::A { &mut st.b } else { &mut st.a };
+    *bad = SlotState::Unreadable;
+    assert_eq!(st.current(1), Some((slot, h)));
+    assert!(st.unreadable() && !st.is_empty());
+    assert_ne!(st.plan_write(&area, Some(slot), 1, &payload(10, 2)).unwrap().slot, slot);
+    // Neither: nothing to use, and not the same as nothing there.
+    let none = AreaState { a: SlotState::Unreadable, b: SlotState::Empty };
+    assert!(none.current(1).is_none() && !none.is_empty());
+    assert!(AreaState { a: SlotState::Empty, b: SlotState::Empty }.is_empty());
+}
+
+#[test]
 fn power_cut_at_every_sector_keeps_old_or_new() {
     let l = small_layout();
     let c = *l.area("config").unwrap();

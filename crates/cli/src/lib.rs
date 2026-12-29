@@ -65,6 +65,13 @@ pub enum StorageArg {
     Enlarge { yes: bool },
 }
 
+impl StorageArg {
+    /// Works on the disk for long: what writes, after its `yes`.
+    pub fn writes(&self) -> bool {
+        matches!(self, Self::Create { yes: true } | Self::Format { yes: true } | Self::Enlarge { yes: true })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockArg {
     /// The lists and counters.

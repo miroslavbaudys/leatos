@@ -478,6 +478,17 @@ For when the network is not an option: the console prompt `leatos> `.
   run over it (not data-test: QEMU wants a power-of-two eMMC, as for SD).
 - `/api/status` lists what the store probe found on each block device
   (`disks`): model, size, partitions, store or why not.
+- **Disk errors** (`scripts/disk-error-test.sh`): a request that fails is sent up to 3 times
+  within 2 s (`drivers::Disk`, with a log line). A copy that still does not read is
+  `SlotState::Unreadable`: the other copy is used, and the next save writes the bad one. A save
+  that fails after its header went out takes the header back, so that what was reported as not
+  saved is not used after a restart; if that fails too, the message says so.
+- **SD card and eMMC errors**: the controller does not look at the card status, so
+  `drivers::sdhci` does: in the answer to the read or write command, in the one to the automatic
+  CMD12, and by CMD13 after each write.
+- **A write-protected disk** (an SD card's switch) is read as any other; saving is refused with
+  the reason, the data partition is not used. A trial that cannot be marked as reverted: the
+  newest confirmed record is used. With several stores one that can be written comes first.
 - Drivers are async and run at service priority: a store write never
   blocks the datapath.
 

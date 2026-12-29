@@ -49,6 +49,9 @@ pub use nic_common::Received;
 use alloc::string::String;
 use alloc::vec::Vec;
 use alloc::{format, vec};
+use crate::println;
+use crate::timer::Instant;
+use core::time::Duration;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
@@ -350,10 +353,52 @@ impl core::fmt::Display for DiskError {
         match self {
             Self::Virtio(e) => write!(f, "virtio-blk: {e:?}"),
             Self::Scsi(e) => write!(f, "virtio-scsi: {e}"),
-            Self::Sd(e) => write!(f, "sd: {e:?}"),
+            Self::Sd(e) => write!(f, "sd: {e:x?}"),
             Self::Ahci(e) => write!(f, "ahci: {e}"),
             Self::Nvme(e) => write!(f, "nvme: {e}"),
         }
+    }
+}
+
+impl DiskError {
+    /// Whether the same request may succeed when it is sent again.
+    fn may_pass(&self) -> bool {
+        !matches!(
+            self,
+            Self::Virtio(virtio_blk::Error::BadRequest | virtio_blk::Error::ReadOnly)
+                | Self::Scsi(virtio_scsi::Error::BadRequest | virtio_scsi::Error::ReadOnly)
+                | Self::Sd(sdhci::Error::BadRequest | sdhci::Error::ReadOnly)
+                | Self::Ahci(ahci::Error::BadRequest)
+                | Self::Nvme(nvme::Error::BadRequest)
+        )
+    }
+}
+
+/// How often a request that failed is sent, and until when after the first
+/// (a disk that no longer answers takes seconds each time).
+const DISK_TRIES: u32 = 3;
+const DISK_RETRY_FOR: Duration = Duration::from_secs(2);
+
+/// The tries of one disk request.
+struct Tries {
+    n: u32,
+    since: Instant,
+}
+
+impl Tries {
+    fn new() -> Self {
+        Tries { n: 1, since: Instant::now() }
+    }
+
+    /// The request failed: whether to send it once more. Reading and
+    /// writing the same sectors again is safe.
+    fn again(&mut self, what: &str, lba: u64, e: &DiskError) -> bool {
+        let again = self.n < DISK_TRIES && e.may_pass() && self.since.elapsed() < DISK_RETRY_FOR;
+        if again {
+            println!("  disk            : {what} at LBA {lba} failed ({e}): trying again");
+            self.n += 1;
+        }
+        again
     }
 }
 
@@ -462,7 +507,18 @@ impl Disk {
         }
     }
 
+    /// Read sectors; one that fails is tried again ([`DISK_TRIES`]).
     pub async fn read(&mut self, lba: u64, sectors: usize) -> Result<alloc::vec::Vec<u8>, DiskError> {
+        let mut tries = Tries::new();
+        loop {
+            match self.read_once(lba, sectors).await {
+                Err(e) if tries.again("read", lba, &e) => {}
+                r => return r,
+            }
+        }
+    }
+
+    async fn read_once(&mut self, lba: u64, sectors: usize) -> Result<alloc::vec::Vec<u8>, DiskError> {
         match self {
             Self::Virtio(d) => d.read(lba, sectors).await.map_err(DiskError::Virtio),
             Self::Scsi(d) => d.read(lba, sectors).await.map_err(DiskError::Scsi),
@@ -472,13 +528,24 @@ impl Disk {
         }
     }
 
+    /// Write whole sectors; tried again as [`Self::read`].
     pub async fn write(&mut self, lba: u64, data: alloc::vec::Vec<u8>) -> Result<(), DiskError> {
+        let mut tries = Tries::new();
+        loop {
+            match self.write_once(lba, &data).await {
+                Err(e) if tries.again("write", lba, &e) => {}
+                r => return r,
+            }
+        }
+    }
+
+    async fn write_once(&mut self, lba: u64, data: &[u8]) -> Result<(), DiskError> {
         match self {
-            Self::Virtio(d) => d.write(lba, data).await.map_err(DiskError::Virtio),
-            Self::Scsi(d) => d.write(lba, &data).await.map_err(DiskError::Scsi),
-            Self::Sd(d) => d.write(lba, &data).await.map_err(DiskError::Sd),
-            Self::Ahci(d) => d.write(lba, &data).await.map_err(DiskError::Ahci),
-            Self::Nvme(d) => d.write(lba, &data).await.map_err(DiskError::Nvme),
+            Self::Virtio(d) => d.write(lba, data.to_vec()).await.map_err(DiskError::Virtio),
+            Self::Scsi(d) => d.write(lba, data).await.map_err(DiskError::Scsi),
+            Self::Sd(d) => d.write(lba, data).await.map_err(DiskError::Sd),
+            Self::Ahci(d) => d.write(lba, data).await.map_err(DiskError::Ahci),
+            Self::Nvme(d) => d.write(lba, data).await.map_err(DiskError::Nvme),
         }
     }
 

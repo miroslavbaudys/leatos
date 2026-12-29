@@ -45,6 +45,8 @@ static SAVE: AtomicBool = AtomicBool::new(false);
 static WIPE: AtomicBool = AtomicBool::new(false);
 /// The disk holds a history.
 static HELD: AtomicBool = AtomicBool::new(false);
+/// It did not read: nothing is saved over it, until it is deleted.
+static UNREAD: AtomicBool = AtomicBool::new(false);
 static RETRY_MS: AtomicU64 = AtomicU64::new(0);
 const RETRY_AFTER_MS: u64 = 300_000;
 
@@ -59,6 +61,14 @@ pub fn set_disk(can: bool) {
     // A new or erased partition: what is in memory goes there.
     SAVE.store(true, Ordering::Relaxed);
     RETRY_MS.store(0, Ordering::Relaxed);
+    UNREAD.store(false, Ordering::Relaxed);
+}
+
+/// The disk holds a history that is not loaded; `unread`: the disk failed, so
+/// it may be a good one.
+pub fn held(unread: bool) {
+    HELD.store(true, Ordering::Relaxed);
+    UNREAD.store(unread, Ordering::Relaxed);
 }
 
 /// At boot, before anything is counted.
@@ -84,6 +94,9 @@ pub fn job(last: bool) -> Option<Job> {
     if WIPE.load(Ordering::Relaxed) {
         return Some(Job::Wipe);
     }
+    if UNREAD.load(Ordering::Relaxed) {
+        return None;
+    }
     let mut guard = BOOK.lock();
     let book = guard.as_mut()?;
     let due = book.take_changed() | SAVE.swap(false, Ordering::Relaxed) | (last && ON.load(Ordering::Relaxed));
@@ -99,6 +112,7 @@ pub fn job_done(job: &Job, ok: bool) {
     flag.store(!ok, Ordering::Relaxed);
     if ok {
         HELD.store(matches!(job, Job::Save(_)), Ordering::Relaxed);
+        UNREAD.store(false, Ordering::Relaxed);
     } else {
         RETRY_MS.store(now_ms() + RETRY_AFTER_MS, Ordering::Relaxed);
     }

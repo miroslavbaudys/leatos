@@ -251,8 +251,9 @@ fn stored(store: Option<&mut crate::store::Store>) -> (Option<schema::Config>, S
             );
         }
         if reverted.is_some() {
-            // Erasing did not take: never boot an unconfirmable trial.
-            return (None, String::from("defaults (trial could not be reverted)"));
+            // Erasing did not take (a write-protected disk): never boot an
+            // unconfirmable trial, but the record before it.
+            break block_on(store.read_confirmed("config", schema::VERSION)).unwrap_or(None);
         }
         if let Err(e) = block_on(store.erase("config", rec.slot)) {
             println!("  config          : erasing the trial failed: {e}");

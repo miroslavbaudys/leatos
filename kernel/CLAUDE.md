@@ -193,6 +193,7 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
 
 - `Nic`: the one NIC interface the stack uses. `Disk`: the one block interface the store uses
   (`open` gives every disk of a PCI function: one, or one per AHCI port; `flush` is async).
+  `read` and `write` send a failed request again (3 times, 2 s; not what cannot pass).
 - `virtio_net.rs`: slot-owned DMA buffers, pull-based TX with a byte limit (32 frames).
   - A `Transport` wrapper: `notify` only records the queue; the driver rings the doorbell
     itself, once per batch (`kick_tx`, RX refills when the ring is empty or every 16), at

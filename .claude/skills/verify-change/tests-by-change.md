@@ -54,6 +54,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | the WAN's IPv6 (`net/wan6.rs`, `proto_dhcp::v6`) | `LAB_IPV6=1` (also `LAB_GUEST=1`, x86_64 igb, `LAB_PPPOE=pap`, and with `LAB_PPPOE_KICK=silent`), controls `LAB_RA_MTU=0`, `LAB_IPV6_PD=0`; fuzz `dhcp6` |
 | VLAN, config apply, `svc` | `vlan-test.sh` (also x86_64), `LAB_VLAN=848 scripts/lab-test.sh` |
 | store, virtio-blk, config loading, mgmt | `store-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`, `=ahci`) |
+| disk errors: `drivers::Disk`, `store.rs`, `datapart.rs`, the histories' saving | `disk-error-test.sh` (also x86_64, `QEMU_STORE_BUS=ahci`, `=scsi`, `=nvme`) |
 | SD / eMMC driver (`drivers/sdhci.rs`) | `QEMU_STORE_BUS=sd scripts/store-test.sh` (and `STORE_MIB=4096`), `QEMU_STORE_BUS=emmc` store- (also `STORE_MIB=4096`), lease-, cli-test; smoke `raspi` (control `SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus`) |
 | `pi-image.sh`, `build-image.sh`, the Pi's boot files | smoke `raspi` (needs mtools), `LEATOS_BOOT=limine` smoke, `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64` smoke |
 | AHCI driver | `QEMU_STORE_BUS=ahci` store-, lease-, cli- (also x86_64), persist-, install-test |

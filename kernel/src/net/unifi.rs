@@ -107,6 +107,8 @@ pub async fn load_keys(st: &mut Store) -> Result<Vec<Saved>, String> {
     // Any version: one that is not ours must be noticed, not written over.
     match st.read_current(saved::AREA, u32::MAX).await {
         Err(e) => Err(format!("{e}")),
+        // Their keys may be there: not to be written over.
+        Ok((None, s)) if s.unreadable() => Err(String::from("the disk does not read them")),
         Ok((None, _)) => Ok(Vec::new()),
         Ok((Some(r), _)) => saved::decode(r.header.version, &r.payload)
             .ok_or_else(|| format!("a record of version {} this kernel cannot read", r.header.version)),
