@@ -244,7 +244,8 @@ WAN via `configure_static`. `LeaseStore`: see kernel/CLAUDE.md (store).
   `proto_mdns::Reflector`, counters in `/api/status` `mdns` and CLI `status`. Also the
   discovery proxy (`[[mdns.proxy]]`, `proto_mdns::Proxy`, docs/mdns.md §9): listens on its
   `from` networks, sends its questions there; `LanServices::dns_query` offers every DNS query
-  (UDP, TCP, tunnel) to it before the resolver, held answers go out from `Mdns::step`;
+  (UDP, TCP, tunnel) to it before the resolver, with the zone's names (`in_zone`: never the
+  proxy's); held answers go out from `Mdns::step`;
   `/api/status` `mdns_proxy`, CLI `mdns dns`.
 
 ## Management: `mgmt.rs` + `mgmt.html`

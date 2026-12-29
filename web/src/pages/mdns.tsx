@@ -204,7 +204,8 @@ function ProxyStats() {
   return <>
     <h4>Counters <span class="hint">since boot</span></h4>
     <Tiles cls="four" tiles={[t("queries", "questions"), t("answered", "answered"), t("no_data", "no data"), t("held", "waited for an answer"),
-      t("mdns_queries", "asked on the network"), t("records", "records held"), t("purged", "dropped: gone"), t("foreign_addresses", "dropped: foreign address")]} />
+      t("mdns_queries", "asked on the network"), t("records", "records held"), t("purged", "dropped: gone"), t("foreign_addresses", "dropped: foreign address"),
+      ...(p.rate_limited ? [t("rate_limited", "dropped: too many")] : [])]} />
   </>;
 }
 export const renderMdnsProxyStats = island(() => $("mdnsproxystats"), () => <ProxyStats />);

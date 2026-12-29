@@ -203,7 +203,7 @@ fn host_outlives_its_srv_ttl() {
 fn miss_asks_and_holds_until_answers_settle() {
     let mut p = Proxy::new(config());
     let router: core::net::IpAddr = "fd00:1::1".parse().unwrap();
-    let out = p.dns_query_asked(0, client(), false, Some(router), V_LAN, &dns_query("_ipp._tcp.iot.home.arpa", TYPE_PTR, 9)).unwrap();
+    let out = p.dns_query_asked(0, client(), false, Some(router), V_LAN, &|_, _| false, &dns_query("_ipp._tcp.iot.home.arpa", TYPE_PTR, 9)).unwrap();
     assert!(replies(&out).is_empty(), "held");
     let q = queries(&out);
     assert_eq!(q.len(), 1);
@@ -364,7 +364,9 @@ fn bounded_cache() {
         let inst = alloc::format!("p{i}._ipp._tcp.local");
         let mut r = ptr("_ipp._tcp.local", &inst);
         r.ttl = 1000 + i;
-        p.observe(0, IOT, from(SPEAKER), &bytes(&response(vec![r], vec![])));
+        // Many devices, 20 ms apart (the rate limit).
+        let who = Ipv4Addr::new(10, 30, 0, 100 + (i % 100) as u8);
+        p.observe(u64::from(i) * 20, IOT, from(who), &bytes(&response(vec![r], vec![])));
     }
     assert_eq!(p.stats().records, MAX_RECORDS as u64);
 }
@@ -440,10 +442,13 @@ fn services_enumeration() {
 }
 
 #[test]
-fn reconfigure_forgets_but_keeps_counters() {
+fn reconfigure_keeps_counters_and_forgets_other_networks() {
     let mut p = heard();
     p.dns_query(1000, client(), false, V_LAN, &dns_query("_airplay._tcp.iot.home.arpa", TYPE_PTR, 1));
-    p.reconfigure(config());
+    // Another subnet: other devices.
+    let mut c = config();
+    c.nets[IOT].as_mut().unwrap().addr = Ipv4Addr::new(10, 31, 0, 1);
+    p.reconfigure(c);
     assert_eq!(p.stats().records, 0);
     assert_eq!(p.stats().queries, 1);
     assert!(p.takes_part(IOT) && !p.takes_part(LAN));
@@ -464,4 +469,189 @@ fn not_ours() {
     assert!(p.dns_query(0, client(), false, V_LAN, &m.to_bytes().unwrap()).is_none());
     assert!(p.dns_query(0, client(), false, V_LAN, b"\x00\x01").is_none());
     let _ = (rr("x.local", TYPE_A, 1, Rdata::raw(&[1, 2, 3, 4])), txt("x.local"), PEER);
+}
+
+// ---- what a device on either side may not do; quick negative answers ----
+
+const ROGUE: Ipv4Addr = Ipv4Addr::new(10, 30, 0, 66);
+const FE80: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+
+fn nsec(name: &str, types: &[u16]) -> Record {
+    rr(name, TYPE_NSEC, 120, Rdata { pre: vec![], name: Some(n(name)), post: nsec_bitmap(types) })
+}
+
+#[test]
+fn a_learned_host_opens_no_service() {
+    let mut p = Proxy::new(config());
+    let lure = response(vec![srv("x._ipp._tcp.local", 120, "_ssh._tcp.local")], vec![]);
+    p.observe(0, IOT, from(ROGUE), &bytes(&lure));
+    let ssh = response(vec![ptr("_ssh._tcp.local", "x._ssh._tcp.local")], vec![]);
+    p.observe(100, IOT, from(ROGUE), &bytes(&ssh));
+    assert!(p.dns_query(1000, client(), false, V_LAN, &dns_query("_ssh._tcp.iot.home.arpa", TYPE_PTR, 1)).is_none());
+    assert_eq!(p.stats().records, 0);
+}
+
+#[test]
+fn a_service_leads_nowhere_else() {
+    // Targets outside `.local` would reach the client as they are.
+    let mut p = Proxy::new(config());
+    let bad = response(vec![srv("x._ipp._tcp.local", 120, "nas.home.arpa"), ptr("_ipp._tcp.local", "nas._ssh._tcp.home.arpa")], vec![]);
+    p.observe(0, IOT, from(ROGUE), &bytes(&bad));
+    assert_eq!(p.stats().records, 0);
+}
+
+#[test]
+fn a_saved_config_keeps_the_cache_and_waiting_clients() {
+    let mut p = heard();
+    let records = p.stats().records;
+    p.dns_query(500, client(), false, V_LAN, &dns_query("Living Room._ipp._tcp.iot.home.arpa", TYPE_TXT, 9)).unwrap();
+    assert!(p.next_deadline().is_some());
+    p.reconfigure(config());
+    assert_eq!(p.stats().records, records);
+    assert_eq!(reply(&p.poll(1600)).id, 9, "the client that waited is answered");
+    let mut c = config();
+    c.rules[0].services.insert(0, svc("_hap._tcp"));
+    p.reconfigure(c.clone());
+    let m = reply(&p.dns_query(2000, client(), false, V_LAN, &dns_query("speaker.iot.home.arpa", TYPE_A, 1)).unwrap());
+    assert_eq!(m.answers.len(), 1);
+    // A service taken out: its records go, the host stays by the other.
+    c.rules[0].services = vec![svc("_ipp._tcp")];
+    p.reconfigure(c);
+    assert!(p.dns_query(3000, client(), false, V_LAN, &dns_query("_airplay._tcp.iot.home.arpa", TYPE_PTR, 1)).is_none());
+    assert!(p.stats().records < records && p.stats().records > 0);
+}
+
+#[test]
+fn no_ipv6_address_is_a_quick_answer() {
+    // The device answers an AAAA question by saying it has none: an NSEC,
+    // or its link-local address alone. The client gets that at once, and
+    // so does the next one.
+    for says in [response(vec![nsec("speaker.local", &[TYPE_A])], vec![]), response(vec![aaaa("speaker.local", FE80)], vec![])] {
+        let mut p = Proxy::new(config());
+        let all = response(vec![srv("x._ipp._tcp.local", 120, "speaker.local"), a("speaker.local", SPEAKER)], vec![]);
+        p.observe(0, IOT, from(SPEAKER), &bytes(&all));
+        let ask = |p: &mut Proxy, t: u64, qtype: u16| p.dns_query(t, client(), false, V_LAN, &dns_query("speaker.iot.home.arpa", qtype, 1)).unwrap();
+        assert_eq!(queries(&ask(&mut p, 1000, TYPE_AAAA)).len(), 1);
+        p.observe(1040, IOT, from(SPEAKER), &bytes(&says));
+        let m = reply(&p.poll(1040));
+        assert!(m.answers.is_empty() && m.authority[0].rtype == TYPE_SOA);
+        let out = ask(&mut p, 15_000, TYPE_AAAA);
+        assert!(reply(&out).answers.is_empty(), "no wait");
+        assert_eq!(queries(&out).len(), 1, "asked again behind it");
+        assert_eq!(reply(&ask(&mut p, 16_000, TYPE_A)).answers.len(), 1, "its A is not denied");
+        // An address it has after all.
+        let mut six = [0u8; 16];
+        six[..4].copy_from_slice(&[0x20, 1, 0xd, 0xb8]);
+        p.observe(17_000, IOT, from(SPEAKER), &bytes(&response(vec![aaaa("speaker.local", six)], vec![])));
+        assert_eq!(reply(&ask(&mut p, 18_000, TYPE_AAAA)).answers.len(), 1);
+    }
+}
+
+#[test]
+fn a_large_answer_leaves_out_the_extra_records_first() {
+    let mut p = Proxy::new(config());
+    for i in 0..6 {
+        let inst = alloc::format!("Lamp in room number {i}._ipp._tcp.local");
+        let host = alloc::format!("lamp-{i}.local");
+        let ip = Ipv4Addr::new(10, 30, 0, 100 + i);
+        let m = response(vec![ptr("_ipp._tcp.local", &inst), srv(&inst, 120, &host), txt(&inst), a(&host, ip)], vec![]);
+        p.observe(0, IOT, from(ip), &bytes(&m));
+    }
+    let out = p.dns_query(1000, client(), false, V_LAN, &dns_query("_ipp._tcp.iot.home.arpa", TYPE_PTR, 1)).unwrap();
+    let ProxyAction::Reply { data, .. } = &out[0] else { panic!() };
+    assert!(data.len() <= 512);
+    let m = Message::parse(data).unwrap();
+    assert_eq!((m.answers.len(), m.flags & FLAG_TC), (6, 0), "every lamp, and no reason to ask over TCP");
+    assert!(!m.additional.is_empty(), "as many of the others as fit");
+}
+
+#[test]
+fn one_device_cannot_push_out_the_others_records() {
+    let mut p = heard();
+    let records = p.stats().records as u32;
+    for i in 0..40u32 {
+        let fake = (0..25).map(|k| {
+            let mut r = ptr("_ipp._tcp.local", &alloc::format!("f{i}-{k}._ipp._tcp.local"));
+            r.ttl = u32::MAX;
+            r
+        });
+        p.observe(1000 + u64::from(i) * 100, IOT, from(ROGUE), &bytes(&response(fake.collect(), vec![])));
+    }
+    assert!(p.stats().records as u32 > records);
+    let m = reply(&p.dns_query(10_000, client(), false, V_LAN, &dns_query("speaker.iot.home.arpa", TYPE_A, 1)).unwrap());
+    assert_eq!(m.answers.len(), 1, "the speaker is still known");
+    // A TTL of 136 years: gone after 75 minutes.
+    p.poll(4_600_000);
+    assert_eq!(p.stats().records, 0);
+}
+
+#[test]
+fn a_flood_of_answers_is_limited() {
+    let mut p = Proxy::new(config());
+    for i in 0..500 {
+        let m = response(vec![ptr("_ipp._tcp.local", &alloc::format!("f{i}._ipp._tcp.local"))], vec![]);
+        p.observe(0, IOT, from(ROGUE), &bytes(&m));
+    }
+    assert!(p.stats().records <= BURST, "{} of 500 taken", p.stats().records);
+    // The network is heard again afterwards.
+    p.observe(5000, IOT, from(SPEAKER), &bytes(&announcement()));
+    assert!(p.dns_query(6000, client(), false, V_LAN, &dns_query("speaker.iot.home.arpa", TYPE_A, 1)).is_some());
+}
+
+#[test]
+fn a_client_cannot_make_the_router_flood_a_network() {
+    let mut p = heard();
+    let ask = |p: &mut Proxy, who: SocketAddr, i: usize| p.dns_query(1000, who, false, V_LAN, &dns_query(&alloc::format!("n{i}._ipp._tcp.iot.home.arpa"), TYPE_SRV, 1)).unwrap();
+    let sent: usize = (0..500).map(|i| queries(&ask(&mut p, client(), i)).len()).sum();
+    assert!((20..=100).contains(&sent), "{sent} questions for 500 names");
+    // Another client's question is still asked, and waited for.
+    let other = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(10, 10, 0, 51), 40000));
+    let out = ask(&mut p, other, 1000);
+    assert_eq!((queries(&out).len(), replies(&out).len()), (1, 0));
+}
+
+#[test]
+fn a_name_the_zone_knows_is_the_resolvers() {
+    // `speaker` is also a DHCP client's name, for the LAN's view.
+    let known = |name: &Name, view: u32| view == V_LAN && name.eq_ignore_case(&n("speaker.iot.home.arpa"));
+    let mut p = heard();
+    let ask = |p: &mut Proxy, view: u32, name: &str, qtype: u16| p.dns_query_asked(1000, client(), false, None, view, &known, &dns_query(name, qtype, 1));
+    for qtype in [TYPE_A, TYPE_AAAA, TYPE_ANY] {
+        assert!(ask(&mut p, V_LAN, "Speaker.iot.home.arpa", qtype).is_none());
+    }
+    // Its services are browsable, without mDNS's idea of its address.
+    let m = reply(&ask(&mut p, V_LAN, "_airplay._tcp.iot.home.arpa", TYPE_PTR).unwrap());
+    let extra = names(&m.additional);
+    assert!(extra.iter().any(|e| e.1 == TYPE_SRV) && !extra.iter().any(|e| matches!(e.1, TYPE_A | TYPE_AAAA)), "{extra:?}");
+    // Another view does not see the zone's name: mDNS answers.
+    assert_eq!(reply(&ask(&mut p, V_WG, "speaker.iot.home.arpa", TYPE_A).unwrap()).answers.len(), 1);
+}
+
+#[test]
+fn a_hosts_name_has_addresses_only() {
+    // Safari asks for HTTPS too: no data at once, nothing asked.
+    let mut p = heard();
+    let out = p.dns_query(1000, client(), false, V_LAN, &dns_query("speaker.iot.home.arpa", 65, 1)).unwrap();
+    let m = reply(&out);
+    assert!(m.answers.is_empty() && m.authority[0].rtype == TYPE_SOA && queries(&out).is_empty());
+}
+
+#[test]
+fn extra_record_sets_are_whole() {
+    // A host with many addresses: all of them, or none, never a part.
+    let (mut with, mut without) = (0, 0);
+    for k in 1..40u8 {
+        let mut p = Proxy::new(config());
+        let mut m = response(vec![srv("x._ipp._tcp.local", 120, "h.local")], vec![]);
+        m.answers.extend((0..k).map(|i| a("h.local", Ipv4Addr::new(10, 30, 0, 100 + i))));
+        p.observe(0, IOT, from(SPEAKER), &bytes(&m));
+        let m = reply(&p.dns_query(1000, client(), false, V_LAN, &dns_query("x._ipp._tcp.iot.home.arpa", TYPE_SRV, 1)).unwrap());
+        assert_eq!((m.answers.len(), m.flags & FLAG_TC), (1, 0));
+        match m.additional.len() {
+            0 => without += 1,
+            l if l == usize::from(k) => with += 1,
+            l => panic!("{l} of {k} addresses"),
+        }
+    }
+    assert!(with > 0 && without > 0, "{with} {without}");
 }

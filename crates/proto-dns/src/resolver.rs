@@ -552,6 +552,10 @@ impl Resolver {
         self.cfg = cfg;
     }
 
+    pub fn zone(&self) -> &Zone {
+        &self.zone
+    }
+
     pub fn zone_mut(&mut self) -> &mut Zone {
         &mut self.zone
     }

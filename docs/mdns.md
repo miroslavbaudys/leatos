@@ -83,8 +83,10 @@ multicast from the network at all (WireGuard's peers).
   before allocating.
 - `Reflector::handle(now_ms, from, src, &[u8]) -> Vec<Output>`, configured
   with `Config { nets: [Option<Net { addr, prefix_len }>], rules }`;
-  `stats(net)`, `takes_part(net)`, `reconfigure` (keeps counters, forgets
-  learned hosts).
+  `stats(net)`, `takes_part(net)`, `reconfigure` (keeps counters, and the
+  learned hosts while the network's subnet is the same and a rule names their service; until
+  2026-12-29 every saved config forgot them all, and a host was unreachable from the other network
+  until its next announcement).
 - Accept only source port 5353, a valid header, opcode 0. Legacy unicast
   queries (source port ≠ 5353, RFC 6762 §6.7) are dropped in the first
   version (they would need ID mapping and a unicast reply path).
@@ -111,6 +113,19 @@ multicast from the network at all (WireGuard's peers).
   host elsewhere (2026-12-01, `foreign_addresses`). A
   response with no allowed answer, or a query with no allowed question,
   is not sent. `_services._dns-sd._udp` (list everything) never passes.
+- **What a hostile device on the source network may not do** (2026-12-29):
+  - open a service no rule allows: an SRV target is learned only if it can be a host (in `.local`,
+    no label starting with `_`), and a learned host is good for A, AAAA and NSEC only. Before, an
+    allowed SRV with the target `_ssh._tcp.local` let that service through;
+  - lead a service elsewhere: a PTR must point at an allowed service, an SRV at a host in
+    `.local` (not `nas.home.arpa`); CNAME, NS and MX never pass;
+  - take over a `.local` name: host names said on a target network (an A / AAAA record there, kept
+    75 min, freed by a goodbye, 256 names) are not reflected to it from another network, neither
+    their records nor an SRV that leads to them, and questions for them stay there. A name not
+    heard there since the router started is not known. A device that moves to the other network
+    without a goodbye is found from the first one again after at most 75 min;
+  - push out the others' hosts: one device teaches at most 64 of the 128 (by its source address; a
+    device that forges many is not stopped, only the rate limit bounds it).
 - **Negative answers** (2026-12-07, RFC 6762 §6.1): when every A or AAAA
   record of an allowed name was removed (link-local or foreign), the copy
   gets an NSEC for the name listing the address types still in it, so the
@@ -125,6 +140,8 @@ multicast from the network at all (WireGuard's peers).
   question is its fe80 AAAA alone; the NSEC listed no type, denied the A
   too, and Safari on the LAN stalled on the name until the A came again),
   unless its A records were the ones removed.
+- Over IPv6 the list names A too, unless the device's own NSEC does not (2026-12-29: it was left
+  out, which denied an A the device has).
 - **QU bit cleared** on reflected questions: otherwise the responder
   unicasts to the router's address and that answer would need relaying.
   Queries lose their authority section (probes become plain questions, so
@@ -311,6 +328,23 @@ services = ["_hap._tcp", "_ipp._tcp"]
   outside `from` (its IPv4 subnet, its /64s; counter `foreign_addresses`):
   a device there cannot point the clients in `to` at a host elsewhere,
   such as one on their own network (2026-12-01, docs/security-audit.md).
+- **The zone first** (2026-12-29): a host name the resolver's zone has for the asking view (a DHCP
+  client, a reservation, `[[dns.host]]`, `router`) is never the proxy's, and an answer's additional
+  records leave its addresses out. Before, any device announcing a service on the host name of
+  another took its DNS name over, and a device that slept lost its own. A name the view may not see
+  in the zone is still answered from mDNS.
+- **Limits** (2026-12-29): a PTR or SRV that leads out of the rule's services or `.local` is not
+  kept, nor a CNAME; a record stays at most 75 min whatever its TTL; one device holds at most half
+  of the records and hosts, and in a full table the device with the most loses one; each network
+  is heard 50 times a second (burst 100, counter `rate_limited`); a client causes at most 10
+  multicast questions a second (burst 50), all clients 40 (burst 200), and waits for at most 32 at
+  once. Beyond that the cache alone answers.
+- **Negative answers** (2026-12-29): a host that says it has no AAAA (its NSEC, or link-local or
+  foreign addresses alone) has none for the clients: no data at once, now and while that answer's
+  TTL lasts (asked again behind it). Before, every AAAA lookup of an IPv4-only device could wait
+  the whole second. Other types of a host's name (HTTPS) get no data without a question.
+- **A saved config** keeps the cache, the hosts and the waiting clients as far as the rules and
+  subnets still allow them (before 2026-12-29: nothing).
 - **Asking**: nothing cached → the question goes out on `from` (from the
   router's address there, no known answers) and the client waits until the
   answers settle (150 ms after the first) or 1 s, then gets what came, or
@@ -323,7 +357,8 @@ services = ["_hap._tcp", "_ipp._tcp"]
 - **Answers**: PTR answers carry the instances' SRV and TXT and the
   targets' addresses; SRV targets are written uncompressed (RFC 2782); EDNS
   sizes as the resolver (512 without, ≤ 1232 over UDP, TC when larger, whole
-  over TCP).
+  over TCP). Too large with the additional records: as many whole sets of them as fit, without TC
+  (before 2026-12-29: TC and nothing else).
 - **Views**: `to` names DNS views (docs/dns-views.md), not zones: a query
   from a network or the tunnel not named is the resolver's (NXDOMAIN for
   these names, as before).
@@ -334,7 +369,7 @@ services = ["_hap._tcp", "_ipp._tcp"]
   resolver; held answers go out from `step` (its deadline in
   `next_deadline`). Counters: `/api/status` `mdns_proxy` (queries,
   answered, no_data, held, mdns_queries, purged, truncated,
-  foreign_addresses, records), the
+  foreign_addresses, rate_limited, records), the
   CLI `status` line `mdns dns`.
 - **Web page** (Firewall, "Browse over DNS", below the reflect rules): a
   row per entry (on, name, "Services on" = `from`, "Browsable from" =

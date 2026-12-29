@@ -221,12 +221,18 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
 - `proto-mdns`: mDNS across networks: whole-message parse/rebuild with raw labels and compression,
   filtered `Reflector` with rules from → to per service type, hosts learned from SRV, link-local
   addresses and addresses outside the record's network removed (`foreign_addresses`; a name
-  left without A or AAAA gets an NSEC, `wire::nsec_bitmap`), QU cleared, echo/rate/source checks;
-  docs/mdns.md. `Proxy`: discovery proxy (RFC 8766 subset, docs/mdns.md §9): DNS-SD over unicast
+  left without A or AAAA gets an NSEC, `wire::nsec_bitmap`), QU cleared, echo/rate/source checks,
+  no host name in use on the target network, no SRV / PTR that leads elsewhere;
+  docs/mdns.md §3. `shared` = what both have in common (host names, rate buckets, `make_room`: no
+  device fills a table). `Proxy`: discovery proxy (RFC 8766 subset, docs/mdns.md §9): DNS-SD over
+  unicast
   DNS in a rule's domain for DNS view bits, from an mDNS cache (TTL, cache flush, goodbyes, bounded; A / AAAA only inside `from`,
   `foreign_addresses`), questions on a miss with the
   client held ≤ 1 s, background re-asks ≤ every 10 s with POOF, answers TTL ≤ 10 s, browse
-  domains `b`/`db`/`lb._dns-sd._udp`; `Message::to_bytes_unicast` (no SRV target compression).
+  domains `b`/`db`/`lb._dns-sd._udp`, names `Known` to the resolver's zone left to it, "no AAAA"
+  remembered, asks and answers rate-limited; both keep what they learned across `reconfigure`
+  (same networks by index: the caller's promise); `Message::to_bytes_unicast` (no SRV target
+  compression).
 - `proto-tcp`: the router's own TCP (docs/own-tcp.md; the kernel has no host stack): `Socket`
   with smoltcp's API shape (listen / connect, one socket per connection, no backlog), `Tcp` = the
   sockets of one link (demultiplexing, RST for segments nobody takes, `next_deadline`), `wire`

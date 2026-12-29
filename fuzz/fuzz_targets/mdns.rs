@@ -9,6 +9,9 @@
 //! asked as unicast DNS from a view). Checks: its answers parse, are
 //! responses with the query's ID, fit the client's transport, come only
 //! for views a rule names; its questions go only to the rule's network.
+//! Neither passes on a record that leads out of `.local` (SRV, CNAME); a
+//! host name the zone knows is not answered; a config applied again
+//! breaks nothing.
 #![no_main]
 
 use arbitrary::Arbitrary;
@@ -30,6 +33,9 @@ struct Pkt {
     dns: bool,
     view: u8,
     tcp: bool,
+    /// The config is applied again first (saved, unchanged or with one
+    /// service less).
+    save: Option<bool>,
     msg: Vec<u8>,
 }
 
@@ -67,6 +73,11 @@ fn check_proxy(out: &[ProxyAction], query: Option<(&[u8], bool)>) {
     }
 }
 
+/// The zone has the hosts whose names start with `a`.
+fn known(name: &Name, _view: u32) -> bool {
+    name.labels().len() == 4 && name.labels()[0].first() == Some(&b'a')
+}
+
 fn config() -> Config {
     let net = |a, b| {
         let mut n = Net::v4(Ipv4Addr::new(192, 168, a, b), 24);
@@ -96,6 +107,15 @@ fuzz_target!(|pkts: Vec<Pkt>| {
             }
         }
         now += u64::from(p.tick);
+        if let Some(less) = p.save {
+            let (mut c, mut pc) = (config(), proxy_config());
+            if less {
+                c.rules[1].services.remove(0);
+                pc.rules[0].services.remove(0);
+            }
+            r.reconfigure(c);
+            proxy.reconfigure(pc);
+        }
         let from = usize::from(p.from % 4);
         let third = [1, 20, 30, 40][from];
         let port = if p.port { 5353 } else { 40000 };
@@ -112,7 +132,11 @@ fuzz_target!(|pkts: Vec<Pkt>| {
         };
         if p.dns {
             let view = 1u32 << (p.view % 4);
-            let out = proxy.dns_query(now, client, p.tcp, view, &p.msg);
+            let out = proxy.dns_query_asked(now, client, p.tcp, None, view, &known, &p.msg);
+            if let Ok(m) = Message::parse(&p.msg) {
+                let ours = m.questions.first().is_some_and(|q| known(&q.name, view));
+                assert!(!ours || out.is_none(), "answered a name the zone knows");
+            }
             if view & 0b101 == 0 {
                 assert!(out.is_none(), "answered a view no rule names");
             }
@@ -120,13 +144,19 @@ fuzz_target!(|pkts: Vec<Pkt>| {
         } else {
             proxy.observe(now, from, src, &p.msg);
         }
-        check_proxy(&proxy.poll(now), None);
+        check_proxy(&proxy.poll_with(now, &known), None);
         assert!(proxy.stats().records <= proto_mdns::MAX_RECORDS as u64);
         for out in r.handle(now, from, src, &p.msg) {
             assert_eq!(out.v6, src.is_ipv6(), "another family");
             assert_ne!(out.net, from, "reflected back to its own network");
             assert!(rules.iter().any(|ru| ru.from == from && ru.to.contains(&out.net)), "no rule {from} -> {}", out.net);
-            assert!(out.msg.len() <= 9000);
+            assert!(out.msg.len() <= proto_mdns::MAX_OUTPUT);
+            let m = Message::parse(&out.msg).expect("a copy parses");
+            for r in m.answers.iter().chain(&m.additional) {
+                assert!(r.rtype != 5, "a CNAME passed");
+                let to = r.rdata.name.as_ref().filter(|_| r.rtype == 33);
+                assert!(to.is_none_or(|n| n.ends_with_ignore_case(&[b"local"])), "a service leads elsewhere");
+            }
         }
     }
 });

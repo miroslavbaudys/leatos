@@ -23,7 +23,8 @@
 //! same way on its source networks: what it hears fills its cache, its
 //! questions go out like the reflector's copies (IPv4, from the router's
 //! address there), and the services task hands it DNS queries
-//! ([`Mdns::dns_query`]) before the resolver.
+//! ([`Mdns::dns_query`]) before the resolver, with what the resolver's
+//! zone knows: a DHCP client's or a reserved name is never the proxy's.
 
 use crate::config;
 use crate::net::svc::HostIf;
@@ -31,12 +32,15 @@ use crate::{println, timer};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::net::{IpAddr, SocketAddr};
-use proto_mdns::{GROUP_V4, GROUP_V6, PORT, Proxy, ProxyAction, ProxyStats, Reflector, Stats};
+use proto_mdns::{GROUP_V4, GROUP_V6, Known, PORT, Proxy, ProxyAction, ProxyStats, Reflector, Stats};
 use crate::net::local::{self, Ends};
 use crate::net::shared::Shared;
 
 /// RFC 6762 §11: TTL / hop limit 255.
 const HOP_LIMIT: u8 = 255;
+/// Datagrams taken from one network's port per step: under a flood the
+/// services task still gets to everything else.
+const MAX_PER_STEP: usize = 64;
 
 /// A network's port 5353: on which link (`net::local`, bounded queue: a
 /// storm is dropped and counted in `local.udp_dropped`), and the router's
@@ -75,6 +79,8 @@ pub struct Mdns {
     pending: Vec<Member>,
     /// A join happened in the last step.
     just_joined: bool,
+    /// The last step left datagrams waiting ([`MAX_PER_STEP`]).
+    more: bool,
     /// Bumped when `joined` changes (`net::groups` follows).
     generation: u64,
     /// Per network (`config::networks` index): its socket, while it takes
@@ -126,6 +132,7 @@ impl Mdns {
             joined: Vec::new(),
             pending: Vec::new(),
             just_joined: false,
+            more: false,
             generation: 0,
             socks: Vec::new(),
             names: Vec::new(),
@@ -135,7 +142,8 @@ impl Mdns {
     }
 
     /// Apply the current config: sockets and group memberships follow the
-    /// rules. Counters stay while the network names stay the same.
+    /// rules. Counters stay while the network names stay the same, and so
+    /// does what was heard, as far as the rules and subnets still allow it.
     pub fn reconfigure(&mut self, hosts: &mut [HostIf], links: &[usize]) {
         let nets = config::networks();
         let names: Vec<String> = nets.iter().map(|n| n.name.clone()).collect();
@@ -191,8 +199,9 @@ impl Mdns {
 
     /// Join where the datapath has caught up, then reflect what arrived
     /// since the last call and feed it to the proxy. Returns the proxy's
-    /// DNS answers that are due (the caller sends them).
-    pub fn step(&mut self, sh: &Shared) -> Vec<DnsReply> {
+    /// DNS answers that are due (the caller sends them). `known`: the names
+    /// the resolver's zone has.
+    pub fn step(&mut self, sh: &Shared, known: Known) -> Vec<DnsReply> {
         let links = &sh.links;
         self.just_joined = false;
         let mut i = 0;
@@ -208,9 +217,15 @@ impl Mdns {
             self.just_joined = true;
             self.generation += 1;
         }
+        self.more = false;
         for k in 0..self.socks.len() {
             let Some(s) = self.socks[k] else { continue };
-            while let Some(d) = local::recv(s.host as fwd::IfIndex, PORT) {
+            for n in 0.. {
+                if n == MAX_PER_STEP {
+                    self.more = true;
+                    break;
+                }
+                let Some(d) = local::recv(s.host as fwd::IfIndex, PORT) else { break };
                 let src = match d.ends {
                     Ends::V4(e) => SocketAddr::new(IpAddr::V4(e.src), e.sport),
                     Ends::V6(e) => SocketAddr::new(IpAddr::V6(e.src), e.sport),
@@ -222,7 +237,7 @@ impl Mdns {
                 }
             }
         }
-        let actions = self.proxy.poll(now_ms());
+        let actions = self.proxy.poll_with(now_ms(), known);
         self.run(sh, actions)
     }
 
@@ -259,8 +274,10 @@ impl Mdns {
     /// A DNS query from `client` to `asked` as `view` (a `proto_dns` view
     /// bit): `None` if it is not the proxy's (the resolver answers it),
     /// else the answers to send now (none while it waits for mDNS).
-    pub fn dns_query(&mut self, sh: &Shared, client: SocketAddr, tcp: bool, asked: Option<IpAddr>, view: u32, query: &[u8]) -> Option<Vec<DnsReply>> {
-        let actions = self.proxy.dns_query_asked(now_ms(), client, tcp, asked, view, query)?;
+    /// `known` as in [`Self::step`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn dns_query(&mut self, sh: &Shared, client: SocketAddr, tcp: bool, asked: Option<IpAddr>, view: u32, known: Known, query: &[u8]) -> Option<Vec<DnsReply>> {
+        let actions = self.proxy.dns_query_asked(now_ms(), client, tcp, asked, view, known, query)?;
         Some(self.run(sh, actions))
     }
 
@@ -275,9 +292,10 @@ impl Mdns {
     }
 
     /// The services task should run again soon: a join waits for the
-    /// datapath (which does not wake it), or a report waits for the poll.
+    /// datapath (which does not wake it), a report waits for the poll, or
+    /// datagrams wait.
     pub fn wants_soon(&self) -> bool {
-        !self.pending.is_empty() || self.just_joined
+        !self.pending.is_empty() || self.just_joined || self.more
     }
 
     /// Bumped whenever [`Self::members`] changes.

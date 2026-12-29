@@ -2302,8 +2302,8 @@ fn status_json(
     if let Some(p) = services.and_then(LanServices::mdns_proxy_status) {
         let _ = write!(
             s,
-            ",\"mdns_proxy\":{{\"queries\":{},\"answered\":{},\"no_data\":{},\"held\":{},\"mdns_queries\":{},\"purged\":{},\"truncated\":{},\"foreign_addresses\":{},\"records\":{}}}",
-            p.queries, p.answered, p.no_data, p.held, p.mdns_queries, p.purged, p.truncated, p.foreign_addresses, p.records
+            ",\"mdns_proxy\":{{\"queries\":{},\"answered\":{},\"no_data\":{},\"held\":{},\"mdns_queries\":{},\"purged\":{},\"truncated\":{},\"foreign_addresses\":{},\"rate_limited\":{},\"records\":{}}}",
+            p.queries, p.answered, p.no_data, p.held, p.mdns_queries, p.purged, p.truncated, p.foreign_addresses, p.rate_limited, p.records
         );
     }
     // DNS upstreams: where from, and the DNS-over-TLS connections.

@@ -550,8 +550,8 @@ fn status(ctx: &Ctx, wan: &str) {
     }
     if let Some(p) = ctx.services.and_then(LanServices::mdns_proxy_status) {
         println!(
-            "mdns dns : {} queries ({} answered, {} empty, {} waited), {} asked, {} records, {} purged, {} foreign",
-            p.queries, p.answered, p.no_data, p.held, p.mdns_queries, p.records, p.purged, p.foreign_addresses
+            "mdns dns : {} queries ({} answered, {} empty, {} waited), {} asked, {} records, {} purged, {} foreign, {} rate-limited",
+            p.queries, p.answered, p.no_data, p.held, p.mdns_queries, p.records, p.purged, p.foreign_addresses, p.rate_limited
         );
     }
     if let Some(svc) = ctx.services {

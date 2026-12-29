@@ -7,8 +7,15 @@
 //! - names under an allowed service type (`<instance>._ipp._tcp.local`,
 //!   `_ipp._tcp.local`, subtypes);
 //! - names of hosts learned from allowed SRV records (their A/AAAA/NSEC),
-//!   per source network and service type, for the SRV's TTL;
-//! - never link-local addresses (169.254/16, fe80::/10).
+//!   per source network and service type, for 75 min. A host is a name in
+//!   `.local` without a service label, and good for those types only;
+//! - PTR records that lead to an allowed service and SRV records that lead
+//!   to a host; no other record that points somewhere (CNAME);
+//! - never link-local addresses (169.254/16, fe80::/10);
+//! - never a host name in use on the target network (an address said for it
+//!   there in the last 75 min, no goodbye since): a device must not take
+//!   over the `.local` name of a host on another network. A name not heard
+//!   there since the start is not known.
 //!
 //! Questions lose the QU bit (answers come back by multicast, so they can
 //! be reflected), queries lose their authority section (probes become plain
@@ -25,8 +32,10 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
+use crate::shared::{Bucket, is_host_name, is_host_type, is_own_nsec, make_room};
 use crate::wire::{
-    CLASS_IN, CLASS_TOP_BIT, Message, Name, PORT, Rdata, Record, TYPE_A, TYPE_AAAA, TYPE_NSEC, TYPE_SRV, nsec_bitmap, nsec_types,
+    CLASS_IN, CLASS_TOP_BIT, Message, Name, PORT, Rdata, Record, TYPE_A, TYPE_AAAA, TYPE_ANY, TYPE_NSEC, TYPE_PTR, TYPE_SRV,
+    nsec_bitmap, nsec_types,
 };
 
 /// Index of a network in [`Config::nets`].
@@ -40,6 +49,12 @@ pub const BURST: u64 = 100;
 pub const DUP_WINDOW_MS: u64 = 1000;
 /// Learned host names (all networks).
 pub const MAX_HOSTS: usize = 128;
+/// Of them at most this many from one device.
+const MAX_HOSTS_FROM_ONE: usize = 64;
+/// Host names remembered as in use on the target networks ([`Taken`]).
+const MAX_TAKEN: usize = 256;
+/// A goodbye (RFC 6762 §10.1) takes effect after a second.
+const GOODBYE_MS: u64 = 1000;
 /// Largest message sent: one unfragmented IPv4 UDP datagram at MTU 1500.
 pub const MAX_OUTPUT: usize = 1472;
 /// The same over IPv6 (40 bytes of header instead of 20).
@@ -121,6 +136,11 @@ impl Net {
         }
     }
 
+    /// Whether `other` is the same IPv4 subnet: the same devices.
+    pub(crate) fn same_subnet(&self, other: &Net) -> bool {
+        self.prefix_len == other.prefix_len && self.contains(IpAddr::V4(other.addr))
+    }
+
     pub(crate) fn is_mine(&self, a: IpAddr) -> bool {
         match a {
             IpAddr::V4(a) => a == self.addr,
@@ -176,18 +196,23 @@ pub struct Output {
     pub v6: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-struct Bucket {
-    /// In thousandths of a message.
-    milli: u64,
-    last_ms: u64,
-}
-
 #[derive(Clone, Debug)]
 struct Host {
     net: NetId,
     service: usize,
     name: crate::wire::Name,
+    /// The device that said so first.
+    by: IpAddr,
+    expires_ms: u64,
+}
+
+/// A host name in use on a network services are reflected to: some device
+/// there said an address for it.
+#[derive(Clone, Debug)]
+struct Taken {
+    net: NetId,
+    name: Name,
+    by: IpAddr,
     expires_ms: u64,
 }
 
@@ -198,6 +223,7 @@ pub struct Reflector {
     stats: Vec<Stats>,
     buckets: Vec<Bucket>,
     hosts: Vec<Host>,
+    taken: Vec<Taken>,
     /// Hashes of recently sent messages, with when.
     recent: Vec<(u64, u64)>,
 }
@@ -210,25 +236,42 @@ impl Reflector {
             stats: Vec::new(),
             buckets: Vec::new(),
             hosts: Vec::new(),
+            taken: Vec::new(),
             recent: Vec::new(),
         };
         r.reconfigure(cfg);
         r
     }
 
-    /// New rules or addresses. Counters stay; learned hosts are forgotten
-    /// (network indices may mean other networks now).
+    /// New rules or addresses, the networks being the same by index (else
+    /// start with a new one). Counters stay, and so does what was learned
+    /// where it still applies: a network's hosts while its IPv4 subnet is
+    /// the same and a rule names their service. (Forgotten at every saved
+    /// config, a host would be unreachable until its next announcement.)
     pub fn reconfigure(&mut self, cfg: Config) {
         let n = cfg.nets.len();
         self.stats.resize(n, Stats::default());
-        self.buckets.resize(n, Bucket { milli: BURST * 1000, last_ms: 0 });
-        self.services.clear();
+        self.buckets.resize(n, Bucket::full(BURST, 0));
+        let old = core::mem::take(&mut self.services);
         for s in cfg.rules.iter().flat_map(|r| &r.services) {
             if !self.services.contains(s) && self.services.len() < MAX_SERVICES {
                 self.services.push(s.clone());
             }
         }
-        self.hosts.clear();
+        let nets = &self.cfg.nets;
+        let same = |k: NetId| match (nets.get(k), cfg.nets.get(k)) {
+            (Some(Some(a)), Some(Some(b))) => a.same_subnet(b),
+            _ => false,
+        };
+        let services = &self.services;
+        self.hosts.retain_mut(|h| {
+            let s = &old[h.service];
+            let named = cfg.rules.iter().any(|r| r.from == h.net && r.services.contains(s));
+            let at = services.iter().position(|x| x == s);
+            h.service = at.unwrap_or(0);
+            same(h.net) && named && at.is_some()
+        });
+        self.taken.retain(|t| same(t.net) && cfg.rules.iter().any(|r| r.to.contains(&t.net)));
         self.cfg = cfg;
     }
 
@@ -254,7 +297,7 @@ impl Reflector {
             self.stats[from].foreign += 1;
             return Vec::new();
         }
-        if !self.take_token(from, now_ms) {
+        if !self.buckets[from].take(now_ms, RATE_PER_SEC, BURST) {
             self.stats[from].rate_limited += 1;
             return Vec::new();
         }
@@ -272,7 +315,8 @@ impl Reflector {
             }
         };
         self.hosts.retain(|h| h.expires_ms > now_ms);
-        let copies = if m.is_response() { self.responses(now_ms, from, !v6, &m) } else { self.queries(from, &m) };
+        self.taken.retain(|t| t.expires_ms > now_ms);
+        let copies = if m.is_response() { self.responses(now_ms, from, src.ip(), &m) } else { self.queries(from, &m) };
 
         let mut out = Vec::new();
         for (net, copy) in copies {
@@ -289,18 +333,6 @@ impl Reflector {
             self.stats[from].filtered += 1;
         }
         out
-    }
-
-    fn take_token(&mut self, net: NetId, now_ms: u64) -> bool {
-        let b = &mut self.buckets[net];
-        let elapsed = now_ms.saturating_sub(b.last_ms);
-        b.milli = (b.milli + elapsed * RATE_PER_SEC).min(BURST * 1000);
-        b.last_ms = now_ms;
-        if b.milli < 1000 {
-            return false;
-        }
-        b.milli -= 1000;
-        true
     }
 
     fn remember_sent(&mut self, now_ms: u64, hash: u64) {
@@ -328,18 +360,46 @@ impl Reflector {
         (0..self.cfg.nets.len()).filter(move |&n| n != net && self.cfg.nets[n].is_some())
     }
 
-    /// Whether a name falls under the services in `mask`, or is a host
-    /// learned on `net` from one of them.
-    fn name_allowed(&self, name: &crate::wire::Name, net: NetId, mask: u128) -> bool {
+    /// Whether a name falls under the services in `mask`, or (for a
+    /// question or record of a host's types) is a host learned on `net`
+    /// from one of them, whose name nobody on `to` uses.
+    fn name_allowed(&self, name: &Name, rtype: u16, net: NetId, to: NetId, mask: u128) -> bool {
         let svc = |i: usize| mask & (1u128 << i) != 0;
-        self.services.iter().enumerate().any(|(i, s)| svc(i) && s.covers(name))
-            || self.hosts.iter().any(|h| h.net == net && svc(h.service) && h.name.eq_ignore_case(name))
+        self.service_allowed(name, mask)
+            || ((is_host_type(rtype) || rtype == TYPE_ANY)
+                && self.hosts.iter().any(|h| h.net == net && svc(h.service) && h.name.eq_ignore_case(name))
+                && !self.is_taken(name, to))
     }
 
-    /// A record about `net`'s services may go into a copy: its name is
-    /// allowed, and an address is one in `net` (not link-local).
-    fn record_allowed(&self, r: &Record, net: NetId, mask: u128) -> bool {
-        !r.is_link_local_address() && self.address_in(r, net) && self.name_allowed(&r.name, net, mask)
+    fn service_allowed(&self, name: &Name, mask: u128) -> bool {
+        self.services.iter().enumerate().any(|(i, s)| mask & (1u128 << i) != 0 && s.covers(name))
+    }
+
+    fn is_taken(&self, name: &Name, to: NetId) -> bool {
+        self.taken.iter().any(|t| t.net == to && t.name.eq_ignore_case(name))
+    }
+
+    /// A record about `net`'s services may go into a copy to (or from) the
+    /// clients on `to`: its name is allowed, it leads nowhere else, and an
+    /// address is one in `net` (not link-local).
+    fn record_allowed(&self, r: &Record, net: NetId, to: NetId, mask: u128) -> bool {
+        !r.is_link_local_address()
+            && self.address_in(r, net)
+            && self.name_allowed(&r.name, r.rtype, net, to, mask)
+            && self.leads_inside(r, to, mask)
+    }
+
+    /// Whether what a record points at is one of the source network's: a
+    /// PTR an allowed service, an SRV a host in `.local` whose name is not
+    /// one on `to`. Other types that point somewhere (CNAME) have no use
+    /// here.
+    fn leads_inside(&self, r: &Record, to: NetId, mask: u128) -> bool {
+        match (r.rtype, &r.rdata.name) {
+            (_, None) => true,
+            (TYPE_PTR, Some(t)) => self.service_allowed(t, mask),
+            (TYPE_SRV, Some(t)) => is_host_name(t) && !self.is_taken(t, to),
+            _ => is_own_nsec(r),
+        }
     }
 
     /// Whether an A / AAAA record's address lies in `net` (true for other
@@ -355,15 +415,16 @@ impl Reflector {
 
     /// Answers and announcements from `from` to the networks its rules
     /// reach.
-    fn responses(&mut self, now_ms: u64, from: NetId, sender_v4: bool, m: &Message) -> Vec<(NetId, Message)> {
+    fn responses(&mut self, now_ms: u64, from: NetId, by: IpAddr, m: &Message) -> Vec<(NetId, Message)> {
+        self.note_names(now_ms, from, by, m);
         // Learn SRV targets first, so the A records in the same message pass.
         let expires_ms = now_ms + HOST_SECS * 1000;
         for r in m.answers.iter().chain(&m.additional).filter(|r| r.rtype == TYPE_SRV && r.ttl > 0) {
-            let Some(target) = &r.rdata.name else { continue };
+            let Some(target) = r.rdata.name.as_ref().filter(|t| is_host_name(t)) else { continue };
             for (i, s) in self.services.iter().enumerate() {
                 let reachable = self.cfg.rules.iter().any(|x| x.from == from && x.services.contains(s));
                 if reachable && s.covers(&r.name) {
-                    learn(&mut self.hosts, Host { net: from, service: i, name: target.clone(), expires_ms });
+                    learn(&mut self.hosts, Host { net: from, service: i, name: target.clone(), by, expires_ms });
                 }
             }
         }
@@ -376,12 +437,12 @@ impl Reflector {
             }
         }
         // Addresses outside `from` that a rule would otherwise reflect.
-        let reach = self.others(from).fold(0, |m, to| m | self.allowed(from, to));
         let foreign = m
             .answers
             .iter()
             .chain(&m.additional)
-            .filter(|r| !r.is_link_local_address() && !self.address_in(r, from) && self.name_allowed(&r.name, from, reach))
+            .filter(|r| !r.is_link_local_address() && !self.address_in(r, from))
+            .filter(|r| self.others(from).any(|to| self.name_allowed(&r.name, r.rtype, from, to, self.allowed(from, to))))
             .count();
         self.stats[from].foreign_addresses += foreign as u64;
         let mut out = Vec::new();
@@ -391,17 +452,43 @@ impl Reflector {
                 continue;
             }
             let keep = |rs: &[Record]| -> Vec<Record> {
-                rs.iter().filter(|r| self.record_allowed(r, from, mask)).cloned().collect()
+                rs.iter().filter(|r| self.record_allowed(r, from, to, mask)).cloned().collect()
             };
             let mut answers = keep(&m.answers);
             let mut additional = keep(&m.additional);
-            self.negate(m, from, sender_v4, mask, &mut answers, &mut additional);
+            self.negate(m, (from, to), by.is_ipv4(), mask, &mut answers, &mut additional);
             if answers.is_empty() {
                 continue;
             }
             out.push((to, Message { id: m.id, flags: m.flags, answers, additional, ..Default::default() }));
         }
         out
+    }
+
+    /// Remember which host names are in use on `net`, if services are
+    /// reflected to it; a goodbye frees one (a device that moves).
+    fn note_names(&mut self, now_ms: u64, net: NetId, by: IpAddr, m: &Message) {
+        if !self.cfg.rules.iter().any(|r| r.to.contains(&net)) {
+            return;
+        }
+        let records = || m.answers.iter().chain(&m.additional).filter(|r| matches!(r.rtype, TYPE_A | TYPE_AAAA));
+        for r in records().filter(|r| r.ttl == 0) {
+            for t in self.taken.iter_mut().filter(|t| t.net == net && t.name.eq_ignore_case(&r.name)) {
+                t.expires_ms = t.expires_ms.min(now_ms + GOODBYE_MS);
+            }
+        }
+        let expires_ms = now_ms + HOST_SECS * 1000;
+        for r in records().filter(|r| r.ttl > 0 && is_host_name(&r.name)) {
+            if !r.is_link_local_address() && !self.address_in(r, net) {
+                continue;
+            }
+            if let Some(t) = self.taken.iter_mut().find(|t| t.net == net && t.name.eq_ignore_case(&r.name)) {
+                t.expires_ms = expires_ms;
+                continue;
+            }
+            make_room(&mut self.taken, MAX_TAKEN, MAX_TAKEN / 4, by, |t| (t.by, t.expires_ms));
+            self.taken.push(Taken { net, name: r.name.clone(), by, expires_ms });
+        }
     }
 
     /// Negative answers (RFC 6762 §6.1) for allowed names whose A or AAAA
@@ -412,12 +499,13 @@ impl Reflector {
     /// its types without the ones left out. The NSEC goes into the answers
     /// when a record left out was an answer, else into the additional
     /// records; its TTL is the lowest of theirs. Goodbyes (TTL 0) are not
-    /// negated. The list names A when the sender spoke IPv4 (`sender_v4`),
-    /// unless its A records were the ones left out.
+    /// negated. The list names A, unless its A records were the ones left
+    /// out, or the device's own NSEC does not and it did not speak IPv4
+    /// (`sender_v4`).
     fn negate(
         &self,
         m: &Message,
-        from: NetId,
+        (from, to): (NetId, NetId),
         sender_v4: bool,
         mask: u128,
         answers: &mut Vec<Record>,
@@ -427,8 +515,8 @@ impl Reflector {
         let left_out = |r: &Record| {
             matches!(r.rtype, TYPE_A | TYPE_AAAA)
                 && r.ttl > 0
-                && self.name_allowed(&r.name, from, mask)
-                && !self.record_allowed(r, from, mask)
+                && self.name_allowed(&r.name, r.rtype, from, to, mask)
+                && !self.record_allowed(r, from, to, mask)
         };
         let mut names: Vec<&Name> = Vec::new();
         for (_, r) in all() {
@@ -451,14 +539,8 @@ impl Reflector {
                 continue;
             }
             let mut types: Vec<u16> = [TYPE_A, TYPE_AAAA].into_iter().filter(|&t| kept(t)).collect();
-            // A device answering over IPv4 from inside `from` has an A
-            // record even when this message holds none (an answer to an
-            // AAAA question): an NSEC without A would deny it, and a client
-            // would drop the A it has (Safari waited on such a name).
-            if sender_v4 {
-                types.push(TYPE_A);
-            }
             in_answers |= has(answers, TYPE_NSEC);
+            let own_list = kept(TYPE_NSEC);
             for list in [&mut *answers, &mut *additional] {
                 list.retain(|r| {
                     let own = r.rtype == TYPE_NSEC && r.name.eq_ignore_case(name);
@@ -467,6 +549,14 @@ impl Reflector {
                     }
                     !own
                 });
+            }
+            // A device answering over IPv4 from inside `from` has an A
+            // record even when this message holds none (an answer to an
+            // AAAA question): an NSEC without A would deny it, and a client
+            // would drop the A it has (Safari waited on such a name). Over
+            // IPv6 it may well have one: only its own NSEC can deny it.
+            if sender_v4 || !own_list {
+                types.push(TYPE_A);
             }
             types.retain(|t| !gone.contains(t));
             types.sort_unstable();
@@ -488,7 +578,7 @@ impl Reflector {
             let questions: Vec<_> = m
                 .questions
                 .iter()
-                .filter(|q| self.name_allowed(&q.name, to, mask))
+                .filter(|q| self.name_allowed(&q.name, q.qtype, to, from, mask))
                 .map(|q| {
                     let mut q = q.clone();
                     q.qclass &= !CLASS_TOP_BIT;
@@ -499,24 +589,21 @@ impl Reflector {
                 continue;
             }
             // Known answers (RFC 6762 §7.1) about the services there.
-            let answers = m.answers.iter().filter(|r| self.record_allowed(r, to, mask)).cloned().collect();
+            let answers = m.answers.iter().filter(|r| self.record_allowed(r, to, from, mask)).cloned().collect();
             out.push((to, Message { id: m.id, flags: m.flags, questions, answers, ..Default::default() }));
         }
         out
     }
 }
 
-/// Add or refresh a learned host; when full, drop the one expiring first.
+/// Add or refresh a learned host. When the device has too many, or all
+/// have, the one expiring first goes.
 fn learn(hosts: &mut Vec<Host>, h: Host) {
     if let Some(e) = hosts.iter_mut().find(|e| e.net == h.net && e.service == h.service && e.name.eq_ignore_case(&h.name)) {
         e.expires_ms = e.expires_ms.max(h.expires_ms);
         return;
     }
-    if hosts.len() >= MAX_HOSTS
-        && let Some(i) = (0..hosts.len()).min_by_key(|&i| hosts[i].expires_ms)
-    {
-        hosts.swap_remove(i);
-    }
+    make_room(hosts, MAX_HOSTS, MAX_HOSTS_FROM_ONE, h.by, |x| (x.by, x.expires_ms));
     hosts.push(h);
 }
 

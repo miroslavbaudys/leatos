@@ -39,7 +39,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | DNS over TLS connections, their clock and addresses (`net/dot.rs`, `crates/proto-dot`) | `dot-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) and its control, `LAB_DOT=1` (also x86_64, TCG), `holdover-test.sh`; fuzz `dot` |
 | connection quality (`net/connection_quality.rs`, `crates/connection-quality`), the router's pings (`net::local`) | `connection-test.sh` (also x86_64, TCG) and its controls |
 | traffic per device (`net/traffic.rs`, `crates/traffic`, `take_traffic`), housekeeping | `LAB_TRAFFIC=1` (also x86_64, `QEMU_SMP=4`, `LAB_PPPOE=pap`) and its controls: `scripts/matrix/traffic.txt`; fuzz `traffic` |
-| mDNS, services, multicast | `LAB_MDNS=1` |
+| mDNS, services, multicast | `LAB_MDNS=1` and `LAB_MDNS_RULES=0`, `dns-net-test.sh` (also x86_64); fuzz `mdns` |
 | HTTPS downloads (`net/https.rs`) | `LAB_BLOCK=1` (also x86_64) and `LAB_BLOCK=1 LAB_BLOCK_CA=0`, `unifi-test.sh`; fuzz `http_client` |
 | UniFi devices, switch ports, Wi-Fi (`net/unifi*.rs`, `crates/unifi-*`), DNS names of the router, zone services | `LAB_UNIFI=1` (also x86_64, TCG) and its control, `unifi-test.sh` (also x86_64, `QEMU_SMP=4`, igb, `UNIFI_TEST_MODEL`, `UNIFI_TEST_TAKE`, `UNIFI_TEST_RADIO`, `UNIFI_TEST_WARN=1`, `UNIFI_TEST_ROAM`, `UNIFI_TEST_CHANNEL=1`): `scripts/matrix/unifi.txt`; fuzz `unifi_proto`, `unifi_control` |
 | qdisc, classification | `LAB_ACK=1` |

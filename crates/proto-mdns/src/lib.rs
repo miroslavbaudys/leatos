@@ -22,6 +22,7 @@ extern crate alloc;
 
 mod proxy;
 mod reflector;
+mod shared;
 pub mod wire;
 
 #[cfg(test)]
@@ -34,7 +35,7 @@ pub use reflector::{
     ServiceType, Stats,
 };
 pub use proxy::{
-    GATHER_MS, HOLD_MS, MAX_HELD, MAX_PROXY_HOSTS, MAX_QUESTIONS, MAX_RECORDS, MAX_TTL, POOF_MS, Proxy, ProxyAction,
+    ASK_BURST, ASK_PER_SEC, GATHER_MS, HOLD_MS, Known, MAX_HELD, MAX_PROXY_HOSTS, MAX_QUESTIONS, MAX_RECORDS, MAX_TTL, POOF_MS, Proxy, ProxyAction,
     ProxyConfig, ProxyRule, ProxyStats, REQUERY_MS,
 };
 pub use wire::{GROUP_V4, GROUP_V6, PORT};

@@ -8037,7 +8037,8 @@ AllowedIPs = ${allowed}
         t4("mdns_queries", "asked on the network"),
         t4("records", "records held"),
         t4("purged", "dropped: gone"),
-        t4("foreign_addresses", "dropped: foreign address")
+        t4("foreign_addresses", "dropped: foreign address"),
+        ...p4.rate_limited ? [t4("rate_limited", "dropped: too many")] : []
       ] })
     ] });
   }

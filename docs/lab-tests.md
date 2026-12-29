@@ -853,7 +853,12 @@ direction moved under 1 Mbit/s.
   others still get their own `[[dns.host]] networks` names. A name in `dns.domain`, which no network
   uses. A DHCP client called `wpad` gets no name, one called like a reservation no AAAA under it.
   Controls inside: a host behind the route, an honest client's A and AAAA, a name asked where it is
-  not seen. Before 2026-12-29 eight checks fail. INVALID when the networks never came up.
+  not seen. Then mDNS from `iot` to `lan` (reflector and DNS proxy): a lamp's announcement comes on
+  the right network although the first one is missing, a DHCP client's name is not taken over by a
+  device that announces it, and after a config saved on the console the lamp is still found both
+  ways (before: taken over, and forgotten at the save; with the networks numbered by the config
+  instead, no announcement at all). Before 2026-12-29 eight of the DNS checks fail.
+  INVALID when the networks never came up.
 - `scripts/wg-test.sh` (also `LEATOS_ARCH=x86_64`): WireGuard against peers that misbehave
   (`tools/wg-peer`, on the raw WAN link). `packets`: a host behind a peer gets its DNS answer from
   the tunnel address (control: the peer itself), a message in fragments is counted, a flood of

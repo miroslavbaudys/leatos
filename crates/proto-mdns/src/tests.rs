@@ -381,7 +381,8 @@ fn learned_hosts_are_bounded() {
         let host = alloc::format!("h{i}.local");
         let m = response(vec![srv(&alloc::format!("i{i}._ipp._tcp.local"), 100 + i as u32, &host)], vec![]);
         // 10 s apart, so the rate limit never bites.
-        r.handle(i * 10_000, IOT, from(SPEAKER), &bytes(&m));
+        let who = Ipv4Addr::new(10, 30, 0, 100 + (i % 100) as u8);
+        r.handle(i * 10_000, IOT, from(who), &bytes(&m));
     }
     let now = (MAX_HOSTS as u64 + 10) * 10_000;
     // The first ones were evicted (they expire first), the last are kept.
@@ -518,13 +519,12 @@ fn bad_opcode_or_rcode_is_malformed() {
 }
 
 #[test]
-fn reconfigure_keeps_counters_forgets_hosts() {
+fn reconfigure_keeps_counters() {
     let mut r = Reflector::new(config());
     r.handle(0, IOT, from(SPEAKER), &bytes(&announcement()));
     assert_eq!(r.stats(LAN).sent, 1);
     r.reconfigure(config());
     assert_eq!(r.stats(LAN).sent, 1);
-    assert!(r.handle(1, LAN, from(PHONE), &bytes(&query(vec![q("speaker.local", TYPE_A)]))).is_empty());
     // No rules: nothing reflected, no network takes part.
     r.reconfigure(Config { rules: vec![], ..config() });
     assert!(!r.takes_part(LAN));
@@ -628,14 +628,14 @@ fn nsec_keeps_a_of_an_ipv4_sender() {
     // What the robot on the apu4 sends to an AAAA question: its link-local
     // address alone, no A in the message. The NSEC must still list A (it
     // answered over IPv4), else a client drops the A it holds. Over IPv6
-    // nothing says it has an A: the list stays empty.
+    // too: nothing says it has none (nsec_over_ipv6_does_not_deny_a).
     let mut r = Reflector::new(config());
     learn_robot(&mut r);
     let m = response(vec![aaaa("robot.local", FE80)], vec![]);
     let (_, out) = one(&r.handle(2000, IOT, from(SPEAKER), &bytes(&m)));
     assert_eq!(out.answers, [nsec("robot.local", 120, &[TYPE_A])]);
     let (_, out) = one(&r.handle(4000, IOT, from6("fe80::1234"), &bytes(&m)));
-    assert_eq!(out.answers, [nsec("robot.local", 120, &[])]);
+    assert_eq!(out.answers, [nsec("robot.local", 120, &[TYPE_A])]);
 }
 
 #[test]
@@ -670,4 +670,126 @@ fn foreign_address_negated_and_device_nsec_merged() {
     assert_eq!(out.answers, [nsec("robot.local", 120, &[TYPE_TXT, TYPE_AAAA])]);
     assert_eq!(out.additional, [aaaa("robot.local", global)]);
     assert_eq!(r.stats(IOT).foreign_addresses, 1);
+}
+
+// ---- what a hostile device on the source network may not do ----
+
+const NAS: Ipv4Addr = Ipv4Addr::new(10, 10, 0, 5);
+const ROGUE: Ipv4Addr = Ipv4Addr::new(10, 30, 0, 66);
+
+#[test]
+fn a_host_name_opens_no_service() {
+    // An allowed SRV whose target is a service name: `_ssh._tcp.local`
+    // stays unknown, asked or announced.
+    let mut r = Reflector::new(config());
+    let lure = response(vec![srv("x._ipp._tcp.local", 120, "_ssh._tcp.local"), srv("y._ipp._tcp.local", 120, "x._ssh._tcp.local")], vec![]);
+    assert!(r.handle(0, IOT, from(ROGUE), &bytes(&lure)).is_empty(), "an SRV that leads to no host");
+    for (t, name) in [(100, "_ssh._tcp.local"), (200, "x._ssh._tcp.local")] {
+        assert!(r.handle(t, LAN, from(PHONE), &bytes(&query(vec![q(name, TYPE_PTR)]))).is_empty(), "{name}");
+    }
+    let ssh = response(vec![ptr("_ssh._tcp.local", "x._ssh._tcp.local"), srv("x._ssh._tcp.local", 120, "speaker.local")], vec![]);
+    assert!(r.handle(300, IOT, from(ROGUE), &bytes(&ssh)).is_empty());
+    // A learned host: its addresses, no other type.
+    learn_robot(&mut r);
+    let m = response(vec![a("robot.local", ROGUE), txt("robot.local"), srv("robot.local", 120, "speaker.local")], vec![]);
+    let (_, out) = one(&r.handle(400, IOT, from(ROGUE), &bytes(&m)));
+    assert_eq!(out.answers, [a("robot.local", ROGUE)]);
+}
+
+#[test]
+fn a_service_leads_to_a_host_of_its_own_network() {
+    let mut r = Reflector::new(config());
+    let inst = "x._ipp._tcp.local";
+    let cname = |to: &str| rr(inst, TYPE_CNAME, 120, Rdata { pre: vec![], name: Some(n(to)), post: vec![] });
+    let bad = response(
+        vec![
+            srv(inst, 120, "nas.home.arpa"),
+            srv(inst, 120, "local"),
+            ptr("_ipp._tcp.local", "nas._ssh._tcp.local"),
+            ptr("_ipp._tcp.local", "x._ipp._tcp.home.arpa"),
+            cname("nas.home.arpa"),
+        ],
+        vec![],
+    );
+    let out = r.handle(0, IOT, from(ROGUE), &bytes(&bad));
+    assert!(out.is_empty(), "{:?}", out.iter().map(|o| Message::parse(&o.msg).unwrap().answers).collect::<Vec<_>>());
+    // The same records with names of the network pass.
+    let good = response(vec![ptr("_ipp._tcp.local", inst), srv(inst, 120, "x.local")], vec![]);
+    assert_eq!(one(&r.handle(100, IOT, from(ROGUE), &bytes(&good))).1.answers.len(), 2);
+}
+
+#[test]
+fn a_name_in_use_on_the_target_network_stays_there() {
+    let mut r = Reflector::new(config());
+    // The NAS on the LAN said its name once.
+    r.handle(0, LAN, from(NAS), &bytes(&response(vec![a("NAS.local", NAS)], vec![])));
+    let take = response(
+        vec![srv("x._ipp._tcp.local", 120, "nas.local"), a("nas.local", ROGUE), aaaa("nas.local", FE80), nsec("nas.local", 120, &[TYPE_A])],
+        vec![],
+    );
+    assert!(r.handle(100, IOT, from(ROGUE), &bytes(&take)).is_empty());
+    assert!(r.handle(200, IOT, from(ROGUE), &bytes(&response(vec![a("nas.local", ROGUE)], vec![]))).is_empty());
+    // The LAN's question for it is not passed on either.
+    assert!(r.handle(300, LAN, from(PHONE), &bytes(&query(vec![q("nas.local", TYPE_A)]))).is_empty());
+    // Other names of that device pass.
+    let own = response(vec![srv("x._ipp._tcp.local", 120, "rogue.local"), a("rogue.local", ROGUE)], vec![]);
+    assert_eq!(one(&r.handle(400, IOT, from(ROGUE), &bytes(&own))).1.answers.len(), 2);
+    // Said goodbye on the LAN: the name is free (a device that moved).
+    r.handle(500, LAN, from(NAS), &bytes(&response(vec![Record { ttl: 0, ..a("nas.local", NAS) }], vec![])));
+    assert_eq!(one(&r.handle(1600, IOT, from(ROGUE), &bytes(&take))).1.answers.len(), 3);
+}
+
+#[test]
+fn a_saved_config_keeps_the_learned_hosts() {
+    let mut r = Reflector::new(config());
+    learn_robot(&mut r);
+    r.handle(10, LAN, from(NAS), &bytes(&response(vec![a("nas.local", NAS)], vec![])));
+    let host_q = || bytes(&query(vec![q("robot.local", TYPE_A)]));
+    // The same config; a new IPv6 prefix; other rules in front.
+    let mut c = config();
+    r.reconfigure(c.clone());
+    assert_eq!(one(&r.handle(2000, LAN, from(PHONE), &host_q())).0, IOT);
+    c.nets[IOT].as_mut().unwrap().addrs6[2] = Some("2001:db8:5::1".parse().unwrap());
+    c.rules.insert(0, Rule { from: IOT, to: vec![LAN], services: vec![svc("_hap._tcp")] });
+    r.reconfigure(c.clone());
+    assert_eq!(one(&r.handle(4000, LAN, from(PHONE), &host_q())).0, IOT);
+    let take = response(vec![srv("x._ipp._tcp.local", 120, "nas.local")], vec![]);
+    assert!(r.handle(5000, IOT, from(ROGUE), &bytes(&take)).is_empty(), "the LAN's names too");
+    // Its service is no longer allowed: gone, also when it is again.
+    let mut none = c.clone();
+    none.rules = vec![Rule { from: IOT, to: vec![LAN], services: vec![svc("_hap._tcp")] }];
+    r.reconfigure(none);
+    r.reconfigure(c.clone());
+    assert!(r.handle(6000, LAN, from(PHONE), &host_q()).is_empty());
+    // Another subnet: other devices.
+    learn_robot(&mut r);
+    c.nets[IOT].as_mut().unwrap().addr = Ipv4Addr::new(10, 31, 0, 1);
+    r.reconfigure(c);
+    assert!(r.handle(8000, LAN, from(PHONE), &host_q()).is_empty());
+}
+
+#[test]
+fn nsec_over_ipv6_does_not_deny_a() {
+    // The device answered an AAAA question over IPv6 with fe80 alone.
+    // Whether it has an A nobody said: the NSEC must not say it has none.
+    let mut r = Reflector::new(config());
+    learn_robot(&mut r);
+    let m = response(vec![aaaa("robot.local", FE80)], vec![]);
+    let (_, out) = one(&r.handle(2000, IOT, from6("fe80::1234"), &bytes(&m)));
+    assert_eq!(out.answers, [nsec("robot.local", 120, &[TYPE_A])]);
+    // Its own NSEC says so: no A.
+    let m = response(vec![aaaa("robot.local", FE80)], vec![nsec("robot.local", 120, &[TYPE_AAAA])]);
+    let (_, out) = one(&r.handle(4000, IOT, from6("fe80::1234"), &bytes(&m)));
+    assert_eq!(out.answers, [nsec("robot.local", 120, &[])]);
+}
+
+#[test]
+fn one_device_cannot_push_out_the_others_hosts() {
+    let mut r = Reflector::new(config());
+    learn_robot(&mut r);
+    for i in 0..3 * MAX_HOSTS as u64 {
+        let m = response(vec![srv(&alloc::format!("i{i}._ipp._tcp.local"), 120, &alloc::format!("h{i}.local"))], vec![]);
+        r.handle(1000 + i * 100, IOT, from(ROGUE), &bytes(&m));
+    }
+    assert!(!r.handle(60_000, LAN, from(PHONE), &bytes(&query(vec![q("robot.local", TYPE_A)]))).is_empty());
 }

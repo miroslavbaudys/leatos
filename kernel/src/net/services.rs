@@ -45,7 +45,7 @@ use crate::net::blocklist::{self, Blocklists};
 use crate::net::unifi_firmware;
 use proto_dns::block::{BlockSet, HashKey};
 use proto_dns::resolver::{self, Action, Resolver};
-use proto_dns::zone::{Source, View, Zone};
+use proto_dns::zone::{Lookup, Source, View, Zone};
 use traffic::{Key, Owner};
 
 const DNS_PORT: u16 = 53;
@@ -633,6 +633,24 @@ fn peer_of(ip: IpAddr) -> Option<String> {
 
 fn now_ms() -> u64 {
     timer::uptime().as_millis() as u64
+}
+
+/// Whether the resolver's zone has `name` for this view: then mDNS does
+/// not answer for it ([`Mdns::dns_query`]). A name hidden from the view is
+/// not known to it.
+fn in_zone(zone: &Zone, name: &proto_mdns::wire::Name, view: u32) -> bool {
+    let mut s = String::new();
+    for l in name.labels() {
+        let Ok(l) = core::str::from_utf8(l) else { return false };
+        if l.contains('.') {
+            return false; // a dot inside a label: no name of ours
+        }
+        if !s.is_empty() {
+            s.push('.');
+        }
+        s.extend(l.chars().map(|c| c.to_ascii_lowercase()));
+    }
+    matches!(zone.lookup(&s, proto_mdns::wire::TYPE_A, View(view)), Lookup::A(_) | Lookup::Aaaa(_) | Lookup::NoData)
 }
 
 /// The discovery proxy's answers as resolver output (`send_dns` routes
@@ -1687,7 +1705,8 @@ impl LanServices {
             server.leases().find(|l| l.mac == mac && l.state == dhcp::LeaseState::Bound).map(|l| l.ip)
         };
         self.unifi.step(hosts, sh, &lease);
-        let replies = self.mdns.step(sh);
+        let zone = self.dns.zone();
+        let replies = self.mdns.step(sh, &|name, view| in_zone(zone, name, view));
         self.send_dns(hosts, sh, proxy_actions(replies));
     }
 
@@ -1698,7 +1717,8 @@ impl LanServices {
     /// connection's local address, always: the answers find it by both
     /// ends.
     fn dns_query(&mut self, sh: &Shared, client: SocketAddr, tcp: bool, asked: Option<IpAddr>, view: View, query: &[u8]) -> Vec<Action> {
-        if let Some(replies) = self.mdns.dns_query(sh, client, tcp, asked, view.0, query) {
+        let zone = self.dns.zone();
+        if let Some(replies) = self.mdns.dns_query(sh, client, tcp, asked, view.0, &|name, view| in_zone(zone, name, view), query) {
             return proxy_actions(replies);
         }
         match (tcp, asked) {

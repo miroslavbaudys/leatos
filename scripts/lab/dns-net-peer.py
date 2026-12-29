@@ -2,14 +2,14 @@
 """Hosts on the LAN wire of scripts/dns-net-test.sh: which network the router's DNS answers go
 to, from which address, and what each network is told.
 
-dns-net-peer.py LAN_PORT: raw frames with QEMU_NET=lab (the router's dgram port; this side has the
+dns-net-peer.py LAN_PORT CONSOLE_FIFO CONSOLE_LOG: raw frames with QEMU_NET=lab (the router's dgram port; this side has the
 next one). `lan` is untagged, `iot` VLAN 20. Every host here has a MAC of its own and answers ARP
 and neighbor solicitations. An answer counts only at the host's MAC, on its VLAN and from the
 address it asked. Prints [PASS] / [FAIL] lines; exit code 1 with a FAIL, 2 without a network.
 """
-import ipaddress, select, socket, struct, sys, time
+import ipaddress, os, select, socket, struct, sys, time
 
-port = int(sys.argv[1])
+port, fifo, log = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.bind(("127.0.0.1", port + 1))
 LAN, IOT = 0, 20
@@ -202,4 +202,61 @@ while (got := ask(LAN, "192.168.1.50", R4, "laptop.lan.home.arpa", AAAA)) != (0,
 check("a client's IPv6 address under its name", got, (0, [G(0xA1)]))
 check("the reservation printer keeps its address", ask(LAN, "192.168.1.50", R4, "printer.lan.home.arpa"), (0, ["192.168.1.20"]))
 check("  ... and gets no IPv6 address of a client with its name", ask(LAN, "192.168.1.50", R4, "printer.lan.home.arpa", AAAA), (0, []))
+print("== mDNS from iot to lan (the first network's port is missing)")
+
+
+def mdns(tag, mac, src, *records, query=False):
+    """A message to the mDNS group: `records` = (name, type, data), or one question (name, type)."""
+    n = lambda name: b"".join(bytes([len(x)]) + x.encode() for x in name.split(".")) + b"\0"
+    if query:
+        d = struct.pack("!HHHHHH", 0, 0, 1, 0, 0, 0) + n(records[0][0]) + struct.pack("!HH", records[0][1], 1)
+    else:
+        d = struct.pack("!HHHHHH", 0, 0x8400, 0, len(records), 0, 0)
+        for name, t, v in records:
+            v = ip(v) if t == A else struct.pack("!HHH", 0, 0, 80) + n(v) if t == SRV else n(v)
+            d += n(name) + struct.pack("!HHIH", t, 1 if t == PTR else 0x8001, 120, len(v)) + v
+    frame(tag, b"\x01\x00\x5e\x00\x00\xfb", mac, *udp(ip(src), ip("224.0.0.251"), 5353, 5353, d))
+
+
+def copy(tag, router, word, secs=2.0):
+    """Whether the router's own mDNS message on `tag` that holds `word` comes."""
+    end = time.monotonic() + secs
+    while r := recv(end):
+        if r[0] == tag and r[2] == ip(router) and r[5] == 5353 and word in r[6]:
+            return True
+    return False
+
+
+SRV = 33
+lamp, thief = (bytes.fromhex("0200000014" + x) for x in ("b1", "b2"))
+heater = dhcp(IOT, bytes.fromhex("0200000014b3"), "heater")
+check("a DHCP client on iot, asked on lan", ask(LAN, "192.168.1.50", R4, "heater.iot.home.arpa"), (0, [heater]))
+mdns(IOT, lamp, "10.20.0.60", ("_hap._tcp.local", PTR, "Lamp._hap._tcp.local"), ("Lamp._hap._tcp.local", SRV, "lamp.local"), ("lamp.local", A, "10.20.0.60"))
+check("a lamp on iot is announced on lan", copy(LAN, R4, b"lamp"), True)
+check("  ... and found over DNS", ask(LAN, "192.168.1.50", R4, "lamp.iot.home.arpa"), (0, ["10.20.0.60"]))
+mdns(IOT, thief, "10.20.0.66", ("X._hap._tcp.local", SRV, "heater.local"), ("heater.local", A, "10.20.0.66"))
+time.sleep(0.3)
+check("a name from DHCP is not taken over by mDNS", ask(LAN, "192.168.1.50", R4, "heater.iot.home.arpa"), (0, [heater]))
+mdns(IOT, thief, "10.20.0.66", ("C._hap._tcp.local", SRV, "camera.local"), ("camera.local", A, "10.20.0.66"))
+time.sleep(0.3)
+check("a name that lan may not see from the zone is still found by mDNS", ask(LAN, "192.168.1.50", R4, "camera.iot.home.arpa"), (0, ["10.20.0.66"]))
+
+print("== a saved config keeps what mDNS said")
+text = lambda: open(log, "rb").read().decode("utf-8", "replace").replace("\r", "")
+con = os.open(fifo, os.O_WRONLY)
+saves = text().count("saved and applied")
+for line in (b"config set dns.cache_entries = 1234", b"config save"):
+    os.write(con, line + b"\r")
+    end = time.monotonic() + 1
+    while recv(end):
+        pass
+end = time.monotonic() + 20
+while text().count("saved and applied") == saves:
+    recv(time.monotonic() + 0.1)
+    if time.monotonic() > end:
+        print("  [FAIL] the config was not saved: " + text()[-300:])
+        sys.exit(2)
+check("the lamp over DNS", ask(LAN, "192.168.1.50", R4, "lamp.iot.home.arpa"), (0, ["10.20.0.60"]))
+mdns(LAN, bytes.fromhex("0200000000a1"), "192.168.1.50", ("lamp.local", A), query=True)
+check("a question on lan for it reaches iot", copy(IOT, I4, b"lamp"), True)
 sys.exit(1 if failed else 0)

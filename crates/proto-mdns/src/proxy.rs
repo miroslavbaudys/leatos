@@ -10,7 +10,9 @@
 //! to the domain (`Lamp._hap._tcp.iot.home.arpa`, SRV target
 //! `lamp.iot.home.arpa`). Only names under the rule's service types and
 //! hosts learned from their SRV records are answered; everything else is
-//! left to the resolver ([`Proxy::dns_query`] returns `None`).
+//! left to the resolver ([`Proxy::dns_query`] returns `None`), and so is a
+//! host name the router's own zone knows ([`Known`]: a DHCP client, a
+//! reservation): a device's mDNS must not take such a name over.
 //!
 //! - **Cache**: responses heard on `from` (announcements, answers to
 //!   anyone) are kept per record for their TTL (RFC 6762 §10), with the
@@ -18,12 +20,22 @@
 //!   1 s expire in 1 s) and goodbyes (TTL 0: gone in 1 s). Bounded
 //!   ([`MAX_RECORDS`]); link-local addresses are never kept, nor addresses
 //!   outside `from` ([`ProxyStats::foreign_addresses`]): a device there
-//!   must not point the clients in `to` at a host somewhere else.
+//!   must not point the clients in `to` at a host somewhere else. For the
+//!   same reason a PTR must lead to one of the rule's services and an SRV
+//!   to a host in `.local` (CNAME: never). One device holds at most half
+//!   of the cache, and its network is heard at most [`RATE_PER_SEC`]
+//!   times a second ([`BURST`] at once).
 //! - **Asking**: a question with nothing cached is asked on `from` (no
 //!   known answers, so every responder answers) and the client is held
 //!   until the answers settle ([`GATHER_MS`] after the first) or for
 //!   [`HOLD_MS`]. A cached answer goes out at once; the question is asked
-//!   again in the background at most every [`REQUERY_MS`].
+//!   again in the background at most every [`REQUERY_MS`]. A client may
+//!   cause [`ASK_PER_SEC`] questions a second ([`ASK_BURST`] at once), all
+//!   together [`ASK_ALL_PER_SEC`]; beyond that the cache alone answers.
+//! - **Negative answers**: a host that says it has no A or no AAAA (NSEC),
+//!   or answers with link-local or foreign addresses alone, has none for
+//!   the clients: they get that at once instead of waiting. Other types of
+//!   a host's name (HTTPS) are never asked.
 //! - **Freshness**: answers carry at most [`MAX_TTL`] seconds (RFC 8766
 //!   §5.5.1), so clients ask again and see changes. A record that two
 //!   background questions in a row got no answer for is dropped (passive
@@ -43,22 +55,41 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::net::{IpAddr, SocketAddr};
 
-use crate::reflector::{Net, NetId, ServiceType};
+use crate::reflector::{BURST, Net, NetId, RATE_PER_SEC, ServiceType};
+use crate::shared::{Bucket, is_host_name, is_host_type, make_room};
 use crate::wire::{
     CLASS_IN, CLASS_TOP_BIT, FLAG_AA, FLAG_QR, FLAG_RA, FLAG_RD, FLAG_TC, Message, Name, PORT, Question, Rdata, Record,
-    TYPE_A, TYPE_AAAA, TYPE_ANY, TYPE_NSEC, TYPE_OPT, TYPE_PTR, TYPE_SOA, TYPE_SRV, TYPE_TXT,
+    TYPE_A, TYPE_AAAA, TYPE_ANY, TYPE_NSEC, TYPE_OPT, TYPE_PTR, TYPE_SOA, TYPE_SRV, TYPE_TXT, nsec_types,
 };
 
-/// Records kept (all networks); when full, the one expiring first goes.
+/// Records kept (all networks); when full, the device holding most loses
+/// the one expiring first.
 pub const MAX_RECORDS: usize = 512;
+/// Of them at most this many from one device.
+const MAX_RECORDS_FROM_ONE: usize = MAX_RECORDS / 2;
+/// The longest a record stays without being heard again, whatever its TTL
+/// says: RFC 6762 §10's 75 min.
+const MAX_RECORD_SECS: u32 = 4500;
 /// Host names learned from SRV records (all networks).
 pub const MAX_PROXY_HOSTS: usize = 128;
 /// Clients waiting for mDNS answers; more are answered from the cache at
 /// once.
 pub const MAX_HELD: usize = 64;
+/// Of them at most this many questions of one client.
+const MAX_HELD_FROM_ONE: usize = 32;
+/// Questions one client may cause on the networks per second, and at once.
+pub const ASK_PER_SEC: u64 = 10;
+pub const ASK_BURST: u64 = 50;
+/// All clients together.
+const ASK_ALL_PER_SEC: u64 = 40;
+const ASK_ALL_BURST: u64 = 200;
+/// Clients whose questions are counted (the one idle longest goes).
+const MAX_ASKERS: usize = 32;
+/// "This host has no A / no AAAA" remembered.
+const MAX_ABSENT: usize = 2 * MAX_PROXY_HOSTS;
 /// Questions asked on the networks that are remembered (for
 /// [`REQUERY_MS`] and the failure check).
-pub const MAX_QUESTIONS: usize = 64;
+pub const MAX_QUESTIONS: usize = 256;
 /// TTL of every answer (RFC 8766 §5.5.1: clients ask again soon).
 pub const MAX_TTL: u32 = 10;
 /// How long a client with nothing cached waits for mDNS answers.
@@ -85,6 +116,10 @@ const MAX_UDP: usize = 1232;
 const MAX_TCP: usize = 65_535;
 /// The UDP size announced in our OPT records (DNS flag day 2020).
 const EDNS_SIZE: u16 = 1232;
+
+/// Whether the router's zone knows a (host) name in a rule's domain, for
+/// the view asking.
+pub type Known<'a> = &'a dyn Fn(&Name, u32) -> bool;
 
 /// Services of one network, browsable by some DNS views in a domain.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,6 +164,8 @@ pub struct ProxyStats {
     /// A / AAAA records heard with an address outside the network they
     /// came from (or none), not kept.
     pub foreign_addresses: u64,
+    /// mDNS answers not looked at: their network was over its rate.
+    pub rate_limited: u64,
     /// Records kept now.
     pub records: u64,
 }
@@ -146,6 +183,8 @@ struct Entry {
     net: NetId,
     /// Without the cache-flush bit.
     rec: Record,
+    /// The device that said so first.
+    by: IpAddr,
     received_ms: u64,
     expires_ms: u64,
     /// Background questions in a row that it was not heard after.
@@ -157,6 +196,15 @@ struct Host {
     /// Index into `Proxy::services`.
     service: usize,
     name: Name,
+    by: IpAddr,
+    expires_ms: u64,
+}
+
+/// A host without an address of a type (A or AAAA), by its own word.
+struct Absent {
+    net: NetId,
+    name: Name,
+    rtype: u16,
     expires_ms: u64,
 }
 
@@ -201,8 +249,14 @@ pub struct Proxy {
     services: Vec<ServiceType>,
     entries: Vec<Entry>,
     hosts: Vec<Host>,
+    absent: Vec<Absent>,
     asked: Vec<Asked>,
     held: Vec<Held>,
+    /// Per network: answers it may still send.
+    heard: Vec<Bucket>,
+    /// Per client: questions it may still cause; all together.
+    askers: Vec<(IpAddr, Bucket)>,
+    asks: Bucket,
     stats: ProxyStats,
 }
 
@@ -231,29 +285,58 @@ impl Proxy {
             services: Vec::new(),
             entries: Vec::new(),
             hosts: Vec::new(),
+            absent: Vec::new(),
             asked: Vec::new(),
             held: Vec::new(),
+            heard: Vec::new(),
+            askers: Vec::new(),
+            asks: Bucket::full(ASK_ALL_BURST, 0),
             stats: ProxyStats::default(),
         };
         p.reconfigure(cfg);
         p
     }
 
-    /// New rules or addresses: counters stay, everything learned goes
-    /// (network indices may mean other networks now); waiting clients are
-    /// not answered (they ask again).
+    /// New rules or addresses, the networks being the same by index (else
+    /// start with a new one). Counters stay, and so does what was learned
+    /// where it still applies: a network's records and hosts while its
+    /// IPv4 subnet is the same, a rule names their service and an address
+    /// is still inside. Clients that wait go on waiting while the rules
+    /// are the same, else they are not answered (they ask again).
     pub fn reconfigure(&mut self, cfg: ProxyConfig) {
-        self.services.clear();
+        let old_services = core::mem::take(&mut self.services);
         for s in cfg.rules.iter().flat_map(|r| &r.services) {
             if !self.services.contains(s) && self.services.len() < 128 {
                 self.services.push(s.clone());
             }
         }
-        self.entries.clear();
-        self.hosts.clear();
-        self.asked.clear();
-        self.held.clear();
-        self.cfg = cfg;
+        self.heard.resize(cfg.nets.len(), Bucket::full(BURST, 0));
+        let old = core::mem::replace(&mut self.cfg, cfg);
+        let nets = &self.cfg.nets;
+        let same = |k: NetId| match (old.nets.get(k), nets.get(k)) {
+            (Some(Some(a)), Some(Some(b))) => a.same_subnet(b),
+            _ => false,
+        };
+        let (rules, services) = (&self.cfg.rules, &self.services);
+        self.hosts.retain_mut(|h| {
+            let s = &old_services[h.service];
+            let named = rules.iter().any(|r| r.from == h.net && r.services.contains(s));
+            let at = services.iter().position(|x| x == s);
+            h.service = at.unwrap_or(0);
+            same(h.net) && named && at.is_some()
+        });
+        let mut entries = core::mem::take(&mut self.entries);
+        entries.retain(|e| {
+            let inside = !matches!(e.rec.rtype, TYPE_A | TYPE_AAAA)
+                || nets.get(e.net).copied().flatten().is_some_and(|n| e.rec.address().is_some_and(|ip| n.contains(ip)));
+            same(e.net) && inside && self.keeps(&e.rec, e.net, self.net_mask(e.net))
+        });
+        self.entries = entries;
+        let mut absent = core::mem::take(&mut self.absent);
+        absent.retain(|a| same(a.net) && self.is_host(&a.name, a.net, self.net_mask(a.net)));
+        self.absent = absent;
+        self.asked.retain(|a| same(a.net) && rules.iter().any(|r| r.from == a.net));
+        self.held.retain(|h| same(h.net) && old.rules == *rules);
     }
 
     pub fn stats(&self) -> ProxyStats {
@@ -276,17 +359,38 @@ impl Proxy {
         mask
     }
 
-    /// Whether `name` (`.local`) is under a service in `mask` or a host
-    /// learned on `net` from one of them.
-    fn allowed(&self, name: &Name, net: NetId, mask: u128) -> bool {
-        let on = |i: usize| mask & (1u128 << i) != 0;
-        self.services.iter().enumerate().any(|(i, s)| on(i) && s.covers(name))
-            || self.hosts.iter().any(|h| h.net == net && on(h.service) && h.name.eq_ignore_case(name))
+    /// The services of all rules whose services are on `net`.
+    fn net_mask(&self, net: NetId) -> u128 {
+        self.mask_of(self.cfg.rules.iter().filter(|r| r.from == net))
+    }
+
+    /// Whether `name` (`.local`) is under a service in `mask`.
+    fn in_service(&self, name: &Name, mask: u128) -> bool {
+        self.services.iter().enumerate().any(|(i, s)| mask & (1u128 << i) != 0 && s.covers(name))
+    }
+
+    /// Whether `name` is a host learned on `net` from a service in `mask`.
+    fn is_host(&self, name: &Name, net: NetId, mask: u128) -> bool {
+        self.hosts.iter().any(|h| h.net == net && mask & (1u128 << h.service) != 0 && h.name.eq_ignore_case(name))
+    }
+
+    /// Whether a record heard on `net` is one of the services in `mask` or
+    /// of their hosts, and what it points at too (a PTR a service, an SRV a
+    /// host, nothing else).
+    fn keeps(&self, r: &Record, net: NetId, mask: u128) -> bool {
+        (self.in_service(&r.name, mask) || (is_host_type(r.rtype) && self.is_host(&r.name, net, mask)))
+            && match (r.rtype, &r.rdata.name) {
+                (_, None) => true,
+                (TYPE_PTR, Some(t)) => self.in_service(t, mask),
+                (TYPE_SRV, Some(t)) => is_host_name(t),
+                _ => false,
+            }
     }
 
     fn expire(&mut self, now_ms: u64) {
         self.entries.retain(|e| e.expires_ms > now_ms);
         self.hosts.retain(|h| h.expires_ms > now_ms);
+        self.absent.retain(|a| a.expires_ms > now_ms);
         self.asked.retain(|a| a.check || now_ms.saturating_sub(a.sent_ms) < REQUERY_MS);
     }
 
@@ -301,19 +405,27 @@ impl Proxy {
         if !self.takes_part(from) || src.port() != PORT || own || !net.contains(src.ip()) {
             return;
         }
+        // Questions teach nothing (QR, the first bit of the flags).
+        if msg.get(2).is_none_or(|b| b & 0x80 == 0) {
+            return;
+        }
+        if !self.heard[from].take(now_ms, RATE_PER_SEC, BURST) {
+            self.stats.rate_limited += 1;
+            return;
+        }
         let Ok(m) = Message::parse(msg) else { return };
         if !m.is_response() || m.opcode() != 0 || m.rcode() != 0 {
             return;
         }
         self.expire(now_ms);
-        let mask = self.mask_of(self.cfg.rules.iter().filter(|r| r.from == from));
+        let mask = self.net_mask(from);
         // SRV targets first, so the addresses in the same message are kept.
         let expires_ms = now_ms + HOST_SECS * 1000;
         for r in m.answers.iter().chain(&m.additional).filter(|r| r.rtype == TYPE_SRV && r.ttl > 0) {
-            let Some(target) = &r.rdata.name else { continue };
+            let Some(target) = r.rdata.name.as_ref().filter(|t| is_host_name(t)) else { continue };
             for i in 0..self.services.len() {
                 if mask & (1u128 << i) != 0 && self.services[i].covers(&r.name) {
-                    self.learn(Host { net: from, service: i, name: target.clone(), expires_ms });
+                    self.learn(Host { net: from, service: i, name: target.clone(), by: src.ip(), expires_ms });
                 }
             }
         }
@@ -329,18 +441,33 @@ impl Proxy {
                 }
             }
         }
+        // Hosts that have no A or no AAAA, as far as this message says.
+        let mut absent: Vec<(&Name, u16, u32)> = Vec::new();
         for r in m.answers.iter().chain(&m.additional) {
-            if matches!(r.rtype, TYPE_NSEC | TYPE_OPT) || r.is_link_local_address() || !self.allowed(&r.name, from, mask) {
+            if r.rtype == TYPE_NSEC && r.ttl > 0 {
+                let has = nsec_types(&r.rdata.post);
+                // A device that speaks IPv4 has an A, whatever it says.
+                let none = [TYPE_A, TYPE_AAAA].into_iter().filter(|t| !has.contains(t) && !(*t == TYPE_A && src.is_ipv4()));
+                absent.extend(none.map(|t| (&r.name, t, r.ttl)));
+            }
+            if matches!(r.rtype, TYPE_NSEC | TYPE_OPT) || !self.keeps(r, from, mask) {
                 continue;
             }
             // An address outside `from` would send the clients in `to`
             // somewhere else (a host on their own network): dropped, and
             // so is an A / AAAA record that does not hold an address.
-            if matches!(r.rtype, TYPE_A | TYPE_AAAA) && !r.address().is_some_and(|ip| net.contains(ip)) {
-                self.stats.foreign_addresses += 1;
+            if matches!(r.rtype, TYPE_A | TYPE_AAAA)
+                && (r.is_link_local_address() || !r.address().is_some_and(|ip| net.contains(ip)))
+            {
+                if !r.is_link_local_address() {
+                    self.stats.foreign_addresses += 1;
+                }
+                if r.ttl > 0 {
+                    absent.push((&r.name, r.rtype, r.ttl));
+                }
                 continue;
             }
-            self.store(now_ms, from, r);
+            self.store(now_ms, from, src.ip(), r);
             for h in self.held.iter_mut().filter(|h| h.net == from && h.name.eq_ignore_case(&r.name)) {
                 let q = h.client.question.qtype;
                 if r.ttl > 0 && (q == TYPE_ANY || q == r.rtype) {
@@ -348,6 +475,26 @@ impl Proxy {
                 }
             }
         }
+        for (name, rtype, ttl) in absent {
+            self.note_absent(now_ms, from, name, rtype, ttl, mask);
+        }
+    }
+
+    /// The host `name` said it has no address of type `rtype` (or only one
+    /// that is no use to the clients): those waiting for it are answered.
+    fn note_absent(&mut self, now_ms: u64, net: NetId, name: &Name, rtype: u16, ttl: u32, mask: u128) {
+        if !self.is_host(name, net, mask) || self.cached(now_ms, net, name, rtype).next().is_some() {
+            return;
+        }
+        for h in self.held.iter_mut().filter(|h| h.net == net && h.client.question.qtype == rtype && h.name.eq_ignore_case(name)) {
+            h.deadline_ms = now_ms;
+        }
+        self.absent.retain(|a| !(a.net == net && a.rtype == rtype && a.name.eq_ignore_case(name)));
+        if self.absent.len() >= MAX_ABSENT {
+            self.absent.remove(0);
+        }
+        let expires_ms = now_ms + u64::from(ttl.min(MAX_RECORD_SECS)) * 1000;
+        self.absent.push(Absent { net, name: name.clone(), rtype, expires_ms });
     }
 
     fn learn(&mut self, h: Host) {
@@ -359,16 +506,12 @@ impl Proxy {
             e.expires_ms = e.expires_ms.max(h.expires_ms);
             return;
         }
-        if self.hosts.len() >= MAX_PROXY_HOSTS
-            && let Some(i) = (0..self.hosts.len()).min_by_key(|&i| self.hosts[i].expires_ms)
-        {
-            self.hosts.swap_remove(i);
-        }
+        make_room(&mut self.hosts, MAX_PROXY_HOSTS, MAX_PROXY_HOSTS / 2, h.by, |x| (x.by, x.expires_ms));
         self.hosts.push(h);
     }
 
     /// One record heard on `net` (RFC 6762 §10).
-    fn store(&mut self, now_ms: u64, net: NetId, r: &Record) {
+    fn store(&mut self, now_ms: u64, net: NetId, by: IpAddr, r: &Record) {
         let mut rec = r.clone();
         rec.rclass &= !CLASS_TOP_BIT;
         let same_set = |e: &Entry| e.net == net && e.rec.rtype == rec.rtype && e.rec.name.eq_ignore_case(&rec.name);
@@ -387,17 +530,14 @@ impl Proxy {
                 }
             }
         }
-        let expires_ms = now_ms + u64::from(rec.ttl) * 1000;
+        let expires_ms = now_ms + u64::from(rec.ttl.min(MAX_RECORD_SECS)) * 1000;
+        self.absent.retain(|a| !(a.net == net && a.rtype == rec.rtype && a.name.eq_ignore_case(&rec.name)));
         if let Some(e) = self.entries.iter_mut().find(|e| same_set(e) && e.rec.rdata == rec.rdata) {
-            *e = Entry { net, rec, received_ms: now_ms, expires_ms, misses: 0 };
+            *e = Entry { net, rec, by: e.by, received_ms: now_ms, expires_ms, misses: 0 };
             return;
         }
-        if self.entries.len() >= MAX_RECORDS
-            && let Some(i) = (0..self.entries.len()).min_by_key(|&i| self.entries[i].expires_ms)
-        {
-            self.entries.swap_remove(i);
-        }
-        self.entries.push(Entry { net, rec, received_ms: now_ms, expires_ms, misses: 0 });
+        make_room(&mut self.entries, MAX_RECORDS, MAX_RECORDS_FROM_ONE, by, |e| (e.by, e.expires_ms));
+        self.entries.push(Entry { net, rec, by, received_ms: now_ms, expires_ms, misses: 0 });
     }
 
     /// Records of `name` (`.local`) on `net` of type `qtype` with at least
@@ -415,11 +555,13 @@ impl Proxy {
     /// as `view` (one bit). `None`: not a name the proxy answers for that
     /// view; give it to the resolver.
     pub fn dns_query(&mut self, now_ms: u64, to: SocketAddr, tcp: bool, view: u32, msg: &[u8]) -> Option<Vec<ProxyAction>> {
-        self.dns_query_asked(now_ms, to, tcp, None, view, msg)
+        self.dns_query_asked(now_ms, to, tcp, None, view, &|_, _| false, msg)
     }
 
     /// [`Self::dns_query`] sent to the address `from`: its answers, now or
-    /// later, say so.
+    /// later, say so. A host name `known` to the router's zone is the
+    /// resolver's.
+    #[allow(clippy::too_many_arguments)]
     pub fn dns_query_asked(
         &mut self,
         now_ms: u64,
@@ -427,6 +569,7 @@ impl Proxy {
         tcp: bool,
         from: Option<IpAddr>,
         view: u32,
+        known: Known,
         msg: &[u8],
     ) -> Option<Vec<ProxyAction>> {
         // Most queries: no rule for the view, not even parsed.
@@ -509,33 +652,40 @@ impl Proxy {
                     {
                         answers.push(ptr(&q.name, t));
                     }
-                } else if let Some(a) = self.ask(now_ms, from, &browse, TYPE_PTR, false) {
+                } else if let Some(a) = self.ask(now_ms, to.ip(), from, &browse, TYPE_PTR, false) {
                     out.push(a);
                 }
             }
             out.insert(0, self.reply(&client, answers, Vec::new(), &domain));
             return Some(out);
         }
-        if !self.allowed(&name, from, mask) {
+        let service = self.in_service(&name, mask);
+        if !service && (!self.is_host(&name, from, mask) || known(&q.name, view)) {
             return None;
         }
         self.stats.queries += 1;
         let qtype = q.qtype;
-        if self.cached(now_ms, from, &name, qtype).next().is_some() {
-            let reply = self.answer(now_ms, &client, from, &name, mask, &domain);
+        if !service && !matches!(qtype, TYPE_A | TYPE_AAAA | TYPE_ANY) {
+            // A host has addresses only: no data, not worth a question.
+            return Some(vec![self.reply(&client, Vec::new(), Vec::new(), &domain)]);
+        }
+        let absent = self.absent.iter().any(|a| a.net == from && a.rtype == qtype && a.name.eq_ignore_case(&name));
+        if absent || self.cached(now_ms, from, &name, qtype).next().is_some() {
+            let reply = self.answer(now_ms, &client, from, &name, mask, &domain, known);
             let mut out = vec![reply];
-            out.extend(self.ask(now_ms, from, &name, qtype, true));
+            out.extend(self.ask(now_ms, to.ip(), from, &name, qtype, true));
             return Some(out);
         }
         // Nothing cached: ask (unless asked moments ago) and wait.
-        let mut out: Vec<ProxyAction> = self.ask(now_ms, from, &name, qtype, false).into_iter().collect();
+        let mut out: Vec<ProxyAction> = self.ask(now_ms, to.ip(), from, &name, qtype, false).into_iter().collect();
         let sent_ms = self
             .asked
             .iter()
             .find(|a| a.net == from && a.qtype == qtype && a.name.eq_ignore_case(&name))
             .map_or(0, |a| a.sent_ms);
-        if now_ms >= sent_ms + HOLD_MS || self.held.len() >= MAX_HELD {
-            out.push(self.answer(now_ms, &client, from, &name, mask, &domain));
+        let waiting = self.held.iter().filter(|h| h.client.to.ip() == to.ip()).count();
+        if now_ms >= sent_ms + HOLD_MS || self.held.len() >= MAX_HELD || waiting >= MAX_HELD_FROM_ONE {
+            out.push(self.answer(now_ms, &client, from, &name, mask, &domain, known));
             return Some(out);
         }
         self.stats.held += 1;
@@ -543,12 +693,15 @@ impl Proxy {
         Some(out)
     }
 
-    /// Ask `name` `qtype` on `net` unless it was asked within
-    /// [`REQUERY_MS`]; `check`: then verify the cached answers were heard
-    /// again (POOF).
-    fn ask(&mut self, now_ms: u64, net: NetId, name: &Name, qtype: u16, check: bool) -> Option<ProxyAction> {
+    /// Ask `name` `qtype` on `net` for `client` unless it was asked within
+    /// [`REQUERY_MS`] or the client caused too many; `check`: then verify
+    /// the cached answers were heard again (POOF).
+    fn ask(&mut self, now_ms: u64, client: IpAddr, net: NetId, name: &Name, qtype: u16, check: bool) -> Option<ProxyAction> {
         let same = |a: &Asked| a.net == net && a.qtype == qtype && a.name.eq_ignore_case(name);
         if self.asked.iter().any(|a| same(a) && now_ms.saturating_sub(a.sent_ms) < REQUERY_MS) {
+            return None;
+        }
+        if !self.may_ask(now_ms, client) {
             return None;
         }
         self.asked.retain(|a| !same(a));
@@ -566,13 +719,34 @@ impl Proxy {
         Some(ProxyAction::Query { net, msg })
     }
 
+    /// Whether `client` may cause one more question on a network.
+    fn may_ask(&mut self, now_ms: u64, client: IpAddr) -> bool {
+        let i = match self.askers.iter().position(|(a, _)| *a == client) {
+            Some(i) => i,
+            None => {
+                if self.askers.len() >= MAX_ASKERS
+                    && let Some(i) = (0..self.askers.len()).min_by_key(|&i| self.askers[i].1.last_ms)
+                {
+                    self.askers.swap_remove(i);
+                }
+                self.askers.push((client, Bucket::full(ASK_BURST, now_ms)));
+                self.askers.len() - 1
+            }
+        };
+        self.askers[i].1.ready(now_ms, ASK_PER_SEC, ASK_BURST)
+            && self.asks.take(now_ms, ASK_ALL_PER_SEC, ASK_ALL_BURST)
+            && self.askers[i].1.take(now_ms, ASK_PER_SEC, ASK_BURST)
+    }
+
     /// The answer to `client` from the cache: the records of `name`, plus
     /// for PTR answers the instances' SRV / TXT, and for SRV records their
-    /// targets' addresses.
-    fn answer(&mut self, now_ms: u64, client: &Client, net: NetId, name: &Name, mask: u128, domain: &Name) -> ProxyAction {
+    /// targets' addresses (not under a name `known` to the zone: the client
+    /// asks for that one, and the resolver answers).
+    #[allow(clippy::too_many_arguments)]
+    fn answer(&mut self, now_ms: u64, client: &Client, net: NetId, name: &Name, mask: u128, domain: &Name, known: Known) -> ProxyAction {
         let qtype = client.question.qtype;
         let pick = |e: &Entry| -> Option<Record> {
-            if e.rec.rtype == TYPE_NSEC || !self.allowed(&e.rec.name, net, mask) {
+            if !self.keeps(&e.rec, net, mask) {
                 return None;
             }
             let mut r = e.rec.clone();
@@ -620,6 +794,9 @@ impl Proxy {
             }
         }
         for t in &targets {
+            if rebase(t, &local(), domain.labels()).is_none_or(|n| known(&n, client.view)) {
+                continue;
+            }
             add(idx(t, TYPE_A), &mut extra);
             add(idx(t, TYPE_AAAA), &mut extra);
         }
@@ -629,8 +806,10 @@ impl Proxy {
     }
 
     /// The DNS message for `client`: no data carries a SOA for `zone`
-    /// (negative caching for [`MAX_TTL`]); too large for its datagram: TC
-    /// and nothing but the question.
+    /// (negative caching for [`MAX_TTL`]). Too large for its datagram: as
+    /// many of the additional records as fit, whole sets, without TC (the
+    /// client asks for what it misses, RFC 2181 §9); the answers alone too
+    /// large: TC and nothing but the question.
     fn reply(&mut self, client: &Client, answers: Vec<Record>, additional: Vec<Record>, zone: &Name) -> ProxyAction {
         if answers.is_empty() {
             self.stats.no_data += 1;
@@ -645,31 +824,51 @@ impl Proxy {
             ttl: 0,
             rdata: Rdata::raw(&[]),
         });
-        let mut m = Message {
+        let build = |answers: &[Record], authority: &[Record], extra: &[Record], tc: u16| Message {
             id: client.id,
-            flags: FLAG_QR | FLAG_AA | FLAG_RA | client.rd,
+            flags: FLAG_QR | FLAG_AA | FLAG_RA | client.rd | tc,
             questions: vec![client.question.clone()],
-            answers,
-            authority,
-            additional: additional.into_iter().chain(opt.clone()).collect(),
+            answers: answers.to_vec(),
+            authority: authority.to_vec(),
+            additional: extra.iter().chain(&opt).cloned().collect(),
         };
-        let data = match m.to_bytes_unicast() {
-            Ok(d) if d.len() <= client.limit => d,
-            _ => {
-                self.stats.truncated += 1;
-                m.flags |= FLAG_TC;
-                m.answers.clear();
-                m.authority.clear();
-                m.additional = opt.into_iter().collect();
-                m.to_bytes_unicast().unwrap_or_default()
+        let fit = |keep: usize| {
+            let d = build(&answers, &authority, &additional[..keep], 0).to_bytes_unicast().ok()?;
+            (d.len() <= client.limit).then_some(d)
+        };
+        let data = fit(additional.len()).or_else(|| {
+            // The most that fits: between `lo` (does) and `hi` (does not).
+            let mut best = fit(0)?;
+            let (mut lo, mut hi) = (0, additional.len());
+            while lo + 1 < hi {
+                let mid = (lo + hi) / 2;
+                match fit(mid) {
+                    Some(d) => (best, lo) = (d, mid),
+                    None => hi = mid,
+                }
             }
-        };
+            let set = |i: usize| (additional[i].rtype, &additional[i].name);
+            let mut whole = lo;
+            while whole > 0 && set(whole - 1) == set(whole) {
+                whole -= 1;
+            }
+            if whole < lo { fit(whole) } else { Some(best) }
+        });
+        let data = data.unwrap_or_else(|| {
+            self.stats.truncated += 1;
+            build(&[], &[], &[], FLAG_TC).to_bytes_unicast().unwrap_or_default()
+        });
         ProxyAction::Reply { to: client.to, tcp: client.tcp, data, from: client.from, view: client.view }
     }
 
     /// Timers: answer waiting clients whose answers settled or whose time
     /// is up; drop records a background question got no answer for.
     pub fn poll(&mut self, now_ms: u64) -> Vec<ProxyAction> {
+        self.poll_with(now_ms, &|_, _| false)
+    }
+
+    /// [`Self::poll`] with the names `known` to the router's zone.
+    pub fn poll_with(&mut self, now_ms: u64, known: Known) -> Vec<ProxyAction> {
         let mut purged = 0;
         for a in self.asked.iter_mut().filter(|a| a.check && now_ms >= a.sent_ms + POOF_MS) {
             a.check = false;
@@ -697,7 +896,7 @@ impl Proxy {
                 continue;
             }
             let h = self.held.swap_remove(i);
-            out.push(self.answer(now_ms, &h.client, h.net, &h.name, h.mask, &h.domain));
+            out.push(self.answer(now_ms, &h.client, h.net, &h.name, h.mask, &h.domain, known));
         }
         out
     }

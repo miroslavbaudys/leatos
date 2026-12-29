@@ -102,6 +102,8 @@ export interface Status {
   mdns_proxy?: {
     queries: number; answered: number; no_data: number; held: number; mdns_queries: number;
     purged: number; truncated: number; foreign_addresses: number; records: number;
+    /** Missing: a router from before 2026-12-29. */
+    rate_limited?: number;
   };
   /** Missing while the LAN services are not up. */
   dns?: Dns;

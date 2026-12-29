@@ -3,7 +3,9 @@
 # untagged and on VLAN 20): an answer goes to the network its question came from, from the address
 # asked (a route through one network around another's subnet; IPv6 unique local, link-local); each
 # network gets its own names although the config's first network has no port here; names in
-# `dns.domain` when every network has a domain of its own; what a DHCP client may not call itself.
+# `dns.domain` when every network has a domain of its own; what a DHCP client may not call itself;
+# mDNS from one network to another (reflector, DNS): right networks, no name of the zone taken
+# over, a saved config forgets nothing.
 #
 #   scripts/dns-net-test.sh
 #   LEATOS_ARCH=x86_64 scripts/dns-net-test.sh
@@ -73,6 +75,18 @@ name = "lab"
 dst = "10.0.0.0/8"
 via = "192.168.1.2"
 
+[[mdns.reflect]]
+name = "lamps"
+from = "iot"
+to = ["lan"]
+services = ["_hap._tcp"]
+
+[[mdns.proxy]]
+name = "lamps-dns"
+from = "iot"
+to = ["lan"]
+services = ["_hap._tcp"]
+
 [[dns.host]]
 name = "camera.iot.home.arpa"
 ip = "10.20.0.9"
@@ -97,7 +111,7 @@ QPID=$!
 exec 3>"$FIFO"
 for _ in $(seq $((T * 5))); do grep -aq "serial console ready" "$LOG" && break; sleep 0.2; done
 rc=0
-python3 -I scripts/lab/dns-net-peer.py "$LAN_PORT" || rc=$?
+python3 -I scripts/lab/dns-net-peer.py "$LAN_PORT" "$FIFO" "$LOG" || rc=$?
 if [[ "$rc" -gt 1 ]]; then echo "DNSNET TEST ($ARCH): INVALID"; exit 1; fi
 if grep -aq 'PANIC\|panicked' "$LOG"; then echo "  [FAIL] the router crashed"; rc=1; fi
-if [[ "$rc" == 0 ]]; then echo "DNSNET TEST ($ARCH): PASS"; else echo "DNS NET TEST ($ARCH): FAIL"; exit 1; fi
+if [[ "$rc" == 0 ]]; then echo "DNSNET TEST ($ARCH): PASS"; else echo "DNSNET TEST ($ARCH): FAIL"; exit 1; fi
