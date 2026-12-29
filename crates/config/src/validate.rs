@@ -459,7 +459,7 @@ fn networks(c: &Config, x: &mut Issues) {
         .zip(&paths)
         .map(|(n, p)| (format!("{p}.ipv4"), n.ipv4))
         .collect();
-    if let Some(s) = &c.wan.static_ip {
+    if let Some(s) = static_wan(c) {
         subnets.push(("wan.static.ipv4".into(), s.ipv4));
     }
     for i in 0..subnets.len() {
@@ -972,7 +972,7 @@ fn routes(c: &Config, x: &mut Issues) {
     check_names(x, &paths, r.iter().map(|r| r.name.as_str()), 32, &[]);
     let mut subnets: Vec<(String, Cidr)> =
         c.networks.iter().zip(net_paths(c)).map(|(n, np)| (format!("{np}.ipv4"), n.ipv4)).collect();
-    if let Some(s) = &c.wan.static_ip {
+    if let Some(s) = static_wan(c) {
         subnets.push(("wan.static.ipv4".into(), s.ipv4));
     }
     for (i, (rt, p)) in r.iter().zip(&paths).enumerate() {
@@ -1019,7 +1019,7 @@ fn routes(c: &Config, x: &mut Issues) {
             crate::RouteVia::Wan if dst.prefix > 0 && dst.contains(via) => {
                 x.add(&vp, "is inside the destination itself");
             }
-            crate::RouteVia::Wan => match (&c.wan.static_ip, c.wan.mode) {
+            crate::RouteVia::Wan => match (static_wan(c), c.wan.mode) {
                 (_, WanMode::Pppoe) => x.add(
                     &vp,
                     format!("{via} is in none of the networks (a PPPoE WAN has no other routers)"),
@@ -1067,6 +1067,12 @@ fn route6(c: &Config, x: &mut Issues, rt: &crate::Route, (dst, via): (Cidr6, Ipv
     }
 }
 
+/// `[wan.static]` while it is in use; with another `wan.mode` it is only
+/// kept.
+fn static_wan(c: &Config) -> Option<&crate::WanStatic> {
+    c.wan.static_ip.as_ref().filter(|_| c.wan.mode == WanMode::Static)
+}
+
 /// Address ranges no route may point into.
 fn special(c: &Cidr) -> Option<&'static str> {
     let ranges = [
@@ -1081,6 +1087,13 @@ fn special(c: &Cidr) -> Option<&'static str> {
 /// `a` is `b` or a part of it.
 fn inside(a: &Cidr, b: &Cidr) -> bool {
     a.prefix >= b.prefix && b.contains(a.network())
+}
+
+/// The network whose unique local /64 (`<ula>:<i>::/64`) holds `p`.
+fn network6<'a>(c: &'a Config, ula: Ipv6Addr, p: &Cidr6) -> Option<&'a Network> {
+    let same = p.prefix >= 64 && p.addr.segments()[..3] == ula.segments()[..3];
+    let n = c.networks.get(usize::from(p.addr.segments()[3]))?;
+    (same && c.ipv6.enabled && n.ipv6).then_some(n)
 }
 
 // ---- WireGuard -------------------------------------------------------------
@@ -1101,17 +1114,9 @@ fn wireguard(c: &Config, x: &mut Issues) {
             x.add("wireguard.listen_port", format!("is forwarded by firewall.forward{name}"));
         }
     }
-    let own: Option<WgKey> = match w.private_key.as_deref() {
-        None | Some("") => None,
-        Some(k) => match k.parse::<WgKey>() {
-            Ok(k) => Some(k),
-            Err(_) => {
-                x.add("wireguard.private_key", format!("{KEY} (leave it out to generate one)"));
-                None
-            }
-        },
-    };
-    let own_public = own.map(|k| WgKey(proto_wg::noise::public_key(&k.0)));
+    if w.private_key.as_deref().is_some_and(|k| !k.is_empty() && k.parse::<WgKey>().is_err()) {
+        x.add("wireguard.private_key", format!("{KEY} (leave it out to generate one)"));
+    }
     let a = w.address;
     if !(8..=30).contains(&a.prefix) {
         x.add("wireguard.address", "prefix length must be 8–30");
@@ -1125,7 +1130,7 @@ fn wireguard(c: &Config, x: &mut Issues) {
         x.add("wireguard.address", format!("{} is {what}", subnet(&a)));
     }
     let mut taken: Vec<(String, Cidr)> = c.networks.iter().map(|n| (format!("network.{}", n.name), n.ipv4)).collect();
-    if let Some(st) = &c.wan.static_ip {
+    if let Some(st) = static_wan(c) {
         taken.push(("wan.static.ipv4".into(), st.ipv4));
     }
     let overlaps = |p: &Cidr, q: &Cidr| inside(p, q) || inside(q, p);
@@ -1166,9 +1171,6 @@ fn wireguard(c: &Config, x: &mut Issues) {
     for (i, (peer, p)) in w.peers.iter().zip(&paths).enumerate() {
         if let Some(j) = w.peers[..i].iter().position(|o| o.public_key == peer.public_key) {
             x.add(format!("{p}.public_key"), format!("is also {}.public_key", paths[j]));
-        }
-        if Some(peer.public_key) == own_public {
-            x.add(format!("{p}.public_key"), "is the router's own public key");
         }
         // A low-order point gives an all-zero result with every clamped
         // scalar, so any fixed key tells, with or without the router's.
@@ -1554,9 +1556,110 @@ fn upstreams(d: &crate::Dns, x: &mut Issues) {
     }
 }
 
-/// [`Config::unusable`]: DNS servers that can never be asked.
+/// [`Config::unusable`].
 pub(crate) fn unusable(c: &Config) -> Vec<Issue> {
     let mut x = Issues(Vec::new());
+    dns_servers(c, &mut x);
+    unusable_addresses(c, &mut x);
+    unusable_wireguard(c, &mut x);
+    same_names(c, &mut x);
+    for (i, w) in c.unifi.wifis.iter().enumerate() {
+        let Some(l) = &w.devices else { continue };
+        let why = if l.is_empty() {
+            "no access point: leave it out for all of them"
+        } else if l.iter().any(|m| m.is_zero() || m.is_multicast()) {
+            "must be the MAC addresses of access points"
+        } else if (1..l.len()).any(|k| l[..k].contains(&l[k])) {
+            "an access point is listed twice"
+        } else {
+            continue;
+        };
+        x.add(format!("unifi.wifi[{i}].devices"), why);
+    }
+    x.0
+}
+
+/// Addresses nothing can be reached at, and routes into a network.
+fn unusable_addresses(c: &Config, x: &mut Issues) {
+    for (n, p) in c.networks.iter().zip(net_paths(c)) {
+        if let Some(why) = special(&n.ipv4) {
+            x.add(format!("{p}.ipv4"), format!("{} is {why}", subnet(&n.ipv4)));
+        }
+    }
+    if let Some(s) = static_wan(c)
+        && let Some(why) = special(&s.ipv4)
+    {
+        x.add("wan.static.ipv4", format!("{} is {why}", subnet(&s.ipv4)));
+    }
+    let paths = entry_paths("route", c.routes.iter().map(|r| r.name.as_str()), 32);
+    for (r, p) in c.routes.iter().zip(&paths) {
+        // `via` is in the /48, also when it is not in the config.
+        if let Some((dst, via)) = r.v6()
+            && let Some(n) = network6(c, via, &dst)
+        {
+            x.add(format!("{p}.dst"), format!("{dst} is inside network {}", n.name));
+        }
+    }
+}
+
+fn unusable_wireguard(c: &Config, x: &mut Issues) {
+    let Some(w) = &c.wireguard else { return };
+    if w.listen_port == 68 && c.wan.mode == WanMode::Dhcp {
+        x.add("wireguard.listen_port", "68 is the DHCP client's (wan.mode = \"dhcp\")");
+    }
+    let ula = c.ipv6.ula_prefix.map(|u| u.network());
+    let taken = |p: &Cidr6| ula.and_then(|u| network6(c, u, p)).map(|n| format!("is inside network {}'s unique local /64", n.name));
+    if let Some(why) = w.address6.as_ref().and_then(taken) {
+        x.add("wireguard.address6", why);
+    }
+    let own = c.wireguard_public_key();
+    let paths = entry_paths("wireguard.peer", w.peers.iter().map(|p| p.name.as_str()), 32);
+    for (peer, p) in w.peers.iter().zip(&paths) {
+        if Some(peer.public_key) == own {
+            x.add(format!("{p}.public_key"), "is the router's own public key");
+        }
+        for (k, net) in peer.allowed_ips.iter().enumerate() {
+            if let Some(why) = net.v6().as_ref().and_then(taken) {
+                x.add(format!("{p}.allowed_ips[{k}]"), why);
+            }
+        }
+    }
+}
+
+/// Reservations and WireGuard peers of one name in one domain: only the
+/// last would resolve, for whoever sees both.
+fn same_names(c: &Config, x: &mut Issues) {
+    let views = c.name_visibility();
+    let mut seen: BTreeMap<(String, String), Vec<(u32, String)>> = BTreeMap::new();
+    let mut add = |domain: &str, name: &str, ip: Ipv4Addr, path: String| {
+        let by = views.seen_by(ip);
+        let key = (domain.trim_end_matches('.').to_ascii_lowercase(), name.to_ascii_lowercase());
+        let others = seen.entry(key).or_default();
+        if let Some((_, other)) = others.iter().find(|(o, _)| o & by != 0) {
+            x.add(path.as_str(), format!("\"{name}\" in {domain} is already {other}"));
+        }
+        others.push((by, path));
+    };
+    for (n, p) in c.networks.iter().zip(net_paths(c)) {
+        for (i, s) in n.dhcp.statics.iter().enumerate() {
+            if let Some(h) = &s.hostname {
+                add(n.domain(&c.dns), h, s.ip, format!("{p}.dhcp.static[{i}].hostname"));
+            }
+        }
+    }
+    let Some(w) = &c.wireguard else { return };
+    let paths = entry_paths("wireguard.peer", w.peers.iter().map(|p| p.name.as_str()), 32);
+    for (peer, p) in w.peers.iter().zip(&paths) {
+        // Its name is that of its address in the tunnel.
+        let ip = peer.allowed_ips.iter().filter_map(|n| n.v4()).find(|n| n.0.prefix == 32 && w.address.contains(n.0.addr));
+        if let Some(n) = ip {
+            add(&c.dns.domain, &peer.name, n.0.addr, format!("{p}.name"));
+        }
+    }
+}
+
+/// DNS servers that can never be asked, and damaged trust anchors.
+fn dns_servers(c: &Config, x: &mut Issues) {
     let mut seen = BTreeMap::new();
     for (i, u) in c.dns.upstreams.iter().enumerate() {
         let Ok(up) = crate::Upstream::parse(u) else { continue };
@@ -1571,7 +1674,13 @@ pub(crate) fn unusable(c: &Config) -> Vec<Issue> {
             x.add(path, format!("no certificate can carry the name \"{n}\" (a port goes before the '#')"));
         }
     }
-    x.0
+    if let Some(pem) = &c.dns.tls_ca {
+        use rustls_pki_types::pem::PemObject;
+        let damaged = |r: Result<rustls_pki_types::CertificateDer<'static>, _>| r.is_ok_and(|d| webpki::anchor_from_trusted_cert(&d).is_err());
+        if let Some(i) = rustls_pki_types::CertificateDer::pem_slice_iter(pem.as_bytes()).position(damaged) {
+            x.add("dns.tls_ca", format!("certificate {} is damaged, or not a certificate", i + 1));
+        }
+    }
 }
 
 // ---- mDNS ------------------------------------------------------------------

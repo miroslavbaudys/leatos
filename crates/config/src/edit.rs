@@ -28,8 +28,9 @@ const KEYED: [&[&str]; 9] = [
     &["wireguard", "peer"],
 ];
 
+/// Without the value: it may be a password.
 fn syntax(e: impl ToString) -> Error {
-    Error::Syntax(e.to_string())
+    Error::Syntax(crate::without_value(&e.to_string()))
 }
 
 fn get_mut<'a>(t: &'a mut Table, path: &[&str]) -> Option<&'a mut Value> {
@@ -155,7 +156,7 @@ impl Config {
         if !line.contains('=') {
             return Err(Error::Syntax("expected <setting> = <value>".into()));
         }
-        let mut snippet: Table = line.parse().map_err(syntax)?;
+        let mut snippet: Table = line.parse().map_err(|e| crate::toml_error(line, &e))?;
         if snippet.contains_key("version") {
             return Err(Error::Syntax("version cannot be set".into()));
         }

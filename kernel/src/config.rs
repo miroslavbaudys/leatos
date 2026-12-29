@@ -95,9 +95,10 @@ pub fn ipv6() -> bool {
 /// same across reboots without being stored. Network `i` (config order)
 /// gets `<prefix>:<i>::/64`, the router `::1` in it.
 pub fn ula_prefix() -> Ipv6Addr {
-    if let Some(p) = get().ipv6.ula_prefix {
-        return p.network();
-    }
+    get().ipv6.ula_prefix.map_or_else(derived_ula_prefix, |p| p.network())
+}
+
+fn derived_ula_prefix() -> Ipv6Addr {
     let mac = WAN_MAC.get().copied().unwrap_or_default();
     let mut seed = [0u8; 16];
     seed[..10].copy_from_slice(b"leatos ULA");
@@ -301,10 +302,17 @@ pub fn supported(c: &schema::Config) -> Result<(), schema::Error> {
 
 /// What a save is checked for besides validation: [`supported`], and
 /// entries that can never work (`schema::Config::unusable`), which a stored
-/// config may have.
+/// config may have. `c` with its secrets (`schema::Config::keep_secrets`).
 pub fn savable(c: &schema::Config) -> Result<(), schema::Error> {
     supported(c)?;
-    let u = c.unusable();
+    let u = if c.ipv6.ula_prefix.is_some() {
+        c.unusable()
+    } else {
+        // The networks' /64s are in the derived prefix then.
+        let mut c = alloc::boxed::Box::new(c.clone());
+        c.ipv6.ula_prefix = Some(schema::Cidr6::new(derived_ula_prefix(), 48));
+        c.unusable()
+    };
     if u.is_empty() { Ok(()) } else { Err(schema::Error::Invalid(u)) }
 }
 

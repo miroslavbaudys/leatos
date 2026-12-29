@@ -2,7 +2,7 @@
 """Clients of the web interface that misbehave (scripts/mgmt-test.sh): mgmt-peer.py LAN_PORT LOG HASH2 PART.
 Raw frames on the router's LAN link (UDP, QEMU dgram) with a small TCP of its own, so a check says
 when to reset, what to acknowledge and from which address. LOG: the router's console. HASH2: a
-password hash to import. PART: clients, saves, trial or gone. Prints [PASS] / [FAIL] lines; exit code 1 after a failure.
+password hash to import. PART: clients, saves, trial, gone or key. Prints [PASS] / [FAIL] lines; exit code 1 after a failure.
 """
 import base64, json, random, re, socket, struct, sys, threading, time
 
@@ -271,6 +271,27 @@ if part == "saves":
     body = json.dumps(big, separators=(",", ":")).encode()
     r = ask(ME, "POST", "/api/config", body, auth, "Content-Type: application/json", secs=20)
     check("is refused (%d bytes of JSON)" % len(body), code(r) == 422 and b"at most 65536" in r[1], r and (r[0], r[1][:200]))
+
+if part == "key":
+    print("== 11. saves the next boot would refuse, and passwords in errors")
+    _, auth = login(ME, "first-password")
+    wg = '[wireguard]\naddress = "10.99.0.1/24"\n'
+    peer = '[[wireguard.peer]]\nname = "phone"\npublic_key = "%s"\nallowed_ips = ["10.99.0.2"]\n'
+    r = ask(ME, "POST", "/api/config", config(more=wg), auth, T)
+    key = re.findall(r"new private key, public key (\S+)", open(log, errors="replace").read())
+    check("WireGuard on, with a key of the router's", code(r) == 200 and len(key) == 1, r)
+    r = ask(ME, "POST", "/api/config", config(cache=888, more=wg + peer % "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="), auth, T)
+    check("another peer is saved (control)", code(r) == 200, r)
+    r = ask(ME, "POST", "/api/config", config(cache=777, more=wg + peer % key[0]), auth, T)
+    check("that key as a peer's: refused, with its place", code(r) == 422 and b"wireguard.peer.phone.public_key" in r[1], r)
+    r = ask(ME, "POST", "/api/config", config(more='[mgmt]\npasword = "hunter2"\n'), auth, T)
+    check("a misspelt setting: refused, with its line", code(r) == 422 and b"line 8" in r[1], r)
+    check("... and its value is not in the log", count("config rejected") >= 1 and count("hunter2") == 0, count("hunter2"))
+    boots = count(READY)
+    ask(ME, "POST", "/api/reboot", b"{}", auth)
+    check("the router restarts", until(lambda: count(READY) > boots, 40))
+    src = re.findall(r"  config +: (.*)", open(log, errors="replace").read())
+    check("with the stored config", any("stored (slot" in x for x in src[-6:]) and not any("rejected" in x for x in src), src[-6:])
 
 if part == "trial":
     print("== 7. a second save before the reboot into a trial")

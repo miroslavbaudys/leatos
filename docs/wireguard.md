@@ -294,7 +294,8 @@ allowed_ips = ["10.99.0.2/32"]
 - Live apply: peers added or removed without a restart; a new private key
   or listen port drops all sessions.
 - `needs_trial`: no (the management path does not depend on it), unless
-  `mgmt` is reached only over the tunnel; keep it simple: no trial.
+  `mgmt` is reached only over the tunnel; keep it simple: no trial. The
+  `input` / `allow` of the tunnel's and the peers' zones are one (2026-12-29).
 
 As built (2026-11-29, step 2; the reference is docs/config-v2.md `[wireguard]`):
 - `zone` defaults to `lan` (peers count as devices at home); a `vpn` zone is the user's choice.

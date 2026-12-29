@@ -16,6 +16,8 @@ proto-http = { workspace = true }
 proto-wg = { workspace = true }
 # PEM parsing for `dns.tls_ca` (no_std).
 rustls-pki-types = { version = "1.16", default-features = false, features = ["alloc"] }
+# Whether a certificate in it can be a trust anchor (as rustls asks).
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["alloc"] }
 toml = { version = "1.2", default-features = false, features = ["serde", "parse", "display"] }
 
 [lints]

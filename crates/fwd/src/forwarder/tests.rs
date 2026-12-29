@@ -1551,6 +1551,21 @@ fn port_forward_from_the_wan_both_ways() {
     assert_eq!(run(&mut fw, 3, WAN, &mut f), Verdict::Local);
 }
 
+/// "Everything" forwarded: the DHCP client still hears its server.
+#[test]
+fn a_port_forward_leaves_the_dhcp_client_its_answers() {
+    let mut fw = router();
+    with_forwards(&mut fw, vec![PortForward { protos: proto::UDP, ..fwd(1, 59999, None, None, true) }]);
+    let mut from = |ingress, sport, dport| {
+        let d = udp_datagram(SERVER, ROUTER_WAN, sport, dport, b"x");
+        run(&mut fw, 0, ingress, &mut to(WAN_MAC, ipv4_frame(SERVER, ROUTER_WAN, PROTO_UDP, 64, &d)))
+    };
+    assert_eq!(from(WAN, 67, 68), Verdict::Local);
+    for (sport, dport) in [(67, 69), (68, 67), (5555, 68)] {
+        assert!(matches!(from(WAN, sport, dport), Verdict::Forward { egress: LAN, .. }), "{sport} -> {dport}");
+    }
+}
+
 #[test]
 fn port_forward_source_restriction_and_ranges() {
     let mut fw = router();

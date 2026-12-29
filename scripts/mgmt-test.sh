@@ -16,11 +16,13 @@
 #   8. a client that is gone before the answer: the reboot happens
 #   9. a second confirm is answered
 #  10. non-ASCII characters in Accept-Encoding do not crash the router
+#  11. the router's own WireGuard key as a peer's is refused (the next boot refused the whole
+#      config); a refused config's values are not in the log
 #
 #   scripts/mgmt-test.sh
 #   LEATOS_ARCH=x86_64 scripts/mgmt-test.sh     # also QEMU_SMP=4, QEMU_NIC=igb
 #   MGMT_TEST_EVICT=0 ...                       # negative control: mgmt_evict=0, 1 must fail
-#   MGMT_TEST_PARTS="clients saves trial gone"  # 1-3 and 10, 4-6, 7, 8-9
+#   MGMT_TEST_PARTS="clients saves trial gone key"  # 1-3 and 10, 4-6, 7, 8-9, 11
 #   MGMT_TEST_VERBOSE=1                         # print the console log
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,7 +34,7 @@ case "$ARCH" in aarch64 | x86_64) ;; *) echo "LEATOS_ARCH must be aarch64 or x86
 TARGET="$ARCH-unknown-none"
 LAN_PORT="${LAB_LAN_PORT:-10110}" WAN_PORT="${LAB_WAN_PORT:-10130}" # two per part from each
 WORK="$(mktemp -d -t leatos-mgmt.XXXXXX)"
-PARTS="${MGMT_TEST_PARTS:-clients saves trial gone}" PIDS=()
+PARTS="${MGMT_TEST_PARTS:-clients saves trial gone key}" PIDS=()
 cleanup() {
   local p
   for p in "${PIDS[@]:-}"; do [[ -n "$p" ]] && kill "$p" 2>/dev/null || true; done

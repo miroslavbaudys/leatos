@@ -30,6 +30,10 @@ fn views(c: &Config) {
     // What the web interface shows, saved back, is the stored config (a
     // clear `mgmt.password` exists only on the way in).
     if c.validate().is_ok() {
+        // What is stored loads at the next boot.
+        if let Ok(t) = c.to_stored() {
+            assert_eq!(parse(&t).as_ref(), Ok(c), "stored");
+        }
         let mut stored = c.clone();
         stored.mgmt.password = None;
         let mut back = stored.without_secrets();

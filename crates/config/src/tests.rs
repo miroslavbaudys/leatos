@@ -2471,7 +2471,7 @@ fn wg_checks() {
     assert_eq!(peer(|p| p.name = "Phone".into()), ["wireguard.peer[0].name"]);
     assert_eq!(peer(|p| p.preshared_key = Some("x".into())), ["wireguard.peer.phone.preshared_key"]);
     assert!(peer(|p| p.preshared_key = Some(LAPTOP_KEY.into())).is_empty());
-    assert_eq!(peer(|p| p.public_key = WG_PUBLIC.parse().unwrap()), ["wireguard.peer.phone.public_key"]);
+    assert!(peer(|p| p.public_key = WG_PUBLIC.parse().unwrap()).is_empty(), "refused by a save only");
     assert_eq!(peer(|p| p.public_key = WgKey([0; 32])), ["wireguard.peer.phone.public_key"]);
     // Weak keys are refused also before the router has a key of its own.
     let weak = issues(|c| {
@@ -3499,4 +3499,240 @@ fn a_config_too_long_for_the_next_boot_is_not_stored() {
     assert!(matches!(c.to_stored(), Err(Error::TooLarge { .. })));
     let c = parse_json(&hosts(500)).unwrap();
     assert_eq!(parse(&c.to_stored().unwrap()).unwrap(), c);
+}
+
+// ---- what a save refuses and a stored config survives ----------------------
+
+/// Paths a save refuses, of a config that still loads from the store (an
+/// upgrade must not boot into the defaults for it).
+fn not_saved(c: &Config) -> Vec<String> {
+    assert_eq!(parse(&c.to_toml()).expect("still loads"), *c);
+    c.unusable().into_iter().map(|i| i.path).collect()
+}
+
+fn changed(doc: &str, f: impl FnOnce(&mut Config)) -> Config {
+    let mut c = parse(doc).unwrap();
+    f(&mut c);
+    c
+}
+
+/// The page never sends the private key back, so the check saw no key; the
+/// next boot, with the key, refused the config and ran the defaults.
+#[test]
+fn the_routers_own_key_for_a_peer_is_not_saved_but_boots() {
+    let stored = parse(WG_DOC).unwrap();
+    let mut form = stored.without_secrets();
+    form.wireguard.as_mut().unwrap().peers[0].public_key = WG_PUBLIC.parse().unwrap();
+    let mut c = parse_json(&form.to_json()).unwrap();
+    c.keep_secrets(&stored);
+    assert_eq!(not_saved(&c), ["wireguard.peer.phone.public_key"]);
+    assert!(not_saved(&stored).is_empty());
+}
+
+/// What the stored secrets add can break a config that was fine without.
+#[test]
+fn what_is_stored_was_checked_with_its_secrets() {
+    let mut c = parse(WG_DOC).unwrap();
+    c.wireguard.as_mut().unwrap().private_key = Some("short".into());
+    assert!(matches!(c.to_stored(), Err(Error::Invalid(_))), "{:?}", c.to_stored());
+}
+
+#[test]
+fn names_behind_a_site_in_the_tunnels_zone_are_hidden() {
+    let guest = "[[network]]\nname = \"guest\"\nvlan = 20\nipv4 = \"10.20.0.1/24\"\nzone = \"guest\"\n[[zone]]\nname = \"guest\"\nforward_to = [\"wan\"]\n";
+    let mut c = parse(&format!("{WG_DOC}\n{guest}")).unwrap();
+    c.dns.views = DnsViews::Firewall;
+    let v = c.name_visibility();
+    assert_eq!(v.seen_by(ip(172, 16, 5, 9)), 1 | 1 << WG_VIEW, "the LAN and the peers, not the guests");
+    assert_eq!(v.seen_by(ip(172, 16, 5, 9)), v.seen_by(ip(10, 99, 0, 3)), "as the peer itself");
+    assert_eq!(v.seen_by(ip(8, 8, 8, 8)), v.all_networks(), "outside every network");
+}
+
+/// Errors go to the log, which others may read.
+#[test]
+fn syntax_errors_do_not_quote_values() {
+    for (doc, line) in [
+        ("[mgmt]\npassword = hunter2\n", 2),
+        ("[mgmt]\n\npasword = \"hunter2\"\n", 3),
+        ("[mgmt]\npassword = \"hunter2\n", 2),
+        ("[wan.pppoe]\npassword = 48151623\n", 2),
+        ("[wan.pppoe]\nusername = \"a\" password = \"hunter2\"\n", 2),
+        ("[mgmt]\npassword = [\"hunter2\"]\n", 2),
+        ("[mgmt]\npassword = \"hunter2\"\npassword = \"hunter2\"\n", 3),
+    ] {
+        let e = parse(doc).unwrap_err().to_string();
+        assert!(!e.contains("hunter2") && !e.contains("48151623"), "{doc}: {e}");
+        assert!(e.contains(&format!("line {line}")), "{doc}: {e}");
+    }
+    let e = parse_json(r#"{"version":2,"mgmt":{"password":48151623}}"#).unwrap_err().to_string();
+    assert!(!e.contains("48151623") && e.contains("a string"), "{e}");
+    for l in ["mgmt.password = hunter2", "mgmt.pasword = \"hunter2\"", "mgmt.password = 48151623"] {
+        let e = Config::default().with_assignment(l).unwrap_err().to_string();
+        assert!(!e.contains("hunter2") && !e.contains("48151623"), "{l}: {e}");
+    }
+    let e = parse("[mgmt]\non_wan = \"yes\"\n").unwrap_err().to_string();
+    assert!(e.contains("invalid type: string, expected a boolean"), "still says what is wrong: {e}");
+}
+
+const CA: &str = "-----BEGIN CERTIFICATE-----
+MIIBaDCCAQ6gAwIBAgIUbD/hFAKJodR5OMH5ieoUzIT+ctEwCgYIKoZIzj0EAwIw
+GTEXMBUGA1UEAwwOTGVhdE9TIHRlc3QgQ0EwIBcNMjYxMjI5MTMzMTEwWhgPMjEy
+NjEyMDUxMzMxMTBaMBkxFzAVBgNVBAMMDkxlYXRPUyB0ZXN0IENBMFkwEwYHKoZI
+zj0CAQYIKoZIzj0DAQcDQgAEQiGuUJS/Fh9hh0aira5xoUbXm47sVrbdKGRKXbI2
+UAeZZRjZjUwDsDOgfRoOrQC6CKiqBlEV+ukOfQTsNnHe36MyMDAwHQYDVR0OBBYE
+FJOlLbN2bk0NloiZgIvAmVXyP/uOMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0E
+AwIDSAAwRQIhAOS3Dv28vMbhzcdrZTaZy75WLDWoH+O5qMv0mzbX7OcmAiBcOAqd
+RlnOFIFhLH4+qVv1FH4B++Icc0Vp+ekQLUDWGg==
+-----END CERTIFICATE-----
+";
+
+#[test]
+fn a_damaged_trust_anchor_is_not_saved() {
+    let ca = |pem: &str| not_saved(&changed("version = 2", |c| c.dns.tls_ca = Some(pem.into())));
+    let pem = |b: &str| format!("-----BEGIN CERTIFICATE-----\n{b}\n-----END CERTIFICATE-----\n");
+    assert!(ca(CA).is_empty());
+    let lines: Vec<&str> = CA.lines().collect();
+    assert_eq!(ca(&pem(&lines[1..4].join("\n"))), ["dns.tls_ca"], "cut short");
+    assert_eq!(ca(&pem("AAAA")), ["dns.tls_ca"]);
+    assert_eq!(ca(&format!("{CA}{}", pem("AAAA"))), ["dns.tls_ca"], "one of two");
+}
+
+const TWO: &str = "version = 2\n[[network]]\nname = \"lan\"\nipv4 = \"10.10.0.1/24\"\n[[network]]\nname = \"iot\"\nvlan = 20\nipv4 = \"10.20.0.1/24\"\n\
+                   [ipv6]\nula_prefix = \"fd12:3456:789a::/48\"\n";
+
+#[test]
+fn ipv6_routes_take_no_part_of_a_network() {
+    let route = |dst: &str| not_saved(&parse(&format!("{TWO}[[route]]\nname = \"r\"\ndst = \"{dst}\"\nvia = \"fd12:3456:789a:1::2\"\n")).unwrap());
+    for dst in ["fd12:3456:789a:0:8000::/65", "fd12:3456:789a::/64", "fd12:3456:789a:1::/64", "fd12:3456:789a:1::9/128"] {
+        assert_eq!(route(dst), ["route.r.dst"], "{dst}");
+    }
+    for dst in ["fd12:3456:789a:2::/64", "fd12:3456:789b::/64", "2001:db8::/32", "fd12:3456:789a::/48"] {
+        assert!(route(dst).is_empty(), "{dst}: outside, or around them");
+    }
+    // Without `ula_prefix` the router's address in `via` tells it.
+    let doc = TWO.replace("ula_prefix = \"fd12:3456:789a::/48\"\n", "");
+    let c = parse(&format!("{doc}[[route]]\nname = \"r\"\ndst = \"fd12:3456:789a::/64\"\nvia = \"fd12:3456:789a:1::2\"\n")).unwrap();
+    assert_eq!(not_saved(&c), ["route.r.dst"]);
+}
+
+#[test]
+fn the_tunnel_takes_no_part_of_a_network() {
+    let wg = |a6: &str, ip6: &str| {
+        let peer = format!("[[wireguard.peer]]\nname = \"p\"\npublic_key = \"{PHONE_KEY}\"\nallowed_ips = [\"10.99.0.2\", \"{ip6}\"]\n");
+        not_saved(&parse(&format!("{TWO}[wireguard]\naddress = \"10.99.0.1/24\"\naddress6 = \"{a6}\"\n{peer}")).unwrap())
+    };
+    assert_eq!(wg("fd12:3456:789a::5/64", "fd00:99::2"), ["wireguard.address6"]);
+    assert_eq!(wg("fd12:3456:789a:1::5/120", "fd00:99::2"), ["wireguard.address6"]);
+    assert_eq!(wg("fd00:99::1/64", "fd12:3456:789a:1::/64"), ["wireguard.peer.p.allowed_ips[1]"]);
+    assert!(wg("fd12:3456:789a:63::1/64", "fd12:3456:789a:63::2").is_empty(), "no network's");
+}
+
+#[test]
+fn wireguard_leaves_the_dhcp_clients_port() {
+    let port = |p: u16, mode| {
+        not_saved(&changed(WG_DOC, |c| {
+            c.wireguard.as_mut().unwrap().listen_port = p;
+            c.wan.mode = mode;
+        }))
+    };
+    assert_eq!(port(68, WanMode::Dhcp), ["wireguard.listen_port"]);
+    assert!(port(68, WanMode::Pppoe).is_empty() && port(67, WanMode::Dhcp).is_empty());
+}
+
+#[test]
+fn closing_the_tunnels_zone_is_a_trial() {
+    let zone = "[[zone]]\nname = \"vpn\"\ninput = \"accept\"\nforward_to = [\"lan\"]\n";
+    let close = |c: &mut Config| c.zones.iter_mut().filter(|z| z.name == "vpn").for_each(|z| z.input = Policy::Drop);
+    let all = changed(&format!("{WG_DOC}\n{zone}"), |c| c.wireguard.as_mut().unwrap().zone = "vpn".into());
+    let one = changed(&format!("{WG_DOC}zone = \"vpn\"\n{zone}"), |_| {});
+    for old in [all, one] {
+        assert_eq!(old.validate(), Ok(()));
+        let mut c = old.clone();
+        close(&mut c);
+        assert!(c.needs_trial(&old));
+        let mut c = old.clone();
+        c.zones[0].forward_to.clear();
+        assert!(!c.needs_trial(&old), "says nothing about the router");
+        assert!(!old.needs_trial(&c));
+        let mut c = old.clone();
+        c.wireguard = None;
+        assert!(!c.needs_trial(&old), "`[wireguard]` itself: docs/wireguard.md §6");
+    }
+    // Nobody could reach the page through it.
+    let shut = changed(&format!("{WG_DOC}zone = \"vpn\"\n{}", zone.replace("accept", "drop")), |_| {});
+    let mut open = shut.clone();
+    open.zones[0].input = Policy::Accept;
+    assert!(!open.needs_trial(&shut));
+}
+
+#[test]
+fn two_hosts_with_one_name_are_not_saved() {
+    let res = |c: &mut Config, net: usize, host: u8, name: &str| {
+        let a = c.networks[net].ipv4.addr.octets();
+        c.networks[net].dhcp.statics.push(StaticLease { mac: Mac([2, 0, 0, 0, net as u8, host]), ip: ip(a[0], a[1], a[2], host), hostname: Some(name.into()) });
+    };
+    let both = changed(TWO, |c| {
+        res(c, 0, 10, "printer");
+        res(c, 1, 10, "Printer");
+    });
+    assert_eq!(not_saved(&both), ["network.iot.dhcp.static[0].hostname"]);
+    let mut own = both.clone();
+    own.networks[1].domain = Some("iot.home.arpa".into());
+    assert!(not_saved(&own).is_empty(), "another domain");
+    // Two zones that do not see each other's names: each finds its own.
+    let mut apart = both.clone();
+    apart.dns.views = DnsViews::Firewall;
+    apart.networks[1].zone = "iot".into();
+    apart.zones.push(Zone { name: "iot".into(), input: Policy::Accept, allow: vec![], forward_to: vec!["wan".into()] });
+    assert!(not_saved(&apart).is_empty());
+    let mut lan = apart.zone("lan").unwrap();
+    lan.forward_to.push("iot".into());
+    apart.zones.push(lan);
+    assert_eq!(not_saved(&apart), ["network.iot.dhcp.static[0].hostname"], "the LAN sees both");
+    // A peer's name is in `dns.domain` too, if it has an address in the tunnel.
+    let peer = changed(WG_DOC, |c| res(c, 0, 10, "phone"));
+    assert_eq!(not_saved(&peer), ["wireguard.peer.phone.name"]);
+}
+
+#[test]
+fn an_unused_static_wan_is_in_nobodys_way() {
+    let doc = |mode: &str, more: &str| format!("version = 2\n[[network]]\nname = \"lan\"\nipv4 = \"10.10.0.1/24\"\n[wan]\nmode = \"{mode}\"\n[wan.static]\nipv4 = \"198.51.100.2/24\"\ngateway = \"198.51.100.1\"\n{more}");
+    let route = "[[route]]\nname = \"r\"\ndst = \"172.16.9.0/24\"\nvia = \"192.168.100.5\"\n";
+    let inside = "[[route]]\nname = \"r\"\ndst = \"198.51.100.128/25\"\nvia = \"10.10.0.5\"\n";
+    let net = "[[network]]\nname = \"b\"\nvlan = 5\nipv4 = \"198.51.100.65/26\"\n";
+    let wg = "[wireguard]\naddress = \"198.51.100.65/26\"\n";
+    for more in [route, inside, net, wg] {
+        assert_eq!(parse(&doc("dhcp", more)).err(), None, "{more}");
+        assert!(parse(&doc("static", more)).is_err(), "{more}");
+    }
+}
+
+#[test]
+fn networks_on_addresses_that_are_never_routed_are_not_saved() {
+    let on = |a: &str| not_saved(&parse(&lan_doc(a, "")).unwrap());
+    for a in ["127.20.0.1/24", "224.20.0.1/24", "169.254.7.1/24", "0.1.0.1/24"] {
+        assert_eq!(on(a), ["network.lan.ipv4"], "{a}");
+    }
+    for a in ["10.0.0.1/8", "100.64.0.1/24", "192.168.1.1/24"] {
+        assert!(on(a).is_empty(), "{a}");
+    }
+    let wan = |mode| {
+        not_saved(&changed("version = 2", |c| {
+            c.wan.mode = mode;
+            c.wan.static_ip = Some(WanStatic { ipv4: "127.0.0.2/24".parse().unwrap(), gateway: ip(127, 0, 0, 1), dns: vec![] });
+        }))
+    };
+    assert_eq!(wan(WanMode::Static), ["wan.static.ipv4"]);
+    assert!(wan(WanMode::Dhcp).is_empty(), "not used");
+}
+
+#[test]
+fn wifi_on_no_access_point_is_not_saved() {
+    let on = |d: &str| {
+        not_saved(&parse(&format!("version = 2\n[unifi]\nenabled = true\ncountry = \"CZ\"\n[[unifi.wifi]]\nssid = \"home\"\npassword = \"correct horse\"\n{d}")).unwrap())
+    };
+    assert!(on("").is_empty() && on("devices = [\"02:00:00:00:00:0c\"]").is_empty());
+    for d in ["", "\"02:00:00:00:00:0c\", \"02:00:00:00:00:0C\"", "\"00:00:00:00:00:00\"", "\"01:00:5e:00:00:01\""] {
+        assert_eq!(on(&format!("devices = [{d}]")), ["unifi.wifi[0].devices"], "{d}");
+    }
 }

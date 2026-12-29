@@ -907,14 +907,17 @@ direction moved under 1 Mbit/s.
   part fails. INVALID when a condition was not reached (no download began, NTP not answered).
 - `scripts/mgmt-test.sh` (also `LEATOS_ARCH=x86_64`, `QEMU_SMP=4`, `QEMU_NIC=igb`; a minute): the
   web interface against clients that misbehave, as raw TCP (`scripts/lab/mgmt-peer.py`) on a disk
-  slowed to 4 writes/s (`QEMU_STORE_WRITES`); four routers at once, one per part
+  slowed to 4 writes/s (`QEMU_STORE_WRITES`); five routers at once, one per part
   (`MGMT_TEST_PARTS`). `clients`: one client holding every connection (a body that never comes,
   answers never taken) keeps nobody out, wrong passwords count against who sent them also after
   another address's aborted handshake, a slow answer ends without a reset, non-ASCII text in
   `Accept-Encoding` crashes nothing. `saves`: an imported password hash ends the sessions, saves
   that arrive during another are all answered, a config too long as TOML is refused. `trial`: no
   save between a trial's save and its reboot. `gone`: the reboot happens although the client left,
-  a second confirm is answered. Negative control `MGMT_TEST_EVICT=0` (the first two checks fail).
+  a second confirm is answered. `key`: the router's own WireGuard key as a peer's is refused (the
+  page never sends the private key; before 2026-12-29 it was saved, and the next boot ran the
+  defaults), a refused config's values are not in the log. Negative control
+  `MGMT_TEST_EVICT=0` (the first two checks fail).
   Before the fixes (2026-12-28) each of these failed but the overlapping saves.
 - `scripts/upgrade-test.sh`: the in-RAM upgrade end to end in QEMU (401/422/404 negative controls,
   two chained upgrades, reboot). The first upgrade loads the kernel at its link address, the

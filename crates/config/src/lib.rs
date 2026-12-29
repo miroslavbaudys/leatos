@@ -1965,12 +1965,39 @@ impl VersionOnly {
     }
 }
 
+/// The parser's message without the value it is about (`invalid type: string
+/// "…", expected a boolean`): errors go to the log, the value may be a
+/// password.
+fn without_value(m: &str) -> String {
+    let cut = ["invalid type: ", "invalid value: "].iter().find(|p| m.starts_with(**p)).and_then(|p| {
+        let from = p.len() + m[p.len()..].find(['`', '"'])?;
+        let to = m.rfind(", expected")?;
+        (from < to).then(|| alloc::format!("{}{}", m[..from].trim_end(), &m[to..]))
+    });
+    cut.unwrap_or_else(|| m.into())
+}
+
+/// A TOML error with its place, but without the line itself: that may hold
+/// a password.
+fn toml_error(text: &str, e: &toml::de::Error) -> Error {
+    let m = without_value(e.message()).trim_end().replace('\n', ", ");
+    let before = e.span().and_then(|s| text.get(..s.start));
+    Error::Syntax(match before {
+        Some(b) => {
+            let line = b.matches('\n').count() + 1;
+            let column = b.rsplit('\n').next().unwrap_or_default().chars().count() + 1;
+            alloc::format!("line {line}, column {column}: {m}")
+        }
+        None => m,
+    })
+}
+
 /// `config.toml` → a checked [`Config`].
 pub fn parse(text: &str) -> Result<Config, Error> {
     if text.len() > MAX_LEN {
         return Err(Error::TooLarge { len: text.len() });
     }
-    let syntax = |e: toml::de::Error| Error::Syntax(e.to_string());
+    let syntax = |e: toml::de::Error| toml_error(text, &e);
     toml::from_str::<VersionOnly>(text).map_err(syntax)?.check()?;
     let c = toml::from_str::<Config>(text).map_err(syntax)?;
     c.validate().map_err(Error::Invalid)?;
@@ -1983,7 +2010,7 @@ pub fn parse_json(text: &str) -> Result<Config, Error> {
     if text.len() > MAX_LEN {
         return Err(Error::TooLarge { len: text.len() });
     }
-    let syntax = |e: serde_json::Error| Error::Syntax(e.to_string());
+    let syntax = |e: serde_json::Error| Error::Syntax(without_value(&e.to_string()));
     serde_json::from_str::<VersionOnly>(text).map_err(syntax)?.check()?;
     let c = serde_json::from_str::<Config>(text).map_err(syntax)?;
     c.validate().map_err(Error::Invalid)?;
@@ -1999,9 +2026,12 @@ impl Config {
     }
 
     /// [`Self::to_toml`] for the store: refused when longer than [`parse`]
-    /// takes, as the next boot would run the defaults instead. A config
-    /// that came as JSON or in a shorter form can grow past that.
+    /// takes, or invalid with what was added since it was parsed (the
+    /// stored secrets, generated keys), as the next boot would run the
+    /// defaults instead. A config that came as JSON or in a shorter form can
+    /// grow past the length.
     pub fn to_stored(&self) -> Result<String, Error> {
+        self.validate().map_err(Error::Invalid)?;
         let text = self.to_toml();
         if text.len() > MAX_LEN {
             return Err(Error::TooLarge { len: text.len() });
@@ -2016,7 +2046,10 @@ impl Config {
 
     /// Entries that can never work, so a save with them is refused. Not
     /// part of validation: a stored config that has them (saved by an older
-    /// kernel) still loads, without those entries' effect.
+    /// kernel) still loads, without those entries' effect. Call after
+    /// [`Self::keep_secrets`]. A check added later belongs here, not in
+    /// [`Self::validate`]: there it would make the router boot into the
+    /// defaults after an upgrade.
     pub fn unusable(&self) -> Vec<Issue> {
         validate::unusable(self)
     }
@@ -2125,7 +2158,9 @@ impl Config {
     /// interface: a network it is reachable from changes address, VLAN,
     /// ports or zone (or goes away), such a zone's input policy changes,
     /// rules for traffic to the router change, management settings
-    /// change, or the WAN changes while the interface is served on it.
+    /// change, or the WAN changes while the interface is served on it. The
+    /// WireGuard tunnel counts by its zones; changes of `[wireguard]` itself
+    /// are no trial (docs/wireguard.md §6).
     /// Such a save boots as a trial that must be confirmed
     /// (docs/config-and-storage.md §6, docs/config-v2.md §7).
     pub fn needs_trial(&self, old: &Config) -> bool {
@@ -2138,7 +2173,8 @@ impl Config {
         // Only what the zone may do at the router: which other zones it may
         // open connections to (`forward_to`) cuts nobody off from here.
         let input = |c: &Config, zone: &str| c.zone(zone).map(|z| (z.input, z.allow));
-        let zones = old.mgmt_networks().any(|n| input(old, &n.zone) != input(self, &n.zone));
+        let tunnel = old.wg_views().into_iter().map(|(_, z)| z).filter(|z| old.zone(z).is_some_and(|z| z.reaches_mgmt()));
+        let zones = old.mgmt_networks().map(|n| n.zone.as_str()).chain(tunnel).any(|z| input(old, z) != input(self, z));
         let to_router = |c: &Config| -> Vec<Rule> {
             c.firewall
                 .rules

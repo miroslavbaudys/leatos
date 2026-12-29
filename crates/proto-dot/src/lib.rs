@@ -56,6 +56,7 @@ pub struct Config {
     clock: Arc<dyn Clock>,
     verifier: Arc<verify::DotVerifier>,
     roots: usize,
+    damaged: usize,
 }
 
 impl fmt::Debug for Config {
@@ -76,9 +77,10 @@ impl Config {
     ) -> Result<Self, Error> {
         let provider = Arc::new(provider::provider(rng));
         let mut roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-        for r in extra_roots {
-            roots.add(r.clone())?;
-        }
+        // A damaged one costs only itself: without any anchors there would be
+        // no DNS at all.
+        let (added, _) = roots.add_parsable_certificates(extra_roots.iter().cloned());
+        let damaged = extra_roots.len() - added;
         let n = roots.len();
         let inner = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
             .build()
@@ -99,7 +101,12 @@ impl Config {
         tls.resumption = Resumption::store(Arc::new(Sessions::default()));
         let mut undated = tls.clone();
         undated.resumption = Resumption::store(Arc::new(Sessions::default()));
-        Ok(Config { tls: Arc::new(tls), undated: Arc::new(undated), clock, verifier, roots: n })
+        Ok(Config { tls: Arc::new(tls), undated: Arc::new(undated), clock, verifier, roots: n, damaged })
+    }
+
+    /// Extra anchors that are no certificates, so not used.
+    pub fn damaged(&self) -> usize {
+        self.damaged
     }
 
     /// Trust anchors in use (Mozilla's and extra ones).

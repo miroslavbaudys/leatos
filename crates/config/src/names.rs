@@ -186,17 +186,15 @@ impl Config {
         v
     }
 
-    /// The subnets the viewers own: a peer with a view of its own its
-    /// IPv4 `allowed_ips` (first: they lie inside the tunnel subnet or
-    /// apart from everything else), then each network's and the tunnel's.
+    /// The subnets the viewers own: the peers' IPv4 `allowed_ips` (first:
+    /// they lie inside the tunnel subnet or, a site's, apart from everything
+    /// else), then each network's and the tunnel's.
     fn viewer_subnets(&self) -> Vec<(Cidr, usize)> {
         let mut v = Vec::new();
         if let Some(w) = &self.wireguard {
             for p in &w.peers {
                 let k = self.wg_peer_view(p);
-                if k != WG_VIEW {
-                    v.extend(p.allowed_ips.iter().filter_map(|n| n.v4()).map(|n| (n.0, k)));
-                }
+                v.extend(p.allowed_ips.iter().filter_map(|n| n.v4()).map(|n| (n.0, k)));
             }
             v.sort_by_key(|(c, _)| core::cmp::Reverse(c.prefix));
         }

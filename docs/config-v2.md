@@ -681,10 +681,27 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
 - Bounds: ≤ 16 networks (more makes no sense before hardware tag offload),
   ≤ 16 zones, ≤ 256 rules, ≤ 128 forwards, ≤ 1024 reservations in total,
   ≤ 256 DNS hosts.
-- Entries that can never work (`Config::unusable`: DNS servers at the same
-  address or with an impossible certificate name) are refused by a save and
+- Entries that can never work (`Config::unusable`) are refused by a save and
   by `leatstore put` too, but a stored config with them is used, with a
-  warning: an upgrade must not send a router back to the defaults.
+  warning: an upgrade must not send a router back to the defaults. A check
+  added later belongs there. They are:
+  - DNS servers at the same address or with an impossible certificate name,
+    a damaged certificate in `dns.tls_ca`;
+  - a network or a static WAN in 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16 or
+    from 224.0.0.0 up;
+  - an IPv6 route, `wireguard.address6` or a peer's IPv6 `allowed_ips` inside
+    a network's unique local /64;
+  - the router's own WireGuard key as a peer's (checked with the stored
+    private key, which the page never sends), `listen_port = 68` on a DHCP WAN;
+  - two reservations or WireGuard peers of one name in one domain, if anybody
+    sees both (`dns.views`): only the last would resolve;
+  - a Wi-Fi network whose `devices` is empty, repeats one or has an address
+    no device has.
+- What is stored was validated with its secrets (`Config::to_stored`), as the
+  next boot does it.
+- `[wan.static]` counts only while `wan.mode = "static"`.
+- Syntax errors give line and column, never the line or the value: they go to
+  the log, and it may be a password.
 - Settings the running kernel does not implement yet are rejected as
   unsupported (`Config::unsupported`, separate from validation so the
   crate accepts the whole schema): by a save (web, CLI), by `leatstore
@@ -841,7 +858,8 @@ allowed_ips = ["10.99.0.2", "fd00:99::2"]
   its neighbors and takes the port's MAC.
 - **Trial** (`Config::needs_trial`): any change to the network or zone
   that serves management, i.e. its address, VLAN, ports or zone. Also
-  `input`/`allow` of a zone that can reach management, rules with
+  `input`/`allow` of a zone that can reach management (a network's, the
+  WireGuard tunnel's or a peer's), rules with
   `to = "router"` or `"any"`, `mgmt.on_wan`, and WAN changes while
   management is on the WAN. The UI can't always tell which network
   the browser came from, so the kernel decides (it knows the ingress

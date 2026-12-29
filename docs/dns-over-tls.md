@@ -50,7 +50,9 @@ and `dns_tls=1|0`.
   place). A stored config with one still loads, with a warning in the boot
   log.
 - `dns.tls_ca`: up to 8 PEM certificates, 16 KiB, added to Mozilla's
-  roots.
+  roots. A save refuses a damaged one; one that is stored is left out (logged)
+  and the others stay in use. Before 2026-12-29 it left no trust anchors at
+  all after a boot: SERVFAIL for every query.
 
 ## How it works
 

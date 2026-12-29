@@ -438,6 +438,7 @@ dependencies = [
  "proto-mdns",
  "proto-wg",
  "rustls-pki-types",
+ "rustls-webpki",
  "serde",
  "serde_json",
  "toml",

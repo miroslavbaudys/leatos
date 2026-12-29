@@ -436,6 +436,19 @@ fn unknown_issuer_fails() {
     assert_eq!(cert_error(&c), CertificateError::UnknownIssuer);
 }
 
+/// One damaged anchor took every other down: no DNS at all after a boot.
+#[test]
+fn a_damaged_anchor_costs_only_itself() {
+    let p = pki(&rcgen::PKCS_ECDSA_P256_SHA256);
+    let l = leaf(&p, &rcgen::PKCS_ECDSA_P256_SHA256, &["dns.test"], NOW - YEAR, NOW + YEAR);
+    let mozilla = Config::new(&RNG, Arc::new(FixedClock(Some(NOW))), 0, &[]).unwrap().roots();
+    let bad = CertificateDer::from(vec![0u8; 3]);
+    let cfg = Config::new(&RNG, Arc::new(FixedClock(Some(NOW))), 0, &[bad, p.ca.der().clone()]).unwrap();
+    assert_eq!((cfg.roots(), cfg.damaged()), (mozilla + 1, 1));
+    let (mut c, mut s) = connect(&cfg, "dns.test", server_config(&l, &ANY));
+    round_trip(&mut c, &mut s);
+}
+
 #[test]
 fn dates_are_checked_once_the_clock_is_known() {
     let p = pki(&rcgen::PKCS_ECDSA_P256_SHA256);

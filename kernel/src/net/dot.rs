@@ -192,7 +192,11 @@ pub(crate) fn tls_config(ca: Option<&str>) -> Result<proto_dot::Config, String> 
         Some(pem) => proto_dot::certs_from_pem(pem).map_err(|e| alloc::format!("dns.tls_ca: {e}"))?,
         None => Vec::new(),
     };
-    proto_dot::Config::new(&RNG, Arc::new(WallClock), BUILD_TIME, &extra).map_err(|e| alloc::format!("{e}"))
+    let c = proto_dot::Config::new(&RNG, Arc::new(WallClock), BUILD_TIME, &extra).map_err(|e| alloc::format!("{e}"))?;
+    if c.damaged() > 0 {
+        println!("  dns-over-tls    : dns.tls_ca: {} damaged certificate(s) left out", c.damaged());
+    }
+    Ok(c)
 }
 
 impl Link {

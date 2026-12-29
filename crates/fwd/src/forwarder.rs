@@ -1924,6 +1924,11 @@ impl Forwarder {
         if !matches!(t.proto, PROTO_TCP | PROTO_UDP) || Some(t.dst) != self.wan_addr() {
             return None;
         }
+        // Answers to the router's own DHCP client, whatever is forwarded: it
+        // would lose its lease.
+        if iface.role == Role::Wan && t.proto == PROTO_UDP && (t.sport, t.dport) == (67, 68) {
+            return None;
+        }
         let fwds = &self.policy.as_ref()?.forwards;
         fwds.iter().enumerate().find_map(|(i, f)| {
             let to = f.target(t.proto, t.dport)?;

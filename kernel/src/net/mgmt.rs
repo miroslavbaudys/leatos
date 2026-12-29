@@ -1223,23 +1223,21 @@ impl Mgmt {
             Ok(t) if json => schema::parse_json(t),
             Ok(t) => schema::parse(t),
         }
-        .and_then(|cfg| config::savable(&cfg).map(|()| cfg));
+        .and_then(|mut cfg| {
+            // What GET returned has no secrets: keep the stored ones, before
+            // the checks that need them.
+            cfg.keep_secrets(&config::base());
+            config::savable(&cfg).map(|()| cfg)
+        });
+        let refuse = |c: &mut Conn, e: &schema::Error| {
+            let msg = format!("{e}");
+            println!("  mgmt            : config rejected: {}", msg.replace('\n', "; "));
+            let issues = issues_json(e);
+            c.respond_json(422, &format!("{{\"ok\":false,\"error\":{},\"issues\":[{issues}]}}", json_str(&msg)));
+        };
         match parsed {
-            Err(e) => {
-                let msg = format!("{e}");
-                println!("  mgmt            : config rejected: {}", msg.replace('\n', "; "));
-                let issues = issues_json(&e);
-                c.respond_json(
-                    422,
-                    &format!(
-                        "{{\"ok\":false,\"error\":{},\"issues\":[{issues}]}}",
-                        json_str(&msg)
-                    ),
-                );
-            }
+            Err(e) => refuse(c, &e),
             Ok(mut cfg) => {
-                // What GET returned has no secrets: keep the stored ones.
-                cfg.keep_secrets(&config::base());
                 // A new password in clear is stored as a hash only.
                 crate::entropy::with(|p| cfg.hash_new_password(&config::base(), p));
                 // Also one that came as a hash, or was removed.
@@ -1255,10 +1253,7 @@ impl Mgmt {
                 }
                 let toml = match cfg.to_stored() {
                     Ok(t) => t,
-                    Err(e) => {
-                        println!("  mgmt            : config rejected: {e}");
-                        return c.error(422, &format!("{e}"));
-                    }
+                    Err(e) => return refuse(c, &e),
                 };
                 let flags = if cfg.needs_trial(&config::base()) {
                     config_store::FLAG_TRIAL
