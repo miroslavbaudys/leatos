@@ -413,3 +413,96 @@ test("unifi.firmware_check is only in the config when off: a kernel from before 
   enter("unifi.firmware_check", true); await save(); assert.equal("firmware_check" in sent().unifi, false);
   enter("unifi.enabled", false); enter("unifi.country", ""); await save(); assert.equal(sent().unifi, undefined);
 });
+
+// ---- Found by a review, 2026-12-30
+test("discard takes a typed password away too: the next save does not change it", async () => {
+  byId("newpass").value = byId("newpass2").value = "heslo-123"; enter("mgmt.password", "heslo-123");
+  assert.deepEqual(paths(), ["mgmt.password"]);
+  const done = byId("discard").onclick(); byId("askok").onclick(); await done; await settle();
+  assert.equal(byId("newpass").value + byId("newpass2").value, "");
+  enter("shaping.up_kbit", "100");
+  await save();
+  assert.equal("password" in sent().mgmt, false);
+});
+
+test("no secret is shown in Review: Wi-Fi, mesh, pre-shared keys", () => {
+  const cur = structuredClone(FULL);
+  cur.wireguard.peer[0].preshared_key = "SECRET1";
+  cur.wireguard.private_key = "SECRET2";
+  cur.unifi = { enabled: true, ssh_password: "SECRET3", mesh: { ssid: "m", password: "SECRET4" }, wifi: [{ ssid: "home", password: "SECRET5" }] };
+  const ch = diff(FULL, cur);
+  assert.equal(ch.filter((c) => /password|_key/.test(c.path)).length, 5);
+  assert.ok(!JSON.stringify(ch).includes("SECRET"), JSON.stringify(ch));
+});
+
+test("the page's own save that restarted the router is not \"changed elsewhere\"", async () => {
+  let rev = "r1";
+  on("GET /api/config.json", () => ({ json: stored, headers: { "X-Config-Rev": rev } }));
+  await loadConfig();
+  await live({ config_rev: rev });
+  enter("shaping.up_kbit", "100");
+  accept({ reboot: true });
+  await save();
+  rev = "r2"; up = 0;
+  await live({ config_rev: rev }); await settle();
+  assert.equal(pmsg(), "");
+  assert.deepEqual(changes(), []);
+  await live({ config_rev: rev }); await settle();
+  assert.equal(pmsg(), "");
+  assert.equal(field("shaping.up_kbit").value, "100");
+});
+
+test("while a save runs, no field can be edited and no second save starts", async () => {
+  enter("shaping.up_kbit", "100");
+  let answer: (v: unknown) => void;
+  on("POST /api/config", (a) => { stored = JSON.parse(a.body); return new Promise((r) => { answer = r; }); });
+  await save();
+  const forms = [...document.querySelectorAll("form.cfg")];
+  assert.ok(forms.length > 20 && forms.every((f) => f.hasAttribute("inert")));
+  assert.equal(byId("save").disabled && byId("rsave").disabled, true);
+  await live(); // a status in between changes nothing about it
+  assert.equal(byId("save").disabled, true);
+  await save();
+  assert.equal(count("/api/config"), 1);
+  answer!({ json: { ok: true, detail: "saved" } });
+  await settle();
+  assert.ok(!forms.some((f) => f.hasAttribute("inert")));
+  assert.equal(pmsg(), "Saved: in effect now.");
+  // A refused one gives the fields back too.
+  enter("shaping.up_kbit", "101");
+  refuse([], "no");
+  await save();
+  assert.ok(!forms.some((f) => f.hasAttribute("inert")));
+  assert.equal(byId("save").disabled, false);
+});
+
+test("an edit made while the page follows a config saved elsewhere stays", async () => {
+  let rev = "r1", answer: (v: unknown) => void;
+  on("GET /api/config.json", () => ({ json: stored, headers: { "X-Config-Rev": rev } }));
+  await loadConfig();
+  rev = "r2"; stored.dns.domain = "elsewhere.example";
+  on("GET /api/config.json", () => new Promise((r) => { answer = r; }));
+  await live({ config_rev: rev });
+  enter("shaping.up_kbit", "100");
+  answer!({ json: stored, headers: { "X-Config-Rev": rev } });
+  await settle();
+  assert.deepEqual(paths(), ["shaping.up_kbit"]);
+  await live({ config_rev: rev });
+  assert.match(pmsg(), /changed elsewhere/);
+});
+
+test("WireGuard peers are named, not counted: removing one changes no other", async () => {
+  const peer = (name: string, n: number) => ({ name, public_key: `K${n}`, allowed_ips: [`10.99.0.${n}`] });
+  const cur = structuredClone(FULL);
+  cur.wireguard.peer = [peer("b", 3)];
+  const base = structuredClone(FULL);
+  base.wireguard.peer = [peer("a", 2), peer("b", 3)];
+  const ch = diff(base, cur).map((c) => c.path);
+  assert.deepEqual(ch.sort(), ["wireguard.peer.a.allowed_ips", "wireguard.peer.a.public_key"]);
+  // Refused: its form opens, the field marked.
+  enter("shaping.up_kbit", "100");
+  refuse([{ path: "wireguard.peer.phone.public_key", msg: "not a key" }]);
+  await save();
+  const e = document.querySelector('[data-path="wireguard.peer.phone.public_key"]');
+  assert.ok(e, "the peer's form is open");
+});

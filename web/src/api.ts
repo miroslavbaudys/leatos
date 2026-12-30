@@ -66,11 +66,18 @@ export async function ensureLogin() {
 // the call is sent again.
 // raw: j is the response body as text (downloads) instead of parsed JSON.
 export async function api(method: string, path: string,
-  { body, type, headers = {}, raw = false }: { body?: BodyInit; type?: string; headers?: Record<string, string>; raw?: boolean } = {}) {
+  { body, type, headers = {}, raw = false, limitMs = 0 }: { body?: BodyInit; type?: string; headers?: Record<string, string>; raw?: boolean; limitMs?: number } = {}) {
   for (;;) {
-    const r = await fetch(path, { method, cache: "no-store", body,
-      headers: { ...authHeaders(), ...(type ? { "Content-Type": type } : {}), ...headers } });
-    const j = raw && r.status !== 401 ? await r.text() : await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+    // limitMs: no whole answer by then = failed. Per request: a login in between may take long.
+    const ctl = limitMs ? new AbortController() : null;
+    const timer = ctl && setTimeout(() => ctl.abort(), limitMs);
+    let r: Response, j;
+    try {
+      r = await fetch(path, { method, cache: "no-store", body, signal: ctl?.signal,
+        headers: { ...authHeaders(), ...(type ? { "Content-Type": type } : {}), ...headers } });
+      j = raw && r.status !== 401 ? await r.text() : await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+      if (ctl?.signal.aborted) throw new Error("no answer in time");
+    } finally { if (timer) clearTimeout(timer); }
     if (r.status !== 401) return { r, j };
     authAvailable = true; // a 401 means there is a password
     const had = token !== null;
@@ -94,8 +101,12 @@ export function subscribe<K extends keyof Topics>(topic: K, fn: (v: Topics[K]) =
   return () => { listeners[topic].delete(fn); };
 }
 function publish<K extends keyof Topics>(topic: K, v: Topics[K]) {
-  for (const fn of listeners[topic]) fn(v);
+  // One card that fails takes neither the others nor the polling with it.
+  for (const fn of listeners[topic]) try { fn(v); } catch (e) { reportError(e); }
 }
+// A router that lost its power closes no connection: this long without a line of the stream (one
+// is due every second) or without the answer to a poll, and it is taken as gone.
+const SILENT_MS = 8000;
 let latest: Status | null = null, failures = 0, inFlight: Promise<void> | null = null, again = false;
 function update(next: Status) {
   latest = mergeStatus(latest, next);
@@ -116,11 +127,12 @@ export function wantLeases(on: boolean) {
 export function poll(): Promise<void> {
   if (inFlight) { again = true; return inFlight; }
   inFlight = (async () => {
-    do {
-      again = false;
-      await pollOnce();
-    } while (again);
-    inFlight = null;
+    try {
+      do {
+        again = false;
+        await pollOnce();
+      } while (again);
+    } finally { inFlight = null; }
   })();
   return inFlight;
 }
@@ -128,7 +140,7 @@ async function pollOnce() {
   if (locked() || paused) return;
   let j: Status;
   try {
-    const { r, j: body } = await api("GET", "/api/status" + statusQuery(latest, leasesWanted));
+    const { r, j: body } = await api("GET", "/api/status" + statusQuery(latest, leasesWanted), { limitMs: SILENT_MS });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     j = body;
   } catch {
@@ -158,6 +170,9 @@ async function openStream() {
   if (locked()) { setTimeout(openStream, 2000); return; }
   const ctl = new AbortController();
   streamCtl = ctl; streamRaw = null; restarting = false;
+  // Counts as the first failure: the page says offline after one poll without an answer.
+  const gone = () => { failures++; ctl.abort(); };
+  let silent = setTimeout(gone, SILENT_MS);
   try {
     const r = await fetch("/api/events" + (leasesWanted ? "" : "?leases=0"), { cache: "no-store", headers: authHeaders(), signal: ctl.signal });
     if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
@@ -167,6 +182,8 @@ async function openStream() {
     for (;;) {
       const { value, done } = await rd.read();
       if (done) break;
+      clearTimeout(silent);
+      silent = setTimeout(gone, SILENT_MS);
       buf += dec.decode(value, { stream: true });
       for (let n = buf.indexOf("\n"); n >= 0; n = buf.indexOf("\n")) {
         const line = JSON.parse(buf.slice(0, n));
@@ -176,6 +193,7 @@ async function openStream() {
       }
     }
   } catch { /* refused, cut, or aborted: see below */ }
+  clearTimeout(silent);
   streamCtl = null;
   if (restarting) { openStream(); return; }
   if (paused) return; // hidden: visibilitychange opens it again

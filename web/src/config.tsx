@@ -16,9 +16,9 @@ import { readNets, refreshPortMenus, renderNets, setNetIssues, setNetPending } f
 import { openRouteIssues, readRoutes, renderRoutes } from "./pages/routes";
 import { readTrafficSkip, renderTrafficSkip } from "./pages/traffic";
 import { pppoeVisibility } from "./pages/wan";
-import { readWg, renderWg } from "./pages/wireguard";
+import { openWgIssues, readWg, renderWg } from "./pages/wireguard";
 import { placeOf, readUnifi, readWifi, renderUnifiConfig } from "./pages/unifi";
-import { setSavedReboot, st } from "./status";
+import { savedReboot, setSavedReboot, st } from "./status";
 
 // ================= Configuration: forms ↔ /api/config.json =================
 // data-path = the field's path in the schema, which is also how validation
@@ -28,11 +28,15 @@ export let cfgOrig: Config = null, cfgBase: Config = null;
 // Which saved config the forms were filled from. A save sends the whole config, so one made from
 // an older config would undo what another tab saved since: the router refuses it (409).
 let cfgRev: string | null = null, saving = false, toldRev: string | null = null;
+// The newest load of the config and whether it still runs: an older one's answer is not used.
+let loadNo = 0, loading = false;
 const ELSEWHERE = "The configuration was changed elsewhere, for example in another tab. Your changes here cannot be saved on top of it: look at them in Review, press Discard to load the new one, and make them again.";
 /** The router's config, by each status: loaded again when it was saved elsewhere, unless that would lose edits. */
 export function seenRev(rev: string | undefined) {
-  if (!rev || !cfgRev || rev === cfgRev || saving) return;
-  if (!changes().length) loadConfig();
+  if (!rev || !cfgRev || rev === cfgRev || saving || loading) return;
+  // This page's own save, in effect since the router restarted.
+  if (savedReboot) { setSavedReboot(false); loadConfig(); }
+  else if (!changes().length) loadConfig(true);
   else if (toldRev !== rev) { toldRev = rev; pSay(ELSEWHERE, true); }
 }
 // Paths as the router names them: list entries by name
@@ -206,7 +210,7 @@ function readForm(): Config {
 
 // path → shown value; arrays of plain values stay one entry, entries with
 // a name are named by it (as in the router's validation messages).
-const KEYED = ["network", "zone", "route", "firewall.rule", "firewall.forward", "firewall.redirect", "mdns.reflect", "mdns.proxy"];
+const KEYED = ["network", "zone", "route", "firewall.rule", "firewall.forward", "firewall.redirect", "mdns.reflect", "mdns.proxy", "wireguard.peer"];
 // Keyed lists whose order matters (first match wins): the order is one more entry.
 const ORDERED = ["firewall.rule"];
 export function flatten(o, pre = "", out: Record<string, string> = {}, named = false): Record<string, string> {
@@ -221,12 +225,14 @@ export function flatten(o, pre = "", out: Record<string, string> = {}, named = f
   return out;
 }
 export interface Change { path: string; old: string | undefined; new: string | undefined }
-// What differs between two configs, path by path (a new password is never shown).
+// Never shown: passwords and keys, wherever they are (Wi-Fi networks and peers have one each).
+const SECRET = /\.(password|ssh_password|preshared_key|private_key)$/;
+// What differs between two configs, path by path.
 export function diff(base: Config, cur: Config): Change[] {
   const a = flatten(base), b = flatten(cur), out = [];
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
     if (k === "version" || a[k] === b[k]) continue;
-    out.push({ path: k, old: a[k], new: ["wan.pppoe.password", "mgmt.password", "unifi.ssh_password"].includes(k) ? "(new password)" : b[k] });
+    out.push({ path: k, old: a[k], new: b[k] && SECRET.test(k) ? (k.endsWith("_key") ? "(new key)" : "(new password)") : b[k] });
   }
   return out;
 }
@@ -241,7 +247,7 @@ export function updatePending() {
   $("pcount").textContent = ch.length ? `${ch.length} unsaved change${ch.length > 1 ? "s" : ""}` : "";
   const blocked = !st?.store ? "no store: changes cannot be saved" : st?.trial ? "confirm or revert the trial first"
     : st?.image?.trial ? "confirm or revert the trial kernel first" : !authAvailable ? "read-only: boot with mgmt_pass=" : "";
-  $("save").disabled = $("rsave").disabled = !ch.length || !!blocked;
+  $("save").disabled = $("rsave").disabled = !ch.length || !!blocked || saving;
   $("save").title = blocked;
   // Mark changed fields and the pages that hold them.
   const paths = new Set(ch.map((c) => c.path));
@@ -279,17 +285,29 @@ function markIssues(issues) {
   openFirewallIssues(issuePaths.value);
   openRouteIssues(issuePaths.value);
   openDnsIssues(issuePaths.value);
+  openWgIssues(issuePaths.value);
 }
-export async function loadConfig() {
+/** The router's config into the forms, over what they hold. `follow` (nobody asked for it): not
+ * over an edit made meanwhile; the next status then says that the config changed. */
+export async function loadConfig(follow = false) {
+  const mine = ++loadNo;
+  loading = true;
   try {
     const { r, j } = await api("GET", "/api/config.json");
+    if (mine !== loadNo) return;
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (follow && changes().length) return;
+    if (!follow) $("newpass").value = $("newpass2").value = ""; // no config field: not filled below
     cfgOrig = j; cfgRev = r.headers?.get("X-Config-Rev") ?? null;
     fillForm(cfgOrig); markIssues([]);
     cfgBase = readForm(); // what the forms make of the saved config
     updatePending();
   } catch (e) { pSay("Could not load the configuration: " + e, true); }
+  finally { if (mine === loadNo) loading = false; }
 }
+// While a save or a Discard runs, the forms take no input: it would be lost when they are filled
+// with the router's answer.
+const holdForms = (on: boolean) => { for (const f of document.querySelectorAll("form.cfg")) f.toggleAttribute("inert", on); };
 function showReview(issues = []) {
   const ch = changes();
   const go = (path: string) => <a href={`#/${path.startsWith("unifi") ? placeOf(path) : pageOf(path)}`} data-close>{path}</a>;
@@ -306,11 +324,15 @@ $("newreload").onclick = () => location.reload();
 $("rclose").onclick = () => $("reviewdlg").close();
 $("discard").onclick = async () => {
   if (changes().length && !(await ask("Discard changes?", "All unsaved changes on every page are lost.", "Discard", true))) return;
-  pSay(""); loadConfig();
+  pSay("");
+  holdForms(true);
+  try { await loadConfig(); } finally { holdForms(false); }
 };
 async function postConfig(body, type, headers = {}) {
+  if (saving) return false; // a second click
   saving = true;
-  try { return await sendConfig(body, type, headers); } finally { saving = false; }
+  holdForms(true); updatePending();
+  try { return await sendConfig(body, type, headers); } finally { saving = false; holdForms(false); updatePending(); }
 }
 async function sendConfig(body, type, headers) {
   if (!(await ensureLogin())) return false;

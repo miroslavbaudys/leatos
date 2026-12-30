@@ -242,3 +242,55 @@ test("a hidden page asks for nothing; shown again it opens the stream", async ()
     await show(true);
   } finally { clock.restore(); }
 });
+
+// ---- Found by a review, 2026-12-30
+test("a part of the page that fails does not stop the polling", async () => {
+  setToken("t1"); seen.length = 0;
+  const said: unknown[] = [], was = (globalThis as any).reportError;
+  (globalThis as any).reportError = (e: unknown) => { said.push(e); };
+  let bad = true;
+  const off = subscribe("status", () => { if (bad) throw new Error("card"); });
+  const show = async (hidden: boolean) => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+    document.dispatchEvent(new Event("visibilitychange")); await settle();
+  };
+  const clock = fakeClock();
+  try {
+    on("GET /api/events", () => ({ status: 503, json: {} }));
+    on("GET /api/status", () => ({ json: status(70) }));
+    await show(false);
+    await poll().catch(() => {});
+    bad = false;
+    const n = count("/api/status");
+    await poll().catch(() => {});
+    assert.equal(count("/api/status"), n + 1, "polls again");
+    assert.ok(said.length > 0, "and the error is told");
+  } finally { off(); await show(true); clock.restore(); (globalThis as any).reportError = was; }
+});
+
+test("a router that goes silent: the stream is given up, then the page says offline", async () => {
+  const clock = fakeClock();
+  const show = async (hidden: boolean) => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+    document.dispatchEvent(new Event("visibilitychange")); await settle();
+  };
+  try {
+    setToken("t1"); offline.length = 0;
+    let ctl: ReadableStreamDefaultController;
+    on("GET /api/events", () => ({ body: new ReadableStream({ start(c) { ctl = c; } }) }));
+    on("GET /api/status", () => new Promise(() => {})); // no answer either
+    await show(false);
+    const line = async (n: number) => { ctl.enqueue(new TextEncoder().encode(JSON.stringify({ full: status(n) }) + "\n")); await settle(); };
+    await line(80);
+    // A line now and then is enough.
+    for (let i = 0; i < 4; i++) { await clock.tick(6000); await line(81 + i); }
+    assert.equal(count("/api/events"), 1);
+    assert.equal(count("/api/status"), 0);
+    offline.length = 0;
+    // Now nothing, and the connection stays open.
+    on("GET /api/events", () => new Promise(() => {}));
+    await clock.tick(30000);
+    assert.ok(count("/api/status") >= 1, "polled instead");
+    assert.ok(offline.includes(true), "offline said");
+  } finally { await show(true); clock.restore(); }
+});

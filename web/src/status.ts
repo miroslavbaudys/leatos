@@ -107,7 +107,7 @@ function show(j: Status) {
   // A reboot (uptime went back): reload the forms, unless edits are pending.
   // After a save that rebooted, the saved config is what the router runs.
   if (lastUptime !== null && st.uptime_s < lastUptime) {
-    if (savedReboot || !changes().length) { savedReboot = false; loadConfig(); if (!$("pmsg").className.includes("err")) pSay(""); }
+    if (savedReboot || !changes().length) { const own = savedReboot; savedReboot = false; loadConfig(!own); if (!$("pmsg").className.includes("err")) pSay(""); }
     setPrevIfs(null);
   }
   lastUptime = st.uptime_s;

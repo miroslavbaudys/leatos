@@ -1276,15 +1276,24 @@
     if (!authAvailable) return false;
     return token ? true : lock();
   }
-  async function api(method, path, { body, type, headers = {}, raw = false } = {}) {
+  async function api(method, path, { body, type, headers = {}, raw = false, limitMs = 0 } = {}) {
     for (; ; ) {
-      const r4 = await fetch(path, {
-        method,
-        cache: "no-store",
-        body,
-        headers: { ...authHeaders(), ...type ? { "Content-Type": type } : {}, ...headers }
-      });
-      const j4 = raw && r4.status !== 401 ? await r4.text() : await r4.json().catch(() => ({ ok: false, error: `HTTP ${r4.status}` }));
+      const ctl = limitMs ? new AbortController() : null;
+      const timer2 = ctl && setTimeout(() => ctl.abort(), limitMs);
+      let r4, j4;
+      try {
+        r4 = await fetch(path, {
+          method,
+          cache: "no-store",
+          body,
+          signal: ctl?.signal,
+          headers: { ...authHeaders(), ...type ? { "Content-Type": type } : {}, ...headers }
+        });
+        j4 = raw && r4.status !== 401 ? await r4.text() : await r4.json().catch(() => ({ ok: false, error: `HTTP ${r4.status}` }));
+        if (ctl?.signal.aborted) throw new Error("no answer in time");
+      } finally {
+        if (timer2) clearTimeout(timer2);
+      }
       if (r4.status !== 401) return { r: r4, j: j4 };
       authAvailable = true;
       const had = token !== null;
@@ -1300,8 +1309,13 @@
     };
   }
   function publish(topic, v4) {
-    for (const fn of listeners[topic]) fn(v4);
+    for (const fn of listeners[topic]) try {
+      fn(v4);
+    } catch (e4) {
+      reportError(e4);
+    }
   }
+  var SILENT_MS = 8e3;
   var latest = null;
   var failures = 0;
   var inFlight = null;
@@ -1325,11 +1339,14 @@
       return inFlight;
     }
     inFlight = (async () => {
-      do {
-        again = false;
-        await pollOnce();
-      } while (again);
-      inFlight = null;
+      try {
+        do {
+          again = false;
+          await pollOnce();
+        } while (again);
+      } finally {
+        inFlight = null;
+      }
     })();
     return inFlight;
   }
@@ -1337,7 +1354,7 @@
     if (locked() || paused) return;
     let j4;
     try {
-      const { r: r4, j: body } = await api("GET", "/api/status" + statusQuery(latest, leasesWanted));
+      const { r: r4, j: body } = await api("GET", "/api/status" + statusQuery(latest, leasesWanted), { limitMs: SILENT_MS });
       if (!r4.ok) throw new Error(`HTTP ${r4.status}`);
       j4 = body;
     } catch {
@@ -1373,6 +1390,11 @@
     streamCtl = ctl;
     streamRaw = null;
     restarting = false;
+    const gone2 = () => {
+      failures++;
+      ctl.abort();
+    };
+    let silent = setTimeout(gone2, SILENT_MS);
     try {
       const r4 = await fetch("/api/events" + (leasesWanted ? "" : "?leases=0"), { cache: "no-store", headers: authHeaders(), signal: ctl.signal });
       if (!r4.ok || !r4.body) throw new Error(`HTTP ${r4.status}`);
@@ -1382,6 +1404,8 @@
       for (; ; ) {
         const { value, done } = await rd.read();
         if (done) break;
+        clearTimeout(silent);
+        silent = setTimeout(gone2, SILENT_MS);
         buf += dec.decode(value, { stream: true });
         for (let n4 = buf.indexOf("\n"); n4 >= 0; n4 = buf.indexOf("\n")) {
           const line = JSON.parse(buf.slice(0, n4));
@@ -1395,6 +1419,7 @@
       }
     } catch {
     }
+    clearTimeout(silent);
     streamCtl = null;
     if (restarting) {
       openStream();
@@ -2382,7 +2407,8 @@
   var logText = "";
   var logTimer = null;
   var which = "run";
-  function showLog(keepTop) {
+  var reqNo = 0;
+  function showLog(keepTop, toEnd = false) {
     const q2 = $("logq").value.trim().toLowerCase();
     const lines3 = logText.split("\n");
     const shown5 = q2 ? lines3.filter((x4) => x4.toLowerCase().includes(q2)) : lines3;
@@ -2391,12 +2417,13 @@
     pre.textContent = shown5.join("\n");
     $("logcount").textContent = q2 ? `${n(shown5.length)} of ${n(lines3.length)} lines` : "";
     if (keepTop) pre.scrollTop = pre.scrollHeight - fromEnd;
-    else if (atEnd || !q2) pre.scrollTop = pre.scrollHeight;
+    else if (atEnd || toEnd) pre.scrollTop = pre.scrollHeight;
   }
   var diskOlder = null;
   var diskBytes = 0;
-  async function loadDiskLog(older) {
+  async function loadDiskLog(older, mine) {
     const { r: r4, j: j4 } = await api("GET", "/api/log/disk" + (older ? `?before=${diskOlder}` : ""));
+    if (mine !== reqNo) return;
     if (!r4.ok) {
       $("loginfo").textContent = `Not available (${r4.status}): ${j4.error}`;
       logText = "";
@@ -2409,17 +2436,19 @@
     diskOlder = j4.older;
     $("logolder").hidden = diskOlder == null;
     $("loginfo").textContent = `Saved on the data partition: ${n(diskBytes)} bytes shown` + (diskOlder == null ? ", all there is" : "; Older loads more") + ". Times are UTC where the router knew the time when it saved them, else uptime. Saved every 5 minutes (sooner when busy) and before a reboot or an upgrade.";
-    showLog(older);
+    showLog(older, !older);
   }
   $("logolder").onclick = async () => {
+    const mine = ++reqNo;
     try {
-      await loadDiskLog(true);
+      await loadDiskLog(true, mine);
     } catch (e4) {
-      $("loginfo").textContent = "Request failed: " + e4;
+      if (mine === reqNo) $("loginfo").textContent = "Request failed: " + e4;
     }
   };
-  async function loadLog() {
+  async function loadLog(follow2 = false) {
     clearTimeout(logTimer);
+    const mine = ++reqNo;
     if (page !== "logs") return;
     if (!authAvailable) {
       $("loginfo").textContent = "The log needs a login, and logins are disabled (boot with mgmt_pass=…).";
@@ -2429,23 +2458,25 @@
       const boot = which === "boot", prev = which === "prev";
       $("logolder").hidden = true;
       if (which === "disk") {
-        await loadDiskLog(false);
+        await loadDiskLog(false, mine);
         return;
       }
       const { r: r4, j: j4 } = await api("GET", boot ? "/api/log/boot" : prev ? "/api/log/prev" : "/api/log");
+      if (mine !== reqNo) return;
       if (r4.ok) {
         logText = j4.off || prev && j4.state !== "ok" ? "" : j4.text;
         $("loginfo").textContent = prev ? "Previous boot: " + j4.summary + (j4.fatal ? `. Fatal report: ${j4.fatal}` : "") : boot ? j4.off ? "No boot log (boot argument bootlog=0)." : (j4.took_ms == null ? "Boot log, still booting" : `Boot log: ${(j4.took_ms / 1e3).toFixed(3)} s to the CLI`) + `, ${n(j4.text.length)} bytes` + (j4.dropped ? `; ${n(j4.dropped)} later lines not kept (32 KiB kept)` : "") : `RAM log, ${n(j4.text.length)} bytes` + (j4.dropped ? `; ${n(j4.dropped)} older lines dropped (64 KiB kept)` : "") + (j4.ram ? "" : "; also on the serial console (boot argument log=console)");
-        showLog();
+        showLog(false, !follow2);
       } else $("loginfo").textContent = `Refused (${r4.status}): ${j4.error}`;
     } catch (e4) {
+      if (mine !== reqNo) return;
       $("loginfo").textContent = "Request failed: " + e4;
     }
-    if ($("logfollow").checked) logTimer = setTimeout(loadLog, 3e3);
+    if ($("logfollow").checked) logTimer = setTimeout(() => loadLog(true), 3e3);
   }
   $("logq").oninput = showLog;
-  $("logload").onclick = loadLog;
-  $("logfollow").onchange = loadLog;
+  $("logload").onclick = () => loadLog();
+  $("logfollow").onchange = () => loadLog();
   $("logwhich").onclick = (ev2) => {
     const b3 = ev2.target.closest("[data-log]");
     if (!b3 || b3.dataset.log === which) return;
@@ -7485,6 +7516,9 @@
   function renderWgPeers(list) {
     peers.set(list);
   }
+  function openWgIssues(paths) {
+    openWith(peers, peerPath, paths);
+  }
   var readWgPeers = () => peers.values();
   function readWg() {
     if (!$("wgon").checked) return void 0;
@@ -7753,8 +7787,9 @@ AllowedIPs = ${allowed}
     updatePending();
     if (lastUptime !== null && st.uptime_s < lastUptime) {
       if (savedReboot || !changes2().length) {
+        const own = savedReboot;
         savedReboot = false;
-        loadConfig();
+        loadConfig(!own);
         if (!$("pmsg").className.includes("err")) pSay("");
       }
       setPrevIfs(null);
@@ -9399,10 +9434,15 @@ AllowedIPs = ${allowed}
   var cfgRev = null;
   var saving = false;
   var toldRev = null;
+  var loadNo = 0;
+  var loading = false;
   var ELSEWHERE = "The configuration was changed elsewhere, for example in another tab. Your changes here cannot be saved on top of it: look at them in Review, press Discard to load the new one, and make them again.";
   function seenRev(rev) {
-    if (!rev || !cfgRev || rev === cfgRev || saving) return;
-    if (!changes2().length) loadConfig();
+    if (!rev || !cfgRev || rev === cfgRev || saving || loading) return;
+    if (savedReboot) {
+      setSavedReboot(false);
+      loadConfig();
+    } else if (!changes2().length) loadConfig(true);
     else if (toldRev !== rev) {
       toldRev = rev;
       pSay(ELSEWHERE, true);
@@ -9570,7 +9610,7 @@ AllowedIPs = ${allowed}
     $("passhint").className = "hint" + (np && np !== np2 ? " warn" : "");
     return c4;
   }
-  var KEYED = ["network", "zone", "route", "firewall.rule", "firewall.forward", "firewall.redirect", "mdns.reflect", "mdns.proxy"];
+  var KEYED = ["network", "zone", "route", "firewall.rule", "firewall.forward", "firewall.redirect", "mdns.reflect", "mdns.proxy", "wireguard.peer"];
   var ORDERED = ["firewall.rule"];
   function flatten(o5, pre = "", out = {}, named = false) {
     if (Array.isArray(o5) && o5.some((x4) => x4 && typeof x4 === "object")) {
@@ -9582,11 +9622,12 @@ AllowedIPs = ${allowed}
     } else if (o5 !== void 0) out[pre] = Array.isArray(o5) ? o5.join(", ") : String(o5);
     return out;
   }
+  var SECRET = /\.(password|ssh_password|preshared_key|private_key)$/;
   function diff(base2, cur) {
     const a5 = flatten(base2), b3 = flatten(cur), out = [];
     for (const k4 of /* @__PURE__ */ new Set([...Object.keys(a5), ...Object.keys(b3)])) {
       if (k4 === "version" || a5[k4] === b3[k4]) continue;
-      out.push({ path: k4, old: a5[k4], new: ["wan.pppoe.password", "mgmt.password", "unifi.ssh_password"].includes(k4) ? "(new password)" : b3[k4] });
+      out.push({ path: k4, old: a5[k4], new: b3[k4] && SECRET.test(k4) ? k4.endsWith("_key") ? "(new key)" : "(new password)" : b3[k4] });
     }
     return out;
   }
@@ -9606,7 +9647,7 @@ AllowedIPs = ${allowed}
     $("pending").hidden = !ch.length && !$("pmsg").textContent;
     $("pcount").textContent = ch.length ? `${ch.length} unsaved change${ch.length > 1 ? "s" : ""}` : "";
     const blocked = !st?.store ? "no store: changes cannot be saved" : st?.trial ? "confirm or revert the trial first" : st?.image?.trial ? "confirm or revert the trial kernel first" : !authAvailable ? "read-only: boot with mgmt_pass=" : "";
-    $("save").disabled = $("rsave").disabled = !ch.length || !!blocked;
+    $("save").disabled = $("rsave").disabled = !ch.length || !!blocked || saving;
     $("save").title = blocked;
     const paths = new Set(ch.map((c4) => c4.path));
     for (const e4 of cfgFields()) {
@@ -9659,11 +9700,17 @@ AllowedIPs = ${allowed}
     openFirewallIssues(issuePaths.value);
     openRouteIssues(issuePaths.value);
     openDnsIssues(issuePaths.value);
+    openWgIssues(issuePaths.value);
   }
-  async function loadConfig() {
+  async function loadConfig(follow2 = false) {
+    const mine = ++loadNo;
+    loading = true;
     try {
       const { r: r4, j: j4 } = await api("GET", "/api/config.json");
+      if (mine !== loadNo) return;
       if (!r4.ok) throw new Error(`HTTP ${r4.status}`);
+      if (follow2 && changes2().length) return;
+      if (!follow2) $("newpass").value = $("newpass2").value = "";
       cfgOrig = j4;
       cfgRev = r4.headers?.get("X-Config-Rev") ?? null;
       fillForm(cfgOrig);
@@ -9672,8 +9719,13 @@ AllowedIPs = ${allowed}
       updatePending();
     } catch (e4) {
       pSay("Could not load the configuration: " + e4, true);
+    } finally {
+      if (mine === loadNo) loading = false;
     }
   }
+  var holdForms = (on) => {
+    for (const f5 of document.querySelectorAll("form.cfg")) f5.toggleAttribute("inert", on);
+  };
   function showReview(issues = []) {
     const ch = changes2();
     const go = (path) => /* @__PURE__ */ a2("a", { href: `#/${path.startsWith("unifi") ? placeOf(path) : pageOf(path)}`, "data-close": true, children: path });
@@ -9709,14 +9761,24 @@ AllowedIPs = ${allowed}
   $("discard").onclick = async () => {
     if (changes2().length && !await ask("Discard changes?", "All unsaved changes on every page are lost.", "Discard", true)) return;
     pSay("");
-    loadConfig();
+    holdForms(true);
+    try {
+      await loadConfig();
+    } finally {
+      holdForms(false);
+    }
   };
   async function postConfig(body, type, headers = {}) {
+    if (saving) return false;
     saving = true;
+    holdForms(true);
+    updatePending();
     try {
       return await sendConfig(body, type, headers);
     } finally {
       saving = false;
+      holdForms(false);
+      updatePending();
     }
   }
   async function sendConfig(body, type, headers) {

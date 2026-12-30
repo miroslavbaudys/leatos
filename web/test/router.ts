@@ -19,13 +19,17 @@ g.fetch = async (path: string, o: any = {}) => {
   asked.push(a);
   const h = routes.get(`${a.method} ${path.split("?")[0]}`);
   if (!h) throw new TypeError(`no answer for ${a.method} ${path}`);
-  const r = await h(a), status = r.status ?? 200;
+  // A request without an answer ends when it is aborted.
+  const cut = o.signal && new Promise<never>((_, no) => o.signal.addEventListener("abort", () => no(new Error("aborted"))));
+  const r = await (cut ? Promise.race([h(a), cut]) : h(a)), status = r.status ?? 200;
   // An aborted stream breaks off, as in a browser.
   const body = r.body && o.signal ? r.body.pipeThrough(new TransformStream(), { signal: o.signal }) : r.body;
   const text = r.text ?? JSON.stringify(r.json ?? {});
   return { ok: status >= 200 && status < 300, status, headers: new Headers(r.headers ?? {}), body, text: async () => text, json: async () => JSON.parse(text) };
 };
 
+// A listener of api.ts that fails: the test fails, unless it takes this over.
+g.reportError = (e: unknown) => { throw e; };
 export const page = { reloads: 0 };
 g.location = { hash: "", reload: () => { page.reloads++; } };
 const proto = g.HTMLElement.prototype;

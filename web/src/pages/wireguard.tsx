@@ -1,7 +1,7 @@
 // WireGuard page: status, server, peers as rows that open (Preact), a new peer's keys and config.
 import { render } from "preact";
 import { ask } from "../components/dialogs";
-import { Check, Choice, FormFoot, List, OpenTable, Picks, Text, island, words } from "../components/edittable";
+import { Check, Choice, FormFoot, List, OpenTable, Picks, Text, island, openWith, words } from "../components/edittable";
 import type { Row } from "../components/edittable";
 import { Kv } from "../components/statusline";
 import { cfgOrig, updatePending } from "../config";
@@ -106,6 +106,7 @@ peers.draw = island(() => $("wgpeers"), () => {
 // The label of "as the server" follows the server's zone.
 $("wgzone").addEventListener("change", () => peers.draw());
 function renderWgPeers(list: WgPeer[]) { peers.set(list); }
+export function openWgIssues(paths: string[]) { openWith(peers, peerPath, paths); }
 const readWgPeers = (): WgPeer[] => peers.values();
 export function readWg(): Wireguard {
   if (!$("wgon").checked) return undefined;
