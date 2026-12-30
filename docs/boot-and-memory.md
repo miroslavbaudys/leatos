@@ -56,14 +56,18 @@ __kernel_end → heap
 `kernel/src/main.rs` (`kmain`, called by `arch::aarch64::kernel_main`):
 7. Start the clock, discover hardware from the DTB (**no heap use before `heap::init`**), print the report.
 8. `heap::init`: the RAM bank's gaps around the kernel, the DTB, the boot module and the
-   firmware's reserved RAM, then the DTB's other RAM banks (the Pi's RAM above 1 GiB).
+   firmware's reserved RAM, then the DTB's other RAM banks (the Pi's RAM above 1 GiB). The
+   upgrade staging area comes off the highest gap of 128 MiB or more above the kernel, and the
+   persistent log keeps out if it would cost that gap (`boot_image::ram`, host tests).
 9. `mmu::init`: build **4 KiB-granular** tables from the heap and switch TTBR0
    (MMU off → swap → TLB flush → MMU on, which avoids break-before-make
    conflicts). It also sets **SCTLR.WXN**. Permissions: `.text` RX, `.rodata` and
    DTB RO, everything writable is XN, guard pages unmapped, MMIO Device+XN.
 10. `arch::irqchip::init` (GICv3 or GICv2), `timer::init_irq`, hybrid-idle spin
     window, unmask IRQs, console RX interrupt.
-11. `smp::start`: secondary cores (docs/smp.md).
+11. `smp::start`: secondary cores (docs/smp.md). One that does not come online within 500 ms
+    ends it. It may still run, so a kexec stops it first (x86_64, INIT) or is refused (aarch64:
+    `kexec::unavailable`; `smp::released` counts it, `smp::online` does not).
 12. Packet pool, `pci::init`: scan ECAM and assign memory BARs from the
     32-bit window.
 13. Store (`store::open`), hardware watchdog probe + early arm,

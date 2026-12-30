@@ -1536,6 +1536,12 @@ pub fn rtc_lab_phase_ms() -> Option<u64> {
     arg_u64(bootargs(), "rtc_lab_phase").filter(|ms| (1..1000).contains(ms))
 }
 
+/// `smp_lab_hang=1` (lab): core 1 hangs while it starts, and a kernel that
+/// starts says whether such a core of the kernel before still runs.
+pub fn smp_lab_hang() -> bool {
+    arg_u64(bootargs(), "smp_lab_hang") == Some(1)
+}
+
 /// `rtc_lab_fail=FROM:COUNT` (lab): these reads of the RTC since boot fail
 /// (the first is 1), as those of a broken clock do.
 pub fn rtc_lab_fail() -> Option<(u64, u64)> {

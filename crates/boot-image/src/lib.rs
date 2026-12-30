@@ -11,6 +11,7 @@
 //!   zeroed `.bss`), ready for one `memmove`
 //! - [`multiboot2`]: find the header in an image; build boot information
 //! - [`efi`]: the UEFI loader's decisions (memory map, where the kernel goes)
+//! - [`ram`]: free RAM, the staging area and the persistent log in it
 //! - [`x86`]: identity page tables for entering a kernel from long mode
 //! - [`crc32`]: integrity check of an upload
 //!
@@ -24,6 +25,7 @@ extern crate alloc;
 pub mod efi;
 pub mod multiboot2;
 pub mod place;
+pub mod ram;
 pub mod x86;
 
 use alloc::vec::Vec;

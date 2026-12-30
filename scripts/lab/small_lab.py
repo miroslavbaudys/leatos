@@ -38,6 +38,7 @@ class Case:
         self.img = f"{WORK}/{name}.img"
         self.port = port  # its links use LAN and WAN + port, + 1
         self.p = None
+        self.elf = ELF
 
     def check(self, what, ok, detail=""):
         self.ok &= bool(ok)
@@ -64,7 +65,7 @@ class Case:
             env["QEMU_STORE_FAULTS"] = f"{self.img}.{self.runs}.conf"
             with open(env["QEMU_STORE_FAULTS"], "w") as f:
                 f.write(faults)
-        self.p = subprocess.Popen(["scripts/qemu-run.sh", ELF], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+        self.p = subprocess.Popen(["scripts/qemu-run.sh", self.elf], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         threading.Thread(target=self.pump, args=(self.p,), daemon=True).start()
         up = self.wait(READY, 40)
         self.check("the router starts", up, self.text[-300:])

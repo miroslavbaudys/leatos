@@ -106,7 +106,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
     sides of the kernel, then the other banks' (`BootInfo::ram_extra`: aarch64 DTB `/memory`
     only, the Pi's RAM above 1 GiB; none with Multiboot2 info); talc claims them all
     (`heap=list`: the largest), staging comes off the top of the kernel's bank's highest gap
-    above the kernel; `mmu` maps the gaps RW, the module read-only, `heap::module` hands it out.
+    of 128 MiB or more above the kernel (the arithmetic: `boot_image::ram`); `mmu` maps
+    the gaps RW, the module read-only, `heap::module` hands it out.
   - `mmu`: neutral page-table builder; arch supplies the encoding.
   - `dma`: virtio `Hal`. `sym`: linker symbols.
 - `src/mmio.rs`: `Region` = safe, bounds-checked MMIO over `safe-mmio`.

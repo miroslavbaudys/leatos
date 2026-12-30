@@ -3,8 +3,8 @@
 //! (`BootInfo::keep`, the aarch64 DTB): every gap between them, on both
 //! sides of the kernel ([`regions`]; a kernel a loader put high in RAM
 //! leaves the RAM below it to the heap too). The **staging area** comes off
-//! the top of the highest gap above the kernel (where an uploaded kernel
-//! waits for the in-RAM upgrade, `crate::upgrade`: the copy into place must
+//! the top of the highest gap above the kernel that is large enough (where
+//! an uploaded kernel waits for the in-RAM upgrade, `crate::upgrade`: the copy into place must
 //! never overwrite it, and runs from above the destination). Packet buffers
 //! come from `net::packet`'s pool, not ad-hoc allocations.
 //!
@@ -34,6 +34,7 @@
 use crate::mm::sym;
 use crate::platform::BootInfo;
 use crate::println;
+use boot_image::ram;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::alloc::{GlobalAlloc, Layout as AllocLayout};
 use core::ptr::{self, NonNull};
@@ -43,6 +44,8 @@ use spin::{Mutex, Once};
 
 /// Staging area size, where the arch supports the in-RAM upgrade and RAM allows.
 pub const STAGING_SIZE: usize = 32 << 20;
+/// The smallest gap it is taken from (the rest is heap).
+const STAGING_GAP: usize = 4 * STAGING_SIZE;
 static STAGING: Once<(usize, usize)> = Once::new();
 static STAGING_TAKEN: AtomicBool = AtomicBool::new(false);
 /// The boot module (start, length), kept out of the heap.
@@ -205,15 +208,6 @@ pub fn layout() -> Option<Layout> {
     LAYOUT.get().copied()
 }
 
-fn align_down(x: usize) -> usize {
-    x & !0xfff
-}
-fn align_up(x: usize) -> usize {
-    (x + 0xfff) & !0xfff
-}
-
-/// Gaps smaller than this are left out (not worth a heap span).
-const MIN_GAP: usize = 64 << 10;
 /// Gaps the kernel, the module, the kept firmware data and the firmware's
 /// reserved RAM can leave, and the persistent log's split of one of them.
 pub const MAX_GAPS: usize = 12;
@@ -222,7 +216,7 @@ pub const MAX_GAPS: usize = 12;
 /// (`BootInfo::ram_extra`) minus the kernel image, the boot module (unless
 /// `module_carve=0`), `BootInfo::keep`, the firmware's reserved RAM and the
 /// persistent log ([`pstore_area`]); the kernel's bank first, each bank
-/// ascending, gaps under [`MIN_GAP`] left out. The heap and the staging area live in
+/// ascending, gaps under [`ram::MIN_GAP`] left out. The heap and the staging area live in
 /// them; `mm::mmu::init` maps them RW.
 pub fn regions(info: &BootInfo) -> ([(usize, usize); MAX_GAPS], usize) {
     let (gaps, n) = gaps(info);
@@ -230,17 +224,13 @@ pub fn regions(info: &BootInfo) -> ([(usize, usize); MAX_GAPS], usize) {
         return (gaps, n);
     };
     let mut out = [(0, 0); MAX_GAPS];
-    let mut m = 0;
-    for &(lo, hi) in &gaps[..n] {
-        let parts = if lo <= at && at + len <= hi { [(lo, at), (at + len, hi)] } else { [(lo, hi), (0, 0)] };
-        for (lo, hi) in parts {
-            if hi > lo && hi - lo >= MIN_GAP && m < MAX_GAPS {
-                out[m] = (lo, hi);
-                m += 1;
-            }
-        }
-    }
+    let m = ram::carve(&gaps[..n], (at, at + len), &mut out);
     (out, m)
+}
+
+/// The kernel's RAM bank as (start, end).
+fn bank(info: &BootInfo) -> ram::Span {
+    (info.ram.0, info.ram.0 + info.ram.1)
 }
 
 /// The persistent log's place (start, length): `pstore::SIZE` bytes at the
@@ -252,17 +242,15 @@ pub fn pstore_spot(info: &BootInfo) -> (usize, usize) {
 }
 
 /// Where the persistent log lives: [`pstore_spot`], if it lies whole in a
-/// free gap (not in the kernel, a module or firmware data) and leaves room
-/// above it for the staging area. `None` with `pstore=0`.
+/// free gap (not in the kernel, a module or firmware data) and does not cost
+/// the staging area ([`ram::log_fits`]). `None` with `pstore=0`.
 pub fn pstore_area(info: &BootInfo) -> Option<(usize, usize)> {
     if crate::config::pstore_off() {
         return None;
     }
     let (at, len) = pstore_spot(info);
     let (gaps, n) = gaps(info);
-    let inside = gaps[..n].iter().any(|&(lo, hi)| lo <= at && at + len <= hi);
-    let room = at + len + 4 * STAGING_SIZE <= info.ram.0 + info.ram.1;
-    (inside && room).then_some((at, len))
+    ram::log_fits(&gaps[..n], (at, at + len), bank(info), sym::kernel_end(), STAGING_GAP).then_some((at, len))
 }
 
 /// Every bank's free gaps: the kernel's bank first (in address order), then
@@ -277,31 +265,12 @@ fn gaps(info: &BootInfo) -> ([(usize, usize); MAX_GAPS], usize) {
 }
 
 fn bank_gaps(info: &BootInfo, bank: (usize, usize), out: &mut [(usize, usize)]) -> usize {
-    let (start, end) = (align_up(bank.0), align_down(bank.0 + bank.1));
     // As (start, end): the module and the kept data come as (start, length).
     let span = |r: Option<(usize, usize)>| r.map(|(a, l)| (a, a + l));
     let module = span(info.module.filter(|_| crate::config::module_carve()));
     let kernel = Some((sym::kernel_start(), sym::kernel_end()));
     let [r0, r1, r2, r3] = info.reserved.map(span);
-    let mut holes = [kernel, module, span(info.keep), r0, r1, r2, r3]
-        .map(|r| r.map(|(lo, hi)| (align_down(lo), align_up(hi))));
-    let m = holes.len();
-    holes.sort_unstable_by_key(|h| h.map_or(usize::MAX, |(lo, _)| lo));
-    let mut n = 0;
-    let mut push = |lo: usize, hi: usize| {
-        if hi > lo && hi - lo >= MIN_GAP && n < out.len() {
-            out[n] = (lo, hi);
-            n += 1;
-        }
-    };
-    let mut from = start;
-    for (lo, hi) in holes.into_iter().take(m).flatten() {
-        let (lo, hi) = (lo.clamp(start, end), hi.clamp(start, end));
-        push(from, lo.max(from));
-        from = from.max(hi);
-    }
-    push(from, end);
-    n
+    ram::gaps((bank.0, bank.0 + bank.1), &[kernel, module, span(info.keep), r0, r1, r2, r3], out)
 }
 
 /// [`pstore_spot`] of this boot (whether in use or not), for kexec.
@@ -321,18 +290,11 @@ pub fn init(info: &BootInfo) {
     if let Some(m) = info.module {
         MODULE.call_once(|| m);
     }
-    // Staging: the top of the kernel's bank's highest gap, if it lies above
-    // the kernel (the next kernel is copied downwards from it) and is large
-    // enough. Never in another bank: a kexec hands on the kernel's bank.
-    let bank_end = info.ram.0 + info.ram.1;
-    if let Some(top) = gaps
-        .iter_mut()
-        .filter(|g| g.1 <= bank_end)
-        .last()
-        .filter(|g| g.0 >= sym::kernel_end())
-        && crate::arch::kexec::SUPPORTED
-        && top.1 - top.0 >= 4 * STAGING_SIZE
+    // Staging: the top of a gap above the kernel ([`ram::staging_gap`]).
+    if crate::arch::kexec::SUPPORTED
+        && let Some(i) = ram::staging_gap(gaps, bank(info), sym::kernel_end(), STAGING_GAP)
     {
+        let top = &mut gaps[i];
         let s = (top.1 - STAGING_SIZE) & !0xfff;
         STAGING.call_once(|| (s, top.1 - s));
         top.1 = s;

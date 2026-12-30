@@ -952,6 +952,15 @@ direction moved under 1 Mbit/s.
   defaults), a refused config's values are not in the log. Negative control
   `MGMT_TEST_EVICT=0` (the first two checks fail).
   Before the fixes (2026-12-28) each of these failed but the overlapping saves.
+- `scripts/boot-test.sh` (also `LEATOS_ARCH=x86_64`; `scripts/lab/boot-cases.py`): machines whose
+  memory or cores are not as usual, a small router per case, under a minute. aarch64: PCIe
+  registers in the first GiB (`highmem-ecam=off`): boots, finds its card; 64 KiB reserved below
+  the top of RAM: the staging area goes below them. x86_64: a CPU without 1 GiB pages gets more
+  page tables (TCG lets a 1 GiB page pass, so the crash itself is not seen); a 64 MiB boot module
+  at the top of 256 MiB: the staging area is there, the log gives way. Both: core 1 hangs while
+  it starts (`smp_lab_hang=1`), then an in-RAM upgrade: x86_64 stops the core first (the next
+  kernel sees its counter stand still), aarch64 refuses. The kernel before 2026-12-30 fails
+  every case.
 - `scripts/upgrade-test.sh`: the in-RAM upgrade end to end in QEMU (401/422/404 negative controls,
   two chained upgrades, reboot). The first upgrade loads the kernel at its link address, the
   second with `kexec_base=random` elsewhere (docs/uefi-and-pie.md): it must run there, get DHCP

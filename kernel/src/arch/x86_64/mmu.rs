@@ -34,9 +34,12 @@ fn attrs(perm: Perm) -> u64 {
     }
 }
 
-/// 1 GiB (PDPT, level 1) and 2 MiB (PD, level 2) pages.
+/// 1 GiB (PDPT, level 1; where the CPU has them) and 2 MiB (PD, level 2) pages.
 pub fn block_allowed(level: usize) -> bool {
-    level == 1 || level == 2
+    // CPUID leaves a VM: asked once, not for every page.
+    static GIB_PAGES: spin::Once<bool> = spin::Once::new();
+    // The leaf exists on every CPU with long mode.
+    level == 2 || level == 1 && *GIB_PAGES.call_once(|| super::cpu::cpuid(0x8000_0001).edx & (1 << 26) != 0)
 }
 pub fn is_valid(desc: u64) -> bool {
     desc & PRESENT != 0

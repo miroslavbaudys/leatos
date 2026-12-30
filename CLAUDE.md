@@ -209,7 +209,7 @@ Keep them current when you change what they describe; keep this file to the map 
   `pppoe-`, `vlan-`, `live-net-`, `upgrade-`, `persist-`, `install-`, `data-`, `enlarge-`, `holdover-`,
   `backup-`, `unifi-`, `mgmt-`, `dot-`, `trial-`, `wan-only-test.sh`, `connection-test.sh`,
   `wg-test.sh`, `dns-net-test.sh`, `datapath-test.sh`, `nic-test.sh`, `blocklist-test.sh`,
-  `disk-error-test.sh`, `ntp-test.sh`; `bufferbloat.sh`,
+  `disk-error-test.sh`, `ntp-test.sh`, `boot-test.sh`; `bufferbloat.sh`,
   `soak-test.sh`; fuzzing `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=600`.
 - apu4:
   - `scripts/build-image.sh [--debug] [--mgmt-pass | --mgmt-wan] [--config FILE | --backup FILE]

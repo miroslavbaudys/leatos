@@ -199,8 +199,8 @@ Done (step 2):
 - RAM below a moved kernel: unused at first (the heap started at `__kernel_end`); since
   2026-11-30 the heap takes every gap of the RAM bank, both sides of the kernel
   (`mm::heap::regions`; AAVMF, 256 MiB: 187 MiB of heap instead of 114). The staging area still
-  needs one gap of 128 MiB above the kernel (the copy runs downwards from it), so a random or
-  high place can still leave a small VM without in-RAM upgrades.
+  needs one gap of 128 MiB above the kernel (the highest such; the copy runs downwards
+  from it), so a random or high place can still leave a small VM without in-RAM upgrades.
 
 ## 3. `leatos-efi`
 

@@ -28,8 +28,12 @@ pub const SUPPORTED: bool = true;
 /// be turned off, and they would run on in memory the next kernel
 /// overwrites. With one core online (`cores=1`, or at boot: `kmain` starts
 /// them after `upgrade::boot` there) the others still wait in the
-/// firmware's spin table, so that works.
+/// firmware's spin table, so that works. Nor with a core that was started
+/// but did not come online: only a core itself can turn off.
 pub fn unavailable() -> Option<&'static str> {
+    if crate::smp::released() > crate::smp::online() {
+        return Some("a core hung while it started and cannot be stopped: reboot first");
+    }
     (!super::power::has_psci() && crate::smp::online() > 1)
         .then_some("no PSCI to stop the other cores (spin table): boot with cores=1 or via UEFI")
 }

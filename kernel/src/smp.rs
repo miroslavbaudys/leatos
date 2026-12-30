@@ -19,8 +19,9 @@ use core::time::Duration;
 
 /// Most cores leatos uses (the apu4 has 4).
 pub const MAX_CORES: usize = 4;
-/// The wake/stop IPI: SGI 0 on aarch64, a fixed vector on x86_64.
+/// See [`online`] and [`released`].
 static ONLINE: AtomicUsize = AtomicUsize::new(1);
+static RELEASED: AtomicUsize = AtomicUsize::new(1);
 static STOP: AtomicBool = AtomicBool::new(false);
 /// Cores that stopped for good ([`park`]): `fatal::enter` waits for them.
 static PARKED: AtomicUsize = AtomicUsize::new(0);
@@ -318,6 +319,12 @@ pub fn online() -> usize {
     ONLINE.load(Ordering::Acquire)
 }
 
+/// Cores let loose, whether they came online or not (1 until [`start`]).
+/// More than [`online`]: one hangs somewhere, or is still on its way.
+pub fn released() -> usize {
+    RELEASED.load(Ordering::Acquire)
+}
+
 /// IRQ context: a wake IPI only needs to end `wfi`; a stop IPI halts.
 fn on_ipi(_intid: u32) {
     if STOP.load(Ordering::Acquire) {
@@ -338,6 +345,21 @@ pub fn parked() -> usize {
     PARKED.load(Ordering::Acquire)
 }
 
+/// Counted by a core that `smp_lab_hang=1` hangs. The same kernel entered by
+/// an upgrade has it at the same address, zeroed: if it still counts there,
+/// the core was not stopped.
+static LAB_HANG: AtomicU64 = AtomicU64::new(0);
+
+fn lab_hang_check() {
+    let before = LAB_HANG.load(Ordering::Relaxed);
+    let end = timer::Instant::now().checked_add(Duration::from_millis(20));
+    while end.is_some_and(|e| timer::Instant::now() < e) {
+        core::hint::spin_loop();
+    }
+    let runs = LAB_HANG.load(Ordering::Relaxed) != before;
+    println!("  smp             : lab: a core of the kernel before {}", if runs { "STILL RUNS" } else { "does not run" });
+}
+
 /// Start the other cores. Call once on core 0 after `irqchip::init` and
 /// `timer::init_irq`, before tasks are spawned on other cores.
 pub fn start(info: &BootInfo) {
@@ -346,6 +368,9 @@ pub fn start(info: &BootInfo) {
     irq::register(ipi, on_ipi, irq::new_event());
     arch::irqchip::enable(ipi, irq::Trigger::Edge);
 
+    if crate::config::smp_lab_hang() {
+        lab_hang_check();
+    }
     let wanted = info
         .cpus
         .min(MAX_CORES)
@@ -361,6 +386,7 @@ pub fn start(info: &BootInfo) {
             println!("  smp             : core {core} did not start: {e}");
             break;
         }
+        RELEASED.store(core + 1, Ordering::Release);
         let deadline = timer::Instant::now()
             .checked_add(Duration::from_millis(500))
             .unwrap();
@@ -394,6 +420,11 @@ pub fn start(info: &BootInfo) {
 /// Entry of every secondary core (called by the arch backend with the MMU
 /// on, this core's stacks and exception vectors set, IRQs masked).
 pub fn secondary_main(core: usize) -> ! {
+    if core == 1 && crate::config::smp_lab_hang() {
+        loop {
+            LAB_HANG.fetch_add(1, Ordering::Relaxed);
+        }
+    }
     arch::irqchip::init_secondary();
     arch::irqchip::enable(arch::irqchip::IPI_INTID, irq::Trigger::Edge);
     timer::init_secondary();

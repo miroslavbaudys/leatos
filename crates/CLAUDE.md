@@ -311,7 +311,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   `Pool`, login `Sessions`, verify `Cache`, login `Throttle` per source + PBKDF2 budget.
 - `boot-image`: ELF64 validation/flattening, Multiboot2 header check + boot-info builder
   (framebuffer tag 8: `Framebuffer::parse`, passed on by kexec), CRC-32; `place::place`: where a
-  kexec puts the next kernel (`efi::place`: the UEFI loader).
+  kexec puts the next kernel (`efi::place`: the UEFI loader); `ram`: the free gaps of RAM, the
+  staging area's and the persistent log's place in them.
 - `install-image`: the installer's image (docs/install.md §3.3): `build` (non-zero sector runs,
   merged across short gaps) / `parse` (header, ascending disjoint extents, SHA-256 over all but
   the hash field) / `Image::plan` (every sector of the image once, gaps as zeros, then the

@@ -179,13 +179,14 @@ pub fn init(info: &BootInfo) {
     let mut space = AddressSpace::new();
 
     let platform = hw::platform_mmio(info);
+    let covered = |lo: usize, hi: usize| platform.iter().any(|&(s, e)| s <= lo && hi <= e);
     for &(start, end) in platform {
         space.map(start, end, Perm::Device);
     }
     // Device registers from the firmware tables, where not covered above.
     for &(start, len) in info.mmio.iter().flatten() {
         let (lo, hi) = (align_down(start), align_up(start + len.max(1)));
-        if !platform.iter().any(|&(s, e)| s <= lo && hi <= e) {
+        if !covered(lo, hi) {
             for page in (lo..hi).step_by(PAGE) {
                 if !space.is_mapped(page) {
                     space.map(page, page + PAGE, Perm::Device);
@@ -194,7 +195,11 @@ pub fn init(info: &BootInfo) {
         }
     }
     if let Some((base, size)) = info.pcie.and_then(|p| p.mmio()) {
-        space.map(align_down(base), align_up(base + size), Perm::Device);
+        let (lo, hi) = (align_down(base), align_up(base + size));
+        // QEMU virt with highmem-ecam=off: in the first GiB, mapped above.
+        if !covered(lo, hi) {
+            space.map(lo, hi, Perm::Device);
+        }
     }
 
     // Kernel image, section by section.
