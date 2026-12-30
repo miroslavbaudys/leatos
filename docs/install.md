@@ -135,12 +135,17 @@ list of extents instead:
   entered; no watchdog is armed.
 - Target checks: big enough, not read-only, confirmed (§2 step 3).
 - **Keeping the config:** before writing, `store::probe` on the target alone; its current
-  `config` record (the newest this kernel reads) is held in RAM if it parses and, after the
+  `config` record is held in RAM and, after the
   image is written, stored with `Store::write_record` in the new store (a newer seq than the
-  image's seeded config). An **unconfirmed trial** stops the install (nothing written): which
-  of the two the user wants is not the installer's to guess; confirm or revert it, or
-  `install_keep=0`. The UniFi devices' keys are kept as well
-  (docs/unifi-devices.md §7). Leases, trials and stored kernels are not kept: the new boot partition
+  image's seeded config). The install stops with nothing written, and `install_keep=0` goes on
+  without the config, when it is an **unconfirmed trial** (which of the two the user wants is not
+  the installer's to guess; or confirm or revert it), when it **does not read** (the partition
+  table, the store header or a slot: the other slot may be older) and when this kernel **does not
+  understand** it (a newer version, an unknown setting: an ISO older than the router). A store
+  whose header reads but is not valid keeps nothing, or an interrupted install could not be
+  repeated. The UniFi devices' keys (docs/unifi-devices.md §7) and the clients kept away from an
+  access point are kept as well.
+  Leases, trials and stored kernels are not kept: the new boot partition
   kernel is the installed version. `install_keep=0` installs with the image's config (or
   defaults). A blank target keeps nothing: moving a router to a new disk carries its records
   in the ISO instead (§3.6).
@@ -148,10 +153,15 @@ list of extents instead:
   rest of the disk becomes p3, planned and written as `storage data create` does (format,
   then the MBR, read back). The whole disk was confirmed already, so no second prompt. It is
   expendable: when it cannot be made (too little space, a write error) the installer says so
-  and still finishes; `install_data=0` makes none. Never carried (`--carry` neither).
+  and still finishes, unless the first sector no longer holds a good MBR (written again once);
+  `install_data=0` makes none. Never carried (`--carry` neither).
 - **Exception to "the kernel never formats"** (docs/config-and-storage.md, Safety): only with
   `install` on the command line, a module whose hash checks, and the confirmation. That
   section names this exception.
+- **A failure after the first write** starts everything over, 3 times in all, while what was kept
+  is still in RAM; after that the message says that the old config is lost.
+- The installer's own medium (an ISO 9660 descriptor `LEATOS_INSTALL` in sector 64) is not
+  offered, unless the disk was partitioned since: the ISO's partition begins at that sector.
 - Progress on the console every 16 MiB; the read-back compares against the module, not
   against what was sent. Waiting for input polls the console every 20 ms (`block_on` spins: one
   core busy while the prompt waits).
@@ -227,6 +237,9 @@ buses pass:
 | carry | `--carry BACKUP` ISO, blank disk: BACKUP's config + leases (bytes, version) | fresh: no leases |
 | corrupt | – | one byte of the ISO's module flipped → SHA-256 mismatch, nothing written |
 | stick | the ISO boots as a disk; the installer offers no disk (never its own medium) | – |
+
+Disks that fail or hold something odd: `scripts/install-error-test.sh` (docs/lab-tests.md), a
+small install image through QEMU's `-kernel` / `-initrd`, all cases in under two minutes.
 
 Not in the script: module vs heap (§3.2; `module_carve=0` control, by hand); a real USB stick
 (`qemu-xhci` + `usb-storage`, booted by hand 2026-11-28: SeaBIOS boots it, same result as

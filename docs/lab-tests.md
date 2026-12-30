@@ -89,7 +89,10 @@ live in `scripts/matrix/` (`kexec.txt`: every path into a new kernel, every disk
   QEMU exits by itself; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`, `=limine`; control
   `QEMU_APPEND=power_button=0`), power-disk (x86_64: the same press with the store on an AHCI
   disk and QEMU's `ide_bus_exec_cmd` traced: FLUSH CACHE EXT then STANDBY IMMEDIATE after the
-  press, docs/disk-health.md §6.1; control `QEMU_APPEND=disk_shutdown=0`), power-disk-nvme
+  press, docs/disk-health.md §6.1; control `QEMU_APPEND=disk_shutdown=0`), efi-files (only
+  `LEATOS_BOOT=uefi`: a `\boot\cmdline` or `\boot\module` that is there but does not read, or a
+  command line that is no text, stops leatos-efi with a message; control: the image as built),
+  power-disk-nvme
   (the same on an NVMe store: `pci_nvme_flush_ns` then `pci_nvme_mmio_shutdown_set` traced after
   the press, and no `pci_nvme_mmio_stopped` = reset after them; same control), qga
   (x86_64: a normal build with `QEMU_QGA`, the guest agent's
@@ -988,6 +991,17 @@ direction moved under 1 Mbit/s.
   or the reboot, its own `gen=` in the text); control `UPGRADE_PSTORE=0`. Each upgraded
   kernel's PCI line must say no endpoint had bus mastering on at entry, and no disk may log
   "running at entry" (docs/upgrades.md §6); control `UPGRADE_QUIESCE=0` (`kexec_quiesce=0`).
+- `scripts/install-error-test.sh` (x86_64, TCG; `scripts/lab/install-errors.py`): the installer with
+  a small install image (`-kernel`, `-initrd`) on a target that fails (QEMU's blkdebug) or holds
+  something odd. The partition table, the store header, the only or the newest config slot does
+  not read, a config of a newer version or with an unknown setting: refused, nothing written. A
+  write that fails for a while: installed on the second try, with the target's config; one that
+  keeps failing: the message says the config is lost. The first sector breaks while the data
+  partition is made: FAILED, not done. A config just under 64 KiB without a web password stays
+  readable; clients kept away from an access point are carried over; a disk that once held the ISO
+  and was partitioned since is offered. A command line over 1024 bytes: the boot log warns.
+  Controls: a healthy target, `install_keep=0`, the ISO's own partition table. The installer
+  before 2026-12-30 fails all but the controls. List: `scripts/matrix/install.txt`.
 - `scripts/install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`, `=scsi`; x86_64, TCG): the
   installer ISO as a CD, prompt answered on the console: fresh install (gaps zero, GPT backup
   zero, the data partition in the rest: header bound to the store, its other sectors untouched;

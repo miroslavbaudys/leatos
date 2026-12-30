@@ -181,7 +181,7 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | `store_id=<16 hex digits>` | – | use only the store with this ID (store header, `leatstore id`); none if no disk has it. `scripts/build-image.sh` passes its store's: a machine with two leatos disks uses the one it booted from (docs/install.md §3.5). Without it: the first store found, with a warning when there are several |
 | `install=1` | – | run the installer instead of the router (docs/install.md): write the boot module (install image) to a disk after a confirmation, keeping its config; set by the ISO's Limine entry |
 | `install_target=<PCI address>` | – | with `install=1`: write this disk without asking (e.g. `00:04.0`, as the installer lists it) |
-| `install_keep=0` | – | with `install=1`: do not carry the target's stored config over |
+| `install_keep=0` | – | with `install=1`: do not carry the target's stored config over; also the way on when the installer stops because it cannot read or understand it |
 | `install_data=0` | – | with `install=1`: make no data partition in the rest of the disk (docs/data-partition.md §5.1) |
 | `enlarge_stop=N` | – | `storage enlarge` stops after step N (the power cut of `scripts/enlarge-test.sh`, docs/upgrades.md §8) |
 | `module_carve=0` | – | lab only: the heap does not leave the boot module (install image) out, so it overwrites it and the image's hash fails (docs/install.md §3.2: the negative control) |

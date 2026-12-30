@@ -1,0 +1,17 @@
+# The installer, the UEFI loader and the boot command line (kernel/src/install.rs, efi/,
+# crates/{install-image,boot-image}).
+#   scripts/test-matrix.sh -j 4 scripts/matrix/install.txt
+errors               scripts/install-error-test.sh
+install              scripts/install-test.sh
+install-ahci         QEMU_STORE_BUS=ahci scripts/install-test.sh
+install-sd           QEMU_STORE_BUS=sd scripts/install-test.sh
+install-uefi         LEATOS_BOOT=uefi scripts/install-test.sh
+smoke                scripts/smoke-test.sh
+smoke-uefi           LEATOS_BOOT=uefi scripts/smoke-test.sh
+smoke-uefi-a64       LEATOS_BOOT=uefi LEATOS_ARCH=aarch64 scripts/smoke-test.sh
+smoke-uefi-a64-8g    LEATOS_BOOT=uefi LEATOS_ARCH=aarch64 QEMU_MEM=8G SMOKE_CASES=boot scripts/smoke-test.sh
+smoke-limine         LEATOS_BOOT=limine scripts/smoke-test.sh
+upgrade              scripts/upgrade-test.sh
+persist-x86          LEATOS_ARCH=x86_64 scripts/persist-test.sh
+store                scripts/store-test.sh
+disk-errors          scripts/disk-error-test.sh

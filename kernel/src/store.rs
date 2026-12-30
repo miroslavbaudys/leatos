@@ -274,12 +274,27 @@ pub fn partitions(mbr: &[u8]) -> String {
     }
 }
 
+/// Why [`probe`] found no store.
+pub enum NoStore {
+    /// The disk has none, or one that is not valid.
+    None(String),
+    /// The disk did not read: there may be one.
+    Unread(String),
+}
+
+impl core::fmt::Display for NoStore {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let (Self::None(why) | Self::Unread(why)) = self;
+        f.write_str(why)
+    }
+}
+
 /// The store on `disk`, with its partitions for the log; else why not,
 /// and the disk back (the installer probes a disk it then writes).
-pub fn probe(mut disk: Disk) -> Result<(Store, String), (String, Disk)> {
+pub fn probe(mut disk: Disk) -> Result<(Store, String), (NoStore, Disk)> {
     let mbr = match block_on(disk.read(0, 1)) {
         Ok(m) => m,
-        Err(e) => return Err((format!("reading the MBR: {e}"), disk)),
+        Err(e) => return Err((NoStore::Unread(format!("reading the MBR: {e}")), disk)),
     };
     let parts = partitions(&mbr);
     let Some(part) = mbr::find_store(&mbr) else {
@@ -287,19 +302,22 @@ pub fn probe(mut disk: Disk) -> Result<(Store, String), (String, Disk)> {
             "{parts}; no store partition (type {:#04x})",
             mbr::STORE_PARTITION_TYPE
         );
-        return Err((why, disk));
+        return Err((NoStore::None(why), disk));
     };
     let (base, sectors) = (part.first_lba as u64, part.sectors as u64);
     if base + sectors > disk.capacity() {
-        return Err((format!("{parts}; store partition extends past the disk"), disk));
+        return Err((NoStore::None(format!("{parts}; store partition extends past the disk")), disk));
     }
     let hdr = match block_on(disk.read(base, 1)) {
         Ok(h) => h,
-        Err(e) => return Err((format!("reading the store header: {e}"), disk)),
+        Err(e) => return Err((NoStore::Unread(format!("reading the store header: {e}")), disk)),
     };
     let layout = match Layout::parse(&hdr, sectors) {
         Ok(l) => l,
-        Err(e) => return Err((format!("{parts}; store header invalid ({e:?}): not formatted"), disk)),
+        Err(e) => {
+            let why = format!("{parts}; store header invalid ({e:?}): not formatted");
+            return Err((NoStore::None(why), disk));
+        }
     };
     // A write-protected disk still has this router's settings: read them.
     let ro = if disk.readonly() { " (write-protected: nothing can be saved)" } else { "" };
@@ -917,6 +935,21 @@ impl Store {
         }
         self.reprobe_data().await?;
         if self.data.is_none() {
+            return Err(Error::Verify);
+        }
+        Ok(())
+    }
+
+    /// Making the data partition failed (the installer): the first sector is
+    /// `new` or `old`, else `old` is written again; an error if it does not
+    /// read back.
+    pub async fn keep_mbr(&mut self, new: &[u8], old: &[u8]) -> Result<(), Error> {
+        if self.read_mbr().await.is_ok_and(|m| m[..] == *new || m[..] == *old) {
+            return Ok(());
+        }
+        self.disk.write(0, old.to_vec()).await?;
+        self.disk.flush().await?;
+        if self.read_mbr().await?[..] != *old {
             return Err(Error::Verify);
         }
         Ok(())

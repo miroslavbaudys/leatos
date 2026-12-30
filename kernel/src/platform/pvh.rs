@@ -5,6 +5,7 @@
 //! xen/include/public/arch-x86/hvm/start_info.h.
 
 use super::phys::{self, u32_at, u64_at};
+use core::sync::atomic::{AtomicBool, Ordering};
 use spin::Once;
 
 const MAGIC: u32 = 0x336e_c578;
@@ -44,8 +45,10 @@ pub(super) fn collect_mmap(
 
 /// The command line is copied out of firmware memory (which is unmapped
 /// after `mm::mmu::init`) into kernel memory.
-/// The longest command line kept, in bytes ([`crate::upgrade`] hands over no longer one).
-pub const MAX_CMDLINE: usize = 1024;
+/// [`crate::upgrade`] hands over no longer one.
+pub use boot_image::MAX_CMDLINE;
+/// The command line was longer: its end is missing.
+static CUT: AtomicBool = AtomicBool::new(false);
 static CMDLINE: Once<([u8; MAX_CMDLINE], usize)> = Once::new();
 
 pub fn parse(start_info: usize, kernel_start: usize) -> Result<StartInfo, &'static str> {
@@ -57,7 +60,7 @@ pub fn parse(start_info: usize, kernel_start: usize) -> Result<StartInfo, &'stat
     let rsdp = u64_at(si, 32).unwrap_or(0);
     let cmdline = match u64_at(si, 24).unwrap_or(0) {
         0 => "",
-        pa => copy_cmdline(phys::bytes(pa, 1024)?),
+        pa => copy_cmdline(phys::bytes(pa, MAX_CMDLINE + 1)?),
     };
     if version < 1 {
         return Err("pvh: start info v0 has no memory map");
@@ -111,10 +114,16 @@ pub(super) fn module_range(start: u64, len: u64) -> Result<Option<(usize, usize)
 
 /// A command line too long loses its last arguments: this runs before the
 /// console, where a panic would be a silent reset at every boot.
+/// The loader's command line was longer than [`MAX_CMDLINE`].
+pub fn cmdline_cut() -> bool {
+    CUT.load(Ordering::Relaxed)
+}
+
 pub(super) fn copy_cmdline(src: &[u8]) -> &'static str {
     let (buf, len) = CMDLINE.call_once(|| {
         let mut n = src.iter().position(|&b| b == 0).unwrap_or(src.len());
         if n > MAX_CMDLINE {
+            CUT.store(true, Ordering::Relaxed);
             n = src[..=MAX_CMDLINE].iter().rposition(|&b| b == b' ').unwrap_or(0);
         }
         let mut buf = [0u8; MAX_CMDLINE];

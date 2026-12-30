@@ -359,8 +359,10 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
     `proto_dhcp::v4::persist` (version 3 also carries the RTC's mark, `wallclock`).
 - `src/install.rs`: the installer (docs/install.md): `install=1` → `install::run` right after
   PCI, instead of the router: disks listed, target by PCI address (typed or `install_target=`),
-  config kept (`store::probe` + `Store::into_disk`; an unconfirmed trial aborts,
-  `install_keep=0`), `install_image::Image::plan` written and read back, then the data
+  config kept (`store::probe` + `Store::into_disk`; an unconfirmed trial, one that
+  does not read or that this kernel does not understand aborts, `install_keep=0`; a failure after
+  the first write starts over while it is in RAM), `install_image::Image::plan` written and read
+  back, then the data
   partition in the rest of the disk (`Store::data_create`, a failure only warns;
   `install_data=0`), reset. The only code that writes a whole disk. `check_module` logs the
   module's state on every boot.

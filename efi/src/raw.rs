@@ -78,6 +78,7 @@ pub fn tsc() -> u64 {
 }
 
 /// An address inside this loader's code.
+#[cfg(target_arch = "x86_64")]
 pub fn code_address() -> u64 {
     code_address as *const () as u64
 }

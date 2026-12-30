@@ -76,6 +76,9 @@
 #                Linux loader: the position-independent kernel must boot away from
 #                its link address (docs/uefi-and-pie.md), the DTB kept out of the heap
 #                negative control: SMOKE_IMAGE_OFFSET=0 (link address) must fail it
+#   efi-files    LEATOS_BOOT=uefi only: a \boot\cmdline that does not read or is no text, or
+#                a \boot\module that does not read, stops leatos-efi with a message (an
+#                installer would start as a router); control: the same image as built boots
 #   raspi        aarch64 only: QEMU's raspi4b with the CM4's device tree (QEMU_MACHINE=raspi4b,
 #                docs/raspberry-pi.md): the console found through /chosen/stdout-path at its
 #                CPU address (bus 0x7e201000 -> 0xfe201000 via `ranges`), the GIC-400 (GICv2),
@@ -108,7 +111,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 CARGO_OUT="${CARGO_TARGET_DIR:-target}" # cargo's output (scripts/test-matrix.sh: one per lane)
 
-CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button power-disk power-disk-nvme qga qga-virtio image raspi}"
+CASES="${SMOKE_CASES:-boot fault-wx fault-relro fault-stack panic wdt-task wdt-hw rng power-button power-disk power-disk-nvme qga qga-virtio image raspi efi-files}"
 BOOT_MODE="${LEATOS_BOOT:-kernel}"
 case "$BOOT_MODE" in
   kernel) ;;
@@ -354,6 +357,32 @@ for c in $CASES; do
       result "power-disk-nvme (power button: NVMe flushed, then the shutdown notification)" "$ok"
       echo "        NVMe events after the press: ${after:-none}"
       tr -d '\r' <"$LOG" | grep -a "store disk      :" | sed 's/.*\(store disk\)/        \1/' || true
+      ;;
+    efi-files)
+      if [[ "$BOOT_MODE" != uefi ]]; then echo "  [SKIP] efi-files (LEATOS_BOOT=uefi only)"; continue; fi
+      scripts/build-image.sh --debug --uefi --arch "$ARCH" --cmdline "log=console" --out "$IMG" >/dev/null
+      printf 'log=console \377\n' >"$LOG.store"
+      for k in cmdline-dir cmdline-binary module-dir control; do
+        cp "$IMG" "$LOG.disk"
+        fat="$LOG.disk@@1M" want="leatos-efi: .*\\\\boot.*${k%-*}:"
+        case "$k" in # a directory of that name: there, but does not read
+          cmdline-dir) mdel -i "$fat" ::/boot/cmdline; mmd -i "$fat" ::/boot/cmdline ;;
+          cmdline-binary) mcopy -o -i "$fat" "$LOG.store" ::/boot/cmdline ;;
+          module-dir) mmd -i "$fat" ::/boot/module ;;
+          control) want="leatos: boot ok" ;;
+        esac
+        LEATOS_ARCH="$ARCH" QEMU_FIRMWARE=uefi QEMU_DISK="$LOG.disk" QEMU_NET=user scripts/qemu-run.sh </dev/null >"$LOG" 2>&1 &
+        qpid=$!
+        for _ in $(seq 1 "$((SMOKE_TIMEOUT * 2))"); do
+          if grep -aqE "$want|leatos: boot ok" "$LOG"; then break; fi
+          sleep 0.5
+        done
+        kill "$qpid" 2>/dev/null || true
+        wait "$qpid" 2>/dev/null || true
+        ok=0
+        if grep -aqE "$want" "$LOG" && { [[ "$k" == control ]] || ! has "bare metal"; }; then ok=1; fi
+        result "efi-files $k" "$ok"
+      done
       ;;
     qga|qga-virtio)
       if [[ "$ARCH" != x86_64 ]]; then echo "  [SKIP] $c (x86_64 only)"; continue; fi

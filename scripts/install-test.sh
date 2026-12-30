@@ -18,7 +18,7 @@
 # Cases (each negative control must leave the target unchanged):
 #   fresh       target full of 0xff: installed and verified, the image's
 #               config stored, the image's gaps zero, the last 33 (backup
-#               GPT) zero; the data partition p3 in the rest (128 to 175 MiB,
+#               GPT) zero; the data partition p3 in the rest (from 128 MiB on,
 #               docs/data-partition.md §5.1): header bound to the store,
 #               its unused sectors untouched; it boots and uses p3
 #   wrong       a disk that was not listed is typed: nothing written
@@ -113,11 +113,14 @@ echo 'inst-s3cret-pass' >"$WORK/pass"
 cargo build -p leatstore --release --quiet
 scripts/build-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --config "$WORK/a.toml" --pass-file "$WORK/pass" --out "$WORK/install.iso" 2>/dev/null
 IMG_SECTORS=$((128 << 11))
-TGT_SECTORS=$((176 << 11)) # the 128 MiB image and 48 MiB
+TGT_MIB=176 # the 128 MiB image and 48 MiB
+[[ "${QEMU_STORE_BUS:-virtio}" == sd ]] && TGT_MIB=256 # QEMU's cards: a power of 2
+TGT_SECTORS=$((TGT_MIB << 11))
+P3_MIB=$((TGT_MIB - 128 - 1))
 
 echo "== fresh"
 # 0xff everywhere: every sector the installer leaves alone stays 0xff.
-dd if=/dev/zero bs=1048576 count=176 2>/dev/null | tr '\000' '\377' >"$TGT"
+dd if=/dev/zero bs=1048576 count="$TGT_MIB" 2>/dev/null | tr '\000' '\377' >"$TGT"
 check "target prepared" "$((TGT_SECTORS * 512))" "$(wc -c <"$TGT" | tr -d ' ')"
 boot "$WORK/install.iso"
 wait_for "type the PCI address" "$T" || fail "installer prompt"
@@ -144,7 +147,7 @@ sector_bytes() { dd if="$TGT" bs=512 skip="$1" count="$2" 2>/dev/null | od -An -
 check "a gap in the image is zero (store slot area)" "00" "$(sector_bytes $(((64 << 11) + 2048 + 600)) 8)"
 if has "install: data partition p3 made and verified"; then pass "data partition made"; else fail "data partition made"; fi
 DATA_SHOW="$("$LEATSTORE" data show "$TGT" 2>&1 || true)"
-if echo "$DATA_SHOW" | grep -q "^data: LBA $IMG_SECTORS, $((47 << 11)) sectors, header copy 0 generation 1, store $("$LEATSTORE" id "$TGT"), "; then
+if echo "$DATA_SHOW" | grep -q "^data: LBA $IMG_SECTORS, $((P3_MIB << 11)) sectors, header copy 0 generation 1, store $("$LEATSTORE" id "$TGT"), "; then
   pass "  ... p3 from the image's end to the disk's, bound to the store"
 else
   fail "  ... p3 from the image's end to the disk's, bound to the store ($(echo "$DATA_SHOW" | head -1))"
@@ -166,7 +169,7 @@ if [[ "${QEMU_STORE_BUS:-virtio}" != sd ]]; then
   sleep 2
   if has "10.31.0.1"; then pass "installed disk uses the image's config"; else fail "installed disk uses the image's config"; fi
   if has "(store_id=$("$LEATSTORE" id "$TGT"))"; then pass "  ... chosen by its store_id="; else fail "  ... chosen by its store_id="; fi
-  if has "data partition p3 at LBA $IMG_SECTORS, 47 MiB"; then pass "  ... finds the data partition"; else fail "  ... finds the data partition"; fi
+  if has "data partition p3 at LBA $IMG_SECTORS, $P3_MIB MiB"; then pass "  ... finds the data partition"; else fail "  ... finds the data partition"; fi
   # The boot batch is written once boot is over (its console line goes to
   # the RAM log only): look on the disk.
   BATCH=
@@ -260,7 +263,7 @@ head -c 900 /dev/urandom >"$WORK/leases"
 "$LEATSTORE" put "$WORK/backup.img" unifi "$WORK/unifi" --raw --version 1 >/dev/null
 scripts/build-image.sh --debug --iso ${ISO_ARGS[@]+"${ISO_ARGS[@]}"} --carry "$WORK/backup.img" \
   --out "$WORK/carry.iso" 2>/dev/null
-dd if=/dev/zero of="$TGT" bs=1048576 count=176 2>/dev/null
+dd if=/dev/zero of="$TGT" bs=1048576 count="$TGT_MIB" 2>/dev/null
 run "$WORK/carry.iso" "$DF"
 if has "config: none to keep" && has "install: done"; then pass "blank target installed"; else fail "blank target installed"; fi
 check "the backup's config installed" "10.32.0.1/24" "$(cfg_ip)"

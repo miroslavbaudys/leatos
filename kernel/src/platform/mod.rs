@@ -385,6 +385,9 @@ impl BootInfo {
         if !self.bootargs.is_empty() {
             println!("  bootargs        : {}", crate::config::Redacted(self.bootargs));
         }
+        if pvh::cmdline_cut() {
+            println!("  bootargs        : WARNING: longer than {} bytes: the arguments after these are ignored", pvh::MAX_CMDLINE);
+        }
         match self.irqchip {
             Some(IrqChipInfo::GicV3 { gicd, gicr, .. }) => {
                 println!("  irqchip         : GICv3, gicd {gicd:#x}, gicr {gicr:#x}")

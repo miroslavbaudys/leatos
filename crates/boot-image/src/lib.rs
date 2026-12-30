@@ -22,6 +22,10 @@
 
 extern crate alloc;
 
+/// The longest command line the kernel keeps, in bytes: it cuts a longer one
+/// at a space and says so; the loaders and `build-image.sh` warn or refuse.
+pub const MAX_CMDLINE: usize = 1024;
+
 pub mod efi;
 pub mod multiboot2;
 pub mod place;

@@ -34,7 +34,7 @@ extern crate alloc;
 mod raw;
 
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use boot_image::efi::{self, Place};
 use boot_image::multiboot2::{self, Framebuffer, MmapEntry, Module};
 use uefi::boot::{self, AllocateType, MemoryType};
@@ -188,21 +188,38 @@ fn alloc_low(len: usize, at: Option<u64>) -> Result<&'static mut [u8], String> {
     Ok(raw::fresh_pages(p, pages(len) * PAGE))
 }
 
+/// A file that may be missing. One that is there but does not read is an
+/// error: without its command line an installer would start as a router, and
+/// a router might take another disk's store.
+fn read_if_there(fs: &mut uefi::fs::FileSystem, path: &uefi::CStr16) -> Result<Option<alloc::vec::Vec<u8>>, String> {
+    match fs.read(path) {
+        Ok(b) => Ok(Some(b)),
+        Err(uefi::fs::Error::Io(e)) if e.uefi_error.status() == Status::NOT_FOUND => Ok(None),
+        Err(e) => Err(format!("{path}: {e:?}")),
+    }
+}
+
 fn run() -> Result<core::convert::Infallible, String> {
     println!("leatos-efi: {}", env!("CARGO_PKG_VERSION"));
+    // aarch64 turns the MMU off and runs on where it is.
+    #[cfg(target_arch = "x86_64")]
     if raw::code_address() >= MAX_LOAD {
         return Err("loaded above 4 GiB: the jump needs the low identity map".into());
     }
     let fs = boot::get_image_file_system(boot::image_handle()).map_err(|e| format!("boot partition: {e:?}"))?;
     let mut fs = uefi::fs::FileSystem::new(fs);
     let elf = fs.read(cstr16!("\\boot\\leatos")).map_err(|e| format!("\\boot\\leatos: {e:?}"))?;
-    let cmdline = fs
-        .read(cstr16!("\\boot\\cmdline"))
-        .ok()
-        .and_then(|b| String::from_utf8(b).ok())
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
-    let module = fs.read(cstr16!("\\boot\\module")).ok();
+    let cmdline = String::from_utf8(read_if_there(&mut fs, cstr16!("\\boot\\cmdline"))?.unwrap_or_default())
+        .map_err(|_| "\\boot\\cmdline: not UTF-8 text")?;
+    let cmdline = cmdline.trim();
+    if cmdline.len() > boot_image::MAX_CMDLINE {
+        println!(
+            "leatos-efi: WARNING: \\boot\\cmdline has {} bytes: the kernel ignores what is after the first {}",
+            cmdline.len(),
+            boot_image::MAX_CMDLINE
+        );
+    }
+    let module = read_if_there(&mut fs, cstr16!("\\boot\\module"))?;
 
     let plan = boot_image::parse(&elf, MACHINE, MIN_LOAD, MAX_LOAD)
         .map_err(|e| format!("not a loadable kernel: {e:?}"))?;
@@ -210,7 +227,7 @@ fn run() -> Result<core::convert::Infallible, String> {
     if multiboot2::find_header(&elf).is_none() {
         return Err("no Multiboot2 header in the kernel".into());
     }
-    let want = place_wanted(&cmdline)?;
+    let want = place_wanted(cmdline)?;
     let map = boot::memory_map(MemoryType::LOADER_DATA).map_err(|e| format!("memory map: {e:?}"))?;
     let free: alloc::vec::Vec<(u64, u64)> = map
         .entries()
@@ -274,7 +291,7 @@ fn run() -> Result<core::convert::Infallible, String> {
         fb.map_or(String::new(), |f| format!(", framebuffer {}x{}", f.width, f.height)),
         module.map_or(String::new(), |m| format!(", module {} KiB", (m.end - m.start) >> 10)),
     );
-    println!("leatos-efi: cmdline \"{}\"", redacted(&cmdline));
+    println!("leatos-efi: cmdline \"{}\"", redacted(cmdline));
 
     // No allocation, no firmware calls from here on.
     let map = raw::exit_boot_services();
@@ -285,7 +302,7 @@ fn run() -> Result<core::convert::Infallible, String> {
         n += 1;
     }
     let n = efi::merge(&mut entries[..n]).min(KERNEL_MAP);
-    let Some(_) = multiboot2::build_info_into(info, &cmdline, &entries[..n], &rsdp[..rsdp_len], fb.as_ref(), module) else {
+    let Some(_) = multiboot2::build_info_into(info, cmdline, &entries[..n], &rsdp[..rsdp_len], fb.as_ref(), module) else {
         raw::halt();
     };
     #[cfg(target_arch = "x86_64")]

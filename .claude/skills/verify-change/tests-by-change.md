@@ -75,6 +75,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | screen, framebuffer, Multiboot2 header | `LEATOS_BOOT=limine` smoke; `QEMU_PROXMOX=1` + `-device VGA` and a disk image: screendump (docs/proxmox.md §8) |
 | trial kernels, the loader's command line, kexec placement (`upgrade.rs`, `boot_image::place`, `arch/*/kexec.rs`) | `trial-test.sh` (also x86_64), `upgrade-test.sh` (both arches, `QEMU_SMP=4`), `persist-test.sh`; fuzz `boot_image` |
 | mgmt, upgrade, kexec, store, watchdog, boot, x86 NIC path | `upgrade-test.sh`, `persist-test.sh` (also `QEMU_STORE_BUS=sd`) |
+| installer (`install.rs`, `crates/install-image`), `leatos-efi` (`efi/`), the command line's length limit | `scripts/matrix/install.txt` (`install-error-test.sh`, install-test, UEFI smoke with `efi-files`); fuzz `install_image`, `boot_image` |
 | installer, boot module, heap layout, store probe, `build-image.sh` | `install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`, `=nvme`, `LEATOS_BOOT=uefi`) |
 | `efi/`, `boot-image` (efi, multiboot2, x86), `kexec`, boot | `LEATOS_BOOT=uefi` smoke- and upgrade-test (also `LEATOS_ARCH=aarch64`), `LEATOS_BOOT=limine` smoke, `kclippy-efi[-a64]` |
 | aarch64 kexec, smp, GIC | `LEATOS_ARCH=aarch64 scripts/upgrade-test.sh` (also `QEMU_ACCEL=tcg QEMU_SMP=4`: cores after upgrade) |

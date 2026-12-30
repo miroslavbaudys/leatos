@@ -547,14 +547,20 @@ fn show(path: &str) -> Result<()> {
 }
 
 /// The area `name`, made in the store's free room if it is one of those
-/// that come with their first record (the UniFi devices' keys).
+/// that come with their first record (the UniFi devices' keys, the clients
+/// kept away from an access point).
 fn area_or_new(img: &mut Img, name: &str) -> Result<config_store::Area> {
-    use unifi_control::saved;
+    use unifi_control::{away, saved};
     let layout = img.layout()?;
-    if name != saved::AREA || layout.area(name).is_some() {
+    let sectors = match name {
+        saved::AREA => saved::SLOT_SECTORS,
+        away::AREA => away::SLOT_SECTORS,
+        _ => 0,
+    };
+    if sectors == 0 || layout.area(name).is_some() {
         return area_of(&layout, name);
     }
-    let new = layout.with_area(name, saved::SLOT_SECTORS).map_err(|e| format!("{name}: {e:?}"))?;
+    let new = layout.with_area(name, sectors).map_err(|e| format!("{name}: {e:?}"))?;
     let a = area_of(&new, name)?;
     for slot in [Slot::A, Slot::B] {
         img.write(a.slot_lba(slot), &[0; SECTOR])?;

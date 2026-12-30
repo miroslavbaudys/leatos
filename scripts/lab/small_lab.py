@@ -57,7 +57,7 @@ class Case:
             f.write(payload)
         tool("data", "put", self.img, area, str(version), f"{self.img}.rec")
 
-    def start(self, faults="", append="", **env):
+    def start(self, faults="", append="", ready=READY, **env):
         self.runs += 1
         self.text, self.p = "", None
         env = dict(os.environ, QEMU_STORE=self.img, QEMU_NET=env.pop("net", "user"), QEMU_APPEND=f"log=console {append or 'ntp='}", **env)
@@ -67,8 +67,8 @@ class Case:
                 f.write(faults)
         self.p = subprocess.Popen(["scripts/qemu-run.sh", self.elf], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         threading.Thread(target=self.pump, args=(self.p,), daemon=True).start()
-        up = self.wait(READY, 40)
-        self.check("the router starts", up, self.text[-300:])
+        up = self.wait(ready, 40)
+        self.check("the router starts" if ready == READY else "the installer runs", up, self.text[-300:])
 
     def pump(self, p):
         with open(f"{self.img}.{self.runs}.log", "wb") as log:

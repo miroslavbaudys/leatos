@@ -16,6 +16,9 @@ pub fn gaps(bank: Span, holes: &[Option<Span>], out: &mut [Span]) -> usize {
     let down = |x: usize| x & !(PAGE - 1);
     let up = |x: usize| down(x + PAGE - 1);
     let (start, end) = (up(bank.0), down(bank.1));
+    if start >= end {
+        return 0; // not one whole page
+    }
     let mut sorted = [None; 8];
     let m = holes.len();
     for (s, h) in sorted[..m].iter_mut().zip(holes) {
@@ -86,6 +89,15 @@ mod tests {
         let mut out = [(0, 0); 12];
         let n = gaps(bank, &holes, &mut out);
         out[..n].to_vec()
+    }
+
+    #[test]
+    fn a_bank_without_a_whole_page_has_no_gaps() {
+        // A device tree may list one; the kernel is always a hole.
+        let kernel = (0x4020_0000, 0x4100_0000);
+        assert_eq!(free((0x1001, 0x1fff), &[kernel]), []);
+        assert_eq!(free((0x1800, 0x1801), &[kernel]), []);
+        assert_eq!(free((0x1000, 0x1000), &[kernel]), []);
     }
 
     #[test]
