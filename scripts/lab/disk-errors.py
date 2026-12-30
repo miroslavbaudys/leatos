@@ -6,36 +6,20 @@ pipes. Prints [PASS] / [FAIL] lines; exit 1 if one failed.
 usage: disk-errors.py KERNEL LEATSTORE WORKDIR LAN_PORT WAN_PORT CASE...
 """
 
-import concurrent.futures
 import os
 import re
-import signal
-import socket
 import struct
-import subprocess
-import sys
-import threading
 import time
 import zlib
 
-ELF, LEATSTORE, WORK = sys.argv[1:4]
-LAN, WAN = int(sys.argv[4]), int(sys.argv[5])
-WANT = sys.argv[6:]
-SLOW = 4 if os.environ.get("LEATOS_ARCH") == "x86_64" or os.environ.get("QEMU_ACCEL") == "tcg" else 1
+from small_lab import LAN, SLOW, WAN, WORK, Case, Peer, main, tool
+
 BUS = os.environ.get("QEMU_STORE_BUS", "virtio")
-READY = "cli             : serial console ready"
 # Sectors of an image from `leatstore create --data-mib 32` (`show`, `data show`).
 CONFIG = (2048 + 8, 2048 + 8 + 512)
 DATA = 34816
 LOG = DATA + 30720
 TRAFFIC = (DATA + 57344, DATA + 57344 + 4096)
-
-
-def tool(*args):
-    r = subprocess.run([LEATSTORE, *args], capture_output=True, text=True)
-    if r.returncode:
-        raise RuntimeError(f"leatstore {args}: {r.stderr or r.stdout}")
-    return r.stdout
 
 
 def read_error(sector, once=False, state=None, write=False):
@@ -53,98 +37,6 @@ HEALS = AFTER_WRITE + read_error(1, state=2)
 def history(kib):
     """A traffic history (crates/traffic, saved.rs): no devices, one hour, one row."""
     return struct.pack("<BIIIBII", 0, 1, int(time.time()) // 3600 - 2, 1, 0, kib, kib)
-
-
-class Case:
-    def __init__(self, name):
-        self.name, self.out, self.ok, self.runs = name, [], True, 0
-        self.img = f"{WORK}/{name}.img"
-        self.port = 2 if name == "dns_during_format" else 0  # two of a lane's ports per case with peers
-        self.p = None
-
-    def check(self, what, ok, detail=""):
-        self.ok &= bool(ok)
-        self.out.append(f"  [{'PASS' if ok else 'FAIL'}] {what}" + ("" if ok else f" ({detail})"))
-
-    def image(self, *configs, data=True):
-        tool("create", self.img, *(["--data-mib", "32"] if data else []))
-        for i, extra in enumerate(configs):
-            with open(f"{self.img}.toml", "w") as f:
-                f.write(f'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "10.2{i}.0.1/24"\n{extra}')
-            tool("put", self.img, "config", f"{self.img}.toml")
-
-    def data_put(self, area, version, payload):
-        with open(f"{self.img}.rec", "wb") as f:
-            f.write(payload)
-        tool("data", "put", self.img, area, str(version), f"{self.img}.rec")
-
-    def start(self, faults="", append="", **env):
-        self.runs += 1
-        self.text, self.p = "", None
-        env = dict(os.environ, QEMU_STORE=self.img, QEMU_NET=env.pop("net", "user"), QEMU_APPEND=f"log=console {append or 'ntp='}", **env)
-        if faults:
-            env["QEMU_STORE_FAULTS"] = f"{self.img}.{self.runs}.conf"
-            with open(env["QEMU_STORE_FAULTS"], "w") as f:
-                f.write(faults)
-        self.p = subprocess.Popen(["scripts/qemu-run.sh", ELF], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, start_new_session=True)
-        threading.Thread(target=self.pump, args=(self.p,), daemon=True).start()
-        up = self.wait(READY, 40)
-        self.check("the router starts", up, self.text[-300:])
-
-    def pump(self, p):
-        with open(f"{self.img}.{self.runs}.log", "wb") as log:
-            while b := p.stdout.read1(65536):
-                log.write(b)
-                log.flush()
-                self.text += b.decode("latin-1").replace("\r", "")
-
-    def wait(self, pat, secs, n=1):
-        end = time.monotonic() + secs * SLOW
-        while len(re.findall(pat, self.text)) < n:
-            if time.monotonic() > end:
-                return False
-            time.sleep(0.1)
-        return True
-
-    def send(self, line, secs=20):
-        """The answer: up to the prompt after it. A message of the router's
-        draws the prompt anew too, but with an escape sequence behind it."""
-        at = len(self.text)
-        self.p.stdin.write(line.encode() + b"\r")
-        self.p.stdin.flush()
-        end = time.monotonic() + secs * SLOW
-        while time.monotonic() < end:
-            echo = self.text.find(line + "\n", at)
-            if echo >= 0 and re.search(r"\nleatos> $", self.text[echo:]):
-                break
-            time.sleep(0.05)
-        time.sleep(0.2)
-        return self.text[at:]
-
-    def reboot(self):
-        """Until the next boot is up: how often it was up before + 1."""
-        n = self.text.count(READY)
-        self.p.stdin.write(b"reboot\r")
-        self.p.stdin.flush()
-        return self.wait(READY, 40, n + 1)
-
-    def stop(self):
-        if self.p:
-            try:
-                os.killpg(self.p.pid, signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                pass  # gone already (macOS: EPERM while it is a zombie)
-            self.p.wait()
-            crash = re.search(r".*(UNHANDLED EXCEPTION|panicked at|stack overflow).*", self.text)
-            self.check("the kernel did not crash", not crash, crash and self.text[crash.start():][:600])
-            self.p = None
-
-    def line(self, pat):
-        m = re.findall(f".*(?:{pat}).*", self.text)
-        return m[-1].strip() if m else f"no '{pat}'"
-
-    def has(self, what, pat, else_show="config  |store "):
-        self.check(what, re.search(pat, self.text), self.line(else_show))
 
 
 def one_slot_unreadable(c):
@@ -294,76 +186,11 @@ def write_protected_trial(c):
 # ---- with clients on the LAN and the WAN link --------------------------------
 
 
-def csum(b):
-    s = sum(struct.unpack(f">{(len(b) + 1) // 2}H", b + b"\0" * (len(b) % 2)))
-    while s >> 16:
-        s = (s & 0xFFFF) + (s >> 16)
-    return ~s & 0xFFFF
-
-
-class Peer(threading.Thread):
-    """A host on one of the router's links (QEMU's dgram sockets): answers
-    ARP and NTP, sends `packet` to the router every 0.1 s, notes when UDP from
-    port 53 came."""
-
-    def __init__(self, port, ip, router, packet=None):
-        super().__init__(daemon=True)
-        self.port, self.ip, self.router, self.packet = port, socket.inet_aton(ip), socket.inet_aton(router), packet
-        self.me = b"\x02\0" + self.ip
-        self.answers, self.end = [], threading.Event()
-        self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.s.bind(("127.0.0.1", port + 1))
-        self.s.settimeout(0.02)
-
-    def arp(self, op, dst, ip):
-        return dst + self.me + b"\x08\x06" + struct.pack(">HHBBH", 1, 0x800, 6, 4, op) + self.me + self.ip + (dst if op == 2 else b"\0" * 6) + ip
-
-    def udp(self, sport, dst, dport, data):
-        u = struct.pack(">HHHH", sport, dport, 8 + len(data), 0) + data
-        h = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(u), 1, 0, 64, 17, 0, self.ip, socket.inet_aton(dst))
-        return h[:10] + struct.pack(">H", csum(h)) + h[12:] + u
-
-    def run(self):
-        mac, due = None, 0
-        while not self.end.is_set():
-            now = time.monotonic()
-            if now >= due:
-                due = now + 0.1
-                f = mac + self.me + b"\x08\0" + self.udp(*self.packet) if mac and self.packet else self.arp(1, b"\xff" * 6, self.router)
-                self.s.sendto(f, ("127.0.0.1", self.port))
-            try:
-                f = self.s.recv(2048)
-            except TimeoutError:
-                continue
-            if f[12:14] == b"\x08\x06":
-                if f[28:32] == self.router:
-                    mac = f[6:12]
-                if f[21] == 1 and f[38:42] == self.ip:
-                    self.s.sendto(self.arp(2, f[6:12], f[28:32]), ("127.0.0.1", self.port))
-            elif f[12:14] == b"\x08\0" and f[23] == 17 and f[34:36] == b"\0\x35":
-                self.answers.append(time.monotonic())
-            elif f[12:14] == b"\x08\0" and f[23] == 17 and f[36:38] == b"\0\x7b":
-                t = struct.pack(">II", int(time.time()) + 2208988800, 0)
-                ntp = struct.pack(">BBbbII4s", 0x24, 1, 6, -20, 0, 16, b"LAB\0") + t + f[82:90] + t + t
-                port = struct.unpack(">H", f[34:36])[0]
-                self.s.sendto(f[6:12] + self.me + b"\x08\0" + self.udp(123, socket.inet_ntoa(f[26:30]), port, ntp), ("127.0.0.1", self.port))
-
-    def stop(self):
-        self.end.set()
-        self.join()
-        self.s.close()
-
-
-def lab(c):
-    """QEMU's options for both links."""
-    return dict(net="lab", LAB_LAN_PORT=str(LAN + c.port), LAB_WAN_PORT=str(WAN + c.port))
-
-
 def dns_during_format(c):
     c.image("")
     q = b"\x12\x34\x01\x00\x00\x01\0\0\0\0\0\0\x06router\x04home\x04arpa\0\0\x01\0\x01"
     p = Peer(LAN + c.port, "10.20.0.66", "10.20.0.1", (6353, "10.20.0.1", 53, q))
-    c.start(**lab(c), QEMU_STORE_WRITES="4")
+    c.start(**c.links(), QEMU_STORE_WRITES="4")
     p.start()
     end = time.monotonic() + 10 * SLOW
     while len(p.answers) < 10 and time.monotonic() < end:
@@ -389,7 +216,7 @@ def history_read_error(c):
     lan = Peer(LAN + c.port, "10.20.0.66", "10.20.0.1", (7000, "198.51.100.9", 7000, b"x" * 1000))
     wan = Peer(WAN + c.port, "192.0.2.1", "192.0.2.2")
     c.start(read_error(TRAFFIC[0], state=1) + read_error(TRAFFIC[1], state=1) + HEALS,
-            "ntp=192.0.2.1 wan_mode=static wan_ip=192.0.2.2/24 wan_gw=192.0.2.1", **lab(c))
+            "ntp=192.0.2.1 wan_mode=static wan_ip=192.0.2.2/24 wan_gw=192.0.2.1", **c.links())
     c.has("an unreadable traffic history is reported", r"traffic +: .*(disk error|cannot be read)", "traffic  ")
     wan.start()
     lan.start()
@@ -407,19 +234,4 @@ CASES = [one_slot_unreadable, both_unreadable, one_read_error, one_write_error, 
          history_downgrade, wipe_unread, ring_bad_block, format_fails, format_repairs, header_copy, write_protected, write_protected_trial, dns_during_format]
 
 
-def run(f):
-    c = Case(f.__name__)
-    try:
-        f(c)
-    except Exception as e:  # noqa: BLE001 (a case that breaks has failed)
-        c.check(f"{f.__name__} ran", False, repr(e))
-    finally:
-        c.stop()
-    print(f"== {c.name}\n" + "\n".join(c.out), flush=True)
-    return c.ok
-
-
-with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("DISK_ERROR_JOBS", "4"))) as pool:
-    todo = [f for f in CASES if not WANT or f.__name__ in WANT]
-    results = list(pool.map(run, todo))
-sys.exit(0 if all(results) and results else 1)
+main(CASES)

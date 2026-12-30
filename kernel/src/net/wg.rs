@@ -794,7 +794,7 @@ impl Wg {
                     proto_wg::timers::Action::GiveUp => {}
                 }
             }
-            if ctl.awaits_clock && crate::wallclock::now().is_some() {
+            if ctl.awaits_clock && crate::wallclock::synced_now().is_some() {
                 ctl.awaits_clock = false;
                 if !p.ring.lock().usable(now) {
                     initiate = initiate.or(Some(false));
@@ -834,8 +834,9 @@ impl Wg {
     fn initiate(&mut self, sh: &Shared, slot: usize, retry: bool, ep: (Ipv4Addr, u16), now: u64) {
         let (Some(id), Some(cfg)) = (&self.id, &self.cfg) else { return };
         // The timestamp must grow across reboots: the wall clock, or none
-        // (the peer initiates; it will).
-        let Some(t) = crate::wallclock::now() else {
+        // (the peer initiates; it will). Not the RTC's held time: were it
+        // ahead, the peer would refuse the right time after it.
+        let Some(t) = crate::wallclock::synced_now() else {
             if !self.warned_clock {
                 self.warned_clock = true;
                 println!("  wireguard       : no wall clock yet: the router starts no handshake until NTP sets it (peers may)");

@@ -798,6 +798,15 @@ direction moved under 1 Mbit/s.
 - `UNIFI_TEST_WARN=1 scripts/unifi-test.sh` (8 minutes): the problems on the Overview: damaged
   packets and lost links of a port, a restart by itself, a silent device; each once, then over;
   a port blocked by the spanning tree. Controls: that one not at once, what the port counted before, a few more, a restart from the page, 2 minutes of silence.
+- `scripts/ntp-test.sh` (x86_64: it has an RTC; `scripts/lab/ntp-cases.py`): a small router per
+  case, about a minute. No WAN address and a late datagram to the SNTP port: the CPU stays idle; a
+  pool name whose first address is dead: synced to the second; a new server in the config that does
+  not answer: the LAN is still served; echo replies "from" the gateway sent on the LAN do not count
+  (control: the gateway's own do, in the pool case); an RTC two hours ahead: held, but no WireGuard
+  handshake until SNTP answers, then one; an RTC that never reads (`rtc_lab_fail=2:1000000`): at
+  most 3 writes; one failed read (`rtc_lab_fail=4:1`): its time is still held; an RTC with a fixed
+  phase (`rtc_lab_phase=300`): after a restart the LAN is told it may be 0.55 s off. The kernel
+  before 2026-12-30 fails every case.
 - `scripts/holdover-test.sh` (x86_64 only: aarch64 has no RTC): the router boots without NTP
   servers on a store whose lease record (version 3, written with `leatstore put --raw`) says its
   RTC was checked against a stratum 2 source an hour ago; it logs that it holds the RTC's time and

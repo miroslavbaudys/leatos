@@ -30,6 +30,9 @@ pub const MAX_AGE: u64 = 24 * 3600 * 1_000_000_000;
 /// most the kernel's rewrite tolerance, plus the measurement), and the
 /// drift assumed since (a watch crystal: ±20 ppm typical, 50 to be safe).
 pub const RTC_CHECKED_NS: u64 = 101_000_000;
+/// The same for a clock whose phase cannot be set (the apu4's): right to the
+/// nearest second.
+pub const RTC_COARSE_NS: u64 = 551_000_000;
 pub const RTC_DRIFT_PPB: u64 = 50_000;
 /// Beyond this root dispersion the RTC is not served (clients drop
 /// servers past 1.5 s of root distance anyway): about 5 h at 50 ppm.
@@ -81,14 +84,14 @@ impl Source {
 
 impl Source {
     /// Holding the time from the RTC (no SNTP since boot): last found
-    /// right at Unix ns `checked` against a stratum `stratum` source; Unix
-    /// ns `now` by the RTC. Stratum + 2 (the RTC is one more hop),
+    /// right at Unix ns `checked` against a stratum `stratum` source, only to
+    /// the nearest second if `coarse`; Unix ns `now` by the RTC. Stratum + 2 (the RTC is one more hop),
     /// reference ID `LOCL`. `None` once the dispersion passes
     /// [`RTC_MAX_DISPERSION`], or if `now` is before `checked` (the RTC
     /// was reset).
-    pub fn from_rtc(checked: i64, stratum: u8, now: i64) -> Option<Self> {
+    pub fn from_rtc(checked: i64, stratum: u8, coarse: bool, now: i64) -> Option<Self> {
         let age = u64::try_from(now.checked_sub(checked)?).ok()?;
-        let disp = RTC_CHECKED_NS + (u128::from(age) * u128::from(RTC_DRIFT_PPB) / 1_000_000_000) as u64;
+        let disp = if coarse { RTC_COARSE_NS } else { RTC_CHECKED_NS } + (u128::from(age) * u128::from(RTC_DRIFT_PPB) / 1_000_000_000) as u64;
         let stratum = stratum.saturating_add(2);
         (disp <= RTC_MAX_DISPERSION && stratum < 16).then_some(Source {
             leap: 0,

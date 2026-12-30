@@ -11,9 +11,16 @@ use libfuzzer_sys::fuzz_target;
 use proto_sntp::{Client, packet, server};
 use leatos_fuzz::damage;
 
+thread_local!(static SEED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+
+fn rand() -> u64 {
+    SEED.set(SEED.get().wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1));
+    SEED.get()
+}
+
 #[derive(Arbitrary, Debug)]
 enum Op {
-    Reply { from: u8, stratum: u8, leap: u8, rx_ns: i64, tx_ns: i64, delay_ms: u16, noise: Option<Vec<u8>> },
+    Reply { from: u8, stratum: u8, leap: u8, rx_ns: i64, held_us: i16, kiss: u8, delay_ms: u16, noise: Option<Vec<u8>> },
     Raw { from: u8, data: Vec<u8> },
     Tick(u32),
     Restart,
@@ -24,7 +31,8 @@ enum Op {
 
 fuzz_target!(|input: (u64, Vec<Op>)| {
     let (seed, ops) = input;
-    let mut c: Client<u8> = Client::new(seed);
+    SEED.set(seed);
+    let mut c: Client<u8> = Client::new(rand);
     c.set_servers(&[0, 1, 2]);
     let mut servers = 3u8;
     let mut now = 0u64;
@@ -35,10 +43,13 @@ fuzz_target!(|input: (u64, Vec<Op>)| {
             last = Some((req.server, req.data));
         }
         match op {
-            Op::Reply { from, stratum, leap, rx_ns, tx_ns, delay_ms, noise } => {
+            Op::Reply { from, stratum, leap, rx_ns, held_us, kiss, delay_ms, noise } => {
                 let Some((server, req)) = last else { continue };
                 now += u64::from(delay_ms) * 1_000_000;
-                let mut b = packet::reply(&req, stratum, rx_ns, tx_ns);
+                let mut b = packet::reply(&req, stratum, rx_ns, rx_ns.saturating_add(i64::from(held_us) * 1000));
+                if stratum == 0 {
+                    b[12..16].copy_from_slice(&[packet::RATE, packet::DENY, packet::RSTR, [0; 4]][usize::from(kiss % 4)]);
+                }
                 b[0] = (b[0] & 0x3f) | (leap << 6);
                 if let Some(n) = &noise {
                     damage(&mut b, n);

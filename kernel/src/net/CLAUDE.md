@@ -86,7 +86,8 @@ earliest `Tcp::next_deadline`.
   IPv4 and IPv6 (`Ends`), `send` through `Datapath::send_local` or, on PPPoE, into the WAN qdisc;
   `source` = the datapath's view of the link (`Datapath::local_source`); headers by `fwd::udp`. Also
   ICMP echo (step 4: requests to the router's addresses answered by `fwd::echo::reply`, the gateway
-  pinger's replies queued: `ping_bind` / `ping_recv`, `send_echo`) and IGMP / MLD queries
+  pinger's replies queued: `ping_bind` / `ping_recv`, `send_echo`; only from links it asked on)
+  and IGMP / MLD queries
   (`take_query`, for `groups.rs`). `send_frame` (UDP, TCP, echo) stamps IPv4 datagrams without DF
   with an identification from `IP_IDS` (`fwd::wire::IpIds`, RFC 6864; keyed in `Datapath::new`,
   also the WireGuard outer header in `wg.rs`); `ip_ids=0` leaves 0 (lab control).

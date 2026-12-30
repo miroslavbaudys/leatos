@@ -34,16 +34,24 @@ pub const SELF_CLIENT: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHO
 /// after [`RESOLVE_EVERY_MS`] (pool names rotate).
 const RETRY_RESOLVE_MS: u64 = 30_000;
 const RESOLVE_EVERY_MS: u64 = 3_600_000;
+/// Nobody answers: names are looked up again this long after the last time
+/// (their servers may have moved).
+const RESOLVE_LOST_MS: u64 = 300_000;
+/// Requests lost in a row that count as nobody answering.
+const LOST_MANY: u64 = 8;
+/// Addresses used of one name.
+const MAX_ADDRS: usize = 8;
 /// Rate changes the log reports (ppb).
 const LOG_FREQ_PPB: u64 = 5_000;
 
-
 struct Server {
     name: String,
-    addr: Option<IpAddr>,
+    /// All its addresses: when one is dead the client asks the next.
+    addrs: Vec<IpAddr>,
     /// The id of our lookup in flight, if any.
     lookup: Option<u16>,
     next_lookup_ms: u64,
+    resolved_ms: u64,
 }
 
 pub struct Ntp {
@@ -60,6 +68,8 @@ pub struct Ntp {
     /// client request).
     served: u64,
     ignored: u64,
+    /// The client's (received, lost) counts at the last answer.
+    answered: (u64, u64),
     rtc: wallclock::RtcSync,
 }
 
@@ -86,10 +96,11 @@ fn servers_from_config() -> Vec<Server> {
     config::ntp_servers()
         .into_iter()
         .map(|name| Server {
-            addr: name.parse().ok(),
+            addrs: name.parse().ok().into_iter().collect(),
             name,
             lookup: None,
             next_lookup_ms: 0,
+            resolved_ms: 0,
         })
         .collect()
 }
@@ -107,7 +118,7 @@ impl Ntp {
         }
         Ntp {
             servers,
-            client: Client::new(crate::entropy::u64()),
+            client: Client::new(crate::entropy::u64),
             port,
             wan_up: false,
             next_id: (timer::ticks() as u16) | 1,
@@ -115,12 +126,13 @@ impl Ntp {
             freq_logged: 0,
             served: 0,
             ignored: 0,
+            answered: (0, 0),
             rtc: wallclock::RtcSync::new(),
         }
     }
 
     /// The config changed: new server list, start over (the clock keeps
-    /// its value until the next sync).
+    /// its value until the next sync, and the networks are served from it).
     pub fn reconfigure(&mut self) {
         let names: Vec<String> = config::ntp_servers();
         if names.iter().eq(self.servers.iter().map(|s| &s.name)) {
@@ -129,6 +141,7 @@ impl Ntp {
         self.servers = servers_from_config();
         self.client.set_servers(&[]);
         self.client.restart(now_ns());
+        self.answered = (0, 0);
         println!("  ntp             : servers [{}]", names.join(", "));
     }
 
@@ -181,14 +194,17 @@ impl Ntp {
         };
         s.lookup = None;
         let recs = wire::records(data).unwrap_or_default();
-        let addr = wire::answer_ipv4s(data, &recs).first().copied().map(IpAddr::V4);
-        if h.rcode() == wire::RCODE_NOERROR && addr.is_some() {
-            if s.addr != addr {
-                println!("  ntp             : {} is {}", s.name, addr.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)));
+        let addrs: Vec<IpAddr> = wire::answer_ipv4s(data, &recs).into_iter().take(MAX_ADDRS).map(IpAddr::V4).collect();
+        if h.rcode() == wire::RCODE_NOERROR && !addrs.is_empty() {
+            // The same ones in another order (round robin) are no news.
+            if s.addrs.len() != addrs.len() || addrs.iter().any(|a| !s.addrs.contains(a)) {
+                let list: Vec<String> = addrs.iter().map(|a| alloc::format!("{a}")).collect();
+                println!("  ntp             : {} is {}", s.name, list.join(", "));
+                s.addrs = addrs;
             }
-            s.addr = addr;
+            s.resolved_ms = now_ms;
             s.next_lookup_ms = now_ms + RESOLVE_EVERY_MS;
-        } else if s.addr.is_none() {
+        } else if s.addrs.is_empty() {
             println!("  ntp             : cannot resolve {} (rcode {})", s.name, h.rcode());
         }
     }
@@ -199,9 +215,16 @@ impl Ntp {
         use crate::net::local::{self, Ends};
         self.rtc.poll();
         if !self.wan_up {
+            // Late replies: left there they would keep `svc` awake.
+            while local::recv(WAN, self.port).is_some() {}
             return;
         }
-        let addrs: Vec<IpAddr> = self.servers.iter().filter_map(|s| s.addr).collect();
+        let mut addrs: Vec<IpAddr> = Vec::new();
+        for a in self.servers.iter().flat_map(|s| &s.addrs) {
+            if !addrs.contains(a) {
+                addrs.push(*a);
+            }
+        }
         self.client.set_servers(&addrs);
         while let Some(d) = local::recv(WAN, self.port) {
             let from = match d.ends {
@@ -220,6 +243,15 @@ impl Ntp {
                 _ => continue,
             };
             local::send(sh, WAN, &e, fwd::udp::TTL, &req.data[..LEN]);
+        }
+        let st = self.client.status();
+        if st.received != self.answered.0 {
+            self.answered = (st.received, st.lost);
+        } else if st.lost - self.answered.1 >= LOST_MANY {
+            self.answered.1 = st.lost;
+            for s in self.servers.iter_mut().filter(|s| s.lookup.is_none()) {
+                s.next_lookup_ms = s.next_lookup_ms.min(s.resolved_ms + RESOLVE_LOST_MS);
+            }
         }
         if let Some(s) = self.client.take_update() {
             let Some(clock) = self.client.clock() else { return };
@@ -286,13 +318,14 @@ impl Ntp {
         if !config::ntp_serve() {
             return None;
         }
-        let st = self.client.status();
-        let (src, clock) = match (st.synced, st.server, self.client.clock()) {
-            (Some(sample), Some(upstream), Some(clock)) => (server::Source::new(&sample, &clock, server::ref_id(upstream), rx), clock),
+        // `last`, not the status: new servers in the config do not make the
+        // time unknown until they answer.
+        let (src, clock) = match (self.client.last(), self.client.clock()) {
+            (Some((sample, upstream)), Some(clock)) => (server::Source::new(&sample, &clock, server::ref_id(upstream), rx), clock),
             // Not synced yet: the RTC's time, if held (`wallclock::RtcSync`).
             _ => {
-                let ((checked, stratum), clock) = (wallclock::holding()?, wallclock::clock()?);
-                (server::Source::from_rtc(checked * 1_000_000_000, stratum, clock.unix_at(rx))?, clock)
+                let (m, clock) = (wallclock::holding()?, wallclock::clock()?);
+                (server::Source::from_rtc(m.verified.saturating_mul(1_000_000_000), m.stratum, m.coarse, clock.unix_at(rx))?, clock)
             }
         };
         let rx_unix = clock.unix_at(rx);

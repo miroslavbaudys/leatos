@@ -196,6 +196,7 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | `wg_flows=0` | – | every packet into the WireGuard tunnel gets its peer's one flow and host hash (CAKE sees one flow per peer, as Linux's qdisc sees the encrypted packets): the lab's negative control of the CAKE-through-the-tunnel check |
 | `ct_bench=1` | – | time conntrack operations on a full synthetic table at boot on the last core (`selftest::conntrack_bench`) |
 | `rtc_lab_phase=N` | – | lab only (1–999): the first RTC write puts its tick N ms into the second, later ones leave out the divider reset so QEMU keeps that phase, as the apu4's FCH keeps its own even with one (`wallclock::RtcSync`, docs/watchdog-and-time.md) |
+| `rtc_lab_fail=FROM:COUNT` | – | lab only: COUNT reads of the RTC fail, from the FROM-th since boot (the first is 1), as a broken clock's do (`scripts/ntp-test.sh`) |
 | `rtc_fixed_phase=0` | – | lab only: never conclude that a write cannot move the RTC's phase: such a clock is rewritten until the cap of 3 missed writes (the negative control of lab-test's RTC check) |
 | `auth_bench=1` | – | time one PBKDF2 password check (`auth::ITERATIONS`) at boot on the last core, five runs (`selftest::auth_bench`): what a login with a new or wrong password costs |
 | `heap_bench=N` | – | time alloc/free and a conntrack fill + expiry pass on the fresh heap, then with N 64-byte holes in front of the free space (`selftest::heap_bench`); `heap_bench=1` and `heap=list` are its controls |

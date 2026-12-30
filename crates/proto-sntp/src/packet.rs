@@ -48,6 +48,8 @@ pub enum Reject {
     Unsynchronised,
     /// Receive or transmit timestamp is zero.
     NoTime,
+    /// By its own word its time may be too far off ([`MAX_DISTANCE`]).
+    Distance,
 }
 
 /// The fields of an acceptable reply. Times are Unix ns.
@@ -98,6 +100,15 @@ pub fn unix_ns_to_ntp(ns: i64) -> u64 {
     (ntp_secs << 32) | frac
 }
 
+/// Kiss codes that ask for a change (RFC 4330 §8): less often; not at all.
+pub const RATE: [u8; 4] = *b"RATE";
+pub const DENY: [u8; 4] = *b"DENY";
+pub const RSTR: [u8; 4] = *b"RSTR";
+
+/// The largest error a server may admit to: half its root delay plus its
+/// root dispersion (RFC 5905 MAXDIST).
+pub const MAX_DISTANCE: u64 = 1_500_000_000;
+
 /// Check a datagram against the request with `cookie` (RFC 4330 §5).
 pub fn parse_reply(b: &[u8], cookie: u64) -> Result<Reply, Reject> {
     if b.len() < LEN {
@@ -131,14 +142,18 @@ pub fn parse_reply(b: &[u8], cookie: u64) -> Result<Reply, Reject> {
     if rx == 0 || tx == 0 {
         return Err(Reject::NoTime);
     }
-    let short = |at: usize| u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    let short = |at: usize| short_to_ns(u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]));
+    let (root_delay, root_dispersion) = (short(4), short(8));
+    if root_delay / 2 + root_dispersion > MAX_DISTANCE {
+        return Err(Reject::Distance);
+    }
     Ok(Reply {
         leap,
         stratum,
         receive: ntp_to_unix_ns(rx),
         transmit: ntp_to_unix_ns(tx),
-        root_delay: short_to_ns(short(4)),
-        root_dispersion: short_to_ns(short(8)),
+        root_delay,
+        root_dispersion,
     })
 }
 

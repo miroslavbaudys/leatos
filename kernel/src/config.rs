@@ -1536,6 +1536,13 @@ pub fn rtc_lab_phase_ms() -> Option<u64> {
     arg_u64(bootargs(), "rtc_lab_phase").filter(|ms| (1..1000).contains(ms))
 }
 
+/// `rtc_lab_fail=FROM:COUNT` (lab): these reads of the RTC since boot fail
+/// (the first is 1), as those of a broken clock do.
+pub fn rtc_lab_fail() -> Option<(u64, u64)> {
+    let (from, count) = arg_of("rtc_lab_fail")?.split_once(':')?;
+    Some((from.parse().ok()?, count.parse().ok()?))
+}
+
 /// `rtc_fixed_phase=0` (lab): never conclude that a write cannot move the
 /// RTC's phase (the negative control: such a clock is rewritten until the
 /// cap of missed writes).

@@ -25,7 +25,9 @@
 //!   router's unicast addresses on the link is answered here
 //!   (`fwd::echo::reply`, from the address it was sent to); a reply whose
 //!   identifier a pinger registered ([`ping_bind`]) is queued for it
-//!   ([`ping_recv`]); [`send_echo`] sends its requests.
+//!   ([`ping_recv`]) if it came by a link the pinger asked on
+//!   ([`send_echo`] sends its requests), else dropped: a device on the LAN
+//!   must not answer for the gateway.
 //!
 //! Payloads are copied out of the packet buffer (one allocation per
 //! datagram).
@@ -101,8 +103,19 @@ pub struct Pong {
     pub at_ns: u64,
 }
 
-/// Echo replies for one pinger: its identifier and the replies.
-type PingQueue = (u16, VecDeque<Pong>);
+/// One pinger's echo replies.
+struct PingQueue {
+    ident: u16,
+    /// The links it sent requests on (a bit each): replies come from there.
+    asked: [u64; 4],
+    replies: VecDeque<Pong>,
+}
+
+/// Where a link's bit is in [`PingQueue::asked`].
+fn asked_bit(ifx: IfIndex) -> (usize, u64) {
+    (usize::from(ifx / 64), 1 << (ifx % 64))
+}
+
 /// Echo replies waiting for their pinger.
 static PINGS: Mutex<Vec<PingQueue>> = Mutex::new(Vec::new());
 /// Replies kept per identifier.
@@ -111,14 +124,14 @@ const PING_QUEUE: usize = 8;
 /// Echo replies with this identifier are queued for [`ping_recv`].
 pub fn ping_bind(ident: u16) {
     let mut p = PINGS.lock();
-    if !p.iter().any(|(i, _)| *i == ident) {
-        p.push((ident, VecDeque::with_capacity(PING_QUEUE)));
+    if !p.iter().any(|q| q.ident == ident) {
+        p.push(PingQueue { ident, asked: [0; 4], replies: VecDeque::with_capacity(PING_QUEUE) });
     }
 }
 
 /// The next echo reply for `ident`.
 pub fn ping_recv(ident: u16) -> Option<Pong> {
-    PINGS.lock().iter_mut().find(|(i, _)| *i == ident)?.1.pop_front()
+    PINGS.lock().iter_mut().find(|q| q.ident == ident)?.replies.pop_front()
 }
 
 /// Echo requests answered (status).
@@ -145,9 +158,10 @@ fn echo(ifx: IfIndex, frame: &[u8], at_ns: u64) -> bool {
     let Some(dp) = crate::net::stack::datapath() else { return true };
     if !e.request {
         let mut p = PINGS.lock();
-        let Some((_, q)) = p.iter_mut().find(|(i, _)| *i == e.ident) else { return false };
-        if q.len() < PING_QUEUE {
-            q.push_back(Pong { from: e.src, seq: e.seq, at_ns });
+        let Some(q) = p.iter_mut().find(|q| q.ident == e.ident) else { return false };
+        let (word, bit) = asked_bit(ifx);
+        if q.asked[word] & bit != 0 && q.replies.len() < PING_QUEUE {
+            q.replies.push_back(Pong { from: e.src, seq: e.seq, at_ns });
         }
         return true;
     }
@@ -173,6 +187,10 @@ pub fn send_echo(sh: &Shared, ifx: IfIndex, src: IpAddr, dst: IpAddr, ident: u16
     pkt.set_len(crate::net::packet::RX_AREA);
     let Some(n) = fwd::echo::build(pkt.data_mut(), src, dst, true, ident, seq, data) else { return false };
     pkt.set_len(n);
+    if let Some(q) = PINGS.lock().iter_mut().find(|q| q.ident == ident) {
+        let (word, bit) = asked_bit(ifx);
+        q.asked[word] |= bit;
+    }
     send_frame(sh, ifx, pkt)
 }
 

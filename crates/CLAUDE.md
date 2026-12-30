@@ -215,7 +215,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   - `wire` encap/decap (IPv4 and IPv6) for the datapath, which drops data of other sessions
     (`SessionRx::Stray`). Tested against a simulated AC.
 - `proto-sntp`: SNTP client: packet checks, burst + backoff state machine, steady samples with a
-  slow delay skipped; `discipline`: the counter's rate error by least squares over 8 offsets,
+  slow delay skipped, kiss-o'-death obeyed (a server rests); cookies from the caller's random
+  function; `discipline`: the counter's rate error by least squares over 8 offsets,
   `Clock` = Unix ns from monotonic ns, slewed at 5000 ppm (steps only beyond 128 ms); `server`:
   replies to LAN clients (mode 3 only, 48 bytes, stratum + 1, root delay / dispersion passed on,
   unsynchronised after 24 h without a sample).

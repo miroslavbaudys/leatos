@@ -127,7 +127,8 @@ MAC, address and hostname per lease (`proto_dhcp::v4::persist`). Since
 prefix, asked for again after a restart (docs/ipv6.md step 5a). A kernel
 that reads only version 1 takes the other slot's older record, or starts
 without leases once both slots hold version 2. Since 2026-12-02 version 3:
-also the RTC's last check against SNTP (Unix seconds, upstream stratum),
+also the RTC's last check against SNTP (Unix seconds, upstream stratum; its
+bit 0x40: right to the nearest second only),
 so the next boot may hold the RTC's time before SNTP
 (docs/watchdog-and-time.md); stored once it is 6 h newer than the stored
 one. A kernel reading up to version 2 likewise falls back. Version 4 adds

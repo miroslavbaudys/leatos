@@ -9,7 +9,7 @@
 #   LEATOS_ARCH=x86_64 scripts/disk-error-test.sh
 #   QEMU_STORE_BUS=ahci|scsi|nvme ...          # not sd: QEMU's card hides the host's errors
 #   DISK_ERROR_CASES="failed_save header_copy" # only these
-#   DISK_ERROR_JOBS=N                          # N routers at a time
+#   SMALL_LAB_JOBS=N                           # N routers at a time
 #   DISK_ERROR_KEEP=dir                        # keep images and console logs there
 # Control: the kernel before 2026-12-30 fails every case but `both_unreadable`.
 set -euo pipefail
@@ -27,7 +27,7 @@ cargo build -p leatos-kernel --target "$ARCH-unknown-none" --quiet
 cargo build -p leatstore --release --quiet
 cp "$CARGO_OUT/$ARCH-unknown-none/debug/leatos" "$WORK/leatos.elf"
 # shellcheck disable=SC2086 # a list of cases
-if python3 -I scripts/lab/disk-errors.py "$WORK/leatos.elf" "$CARGO_OUT/release/leatstore" "$WORK" \
+if PYTHONDONTWRITEBYTECODE=1 python3 scripts/lab/disk-errors.py "$WORK/leatos.elf" "$CARGO_OUT/release/leatstore" "$WORK" \
   "${LAB_LAN_PORT:-10210}" "${LAB_WAN_PORT:-10250}" ${DISK_ERROR_CASES:-}; then
   echo "DISKERROR TEST ($ARCH, ${QEMU_STORE_BUS:-virtio}): PASS"
 else

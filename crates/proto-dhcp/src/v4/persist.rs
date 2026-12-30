@@ -52,7 +52,13 @@ pub const FORMAT_V4: u32 = 4;
 pub struct RtcMark {
     pub verified: i64,
     pub stratum: u8,
+    /// Right to the nearest second only (a clock whose phase cannot be set).
+    /// In the record a bit of the stratum: a kernel from before 2026-12-30
+    /// then finds the stratum too high to serve that time.
+    pub coarse: bool,
 }
+
+const COARSE: u8 = 0x40;
 
 /// Upper bounds, so a damaged record cannot ask for much memory.
 pub const MAX_NETWORKS: usize = 64;
@@ -209,7 +215,7 @@ pub fn encode_v3(nets: &[Network], prefix: Option<(Ipv6Addr, u8)>, rtc: Option<R
         Some(m) => {
             out.push(1);
             out.extend_from_slice(&m.verified.to_be_bytes());
-            out.push(m.stratum);
+            out.push((m.stratum & !COARSE) | if m.coarse { COARSE } else { 0 });
         }
         None => out.push(0),
     }
@@ -230,7 +236,8 @@ pub fn decode_record(version: u32, data: &[u8]) -> Result<(Decoded, Option<RtcMa
             _ => {
                 let mut b = [0u8; 8];
                 b.copy_from_slice(r.take(8)?);
-                Some(RtcMark { verified: i64::from_be_bytes(b), stratum: r.u8()? })
+                let st = r.u8()?;
+                Some(RtcMark { verified: i64::from_be_bytes(b), stratum: st & !COARSE, coarse: st & COARSE != 0 })
             }
         }
     } else {
@@ -374,7 +381,7 @@ mod tests {
         nets[0].leases[1].secs = Some(43_200);
         let other = Saved { secs: Some(7200), ..nets[0].leases[0].clone() };
         nets[1].leases.push(other);
-        let m = RtcMark { verified: 5, stratum: 2 };
+        let m = RtcMark { verified: 5, stratum: 2, coarse: false };
         let (v, b) = encode_record(&nets, None, Some(m));
         assert_eq!(v, FORMAT_V4);
         assert_eq!(decode_record(v, &b), Ok(((nets.clone(), None), Some(m))));
@@ -417,7 +424,7 @@ mod tests {
     fn v3_carries_the_rtc_mark() {
         let nets = vec![Network { name: "lan".into(), leases: vec![] }];
         let p = Some(("2001:db8:5::".parse().unwrap(), 60));
-        let m = RtcMark { verified: 1_794_916_800, stratum: 2 };
+        let m = RtcMark { verified: 1_794_916_800, stratum: 2, coarse: true };
         let b = encode_v3(&nets, p, Some(m));
         assert_eq!(decode_record(FORMAT_V3, &b), Ok(((nets.clone(), p), Some(m))));
         assert_eq!(decode_version(FORMAT_V3, &b), Ok((nets.clone(), p)));

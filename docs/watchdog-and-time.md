@@ -69,27 +69,39 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
 
 ## SNTP (`crates/proto-sntp`, `kernel/src/net/ntp.rs`, `kernel/src/wallclock.rs`)
 - `proto-sntp` (sans-IO) builds the request with a random cookie as the
-  transmit timestamp.
+  transmit timestamp: from the kernel's entropy, since a server sees its
+  own cookie and must not be able to compute the next server's.
 - A reply counts only if all of these hold:
   - mode 4, VN 3/4, from the server asked
   - the origin timestamp equals the cookie
   - stratum 1–15 (0 = kiss-o'-death)
   - LI ≠ 3, non-zero timestamps
+  - the server's own root delay / 2 + root dispersion at most 1.5 s
+  - its receive and transmit times 1 ms at most the wrong way round, and
+    no further apart than our round trip (its clock was set in between)
+- A kiss-o'-death: `RATE` rests that server for 64 s, doubling to 1024 s
+  each time; `DENY` and `RSTR` for a day. The next request goes to another
+  server; with none, polling waits.
 - Polling: a burst of 4 requests 2 s apart, of which the lowest-delay
   sample wins. Then one request every 64 s, doubling to 1024 s while the
   samples agree within 128 ms with the fit's prediction (below); a jump
   starts a new burst. A steady sample whose delay is above twice the
   floor (the lowest since the burst) + 5 ms is skipped, as queueing on a
-  loaded line skews its offset; after 3 skipped in a row the next is taken
+  loaded line skews its offset, by up to half of what it adds: so a jump
+  no larger than that is skipped too; after 3 skipped in a row the next is taken
   and its delay is the new floor (`skipped` in `/api/status` `time`). A request is
   lost after 3 s, and 2 failures in a row move on to the next server.
-  When nobody answers, retries back off from 8 s to 64 s.
+  When nobody answers, retries back off from 8 s to 64 s. A burst cut off
+  by a lost WAN starts over: its samples would be stale.
 - NTP era 1 (after 2036) is handled with a pivot at 2026.
 - Servers: `time.ntp_servers` (default `pool.ntp.org`; empty = off), or the
   boot argument `ntp=a,b`.
 - Names are resolved through the router's own DNS forwarder. `LanServices`
   passes our queries to its resolver as if from the client `127.0.0.1:1`
-  and routes the answers back, so they share its cache and upstreams.
+  and routes the answers back, so they share its cache and upstreams. All
+  addresses of a name (at most 8) are candidates, so a dead pool member
+  costs seconds. Looked up again hourly, after 5 minutes if 8 requests in a
+  row got no answer.
 - The UDP socket sits on the WAN, at a random port in 60000–60999 (the forwarder lets UDP in only to bound client ports, docs/security-audit.md §5 item 7).
 - Clock discipline (`proto_sntp::discipline`): the counter's rate is
   slightly wrong (x86_64: the TSC, calibrated in 10 ms against the PIT).
@@ -122,6 +134,8 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   that interval would change the second, so each read halves it, down to
   1 ms (about 10 reads, one per second; at most 24). Done at boot (the
   hint), when SNTP first syncs, then hourly.
+- A read that fails is repeated 0.25 s later; 4 failed in a row make the
+  RTC unreadable.
 - If the RTC is more than 100 ms off the wall clock (or unreadable), it is
   written at a wall-clock half second (within 2 ms, else at the next one):
   `rtc::write` holds the divider chain in reset while it sets the
@@ -149,7 +163,8 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   drifting past ±500 ms is not rewritten back and forth), writes are
   planned half a second before its own tick (so the written second is the
   nearest one), and the mark is stored. After 3 writes in a row still out
-  of tolerance, the RTC is left until the next hourly measurement.
+  of tolerance or unreadable, the RTC is left until the next hourly
+  measurement.
 - Lab (`LEATOS_ARCH=x86_64 LAB_DOT=1 QEMU_EXTRA="-rtc base=2040-01-01"
   LAB_EXPECT_DATES=expired`): SNTP sets the RTC and the check after the
   last write finds it within 100 ms. With
@@ -165,6 +180,8 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   host's clock, and `dnsd` serves `ntp.isp.example`. `scripts/lab-test.sh`
   passes `ntp=ntp.isp.example` and checks the router's time against the
   host's (±5 s). Negative control: `LAB_ROUTER_ARGS=ntp=203.0.113.99`.
+- `scripts/ntp-test.sh`: the clock with a broken WAN, server or RTC
+  (docs/lab-tests.md).
 
 ## NTP server for the networks (`proto_sntp::server`, `net::ntp`)
 - `time.serve` (default on; boot argument `ntp_serve=0|1`): UDP 123 is
@@ -182,7 +199,8 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   the last sample, reference ID = the upstream's IPv4 address (IPv6: the
   first 4 bytes of its MD5), reference time = the last sample. 24 h
   without a sample: leap 3, stratum 16 (unsynchronised), so clients go
-  elsewhere.
+  elsewhere. New servers in the config: served from the last sample until
+  they answer.
 - Timestamps come from the disciplined clock. The receive time is taken
   when `svc` reads the request, so time spent queued toward `svc` counts
   as network delay, half of it as offset error (microseconds when idle).
@@ -202,7 +220,9 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
 
 ## The RTC's time before SNTP (`wallclock::RtcSync`)
 - Each RTC measurement that finds it within 100 ms of the SNTP-synced
-  clock is a mark (Unix seconds, upstream stratum), stored with the
+  clock (550 ms if its phase cannot be set: the mark is then *coarse*, a
+  bit in the stratum's byte) is a mark (Unix seconds, upstream stratum),
+  stored with the
   leases (`leases` record version 3, docs/config-and-storage.md) once it
   is 6 h newer than the stored one: at most 4 writes a day.
 - At boot, before any SNTP sync, the RTC is measured (about 10 s). If it
@@ -216,13 +236,17 @@ Tests (`scripts/smoke-test.sh`; each passes only if a second boot is seen):
   is learned against the RTC, slewed, never stepped back.
 - The NTP server answers from it (`Source::from_rtc`): stratum = the
   mark's + 2, reference ID `LOCL`, reference time = the mark, root
-  dispersion = 101 ms (tolerance + measurement) + 50 ppm × the time since
-  the mark; not served past 1 s (about 5 h; clients drop servers past
+  dispersion = 101 ms (tolerance + measurement; 551 ms from a coarse mark)
+  + 50 ppm × the time since
+  the mark; not served past 1 s (about 5 h, coarse 2.5 h; clients drop servers past
   1.5 s of root distance anyway). `/api/status` `time.rtc_hold`.
 - DNS over TLS does not take the held time as known, only as the RTC's
   hint (docs/dns-over-tls.md): an RTC set back within the 7 days would
   refuse a new certificate, and SNTP needs DNS to correct it
   (`wallclock::synced_now`; `scripts/dot-test.sh`, part `clock`).
+- WireGuard starts no handshake with the held time either: the peer keeps
+  the newest timestamp it saw, so one from an RTC that is ahead would make
+  it refuse the right time later.
 - The first SNTP sync ends it (a step if needed, logged).
 - Test: `scripts/holdover-test.sh` (x86_64) with negative controls.
 

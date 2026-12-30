@@ -64,7 +64,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | a bigger store (`config_store::enlarge`, `storage enlarge`) | `enlarge-test.sh` (also x86_64, `QEMU_STORE_BUS=nvme`), `data-test.sh`; fuzz `data` |
 | DHCP, store, `svc` | `lease-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
 | full backup (`crates/backup`, `net/backup.rs`), `LeaseStore`, `StoreOp` | `backup-test.sh` (also `BACKUP_TEST_FROM=aarch64 BACKUP_TEST_TO=x86_64`); fuzz `backup` |
-| RTC, `wallclock`, NTP, lease record | `holdover-test.sh` and its controls, `lab-test.sh` (x86_64) |
+| RTC, `wallclock`, NTP, lease record | `ntp-test.sh`, `holdover-test.sh` and its controls, `lab-test.sh` (x86_64) |
 | the Pi's RTC (`rtc.rs`, `drivers/bcm2835_i2c.rs`, `crates/pcf85063`) | smoke `raspi` (TCG `QEMU_GIC=2`; control `SMOKE_RTC_BUS=1`), holdover-test; fuzz `rtc` |
 | the Pi's fan and I2C bus (`fan.rs`, `i2c.rs`, `crates/emc2301`) | smoke `raspi` (TCG `QEMU_GIC=2`; controls `SMOKE_FAN_BUS=1`, `QEMU_APPEND=fan=0`); fuzz `fan`; the curve only on the board |
 | the Pi's upgrades, mailbox, temperature (`upgrade.rs`, `smp` start order, `drivers/rpi_firmware.rs`, `cputemp.rs`, `boot-image`) | smoke `raspi` (control `QEMU_APPEND=image=golden`), smoke (HVF, TCG GICv2, x86, both UEFI), upgrade-test (both arches, UEFI), persist-, cli-test; on the board: a trial in the eMMC's store, its rollback, `reboot default` |

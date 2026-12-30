@@ -56,6 +56,14 @@ pub const DELAY_SLACK: u64 = 5_000_000;
 /// … unless this many in a row were skipped: the path got slower, and the
 /// next one is taken with its delay as the new floor.
 pub const MAX_SKIPPED: u32 = 3;
+/// A server that refused us (`DENY`, `RSTR`) is not asked for this long
+/// (RFC 4330 §8 says to stop; an address may get another owner).
+pub const DENIED_FOR: u64 = 24 * 3600 * SEC;
+/// Servers remembered as resting (told to ask less, or not at all).
+const MAX_RESTING: usize = 16;
+/// How far the server's two times may contradict each other and our round
+/// trip (clocks of coarse resolution) before the reply is refused.
+const TIMES_SLACK: i64 = 1_000_000;
 
 /// One datagram to send to `server` (UDP port [`packet::PORT`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,8 +157,15 @@ pub struct Client<A> {
     next_at: u64,
     interval: u64,
     retry: u64,
-    rng: u64,
+    /// Random numbers for the request cookies.
+    rand: fn() -> u64,
+    /// Servers not to be asked until then.
+    resting: Vec<(A, u64)>,
+    /// How long the next `RATE` makes a server rest.
+    rest: u64,
     synced: Option<(Sample, A)>,
+    /// The sample the clock follows: `synced`, or from before a restart.
+    last: Option<(Sample, A)>,
     update: Option<Sample>,
     sent: u64,
     received: u64,
@@ -164,8 +179,9 @@ pub struct Client<A> {
 }
 
 impl<A: Copy + PartialEq> Client<A> {
-    /// A client without servers; `seed` varies the request cookies.
-    pub fn new(seed: u64) -> Self {
+    /// A client without servers. `rand` makes the request cookies: a server
+    /// sees its own, so they must not tell the next one's.
+    pub fn new(rand: fn() -> u64) -> Self {
         Client {
             servers: Vec::new(),
             cur: 0,
@@ -176,8 +192,11 @@ impl<A: Copy + PartialEq> Client<A> {
             next_at: 0,
             interval: MIN_INTERVAL,
             retry: RETRY_MIN,
-            rng: seed | 1,
+            rand,
+            resting: Vec::new(),
+            rest: MIN_INTERVAL,
             synced: None,
+            last: None,
             update: None,
             sent: 0,
             received: 0,
@@ -192,8 +211,9 @@ impl<A: Copy + PartialEq> Client<A> {
     }
 
     /// Replace the server list (resolved addresses, in preference order).
-    /// A request in flight to a server no longer listed is forgotten.
-    /// The sync state is kept.
+    /// A request in flight to a server no longer listed is forgotten, and
+    /// so is a burst whose best sample came from one: an outage may have
+    /// passed since. The sync state is kept.
     pub fn set_servers(&mut self, servers: &[A]) {
         if self.servers.as_slice() == servers {
             return;
@@ -209,6 +229,10 @@ impl<A: Copy + PartialEq> Client<A> {
         {
             self.pending = None;
         }
+        if self.best.is_some_and(|(_, a)| !servers.contains(&a)) {
+            self.best = None;
+            self.phase = Phase::Burst { left: BURST };
+        }
     }
 
     pub fn servers(&self) -> &[A] {
@@ -216,13 +240,15 @@ impl<A: Copy + PartialEq> Client<A> {
     }
 
     /// Forget the sync and start over with a burst (new config). The
-    /// clock and its frequency stay (no step for a small difference).
+    /// clock and its frequency stay (no step for a small difference), and
+    /// so does the sample it follows ([`Self::last`]).
     pub fn restart(&mut self, now: u64) {
-        let (servers, rng) = (core::mem::take(&mut self.servers), self.rng);
+        let (servers, last) = (core::mem::take(&mut self.servers), self.last);
         let mut disc = core::mem::take(&mut self.disc);
         disc.forget_samples();
-        *self = Self::new(rng);
+        *self = Self::new(self.rand);
         self.servers = servers;
+        self.last = last;
         self.disc = disc;
         self.next_at = now;
     }
@@ -232,21 +258,56 @@ impl<A: Copy + PartialEq> Client<A> {
         self.disc.clock()
     }
 
+    /// The sample [`Self::clock`] follows and its server, also after a
+    /// [`Self::restart`]: what to tell the LAN's clients.
+    pub fn last(&self) -> Option<(Sample, A)> {
+        self.last
+    }
+
     fn apply(&mut self, s: Sample, from: A, now: u64) {
         self.correction = Some(self.disc.add(&s, now));
         self.synced = Some((s, from));
+        self.last = self.synced;
         self.update = Some(s);
     }
 
     fn cookie(&mut self) -> u64 {
-        self.rng ^= self.rng << 13;
-        self.rng ^= self.rng >> 7;
-        self.rng ^= self.rng << 17;
         // Never 0: a zero origin timestamp means "none" in the protocol.
-        self.rng | 1
+        (self.rand)().max(1)
     }
 
-    /// A request that failed (lost, rejected, kiss-o'-death).
+    /// The server to ask at `now`, from the current one on: its index.
+    fn askable(&self, now: u64) -> Option<usize> {
+        let n = self.servers.len();
+        (0..n)
+            .map(|i| (self.cur + i) % n)
+            .find(|&i| !self.resting.iter().any(|&(a, until)| a == self.servers[i] && now < until))
+    }
+
+    /// `server` told us (kiss-o'-death) to ask less often or not at all:
+    /// it rests, and the next one is asked. With no other the round is over.
+    fn told(&mut self, server: A, code: [u8; 4], now: u64) {
+        let rest = if code == *b"RATE" {
+            let r = self.rest;
+            self.rest = (r * 2).min(MAX_INTERVAL);
+            r
+        } else {
+            DENIED_FOR
+        };
+        self.resting.retain(|&(a, until)| a != server && now < until);
+        if self.resting.len() >= MAX_RESTING {
+            self.resting.remove(0);
+        }
+        self.resting.push((server, now.saturating_add(rest)));
+        self.fails = 0;
+        if self.askable(now).is_none()
+            && let Phase::Burst { left } = &mut self.phase
+        {
+            *left = 0;
+        }
+    }
+
+    /// A request that failed (lost, rejected).
     fn failed(&mut self) {
         self.fails += 1;
         if self.fails >= FAILS_PER_SERVER && !self.servers.is_empty() {
@@ -294,14 +355,15 @@ impl<A: Copy + PartialEq> Client<A> {
             self.failed();
             self.attempt_done(now);
         }
-        if self.pending.is_some() || self.servers.is_empty() || now < self.next_at {
+        if self.pending.is_some() || now < self.next_at {
             return None;
         }
+        self.cur = self.askable(now)?;
         if let Phase::Burst { left } = &mut self.phase {
             *left = left.saturating_sub(1);
             self.next_at = now.saturating_add(BURST_SPACING);
         }
-        let server = self.servers[self.cur % self.servers.len()];
+        let server = self.servers[self.cur];
         let cookie = self.cookie();
         self.pending = Some(Pending {
             server,
@@ -323,13 +385,30 @@ impl<A: Copy + PartialEq> Client<A> {
             return;
         }
         let reply = match packet::parse_reply(data, p.cookie) {
-            Ok(r) => r,
-            // Not an answer to our request (spoofed or stale): keep waiting.
-            Err(packet::Reject::Short | packet::Reject::Mode | packet::Reject::Origin) => return,
-            Err(_) => {
+            // Its clock was set in between, or it is broken: the least delay
+            // of all, and a wrong time.
+            Ok(r) if {
+                let held = i128::from(r.transmit) - i128::from(r.receive);
+                let (slack, trip) = (i128::from(TIMES_SLACK), i128::from(now.saturating_sub(p.sent)));
+                held < -slack || held > trip + slack
+            } =>
+            {
                 self.pending = None;
                 self.rejected += 1;
                 self.failed();
+                self.attempt_done(now);
+                return;
+            }
+            Ok(r) => r,
+            // Not an answer to our request (spoofed or stale): keep waiting.
+            Err(packet::Reject::Short | packet::Reject::Mode | packet::Reject::Origin) => return,
+            Err(why) => {
+                self.pending = None;
+                self.rejected += 1;
+                match why {
+                    packet::Reject::Kiss(code @ (packet::RATE | packet::DENY | packet::RSTR)) => self.told(p.server, code, now),
+                    _ => self.failed(),
+                }
                 self.attempt_done(now);
                 return;
             }
@@ -354,7 +433,9 @@ impl<A: Copy + PartialEq> Client<A> {
                 // offsets drift, and that is no jump.
                 let expect = self.disc.predict(s.at).or(self.synced.map(|(c, _)| c.offset)).unwrap_or(s.offset);
                 let slow = self.delay_floor.is_some_and(|m| s.delay > 2 * m + DELAY_SLACK);
-                if slow && s.offset.abs_diff(expect) <= STEP_THRESHOLD && self.skipped_run < MAX_SKIPPED {
+                // Off by what the extra delay alone can do is no jump.
+                let by_delay = self.delay_floor.map_or(0, |m| s.delay.saturating_sub(m) / 2) + DELAY_SLACK;
+                if slow && s.offset.abs_diff(expect) <= by_delay.max(STEP_THRESHOLD) && self.skipped_run < MAX_SKIPPED {
                     self.skipped += 1;
                     self.skipped_run += 1;
                 } else if s.offset.abs_diff(expect) <= STEP_THRESHOLD {
@@ -385,7 +466,9 @@ impl<A: Copy + PartialEq> Client<A> {
         if let Some(p) = self.pending {
             return Some(p.sent.saturating_add(TIMEOUT));
         }
-        (!self.servers.is_empty()).then_some(self.next_at)
+        // Nobody to ask: when the first may be asked again.
+        let free = self.servers.iter().map(|s| self.resting.iter().find(|(a, _)| a == s).map_or(0, |r| r.1)).min()?;
+        Some(self.next_at.max(free))
     }
 
     pub fn status(&self) -> Status<A> {

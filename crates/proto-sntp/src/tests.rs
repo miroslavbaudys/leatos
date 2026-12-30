@@ -6,6 +6,15 @@ const MS: u64 = 1_000_000;
 /// 2026-11-14T12:00:00Z in Unix ns.
 const UNIX_NOW: i64 = 1_794_916_800 * 1_000_000_000;
 
+/// Different numbers, and not one from the other.
+fn rand() -> u64 {
+    use core::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(1);
+    let mut x = N.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^ (x >> 27)
+}
+
 fn answer(req: &Request<u8>, unix_at_mono0: i64, sent: u64, one_way: u64, stratum: u8) -> [u8; 48] {
     let t2 = unix_at_mono0 + (sent + one_way) as i64;
     packet::reply(&req.data, stratum, t2, t2 + 1000)
@@ -118,7 +127,7 @@ fn run(
 #[test]
 fn burst_takes_lowest_delay_then_backs_off() {
     let off = UNIX_NOW;
-    let mut c = Client::new(1);
+    let mut c = Client::new(rand);
     c.set_servers(&[9]);
     let mut n = 0;
     let delays = [80 * MS, 20 * MS, 60 * MS, 40 * MS];
@@ -145,7 +154,7 @@ fn burst_takes_lowest_delay_then_backs_off() {
 
 #[test]
 fn timeouts_rotate_servers_and_retry_later() {
-    let mut c = Client::new(2);
+    let mut c = Client::new(rand);
     c.set_servers(&[1, 2]);
     let mut asked = Vec::new();
     let ups = run(&mut c, 0, 60 * S, |req, now| {
@@ -164,7 +173,7 @@ fn timeouts_rotate_servers_and_retry_later() {
 
 #[test]
 fn nobody_answers_backs_off() {
-    let mut c = Client::new(3);
+    let mut c = Client::new(rand);
     c.set_servers(&[1]);
     let mut times = Vec::new();
     let ups = run(&mut c, 0, 400 * S, |_, now| {
@@ -185,7 +194,7 @@ fn nobody_answers_backs_off() {
 
 #[test]
 fn spoofed_and_rejected_replies() {
-    let mut c = Client::new(4);
+    let mut c = Client::new(rand);
     c.set_servers(&[1]);
     let req = c.poll(0).unwrap();
     // From the wrong host, or with the wrong cookie: ignored, still pending.
@@ -204,7 +213,7 @@ fn spoofed_and_rejected_replies() {
 #[test]
 fn jump_starts_a_new_burst() {
     let mut off = UNIX_NOW;
-    let mut c = Client::new(5);
+    let mut c = Client::new(rand);
     c.set_servers(&[1]);
     let mut count = 0;
     let ups = run(&mut c, 0, 600 * S, |req, now| {
@@ -223,7 +232,7 @@ fn jump_starts_a_new_burst() {
 
 #[test]
 fn server_list_changes() {
-    let mut c: Client<u8> = Client::new(6);
+    let mut c: Client<u8> = Client::new(rand);
     assert_eq!(c.poll(0), None);
     assert_eq!(c.next_deadline(), None);
     c.set_servers(&[1, 2]);
@@ -252,7 +261,7 @@ fn true_unix(mono: u64, ppb: i64) -> i64 {
 /// Drive the client against a drifting server; check at every tick that
 /// the served time never goes back. Returns the client.
 fn drift_run(ppb: i64, hours: u64, mut delay: impl FnMut(u32) -> (u64, u64)) -> (Client<u8>, i64) {
-    let mut c = Client::new(7);
+    let mut c = Client::new(rand);
     c.set_servers(&[1]);
     let (mut now, mut n, mut last, mut worst_late) = (0u64, 0u32, i64::MIN, 0i64);
     let mut inflight: Option<(u64, [u8; 48])> = None;
@@ -369,7 +378,7 @@ fn small_differences_slew_large_ones_step() {
 
 #[test]
 fn slow_samples_are_skipped_a_few_times() {
-    let mut c = Client::new(8);
+    let mut c = Client::new(rand);
     c.set_servers(&[1]);
     // Burst at 10 ms; then every steady reply takes 100 ms, 40 ms of it
     // more on the way out than back (a loaded line).
@@ -460,15 +469,191 @@ fn server_says_unsynchronised_after_max_age() {
 fn rtc_source_until_its_dispersion_is_too_large() {
     use crate::server::{RTC_CHECKED_NS, Source};
     let checked = UNIX_NOW;
-    let s = Source::from_rtc(checked, 2, checked + 3600 * S as i64).unwrap();
+    let s = Source::from_rtc(checked, 2, false, checked + 3600 * S as i64).unwrap();
     assert_eq!((s.stratum, s.ref_id, s.leap, s.reference), (4, *b"LOCL", 0, checked));
     // 101 ms + 50 ppm × 1 h = 281 ms.
     assert_eq!(s.root_dispersion, RTC_CHECKED_NS + 180 * MS);
-    assert!(Source::from_rtc(checked, 2, checked + 17_900 * S as i64).is_some(), "101 ms + 50 ppm × 17 980 s = 1 s");
-    assert!(Source::from_rtc(checked, 2, checked + 18_000 * S as i64).is_none(), "past 1 s");
-    assert!(Source::from_rtc(checked, 2, checked - S as i64).is_none(), "the RTC went back");
-    assert!(Source::from_rtc(checked, 14, checked).is_none(), "stratum 16");
+    assert!(Source::from_rtc(checked, 2, false, checked + 17_900 * S as i64).is_some(), "101 ms + 50 ppm × 17 980 s = 1 s");
+    assert!(Source::from_rtc(checked, 2, false, checked + 18_000 * S as i64).is_none(), "past 1 s");
+    assert!(Source::from_rtc(checked, 2, false, checked - S as i64).is_none(), "the RTC went back");
+    assert!(Source::from_rtc(checked, 14, false, checked).is_none(), "stratum 16");
+    // A clock right to the nearest second only says so.
+    let coarse = Source::from_rtc(checked, 2, true, checked).unwrap();
+    assert!(coarse.root_dispersion > 550 * MS);
     // Our client takes the reply.
     let rep = crate::server::answer(&packet::request(3), &s, UNIX_NOW, UNIX_NOW).unwrap();
     assert_eq!(packet::parse_reply(&rep, 3).unwrap().stratum, 4);
+}
+
+/// A kiss-o'-death with `code`.
+fn kiss(req: &Request<u8>, code: &[u8; 4]) -> [u8; 48] {
+    let mut p = packet::reply(&req.data, 0, UNIX_NOW, UNIX_NOW);
+    p[12..16].copy_from_slice(code);
+    p
+}
+
+/// `unix = UNIX_NOW + mono`, 5 ms each way.
+fn good(req: &Request<u8>, now: u64) -> Option<(u64, [u8; 48])> {
+    Some((10 * MS, answer(req, UNIX_NOW, now, 5 * MS, 1)))
+}
+
+#[test]
+fn asked_to_slow_down_it_does() {
+    let mut c = Client::new(rand);
+    c.set_servers(&[1]);
+    let mut n = 0;
+    run(&mut c, 0, 3 * 3600 * S, |req, _| {
+        n += 1;
+        Some((10 * MS, kiss(req, b"RATE")))
+    });
+    // 64, 128, … 1024 s apart, not four requests every 72 s (600 of them).
+    assert!((5..=20).contains(&n), "{n} requests in 3 h");
+    // It answers again: synced.
+    run(&mut c, 3 * 3600 * S, 4 * 3600 * S, good);
+    assert!(c.status().synced.is_some());
+}
+
+#[test]
+fn a_server_that_refuses_is_left_alone() {
+    for code in [b"DENY", b"RSTR"] {
+        let mut c = Client::new(rand);
+        c.set_servers(&[1]);
+        let mut n = 0;
+        run(&mut c, 0, 3 * 3600 * S, |req, _| {
+            n += 1;
+            Some((10 * MS, kiss(req, code)))
+        });
+        assert_eq!(n, 1, "requests in 3 h");
+        // Another address: asked at once.
+        c.set_servers(&[2]);
+        run(&mut c, 3 * 3600 * S, 3 * 3600 * S + 10 * S, good);
+        assert_eq!(c.status().server, Some(2));
+        // With a second server the first refusal costs nothing.
+        let mut c = Client::new(rand);
+        c.set_servers(&[1, 2]);
+        let mut to_1 = 0;
+        run(&mut c, 0, 3600 * S, |req, now| {
+            if req.server == 1 {
+                to_1 += 1;
+                return Some((10 * MS, kiss(req, code)));
+            }
+            good(req, now)
+        });
+        assert_eq!((c.status().server, to_1), (Some(2), 1));
+    }
+}
+
+#[test]
+fn a_loaded_line_does_not_step_the_clock() {
+    let mut c = Client::new(rand);
+    c.set_servers(&[1]);
+    // 10 ms, but for two minutes 400 ms more on the way back.
+    let ups = run(&mut c, 0, 3600 * S, |req, now| {
+        let back = if (60 * S..180 * S).contains(&now) { 405 * MS } else { 5 * MS };
+        Some((5 * MS + back, answer(req, UNIX_NOW, now, 5 * MS, 1)))
+    });
+    assert!(ups.iter().all(|(_, s)| (s.offset - UNIX_NOW).unsigned_abs() < 2 * MS), "{ups:?}");
+    assert_eq!(c.status().steps, 1);
+    assert!(c.status().skipped > 0, "it met the load");
+    // It lasts: believed after a while (the path is slower now).
+    run(&mut c, 3600 * S, 5 * 3600 * S, |req, now| Some((410 * MS, answer(req, UNIX_NOW, now, 5 * MS, 1))));
+    assert!(c.status().synced.unwrap().delay > 400 * MS);
+}
+
+#[test]
+fn impossible_times_are_refused() {
+    let mut c = Client::new(rand);
+    c.set_servers(&[1]);
+    let mut n = 0;
+    let ups = run(&mut c, 0, 20 * S, |req, now| {
+        n += 1;
+        let rx = UNIX_NOW + (now + 5 * MS) as i64;
+        Some((10 * MS, match n {
+            // The server's clock was set 2 s ahead between the two.
+            1 => packet::reply(&req.data, 1, rx, rx + 2 * S as i64),
+            // … and back.
+            2 => packet::reply(&req.data, 1, rx, rx - 2 * S as i64),
+            _ => packet::reply(&req.data, 1, rx, rx + 1000),
+        }))
+    });
+    assert_eq!(ups.len(), 1);
+    assert!((ups[0].1.offset - UNIX_NOW).unsigned_abs() < MS, "{} ms off", (ups[0].1.offset - UNIX_NOW) / MS as i64);
+    assert_eq!(c.status().rejected, 2);
+}
+
+#[test]
+fn a_server_unsure_of_its_time_is_refused() {
+    let req = packet::request(77);
+    let with = |delay_ms: u64, dispersion_ms: u64| {
+        let mut p = packet::reply(&req, 3, UNIX_NOW, UNIX_NOW + 5);
+        p[4..8].copy_from_slice(&packet::ns_to_short(delay_ms * MS).to_be_bytes());
+        p[8..12].copy_from_slice(&packet::ns_to_short(dispersion_ms * MS).to_be_bytes());
+        packet::parse_reply(&p, 77)
+    };
+    assert!(with(0, 10_000).is_err());
+    assert!(with(4_000, 0).is_err());
+    assert!(with(200, 1_000).is_ok(), "a far one, or a LeatOS holding its RTC's time");
+    // The healthy second server is asked instead.
+    let mut c = Client::new(rand);
+    c.set_servers(&[1, 2]);
+    run(&mut c, 0, 60 * S, |req, now| {
+        let mut p = answer(req, UNIX_NOW, now, 5 * MS, 3);
+        if req.server == 1 {
+            p[8..12].copy_from_slice(&packet::ns_to_short(10 * S).to_be_bytes());
+        }
+        Some((10 * MS, p))
+    });
+    assert_eq!(c.status().server, Some(2));
+}
+
+#[test]
+fn a_sample_from_before_an_outage_is_not_used() {
+    const PPB: i64 = 50_000;
+    let mut c = Client::new(rand);
+    c.set_servers(&[1]);
+    // One answer (8 ms), then the WAN is gone for 10 hours.
+    let r = c.poll(0).unwrap();
+    c.handle(1, &drift_reply(&r, 0, PPB, 4 * MS), 8 * MS);
+    c.set_servers(&[]);
+    let back = 36_000 * S;
+    c.set_servers(&[1]);
+    let ups = run(&mut c, back, back + 20 * S, |req, now| Some((12 * MS, drift_reply(req, now, PPB, 6 * MS))));
+    assert_eq!(ups.len(), 1);
+    let (at, _) = ups[0];
+    let err = c.clock().unwrap().unix_at(at) - true_unix(at, PPB);
+    assert!(err.unsigned_abs() < 10 * MS, "{} ms off", err / MS as i64);
+}
+
+#[test]
+fn a_cookie_does_not_tell_the_next() {
+    let mut c = Client::new(rand);
+    c.set_servers(&[1]);
+    let cookie = |r: Request<u8>| u64::from_be_bytes(r.data[40..48].try_into().unwrap());
+    let first = cookie(c.poll(0).unwrap());
+    let second = cookie(c.poll(TIMEOUT).unwrap());
+    // What a server that saw the first can compute (xorshift64).
+    let next = |mut x: u64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    assert!([first, first & !1].iter().all(|&s| next(s) | 1 != second | 1), "predicted");
+}
+
+#[test]
+fn the_last_sample_is_kept_for_the_lan_across_a_restart() {
+    let mut c = Client::new(rand);
+    c.set_servers(&[1]);
+    run(&mut c, 0, 100 * S, good);
+    let last = c.last();
+    assert!(last.is_some_and(|(_, from)| from == 1));
+    c.set_servers(&[]);
+    c.restart(100 * S);
+    assert_eq!(c.last(), last);
+    assert_eq!(c.status().synced, None);
+    // Until the new server's first burst.
+    c.set_servers(&[2]);
+    run(&mut c, 100 * S, 110 * S, good);
+    assert!(c.last().is_some_and(|(_, from)| from == 2));
 }
