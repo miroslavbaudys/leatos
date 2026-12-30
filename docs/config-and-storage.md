@@ -420,7 +420,13 @@ For when the network is not an option: the console prompt `leatos> `.
 - `config save` stores and applies like a web save. A change the web
   interface would boot as a trial (LAN address, management) is saved for
   good and reboots: on the console nobody can lock themselves out.
-- No authentication: the serial port is physical access.
+- `config save` is refused when the stored config changed since the first `config set` (a save on
+  the web page, which the pending copy would undo); `config diff` says so too. `config discard`,
+  then edit again.
+- Long output (`log`, `leases`, `config show`, `config diff`) is written 512 bytes per step, so
+  DNS and DHCP go on meanwhile; Ctrl-C stops it, and drops what was typed before the key.
+- No authentication: the serial port is physical access. A line with a password or key in it
+  stays out of the Up / Down history (`config::may_hold_secret`).
 - Input arrives by the UART RX interrupt (PL011; on x86_64 COM1's ISA IRQ
   4 through an IOAPIC entry from the MADT) into a lock-free ring, so
   pastes survive the 16-byte FIFO; the line is redrawn after other
@@ -445,6 +451,12 @@ For when the network is not an option: the console prompt `leatos> `.
   (`cargo run -p leatstore -- create|format|show|put|get|corrupt|hash|install-image`):
   creates and formats store images, writes and reads records through the
   same `config-store` code, and flips payload bytes for negative controls.
+  An option a command does not have is an error, and so is one without its value.
+  `create` replaces a file that holds something only with `--force`.
+  `set-password`, `backup` and `put --keep-password` use the confirmed config, never an
+  unconfirmed trial, which the next `put` replaces. A config that is `put` gets what a save on the
+  router makes: the hash of `unifi.ssh_password`, the mesh link's password.
+  `<img>` may be a disk (`/dev/sdb`, `/dev/disk4`), for a router that no longer starts.
   `QEMU_STORE=img scripts/qemu-run.sh` attaches an image as virtio-blk.
 - apu4: the SD slot, `drivers::sdhci` (any standard SDHCI 2.0/3.0, PCI
   class 08:05). On the apu4 (checked 2026-11-14): AMD FCH SD host at

@@ -33,7 +33,7 @@ mod names;
 mod types;
 mod validate;
 
-pub use edit::{diff_lines, flat_lines, is_secret_path};
+pub use edit::{diff_lines, flat_lines, is_secret_path, may_hold_secret};
 pub use names::{HostName, LocalHost, NameVisibility, WG_EXTRA_VIEWS, WG_VIEW, WG_VIEW_NAME};
 pub use types::{AnyNet, Cidr, Cidr6, Mac, Net, PortRange, RedirectTo, Target, WgEndpoint, WgKey};
 pub use validate::Issue;

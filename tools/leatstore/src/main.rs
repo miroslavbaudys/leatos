@@ -92,8 +92,10 @@ impl Img {
                 mbr::STORE_PARTITION_TYPE
             ))?
         };
-        let len = file.metadata().map_err(|e| e.to_string())?.len() / SECTOR as u64;
-        if p.first_lba as u64 + p.sectors as u64 > len {
+        // A disk has no length here (and on macOS no end to seek to): its
+        // reads fail where it ends.
+        let meta = file.metadata().map_err(|e| e.to_string())?;
+        if meta.is_file() && p.first_lba as u64 + p.sectors as u64 > meta.len() / SECTOR as u64 {
             return Err(format!("{path}: partition {} extends past the image", p.index + 1));
         }
         Ok(Img {
@@ -123,7 +125,12 @@ impl Img {
     fn write(&mut self, lba: u64, data: &[u8]) -> Result<()> {
         self.seek(lba, data.len().div_ceil(SECTOR) as u64)?;
         self.file.write_all(data).map_err(|e| e.to_string())?;
-        self.file.sync_data().map_err(|e| e.to_string())
+        match self.file.sync_data() {
+            // macOS has no such sync for a disk: it writes the rest out when
+            // the disk is closed.
+            Err(e) if e.raw_os_error() == Some(ENOTTY) && !self.file.metadata().is_ok_and(|m| m.is_file()) => Ok(()),
+            r => r.map_err(|e| e.to_string()),
+        }
     }
 
     fn layout(&mut self) -> Result<Layout> {
@@ -153,9 +160,13 @@ fn area_of(layout: &Layout, name: &str) -> Result<config_store::Area> {
         .ok_or(format!("no area '{name}'"))
 }
 
+/// "Inappropriate ioctl for device", on macOS and Linux.
+const ENOTTY: i32 = 25;
+
 /// A fresh image: zeros, an MBR with one store partition, formatted; with
 /// `data_mib`, a data partition of that size after it (entry 2), formatted.
-fn create(path: &str, mib: u64, data_mib: Option<u64>) -> Result<()> {
+/// A file that holds something is replaced only with `force`.
+fn create(path: &str, mib: u64, data_mib: Option<u64>, force: bool) -> Result<()> {
     let sectors = mib << 11;
     if sectors < FIRST_LBA + STANDARD_MIN_SECTORS {
         return Err(format!(
@@ -163,11 +174,14 @@ fn create(path: &str, mib: u64, data_mib: Option<u64>) -> Result<()> {
             (FIRST_LBA + STANDARD_MIN_SECTORS) >> 11
         ));
     }
-    let f = File::create(path).map_err(|e| format!("{path}: {e}"))?;
     let data_sectors = data_mib.unwrap_or(0) << 11;
     if data_mib.is_some() && data_sectors < config_store::data::DATA_MIN_SECTORS {
         return Err(format!("--data-mib must be at least {}", config_store::data::DATA_MIN_SECTORS >> 11));
     }
+    if !force && std::fs::metadata(path).is_ok_and(|m| !m.is_file() || m.len() > 0) {
+        return Err(format!("{path}: exists already (--force replaces it and everything in it)"));
+    }
+    let mut f = File::create(path).map_err(|e| format!("{path}: {e}"))?;
     f.set_len((sectors + data_sectors) * SECTOR as u64)
         .map_err(|e| e.to_string())?;
     let mut m = [0u8; SECTOR];
@@ -184,7 +198,6 @@ fn create(path: &str, mib: u64, data_mib: Option<u64>) -> Result<()> {
         m = mbr::with_partition(&m, 1, mbr::STORE_PARTITION_TYPE, sectors as u32, data_sectors as u32)
             .ok_or("MBR")?;
     }
-    let mut f = f;
     f.write_all(&m).map_err(|e| e.to_string())?;
     drop(f);
     format(path, false)?;
@@ -574,12 +587,14 @@ fn put(path: &str, area: &str, file: &str, raw: bool, version: Option<u32>, tria
     put_bytes(path, area, file, payload, raw, version, trial)
 }
 
-/// [`put`] of `payload`; `file` is its name in error messages.
+/// [`put`] of `payload`; `file` is its name in error messages. A config's
+/// UniFi SSH password gets its hash and access points in a mesh their link,
+/// as in a save on the router, which uses nothing else.
 fn put_bytes(
     path: &str,
     area: &str,
     file: &str,
-    payload: Vec<u8>,
+    mut payload: Vec<u8>,
     raw: bool,
     version: Option<u32>,
     trial: bool,
@@ -587,7 +602,7 @@ fn put_bytes(
     let mut doc_version = 1;
     if area == "config" && !raw {
         let text = std::str::from_utf8(&payload).map_err(|_| format!("{file}: not UTF-8"))?;
-        let c = config::parse(text).map_err(|e| format!("{file}: {e}"))?;
+        let mut c = config::parse(text).map_err(|e| format!("{file}: {e}"))?;
         // A password in clear would be stored as is: the router hashes it.
         if c.mgmt.password.is_some() {
             return Err(format!(
@@ -610,6 +625,13 @@ fn put_bytes(
             let list: Vec<String> = unsupported.iter().map(|i| i.to_string()).collect();
             return Err(format!("{file}: {}", list.join("; ")));
         }
+        let given = c.clone();
+        let mut pool = os_pool()?;
+        c.hash_new_password(&config::Config::default(), &mut pool);
+        c.generate_mesh(&mut pool);
+        if c != given {
+            payload = c.to_stored().map_err(|e| format!("{file}: {e}"))?.into_bytes();
+        }
         // The header names the schema version, so older kernels skip it.
         doc_version = config::VERSION;
     }
@@ -618,7 +640,11 @@ fn put_bytes(
     let a = area_or_new(&mut img, area)?;
     let [sa, sb] = img.slots(&a)?;
     let st = AreaState::from_slots(&a, &sa, &sb);
-    let current = st.current(u32::MAX).map(|(s, _)| s);
+    // An unconfirmed trial is what a new config replaces, not the good one.
+    let current = match confirmed_slot(&st) {
+        Some((s, _)) if area == "config" => Some(s),
+        _ => st.current(u32::MAX).map(|(s, _)| s),
+    };
     let plan = st
         .plan_write(&a, current, version, &payload)
         .map_err(|e| format!("{e:?}"))?;
@@ -664,13 +690,40 @@ fn current_record(img: &mut Img, layout: &Layout, area: &str) -> Result<Option<(
     }))
 }
 
-/// The store's current config (`None`: no valid record).
+/// The current record, or the one before it if that is an unconfirmed
+/// trial: what the router goes back to. `None`: only a trial, or nothing.
+fn confirmed_slot(st: &AreaState) -> Option<(Slot, RecordHeader)> {
+    let (slot, h) = st.current(u32::MAX)?;
+    if !h.is_trial() {
+        return Some((slot, h));
+    }
+    let other = slot.other();
+    st.slot(other).valid().filter(|h| !h.is_trial()).map(|h| (other, *h))
+}
+
+/// The store's config (`None`: no valid record). Never an unconfirmed
+/// trial: it may be the one that locked its user out.
+fn confirmed_config(img: &mut Img, layout: &Layout) -> Result<Option<config::Config>> {
+    let a = area_of(layout, "config")?;
+    let [sa, sb] = img.slots(&a)?;
+    let st = AreaState::from_slots(&a, &sa, &sb);
+    let Some((newest, _)) = st.current(u32::MAX) else { return Ok(None) };
+    let (slot, h) = confirmed_slot(&st).ok_or(
+        "config: the store holds only an unconfirmed trial: confirm it on the router, or `put` a config",
+    )?;
+    if slot != newest {
+        println!("config: slot {newest:?} is an unconfirmed trial: using the confirmed one in slot {slot:?}");
+    }
+    let buf = if slot == Slot::A { sa } else { sb };
+    let text = std::str::from_utf8(&buf[SECTOR..SECTOR + h.len as usize]).map_err(|_| "config: not UTF-8")?;
+    config::parse(text).map(Some).map_err(|e| format!("config: {e}"))
+}
+
+/// [`confirmed_config`] of the store in `path`.
 fn current_config(path: &str) -> Result<Option<config::Config>> {
     let mut img = Img::open(path)?;
     let layout = img.layout()?;
-    let Some((_, toml)) = current_record(&mut img, &layout, "config")? else { return Ok(None) };
-    let text = std::str::from_utf8(&toml).map_err(|_| "config: not UTF-8")?;
-    config::parse(text).map(Some).map_err(|e| format!("config: {e}"))
+    confirmed_config(&mut img, &layout)
 }
 
 /// `put <img> config <file> --keep-password`: a config without a web
@@ -700,6 +753,18 @@ fn set_password(path: &str, file: &str) -> Result<()> {
     put_bytes(path, "config", "the config with the password", toml.into_bytes(), false, None, false)
 }
 
+/// The UniFi devices' keys in the store.
+fn saved_unifi(img: &mut Img, layout: &Layout) -> Result<Vec<unifi_control::Saved>> {
+    use unifi_control::saved;
+    if layout.area(saved::AREA).is_none() {
+        return Ok(Vec::new());
+    }
+    match current_record(img, layout, saved::AREA)? {
+        Some((v, data)) => saved::decode(v, &data).ok_or("unifi: an unreadable record".into()),
+        None => Ok(Vec::new()),
+    }
+}
+
 /// What `GET /api/backup` gives on the router, from its disk (or the image
 /// of it). The derived IPv6 ULA prefix is not known here (it comes from the
 /// WAN's MAC): only a configured one is in the file.
@@ -708,21 +773,12 @@ fn backup_image(path: &str, out: &str) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut img = Img::open(path)?;
     let layout = img.layout()?;
-    let (_, toml) = current_record(&mut img, &layout, "config")?.ok_or("config: no valid record")?;
-    let text = std::str::from_utf8(&toml).map_err(|_| "config: not UTF-8")?;
-    let config = config::parse(text).map_err(|e| format!("config: {e}"))?;
+    let config = confirmed_config(&mut img, &layout)?.ok_or("config: no valid record")?;
     let (leases, wan_prefix) = match current_record(&mut img, &layout, "leases")? {
         Some((v, data)) => persist::decode_version(v, &data).map_err(|e| format!("leases: {e}"))?,
         None => (Vec::new(), None),
     };
-    let unifi = match layout.area(unifi_control::saved::AREA) {
-        Some(_) => current_record(&mut img, &layout, unifi_control::saved::AREA)?,
-        None => None,
-    };
-    let unifi = match unifi {
-        Some((v, data)) => unifi_control::saved::decode(v, &data).ok_or("unifi: an unreadable record")?,
-        None => Vec::new(),
-    };
+    let unifi = saved_unifi(&mut img, &layout)?;
     let b = backup::Backup {
         build: "leatstore".into(),
         arch: String::new(),
@@ -743,37 +799,44 @@ fn backup_image(path: &str, out: &str) -> Result<()> {
     Ok(())
 }
 
-/// As `POST /api/restore?then=poweroff`: both records, confirmed.
+/// As `POST /api/restore?then=poweroff`: every record, confirmed. UniFi
+/// keys are added to the store's, whose own stay; a backup without a web
+/// password keeps the store's.
 fn restore_image(path: &str, file: &str) -> Result<()> {
     use proto_dhcp::v4::persist;
+    use unifi_control::{MAX_DEVICES, saved};
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
-    let b = backup::Backup::parse(&text).map_err(|e| format!("{file}: {e}"))?;
-    let tmp = |what: &str, data: &[u8]| -> Result<String> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let p = std::env::temp_dir().join(format!("leatstore-{}-{what}", std::process::id()));
-        let p = p.to_string_lossy().into_owned();
-        let _ = std::fs::remove_file(&p);
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&p)
-            .and_then(|mut f| f.write_all(data))
-            .map_err(|e| format!("{p}: {e}"))?;
-        Ok(p)
+    let mut b = backup::Backup::parse(&text).map_err(|e| format!("{file}: {e}"))?;
+    let (old, mut devices) = {
+        let mut img = Img::open(path)?;
+        let layout = img.layout()?;
+        // A broken store is what a restore repairs: its config may be unreadable.
+        let old = confirmed_config(&mut img, &layout).unwrap_or_else(|e| {
+            println!("{e}: nothing kept of it");
+            None
+        });
+        let devices = if b.unifi.is_empty() { Vec::new() } else { saved_unifi(&mut img, &layout)? };
+        (old, devices)
     };
-    // The config first: `put` checks it, and a refused one changes nothing.
-    let c = tmp("config", b.config.to_toml().as_bytes())?;
-    let r = put(path, "config", &c, false, None, false);
-    let _ = std::fs::remove_file(&c);
-    r?;
-    let l = tmp("leases", &persist::encode_v3(&b.leases, b.wan_prefix, None))?;
-    let r = put(path, "leases", &l, true, Some(persist::FORMAT_V3), false);
-    let _ = std::fs::remove_file(&l);
-    r?;
+    let new: Vec<_> = b.unifi.iter().filter(|n| devices.iter().all(|d| d.mac != n.mac)).cloned().collect();
+    devices.extend(new);
+    if devices.len() > MAX_DEVICES {
+        return Err(format!("{file}: with the store's own, more than {MAX_DEVICES} UniFi devices"));
+    }
+    let m = &mut b.config.mgmt;
+    if m.password_hash.is_none() && m.password.is_none() {
+        m.password_hash = old.and_then(|c| c.mgmt.password_hash);
+        if m.password_hash.is_some() {
+            println!("config: the backup has no web password: the store's stays");
+        }
+    }
+    // The config first: it is checked, and a refused one changes nothing.
+    let config = b.config.to_stored().map_err(|e| format!("{file}: {e}"))?;
+    put_bytes(path, "config", file, config.into_bytes(), false, None, false)?;
+    let (version, leases) = persist::encode_record(&b.leases, b.wan_prefix, None);
+    put_bytes(path, "leases", file, leases, true, Some(version), false)?;
     if !b.unifi.is_empty() {
-        use unifi_control::saved;
-        put_bytes(path, saved::AREA, file, saved::encode(&b.unifi), true, Some(saved::FORMAT), false)?;
+        put_bytes(path, saved::AREA, file, saved::encode(&devices), true, Some(saved::FORMAT), false)?;
     }
     if b.fitting() < b.lease_count() {
         println!("warning: {} of {} leases do not fit the config", b.lease_count() - b.fitting(), b.lease_count());
@@ -836,6 +899,9 @@ fn hash_of(password: &str) -> Result<String> {
     if !(8..=128).contains(&password.chars().count()) {
         return Err("the password must be 8–128 characters".into());
     }
+    if password.chars().any(char::is_control) {
+        return Err("the password must be one line, without control characters".into());
+    }
     let mut pool = os_pool()?;
     Ok(auth::hash_password(password, &mut pool, auth::ITERATIONS))
 }
@@ -887,9 +953,9 @@ fn install_image(raw: &str, out: &str) -> Result<()> {
 }
 
 fn usage() -> String {
-    "usage: leatstore create <img> [--mib N] [--data-mib M] | format <img> [--force] | show <img> | id <img> | \
+    "usage: leatstore create <img> [--mib N] [--data-mib M] [--force] | format <img> [--force] | show <img> | id <img> | \
      put <img> <area> <file> [--raw] [--version N] [--trial] [--keep-password] | get <img> <area> | \
-     set-password <img> <file> | \
+     set-password <img> <file> | backup <img> <out> | restore <img> <file> | \
      corrupt <img> <area> [--slot A|B] | hash <password> | wg-key | install-image <raw img> <out> | \
      data format <img> [--force] | data show <img> | data blocklist <img> | data batches <img> [--text] | \
      data blocklist-put <img> <url> <file> [--etag E] | data put <img> <area> <version> <file> | data traffic <img>"
@@ -904,28 +970,43 @@ fn run(args: &[String]) -> Result<()> {
             .and_then(|i| args.get(i + 1))
             .map(String::as_str)
     };
-    let pos: Vec<&str> = {
-        let mut v = Vec::new();
-        let mut i = 0;
-        while i < args.len() {
-            match args[i].as_str() {
-                "--mib" | "--data-mib" | "--version" | "--slot" | "--etag" => i += 2,
-                a if a.starts_with("--") => i += 1,
-                a => {
-                    v.push(a);
-                    i += 1
-                }
-            }
+    // Every option is one the command has, with its value: a mistyped one
+    // must not write something else than was asked for.
+    let (mut pos, mut given): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+    let mut it = args.iter().map(String::as_str);
+    while let Some(a) = it.next() {
+        if !a.starts_with("--") {
+            pos.push(a);
+            continue;
         }
-        v
+        given.push(a);
+        if matches!(a, "--mib" | "--data-mib" | "--version" | "--slot" | "--etag")
+            && it.next().is_none_or(|v| v.starts_with("--"))
+        {
+            return Err(format!("{a}: its value is missing"));
+        }
+    }
+    let known: &[&str] = match pos.as_slice() {
+        ["create", ..] => &["--mib", "--data-mib", "--force"],
+        ["format", ..] => &["--force"],
+        ["put", _, "config", ..] if flag("--keep-password") => &["--keep-password", "--trial"],
+        ["put", ..] => &["--raw", "--version", "--trial"],
+        ["corrupt", ..] => &["--slot"],
+        ["data", "format", ..] => &["--force", "--no-traffic"],
+        ["data", "batches", ..] => &["--text"],
+        ["data", "blocklist-put", ..] => &["--etag"],
+        _ => &[],
     };
+    if let Some(a) = given.iter().find(|a| !known.contains(a)) {
+        return Err(format!("{a}: not an option here\n{}", usage()));
+    }
     let num = |name: &str| -> Result<Option<u64>> {
         opt(name)
             .map(|v| v.parse().map_err(|_| format!("{name}: not a number")))
             .transpose()
     };
     match pos.as_slice() {
-        ["create", img] => create(img, num("--mib")?.unwrap_or(17), num("--data-mib")?),
+        ["create", img] => create(img, num("--mib")?.unwrap_or(17), num("--data-mib")?, flag("--force")),
         ["data", "format", img] => data_format(img, flag("--force"), flag("--no-traffic")),
         ["data", "show", img] => data_show(img),
         ["data", "traffic", img] => data_traffic(img),
@@ -945,7 +1026,7 @@ fn run(args: &[String]) -> Result<()> {
             area,
             file,
             flag("--raw"),
-            num("--version")?.map(|v| v as u32),
+            num("--version")?.map(|v| u32::try_from(v).map_err(|_| "--version: too large")).transpose()?,
             flag("--trial"),
         ),
         ["get", img, area] => get(img, area),
@@ -1000,7 +1081,7 @@ mod tests {
         let img = tmp("img");
         let toml = tmp("toml");
         std::fs::write(&toml, "version = 2\n[[network]]\nname = \"lan\"\nipv4 = \"10.20.0.1/24\"\n").unwrap();
-        create(&img, 17, None).unwrap();
+        create(&img, 17, None, true).unwrap();
         assert!(format(&img, false).is_err(), "refuses to reformat");
         assert_eq!(current(&img), None);
         put(&img, "config", &toml, false, None, false).unwrap();
@@ -1028,7 +1109,7 @@ mod tests {
     fn web_password() {
         let (img, pass, toml) = (tmp("pw-img"), tmp("pw-pass"), tmp("pw-toml"));
         let hash = || current_config(&img).unwrap().unwrap().mgmt.password_hash;
-        create(&img, 17, None).unwrap();
+        create(&img, 17, None, true).unwrap();
         std::fs::write(&pass, "short\n").unwrap();
         assert!(set_password(&img, &pass).unwrap_err().contains("8–128"));
         assert_eq!(current(&img), None, "a refused one writes nothing");
@@ -1073,7 +1154,7 @@ mod tests {
             [[lease]]\nnetwork = \"lan\"\nmac = \"52:54:00:00:00:10\"\nip = \"10.20.0.120\"\nhostname = \"pc\"\n\
             [config]\nversion = 2\n[[config.network]]\nname = \"lan\"\nipv4 = \"10.20.0.1/24\"\n";
         std::fs::write(&f, text).unwrap();
-        create(&a, 17, None).unwrap();
+        create(&a, 17, None, true).unwrap();
         assert!(backup_image(&a, &g).unwrap_err().contains("no valid record"));
         restore_image(&a, &f).unwrap();
         backup_image(&a, &g).unwrap();
@@ -1086,11 +1167,164 @@ mod tests {
         assert_eq!(out.unifi.len(), 1);
         assert!(backup_image(&a, &g).is_err(), "never overwrites a backup");
         // A refused config changes nothing.
-        create(&b, 17, None).unwrap();
+        create(&b, 17, None, true).unwrap();
         std::fs::write(&f, text.replace("10.20.0.1/24", "10.20.0.1/99")).unwrap();
         assert!(restore_image(&b, &f).is_err());
         assert_eq!(current(&b), None);
         for p in [&a, &b, &f, &g] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    /// A command line, as typed.
+    fn cmd(args: &[&str]) -> Result<()> {
+        run(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+    }
+
+    const LAN: &str = "[[network]]\nname = \"lan\"\nipv4 = \"10.20.0.1/24\"\n";
+
+    /// A new store with `config` in it, and a file `<name>-f` for the test.
+    fn store_with(name: &str, config: &str) -> (String, String) {
+        let (img, f) = (tmp(name), tmp(&format!("{name}-f")));
+        let _ = std::fs::remove_file(&img);
+        cmd(&["create", &img]).unwrap();
+        std::fs::write(&f, config).unwrap();
+        cmd(&["put", &img, "config", &f]).unwrap();
+        (img, f)
+    }
+
+    fn stored(path: &str, area: &str) -> Option<(u32, Vec<u8>)> {
+        let mut img = Img::open(path).unwrap();
+        let l = img.layout().unwrap();
+        current_record(&mut img, &l, area).unwrap()
+    }
+
+    #[test]
+    fn restore_keeps_what_the_store_has() {
+        use proto_dhcp::v4::persist;
+        let hash = hash_of("the-old-one").unwrap();
+        let (img, f) = store_with("rk", &format!("version = 2\n{LAN}[mgmt]\npassword_hash = \"{hash}\"\n"));
+        let backup = |mac: &str, key: &str| {
+            format!(
+                "[backup]\nformat = 1\n[[unifi_device]]\nmac = \"{mac}\"\nkey = \"{key}\"\nconfirmed = true\n\
+                 [[lease]]\nnetwork = \"lan\"\nmac = \"52:54:00:00:00:10\"\nip = \"10.20.0.120\"\nsecs = 86400\n\
+                 [config]\nversion = 2\n{}",
+                LAN.replace("[[network]]", "[[config.network]]")
+            )
+        };
+        let (k1, k2) = ("000102030405060708090a0b0c0d0e0f", "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
+        for (mac, key) in [("02:00:00:00:00:0a", k1), ("02:00:00:00:00:0b", k1), ("02:00:00:00:00:0a", k2)] {
+            std::fs::write(&f, backup(mac, key)).unwrap();
+            cmd(&["restore", &img, &f]).unwrap();
+        }
+        let (v, data) = stored(&img, "unifi").unwrap();
+        let devices = unifi_control::saved::decode(v, &data).unwrap();
+        let macs: Vec<u8> = devices.iter().map(|d| d.mac[5]).collect();
+        assert_eq!(macs, [0x0a, 0x0b], "keys are added, none goes");
+        assert_eq!(devices[0].key.bytes()[0], 0, "the store's own key is the newer one");
+        let (v, data) = stored(&img, "leases").unwrap();
+        let (nets, _) = persist::decode_version(v, &data).unwrap();
+        assert_eq!(nets[0].leases[0].secs, Some(86400), "the lease's own time");
+        let c = current_config(&img).unwrap().unwrap();
+        assert_eq!(c.mgmt.password_hash, Some(hash), "a backup without a web password keeps the store's");
+        for p in [&img, &f] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    #[test]
+    fn an_unconfirmed_trial_is_not_made_permanent() {
+        let (img, f) = store_with("tr", &format!("version = 2\n{LAN}"));
+        let (pass, out) = (tmp("tr-pass"), tmp("tr-out"));
+        let _ = std::fs::remove_file(&out);
+        let lan = || current_config(&img).unwrap().unwrap().networks[0].ipv4.to_string();
+        std::fs::write(&f, format!("version = 2\n{}", LAN.replace("10.20.", "10.99."))).unwrap();
+        cmd(&["put", &img, "config", &f, "--trial"]).unwrap();
+        cmd(&["backup", &img, &out]).unwrap();
+        let b = backup::Backup::parse(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        assert_eq!(b.config.networks[0].ipv4.to_string(), "10.20.0.1/24", "backup: the confirmed one");
+        std::fs::write(&pass, "a-new-password\n").unwrap();
+        cmd(&["set-password", &img, &pass]).unwrap();
+        assert_eq!(lan(), "10.20.0.1/24", "set-password: the confirmed one");
+        assert!(!current(&img).unwrap().1.is_trial());
+        // Only a trial: nothing to go back to, so nothing is guessed.
+        cmd(&["format", &img, "--force"]).unwrap();
+        cmd(&["put", &img, "config", &f, "--trial"]).unwrap();
+        assert!(cmd(&["set-password", &img, &pass]).unwrap_err().contains("trial"));
+        for p in [&img, &f, &pass, &out] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    #[test]
+    fn unknown_options_are_refused() {
+        let (img, f) = store_with("op", &format!("version = 2\n{LAN}"));
+        let before = std::fs::read(&img).unwrap();
+        for bad in [
+            &["put", &img, "config", &f, "--trail"][..],
+            &["put", &img, "config", &f, "--keep-pasword"],
+            &["put", &img, "config", &f, "--raw", "--version"],
+            &["put", &img, "config", &f, "--version", "--raw"],
+            &["put", &img, "config", &f, "--force"],
+            &["format", &img, "--forse"],
+            &["corrupt", &img, "config", "--slot"],
+            &["corrupt", &img, "config", "--trial"],
+        ] {
+            assert!(cmd(bad).is_err(), "{bad:?}");
+            assert!(std::fs::read(&img).unwrap() == before, "{bad:?} wrote");
+        }
+        for p in [&img, &f] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    #[test]
+    fn create_replaces_a_file_only_with_force() {
+        let (img, f) = store_with("cr", &format!("version = 2\n{LAN}"));
+        assert!(cmd(&["create", &img, "--data-mib", "8"]).unwrap_err().contains("at least"));
+        assert!(current(&img).is_some(), "a refused size leaves the file alone");
+        assert!(cmd(&["create", &img]).is_err());
+        assert!(current(&img).is_some());
+        cmd(&["create", &img, "--force"]).unwrap();
+        assert_eq!(current(&img), None);
+        // An empty file (mktemp) holds nothing to lose.
+        std::fs::write(&img, "").unwrap();
+        cmd(&["create", &img]).unwrap();
+        for p in [&img, &f] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    #[test]
+    fn a_password_nobody_can_type_is_refused() {
+        let (img, f) = store_with("pl", &format!("version = 2\n{LAN}"));
+        std::fs::write(&f, "my-password\n# router, 2026\n").unwrap();
+        assert!(cmd(&["set-password", &img, &f]).is_err());
+        assert!(cmd(&["hash", "my\tpassword"]).is_err());
+        std::fs::write(&f, "my-password\r\n").unwrap();
+        cmd(&["set-password", &img, &f]).unwrap();
+        for p in [&img, &f] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    #[test]
+    fn unifi_secrets_are_made_as_the_router_makes_them() {
+        let (img, f) = store_with("us", &format!("version = 2\n{LAN}[unifi]\nssh_password = \"my-switch-pass\"\n"));
+        let unifi = || current_config(&img).unwrap().unwrap().unifi;
+        let h = unifi().ssh_password_hash.expect("a hash");
+        assert!(auth::crypt::verify("my-switch-pass", &h));
+        // Complete already: stored as it is, byte for byte.
+        let (_, first) = stored(&img, "config").unwrap();
+        std::fs::write(&f, &first).unwrap();
+        cmd(&["put", &img, "config", &f]).unwrap();
+        assert!(stored(&img, "config").unwrap().1 == first);
+        // The link between access points: made once one needs it.
+        let ap = "[unifi]\ncountry = \"SK\"\n[[unifi.device]]\nmac = \"02:00:00:00:00:0a\"\nmesh_parent = true\n";
+        std::fs::write(&f, format!("version = 2\n{LAN}{ap}")).unwrap();
+        cmd(&["put", &img, "config", &f]).unwrap();
+        assert!(unifi().mesh.is_some_and(|m| m.password.is_some()));
+        for p in [&img, &f] {
             let _ = std::fs::remove_file(p);
         }
     }
@@ -1100,9 +1334,9 @@ mod tests {
         use config_store::data::DataLayout;
         let img = tmp("data");
         // No data partition: refused.
-        create(&img, 17, None).unwrap();
+        create(&img, 17, None, true).unwrap();
         assert!(data_show(&img).unwrap_err().contains("no data partition"));
-        create(&img, 17, Some(20)).unwrap();
+        create(&img, 17, Some(20), true).unwrap();
         let id = Img::open(&img).unwrap().layout().unwrap().id();
         let mut d = Img::open_data(&img).unwrap();
         assert_eq!((d.base, d.sectors), (17 << 11, 20 << 11));

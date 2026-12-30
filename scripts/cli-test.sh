@@ -89,7 +89,10 @@ KBD_ARG=; [[ "${CLI_TEST_KBD:-1}" == 0 ]] && KBD_ARG=" kbd=0"
 [[ "${CLI_TEST_BOOTLOG:-1}" == 0 ]] && KBD_ARG="$KBD_ARG bootlog=0"
 [[ "${CLI_TEST_PSTORE:-1}" == 0 ]] && KBD_ARG="$KBD_ARG pstore=0"
 EXTRA="${QEMU_EXTRA:-}"; [[ "$ARCH" == x86_64 ]] && EXTRA="$EXTRA -qmp unix:$QMP,server=on,wait=off"
-QEMU_APPEND="log=${CLI_TEST_LOG:-ram}$KBD_ARG${QEMU_APPEND:+ $QEMU_APPEND}" QEMU_EXTRA="$EXTRA" \
+# The web interface on the WAN side: a save from there during an edit here.
+PORT=$((${LAB_LAN_PORT:-$((21000 + $$ % 2000))} + 5))
+QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80" \
+QEMU_APPEND="mgmt=wan mgmt_pass=test log=${CLI_TEST_LOG:-ram}$KBD_ARG${QEMU_APPEND:+ $QEMU_APPEND}" QEMU_EXTRA="$EXTRA" \
 QEMU_STORE="$IMG" QEMU_NET=user scripts/qemu-run.sh "$WORK/leatos.elf" <"$FIFO" >"$LOG" 2>&1 &
 QPID=$!
 exec 3>"$FIFO"
@@ -172,6 +175,55 @@ send "dns block test example.com guest"; expect "dns block test: an unknown netw
 send "dns block test example.com"; expect "dns block test: a name not blocked" "example.com: not blocked for lan"
 send "dns block"; expect "dns block shows the entries" "^dns block: 1 name(s) blocked, 0 allowed"
 send "dns block update"; expect "dns block update without lists" "no \[\[dns.blocklist\]\] to fetch"
+
+echo "== Ctrl-C stops long output, also what was typed after the command"
+stop() { # name, command, a pattern of its full output
+  send "$2"
+  if ! has "$3"; then fail "$1 (control: '$3' is in the full output)"; return; fi
+  local before n
+  before=$(wc -c <"$LOG" | tr -d ' ') n=$(count "leatos> ")
+  printf '%s\r\003' "$2" >&3
+  wait_count $((n + 1)) "leatos> " "$T" || true; sleep 0.5
+  OUT=$(tail -c +$((before + 1)) "$LOG" | tr -d '\r')
+  if has "$3"; then fail "$1 (printed to the end)"; else pass "$1"; fi
+}
+stop "log boot" "log boot" "serial console ready"
+stop "leases" "leases" "no leases"
+stop "config show" "config show stored" "cache_entries"
+send "config set dns.cache_entries = 2000"
+stop "config diff" "config diff" "+ dns.cache_entries = 2000"
+send "config discard"
+send "status"; expect "the console goes on" ", up "
+
+echo "== passwords typed here are not in the history"
+send 'config set wan.pppoe.password = "hush-hush"'
+send "config discard"
+before=$(wc -c <"$LOG" | tr -d ' ')
+printf '\033[A\033[A\033[A\003' >&3; sleep 1
+OUT=$(tail -c +$((before + 1)) "$LOG" | tr -d '\r')
+expect "Up shows the lines before (control)" "config discard"
+if has "hush-hush"; then fail "Up does not show the password"; else pass "Up does not show the password"; fi
+
+if [[ "${CLI_TEST_SKIP_SAVE:-0}" != 1 ]]; then
+  echo "== a save on the web page during an edit here"
+  web() { curl -s -m 20 -u admin:test "$@" "http://127.0.0.1:$PORT/api/config.json"; }
+  send "config set dns.cache_entries = 3000"
+  web -o "$WORK/cfg.json" || true
+  python3 -I -c 'import json,sys
+c=json.load(open(sys.argv[1])); c["shaping"]["up_kbit"]=18000
+open(sys.argv[1],"w").write(json.dumps(c))' "$WORK/cfg.json" || fail "the web interface answers"
+  code=$(curl -s -m 20 -u admin:test -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+    --data-binary @"$WORK/cfg.json" "http://127.0.0.1:$PORT/api/config" || true)
+  if [[ "$code" == 200 ]]; then pass "saved on the web page"; else fail "saved on the web page ($code)"; fi
+  send "config save"; expect "config save is refused" "changed since"
+  send "config show stored"; expect "  ... the web page's setting is still there" "up_kbit = 18000"
+  send "config discard"
+  send "config set dns.cache_entries = 3000"
+  send "config save"; expect "  ... done again, it saves" "saved and applied"
+  send "config show stored"; expect "  ... with both" "up_kbit = 18000"
+  expect "  ... with both (2)" "cache_entries = 3000"
+  send "config set dns.cache_entries = 1234"; send "config save"
+fi
 
 echo "== WireGuard from the CLI (docs/wireguard.md §7)"
 PEER_KEY=$("$CARGO_OUT"/release/leatstore wg-key | sed -n 's/^# public key: //p')

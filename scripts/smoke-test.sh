@@ -321,7 +321,7 @@ for c in $CASES; do
     power-disk)
       if [[ "$ARCH" != x86_64 || "$BOOT_MODE" != kernel ]]; then echo "  [SKIP] power-disk (x86_64, kernel boot only)"; continue; fi
       cargo build -q --release -p leatstore
-      "$CARGO_OUT"/release/leatstore create "$LOG.store" --mib 32 >/dev/null
+      "$CARGO_OUT"/release/leatstore create "$LOG.store" --mib 32 --force >/dev/null
       extra_before="${QEMU_EXTRA:-}"
       export QEMU_STORE="$LOG.store" QEMU_STORE_BUS=ahci QEMU_EXTRA="$extra_before -trace ide_bus_exec_cmd"
       CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} + 20 )) PRESS_POWER=1 boot ""
@@ -340,7 +340,7 @@ for c in $CASES; do
     power-disk-nvme)
       if [[ "$ARCH" != x86_64 || "$BOOT_MODE" != kernel ]]; then echo "  [SKIP] power-disk-nvme (x86_64, kernel boot only)"; continue; fi
       cargo build -q --release -p leatstore
-      "$CARGO_OUT"/release/leatstore create "$LOG.store" --mib 32 >/dev/null
+      "$CARGO_OUT"/release/leatstore create "$LOG.store" --mib 32 --force >/dev/null
       extra_before="${QEMU_EXTRA:-}"
       export QEMU_STORE="$LOG.store" QEMU_STORE_BUS=nvme \
         QEMU_EXTRA="$extra_before -trace pci_nvme_flush_ns -trace pci_nvme_mmio_shutdown_set -trace pci_nvme_mmio_stopped"

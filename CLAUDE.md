@@ -72,7 +72,8 @@ Keep them current when you change what they describe; keep this file to the map 
   setters; start-up code goes in `main.ts`. Cards in Preact + signals (`.tsx`, docs/web-ui.md
   §3): lists in `components/edittable` (`List`, read back from rows, not the DOM). Outside the
   Cargo workspace.
-- `tools/leatstore`: host tool for store images: `create`, `format` (random store ID), `show`, `id`,
+- `tools/leatstore`: host tool for store images and disks: `create` (`--force` to replace),
+  `format` (random store ID), `show`, `id`,
   `put` (refuses a clear `mgmt.password`), `get`, `corrupt`, `hash <password>`, `wg-key`,
   `set-password <img> <file>`, `install-image <raw> <out>`,
   `backup <img> <out>` / `restore <img> <file>`

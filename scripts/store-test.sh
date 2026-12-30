@@ -111,7 +111,7 @@ boot_config() { # name append: boot, return the config line, stop
 }
 
 echo "== boot-time reads ($ARCH, ${QEMU_STORE_BUS:-virtio}, $STORE_MIB MiB)"
-"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" >/dev/null
+"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" --force >/dev/null
 r="$(boot_config empty "")"
 check "empty store -> defaults" "defaults (store has no valid config)" "${r%%,*}"
 
@@ -122,24 +122,24 @@ check "stored config used" "stored (slot A, seq 1), lan 10.20.0.1/24" "${r%%, dh
 r="$(boot_config ignored "config=defaults")"
 check "config=defaults ignores the store" "defaults (config=defaults: store ignored)" "${r%%,*}"
 
-"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" >/dev/null
+"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" --force >/dev/null
 printf 'version = 2\nbogus = 1\n' >"$WORK/bad.toml"
 "$LEATSTORE" put "$IMG" config "$WORK/bad.toml" --raw >/dev/null
 r="$(boot_config rejected "")"
 check "stored config that does not validate -> defaults" "defaults (stored config slot A rejected" "${r%%:*}"
 
 # Schema version 1 ([lan]) is no longer read: such a record is rejected.
-"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" >/dev/null
+"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" --force >/dev/null
 printf 'version = 1\n\n[lan]\nipv4 = "10.20.0.1/24"\n' >"$WORK/v1.toml"
 "$LEATSTORE" put "$IMG" config "$WORK/v1.toml" --raw --version 1 >/dev/null
 r="$(boot_config v1 "")"
 check "stored version 1 config -> defaults" "defaults (stored config slot A rejected" "${r%%:*}"
 
 echo "== two stores (store_id=)"
-"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" >/dev/null
+"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" --force >/dev/null
 "$LEATSTORE" put "$IMG" config "$WORK/a.toml" >/dev/null
 IMG2="$WORK/second.img"
-"$LEATSTORE" create "$IMG2" --mib 32 >/dev/null
+"$LEATSTORE" create "$IMG2" --mib 32 --force >/dev/null
 printf 'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "10.21.0.1/24"\n' >"$WORK/b.toml"
 "$LEATSTORE" put "$IMG2" config "$WORK/b.toml" >/dev/null
 ID1="$("$LEATSTORE" id "$IMG")"
@@ -169,7 +169,7 @@ r="$(two two-bad "store_id=xyz")"
 check "store_id= not an ID: no store" "defaults (no store)" "${r%%,*}"
 
 echo "== save through the management interface"
-"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" >/dev/null
+"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" --force >/dev/null
 "$LEATSTORE" put "$IMG" config "$WORK/a.toml" >/dev/null # A, seq 1: lan 10.20.0.1/24
 boot save "mgmt=wan mgmt_pass=test trial_secs=20" QEMU_NET=user QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80"
 BOOTS=1
@@ -345,7 +345,7 @@ r="$(boot_config both "")"
 check "both records corrupt -> defaults" "defaults (store has no valid config)" "${r%%,*}"
 
 echo "== networks change live (docs/config-v2.md §7)"
-"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" >/dev/null
+"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" --force >/dev/null
 boot net "mgmt=wan mgmt_pass=test" QEMU_NET=user QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80"
 up 1 || true
 curl -s -m 10 -u "$AUTH" -o "$WORK/cfg.json" "$URL/api/config.json" || true
@@ -379,7 +379,7 @@ check "  ... in effect (status), still the same boot" "no-smtp 0 nas 0 1" "$(sta
 stop
 
 echo "== management password in the config, login sessions"
-"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" >/dev/null
+"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" --force >/dev/null
 # As build-image.sh --mgmt-pass makes it: the hash in the config, no mgmt_pass=.
 printf 'version = 2\n\n[mgmt]\non_wan = true\n' >"$WORK/pw.toml"
 "$LEATSTORE" put "$IMG" config "$WORK/pw.toml" >/dev/null
@@ -413,7 +413,7 @@ TOKEN="$(json "$WORK/resp" token)"
 check "  ... the old one not" 401 "$(code -u admin:s3cret-pass -X POST "$URL/api/login")"
 check "logout ends the session" "200 401" "$(code -H "Authorization: Bearer $TOKEN" -X POST "$URL/api/logout") $(code -H "Authorization: Bearer $TOKEN" -X POST "$URL/api/login")"
 stop
-"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" >/dev/null
+"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" --force >/dev/null
 boot nopw "mgmt=wan" QEMU_NET=user QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80"
 up 1 || true
 check "control, no password anywhere: login refused" "403 false none" "$(code -u admin:anything -X POST "$URL/api/login") $(status mgmt.auth) $(status mgmt.password)"
@@ -421,7 +421,7 @@ check "  ... reads are public then (info, status, config.json)" '{"auth":false} 
 stop
 
 echo "== disk health"
-"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" >/dev/null
+"$LEATSTORE" create "$IMG" --mib "$STORE_MIB" --force >/dev/null
 AUTH=admin:test
 disk() { curl -s -m 10 -u "$AUTH" -o "$WORK/disk" "$URL/api/disk" || true; json "$WORK/disk" "$1"; }
 attr_ids() { python3 -I -c 'import json,sys

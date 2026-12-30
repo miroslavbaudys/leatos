@@ -39,6 +39,8 @@ pub struct LineEditor {
     browse: Option<usize>,
     /// The line being typed before browsing started.
     draft: String,
+    /// Lines that stay out of the history.
+    secret: fn(&str) -> bool,
 }
 
 impl Default for LineEditor {
@@ -56,7 +58,14 @@ impl LineEditor {
             history: VecDeque::new(),
             browse: None,
             draft: String::new(),
+            secret: |_| false,
         }
+    }
+
+    /// Lines for which `secret` is true (a password in them) are not kept
+    /// in the history: the next one at the console could read them back.
+    pub fn with_secrets(secret: fn(&str) -> bool) -> Self {
+        LineEditor { secret, ..Self::new() }
     }
 
     /// The line typed so far (to redraw it after other output).
@@ -97,7 +106,7 @@ impl LineEditor {
                     out.push(Output::Echo(core::mem::take(&mut echo)));
                     let line = core::mem::take(&mut self.line);
                     self.browse = None;
-                    if !line.trim().is_empty() && self.history.back() != Some(&line) {
+                    if !line.trim().is_empty() && self.history.back() != Some(&line) && !(self.secret)(&line) {
                         if self.history.len() == HISTORY {
                             self.history.pop_front();
                         }

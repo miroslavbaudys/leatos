@@ -365,6 +365,14 @@ pub fn is_secret_path(path: &str) -> bool {
         .is_some_and(|rest| rest.ends_with(".preshared_key"))
 }
 
+/// A line typed on the console that may hold a secret, however it is
+/// written (`wireguard = { private_key = ... }`, a mistyped command): it
+/// stays out of the history.
+pub fn may_hold_secret(line: &str) -> bool {
+    let line = line.to_ascii_lowercase();
+    ["password", "private_key", "preshared_key"].iter().any(|k| line.contains(k))
+}
+
 /// One `path = value` line per setting, list entries by name:
 /// `dns.cache_entries = 4096`, `network.lan.dhcp.static[0].ip =
 /// "10.10.0.10"`.

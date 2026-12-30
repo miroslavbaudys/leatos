@@ -185,7 +185,9 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   saves, `reboot` resets directly): reads `console`'s
   RX ring line by line. `status`, `leases`, `routes`, `disk`, `log [N|all|boot|prev|clear]`,
   `config show [running|stored|pending]`, `config set/unset/diff/save/discard` as TOML
-  assignments on a pending copy, `dns block [status|update|test <name> [network]]`
+  assignments on a pending copy (its save refused if the stored config changed since; long
+  output goes through `stream`, never printed at once),
+  `dns block [status|update|test <name> [network]]`
   (docs/dns-blocklists.md §6), `storage data [status|create [yes]|format [yes]]`
   (docs/data-partition.md), `reboot [default]` (`default`: a Pi started by tryboot boots the
   firmware's default next).

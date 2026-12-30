@@ -37,7 +37,7 @@ def target(c, *configs):
     """The target (a LeatOS disk bigger than the image) and the install image."""
     c.image(*configs)
     raw = f"{c.img}.raw"
-    tool("create", raw)
+    tool("create", raw, "--force")
     with open(f"{raw}.toml", "w") as f:
         f.write(f'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "{IMAGE}"\n\n[mgmt]\npassword_hash = "{HASH}"\n')
     tool("put", raw, "config", f"{raw}.toml")

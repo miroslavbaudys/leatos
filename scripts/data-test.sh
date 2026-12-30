@@ -121,7 +121,7 @@ stop() {
 
 echo "== 1. a data partition made by leatstore"
 IMG="$WORK/a.img"
-"$LEATSTORE" create "$IMG" --data-mib 32 >/dev/null
+"$LEATSTORE" create "$IMG" --data-mib 32 --force >/dev/null
 ID=$("$LEATSTORE" id "$IMG")
 boot normal "$IMG"
 expect_log "data partition found on the store's disk" "store at LBA .*; data partition p2 at LBA [0-9]*, 32 MiB, areas blocklst (2 x 7 MiB), log (ring 13 MiB), traffic (2 x 2 MiB)"
@@ -180,7 +180,7 @@ if [[ "$("$LEATSTORE" id "$IMG")" == "$ID" ]]; then pass "the store is unchanged
 
 echo "== 2. control: both header copies damaged"
 IMG="$WORK/b.img"
-"$LEATSTORE" create "$IMG" --data-mib 32 >/dev/null
+"$LEATSTORE" create "$IMG" --data-mib 32 --force >/dev/null
 LBA=$(p3_lba "$IMG")
 for s in 0 1; do printf 'X' | dd of="$IMG" bs=1 seek=$(((LBA + s) * 512 + 100)) conv=notrunc 2>/dev/null; done
 BEFORE=$(p3_hash "$IMG" "$LBA")
@@ -196,8 +196,8 @@ if [[ "$(p3_hash "$IMG" "$LBA")" == "$BEFORE" ]]; then pass "  ... its bytes unc
 
 echo "== 3. control: another store's data partition"
 IMG="$WORK/c.img"; OTHER="$WORK/d.img"
-"$LEATSTORE" create "$IMG" --data-mib 32 >/dev/null
-"$LEATSTORE" create "$OTHER" --data-mib 32 >/dev/null
+"$LEATSTORE" create "$IMG" --data-mib 32 --force >/dev/null
+"$LEATSTORE" create "$OTHER" --data-mib 32 --force >/dev/null
 LBA=$(p3_lba "$IMG")
 dd if="$OTHER" of="$IMG" bs=512 skip="$LBA" seek="$LBA" count="$P3_SECTORS" conv=notrunc 2>/dev/null
 OTHER_ID=$("$LEATSTORE" id "$OTHER")
@@ -213,7 +213,7 @@ mbr_hash() { dd if="$1" bs=512 count=1 2>/dev/null | shasum | cut -d' ' -f1; }
 
 echo "== 4. storage data create"
 IMG="$WORK/e.img"
-"$LEATSTORE" create "$IMG" --mib 17 >/dev/null
+"$LEATSTORE" create "$IMG" --mib 17 --force >/dev/null
 # Grow the disk to 64 MiB: free space from the store's end (17 MiB) on.
 dd if=/dev/zero of="$IMG" bs=1048576 seek=63 count=1 conv=notrunc 2>/dev/null
 ID=$("$LEATSTORE" id "$IMG")
@@ -248,7 +248,7 @@ if [[ "$("$LEATSTORE" id "$IMG")" == "$ID" ]]; then pass "  ... the store is unc
 
 echo "== 5. control: no free space"
 IMG="$WORK/f.img"
-"$LEATSTORE" create "$IMG" --mib 17 >/dev/null
+"$LEATSTORE" create "$IMG" --mib 17 --force >/dev/null
 BEFORE=$(mbr_hash "$IMG")
 boot full "$IMG"
 send "storage data create"
@@ -303,7 +303,7 @@ printf '0.0.0.0 ads.saved.example\n||tracker.saved.example^\n' >"$WORK/list.txt"
 blconfig() { printf 'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "10.31.0.1/24"\n\n[[dns.blocklist]]\nurl = "%s"\n' "$1" >"$WORK/bl.toml"; }
 for case in saved none other; do
   IMG="$WORK/bl-$case.img"
-  "$LEATSTORE" create "$IMG" --data-mib 32 >/dev/null
+  "$LEATSTORE" create "$IMG" --data-mib 32 --force >/dev/null
   blconfig "$LIST_URL"
   "$LEATSTORE" put "$IMG" config "$WORK/bl.toml" >/dev/null
   case $case in
@@ -350,7 +350,7 @@ post() { code -u "$AUTH" -X POST "$URL/api/storage/data/$1"; }
 status() { curl -s -m 10 -u "$AUTH" -o "$WORK/status" "$URL/api/status" || true; json "$WORK/status" "data.$1"; }
 check() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1 (want '$2', got '$3')"; fi; }
 IMG="$WORK/w.img"
-"$LEATSTORE" create "$IMG" --mib 17 >/dev/null
+"$LEATSTORE" create "$IMG" --mib 17 --force >/dev/null
 dd if=/dev/zero of="$IMG" bs=1048576 seek=63 count=1 conv=notrunc 2>/dev/null
 ID=$("$LEATSTORE" id "$IMG")
 BEFORE=$(mbr_hash "$IMG")

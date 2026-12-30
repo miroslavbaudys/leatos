@@ -35,6 +35,7 @@ use crate::{print, println, timer, wallclock};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use cli::{BlockArg, Command, LineEditor, LogArg, Output, StorageArg, Which};
 use qdisc::Qdisc as _;
@@ -50,6 +51,7 @@ const READ_BATCH: usize = 256;
 /// Bytes of long output (`log all`) written per step: about 45 ms at
 /// 115200 baud, so the services task and its core's watchdog keep running.
 const WRITE_CHUNK: usize = 512;
+const CTRL_C: u8 = 0x03;
 
 /// Work for the services task.
 pub enum CliAction {
@@ -70,9 +72,23 @@ pub struct Ctx<'a> {
     pub services: Option<&'a LanServices>,
 }
 
+/// Edits not saved yet.
+struct Pending {
+    config: schema::Config,
+    /// The stored config they were made on. Another one by the time of the
+    /// save (the web page's) would be undone by it: refused.
+    base: Arc<schema::Config>,
+}
+
+impl Pending {
+    fn outdated(&self) -> bool {
+        *config::base() != *self.base
+    }
+}
+
 pub struct Cli {
     ed: LineEditor,
-    pending: Option<schema::Config>,
+    pending: Option<Pending>,
     /// Finished lines not run yet (one at a time; held while a save runs).
     queued: VecDeque<String>,
     busy: bool,
@@ -84,6 +100,8 @@ pub struct Cli {
     prompted: bool,
     /// Long output still being written (text, bytes written).
     stream: Option<(String, usize)>,
+    /// Typed while it was: read after it.
+    ahead: VecDeque<u8>,
     wan: String,
 }
 
@@ -94,7 +112,7 @@ fn after(d: Duration) -> timer::Instant {
 impl Cli {
     pub fn new(has_store: bool) -> Self {
         Cli {
-            ed: LineEditor::new(),
+            ed: LineEditor::with_secrets(schema::may_hold_secret),
             pending: None,
             queued: VecDeque::new(),
             busy: false,
@@ -104,6 +122,7 @@ impl Cli {
             started: false,
             prompted: false,
             stream: None,
+            ahead: VecDeque::new(),
             wan: String::from("no lease"),
         }
     }
@@ -122,7 +141,7 @@ impl Cli {
     /// More to do right away (output to write, input to read): the
     /// services task yields and steps again.
     pub fn more(&self) -> bool {
-        !self.busy && (self.stream.is_some() || !self.queued.is_empty() || console::rx_pending())
+        !self.busy && (self.stream.is_some() || !self.queued.is_empty() || !self.ahead.is_empty() || console::rx_pending())
     }
 
     fn prompt(&mut self) {
@@ -179,7 +198,7 @@ impl Cli {
             if budget == 0 {
                 break;
             }
-            let Some(b) = console::read_byte() else { break };
+            let Some(b) = self.ahead.pop_front().or_else(console::read_byte) else { break };
             budget -= 1;
             for out in self.ed.feed(&[b]) {
                 match out {
@@ -199,8 +218,30 @@ impl Cli {
         None
     }
 
+    /// Ctrl-C while long output is being written: the rest of it goes, and
+    /// what was typed before the key.
+    fn stopped(&mut self) -> bool {
+        while self.ahead.len() < cli::MAX_LINE
+            && let Some(b) = console::read_byte()
+        {
+            self.ahead.push_back(b);
+        }
+        let Some(at) = self.ahead.iter().rposition(|&b| b == CTRL_C) else {
+            return false;
+        };
+        self.ahead.drain(..=at);
+        self.queued.clear();
+        self.stream = None;
+        println!("^C");
+        self.prompt();
+        true
+    }
+
     /// Write the next chunk of long output; true while some is left.
     fn write_stream(&mut self) -> bool {
+        if self.stream.is_some() && self.stopped() {
+            return true;
+        }
         let Some((text, done)) = self.stream.as_mut() else {
             return false;
         };
@@ -302,7 +343,7 @@ impl Cli {
         match cmd {
             Command::Help => println!("{}", cli::HELP),
             Command::Status => status(ctx, &self.wan),
-            Command::Leases => leases(ctx),
+            Command::Leases => self.stream = Some((leases(ctx), 0)),
             Command::Routes => routes(ctx),
             Command::Disk => crate::println!("{}", crate::disk_health::cli_text().trim_end()),
             Command::Storage(StorageArg::Status) => println!("{}", crate::datapart::cli_text()),
@@ -326,7 +367,7 @@ impl Cli {
                 let c = match w {
                     Which::Running => Some(config::get().as_ref().clone()),
                     Which::Stored => Some(config::base().as_ref().clone()),
-                    Which::Pending => self.pending.clone(),
+                    Which::Pending => self.pending.as_ref().map(|p| p.config.clone()),
                 };
                 match c {
                     Some(c) => {
@@ -335,9 +376,9 @@ impl Cli {
                             Which::Stored => &*alloc::format!("stored: {}", config::source()),
                             Which::Pending => "pending edit (config save to apply)",
                         };
-                        println!("# {what}");
                         // Secrets stay off the console (and its logs).
-                        print!("{}", c.without_secrets().to_toml());
+                        let text = alloc::format!("# {what}\n{}", c.without_secrets().to_toml());
+                        self.stream = Some((text, 0));
                     }
                     None => println!("no pending edit"),
                 }
@@ -347,19 +388,24 @@ impl Cli {
             Command::Diff => match &self.pending {
                 None => println!("no pending edit"),
                 Some(p) => {
-                    let d = schema::diff_lines(&config::base(), p);
+                    let mut out = String::new();
+                    if p.outdated() {
+                        let _ = writeln!(out, "# {OUTDATED}");
+                    }
+                    let d = schema::diff_lines(&p.base, &p.config);
                     if d.is_empty() {
-                        println!("no changes");
+                        out.push_str("no changes\n");
                     }
                     for l in d {
                         // `+ path = value`: secrets' values stay off the console.
                         let path = l[2..].split(" = ").next().unwrap_or("");
                         if schema::is_secret_path(path) {
-                            println!("{} {path} = (secret)", &l[..1]);
+                            let _ = writeln!(out, "{} {path} = (secret)", &l[..1]);
                         } else {
-                            println!("{l}");
+                            let _ = writeln!(out, "{l}");
                         }
                     }
+                    self.stream = Some((out, 0));
                 }
             },
             Command::Discard => {
@@ -391,11 +437,18 @@ impl Cli {
     }
 
     fn edit(&mut self, f: impl FnOnce(&schema::Config) -> Result<schema::Config, schema::Error>) {
-        let cur = self.pending.clone().unwrap_or_else(|| config::base().as_ref().clone());
-        match f(&cur) {
-            Ok(c) => {
-                let n = schema::diff_lines(&config::base(), &c).len();
-                self.pending = Some(c);
+        let (base, r) = match &self.pending {
+            Some(p) => (p.base.clone(), f(&p.config)),
+            None => {
+                let base = config::base();
+                let r = f(&base);
+                (base, r)
+            }
+        };
+        match r {
+            Ok(config) => {
+                let n = schema::diff_lines(&base, &config).len();
+                self.pending = Some(Pending { config, base });
                 println!("pending: {n} changed line(s) against the stored config (config diff, config save)");
             }
             Err(e) => println!("error: {e}"),
@@ -407,6 +460,11 @@ impl Cli {
             println!("no pending edit");
             return None;
         };
+        if p.outdated() {
+            println!("error: not saved: {OUTDATED}");
+            return None;
+        }
+        let p = &p.config;
         if let Err(issues) = p.validate().and_then(|()| {
             config::savable(p).map_err(|e| match e {
                 schema::Error::Invalid(v) => v,
@@ -432,6 +490,9 @@ impl Cli {
         Some(CliAction::Save(Box::new(p.clone())))
     }
 }
+
+const OUTDATED: &str = "the stored config changed since this edit began (the web page?), and saving would undo that: \
+    config discard, then edit again";
 
 fn dur(s: u64) -> String {
     let (d, h, m) = (s / 86400, s % 86400 / 3600, s % 3600 / 60);
@@ -813,16 +874,15 @@ fn routes(ctx: &Ctx) {
     }
 }
 
-fn leases(ctx: &Ctx) {
+fn leases(ctx: &Ctx) -> String {
     let (Some(svc), Some(sh)) = (ctx.services, ctx.sh) else {
-        println!("no LAN services");
-        return;
+        return String::from("no LAN services\n");
     };
+    let mut out = String::new();
     let now = timer::uptime().as_secs();
-    let mut n = 0;
     for (_, l, v6) in svc.leases_with_ipv6(sh, timer::uptime().as_millis() as u64) {
-        n += 1;
-        println!(
+        let _ = writeln!(
+            out,
             "{:<15} {}  {:<20} {} {}{}",
             l.ip,
             schema::Mac(l.mac),
@@ -833,12 +893,13 @@ fn leases(ctx: &Ctx) {
         );
         // The IPv6 addresses its MAC was seen at (neighbor discovery).
         for a in v6 {
-            println!("  {a}");
+            let _ = writeln!(out, "  {a}");
         }
     }
-    if n == 0 {
-        println!("no leases");
+    if out.is_empty() {
+        out.push_str("no leases\n");
     }
+    out
 }
 
 /// `log boot`: the boot log with a header (and its footer when lines did

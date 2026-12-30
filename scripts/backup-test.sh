@@ -140,9 +140,9 @@ public_key = "$PEER"
 preshared_key = "$PSK"
 allowed_ips = ["10.99.0.2/32"]
 TOML
-"$LEATSTORE" create "$WORK/from.img" --mib 32 >/dev/null
+"$LEATSTORE" create "$WORK/from.img" --mib 32 --force >/dev/null
 "$LEATSTORE" restore "$WORK/from.img" "$WORK/seed.toml" >/dev/null
-"$LEATSTORE" create "$WORK/to.img" --mib 32 >/dev/null
+"$LEATSTORE" create "$WORK/to.img" --mib 32 --force >/dev/null
 WANT="iot:a3:10.41.0.133:boiler lan:a1:10.40.0.120:laptop lan:a2:10.40.0.10:nas"
 
 echo "== backup ($FROM)"
@@ -215,12 +215,12 @@ check "  ... for good" "null 0" "$(status trial) $(record "$WORK/to.img" | cut -
 stop
 
 echo "== controls"
-"$LEATSTORE" create "$WORK/old.img" --mib 32 >/dev/null
+"$LEATSTORE" create "$WORK/old.img" --mib 32 --force >/dev/null
 boot "$TO" "$WORK/old.img" old 52:54:00:00:00:77 "restore_hold=0"
 check "control: a config.toml import makes another WireGuard key, and says so" "200 yes" \
   "$(post "$WORK/config.toml" /api/config) $([[ "$(json "$WORK/resp" new_wireguard_key)" == *= ]] && echo yes || echo no)"
 stop
-"$LEATSTORE" create "$WORK/old.img" --mib 32 >/dev/null
+"$LEATSTORE" create "$WORK/old.img" --mib 32 --force >/dev/null
 boot "$TO" "$WORK/old.img" hold 52:54:00:00:00:77 "restore_hold=0"
 post "$WORK/backup.toml" "/api/restore?then=poweroff" >/dev/null
 for _ in $(seq 1 30); do kill -0 "$QPID" 2>/dev/null || break; sleep 1; done

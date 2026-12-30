@@ -46,7 +46,7 @@ class Case:
 
     def image(self, *configs, data=True):
         """A store with these configs, in this order, after `lan`'s network."""
-        tool("create", self.img, *(["--data-mib", "32"] if data else []))
+        tool("create", self.img, "--force", *(["--data-mib", "32"] if data else []))
         for i, extra in enumerate(configs):
             with open(f"{self.img}.toml", "w") as f:
                 f.write(f'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "10.2{i}.0.1/24"\n{extra}')

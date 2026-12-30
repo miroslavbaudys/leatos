@@ -93,6 +93,8 @@ Ports are taken in order: the first network card is `wan0`, the next ones `lan0`
 
 From disks and images: `leatstore backup IMG OUT`, `leatstore restore IMG FILE` (the derived ULA
 prefix is not known there), and `scripts/build-image.sh --backup FILE` for a new image or installer.
+A restore keeps what §3 keeps: the store's UniFi keys and, without one in the backup, its web
+password. A backup holds the confirmed config, not an unconfirmed trial.
 
 ## 5. Tests
 `scripts/backup-test.sh` (docs/lab-tests.md), host tests in `crates/backup` and `leatstore`,

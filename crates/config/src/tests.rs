@@ -3736,3 +3736,23 @@ fn wifi_on_no_access_point_is_not_saved() {
         assert_eq!(on(&format!("devices = [{d}]")), ["unifi.wifi[0].devices"], "{d}");
     }
 }
+
+#[test]
+fn every_secret_setting_is_one_the_console_history_leaves_out() {
+    for path in [
+        "wan.pppoe.password",
+        "mgmt.password",
+        "mgmt.password_hash",
+        "wireguard.private_key",
+        "wireguard.peer.phone.preshared_key",
+        "unifi.ssh_password",
+        "unifi.ssh_password_hash",
+        "unifi.mesh.password",
+        "unifi.wifi.home.password",
+    ] {
+        assert!(is_secret_path(path), "{path}");
+        assert!(may_hold_secret(&format!("config set {path} = \"x\"")), "{path}");
+    }
+    assert!(may_hold_secret("config set wireguard = { Private_Key = \"x\" }"));
+    assert!(!may_hold_secret("config set dns.cache_entries = 5"));
+}

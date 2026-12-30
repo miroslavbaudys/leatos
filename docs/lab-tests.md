@@ -847,7 +847,10 @@ direction moved under 1 Mbit/s.
   verdict line with `QEMU_STORE_BUS=ahci`, else "no health data". `dns block`: the save also
   sets `dns.block.deny`; `dns block test` names the entry, "not blocked" for another name, an
   unknown network refused, the status line, `update` without lists (`CLI_TEST_SKIP_SAVE=1`:
-  these fail too).
+  these fail too). Ctrl-C typed right after `log boot`, `leases`, `config show`, `config diff`:
+  their end is not printed (each first in full, as the control). A password typed in `config set`
+  does not come back with Up, the line after it does. A save on the web page during an edit here:
+  `config save` is refused and the page's setting stays; done again, both are stored.
 - `scripts/pppoe-test.sh` (also `LEATOS_ARCH=x86_64`): the ISP VM as a PPPoE-only AC, the router
   driven over the CLI: DHCP → PPPoE live (password never printed), PADT at reboot + PPPoE from the
   store, `wan.vlan` changed with the session up (the ISP must see it end, on the old VLAN, within

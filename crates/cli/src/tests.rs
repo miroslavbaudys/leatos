@@ -179,3 +179,16 @@ fn storage_commands() {
     assert_eq!(parse("storage data create y"), usage);
     assert_eq!(parse("storage data format yes now"), usage);
 }
+
+#[test]
+fn a_line_with_a_secret_is_not_in_the_history() {
+    let mut e = LineEditor::with_secrets(|l| l.contains("password"));
+    let lines = |out: Vec<Output>| out.into_iter().filter(|o| matches!(o, Output::Line(_))).collect::<Vec<_>>();
+    assert_eq!(lines(e.feed(b"status\r")), [Output::Line("status".into())]);
+    // It still runs.
+    assert_eq!(lines(e.feed(b"set password=x\r")), [Output::Line("set password=x".into())]);
+    e.feed(b"\x1b[A");
+    assert_eq!(e.current(), "status");
+    e.feed(b"\x1b[A");
+    assert_eq!(e.current(), "status");
+}
