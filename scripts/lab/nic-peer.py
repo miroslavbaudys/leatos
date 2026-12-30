@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""nic-peer.py LAN_PORT WAN_PORT CONSOLE_LOG STALL: hosts on both wires of scripts/nic-test.sh
+"""nic-peer.py LAN_PORT WAN_PORT CONSOLE_LOG STALL RESETS: hosts on both wires of scripts/nic-test.sh
 (QEMU_NET=lab, raw frames). The LAN host pings the router and uploads through it for 12 s, while each
-port's card stops sending after STALL frames. Prints [PASS] / [FAIL]; exit code 1 with a FAIL, 2 when
+port's card stops sending after STALL frames and its first RESETS resets do not finish. Prints [PASS] / [FAIL]; exit code 1 with a FAIL, 2 when
 the cards did not stop."""
 import ipaddress, select, socket, struct, sys, time
 
 lan_port, wan_port, log, stall = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], int(sys.argv[4])
-SECONDS = 12
+resets = int(sys.argv[5])
+SECONDS = 20 if resets else 12
+# Noticed within 2 s; then the retries, 2 and 4 s after a failed reset.
+LONGEST = 3.5 + sum(2 ** (n + 1) for n in range(resets)) if resets < 5 else SECONDS
 ip = lambda a: ipaddress.ip_address(a).packed
 HOST, FAR = b"\2\0\0\0\0\x50", b"\2\0\0\0\0\x09"
 
@@ -94,6 +97,7 @@ while (now := time.monotonic()) - start < SECONDS:
 seen(time.monotonic() + 0.5, got)
 
 rc = 0
+text = open(log, "rb").read().decode("latin-1")
 
 
 def check(name, ok, why):
@@ -101,6 +105,17 @@ def check(name, ok, why):
     rc = rc or (0 if ok else 1)
     print("  [%s] %s (%s)" % ("PASS" if ok else "FAIL", name, why), flush=True)
 
+
+if resets >= 5:
+    # A card that stays broken.
+    n = text.count("TX made no progress")
+    if n == 0 or any(t > start + SECONDS - 3 for _, t in got["pings"]):
+        print("  [INVALID] the cards still send (%d lines)" % n)
+        sys.exit(2)
+    n = text.count("reset did not finish")
+    check("two dead cards: few lines in the log", 2 <= n <= 8, "%d in %d s" % (n, SECONDS))
+    check("  ... none says restarted", ": restarted" not in text and "restarted after" not in text, [l for l in text.splitlines() if "restarted" in l][:1])
+    sys.exit(rc)
 
 for what, port in (("pings", "lan"), ("upload", "wan")):
     times = [start] + [t for _, t in got[what]] + [time.monotonic()]
@@ -111,10 +126,13 @@ for what, port in (("pings", "lan"), ("upload", "wan")):
     if gap < 0.5 or len(got[what]) < stall // 4:
         print("  [INVALID] %s: the card did not stop (longest gap %.2f s, %d answers)" % (what, gap, len(got[what])))
         sys.exit(2)
-    check("%s: %s sends again after its card stopped" % (what, port), len(ok) > 0.95 * len(last) and gap < 3.5, "gap %.1f s, %d of the last %d arrived" % (gap, len(ok), len(last)))
+    check("%s: %s sends again after its card stopped" % (what, port), len(ok) > 0.95 * len(last) and gap < LONGEST, "gap %.1f s, %d of the last %d arrived" % (gap, len(ok), len(last)))
     if ok:
         delay = sorted(back[n] - sent[what][n] for n in ok)[len(ok) * 9 // 10]
         check("  ... as fast as before: interrupts work", delay < 0.1, "9 of 10 within %.1f ms" % (delay * 1000))
-lines = open(log, "rb").read().count(b"TX made no progress")
+lines = text.count("TX made no progress")
 check("the router says so, once per card", lines == 2, "%d lines" % lines)
+if resets:
+    n = text.count("restarted after %d failed tries" % resets)
+    check("  ... and when the restart worked", n == 2, "%d lines" % n)
 sys.exit(rc)

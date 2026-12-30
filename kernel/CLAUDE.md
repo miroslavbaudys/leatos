@@ -221,10 +221,12 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   round). igb, genet, rtl8168: `check_tx` once a second (`nic_common::TxWatch`), frames in flight and
   none sent with the link up → a line in the log and a restart (`Stats::tx_restarts`, whose change
   makes the link poll wake the sender). igb resets the card (link down for seconds), genet restarts
-  only its TX DMA. Test options `igb_tx_stall=`, `igb_tx_watch=0` (`scripts/nic-test.sh`).
+  only its TX DMA. A reset that does not finish: again after 2, 4 … 64 s (`nic_common::Retry`; igb,
+  rtl8168). Test options `igb_reset_fails=`, `igb_tx_stall=`, `igb_tx_watch=0` (`scripts/nic-test.sh`).
 - `rtl8168.rs`: Realtek RTL8111H (docs/realtek-nic.md; registers in `crates/rtl8168`), other chips
   of PCI ID 10ec:8168 refused by version. No tail register: `OWN` written last, one `TX_POLL`
-  doorbell per batch, rung again by `reap_tx` while frames are left (it can be lost). `TX_CONFIG`
+  doorbell per batch, rung again by `reap_tx` while frames are left (it can be lost;
+  `Nic::tx_look_in` brings the sender back). `TX_CONFIG`
   bit 7 must stay set, or the sender gets stuck under load; PCIe read requests set to 4096 (512
   after a reset: sending stops at 882 Mbit/s). One vector; MSI-X masked and cleared
   in one write (`ack_interrupt`); `unmask_irq` checks the rings, then unmasks (a latched cause

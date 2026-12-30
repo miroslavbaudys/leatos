@@ -136,3 +136,24 @@ fn a_failed_read_is_no_speed() {
         }
     }
 }
+
+#[test]
+fn a_reset_that_fails_is_tried_less_and_less() {
+    let mut r = Retry::default();
+    assert!(!r.due() && !r.pending());
+    let (mut tries, mut lines) = (Vec::new(), u32::from(r.failed().is_some()));
+    for s in 1..=3600 {
+        if r.due() {
+            tries.push(s);
+            lines += u32::from(r.failed().is_some());
+        }
+    }
+    assert_eq!(tries[..7], [2, 6, 14, 30, 62, 126, 190]);
+    // An hour: held up for 6 s in all, 6 lines.
+    assert_eq!((tries.len(), lines), (60, 6));
+    assert_eq!(r.done(), 61);
+    assert!(!r.pending() && !r.due());
+    // The next one starts from the beginning.
+    r.failed();
+    assert_eq!([r.due(), r.due()], [false, true]);
+}

@@ -234,6 +234,45 @@ pub fn missed_since(dword: u32, last: u16) -> (u16, u16) {
     (now.wrapping_sub(last), now)
 }
 
+/// When to ring the TX doorbell again. It can be lost when it is rung while
+/// the chip finishes the frames before, and the new ones then wait with
+/// nothing in progress and no interrupt to come. Times in ticks of any clock.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Doorbell {
+    rung: u64,
+    /// Rung again since a frame completed, as time had passed.
+    again: u8,
+}
+
+impl Doorbell {
+    /// So often a look at the ring is asked for ([`Self::look_in`]) with no
+    /// frame completed; without a link none ever is.
+    const LOOKS: u8 = 3;
+
+    pub fn rang(&mut self, now: u64) {
+        self.rung = now;
+    }
+
+    /// A frame completed.
+    pub fn progress(&mut self) {
+        self.again = 0;
+    }
+
+    /// The ring was looked at and frames are left; `progress`: behind one that
+    /// completed. Ring again? Else once `after` ticks have passed.
+    pub fn ring_again(&mut self, now: u64, after: u64, progress: bool) -> bool {
+        let late = !progress && now.wrapping_sub(self.rung) >= after;
+        self.again = self.again.saturating_add(u8::from(late));
+        progress || late
+    }
+
+    /// Frames are in flight: look at the ring again in so many ticks at the
+    /// latest. `None`: that did not help, the check once a second is enough.
+    pub fn look_in(&self, now: u64, after: u64) -> Option<u64> {
+        (self.again < Self::LOOKS).then(|| after.saturating_sub(now.wrapping_sub(self.rung)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,5 +347,52 @@ mod tests {
     fn missed_wraps() {
         assert_eq!(missed_since(0xabcd_0005, 2), (3, 5));
         assert_eq!(missed_since(1, 0xffff), (2, 1));
+    }
+
+    /// Ticks until a frame whose doorbell was lost is rung for again, the
+    /// interrupt of the frame before it `irq` ticks after it was queued
+    /// (`None`: reaped already). `looks`: the sender comes back by itself.
+    fn lost_for(irq: Option<u64>, looks: bool) -> u64 {
+        const AFTER: u64 = 100;
+        let mut d = Doorbell::default();
+        d.rang(1000);
+        // Woken by that interrupt, by its own time, or once a second.
+        let mut now = 1000;
+        for i in 0..10 {
+            let sleep = d.look_in(now, AFTER).filter(|_| looks).unwrap_or(1_000_000);
+            now += if i == 0 { irq.map_or(sleep, |t| sleep.min(t)) } else { sleep };
+            if d.ring_again(now, AFTER, false) {
+                return now - 1000;
+            }
+        }
+        panic!("never")
+    }
+
+    #[test]
+    fn a_lost_doorbell_does_not_wait_for_the_next_packet() {
+        assert_eq!([None, Some(20), Some(150)].map(|irq| lost_for(irq, true)), [100; 3]);
+        // As it was: only what else woke the sender made it look.
+        assert_eq!(lost_for(Some(20), false), 1_000_020);
+    }
+
+    #[test]
+    fn without_a_link_the_sender_sleeps() {
+        let mut d = Doorbell::default();
+        let mut looks = 0;
+        let mut now = 0;
+        d.rang(now);
+        while let Some(t) = d.look_in(now, 100) {
+            now += t;
+            assert!(d.ring_again(now, 100, false));
+            d.rang(now);
+            looks += 1;
+            assert!(looks < 100);
+        }
+        // More frames queued: still none. One sent: from the start.
+        d.rang(now + 5);
+        assert_eq!((looks, d.look_in(now + 5, 100)), (3, None));
+        d.progress();
+        assert_eq!(d.look_in(now + 5, 100), Some(100));
+        assert!(d.ring_again(now + 6, 100, true), "behind a completed one: at once");
     }
 }

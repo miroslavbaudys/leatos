@@ -874,7 +874,10 @@ direction moved under 1 Mbit/s.
   be noticed, restarted and send again within 3.5 s, as fast as before (so its interrupts work too),
   with one line in the log. INVALID when a card did not stop. Negative control `NIC_TEST_WATCH=0`:
   no check, both stay silent, FAIL. 2026-12-29: silent for 1.2 to 1.6 s in QEMU; on a real card
-  the link takes some seconds more to come back. Not covered: the Realtek card's and the Pi's own
+  the link takes some seconds more to come back. `NIC_TEST_RESETS=2`: the first two resets do not
+  finish, the ports send again after the third (tried 2 and 4 s apart). `NIC_TEST_RESETS=1000`: a
+  dead card gets few tries and at most 4 log lines in 20 s, none of them "restarted" (the code
+  before 2026-12-30's fix: 37 lines for two cards). Not covered: the Realtek card's and the Pi's own
   port's restart (no QEMU model).
 - `scripts/datapath-test.sh` (four cores by default; also `LEATOS_ARCH=x86_64`, `QEMU_NIC=igb`):
   what the datapath may let through for a moment, on the wire (`scripts/lab/datapath-peer.py`). A

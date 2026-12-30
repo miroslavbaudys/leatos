@@ -354,13 +354,13 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   offsets, inbound / outbound window and root port values, which functions config space may be
   asked for (others hang the controller). No fuzz target: its input is the device tree's windows.
 - `nic-common`: what the Ethernet drivers decide alike: `poll` (descriptors per round, dropped ones
-  count), `TxWatch` (a transmitter that stopped), `DropCounter` (clears or wraps), `bcm_link` (a
-  Broadcom PHY's link and speed, `None` = not known now). No fuzz target: every PHY status value is
-  a host test.
+  count), `TxWatch` (a transmitter that stopped), `Retry` (a failed restart, tried less and less),
+  `DropCounter` (clears or wraps), `bcm_link` (a Broadcom PHY's link and speed, `None` = not known
+  now). No fuzz target: every PHY status value is a host test.
 - `rtl8168`: the Realtek RTL8111H (`kernel/src/drivers/rtl8168.rs`, docs/realtek-nic.md): register
   offsets and bits, `model` (version check), descriptor words (`rx_give`, `tx_give`, `rx_frame` =
   a length only for a whole, good frame that fits), PHY access words, link byte, missed-frame
-  count; fuzz target `rtl8168`.
+  count, `Doorbell` (when to ring again, when to look); fuzz target `rtl8168`.
 - `ps2-kbd`: PS/2 scan codes (set 1) to the bytes a serial terminal sends (US layout, Shift,
   Caps Lock, Ctrl-letter, arrows / Home / End / Delete as VT100 sequences, keypad with Num Lock);
   the kernel's `arch::kbd`; fuzz target `ps2_kbd`.

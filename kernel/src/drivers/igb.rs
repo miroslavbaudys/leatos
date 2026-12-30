@@ -44,7 +44,7 @@ use crate::pci::PciDevice;
 use crate::{arch, println, timer};
 use alloc::boxed::Box;
 use core::time::Duration;
-use nic_common::{DropCounter, TxWatch};
+use nic_common::{DropCounter, Retry, TxWatch};
 
 /// RX descriptors. One is always held back (`RDT` never reaches `RDH`), so
 /// the device owns at most `RX_RING - 1` buffers. Sized for RX moderation:
@@ -244,13 +244,15 @@ pub struct Igb {
     /// `RQDPC0`'s readings.
     ring_drops: DropCounter,
     tx_watch: TxWatch,
-    /// [`Self::restart`] did not finish: again at the next check.
-    restart_failed: bool,
+    /// [`Self::restart`] did not finish: again later.
+    retry: Retry,
     /// [`Self::enable_irq`] ran: a restart sets the interrupts up again.
     irq_on: bool,
     /// Test: after this many frames `TDT` is no longer written, until a
     /// restart (`igb_tx_stall=`).
     stall_after: Option<u64>,
+    /// Test: so many restarts to come fail (`igb_reset_fails=`).
+    reset_fails: u32,
     pub model: &'static str,
     pub stats: Stats,
 }
@@ -296,9 +298,10 @@ impl Igb {
             tx_itr_us: 0,
             ring_drops: DropCounter::new(false, 0),
             tx_watch: TxWatch::default(),
-            restart_failed: false,
+            retry: Retry::default(),
             irq_on: false,
             stall_after: crate::config::igb_tx_stall(),
+            reset_fails: crate::config::igb_reset_fails(),
             model,
             stats: Stats::default(),
         };
@@ -323,13 +326,17 @@ impl Igb {
     /// same buffers. Frames in flight, sent or received, are lost. Blocks
     /// for some 20 ms (the reset); the link then takes its few seconds to
     /// come back, as after a boot.
-    fn restart(&mut self) {
+    /// `false`: it did not work ([`Self::retry`]).
+    fn restart(&mut self) -> bool {
         self.update_stats();
-        self.restart_failed = true;
-        if self.reset().is_err() {
+        let fails = self.reset_fails > 0;
+        self.reset_fails = self.reset_fails.saturating_sub(1);
+        if fails || self.reset().is_err() {
             // It may still use the buffers: leave them to it.
-            println!("  igb             : reset did not finish");
-            return;
+            if let Some(n) = self.retry.failed() {
+                println!("  igb             : reset did not finish, trying again later ({n})");
+            }
+            return false;
         }
         for slot in self.tx_slots.iter_mut() {
             *slot = None;
@@ -341,32 +348,39 @@ impl Igb {
         let _ = self.read_mac(); // accept its address again
         self.power_up_phy(); // the reset took the link down
         if let Err(e) = self.setup_rx().and_then(|()| self.setup_tx()) {
-            println!("  igb             : restart failed: {e:?}");
-            return;
+            if let Some(n) = self.retry.failed() {
+                println!("  igb             : restart failed: {e:?}, trying again later ({n})");
+            }
+            return false;
         }
         if self.irq_on {
             self.enable_irq(self.tx_vector, self.itr_us, self.tx_itr_us);
         }
         self.stall_after = None;
-        self.restart_failed = false;
+        let failed = self.retry.done();
+        if failed > 0 {
+            println!("  igb             : restarted after {failed} failed tries");
+        }
         self.stats.tx_restarts += 1;
+        true
     }
 
     /// Frames in flight that made no progress since the last call, with
     /// the link up: say so and restart the controller.
     fn check_tx(&mut self, link_up: bool) {
         self.reap_tx();
-        let waiting = link_up && self.tx_inflight() > 0;
-        if self.tx_watch.stuck(waiting) && crate::config::igb_tx_watch() {
-            if let Some(n) = self.tx_watch.report() {
-                println!(
-                    "  igb             : TX made no progress for a second, {} frames lost: restarted ({n})",
-                    self.tx_inflight()
-                );
+        if self.retry.pending() {
+            if self.retry.due() {
+                self.restart();
             }
-            self.restart();
-        } else if self.restart_failed {
-            self.restart();
+            return;
+        }
+        let frames = self.tx_inflight();
+        if self.tx_watch.stuck(link_up && frames > 0) && crate::config::igb_tx_watch() {
+            let what = if self.restart() { "restarted" } else { "not restarted" };
+            if let Some(n) = self.tx_watch.report() {
+                println!("  igb             : TX made no progress for a second, {frames} frames lost: {what} ({n})");
+            }
         }
     }
 

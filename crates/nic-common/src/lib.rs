@@ -1,7 +1,7 @@
 //! What the Ethernet drivers (`kernel/src/drivers/{igb,genet,rtl8168}.rs`)
 //! decide alike, without their registers: how much one poll takes off a
-//! ring ([`poll`]), when a transmitter is stuck ([`TxWatch`]), what a drop
-//! counter's reading adds ([`DropCounter`]) and what a Broadcom PHY says
+//! ring ([`poll`]), when a transmitter is stuck ([`TxWatch`]), when to try a
+//! failed restart again ([`Retry`]), what a drop counter's reading adds ([`DropCounter`]) and what a Broadcom PHY says
 //! about its link ([`bcm_link`]). Sans-IO.
 
 #![no_std]
@@ -72,6 +72,42 @@ impl TxWatch {
     /// 4th, 8th … time, so a broken card does not fill it.
     pub fn report(&self) -> Option<u32> {
         self.stalls.is_power_of_two().then_some(self.stalls)
+    }
+}
+
+/// Restarts of a device whose reset does not finish: each try holds the
+/// NIC's lock for up to 0.1 s, and with it the datapath. 2 s after the first
+/// failure, then twice as long each time, up to 64 s.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Retry {
+    failed: u32,
+    /// Calls of [`Self::due`] until the next try.
+    wait: u32,
+}
+
+impl Retry {
+    /// The last restart failed.
+    pub fn pending(&self) -> bool {
+        self.failed > 0
+    }
+
+    /// Asked once a second: try again now?
+    pub fn due(&mut self) -> bool {
+        self.wait = self.wait.saturating_sub(1);
+        self.pending() && self.wait == 0
+    }
+
+    /// The restart did not finish. How many in a row, if worth a line in the
+    /// log: the 1st, 2nd, 4th, 8th …
+    pub fn failed(&mut self) -> Option<u32> {
+        self.failed = self.failed.saturating_add(1);
+        self.wait = 1 << self.failed.min(6);
+        self.failed.is_power_of_two().then_some(self.failed)
+    }
+
+    /// It did: the failed tries before it.
+    pub fn done(&mut self) -> u32 {
+        core::mem::take(self).failed
     }
 }
 

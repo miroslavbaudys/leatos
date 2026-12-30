@@ -11,7 +11,8 @@
 //! **The doorbell can be lost** when it is rung while the chip finishes
 //! the frames before: the new ones then wait with nothing in progress.
 //! [`Rtl8168::reap_tx`] rings again for frames left behind a completed
-//! one, or after [`REKICK`], and TX completions interrupt, so that it runs.
+//! one, or after [`REKICK`]; TX completions interrupt and the sender comes
+//! back by then ([`Rtl8168::tx_look_in`]), so that it runs.
 //! A ring that still makes no progress for a second is reported, and the
 //! chip restarted ([`Rtl8168::link_changed`]).
 //!
@@ -44,10 +45,10 @@ use crate::mmio::Region;
 use crate::net::packet::{PacketBuf, RX_AREA};
 use crate::pci::{Pci, PciDevice};
 use crate::{arch, println, timer};
-use ::rtl8168::{self as chip, DESC_LEN, DESC_OWN, Rx, reg};
+use ::rtl8168::{self as chip, DESC_LEN, DESC_OWN, Doorbell, Rx, reg};
 use alloc::boxed::Box;
 use core::time::Duration;
-use nic_common::TxWatch;
+use nic_common::{Retry, TxWatch};
 
 const RX_RING: usize = 256;
 /// In practice the byte limit binds first.
@@ -114,10 +115,12 @@ pub struct Rtl8168 {
     tx_inflight_bytes: usize,
     /// Frames given to the chip since the last doorbell.
     tx_unkicked: bool,
-    /// `timer::ticks` at the last doorbell.
-    tx_kicked_at: u64,
+    /// In `timer::ticks`.
+    doorbell: Doorbell,
     /// For [`Self::check_tx`].
     tx_watch: TxWatch,
+    /// [`Self::restart`] did not finish: again later.
+    retry: Retry,
     mac: [u8; 6],
     link_reported: Option<(bool, u32, bool)>,
     /// With MSI-X: masked since the last interrupt ([`Self::unmask_irq`]),
@@ -208,8 +211,9 @@ impl Rtl8168 {
             tx_clean: 0,
             tx_inflight_bytes: 0,
             tx_unkicked: false,
-            tx_kicked_at: 0,
+            doorbell: Doorbell::default(),
             tx_watch: TxWatch::default(),
+            retry: Retry::default(),
             mac: [0; 6],
             link_reported: None,
             masked: false,
@@ -276,12 +280,15 @@ impl Rtl8168 {
     /// with the same RX buffers. Frames in flight, sent or received, are
     /// lost. Runs in the datapath, so it does only what is needed: a reset
     /// clears the enable bits and the chip's place in the rings, every
-    /// other register keeps its value.
-    fn restart(&mut self) {
+    /// other register keeps its value. `false`: it did not work
+    /// ([`Self::retry`]).
+    fn restart(&mut self) -> bool {
         if !self.reset() {
             // It may still use the buffers: leave them to it.
-            println!("  rtl8168         : reset did not finish");
-            return;
+            if let Some(n) = self.retry.failed() {
+                println!("  rtl8168         : reset did not finish, trying again later ({n})");
+            }
+            return false;
         }
         for i in 0..TX_RING {
             self.tx_ring.write32(i * DESC_LEN, 0);
@@ -290,6 +297,7 @@ impl Rtl8168 {
         (self.tx_next, self.tx_clean, self.tx_inflight_bytes) = (0, 0, 0);
         self.tx_unkicked = false;
         self.tx_watch.restarted();
+        self.doorbell.progress();
         for i in 0..RX_RING {
             if let Some(buf) = self.rx_slots[i].take() {
                 self.give_rx(i, buf);
@@ -298,6 +306,11 @@ impl Rtl8168 {
         self.rx_next = 0;
         arch::cpu::dma_barrier(); // the rings before the chip runs
         self.regs.write8(reg::COMMAND, chip::CMD_ENABLE);
+        let failed = self.retry.done();
+        if failed > 0 {
+            println!("  rtl8168         : restarted after {failed} failed tries");
+        }
+        true
     }
 
     fn phy_read(&mut self, phy_reg: u8) -> Option<u16> {
@@ -379,14 +392,19 @@ impl Rtl8168 {
 
     /// Restart the chip if it switched itself off (module docs).
     fn keep_enabled(&mut self) {
-        if self.regs.read8(reg::COMMAND) & chip::CMD_ENABLE != chip::CMD_ENABLE {
+        if self.retry.pending() {
+            return; // `link_changed` tries again
+        }
+        if self.regs.read8(reg::COMMAND) & chip::CMD_ENABLE != chip::CMD_ENABLE && self.restart() {
             self.switched_off += 1;
-            self.restart();
         }
     }
 
     /// The link state, if it changed since the last call (once a second).
     pub fn link_changed(&mut self) -> Option<(bool, u32, bool)> {
+        if self.retry.due() && self.restart() {
+            self.stats.tx_restarts += 1;
+        }
         self.keep_enabled();
         if self.switched_off != self.switched_off_logged {
             println!("  rtl8168         : restarted after a PHY change ({})", self.switched_off);
@@ -404,16 +422,14 @@ impl Rtl8168 {
     /// the link up: say so (it should never happen) and restart the chip.
     fn check_tx(&mut self, link_up: bool) {
         self.reap_tx();
-        let waiting = link_up && self.tx_inflight() > 0;
-        if self.tx_watch.stuck(waiting) {
+        let frames = self.tx_inflight();
+        if !self.retry.pending() && self.tx_watch.stuck(link_up && frames > 0) {
+            let ok = self.restart();
+            self.stats.tx_restarts += u64::from(ok);
+            let what = if ok { "restarted" } else { "not restarted" };
             if let Some(n) = self.tx_watch.report() {
-                println!(
-                    "  rtl8168         : TX made no progress for a second, {} frames lost: restarted ({n})",
-                    self.tx_inflight()
-                );
+                println!("  rtl8168         : TX made no progress for a second, {frames} frames lost: {what} ({n})");
             }
-            self.restart();
-            self.stats.tx_restarts += 1;
         }
     }
 
@@ -542,9 +558,8 @@ impl Rtl8168 {
         while self.tx_clean != self.tx_next {
             let i = self.tx_clean;
             if self.tx_ring.read32(i * DESC_LEN) & DESC_OWN != 0 {
-                if self.tx_watch.completed() != before
-                    || timer::ticks().wrapping_sub(self.tx_kicked_at) > timer::duration_to_ticks(REKICK)
-                {
+                let progress = self.tx_watch.completed() != before;
+                if self.doorbell.ring_again(timer::ticks(), timer::duration_to_ticks(REKICK), progress) {
                     self.tx_unkicked = true;
                     self.kick_tx();
                 }
@@ -555,8 +570,18 @@ impl Rtl8168 {
             self.tx_inflight_bytes -= buf.len();
             self.tx_clean = (i + 1) % TX_RING;
             self.tx_watch.complete();
+            self.doorbell.progress();
             // `buf` drops here and returns to the pool.
         }
+    }
+
+    /// When to call [`Self::reap_tx`] at the latest, although nothing may
+    /// interrupt: the doorbell for the frames in flight can have been lost.
+    pub fn tx_look_in(&self) -> Option<Duration> {
+        if self.tx_inflight() == 0 {
+            return None;
+        }
+        self.doorbell.look_in(timer::ticks(), timer::duration_to_ticks(REKICK)).map(timer::ticks_to_duration)
     }
 
     fn tx_inflight(&self) -> usize {
@@ -602,7 +627,7 @@ impl Rtl8168 {
             arch::cpu::dma_barrier(); // descriptors before the doorbell
             self.regs.write8(reg::TX_POLL, chip::TX_POLL_NORMAL);
             self.tx_unkicked = false;
-            self.tx_kicked_at = timer::ticks();
+            self.doorbell.rang(timer::ticks());
         }
     }
 }
@@ -611,7 +636,10 @@ impl Drop for Rtl8168 {
     /// Stop DMA before the fields drop (slot buffers return to the pool).
     fn drop(&mut self) {
         if !self.stop() {
-            println!("  rtl8168         : did not stop in time");
+            println!("  rtl8168         : did not stop in time: its buffers are not used again");
+            for slot in self.rx_slots.iter_mut().chain(self.tx_slots.iter_mut()) {
+                core::mem::forget(slot.take());
+            }
         }
     }
 }

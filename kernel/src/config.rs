@@ -1201,6 +1201,12 @@ pub fn igb_tx_stall() -> Option<u64> {
     arg_u64(bootargs(), "igb_tx_stall")
 }
 
+/// `igb_reset_fails=N`: the first N resets that should restart an igb port
+/// do not finish (a test of its retries).
+pub fn igb_reset_fails() -> u32 {
+    arg_u64(bootargs(), "igb_reset_fails").unwrap_or(0) as u32
+}
+
 /// `igb_tx_watch=0`: a stuck igb port is not restarted (that test's
 /// negative control).
 pub fn igb_tx_watch() -> bool {

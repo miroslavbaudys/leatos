@@ -117,10 +117,13 @@ and the counter block (length below the FCS, over the buffer, a frame without st
 - **Rings:** RX 256, TX 64, one queue each. In-flight byte limit of `DEFAULT_TX_BYTE_LIMIT`
   (8 × 1514) as igb: that limit, not the ring, is what keeps the queue in CAKE.
 - **TX:** `transmit` fills the descriptor, `kick_tx` rings once per batch. `reap_tx` rings again
-  for frames left behind a completed one, or 100 µs after the last time.
+  for frames left behind a completed one, or 100 µs after the last time; the sender comes back by
+  then (`tx_look_in`), at most 3 times without a completed frame (no link).
 - **Restart:** `keep_enabled` (when an interrupt reports a link change, and once a second) looks
   whether the chip switched itself off; then it resets it, refreshes both rings in memory and
   enables it again: one register read. Nothing cheaper works (§10). Frames in flight are lost.
+  A reset that does not finish (0.1 s with the port locked) is tried again after 2, 4 … 64 s.
+- **`Drop`** of a chip that does not stop keeps its packet buffers for good: it may still write.
 - **RX:** one buffer per frame; a frame that spans descriptors is dropped up to and including its
   end (igb's `rx_discard`). If the pool is empty the buffer is reused and the frame dropped.
 - **Interrupts:** one vector. The chip does not mask itself when it fires, so `ack_interrupt` masks
@@ -265,6 +268,14 @@ The same set-up, the CM4 as the client behind the NAT, Linux's PHY patch on the 
 - **Watchdog:** a `fault-hang` build with QEMU's i6300esb was reset 4 times in a row, and each next
   boot started the chip, which was still running. It hangs before the link is up; the link's return
   after such a reset is shown by the VM resets above.
+
+### The sender comes back by itself (2026-12-30)
+
+The port as LAN of a KVM guest, its peer behind a switch in a VLAN of their own; the kernel before
+(`6df0608`) and after `tx_look_in`, 4 runs each in turn. 30,000 small requests a run, alone and 2 or
+3 of them 5 to 40 µs apart: all answered, half within 0.2 ms, the longest 5.2 ms with either. So the
+lost doorbell was not reached this time either. Routed TCP the same: 939 Mbit/s up, 929 down, 930 +
+870 both ways. Not tried on the chip: a reset that does not finish.
 
 ### Without Linux's set-up (2026-12-19)
 

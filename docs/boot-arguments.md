@@ -167,6 +167,7 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | `traffic=0\|1` | `traffic.enabled` | Traffic per device (docs/traffic.md); default off |
 | `fan=0` | – | CM4 IO board: the fan controller (EMC2301) is left alone; its own watchdog then runs the fan at full speed (docs/raspberry-pi.md, "The fan"; the negative control of the smoke `raspi` case's fan check) |
 | `igb_tx_stall=N` | – | test option: every igb port stops sending after N frames, until the driver notices and restarts it (`scripts/nic-test.sh`) |
+| `igb_reset_fails=N` | – | test option: the first N resets that should restart an igb port do not finish (`NIC_TEST_RESETS`, `scripts/nic-test.sh`) |
 | `igb_tx_watch=0` | – | an igb port that stopped sending is not restarted (that test's negative control) |
 | `dma_uncached=1` | – | aarch64 test option: descriptor rings in uncached memory and cache maintenance around every packet, as the CM4's PCIe slot needs (docs/raspberry-pi.md step 5). QEMU with TCG only: under HVF the host's own caches get in the way |
 | `pci_ports=0` | – | x86_64 without ECAM (no ACPI MCFG: QEMU `pc` / i440fx, Proxmox's default machine): no PCI at all instead of the legacy config ports 0xCF8/0xCFC (the negative control of `QEMU_MACHINE=pc`) |

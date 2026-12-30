@@ -315,6 +315,15 @@ impl Nic {
         }
     }
 
+    /// Call [`Self::reap_tx`] again by then, whatever interrupts: only the
+    /// Realtek chip, which can miss [`Self::kick_tx`].
+    pub fn tx_look_in(&self) -> Option<core::time::Duration> {
+        match self {
+            Self::Rtl8168(n) => n.tx_look_in(),
+            Self::Virtio(_) | Self::Igb(_) | Self::Genet(_) => None,
+        }
+    }
+
     #[allow(dead_code)] // for stats output
     pub fn stats(&self) -> Stats {
         match self {

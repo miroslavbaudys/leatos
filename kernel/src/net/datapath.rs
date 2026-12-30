@@ -360,6 +360,8 @@ pub struct FlushResult {
     /// ... and the NIC's TX completion interrupt is armed to say when
     /// (`Nic::arm_tx_irq`), so no polling is needed.
     pub tx_armed: bool,
+    /// Flush again by then (`Nic::tx_look_in`).
+    pub look_in: Option<core::time::Duration>,
 }
 
 /// Print per-port qdisc statistics every this many ms (only if there was traffic).
@@ -1780,8 +1782,9 @@ impl Datapath {
 /// `wg`: on the WAN port, WireGuard's state: tunnel packets are encrypted
 /// as they leave the qdisc (`net::wg::seal`).
 pub fn flush_port(port: &PortShared, dev: &mut Nic, wg: Option<&shared::WgShared>) -> FlushResult {
-    let r = flush_port_batch(port, dev, wg);
+    let mut r = flush_port_batch(port, dev, wg);
     dev.kick_tx();
+    r.look_in = dev.tx_look_in();
     r
 }
 

@@ -5,6 +5,9 @@ nic              scripts/nic-test.sh
 nic-control      fails=FAIL NIC_TEST_WATCH=0 scripts/nic-test.sh
 nic-x86          LEATOS_ARCH=x86_64 scripts/nic-test.sh
 nic-tcg-smp1     QEMU_ACCEL=tcg QEMU_SMP=1 scripts/nic-test.sh
+nic-resets       NIC_TEST_RESETS=2 scripts/nic-test.sh
+nic-dead         NIC_TEST_RESETS=1000 scripts/nic-test.sh
+nic-dead-x86     LEATOS_ARCH=x86_64 NIC_TEST_RESETS=1000 scripts/nic-test.sh
 smoke                scripts/smoke-test.sh
 smoke-igb            QEMU_NIC=igb scripts/smoke-test.sh
 smoke-igb-x86        LEATOS_ARCH=x86_64 QEMU_NIC=igb scripts/smoke-test.sh

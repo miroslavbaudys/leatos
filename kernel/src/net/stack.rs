@@ -1154,6 +1154,7 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
         // Step 4: this direction's qdiscs → NICs.
         let mut shaper_wake: Option<u64> = None;
         let mut ring_full_backlog = false;
+        let mut delay = Duration::from_millis(1000);
         for &p in &tx_ports {
             let tx = {
                 let mut g = lock_nic(&ports[p].dev, 1);
@@ -1170,6 +1171,7 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
                 (a, b) => a.or(b),
             };
             ring_full_backlog |= tx.ring_full_backlog && !tx.tx_armed;
+            delay = delay.min(tx.look_in.unwrap_or(delay));
         }
 
         // Step 5: unmask (a still-pending device re-fires). On aarch64 this
@@ -1188,7 +1190,6 @@ pub async fn run_dir(d: Dir, ports: &'static [Port], sh: &'static Shared, dp: Sh
             crate::executor::yield_now().await;
             continue;
         }
-        let mut delay = Duration::from_millis(1000);
         for at in [shaper_wake, ingress_wake].into_iter().flatten() {
             delay = delay.min(Duration::from_nanos(at.saturating_sub(datapath::now_ns())));
         }
