@@ -1258,6 +1258,17 @@ impl Resolver {
         self.give_truncated(now_ms, id)
     }
 
+    /// The TCP retry of query `id` to `server` is given up, and with it the
+    /// truncated answer it was for (`dns.tls` was switched on, and both are
+    /// plain DNS): asked again as if it were new.
+    pub fn upstream_tcp_dropped(&mut self, now_ms: u64, server: IpAddr, id: u16) -> Vec<Action> {
+        let Some(p) = self.pending.get_mut(&id).filter(|p| p.truncated.as_ref().is_some_and(|(s, _)| *s == server)) else {
+            return Vec::new();
+        };
+        p.truncated = None;
+        self.start_over(now_ms, id)
+    }
+
     /// A TCP retry that failed: the truncated answer to every client, not
     /// cached (RFC 7766 §5 leaves the client to ask over TCP itself, and a
     /// truncated answer must not stand in for the whole one later).
@@ -1687,6 +1698,21 @@ mod tests {
         // Not cached: the next client is asked about upstream again.
         upstream(&r.handle_query(40, client(6), &q));
         assert_eq!(r.stats.tcp_fallbacks, 1);
+    }
+
+    #[test]
+    fn a_dropped_tcp_retry_is_asked_again_without_the_truncated_answer() {
+        let mut r = resolver();
+        let (_, up) = upstream(&r.handle_query(0, client(1), &build_query(1, "big.com", TYPE_A)));
+        let (cut, _) = truncated_and_whole(&up);
+        upstream_tcp(&r.handle_upstream(1, UP1, &cut));
+        let id = wire::Header::parse(&up).unwrap().id;
+        assert!(r.upstream_tcp_dropped(2, Ipv4Addr::new(9, 9, 9, 9).into(), id).is_empty(), "another server's");
+        let (_, again) = upstream(&r.upstream_tcp_dropped(2, UP1.into(), id));
+        let (_, whole) = truncated_and_whole(&again);
+        let a = r.handle_upstream_tcp(3, UP1, &whole);
+        assert!(!wire::is_truncated(reply(&a).1));
+        assert!(r.upstream_tcp_dropped(4, UP1.into(), id).is_empty());
     }
 
     #[test]

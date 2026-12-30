@@ -47,7 +47,8 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | qdisc, classification | `LAB_ACK=1`, also with `LAB_IPV6=1`, and its control `LAB_ACK_FILTER=0` |
 | qdisc, queue limits, packet pool | `LAB_SWARM=1` |
 | ingress shaper (`qdisc::shaper`), datapath ingress | `LAB_FLOOD=1` (control `LAB_ROUTER_ARGS=ingress_failsafe=0`) |
-| PPPoE, config apply, `svc` | `pppoe-test.sh` (also x86_64), `LAB_PPPOE=pap scripts/lab-test.sh` |
+| DNS over TCP (`net/dns_tcp.rs`, `net/dns_up_tcp.rs`), trial configs (`config.rs`) | `net-case-test.sh` (also x86_64), `LAB_TCP_RST=blind`, `store-test.sh`, `trial-test.sh`; fuzz `dns_tcp`, `dns` |
+| PPPoE, config apply, `svc` | `net-case-test.sh`, `pppoe-test.sh` (also x86_64), `LAB_PPPOE=pap scripts/lab-test.sh` |
 | console saves next to the web interface: sessions, config trials | `console-test.sh` (also x86_64) and its control |
 | web interface connections, saves, trials, reboots (`mgmt.rs`, `proto_http::api`), what a save refuses (`Config::unusable`) | `mgmt-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`) and its control `MGMT_TEST_EVICT=0`; fuzz `http`, `config` |
 | networks and zones applied (`Datapath::apply`), IP fragments (`fwd::frag`), receive path | `datapath-test.sh` (also x86_64, `QEMU_NIC=igb`); fuzz `fwd` |

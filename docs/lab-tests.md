@@ -967,6 +967,14 @@ direction moved under 1 Mbit/s.
   defaults), a refused config's values are not in the log. Negative control
   `MGMT_TEST_EVICT=0` (the first two checks fail).
   Before the fixes (2026-12-28) each of these failed but the overlapping saves.
+- `scripts/net-case-test.sh` (also `LEATOS_ARCH=x86_64`; `scripts/lab/net-cases.py`): peers that
+  misbehave towards the router's own services, raw frames, a small router per case, under a minute.
+  A DNS client over TCP that never opens its window (`svc` stays idle); a slot of port 53 whose
+  handshake once failed (the next client there is not the one cut); 24 truncated upstream answers
+  within 2 s (all whole); `dns.tls` saved while a plain TCP query waits (its answer is not taken,
+  the query goes to port 853); a PPPoE server whose LCP request holds 740 options (no panic, no
+  frame above 1514 bytes); a trial config with an unknown setting (the confirmed one runs, not the
+  defaults; control: a good trial). Kernels before 2026-12-30 fail all but the control.
 - `scripts/boot-test.sh` (also `LEATOS_ARCH=x86_64`; `scripts/lab/boot-cases.py`): machines whose
   memory or cores are not as usual, a small router per case, under a minute. aarch64: PCIe
   registers in the first GiB (`highmem-ecam=off`): boots, finds its card; 64 KiB reserved below

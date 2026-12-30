@@ -1643,7 +1643,14 @@ impl LanServices {
         }
         self.wan_changed = false;
         // Truncated answers asked again over TCP.
-        let mut failed = if wan_changed { self.up_tcp.wan_changed(&mut hosts[0]) } else { Vec::new() };
+        let mut failed = if wan_changed { self.up_tcp.drop_all(&mut hosts[0]) } else { Vec::new() };
+        if self.tls {
+            // Switched on meanwhile: nothing comes from plain DNS any more.
+            for (from, id) in self.up_tcp.drop_all(&mut hosts[0]).into_iter().chain(core::mem::take(&mut failed)) {
+                let actions = self.dns.upstream_tcp_dropped(now_ms(), from, id);
+                self.send_dns(hosts, sh, actions);
+            }
+        }
         let (answers, f) = self.up_tcp.step(&mut hosts[0]);
         failed.extend(f);
         for (from, answer) in answers {

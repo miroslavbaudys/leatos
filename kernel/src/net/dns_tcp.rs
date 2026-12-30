@@ -70,6 +70,8 @@ struct Conn {
     taken: bool,
     /// We sent our FIN: `proto_tcp` finishes the connection.
     closing: bool,
+    /// The client has not acknowledged all of its answers.
+    unsent: bool,
 }
 
 impl Conn {
@@ -79,6 +81,7 @@ impl Conn {
         self.taken = false;
         self.framing.reset();
         self.closing = false;
+        self.unsent = false;
     }
 
     /// Move queued answers into the socket.
@@ -116,6 +119,7 @@ impl Listener {
                 last_ms: 0,
                 taken: false,
                 closing: false,
+                unsent: false,
             })
             .collect();
         Self { conns }
@@ -207,8 +211,11 @@ impl Listener {
                 continue;
             }
             if c.remote.is_none() {
-                // Listening, or a handshake under way (since now).
-                if s.state() != State::Listen && !c.taken {
+                // Listening (again, after a handshake that failed), or a
+                // handshake under way (since now).
+                if s.state() == State::Listen {
+                    c.taken = false;
+                } else if !c.taken {
                     c.taken = true;
                     c.last_ms = now_ms;
                 }
@@ -216,10 +223,14 @@ impl Listener {
             }
             c.flush(s);
             let idle = now_ms.saturating_sub(c.last_ms);
-            let done = c.framing.idle() && s.send_queue() == 0;
+            c.unsent = s.send_queue() > 0;
+            let done = c.framing.idle() && !c.unsent;
             let peer_closed = s.state() == State::CloseWait;
             if idle > HARD_MS {
+                // Listening at once: `keep_one_listening` cuts nobody then.
                 s.abort();
+                c.reset();
+                let _ = s.listen(PORT);
             } else if !c.closing && done && (peer_closed || idle > IDLE_MS) {
                 // The client closed its side and has every answer, or it
                 // has been quiet too long: our FIN.
@@ -263,7 +274,7 @@ impl Listener {
             .iter()
             .filter(|c| c.remote.is_some())
             .map(|c| {
-                let busy = c.closing || !c.framing.idle();
+                let busy = c.closing || c.unsent || !c.framing.idle();
                 c.last_ms + if busy { HARD_MS } else { IDLE_MS } + 1
             })
             .min()

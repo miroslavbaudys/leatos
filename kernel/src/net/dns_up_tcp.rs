@@ -27,8 +27,11 @@ use proto_tcp::{Handle as SocketHandle, Socket, State as TcpState};
 const DEADLINE: Duration = Duration::from_secs(5);
 /// A closed connection's socket is removed after this at the latest.
 const LINGER: Duration = Duration::from_secs(2);
-/// Connections at once; a retry beyond them fails at once.
+/// Connections at once that wait for an answer; a retry beyond them fails
+/// at once.
 const MAX_CONNS: usize = 16;
+/// Sockets with those that only close: beyond them the oldest of these goes.
+const MAX_SOCKETS: usize = 32;
 /// Receive buffer: the answer is read as it comes (at most 64 KiB).
 const RX_BUF: usize = 16 * 1024;
 const TX_BUF: usize = 2 * 1024;
@@ -90,10 +93,16 @@ impl UpTcp {
         let (Ok(h), Some(out)) = (proto_dns::wire::Header::parse(query), Exchange::frame(query)) else {
             return false;
         };
-        let Some(source) = wan.link.source_for(to.ip()).filter(|_| self.conns.len() < MAX_CONNS) else {
+        let waiting = self.conns.iter().filter(|c| !c.done).count();
+        let Some(source) = wan.link.source_for(to.ip()).filter(|_| waiting < MAX_CONNS) else {
             self.n.busy += 1;
             return false;
         };
+        if self.conns.len() >= MAX_SOCKETS
+            && let Some((i, _)) = self.conns.iter().enumerate().filter(|(_, c)| c.done).min_by_key(|(_, c)| c.opened)
+        {
+            Self::remove(wan, self.conns.remove(i));
+        }
         let port = Self::free_port();
         let mut s = Socket::new(RX_BUF, TX_BUF);
         s.set_timeout(Some(DEADLINE.as_millis() as u64));
@@ -107,6 +116,12 @@ impl UpTcp {
         let opened = timer::Instant::now();
         self.conns.push(Conn { sock, port, server: to.ip(), id: h.id, out, ex: Exchange::new(), opened, done: false });
         true
+    }
+
+    fn remove(wan: &mut HostIf, c: Conn) {
+        wan.tcp.get_mut(c.sock).abort();
+        wan.tcp.remove(c.sock);
+        TCP_CLIENT_PORTS.close(c.port);
     }
 
     /// Move bytes; returns the answers (server, message) and the failed
@@ -177,17 +192,16 @@ impl UpTcp {
         (answers, failed)
     }
 
-    /// The WAN went down or changed address: every connection fails.
-    pub fn wan_changed(&mut self, wan: &mut HostIf) -> Vec<(IpAddr, u16)> {
+    /// The WAN went down or changed address, or `dns.tls` was switched on:
+    /// every connection ends. The queries that waited (server, ID).
+    pub fn drop_all(&mut self, wan: &mut HostIf) -> Vec<(IpAddr, u16)> {
         let mut failed = Vec::new();
         for c in self.conns.drain(..) {
             if !c.done {
                 self.n.failures += 1;
                 failed.push((c.server, c.id));
             }
-            wan.tcp.get_mut(c.sock).abort();
-            wan.tcp.remove(c.sock);
-            TCP_CLIENT_PORTS.close(c.port);
+            Self::remove(wan, c);
         }
         failed
     }
