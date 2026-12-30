@@ -7,8 +7,10 @@ usage: small_lab.py's
 
 import os
 import re
+import signal
 import struct
 import subprocess
+import time
 import zlib
 
 from small_lab import ELF, SLOW, WAN, WORK, main
@@ -99,4 +101,37 @@ def hung_core(c):
         c.check("the upgrade is refused: the core cannot be stopped", code == 422 and "core" in said, f"{code} {said}")
 
 
-main([small_pages, module_at_top, hung_core] if X86 else [low_ecam, reserved_near_top, hung_core])
+BANNER = "bare metal"  # each boot prints one
+
+
+def halt_stays(c):
+    """panic=halt during the boot, with the hardware watchdog already armed."""
+    c.crashes = True
+    c.image("", data=False)
+    c.start(append="ntp= panic=halt fatal_test=boot watchdog_secs=10", ready=r"halted \(panic=halt\)")
+    time.sleep(13)
+    c.check("it stays halted: no reset by the hardware watchdog", c.text.count(BANNER) == 1, f"{c.text.count(BANNER)} boots")
+
+
+def second_fault(c):
+    """A panic within the report of a panic, and no hardware watchdog."""
+    c.crashes = True
+    c.image("", data=False)
+    c.start(append="ntp= fatal_test=twice", ready="deliberate panic", QEMU_WDT="0")
+    c.check("the machine restarts all the same", c.wait(BANNER, 12, 2), c.text[-300:])
+
+
+def paused_machine(c):
+    """The host stops the machine for a little less than the watchdog's 5 s."""
+    c.image("", data=False)
+    c.start(append="ntp= watchdog_stagger_ms=240", QEMU_SMP="4")
+    time.sleep(3)
+    for secs in (4.5, 4.3, 4.7, 4.1, 4.6):
+        os.kill(c.p.pid, signal.SIGSTOP)
+        time.sleep(secs)
+        os.kill(c.p.pid, signal.SIGCONT)
+        time.sleep(2.3)
+    c.check("a pause is no stuck core", "WATCHDOG" not in c.text and c.text.count(BANNER) == 1, c.line("WATCHDOG"))
+
+
+main(([small_pages, module_at_top] if X86 else [low_ecam, reserved_near_top]) + [hung_core, halt_stays, second_fault, paused_machine])

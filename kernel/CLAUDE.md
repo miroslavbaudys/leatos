@@ -129,11 +129,13 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
 
 - `src/fatal.rs`: every fatal path: stop the other cores (in `enter`, before the report, so no
   core's output interleaves with it; waits ≤ 10 ms for `smp::parked`), 3 s, reset; `panic=halt`
-  halts.
+  halts, hardware watchdog off. Another fault of the reporting core: no more report, reset
+  (`again`); test option `fatal_test=`.
 - `src/watchdog.rs`: cross-core check: a `watchdog` task per core; a core unseen for 5 s is reported
   and reset. Pets the hardware watchdog `drivers::watchdog` = i6300esb in QEMU, AMD FCH on the apu4
   in `arch/x86_64/watchdog.rs`, the PM block on the Pi in `arch/aarch64/watchdog.rs`
-  (probed with or without PCI; `watchdog_secs` cut to `HwWatchdog::max_secs`).
+  (probed with or without PCI; `watchdog_secs` cut to `HwWatchdog::max_secs`). It is in
+  `watchdog::HW` from `arm_early` on, so `stop` works during the boot too.
 - `src/entropy.rs`: SHA-256 pool from timing jitter, boot data, MACs, request arrival times, and
   every hardware source, each health-checked and an extra input only: the apu4's AMD CCP TRNG
   via `drivers/ccp.rs` (registers at BAR2 + 0x20000), virtio-rng (`drivers/virtio_rng.rs`),

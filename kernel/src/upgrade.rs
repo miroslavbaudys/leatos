@@ -41,11 +41,9 @@
 //! loader.
 
 use crate::arch;
-use crate::drivers::watchdog::HwWatchdog;
 use crate::executor::block_on;
 use crate::store::{Store, describe, slot_name};
 use crate::{config, println};
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use boot_image::LoadPlan;
@@ -256,9 +254,9 @@ fn set_source(s: String) {
 
 /// At boot, before `config::load`: enter the kernel stored on the disk if
 /// there is one (never returns then), else note why this kernel runs.
-/// `hw`: re-armed right before the jump, so the new kernel has the full
-/// timeout to boot.
-pub fn boot(store: Option<&mut Store>, pci: Option<&mut crate::pci::Pci>, hw: &mut Option<Box<dyn HwWatchdog>>) {
+/// The hardware watchdog is armed again right before the jump, so the new
+/// kernel has the full timeout to boot.
+pub fn boot(store: Option<&mut Store>, pci: Option<&mut crate::pci::Pci>) {
     match config::arg_of("image") {
         Some("golden") => {
             return set_source(String::from("boot partition (image=golden: stored kernels not used)"));
@@ -276,7 +274,7 @@ pub fn boot(store: Option<&mut Store>, pci: Option<&mut crate::pci::Pci>, hw: &m
     let Some(store) = store else {
         return set_source(String::from("boot partition (no store)"));
     };
-    let why = chain_load(store, pci, hw);
+    let why = chain_load(store, pci);
     set_source(format!("boot partition ({why})"));
 }
 
@@ -339,7 +337,7 @@ fn from_store(store: Option<&mut Store>, v: &str) {
 }
 
 /// The loader. Returns why it did not jump.
-fn chain_load(store: &mut Store, mut pci: Option<&mut crate::pci::Pci>, hw: &mut Option<Box<dyn HwWatchdog>>) -> String {
+fn chain_load(store: &mut Store, mut pci: Option<&mut crate::pci::Pci>) -> String {
     let mut reverted: Option<u64> = None;
     let note = |r: Option<u64>| r.map(|s| format!(", trial seq {s} rolled back")).unwrap_or_default();
     loop {
@@ -419,7 +417,7 @@ fn chain_load(store: &mut Store, mut pci: Option<&mut crate::pci::Pci>, hw: &mut
             p.describe(),
             note(reverted)
         );
-        crate::watchdog::arm_early(hw);
+        crate::watchdog::arm();
         // Devices quiet before the next kernel takes the memory: the store
         // disk read the kernel and may still own DMA buffers, and the
         // firmware's or our own bus masters must not write into it.

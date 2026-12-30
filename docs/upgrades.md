@@ -135,6 +135,9 @@ after the probe (also on normal boots: a hang while bringing up the NICs
 resets), the loader re-arms it right before the jump, and
 `watchdog::start` arms it for good once the boot is done. With
 `watchdog=0`, `start` stops a timer the previous kernel left running.
+The hardware's "that reset was mine" flag is cleared only by `start`, so
+the kernel that the loader enters still says `last reset: by the watchdog`
+(needs a loader, the boot partition's kernel, newer than 2026-12-30).
 
 **Devices across kernels.** The next kernel is copied over this one and
 takes the rest of RAM for its heap, so no device may still own DMA memory

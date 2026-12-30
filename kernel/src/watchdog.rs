@@ -15,9 +15,10 @@
 //!    It covers what the first layer cannot: all cores stuck, or one core
 //!    only (`cores=1`).
 //!
-//! A checker that finds its own last run older than [`STALL`] does not
-//! accuse anyone: the whole machine was paused (a VM on a sleeping host),
-//! and everyone is late together.
+//! A checker that ran late itself ([`LATE`]) does not accuse anyone: the
+//! whole machine was paused (a VM on a sleeping host), and everyone is late
+//! together. Not only by [`STALL`]: another core may have run almost a
+//! [`PERIOD`] before this one, so a shorter pause makes it stalled.
 //!
 //! The hardware timer is armed twice: early ([`arm_early`], right after
 //! the probe, before the NICs are brought up or a kernel from the store
@@ -41,6 +42,8 @@ use spin::Mutex;
 /// A core not seen for this long is stuck.
 pub const STALL: Duration = Duration::from_secs(5);
 const PERIOD: Duration = Duration::from_secs(1);
+/// A checker's own runs this far apart: the machine was paused.
+const LATE: Duration = Duration::from_secs(2);
 const CORES: usize = smp::MAX_CORES;
 
 /// Per core: when its checker last ran (timer ticks; 0 = not yet).
@@ -66,31 +69,42 @@ pub fn status() -> Option<Status> {
     STATUS.get().copied()
 }
 
-/// Arm the hardware timer right after its probe (unless `watchdog=0`):
-/// nothing pets it until [`start`], so the rest of the boot must take
-/// less than the timeout.
-pub fn arm_early(hw: &mut Option<Box<dyn HwWatchdog>>) {
-    let cfg = config::watchdog();
-    if !cfg.hw
-        && let Some(mut w) = hw.take()
-    {
+/// Take the hardware timer right after its probe and arm it (unless
+/// `watchdog=0`): nothing pets it until [`start`], so the rest of the boot
+/// must take less than the timeout. From here on [`stop`] finds it.
+pub fn arm_early(hw: Option<Box<dyn HwWatchdog>>) {
+    let Some(mut w) = hw else { return };
+    if !config::watchdog().hw {
         // A previous kernel may have left it running.
         w.stop();
         HW_OFF.store(true, Ordering::Relaxed);
+        return;
     }
+    *HW.lock() = Some(w);
+    arm();
+}
+
+/// The full timeout again, for what comes next in the boot.
+pub fn arm() {
+    let cfg = config::watchdog();
     if cfg.enabled
-        && let Some(w) = hw.as_mut()
+        && let Some(w) = HW.lock().as_mut()
     {
         w.start(cfg.hw_secs.min(w.max_secs()));
     }
 }
 
-/// Arm the hardware watchdog (if any) and start one checker per online
-/// core. Call once, after the other tasks are spawned, just before
+/// Arm the hardware watchdog (if any) again and start one checker per
+/// online core. Call once, after the other tasks are spawned, just before
 /// `executor::run`.
-pub fn start(hw: Option<Box<dyn HwWatchdog>>) {
+pub fn start() {
     let cfg = config::watchdog();
+    let mut hw = HW.lock().take();
     let fired = hw.as_ref().is_some_and(|w| w.fired_last_boot());
+    if let Some(w) = hw.as_mut() {
+        // Only now: a loader that entered this kernel left it to us.
+        w.clear_fired();
+    }
     FIRED.store(fired, Ordering::Relaxed);
     let hw_secs = hw.as_ref().map_or(cfg.hw_secs, |w| cfg.hw_secs.min(w.max_secs()));
     let st = Status {
@@ -171,11 +185,13 @@ pub fn pet_now() {
 
 async fn check(core: usize) {
     let stall = timer::duration_to_ticks(STALL);
+    let pause = timer::duration_to_ticks(LATE);
+    timer::sleep(Duration::from_millis(config::watchdog_stagger_ms() * core as u64)).await;
     loop {
         let now = timer::ticks();
         let mine = LAST_SEEN[core].swap(now, Ordering::AcqRel);
         // Paused as a whole (see the module docs): nobody is to blame.
-        let i_was_late = now.saturating_sub(mine) > stall;
+        let i_was_late = now.saturating_sub(mine) > pause;
         let mut healthy = true;
         for (other, seen) in LAST_SEEN.iter().enumerate().take(smp::online()) {
             let seen = seen.load(Ordering::Acquire);

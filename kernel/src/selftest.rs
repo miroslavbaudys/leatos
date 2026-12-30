@@ -234,6 +234,7 @@ pub fn fault_tests() {
     cpuclock_self_test();
     free_banks_self_test();
     relro_self_test();
+    assert!(crate::config::fatal_test().is_none(), "fatal_test: deliberate panic during the boot");
 
     #[cfg(feature = "fault-wx")]
     {

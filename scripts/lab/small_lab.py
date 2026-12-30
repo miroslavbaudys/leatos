@@ -40,6 +40,7 @@ class Case:
         self.p = None
         self.elf = ELF
         self.disk = None  # QEMU's name of the store disk, if not the image itself
+        self.crashes = False  # the case is about a crash
 
     def check(self, what, ok, detail=""):
         self.ok &= bool(ok)
@@ -116,7 +117,7 @@ class Case:
                 pass  # gone already (macOS: EPERM while it is a zombie)
             self.p.wait()
             crash = re.search(r".*(UNHANDLED EXCEPTION|panicked at|stack overflow).*", self.text)
-            self.check("the kernel did not crash", not crash, crash and self.text[crash.start():][:600])
+            self.check("the kernel did not crash", self.crashes or not crash, crash and self.text[crash.start():][:600])
             self.p = None
 
     def line(self, pat):

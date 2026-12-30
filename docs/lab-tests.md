@@ -989,7 +989,10 @@ direction moved under 1 Mbit/s.
   at the top of 256 MiB: the staging area is there, the log gives way. Both: core 1 hangs while
   it starts (`smp_lab_hang=1`), then an in-RAM upgrade: x86_64 stops the core first (the next
   kernel sees its counter stand still), aarch64 refuses. The kernel before 2026-12-30 fails
-  every case.
+  every case. Also both, which the kernel of 9728ac7 fails: `panic=halt` during the boot stays
+  halted beyond the hardware watchdog's 10 s (`fatal_test=boot`); a panic within a panic's report
+  restarts without a hardware watchdog (`fatal_test=twice`); QEMU stopped five times for 4.1 to
+  4.7 s, the cores' checks spread out (`watchdog_stagger_ms=240`), is no stuck core.
 - `scripts/traffic-test.sh` (also `LEATOS_ARCH=x86_64`; `scripts/lab/traffic-cases.py`): the saved
   traffic history, a small router per case, under a minute: one of a newer format, or one that does
   not read, is still on the disk after a boot; what was counted before counting was switched off

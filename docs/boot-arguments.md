@@ -156,6 +156,8 @@ Read by the UEFI loader from the same command line (`\boot\cmdline`); the kernel
 | `watchdog=0` | – | no watchdog (gdb) |
 | `watchdog_secs=N` | – | hardware watchdog timeout, default 30 (cut to the timer's limit: the Pi's PM block counts 15 s) |
 | `hw_watchdog=0` | – | the hardware watchdog stays off (stopped if a previous kernel left it running); the cross-core check runs. `qemu-run.sh` sets it for QEMU raspi4b before 11.2, whose PM block resets at once when armed |
+| `fatal_test=boot\|twice` | – | test option: a panic during the boot; `twice`: and another while it is reported (`scripts/boot-test.sh`; never in a router) |
+| `watchdog_stagger_ms=N` | – | test option: each core's watchdog check starts N ms after the one before, as after days of drift (`scripts/boot-test.sh`) |
 | `panic=halt` | – | halt instead of rebooting on panics and exceptions |
 | `kexec_base=0x<hex>\|random` | – | where in-RAM and persistent upgrades (`kexec`) load the next kernel, if it is position independent (docs/uefi-and-pie.md §2.4): this physical address (refused unless it keeps the image's alignment, lies between 1 MiB and the staging area, below 4 GiB, in available RAM), or a random free place 2 MiB steps above the link address (the upgrade test's proof that the kernel runs anywhere). Default: where the running kernel runs (else the link address, else the lowest free step) |
 | `fault_wx=relro` | – | `fault-wx` builds only: write to the relocated constants (vtables, pointers patched by boot.S, docs/uefi-and-pie.md) instead of `.text`; must fault (smoke case `fault-relro`) |

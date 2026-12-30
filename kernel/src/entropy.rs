@@ -43,6 +43,10 @@ const RNG200_WORDS_PER_USE: usize = 4;
 /// CPU words at boot and per use.
 const CPU_WORDS_AT_BOOT: usize = 8;
 const CPU_WORDS_PER_USE: usize = 2;
+/// Reads in a row without a value until the CPU's source counts as broken.
+/// RDSEED is empty for a while whenever others use it much (all of a
+/// host's virtual machines share it).
+const CPU_EMPTY_MAX: u32 = 1000;
 
 struct Sources {
     ccp: Option<CcpTrng>,
@@ -57,6 +61,8 @@ struct CpuRng {
     name: &'static str,
     last: u64,
     words: u64,
+    /// Reads without a value since the last one with.
+    empty: u32,
     failed: Option<String>,
 }
 
@@ -66,9 +72,13 @@ impl CpuRng {
             return None;
         }
         let Some(v) = crate::arch::cpu::hw_random(self.name) else {
-            self.failed = Some(format!("no value in 10 tries after {} good ones", self.words));
+            self.empty += 1;
+            if self.empty >= CPU_EMPTY_MAX {
+                self.failed = Some(format!("no value in {CPU_EMPTY_MAX} reads after {} good ones", self.words));
+            }
             return None;
         };
+        self.empty = 0;
         if v == 0 || v == u64::MAX {
             self.failed = Some(format!("returned {v:#x}"));
             return None;
@@ -127,6 +137,7 @@ pub fn add_cpu() {
         name,
         last: 0,
         words: 0,
+        empty: 0,
         failed: None,
     };
     let mut buf = Vec::new();

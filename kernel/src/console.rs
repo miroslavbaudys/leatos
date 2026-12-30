@@ -584,9 +584,10 @@ macro_rules! fatal_println {
 // ---- receive ring -------------------------------------------------------
 
 const RX_SIZE: usize = 4096;
-/// Single producer: whoever holds the arch backend's RX lock (the RX
-/// interrupt, or [`poll_rx`]). Single consumer: the CLI ([`read_byte`]).
+/// Producers: the UART and the PS/2 keyboard, each under its own lock and
+/// maybe on two cores at once, so one at a time ([`RX_PUSH`]). Single consumer: the CLI ([`read_byte`]).
 static RX_BUF: [AtomicU8; RX_SIZE] = [const { AtomicU8::new(0) }; RX_SIZE];
+static RX_PUSH: spin::Mutex<()> = spin::Mutex::new(());
 /// Bytes written / read so far (wrapping; index = value % RX_SIZE).
 static RX_HEAD: AtomicUsize = AtomicUsize::new(0);
 static RX_TAIL: AtomicUsize = AtomicUsize::new(0);
@@ -594,8 +595,10 @@ static RX_DROPPED: AtomicU64 = AtomicU64::new(0);
 static RX_IRQ: AtomicBool = AtomicBool::new(false);
 static RX_EVENT: spin::Once<&'static crate::irq::IrqEvent> = spin::Once::new();
 
-/// Store a received byte (IRQ-safe: atomics only). A full ring drops it.
+/// Store a received byte. A full ring drops it. Interrupts are masked: in
+/// the handlers, and by the drains in thread context.
 pub fn rx_push(b: u8) {
+    let _one = RX_PUSH.lock();
     let head = RX_HEAD.load(Ordering::Relaxed);
     if head.wrapping_sub(RX_TAIL.load(Ordering::Acquire)) >= RX_SIZE {
         RX_DROPPED.fetch_add(1, Ordering::Relaxed);

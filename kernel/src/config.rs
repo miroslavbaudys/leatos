@@ -1195,6 +1195,18 @@ pub fn panic_halts() -> bool {
     arg(bootargs(), "panic") == Some("halt")
 }
 
+/// `fatal_test=boot|twice` (scripts/boot-test.sh): the kernel panics before
+/// the watchdog's tasks run; `twice`: and once more while it reports that.
+pub fn fatal_test() -> Option<&'static str> {
+    arg_of("fatal_test")
+}
+
+/// `watchdog_stagger_ms=N`: each core's checker starts N ms after the one
+/// before, as they drift apart in days (scripts/boot-test.sh).
+pub fn watchdog_stagger_ms() -> u64 {
+    arg_u64(bootargs(), "watchdog_stagger_ms").unwrap_or(0)
+}
+
 /// `qga=0`: no QEMU guest agent on COM2 (docs/proxmox.md step 4).
 pub fn qga_off() -> bool {
     arg(bootargs(), "qga") == Some("0")

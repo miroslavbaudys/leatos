@@ -242,6 +242,9 @@ j = json.load(sys.stdin)
 print(j["state"], j.get("end"), (j.get("fatal") or "")[:16])' 2>/dev/null || true)"
 check "kernel panics: the previous boot's log shows the panic" "ok fatal !!! KERNEL PANIC" "$prev"
 rollback "kernel hangs (watchdog)" "$WORK/hang.elf" crash "fault-test: hanging a task"
+# The loader saw the watchdog's flag first; the kernel it entered is to know.
+check "kernel hangs: the confirmed kernel says that the watchdog reset it" True "$(curl -s -m 5 -u admin:test "$URL/api/status" |
+  python3 -I -c 'import json, sys; print(json.load(sys.stdin)["watchdog"]["last_reset_by_watchdog"])' 2>/dev/null || true)"
 rollback "no confirm within trial_secs" "$WORK/new.elf" timeout ""
 rollback "roll back now" "$WORK/new.elf" revert ""
 rollback "QEMU killed during the trial" "$WORK/new.elf" kill ""

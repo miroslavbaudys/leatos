@@ -373,7 +373,8 @@ the managed choice. The NVMe disk's PCI address is `00:01.0` on q35 and `00:02.0
    Proxmox limits `rng0` to 1 KiB/s by default: `max-bytes=1024,period=1000`): one
    driver-owned request in flight, collected at use time, never waited for; health-checked,
    one input among several. RDSEED, else RDRAND (`arch::cpu::hw_random`) when the CPU is not
-   AMD family 15h/16h: 8 words at boot, 2 per use, 0 / all ones / repeats switch it off.
+   AMD family 15h/16h: 8 words at boot, 2 per use, 0 / all ones / repeats switch it off, and
+   so do 1000 empty reads in a row (fewer are normal: all of a host's VMs share RDSEED).
    `QEMU_RNG=1` attaches the device (with `QEMU_PROXMOX=1` at qemu-server's `pci.1` 0x1d, with
    its limit). Smoke case `rng`: found behind the bridges (07:1d.0), the entropy self-test sees
    fills arrive at use time with no use slower than 10 ms (2 ms under TCG with the limit, after

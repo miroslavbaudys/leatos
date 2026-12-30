@@ -144,13 +144,12 @@ pub fn kmain(boot_arg: usize) -> ! {
     let mut store = store::open(pci.as_mut(), info.emmc);
     // Armed early (and again by `watchdog::start`): a hang in the rest of
     // the boot, or in a kernel entered from the store, resets.
-    let mut hw_watchdog = drivers::watchdog::probe(pci.as_mut());
-    watchdog::arm_early(&mut hw_watchdog);
+    watchdog::arm_early(drivers::watchdog::probe(pci.as_mut()));
     // Persistent upgrades (docs/upgrades.md): the boot partition's kernel
     // enters the kernel stored on the disk, if there is one, and returns
     // only if it boots itself. Before `config::load`: the stored kernel
     // must be the one to mark a config trial booted.
-    upgrade::boot(store.as_mut(), pci.as_mut(), &mut hw_watchdog);
+    upgrade::boot(store.as_mut(), pci.as_mut());
     if !early_smp {
         smp::start(&info);
     }
@@ -205,7 +204,7 @@ pub fn kmain(boot_arg: usize) -> ! {
     upgrade::spawn_deadline(has_net);
     // Kept for `pci::stop_bus_masters` before an in-RAM upgrade.
     pci::keep(pci);
-    watchdog::start(hw_watchdog);
+    watchdog::start();
     executor::run()
 }
 

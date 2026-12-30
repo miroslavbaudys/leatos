@@ -26,8 +26,12 @@ pub trait HwWatchdog: Send {
     /// Disarm (before a deliberate reboot, so a slow firmware boot is not
     /// cut short).
     fn stop(&mut self);
-    /// The previous reset was this watchdog's doing.
+    /// The previous reset was this watchdog's doing (as the probe found it;
+    /// the probe leaves the hardware's flag, so that a kernel entered from
+    /// the store sees it too).
     fn fired_last_boot(&self) -> bool;
+    /// Clear that flag in the hardware.
+    fn clear_fired(&mut self) {}
 }
 
 /// The machine's hardware watchdog, if it has one we drive (with or

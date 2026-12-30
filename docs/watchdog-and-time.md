@@ -14,8 +14,10 @@ and the software watchdog all end in `fatal::die()`. It:
 4. stops the hardware watchdog;
 5. resets (`arch::power::reset`).
 
-A second fault while dying parks that core. Boot argument `panic=halt`
-halts instead, for debugging. Faults before the clock runs (very early
+A fault of another core meanwhile parks that core. Another fault of the
+reporting core (in the report itself) ends the report: hardware watchdog
+off, reset. Boot argument `panic=halt`
+halts instead (hardware watchdog off too), for debugging. Faults before the clock runs (very early
 boot) always halt, because they would only fault again.
 
 ## Watchdog (`kernel/src/watchdog.rs`, `drivers/watchdog.rs`)
@@ -26,8 +28,10 @@ Two layers:
 | Cross-core check | one core stuck: endless poll, deadlock, IRQs masked, lost timer | every online core runs a `watchdog` task (`Priority::Datapath`, 1 s) that stamps `LAST_SEEN[core]` and checks the others; a core unseen for 5 s is reported with the task it is polling (`executor::polling`), then `fatal::die` |
 | Hardware timer | all cores stuck, or the only core (`cores=1`) | petted by the checkers only while every core is fresh; timeout 30 s (`watchdog_secs=`) |
 
-- A checker whose own last run is older than 5 s accuses no one: the
-  whole machine was paused (a VM on a sleeping host).
+- A checker whose own last run is older than 2 s accuses no one: the
+  whole machine was paused (a VM on a sleeping host). Not 5 s: after a
+  pause of 4 to 5 s a core that ran almost a second before the checker is
+  5 s late, and healthy.
 - The hardware timer is stopped before a deliberate reboot, and petted
   right before an in-RAM upgrade (`upgrade::exec`). The new kernel's
   probe reloads it (never stops it), `watchdog::arm_early` arms it and

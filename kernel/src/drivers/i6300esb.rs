@@ -56,12 +56,11 @@ pub fn probe(pci: &mut Pci) -> Option<I6300esb> {
         fired: false,
     };
     w.fired = w.regs.read16(RELOAD) & TIMEOUT_BIT != 0;
-    // Clear the flag and reload. A watchdog left running by the previous
+    // Reload, the flag stays (`clear_fired`). A watchdog left running by the previous
     // kernel (in-RAM upgrade, kernel from the store) keeps running: this
     // kernel gets the full timeout to reach `watchdog::start`, and a hang
     // on the way resets the machine.
-    w.unlock();
-    w.regs.write16(RELOAD, TIMEOUT_BIT | RELOAD_BIT);
+    w.pet();
     Some(w)
 }
 
@@ -98,5 +97,10 @@ impl HwWatchdog for I6300esb {
 
     fn fired_last_boot(&self) -> bool {
         self.fired
+    }
+
+    fn clear_fired(&mut self) {
+        self.unlock();
+        self.regs.write16(RELOAD, TIMEOUT_BIT | RELOAD_BIT);
     }
 }

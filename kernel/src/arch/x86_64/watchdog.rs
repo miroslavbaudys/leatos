@@ -84,10 +84,10 @@ pub fn probe(smbus_rev: Option<u8>) -> Option<Box<dyn HwWatchdog>> {
     if ctl & DISABLED != 0 {
         return None;
     }
-    // Writing FIRED back clears it. A timer left running by the previous
+    // Writing FIRED back would clear it (`clear_fired`). A timer left running by the previous
     // kernel (in-RAM upgrade, kernel from the store) keeps running,
     // reloaded: a hang before `watchdog::start` still resets.
-    regs.write32(CONTROL, ctl & !ACTION_POWEROFF);
+    regs.write32(CONTROL, ctl & !(ACTION_POWEROFF | FIRED));
     let mut w = FchWdt {
         regs,
         fired: ctl & FIRED != 0,
@@ -120,5 +120,9 @@ impl HwWatchdog for FchWdt {
 
     fn fired_last_boot(&self) -> bool {
         self.fired
+    }
+
+    fn clear_fired(&mut self) {
+        self.regs.modify32(CONTROL, |c| (c | FIRED) & !ACTION_POWEROFF);
     }
 }
