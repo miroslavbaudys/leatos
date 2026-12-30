@@ -10,6 +10,7 @@
 //! line loses nothing.
 
 use super::port::{inb, outb};
+use alloc::collections::VecDeque;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 const BASE: u16 = 0x2f8;
@@ -22,6 +23,8 @@ const SCR: u16 = 7;
 const LSR_DR: u8 = 1 << 0;
 const LSR_THRE: u8 = 1 << 5;
 const IER_RX: u8 = 1 << 0;
+/// Bytes of the transmit FIFO.
+const FIFO: usize = 16;
 /// MCR OUT2: gates the UART's interrupt onto the ISA line on PCs.
 const MCR_OUT2: u8 = 1 << 3;
 
@@ -72,13 +75,14 @@ pub fn read() -> Option<u8> {
     (inb(BASE + LSR) & LSR_DR != 0).then(|| inb(BASE))
 }
 
-/// Send `data` (polled; under QEMU the transmitter is never busy).
-pub fn write(data: &[u8]) {
-    for &b in data {
-        while inb(BASE + LSR) & LSR_THRE == 0 {
-            core::hint::spin_loop();
+/// Send from `out` what the transmitter takes now. Under QEMU that is all,
+/// until the program on the host stops reading: then the rest stays.
+pub fn send(out: &mut VecDeque<u8>) {
+    while !out.is_empty() && inb(BASE + LSR) & LSR_THRE != 0 {
+        // Empty: room for the whole FIFO.
+        for b in out.drain(..out.len().min(FIFO)) {
+            outb(BASE, b);
         }
-        outb(BASE, b);
     }
 }
 

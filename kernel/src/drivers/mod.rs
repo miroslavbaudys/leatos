@@ -369,13 +369,32 @@ impl core::fmt::Display for DiskError {
     }
 }
 
+/// How long a virtio disk's request may take: the host's own disk may spin
+/// up, or be busy with a backup.
+const VIRTIO_ANSWER: Duration = Duration::from_secs(30);
+
+/// Ring `queue`'s doorbell if the device wants to hear about what was just
+/// added. The fence: without it x86 may read the device's flag before it
+/// shows the device the new entry, and a device going to sleep at that
+/// moment misses it for good (virtio 1.x §2.7.13.4.1).
+fn virtio_kick<const N: usize>(
+    queue: &virtio_drivers::queue::VirtQueue<crate::mm::dma::DmaHal, N>,
+    transport: &mut virtio_drivers::transport::pci::PciTransport,
+    index: u16,
+) {
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    if queue.should_notify() {
+        virtio_drivers::transport::Transport::notify(transport, index);
+    }
+}
+
 impl DiskError {
     /// Whether the same request may succeed when it is sent again.
     fn may_pass(&self) -> bool {
         !matches!(
             self,
-            Self::Virtio(virtio_blk::Error::BadRequest | virtio_blk::Error::ReadOnly)
-                | Self::Scsi(virtio_scsi::Error::BadRequest | virtio_scsi::Error::ReadOnly)
+            Self::Virtio(virtio_blk::Error::BadRequest | virtio_blk::Error::ReadOnly | virtio_blk::Error::NoAnswer)
+                | Self::Scsi(virtio_scsi::Error::BadRequest | virtio_scsi::Error::ReadOnly | virtio_scsi::Error::NoAnswer)
                 | Self::Sd(sdhci::Error::BadRequest | sdhci::Error::ReadOnly)
                 | Self::Ahci(ahci::Error::BadRequest)
                 | Self::Nvme(nvme::Error::BadRequest)
@@ -560,11 +579,11 @@ impl Disk {
 
     /// Make completed writes durable. SD: a write completes only once the
     /// card has programmed it, so there is nothing to flush. virtio-blk:
-    /// a blocking flush (`virtio-drivers` has no other). AHCI: FLUSH CACHE.
+    /// a flush request. AHCI: FLUSH CACHE.
     /// virtio-scsi: SYNCHRONIZE CACHE. NVMe: FLUSH.
     pub async fn flush(&mut self) -> Result<(), DiskError> {
         match self {
-            Self::Virtio(d) => d.flush().map_err(DiskError::Virtio),
+            Self::Virtio(d) => d.flush().await.map_err(DiskError::Virtio),
             Self::Scsi(d) => d.flush().await.map_err(DiskError::Scsi),
             Self::Sd(_) => Ok(()),
             Self::Ahci(d) => d.flush().await.map_err(DiskError::Ahci),

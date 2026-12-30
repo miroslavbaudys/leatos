@@ -8,7 +8,9 @@ usage: disk-errors.py KERNEL LEATSTORE WORKDIR LAN_PORT WAN_PORT CASE...
 
 import os
 import re
+import socket
 import struct
+import threading
 import time
 import zlib
 
@@ -282,9 +284,125 @@ def history_read_error(c):
     c.has("  ... the next boot has the old one", r"saved history loaded: 1 hours, 1 rows \(1 KiB, slot B seq 2", "traffic  ")
 
 
+class Nbd(threading.Thread):
+    """The image as a disk over the network (NBD) that can be slow or silent:
+    `flush_delay` s before the answer to a flush, `silent` = no answers."""
+
+    def __init__(self, img):
+        super().__init__(daemon=True)
+        self.f = open(img, "r+b", buffering=0)
+        self.size = os.path.getsize(img)
+        self.flush_delay, self.silent, self.held = 0, False, 0
+        self.s = socket.create_server(("127.0.0.1", 0))
+        self.url = f"nbd:127.0.0.1:{self.s.getsockname()[1]}"
+        self.start()
+
+    def run(self):
+        while True:
+            c, _ = self.s.accept()
+            threading.Thread(target=self.serve, args=(c,), daemon=True).start()
+
+    def serve(self, c):
+        r = c.makefile("rb")
+        flags = 1 | 4 | 8  # flags there, flush, FUA
+        c.sendall(b"NBDMAGICIHAVEOPT" + struct.pack(">H", 3))
+        r.read(4)
+        while True:
+            head = r.read(16)
+            if len(head) < 16:
+                return
+            opt, n = struct.unpack(">8xII", head)
+            r.read(n)
+
+            def reply(kind, data=b""):
+                c.sendall(struct.pack(">QIII", 0x3E889045565A9, opt, kind, len(data)) + data)
+
+            if opt in (6, 7):
+                reply(3, struct.pack(">HQH", 0, self.size, flags))
+                reply(1)
+                if opt == 7:
+                    break
+            elif opt == 1:
+                c.sendall(struct.pack(">QH", self.size, flags))
+                break
+            else:
+                reply(0x80000001)
+        while len(head := r.read(28)) == 28:
+            _, _, kind, handle, at, n = struct.unpack(">IHHQQI", head)
+            data = r.read(n) if kind == 1 else b""
+            if kind == 2:
+                return
+            if kind == 3:
+                time.sleep(self.flush_delay)
+            self.held += self.silent
+            while self.silent:
+                time.sleep(0.05)
+            if kind == 1:
+                os.pwrite(self.f.fileno(), data, at)
+            try:
+                c.sendall(struct.pack(">IIQ", 0x67446698, 0, handle) + (os.pread(self.f.fileno(), n, at) if kind == 0 else b""))
+            except OSError:
+                return
+
+
+def save(c, n, secs=20):
+    c.send(f"config set dns.cache_entries = {n}")
+    return c.send("config save", secs)
+
+
+def slow_flush(c):
+    """The host's disk takes 7 s for a flush: longer than a core may be stuck."""
+    c.image("", data=False)
+    d = Nbd(c.img)
+    c.disk = d.url
+    c.start(QEMU_SMP="4")
+    d.flush_delay = 7
+    began = time.monotonic()
+    out = save(c, 1234, 60)
+    c.check("validity: the save waited for a slow flush", time.monotonic() - began > 6, f"{time.monotonic() - began:.1f} s")
+    c.check("a slow flush: the settings are saved", "saved" in out and "error" not in out, out[-200:])
+    c.check("  ... and no core is stuck", "WATCHDOG" not in c.text, c.line("WATCHDOG"))
+
+
+def disk_stops_answering(c):
+    c.image("", data=False)
+    d = Nbd(c.img)
+    c.disk = d.url
+    c.start()
+    d.silent = True
+    out = save(c, 1234, 45)
+    c.check("validity: a request waits at the disk", d.held > 0)
+    c.check("a disk that does not answer: the save fails", re.search("not saved|error", out), out[-200:])
+    began = time.monotonic()
+    out = save(c, 1235, 45)
+    c.check("  ... the next one at once", re.search("not saved|error", out) and time.monotonic() - began < 5, f"{time.monotonic() - began:.1f} s, {out[-200:]}")
+    d.silent = False
+    time.sleep(1)
+    out = save(c, 1236)
+    c.check("  ... and once it answers again, a save succeeds", "saved" in out and "error" not in out, out[-200:])
+    c.disk = None
+    c.stop()
+    c.start()
+    c.check("  ... and is there after a restart", "1236" in c.send("config show"), c.line("config  "))
+
+
+def short_transfers(c):
+    """Half a read's or a write's bytes, and the command ended well."""
+    c.image("", data=False)
+    c.start(append="ntp= disk_fault=short_read")
+    c.has("validity: a read was cut short", r"disk_fault=short_read", "scsi")
+    c.has("half a sector of partition table: read again", r"config +: stored \(slot A, seq 1\), lan 10\.20\.0\.1/24")
+    c.stop()
+    c.start(append="ntp= disk_fault=short_write")
+    out = save(c, 1234)
+    c.has("validity: a write was cut short", r"disk_fault=short_write", "scsi")
+    c.has("  ... written again", r"write at LBA \d+ failed .*trying again", "disk  ")
+    c.check("  ... and the settings are saved", "saved" in out and "error" not in out, out[-200:])
+
+
 CASES = [one_slot_unreadable, both_unreadable, one_read_error, one_write_error, failed_save, history_read_error, history_one_error,
          history_downgrade, wipe_unread, ring_bad_block, format_fails, format_repairs, header_copy, write_protected, write_protected_trial, dns_during_format]
-CASES += {"ahci": [busy_disk, hung_command, late_read, failed_flush], "nvme": [slow_disable]}.get(BUS, [])
+CASES += {"ahci": [busy_disk, hung_command, late_read, failed_flush], "nvme": [slow_disable], "virtio": [slow_flush, disk_stops_answering], "scsi": [slow_flush, disk_stops_answering, short_transfers]}.get(BUS, [])
 if BUS == "ahci" and os.environ.get("LEATOS_ARCH") != "x86_64":
     CASES += [many_ports]  # dma_uncached= is for aarch64
 

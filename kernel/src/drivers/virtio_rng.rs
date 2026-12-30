@@ -126,9 +126,7 @@ impl VirtioRng {
         match token {
             Ok(t) => {
                 self.inflight = Some((t, buf));
-                if self.queue.should_notify() {
-                    self.transport.notify(QUEUE);
-                }
+                super::virtio_kick(&self.queue, &mut self.transport, QUEUE);
             }
             Err(e) => self.failed = Some(alloc::format!("submit: {e:?}")),
         }

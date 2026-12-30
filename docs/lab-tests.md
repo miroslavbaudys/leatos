@@ -723,7 +723,11 @@ direction moved under 1 Mbit/s.
   hanging in one, is reset and the save succeeds; a read given up before does not change what is
   written; a flush that ends with a device fault is no saved config; 23 empty SATA ports do not use
   up the uncached pool (aarch64, TCG). With `=nvme`: a disk slow to disable does not stall a core
-  (no watchdog reset). The drivers before 2026-12-30 fail these six. List:
+  (no watchdog reset). The drivers before 2026-12-30 fail these six. With virtio and `=scsi`
+  also, the image behind a small NBD server: a flush of 7 s does not stall a core; a disk that
+  stops answering fails a save after 30 s and the next at once, and once it answers a save
+  succeeds. With `=scsi`: a read or write that ends well but short (`disk_fault=`) is sent again.
+  The drivers of 9728ac7 fail these (virtio-scsi only the last two). List:
   `scripts/matrix/disk.txt`. Every case fails if the kernel crashed. Control: with both copies
   unreadable the router runs on defaults. The kernel before 2026-12-30 fails every other case.
 - `scripts/store-test.sh` (also `LEATOS_ARCH=x86_64`): store read at boot, config save via the web
@@ -974,7 +978,9 @@ direction moved under 1 Mbit/s.
   within 2 s (all whole); `dns.tls` saved while a plain TCP query waits (its answer is not taken,
   the query goes to port 853); a PPPoE server whose LCP request holds 740 options (no panic, no
   frame above 1514 bytes); a trial config with an unknown setting (the confirmed one runs, not the
-  defaults; control: a good trial). Kernels before 2026-12-30 fail all but the control.
+  defaults; control: a good trial). Kernels before 2026-12-30 fail all but the control. x86_64: a
+  program that asks the guest agent on COM2 and never reads an answer (`svc` goes on, the next
+  program gets its answer; the kernel of 9728ac7 is reset by the watchdog).
 - `scripts/boot-test.sh` (also `LEATOS_ARCH=x86_64`; `scripts/lab/boot-cases.py`): machines whose
   memory or cores are not as usual, a small router per case, under a minute. aarch64: PCIe
   registers in the first GiB (`highmem-ecam=off`): boots, finds its card; 64 KiB reserved below

@@ -20,13 +20,14 @@
 //! device returned the token. The `unsafe` here is exactly that add/pop
 //! pair. Polled, yielding between polls (the store runs in `svc`); INTx
 //! off. Dropping the last disk of a controller resets the device before
-//! the buffers are freed.
+//! the buffers are freed. A host that does not answer: as `virtio_blk`.
 //!
 //! A command answered CHECK CONDITION with UNIT ATTENTION (QEMU reports a
 //! power-on reset on a disk's first command) is retried.
 
 use crate::mm::dma::DmaHal;
 use crate::pci::{Pci, PciDevice};
+use crate::timer::Instant;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -89,6 +90,11 @@ pub enum Error {
     BlockSize(u32),
     /// READ CAPACITY answered too short.
     Capacity,
+    /// The command ended well, but for this many bytes less than asked.
+    Short(usize),
+    /// The host has not answered this command in time, or still not an
+    /// earlier one.
+    NoAnswer,
 }
 
 impl core::fmt::Display for Error {
@@ -99,6 +105,7 @@ impl core::fmt::Display for Error {
             }
             Self::Response(r) => write!(f, "virtio-scsi response {r}"),
             Self::BlockSize(b) => write!(f, "{b}-byte blocks (only 512 supported)"),
+            Self::Short(n) => write!(f, "{n} bytes short"),
             e => write!(f, "{e:?}"),
         }
     }
@@ -119,6 +126,8 @@ struct Inflight {
     resp: Box<[u8; RESP_LEN]>,
     data: Vec<u8>,
     data_in: bool,
+    /// Its caller stopped waiting ([`Error::NoAnswer`]).
+    given_up: bool,
 }
 
 struct Hba {
@@ -128,6 +137,8 @@ struct Hba {
     queue: VirtQueue<DmaHal, QUEUE_SIZE>,
     inflight: Option<Inflight>,
     next_id: u64,
+    /// `disk_fault=` still to come (`config::disk_fault`).
+    fault: Option<&'static str>,
 }
 
 /// SAM-5 single-level LUN for `target`/`lun` as virtio-scsi addresses it:
@@ -139,8 +150,10 @@ fn lun_addr(target: u16, lun: u16) -> [u8; 8] {
 
 impl Hba {
     fn submit(&mut self, target: u16, lun: u16, cdb: &[u8], data: Data) -> Result<(), Error> {
-        if self.inflight.is_some() {
-            return Err(Error::Busy);
+        match self.inflight.as_ref().map(|f| f.given_up) {
+            Some(false) => return Err(Error::Busy),
+            Some(true) if self.poll().is_none() => return Err(Error::NoAnswer),
+            _ => {}
         }
         let mut req = Box::new([0u8; REQ_LEN]);
         req[..8].copy_from_slice(&lun_addr(target, lun));
@@ -154,7 +167,7 @@ impl Hba {
             Data::In(n) => (vec![0; n], true),
             Data::Out(v) => (v, false),
         };
-        let mut f = Inflight { token: 0, req, resp, data, data_in };
+        let mut f = Inflight { token: 0, req, resp, data, data_in, given_up: false };
         let token = {
             let req: &[u8] = &f.req[..];
             let resp: &mut [u8] = &mut f.resp[..];
@@ -175,9 +188,7 @@ impl Hba {
         .map_err(|_| Error::Queue)?;
         f.token = token;
         self.inflight = Some(f);
-        if self.queue.should_notify() {
-            self.transport.notify(REQUEST_QUEUE);
-        }
+        super::virtio_kick(&self.queue, &mut self.transport, REQUEST_QUEUE);
         Ok(())
     }
 
@@ -224,11 +235,18 @@ impl Hba {
             };
             return Some(Err(Error::Status(status, key, asc, ascq)));
         }
+        let mut resid = u32::from_le_bytes([r[4], r[5], r[6], r[7]]) as usize;
+        if let Some(what) = self.fault.filter(|w| f.req[19] == if *w == "short_read" { 0x88 } else { 0x8a }) {
+            crate::println!("  virtio-scsi     : disk_fault={what}");
+            self.fault = None;
+            resid = f.data.len() / 2;
+        }
         if f.data_in {
-            // A short transfer (resid) leaves the rest zero.
-            let resid = u32::from_le_bytes([r[4], r[5], r[6], r[7]]) as usize;
+            // Up to the caller: INQUIRY and the like may be short.
             let got = f.data.len().saturating_sub(resid);
             f.data.truncate(got);
+        } else if resid != 0 {
+            return Some(Err(Error::Short(resid)));
         }
         Some(Ok(f.data))
     }
@@ -242,16 +260,28 @@ type Shared = Arc<spin::Mutex<Hba>>;
 async fn command(hba: &Shared, target: u16, lun: u16, cdb: &[u8], data: impl Fn() -> Data) -> Result<Vec<u8>, Error> {
     let mut last = Error::Busy;
     for _ in 0..TRIES {
+        let mut since = Instant::now();
         loop {
             match hba.lock().submit(target, lun, cdb, data()) {
+                Err(Error::Busy) if since.elapsed() >= 2 * super::VIRTIO_ANSWER => return Err(Error::NoAnswer),
                 Err(Error::Busy) => crate::executor::yield_now().await,
                 Err(e) => return Err(e),
                 Ok(()) => break,
             }
         }
+        since = Instant::now();
         let r = loop {
-            if let Some(r) = hba.lock().poll() {
-                break r;
+            {
+                let mut hba = hba.lock();
+                if let Some(r) = hba.poll() {
+                    break r;
+                }
+                if since.elapsed() >= super::VIRTIO_ANSWER {
+                    if let Some(f) = hba.inflight.as_mut() {
+                        f.given_up = true;
+                    }
+                    return Err(Error::NoAnswer);
+                }
             }
             crate::executor::yield_now().await;
         };
@@ -322,7 +352,8 @@ fn init(pci: &mut Pci, dev: &PciDevice) -> Result<(Hba, u16), String> {
     let max_target: u16 = t.read_config_space(CFG_MAX_TARGET).map_err(|e| format!("config: {e:?}"))?;
     let queue = VirtQueue::new(&mut t, REQUEST_QUEUE, false, false).map_err(|e| format!("queue: {e:?}"))?;
     t.finish_init();
-    let mut hba = Hba { transport: t, queue, inflight: None, next_id: 0 };
+    let mut hba = Hba { transport: t, queue, inflight: None, next_id: 0, fault: None };
+    hba.fault = ["short_read", "short_write"].into_iter().find(|f| crate::config::disk_fault(f));
     hba.queue.set_dev_notify(false); // polled
     Ok((hba, max_target))
 }
@@ -417,8 +448,10 @@ impl VirtioScsi {
     pub async fn read(&mut self, lba: u64, sectors: usize) -> Result<Vec<u8>, Error> {
         self.check(lba, sectors)?;
         let cdb = Self::rw16(0x88, lba, sectors); // READ(16)
-        let mut v = command(&self.hba, self.target, self.lun, &cdb, || Data::In(sectors * SECTOR)).await?;
-        v.resize(sectors * SECTOR, 0);
+        let v = command(&self.hba, self.target, self.lun, &cdb, || Data::In(sectors * SECTOR)).await?;
+        if v.len() < sectors * SECTOR {
+            return Err(Error::Short(sectors * SECTOR - v.len()));
+        }
         Ok(v)
     }
 

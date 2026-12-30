@@ -7,10 +7,12 @@ usage: small_lab.py's
 """
 
 import json
+import os
 import random
 import re
 import socket
 import struct
+import tempfile
 import time
 
 from small_lab import SLOW, WAN, Peer, csum, main, tool
@@ -326,4 +328,44 @@ def good_trial(c):
     c.has("  ... and is reverted if never confirmed", r"trial seq 2 reverted\), lan 10\.20\.0\.1/24")
 
 
-main([answer_not_read, many_truncated_answers, tls_switched_on, handshake_after_a_scan, pppoe_options, unreadable_trial, good_trial])
+def agent_not_read(c):
+    """A program on the host asks the guest agent on COM2 and reads no answer."""
+    c.image("")
+    path = f"{tempfile.mkdtemp(dir='/tmp')}/s"
+    c.start(QEMU_QGA=path, QEMU_SMP="2")
+
+    def connect():
+        s = socket.socket(socket.AF_UNIX)
+        s.connect(path)
+        s.settimeout(1)
+        return s
+
+    s, sent = connect(), 0
+    end = time.monotonic() + 20
+    try:
+        while time.monotonic() < end:
+            sent += s.send(b'{"execute":"guest-info"}\n')
+    except TimeoutError:
+        pass
+    c.check("validity: it asked until nothing went in any more", sent > 1000 and time.monotonic() < end, sent)
+    time.sleep(8)
+    out = c.send("status", 5)
+    c.check("the services still run", "cross-core check" in out and "rebooting" not in out, out[-200:])
+    c.check("  ... and no core is stuck", "WATCHDOG" not in c.text, c.line("WATCHDOG"))
+    s.close()
+    time.sleep(1)
+    s, said = connect(), b""
+    s.sendall(b'\xff{"execute":"guest-sync","arguments":{"id":77}}\n')
+    try:
+        while b'"return":77' not in said.replace(b" ", b""):
+            said += s.recv(4096)
+    except TimeoutError:
+        pass
+    c.check("  ... and the next program gets its answer", b"77" in said, said[-200:])
+    s.close()
+    os.unlink(path)
+    os.rmdir(os.path.dirname(path))
+
+
+main([answer_not_read, many_truncated_answers, tls_switched_on, handshake_after_a_scan, pppoe_options, unreadable_trial, good_trial]
+     + ([agent_not_read] if os.environ.get("LEATOS_ARCH") == "x86_64" else []))

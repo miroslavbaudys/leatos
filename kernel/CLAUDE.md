@@ -32,8 +32,9 @@ Boot arguments: docs/boot-arguments.md.
     the i8042 (ISA IRQ 1 → vector 35, decoded by `crates/ps2-kbd` into the console's receive
     ring: the screen's keyboard types into the CLI; none where port 0x64 reads 0xff; `kbd=0`);
     serial2 = COM2 (0x2f8, ISA IRQ 3 → vector 36, NAPI at the device: the IRQ clears IER) for
-    the guest agent (`net::qga`); pci = config mechanism #1 (0xCF8/0xCFC, `PortCam`, one lock
-    per address/data pair) when ACPI has no MCFG (QEMU `pc` / i440fx; `pci_ports=0` off).
+    the guest agent (`net::qga`), sends only what the transmitter takes; pci = config
+    mechanism #1 (0xCF8/0xCFC, `PortCam`, one lock per address/data pair)
+    when ACPI has no MCFG (QEMU `pc` / i440fx; `pci_ports=0` off).
 - `src/platform/`: the neutral `BootInfo` (no allocation); `dtb.rs` (aarch64, through
   `crates/devtree`: addresses through `ranges`, console from `stdout-path`, `BootInfo::mmio` =
   device registers `mm::mmu` maps beyond `arch::mmu::platform_mmio` (virt's first GiB, only on
@@ -198,9 +199,10 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   (`open` gives every disk of a PCI function: one, or one per AHCI port; `flush` is async).
   `read` and `write` send a failed request again (3 times, 2 s; not what cannot pass).
 - `virtio_net.rs`: slot-owned DMA buffers, pull-based TX with a byte limit (32 frames).
-  - A `Transport` wrapper: `notify` only records the queue; the driver rings the doorbell
-    itself, once per batch (`kick_tx`, RX refills when the ring is empty or every 16), at
-    addresses looked up once. virtio-drivers' own `notify` costs two exits to QEMU's
+  - A `Transport` wrapper: `notify` does nothing; the driver rings the doorbell
+    itself, reading the device's flag after a fence (as `drivers::virtio_kick` for the
+    others), once per batch (`kick_tx`, RX refills when the ring is empty or every 16), at addresses
+    looked up once. virtio-drivers' own `notify` costs two exits to QEMU's
     userspace per kick (docs/proxmox.md §1.3).
   - MSI-X: self-masking in the rings (`ack_interrupt` = ring interrupts off, `unmask_irq` =
     on, then reports completions that raced it), never at the MSI-X table; no ISR read.
@@ -257,7 +259,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   polled, bounded waits, transfers within the 16-byte FIFO (started, then fed; reads drained as
   bytes arrive: QEMU's model needs both), the RTC bus's pins switched to it from the DTB.
 - `virtio_blk.rs`: the store disk in QEMU: polled, one driver-owned request in flight, yields while
-  waiting.
+  waiting, also for a flush. It and virtio-scsi give a request up after 30 s (`VIRTIO_ANSWER`):
+  the buffers stay the device's, later requests fail at once until it is back, no reset.
 - Every disk driver polls. INTx is off at every PCI device (`pci::init`, command bit 10).
 - `sdhci.rs`: SD card or eMMC behind a standard SDHCI: the apu4's slot at 00:14.7 (PCI), the
   CM4's eMMC on the BCM2711's `emmc2` (DTB: `BootInfo::emmc`, `Disk::open_platform`, named
@@ -281,7 +284,7 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   `DmaRegion`s (`copy_in` / `copy_out`); an abandoned command → port stop / restart (COMRESET if
   busy, with FIS reception on), before anything is copied into the buffer; so is a disk busy between
   commands. ERR or DF = failed. A port without a disk hands its memory to the next (`PortMem`).
-  Test option `disk_fault=` (also NVMe).
+  Test option `disk_fault=` (also NVMe, virtio-scsi).
   A disk still busy at set-up gets Linux's steps, each logged with the port's registers:
   COMRESET (SERR cleared after it), at 3 Gb/s, engine on, then an HBA reset (GHC.HR). `Disk::open` returns one disk per port, named `<PCI address>/<port>`.
   Health, read only (`health_raw`, docs/disk-health.md): CHECK POWER MODE, SMART RETURN STATUS

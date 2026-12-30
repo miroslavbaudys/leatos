@@ -20,7 +20,7 @@
 //! reads `queue_notify_off` before the doorbell write. Under KVM both are
 //! exits to QEMU's userspace (7–10 µs each), which capped forwarding at
 //! ~20k packets/s (2026-12-03, docs/proxmox.md §1.2). [`Transport`] wraps
-//! the PCI transport so that `notify` only records the queue; the driver
+//! the PCI transport so that `notify` does nothing; the driver
 //! rings the doorbell itself, at an address looked up once
 //! ([`Doorbells`]), once per batch like igb's tail writes: TX in
 //! [`VirtioNet::kick_tx`] (callers end every batch with it), RX refills
@@ -58,7 +58,7 @@ use crate::net::packet::PacketBuf;
 use crate::pci::{Pci, PciDevice};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicU8, Ordering, fence};
+use core::sync::atomic::{AtomicU16, AtomicUsize, Ordering, fence};
 use virtio_drivers::device::net::VirtIONetRaw;
 use virtio_drivers::transport::pci::PciTransport;
 use virtio_drivers::transport::{DeviceStatus, DeviceType, InterruptStatus};
@@ -95,13 +95,13 @@ const QUEUE_NOTIFY_OFF: usize = 0x1e;
 
 type Raw = VirtIONetRaw<DmaHal, Transport, QUEUE_SIZE>;
 
-/// [`PciTransport`] whose `notify` only records the queue in `pending`
-/// (bit = queue index); [`Doorbells`] rings it (module docs). Everything
+/// [`PciTransport`] whose `notify` does nothing: [`Doorbells`] rings
+/// (module docs). It notes where the queues' used rings are; everything
 /// else goes to the PCI transport, which therefore never touches its
 /// notification region after init.
 struct Transport {
     inner: PciTransport,
-    pending: Arc<AtomicU8>,
+    used: Arc<[AtomicUsize; 2]>,
 }
 
 impl virtio_drivers::transport::Transport for Transport {
@@ -117,9 +117,7 @@ impl virtio_drivers::transport::Transport for Transport {
     fn max_queue_size(&mut self, queue: u16) -> u32 {
         self.inner.max_queue_size(queue)
     }
-    fn notify(&mut self, queue: u16) {
-        self.pending.fetch_or(1 << queue, Ordering::Relaxed);
-    }
+    fn notify(&mut self, _queue: u16) {}
     fn get_status(&self) -> DeviceStatus {
         self.inner.get_status()
     }
@@ -140,6 +138,9 @@ impl virtio_drivers::transport::Transport for Transport {
         driver_area: PhysAddr,
         device_area: PhysAddr,
     ) {
+        if let Some(used) = self.used.get(usize::from(queue)) {
+            used.store(device_area as usize, Ordering::Relaxed);
+        }
         self.inner.queue_set(queue, size, descriptors, driver_area, device_area)
     }
     fn queue_unset(&mut self, queue: u16) {
@@ -174,11 +175,14 @@ impl virtio_drivers::transport::Transport for Transport {
 struct Doorbells {
     region: Region16,
     offset: [usize; 2],
-    pending: Arc<AtomicU8>,
+    /// Each queue's used ring, whose first field is the device's flags.
+    used: [usize; 2],
+    /// Buffers were added since the last ring.
+    added: [bool; 2],
 }
 
 impl Doorbells {
-    fn new(pci: &Pci, dev: &PciDevice, pending: Arc<AtomicU8>) -> Result<Self, Error> {
+    fn new(pci: &Pci, dev: &PciDevice, used: &[AtomicUsize; 2]) -> Result<Self, Error> {
         let (cap, notify_addr, notify_len) = virtio_cap(pci, dev, CAP_NOTIFY_CFG)?;
         let multiplier = pci.config_read(dev.df, cap + 16) as usize;
         let (_, common_addr, common_len) = virtio_cap(pci, dev, CAP_COMMON_CFG)?;
@@ -207,18 +211,31 @@ impl Doorbells {
         Ok(Self {
             region,
             offset,
-            pending,
+            used: [used[0].load(Ordering::Relaxed), used[1].load(Ordering::Relaxed)],
+            added: [false; 2],
         })
     }
 
-    /// Ring `queue`'s doorbell if the device asked to hear about buffers
-    /// added since the last ring.
+    /// Ring `queue`'s doorbell if buffers were added since the last ring
+    /// and the device wants to hear of them. Asked here, after a fence, and
+    /// not by `virtio-drivers` at each buffer: x86 may read the flag before
+    /// the device sees the buffer, and a device going to sleep at that
+    /// moment misses it for good (virtio 1.x §2.7.13.4.1).
     fn ring(&mut self, queue: u16) {
-        let bit = 1 << queue;
-        if self.pending.load(Ordering::Relaxed) & bit != 0 {
-            self.pending.fetch_and(!bit, Ordering::Relaxed);
+        const NO_NOTIFY: u16 = 1;
+        let q = usize::from(queue);
+        if !core::mem::take(&mut self.added[q]) {
+            return;
+        }
+        fence(Ordering::SeqCst);
+        // SAFETY: the queue's used ring, which `virtio-drivers` allocated
+        // (`Transport::queue_set`; physical = virtual address) and frees with
+        // `VirtioNet::raw`, whose drop is the last use of both; aligned, and
+        // the flags are only read here, atomically, as `virtio-drivers` does.
+        let flags = unsafe { AtomicU16::from_ptr(self.used[q] as *mut u16) }.load(Ordering::Acquire);
+        if flags & NO_NOTIFY == 0 {
             arch::cpu::dma_barrier(); // the available ring before the doorbell
-            self.region.write16(self.offset[queue as usize], queue);
+            self.region.write16(self.offset[q], queue);
         }
     }
 }
@@ -303,13 +320,13 @@ impl VirtioNet {
     pub fn new(pci: &mut Pci, dev: &PciDevice) -> Result<Self, Error> {
         let inner =
             PciTransport::new::<DmaHal, _>(&mut pci.root, dev.df).map_err(|_| Error::Transport)?;
-        let pending = Arc::new(AtomicU8::new(0));
+        let used = Arc::new([const { AtomicUsize::new(0) }; 2]);
         let transport = Transport {
             inner,
-            pending: pending.clone(),
+            used: used.clone(),
         };
         let raw = Raw::new(transport).map_err(|_| Error::Device)?;
-        let doorbells = Doorbells::new(pci, dev, pending)?;
+        let doorbells = Doorbells::new(pci, dev, &used)?;
         let mut nic = Self {
             raw,
             doorbells,
@@ -367,6 +384,7 @@ impl VirtioNet {
         let slot = &mut self.rx_slots[token as usize];
         assert!(slot.is_none(), "virtio-net: rx token {token} reused");
         *slot = Some(buf);
+        self.doorbells.added[usize::from(QUEUE_RX)] = true;
         self.rx_unkicked += 1;
         if self.rx_unkicked >= RX_KICK_BATCH {
             self.kick_rx();
@@ -460,6 +478,7 @@ impl VirtioNet {
         let slot = &mut self.tx_slots[token as usize];
         assert!(slot.is_none(), "virtio-net: tx token {token} reused");
         *slot = Some(pkt);
+        self.doorbells.added[usize::from(QUEUE_TX)] = true;
         self.stats.tx_packets += 1;
         self.stats.tx_bytes += frame_len as u64;
         Ok(())

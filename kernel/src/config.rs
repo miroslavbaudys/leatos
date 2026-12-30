@@ -1222,7 +1222,8 @@ pub fn igb_reset_fails() -> u32 {
 /// until its link is reset), `hang` (that, in the middle of the command),
 /// `late` (a read given up before writes the buffer once more); `flush` (the
 /// first flush ends with a device fault). NVMe: `slow` (never reports that it
-/// is disabled, and states 30 s for it).
+/// is disabled, and states 30 s for it). virtio-scsi: `short_read`,
+/// `short_write` (the first one ends well, but for half the bytes).
 pub fn disk_fault(name: &str) -> bool {
     arg_of("disk_fault") == Some(name)
 }

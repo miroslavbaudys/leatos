@@ -1465,6 +1465,9 @@ pub async fn run(
         if let Some(at) = mgmt.wake_at() {
             delay = delay.min(at.saturating_duration_since(timer::Instant::now()));
         }
+        if qga.as_ref().is_some_and(|q| q.waiting()) {
+            delay = delay.min(Duration::from_millis(20));
+        }
         if mgmt.busy() {
             delay = delay.min(Duration::from_millis(10));
         }

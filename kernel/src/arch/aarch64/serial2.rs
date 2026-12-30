@@ -17,4 +17,4 @@ pub fn read() -> Option<u8> {
     None
 }
 
-pub fn write(_data: &[u8]) {}
+pub fn send(_out: &mut alloc::collections::VecDeque<u8>) {}

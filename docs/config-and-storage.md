@@ -441,13 +441,15 @@ For when the network is not an option: the console prompt `leatos> `.
   on any VT100 terminal (`screen`, QEMU's stdio).
 
 ## 7. Drivers
-- QEMU: virtio-blk (`drivers::virtio_blk` over `virtio-drivers`
-  `VirtIOBlk`), aarch64 and x86_64. Polled, one request in flight; the
+- QEMU: virtio-blk (`drivers::virtio_blk`, its own requests on a
+  `virtio-drivers` queue: `VirtIOBlk` there has only a blocking flush),
+  aarch64 and x86_64. Polled, one request in flight; the
   request's buffers belong to the driver until the device completes it,
   so a dropped caller never leaves the device writing freed memory.
-  Requests are at most 64 KiB (`crate::store` splits). Known limit:
-  `virtio-drivers` has only a blocking flush, so each flush (two per
-  record) spins until QEMU answers.
+  Requests are at most 64 KiB (`crate::store` splits). virtio-blk and
+  virtio-scsi: a request the host has not answered after 30 s fails, and the
+  next ones at once until it is answered (no reset: QEMU would wait in it,
+  with the whole virtual machine).
 - Host tool `tools/leatstore`
   (`cargo run -p leatstore -- create|format|show|put|get|corrupt|hash|install-image`):
   creates and formats store images, writes and reads records through the

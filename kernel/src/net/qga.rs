@@ -18,6 +18,7 @@ use crate::drivers::virtio_serial::{self, VirtioSerial};
 use crate::net::shared::Shared;
 use crate::net::svc::HostIf;
 use crate::println;
+use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use alloc::{format, vec};
@@ -110,6 +111,9 @@ pub struct Qga {
     agent: Agent,
     channel: Channel,
     event: Option<&'static crate::irq::IrqEvent>,
+    /// COM2: answers the transmitter has not taken (the program on the
+    /// host does not read). Nothing more is read until they are gone.
+    out: VecDeque<u8>,
 }
 
 fn irq_action(_intid: u32) {
@@ -133,6 +137,7 @@ impl Qga {
                 agent: Agent::new(),
                 channel: Channel::Virtio,
                 event: SERIAL_EVENT.get().copied().flatten(),
+                out: VecDeque::new(),
             });
         }
         if !crate::arch::serial2::init() {
@@ -150,12 +155,18 @@ impl Qga {
             "  guest agent     : COM2, {}",
             if event.is_some() { "interrupt" } else { "polled" }
         );
-        Some(Self { agent: Agent::new(), channel: Channel::Com2, event })
+        Some(Self { agent: Agent::new(), channel: Channel::Com2, event, out: VecDeque::new() })
     }
 
     /// The event that wakes `svc` for received bytes.
     pub fn event(&self) -> Option<&'static crate::irq::IrqEvent> {
         self.event
+    }
+
+    /// An answer waits for the transmitter, which raises no interrupt:
+    /// come back soon.
+    pub fn waiting(&self) -> bool {
+        !self.out.is_empty()
     }
 
     /// Read what arrived, answer it; a shutdown request as an action.
@@ -166,6 +177,10 @@ impl Qga {
         let mut data = Vec::new();
         match self.channel {
             Channel::Com2 => {
+                crate::arch::serial2::send(&mut self.out);
+                if self.waiting() {
+                    return None;
+                }
                 while data.len() < READ_MAX {
                     match crate::arch::serial2::read() {
                         Some(b) => data.push(b),
@@ -198,7 +213,10 @@ impl Qga {
         let mut out = Vec::new();
         let ev = self.agent.feed(&data, &State { hosts, sh }, &mut out);
         match self.channel {
-            Channel::Com2 => crate::arch::serial2::write(&out),
+            Channel::Com2 => {
+                self.out.extend(&out);
+                crate::arch::serial2::send(&mut self.out);
+            }
             Channel::Virtio => {
                 if let Some(s) = SERIAL.lock().as_mut() {
                     s.write(&out);

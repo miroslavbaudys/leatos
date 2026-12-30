@@ -55,13 +55,13 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | networks or the WAN changed live, link placement (`LinkShared`), RAs, neighbors, multicast groups, `wan6` | `live-net-test.sh` (also x86_64, `QEMU_SMP=4`, `QEMU_NIC=igb`), smoke `boot` with `QEMU_SMP=4` (`link self-test`) |
 | the WAN's IPv6 (`net/wan6.rs`, `proto_dhcp::v6`) | `LAB_IPV6=1` (also `LAB_GUEST=1`, x86_64 igb, `LAB_PPPOE=pap`, and with `LAB_PPPOE_KICK=silent`), controls `LAB_RA_MTU=0`, `LAB_IPV6_PD=0`; fuzz `dhcp6` |
 | VLAN, config apply, `svc` | `vlan-test.sh` (also x86_64), `LAB_VLAN=848 scripts/lab-test.sh` |
-| store, virtio-blk, config loading, mgmt | `store-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`, `=ahci`) |
+| store, virtio-blk, config loading, mgmt | `store-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`, `=ahci`), `disk-error-test.sh` |
 | disk errors: `drivers::Disk`, `store.rs`, `datapart.rs`, the histories' saving | `disk-error-test.sh` (also x86_64, `QEMU_STORE_BUS=ahci`, `=scsi`, `=nvme`) |
 | SD / eMMC driver (`drivers/sdhci.rs`) | `QEMU_STORE_BUS=sd scripts/store-test.sh` (and `STORE_MIB=4096`), `QEMU_STORE_BUS=emmc` store- (also `STORE_MIB=4096`), lease-, cli-test; smoke `raspi` (control `SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus`) |
 | `pi-image.sh`, `build-image.sh`, the Pi's boot files | smoke `raspi` (needs mtools), `LEATOS_BOOT=limine` smoke, `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64` smoke |
 | AHCI driver | `scripts/matrix/disk.txt`; `QEMU_STORE_BUS=ahci` disk-error-, store-, lease-, cli- (also x86_64), persist-, install-test |
 | NVMe driver (`drivers/nvme.rs`, `crates/nvme`) | `scripts/matrix/disk.txt`; `QEMU_STORE_BUS=nvme` disk-error-, store- (also x86_64, `QEMU_EXTRA="-global nvme.mdts=1"`), lease-, cli-, persist- (also mdts=1), install-test (also `LEATOS_BOOT=uefi`), `LEATOS_BOOT=uefi` smoke (both arches); fuzz `nvme` |
-| virtio-scsi driver | `QEMU_STORE_BUS=scsi` store- (also `QEMU_SCSI_LUN=3`), lease-, cli-, persist-, install-test (x86_64; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`) |
+| virtio-scsi driver | `QEMU_STORE_BUS=scsi` disk-error-, store- (also `QEMU_SCSI_LUN=3`), lease-, cli-, persist-, install-test (x86_64; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`) |
 | data partition (`config_store::data`, `datapart.rs`, the store probe) | `data-test.sh` (also x86_64, `QEMU_STORE_BUS=ahci`), `store-test.sh`; fuzz `data` |
 | a bigger store (`config_store::enlarge`, `storage enlarge`) | `enlarge-test.sh` (also x86_64, `QEMU_STORE_BUS=nvme`), `data-test.sh`; fuzz `data` |
 | DHCP, store, `svc` | `lease-test.sh` (also x86_64, `QEMU_STORE_BUS=sd`) |
@@ -81,10 +81,10 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | installer, boot module, heap layout, store probe, `build-image.sh` | `install-test.sh` (also `QEMU_STORE_BUS=sd`, `=ahci`, `=nvme`, `LEATOS_BOOT=uefi`) |
 | `efi/`, `boot-image` (efi, multiboot2, x86), `kexec`, boot | `LEATOS_BOOT=uefi` smoke- and upgrade-test (also `LEATOS_ARCH=aarch64`), `LEATOS_BOOT=limine` smoke, `kclippy-efi[-a64]` |
 | aarch64 kexec, smp, GIC | `LEATOS_ARCH=aarch64 scripts/upgrade-test.sh` (also `QEMU_ACCEL=tcg QEMU_SMP=4`: cores after upgrade) |
-| `virtio-drivers` version, `mm/dma.rs` | `scripts/matrix/virtio.txt`; speed under KVM: `proxmox-bench.sh forward`, old kernel against new |
+| `virtio-drivers` version, `mm/dma.rs`, how a virtio driver notifies | `scripts/matrix/virtio.txt`; speed under KVM: `proxmox-bench.sh forward`, old kernel against new |
 | PCI, bridges, Proxmox / VM layout | `QEMU_PROXMOX=1` install-test (virtio, ahci), lab with `LEATOS_ARCH=x86_64` |
 | PCI config access, ACPI MCFG | smoke + lab + store-test with `LEATOS_ARCH=x86_64 QEMU_MACHINE=pc` (control `QEMU_APPEND=pci_ports=0`) |
-| guest agent (`net/qga.rs`, `crates/proto-qga`, COM2) | smoke `qga` (`LEATOS_ARCH=x86_64`, also `QEMU_PROXMOX=1`, `QEMU_MACHINE=pc`, `LEATOS_BOOT=uefi`; control `QEMU_APPEND=qga=0`), fuzz `qga` |
+| guest agent (`net/qga.rs`, `crates/proto-qga`, COM2) | smoke `qga` (`LEATOS_ARCH=x86_64`, also `QEMU_PROXMOX=1`, `QEMU_MACHINE=pc`, `LEATOS_BOOT=uefi`; control `QEMU_APPEND=qga=0`), `LEATOS_ARCH=x86_64 scripts/net-case-test.sh`, fuzz `qga` |
 | power button, ACPI, shutdown path | smoke `power-button` (`LEATOS_ARCH=x86_64`, also `LEATOS_BOOT=uefi`, `QEMU_PROXMOX=1`), `LEATOS_ARCH=x86_64 scripts/pppoe-test.sh` |
 | disk health (`disk_health.rs`, AHCI SMART, `crates/ata`, `crates/nvme`, `crates/disk-health`) | `QEMU_STORE_BUS=ahci` and `=nvme` store-test (their controls run inside) and cli-test (also x86_64), store-test on virtio (the "no health data" control), fuzz `ata`, `nvme` |
 | disk shutdown (`Disk::shutdown`, AHCI standby, NVMe shutdown notification, the action path in `svc`) | `LEATOS_ARCH=x86_64 SMOKE_CASES="power-disk power-disk-nvme"` smoke (control `QEMU_APPEND=disk_shutdown=0`), `QEMU_STORE_BUS=ahci` persist-test |

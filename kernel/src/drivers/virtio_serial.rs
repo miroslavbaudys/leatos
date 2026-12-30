@@ -143,9 +143,7 @@ impl Ring {
     }
 
     fn kick(&self, t: &mut PciTransport) {
-        if self.queue.should_notify() {
-            t.notify(self.index);
-        }
+        super::virtio_kick(&self.queue, t, self.index);
     }
 }
 

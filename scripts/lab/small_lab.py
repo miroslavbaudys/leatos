@@ -39,6 +39,7 @@ class Case:
         self.port = port  # its links use LAN and WAN + port, + 1
         self.p = None
         self.elf = ELF
+        self.disk = None  # QEMU's name of the store disk, if not the image itself
 
     def check(self, what, ok, detail=""):
         self.ok &= bool(ok)
@@ -60,7 +61,7 @@ class Case:
     def start(self, faults="", append="", ready=READY, **env):
         self.runs += 1
         self.text, self.p = "", None
-        env = dict(os.environ, QEMU_STORE=self.img, QEMU_NET=env.pop("net", "user"), QEMU_APPEND=f"log=console {append or 'ntp='}", **env)
+        env = dict(os.environ, QEMU_STORE=self.disk or self.img, QEMU_NET=env.pop("net", "user"), QEMU_APPEND=f"log=console {append or 'ntp='}", **env)
         if faults:
             env["QEMU_STORE_FAULTS"] = f"{self.img}.{self.runs}.conf"
             with open(env["QEMU_STORE_FAULTS"], "w") as f:
@@ -68,7 +69,7 @@ class Case:
         self.p = subprocess.Popen(["scripts/qemu-run.sh", self.elf], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         threading.Thread(target=self.pump, args=(self.p,), daemon=True).start()
         up = self.wait(ready, 40)
-        self.check("the router starts" if ready == READY else "the installer runs", up, self.text[-300:])
+        self.check("the router starts" if ready == READY else f"it starts, up to: {ready}", up, self.text[-300:])
 
     def pump(self, p):
         with open(f"{self.img}.{self.runs}.log", "wb") as log:
