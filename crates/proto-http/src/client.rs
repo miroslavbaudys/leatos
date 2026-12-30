@@ -126,26 +126,50 @@ impl Url {
     }
 
     /// Where a redirect's `Location` leads from this URL: an absolute
-    /// URL (HTTPS only), `//host/path`, `/path`, or a path relative to
-    /// this one's directory.
+    /// URL (HTTPS only), `//host/path`, `/path`, a path relative to this
+    /// one's directory, or only a new query (RFC 3986 §5.2, without the
+    /// fragment, which is not sent).
     pub fn join(&self, location: &str) -> Result<Url, UrlError> {
         let loc = location.trim();
         // Absolute only with a scheme in front: a query may hold a URL too.
         let scheme = loc.split_once("://").map(|(s, _)| s);
         if scheme.is_some_and(|s| s.starts_with(|c: char| c.is_ascii_alphabetic()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))) {
-            return Url::parse(loc);
+            return Url::parse(loc).map(Url::without_dots);
         }
         if loc.starts_with("//") {
-            return Url::parse(&format!("https:{loc}"));
+            return Url::parse(&format!("https:{loc}")).map(Url::without_dots);
         }
+        let base = self.path.split('?').next().unwrap_or("/");
         let path = if loc.starts_with('/') {
             String::from(loc)
+        } else if loc.is_empty() || loc.starts_with('#') {
+            self.path.clone()
+        } else if loc.starts_with('?') {
+            format!("{base}{loc}")
         } else {
-            let base = self.path.split('?').next().unwrap_or("/");
             let dir = &base[..base.rfind('/').map_or(0, |i| i + 1)];
             format!("{dir}{loc}")
         };
-        Url::parse(&format!("https://{}{path}", self.authority()))
+        Url::parse(&format!("https://{}{path}", self.authority())).map(Url::without_dots)
+    }
+
+    /// The path without `.` and `..` (RFC 3986 §5.2.4); the query stays.
+    fn without_dots(mut self) -> Url {
+        let (path, query) = self.path.split_at(self.path.find('?').unwrap_or(self.path.len()));
+        let mut out: Vec<&str> = Vec::new();
+        let mut segments = path.strip_prefix('/').unwrap_or(path).split('/').peekable();
+        while let Some(s) = segments.next() {
+            if s == ".." {
+                out.pop();
+            }
+            if s != "." && s != ".." {
+                out.push(s);
+            } else if segments.peek().is_none() {
+                out.push(""); // a directory: ends in `/`
+            }
+        }
+        self.path = format!("/{}{query}", out.join("/"));
+        self
     }
 
     /// The host as a URL writes it: an IPv6 address in brackets.
@@ -762,7 +786,7 @@ mod tests {
         for (to, want) in [
             ("/get?src=https://cdn.example/l.txt", "https://lists.example/get?src=https://cdn.example/l.txt"),
             ("c.txt?u=https://x.example/", "https://lists.example/a/c.txt?u=https://x.example/"),
-            ("?u=https://x.example/", "https://lists.example/a/?u=https://x.example/"),
+            ("?u=https://x.example/", "https://lists.example/a/b.txt?u=https://x.example/"),
             ("//cdn.example/?u=https://x.example/", "https://cdn.example/?u=https://x.example/"),
             ("HTTPS://cdn.example/l", "https://cdn.example/l"),
         ] {
@@ -770,6 +794,34 @@ mod tests {
         }
         assert_eq!(u.join("http://cdn.example/l"), Err(UrlError::NotHttps));
         assert_eq!(u.join("ftp://cdn.example/l"), Err(UrlError::NotHttps));
+    }
+
+    #[test]
+    fn redirects_as_rfc_3986() {
+        let u = Url::parse("https://h.example/a/d/b.txt?q=1").unwrap();
+        for (to, want) in [
+            // §5.3: nothing, a query or a fragment alone keep the path.
+            ("", "/a/d/b.txt?q=1"),
+            ("#top", "/a/d/b.txt?q=1"),
+            ("?x=1", "/a/d/b.txt?x=1"),
+            ("?x=1#top", "/a/d/b.txt?x=1"),
+            // §5.2.4: dot segments, in the path only.
+            ("../c.txt", "/a/c.txt"),
+            ("./c.txt", "/a/d/c.txt"),
+            ("../../../c.txt", "/c.txt"),
+            ("..", "/a/"),
+            (".", "/a/d/"),
+            ("/x/./y/../c.txt?p=../z", "/x/c.txt?p=../z"),
+            ("x/..", "/a/d/"),
+            ("//h.example/x/../c.txt", "/c.txt"),
+            ("https://h.example/x/../c.txt", "/c.txt"),
+            // Not dot segments.
+            ("..c/.d/e..", "/a/d/..c/.d/e.."),
+            ("/x//y/", "/x//y/"),
+        ] {
+            assert_eq!(u.join(to).map(|u| u.path), Ok(want.into()), "{to}");
+        }
+        assert_eq!(Url::parse("https://h.example?q").unwrap().join("?x").unwrap().path, "/?x");
     }
 
     #[test]

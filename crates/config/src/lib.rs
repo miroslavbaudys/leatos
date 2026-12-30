@@ -1977,19 +1977,23 @@ fn without_value(m: &str) -> String {
     cut.unwrap_or_else(|| m.into())
 }
 
-/// A TOML error with its place, but without the line itself: that may hold
-/// a password.
 fn toml_error(text: &str, e: &toml::de::Error) -> Error {
+    Error::Syntax(toml_message(text, e))
+}
+
+/// A TOML error with its place, but without the line itself: that may hold
+/// a password. (`e`'s own text quotes it.) For a file with a config in it.
+pub fn toml_message(text: &str, e: &toml::de::Error) -> String {
     let m = without_value(e.message()).trim_end().replace('\n', ", ");
     let before = e.span().and_then(|s| text.get(..s.start));
-    Error::Syntax(match before {
+    match before {
         Some(b) => {
             let line = b.matches('\n').count() + 1;
             let column = b.rsplit('\n').next().unwrap_or_default().chars().count() + 1;
             alloc::format!("line {line}, column {column}: {m}")
         }
         None => m,
-    })
+    }
 }
 
 /// `config.toml` → a checked [`Config`].

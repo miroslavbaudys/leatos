@@ -29,6 +29,7 @@ network = "lan"
 mac = "52:54:00:00:00:a1"
 ip = "10.40.0.120"
 hostname = "laptop"
+secs = 86400                       # only if given for longer than the config says now
 
 [config]                           # config.toml (docs/config-v2.md) with its secrets
 version = 2
@@ -41,6 +42,12 @@ version = 2
   old board's clock).
 - **Cannot be kept:** the DHCPv6 client ID is made from the WAN's MAC, so the ISP may delegate
   another IPv6 prefix to the new board.
+
+- **Leases:** at most 4096, as in the store (the largest networks give way). One of an address no
+  device has (multicast, all zeros: the DHCP server gave them until 2026-12-30) is left out, when
+  writing and when reading. A LeatOS from before that date refuses a file with a `secs`.
+- **Errors** name the line and column, never the line's text: it may hold a password, and the
+  message goes to the log.
 
 A newer `format` is refused by name. The config goes through the same parser and checks as any
 save: restoring on an older kernel fails if it does not know a setting; upgrade it first.

@@ -67,6 +67,12 @@ pub struct Config {
 /// The longest lease time taken from a snapshot (the config's maximum).
 const MAX_SAVED_SECS: u32 = 30 * 86_400;
 
+/// An address a device can have: not multicast, not all zeros. No lease for
+/// others: a pool could be emptied with them, and a backup does not take them.
+fn is_device(mac: &Mac) -> bool {
+    mac[0] & 1 == 0 && *mac != [0; 6]
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeaseState {
     Offered,
@@ -410,6 +416,10 @@ impl Server {
             return out;
         }
         let mac = msg.chaddr;
+        // INFORM alone asks for no address.
+        if !is_device(&mac) && msg.options.msg_type != Some(MessageType::Inform) {
+            return out;
+        }
         match msg.options.msg_type {
             Some(MessageType::Discover) => {
                 let Some(ip) = self
@@ -605,7 +615,7 @@ impl Server {
     pub fn restore(&mut self, now: u64, saved: &[super::persist::Saved]) -> Vec<Event> {
         let mut out = Output::default();
         for s in saved {
-            if self.leases.contains_key(&s.mac) {
+            if self.leases.contains_key(&s.mac) || !is_device(&s.mac) {
                 continue;
             }
             let ok = match self.reserved(&s.mac, now) {
@@ -711,6 +721,26 @@ mod tests {
         let ack = reply_of(&s.handle(now, &r.emit()));
         assert_eq!(ack.options.msg_type, Some(MessageType::Ack));
         ack.yiaddr
+    }
+
+    #[test]
+    fn no_lease_for_an_address_no_device_has() {
+        use crate::v4::persist::Saved;
+        let mut s = Server::new(cfg());
+        for mac in [[1, 0, 0, 0, 0, 5], [0; 6], [0xff; 6]] {
+            assert!(s.handle(0, &client_msg(mac, MessageType::Discover).emit()).reply.is_none(), "{mac:?}");
+            let mut r = client_msg(mac, MessageType::Request);
+            r.options.server_id = Some(SERVER);
+            r.options.requested_ip = Some(Ipv4Addr::new(192, 168, 1, 100));
+            assert!(s.handle(0, &r.emit()).reply.is_none(), "{mac:?}");
+            // One given by a kernel from before.
+            let old = Saved { mac, ip: Ipv4Addr::new(192, 168, 1, 100), hostname: None, secs: None };
+            assert!(s.restore(0, &[old]).is_empty(), "{mac:?}");
+        }
+        assert_eq!(s.leases().count(), 0);
+        // INFORM takes no address: answered as before.
+        assert!(s.handle(0, &client_msg([0; 6], MessageType::Inform).emit()).reply.is_some());
+        dora(&mut s, A, None, 0);
     }
 
     #[test]

@@ -21,6 +21,6 @@ fuzz_target!(|data: &[u8]| {
     assert!(b.fitting() <= b.lease_count());
     let again = Backup::parse(&b.to_toml()).expect("a backup reads back");
     assert_eq!(again, b);
-    let rec = persist::encode_v3(&b.leases, b.wan_prefix, None);
-    assert_eq!(persist::decode_version(persist::FORMAT_V3, &rec), Ok((b.leases, b.wan_prefix)));
+    let (version, rec) = persist::encode_record(&b.leases, b.wan_prefix, None);
+    assert_eq!(persist::decode_version(version, &rec), Ok((b.leases, b.wan_prefix)));
 });

@@ -14,6 +14,7 @@
 //! mac = "52:54:00:00:00:10"
 //! ip = "192.168.1.100"
 //! hostname = "laptop"
+//! secs = 86400                       # only when given for longer than the config says now
 //!
 //! [[unifi_device]]                   # a UniFi device of ours and its key
 //! mac = "02:00:00:00:00:08"
@@ -41,7 +42,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use config::{Config, Mac};
 use core::net::{Ipv4Addr, Ipv6Addr};
-use proto_dhcp::v4::persist::{MAX_LEASES, MAX_NETWORKS, Network, Saved};
+use proto_dhcp::v4::persist::{MAX_LEASES, MAX_NETWORKS, Network, Saved, kept};
 use proto_dhcp::v4::server::{self, Server, StaticLease, sanitize_hostname};
 use serde::{Deserialize, Serialize};
 use unifi_control::{MAX_DEVICES, Saved as Unifi};
@@ -125,6 +126,10 @@ struct Lease {
     ip: Ipv4Addr,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hostname: Option<String>,
+    /// [`Saved::secs`]. A LeatOS before 2026-12-30 refuses it: only written
+    /// when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    secs: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -173,6 +178,11 @@ struct ProbeMeta {
     format: u32,
 }
 
+/// An address a device can have.
+fn is_device(mac: Mac) -> bool {
+    !mac.is_multicast() && !mac.is_zero()
+}
+
 fn prefix(s: &str) -> Option<(Ipv6Addr, u8)> {
     let (a, l) = s.split_once('/')?;
     let l: u8 = l.parse().ok().filter(|l| (1..=64).contains(l))?;
@@ -180,8 +190,14 @@ fn prefix(s: &str) -> Option<(Ipv6Addr, u8)> {
 }
 
 impl Backup {
-    /// The file.
+    /// The file. Only what [`Self::parse`] takes: no lease of an address no
+    /// device has, and at most [`MAX_LEASES`] ([`kept`]).
     pub fn to_toml(&self) -> String {
+        let mut leases = self.leases.clone();
+        for n in &mut leases {
+            n.leases.retain(|l| is_device(Mac(l.mac)));
+        }
+        let keep = kept(&leases);
         let w = Writer {
             backup: Meta {
                 format: FORMAT,
@@ -190,15 +206,16 @@ impl Backup {
                 created: self.created.clone(),
                 wan_prefix: self.wan_prefix.map(|(a, l)| format!("{a}/{l}")),
             },
-            lease: self
-                .leases
+            lease: leases
                 .iter()
-                .flat_map(|n| {
-                    n.leases.iter().map(|l| Lease {
+                .zip(keep)
+                .flat_map(|(n, keep)| {
+                    n.leases.iter().take(keep).map(|l| Lease {
                         network: n.name.clone(),
                         mac: Mac(l.mac),
                         ip: l.ip,
                         hostname: l.hostname.clone(),
+                        secs: l.secs,
                     })
                 })
                 .collect(),
@@ -226,7 +243,7 @@ impl Backup {
         if text.len() > MAX_LEN {
             return Err(Error::TooLarge { len: text.len() });
         }
-        let syntax = |e: toml::de::Error| Error::Syntax(e.to_string());
+        let syntax = |e: toml::de::Error| Error::Syntax(config::toml_message(text, &e));
         match toml::from_str::<Probe>(text).map_err(syntax)?.backup {
             None => return Err(Error::NotABackup),
             Some(p) if p.format > FORMAT => return Err(Error::NewerFormat(p.format)),
@@ -248,12 +265,14 @@ impl Backup {
             if l.network.is_empty() || l.network.len() > 63 {
                 return bad("network: 1 to 63 characters");
             }
-            if l.mac.is_multicast() || l.mac.is_zero() {
-                return bad("mac: not a device's address");
+            // The DHCP server gave such leases until 2026-12-30: not worth
+            // the rest of the file.
+            if !is_device(l.mac) {
+                continue;
             }
             // As the server keeps names: nothing else reaches the DNS zone.
             let hostname = l.hostname.as_deref().and_then(sanitize_hostname);
-            let saved = Saved { mac: l.mac.0, ip: l.ip, hostname, secs: None };
+            let saved = Saved { mac: l.mac.0, ip: l.ip, hostname, secs: l.secs };
             match leases.iter().position(|n| n.name == l.network) {
                 Some(i) => leases[i].leases.push(saved),
                 None if leases.len() >= MAX_NETWORKS => return bad("too many networks"),
@@ -414,12 +433,79 @@ mod tests {
             assert_ne!(t, text);
             Backup::parse(&t)
         };
-        assert!(matches!(with("52:54:00:00:00:01", "ff:ff:ff:ff:ff:ff"), Err(Error::Lease { index: 0, .. })));
+        assert!(matches!(with("\"iot\"\nmac", "\"\"\nmac"), Err(Error::Lease { index: 2, .. })));
         assert!(matches!(with("10.40.0.101", "10.40.0.999"), Err(Error::Syntax(_))));
         assert!(matches!(with("2001:db8:910::/60", "2001:db8:910::"), Err(Error::Syntax(_))));
         // A name is reduced to what the DHCP server would have kept.
         let b = with("\"laptop\"", "\"My_Laptop.evil.example\"").unwrap();
         assert_eq!(b.leases[0].leases[0].hostname.as_deref(), Some("mylaptop"));
+    }
+
+    #[test]
+    fn a_syntax_error_does_not_quote_the_file() {
+        // The message goes to the log: no secrets of a file edited by hand.
+        let text = sample().to_toml();
+        for (from, to) in [
+            ("password = \"isp-secret\"", "password = \"isp-secret\"2\""),
+            ("password = \"isp-secret\"", "password = isp-secret"),
+            ("password = \"isp-secret\"", "password = \"isp-secret"),
+        ] {
+            let bad = text.replace(from, to);
+            assert_ne!(bad, text);
+            let msg = Backup::parse(&bad).unwrap_err().to_string();
+            assert!(!msg.contains("secret"), "{to}: {msg}");
+            assert!(msg.contains("line "), "it says where: {msg}");
+        }
+        // A key, and a number where text belongs.
+        let key = "07".repeat(16);
+        for to in [format!("key = \"{key}\"x"), String::from("key = 987654321")] {
+            let bad = text.replace(&format!("key = \"{key}\""), &to);
+            assert_ne!(bad, text);
+            let msg = Backup::parse(&bad).unwrap_err().to_string();
+            assert!(!msg.contains(&key) && !msg.contains("987654321"), "{msg}");
+        }
+    }
+
+    #[test]
+    fn an_odd_lease_does_not_cost_the_backup() {
+        let mut b = sample();
+        let good = b.clone();
+        for mac in [[1, 0, 0, 0, 0, 5], [0; 6], [0xff; 6]] {
+            let l = Saved { mac, ip: Ipv4Addr::new(10, 40, 0, 200), hostname: None, secs: None };
+            b.leases[0].leases.insert(0, l);
+        }
+        // Not written.
+        assert_eq!(b.to_toml(), good.to_toml());
+        // One in a file from before is left out.
+        let old = good.to_toml().replace("52:54:00:00:00:02", "01:00:00:00:00:05");
+        let mut want = good.clone();
+        want.leases[0].leases.remove(1);
+        assert_eq!(Backup::parse(&old).unwrap(), want);
+    }
+
+    #[test]
+    fn too_many_leases_are_cut_when_written() {
+        let mut b = sample();
+        let net = |name: &str, third: u8, n: usize| Network {
+            name: name.into(),
+            leases: (0..n as u32)
+                .map(|i| Saved { mac: [2, third, 0, 0, (i >> 8) as u8, i as u8], ip: Ipv4Addr::from(0x0a28_0000 + i), hostname: None, secs: None })
+                .collect(),
+        };
+        b.leases = vec![net("lan", 1, 4090), net("iot", 2, 50)];
+        let back = Backup::parse(&b.to_toml()).expect("what was exported can be restored");
+        assert_eq!(back.lease_count(), MAX_LEASES);
+        assert_eq!(back.leases[1].leases.len(), 50, "the small network keeps its leases");
+    }
+
+    #[test]
+    fn a_longer_lease_time_is_kept() {
+        let mut b = sample();
+        assert!(!b.to_toml().contains("\nsecs ="), "an older LeatOS reads a backup without one");
+        b.leases[0].leases[1].secs = Some(86_400);
+        let text = b.to_toml();
+        assert!(text.contains("\nsecs = 86400\n"), "{text}");
+        assert_eq!(Backup::parse(&text).unwrap(), b);
     }
 
     #[test]
