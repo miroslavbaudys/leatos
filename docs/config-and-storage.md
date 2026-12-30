@@ -386,6 +386,7 @@ docs/config-v2.md §7: the management network's address, VLAN, ports or
 zone, rules to the router, `mgmt.on_wan`) could cut the user off, so it is written as a
 **trial** (record flag bit 0):
 
+0. One this kernel cannot read (saved by a newer one) is erased at once: the previous config runs.
 1. Boot finds a trial without the booted bit: rewrites its header with
    the booted bit (one sector) and runs it. The web interface shows a
    banner with a countdown; Confirm rewrites the header with flags 0.

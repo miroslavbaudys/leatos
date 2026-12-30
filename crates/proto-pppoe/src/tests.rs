@@ -1994,3 +1994,20 @@ fn text_from_the_ac_is_printable_and_short() {
         }
     }
 }
+
+#[test]
+fn an_option_repeated_is_naked_once() {
+    let mut ac = Ac::new(SimAuth::Pap);
+    let mut r = Run::pap();
+    r.run(&mut [&mut ac], 1000);
+    // Our Nak for each empty Authentication-Protocol is longer than it.
+    let req = ac.ppp(PPP_LCP, &ctrl(CONF_REQ, 9, &[LCP_AUTH, 2].repeat(740)));
+    r.c.handle_frame(r.now, &req);
+    let mut naks = 0;
+    while let Some(f) = r.c.poll_transmit() {
+        assert!(f.len() <= 1514, "{} bytes", f.len());
+        let p = parse(&f).unwrap();
+        naks += usize::from(p.payload[..3] == [0xc0, 0x21, CONF_NAK]);
+    }
+    assert_eq!(naks, 1);
+}

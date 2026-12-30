@@ -228,7 +228,16 @@ fn stored(store: Option<&mut crate::store::Store>) -> (Option<schema::Config>, S
             break Some(rec);
         }
         let h = rec.header;
-        if h.flags & FLAG_BOOTED == 0 && reverted.is_none() {
+        if let Err(e) = parsed(&rec.payload) {
+            // Saved by a newer kernel, say. The record before it, not the
+            // defaults, and nothing to confirm.
+            println!(
+                "  config          : trial (slot {}, seq {}) rejected ({}): reverting",
+                slot_name(rec.slot),
+                h.seq,
+                e.replace('\n', "; ")
+            );
+        } else if h.flags & FLAG_BOOTED == 0 && reverted.is_none() {
             let marked = h.with_flags(FLAG_TRIAL | FLAG_BOOTED);
             match block_on(store.rewrite_header("config", rec.slot, marked)) {
                 Ok(()) => {
@@ -266,14 +275,7 @@ fn stored(store: Option<&mut crate::store::Store>) -> (Option<schema::Config>, S
     let Some(rec) = rec else {
         return (None, alloc::format!("defaults (store has no valid config{note})"));
     };
-    let parsed = core::str::from_utf8(&rec.payload)
-        .map_err(|_| String::from("not UTF-8"))
-        .and_then(|t| schema::parse(t).map_err(|e| alloc::format!("{e}")))
-        .and_then(|c| match supported(&c) {
-            Ok(()) => Ok(c),
-            Err(e) => Err(alloc::format!("{e}")),
-        });
-    match parsed {
+    match parsed(&rec.payload) {
         Ok(c) => (
             Some(c),
             alloc::format!(
@@ -291,6 +293,14 @@ fn stored(store: Option<&mut crate::store::Store>) -> (Option<schema::Config>, S
             ),
         ),
     }
+}
+
+/// A stored record's config, or why this kernel cannot use it.
+fn parsed(payload: &[u8]) -> Result<schema::Config, String> {
+    let text = core::str::from_utf8(payload).map_err(|_| String::from("not UTF-8"))?;
+    let c = schema::parse(text).map_err(|e| alloc::format!("{e}"))?;
+    supported(&c).map_err(|e| alloc::format!("{e}"))?;
+    Ok(c)
 }
 
 /// Settings this kernel does not implement yet (`schema::Config::

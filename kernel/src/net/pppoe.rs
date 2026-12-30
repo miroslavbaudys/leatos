@@ -192,6 +192,10 @@ impl Pppoe {
     /// One frame into the WAN qdisc (pool empty: lost, retransmitted by
     /// the client).
     fn send(&self, port: &PortShared, f: &[u8]) -> bool {
+        if f.len() > crate::net::packet::RX_AREA {
+            crate::net::device::count_tx_drop();
+            return false;
+        }
         let now_ns = crate::net::datapath::now_ns();
         let Some(mut pkt) = PacketBuf::alloc() else {
             return false;

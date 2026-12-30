@@ -269,11 +269,18 @@ impl Fsm {
 #[derive(Default)]
 pub struct Judge {
     nak: Vec<u8>,
+    naked: Vec<u8>,
     rej: Vec<u8>,
 }
 
 impl Judge {
+    /// Once per option type: ours may be longer than theirs, and a request
+    /// full of the same one would get an answer that fits no frame.
     pub fn nak(&mut self, kind: u8, value: &[u8]) {
+        if self.naked.contains(&kind) {
+            return;
+        }
+        self.naked.push(kind);
         wire::put_option(&mut self.nak, kind, value);
     }
 
