@@ -89,6 +89,9 @@ const IS_ERRORS: u32 = 1 << 30 | 1 << 29 | 1 << 28 | 1 << 27;
 const TFD_BSY: u32 = 0x80;
 const TFD_DRQ: u32 = 0x08;
 const TFD_ERR: u32 = 0x01;
+/// Device fault: the command failed too, with ERR clear on some disks; the
+/// HBA reports only ERR in PxIS.
+const TFD_DF: u32 = 0x20;
 /// SStatus.DET: device present and communication established.
 const DET_PRESENT: u32 = 3;
 const SIG_ATA: u32 = 0x0000_0101;
@@ -217,7 +220,11 @@ pub async fn open_ports(dev: &PciDevice) -> Result<Vec<(u32, Result<Ahci, Error>
     let vs = hba.read32(VS);
     let implemented = hba.read32(PI);
     let ports = ((bar.size as usize - PORTS) / PORT_LEN).min(32);
-    let mut out = Vec::new();
+    let mut out: Vec<(u32, Result<Ahci, Error>)> = Vec::new();
+    // Memory of ports without a disk, for the next ones: a card may report
+    // 32 ports, and a `DmaRegion` is never freed (on the CM4 they come from
+    // a pool of 1 MiB).
+    let mut spare: Vec<PortMem> = Vec::new();
     for attempt in 0..2 {
         for p in 0..ports as u32 {
             if implemented & (1 << p) == 0 {
@@ -229,12 +236,17 @@ pub async fn open_ports(dev: &PciDevice) -> Result<Vec<(u32, Result<Ahci, Error>
             // other ports' windows; this Ahci is its only user (a second
             // attempt drops the first one's before making its own).
             let regs = unsafe { Region::new(base, PORT_LEN) };
-            let mut port = Ahci::new(regs, p, s64, vs);
+            let mem = spare.pop().unwrap_or_else(PortMem::new);
+            let mut port = Ahci::new(regs, mem, p, s64, vs);
             match port.init().await {
-                Ok(true) => out.push((p, Ok(port))),
+                Ok(true) => {
+                    out.push((p, Ok(port)));
+                    continue;
+                }
                 Ok(false) => {} // nothing attached
                 Err(e) => out.push((p, Err(e))),
             }
+            spare.extend(port.into_mem());
         }
         let busy = out.iter().any(|(_, r)| matches!(r, Err(Error::NotReady { .. })));
         if attempt > 0 || !busy {
@@ -248,7 +260,7 @@ pub async fn open_ports(dev: &PciDevice) -> Result<Vec<(u32, Result<Ahci, Error>
             "  ahci: a port stays busy: HBA reset (CAP {cap:#010x} GHC {:#010x} PI {implemented:#x} VS {vs:#x})",
             hba.read32(GHC)
         );
-        out.clear();
+        spare.extend(out.drain(..).filter_map(|(_, r)| r.ok()?.into_mem()));
         hba.modify32(GHC, |v| v | GHC_HR);
         let t0 = Instant::now();
         while hba.read32(GHC) & GHC_HR != 0 && t0.elapsed() < Duration::from_secs(1) {
@@ -261,37 +273,115 @@ pub async fn open_ports(dev: &PciDevice) -> Result<Vec<(u32, Result<Ahci, Error>
     Ok(out)
 }
 
-pub struct Ahci {
-    regs: Region,
-    port: u32,
-    s64: bool,
+/// What `disk_fault=` makes the disk do (`config::disk_fault`): at most one
+/// is set, by the first write or flush.
+#[derive(Default)]
+struct Fault {
+    /// It was set before: once is enough.
+    done: bool,
+    /// Busy until the next COMRESET.
+    busy: bool,
+    /// The next command is never carried out, the disk busy from then on.
+    hang: bool,
+    /// The read given up before writes the buffer when the port is stopped.
+    late: bool,
+    /// The next command ends with a device fault.
+    device: bool,
+}
+
+/// A port's registers. Dropping them stops the port: its memory is leaked
+/// or handed on, never freed, but a running port would still write into it
+/// after it went to the next kernel (a disk the store probe passed over, a
+/// kexec) or the next port.
+struct PortRegs(Region);
+
+impl core::ops::Deref for PortRegs {
+    type Target = Region;
+    fn deref(&self) -> &Region {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for PortRegs {
+    fn deref_mut(&mut self) -> &mut Region {
+        &mut self.0
+    }
+}
+
+impl PortRegs {
+    /// Both engines off, without yielding ([`Ahci::quiesce`]): whether they
+    /// stopped.
+    fn quiesce(&mut self) -> bool {
+        for (bit, running) in [(CMD_ST, CMD_CR), (CMD_FRE, CMD_FR)] {
+            self.modify32(P_CMD, |v| v & !bit);
+            let t0 = Instant::now();
+            while self.read32(P_CMD) & running != 0 && t0.elapsed() < STOP_TIMEOUT {
+                core::hint::spin_loop();
+            }
+        }
+        self.read32(P_CMD) & (CMD_CR | CMD_FR) == 0
+    }
+}
+
+impl Drop for PortRegs {
+    fn drop(&mut self) {
+        self.quiesce();
+    }
+}
+
+/// What a port and the CPU share: command list, received-FIS area, command
+/// table, data buffer.
+struct PortMem {
     clb: DmaRegion,
     fis: DmaRegion,
     table: DmaRegion,
     buf: DmaRegion,
+}
+
+impl PortMem {
+    fn new() -> Self {
+        PortMem {
+            clb: DmaRegion::new(1024, 1024),
+            fis: DmaRegion::new(256, 256),
+            table: DmaRegion::new(256, 128),
+            buf: DmaRegion::new(BUF, 4096),
+        }
+    }
+}
+
+pub struct Ahci {
+    regs: PortRegs,
+    port: u32,
+    s64: bool,
+    mem: PortMem,
     sectors: u64,
     lba48: bool,
     /// A command was issued and its caller dropped before it completed.
     in_progress: bool,
+    fault: Fault,
     /// For the log: port, model, serial, size, AHCI version.
     pub desc: String,
 }
 
 impl Ahci {
-    fn new(regs: Region, port: u32, s64: bool, vs: u32) -> Self {
+    fn new(regs: Region, mem: PortMem, port: u32, s64: bool, vs: u32) -> Self {
         Ahci {
-            regs,
+            regs: PortRegs(regs),
             port,
             s64,
-            clb: DmaRegion::new(1024, 1024),
-            fis: DmaRegion::new(256, 256),
-            table: DmaRegion::new(256, 128),
-            buf: DmaRegion::new(BUF, 4096),
+            mem,
             sectors: 0,
             lba48: false,
             in_progress: false,
+            fault: Fault::default(),
             desc: format!("AHCI {}.{} port {port}", vs >> 16, (vs >> 8) & 0xff),
         }
+    }
+
+    /// The port is given up: its memory for another one, unless the port
+    /// does not stop and may still write there.
+    fn into_mem(mut self) -> Option<PortMem> {
+        self.regs.quiesce().then_some(self.mem)
     }
 
     pub fn capacity(&self) -> u64 {
@@ -300,6 +390,21 @@ impl Ahci {
 
     pub fn readonly(&self) -> bool {
         false
+    }
+
+    /// PxTFD.
+    fn tfd(&mut self) -> u32 {
+        self.regs.read32(P_TFD) | if self.fault.busy { TFD_BSY } else { 0 }
+    }
+
+    /// `disk_fault=name` comes true now, for the first time.
+    fn fault_now(&mut self, name: &str) -> bool {
+        let now = !self.fault.done && crate::config::disk_fault(name);
+        if now {
+            crate::println!("  ahci            : port {}: disk_fault={name}", self.port);
+            self.fault.done = true;
+        }
+        now
     }
 
     async fn wait(&mut self, reg: usize, mask: u32, want: u32, t: Duration, what: &'static str) -> Result<(), Error> {
@@ -313,15 +418,27 @@ impl Ahci {
         Ok(())
     }
 
+    /// Until PxTFD shows neither BSY nor DRQ.
+    async fn wait_ready(&mut self, t: Duration) -> Result<(), Error> {
+        let t0 = Instant::now();
+        while self.tfd() & (TFD_BSY | TFD_DRQ) != 0 {
+            if t0.elapsed() > t {
+                return Err(Error::Timeout("device ready"));
+            }
+            crate::executor::yield_now().await;
+        }
+        Ok(())
+    }
+
     /// PxTFD shows neither BSY nor DRQ within `t`.
     async fn ready(&mut self, t: Duration) -> bool {
-        self.wait(P_TFD, TFD_BSY | TFD_DRQ, 0, t, "device ready").await.is_ok()
+        self.wait_ready(t).await.is_ok()
     }
 
     /// The received D2H register FIS (offset 0x40 of the FIS area).
     fn d2h(&self) -> [u8; 8] {
         let mut b = [0u8; 8];
-        self.fis.copy_out(0x40, &mut b);
+        self.mem.fis.copy_out(0x40, &mut b);
         b
     }
 
@@ -330,7 +447,7 @@ impl Ahci {
     fn preset_d2h_busy(&mut self) {
         let mut b = self.d2h();
         b[2] = TFD_BSY as u8;
-        self.fis.copy_in(0x40, &b);
+        self.mem.fis.copy_in(0x40, &b);
     }
 
     /// One line with the port's state, for a device that stays busy.
@@ -359,6 +476,9 @@ impl Ahci {
 
     /// Stop command processing and FIS reception (§10.1.2).
     async fn stop(&mut self) -> Result<(), Error> {
+        if core::mem::take(&mut self.fault.late) {
+            self.mem.buf.copy_in(0, &[0xee; SECTOR]);
+        }
         self.regs.modify32(P_CMD, |v| v & !CMD_ST);
         self.wait(P_CMD, CMD_CR, 0, STOP_TIMEOUT, "port stop").await?;
         self.regs.modify32(P_CMD, |v| v & !CMD_FRE);
@@ -373,13 +493,7 @@ impl Ahci {
     /// Gives up after [`STOP_TIMEOUT`] each (a hung port: PCI bus mastering
     /// is cleared before a kexec as well, `pci::Pci::stop_bus_masters`).
     pub fn quiesce(&mut self) {
-        for (bit, running) in [(CMD_ST, CMD_CR), (CMD_FRE, CMD_FR)] {
-            self.regs.modify32(P_CMD, |v| v & !bit);
-            let t0 = Instant::now();
-            while self.regs.read32(P_CMD) & running != 0 && t0.elapsed() < STOP_TIMEOUT {
-                core::hint::spin_loop();
-            }
-        }
+        self.regs.quiesce();
         self.in_progress = false;
     }
 
@@ -401,6 +515,7 @@ impl Ahci {
         crate::timer::sleep(Duration::from_millis(2)).await;
         self.regs.modify32(P_SCTL, |v| limit(v) | 0x300);
         self.wait(P_SSTS, 0xf, DET_PRESENT, LINK_TIMEOUT, "link after COMRESET").await?;
+        self.fault.busy = false;
         self.regs.write32(P_SERR, 0xffff_ffff);
         self.regs.write32(P_IS, 0xffff_ffff);
         Ok(())
@@ -416,7 +531,7 @@ impl Ahci {
             crate::println!("  ahci            : port {}: running at entry (PxCMD {cmd:#x})", self.port);
         }
         if !self.s64 {
-            let top = [&self.clb, &self.fis, &self.table, &self.buf]
+            let top = [&self.mem.clb, &self.mem.fis, &self.mem.table, &self.mem.buf]
                 .iter()
                 .map(|r| r.bus_addr() + r.len() as u64)
                 .max()
@@ -426,7 +541,7 @@ impl Ahci {
             }
         }
         self.stop().await?;
-        let (clb, fis) = (self.clb.bus_addr(), self.fis.bus_addr());
+        let (clb, fis) = (self.mem.clb.bus_addr(), self.mem.fis.bus_addr());
         // 32-bit registers: base, then upper base (zero without S64A).
         self.regs.write32(P_CLB, clb as u32);
         self.regs.write32(P_CLB + 4, (clb >> 32) as u32);
@@ -504,7 +619,7 @@ impl Ahci {
     async fn identify(&mut self) -> Result<(), Error> {
         self.run(ATA_IDENTIFY, 0, 0, 0, false, SECTOR, IO_TIMEOUT, "IDENTIFY").await?;
         let mut id = vec![0u8; SECTOR];
-        self.buf.copy_out(0, &mut id);
+        self.mem.buf.copy_out(0, &mut id);
         let w = |i: usize| u16::from_le_bytes([id[2 * i], id[2 * i + 1]]);
         // ATA strings: two characters per word, the first in the high byte.
         let text = |from: usize, to: usize| {
@@ -548,9 +663,13 @@ impl Ahci {
         let stopped = self.stop().await;
         self.regs.write32(P_SERR, 0xffff_ffff);
         self.regs.write32(P_IS, 0xffff_ffff);
-        if stopped.is_err() || self.regs.read32(P_TFD) & (TFD_BSY | TFD_DRQ) != 0 {
+        if stopped.is_err() || self.tfd() & (TFD_BSY | TFD_DRQ) != 0 {
+            // FIS reception on first, as in `init`: without it the disk's
+            // first FIS after the reset is lost, and PxTFD stays busy.
+            self.regs.modify32(P_CMD, |v| v | CMD_FRE);
+            self.wait(P_CMD, CMD_FR, CMD_FR, STOP_TIMEOUT, "FIS receive start").await?;
             self.comreset().await?;
-            self.wait(P_TFD, TFD_BSY | TFD_DRQ, 0, READY_TIMEOUT, "device ready").await?;
+            self.wait_ready(READY_TIMEOUT).await?;
             self.regs.write32(P_SERR, 0xffff_ffff);
         }
         self.regs.modify32(P_CMD, |v| v | CMD_FRE);
@@ -580,11 +699,11 @@ impl Ahci {
         // Command header 0 (§4.2.2): FIS length 5 dwords, direction, one
         // PRD if there is data, the command table's address.
         let prdtl = u32::from(bytes > 0);
-        self.clb.write32(0, 5 | u32::from(write) << 6 | prdtl << 16);
-        self.clb.write32(4, 0); // bytes transferred, set by the HBA
-        self.clb.write64(8, self.table.bus_addr());
+        self.mem.clb.write32(0, 5 | u32::from(write) << 6 | prdtl << 16);
+        self.mem.clb.write32(4, 0); // bytes transferred, set by the HBA
+        self.mem.clb.write64(8, self.mem.table.bus_addr());
         for off in (16..32).step_by(8) {
-            self.clb.write64(off, 0);
+            self.mem.clb.write64(off, 0);
         }
         // Register H2D FIS (§4.2.3, SATA 10.5.5).
         let lba28 =
@@ -596,25 +715,36 @@ impl Ahci {
             _ => DEV_LBA,
         };
         for off in (0..0x80).step_by(8) {
-            self.table.write64(off, 0);
+            self.mem.table.write64(off, 0);
         }
-        self.table.write32(0, FIS_H2D | FIS_C << 8 | (cmd as u32) << 16 | (features as u32) << 24);
-        self.table.write32(4, (lba as u32 & 0xff_ffff) | device << 24);
-        self.table.write32(8, (lba >> 24) as u32 & 0xff_ffff);
-        self.table.write32(12, count as u32);
+        self.mem.table.write32(0, FIS_H2D | FIS_C << 8 | (cmd as u32) << 16 | (features as u32) << 24);
+        self.mem.table.write32(4, (lba as u32 & 0xff_ffff) | device << 24);
+        self.mem.table.write32(8, (lba >> 24) as u32 & 0xff_ffff);
+        self.mem.table.write32(12, count as u32);
         if bytes > 0 {
             // PRD 0 (§4.2.3.3): data base address, byte count - 1, no
             // interrupt on completion.
-            self.table.write64(0x80, self.buf.bus_addr());
-            self.table.write32(0x88, 0);
-            self.table.write32(0x8c, (bytes - 1) as u32);
+            self.mem.table.write64(0x80, self.mem.buf.bus_addr());
+            self.mem.table.write32(0x88, 0);
+            self.mem.table.write32(0x8c, (bytes - 1) as u32);
         }
         self.regs.write32(P_IS, 0xffff_ffff);
-        self.wait(P_TFD, TFD_BSY | TFD_DRQ, 0, IO_TIMEOUT, "device ready").await?;
+        if !self.ready(IO_TIMEOUT).await {
+            // Busy with nothing asked of it (its firmware restarted, the
+            // link came back): reset, now or before the next command.
+            self.in_progress = true;
+            self.recover().await?;
+        }
         // The command list and table are written before the HBA reads them.
         fence(Ordering::SeqCst);
         self.in_progress = true;
-        self.regs.write32(P_CI, 1);
+        let hang = core::mem::take(&mut self.fault.hang);
+        let timeout = if hang { Duration::from_secs(1) } else { timeout };
+        if hang {
+            self.fault.busy = true;
+        } else {
+            self.regs.write32(P_CI, 1);
+        }
         let t0 = Instant::now();
         loop {
             let is = self.regs.read32(P_IS);
@@ -623,7 +753,7 @@ impl Ahci {
                 self.recover().await?;
                 return Err(Error::Device { is, tfd });
             }
-            if self.regs.read32(P_CI) & 1 == 0 {
+            if !hang && self.regs.read32(P_CI) & 1 == 0 {
                 break;
             }
             if t0.elapsed() > timeout {
@@ -634,8 +764,11 @@ impl Ahci {
         }
         fence(Ordering::SeqCst);
         self.in_progress = false;
-        let tfd = self.regs.read32(P_TFD);
-        if tfd & TFD_ERR != 0 {
+        let mut tfd = self.tfd();
+        if core::mem::take(&mut self.fault.device) {
+            tfd |= TFD_DF;
+        }
+        if tfd & (TFD_ERR | TFD_DF) != 0 {
             let is = self.regs.read32(P_IS);
             self.recover().await?;
             return Err(Error::Device { is, tfd });
@@ -657,7 +790,7 @@ impl Ahci {
         let bytes = sectors * SECTOR;
         self.run(cmd, 0, lba, sectors as u16, false, bytes, IO_TIMEOUT, "read").await?;
         let mut out = vec![0u8; bytes];
-        self.buf.copy_out(0, &mut out);
+        self.mem.buf.copy_out(0, &mut out);
         Ok(out)
     }
 
@@ -667,7 +800,16 @@ impl Ahci {
         }
         let sectors = data.len() / SECTOR;
         self.check(lba, sectors)?;
-        self.buf.copy_in(0, data);
+        self.fault.busy |= self.fault_now("busy");
+        self.fault.hang |= self.fault_now("hang");
+        if self.fault_now("late") {
+            (self.fault.late, self.in_progress) = (true, true);
+        }
+        // First: a command given up before may still own the buffer.
+        if self.in_progress {
+            self.recover().await?;
+        }
+        self.mem.buf.copy_in(0, data);
         let cmd = if self.lba48 { ATA_WRITE_DMA_EXT } else { ATA_WRITE_DMA };
         self.run(cmd, 0, lba, sectors as u16, true, data.len(), IO_TIMEOUT, "write").await
     }
@@ -675,6 +817,7 @@ impl Ahci {
     /// Make completed writes durable: the disk's write cache to the medium.
     pub async fn flush(&mut self) -> Result<(), Error> {
         let cmd = if self.lba48 { ATA_FLUSH_EXT } else { ATA_FLUSH };
+        self.fault.device |= self.fault_now("flush");
         self.run(cmd, 0, 0, 0, false, 0, FLUSH_TIMEOUT, "flush").await
     }
 
@@ -691,10 +834,10 @@ impl Ahci {
     /// passes for it). 24 bytes: the 20-byte FIS and its reserved tail
     /// (0x40–0x57), as `DmaRegion` copies whole 8-byte words.
     async fn run_regs(&mut self, cmd: u8, features: u8, lba: u64, what: &'static str) -> Result<[u8; 24], Error> {
-        self.fis.copy_in(0x40, &[0u8; 24]);
+        self.mem.fis.copy_in(0x40, &[0u8; 24]);
         self.run(cmd, features, lba, 0, false, 0, IO_TIMEOUT, what).await?;
         let mut d2h = [0u8; 24];
-        self.fis.copy_out(0x40, &mut d2h);
+        self.mem.fis.copy_out(0x40, &mut d2h);
         if d2h[0] != FIS_D2H {
             return Err(Error::NoResult);
         }
@@ -705,7 +848,7 @@ impl Ahci {
     async fn read_sector(&mut self, cmd: u8, features: u8, lba: u64, what: &'static str) -> Result<Vec<u8>, Error> {
         self.run(cmd, features, lba, 1, false, SECTOR, IO_TIMEOUT, what).await?;
         let mut out = vec![0u8; SECTOR];
-        self.buf.copy_out(0, &mut out);
+        self.mem.buf.copy_out(0, &mut out);
         Ok(out)
     }
 
@@ -837,15 +980,6 @@ impl Ahci {
     pub async fn self_test(&mut self, extended: bool) -> Result<(), Error> {
         let kind = if extended { 2 } else { 1 };
         self.run_regs(ATA_SMART, SMART_EXECUTE_OFFLINE, smart_lba() | kind, "SMART self-test").await.map(|_| ())
-    }
-}
-
-impl Drop for Ahci {
-    /// The port's `DmaRegion`s are leaked, not freed, but a running port
-    /// would still write into them after the memory went to the next kernel:
-    /// stop it (a disk the store probe passed over, a kexec).
-    fn drop(&mut self) {
-        self.quiesce();
     }
 }
 

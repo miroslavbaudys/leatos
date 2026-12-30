@@ -59,7 +59,8 @@
 #                negative control: QEMU_APPEND=disk_shutdown=0 must fail it
 #   power-disk-nvme  the same with the store on an NVMe SSD (QEMU_STORE_BUS=nvme, M20):
 #                after the press QEMU's trace must show a FLUSH (pci_nvme_flush_ns) and
-#                then the shutdown notification (pci_nvme_mmio_shutdown_set) before S5
+#                then the shutdown notification (pci_nvme_mmio_shutdown_set) before S5,
+#                and no reset of the controller (pci_nvme_mmio_stopped) after it
 #                negative control: QEMU_APPEND=disk_shutdown=0 must fail it
 #   qga          x86_64 only: a normal build with the QEMU guest agent's channel (QEMU_QGA:
 #                an isa-serial on COM2, as Proxmox's agent: 1,type=isa); once booted,
@@ -339,15 +340,15 @@ for c in $CASES; do
       "$CARGO_OUT"/release/leatstore create "$LOG.store" --mib 32 >/dev/null
       extra_before="${QEMU_EXTRA:-}"
       export QEMU_STORE="$LOG.store" QEMU_STORE_BUS=nvme \
-        QEMU_EXTRA="$extra_before -trace pci_nvme_flush_ns -trace pci_nvme_mmio_shutdown_set"
+        QEMU_EXTRA="$extra_before -trace pci_nvme_flush_ns -trace pci_nvme_mmio_shutdown_set -trace pci_nvme_mmio_stopped"
       CASE_TIMEOUT=$(( ${SMOKE_TIMEOUT:-20} + 20 )) PRESS_POWER=1 boot ""
       unset QEMU_STORE QEMU_STORE_BUS
       export QEMU_EXTRA="$extra_before"
       # The traced events after the press, in order.
-      after="$(tr -d '\r' <"$LOG" | sed -n '/power button    : pressed/,$p' | grep -aoE 'pci_nvme_(flush_ns|mmio_shutdown_set)' \
+      after="$(tr -d '\r' <"$LOG" | sed -n '/power button    : pressed/,$p' | grep -aoE 'pci_nvme_(flush_ns|mmio_shutdown_set|mmio_stopped)' \
         | sed 's/pci_nvme_//' | tr '\n' ' ' || true)"
       ok=0
-      re='flush_ns (.* )?mmio_shutdown_set'
+      re='flush_ns (.* )?mmio_shutdown_set $' # last: a reset after it would start the disk again
       if has "store disk      : cache flushed, shutdown notification" && [[ "$after" =~ $re ]] \
         && has "power           : off (ACPI S5)" && [[ ! -e "$LOG.killed" ]] && ! has "PANIC"; then ok=1; fi
       result "power-disk-nvme (power button: NVMe flushed, then the shutdown notification)" "$ok"

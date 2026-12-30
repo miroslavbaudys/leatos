@@ -1,0 +1,25 @@
+# The SATA and NVMe drivers (drivers/{ahci,nvme}.rs, crates/{ata,nvme}): errors, store, health,
+# shutdown, kernel upgrades, installer.
+#   scripts/test-matrix.sh -j 4 scripts/matrix/disk.txt
+errors-ahci          QEMU_STORE_BUS=ahci scripts/disk-error-test.sh
+errors-nvme          QEMU_STORE_BUS=nvme scripts/disk-error-test.sh
+errors-virtio        scripts/disk-error-test.sh
+errors-ahci-x86      LEATOS_ARCH=x86_64 QEMU_STORE_BUS=ahci scripts/disk-error-test.sh
+errors-nvme-x86      LEATOS_ARCH=x86_64 QEMU_STORE_BUS=nvme scripts/disk-error-test.sh
+power                LEATOS_ARCH=x86_64 SMOKE_CASES="power-disk power-disk-nvme" scripts/smoke-test.sh
+power-control        fails=FAIL LEATOS_ARCH=x86_64 QEMU_APPEND=disk_shutdown=0 SMOKE_CASES="power-disk power-disk-nvme" scripts/smoke-test.sh
+store-ahci           QEMU_STORE_BUS=ahci scripts/store-test.sh
+store-ahci-x86       LEATOS_ARCH=x86_64 QEMU_STORE_BUS=ahci scripts/store-test.sh
+store-nvme           QEMU_STORE_BUS=nvme scripts/store-test.sh
+store-nvme-x86-mdts  LEATOS_ARCH=x86_64 QEMU_STORE_BUS=nvme QEMU_EXTRA="-global nvme.mdts=1" scripts/store-test.sh
+lease-ahci           QEMU_STORE_BUS=ahci scripts/lease-test.sh
+lease-nvme           QEMU_STORE_BUS=nvme scripts/lease-test.sh
+cli-ahci-x86         LEATOS_ARCH=x86_64 QEMU_STORE_BUS=ahci scripts/cli-test.sh
+cli-nvme             QEMU_STORE_BUS=nvme scripts/cli-test.sh
+persist-ahci         QEMU_STORE_BUS=ahci scripts/persist-test.sh
+persist-nvme         QEMU_STORE_BUS=nvme QEMU_EXTRA="-global nvme.mdts=1" scripts/persist-test.sh
+persist-ahci-control fails='no bus master' PERSIST_TEST_QUIESCE=0 LEATOS_ARCH=x86_64 QEMU_STORE_BUS=ahci scripts/persist-test.sh
+data-ahci            QEMU_STORE_BUS=ahci scripts/data-test.sh
+install-ahci         QEMU_STORE_BUS=ahci scripts/install-test.sh
+install-nvme         QEMU_STORE_BUS=nvme scripts/install-test.sh
+install-ahci-proxmox QEMU_PROXMOX=1 QEMU_STORE_BUS=ahci scripts/install-test.sh

@@ -58,8 +58,8 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | disk errors: `drivers::Disk`, `store.rs`, `datapart.rs`, the histories' saving | `disk-error-test.sh` (also x86_64, `QEMU_STORE_BUS=ahci`, `=scsi`, `=nvme`) |
 | SD / eMMC driver (`drivers/sdhci.rs`) | `QEMU_STORE_BUS=sd scripts/store-test.sh` (and `STORE_MIB=4096`), `QEMU_STORE_BUS=emmc` store- (also `STORE_MIB=4096`), lease-, cli-test; smoke `raspi` (control `SMOKE_EMMC_BUS=/bcm2835-sdhost/sd-bus`) |
 | `pi-image.sh`, `build-image.sh`, the Pi's boot files | smoke `raspi` (needs mtools), `LEATOS_BOOT=limine` smoke, `LEATOS_BOOT=uefi LEATOS_ARCH=aarch64` smoke |
-| AHCI driver | `QEMU_STORE_BUS=ahci` store-, lease-, cli- (also x86_64), persist-, install-test |
-| NVMe driver (`drivers/nvme.rs`, `crates/nvme`) | `QEMU_STORE_BUS=nvme` store- (also x86_64, `QEMU_EXTRA="-global nvme.mdts=1"`), lease-, cli-, persist- (also mdts=1), install-test (also `LEATOS_BOOT=uefi`), `LEATOS_BOOT=uefi` smoke (both arches); fuzz `nvme` |
+| AHCI driver | `scripts/matrix/disk.txt`; `QEMU_STORE_BUS=ahci` disk-error-, store-, lease-, cli- (also x86_64), persist-, install-test |
+| NVMe driver (`drivers/nvme.rs`, `crates/nvme`) | `scripts/matrix/disk.txt`; `QEMU_STORE_BUS=nvme` disk-error-, store- (also x86_64, `QEMU_EXTRA="-global nvme.mdts=1"`), lease-, cli-, persist- (also mdts=1), install-test (also `LEATOS_BOOT=uefi`), `LEATOS_BOOT=uefi` smoke (both arches); fuzz `nvme` |
 | virtio-scsi driver | `QEMU_STORE_BUS=scsi` store- (also `QEMU_SCSI_LUN=3`), lease-, cli-, persist-, install-test (x86_64; also `QEMU_PROXMOX=1`, `LEATOS_BOOT=uefi`) |
 | data partition (`config_store::data`, `datapart.rs`, the store probe) | `data-test.sh` (also x86_64, `QEMU_STORE_BUS=ahci`), `store-test.sh`; fuzz `data` |
 | a bigger store (`config_store::enlarge`, `storage enlarge`) | `enlarge-test.sh` (also x86_64, `QEMU_STORE_BUS=nvme`), `data-test.sh`; fuzz `data` |

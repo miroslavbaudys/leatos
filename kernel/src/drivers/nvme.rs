@@ -61,6 +61,9 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(30);
 /// CAP.TO is the ready timeout; some controllers state 0.
 const MIN_READY_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long [`Nvme::quiesce`] holds its core at most: well below
+/// `watchdog::STALL` (CAP.TO may say two minutes).
+const QUIESCE_TIMEOUT: Duration = Duration::from_secs(2);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,6 +155,8 @@ pub struct Nvme {
     /// A command was submitted and not seen complete (its caller was
     /// dropped, or it timed out): reset before the next one.
     dirty: bool,
+    /// Shut down for a power-off ([`Nvme::shutdown`]), not enabled since.
+    down: bool,
     /// The I/O queues exist (after a reset: set up again).
     io_ready: bool,
     nsid: u32,
@@ -195,6 +200,7 @@ pub async fn open(dev: &PciDevice) -> Result<Nvme, Error> {
         buf: DmaRegion::new(BUF, PAGE),
         prp_list: DmaRegion::new(PAGE, PAGE),
         dirty: false,
+        down: false,
         io_ready: false,
         nsid: 0,
         sectors: 0,
@@ -227,6 +233,9 @@ impl Nvme {
     }
 
     fn ready_timeout(&self) -> Duration {
+        if crate::config::disk_fault("slow") {
+            return Duration::from_secs(30);
+        }
         Duration::from_millis(u64::from(self.cap.timeout_ms)).max(MIN_READY_TIMEOUT)
     }
 
@@ -264,6 +273,7 @@ impl Nvme {
         self.wait_ready(false, "controller disable").await?;
         self.admin.clear();
         self.io.clear();
+        self.down = false;
         self.io_ready = false;
         self.dirty = false;
         Ok(())
@@ -272,10 +282,16 @@ impl Nvme {
     /// [`Self::disable`] without yielding, for paths that cannot await:
     /// before a kexec and in `Drop`. The queues and buffers are leaked
     /// [`DmaRegion`]s that the next kernel may reuse; an enabled controller
-    /// still owns them. Waits for `RDY` = 0 up to `CAP.TO` (a controller
-    /// that never gets there: bus mastering is cleared before a kexec as
-    /// well, `pci::Pci::stop_bus_masters`).
+    /// still owns them. Waits for `RDY` = 0 up to `CAP.TO`, at most
+    /// [`QUIESCE_TIMEOUT`] (a controller not there by then: bus mastering is
+    /// cleared before a kexec as well, `pci::Pci::stop_bus_masters`, and the
+    /// next kernel waits for it). One that was shut down is left alone: it
+    /// has nothing in flight, and the reset would start it again just
+    /// before the power goes.
     pub fn quiesce(&mut self) {
+        if self.down {
+            return;
+        }
         let cc = self.regs.read32(regs::CC);
         if Csts::absent(cc) {
             return;
@@ -283,10 +299,11 @@ impl Nvme {
         if cc & 1 != 0 {
             self.regs.write32(regs::CC, cc & !1);
         }
-        let (t, t0) = (self.ready_timeout(), Instant::now());
+        let (t, t0) = (self.ready_timeout().min(QUIESCE_TIMEOUT), Instant::now());
         loop {
             let raw = self.regs.read32(regs::CSTS);
-            if Csts::absent(raw) || !Csts::parse(raw).ready || t0.elapsed() > t {
+            let ready = Csts::parse(raw).ready || crate::config::disk_fault("slow");
+            if Csts::absent(raw) || !ready || t0.elapsed() > t {
                 break;
             }
             core::hint::spin_loop();
@@ -564,6 +581,7 @@ impl Nvme {
             crate::executor::yield_now().await;
         }
         // Commands need a reset now: the next `settle` does it.
+        self.down = true;
         self.io_ready = false;
         Ok(())
     }

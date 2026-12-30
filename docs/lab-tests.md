@@ -91,7 +91,8 @@ live in `scripts/matrix/` (`kexec.txt`: every path into a new kernel, every disk
   disk and QEMU's `ide_bus_exec_cmd` traced: FLUSH CACHE EXT then STANDBY IMMEDIATE after the
   press, docs/disk-health.md §6.1; control `QEMU_APPEND=disk_shutdown=0`), power-disk-nvme
   (the same on an NVMe store: `pci_nvme_flush_ns` then `pci_nvme_mmio_shutdown_set` traced after
-  the press; same control), qga (x86_64: a normal build with `QEMU_QGA`, the guest agent's
+  the press, and no `pci_nvme_mmio_stopped` = reset after them; same control), qga
+  (x86_64: a normal build with `QEMU_QGA`, the guest agent's
   isa-serial on COM2; `scripts/qga-client.py` syncs as Proxmox does, pings, reads the interfaces
   (wan0 with its lease), has `guest-exec` refused and sends `guest-shutdown`: clean S5, QEMU exits;
   also `QEMU_PROXMOX=1`, `QEMU_MACHINE=pc`, `LEATOS_BOOT=uefi`; control `QEMU_APPEND=qga=0`),
@@ -715,7 +716,12 @@ direction moved under 1 Mbit/s.
   the log ring, one bad header copy of p3: used all the same; a format that fails leaves p3 in
   use, and one repairs a p3 whose headers do not read; a write-protected disk: its settings are
   used (a trial: those before it), a save says why not; DNS answers within 1 s while a disk of 4
-  writes/s is formatted. Every case fails if the kernel crashed. Control: with both copies
+  writes/s is formatted. With `=ahci` also (`disk_fault=`): a disk busy between commands, or
+  hanging in one, is reset and the save succeeds; a read given up before does not change what is
+  written; a flush that ends with a device fault is no saved config; 23 empty SATA ports do not use
+  up the uncached pool (aarch64, TCG). With `=nvme`: a disk slow to disable does not stall a core
+  (no watchdog reset). The drivers before 2026-12-30 fail these six. List:
+  `scripts/matrix/disk.txt`. Every case fails if the kernel crashed. Control: with both copies
   unreadable the router runs on defaults. The kernel before 2026-12-30 fails every other case.
 - `scripts/store-test.sh` (also `LEATOS_ARCH=x86_64`): store read at boot, config save via the web
   interface + reboot, trials (confirm, timeout, revert, kill during the trial), corruption negative

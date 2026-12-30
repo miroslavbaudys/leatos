@@ -277,7 +277,10 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   hand-off, one `Ahci` per port with an ATA disk (ATAPI reported, not used), IDENTIFY, READ /
   WRITE DMA (EXT), FLUSH CACHE (EXT); polled, slot 0, yields; DMA only through driver-owned
   `DmaRegion`s (`copy_in` / `copy_out`); an abandoned command → port stop / restart (COMRESET if
-  busy). A disk still busy at set-up gets Linux's steps, each logged with the port's registers:
+  busy, with FIS reception on), before anything is copied into the buffer; so is a disk busy between
+  commands. ERR or DF = failed. A port without a disk hands its memory to the next (`PortMem`).
+  Test option `disk_fault=` (also NVMe).
+  A disk still busy at set-up gets Linux's steps, each logged with the port's registers:
   COMRESET (SERR cleared after it), at 3 Gb/s, engine on, then an HBA reset (GHC.HR). `Disk::open` returns one disk per port, named `<PCI address>/<port>`.
   Health, read only (`health_raw`, docs/disk-health.md): CHECK POWER MODE, SMART RETURN STATUS
   (from the D2H register FIS) / READ DATA / THRESHOLDS / logs 01h, 06h, READ LOG EXT (directory,
@@ -293,7 +296,8 @@ config has settings for (`config::port_names`); `igb_itr_us=` sets the present p
   lists, FLUSH; polled, yields; DMA only through driver-owned `DmaRegion`s. A command
   abandoned or timed out leaves it `dirty`: the next operation resets the controller (CC.EN = 0)
   and creates the queues again. `shutdown` = CC.SHN normal, `Disk::shutdown` before a power-off.
-  `quiesce` (CC.EN = 0 without yielding) before a kexec and in `Drop`, as AHCI's.
+  `quiesce` (CC.EN = 0 without yielding, at most 2 s: the watchdog) before a kexec and in `Drop`, as
+  AHCI's; nothing after `shutdown` (a reset would start the disk again).
   Health, read only (`health_raw`): Identify Controller, SMART / Health log 02h (all
   namespaces), self-test log 06h if OACS has self-tests; `self_test` = Device Self-test (14h,
   short / extended; QEMU has none: refused).

@@ -183,6 +183,58 @@ def write_protected_trial(c):
     c.has("a trial that cannot be marked: the settings before it are used", r"config +: stored \(slot A, seq 1.*lan 10\.20\.0\.1/24")
 
 
+# ---- faults QEMU's disks do not have (`disk_fault=`) -------------------------
+
+
+def ahci_fault(c, fault):
+    """A router whose disk has this fault at the first write or flush: a save."""
+    c.image("", data=False)
+    c.start(append=f"ntp= disk_fault={fault}")
+    c.send("config set dns.cache_entries = 1234")
+    out = c.send("config save", 60)
+    c.check(f"  ... the disk had the fault ({fault})", f"disk_fault={fault}" in c.text)
+    return out
+
+
+def saved_and_kept(c, what, out):
+    c.check(what, "slot B, seq 2" in out, out[-300:])
+    c.stop()
+    c.start()
+    c.has("  ... and the next boot uses it", r"config +: stored \(slot B, seq 2\)")
+
+
+def busy_disk(c):
+    saved_and_kept(c, "a disk busy between commands is reset: the save succeeds", ahci_fault(c, "busy"))
+
+
+def hung_command(c):
+    saved_and_kept(c, "a disk that hangs in a command is reset: the save succeeds", ahci_fault(c, "hang"))
+
+
+def late_read(c):
+    saved_and_kept(c, "a read given up before cannot change what is written", ahci_fault(c, "late"))
+
+
+def failed_flush(c):
+    out = ahci_fault(c, "flush")
+    c.check("a flush that ends with a device fault is no saved config", re.search("not saved|error", out), out[-300:])
+
+
+def many_ports(c):
+    # 4 controllers of 6 ports, one disk: rings from the 1 MiB uncached pool.
+    c.image("")
+    c.start(append="ntp= dma_uncached=1", QEMU_ACCEL="tcg", QEMU_NIC="igb",
+            QEMU_EXTRA=" ".join(f"-device ahci,id=more{i}" for i in range(3)))
+    c.has("23 empty SATA ports take no memory for good", r"config +: stored \(slot A, seq 1\)")
+
+
+def slow_disable(c):
+    c.image("", data=False)
+    c.start(append="ntp= disk_fault=slow", QEMU_SMP="4")  # a core that sees the other one stall
+    c.check("the router restarts", c.reboot())
+    c.check("an NVMe disk slow to disable does not stall a core", "WATCHDOG" not in c.text, c.line("WATCHDOG"))
+
+
 # ---- with clients on the LAN and the WAN link --------------------------------
 
 
@@ -232,6 +284,9 @@ def history_read_error(c):
 
 CASES = [one_slot_unreadable, both_unreadable, one_read_error, one_write_error, failed_save, history_read_error, history_one_error,
          history_downgrade, wipe_unread, ring_bad_block, format_fails, format_repairs, header_copy, write_protected, write_protected_trial, dns_during_format]
+CASES += {"ahci": [busy_disk, hung_command, late_read, failed_flush], "nvme": [slow_disable]}.get(BUS, [])
+if BUS == "ahci" and os.environ.get("LEATOS_ARCH") != "x86_64":
+    CASES += [many_ports]  # dma_uncached= is for aarch64
 
 
 main(CASES)

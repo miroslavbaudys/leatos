@@ -1207,6 +1207,16 @@ pub fn igb_reset_fails() -> u32 {
     arg_u64(bootargs(), "igb_reset_fails").unwrap_or(0) as u32
 }
 
+/// `disk_fault=NAME`: the store disk misbehaves once, in a way QEMU's disks
+/// do not (scripts/disk-error-test.sh). AHCI, at the first write: `busy` (busy
+/// until its link is reset), `hang` (that, in the middle of the command),
+/// `late` (a read given up before writes the buffer once more); `flush` (the
+/// first flush ends with a device fault). NVMe: `slow` (never reports that it
+/// is disabled, and states 30 s for it).
+pub fn disk_fault(name: &str) -> bool {
+    arg_of("disk_fault") == Some(name)
+}
+
 /// `igb_tx_watch=0`: a stuck igb port is not restarted (that test's
 /// negative control).
 pub fn igb_tx_watch() -> bool {
