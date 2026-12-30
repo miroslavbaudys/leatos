@@ -20,13 +20,15 @@ the line is up.
   slow gateway alone (many answer late when busy).
 - IPv4 and IPv6 slow at the same time are one event; it names the families affected. IPv6 that
   dies while IPv4 works is an event of IPv6 alone.
-- After 300 rounds an event is closed and the usual ping learned again (a new route).
+- A round in which no internet ping could be sent is neither slow nor good.
+- After 300 rounds an event is closed and the usual ping learned again (a new route). The gateway's
+  is too, after 300 slow or silent rounds in a row, event or not.
 
 The first that fits, over the event's slow rounds:
 
 | Cause | When |
 |---|---|
-| `queue` | the pings waited in the WAN's own send queue for at least half of the extra time |
+| `queue` | the pings waited in the WAN's own send queue for at least half of the extra time, and at least half of the rounds got a late reply |
 | `cpu` | a core that forwards packets was over 90 % busy, in at least half of the rounds |
 | `line-full` | gateway slow too (or never answers), download or upload over 85 % of the rate |
 | `isp` | gateway slow too, the line had room |

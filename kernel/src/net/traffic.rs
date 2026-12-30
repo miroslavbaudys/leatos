@@ -99,12 +99,14 @@ pub fn job(last: bool) -> Option<Job> {
     }
     let mut guard = BOOK.lock();
     let book = guard.as_mut()?;
-    let due = book.take_changed() | SAVE.swap(false, Ordering::Relaxed) | (last && ON.load(Ordering::Relaxed));
+    let changed = book.take_changed();
+    let due = changed | SAVE.swap(false, Ordering::Relaxed) | (last && ON.load(Ordering::Relaxed));
     if !due {
         return None;
     }
-    // All of it too old by now: nothing may stay on the disk either.
-    book.save().map(Job::Save).or_else(|| HELD.load(Ordering::Relaxed).then_some(Job::Wipe))
+    // All of it too old by now: nothing may stay on the disk either. Without
+    // such a change the disk's is one this kernel cannot use: it stays.
+    book.save().map(Job::Save).or_else(|| (changed && HELD.load(Ordering::Relaxed)).then_some(Job::Wipe))
 }
 
 pub fn job_done(job: &Job, ok: bool) {
@@ -246,6 +248,9 @@ impl Traffic {
         if on {
             BOOK.lock().get_or_insert_with(Book::new);
             self.owners_ms = 0;
+        } else {
+            // The hour being counted too: a restart saves it only while on.
+            SAVE.store(true, Ordering::Relaxed);
         }
         ON.store(on, Ordering::Release);
         println!("  traffic         : {}", if on { "counted per device" } else { "not counted" });

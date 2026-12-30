@@ -31,7 +31,8 @@ const BEGIN: u32 = 2;
 /// Good rounds in a row that end it.
 const END: u32 = 3;
 /// An event this long, rounds, is the line's new normal: it is closed and
-/// the usual ping learned again.
+/// the usual ping learned again. So is the gateway's when it was slow or
+/// silent for as long, event or not.
 const MAX_ROUNDS: u32 = 300;
 /// Events kept.
 pub const EVENTS: usize = 50;
@@ -217,8 +218,9 @@ impl Open {
 
     fn cause(&self) -> Cause {
         let most = |n: u32| n * 2 >= self.slow;
-        // Its own queue: at least half of what the pings were late.
-        if self.answered > 0 && self.queue_us * 2 >= self.excess_us {
+        // Its own queue: at least half of what the pings were late, unless
+        // most were lost: those say nothing of the queue.
+        if most(self.answered) && self.queue_us * 2 >= self.excess_us {
             return Cause::Queue;
         }
         if most(self.cpu) {
@@ -253,6 +255,8 @@ pub struct Monitor {
     /// The round under way began, ns.
     began: Option<u64>,
     last: Sample,
+    /// Rounds in a row with a slow gateway.
+    gateway_slow: u32,
     open: Option<Open>,
     events: VecDeque<Event>,
     ids: u32,
@@ -268,6 +272,10 @@ impl Monitor {
     /// event under way ends: the WAN is down.
     pub fn set_target(&mut self, t: Target, present: bool) -> Option<Event> {
         self.probes[t as usize] = Probe { present, ..Default::default() };
+        self.last[t as usize] = Reading::None;
+        if t == Target::Gateway {
+            self.gateway_slow = 0;
+        }
         if self.probes[1..].iter().any(|p| p.present) {
             return None;
         }
@@ -320,6 +328,15 @@ impl Monitor {
                 self.probes[i].learn(s[i]);
             }
         }
+        if slow[0] {
+            self.gateway_slow += 1;
+        } else if s[0] != Reading::None {
+            self.gateway_slow = 0;
+        }
+        if self.gateway_slow >= MAX_ROUNDS {
+            self.gateway_slow = 0;
+            self.probes[0].calm.clear();
+        }
         if self.open.is_none() && any {
             self.open = Some(Open { start_ns: began, gateway_known: usual[0].is_some(), ..Default::default() });
         }
@@ -352,12 +369,13 @@ impl Monitor {
             o.cpu += u32::from(local.cpu >= CPU_FULL);
             o.full += u32::from(local.down.max(local.up) >= LINE_FULL);
             o.gateway += u32::from(slow[0]);
-        } else {
+        } else if s[1..].iter().any(|r| matches!(r, Reading::Us(_))) {
             o.good += 1;
         }
+        // Else no request could be sent, which says nothing.
         if !o.is_event() {
-            // One slow ping, then a good one: nothing.
-            if o.good > 0 {
+            // One slow ping, then a good one (or none for long): nothing.
+            if o.good > 0 || o.rounds >= MAX_ROUNDS {
                 self.open = None;
             }
             return None;

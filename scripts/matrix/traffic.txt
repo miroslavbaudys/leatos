@@ -10,6 +10,8 @@ traffic-x86              LAB_SHAPE_KBIT=0 LAB_TRAFFIC=1 LEATOS_ARCH=x86_64 scrip
 traffic-pppoe            LAB_SHAPE_KBIT=0 LAB_TRAFFIC=1 LAB_PPPOE=pap scripts/lab-test.sh
 traffic-off              fails='traffic: ' LAB_SHAPE_KBIT=0 LAB_TRAFFIC=1 LAB_ROUTER_ARGS=traffic=0 scripts/lab-test.sh
 traffic-nodata           fails='after a reboot' LAB_SHAPE_KBIT=0 LAB_TRAFFIC=1 LAB_TRAFFIC_DATA=0 scripts/lab-test.sh
+saved                    scripts/traffic-test.sh
+saved-x86                LEATOS_ARCH=x86_64 scripts/traffic-test.sh
 data                     scripts/data-test.sh
 data-x86                 LEATOS_ARCH=x86_64 scripts/data-test.sh
 data-ahci                QEMU_STORE_BUS=ahci scripts/data-test.sh

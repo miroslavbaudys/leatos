@@ -123,7 +123,8 @@ pub struct Report {
 }
 
 pub struct Book {
-    owners: BTreeMap<IpAddr, u16>,
+    /// Its device, and the network it is an address of.
+    owners: BTreeMap<IpAddr, (u16, String)>,
     /// Slot [`OTHER`] is always `None`.
     devices: Vec<Option<Device>>,
     /// The hour being counted; `None` until the time is known.
@@ -159,19 +160,35 @@ impl Book {
         }
     }
 
-    /// Who has which address now, replacing what was said before.
+    /// Who has which address now, replacing what was said before. A device
+    /// known on several networks (a reservation or an old lease on another)
+    /// stays on the one it was on; [`Self::add`] moves it.
     pub fn set_owners(&mut self, owners: impl IntoIterator<Item = (IpAddr, Owner)>) {
         self.owners.clear();
         for (ip, o) in owners {
             self.add_owner(ip, o);
         }
+        let mut stays = alloc::vec![false; self.devices.len()];
+        for (d, net) in self.owners.values() {
+            let i = usize::from(*d);
+            stays[i] |= self.devices[i].as_ref().is_some_and(|d| d.network == *net);
+        }
+        for (d, net) in self.owners.values() {
+            let i = usize::from(*d);
+            if !stays[i]
+                && let Some(d) = self.devices[i].as_mut()
+            {
+                d.network.clone_from(net);
+            }
+        }
     }
 
     /// One more, until the next [`Self::set_owners`].
     pub fn add_owner(&mut self, ip: IpAddr, o: Owner) {
+        let network = o.network.clone();
         let d = self.device(o);
         if d != OTHER {
-            self.owners.insert(ip, d);
+            self.owners.insert(ip, (d, network));
         }
     }
 
@@ -193,7 +210,6 @@ impl Book {
                 if !name.is_empty() {
                     d.name = name;
                 }
-                d.network = o.network;
                 d.last = last;
             }
             return i as u16;
@@ -213,9 +229,18 @@ impl Book {
     }
 
     /// What a connection carried. An inside address nobody is known to have
-    /// counts for [`OTHER`].
+    /// counts for [`OTHER`]. A device is on the network it sends from.
     pub fn add(&mut self, inside: IpAddr, down: u64, up: u64) {
-        let device = self.owners.get(&inside).copied().unwrap_or(OTHER);
+        let mut device = OTHER;
+        if let Some((d, net)) = self.owners.get(&inside) {
+            device = *d;
+            if up > 0
+                && let Some(d) = self.devices[usize::from(device)].as_mut()
+                && d.network != *net
+            {
+                d.network.clone_from(net);
+            }
+        }
         let t = self.now.entry(device).or_default();
         t[0] = t[0].saturating_add(down);
         t[1] = t[1].saturating_add(up);
@@ -226,9 +251,12 @@ impl Book {
     pub fn tick(&mut self, unix: Option<i64>, keep_days: u32) {
         let Some(h) = unix.and_then(|s| u32::try_from(s.div_euclid(3600)).ok()) else { return };
         match self.hour {
+            Some(cur) if h == cur => {}
             Some(cur) if h > cur => self.close(cur),
-            // The first time known: what was saved within this hour goes on.
-            None => {
+            // The first time known, or the clock was ahead (an RTC before
+            // NTP): hours still to come cannot be right, and what is there
+            // of this one goes on.
+            _ => {
                 while self.hours.back().is_some_and(|x| x.hour > h) {
                     self.drop_hour(false);
                 }
@@ -241,14 +269,6 @@ impl Book {
                     }
                 }
             }
-            // The clock was wrong (an RTC before NTP): hours still to come
-            // cannot be right.
-            Some(cur) if h < cur => {
-                while self.hours.back().is_some_and(|x| x.hour >= h) {
-                    self.drop_hour(false);
-                }
-            }
-            _ => {}
         }
         if self.hour != Some(h) {
             self.hour = Some(h);

@@ -21,16 +21,18 @@ out (`exclude`); the history can be deleted.
    (5 s at least), so short ones are not missed; one cut by a rule change loses up to a second.
 2. **Device**: by MAC, from the leases, reservations and IPv6 neighbors, so IPv4 and IPv6 are one
    device; a WireGuard peer by its name; an IPv4 host without a lease by its address. At most 255,
-   the rest together are "Other devices".
+   the rest together are "Other devices". Known on several networks (a reservation or an old lease
+   on another), it is listed under the one it last sent from.
 3. **History** (`traffic::Book`): one row per hour and device, 12 bytes; at most 150,000 rows
    (1.8 MB), then the oldest hours go. Before the clock is set, all counts for the hour in which
-   it is.
+   it is. A clock set back goes on with the hour it is again; later ones go.
 4. **Saving** (`traffic::saved`, `datapart::traffic_job`), with a data partition
    (docs/data-partition.md §3.4): the whole history (it always fits the 2 MiB), every hour when
-   the hour closes and before a restart, an upgrade or a power-off; loaded at boot. A power cut
-   loses up to an hour. "Delete history" also overwrites both copies on the disk with zeros.
-   Without a data partition, or without room in it, the history is in memory only (`/api/status`
-   `traffic.disk`).
+   the hour closes, when counting is switched off and before a restart, an upgrade or a power-off;
+   loaded at boot. A power cut loses up to an hour. A history this kernel cannot use (a newer
+   format, say) stays on the disk until there is one to save. "Delete history" also overwrites
+   both copies on the disk with zeros. Without a data partition, or without room in it, the
+   history is in memory only (`/api/status` `traffic.disk`).
 
 `GET /api/traffic?range=day|week|month&tz=MINUTES` (login) sums it for the page in steps of 1, 6
 or 24 hours, each device with its name, network and MAC address (`null` if not known). The page
@@ -50,6 +52,7 @@ but not UniFi devices of this router. `POST /api/traffic/clear` deletes it. `/ap
 ## Tests
 
 - `cargo test -p traffic -p fwd`; `web/test/traffic.test.ts`.
+- `scripts/traffic-test.sh`: what stays on the disk, and what gets there.
 - `LAB_TRAFFIC=1 scripts/lab-test.sh`: known amounts against the report. They must still be there
   after a reboot, and nothing on the disk once deleted. Controls: `LAB_ROUTER_ARGS=traffic=0`,
   `LAB_TRAFFIC_DATA=0`. All: `scripts/matrix/traffic.txt`. Fuzz: `traffic` (the saved history).

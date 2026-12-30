@@ -961,6 +961,10 @@ direction moved under 1 Mbit/s.
   it starts (`smp_lab_hang=1`), then an in-RAM upgrade: x86_64 stops the core first (the next
   kernel sees its counter stand still), aarch64 refuses. The kernel before 2026-12-30 fails
   every case.
+- `scripts/traffic-test.sh` (also `LEATOS_ARCH=x86_64`; `scripts/lab/traffic-cases.py`): the saved
+  traffic history, a small router per case, under a minute: one of a newer format, or one that does
+  not read, is still on the disk after a boot; what was counted before counting was switched off
+  survives a restart within the hour. The kernel of 7229cd7 (2026-12-30) fails every case.
 - `scripts/upgrade-test.sh`: the in-RAM upgrade end to end in QEMU (401/422/404 negative controls,
   two chained upgrades, reboot). The first upgrade loads the kernel at its link address, the
   second with `kexec_base=random` elsewhere (docs/uefi-and-pie.md): it must run there, get DHCP

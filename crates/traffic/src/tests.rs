@@ -187,3 +187,45 @@ fn the_largest_history_fits() {
     assert_eq!(r.size().1, MAX_ROWS / 256 + 1);
     assert_eq!(r.save().unwrap(), bytes);
 }
+
+#[test]
+fn a_clock_set_back_goes_on_with_the_hour_it_is_again() {
+    let mut b = book();
+    b.add(ip("10.0.0.3"), 5 << 20, 1024);
+    // A little fast over the full hour, then set right.
+    b.tick(Some(DAY + H), 30);
+    b.add(ip("10.0.0.3"), 1024, 0);
+    b.tick(Some(DAY + H - 1), 30);
+    assert_eq!(sums(&b, Range::Day, 0), [(23, "pc".into(), (5 << 20) + 1024, 1024)]);
+    assert_eq!(b.size(), (0, 0));
+    b.tick(Some(DAY + H), 30);
+    assert_eq!((b.size(), sums(&b, Range::Day, 0).len()), ((1, 1), 1), "once, not twice");
+}
+
+#[test]
+fn a_device_known_on_two_networks_is_on_the_one_it_uses() {
+    let on = |net: &str| Owner { network: net.into(), ..owner(2, "laptop") };
+    let (main, guest) = (ip("10.0.0.2"), ip("10.0.9.2"));
+    // The order of the config; the guest network's lease has not run out.
+    let both = || [(main, on("main")), (guest, on("guest"))];
+    let mut b = Book::new();
+    b.tick(Some(DAY), 30);
+    let net = |b: &Book| b.device_info(1).unwrap().network.clone();
+    b.set_owners(both());
+    for (from, want) in [(main, "main"), (guest, "guest"), (main, "main")] {
+        b.add(from, 1000, 100);
+        assert_eq!(net(&b), want);
+        b.set_owners(both());
+        assert_eq!(net(&b), want);
+    }
+    // What still arrives for the old address moves nothing.
+    b.add(guest, 1000, 0);
+    assert_eq!(net(&b), "main");
+    // After a restart, before it sends anything.
+    let mut r = Book::restore(&b.save().unwrap()).unwrap();
+    r.set_owners(both());
+    assert_eq!(net(&r), "main");
+    // Known on another network only, or that one renamed: there.
+    r.set_owners([(guest, on("visitors"))]);
+    assert_eq!(net(&r), "visitors");
+}

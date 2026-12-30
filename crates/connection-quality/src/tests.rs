@@ -265,3 +265,70 @@ fn ipv6_going_away_leaves_ipv4s_event() {
     l.calm(20).v6(Us(80_000)).calm(4).v6(Us(12_000)).calm(3);
     assert!(l.only().families[1].is_some());
 }
+
+#[test]
+fn a_target_that_goes_leaves_no_reading() {
+    let mut l = Line::new();
+    l.calm(20);
+    l.m.set_target(Target::Gateway, false);
+    assert_eq!(l.m.last(), [Off, Us(10_000), Off]);
+    l.m.set_target(Target::V4, false);
+    assert_eq!(l.m.last(), [Off; 3]);
+}
+
+#[test]
+fn rounds_without_an_internet_ping_say_nothing() {
+    let quiet = Local::default();
+    // They do not end an event, however many.
+    let mut l = Line::new();
+    l.calm(20).run(3, Lost, Lost, quiet).run(20, Off, Off, quiet).run(20, Us(4_000), Off, quiet);
+    assert!(l.ended.is_empty() && l.m.current().is_some());
+    l.run(1, Lost, Lost, quiet).calm(3);
+    assert_eq!(l.only().families[0].unwrap().lost, 4);
+    // Nor do they keep one from beginning.
+    let mut l = Line::new();
+    l.calm(20).run(1, Lost, Lost, quiet).run(1, Off, Off, quiet).run(1, Lost, Lost, quiet);
+    assert!(l.m.current().is_some());
+    // One slow ping is not remembered for ever.
+    let mut l = Line::new();
+    l.calm(20).run(1, Lost, Lost, quiet).run(MAX_ROUNDS, Off, Off, quiet).run(1, Lost, Lost, quiet);
+    assert!(l.ended.is_empty() && l.m.current().is_none());
+    // IPv4 answers, IPv6's were not sent: a good round.
+    let mut l = Line::with_v6();
+    l.calm(20).v6(Lost).calm(3).v6(Off).calm(3);
+    assert_eq!(l.only().families[0], None);
+}
+
+#[test]
+fn a_gateway_changed_for_good_is_learned_again() {
+    let quiet = Local::default();
+    // Farther away now: then it is no longer slow.
+    let mut l = Line::new();
+    l.calm(20).run(MAX_ROUNDS + 60, Us(40_000), Us(10_000), quiet);
+    assert_eq!(l.m.usual(Target::Gateway), Some(40_000));
+    l.run(5, Us(40_000), Us(90_000), quiet).run(3, Us(40_000), Us(10_000), quiet);
+    assert_eq!(l.only().cause, Cause::Beyond);
+    // It answers pings no more: it says nothing about where.
+    let mut l = Line::new();
+    l.calm(20).run(MAX_ROUNDS, Lost, Us(10_000), quiet).run(5, Lost, Us(90_000), quiet).run(3, Lost, Us(10_000), quiet);
+    assert_eq!(l.only().cause, Cause::Outside);
+    // Slow for a while only: its usual ping stays.
+    let mut l = Line::new();
+    l.calm(20);
+    for _ in 0..3 {
+        l.run(MAX_ROUNDS - 1, Us(40_000), Us(10_000), quiet).calm(1);
+    }
+    assert_eq!(l.m.usual(Target::Gateway), Some(4_000));
+}
+
+#[test]
+fn a_late_reply_among_lost_ones_is_not_the_queue() {
+    let (quiet, queued) = (Local::default(), Local { queue_us: 40_000, ..Local::default() });
+    let outage = |lost: u32, late: u32| {
+        let mut l = Line::new();
+        l.calm(20).run(lost, Lost, Lost, quiet).run(late, Us(60_000), Us(60_000), queued).calm(3);
+        l.only().cause
+    };
+    assert_eq!(outage(29, 1), Cause::Isp);
+    assert_eq!(outage(3, 3), Cause::Queue, "half of them");
+}
