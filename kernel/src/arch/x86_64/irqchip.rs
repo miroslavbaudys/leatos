@@ -109,13 +109,14 @@ pub(super) fn legacy_pic_ack(irq: u8) {
 }
 
 pub fn init(info: &BootInfo) {
-    let Some(IrqChipInfo::Apic { lapic, .. }) = info.irqchip else {
+    let Some(IrqChipInfo::Apic { lapic, ioapics, .. }) = info.irqchip else {
         panic!("irqchip: no local APIC described");
     };
     // Every interrupt comes through the local APIC: remap the 8259 PICs
     // away from the CPU exception vectors (BIOS leaves them at 8-15, where
     // a spurious IRQ 7 looks like exception 15) and mask them.
     remap_and_mask_pics();
+    mask_ioapics(&ioapics);
     // SAFETY: the MADT's local APIC page, mapped as device memory by
     // mm::mmu (PLATFORM_MMIO), owned exclusively by this module.
     *LAPIC.lock() = Some(unsafe { Region::new(lapic, 0x1000) });
@@ -187,6 +188,8 @@ enum IsaIrq {
 const IOREGSEL: usize = 0x00;
 const IOWIN: usize = 0x10;
 const RTE_MASKED: u32 = 1 << 16;
+const RTE_DELIVERY: u32 = 7 << 8;
+const RTE_SMI: u32 = 2 << 8;
 
 fn with_ioapic<R>(irq: IsaIrq, f: impl FnOnce(&mut Region, u32) -> R) -> Option<R> {
     let was = super::cpu::irqs_enabled();
@@ -228,6 +231,35 @@ pub(super) fn route_com2(info: &BootInfo) -> Option<(u32, Trigger)> {
     route_isa(info, IsaIrq::Com2, com2, COM2_VECTOR)
 }
 
+/// Mask every entry of every IOAPIC: the firmware may have left its timer's
+/// on, with a vector that means nothing here. Not those that raise an SMI,
+/// which are the firmware's own (as Linux's `clear_IO_APIC`). The first one
+/// is kept for the ISA IRQs.
+fn mask_ioapics(ioapics: &[Option<(usize, u32)>]) {
+    for &(base, _) in ioapics.iter().flatten() {
+        crate::mm::mmu::map_device(base, base + 0x1000);
+        // SAFETY: the MADT's IOAPIC page, mapped as device memory just
+        // above (or by PLATFORM_MMIO), owned exclusively by this module: the
+        // first one's region moves into `IOAPIC`, the others end here.
+        let mut r = unsafe { Region::new(base, 0x1000) };
+        r.write32(IOREGSEL, 1);
+        let entries = (r.read32(IOWIN) >> 16 & 0xff) + 1;
+        let mut masked = 0;
+        for pin in 0..entries {
+            r.write32(IOREGSEL, 0x10 + 2 * pin);
+            let v = r.read32(IOWIN);
+            if v & RTE_MASKED == 0 && v & RTE_DELIVERY != RTE_SMI {
+                r.write32(IOWIN, v | RTE_MASKED);
+                masked += 1;
+            }
+        }
+        if masked > 0 {
+            println!("  irqchip         : IOAPIC {base:#x}: {masked} interrupt(s) left on by the firmware, masked");
+        }
+        IOAPIC.lock().get_or_insert((r, [None; 3]));
+    }
+}
+
 fn route_isa(
     info: &BootInfo,
     irq: IsaIrq,
@@ -235,7 +267,7 @@ fn route_isa(
     vector: u32,
 ) -> Option<(u32, Trigger)> {
     let Some(IrqChipInfo::Apic {
-        ioapic: Some((base, gsi_base)),
+        ioapics: [Some((_, gsi_base)), ..],
         ..
     }) = info.irqchip
     else {
@@ -244,12 +276,7 @@ fn route_isa(
     let was = super::cpu::irqs_enabled();
     super::cpu::irq_disable();
     let mut guard = IOAPIC.lock();
-    let (r, pins) = guard.get_or_insert_with(|| {
-        crate::mm::mmu::map_device(base, base + 0x1000);
-        // SAFETY: the MADT's IOAPIC page, mapped as device memory just
-        // above (or by PLATFORM_MMIO), owned exclusively by this module.
-        (unsafe { Region::new(base, 0x1000) }, [None; 3])
-    });
+    let (r, pins) = guard.as_mut().expect("irqchip: route_isa before init");
     r.write32(IOREGSEL, 1);
     let entries = (r.read32(IOWIN) >> 16 & 0xff) + 1;
     let routed = gsi.checked_sub(gsi_base).filter(|&p| p < entries).map(|pin| {
@@ -325,7 +352,13 @@ static APIC_IDS: [core::sync::atomic::AtomicU32; crate::smp::MAX_CORES] =
 
 /// This core's local APIC: priorities, masked LVTs, timer divider, enable.
 /// Returns (APIC ID, version).
+/// First back to xAPIC mode, on each core: an INIT keeps x2APIC mode.
 fn setup_local() -> (u32, u32) {
+    match super::cpu::leave_x2apic() {
+        Ok(true) if super::cpu::core_id() == 0 => println!("  irqchip         : local APICs were in x2APIC mode, switched back"),
+        Ok(_) => {}
+        Err(e) => panic!("irqchip: {e}"),
+    }
     with_lapic(|r| {
         r.write32(TPR, 0); // accept all priorities
         r.write32(LVT_TIMER, MASKED | TIMER_VECTOR);

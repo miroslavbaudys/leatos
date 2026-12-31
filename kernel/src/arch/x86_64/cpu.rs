@@ -209,6 +209,37 @@ pub fn awake_ticks() -> u64 {
     rdmsr(0xe7)
 }
 
+const APIC_BASE: u32 = 0x1b;
+const APIC_ENABLE: u64 = 1 << 11;
+const APIC_X2: u64 = 1 << 10;
+
+/// Leave this core's local APIC in xAPIC mode, the one `irqchip` drives (its
+/// registers in memory), if the firmware switched it to x2APIC mode, where
+/// that memory is dead. By way of "off", the only way back (SDM vol. 3
+/// §12.12.5). `Err`: the firmware locked the mode.
+pub fn leave_x2apic() -> Result<bool, &'static str> {
+    let base = rdmsr(APIC_BASE);
+    if base & APIC_X2 == 0 {
+        return Ok(false);
+    }
+    // IA32_ARCH_CAPABILITIES (CPUID.7.0:EDX[29]) bit 21: the status MSR
+    // exists; its bit 0: a write that leaves x2APIC mode faults.
+    let caps = cpuid(0).eax >= 7 && __cpuid_count(7, 0).edx & (1 << 29) != 0;
+    if caps && rdmsr(0x10a) & (1 << 21) != 0 && rdmsr(0xbd) & 1 != 0 {
+        return Err("the firmware locked the local APIC in x2APIC mode: switch x2APIC off in its setup");
+    }
+    let off = base & !(APIC_ENABLE | APIC_X2);
+    for v in [off, off | APIC_ENABLE] {
+        // SAFETY: IA32_APIC_BASE exists on every x86_64 CPU; the two writes
+        // are the transitions the architecture allows (x2APIC -> off ->
+        // xAPIC) and keep the address. Interrupts are masked here.
+        unsafe {
+            asm!("wrmsr", in("ecx") APIC_BASE, in("eax") v as u32, in("edx") (v >> 32) as u32, options(nostack, preserves_flags))
+        };
+    }
+    Ok(true)
+}
+
 /// Read an MSR (callers check that the CPU has it).
 fn rdmsr(msr: u32) -> u64 {
     let (lo, hi): (u32, u32);

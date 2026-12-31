@@ -121,7 +121,7 @@ pub fn discover(start_info: usize) -> Result<BootInfo, &'static str> {
         },
         irqchip: Some(IrqChipInfo::Apic {
             lapic: a.lapic,
-            ioapic: a.ioapic,
+            ioapics: a.ioapics,
             com1: a.com1,
             com2: a.com2,
             kbd: a.kbd,

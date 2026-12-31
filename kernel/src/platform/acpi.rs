@@ -15,8 +15,8 @@ pub struct Acpi {
     /// Where the (validated) RSDP was found.
     pub rsdp_pa: u64,
     pub lapic: usize,
-    /// (MMIO address, first GSI) of the first IOAPIC.
-    pub ioapic: Option<(usize, u32)>,
+    /// (MMIO address, first GSI) of each IOAPIC.
+    pub ioapics: [Option<(usize, u32)>; super::MAX_IOAPICS],
     /// COM1's interrupt (ISA IRQ 4): (GSI, MPS INTI flags) after the
     /// MADT's interrupt source overrides; flags 0 = ISA default (edge, high).
     pub com1: (u32, u16),
@@ -142,16 +142,20 @@ fn madt(t: &[u8], acpi: &mut Acpi) {
         }
         let e = &t[off..off + len];
         match kind {
-            // Processor local APIC: flags bit 0 = enabled, bit 1 = online capable.
-            0 if u32_at(e, 4).is_some_and(|f| f & 3 != 0) => {
+            // Processor local APIC: flags bit 0 = enabled. Bit 1 alone
+            // (online capable) is a CPU that may be plugged in later: it does
+            // not start now, and `smp::start` stops at the first that does not.
+            0 if u32_at(e, 4).is_some_and(|f| f & 1 != 0) => {
                 if acpi.cpus < acpi.apic_ids.len() {
                     acpi.apic_ids[acpi.cpus] = e[3] as u64;
                 }
                 acpi.cpus += 1;
             }
-            1 if acpi.ioapic.is_none() => {
-                if let (Some(addr), Some(gsi)) = (u32_at(e, 4), u32_at(e, 8)) {
-                    acpi.ioapic = Some((addr as usize, gsi));
+            1 => {
+                if let (Some(addr), Some(gsi)) = (u32_at(e, 4), u32_at(e, 8))
+                    && let Some(slot) = acpi.ioapics.iter_mut().find(|s| s.is_none())
+                {
+                    *slot = Some((addr as usize, gsi));
                 }
             }
             // Interrupt source override: bus 0 (ISA), source IRQ 4 (COM1),

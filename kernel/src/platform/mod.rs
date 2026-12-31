@@ -32,11 +32,12 @@ pub enum IrqChipInfo {
     },
     /// GICv2 (GIC-400): distributor and CPU interface.
     GicV2 { gicd: usize, gicc: usize },
-    /// x86: local APIC (xAPIC MMIO) and the first IOAPIC.
+    /// x86: local APIC (xAPIC MMIO) and the IOAPICs.
     #[allow(dead_code)] // fields are read by the x86_64 backend only
     Apic {
         lapic: usize,
-        ioapic: Option<(usize, u32)>,
+        /// (address, first GSI) of each.
+        ioapics: [Option<(usize, u32)>; MAX_IOAPICS],
         /// COM1's IRQ: (GSI, MPS INTI flags), see `acpi::Acpi::com1`.
         com1: (u32, u16),
         /// The PS/2 keyboard's IRQ, the same way (`acpi::Acpi::kbd`).
@@ -45,6 +46,9 @@ pub enum IrqChipInfo {
         com2: (u32, u16),
     },
 }
+
+/// Entries of `IrqChipInfo::Apic::ioapics` (desktop PCs have one or two).
+pub const MAX_IOAPICS: usize = 8;
 
 /// How to power the machine off.
 #[derive(Clone, Copy, Debug)]
@@ -400,7 +404,7 @@ impl BootInfo {
             Some(IrqChipInfo::GicV2 { gicd, gicc }) => {
                 println!("  irqchip         : GICv2, gicd {gicd:#x}, gicc {gicc:#x}")
             }
-            Some(IrqChipInfo::Apic { lapic, ioapic, .. }) => match ioapic {
+            Some(IrqChipInfo::Apic { lapic, ioapics, .. }) => match ioapics[0] {
                 Some((io, gsi)) => println!(
                     "  irqchip         : local APIC {lapic:#x}, IOAPIC {io:#x} (GSI {gsi}..)"
                 ),

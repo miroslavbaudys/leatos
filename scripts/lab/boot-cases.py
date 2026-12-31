@@ -94,6 +94,27 @@ def high_buses(c):
     c.check("it boots", "leatos>" in c.text, c.line("panicked"))
 
 
+def no_pit(c):
+    """No 8254 timer to measure the TSC with."""
+    c.crashes = True
+    c.image("", data=False)
+    c.start(QEMU_EXTRA="-machine pit=off", ready=r"no clock to measure the TSC|dhcp lease")
+    c.check("it says so, or knows the TSC's frequency", re.search(r"no clock to measure the TSC|dhcp lease", c.text), c.text[-300:])
+
+
+def absent_cpu(c):
+    """The firmware lists a CPU that could be plugged in (in a second table:
+    the kernel reads QEMU's own too)."""
+    c.image("", data=False)
+    body = struct.pack("<II4BI", 0xFEE00000, 1, 0, 8, 7, 7, 2)
+    head = lambda s: b"APIC" + struct.pack("<IBB", 36 + len(body), 3, s) + b"LEATOS" + b"LABTABLE" + struct.pack("<I4sI", 1, b"TEST", 1)
+    with open(f"{c.img}.madt", "wb") as f:
+        f.write(head(-sum(head(0) + body) & 255) + body)
+    c.start(QEMU_EXTRA=f"-acpitable file={c.img}.madt", QEMU_SMP="2")
+    c.check("both CPUs run, the absent one is not counted", "did not come online" not in c.text and "2 of 2 core" in c.text, c.line("smp  "))
+    c.check("the router works", c.wait(LEASE, 20), c.line("net "))
+
+
 def reserved_near_top(c):
     """The device tree reserves 64 KiB just below the top of RAM."""
     c.image("", data=False)
@@ -186,5 +207,5 @@ def paused_machine(c):
     c.check("a pause is no stuck core", "WATCHDOG" not in c.text and c.text.count(BANNER) == 1, c.line("WATCHDOG"))
 
 
-ARCH_CASES = [small_pages, module_at_top] if X86 else [low_ecam, reserved_near_top, many_reserved, high_buses]
+ARCH_CASES = [small_pages, module_at_top, no_pit, absent_cpu] if X86 else [low_ecam, reserved_near_top, many_reserved, high_buses]
 main(ARCH_CASES + [hung_core, halt_stays, second_fault, paused_machine])

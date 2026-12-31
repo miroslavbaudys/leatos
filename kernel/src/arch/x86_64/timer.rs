@@ -4,7 +4,7 @@
 //! (the hypervisor's timing leaf 0x4000_0010, then leaf 0x15, then KVM's
 //! paravirtual clock, see [`kvmclock_hz`]), else from
 //! the 8254 PIT (channel 2, 10 ms windows, each bracketed; the tightest
-//! of 5, see [`pit_window`]), which is measured anyway as
+//! of 5, see [`pit_window`]), which is measured anyway, where there is one, as
 //! a cross-check shown on the boot line (before the command line is known:
 //! `timer::init_clock` runs first); the local APIC timer frequency is calibrated against the TSC. TSC-deadline
 //! mode is not used: the apu4's AMD GX-412TC doesn't have it, and one-shot
@@ -19,11 +19,15 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use spin::Once;
 
 /// The TSC frequency, where it came from, and the PIT's measurement.
-static TSC_HZ: Once<(u64, &'static str, u64)> = Once::new();
+static TSC_HZ: Once<(u64, &'static str, Option<u64>)> = Once::new();
 static LAPIC_HZ: AtomicU64 = AtomicU64::new(0);
 
 const PIT_HZ: u64 = 1_193_182;
 const PIT_COUNT: u64 = PIT_HZ / 100; // 10 ms
+
+/// Give a PIT window up after so many TSC ticks: 40 ms at 10 GHz (the
+/// fastest `plausible` TSC), 400 ms at 1 GHz.
+const PIT_GIVE_UP: u64 = 400_000_000;
 
 /// PIT windows measured; the one known most tightly is used.
 const PIT_WINDOWS: usize = 5;
@@ -36,8 +40,10 @@ const PIT_WINDOWS: usize = 5;
 /// host) widens the bracket instead of biasing the length: taking the
 /// shortest window, as before 2026-12-03, picked exactly the ones whose
 /// start was read late (the router's clock then ran up to 0.17 % fast,
-/// x86_64 TCG with 4 cores).
-fn pit_window() -> (u64, u64) {
+/// x86_64 TCG with 4 cores). `None`: the count never ended. Firmware
+/// may gate the 8254's clock (newer Intel PCs) and a VM may have none; this
+/// runs before the console, so waiting on would be a silent hang.
+fn pit_window() -> Option<(u64, u64)> {
     // Gate channel 2 on, speaker off; mode 0 (interrupt on terminal count).
     outb(0x61, (inb(0x61) & !0x02) | 0x01);
     outb(0x43, 0xb0);
@@ -51,7 +57,10 @@ fn pit_window() -> (u64, u64) {
         if inb(0x61) & 0x20 != 0 {
             let end_hi = ticks_ordered();
             // Went high after the last poll that saw it low began (`low_at`).
-            return (low_at.saturating_sub(start_hi), end_hi - start_lo);
+            return Some((low_at.saturating_sub(start_hi), end_hi - start_lo));
+        }
+        if t.saturating_sub(start_hi) > PIT_GIVE_UP {
+            return None;
         }
         low_at = t;
         core::hint::spin_loop();
@@ -59,13 +68,21 @@ fn pit_window() -> (u64, u64) {
 }
 
 /// The TSC frequency against the PIT: the window with the narrowest
-/// bracket of [`PIT_WINDOWS`], at its midpoint.
-fn pit_hz() -> u64 {
+/// bracket of [`PIT_WINDOWS`], at its midpoint. `None` without a PIT: port
+/// 0x61 then reads as all ones (a window of no length) or never changes.
+fn pit_hz() -> Option<u64> {
     let (lo, hi) = (0..PIT_WINDOWS)
-        .map(|_| pit_window())
-        .min_by_key(|&(lo, hi)| hi - lo)
-        .unwrap_or((1, 1));
-    (lo + hi) / 2 * PIT_HZ / PIT_COUNT
+        .filter_map(|_| pit_window())
+        .min_by_key(|&(lo, hi)| hi - lo)?;
+    Some((lo + hi) / 2 * PIT_HZ / PIT_COUNT).filter(|&hz| plausible(hz))
+}
+
+/// The processor's base frequency (CPUID 0x16, Intel, in MHz), which is the
+/// TSC's nominal one: only where neither the exact leaves nor a PIT help.
+fn base_hz() -> Option<u64> {
+    use super::cpu::cpuid;
+    let mhz = if cpuid(0).eax >= 0x16 { cpuid(0x16).eax & 0xffff } else { 0 };
+    Some(u64::from(mhz) * 1_000_000).filter(|&hz| plausible(hz))
 }
 
 /// A stated TSC frequency is believed only within this range.
@@ -199,12 +216,20 @@ fn kvmclock_hz() -> Option<u64> {
     plausible(hz).then_some(hz)
 }
 
-fn calibrate() -> (u64, &'static str, u64) {
+fn calibrate() -> (u64, &'static str, Option<u64>) {
     let pit = pit_hz();
     let stated = cpuid_hz().or_else(|| kvmclock_hz().map(|hz| (hz, "kvmclock")));
     match stated {
         Some((hz, source)) => (hz, source, pit),
-        None => (pit, "PIT", pit),
+        None => match (pit, base_hz()) {
+            (Some(hz), _) => (hz, "PIT", pit),
+            (None, Some(hz)) => (hz, "CPUID 0x16", None),
+            (None, None) => {
+                // Before the console: set it up, or nobody learns why.
+                super::console::init(None);
+                panic!("timer: no clock to measure the TSC with: no PIT, and CPUID does not state its frequency")
+            }
+        },
     }
 }
 
@@ -217,10 +242,10 @@ pub fn frequency() -> u64 {
 pub const ONE_COUNTER: bool = false;
 
 /// Where [`frequency`] came from, and the PIT's own measurement (Hz) as a
-/// cross-check (the boot line `timer`).
+/// cross-check, if there is a PIT (the boot line `timer`).
 pub fn frequency_source() -> (&'static str, Option<u64>) {
     let &(_, source, pit) = TSC_HZ.call_once(calibrate);
-    (source, Some(pit))
+    (source, pit)
 }
 
 #[inline]

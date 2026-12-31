@@ -6,6 +6,7 @@
 //!   kernel stack overflow into the guard page is still reported.
 //! - Vectors >= 32 are interrupts: dispatch to `crate::irq`, then EOI the
 //!   local APIC (except the spurious vector, which must not be EOI'd).
+//!   One nobody registered (left behind by the firmware) is only EOI'd.
 //! - 224-239: the legacy PICs, remapped there and masked. Only their
 //!   spurious IRQ 7/15, or an IRQ latched before masking, can arrive
 //!   (real hardware does this right after the first `sti`); it is
@@ -31,7 +32,7 @@ pub const MSI_VECTORS: core::ops::RangeInclusive<u32> = 48..=63;
 pub const SPURIOUS_VECTOR: u32 = 255;
 pub const PIC_VECTORS: core::ops::RangeInclusive<u32> = 224..=239;
 /// Number of (vector, stub) pairs in isr.S.
-const STUBS: usize = 32 + 5 + 16 + 16 + 1;
+const STUBS: usize = 256;
 
 unsafe extern "C" {
     static isr_vectors: [[u64; 2]; STUBS];

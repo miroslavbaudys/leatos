@@ -7,8 +7,10 @@
  *
  * Vectors: 0-31 CPU exceptions, 32 local APIC timer, 33 wake/stop IPI,
  * 34 COM1, 35 PS/2 keyboard, 36 COM2 (the guest agent), 48-63 device MSI-X,
- * 224-239 the remapped (masked) 8259 PICs, 255 spurious. `isr_vectors`
- * lists (vector, stub address) pairs for the IDT.
+ * 224-239 the remapped (masked) 8259 PICs, 255 spurious. The others are
+ * unused, but an interrupt the firmware left behind may come in on any:
+ * without a gate it would be a #GP. `isr_vectors` lists (vector, stub
+ * address) pairs for the IDT, one for each of the 256.
  */
     .section .text
 
@@ -31,9 +33,13 @@ isr_\n:
     .irp n, 8,10,11,12,13,14,17,21,29,30
     ISR_ERR \n
     .endr
-    .irp n, 32,33,34,35,36,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,224,225,226,227,228,229,230,231,232,233,234,235,236,237,238,239,255
-    ISR_NOERR \n
+    .altmacro
+    .set    v, 32
+    .rept   224
+    ISR_NOERR %v
+    .set    v, v + 1
     .endr
+    .noaltmacro
 
 isr_common:
     cld
@@ -78,7 +84,14 @@ isr_common:
     .balign 8
     .global isr_vectors
 isr_vectors:
-    .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,224,225,226,227,228,229,230,231,232,233,234,235,236,237,238,239,255
+    .macro ISR_ENTRY n
     .quad   \n
     .quad   isr_\n
+    .endm
+    .altmacro
+    .set    v, 0
+    .rept   256
+    ISR_ENTRY %v
+    .set    v, v + 1
     .endr
+    .noaltmacro

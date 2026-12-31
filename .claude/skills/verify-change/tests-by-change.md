@@ -18,7 +18,7 @@ where the table asks for them. Always: `cargo kcheck-x86`; for crates you change
 | any network code | `lab-test.sh`, also with TCG |
 | boot, MMU, IRQ, timer, drivers | `smoke-test.sh`, also with TCG |
 | memory layout (`mm/`, `boot_image::ram`), `smp::start`, kexec refusals | `boot-test.sh` (both arches), `upgrade-test.sh` |
-| arch, boot, IRQ, timer, PCI, drivers | smoke + lab with `LEATOS_ARCH=x86_64` |
+| arch, boot, IRQ, timer, PCI, drivers | `boot-test.sh` (both arches); smoke + lab with `LEATOS_ARCH=x86_64` |
 | executor, timer, IRQ, smp, arch, datapath | smoke + lab with `QEMU_SMP=4` (HVF and TCG) |
 | aarch64 GIC (`gicv2`, `gicv3`, `irqchip`), IRQ entry | smoke, lab and aarch64 upgrade-test with `QEMU_ACCEL=tcg QEMU_SMP=4` (GICv2), smoke with HVF (GICv3) |
 | MSI receivers (`arch/aarch64/msi.rs`), MSI-X, `pci.rs` | the row above, lab with `QEMU_NIC=igb QEMU_SMP=4`; smoke control `QEMU_ACCEL=tcg QEMU_GIC=3` (no receiver) must fail; the BCM2711's only on the board |
