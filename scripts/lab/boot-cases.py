@@ -38,18 +38,70 @@ def small_pages(c):
     c.check("no 1 GiB page is used without the CPU's support", tables[1] > tables[0], f"{tables} tables")
 
 
-def reserved_near_top(c):
-    """The device tree reserves 64 KiB just below the top of RAM."""
-    c.image("", data=False)
+def device_tree(c):
+    """The device tree QEMU gives this case's machine: its file, its bytes."""
     dtb = f"{c.img}.dtb"
     env = dict(os.environ, QEMU_STORE=c.img, QEMU_NET="user", QEMU_EXTRA=f"-machine dumpdtb={dtb}")
     subprocess.run(["scripts/qemu-run.sh", ELF], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
     b = open(dtb, "rb").read()
+    h = struct.unpack(">10I", b[:40])
+    size = max(h[2] + h[9], h[3] + h[8])  # QEMU pads it to 1 MiB: too long below the kernel
+    return dtb, b[:4] + struct.pack(">I", size) + b[8:size]
+
+
+def many_reserved(c):
+    """Six reserved nodes of two ranges each."""
+    c.image("", data=False)
+    dtb, b = device_tree(c)
+    h = list(struct.unpack(">10I", b[:40]))
+    strings = b[h[3] : h[3] + h[8]]
+    name = lambda s: strings.index(b"\0" + s + b"\0") + 1
+    prop = lambda s, *cells: struct.pack(f">3I{len(cells)}I", 3, 4 * len(cells), name(s), *cells)
+    start = lambda s: struct.pack(">I", 1) + s + bytes(4 - len(s) % 4)
+    end = struct.pack(">I", 2)
+    spans = [0x48000000 + i * 0x800000 for i in range(12)]
+    node = start(b"reserved-memory") + prop(b"#address-cells", 2) + prop(b"#size-cells", 2) + prop(b"ranges")
+    for x, y in zip(spans[::2], spans[1::2]):
+        node += start(b"r@%x" % x) + prop(b"reg", 0, x, 0, 0x10000, 0, y, 0, 0x10000) + end
+    # Before the root's end; the strings go behind the longer structure.
+    tree = b[h[2] : h[2] + h[9]]
+    assert tree.endswith(end + struct.pack(">I", 9)) and h[2] > h[4]
+    tree = tree[:-8] + node + end + tree[-8:]
+    h[3], h[9] = h[2] + len(tree), len(tree)
+    h[1] = h[3] + len(strings)
+    with open(dtb, "wb") as f:
+        f.write(struct.pack(">10I", *h) + b[40 : h[2]] + tree + strings)
+    c.start(QEMU_EXTRA=f"-dtb {dtb}")
+    heap = [(int(a, 16), int(z, 16)) for a, z in re.findall(r"heap +: (0x\w+)\.\.(0x\w+)", c.text)]
+    used = [hex(s) for s in spans if any(a < s + 0x10000 and s < z for a, z in heap)]
+    c.check("none of the 12 reserved ranges is heap", heap and not used, f"heap: {used}")
+    c.check("the router works", c.wait(LEASE, 20), c.line("net "))
+
+
+def high_buses(c):
+    """A PCIe host whose first bus is 16 (QEMU's cards are all on bus 0)."""
+    c.image("", data=False)
+    dtb, b = device_tree(c)
+    size = 256 << 20
+    reg = struct.pack(">4I", 0x40, 0x10000000, 0, size)
+    buses = struct.pack(">2I", 0, 255)
+    assert b.count(reg) == 1 and b.count(buses) == 1
+    b = b.replace(reg, struct.pack(">4I", 0x40, 0x11000000, 0, size - (16 << 20))).replace(buses, struct.pack(">2I", 16, 255))
+    with open(dtb, "wb") as f:
+        f.write(b)
+    c.start(QEMU_EXTRA=f"-dtb {dtb}", ready=r"leatos>|PANIC")
+    c.check("PCIe starts at bus 16 (validity)", "buses 16..=255" in c.text, c.line("pcie "))
+    c.check("it boots", "leatos>" in c.text, c.line("panicked"))
+
+
+def reserved_near_top(c):
+    """The device tree reserves 64 KiB just below the top of RAM."""
+    c.image("", data=False)
+    dtb, b = device_tree(c)
     h = list(struct.unpack(">10I", b[:40]))
     # magic, totalsize, off_dt_struct, off_dt_strings, off_mem_rsvmap, ...: one entry more there.
     at = h[4]
     assert h[2] > at and h[3] > at
-    b = b[: max(h[2] + h[9], h[3] + h[8])]  # QEMU pads it to 1 MiB: too long below the kernel
     h[1], h[2], h[3] = len(b) + 16, h[2] + 16, h[3] + 16
     top = 0x40000000 + (256 << 20)
     b = struct.pack(">10I", *h) + b[40:at] + struct.pack(">QQ", top - (1 << 20), 65536) + b[at:]
@@ -134,4 +186,5 @@ def paused_machine(c):
     c.check("a pause is no stuck core", "WATCHDOG" not in c.text and c.text.count(BANNER) == 1, c.line("WATCHDOG"))
 
 
-main(([small_pages, module_at_top] if X86 else [low_ecam, reserved_near_top]) + [hung_core, halt_stays, second_fault, paused_machine])
+ARCH_CASES = [small_pages, module_at_top] if X86 else [low_ecam, reserved_near_top, many_reserved, high_buses]
+main(ARCH_CASES + [hung_core, halt_stays, second_fault, paused_machine])

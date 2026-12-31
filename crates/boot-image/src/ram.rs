@@ -9,7 +9,61 @@ const PAGE: usize = 4096;
 /// Gaps smaller than this are left out (not worth a heap span).
 pub const MIN_GAP: usize = 64 << 10;
 
-/// `bank` minus `holes` (any order, they may overlap; at most 8), whole
+/// Holes [`gaps`] takes at most.
+pub const MAX_HOLES: usize = 24;
+
+/// Add `new` to `list`, the ranges kept out of the heap. One that touches
+/// or overlaps others becomes one with them (U-Boot lists a region in
+/// `/memreserve/` and `/reserved-memory`). With the list full the two that
+/// lie closest become one, what is between them included: that costs RAM,
+/// but a range the firmware keeps never becomes heap.
+pub fn reserve(list: &mut [Option<Span>], new: Span) {
+    if new.0 >= new.1 {
+        return;
+    }
+    let mut new = new;
+    loop {
+        // One pass per range that joins: `new` may then reach another.
+        while let Some(s) = list.iter_mut().find(|s| s.is_some_and(|(lo, hi)| new.0 <= hi && lo <= new.1)) {
+            if let Some((lo, hi)) = s.take() {
+                new = (new.0.min(lo), new.1.max(hi));
+            }
+        }
+        if let Some(free) = list.iter_mut().find(|s| s.is_none()) {
+            *free = Some(new);
+            return;
+        }
+        // Full: the pair with the least between them, `new` among them.
+        let distance = |a: Span, b: Span| if a.1 <= b.0 { b.0 - a.1 } else { a.0 - b.1 };
+        let mut best = (usize::MAX, None, 0);
+        for i in 0..list.len() {
+            let Some(a) = list[i] else { continue };
+            if distance(a, new) < best.0 {
+                best = (distance(a, new), None, i);
+            }
+            for (j, b) in list.iter().enumerate().skip(i + 1) {
+                if let Some(b) = b
+                    && distance(a, *b) < best.0
+                {
+                    best = (distance(a, *b), Some(j), i);
+                }
+            }
+        }
+        let (_, with, i) = best;
+        let Some(a) = list.get_mut(i).and_then(Option::take) else { return };
+        match with {
+            None => new = (new.0.min(a.0), new.1.max(a.1)),
+            Some(j) => {
+                if let Some(b) = list[j] {
+                    list[j] = Some((a.0.min(b.0), a.1.max(b.1)));
+                }
+            }
+        }
+    }
+}
+
+/// `bank` minus `holes` (any order, they may overlap; at most
+/// [`MAX_HOLES`]), whole
 /// pages, ascending, into `out`: how many. Gaps under [`MIN_GAP`] and those
 /// that do not fit are left out.
 pub fn gaps(bank: Span, holes: &[Option<Span>], out: &mut [Span]) -> usize {
@@ -19,7 +73,7 @@ pub fn gaps(bank: Span, holes: &[Option<Span>], out: &mut [Span]) -> usize {
     if start >= end {
         return 0; // not one whole page
     }
-    let mut sorted = [None; 8];
+    let mut sorted = [None; MAX_HOLES];
     let m = holes.len();
     for (s, h) in sorted[..m].iter_mut().zip(holes) {
         *s = h.map(|(lo, hi)| (down(lo), up(hi)));
@@ -68,7 +122,7 @@ pub fn staging_gap(gaps: &[Span], bank: Span, kernel_end: usize, need: usize) ->
 /// that is not too small for both, and not cost the staging area.
 pub fn log_fits(gaps: &[Span], log: Span, bank: Span, kernel_end: usize, need: usize) -> bool {
     let staging = |g: &[Span]| staging_gap(g, bank, kernel_end, need).is_some();
-    let mut rest = [(0, 0); 16];
+    let mut rest = [(0, 0); MAX_HOLES + 8];
     let n = carve(gaps, log, &mut rest);
     gaps.iter().any(|&(lo, hi)| lo <= log.0 && log.1 <= hi)
         && log.1 + need <= bank.1
@@ -89,6 +143,38 @@ mod tests {
         let mut out = [(0, 0); 12];
         let n = gaps(bank, &holes, &mut out);
         out[..n].to_vec()
+    }
+
+    fn reserved(n: usize, new: &[Span]) -> Vec<Span> {
+        let mut list = std::vec![None; n];
+        for &r in new {
+            reserve(&mut list, r);
+        }
+        let mut v: Vec<_> = list.into_iter().flatten().collect();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn reserved_ranges_join() {
+        assert_eq!(reserved(4, &[(10, 20), (10, 20), (30, 40)]), [(10, 20), (30, 40)]);
+        // One that closes the hole between two; an empty one.
+        assert_eq!(reserved(4, &[(10, 20), (30, 40), (20, 30), (50, 50)]), [(10, 40)]);
+        assert_eq!(reserved(4, &[(10, 20), (12, 14)]), [(10, 20)]);
+    }
+
+    #[test]
+    fn a_full_list_keeps_every_range() {
+        // The closest two join, whether the new one is among them or not.
+        assert_eq!(reserved(2, &[(0, 10), (100, 110), (115, 120)]), [(0, 10), (100, 120)]);
+        assert_eq!(reserved(2, &[(0, 10), (12, 20), (100, 110)]), [(0, 20), (100, 110)]);
+        assert_eq!(reserved(1, &[(100, 110), (0, 10)]), [(0, 110)]);
+        let many: Vec<Span> = (0..40).map(|i| (i * i * 100, i * i * 100 + 50)).rev().collect();
+        let kept = reserved(16, &many);
+        assert_eq!(kept.len(), 16);
+        for r in many {
+            assert!(kept.iter().any(|k| k.0 <= r.0 && r.1 <= k.1), "{r:?} is not kept");
+        }
     }
 
     #[test]

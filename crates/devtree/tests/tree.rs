@@ -274,3 +274,55 @@ fn damaged_blobs_never_panic() {
         }
     }
 }
+
+#[test]
+fn a_device_below_a_disabled_bus_is_not_found() {
+    let mut b = Builder::default();
+    b.begin("").cells("#address-cells", &[1]).cells("#size-cells", &[1]);
+    b.begin("off").str("status", "disabled").prop("ranges", &[]);
+    b.begin("bus").prop("ranges", &[]);
+    b.begin("serial@1000").str("compatible", "arm,pl011").cells("reg", &[0x1000, 0x100]).end();
+    b.end().end();
+    b.begin("on").str("status", "okay").prop("ranges", &[]);
+    b.begin("serial@2000").str("compatible", "arm,pl011").cells("reg", &[0x2000, 0x100]).end();
+    b.end().end();
+    let blob = b.finish();
+    let t = Tree::parse(&blob).unwrap();
+    assert_eq!(t.find_compatible(&["arm,pl011"]).unwrap().name, "serial@2000");
+    let off = t.find_path("/off/bus/serial@1000").unwrap();
+    assert!(off.enabled() && !off.in_use());
+}
+
+/// Entries of no cells at all: the walk would never move on.
+#[test]
+fn entries_without_cells_end() {
+    let mut b = Builder::default();
+    b.begin("").cells("#address-cells", &[0]).cells("#size-cells", &[0]);
+    b.begin("bus").cells("#address-cells", &[0]).cells("#size-cells", &[0]).cells("ranges", &[1, 2]);
+    b.begin("dev").cells("reg", &[1, 2]).end();
+    b.end().end();
+    let blob = b.finish();
+    let t = Tree::parse(&blob).unwrap();
+    for n in t.nodes() {
+        assert!(n.reg().is_none_or(|r| r.take(100).count() < 100), "reg of {:?} does not end", n.name);
+    }
+    let dev = t.find_path("/bus/dev").unwrap();
+    assert_eq!(t.cpu_addr(&dev, 0), None);
+}
+
+#[test]
+fn every_reg_entry_at_its_cpu_address() {
+    let mut b = Builder::default();
+    b.begin("").cells("#address-cells", &[1]).cells("#size-cells", &[1]);
+    b.begin("bus").cells("#address-cells", &[1]).cells("#size-cells", &[1]);
+    b.cells("ranges", &[0x1000, 0x8000_1000, 0x1000]);
+    b.begin("two").cells("reg", &[0x1000, 0x10, 0x9000, 0x10, 0x1800, 0x20]).end();
+    b.begin("none").end();
+    b.end().end();
+    let blob = b.finish();
+    let t = Tree::parse(&blob).unwrap();
+    let regs: Vec<_> = t.find_path("/bus/two").unwrap().regs_cpu().collect();
+    // The second lies outside the bus's ranges.
+    assert_eq!(regs, [Some((0x8000_1000, 0x10)), None, Some((0x8000_1800, 0x20))]);
+    assert_eq!(t.find_path("/bus/none").unwrap().regs_cpu().count(), 0);
+}

@@ -38,7 +38,8 @@ Boot arguments: docs/boot-arguments.md.
 - `src/platform/`: the neutral `BootInfo` (no allocation); `dtb.rs` (aarch64, through
   `crates/devtree`: addresses through `ranges`, console from `stdout-path`, `BootInfo::mmio` =
   device registers `mm::mmu` maps beyond `arch::mmu::platform_mmio` (virt's first GiB, only on
-  virt), `BootInfo::reserved` = `/memreserve/` + `/reserved-memory`, kept out of the heap,
+  virt), `BootInfo::reserved` = `/memreserve/` + every range of `/reserved-memory`, kept out of
+  the heap (at most 16: the closest become one, `boot_image::ram::reserve`),
   `cpu_release` = spin-table addresses; docs/raspberry-pi.md); `pvh.rs` /
   `multiboot2.rs` + `acpi.rs` over `phys.rs` (x86_64: one unsafe byte-view constructor, safe
   parsers). `BootInfo.framebuffer`: Multiboot2 tag 8 (`drivers::screen`). `BootInfo.module`:

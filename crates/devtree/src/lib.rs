@@ -232,9 +232,10 @@ impl<'a> Tree<'a> {
         self.resolve(path.split(':').next()?)
     }
 
-    /// The first enabled node with one of the `compatible` strings `with`.
+    /// The first node in use ([`Node::in_use`]) with one of the `compatible`
+    /// strings `with`.
     pub fn find_compatible(&self, with: &[&str]) -> Option<Node<'a>> {
-        self.nodes().find(|n| n.enabled() && n.compatible(with))
+        self.nodes().find(|n| n.compatible(with) && n.in_use())
     }
 
     /// `addr` in `node`'s `reg` space as the CPU sees it: through the
@@ -357,6 +358,19 @@ impl<'a> Node<'a> {
         self.prop_str("status").is_none_or(|s| s == "okay" || s == "ok")
     }
 
+    /// Enabled, and so is every bus above it: a device on a bus that is off
+    /// may have neither clock nor power.
+    pub fn in_use(&self) -> bool {
+        let mut node = Some(*self);
+        while let Some(n) = node {
+            if !n.enabled() {
+                return false;
+            }
+            node = n.parent();
+        }
+        true
+    }
+
     /// `#address-cells` for its children (default 2).
     pub fn address_cells(&self) -> usize {
         self.prop_u32("#address-cells").map_or(2, |c| c as usize)
@@ -413,13 +427,14 @@ impl<'a> Node<'a> {
     }
 
     /// Its `reg` entries (address, size) in its parent's address space,
-    /// with the parent's cell sizes (at most 2 each). `None` without `reg`.
+    /// with the parent's cell sizes (at most 2 each). `None` without `reg`,
+    /// or if an entry has no cells (it would never end).
     pub fn reg(&self) -> Option<impl Iterator<Item = (u64, u64)> + use<'a>> {
         let (ac, sc) = match self.parent() {
             Some(p) => (p.address_cells(), p.size_cells()),
             None => (2, 1),
         };
-        if ac > 2 || sc > 2 {
+        if ac > 2 || sc > 2 || ac + sc == 0 {
             return None;
         }
         let mut cells = self.cells("reg")?;
@@ -428,6 +443,14 @@ impl<'a> Node<'a> {
             let size = (0..sc).try_fold(0u64, |a, _| Some(a << 32 | cells.next()? as u64))?;
             Some((addr, size))
         }))
+    }
+
+    /// Every `reg` entry at its CPU address, `None` for one without: see
+    /// [`Tree::cpu_addr`].
+    pub fn regs_cpu(&self) -> impl Iterator<Item = Option<(u64, u64)>> + use<'a> {
+        let node = *self;
+        let regs = self.reg().into_iter().flatten();
+        regs.map(move |(addr, size)| Some((node.tree.cpu_addr(&node, addr)?, size)))
     }
 
     /// `reg` entry `i` at its CPU address: (address, size).
@@ -444,7 +467,7 @@ impl<'a> Node<'a> {
             return Some(addr); // identity
         }
         let (child, size) = (self.address_cells(), self.size_cells());
-        if child > 2 || parent_cells > 2 || size > 2 {
+        if child > 2 || parent_cells > 2 || size > 2 || child + parent_cells + size == 0 {
             return None;
         }
         let mut cells = self.cells("ranges")?;

@@ -993,6 +993,9 @@ direction moved under 1 Mbit/s.
   halted beyond the hardware watchdog's 10 s (`fatal_test=boot`); a panic within a panic's report
   restarts without a hardware watchdog (`fatal_test=twice`); QEMU stopped five times for 4.1 to
   4.7 s, the cores' checks spread out (`watchdog_stagger_ms=240`), is no stuck core.
+  Since 2026-12-31, which the kernel of d639f6a fails: aarch64: six reserved nodes of two ranges
+  each are kept out of the heap (`many_reserved`); a PCIe host whose first bus is 16 boots
+  (`high_buses`).
 - `scripts/traffic-test.sh` (also `LEATOS_ARCH=x86_64`; `scripts/lab/traffic-cases.py`): the saved
   traffic history, a small router per case, under a minute: one of a newer format, or one that does
   not read, is still on the disk after a boot; what was counted before counting was switched off

@@ -8,6 +8,7 @@ use super::{
     AvsTemp, BootInfo, EmmcInfo, GenetInfo, PiFirmware, PhyMode, IrqChipInfo, MAX_MMIO, MAX_RAM_EXTRA, MAX_RESERVED, PciWindow, PcieAccess, PcieInfo, V2M_LEN, V2mInfo,
     PowerMethod, RtcI2cInfo,
 };
+use boot_image::ram;
 use devtree::{Node, Tree};
 
 /// QEMU places the DTB at the start of RAM for bare-metal ELF boots.
@@ -101,7 +102,7 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
     // first enabled PL011.
     let uart = fdt
         .stdout()
-        .filter(|n| n.compatible(PL011) && n.enabled())
+        .filter(|n| n.compatible(PL011) && n.in_use())
         .or_else(|| fdt.find_compatible(PL011));
     let console = uart.and_then(|n| reg_cpu(&n, 0));
     add_mmio(console);
@@ -208,22 +209,23 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
     }
 
     // RAM the firmware still uses: /memreserve/ (the Pi's spin table at
-    // 0..4 KiB) and /reserved-memory nodes with a fixed `reg`.
-    let mut reserved = [None; MAX_RESERVED];
-    let mut reserved_dropped = 0;
+    // 0..4 KiB) and every `reg` range of the /reserved-memory nodes.
+    let mut spans = [None; MAX_RESERVED];
+    let mut reserved_unknown = 0;
     let rmem = fdt
         .find_path("/reserved-memory")
         .into_iter()
         .flat_map(|n| n.children())
         .filter(|n| n.enabled())
-        .filter_map(|n| reg_cpu(&n, 0));
-    let memreserve = fdt.memreserve().map(|(a, s)| (a as usize, s as usize));
-    for r in memreserve.chain(rmem).filter(|r| r.1 > 0) {
-        match reserved.iter_mut().find(|s| s.is_none()) {
-            Some(slot) => *slot = Some(r),
-            None => reserved_dropped += 1,
+        .flat_map(|n| n.regs_cpu());
+    let memreserve = fdt.memreserve().map(Some);
+    for r in memreserve.chain(rmem) {
+        match r {
+            Some((a, len)) => ram::reserve(&mut spans, (a as usize, a.saturating_add(len) as usize)),
+            None => reserved_unknown += 1,
         }
     }
+    let reserved = spans.map(|s| s.map(|(lo, hi)| (lo, hi - lo)));
 
     // The Pi 4 / CM4's own Ethernet (drivers::genet): registers, the first
     // interrupt, the PHY on its MDIO bus (`phy-handle`, else the first
@@ -306,7 +308,7 @@ pub unsafe fn discover(x0: usize, kernel_start: usize) -> Result<BootInfo, &'sta
         framebuffer: None,
         mmio,
         reserved,
-        reserved_dropped,
+        reserved_unknown,
         cpu_release,
     })
 }
@@ -397,6 +399,19 @@ fn vtimer_intid(node: &Node) -> Option<u32> {
 
 fn pcie_info(node: &Node) -> Option<PcieInfo> {
     let regs = reg_cpu(node, 0)?;
+    let (bus_start, bus_end) = node
+        .cells("bus-range")
+        .map(|mut it| {
+            (
+                it.next().unwrap_or(0) as u8,
+                it.next().unwrap_or(0xff) as u8,
+            )
+        })
+        .unwrap_or((0, 0xff));
+    // The registers start at the first bus's; no more buses than they hold.
+    let below = usize::from(bus_start) << 20;
+    let buses = u8::try_from((regs.1 >> 20).min(256).saturating_sub(1)).unwrap_or(0xff);
+    let bus_end = bus_end.min(bus_start.saturating_add(buses));
     let bcm2711 = node.compatible(&["brcm,bcm2711-pcie"]);
     let access = if bcm2711 {
         // Interrupts: the controller's own, then its MSI receiver's.
@@ -407,18 +422,13 @@ fn pcie_info(node: &Node) -> Option<PcieInfo> {
         // One window over all the RAM a card can reach.
         PcieAccess::Bcm2711 { regs, dma: pci_window(node, "dma-ranges")?, msi }
     } else {
-        PcieAccess::Ecam { base: regs.0, size: regs.1 }
+        if bus_end < bus_start || regs.1 < 1 << 20 {
+            return None;
+        }
+        // Bus 0's address, which may lie outside them.
+        let base = regs.0.checked_sub(below).filter(|&b| b != 0)?;
+        PcieAccess::Ecam { base, size: below + regs.1 }
     };
-    let (bus_start, bus_end) = node
-        .cells("bus-range")
-        .map(|mut it| {
-            (
-                it.next().unwrap_or(0) as u8,
-                it.next().unwrap_or(0xff) as u8,
-            )
-        })
-        .unwrap_or((0, 0xff));
-
     Some(PcieInfo {
         access,
         bus_start,

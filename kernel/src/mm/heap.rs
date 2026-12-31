@@ -210,7 +210,7 @@ pub fn layout() -> Option<Layout> {
 
 /// Gaps the kernel, the module, the kept firmware data and the firmware's
 /// reserved RAM can leave, and the persistent log's split of one of them.
-pub const MAX_GAPS: usize = 12;
+pub const MAX_GAPS: usize = 24;
 
 /// Free RAM, whole pages: the kernel's RAM bank and the others
 /// (`BootInfo::ram_extra`) minus the kernel image, the boot module (unless
@@ -269,8 +269,11 @@ fn bank_gaps(info: &BootInfo, bank: (usize, usize), out: &mut [(usize, usize)]) 
     let span = |r: Option<(usize, usize)>| r.map(|(a, l)| (a, a + l));
     let module = span(info.module.filter(|_| crate::config::module_carve()));
     let kernel = Some((sym::kernel_start(), sym::kernel_end()));
-    let [r0, r1, r2, r3] = info.reserved.map(span);
-    ram::gaps((bank.0, bank.0 + bank.1), &[kernel, module, span(info.keep), r0, r1, r2, r3], out)
+    let mut holes = [None; 3 + crate::platform::MAX_RESERVED];
+    const { assert!(3 + crate::platform::MAX_RESERVED <= ram::MAX_HOLES) };
+    holes[..3].copy_from_slice(&[kernel, module, span(info.keep)]);
+    holes[3..].copy_from_slice(&info.reserved.map(span));
+    ram::gaps((bank.0, bank.0 + bank.1), &holes, out)
 }
 
 /// [`pstore_spot`] of this boot (whether in use or not), for kexec.

@@ -25,6 +25,8 @@ fuzz_target!(|data: &[u8]| {
             assert!(r.count() <= data.len() / 4 + 1);
         }
         let _ = n.reg_cpu(0);
+        assert!(n.regs_cpu().count() <= data.len() / 4 + 1);
+        assert!(n.enabled() || !n.in_use());
         let _ = (n.enabled(), n.compatible(&["arm,pl011", "arm,gic-400"]));
         let _ = (n.address_cells(), n.size_cells(), n.prop_u32("reg"));
         if let Some(p) = n.parent() {

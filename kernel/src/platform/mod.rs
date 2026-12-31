@@ -130,7 +130,8 @@ pub enum PhyMode {
 /// How PCI config space is reached.
 #[derive(Clone, Copy, Debug)]
 pub enum PcieAccess {
-    /// The ECAM window (bus 0's address, size).
+    /// The ECAM window (bus 0's address, size from there). Of the buses
+    /// before `PcieInfo::bus_start` nothing may be there.
     Ecam { base: usize, size: usize },
     /// No ECAM: the legacy ports (x86 mechanism #1, `arch::pci::PortCam`;
     /// QEMU `pc` / i440fx, no ACPI MCFG).
@@ -161,7 +162,10 @@ impl PcieInfo {
     /// The registers to map (start, length).
     pub fn mmio(&self) -> Option<(usize, usize)> {
         match self.access {
-            PcieAccess::Ecam { base, size } => Some((base, size)),
+            PcieAccess::Ecam { base, size } => {
+                let below = usize::from(self.bus_start) << 20;
+                Some((base + below, size.checked_sub(below)?))
+            }
             PcieAccess::Bcm2711 { regs, .. } => Some(regs),
             PcieAccess::Ports => None,
         }
@@ -238,8 +242,8 @@ pub struct BootInfo {
     /// RAM the firmware keeps (start, length): DTB `/memreserve/` and
     /// `/reserved-memory`. Left out of the heap and unmapped.
     pub reserved: [Option<(usize, usize)>; MAX_RESERVED],
-    /// Reserved regions that did not fit in `reserved` (reported).
-    pub reserved_dropped: usize,
+    /// Reserved ranges whose CPU address the DTB does not say (reported).
+    pub reserved_unknown: usize,
     /// Per core (as `cpu_ids`): the spin-table release address it polls
     /// for its entry point, 0 = started by PSCI (aarch64 DTB
     /// `enable-method = "spin-table"`; x86_64: unused).
@@ -295,7 +299,8 @@ pub struct V2mInfo {
 }
 pub const V2M_LEN: usize = 0x1000;
 /// Entries of [`BootInfo::reserved`].
-pub const MAX_RESERVED: usize = 4;
+/// (with more, the closest become one: `boot_image::ram::reserve`).
+pub const MAX_RESERVED: usize = 16;
 pub const MAX_RAM_EXTRA: usize = 3;
 
 pub type Banks = [Option<(usize, usize)>; MAX_RAM_EXTRA];
@@ -341,10 +346,10 @@ impl BootInfo {
         for (start, len) in self.reserved.iter().flatten() {
             println!("  reserved        : {start:#x}..{:#x} (firmware)", start + len);
         }
-        if self.reserved_dropped > 0 {
+        if self.reserved_unknown > 0 {
             println!(
-                "  reserved        : {} more region(s) NOT kept out of the heap",
-                self.reserved_dropped
+                "  reserved        : {} more region(s) at an unknown address, NOT kept out of the heap",
+                self.reserved_unknown
             );
         }
         if self.cpu_release.iter().any(|&r| r != 0) {
