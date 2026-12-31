@@ -465,29 +465,48 @@ pub fn heap_bench(holes: usize) {
 
 /// A dropped sleep leaves the comparator at its deadline (`timer::Sleep`'s
 /// `Drop`): a later sleep already waiting must still end, and on time, and
-/// one started afterwards must not end early.
+/// one started afterwards must not end early. A host that stops the machine
+/// for longer than a sleep between two steps leaves nothing to test: again,
+/// a few times.
 async fn dropped_sleep_self_test() {
     let ms = Duration::from_millis;
     let mut late = [Duration::ZERO; 2];
+    let mut tries = 0;
     for (already_waiting, late) in [true, false].into_iter().zip(&mut late) {
-        let t0 = timer::Instant::now();
-        let mut long = pin!(timer::sleep(ms(20)));
-        let mut short = Some(Box::pin(timer::sleep(ms(5))));
-        poll_fn(|cx| {
-            let Some(mut s) = short.take() else { return long.as_mut().poll(cx) };
-            if !already_waiting {
-                assert!(s.as_mut().poll(cx).is_pending());
-                drop(s);
-                return long.as_mut().poll(cx);
+        let got = loop {
+            let t0 = timer::Instant::now();
+            let mut long = pin!(timer::sleep(ms(20)));
+            let mut short = Some(Box::pin(timer::sleep(ms(5))));
+            let set_up = poll_fn(|cx| {
+                let Some(mut s) = short.take() else { return long.as_mut().poll(cx).map(|()| true) };
+                if !already_waiting {
+                    if s.as_mut().poll(cx).is_ready() {
+                        return Poll::Ready(false);
+                    }
+                    drop(s);
+                    return long.as_mut().poll(cx).map(|()| true);
+                }
+                // Not polled again after the drop: that would set the comparator.
+                // The dropped sleep's interrupt has to.
+                if long.as_mut().poll(cx).is_ready() || s.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(false);
+                }
+                Poll::Pending
+            })
+            .await;
+            if set_up {
+                break t0.elapsed();
             }
-            // Not polled again after the drop: that would set the comparator.
-            // The dropped sleep's interrupt has to.
-            assert!(long.as_mut().poll(cx).is_pending());
-            assert!(s.as_mut().poll(cx).is_pending());
-            Poll::Pending
-        })
-        .await;
-        let got = t0.elapsed();
+            assert!(t0.elapsed() >= ms(5), "a sleep of 5 ms was over after {:?}", t0.elapsed());
+            tries += 1;
+            if tries == 10 {
+                if cfg!(feature = "smoke-test") {
+                    panic!("dropped sleeps: 10 attempts lost to a slow machine");
+                }
+                println!("  dropped sleeps  : not tested, the machine is too slow");
+                return;
+            }
+        };
         assert!(got >= ms(20), "a dropped sleep ended another early: {got:?}");
         *late = got - ms(20);
         // Only a test build panics: a busy host may just have been slow.
