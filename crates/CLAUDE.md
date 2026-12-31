@@ -308,7 +308,8 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
 
 - `auth`: `crypt` = SHA-512 crypt hashes for UniFi devices' logins; PBKDF2-SHA256
   password hashes (stored ones ≤ `MAX_ITERATIONS` = 100000), SHA-256 entropy
-  `Pool`, login `Sessions`, verify `Cache`, login `Throttle` per source + PBKDF2 budget.
+  `Pool`, login `Sessions`, verify `Cache`, login `Throttle` per source +
+  a budget for all password checks (`check_cost`).
 - `boot-image`: ELF64 validation/flattening, Multiboot2 header check + boot-info builder
   (framebuffer tag 8: `Framebuffer::parse`, passed on by kexec), CRC-32; `place::place`: where a
   kexec puts the next kernel (`efi::place`: the UEFI loader); `ram`: the free gaps of RAM, the

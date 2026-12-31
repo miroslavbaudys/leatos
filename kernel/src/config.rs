@@ -137,7 +137,23 @@ fn port_names_present() -> &'static [&'static str] {
 // Readers take a snapshot (`Arc`), never hold the lock.
 static CONFIG: spin::Mutex<Option<Arc<schema::Config>>> = spin::Mutex::new(None);
 static BASE: spin::Mutex<Option<Arc<schema::Config>>> = spin::Mutex::new(None);
-static SOURCE: spin::Mutex<String> = spin::Mutex::new(String::new());
+static SOURCE: spin::Mutex<Source> = spin::Mutex::new(Source { text: String::new(), crc: 0 });
+
+/// Where the config came from.
+#[derive(Clone)]
+pub struct Source {
+    /// For people, e.g. `stored (slot B, seq 2)`.
+    pub text: String,
+    /// The record's CRC (0: the defaults). A reverted trial's slot and seq
+    /// are used again by the next save, so they do not name a config.
+    pub crc: u32,
+}
+
+impl From<String> for Source {
+    fn from(text: String) -> Self {
+        Source { text, crc: 0 }
+    }
+}
 static TRIAL: spin::Once<(config_store::Slot, config_store::RecordHeader)> = spin::Once::new();
 
 pub fn init(bootargs: &'static str) {
@@ -173,7 +189,8 @@ pub fn load(store: Option<&mut crate::store::Store>, virtual_machine: bool) {
     schema::bootargs::apply(&mut c, bootargs(), port_names_present());
     if let Some(n) = c.lan() {
         println!(
-            "  config          : {source}, lan {}, dhcp {}–{}, {} reservation(s)",
+            "  config          : {}, lan {}, dhcp {}–{}, {} reservation(s)",
+            source.text,
             n.ipv4,
             n.dhcp_range().0,
             n.dhcp_range().1,
@@ -202,21 +219,21 @@ pub fn load(store: Option<&mut crate::store::Store>, virtual_machine: bool) {
 /// one found already marked was never confirmed (the router lost power,
 /// crashed or was reset first), so it is erased and the previous record
 /// is used.
-fn stored(store: Option<&mut crate::store::Store>) -> (Option<schema::Config>, String) {
+fn stored(store: Option<&mut crate::store::Store>) -> (Option<schema::Config>, Source) {
     use crate::executor::block_on;
     use crate::store::{describe, slot_name};
     use config_store::{FLAG_BOOTED, FLAG_TRIAL};
     if arg(bootargs(), "config") == Some("defaults") {
-        return (None, String::from("defaults (config=defaults: store ignored)"));
+        return (None, String::from("defaults (config=defaults: store ignored)").into());
     }
     let Some(store) = store else {
-        return (None, String::from("defaults (no store)"));
+        return (None, String::from("defaults (no store)").into());
     };
     let mut reverted = None;
     let rec = loop {
         let (rec, state) = match block_on(store.read_current("config", schema::VERSION)) {
             Ok(r) => r,
-            Err(e) => return (None, alloc::format!("defaults (store: {e})")),
+            Err(e) => return (None, alloc::format!("defaults (store: {e})").into()),
         };
         println!(
             "  store config    : slot A {}, slot B {}",
@@ -273,16 +290,15 @@ fn stored(store: Option<&mut crate::store::Store>) -> (Option<schema::Config>, S
         .map(|seq| alloc::format!(", trial seq {seq} reverted"))
         .unwrap_or_default();
     let Some(rec) = rec else {
-        return (None, alloc::format!("defaults (store has no valid config{note})"));
+        return (None, alloc::format!("defaults (store has no valid config{note})").into());
     };
     match parsed(&rec.payload) {
         Ok(c) => (
             Some(c),
-            alloc::format!(
-                "stored (slot {}, seq {}{note})",
-                slot_name(rec.slot),
-                rec.header.seq
-            ),
+            Source {
+                text: alloc::format!("stored (slot {}, seq {}{note})", slot_name(rec.slot), rec.header.seq),
+                crc: rec.header.crc,
+            },
         ),
         Err(e) => (
             None,
@@ -290,7 +306,8 @@ fn stored(store: Option<&mut crate::store::Store>) -> (Option<schema::Config>, S
                 "defaults (stored config slot {} rejected: {}{note})",
                 slot_name(rec.slot),
                 e.replace('\n', "; ")
-            ),
+            )
+            .into(),
         ),
     }
 }
@@ -354,14 +371,15 @@ pub fn overrides() -> Vec<(String, &'static str)> {
 
 /// Where the config came from, e.g. `stored (slot B, seq 2)`.
 pub fn source() -> String {
-    SOURCE.lock().clone()
+    SOURCE.lock().text.clone()
 }
 
 /// Another number after each save (FNV-1a of [`source`], which names the
-/// store record): a save made from an older config is refused with it
+/// store record, and the record's CRC): a save made from an older config is refused with it
 /// (`net::mgmt`, `X-Config-Rev`).
 pub fn rev() -> String {
-    let h = SOURCE.lock().bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    let s = SOURCE.lock();
+    let h = s.text.bytes().chain(s.crc.to_le_bytes()).fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
     alloc::format!("{h:08x}")
 }
 
@@ -370,7 +388,7 @@ pub fn rev() -> String {
 /// top. The services re-read their views ([`lan`], [`dns`], [`qos`]) and
 /// reconfigure (`net::svc`). Not for trial changes (LAN address,
 /// management): those reboot.
-pub fn apply(stored: schema::Config, source: String) {
+pub fn apply(stored: schema::Config, source: Source) {
     let mut c = stored.clone();
     schema::bootargs::apply(&mut c, bootargs(), port_names_present());
     *BASE.lock() = Some(Arc::new(stored));

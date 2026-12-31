@@ -140,6 +140,13 @@ impl LocalLink {
         self.v6.iter().map(|&(a, _)| a)
     }
 
+    /// `ip` is a neighbor on the link itself: link-local, or in a prefix of
+    /// the link's.
+    pub fn on_link6(&self, ip: Ipv6Addr) -> bool {
+        let same = |a: Ipv6Addr, len: u8| (u128::from(a) ^ u128::from(ip)).leading_zeros() >= u32::from(len);
+        ip.is_unicast_link_local() || self.v6.iter().any(|&(a, len)| len > 0 && same(a, len))
+    }
+
     /// The source address for the router's own IPv6 packet to `dst` on
     /// this link (docs/local-stack.md §3.2, an RFC 6724 subset): link-local
     /// for link-local and link-scoped multicast destinations (ff02::/16);
@@ -194,6 +201,16 @@ mod tests {
         assert_eq!(of([10, 1, 2, 3], 8), Some([10, 255, 255, 254]));
         assert_eq!((of([192, 0, 2, 5], 30), of([192, 0, 2, 6], 30)), (Some([192, 0, 2, 6]), Some([192, 0, 2, 5])));
         assert_eq!((of([192, 0, 2, 5], 31), of([192, 0, 2, 5], 32), of([1, 2, 3, 4], 0)), (None, None, Some([255, 255, 255, 254])));
+    }
+
+    #[test]
+    fn neighbors_on_the_link() {
+        let a = |s: &str| s.parse::<Ipv6Addr>().unwrap();
+        let l = LocalLink { v6: vec![(a("fe80::1"), 64), (a("fd00:0:0:5::1"), 64), (a("2001:db8::1"), 128)], ..Default::default() };
+        let on = |s: &str| l.on_link6(a(s));
+        assert!(on("fe80::9") && on("fd00:0:0:5::9") && on("2001:db8::1"));
+        assert!(!on("fd00:0:0:6::9") && !on("2001:db8::2"));
+        assert!(LocalLink::default().on_link6(a("fe80::9")) && !LocalLink::default().on_link6(a("fd00::9")));
     }
 
     use super::*;

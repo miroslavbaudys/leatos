@@ -21,7 +21,7 @@ enum Op {
     Fail(u8, u16),
     Succeed(u8),
     Gate(u8, u16),
-    Budget(u16),
+    Budget(u16, bool, u16),
 }
 
 #[derive(Arbitrary, Debug)]
@@ -40,8 +40,8 @@ fuzz_target!(|i: Input| {
             let _ = verify(&i.password, &i.hash);
         }
     }
-    let _ = source_key(core::net::IpAddr::from(i.ip));
-    let _ = source_key(core::net::IpAddr::from([i.ip[0], i.ip[1], i.ip[2], i.ip[3]]));
+    let _ = source_key(core::net::IpAddr::from(i.ip), i.password.is_empty());
+    let _ = source_key(core::net::IpAddr::from([i.ip[0], i.ip[1], i.ip[2], i.ip[3]]), true);
     let mut pool = Pool::new(b"fuzz");
     let mut s = Sessions::new(4, 1000);
     let mut t = Throttle::new(8, 4);
@@ -80,13 +80,15 @@ fuzz_target!(|i: Input| {
                     assert!(wait <= Throttle::MAX_BLOCK_MS);
                 }
             }
-            Op::Budget(dt) => {
+            Op::Budget(dt, known, cost) => {
                 now += u64::from(dt);
-                if t.take_hash_check(now) {
-                    granted += 1;
+                let cost = 1000 + u32::from(cost) % 4001;
+                if t.take_check(known, cost, now) {
+                    granted += u64::from(cost);
                 }
-                // At most the burst (4) plus 4 per second since the start.
-                assert!(granted <= 4 + now * 4 / 1000 + 1, "budget exceeded");
+                // At most the burst (4) plus 4 per second since the start, and
+                // the debt of the last one (its cost over a full budget's need).
+                assert!(granted <= 4000 + now * 4 + 2000, "budget exceeded");
             }
         }
         assert!(s.len() <= 4);

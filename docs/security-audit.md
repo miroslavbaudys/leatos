@@ -369,6 +369,7 @@ the LAN side), the rest later that day; every item below has its verdict.
      **Since 2026-12-28** a body that has not arrived and answers nobody
      takes are cut too: 8 of those kept everybody out for 20 s at a time.
      Requests with checked credentials and event streams are never cut.
+     **Since 2026-12-31** more gaps are closed: item 18.
    - Counters: `/api/status` `mgmt.throttle` (`sources`, `throttled`,
      `hash_busy`, `evicted`).
    Tests: `auth` host tests (per-source backoff and doubling, forgetting,
@@ -668,6 +669,31 @@ the LAN side), the rest later that day; every item below has its verdict.
     - IPv6 unicast in a multicast frame was forwarded; now `martian`, as in IPv4.
     - MLD queries came in from any source: now only link-local with hop limit 1 (RFC 3810 §6.2),
       from the networks too. These three: `ipv6_wan_sources_group_frames_and_mld_queries`.
+18. **FIXED (2026-12-31): the login, second look** (A3, A6), found in a code review:
+    - A session token could log in (`POST /api/login` with `Bearer`): the new session outlived the
+      logout of the first. Login now takes the password only (`Access::Password`).
+    - Credentials were checked when a request's head arrived. One that held its body back (20 s,
+      an upload 120 s) still got its session, save or upgrade after the password had changed or
+      the session had ended. Asked again when the body is complete (`Mgmt::on_done`).
+    - Answers nobody takes, spread over three addresses of one device, held every slot: none of
+      them had half. Now such an answer may go after 1 s (`proto_http::slots::evict`).
+    - All devices of a network share its IPv6 /64, so one guessing over IPv6 locked out the rest.
+      An address on the link now counts by itself (`auth::source_key`, `LocalLink::on_link6`), for
+      DNS over TCP slots too.
+    - One device with many addresses could use up the 4 password checks per second. One of them is
+      now only for sources that gave the right password before or have a DHCP lease. Left: the
+      first login after a restart from a device with a fixed address and no lease can still wait
+      while such a flood lasts.
+    - The boot-argument password was not limited over all sources, and a full table of 64 dropped
+      sources that still had to wait. It now takes from the same budget (not for a source that
+      gave the right one before); who waits no more goes first.
+    - A stored hash with more iterations counts as more checks (`auth::check_cost`): the dearest
+      one costs the services core no more per second than the usual one.
+    - Accepted: a session is enough to set a new password. It is also enough to install any
+      kernel (A6).
+    Tests: host tests in `auth`, `proto_http::{api, slots}`, `fwd::local`; `mgmt-test.sh`
+    (parts `clients`, `saves`), `store-test.sh`, lab `web lockout ipv6` (control
+    `LAB_MGMT_SAME_SOURCE=1`). The new checks fail on the kernel before.
 
 ## 6. Next steps
 

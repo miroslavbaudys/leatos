@@ -265,13 +265,15 @@ impl Sessions {
 }
 
 /// What a [`Throttle`] counts failures by: an IPv4 address (as its
-/// IPv4-mapped IPv6 address) or an IPv6 address's /64 (one host may hold
-/// any number of addresses in its /64).
-pub fn source_key(ip: core::net::IpAddr) -> u128 {
+/// IPv4-mapped IPv6 address); an IPv6 address on the link itself
+/// (`on_link`), where all devices share one /64; of any other IPv6 address
+/// its /64 (one host may hold any number of addresses in its /64).
+pub fn source_key(ip: core::net::IpAddr, on_link: bool) -> u128 {
     match ip {
         core::net::IpAddr::V4(a) => u128::from(a.to_ipv6_mapped()),
         core::net::IpAddr::V6(a) => match a.to_ipv4_mapped() {
             Some(v4) => u128::from(v4.to_ipv6_mapped()),
+            None if on_link => u128::from(a),
             None => u128::from(a) & !((1u128 << 64) - 1),
         },
     }
@@ -281,15 +283,22 @@ pub fn source_key(ip: core::net::IpAddr) -> u128 {
 /// source must wait `2^(n-1)` s (at most [`Self::MAX_BLOCK_MS`]) before the
 /// next password check; a success or [`Self::FORGET_MS`] without failure
 /// clears it. Other sources are not affected. At most `max_sources` are
-/// tracked (the least recently failed goes). Globally, at most
-/// `hash_per_sec` PBKDF2 checks per second (burst as many), so many
-/// sources together cannot keep the CPU busy.
+/// tracked: one that need not wait any more goes first.
+///
+/// Globally, a budget of `checks_per_sec` checks per second (burst as many),
+/// each counted by its cost ([`check_cost`]), so many sources together can
+/// neither guess fast nor keep the CPU busy. The last [`Self::RESERVE`] of it
+/// is for sources that are known: they gave the right password before, or
+/// the caller vouches for them.
 pub struct Throttle {
     sources: Vec<Source>,
     max_sources: usize,
-    hash_per_sec: u32,
-    tokens_milli: u64,
+    checks_per_sec: u32,
+    /// Below 0 after a check that cost more than there was.
+    budget_milli: i64,
     refilled_ms: u64,
+    /// Sources that gave the right password, the last one at the end.
+    good: Vec<u128>,
 }
 
 #[derive(Clone, Copy)]
@@ -300,18 +309,30 @@ struct Source {
     last_ms: u64,
 }
 
+/// What checking a password against `encoded` takes from the budget, in
+/// thousandths of a check with [`ITERATIONS`] (at least one whole check).
+pub fn check_cost(encoded: &str) -> u32 {
+    let n = decode(encoded).map_or(0, |(n, ..)| u64::from(n));
+    (n * 1000).div_ceil(u64::from(ITERATIONS)).max(1000) as u32
+}
+
 impl Throttle {
     pub const MAX_BLOCK_MS: u64 = 30_000;
     pub const FORGET_MS: u64 = 10 * 60_000;
+    /// The part of the budget only known sources may use, in thousandths.
+    pub const RESERVE: i64 = 1000;
+    const MAX_GOOD: usize = 16;
 
-    pub fn new(max_sources: usize, hash_per_sec: u32) -> Self {
-        let hash_per_sec = hash_per_sec.max(1);
+    /// `checks_per_sec`: at least 2 (one is [`Self::RESERVE`]).
+    pub fn new(max_sources: usize, checks_per_sec: u32) -> Self {
+        let checks_per_sec = checks_per_sec.max(2);
         Throttle {
             sources: Vec::new(),
             max_sources: max_sources.max(1),
-            hash_per_sec,
-            tokens_milli: u64::from(hash_per_sec) * 1000,
+            checks_per_sec,
+            budget_milli: i64::from(checks_per_sec) * 1000,
             refilled_ms: 0,
+            good: Vec::new(),
         }
     }
 
@@ -330,7 +351,11 @@ impl Throttle {
             Some(i) => i,
             None => {
                 if self.sources.len() >= self.max_sources
-                    && let Some(old) = (0..self.sources.len()).min_by_key(|&i| self.sources[i].last_ms)
+                    // Who waits no more, the longest quiet first; else whose wait ends first.
+                    && let Some(old) = (0..self.sources.len()).min_by_key(|&i| {
+                        let s = &self.sources[i];
+                        if s.until_ms <= now_ms { (false, s.last_ms) } else { (true, s.until_ms) }
+                    })
                 {
                     self.sources.swap_remove(old);
                 }
@@ -345,24 +370,38 @@ impl Throttle {
         s.last_ms = now_ms;
     }
 
-    /// The right password from `key`: its count starts over.
+    /// The right password from `key`: its count starts over, and it is a
+    /// known source from now on (the last [`Self::MAX_GOOD`] are).
     pub fn succeeded(&mut self, key: u128) {
         self.sources.retain(|s| s.key != key);
+        self.good.retain(|&k| k != key);
+        if self.good.len() >= Self::MAX_GOOD {
+            self.good.remove(0);
+        }
+        self.good.push(key);
     }
 
-    /// Take one PBKDF2 check from the global budget; false: none left now
-    /// (answer "busy", do not count it as a failure).
-    pub fn take_hash_check(&mut self, now_ms: u64) -> bool {
-        let cap = u64::from(self.hash_per_sec) * 1000;
-        let elapsed = now_ms.saturating_sub(self.refilled_ms);
-        self.tokens_milli = (self.tokens_milli + elapsed.saturating_mul(u64::from(self.hash_per_sec))).min(cap);
-        self.refilled_ms = now_ms;
-        if self.tokens_milli >= 1000 {
-            self.tokens_milli -= 1000;
-            true
-        } else {
-            false
+    /// `key` gave the right password before.
+    pub fn is_good(&self, key: u128) -> bool {
+        self.good.contains(&key)
+    }
+
+    /// Take a check costing `cost` ([`check_cost`]) from the global budget;
+    /// `known`: the reserve may be used. False: none left now (answer
+    /// "busy", do not count it as a failure).
+    pub fn take_check(&mut self, known: bool, cost: u32, now_ms: u64) -> bool {
+        let cap = i64::from(self.checks_per_sec) * 1000;
+        let elapsed = i64::try_from(now_ms.saturating_sub(self.refilled_ms)).unwrap_or(i64::MAX);
+        self.budget_milli = self.budget_milli.saturating_add(elapsed.saturating_mul(i64::from(self.checks_per_sec))).min(cap);
+        self.refilled_ms = self.refilled_ms.max(now_ms);
+        // One that costs more than the whole budget waits for a full one and
+        // leaves a debt; a known source still goes first.
+        let need = i64::from(cost).min(cap - Self::RESERVE) + if known { 0 } else { Self::RESERVE };
+        let ok = self.budget_milli >= need;
+        if ok {
+            self.budget_milli -= i64::from(cost);
         }
+        ok
     }
 
     /// Sources currently tracked (status page).
@@ -518,12 +557,17 @@ mod tests {
     #[test]
     fn source_keys_group_a_v6_host_by_its_64() {
         use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-        let v6 = |s: &str| source_key(IpAddr::V6(s.parse::<Ipv6Addr>().unwrap()));
+        let v6 = |s: &str| source_key(IpAddr::V6(s.parse::<Ipv6Addr>().unwrap()), false);
         assert_eq!(v6("2001:db8:1:2::1"), v6("2001:db8:1:2:abcd::9"));
         assert_ne!(v6("2001:db8:1:2::1"), v6("2001:db8:1:3::1"));
-        let a = source_key(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 100)));
-        assert_ne!(a, source_key(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 101))));
+        let a = source_key(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 100)), true);
+        assert_ne!(a, source_key(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 101)), true));
         assert_eq!(a, v6("::ffff:192.168.1.100"), "a mapped address is its IPv4 address");
+        // On the link every device shares the /64: one is not the other.
+        let near = |s: &str| source_key(IpAddr::V6(s.parse::<Ipv6Addr>().unwrap()), true);
+        assert_ne!(near("fe80::1"), near("fe80::2"));
+        assert_ne!(near("fd00:1:2:3::a"), near("fd00:1:2:3::b"));
+        assert_eq!(near("::ffff:192.168.1.100"), a);
     }
 
     #[test]
@@ -564,12 +608,69 @@ mod tests {
     }
 
     #[test]
-    fn the_global_hash_budget_refills_at_its_rate() {
+    fn a_full_table_forgets_no_source_that_still_waits() {
         let mut t = Throttle::new(4, 4);
-        assert_eq!((0..10).filter(|_| t.take_hash_check(0)).count(), 4, "burst of 4");
-        assert!(!t.take_hash_check(100));
-        assert!(t.take_hash_check(250), "one per 250 ms");
-        assert!(!t.take_hash_check(260));
-        assert_eq!((0..10).filter(|_| t.take_hash_check(60_000)).count(), 4, "capped at the burst");
+        for _ in 0..5 {
+            t.failed(1, 0); // waits 16 s
+        }
+        for k in 2..5 {
+            t.failed(k, 1000 + k as u64); // 1 s each
+        }
+        t.failed(5, 3000);
+        assert_eq!(t.check(1, 3000), Err(13_000), "the longest quiet, but it waits");
+        assert!(!t.sources.iter().any(|s| s.key == 2), "who waits no more goes, the oldest first");
+        // All of them wait: the one whose wait ends first goes.
+        let mut t = Throttle::new(2, 4);
+        t.failed(1, 0);
+        t.failed(1, 0);
+        t.failed(2, 10);
+        t.failed(3, 20);
+        assert_eq!((t.check(1, 20), t.check(2, 20)), (Err(1980), Ok(())));
+    }
+
+    #[test]
+    fn the_global_budget_refills_at_its_rate() {
+        let mut t = Throttle::new(4, 4);
+        let burst = |t: &mut Throttle, known, now| (0..10).filter(|_| t.take_check(known, 1000, now)).count();
+        assert_eq!(burst(&mut t, true, 0), 4, "burst of 4");
+        assert!(!t.take_check(true, 1000, 100));
+        assert!(t.take_check(true, 1000, 250), "one per 250 ms");
+        assert!(!t.take_check(true, 1000, 260));
+        assert_eq!(burst(&mut t, true, 60_000), 4, "capped at the burst");
+        assert_eq!((burst(&mut t, false, 120_000), burst(&mut t, true, 120_000)), (3, 1), "the last one is for known sources");
+    }
+
+    #[test]
+    fn a_flood_from_many_addresses_leaves_a_check_for_a_known_source() {
+        let mut t = Throttle::new(64, 4);
+        t.succeeded(7);
+        assert!(t.is_good(7) && !t.is_good(8));
+        let mut flood = 0;
+        for ms in 0..60_000u64 {
+            flood += usize::from(t.take_check(false, 1000, ms));
+            if ms % 5000 == 4999 {
+                assert!(t.take_check(t.is_good(7), 1000, ms), "at {ms} ms");
+            }
+        }
+        assert!((200..=4 * 60 + 4).contains(&flood), "the flood gets the rest: {flood}");
+        for k in 100..100 + Throttle::MAX_GOOD as u128 {
+            t.succeeded(k);
+        }
+        assert!(!t.is_good(7) && t.good.len() == Throttle::MAX_GOOD, "bounded");
+    }
+
+    #[test]
+    fn a_check_costs_what_its_iterations_do() {
+        let with = |n: u32| check_cost(&alloc::format!("pbkdf2-sha256${n}${}${}", "ab".repeat(16), "cd".repeat(32)));
+        assert_eq!((with(1), with(ITERATIONS), with(ITERATIONS + 1), with(MAX_ITERATIONS)), (1000, 1000, 1001, 5000));
+        assert_eq!(check_cost("not a hash"), 1000);
+        // The dearest hash: no more iterations a second than the usual one.
+        let mut t = Throttle::new(4, 4);
+        let done = (0..100_000u64).filter(|&ms| t.take_check(false, 5000, ms)).count();
+        assert!((75..=81).contains(&done), "{done} checks of 5 in 100 s");
+        // And a known source gets in before the flood does again.
+        let mut t = Throttle::new(4, 4);
+        assert!(t.take_check(false, 5000, 0));
+        assert!((0..1500).any(|ms| !t.take_check(false, 5000, ms) && t.take_check(true, 5000, ms)));
     }
 }

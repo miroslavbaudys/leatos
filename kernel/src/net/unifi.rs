@@ -322,7 +322,7 @@ impl Net {
         for (slot, c) in slots.iter_mut().zip(&self.conns) {
             *slot = Slot {
                 free: sockets.get(c.sock).state() == State::Listen,
-                source: c.source.map(auth::source_key),
+                source: c.source.map(|ip| auth::source_key(ip, false)),
                 busy: c.out.is_some(),
                 last_ms: c.taken.unwrap_or(0),
             };

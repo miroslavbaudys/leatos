@@ -166,6 +166,15 @@ impl Config {
         v
     }
 
+    /// Some peer's zone reaches the web interface (also one past
+    /// [`WG_EXTRA_VIEWS`]): it must listen on the tunnel.
+    pub fn wg_reaches_mgmt(&self) -> bool {
+        self.wireguard.as_ref().is_some_and(|w| {
+            let zones = core::iter::once(w.zone.as_str()).chain(w.peers.iter().map(|p| p.zone_in(w)));
+            zones.into_iter().any(|z| self.zone(z).is_some_and(|z| z.reaches_mgmt()))
+        })
+    }
+
     /// Every tunnel bit.
     pub fn wg_view_mask(&self) -> u32 {
         self.wg_views().iter().fold(0, |m, &(k, _)| m | 1 << k)

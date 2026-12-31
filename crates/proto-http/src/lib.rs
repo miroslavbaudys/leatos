@@ -32,6 +32,7 @@ pub mod client;
 pub mod csp;
 pub mod json_patch;
 mod query;
+pub mod slots;
 
 pub use query::{StatusOpts, query_param};
 

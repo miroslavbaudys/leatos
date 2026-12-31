@@ -438,7 +438,7 @@ fn restart_wan(
 /// PPPoE and DNS are reconfigured in place. Returns the WAN change when
 /// the WAN link was restarted.
 fn apply_saved(
-    (cfg, source): (crate::config::schema::Config, String),
+    (cfg, source): (crate::config::schema::Config, crate::config::Source),
     sh: &Shared,
     hosts: &mut [HostIf],
     clients: WanClients<'_>,
@@ -704,7 +704,7 @@ async fn save_config(
     st: &mut crate::store::Store,
     toml: &str,
     flags: u32,
-) -> Result<(String, Option<String>), String> {
+) -> Result<(String, Option<crate::config::Source>), String> {
     use crate::config::schema;
     let (slot, h) = st
         .write_record("config", schema::VERSION, schema::VERSION, toml.as_bytes(), flags)
@@ -713,7 +713,7 @@ async fn save_config(
     let slot = crate::store::slot_name(slot);
     Ok((
         alloc::format!("slot {slot}, seq {}, {} bytes", h.seq, h.len),
-        Some(alloc::format!("stored (slot {slot}, seq {})", h.seq)),
+        Some(crate::config::Source { text: alloc::format!("stored (slot {slot}, seq {})", h.seq), crc: h.crc }),
     ))
 }
 
@@ -721,14 +721,14 @@ async fn save_config(
 /// `images` for a kernel). Returns
 /// a detail for the answer and, for a save, where the config now comes
 /// from (`config::source`). On the heap (`datapart::Work`).
-fn store_op<'a>(st: &'a mut crate::store::Store, op: &'a StoreOp) -> crate::datapart::Work<'a, Result<(String, Option<String>), String>> {
+fn store_op<'a>(st: &'a mut crate::store::Store, op: &'a StoreOp) -> crate::datapart::Work<'a, Result<(String, Option<crate::config::Source>), String>> {
     Box::pin(store_op_now(st, op))
 }
 
 async fn store_op_now(
     st: &mut crate::store::Store,
     op: &StoreOp,
-) -> Result<(String, Option<String>), String> {
+) -> Result<(String, Option<crate::config::Source>), String> {
     let e = |e: crate::store::Error| alloc::format!("{e}");
     match op {
         StoreOp::Save { toml, flags, .. } => save_config(st, toml, *flags).await,

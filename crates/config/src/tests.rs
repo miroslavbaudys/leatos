@@ -2781,6 +2781,18 @@ fn wg_peer_zones() {
     assert_eq!(w.peers[1].zone_in(w), "vpn");
     assert!(c.to_toml().contains("zone = \"vpn\""), "written back");
     assert_eq!(c.wg_views(), [(WG_VIEW, "lan"), (WG_VIEW + 1, "vpn")]);
+    // The web interface listens on the tunnel for any peer's zone.
+    assert!(c.wg_reaches_mgmt());
+    let mut m = c.clone();
+    m.zones.iter_mut().find(|z| z.name == "vpn").unwrap().input = Policy::Drop;
+    let wg = m.wireguard.as_mut().unwrap();
+    wg.zone = "vpn".into();
+    wg.peers[0].zone = Some("lan".into());
+    assert!(m.wg_reaches_mgmt(), "one peer's own zone");
+    m.wireguard.as_mut().unwrap().peers[0].zone = None;
+    assert!(!m.wg_reaches_mgmt(), "vpn alone does not");
+    m.wireguard = None;
+    assert!(!m.wg_reaches_mgmt());
     assert_eq!(c.wg_peer_view(&w.peers[0]), WG_VIEW);
     assert_eq!(c.wg_peer_view(&w.peers[1]), WG_VIEW + 1);
     assert_eq!(c.view_mask(WG_VIEW_NAME), Some(3 << WG_VIEW), "every tunnel bit");

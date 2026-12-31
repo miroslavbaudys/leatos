@@ -1933,6 +1933,27 @@ if [ -n "$v6on" ]; then
       if $bb ip -6 route show default 2>/dev/null | $bb grep -q .; then fail "ipv6: a default route appeared (router lifetime must be 0)"; else pass "ipv6: no default route (router lifetime 0)"; fi
     fi
     if $bb ping6 -c 2 -W 2 "$r6" >/tmp/p6 2>&1; then pass "ipv6: ping router $r6"; else fail "ipv6: ping $r6"; $bb tail -2 /tmp/p6 | $bb sed 's/^/    | /'; fi
+    # Wrong passwords from another address of the same /64 (every device of the network is in it):
+    # our own login is still answered (docs/security-audit.md §5 item 6). LAB_MGMT_SAME_SOURCE=1:
+    # from our own address, so ours must fail.
+    if [ -n "$a6" ]; then
+      att6="$pfx::bad"
+      if $bb grep -q 'lab_mgmt_same=1' /proc/cmdline; then att6=$a6; else
+        $bb ip -6 addr add "$att6/64" dev eth0
+        # No source before duplicate address detection is done.
+        for _ in 1 2 3 4 5 6 7 8 9 10; do $bb ip -6 addr show dev eth0 | $bb grep "$att6/" | $bb grep -q tentative || break; $bb sleep 0.5; done
+      fi
+      hreq6() { # source base64-credentials: the status code
+        printf 'GET /api/status HTTP/1.1\r\nHost: 192.168.1.1\r\nAuthorization: Basic %s\r\nConnection: close\r\n\r\n' "$2" \
+          | $bb nc -w 5 -s "$1" "$r6" 80 2>>/tmp/nc6 | $bb head -1 | $bb cut -d' ' -f2
+      }
+      bad6="$(hreq6 "$att6" "$bad") $(hreq6 "$att6" "$bad")"
+      own6=$(hreq6 "$a6" "$good")
+      if [ "$bad6" != "401 429" ]; then fail "web lockout ipv6: INVALID, the guesses got '$bad6', not 401 429"; $bb sed 's/^/    | /' /tmp/nc6
+      elif [ "$own6" = 200 ]; then pass "web lockout ipv6: our login answered while $att6 is backed off"
+      else fail "web lockout ipv6: our login from $a6 got '$own6' while $att6 is backed off"; fi
+      if [ "$att6" = "$a6" ]; then $bb sleep 2; hreq6 "$a6" "$good" >/dev/null; else $bb ip -6 addr del "$att6/64" dev eth0; fi
+    fi
     # An IPv6 [[route]] (step 5b, LAB_ROUTES=1): fd00:30::/64 via our ULA;
     # the router answers fd00:30::5 on our loopback through it. Negative
     # control LAB_ROUTES=0.

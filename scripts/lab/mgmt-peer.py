@@ -197,6 +197,22 @@ if part == "clients":
         for c in held:
             c.reset()
         time.sleep(0.5)
+    # No address holds half of the connections: an answer still goes after a second.
+    held = []
+    for k in range(8):
+        c = Conn("192.168.1.%d" % (80 + k % 3))
+        c.quiet = True
+        c.send(head("GET", "/"))
+        held.append(c)
+        time.sleep(0.05)
+    # The eighth may be cut at once: its request is still arriving, the others' answers are new.
+    up = [c.state == "up" for c in held]
+    time.sleep(1.2)
+    r = ask(OTHER, "GET", "/api/info", secs=3)
+    check("another one gets in: answers never taken by three addresses", all(up[:7]) and code(r) == 200, (up, code(r)))
+    for c in held:
+        c.reset()
+    time.sleep(0.5)
     print("== 2. wrong passwords after someone else's aborted connection")
     tries, owner = [], []
     for _ in range(5):
@@ -238,13 +254,33 @@ if part == "saves":
     check("the session works", code(ask(ME, "GET", "/api/log", b"", auth)) == 200)
     r = ask(ME, "POST", "/api/config", config(cache=900), auth, T)
     check("another setting saved leaves it alone", (code(r), code(ask(ME, "GET", "/api/log", b"", auth))) == (200, 200), r)
+    # Let in with the old password, whole only after the change.
+    late = [("a login", "/api/login", basic("first-password"), b"x"), ("a save by the old session", "/api/config", auth, config(cache=901))]
+    held = []
+    for _, path, cred, body in late:
+        c = Conn(OTHER)
+        c.send(head("POST", path, len(body), cred, T))
+        held.append(c)
+    time.sleep(0.2)
     r = ask(ME, "POST", "/api/config", config(more='[mgmt]\npassword_hash = "%s"\n' % hash2), auth, T)
     check("the hash is saved", code(r) == 200, r)
+    for (what, _, _, body), c in zip(late, held):
+        c.send(body)
+        r = c.answer(5)
+        check("complete after the change: %s is refused" % what, code(r) == 401, r)
     r = ask(ME, "GET", "/api/log", b"", auth)
     check("the old session ends", code(r) == 401, code(r))
-    time.sleep(1.2)
+    # Many addresses use up the password checks; ME logged in before, and the new password was
+    # never checked yet.
+    began = time.time()
+    tries = [code(ask("192.168.1.%d" % (100 + k), "POST", "/api/login", b"", basic("wrong"))) for k in range(24)]
+    slow = time.time() - began > len(tries) / 4  # the budget is 4 a second
     r, auth = login(ME, "second-password")
-    check("the new password works", code(r) == 200, r)
+    if slow and 429 not in tries:
+        print("  [SKIP] a flood of wrong passwords: this CPU checks fewer than the budget allows")
+    else:
+        check("the flood used up the checks (condition)", 429 in tries[-4:], tries)
+    check("the new password works, after wrong ones from many addresses", code(r) == 200, r)
     print("== 5. saves that arrive whole while one is written")
     bad, seen = [], []
     for n in range(3):

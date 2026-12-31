@@ -202,7 +202,7 @@ impl Listener {
     /// Queued answers out, finished connections closed, closed sockets
     /// listening again. Pending queries of a remaining message are read on
     /// the next [`Self::recv`].
-    pub fn step(&mut self, sockets: &mut SocketSet, now_ms: u64) {
+    pub fn step(&mut self, sockets: &mut SocketSet, link: &fwd::local::LocalLink, now_ms: u64) {
         for c in &mut self.conns {
             let s = sockets.get_mut(c.sock);
             if !s.is_open() {
@@ -239,13 +239,13 @@ impl Listener {
             }
         }
         if crate::config::dns_tcp_evict() {
-            self.keep_one_listening(sockets);
+            self.keep_one_listening(sockets, link);
         }
     }
 
     /// Every slot taken: abort the one [`proto_dns::tcp::evict`] picks, so
     /// the next client gets in.
-    fn keep_one_listening(&mut self, sockets: &mut SocketSet) {
+    fn keep_one_listening(&mut self, sockets: &mut SocketSet, link: &fwd::local::LocalLink) {
         if self.conns.iter().any(|c| sockets.get(c.sock).state() == State::Listen) {
             return; // the common case: nothing to build
         }
@@ -254,7 +254,9 @@ impl Listener {
             let s = sockets.get(c.sock);
             *slot = Slot {
                 free: s.state() == State::Listen,
-                source: c.remote.map(|r| auth::source_key(r.ip())),
+                source: c.remote.map(|r| {
+                    auth::source_key(r.ip(), matches!(r.ip(), core::net::IpAddr::V6(a) if link.on_link6(a)))
+                }),
                 busy: !c.framing.idle() || s.send_queue() > 0,
                 last_ms: c.last_ms,
             };

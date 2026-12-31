@@ -281,11 +281,15 @@ made by `scripts/makers-table.py`, never by hand (docs/web-ui.md §8).
   address, single label or name in the router's DNS domains gets 421 (DNS rebinding); a non-GET from
   another `Origin` / `Sec-Fetch-Site: cross-site` 403 (CSRF). Counters `/api/status`
   `mgmt.refused`; docs/security-audit.md.
-- **Lockout:** wrong passwords back off their source only (IPv4 address / IPv6 /64, 1 s doubling to
-  30 s, `auth::Throttle`); PBKDF2 checks ≤ 4/s in all. 8 connection slots per network, one kept
-  listening by cutting the oldest connection whose request has not arrived (head or body) of the
-  source holding most, else an untaken answer of a source holding half (`Conn::authed` never;
-  `mgmt_evict=0` off); request head within 5 s. `/api/status` `mgmt.throttle`.
+- **Lockout:** wrong passwords back off their source only (`auth::source_key`: IPv4 address, IPv6
+  address on the link, /64 of one further away; 1 s doubling to 30 s, `auth::Throttle`); password
+  checks ≤ 4/s in all, counted by their iterations, one of the 4 only for sources that logged in
+  before or have a DHCP lease. 8 connection slots per network, one kept listening by cutting what
+  `proto_http::slots::evict` picks (`Conn::authed` never; `mgmt_evict=0` off); request head within
+  5 s. `/api/status` `mgmt.throttle`.
+- **Sessions:** `POST /api/login` takes the password only, never a session token. A request is
+  refused (401) when its session ended or the password changed before its body was complete
+  (`Mgmt::on_done`, `password_gen`).
 - **Restarts:** an accepted reboot, power-off or kernel is `Mgmt::after`, not part of the
   connection: it happens once the answer is delivered, the client is gone or after 1 s. Until then
   (`restarting`) saves and upgrades get 409, on the console too: a trial may be stored, and a save

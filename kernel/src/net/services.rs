@@ -1699,11 +1699,13 @@ impl LanServices {
 
         for net in &mut self.nets {
             if let Some(l) = net.dns_tcp.as_mut() {
-                l.step(&mut hosts[net.host].tcp, now_ms());
+                let h = &mut hosts[net.host];
+                l.step(&mut h.tcp, &h.link, now_ms());
             }
         }
         if let (Some(t), Some(l)) = (&self.tunnel, self.tunnel_tcp.as_mut()) {
-            l.step(&mut hosts[t.host].tcp, now_ms());
+            let h = &mut hosts[t.host];
+                l.step(&mut h.tcp, &h.link, now_ms());
         }
 
         let nets = &self.nets;

@@ -160,7 +160,8 @@ A client VM, the router and an ISP VM (Alpine; overlays in `lab/client/`, `lab/i
   Negative control `LAB_ROUTER_ARGS=mgmt_origin=0`.
 - Web interface lockout: a second client address guesses wrong passwords while the client's own
   logs in (always answered); 8 idle connections from it, the client is still answered and
-  `mgmt.throttle.evicted` rises. Negative controls `LAB_MGMT_SAME_SOURCE=1`,
+  `mgmt.throttle.evicted` rises; with `LAB_IPV6` also over IPv6, from another address of the same
+  /64 (`web lockout ipv6`). Negative controls `LAB_MGMT_SAME_SOURCE=1`,
   `LAB_ROUTER_ARGS=mgmt_evict=0`.
 - DNS over TCP slots: 8 idle connections to :53 from that second address; the client's TCP query
   is still answered and `dns.tcp.evicted` rises. Negative control
@@ -961,15 +962,17 @@ direction moved under 1 Mbit/s.
   web interface against clients that misbehave, as raw TCP (`scripts/lab/mgmt-peer.py`) on a disk
   slowed to 4 writes/s (`QEMU_STORE_WRITES`); five routers at once, one per part
   (`MGMT_TEST_PARTS`). `clients`: one client holding every connection (a body that never comes,
-  answers never taken) keeps nobody out, wrong passwords count against who sent them also after
-  another address's aborted handshake, a slow answer ends without a reset, non-ASCII text in
-  `Accept-Encoding` crashes nothing. `saves`: an imported password hash ends the sessions, saves
-  that arrive during another are all answered, a config too long as TOML is refused. `trial`: no
-  save between a trial's save and its reboot. `gone`: the reboot happens although the client left,
-  a second confirm is answered. `key`: the router's own WireGuard key as a peer's is refused (the
-  page never sends the private key; before 2026-12-29 it was saved, and the next boot ran the
-  defaults), a refused config's values are not in the log. Negative control
-  `MGMT_TEST_EVICT=0` (the first two checks fail).
+  answers never taken, also spread over three addresses) keeps nobody out, wrong passwords count
+  against who sent them also after another address's aborted handshake, a slow answer ends without a
+  reset, non-ASCII text in `Accept-Encoding` crashes nothing. `saves`: an imported password hash
+  ends the sessions, a login and a save let in before it but complete after it are refused, the
+  owner logs in during a flood of wrong passwords from many addresses, saves that arrive during
+  another are all answered, a config too long as TOML is refused. `trial`: no save between a trial's
+  save and its reboot. `gone`: the reboot happens although the client left, a second confirm is
+  answered. `key`: the router's own WireGuard key as a peer's is refused (the page never sends the
+  private key; before 2026-12-29 it was saved, and the next boot ran the defaults), a refused
+  config's values are not in the log. Negative control `MGMT_TEST_EVICT=0` (the first two checks
+  fail).
   Before the fixes (2026-12-28) each of these failed but the overlapping saves.
 - `scripts/net-case-test.sh` (also `LEATOS_ARCH=x86_64`; `scripts/lab/net-cases.py`): peers that
   misbehave towards the router's own services, raw frames, a small router per case, under a minute.

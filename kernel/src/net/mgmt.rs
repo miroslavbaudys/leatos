@@ -80,10 +80,13 @@
 //! HTTP Basic (user `admin`, scripts) with the password from the
 //! `mgmt_pass=` boot argument or else the config's `mgmt.password_hash`
 //! (PBKDF2-SHA256, checked once per login; scripts' repeats are cached).
-//! Wrong passwords back off their source only (an IPv4 address or an IPv6
-//! /64: 1 s, doubling per failure in a row, at most 30 s; `auth::Throttle`),
-//! and PBKDF2 checks are limited to 4 per second in all (a password that
-//! already verified needs none); 429 otherwise. Each network has 8
+//! Wrong passwords back off their source only (an IPv4 address, an IPv6
+//! address on the link or the /64 of one further away: 1 s, doubling per
+//! failure in a row, at most 30 s; `auth::Throttle`), and password checks
+//! are limited to 4 per second in all, a stored hash with more iterations
+//! counting as more (a password that already verified needs none; one of
+//! the 4 is for sources that logged in before or have a DHCP lease); 429
+//! otherwise. Each network has 8
 //! connection slots, one always kept listening: when the last is taken, a
 //! connection whose request head has not arrived goes (the source holding
 //! the most slots, oldest first), and a head must arrive within 5 s
@@ -118,6 +121,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 use config_store::{RecordHeader, Slot};
 use proto_http::api::{self, Route};
+use proto_http::slots;
 use proto_http::{Error as HttpError, Head, Parser, StatusOpts, bearer_token, json_str, query_param, response};
 use qdisc::Qdisc;
 use proto_tcp::{Handle as SocketHandle, Socket, State as TcpState};
@@ -140,10 +144,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// Until the request head (line + headers) is in: a client that sends it
 /// slowly or not at all gives its slot back sooner (slowloris).
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
-/// Sources whose wrong passwords are remembered, and PBKDF2 checks per
+/// Sources whose wrong passwords are remembered, and password checks per
 /// second for all of them ([`auth::Throttle`]).
 const THROTTLE_SOURCES: usize = 64;
-const HASH_CHECKS_PER_SEC: u32 = 4;
+const PASSWORD_CHECKS_PER_SEC: u32 = 4;
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 /// After the response to an upgrade/reboot: wait at most this long for the
 /// client to receive it before acting anyway.
@@ -202,13 +206,12 @@ fn add_lan_sockets(conns: &mut Vec<Conn>, ifs: &mut [HostIf], links: &[usize]) -
         }
         on.push(net.name.clone());
     }
-    // WireGuard's peers on the tunnel's link (the last), when their zone
-    // reaches the web interface (docs/wireguard.md §7: on 10.99.0.1).
+    // WireGuard's peers on the tunnel's link (the last), when the zone of
+    // any of them reaches the web interface (docs/wireguard.md §7: on 10.99.0.1).
     let c = config::get();
     let tunnel = ifs.len() - 1;
-    if let Some(w) = &c.wireguard
-        && tunnel > 0
-        && c.zone(&w.zone).is_some_and(|z| z.reaches_mgmt())
+    if tunnel > 0
+        && c.wg_reaches_mgmt()
         && !conns.iter().any(|x| x.ifx == tunnel)
     {
         for _ in 0..LAN_SOCKETS {
@@ -313,8 +316,12 @@ struct Conn {
     authed: bool,
     /// `X-Leatos-UI`: answer 401 without `WWW-Authenticate`.
     no_prompt: bool,
+    /// [`Mgmt::password_gen`] when they were.
+    password_gen: u32,
     /// The client's source ([`auth::source_key`]), once connected.
     peer: Option<u128>,
+    /// It has a DHCP lease of ours: `auth::Throttle`'s reserve is for it too.
+    leased: bool,
     /// The client's address and port `since` and `peer` belong to.
     remote: Option<core::net::SocketAddr>,
     /// `GET /api/events`: the stream's state once its head is sent.
@@ -362,7 +369,9 @@ impl Conn {
             authed: false,
             no_prompt: false,
             stream: None,
+            password_gen: 0,
             peer: None,
+            leased: false,
             remote: None,
         }
     }
@@ -440,6 +449,9 @@ pub struct Mgmt {
     pass_cache: auth::Cache,
     /// Wrong passwords per source, the global PBKDF2 budget.
     throttle: auth::Throttle,
+    /// Counts password changes: a request let in before one is refused
+    /// when its body arrives after it.
+    password_gen: u32,
     /// The save being written changes the password: end the sessions.
     password_changing: bool,
     on_wan: bool,
@@ -574,7 +586,8 @@ impl Mgmt {
             boot_pass: cfg.password,
             sessions: auth::Sessions::new(SESSIONS, SESSION_IDLE_MS),
             pass_cache: crate::entropy::with(auth::Cache::new),
-            throttle: auth::Throttle::new(THROTTLE_SOURCES, HASH_CHECKS_PER_SEC),
+            throttle: auth::Throttle::new(THROTTLE_SOURCES, PASSWORD_CHECKS_PER_SEC),
+            password_gen: 0,
             password_changing: false,
             on_wan: cfg.on_wan,
             wan_lease: String::from("null"),
@@ -611,6 +624,7 @@ impl Mgmt {
     /// The password changed (here or on the console): log in again.
     pub fn end_sessions(&mut self) {
         self.sessions.clear();
+        self.password_gen = self.password_gen.wrapping_add(1);
         for c in &mut self.conns {
             if let Some(st) = c.stream.as_mut() {
                 st.end = true;
@@ -871,7 +885,7 @@ impl Mgmt {
 
     /// A session token, or Basic auth with the password: Ok, or the error
     /// status and message.
-    fn authorized(&mut self, head: &Head, peer: Option<u128>) -> Result<(), (u16, &'static str)> {
+    fn authorized(&mut self, head: &Head, peer: Option<u128>, leased: bool) -> Result<(), (u16, &'static str)> {
         if !self.auth_configured() {
             return Err((
                 403,
@@ -889,22 +903,38 @@ impl Mgmt {
         let Some((u, p)) = proto_http::basic_auth(head) else {
             return Err((401, "wrong or missing credentials (user admin)"));
         };
-        // Wrong passwords back off their own source only (an IPv4 address
-        // or an IPv6 /64), docs/security-audit.md §5 item 6.
+        // Wrong passwords back off their own source only
+        // (`auth::source_key`), docs/security-audit.md §5 item 6.
         let key = peer.unwrap_or(0);
         if self.throttle.check(key, now).is_err() {
             THROTTLED.fetch_add(1, Ordering::Relaxed);
             return Err((429, "wrong password from this address just now: wait a few seconds"));
         }
+        // All sources together: a budget, its last part for those that gave
+        // the right password before or have a lease of ours.
+        let good = self.throttle.is_good(key);
+        let mut budget = |cost| {
+            let left = self.throttle.take_check(good || leased, cost, now);
+            if !left {
+                HASH_BUSY.fetch_add(1, Ordering::Relaxed);
+            }
+            left
+        };
+        const BUSY: (u16, &str) = (429, "too many password checks just now: try again in a second");
         let ok = u == "admin"
             && match (self.boot_pass, config::password_hash()) {
-                (Some(pass), _) => proto_http::ct_eq(p.as_bytes(), pass.as_bytes()),
+                // Cheap to check: the budget is against guessing.
+                (Some(pass), _) => {
+                    if !good && !budget(1000) {
+                        return Err(BUSY);
+                    }
+                    proto_http::ct_eq(p.as_bytes(), pass.as_bytes())
+                }
                 (None, Some(hash)) => {
                     // A password that already verified costs one HMAC; any
-                    // other a PBKDF2 run, from a global budget.
-                    if !self.pass_cache.known(&p, &hash) && !self.throttle.take_hash_check(now) {
-                        HASH_BUSY.fetch_add(1, Ordering::Relaxed);
-                        return Err((429, "too many password checks just now: try again in a second"));
+                    // other a PBKDF2 run, as dear as its iterations.
+                    if !self.pass_cache.known(&p, &hash) && !budget(auth::check_cost(&hash)) {
+                        return Err(BUSY);
                     }
                     self.pass_cache.verify(&p, &hash)
                 }
@@ -930,12 +960,13 @@ impl Mgmt {
 
     /// A request head arrived: route it, check auth, claim the staging area.
     fn on_head(&mut self, i: usize, head: Head) {
-        let peer = self.conns[i].peer;
+        let (peer, leased) = (self.conns[i].peer, self.conns[i].leased);
         crate::entropy::mix(head.path.as_bytes());
         self.conns[i].no_prompt = head.header("x-leatos-ui").is_some();
         let route = check_origin(&head).and_then(|()| api::route(&head)).and_then(|r| {
             let password = self.auth_configured();
-            r.admit(&head, password, || self.authorized(&head, peer))?;
+            r.admit(&head, password, || self.authorized(&head, peer, leased))?;
+            self.conns[i].password_gen = self.password_gen;
             self.conns[i].authed = password && r.access() != api::Access::Public;
             r.ready(&head, &self.state())?;
             Ok(r)
@@ -980,6 +1011,18 @@ impl Mgmt {
         let Some(route) = self.conns[i].route else {
             return; // already answered with an error
         };
+        // So may the password have changed, or the session have ended.
+        let now_ms = timer::uptime().as_millis() as u64;
+        let c = &self.conns[i];
+        if c.authed
+            && (c.password_gen != self.password_gen
+                || c.head.as_ref().and_then(bearer_token).is_some_and(|t| !self.sessions.check(t, now_ms)))
+        {
+            if self.uploader == Some(i) {
+                self.uploader = None;
+            }
+            return self.conns[i].error(401, "the session ended before the request was complete: log in again");
+        }
         // Asked again: the body took its time, and meanwhile a trial may have
         // timed out or a restart been accepted.
         let now = self.state();
@@ -1442,9 +1485,10 @@ impl Mgmt {
             if sock.is_active() && self.conns[i].since.is_none() {
                 self.conns[i].since = Some(timer::Instant::now());
                 self.conns[i].remote = sock.remote_endpoint();
-                self.conns[i].peer = sock
-                    .remote_endpoint()
-                    .map(|e| auth::source_key(e.ip()));
+                let ip = sock.remote_endpoint().map(|e| e.ip());
+                let link = &ifs[ifx].link;
+                self.conns[i].peer = ip.map(|ip| auth::source_key(ip, matches!(ip, core::net::IpAddr::V6(a) if link.on_link6(a))));
+                self.conns[i].leased = services.is_some_and(|s| s.leases_by_network().any(|(_, l)| Some(core::net::IpAddr::V4(l.ip)) == ip));
             }
             while sock.can_recv() {
                 if sock.recv(|buf| (buf.len(), self.on_bytes(i, buf))).is_err() {
@@ -1554,10 +1598,8 @@ impl Mgmt {
 
     /// Keep a listening socket on every interface, so a new client always
     /// gets in (docs/security-audit.md §5 item 6): when the last one was
-    /// taken, one goes from the source holding the most slots there: a
-    /// request that has not arrived yet (head or body) before an answered
-    /// one, the oldest first. Answered ones only of a source holding half of
-    /// the slots; a request with credentials and an event stream never.
+    /// taken, the one `proto_http::slots::evict` picks goes; a request with
+    /// credentials and an event stream never.
     fn keep_one_listening(&mut self, ifs: &mut [HostIf]) {
         use crate::net::shared::MAX_LINKS;
         let (mut used, mut listening) = ([false; MAX_LINKS], [false; MAX_LINKS]);
@@ -1566,16 +1608,21 @@ impl Mgmt {
             listening[c.ifx] |= ifs[c.ifx].tcp.get(c.handle).state() == TcpState::Listen;
         }
         for ifx in (0..MAX_LINKS).filter(|&x| used[x] && !listening[x]) {
-            let conns = &self.conns;
-            let held = |peer: Option<u128>| conns.iter().filter(|c| c.ifx == ifx && c.peer == peer).count();
-            let slots = conns.iter().filter(|c| c.ifx == ifx).count();
-            let arriving = |c: &Conn| c.responded_at.is_none() && !c.parser.is_done();
-            let victim = (0..conns.len())
-                .filter(|&i| conns[i].ifx == ifx && conns[i].since.is_some() && !conns[i].authed && conns[i].stream.is_none())
-                .filter(|&i| arriving(&conns[i]) || held(conns[i].peer) * 2 >= slots)
-                // Most slots first (a newcomer holds one: never cut for the
-                // rest); then what is still arriving, then the oldest.
-                .max_by_key(|&i| (held(conns[i].peer), arriving(&conns[i]), core::cmp::Reverse(conns[i].since)));
+            let here: Vec<usize> = (0..self.conns.len()).filter(|&i| self.conns[i].ifx == ifx).collect();
+            let slots: Vec<slots::Slot> = here
+                .iter()
+                .map(|&i| {
+                    let c = &self.conns[i];
+                    slots::Slot {
+                        source: c.peer,
+                        // (Without `since`: closed just now, it listens in the next step.)
+                        kept: c.authed || c.stream.is_some() || c.since.is_none(),
+                        arriving: c.responded_at.is_none() && !c.parser.is_done(),
+                        age_ms: c.since.map_or(0, |t| t.elapsed().as_millis() as u64),
+                    }
+                })
+                .collect();
+            let victim = slots::evict(&slots).map(|k| here[k]);
             if let Some(i) = victim {
                 let sock = ifs[ifx].tcp.get_mut(self.conns[i].handle);
                 sock.abort();

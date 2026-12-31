@@ -289,7 +289,6 @@ impl Route {
             | Self::ConfigRevert
             | Self::RestoreCheck
             | Self::Restore { .. }
-            | Self::Login
             | Self::BlockUpdate
             | Self::Unifi(..)
             | Self::UnifiSsh
@@ -314,6 +313,8 @@ impl Route {
             // Every secret in the clear, and the page keeps its session
             // token in the browser: the password is asked again.
             Self::Backup => Access::Password,
+            // A session must not make another: that one would outlive its logout.
+            Self::Login => Access::Password,
         }
     }
 
@@ -330,7 +331,7 @@ impl Route {
             Access::Public => Ok(()),
             Access::Read if !password_exists => Ok(()),
             Access::Password if password_exists && basic_auth(head).is_none() => {
-                Err((401, "the full backup holds every secret: give the password itself (Basic auth)"))
+                Err((401, "a session is not enough here: give the password itself (Basic auth)"))
             }
             Access::Read | Access::Login | Access::Password => authorize(),
         }
@@ -403,7 +404,7 @@ mod tests {
         (Get, "/api/config/effective.json", Route::EffectiveJson, Read),
         (Get, "/api/dns/block/test", Route::BlockTest, Read),
         (Get, "/api/backup", Route::Backup, Password),
-        (Post, "/api/login", Route::Login, Login),
+        (Post, "/api/login", Route::Login, Password),
         (Post, "/api/reboot", Route::Reboot, Login),
         (Post, "/api/upgrade", Route::Upgrade, Login),
         (Post, "/api/upgrade/persist", Route::UpgradePersist, Login),

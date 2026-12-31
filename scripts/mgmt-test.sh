@@ -4,11 +4,12 @@
 # the same time:
 #
 #   1. eight connections held with a body that never comes, or answers never
-#      taken: another client still gets in
+#      taken (also from three addresses): another client still gets in
 #   2. wrong passwords count against who sent them, also right after another
 #      address's aborted connection
 #   3. an answer that takes 3 s to deliver ends without a reset
-#   4. an imported password hash ends the sessions
+#   4. an imported password hash ends the sessions, also for requests let in before; wrong
+#      passwords from many addresses do not keep out who logged in before
 #   5. saves whose bodies arrive while another is written: each answered
 #   6. a config longer than the next boot would read is refused
 #   7. no save between a trial's save and its reboot; the revert finds the

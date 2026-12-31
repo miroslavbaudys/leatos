@@ -312,6 +312,7 @@ lan_toml 10.40.0.1
 check "control, no confirm: trial saved" "200 true" "$(save_toml "$WORK/lan.toml") $(json "$WORK/resp" trial)"
 up 4 || true
 check "  ... boots as a trial" "stored (slot A, seq 5), lan 10.40.0.1/24" "$(config_line 4 | sed 's/, dhcp.*//')"
+REV="$(status config_rev)"
 ok=0; wait_for 1 "not confirmed within 20 s: reverting" 40 && ok=1
 check "  ... reverted after 20 s" 1 "$ok"
 up 5 || true
@@ -322,6 +323,8 @@ lan_toml 10.50.0.1
 check "control, revert now: trial saved" 200 "$(save_toml "$WORK/lan.toml")"
 up 6 || true
 check "  ... boots as a trial" "stored (slot A, seq 5), lan 10.50.0.1/24" "$(config_line 6 | sed 's/, dhcp.*//')"
+OLDREV="$REV" REV="$(status config_rev)"
+check "  ... another revision than the reverted trial's in the same place" "8 8 new" "${#OLDREV} ${#REV} $([[ "$REV" != "$OLDREV" ]] && echo new)"
 check "  ... revert -> 200" 200 "$(code -u admin:test -X POST "$URL/api/config/revert")"
 up 7 || true
 check "  ... back on the confirmed config" "stored (slot B, seq 4), lan 10.30.0.1/24" "$(config_line 7 | sed 's/, dhcp.*//')"
@@ -334,6 +337,21 @@ stop
 r="$(boot_config killed "")"
 check "  ... next boot reverts it" "stored (slot B, seq 4, trial seq 5 reverted), lan 10.30.0.1/24" "${r%%, dhcp*}"
 check "  ... trial record erased" "B 4 0" "$(slot)"
+
+echo "== the web interface on the WireGuard tunnel: any peer's zone counts"
+"$LEATSTORE" create "$WORK/wg.img" --mib "$STORE_MIB" --force >/dev/null
+for zone in lan vpn; do # the peer's; vpn: control, nobody on the tunnel may reach it
+  { printf 'version = 2\n\n[[network]]\nname = "lan"\nipv4 = "10.20.0.1/24"\n\n[[zone]]\nname = "vpn"\ninput = "drop"\nallow = ["dns"]\n'
+    printf '\n[wireguard]\naddress = "10.99.0.1/24"\nzone = "vpn"\nprivate_key = "%s"\n' "$("$LEATSTORE" wg-key | grep -oE '[A-Za-z0-9+/]{43}=' | sed -n 1p)"
+    printf '\n[[wireguard.peer]]\nname = "laptop"\nzone = "%s"\nallowed_ips = ["10.99.0.2"]\npublic_key = "%s"\n' "$zone" "$("$LEATSTORE" wg-key | grep -oE '[A-Za-z0-9+/]{43}=' | sed -n 2p)"
+  } >"$WORK/wg.toml"
+  "$LEATSTORE" put "$WORK/wg.img" config "$WORK/wg.toml" >/dev/null
+  boot "wg-$zone" "" QEMU_NET=user QEMU_STORE="$WORK/wg.img"
+  wait_for 1 '  mgmt            : http :80 on ' 90 || true
+  check "peer in zone $zone (the tunnel's: vpn)" "$([[ "$zone" == lan ]] && echo "lan + wireguard" || echo lan)" \
+    "$(grep -a 'mgmt            : http :80 on ' "$LOG" | tr -d '\r' | sed 's/.* on \(.*\), upgrade.*/\1/')"
+  stop
+done
 
 echo "== negative controls"
 "$LEATSTORE" put "$IMG" config "$WORK/a.toml" >/dev/null # A, seq 5: lan 10.20.0.1/24
@@ -396,6 +414,7 @@ sleep 1.2
 check "right password -> 200" 200 "$(code -u admin:s3cret-pass -X POST "$URL/api/login")"
 TOKEN="$(json "$WORK/resp" token)"
 check "  ... with a 32-digit token" 32 "${#TOKEN}"
+check "  ... which reads the status, but makes no other session (login takes the password only)" "200 401" "$(code -H "Authorization: Bearer $TOKEN" "$URL/api/status") $(code -H "Authorization: Bearer $TOKEN" -X POST "$URL/api/login")"
 curl -s -m 10 -u "$AUTH" -o "$WORK/cfg.json" "$URL/api/config.json" || true
 check "the hash is never shown" 0 "$(grep -c pbkdf2 "$WORK/cfg.json" || true)"
 check "save with the token -> 200" 200 "$(code -H "Authorization: Bearer $TOKEN" -X POST -H 'Content-Type: application/json' --data-binary @"$WORK/cfg.json" "$URL/api/config")"
@@ -405,13 +424,13 @@ python3 -I -c 'import json,sys
 c=json.load(open(sys.argv[1])); c["mgmt"]["password"]="n3w-password"
 open(sys.argv[2],"w").write(json.dumps(c))' "$WORK/cfg.json" "$WORK/pw.json"
 check "password change -> 200, live" "200 true" "$(code -H "Authorization: Bearer $TOKEN" -X POST -H 'Content-Type: application/json' --data-binary @"$WORK/pw.json" "$URL/api/config") $(json "$WORK/resp" applied)"
-check "  ... the session ends" 401 "$(code -H "Authorization: Bearer $TOKEN" -X POST "$URL/api/login")"
+check "  ... the session ends" 401 "$(code -H "Authorization: Bearer $TOKEN" "$URL/api/status")"
 check "  ... stored as a hash only" "1 0" "$("$LEATSTORE" get "$IMG" config 2>/dev/null | grep -c '^password_hash = "pbkdf2-sha256' || true) $("$LEATSTORE" get "$IMG" config 2>/dev/null | grep -c 'n3w-password' || true)"
 check "  ... the new password works" 200 "$(code -u admin:n3w-password -X POST "$URL/api/login")"
 AUTH=admin:n3w-password
 TOKEN="$(json "$WORK/resp" token)"
 check "  ... the old one not" 401 "$(code -u admin:s3cret-pass -X POST "$URL/api/login")"
-check "logout ends the session" "200 401" "$(code -H "Authorization: Bearer $TOKEN" -X POST "$URL/api/logout") $(code -H "Authorization: Bearer $TOKEN" -X POST "$URL/api/login")"
+check "logout ends the session" "200 200 401" "$(code -H "Authorization: Bearer $TOKEN" "$URL/api/status") $(code -H "Authorization: Bearer $TOKEN" -X POST "$URL/api/logout") $(code -H "Authorization: Bearer $TOKEN" "$URL/api/status")"
 stop
 "$LEATSTORE" create "$IMG" --mib "$STORE_MIB" --force >/dev/null
 boot nopw "mgmt=wan" QEMU_NET=user QEMU_WAN_HOSTFWD="tcp:127.0.0.1:$PORT-:80"
