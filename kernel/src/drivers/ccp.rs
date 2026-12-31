@@ -48,8 +48,12 @@ pub fn probe(pci: &mut Pci) -> Option<CcpTrng> {
     let dev = pci
         .devices
         .iter()
-        .find(|d| d.info.vendor_id == 0x1022 && d.info.device_id == 0x1537)?;
+        .find(|d| d.info.vendor_id == 0x1022 && d.info.device_id == 0x1537)?
+        .clone();
     let bar = dev.bars[2].filter(|b| b.size >= REGS_OFFSET + REGS_LEN as u64)?;
+    // It gets no buffer from us (nor from a kernel before a kexec), but its
+    // generator has only ever been seen to work with bus mastering on.
+    pci.enable_bus_master(&dev);
     let base = bar.addr + REGS_OFFSET;
     // SAFETY: inside BAR 2 of the CCP function (size checked above),
     // assigned and mapped as device memory by pci::init; this driver (one

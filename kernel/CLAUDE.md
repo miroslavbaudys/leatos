@@ -65,7 +65,10 @@ Boot arguments: docs/boot-arguments.md.
     kept out of the heap and mapped read-only. Multiboot2 info in x1 / magic in x2 (leatos-efi,
     kexec): command line, RAM region and module from it, devices from the DTB.
 - `src/pci.rs`: BARs firmware placed beyond the kernel's address space (`arch::mmu::VA_BITS`;
-  AAVMF's 64-bit window at 512 GiB) move to the top of the 32-bit window.
+  AAVMF's 64-bit window at 512 GiB) move to the top of the 32-bit window; new addresses never on a
+  BAR that stays (`crates/pci-window`). Bus mastering is off until the driver has reset its device
+  (`Pci::enable_bus_master`, `Pci::virtio_transport`): a new driver must call it, or its DMA and
+  MSI-X do nothing. What the firmware had on, and USB controllers, stay on.
 
 ## Ports
 

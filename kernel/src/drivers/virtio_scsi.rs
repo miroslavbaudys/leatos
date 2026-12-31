@@ -340,7 +340,7 @@ pub async fn open(pci: &mut Pci, dev: &PciDevice) -> Vec<(String, Result<VirtioS
 
 /// The device with its request queue, and its highest target.
 fn init(pci: &mut Pci, dev: &PciDevice) -> Result<(Hba, u16), String> {
-    let mut t = PciTransport::new::<DmaHal, _>(&mut pci.root, dev.df).map_err(|e| format!("transport: {e:?}"))?;
+    let mut t = pci.virtio_transport(dev)?;
     t.begin_init(Feature::VERSION_1);
     t.write_config_space(CFG_CDB_SIZE, CDB_SIZE as u32).map_err(|e| format!("config: {e:?}"))?;
     t.write_config_space(CFG_SENSE_SIZE, SENSE_SIZE as u32).map_err(|e| format!("config: {e:?}"))?;

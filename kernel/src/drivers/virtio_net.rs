@@ -318,8 +318,7 @@ pub enum Error {
 impl VirtioNet {
     /// Initialise the device behind `dev` and fill the RX ring.
     pub fn new(pci: &mut Pci, dev: &PciDevice) -> Result<Self, Error> {
-        let inner =
-            PciTransport::new::<DmaHal, _>(&mut pci.root, dev.df).map_err(|_| Error::Transport)?;
+        let inner = pci.virtio_transport(dev).map_err(|_| Error::Transport)?;
         let used = Arc::new([const { AtomicUsize::new(0) }; 2]);
         let transport = Transport {
             inner,

@@ -89,7 +89,7 @@ pub struct VirtioBlk {
 
 impl VirtioBlk {
     pub fn new(pci: &mut Pci, dev: &PciDevice) -> Result<Self, Error> {
-        let mut t = PciTransport::new::<DmaHal, _>(&mut pci.root, dev.df).map_err(|_| Error::Transport)?;
+        let mut t = pci.virtio_transport(dev).map_err(|_| Error::Transport)?;
         let features = t.begin_init(Features::all());
         // The capacity, in two halves (virtio 1.x §4.1.3.1).
         let half = |at| t.read_config_space::<u32>(at).map(u64::from).map_err(|_| Error::Device);

@@ -1062,6 +1062,7 @@ dependencies = [
  "nic-common",
  "nvme",
  "pcf85063",
+ "pci-window",
  "proto-dhcp",
  "proto-dns",
  "proto-dot",
@@ -1357,6 +1358,10 @@ dependencies = [
 
 [[package]]
 name = "pcf85063"
+version = "0.1.0"
+
+[[package]]
+name = "pci-window"
 version = "0.1.0"
 
 [[package]]

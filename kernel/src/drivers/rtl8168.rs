@@ -234,6 +234,7 @@ impl Rtl8168 {
         if !nic.stop() {
             return Err(Error::ResetTimeout);
         }
+        pci.enable_bus_master(dev);
         nic.mac = chip::mac(nic.regs.read32(reg::IDR0), nic.regs.read32(reg::IDR4))
             .ok_or(Error::BadMac)?;
         nic.start_phy();

@@ -40,7 +40,7 @@ use crate::drivers::{Received, Stats};
 use crate::mm::dma::{self, DmaRegion};
 use crate::mmio::Region;
 use crate::net::packet::{PacketBuf, RX_AREA};
-use crate::pci::PciDevice;
+use crate::pci::{Pci, PciDevice};
 use crate::{arch, println, timer};
 use alloc::boxed::Box;
 use core::time::Duration;
@@ -268,7 +268,7 @@ impl Igb {
     /// Reset the controller, set up one RX and one TX queue, fill the RX
     /// ring and enable the receiver and transmitter. Interrupts stay
     /// disabled until [`Self::enable_irq`].
-    pub fn new(dev: &PciDevice) -> Result<Self, Error> {
+    pub fn new(pci: &mut Pci, dev: &PciDevice) -> Result<Self, Error> {
         let model = model(dev).ok_or(Error::NoBar)?;
         let bar = dev.bars[0].ok_or(Error::NoBar)?;
         if bar.size < REGS_LEN as u64 {
@@ -306,6 +306,7 @@ impl Igb {
             stats: Stats::default(),
         };
         nic.reset()?;
+        pci.enable_bus_master(dev);
         nic.start_counters();
         nic.mac = nic.read_mac().ok_or(Error::BadMac)?;
         nic.log_phy_clock();

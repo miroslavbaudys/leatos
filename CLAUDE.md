@@ -45,7 +45,7 @@ Keep them current when you change what they describe; keep this file to the map 
   commands, queues, Identify, health logs), `pcf85063` (the CM4 IO board's RTC),
   `emc2301` (its fan controller),
   `bcm2711-pcie` (the CM4's PCIe host controller, docs/raspberry-pi.md step 5), `nic-common`
-  (what the Ethernet drivers decide alike), `rtl8168`
+  (what the Ethernet drivers decide alike), `pci-window` (addresses for PCI BARs), `rtl8168`
   (RTL8111H registers and descriptors, docs/realtek-nic.md), `connection-quality`
   (connection problems and their cause, docs/connection-quality.md), `traffic` (traffic per
   device, docs/traffic.md), `unifi-*` (UniFi devices without a controller, docs/unifi-devices.md:

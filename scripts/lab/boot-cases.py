@@ -115,6 +115,17 @@ def absent_cpu(c):
     c.check("the router works", c.wait(LEASE, 20), c.line("net "))
 
 
+def big_bar(c):
+    """A card with a BAR of 16 GiB, which nothing here drives."""
+    c.image("", data=False)
+    t0 = time.time()
+    c.start(QEMU_EXTRA="-device pci-testdev,membar=16G")
+    c.check("the BAR is mapped (validity)", "16777216 KiB" in c.text, c.line("pci  "))
+    c.check("the router works", c.wait(LEASE, 20), f"{time.time() - t0:.0f} s")
+    on = re.search(r"bus mastering on for (\d+) of (\d+)", c.text)
+    c.check("a card without a driver may do no DMA", on and int(on[1]) < int(on[2]), c.line("bus mastering on for"))
+
+
 def reserved_near_top(c):
     """The device tree reserves 64 KiB just below the top of RAM."""
     c.image("", data=False)
@@ -207,5 +218,5 @@ def paused_machine(c):
     c.check("a pause is no stuck core", "WATCHDOG" not in c.text and c.text.count(BANNER) == 1, c.line("WATCHDOG"))
 
 
-ARCH_CASES = [small_pages, module_at_top, no_pit, absent_cpu] if X86 else [low_ecam, reserved_near_top, many_reserved, high_buses]
+ARCH_CASES = [small_pages, module_at_top, no_pit, absent_cpu, big_bar] if X86 else [low_ecam, reserved_near_top, many_reserved, high_buses]
 main(ARCH_CASES + [hung_core, halt_stays, second_fault, paused_machine])

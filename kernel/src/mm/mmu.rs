@@ -133,19 +133,53 @@ impl AddressSpace {
 
     /// Is the page at `addr` mapped (by a page or a larger block)?
     fn is_mapped(&self, addr: usize) -> bool {
+        self.entry_at(addr).0
+    }
+
+    /// Whether `addr` is mapped, and where the block, page or hole in the
+    /// tables that says so ends.
+    fn entry_at(&self, addr: usize) -> (bool, usize) {
         let mut t = 0;
         for level in 0..hw::LEVELS {
             let shift = hw::TOP_LEVEL_SHIFT - 9 * level;
             let entry = self.tables[t].0[(addr >> shift) & (ENTRIES - 1)];
+            let end = (addr | ((1usize << shift) - 1)).saturating_add(1);
             if !hw::is_valid(entry) {
-                return false;
+                return (false, end);
             }
             if !hw::is_table(entry, level) {
-                return true;
+                return (true, end);
             }
             t = self.index_of(hw::desc_addr(entry));
         }
-        true
+        (true, addr + PAGE)
+    }
+
+    /// Map what is not mapped yet of `[start, end)` (page-aligned), in the
+    /// largest blocks: whether there was anything. A graphics card's BAR may
+    /// have 16 GiB: by the page that took minutes and 32 MiB of tables.
+    fn map_missing(&mut self, start: usize, end: usize, perm: Perm) -> bool {
+        let mut added = false;
+        let mut at = start;
+        while at < end {
+            // The hole from `at` on, over as many table entries as it has.
+            let mut hole = at;
+            let mapped_until = loop {
+                if hole >= end {
+                    break end;
+                }
+                match self.entry_at(hole) {
+                    (true, until) => break until,
+                    (false, until) => hole = until.min(end),
+                }
+            };
+            if hole > at {
+                self.map(at, hole, perm);
+                added = true;
+            }
+            at = mapped_until.max(hole);
+        }
+        added
     }
 
     /// Switch the CPU to this address space and return the table count.
@@ -247,22 +281,15 @@ pub fn init(info: &BootInfo) {
     println!("  mmu             : 4 KiB pages, W^X, guard pages ({tables} tables)");
 }
 
-/// Map `[start, end)` as device memory in the live address space, page by
-/// page, skipping pages that are already mapped (e.g. inside a platform
+/// Map `[start, end)` as device memory in the live address space, skipping
+/// what is already mapped (e.g. inside a platform
 /// MMIO window). For PCI BARs, which on PCs firmware places anywhere in the
 /// PCI hole. Only adds mappings: nothing in use changes.
 pub fn map_device(start: usize, end: usize) {
     let (start, end) = (align_down(start), align_up(end));
     let mut live = LIVE.lock();
     let space = live.as_mut().expect("mmu: map_device before mmu::init");
-    let mut added = false;
-    for page in (start..end).step_by(PAGE) {
-        if !space.is_mapped(page) {
-            space.map(page, page + PAGE, Perm::Device);
-            added = true;
-        }
-    }
-    if added {
+    if space.map_missing(start, end, Perm::Device) {
         hw::sync_tables();
     }
 }
@@ -276,14 +303,7 @@ pub fn map_ram_rw(start: usize, end: usize) {
     let (start, end) = (align_down(start), align_up(end));
     let mut live = LIVE.lock();
     let space = live.as_mut().expect("mmu: map_ram_rw before mmu::init");
-    let mut added = false;
-    for page in (start..end).step_by(PAGE) {
-        if !space.is_mapped(page) {
-            space.map(page, page + PAGE, Perm::Rw);
-            added = true;
-        }
-    }
-    if added {
+    if space.map_missing(start, end, Perm::Rw) {
         hw::sync_tables();
     }
 }

@@ -1,0 +1,11 @@
+[package]
+name = "pci-window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Places PCI BARs in the host bridge's memory window, around what is there already; sans-IO."
+
+[dependencies]
+
+[lints]
+workspace = true

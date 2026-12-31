@@ -184,7 +184,7 @@ pub fn find(pci: &Pci) -> Vec<PciDevice> {
 /// Set the device up: queues, buffers, `DEVICE_READY`. QEMU's port
 /// announcements arrive afterwards ([`VirtioSerial::poll`]).
 pub fn open(pci: &mut Pci, dev: &PciDevice) -> Result<VirtioSerial, String> {
-    let mut t = PciTransport::new::<DmaHal, _>(&mut pci.root, dev.df).map_err(|e| alloc::format!("transport: {e:?}"))?;
+    let mut t = pci.virtio_transport(dev)?;
     let got = t.begin_init(Features::MULTIPORT | Features::VERSION_1);
     if !got.contains(Features::MULTIPORT) {
         return Err("no multiport feature (a plain virtio console)".into());

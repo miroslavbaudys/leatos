@@ -97,7 +97,7 @@ impl Nic {
             crate::println!("  rtl8168         : {}, PHY id {:#010x}", n.model, n.phy_id);
             Ok(Self::Rtl8168(alloc::boxed::Box::new(n)))
         } else {
-            igb::Igb::new(dev)
+            igb::Igb::new(pci, dev)
                 .map(Self::Igb)
                 .map_err(|e| alloc::format!("igb: {e:?}"))
         }
@@ -479,7 +479,7 @@ impl Disk {
                 .map_err(|e| format!("sd init failed: {e:?}"));
             vec![(df, d)]
         } else if ahci::supports(dev) {
-            match ahci::open_ports(dev).await {
+            match ahci::open_ports(pci, dev).await {
                 Err(e) => vec![(df, Err(format!("ahci init failed: {e}")))],
                 Ok(ports) => ports
                     .into_iter()
@@ -493,7 +493,7 @@ impl Disk {
                     .collect(),
             }
         } else if nvme::supports(dev) {
-            let d = nvme::open(dev)
+            let d = nvme::open(pci, dev)
                 .await
                 .map(|d| Self::Nvme(Box::new(d)))
                 .map_err(|e| format!("nvme init failed: {e}"));

@@ -357,6 +357,9 @@ and sparse senders. How the kernel uses it: kernel/src/net/CLAUDE.md.
   count), `TxWatch` (a transmitter that stopped), `Retry` (a failed restart, tried less and less),
   `DropCounter` (clears or wraps), `bcm_link` (a Broadcom PHY's link and speed, `None` = not known
   now). No fuzz target: every PHY status value is a host test.
+- `pci-window`: places PCI BARs in the host bridge's memory window, around the BARs that keep their
+  address and what bridges forward (`kernel/src/pci.rs`; aarch64 only, x86 firmware assigns all).
+  No fuzz target: its input is what the PCI scan found.
 - `rtl8168`: the Realtek RTL8111H (`kernel/src/drivers/rtl8168.rs`, docs/realtek-nic.md): register
   offsets and bits, `model` (version check), descriptor words (`rx_give`, `tx_give`, `rx_frame` =
   a length only for a whole, good frame that fits), PHY access words, link byte, missed-frame

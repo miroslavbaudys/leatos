@@ -32,7 +32,7 @@
 
 use crate::mm::dma::DmaRegion;
 use crate::mmio::Region;
-use crate::pci::PciDevice;
+use crate::pci::{Pci, PciDevice};
 use crate::timer::Instant;
 use alloc::format;
 use alloc::string::String;
@@ -190,7 +190,7 @@ pub fn supports(dev: &PciDevice) -> bool {
 /// Take the controller from the firmware, switch it to AHCI mode, and set
 /// up every implemented port that has a device: (port, its disk or why
 /// not). Ports with nothing attached are left out.
-pub async fn open_ports(dev: &PciDevice) -> Result<Vec<(u32, Result<Ahci, Error>)>, Error> {
+pub async fn open_ports(pci: &mut Pci, dev: &PciDevice) -> Result<Vec<(u32, Result<Ahci, Error>)>, Error> {
     let bar = dev.bars[5]
         .filter(|b| b.size as usize >= PORTS)
         .ok_or(Error::NoRegisters)?;
@@ -221,6 +221,26 @@ pub async fn open_ports(dev: &PciDevice) -> Result<Vec<(u32, Result<Ahci, Error>
     let implemented = hba.read32(PI);
     let ports = ((bar.size as usize - PORTS) / PORT_LEN).min(32);
     let mut out: Vec<(u32, Result<Ahci, Error>)> = Vec::new();
+    // Every port stopped, whoever started it, before the controller may do
+    // DMA (again): the firmware, or a kernel before a kexec.
+    let stopped = (0..ports).filter(|p| implemented & (1 << p) != 0).fold(true, |all, p| {
+        // SAFETY: port `p`'s register window inside BAR5, as below; dropped
+        // here, before the port's own driver is made.
+        let regs = unsafe { Region::new(abar + PORTS + p * PORT_LEN, PORT_LEN) };
+        let mut regs = PortRegs(regs);
+        // Logged: the lab checks there is none after a kexec
+        // (docs/upgrades.md §6).
+        let cmd = regs.read32(P_CMD);
+        if cmd & (CMD_ST | CMD_CR | CMD_FRE | CMD_FR) != 0 {
+            crate::println!("  ahci            : port {p}: running at entry (PxCMD {cmd:#x})");
+        }
+        regs.quiesce() && all
+    });
+    if !stopped {
+        crate::println!("  ahci            : a port does not stop: HBA reset");
+        reset_hba(&mut hba, cap, implemented).await?;
+    }
+    pci.enable_bus_master(dev);
     // Memory of ports without a disk, for the next ones: a card may report
     // 32 ports, and a `DmaRegion` is never freed (on the CM4 they come from
     // a pool of 1 MiB).
@@ -252,25 +272,32 @@ pub async fn open_ports(dev: &PciDevice) -> Result<Vec<(u32, Result<Ahci, Error>
         if attempt > 0 || !busy {
             break;
         }
-        // A port stays busy: reset the whole HBA (GHC.HR, §10.4.3), as
-        // Linux does at probe, keeping the firmware's CAP and PI (as
-        // Linux's ahci_restore_initial_config), and set every port up
+        // A port stays busy: reset the whole HBA and set every port up
         // again.
         crate::println!(
             "  ahci: a port stays busy: HBA reset (CAP {cap:#010x} GHC {:#010x} PI {implemented:#x} VS {vs:#x})",
             hba.read32(GHC)
         );
         spare.extend(out.drain(..).filter_map(|(_, r)| r.ok()?.into_mem()));
-        hba.modify32(GHC, |v| v | GHC_HR);
-        let t0 = Instant::now();
-        while hba.read32(GHC) & GHC_HR != 0 && t0.elapsed() < Duration::from_secs(1) {
-            crate::executor::yield_now().await;
-        }
-        hba.modify32(GHC, |v| (v | GHC_AE) & !GHC_IE);
-        hba.write32(CAP, cap);
-        hba.write32(PI, implemented);
+        // One that does not finish shows as errors of the ports.
+        let _ = reset_hba(&mut hba, cap, implemented).await;
     }
     Ok(out)
+}
+
+/// Reset the whole HBA (GHC.HR, §10.4.3), as Linux does at probe, keeping the
+/// firmware's CAP and PI (as Linux's ahci_restore_initial_config).
+async fn reset_hba(hba: &mut Region, cap: u32, implemented: u32) -> Result<(), Error> {
+    hba.modify32(GHC, |v| v | GHC_HR);
+    let t0 = Instant::now();
+    while hba.read32(GHC) & GHC_HR != 0 && t0.elapsed() < Duration::from_secs(1) {
+        crate::executor::yield_now().await;
+    }
+    let done = hba.read32(GHC) & GHC_HR == 0;
+    hba.modify32(GHC, |v| (v | GHC_AE) & !GHC_IE);
+    hba.write32(CAP, cap);
+    hba.write32(PI, implemented);
+    if done { Ok(()) } else { Err(Error::Timeout("HBA reset")) }
 }
 
 /// What `disk_fault=` makes the disk do (`config::disk_fault`): at most one
@@ -523,13 +550,6 @@ impl Ahci {
 
     /// Set the port up: `Ok(false)` if nothing is attached.
     async fn init(&mut self) -> Result<bool, Error> {
-        // Still running from before (firmware, or a kernel that did not
-        // quiesce it before a kexec: docs/upgrades.md §6): logged, the lab
-        // checks there is none after a kexec. `stop` below ends it.
-        let cmd = self.regs.read32(P_CMD);
-        if cmd & (CMD_ST | CMD_CR | CMD_FRE | CMD_FR) != 0 {
-            crate::println!("  ahci            : port {}: running at entry (PxCMD {cmd:#x})", self.port);
-        }
         if !self.s64 {
             let top = [&self.mem.clb, &self.mem.fis, &self.mem.table, &self.mem.buf]
                 .iter()

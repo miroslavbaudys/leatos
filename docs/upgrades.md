@@ -149,7 +149,9 @@ of this one (security audit §5 item 12). Before the jump:
   read the kernel: `Disk::quiesce`, the same stop without dropping it).
 - Both: `Pci::stop_bus_masters` clears Bus Master Enable on every
   endpoint function, so a device that did not stop in time cannot write
-  either; the next kernel's `pci::init` sets it again.
+  either; the next kernel's drivers set it again, each after it has reset
+  its device (`Pci::enable_bus_master`). One without a driver stays off, but
+  for USB controllers (the firmware's keyboard emulation).
 
 The next kernel shows it: its PCI line counts the endpoints it found with
 bus mastering on at entry, and an AHCI port or NVMe controller still

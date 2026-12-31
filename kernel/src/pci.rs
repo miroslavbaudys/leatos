@@ -23,15 +23,30 @@
 //! lie beyond what this kernel can map (`arch::mmu::VA_BITS`: AAVMF puts
 //! 64-bit BARs in QEMU virt's window at 512 GiB, past aarch64's 39 bits):
 //! those move to the top of the 32-bit window (firmware fills it from the
-//! bottom). I/O BARs are skipped: virtio "modern" devices and real NICs use
-//! memory BARs.
+//! bottom). BARs that keep their address are collected before the first new
+//! one is placed (`crates/pci-window`). I/O BARs are skipped: virtio "modern"
+//! devices and real NICs use memory BARs.
+//!
+//! **Bus mastering** (DMA, MSI-X) is off until the driver has reset its
+//! device and turns it on ([`Pci::enable_bus_master`]): a device the kernel
+//! before a kexec could not stop would go on writing where that kernel had
+//! its buffers. What the firmware left on stays on (after a kexec: nothing,
+//! `stop_bus_masters`), and so do USB controllers, always: no driver here,
+//! and the firmware's keyboard emulation works through them.
 
 use crate::mm::{dma, mmu};
 use crate::mmio::Region;
 use crate::platform::{PciWindow, PcieAccess, PcieInfo};
 use crate::drivers::bcm2711_pcie;
 use crate::{arch, println};
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
+use core::time::Duration;
+use pci_window::Window;
+use virtio_drivers::transport::DeviceStatus;
+use virtio_drivers::transport::Transport;
+use virtio_drivers::transport::pci::PciTransport;
 use virtio_drivers::transport::pci::bus::{
     BarInfo, Cam, Command, ConfigurationAccess, DeviceFunction, DeviceFunctionInfo, HeaderType,
     MemoryBarType, MmioCam, PciRoot,
@@ -196,18 +211,43 @@ pub struct Pci {
     pub bus_masters_at_entry: (usize, usize),
 }
 
+/// How long a virtio device may take to reset.
+const VIRTIO_RESET: Duration = Duration::from_secs(1);
+
 const CAP_MSIX: u8 = 0x11;
 const MSIX_ENABLE: u32 = 1 << 15;
 const MSIX_FUNCTION_MASK: u32 = 1 << 14;
 
 impl Pci {
-    /// Before a kexec: Bus Master Enable off on every function [`init`]
-    /// turned it on for (the endpoints, `HeaderType::Standard`; bridges
-    /// keep what the firmware set), so no device's DMA or MSI write can
+    /// Let `dev` do DMA and raise MSI-X. Only once it is reset, so it knows
+    /// no address of an earlier kernel, and before it is told of a buffer.
+    pub fn enable_bus_master(&mut self, dev: &PciDevice) {
+        let (_, cmd) = self.root.get_status_command(dev.df);
+        self.root.set_command(dev.df, cmd | Command::BUS_MASTER);
+    }
+
+    /// The transport of a virtio device, reset and then allowed to do DMA.
+    pub fn virtio_transport(&mut self, dev: &PciDevice) -> Result<PciTransport, String> {
+        let mut t = PciTransport::new::<dma::DmaHal, _>(&mut self.root, dev.df).map_err(|e| format!("transport: {e:?}"))?;
+        t.set_status(DeviceStatus::empty());
+        // Reset once it reads 0 (virtio 1.x §4.1.4.3.2).
+        let t0 = crate::timer::Instant::now();
+        while !t.get_status().is_empty() {
+            if t0.elapsed() > VIRTIO_RESET {
+                return Err(String::from("transport: the reset did not finish"));
+            }
+            core::hint::spin_loop();
+        }
+        self.enable_bus_master(dev);
+        Ok(t)
+    }
+
+    /// Before a kexec: Bus Master Enable off on every endpoint
+    /// (`HeaderType::Standard`; bridges keep what the firmware set), so no device's DMA or MSI write can
     /// land in the memory the next kernel is copied into or allocates
     /// before its drivers reset the devices. The drivers stop their own
     /// DMA first (`Nic` drop, `Disk::quiesce`); this covers a device that
-    /// did not stop in time. The next kernel's [`init`] turns it back on.
+    /// did not stop in time. The next kernel's drivers turn it back on.
     /// MSI-X goes off too: a next kernel from before M30 knows only INTx on
     /// aarch64, which a function never asserts while its MSI-X is on.
     pub fn stop_bus_masters(&mut self) {
@@ -288,47 +328,55 @@ impl Pci {
     }
 }
 
-/// Bump allocator over the 32-bit MMIO window, in PCI bus addresses.
-struct MmioAlloc {
-    window: PciWindow,
-    next: u64,
-    /// Lowest address handed out from the top (`alloc_top`).
-    top: u64,
+/// Does a memory BAR of `size` bytes at `address` stay there: assigned, and
+/// where the kernel can map it.
+fn stays(address: u64, size: u64) -> bool {
+    address != 0 && address.checked_add(size).is_some_and(|e| e <= 1 << arch::mmu::VA_BITS)
 }
 
-impl MmioAlloc {
-    /// Returns a PCI bus address for a BAR of `size` bytes.
-    fn alloc(&mut self, size: u64) -> Option<u64> {
-        let pci = self.next.next_multiple_of(size.max(4096));
-        let end = pci.checked_add(size)?;
-        if end > self.window.pci_addr + self.window.size {
-            return None;
+/// The host bridge's window minus every BAR of `found` that stays where it
+/// is, and what bridges forward to the buses behind them.
+fn free_window(root: &mut PciRoot<Cfg>, cfg: &Cfg, w: PciWindow, found: &[(DeviceFunction, DeviceFunctionInfo)]) -> Window {
+    let mut window = Window::new(w.pci_addr, w.size);
+    for (df, info) in found {
+        match info.header_type {
+            HeaderType::Standard => {
+                for bar in root.bars(*df).into_iter().flatten().flatten() {
+                    if let BarInfo::Memory { address, size, .. } = bar
+                        && size > 0
+                        && stays(address, size)
+                    {
+                        window.reserve(address, size);
+                    }
+                }
+            }
+            // Memory and prefetchable base / limit, 1 MiB steps (a 64-bit
+            // prefetchable window above 4 GiB is not in ours).
+            HeaderType::PciPciBridge => {
+                let upper = cfg.read_word(*df, 0x28);
+                for (at, upper) in [(0x20, 0), (0x24, upper)] {
+                    let v = u64::from(cfg.read_word(*df, at));
+                    let (base, limit) = ((v & 0xfff0) << 16, (v >> 16 & 0xfff0) << 16 | 0xf_ffff);
+                    if upper == 0 && base != 0 && limit > base {
+                        window.reserve_bridge(base, limit + 1 - base, df.bus);
+                    }
+                }
+            }
+            _ => {}
         }
-        self.next = end;
-        Some(pci)
     }
-
-    /// Like `alloc`, from the top of the window down (for BARs firmware
-    /// placed where we cannot map them: its own fill the bottom).
-    fn alloc_top(&mut self, size: u64) -> Option<u64> {
-        let align = size.max(4096);
-        let pci = self.top.checked_sub(size)? / align * align;
-        if pci < self.next.max(self.window.pci_addr) {
-            return None;
-        }
-        self.top = pci;
-        Some(pci)
-    }
+    window
 }
 
 fn assign_bars(
     root: &mut PciRoot<Cfg>,
     df: DeviceFunction,
-    mmio: &mut Option<MmioAlloc>,
+    mmio: &mut Option<(PciWindow, Window)>,
+    keep: Command,
 ) -> [Option<Bar>; 6] {
     let mut bars = [None; 6];
     // The CPU's address of a bus address inside the window.
-    let window = mmio.as_ref().map(|m| m.window);
+    let window = mmio.as_ref().map(|m| m.0);
     let to_cpu = |pci: u64| match window {
         Some(w) if (w.pci_addr..w.pci_addr + w.size).contains(&pci) => pci - w.pci_addr + w.cpu_addr,
         _ => pci,
@@ -350,14 +398,13 @@ fn assign_bars(
             continue;
         }
         let is_64bit = address_type == MemoryBarType::Width64;
-        let mappable = address.checked_add(size).is_some_and(|e| e <= 1 << arch::mmu::VA_BITS);
-        let addr = if address != 0 && mappable {
+        let addr = if stays(address, size) {
             address // already assigned by firmware
         } else {
             let pci = if address == 0 {
-                mmio.as_mut().and_then(|m| m.alloc(size))
+                mmio.as_mut().and_then(|m| m.1.alloc(size, df.bus))
             } else {
-                mmio.as_mut().and_then(|m| m.alloc_top(size))
+                mmio.as_mut().and_then(|m| m.1.alloc_top(size, df.bus))
             };
             let Some(pci) = pci else {
                 println!("  pci: no MMIO space for {df} BAR{i} ({size} bytes)");
@@ -385,8 +432,8 @@ fn assign_bars(
         });
     }
     // No INTx: a device interrupts by MSI-X (`Pci::enable_msix`) or is
-    // polled.
-    root.set_command(df, Command::MEMORY_SPACE | Command::BUS_MASTER | Command::INTERRUPT_DISABLE);
+    // polled. Bus mastering: the module's docs.
+    root.set_command(df, Command::MEMORY_SPACE | Command::INTERRUPT_DISABLE | keep);
     bars
 }
 
@@ -396,6 +443,11 @@ static KEPT: spin::Mutex<Option<Pci>> = spin::Mutex::new(None);
 
 /// Keep `pci` for the rest of the kernel's life (end of boot).
 pub fn keep(pci: Option<Pci>) {
+    if let Some(pci) = &pci {
+        let ends = || pci.devices.iter().filter(|d| d.info.header_type == HeaderType::Standard);
+        let on = ends().filter(|d| pci.root.get_status_command(d.df).1.contains(Command::BUS_MASTER));
+        println!("  pci             : bus mastering on for {} of {} endpoint(s)", on.count(), ends().count());
+    }
     *KEPT.lock() = pci;
 }
 
@@ -463,31 +515,27 @@ pub fn init(info: &PcieInfo, ram_end: u64) -> Option<Pci> {
     let cfg = unsafe { cam.unsafe_clone() };
     let mut root = PciRoot::new(cam);
 
-    let mut mmio = info.mem32.map(|w| MmioAlloc {
-        window: w,
-        next: w.pci_addr,
-        top: w.pci_addr + w.size,
-    });
+    let found: Vec<_> = (info.bus_start..=info.bus_end).flat_map(|bus| root.enumerate_bus(bus)).collect();
+    let mut mmio = info.mem32.map(|w| (w, free_window(&mut root, &cfg, w, &found)));
 
     let mut devices = Vec::new();
     let mut at_entry = (0, 0);
-    for bus in info.bus_start..=info.bus_end {
-        let found: Vec<_> = root.enumerate_bus(bus).collect();
-        for (df, dinfo) in found {
-            let bars = if dinfo.header_type == HeaderType::Standard {
-                let (_, cmd) = root.get_status_command(df);
-                at_entry.0 += usize::from(cmd.contains(Command::BUS_MASTER));
-                at_entry.1 += 1;
-                assign_bars(&mut root, df, &mut mmio)
-            } else {
-                [None; 6]
-            };
-            devices.push(PciDevice {
-                df,
-                info: dinfo,
-                bars,
-            });
-        }
+    for (df, dinfo) in found {
+        let bars = if dinfo.header_type == HeaderType::Standard {
+            let (_, cmd) = root.get_status_command(df);
+            at_entry.0 += usize::from(cmd.contains(Command::BUS_MASTER));
+            at_entry.1 += 1;
+            let usb = (dinfo.class, dinfo.subclass) == (0x0c, 0x03);
+            let keep = if usb { Command::BUS_MASTER } else { cmd & Command::BUS_MASTER };
+            assign_bars(&mut root, df, &mut mmio, keep)
+        } else {
+            [None; 6]
+        };
+        devices.push(PciDevice {
+            df,
+            info: dinfo,
+            bars,
+        });
     }
     Some(Pci {
         root,

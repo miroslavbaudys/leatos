@@ -32,7 +32,7 @@
 
 use crate::mm::dma::DmaRegion;
 use crate::mmio::Region;
-use crate::pci::PciDevice;
+use crate::pci::{Pci, PciDevice};
 use crate::timer::Instant;
 use ::nvme::command::{self, Command};
 use ::nvme::identify::{self, Controller, IDENTIFY_LEN, Namespace};
@@ -170,7 +170,7 @@ pub struct Nvme {
 }
 
 /// Set up the controller of `dev`: its first active namespace as a disk.
-pub async fn open(dev: &PciDevice) -> Result<Nvme, Error> {
+pub async fn open(pci: &mut Pci, dev: &PciDevice) -> Result<Nvme, Error> {
     let bar = dev.bars[0].filter(|b| b.size as usize >= regs::DOORBELLS).ok_or(Error::NoRegisters)?;
     let cap_raw = {
         // SAFETY: the controller registers at the start of BAR0 of an NVMe
@@ -215,6 +215,8 @@ pub async fn open(dev: &PciDevice) -> Result<Nvme, Error> {
     if !Csts::absent(cc) && cc & 1 != 0 {
         crate::println!("  nvme            : {}: running at entry (CC {cc:#x})", dev.df);
     }
+    d.disable().await?;
+    pci.enable_bus_master(dev);
     d.init().await?;
     Ok(d)
 }

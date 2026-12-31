@@ -996,7 +996,8 @@ direction moved under 1 Mbit/s.
   Since 2026-12-31, which the kernel of d639f6a fails: aarch64: six reserved nodes of two ranges
   each are kept out of the heap (`many_reserved`); a PCIe host whose first bus is 16 boots
   (`high_buses`). x86_64: no 8254 timer: a message that says so (`no_pit`); a CPU the
-  firmware lists as absent is not counted (`absent_cpu`).
+  firmware lists as absent is not counted (`absent_cpu`); a BAR of 16 GiB is
+  mapped in time, and its card, without a driver, has bus mastering off (`big_bar`).
 - `scripts/traffic-test.sh` (also `LEATOS_ARCH=x86_64`; `scripts/lab/traffic-cases.py`): the saved
   traffic history, a small router per case, under a minute: one of a newer format, or one that does
   not read, is still on the disk after a boot; what was counted before counting was switched off
