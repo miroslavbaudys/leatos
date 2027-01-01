@@ -60,5 +60,13 @@ but not UniFi devices of this router. `POST /api/traffic/clear` deletes it. `/ap
   shard of a pass (`conntrack_pass_us`) takes about 12 µs more with counting on (1300 to 1630
   connections: off 44-57 µs, on 62-70 µs; at 2130: 104 and 116; the limit set before was 20 µs).
   It grows with the connections: at the 16,384 allowed it was not measured. Over 100 s (64 MB
-  down, 21 MB up) the sum was 99.8 % and 99.7 % of the WAN's bytes less link headers. Open: ping
-  on a full home line, recording on and off in turn.
+  down, 21 MB up) the sum was 99.8 % and 99.7 % of the WAN's bytes less link headers.
+- **Ping on a full line**, CM4, 2027-01-01 (d16cf0a, about 4200 connections): a Mac mini on the LAN
+  with 4 downloads and 2 uploads, 90–96 / 16–17 Mbit/s, recording on and off in turn, 16 runs in
+  two rounds. Two "off" runs of round 2 are invalid (download only 30 and 34 Mbit/s).
+  - To the router: median 0.37 ms on and off (round 1), none lost.
+  - To 1.1.1.1: median 9.8 ms on, 9.7 ms off (round 1). Answers over 12 ms, after the first 5 s:
+    round 1 10 % on, 3 % off; round 2, in the opposite order, 13 % on, 13 % off in the valid runs.
+    So no effect that repeats; a small one on the slowest answers is not excluded.
+  - The pass took 243 µs on, 190 µs off (median, once a second; longest 278 and 226 µs): 53 µs
+    more, above the 20 µs limit set before, which was for about 1500 connections.
