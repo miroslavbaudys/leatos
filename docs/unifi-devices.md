@@ -6,7 +6,7 @@ them (§5). Steps 2 and 3 done the same day: `crates/unifi-proto`, `crates/unifi
 router finds devices and lists them; step 5 (§7): it adopts them and keeps their keys; step 6
 (§8): it sets switch ports, also on the real USC-8. Step 7 (§13–§18): access points and their
 Wi-Fi, on real U6 Pros and, by mesh, a UK Ultra (2026-12-25). Tested switches: USC-8, USW Lite 8
-PoE, USW Flex (§10). What was only tried in QEMU: roadmap, "Open milestones".
+PoE, USW Flex (§10). What was only tried in QEMU: roadmap, "Later".
 Every crate of this work is named `unifi-*`.
 
 The aim: LeatOS finds UniFi devices on the LAN, adopts them after a click, and sets their VLANs

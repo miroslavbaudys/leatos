@@ -1,6 +1,7 @@
 # Redirect improvement: iptables-style redirects to the router, and IPv6
 
-Status: stage 0 done (2026-12-12, §1), steps 1–3 (§8) planned; roadmap M25.
+Status: stage 0 done (2026-12-12, §1), steps 1–3 (§8) not scheduled (roadmap,
+"Later"); M25 closed with stage 0.
 Today's redirects: docs/config-v2.md `[[firewall.redirect]]`.
 
 The aim: a redirect to the router (`to = "router"`) that works the way iptables `REDIRECT`
@@ -210,7 +211,7 @@ conntrack as well:
    translation, as for IPv4.
 
 This is the cost of A that stage 0 and B do not have; it weighs in the decision of §3 when
-M25 starts.
+steps 1–3 start.
 
 ### 6.3 Host targets over IPv6 (later)
 

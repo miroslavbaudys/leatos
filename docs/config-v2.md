@@ -419,7 +419,7 @@ DNS as the server asked:
   back to port 53. Host redirects are IPv4 only: a dual-stack device
   reaches the server over IPv6 around them (docs/ipv6.md).
 
-Planned (docs/redirect-improvement.md, M25): `to = "router"` as a tracked
+Later (docs/redirect-improvement.md §8): `to = "router"` as a tracked
 DNAT to the router's address with the replies translated back, like
 iptables `REDIRECT`, so no service needs the code above; host redirects
 over IPv6.
