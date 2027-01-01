@@ -61,4 +61,4 @@ but not UniFi devices of this router. `POST /api/traffic/clear` deletes it. `/ap
   connections: off 44-57 µs, on 62-70 µs; at 2130: 104 and 116; the limit set before was 20 µs).
   It grows with the connections: at the 16,384 allowed it was not measured. Over 100 s (64 MB
   down, 21 MB up) the sum was 99.8 % and 99.7 % of the WAN's bytes less link headers. Open: ping
-  under full load.
+  on a full home line, recording on and off in turn.

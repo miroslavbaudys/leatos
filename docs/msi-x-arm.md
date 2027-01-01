@@ -1,6 +1,6 @@
 # MSI-X on aarch64, no INTx (M30)
 
-Status: **done in QEMU and on the CM4** (2026-12-19), but for a run of hours. PCI devices
+Status: **done in QEMU and on the CM4** (2026-12-19), but for a long run. PCI devices
 have one interrupt path on both architectures: MSI-X, or polling for a device without it. INTx is
 gone from the kernel, and off at every device (`pci.rs`).
 
@@ -85,4 +85,9 @@ In-RAM upgrades as with the i210, all four came back, 925 to 941 Mbit/s each way
 stored upgrade with this card in use, on 4 cores: docs/raspberry-pi.md §4.
 
 Open:
-- A run of hours on the CM4 under load.
+- 3 days of normal home use on the CM4 (i210) without a restart. Passed if `/api/status` then shows
+  no reset by the watchdog, no `tx_failed`, no `pool.alloc_failures`, `pool.free` back near its
+  start, and both ports' interrupts still counting. Not a load test: the home line (about 100 / 18
+  Mbit/s) is far below the card's 941 Mbit/s, which only the short runs above reached.
+  Start: d16cf0a, up since 2026-12-31 19:29. After 22 h: none of these errors, 7679 of 8192
+  buffers free, 29 M and 44 M device interrupts on cores 1 and 2, CPU 38 °C.

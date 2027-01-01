@@ -4,8 +4,8 @@ Status (2026-12-21): **all steps done, a home router since 2026-12-19** on a rea
 GB, eMMC), started by the Pi's firmware. The goal was a CM4 on its IO board with an Intel PCIe NIC:
 a cheap aarch64 board that reuses the aarch64 backend and the igb driver, and the first real aarch64
 hardware (docs/uefi-and-pie.md step 7). Reached 2026-12-19: PCIe, an RTL8111H and an i210 in the
-slot (steps 5, 6), and LeatOS alone on the eMMC from its own image (§4). Open: a run of hours under
-load.
+slot (steps 5, 6), and LeatOS alone on the eMMC from its own image (§4). Open: 3 days of
+home use without a restart (docs/msi-x-arm.md), and the checks in the roadmap.
 
 ## 1. Target hardware
 

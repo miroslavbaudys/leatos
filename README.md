@@ -98,9 +98,9 @@ on a real Proxmox host). In progress ([docs/roadmap.md](docs/roadmap.md)): UEFI 
 position-independent kernel (M18; done in QEMU under OVMF and AAVMF, real UEFI hardware is
 left); NVMe storage (M20; done in QEMU and Proxmox, a real NVMe disk is left); the Raspberry Pi
 4 / CM4 (M27; a CM4 boots LeatOS from its eMMC and routes 941 Mbit/s between its own port and a
-card in the IO board's PCIe slot, 800 / 800 Mbit/s shaped with CAKE; a run of hours under load
-is left); UniFi devices (M32; tried on the real models listed above, some functions so far only
-in QEMU).
+card in the IO board's PCIe slot, 800 / 800 Mbit/s shaped with CAKE; a run of days is
+left). UniFi devices (M32) are done on the real models listed above, some functions so far only
+tried in QEMU.
 
 ## Web interface
 
